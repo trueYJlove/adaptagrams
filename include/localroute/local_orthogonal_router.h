@@ -46,7 +46,6 @@ class LocalOrthogonalRouter {
   std::vector<Point> ComputeSolderJoints(const std::vector<Id>& conn_ids) const;
   LocalOrthogonalRouter Clone() const { return *this; }
   std::vector<Point> Preview(Id id) const;
-  void set_reroute_third_party_blocked(bool enabled);
   void set_enable_channel_nudging(bool enabled);
 
   const Config& config() const { return cfg_; }
@@ -70,9 +69,6 @@ class LocalOrthogonalRouter {
   Route SolveOne(const Conn& conn, bool settled, bool force_auto_route = false,
                  bool allow_congestion = false) const;
   void Mark(Id id);
-  void InvalidateObstacle(Id block_id, Rect rect);
-  void ClearSegments(Id id);
-  void IndexSegments(Id id, const Route& route);
   void Publish(Id id, Route route);
   bool ValidateAndSimplifyRoute(const Conn& conn,
                                 std::vector<Point>* points) const;
@@ -92,8 +88,6 @@ class LocalOrthogonalRouter {
   std::unordered_map<Id, Conn> conns_;
   std::unordered_map<Id, std::vector<Id>> adjacent_;
   std::unordered_map<Id, Route> routes_;
-  SpatialGrid<std::uint64_t> segments_;
-  std::unordered_map<Id, std::size_t> indexed_segment_counts_;
   std::set<Id> dirty_;
 };
 

@@ -64,6 +64,29 @@ int main(int argc, char* argv[]) {
   CanvasWidget* canvas = win.canvas_widget();
 
   QPixmap scratch(canvas->size());
+  if (canvas->route_mode() != CanvasWidget::RouteMode::kSync) {
+    throw std::runtime_error("default route mode must be Sync");
+  }
+  canvas->render(&scratch);
+  const double sync_cold_route_ms = canvas->last_route_ms();
+  const double sync_cold_paint_ms = canvas->last_paint_ms();
+
+  canvas->StepSmokeDrag({5000}, 12.0, 8.0);
+  canvas->render(&scratch);
+  const double sync_single_route_ms = canvas->last_route_ms();
+  const double sync_single_paint_ms = canvas->last_paint_ms();
+
+  const localroute::Topology top = localroute::GenerateTopology(10000);
+  std::vector<localroute::Id> box20;
+  for (localroute::Id i = 0; i < 20; ++i) {
+    box20.push_back((i / 10) * top.side + i % 10);
+  }
+  canvas->StepSmokeDrag(box20, 12.0, 8.0);
+  canvas->render(&scratch);
+  const double sync_box20_route_ms = canvas->last_route_ms();
+  const double sync_box20_paint_ms = canvas->last_paint_ms();
+
+  canvas->SetRouteMode(CanvasWidget::RouteMode::kAsync);
   canvas->render(&scratch);
   const double async_cold_route_ms = canvas->last_route_ms();
   const double async_cold_paint_ms = canvas->last_paint_ms();
@@ -75,30 +98,18 @@ int main(int argc, char* argv[]) {
   const double async_single_route_ms = canvas->last_route_ms();
   const double async_single_paint_ms = canvas->last_paint_ms();
 
-  const localroute::Topology top = localroute::GenerateTopology(10000);
-  std::vector<localroute::Id> box20;
-  for (localroute::Id i = 0; i < 20; ++i) {
-    box20.push_back((i / 10) * top.side + i % 10);
-  }
   canvas->StepSmokeDrag(box20, 12.0, 8.0);
   canvas->render(&scratch);
   const double async_box20_route_ms = canvas->last_route_ms();
   const double async_box20_paint_ms = canvas->last_paint_ms();
 
-  canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
+  // Exercise all Simulink crossing styles (Hop, Gap, None).
+  canvas->SetCrossingStyle(CanvasWidget::CrossingStyle::kGap);
   canvas->render(&scratch);
-  const double sync_cold_route_ms = canvas->last_route_ms();
-  const double sync_cold_paint_ms = canvas->last_paint_ms();
-
-  canvas->StepSmokeDrag({5000}, 12.0, 8.0);
+  canvas->SetCrossingStyle(CanvasWidget::CrossingStyle::kNone);
   canvas->render(&scratch);
-  const double sync_single_route_ms = canvas->last_route_ms();
-  const double sync_single_paint_ms = canvas->last_paint_ms();
-
-  canvas->StepSmokeDrag(box20, 12.0, 8.0);
+  canvas->SetCrossingStyle(CanvasWidget::CrossingStyle::kHop);
   canvas->render(&scratch);
-  const double sync_box20_route_ms = canvas->last_route_ms();
-  const double sync_box20_paint_ms = canvas->last_paint_ms();
 
   canvas->FitAll();
   canvas->render(&scratch);
