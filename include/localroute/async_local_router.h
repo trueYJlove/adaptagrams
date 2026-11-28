@@ -42,7 +42,6 @@ class AsyncLocalRouter {
   bool MoveRouteSegment(Id conn_id, std::size_t seg_index, double new_coord,
                         std::vector<Id>* changed_out = nullptr);
   std::vector<Id> AutoRouteConnectors(const std::vector<Id>& conn_ids);
-  void set_reroute_third_party_blocked(bool enabled);
   void set_enable_channel_nudging(bool enabled);
   std::size_t Poll(std::size_t max_results = 64,
                    std::vector<Id>* updated_ids = nullptr);
@@ -87,8 +86,6 @@ class AsyncLocalRouter {
   std::size_t generation_ = 0;
   std::size_t ready_generation_ = 0;
   bool stopped_ = false;
-  bool has_config_update_ = false;
-  bool pending_reroute_third_party_ = false;
   bool has_nudging_update_ = false;
   bool pending_enable_channel_nudging_ = true;
   bool full_wave_pending_ = false;

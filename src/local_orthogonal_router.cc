@@ -337,8 +337,7 @@ LocalOrthogonalRouter::LocalOrthogonalRouter(
     Config cfg, std::shared_ptr<const LocalRouteSolver> solver)
     : cfg_(cfg),
       index_(cfg.cell),
-      solver_(solver ? std::move(solver) : LazyHananAStarSolver()),
-      segments_(cfg.cell) {
+      solver_(solver ? std::move(solver) : LazyHananAStarSolver()) {
   if (!(cfg.cell >= 1.0 && cfg.padding > 0.0 && cfg.padding <= 1e5 &&
         cfg.buffer >= 0.0 && cfg.buffer <= 1e4 && cfg.penalty > 0.0 &&
         std::isfinite(cfg.penalty) && cfg.nudge_distance > 0.0 &&
@@ -364,11 +363,7 @@ void LocalOrthogonalRouter::AddBlock(Block block) {
   }
   index_.Insert(block.id, block.rect);
   const Id id = block.id;
-  const Rect rect = block.rect;
   blocks_.emplace(id, std::move(block));
-  if (cfg_.reroute_third_party_blocked) {
-    InvalidateObstacle(id, rect);
-  }
 }
 
 void LocalOrthogonalRouter::AddConnector(Conn conn) {
@@ -393,7 +388,6 @@ void LocalOrthogonalRouter::RemoveConnector(Id id) {
   if (c.src != c.dst) {
     unlink(c.dst);
   }
-  ClearSegments(id);
   routes_.erase(id);
   dirty_.erase(id);
   conns_.erase(id);
@@ -428,29 +422,12 @@ void LocalOrthogonalRouter::MoveBlocksBatch(
         Mark(id);
       }
     }
-    if (cfg_.reroute_third_party_blocked) {
-      InvalidateObstacle(m.first, blocks_.at(m.first).rect);
-    }
   }
 }
 
 void LocalOrthogonalRouter::MoveBlock(Id id, double dx, double dy) {
   const Rect a = block(id).rect;
   MoveBlocksBatch({{id, {a.l + dx, a.t + dy, a.r + dx, a.b + dy}}});
-}
-
-void LocalOrthogonalRouter::set_reroute_third_party_blocked(bool enabled) {
-  if (cfg_.reroute_third_party_blocked == enabled) {
-    return;
-  }
-  cfg_.reroute_third_party_blocked = enabled;
-  segments_ = SpatialGrid<std::uint64_t>(cfg_.cell);
-  indexed_segment_counts_.clear();
-  if (enabled) {
-    for (const auto& entry : routes_) {
-      IndexSegments(entry.first, entry.second);
-    }
-  }
 }
 
 void LocalOrthogonalRouter::set_enable_channel_nudging(bool enabled) {
@@ -654,54 +631,7 @@ void LocalOrthogonalRouter::Mark(Id id) {
   routes_[id].status = Status::kPending;
 }
 
-void LocalOrthogonalRouter::InvalidateObstacle(Id block_id, Rect rect) {
-  rect = rect.Pad(cfg_.buffer);
-  for (std::uint64_t key : segments_.Query(rect)) {
-    const Id id = static_cast<Id>(key >> 32);
-    const auto& c = conns_.at(id);
-    if (c.src == block_id || c.dst == block_id || dirty_.count(id)) {
-      continue;
-    }
-    const auto& p = routes_.at(id).points;
-    const auto j = static_cast<std::uint32_t>(key);
-    if (Crosses(p[j - 1], p[j], rect)) {
-      Mark(id);
-    }
-  }
-}
-
-void LocalOrthogonalRouter::ClearSegments(Id id) {
-  if (!cfg_.reroute_third_party_blocked && indexed_segment_counts_.empty()) {
-    return;
-  }
-  const auto it = indexed_segment_counts_.find(id);
-  if (it == indexed_segment_counts_.end()) {
-    return;
-  }
-  const std::size_t count = it->second;
-  for (std::size_t j = 1; j <= count; ++j) {
-    segments_.Remove((static_cast<std::uint64_t>(id) << 32) | j);
-  }
-  indexed_segment_counts_.erase(it);
-}
-
-void LocalOrthogonalRouter::IndexSegments(Id id, const Route& route) {
-  if (!cfg_.reroute_third_party_blocked) {
-    return;
-  }
-  ClearSegments(id);
-  if (route.status == Status::kValid && route.points.size() >= 2) {
-    const std::size_t seg_count = route.points.size() - 1;
-    for (std::size_t j = 1; j <= seg_count; ++j) {
-      segments_.Insert((static_cast<std::uint64_t>(id) << 32) | j,
-                       Box(route.points[j - 1], route.points[j]), true);
-    }
-    indexed_segment_counts_[id] = seg_count;
-  }
-}
-
 void LocalOrthogonalRouter::Publish(Id id, Route route) {
-  IndexSegments(id, route);
   routes_[id] = std::move(route);
   dirty_.erase(id);
 }
@@ -1102,9 +1032,6 @@ std::vector<Id> LocalOrthogonalRouter::UpdateBlockPins(
       Mark(cid);
       surviving.push_back(cid);
     }
-  }
-  if (cfg_.reroute_third_party_blocked) {
-    InvalidateObstacle(block_id, new_rect);
   }
   std::sort(surviving.begin(), surviving.end());
   surviving.erase(std::unique(surviving.begin(), surviving.end()),

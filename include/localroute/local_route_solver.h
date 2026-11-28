@@ -81,7 +81,6 @@ struct Config {
   bool settle_nudge = false;
   bool fast_paths = true;
   bool profile = false;
-  bool reroute_third_party_blocked = false;
   bool enable_channel_nudging = true;
   double wire_overlap_penalty = 25.0;
 };

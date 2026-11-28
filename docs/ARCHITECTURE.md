@@ -14,7 +14,7 @@
 在此原则之上，工程实现严格恪守以下四条底层契约：
 
 1. **零外部依赖、纯 C++17**：核心静态库 `local_router` 仅依赖 C++17 标准库与 `Threads::Threads`，无 `libavoid` 或任何第三方库依赖，跨平台支持 Windows（MSVC / Clang）与 Linux（GCC / Clang）。
-2. **默认“移模块压线，线不动”**：在默认配置（`Config::reroute_third_party_blocked = false`）下，拖动模块时**仅重算与移动模块直接相连的连线**，其余非关联连线保持绝对静止（允许临时穿模），避免无关连线跳变与拖动帧率抖动。
+2. **严格“移模块压线，线不动”**：拖动或编辑模块时**仅重算与移动模块直接相连的连线**，其余非关联连线保持绝对静止（允许临时穿模），不维护全局线段索引，从根本上避免无关连线跳变与拖动帧率抖动。
 3. **严格全局几何复验**：所有候选路径（包括快路径复用、L/Z 候选与 A* 输出）均需通过基于完整 `SpatialGridIndex` 的全局碰撞、正交性、缓冲净空与引脚出线方向复验，绝不将漏障或退化直连误报为 `Status::kValid`。
 4. **UI 线程与计算解耦**：同时提供同步批量接口（`LocalOrthogonalRouter`）与非阻塞异步会话接口（`AsyncLocalRouter`），后者保证 UI 主线程单帧提交与取回处于亚毫秒级。
 
@@ -99,8 +99,7 @@ qt_demo/
 
 1. **活动线与只读锚定线严格隔离（`mutable_conns` vs Fixed Anchors）与局部尽力避让口径**：
    * 全图冷启动（`RouteAllParallel` 合并后或 `AsyncLocalRouter::StartAll()` 全图波次收口，`full_graph = true`）：全图 `Status::kValid` 且 `user_modified == false` 的连线属于可移动集，按确定性升序 `Id` 执行单趟全图等距分轨，保证全局分轨收敛；凡 `user_modified == true` 的连线在全图与局部模式下均作为只读锚定轨道（Fixed Anchors），不被擅自挪动。
-   * 交互拖拽与局部编辑（`RerouteAffected`、`RouteConnector`、`AutoRouteConnectors` 及 `AsyncLocalRouter::Poll` 局部/优先波次，`full_graph = false`）：仅本次重算且未锁定（`!user_modified`）的直连线集为 `mutable_conns`。默认模式（`reroute_third_party_blocked = false`）不维护全局线段索引以保证零维护开销，`CollectParticipants()` 沿可移动中间段 `[1, pts.size() - 3]` 外扩 `max(2 * nudge_distance, 80.0)` 执行窄条空间查询（局部紧凑短段簇 `<= 32` 格合并一次 `Query()`，跨区短段按 `8` 条、超长段 `> 600 px` 按 `4` 条分批 `QueryUnion()`，达到参与上限 `cap = max(256, selected.size())` 即早停；仅收集不足 `16` 条时回退补查起止端点及邻接块），对局部窗口内邻接模块关联线及全部 `user_modified == true` 线做**尽力避让（best-effort）**（确保拖拽时非关联线与手调线 100% 静止；当 `reroute_third_party_blocked = true` 时，会复用已维护的 `segments_` 沿同批窄条补查穿行长线）。
-   * 启用 `reroute_third_party_blocked = true` 时，`LocalOrthogonalRouter` 通过显式旧索引计数表 `indexed_segment_counts_` 追踪每条连线实际写入 `segments_` 的段数，`ClearSegments()` 与 `ChannelNudger` 更新严格按旧记录清理，保证多段路径简化缩段或状态降级后索引零残留、零异常。
+   * 交互拖拽与局部编辑（`RerouteAffected`、`RouteConnector`、`AutoRouteConnectors` 及 `AsyncLocalRouter::Poll` 局部/优先波次，`full_graph = false`）：仅本次重算且未锁定（`!user_modified`）的直连线集为 `mutable_conns`。核心路由器不维护全局线段索引以保证零维护开销，`CollectParticipants()` 沿可移动中间段 `[1, pts.size() - 3]` 外扩 `max(2 * nudge_distance, 80.0)` 执行窄条空间查询（局部紧凑短段簇 `<= 32` 格合并一次 `Query()`，跨区短段按 `8` 条、超长段 `> 600 px` 按 `4` 条分批 `QueryUnion()`，达到参与上限 `cap = max(256, selected.size())` 即早停；仅收集不足 `16` 条时回退补查起止端点及邻接块），对局部窗口内邻接模块关联线及全部 `user_modified == true` 线做**尽力避让（best-effort）**，确保拖拽时非关联线与手调线 100% 静止。
 2. **中间段与电气网表语义（`NetKey`）**：仅平移 `pts.size() >= 4` 连线的中间正交段（索引 `[1, pts.size() - 3]`），绝不篡改起止引脚位置与出线方向；按 `NetKey { src_block, src_pin }` 归组——**同一源引脚扇出允许共享主干，不同 `NetKey` 独立信号强制分轨**（同源固定线已存在时新扇出优先锚定其主干）。增量模式下若整个坐标带或冲突簇内不含可移动线段，直接整段跳过。
 3. **坐标带分桶 + 区间冲突聚类 + 宽通道弹性分轨**：分别处理垂直与水平中间段；冷启动按 `<= 1.5 px` 聚合共线坐标带，交互态按局部冲突阈值与跨度分簇。对纯活动组（含全图模式及无冲突固定线的局部组），结合障碍物膨胀框与同组线段实际起止引脚/邻点约束得到安全净宽 `avail = free_max - free_min`（`ComputeGroupFreeBounds` 通过 `bounded_both` 标记是否同时受左右/上下障碍或起止端点夹逼，防止无障碍或单侧开放通道被 `search_span` 虚高撑爆）：
    * 通道极窄（`avail < (M - 1) * nudge_distance`）时，保持紧凑压缩步长 `avail / (M + 1)`；
@@ -110,7 +109,7 @@ qt_demo/
 
 ### 3.5 异步会话模型（`AsyncLocalRouter`）
 
-* **双副本状态隔离**：主线程（Owner）仅操作 `model_`，后台工作线程独享一份通过 `Clone()` 完整拷贝（含 `segments_` 及 `indexed_segment_counts_`）的 `LocalOrthogonalRouter` 副本；运行时调用 `set_reroute_third_party_blocked()` 亦会同步刷新后台 `snapshot` 的 `segments_` 索引，彻底避免读写锁竞争或双副本状态漂移。
+* **双副本状态隔离**：主线程（Owner）仅操作 `model_`，后台工作线程独享一份通过 `Clone()` 完整拷贝的 `LocalOrthogonalRouter` 副本，彻底避免读写锁竞争或双副本状态漂移。
 * **严格 FIFO 增量拓扑与拖动合并（`pending_ops_`）**：高频拖动调用 `Move()` 时，同模块位移合并覆盖到 `edits_`；当调用 `AddBlock`、`RemoveBlock`、`AddConnector`、`RemoveConnector`、`UpdateBlockPins`、`RestoreRoute`、`MoveRouteSegment` 或 `AutoRouteConnectors` 时，先经 `FlushCoalescedEditsLocked()` 将此前合并的 `edits_` 刷入有序队列 `pending_ops_` 末尾，再入队本次操作并递增 `generation_` 丢弃过期后台结果，确保双副本重放严格保序、零悬空 ID 竞态。
 * **显式全图波次标志、视口优先与保序分轨回写**：`AsyncLocalRouter` 通过显式 `full_wave_pending_`（仅 `StartAll()` 置位）区分全图冷启动与大批量增量编辑，确保大批量局部增量编辑始终执行 `full_graph = false`（非关联线零位移）。调用 `Prioritize(viewport, selection)` 后，后台优先处理可见/选中连线；`Poll()` 在 `priority_wave_finished` 局部优先分轨及 `wave_finished` 收口分轨后，将发生位移的 `nudged` 路线以 `kSetRoute` 严格保序追加回 `pending_ops_`（优先分轨阶段不中断在途后台波次，全图收口时再触发唤醒同步），保证后续平移快路径与后台 `snapshot` 保持一致且旧分轨结果绝不覆盖新编辑。
 
@@ -152,7 +151,6 @@ qt_demo/
 | `settle_nudge` | `false` | 松手时是否传递 `nudge = true` 给求解器 |
 | `fast_paths` | `true` | 是否启用旧折线整线平移、L/Z 轻量候选与端点修补快路径 |
 | `profile` | `false` | 是否记录 `Route::profile` 分项耗时（建图、搜索、查询、复验） |
-| `reroute_third_party_blocked` | `false` | **默认关闭**：关闭时移模块压到无关线不重算（允许穿模）；开启时维护线段索引并重算被挡第三方线 |
 | `enable_channel_nudging` | `true` | **默认开启**：是否启用局部通道等距分轨（支持 `set_enable_channel_nudging(bool)` 实时切换） |
 | `wire_overlap_penalty` | `25.0` | 窄缝多线共线重合软惩罚权重（设为 `0.0` 时关闭拥挤检测） |
 
@@ -186,7 +184,6 @@ target_link_libraries(your_app PRIVATE local_router)
 
 localroute::Config cfg;
 cfg.buffer = 8.0;
-cfg.reroute_third_party_blocked = false;  // 默认：移模块压线不重算
 
 localroute::LocalOrthogonalRouter router(cfg);  // 默认 LazyHananAStarSolver()
 
@@ -273,8 +270,9 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 1. **同步对象线程契约**：`LocalOrthogonalRouter` 本身不是线程安全的；除其内部 `RouteAllParallel()` 冻结只读阶段外，禁止多线程并发读写同一实例。
 2. **异步增量拓扑变更规则**：`AsyncLocalRouter` 通过 `AddBlock`、`RemoveBlock`、`AddConnector`、`RemoveConnector` 与 `UpdateBlockPins` 原生支持运行时增量拓扑编辑（与 `Move` 共用 FIFO `pending_ops_` 队列并递增 `generation_`），无需销毁重建会话或整图 `Clone()`。
 3. **GUI 渲染与 Simulink 对标交互能力（`qt_demo`）**：
+   * **默认同步模式与分组工具栏**：默认以 `Sync (同步)` 路由模式启动（支持切换 `Async (异步)`）；顶部工具栏按“拓扑 / 布线 / 编辑 / 视图与导出”四组清爽排版，已移除第三方压线重算开关。
    * **视口裁剪、增量缓存与入线箭头**：通过 `view().QueryBlocks(viewport)` 做模块裁剪、增量维护 `route_cache_` 避免全图重建；`zoom >= 0.45` 时在目标端口绘制实心入线方向箭头（低缩放 LOD 自动剔除以保帧率）。
-   * **同源焊点、交叉跳线弧与撞障警示**：`zoom >= 0.25` 时绘制同源分叉焊点圆点；`zoom >= 0.4` 且开启 `交叉跳线弧 (Hops)` 时绘制向上半圆跳线弧；手调线段碰撞障碍物（`user_modified && Status::kDisplayOnly`）时固定以红色虚线警示，常规兜底线默认深蓝渲染并支持 `高亮兜底线 (Debug)` 开关。
+   * **同源焊点、Simulink 交叉风格与撞障警示**：`zoom >= 0.25` 时绘制同源分叉焊点圆点；`zoom >= 0.4` 时支持 Simulink 风格的三种交叉线样式（`跳线弧 (Hop)` / `断口 (Gap)` / `无 (None)`，默认 `跳线弧`）：`Hop` 模式采用屏幕恒定视觉半径、相邻多线自动合并为平顶桥接（两个四分之一圆弧 + 水平顶桥）并叠加画布背景色光晕（Halo）描边以清晰遮断下方竖线，且高亮竖线保持在未高亮横线之上；`Gap` 模式对竖向被交段按 Simulink Tunnel 风格截断留白；手调线段碰撞障碍物（`user_modified && Status::kDisplayOnly`）时固定以红色虚线警示，常规兜底线默认深蓝渲染并支持 `兜底高亮` 开关。
    * **多方式连线与主干随拖**：支持从端口圆点拉线，以及在已有信号线上 **`Ctrl+左键拖拽`** 直接分叉引出同源新分支；直接拖拽线段可平移线段并自动联动同源共享主干，拖拽过程支持向起止端口坐标直线吸附（`<= 5.0`，按住 `Alt` 取消），松手不推动任何旁路非关联线；点 `整理选中线 (Auto-route)` 恢复避障与分轨。
    * **轻量增量 Undo/Redo 与建模操作**：支持 `Ctrl+Z / Ctrl+Y`（及工具栏按钮）基于轻量增量 `EditCommand` 回放移动、增删、改端口、手调线与 `Auto-route`（10k 规模 `< 1 ms`）；关闭分轨开关（`SetEnableChannelNudging(false)`）纯拓扑重建时自动收集并还原全部 `user_modified == true` 手调路线；所有 `AsyncLocalRouter::Poll` 调用点均具备异常捕获与定时器安全停止防护；支持 `Ctrl+拖拽` 模块复制（`>= 5 px` 触发，保留 `Ctrl+点击` 多选）、端口对齐 Smart Guides、工具栏 `导出 SVG`（Windows 下通过 `std::filesystem::u8path` 支持含中文与 Emoji 的 UTF-8 文件路径）以及左侧图元库拖放、右键/面板动态修改端口数。
    * **无黑框桌面启动**：Windows 下以 `WIN32` 子系统链接 `Qt5::WinMain`，双击不弹出控制台黑框；命令行传入 `--smoke-bench` 时自动通过 `AttachConsole(ATTACH_PARENT_PROCESS)` 恢复控制台/管道输出（并支持 `--smoke-out <path>`）。

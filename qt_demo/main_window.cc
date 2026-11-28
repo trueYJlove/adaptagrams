@@ -3,7 +3,9 @@
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QFrame>
 #include <QGroupBox>
+#include <QHBoxLayout>
 #include <QMessageBox>
 #include <QSignalBlocker>
 #include <QStatusBar>
@@ -20,9 +22,83 @@ MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
 
   QToolBar* toolbar = addToolBar("Controls");
   toolbar->setMovable(false);
+  toolbar->setFloatable(false);
+  toolbar->setContextMenuPolicy(Qt::PreventContextMenu);
+  toolbar->setStyleSheet(
+      "QToolBar {"
+      "  background: #f6f8fa;"
+      "  border-bottom: 1px solid #d0d7de;"
+      "  padding: 6px 10px;"
+      "}"
+      "QLabel {"
+      "  color: #475569;"
+      "  font-size: 12px;"
+      "  font-weight: 500;"
+      "}"
+      "QComboBox {"
+      "  min-height: 26px;"
+      "  padding: 0 8px;"
+      "  border: 1px solid #cbd5e1;"
+      "  border-radius: 4px;"
+      "  background: #ffffff;"
+      "  color: #1e293b;"
+      "  font-size: 12px;"
+      "}"
+      "QComboBox:hover { border-color: #94a3b8; }"
+      "QPushButton {"
+      "  min-height: 26px;"
+      "  padding: 0 10px;"
+      "  border: 1px solid #cbd5e1;"
+      "  border-radius: 4px;"
+      "  background: #ffffff;"
+      "  color: #1e293b;"
+      "  font-size: 12px;"
+      "}"
+      "QPushButton:hover { background: #edf2f7; border-color: #94a3b8; }"
+      "QPushButton:pressed { background: #e2e8f0; }"
+      "QPushButton:disabled {"
+      "  color: #94a3b8;"
+      "  background: #f8fafc;"
+      "  border-color: #e2e8f0;"
+      "}"
+      "QPushButton#primaryActionBtn {"
+      "  background: #eff6ff;"
+      "  border-color: #93c5fd;"
+      "  color: #1d4ed8;"
+      "  font-weight: 600;"
+      "}"
+      "QPushButton#primaryActionBtn:hover { background: #dbeafe; }"
+      "QPushButton#primaryActionBtn:disabled {"
+      "  color: #94a3b8;"
+      "  background: #f8fafc;"
+      "  border-color: #e2e8f0;"
+      "  font-weight: 400;"
+      "}"
+      "QCheckBox {"
+      "  color: #334155;"
+      "  font-size: 12px;"
+      "  spacing: 5px;"
+      "  padding: 0 4px;"
+      "}");
 
-  toolbar->addWidget(new QLabel(" 拓扑规模: ", toolbar));
-  scale_combo_ = new QComboBox(toolbar);
+  auto* bar_host = new QWidget(toolbar);
+  auto* bar_layout = new QHBoxLayout(bar_host);
+  bar_layout->setContentsMargins(0, 0, 0, 0);
+  bar_layout->setSpacing(6);
+
+  auto add_divider = [&]() {
+    auto* line = new QFrame(bar_host);
+    line->setFrameShape(QFrame::VLine);
+    line->setFrameShadow(QFrame::Plain);
+    line->setFixedHeight(20);
+    line->setStyleSheet("color: #d0d7de; margin: 0 4px;");
+    bar_layout->addWidget(line);
+  };
+
+  // Group 1: 拓扑
+  bar_layout->addWidget(new QLabel("规模:", bar_host));
+  scale_combo_ = new QComboBox(bar_host);
+  scale_combo_->setMinimumWidth(168);
   scale_combo_->addItem("0 模块 (空白画布)", 0);
   scale_combo_->addItem("1,000 模块 (2k 线)", 1000);
   scale_combo_->addItem("3,000 模块 (6k 线)", 3000);
@@ -32,53 +108,79 @@ MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
   scale_combo_->addItem("预设: B9/B3/B8 级联布线", -2);
   const int init_idx = scale_combo_->findData(static_cast<int>(initial_scale));
   scale_combo_->setCurrentIndex(init_idx >= 0 ? init_idx : 4);
-  toolbar->addWidget(scale_combo_);
+  bar_layout->addWidget(scale_combo_);
 
-  auto* clear_btn = new QPushButton("清空画布", toolbar);
-  toolbar->addWidget(clear_btn);
+  auto* clear_btn = new QPushButton("清空", bar_host);
+  clear_btn->setToolTip("清空当前画布进入空白自由建模模式");
+  bar_layout->addWidget(clear_btn);
 
-  toolbar->addSeparator();
-  toolbar->addWidget(new QLabel(" 路由模式: ", toolbar));
-  mode_combo_ = new QComboBox(toolbar);
-  mode_combo_->addItem("Async (异步)",
-                       static_cast<int>(CanvasWidget::RouteMode::kAsync));
+  add_divider();
+
+  // Group 2: 布线
+  bar_layout->addWidget(new QLabel("模式:", bar_host));
+  mode_combo_ = new QComboBox(bar_host);
   mode_combo_->addItem("Sync (同步)",
                        static_cast<int>(CanvasWidget::RouteMode::kSync));
-  toolbar->addWidget(mode_combo_);
+  mode_combo_->addItem("Async (异步)",
+                       static_cast<int>(CanvasWidget::RouteMode::kAsync));
+  mode_combo_->setCurrentIndex(0);
+  bar_layout->addWidget(mode_combo_);
 
-  toolbar->addSeparator();
-  third_party_check_ = new QCheckBox("第三方压线重算 (默认关闭)", toolbar);
-  third_party_check_->setChecked(false);
-  toolbar->addWidget(third_party_check_);
+  bar_layout->addWidget(new QLabel("交叉:", bar_host));
+  crossing_combo_ = new QComboBox(bar_host);
+  crossing_combo_->addItem("跳线弧 (Hop)",
+                           static_cast<int>(CanvasWidget::CrossingStyle::kHop));
+  crossing_combo_->addItem("断口 (Gap)",
+                           static_cast<int>(CanvasWidget::CrossingStyle::kGap));
+  crossing_combo_->addItem("无 (None)",
+                           static_cast<int>(CanvasWidget::CrossingStyle::kNone));
+  crossing_combo_->setCurrentIndex(0);
+  crossing_combo_->setToolTip("Simulink 风格交叉线显示方式：跳线弧 / 断口 / 无");
+  bar_layout->addWidget(crossing_combo_);
 
-  nudging_check_ = new QCheckBox("通道分轨 (Nudging)", toolbar);
+  nudging_check_ = new QCheckBox("通道分轨", bar_host);
   nudging_check_->setChecked(true);
-  toolbar->addWidget(nudging_check_);
+  nudging_check_->setToolTip("通道等距分轨 (Channel Nudging)");
+  bar_layout->addWidget(nudging_check_);
 
-  highlight_fallback_check_ = new QCheckBox("高亮兜底线 (Debug)", toolbar);
+  highlight_fallback_check_ = new QCheckBox("兜底高亮", bar_host);
   highlight_fallback_check_->setChecked(false);
-  toolbar->addWidget(highlight_fallback_check_);
+  highlight_fallback_check_->setToolTip("以橙色高亮 DisplayOnly 兜底线 (Debug)");
+  bar_layout->addWidget(highlight_fallback_check_);
 
-  hops_check_ = new QCheckBox("交叉跳线弧 (Hops)", toolbar);
-  hops_check_->setChecked(true);
-  toolbar->addWidget(hops_check_);
+  add_divider();
 
-  toolbar->addSeparator();
-  undo_btn_ = new QPushButton("撤销 (Ctrl+Z)", toolbar);
-  redo_btn_ = new QPushButton("重做 (Ctrl+Y)", toolbar);
-  auto* fit_btn = new QPushButton("适应全图 (F)", toolbar);
-  auto* reset_btn = new QPushButton("局部 100% 视角 (R)", toolbar);
-  auto* route_all_btn = new QPushButton("重新全图布线", toolbar);
-  auto_route_btn_ = new QPushButton("整理选中线 (Auto-route)", toolbar);
-  auto* export_svg_btn = new QPushButton("导出 SVG", toolbar);
-  toolbar->addWidget(undo_btn_);
-  toolbar->addWidget(redo_btn_);
-  toolbar->addSeparator();
-  toolbar->addWidget(fit_btn);
-  toolbar->addWidget(reset_btn);
-  toolbar->addWidget(route_all_btn);
-  toolbar->addWidget(auto_route_btn_);
-  toolbar->addWidget(export_svg_btn);
+  // Group 3: 编辑
+  undo_btn_ = new QPushButton("撤销", bar_host);
+  undo_btn_->setToolTip("撤销上一步操作 (Ctrl+Z)");
+  redo_btn_ = new QPushButton("重做", bar_host);
+  redo_btn_->setToolTip("重做已撤销操作 (Ctrl+Y)");
+  auto_route_btn_ = new QPushButton("整理选中", bar_host);
+  auto_route_btn_->setObjectName("primaryActionBtn");
+  auto_route_btn_->setToolTip(
+      "对选中模块/连线重新执行避障与分轨整理 (Auto-route)");
+  auto* route_all_btn = new QPushButton("全图重布", bar_host);
+  route_all_btn->setToolTip("重新执行全图正交布线与通道分轨");
+  bar_layout->addWidget(undo_btn_);
+  bar_layout->addWidget(redo_btn_);
+  bar_layout->addWidget(auto_route_btn_);
+  bar_layout->addWidget(route_all_btn);
+
+  bar_layout->addStretch(1);
+  add_divider();
+
+  // Group 4: 视图与导出
+  auto* fit_btn = new QPushButton("适应全图", bar_host);
+  fit_btn->setToolTip("缩放并居中显示全部图元 (F)");
+  auto* reset_btn = new QPushButton("100%", bar_host);
+  reset_btn->setToolTip("恢复局部 100% 视角 (R)");
+  auto* export_svg_btn = new QPushButton("导出 SVG", bar_host);
+  export_svg_btn->setToolTip("将当前视口布线导出为 SVG 矢量图");
+  bar_layout->addWidget(fit_btn);
+  bar_layout->addWidget(reset_btn);
+  bar_layout->addWidget(export_svg_btn);
+
+  toolbar->addWidget(bar_host);
 
   BuildDocks();
 
@@ -87,14 +189,12 @@ MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
   connect(clear_btn, &QPushButton::clicked, this, &MainWindow::OnClearCanvas);
   connect(mode_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
           this, &MainWindow::OnModeChanged);
-  connect(third_party_check_, &QCheckBox::toggled, this,
-          &MainWindow::OnThirdPartyToggled);
+  connect(crossing_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+          this, &MainWindow::OnCrossingStyleChanged);
   connect(nudging_check_, &QCheckBox::toggled, this,
           &MainWindow::OnChannelNudgingToggled);
   connect(highlight_fallback_check_, &QCheckBox::toggled, this,
           &MainWindow::OnHighlightFallbackToggled);
-  connect(hops_check_, &QCheckBox::toggled, this,
-          &MainWindow::OnLineHopsToggled);
   connect(undo_btn_, &QPushButton::clicked, this, &MainWindow::OnUndoClicked);
   connect(redo_btn_, &QPushButton::clicked, this, &MainWindow::OnRedoClicked);
   connect(fit_btn, &QPushButton::clicked, canvas_, &CanvasWidget::FitAll);
@@ -224,8 +324,10 @@ void MainWindow::OnModeChanged(int index) {
   canvas_->SetRouteMode(m);
 }
 
-void MainWindow::OnThirdPartyToggled(bool checked) {
-  canvas_->SetRerouteThirdPartyBlocked(checked);
+void MainWindow::OnCrossingStyleChanged(int index) {
+  const auto style = static_cast<CanvasWidget::CrossingStyle>(
+      crossing_combo_->itemData(index).toInt());
+  canvas_->SetCrossingStyle(style);
 }
 
 void MainWindow::OnChannelNudgingToggled(bool checked) {
@@ -234,10 +336,6 @@ void MainWindow::OnChannelNudgingToggled(bool checked) {
 
 void MainWindow::OnHighlightFallbackToggled(bool checked) {
   canvas_->SetHighlightFallback(checked);
-}
-
-void MainWindow::OnLineHopsToggled(bool checked) {
-  canvas_->SetShowLineHops(checked);
 }
 
 void MainWindow::OnAutoRouteClicked() { (void)canvas_->AutoRouteSelection(); }

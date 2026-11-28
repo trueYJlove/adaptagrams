@@ -33,7 +33,7 @@ if(LOCALROUTE_BUILD_TESTS)
         AdaptiveWindowExpansion
         OverlappingBlocksFallback
         ParallelColdStartDeterminism
-        FastReuseAndThirdPartyObstruction
+        FastReuseAndNoThirdPartyReroute
         AsyncDiscardsStaleResults
         LazyHananAStarBoundaryCases
         ChannelNudgingParallelBundle
@@ -48,14 +48,12 @@ if(LOCALROUTE_BUILD_TESTS)
         AsyncViewportPriorityNudge
         SharedTrunkSegmentDragNoNeighborPush
         ChannelNudgingElasticSpacing
-        SegmentIndexStateMachineAndShrink
-        AsyncThirdPartySegmentsSync
+        RouteStateMachineAndNudgeShrink
         AsyncRestorePendingRouteConverges
         AsyncLargeBatchZeroDisturbance
         AsyncNudgeSyncBackAndPriorityRace
         SameBlockSelfLoopWithBuffer
         ExportRegionToSvgUtf8Path
-        LocalNudgeThirdPartySegmentsLookup
         RestoreRouteEndpointValidation
         SpatialGridCrossRegionDuplicateCheck
     )

@@ -278,11 +278,6 @@ void AsyncLocalRouter::Prioritize(Rect viewport,
       ids.insert(it->second.begin(), it->second.end());
     }
   }
-  if (model_.cfg_.reroute_third_party_blocked) {
-    for (std::uint64_t key : model_.segments_.Query(viewport)) {
-      ids.insert(static_cast<Id>(key >> 32));
-    }
-  }
   std::lock_guard<std::mutex> lock(mutex_);
   if (ids != priority_) {
     priority_ = std::move(ids);
@@ -370,14 +365,6 @@ std::vector<Id> AsyncLocalRouter::AutoRouteConnectors(
   }
   Refresh();
   return changed;
-}
-
-void AsyncLocalRouter::set_reroute_third_party_blocked(bool enabled) {
-  model_.set_reroute_third_party_blocked(enabled);
-  std::lock_guard<std::mutex> lock(mutex_);
-  has_config_update_ = true;
-  pending_reroute_third_party_ = enabled;
-  Refresh();
 }
 
 void AsyncLocalRouter::set_enable_channel_nudging(bool enabled) {
@@ -500,8 +487,6 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
     for (;;) {
       std::vector<std::pair<Id, bool>> ids;
       std::deque<PendingOp> ops;
-      bool apply_third_party = false;
-      bool target_third_party = false;
       bool apply_nudging = false;
       bool target_nudging = true;
       {
@@ -513,11 +498,6 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
         version = generation_;
         FlushCoalescedEditsLocked();
         ops.swap(pending_ops_);
-        if (has_config_update_) {
-          apply_third_party = true;
-          target_third_party = pending_reroute_third_party_;
-          has_config_update_ = false;
-        }
         if (has_nudging_update_) {
           apply_nudging = true;
           target_nudging = pending_enable_channel_nudging_;
@@ -535,9 +515,6 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
         }
         ready_.clear();
         ready_generation_ = version;
-      }
-      if (apply_third_party) {
-        snapshot.set_reroute_third_party_blocked(target_third_party);
       }
       if (apply_nudging) {
         snapshot.set_enable_channel_nudging(target_nudging);

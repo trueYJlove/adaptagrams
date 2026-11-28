@@ -22,10 +22,9 @@ class MainWindow : public QMainWindow {
  private slots:
   void OnScaleChanged(int index);
   void OnModeChanged(int index);
-  void OnThirdPartyToggled(bool checked);
   void OnChannelNudgingToggled(bool checked);
   void OnHighlightFallbackToggled(bool checked);
-  void OnLineHopsToggled(bool checked);
+  void OnCrossingStyleChanged(int index);
   void OnAutoRouteClicked();
   void OnUndoClicked();
   void OnRedoClicked();
@@ -42,10 +41,9 @@ class MainWindow : public QMainWindow {
   LibraryWidget* library_ = nullptr;
   QComboBox* scale_combo_ = nullptr;
   QComboBox* mode_combo_ = nullptr;
-  QCheckBox* third_party_check_ = nullptr;
+  QComboBox* crossing_combo_ = nullptr;
   QCheckBox* nudging_check_ = nullptr;
   QCheckBox* highlight_fallback_check_ = nullptr;
-  QCheckBox* hops_check_ = nullptr;
   QPushButton* auto_route_btn_ = nullptr;
   QPushButton* undo_btn_ = nullptr;
   QPushButton* redo_btn_ = nullptr;

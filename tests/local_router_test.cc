@@ -92,7 +92,6 @@ void TestGrid() {
 void TestDirty() {
   auto s = std::make_shared<SpySolver>();
   Config cfg;
-  CHECK(!cfg.reroute_third_party_blocked);
   cfg.settle_nudge = true;
   cfg.fast_paths = false;
   LocalOrthogonalRouter r(cfg, s);
@@ -279,11 +278,9 @@ void TestParallel() {
   }
 }
 
-void TestFastAndObstruction() {
+void TestFastReuseAndNoThirdPartyReroute() {
   auto s = std::make_shared<SpySolver>();
-  Config cfg;
-  cfg.reroute_third_party_blocked = true;
-  LocalOrthogonalRouter r(cfg, s);
+  LocalOrthogonalRouter r(Config{}, s);
   AddPair(&r);
   r.AddBlock(MakeBlock(3, {100, 80, 140, 120}));
   r.RouteAllParallel(1);
@@ -293,9 +290,14 @@ void TestFastAndObstruction() {
   CHECK(r.route(1).status == Status::kPending);
   CHECK(r.RerouteAffected({1, 2}) == std::vector<Id>{1});
   CHECK(r.route(1).method == RouteMethod::kReuse && s->seen().empty());
+  const std::vector<Point> frozen_points = r.route(1).points;
   r.MoveBlock(3, 0, -80);
-  CHECK(r.route(1).status == Status::kPending);
-  CHECK(r.RerouteAffected({3}) == std::vector<Id>{1});
+  CHECK(r.route(1).status == Status::kValid);
+  CHECK(r.RerouteAffected({3}).empty());
+  CHECK(r.route(1).points == frozen_points);
+  CHECK(s->seen().empty());
+  r.MoveBlock(1, 0, 2);
+  CHECK(r.RerouteAffected({1}) == std::vector<Id>{1});
   CHECK(r.route(1).status == Status::kValid &&
         r.route(1).method == RouteMethod::kNative);
   CHECK(s->seen() == std::vector<Id>{1});
@@ -1127,12 +1129,11 @@ class FixedMultiSegSolver final : public LocalRouteSolver {
   std::shared_ptr<const LocalRouteSolver> inner_ = LazyHananAStarSolver();
 };
 
-void TestSegmentIndexStateMachineAndShrink() {
+void TestRouteStateMachineAndNudgeShrink() {
   // 1. DisplayOnly + kReuse followed by AutoRouteConnectors & RemoveConnector.
   {
     Config cfg;
     cfg.buffer = 6.0;
-    cfg.reroute_third_party_blocked = true;
     LocalOrthogonalRouter r(cfg);
     r.AddBlock({1, {0.0, 20.0, 60.0, 60.0}, {{1, 1.0, 0.5, kRight}}});
     r.AddBlock({2, {300.0, 20.0, 360.0, 60.0}, {{2, 0.0, 0.5, kLeft}}});
@@ -1156,7 +1157,7 @@ void TestSegmentIndexStateMachineAndShrink() {
     CHECK(r.all_conns().empty());
   }
 
-  // 2. MarkConnector -> enable reroute_third_party_blocked -> Route/Reroute.
+  // 2. MarkConnector -> RouteConnector / RerouteAffected.
   {
     Config cfg;
     cfg.buffer = 6.0;
@@ -1169,7 +1170,6 @@ void TestSegmentIndexStateMachineAndShrink() {
 
     r.MarkConnector(1);
     CHECK(r.route(1).status == Status::kPending);
-    r.set_reroute_third_party_blocked(true);
     r.RouteConnector(1);
     CHECK(r.route(1).status == Status::kValid);
 
@@ -1178,13 +1178,12 @@ void TestSegmentIndexStateMachineAndShrink() {
     CHECK(r.route(1).status == Status::kValid);
   }
 
-  // 3. Segment count shrink via ChannelNudger removes stale segment keys.
+  // 3. Segment count shrink via ChannelNudger removes stale middle segment.
   {
     Config cfg;
     cfg.buffer = 4.0;
     cfg.nudge_distance = 12.0;
     cfg.fast_paths = false;
-    cfg.reroute_third_party_blocked = true;
     cfg.enable_channel_nudging = false;
     LocalOrthogonalRouter r(cfg, std::make_shared<FixedMultiSegSolver>());
     r.AddBlock({1, {0.0, 0.0, 40.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
@@ -1212,71 +1211,11 @@ void TestSegmentIndexStateMachineAndShrink() {
     CHECK(r.route(1).points.size() == 4);
     CHECK(std::abs(r.route(1).points[1].x - 109.0) <= 1e-6);
 
-    // Adding an obstacle overlapping only the old (x=120, y:[60,120]) segment
-    // must not invalidate conn 1 whose simplified segment moved to x=109.
     r.AddBlock({99, {122.0, 80.0, 140.0, 100.0}, {}});
     CHECK(r.route(1).status == Status::kValid);
 
     r.RemoveConnector(1);
     CHECK(!r.all_conns().count(1));
-  }
-}
-
-void TestAsyncThirdPartySegmentsSync() {
-  auto drain = [](AsyncLocalRouter* ar) {
-    const auto deadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (ar->PendingCount() > 0) {
-      CHECK(std::chrono::steady_clock::now() < deadline);
-      if (!ar->Poll(64)) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      }
-    }
-    ar->Poll(64);
-  };
-
-  // 1. Construct AsyncLocalRouter from pre-routed model with
-  //    reroute_third_party_blocked = true.
-  {
-    Config cfg;
-    cfg.buffer = 6.0;
-    cfg.reroute_third_party_blocked = true;
-    LocalOrthogonalRouter initial(cfg);
-    initial.AddBlock({1, {0.0, 0.0, 60.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
-    initial.AddBlock({2, {240.0, 0.0, 300.0, 40.0}, {{2, 0.0, 0.5, kLeft}}});
-    initial.AddBlock({3, {120.0, 120.0, 180.0, 160.0}, {}});
-    initial.AddConnector({1, 1, 1, 2, 2});
-    initial.RouteAllParallel(1);
-    CHECK(initial.route(1).status == Status::kValid);
-
-    AsyncLocalRouter ar(std::move(initial));
-    ar.Move({{3, {120.0, 0.0, 180.0, 40.0}}});
-    drain(&ar);
-    CHECK(ar.view().route(1).status == Status::kValid);
-    CHECK(ar.view().route(1).points.size() >= 4);
-  }
-
-  // 2. Enable reroute_third_party_blocked at runtime after StartAll().
-  {
-    Config cfg;
-    cfg.buffer = 6.0;
-    cfg.reroute_third_party_blocked = false;
-    LocalOrthogonalRouter initial(cfg);
-    initial.AddBlock({1, {0.0, 0.0, 60.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
-    initial.AddBlock({2, {240.0, 0.0, 300.0, 40.0}, {{2, 0.0, 0.5, kLeft}}});
-    initial.AddBlock({3, {120.0, 120.0, 180.0, 160.0}, {}});
-    initial.AddConnector({1, 1, 1, 2, 2});
-
-    AsyncLocalRouter ar(std::move(initial));
-    ar.StartAll();
-    drain(&ar);
-    CHECK(ar.view().route(1).status == Status::kValid);
-
-    ar.set_reroute_third_party_blocked(true);
-    ar.Move({{3, {120.0, 0.0, 180.0, 40.0}}});
-    drain(&ar);
-    CHECK(ar.view().route(1).status == Status::kValid);
-    CHECK(ar.view().route(1).points.size() >= 4);
   }
 }
 
@@ -1551,40 +1490,6 @@ void TestExportRegionToSvgUtf8Path() {
   std::filesystem::remove(target);
 }
 
-void TestLocalNudgeThirdPartySegmentsLookup() {
-  Config cfg;
-  cfg.buffer = 6.0;
-  cfg.nudge_distance = 12.0;
-  cfg.reroute_third_party_blocked = true;
-  cfg.enable_channel_nudging = true;
-  LocalOrthogonalRouter r(cfg);
-
-  // Passing long-span wire whose endpoints sit at x = -2000 and x = 2000, so
-  // its vertical middle segment at x = 30 passes through a local corridor far
-  // from both endpoint blocks.
-  r.AddBlock({1, {-2060.0, 0.0, -1940.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
-  r.AddBlock({2, {2000.0, 200.0, 2060.0, 240.0}, {{2, 0.0, 0.5, kLeft}}});
-  r.AddConnector({1, 1, 1, 2, 2});
-  r.RouteAllParallel(1);
-  CHECK(r.route(1).status == Status::kValid);
-  CHECK(r.route(1).points.size() == 4);
-  const std::vector<Point> long_before = r.route(1).points;
-  const double long_mid_x = long_before[1].x;
-  CHECK(std::abs(long_mid_x - 30.0) <= 1e-6);
-
-  // Local wire whose default midline also lands on x = 30.0.
-  r.AddBlock({3, {-60.0, 60.0, 0.0, 100.0}, {{1, 1.0, 0.5, kRight}}});
-  r.AddBlock({4, {60.0, 120.0, 120.0, 160.0}, {{2, 0.0, 0.5, kLeft}}});
-  r.AddConnector({2, 3, 1, 4, 2});
-  r.RouteConnector(2);
-
-  CHECK(r.route(1).points == long_before);
-  CHECK(r.route(2).status == Status::kValid);
-  CHECK(r.route(2).points.size() == 4);
-  CHECK(std::abs(r.route(2).points[1].x - long_mid_x) >=
-        cfg.nudge_distance - 1e-3);
-}
-
 void TestRestoreRouteEndpointValidation() {
   // 1. Sync router downgrades misaligned or short kValid routes to kPending.
   {
@@ -1684,7 +1589,8 @@ int main(int argc, char** argv) {
       {"AdaptiveWindowExpansion", localroute::TestExpansion},
       {"OverlappingBlocksFallback", localroute::TestOverlap},
       {"ParallelColdStartDeterminism", localroute::TestParallel},
-      {"FastReuseAndThirdPartyObstruction", localroute::TestFastAndObstruction},
+      {"FastReuseAndNoThirdPartyReroute",
+       localroute::TestFastReuseAndNoThirdPartyReroute},
       {"AsyncDiscardsStaleResults", localroute::TestAsyncRouting},
       {"LazyHananAStarBoundaryCases", localroute::TestBoundaryCases},
       {"ChannelNudgingParallelBundle",
@@ -1707,10 +1613,8 @@ int main(int argc, char** argv) {
        localroute::TestSharedTrunkSegmentDragNoNeighborPush},
       {"ChannelNudgingElasticSpacing",
        localroute::TestChannelNudgingElasticSpacing},
-      {"SegmentIndexStateMachineAndShrink",
-       localroute::TestSegmentIndexStateMachineAndShrink},
-      {"AsyncThirdPartySegmentsSync",
-       localroute::TestAsyncThirdPartySegmentsSync},
+      {"RouteStateMachineAndNudgeShrink",
+       localroute::TestRouteStateMachineAndNudgeShrink},
       {"AsyncRestorePendingRouteConverges",
        localroute::TestAsyncRestorePendingRouteConverges},
       {"AsyncLargeBatchZeroDisturbance",
@@ -1720,8 +1624,6 @@ int main(int argc, char** argv) {
       {"SameBlockSelfLoopWithBuffer",
        localroute::TestSameBlockSelfLoopWithBuffer},
       {"ExportRegionToSvgUtf8Path", localroute::TestExportRegionToSvgUtf8Path},
-      {"LocalNudgeThirdPartySegmentsLookup",
-       localroute::TestLocalNudgeThirdPartySegmentsLookup},
       {"RestoreRouteEndpointValidation",
        localroute::TestRestoreRouteEndpointValidation},
       {"SpatialGridCrossRegionDuplicateCheck",

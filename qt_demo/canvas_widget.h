@@ -24,6 +24,7 @@ class CanvasWidget : public QWidget {
 
  public:
   enum class RouteMode { kAsync, kSync };
+  enum class CrossingStyle { kHop, kGap, kNone };
 
   explicit CanvasWidget(QWidget* parent = nullptr);
   ~CanvasWidget() override;
@@ -32,10 +33,9 @@ class CanvasWidget : public QWidget {
   void LoadPresetParallelBundle();
   void LoadPresetCascade();
   void SetRouteMode(RouteMode mode);
-  void SetRerouteThirdPartyBlocked(bool enabled);
   void SetEnableChannelNudging(bool enabled);
   void SetHighlightFallback(bool enabled);
-  void SetShowLineHops(bool enabled);
+  void SetCrossingStyle(CrossingStyle style);
   std::vector<localroute::Id> AutoRouteSelection();
   void RouteAll();
   void FitAll();
@@ -62,10 +62,9 @@ class CanvasWidget : public QWidget {
   unsigned block_count() const { return current_block_count_; }
   unsigned conn_count() const { return current_conn_count_; }
   RouteMode route_mode() const { return mode_; }
-  bool reroute_third_party_blocked() const { return third_party_reroute_; }
   bool enable_channel_nudging() const { return channel_nudging_; }
   bool highlight_fallback() const { return highlight_fallback_; }
-  bool show_line_hops() const { return show_line_hops_; }
+  CrossingStyle crossing_style() const { return crossing_style_; }
   std::size_t selected_block_count() const { return selected_blocks_.size(); }
   bool has_selected_conn() const { return has_selected_conn_; }
   const localroute::LocalOrthogonalRouter& router_view() const {
@@ -195,11 +194,10 @@ class CanvasWidget : public QWidget {
                           bool* out_is_vertical) const;
   void DrawHud(QPainter* painter);
 
-  RouteMode mode_ = RouteMode::kAsync;
-  bool third_party_reroute_ = false;
+  RouteMode mode_ = RouteMode::kSync;
   bool channel_nudging_ = true;
   bool highlight_fallback_ = false;
-  bool show_line_hops_ = true;
+  CrossingStyle crossing_style_ = CrossingStyle::kHop;
   unsigned current_block_count_ = 0;
   unsigned current_conn_count_ = 0;
   localroute::Id next_block_id_ = 1;
