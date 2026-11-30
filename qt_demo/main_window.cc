@@ -191,19 +191,19 @@ MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
           this, &MainWindow::OnModeChanged);
   connect(crossing_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
           this, &MainWindow::OnCrossingStyleChanged);
-  connect(nudging_check_, &QCheckBox::toggled, this,
-          &MainWindow::OnChannelNudgingToggled);
-  connect(highlight_fallback_check_, &QCheckBox::toggled, this,
-          &MainWindow::OnHighlightFallbackToggled);
-  connect(undo_btn_, &QPushButton::clicked, this, &MainWindow::OnUndoClicked);
-  connect(redo_btn_, &QPushButton::clicked, this, &MainWindow::OnRedoClicked);
+  connect(nudging_check_, &QCheckBox::toggled, canvas_,
+          &CanvasWidget::SetEnableChannelNudging);
+  connect(highlight_fallback_check_, &QCheckBox::toggled, canvas_,
+          &CanvasWidget::SetHighlightFallback);
+  connect(undo_btn_, &QPushButton::clicked, canvas_, &CanvasWidget::Undo);
+  connect(redo_btn_, &QPushButton::clicked, canvas_, &CanvasWidget::Redo);
   connect(fit_btn, &QPushButton::clicked, canvas_, &CanvasWidget::FitAll);
   connect(reset_btn, &QPushButton::clicked, canvas_,
           &CanvasWidget::ResetLocalView);
   connect(route_all_btn, &QPushButton::clicked, canvas_,
           &CanvasWidget::RouteAll);
-  connect(auto_route_btn_, &QPushButton::clicked, this,
-          &MainWindow::OnAutoRouteClicked);
+  connect(auto_route_btn_, &QPushButton::clicked, canvas_,
+          &CanvasWidget::AutoRouteSelection);
   connect(export_svg_btn, &QPushButton::clicked, this,
           &MainWindow::OnExportSvgClicked);
   connect(canvas_, &CanvasWidget::StatusChanged, this,
@@ -329,20 +329,6 @@ void MainWindow::OnCrossingStyleChanged(int index) {
       crossing_combo_->itemData(index).toInt());
   canvas_->SetCrossingStyle(style);
 }
-
-void MainWindow::OnChannelNudgingToggled(bool checked) {
-  canvas_->SetEnableChannelNudging(checked);
-}
-
-void MainWindow::OnHighlightFallbackToggled(bool checked) {
-  canvas_->SetHighlightFallback(checked);
-}
-
-void MainWindow::OnAutoRouteClicked() { (void)canvas_->AutoRouteSelection(); }
-
-void MainWindow::OnUndoClicked() { (void)canvas_->Undo(); }
-
-void MainWindow::OnRedoClicked() { (void)canvas_->Redo(); }
 
 void MainWindow::OnExportSvgClicked() {
   const QString path = QFileDialog::getSaveFileName(

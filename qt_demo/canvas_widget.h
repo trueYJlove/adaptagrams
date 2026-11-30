@@ -200,6 +200,15 @@ class CanvasWidget : public QWidget {
   void RemoveConnectorIncremental(localroute::Id cid);
   void RefreshAfterIncrementalEdit();
   void RefreshWorldBounds();
+  static void FillCachedRouteEntry(
+      const localroute::Conn& c,
+      const std::unordered_map<localroute::Id, localroute::Block>& blocks,
+      const std::unordered_map<localroute::Id, localroute::Route>& routes,
+      CachedRoute* entry);
+  void EnsureAsyncTimerRunning();
+  void ClearSelectedConn();
+  void RestoreRoutesBatch(
+      const std::vector<std::pair<localroute::Id, localroute::Route>>& routes);
   void RebuildRouteCache();
   void AddRouteCacheEntry(localroute::Id conn_id);
   void RemoveRouteCacheEntry(localroute::Id conn_id);

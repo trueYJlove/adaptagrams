@@ -41,6 +41,45 @@ void AsyncLocalRouter::FlushCoalescedEditsLocked() {
   edits_.clear();
 }
 
+void AsyncLocalRouter::ClearFullWaveIfIdleLocked() {
+  if (pending_.empty()) {
+    full_wave_pending_ = false;
+  }
+}
+
+void AsyncLocalRouter::EraseConnStateLocked(Id cid) {
+  pending_.erase(cid);
+  gesture_.erase(cid);
+  priority_.erase(cid);
+  nudged_.erase(cid);
+  dirty_for_nudge_.erase(cid);
+  dirty_priority_for_nudge_.erase(cid);
+}
+
+void AsyncLocalRouter::ClearConnOverrideStateLocked(Id cid) {
+  pending_.erase(cid);
+  gesture_.erase(cid);
+  nudged_.erase(cid);
+  dirty_for_nudge_.erase(cid);
+  dirty_priority_for_nudge_.erase(cid);
+}
+
+void AsyncLocalRouter::EnqueuePendingConnLocked(Id cid) {
+  pending_.insert(cid);
+  nudged_.erase(cid);
+  if (priority_.count(cid)) {
+    priority_nudged_ = false;
+  }
+}
+
+void AsyncLocalRouter::PushSetRouteOpLocked(Id cid, Route route) {
+  PendingOp op;
+  op.kind = PendingOp::Kind::kSetRoute;
+  op.id = cid;
+  op.route = std::move(route);
+  pending_ops_.push_back(std::move(op));
+}
+
 void AsyncLocalRouter::StartAll() {
   std::set<Id> all;
   for (const auto& entry : model_.conns_) {
@@ -112,16 +151,9 @@ void AsyncLocalRouter::RemoveBlock(Id id) {
   op.id = id;
   pending_ops_.push_back(std::move(op));
   for (Id cid : removed_conns) {
-    pending_.erase(cid);
-    gesture_.erase(cid);
-    priority_.erase(cid);
-    nudged_.erase(cid);
-    dirty_for_nudge_.erase(cid);
-    dirty_priority_for_nudge_.erase(cid);
+    EraseConnStateLocked(cid);
   }
-  if (pending_.empty()) {
-    full_wave_pending_ = false;
-  }
+  ClearFullWaveIfIdleLocked();
   Refresh();
 }
 
@@ -136,11 +168,7 @@ void AsyncLocalRouter::AddConnector(Conn conn) {
   op.id = conn.id;
   op.conn = conn;
   pending_ops_.push_back(std::move(op));
-  pending_.insert(conn.id);
-  nudged_.erase(conn.id);
-  if (priority_.count(conn.id)) {
-    priority_nudged_ = false;
-  }
+  EnqueuePendingConnLocked(conn.id);
   Refresh();
 }
 
@@ -152,15 +180,8 @@ void AsyncLocalRouter::RemoveConnector(Id id) {
   op.kind = PendingOp::Kind::kRemoveConnector;
   op.id = id;
   pending_ops_.push_back(std::move(op));
-  pending_.erase(id);
-  if (pending_.empty()) {
-    full_wave_pending_ = false;
-  }
-  gesture_.erase(id);
-  priority_.erase(id);
-  nudged_.erase(id);
-  dirty_for_nudge_.erase(id);
-  dirty_priority_for_nudge_.erase(id);
+  EraseConnStateLocked(id);
+  ClearFullWaveIfIdleLocked();
   Refresh();
 }
 
@@ -190,30 +211,15 @@ std::vector<Id> AsyncLocalRouter::UpdateBlockPins(Id block_id, Rect new_rect,
   pending_ops_.push_back(std::move(op));
 
   for (Id cid : removed_conns) {
-    pending_.erase(cid);
-    gesture_.erase(cid);
-    priority_.erase(cid);
-    nudged_.erase(cid);
-    dirty_for_nudge_.erase(cid);
-    dirty_priority_for_nudge_.erase(cid);
+    EraseConnStateLocked(cid);
   }
   for (Id cid : surviving) {
-    pending_.insert(cid);
-    nudged_.erase(cid);
-    if (priority_.count(cid)) {
-      priority_nudged_ = false;
-    }
+    EnqueuePendingConnLocked(cid);
   }
   for (Id cid : extra_dirty) {
-    pending_.insert(cid);
-    nudged_.erase(cid);
-    if (priority_.count(cid)) {
-      priority_nudged_ = false;
-    }
+    EnqueuePendingConnLocked(cid);
   }
-  if (pending_.empty()) {
-    full_wave_pending_ = false;
-  }
+  ClearFullWaveIfIdleLocked();
   Refresh();
   return surviving;
 }
@@ -225,26 +231,16 @@ void AsyncLocalRouter::RestoreRoute(Id conn_id, Route route) {
   model_.dirty_.erase(conn_id);
   std::lock_guard<std::mutex> lock(mutex_);
   FlushCoalescedEditsLocked();
-  gesture_.erase(conn_id);
-  nudged_.erase(conn_id);
-  dirty_for_nudge_.erase(conn_id);
-  dirty_priority_for_nudge_.erase(conn_id);
+  ClearConnOverrideStateLocked(conn_id);
   if (is_pending) {
-    pending_.insert(conn_id);
     if (priority_.count(conn_id)) {
       priority_nudged_ = false;
     }
+    pending_.insert(conn_id);
   } else {
-    pending_.erase(conn_id);
-    if (pending_.empty()) {
-      full_wave_pending_ = false;
-    }
+    ClearFullWaveIfIdleLocked();
   }
-  PendingOp op;
-  op.kind = PendingOp::Kind::kSetRoute;
-  op.id = conn_id;
-  op.route = std::move(copy);
-  pending_ops_.push_back(std::move(op));
+  PushSetRouteOpLocked(conn_id, std::move(copy));
   Refresh();
 }
 
@@ -341,20 +337,10 @@ bool AsyncLocalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
   std::lock_guard<std::mutex> lock(mutex_);
   FlushCoalescedEditsLocked();
   for (Id cid : changed) {
-    pending_.erase(cid);
-    gesture_.erase(cid);
-    nudged_.erase(cid);
-    dirty_for_nudge_.erase(cid);
-    dirty_priority_for_nudge_.erase(cid);
-    PendingOp op;
-    op.kind = PendingOp::Kind::kSetRoute;
-    op.id = cid;
-    op.route = model_.route(cid);
-    pending_ops_.push_back(std::move(op));
+    ClearConnOverrideStateLocked(cid);
+    PushSetRouteOpLocked(cid, model_.route(cid));
   }
-  if (pending_.empty()) {
-    full_wave_pending_ = false;
-  }
+  ClearFullWaveIfIdleLocked();
   Refresh();
   if (changed_out) {
     *changed_out = std::move(changed);
@@ -371,23 +357,13 @@ std::vector<Id> AsyncLocalRouter::AutoRouteConnectors(
   std::lock_guard<std::mutex> lock(mutex_);
   FlushCoalescedEditsLocked();
   for (Id cid : changed) {
-    pending_.erase(cid);
-    gesture_.erase(cid);
-    nudged_.erase(cid);
-    dirty_for_nudge_.erase(cid);
-    dirty_priority_for_nudge_.erase(cid);
+    ClearConnOverrideStateLocked(cid);
     const auto rit = model_.routes_.find(cid);
     if (rit != model_.routes_.end()) {
-      PendingOp op;
-      op.kind = PendingOp::Kind::kSetRoute;
-      op.id = cid;
-      op.route = rit->second;
-      pending_ops_.push_back(std::move(op));
+      PushSetRouteOpLocked(cid, rit->second);
     }
   }
-  if (pending_.empty()) {
-    full_wave_pending_ = false;
-  }
+  ClearFullWaveIfIdleLocked();
   Refresh();
   return changed;
 }
@@ -506,11 +482,7 @@ std::size_t AsyncLocalRouter::Poll(std::size_t max_results,
       for (Id cid : nudged) {
         const auto rit = model_.routes_.find(cid);
         if (rit != model_.routes_.end()) {
-          PendingOp op;
-          op.kind = PendingOp::Kind::kSetRoute;
-          op.id = cid;
-          op.route = rit->second;
-          pending_ops_.push_back(std::move(op));
+          PushSetRouteOpLocked(cid, rit->second);
         }
       }
     }

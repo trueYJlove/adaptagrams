@@ -22,12 +22,7 @@ class MainWindow : public QMainWindow {
  private slots:
   void OnScaleChanged(int index);
   void OnModeChanged(int index);
-  void OnChannelNudgingToggled(bool checked);
-  void OnHighlightFallbackToggled(bool checked);
   void OnCrossingStyleChanged(int index);
-  void OnAutoRouteClicked();
-  void OnUndoClicked();
-  void OnRedoClicked();
   void OnExportSvgClicked();
   void OnClearCanvas();
   void OnPortSpinChanged();

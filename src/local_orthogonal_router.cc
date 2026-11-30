@@ -64,6 +64,18 @@ void CheckBox(Rect a) {
   }
 }
 
+std::set<Id> ValidatePins(const std::vector<Pin>& pins) {
+  std::set<Id> seen;
+  for (const auto& p : pins) {
+    if (!p.id || p.id == 2147483647u ||
+        !(p.x >= 0.0 && p.x <= 1.0 && p.y >= 0.0 && p.y <= 1.0) || !p.dirs ||
+        (p.dirs & ~15u) || !seen.insert(p.id).second) {
+      throw std::invalid_argument("invalid pin");
+    }
+  }
+  return seen;
+}
+
 bool CanExit(Point end, Point next, Rect own, Rect buffered) {
   return !buffered.Inside(next) &&
          (own.Inside(end) || !Crosses(end, next, own));
@@ -365,14 +377,7 @@ LocalOrthogonalRouter::LocalOrthogonalRouter(
 
 void LocalOrthogonalRouter::AddBlock(Block block) {
   CheckBox(block.rect);
-  std::set<Id> seen;
-  for (const auto& p : block.pins) {
-    if (!p.id || p.id == 2147483647u ||
-        !(p.x >= 0.0 && p.x <= 1.0 && p.y >= 0.0 && p.y <= 1.0) || !p.dirs ||
-        (p.dirs & ~15u) || !seen.insert(p.id).second) {
-      throw std::invalid_argument("invalid pin");
-    }
-  }
+  (void)ValidatePins(block.pins);
   index_.Insert(block.id, block.rect);
   const Id id = block.id;
   blocks_.emplace(id, std::move(block));
@@ -990,14 +995,7 @@ std::vector<Id> LocalOrthogonalRouter::UpdateBlockPins(
   (void)blocks_.at(block_id);
   CheckBox(new_rect);
   index_.Check(new_rect);
-  std::set<Id> seen;
-  for (const auto& p : new_pins) {
-    if (!p.id || p.id == 2147483647u ||
-        !(p.x >= 0.0 && p.x <= 1.0 && p.y >= 0.0 && p.y <= 1.0) || !p.dirs ||
-        (p.dirs & ~15u) || !seen.insert(p.id).second) {
-      throw std::invalid_argument("invalid pin");
-    }
-  }
+  const std::set<Id> seen = ValidatePins(new_pins);
 
   index_.Update(block_id, new_rect);
   Block& blk = blocks_.at(block_id);

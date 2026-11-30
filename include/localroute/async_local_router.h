@@ -73,6 +73,11 @@ class AsyncLocalRouter {
   void Run(LocalOrthogonalRouter snapshot);
   void Refresh();                    // Must be called with mutex_ held.
   void FlushCoalescedEditsLocked();  // Must be called with mutex_ held.
+  void ClearFullWaveIfIdleLocked();  // Must be called with mutex_ held.
+  void EraseConnStateLocked(Id cid);
+  void ClearConnOverrideStateLocked(Id cid);
+  void EnqueuePendingConnLocked(Id cid);
+  void PushSetRouteOpLocked(Id cid, Route route);
 
   LocalOrthogonalRouter model_;
   std::mutex mutex_;
