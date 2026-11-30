@@ -3344,6 +3344,7 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
     std::sort(vis_h.begin(), vis_h.end(),
               [](const VisHSeg& a, const VisHSeg& b) { return a.y < b.y; });
     std::vector<std::pair<double, double>> gaps;
+    std::vector<std::pair<double, double>> merged;
     for (const VisVSeg& v : vis_v) {
       QVector<QLineF>* dst = bucket_lines(v.bucket);
       if (v.y1 - v.y0 <= 2.0 * gap_r || vis_h.empty()) {
@@ -3372,7 +3373,7 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
         continue;
       }
       std::sort(gaps.begin(), gaps.end());
-      std::vector<std::pair<double, double>> merged;
+      merged.clear();
       merged.reserve(gaps.size());
       for (const auto& g : gaps) {
         if (merged.empty() || g.first > merged.back().second + min_stub) {
