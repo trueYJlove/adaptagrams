@@ -9,7 +9,6 @@
 #include <array>
 #include <cstddef>
 #include <deque>
-#include <functional>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
@@ -97,8 +96,6 @@ class CanvasWidget : public QWidget {
   void StepSmokeMouseRelease(QPointF world_pos, Qt::MouseButton button,
                              Qt::KeyboardModifiers mods = Qt::NoModifier);
   void StepSmokeKeyPress(int key, Qt::KeyboardModifiers mods = Qt::NoModifier);
-  void StepSmokeKeyRelease(int key,
-                           Qt::KeyboardModifiers mods = Qt::NoModifier);
   void StepSmokeFocusOut();
   void StepSmokeContextMenu(QPointF world_pos);
   bool StepSmokeHitTestWire(QPointF world_pos,

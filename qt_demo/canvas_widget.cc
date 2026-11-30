@@ -1745,11 +1745,6 @@ void CanvasWidget::StepSmokeKeyPress(int key, Qt::KeyboardModifiers mods) {
   keyPressEvent(&ev);
 }
 
-void CanvasWidget::StepSmokeKeyRelease(int key, Qt::KeyboardModifiers mods) {
-  QKeyEvent ev(QEvent::KeyRelease, key, mods);
-  keyReleaseEvent(&ev);
-}
-
 void CanvasWidget::StepSmokeFocusOut() {
   QFocusEvent ev(QEvent::FocusOut);
   focusOutEvent(&ev);

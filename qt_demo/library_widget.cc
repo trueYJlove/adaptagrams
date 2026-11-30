@@ -113,9 +113,8 @@ void LibraryWidget::startDrag(Qt::DropActions /*supported_actions*/) {
 
   auto* drag = new QDrag(this);
   drag->setMimeData(mime);
-  BlockTemplate tmpl;
-  if (DecodeBlockTemplate(payload, &tmpl)) {
-    const QPixmap icon = RenderTemplateIcon(tmpl);
+  const QPixmap icon = item->icon().pixmap(iconSize());
+  if (!icon.isNull()) {
     drag->setPixmap(icon);
     drag->setHotSpot(QPoint(icon.width() / 2, icon.height() / 2));
   }
