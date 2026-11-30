@@ -528,7 +528,7 @@ std::size_t AsyncLocalRouter::PendingCount() {
 
 bool AsyncLocalRouter::NeedsPoll() {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (!pending_.empty() || !ready_.empty() ||
+  if (failure_ || !pending_.empty() || !ready_.empty() ||
       ready_generation_ != generation_ || !pending_ops_.empty() ||
       !edits_.empty()) {
     return true;

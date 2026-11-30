@@ -485,6 +485,105 @@ int main(int argc, char* argv[]) {
     throw std::runtime_error("smoke FIX-02 Ctrl+R/Alt+F modified viewport");
   }
 
+  // 7) focusOut and empty-space contextMenu during non-pan drag finalize drag
+  //    cleanly without freezing subsequent pointer interactions.
+  {
+    const localroute::Rect g1_start = canvas->router_view().block(g1).rect;
+    const QPointF p0 = block_center(g1);
+    canvas->StepSmokeMousePress(p0, Qt::LeftButton);
+    canvas->StepSmokeMouseMove(p0 + QPointF(15.0, 0.0));
+    canvas->StepSmokeFocusOut();
+    const QPointF p1 = block_center(g1);
+    canvas->StepSmokeMousePress(p1, Qt::LeftButton);
+    canvas->StepSmokeMouseMove(p1 + QPointF(10.0, 0.0));
+    canvas->StepSmokeMouseRelease(p1 + QPointF(10.0, 0.0), Qt::LeftButton);
+    if (std::abs(canvas->router_view().block(g1).rect.l - (g1_start.l + 25.0)) >
+        1e-6) {
+      throw std::runtime_error("smoke closing focusOut mid-drag stalled input");
+    }
+
+    const QPointF p2 = block_center(g1);
+    canvas->StepSmokeMousePress(p2, Qt::LeftButton);
+    canvas->StepSmokeMouseMove(p2 + QPointF(15.0, 0.0));
+    canvas->StepSmokeContextMenu(QPointF(-800.0, -800.0));
+    const QPointF p3 = block_center(g1);
+    canvas->StepSmokeMousePress(p3, Qt::LeftButton);
+    canvas->StepSmokeMouseMove(p3 + QPointF(10.0, 0.0));
+    canvas->StepSmokeMouseRelease(p3 + QPointF(10.0, 0.0), Qt::LeftButton);
+    if (std::abs(canvas->router_view().block(g1).rect.l - (g1_start.l + 50.0)) >
+        1e-6) {
+      throw std::runtime_error(
+          "smoke closing contextMenu mid-drag stalled input");
+    }
+  }
+
+  // 8) ctrl_dup_armed_ interrupted by Ctrl+Z disarms silently without
+  //    toggling block selection.
+  {
+    canvas->StepSmokeSelectBlocks({g1});
+    const QPointF c2 = block_center(g2);
+    canvas->StepSmokeMousePress(c2, Qt::LeftButton, Qt::ControlModifier);
+    canvas->StepSmokeKeyPress(Qt::Key_Z, Qt::ControlModifier);
+    if (canvas->selected_block_count() != 1u) {
+      throw std::runtime_error(
+          "smoke closing ctrl_dup_armed Undo toggled selection");
+    }
+  }
+
+  // 9) Single-wire selection -> click block -> Undo kAddItems / Redo
+  //    kDeleteItems never falsely sets has_selected_conn_.
+  {
+    const localroute::Id w_sel =
+        canvas->router_view().all_conns().begin()->first;
+    const auto& w_pts = canvas->router_view().route(w_sel).points;
+    if (w_pts.size() < 2) {
+      throw std::runtime_error("smoke closing wire points missing");
+    }
+    const QPointF w_mid(0.5 * (w_pts[0].x + w_pts[1].x),
+                        0.5 * (w_pts[0].y + w_pts[1].y));
+
+    // Redo kDeleteItems case:
+    (void)canvas->AddBlockFromTemplate(basic, QPointF(0.0, 260.0));
+    canvas->StepSmokeKeyPress(Qt::Key_Delete);
+    (void)canvas->StepSmokeUndo();
+    canvas->StepSmokeMousePress(w_mid, Qt::LeftButton);
+    canvas->StepSmokeMouseRelease(w_mid, Qt::LeftButton);
+    if (!canvas->has_selected_conn()) {
+      throw std::runtime_error("smoke closing failed to select single wire");
+    }
+    const QPointF c1_sel = block_center(g1);
+    canvas->StepSmokeMousePress(c1_sel, Qt::LeftButton);
+    canvas->StepSmokeMouseRelease(c1_sel, Qt::LeftButton);
+    if (canvas->has_selected_conn()) {
+      throw std::runtime_error(
+          "smoke closing clicking block did not clear wire selection");
+    }
+    (void)canvas->StepSmokeRedo();
+    if (canvas->has_selected_conn()) {
+      throw std::runtime_error(
+          "smoke closing Redo kDeleteItems falsely flipped has_selected_conn");
+    }
+
+    // Undo kAddItems case:
+    (void)canvas->AddBlockFromTemplate(basic, QPointF(0.0, 260.0));
+    canvas->StepSmokeMousePress(w_mid, Qt::LeftButton);
+    canvas->StepSmokeMouseRelease(w_mid, Qt::LeftButton);
+    if (!canvas->has_selected_conn()) {
+      throw std::runtime_error("smoke closing failed to reselect single wire");
+    }
+    canvas->StepSmokeMousePress(c1_sel, Qt::LeftButton);
+    canvas->StepSmokeMouseRelease(c1_sel, Qt::LeftButton);
+    if (canvas->has_selected_conn()) {
+      throw std::runtime_error(
+          "smoke closing block click failed to clear wire selection");
+    }
+    (void)canvas->StepSmokeUndo();
+    if (canvas->has_selected_conn()) {
+      throw std::runtime_error(
+          "smoke closing Undo kAddItems falsely flipped has_selected_conn");
+    }
+  }
+
   // Verify Stage 2 FIX-08: Async tail-nudge updates route_cache_ bounds and
   // hit-testing automatically via event loop and stops async_timer_ cleanly.
   canvas->SetRouteMode(CanvasWidget::RouteMode::kAsync);
@@ -525,7 +624,14 @@ int main(int argc, char* argv[]) {
                        0.5 * (rtB.points[1].y + rtB.points[2].y));
     localroute::Id hitA = 0;
     localroute::Id hitB = 0;
-    if (!canvas->StepSmokeHitTestWire(midA, &hitA) || hitA != wA ||
+    const localroute::Rect bA = canvas->StepSmokeCachedRouteBounds(wA);
+    const localroute::Rect bB = canvas->StepSmokeCachedRouteBounds(wB);
+    auto rect_covers = [](const localroute::Rect& r, const QPointF& p) {
+      return r.l - 1e-6 <= p.x() && p.x() <= r.r + 1e-6 &&
+             r.t - 1e-6 <= p.y() && p.y() <= r.b + 1e-6;
+    };
+    if (!rect_covers(bA, midA) || !rect_covers(bB, midB) ||
+        !canvas->StepSmokeHitTestWire(midA, &hitA) || hitA != wA ||
         !canvas->StepSmokeHitTestWire(midB, &hitB) || hitB != wB) {
       throw std::runtime_error(
           "smoke FIX-08 route_cache_ hit-test stale after async tail-nudge");

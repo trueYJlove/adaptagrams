@@ -1810,18 +1810,23 @@ void TestManualDragEdgeCases() {
     r.AddConnector({3, 5, 1, 6, 1});
     r.RouteAllParallel(1);
 
-    Route m2{Status::kValid, {{40.0, 20.0}, {200.0, 20.0}}};
+    Route m2;
+    m2.status = Status::kValid;
+    m2.points = {{40.0, 20.0}, {200.0, 20.0}};
     m2.method = RouteMethod::kReuse;
     m2.user_modified = true;
     r.RestoreRoute(1, m2);
 
-    Route m3{Status::kValid, {{40.0, 220.0}, {160.0, 220.0}, {160.0, 300.0}}};
+    Route m3;
+    m3.status = Status::kValid;
+    m3.points = {{40.0, 220.0}, {160.0, 220.0}, {160.0, 300.0}};
     m3.method = RouteMethod::kReuse;
     m3.user_modified = true;
     r.RestoreRoute(2, m3);
 
-    Route m4{Status::kValid,
-             {{40.0, 520.0}, {137.0, 520.0}, {137.0, 600.0}, {200.0, 600.0}}};
+    Route m4;
+    m4.status = Status::kValid;
+    m4.points = {{40.0, 520.0}, {137.0, 520.0}, {137.0, 600.0}, {200.0, 600.0}};
     m4.method = RouteMethod::kReuse;
     m4.user_modified = true;
     r.RestoreRoute(3, m4);
@@ -1922,11 +1927,7 @@ void TestGeometryDefenseCases() {
     const Conn c{1, 1, 1, 2, 1};
     const std::vector<Point> pts = LazyHananAStarSolver()->Solve(
         {cfg, c, obs_ptrs, false, nullptr, nullptr});
-    if (!pts.empty()) {
-      for (std::size_t j = 1; j < pts.size(); ++j) {
-        CHECK(pts[j - 1].x == pts[j].x || pts[j - 1].y == pts[j].y);
-      }
-    }
+    CHECK(pts.empty());
     r.AddConnector(c);
     r.RouteAllParallel(1);
     CHECK(r.route(1).status != Status::kFailed);
@@ -2075,15 +2076,11 @@ void TestChannelNudgingRollbackSafety() {
     r.AddBlock({11, {129.0, -10.0, 160.0, 12.00005}, {}});
 
     r.RouteAllParallel(1);
-    const Route a_orig{
-        Status::kValid,
-        {{40.0, 20.0}, {120.0, 20.0}, {120.0, 100.0}, {200.0, 100.0}},
-        0,
-        0,
-        0,
-        Outcome::kNone,
-        RouteMethod::kSimple,
-        false};
+    Route a_orig;
+    a_orig.status = Status::kValid;
+    a_orig.points = {
+        {40.0, 20.0}, {120.0, 20.0}, {120.0, 100.0}, {200.0, 100.0}};
+    a_orig.method = RouteMethod::kSimple;
     Route b_orig = a_orig;
     b_orig.points = {{40.0, 35.0}, {121.0, 35.0}, {121.0, 85.0}, {200.0, 85.0}};
     Route c_orig = a_orig;
@@ -2132,31 +2129,22 @@ void TestChannelNudgingRollbackSafety() {
     r.AddBlock({11, {129.5, -40.0, 160.0, -17.99995}, {}});
 
     r.RouteAllParallel(1);
-    Route a_orig{
-        Status::kValid,
-        {{40.0, -10.0}, {121.0, -10.0}, {121.0, 150.0}, {200.0, 150.0}},
-        0,
-        0,
-        0,
-        Outcome::kNone,
-        RouteMethod::kSimple,
-        false};
-    Route b_orig{Status::kValid,
-                 {{40.0, 35.0}, {129.0, 35.0}, {129.0, 100.0}, {200.0, 100.0}},
-                 0,
-                 0,
-                 0,
-                 Outcome::kNone,
-                 RouteMethod::kSimple,
-                 false};
-    Route f_fixed{Status::kValid,
-                  {{40.0, 95.0}, {132.0, 95.0}, {132.0, 40.0}, {200.0, 40.0}},
-                  0,
-                  0,
-                  0,
-                  Outcome::kNone,
-                  RouteMethod::kReuse,
-                  true};
+    Route a_orig;
+    a_orig.status = Status::kValid;
+    a_orig.points = {
+        {40.0, -10.0}, {121.0, -10.0}, {121.0, 150.0}, {200.0, 150.0}};
+    a_orig.method = RouteMethod::kSimple;
+    Route b_orig;
+    b_orig.status = Status::kValid;
+    b_orig.points = {
+        {40.0, 35.0}, {129.0, 35.0}, {129.0, 100.0}, {200.0, 100.0}};
+    b_orig.method = RouteMethod::kSimple;
+    Route f_fixed;
+    f_fixed.status = Status::kValid;
+    f_fixed.points = {
+        {40.0, 95.0}, {132.0, 95.0}, {132.0, 40.0}, {200.0, 40.0}};
+    f_fixed.method = RouteMethod::kReuse;
+    f_fixed.user_modified = true;
     r.RestoreRoute(1, a_orig);
     r.RestoreRoute(2, b_orig);
     r.RestoreRoute(3, f_fixed);
@@ -2201,28 +2189,21 @@ void TestChannelNudgingLargeBatchAndBandBoundary() {
     r.AddConnector({261, 601, 1, 602, 1});
     r.RouteAllParallel(1);
 
-    Route fixed_rt{Status::kValid,
-                   {{40.0, y_last + 30.0},
-                    {120.0, y_last + 30.0},
-                    {120.0, y_last + 90.0},
-                    {200.0, y_last + 90.0}},
-                   0,
-                   0,
-                   0,
-                   Outcome::kNone,
-                   RouteMethod::kReuse,
-                   true};
-    Route mut_last{Status::kValid,
-                   {{40.0, y_last + 20.0},
-                    {122.0, y_last + 20.0},
-                    {122.0, y_last + 100.0},
-                    {200.0, y_last + 100.0}},
-                   0,
-                   0,
-                   0,
-                   Outcome::kNone,
-                   RouteMethod::kSimple,
-                   false};
+    Route fixed_rt;
+    fixed_rt.status = Status::kValid;
+    fixed_rt.points = {{40.0, y_last + 30.0},
+                       {120.0, y_last + 30.0},
+                       {120.0, y_last + 90.0},
+                       {200.0, y_last + 90.0}};
+    fixed_rt.method = RouteMethod::kReuse;
+    fixed_rt.user_modified = true;
+    Route mut_last;
+    mut_last.status = Status::kValid;
+    mut_last.points = {{40.0, y_last + 20.0},
+                       {122.0, y_last + 20.0},
+                       {122.0, y_last + 100.0},
+                       {200.0, y_last + 100.0}};
+    mut_last.method = RouteMethod::kSimple;
     r.RestoreRoute(261, fixed_rt);
     r.RestoreRoute(260, mut_last);
 
@@ -2260,27 +2241,20 @@ void TestChannelNudgingLargeBatchAndBandBoundary() {
 
     for (int i = 0; i < 4; ++i) {
       const double y_off = static_cast<double>(i) * 5.0;
-      Route f{Status::kValid,
-              {{40.0, y_off + 10.0},
-               {fixed_xs[i], y_off + 10.0},
-               {fixed_xs[i], 130.0 + y_off},
-               {200.0, 130.0 + y_off}},
-              0,
-              0,
-              0,
-              Outcome::kNone,
-              RouteMethod::kReuse,
-              true};
+      Route f;
+      f.status = Status::kValid;
+      f.points = {{40.0, y_off + 10.0},
+                  {fixed_xs[i], y_off + 10.0},
+                  {fixed_xs[i], 130.0 + y_off},
+                  {200.0, 130.0 + y_off}};
+      f.method = RouteMethod::kReuse;
+      f.user_modified = true;
       r.RestoreRoute(static_cast<Id>(1 + i), f);
     }
-    Route m{Status::kValid,
-            {{40.0, 35.0}, {145.0, 35.0}, {145.0, 155.0}, {200.0, 155.0}},
-            0,
-            0,
-            0,
-            Outcome::kNone,
-            RouteMethod::kSimple,
-            false};
+    Route m;
+    m.status = Status::kValid;
+    m.points = {{40.0, 35.0}, {145.0, 35.0}, {145.0, 155.0}, {200.0, 155.0}};
+    m.method = RouteMethod::kSimple;
     r.RestoreRoute(5, m);
 
     ChannelNudger::Nudge(&r, {5}, false);
@@ -2289,7 +2263,8 @@ void TestChannelNudgingLargeBatchAndBandBoundary() {
   }
 
   // (c) Obstacle straddling group.coord0 collapses corridor cleanly without
-  //     pushing routes into the obstacle.
+  //     pushing routes into the obstacle (both pure-mutable and
+  //     fixed-conflict).
   {
     Config cfg;
     cfg.buffer = 8.0;
@@ -2305,24 +2280,43 @@ void TestChannelNudgingLargeBatchAndBandBoundary() {
     r.AddBlock({4, {200.0, 70.0, 240.0, 110.0}, {{1, 0.0, 0.5, kLeft}}});
     r.AddConnector({2, 3, 1, 4, 1});
 
+    r.RouteAllParallel(1);
+    Route rt1;
+    rt1.status = Status::kValid;
+    rt1.points = {{40.0, 20.0}, {120.0, 20.0}, {120.0, 100.0}, {200.0, 100.0}};
+    rt1.method = RouteMethod::kSimple;
+    Route rt2;
+    rt2.status = Status::kValid;
+    rt2.points = {{40.0, 30.0}, {120.0, 30.0}, {120.0, 90.0}, {200.0, 90.0}};
+    rt2.method = RouteMethod::kSimple;
+    r.RestoreRoute(1, rt1);
+    r.RestoreRoute(2, rt2);
+
+    // Add straddling obstacle AFTER routes are placed at x = 120.0 so
+    // obs.Pad(8.0) covers [107, 133], strictly straddling group.coord0 = 120.0.
     const Rect obs_rect{115.0, 50.0, 125.0, 70.0};
     r.AddBlock({10, obs_rect, {}});
-    r.RouteAllParallel(1);
 
-    const std::vector<Point> pts1 = r.route(1).points;
-    const std::vector<Point> pts2 = r.route(2).points;
-    ChannelNudger::Nudge(&r, {1, 2}, false);
-    for (Id cid : {1u, 2u}) {
-      const Route& rt = r.route(cid);
-      CHECK(rt.status == Status::kValid);
-      for (std::size_t j = 1; j < rt.points.size(); ++j) {
-        const Rect seg = Box(rt.points[j - 1], rt.points[j]);
-        CHECK(!(seg.r > obs_rect.l && seg.l < obs_rect.r &&
-                seg.b > obs_rect.t && seg.t < obs_rect.b));
-      }
-    }
-    (void)pts1;
-    (void)pts2;
+    const std::vector<Id> changed_balanced =
+        ChannelNudger::Nudge(&r, {1, 2}, false);
+    CHECK(changed_balanced.empty());
+    CHECK(r.route(1).points == rt1.points);
+    CHECK(r.route(2).points == rt2.points);
+
+    // Fixed-conflict path against straddling obstacle also collapses safely.
+    r.AddBlock({5, {0.0, 15.0, 40.0, 55.0}, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({6, {200.0, 75.0, 240.0, 115.0}, {{1, 0.0, 0.5, kLeft}}});
+    r.AddConnector({3, 5, 1, 6, 1});
+    Route rt3;
+    rt3.status = Status::kValid;
+    rt3.points = {{40.0, 35.0}, {124.0, 35.0}, {124.0, 95.0}, {200.0, 95.0}};
+    rt3.method = RouteMethod::kReuse;
+    rt3.user_modified = true;
+    r.RestoreRoute(3, rt3);
+    const std::vector<Id> changed_fixed = ChannelNudger::Nudge(&r, {1}, false);
+    CHECK(changed_fixed.empty());
+    CHECK(r.route(1).points == rt1.points);
+    CHECK(r.route(3).points == rt3.points);
   }
 }
 
@@ -2549,12 +2543,14 @@ void TestAsyncRemovePinAndException() {
         ar.Poll();
       } catch (const std::runtime_error& e) {
         CHECK(std::string(e.what()) == "simulated solver boom");
+        CHECK(ar.NeedsPoll());
         caught = true;
         break;
       }
       std::this_thread::sleep_for(1ms);
     }
     CHECK(caught);
+    CHECK(ar.NeedsPoll());
   }
 }
 

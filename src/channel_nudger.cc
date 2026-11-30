@@ -1013,8 +1013,9 @@ void NudgeAxis(
 
           if (mutable_set.count(cid) && !rejected_conns.count(cid)) {
             const Route& route = routes->at(cid);
+            const std::size_t expected_edits = e_end - e_start;
             std::vector<std::pair<const MiddleSegment*, double>> valid_edits;
-            valid_edits.reserve(e_end - e_start);
+            valid_edits.reserve(expected_edits);
             for (std::size_t ei = e_start; ei < e_end; ++ei) {
               const MiddleSegment* s = edits_src[ei].first;
               const std::size_t idx = s->seg_idx;
@@ -1031,7 +1032,9 @@ void NudgeAxis(
                 }
               }
             }
-            if (!valid_edits.empty()) {
+            if (valid_edits.size() < expected_edits) {
+              newly_rejected.push_back(cid);
+            } else {
               std::vector<Point> candidate = route.points;
               for (const auto& ed : valid_edits) {
                 const std::size_t idx = ed.first->seg_idx;

@@ -100,6 +100,7 @@ class CanvasWidget : public QWidget {
   void StepSmokeKeyRelease(int key,
                            Qt::KeyboardModifiers mods = Qt::NoModifier);
   void StepSmokeFocusOut();
+  void StepSmokeContextMenu(QPointF world_pos);
   bool StepSmokeHitTestWire(QPointF world_pos,
                             localroute::Id* out_conn_id) const;
   localroute::Rect StepSmokeCachedRouteBounds(localroute::Id conn_id) const;
