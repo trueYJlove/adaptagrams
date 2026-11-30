@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <set>
 #include <tuple>
 #include <unordered_map>
@@ -61,6 +62,7 @@ struct TrackGroup {
 };
 
 struct TrackAnchor {
+  Id conn_id = 0;
   NetKey net;
   double coord = 0.0;
   double min_k = 0.0;
@@ -102,27 +104,79 @@ bool CrossesOrthoPrimVert(double h_prim0, double h_prim1, double h_k,
 }
 
 int CountGroupCrossings(const TrackGroup& group, double cand_coord,
-                        const std::vector<const TrackAnchor*>& anchors) {
+                        const TrackAnchor& anchor) {
+  if (anchor.net == group.net) {
+    return 0;
+  }
   int crossings = 0;
   for (const MiddleSegment* s : group.segs) {
-    for (const TrackAnchor* a : anchors) {
-      if (a->net == group.net) {
-        continue;
-      }
-      if (CrossesOrthoPrimVert(s->prev_prim, cand_coord, s->k_at_seg, a->coord,
-                               a->k_at_seg, a->k_at_next)) {
+    crossings +=
+        CrossesOrthoPrimVert(s->prev_prim, cand_coord, s->k_at_seg,
+                             anchor.coord, anchor.k_at_seg, anchor.k_at_next) +
+        CrossesOrthoPrimVert(cand_coord, s->next_prim, s->k_at_next,
+                             anchor.coord, anchor.k_at_seg, anchor.k_at_next) +
+        CrossesOrthoPrimVert(anchor.prev_prim, anchor.coord, anchor.k_at_seg,
+                             cand_coord, s->k_at_seg, s->k_at_next) +
+        CrossesOrthoPrimVert(anchor.coord, anchor.next_prim, anchor.k_at_next,
+                             cand_coord, s->k_at_seg, s->k_at_next);
+  }
+  return crossings;
+}
+
+int CountGroupCrossings(const TrackGroup& group, double cand_coord,
+                        const std::vector<const TrackAnchor*>& anchors) {
+  int crossings = 0;
+  for (const TrackAnchor* a : anchors) {
+    crossings += CountGroupCrossings(group, cand_coord, *a);
+  }
+  return crossings;
+}
+
+Rect RouteBounds(const std::vector<Point>& points) {
+  Rect bounds = Box(points.front(), points.front());
+  for (const Point& point : points) {
+    bounds.l = std::min(bounds.l, point.x);
+    bounds.t = std::min(bounds.t, point.y);
+    bounds.r = std::max(bounds.r, point.x);
+    bounds.b = std::max(bounds.b, point.y);
+  }
+  return bounds;
+}
+
+Rect UnionBounds(Rect a, Rect b) {
+  return {std::min(a.l, b.l), std::min(a.t, b.t), std::max(a.r, b.r),
+          std::max(a.b, b.b)};
+}
+
+int CountRouteCrossings(const std::vector<Point>& route_a,
+                        const std::vector<Point>& route_b) {
+  if (route_a.empty() || route_b.empty() ||
+      !RouteBounds(route_a).Intersects(RouteBounds(route_b))) {
+    return 0;
+  }
+  int crossings = 0;
+  for (std::size_t i = 1; i < route_a.size(); ++i) {
+    const Point a0 = route_a[i - 1];
+    const Point a1 = route_a[i];
+    const bool a_horiz =
+        std::abs(a0.y - a1.y) <= 1e-6 && std::abs(a0.x - a1.x) > 1e-6;
+    const bool a_vert =
+        std::abs(a0.x - a1.x) <= 1e-6 && std::abs(a0.y - a1.y) > 1e-6;
+    if (!a_horiz && !a_vert) {
+      continue;
+    }
+    for (std::size_t j = 1; j < route_b.size(); ++j) {
+      const Point b0 = route_b[j - 1];
+      const Point b1 = route_b[j];
+      const bool b_horiz =
+          std::abs(b0.y - b1.y) <= 1e-6 && std::abs(b0.x - b1.x) > 1e-6;
+      const bool b_vert =
+          std::abs(b0.x - b1.x) <= 1e-6 && std::abs(b0.y - b1.y) > 1e-6;
+      if (a_horiz && b_vert &&
+          CrossesOrthoPrimVert(a0.x, a1.x, a0.y, b0.x, b0.y, b1.y)) {
         ++crossings;
-      }
-      if (CrossesOrthoPrimVert(cand_coord, s->next_prim, s->k_at_next, a->coord,
-                               a->k_at_seg, a->k_at_next)) {
-        ++crossings;
-      }
-      if (CrossesOrthoPrimVert(a->prev_prim, a->coord, a->k_at_seg, cand_coord,
-                               s->k_at_seg, s->k_at_next)) {
-        ++crossings;
-      }
-      if (CrossesOrthoPrimVert(a->coord, a->next_prim, a->k_at_next, cand_coord,
-                               s->k_at_seg, s->k_at_next)) {
+      } else if (a_vert && b_horiz &&
+                 CrossesOrthoPrimVert(b0.x, b1.x, b0.y, a0.x, a0.y, a1.y)) {
         ++crossings;
       }
     }
@@ -601,10 +655,25 @@ void NudgeAxis(
     return;
   }
 
+  std::unique_ptr<SpatialGrid<Id>> route_bounds_index;
+  auto GetRouteBoundsIndex = [&]() -> SpatialGrid<Id>& {
+    if (!route_bounds_index) {
+      route_bounds_index = std::make_unique<SpatialGrid<Id>>(cfg.cell);
+      for (Id cid : participants) {
+        const auto route_it = routes->find(cid);
+        if (route_it != routes->end() && route_it->second.points.size() >= 2) {
+          route_bounds_index->Insert(cid, RouteBounds(route_it->second.points),
+                                     /*allow_overflow=*/true);
+        }
+      }
+    }
+    return *route_bounds_index;
+  };
+
   std::vector<TrackAnchor> base_fixed_anchors;
   for (const MiddleSegment& s : all_segs) {
     if (!s.is_mutable) {
-      base_fixed_anchors.push_back({s.net, s.coord, s.min_k, s.max_k,
+      base_fixed_anchors.push_back({s.conn_id, s.net, s.coord, s.min_k, s.max_k,
                                     s.prev_prim, s.next_prim, s.k_at_seg,
                                     s.k_at_next});
     }
@@ -691,9 +760,9 @@ void NudgeAxis(
               ctx.next_prim = PrimaryCoord(pts[ctx.seg_idx + 2], axis);
             }
           }
-          band_fixed_anchors.push_back({ctx.net, ctx.coord, ctx.min_k,
-                                        ctx.max_k, ctx.prev_prim, ctx.next_prim,
-                                        ctx.k_at_seg, ctx.k_at_next});
+          band_fixed_anchors.push_back(
+              {ctx.conn_id, ctx.net, ctx.coord, ctx.min_k, ctx.max_k,
+               ctx.prev_prim, ctx.next_prim, ctx.k_at_seg, ctx.k_at_next});
         }
         ctx.is_mutable = false;
         band_segs.push_back(ctx);
@@ -760,6 +829,70 @@ void NudgeAxis(
       std::vector<PlannedRoute> final_accepted;
       constexpr int kMaxClusterAttempts = 4;
 
+      auto reject_new_crossings = [&](std::vector<PlannedRoute>* planned,
+                                      std::vector<Id>* newly_rejected) {
+        SpatialGrid<Id>& route_index = GetRouteBoundsIndex();
+        std::unordered_set<Id> planned_ids;
+        planned_ids.reserve(planned->size());
+        for (const PlannedRoute& pr : *planned) {
+          planned_ids.insert(pr.cid);
+        }
+
+        bool revoked = true;
+        while (revoked && !planned->empty()) {
+          revoked = false;
+
+          for (auto it = planned->begin(); it != planned->end(); ++it) {
+            const Route& original = routes->at(it->cid);
+            const Conn& conn = conns.at(it->cid);
+            const NetKey net{conn.src, conn.sp};
+            bool crossing_increased = false;
+            const Rect candidate_bounds = RouteBounds(it->points);
+            const Rect compare_bounds =
+                UnionBounds(candidate_bounds, RouteBounds(original.points));
+            for (Id retained_id : route_index.Query(compare_bounds)) {
+              if (retained_id == it->cid || planned_ids.count(retained_id)) {
+                continue;
+              }
+              const Conn& retained_conn = conns.at(retained_id);
+              if (net == NetKey{retained_conn.src, retained_conn.sp}) {
+                continue;
+              }
+              const auto& retained = routes->at(retained_id).points;
+              if (CountRouteCrossings(it->points, retained) >
+                  CountRouteCrossings(original.points, retained)) {
+                crossing_increased = true;
+                break;
+              }
+            }
+            for (auto prior = planned->begin();
+                 !crossing_increased && prior != it; ++prior) {
+              const Conn& prior_conn = conns.at(prior->cid);
+              if (net == NetKey{prior_conn.src, prior_conn.sp}) {
+                continue;
+              }
+              const Route& prior_original = routes->at(prior->cid);
+              if (CountRouteCrossings(it->points, prior->points) >
+                  CountRouteCrossings(original.points, prior_original.points)) {
+                crossing_increased = true;
+              }
+            }
+            if (crossing_increased) {
+              const Id rejected_id = it->cid;
+              rejected_conns.insert(rejected_id);
+              if (std::find(newly_rejected->begin(), newly_rejected->end(),
+                            rejected_id) == newly_rejected->end()) {
+                newly_rejected->push_back(rejected_id);
+              }
+              planned_ids.erase(rejected_id);
+              planned->erase(it);
+              revoked = true;
+              break;
+            }
+          }
+        }
+      };
+
       for (int attempt = 0; attempt < kMaxClusterAttempts; ++attempt) {
         std::vector<TrackGroup> all_groups;
         std::vector<TrackAnchor> cluster_fixed_anchors = band_fixed_anchors;
@@ -767,7 +900,7 @@ void NudgeAxis(
           const MiddleSegment* s = &band_segs[k];
           if (s->is_mutable && rejected_conns.count(s->conn_id)) {
             cluster_fixed_anchors.push_back(
-                {s->net, s->coord, s->min_k, s->max_k, s->prev_prim,
+                {s->conn_id, s->net, s->coord, s->min_k, s->max_k, s->prev_prim,
                  s->next_prim, s->k_at_seg, s->k_at_next});
           }
           auto git = std::find_if(
@@ -786,6 +919,7 @@ void NudgeAxis(
 
         std::vector<TrackGroup> mutable_groups;
         std::vector<std::pair<const MiddleSegment*, double>> edits_src;
+        bool balanced_crossing_detected = false;
         std::vector<Id> stuck_conns;
         for (TrackGroup& g : all_groups) {
           ComputeGroupStats(&g);
@@ -905,6 +1039,29 @@ void NudgeAxis(
                   }
                 }
               }
+              std::unordered_set<Id> manual_fixed_ids;
+              manual_fixed_ids.reserve(cluster_fixed_anchors.size());
+              for (const TrackAnchor& a : cluster_fixed_anchors) {
+                const auto route_it = routes->find(a.conn_id);
+                if (route_it != routes->end() &&
+                    route_it->second.user_modified) {
+                  manual_fixed_ids.insert(a.conn_id);
+                }
+              }
+              for (std::size_t i = 0; i < m; ++i) {
+                for (const TrackAnchor& a : cluster_fixed_anchors) {
+                  const int candidate_crossings =
+                      CountGroupCrossings(mutable_groups[i], targets[i], a);
+                  const int original_crossings = CountGroupCrossings(
+                      mutable_groups[i], mutable_groups[i].coord0, a);
+                  if (candidate_crossings > original_crossings) {
+                    hits_fixed = true;
+                    if (manual_fixed_ids.count(a.conn_id)) {
+                      balanced_crossing_detected = true;
+                    }
+                  }
+                }
+              }
               if (!hits_fixed) {
                 for (std::size_t i = 0; i < m; ++i) {
                   for (const MiddleSegment* s : mutable_groups[i].segs) {
@@ -982,9 +1139,9 @@ void NudgeAxis(
                 } else if (dist_conflict) {
                   stuck_conns.push_back(s->conn_id);
                 }
-                occupied.push_back({g.net, chosen, s->min_k, s->max_k,
-                                    s->prev_prim, s->next_prim, s->k_at_seg,
-                                    s->k_at_next});
+                occupied.push_back({s->conn_id, g.net, chosen, s->min_k,
+                                    s->max_k, s->prev_prim, s->next_prim,
+                                    s->k_at_seg, s->k_at_next});
               }
             }
           }
@@ -1071,6 +1228,9 @@ void NudgeAxis(
           e_start = e_end;
         }
 
+        if (balanced_crossing_detected) {
+          reject_new_crossings(&round_accepted, &newly_rejected);
+        }
         if (newly_rejected.empty() && stuck_conns.empty()) {
           final_accepted = std::move(round_accepted);
           break;
@@ -1084,44 +1244,50 @@ void NudgeAxis(
         if (attempt + 1 == kMaxClusterAttempts) {
           // Fallback fixpoint: revoke any accepted candidate that collides
           // with a rejected connection's retained original track.
-          bool revoked = true;
-          while (revoked && !round_accepted.empty()) {
-            revoked = false;
-            std::vector<const MiddleSegment*> rej_segs;
-            for (std::size_t k = c_start; k < c_end; ++k) {
-              if (rejected_conns.count(band_segs[k].conn_id)) {
-                rej_segs.push_back(&band_segs[k]);
+          bool constraints_changed = true;
+          while (constraints_changed && !round_accepted.empty()) {
+            const std::size_t accepted_before = round_accepted.size();
+            bool revoked = true;
+            while (revoked && !round_accepted.empty()) {
+              revoked = false;
+              std::vector<const MiddleSegment*> rej_segs;
+              for (std::size_t k = c_start; k < c_end; ++k) {
+                if (rejected_conns.count(band_segs[k].conn_id)) {
+                  rej_segs.push_back(&band_segs[k]);
+                }
               }
-            }
-            for (auto it = round_accepted.begin();
-                 it != round_accepted.end();) {
-              bool conflict = false;
-              for (const auto& ed : it->edits) {
-                const MiddleSegment* s = ed.first;
-                for (const MiddleSegment* r : rej_segs) {
-                  if (s->net == r->net) {
-                    continue;
+              for (auto it = round_accepted.begin();
+                   it != round_accepted.end();) {
+                bool conflict = false;
+                for (const auto& ed : it->edits) {
+                  const MiddleSegment* s = ed.first;
+                  for (const MiddleSegment* r : rej_segs) {
+                    if (s->net == r->net) {
+                      continue;
+                    }
+                    if (IntervalsOverlap(s->min_k, s->max_k, r->min_k,
+                                         r->max_k) &&
+                        std::abs(ed.second - r->coord) <
+                            cfg.nudge_distance - 1e-3) {
+                      conflict = true;
+                      break;
+                    }
                   }
-                  if (IntervalsOverlap(s->min_k, s->max_k, r->min_k,
-                                       r->max_k) &&
-                      std::abs(ed.second - r->coord) <
-                          cfg.nudge_distance - 1e-3) {
-                    conflict = true;
+                  if (conflict) {
                     break;
                   }
                 }
                 if (conflict) {
-                  break;
+                  rejected_conns.insert(it->cid);
+                  it = round_accepted.erase(it);
+                  revoked = true;
+                } else {
+                  ++it;
                 }
               }
-              if (conflict) {
-                rejected_conns.insert(it->cid);
-                it = round_accepted.erase(it);
-                revoked = true;
-              } else {
-                ++it;
-              }
             }
+            reject_new_crossings(&round_accepted, &newly_rejected);
+            constraints_changed = round_accepted.size() < accepted_before;
           }
           final_accepted = std::move(round_accepted);
           break;
@@ -1131,7 +1297,14 @@ void NudgeAxis(
       for (PlannedRoute& pr : final_accepted) {
         Route& route = routes->at(pr.cid);
         if (!(pr.points == route.points)) {
+          if (route_bounds_index) {
+            route_bounds_index->Remove(pr.cid);
+          }
           route.points = std::move(pr.points);
+          if (route_bounds_index) {
+            route_bounds_index->Insert(pr.cid, RouteBounds(route.points),
+                                       /*allow_overflow=*/true);
+          }
           changed_out->insert(pr.cid);
         }
       }

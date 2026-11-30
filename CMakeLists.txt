@@ -64,6 +64,7 @@ if(LOCALROUTE_BUILD_TESTS)
         ChannelNudgingHorizontalAxis
         ChannelNudgingMultiClusterSimplify
         ChannelNudgingRollbackSafety
+        ChannelNudgingBalancedCrossingSafety
         ChannelNudgingLargeBatchAndBandBoundary
         AsyncStaleReadyKeepsManualRoute
         AsyncTailNudgeNoStall

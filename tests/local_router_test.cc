@@ -2320,6 +2320,114 @@ void TestChannelNudgingLargeBatchAndBandBoundary() {
   }
 }
 
+void TestChannelNudgingBalancedCrossingSafety() {
+  Config cfg;
+  cfg.buffer = 8.0;
+  cfg.nudge_distance = 12.0;
+  cfg.max_nudge_distance = 36.0;
+  cfg.enable_channel_nudging = true;
+  LocalOrthogonalRouter r(cfg);
+
+  r.AddBlock({1, {0.0, 0.0, 40.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
+  r.AddBlock({2, {260.0, 80.0, 300.0, 120.0}, {{1, 0.0, 0.5, kLeft}}});
+  r.AddConnector({1, 1, 1, 2, 1});
+  r.AddBlock({3, {0.0, 40.0, 40.0, 80.0}, {{1, 1.0, 0.5, kRight}}});
+  r.AddBlock({4, {260.0, 120.0, 300.0, 160.0}, {{1, 0.0, 0.5, kLeft}}});
+  r.AddConnector({2, 3, 1, 4, 1});
+  r.AddBlock({5, {200.0, 10.0, 240.0, 50.0}, {{1, 0.0, 0.5, kLeft}}});
+  r.AddBlock({6, {200.0, 50.0, 240.0, 90.0}, {{1, 0.0, 0.5, kLeft}}});
+  r.AddConnector({3, 5, 1, 6, 1});
+  r.RouteAllParallel(1);
+
+  Route a;
+  a.status = Status::kValid;
+  a.method = RouteMethod::kSimple;
+  a.points = {{40.0, 20.0}, {140.0, 20.0}, {140.0, 100.0}, {260.0, 100.0}};
+  Route b;
+  b.status = Status::kValid;
+  b.method = RouteMethod::kSimple;
+  b.points = {{40.0, 60.0}, {142.0, 60.0}, {142.0, 140.0}, {260.0, 140.0}};
+  Route fixed;
+  fixed.status = Status::kValid;
+  fixed.method = RouteMethod::kReuse;
+  fixed.user_modified = true;
+  fixed.points = {{200.0, 30.0}, {145.0, 30.0}, {145.0, 70.0}, {200.0, 70.0}};
+  r.RestoreRoute(1, a);
+  r.RestoreRoute(2, b);
+  r.RestoreRoute(3, fixed);
+  const Route fixed_before = r.route(3);
+
+  auto count_crossings = [](const Route& lhs, const Route& rhs) {
+    int crossings = 0;
+    for (std::size_t i = 1; i < lhs.points.size(); ++i) {
+      for (std::size_t j = 1; j < rhs.points.size(); ++j) {
+        if (SegmentsProperlyCross(lhs.points[i - 1], lhs.points[i],
+                                  rhs.points[j - 1], rhs.points[j])) {
+          ++crossings;
+        }
+      }
+    }
+    return crossings;
+  };
+  auto routes_cross = [&](const Route& lhs, const Route& rhs) {
+    return count_crossings(lhs, rhs) > 0;
+  };
+  CHECK(r.route(1).status == Status::kValid);
+  CHECK(r.route(2).status == Status::kValid);
+  CHECK(r.route(3).status == Status::kValid);
+  CHECK(!routes_cross(r.route(1), r.route(3)));
+  CHECK(!routes_cross(r.route(2), r.route(3)));
+
+  const std::vector<Id> changed = ChannelNudger::Nudge(&r, {1, 2}, false);
+  CHECK(!changed.empty());
+  CHECK(r.route(3).points == fixed_before.points);
+  CHECK(!routes_cross(r.route(1), r.route(3)));
+  CHECK(!routes_cross(r.route(2), r.route(3)));
+  CHECK(!routes_cross(r.route(1), r.route(2)));
+
+  LocalOrthogonalRouter preexisting_crossing(cfg);
+  preexisting_crossing.AddBlock(
+      {1, {0.0, 0.0, 40.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
+  preexisting_crossing.AddBlock(
+      {2, {260.0, 80.0, 300.0, 120.0}, {{1, 0.0, 0.5, kLeft}}});
+  preexisting_crossing.AddConnector({1, 1, 1, 2, 1});
+  preexisting_crossing.AddBlock(
+      {3, {0.0, 40.0, 40.0, 80.0}, {{1, 1.0, 0.5, kRight}}});
+  preexisting_crossing.AddBlock(
+      {4, {260.0, 120.0, 300.0, 160.0}, {{1, 0.0, 0.5, kLeft}}});
+  preexisting_crossing.AddConnector({2, 3, 1, 4, 1});
+  preexisting_crossing.AddBlock(
+      {5, {200.0, 10.0, 240.0, 50.0}, {{1, 0.0, 0.5, kLeft}}});
+  preexisting_crossing.AddBlock(
+      {6, {200.0, 50.0, 240.0, 90.0}, {{1, 0.0, 0.5, kLeft}}});
+  preexisting_crossing.AddConnector({3, 5, 1, 6, 1});
+  preexisting_crossing.RouteAllParallel(1);
+  Route a_crossing = a;
+  a_crossing.user_modified = false;
+  Route b_crossing = b;
+  b_crossing.user_modified = false;
+  Route fixed_crossing = fixed;
+  fixed_crossing.user_modified = true;
+  fixed_crossing.points = {
+      {200.0, 30.0}, {100.0, 30.0}, {100.0, 70.0}, {200.0, 70.0}};
+  preexisting_crossing.RestoreRoute(1, a_crossing);
+  preexisting_crossing.RestoreRoute(2, b_crossing);
+  preexisting_crossing.RestoreRoute(3, fixed_crossing);
+  const int original_crossings_1 = count_crossings(
+      preexisting_crossing.route(1), preexisting_crossing.route(3));
+  const int original_crossings_2 = count_crossings(
+      preexisting_crossing.route(2), preexisting_crossing.route(3));
+  CHECK(original_crossings_1 > 0);
+  CHECK(original_crossings_2 > 0);
+  const std::vector<Id> balanced =
+      ChannelNudger::Nudge(&preexisting_crossing, {1, 2}, false);
+  CHECK(!balanced.empty());
+  CHECK(count_crossings(preexisting_crossing.route(1),
+                        preexisting_crossing.route(3)) <= original_crossings_1);
+  CHECK(count_crossings(preexisting_crossing.route(2),
+                        preexisting_crossing.route(3)) <= original_crossings_2);
+}
+
 class CountDownSolver final : public LocalRouteSolver {
  public:
   CountDownSolver(int target_call, std::promise<void> done)
@@ -2669,6 +2777,8 @@ int main(int argc, char** argv) {
        localroute::TestChannelNudgingMultiClusterSimplify},
       {"ChannelNudgingRollbackSafety",
        localroute::TestChannelNudgingRollbackSafety},
+      {"ChannelNudgingBalancedCrossingSafety",
+       localroute::TestChannelNudgingBalancedCrossingSafety},
       {"ChannelNudgingLargeBatchAndBandBoundary",
        localroute::TestChannelNudgingLargeBatchAndBandBoundary},
       {"AsyncStaleReadyKeepsManualRoute",
