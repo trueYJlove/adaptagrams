@@ -323,16 +323,7 @@ void CanvasWidget::RefreshAfterIncrementalEdit() {
 
 void CanvasWidget::InstallInitialRouter(
     localroute::LocalOrthogonalRouter initial) {
-  undo_stack_.clear();
-  redo_stack_.clear();
-  drag_kind_ = DragKind::kNone;
-  pan_button_ = Qt::NoButton;
-  ctrl_dup_armed_ = false;
-  has_pending_dup_cmd_ = false;
-  drag_initial_rects_.clear();
-  dup_prev_selected_blocks_.clear();
-  seg_drag_before_routes_.clear();
-
+  // Callers invoke ResetCanvasStateForLoad() immediately beforehand.
   current_block_count_ = static_cast<unsigned>(initial.all_blocks().size());
   current_conn_count_ = static_cast<unsigned>(initial.all_conns().size());
 
@@ -349,7 +340,6 @@ void CanvasWidget::InstallInitialRouter(
   double setup_ms = static_cast<double>(timer.nsecsElapsed()) / 1e6;
 
   RefreshWorldBounds();
-  RebuildRouteCache();
   if (current_block_count_ > 0 && current_block_count_ <= 32) {
     zoom_ = 1.0;
     const double cx = (world_bounds_.l + world_bounds_.r) * 0.5;
@@ -367,11 +357,11 @@ void CanvasWidget::InstallInitialRouter(
     async_router_->Prioritize(WorldViewportRect(), {});
     async_router_->StartAll();
     setup_ms += static_cast<double>(start_timer.nsecsElapsed()) / 1e6;
-    RebuildRouteCache();
     if (async_router_->NeedsPoll()) {
       async_timer_.start();
     }
   }
+  RebuildRouteCache();
 
   route_time_ms_ = setup_ms;
   RecordRouteSample(setup_ms);
