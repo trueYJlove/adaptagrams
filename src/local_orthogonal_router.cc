@@ -110,17 +110,35 @@ unsigned PrimaryDir(unsigned dirs) {
   return kUp;
 }
 
-std::vector<Point> SimplifyOrtho(std::vector<Point> pts) {
-  pts.erase(std::unique(pts.begin(), pts.end()), pts.end());
-  std::size_t count = 0;
-  for (const Point v : pts) {
-    if (count >= 2 && OrthoDir(pts[count - 2], pts[count - 1]) ==
-                          OrthoDir(pts[count - 1], v)) {
+bool CoaxialOrthoDirs(unsigned d1, unsigned d2) {
+  if (d1 == 0 || d2 == 0) {
+    return false;
+  }
+  return ((d1 & (kLeft | kRight)) && (d2 & (kLeft | kRight))) ||
+         ((d1 & (kUp | kDown)) && (d2 & (kUp | kDown)));
+}
+
+void SimplifyCoaxialOrtho(std::vector<Point>* pts) {
+  auto& p = *pts;
+  size_t count = 0;
+  for (const Point v : p) {
+    if (count >= 1 && v == p[count - 1]) {
+      continue;
+    }
+    while (count >= 2 && CoaxialOrthoDirs(OrthoDir(p[count - 2], p[count - 1]),
+                                          OrthoDir(p[count - 1], v))) {
       --count;
     }
-    pts[count++] = v;
+    if (count >= 1 && v == p[count - 1]) {
+      continue;
+    }
+    p[count++] = v;
   }
-  pts.resize(count);
+  p.resize(count);
+}
+
+std::vector<Point> SimplifyOrtho(std::vector<Point> pts) {
+  SimplifyCoaxialOrtho(&pts);
   return pts;
 }
 
@@ -149,7 +167,7 @@ double ComputeTerminalBufferFromIndex(
     const SpatialGridIndex& index, const std::unordered_map<Id, Block>& blocks,
     const Conn& c, Point pin_pt, double base_buffer) {
   double buf = base_buffer;
-  for (Id id : index.Query(Box(pin_pt, pin_pt).Pad(base_buffer))) {
+  for (Id id : index.Query(Box(pin_pt, pin_pt).Pad(2.0 * base_buffer))) {
     if (id == c.src || id == c.dst) {
       continue;
     }
@@ -158,8 +176,8 @@ double ComputeTerminalBufferFromIndex(
       continue;
     }
     const double g = RectPointGap(r, pin_pt);
-    if (g < base_buffer) {
-      buf = std::min(buf, std::max(0.0, g * 0.5 - 0.5));
+    if (g < 2.0 * base_buffer) {
+      buf = std::min(buf, PinchedBuffer(g, base_buffer));
     }
   }
   return buf;
@@ -461,16 +479,7 @@ bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
   if (!std::all_of(p.begin(), p.end(), FinitePoint)) {
     return false;
   }
-  p.erase(std::unique(p.begin(), p.end()), p.end());
-  size_t count = 0;
-  for (const Point v : p) {
-    if (count >= 2 &&
-        OrthoDir(p[count - 2], p[count - 1]) == OrthoDir(p[count - 1], v)) {
-      --count;
-    }
-    p[count++] = v;
-  }
-  p.resize(count);
+  SimplifyCoaxialOrtho(&p);
 
   if (p.size() < 2 || !(p.front() == a && p.back() == b) ||
       !(OrthoDir(a, p[1]) & sp.dirs) ||
@@ -560,40 +569,6 @@ bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
     const Point u = p[j - 1];
     const Point v = p[j];
     const std::vector<Id> ids = index_.Query(Box(u, v).Pad(cfg_.buffer));
-    if (j == 1 && !has_src_buf) {
-      for (Id id : ids) {
-        if (id == c.src || id == c.dst) {
-          continue;
-        }
-        const Rect r = blocks_.at(id).rect;
-        if (r.Inside(a)) {
-          continue;
-        }
-        const double g = RectPointGap(r, a);
-        if (g < cfg_.buffer) {
-          src_buf = std::min(src_buf, std::max(0.0, g * 0.5 - 0.5));
-        }
-      }
-      aa = src.rect.Pad(src_buf);
-      has_src_buf = true;
-    }
-    if (j + 1 == p.size() && !has_dst_buf) {
-      for (Id id : ids) {
-        if (id == c.src || id == c.dst) {
-          continue;
-        }
-        const Rect r = blocks_.at(id).rect;
-        if (r.Inside(b)) {
-          continue;
-        }
-        const double g = RectPointGap(r, b);
-        if (g < cfg_.buffer) {
-          dst_buf = std::min(dst_buf, std::max(0.0, g * 0.5 - 0.5));
-        }
-      }
-      bb = dst.rect.Pad(dst_buf);
-      has_dst_buf = true;
-    }
     for (Id id : ids) {
       const Rect raw = blocks_.at(id).rect;
       double buf = 0.0;
@@ -663,7 +638,7 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
   // Only a terminal buried inside another block's solid body has no legal exit;
   // narrow buffer gaps are handled dynamically via shrunk obstacle buffers.
   auto inspect_terminal = [&](Point pt, Id own_id, double* out_buf) {
-    for (Id id : query(Box(pt, pt).Pad(cfg_.buffer))) {
+    for (Id id : query(Box(pt, pt).Pad(2.0 * cfg_.buffer))) {
       if (id == own_id) {
         continue;
       }
@@ -673,9 +648,9 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
       }
       if (id != c.src && id != c.dst) {
         const double g = RectPointGap(r, pt);
-        if (g < cfg_.buffer) {
+        if (g < 2.0 * cfg_.buffer) {
           any_pin_pinched = true;
-          *out_buf = std::min(*out_buf, std::max(0.0, g * 0.5 - 0.5));
+          *out_buf = std::min(*out_buf, PinchedBuffer(g, cfg_.buffer));
         }
       }
     }
@@ -702,18 +677,12 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
     if (!std::all_of(p.begin(), p.end(), FinitePoint)) {
       return invalid();
     }
-    p.erase(std::unique(p.begin(), p.end()), p.end());
-    // Merge redundant collinear points before checking the terminal exits.
+    // Merge redundant collinear points and 180-degree fold-backs before
+    // checking the terminal exits.
     if (method != RouteMethod::kNative) {
-      size_t count = 0;
-      for (const Point v : p) {
-        if (count >= 2 &&
-            OrthoDir(p[count - 2], p[count - 1]) == OrthoDir(p[count - 1], v)) {
-          --count;
-        }
-        p[count++] = v;
-      }
-      p.resize(count);
+      SimplifyCoaxialOrtho(&p);
+    } else {
+      p.erase(std::unique(p.begin(), p.end()), p.end());
     }
     if (p.size() < 2 || !(p.front() == a && p.back() == b) ||
         !(OrthoDir(a, p[1]) & sp.dirs) ||
@@ -801,21 +770,31 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
     if (p.size() < 3) {
       return false;
     }
-    auto repair = [&](Point end, Point old_end, Point bend) {
-      return end == old_end ? bend
-                            : (old_end.y == bend.y ? Point{bend.x, end.y}
-                                                   : Point{end.x, bend.y});
-    };
-    const Point first = repair(a, p.front(), p[1]);
-    const Point last = repair(b, p.back(), p[p.size() - 2]);
-    std::vector<Point> patch{a, first};
+    std::vector<Point> patch;
     if (p.size() == 3) {
-      patch.push_back(p[1]);
-    } else {
-      patch.insert(patch.end(), p.begin() + 2, p.end() - 2);
+      if (p[0].y == p[1].y && p[1].x == p[2].x) {
+        patch = {a, {b.x, a.y}, b};
+      } else if (p[0].x == p[1].x && p[1].y == p[2].y) {
+        patch = {a, {a.x, b.y}, b};
+      }
     }
-    patch.push_back(last);
-    patch.push_back(b);
+    if (patch.empty()) {
+      auto repair = [&](Point end, Point old_end, Point bend) {
+        return end == old_end ? bend
+                              : (old_end.y == bend.y ? Point{bend.x, end.y}
+                                                     : Point{end.x, bend.y});
+      };
+      const Point first = repair(a, p.front(), p[1]);
+      const Point last = repair(b, p.back(), p[p.size() - 2]);
+      patch = {a, first};
+      if (p.size() == 3) {
+        patch.push_back(p[1]);
+      } else {
+        patch.insert(patch.end(), p.begin() + 2, p.end() - 2);
+      }
+      patch.push_back(last);
+      patch.push_back(b);
+    }
     if (accept(std::move(patch), RouteMethod::kReuse)) {
       out.user_modified = preserve_user_mod;
       return true;
@@ -890,7 +869,8 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
     {
       Stopwatch clock(profile ? &profile->query_ms : nullptr);
       auto ids = index_.Query(
-          bounds.Pad(std::ldexp(cfg_.padding, attempt) + cfg_.buffer));
+          bounds.Pad(std::ldexp(cfg_.padding, attempt) +
+                     (any_pin_pinched ? 2.0 * cfg_.buffer : cfg_.buffer)));
       ids.insert(ids.end(), required.begin(), required.end());
       std::sort(ids.begin(), ids.end());
       ids.erase(std::unique(ids.begin(), ids.end()), ids.end());

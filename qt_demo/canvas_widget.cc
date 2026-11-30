@@ -5,6 +5,7 @@
 #include <QDragLeaveEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
+#include <QFocusEvent>
 #include <QKeyEvent>
 #include <QLineF>
 #include <QMenu>
@@ -317,8 +318,12 @@ void CanvasWidget::InstallInitialRouter(
     localroute::LocalOrthogonalRouter initial) {
   undo_stack_.clear();
   redo_stack_.clear();
+  drag_kind_ = DragKind::kNone;
+  pan_button_ = Qt::NoButton;
   ctrl_dup_armed_ = false;
   has_pending_dup_cmd_ = false;
+  drag_initial_rects_.clear();
+  dup_prev_selected_blocks_.clear();
   seg_drag_before_routes_.clear();
 
   current_block_count_ = static_cast<unsigned>(initial.all_blocks().size());
@@ -383,11 +388,14 @@ void CanvasWidget::LoadTopology(unsigned block_count) {
   drag_seg_index_ = 0;
   ctrl_dup_armed_ = false;
   has_pending_dup_cmd_ = false;
+  drag_initial_rects_.clear();
+  dup_prev_selected_blocks_.clear();
   seg_drag_before_routes_.clear();
   undo_stack_.clear();
   redo_stack_.clear();
   route_samples_ms_.clear();
   drag_kind_ = DragKind::kNone;
+  pan_button_ = Qt::NoButton;
 
   localroute::Config cfg;
   cfg.enable_channel_nudging = channel_nudging_;
@@ -671,6 +679,9 @@ bool CanvasWidget::ExportViewportSvg(const QString& path) const {
 }
 
 bool CanvasWidget::Undo() {
+  if (drag_kind_ != DragKind::kNone) {
+    CommitActiveDrag();
+  }
   if (undo_stack_.empty()) {
     return false;
   }
@@ -791,6 +802,9 @@ bool CanvasWidget::Undo() {
 }
 
 bool CanvasWidget::Redo() {
+  if (drag_kind_ != DragKind::kNone) {
+    CommitActiveDrag();
+  }
   if (redo_stack_.empty()) {
     return false;
   }
@@ -1151,6 +1165,9 @@ localroute::Id CanvasWidget::AddWire(localroute::Id src_block,
 }
 
 void CanvasWidget::DeleteSelection() {
+  if (drag_kind_ != DragKind::kNone) {
+    CommitActiveDrag();
+  }
   const auto& view = ActiveView();
   if (has_selected_conn_) {
     const localroute::Id cid = selected_conn_id_;
@@ -1676,6 +1693,311 @@ double CanvasWidget::StepSmokeRedo(bool* ok_out) {
   return ms;
 }
 
+void CanvasWidget::StepSmokeSelectBlocks(
+    const std::vector<localroute::Id>& ids) {
+  selected_blocks_.clear();
+  highlighted_conns_.clear();
+  has_selected_conn_ = false;
+  selected_conn_id_ = 0;
+  const auto& view = ActiveView();
+  for (localroute::Id id : ids) {
+    if (view.all_blocks().count(id)) {
+      selected_blocks_.insert(id);
+      for (localroute::Id cid : view.adjacent_conns(id)) {
+        highlighted_conns_.insert(cid);
+      }
+    }
+  }
+  UpdateViewportPriority();
+  update();
+  emit SelectionChanged();
+}
+
+void CanvasWidget::StepSmokeMousePress(QPointF world_pos,
+                                       Qt::MouseButton button,
+                                       Qt::KeyboardModifiers mods) {
+  const QPointF screen_pos = WorldToScreen(world_pos);
+  QMouseEvent ev(QEvent::MouseButtonPress, screen_pos, button, button, mods);
+  mousePressEvent(&ev);
+}
+
+void CanvasWidget::StepSmokeMouseMove(QPointF world_pos,
+                                      Qt::KeyboardModifiers mods) {
+  const QPointF screen_pos = WorldToScreen(world_pos);
+  const Qt::MouseButtons btns =
+      (drag_kind_ == DragKind::kNone) ? Qt::NoButton : Qt::LeftButton;
+  QMouseEvent ev(QEvent::MouseMove, screen_pos, Qt::NoButton, btns, mods);
+  mouseMoveEvent(&ev);
+}
+
+void CanvasWidget::StepSmokeMouseRelease(QPointF world_pos,
+                                         Qt::MouseButton button,
+                                         Qt::KeyboardModifiers mods) {
+  const QPointF screen_pos = WorldToScreen(world_pos);
+  QMouseEvent ev(QEvent::MouseButtonRelease, screen_pos, button, Qt::NoButton,
+                 mods);
+  mouseReleaseEvent(&ev);
+}
+
+void CanvasWidget::StepSmokeKeyPress(int key, Qt::KeyboardModifiers mods) {
+  QKeyEvent ev(QEvent::KeyPress, key, mods);
+  keyPressEvent(&ev);
+}
+
+void CanvasWidget::StepSmokeKeyRelease(int key, Qt::KeyboardModifiers mods) {
+  QKeyEvent ev(QEvent::KeyRelease, key, mods);
+  keyReleaseEvent(&ev);
+}
+
+void CanvasWidget::StepSmokeFocusOut() {
+  QFocusEvent ev(QEvent::FocusOut);
+  focusOutEvent(&ev);
+}
+
+void CanvasWidget::FinishSegmentDrag() {
+  drag_kind_ = DragKind::kNone;
+  active_guides_.clear();
+  setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+
+  EditCommand cmd;
+  cmd.kind = EditCommand::Kind::kModifyRoutes;
+  const auto& all_routes = ActiveView().all_routes();
+  for (const auto& kv : seg_drag_before_routes_) {
+    const auto rit = all_routes.find(kv.first);
+    if (rit != all_routes.end() &&
+        (!(rit->second.points == kv.second.points) ||
+         rit->second.status != kv.second.status ||
+         rit->second.user_modified != kv.second.user_modified)) {
+      cmd.before_routes.push_back(kv);
+      cmd.after_routes.emplace_back(kv.first, rit->second);
+    }
+  }
+  seg_drag_before_routes_.clear();
+  if (!cmd.after_routes.empty()) {
+    PushUndoCommand(std::move(cmd));
+  }
+
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::FinishBlockDrag() {
+  drag_kind_ = DragKind::kNone;
+  active_guides_.clear();
+  setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+  if (ctrl_dup_armed_) {
+    ctrl_dup_armed_ = false;
+    drag_initial_rects_.clear();
+    dup_prev_selected_blocks_.clear();
+    if (ctrl_click_was_selected_) {
+      selected_blocks_.erase(ctrl_click_block_);
+    } else {
+      selected_blocks_.insert(ctrl_click_block_);
+    }
+    highlighted_conns_.clear();
+    const auto& view = ActiveView();
+    for (localroute::Id id : selected_blocks_) {
+      if (view.all_blocks().count(id)) {
+        for (localroute::Id cid : view.adjacent_conns(id)) {
+          highlighted_conns_.insert(cid);
+        }
+      }
+    }
+    UpdateViewportPriority();
+    update();
+    emit SelectionChanged();
+    return;
+  }
+
+  if (mode_ == RouteMode::kSync && sync_router_) {
+    std::vector<localroute::Id> moved_ids;
+    for (const auto& kv : drag_initial_rects_) {
+      moved_ids.push_back(kv.first);
+    }
+    QElapsedTimer timer;
+    timer.start();
+    const auto changed = sync_router_->RerouteAffected(moved_ids, true);
+    route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+    RecordRouteSample(route_time_ms_);
+    UpdateRouteCacheForIds(changed);
+  } else if (mode_ == RouteMode::kAsync && async_router_) {
+    async_router_->Settle();
+    if (!async_timer_.isActive()) {
+      async_timer_.start();
+    }
+  }
+
+  const auto& view = ActiveView();
+  if (has_pending_dup_cmd_) {
+    has_pending_dup_cmd_ = false;
+    dup_prev_selected_blocks_.clear();
+    for (auto& blk : pending_dup_cmd_.blocks) {
+      if (view.all_blocks().count(blk.id)) {
+        blk.rect = view.block(blk.id).rect;
+      }
+    }
+    for (const auto& c : pending_dup_cmd_.conns) {
+      if (const auto rit = view.all_routes().find(c.id);
+          rit != view.all_routes().end()) {
+        pending_dup_cmd_.after_routes.emplace_back(c.id, rit->second);
+      }
+    }
+    PushUndoCommand(std::move(pending_dup_cmd_));
+    pending_dup_cmd_ = EditCommand{};
+  } else {
+    EditCommand move_cmd;
+    move_cmd.kind = EditCommand::Kind::kMoveBlocks;
+    bool any_moved = false;
+    for (const auto& kv : drag_initial_rects_) {
+      if (!view.all_blocks().count(kv.first)) {
+        continue;
+      }
+      const localroute::Rect after_r = view.block(kv.first).rect;
+      if (std::abs(after_r.l - kv.second.l) > 1e-6 ||
+          std::abs(after_r.t - kv.second.t) > 1e-6 ||
+          std::abs(after_r.r - kv.second.r) > 1e-6 ||
+          std::abs(after_r.b - kv.second.b) > 1e-6) {
+        any_moved = true;
+      }
+      move_cmd.before_rects.push_back(kv);
+      move_cmd.after_rects.emplace_back(kv.first, after_r);
+    }
+    if (any_moved) {
+      PushUndoCommand(std::move(move_cmd));
+    }
+  }
+
+  drag_initial_rects_.clear();
+  RefreshWorldBounds();
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::CommitActiveDrag() {
+  switch (drag_kind_) {
+    case DragKind::kNone:
+      return;
+    case DragKind::kMoveBlocks:
+      FinishBlockDrag();
+      return;
+    case DragKind::kMoveSegment:
+      FinishSegmentDrag();
+      return;
+    case DragKind::kWiring:
+      drag_kind_ = DragKind::kNone;
+      wire_src_ = PinHit{};
+      hover_pin_ = PinHit{};
+      setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+      update();
+      return;
+    case DragKind::kRubberBand:
+      drag_kind_ = DragKind::kNone;
+      setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+      update();
+      return;
+    case DragKind::kPan:
+      drag_kind_ = DragKind::kNone;
+      pan_button_ = Qt::NoButton;
+      setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+      return;
+  }
+}
+
+void CanvasWidget::CancelActiveDrag() {
+  if (drag_kind_ == DragKind::kNone) {
+    return;
+  }
+  const DragKind kind = drag_kind_;
+  drag_kind_ = DragKind::kNone;
+  active_guides_.clear();
+  setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+
+  switch (kind) {
+    case DragKind::kNone:
+      return;
+    case DragKind::kPan:
+      pan_button_ = Qt::NoButton;
+      return;
+    case DragKind::kWiring:
+      wire_src_ = PinHit{};
+      hover_pin_ = PinHit{};
+      update();
+      return;
+    case DragKind::kRubberBand:
+      update();
+      return;
+    case DragKind::kMoveSegment: {
+      std::vector<localroute::Id> ids;
+      ids.reserve(seg_drag_before_routes_.size());
+      for (const auto& kv : seg_drag_before_routes_) {
+        if (!ActiveView().all_conns().count(kv.first)) {
+          continue;
+        }
+        if (mode_ == RouteMode::kSync && sync_router_) {
+          sync_router_->RestoreRoute(kv.first, kv.second);
+        } else if (mode_ == RouteMode::kAsync && async_router_) {
+          async_router_->RestoreRoute(kv.first, kv.second);
+        }
+        ids.push_back(kv.first);
+      }
+      seg_drag_before_routes_.clear();
+      UpdateRouteCacheForIds(ids);
+      RefreshAfterIncrementalEdit();
+      return;
+    }
+    case DragKind::kMoveBlocks: {
+      if (ctrl_dup_armed_) {
+        ctrl_dup_armed_ = false;
+        drag_initial_rects_.clear();
+        dup_prev_selected_blocks_.clear();
+        update();
+        return;
+      }
+      if (has_pending_dup_cmd_) {
+        has_pending_dup_cmd_ = false;
+        for (const auto& c : pending_dup_cmd_.conns) {
+          RemoveConnectorIncremental(c.id);
+        }
+        for (const auto& b : pending_dup_cmd_.blocks) {
+          RemoveBlockIncremental(b.id);
+        }
+        pending_dup_cmd_ = EditCommand{};
+        drag_initial_rects_.clear();
+        selected_blocks_ = std::move(dup_prev_selected_blocks_);
+        dup_prev_selected_blocks_.clear();
+        highlighted_conns_.clear();
+        const auto& view = ActiveView();
+        for (localroute::Id id : selected_blocks_) {
+          if (view.all_blocks().count(id)) {
+            for (localroute::Id cid : view.adjacent_conns(id)) {
+              highlighted_conns_.insert(cid);
+            }
+          }
+        }
+        has_selected_conn_ = false;
+        selected_conn_id_ = 0;
+        RefreshAfterIncrementalEdit();
+        return;
+      }
+      std::vector<std::pair<localroute::Id, localroute::Rect>> restore_moves;
+      restore_moves.reserve(drag_initial_rects_.size());
+      const auto& view = ActiveView();
+      for (const auto& kv : drag_initial_rects_) {
+        if (view.all_blocks().count(kv.first)) {
+          restore_moves.push_back(kv);
+        }
+      }
+      drag_initial_rects_.clear();
+      ApplyBlockMovesDelta(restore_moves);
+      if (mode_ == RouteMode::kAsync && async_router_) {
+        async_router_->Settle();
+      }
+      RefreshAfterIncrementalEdit();
+      return;
+    }
+  }
+}
+
 void CanvasWidget::OnAsyncTick() {
   if (mode_ != RouteMode::kAsync || !async_router_) {
     return;
@@ -1724,10 +2046,14 @@ void CanvasWidget::wheelEvent(QWheelEvent* event) {
 }
 
 void CanvasWidget::mousePressEvent(QMouseEvent* event) {
+  if (drag_kind_ != DragKind::kNone) {
+    return;
+  }
   last_mouse_pos_ = event->pos();
   if (event->button() == Qt::MiddleButton ||
       (event->button() == Qt::LeftButton && space_pressed_)) {
     drag_kind_ = DragKind::kPan;
+    pan_button_ = event->button();
     setCursor(Qt::ClosedHandCursor);
     return;
   }
@@ -2027,6 +2353,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         return;
       }
       ctrl_dup_armed_ = false;
+      dup_prev_selected_blocks_ = selected_blocks_;
       const auto& view = ActiveView();
       std::unordered_map<localroute::Id, localroute::Id> old_to_new;
       std::unordered_map<localroute::Id, localroute::Rect> new_initial;
@@ -2057,8 +2384,10 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
                                           dit->second, c.dp};
           dup_cmd.conns.push_back(new_conn);
           highlighted_conns_.insert(new_cid);
-          AddConnectorIncremental(new_conn);
         }
+      }
+      for (const auto& new_conn : dup_cmd.conns) {
+        AddConnectorIncremental(new_conn);
       }
       drag_initial_rects_ = std::move(new_initial);
       pending_dup_cmd_ = std::move(dup_cmd);
@@ -2268,17 +2597,20 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
 
 void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
   if (drag_kind_ == DragKind::kPan) {
-    drag_kind_ = DragKind::kNone;
-    setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+    if (event->button() == pan_button_) {
+      drag_kind_ = DragKind::kNone;
+      pan_button_ = Qt::NoButton;
+      setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+    }
     return;
   }
-  if (event->button() != Qt::LeftButton) {
+  if (event->button() != Qt::LeftButton || drag_kind_ == DragKind::kNone) {
     return;
   }
 
   if (drag_kind_ == DragKind::kWiring) {
     drag_kind_ = DragKind::kNone;
-    setCursor(Qt::ArrowCursor);
+    setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
     const PinHit target = hover_pin_;
     hover_pin_ = PinHit{};
     if (wire_src_.valid && target.valid &&
@@ -2319,117 +2651,12 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
   }
 
   if (drag_kind_ == DragKind::kMoveSegment) {
-    drag_kind_ = DragKind::kNone;
-    active_guides_.clear();
-    setCursor(Qt::ArrowCursor);
-
-    EditCommand cmd;
-    cmd.kind = EditCommand::Kind::kModifyRoutes;
-    const auto& all_routes = ActiveView().all_routes();
-    for (const auto& kv : seg_drag_before_routes_) {
-      const auto rit = all_routes.find(kv.first);
-      if (rit != all_routes.end() &&
-          (!(rit->second.points == kv.second.points) ||
-           rit->second.status != kv.second.status ||
-           rit->second.user_modified != kv.second.user_modified)) {
-        cmd.before_routes.push_back(kv);
-        cmd.after_routes.emplace_back(kv.first, rit->second);
-      }
-    }
-    seg_drag_before_routes_.clear();
-    if (!cmd.after_routes.empty()) {
-      PushUndoCommand(std::move(cmd));
-    }
-
-    update();
-    emit StatusChanged();
+    FinishSegmentDrag();
     return;
   }
 
   if (drag_kind_ == DragKind::kMoveBlocks) {
-    drag_kind_ = DragKind::kNone;
-    active_guides_.clear();
-    if (ctrl_dup_armed_) {
-      ctrl_dup_armed_ = false;
-      drag_initial_rects_.clear();
-      if (ctrl_click_was_selected_) {
-        selected_blocks_.erase(ctrl_click_block_);
-      } else {
-        selected_blocks_.insert(ctrl_click_block_);
-      }
-      highlighted_conns_.clear();
-      const auto& view = ActiveView();
-      for (localroute::Id id : selected_blocks_) {
-        for (localroute::Id cid : view.adjacent_conns(id)) {
-          highlighted_conns_.insert(cid);
-        }
-      }
-      UpdateViewportPriority();
-      update();
-      emit SelectionChanged();
-      return;
-    }
-
-    if (mode_ == RouteMode::kSync && sync_router_) {
-      std::vector<localroute::Id> moved_ids;
-      for (const auto& kv : drag_initial_rects_) {
-        moved_ids.push_back(kv.first);
-      }
-      QElapsedTimer timer;
-      timer.start();
-      const auto changed = sync_router_->RerouteAffected(moved_ids, true);
-      route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-      RecordRouteSample(route_time_ms_);
-      UpdateRouteCacheForIds(changed);
-    } else if (mode_ == RouteMode::kAsync && async_router_) {
-      async_router_->Settle();
-      if (!async_timer_.isActive()) {
-        async_timer_.start();
-      }
-    }
-
-    const auto& view = ActiveView();
-    if (has_pending_dup_cmd_) {
-      has_pending_dup_cmd_ = false;
-      for (auto& blk : pending_dup_cmd_.blocks) {
-        if (view.all_blocks().count(blk.id)) {
-          blk.rect = view.block(blk.id).rect;
-        }
-      }
-      for (const auto& c : pending_dup_cmd_.conns) {
-        if (const auto rit = view.all_routes().find(c.id);
-            rit != view.all_routes().end()) {
-          pending_dup_cmd_.after_routes.emplace_back(c.id, rit->second);
-        }
-      }
-      PushUndoCommand(std::move(pending_dup_cmd_));
-    } else {
-      EditCommand move_cmd;
-      move_cmd.kind = EditCommand::Kind::kMoveBlocks;
-      bool any_moved = false;
-      for (const auto& kv : drag_initial_rects_) {
-        if (!view.all_blocks().count(kv.first)) {
-          continue;
-        }
-        const localroute::Rect after_r = view.block(kv.first).rect;
-        if (std::abs(after_r.l - kv.second.l) > 1e-6 ||
-            std::abs(after_r.t - kv.second.t) > 1e-6 ||
-            std::abs(after_r.r - kv.second.r) > 1e-6 ||
-            std::abs(after_r.b - kv.second.b) > 1e-6) {
-          any_moved = true;
-        }
-        move_cmd.before_rects.push_back(kv);
-        move_cmd.after_rects.emplace_back(kv.first, after_r);
-      }
-      if (any_moved) {
-        PushUndoCommand(std::move(move_cmd));
-      }
-    }
-
-    drag_initial_rects_.clear();
-    RefreshWorldBounds();
-    update();
-    emit StatusChanged();
+    FinishBlockDrag();
   }
 }
 
@@ -2446,6 +2673,14 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
     (void)Redo();
     return;
   }
+  if (event->key() == Qt::Key_Escape) {
+    if (drag_kind_ != DragKind::kNone) {
+      CancelActiveDrag();
+      return;
+    }
+    QWidget::keyPressEvent(event);
+    return;
+  }
   if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
     space_pressed_ = true;
     if (drag_kind_ == DragKind::kNone) {
@@ -2454,9 +2689,11 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
   } else if (event->key() == Qt::Key_Delete ||
              event->key() == Qt::Key_Backspace) {
     DeleteSelection();
-  } else if (event->key() == Qt::Key_R) {
+  } else if (event->key() == Qt::Key_R &&
+             !(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier))) {
     ResetLocalView();
-  } else if (event->key() == Qt::Key_F) {
+  } else if (event->key() == Qt::Key_F &&
+             !(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier))) {
     FitAll();
   } else {
     QWidget::keyPressEvent(event);
@@ -2472,6 +2709,18 @@ void CanvasWidget::keyReleaseEvent(QKeyEvent* event) {
   } else {
     QWidget::keyReleaseEvent(event);
   }
+}
+
+void CanvasWidget::focusOutEvent(QFocusEvent* event) {
+  space_pressed_ = false;
+  if (drag_kind_ == DragKind::kPan) {
+    drag_kind_ = DragKind::kNone;
+    pan_button_ = Qt::NoButton;
+  }
+  if (drag_kind_ == DragKind::kNone) {
+    setCursor(Qt::ArrowCursor);
+  }
+  QWidget::focusOutEvent(event);
 }
 
 void CanvasWidget::resizeEvent(QResizeEvent* event) {
@@ -2982,8 +3231,7 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
             hop_arcs[h.bucket].push_back(
                 {QRectF(ix_l - r, h.y - r, 2.0 * r, 2.0 * r), 90 * 16,
                  90 * 16});
-            hop_bridges[h.bucket].append(
-                QLineF(ix_l, h.y - r, ix_r, h.y - r));
+            hop_bridges[h.bucket].append(QLineF(ix_l, h.y - r, ix_r, h.y - r));
             hop_arcs[h.bucket].push_back(
                 {QRectF(ix_r - r, h.y - r, 2.0 * r, 2.0 * r), 0, 90 * 16});
           }
@@ -3056,8 +3304,8 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
     if (hop_arcs[bucket].empty() && hop_bridges[bucket].isEmpty()) {
       return;
     }
-    QPen halo_pen(QColor(246, 248, 251), line_pen.widthF() + 2.6,
-                  Qt::SolidLine, Qt::FlatCap);
+    QPen halo_pen(QColor(246, 248, 251), line_pen.widthF() + 2.6, Qt::SolidLine,
+                  Qt::FlatCap);
     halo_pen.setCosmetic(true);
     painter.setPen(halo_pen);
     for (const HopArc& arc : hop_arcs[bucket]) {
@@ -3349,10 +3597,10 @@ void CanvasWidget::DrawHud(QPainter* painter) {
   painter->setPen(QColor(235, 242, 250));
 
   const char* mode_str = (mode_ == RouteMode::kAsync) ? "Async" : "Sync";
-  const char* cross_str = (crossing_style_ == CrossingStyle::kHop)
-                              ? "Hop"
-                              : ((crossing_style_ == CrossingStyle::kGap) ? "Gap"
-                                                                          : "None");
+  const char* cross_str =
+      (crossing_style_ == CrossingStyle::kHop)
+          ? "Hop"
+          : ((crossing_style_ == CrossingStyle::kGap) ? "Gap" : "None");
   const char* nudge_str = channel_nudging_ ? "ON" : "OFF";
   const QString lines[6] = {
       QString("Scale       : %1 blocks / %2 conns")

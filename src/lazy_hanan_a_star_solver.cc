@@ -275,14 +275,14 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       }
       if (!b_obs->rect.Inside(a)) {
         const double ga = RectPointGap(b_obs->rect, a);
-        if (ga < q.cfg.buffer) {
-          src_buf = std::min(src_buf, std::max(0.0, ga * 0.5 - 0.5));
+        if (ga < 2.0 * q.cfg.buffer) {
+          src_buf = std::min(src_buf, PinchedBuffer(ga, q.cfg.buffer));
         }
       }
       if (!b_obs->rect.Inside(b)) {
         const double gb = RectPointGap(b_obs->rect, b);
-        if (gb < q.cfg.buffer) {
-          dst_buf = std::min(dst_buf, std::max(0.0, gb * 0.5 - 0.5));
+        if (gb < 2.0 * q.cfg.buffer) {
+          dst_buf = std::min(dst_buf, PinchedBuffer(gb, q.cfg.buffer));
         }
       }
     }

@@ -120,6 +120,7 @@ int main(int argc, char* argv[]) {
   // Verify interactive modeling workflow: blank canvas -> drop blocks -> edit
   // ports -> manual wire around obstacle -> verify valid obstacle-avoiding
   // route.
+  canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
   canvas->LoadTopology(0);
   const BlockTemplate basic{"Basic", 100.0, 60.0, 1, 1, 0, 0};
   const BlockTemplate obstacle{"Obstacle", 100.0, 120.0, 0, 0, 0, 0};
@@ -313,6 +314,175 @@ int main(int argc, char* argv[]) {
   svg_utf8_file.close();
   QFile::remove(svg_utf8_tmp);
 
+  // Verify Stage 1 FIX-01 & FIX-02: Ctrl+Drag multi-wire duplication rehash
+  // safety, mid-drag Del/Ctrl+Z/Esc semantics, focusOut Space reset, and
+  // Ctrl+R / Alt+F modifier filtering.
+  canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
+  canvas->LoadTopology(0);
+  const localroute::Id g1 =
+      canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+  const localroute::Id g2 =
+      canvas->AddBlockFromTemplate(basic, QPointF(240.0, 0.0));
+  canvas->SetBlockPorts(g1, 0, 3, 0, 0);
+  canvas->SetBlockPorts(g2, 3, 0, 0, 0);
+  canvas->AddWire(g1, 200, g2, 100);
+  canvas->AddWire(g1, 201, g2, 101);
+  canvas->AddWire(g1, 202, g2, 102);
+  canvas->ResetLocalView();
+  auto block_center = [&](localroute::Id id) {
+    const auto r = canvas->router_view().block(id).rect;
+    return QPointF((r.l + r.r) * 0.5, (r.t + r.b) * 0.5);
+  };
+
+  // 1) Ctrl+Drag duplicate >= 8 times with 3 internal wires (triggers rehash).
+  canvas->StepSmokeSelectBlocks({g1, g2});
+  for (unsigned step = 0; step < 8; ++step) {
+    localroute::Id drag_id = 0;
+    for (const auto& kv : canvas->router_view().all_blocks()) {
+      drag_id = std::max(drag_id, kv.first);
+    }
+    const QPointF p0 = block_center(drag_id);
+    canvas->StepSmokeMousePress(p0, Qt::LeftButton, Qt::ControlModifier);
+    canvas->StepSmokeMouseMove(p0 + QPointF(0.0, 80.0), Qt::ControlModifier);
+    canvas->StepSmokeMouseRelease(p0 + QPointF(0.0, 80.0), Qt::LeftButton,
+                                  Qt::ControlModifier);
+    if (canvas->block_count() != 2u + 2u * (step + 1) ||
+        canvas->conn_count() != 3u + 3u * (step + 1)) {
+      throw std::runtime_error("smoke FIX-01 duplicate count mismatch");
+    }
+  }
+  for (unsigned step = 0; step < 8; ++step) {
+    bool ok = false;
+    (void)canvas->StepSmokeUndo(&ok);
+    if (!ok) {
+      throw std::runtime_error("smoke FIX-01 undo failed");
+    }
+  }
+  if (canvas->block_count() != 2u || canvas->conn_count() != 3u) {
+    throw std::runtime_error("smoke FIX-01 undo did not restore counts");
+  }
+  for (unsigned step = 0; step < 8; ++step) {
+    bool ok = false;
+    (void)canvas->StepSmokeRedo(&ok);
+    if (!ok) {
+      throw std::runtime_error("smoke FIX-01 redo failed");
+    }
+  }
+  if (canvas->block_count() != 18u || canvas->conn_count() != 27u) {
+    throw std::runtime_error("smoke FIX-01 redo did not restore counts");
+  }
+  for (unsigned step = 0; step < 8; ++step) {
+    bool ok = false;
+    (void)canvas->StepSmokeUndo(&ok);
+    if (!ok) {
+      throw std::runtime_error("smoke FIX-01 cleanup undo failed");
+    }
+  }
+
+  // 2) Normal block drag + mid-drag Del + late release + Undo.
+  const localroute::Rect g1_orig = canvas->router_view().block(g1).rect;
+  const QPointF c1 = block_center(g1);
+  canvas->StepSmokeMousePress(c1, Qt::LeftButton);
+  canvas->StepSmokeMouseMove(c1 + QPointF(30.0, 20.0));
+  canvas->StepSmokeKeyPress(Qt::Key_Delete);
+  if (canvas->block_count() != 1u || canvas->conn_count() != 0u) {
+    throw std::runtime_error("smoke FIX-02 mid-drag delete failed");
+  }
+  const std::size_t undo_after_del = canvas->undo_count();
+  canvas->StepSmokeMouseRelease(c1 + QPointF(30.0, 20.0), Qt::LeftButton);
+  if (canvas->undo_count() != undo_after_del) {
+    throw std::runtime_error("smoke FIX-02 late release pushed command");
+  }
+  bool del_undo_ok = false;
+  (void)canvas->StepSmokeUndo(&del_undo_ok);
+  if (!del_undo_ok || canvas->block_count() != 2u ||
+      canvas->conn_count() != 3u ||
+      std::abs(canvas->router_view().block(g1).rect.l - (g1_orig.l + 30.0)) >
+          1e-6) {
+    throw std::runtime_error("smoke FIX-02 undo after mid-drag delete failed");
+  }
+  (void)canvas->StepSmokeUndo();
+
+  // 3) Ctrl+Drag duplicate created + mid-drag Ctrl+Z + late release.
+  canvas->StepSmokeDrag({g2}, 10.0, 0.0);
+  const std::size_t base_undo = canvas->undo_count();
+  const unsigned base_blocks = canvas->block_count();
+  const unsigned base_conns = canvas->conn_count();
+  canvas->StepSmokeSelectBlocks({g1, g2});
+  const QPointF c1b = block_center(g1);
+  canvas->StepSmokeMousePress(c1b, Qt::LeftButton, Qt::ControlModifier);
+  canvas->StepSmokeMouseMove(c1b + QPointF(0.0, 60.0), Qt::ControlModifier);
+  if (canvas->block_count() != base_blocks + 2u ||
+      canvas->conn_count() != base_conns + 3u) {
+    throw std::runtime_error("smoke FIX-02 ctrl-dup pre-undo did not spawn");
+  }
+  canvas->StepSmokeKeyPress(Qt::Key_Z, Qt::ControlModifier);
+  if (canvas->block_count() != base_blocks ||
+      canvas->conn_count() != base_conns || canvas->undo_count() != base_undo) {
+    throw std::runtime_error("smoke FIX-02 mid-dup Ctrl+Z failed");
+  }
+  canvas->StepSmokeMouseRelease(c1b + QPointF(0.0, 60.0), Qt::LeftButton);
+  if (canvas->undo_count() != base_undo) {
+    throw std::runtime_error("smoke FIX-02 late release after Ctrl+Z pushed");
+  }
+  bool prior_undo_ok = false;
+  (void)canvas->StepSmokeUndo(&prior_undo_ok);
+  if (!prior_undo_ok || canvas->undo_count() != base_undo - 1u) {
+    throw std::runtime_error("smoke FIX-02 prior command undo broken");
+  }
+
+  // 4) Esc cancels normal drag & Ctrl+Drag duplicate without pushing Undo.
+  const localroute::Rect g1_before_esc = canvas->router_view().block(g1).rect;
+  const std::size_t undo_before_esc = canvas->undo_count();
+  const QPointF c1c = block_center(g1);
+  canvas->StepSmokeMousePress(c1c, Qt::LeftButton);
+  canvas->StepSmokeMouseMove(c1c + QPointF(25.0, 25.0));
+  canvas->StepSmokeKeyPress(Qt::Key_Escape);
+  if (std::abs(canvas->router_view().block(g1).rect.l - g1_before_esc.l) >
+          1e-6 ||
+      std::abs(canvas->router_view().block(g1).rect.t - g1_before_esc.t) >
+          1e-6 ||
+      canvas->undo_count() != undo_before_esc) {
+    throw std::runtime_error("smoke FIX-02 Esc normal drag rollback failed");
+  }
+  canvas->StepSmokeSelectBlocks({g1, g2});
+  canvas->StepSmokeMousePress(c1c, Qt::LeftButton, Qt::ControlModifier);
+  canvas->StepSmokeMouseMove(c1c + QPointF(0.0, 60.0), Qt::ControlModifier);
+  canvas->StepSmokeKeyPress(Qt::Key_Escape);
+  if (canvas->block_count() != base_blocks ||
+      canvas->conn_count() != base_conns ||
+      canvas->selected_block_count() != 2u ||
+      canvas->undo_count() != undo_before_esc) {
+    throw std::runtime_error("smoke FIX-02 Esc ctrl-dup rollback failed");
+  }
+
+  // 5) Space + focusOutEvent clears sticky pan so left-drag moves block.
+  canvas->StepSmokeKeyPress(Qt::Key_Space);
+  canvas->StepSmokeFocusOut();
+  const QPointF pan_before_focus = canvas->pan_offset();
+  const localroute::Rect g1_before_focus = canvas->router_view().block(g1).rect;
+  const QPointF c1d = block_center(g1);
+  canvas->StepSmokeMousePress(c1d, Qt::LeftButton);
+  canvas->StepSmokeMouseMove(c1d + QPointF(20.0, 10.0));
+  canvas->StepSmokeMouseRelease(c1d + QPointF(20.0, 10.0), Qt::LeftButton);
+  if (std::abs(canvas->pan_offset().x() - pan_before_focus.x()) > 1e-6 ||
+      std::abs(canvas->pan_offset().y() - pan_before_focus.y()) > 1e-6 ||
+      std::abs(canvas->router_view().block(g1).rect.l -
+               (g1_before_focus.l + 20.0)) > 1e-6) {
+    throw std::runtime_error("smoke FIX-02 focusOut Space reset failed");
+  }
+
+  // 6) Ctrl+R and Alt+F do not trigger ResetLocalView / FitAll.
+  const double zoom_before_mod = canvas->zoom();
+  const QPointF pan_before_mod = canvas->pan_offset();
+  canvas->StepSmokeKeyPress(Qt::Key_R, Qt::ControlModifier);
+  canvas->StepSmokeKeyPress(Qt::Key_F, Qt::AltModifier);
+  if (std::abs(canvas->zoom() - zoom_before_mod) > 1e-9 ||
+      std::abs(canvas->pan_offset().x() - pan_before_mod.x()) > 1e-9 ||
+      std::abs(canvas->pan_offset().y() - pan_before_mod.y()) > 1e-9) {
+    throw std::runtime_error("smoke FIX-02 Ctrl+R/Alt+F modified viewport");
+  }
+
   const std::string summary =
       std::string("SMOKE_PASS async_cold_route_ms=") +
       std::to_string(async_cold_route_ms) +
@@ -338,7 +508,7 @@ int main(int argc, char* argv[]) {
       " preset_cascade_min_gap=" + std::to_string(cascade_min_gap) +
       " preset_cascade_off_gap=" + std::to_string(off_gap) +
       " undo_ms=" + std::to_string(undo_ms) +
-      " redo_ms=" + std::to_string(redo_ms);
+      " redo_ms=" + std::to_string(redo_ms) + " dup_rehash_ok=1";
   std::cout << summary << std::endl;
   if (!smoke_out_path.isEmpty()) {
     std::ofstream fout(smoke_out_path.toStdString());

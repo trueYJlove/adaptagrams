@@ -28,7 +28,7 @@ include/localroute/
 └── async_local_router.h       # 异步后台工作线程会话、视口优先调度与过期结果丢弃
 
 src/
-├── geometry_utils.h             # 内部共享窄缝缓冲距离计算工具（RectPointGap / EffectiveObstacleBuffer）
+├── geometry_utils.h             # 内部共享窄缝缓冲距离计算工具（RectPointGap / PinchedBuffer / EffectiveObstacleBuffer）
 ├── lazy_hanan_a_star_solver.cc  # 默认求解器：非均匀正交网格 + 二维阻塞位图 + 两阶段正交 A*
 ├── local_orthogonal_router.cc   # 同步路由器实现、退化前置检查与 SVG 调试导出
 ├── channel_nudger.h / .cc       # 轻量局部通道分轨（按 NetKey 等距无交叉分轨）
@@ -57,9 +57,9 @@ qt_demo/
 1. **前置退化检测与窄缝自适应放行**：
    * 起止引脚重合 → 标记 `Outcome::kCoincidentPins`、`Status::kFailed`；
    * 仅当起点或终点引脚埋入**第三方模块本体矩形 `rect.Inside(end)`** 内部时标记 `Outcome::kBuriedPin`、`Status::kDisplayOnly`；
-   * 若引脚位于第三方模块 `buffer` 膨胀缝隙中（`gap < cfg.buffer` 且未进入本体矩形），不直接弃算，而是将该邻近障碍与对应起止端点的有效缓冲动态收缩至 `std::max(0.0, gap * 0.5 - 0.5)`（`LazyHananAStarSolver` 与 `accept()`/`ValidateAndSimplifyRoute()` 共享同一公式），允许从窄缝正常出线并执行完整 A* 避障。
+   * 若引脚位于第三方模块 `2 * buffer` 膨胀净空缝隙中（`gap < 2 * cfg.buffer` 且未进入本体矩形），不直接弃算或落入 `[buffer, 2 * buffer)` 封闭死区，而是将对应起止端点与近距第三方障碍的有效缓冲通过 `PinchedBuffer(gap, cfg.buffer)` 统一收缩至 `std::clamp(gap * 0.5 - 0.5, 0.0, cfg.buffer)`（无方向距离口径：包含位于端口侧后方但距引脚 `< 2 * cfg.buffer` 的第三方障碍；`LazyHananAStarSolver`、`SolveOne::accept()`、`ValidateAndSimplifyRoute()` 与 `ValidateNudgedMiddleSegment()` 均通过 `2 * buffer` 索引查询共享同一规则），允许从窄缝正常出线并执行完整 A* 避障；起止块自身正对且无第三方障碍的窄缝契约不变（`g = 4 px` 为 `Status::kDisplayOnly`，`g >= 8 px` 为 `Status::kValid`）。
 2. **轻量快路径与手动路径锁定（`Config::fast_paths` / `Route::user_modified`）**：
-   * **第零优先级 — 手调路径保留（`user_modified == true`）**：当用户通过 `MoveRouteSegment()` 手动调整过连线线段后，在后续关联模块拖动（含松手 `settled = true`）时优先尝试整线平移与**端点正交修补复用（`RouteMethod::kReuse`）**，通过 `accept()` 复验即保留 `user_modified = true` 与手调中段（不再被 `Simple` L/Z 强行覆盖）；仅当手调中段撞上障碍物或方向非法无法通过复验时，才回退常规求解并自动清除 `user_modified`。
+   * **第零优先级 — 手调路径保留（`user_modified == true`）**：当用户通过 `MoveRouteSegment()` 手动调整过连线线段后，在后续关联模块拖动（含松手 `settled = true`）时优先尝试整线平移与**端点正交修补复用（`RouteMethod::kReuse`）**（其中 3 点 L 线直接重算唯一正交拐点，并在非 `kNative` 验收前经 `SimplifyCoaxialOrtho` 消除共线冗余点与 180° 自重叠回折），通过 `accept()` 复验即保留 `user_modified = true` 与手调中段（不再被 `Simple` L/Z 强行覆盖）；仅当手调中段撞上障碍物或方向非法无法通过复验时，才回退常规求解并自动清除 `user_modified`。
    * **第一优先级 — 整线平移复用（`RouteMethod::kReuse`）**：当起止端点位移量 `(dx, dy)` 完全相等（典型为框选批量拖动内部连线）时，整条旧折线平移后直接复验，命中即微秒级返回。
    * **第二优先级 — L / Z 轻量候选（`RouteMethod::kSimple`）**：优先尝试 2 段 L 型折线及中点/缓冲边界对齐的 3 段 Z 型折线并复验；只要拖动后存在无障碍的简洁 2/3 段通路，折线会立即自动收直，彻底消除旧中段残留导致的 4 拐回折尾巴。在显式整理（`AutoRouteConnectors`）模式下，会跳过 `kReuse` 并检查候选是否与 `occupied_wires` 重叠，避免快路径强挤拥挤缝隙。
    * **第三优先级 — 端点修补复用（`RouteMethod::kReuse`）**：仅当 `Simple` 被障碍物阻挡无法通过且旧路径 `points.size() >= 3` 时，保持原折线中段不变，仅正交修正首尾拐点衔接新引脚位置并复验。
@@ -105,7 +105,7 @@ qt_demo/
    * 通道极窄（`avail < (M - 1) * nudge_distance`）时，保持紧凑压缩步长 `avail / (M + 1)`；
    * 通道充裕（`avail >= (M - 1) * nudge_distance`）且两侧有界时，按 `step = std::clamp((avail * 0.5) / M, nudge_distance, max_nudge_distance)` 计算弹性步长（开放或单侧无界通道保持基础 `nudge_distance`），以通道原中心 `coord0` 对称等距排布并夹紧至 `[free_min, free_max]`；
    * 存在只读固定锚定线产生距离冲突或同通道交叉冲突时，严格遵守**固定线绝对不动**铁律，可动线通过 `PickNearestFreeTrack()` 预过滤垂直相交横向锚点（`cross_anchors`）、将候选轨道按 `(displacement, coord)` 升序去重后搜索，落位至不小于 `nudge_distance` 的最近空闲无交叉轨道。
-4. **安全净宽夹紧 + 局部 3 段增量复验与回滚**：通过 `SpatialGridIndex::Query` 找出同跨度左右/上下障碍物膨胀框及相邻拐点约束得到安全通道 `[free_min, free_max]`；对单一中间段非退化平移（`e_end - e_start == 1` 且相邻段无零长退化）优先调用 **`LocalOrthogonalRouter::ValidateNudgedMiddleSegment()`**，仅复验实际变更的相邻 3 段（`seg_idx - 1`、`seg_idx`、`seg_idx + 1`）的正交性、引脚出线方向与全局障碍碰撞（在首末段直接复用同一次 `index_.Query` 扫描计算 `src_buf`/`dst_buf`，其余端按需延迟查表保持完整窄缝缓冲语义），多段并移或退化时才回退 `ValidateAndSimplifyRoute()`；若任一线冲突仅单线回滚，**100% 保留原有 `Valid` 合法率**。
+4. **安全净宽夹紧 + 局部 3 段增量复验与回滚**：通过 `SpatialGridIndex::Query` 找出同跨度左右/上下障碍物膨胀框及相邻拐点约束得到安全通道 `[free_min, free_max]`；对单一中间段非退化平移（`e_end - e_start == 1` 且相邻段无零长退化）优先调用 **`LocalOrthogonalRouter::ValidateNudgedMiddleSegment()`**，仅复验实际变更的相邻 3 段（`seg_idx - 1`、`seg_idx`、`seg_idx + 1`）的正交性、引脚出线方向与全局障碍碰撞（在起止首末段统一调用完整 `ComputeTerminalBufferFromIndex` `2 * buffer` 端点净空查询规则，确保不漏检 `1~2 * buffer` 侧向障碍），多段并移或退化时才回退 `ValidateAndSimplifyRoute()`；若任一线冲突仅单线回滚，**100% 保留原有 `Valid` 合法率**。
 
 ### 3.5 异步会话模型（`AsyncLocalRouter`）
 
@@ -274,7 +274,8 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
    * **视口裁剪、增量缓存与入线箭头**：通过 `view().QueryBlocks(viewport)` 做模块裁剪、增量维护 `route_cache_` 避免全图重建；`zoom >= 0.45` 时在目标端口绘制实心入线方向箭头（低缩放 LOD 自动剔除以保帧率）。
    * **同源焊点、Simulink 交叉风格与撞障警示**：`zoom >= 0.25` 时绘制同源分叉焊点圆点；`zoom >= 0.4` 时支持 Simulink 风格的三种交叉线样式（`跳线弧 (Hop)` / `断口 (Gap)` / `无 (None)`，默认 `跳线弧`）：`Hop` 模式采用屏幕恒定视觉半径、相邻多线自动合并为平顶桥接（两个四分之一圆弧 + 水平顶桥）并叠加画布背景色光晕（Halo）描边以清晰遮断下方竖线，且高亮竖线保持在未高亮横线之上；`Gap` 模式对竖向被交段按 Simulink Tunnel 风格截断留白；手调线段碰撞障碍物（`user_modified && Status::kDisplayOnly`）时固定以红色虚线警示，常规兜底线默认深蓝渲染并支持 `兜底高亮` 开关。
    * **多方式连线与主干随拖**：支持从端口圆点拉线，以及在已有信号线上 **`Ctrl+左键拖拽`** 直接分叉引出同源新分支；直接拖拽线段可平移线段并自动联动同源共享主干，拖拽过程支持向起止端口坐标直线吸附（`<= 5.0`，按住 `Alt` 取消），松手不推动任何旁路非关联线；点 `整理选中线 (Auto-route)` 恢复避障与分轨。
-   * **轻量增量 Undo/Redo 与建模操作**：支持 `Ctrl+Z / Ctrl+Y`（及工具栏按钮）基于轻量增量 `EditCommand` 回放移动、增删、改端口、手调线与 `Auto-route`（10k 规模 `< 1 ms`）；关闭分轨开关（`SetEnableChannelNudging(false)`）纯拓扑重建时自动收集并还原全部 `user_modified == true` 手调路线；所有 `AsyncLocalRouter::Poll` 调用点均具备异常捕获与定时器安全停止防护；支持 `Ctrl+拖拽` 模块复制（`>= 5 px` 触发，保留 `Ctrl+点击` 多选）、端口对齐 Smart Guides、工具栏 `导出 SVG`（Windows 下通过 `std::filesystem::u8path` 支持含中文与 Emoji 的 UTF-8 文件路径）以及左侧图元库拖放、右键/面板动态修改端口数。
+   * **轻量增量 Undo/Redo 与建模操作**：支持 `Ctrl+Z / Ctrl+Y`（及工具栏按钮）基于轻量增量 `EditCommand` 回放移动、增删、改端口、手调线与 `Auto-route`（10k 规模 `< 1 ms`）；关闭分轨开关（`SetEnableChannelNudging(false)`）纯拓扑重建时自动收集并还原全部 `user_modified == true` 手调路线；所有 `AsyncLocalRouter::Poll` 调用点均具备异常捕获与定时器安全停止防护；支持 `Ctrl+拖拽` 模块复制（先收集新连线再统一插入以杜绝哈希表 rehash 迭代器失效，`>= 5 px` 触发，保留 `Ctrl+点击` 多选）、端口对齐 Smart Guides、工具栏 `导出 SVG`（Windows 下通过 `std::filesystem::u8path` 支持含中文与 Emoji 的 UTF-8 文件路径）以及左侧图元库拖放、右键/面板动态修改端口数。
+   * **拖拽交互收尾与焦点安全**：统一由 `CommitActiveDrag()` / `CancelActiveDrag()` 收口活动拖拽状态——拖拽（含 `Ctrl+拖拽` 已生成副本）中途触发 `Undo`/`Redo` 或 `Delete`/`Backspace` 时先原子落盘当前拖拽为独立命令再执行撤销或删除（迟到鼠标释放绝不重复压栈）；`Esc` 完全回滚未完成移动、线段拖拽或未提交副本且不压栈；`focusOutEvent` 自动重置 `space_pressed_` 并清理 `kPan` 状态防止粘滞平移；仅当空闲态进入 `kPan` 且按住与起手一致的按键才允许结束平移；`R` / `F` 视图快捷键过滤 `Ctrl` / `Alt` 修饰键。
    * **无黑框桌面启动**：Windows 下以 `WIN32` 子系统链接 `Qt5::WinMain`，双击不弹出控制台黑框；命令行传入 `--smoke-bench` 时自动通过 `AttachConsole(ATTACH_PARENT_PROCESS)` 恢复控制台/管道输出（并支持 `--smoke-out <path>`）。
 4. **近距模块缓冲**：若业务画布允许两个相连模块间距小于 `2 * cfg.buffer`（默认 `16 px`），建议将 `cfg.buffer` 调至 `4.0 ~ 6.0` 以减少缓冲框互叠导致的 `Status::kDisplayOnly` 退化。
 

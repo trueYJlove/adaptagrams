@@ -45,6 +45,10 @@ class CanvasWidget : public QWidget {
   bool Redo();
   bool can_undo() const { return !undo_stack_.empty(); }
   bool can_redo() const { return !redo_stack_.empty(); }
+  std::size_t undo_count() const { return undo_stack_.size(); }
+  std::size_t redo_count() const { return redo_stack_.size(); }
+  double zoom() const { return zoom_; }
+  QPointF pan_offset() const { return pan_offset_; }
 
   localroute::Id AddBlockFromTemplate(const BlockTemplate& tmpl,
                                       QPointF world_center);
@@ -84,6 +88,17 @@ class CanvasWidget : public QWidget {
       const std::vector<localroute::Id>& conn_ids);
   double StepSmokeUndo(bool* ok_out = nullptr);
   double StepSmokeRedo(bool* ok_out = nullptr);
+  void StepSmokeSelectBlocks(const std::vector<localroute::Id>& ids);
+  void StepSmokeMousePress(QPointF world_pos, Qt::MouseButton button,
+                           Qt::KeyboardModifiers mods = Qt::NoModifier);
+  void StepSmokeMouseMove(QPointF world_pos,
+                          Qt::KeyboardModifiers mods = Qt::NoModifier);
+  void StepSmokeMouseRelease(QPointF world_pos, Qt::MouseButton button,
+                             Qt::KeyboardModifiers mods = Qt::NoModifier);
+  void StepSmokeKeyPress(int key, Qt::KeyboardModifiers mods = Qt::NoModifier);
+  void StepSmokeKeyRelease(int key,
+                           Qt::KeyboardModifiers mods = Qt::NoModifier);
+  void StepSmokeFocusOut();
 
  signals:
   void StatusChanged();
@@ -97,6 +112,7 @@ class CanvasWidget : public QWidget {
   void mouseReleaseEvent(QMouseEvent* event) override;
   void keyPressEvent(QKeyEvent* event) override;
   void keyReleaseEvent(QKeyEvent* event) override;
+  void focusOutEvent(QFocusEvent* event) override;
   void resizeEvent(QResizeEvent* event) override;
   void dragEnterEvent(QDragEnterEvent* event) override;
   void dragMoveEvent(QDragMoveEvent* event) override;
@@ -165,6 +181,10 @@ class CanvasWidget : public QWidget {
                      std::vector<localroute::Id>* updated_ids,
                      std::size_t* polled_count = nullptr);
   void PushUndoCommand(EditCommand cmd);
+  void FinishBlockDrag();
+  void FinishSegmentDrag();
+  void CommitActiveDrag();
+  void CancelActiveDrag();
   void ApplyBlockMovesDelta(
       const std::vector<std::pair<localroute::Id, localroute::Rect>>& moves);
   void AddBlockIncremental(localroute::Block blk);
@@ -215,6 +235,7 @@ class CanvasWidget : public QWidget {
   QPointF pan_offset_{40.0, 40.0};
 
   DragKind drag_kind_ = DragKind::kNone;
+  Qt::MouseButton pan_button_ = Qt::NoButton;
   bool space_pressed_ = false;
   QPointF last_mouse_pos_;
   QPointF drag_start_world_;
@@ -238,6 +259,7 @@ class CanvasWidget : public QWidget {
   bool ctrl_click_was_selected_ = false;
   bool has_pending_dup_cmd_ = false;
   EditCommand pending_dup_cmd_;
+  std::unordered_set<localroute::Id> dup_prev_selected_blocks_;
   std::deque<EditCommand> undo_stack_;
   std::deque<EditCommand> redo_stack_;
 

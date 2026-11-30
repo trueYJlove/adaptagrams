@@ -1578,6 +1578,89 @@ void TestSpatialGridCrossRegionDuplicateCheck() {
   CHECK(g.Query({10.0, 10.0, 20.0, 20.0}) == std::vector<Id>({1, 2}));
 }
 
+void TestNarrowGapThirdPartyMonotonic() {
+  for (double g : {4.0, 7.9, 8.0, 10.0, 15.9, 16.0}) {
+    Config cfg;
+    cfg.buffer = 8.0;
+    cfg.fast_paths = false;
+    LocalOrthogonalRouter r(cfg);
+
+    const Rect src_rect{0.0, 0.0, 90.0, 40.0};
+    const Rect obs_front{90.0 + g, 0.0, 170.0 + g, 90.0};
+    const Rect obs_below{0.0, 45.0, 90.0, 95.0};
+    const Rect dst_rect{240.0, 20.0, 320.0, 80.0};
+
+    r.AddBlock({1, src_rect, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({2, obs_front, {}});
+    r.AddBlock({3, obs_below, {}});
+    r.AddBlock({4, dst_rect, {{1, 0.0, 0.5, kLeft}}});
+    r.AddConnector({1, 1, 1, 4, 1});
+
+    r.RouteAllParallel(1);
+    const Route& rt = r.route(1);
+    CHECK(rt.status == Status::kValid);
+    CHECK(rt.points.size() >= 4);
+    CHECK((rt.points.front() == Point{90.0, 20.0}));
+    CHECK((rt.points.back() == Point{240.0, 50.0}));
+    CHECK(rt.points[1].y == rt.points[0].y);
+    CHECK(rt.points[1].x > rt.points[0].x);
+    CHECK(rt.points[1].x < obs_front.l);
+    CHECK(rt.points[rt.points.size() - 2].y == rt.points.back().y);
+    CHECK(rt.points[rt.points.size() - 2].x < rt.points.back().x);
+    for (std::size_t j = 1; j < rt.points.size(); ++j) {
+      const Point u = rt.points[j - 1];
+      const Point v = rt.points[j];
+      CHECK(u.x == v.x || u.y == v.y);
+      CHECK(!(u == v));
+      const Rect seg = Box(u, v);
+      CHECK(!(seg.r > obs_front.l && seg.l < obs_front.r &&
+              seg.b > obs_front.t && seg.t < obs_front.b));
+      CHECK(!(seg.r > obs_below.l && seg.l < obs_below.r &&
+              seg.b > obs_below.t && seg.t < obs_below.b));
+    }
+  }
+}
+
+void TestManualLPatchNoFoldBack() {
+  Config cfg;
+  cfg.fast_paths = true;
+  LocalOrthogonalRouter r(cfg);
+  r.AddBlock({1, {0.0, 0.0, 40.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
+  r.AddBlock({2, {140.0, 100.0, 180.0, 140.0}, {{1, 0.5, 0.0, kUp}}});
+  r.AddConnector({1, 1, 1, 2, 1});
+  r.RouteAllParallel(1);
+
+  Route manual;
+  manual.status = Status::kValid;
+  manual.method = RouteMethod::kReuse;
+  manual.user_modified = true;
+  manual.points = {{40.0, 20.0}, {160.0, 20.0}, {160.0, 100.0}};
+  r.RestoreRoute(1, std::move(manual));
+
+  r.MoveBlock(1, 0.0, 20.0);
+  const std::vector<Id> changed = r.RerouteAffected({1});
+  CHECK(changed == std::vector<Id>{1});
+  const Route& rt = r.route(1);
+  CHECK(rt.status == Status::kValid);
+  CHECK(rt.user_modified);
+  CHECK(rt.method == RouteMethod::kReuse);
+  CHECK(rt.points.size() >= 3);
+  CHECK((rt.points.front() == Point{40.0, 40.0}));
+  CHECK((rt.points.back() == Point{160.0, 100.0}));
+  for (std::size_t j = 1; j < rt.points.size(); ++j) {
+    const Point u = rt.points[j - 1];
+    const Point v = rt.points[j];
+    CHECK(u.x == v.x || u.y == v.y);
+    CHECK(!(u == v));
+    if (j >= 2) {
+      const Point p0 = rt.points[j - 2];
+      const bool prev_h = (p0.y == u.y);
+      const bool cur_h = (u.y == v.y);
+      CHECK(prev_h != cur_h);
+    }
+  }
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -1628,6 +1711,9 @@ int main(int argc, char** argv) {
        localroute::TestRestoreRouteEndpointValidation},
       {"SpatialGridCrossRegionDuplicateCheck",
        localroute::TestSpatialGridCrossRegionDuplicateCheck},
+      {"NarrowGapThirdPartyMonotonic",
+       localroute::TestNarrowGapThirdPartyMonotonic},
+      {"ManualLPatchNoFoldBack", localroute::TestManualLPatchNoFoldBack},
   };
   try {
     for (const auto& t : kCases) {

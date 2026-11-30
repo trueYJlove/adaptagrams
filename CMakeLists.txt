@@ -56,6 +56,8 @@ if(LOCALROUTE_BUILD_TESTS)
         ExportRegionToSvgUtf8Path
         RestoreRouteEndpointValidation
         SpatialGridCrossRegionDuplicateCheck
+        NarrowGapThirdPartyMonotonic
+        ManualLPatchNoFoldBack
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()
