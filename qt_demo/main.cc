@@ -4,12 +4,14 @@
 #include <QPixmap>
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -481,6 +483,53 @@ int main(int argc, char* argv[]) {
       std::abs(canvas->pan_offset().x() - pan_before_mod.x()) > 1e-9 ||
       std::abs(canvas->pan_offset().y() - pan_before_mod.y()) > 1e-9) {
     throw std::runtime_error("smoke FIX-02 Ctrl+R/Alt+F modified viewport");
+  }
+
+  // Verify Stage 2 FIX-08: Async tail-nudge updates route_cache_ bounds and
+  // hit-testing automatically via event loop and stops async_timer_ cleanly.
+  canvas->SetRouteMode(CanvasWidget::RouteMode::kAsync);
+  canvas->LoadTopology(0);
+  const localroute::Id a1 =
+      canvas->AddBlockFromTemplate(basic, QPointF(-200.0, -40.0));
+  const localroute::Id a2 =
+      canvas->AddBlockFromTemplate(basic, QPointF(200.0, 40.0));
+  const localroute::Id b1_async =
+      canvas->AddBlockFromTemplate(basic, QPointF(-200.0, 30.0));
+  const localroute::Id b2_async =
+      canvas->AddBlockFromTemplate(basic, QPointF(200.0, 110.0));
+  const localroute::Id wA = canvas->AddWire(a1, 200, a2, 100);
+  const localroute::Id wB = canvas->AddWire(b1_async, 200, b2_async, 100);
+  canvas->ResetLocalView();
+  {
+    const auto limit =
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (canvas->is_async_timer_active() &&
+           std::chrono::steady_clock::now() < limit) {
+      QApplication::processEvents();
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    if (canvas->is_async_timer_active()) {
+      throw std::runtime_error(
+          "smoke FIX-08 async_timer_ failed to stop after convergence");
+    }
+    const auto& rtA = canvas->router_view().route(wA);
+    const auto& rtB = canvas->router_view().route(wB);
+    if (rtA.status != localroute::Status::kValid || rtA.points.size() < 4 ||
+        rtB.status != localroute::Status::kValid || rtB.points.size() < 4 ||
+        std::abs(rtA.points[1].x - rtB.points[1].x) < 12.0 - 1e-4) {
+      throw std::runtime_error("smoke FIX-08 async tail-nudge spacing failed");
+    }
+    const QPointF midA(0.5 * (rtA.points[1].x + rtA.points[2].x),
+                       0.5 * (rtA.points[1].y + rtA.points[2].y));
+    const QPointF midB(0.5 * (rtB.points[1].x + rtB.points[2].x),
+                       0.5 * (rtB.points[1].y + rtB.points[2].y));
+    localroute::Id hitA = 0;
+    localroute::Id hitB = 0;
+    if (!canvas->StepSmokeHitTestWire(midA, &hitA) || hitA != wA ||
+        !canvas->StepSmokeHitTestWire(midB, &hitB) || hitB != wB) {
+      throw std::runtime_error(
+          "smoke FIX-08 route_cache_ hit-test stale after async tail-nudge");
+    }
   }
 
   const std::string summary =

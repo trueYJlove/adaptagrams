@@ -1,5 +1,6 @@
 #include "localroute/async_local_router.h"
 
+#include <unordered_set>
 #include <utility>
 
 namespace localroute {
@@ -52,7 +53,9 @@ void AsyncLocalRouter::StartAll() {
   if (!pending_.empty()) {
     full_wave_pending_ = true;
   }
+  nudged_.clear();
   priority_nudged_ = false;
+  dirty_for_nudge_.clear();
   dirty_priority_for_nudge_.clear();
   Refresh();
 }
@@ -280,9 +283,28 @@ void AsyncLocalRouter::Prioritize(Rect viewport,
   }
   std::lock_guard<std::mutex> lock(mutex_);
   if (ids != priority_) {
+    bool pending_pri_changed = false;
+    for (Id pid : pending_) {
+      if ((priority_.count(pid) != 0) != (ids.count(pid) != 0)) {
+        pending_pri_changed = true;
+        break;
+      }
+    }
+    for (auto it = dirty_priority_for_nudge_.begin();
+         it != dirty_priority_for_nudge_.end();) {
+      if (ids.count(*it) == 0) {
+        it = dirty_priority_for_nudge_.erase(it);
+      } else {
+        ++it;
+      }
+    }
     priority_ = std::move(ids);
-    priority_nudged_ = false;
-    Refresh();
+    if (pending_pri_changed || !dirty_priority_for_nudge_.empty()) {
+      priority_nudged_ = false;
+    }
+    if (pending_pri_changed) {
+      Refresh();
+    }
   }
 }
 
@@ -300,10 +322,13 @@ void AsyncLocalRouter::Settle() {
     }
     nudged_.insert(gesture_.begin(), gesture_.end());
     pending_.merge(gesture_);
+    gesture_.clear();
+    model_.dirty_.clear();
+    Refresh();
+  } else {
+    gesture_.clear();
+    model_.dirty_.clear();
   }
-  gesture_.clear();
-  model_.dirty_.clear();
-  Refresh();
 }
 
 bool AsyncLocalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
@@ -422,29 +447,37 @@ std::size_t AsyncLocalRouter::Poll(std::size_t max_results,
     }
   }
   wake_.notify_one();
+  const std::size_t updated_prefix_size = updated_ids ? updated_ids->size() : 0;
+  const bool track_nudge = model_.cfg_.enable_channel_nudging;
   for (std::size_t i = 0; i < batch.size(); ++i) {
     auto& entry = batch[i];
     if (updated_ids) {
       updated_ids->push_back(entry.first);
     }
-    dirty_for_nudge_.insert(entry.first);
-    if (batch_is_pri[i]) {
-      dirty_priority_for_nudge_.insert(entry.first);
+    if (track_nudge) {
+      dirty_for_nudge_.insert(entry.first);
+      if (batch_is_pri[i]) {
+        dirty_priority_for_nudge_.insert(entry.first);
+      }
     }
     model_.Publish(entry.first, std::move(entry.second));
   }
   std::vector<Id> nudged;
-  if (wave_finished && model_.cfg_.enable_channel_nudging &&
-      !dirty_for_nudge_.empty()) {
-    const std::vector<Id> seeds(dirty_for_nudge_.begin(),
-                                dirty_for_nudge_.end());
-    dirty_for_nudge_.clear();
-    dirty_priority_for_nudge_.clear();
-    nudged = model_.ApplyChannelNudging(seeds, run_full_graph_nudge);
-    if (updated_ids) {
-      updated_ids->insert(updated_ids->end(), nudged.begin(), nudged.end());
+  if (wave_finished) {
+    if (track_nudge && !dirty_for_nudge_.empty()) {
+      const std::vector<Id> seeds(dirty_for_nudge_.begin(),
+                                  dirty_for_nudge_.end());
+      dirty_for_nudge_.clear();
+      dirty_priority_for_nudge_.clear();
+      nudged = model_.ApplyChannelNudging(seeds, run_full_graph_nudge);
+      if (updated_ids) {
+        updated_ids->insert(updated_ids->end(), nudged.begin(), nudged.end());
+      }
+    } else {
+      dirty_for_nudge_.clear();
+      dirty_priority_for_nudge_.clear();
     }
-  } else if (priority_wave_finished && model_.cfg_.enable_channel_nudging &&
+  } else if (priority_wave_finished && track_nudge &&
              !dirty_priority_for_nudge_.empty()) {
     const std::vector<Id> pri_seeds(dirty_priority_for_nudge_.begin(),
                                     dirty_priority_for_nudge_.end());
@@ -453,6 +486,18 @@ std::size_t AsyncLocalRouter::Poll(std::size_t max_results,
     if (updated_ids) {
       updated_ids->insert(updated_ids->end(), nudged.begin(), nudged.end());
     }
+  }
+  if (updated_ids && updated_ids->size() > updated_prefix_size + 1) {
+    std::unordered_set<Id> seen;
+    seen.reserve(updated_ids->size() - updated_prefix_size);
+    std::size_t write = updated_prefix_size;
+    for (std::size_t i = updated_prefix_size; i < updated_ids->size(); ++i) {
+      const Id cid = (*updated_ids)[i];
+      if (seen.insert(cid).second) {
+        (*updated_ids)[write++] = cid;
+      }
+    }
+    updated_ids->resize(write);
   }
   if (!nudged.empty() || wave_finished) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -481,12 +526,29 @@ std::size_t AsyncLocalRouter::PendingCount() {
   return pending_.size();
 }
 
+bool AsyncLocalRouter::NeedsPoll() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!pending_.empty() || !ready_.empty() ||
+      ready_generation_ != generation_ || !pending_ops_.empty() ||
+      !edits_.empty()) {
+    return true;
+  }
+  if (model_.cfg_.enable_channel_nudging &&
+      (!dirty_for_nudge_.empty() || !dirty_priority_for_nudge_.empty())) {
+    return true;
+  }
+  return false;
+}
+
 void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
   try {
     std::size_t version = 0;
+    std::unordered_map<Id, Route> prior_routes;
+    std::set<Id> discarded_ids;
     for (;;) {
       std::vector<std::pair<Id, bool>> ids;
       std::deque<PendingOp> ops;
+      std::vector<Id> revert_ids;
       bool apply_nudging = false;
       bool target_nudging = true;
       {
@@ -495,6 +557,14 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
         if (stopped_) {
           return;
         }
+        revert_ids.reserve(ready_.size() + discarded_ids.size());
+        for (const auto& entry : ready_) {
+          revert_ids.push_back(entry.first);
+        }
+        for (Id id : discarded_ids) {
+          revert_ids.push_back(id);
+        }
+        discarded_ids.clear();
         version = generation_;
         FlushCoalescedEditsLocked();
         ops.swap(pending_ops_);
@@ -516,6 +586,13 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
         ready_.clear();
         ready_generation_ = version;
       }
+      for (Id id : revert_ids) {
+        const auto pit = prior_routes.find(id);
+        if (pit != prior_routes.end() && snapshot.conns_.count(id)) {
+          snapshot.Publish(id, std::move(pit->second));
+        }
+      }
+      prior_routes.clear();
       if (apply_nudging) {
         snapshot.set_enable_channel_nudging(target_nudging);
       }
@@ -583,11 +660,21 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
         if (!snapshot.conns_.count(id)) {
           continue;
         }
+        if (!prior_routes.count(id)) {
+          const auto rit = snapshot.routes_.find(id);
+          if (rit != snapshot.routes_.end()) {
+            prior_routes.emplace(id, rit->second);
+          } else {
+            prior_routes.emplace(id, Route{});
+          }
+        }
         Route route = snapshot.SolveOne(snapshot.conns_.at(id), item.second);
         snapshot.Publish(id, route);
         std::lock_guard<std::mutex> lock(mutex_);
         if (version == generation_) {
           ready_.emplace_back(id, std::move(route));
+        } else {
+          discarded_ids.insert(id);
         }
       }
     }

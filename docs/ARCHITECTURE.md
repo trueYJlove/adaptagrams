@@ -99,19 +99,20 @@ qt_demo/
 
 1. **活动线与只读锚定线严格隔离（`mutable_conns` vs Fixed Anchors）与局部尽力避让口径**：
    * 全图冷启动（`RouteAllParallel` 合并后或 `AsyncLocalRouter::StartAll()` 全图波次收口，`full_graph = true`）：全图 `Status::kValid` 且 `user_modified == false` 的连线属于可移动集，按确定性升序 `Id` 执行单趟全图等距分轨，保证全局分轨收敛；凡 `user_modified == true` 的连线在全图与局部模式下均作为只读锚定轨道（Fixed Anchors），不被擅自挪动。
-   * 交互拖拽与局部编辑（`RerouteAffected`、`RouteConnector`、`AutoRouteConnectors` 及 `AsyncLocalRouter::Poll` 局部/优先波次，`full_graph = false`）：仅本次重算且未锁定（`!user_modified`）的直连线集为 `mutable_conns`。核心路由器不维护全局线段索引以保证零维护开销，`CollectParticipants()` 沿可移动中间段 `[1, pts.size() - 3]` 外扩 `max(2 * nudge_distance, 80.0)` 执行窄条空间查询（局部紧凑短段簇 `<= 32` 格合并一次 `Query()`，跨区短段按 `8` 条、超长段 `> 600 px` 按 `4` 条分批 `QueryUnion()`，达到参与上限 `cap = max(256, selected.size())` 即早停；仅收集不足 `16` 条时回退补查起止端点及邻接块），对局部窗口内邻接模块关联线及全部 `user_modified == true` 线做**尽力避让（best-effort）**，确保拖拽时非关联线与手调线 100% 静止。
+   * 交互拖拽与局部编辑（`RerouteAffected`、`RouteConnector`、`AutoRouteConnectors` 及 `AsyncLocalRouter::Poll` 局部/优先波次，`full_graph = false`）：仅本次重算且未锁定（`!user_modified`）的直连线集为 `mutable_conns`。核心路由器不维护全局线段索引以保证零维护开销，`CollectParticipants()` 沿可移动中间段 `[1, pts.size() - 3]` 外扩 `max(2 * nudge_distance, 80.0)` 执行窄条空间查询（局部紧凑短段簇 `<= 32` 格合并一次 `Query()`，跨区短段按 `8` 条、超长段 `> 600 px` 按 `4` 条分批 `QueryUnion()`，达到参与上限 `cap = max(256, selected.size() + 128)`（预留 `kMaxFixedAnchors = 128` 个固定锚点名额，防止大批量选中时挤掉周边只读参考线）即早停；仅收集不足 `16` 条时回退补查起止端点及邻接块），对局部窗口内邻接模块关联线及全部 `user_modified == true` 线做**尽力避让（best-effort）**，确保拖拽时非关联线与手调线 100% 静止。
 2. **中间段与电气网表语义（`NetKey`）**：仅平移 `pts.size() >= 4` 连线的中间正交段（索引 `[1, pts.size() - 3]`），绝不篡改起止引脚位置与出线方向；按 `NetKey { src_block, src_pin }` 归组——**同一源引脚扇出允许共享主干，不同 `NetKey` 独立信号强制分轨**（同源固定线已存在时新扇出优先锚定其主干）。增量模式下若整个坐标带或冲突簇内不含可移动线段，直接整段跳过。
-3. **坐标带分桶 + 区间冲突聚类 + 宽通道弹性分轨**：分别处理垂直与水平中间段；冷启动按 `<= 1.5 px` 聚合共线坐标带，交互态按局部冲突阈值与跨度分簇。对纯活动组（含全图模式及无冲突固定线的局部组），结合障碍物膨胀框与同组线段实际起止引脚/邻点约束得到安全净宽 `avail = free_max - free_min`（`ComputeGroupFreeBounds` 通过 `bounded_both` 标记是否同时受左右/上下障碍或起止端点夹逼，防止无障碍或单侧开放通道被 `search_span` 虚高撑爆）：
+3. **坐标带分桶 + 区间冲突聚类 + 宽通道弹性分轨**：分别处理垂直与水平中间段；冷启动按 `<= 1.5 px` 聚合共线坐标带（`NudgeAxis` 保持 `all_segs` 升序并在超宽 `max_band_span` 切带时从相邻左右边界带引入 `< band_gap` 的只读锚定上下文，避免跨带边界漏距），交互态按局部冲突阈值与跨度分簇。对纯活动组（含全图模式及无冲突固定线的局部组），结合障碍物膨胀框与同组线段实际起止引脚/邻点约束得到安全净宽 `avail = free_max - free_min`（`ComputeGroupFreeBounds` 当障碍物横跨原坐标 `group.coord0` 时直接折叠为空走廊，`free_max < free_min` 禁止穿障放置，并通过 `bounded_both` 标记是否同时受左右/上下障碍或起止端点夹逼，防止无障碍或单侧开放通道被 `search_span` 虚高撑爆）：
    * 通道极窄（`avail < (M - 1) * nudge_distance`）时，保持紧凑压缩步长 `avail / (M + 1)`；
    * 通道充裕（`avail >= (M - 1) * nudge_distance`）且两侧有界时，按 `step = std::clamp((avail * 0.5) / M, nudge_distance, max_nudge_distance)` 计算弹性步长（开放或单侧无界通道保持基础 `nudge_distance`），以通道原中心 `coord0` 对称等距排布并夹紧至 `[free_min, free_max]`；
    * 存在只读固定锚定线产生距离冲突或同通道交叉冲突时，严格遵守**固定线绝对不动**铁律，可动线通过 `PickNearestFreeTrack()` 预过滤垂直相交横向锚点（`cross_anchors`）、将候选轨道按 `(displacement, coord)` 升序去重后搜索，落位至不小于 `nudge_distance` 的最近空闲无交叉轨道。
-4. **安全净宽夹紧 + 局部 3 段增量复验与回滚**：通过 `SpatialGridIndex::Query` 找出同跨度左右/上下障碍物膨胀框及相邻拐点约束得到安全通道 `[free_min, free_max]`；对单一中间段非退化平移（`e_end - e_start == 1` 且相邻段无零长退化）优先调用 **`LocalOrthogonalRouter::ValidateNudgedMiddleSegment()`**，仅复验实际变更的相邻 3 段（`seg_idx - 1`、`seg_idx`、`seg_idx + 1`）的正交性、引脚出线方向与全局障碍碰撞（在起止首末段统一调用完整 `ComputeTerminalBufferFromIndex` `2 * buffer` 端点净空查询规则，确保不漏检 `1~2 * buffer` 侧向障碍），多段并移或退化时才回退 `ValidateAndSimplifyRoute()`；若任一线冲突仅单线回滚，**100% 保留原有 `Valid` 合法率**。
+4. **安全净宽夹紧 + 双路径校验后提交与重规划回滚**：通过 `SpatialGridIndex::Query` 找出同跨度左右/上下障碍物膨胀框及相邻拐点约束得到安全通道 `[free_min, free_max]`；同一连线在同一冲突簇内命中多段时先校核 `seg_idx` 与原坐标/跨度匹配（若前段已化简改点数则安全跳过后续旧索引），对单段非退化平移优先调用 **`LocalOrthogonalRouter::ValidateNudgedMiddleSegment()`**，否则回退 `ValidateAndSimplifyRoute()`。无论是带固定冲突的逐组路径还是纯活动组均衡分轨路径，均统一采用“先暂存候选结果并逐条校验、通过后再写入”的双路径校验机制；若校验阶段出现被拒线（`newly_rejected`）或存在间距冲突但仍停留在 `coord0` 的受阻线（`stuck_conns`），将其锚定回原坐标纳入 `rejected_conns` 并迭代重规划（最多 `4` 轮），极端冲突下再执行不动点互斥撤销循环（revoke pass），**100% 保留原有 `Valid` 合法率与间距单调不劣化**。
 
 ### 3.5 异步会话模型（`AsyncLocalRouter`）
 
 * **双副本状态隔离**：主线程（Owner）仅操作 `model_`，后台工作线程独享一份通过 `Clone()` 完整拷贝的 `LocalOrthogonalRouter` 副本，彻底避免读写锁竞争或双副本状态漂移。
 * **严格 FIFO 增量拓扑与拖动合并（`pending_ops_`）**：高频拖动调用 `Move()` 时，同模块位移合并覆盖到 `edits_`；当调用 `AddBlock`、`RemoveBlock`、`AddConnector`、`RemoveConnector`、`UpdateBlockPins`、`RestoreRoute`、`MoveRouteSegment` 或 `AutoRouteConnectors` 时，先经 `FlushCoalescedEditsLocked()` 将此前合并的 `edits_` 刷入有序队列 `pending_ops_` 末尾，再入队本次操作并递增 `generation_` 丢弃过期后台结果，确保双副本重放严格保序、零悬空 ID 竞态。
-* **显式全图波次标志、视口优先与保序分轨回写**：`AsyncLocalRouter` 通过显式 `full_wave_pending_`（仅 `StartAll()` 置位）区分全图冷启动与大批量增量编辑，确保大批量局部增量编辑始终执行 `full_graph = false`（非关联线零位移）。调用 `Prioritize(viewport, selection)` 后，后台优先处理可见/选中连线；`Poll()` 在 `priority_wave_finished` 局部优先分轨及 `wave_finished` 收口分轨后，将发生位移的 `nudged` 路线以 `kSetRoute` 严格保序追加回 `pending_ops_`（优先分轨阶段不中断在途后台波次，全图收口时再触发唤醒同步），保证后续平移快路径与后台 `snapshot` 保持一致且旧分轨结果绝不覆盖新编辑。
+* **过期 `ready_` 回滚防污染与统一轮询判据（`NeedsPoll()`）**：后台工作线程在每批次开始计算前记录受影响连线当时的旧路径快照（`prior_routes`，新加连线对应 `Route{}`）；若计算完成后发生换代或有已入 `ready_` 却尚未被主线程 `Poll()` 消费的旧代结果（以及 `discarded_ids`），在重放新 `ops` 前将这些未消费/被丢弃路线全部回滚为 `prior_routes`，杜绝从 Worker `snapshot` 泄漏任何 UI 从未接受的降级/过期形状（保护最新已接受的 `user_modified` 手调路线）。外部 GUI 定时器与等待循环统一以 `NeedsPoll()`（同时覆盖 `pending_`、`ready_`、`full_wave_pending_` 及尾部延迟分轨脏集 `dirty_for_nudge_` / `dirty_priority_for_nudge_`）作为启停判据，避免 `Poll()` 返回 `0` 条新路线但触发尾部分轨时漏停或漏刷缓存。
+* **消除无意义换代与残留集合**：无 `settle_nudge` 且无需要补交的状态时 `Settle()` 不触发冗余 `Refresh()`；`Prioritize(viewport, selection)` 在切换视口时与新列表求交清理旧 `dirty_priority_for_nudge_`，且仅当在途待算连线优先级实际改变时重排；关闭 `enable_channel_nudging` 时跳过记录 `dirty_*_for_nudge_`；`StartAll()` 清空残留的 `nudged_` 与分轨脏集；`Poll()` 合并局部优先分轨与收口分轨改动回写的 `updated_ids` 并按首次出现顺序去重。
 
 ### 3.6 局部焊点检测、无损端口更新与手动调线
 
@@ -121,7 +122,8 @@ qt_demo/
 2. **原生无损端口更新与路径恢复（`UpdateBlockPins` / `RestoreRoute`）**：
    * `UpdateBlockPins(block_id, new_rect, new_pins)` 原地更新模块包围盒与端口列表，自动移除失效引脚上的连线，对仍保留引脚上的连线**保持原 `conn_id` 与 `user_modified` 锁定状态**并置脏待重算；`RestoreRoute(conn_id, route)` 用于轻量增量 `Undo/Redo` 微秒级回放路径状态，会对传入的 `Status::kValid` 快照执行 $O(1)$ 起止端点与当前 `PinPosition` 对齐校验（容差 `1e-6`，不对齐或点数 `< 2` 时自动降级为 `Status::kPending` 并置脏），在 `AsyncLocalRouter` 中恢复（或降级为）`Status::kPending` 时会保留/重入 `pending_` 等待异步收敛。
 3. **手动拖拽连线线段与同源主干随拖联动（`MoveRouteSegment`）**：
-   * 拖动中间段（`1 <= seg_index <= pts.size() - 3`）时平移该段端点坐标，拖动 2 点直连或首/末段时自动插入正交折弯；同时自动查找同源 `(src, sp)` 兄弟连线中共线重叠的共享主干段同步平移并置 `user_modified = true`，保持 T 型焊点不断裂。
+   * `MoveRouteSegment()` 首先检查 `!std::isfinite(new_coord)` 与 `|new_coord| > 5e7`，以及目标路线为 `Status::kPending` 的情况（与 Qt 交互一致，对 `kPending` 直接拒绝并返回 `false`，不修改原状态亦不固化为 `kDisplayOnly`，同源联动亦跳过 `kPending` 兄弟线）。
+   * 拖动中间段（`1 <= seg_index <= pts.size() - 3`）时平移该段端点坐标；拖动首/末段时先区分 `EndKind`（仅匹配同侧端部才与同源兄弟主干分叉联动，且分叉点钳制在 `[ov_k0 + margin, ov_k1 - margin]` 重叠区内），拖动 2 点直连时分别校核起/终点允许出线方向掩码再插入正交 4 点 Z 形或分叉桩折线；平移局部复用的 `try_translation_reuse` 采用 `1e-6` 位移容差并对 `size >= 3` 相邻端点段补齐正交坐标对齐。同时自动查找同源 `(src, sp)` 兄弟连线中共线重叠的共享主干段同步平移并置 `user_modified = true`，保持 T 型焊点不断裂。
    * **禁止推动非关联线**：`MoveRouteSegment()` 与鼠标松手绝不触发 `ChannelNudger`，手调线严格停留在用户指定位置（撞障即置为 `Status::kDisplayOnly`），保证周边任意连线零扰动。
 4. **显式整理连线（`AutoRouteConnectors(conn_ids)`）**：
    * 仅当用户显式触发整理时，清除指定连线的 `user_modified = false`，跳过 `kReuse` 并采集局部邻近不同源 `Status::kValid` 线段（上限 `128` 条）传入 `Request::occupied_wires` 执行避障与拥挤分流求解，随后运行局部 `ChannelNudger` 完成等距分轨。
@@ -238,8 +240,11 @@ void OnMouseDrag(
 // 4. 16ms 定时刷新（60Hz）
 void OnTimerTick() {
   std::vector<localroute::Id> updated;
-  if (async_router.Poll(128, &updated) > 0) {
+  if (async_router.Poll(128, &updated) > 0 || !updated.empty()) {
     // 增量刷新 updated 对应连线的渲染缓存并触发重绘
+  }
+  if (!async_router.NeedsPoll()) {
+    // 停止定时器（待算波次及延迟尾部分轨均已收敛）
   }
 }
 

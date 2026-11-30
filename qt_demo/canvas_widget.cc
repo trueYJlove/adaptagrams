@@ -223,8 +223,7 @@ void CanvasWidget::ApplyBlockMovesDelta(
     if (!updated.empty()) {
       UpdateRouteCacheForIds(updated);
     }
-    if (poll_ok && !async_timer_.isActive() &&
-        async_router_->PendingCount() > 0) {
+    if (poll_ok && !async_timer_.isActive() && async_router_->NeedsPoll()) {
       async_timer_.start();
     }
   }
@@ -237,7 +236,7 @@ void CanvasWidget::AddBlockIncremental(localroute::Block blk) {
     UpdateRouteCacheForIds(changed);
   } else if (mode_ == RouteMode::kAsync && async_router_) {
     async_router_->AddBlock(std::move(blk));
-    if (!async_timer_.isActive() && async_router_->PendingCount() > 0) {
+    if (!async_timer_.isActive() && async_router_->NeedsPoll()) {
       async_timer_.start();
     }
   }
@@ -255,6 +254,9 @@ void CanvasWidget::RemoveBlockIncremental(localroute::Id bid) {
   } else if (mode_ == RouteMode::kAsync && async_router_) {
     if (async_router_->view().all_blocks().count(bid)) {
       async_router_->RemoveBlock(bid);
+    }
+    if (!async_timer_.isActive() && async_router_->NeedsPoll()) {
+      async_timer_.start();
     }
   }
   for (localroute::Id cid : removed_conns) {
@@ -280,7 +282,8 @@ void CanvasWidget::AddConnectorIncremental(localroute::Conn conn,
         opt_route->status != localroute::Status::kPending &&
         !opt_route->points.empty()) {
       async_router_->RestoreRoute(cid, *opt_route);
-    } else if (!async_timer_.isActive() && async_router_->PendingCount() > 0) {
+    }
+    if (!async_timer_.isActive() && async_router_->NeedsPoll()) {
       async_timer_.start();
     }
   }
@@ -296,6 +299,9 @@ void CanvasWidget::RemoveConnectorIncremental(localroute::Id cid) {
     if (async_router_->view().all_conns().count(cid)) {
       async_router_->RemoveConnector(cid);
     }
+    if (!async_timer_.isActive() && async_router_->NeedsPoll()) {
+      async_timer_.start();
+    }
   }
   RemoveRouteCacheEntry(cid);
 }
@@ -306,7 +312,7 @@ void CanvasWidget::RefreshAfterIncrementalEdit() {
   current_conn_count_ = static_cast<unsigned>(view.all_conns().size());
   RefreshWorldBounds();
   if (mode_ == RouteMode::kAsync && async_router_ &&
-      async_router_->PendingCount() > 0 && !async_timer_.isActive()) {
+      async_router_->NeedsPoll() && !async_timer_.isActive()) {
     async_timer_.start();
   }
   update();
@@ -361,7 +367,7 @@ void CanvasWidget::InstallInitialRouter(
     async_router_->StartAll();
     setup_ms += static_cast<double>(start_timer.nsecsElapsed()) / 1e6;
     RebuildRouteCache();
-    if (async_router_->PendingCount() > 0) {
+    if (async_router_->NeedsPoll()) {
       async_timer_.start();
     }
   }
@@ -507,7 +513,7 @@ void CanvasWidget::SetRouteMode(RouteMode new_mode) {
                                                        selected_blocks_.begin(),
                                                        selected_blocks_.end()));
     async_router_->StartAll();
-    if (async_router_->PendingCount() > 0) {
+    if (async_router_->NeedsPoll()) {
       async_timer_.start();
     }
   }
@@ -573,7 +579,7 @@ void CanvasWidget::SetEnableChannelNudging(bool enabled) {
         async_router_->RestoreRoute(kv.first, kv.second);
       }
       route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-      if (async_router_->PendingCount() > 0) {
+      if (async_router_->NeedsPoll()) {
         async_timer_.start();
       }
     }
@@ -642,6 +648,9 @@ std::vector<localroute::Id> CanvasWidget::AutoRouteSelection() {
     changed = sync_router_->AutoRouteConnectors(targets);
   } else if (mode_ == RouteMode::kAsync && async_router_) {
     changed = async_router_->AutoRouteConnectors(targets);
+    if (!async_timer_.isActive() && async_router_->NeedsPoll()) {
+      async_timer_.start();
+    }
   }
   route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
   RecordRouteSample(route_time_ms_);
@@ -910,7 +919,7 @@ void CanvasWidget::RouteAll() {
                                                        selected_blocks_.end()));
     async_router_->StartAll();
     route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-    if (async_router_->PendingCount() > 0) {
+    if (async_router_->NeedsPoll()) {
       async_timer_.start();
     }
   }
@@ -1754,6 +1763,20 @@ void CanvasWidget::StepSmokeFocusOut() {
   focusOutEvent(&ev);
 }
 
+bool CanvasWidget::StepSmokeHitTestWire(QPointF world_pos,
+                                        localroute::Id* out_conn_id) const {
+  return HitTestWire(WorldToScreen(world_pos), out_conn_id);
+}
+
+localroute::Rect CanvasWidget::StepSmokeCachedRouteBounds(
+    localroute::Id conn_id) const {
+  const auto it = route_cache_index_.find(conn_id);
+  if (it == route_cache_index_.end() || it->second >= route_cache_.size()) {
+    return {0, 0, 0, 0};
+  }
+  return route_cache_[it->second].bounds;
+}
+
 void CanvasWidget::FinishSegmentDrag() {
   drag_kind_ = DragKind::kNone;
   active_guides_.clear();
@@ -1822,7 +1845,7 @@ void CanvasWidget::FinishBlockDrag() {
     UpdateRouteCacheForIds(changed);
   } else if (mode_ == RouteMode::kAsync && async_router_) {
     async_router_->Settle();
-    if (!async_timer_.isActive()) {
+    if (!async_timer_.isActive() && async_router_->NeedsPoll()) {
       async_timer_.start();
     }
   }
@@ -2015,7 +2038,7 @@ void CanvasWidget::OnAsyncTick() {
     return;
   }
   const double poll_ms = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-  if (n > 0) {
+  if (n > 0 || !updated.empty()) {
     if (drag_kind_ != DragKind::kMoveBlocks) {
       route_time_ms_ = poll_ms;
       RecordRouteSample(poll_ms);
@@ -2023,8 +2046,8 @@ void CanvasWidget::OnAsyncTick() {
     UpdateRouteCacheForIds(updated);
     update();
     emit StatusChanged();
-  } else if (async_router_->PendingCount() == 0 &&
-             drag_kind_ != DragKind::kMoveBlocks) {
+  }
+  if (!async_router_->NeedsPoll() && drag_kind_ != DragKind::kMoveBlocks) {
     async_timer_.stop();
     emit StatusChanged();
   }

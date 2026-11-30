@@ -46,6 +46,7 @@ class AsyncLocalRouter {
   std::size_t Poll(std::size_t max_results = 64,
                    std::vector<Id>* updated_ids = nullptr);
   std::size_t PendingCount();
+  bool NeedsPoll();
   const LocalOrthogonalRouter& view() const { return model_; }
 
  private:

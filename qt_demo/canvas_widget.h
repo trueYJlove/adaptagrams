@@ -47,6 +47,7 @@ class CanvasWidget : public QWidget {
   bool can_redo() const { return !redo_stack_.empty(); }
   std::size_t undo_count() const { return undo_stack_.size(); }
   std::size_t redo_count() const { return redo_stack_.size(); }
+  bool is_async_timer_active() const { return async_timer_.isActive(); }
   double zoom() const { return zoom_; }
   QPointF pan_offset() const { return pan_offset_; }
 
@@ -99,6 +100,9 @@ class CanvasWidget : public QWidget {
   void StepSmokeKeyRelease(int key,
                            Qt::KeyboardModifiers mods = Qt::NoModifier);
   void StepSmokeFocusOut();
+  bool StepSmokeHitTestWire(QPointF world_pos,
+                            localroute::Id* out_conn_id) const;
+  localroute::Rect StepSmokeCachedRouteBounds(localroute::Id conn_id) const;
 
  signals:
   void StatusChanged();

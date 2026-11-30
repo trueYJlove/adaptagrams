@@ -58,6 +58,16 @@ if(LOCALROUTE_BUILD_TESTS)
         SpatialGridCrossRegionDuplicateCheck
         NarrowGapThirdPartyMonotonic
         ManualLPatchNoFoldBack
+        MoveSegmentRejectsPending
+        ManualDragEdgeCases
+        GeometryDefenseCases
+        ChannelNudgingHorizontalAxis
+        ChannelNudgingMultiClusterSimplify
+        ChannelNudgingRollbackSafety
+        ChannelNudgingLargeBatchAndBandBoundary
+        AsyncStaleReadyKeepsManualRoute
+        AsyncTailNudgeNoStall
+        AsyncRemovePinAndException
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

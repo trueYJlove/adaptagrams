@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "../src/channel_nudger.h"
 #include "localroute/async_local_router.h"
 #include "topology_generator.h"
 
@@ -1661,6 +1662,902 @@ void TestManualLPatchNoFoldBack() {
   }
 }
 
+void CheckRouteStrictOrthoAndNoFoldBack(const Route& rt) {
+  CHECK(rt.points.size() >= 2);
+  for (std::size_t j = 1; j < rt.points.size(); ++j) {
+    const Point u = rt.points[j - 1];
+    const Point v = rt.points[j];
+    CHECK(u.x == v.x || u.y == v.y);
+    CHECK(!(u == v));
+    if (j >= 2) {
+      const Point p0 = rt.points[j - 2];
+      const bool prev_h = (p0.y == u.y);
+      const bool cur_h = (u.y == v.y);
+      CHECK(prev_h != cur_h);
+    }
+  }
+}
+
+void TestMoveSegmentRejectsPending() {
+  // Sync rejection + > 5e7 guard.
+  {
+    LocalOrthogonalRouter r;
+    r.AddBlock(MakeBlock(1, {0.0, 0.0, 40.0, 40.0}));
+    r.AddBlock(MakeBlock(2, {200.0, 0.0, 240.0, 40.0}));
+    r.AddBlock(MakeBlock(3, {200.0, 80.0, 240.0, 120.0}));
+    r.AddConnector({1, 1, 1, 2, 2});
+    r.AddConnector({2, 1, 1, 3, 2});
+    r.RouteAllParallel(1);
+
+    const Route r1_before = r.route(1);
+    const Route r2_before = r.route(2);
+    CHECK(r1_before.status == Status::kValid);
+    CHECK(r2_before.status == Status::kValid);
+
+    r.MoveBlocksBatch({{2, {200.0, 40.0, 240.0, 80.0}}});
+    CHECK(r.route(1).status == Status::kPending);
+
+    std::vector<Id> changed{999};
+    CHECK(!r.MoveRouteSegment(1, 0, 30.0, &changed));
+    CHECK(r.route(1).status == Status::kPending);
+    CHECK(r.route(1).points == r1_before.points);
+    CHECK(!r.route(1).user_modified);
+
+    CHECK(!r.MoveRouteSegment(2, 1, 1e8));
+    CHECK(r.route(2).points == r2_before.points);
+    CHECK(!r.route(2).user_modified);
+  }
+
+  // Async rejection on kPending.
+  {
+    using namespace std::chrono_literals;
+    LocalOrthogonalRouter init;
+    init.AddBlock(MakeBlock(1, {0.0, 0.0, 40.0, 40.0}));
+    init.AddBlock(MakeBlock(2, {200.0, 0.0, 240.0, 40.0}));
+    init.AddConnector({1, 1, 1, 2, 2});
+    init.RouteAllParallel(1);
+
+    AsyncLocalRouter ar(std::move(init));
+    const Route before = ar.view().route(1);
+    ar.Move({{2, {200.0, 40.0, 240.0, 80.0}}});
+    CHECK(ar.view().route(1).status == Status::kPending);
+    CHECK(!ar.MoveRouteSegment(1, 0, 30.0));
+    CHECK(ar.view().route(1).status == Status::kPending);
+    CHECK(ar.view().route(1).points == before.points);
+    CHECK(!ar.view().route(1).user_modified);
+
+    const auto limit = std::chrono::steady_clock::now() + 5s;
+    while (ar.NeedsPoll() && std::chrono::steady_clock::now() < limit) {
+      ar.Poll();
+      std::this_thread::sleep_for(1ms);
+    }
+    CHECK(!ar.NeedsPoll());
+  }
+}
+
+void TestManualDragEdgeCases() {
+  // (a) Unequal-length shared-trunk end-segment drag clamps split within
+  //     common overlap so sibling does not fold back past its own bend.
+  {
+    LocalOrthogonalRouter r;
+    r.AddBlock({1, {0.0, 0.0, 40.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({2, {240.0, 100.0, 280.0, 140.0}, {{1, 0.0, 0.5, kLeft}}});
+    r.AddBlock({3, {140.0, 160.0, 180.0, 200.0}, {{1, 0.0, 0.5, kLeft}}});
+    r.AddConnector({1, 1, 1, 2, 1});
+    r.AddConnector({2, 1, 1, 3, 1});
+    r.RouteAllParallel(1);
+
+    Route rt1;
+    rt1.status = Status::kValid;
+    rt1.method = RouteMethod::kReuse;
+    rt1.points = {{40.0, 20.0}, {200.0, 20.0}, {200.0, 120.0}, {240.0, 120.0}};
+    r.RestoreRoute(1, rt1);
+
+    Route rt2;
+    rt2.status = Status::kValid;
+    rt2.method = RouteMethod::kReuse;
+    rt2.points = {{40.0, 20.0}, {100.0, 20.0}, {100.0, 180.0}, {140.0, 180.0}};
+    r.RestoreRoute(2, rt2);
+
+    std::vector<Id> changed;
+    CHECK(r.MoveRouteSegment(1, 0, 60.0, &changed));
+    CHECK(changed.size() == 2);
+    CHECK(r.route(1).status == Status::kValid);
+    CHECK(r.route(2).status == Status::kValid);
+    CheckRouteStrictOrthoAndNoFoldBack(r.route(1));
+    CheckRouteStrictOrthoAndNoFoldBack(r.route(2));
+    CHECK((r.route(2).points.front() == Point{40.0, 20.0}));
+    CHECK((r.route(2).points.back() == Point{140.0, 180.0}));
+  }
+
+  // (b) 2-pt straight wire dragged toward forbidden exit side uses stub branch
+  //     and exits strictly along allowed directions without crossing blocks.
+  {
+    LocalOrthogonalRouter r;
+    r.AddBlock({1, {0.0, 0.0, 40.0, 40.0}, {{1, 0.5, 1.0, kDown | kLeft}}});
+    r.AddBlock({2, {0.0, 140.0, 40.0, 180.0}, {{1, 0.5, 0.0, kUp | kLeft}}});
+    r.AddConnector({1, 1, 1, 2, 1});
+    r.RouteAllParallel(1);
+    CHECK(r.route(1).points.size() == 2);
+
+    CHECK(r.MoveRouteSegment(1, 0, 80.0));
+    const Route& rt = r.route(1);
+    CHECK(rt.status == Status::kValid);
+    CHECK(rt.user_modified);
+    CHECK(rt.points.size() >= 4);
+    CHECK((rt.points.front() == Point{20.0, 40.0}));
+    CHECK((rt.points.back() == Point{20.0, 140.0}));
+    CHECK(rt.points[1].x == 20.0 && rt.points[1].y > 40.0);
+    CHECK(rt.points[rt.points.size() - 2].x == 20.0 &&
+          rt.points[rt.points.size() - 2].y < 140.0);
+    CheckRouteStrictOrthoAndNoFoldBack(rt);
+  }
+
+  // (c) Fractional rigid translation reuse for 2-pt, 3-pt, and >=4-pt routes.
+  {
+    LocalOrthogonalRouter r;
+    // Pair A: 2-pt manual route
+    r.AddBlock({1, {0.0, 0.0, 40.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({2, {200.0, 0.0, 240.0, 40.0}, {{1, 0.0, 0.5, kLeft}}});
+    r.AddConnector({1, 1, 1, 2, 1});
+    // Pair B: 3-pt manual route
+    r.AddBlock({3, {0.0, 200.0, 40.0, 240.0}, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({4, {140.0, 300.0, 180.0, 340.0}, {{1, 0.5, 0.0, kUp}}});
+    r.AddConnector({2, 3, 1, 4, 1});
+    // Pair C: 4-pt manual route
+    r.AddBlock({5, {0.0, 500.0, 40.0, 540.0}, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({6, {200.0, 580.0, 240.0, 620.0}, {{1, 0.0, 0.5, kLeft}}});
+    r.AddConnector({3, 5, 1, 6, 1});
+    r.RouteAllParallel(1);
+
+    Route m2{Status::kValid, {{40.0, 20.0}, {200.0, 20.0}}};
+    m2.method = RouteMethod::kReuse;
+    m2.user_modified = true;
+    r.RestoreRoute(1, m2);
+
+    Route m3{Status::kValid, {{40.0, 220.0}, {160.0, 220.0}, {160.0, 300.0}}};
+    m3.method = RouteMethod::kReuse;
+    m3.user_modified = true;
+    r.RestoreRoute(2, m3);
+
+    Route m4{Status::kValid,
+             {{40.0, 520.0}, {137.0, 520.0}, {137.0, 600.0}, {200.0, 600.0}}};
+    m4.method = RouteMethod::kReuse;
+    m4.user_modified = true;
+    r.RestoreRoute(3, m4);
+
+    const double dx = 0.1 + 0.2;
+    const double dy = 0.1 + 0.6;
+    const double eps = 1e-8;
+    r.MoveBlocksBatch({
+        {1, {dx, dy, 40.0 + dx, 40.0 + dy}},
+        {2, {200.0 + dx, dy, 240.0 + dx, 40.0 + dy}},
+        {3, {dx, 200.0 + dy, 40.0 + dx, 240.0 + dy}},
+        {4,
+         {140.0 + dx + eps, 300.0 + dy - eps, 180.0 + dx + eps,
+          340.0 + dy - eps}},
+        {5, {dx, 500.0 + dy, 40.0 + dx, 540.0 + dy}},
+        {6,
+         {200.0 + dx + eps, 580.0 + dy - eps, 240.0 + dx + eps,
+          620.0 + dy - eps}},
+    });
+    r.RerouteAffected({1, 2, 3, 4, 5, 6});
+
+    for (Id cid : {1u, 2u, 3u}) {
+      const Route& rt = r.route(cid);
+      CHECK(rt.status == Status::kValid);
+      CHECK(rt.user_modified);
+      CHECK(rt.method == RouteMethod::kReuse);
+      CheckRouteStrictOrthoAndNoFoldBack(rt);
+    }
+    CHECK((r.route(1).points.front() == Point{40.0 + dx, 20.0 + dy}));
+    CHECK((r.route(1).points.back() == Point{200.0 + dx, 20.0 + dy}));
+    CHECK((r.route(2).points.front() == Point{40.0 + dx, 220.0 + dy}));
+    CHECK((r.route(2).points.back() ==
+           Point{160.0 + dx + eps, 300.0 + dy - eps}));
+    CHECK(r.route(2).points.size() == 3);
+    CHECK((r.route(3).points.front() == Point{40.0 + dx, 520.0 + dy}));
+    CHECK((r.route(3).points.back() ==
+           Point{200.0 + dx + eps, 600.0 + dy - eps}));
+    CHECK(r.route(3).points.size() == 4);
+    CHECK(std::abs(r.route(3).points[1].x - (137.0 + dx)) <= 1e-6);
+    CHECK(std::abs(r.route(3).points[2].x - (137.0 + dx)) <= 1e-6);
+  }
+}
+
+class DiagonalBadSolver final : public LocalRouteSolver {
+ public:
+  const char* name() const override { return "diagonal-bad"; }
+  std::vector<Point> Solve(const Request&) const override {
+    return {{40.0, 20.0}, {80.0, 30.0}, {160.0, 10.0}, {200.0, 20.0}};
+  }
+};
+
+void TestGeometryDefenseCases() {
+  // (a) Near-aligned horizontal (dy=5e-4) and vertical (dx=5e-4) close flush
+  //     fallback must remain strictly orthogonal.
+  {
+    LocalOrthogonalRouter r;
+    r.AddBlock({1, {0.0, 0.0, 40.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({2, {42.0, 0.0005, 82.0, 40.0005}, {{1, 0.0, 0.5, kLeft}}});
+    r.AddConnector({1, 1, 1, 2, 1});
+
+    r.AddBlock({3, {200.0, 0.0, 240.0, 40.0}, {{1, 0.5, 1.0, kDown}}});
+    r.AddBlock({4, {200.0005, 42.0, 240.0005, 82.0}, {{1, 0.5, 0.0, kUp}}});
+    r.AddConnector({2, 3, 1, 4, 1});
+
+    r.RouteAllParallel(1);
+    for (Id cid : {1u, 2u}) {
+      const Route& rt = r.route(cid);
+      CHECK(rt.status == Status::kDisplayOnly);
+      CheckRouteStrictOrthoAndNoFoldBack(rt);
+    }
+  }
+
+  // (b) Direct LazyHananAStarSolver call with > kMaxGridStates coordinates
+  //     safely returns empty path without overflow/crash; router degrades.
+  {
+    Config cfg;
+    cfg.budget = 2000;
+    cfg.fast_paths = false;
+    LocalOrthogonalRouter r(cfg);
+    r.AddBlock({1, {0.0, 0.0, 40.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock(
+        {2, {20000.0, 20000.0, 20040.0, 20040.0}, {{1, 0.0, 0.5, kLeft}}});
+    std::vector<Block> blocks;
+    blocks.push_back(r.block(1));
+    blocks.push_back(r.block(2));
+    for (Id i = 0; i < 600; ++i) {
+      const double x = 100.0 + static_cast<double>(i) * 30.0;
+      const double y = 100.0 + static_cast<double>(i) * 30.0;
+      Block obs{10 + i, {x, y, x + 12.0, y + 12.0}, {}};
+      r.AddBlock(obs);
+      blocks.push_back(obs);
+    }
+    std::vector<const Block*> obs_ptrs;
+    obs_ptrs.reserve(blocks.size());
+    for (const Block& b : blocks) {
+      obs_ptrs.push_back(&b);
+    }
+    const Conn c{1, 1, 1, 2, 1};
+    const std::vector<Point> pts = LazyHananAStarSolver()->Solve(
+        {cfg, c, obs_ptrs, false, nullptr, nullptr});
+    if (!pts.empty()) {
+      for (std::size_t j = 1; j < pts.size(); ++j) {
+        CHECK(pts[j - 1].x == pts[j].x || pts[j - 1].y == pts[j].y);
+      }
+    }
+    r.AddConnector(c);
+    r.RouteAllParallel(1);
+    CHECK(r.route(1).status != Status::kFailed);
+    CheckRouteStrictOrthoAndNoFoldBack(r.route(1));
+  }
+
+  // (c) Diagonal segments from external solver are never merged as 0 == 0.
+  {
+    Config cfg;
+    cfg.fast_paths = false;
+    LocalOrthogonalRouter r(cfg, std::make_shared<DiagonalBadSolver>());
+    AddPair(&r);
+    r.RouteAllParallel(1);
+    CHECK(r.route(1).status == Status::kDisplayOnly);
+    CHECK(r.route(1).outcome == Outcome::kInvalidCandidate);
+  }
+}
+
+void TestChannelNudgingHorizontalAxis() {
+  Config cfg;
+  cfg.nudge_distance = 8.0;
+  cfg.enable_channel_nudging = true;
+  LocalOrthogonalRouter r(cfg);
+
+  std::vector<Pin> top_pins;
+  std::vector<Pin> bot_pins;
+  for (Id i = 0; i < 6; ++i) {
+    const double x = static_cast<double>(i + 1) / 7.0;
+    top_pins.push_back({100 + i, x, 1.0, kDown});
+    bot_pins.push_back({200 + i, x, 0.0, kUp});
+  }
+  r.AddBlock({1, {0.0, 0.0, 220.0, 60.0}, top_pins});
+  r.AddBlock({2, {60.0, 240.0, 280.0, 300.0}, bot_pins});
+  for (Id i = 0; i < 6; ++i) {
+    r.AddConnector({1 + i, 1, 100 + i, 2, 200 + i});
+  }
+  r.RouteAllParallel(1);
+
+  std::vector<double> mid_ys;
+  for (Id i = 0; i < 6; ++i) {
+    const Route& rt = r.route(1 + i);
+    CHECK(rt.status == Status::kValid);
+    CHECK(rt.points.size() == 4);
+    mid_ys.push_back(rt.points[1].y);
+  }
+  std::sort(mid_ys.begin(), mid_ys.end());
+  for (std::size_t i = 1; i < mid_ys.size(); ++i) {
+    CHECK(mid_ys[i] - mid_ys[i - 1] >= 7.5);
+  }
+  for (Id i = 1; i <= 6; ++i) {
+    const auto& pa = r.route(i).points;
+    for (Id j = i + 1; j <= 6; ++j) {
+      const auto& pb = r.route(j).points;
+      for (std::size_t sa = 1; sa < pa.size(); ++sa) {
+        for (std::size_t sb = 1; sb < pb.size(); ++sb) {
+          CHECK(!SegmentsProperlyCross(pa[sa - 1], pa[sa], pb[sb - 1], pb[sb]));
+        }
+      }
+    }
+  }
+}
+
+void TestChannelNudgingMultiClusterSimplify() {
+  Config cfg;
+  cfg.nudge_distance = 12.0;
+  cfg.max_nudge_distance = 36.0;
+  cfg.enable_channel_nudging = true;
+  LocalOrthogonalRouter r(cfg);
+
+  r.AddBlock({1, {0.0, 0.0, 40.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
+  r.AddBlock({2, {200.0, 150.0, 240.0, 190.0}, {{1, 0.0, 0.5, kLeft}}});
+  r.AddConnector({1, 1, 1, 2, 1});
+
+  r.AddBlock({3, {0.0, -20.0, 40.0, 20.0}, {{1, 1.0, 0.5, kRight}}});
+  r.AddBlock({4, {200.0, 50.0, 240.0, 90.0}, {{1, 0.0, 0.5, kLeft}}});
+  r.AddConnector({2, 3, 1, 4, 1});
+
+  r.AddBlock({5, {0.0, 100.0, 40.0, 140.0}, {{1, 1.0, 0.5, kRight}}});
+  r.AddBlock({6, {200.0, 160.0, 240.0, 200.0}, {{1, 0.0, 0.5, kLeft}}});
+  r.AddConnector({3, 5, 1, 6, 1});
+
+  r.RouteAllParallel(1);
+
+  // Route 1 has two vertical segments in cluster 1 ([20,65] and [55,100])
+  // that coalesce via ValidateAndSimplifyRoute into one segment, shifting
+  // the index of the second-cluster segment ([130,170]).
+  Route rt1;
+  rt1.status = Status::kValid;
+  rt1.method = RouteMethod::kNative;
+  rt1.points = {{40.0, 20.0},     {100.0, 20.0},    {100.0, 65.0},
+                {100.0001, 65.0}, {100.0001, 55.0}, {100.0001, 100.0},
+                {120.0, 100.0},   {120.0, 130.0},   {100.0, 130.0},
+                {100.0, 170.0},   {200.0, 170.0}};
+  r.RestoreRoute(1, rt1);
+
+  Route rt2;
+  rt2.status = Status::kValid;
+  rt2.method = RouteMethod::kReuse;
+  rt2.user_modified = true;
+  rt2.points = {{40.0, 0.0}, {100.0, 0.0}, {100.0, 70.0}, {200.0, 70.0}};
+  r.RestoreRoute(2, rt2);
+
+  Route rt3;
+  rt3.status = Status::kValid;
+  rt3.method = RouteMethod::kReuse;
+  rt3.user_modified = true;
+  rt3.points = {{40.0, 120.0}, {100.0, 120.0}, {100.0, 180.0}, {200.0, 180.0}};
+  r.RestoreRoute(3, rt3);
+
+  ChannelNudger::Nudge(&r, {1}, false);
+  const Route& out1 = r.route(1);
+  CHECK(out1.status == Status::kValid);
+  CHECK((out1.points.front() == Point{40.0, 20.0}));
+  CHECK((out1.points.back() == Point{200.0, 170.0}));
+  CheckRouteStrictOrthoAndNoFoldBack(out1);
+}
+
+void TestChannelNudgingRollbackSafety() {
+  // (a) Balanced path: A (conn 1), B (conn 2), C (conn 3) share x=120..122.
+  //     Round 0 balanced places A at <120 (hits obs_left) and B near 120 (A's
+  //     old track). A must stay at x=120; B & C must avoid x=120 by >= 12px.
+  {
+    Config cfg;
+    cfg.buffer = 8.0;
+    cfg.nudge_distance = 12.0;
+    cfg.max_nudge_distance = 36.0;
+    cfg.enable_channel_nudging = true;
+    LocalOrthogonalRouter r(cfg);
+
+    r.AddBlock({1, {0.0, 0.0, 40.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({2, {200.0, 80.0, 240.0, 120.0}, {{1, 0.0, 0.5, kLeft}}});
+    r.AddConnector({1, 1, 1, 2, 1});
+
+    r.AddBlock({3, {0.0, 15.0, 40.0, 55.0}, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({4, {200.0, 65.0, 240.0, 105.0}, {{1, 0.0, 0.5, kLeft}}});
+    r.AddConnector({2, 3, 1, 4, 1});
+
+    r.AddBlock({5, {0.0, 17.0, 40.0, 57.0}, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({6, {200.0, 63.0, 240.0, 103.0}, {{1, 0.0, 0.5, kLeft}}});
+    r.AddConnector({3, 5, 1, 6, 1});
+
+    // Obstacle touches A's bottom leg (y=100) for x < 119 without entering
+    // ComputeGroupFreeBounds's [20, 100] open interval.
+    r.AddBlock({10, {80.0, 107.99995, 111.0, 130.0}, {}});
+    // Obstacle touches A's top leg (y=20) for x > 121.
+    r.AddBlock({11, {129.0, -10.0, 160.0, 12.00005}, {}});
+
+    r.RouteAllParallel(1);
+    const Route a_orig{
+        Status::kValid,
+        {{40.0, 20.0}, {120.0, 20.0}, {120.0, 100.0}, {200.0, 100.0}},
+        0,
+        0,
+        0,
+        Outcome::kNone,
+        RouteMethod::kSimple,
+        false};
+    Route b_orig = a_orig;
+    b_orig.points = {{40.0, 35.0}, {121.0, 35.0}, {121.0, 85.0}, {200.0, 85.0}};
+    Route c_orig = a_orig;
+    c_orig.points = {{40.0, 37.0}, {122.0, 37.0}, {122.0, 83.0}, {200.0, 83.0}};
+
+    r.RestoreRoute(1, a_orig);
+    r.RestoreRoute(2, b_orig);
+    r.RestoreRoute(3, c_orig);
+
+    const std::vector<Id> changed = ChannelNudger::Nudge(&r, {1, 2, 3}, false);
+    CHECK(r.route(1).points == a_orig.points);
+    CHECK(std::find(changed.begin(), changed.end(), 1u) == changed.end());
+    CHECK(std::abs(r.route(2).points[1].x - 120.0) >= 12.0 - 1e-4);
+    CHECK(std::abs(r.route(3).points[1].x - 120.0) >= 12.0 - 1e-4);
+    CHECK(std::abs(r.route(2).points[1].x - r.route(3).points[1].x) >=
+          12.0 - 1e-4);
+  }
+
+  // (b) Per-group PickNearestFreeTrack path: F fixed at 132, A at 121
+  //     (Round 0 moves A to 144, rejected by obs_right), B at 129 (Round 0
+  //     puts B at 120 -> 1px from A's old track 121!). Round 1 fixes A at 121
+  //     and moves B away from both A and F (>= 12px).
+  {
+    Config cfg;
+    cfg.buffer = 8.0;
+    cfg.nudge_distance = 12.0;
+    cfg.max_nudge_distance = 36.0;
+    cfg.enable_channel_nudging = true;
+    LocalOrthogonalRouter r(cfg);
+
+    r.AddBlock({1, {0.0, -30.0, 40.0, 10.0}, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({2, {200.0, 130.0, 240.0, 170.0}, {{1, 0.0, 0.5, kLeft}}});
+    r.AddConnector({1, 1, 1, 2, 1});
+
+    r.AddBlock({3, {0.0, 15.0, 40.0, 55.0}, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({4, {200.0, 80.0, 240.0, 120.0}, {{1, 0.0, 0.5, kLeft}}});
+    r.AddConnector({2, 3, 1, 4, 1});
+
+    r.AddBlock({5, {0.0, 75.0, 40.0, 115.0}, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({6, {200.0, 20.0, 240.0, 60.0}, {{1, 0.0, 0.5, kLeft}}});
+    r.AddConnector({3, 5, 1, 6, 1});
+
+    // Obstacles reject A when nudged left (< 119) on y=150 or right (> 121) on
+    // y=-10, without straddling x=121.
+    r.AddBlock({10, {80.0, 157.99995, 111.0, 180.0}, {}});
+    r.AddBlock({11, {129.5, -40.0, 160.0, -17.99995}, {}});
+
+    r.RouteAllParallel(1);
+    Route a_orig{
+        Status::kValid,
+        {{40.0, -10.0}, {121.0, -10.0}, {121.0, 150.0}, {200.0, 150.0}},
+        0,
+        0,
+        0,
+        Outcome::kNone,
+        RouteMethod::kSimple,
+        false};
+    Route b_orig{Status::kValid,
+                 {{40.0, 35.0}, {129.0, 35.0}, {129.0, 100.0}, {200.0, 100.0}},
+                 0,
+                 0,
+                 0,
+                 Outcome::kNone,
+                 RouteMethod::kSimple,
+                 false};
+    Route f_fixed{Status::kValid,
+                  {{40.0, 95.0}, {132.0, 95.0}, {132.0, 40.0}, {200.0, 40.0}},
+                  0,
+                  0,
+                  0,
+                  Outcome::kNone,
+                  RouteMethod::kReuse,
+                  true};
+    r.RestoreRoute(1, a_orig);
+    r.RestoreRoute(2, b_orig);
+    r.RestoreRoute(3, f_fixed);
+
+    const std::vector<Id> changed = ChannelNudger::Nudge(&r, {1, 2}, false);
+    CHECK(r.route(1).points == a_orig.points);
+    CHECK(r.route(3).points == f_fixed.points);
+    CHECK(std::find(changed.begin(), changed.end(), 1u) == changed.end());
+    CHECK(std::find(changed.begin(), changed.end(), 2u) != changed.end());
+    CHECK(std::abs(r.route(2).points[1].x - 121.0) >= 12.0 - 1e-4);
+    CHECK(std::abs(r.route(2).points[1].x - 132.0) >= 12.0 - 1e-4);
+  }
+}
+
+void TestChannelNudgingLargeBatchAndBandBoundary() {
+  // (a) >= 260 active lines near a fixed anchor still observe the fixed anchor.
+  {
+    Config cfg;
+    cfg.nudge_distance = 12.0;
+    cfg.max_nudge_distance = 36.0;
+    cfg.enable_channel_nudging = true;
+    LocalOrthogonalRouter r(cfg);
+
+    std::vector<Id> mut_ids;
+    for (Id i = 1; i <= 260; ++i) {
+      const double y0 = static_cast<double>(i - 1) * 200.0;
+      const Id sb = 2 * i - 1;
+      const Id db = 2 * i;
+      r.AddBlock({sb, {0.0, y0, 40.0, y0 + 40.0}, {{1, 1.0, 0.5, kRight}}});
+      r.AddBlock(
+          {db, {200.0, y0 + 80.0, 240.0, y0 + 120.0}, {{1, 0.0, 0.5, kLeft}}});
+      r.AddConnector({i, sb, 1, db, 1});
+      mut_ids.push_back(i);
+    }
+    const double y_last = 259.0 * 200.0;
+    r.AddBlock({601,
+                {0.0, y_last + 10.0, 40.0, y_last + 50.0},
+                {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({602,
+                {200.0, y_last + 70.0, 240.0, y_last + 110.0},
+                {{1, 0.0, 0.5, kLeft}}});
+    r.AddConnector({261, 601, 1, 602, 1});
+    r.RouteAllParallel(1);
+
+    Route fixed_rt{Status::kValid,
+                   {{40.0, y_last + 30.0},
+                    {120.0, y_last + 30.0},
+                    {120.0, y_last + 90.0},
+                    {200.0, y_last + 90.0}},
+                   0,
+                   0,
+                   0,
+                   Outcome::kNone,
+                   RouteMethod::kReuse,
+                   true};
+    Route mut_last{Status::kValid,
+                   {{40.0, y_last + 20.0},
+                    {122.0, y_last + 20.0},
+                    {122.0, y_last + 100.0},
+                    {200.0, y_last + 100.0}},
+                   0,
+                   0,
+                   0,
+                   Outcome::kNone,
+                   RouteMethod::kSimple,
+                   false};
+    r.RestoreRoute(261, fixed_rt);
+    r.RestoreRoute(260, mut_last);
+
+    ChannelNudger::Nudge(&r, mut_ids, false);
+    CHECK(r.route(261).points == fixed_rt.points);
+    CHECK(std::abs(r.route(260).points[1].x - 120.0) >= 12.0 - 1e-4);
+  }
+
+  // (b) Mutable segment just beyond max_band_span boundary still separates
+  //     from adjacent fixed track within band_gap.
+  {
+    Config cfg;
+    cfg.nudge_distance = 12.0;
+    cfg.max_nudge_distance = 36.0;  // max_band_span = 39.6, band_gap = 18.5
+    cfg.enable_channel_nudging = true;
+    LocalOrthogonalRouter r(cfg);
+
+    const double fixed_xs[4] = {100.0, 113.0, 126.0, 139.0};
+    for (int i = 0; i < 4; ++i) {
+      const Id sb = static_cast<Id>(10 + i * 2);
+      const Id db = static_cast<Id>(11 + i * 2);
+      const Id cid = static_cast<Id>(1 + i);
+      const double y_off = static_cast<double>(i) * 5.0;
+      r.AddBlock(
+          {sb, {0.0, y_off, 40.0, y_off + 20.0}, {{1, 1.0, 0.5, kRight}}});
+      r.AddBlock({db,
+                  {200.0, 120.0 + y_off, 240.0, 140.0 + y_off},
+                  {{1, 0.0, 0.5, kLeft}}});
+      r.AddConnector({cid, sb, 1, db, 1});
+    }
+    r.AddBlock({30, {0.0, 25.0, 40.0, 45.0}, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({31, {200.0, 145.0, 240.0, 165.0}, {{1, 0.0, 0.5, kLeft}}});
+    r.AddConnector({5, 30, 1, 31, 1});
+    r.RouteAllParallel(1);
+
+    for (int i = 0; i < 4; ++i) {
+      const double y_off = static_cast<double>(i) * 5.0;
+      Route f{Status::kValid,
+              {{40.0, y_off + 10.0},
+               {fixed_xs[i], y_off + 10.0},
+               {fixed_xs[i], 130.0 + y_off},
+               {200.0, 130.0 + y_off}},
+              0,
+              0,
+              0,
+              Outcome::kNone,
+              RouteMethod::kReuse,
+              true};
+      r.RestoreRoute(static_cast<Id>(1 + i), f);
+    }
+    Route m{Status::kValid,
+            {{40.0, 35.0}, {145.0, 35.0}, {145.0, 155.0}, {200.0, 155.0}},
+            0,
+            0,
+            0,
+            Outcome::kNone,
+            RouteMethod::kSimple,
+            false};
+    r.RestoreRoute(5, m);
+
+    ChannelNudger::Nudge(&r, {5}, false);
+    CHECK(r.route(5).status == Status::kValid);
+    CHECK(std::abs(r.route(5).points[1].x - 139.0) >= 12.0 - 1e-4);
+  }
+
+  // (c) Obstacle straddling group.coord0 collapses corridor cleanly without
+  //     pushing routes into the obstacle.
+  {
+    Config cfg;
+    cfg.buffer = 8.0;
+    cfg.nudge_distance = 12.0;
+    cfg.enable_channel_nudging = true;
+    LocalOrthogonalRouter r(cfg);
+
+    r.AddBlock({1, {0.0, 0.0, 40.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({2, {200.0, 80.0, 240.0, 120.0}, {{1, 0.0, 0.5, kLeft}}});
+    r.AddConnector({1, 1, 1, 2, 1});
+
+    r.AddBlock({3, {0.0, 10.0, 40.0, 50.0}, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({4, {200.0, 70.0, 240.0, 110.0}, {{1, 0.0, 0.5, kLeft}}});
+    r.AddConnector({2, 3, 1, 4, 1});
+
+    const Rect obs_rect{115.0, 50.0, 125.0, 70.0};
+    r.AddBlock({10, obs_rect, {}});
+    r.RouteAllParallel(1);
+
+    const std::vector<Point> pts1 = r.route(1).points;
+    const std::vector<Point> pts2 = r.route(2).points;
+    ChannelNudger::Nudge(&r, {1, 2}, false);
+    for (Id cid : {1u, 2u}) {
+      const Route& rt = r.route(cid);
+      CHECK(rt.status == Status::kValid);
+      for (std::size_t j = 1; j < rt.points.size(); ++j) {
+        const Rect seg = Box(rt.points[j - 1], rt.points[j]);
+        CHECK(!(seg.r > obs_rect.l && seg.l < obs_rect.r &&
+                seg.b > obs_rect.t && seg.t < obs_rect.b));
+      }
+    }
+    (void)pts1;
+    (void)pts2;
+  }
+}
+
+class CountDownSolver final : public LocalRouteSolver {
+ public:
+  CountDownSolver(int target_call, std::promise<void> done)
+      : target_call_(target_call), done_(std::move(done)) {}
+  const char* name() const override { return "countdown"; }
+  std::vector<Point> Solve(const Request& q) const override {
+    std::vector<Point> res = inner_->Solve(q);
+    if (++calls_ == target_call_) {
+      done_.set_value();
+    }
+    return res;
+  }
+
+ private:
+  std::shared_ptr<const LocalRouteSolver> inner_ = LazyHananAStarSolver();
+  int target_call_ = 0;
+  mutable std::promise<void> done_;
+  mutable std::atomic<int> calls_{0};
+};
+
+void TestAsyncStaleReadyKeepsManualRoute() {
+  using namespace std::chrono_literals;
+  std::promise<void> solved_move1;
+  auto solved_fut = solved_move1.get_future();
+  auto solver = std::make_shared<CountDownSolver>(1, std::move(solved_move1));
+
+  Config cfg;
+  cfg.fast_paths = false;
+  cfg.enable_channel_nudging = false;
+  LocalOrthogonalRouter init(cfg, solver);
+  init.AddBlock({1, {0.0, 0.0, 40.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
+  init.AddBlock({2, {200.0, 0.0, 240.0, 40.0}, {{1, 0.0, 0.5, kLeft}}});
+  init.AddBlock({3, {100.0, 70.0, 189.0, 150.0}, {}});
+  init.AddConnector({1, 1, 1, 2, 1});
+  init.RouteAllParallel(1);
+
+  // Establish accepted user_modified route M clear of obstacle 3.
+  CHECK(init.MoveRouteSegment(1, 0, 55.0));
+  const Route manual_m = init.route(1);
+  CHECK(manual_m.status == Status::kValid);
+  CHECK(manual_m.user_modified);
+
+  AsyncLocalRouter ar(std::move(init));
+  // Move block 2 onto y=120 so patched route collides with obstacle 3 and
+  // worker produces a non-manual route into ready_. Do NOT call Poll().
+  ar.Move({{2, {200.0, 100.0, 240.0, 140.0}}});
+  CHECK(solved_fut.wait_for(5s) == std::future_status::ready);
+  std::this_thread::sleep_for(30ms);
+
+  // Move block 2 back to original position before polling ready_.
+  ar.Move({{2, {200.0, 0.0, 240.0, 40.0}}});
+  ar.Settle();
+
+  const auto limit = std::chrono::steady_clock::now() + 5s;
+  while (ar.NeedsPoll() && std::chrono::steady_clock::now() < limit) {
+    ar.Poll();
+    std::this_thread::sleep_for(1ms);
+  }
+  CHECK(!ar.NeedsPoll());
+  CHECK(ar.view().route(1).status == Status::kValid);
+  CHECK(ar.view().route(1).user_modified);
+  CHECK(ar.view().route(1).points == manual_m.points);
+}
+
+class PausedIdSolver final : public LocalRouteSolver {
+ public:
+  PausedIdSolver(Id target_id, std::shared_future<void> release)
+      : target_id_(target_id), release_(std::move(release)) {}
+  const char* name() const override { return "paused-id"; }
+  std::vector<Point> Solve(const Request& q) const override {
+    if (q.conn.id == target_id_ && !entered_once_.exchange(true)) {
+      entered_.set_value();
+      release_.wait();
+    }
+    return inner_->Solve(q);
+  }
+  std::future<void> GetEnteredFuture() { return entered_.get_future(); }
+
+ private:
+  Id target_id_ = 0;
+  std::shared_ptr<const LocalRouteSolver> inner_ = LazyHananAStarSolver();
+  mutable std::promise<void> entered_;
+  mutable std::atomic<bool> entered_once_{false};
+  std::shared_future<void> release_;
+};
+
+void TestAsyncTailNudgeNoStall() {
+  using namespace std::chrono_literals;
+  std::promise<void> release3;
+  auto solver =
+      std::make_shared<PausedIdSolver>(3, release3.get_future().share());
+  auto entered3 = solver->GetEnteredFuture();
+
+  Config cfg;
+  cfg.fast_paths = false;
+  cfg.nudge_distance = 12.0;
+  cfg.enable_channel_nudging = true;
+  LocalOrthogonalRouter init(cfg, solver);
+
+  // Conn 1 & 2 from distinct sources with overlapping middle segment at x=120.
+  init.AddBlock({1, {0.0, 0.0, 40.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
+  init.AddBlock({2, {200.0, 80.0, 240.0, 120.0}, {{1, 0.0, 0.5, kLeft}}});
+  init.AddConnector({1, 1, 1, 2, 1});
+
+  init.AddBlock({3, {0.0, 10.0, 40.0, 50.0}, {{1, 1.0, 0.5, kRight}}});
+  init.AddBlock({4, {200.0, 70.0, 240.0, 110.0}, {{1, 0.0, 0.5, kLeft}}});
+  init.AddConnector({2, 3, 1, 4, 1});
+
+  // Conn 3 pauses inside solver.
+  init.AddBlock({5, {0.0, 300.0, 40.0, 340.0}, {{1, 1.0, 0.5, kRight}}});
+  init.AddBlock({6, {200.0, 300.0, 240.0, 340.0}, {{1, 0.0, 0.5, kLeft}}});
+  init.AddConnector({3, 5, 1, 6, 1});
+
+  AsyncLocalRouter ar(std::move(init));
+  ar.StartAll();
+  CHECK(entered3.wait_for(5s) == std::future_status::ready);
+
+  // Poll until conn 1 & 2 are published while conn 3 is still pending/solving.
+  const auto limit1 = std::chrono::steady_clock::now() + 5s;
+  while ((ar.view().route(1).status != Status::kValid ||
+          ar.view().route(2).status != Status::kValid) &&
+         std::chrono::steady_clock::now() < limit1) {
+    ar.Poll(64);
+    std::this_thread::sleep_for(1ms);
+  }
+  CHECK(ar.view().route(1).status == Status::kValid);
+  CHECK(ar.view().route(2).status == Status::kValid);
+  CHECK(ar.PendingCount() == 1);
+
+  // Remove conn 3 while worker is blocked solving conn 3 on old generation.
+  ar.RemoveConnector(3);
+  std::vector<Id> upd;
+  const std::size_t n_imm = ar.Poll(64, &upd);
+  CHECK(n_imm == 0);
+  CHECK(upd.empty());
+  CHECK(ar.PendingCount() == 0);
+  CHECK(ar.NeedsPoll());
+
+  // Unblock worker and poll until NeedsPoll() converges to false.
+  release3.set_value();
+  bool saw_tail_nudge_with_zero_routes = false;
+  const auto limit2 = std::chrono::steady_clock::now() + 5s;
+  while (ar.NeedsPoll() && std::chrono::steady_clock::now() < limit2) {
+    std::vector<Id> tick_upd;
+    const std::size_t n = ar.Poll(64, &tick_upd);
+    if (n == 0 && !tick_upd.empty()) {
+      saw_tail_nudge_with_zero_routes = true;
+      CHECK(std::find(tick_upd.begin(), tick_upd.end(), 1u) != tick_upd.end());
+      CHECK(std::find(tick_upd.begin(), tick_upd.end(), 2u) != tick_upd.end());
+    }
+    std::this_thread::sleep_for(1ms);
+  }
+  CHECK(!ar.NeedsPoll());
+  CHECK(saw_tail_nudge_with_zero_routes);
+  CHECK(ar.view().route(1).points.size() >= 4);
+  CHECK(ar.view().route(2).points.size() >= 4);
+  CHECK(std::abs(ar.view().route(1).points[1].x -
+                 ar.view().route(2).points[1].x) >= cfg.nudge_distance - 1e-4);
+
+  std::vector<Id> after_upd;
+  CHECK(ar.Poll(64, &after_upd) == 0);
+  CHECK(after_upd.empty());
+}
+
+class ThrowingSolver final : public LocalRouteSolver {
+ public:
+  const char* name() const override { return "throwing"; }
+  std::vector<Point> Solve(const Request&) const override {
+    throw std::runtime_error("simulated solver boom");
+  }
+};
+
+void TestAsyncRemovePinAndException() {
+  using namespace std::chrono_literals;
+  // (a) Remove referenced pin while pending/solving.
+  {
+    std::promise<void> release;
+    auto solver =
+        std::make_shared<PausedIdSolver>(1, release.get_future().share());
+    auto entered = solver->GetEnteredFuture();
+
+    Config cfg;
+    cfg.fast_paths = false;
+    LocalOrthogonalRouter init(cfg, solver);
+    init.AddBlock(MakeBlock(1, {0.0, 0.0, 40.0, 40.0}));
+    init.AddBlock(MakeBlock(2, {200.0, 0.0, 240.0, 40.0}));
+    init.AddConnector({1, 1, 1, 2, 2});
+
+    AsyncLocalRouter ar(std::move(init));
+    ar.StartAll();
+    CHECK(entered.wait_for(5s) == std::future_status::ready);
+
+    const std::vector<Id> surviving = ar.UpdateBlockPins(
+        2, {200.0, 0.0, 240.0, 40.0}, {{1, 1.0, 0.5, kRight}});
+    CHECK(surviving.empty());
+    CHECK(!ar.view().all_conns().count(1));
+
+    release.set_value();
+    const auto limit = std::chrono::steady_clock::now() + 5s;
+    while (ar.NeedsPoll() && std::chrono::steady_clock::now() < limit) {
+      ar.Poll();
+      std::this_thread::sleep_for(1ms);
+    }
+    CHECK(!ar.NeedsPoll());
+    CHECK(ar.view().all_conns().empty());
+  }
+
+  // (b) Worker exception propagates cleanly from Poll() and destructs safely.
+  {
+    Config cfg;
+    cfg.fast_paths = false;
+    LocalOrthogonalRouter init(cfg, std::make_shared<ThrowingSolver>());
+    AddPair(&init);
+    AsyncLocalRouter ar(std::move(init));
+    ar.StartAll();
+
+    bool caught = false;
+    const auto limit = std::chrono::steady_clock::now() + 5s;
+    while (!caught && std::chrono::steady_clock::now() < limit) {
+      try {
+        ar.Poll();
+      } catch (const std::runtime_error& e) {
+        CHECK(std::string(e.what()) == "simulated solver boom");
+        caught = true;
+        break;
+      }
+      std::this_thread::sleep_for(1ms);
+    }
+    CHECK(caught);
+  }
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -1714,6 +2611,22 @@ int main(int argc, char** argv) {
       {"NarrowGapThirdPartyMonotonic",
        localroute::TestNarrowGapThirdPartyMonotonic},
       {"ManualLPatchNoFoldBack", localroute::TestManualLPatchNoFoldBack},
+      {"MoveSegmentRejectsPending", localroute::TestMoveSegmentRejectsPending},
+      {"ManualDragEdgeCases", localroute::TestManualDragEdgeCases},
+      {"GeometryDefenseCases", localroute::TestGeometryDefenseCases},
+      {"ChannelNudgingHorizontalAxis",
+       localroute::TestChannelNudgingHorizontalAxis},
+      {"ChannelNudgingMultiClusterSimplify",
+       localroute::TestChannelNudgingMultiClusterSimplify},
+      {"ChannelNudgingRollbackSafety",
+       localroute::TestChannelNudgingRollbackSafety},
+      {"ChannelNudgingLargeBatchAndBandBoundary",
+       localroute::TestChannelNudgingLargeBatchAndBandBoundary},
+      {"AsyncStaleReadyKeepsManualRoute",
+       localroute::TestAsyncStaleReadyKeepsManualRoute},
+      {"AsyncTailNudgeNoStall", localroute::TestAsyncTailNudgeNoStall},
+      {"AsyncRemovePinAndException",
+       localroute::TestAsyncRemovePinAndException},
   };
   try {
     for (const auto& t : kCases) {

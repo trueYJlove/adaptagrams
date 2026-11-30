@@ -18,6 +18,7 @@ namespace localroute {
 namespace {
 
 constexpr std::size_t kMaxLocalConns = 256;
+constexpr std::size_t kMaxFixedAnchors = 128;
 
 enum class Axis { kVertical, kHorizontal };
 
@@ -167,7 +168,8 @@ std::vector<Id> CollectParticipants(
     return {};
   }
 
-  const std::size_t cap = std::max(kMaxLocalConns, selected.size());
+  const std::size_t cap =
+      std::max(kMaxLocalConns, selected.size() + kMaxFixedAnchors);
   const double pad = std::max(cfg.nudge_distance * 2.0, 80.0);
 
   auto collect_from_blocks = [&](const std::vector<Id>& block_ids) {
@@ -391,6 +393,15 @@ void ComputeGroupFreeBounds(const Config& cfg, const SpatialGridIndex& index,
     }
     const double b_min_p = (axis == Axis::kVertical) ? rb.l : rb.t;
     const double b_max_p = (axis == Axis::kVertical) ? rb.r : rb.b;
+    if (b_min_p < group.coord0 - 1e-3 && b_max_p > group.coord0 + 1e-3) {
+      // Obstacle straddles group.coord0: collapse available corridor to empty.
+      *free_min_out = group.coord0;
+      *free_max_out = group.coord0;
+      if (bounded_both_out) {
+        *bounded_both_out = true;
+      }
+      return;
+    }
     if (b_max_p <= group.coord0 + 1e-3) {
       free_min = std::max(free_min, b_max_p + 0.05);
       has_min_bound = true;
@@ -630,10 +641,7 @@ void NudgeAxis(
            all_segs[b_end].coord - anchor <= max_band_span) {
       ++b_end;
     }
-    if (b_end - b_start < 2) {
-      b_start = b_end;
-      continue;
-    }
+
     if (!full_graph) {
       bool band_has_mut = false;
       for (std::size_t k = b_start; k < b_end; ++k) {
@@ -648,19 +656,80 @@ void NudgeAxis(
       }
     }
 
-    std::sort(all_segs.begin() + b_start, all_segs.begin() + b_end,
+    std::vector<MiddleSegment> band_segs;
+    band_segs.reserve(b_end - b_start + 16);
+    for (std::size_t k = b_start; k < b_end; ++k) {
+      band_segs.push_back(all_segs[k]);
+    }
+    std::vector<TrackAnchor> band_fixed_anchors = base_fixed_anchors;
+
+    // Preserve read-only boundary context when a band is split by
+    // max_band_span so isolated mutable segments near the boundary still see
+    // adjacent tracks within band_gap.
+    if (b_start > 0 &&
+        all_segs[b_start].coord - all_segs[b_start - 1].coord < band_gap) {
+      for (std::size_t k = b_start; k > 0;) {
+        --k;
+        if (all_segs[b_start].coord - all_segs[k].coord >= band_gap) {
+          break;
+        }
+        MiddleSegment ctx = all_segs[k];
+        if (ctx.is_mutable) {
+          const auto rit = routes->find(ctx.conn_id);
+          if (rit != routes->end() && rit->second.status == Status::kValid &&
+              ctx.seg_idx >= 1 && ctx.seg_idx + 2 < rit->second.points.size()) {
+            const auto& pts = rit->second.points;
+            const double p0 = PrimaryCoord(pts[ctx.seg_idx], axis);
+            const double p1 = PrimaryCoord(pts[ctx.seg_idx + 1], axis);
+            const double k0 = CrossCoord(pts[ctx.seg_idx], axis);
+            const double k1 = CrossCoord(pts[ctx.seg_idx + 1], axis);
+            if (std::abs(p0 - p1) <= 1e-6 &&
+                std::abs(k0 - ctx.k_at_seg) <= 1e-6 &&
+                std::abs(k1 - ctx.k_at_next) <= 1e-6) {
+              ctx.coord = 0.5 * (p0 + p1);
+              ctx.prev_prim = PrimaryCoord(pts[ctx.seg_idx - 1], axis);
+              ctx.next_prim = PrimaryCoord(pts[ctx.seg_idx + 2], axis);
+            }
+          }
+          band_fixed_anchors.push_back({ctx.net, ctx.coord, ctx.min_k,
+                                        ctx.max_k, ctx.prev_prim, ctx.next_prim,
+                                        ctx.k_at_seg, ctx.k_at_next});
+        }
+        ctx.is_mutable = false;
+        band_segs.push_back(ctx);
+      }
+    }
+    if (b_end < all_segs.size() &&
+        all_segs[b_end].coord - all_segs[b_end - 1].coord < band_gap) {
+      for (std::size_t k = b_end; k < all_segs.size(); ++k) {
+        if (all_segs[k].coord - all_segs[b_end - 1].coord >= band_gap) {
+          break;
+        }
+        if (!all_segs[k].is_mutable) {
+          band_segs.push_back(all_segs[k]);
+        }
+      }
+    }
+
+    if (band_segs.size() < 2) {
+      b_start = b_end;
+      continue;
+    }
+
+    std::sort(band_segs.begin(), band_segs.end(),
               [](const MiddleSegment& a, const MiddleSegment& b) {
                 return std::tie(a.min_k, a.max_k, a.net, a.conn_id, a.seg_idx) <
                        std::tie(b.min_k, b.max_k, b.net, b.conn_id, b.seg_idx);
               });
 
-    for (std::size_t c_start = b_start; c_start < b_end;) {
-      double cluster_min_k = all_segs[c_start].min_k;
-      double cluster_max_k = all_segs[c_start].max_k;
+    for (std::size_t c_start = 0; c_start < band_segs.size();) {
+      double cluster_min_k = band_segs[c_start].min_k;
+      double cluster_max_k = band_segs[c_start].max_k;
       std::size_t c_end = c_start + 1;
-      while (c_end < b_end && all_segs[c_end].min_k < cluster_max_k - 1e-3) {
-        cluster_min_k = std::min(cluster_min_k, all_segs[c_end].min_k);
-        cluster_max_k = std::max(cluster_max_k, all_segs[c_end].max_k);
+      while (c_end < band_segs.size() &&
+             band_segs[c_end].min_k < cluster_max_k - 1e-3) {
+        cluster_min_k = std::min(cluster_min_k, band_segs[c_end].min_k);
+        cluster_max_k = std::max(cluster_max_k, band_segs[c_end].max_k);
         ++c_end;
       }
 
@@ -671,7 +740,7 @@ void NudgeAxis(
       if (!full_graph) {
         bool cluster_has_mut = false;
         for (std::size_t k = c_start; k < c_end; ++k) {
-          if (all_segs[k].is_mutable) {
+          if (band_segs[k].is_mutable) {
             cluster_has_mut = true;
             break;
           }
@@ -682,231 +751,258 @@ void NudgeAxis(
         }
       }
 
-      std::vector<TrackGroup> all_groups;
-      for (std::size_t k = c_start; k < c_end; ++k) {
-        const MiddleSegment* s = &all_segs[k];
-        auto git =
-            std::find_if(all_groups.begin(), all_groups.end(),
-                         [&](const TrackGroup& g) { return g.net == s->net; });
-        if (git == all_groups.end()) {
-          all_groups.push_back({s->net, {s}, 0.0, 0.0, 0.0, 0, 0.0});
-        } else {
-          git->segs.push_back(s);
-        }
-      }
+      struct PlannedRoute {
+        Id cid = 0;
+        std::vector<Point> points;
+        std::vector<std::pair<const MiddleSegment*, double>> edits;
+      };
+      std::unordered_set<Id> rejected_conns;
+      std::vector<PlannedRoute> final_accepted;
+      constexpr int kMaxClusterAttempts = 4;
 
-      if (all_groups.size() < 2) {
-        c_start = c_end;
-        continue;
-      }
-
-      std::vector<TrackGroup> mutable_groups;
-      std::vector<std::pair<const MiddleSegment*, double>> edits_src;
-      for (TrackGroup& g : all_groups) {
-        ComputeGroupStats(&g);
-        const MiddleSegment* fixed_rep = nullptr;
-        for (const MiddleSegment* s : g.segs) {
-          if (!s->is_mutable) {
-            fixed_rep = s;
-            break;
+      for (int attempt = 0; attempt < kMaxClusterAttempts; ++attempt) {
+        std::vector<TrackGroup> all_groups;
+        std::vector<TrackAnchor> cluster_fixed_anchors = band_fixed_anchors;
+        for (std::size_t k = c_start; k < c_end; ++k) {
+          const MiddleSegment* s = &band_segs[k];
+          if (s->is_mutable && rejected_conns.count(s->conn_id)) {
+            cluster_fixed_anchors.push_back(
+                {s->net, s->coord, s->min_k, s->max_k, s->prev_prim,
+                 s->next_prim, s->k_at_seg, s->k_at_next});
+          }
+          auto git = std::find_if(
+              all_groups.begin(), all_groups.end(),
+              [&](const TrackGroup& g) { return g.net == s->net; });
+          if (git == all_groups.end()) {
+            all_groups.push_back({s->net, {s}, 0.0, 0.0, 0.0, 0, 0.0});
+          } else {
+            git->segs.push_back(s);
           }
         }
-        if (fixed_rep != nullptr) {
-          // A same-source fixed sibling anchors the trunk; never shift it,
-          // only align mutable siblings onto that shared trunk if needed.
+
+        if (all_groups.size() < 2) {
+          break;
+        }
+
+        std::vector<TrackGroup> mutable_groups;
+        std::vector<std::pair<const MiddleSegment*, double>> edits_src;
+        std::vector<Id> stuck_conns;
+        for (TrackGroup& g : all_groups) {
+          ComputeGroupStats(&g);
+          const MiddleSegment* fixed_rep = nullptr;
           for (const MiddleSegment* s : g.segs) {
-            if (s->is_mutable && std::abs(s->coord - fixed_rep->coord) > 1e-6) {
-              edits_src.emplace_back(s, fixed_rep->coord);
+            if (!s->is_mutable || rejected_conns.count(s->conn_id)) {
+              fixed_rep = s;
+              break;
             }
           }
-        } else {
-          mutable_groups.push_back(std::move(g));
-        }
-      }
-
-      if (!mutable_groups.empty()) {
-        std::sort(mutable_groups.begin(), mutable_groups.end(),
-                  [](const TrackGroup& a, const TrackGroup& b) {
-                    return std::tie(a.shape_class, a.order_key, a.net) <
-                           std::tie(b.shape_class, b.order_key, b.net);
-                  });
-
-        const double search_span =
-            std::max(static_cast<double>(all_groups.size()) *
-                         cfg.max_nudge_distance * 1.1,
-                     120.0);
-
-        bool can_use_balanced = (mutable_groups.size() >= 2);
-        if (can_use_balanced && !full_graph) {
-          bool has_overlap = false;
-          for (std::size_t i = 0; i < mutable_groups.size() && !has_overlap;
-               ++i) {
-            for (std::size_t j = i + 1; j < mutable_groups.size(); ++j) {
-              if (IntervalsOverlap(
-                      mutable_groups[i].min_k, mutable_groups[i].max_k,
-                      mutable_groups[j].min_k, mutable_groups[j].max_k) &&
-                  std::abs(mutable_groups[i].coord0 -
-                           mutable_groups[j].coord0) <
-                      cfg.nudge_distance - 1e-3) {
-                has_overlap = true;
-                break;
-              }
-            }
-          }
-          can_use_balanced = has_overlap;
-        }
-
-        if (can_use_balanced) {
-          TrackGroup union_mut;
-          double coord_sum = 0.0;
-          std::size_t seg_count = 0;
-          union_mut.min_k = mutable_groups.front().min_k;
-          union_mut.max_k = mutable_groups.front().max_k;
-          for (const TrackGroup& g : mutable_groups) {
-            union_mut.min_k = std::min(union_mut.min_k, g.min_k);
-            union_mut.max_k = std::max(union_mut.max_k, g.max_k);
+          if (fixed_rep != nullptr) {
+            // A same-source fixed or rejected sibling anchors the trunk; never
+            // shift it, only align mutable siblings onto that shared trunk.
             for (const MiddleSegment* s : g.segs) {
-              union_mut.segs.push_back(s);
-              coord_sum += s->coord;
-              ++seg_count;
-            }
-          }
-          union_mut.coord0 = coord_sum / static_cast<double>(seg_count);
-          double free_min = 0.0;
-          double free_max = 0.0;
-          bool bounded_both = false;
-          ComputeGroupFreeBounds(cfg, index, blocks, axis, union_mut,
-                                 search_span, &free_min, &free_max,
-                                 &bounded_both);
-
-          if (free_max > free_min + 0.5) {
-            const std::size_t m = mutable_groups.size();
-            const double avail = free_max - free_min;
-            const double min_span =
-                static_cast<double>(m - 1) * cfg.nudge_distance;
-            std::vector<double> targets(m);
-            if (avail >= min_span) {
-              const double step =
-                  bounded_both
-                      ? std::clamp((avail * 0.5) / static_cast<double>(m),
-                                   cfg.nudge_distance, cfg.max_nudge_distance)
-                      : cfg.nudge_distance;
-              const double spread = static_cast<double>(m - 1) * step;
-              const double start = std::clamp(union_mut.coord0 - 0.5 * spread,
-                                              free_min, free_max - spread);
-              for (std::size_t i = 0; i < m; ++i) {
-                targets[i] = start + static_cast<double>(i) * step;
-              }
-            } else {
-              const double step = avail / static_cast<double>(m + 1);
-              for (std::size_t i = 0; i < m; ++i) {
-                targets[i] = free_min + static_cast<double>(i + 1) * step;
+              if (s->is_mutable && !rejected_conns.count(s->conn_id) &&
+                  std::abs(s->coord - fixed_rep->coord) > 1e-6) {
+                edits_src.emplace_back(s, fixed_rep->coord);
               }
             }
-
-            bool hits_fixed = false;
-            for (std::size_t i = 0; i < m && !hits_fixed; ++i) {
-              const TrackGroup& g = mutable_groups[i];
-              for (const TrackAnchor& a : base_fixed_anchors) {
-                if (a.net == g.net) {
-                  continue;
-                }
-                if (IntervalsOverlap(a.min_k, a.max_k, g.min_k, g.max_k) &&
-                    std::abs(targets[i] - a.coord) <
-                        cfg.nudge_distance - 1e-4) {
-                  hits_fixed = true;
-                  break;
-                }
-              }
-            }
-            if (!hits_fixed) {
-              for (std::size_t i = 0; i < m; ++i) {
-                for (const MiddleSegment* s : mutable_groups[i].segs) {
-                  edits_src.emplace_back(s, targets[i]);
-                }
-              }
-              mutable_groups.clear();
-            }
+          } else {
+            mutable_groups.push_back(std::move(g));
           }
         }
 
         if (!mutable_groups.empty()) {
-          // Place each mutable group onto its nearest free non-crossing orbit
-          // against read-only fixed anchors and previously placed mutable ones.
-          std::vector<TrackAnchor> occupied = base_fixed_anchors;
-          for (const TrackGroup& g : mutable_groups) {
-            bool dist_conflict = false;
-            bool cross_conflict = false;
-            for (const TrackAnchor& a : occupied) {
-              if (a.net == g.net) {
-                continue;
-              }
-              if (IntervalsOverlap(a.min_k, a.max_k, g.min_k, g.max_k) &&
-                  std::abs(g.coord0 - a.coord) < cfg.nudge_distance - 1e-3) {
-                dist_conflict = true;
-                break;
-              }
-            }
-            if (!dist_conflict &&
-                cfg.max_nudge_distance > cfg.nudge_distance + 1e-6) {
-              for (const TrackAnchor& a : occupied) {
-                if (a.net == g.net ||
-                    std::abs(g.coord0 - a.coord) > band_gap + 1e-3 ||
-                    !IntervalsOverlap(a.min_k, a.max_k, g.min_k, g.max_k)) {
-                  continue;
-                }
-                for (const MiddleSegment* s : g.segs) {
-                  if (CrossesOrthoPrimVert(s->prev_prim, g.coord0, s->k_at_seg,
-                                           a.coord, a.k_at_seg, a.k_at_next) ||
-                      CrossesOrthoPrimVert(g.coord0, s->next_prim, s->k_at_next,
-                                           a.coord, a.k_at_seg, a.k_at_next) ||
-                      CrossesOrthoPrimVert(a.prev_prim, a.coord, a.k_at_seg,
-                                           g.coord0, s->k_at_seg,
-                                           s->k_at_next) ||
-                      CrossesOrthoPrimVert(a.coord, a.next_prim, a.k_at_next,
-                                           g.coord0, s->k_at_seg,
-                                           s->k_at_next)) {
-                    cross_conflict = true;
-                    break;
-                  }
-                }
-                if (cross_conflict) {
+          std::sort(mutable_groups.begin(), mutable_groups.end(),
+                    [](const TrackGroup& a, const TrackGroup& b) {
+                      return std::tie(a.shape_class, a.order_key, a.net) <
+                             std::tie(b.shape_class, b.order_key, b.net);
+                    });
+
+          const double search_span =
+              std::max(static_cast<double>(all_groups.size()) *
+                           cfg.max_nudge_distance * 1.1,
+                       120.0);
+
+          bool can_use_balanced = (mutable_groups.size() >= 2);
+          if (can_use_balanced && !full_graph) {
+            bool has_overlap = false;
+            for (std::size_t i = 0; i < mutable_groups.size() && !has_overlap;
+                 ++i) {
+              for (std::size_t j = i + 1; j < mutable_groups.size(); ++j) {
+                if (IntervalsOverlap(
+                        mutable_groups[i].min_k, mutable_groups[i].max_k,
+                        mutable_groups[j].min_k, mutable_groups[j].max_k) &&
+                    std::abs(mutable_groups[i].coord0 -
+                             mutable_groups[j].coord0) <
+                        cfg.nudge_distance - 1e-3) {
+                  has_overlap = true;
                   break;
                 }
               }
             }
+            can_use_balanced = has_overlap;
+          }
 
-            double chosen = g.coord0;
-            if (dist_conflict || cross_conflict) {
-              double free_min = 0.0;
-              double free_max = 0.0;
-              ComputeGroupFreeBounds(cfg, index, blocks, axis, g, search_span,
-                                     &free_min, &free_max);
-              if (free_max > free_min + 0.5) {
-                chosen =
-                    PickNearestFreeTrack(cfg, g, free_min, free_max, occupied,
-                                         /*allow_edge_fallback=*/dist_conflict);
+          if (can_use_balanced) {
+            TrackGroup union_mut;
+            double coord_sum = 0.0;
+            std::size_t seg_count = 0;
+            union_mut.min_k = mutable_groups.front().min_k;
+            union_mut.max_k = mutable_groups.front().max_k;
+            for (const TrackGroup& g : mutable_groups) {
+              union_mut.min_k = std::min(union_mut.min_k, g.min_k);
+              union_mut.max_k = std::max(union_mut.max_k, g.max_k);
+              for (const MiddleSegment* s : g.segs) {
+                union_mut.segs.push_back(s);
+                coord_sum += s->coord;
+                ++seg_count;
               }
             }
-            for (const MiddleSegment* s : g.segs) {
-              if (std::abs(s->coord - chosen) > 1e-6) {
-                edits_src.emplace_back(s, chosen);
+            union_mut.coord0 = coord_sum / static_cast<double>(seg_count);
+            double free_min = 0.0;
+            double free_max = 0.0;
+            bool bounded_both = false;
+            ComputeGroupFreeBounds(cfg, index, blocks, axis, union_mut,
+                                   search_span, &free_min, &free_max,
+                                   &bounded_both);
+
+            if (free_max > free_min + 0.5) {
+              const std::size_t m = mutable_groups.size();
+              const double avail = free_max - free_min;
+              const double min_span =
+                  static_cast<double>(m - 1) * cfg.nudge_distance;
+              std::vector<double> targets(m);
+              if (avail >= min_span) {
+                const double step =
+                    bounded_both
+                        ? std::clamp((avail * 0.5) / static_cast<double>(m),
+                                     cfg.nudge_distance, cfg.max_nudge_distance)
+                        : cfg.nudge_distance;
+                const double spread = static_cast<double>(m - 1) * step;
+                const double start = std::clamp(union_mut.coord0 - 0.5 * spread,
+                                                free_min, free_max - spread);
+                for (std::size_t i = 0; i < m; ++i) {
+                  targets[i] = start + static_cast<double>(i) * step;
+                }
+              } else {
+                const double step = avail / static_cast<double>(m + 1);
+                for (std::size_t i = 0; i < m; ++i) {
+                  targets[i] = free_min + static_cast<double>(i + 1) * step;
+                }
               }
-              occupied.push_back({g.net, chosen, s->min_k, s->max_k,
-                                  s->prev_prim, s->next_prim, s->k_at_seg,
-                                  s->k_at_next});
+
+              bool hits_fixed = false;
+              for (std::size_t i = 0; i < m && !hits_fixed; ++i) {
+                const TrackGroup& g = mutable_groups[i];
+                for (const TrackAnchor& a : cluster_fixed_anchors) {
+                  if (a.net == g.net) {
+                    continue;
+                  }
+                  if (IntervalsOverlap(a.min_k, a.max_k, g.min_k, g.max_k) &&
+                      std::abs(targets[i] - a.coord) <
+                          cfg.nudge_distance - 1e-4) {
+                    hits_fixed = true;
+                    break;
+                  }
+                }
+              }
+              if (!hits_fixed) {
+                for (std::size_t i = 0; i < m; ++i) {
+                  for (const MiddleSegment* s : mutable_groups[i].segs) {
+                    edits_src.emplace_back(s, targets[i]);
+                  }
+                }
+                mutable_groups.clear();
+              }
+            }
+          }
+
+          if (!mutable_groups.empty()) {
+            // Place each mutable group onto its nearest free non-crossing orbit
+            // against read-only anchors and previously placed mutable ones.
+            std::vector<TrackAnchor> occupied = cluster_fixed_anchors;
+            for (const TrackGroup& g : mutable_groups) {
+              bool dist_conflict = false;
+              bool cross_conflict = false;
+              for (const TrackAnchor& a : occupied) {
+                if (a.net == g.net) {
+                  continue;
+                }
+                if (IntervalsOverlap(a.min_k, a.max_k, g.min_k, g.max_k) &&
+                    std::abs(g.coord0 - a.coord) < cfg.nudge_distance - 1e-3) {
+                  dist_conflict = true;
+                  break;
+                }
+              }
+              if (!dist_conflict &&
+                  cfg.max_nudge_distance > cfg.nudge_distance + 1e-6) {
+                for (const TrackAnchor& a : occupied) {
+                  if (a.net == g.net ||
+                      std::abs(g.coord0 - a.coord) > band_gap + 1e-3 ||
+                      !IntervalsOverlap(a.min_k, a.max_k, g.min_k, g.max_k)) {
+                    continue;
+                  }
+                  for (const MiddleSegment* s : g.segs) {
+                    if (CrossesOrthoPrimVert(s->prev_prim, g.coord0,
+                                             s->k_at_seg, a.coord, a.k_at_seg,
+                                             a.k_at_next) ||
+                        CrossesOrthoPrimVert(g.coord0, s->next_prim,
+                                             s->k_at_next, a.coord, a.k_at_seg,
+                                             a.k_at_next) ||
+                        CrossesOrthoPrimVert(a.prev_prim, a.coord, a.k_at_seg,
+                                             g.coord0, s->k_at_seg,
+                                             s->k_at_next) ||
+                        CrossesOrthoPrimVert(a.coord, a.next_prim, a.k_at_next,
+                                             g.coord0, s->k_at_seg,
+                                             s->k_at_next)) {
+                      cross_conflict = true;
+                      break;
+                    }
+                  }
+                  if (cross_conflict) {
+                    break;
+                  }
+                }
+              }
+
+              double chosen = g.coord0;
+              if (dist_conflict || cross_conflict) {
+                double free_min = 0.0;
+                double free_max = 0.0;
+                ComputeGroupFreeBounds(cfg, index, blocks, axis, g, search_span,
+                                       &free_min, &free_max);
+                if (free_max > free_min + 0.5) {
+                  chosen = PickNearestFreeTrack(
+                      cfg, g, free_min, free_max, occupied,
+                      /*allow_edge_fallback=*/dist_conflict);
+                }
+              }
+              for (const MiddleSegment* s : g.segs) {
+                if (std::abs(s->coord - chosen) > 1e-6) {
+                  edits_src.emplace_back(s, chosen);
+                } else if (dist_conflict) {
+                  stuck_conns.push_back(s->conn_id);
+                }
+                occupied.push_back({g.net, chosen, s->min_k, s->max_k,
+                                    s->prev_prim, s->next_prim, s->k_at_seg,
+                                    s->k_at_next});
+              }
             }
           }
         }
-      }
 
-      if (!edits_src.empty()) {
+        if (edits_src.empty()) {
+          final_accepted.clear();
+          break;
+        }
+
         std::sort(edits_src.begin(), edits_src.end(),
                   [](const auto& a, const auto& b) {
                     return std::tie(a.first->conn_id, a.first->seg_idx) <
                            std::tie(b.first->conn_id, b.first->seg_idx);
                   });
 
+        std::vector<PlannedRoute> round_accepted;
+        std::vector<Id> newly_rejected;
         for (std::size_t e_start = 0; e_start < edits_src.size();) {
           const Id cid = edits_src[e_start].first->conn_id;
           std::size_t e_end = e_start + 1;
@@ -915,41 +1011,125 @@ void NudgeAxis(
             ++e_end;
           }
 
-          if (mutable_set.count(cid)) {
-            Route& route = routes->at(cid);
-            std::vector<Point> candidate = route.points;
+          if (mutable_set.count(cid) && !rejected_conns.count(cid)) {
+            const Route& route = routes->at(cid);
+            std::vector<std::pair<const MiddleSegment*, double>> valid_edits;
+            valid_edits.reserve(e_end - e_start);
             for (std::size_t ei = e_start; ei < e_end; ++ei) {
-              const std::size_t idx = edits_src[ei].first->seg_idx;
-              if (idx + 1 < candidate.size()) {
-                SetPrimaryCoord(&candidate[idx], axis, edits_src[ei].second);
-                SetPrimaryCoord(&candidate[idx + 1], axis,
-                                edits_src[ei].second);
+              const MiddleSegment* s = edits_src[ei].first;
+              const std::size_t idx = s->seg_idx;
+              if (idx >= 1 && idx + 2 < route.points.size()) {
+                const double p0 = PrimaryCoord(route.points[idx], axis);
+                const double p1 = PrimaryCoord(route.points[idx + 1], axis);
+                const double k0 = CrossCoord(route.points[idx], axis);
+                const double k1 = CrossCoord(route.points[idx + 1], axis);
+                if (std::abs(p0 - s->coord) <= 1e-6 &&
+                    std::abs(p1 - s->coord) <= 1e-6 &&
+                    std::abs(k0 - s->k_at_seg) <= 1e-6 &&
+                    std::abs(k1 - s->k_at_next) <= 1e-6) {
+                  valid_edits.push_back(edits_src[ei]);
+                }
               }
             }
-            if (!(candidate == route.points)) {
-              bool ok = false;
-              if (e_end - e_start == 1) {
-                const std::size_t seg_idx = edits_src[e_start].first->seg_idx;
-                const double new_coord = edits_src[e_start].second;
-                if (std::isfinite(new_coord) && std::abs(new_coord) <= 5e7 &&
-                    seg_idx >= 1 && seg_idx + 2 < candidate.size() &&
-                    !(candidate[seg_idx - 1] == candidate[seg_idx]) &&
-                    !(candidate[seg_idx] == candidate[seg_idx + 1]) &&
-                    !(candidate[seg_idx + 1] == candidate[seg_idx + 2])) {
-                  ok = validate_seg_fn(conns.at(cid), candidate, seg_idx);
+            if (!valid_edits.empty()) {
+              std::vector<Point> candidate = route.points;
+              for (const auto& ed : valid_edits) {
+                const std::size_t idx = ed.first->seg_idx;
+                SetPrimaryCoord(&candidate[idx], axis, ed.second);
+                SetPrimaryCoord(&candidate[idx + 1], axis, ed.second);
+              }
+              if (!(candidate == route.points)) {
+                bool ok = false;
+                if (valid_edits.size() == 1) {
+                  const std::size_t seg_idx =
+                      valid_edits.front().first->seg_idx;
+                  const double new_coord = valid_edits.front().second;
+                  if (std::isfinite(new_coord) && std::abs(new_coord) <= 5e7 &&
+                      seg_idx >= 1 && seg_idx + 2 < candidate.size() &&
+                      !(candidate[seg_idx - 1] == candidate[seg_idx]) &&
+                      !(candidate[seg_idx] == candidate[seg_idx + 1]) &&
+                      !(candidate[seg_idx + 1] == candidate[seg_idx + 2])) {
+                    ok = validate_seg_fn(conns.at(cid), candidate, seg_idx);
+                  } else {
+                    ok = validate_fn(conns.at(cid), &candidate);
+                  }
                 } else {
                   ok = validate_fn(conns.at(cid), &candidate);
                 }
-              } else {
-                ok = validate_fn(conns.at(cid), &candidate);
-              }
-              if (ok && !(candidate == route.points)) {
-                route.points = std::move(candidate);
-                changed_out->insert(cid);
+                if (ok && !(candidate == route.points)) {
+                  round_accepted.push_back(
+                      {cid, std::move(candidate), std::move(valid_edits)});
+                } else if (!ok) {
+                  newly_rejected.push_back(cid);
+                }
               }
             }
           }
           e_start = e_end;
+        }
+
+        if (newly_rejected.empty() && stuck_conns.empty()) {
+          final_accepted = std::move(round_accepted);
+          break;
+        }
+        for (Id rej_cid : newly_rejected) {
+          rejected_conns.insert(rej_cid);
+        }
+        for (Id stuck_cid : stuck_conns) {
+          rejected_conns.insert(stuck_cid);
+        }
+        if (attempt + 1 == kMaxClusterAttempts) {
+          // Fallback fixpoint: revoke any accepted candidate that collides
+          // with a rejected connection's retained original track.
+          bool revoked = true;
+          while (revoked && !round_accepted.empty()) {
+            revoked = false;
+            std::vector<const MiddleSegment*> rej_segs;
+            for (std::size_t k = c_start; k < c_end; ++k) {
+              if (rejected_conns.count(band_segs[k].conn_id)) {
+                rej_segs.push_back(&band_segs[k]);
+              }
+            }
+            for (auto it = round_accepted.begin();
+                 it != round_accepted.end();) {
+              bool conflict = false;
+              for (const auto& ed : it->edits) {
+                const MiddleSegment* s = ed.first;
+                for (const MiddleSegment* r : rej_segs) {
+                  if (s->net == r->net) {
+                    continue;
+                  }
+                  if (IntervalsOverlap(s->min_k, s->max_k, r->min_k,
+                                       r->max_k) &&
+                      std::abs(ed.second - r->coord) <
+                          cfg.nudge_distance - 1e-3) {
+                    conflict = true;
+                    break;
+                  }
+                }
+                if (conflict) {
+                  break;
+                }
+              }
+              if (conflict) {
+                rejected_conns.insert(it->cid);
+                it = round_accepted.erase(it);
+                revoked = true;
+              } else {
+                ++it;
+              }
+            }
+          }
+          final_accepted = std::move(round_accepted);
+          break;
+        }
+      }
+
+      for (PlannedRoute& pr : final_accepted) {
+        Route& route = routes->at(pr.cid);
+        if (!(pr.points == route.points)) {
+          route.points = std::move(pr.points);
+          changed_out->insert(pr.cid);
         }
       }
 
