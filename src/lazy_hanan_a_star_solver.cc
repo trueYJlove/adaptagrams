@@ -275,14 +275,14 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       }
       if (!b_obs->rect.Inside(a)) {
         const double ga = RectPointGap(b_obs->rect, a);
-        if (ga < q.cfg.buffer) {
-          src_buf = std::min(src_buf, std::max(0.0, ga * 0.5 - 0.5));
+        if (ga < 2.0 * q.cfg.buffer) {
+          src_buf = std::min(src_buf, PinchedBuffer(ga, q.cfg.buffer));
         }
       }
       if (!b_obs->rect.Inside(b)) {
         const double gb = RectPointGap(b_obs->rect, b);
-        if (gb < q.cfg.buffer) {
-          dst_buf = std::min(dst_buf, std::max(0.0, gb * 0.5 - 0.5));
+        if (gb < 2.0 * q.cfg.buffer) {
+          dst_buf = std::min(dst_buf, PinchedBuffer(gb, q.cfg.buffer));
         }
       }
     }
@@ -408,6 +408,12 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
     if (w < 2 || h < 2) {
       return {};
     }
+    constexpr size_t kMaxGridStates = size_t{1} << 22;
+    if (static_cast<size_t>(w) > kMaxGridStates / 4 / static_cast<size_t>(h)) {
+      return {};
+    }
+    const size_t num_states =
+        static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
 
     const int sx = FindCoordIndex(xs, a.x);
     const int sy = FindCoordIndex(ys, a.y);
@@ -677,8 +683,6 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       return {};
     }
 
-    const size_t num_states =
-        static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
     auto& heap = ws.heap;
     HeapCmp cmp;
 
@@ -694,8 +698,9 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
     };
 
     auto run_a_star = [&](double heuristic_weight, double corridor_weight,
-                          unsigned max_pops,
-                          std::int32_t* best_goal_parent) -> bool {
+                          unsigned max_pops, std::int32_t* best_goal_parent,
+                          bool* budget_exhausted) -> bool {
+      *budget_exhausted = false;
       ws.PrepareStates(num_states);
       const std::uint32_t stamp = ws.run_stamp;
 
@@ -776,11 +781,12 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
             cur.g > ws.g_cost[cur.state]) {
           continue;
         }
-        ws.closed_stamp[cur.state] = stamp;
-
-        if (++pops > max_pops) {
+        if (pops >= max_pops) {
+          *budget_exhausted = true;
           return false;
         }
+        ++pops;
+        ws.closed_stamp[cur.state] = stamp;
 
         const int cell = cur.state >> 2;
         const int cur_dir = cur.state & 3;
@@ -855,13 +861,15 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
     }
 
     std::int32_t best_goal_parent = -1;
+    bool pass1_budget_exhausted = false;
     // Pass 1: exact admissible A* with tight cap (preserves channel centering).
     bool goal_found = run_a_star(1.0, 0.0, truncated_window ? 800u : 2500u,
-                                 &best_goal_parent);
+                                 &best_goal_parent, &pass1_budget_exhausted);
     // Pass 2: gentle corridor-guided weighted A* fallback on same grid.
-    if (!goal_found && !heap.empty()) {
+    if (!goal_found && pass1_budget_exhausted) {
+      bool pass2_budget_exhausted = false;
       goal_found = run_a_star(1.15, truncated_window ? 0.02 : 0.0, 20000u,
-                              &best_goal_parent);
+                              &best_goal_parent, &pass2_budget_exhausted);
     }
 
     std::vector<Point> out;
@@ -890,9 +898,12 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
         if (count >= 1 && p == out[count - 1]) {
           continue;
         }
-        if (count >= 2 && OrthoDir(out[count - 2], out[count - 1]) ==
-                              OrthoDir(out[count - 1], p)) {
-          --count;
+        if (count >= 2) {
+          const unsigned d1 = OrthoDir(out[count - 2], out[count - 1]);
+          const unsigned d2 = OrthoDir(out[count - 1], p);
+          if (d1 != 0 && d1 == d2) {
+            --count;
+          }
         }
         out[count++] = p;
       }

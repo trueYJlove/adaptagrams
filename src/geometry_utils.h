@@ -13,14 +13,18 @@ inline double RectPointGap(Rect r, Point p) {
   return std::max(dx, dy);
 }
 
+inline double PinchedBuffer(double gap, double base_buffer) {
+  if (gap >= 2.0 * base_buffer) {
+    return base_buffer;
+  }
+  return std::clamp(gap * 0.5 - 0.5, 0.0, base_buffer);
+}
+
 inline double EffectiveObstacleBuffer(Rect obs_rect, Point a, Point b,
                                       double base_buffer) {
   const double g =
       std::min(RectPointGap(obs_rect, a), RectPointGap(obs_rect, b));
-  if (g >= base_buffer) {
-    return base_buffer;
-  }
-  return std::max(0.0, g * 0.5 - 0.5);
+  return PinchedBuffer(g, base_buffer);
 }
 
 }  // namespace localroute

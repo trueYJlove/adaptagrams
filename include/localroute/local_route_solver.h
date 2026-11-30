@@ -48,6 +48,8 @@ enum Direction : unsigned {
 };
 
 // Normalized coordinates in [0, 1]; shared electrical terminal.
+// Note: Pin IDs 0 and 2147483647u (0x7fffffffu) are reserved sentinel values
+// rejected by LocalOrthogonalRouter during connector validation.
 struct Pin {
   Id id = 0;
   double x = 0.0;
@@ -139,6 +141,10 @@ struct Request {
   const std::vector<OccupiedSegment>* occupied_wires = nullptr;
 };
 
+// Custom solver extension point. A single LocalRouteSolver instance may be
+// invoked concurrently from multiple worker threads (e.g. RouteAllParallel),
+// so Solve() must be thread-safe across concurrent calls via read-only config,
+// thread_local workspaces, or internal synchronization.
 class LocalRouteSolver {
  public:
   virtual ~LocalRouteSolver() = default;

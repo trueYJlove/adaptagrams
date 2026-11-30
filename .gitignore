@@ -18,4 +18,6 @@ __pycache__/
 .idea/
 *.user
 phase*_plan.md
+*_plan.md
 *_review.md
+*_results.md

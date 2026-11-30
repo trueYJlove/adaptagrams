@@ -110,17 +110,35 @@ unsigned PrimaryDir(unsigned dirs) {
   return kUp;
 }
 
-std::vector<Point> SimplifyOrtho(std::vector<Point> pts) {
-  pts.erase(std::unique(pts.begin(), pts.end()), pts.end());
-  std::size_t count = 0;
-  for (const Point v : pts) {
-    if (count >= 2 && OrthoDir(pts[count - 2], pts[count - 1]) ==
-                          OrthoDir(pts[count - 1], v)) {
+bool CoaxialOrthoDirs(unsigned d1, unsigned d2) {
+  if (d1 == 0 || d2 == 0) {
+    return false;
+  }
+  return ((d1 & (kLeft | kRight)) && (d2 & (kLeft | kRight))) ||
+         ((d1 & (kUp | kDown)) && (d2 & (kUp | kDown)));
+}
+
+void SimplifyCoaxialOrtho(std::vector<Point>* pts) {
+  auto& p = *pts;
+  size_t count = 0;
+  for (const Point v : p) {
+    if (count >= 1 && v == p[count - 1]) {
+      continue;
+    }
+    while (count >= 2 && CoaxialOrthoDirs(OrthoDir(p[count - 2], p[count - 1]),
+                                          OrthoDir(p[count - 1], v))) {
       --count;
     }
-    pts[count++] = v;
+    if (count >= 1 && v == p[count - 1]) {
+      continue;
+    }
+    p[count++] = v;
   }
-  pts.resize(count);
+  p.resize(count);
+}
+
+std::vector<Point> SimplifyOrtho(std::vector<Point> pts) {
+  SimplifyCoaxialOrtho(&pts);
   return pts;
 }
 
@@ -149,7 +167,7 @@ double ComputeTerminalBufferFromIndex(
     const SpatialGridIndex& index, const std::unordered_map<Id, Block>& blocks,
     const Conn& c, Point pin_pt, double base_buffer) {
   double buf = base_buffer;
-  for (Id id : index.Query(Box(pin_pt, pin_pt).Pad(base_buffer))) {
+  for (Id id : index.Query(Box(pin_pt, pin_pt).Pad(2.0 * base_buffer))) {
     if (id == c.src || id == c.dst) {
       continue;
     }
@@ -158,8 +176,8 @@ double ComputeTerminalBufferFromIndex(
       continue;
     }
     const double g = RectPointGap(r, pin_pt);
-    if (g < base_buffer) {
-      buf = std::min(buf, std::max(0.0, g * 0.5 - 0.5));
+    if (g < 2.0 * base_buffer) {
+      buf = std::min(buf, PinchedBuffer(g, base_buffer));
     }
   }
   return buf;
@@ -174,22 +192,39 @@ std::vector<Point> MakeSimulinkFallback(Point a, Point b, const Block& src,
   const unsigned sd = PrimaryDir(sp.dirs);
   const unsigned dd = PrimaryDir(dp.dirs);
 
-  // Close/flush forward-facing aligned terminals connect directly in 2 points.
+  // Close/flush forward-facing aligned terminals connect directly in 2 points
+  // when strictly collinear; sub-millipixel offsets remain strictly orthogonal.
   if (sd == kRight && dd == kLeft && std::abs(a.y - b.y) <= 1e-3 &&
       b.x >= a.x - 1e-6) {
-    return {a, b};
+    if (a.y == b.y) {
+      return {a, b};
+    }
+    const double mid_x = 0.5 * (a.x + b.x);
+    return {a, {mid_x, a.y}, {mid_x, b.y}, b};
   }
   if (sd == kLeft && dd == kRight && std::abs(a.y - b.y) <= 1e-3 &&
       b.x <= a.x + 1e-6) {
-    return {a, b};
+    if (a.y == b.y) {
+      return {a, b};
+    }
+    const double mid_x = 0.5 * (a.x + b.x);
+    return {a, {mid_x, a.y}, {mid_x, b.y}, b};
   }
   if (sd == kDown && dd == kUp && std::abs(a.x - b.x) <= 1e-3 &&
       b.y >= a.y - 1e-6) {
-    return {a, b};
+    if (a.x == b.x) {
+      return {a, b};
+    }
+    const double mid_y = 0.5 * (a.y + b.y);
+    return {a, {a.x, mid_y}, {b.x, mid_y}, b};
   }
   if (sd == kUp && dd == kDown && std::abs(a.x - b.x) <= 1e-3 &&
       b.y <= a.y + 1e-6) {
-    return {a, b};
+    if (a.x == b.x) {
+      return {a, b};
+    }
+    const double mid_y = 0.5 * (a.y + b.y);
+    return {a, {a.x, mid_y}, {b.x, mid_y}, b};
   }
 
   // Only emit the 5-segment outer loop when src and dst actually overlap or
@@ -461,16 +496,7 @@ bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
   if (!std::all_of(p.begin(), p.end(), FinitePoint)) {
     return false;
   }
-  p.erase(std::unique(p.begin(), p.end()), p.end());
-  size_t count = 0;
-  for (const Point v : p) {
-    if (count >= 2 &&
-        OrthoDir(p[count - 2], p[count - 1]) == OrthoDir(p[count - 1], v)) {
-      --count;
-    }
-    p[count++] = v;
-  }
-  p.resize(count);
+  SimplifyCoaxialOrtho(&p);
 
   if (p.size() < 2 || !(p.front() == a && p.back() == b) ||
       !(OrthoDir(a, p[1]) & sp.dirs) ||
@@ -560,40 +586,6 @@ bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
     const Point u = p[j - 1];
     const Point v = p[j];
     const std::vector<Id> ids = index_.Query(Box(u, v).Pad(cfg_.buffer));
-    if (j == 1 && !has_src_buf) {
-      for (Id id : ids) {
-        if (id == c.src || id == c.dst) {
-          continue;
-        }
-        const Rect r = blocks_.at(id).rect;
-        if (r.Inside(a)) {
-          continue;
-        }
-        const double g = RectPointGap(r, a);
-        if (g < cfg_.buffer) {
-          src_buf = std::min(src_buf, std::max(0.0, g * 0.5 - 0.5));
-        }
-      }
-      aa = src.rect.Pad(src_buf);
-      has_src_buf = true;
-    }
-    if (j + 1 == p.size() && !has_dst_buf) {
-      for (Id id : ids) {
-        if (id == c.src || id == c.dst) {
-          continue;
-        }
-        const Rect r = blocks_.at(id).rect;
-        if (r.Inside(b)) {
-          continue;
-        }
-        const double g = RectPointGap(r, b);
-        if (g < cfg_.buffer) {
-          dst_buf = std::min(dst_buf, std::max(0.0, g * 0.5 - 0.5));
-        }
-      }
-      bb = dst.rect.Pad(dst_buf);
-      has_dst_buf = true;
-    }
     for (Id id : ids) {
       const Rect raw = blocks_.at(id).rect;
       double buf = 0.0;
@@ -663,7 +655,7 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
   // Only a terminal buried inside another block's solid body has no legal exit;
   // narrow buffer gaps are handled dynamically via shrunk obstacle buffers.
   auto inspect_terminal = [&](Point pt, Id own_id, double* out_buf) {
-    for (Id id : query(Box(pt, pt).Pad(cfg_.buffer))) {
+    for (Id id : query(Box(pt, pt).Pad(2.0 * cfg_.buffer))) {
       if (id == own_id) {
         continue;
       }
@@ -673,9 +665,9 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
       }
       if (id != c.src && id != c.dst) {
         const double g = RectPointGap(r, pt);
-        if (g < cfg_.buffer) {
+        if (g < 2.0 * cfg_.buffer) {
           any_pin_pinched = true;
-          *out_buf = std::min(*out_buf, std::max(0.0, g * 0.5 - 0.5));
+          *out_buf = std::min(*out_buf, PinchedBuffer(g, cfg_.buffer));
         }
       }
     }
@@ -702,18 +694,12 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
     if (!std::all_of(p.begin(), p.end(), FinitePoint)) {
       return invalid();
     }
-    p.erase(std::unique(p.begin(), p.end()), p.end());
-    // Merge redundant collinear points before checking the terminal exits.
+    // Merge redundant collinear points and 180-degree fold-backs before
+    // checking the terminal exits.
     if (method != RouteMethod::kNative) {
-      size_t count = 0;
-      for (const Point v : p) {
-        if (count >= 2 &&
-            OrthoDir(p[count - 2], p[count - 1]) == OrthoDir(p[count - 1], v)) {
-          --count;
-        }
-        p[count++] = v;
-      }
-      p.resize(count);
+      SimplifyCoaxialOrtho(&p);
+    } else {
+      p.erase(std::unique(p.begin(), p.end()), p.end());
     }
     if (p.size() < 2 || !(p.front() == a && p.back() == b) ||
         !(OrthoDir(a, p[1]) & sp.dirs) ||
@@ -778,13 +764,29 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
     const auto& p = old_it->second.points;
     const double dx = a.x - p.front().x;
     const double dy = a.y - p.front().y;
-    if (dx == b.x - p.back().x && dy == b.y - p.back().y) {
+    constexpr double kTransEps = 1e-6;
+    if (std::abs(dx - (b.x - p.back().x)) <= kTransEps &&
+        std::abs(dy - (b.y - p.back().y)) <= kTransEps) {
       auto moved = p;
       for (auto& v : moved) {
         v = {v.x + dx, v.y + dy};
       }
       moved.front() = a;
       moved.back() = b;
+      if (moved.size() >= 3) {
+        const unsigned d_start = OrthoDir(p[0], p[1]);
+        if (d_start & (kLeft | kRight)) {
+          moved[1].y = a.y;
+        } else if (d_start & (kUp | kDown)) {
+          moved[1].x = a.x;
+        }
+        const unsigned d_end = OrthoDir(p[p.size() - 2], p.back());
+        if (d_end & (kLeft | kRight)) {
+          moved[moved.size() - 2].y = b.y;
+        } else if (d_end & (kUp | kDown)) {
+          moved[moved.size() - 2].x = b.x;
+        }
+      }
       if (accept(std::move(moved), RouteMethod::kReuse)) {
         out.user_modified = preserve_user_mod;
         return true;
@@ -801,21 +803,31 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
     if (p.size() < 3) {
       return false;
     }
-    auto repair = [&](Point end, Point old_end, Point bend) {
-      return end == old_end ? bend
-                            : (old_end.y == bend.y ? Point{bend.x, end.y}
-                                                   : Point{end.x, bend.y});
-    };
-    const Point first = repair(a, p.front(), p[1]);
-    const Point last = repair(b, p.back(), p[p.size() - 2]);
-    std::vector<Point> patch{a, first};
+    std::vector<Point> patch;
     if (p.size() == 3) {
-      patch.push_back(p[1]);
-    } else {
-      patch.insert(patch.end(), p.begin() + 2, p.end() - 2);
+      if (p[0].y == p[1].y && p[1].x == p[2].x) {
+        patch = {a, {b.x, a.y}, b};
+      } else if (p[0].x == p[1].x && p[1].y == p[2].y) {
+        patch = {a, {a.x, b.y}, b};
+      }
     }
-    patch.push_back(last);
-    patch.push_back(b);
+    if (patch.empty()) {
+      auto repair = [&](Point end, Point old_end, Point bend) {
+        return end == old_end ? bend
+                              : (old_end.y == bend.y ? Point{bend.x, end.y}
+                                                     : Point{end.x, bend.y});
+      };
+      const Point first = repair(a, p.front(), p[1]);
+      const Point last = repair(b, p.back(), p[p.size() - 2]);
+      patch = {a, first};
+      if (p.size() == 3) {
+        patch.push_back(p[1]);
+      } else {
+        patch.insert(patch.end(), p.begin() + 2, p.end() - 2);
+      }
+      patch.push_back(last);
+      patch.push_back(b);
+    }
     if (accept(std::move(patch), RouteMethod::kReuse)) {
       out.user_modified = preserve_user_mod;
       return true;
@@ -890,7 +902,8 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
     {
       Stopwatch clock(profile ? &profile->query_ms : nullptr);
       auto ids = index_.Query(
-          bounds.Pad(std::ldexp(cfg_.padding, attempt) + cfg_.buffer));
+          bounds.Pad(std::ldexp(cfg_.padding, attempt) +
+                     (any_pin_pinched ? 2.0 * cfg_.buffer : cfg_.buffer)));
       ids.insert(ids.end(), required.begin(), required.end());
       std::sort(ids.begin(), ids.end());
       ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
@@ -905,7 +918,8 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
           const Rect r = blocks_.at(id).rect;
           const double x = (r.l + r.r) * 0.5 - a.x;
           const double y = (r.t + r.b) * 0.5 - a.y;
-          const double k = std::clamp((x * vx + y * vy) / den, 0.0, 1.0);
+          const double k =
+              den > 1e-12 ? std::clamp((x * vx + y * vy) / den, 0.0, 1.0) : 0.0;
           return std::make_tuple(!required.count(id),
                                  std::hypot(x - k * vx, y - k * vy), id);
         };
@@ -1067,13 +1081,13 @@ void LocalOrthogonalRouter::RestoreRoute(Id conn_id, Route route) {
 bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
                                              double new_coord,
                                              std::vector<Id>* changed_out) {
-  if (!std::isfinite(new_coord)) {
+  if (!std::isfinite(new_coord) || std::abs(new_coord) > 5e7) {
     return false;
   }
   const auto cit = conns_.find(conn_id);
   const auto rit = routes_.find(conn_id);
   if (cit == conns_.end() || rit == routes_.end() ||
-      rit->second.points.size() < 2) {
+      rit->second.status == Status::kPending || rit->second.points.size() < 2) {
     return false;
   }
   const Conn base_conn = cit->second;
@@ -1094,16 +1108,29 @@ bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
   const double base_k1 = std::max(base_is_vert ? base_u.y : base_u.x,
                                   base_is_vert ? base_v.y : base_v.x);
   const double base_split_coord = 0.5 * (base_k0 + base_k1);
-  const bool base_is_end_split =
-      (base_pts.size() > 2) &&
-      (seg_index == 0 || seg_index + 2 == base_pts.size());
+  enum class EndKind { kNotEnd, kFirstSeg, kLastSeg };
+  auto classify_end = [](std::size_t idx, std::size_t pts_size) {
+    if (pts_size <= 2) {
+      return EndKind::kNotEnd;
+    }
+    if (idx == 0) {
+      return EndKind::kFirstSeg;
+    }
+    if (idx + 2 == pts_size) {
+      return EndKind::kLastSeg;
+    }
+    return EndKind::kNotEnd;
+  };
+  const EndKind base_end_kind = classify_end(seg_index, base_pts.size());
 
   // Collect same-(src, sp) fan-out siblings sharing a collinear overlapping
   // segment so shared trunks move together and keep solder joints intact.
   struct SiblingSeg {
     Id cid = 0;
     std::size_t seg_idx = 0;
-    bool is_end_split = false;
+    EndKind end_kind = EndKind::kNotEnd;
+    double ov_k0 = 0.0;
+    double ov_k1 = 0.0;
   };
   std::vector<SiblingSeg> siblings;
   if (const auto ait = adjacent_.find(base_conn.src); ait != adjacent_.end()) {
@@ -1115,7 +1142,9 @@ bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
       const auto srit = routes_.find(sib_id);
       if (scit == conns_.end() || srit == routes_.end() ||
           scit->second.src != base_conn.src ||
-          scit->second.sp != base_conn.sp || srit->second.points.size() < 2) {
+          scit->second.sp != base_conn.sp ||
+          srit->second.status == Status::kPending ||
+          srit->second.points.size() < 2) {
         continue;
       }
       const auto& spts = srit->second.points;
@@ -1123,6 +1152,8 @@ bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
       std::size_t best_j = 0;
       bool best_mid = false;
       double best_ov = 0.0;
+      double best_ov_k0 = 0.0;
+      double best_ov_k1 = 0.0;
       for (std::size_t j = 0; j + 1 < spts.size(); ++j) {
         const unsigned sdir = OrthoDir(spts[j], spts[j + 1]);
         if (!sdir) {
@@ -1140,7 +1171,9 @@ bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
                                     s_vert ? spts[j + 1].y : spts[j + 1].x);
         const double sk1 = std::max(s_vert ? spts[j].y : spts[j].x,
                                     s_vert ? spts[j + 1].y : spts[j + 1].x);
-        const double ov = std::min(base_k1, sk1) - std::max(base_k0, sk0);
+        const double ov_k0 = std::max(base_k0, sk0);
+        const double ov_k1 = std::min(base_k1, sk1);
+        const double ov = ov_k1 - ov_k0;
         if (ov > 1e-3) {
           const bool is_mid =
               (spts.size() >= 4 && j >= 1 && j + 2 < spts.size());
@@ -1150,13 +1183,14 @@ bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
             best_j = j;
             best_mid = is_mid;
             best_ov = ov;
+            best_ov_k0 = ov_k0;
+            best_ov_k1 = ov_k1;
           }
         }
       }
       if (found_seg) {
-        const bool sib_end_split =
-            (spts.size() > 2) && (best_j == 0 || best_j + 2 == spts.size());
-        siblings.push_back({sib_id, best_j, sib_end_split});
+        siblings.push_back({sib_id, best_j, classify_end(best_j, spts.size()),
+                            best_ov_k0, best_ov_k1});
       }
     }
   }
@@ -1202,63 +1236,75 @@ bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
       }
     } else if (old_pts.size() == 2) {
       if (is_vert) {
-        if ((sp.dirs & (kLeft | kRight)) && (dp.dirs & (kLeft | kRight))) {
-          cand = {a, {new_coord, a.y}, {new_coord, b.y}, b};
+        if (std::abs(new_coord - a.x) <= 1e-6) {
+          cand = {a, b};
         } else {
-          const double span = std::abs(b.y - a.y);
-          double y_exit = a.y;
-          double y_enter = b.y;
-          if (b.y > a.y + 4.0 && (sp.dirs & kDown) && (dp.dirs & kUp)) {
-            const double stub = std::min(20.0, std::max(2.0, span * 0.25));
-            y_exit = a.y + stub;
-            y_enter = b.y - stub;
-          } else if (a.y > b.y + 4.0 && (sp.dirs & kUp) && (dp.dirs & kDown)) {
-            const double stub = std::min(20.0, std::max(2.0, span * 0.25));
-            y_exit = a.y - stub;
-            y_enter = b.y + stub;
+          const unsigned need_dir = (new_coord > a.x) ? kRight : kLeft;
+          if ((sp.dirs & need_dir) && (dp.dirs & need_dir)) {
+            cand = {a, {new_coord, a.y}, {new_coord, b.y}, b};
           } else {
-            const double stub = std::max(cfg_.buffer + 4.0, 12.0);
-            y_exit =
-                a.y + ((sp.dirs & kUp) && !(sp.dirs & kDown) ? -stub : stub);
-            y_enter =
-                b.y + ((dp.dirs & kDown) && !(dp.dirs & kUp) ? stub : -stub);
+            const double span = std::abs(b.y - a.y);
+            double y_exit = a.y;
+            double y_enter = b.y;
+            if (b.y > a.y + 4.0 && (sp.dirs & kDown) && (dp.dirs & kUp)) {
+              const double stub = std::min(20.0, std::max(2.0, span * 0.25));
+              y_exit = a.y + stub;
+              y_enter = b.y - stub;
+            } else if (a.y > b.y + 4.0 && (sp.dirs & kUp) &&
+                       (dp.dirs & kDown)) {
+              const double stub = std::min(20.0, std::max(2.0, span * 0.25));
+              y_exit = a.y - stub;
+              y_enter = b.y + stub;
+            } else {
+              const double stub = std::max(cfg_.buffer + 4.0, 12.0);
+              y_exit =
+                  a.y + ((sp.dirs & kUp) && !(sp.dirs & kDown) ? -stub : stub);
+              y_enter =
+                  b.y + ((dp.dirs & kDown) && !(dp.dirs & kUp) ? stub : -stub);
+            }
+            cand = {a,
+                    {a.x, y_exit},
+                    {new_coord, y_exit},
+                    {new_coord, y_enter},
+                    {b.x, y_enter},
+                    b};
           }
-          cand = {a,
-                  {a.x, y_exit},
-                  {new_coord, y_exit},
-                  {new_coord, y_enter},
-                  {b.x, y_enter},
-                  b};
         }
       } else {
-        if ((sp.dirs & (kUp | kDown)) && (dp.dirs & (kUp | kDown))) {
-          cand = {a, {a.x, new_coord}, {b.x, new_coord}, b};
+        if (std::abs(new_coord - a.y) <= 1e-6) {
+          cand = {a, b};
         } else {
-          const double span = std::abs(b.x - a.x);
-          double x_exit = a.x;
-          double x_enter = b.x;
-          if (b.x > a.x + 4.0 && (sp.dirs & kRight) && (dp.dirs & kLeft)) {
-            const double stub = std::min(20.0, std::max(2.0, span * 0.25));
-            x_exit = a.x + stub;
-            x_enter = b.x - stub;
-          } else if (a.x > b.x + 4.0 && (sp.dirs & kLeft) &&
-                     (dp.dirs & kRight)) {
-            const double stub = std::min(20.0, std::max(2.0, span * 0.25));
-            x_exit = a.x - stub;
-            x_enter = b.x + stub;
+          const unsigned need_dir = (new_coord > a.y) ? kDown : kUp;
+          if ((sp.dirs & need_dir) && (dp.dirs & need_dir)) {
+            cand = {a, {a.x, new_coord}, {b.x, new_coord}, b};
           } else {
-            const double stub = std::max(cfg_.buffer + 4.0, 12.0);
-            x_exit =
-                a.x + ((sp.dirs & kLeft) && !(sp.dirs & kRight) ? -stub : stub);
-            x_enter =
-                b.x + ((dp.dirs & kRight) && !(dp.dirs & kLeft) ? stub : -stub);
+            const double span = std::abs(b.x - a.x);
+            double x_exit = a.x;
+            double x_enter = b.x;
+            if (b.x > a.x + 4.0 && (sp.dirs & kRight) && (dp.dirs & kLeft)) {
+              const double stub = std::min(20.0, std::max(2.0, span * 0.25));
+              x_exit = a.x + stub;
+              x_enter = b.x - stub;
+            } else if (a.x > b.x + 4.0 && (sp.dirs & kLeft) &&
+                       (dp.dirs & kRight)) {
+              const double stub = std::min(20.0, std::max(2.0, span * 0.25));
+              x_exit = a.x - stub;
+              x_enter = b.x + stub;
+            } else {
+              const double stub = std::max(cfg_.buffer + 4.0, 12.0);
+              x_exit = a.x + ((sp.dirs & kLeft) && !(sp.dirs & kRight) ? -stub
+                                                                       : stub);
+              x_enter =
+                  b.x +
+                  ((dp.dirs & kRight) && !(dp.dirs & kLeft) ? stub : -stub);
+            }
+            cand = {a,
+                    {x_exit, a.y},
+                    {x_exit, new_coord},
+                    {x_enter, new_coord},
+                    {x_enter, b.y},
+                    b};
           }
-          cand = {a,
-                  {x_exit, a.y},
-                  {x_exit, new_coord},
-                  {x_enter, new_coord},
-                  {x_enter, b.y},
-                  b};
         }
       }
     } else if (target_seg_idx == 0) {
@@ -1333,8 +1379,16 @@ bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
     changed_out->push_back(conn_id);
   }
   for (const SiblingSeg& sib : siblings) {
-    const bool share_split = base_is_end_split && sib.is_end_split;
-    if (apply_move_one(sib.cid, sib.seg_idx, share_split, base_split_coord) &&
+    const bool share_split = (base_end_kind != EndKind::kNotEnd) &&
+                             (base_end_kind == sib.end_kind) &&
+                             (sib.ov_k1 > sib.ov_k0 + 1e-3);
+    double clamped_split = base_split_coord;
+    if (share_split) {
+      const double margin = std::min(1.0, 0.25 * (sib.ov_k1 - sib.ov_k0));
+      clamped_split =
+          std::clamp(base_split_coord, sib.ov_k0 + margin, sib.ov_k1 - margin);
+    }
+    if (apply_move_one(sib.cid, sib.seg_idx, share_split, clamped_split) &&
         changed_out) {
       changed_out->push_back(sib.cid);
     }
