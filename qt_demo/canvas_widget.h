@@ -180,6 +180,7 @@ class CanvasWidget : public QWidget {
   };
 
   const localroute::LocalOrthogonalRouter& ActiveView() const;
+  void ResetCanvasStateForLoad();
   void InstallInitialRouter(localroute::LocalOrthogonalRouter initial);
   bool SafePollAsync(std::size_t max_results,
                      std::vector<localroute::Id>* updated_ids,

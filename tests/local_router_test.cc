@@ -2558,6 +2558,59 @@ void TestAsyncRemovePinAndException() {
   }
 }
 
+void TestAutoRouteKeepsNeighborsUntouched() {
+  Config cfg;
+  cfg.enable_channel_nudging = true;
+  LocalOrthogonalRouter r(cfg);
+  r.AddBlock({1, {0.0, 0.0, 80.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
+  r.AddBlock({2, {240.0, 20.0, 320.0, 60.0}, {{1, 0.0, 0.5, kLeft}}});
+  r.AddBlock({3, {0.0, 60.0, 80.0, 100.0}, {{1, 1.0, 0.5, kRight}}});
+  r.AddBlock({4, {240.0, 80.0, 320.0, 120.0}, {{1, 0.0, 0.5, kLeft}}});
+  r.AddBlock({5, {0.0, 120.0, 80.0, 160.0}, {{1, 1.0, 0.5, kRight}}});
+  r.AddBlock({6, {240.0, 140.0, 320.0, 180.0}, {{1, 0.0, 0.5, kLeft}}});
+  r.AddConnector({1, 1, 1, 2, 1});
+  r.AddConnector({2, 3, 1, 4, 1});
+  r.AddConnector({3, 5, 1, 6, 1});
+  r.RouteAllParallel(1);
+  CHECK(r.route(1).status == Status::kValid);
+  CHECK(r.route(2).status == Status::kValid);
+  CHECK(r.route(3).status == Status::kValid);
+
+  CHECK(r.MoveRouteSegment(1, 1, 140.0));
+  CHECK(r.MoveRouteSegment(3, 1, 150.0));
+  const Route neighbor2_before = r.route(2);
+  const Route neighbor3_before = r.route(3);
+  CHECK(!neighbor2_before.user_modified);
+  CHECK(neighbor3_before.user_modified);
+
+  const std::vector<Id> changed = r.AutoRouteConnectors({1});
+  CHECK(std::find(changed.begin(), changed.end(), Id{1}) != changed.end());
+  CHECK(std::find(changed.begin(), changed.end(), Id{2}) == changed.end());
+  CHECK(std::find(changed.begin(), changed.end(), Id{3}) == changed.end());
+
+  const Route& target_after = r.route(1);
+  const Route& neighbor2_after = r.route(2);
+  const Route& neighbor3_after = r.route(3);
+  CHECK(target_after.status == Status::kValid);
+  CHECK(!target_after.user_modified);
+  CHECK(neighbor2_after.user_modified == neighbor2_before.user_modified);
+  CHECK(neighbor2_after.points.size() == neighbor2_before.points.size());
+  for (std::size_t i = 0; i < neighbor2_before.points.size(); ++i) {
+    CHECK(std::abs(neighbor2_after.points[i].x - neighbor2_before.points[i].x) <
+          1e-9);
+    CHECK(std::abs(neighbor2_after.points[i].y - neighbor2_before.points[i].y) <
+          1e-9);
+  }
+  CHECK(neighbor3_after.user_modified == neighbor3_before.user_modified);
+  CHECK(neighbor3_after.points.size() == neighbor3_before.points.size());
+  for (std::size_t i = 0; i < neighbor3_before.points.size(); ++i) {
+    CHECK(std::abs(neighbor3_after.points[i].x - neighbor3_before.points[i].x) <
+          1e-9);
+    CHECK(std::abs(neighbor3_after.points[i].y - neighbor3_before.points[i].y) <
+          1e-9);
+  }
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -2627,6 +2680,8 @@ int main(int argc, char** argv) {
       {"AsyncTailNudgeNoStall", localroute::TestAsyncTailNudgeNoStall},
       {"AsyncRemovePinAndException",
        localroute::TestAsyncRemovePinAndException},
+      {"AutoRouteKeepsNeighborsUntouched",
+       localroute::TestAutoRouteKeepsNeighborsUntouched},
   };
   try {
     for (const auto& t : kCases) {

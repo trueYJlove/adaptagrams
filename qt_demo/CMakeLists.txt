@@ -20,5 +20,5 @@ else()
 endif()
 
 target_include_directories(qt_demo PRIVATE
-    ${CMAKE_SOURCE_DIR}/tests
+    ${PROJECT_SOURCE_DIR}/tests
 )

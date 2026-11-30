@@ -532,6 +532,15 @@ int main(int argc, char* argv[]) {
     }
   }
 
+  {
+    CanvasWidget empty_canvas;
+    if (!empty_canvas.router_view().all_blocks().empty() ||
+        !empty_canvas.router_view().all_conns().empty()) {
+      throw std::runtime_error(
+          "smoke FIX-09 default CanvasWidget router_view invalid");
+    }
+  }
+
   const std::string summary =
       std::string("SMOKE_PASS async_cold_route_ms=") +
       std::to_string(async_cold_route_ms) +

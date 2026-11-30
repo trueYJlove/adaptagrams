@@ -162,8 +162,8 @@ qt_demo/
 
 * **`Status::kValid`**：通过全部几何、方向与全局障碍复验的合法正交折线。
 * **`Status::kPending`**：异步模式或脏标等待重算中（可配合 `Preview(id)` 或保留的旧点列绘制虚线预览）。
-* **`Status::kDisplayOnly`**：物理无解（如 `Outcome::kCoincidentPins`、`Outcome::kBuriedPin`）或超预算降级（`Outcome::kObstacleBudget`、`Outcome::kCollision`），仅用于展示，不计为避障成功。
-* **`Status::kFailed`**：求解异常或非法输入。
+* **`Status::kDisplayOnly`**：物理被困或超预算降级（如 `Outcome::kBuriedPin`、`Outcome::kObstacleBudget`、`Outcome::kCollision`），仅用于展示，不计为避障成功。
+* **`Status::kFailed`**：求解异常、非法输入或零长度起止重合（如 `Outcome::kCoincidentPins`）。
 
 ## 5. C++ API 接入指南
 
@@ -256,6 +256,8 @@ void OnMouseRelease() { async_router.Settle(); }
 
 如需在未来替换或实验新的局部算法（例如引入强栅格吸附、自定义走廊偏好），只需继承 `LocalRouteSolver` 并注入构造即可，外层空间索引、快路径、复验与异步调度完全复用：
 
+* **并发安全与保留引脚 ID 契约**：单个 `LocalRouteSolver` 实例在 `RouteAllParallel()` 等多线程场景下会被多个工作线程并发调用，因此 `Solve()` 实现必须保证并发调用安全（例如仅依赖只读配置、`thread_local` 临时工作区或内部线程同步，对应 `include/localroute/local_route_solver.h`）；此外，引脚 ID `0` 与 `2147483647u`（`0x7fffffffu`）为 `LocalOrthogonalRouter` 校验保留的哨兵值，业务注册引脚时应避免使用。
+
 ```cpp
 class CustomSolver final : public localroute::LocalRouteSolver {
  public:
@@ -275,29 +277,30 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 1. **同步对象线程契约**：`LocalOrthogonalRouter` 本身不是线程安全的；除其内部 `RouteAllParallel()` 冻结只读阶段外，禁止多线程并发读写同一实例。
 2. **异步增量拓扑变更规则**：`AsyncLocalRouter` 通过 `AddBlock`、`RemoveBlock`、`AddConnector`、`RemoveConnector` 与 `UpdateBlockPins` 原生支持运行时增量拓扑编辑（与 `Move` 共用 FIFO `pending_ops_` 队列并递增 `generation_`），无需销毁重建会话或整图 `Clone()`。
 3. **GUI 渲染与 Simulink 对标交互能力（`qt_demo`）**：
-   * **默认同步模式与分组工具栏**：默认以 `Sync (同步)` 路由模式启动（支持切换 `Async (异步)`）；顶部工具栏按“拓扑 / 布线 / 编辑 / 视图与导出”四组清爽排版，已移除第三方压线重算开关。
-   * **视口裁剪、增量缓存与入线箭头**：通过 `view().QueryBlocks(viewport)` 做模块裁剪、增量维护 `route_cache_` 避免全图重建；`zoom >= 0.45` 时在目标端口绘制实心入线方向箭头（低缩放 LOD 自动剔除以保帧率）。
-   * **同源焊点、Simulink 交叉风格与撞障警示**：`zoom >= 0.25` 时绘制同源分叉焊点圆点；`zoom >= 0.4` 时支持 Simulink 风格的三种交叉线样式（`跳线弧 (Hop)` / `断口 (Gap)` / `无 (None)`，默认 `跳线弧`）：`Hop` 模式采用屏幕恒定视觉半径、相邻多线自动合并为平顶桥接（两个四分之一圆弧 + 水平顶桥）并叠加画布背景色光晕（Halo）描边以清晰遮断下方竖线，且高亮竖线保持在未高亮横线之上；`Gap` 模式对竖向被交段按 Simulink Tunnel 风格截断留白；手调线段碰撞障碍物（`user_modified && Status::kDisplayOnly`）时固定以红色虚线警示，常规兜底线默认深蓝渲染并支持 `兜底高亮` 开关。
-   * **多方式连线与主干随拖**：支持从端口圆点拉线，以及在已有信号线上 **`Ctrl+左键拖拽`** 直接分叉引出同源新分支；直接拖拽线段可平移线段并自动联动同源共享主干，拖拽过程支持向起止端口坐标直线吸附（`<= 5.0`，按住 `Alt` 取消），松手不推动任何旁路非关联线；点 `整理选中线 (Auto-route)` 恢复避障与分轨。
-   * **轻量增量 Undo/Redo 与建模操作**：支持 `Ctrl+Z / Ctrl+Y`（及工具栏按钮）基于轻量增量 `EditCommand` 回放移动、增删、改端口、手调线与 `Auto-route`（10k 规模 `< 1 ms`）；关闭分轨开关（`SetEnableChannelNudging(false)`）纯拓扑重建时自动收集并还原全部 `user_modified == true` 手调路线；所有 `AsyncLocalRouter::Poll` 调用点均具备异常捕获与定时器安全停止防护；支持 `Ctrl+拖拽` 模块复制（先收集新连线再统一插入以杜绝哈希表 rehash 迭代器失效，`>= 5 px` 触发，保留 `Ctrl+点击` 多选）、端口对齐 Smart Guides、工具栏 `导出 SVG`（Windows 下通过 `std::filesystem::u8path` 支持含中文与 Emoji 的 UTF-8 文件路径）以及左侧图元库拖放、右键/面板动态修改端口数。
+   * **默认空状态安全与分组工具栏**：`CanvasWidget` 构造即默认初始化空 `sync_router_`，保障未显式 `LoadTopology` 时调用 `router_view()` / `ActiveView()` 安全（预设拓扑加载统一走 `ResetCanvasStateForLoad()`，避免冗余构造）；默认以 `Sync (同步)` 路由模式启动（支持切换 `Async (异步)`）；顶部工具栏按“拓扑 / 布线 / 编辑 / 视图与导出”四组清爽排版，已移除第三方压线重算开关。
+   * **视口裁剪、增量缓存、正确 Z-Order 与入线箭头**：通过 `view().QueryBlocks(viewport)` 做模块裁剪、增量维护 `route_cache_` 避免全图重建；渲染按严格图层顺序组织：**常规未高亮连线、常规入线箭头（`zoom >= 0.45`）与常规焊点均绘制在模块层之前**，确保常规线端元素不压盖模块；`low_detail` 低缩放态按原空间查询顺序（同状态连续合批）绘制选中框，不临时跃迁置顶；`zoom >= 0.45` 在目标端口绘制实心入线方向箭头（低缩放 LOD 自动剔除以保帧率）。
+   * **同源焊点、Simulink 交叉风格与撞障警示**：`zoom >= 0.25` 时分常规与高亮网络分别绘制同源分叉焊点圆点（保证同源扇出完整性同时维持常规层与高亮层 Z-order）；`zoom >= 0.4` 时支持 Simulink 风格的三种交叉线样式（`跳线弧 (Hop)` / `断口 (Gap)` / `无 (None)`，默认 `跳线弧`）：`Hop` 模式采用屏幕恒定视觉半径、相邻多线自动合并为平顶桥接（两个四分之一圆弧 + 水平顶桥）并叠加画布背景色光晕（Halo）描边以清晰遮断下方竖线，**且对高亮网络 Hop Halo 限定于不与可见模块矩形重叠的区域绘制**（避免跨模块擦出浅灰缺口），同时高亮竖线保持在未高亮横线之上；`Gap` 模式对竖向被交段按 Simulink Tunnel 风格截断留白；手调线段碰撞障碍物（`user_modified && Status::kDisplayOnly`）时固定以红色虚线警示，常规兜底线默认深蓝渲染并支持 `兜底高亮` 开关。
+   * **多方式连线与主干随拖**：支持从端口圆点拉线，以及在已有信号线上 **`Ctrl+左键拖拽`** 直接分叉引出同源新分支；直接拖拽线段可平移线段并自动联动同源共享主干，拖拽过程支持向起止端口坐标直线吸附（`<= 5.0`，按住 `Alt` 取消），松手不推动任何旁路非关联线；点 `整理选中线 (Auto-route)` 恢复避障与分轨（`AutoRouteConnectors` 仅将其参数集合纳入 `mutable_set`，非目标邻线保持只读静止）。
+   * **轻量增量 Undo/Redo、全图重算与视图导航**：支持 `Ctrl+Z / Ctrl+Y`（及工具栏按钮）基于轻量增量 `EditCommand` 回放移动、增删、改端口、手调线与 `Auto-route`（10k 规模 `< 1 ms`）；`Undo/Redo` 撤销/重做块移动在异步模式下对齐 `Settle()` 收口语义，`Redo kDeleteItems` 同步清理 `highlighted_conns_`、`has_selected_conn_` 与 `selected_conn_id_`；`RouteAll()` 若存在未收口拖拽先 `CommitActiveDrag()` 并清空 `undo_stack_ / redo_stack_` 以维持命令历史一致性；右键选中块/线时同步刷新 `highlighted_conns_` 并更新视口优先级；`ResetLocalView()` 优先居中当前 `selected_blocks_` 包围盒中心，其次居中 `world_bounds_` 中心；关闭分轨开关（`SetEnableChannelNudging(false)`）纯拓扑重建时自动收集并还原全部 `user_modified == true` 手调路线；所有 `AsyncLocalRouter::Poll` 调用点均具备异常捕获与基于 `NeedsPoll()` 的定时器安全停止防护；支持 `Ctrl+拖拽` 模块复制（先收集新连线再统一插入以杜绝哈希表 rehash 迭代器失效，`>= 5 px` 触发，保留 `Ctrl+点击` 多选）、端口对齐 Smart Guides、工具栏 `导出 SVG`（Windows 下通过 `std::filesystem::u8path` 支持含中文与 Emoji 的 UTF-8 文件路径）以及左侧图元库拖放、右键/面板动态修改端口数。
    * **拖拽交互收尾与焦点安全**：统一由 `CommitActiveDrag()` / `CancelActiveDrag()` 收口活动拖拽状态——拖拽（含 `Ctrl+拖拽` 已生成副本）中途触发 `Undo`/`Redo` 或 `Delete`/`Backspace` 时先原子落盘当前拖拽为独立命令再执行撤销或删除（迟到鼠标释放绝不重复压栈）；`Esc` 完全回滚未完成移动、线段拖拽或未提交副本且不压栈；`focusOutEvent` 自动重置 `space_pressed_` 并清理 `kPan` 状态防止粘滞平移；仅当空闲态进入 `kPan` 且按住与起手一致的按键才允许结束平移；`R` / `F` 视图快捷键过滤 `Ctrl` / `Alt` 修饰键。
    * **无黑框桌面启动**：Windows 下以 `WIN32` 子系统链接 `Qt5::WinMain`，双击不弹出控制台黑框；命令行传入 `--smoke-bench` 时自动通过 `AttachConsole(ATTACH_PARENT_PROCESS)` 恢复控制台/管道输出（并支持 `--smoke-out <path>`）。
 4. **近距模块缓冲**：若业务画布允许两个相连模块间距小于 `2 * cfg.buffer`（默认 `16 px`），建议将 `cfg.buffer` 调至 `4.0 ~ 6.0` 以减少缓冲框互叠导致的 `Status::kDisplayOnly` 退化。
 
 ## 7. 万级规模实测性能基线（Release `-O3`，开启 `enable_channel_nudging = true`）
 
-以下为默认 `LazyHananAStarSolver` + `ChannelNudger` 在 10,000 模块 / 20,000 连线（seed 42，含 15% 超长跨度连线，Windows Clang + Ninja Release，未受宿主降频时的常态实测记录，`nudge_distance = 10.0`、`max_nudge_distance = 24.0`）数据（完整历史 `libavoid` 同台对照记录归档于 Git 标签 `v1-libavoid-baseline`）：
+以下为默认 `LazyHananAStarSolver` + `ChannelNudger` 在 10,000 模块 / 20,000 连线（seed 42，含 15% 超长跨度连线，Windows Clang + Ninja Release，默认 `nudge_distance = 12.0`、`max_nudge_distance = 36.0`，2026-11-30 同台 3 轮交替实测中位值与波动区间）基线数据（完整历史 `libavoid` 同台对照记录归档于 Git 标签 `v1-libavoid-baseline`）：
 
-| 场景（10,000 模块 / 20,000 连线） | 指标 | 实测表现 |
+| 场景（10,000 模块 / 20,000 连线） | 指标 | 实测表现（3 轮中位值 / 区间） |
 | :--- | :--- | :--- |
-| 同步 4 线程全图冷启动（`D_cold`） | 总耗时 / 合法率 | **2.93 s**（`2932.5 ms`） / **99.53%**（19,906 Valid, 94 DisplayOnly, 0 Failed） |
-| 同步单长线局部拖拽（`D_drag`，10 帧） | P50 / P99 | **0.410 ms** / **0.927 ms** |
-| 同步单模块拖拽（`A`，200 帧） | P50 / P99 | **0.497 ms** / **4.377 ms**（mean `0.817 ms`，非关联线误提交 0） |
-| 同步 20 模块框选拖拽（`B20`，200 帧） | P50 / P99 | **2.875 ms** / **9.108 ms**（mean `3.308 ms`） |
-| 同步 50 模块框选拖拽（`B50`，200 帧） | P50 / P99 | **8.143 ms** / **20.523 ms**（mean `8.736 ms`） |
-| 同步穿插密集连线区（`C`，200 帧） | P50 / P99 | **0.980 ms** / **3.663 ms**（mean `1.187 ms`，非关联线误提交 0） |
-| `qt_demo` Async 10k 交互冒烟（含箭头/焊点/跳线弧） | `Paint Time` / 增量 `Undo` / `Redo` | **7.90 ~ 10.03 ms** / **1.654 ms** / **1.018 ms** |
-| `qt_demo` Sync 10k 局部渲染（含箭头/焊点/跳线弧） | `Paint Time` | **8.20 ~ 9.89 ms** |
+| 同步 4 线程全图冷启动（`D_cold`） | 总耗时 / 合法率 | **2629.21 ms**（`2424.36 ~ 2929.25 ms`） / **99.53%**（19,906 Valid, 94 DisplayOnly, 0 Failed） |
+| 同步单长线局部拖拽（`D_drag`，10 帧） | P50 / P99 | **0.6179 ms**（`0.5948 ~ 0.7104 ms`） / **1.3094 ms**（`1.2673 ~ 2.8134 ms`） |
+| 同步单模块拖拽（`A`，200 帧） | P50 / P99 | **0.6975 ms**（`0.6595 ~ 0.8054 ms`） / **3.8733 ms**（`3.6061 ~ 4.0203 ms`，80 calls，reused `684`） |
+| 同步 20 模块框选拖拽（`B20`，200 帧） | P50 / P99 | **3.0049 ms**（`2.8142 ~ 3.1382 ms`） / **5.0469 ms**（`4.0980 ~ 5.6187 ms`，500 calls，reused `8,585`） |
+| 同步 50 模块框选拖拽（`B50`，200 帧） | P50 / P99 | **11.2775 ms**（`10.0288 ~ 11.4654 ms`） / **27.2224 ms**（`22.3077 ~ 27.6585 ms`） |
+| 同步穿插密集连线区（`C`，200 帧） | P50 / P99 | **1.9621 ms**（`1.8456 ~ 2.0783 ms`） / **3.4503 ms**（`3.3997 ~ 3.9996 ms`） |
+| 异步 10k 全图冷启动（`async_full`） | 首次可交互 / 收敛总耗时 | **31.4969 ms**（`26.2963 ~ 32.1660 ms`） / **6458.68 ms**（`6139.41 ~ 6585.86 ms`，99.53% Valid） |
+| 异步交互代理（`owner_A_proxy` / `owner_B20_proxy`） | P99 / 收口（`settled_A` / `B20`） | **0.0758 ms** / **0.1372 ms**（settled **`15.8551 ms`** / **`15.6460 ms`**） |
+| `qt_demo --smoke-bench`（Sync/Async 10k 离线） | Async Undo / Redo / Fit-All Paint | **0.2703 ms** / **0.0544 ms** / **30.47 ms**（`fit_vis = 9,086 / 18,839`） |
 
 > [!NOTE]
-> 默认参数微调至 `nudge_distance = 12.0`、`max_nudge_distance = 36.0` 后，万级图确定性路由与提交校验进一步收敛：`D_cold` 严格保持 **19,906 / 20,000 (99.53%)** Valid（0 Failed，`21,848` 次 A* 调用），`A` 场景确定性 A* 调用由 `113` 次降至 `75` 次（`reused = 685`），`B20` 确定性 A* 调用由 `679` 次降至 `593` 次（`reused = 8,529`）；`qt_demo --smoke-bench` 验证 `SMOKE_PASS`（`preset_bundle_min_gap = 12.195 px`、`preset_cascade_min_gap = 27.317 px`、`undo_ms = 0.785 ms`、`redo_ms = 0.304 ms`）。（注：参数调整提交时因当前笔记本 CPU 处于约 1.7x 降频状态，当轮墙钟实测为 `D_cold = 3981.77 ms`、`A` P50 `0.717 ms` / P99 `7.675 ms`、`B20` P50 `3.982 ms` / P99 `10.690 ms`。）
+> 较 `nudge_distance = 10.0` / `max_nudge_distance = 24.0` 早期参考基线（`D_cold = 2932.5 ms`、`A` P50/P99 `0.497 / 4.377 ms`、`B20` P50/P99 `2.875 / 9.108 ms`），本轮完成 `2 * buffer` 端点净空全覆盖、分轨边界上下文与双路径校验回滚以及 `qt_demo` Z-order/Async 收口修复后，`19,906 / 20,000 (99.53%)` 合法率与 `0` 失败完全保持，`B20` P99 与 `settled_B20` 进一步收敛。注：`tests/bench_large_scale.cc` 对未采样异步汇总行（如 `first_interactive_proxy` / `owner_*_proxy` / `settled_*` 传入空 `routes {}`）统一输出 `NA` 以避免误读为 `0`。

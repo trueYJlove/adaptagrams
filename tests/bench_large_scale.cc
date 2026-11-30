@@ -36,7 +36,7 @@ void PrintRow(const std::string& mode, unsigned n, const std::string& scene,
   unsigned retries = 0;
   unsigned peak = 0;
   std::vector<unsigned> windows;
-  bool known = true;
+  bool known = !routes.empty();
   Profile total;
   unsigned reused = 0;
   unsigned simple = 0;
@@ -75,10 +75,14 @@ void PrintRow(const std::string& mode, unsigned n, const std::string& scene,
     return v[static_cast<size_t>(std::ceil(p * v.size())) - 1];
   };
   std::cout << mode << ',' << n << ',' << scene << ',' << threads << ','
-            << v.size() << ','
-            << std::accumulate(v.begin(), v.end(), 0.0) / v.size() << ','
-            << percentile(0.5) << ',' << percentile(0.95) << ','
-            << percentile(0.99) << ',' << v.back() << ',';
+            << v.size() << ',';
+  if (v.empty()) {
+    std::cout << "NA,NA,NA,NA,NA,";
+  } else {
+    std::cout << std::accumulate(v.begin(), v.end(), 0.0) / v.size() << ','
+              << percentile(0.5) << ',' << percentile(0.95) << ','
+              << percentile(0.99) << ',' << v.back() << ',';
+  }
   if (known) {
     std::cout << valid << ',' << display << ',' << failed << ',' << calls << ','
               << retries << ','
@@ -119,11 +123,12 @@ void RunAsyncBench(const Topology& top, unsigned n) {
            routes);
   auto wait = [&] {
     const auto limit = Clock::now() + std::chrono::minutes(5);
-    while (router.PendingCount()) {
+    while (router.NeedsPoll()) {
       if (Clock::now() > limit) {
         throw std::runtime_error("async benchmark timeout");
       }
-      if (!router.Poll()) {
+      std::vector<Id> updated;
+      if (router.Poll(128, &updated) == 0 && updated.empty()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }
     }
