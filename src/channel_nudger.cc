@@ -39,6 +39,8 @@ struct NetKey {
 
 struct MiddleSegment {
   Id conn_id = 0;
+  Id src_block = 0;
+  Id dst_block = 0;
   std::size_t seg_idx = 0;
   NetKey net;
   bool is_mutable = true;
@@ -49,6 +51,8 @@ struct MiddleSegment {
   double next_prim = 0.0;
   double k_at_seg = 0.0;
   double k_at_next = 0.0;
+  bool prev_is_pin = false;
+  bool next_is_pin = false;
 };
 
 struct TrackGroup {
@@ -71,6 +75,8 @@ struct TrackAnchor {
   double next_prim = 0.0;
   double k_at_seg = 0.0;
   double k_at_next = 0.0;
+  bool prev_is_pin = false;
+  bool next_is_pin = false;
 };
 
 double PrimaryCoord(Point p, Axis axis) {
@@ -363,6 +369,8 @@ std::vector<MiddleSegment> ExtractMiddleSegments(
       if (std::abs(p0_prim - p1_prim) <= 1e-6 && std::abs(p0_k - p1_k) > 1e-3) {
         MiddleSegment seg;
         seg.conn_id = cid;
+        seg.src_block = conn.src;
+        seg.dst_block = conn.dst;
         seg.seg_idx = j;
         seg.net = net;
         seg.is_mutable = is_mut;
@@ -373,6 +381,8 @@ std::vector<MiddleSegment> ExtractMiddleSegments(
         seg.next_prim = PrimaryCoord(pts[j + 2], axis);
         seg.k_at_seg = p0_k;
         seg.k_at_next = p1_k;
+        seg.prev_is_pin = (j == 1);
+        seg.next_is_pin = (j + 2 == pts.size() - 1);
         segments.push_back(seg);
       }
     }
@@ -423,23 +433,38 @@ void ComputeGroupFreeBounds(const Config& cfg, const SpatialGridIndex& index,
                             Axis axis, const TrackGroup& group,
                             double search_span, double* free_min_out,
                             double* free_max_out,
-                            bool* bounded_both_out = nullptr) {
+                            bool* bounded_both_out = nullptr,
+                            double obstacle_pad = -1.0) {
   double free_min = group.coord0 - search_span;
   double free_max = group.coord0 + search_span;
   bool has_min_bound = false;
   bool has_max_bound = false;
+  const bool use_tight = obstacle_pad >= 0.0;
+  const double query_pad =
+      use_tight ? std::max(cfg.buffer, obstacle_pad) : cfg.buffer;
   const Rect query_box = (axis == Axis::kVertical)
-                             ? Rect{group.coord0 - search_span - cfg.buffer,
-                                    group.min_k - cfg.buffer,
-                                    group.coord0 + search_span + cfg.buffer,
-                                    group.max_k + cfg.buffer}
-                             : Rect{group.min_k - cfg.buffer,
-                                    group.coord0 - search_span - cfg.buffer,
-                                    group.max_k + cfg.buffer,
-                                    group.coord0 + search_span + cfg.buffer};
+                             ? Rect{group.coord0 - search_span - query_pad,
+                                    group.min_k - query_pad,
+                                    group.coord0 + search_span + query_pad,
+                                    group.max_k + query_pad}
+                             : Rect{group.min_k - query_pad,
+                                    group.coord0 - search_span - query_pad,
+                                    group.max_k + query_pad,
+                                    group.coord0 + search_span + query_pad};
 
   for (Id bid : index.Query(query_box)) {
-    const Rect rb = blocks.at(bid).rect.Pad(cfg.buffer);
+    bool is_endpoint_block = false;
+    if (use_tight) {
+      for (const MiddleSegment* s : group.segs) {
+        if (bid == s->src_block || bid == s->dst_block) {
+          is_endpoint_block = true;
+          break;
+        }
+      }
+    }
+    const double pad =
+        (use_tight && !is_endpoint_block) ? obstacle_pad : cfg.buffer;
+    const Rect rb = blocks.at(bid).rect.Pad(pad);
     const double b_min_k = (axis == Axis::kVertical) ? rb.t : rb.l;
     const double b_max_k = (axis == Axis::kVertical) ? rb.b : rb.r;
     if (b_max_k <= group.min_k + 1e-4 || b_min_k >= group.max_k - 1e-4) {
@@ -466,19 +491,68 @@ void ComputeGroupFreeBounds(const Config& cfg, const SpatialGridIndex& index,
   }
 
   for (const MiddleSegment* s : group.segs) {
+    const double prev_margin = (use_tight && s->prev_is_pin) ? cfg.buffer : 1.0;
+    const double next_margin = (use_tight && s->next_is_pin) ? cfg.buffer : 1.0;
     if (s->prev_prim < s->coord - 1e-3) {
-      free_min = std::max(free_min, s->prev_prim + 1.0);
+      free_min = std::max(free_min, s->prev_prim + prev_margin);
       has_min_bound = true;
     } else if (s->prev_prim > s->coord + 1e-3) {
-      free_max = std::min(free_max, s->prev_prim - 1.0);
+      free_max = std::min(free_max, s->prev_prim - prev_margin);
       has_max_bound = true;
     }
     if (s->next_prim < s->coord - 1e-3) {
-      free_min = std::max(free_min, s->next_prim + 1.0);
+      free_min = std::max(free_min, s->next_prim + next_margin);
       has_min_bound = true;
     } else if (s->next_prim > s->coord + 1e-3) {
-      free_max = std::min(free_max, s->next_prim - 1.0);
+      free_max = std::min(free_max, s->next_prim - next_margin);
       has_max_bound = true;
+    }
+  }
+
+  if (cfg.pin_stub > cfg.buffer + 1e-6) {
+    double stub_min = free_min;
+    double stub_max = free_max;
+    for (const MiddleSegment* s : group.segs) {
+      if (s->prev_is_pin) {
+        if (s->prev_prim < s->coord - 1e-3 &&
+            s->coord - s->prev_prim >= cfg.pin_stub - 1e-6) {
+          stub_min = std::max(stub_min, s->prev_prim + cfg.pin_stub);
+        } else if (s->prev_prim > s->coord + 1e-3 &&
+                   s->prev_prim - s->coord >= cfg.pin_stub - 1e-6) {
+          stub_max = std::min(stub_max, s->prev_prim - cfg.pin_stub);
+        }
+      }
+      if (s->next_is_pin) {
+        if (s->next_prim < s->coord - 1e-3 &&
+            s->coord - s->next_prim >= cfg.pin_stub - 1e-6) {
+          stub_min = std::max(stub_min, s->next_prim + cfg.pin_stub);
+        } else if (s->next_prim > s->coord + 1e-3 &&
+                   s->next_prim - s->coord >= cfg.pin_stub - 1e-6) {
+          stub_max = std::min(stub_max, s->next_prim - cfg.pin_stub);
+        }
+      }
+    }
+    if (stub_min > free_min && stub_min <= group.coord0 + 1e-6 &&
+        (!has_max_bound || free_max - stub_min >= cfg.nudge_distance * 2.0)) {
+      free_min = stub_min;
+    }
+    if (stub_max < free_max && stub_max >= group.coord0 - 1e-6 &&
+        (!has_min_bound || stub_max - free_min >= cfg.nudge_distance * 2.0)) {
+      free_max = stub_max;
+    }
+  }
+
+  if (cfg.min_dst_stub > 0.0) {
+    for (const MiddleSegment* s : group.segs) {
+      if (s->next_is_pin) {
+        if (s->next_prim > s->coord + 1e-3) {
+          free_max = std::min(free_max, s->next_prim - cfg.min_dst_stub);
+          has_max_bound = true;
+        } else if (s->next_prim < s->coord - 1e-3) {
+          free_min = std::max(free_min, s->next_prim + cfg.min_dst_stub);
+          has_min_bound = true;
+        }
+      }
     }
   }
 
@@ -638,17 +712,19 @@ double PickNearestFreeTrack(const Config& cfg, const TrackGroup& group,
   return group.coord0;
 }
 
-void NudgeAxis(
-    const Config& cfg, const SpatialGridIndex& index,
-    const std::unordered_map<Id, Block>& blocks,
-    const std::unordered_map<Id, Conn>& conns,
-    const std::vector<Id>& participants,
-    const std::unordered_set<Id>& mutable_set, bool full_graph, Axis axis,
-    std::unordered_map<Id, Route>* routes,
-    const std::function<bool(const Conn&, std::vector<Point>*)>& validate_fn,
-    const std::function<bool(const Conn&, const std::vector<Point>&,
-                             std::size_t)>& validate_seg_fn,
-    std::set<Id>* changed_out) {
+void NudgeAxis(const Config& cfg, const SpatialGridIndex& index,
+               const std::unordered_map<Id, Block>& blocks,
+               const std::unordered_map<Id, Conn>& conns,
+               const std::vector<Id>& participants,
+               const std::unordered_set<Id>& mutable_set, bool full_graph,
+               Axis axis, std::unordered_map<Id, Route>* routes,
+               const std::function<bool(const Conn&, std::vector<Point>*,
+                                        double)>& validate_fn,
+               const std::function<bool(const Conn&, const std::vector<Point>&,
+                                        std::size_t, double)>& validate_seg_fn,
+               std::unordered_set<Id>* tight_committed_out,
+               std::vector<std::vector<Id>>* unseparable_out,
+               std::size_t max_unseparable, std::set<Id>* changed_out) {
   std::vector<MiddleSegment> all_segs =
       ExtractMiddleSegments(participants, mutable_set, conns, *routes, axis);
   if (all_segs.size() < 2) {
@@ -820,10 +896,15 @@ void NudgeAxis(
         }
       }
 
+      struct PlannedEdit {
+        const MiddleSegment* seg = nullptr;
+        double target = 0.0;
+        bool is_tight = false;
+      };
       struct PlannedRoute {
         Id cid = 0;
         std::vector<Point> points;
-        std::vector<std::pair<const MiddleSegment*, double>> edits;
+        std::vector<PlannedEdit> edits;
       };
       std::unordered_set<Id> rejected_conns;
       std::vector<PlannedRoute> final_accepted;
@@ -918,7 +999,7 @@ void NudgeAxis(
         }
 
         std::vector<TrackGroup> mutable_groups;
-        std::vector<std::pair<const MiddleSegment*, double>> edits_src;
+        std::vector<PlannedEdit> edits_src;
         bool balanced_crossing_detected = false;
         std::vector<Id> stuck_conns;
         for (TrackGroup& g : all_groups) {
@@ -936,7 +1017,7 @@ void NudgeAxis(
             for (const MiddleSegment* s : g.segs) {
               if (s->is_mutable && !rejected_conns.count(s->conn_id) &&
                   std::abs(s->coord - fixed_rep->coord) > 1e-6) {
-                edits_src.emplace_back(s, fixed_rep->coord);
+                edits_src.push_back({s, fixed_rep->coord, false});
               }
             }
           } else {
@@ -999,31 +1080,132 @@ void NudgeAxis(
                                    search_span, &free_min, &free_max,
                                    &bounded_both);
 
-            if (free_max > free_min + 0.5) {
-              const std::size_t m = mutable_groups.size();
-              const double avail = free_max - free_min;
-              const double min_span =
-                  static_cast<double>(m - 1) * cfg.nudge_distance;
-              std::vector<double> targets(m);
-              if (avail >= min_span) {
-                const double step =
-                    bounded_both
-                        ? std::clamp((avail * 0.5) / static_cast<double>(m),
-                                     cfg.nudge_distance, cfg.max_nudge_distance)
-                        : cfg.nudge_distance;
-                const double spread = static_cast<double>(m - 1) * step;
-                const double start = std::clamp(union_mut.coord0 - 0.5 * spread,
-                                                free_min, free_max - spread);
-                for (std::size_t i = 0; i < m; ++i) {
-                  targets[i] = start + static_cast<double>(i) * step;
-                }
-              } else {
-                const double step = avail / static_cast<double>(m + 1);
-                for (std::size_t i = 0; i < m; ++i) {
-                  targets[i] = free_min + static_cast<double>(i + 1) * step;
+            const std::size_t m = mutable_groups.size();
+            const double avail = free_max - free_min;
+            const double min_span =
+                static_cast<double>(m - 1) * cfg.nudge_distance;
+            std::vector<double> targets(m);
+            bool have_targets = false;
+            bool used_tight = false;
+            std::vector<bool> in_close_overlap;
+            std::size_t close_count = 0;
+
+            if (free_max > free_min + 0.5 && avail >= min_span) {
+              const double step =
+                  bounded_both
+                      ? std::clamp((avail * 0.5) / static_cast<double>(m),
+                                   cfg.nudge_distance, cfg.max_nudge_distance)
+                      : cfg.nudge_distance;
+              const double spread = static_cast<double>(m - 1) * step;
+              const double start = std::clamp(union_mut.coord0 - 0.5 * spread,
+                                              free_min, free_max - spread);
+              for (std::size_t i = 0; i < m; ++i) {
+                targets[i] = start + static_cast<double>(i) * step;
+              }
+              have_targets = true;
+            } else if (free_max > free_min + 0.5 &&
+                       avail / static_cast<double>(m - 1) >=
+                           cfg.min_track_gap - 1e-6) {
+              const double max_step = avail / static_cast<double>(m - 1);
+              const double min_step = std::min(cfg.min_track_gap, max_step);
+              const double step = std::clamp(avail / static_cast<double>(m + 1),
+                                             min_step, max_step);
+              const double spread = static_cast<double>(m - 1) * step;
+              const double start = free_min + 0.5 * (avail - spread);
+              for (std::size_t i = 0; i < m; ++i) {
+                targets[i] = start + static_cast<double>(i) * step;
+              }
+              have_targets = true;
+            } else {
+              in_close_overlap.assign(m, false);
+              for (std::size_t i = 0; i < m; ++i) {
+                for (std::size_t j = i + 1; j < m; ++j) {
+                  if (IntervalsOverlap(
+                          mutable_groups[i].min_k, mutable_groups[i].max_k,
+                          mutable_groups[j].min_k, mutable_groups[j].max_k) &&
+                      std::abs(mutable_groups[i].coord0 -
+                               mutable_groups[j].coord0) <
+                          cfg.min_track_gap - 1e-3) {
+                    if (!in_close_overlap[i]) {
+                      in_close_overlap[i] = true;
+                      ++close_count;
+                    }
+                    if (!in_close_overlap[j]) {
+                      in_close_overlap[j] = true;
+                      ++close_count;
+                    }
+                  }
                 }
               }
 
+              const bool can_report_unseparable =
+                  unseparable_out != nullptr &&
+                  unseparable_out->size() < max_unseparable;
+              if (close_count < 2) {
+                if (free_max > free_min + 0.5 &&
+                    cluster_fixed_anchors.empty()) {
+                  double min_min_k = mutable_groups.front().min_k;
+                  double max_min_k = min_min_k;
+                  double min_max_k = mutable_groups.front().max_k;
+                  double max_max_k = min_max_k;
+                  for (std::size_t i = 1; i < m; ++i) {
+                    min_min_k = std::min(min_min_k, mutable_groups[i].min_k);
+                    max_min_k = std::max(max_min_k, mutable_groups[i].min_k);
+                    min_max_k = std::min(min_max_k, mutable_groups[i].max_k);
+                    max_max_k = std::max(max_max_k, mutable_groups[i].max_k);
+                  }
+                  if (max_min_k - min_min_k <= 1e-3 &&
+                      max_max_k - min_max_k <= 1e-3) {
+                    mutable_groups.clear();
+                  }
+                }
+              } else {
+                if (cfg.tight_clearance < cfg.buffer) {
+                  double tmin = 0.0;
+                  double tmax = 0.0;
+                  bool tbounded_both = false;
+                  ComputeGroupFreeBounds(cfg, index, blocks, axis, union_mut,
+                                         search_span, &tmin, &tmax,
+                                         &tbounded_both, cfg.tight_clearance);
+                  const double tavail = tmax - tmin;
+                  if (tmax > tmin + 0.5 &&
+                      tavail >= static_cast<double>(m - 1) * cfg.min_track_gap -
+                                    1e-6) {
+                    const double step =
+                        std::min(cfg.nudge_distance,
+                                 tavail / static_cast<double>(m - 1));
+                    const double spread = static_cast<double>(m - 1) * step;
+                    const double start = std::clamp(
+                        union_mut.coord0 - 0.5 * spread, tmin, tmax - spread);
+                    for (std::size_t i = 0; i < m; ++i) {
+                      targets[i] = start + static_cast<double>(i) * step;
+                    }
+                    have_targets = true;
+                    used_tight = true;
+                  } else if (!can_report_unseparable && tmax > tmin + 0.5 &&
+                             free_max <= free_min + 0.5) {
+                    const double step = tavail / static_cast<double>(m + 1);
+                    for (std::size_t i = 0; i < m; ++i) {
+                      targets[i] = tmin + static_cast<double>(i + 1) * step;
+                    }
+                    have_targets = true;
+                    used_tight = true;
+                  }
+                }
+                if (!have_targets && !can_report_unseparable &&
+                    free_max > free_min + 0.5) {
+                  const double step = avail / static_cast<double>(m + 1);
+                  for (std::size_t i = 0; i < m; ++i) {
+                    targets[i] = free_min + static_cast<double>(i + 1) * step;
+                  }
+                  have_targets = true;
+                }
+              }
+            }
+
+            if (have_targets) {
+              const double fixed_gap =
+                  used_tight ? cfg.min_track_gap : cfg.nudge_distance;
               bool hits_fixed = false;
               for (std::size_t i = 0; i < m && !hits_fixed; ++i) {
                 const TrackGroup& g = mutable_groups[i];
@@ -1032,8 +1214,7 @@ void NudgeAxis(
                     continue;
                   }
                   if (IntervalsOverlap(a.min_k, a.max_k, g.min_k, g.max_k) &&
-                      std::abs(targets[i] - a.coord) <
-                          cfg.nudge_distance - 1e-4) {
+                      std::abs(targets[i] - a.coord) < fixed_gap - 1e-4) {
                     hits_fixed = true;
                     break;
                   }
@@ -1065,10 +1246,107 @@ void NudgeAxis(
               if (!hits_fixed) {
                 for (std::size_t i = 0; i < m; ++i) {
                   for (const MiddleSegment* s : mutable_groups[i].segs) {
-                    edits_src.emplace_back(s, targets[i]);
+                    edits_src.push_back({s, targets[i], used_tight});
                   }
                 }
                 mutable_groups.clear();
+              }
+            } else if (unseparable_out &&
+                       unseparable_out->size() < max_unseparable &&
+                       close_count >= 2) {
+              if (close_count == m) {
+                std::vector<Id> cluster_ids;
+                for (const TrackGroup& g : mutable_groups) {
+                  for (const MiddleSegment* s : g.segs) {
+                    cluster_ids.push_back(s->conn_id);
+                  }
+                }
+                std::sort(cluster_ids.begin(), cluster_ids.end());
+                cluster_ids.erase(
+                    std::unique(cluster_ids.begin(), cluster_ids.end()),
+                    cluster_ids.end());
+                if (cluster_ids.size() >= 2) {
+                  unseparable_out->push_back(std::move(cluster_ids));
+                }
+                mutable_groups.clear();
+              } else {
+                std::vector<TrackGroup> sub_groups;
+                sub_groups.reserve(close_count);
+                TrackGroup union_sub;
+                double sub_coord_sum = 0.0;
+                std::size_t sub_seg_count = 0;
+                bool sub_k_init = false;
+                for (std::size_t i = 0; i < m; ++i) {
+                  if (!in_close_overlap[i]) {
+                    continue;
+                  }
+                  const TrackGroup& g = mutable_groups[i];
+                  sub_groups.push_back(g);
+                  union_sub.min_k =
+                      sub_k_init ? std::min(union_sub.min_k, g.min_k) : g.min_k;
+                  union_sub.max_k =
+                      sub_k_init ? std::max(union_sub.max_k, g.max_k) : g.max_k;
+                  sub_k_init = true;
+                  for (const MiddleSegment* s : g.segs) {
+                    union_sub.segs.push_back(s);
+                    sub_coord_sum += s->coord;
+                    ++sub_seg_count;
+                  }
+                }
+                union_sub.coord0 =
+                    sub_coord_sum / static_cast<double>(sub_seg_count);
+
+                double sub_min = 0.0;
+                double sub_max = 0.0;
+                bool sub_bounded_both = false;
+                ComputeGroupFreeBounds(cfg, index, blocks, axis, union_sub,
+                                       search_span, &sub_min, &sub_max,
+                                       &sub_bounded_both);
+                const double sub_avail = sub_max - sub_min;
+                bool sub_fits =
+                    (sub_max > sub_min + 0.5 &&
+                     sub_avail >= static_cast<double>(close_count - 1) *
+                                          cfg.min_track_gap -
+                                      1e-6);
+                if (!sub_fits && cfg.tight_clearance < cfg.buffer) {
+                  double sub_tmin = 0.0;
+                  double sub_tmax = 0.0;
+                  bool sub_tbounded_both = false;
+                  ComputeGroupFreeBounds(cfg, index, blocks, axis, union_sub,
+                                         search_span, &sub_tmin, &sub_tmax,
+                                         &sub_tbounded_both,
+                                         cfg.tight_clearance);
+                  const double sub_tavail = sub_tmax - sub_tmin;
+                  sub_fits =
+                      (sub_tmax > sub_tmin + 0.5 &&
+                       sub_tavail >= static_cast<double>(close_count - 1) *
+                                             cfg.min_track_gap -
+                                         1e-6);
+                }
+
+                if (!sub_fits) {
+                  std::vector<Id> cluster_ids;
+                  for (const TrackGroup& g : sub_groups) {
+                    for (const MiddleSegment* s : g.segs) {
+                      cluster_ids.push_back(s->conn_id);
+                    }
+                  }
+                  std::sort(cluster_ids.begin(), cluster_ids.end());
+                  cluster_ids.erase(
+                      std::unique(cluster_ids.begin(), cluster_ids.end()),
+                      cluster_ids.end());
+                  if (cluster_ids.size() >= 2) {
+                    unseparable_out->push_back(std::move(cluster_ids));
+                  }
+                  std::vector<TrackGroup> remaining;
+                  remaining.reserve(m - close_count);
+                  for (std::size_t i = 0; i < m; ++i) {
+                    if (!in_close_overlap[i]) {
+                      remaining.push_back(std::move(mutable_groups[i]));
+                    }
+                  }
+                  mutable_groups = std::move(remaining);
+                }
               }
             }
           }
@@ -1079,15 +1357,21 @@ void NudgeAxis(
             std::vector<TrackAnchor> occupied = cluster_fixed_anchors;
             for (const TrackGroup& g : mutable_groups) {
               bool dist_conflict = false;
+              bool tight_dist_conflict = false;
               bool cross_conflict = false;
               for (const TrackAnchor& a : occupied) {
                 if (a.net == g.net) {
                   continue;
                 }
-                if (IntervalsOverlap(a.min_k, a.max_k, g.min_k, g.max_k) &&
-                    std::abs(g.coord0 - a.coord) < cfg.nudge_distance - 1e-3) {
-                  dist_conflict = true;
-                  break;
+                if (IntervalsOverlap(a.min_k, a.max_k, g.min_k, g.max_k)) {
+                  const double gap = std::abs(g.coord0 - a.coord);
+                  if (gap < cfg.nudge_distance - 1e-3) {
+                    dist_conflict = true;
+                    if (gap < cfg.min_track_gap - 1e-3) {
+                      tight_dist_conflict = true;
+                      break;
+                    }
+                  }
                 }
               }
               if (!dist_conflict &&
@@ -1122,11 +1406,28 @@ void NudgeAxis(
               }
 
               double chosen = g.coord0;
+              bool seq_tight = false;
               if (dist_conflict || cross_conflict) {
                 double free_min = 0.0;
                 double free_max = 0.0;
                 ComputeGroupFreeBounds(cfg, index, blocks, axis, g, search_span,
                                        &free_min, &free_max);
+                const bool can_report_unseparable =
+                    unseparable_out != nullptr &&
+                    unseparable_out->size() < max_unseparable;
+                if (free_max <= free_min + 0.5 && !can_report_unseparable &&
+                    cfg.tight_clearance < cfg.buffer) {
+                  double tmin = 0.0;
+                  double tmax = 0.0;
+                  ComputeGroupFreeBounds(cfg, index, blocks, axis, g,
+                                         search_span, &tmin, &tmax, nullptr,
+                                         cfg.tight_clearance);
+                  if (tmax > tmin + 0.5) {
+                    free_min = tmin;
+                    free_max = tmax;
+                    seq_tight = true;
+                  }
+                }
                 if (free_max > free_min + 0.5) {
                   chosen = PickNearestFreeTrack(
                       cfg, g, free_min, free_max, occupied,
@@ -1135,8 +1436,8 @@ void NudgeAxis(
               }
               for (const MiddleSegment* s : g.segs) {
                 if (std::abs(s->coord - chosen) > 1e-6) {
-                  edits_src.emplace_back(s, chosen);
-                } else if (dist_conflict) {
+                  edits_src.push_back({s, chosen, seq_tight});
+                } else if (tight_dist_conflict) {
                   stuck_conns.push_back(s->conn_id);
                 }
                 occupied.push_back({s->conn_id, g.net, chosen, s->min_k,
@@ -1153,28 +1454,28 @@ void NudgeAxis(
         }
 
         std::sort(edits_src.begin(), edits_src.end(),
-                  [](const auto& a, const auto& b) {
-                    return std::tie(a.first->conn_id, a.first->seg_idx) <
-                           std::tie(b.first->conn_id, b.first->seg_idx);
+                  [](const PlannedEdit& a, const PlannedEdit& b) {
+                    return std::tie(a.seg->conn_id, a.seg->seg_idx) <
+                           std::tie(b.seg->conn_id, b.seg->seg_idx);
                   });
 
         std::vector<PlannedRoute> round_accepted;
         std::vector<Id> newly_rejected;
         for (std::size_t e_start = 0; e_start < edits_src.size();) {
-          const Id cid = edits_src[e_start].first->conn_id;
+          const Id cid = edits_src[e_start].seg->conn_id;
           std::size_t e_end = e_start + 1;
           while (e_end < edits_src.size() &&
-                 edits_src[e_end].first->conn_id == cid) {
+                 edits_src[e_end].seg->conn_id == cid) {
             ++e_end;
           }
 
           if (mutable_set.count(cid) && !rejected_conns.count(cid)) {
             const Route& route = routes->at(cid);
             const std::size_t expected_edits = e_end - e_start;
-            std::vector<std::pair<const MiddleSegment*, double>> valid_edits;
+            std::vector<PlannedEdit> valid_edits;
             valid_edits.reserve(expected_edits);
             for (std::size_t ei = e_start; ei < e_end; ++ei) {
-              const MiddleSegment* s = edits_src[ei].first;
+              const MiddleSegment* s = edits_src[ei].seg;
               const std::size_t idx = s->seg_idx;
               if (idx >= 1 && idx + 2 < route.points.size()) {
                 const double p0 = PrimaryCoord(route.points[idx], axis);
@@ -1193,28 +1494,31 @@ void NudgeAxis(
               newly_rejected.push_back(cid);
             } else {
               std::vector<Point> candidate = route.points;
-              for (const auto& ed : valid_edits) {
-                const std::size_t idx = ed.first->seg_idx;
-                SetPrimaryCoord(&candidate[idx], axis, ed.second);
-                SetPrimaryCoord(&candidate[idx + 1], axis, ed.second);
+              bool any_tight = false;
+              for (const PlannedEdit& ed : valid_edits) {
+                const std::size_t idx = ed.seg->seg_idx;
+                SetPrimaryCoord(&candidate[idx], axis, ed.target);
+                SetPrimaryCoord(&candidate[idx + 1], axis, ed.target);
+                any_tight = any_tight || ed.is_tight;
               }
               if (!(candidate == route.points)) {
+                const double clearance = any_tight ? cfg.tight_clearance : -1.0;
                 bool ok = false;
                 if (valid_edits.size() == 1) {
-                  const std::size_t seg_idx =
-                      valid_edits.front().first->seg_idx;
-                  const double new_coord = valid_edits.front().second;
+                  const std::size_t seg_idx = valid_edits.front().seg->seg_idx;
+                  const double new_coord = valid_edits.front().target;
                   if (std::isfinite(new_coord) && std::abs(new_coord) <= 5e7 &&
                       seg_idx >= 1 && seg_idx + 2 < candidate.size() &&
                       !(candidate[seg_idx - 1] == candidate[seg_idx]) &&
                       !(candidate[seg_idx] == candidate[seg_idx + 1]) &&
                       !(candidate[seg_idx + 1] == candidate[seg_idx + 2])) {
-                    ok = validate_seg_fn(conns.at(cid), candidate, seg_idx);
+                    ok = validate_seg_fn(conns.at(cid), candidate, seg_idx,
+                                         clearance);
                   } else {
-                    ok = validate_fn(conns.at(cid), &candidate);
+                    ok = validate_fn(conns.at(cid), &candidate, clearance);
                   }
                 } else {
-                  ok = validate_fn(conns.at(cid), &candidate);
+                  ok = validate_fn(conns.at(cid), &candidate, clearance);
                 }
                 if (ok && !(candidate == route.points)) {
                   round_accepted.push_back(
@@ -1259,15 +1563,15 @@ void NudgeAxis(
               for (auto it = round_accepted.begin();
                    it != round_accepted.end();) {
                 bool conflict = false;
-                for (const auto& ed : it->edits) {
-                  const MiddleSegment* s = ed.first;
+                for (const PlannedEdit& ed : it->edits) {
+                  const MiddleSegment* s = ed.seg;
                   for (const MiddleSegment* r : rej_segs) {
                     if (s->net == r->net) {
                       continue;
                     }
                     if (IntervalsOverlap(s->min_k, s->max_k, r->min_k,
                                          r->max_k) &&
-                        std::abs(ed.second - r->coord) <
+                        std::abs(ed.target - r->coord) <
                             cfg.nudge_distance - 1e-3) {
                       conflict = true;
                       break;
@@ -1305,6 +1609,11 @@ void NudgeAxis(
             route_bounds_index->Insert(pr.cid, RouteBounds(route.points),
                                        /*allow_overflow=*/true);
           }
+          if (tight_committed_out &&
+              std::any_of(pr.edits.begin(), pr.edits.end(),
+                          [](const PlannedEdit& ed) { return ed.is_tight; })) {
+            tight_committed_out->insert(pr.cid);
+          }
           changed_out->insert(pr.cid);
         }
       }
@@ -1318,9 +1627,10 @@ void NudgeAxis(
 
 }  // namespace
 
-std::vector<Id> ChannelNudger::Nudge(LocalOrthogonalRouter* router,
-                                     const std::vector<Id>& mutable_conns,
-                                     bool full_graph) {
+std::vector<Id> ChannelNudger::Nudge(
+    LocalOrthogonalRouter* router, const std::vector<Id>& mutable_conns,
+    bool full_graph, std::vector<std::vector<Id>>* unseparable_out,
+    std::unordered_set<Id>* tight_committed_out, std::size_t max_unseparable) {
   if (!router->cfg_.enable_channel_nudging) {
     return {};
   }
@@ -1332,21 +1642,24 @@ std::vector<Id> ChannelNudger::Nudge(LocalOrthogonalRouter* router,
     return {};
   }
 
-  auto validate_fn = [&](const Conn& conn, std::vector<Point>* pts) {
-    return router->ValidateAndSimplifyRoute(conn, pts);
+  auto validate_fn = [&](const Conn& conn, std::vector<Point>* pts,
+                         double clearance) {
+    return router->ValidateAndSimplifyRoute(conn, pts, clearance);
   };
   auto validate_seg_fn = [&](const Conn& conn, const std::vector<Point>& pts,
-                             std::size_t seg_idx) {
-    return router->ValidateNudgedMiddleSegment(conn, pts, seg_idx);
+                             std::size_t seg_idx, double clearance) {
+    return router->ValidateNudgedMiddleSegment(conn, pts, seg_idx, clearance);
   };
 
   std::set<Id> changed;
   NudgeAxis(router->cfg_, router->index_, router->blocks_, router->conns_,
             participants, mutable_set, full_graph, Axis::kVertical,
-            &router->routes_, validate_fn, validate_seg_fn, &changed);
+            &router->routes_, validate_fn, validate_seg_fn, tight_committed_out,
+            unseparable_out, max_unseparable, &changed);
   NudgeAxis(router->cfg_, router->index_, router->blocks_, router->conns_,
             participants, mutable_set, full_graph, Axis::kHorizontal,
-            &router->routes_, validate_fn, validate_seg_fn, &changed);
+            &router->routes_, validate_fn, validate_seg_fn, tight_committed_out,
+            unseparable_out, max_unseparable, &changed);
   return {changed.begin(), changed.end()};
 }
 

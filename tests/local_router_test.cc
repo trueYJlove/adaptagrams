@@ -2715,6 +2715,397 @@ void TestAutoRouteKeepsNeighborsUntouched() {
   }
 }
 
+void TestPinStubLeadInAndGracefulFallback() {
+  // 1. Default Config{} keeps pin_stub=0.0; explicit pin_stub=14.0 enforces
+  //    >= 14px straight wrap-around lead-in/lead-out stubs at both terminals.
+  {
+    Config def_cfg;
+    CHECK(std::abs(def_cfg.buffer - 8.0) < 1e-9);
+    CHECK(std::abs(def_cfg.pin_stub - 0.0) < 1e-9);
+
+    Config stub_cfg = def_cfg;
+    stub_cfg.pin_stub = 14.0;
+    LocalOrthogonalRouter r(stub_cfg);
+    r.AddBlock({1,
+                {0.0, 0.0, 160.0, 90.0},
+                {{100, 0.0, 0.3, kLeft}, {101, 0.0, 0.7, kLeft}}});
+    r.AddBlock({2,
+                {20.0, 175.0, 180.0, 265.0},
+                {{200, 1.0, 0.3, kRight}, {201, 1.0, 0.7, kRight}}});
+    r.AddConnector({1, 2, 200, 1, 100});
+    r.AddConnector({2, 2, 201, 1, 101});
+    r.RouteAllParallel(1);
+
+    for (Id cid : {Id{1}, Id{2}}) {
+      const Route& rt = r.route(cid);
+      CHECK(rt.status == Status::kValid);
+      CHECK(rt.points.size() >= 4);
+      const double start_stub = std::abs(rt.points[1].x - rt.points[0].x);
+      const double end_stub =
+          std::abs(rt.points.back().x - rt.points[rt.points.size() - 2].x);
+      CHECK(start_stub >= 14.0 - 1e-6);
+      CHECK(end_stub >= 14.0 - 1e-6);
+    }
+  }
+
+  // 2. Tight 20px corridor between facing blocks (< 2 * pin_stub = 28px):
+  //    gracefully falls back to buffer=8.0 inside the corridor without
+  //    degrading to DisplayOnly or wrapping around.
+  {
+    Config stub_cfg;
+    stub_cfg.pin_stub = 14.0;
+    LocalOrthogonalRouter r(stub_cfg);
+    r.AddBlock({1, {0.0, 0.0, 100.0, 60.0}, {{200, 1.0, 0.3, kRight}}});
+    r.AddBlock({2, {120.0, 0.0, 220.0, 60.0}, {{100, 0.0, 0.7, kLeft}}});
+    r.AddConnector({1, 1, 200, 2, 100});
+    r.RouteAllParallel(1);
+    const Route& rt = r.route(1);
+    CHECK(rt.status == Status::kValid);
+    CHECK(rt.points.size() == 4);
+    CHECK(rt.points[1].x > 100.0 && rt.points[1].x < 120.0);
+  }
+
+  // 3. Third-party obstacle at x=160..189 leaves 11px before dst (x=200),
+  //    shorter than pin_stub=14.0 -> pinched/shortened stub still routes
+  //    cleanly as kValid.
+  {
+    Config stub_cfg;
+    stub_cfg.pin_stub = 14.0;
+    LocalOrthogonalRouter r(stub_cfg);
+    r.AddBlock({1, {0.0, 0.0, 80.0, 60.0}, {{200, 1.0, 0.5, kRight}}});
+    r.AddBlock({2, {200.0, 0.0, 280.0, 60.0}, {{100, 0.0, 0.5, kLeft}}});
+    r.AddBlock({3, {160.0, -30.0, 189.0, 90.0}, {}});
+    r.AddConnector({1, 1, 200, 2, 100});
+    r.RouteAllParallel(1);
+    const Route& rt = r.route(1);
+    CHECK(rt.status == Status::kValid);
+  }
+
+  // 4. Default Config{} (pin_stub = 0.0) hugs buffer = 8.0, and negative
+  //    pin_stub throws invalid_argument.
+  {
+    LocalOrthogonalRouter r(Config{});
+    r.AddBlock({1, {0.0, 0.0, 100.0, 60.0}, {{100, 0.0, 0.5, kLeft}}});
+    r.AddBlock({2, {20.0, 120.0, 120.0, 180.0}, {{200, 1.0, 0.5, kRight}}});
+    r.AddConnector({1, 2, 200, 1, 100});
+    r.RouteAllParallel(1);
+    const Route& rt = r.route(1);
+    CHECK(rt.status == Status::kValid);
+    CHECK(std::abs(rt.points.back().x - rt.points[rt.points.size() - 2].x) <=
+          8.0 + 1e-6);
+
+    Config bad_cfg;
+    bad_cfg.pin_stub = -1.0;
+    bool threw = false;
+    try {
+      LocalOrthogonalRouter bad(bad_cfg);
+    } catch (const std::invalid_argument&) {
+      threw = true;
+    }
+    CHECK(threw);
+  }
+}
+
+void TestMinDstStubArrowClearance() {
+  // 1. min_dst_stub = 10.0 enforces >= 10px final entry segment when gap >= 12
+  //    (10 + kMinStubObstacleClearance = 2) and rejects front corridor <= 11.
+  {
+    Config cfg;
+    cfg.min_dst_stub = 10.0;
+    for (double g : {30.0, 18.0, 14.0, 12.5}) {
+      LocalOrthogonalRouter r(cfg);
+      r.AddBlock({1, {0.0, 0.0, 90.0, 50.0}, {{200, 1.0, 0.5, kRight}}});
+      r.AddBlock({2, {300.0, 100.0, 390.0, 180.0}, {{100, 0.0, 0.5, kLeft}}});
+      r.AddBlock({3, {200.0, 110.0, 300.0 - g, 170.0}, {}});
+      r.AddConnector({1, 1, 200, 2, 100});
+      r.RouteAllParallel(1);
+      const Route& rt = r.route(1);
+      CHECK(rt.status == Status::kValid);
+      CHECK(rt.points.size() >= 3);
+      const Point& u = rt.points[rt.points.size() - 2];
+      const Point& v = rt.points.back();
+      CHECK(std::abs(v.x - u.x) + std::abs(v.y - u.y) >= 10.0 - 1e-6);
+    }
+
+    for (double g : {11.0, 8.0}) {
+      LocalOrthogonalRouter r(cfg);
+      r.AddBlock({1, {0.0, 0.0, 90.0, 50.0}, {{200, 1.0, 0.5, kRight}}});
+      r.AddBlock({2, {300.0, 100.0, 390.0, 180.0}, {{100, 0.0, 0.5, kLeft}}});
+      r.AddBlock({3, {200.0, 110.0, 300.0 - g, 170.0}, {}});
+      r.AddConnector({1, 1, 200, 2, 100});
+      r.RouteAllParallel(1);
+      CHECK(r.route(1).status != Status::kValid);
+    }
+  }
+
+  // 2. Default Config{} (min_dst_stub == 0.0) preserves legacy g = 8 behavior.
+  {
+    LocalOrthogonalRouter r(Config{});
+    r.AddBlock({1, {0.0, 0.0, 90.0, 50.0}, {{200, 1.0, 0.5, kRight}}});
+    r.AddBlock({2, {300.0, 100.0, 390.0, 180.0}, {{100, 0.0, 0.5, kLeft}}});
+    r.AddBlock({3, {200.0, 110.0, 292.0, 170.0}, {}});
+    r.AddConnector({1, 1, 200, 2, 100});
+    r.RouteAllParallel(1);
+    CHECK(r.route(1).status == Status::kValid);
+  }
+
+  // 3. Direct aligned 2-point straight wire (8px apart) stays kValid even
+  //    with min_dst_stub = 10.0.
+  {
+    Config cfg;
+    cfg.min_dst_stub = 10.0;
+    LocalOrthogonalRouter r(cfg);
+    r.AddBlock({1, {0.0, 0.0, 100.0, 60.0}, {{200, 1.0, 0.5, kRight}}});
+    r.AddBlock({2, {108.0, 0.0, 208.0, 60.0}, {{100, 0.0, 0.5, kLeft}}});
+    r.AddConnector({1, 1, 200, 2, 100});
+    r.RouteAllParallel(1);
+    const Route& rt = r.route(1);
+    CHECK(rt.status == Status::kValid);
+    CHECK(rt.points.size() == 2);
+  }
+
+  // 4. Negative min_dst_stub throws invalid_argument.
+  {
+    Config bad;
+    bad.min_dst_stub = -1.0;
+    bool threw = false;
+    try {
+      LocalOrthogonalRouter r(bad);
+    } catch (const std::invalid_argument&) {
+      threw = true;
+    }
+    CHECK(threw);
+  }
+
+  // 5. Interactive shrinking from g = 20 down to g = 8 transitions
+  //    monotonically from kValid to non-kValid around g = 12.
+  {
+    Config cfg;
+    cfg.min_dst_stub = 10.0;
+    LocalOrthogonalRouter r(cfg);
+    r.AddBlock({1, {0.0, 0.0, 90.0, 50.0}, {{200, 1.0, 0.5, kRight}}});
+    r.AddBlock({2, {300.0, 100.0, 390.0, 180.0}, {{100, 0.0, 0.5, kLeft}}});
+    r.AddBlock({3, {200.0, 110.0, 280.0, 170.0}, {}});
+    r.AddConnector({1, 1, 200, 2, 100});
+    r.RouteAllParallel(1);
+    CHECK(r.route(1).status == Status::kValid);
+
+    bool seen_invalid = false;
+    double first_invalid_gap = -1.0;
+    for (int step = 1; step <= 12; ++step) {
+      r.MoveBlock(2, -1.0, 0.0);
+      r.RerouteAffected({2});
+      const double g = 20.0 - static_cast<double>(step);
+      const bool valid = r.route(1).status == Status::kValid;
+      if (!seen_invalid) {
+        if (!valid) {
+          seen_invalid = true;
+          first_invalid_gap = g;
+        }
+      } else {
+        CHECK(!valid);
+      }
+    }
+    CHECK(seen_invalid);
+    CHECK(first_invalid_gap >= 10.5 && first_invalid_gap <= 12.5);
+  }
+
+  // 5. Multi-direction destination pin (kLeft | kUp) with an obstacle 1.5px in
+  //    front of kLeft must not let StubAwareObstacleBuffer bloat and bury b,
+  //    allowing clean entry via kUp.
+  {
+    Config cfg;
+    cfg.min_dst_stub = 10.0;
+    LocalOrthogonalRouter r(cfg);
+    r.AddBlock({1, {240.0, -60.0, 320.0, 0.0}, {{200, 0.5, 1.0, kDown}}});
+    r.AddBlock(
+        {2, {240.0, 80.0, 320.0, 140.0}, {{100, 0.0, 0.0, kLeft | kUp}}});
+    r.AddBlock({3, {180.0, 75.0, 238.5, 130.0}, {}});
+    r.AddConnector({1, 1, 200, 2, 100});
+    r.RouteAllParallel(1);
+    CHECK(r.route(1).status == Status::kValid);
+  }
+
+  // 6. Direct aligned 2-point straight wire stays kValid even when a
+  //    third-party obstacle behind src reduces opposite FrontGap below
+  //    min_dst_stub + 2.0.
+  {
+    Config cfg;
+    cfg.min_dst_stub = 10.0;
+    LocalOrthogonalRouter r(cfg);
+    r.AddBlock({1, {199.0, 0.0, 202.0, 60.0}, {{200, 1.0, 0.5, kRight}}});
+    r.AddBlock({2, {210.0, 0.0, 290.0, 60.0}, {{100, 0.0, 0.5, kLeft}}});
+    r.AddBlock({3, {180.0, 0.0, 198.5, 60.0}, {}});
+    r.AddConnector({1, 1, 200, 2, 100});
+    r.RouteAllParallel(1);
+    const Route& rt = r.route(1);
+    CHECK(rt.status == Status::kValid);
+    CHECK(rt.points.size() == 2);
+  }
+}
+
+void TestTightCorridorNudgeAndDetour() {
+  auto add_cascade = [](LocalOrthogonalRouter* r) {
+    r->AddBlock({9, {0.0, 0.0, 90.0, 50.0}, {{200, 1.0, 0.5, kRight}}});
+    r->AddBlock({3, {0.0, 80.0, 90.0, 130.0}, {{200, 1.0, 0.5, kRight}}});
+    r->AddBlock({8, {0.0, 160.0, 90.0, 210.0}, {{200, 1.0, 0.5, kRight}}});
+    r->AddBlock({10,
+                 {270.0, 150.0, 360.0, 230.0},
+                 {{100, 0.0, 0.33, kLeft}, {101, 0.0, 0.67, kLeft}}});
+    r->AddBlock({11, {270.0, 240.0, 360.0, 290.0}, {{100, 0.0, 0.5, kLeft}}});
+    r->AddBlock({12, {270.0, 320.0, 360.0, 370.0}, {{100, 0.0, 0.5, kLeft}}});
+    r->AddConnector({1, 9, 200, 10, 100});
+    r->AddConnector({2, 3, 200, 10, 101});
+    r->AddConnector({3, 8, 200, 11, 100});
+    r->AddConnector({4, 8, 200, 12, 100});
+  };
+
+  auto check_no_overlap_and_min_gap = [](const char* label, const Route& r1,
+                                         const Route& r2, double min_vert_gap) {
+    if (r1.status != Status::kValid || r2.status != Status::kValid) {
+      throw std::runtime_error(std::string(label) + ": invalid status");
+    }
+    for (std::size_t i = 1; i < r1.points.size(); ++i) {
+      const Point a0 = r1.points[i - 1];
+      const Point a1 = r1.points[i];
+      for (std::size_t j = 1; j < r2.points.size(); ++j) {
+        const Point b0 = r2.points[j - 1];
+        const Point b1 = r2.points[j];
+        if (a0.x == a1.x && b0.x == b1.x) {
+          const double y0 =
+              std::max(std::min(a0.y, a1.y), std::min(b0.y, b1.y));
+          const double y1 =
+              std::min(std::max(a0.y, a1.y), std::max(b0.y, b1.y));
+          if (y1 - y0 > 1e-3 && std::abs(a0.x - b0.x) < min_vert_gap - 1e-6) {
+            throw std::runtime_error(
+                std::string(label) +
+                ": vert gap=" + std::to_string(std::abs(a0.x - b0.x)) + " < " +
+                std::to_string(min_vert_gap) + " (x1=" + std::to_string(a0.x) +
+                ", x2=" + std::to_string(b0.x) + ", y=[" + std::to_string(y0) +
+                "," + std::to_string(y1) + "])");
+          }
+        } else if (a0.y == a1.y && b0.y == b1.y) {
+          const double x0 =
+              std::max(std::min(a0.x, a1.x), std::min(b0.x, b1.x));
+          const double x1 =
+              std::min(std::max(a0.x, a1.x), std::max(b0.x, b1.x));
+          if (x1 - x0 > 1e-3 && std::abs(a0.y - b0.y) <= 1e-3) {
+            throw std::runtime_error(std::string(label) + ": horiz overlap");
+          }
+        }
+      }
+    }
+  };
+
+  Config cfg;
+  cfg.min_dst_stub = 10.0;
+
+  // (a) B10 at (378, 234, 468, 314) -> g = 18 corridor beside B11:
+  //     tight-clearance nudging separates conn 1 & 2 with >= 4px vertical gap.
+  {
+    LocalOrthogonalRouter r(cfg);
+    add_cascade(&r);
+    r.MoveBlocksBatch({{10, {378.0, 234.0, 468.0, 314.0}}});
+    r.RouteAllParallel(1);
+    check_no_overlap_and_min_gap("a_cold", r.route(1), r.route(2), 4.0);
+  }
+  {
+    LocalOrthogonalRouter r(cfg);
+    add_cascade(&r);
+    r.RouteAllParallel(1);
+    r.MoveBlocksBatch({{10, {378.0, 234.0, 468.0, 314.0}}});
+    r.RerouteAffected({10});
+    check_no_overlap_and_min_gap("a_inc", r.route(1), r.route(2), 4.0);
+  }
+
+  // (b) B10 at (374, 234, 464, 314) -> g = 14 corridor beside B11:
+  //     cannot fit two 4px-spaced wires inside g=14 with min_dst_stub=10,
+  //     so one wire detours cleanly with zero collinear overlap.
+  {
+    LocalOrthogonalRouter r(cfg);
+    add_cascade(&r);
+    r.MoveBlocksBatch({{10, {374.0, 234.0, 464.0, 314.0}}});
+    r.RouteAllParallel(1);
+    check_no_overlap_and_min_gap("b_cold", r.route(1), r.route(2), 1.0);
+  }
+  {
+    LocalOrthogonalRouter r(cfg);
+    add_cascade(&r);
+    r.RouteAllParallel(1);
+    r.MoveBlocksBatch({{10, {374.0, 234.0, 464.0, 314.0}}});
+    r.RerouteAffected({10});
+    check_no_overlap_and_min_gap("b_inc", r.route(1), r.route(2), 1.0);
+  }
+
+  // (c1) 3-wire unseparable cluster in an 18px corridor (tight width 5.95px):
+  //      after Wire 3 detours left of B5 to reach B6 below, the remaining 2
+  //      wires inside the corridor are re-nudged apart by >= 4.0px.
+  {
+    LocalOrthogonalRouter r(cfg);
+    r.AddBlock({1, {0.0, 0.0, 90.0, 40.0}, {{200, 1.0, 0.5, kRight}}});
+    r.AddBlock({2, {0.0, 60.0, 90.0, 100.0}, {{200, 1.0, 0.5, kRight}}});
+    r.AddBlock({3, {0.0, 120.0, 90.0, 160.0}, {{200, 1.0, 0.5, kRight}}});
+    r.AddBlock({4,
+                {300.0, 220.0, 390.0, 310.0},
+                {{100, 0.0, 0.33, kLeft}, {101, 0.0, 0.67, kLeft}}});
+    r.AddBlock({6, {300.0, 340.0, 390.0, 380.0}, {{100, 0.0, 0.5, kLeft}}});
+    r.AddBlock({5, {192.0, 200.0, 282.0, 320.0}, {}});
+    r.AddConnector({1, 1, 200, 4, 100});
+    r.AddConnector({2, 2, 200, 4, 101});
+    r.AddConnector({3, 3, 200, 6, 100});
+    r.RouteAllParallel(1);
+    check_no_overlap_and_min_gap("c1_12", r.route(1), r.route(2), 4.0);
+    check_no_overlap_and_min_gap("c1_13", r.route(1), r.route(3), 4.0);
+    check_no_overlap_and_min_gap("c1_23", r.route(2), r.route(3), 4.0);
+  }
+
+  // (c2) 3 kLeft-only wires trapped in a 16px bottleneck (tight [286.05, 290]):
+  //      graceful fallback separates them by ~0.99px instead of 0px overlap.
+  {
+    LocalOrthogonalRouter r(cfg);
+    r.AddBlock({1, {0.0, 0.0, 90.0, 40.0}, {{200, 1.0, 0.5, kRight}}});
+    r.AddBlock({2, {0.0, 60.0, 90.0, 100.0}, {{200, 1.0, 0.5, kRight}}});
+    r.AddBlock({3, {0.0, 120.0, 90.0, 160.0}, {{200, 1.0, 0.5, kRight}}});
+    r.AddBlock({4,
+                {300.0, 220.0, 390.0, 310.0},
+                {{100, 0.0, 0.25, kLeft},
+                 {101, 0.0, 0.50, kLeft},
+                 {102, 0.0, 0.75, kLeft}}});
+    r.AddBlock({5, {194.0, 200.0, 284.0, 320.0}, {}});
+    r.AddConnector({1, 1, 200, 4, 100});
+    r.AddConnector({2, 2, 200, 4, 101});
+    r.AddConnector({3, 3, 200, 4, 102});
+    r.RouteAllParallel(1);
+    check_no_overlap_and_min_gap("c2_12", r.route(1), r.route(2), 0.9);
+    check_no_overlap_and_min_gap("c2_13", r.route(1), r.route(3), 0.9);
+    check_no_overlap_and_min_gap("c2_23", r.route(2), r.route(3), 0.9);
+  }
+
+  // (d) Tight-nudged wire keeps kValid and user_modified on MoveRouteSegment
+  //     and block translation reuse.
+  {
+    LocalOrthogonalRouter r(cfg);
+    add_cascade(&r);
+    r.MoveBlocksBatch({{10, {378.0, 234.0, 468.0, 314.0}}});
+    r.RouteAllParallel(1);
+    const Route& before = r.route(2);
+    CHECK(before.status == Status::kValid && before.points.size() >= 4);
+    const double mid_x = before.points[1].x;
+    CHECK(mid_x < 367.0);
+    CHECK(r.MoveRouteSegment(2, 1, mid_x + 0.5));
+    CHECK(r.route(2).status == Status::kValid);
+    CHECK(r.route(2).user_modified);
+    // Shifting B3, B10, and B11 together preserves the tight hand-modified
+    // route as kValid + user_modified via translation reuse.
+    r.MoveBlocksBatch({{3, {0.0, 85.0, 90.0, 135.0}},
+                       {10, {378.0, 239.0, 468.0, 319.0}},
+                       {11, {270.0, 245.0, 360.0, 295.0}}});
+    r.RerouteAffected({3, 10, 11});
+    CHECK(r.route(2).status == Status::kValid);
+    CHECK(r.route(2).user_modified);
+  }
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -2788,6 +3179,11 @@ int main(int argc, char** argv) {
        localroute::TestAsyncRemovePinAndException},
       {"AutoRouteKeepsNeighborsUntouched",
        localroute::TestAutoRouteKeepsNeighborsUntouched},
+      {"PinStubLeadInAndGracefulFallback",
+       localroute::TestPinStubLeadInAndGracefulFallback},
+      {"MinDstStubArrowClearance", localroute::TestMinDstStubArrowClearance},
+      {"TightCorridorNudgeAndDetour",
+       localroute::TestTightCorridorNudgeAndDetour},
   };
   try {
     for (const auto& t : kCases) {

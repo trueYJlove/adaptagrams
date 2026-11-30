@@ -23,7 +23,6 @@ class CanvasWidget : public QWidget {
 
  public:
   enum class RouteMode { kAsync, kSync };
-  enum class CrossingStyle { kHop, kGap, kNone };
 
   explicit CanvasWidget(QWidget* parent = nullptr);
   ~CanvasWidget() override;
@@ -34,7 +33,6 @@ class CanvasWidget : public QWidget {
   void SetRouteMode(RouteMode mode);
   void SetEnableChannelNudging(bool enabled);
   void SetHighlightFallback(bool enabled);
-  void SetCrossingStyle(CrossingStyle style);
   std::vector<localroute::Id> AutoRouteSelection();
   void RouteAll();
   void FitAll();
@@ -68,9 +66,9 @@ class CanvasWidget : public QWidget {
   RouteMode route_mode() const { return mode_; }
   bool enable_channel_nudging() const { return channel_nudging_; }
   bool highlight_fallback() const { return highlight_fallback_; }
-  CrossingStyle crossing_style() const { return crossing_style_; }
   std::size_t selected_block_count() const { return selected_blocks_.size(); }
-  bool has_selected_conn() const { return has_selected_conn_; }
+  bool has_selected_conn() const { return !highlighted_conns_.empty(); }
+  std::size_t selected_conn_count() const { return highlighted_conns_.size(); }
   const localroute::LocalOrthogonalRouter& router_view() const {
     return ActiveView();
   }
@@ -128,8 +126,42 @@ class CanvasWidget : public QWidget {
  private:
   struct CachedRoute {
     localroute::Id id = 0;
+    localroute::Id src = 0;
+    localroute::Id sp = 0;
+    localroute::Id dst = 0;
+    localroute::Id dp = 0;
     localroute::Rect bounds{0, 0, 0, 0};
     localroute::Status status = localroute::Status::kPending;
+  };
+
+  struct VisHSeg {
+    double x0 = 0.0;
+    double x1 = 0.0;
+    double y = 0.0;
+    localroute::Id src = 0;
+    localroute::Id sp = 0;
+    int bucket = 0;
+  };
+  struct VisVSeg {
+    double x = 0.0;
+    double y0 = 0.0;
+    double y1 = 0.0;
+    localroute::Id src = 0;
+    localroute::Id sp = 0;
+    int bucket = 0;
+  };
+  struct GapFadeCap {
+    double x = 0.0;
+    double solid_y = 0.0;
+    double fade_y = 0.0;
+    int start_alpha = 255;
+  };
+  struct ArrowHead {
+    double x = 0.0;
+    double y = 0.0;
+    double dx = 0.0;
+    double dy = 0.0;
+    int bucket = 0;
   };
 
   struct PinHit {
@@ -203,10 +235,11 @@ class CanvasWidget : public QWidget {
       const std::unordered_map<localroute::Id, localroute::Route>& routes,
       CachedRoute* entry);
   void EnsureAsyncTimerRunning();
-  void ClearSelectedConn();
   void RestoreRoutesBatch(
       const std::vector<std::pair<localroute::Id, localroute::Route>>& routes);
   void RebuildRouteCache();
+  void AddPinConnectionRef(localroute::Id block_id, localroute::Id pin_id);
+  void RemovePinConnectionRef(localroute::Id block_id, localroute::Id pin_id);
   void AddRouteCacheEntry(localroute::Id conn_id);
   void RemoveRouteCacheEntry(localroute::Id conn_id);
   void UpdateRouteCacheForIds(const std::vector<localroute::Id>& ids);
@@ -229,7 +262,6 @@ class CanvasWidget : public QWidget {
   RouteMode mode_ = RouteMode::kSync;
   bool channel_nudging_ = true;
   bool highlight_fallback_ = false;
-  CrossingStyle crossing_style_ = CrossingStyle::kHop;
   unsigned current_block_count_ = 0;
   unsigned current_conn_count_ = 0;
   localroute::Id next_block_id_ = 1;
@@ -241,7 +273,17 @@ class CanvasWidget : public QWidget {
 
   std::vector<CachedRoute> route_cache_;
   std::unordered_map<localroute::Id, std::size_t> route_cache_index_;
+  std::unordered_map<localroute::Id, std::vector<localroute::Id>>
+      connected_pins_by_block_;
   std::array<std::size_t, 4> status_counts_{};
+
+  // Reusable per-frame render scratch buffers to avoid heap churn.
+  std::vector<VisHSeg> vis_h_;
+  std::vector<VisVSeg> vis_v_;
+  std::array<std::vector<GapFadeCap>, 6> gap_fades_;
+  std::vector<double> cross_ys_;
+  std::array<std::array<QVector<QLineF>, 3>, 4> gap_tiers_;
+  std::vector<ArrowHead> arrows_;
 
   double zoom_ = 1.0;
   QPointF pan_offset_{40.0, 40.0};
@@ -255,8 +297,6 @@ class CanvasWidget : public QWidget {
   std::unordered_set<localroute::Id> selected_blocks_;
   std::unordered_map<localroute::Id, localroute::Rect> drag_initial_rects_;
   std::unordered_set<localroute::Id> highlighted_conns_;
-  bool has_selected_conn_ = false;
-  localroute::Id selected_conn_id_ = 0;
 
   // Segment drag, Ctrl+Drag duplicate, & Smart Guides state
   localroute::Id drag_seg_conn_id_ = 0;

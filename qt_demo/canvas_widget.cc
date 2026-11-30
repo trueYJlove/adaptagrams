@@ -8,6 +8,7 @@
 #include <QFocusEvent>
 #include <QKeyEvent>
 #include <QLineF>
+#include <QLinearGradient>
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -25,6 +26,16 @@
 #include "topology_generator.h"
 
 namespace {
+
+constexpr double kDemoMinDstStub = 10.0;
+
+localroute::Config MakeDemoConfig(bool nudging) {
+  localroute::Config cfg;
+  cfg.enable_channel_nudging = nudging;
+  cfg.pin_stub = 14.0;
+  cfg.min_dst_stub = kDemoMinDstStub;
+  return cfg;
+}
 
 localroute::Point PinPos(const localroute::Block& b, localroute::Id pin_id) {
   for (const auto& p : b.pins) {
@@ -77,6 +88,24 @@ PinSide ClassifyPinSide(const localroute::Pin& p) {
   return p.y <= 0.5 ? PinSide::kTop : PinSide::kBottom;
 }
 
+localroute::Point PinOutwardNormal(PinSide side) {
+  switch (side) {
+    case PinSide::kLeft:
+      return {-1.0, 0.0};
+    case PinSide::kRight:
+      return {1.0, 0.0};
+    case PinSide::kTop:
+      return {0.0, -1.0};
+    case PinSide::kBottom:
+      return {0.0, 1.0};
+  }
+  return {1.0, 0.0};
+}
+
+bool IsInputPinSide(PinSide side) {
+  return side == PinSide::kLeft || side == PinSide::kTop;
+}
+
 std::vector<localroute::Pin> BuildPinsForCounts(int left, int right, int top,
                                                 int bottom) {
   std::vector<localroute::Pin> pins;
@@ -120,6 +149,38 @@ double PointToSegDistSq(QPointF p, QPointF a, QPointF b) {
   const double dx = p.x() - px;
   const double dy = p.y() - py;
   return dx * dx + dy * dy;
+}
+
+bool SegmentIntersectsRect(localroute::Point a, localroute::Point b,
+                           const localroute::Rect& r) {
+  if (std::max(a.x, b.x) < r.l || std::min(a.x, b.x) > r.r ||
+      std::max(a.y, b.y) < r.t || std::min(a.y, b.y) > r.b) {
+    return false;
+  }
+  if (std::abs(a.x - b.x) <= 1e-9 || std::abs(a.y - b.y) <= 1e-9) {
+    return true;
+  }
+  // Liang-Barsky clip for diagonal fallback segments.
+  const double dx = b.x - a.x;
+  const double dy = b.y - a.y;
+  double t0 = 0.0;
+  double t1 = 1.0;
+  auto clip = [&](double p, double q) {
+    if (std::abs(p) <= 1e-12) {
+      return q >= 0.0;
+    }
+    const double t = q / p;
+    if (p < 0.0) {
+      if (t > t1) return false;
+      if (t > t0) t0 = t;
+    } else {
+      if (t < t0) return false;
+      if (t < t1) t1 = t;
+    }
+    return true;
+  };
+  return clip(-dx, a.x - r.l) && clip(dx, r.r - a.x) && clip(-dy, a.y - r.t) &&
+         clip(dy, r.b - a.y) && t0 <= t1;
 }
 
 }  // namespace
@@ -201,15 +262,10 @@ void CanvasWidget::PushUndoCommand(EditCommand cmd) {
 }
 
 void CanvasWidget::EnsureAsyncTimerRunning() {
-  if (mode_ == RouteMode::kAsync && async_router_ &&
-      !async_timer_.isActive() && async_router_->NeedsPoll()) {
+  if (mode_ == RouteMode::kAsync && async_router_ && !async_timer_.isActive() &&
+      async_router_->NeedsPoll()) {
     async_timer_.start();
   }
-}
-
-void CanvasWidget::ClearSelectedConn() {
-  has_selected_conn_ = false;
-  selected_conn_id_ = 0;
 }
 
 void CanvasWidget::RestoreRoutesBatch(
@@ -394,7 +450,7 @@ void CanvasWidget::ResetCanvasStateForLoad() {
   sync_router_.reset();
   selected_blocks_.clear();
   highlighted_conns_.clear();
-  ClearSelectedConn();
+  connected_pins_by_block_.clear();
   hover_pin_ = PinHit{};
   wire_src_ = PinHit{};
   active_guides_.clear();
@@ -418,8 +474,7 @@ void CanvasWidget::ResetCanvasStateForLoad() {
 void CanvasWidget::LoadTopology(unsigned block_count) {
   ResetCanvasStateForLoad();
 
-  localroute::Config cfg;
-  cfg.enable_channel_nudging = channel_nudging_;
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
   localroute::LocalOrthogonalRouter initial(cfg);
 
   next_block_id_ = 1;
@@ -441,8 +496,7 @@ void CanvasWidget::LoadTopology(unsigned block_count) {
 void CanvasWidget::LoadPresetParallelBundle() {
   ResetCanvasStateForLoad();
 
-  localroute::Config cfg;
-  cfg.enable_channel_nudging = channel_nudging_;
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
   localroute::LocalOrthogonalRouter initial(cfg);
 
   std::vector<localroute::Pin> b1_pins;
@@ -469,8 +523,7 @@ void CanvasWidget::LoadPresetParallelBundle() {
 void CanvasWidget::LoadPresetCascade() {
   ResetCanvasStateForLoad();
 
-  localroute::Config cfg;
-  cfg.enable_channel_nudging = channel_nudging_;
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
   localroute::LocalOrthogonalRouter initial(cfg);
 
   initial.AddBlock(
@@ -617,20 +670,13 @@ void CanvasWidget::SetHighlightFallback(bool enabled) {
   update();
 }
 
-void CanvasWidget::SetCrossingStyle(CrossingStyle style) {
-  if (crossing_style_ == style) {
-    return;
-  }
-  crossing_style_ = style;
-  update();
-  emit StatusChanged();
-}
-
 std::vector<localroute::Id> CanvasWidget::AutoRouteSelection() {
   std::vector<localroute::Id> targets;
   const auto& view = ActiveView();
-  if (has_selected_conn_ && view.all_conns().count(selected_conn_id_)) {
-    targets.push_back(selected_conn_id_);
+  for (localroute::Id cid : highlighted_conns_) {
+    if (view.all_conns().count(cid)) {
+      targets.push_back(cid);
+    }
   }
   for (localroute::Id bid : selected_blocks_) {
     for (localroute::Id cid : view.adjacent_conns(bid)) {
@@ -733,14 +779,8 @@ bool CanvasWidget::Undo() {
         }
       }
       for (const auto& c : cmd.conns) {
-        selected_conn_id_ = (selected_conn_id_ == c.id) ? 0 : selected_conn_id_;
         highlighted_conns_.erase(c.id);
         RemoveConnectorIncremental(c.id);
-      }
-      has_selected_conn_ = has_selected_conn_ &&
-                           (highlighted_conns_.count(selected_conn_id_) != 0);
-      if (!has_selected_conn_) {
-        selected_conn_id_ = 0;
       }
       for (const auto& b : cmd.blocks) {
         selected_blocks_.erase(b.id);
@@ -856,16 +896,8 @@ bool CanvasWidget::Redo() {
     }
     case EditCommand::Kind::kDeleteItems: {
       for (const auto& c : cmd.conns) {
-        if (selected_conn_id_ == c.id) {
-          selected_conn_id_ = 0;
-        }
         highlighted_conns_.erase(c.id);
         RemoveConnectorIncremental(c.id);
-      }
-      has_selected_conn_ = has_selected_conn_ &&
-                           (highlighted_conns_.count(selected_conn_id_) != 0);
-      if (!has_selected_conn_) {
-        selected_conn_id_ = 0;
       }
       for (const auto& b : cmd.blocks) {
         selected_blocks_.erase(b.id);
@@ -888,6 +920,7 @@ bool CanvasWidget::Redo() {
           UpdateRouteCacheForIds(surviving);
         }
         for (const auto& c : cmd.conns) {
+          highlighted_conns_.erase(c.id);
           RemoveRouteCacheEntry(c.id);
         }
       }
@@ -947,6 +980,7 @@ void CanvasWidget::FitAll() {
       QPointF(width() * 0.5 - cx * zoom_, height() * 0.5 - cy * zoom_);
   UpdateViewportPriority();
   update();
+  emit StatusChanged();
 }
 
 void CanvasWidget::ResetLocalView() {
@@ -985,6 +1019,7 @@ void CanvasWidget::ResetLocalView() {
   }
   UpdateViewportPriority();
   update();
+  emit StatusChanged();
 }
 
 localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
@@ -1003,7 +1038,6 @@ localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
 
   selected_blocks_.clear();
   selected_blocks_.insert(new_id);
-  ClearSelectedConn();
   highlighted_conns_.clear();
 
   QElapsedTimer timer;
@@ -1152,16 +1186,13 @@ void CanvasWidget::SetBlockPorts(localroute::Id block_id, int left, int right,
     UpdateRouteCacheForIds(surviving);
   }
   for (localroute::Id cid : removed_cids) {
+    highlighted_conns_.erase(cid);
     RemoveRouteCacheEntry(cid);
   }
   route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
   RecordRouteSample(route_time_ms_);
   PushUndoCommand(std::move(cmd));
 
-  highlighted_conns_.clear();
-  for (localroute::Id cid : ActiveView().adjacent_conns(block_id)) {
-    highlighted_conns_.insert(cid);
-  }
   RefreshAfterIncrementalEdit();
 }
 
@@ -1171,8 +1202,7 @@ localroute::Id CanvasWidget::AddWire(localroute::Id src_block,
                                      localroute::Id dst_pin) {
   const localroute::Id new_cid = next_conn_id_++;
   const localroute::Conn conn{new_cid, src_block, src_pin, dst_block, dst_pin};
-  has_selected_conn_ = true;
-  selected_conn_id_ = new_cid;
+  selected_blocks_.clear();
   highlighted_conns_.clear();
   highlighted_conns_.insert(new_cid);
 
@@ -1198,67 +1228,58 @@ void CanvasWidget::DeleteSelection() {
   if (drag_kind_ != DragKind::kNone) {
     CommitActiveDrag();
   }
-  const auto& view = ActiveView();
-  if (has_selected_conn_) {
-    const localroute::Id cid = selected_conn_id_;
-    ClearSelectedConn();
-    highlighted_conns_.erase(cid);
-    const auto cit = view.all_conns().find(cid);
-    if (cit == view.all_conns().end()) {
-      return;
-    }
-    EditCommand cmd;
-    cmd.kind = EditCommand::Kind::kDeleteItems;
-    cmd.conns.push_back(cit->second);
-    if (const auto rit = view.all_routes().find(cid);
-        rit != view.all_routes().end()) {
-      cmd.before_routes.emplace_back(cid, rit->second);
-    }
-    QElapsedTimer timer;
-    timer.start();
-    RemoveConnectorIncremental(cid);
-    route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-    RecordRouteSample(route_time_ms_);
-    PushUndoCommand(std::move(cmd));
-    RefreshAfterIncrementalEdit();
+  if (selected_blocks_.empty() && highlighted_conns_.empty()) {
     return;
   }
-  if (!selected_blocks_.empty()) {
-    const std::vector<localroute::Id> to_del(selected_blocks_.begin(),
-                                             selected_blocks_.end());
-    EditCommand cmd;
-    cmd.kind = EditCommand::Kind::kDeleteItems;
-    std::unordered_set<localroute::Id> seen_conns;
-    for (localroute::Id bid : to_del) {
-      if (!view.all_blocks().count(bid)) {
-        continue;
-      }
-      cmd.blocks.push_back(view.block(bid));
-      for (localroute::Id cid : view.adjacent_conns(bid)) {
-        if (seen_conns.insert(cid).second && view.all_conns().count(cid)) {
-          cmd.conns.push_back(view.all_conns().at(cid));
-          if (const auto rit = view.all_routes().find(cid);
-              rit != view.all_routes().end()) {
-            cmd.before_routes.emplace_back(cid, rit->second);
-          }
-        }
+  const auto& view = ActiveView();
+  const std::vector<localroute::Id> to_del_blocks(selected_blocks_.begin(),
+                                                  selected_blocks_.end());
+  const std::vector<localroute::Id> to_del_conns(highlighted_conns_.begin(),
+                                                 highlighted_conns_.end());
+  EditCommand cmd;
+  cmd.kind = EditCommand::Kind::kDeleteItems;
+  std::unordered_set<localroute::Id> seen_conns;
+  auto record_conn = [&](localroute::Id cid) {
+    if (seen_conns.insert(cid).second && view.all_conns().count(cid)) {
+      cmd.conns.push_back(view.all_conns().at(cid));
+      if (const auto rit = view.all_routes().find(cid);
+          rit != view.all_routes().end()) {
+        cmd.before_routes.emplace_back(cid, rit->second);
       }
     }
-    selected_blocks_.clear();
-    highlighted_conns_.clear();
-
-    QElapsedTimer timer;
-    timer.start();
-    for (localroute::Id bid : to_del) {
-      RemoveBlockIncremental(bid);
+  };
+  for (localroute::Id bid : to_del_blocks) {
+    if (!view.all_blocks().count(bid)) {
+      continue;
     }
-    route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-    RecordRouteSample(route_time_ms_);
-    if (!cmd.blocks.empty()) {
-      PushUndoCommand(std::move(cmd));
+    cmd.blocks.push_back(view.block(bid));
+    for (localroute::Id cid : view.adjacent_conns(bid)) {
+      record_conn(cid);
     }
-    RefreshAfterIncrementalEdit();
   }
+  for (localroute::Id cid : to_del_conns) {
+    record_conn(cid);
+  }
+
+  selected_blocks_.clear();
+  highlighted_conns_.clear();
+
+  QElapsedTimer timer;
+  timer.start();
+  for (localroute::Id bid : to_del_blocks) {
+    RemoveBlockIncremental(bid);
+  }
+  for (localroute::Id cid : to_del_conns) {
+    if (ActiveView().all_conns().count(cid)) {
+      RemoveConnectorIncremental(cid);
+    }
+  }
+  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(route_time_ms_);
+  if (!cmd.blocks.empty() || !cmd.conns.empty()) {
+    PushUndoCommand(std::move(cmd));
+  }
+  RefreshAfterIncrementalEdit();
 }
 
 void CanvasWidget::ClearBlockWires(localroute::Id block_id) {
@@ -1281,8 +1302,9 @@ void CanvasWidget::ClearBlockWires(localroute::Id block_id) {
       }
     }
   }
-  highlighted_conns_.clear();
-  ClearSelectedConn();
+  for (localroute::Id cid : conns) {
+    highlighted_conns_.erase(cid);
+  }
 
   QElapsedTimer timer;
   timer.start();
@@ -1313,6 +1335,28 @@ void CanvasWidget::FillCachedRouteEntry(
   }
 }
 
+void CanvasWidget::AddPinConnectionRef(localroute::Id block_id,
+                                       localroute::Id pin_id) {
+  connected_pins_by_block_[block_id].push_back(pin_id);
+}
+
+void CanvasWidget::RemovePinConnectionRef(localroute::Id block_id,
+                                          localroute::Id pin_id) {
+  const auto it = connected_pins_by_block_.find(block_id);
+  if (it == connected_pins_by_block_.end()) {
+    return;
+  }
+  auto& pins = it->second;
+  const auto pit = std::find(pins.begin(), pins.end(), pin_id);
+  if (pit != pins.end()) {
+    *pit = pins.back();
+    pins.pop_back();
+  }
+  if (pins.empty()) {
+    connected_pins_by_block_.erase(it);
+  }
+}
+
 void CanvasWidget::AddRouteCacheEntry(localroute::Id conn_id) {
   if (route_cache_index_.count(conn_id)) {
     UpdateRouteCacheForIds({conn_id});
@@ -1325,8 +1369,14 @@ void CanvasWidget::AddRouteCacheEntry(localroute::Id conn_id) {
   }
   CachedRoute entry;
   entry.id = conn_id;
+  entry.src = cit->second.src;
+  entry.sp = cit->second.sp;
+  entry.dst = cit->second.dst;
+  entry.dp = cit->second.dp;
   FillCachedRouteEntry(cit->second, view.all_blocks(), view.all_routes(),
                        &entry);
+  AddPinConnectionRef(entry.src, entry.sp);
+  AddPinConnectionRef(entry.dst, entry.dp);
   ++status_counts_[static_cast<std::size_t>(entry.status)];
   route_cache_index_.emplace(conn_id, route_cache_.size());
   route_cache_.push_back(entry);
@@ -1338,7 +1388,10 @@ void CanvasWidget::RemoveRouteCacheEntry(localroute::Id conn_id) {
     return;
   }
   const std::size_t idx = it->second;
-  --status_counts_[static_cast<std::size_t>(route_cache_[idx].status)];
+  const CachedRoute removed = route_cache_[idx];
+  RemovePinConnectionRef(removed.src, removed.sp);
+  RemovePinConnectionRef(removed.dst, removed.dp);
+  --status_counts_[static_cast<std::size_t>(removed.status)];
   const std::size_t last = route_cache_.size() - 1;
   if (idx != last) {
     route_cache_[idx] = route_cache_[last];
@@ -1358,12 +1411,20 @@ void CanvasWidget::RebuildRouteCache() {
   route_cache_.reserve(conns.size());
   route_cache_index_.clear();
   route_cache_index_.reserve(conns.size());
+  connected_pins_by_block_.clear();
+  connected_pins_by_block_.reserve(blocks.size());
   status_counts_.fill(0);
 
   for (const auto& kv : conns) {
     CachedRoute entry;
     entry.id = kv.second.id;
+    entry.src = kv.second.src;
+    entry.sp = kv.second.sp;
+    entry.dst = kv.second.dst;
+    entry.dp = kv.second.dp;
     FillCachedRouteEntry(kv.second, blocks, routes, &entry);
+    AddPinConnectionRef(entry.src, entry.sp);
+    AddPinConnectionRef(entry.dst, entry.dp);
     ++status_counts_[static_cast<std::size_t>(entry.status)];
     route_cache_index_.emplace(kv.second.id, route_cache_.size());
     route_cache_.push_back(entry);
@@ -1472,16 +1533,23 @@ CanvasWidget::PinHit CanvasWidget::HitTestPin(const QPointF& screen_pos,
   const localroute::Rect probe{world_pos.x() - pad, world_pos.y() - pad,
                                world_pos.x() + pad, world_pos.y() + pad};
   const auto& view = ActiveView();
+  const double chev_scale = 1.0 / std::clamp(zoom_, 0.65, 1.0);
+  const double chev_mid = 2.75 * chev_scale;
   PinHit best;
   double best_dist_sq = max_px * max_px;
   for (localroute::Id bid : view.QueryBlocks(probe)) {
     const auto& b = view.block(bid);
     for (const auto& p : b.pins) {
       const localroute::Point wp = PinPos(b, p.id);
+      const localroute::Point out = PinOutwardNormal(ClassifyPinSide(p));
       const QPointF sp = WorldToScreen(QPointF(wp.x, wp.y));
-      const double dx = sp.x() - screen_pos.x();
-      const double dy = sp.y() - screen_pos.y();
-      const double d2 = dx * dx + dy * dy;
+      const QPointF chev_sp = WorldToScreen(
+          QPointF(wp.x + out.x * chev_mid, wp.y + out.y * chev_mid));
+      const double dx0 = sp.x() - screen_pos.x();
+      const double dy0 = sp.y() - screen_pos.y();
+      const double dx1 = chev_sp.x() - screen_pos.x();
+      const double dy1 = chev_sp.y() - screen_pos.y();
+      const double d2 = std::min(dx0 * dx0 + dy0 * dy0, dx1 * dx1 + dy1 * dy1);
       if (d2 <= best_dist_sq) {
         best_dist_sq = d2;
         best = {true, bid, p.id, wp};
@@ -1699,14 +1767,10 @@ void CanvasWidget::StepSmokeSelectBlocks(
     const std::vector<localroute::Id>& ids) {
   selected_blocks_.clear();
   highlighted_conns_.clear();
-  ClearSelectedConn();
   const auto& view = ActiveView();
   for (localroute::Id id : ids) {
     if (view.all_blocks().count(id)) {
       selected_blocks_.insert(id);
-      for (localroute::Id cid : view.adjacent_conns(id)) {
-        highlighted_conns_.insert(cid);
-      }
     }
   }
   UpdateViewportPriority();
@@ -1806,19 +1870,11 @@ void CanvasWidget::FinishBlockDrag() {
     ctrl_dup_armed_ = false;
     drag_initial_rects_.clear();
     dup_prev_selected_blocks_.clear();
+    highlighted_conns_.clear();
     if (ctrl_click_was_selected_) {
       selected_blocks_.erase(ctrl_click_block_);
     } else {
       selected_blocks_.insert(ctrl_click_block_);
-    }
-    highlighted_conns_.clear();
-    const auto& view = ActiveView();
-    for (localroute::Id id : selected_blocks_) {
-      if (view.all_blocks().count(id)) {
-        for (localroute::Id cid : view.adjacent_conns(id)) {
-          highlighted_conns_.insert(cid);
-        }
-      }
     }
     UpdateViewportPriority();
     update();
@@ -1978,15 +2034,6 @@ void CanvasWidget::CancelActiveDrag() {
         selected_blocks_ = std::move(dup_prev_selected_blocks_);
         dup_prev_selected_blocks_.clear();
         highlighted_conns_.clear();
-        const auto& view = ActiveView();
-        for (localroute::Id id : selected_blocks_) {
-          if (view.all_blocks().count(id)) {
-            for (localroute::Id cid : view.adjacent_conns(id)) {
-              highlighted_conns_.insert(cid);
-            }
-          }
-        }
-        ClearSelectedConn();
         RefreshAfterIncrementalEdit();
         return;
       }
@@ -2054,6 +2101,7 @@ void CanvasWidget::wheelEvent(QWheelEvent* event) {
                         cursor.y() - world_before.y() * zoom_);
   UpdateViewportPriority();
   update();
+  emit StatusChanged();
 }
 
 void CanvasWidget::mousePressEvent(QMouseEvent* event) {
@@ -2091,7 +2139,6 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   const auto& view = ActiveView();
 
   if (hit != std::numeric_limits<localroute::Id>::max()) {
-    ClearSelectedConn();
     active_guides_.clear();
     drag_initial_rects_.clear();
     if (event->modifiers() & Qt::ControlModifier) {
@@ -2122,9 +2169,6 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     highlighted_conns_.clear();
     for (localroute::Id id : selected_blocks_) {
       drag_initial_rects_.emplace(id, view.block(id).rect);
-      for (localroute::Id cid : view.adjacent_conns(id)) {
-        highlighted_conns_.insert(cid);
-      }
     }
     UpdateViewportPriority();
     update();
@@ -2182,8 +2226,6 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     selected_blocks_.clear();
     highlighted_conns_.clear();
     highlighted_conns_.insert(seg_cid);
-    has_selected_conn_ = true;
-    selected_conn_id_ = seg_cid;
     drag_kind_ = DragKind::kMoveSegment;
     drag_seg_conn_id_ = seg_cid;
     drag_seg_index_ = seg_idx;
@@ -2200,8 +2242,6 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     selected_blocks_.clear();
     highlighted_conns_.clear();
     highlighted_conns_.insert(hit_cid);
-    has_selected_conn_ = true;
-    selected_conn_id_ = hit_cid;
     update();
     emit SelectionChanged();
     return;
@@ -2210,9 +2250,8 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   // 4. Empty space: rubber-band multi-select.
   if (!(event->modifiers() & Qt::ControlModifier)) {
     selected_blocks_.clear();
+    highlighted_conns_.clear();
   }
-  ClearSelectedConn();
-  highlighted_conns_.clear();
   drag_kind_ = DragKind::kRubberBand;
   drag_start_world_ = world_pos;
   drag_current_world_ = world_pos;
@@ -2397,7 +2436,6 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
           const localroute::Conn new_conn{new_cid, sit->second, c.sp,
                                           dit->second, c.dp};
           dup_cmd.conns.push_back(new_conn);
-          highlighted_conns_.insert(new_cid);
         }
       }
       for (const auto& new_conn : dup_cmd.conns) {
@@ -2640,21 +2678,73 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
   }
 
   if (drag_kind_ == DragKind::kRubberBand) {
-    const localroute::Rect sel_box{
-        std::min(drag_start_world_.x(), drag_current_world_.x()),
-        std::min(drag_start_world_.y(), drag_current_world_.y()),
-        std::max(drag_start_world_.x(), drag_current_world_.x()),
-        std::max(drag_start_world_.y(), drag_current_world_.y())};
-    const auto& view = ActiveView();
-    for (localroute::Id id : view.QueryBlocks(sel_box)) {
-      if (view.block(id).rect.Intersects(sel_box)) {
-        selected_blocks_.insert(id);
+    const bool is_drag =
+        (std::abs(drag_current_world_.x() - drag_start_world_.x()) * zoom_ >=
+             3.0 ||
+         std::abs(drag_current_world_.y() - drag_start_world_.y()) * zoom_ >=
+             3.0);
+    if (is_drag) {
+      const localroute::Rect sel_box{
+          std::min(drag_start_world_.x(), drag_current_world_.x()),
+          std::min(drag_start_world_.y(), drag_current_world_.y()),
+          std::max(drag_start_world_.x(), drag_current_world_.x()),
+          std::max(drag_start_world_.y(), drag_current_world_.y())};
+      const auto& view = ActiveView();
+      std::vector<localroute::Id> hit_blocks;
+      for (localroute::Id id : view.QueryBlocks(sel_box)) {
+        if (view.block(id).rect.Intersects(sel_box)) {
+          hit_blocks.push_back(id);
+        }
       }
-    }
-    highlighted_conns_.clear();
-    for (localroute::Id id : selected_blocks_) {
-      for (localroute::Id cid : view.adjacent_conns(id)) {
-        highlighted_conns_.insert(cid);
+      if (!hit_blocks.empty()) {
+        highlighted_conns_.clear();
+        for (localroute::Id id : hit_blocks) {
+          selected_blocks_.insert(id);
+        }
+      } else {
+        const auto& all_blocks = view.all_blocks();
+        const auto& all_conns = view.all_conns();
+        const auto& routes = view.all_routes();
+        bool any_wire_hit = false;
+        for (const auto& entry : route_cache_) {
+          if (!entry.bounds.Intersects(sel_box)) {
+            continue;
+          }
+          bool hit_wire = false;
+          const auto rit = routes.find(entry.id);
+          if (entry.status == localroute::Status::kPending ||
+              rit == routes.end() || rit->second.points.size() < 2) {
+            const auto cit = all_conns.find(entry.id);
+            if (cit != all_conns.end()) {
+              const localroute::Point a =
+                  PinPos(all_blocks.at(cit->second.src), cit->second.sp);
+              const localroute::Point b =
+                  PinPos(all_blocks.at(cit->second.dst), cit->second.dp);
+              if (a.x == b.x || a.y == b.y) {
+                hit_wire = SegmentIntersectsRect(a, b, sel_box);
+              } else {
+                const localroute::Point corner{b.x, a.y};
+                hit_wire = SegmentIntersectsRect(a, corner, sel_box) ||
+                           SegmentIntersectsRect(corner, b, sel_box);
+              }
+            }
+          } else {
+            const auto& pts = rit->second.points;
+            for (std::size_t j = 1; j < pts.size(); ++j) {
+              if (SegmentIntersectsRect(pts[j - 1], pts[j], sel_box)) {
+                hit_wire = true;
+                break;
+              }
+            }
+          }
+          if (hit_wire) {
+            highlighted_conns_.insert(entry.id);
+            any_wire_hit = true;
+          }
+        }
+        if (any_wire_hit) {
+          selected_blocks_.clear();
+        }
       }
     }
     drag_kind_ = DragKind::kNone;
@@ -2798,10 +2888,6 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     selected_blocks_.clear();
     selected_blocks_.insert(hit_blk);
     highlighted_conns_.clear();
-    for (localroute::Id cid : ActiveView().adjacent_conns(hit_blk)) {
-      highlighted_conns_.insert(cid);
-    }
-    ClearSelectedConn();
     UpdateViewportPriority();
     emit SelectionChanged();
     update();
@@ -2846,17 +2932,21 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
 
   localroute::Id hit_cid = 0;
   if (HitTestWire(event->pos(), &hit_cid)) {
-    selected_blocks_.clear();
-    highlighted_conns_.clear();
-    highlighted_conns_.insert(hit_cid);
-    has_selected_conn_ = true;
-    selected_conn_id_ = hit_cid;
-    UpdateViewportPriority();
-    emit SelectionChanged();
-    update();
+    if (!highlighted_conns_.count(hit_cid)) {
+      selected_blocks_.clear();
+      highlighted_conns_.clear();
+      highlighted_conns_.insert(hit_cid);
+      UpdateViewportPriority();
+      emit SelectionChanged();
+      update();
+    }
 
     QMenu menu(this);
-    QAction* del_wire = menu.addAction("删除连线 (Del)");
+    const QString del_label = highlighted_conns_.size() > 1
+                                  ? QString("删除选中的 %1 条连线 (Del)")
+                                        .arg(highlighted_conns_.size())
+                                  : QString("删除连线 (Del)");
+    QAction* del_wire = menu.addAction(del_label);
     if (menu.exec(event->globalPos()) == del_wire) {
       DeleteSelection();
     }
@@ -2897,7 +2987,7 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
   const auto& routes = view.all_routes();
 
   painter.setRenderHint(QPainter::Antialiasing, false);
-  QPen valid_pen(QColor(30, 78, 140), low_detail ? 1.0 : 1.35);
+  QPen valid_pen(QColor(0, 0, 0), 1.0);
   valid_pen.setCosmetic(true);
   QPen pending_pen(
       low_detail ? QColor(115, 134, 158, 140) : QColor(115, 134, 158), 1.2,
@@ -2919,39 +3009,8 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
   hi_warn_pen.setCosmetic(true);
 
   const bool draw_solder = zoom_ >= 0.25;
-  const bool draw_crossings =
-      zoom_ >= 0.4 && crossing_style_ != CrossingStyle::kNone;
-  const bool draw_arrows = zoom_ >= 0.45;
-
-  struct VisHSeg {
-    double x0 = 0.0;
-    double x1 = 0.0;
-    double y = 0.0;
-    localroute::Id src = 0;
-    localroute::Id sp = 0;
-    int bucket = 0;  // 0: valid, 1: display, 2: hi_valid, 3: hi_display,
-                     // 4: warn, 5: hi_warn
-  };
-  struct VisVSeg {
-    double x = 0.0;
-    double y0 = 0.0;
-    double y1 = 0.0;
-    localroute::Id src = 0;
-    localroute::Id sp = 0;
-    int bucket = 0;
-  };
-  struct HopArc {
-    QRectF rect;
-    int start_deg16 = 0;
-    int span_deg16 = 180 * 16;
-  };
-  struct ArrowHead {
-    double x = 0.0;
-    double y = 0.0;
-    double dx = 0.0;
-    double dy = 0.0;
-    int bucket = 0;
-  };
+  const bool draw_crossings = zoom_ >= 0.4;
+  const bool draw_arrows = high_detail;
 
   QVector<QLineF> valid_segs;
   QVector<QLineF> pending_segs;
@@ -2968,17 +3027,19 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
   if (draw_solder) {
     visible_conn_ids.reserve(512);
   }
-  std::vector<VisHSeg> vis_h;
-  std::vector<VisVSeg> vis_v;
-  std::array<std::vector<HopArc>, 6> hop_arcs;
-  std::array<QVector<QLineF>, 6> hop_bridges;
-  if (draw_crossings) {
-    vis_h.reserve(1024);
-    vis_v.reserve(1024);
+  vis_h_.clear();
+  vis_v_.clear();
+  for (auto& caps : gap_fades_) {
+    caps.clear();
   }
-  std::vector<ArrowHead> arrows;
+  std::size_t total_gap_fades = 0;
+  if (draw_crossings) {
+    vis_h_.reserve(1024);
+    vis_v_.reserve(1024);
+  }
+  arrows_.clear();
   if (draw_arrows) {
-    arrows.reserve(512);
+    arrows_.reserve(512);
   }
   std::vector<localroute::Id> top_highlight;
   top_highlight.reserve(highlighted_conns_.size());
@@ -2998,7 +3059,7 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
       const double dy = tip.y - pts[k - 1].y;
       const double len = std::hypot(dx, dy);
       if (len > 1e-6) {
-        arrows.push_back({tip.x, tip.y, dx / len, dy / len, bucket});
+        arrows_.push_back({tip.x, tip.y, dx / len, dy / len, bucket});
         return;
       }
     }
@@ -3057,10 +3118,7 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
       const double y0 = std::clamp(std::min(p0.y, p1.y), vp.t, vp.b);
       const double y1 = std::clamp(std::max(p0.y, p1.y), vp.t, vp.b);
       if (y0 < y1) {
-        if (crossing_style_ == CrossingStyle::kHop) {
-          dst->append(QLineF(p0.x, y0, p0.x, y1));
-        }
-        vis_v.push_back({p0.x, y0, y1, conn.src, conn.sp, bucket});
+        vis_v_.push_back({p0.x, y0, y1, conn.src, conn.sp, bucket});
       }
     } else if (p0.y == p1.y) {
       if (p0.y < vp.t || p0.y > vp.b) {
@@ -3069,10 +3127,8 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
       const double x0 = std::clamp(std::min(p0.x, p1.x), vp.l, vp.r);
       const double x1 = std::clamp(std::max(p0.x, p1.x), vp.l, vp.r);
       if (x0 < x1) {
-        if (crossing_style_ == CrossingStyle::kGap) {
-          dst->append(QLineF(x0, p0.y, x1, p0.y));
-        }
-        vis_h.push_back({x0, x1, p0.y, conn.src, conn.sp, bucket});
+        dst->append(QLineF(x0, p0.y, x1, p0.y));
+        vis_h_.push_back({x0, x1, p0.y, conn.src, conn.sp, bucket});
       }
     } else if (localroute::Box(p0, p1).Intersects(vp)) {
       dst->append(QLineF(p0.x, p0.y, p1.x, p1.y));
@@ -3081,6 +3137,35 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
 
   const auto& all_blocks = view.all_blocks();
   const auto& all_conns = view.all_conns();
+  auto append_pending_wire = [&](localroute::Id cid, int arrow_bucket,
+                                 QVector<QLineF>* dst) {
+    const auto& c = all_conns.at(cid);
+    const localroute::Point a = PinPos(all_blocks.at(c.src), c.sp);
+    const localroute::Point b = PinPos(all_blocks.at(c.dst), c.dp);
+    if (draw_arrows && b.x >= vp.l - 12.0 && b.x <= vp.r + 12.0 &&
+        b.y >= vp.t - 12.0 && b.y <= vp.b + 12.0) {
+      localroute::Point in_dir{1.0, 0.0};
+      if (a.x == b.x && a.y == b.y) {
+        in_dir = {1.0, 0.0};
+      } else if (a.x == b.x) {
+        in_dir = {0.0, b.y > a.y ? 1.0 : -1.0};
+      } else if (a.y == b.y) {
+        in_dir = {b.x > a.x ? 1.0 : -1.0, 0.0};
+      } else {
+        // L-preview enters b vertically from corner {b.x, a.y}.
+        in_dir = {0.0, b.y > a.y ? 1.0 : -1.0};
+      }
+      arrows_.push_back({b.x, b.y, in_dir.x, in_dir.y, arrow_bucket});
+    }
+    if (a.x == b.x || a.y == b.y) {
+      append_clipped(dst, a, b);
+    } else {
+      const localroute::Point corner{b.x, a.y};
+      append_clipped(dst, a, corner);
+      append_clipped(dst, corner, b);
+    }
+  };
+
   std::size_t drawn_conns = 0;
   for (const auto& entry : route_cache_) {
     if (highlighted_conns_.count(entry.id)) {
@@ -3098,16 +3183,7 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
       visible_conn_ids.push_back(entry.id);
     }
     if (entry.status == localroute::Status::kPending) {
-      const auto& c = all_conns.at(entry.id);
-      const localroute::Point a = PinPos(all_blocks.at(c.src), c.sp);
-      const localroute::Point b = PinPos(all_blocks.at(c.dst), c.dp);
-      if (a.x == b.x || a.y == b.y) {
-        append_clipped(&pending_segs, a, b);
-      } else {
-        const localroute::Point corner{b.x, a.y};
-        append_clipped(&pending_segs, a, corner);
-        append_clipped(&pending_segs, corner, b);
-      }
+      append_pending_wire(entry.id, 6, &pending_segs);
     } else {
       const auto rit = routes.find(entry.id);
       if (rit == routes.end() || rit->second.points.size() < 2) {
@@ -3142,16 +3218,7 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
     if (rit == routes.end() ||
         rit->second.status == localroute::Status::kPending ||
         rit->second.points.empty()) {
-      const auto& c = all_conns.at(cid);
-      const localroute::Point a = PinPos(all_blocks.at(c.src), c.sp);
-      const localroute::Point b = PinPos(all_blocks.at(c.dst), c.dp);
-      if (a.x == b.x || a.y == b.y) {
-        append_clipped(&hi_pending_segs, a, b);
-      } else {
-        const localroute::Point corner{b.x, a.y};
-        append_clipped(&hi_pending_segs, a, corner);
-        append_clipped(&hi_pending_segs, corner, b);
-      }
+      append_pending_wire(cid, 2, &hi_pending_segs);
     } else {
       const auto& pts = rit->second.points;
       const int bucket =
@@ -3179,111 +3246,23 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
   auto is_hi_bucket = [](int bucket) {
     return bucket == 2 || bucket == 3 || bucket == 5;
   };
-  if (draw_crossings && crossing_style_ == CrossingStyle::kHop &&
-      !vis_h.empty()) {
-    const double hop_r = std::clamp(5.0 / zoom_, 3.5, 9.0);
-    std::sort(vis_v.begin(), vis_v.end(),
-              [](const VisVSeg& a, const VisVSeg& b) { return a.x < b.x; });
-    std::vector<double> crossings;
-    for (const VisHSeg& h : vis_h) {
-      QVector<QLineF>* dst = bucket_lines(h.bucket);
-      if (h.x1 - h.x0 <= 3.0 || vis_v.empty()) {
-        dst->append(QLineF(h.x0, h.y, h.x1, h.y));
-        continue;
-      }
-      const bool h_hi = is_hi_bucket(h.bucket);
-      crossings.clear();
-      const auto it0 = std::upper_bound(
-          vis_v.begin(), vis_v.end(), h.x0 + 1.5,
-          [](double val, const VisVSeg& v) { return val < v.x; });
-      for (auto it = it0; it != vis_v.end() && it->x < h.x1 - 1.5; ++it) {
-        if (it->src == h.src && it->sp == h.sp) {
-          continue;
-        }
-        if (!h_hi && is_hi_bucket(it->bucket)) {
-          continue;
-        }
-        if (it->y0 + 1e-3 < h.y && h.y < it->y1 - 1e-3) {
-          crossings.push_back(it->x);
-        }
-      }
-      if (crossings.empty()) {
-        dst->append(QLineF(h.x0, h.y, h.x1, h.y));
-        continue;
-      }
-      std::sort(crossings.begin(), crossings.end());
-      std::size_t write = 0;
-      for (double cx : crossings) {
-        if (write == 0 || cx - crossings[write - 1] > 1e-3) {
-          crossings[write++] = cx;
-        }
-      }
-      crossings.resize(write);
-
-      double cur_x = h.x0;
-      const double cluster_gap = 2.0 * hop_r + 1.5;
-      for (std::size_t i = 0; i < crossings.size();) {
-        std::size_t j = i;
-        while (j + 1 < crossings.size() &&
-               crossings[j + 1] - crossings[j] <= cluster_gap) {
-          ++j;
-        }
-        const double ix_l = crossings[i];
-        const double ix_r = crossings[j];
-        double r_l = std::min(hop_r, ix_l - cur_x);
-        double r_r = std::min(hop_r, h.x1 - ix_r);
-        if (i > 0) {
-          r_l = std::min(r_l, 0.45 * (ix_l - crossings[i - 1]));
-        }
-        if (j + 1 < crossings.size()) {
-          r_r = std::min(r_r, 0.45 * (crossings[j + 1] - ix_r));
-        }
-        const double r = std::min(r_l, r_r);
-        if (r >= 1.2) {
-          const double arc_l = ix_l - r;
-          const double arc_r = ix_r + r;
-          if (arc_l > cur_x + 1e-6) {
-            dst->append(QLineF(cur_x, h.y, arc_l, h.y));
-          }
-          if (ix_r - ix_l <= 1e-3) {
-            hop_arcs[h.bucket].push_back(
-                {QRectF(ix_l - r, h.y - r, 2.0 * r, 2.0 * r), 0, 180 * 16});
-          } else {
-            hop_arcs[h.bucket].push_back(
-                {QRectF(ix_l - r, h.y - r, 2.0 * r, 2.0 * r), 90 * 16,
-                 90 * 16});
-            hop_bridges[h.bucket].append(QLineF(ix_l, h.y - r, ix_r, h.y - r));
-            hop_arcs[h.bucket].push_back(
-                {QRectF(ix_r - r, h.y - r, 2.0 * r, 2.0 * r), 0, 90 * 16});
-          }
-          cur_x = arc_r;
-        }
-        i = j + 1;
-      }
-      if (h.x1 > cur_x + 1e-6) {
-        dst->append(QLineF(cur_x, h.y, h.x1, h.y));
-      }
-    }
-  } else if (draw_crossings && crossing_style_ == CrossingStyle::kGap &&
-             !vis_v.empty()) {
-    const double gap_r = std::clamp(4.0 / zoom_, 3.0, 7.0);
-    const double min_stub = 2.0 / zoom_;
-    std::sort(vis_h.begin(), vis_h.end(),
+  if (draw_crossings && !vis_v_.empty()) {
+    const double fade_len = std::clamp(7.0 / zoom_, 3.5, 11.0);
+    constexpr int kMinFadeAlpha = 16;
+    std::sort(vis_h_.begin(), vis_h_.end(),
               [](const VisHSeg& a, const VisHSeg& b) { return a.y < b.y; });
-    std::vector<std::pair<double, double>> gaps;
-    std::vector<std::pair<double, double>> merged;
-    for (const VisVSeg& v : vis_v) {
+    for (const VisVSeg& v : vis_v_) {
       QVector<QLineF>* dst = bucket_lines(v.bucket);
-      if (v.y1 - v.y0 <= 2.0 * gap_r || vis_h.empty()) {
+      if (v.y1 - v.y0 <= 1e-3 || vis_h_.empty()) {
         dst->append(QLineF(v.x, v.y0, v.x, v.y1));
         continue;
       }
       const bool v_hi = is_hi_bucket(v.bucket);
-      gaps.clear();
+      cross_ys_.clear();
       const auto it0 = std::upper_bound(
-          vis_h.begin(), vis_h.end(), v.y0 + 1e-3,
+          vis_h_.begin(), vis_h_.end(), v.y0 + 1e-3,
           [](double val, const VisHSeg& h) { return val < h.y; });
-      for (auto it = it0; it != vis_h.end() && it->y < v.y1 - 1e-3; ++it) {
+      for (auto it = it0; it != vis_h_.end() && it->y < v.y1 - 1e-3; ++it) {
         if (it->src == v.src && it->sp == v.sp) {
           continue;
         }
@@ -3291,101 +3270,135 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
           continue;
         }
         if (it->x0 + 1e-3 < v.x && v.x < it->x1 - 1e-3) {
-          gaps.emplace_back(std::max(v.y0, it->y - gap_r),
-                            std::min(v.y1, it->y + gap_r));
+          cross_ys_.push_back(it->y);
         }
       }
-      if (gaps.empty()) {
+      if (cross_ys_.empty()) {
         dst->append(QLineF(v.x, v.y0, v.x, v.y1));
         continue;
       }
-      std::sort(gaps.begin(), gaps.end());
-      merged.clear();
-      merged.reserve(gaps.size());
-      for (const auto& g : gaps) {
-        if (merged.empty() || g.first > merged.back().second + min_stub) {
-          merged.push_back(g);
-        } else {
-          merged.back().second = std::max(merged.back().second, g.second);
+      std::sort(cross_ys_.begin(), cross_ys_.end());
+      std::size_t write = 0;
+      for (double cy : cross_ys_) {
+        if (write == 0 || cy - cross_ys_[write - 1] > 1e-3) {
+          cross_ys_[write++] = cy;
         }
       }
+      cross_ys_.resize(write);
+
+      auto emit_gap_subseg = [&](double seg_y0, double seg_y1) {
+        const double len = seg_y1 - seg_y0;
+        if (len <= 1e-6) {
+          return;
+        }
+        const bool fade_top = (seg_y0 > v.y0 + 1e-6);
+        const bool fade_bot = (seg_y1 < v.y1 - 1e-6);
+        const double fl =
+            (fade_top && fade_bot)
+                ? std::min(fade_len, len * 0.5)
+                : ((fade_top || fade_bot) ? std::min(fade_len, len) : 0.0);
+        const double solid_y0 = seg_y0 + (fade_top ? fl : 0.0);
+        const double solid_y1 = seg_y1 - (fade_bot ? fl : 0.0);
+        const int start_alpha =
+            (fade_top && fade_bot && fl < fade_len)
+                ? (kMinFadeAlpha +
+                   static_cast<int>(
+                       std::lround((255 - kMinFadeAlpha) * (fl / fade_len))))
+                : 255;
+        if (solid_y1 > solid_y0 + 1e-6) {
+          dst->append(QLineF(v.x, solid_y0, v.x, solid_y1));
+        }
+        if (fade_top && fl > 1e-6) {
+          gap_fades_[v.bucket].push_back({v.x, solid_y0, seg_y0, start_alpha});
+          ++total_gap_fades;
+        }
+        if (fade_bot && fl > 1e-6) {
+          gap_fades_[v.bucket].push_back({v.x, solid_y1, seg_y1, start_alpha});
+          ++total_gap_fades;
+        }
+      };
       double cur_y = v.y0;
-      for (const auto& g : merged) {
-        if (g.first > cur_y + 1e-6) {
-          dst->append(QLineF(v.x, cur_y, v.x, g.first));
-        }
-        cur_y = std::max(cur_y, g.second);
+      for (double cy : cross_ys_) {
+        emit_gap_subseg(cur_y, cy);
+        cur_y = cy;
       }
-      if (v.y1 > cur_y + 1e-6) {
-        dst->append(QLineF(v.x, cur_y, v.x, v.y1));
-      }
+      emit_gap_subseg(cur_y, v.y1);
     }
   }
 
-  std::vector<QRectF> vis_block_rects;
-  auto draw_bucket_hops = [&](int bucket, const QPen& line_pen) {
-    if (hop_arcs[bucket].empty() && hop_bridges[bucket].isEmpty()) {
+  auto draw_bucket_gap_fades = [&](int bucket, const QPen& line_pen) {
+    const auto& caps = gap_fades_[bucket];
+    if (caps.empty()) {
       return;
     }
-    const bool check_block_overlap =
-        is_hi_bucket(bucket) && !vis_block_rects.empty();
-    auto overlaps_any_block = [&](const QRectF& query) {
-      if (!check_block_overlap) {
-        return false;
-      }
-      for (const QRectF& br : vis_block_rects) {
-        if (br.intersects(query)) {
-          return true;
-        }
-      }
-      return false;
-    };
-    QPen halo_pen(QColor(246, 248, 251), line_pen.widthF() + 2.6, Qt::SolidLine,
-                  Qt::FlatCap);
-    halo_pen.setCosmetic(true);
-    painter.setPen(halo_pen);
-    if (!check_block_overlap) {
-      for (const HopArc& arc : hop_arcs[bucket]) {
-        painter.drawArc(arc.rect, arc.start_deg16, arc.span_deg16);
-      }
-      if (!hop_bridges[bucket].isEmpty()) {
-        painter.drawLines(hop_bridges[bucket]);
+    const QColor base_color = line_pen.color();
+    QPen fade_pen(line_pen);
+    fade_pen.setStyle(Qt::SolidLine);
+    fade_pen.setCapStyle(Qt::FlatCap);
+    if (total_gap_fades <= 300) {
+      constexpr int kMinFadeAlpha = 16;
+      QColor c_start = base_color;
+      QColor c_mid = base_color;
+      QColor c_end = base_color;
+      c_end.setAlpha(kMinFadeAlpha);
+      for (const GapFadeCap& cap : caps) {
+        const int mid_alpha =
+            kMinFadeAlpha + static_cast<int>(std::lround(
+                                (cap.start_alpha - kMinFadeAlpha) * 0.32));
+        c_start.setAlpha(cap.start_alpha);
+        c_mid.setAlpha(mid_alpha);
+        QLinearGradient grad(cap.x, cap.solid_y, cap.x, cap.fade_y);
+        grad.setColorAt(0.0, c_start);
+        grad.setColorAt(0.5, c_mid);
+        grad.setColorAt(1.0, c_end);
+        fade_pen.setBrush(grad);
+        painter.setPen(fade_pen);
+        painter.drawLine(QLineF(cap.x, cap.solid_y, cap.x, cap.fade_y));
       }
     } else {
-      const double halo_half_w =
-          (line_pen.widthF() + 2.6) * 0.5 / std::max(zoom_, 0.05);
-      for (const HopArc& arc : hop_arcs[bucket]) {
-        if (!overlaps_any_block(arc.rect.adjusted(-halo_half_w, -halo_half_w,
-                                                  halo_half_w, halo_half_w))) {
-          painter.drawArc(arc.rect, arc.start_deg16, arc.span_deg16);
+      constexpr std::array<qreal, 3> kTierFracs = {0.62, 0.34, 0.12};
+      constexpr std::array<int, 4> kAlphaReps = {255, 192, 128, 64};
+      constexpr qreal kMinFadeAlphaF = 16.0 / 255.0;
+      for (auto& grp : gap_tiers_) {
+        for (auto& tier : grp) {
+          tier.clear();
         }
       }
-      for (const QLineF& bridge : hop_bridges[bucket]) {
-        const QRectF brect(
-            std::min(bridge.x1(), bridge.x2()) - halo_half_w,
-            bridge.y1() - halo_half_w,
-            std::abs(bridge.x2() - bridge.x1()) + 2.0 * halo_half_w,
-            2.0 * halo_half_w);
-        if (!overlaps_any_block(brect)) {
-          painter.drawLine(bridge);
+      for (const GapFadeCap& cap : caps) {
+        const int grp = (cap.start_alpha >= 224)
+                            ? 0
+                            : ((cap.start_alpha >= 160)
+                                   ? 1
+                                   : ((cap.start_alpha >= 96) ? 2 : 3));
+        const double dy = (cap.fade_y - cap.solid_y) / 3.0;
+        const double y1 = cap.solid_y + dy;
+        const double y2 = cap.solid_y + 2.0 * dy;
+        gap_tiers_[grp][0].append(QLineF(cap.x, cap.solid_y, cap.x, y1));
+        gap_tiers_[grp][1].append(QLineF(cap.x, y1, cap.x, y2));
+        gap_tiers_[grp][2].append(QLineF(cap.x, y2, cap.x, cap.fade_y));
+      }
+      for (std::size_t g = 0; g < 4; ++g) {
+        for (std::size_t i = 0; i < 3; ++i) {
+          if (gap_tiers_[g][i].isEmpty()) {
+            continue;
+          }
+          QColor c = base_color;
+          c.setAlphaF(std::max(kMinFadeAlphaF,
+                               (kAlphaReps[g] / 255.0) * kTierFracs[i]));
+          fade_pen.setColor(c);
+          painter.setPen(fade_pen);
+          painter.drawLines(gap_tiers_[g][i]);
         }
       }
-    }
-    painter.setPen(line_pen);
-    for (const HopArc& arc : hop_arcs[bucket]) {
-      painter.drawArc(arc.rect, arc.start_deg16, arc.span_deg16);
-    }
-    if (!hop_bridges[bucket].isEmpty()) {
-      painter.drawLines(hop_bridges[bucket]);
     }
   };
 
   auto draw_arrows_filtered = [&](bool highlighted_only) {
-    if (!draw_arrows || arrows.empty()) {
+    if (!draw_arrows || arrows_.empty()) {
       return;
     }
     bool has_any = false;
-    for (const ArrowHead& ah : arrows) {
+    for (const ArrowHead& ah : arrows_) {
       if (is_hi_bucket(ah.bucket) == highlighted_only) {
         has_any = true;
         break;
@@ -3396,19 +3409,21 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
     }
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.setPen(Qt::NoPen);
-    const double a_len = 7.5 / std::clamp(zoom_, 0.5, 1.5);
-    const double a_half_w = 3.2 / std::clamp(zoom_, 0.5, 1.5);
-    for (const ArrowHead& ah : arrows) {
+    const double a_len = std::min(8.0, kDemoMinDstStub - 2.0);
+    const double a_half_w = a_len * 0.55;
+    const double tip_inset =
+        highlighted_only ? 0.0 : std::min(0.6 / std::max(zoom_, 0.05), 1.2);
+    for (const ArrowHead& ah : arrows_) {
       if (is_hi_bucket(ah.bucket) != highlighted_only) {
         continue;
       }
       switch (ah.bucket) {
         case 0:
-          painter.setBrush(QColor(30, 78, 140));
+          painter.setBrush(QColor(0, 0, 0));
           break;
         case 1:
           painter.setBrush(highlight_fallback_ ? QColor(230, 126, 34)
-                                               : QColor(30, 78, 140));
+                                               : QColor(0, 0, 0));
           break;
         case 2:
           painter.setBrush(QColor(0, 120, 215));
@@ -3417,16 +3432,21 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
           painter.setBrush(highlight_fallback_ ? QColor(230, 126, 34)
                                                : QColor(0, 120, 215));
           break;
+        case 6:
+          painter.setBrush(QColor(115, 134, 158));
+          break;
         default:
           painter.setBrush(QColor(220, 38, 38));
           break;
       }
-      const double bx = ah.x - ah.dx * a_len;
-      const double by = ah.y - ah.dy * a_len;
+      const double tx = ah.x - ah.dx * tip_inset;
+      const double ty = ah.y - ah.dy * tip_inset;
+      const double bx = tx - ah.dx * a_len;
+      const double by = ty - ah.dy * a_len;
       const double px = -ah.dy * a_half_w;
       const double py = ah.dx * a_half_w;
       QPolygonF tri;
-      tri << QPointF(ah.x, ah.y) << QPointF(bx + px, by + py)
+      tri << QPointF(tx, ty) << QPointF(bx + px, by + py)
           << QPointF(bx - px, by - py);
       painter.drawPolygon(tri);
     }
@@ -3484,6 +3504,12 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
     }
   };
 
+  if (draw_crossings && (!gap_fades_[0].empty() || !gap_fades_[1].empty() ||
+                         !gap_fades_[4].empty())) {
+    draw_bucket_gap_fades(0, valid_pen);
+    draw_bucket_gap_fades(1, display_pen);
+    draw_bucket_gap_fades(4, warn_pen);
+  }
   if (!valid_segs.isEmpty()) {
     painter.setPen(valid_pen);
     painter.drawLines(valid_segs);
@@ -3500,18 +3526,8 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
     painter.setPen(warn_pen);
     painter.drawLines(warn_segs);
   }
-  if (draw_crossings && crossing_style_ == CrossingStyle::kHop &&
-      (!hop_arcs[0].empty() || !hop_arcs[1].empty() || !hop_arcs[4].empty() ||
-       !hop_bridges[0].isEmpty() || !hop_bridges[1].isEmpty() ||
-       !hop_bridges[4].isEmpty())) {
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    draw_bucket_hops(0, valid_pen);
-    draw_bucket_hops(1, display_pen);
-    draw_bucket_hops(4, warn_pen);
-    painter.setRenderHint(QPainter::Antialiasing, false);
-  }
   draw_arrows_filtered(false);
-  draw_solder_list(normal_vis_conn_ids, QColor(30, 78, 140));
+  draw_solder_list(normal_vis_conn_ids, QColor(0, 0, 0));
 
   const auto vis_ids = view.QueryBlocks(vp);
   visible_block_count_ = vis_ids.size();
@@ -3528,7 +3544,14 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
   const QBrush obs_brush(QColor(255, 243, 232));
   const QBrush sel_block_brush(QColor(227, 241, 255));
   const QBrush low_block_brush(QColor(186, 200, 218));
-  const QBrush pin_brush(QColor(46, 64, 87));
+  QPen port_chev_pen(QColor(0, 0, 0), std::max(1.3, 2.2 * zoom_), Qt::SolidLine,
+                     Qt::RoundCap, Qt::MiterJoin);
+  port_chev_pen.setMiterLimit(4.0);
+  port_chev_pen.setCosmetic(true);
+  QPen hot_chev_pen(QColor(0, 168, 107), std::max(1.8, 2.8 * zoom_),
+                    Qt::SolidLine, Qt::RoundCap, Qt::MiterJoin);
+  hot_chev_pen.setMiterLimit(4.0);
+  hot_chev_pen.setCosmetic(true);
 
   QFont label_font = painter.font();
   label_font.setPixelSize(11);
@@ -3572,6 +3595,47 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
                                   : (is_obstacle ? obs_brush : block_brush));
         painter.drawRect(r);
       } else {
+        const auto cpit = connected_pins_by_block_.find(id);
+        const std::vector<localroute::Id>* connected_pins_ptr =
+            cpit == connected_pins_by_block_.end() ? nullptr : &cpit->second;
+        const double chev_scale = 1.0 / std::clamp(zoom_, 0.65, 1.0);
+        const double chev_len = 5.5 * chev_scale;
+        const double chev_half_w = 5.5 * chev_scale;
+        for (const auto& p : b.pins) {
+          const bool connected =
+              connected_pins_ptr != nullptr &&
+              std::find(connected_pins_ptr->begin(), connected_pins_ptr->end(),
+                        p.id) != connected_pins_ptr->end();
+          if (connected) {
+            continue;
+          }
+          const auto pt = PinPos(b, p.id);
+          const bool is_hot =
+              (hover_pin_.valid && hover_pin_.block_id == id &&
+               hover_pin_.pin_id == p.id) ||
+              (drag_kind_ == DragKind::kWiring && wire_src_.block_id == id &&
+               wire_src_.pin_id == p.id);
+          const PinSide side = ClassifyPinSide(p);
+          const localroute::Point out = PinOutwardNormal(side);
+          const double tx = -out.y;
+          const double ty = out.x;
+          QPointF chev[3];
+          if (IsInputPinSide(side)) {
+            chev[0] = QPointF(pt.x + out.x * chev_len + tx * chev_half_w,
+                              pt.y + out.y * chev_len + ty * chev_half_w);
+            chev[1] = QPointF(pt.x, pt.y);
+            chev[2] = QPointF(pt.x + out.x * chev_len - tx * chev_half_w,
+                              pt.y + out.y * chev_len - ty * chev_half_w);
+          } else {
+            chev[0] = QPointF(pt.x + tx * chev_half_w, pt.y + ty * chev_half_w);
+            chev[1] = QPointF(pt.x + out.x * chev_len, pt.y + out.y * chev_len);
+            chev[2] = QPointF(pt.x - tx * chev_half_w, pt.y - ty * chev_half_w);
+          }
+          painter.setBrush(Qt::NoBrush);
+          painter.setPen(is_hot ? hot_chev_pen : port_chev_pen);
+          painter.drawPolyline(chev, 3);
+        }
+
         painter.setPen(selected ? sel_block_pen
                                 : (is_obstacle ? obs_pen : block_pen));
         painter.setBrush(selected ? sel_block_brush
@@ -3581,21 +3645,28 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
         painter.drawText(
             r, Qt::AlignCenter,
             is_obstacle ? QString("Obs%1").arg(id) : QString("B%1").arg(id));
+
         for (const auto& p : b.pins) {
-          const auto pt = PinPos(b, p.id);
+          const bool connected =
+              connected_pins_ptr != nullptr &&
+              std::find(connected_pins_ptr->begin(), connected_pins_ptr->end(),
+                        p.id) != connected_pins_ptr->end();
+          if (!connected) {
+            continue;
+          }
           const bool is_hot =
               (hover_pin_.valid && hover_pin_.block_id == id &&
                hover_pin_.pin_id == p.id) ||
               (drag_kind_ == DragKind::kWiring && wire_src_.block_id == id &&
                wire_src_.pin_id == p.id);
           if (is_hot) {
-            painter.setPen(QPen(QColor(255, 255, 255), 1.5));
+            const auto pt = PinPos(b, p.id);
+            QPen hot_ring(QColor(255, 255, 255), 1.4);
+            hot_ring.setCosmetic(true);
+            painter.setPen(hot_ring);
             painter.setBrush(QColor(0, 168, 107));
-            painter.drawEllipse(QPointF(pt.x, pt.y), 5.2, 5.2);
-          } else {
-            painter.setPen(QPen(QColor(255, 255, 255), 1.0));
-            painter.setBrush(pin_brush);
-            painter.drawEllipse(QPointF(pt.x, pt.y), 3.2, 3.2);
+            const double hot_r = 4.2 * chev_scale;
+            painter.drawEllipse(QPointF(pt.x, pt.y), hot_r, hot_r);
           }
         }
       }
@@ -3603,6 +3674,12 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
   }
 
   painter.setRenderHint(QPainter::Antialiasing, high_detail);
+  if (draw_crossings && (!gap_fades_[2].empty() || !gap_fades_[3].empty() ||
+                         !gap_fades_[5].empty())) {
+    draw_bucket_gap_fades(2, hi_valid_pen);
+    draw_bucket_gap_fades(3, hi_display_pen);
+    draw_bucket_gap_fades(5, hi_warn_pen);
+  }
   if (!hi_valid_segs.isEmpty()) {
     painter.setPen(hi_valid_pen);
     painter.drawLines(hi_valid_segs);
@@ -3618,20 +3695,6 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
   if (!hi_warn_segs.isEmpty()) {
     painter.setPen(hi_warn_pen);
     painter.drawLines(hi_warn_segs);
-  }
-  if (draw_crossings && crossing_style_ == CrossingStyle::kHop &&
-      (!hop_arcs[2].empty() || !hop_arcs[3].empty() || !hop_arcs[5].empty() ||
-       !hop_bridges[2].isEmpty() || !hop_bridges[3].isEmpty() ||
-       !hop_bridges[5].isEmpty())) {
-    vis_block_rects.reserve(vis_ids.size());
-    for (localroute::Id id : vis_ids) {
-      const auto& br = view.block(id).rect;
-      vis_block_rects.emplace_back(br.l, br.t, br.r - br.l, br.b - br.t);
-    }
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    draw_bucket_hops(2, hi_valid_pen);
-    draw_bucket_hops(3, hi_display_pen);
-    draw_bucket_hops(5, hi_warn_pen);
   }
   draw_arrows_filtered(true);
   draw_solder_list(hi_vis_conn_ids, QColor(0, 120, 215));
@@ -3718,21 +3781,16 @@ void CanvasWidget::DrawHud(QPainter* painter) {
   painter->setPen(QColor(235, 242, 250));
 
   const char* mode_str = (mode_ == RouteMode::kAsync) ? "Async" : "Sync";
-  const char* cross_str =
-      (crossing_style_ == CrossingStyle::kHop)
-          ? "Hop"
-          : ((crossing_style_ == CrossingStyle::kGap) ? "Gap" : "None");
   const char* nudge_str = channel_nudging_ ? "ON" : "OFF";
+  const int zoom_pct = static_cast<int>(std::lround(zoom_ * 100.0));
   const QString lines[6] = {
       QString("Scale       : %1 blocks / %2 conns")
           .arg(current_block_count_)
           .arg(current_conn_count_),
-      QString("Mode        : %1 | Cross: %2 | Nudge: %3")
-          .arg(mode_str)
-          .arg(cross_str)
-          .arg(nudge_str),
-      QString("FPS / Zoom  : %1 fps | %2x")
+      QString("Mode        : %1 | Nudge: %2").arg(mode_str).arg(nudge_str),
+      QString("FPS / Zoom  : %1 fps | %2% (%3x)")
           .arg(current_fps_, 0, 'f', 1)
+          .arg(zoom_pct)
           .arg(zoom_, 0, 'f', 2),
       QString("Route Time  : %1 ms (P99: %2 ms)")
           .arg(route_time_ms_, 0, 'f', 3)

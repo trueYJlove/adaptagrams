@@ -75,6 +75,10 @@ struct Config {
   double cell = 256.0;
   double padding = 250.0;
   double buffer = 8.0;
+  double pin_stub = 0.0;
+  double min_dst_stub = 0.0;
+  double tight_clearance = 3.0;
+  double min_track_gap = 4.0;
   double penalty = 50.0;
   double nudge_distance = 12.0;
   double max_nudge_distance = 36.0;
@@ -139,6 +143,7 @@ struct Request {
   bool nudge = false;
   Profile* profile = nullptr;
   const std::vector<OccupiedSegment>* occupied_wires = nullptr;
+  bool occupied_hard = false;
 };
 
 // Custom solver extension point. A single LocalRouteSolver instance may be

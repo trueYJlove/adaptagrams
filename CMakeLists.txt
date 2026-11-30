@@ -70,6 +70,9 @@ if(LOCALROUTE_BUILD_TESTS)
         AsyncTailNudgeNoStall
         AsyncRemovePinAndException
         AutoRouteKeepsNeighborsUntouched
+        PinStubLeadInAndGracefulFallback
+        MinDstStubArrowClearance
+        TightCorridorNudgeAndDetour
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

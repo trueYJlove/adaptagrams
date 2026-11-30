@@ -6,6 +6,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -66,17 +67,21 @@ class LocalOrthogonalRouter {
                          const std::vector<Id>& highlight = {}) const;
 
  private:
-  Route SolveOne(const Conn& conn, bool settled, bool force_auto_route = false,
-                 bool allow_congestion = false) const;
+  Route SolveOne(
+      const Conn& conn, bool settled, bool force_auto_route = false,
+      bool allow_congestion = false,
+      const std::vector<OccupiedSegment>* hard_avoid = nullptr) const;
   void Mark(Id id);
-  void Publish(Id id, Route route);
-  bool ValidateAndSimplifyRoute(const Conn& conn,
-                                std::vector<Point>* points) const;
+  void Publish(Id id, Route route, bool keep_tight = false);
+  bool ValidateAndSimplifyRoute(const Conn& conn, std::vector<Point>* points,
+                                double third_party_clearance = -1.0) const;
   bool ValidateNudgedMiddleSegment(const Conn& conn,
                                    const std::vector<Point>& points,
-                                   std::size_t seg_index) const;
+                                   std::size_t seg_index,
+                                   double third_party_clearance = -1.0) const;
   std::vector<Id> ApplyChannelNudging(const std::vector<Id>& mutable_conns,
-                                      bool full_graph);
+                                      bool full_graph,
+                                      bool allow_detour = false);
 
   friend class AsyncLocalRouter;
   friend class ChannelNudger;
@@ -88,6 +93,7 @@ class LocalOrthogonalRouter {
   std::unordered_map<Id, Conn> conns_;
   std::unordered_map<Id, std::vector<Id>> adjacent_;
   std::unordered_map<Id, Route> routes_;
+  std::unordered_set<Id> tight_nudged_conns_;
   std::set<Id> dirty_;
 };
 

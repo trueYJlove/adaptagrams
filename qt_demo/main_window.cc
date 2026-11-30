@@ -11,6 +11,7 @@
 #include <QStatusBar>
 #include <QToolBar>
 #include <QVBoxLayout>
+#include <cmath>
 
 MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
     : QMainWindow(parent) {
@@ -34,6 +35,15 @@ MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
       "  color: #475569;"
       "  font-size: 12px;"
       "  font-weight: 500;"
+      "}"
+      "QLabel#zoomLabel {"
+      "  background: #eef2f7;"
+      "  border: 1px solid #cbd5e1;"
+      "  border-radius: 4px;"
+      "  padding: 0 8px;"
+      "  min-height: 26px;"
+      "  color: #1e293b;"
+      "  font-weight: 600;"
       "}"
       "QComboBox {"
       "  min-height: 26px;"
@@ -126,18 +136,6 @@ MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
   mode_combo_->setCurrentIndex(0);
   bar_layout->addWidget(mode_combo_);
 
-  bar_layout->addWidget(new QLabel("交叉:", bar_host));
-  crossing_combo_ = new QComboBox(bar_host);
-  crossing_combo_->addItem("跳线弧 (Hop)",
-                           static_cast<int>(CanvasWidget::CrossingStyle::kHop));
-  crossing_combo_->addItem("断口 (Gap)",
-                           static_cast<int>(CanvasWidget::CrossingStyle::kGap));
-  crossing_combo_->addItem("无 (None)",
-                           static_cast<int>(CanvasWidget::CrossingStyle::kNone));
-  crossing_combo_->setCurrentIndex(0);
-  crossing_combo_->setToolTip("Simulink 风格交叉线显示方式：跳线弧 / 断口 / 无");
-  bar_layout->addWidget(crossing_combo_);
-
   nudging_check_ = new QCheckBox("通道分轨", bar_host);
   nudging_check_->setChecked(true);
   nudging_check_->setToolTip("通道等距分轨 (Channel Nudging)");
@@ -145,7 +143,8 @@ MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
 
   highlight_fallback_check_ = new QCheckBox("兜底高亮", bar_host);
   highlight_fallback_check_->setChecked(false);
-  highlight_fallback_check_->setToolTip("以橙色高亮 DisplayOnly 兜底线 (Debug)");
+  highlight_fallback_check_->setToolTip(
+      "以橙色高亮 DisplayOnly 兜底线 (Debug)");
   bar_layout->addWidget(highlight_fallback_check_);
 
   add_divider();
@@ -170,12 +169,18 @@ MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
   add_divider();
 
   // Group 4: 视图与导出
+  zoom_label_ = new QLabel("缩放 100%", bar_host);
+  zoom_label_->setObjectName("zoomLabel");
+  zoom_label_->setMinimumWidth(78);
+  zoom_label_->setAlignment(Qt::AlignCenter);
+  zoom_label_->setToolTip("当前画布缩放比例（范围 5% ~ 400%）");
   auto* fit_btn = new QPushButton("适应全图", bar_host);
   fit_btn->setToolTip("缩放并居中显示全部图元 (F)");
   auto* reset_btn = new QPushButton("100%", bar_host);
   reset_btn->setToolTip("恢复局部 100% 视角 (R)");
   auto* export_svg_btn = new QPushButton("导出 SVG", bar_host);
   export_svg_btn->setToolTip("将当前视口布线导出为 SVG 矢量图");
+  bar_layout->addWidget(zoom_label_);
   bar_layout->addWidget(fit_btn);
   bar_layout->addWidget(reset_btn);
   bar_layout->addWidget(export_svg_btn);
@@ -189,8 +194,6 @@ MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
   connect(clear_btn, &QPushButton::clicked, this, &MainWindow::OnClearCanvas);
   connect(mode_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
           this, &MainWindow::OnModeChanged);
-  connect(crossing_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
-          this, &MainWindow::OnCrossingStyleChanged);
   connect(nudging_check_, &QCheckBox::toggled, canvas_,
           &CanvasWidget::SetEnableChannelNudging);
   connect(highlight_fallback_check_, &QCheckBox::toggled, canvas_,
@@ -324,12 +327,6 @@ void MainWindow::OnModeChanged(int index) {
   canvas_->SetRouteMode(m);
 }
 
-void MainWindow::OnCrossingStyleChanged(int index) {
-  const auto style = static_cast<CanvasWidget::CrossingStyle>(
-      crossing_combo_->itemData(index).toInt());
-  canvas_->SetCrossingStyle(style);
-}
-
 void MainWindow::OnExportSvgClicked() {
   const QString path = QFileDialog::getSaveFileName(
       this, "导出当前视口 SVG", "viewport_routes.svg", "SVG Files (*.svg)");
@@ -364,9 +361,9 @@ void MainWindow::SyncInspectorFromSelection() {
   make_obs_btn_->setEnabled(single);
   clear_wires_btn_->setEnabled(single);
   delete_sel_btn_->setEnabled(canvas_->selected_block_count() > 0 ||
-                              canvas_->has_selected_conn());
+                              canvas_->selected_conn_count() > 0);
   auto_route_btn_->setEnabled(canvas_->selected_block_count() > 0 ||
-                              canvas_->has_selected_conn());
+                              canvas_->selected_conn_count() > 0);
 
   if (single) {
     sel_title_label_->setText(QString("已选中: Block #%1").arg(bid));
@@ -377,8 +374,11 @@ void MainWindow::SyncInspectorFromSelection() {
   } else if (canvas_->selected_block_count() > 1) {
     sel_title_label_->setText(
         QString("已框选 %1 个模块").arg(canvas_->selected_block_count()));
-  } else if (canvas_->has_selected_conn()) {
+  } else if (canvas_->selected_conn_count() == 1) {
     sel_title_label_->setText("已选中 1 条连线 (可按 Del 删除)");
+  } else if (canvas_->selected_conn_count() > 1) {
+    sel_title_label_->setText(QString("已框选 %1 条连线 (可按 Del 删除 / 整理)")
+                                  .arg(canvas_->selected_conn_count()));
   } else {
     sel_title_label_->setText("未选中模块（请点击画布模块或从左侧拖入）");
   }
@@ -392,10 +392,16 @@ void MainWindow::UpdateStatusSummary() {
   if (redo_btn_) {
     redo_btn_->setEnabled(canvas_->can_redo());
   }
+  const int zoom_pct = static_cast<int>(std::lround(canvas_->zoom() * 100.0));
+  if (zoom_label_) {
+    zoom_label_->setText(QString("缩放 %1%").arg(zoom_pct));
+  }
   statusBar()->showMessage(
       QString("滚轮缩放 | 中键或空格+左键平移 | 悬停端口拖线 / Ctrl+线拖分叉 | "
-              "Ctrl+拖块复制 | Ctrl+Z/Y | Del 删除 | %1 模块 / %2 连线 | Route "
-              "%3 ms | Paint %4 ms")
+              "Ctrl+拖块复制 | Ctrl+Z/Y | Del 删除 | 缩放 %1% | %2 模块 / %3 "
+              "连线 | "
+              "Route %4 ms | Paint %5 ms")
+          .arg(zoom_pct)
           .arg(canvas_->block_count())
           .arg(canvas_->conn_count())
           .arg(canvas_->last_route_ms(), 0, 'f', 3)

@@ -20,6 +20,7 @@ constexpr std::uint8_t kBlkDst = 4;
 constexpr std::uint8_t kBlkAny = kBlkOther | kBlkSrc | kBlkDst;
 constexpr std::uint8_t kEdgeBorder = 8;
 constexpr std::uint8_t kEdgeWireOccupied = 16;
+constexpr std::uint8_t kEdgePinStub = 32;
 
 constexpr int kDirDx[4] = {0, 0, -1, 1};
 constexpr int kDirDy[4] = {-1, 1, 0, 0};
@@ -273,12 +274,13 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       if (b_obs->id == q.conn.dst) {
         return bb;
       }
-      return b_obs->rect.Pad(
-          EffectiveObstacleBuffer(b_obs->rect, a, b, q.cfg.buffer));
+      return b_obs->rect.Pad(StubAwareObstacleBuffer(
+          b_obs->rect, a, b, dp->dirs, q.cfg.buffer, q.cfg.min_dst_stub));
     };
 
-    const bool check_wires = q.occupied_wires && !q.occupied_wires->empty() &&
-                             q.cfg.wire_overlap_penalty > 0.0;
+    const bool check_wires =
+        q.occupied_wires && !q.occupied_wires->empty() &&
+        (q.cfg.wire_overlap_penalty > 0.0 || q.occupied_hard);
     const double wire_match_eps = std::min(1.5, q.cfg.nudge_distance * 0.25);
 
     if (a.x == b.x || a.y == b.y) {
@@ -357,6 +359,63 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
     double max_x = std::max(a.x, b.x);
     double min_y = std::min(a.y, b.y);
     double max_y = std::max(a.y, b.y);
+    const double target_stub = q.cfg.pin_stub;
+    double stub_xs[4] = {};
+    int n_stub_x = 0;
+    double stub_ys[4] = {};
+    int n_stub_y = 0;
+    if (target_stub > q.cfg.buffer + 1e-6) {
+      auto push_pin_stubs = [&](Point pt, unsigned dirs) {
+        if (dirs & kLeft) {
+          const double vx = pt.x - target_stub;
+          xs.push_back(vx);
+          stub_xs[n_stub_x++] = vx;
+          min_x = std::min(min_x, vx);
+        }
+        if (dirs & kRight) {
+          const double vx = pt.x + target_stub;
+          xs.push_back(vx);
+          stub_xs[n_stub_x++] = vx;
+          max_x = std::max(max_x, vx);
+        }
+        if (dirs & kUp) {
+          const double vy = pt.y - target_stub;
+          ys.push_back(vy);
+          stub_ys[n_stub_y++] = vy;
+          min_y = std::min(min_y, vy);
+        }
+        if (dirs & kDown) {
+          const double vy = pt.y + target_stub;
+          ys.push_back(vy);
+          stub_ys[n_stub_y++] = vy;
+          max_y = std::max(max_y, vy);
+        }
+      };
+      push_pin_stubs(a, sp->dirs);
+      push_pin_stubs(b, dp->dirs);
+    }
+    if (q.cfg.min_dst_stub > 0.0) {
+      if (dp->dirs & kLeft) {
+        const double vx = b.x - q.cfg.min_dst_stub;
+        xs.push_back(vx);
+        min_x = std::min(min_x, vx);
+      }
+      if (dp->dirs & kRight) {
+        const double vx = b.x + q.cfg.min_dst_stub;
+        xs.push_back(vx);
+        max_x = std::max(max_x, vx);
+      }
+      if (dp->dirs & kUp) {
+        const double vy = b.y - q.cfg.min_dst_stub;
+        ys.push_back(vy);
+        min_y = std::min(min_y, vy);
+      }
+      if (dp->dirs & kDown) {
+        const double vy = b.y + q.cfg.min_dst_stub;
+        ys.push_back(vy);
+        max_y = std::max(max_y, vy);
+      }
+    }
     for (const Block* b_obs : q.obstacles) {
       const Rect r = obs_rect(b_obs);
       xs.push_back(r.l);
@@ -511,6 +570,31 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       }
     }
 
+    if (n_stub_x > 0) {
+      for (int i = 0; i < n_stub_x; ++i) {
+        const int ix = FindCoordIndex(xs, stub_xs[i]);
+        if (ix >= 0 && ix < w && std::abs(xs[ix] - stub_xs[i]) <= 1e-6) {
+          for (int iy = 0; iy < h - 1; ++iy) {
+            edge_v[static_cast<size_t>(iy) * static_cast<size_t>(w) +
+                   static_cast<size_t>(ix)] |= kEdgePinStub;
+          }
+        }
+      }
+    }
+    if (n_stub_y > 0) {
+      for (int i = 0; i < n_stub_y; ++i) {
+        const int iy = FindCoordIndex(ys, stub_ys[i]);
+        if (iy >= 0 && iy < h && std::abs(ys[iy] - stub_ys[i]) <= 1e-6) {
+          std::uint8_t* row_ptr =
+              edge_h.data() +
+              static_cast<size_t>(iy) * static_cast<size_t>(w - 1);
+          for (int ix = 0; ix < w - 1; ++ix) {
+            row_ptr[ix] |= kEdgePinStub;
+          }
+        }
+      }
+    }
+
     if (check_wires) {
       for (const OccupiedSegment& occ : *q.occupied_wires) {
         if (occ.src_block == q.conn.src && occ.src_pin == q.conn.sp) {
@@ -615,7 +699,24 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
     const std::uint8_t src_escape_blk =
         same_block ? kBlkOther : static_cast<std::uint8_t>(kBlkOther | kBlkDst);
 
-    EntryTarget entries[4];
+    auto short_stub_penalty = [&](double dist) -> double {
+      if (target_stub <= q.cfg.buffer + 1e-6) {
+        return 0.0;
+      }
+      const double shortfall = target_stub - dist;
+      return (shortfall > 1e-6) ? (2.5 * shortfall + 8.0) : 0.0;
+    };
+
+    const double dst_target = std::max(target_stub, q.cfg.min_dst_stub);
+    auto dst_short_stub_penalty = [&](double dist) -> double {
+      if (dst_target <= q.cfg.buffer + 1e-6) {
+        return 0.0;
+      }
+      const double shortfall = dst_target - dist;
+      return (shortfall > 1e-6) ? (2.5 * shortfall + 8.0) : 0.0;
+    };
+
+    EntryTarget entries[8];
     int num_entries = 0;
     for (int d_out_idx = 0; d_out_idx < 4; ++d_out_idx) {
       if ((kDirMask[d_out_idx] & dp->dirs) == 0) {
@@ -625,6 +726,13 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       int cy = gy;
       double cost = 0.0;
       int steps = 0;
+      bool found_first = false;
+      int first_cx = -1;
+      int first_cy = -1;
+      int last_cx = -1;
+      int last_cy = -1;
+      double last_cost = 0.0;
+      double last_dist = 0.0;
       for (;;) {
         const int nx = cx + kDirDx[d_out_idx];
         const int ny = cy + kDirDy[d_out_idx];
@@ -636,7 +744,19 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
           break;
         }
         const std::uint8_t f = edge_flags(cx, cy, d_out_idx);
-        if (f & dst_escape_blk) {
+        if (q.occupied_hard && (f & kEdgeWireOccupied)) {
+          break;
+        }
+        if (found_first) {
+          if (f & kBlkAny) {
+            break;
+          }
+          const double next_dist =
+              std::abs(xs[nx] - b.x) + std::abs(ys[ny] - b.y);
+          if (next_dist > dst_target + 1e-6) {
+            break;
+          }
+        } else if (f & dst_escape_blk) {
           break;
         }
         cost += step_length(cx, cy, nx, ny) +
@@ -645,10 +765,39 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
         cy = ny;
         ++steps;
         if (!bb.Inside({xs[cx], ys[cy]})) {
-          entries[num_entries++] = {cx, cy, kOppIdx[d_out_idx], d_out_idx,
-                                    cost};
-          break;
+          const double dist = std::abs(xs[cx] - b.x) + std::abs(ys[cy] - b.y);
+          if (dist < q.cfg.min_dst_stub - 1e-6) {
+            continue;
+          }
+          if (!found_first) {
+            entries[num_entries++] = {cx, cy, kOppIdx[d_out_idx], d_out_idx,
+                                      cost + dst_short_stub_penalty(dist)};
+            if (dst_target <= q.cfg.buffer + 1e-6 ||
+                dist >= dst_target - 1e-6) {
+              break;
+            }
+            found_first = true;
+            first_cx = cx;
+            first_cy = cy;
+            last_cx = cx;
+            last_cy = cy;
+            last_cost = cost;
+            last_dist = dist;
+          } else {
+            last_cx = cx;
+            last_cy = cy;
+            last_cost = cost;
+            last_dist = dist;
+            if (dist >= dst_target - 1e-6) {
+              break;
+            }
+          }
         }
+      }
+      if (found_first && (last_cx != first_cx || last_cy != first_cy)) {
+        entries[num_entries++] = {
+            last_cx, last_cy, kOppIdx[d_out_idx], d_out_idx,
+            last_cost + dst_short_stub_penalty(last_dist)};
       }
     }
     if (num_entries == 0) {
@@ -691,6 +840,20 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
         }
       };
 
+      auto push_escaped_start = [&](int ex, int ey, int d0, double escape_cost,
+                                    double dist) {
+        const double total_cost = escape_cost + short_stub_penalty(dist);
+        const std::int32_t s0 = ((ey * w + ex) << 2) | d0;
+        const double heuristic =
+            std::abs(xs[ex] - b.x) + std::abs(ys[ey] - b.y) +
+            MinRemainingBends(xs[ex], ys[ey], b, d0, dp->dirs) * q.cfg.penalty;
+        const double c_bias = corridor_weight > 0.0
+                                  ? corridor_weight * perp_dist(xs[ex], ys[ey])
+                                  : 0.0;
+        push_start(s0, total_cost,
+                   total_cost + heuristic_weight * heuristic + c_bias);
+      };
+
       for (int d0 = 0; d0 < 4; ++d0) {
         if ((kDirMask[d0] & sp->dirs) == 0) {
           continue;
@@ -699,6 +862,13 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
         int cy = sy;
         double cost = 0.0;
         int steps = 0;
+        bool found_first = false;
+        int first_cx = -1;
+        int first_cy = -1;
+        int last_cx = -1;
+        int last_cy = -1;
+        double last_cost = 0.0;
+        double last_dist = 0.0;
         for (;;) {
           const int nx = cx + kDirDx[d0];
           const int ny = cy + kDirDy[d0];
@@ -710,7 +880,19 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
             break;
           }
           const std::uint8_t f = edge_flags(cx, cy, d0);
-          if (f & src_escape_blk) {
+          if (q.occupied_hard && (f & kEdgeWireOccupied)) {
+            break;
+          }
+          if (found_first) {
+            if (f & kBlkAny) {
+              break;
+            }
+            const double next_dist =
+                std::abs(xs[nx] - a.x) + std::abs(ys[ny] - a.y);
+            if (next_dist > target_stub + 1e-6) {
+              break;
+            }
+          } else if (f & src_escape_blk) {
             break;
           }
           cost += step_length(cx, cy, nx, ny) +
@@ -719,18 +901,33 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
           cy = ny;
           ++steps;
           if (!aa.Inside({xs[cx], ys[cy]})) {
-            const std::int32_t s0 = ((cy * w + cx) << 2) | d0;
-            const double heuristic =
-                std::abs(xs[cx] - b.x) + std::abs(ys[cy] - b.y) +
-                MinRemainingBends(xs[cx], ys[cy], b, d0, dp->dirs) *
-                    q.cfg.penalty;
-            const double c_bias =
-                corridor_weight > 0.0
-                    ? corridor_weight * perp_dist(xs[cx], ys[cy])
-                    : 0.0;
-            push_start(s0, cost, cost + heuristic_weight * heuristic + c_bias);
-            break;
+            const double dist = std::abs(xs[cx] - a.x) + std::abs(ys[cy] - a.y);
+            if (!found_first) {
+              push_escaped_start(cx, cy, d0, cost, dist);
+              if (target_stub <= q.cfg.buffer + 1e-6 ||
+                  dist >= target_stub - 1e-6) {
+                break;
+              }
+              found_first = true;
+              first_cx = cx;
+              first_cy = cy;
+              last_cx = cx;
+              last_cy = cy;
+              last_cost = cost;
+              last_dist = dist;
+            } else {
+              last_cx = cx;
+              last_cy = cy;
+              last_cost = cost;
+              last_dist = dist;
+              if (dist >= target_stub - 1e-6) {
+                break;
+              }
+            }
           }
+        }
+        if (found_first && (last_cx != first_cx || last_cy != first_cy)) {
+          push_escaped_start(last_cx, last_cy, d0, last_cost, last_dist);
         }
       }
 
@@ -795,7 +992,7 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
             continue;
           }
           const std::uint8_t f = edge_flags(ix, iy, d);
-          if (f & kBlkAny) {
+          if ((f & kBlkAny) || (q.occupied_hard && (f & kEdgeWireOccupied))) {
             continue;
           }
 
@@ -808,6 +1005,7 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
               cur.g + step_length(ix, iy, nx, ny) +
               (d != cur_dir ? q.cfg.penalty : 0.0) +
               ((f & kEdgeBorder) ? 1e-4 : 0.0) +
+              ((f & kEdgePinStub) ? 1e-5 : 0.0) +
               ((f & kEdgeWireOccupied) ? q.cfg.wire_overlap_penalty : 0.0);
           if (ws.visited_stamp[ns] != stamp || ng < ws.g_cost[ns]) {
             ws.visited_stamp[ns] = stamp;
@@ -840,10 +1038,12 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
     std::int32_t best_goal_parent = -1;
     bool pass1_budget_exhausted = false;
     // Pass 1: exact admissible A* with tight cap (preserves channel centering).
-    bool goal_found = run_a_star(1.0, 0.0, truncated_window ? 800u : 2500u,
-                                 &best_goal_parent, &pass1_budget_exhausted);
+    const unsigned pass1_cap =
+        q.occupied_hard ? 800u : (truncated_window ? 800u : 2500u);
+    bool goal_found = run_a_star(1.0, 0.0, pass1_cap, &best_goal_parent,
+                                 &pass1_budget_exhausted);
     // Pass 2: gentle corridor-guided weighted A* fallback on same grid.
-    if (!goal_found && pass1_budget_exhausted) {
+    if (!goal_found && pass1_budget_exhausted && !q.occupied_hard) {
       bool pass2_budget_exhausted = false;
       goal_found = run_a_star(1.15, truncated_window ? 0.02 : 0.0, 20000u,
                               &best_goal_parent, &pass2_budget_exhausted);

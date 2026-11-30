@@ -355,6 +355,15 @@ std::vector<OccupiedSegment> CollectOccupiedForBlocks(
   return out;
 }
 
+bool DstStubOk(const std::vector<Point>& p, double min_dst_stub) {
+  if (min_dst_stub <= 0.0 || p.size() <= 2) {
+    return true;
+  }
+  const Point& u = p[p.size() - 2];
+  const Point& v = p.back();
+  return std::abs(v.x - u.x) + std::abs(v.y - u.y) >= min_dst_stub - 1e-6;
+}
+
 }  // namespace
 
 LocalOrthogonalRouter::LocalOrthogonalRouter(
@@ -363,7 +372,12 @@ LocalOrthogonalRouter::LocalOrthogonalRouter(
       index_(cfg.cell),
       solver_(solver ? std::move(solver) : LazyHananAStarSolver()) {
   if (!(cfg.cell >= 1.0 && cfg.padding > 0.0 && cfg.padding <= 1e5 &&
-        cfg.buffer >= 0.0 && cfg.buffer <= 1e4 && cfg.penalty > 0.0 &&
+        cfg.buffer >= 0.0 && cfg.buffer <= 1e4 && std::isfinite(cfg.pin_stub) &&
+        cfg.pin_stub >= 0.0 && cfg.pin_stub <= 1e4 &&
+        std::isfinite(cfg.min_dst_stub) && cfg.min_dst_stub >= 0.0 &&
+        cfg.min_dst_stub <= 1e4 && std::isfinite(cfg.tight_clearance) &&
+        cfg.tight_clearance >= 0.0 && std::isfinite(cfg.min_track_gap) &&
+        cfg.min_track_gap > 0.0 && cfg.penalty > 0.0 &&
         std::isfinite(cfg.penalty) && cfg.nudge_distance > 0.0 &&
         std::isfinite(cfg.nudge_distance) &&
         std::isfinite(cfg.max_nudge_distance) &&
@@ -407,6 +421,7 @@ void LocalOrthogonalRouter::RemoveConnector(Id id) {
   }
   routes_.erase(id);
   dirty_.erase(id);
+  tight_nudged_conns_.erase(id);
   conns_.erase(id);
 }
 
@@ -452,12 +467,183 @@ void LocalOrthogonalRouter::set_enable_channel_nudging(bool enabled) {
 }
 
 std::vector<Id> LocalOrthogonalRouter::ApplyChannelNudging(
-    const std::vector<Id>& mutable_conns, bool full_graph) {
-  return ChannelNudger::Nudge(this, mutable_conns, full_graph);
+    const std::vector<Id>& mutable_conns, bool full_graph, bool allow_detour) {
+  const bool do_detour = full_graph || allow_detour || blocks_.size() <= 256;
+  const std::size_t max_clusters =
+      full_graph ? (blocks_.size() <= 256 ? 32 : 8) : 4;
+  std::vector<std::vector<Id>> clusters;
+  std::unordered_set<Id> tight_committed;
+  std::vector<Id> changed = ChannelNudger::Nudge(
+      this, mutable_conns, full_graph, do_detour ? &clusters : nullptr,
+      &tight_committed, max_clusters);
+  for (Id cid : changed) {
+    if (!tight_committed.count(cid)) {
+      tight_nudged_conns_.erase(cid);
+    }
+  }
+  for (Id cid : tight_committed) {
+    tight_nudged_conns_.insert(cid);
+  }
+  if (!do_detour || clusters.empty()) {
+    return changed;
+  }
+
+  auto route_metrics = [](const std::vector<Point>& pts, double* len_out,
+                          std::size_t* bends_out) {
+    double len = 0.0;
+    for (std::size_t j = 1; j < pts.size(); ++j) {
+      len +=
+          std::abs(pts[j].x - pts[j - 1].x) + std::abs(pts[j].y - pts[j - 1].y);
+    }
+    *len_out = len;
+    *bends_out = pts.size() >= 2 ? pts.size() - 2 : 0;
+  };
+
+  std::vector<Id> renudge_seeds;
+  const std::size_t max_cands_per_cluster =
+      (full_graph && blocks_.size() <= 256) ? 4 : 2;
+  for (std::size_t ci = 0; ci < clusters.size(); ++ci) {
+    const std::vector<Id>& cluster = clusters[ci];
+    if (ci >= max_clusters) {
+      renudge_seeds.insert(renudge_seeds.end(), cluster.begin(), cluster.end());
+      continue;
+    }
+    bool has_best = false;
+    Id best_cid = 0;
+    double best_score = 0.0;
+    Route best_route;
+
+    std::size_t tried = 0;
+    for (Id cid : cluster) {
+      if (tried >= max_cands_per_cluster) {
+        break;
+      }
+      const auto rit_orig = routes_.find(cid);
+      if (rit_orig == routes_.end() || rit_orig->second.user_modified ||
+          rit_orig->second.status != Status::kValid) {
+        continue;
+      }
+      ++tried;
+      double orig_len = 0.0;
+      std::size_t orig_bends = 0;
+      route_metrics(rit_orig->second.points, &orig_len, &orig_bends);
+
+      std::vector<OccupiedSegment> cluster_occ;
+      Rect route_box;
+      bool box_init = false;
+      for (const Point& pt : rit_orig->second.points) {
+        if (!box_init) {
+          route_box = {pt.x, pt.y, pt.x, pt.y};
+          box_init = true;
+        } else {
+          route_box.l = std::min(route_box.l, pt.x);
+          route_box.t = std::min(route_box.t, pt.y);
+          route_box.r = std::max(route_box.r, pt.x);
+          route_box.b = std::max(route_box.b, pt.y);
+        }
+      }
+      for (Id other_cid : cluster) {
+        if (other_cid == cid) {
+          continue;
+        }
+        const auto rit = routes_.find(other_cid);
+        if (rit == routes_.end() || rit->second.status != Status::kValid ||
+            rit->second.points.size() < 2) {
+          continue;
+        }
+        const Conn& other = conns_.at(other_cid);
+        const auto& pts = rit->second.points;
+        for (std::size_t j = 1; j < pts.size(); ++j) {
+          if (!(pts[j - 1] == pts[j])) {
+            cluster_occ.push_back({pts[j - 1], pts[j], other.src, other.sp});
+          }
+        }
+      }
+      if (cluster_occ.empty()) {
+        continue;
+      }
+
+      const Conn& target = conns_.at(cid);
+      std::vector<OccupiedSegment> full_occ = cluster_occ;
+      if (box_init) {
+        const std::vector<Id> nearby_blocks =
+            index_.Query(route_box.Pad(cfg_.nudge_distance + cfg_.buffer));
+        const std::vector<OccupiedSegment> neighbor_occ =
+            CollectOccupiedForBlocks(target, nearby_blocks, conns_, adjacent_,
+                                     routes_, 16);
+        full_occ.insert(full_occ.end(), neighbor_occ.begin(),
+                        neighbor_occ.end());
+      }
+
+      auto try_detour = [&](const std::vector<OccupiedSegment>& occ) -> Route {
+        Route r = SolveOne(target, /*settled=*/false,
+                           /*force_auto_route=*/false,
+                           /*allow_congestion=*/false, &occ);
+        if (r.status != Status::kValid) {
+          return {};
+        }
+        double new_len = 0.0;
+        std::size_t new_bends = 0;
+        route_metrics(r.points, &new_len, &new_bends);
+        if (new_len > 2.0 * orig_len + 400.0) {
+          return {};
+        }
+        return r;
+      };
+
+      Route r = try_detour(full_occ);
+      if (r.status != Status::kValid && full_occ.size() > cluster_occ.size()) {
+        r = try_detour(cluster_occ);
+      }
+      if (r.status != Status::kValid) {
+        continue;
+      }
+      double new_len = 0.0;
+      std::size_t new_bends = 0;
+      route_metrics(r.points, &new_len, &new_bends);
+      const double score =
+          new_len + static_cast<double>(new_bends) * cfg_.penalty;
+      if (!has_best || score < best_score - 1e-6 ||
+          (std::abs(score - best_score) <= 1e-6 && cid < best_cid)) {
+        has_best = true;
+        best_cid = cid;
+        best_score = score;
+        best_route = std::move(r);
+      }
+    }
+
+    if (has_best) {
+      Publish(best_cid, std::move(best_route));
+      changed.push_back(best_cid);
+    }
+    renudge_seeds.insert(renudge_seeds.end(), cluster.begin(), cluster.end());
+  }
+
+  if (!renudge_seeds.empty()) {
+    std::sort(renudge_seeds.begin(), renudge_seeds.end());
+    renudge_seeds.erase(std::unique(renudge_seeds.begin(), renudge_seeds.end()),
+                        renudge_seeds.end());
+    std::unordered_set<Id> renudge_tight;
+    std::vector<Id> renudged = ChannelNudger::Nudge(
+        this, renudge_seeds, /*full_graph=*/false, nullptr, &renudge_tight);
+    for (Id cid : renudged) {
+      if (!renudge_tight.count(cid)) {
+        tight_nudged_conns_.erase(cid);
+      }
+    }
+    for (Id cid : renudge_tight) {
+      tight_nudged_conns_.insert(cid);
+    }
+    changed.insert(changed.end(), renudged.begin(), renudged.end());
+  }
+  std::sort(changed.begin(), changed.end());
+  changed.erase(std::unique(changed.begin(), changed.end()), changed.end());
+  return changed;
 }
 
 bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
-    const Conn& c, std::vector<Point>* points) const {
+    const Conn& c, std::vector<Point>* points,
+    double third_party_clearance) const {
   if (!points) {
     return false;
   }
@@ -482,22 +668,33 @@ bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
 
   if (p.size() < 2 || !(p.front() == a && p.back() == b) ||
       !(OrthoDir(a, p[1]) & sp.dirs) ||
-      !(OrthoDir(b, p[p.size() - 2]) & dp.dirs)) {
+      !(OrthoDir(b, p[p.size() - 2]) & dp.dirs) ||
+      !DstStubOk(p, cfg_.min_dst_stub)) {
     return false;
   }
+  const double query_pad =
+      cfg_.min_dst_stub > 0.0 ? std::max(cfg_.buffer, kMinStubObstacleClearance)
+                              : cfg_.buffer;
   for (size_t j = 1; j < p.size(); ++j) {
     const Point u = p[j - 1];
     const Point v = p[j];
     if (!OrthoDir(u, v)) {
       return false;
     }
-    for (Id id : index_.Query(Box(u, v).Pad(cfg_.buffer))) {
+    for (Id id : index_.Query(Box(u, v).Pad(query_pad))) {
       const Rect raw = blocks_.at(id).rect;
-      const double buf =
-          (id == c.src)
-              ? src_buf
-              : (id == c.dst ? dst_buf
-                             : EffectiveObstacleBuffer(raw, a, b, cfg_.buffer));
+      double buf = 0.0;
+      if (id == c.src) {
+        buf = src_buf;
+      } else if (id == c.dst) {
+        buf = dst_buf;
+      } else {
+        buf = StubAwareObstacleBuffer(raw, a, b, dp.dirs, cfg_.buffer,
+                                      cfg_.min_dst_stub);
+        if (third_party_clearance >= 0.0) {
+          buf = std::min(buf, third_party_clearance);
+        }
+      }
       const Rect rect = raw.Pad(buf);
       if (!Crosses(u, v, rect)) {
         continue;
@@ -513,7 +710,8 @@ bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
 }
 
 bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
-    const Conn& c, const std::vector<Point>& p, std::size_t seg_index) const {
+    const Conn& c, const std::vector<Point>& p, std::size_t seg_index,
+    double third_party_clearance) const {
   if (p.size() < 4 || seg_index < 1 || seg_index + 2 >= p.size()) {
     return false;
   }
@@ -530,7 +728,8 @@ bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
     return false;
   }
   if (seg_index + 2 == p.size() - 1 &&
-      !(OrthoDir(b, p[p.size() - 2]) & dp.dirs)) {
+      (!(OrthoDir(b, p[p.size() - 2]) & dp.dirs) ||
+       !DstStubOk(p, cfg_.min_dst_stub))) {
     return false;
   }
   for (std::size_t j = seg_index; j <= seg_index + 2; ++j) {
@@ -564,10 +763,13 @@ bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
     return dst_buf;
   };
 
+  const double query_pad =
+      cfg_.min_dst_stub > 0.0 ? std::max(cfg_.buffer, kMinStubObstacleClearance)
+                              : cfg_.buffer;
   for (std::size_t j = seg_index; j <= seg_index + 2; ++j) {
     const Point u = p[j - 1];
     const Point v = p[j];
-    const std::vector<Id> ids = index_.Query(Box(u, v).Pad(cfg_.buffer));
+    const std::vector<Id> ids = index_.Query(Box(u, v).Pad(query_pad));
     for (Id id : ids) {
       const Rect raw = blocks_.at(id).rect;
       double buf = 0.0;
@@ -576,7 +778,11 @@ bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
       } else if (id == c.dst) {
         buf = get_dst_buf();
       } else {
-        buf = EffectiveObstacleBuffer(raw, a, b, cfg_.buffer);
+        buf = StubAwareObstacleBuffer(raw, a, b, dp.dirs, cfg_.buffer,
+                                      cfg_.min_dst_stub);
+        if (third_party_clearance >= 0.0) {
+          buf = std::min(buf, third_party_clearance);
+        }
       }
       const Rect rect = raw.Pad(buf);
       if (!Crosses(u, v, rect)) {
@@ -605,14 +811,21 @@ void LocalOrthogonalRouter::Mark(Id id) {
   routes_[id].status = Status::kPending;
 }
 
-void LocalOrthogonalRouter::Publish(Id id, Route route) {
+void LocalOrthogonalRouter::Publish(Id id, Route route, bool keep_tight) {
+  const bool preserve_tight =
+      keep_tight ||
+      (route.status == Status::kValid && route.method == RouteMethod::kReuse &&
+       tight_nudged_conns_.count(id) > 0);
+  if (!preserve_tight || route.status != Status::kValid) {
+    tight_nudged_conns_.erase(id);
+  }
   routes_[id] = std::move(route);
   dirty_.erase(id);
 }
 
-Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
-                                      bool force_auto_route,
-                                      bool allow_congestion) const {
+Route LocalOrthogonalRouter::SolveOne(
+    const Conn& c, bool settled, bool force_auto_route, bool allow_congestion,
+    const std::vector<OccupiedSegment>* hard_avoid) const {
   const auto& src = blocks_.at(c.src);
   const auto& dst = blocks_.at(c.dst);
   const Pin sp = FindPin(src, c.sp);
@@ -634,10 +847,15 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
   double src_buf = cfg_.buffer;
   double dst_buf = cfg_.buffer;
   bool any_pin_pinched = false;
+  unsigned blocked_dst_dirs = 0;
   // Only a terminal buried inside another block's solid body has no legal exit;
   // narrow buffer gaps are handled dynamically via shrunk obstacle buffers.
-  auto inspect_terminal = [&](Point pt, Id own_id, double* out_buf) {
-    for (Id id : query(Box(pt, pt).Pad(2.0 * cfg_.buffer))) {
+  auto inspect_terminal = [&](Point pt, Id own_id, double* out_buf,
+                              bool is_dst) {
+    const double q_pad =
+        is_dst ? std::max(2.0 * cfg_.buffer, cfg_.min_dst_stub + cfg_.buffer)
+               : 2.0 * cfg_.buffer;
+    for (Id id : query(Box(pt, pt).Pad(q_pad))) {
       if (id == own_id) {
         continue;
       }
@@ -651,20 +869,38 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
           any_pin_pinched = true;
           *out_buf = std::min(*out_buf, PinchedBuffer(g, cfg_.buffer));
         }
+        if (is_dst && cfg_.min_dst_stub > 0.0) {
+          if (FrontGap(r, pt, dp.dirs) < cfg_.min_dst_stub + cfg_.buffer) {
+            any_pin_pinched = true;
+          }
+          for (unsigned d : {kUp, kDown, kLeft, kRight}) {
+            if ((dp.dirs & d) &&
+                FrontGap(r, pt, d) <
+                    cfg_.min_dst_stub + kMinStubObstacleClearance) {
+              blocked_dst_dirs |= d;
+            }
+          }
+        }
       }
     }
     return false;
   };
-  if (inspect_terminal(a, c.src, &src_buf) ||
-      inspect_terminal(b, c.dst, &dst_buf)) {
+  if (inspect_terminal(a, c.src, &src_buf, false) ||
+      inspect_terminal(b, c.dst, &dst_buf, true)) {
     out.outcome = Outcome::kBuriedPin;
     return out;
   }
+  const bool dst_front_blocked = cfg_.min_dst_stub > 0.0 && dp.dirs != 0 &&
+                                 (blocked_dst_dirs & dp.dirs) == dp.dirs;
   const Rect aa = src.rect.Pad(src_buf);
   const Rect bb = dst.rect.Pad(dst_buf);
 
   std::set<Id> required{c.src, c.dst};
-  auto accept = [&](std::vector<Point> p, RouteMethod method) {
+  const double query_pad =
+      cfg_.min_dst_stub > 0.0 ? std::max(cfg_.buffer, kMinStubObstacleClearance)
+                              : cfg_.buffer;
+  auto accept = [&](std::vector<Point> p, RouteMethod method,
+                    double reuse_clearance = -1.0) {
     Stopwatch clock(profile ? &profile->validation_ms : nullptr);
     auto invalid = [&] {
       out.outcome = Outcome::kInvalidCandidate;
@@ -685,7 +921,8 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
     }
     if (p.size() < 2 || !(p.front() == a && p.back() == b) ||
         !(OrthoDir(a, p[1]) & sp.dirs) ||
-        !(OrthoDir(b, p[p.size() - 2]) & dp.dirs)) {
+        !(OrthoDir(b, p[p.size() - 2]) & dp.dirs) ||
+        !DstStubOk(p, cfg_.min_dst_stub)) {
       return invalid();
     }
     bool ok = true;
@@ -695,15 +932,19 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
       if (!OrthoDir(u, v)) {
         return invalid();
       }
-      for (Id id : index_.Query(Box(u, v).Pad(cfg_.buffer))) {
+      for (Id id : index_.Query(Box(u, v).Pad(query_pad))) {
         const Rect raw = blocks_.at(id).rect;
         double buf = cfg_.buffer;
         if (any_pin_pinched) {
           buf = (id == c.src)
                     ? src_buf
-                    : (id == c.dst
-                           ? dst_buf
-                           : EffectiveObstacleBuffer(raw, a, b, cfg_.buffer));
+                    : (id == c.dst ? dst_buf
+                                   : StubAwareObstacleBuffer(
+                                         raw, a, b, dp.dirs, cfg_.buffer,
+                                         cfg_.min_dst_stub));
+        }
+        if (id != c.src && id != c.dst && reuse_clearance >= 0.0) {
+          buf = std::min(buf, reuse_clearance);
         }
         const Rect rect = raw.Pad(buf);
         if (!Crosses(u, v, rect)) {
@@ -739,6 +980,12 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
                        old_it->second.points.size() >= 2 &&
                        old_it->second.method != RouteMethod::kNone;
 
+  auto accept_reuse = [&](std::vector<Point> cand) {
+    const double clearance =
+        tight_nudged_conns_.count(c.id) ? cfg_.tight_clearance : -1.0;
+    return accept(std::move(cand), RouteMethod::kReuse, clearance);
+  };
+
   auto try_translation_reuse = [&](bool preserve_user_mod) {
     if (!has_old) {
       return false;
@@ -769,7 +1016,7 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
           moved[moved.size() - 2].x = b.x;
         }
       }
-      if (accept(std::move(moved), RouteMethod::kReuse)) {
+      if (accept_reuse(std::move(moved))) {
         out.user_modified = preserve_user_mod;
         return true;
       }
@@ -810,7 +1057,7 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
       patch.push_back(last);
       patch.push_back(b);
     }
-    if (accept(std::move(patch), RouteMethod::kReuse)) {
+    if (accept_reuse(std::move(patch))) {
       out.user_modified = preserve_user_mod;
       return true;
     }
@@ -818,7 +1065,8 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
   };
 
   // Minimum disturbance: respect hand-edited segments ahead of Simple L/Z.
-  if (!force_auto_route && has_old && old_it->second.user_modified) {
+  if (!hard_avoid && !force_auto_route && has_old &&
+      old_it->second.user_modified) {
     if (try_translation_reuse(true) || try_endpoint_patch_reuse(true)) {
       return out;
     }
@@ -833,6 +1081,10 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
                                                      adjacent_, routes_, 128);
   }
   auto accept_simple = [&](std::vector<Point> p) {
+    if (hard_avoid && !hard_avoid->empty() &&
+        RouteOverlapsOccupied(p, *hard_avoid, wire_match_eps)) {
+      return false;
+    }
     if (force_auto_route && !precollected_occupied.empty() &&
         RouteOverlapsOccupied(p, precollected_occupied, wire_match_eps)) {
       return false;
@@ -840,10 +1092,18 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
     return accept(std::move(p), RouteMethod::kSimple);
   };
 
+  if (dst_front_blocked) {
+    if ((a.x == b.x || a.y == b.y) && accept_simple({a, b})) {
+      return out;
+    }
+    out.outcome = Outcome::kBuriedPin;
+    return out;
+  }
+
   if (cfg_.fast_paths &&
       (force_auto_route || !(settled && cfg_.settle_nudge))) {
     // 1. Whole-polyline translation reuse.
-    if (!force_auto_route && try_translation_reuse(false)) {
+    if (!hard_avoid && !force_auto_route && try_translation_reuse(false)) {
       return out;
     }
     // 2. Clean 2/3-segment L and Z Simple candidates (eliminates stale hooks).
@@ -851,28 +1111,67 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
         (a.x != b.x && a.y != b.y && accept_simple(Elbow(a, b, false)))) {
       return out;
     }
+    const bool use_pin_stub = cfg_.pin_stub > cfg_.buffer + 1e-6;
+    const Rect aa_stub =
+        use_pin_stub ? src.rect.Pad(std::max(src_buf, cfg_.pin_stub)) : Rect{};
+    const Rect bb_stub =
+        use_pin_stub ? dst.rect.Pad(std::max(dst_buf, cfg_.pin_stub)) : Rect{};
+    const bool use_dst_stub = cfg_.min_dst_stub > 0.0;
+    const Rect bb_dst_stub =
+        use_dst_stub ? dst.rect.Pad(std::max(dst_buf, cfg_.min_dst_stub))
+                     : Rect{};
+    auto try_simple_z = [&](double mid, double aa_lo, double aa_hi,
+                            double bb_lo, double bb_hi, double aa_stub_lo,
+                            double aa_stub_hi, double bb_stub_lo,
+                            double bb_stub_hi, double dst_stub_lo,
+                            double dst_stub_hi, bool horiz_first) {
+      double tried[6];
+      int tried_n = 0;
+      auto try_coord = [&](double c_val) {
+        for (int i = 0; i < tried_n; ++i) {
+          if (std::abs(tried[i] - c_val) < 1e-6) {
+            return false;
+          }
+        }
+        tried[tried_n++] = c_val;
+        return horiz_first ? accept_simple({a, {c_val, a.y}, {c_val, b.y}, b})
+                           : accept_simple({a, {a.x, c_val}, {b.x, c_val}, b});
+      };
+      if (try_coord(mid)) {
+        return true;
+      }
+      if (use_pin_stub) {
+        if (try_coord(std::clamp(mid, aa_stub_lo, aa_stub_hi)) ||
+            try_coord(std::clamp(mid, bb_stub_lo, bb_stub_hi))) {
+          return true;
+        }
+      }
+      if (use_dst_stub) {
+        if (try_coord(std::clamp(mid, dst_stub_lo, dst_stub_hi))) {
+          return true;
+        }
+      }
+      return try_coord(std::clamp(mid, aa_lo, aa_hi)) ||
+             try_coord(std::clamp(mid, bb_lo, bb_hi));
+    };
     if (a.y != b.y && (sp.dirs & (kLeft | kRight)) &&
         (dp.dirs & (kLeft | kRight))) {
-      for (double x :
-           {(a.x + b.x) * 0.5, std::clamp((a.x + b.x) * 0.5, aa.l, aa.r),
-            std::clamp((a.x + b.x) * 0.5, bb.l, bb.r)}) {
-        if (accept_simple({a, {x, a.y}, {x, b.y}, b})) {
-          return out;
-        }
+      if (try_simple_z((a.x + b.x) * 0.5, aa.l, aa.r, bb.l, bb.r, aa_stub.l,
+                       aa_stub.r, bb_stub.l, bb_stub.r, bb_dst_stub.l,
+                       bb_dst_stub.r, true)) {
+        return out;
       }
     }
     if (a.x != b.x && (sp.dirs & (kUp | kDown)) && (dp.dirs & (kUp | kDown))) {
-      for (double y :
-           {(a.y + b.y) * 0.5, std::clamp((a.y + b.y) * 0.5, aa.t, aa.b),
-            std::clamp((a.y + b.y) * 0.5, bb.t, bb.b)}) {
-        if (accept_simple({a, {a.x, y}, {b.x, y}, b})) {
-          return out;
-        }
+      if (try_simple_z((a.y + b.y) * 0.5, aa.t, aa.b, bb.t, bb.b, aa_stub.t,
+                       aa_stub.b, bb_stub.t, bb_stub.b, bb_dst_stub.t,
+                       bb_dst_stub.b, false)) {
+        return out;
       }
     }
     // 3. Fallback: patch endpoints onto previous middle segments when Simple is
     //    blocked by obstacles.
-    if (!force_auto_route && try_endpoint_patch_reuse(false)) {
+    if (!hard_avoid && !force_auto_route && try_endpoint_patch_reuse(false)) {
       return out;
     }
   }
@@ -883,9 +1182,11 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
     std::vector<const Block*> obs;
     {
       Stopwatch clock(profile ? &profile->query_ms : nullptr);
-      auto ids = index_.Query(
-          bounds.Pad(std::ldexp(cfg_.padding, attempt) +
-                     (any_pin_pinched ? 2.0 * cfg_.buffer : cfg_.buffer)));
+      auto ids = index_.Query(bounds.Pad(
+          std::ldexp(cfg_.padding, attempt) +
+          (any_pin_pinched
+               ? std::max(2.0 * cfg_.buffer, cfg_.min_dst_stub + cfg_.buffer)
+               : cfg_.buffer)));
       ids.insert(ids.end(), required.begin(), required.end());
       std::sort(ids.begin(), ids.end());
       ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
@@ -927,8 +1228,12 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
     ++out.calls;
 
     const std::vector<OccupiedSegment>* occ_ptr = nullptr;
+    bool occ_hard = false;
     std::vector<OccupiedSegment> local_occupied;
-    if (force_auto_route && cfg_.wire_overlap_penalty > 0.0) {
+    if (hard_avoid && !hard_avoid->empty()) {
+      occ_ptr = hard_avoid;
+      occ_hard = true;
+    } else if (force_auto_route && cfg_.wire_overlap_penalty > 0.0) {
       occ_ptr =
           precollected_occupied.empty() ? nullptr : &precollected_occupied;
     } else if (allow_congestion && cfg_.wire_overlap_penalty > 0.0 &&
@@ -946,9 +1251,12 @@ Route LocalOrthogonalRouter::SolveOne(const Conn& c, bool settled,
     }
 
     if (accept(solver_->Solve({cfg_, c, obs, settled && cfg_.settle_nudge,
-                               profile, occ_ptr}),
+                               profile, occ_ptr, occ_hard}),
                RouteMethod::kNative)) {
       return out;
+    }
+    if (occ_hard && (out.outcome != Outcome::kCollision || attempt >= 1)) {
+      break;
     }
   }
   if (required.size() > cfg_.budget) {
@@ -972,7 +1280,7 @@ std::vector<Id> LocalOrthogonalRouter::RerouteAffected(
                          /*allow_congestion=*/false));
   }
   if (cfg_.enable_channel_nudging && !ids.empty()) {
-    (void)ApplyChannelNudging({ids.begin(), ids.end()}, false);
+    (void)ApplyChannelNudging({ids.begin(), ids.end()}, false, settled);
   }
   return {ids.begin(), ids.end()};
 }
@@ -1335,14 +1643,22 @@ bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
     updated.user_modified = true;
     updated.outcome = Outcome::kNone;
     std::vector<Point> validated = cand;
+    const bool was_tight = tight_nudged_conns_.count(target_cid) > 0;
+    bool keep_tight = false;
     if (ValidateAndSimplifyRoute(conn, &validated)) {
       updated.points = std::move(validated);
       updated.status = Status::kValid;
+    } else if (was_tight && ((validated = cand),
+                             ValidateAndSimplifyRoute(conn, &validated,
+                                                      cfg_.tight_clearance))) {
+      updated.points = std::move(validated);
+      updated.status = Status::kValid;
+      keep_tight = true;
     } else {
       updated.points = std::move(cand);
       updated.status = Status::kDisplayOnly;
     }
-    Publish(target_cid, std::move(updated));
+    Publish(target_cid, std::move(updated), keep_tight);
     return true;
   };
 
@@ -1395,7 +1711,7 @@ std::vector<Id> LocalOrthogonalRouter::AutoRouteConnectors(
                           /*allow_congestion=*/true));
   }
   if (cfg_.enable_channel_nudging) {
-    const std::vector<Id> nudged = ApplyChannelNudging(changed, false);
+    const std::vector<Id> nudged = ApplyChannelNudging(changed, false, true);
     targets.insert(nudged.begin(), nudged.end());
   }
   return {targets.begin(), targets.end()};

@@ -1,6 +1,8 @@
 #ifndef LOCALROUTE_SRC_CHANNEL_NUDGER_H_
 #define LOCALROUTE_SRC_CHANNEL_NUDGER_H_
 
+#include <cstddef>
+#include <unordered_set>
 #include <vector>
 
 #include "localroute/local_route_solver.h"
@@ -15,9 +17,11 @@ class LocalOrthogonalRouter;
 // mutable_conns may move; neighboring routes serve strictly as fixed anchors.
 class ChannelNudger {
  public:
-  static std::vector<Id> Nudge(LocalOrthogonalRouter* router,
-                               const std::vector<Id>& mutable_conns,
-                               bool full_graph);
+  static std::vector<Id> Nudge(
+      LocalOrthogonalRouter* router, const std::vector<Id>& mutable_conns,
+      bool full_graph, std::vector<std::vector<Id>>* unseparable_out = nullptr,
+      std::unordered_set<Id>* tight_committed_out = nullptr,
+      std::size_t max_unseparable = 32);
 };
 
 }  // namespace localroute
