@@ -27,6 +27,29 @@ inline double EffectiveObstacleBuffer(Rect obs_rect, Point a, Point b,
   return PinchedBuffer(g, base_buffer);
 }
 
+inline Point PinPosition(Rect a, const Pin& p) {
+  return {p.x == 1.0 ? a.r : a.l + p.x * (a.r - a.l),
+          p.y == 1.0 ? a.b : a.t + p.y * (a.b - a.t)};
+}
+
+inline unsigned OrthoDir(Point a, Point b) {
+  if (a == b) {
+    return 0;
+  }
+  if (a.x == b.x) {
+    return a.y < b.y ? kDown : kUp;
+  }
+  if (a.y == b.y) {
+    return a.x < b.x ? kRight : kLeft;
+  }
+  return 0;
+}
+
+inline bool Crosses(Point a, Point b, Rect r) {
+  const Rect s = Box(a, b);
+  return s.r > r.l && s.l < r.r && s.b > r.t && s.t < r.b;
+}
+
 }  // namespace localroute
 
 #endif  // LOCALROUTE_SRC_GEOMETRY_UTILS_H_

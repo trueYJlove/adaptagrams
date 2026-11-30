@@ -56,29 +56,6 @@ const Pin& FindPin(const Block& b, Id id) {
   throw std::invalid_argument("unknown pin");
 }
 
-Point PinPosition(Rect a, Pin p) {
-  return {p.x == 1.0 ? a.r : a.l + p.x * (a.r - a.l),
-          p.y == 1.0 ? a.b : a.t + p.y * (a.b - a.t)};
-}
-
-unsigned OrthoDir(Point a, Point b) {
-  if (a == b) {
-    return 0;
-  }
-  if (a.x == b.x) {
-    return a.y < b.y ? kDown : kUp;
-  }
-  if (a.y == b.y) {
-    return a.x < b.x ? kRight : kLeft;
-  }
-  return 0;
-}
-
-bool Crosses(Point a, Point b, Rect r) {
-  const Rect s = Box(a, b);
-  return s.r > r.l && s.l < r.r && s.b > r.t && s.t < r.b;
-}
-
 void CheckBox(Rect a) {
   if (!(a.l < a.r && a.t < a.b &&
         std::max({std::abs(a.l), std::abs(a.r), std::abs(a.t),

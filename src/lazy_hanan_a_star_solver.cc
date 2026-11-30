@@ -26,11 +26,6 @@ constexpr int kDirDy[4] = {-1, 1, 0, 0};
 constexpr unsigned kDirMask[4] = {kUp, kDown, kLeft, kRight};
 constexpr int kOppIdx[4] = {1, 0, 3, 2};
 
-Point PinPosition(Rect a, const Pin& p) {
-  return {p.x == 1.0 ? a.r : a.l + p.x * (a.r - a.l),
-          p.y == 1.0 ? a.b : a.t + p.y * (a.b - a.t)};
-}
-
 const Pin* FindPin(const Block& b, Id id) {
   for (const auto& p : b.pins) {
     if (p.id == id) {
@@ -38,24 +33,6 @@ const Pin* FindPin(const Block& b, Id id) {
     }
   }
   return nullptr;
-}
-
-bool Crosses(Point a, Point b, Rect r) {
-  const Rect s = Box(a, b);
-  return s.r > r.l && s.l < r.r && s.b > r.t && s.t < r.b;
-}
-
-unsigned OrthoDir(Point a, Point b) {
-  if (a == b) {
-    return 0;
-  }
-  if (a.x == b.x) {
-    return a.y < b.y ? kDown : kUp;
-  }
-  if (a.y == b.y) {
-    return a.x < b.x ? kRight : kLeft;
-  }
-  return 0;
 }
 
 void DedupPreservePins(std::vector<double>* v, double pin_a, double pin_b) {
