@@ -2,6 +2,7 @@
 #define LOCALROUTE_QT_DEMO_CANVAS_WIDGET_H_
 
 #include <QElapsedTimer>
+#include <QLineF>
 #include <QPointF>
 #include <QRectF>
 #include <QTimer>
@@ -282,7 +283,7 @@ class CanvasWidget : public QWidget {
   std::vector<VisVSeg> vis_v_;
   std::array<std::vector<GapFadeCap>, 6> gap_fades_;
   std::vector<double> cross_ys_;
-  std::array<std::array<QVector<QLineF>, 3>, 4> gap_tiers_;
+  std::array<std::array<std::vector<QLineF>, 3>, 4> gap_tiers_;
   std::vector<ArrowHead> arrows_;
 
   double zoom_ = 1.0;

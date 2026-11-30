@@ -3373,13 +3373,13 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
         const double dy = (cap.fade_y - cap.solid_y) / 3.0;
         const double y1 = cap.solid_y + dy;
         const double y2 = cap.solid_y + 2.0 * dy;
-        gap_tiers_[grp][0].append(QLineF(cap.x, cap.solid_y, cap.x, y1));
-        gap_tiers_[grp][1].append(QLineF(cap.x, y1, cap.x, y2));
-        gap_tiers_[grp][2].append(QLineF(cap.x, y2, cap.x, cap.fade_y));
+        gap_tiers_[grp][0].emplace_back(cap.x, cap.solid_y, cap.x, y1);
+        gap_tiers_[grp][1].emplace_back(cap.x, y1, cap.x, y2);
+        gap_tiers_[grp][2].emplace_back(cap.x, y2, cap.x, cap.fade_y);
       }
       for (std::size_t g = 0; g < 4; ++g) {
         for (std::size_t i = 0; i < 3; ++i) {
-          if (gap_tiers_[g][i].isEmpty()) {
+          if (gap_tiers_[g][i].empty()) {
             continue;
           }
           QColor c = base_color;
@@ -3387,7 +3387,8 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
                                (kAlphaReps[g] / 255.0) * kTierFracs[i]));
           fade_pen.setColor(c);
           painter.setPen(fade_pen);
-          painter.drawLines(gap_tiers_[g][i]);
+          painter.drawLines(gap_tiers_[g][i].data(),
+                            static_cast<int>(gap_tiers_[g][i].size()));
         }
       }
     }
@@ -3445,10 +3446,12 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
       const double by = ty - ah.dy * a_len;
       const double px = -ah.dy * a_half_w;
       const double py = ah.dx * a_half_w;
-      QPolygonF tri;
-      tri << QPointF(tx, ty) << QPointF(bx + px, by + py)
-          << QPointF(bx - px, by - py);
-      painter.drawPolygon(tri);
+      const QPointF tri[3] = {
+          QPointF(tx, ty),
+          QPointF(bx + px, by + py),
+          QPointF(bx - px, by - py),
+      };
+      painter.drawPolygon(tri, 3);
     }
   };
 

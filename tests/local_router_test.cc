@@ -3033,7 +3033,7 @@ void TestTightCorridorNudgeAndDetour() {
     add_cascade(&r);
     r.RouteAllParallel(1);
     r.MoveBlocksBatch({{10, {374.0, 234.0, 464.0, 314.0}}});
-    r.RerouteAffected({10});
+    r.RerouteAffected({10}, /*settled=*/true);
     check_no_overlap_and_min_gap("b_inc", r.route(1), r.route(2), 1.0);
   }
 

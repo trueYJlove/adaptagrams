@@ -468,7 +468,7 @@ void LocalOrthogonalRouter::set_enable_channel_nudging(bool enabled) {
 
 std::vector<Id> LocalOrthogonalRouter::ApplyChannelNudging(
     const std::vector<Id>& mutable_conns, bool full_graph, bool allow_detour) {
-  const bool do_detour = full_graph || allow_detour || blocks_.size() <= 256;
+  const bool do_detour = full_graph || allow_detour;
   const std::size_t max_clusters =
       full_graph ? (blocks_.size() <= 256 ? 32 : 8) : 4;
   std::vector<std::vector<Id>> clusters;
