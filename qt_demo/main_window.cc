@@ -172,6 +172,10 @@ MainWindow::MainWindow(unsigned initial_scale,
   debug_menu->addSeparator();
   act_marquee_ = debug_menu->addAction("框选采用完全包围 (Containment)");
   act_marquee_->setCheckable(true);
+  act_preserve_align_ =
+      debug_menu->addAction("Preserve Alignment (保持直线对齐)");
+  act_preserve_align_->setCheckable(true);
+  act_preserve_align_->setChecked(root_canvas_->preserve_alignment_enabled());
   act_modern_theme_ = debug_menu->addAction("现代浅色主题 (Modern Theme)");
   act_modern_theme_->setCheckable(true);
   act_modern_theme_->setChecked(root_canvas_->modern_theme_enabled());
@@ -260,6 +264,9 @@ MainWindow::MainWindow(unsigned initial_scale,
         on ? MarqueeSelectionPolicy::kContainment
            : MarqueeSelectionPolicy::kIntersection);
   });
+  connect(act_preserve_align_, &QAction::toggled, this, [this](bool on) {
+    active_canvas()->SetPreserveAlignmentEnabled(on);
+  });
   connect(act_modern_theme_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetModernThemeEnabled(on);
   });
@@ -323,6 +330,7 @@ void MainWindow::SyncToolbarFromActiveCanvas() {
   sync_action(act_marquee_,
               c->marquee_selection_policy() ==
                   MarqueeSelectionPolicy::kContainment);
+  sync_action(act_preserve_align_, c->preserve_alignment_enabled());
   sync_action(act_modern_theme_, c->modern_theme_enabled());
   sync_action(act_hud_, c->hud_visible());
 }

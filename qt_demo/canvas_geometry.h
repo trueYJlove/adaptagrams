@@ -19,8 +19,10 @@ using canvas::core::PinOutwardNormal;
 using canvas::core::PinPos;
 using canvas::core::PinSide;
 using canvas::core::PointsBounds;
+using canvas::core::PortRotationMode;
 using canvas::core::SegmentIntersectsRect;
 using canvas::core::SimplifyPolyline;
+using canvas::core::TransformBlockPins;
 
 inline QRectF CrispRect(const QRectF& r) {
   return QRectF(CrispCoord(r.left()), CrispCoord(r.top()),

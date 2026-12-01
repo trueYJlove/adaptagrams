@@ -68,6 +68,7 @@ class MainWindow : public QMainWindow {
   QAction* act_log_tp_ = nullptr;
   QAction* act_edit_diag_ = nullptr;
   QAction* act_marquee_ = nullptr;
+  QAction* act_preserve_align_ = nullptr;
   QAction* act_modern_theme_ = nullptr;
   QAction* act_hud_ = nullptr;
   canvas::core::ConfigService* config_service_ = nullptr;

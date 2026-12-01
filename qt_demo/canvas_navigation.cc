@@ -667,6 +667,57 @@ void CanvasWidget::FocusNextBlock(Qt::Key direction) {
   update();
 }
 
+void CanvasWidget::FocusFarthestBlock(Qt::Key direction) {
+  const auto& blocks = ActiveView().all_blocks();
+  if (blocks.empty()) {
+    focused_block_id_ = 0;
+    return;
+  }
+  localroute::Id best_id = focused_block_id_ != 0 ? focused_block_id_
+                                                  : blocks.begin()->first;
+  double best_coord = 0.0;
+  bool has_best = false;
+  for (const auto& entry : blocks) {
+    const double cx = (entry.second.rect.l + entry.second.rect.r) * 0.5;
+    const double cy = (entry.second.rect.t + entry.second.rect.b) * 0.5;
+    double score = 0.0;
+    if (direction == Qt::Key_Left) score = -cx;
+    else if (direction == Qt::Key_Right) score = cx;
+    else if (direction == Qt::Key_Up) score = -cy;
+    else score = cy;
+    if (!has_best || score > best_coord) {
+      has_best = true;
+      best_coord = score;
+      best_id = entry.first;
+    }
+  }
+  focused_block_id_ = best_id;
+  update();
+}
+
+void CanvasWidget::FocusTopLeftBlock() {
+  const auto& blocks = ActiveView().all_blocks();
+  if (blocks.empty()) {
+    focused_block_id_ = 0;
+    return;
+  }
+  localroute::Id best_id = 0;
+  double best_y = std::numeric_limits<double>::max();
+  double best_x = std::numeric_limits<double>::max();
+  for (const auto& entry : blocks) {
+    const double x = entry.second.rect.l;
+    const double y = entry.second.rect.t;
+    if (best_id == 0 || y < best_y - 1e-6 ||
+        (std::abs(y - best_y) <= 1e-6 && x < best_x)) {
+      best_id = entry.first;
+      best_y = y;
+      best_x = x;
+    }
+  }
+  focused_block_id_ = best_id;
+  update();
+}
+
 void CanvasWidget::ToggleFocusedBlockSelection() {
   const localroute::Id id =
       focused_block_id_ != 0 ? focused_block_id_ : hover_block_id_;

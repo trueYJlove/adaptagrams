@@ -10,6 +10,8 @@
 #include <limits>
 #include <utility>
 
+#include "canvas/render/render_passes.h"
+#include "canvas/render/tunnel_crossing_math.h"
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
 
@@ -608,9 +610,20 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     return out;
   };
 
+  auto source_fg_color = [&](localroute::Id cid) -> QColor {
+    const auto cit = all_conns.find(cid);
+    if (cit == all_conns.end()) return QColor();
+    const CanvasBlockState* src_vis = canvas_model_.FindBlock(cit->second.src);
+    if (src_vis && src_vis->foreground_color != 0) {
+      return TokenColor(src_vis->foreground_color);
+    }
+    return QColor();
+  };
+
   auto is_compiled_custom_wire = [&](localroute::Id cid) -> bool {
     const CanvasSignalState s = resolve_render_signal(cid);
     if (s.is_diagonal_manual) return true;
+    if (source_fg_color(cid).isValid()) return true;
     if (!compilation_visual_preview_enabled_) return false;
     return s.type != SignalType::kScalar;
   };
@@ -677,6 +690,8 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     }
   };
 
+  const bool cut_vertical =
+      interaction_config_.crossing_vertical_under_horizontal;
   auto append_crossing_candidate = [&](int bucket, const localroute::Conn& conn,
                                        localroute::Point p0,
                                        localroute::Point p1) {
@@ -688,6 +703,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       const double y0 = std::clamp(std::min(p0.y, p1.y), vp.t, vp.b);
       const double y1 = std::clamp(std::max(p0.y, p1.y), vp.t, vp.b);
       if (y0 < y1) {
+        if (!cut_vertical) dst->append(QLineF(p0.x, y0, p0.x, y1));
         vis_v_.push_back({p0.x, y0, y1, conn.src, conn.sp, bucket});
       }
     } else if (std::abs(p0.y - p1.y) <= 1e-6) {
@@ -695,7 +711,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       const double x0 = std::clamp(std::min(p0.x, p1.x), vp.l, vp.r);
       const double x1 = std::clamp(std::max(p0.x, p1.x), vp.l, vp.r);
       if (x0 < x1) {
-        dst->append(QLineF(x0, p0.y, x1, p0.y));
+        if (cut_vertical) dst->append(QLineF(x0, p0.y, x1, p0.y));
         vis_h_.push_back({x0, x1, p0.y, conn.src, conn.sp, bucket});
       }
     } else if (localroute::Box(p0, p1).Intersects(vp)) {
@@ -789,12 +805,21 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
           for (std::size_t j = 1; j < pts.size(); ++j) {
             const localroute::Point p0 = snap_ortho_pt(pts[j - 1]);
             const localroute::Point p1 = snap_ortho_pt(pts[j]);
-            if (std::abs(p0.y - p1.y) <= 1e-6 && p0.y >= vp.t && p0.y <= vp.b) {
+            if (cut_vertical && std::abs(p0.y - p1.y) <= 1e-6 &&
+                p0.y >= vp.t && p0.y <= vp.b) {
               const double x0 = std::clamp(std::min(p0.x, p1.x), vp.l, vp.r);
               const double x1 = std::clamp(std::max(p0.x, p1.x), vp.l, vp.r);
               if (x0 < x1) {
                 vis_h_.push_back(
                     {x0, x1, p0.y, cit->second.src, cit->second.sp, bucket});
+              }
+            } else if (!cut_vertical && std::abs(p0.x - p1.x) <= 1e-6 &&
+                       p0.x >= vp.l && p0.x <= vp.r) {
+              const double y0 = std::clamp(std::min(p0.y, p1.y), vp.t, vp.b);
+              const double y1 = std::clamp(std::max(p0.y, p1.y), vp.t, vp.b);
+              if (y0 < y1) {
+                vis_v_.push_back(
+                    {p0.x, y0, y1, cit->second.src, cit->second.sp, bucket});
               }
             }
           }
@@ -832,12 +857,21 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
           for (std::size_t j = 1; j < pts.size(); ++j) {
             const localroute::Point p0 = snap_ortho_pt(pts[j - 1]);
             const localroute::Point p1 = snap_ortho_pt(pts[j]);
-            if (std::abs(p0.y - p1.y) <= 1e-6 && p0.y >= vp.t && p0.y <= vp.b) {
+            if (cut_vertical && std::abs(p0.y - p1.y) <= 1e-6 &&
+                p0.y >= vp.t && p0.y <= vp.b) {
               const double x0 = std::clamp(std::min(p0.x, p1.x), vp.l, vp.r);
               const double x1 = std::clamp(std::max(p0.x, p1.x), vp.l, vp.r);
               if (x0 < x1) {
                 vis_h_.push_back(
                     {x0, x1, p0.y, cit->second.src, cit->second.sp, bucket});
+              }
+            } else if (!cut_vertical && std::abs(p0.x - p1.x) <= 1e-6 &&
+                       p0.x >= vp.l && p0.x <= vp.r) {
+              const double y0 = std::clamp(std::min(p0.y, p1.y), vp.t, vp.b);
+              const double y1 = std::clamp(std::max(p0.y, p1.y), vp.t, vp.b);
+              if (y0 < y1) {
+                vis_v_.push_back(
+                    {p0.x, y0, y1, cit->second.src, cit->second.sp, bucket});
               }
             }
           }
@@ -914,41 +948,43 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   auto is_hi_bucket = [](int bucket) {
     return bucket == 2 || bucket == 3 || bucket == 5;
   };
-  if (draw_crossings && !vis_v_.empty()) {
+  if (draw_crossings && !vis_v_.empty() && !vis_h_.empty()) {
     const double fade_len = std::clamp(
         interaction_config_.tunnel_fade_length_px * inv_zoom, 3.5, 11.0);
-    constexpr int kMinFadeAlpha = 16;
+    const double half_gap = interaction_config_.tunnel_half_gap_px * inv_zoom;
     const double corner_clear =
         interaction_config_.hop_corner_clearance_px * inv_zoom;
-    constexpr int kXBuckets = 64;
+    constexpr int kBuckets = 64;
     const double vp_span_x = std::max(1.0, vp.r - vp.l);
-    const double inv_bucket_w = static_cast<double>(kXBuckets) / vp_span_x;
+    const double vp_span_y = std::max(1.0, vp.b - vp.t);
+    const double inv_bucket_w = static_cast<double>(kBuckets) / vp_span_x;
+    const double inv_bucket_h = static_cast<double>(kBuckets) / vp_span_y;
     auto x_bucket_of = [&](double x) {
       return std::clamp(static_cast<int>((x - vp.l) * inv_bucket_w), 0,
-                        kXBuckets - 1);
+                        kBuckets - 1);
+    };
+    auto y_bucket_of = [&](double y) {
+      return std::clamp(static_cast<int>((y - vp.t) * inv_bucket_h), 0,
+                        kBuckets - 1);
     };
 
-    std::sort(vis_h_.begin(), vis_h_.end(),
-              [](const VisHSeg& a, const VisHSeg& b) { return a.y < b.y; });
-    std::array<std::vector<std::size_t>, kXBuckets> h_buckets;
-    for (std::size_t hi = 0; hi < vis_h_.size(); ++hi) {
-      const int b0 = x_bucket_of(vis_h_[hi].x0);
-      const int b1 = x_bucket_of(vis_h_[hi].x1);
-      for (int b = b0; b <= b1; ++b) {
-        h_buckets[static_cast<std::size_t>(b)].push_back(hi);
-      }
-    }
-
     const bool is_hop = interaction_config_.cross_style == CrossStyle::kHop;
-    std::array<std::vector<localroute::Point>, kXBuckets> solder_buckets;
-    std::array<std::vector<localroute::Rect>, kXBuckets> hop_block_buckets;
+    std::array<std::vector<localroute::Point>, kBuckets> solder_x_buckets;
+    std::array<std::vector<localroute::Point>, kBuckets> solder_y_buckets;
+    std::array<std::vector<localroute::Rect>, kBuckets> hop_block_x_buckets;
+    std::array<std::vector<localroute::Rect>, kBuckets> hop_block_y_buckets;
     if (is_hop) {
       auto bin_solder = [&](const std::vector<localroute::Point>& pts) {
         for (const auto& pt : pts) {
-          const int b0 = x_bucket_of(pt.x - corner_clear);
-          const int b1 = x_bucket_of(pt.x + corner_clear);
-          for (int b = b0; b <= b1; ++b) {
-            solder_buckets[static_cast<std::size_t>(b)].push_back(pt);
+          const int bx0 = x_bucket_of(pt.x - corner_clear);
+          const int bx1 = x_bucket_of(pt.x + corner_clear);
+          for (int b = bx0; b <= bx1; ++b) {
+            solder_x_buckets[static_cast<std::size_t>(b)].push_back(pt);
+          }
+          const int by0 = y_bucket_of(pt.y - corner_clear);
+          const int by1 = y_bucket_of(pt.y + corner_clear);
+          for (int b = by0; b <= by1; ++b) {
+            solder_y_buckets[static_cast<std::size_t>(b)].push_back(pt);
           }
         }
       };
@@ -958,151 +994,261 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       const std::vector<localroute::Id> vp_blocks = view.QueryBlocks(vp);
       for (localroute::Id bid : vp_blocks) {
         const localroute::Rect& br = all_blocks.at(bid).rect;
-        const int b0 = x_bucket_of(br.l - hop_pad);
-        const int b1 = x_bucket_of(br.r + hop_pad);
-        for (int b = b0; b <= b1; ++b) {
-          hop_block_buckets[static_cast<std::size_t>(b)].push_back(br);
+        const int bx0 = x_bucket_of(br.l - hop_pad);
+        const int bx1 = x_bucket_of(br.r + hop_pad);
+        for (int b = bx0; b <= bx1; ++b) {
+          hop_block_x_buckets[static_cast<std::size_t>(b)].push_back(br);
+        }
+        const int by0 = y_bucket_of(br.t - hop_pad);
+        const int by1 = y_bucket_of(br.b + hop_pad);
+        for (int b = by0; b <= by1; ++b) {
+          hop_block_y_buckets[static_cast<std::size_t>(b)].push_back(br);
         }
       }
     }
-    auto near_solder_fast = [&](int bx, double x, double y, double tol_w) {
+    auto near_solder_fast = [&](const auto& buckets, int bidx, double x,
+                                double y, double tol_w) {
       const double tol_sq = tol_w * tol_w;
-      for (const auto& pt : solder_buckets[static_cast<std::size_t>(bx)]) {
+      for (const auto& pt : buckets[static_cast<std::size_t>(bidx)]) {
         const double dx = pt.x - x;
         const double dy = pt.y - y;
         if (dx * dx + dy * dy <= tol_sq) return true;
       }
       return false;
     };
-    auto has_block_in_rect = [&](const localroute::Rect& r) {
+    auto has_block_in_rect_x = [&](const localroute::Rect& r) {
       const int b0 = x_bucket_of(r.l);
       const int b1 = x_bucket_of(r.r);
       for (int b = b0; b <= b1; ++b) {
-        for (const auto& br : hop_block_buckets[static_cast<std::size_t>(b)]) {
+        for (const auto& br : hop_block_x_buckets[static_cast<std::size_t>(b)]) {
+          if (br.Intersects(r)) return true;
+        }
+      }
+      return false;
+    };
+    auto has_block_in_rect_y = [&](const localroute::Rect& r) {
+      const int b0 = y_bucket_of(r.t);
+      const int b1 = y_bucket_of(r.b);
+      for (int b = b0; b <= b1; ++b) {
+        for (const auto& br : hop_block_y_buckets[static_cast<std::size_t>(b)]) {
           if (br.Intersects(r)) return true;
         }
       }
       return false;
     };
 
-    for (const VisVSeg& v : vis_v_) {
-      QVector<QLineF>* dst = bucket_lines(v.bucket);
-      if (v.y1 - v.y0 <= 1e-3 || vis_h_.empty()) {
-        dst->append(QLineF(v.x, v.y0, v.x, v.y1));
-        continue;
+    if (cut_vertical) {
+      std::sort(vis_h_.begin(), vis_h_.end(),
+                [](const VisHSeg& a, const VisHSeg& b) { return a.y < b.y; });
+      std::array<std::vector<std::size_t>, kBuckets> h_buckets;
+      for (std::size_t hi = 0; hi < vis_h_.size(); ++hi) {
+        const int b0 = x_bucket_of(vis_h_[hi].x0);
+        const int b1 = x_bucket_of(vis_h_[hi].x1);
+        for (int b = b0; b <= b1; ++b) {
+          h_buckets[static_cast<std::size_t>(b)].push_back(hi);
+        }
       }
-      const int bx = x_bucket_of(v.x);
-      const auto& h_list = h_buckets[static_cast<std::size_t>(bx)];
-      if (h_list.empty()) {
-        dst->append(QLineF(v.x, v.y0, v.x, v.y1));
-        continue;
-      }
-      const bool v_hi = is_hi_bucket(v.bucket);
-      cross_ys_.clear();
-      const auto it0 = std::upper_bound(
-          h_list.begin(), h_list.end(), v.y0 + 1e-3,
-          [&](double val, std::size_t hi) { return val < vis_h_[hi].y; });
-      for (auto it = it0; it != h_list.end(); ++it) {
-        const VisHSeg& h = vis_h_[*it];
-        if (h.y >= v.y1 - 1e-3) break;
-        if (h.src == v.src && h.sp == v.sp) continue;
-        if (v_hi && !is_hi_bucket(h.bucket)) continue;
-        if (h.x0 + 1e-3 < v.x && v.x < h.x1 - 1e-3) {
-          if (is_hop &&
-              ((h.y - v.y0) < corner_clear || (v.y1 - h.y) < corner_clear ||
-               (v.x - h.x0) < corner_clear || (h.x1 - v.x) < corner_clear ||
-               near_solder_fast(bx, v.x, h.y, corner_clear))) {
-            continue;
+      for (const VisVSeg& v : vis_v_) {
+        QVector<QLineF>* dst = bucket_lines(v.bucket);
+        if (v.y1 - v.y0 <= 1e-3) {
+          dst->append(QLineF(v.x, v.y0, v.x, v.y1));
+          continue;
+        }
+        const int bx = x_bucket_of(v.x);
+        const auto& h_list = h_buckets[static_cast<std::size_t>(bx)];
+        if (h_list.empty()) {
+          dst->append(QLineF(v.x, v.y0, v.x, v.y1));
+          continue;
+        }
+        const bool v_hi = is_hi_bucket(v.bucket);
+        cross_ys_.clear();
+        const auto it0 = std::upper_bound(
+            h_list.begin(), h_list.end(), v.y0 + 1e-3,
+            [&](double val, std::size_t hi) { return val < vis_h_[hi].y; });
+        for (auto it = it0; it != h_list.end(); ++it) {
+          const VisHSeg& h = vis_h_[*it];
+          if (h.y >= v.y1 - 1e-3) break;
+          if (h.src == v.src && h.sp == v.sp) continue;
+          if (v_hi && !is_hi_bucket(h.bucket)) continue;
+          if (h.x0 + 1e-3 < v.x && v.x < h.x1 - 1e-3) {
+            if ((h.y - v.y0) < corner_clear || (v.y1 - h.y) < corner_clear ||
+                (v.x - h.x0) < corner_clear || (h.x1 - v.x) < corner_clear ||
+                (is_hop &&
+                 near_solder_fast(solder_x_buckets, bx, v.x, h.y, corner_clear))) {
+              if (is_hop) continue;
+            }
+            cross_ys_.push_back(h.y);
           }
-          cross_ys_.push_back(h.y);
         }
-      }
-      if (cross_ys_.empty()) {
-        dst->append(QLineF(v.x, v.y0, v.x, v.y1));
-        continue;
-      }
-      std::size_t write = 0;
-      for (double cy : cross_ys_) {
-        if (write == 0 || cy - cross_ys_[write - 1] > 1e-3) {
-          cross_ys_[write++] = cy;
+        if (cross_ys_.empty()) {
+          dst->append(QLineF(v.x, v.y0, v.x, v.y1));
+          continue;
         }
-      }
-      cross_ys_.resize(write);
-
-      auto emit_gap_subseg = [&](double seg_y0, double seg_y1) {
-        const double len = seg_y1 - seg_y0;
-        if (len <= 1e-6) return;
-        const bool fade_top = (seg_y0 > v.y0 + 1e-6);
-        const bool fade_bot = (seg_y1 < v.y1 - 1e-6);
-        const double fl =
-            (fade_top && fade_bot)
-                ? std::min(fade_len, len * 0.5)
-                : ((fade_top || fade_bot) ? std::min(fade_len, len) : 0.0);
-        const double solid_y0 = seg_y0 + (fade_top ? fl : 0.0);
-        const double solid_y1 = seg_y1 - (fade_bot ? fl : 0.0);
-        const int start_alpha =
-            (fade_top && fade_bot && fl < fade_len)
-                ? (kMinFadeAlpha +
-                   static_cast<int>(
-                       std::lround((255 - kMinFadeAlpha) * (fl / fade_len))))
-                : 255;
-        if (solid_y1 > solid_y0 + 1e-6) {
-          dst->append(QLineF(v.x, solid_y0, v.x, solid_y1));
-        }
-        if (fade_top && fl > 1e-6) {
-          gap_fades_[v.bucket].push_back({v.x, solid_y0, seg_y0, start_alpha});
-          ++total_gap_fades;
-        }
-        if (fade_bot && fl > 1e-6) {
-          gap_fades_[v.bucket].push_back({v.x, solid_y1, seg_y1, start_alpha});
-          ++total_gap_fades;
-        }
-      };
-
-      double cur_y = v.y0;
-      for (double cy : cross_ys_) {
         if (is_hop) {
-          const double radius =
-              std::min(interaction_config_.line_hop_radius_px * inv_zoom,
-                       (v.y1 - v.y0) * 0.4);
-          const double gap_start = std::max(cur_y, cy - radius);
-          const double gap_end = std::min(v.y1, cy + radius);
-          if (gap_end > gap_start + 1e-6) {
-            const localroute::Rect right_box{v.x, gap_start, v.x + radius + 1.0,
-                                             gap_end};
-            const localroute::Rect left_box{v.x - radius - 1.0, gap_start, v.x,
-                                            gap_end};
-            const bool right_blocked = has_block_in_rect(right_box);
-            const bool left_blocked = has_block_in_rect(left_box);
-            if (right_blocked && left_blocked) {
-              continue;
+          std::size_t write = 0;
+          for (double cy : cross_ys_) {
+            if (write == 0 || cy - cross_ys_[write - 1] > 1e-3) {
+              cross_ys_[write++] = cy;
             }
-            if (gap_start > cur_y + 1e-6) {
-              dst->append(QLineF(v.x, cur_y, v.x, gap_start));
+          }
+          cross_ys_.resize(write);
+          double cur_y = v.y0;
+          for (double cy : cross_ys_) {
+            const double radius =
+                std::min(interaction_config_.line_hop_radius_px * inv_zoom,
+                         (v.y1 - v.y0) * 0.4);
+            const double gap_start = std::max(cur_y, cy - radius);
+            const double gap_end = std::min(v.y1, cy + radius);
+            if (gap_end > gap_start + 1e-6) {
+              const localroute::Rect right_box{v.x, gap_start,
+                                               v.x + radius + 1.0, gap_end};
+              const localroute::Rect left_box{v.x - radius - 1.0, gap_start,
+                                              v.x, gap_end};
+              const bool right_blocked = has_block_in_rect_x(right_box);
+              const bool left_blocked = has_block_in_rect_x(left_box);
+              if (right_blocked && left_blocked) continue;
+              if (gap_start > cur_y + 1e-6) {
+                dst->append(QLineF(v.x, cur_y, v.x, gap_start));
+              }
+              const double dir = right_blocked ? -1.0 : 1.0;
+              QPainterPath hop;
+              hop.moveTo(v.x, gap_start);
+              hop.quadTo(v.x + dir * radius * 1.35, (gap_start + gap_end) * 0.5,
+                         v.x, gap_end);
+              hop_paths[v.bucket].push_back(std::move(hop));
+              ++total_hops;
+              cur_y = gap_end;
             }
-            const double dir = right_blocked ? -1.0 : 1.0;
-            QPainterPath hop;
-            hop.moveTo(v.x, gap_start);
-            hop.quadTo(v.x + dir * radius * 1.35, (gap_start + gap_end) * 0.5,
-                       v.x, gap_end);
-            hop_paths[v.bucket].push_back(std::move(hop));
-            ++total_hops;
-            cur_y = gap_end;
+          }
+          if (v.y1 > cur_y + 1e-6) {
+            dst->append(QLineF(v.x, cur_y, v.x, v.y1));
           }
         } else {
-          emit_gap_subseg(cur_y, cy);
-          cur_y = cy;
+          const canvas::render::TunnelDecomposition decomp =
+              canvas::render::ComputeTunnelCrossings(
+                  v.y0, v.y1, cross_ys_, half_gap, fade_len);
+          for (const auto& sp : decomp.solid_spans) {
+            dst->append(QLineF(v.x, sp.first, v.x, sp.second));
+          }
+          for (const canvas::render::TunnelFadeSpan& f : decomp.fade_spans) {
+            gap_fades_[v.bucket].push_back(
+                {v.x, f.start, v.x, f.end, f.alpha_start, f.alpha_end});
+            ++total_gap_fades;
+          }
         }
       }
-      if (is_hop) {
-        if (v.y1 > cur_y + 1e-6) {
-          dst->append(QLineF(v.x, cur_y, v.x, v.y1));
+    } else {
+      // Bidirectional symmetric Y-bucketing when horizontal wires yield to vertical wires.
+      std::sort(vis_v_.begin(), vis_v_.end(),
+                [](const VisVSeg& a, const VisVSeg& b) { return a.x < b.x; });
+      std::array<std::vector<std::size_t>, kBuckets> v_buckets;
+      for (std::size_t vi = 0; vi < vis_v_.size(); ++vi) {
+        const int b0 = y_bucket_of(vis_v_[vi].y0);
+        const int b1 = y_bucket_of(vis_v_[vi].y1);
+        for (int b = b0; b <= b1; ++b) {
+          v_buckets[static_cast<std::size_t>(b)].push_back(vi);
         }
-      } else {
-        emit_gap_subseg(cur_y, v.y1);
+      }
+      for (const VisHSeg& h : vis_h_) {
+        QVector<QLineF>* dst = bucket_lines(h.bucket);
+        if (h.x1 - h.x0 <= 1e-3) {
+          dst->append(QLineF(h.x0, h.y, h.x1, h.y));
+          continue;
+        }
+        const int by = y_bucket_of(h.y);
+        const auto& v_list = v_buckets[static_cast<std::size_t>(by)];
+        if (v_list.empty()) {
+          dst->append(QLineF(h.x0, h.y, h.x1, h.y));
+          continue;
+        }
+        const bool h_hi = is_hi_bucket(h.bucket);
+        cross_ys_.clear();
+        const auto it0 = std::upper_bound(
+            v_list.begin(), v_list.end(), h.x0 + 1e-3,
+            [&](double val, std::size_t vi) { return val < vis_v_[vi].x; });
+        for (auto it = it0; it != v_list.end(); ++it) {
+          const VisVSeg& v = vis_v_[*it];
+          if (v.x >= h.x1 - 1e-3) break;
+          if (h.src == v.src && h.sp == v.sp) continue;
+          if (h_hi && !is_hi_bucket(v.bucket)) continue;
+          if (v.y0 + 1e-3 < h.y && h.y < v.y1 - 1e-3) {
+            if (is_hop &&
+                ((v.x - h.x0) < corner_clear || (h.x1 - v.x) < corner_clear ||
+                 (h.y - v.y0) < corner_clear || (v.y1 - h.y) < corner_clear ||
+                 near_solder_fast(solder_y_buckets, by, v.x, h.y, corner_clear))) {
+              continue;
+            }
+            cross_ys_.push_back(v.x);
+          }
+        }
+        if (cross_ys_.empty()) {
+          dst->append(QLineF(h.x0, h.y, h.x1, h.y));
+          continue;
+        }
+        if (is_hop) {
+          std::size_t write = 0;
+          for (double cx : cross_ys_) {
+            if (write == 0 || cx - cross_ys_[write - 1] > 1e-3) {
+              cross_ys_[write++] = cx;
+            }
+          }
+          cross_ys_.resize(write);
+          double cur_x = h.x0;
+          for (double cx : cross_ys_) {
+            const double radius =
+                std::min(interaction_config_.line_hop_radius_px * inv_zoom,
+                         (h.x1 - h.x0) * 0.4);
+            const double gap_start = std::max(cur_x, cx - radius);
+            const double gap_end = std::min(h.x1, cx + radius);
+            if (gap_end > gap_start + 1e-6) {
+              const localroute::Rect top_box{gap_start, h.y - radius - 1.0,
+                                             gap_end, h.y};
+              const localroute::Rect bot_box{gap_start, h.y, gap_end,
+                                             h.y + radius + 1.0};
+              const bool top_blocked = has_block_in_rect_y(top_box);
+              const bool bot_blocked = has_block_in_rect_y(bot_box);
+              if (top_blocked && bot_blocked) continue;
+              if (gap_start > cur_x + 1e-6) {
+                dst->append(QLineF(cur_x, h.y, gap_start, h.y));
+              }
+              const double dir = top_blocked ? 1.0 : -1.0;
+              QPainterPath hop;
+              hop.moveTo(gap_start, h.y);
+              hop.quadTo((gap_start + gap_end) * 0.5, h.y + dir * radius * 1.35,
+                         gap_end, h.y);
+              hop_paths[h.bucket].push_back(std::move(hop));
+              ++total_hops;
+              cur_x = gap_end;
+            }
+          }
+          if (h.x1 > cur_x + 1e-6) {
+            dst->append(QLineF(cur_x, h.y, h.x1, h.y));
+          }
+        } else {
+          const canvas::render::TunnelDecomposition decomp =
+              canvas::render::ComputeTunnelCrossings(
+                  h.x0, h.x1, cross_ys_, half_gap, fade_len);
+          for (const auto& sp : decomp.solid_spans) {
+            dst->append(QLineF(sp.first, h.y, sp.second, h.y));
+          }
+          for (const canvas::render::TunnelFadeSpan& f : decomp.fade_spans) {
+            gap_fades_[h.bucket].push_back(
+                {f.start, h.y, f.end, h.y, f.alpha_start, f.alpha_end});
+            ++total_gap_fades;
+          }
+        }
       }
     }
     (void)near_solder_joint;
+  } else if (draw_crossings) {
+    for (const VisVSeg& v : vis_v_) {
+      if (!cut_vertical) continue;
+      bucket_lines(v.bucket)->append(QLineF(v.x, v.y0, v.x, v.y1));
+    }
+    for (const VisHSeg& h : vis_h_) {
+      if (cut_vertical) continue;
+      bucket_lines(h.bucket)->append(QLineF(h.x0, h.y, h.x1, h.y));
+    }
   }
   last_total_gap_fades_ = total_gap_fades;
   last_hop_count_ = total_hops;
@@ -1115,51 +1261,46 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     fade_pen.setStyle(Qt::SolidLine);
     fade_pen.setCapStyle(Qt::FlatCap);
     if (total_gap_fades <= 300) {
-      constexpr int kMinFadeAlpha = 16;
       QColor c_start = base_color;
-      QColor c_mid = base_color;
       QColor c_end = base_color;
-      c_end.setAlpha(kMinFadeAlpha);
       for (const GapFadeCap& cap : caps) {
-        const int mid_alpha =
-            kMinFadeAlpha + static_cast<int>(std::lround(
-                                (cap.start_alpha - kMinFadeAlpha) * 0.32));
         c_start.setAlpha(cap.start_alpha);
-        c_mid.setAlpha(mid_alpha);
-        QLinearGradient grad(cap.x, cap.solid_y, cap.x, cap.fade_y);
+        c_end.setAlpha(cap.end_alpha);
+        QLinearGradient grad(cap.x0, cap.y0, cap.x1, cap.y1);
         grad.setColorAt(0.0, c_start);
-        grad.setColorAt(0.5, c_mid);
         grad.setColorAt(1.0, c_end);
         fade_pen.setBrush(grad);
         painter->setPen(fade_pen);
-        painter->drawLine(QLineF(cap.x, cap.solid_y, cap.x, cap.fade_y));
+        painter->drawLine(QLineF(cap.x0, cap.y0, cap.x1, cap.y1));
       }
     } else {
-      constexpr std::array<qreal, 3> kTierFracs = {0.62, 0.34, 0.12};
+      constexpr std::array<qreal, 3> kTierFracs = {0.75, 0.42, 0.14};
       constexpr std::array<int, 4> kAlphaReps = {255, 192, 128, 64};
-      constexpr qreal kMinFadeAlphaF = 16.0 / 255.0;
       for (auto& grp : gap_tiers_) {
         for (auto& tier : grp) tier.clear();
       }
       for (const GapFadeCap& cap : caps) {
-        const int grp = (cap.start_alpha >= 224)
-                            ? 0
-                            : ((cap.start_alpha >= 160)
-                                   ? 1
-                                   : ((cap.start_alpha >= 96) ? 2 : 3));
-        const double dy = (cap.fade_y - cap.solid_y) / 3.0;
-        const double y1 = cap.solid_y + dy;
-        const double y2 = cap.solid_y + 2.0 * dy;
-        gap_tiers_[grp][0].emplace_back(cap.x, cap.solid_y, cap.x, y1);
-        gap_tiers_[grp][1].emplace_back(cap.x, y1, cap.x, y2);
-        gap_tiers_[grp][2].emplace_back(cap.x, y2, cap.x, cap.fade_y);
+        const int peak = std::max(cap.start_alpha, cap.end_alpha);
+        const bool forward_drop = cap.start_alpha >= cap.end_alpha;
+        const int grp = (peak >= 224) ? 0
+                        : ((peak >= 160) ? 1 : ((peak >= 96) ? 2 : 3));
+        const double sx0 = forward_drop ? cap.x0 : cap.x1;
+        const double sy0 = forward_drop ? cap.y0 : cap.y1;
+        const double sx1 = forward_drop ? cap.x1 : cap.x0;
+        const double sy1 = forward_drop ? cap.y1 : cap.y0;
+        const double dx = (sx1 - sx0) / 3.0;
+        const double dy = (sy1 - sy0) / 3.0;
+        gap_tiers_[grp][0].emplace_back(sx0, sy0, sx0 + dx, sy0 + dy);
+        gap_tiers_[grp][1].emplace_back(sx0 + dx, sy0 + dy, sx0 + 2.0 * dx,
+                                        sy0 + 2.0 * dy);
+        gap_tiers_[grp][2].emplace_back(sx0 + 2.0 * dx, sy0 + 2.0 * dy, sx1,
+                                        sy1);
       }
       for (std::size_t g = 0; g < 4; ++g) {
         for (std::size_t i = 0; i < 3; ++i) {
           if (gap_tiers_[g][i].empty()) continue;
           QColor c = base_color;
-          c.setAlphaF(std::max(kMinFadeAlphaF,
-                               (kAlphaReps[g] / 255.0) * kTierFracs[i]));
+          c.setAlphaF((kAlphaReps[g] / 255.0) * kTierFracs[i]);
           fade_pen.setColor(c);
           painter->setPen(fade_pen);
           painter->drawLines(gap_tiers_[g][i].data(),
@@ -1196,9 +1337,11 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         continue;
       }
       switch (ah.bucket) {
-        case 0:
-          painter->setBrush(QColor(0, 0, 0));
+        case 0: {
+          const QColor src_fg = source_fg_color(ah.conn_id);
+          painter->setBrush(src_fg.isValid() ? src_fg : QColor(0, 0, 0));
           break;
+        }
         case 1:
           painter->setBrush(highlight_fallback_ ? QColor(230, 126, 34)
                                                 : QColor(0, 0, 0));
@@ -1296,17 +1439,23 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         continue;
       }
       const CanvasSignalState* raw_state = canvas_model_.FindSignal(cached.id);
-      if (!raw_state && !compilation_visual_preview_enabled_) continue;
+      const QColor src_fg = source_fg_color(cached.id);
+      if (!raw_state && !compilation_visual_preview_enabled_ &&
+          !src_fg.isValid()) {
+        continue;
+      }
       const CanvasSignalState resolved = resolve_render_signal(cached.id);
       const CanvasSignalState* state = &resolved;
 
       const bool selected = highlighted_conns_.count(cached.id) != 0;
       const bool custom_style = is_compiled_custom_wire(cached.id);
+      const QColor default_col =
+          src_fg.isValid() ? src_fg : TokenColor(theme_config_.block_border);
       const QColor base_col =
           selected ? TokenColor(theme_config_.reference)
                    : (bp_highlight_conn_id_ == cached.id
                           ? TokenColor(theme_config_.associated_element)
-                          : TokenColor(theme_config_.block_border));
+                          : default_col);
 
       if (custom_style && route_it->second.status == localroute::Status::kValid) {
         QColor color = base_col;
@@ -1869,10 +2018,6 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
                 : QString::fromUtf8(visual->main_parameter.c_str());
         painter->drawText(rect, Qt::AlignCenter, port_num);
       } else if (shape == BlockShape::kGainTriangle) {
-        const QString param =
-            visual->main_parameter.empty()
-                ? QStringLiteral("K")
-                : QString::fromUtf8(visual->main_parameter.c_str());
         QRectF text_rect = rect;
         const int turns = (visual->quarter_turns % 4 + 4) % 4;
         if (turns == 0 && !visual->flipped) {
@@ -1881,6 +2026,13 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         } else if (turns == 2 || (turns == 0 && visual->flipped)) {
           text_rect = QRectF(rect.left() + rect.width() * 0.36, rect.top(),
                              rect.width() * 0.56, rect.height());
+        }
+        QString param;
+        if (visual->main_parameter.empty()) {
+          param = QStringLiteral("K");
+        } else {
+          param = canvas::render::FormatBlockFaceParameter(
+              *visual, body_font, std::max(0.0, text_rect.width() - 4.0));
         }
         painter->drawText(text_rect, Qt::AlignCenter, param);
       } else if (shape == BlockShape::kSumCircle || shape == BlockShape::kSumRect) {
@@ -1905,11 +2057,21 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
                             Qt::AlignCenter, QString(ch));
         }
       } else if (shape == BlockShape::kGoto || shape == BlockShape::kFrom) {
-        const QString tag_str = QString("[%1]").arg(QString::fromUtf8(
+        const QString raw_tag = QString::fromUtf8(
             visual->tag.empty() ? visual->main_parameter.c_str()
-                                : visual->tag.c_str()));
+                                : visual->tag.c_str());
+        const QString bracketed = QString("[%1]").arg(raw_tag);
+        const QFontMetricsF fm(body_font);
+        const double avail_w = std::max(0.0, rect.width() - 8.0);
+        const QString drawn_tag =
+            (fm.horizontalAdvance(bracketed) > avail_w &&
+             !visual->overflow_placeholder.empty())
+                ? QString::fromUtf8(visual->overflow_placeholder.data(),
+                                    static_cast<int>(
+                                        visual->overflow_placeholder.size()))
+                : bracketed;
         painter->drawText(rect.adjusted(4, 2, -4, -2), Qt::AlignCenter,
-                          tag_str);
+                          drawn_tag);
       } else if (shape == BlockShape::kInBusElement ||
                  shape == BlockShape::kOutBusElement) {
         QString port_part = QStringLiteral("Bus");
@@ -1983,8 +2145,10 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         painter->setFont(body_font);
       } else if (shape == BlockShape::kStandardRect &&
                  !visual->main_parameter.empty()) {
+        const QString text = canvas::render::FormatBlockFaceParameter(
+            *visual, body_font, std::max(0.0, rect.width() - 8.0));
         painter->drawText(rect.adjusted(4.0, 2.0, -4.0, -2.0), Qt::AlignCenter,
-                          QString::fromUtf8(visual->main_parameter.c_str()));
+                          text);
       }
     }
 

@@ -964,6 +964,7 @@ void CanvasWidget::FinishBlockDrag() {
   drag_initial_routes_.clear();
   preserve_align_blocks_.clear();
   preserve_align_conns_.clear();
+  preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
   split_preview_ = SplitTargetPreview{};
   preconnect_preview_ = PreconnectPreview{};
   shift_disconnected_conns_.clear();
@@ -1071,34 +1072,57 @@ void CanvasWidget::UpdateBlockResize(const QPointF& screen_pos,
   // Propagate Preserve Alignment to connected 1-2 port blocks during resize
   // unless Space is held.
   std::vector<std::pair<localroute::Id, localroute::Rect>> linked_moves;
-  if (!space_pressed_ && !preserve_align_blocks_.empty()) {
+  if (interaction_config_.preserve_alignment_enabled && !space_pressed_ &&
+      !preserve_align_chain_.topo_order.empty()) {
     const localroute::Block next_blk{resize_block_id_, next,
                                      resize_initial_pins_};
     const localroute::Block init_blk{resize_block_id_, resize_initial_rect_,
                                      resize_initial_pins_};
     const auto& all_conns = view.all_conns();
-    for (const auto& kv : preserve_align_blocks_) {
-      const localroute::Id peer_id = kv.first;
-      const localroute::Rect& init_peer = kv.second;
-      double pdx = 0.0, pdy = 0.0;
-      for (localroute::Id cid : preserve_align_conns_) {
+    std::unordered_map<localroute::Id, std::pair<double, double>> resolved_deltas;
+    resolved_deltas.emplace(resize_block_id_, std::make_pair(0.0, 0.0));
+
+    for (localroute::Id peer_id : preserve_align_chain_.topo_order) {
+      const auto init_it = preserve_align_chain_.initial_peer_rects.find(peer_id);
+      const auto pit = view.all_blocks().find(peer_id);
+      if (init_it == preserve_align_chain_.initial_peer_rects.end() ||
+          pit == view.all_blocks().end()) {
+        continue;
+      }
+      const localroute::Rect& init_peer = init_it->second;
+      double pdx = 0.0;
+      double pdy = 0.0;
+      for (localroute::Id cid : preserve_align_chain_.chain_conns) {
         const auto cit = all_conns.find(cid);
         if (cit == all_conns.end()) continue;
         const localroute::Conn& c = cit->second;
         if (c.src != peer_id && c.dst != peer_id) continue;
-        const bool self_is_src = (c.src == resize_block_id_);
-        const localroute::Point p_old =
-            PinPos(init_blk, self_is_src ? c.sp : c.dp);
-        const localroute::Point p_new =
-            PinPos(next_blk, self_is_src ? c.sp : c.dp);
-        const auto pit = view.all_blocks().find(peer_id);
-        if (pit == view.all_blocks().end()) continue;
-        const localroute::Point p_peer =
-            PinPos({peer_id, init_peer, pit->second.pins},
-                   self_is_src ? c.dp : c.sp);
-        if (std::abs(p_old.y - p_peer.y) <= 1.5) pdy = p_new.y - p_old.y;
-        else if (std::abs(p_old.x - p_peer.x) <= 1.5) pdx = p_new.x - p_old.x;
+        const localroute::Id other_id = (c.src == peer_id) ? c.dst : c.src;
+        if (resolved_deltas.count(other_id) == 0) continue;
+
+        if (other_id == resize_block_id_) {
+          const bool self_is_src = (c.src == resize_block_id_);
+          const localroute::Point p_old =
+              PinPos(init_blk, self_is_src ? c.sp : c.dp);
+          const localroute::Point p_new =
+              PinPos(next_blk, self_is_src ? c.sp : c.dp);
+          const localroute::Point p_peer =
+              PinPos({peer_id, init_peer, pit->second.pins},
+                     self_is_src ? c.dp : c.sp);
+          if (std::abs(p_old.y - p_peer.y) <= 1.5) pdy = p_new.y - p_old.y;
+          else if (std::abs(p_old.x - p_peer.x) <= 1.5) pdx = p_new.x - p_old.x;
+        } else {
+          const auto d_it = resolved_deltas.at(other_id);
+          const auto ait = preserve_align_chain_.follow_y_axis.find(peer_id);
+          const bool follow_y =
+              (ait == preserve_align_chain_.follow_y_axis.end()) ? true
+                                                                 : ait->second;
+          if (follow_y) pdy = d_it.second;
+          else pdx = d_it.first;
+        }
+        break;
       }
+      resolved_deltas[peer_id] = {pdx, pdy};
       linked_moves.emplace_back(
           peer_id, localroute::Rect{init_peer.l + pdx, init_peer.t + pdy,
                                     init_peer.r + pdx, init_peer.b + pdy});
@@ -1197,6 +1221,7 @@ void CanvasWidget::FinishBlockResize() {
   resize_initial_pins_.clear();
   preserve_align_blocks_.clear();
   preserve_align_conns_.clear();
+  preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
   setCursor(Qt::ArrowCursor);
   RefreshWorldBounds();
   RefreshAfterIncrementalEdit();
@@ -1222,42 +1247,13 @@ void CanvasWidget::TransformSelectedBlock(bool clockwise,
                 cy + height * 0.5};
   }
 
-  auto rotate_direction = [clockwise](unsigned dirs) {
-    unsigned result = 0;
-    if (clockwise) {
-      if (dirs & localroute::kUp) result |= localroute::kRight;
-      if (dirs & localroute::kRight) result |= localroute::kDown;
-      if (dirs & localroute::kDown) result |= localroute::kLeft;
-      if (dirs & localroute::kLeft) result |= localroute::kUp;
-    } else {
-      if (dirs & localroute::kUp) result |= localroute::kLeft;
-      if (dirs & localroute::kLeft) result |= localroute::kDown;
-      if (dirs & localroute::kDown) result |= localroute::kRight;
-      if (dirs & localroute::kRight) result |= localroute::kUp;
-    }
-    return result;
-  };
-  std::vector<localroute::Pin> new_pins = old_block.pins;
-  for (localroute::Pin& pin : new_pins) {
-    if (flip_horizontal) {
-      pin.x = 1.0 - pin.x;
-      const bool left = pin.dirs & localroute::kLeft;
-      const bool right = pin.dirs & localroute::kRight;
-      pin.dirs &= ~(localroute::kLeft | localroute::kRight);
-      if (left) pin.dirs |= localroute::kRight;
-      if (right) pin.dirs |= localroute::kLeft;
-    } else if (clockwise) {
-      const double x = pin.x;
-      pin.x = 1.0 - pin.y;
-      pin.y = x;
-      pin.dirs = rotate_direction(pin.dirs);
-    } else {
-      const double x = pin.x;
-      pin.x = pin.y;
-      pin.y = 1.0 - x;
-      pin.dirs = rotate_direction(pin.dirs);
-    }
-  }
+  const canvas_geometry::PortRotationMode rot_mode =
+      visual->domain != PhysicalDomain::kNone
+          ? canvas_geometry::PortRotationMode::kPhysical
+          : canvas_geometry::PortRotationMode::kDefault;
+  const std::vector<localroute::Pin> new_pins =
+      canvas_geometry::TransformBlockPins(old_block.pins, clockwise,
+                                          flip_horizontal, rot_mode);
 
   EditPayload command;
   command.kind = EditPayload::Kind::kUpdatePins;

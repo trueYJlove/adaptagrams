@@ -208,6 +208,13 @@ void SignalAndCrossingPass::Render(QPainter& painter,
       color = DomainColor(sig->domain, scene.physical_domains_color_enabled,
                           scene.theme);
       width = 1.6;
+    } else if (!selected && cit != scene.conns->end() && scene.model) {
+      if (const core::CanvasBlockState* src_vis =
+              scene.model->FindBlock(cit->second.src)) {
+        if (src_vis->foreground_color != 0) {
+          color = Rgba(src_vis->foreground_color);
+        }
+      }
     }
 
     for (std::size_t i = 1; i < route.points.size(); ++i) {

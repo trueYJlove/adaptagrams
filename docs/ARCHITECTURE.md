@@ -38,11 +38,12 @@ modules/canvas_core/               # L1 无 GUI 领域与配置内核（C++17 + 
 ├── include/canvas/core/
 │   ├── block_registry.h         # 统一语义块目录 BlockRegistry、BlockDescriptor 与 8 类数值直显元数据
 │   ├── canvas_document.h        # 多页隔离文档 CanvasDocument（PageSession、面包屑与 NavHistory）
-│   ├── canvas_geometry_core.h   # 纯 C++17 共享正交几何与端口分布/分类工具
+│   ├── canvas_geometry_core.h   # 纯 C++17 共享正交几何、端口分布/分类与 PortRotationMode 端口随转算法
 │   ├── canvas_model.h           # 领域模型 CanvasModel、BlockKind、PhysicalDomain 与视觉/层级数据结构
 │   ├── command_engine.h         # 纯 C++17 ICanvasCommand、CommandStack（限 101 步/合并/宏）与 ScopedTransaction
 │   ├── config_service.h         # 外部 JSON 热配置服务与统一 QSettings("localroute", "block_canvas") 工厂
 │   ├── interaction_config.h     # 框选、缩放、吸附、分轨/交叉、悬停延时与参数编辑开关配置
+│   ├── preserve_alignment_solver.h # 纯 C++17 递归 BFS 端口共线链与动态锁存求解器 PreserveAlignmentSolver
 │   ├── selection_model.h        # 互斥选区 SelectionModel（块/线/悬空线/Area、参考块与焦点管理）
 │   ├── snap_engine.h            # 四级优先级（Port > Center > Edge > Grid）与滞后锁存对齐引擎 SnapEngine
 │   ├── spatial_scene_index.h    # 安全 AABB 空间索引 SpatialSceneIndex（防重复插入/陈旧格残影）
@@ -53,6 +54,7 @@ modules/canvas_core/               # L1 无 GUI 领域与配置内核（C++17 + 
     ├── canvas_model.cc          # CanvasModel 实体索引、UniqueCopyName 与 BlockShouldShowName 实现
     ├── command_engine.cc        # Undo/Redo 上限淘汰、MergeId 合并与事务回滚实现
     ├── config_service.cc        # 目录级 QFileSystemWatcher + 100 ms 防抖热重载（防 Windows 原子保存丢监听）
+    ├── preserve_alignment_solver.cc # 递归共线链发现（最大深度 6、物理域阻断与 1-2 端口延续约束）实现
     ├── selection_model.cc       # SelectionModel 互斥约束、参考块递补与生命周期裁剪实现
     ├── snap_engine.cc           # 缩放自适应容差与双向滞后吸附计算实现
     └── spatial_scene_index.cc   # SpatialGrid 安全封装（Upsert / Remove / Query）实现
@@ -382,6 +384,7 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
    * **完整导航、Area 组操作与操控闭环**：支持 `Scroll wheel controls zooming` 互斥、鼠标锚点缩放、触摸板 `ZoomNativeGesture`、`Space` 多义手势（短按 Fit、长按 250ms 弹 Minimap——帮助面板显式标注为 Demo 快捷键、按住平移、`Space+F/0/+/-/Arrow`，其中 `Space+0` 保持视口世界中心并恢复 100% 缩放）、`M` 切换 Movement / Selection 模式、双/多标签页（`Ctrl+双击`）与独立窗口（`Shift+双击`）打开子系统（`MainWindow` 所有多标签信号连接均校验发送者为当前激活标签页）、可点击面包屑、`Esc` 返回并高亮退出块、`Ctrl+[/]` 视图历史、`Ctrl+U` `Look Under Mask`；Area 支持拖曳顶栏/边框整组移动所含块与内嵌注释（+Undo/Redo）、`Alt+拖拽` 仅移动 Area 本身及 `Ctrl+拖拽` 整组复制（+Undo）；悬空红虚线可点击/框选选中与 `Delete`/右键删除（支持 `Undo/Redo`），且绑定模块移动/缩放/旋转/翻转时整条悬空折线严格正交刚性随动；Corner-only 缩放、缩放自适应吸附与 Hit-Test 容差、`mousePressEvent` 快照 `shiftAtPress/ctrlAtPress`、`Ctrl+Drag`/`RightDrag` 复制（与右键单击菜单零冲突）、4 级吸附优先级 + 滞后、R2024a+ `Preserve Alignment` 与拖块自动切分信号线。真自动排布与跨窗口双向同步拆出独立排期，当前重布线入口明确文案为 `"Re-route All Lines"`。
    * **单输入防重连、4 种分支、内联隔离与快捷键分工**：连线校验对标量单输入端口阻止重复接入占用引脚，同时对 `PhysicalDomain != kNone` 物理守恒端口放行多线连接；支持完整 4 种分支手势、退化焊点清理、12px 最小 Lead-out 与缩放自适应 `<5px` 共线自动合并、`Shift+Drag` 拐点斜线、线端改接/脱开、中段删块 `Signal Line Healing` 恢复；使用 `Inline Editing Guard` 完全隔离编辑态快捷键，`Quick Insert` 支持 `Ctrl+.` 单击直开 Actions 页签、Blocks+Details（含 `library_path` 与语义描述）+上下文过滤与插块后主参数续编；`?` 切换 `HintsPanelWidget` 折叠态（带 `collapse_cache_` 仅模式变化读 `QSettings`），`F1` / `Ctrl+Shift+?` 打开 `ShortcutsHelpDialog`（全 UI 禁用彩色 Emoji，改用纯矢量图标与 ASCII 徽标）；`QDataStream` 剪贴板锁定 `QDataStream::Qt_5_12` 并显式包含 `<QTabBar>`。
    * **非破坏性编译态与仿真态视觉覆盖层**：顶栏 `Debug` 视觉覆盖下拉菜单及信号/模块模型中提供编译态线型、物理域色（`PhysicalDomain` / `SetPhysicalDomainsColorEnabled`）、Sample Time 文本角标、Logging/TestPoint/Breakpoint 列表联动（切换记录/测试点/断点已接入 `Undo`）、Edit-Time Diagnostic 卡片以及 Port Value Labels 数值/矩阵/Bus 气泡的渲染与热区交互切换；开启 `Compilation Visual Preview` 时以只读/暂存覆盖语义展示预览，关闭后完整恢复用户原有的 `domain`、`logged` 与 `sample_time`。
+   * **递归 Preserve Alignment、物理端口随转、Selection Mode 完整键盘与前景遗传（Stage 2A）**：`PreserveAlignmentSolver`（`canvas_core`）支持最多 6 跳下游共线链递归传播（单源扇出 1、中间块 1-2 端口且遇物理守恒域自动停止），并支持拖拽中 3+ 端口模块直线拉平时动态锁存、`Debug -> Preserve Alignment` 菜单与 `SetPreserveAlignmentEnabled()` 开关，而键盘方向键微调严格隔离不触发链式连带；`TransformBlockPins` 区分 `PortRotationMode::kDefault`（标准控制块翻转方向时保持上/下端口分布语义，顺/逆时针 `Ctrl+R` / `Ctrl+Shift+R` 旋转）与 `kPhysical`（物理域刚性随转全引脚并维持守恒域标签）；Selection Mode（`M`）支持 `Ctrl+Space` 切换焦点选中、`Arrow` 切换焦点、`Ctrl+Arrow` 仅移动焦点、`Shift+Arrow` / `Ctrl+Shift+Arrow`（跳过跳至最远块）增补多选以及 `Ctrl+Home` 跳至左上角首块并保持单击 `Space` 的 Fit/Pan/Minimap 手势不变；实时渲染器 `CanvasRenderer` 与 `canvas_render` 在 `kTunnel` 模式下同步接入零白底连续渐隐（含 `crossing_vertical_under_horizontal=false` 时的双向 Y 轴 64 分桶切割），出线及入线箭头继承源模块非黑 `foreground_color`，过窄块内关键参数按块型触发 `-K-` / `-C-` 紧凑溢出退化。
 
 ## 7. 万级规模实测性能基线（Release `-O3`，开启 `enable_channel_nudging = true`）
 
@@ -400,4 +403,4 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 | `qt_demo --smoke-bench`（Sync/Async 10k 离线） | Async Undo / Redo / Fit-All Paint | **0.2703 ms** / **0.0544 ms** / **30.47 ms**（`fit_vis = 9,086 / 18,839`） |
 
 > [!NOTE]
-> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。2026-12-01 ~ 2026-12-02 依次完成 Stage 0（`77030ff`）、Stage 1A（`64c23c5`）、Stage 1B（`57e0980`）、Stage 1C（独立零 `QWidget` 依赖的 L2 `modules/canvas_render` 六层 `IRenderPass` 管线、`ViewportCamera`、零白底 `TunnelCrossingMath`、Classic/LOD 阴影门控、`FormatBlockFaceParameter` 与 `test_visual_golden`，`9653dcc`）与 Stage 1D（独立零 `QWidget` 依赖的 L2 `modules/canvas_interaction`：12 个高内聚 `IInteractionTool` 工具类、`ShortcutRegistry` + Inline Editing Guard、`InteractionController`、无头事件宿主 `CanvasTestDriver` 与 `test_canvas_interaction`）。同机 Debug 与 Release 全量验证：`ctest --test-dir out-Debug` **53/53 PASS**，`ctest --test-dir out-Release` **53/53 PASS**（含 47 项 `local.*`、`canvas.core`、`canvas.visual_golden`、`canvas.interaction`、`qt.ui_interactions`、`qt.ui_interactions_hidpi` 与 `repo.redlines`），`bench_canvas_smoke` 输出 `SMOKE_PASS`。
+> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。2026-12-01 ~ 2026-12-02 依次完成 Stage 0（`77030ff`）、Stage 1A（`64c23c5`）、Stage 1B（`57e0980`）、Stage 1C（独立零 `QWidget` 依赖的 L2 `modules/canvas_render` 六层 `IRenderPass` 管线、`ViewportCamera`、零白底 `TunnelCrossingMath`、Classic/LOD 阴影门控、`FormatBlockFaceParameter` 与 `test_visual_golden`，`9653dcc`）、Stage 1D（独立零 `QWidget` 依赖的 L2 `modules/canvas_interaction`：12 个高内聚 `IInteractionTool` 工具类、`ShortcutRegistry` + Inline Editing Guard、`InteractionController`、无头事件宿主 `CanvasTestDriver` 与 `test_canvas_interaction`，`94fab8f`）与 Stage 2A（递归 BFS `PreserveAlignmentSolver`、`PortRotationMode`、`Selection Mode` 完整键盘、`CanvasRenderer` 双向零白底渐隐/前景遗传/溢出退化与对应单测/UI 回归）。同机 Debug 与 Release 全量验证：`ctest --test-dir out-Debug` **53/53 PASS**，`ctest --test-dir out-Release` **53/53 PASS**（含 47 项 `local.*`、`canvas.core`、`canvas.visual_golden`、`canvas.interaction`、`qt.ui_interactions`、`qt.ui_interactions_hidpi` 与 `repo.redlines`），`bench_canvas_smoke` 输出 `SMOKE_PASS`（`async_single_paint_ms = 8.78 ms`）。

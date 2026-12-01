@@ -366,6 +366,7 @@ void CanvasWidget::ClearTransientInteractionState() {
   active_guides_.clear();
   preserve_align_blocks_.clear();
   preserve_align_conns_.clear();
+  preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
   split_preview_ = SplitTargetPreview{};
   preconnect_preview_ = PreconnectPreview{};
   drag_seg_conn_id_ = 0;
@@ -1159,6 +1160,13 @@ void CanvasWidget::SetMarqueeSelectionPolicy(MarqueeSelectionPolicy policy) {
 }
 void CanvasWidget::SetCrossStyle(CrossStyle style) {
   interaction_config_.cross_style = style;
+  update();
+}
+void CanvasWidget::SetPreserveAlignmentEnabled(bool enabled) {
+  interaction_config_.preserve_alignment_enabled = enabled;
+  if (config_service_) {
+    config_service_->SetInteraction(interaction_config_);
+  }
   update();
 }
 

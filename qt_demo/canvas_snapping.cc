@@ -11,106 +11,35 @@ using namespace canvas_geometry;
 void CanvasWidget::ComputePreserveAlignmentBaseline(localroute::Id block_id) {
   preserve_align_blocks_.clear();
   preserve_align_conns_.clear();
+  preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
+  if (!interaction_config_.preserve_alignment_enabled) {
+    return;
+  }
   const auto& view = ActiveView();
-  const auto bit = view.all_blocks().find(block_id);
-  if (bit == view.all_blocks().end()) {
-    return;
-  }
-  // R2024a+ Preserve Alignment activates for blocks with >= 3 total pins and
-  // propagates straight-line alignment to directly connected 1-2 port blocks.
-  if (bit->second.pins.size() < 3) {
-    return;
-  }
-  const auto find_pin = [](const localroute::Block& b, localroute::Id pid)
-      -> const localroute::Pin* {
-    for (const auto& p : b.pins) {
-      if (p.id == pid) return &p;
-    }
-    return nullptr;
-  };
-  const auto& all_conns = view.all_conns();
-  const auto& all_blocks = view.all_blocks();
-  const auto& all_routes = view.all_routes();
-  const CanvasBlockState* self_vis = canvas_model_.FindBlock(block_id);
-  for (localroute::Id cid : view.adjacent_conns(block_id)) {
-    const auto cit = all_conns.find(cid);
-    if (cit == all_conns.end() || cit->second.src == cit->second.dst) continue;
-    const localroute::Conn& c = cit->second;
-    const CanvasSignalState* sig = canvas_model_.FindSignal(cid);
-    if (sig && (sig->type == SignalType::kPhysical ||
-                sig->domain != PhysicalDomain::kNone)) {
+  canvas::core::PreserveAlignmentConfig cfg;
+  cfg.enabled = interaction_config_.preserve_alignment_enabled;
+  cfg.max_chain_depth = 6;
+  cfg.collinear_tol_world = 1.5;
+
+  preserve_align_chain_ = canvas::core::PreserveAlignmentSolver::ComputeChain(
+      block_id, view.all_blocks(), view.all_conns(), view.all_routes(),
+      canvas_model_, {}, cfg);
+  for (const auto& kv : preserve_align_chain_.initial_peer_rects) {
+    if (drag_initial_rects_.count(kv.first) != 0) {
       continue;
     }
-    // Exclude branched signals (>1 outgoing conn sharing the same (src, sp)).
-    int branch_fanout = 0;
-    for (localroute::Id scid : view.adjacent_conns(c.src)) {
-      const auto scit = all_conns.find(scid);
-      if (scit != all_conns.end() && scit->second.src == c.src &&
-          scit->second.sp == c.sp) {
-        ++branch_fanout;
-        if (branch_fanout > 1) break;
-      }
-    }
-    if (branch_fanout > 1) continue;
-
-    const bool is_src = (c.src == block_id);
-    const localroute::Id peer_id = is_src ? c.dst : c.src;
-    if (drag_initial_rects_.count(peer_id)) continue;
-    const auto pit = all_blocks.find(peer_id);
-    if (pit == all_blocks.end()) continue;
-    const localroute::Block& peer = pit->second;
-    if (peer.pins.empty() || peer.pins.size() > 2) continue;
-    const CanvasBlockState* peer_vis = canvas_model_.FindBlock(peer_id);
-    if ((self_vis && self_vis->domain != PhysicalDomain::kNone) ||
-        (peer_vis && peer_vis->domain != PhysicalDomain::kNone)) {
-      continue;
-    }
-
-    const localroute::Pin* self_pin =
-        find_pin(bit->second, is_src ? c.sp : c.dp);
-    const localroute::Pin* peer_pin = find_pin(peer, is_src ? c.dp : c.sp);
-    if (!self_pin || !peer_pin) continue;
-
-    // Verify actual route is a short straight orthogonal segment.
-    const auto rit = all_routes.find(cid);
-    if (rit == all_routes.end() || rit->second.points.size() < 2) continue;
-    const localroute::Point p_self =
-        PinPos(bit->second, is_src ? c.sp : c.dp);
-    const localroute::Point p_peer = PinPos(peer, is_src ? c.dp : c.sp);
-    const bool horiz_pins =
-        (self_pin->dirs & (localroute::kLeft | localroute::kRight)) &&
-        (peer_pin->dirs & (localroute::kLeft | localroute::kRight));
-    const bool vert_pins =
-        (self_pin->dirs & (localroute::kUp | localroute::kDown)) &&
-        (peer_pin->dirs & (localroute::kUp | localroute::kDown));
-    const bool straight_h =
-        horiz_pins && std::abs(p_self.y - p_peer.y) <= 1.5;
-    const bool straight_v =
-        vert_pins && std::abs(p_self.x - p_peer.x) <= 1.5;
-    if (!straight_h && !straight_v) continue;
-
-    bool route_collinear = true;
-    for (const localroute::Point& pt : rit->second.points) {
-      if (straight_h && std::abs(pt.y - p_self.y) > 1.5) {
-        route_collinear = false;
-        break;
-      }
-      if (straight_v && std::abs(pt.x - p_self.x) > 1.5) {
-        route_collinear = false;
-        break;
-      }
-    }
-    if (!route_collinear) continue;
-
-    preserve_align_blocks_.emplace(peer_id, peer.rect);
-    preserve_align_conns_.insert(cid);
+    preserve_align_blocks_.emplace(kv.first, kv.second);
   }
+  preserve_align_conns_ = preserve_align_chain_.chain_conns;
 }
 
 void CanvasWidget::UpdatePreserveAlignmentMoves(
     double dx, double dy,
     std::vector<std::pair<localroute::Id, localroute::Rect>>* moves) {
-  if (!moves || drag_initial_rects_.size() != 1 || space_pressed_) return;
+  if (!interaction_config_.preserve_alignment_enabled || !moves ||
+      drag_initial_rects_.size() != 1 || space_pressed_) {
+    return;
+  }
   const auto& view = ActiveView();
   const localroute::Id primary_id = drag_initial_rects_.begin()->first;
   const auto primary_it = view.all_blocks().find(primary_id);
@@ -135,11 +64,16 @@ void CanvasWidget::UpdatePreserveAlignmentMoves(
   };
 
   // R2025a semantics: if a primary block (>= 3 pins) is dragged until a
-  // previously bent 1-2 port wire straightens out, latch that peer for the
-  // remainder of the drag so it stays straight.
+  // previously bent 1-2 port wire straightens out, latch that peer and any
+  // downstream 1-2 port collinear chain along the same axis.
   if (primary_blk.pins.size() >= 3 &&
       (std::abs(dx) > 1e-6 || std::abs(dy) > 1e-6)) {
     const CanvasBlockState* self_vis = canvas_model_.FindBlock(primary_id);
+    canvas::core::PreserveAlignmentConfig cfg;
+    cfg.enabled = interaction_config_.preserve_alignment_enabled;
+    cfg.max_chain_depth = 6;
+    cfg.collinear_tol_world = 1.5;
+
     for (localroute::Id cid : view.adjacent_conns(primary_id)) {
       if (preserve_align_conns_.count(cid)) continue;
       const auto cit = all_conns.find(cid);
@@ -163,7 +97,10 @@ void CanvasWidget::UpdatePreserveAlignmentMoves(
 
       const bool is_src = (c.src == primary_id);
       const localroute::Id peer_id = is_src ? c.dst : c.src;
-      if (drag_initial_rects_.count(peer_id)) continue;
+      if (drag_initial_rects_.count(peer_id) ||
+          preserve_align_chain_.initial_peer_rects.count(peer_id)) {
+        continue;
+      }
       const auto pit = all_blocks.find(peer_id);
       if (pit == all_blocks.end()) continue;
       const localroute::Block& peer = pit->second;
@@ -193,55 +130,32 @@ void CanvasWidget::UpdatePreserveAlignmentMoves(
           std::abs(p_cur_primary.x - p_cur_peer.x) <= 1.5;
       if (!straight_h && !straight_v) continue;
 
-      preserve_align_blocks_.emplace(peer_id, peer.rect);
-      preserve_align_conns_.insert(cid);
+      preserve_align_chain_.initial_peer_rects.emplace(peer_id, peer.rect);
+      preserve_align_chain_.chain_conns.insert(cid);
+      preserve_align_chain_.topo_order.push_back(peer_id);
+      preserve_align_chain_.follow_y_axis[peer_id] = straight_h;
+
+      std::unordered_set<localroute::Id> excl{primary_id};
+      canvas::core::PreserveAlignmentSolver::ExpandFromPeer(
+          peer_id, straight_h, 1, all_blocks, all_conns, view.all_routes(),
+          canvas_model_, excl, cfg, &preserve_align_chain_);
+
+      preserve_align_blocks_.clear();
+      for (const auto& kv : preserve_align_chain_.initial_peer_rects) {
+        if (drag_initial_rects_.count(kv.first) == 0) {
+          preserve_align_blocks_.emplace(kv.first, kv.second);
+        }
+      }
+      preserve_align_conns_ = preserve_align_chain_.chain_conns;
     }
   }
 
-  if (preserve_align_blocks_.empty()) return;
+  if (preserve_align_chain_.topo_order.empty()) return;
 
-  for (const auto& kv : preserve_align_blocks_) {
-    const localroute::Id peer_id = kv.first;
-    const auto pit = all_blocks.find(peer_id);
-    if (pit == all_blocks.end()) continue;
-    const localroute::Rect& init_peer_rect = kv.second;
-    double peer_dx = 0.0;
-    double peer_dy = 0.0;
-    for (localroute::Id cid : preserve_align_conns_) {
-      const auto cit = all_conns.find(cid);
-      if (cit == all_conns.end()) continue;
-      const localroute::Conn& c = cit->second;
-      if (c.src != peer_id && c.dst != peer_id) continue;
-      const bool primary_is_src = (c.src == primary_id);
-      const localroute::Pin* my_pin =
-          find_pin(primary_blk, primary_is_src ? c.sp : c.dp);
-      const localroute::Pin* peer_pin =
-          find_pin(pit->second, primary_is_src ? c.dp : c.sp);
-      const localroute::Point p_cur_primary = PinPos(
-          {primary_id, moved_primary_rect, primary_blk.pins},
-          primary_is_src ? c.sp : c.dp);
-      const localroute::Point p_init_peer =
-          PinPos({peer_id, init_peer_rect, pit->second.pins},
-                 primary_is_src ? c.dp : c.sp);
-      const bool horiz_pins =
-          my_pin && peer_pin &&
-          (my_pin->dirs & (localroute::kLeft | localroute::kRight)) &&
-          (peer_pin->dirs & (localroute::kLeft | localroute::kRight));
-      const bool vert_pins =
-          my_pin && peer_pin &&
-          (my_pin->dirs & (localroute::kUp | localroute::kDown)) &&
-          (peer_pin->dirs & (localroute::kUp | localroute::kDown));
-      if (horiz_pins) {
-        peer_dy = p_cur_primary.y - p_init_peer.y;
-      } else if (vert_pins) {
-        peer_dx = p_cur_primary.x - p_init_peer.x;
-      }
-    }
-    const localroute::Rect next_r{init_peer_rect.l + peer_dx,
-                                  init_peer_rect.t + peer_dy,
-                                  init_peer_rect.r + peer_dx,
-                                  init_peer_rect.b + peer_dy};
-    moves->emplace_back(peer_id, next_r);
+  const auto chain_moves = canvas::core::PreserveAlignmentSolver::ComputeMoves(
+      dx, dy, preserve_align_chain_);
+  for (const auto& m : chain_moves) {
+    moves->push_back(m);
   }
 }
 

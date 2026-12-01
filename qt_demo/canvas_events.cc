@@ -3088,10 +3088,10 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
     return;
   }
 
-  // Space handling: Selection Mode ('M') gives priority to toggling selection,
-  // never entering SpacePending Fit/Pan!
+  // Space handling: Selection Mode ('M') gives priority to Ctrl+Space toggling
+  // selection; bare Space remains free for Pan / Fit / Minimap navigation.
   if (event->key() == Qt::Key_Space) {
-    if (selection_mode_) {
+    if (selection_mode_ && ctrl) {
       ToggleFocusedBlockSelection();
       return;
     }
@@ -3223,10 +3223,54 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
       return;
     }
   }
+  if (selection_mode_ && ctrl && event->key() == Qt::Key_Home) {
+    FocusTopLeftBlock();
+    if (focused_block_id_ != 0) {
+      selected_blocks_ = {focused_block_id_};
+      reference_block_id_ = focused_block_id_;
+      highlighted_conns_.clear();
+      SyncActionBarOverlay();
+      emit SelectionChanged();
+    }
+    update();
+    return;
+  }
   if (selection_mode_ &&
       (event->key() == Qt::Key_Left || event->key() == Qt::Key_Right ||
        event->key() == Qt::Key_Up || event->key() == Qt::Key_Down)) {
-    FocusNextBlock(static_cast<Qt::Key>(event->key()));
+    const Qt::Key dir = static_cast<Qt::Key>(event->key());
+    if (ctrl && shift) {
+      FocusFarthestBlock(dir);
+      if (focused_block_id_ != 0) {
+        selected_blocks_.insert(focused_block_id_);
+        reference_block_id_ = focused_block_id_;
+        highlighted_conns_.clear();
+        SyncActionBarOverlay();
+        emit SelectionChanged();
+      }
+    } else if (ctrl) {
+      // Ctrl+Arrow moves focus WITHOUT changing selection.
+      FocusNextBlock(dir);
+    } else if (shift) {
+      // Shift+Arrow in Selection Mode adds focused block cleanly.
+      FocusNextBlock(dir);
+      if (focused_block_id_ != 0) {
+        selected_blocks_.insert(focused_block_id_);
+        reference_block_id_ = focused_block_id_;
+        highlighted_conns_.clear();
+        SyncActionBarOverlay();
+        emit SelectionChanged();
+      }
+    } else {
+      FocusNextBlock(dir);
+      if (focused_block_id_ != 0) {
+        selected_blocks_ = {focused_block_id_};
+        reference_block_id_ = focused_block_id_;
+        highlighted_conns_.clear();
+        SyncActionBarOverlay();
+        emit SelectionChanged();
+      }
+    }
     return;
   }
   if (!selection_mode_ &&

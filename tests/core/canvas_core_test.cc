@@ -19,6 +19,7 @@
 #include "canvas/core/command_engine.h"
 #include "canvas/core/config_service.h"
 #include "canvas/core/interaction_config.h"
+#include "canvas/core/preserve_alignment_solver.h"
 #include "canvas/core/selection_model.h"
 #include "canvas/core/snap_engine.h"
 #include "canvas/core/spatial_scene_index.h"
@@ -467,6 +468,76 @@ int main(int argc, char* argv[]) {
       Require(doc.RemovePage(20) && doc.active_page_id() == 10 &&
                   doc.PageCount() == 2,
               "RemovePage on active page must fall back to parent page");
+    }
+
+    // 12) Recursive 3-hop PreserveAlignmentSolver chain + guards.
+    {
+      std::unordered_map<localroute::Id, localroute::Block> blocks;
+      blocks[1] = {1, {0.0, 0.0, 80.0, 60.0},
+                   canvas::core::BuildPinsForCounts(2, 1, 0, 0)};
+      blocks[2] = {2, {160.0, 10.0, 220.0, 50.0},
+                   canvas::core::BuildPinsForCounts(1, 1, 0, 0)};
+      blocks[3] = {3, {300.0, 10.0, 360.0, 50.0},
+                   canvas::core::BuildPinsForCounts(1, 1, 0, 0)};
+      blocks[4] = {4, {440.0, 10.0, 500.0, 50.0},
+                   canvas::core::BuildPinsForCounts(1, 1, 0, 0)};
+      blocks[5] = {5, {600.0, 10.0, 660.0, 50.0},
+                   canvas::core::BuildPinsForCounts(1, 1, 0, 0)};
+
+      std::unordered_map<localroute::Id, localroute::Conn> conns;
+      conns[1] = {1, 1, 200, 2, 100};
+      conns[2] = {2, 2, 200, 3, 100};
+      conns[3] = {3, 3, 200, 4, 100};
+      conns[4] = {4, 4, 200, 5, 100};
+
+      std::unordered_map<localroute::Id, localroute::Route> routes;
+      for (localroute::Id cid = 1; cid <= 4; ++cid) {
+        const auto& c = conns.at(cid);
+        localroute::Route r;
+        r.status = localroute::Status::kValid;
+        r.points = {canvas::core::PinPos(blocks.at(c.src), c.sp),
+                    canvas::core::PinPos(blocks.at(c.dst), c.dp)};
+        routes[cid] = std::move(r);
+      }
+
+      canvas::core::CanvasModel model;
+      model.EnsureBlock(4, "PhysStop").domain =
+          canvas::core::PhysicalDomain::kElectrical;
+
+      const auto chain =
+          canvas::core::PreserveAlignmentSolver::ComputeChain(
+              1, blocks, conns, routes, model, {});
+      Require(chain.topo_order.size() == 2 && chain.topo_order[0] == 2 &&
+                  chain.topo_order[1] == 3 &&
+                  chain.initial_peer_rects.count(4) == 0 &&
+                  chain.initial_peer_rects.count(5) == 0,
+              "PreserveAlignmentSolver must propagate 2+ hops and stop at physical block");
+
+      const auto moves =
+          canvas::core::PreserveAlignmentSolver::ComputeMoves(25.0, 12.0, chain);
+      Require(moves.size() == 2 &&
+                  std::abs(moves[0].second.t - 22.0) < 1e-6 &&
+                  std::abs(moves[1].second.t - 22.0) < 1e-6 &&
+                  std::abs(moves[1].second.l - 300.0) < 1e-6,
+              "Horizontal PreserveAlignment chain must propagate only dy along chain");
+    }
+
+    // 13) Dual PortRotationMode: kDefault re-orders, kPhysical stays rigid.
+    {
+      const auto base_pins = canvas::core::BuildPinsForCounts(2, 1, 0, 0);
+      // Left pins: id=100 at y=0.25, id=101 at y=0.75. Rotate CW -> Top edge.
+      const auto def_pins = canvas::core::TransformBlockPins(
+          base_pins, /*clockwise=*/true, /*flip_horizontal=*/false,
+          canvas::core::PortRotationMode::kDefault);
+      const auto phy_pins = canvas::core::TransformBlockPins(
+          base_pins, /*clockwise=*/true, /*flip_horizontal=*/false,
+          canvas::core::PortRotationMode::kPhysical);
+      Require(def_pins[0].id == 100 && std::abs(def_pins[0].x - 0.25) < 1e-6 &&
+                  std::abs(def_pins[1].x - 0.75) < 1e-6,
+              "Default PortRotationMode must order pins L->R by ID on Top edge");
+      Require(phy_pins[0].id == 100 && std::abs(phy_pins[0].x - 0.75) < 1e-6 &&
+                  std::abs(phy_pins[1].x - 0.25) < 1e-6,
+              "Physical PortRotationMode must preserve rigid rotated coordinates");
     }
 
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;

@@ -210,6 +210,87 @@ inline void SimplifyPolyline(std::vector<localroute::Point>* pts,
   *pts = std::move(out);
 }
 
+enum class PortRotationMode {
+  kDefault = 0,   // Renumbers / orders ports cleanly per side (L->R, T->B).
+  kPhysical = 1,  // Rigidly rotates physical pin coordinates without reorder.
+};
+
+inline std::vector<localroute::Pin> TransformBlockPins(
+    const std::vector<localroute::Pin>& pins, bool clockwise,
+    bool flip_horizontal, PortRotationMode mode) {
+  auto rotate_dirs = [clockwise](unsigned dirs) {
+    unsigned result = 0;
+    if (clockwise) {
+      if (dirs & localroute::kUp) result |= localroute::kRight;
+      if (dirs & localroute::kRight) result |= localroute::kDown;
+      if (dirs & localroute::kDown) result |= localroute::kLeft;
+      if (dirs & localroute::kLeft) result |= localroute::kUp;
+    } else {
+      if (dirs & localroute::kUp) result |= localroute::kLeft;
+      if (dirs & localroute::kLeft) result |= localroute::kDown;
+      if (dirs & localroute::kDown) result |= localroute::kRight;
+      if (dirs & localroute::kRight) result |= localroute::kUp;
+    }
+    return result;
+  };
+
+  std::vector<localroute::Pin> transformed = pins;
+  for (localroute::Pin& pin : transformed) {
+    if (flip_horizontal) {
+      pin.x = 1.0 - pin.x;
+      const bool left = (pin.dirs & localroute::kLeft) != 0;
+      const bool right = (pin.dirs & localroute::kRight) != 0;
+      pin.dirs &= ~(localroute::kLeft | localroute::kRight);
+      if (left) pin.dirs |= localroute::kRight;
+      if (right) pin.dirs |= localroute::kLeft;
+    } else if (clockwise) {
+      const double x = pin.x;
+      pin.x = 1.0 - pin.y;
+      pin.y = x;
+      pin.dirs = rotate_dirs(pin.dirs);
+    } else {
+      const double x = pin.x;
+      pin.x = pin.y;
+      pin.y = 1.0 - x;
+      pin.dirs = rotate_dirs(pin.dirs);
+    }
+  }
+
+  if (mode == PortRotationMode::kPhysical || flip_horizontal) {
+    return transformed;
+  }
+
+  // Default Port Rotation re-orders pins per resulting edge in canonical
+  // increasing ID order (top-to-bottom on Left/Right, left-to-right on Top/Bottom).
+  std::vector<std::size_t> side_indices[4];
+  for (std::size_t i = 0; i < transformed.size(); ++i) {
+    const PinSide side = ClassifyPinSide(transformed[i]);
+    side_indices[static_cast<int>(side)].push_back(i);
+  }
+  for (int s = 0; s < 4; ++s) {
+    auto& idxs = side_indices[s];
+    if (idxs.size() <= 1) {
+      continue;
+    }
+    std::stable_sort(idxs.begin(), idxs.end(),
+                     [&](std::size_t ia, std::size_t ib) {
+                       return transformed[ia].id < transformed[ib].id;
+                     });
+    const int n = static_cast<int>(idxs.size());
+    for (int k = 0; k < n; ++k) {
+      const double frac = (2.0 * k + 1.0) / (2.0 * n);
+      localroute::Pin& p = transformed[idxs[static_cast<std::size_t>(k)]];
+      if (s == static_cast<int>(PinSide::kLeft) ||
+          s == static_cast<int>(PinSide::kRight)) {
+        p.y = frac;
+      } else {
+        p.x = frac;
+      }
+    }
+  }
+  return transformed;
+}
+
 }  // namespace canvas::core
 
 #endif  // LOCALROUTE_CANVAS_CORE_CANVAS_GEOMETRY_CORE_H_

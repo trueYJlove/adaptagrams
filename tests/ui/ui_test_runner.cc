@@ -99,22 +99,39 @@ int main(int argc, char* argv[]) {
     canvas->LoadTopology(0);
     const localroute::Id select_block =
         canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    const localroute::Id select_right =
+        canvas->AddBlockFromTemplate(basic, QPointF(240.0, 0.0));
     (void)select_block;
+    (void)select_right;
     canvas->ResetLocalView();
     canvas->StepSmokeSelectBlocks({});
     canvas->StepSmokeMouseMove(QPointF(0.0, 0.0));
     canvas->StepSmokeKeyPress(Qt::Key_M);
     const double selection_space_zoom = canvas->zoom();
-    canvas->StepSmokeKeyPress(Qt::Key_Space);
+    canvas->StepSmokeKeyPress(Qt::Key_Space, Qt::ControlModifier);
     require(canvas->selected_block_count() == 1u &&
                 canvas->zoom() == selection_space_zoom,
-            (std::string("Selection Mode Space must toggle selection without "
+            (std::string("Selection Mode Ctrl+Space must toggle selection without "
                          "fitting: count=") +
              std::to_string(canvas->selected_block_count()) +
              " zoom=" + std::to_string(selection_space_zoom) + " -> " +
              std::to_string(canvas->zoom()))
                 .c_str());
-    canvas->StepSmokeKeyRelease(Qt::Key_Space);
+    // Ctrl+Arrow moves focus to right block without changing selection.
+    canvas->StepSmokeKeyPress(Qt::Key_Right, Qt::ControlModifier);
+    require(canvas->selected_block_count() == 1u &&
+                canvas->selected_blocks().count(select_right) == 0,
+            "Ctrl+Arrow in Selection Mode must only move focus");
+    // Shift+Arrow adds next block cleanly.
+    canvas->StepSmokeKeyPress(Qt::Key_Right, Qt::ShiftModifier);
+    require(canvas->selected_block_count() == 2u &&
+                canvas->selected_blocks().count(select_right) == 1u,
+            "Shift+Arrow in Selection Mode must add focused block to selection");
+    // Ctrl+Home moves focus to top-leftmost block and selects it.
+    canvas->StepSmokeKeyPress(Qt::Key_Home, Qt::ControlModifier);
+    require(canvas->selected_block_count() == 1u &&
+                canvas->selected_blocks().count(select_block) == 1u,
+            "Ctrl+Home in Selection Mode must select top-left block");
     canvas->StepSmokeKeyPress(Qt::Key_M);
     canvas->StepSmokeWheel(anchor, 120);
     const double before_space_fit = canvas->zoom();
@@ -1214,6 +1231,81 @@ int main(int argc, char* argv[]) {
       canvas->StepSmokeKeyPress(Qt::Key_Escape);
     }
 
+    // Stage 2A regression 6: Recursive 2-hop Preserve Alignment chain, toggle,
+    // Ctrl+Shift+R rotation, Space+Arrow, and arrow nudge isolation.
+    {
+      canvas->LoadTopology(0);
+      BlockTemplate pa3 = basic;
+      pa3.left_pins = 2;
+      pa3.right_pins = 1;
+      pa3.width = 90.0;
+      pa3.height = 60.0;
+      const localroute::Id p0 =
+          canvas->AddBlockFromTemplate(pa3, QPointF(0.0, 0.0));
+      const localroute::Id p1 =
+          canvas->AddBlockFromTemplate(basic, QPointF(200.0, 0.0));
+      const localroute::Id p2 =
+          canvas->AddBlockFromTemplate(basic, QPointF(400.0, 0.0));
+      canvas->AddWire(p0, 200, p1, 100);
+      canvas->AddWire(p1, 200, p2, 100);
+      canvas->FitAll();
+      canvas->repaint();
+      QApplication::processEvents();
+
+      const double p1_y0 = canvas->router_view().block(p1).rect.t;
+      const double p2_y0 = canvas->router_view().block(p2).rect.t;
+      const localroute::Rect p0_r = canvas->router_view().block(p0).rect;
+      const QPointF p0_center((p0_r.l + p0_r.r) * 0.5, (p0_r.t + p0_r.b) * 0.5);
+      canvas->StepSmokeSelectBlocks({p0});
+      canvas->StepSmokeMousePress(p0_center, Qt::LeftButton);
+      canvas->StepSmokeMouseMove(QPointF(p0_center.x(), p0_center.y() + 35.0));
+      canvas->StepSmokeMouseRelease(QPointF(p0_center.x(), p0_center.y() + 35.0),
+                                    Qt::LeftButton);
+      const double p1_y1 = canvas->router_view().block(p1).rect.t;
+      const double p2_y1 = canvas->router_view().block(p2).rect.t;
+      require(std::abs((p1_y1 - p1_y0) - 35.0) < 2.5 &&
+                  std::abs((p2_y1 - p2_y0) - 35.0) < 2.5,
+              "2-hop Preserve Alignment chain must propagate dy to p1 and p2");
+
+      // Disabling Preserve Alignment stops propagation on subsequent drags.
+      canvas->SetPreserveAlignmentEnabled(false);
+      const localroute::Rect p0_r2 = canvas->router_view().block(p0).rect;
+      const QPointF p0_c2((p0_r2.l + p0_r2.r) * 0.5, (p0_r2.t + p0_r2.b) * 0.5);
+      canvas->StepSmokeMousePress(p0_c2, Qt::LeftButton);
+      canvas->StepSmokeMouseMove(QPointF(p0_c2.x(), p0_c2.y() + 20.0));
+      canvas->StepSmokeMouseRelease(QPointF(p0_c2.x(), p0_c2.y() + 20.0),
+                                    Qt::LeftButton);
+      require(std::abs(canvas->router_view().block(p1).rect.t - p1_y1) < 1e-6,
+              "Disabling Preserve Alignment must stop downstream propagation");
+      canvas->SetPreserveAlignmentEnabled(true);
+
+      // Arrow nudge moves ONLY selected p0, never triggering Preserve Alignment.
+      canvas->StepSmokeKeyPress(Qt::Key_Down);
+      require(std::abs(canvas->router_view().block(p2).rect.t - p2_y1) < 1e-6,
+              "Arrow nudge must not move downstream Preserve Alignment peers");
+
+      // Space+Arrow pans viewport without zooming.
+      const QPointF pan0 = canvas->pan_offset();
+      canvas->StepSmokeKeyPress(Qt::Key_Space);
+      canvas->StepSmokeKeyPress(Qt::Key_Right);
+      canvas->StepSmokeKeyRelease(Qt::Key_Space);
+      require(std::abs(canvas->pan_offset().x() - pan0.x()) > 1.0,
+              "Space+Arrow must pan viewport");
+
+      // Ctrl+Shift+R rotates CCW + Undo restores.
+      const localroute::Rect r_before = canvas->router_view().block(p0).rect;
+      canvas->StepSmokeKeyPress(Qt::Key_R,
+                                Qt::ControlModifier | Qt::ShiftModifier);
+      require(std::abs((canvas->router_view().block(p0).rect.r -
+                        canvas->router_view().block(p0).rect.l) -
+                       (r_before.b - r_before.t)) < 1e-6 &&
+                  canvas->Undo() &&
+                  std::abs((canvas->router_view().block(p0).rect.r -
+                            canvas->router_view().block(p0).rect.l) -
+                           (r_before.r - r_before.l)) < 1e-6,
+              "Ctrl+Shift+R must rotate CCW with Undo support");
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "
@@ -1226,7 +1318,7 @@ int main(int argc, char* argv[]) {
         "inline_guard=1 hierarchy_roundtrip=1 area_group=1 "
         "port_guard=1 preview_nondestructive=1 shortcuts=1 "
         "name_flip_nudge_merge=1 undo_limit=101 "
-        "stage0_hover_clamp_theme_hotreload=1";
+        "stage0_hover_clamp_theme_hotreload=1 stage2a_recursive_pa=1";
     std::cout << pass_msg << std::endl;
     if (!out_path.isEmpty()) {
       std::ofstream fout(out_path.toStdString());

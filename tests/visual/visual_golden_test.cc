@@ -246,6 +246,39 @@ int main(int argc, char* argv[]) {
               "Changing DPR must invalidate cache and increment version");
     }
 
+    // 7) Block foreground_color propagates to outgoing scalar signal wire.
+    {
+      canvas::render::RenderPipeline pipeline;
+      pipeline.AddDefaultPasses();
+      std::unordered_map<localroute::Id, localroute::Block> blocks;
+      blocks[1] = {1, {20.0, 30.0, 60.0, 70.0},
+                   {{200, 1.0, 0.5, localroute::kRight}}};
+      blocks[2] = {2, {140.0, 30.0, 180.0, 70.0},
+                   {{100, 0.0, 0.5, localroute::kLeft}}};
+      std::unordered_map<localroute::Id, localroute::Conn> conns;
+      conns[1] = {1, 1, 200, 2, 100};
+      std::unordered_map<localroute::Id, localroute::Route> routes;
+      localroute::Route wr;
+      wr.status = localroute::Status::kValid;
+      wr.points = {localroute::Point{60.0, 50.0}, localroute::Point{140.0, 50.0}};
+      wr.method = localroute::RouteMethod::kSimple;
+      routes[1] = std::move(wr);
+
+      canvas::core::CanvasModel model;
+      model.EnsureBlock(1, "Src").foreground_color = 0xFFE53935;
+      model.EnsureBlock(2, "Dst");
+      model.EnsureSignal(1);
+
+      canvas::render::RenderSceneSnapshot scene;
+      scene.blocks = &blocks;
+      scene.conns = &conns;
+      scene.routes = &routes;
+      scene.model = &model;
+      const QImage img = pipeline.RenderToImage(scene, 200, 100, 1.0);
+      Require(SameRgb(img.pixelColor(100, 50), QColor(229, 57, 53), 4),
+              "Outgoing signal wire must inherit source block foreground_color");
+    }
+
     std::cout << "VISUAL_GOLDEN_TESTS_PASS" << std::endl;
     return 0;
   } catch (const std::exception& e) {

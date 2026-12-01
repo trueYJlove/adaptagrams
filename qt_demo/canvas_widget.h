@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "canvas/core/config_service.h"
+#include "canvas/core/preserve_alignment_solver.h"
 #include "canvas/core/spatial_scene_index.h"
 #include "canvas_commands.h"
 #include "canvas_geometry.h"
@@ -109,6 +110,10 @@ class CanvasWidget : public QWidget {
   }
   void SetCrossStyle(CrossStyle style);
   CrossStyle cross_style() const { return interaction_config_.cross_style; }
+  void SetPreserveAlignmentEnabled(bool enabled);
+  bool preserve_alignment_enabled() const {
+    return interaction_config_.preserve_alignment_enabled;
+  }
   void BindConfigService(canvas::core::ConfigService* service);
   void ApplyThemeConfig(const ThemeConfig& cfg);
   void ApplyInteractionConfig(const InteractionConfig& cfg);
@@ -223,6 +228,9 @@ class CanvasWidget : public QWidget {
   bool enable_channel_nudging() const { return channel_nudging_; }
   bool highlight_fallback() const { return highlight_fallback_; }
   std::size_t selected_block_count() const { return selected_blocks_.size(); }
+  const std::unordered_set<localroute::Id>& selected_blocks() const {
+    return selected_blocks_;
+  }
   bool has_selected_conn() const { return !highlighted_conns_.empty(); }
   std::size_t selected_conn_count() const { return highlighted_conns_.size(); }
   std::size_t selected_dangling_count() const {
@@ -363,10 +371,12 @@ class CanvasWidget : public QWidget {
     int bucket = 0;
   };
   struct GapFadeCap {
-    double x = 0.0;
-    double solid_y = 0.0;
-    double fade_y = 0.0;
+    double x0 = 0.0;
+    double y0 = 0.0;
+    double x1 = 0.0;
+    double y1 = 0.0;
     int start_alpha = 255;
+    int end_alpha = 0;
   };
   struct ArrowHead {
     localroute::Id conn_id = 0;
@@ -503,6 +513,8 @@ class CanvasWidget : public QWidget {
   QRectF MinimapRect() const;
   void PanViewportCenterTo(const QPointF& world_point);
   void FocusNextBlock(Qt::Key direction);
+  void FocusFarthestBlock(Qt::Key direction);
+  void FocusTopLeftBlock();
   void ToggleFocusedBlockSelection();
   void MoveSelectionBy(double dx, double dy);
   void SaveCurrentPage();
@@ -779,6 +791,7 @@ class CanvasWidget : public QWidget {
       drag_initial_routes_;
   std::unordered_map<localroute::Id, localroute::Rect> preserve_align_blocks_;
   std::unordered_set<localroute::Id> preserve_align_conns_;
+  canvas::core::PreserveAlignmentChain preserve_align_chain_;
   SplitTargetPreview split_preview_;
   PreconnectPreview preconnect_preview_;
 
