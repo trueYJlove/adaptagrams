@@ -3,8 +3,10 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDebug>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QScreen>
 #include <QtGlobal>
 #include <algorithm>
@@ -69,6 +71,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   });
 
   // Initialize crisp canvas overlay widgets.
+  symbol_evaluator_ = std::make_shared<canvas::core::DefaultSymbolEvaluator>();
   quick_insert_popup_ = new QuickInsertPopup(this);
   connect(quick_insert_popup_, &QuickInsertPopup::BlockChosen, this,
           [this](const BlockTemplate& tmpl) {
@@ -281,6 +284,9 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
           });
 
   port_value_popover_ = new PortValuePopover(this);
+  bus_element_picker_ = new BusElementPickerPopup(this);
+  connect(bus_element_picker_, &BusElementPickerPopup::ElementSelected, this,
+          &CanvasWidget::AddBusSelectorOutputPin);
 
   auto make_corner_pill = [&](const QString& label, const QString& tip) {
     auto* btn = new QPushButton(label, this);
@@ -321,6 +327,16 @@ CanvasWidget::~CanvasWidget() {
   edge_scroll_timer_.stop();
   space_hold_timer_.stop();
   hover_name_timer_.stop();
+  inline_edit_target_ = EditPayload::TextTarget::kNone;
+  if (inline_line_edit_) {
+    inline_line_edit_->removeEventFilter(this);
+    inline_line_edit_ = nullptr;
+  }
+  if (inline_text_edit_) {
+    inline_text_edit_->removeEventFilter(this);
+    inline_text_edit_ = nullptr;
+  }
+  inline_eval_preview_ = nullptr;
   undo_stack_ = nullptr;
   page_undo_stacks_.clear();
   async_router_.reset();
@@ -348,7 +364,12 @@ void CanvasWidget::ClearTransientInteractionState() {
   if (quick_insert_popup_) quick_insert_popup_->hide();
   if (edit_time_popup_) edit_time_popup_->hide();
   if (port_value_popover_) port_value_popover_->hide();
+  if (bus_element_picker_) bus_element_picker_->hide();
   if (trace_nav_bar_) trace_nav_bar_->hide();
+  pressed_already_single_selected_block_ = false;
+  pressed_single_block_id_ = 0;
+  goto_tear_off_active_ = false;
+  goto_tear_off_source_id_ = 0;
 
   drag_kind_ = DragKind::kNone;
   pan_button_ = Qt::NoButton;

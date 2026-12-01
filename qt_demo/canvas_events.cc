@@ -148,6 +148,23 @@ void CanvasWidget::SyncActionBarOverlay() {
       return;
     }
   }
+  if (has_empty_box_cue_ && selected_blocks_.empty() &&
+      highlighted_conns_.empty()) {
+    action_bar_->Configure(FloatingActionBarWidget::TargetKind::kEmptyMarquee,
+                           true, false, false, false, false, false);
+    const QPointF tr = WorldToScreen(
+        QPointF(empty_box_world_rect_.r, empty_box_world_rect_.t));
+    const double x = std::clamp(
+        tr.x() - action_bar_->width(), 8.0,
+        std::max(8.0, static_cast<double>(width() - action_bar_->width() - 8)));
+    const double y = std::clamp(
+        tr.y() - action_bar_->height() - 6.0, 8.0,
+        std::max(8.0, static_cast<double>(height() - action_bar_->height() - 8)));
+    action_bar_->move(static_cast<int>(x), static_cast<int>(y));
+    action_bar_->show();
+    action_bar_->raise();
+    return;
+  }
   action_bar_->hide();
 }
 
@@ -206,13 +223,84 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
              selected_blocks_.size() == 1) {
     const localroute::Id bid = *selected_blocks_.begin();
     const CanvasBlockState* vis = canvas_model_.FindBlock(bid);
+    std::vector<localroute::Id> peers;
     if (vis && !vis->tag.empty()) {
       for (const auto& kv : canvas_model_.blocks()) {
-        if (kv.second.tag == vis->tag) selected_blocks_.insert(kv.first);
+        if (kv.second.tag == vis->tag) {
+          selected_blocks_.insert(kv.first);
+          if (kv.first != bid) peers.push_back(kv.first);
+        }
       }
-      SyncActionBarOverlay();
-      update();
+    } else {
+      const auto& view = ActiveView();
+      for (localroute::Id cid : view.adjacent_conns(bid)) {
+        const auto cit = view.all_conns().find(cid);
+        if (cit == view.all_conns().end()) continue;
+        const localroute::Id other =
+            cit->second.src == bid ? cit->second.dst : cit->second.src;
+        if (other != bid && view.all_blocks().count(other)) {
+          selected_blocks_.insert(other);
+          peers.push_back(other);
+        }
+      }
     }
+    if (!peers.empty()) {
+      std::sort(peers.begin(), peers.end());
+      peers.erase(std::unique(peers.begin(), peers.end()), peers.end());
+      if (related_anchor_block_id_ != bid) {
+        related_anchor_block_id_ = bid;
+        related_jump_index_ = 0;
+      }
+      const localroute::Id target =
+          peers[static_cast<std::size_t>(related_jump_index_) % peers.size()];
+      ++related_jump_index_;
+      const auto& blocks = ActiveView().all_blocks();
+      if (const auto bit = blocks.find(target); bit != blocks.end()) {
+        const localroute::Rect& r = bit->second.rect;
+        PanViewportCenterTo(QPointF((r.l + r.r) * 0.5, (r.t + r.b) * 0.5));
+      }
+    }
+    SyncActionBarOverlay();
+    update();
+    emit SelectionChanged();
+  } else if (action_id == QStringLiteral("create_area_from_marquee") &&
+             has_empty_box_cue_) {
+    CanvasAnnotation area;
+    area.id = next_annotation_id_++;
+    area.kind = CanvasAnnotationKind::kArea;
+    area.rect = {empty_box_world_rect_.l, empty_box_world_rect_.t,
+                 std::max(empty_box_world_rect_.l + 40.0,
+                          empty_box_world_rect_.r),
+                 std::max(empty_box_world_rect_.t + 32.0,
+                          empty_box_world_rect_.b)};
+    area.text = "Area";
+    area.z_order = canvas_model_.NextZOrder();
+    has_empty_box_cue_ = false;
+    EditPayload cmd;
+    cmd.kind = EditPayload::Kind::kModifyAnnotations;
+    cmd.before_annotations = canvas_model_.annotations();
+    canvas_model_.annotations().push_back(std::move(area));
+    cmd.after_annotations = canvas_model_.annotations();
+    PushEditPayload(std::move(cmd), QStringLiteral("Create Area"));
+    SyncActionBarOverlay();
+    update();
+  } else if (action_id == QStringLiteral("create_subsystem_from_marquee") &&
+             has_empty_box_cue_) {
+    const QPointF center(
+        (empty_box_world_rect_.l + empty_box_world_rect_.r) * 0.5,
+        (empty_box_world_rect_.t + empty_box_world_rect_.b) * 0.5);
+    has_empty_box_cue_ = false;
+    BlockTemplate subsystem;
+    subsystem.name = QStringLiteral("Subsystem");
+    subsystem.block_name = subsystem.name;
+    subsystem.width = 120.0;
+    subsystem.height = 72.0;
+    subsystem.left_pins = 1;
+    subsystem.right_pins = 1;
+    subsystem.shape = BlockShape::kSubsystem;
+    (void)AddBlockFromTemplate(subsystem, center);
+    SyncActionBarOverlay();
+    update();
   } else if (action_id == QStringLiteral("toggle_bus_notation") &&
              selected_blocks_.size() == 1) {
     const localroute::Id bid = *selected_blocks_.begin();
@@ -1008,6 +1096,12 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   if (has_empty_box_cue_ && event->button() == Qt::LeftButton) {
     has_empty_box_cue_ = false;
   }
+  if (bus_element_picker_ && bus_element_picker_->isVisible() &&
+      !bus_element_picker_->geometry().contains(event->pos())) {
+    bus_element_picker_->hide();
+  }
+  pressed_already_single_selected_block_ = false;
+  pressed_single_block_id_ = 0;
 
   // Layer 5: Minimap click/drag.
   if (event->button() == Qt::LeftButton && minimap_visible_ &&
@@ -1344,6 +1438,33 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
       update();
       return;
     }
+    const CanvasBlockState* hit_vis = canvas_model_.FindBlock(hit);
+    if (hit_vis && hit_vis->kind == BlockKind::kBusSelector &&
+        !(event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier)) &&
+        view.all_blocks().count(hit)) {
+      const localroute::Rect& br = view.block(hit).rect;
+      const double right_sx = WorldToScreen(QPointF(br.r, 0.0)).x();
+      if (event->pos().x() >= right_sx - 12.0 &&
+          event->pos().x() <= right_sx + 10.0) {
+        OpenBusElementPicker(hit, event->pos());
+        return;
+      }
+    }
+    if (hit_vis &&
+        (hit_vis->shape == BlockShape::kGoto ||
+         hit_vis->shape == BlockShape::kFrom) &&
+        (event->modifiers() & Qt::ControlModifier) &&
+        (event->modifiers() & Qt::ShiftModifier)) {
+      goto_tear_off_active_ = true;
+      goto_tear_off_source_id_ = hit;
+      drag_kind_ = DragKind::kMoveBlocks;
+      drag_start_world_ = world_pos;
+      drag_current_world_ = world_pos;
+      drag_initial_rects_.clear();
+      setCursor(canvas_cursors::ArrowPlusBoxCursor());
+      update();
+      return;
+    }
     // Branch Gesture #4: selected wire + Ctrl+Click target block -> branch!
     if ((event->modifiers() & Qt::ControlModifier) &&
         selected_blocks_.empty() && highlighted_conns_.size() == 1 &&
@@ -1352,6 +1473,11 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     }
 
     canvas_model_.ClearHealingPrompts();
+    const bool already_single =
+        !(event->modifiers() &
+          (Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier)) &&
+        !space_pressed_ && selected_blocks_.size() == 1 &&
+        selected_blocks_.count(hit) == 1;
     reference_block_id_ = hit;
     active_guides_.clear();
     drag_initial_rects_.clear();
@@ -1395,6 +1521,8 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
       selected_blocks_.clear();
       selected_blocks_.insert(hit);
     }
+    pressed_already_single_selected_block_ = already_single;
+    pressed_single_block_id_ = already_single ? hit : 0;
     click_selected_candidate_block_ = hit;
     click_selected_time_ms_ = fps_clock_.elapsed();
     reference_block_id_ = hit;
@@ -2086,7 +2214,17 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     return;
   }
 
+  if (drag_kind_ == DragKind::kMoveBlocks && goto_tear_off_active_) {
+    drag_current_world_ = ScreenToWorld(pos);
+    update();
+    return;
+  }
+
   if (drag_kind_ == DragKind::kMoveBlocks && !drag_initial_rects_.empty()) {
+    if ((ScreenToWorld(pos) - drag_start_world_).manhattanLength() * zoom_ > 3.0) {
+      pressed_already_single_selected_block_ = false;
+      pressed_single_block_id_ = 0;
+    }
     if (ctrl_dup_armed_) {
       const QPointF delta_px = pos - ctrl_press_screen_;
       const double threshold = QApplication::startDragDistance();
@@ -2722,6 +2860,19 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
 
   if (drag_kind_ == DragKind::kMoveBlocks) {
     drag_button_ = Qt::NoButton;
+    if (goto_tear_off_active_) {
+      const localroute::Id src_id = goto_tear_off_source_id_;
+      goto_tear_off_active_ = false;
+      goto_tear_off_source_id_ = 0;
+      drag_kind_ = DragKind::kNone;
+      setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+      const QPointF drop_world = ScreenToWorld(event->pos());
+      if ((drop_world - drag_start_world_).manhattanLength() >= 12.0) {
+        (void)CreatePairedFromForGoto(src_id, drop_world);
+      }
+      update();
+      return;
+    }
     if (shift_click_toggle_pending_) {
       const localroute::Id toggle_id = shift_click_block_;
       shift_click_toggle_pending_ = false;
@@ -2841,6 +2992,8 @@ void CanvasWidget::OnEdgeScrollTick() {
 
 void CanvasWidget::mouseDoubleClickEvent(QMouseEvent* event) {
   if (event->button() != Qt::LeftButton) return;
+  pressed_already_single_selected_block_ = false;
+  pressed_single_block_id_ = 0;
 
   // 1) Dangling wire endpoint circle double-click -> contextual Quick Insert.
   localroute::Id dangling_id = 0;
@@ -2918,8 +3071,8 @@ void CanvasWidget::mouseDoubleClickEvent(QMouseEvent* event) {
     }
   }
 
-  // 5) Empty canvas double-click -> Quick Insert.
-  BeginQuickInsert(event->pos());
+  // 5) Empty canvas double-click -> Quick Insert (Annotation first).
+  BeginQuickInsert(event->pos(), 0, 0, true);
   event->accept();
 }
 
@@ -3371,6 +3524,11 @@ void CanvasWidget::moveEvent(QMoveEvent* event) {
 }
 
 void CanvasWidget::dragEnterEvent(QDragEnterEvent* event) {
+  if (event->mimeData()->hasFormat(
+          QStringLiteral("application/x-localroute-zoom-tool"))) {
+    event->acceptProposedAction();
+    return;
+  }
   if (event->mimeData()->hasFormat(kBlockTemplateMime)) {
     BlockTemplate tmpl;
     if (DecodeBlockTemplate(event->mimeData()->data(kBlockTemplateMime),
@@ -3387,6 +3545,11 @@ void CanvasWidget::dragEnterEvent(QDragEnterEvent* event) {
 }
 
 void CanvasWidget::dragMoveEvent(QDragMoveEvent* event) {
+  if (event->mimeData()->hasFormat(
+          QStringLiteral("application/x-localroute-zoom-tool"))) {
+    event->acceptProposedAction();
+    return;
+  }
   if (event->mimeData()->hasFormat(kBlockTemplateMime)) {
     drop_ghost_world_ = ScreenToWorld(event->pos());
     has_drop_ghost_ = true;
@@ -3404,6 +3567,29 @@ void CanvasWidget::dragLeaveEvent(QDragLeaveEvent* /*event*/) {
 
 void CanvasWidget::dropEvent(QDropEvent* event) {
   has_drop_ghost_ = false;
+  if (event->mimeData()->hasFormat(
+          QStringLiteral("application/x-localroute-zoom-tool"))) {
+    const QPointF drop_world = ScreenToWorld(event->pos());
+    const localroute::Id hit_blk = HitTestBlock(drop_world);
+    if (hit_blk != std::numeric_limits<localroute::Id>::max()) {
+      ZoomToBlock(hit_blk);
+    } else {
+      zoom_ = std::clamp(zoom_ * 1.5, interaction_config_.minimum_zoom,
+                         interaction_config_.maximum_zoom);
+      pan_offset_ =
+          QPointF(width() * 0.5 - drop_world.x() * zoom_,
+                  height() * 0.5 - drop_world.y() * zoom_);
+      UpdateViewportPriority();
+      SyncActionBarOverlay();
+      update();
+      emit StatusChanged();
+    }
+    palette_tool_ = PaletteTool::kPointer;
+    if (editor_palette_) editor_palette_->SetActiveTool(PaletteTool::kPointer);
+    setCursor(Qt::ArrowCursor);
+    event->acceptProposedAction();
+    return;
+  }
   if (event->mimeData()->hasFormat(kBlockTemplateMime)) {
     BlockTemplate tmpl;
     if (DecodeBlockTemplate(event->mimeData()->data(kBlockTemplateMime),
@@ -3485,6 +3671,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
       dv->setEnabled(selected_blocks_.size() > 2);
       align_menu->addSeparator();
       QAction* mb = align_menu->addAction("Match Size (Width & Height)");
+      QAction* fit_c = align_menu->addAction("Fit Blocks to Content");
       QAction* auto_rt = menu.addAction("Auto-route Lines");
       menu.addSeparator();
       QAction* comm_out = menu.addAction("Comment Out (Ctrl+Shift+X)");
@@ -3505,6 +3692,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
       else if (chosen == dh) DistributeSelection(true);
       else if (chosen == dv) DistributeSelection(false);
       else if (chosen == mb) MatchSizeSelection(true, true);
+      else if (chosen == fit_c) FitSelectedBlocksToContent();
       else if (chosen == auto_rt) AutoRouteSelection();
       else if (chosen == comm_out) ToggleCommentOutSelection();
       else if (chosen == comm_thru) ToggleCommentThroughSelection();
@@ -3519,17 +3707,30 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
 
     QAction* enter_sub = nullptr;
     QAction* under_mask = nullptr;
+    QAction* bus_pick = nullptr;
+    QAction* tear_paired = nullptr;
     if (block_state && (block_state->shape == BlockShape::kSubsystem ||
                         block_state->shape == BlockShape::kModelReference)) {
       enter_sub = menu.addAction("Open Subsystem");
       under_mask = menu.addAction("Look Under Mask (Ctrl+U)");
       menu.addSeparator();
     }
+    if (block_state && block_state->kind == BlockKind::kBusSelector) {
+      bus_pick = menu.addAction("Select Bus Element...");
+    }
+    if (block_state && (block_state->shape == BlockShape::kGoto ||
+                        block_state->shape == BlockShape::kFrom)) {
+      tear_paired = menu.addAction(
+          block_state->shape == BlockShape::kGoto
+              ? "Create Paired From"
+              : "Create Paired Goto");
+    }
     QAction* cut_act = menu.addAction("Cut (Ctrl+X)");
     QAction* copy_act = menu.addAction("Copy (Ctrl+C)");
     QAction* del_blk = menu.addAction("Delete (Del)");
     menu.addSeparator();
     QAction* edit_param = menu.addAction("Block Parameters... (Alt+Enter)");
+    QAction* fit_c = menu.addAction("Fit to Content");
     QMenu* rot_menu = menu.addMenu("Rotate & Flip");
     QAction* rot_cw = rot_menu->addAction("Rotate Clockwise (Ctrl+R)");
     QAction* rot_ccw = rot_menu->addAction("Rotate Counterclockwise (Ctrl+Shift+R)");
@@ -3562,6 +3763,12 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     if (!chosen) return;
     if (chosen == enter_sub) (void)EnterSubsystem(hit_blk);
     else if (chosen == under_mask) (void)LookUnderMask(hit_blk);
+    else if (chosen == bus_pick) OpenBusElementPicker(hit_blk, event->pos());
+    else if (chosen == tear_paired) {
+      const localroute::Rect& rc = ActiveView().block(hit_blk).rect;
+      (void)CreatePairedFromForGoto(
+          hit_blk, QPointF(rc.r + 110.0, (rc.t + rc.b) * 0.5));
+    } else if (chosen == fit_c) FitSelectedBlocksToContent();
     else if (chosen == cut_act) CutSelection();
     else if (chosen == copy_act) CopySelection();
     else if (chosen == del_blk) DeleteSelection();

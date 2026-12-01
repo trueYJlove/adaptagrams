@@ -30,6 +30,31 @@ void CanvasWidget::FitAll() {
   emit StatusChanged();
 }
 
+void CanvasWidget::ZoomToBlock(localroute::Id block_id) {
+  const auto& blocks = ActiveView().all_blocks();
+  const auto it = blocks.find(block_id);
+  if (it == blocks.end()) return;
+  const localroute::Rect& r = it->second.rect;
+  const double bw = std::max(16.0, r.r - r.l);
+  const double bh = std::max(16.0, r.b - r.t);
+  const double pad = std::max(
+      interaction_config_.fit_padding_min_px,
+      std::min(width(), height()) * interaction_config_.fit_padding_fraction);
+  const double vw = std::max(40.0, static_cast<double>(width()) - 2.0 * pad);
+  const double vh = std::max(40.0, static_cast<double>(height()) - 2.0 * pad);
+  zoom_ = std::clamp(std::min(vw / (bw * 2.2), vh / (bh * 2.2)),
+                     interaction_config_.minimum_zoom,
+                     interaction_config_.maximum_zoom);
+  const double cx = (r.l + r.r) * 0.5;
+  const double cy = (r.t + r.b) * 0.5;
+  pan_offset_ =
+      QPointF(width() * 0.5 - cx * zoom_, height() * 0.5 - cy * zoom_);
+  UpdateViewportPriority();
+  SyncActionBarOverlay();
+  update();
+  emit StatusChanged();
+}
+
 void CanvasWidget::FitSelection() {
   if (selected_blocks_.empty() && highlighted_conns_.empty() &&
       selected_area_id_ == 0) {

@@ -25,6 +25,7 @@
 #include "canvas/core/config_service.h"
 #include "canvas/core/preserve_alignment_solver.h"
 #include "canvas/core/spatial_scene_index.h"
+#include "canvas/core/symbol_evaluator.h"
 #include "canvas_commands.h"
 #include "canvas_geometry.h"
 #include "canvas_model.h"
@@ -35,6 +36,7 @@
 #include "localroute/local_orthogonal_router.h"
 #include "localroute/spatial_grid_index.h"
 
+class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 
@@ -138,6 +140,7 @@ class CanvasWidget : public QWidget {
   void ArrangeSystemAutomatically();
   void FitAll();
   void FitSelection();
+  void ZoomToBlock(localroute::Id block_id);
   void ResetLocalView();
   void SetZoom100Percent();
   bool ExportViewportSvg(const QString& path) const;
@@ -176,7 +179,8 @@ class CanvasWidget : public QWidget {
   bool minimap_visible() const { return minimap_visible_; }
   bool has_inline_editor() const {
     return inline_line_edit_ != nullptr || inline_text_edit_ != nullptr ||
-           (quick_insert_popup_ && quick_insert_popup_->isVisible());
+           (quick_insert_popup_ && quick_insert_popup_->isVisible()) ||
+           (bus_element_picker_ && bus_element_picker_->isVisible());
   }
   bool selection_mode() const { return selection_mode_; }
   bool format_painter_active() const { return format_painter_active_; }
@@ -217,6 +221,14 @@ class CanvasWidget : public QWidget {
   void ToggleCommentThroughSelection();
   void CreateSubsystemFromSelection();
   void CreateAreaFromSelection();
+  void FitSelectedBlocksToContent();
+  void SetSymbolEvaluator(std::shared_ptr<canvas::core::ISymbolEvaluator> eval);
+  void SetWorkspaceVariable(const std::string& name, double value);
+  void OpenBusElementPicker(localroute::Id block_id, const QPoint& screen_pos);
+  void AddBusSelectorOutputPin(localroute::Id block_id,
+                               const QString& signal_name);
+  localroute::Id CreatePairedFromForGoto(localroute::Id source_block_id,
+                                         QPointF world_center);
   bool HealSignalPair(localroute::Id healing_id);
 
   // Command application hook (called by CanvasEditCommand)
@@ -271,6 +283,7 @@ class CanvasWidget : public QWidget {
   void StepSmokeEdgeScrollTick();
   void StepSmokeDoubleClick(QPointF world_pos,
                             Qt::KeyboardModifiers mods = Qt::NoModifier);
+  bool StepSmokeDropMime(QPointF world_pos, const QMimeData* mime);
   QPointF StepSmokeScreenToWorld(QPointF screen_pos) const;
   void StepSmokeFocusOut();
   void StepSmokeContextMenu(QPointF world_pos);
@@ -299,6 +312,13 @@ class CanvasWidget : public QWidget {
   }
   int context_menu_trigger_count() const { return context_menu_trigger_count_; }
   void StepSmokeActionBarCommand(const QString& action_id);
+  QuickInsertPopup* quick_insert_popup() const { return quick_insert_popup_; }
+  FloatingActionBarWidget* action_bar() const { return action_bar_; }
+  BusElementPickerPopup* bus_element_picker() const {
+    return bus_element_picker_;
+  }
+  QLineEdit* inline_line_edit() const { return inline_line_edit_; }
+  QLabel* inline_eval_preview() const { return inline_eval_preview_; }
 
  signals:
   void StatusChanged();
@@ -648,7 +668,8 @@ class CanvasWidget : public QWidget {
                        const std::string& current_text, bool multiline = false);
   void BeginQuickInsert(const QPointF& screen_position,
                         localroute::Id dangling_id = 0,
-                        int initial_tab = 0);
+                        int initial_tab = 0,
+                        bool prefer_annotation_first = false);
   void CommitInlineEdit();
   void CancelInlineEdit();
   void ApplyTextEdit(const EditPayload& command, bool use_new_text);
@@ -784,6 +805,12 @@ class CanvasWidget : public QWidget {
   std::unordered_set<localroute::Id> selected_dangling_ids_;
   localroute::Id click_selected_candidate_block_ = 0;
   qint64 click_selected_time_ms_ = -10000;
+  bool pressed_already_single_selected_block_ = false;
+  localroute::Id pressed_single_block_id_ = 0;
+  int related_jump_index_ = 0;
+  localroute::Id related_anchor_block_id_ = 0;
+  bool goto_tear_off_active_ = false;
+  localroute::Id goto_tear_off_source_id_ = 0;
 
   // Block drag, Preserve Alignment, Split & Preconnect state
   std::unordered_map<localroute::Id, localroute::Rect> drag_initial_rects_;
@@ -820,7 +847,9 @@ class CanvasWidget : public QWidget {
   qint64 quick_insert_last_press_ms_ = -10000;
   bool inline_edit_multiline_ = false;
   QLineEdit* inline_line_edit_ = nullptr;
+  QLabel* inline_eval_preview_ = nullptr;
   QPlainTextEdit* inline_text_edit_ = nullptr;
+  std::shared_ptr<canvas::core::ISymbolEvaluator> symbol_evaluator_;
 
   QuickInsertPopup* quick_insert_popup_ = nullptr;
   HintsPanelWidget* hints_panel_ = nullptr;
@@ -829,6 +858,7 @@ class CanvasWidget : public QWidget {
   FloatingActionBarWidget* action_bar_ = nullptr;
   EditTimeCardPopup* edit_time_popup_ = nullptr;
   PortValuePopover* port_value_popover_ = nullptr;
+  BusElementPickerPopup* bus_element_picker_ = nullptr;
   QPushButton* explorer_toggle_pill_ = nullptr;
   QPushButton* browser_toggle_pill_ = nullptr;
   QPushButton* data_badge_pill_ = nullptr;

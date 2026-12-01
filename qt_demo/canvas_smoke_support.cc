@@ -1,6 +1,9 @@
 #include <QContextMenuEvent>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFocusEvent>
 #include <QKeyEvent>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <algorithm>
@@ -186,6 +189,20 @@ void CanvasWidget::StepSmokeDoubleClick(QPointF world_pos,
   QMouseEvent ev(QEvent::MouseButtonDblClick, screen_pos, Qt::LeftButton,
                  Qt::LeftButton, mods);
   mouseDoubleClickEvent(&ev);
+}
+
+bool CanvasWidget::StepSmokeDropMime(QPointF world_pos, const QMimeData* mime) {
+  const QPoint drop_pt = WorldToScreen(world_pos).toPoint();
+  QDragEnterEvent enter_ev(drop_pt, Qt::CopyAction, mime, Qt::LeftButton,
+                           Qt::NoModifier);
+  dragEnterEvent(&enter_ev);
+  if (!enter_ev.isAccepted()) {
+    return false;
+  }
+  QDropEvent drop_ev(drop_pt, Qt::CopyAction, mime, Qt::LeftButton,
+                     Qt::NoModifier);
+  dropEvent(&drop_ev);
+  return drop_ev.isAccepted();
 }
 
 QPointF CanvasWidget::StepSmokeScreenToWorld(QPointF screen_pos) const {

@@ -3,10 +3,13 @@
 #include <QAction>
 #include <QApplication>
 #include <QDateTime>
+#include <QDrag>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
+#include <QMouseEvent>
 #include <QHeaderView>
 #include <QSignalBlocker>
 #include <QTableWidget>
@@ -114,7 +117,7 @@ QuickInsertPopup::QuickInsertPopup(QWidget* parent) : QFrame(parent) {
       "QListWidget { border: none; background: transparent; font-size: 12px; }"
       "QListWidget::item { padding: 4px 8px; border-radius: 3px; }"
       "QListWidget::item:selected { background: #e0f2fe; color: #0369a1; }");
-  setFixedSize(310, 290);
+  setFixedSize(470, 290);
 
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(8, 8, 8, 8);
@@ -134,16 +137,46 @@ QuickInsertPopup::QuickInsertPopup(QWidget* parent) : QFrame(parent) {
   tabs_->setFixedHeight(26);
   layout->addWidget(tabs_);
 
-  list_ = new QListWidget(this);
-  layout->addWidget(list_, 1);
+  auto* split = new QHBoxLayout();
+  split->setContentsMargins(0, 0, 0, 0);
+  split->setSpacing(8);
 
-  details_label_ = new QLabel(this);
+  list_ = new QListWidget(this);
+  split->addWidget(list_, 3);
+
+  details_pane_ = new QFrame(this);
+  details_pane_->setObjectName(QStringLiteral("QuickInsertDetailsPane"));
+  details_pane_->setStyleSheet(
+      "QFrame#QuickInsertDetailsPane { background: #f8fafc; border: 1px solid "
+      "#e2e8f0; border-radius: 4px; }");
+  details_pane_->setFixedWidth(182);
+  auto* details_layout = new QVBoxLayout(details_pane_);
+  details_layout->setContentsMargins(8, 8, 8, 8);
+  details_layout->setSpacing(4);
+
+  details_title_ = new QLabel(details_pane_);
+  details_title_->setWordWrap(true);
+  details_title_->setStyleSheet(
+      "font-weight: 700; font-size: 12px; color: #0f172a;");
+  details_path_ = new QLabel(details_pane_);
+  details_path_->setWordWrap(true);
+  details_path_->setStyleSheet("font-size: 10px; color: #0369a1;");
+  details_caps_ = new QLabel(details_pane_);
+  details_caps_->setWordWrap(true);
+  details_caps_->setStyleSheet(
+      "font-size: 10px; color: #334155; background: #e2e8f0; "
+      "padding: 2px 4px; border-radius: 3px;");
+  details_label_ = new QLabel(details_pane_);
   details_label_->setWordWrap(true);
-  details_label_->setStyleSheet(
-      "QLabel { color: #475569; font-size: 11px; background: #f8fafc; "
-      "border-top: 1px solid #e2e8f0; padding: 5px; border-radius: 3px; }");
-  details_label_->setFixedHeight(44);
-  layout->addWidget(details_label_);
+  details_label_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+  details_label_->setStyleSheet("color: #475569; font-size: 11px;");
+
+  details_layout->addWidget(details_title_);
+  details_layout->addWidget(details_path_);
+  details_layout->addWidget(details_caps_);
+  details_layout->addWidget(details_label_, 1);
+  split->addWidget(details_pane_, 2);
+  layout->addLayout(split, 1);
 
   PopulateCatalog();
   search_edit_->installEventFilter(this);
@@ -155,8 +188,13 @@ QuickInsertPopup::QuickInsertPopup(QWidget* parent) : QFrame(parent) {
           &QuickInsertPopup::RefreshList);
   connect(list_, &QListWidget::currentRowChanged, this, [this](int row) {
     if (row >= 0 && list_->item(row)) {
-      details_label_->setText(
-          list_->item(row)->data(Qt::UserRole + 2).toString());
+      QListWidgetItem* item = list_->item(row);
+      details_title_->setText(item->data(Qt::UserRole + 3).toString());
+      details_path_->setText(item->data(Qt::UserRole + 4).toString());
+      const QString caps = item->data(Qt::UserRole + 5).toString();
+      details_caps_->setVisible(!caps.isEmpty());
+      details_caps_->setText(caps);
+      details_label_->setText(item->data(Qt::UserRole + 2).toString());
     }
   });
   connect(list_, &QListWidget::itemDoubleClicked, this,
@@ -176,13 +214,19 @@ void QuickInsertPopup::PopulateCatalog() {
                                 static_cast<int>(desc.display_name.size()));
     c.category = QString::fromUtf8(desc.category.data(),
                                    static_cast<int>(desc.category.size()));
-    const QString path =
+    c.library_path =
         QString::fromUtf8(desc.library_path.data(),
                           static_cast<int>(desc.library_path.size()));
     const QString description =
         QString::fromUtf8(desc.description.data(),
                           static_cast<int>(desc.description.size()));
-    c.details = QString("%1 — %2").arg(path, description);
+    c.capabilities =
+        QString("%1 in / %2 out%3")
+            .arg(desc.default_left_pins)
+            .arg(desc.default_right_pins)
+            .arg(desc.supports_inline_value ? QStringLiteral("  |  Inline")
+                                            : QString());
+    c.details = description;
     c.block_template = MakeTemplateFromDescriptor(desc);
     catalog_.push_back(std::move(c));
   }
@@ -194,6 +238,8 @@ void QuickInsertPopup::PopulateCatalog() {
     c.id = id;
     c.title = title;
     c.category = QStringLiteral("Action");
+    c.library_path = QStringLiteral("Canvas / Actions");
+    c.capabilities = QStringLiteral("Action");
     c.details = details;
     catalog_.push_back(std::move(c));
   };
@@ -215,9 +261,11 @@ void QuickInsertPopup::PopulateCatalog() {
 
 void QuickInsertPopup::OpenAt(const QPoint& pos, const QRect& host_bounds,
                               bool contextual_dangling,
-                              bool dangling_expects_sink, int initial_tab) {
+                              bool dangling_expects_sink, int initial_tab,
+                              bool prefer_annotation_first) {
   contextual_dangling_ = contextual_dangling;
   dangling_expects_sink_ = dangling_expects_sink;
+  prefer_annotation_first_ = prefer_annotation_first;
   tabs_->setCurrentIndex(std::clamp(initial_tab, 0, 1));
   last_ctrl_period_ms_ = QDateTime::currentMSecsSinceEpoch();
   search_edit_->clear();
@@ -234,6 +282,37 @@ void QuickInsertPopup::RefreshList() {
   list_->clear();
   const QString query = search_edit_->text().trimmed().toLower();
   const bool actions_only = tabs_->currentIndex() == 1;
+  auto append_choice_item = [&](int idx, bool use_plain_title) {
+    const QuickInsertChoice& c = catalog_[static_cast<std::size_t>(idx)];
+    auto* item = new QListWidgetItem(
+        (c.is_action || use_plain_title)
+            ? c.title
+            : QString("%1   [%2]").arg(c.title, c.category));
+    item->setData(Qt::UserRole, idx);
+    item->setData(Qt::UserRole + 2, c.details);
+    item->setData(Qt::UserRole + 3, c.title);
+    item->setData(Qt::UserRole + 4, c.library_path);
+    item->setData(Qt::UserRole + 5, c.capabilities);
+    list_->addItem(item);
+  };
+
+  int create_annotation_idx = -1;
+  for (int i = 0; i < static_cast<int>(catalog_.size()); ++i) {
+    if (catalog_[static_cast<std::size_t>(i)].id ==
+        QStringLiteral("create_annotation")) {
+      create_annotation_idx = i;
+      break;
+    }
+  }
+
+  const bool prepend_annot = !actions_only && query.isEmpty() &&
+                             !contextual_dangling_ &&
+                             prefer_annotation_first_ &&
+                             create_annotation_idx >= 0;
+  if (prepend_annot) {
+    append_choice_item(create_annotation_idx, true);
+  }
+
   for (int i = 0; i < static_cast<int>(catalog_.size()); ++i) {
     const QuickInsertChoice& c = catalog_[static_cast<std::size_t>(i)];
     if (c.is_action != actions_only &&
@@ -251,36 +330,31 @@ void QuickInsertPopup::RefreshList() {
     }
     if (!query.isEmpty() && !c.title.toLower().contains(query) &&
         !c.category.toLower().contains(query) &&
+        !c.library_path.toLower().contains(query) &&
         !c.details.toLower().contains(query)) {
       continue;
     }
-    auto* item = new QListWidgetItem(
-        c.is_action ? c.title : QString("%1   [%2]").arg(c.title, c.category));
-    item->setData(Qt::UserRole, i);
-    item->setData(Qt::UserRole + 2, c.details);
-    list_->addItem(item);
+    append_choice_item(i, false);
   }
-  if (!actions_only && query.isEmpty()) {
-    // Also surface Create Annotation at bottom of Blocks list per R2024b+ spec.
-    for (int i = 0; i < static_cast<int>(catalog_.size()); ++i) {
-      if (catalog_[static_cast<std::size_t>(i)].id ==
-          QStringLiteral("create_annotation")) {
-        auto* item = new QListWidgetItem(QStringLiteral("Create Annotation"));
-        item->setData(Qt::UserRole, i);
-        item->setData(Qt::UserRole + 2,
-                      catalog_[static_cast<std::size_t>(i)].details);
-        list_->addItem(item);
-        break;
-      }
-    }
+  if (!actions_only && query.isEmpty() && !prepend_annot &&
+      create_annotation_idx >= 0) {
+    // Also surface Create Annotation at bottom of Blocks list.
+    append_choice_item(create_annotation_idx, true);
   }
   if (list_->count() > 0) {
     list_->setCurrentRow(0);
   } else {
+    details_title_->setText(
+        (actions_only || query.isEmpty())
+            ? QStringLiteral("No Match")
+            : search_edit_->text().trimmed());
+    details_path_->setText(QStringLiteral("Quick Insert"));
+    details_caps_->setVisible(false);
     details_label_->setText(
         (actions_only || query.isEmpty())
             ? QStringLiteral("No matching items.")
-            : QString("Press Enter to create block \"%1\".").arg(search_edit_->text()));
+            : QString("Press Enter to create block \"%1\".")
+                  .arg(search_edit_->text()));
   }
 }
 
@@ -491,6 +565,7 @@ EditorPaletteWidget::EditorPaletteWidget(QWidget* parent) : QFrame(parent) {
       make_btn(QStringLiteral("VM"), QStringLiteral("Viewmarks (Personal / Model)"), false);
 
   ptr_btn_->setChecked(true);
+  zoom_btn_->installEventFilter(this);
 
   connect(ptr_btn_, &QToolButton::clicked, this, [this]() {
     SetActiveTool(PaletteTool::kPointer);
@@ -523,6 +598,34 @@ void EditorPaletteWidget::SetActiveTool(PaletteTool tool) {
   zoom_btn_->setChecked(tool == PaletteTool::kZoom);
   note_btn_->setChecked(tool == PaletteTool::kAnnotation);
   area_btn_->setChecked(tool == PaletteTool::kArea);
+}
+
+bool EditorPaletteWidget::eventFilter(QObject* watched, QEvent* event) {
+  if (watched == zoom_btn_) {
+    if (event->type() == QEvent::MouseButtonPress) {
+      const auto* me = static_cast<const QMouseEvent*>(event);
+      if (me->button() == Qt::LeftButton) {
+        zoom_drag_armed_ = true;
+        zoom_drag_press_pos_ = me->pos();
+      }
+    } else if (event->type() == QEvent::MouseMove && zoom_drag_armed_) {
+      const auto* me = static_cast<const QMouseEvent*>(event);
+      if ((me->pos() - zoom_drag_press_pos_).manhattanLength() >=
+          QApplication::startDragDistance()) {
+        zoom_drag_armed_ = false;
+        auto* drag = new QDrag(zoom_btn_);
+        auto* mime = new QMimeData();
+        mime->setData(QByteArrayLiteral("application/x-localroute-zoom-tool"),
+                      QByteArrayLiteral("zoom"));
+        drag->setMimeData(mime);
+        drag->exec(Qt::CopyAction);
+        return true;
+      }
+    } else if (event->type() == QEvent::MouseButtonRelease) {
+      zoom_drag_armed_ = false;
+    }
+  }
+  return QFrame::eventFilter(watched, event);
 }
 
 // ======================== TraceNavBarWidget ========================
@@ -728,6 +831,13 @@ void FloatingActionBarWidget::Configure(TargetKind kind, bool expanded,
     add_btn(is_logged ? QStringLiteral("Unlog") : QStringLiteral("Log"),
             QStringLiteral("Toggle Signal Logging"),
             QStringLiteral("toggle_log"));
+  } else if (kind == TargetKind::kEmptyMarquee) {
+    add_btn(QStringLiteral("Area"),
+            QStringLiteral("Create Area from Marquee"),
+            QStringLiteral("create_area_from_marquee"));
+    add_btn(QStringLiteral("Subsys"),
+            QStringLiteral("Create Subsystem inside Marquee"),
+            QStringLiteral("create_subsystem_from_marquee"));
   }
 
   buttons_host_->setVisible(expanded_ && kind != TargetKind::kNone);
@@ -1009,4 +1119,87 @@ void PortValuePopover::ShowSignal(
   move(x, y);
   show();
   raise();
+}
+
+// ======================== BusElementPickerPopup ========================
+
+BusElementPickerPopup::BusElementPickerPopup(QWidget* parent) : QFrame(parent) {
+  setObjectName(QStringLiteral("BusElementPickerPopup"));
+  setFrameShape(QFrame::StyledPanel);
+  setStyleSheet(
+      "QFrame#BusElementPickerPopup { background: #ffffff; border: 1px solid "
+      "#94a3b8; border-radius: 6px; }"
+      "QLineEdit { border: 1px solid #cbd5e1; border-radius: 4px; padding: "
+      "3px 6px; font-size: 11px; }"
+      "QListWidget { border: 1px solid #e2e8f0; border-radius: 4px; "
+      "font-size: 11px; }"
+      "QPushButton { background: #0072bd; color: #ffffff; border: none; "
+      "border-radius: 4px; padding: 3px 8px; font-size: 11px; }");
+  setFixedSize(230, 210);
+
+  auto* layout = new QVBoxLayout(this);
+  layout->setContentsMargins(8, 8, 8, 8);
+  layout->setSpacing(6);
+
+  auto* top = new QHBoxLayout();
+  header_label_ =
+      new QLabel(QStringLiteral("Select Bus Output Element"), this);
+  header_label_->setStyleSheet(QStringLiteral("font-weight: 600; font-size: 11px;"));
+  auto* close_btn = new QToolButton(this);
+  close_btn->setText(QStringLiteral("×"));
+  top->addWidget(header_label_, 1);
+  top->addWidget(close_btn);
+  layout->addLayout(top);
+
+  list_ = new QListWidget(this);
+  layout->addWidget(list_, 1);
+
+  auto* add_row = new QHBoxLayout();
+  custom_edit_ = new QLineEdit(this);
+  custom_edit_->setPlaceholderText(QStringLiteral("Custom signal name..."));
+  add_btn_ = new QPushButton(QStringLiteral("Add"), this);
+  add_row->addWidget(custom_edit_, 1);
+  add_row->addWidget(add_btn_);
+  layout->addLayout(add_row);
+
+  connect(close_btn, &QToolButton::clicked, this, &QWidget::hide);
+  connect(list_, &QListWidget::itemClicked, this,
+          [this](QListWidgetItem* item) {
+            if (!item) return;
+            const QString name = item->text().trimmed();
+            if (name.isEmpty()) return;
+            hide();
+            emit ElementSelected(block_id_, name);
+          });
+  auto accept_custom = [this]() {
+    const QString name = custom_edit_->text().trimmed();
+    if (name.isEmpty()) return;
+    hide();
+    emit ElementSelected(block_id_, name);
+  };
+  connect(add_btn_, &QPushButton::clicked, this, accept_custom);
+  connect(custom_edit_, &QLineEdit::returnPressed, this, accept_custom);
+  hide();
+}
+
+void BusElementPickerPopup::OpenForBlock(localroute::Id block_id,
+                                         const QStringList& candidates,
+                                         const QPoint& pos,
+                                         const QRect& host_bounds) {
+  block_id_ = block_id;
+  list_->clear();
+  for (const QString& c : candidates) {
+    if (!c.trimmed().isEmpty()) {
+      list_->addItem(c.trimmed());
+    }
+  }
+  custom_edit_->clear();
+  const int x =
+      std::clamp(pos.x(), 8, std::max(8, host_bounds.width() - width() - 8));
+  const int y =
+      std::clamp(pos.y(), 8, std::max(8, host_bounds.height() - height() - 8));
+  move(x, y);
+  show();
+  raise();
+  custom_edit_->setFocus(Qt::PopupFocusReason);
 }

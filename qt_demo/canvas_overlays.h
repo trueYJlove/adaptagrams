@@ -36,6 +36,8 @@ struct QuickInsertChoice {
   QString id;
   QString title;
   QString category;
+  QString library_path;
+  QString capabilities;
   QString details;
   BlockTemplate block_template;
 };
@@ -48,8 +50,13 @@ class QuickInsertPopup final : public QFrame {
 
   void OpenAt(const QPoint& pos, const QRect& host_bounds,
               bool contextual_dangling = false,
-              bool dangling_expects_sink = true, int initial_tab = 0);
+              bool dangling_expects_sink = true, int initial_tab = 0,
+              bool prefer_annotation_first = false);
   QLineEdit* search_edit() const { return search_edit_; }
+  QListWidget* list_widget() const { return list_; }
+  QLabel* details_title_label() const { return details_title_; }
+  QLabel* details_path_label() const { return details_path_; }
+  QLabel* details_body_label() const { return details_label_; }
 
  signals:
   void BlockChosen(const BlockTemplate& tmpl);
@@ -67,10 +74,15 @@ class QuickInsertPopup final : public QFrame {
   QLineEdit* search_edit_ = nullptr;
   QTabWidget* tabs_ = nullptr;
   QListWidget* list_ = nullptr;
+  QFrame* details_pane_ = nullptr;
+  QLabel* details_title_ = nullptr;
+  QLabel* details_path_ = nullptr;
+  QLabel* details_caps_ = nullptr;
   QLabel* details_label_ = nullptr;
   std::vector<QuickInsertChoice> catalog_;
   bool contextual_dangling_ = false;
   bool dangling_expects_sink_ = true;
+  bool prefer_annotation_first_ = false;
   qint64 last_ctrl_period_ms_ = -10000;
 };
 
@@ -117,6 +129,9 @@ class EditorPaletteWidget final : public QFrame {
   void CreateImageRequested();
   void ViewmarksMenuRequested(const QPoint& global_pos);
 
+ protected:
+  bool eventFilter(QObject* watched, QEvent* event) override;
+
  private:
   PaletteTool active_tool_ = PaletteTool::kPointer;
   QToolButton* ptr_btn_ = nullptr;
@@ -125,6 +140,8 @@ class EditorPaletteWidget final : public QFrame {
   QToolButton* image_btn_ = nullptr;
   QToolButton* area_btn_ = nullptr;
   QToolButton* viewmark_btn_ = nullptr;
+  bool zoom_drag_armed_ = false;
+  QPoint zoom_drag_press_pos_;
 };
 
 class TraceNavBarWidget final : public QFrame {
@@ -155,7 +172,13 @@ class FloatingActionBarWidget final : public QFrame {
   Q_OBJECT
 
  public:
-  enum class TargetKind { kNone, kSingleBlock, kMultiSelect, kSignalLine };
+  enum class TargetKind {
+    kNone,
+    kSingleBlock,
+    kMultiSelect,
+    kSignalLine,
+    kEmptyMarquee
+  };
 
   explicit FloatingActionBarWidget(QWidget* parent = nullptr);
 
@@ -251,6 +274,26 @@ class PortValuePopover final : public QFrame {
   QListWidget* list_ = nullptr;
   QLabel* header_label_ = nullptr;
   std::vector<std::pair<std::string, std::string>> leaves_;
+};
+
+class BusElementPickerPopup final : public QFrame {
+  Q_OBJECT
+
+ public:
+  explicit BusElementPickerPopup(QWidget* parent = nullptr);
+
+  void OpenForBlock(localroute::Id block_id, const QStringList& candidates,
+                    const QPoint& pos, const QRect& host_bounds);
+
+ signals:
+  void ElementSelected(localroute::Id block_id, const QString& element_name);
+
+ private:
+  localroute::Id block_id_ = 0;
+  QLabel* header_label_ = nullptr;
+  QListWidget* list_ = nullptr;
+  QLineEdit* custom_edit_ = nullptr;
+  QPushButton* add_btn_ = nullptr;
 };
 
 #endif  // LOCALROUTE_QT_DEMO_CANVAS_OVERLAYS_H_

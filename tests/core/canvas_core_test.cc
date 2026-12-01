@@ -11,6 +11,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 #include "canvas/core/block_registry.h"
 #include "canvas/core/canvas_document.h"
@@ -23,6 +24,7 @@
 #include "canvas/core/selection_model.h"
 #include "canvas/core/snap_engine.h"
 #include "canvas/core/spatial_scene_index.h"
+#include "canvas/core/symbol_evaluator.h"
 #include "canvas/core/theme_config.h"
 
 namespace {
@@ -157,15 +159,23 @@ int main(int argc, char* argv[]) {
 
       // Simulate editor atomic write + rename on ThemeConfig.
       {
-        QSaveFile sf(theme_path);
-        Require(sf.open(QIODevice::WriteOnly), "QSaveFile theme open failed");
-        sf.write(
-            "{\n"
-            "  \"colors\": { \"canvas_background\": \"#FFF4F6FA\", "
-            "\"selection\": \"#FF224488\" },\n"
-            "  \"modern_theme_enabled\": true\n"
-            "}\n");
-        Require(sf.commit(), "QSaveFile theme commit failed");
+        bool committed = false;
+        for (int attempt = 0; attempt < 5 && !committed; ++attempt) {
+          if (attempt > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+          }
+          QSaveFile sf(theme_path);
+          Require(sf.open(QIODevice::WriteOnly),
+                  "QSaveFile theme open failed");
+          sf.write(
+              "{\n"
+              "  \"colors\": { \"canvas_background\": \"#FFF4F6FA\", "
+              "\"selection\": \"#FF224488\" },\n"
+              "  \"modern_theme_enabled\": true\n"
+              "}\n");
+          committed = sf.commit();
+        }
+        Require(committed, "QSaveFile theme commit failed");
       }
       WaitForSignal(timeout, loop, 1000);
       timeout.stop();
@@ -178,15 +188,22 @@ int main(int argc, char* argv[]) {
       // Second atomic save must STILL trigger (proves directory watcher didn't
       // lose the watch after Windows file replacement).
       {
-        QSaveFile sf(inter_path);
-        Require(sf.open(QIODevice::WriteOnly),
-                "QSaveFile interaction open failed");
-        sf.write(
-            "{\n"
-            "  \"block_name_hover_delay_ms\": 120,\n"
-            "  \"edit_key_parameter_on_add\": true\n"
-            "}\n");
-        Require(sf.commit(), "QSaveFile interaction commit failed");
+        bool committed = false;
+        for (int attempt = 0; attempt < 5 && !committed; ++attempt) {
+          if (attempt > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+          }
+          QSaveFile sf(inter_path);
+          Require(sf.open(QIODevice::WriteOnly),
+                  "QSaveFile interaction open failed");
+          sf.write(
+              "{\n"
+              "  \"block_name_hover_delay_ms\": 120,\n"
+              "  \"edit_key_parameter_on_add\": true\n"
+              "}\n");
+          committed = sf.commit();
+        }
+        Require(committed, "QSaveFile interaction commit failed");
       }
       WaitForSignal(timeout, loop, 1000);
       timeout.stop();
@@ -538,6 +555,33 @@ int main(int argc, char* argv[]) {
       Require(phy_pins[0].id == 100 && std::abs(phy_pins[0].x - 0.75) < 1e-6 &&
                   std::abs(phy_pins[1].x - 0.25) < 1e-6,
               "Physical PortRotationMode must preserve rigid rotated coordinates");
+    }
+
+    // 14) DefaultSymbolEvaluator arithmetic, workspace symbols, constants & errors.
+    {
+      canvas::core::DefaultSymbolEvaluator eval;
+      const auto r1 = eval.Evaluate("2 + 3 * 4");
+      Require(r1.ok && std::abs(r1.numeric_value - 14.0) < 1e-9 &&
+                  r1.display_text == "14",
+              "SymbolEvaluator operator precedence failed");
+      const auto r2 = eval.Evaluate("(1 + 2) ^ 3");
+      Require(r2.ok && std::abs(r2.numeric_value - 27.0) < 1e-9,
+              "SymbolEvaluator power/parens failed");
+      const auto r3 = eval.Evaluate("2 * pi");
+      Require(r3.ok && std::abs(r3.numeric_value - 6.2831853) < 1e-5,
+              "SymbolEvaluator pi constant failed");
+
+      eval.SetVariable("K_p", 4.0);
+      const auto r4 = eval.Evaluate("K_p * 3.5");
+      Require(r4.ok && std::abs(r4.numeric_value - 14.0) < 1e-9,
+              "SymbolEvaluator workspace variable lookup failed");
+
+      const auto r_div0 = eval.Evaluate("5 / (2 - 2)");
+      Require(!r_div0.ok && !r_div0.error.empty(),
+              "SymbolEvaluator must reject division by zero");
+      const auto r_undef = eval.Evaluate("unknown_sym + 1");
+      Require(!r_undef.ok && r_undef.error.find("undef") != std::string::npos,
+              "SymbolEvaluator must reject undefined symbol");
     }
 
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;

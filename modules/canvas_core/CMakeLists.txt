@@ -13,6 +13,7 @@ add_library(canvas_core STATIC
     include/canvas/core/selection_model.h
     include/canvas/core/snap_engine.h
     include/canvas/core/spatial_scene_index.h
+    include/canvas/core/symbol_evaluator.h
     include/canvas/core/theme_config.h
     src/block_registry.cc
     src/canvas_document.cc
@@ -23,6 +24,7 @@ add_library(canvas_core STATIC
     src/selection_model.cc
     src/snap_engine.cc
     src/spatial_scene_index.cc
+    src/symbol_evaluator.cc
 )
 
 target_include_directories(canvas_core PUBLIC

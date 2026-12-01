@@ -1,10 +1,13 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
+#include <QDropEvent>
 #include <QEventLoop>
 #include <QFile>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLineEdit>
+#include <QMimeData>
 #include <QPixmap>
 #include <QSaveFile>
 #include <QTemporaryDir>
@@ -1306,6 +1309,198 @@ int main(int argc, char* argv[]) {
               "Ctrl+Shift+R must rotate CCW with Undo support");
     }
 
+    // Stage 2B regressions:
+    // 1) Inline parameter editing (#fffbe6 uncommitted tint, '= 12' preview,
+    //    single-click already-selected face edit, FitSelectedBlocksToContent).
+    {
+      canvas->LoadTopology(0);
+      BlockTemplate gain = basic;
+      gain.name = QStringLiteral("Gain");
+      gain.block_name = gain.name;
+      gain.type_id = QStringLiteral("builtin.math.gain");
+      gain.shape = BlockShape::kGainTriangle;
+      gain.kind = BlockKind::kGain;
+      gain.main_parameter = "2";
+      gain.width = 48.0;
+      gain.height = 44.0;
+      const localroute::Id gid =
+          canvas->AddBlockFromTemplate(gain, QPointF(0.0, 0.0));
+      canvas->SetWorkspaceVariable("K_p", 4.0);
+      canvas->FitAll();
+      canvas->StepSmokeSelectBlocks({gid});
+      require(!canvas->has_inline_editor(),
+              "Programmatic selection must not auto-open inline editor");
+
+      // Single-click already single-selected Gain opens face inline editor.
+      canvas->StepSmokeMousePress(QPointF(0.0, 0.0), Qt::LeftButton);
+      canvas->StepSmokeMouseRelease(QPointF(0.0, 0.0), Qt::LeftButton);
+      require(canvas->has_inline_editor() && canvas->inline_line_edit() != nullptr,
+              "Single click on already-selected inline block must open editor");
+
+      canvas->inline_line_edit()->setText(QStringLiteral("K_p * 3"));
+      QApplication::processEvents();
+      require(canvas->inline_line_edit()->styleSheet().contains(
+                  QStringLiteral("#fffbe6")) &&
+                  canvas->inline_eval_preview() != nullptr &&
+                  canvas->inline_eval_preview()->isVisible() &&
+                  canvas->inline_eval_preview()->text() ==
+                      QStringLiteral("= 12"),
+              "Inline editor must tint #fffbe6 and evaluate '= 12'");
+
+      QKeyEvent commit_key(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+      QApplication::sendEvent(canvas->inline_line_edit(), &commit_key);
+      QApplication::processEvents();
+      const CanvasBlockState* gvis = canvas->canvas_model().FindBlock(gid);
+      require(gvis && gvis->main_parameter == "K_p * 3",
+              "Enter must commit inline expression parameter");
+
+      // FitSelectedBlocksToContent expands narrow block to fit long value.
+      canvas->inline_line_edit();
+      canvas->mutable_canvas_model().EnsureBlock(gid, "Gain").main_parameter =
+          "1234567890 * 9876543210";
+      const localroute::Rect before_fit = canvas->router_view().block(gid).rect;
+      canvas->StepSmokeSelectBlocks({gid});
+      canvas->FitSelectedBlocksToContent();
+      const localroute::Rect after_fit = canvas->router_view().block(gid).rect;
+      require((after_fit.r - after_fit.l) > (before_fit.r - before_fit.l) + 5.0 &&
+                  canvas->Undo() &&
+                  std::abs((canvas->router_view().block(gid).rect.r -
+                            canvas->router_view().block(gid).rect.l) -
+                           (before_fit.r - before_fit.l)) < 1e-6,
+              "FitSelectedBlocksToContent must widen block with Undo support");
+    }
+
+    // 2) Empty canvas double-click Quick Insert puts Create Annotation first
+    //    and populates side-by-side details pane.
+    {
+      canvas->LoadTopology(0);
+      canvas->ResetLocalView();
+      const std::size_t ann_before = canvas->canvas_model().annotations().size();
+      canvas->StepSmokeDoubleClick(QPointF(120.0, 80.0));
+      QApplication::processEvents();
+      QuickInsertPopup* qi = canvas->quick_insert_popup();
+      require(qi && qi->isVisible() && qi->list_widget()->count() > 0 &&
+                  qi->list_widget()->item(0)->text() ==
+                      QStringLiteral("Create Annotation") &&
+                  !qi->details_title_label()->text().isEmpty() &&
+                  !qi->details_path_label()->text().isEmpty() &&
+                  !qi->details_body_label()->text().isEmpty(),
+              "Empty double-click Quick Insert must preselect Create Annotation and show details pane");
+      QKeyEvent ret_ev(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+      QApplication::sendEvent(qi->search_edit(), &ret_ev);
+      QApplication::processEvents();
+      require(canvas->canvas_model().annotations().size() == ann_before + 1,
+              "Pressing Enter on empty double-click Quick Insert must create Annotation");
+      canvas->StepSmokeKeyPress(Qt::Key_Escape);
+    }
+
+    // 3) Empty marquee action bar (kEmptyMarquee) creates Area with Undo.
+    {
+      canvas->LoadTopology(0);
+      canvas->ResetLocalView();
+      const std::size_t area_before = canvas->StepSmokeAreaCount();
+      canvas->StepSmokeMousePress(QPointF(-80.0, -60.0), Qt::LeftButton);
+      canvas->StepSmokeMouseMove(QPointF(80.0, 60.0));
+      canvas->StepSmokeMouseRelease(QPointF(80.0, 60.0), Qt::LeftButton);
+      QApplication::processEvents();
+      require(canvas->action_bar() && canvas->action_bar()->isVisible(),
+              "Empty marquee must display kEmptyMarquee FloatingActionBar");
+      canvas->StepSmokeActionBarCommand(
+          QStringLiteral("create_area_from_marquee"));
+      require(canvas->StepSmokeAreaCount() == area_before + 1 &&
+                  canvas->Undo() &&
+                  canvas->StepSmokeAreaCount() == area_before,
+              "kEmptyMarquee Area creation must be undoable");
+    }
+
+    // 4) Goto -> From tear-off + Related viewport jump.
+    {
+      canvas->LoadTopology(0);
+      BlockTemplate goto_tmpl = basic;
+      goto_tmpl.name = QStringLiteral("Goto");
+      goto_tmpl.block_name = goto_tmpl.name;
+      goto_tmpl.type_id = QStringLiteral("builtin.routing.goto");
+      goto_tmpl.shape = BlockShape::kGoto;
+      goto_tmpl.kind = BlockKind::kGoto;
+      goto_tmpl.left_pins = 1;
+      goto_tmpl.right_pins = 0;
+      goto_tmpl.main_parameter = "sig_bus";
+      const localroute::Id goto_id =
+          canvas->AddBlockFromTemplate(goto_tmpl, QPointF(0.0, 0.0));
+      const localroute::Id from_id =
+          canvas->CreatePairedFromForGoto(goto_id, QPointF(1800.0, 0.0));
+      require(from_id != 0 && canvas->canvas_model().FindBlock(from_id) &&
+                  canvas->canvas_model().FindBlock(from_id)->shape ==
+                      BlockShape::kFrom &&
+                  canvas->canvas_model().FindBlock(from_id)->tag == "sig_bus",
+              "CreatePairedFromForGoto must create matching From block");
+
+      canvas->StepSmokeSelectBlocks({goto_id});
+      canvas->ResetLocalView();
+      const QPointF pan_before_rel = canvas->pan_offset();
+      canvas->StepSmokeActionBarCommand(QStringLiteral("related_blocks"));
+      const QPointF world_center_after = canvas->StepSmokeScreenToWorld(
+          QPointF(canvas->width() * 0.5, canvas->height() * 0.5));
+      require(std::abs(canvas->pan_offset().x() - pan_before_rel.x()) > 100.0 &&
+                  std::abs(world_center_after.x() - 1800.0) < 25.0 &&
+                  canvas->selected_blocks().count(from_id) == 1u,
+              "Related action must select matching From and jump viewport");
+    }
+
+    // 5) Bus Selector picker adds labeled right pin with Undo/Redo.
+    {
+      canvas->LoadTopology(0);
+      BlockTemplate bsel = basic;
+      bsel.name = QStringLiteral("Bus Selector");
+      bsel.block_name = bsel.name;
+      bsel.shape = BlockShape::kNarrowBar;
+      bsel.kind = BlockKind::kBusSelector;
+      bsel.left_pins = 1;
+      bsel.right_pins = 1;
+      bsel.width = 16.0;
+      bsel.height = 48.0;
+      const localroute::Id bsid =
+          canvas->AddBlockFromTemplate(bsel, QPointF(0.0, 0.0));
+      canvas->AddBusSelectorOutputPin(bsid, QStringLiteral("velocity"));
+      const std::size_t pins_after_add =
+          canvas->router_view().block(bsid).pins.size();
+      const CanvasBlockState* bs_vis = canvas->canvas_model().FindBlock(bsid);
+      require(pins_after_add == 3 && bs_vis && bs_vis->port_labels.size() == 1 &&
+                  bs_vis->port_labels[0].element_name == "velocity" &&
+                  canvas->Undo() &&
+                  canvas->router_view().block(bsid).pins.size() == 2 &&
+                  canvas->Redo() &&
+                  canvas->router_view().block(bsid).pins.size() == 3,
+              "AddBusSelectorOutputPin must append labeled output pin with Undo/Redo");
+    }
+
+    // 6) Palette drag-zoom onto target block frames the block.
+    {
+      canvas->LoadTopology(0);
+      const localroute::Id target_id =
+          canvas->AddBlockFromTemplate(basic, QPointF(600.0, -300.0));
+      canvas->ResetLocalView();
+      QMimeData zoom_mime;
+      zoom_mime.setData(QByteArrayLiteral("application/x-localroute-zoom-tool"),
+                        QByteArrayLiteral("zoom"));
+      const localroute::Rect tr = canvas->router_view().block(target_id).rect;
+      const QPointF tcenter((tr.l + tr.r) * 0.5, (tr.t + tr.b) * 0.5);
+      const bool drop_ok = canvas->StepSmokeDropMime(tcenter, &zoom_mime);
+      const QPointF framed_center = canvas->StepSmokeScreenToWorld(
+          QPointF(canvas->width() * 0.5, canvas->height() * 0.5));
+      require(
+          drop_ok &&
+              std::hypot(framed_center.x() - 600.0,
+                         framed_center.y() + 300.0) < 3.0 &&
+              canvas->zoom() > 1.5,
+          (std::string("Palette zoom drop on block failed: accepted=") +
+           std::to_string(drop_ok ? 1 : 0) +
+           " zoom=" + std::to_string(canvas->zoom()) +
+           " center=(" + std::to_string(framed_center.x()) + "," +
+           std::to_string(framed_center.y()) + ")")
+              .c_str());
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "
@@ -1318,7 +1513,8 @@ int main(int argc, char* argv[]) {
         "inline_guard=1 hierarchy_roundtrip=1 area_group=1 "
         "port_guard=1 preview_nondestructive=1 shortcuts=1 "
         "name_flip_nudge_merge=1 undo_limit=101 "
-        "stage0_hover_clamp_theme_hotreload=1 stage2a_recursive_pa=1";
+        "stage0_hover_clamp_theme_hotreload=1 stage2a_recursive_pa=1 "
+        "stage2b_eval_quick_marquee_related_bus_tearoff_zoom=1";
     std::cout << pass_msg << std::endl;
     if (!out_path.isEmpty()) {
       std::ofstream fout(out_path.toStdString());

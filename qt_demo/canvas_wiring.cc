@@ -896,6 +896,13 @@ void CanvasWidget::FinishBlockDrag() {
     EnsureAsyncTimerRunning();
   }
 
+  const bool open_single_click_param =
+      pressed_already_single_selected_block_ && !has_pending_dup_cmd_ &&
+      pressed_single_block_id_ != 0;
+  const localroute::Id single_click_bid = pressed_single_block_id_;
+  pressed_already_single_selected_block_ = false;
+  pressed_single_block_id_ = 0;
+
   if (has_pending_dup_cmd_) {
     has_pending_dup_cmd_ = false;
     dup_prev_selected_blocks_.clear();
@@ -957,6 +964,19 @@ void CanvasWidget::FinishBlockDrag() {
         }
       }
       PushEditPayload(std::move(move_cmd), QStringLiteral("Move Blocks"));
+    } else if (open_single_click_param && !has_inline_editor()) {
+      const CanvasBlockState* vis = canvas_model_.FindBlock(single_click_bid);
+      const auto bit = view.all_blocks().find(single_click_bid);
+      if (vis && vis->supports_inline_value &&
+          vis->shape != BlockShape::kSubsystem &&
+          vis->shape != BlockShape::kModelReference &&
+          bit != view.all_blocks().end()) {
+        const localroute::Rect& rc = bit->second.rect;
+        BeginInlineEdit(EditPayload::TextTarget::kBlockParameter,
+                        single_click_bid,
+                        WorldToScreen(QPointF((rc.l + rc.r) * 0.5, rc.b + 6.0)),
+                        vis->main_parameter);
+      }
     }
   }
 
@@ -1709,6 +1729,8 @@ void CanvasWidget::CancelActiveDrag() {
         update();
         return;
       }
+      pressed_already_single_selected_block_ = false;
+      pressed_single_block_id_ = 0;
       if (has_pending_dup_cmd_) {
         has_pending_dup_cmd_ = false;
         for (const auto& c : pending_dup_cmd_.conns) {
@@ -1773,4 +1795,187 @@ void CanvasWidget::CancelActiveDrag() {
       return;
     }
   }
+}
+
+void CanvasWidget::OpenBusElementPicker(localroute::Id block_id,
+                                        const QPoint& screen_pos) {
+  if (!bus_element_picker_) return;
+  const auto& view = ActiveView();
+  if (!view.all_blocks().count(block_id)) return;
+  QStringList candidates;
+  auto add_candidate = [&candidates](const QString& name) {
+    const QString trimmed = name.trimmed();
+    if (!trimmed.isEmpty() && !candidates.contains(trimmed)) {
+      candidates.append(trimmed);
+    }
+  };
+  for (localroute::Id cid : view.adjacent_conns(block_id)) {
+    const auto cit = view.all_conns().find(cid);
+    if (cit == view.all_conns().end() || cit->second.dst != block_id) continue;
+    if (const CanvasSignalState* sig = canvas_model_.FindSignal(cid)) {
+      for (const auto& leaf : sig->bus_leaf_values) {
+        add_candidate(QString::fromUtf8(leaf.first.data(),
+                                        static_cast<int>(leaf.first.size())));
+      }
+      if (!sig->name.empty()) {
+        add_candidate(QString::fromUtf8(sig->name.data(),
+                                        static_cast<int>(sig->name.size())));
+      }
+    }
+    const auto src_conns = view.adjacent_conns(cit->second.src);
+    for (localroute::Id scid : src_conns) {
+      const auto scit = view.all_conns().find(scid);
+      if (scit != view.all_conns().end() &&
+          scit->second.dst == cit->second.src) {
+        if (const CanvasSignalState* in_sig = canvas_model_.FindSignal(scid)) {
+          if (!in_sig->name.empty()) {
+            add_candidate(QString::fromUtf8(
+                in_sig->name.data(), static_cast<int>(in_sig->name.size())));
+          }
+        }
+      }
+    }
+  }
+  if (const CanvasBlockState* vis = canvas_model_.FindBlock(block_id)) {
+    for (const PortElementLabel& pl : vis->port_labels) {
+      if (!pl.element_name.empty()) {
+        add_candidate(QString::fromUtf8(
+            pl.element_name.data(), static_cast<int>(pl.element_name.size())));
+      }
+    }
+  }
+  const QStringList fallback{QStringLiteral("sig1"), QStringLiteral("sig2"),
+                             QStringLiteral("velocity"),
+                             QStringLiteral("position"),
+                             QStringLiteral("status")};
+  for (const QString& fb : fallback) {
+    add_candidate(fb);
+  }
+  bus_element_picker_->OpenForBlock(block_id, candidates, screen_pos, rect());
+}
+
+void CanvasWidget::AddBusSelectorOutputPin(localroute::Id block_id,
+                                           const QString& signal_name) {
+  const QString trimmed = signal_name.trimmed();
+  if (trimmed.isEmpty()) return;
+  const auto& view = ActiveView();
+  const auto bit = view.all_blocks().find(block_id);
+  if (bit == view.all_blocks().end()) return;
+
+  const localroute::Block old_blk = bit->second;
+  CanvasBlockState* vis = canvas_model_.FindBlock(block_id);
+  CanvasBlockState old_vis;
+  if (vis) old_vis = *vis;
+
+  std::vector<localroute::Pin> other_pins;
+  std::vector<localroute::Pin> right_pins;
+  localroute::Id max_right_id = 199;
+  for (const localroute::Pin& p : old_blk.pins) {
+    if (p.dirs & localroute::kRight) {
+      right_pins.push_back(p);
+      max_right_id = std::max(max_right_id, p.id);
+    } else {
+      other_pins.push_back(p);
+    }
+  }
+  const localroute::Id new_pin_id = max_right_id + 1;
+  right_pins.push_back(localroute::Pin{new_pin_id, 1.0, 0.5, localroute::kRight});
+
+  localroute::Rect new_rect = old_blk.rect;
+  const double need_h =
+      std::max(40.0, static_cast<double>(right_pins.size()) * 20.0 + 16.0);
+  if (new_rect.b - new_rect.t < need_h) {
+    const double cy = (new_rect.t + new_rect.b) * 0.5;
+    new_rect.t = cy - need_h * 0.5;
+    new_rect.b = cy + need_h * 0.5;
+  }
+
+  const int rcnt = static_cast<int>(right_pins.size());
+  for (int i = 0; i < rcnt; ++i) {
+    right_pins[static_cast<std::size_t>(i)].y =
+        (static_cast<double>(i) + 0.5) / static_cast<double>(rcnt);
+  }
+  std::vector<localroute::Pin> new_pins = std::move(other_pins);
+  new_pins.insert(new_pins.end(), right_pins.begin(), right_pins.end());
+
+  EditPayload cmd;
+  cmd.kind = EditPayload::Kind::kUpdatePins;
+  cmd.pin_block_id = block_id;
+  cmd.old_rect = old_blk.rect;
+  cmd.new_rect = new_rect;
+  cmd.old_pins = old_blk.pins;
+  cmd.new_pins = new_pins;
+  for (localroute::Id cid : view.adjacent_conns(block_id)) {
+    if (const auto rit = view.all_routes().find(cid);
+        rit != view.all_routes().end()) {
+      cmd.before_routes.emplace_back(cid, rit->second);
+    }
+  }
+
+  if (mode_ == RouteMode::kSync && sync_router_) {
+    (void)sync_router_->UpdateBlockPins(block_id, new_rect,
+                                        std::move(new_pins));
+    const auto changed = sync_router_->RerouteAffected({block_id});
+    UpdateRouteCacheForIds(changed);
+  } else if (mode_ == RouteMode::kAsync && async_router_) {
+    const auto surviving =
+        async_router_->UpdateBlockPins(block_id, new_rect, std::move(new_pins));
+    UpdateRouteCacheForIds(surviving);
+  }
+
+  if (vis) {
+    const QByteArray utf8 = trimmed.toUtf8();
+    PortElementLabel lbl;
+    lbl.pin_id = new_pin_id;
+    lbl.element_name =
+        std::string(utf8.constData(), static_cast<std::size_t>(utf8.size()));
+    lbl.expanded = true;
+    vis->port_labels.push_back(std::move(lbl));
+    if (vis->main_parameter.empty()) {
+      vis->main_parameter = trimmed.toStdString();
+    } else {
+      vis->main_parameter += "," + trimmed.toStdString();
+    }
+    cmd.old_block_visual = std::move(old_vis);
+    cmd.new_block_visual = *vis;
+    cmd.has_block_visual = true;
+  }
+
+  for (const auto& route : cmd.before_routes) {
+    if (const auto cur = ActiveView().all_routes().find(route.first);
+        cur != ActiveView().all_routes().end()) {
+      cmd.after_routes.emplace_back(route.first, cur->second);
+    }
+  }
+  PushEditPayload(std::move(cmd), QStringLiteral("Add Bus Output Element"));
+  RefreshWorldBounds();
+  RefreshAfterIncrementalEdit();
+}
+
+localroute::Id CanvasWidget::CreatePairedFromForGoto(
+    localroute::Id source_block_id, QPointF world_center) {
+  const CanvasBlockState* src = canvas_model_.FindBlock(source_block_id);
+  if (!src || (src->shape != BlockShape::kGoto &&
+               src->shape != BlockShape::kFrom)) {
+    return 0;
+  }
+  const bool make_from = (src->shape == BlockShape::kGoto);
+  BlockTemplate paired;
+  paired.name = make_from ? QStringLiteral("From") : QStringLiteral("Goto");
+  paired.block_name = paired.name;
+  paired.type_id = make_from ? QStringLiteral("builtin.routing.from")
+                           : QStringLiteral("builtin.routing.goto");
+  paired.width = 76.0;
+  paired.height = 28.0;
+  paired.left_pins = make_from ? 0 : 1;
+  paired.right_pins = make_from ? 1 : 0;
+  paired.shape = make_from ? BlockShape::kFrom : BlockShape::kGoto;
+  paired.kind = make_from ? BlockKind::kFrom : BlockKind::kGoto;
+  const std::string tag =
+      !src->tag.empty() ? src->tag
+                        : (src->main_parameter.empty() ? std::string("A")
+                                                       : src->main_parameter);
+  paired.main_parameter =
+      QString::fromUtf8(tag.data(), static_cast<int>(tag.size()));
+  return AddBlockFromTemplate(paired, world_center);
 }
