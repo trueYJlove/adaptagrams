@@ -71,6 +71,21 @@ modules/canvas_render/             # L2 无 QWidget 六层渲染引擎（Qt5::Gu
     ├── tunnel_crossing_math.cc  # 零白底净空（alpha=0）与重叠交叉斜坡截断拆分实现
     └── viewport_camera.cc       # 相机坐标变换与适配边界计算实现
 
+modules/canvas_interaction/        # L2 无 QWidget 工具状态机与纯事件宿（Qt5::Gui + canvas_render + canvas_core）
+├── include/canvas/interaction/
+│   ├── builtin_tools.h          # RegisterDefaultInteractionTools 12 工具装配入口
+│   ├── canvas_test_driver.h     # 无头事件驱动测试宿主 CanvasTestDriver（IInteractionHost）
+│   ├── input_events.h           # 轻量值类型 PointerEvent / WheelEvent / KeyEvent / KeyMod
+│   ├── interaction_controller.h # InteractionController 工具状态切换、快捷键调度与叠层绘制
+│   ├── interaction_tool.h       # IInteractionTool 接口、IInteractionHost 契约与 CanvasMode
+│   └── shortcut_registry.h      # ShortcutRegistry 与 Inline Editing Guard 编辑态快捷键隔离
+└── src/
+    ├── canvas_test_driver.cc    # 合成鼠标/键盘/滚轮与离屏渲染驱动实现
+    ├── editing_tools.cc         # Wiring / WireEdit / ResizeBlock(5x5) / AreaEdit / Annotation / SubsystemPort / FormatPainter
+    ├── interaction_controller.cc # 工具切换、跨阈值鼠标跟随转发与 Esc/Undo/Mode 分发
+    ├── selection_nav_tools.cc   # IdleSelect / MoveBlocks(SnapEngine) / Marquee(含 kEmptyMarquee) / PanSpace(Fit/Minimap/Space+0) / ZoomBox
+    └── shortcut_registry.cc     # 默认快捷键表与内联编辑守卫实现
+
 config/
 ├── CanvasThemeConfig.json       # 出厂浅色/经典主题色值、LOD 与 Sample Time 调色板配置
 └── InteractionConfig.json       # 出厂交互容差、延时与行为开关配置
@@ -104,6 +119,7 @@ tests/
 ├── bench_large_scale.cc         # L0 10k 节点路由性能基准（bench_large_scale）
 ├── core/canvas_core_test.cc     # L1 canvas_core 无头单元测试（test_canvas_core）
 ├── visual/visual_golden_test.cc # L2 canvas_render 无 QWidget 像素级离屏黄金测试（test_visual_golden）
+├── interaction/canvas_interaction_test.cc # L2 canvas_interaction 无 QWidget 12 工具端到端测试（test_canvas_interaction）
 ├── ui/ui_test_runner.cc         # L3 UI 离屏交互回归测试（test_canvas_ui，含 HiDPI 对照）
 └── bench/canvas_bench_runner.cc # UI 10k 综合冒烟基准（bench_canvas_smoke）
 ```
@@ -384,4 +400,4 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 | `qt_demo --smoke-bench`（Sync/Async 10k 离线） | Async Undo / Redo / Fit-All Paint | **0.2703 ms** / **0.0544 ms** / **30.47 ms**（`fit_vis = 9,086 / 18,839`） |
 
 > [!NOTE]
-> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。2026-12-01 ~ 2026-12-02 依次完成 Stage 0（`77030ff`）、Stage 1A（`64c23c5`）、Stage 1B（沉入纯 C++17 `SpatialSceneIndex`、`canvas_geometry_core.h`、`SnapEngine`、`CommandEngine` 与 `CanvasDocument`，并接入 `CanvasWidget` 空间索引，`57e0980`）与 Stage 1C（独立零 `QWidget` 依赖的 L2 `modules/canvas_render` 六层 `IRenderPass` 管线、`ViewportCamera`、零白底 `TunnelCrossingMath`、Classic/LOD 阴影门控、`FormatBlockFaceParameter` `-K-`/`-C-` 退化与像素级 `test_visual_golden`），同机 Debug 与 Release 全量验证：`ctest --test-dir out-Debug` **52/52 PASS**，`ctest --test-dir out-Release` **52/52 PASS**（含 47 项 `local.*`、`canvas.core`、`canvas.visual_golden`、`qt.ui_interactions`、`qt.ui_interactions_hidpi` 与 `repo.redlines`）。
+> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。2026-12-01 ~ 2026-12-02 依次完成 Stage 0（`77030ff`）、Stage 1A（`64c23c5`）、Stage 1B（`57e0980`）、Stage 1C（独立零 `QWidget` 依赖的 L2 `modules/canvas_render` 六层 `IRenderPass` 管线、`ViewportCamera`、零白底 `TunnelCrossingMath`、Classic/LOD 阴影门控、`FormatBlockFaceParameter` 与 `test_visual_golden`，`9653dcc`）与 Stage 1D（独立零 `QWidget` 依赖的 L2 `modules/canvas_interaction`：12 个高内聚 `IInteractionTool` 工具类、`ShortcutRegistry` + Inline Editing Guard、`InteractionController`、无头事件宿主 `CanvasTestDriver` 与 `test_canvas_interaction`）。同机 Debug 与 Release 全量验证：`ctest --test-dir out-Debug` **53/53 PASS**，`ctest --test-dir out-Release` **53/53 PASS**（含 47 项 `local.*`、`canvas.core`、`canvas.visual_golden`、`canvas.interaction`、`qt.ui_interactions`、`qt.ui_interactions_hidpi` 与 `repo.redlines`），`bench_canvas_smoke` 输出 `SMOKE_PASS`。

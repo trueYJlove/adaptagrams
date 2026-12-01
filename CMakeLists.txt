@@ -30,6 +30,10 @@ if(LOCALROUTE_BUILD_QT_DEMO AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/modules/canv
     add_subdirectory(modules/canvas_render)
 endif()
 
+if(LOCALROUTE_BUILD_QT_DEMO AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/modules/canvas_interaction/CMakeLists.txt")
+    add_subdirectory(modules/canvas_interaction)
+endif()
+
 if(LOCALROUTE_BUILD_QT_DEMO AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/qt_demo/CMakeLists.txt")
     add_subdirectory(qt_demo)
 endif()
@@ -104,6 +108,15 @@ if(LOCALROUTE_BUILD_TESTS)
         target_link_libraries(test_visual_golden PRIVATE canvas_render)
         add_test(NAME canvas.visual_golden COMMAND test_visual_golden)
         set_tests_properties(canvas.visual_golden PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        )
+    endif()
+
+    if(TARGET canvas_interaction)
+        add_executable(test_canvas_interaction tests/interaction/canvas_interaction_test.cc)
+        target_link_libraries(test_canvas_interaction PRIVATE canvas_interaction)
+        add_test(NAME canvas.interaction COMMAND test_canvas_interaction)
+        set_tests_properties(canvas.interaction PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         )
     endif()

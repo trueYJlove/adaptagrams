@@ -1144,17 +1144,27 @@ int main(int argc, char* argv[]) {
       svc.EnableHotReload(true);
       canvas->BindConfigService(&svc);
 
-      QSaveFile sf(cfg_dir.filePath(QStringLiteral("CanvasThemeConfig.json")));
-      require(sf.open(QIODevice::WriteOnly), "UI QSaveFile open failed");
-      sf.write(
+      const QString theme_json_path =
+          cfg_dir.filePath(QStringLiteral("CanvasThemeConfig.json"));
+      const QByteArray updated_theme_json =
           "{\n"
           "  \"modern_theme_enabled\": false,\n"
           "  \"colors\": {\n"
           "    \"canvas_background\": \"#FFF0F4F8\",\n"
           "    \"selection\": \"#FF112233\"\n"
           "  }\n"
-          "}\n");
-      require(sf.commit(), "UI QSaveFile commit failed");
+          "}\n";
+      bool committed = false;
+      for (int attempt = 0; attempt < 5 && !committed; ++attempt) {
+        if (attempt > 0) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        }
+        QSaveFile sf(theme_json_path);
+        require(sf.open(QIODevice::WriteOnly), "UI QSaveFile open failed");
+        sf.write(updated_theme_json);
+        committed = sf.commit();
+      }
+      require(committed, "UI QSaveFile commit failed");
 
       const auto deadline =
           std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);

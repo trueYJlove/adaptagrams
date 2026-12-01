@@ -32,6 +32,7 @@ target_link_libraries(canvas_ui_lib PUBLIC
     local_router
     canvas_core
     canvas_render
+    canvas_interaction
     Qt5::Widgets
 )
 

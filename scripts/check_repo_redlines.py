@@ -110,10 +110,11 @@ def main() -> int:
           if CORE_FORBIDDEN_INC.search(line):
             violations.append(
                 f"{rel_posix}:{lineno}: L1 canvas_core cannot include QtGui/QtWidgets")
-        elif rel_posix.startswith("modules/canvas_render/"):
+        elif rel_posix.startswith("modules/canvas_render/") or rel_posix.startswith(
+            "modules/canvas_interaction/"):
           if RENDER_FORBIDDEN_INC.search(line):
             violations.append(
-                f"{rel_posix}:{lineno}: L2 canvas_render cannot include QtWidgets")
+                f"{rel_posix}:{lineno}: L2 module cannot include QtWidgets")
 
   if violations:
     for v in violations:
