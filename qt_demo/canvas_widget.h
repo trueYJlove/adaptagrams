@@ -32,6 +32,19 @@
 class QLineEdit;
 class QPlainTextEdit;
 
+struct CanvasPageSnapshot {
+  std::unique_ptr<localroute::LocalOrthogonalRouter> router;
+  CanvasModel model;
+  int mode = 1;  // 0 = kAsync, 1 = kSync
+  double zoom = 1.0;
+  QPointF pan_offset;
+  std::string name;
+  localroute::Id parent_subsystem_id = 0;
+  localroute::Id next_block_id = 1;
+  localroute::Id next_conn_id = 1;
+  localroute::Id next_annotation_id = 1;
+};
+
 class CanvasWidget : public QWidget {
   Q_OBJECT
 
@@ -274,18 +287,7 @@ class CanvasWidget : public QWidget {
     localroute::Status status = localroute::Status::kPending;
   };
 
-  struct PageSnapshot {
-    std::unique_ptr<localroute::LocalOrthogonalRouter> router;
-    CanvasModel model;
-    RouteMode mode = RouteMode::kSync;
-    double zoom = 1.0;
-    QPointF pan_offset;
-    std::string name;
-    localroute::Id parent_subsystem_id = 0;
-    localroute::Id next_block_id = 1;
-    localroute::Id next_conn_id = 1;
-    localroute::Id next_annotation_id = 1;
-  };
+  using PageSnapshot = CanvasPageSnapshot;
 
   struct NavHistoryEntry {
     std::vector<localroute::Id> stack;
@@ -403,6 +405,9 @@ class CanvasWidget : public QWidget {
   // Core lifecycle & cache helpers (canvas_widget.cc)
   const localroute::LocalOrthogonalRouter& ActiveView() const;
   void ResetCanvasStateForLoad();
+  void ClearTransientInteractionState();
+  QUndoStack* EnsurePageUndoStack(localroute::Id page_id);
+  void DeleteSelectionInternal(bool generate_dangling_and_healing);
   void InstallInitialRouter(localroute::LocalOrthogonalRouter initial);
   bool SafePollAsync(std::size_t max_results,
                      std::vector<localroute::Id>* updated_ids,
@@ -615,6 +620,8 @@ class CanvasWidget : public QWidget {
 
   std::unique_ptr<localroute::LocalOrthogonalRouter> sync_router_;
   std::unique_ptr<localroute::AsyncLocalRouter> async_router_;
+  std::unordered_map<localroute::Id, std::unique_ptr<QUndoStack>>
+      page_undo_stacks_;
   QUndoStack* undo_stack_ = nullptr;
 
   std::vector<CachedRoute> route_cache_;

@@ -748,6 +748,138 @@ int main(int argc, char* argv[]) {
                   canvas->StepSmokeDanglingCount() == 1u,
               "deleting attached block must remove attached dangling signal and undo");
 
+      // Batch 1 regression 1: Drop-on-Wire Undo + Redo symmetry.
+      canvas->LoadTopology(0);
+      const localroute::Id sp_a =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      const localroute::Id sp_b =
+          canvas->AddBlockFromTemplate(basic, QPointF(300.0, 0.0));
+      const localroute::Id sp_orig =
+          canvas->AddWire(sp_a, 200, sp_b, 100);
+      const localroute::Id sp_mid =
+          canvas->AddBlockFromTemplate(basic, QPointF(150.0, 120.0));
+      canvas->ResetLocalView();
+      canvas->StepSmokeMousePress(QPointF(150.0, 120.0), Qt::LeftButton);
+      canvas->StepSmokeMouseMove(QPointF(150.0, 0.0));
+      canvas->StepSmokeMouseRelease(QPointF(150.0, 0.0), Qt::LeftButton);
+      require(canvas->conn_count() == 2u &&
+                  canvas->router_view().all_conns().count(sp_orig) == 0u,
+              "drop-on-wire must split original wire into two");
+      require(canvas->Undo() && canvas->conn_count() == 1u &&
+                  canvas->router_view().all_conns().count(sp_orig) == 1u,
+              "drop-on-wire undo must restore original single wire");
+      require(canvas->Redo() && canvas->conn_count() == 2u &&
+                  canvas->router_view().all_conns().count(sp_orig) == 0u,
+              "drop-on-wire redo must restore split wires");
+      (void)sp_mid;
+
+      // Batch 1 regression 2: Preconnect Undo + Redo symmetry.
+      canvas->LoadTopology(0);
+      const localroute::Id pc_a =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      const localroute::Id pc_b =
+          canvas->AddBlockFromTemplate(basic, QPointF(240.0, 120.0));
+      canvas->ResetLocalView();
+      const localroute::Point pc_a_out =
+          canvas_geometry::PinPos(canvas->router_view().block(pc_a), 200);
+      const double pc_b_half_w =
+          (canvas->router_view().block(pc_b).rect.r -
+           canvas->router_view().block(pc_b).rect.l) *
+          0.5;
+      canvas->StepSmokeMousePress(QPointF(240.0, 120.0), Qt::LeftButton);
+      canvas->StepSmokeMouseMove(
+          QPointF(pc_a_out.x + pc_b_half_w + 4.0, pc_a_out.y));
+      canvas->StepSmokeMouseRelease(
+          QPointF(pc_a_out.x + pc_b_half_w + 4.0, pc_a_out.y), Qt::LeftButton);
+      require(canvas->conn_count() == 1u,
+              "preconnect release near compatible pin must connect wire");
+      require(canvas->Undo() && canvas->conn_count() == 0u,
+              "preconnect undo must remove added wire");
+      require(canvas->Redo() && canvas->conn_count() == 1u,
+              "preconnect redo must restore added wire");
+
+      // Batch 1 regression 3: Ctrl+G CreateSubsystem no orphan dangling wires & Undo/Redo.
+      canvas->LoadTopology(0);
+      const localroute::Id sg_ext_in =
+          canvas->AddBlockFromTemplate(basic, QPointF(-220.0, 0.0));
+      const localroute::Id sg_in1 =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      const localroute::Id sg_in2 =
+          canvas->AddBlockFromTemplate(basic, QPointF(140.0, 0.0));
+      const localroute::Id sg_ext_out =
+          canvas->AddBlockFromTemplate(basic, QPointF(360.0, 0.0));
+      (void)canvas->AddWire(sg_ext_in, 200, sg_in1, 100);
+      (void)canvas->AddWire(sg_in1, 200, sg_in2, 100);
+      (void)canvas->AddWire(sg_in2, 200, sg_ext_out, 100);
+      canvas->StepSmokeSelectBlocks({sg_in1, sg_in2});
+      canvas->CreateSubsystemFromSelection();
+      require(canvas->block_count() == 3u && canvas->conn_count() == 2u &&
+                  canvas->StepSmokeDanglingCount() == 0u &&
+                  canvas->StepSmokeHealingCount() == 0u,
+              "Ctrl+G CreateSubsystem must leave zero orphan dangling wires");
+      const localroute::Id created_sub_id = canvas->reference_block_id();
+      require(canvas->EnterSubsystem(created_sub_id) &&
+                  canvas->block_count() == 2u && canvas->conn_count() == 1u &&
+                  canvas->NavigateToParent(),
+              "created subsystem must contain grouped blocks and internal wire");
+      require(canvas->Undo() && canvas->block_count() == 4u &&
+                  canvas->conn_count() == 3u &&
+                  !canvas->EnterSubsystem(created_sub_id),
+              "Ctrl+G undo must restore inner blocks and remove child page");
+      require(canvas->Redo() && canvas->block_count() == 3u &&
+                  canvas->conn_count() == 2u &&
+                  canvas->EnterSubsystem(created_sub_id) &&
+                  canvas->block_count() == 2u && canvas->NavigateToParent(),
+              "Ctrl+G redo must restore subsystem and child page");
+
+      // Batch 1 regression 4: Cross-page Undo isolation & click-connect safety.
+      canvas->LoadTopology(0);
+      const localroute::Id iso_sub =
+          canvas->AddBlockFromTemplate(subsystem, QPointF(0.0, 0.0));
+      const std::size_t parent_undo_before = canvas->undo_count();
+      canvas->ResetLocalView();
+      const localroute::Point iso_out =
+          canvas_geometry::PinPos(canvas->router_view().block(iso_sub), 200);
+      canvas->StepSmokeMousePress(QPointF(iso_out.x, iso_out.y), Qt::LeftButton);
+      canvas->StepSmokeMouseRelease(QPointF(iso_out.x, iso_out.y), Qt::LeftButton);
+      require(canvas->EnterSubsystem(iso_sub), "must enter subsystem");
+      require(canvas->undo_count() == 0u && !canvas->Undo(),
+              "child page undo stack must be isolated from parent page");
+      const localroute::Id iso_child =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      const localroute::Point child_in =
+          canvas_geometry::PinPos(canvas->router_view().block(iso_child), 100);
+      canvas->StepSmokeMousePress(QPointF(child_in.x, child_in.y), Qt::LeftButton);
+      canvas->StepSmokeMouseRelease(QPointF(child_in.x, child_in.y), Qt::LeftButton);
+      require(canvas->NavigateToParent() &&
+                  canvas->undo_count() == parent_undo_before,
+              "returning to parent must keep parent undo stack intact");
+
+      // Batch 1 regression 5: Space pressed/released mid-drag never shows minimap or FitAll.
+      canvas->LoadTopology(0);
+      (void)canvas->AddBlockFromTemplate(basic, QPointF(-3000.0, 0.0));
+      (void)canvas->AddBlockFromTemplate(basic, QPointF(3000.0, 0.0));
+      const localroute::Id drag_sp_blk =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      canvas->ResetLocalView();
+      for (int i = 0; i < 4; ++i) {
+        canvas->StepSmokeWheel(anchor, 120);
+      }
+      const double zoom_during_drag = canvas->zoom();
+      canvas->StepSmokeMousePress(QPointF(0.0, 0.0), Qt::LeftButton);
+      canvas->StepSmokeMouseMove(QPointF(20.0, 10.0));
+      canvas->StepSmokeKeyPress(Qt::Key_Space);
+      QEventLoop drag_space_loop;
+      QTimer::singleShot(300, &drag_space_loop, &QEventLoop::quit);
+      drag_space_loop.exec();
+      require(!canvas->minimap_visible(),
+              "holding Space mid-drag must NOT show minimap");
+      canvas->StepSmokeKeyRelease(Qt::Key_Space);
+      require(std::abs(canvas->zoom() - zoom_during_drag) < 1e-6,
+              "releasing Space mid-drag must NOT trigger FitAll()");
+      canvas->StepSmokeMouseRelease(QPointF(20.0, 10.0), Qt::LeftButton);
+      (void)drag_sp_blk;
+
       canvas->LoadTopology(0);
       for (int i = 0; i < 105; ++i) {
         (void)canvas->AddBlockFromTemplate(

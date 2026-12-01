@@ -604,12 +604,15 @@ CanvasDanglingSignal CanvasWidget::MakeDanglingSignal(
 void CanvasWidget::CreateDanglingFromDrag(const PinHit& src,
                                           const QPointF& end_world) {
   const localroute::Point start = src.world_pos;
-  const auto& block = ActiveView().block(src.block_id);
+  const auto& all_blocks = ActiveView().all_blocks();
+  const auto bit = all_blocks.find(src.block_id);
   const localroute::Pin* pin = nullptr;
-  for (const localroute::Pin& candidate : block.pins) {
-    if (candidate.id == src.pin_id) {
-      pin = &candidate;
-      break;
+  if (bit != all_blocks.end()) {
+    for (const localroute::Pin& candidate : bit->second.pins) {
+      if (candidate.id == src.pin_id) {
+        pin = &candidate;
+        break;
+      }
     }
   }
   localroute::Point outward{1.0, 0.0};
@@ -824,6 +827,9 @@ void CanvasWidget::FinishBlockDrag() {
     UpdateRouteCacheForIds(changed_ids);
   } else if (mode_ == RouteMode::kAsync && async_router_) {
     async_router_->Settle();
+    std::vector<localroute::Id> updated;
+    SafePollAsync(512, &updated);
+    UpdateRouteCacheForIds(updated);
     EnsureAsyncTimerRunning();
   }
 
@@ -882,7 +888,8 @@ void CanvasWidget::FinishBlockDrag() {
       }
       for (const auto& route : move_cmd.before_routes) {
         const auto it = ActiveView().all_routes().find(route.first);
-        if (it != ActiveView().all_routes().end()) {
+        if (it != ActiveView().all_routes().end() &&
+            it->second.status != localroute::Status::kPending) {
           move_cmd.after_routes.emplace_back(route.first, it->second);
         }
       }
@@ -902,9 +909,7 @@ void CanvasWidget::FinishBlockDrag() {
   shift_disconnect_performed_ = false;
   drag_duplicate_ = false;
   RefreshWorldBounds();
-  SyncActionBarOverlay();
-  update();
-  emit StatusChanged();
+  RefreshAfterIncrementalEdit();
 }
 
 void CanvasWidget::UpdateBlockResize(const QPointF& screen_pos,
@@ -926,7 +931,7 @@ void CanvasWidget::UpdateBlockResize(const QPointF& screen_pos,
   if (center) {
     double half_width = std::abs(pointer.x() - center_x);
     double half_height = std::abs(pointer.y() - center_y);
-    if (preserve_aspect && initial_height > 1e-6) {
+    if (preserve_aspect && initial_width > 1e-6 && initial_height > 1e-6) {
       const double wr = half_width / (initial_width * 0.5);
       const double hr = half_height / (initial_height * 0.5);
       if (wr >= hr) half_height = half_width * initial_height / initial_width;
@@ -943,7 +948,7 @@ void CanvasWidget::UpdateBlockResize(const QPointF& screen_pos,
     const double anchor_y = drag_top ? initial.b : initial.t;
     double width = std::abs(pointer.x() - anchor_x);
     double height = std::abs(pointer.y() - anchor_y);
-    if (preserve_aspect && initial_height > 1e-6) {
+    if (preserve_aspect && initial_width > 1e-6 && initial_height > 1e-6) {
       if (width / initial_width >= height / initial_height) {
         height = width * initial_height / initial_width;
       } else {
@@ -1009,8 +1014,10 @@ void CanvasWidget::UpdateBlockResize(const QPointF& screen_pos,
             PinPos(init_blk, self_is_src ? c.sp : c.dp);
         const localroute::Point p_new =
             PinPos(next_blk, self_is_src ? c.sp : c.dp);
+        const auto pit = view.all_blocks().find(peer_id);
+        if (pit == view.all_blocks().end()) continue;
         const localroute::Point p_peer =
-            PinPos({peer_id, init_peer, view.block(peer_id).pins},
+            PinPos({peer_id, init_peer, pit->second.pins},
                    self_is_src ? c.dp : c.sp);
         if (std::abs(p_old.y - p_peer.y) <= 1.5) pdy = p_new.y - p_old.y;
         else if (std::abs(p_old.x - p_peer.x) <= 1.5) pdx = p_new.x - p_old.x;
@@ -1060,7 +1067,23 @@ void CanvasWidget::FinishBlockResize() {
                          std::abs(after.t - resize_initial_rect_.t) > 1e-6 ||
                          std::abs(after.r - resize_initial_rect_.r) > 1e-6 ||
                          std::abs(after.b - resize_initial_rect_.b) > 1e-6;
+    EditPayload linked_cmd;
+    linked_cmd.kind = EditPayload::Kind::kMoveBlocks;
+    for (const auto& kv : preserve_align_blocks_) {
+      const auto pit = view.all_blocks().find(kv.first);
+      if (pit == view.all_blocks().end()) continue;
+      const localroute::Rect& peer_after = pit->second.rect;
+      if (std::abs(peer_after.l - kv.second.l) > 1e-6 ||
+          std::abs(peer_after.t - kv.second.t) > 1e-6 ||
+          std::abs(peer_after.r - kv.second.r) > 1e-6 ||
+          std::abs(peer_after.b - kv.second.b) > 1e-6) {
+        linked_cmd.before_rects.push_back(kv);
+        linked_cmd.after_rects.emplace_back(kv.first, peer_after);
+      }
+    }
     if (changed) {
+      const bool use_macro = !linked_cmd.after_rects.empty() && undo_stack_;
+      if (use_macro) undo_stack_->beginMacro(QStringLiteral("Resize Block"));
       EditPayload cmd;
       cmd.kind = EditPayload::Kind::kUpdatePins;
       cmd.pin_block_id = resize_block_id_;
@@ -1071,11 +1094,25 @@ void CanvasWidget::FinishBlockResize() {
       cmd.before_routes = resize_before_routes_;
       for (const auto& route : resize_before_routes_) {
         const auto current = view.all_routes().find(route.first);
-        if (current != view.all_routes().end()) {
+        if (current != view.all_routes().end() &&
+            current->second.status != localroute::Status::kPending) {
           cmd.after_routes.emplace_back(route.first, current->second);
         }
       }
       PushEditPayload(std::move(cmd), QStringLiteral("Resize Block"));
+      if (!linked_cmd.after_rects.empty()) {
+        linked_cmd.before_routes = resize_before_routes_;
+        for (const auto& route : linked_cmd.before_routes) {
+          const auto current = view.all_routes().find(route.first);
+          if (current != view.all_routes().end() &&
+              current->second.status != localroute::Status::kPending) {
+            linked_cmd.after_routes.emplace_back(route.first, current->second);
+          }
+        }
+        PushEditPayload(std::move(linked_cmd),
+                        QStringLiteral("Preserve Alignment"));
+      }
+      if (use_macro) undo_stack_->endMacro();
     }
   }
   drag_kind_ = DragKind::kNone;
@@ -1250,7 +1287,28 @@ void CanvasWidget::CommitActiveDrag() {
     case DragKind::kZoomBox:
     case DragKind::kCreateAreaBox:
     case DragKind::kMoveArea:
-    case DragKind::kMoveAnnotation:
+    case DragKind::kMoveAnnotation: {
+      drag_kind_ = DragKind::kNone;
+      EditPayload cmd;
+      cmd.kind = EditPayload::Kind::kModifyAnnotations;
+      cmd.after_annotations = canvas_model_.annotations();
+      cmd.before_annotations = cmd.after_annotations;
+      bool changed = false;
+      for (CanvasAnnotation& a : cmd.before_annotations) {
+        if (a.id == active_annotation_id_) {
+          changed = std::abs(a.rect.l - annotation_drag_initial_rect_.l) > 1e-6 ||
+                    std::abs(a.rect.t - annotation_drag_initial_rect_.t) > 1e-6;
+          a.rect = annotation_drag_initial_rect_;
+          break;
+        }
+      }
+      if (changed) {
+        PushEditPayload(std::move(cmd), QStringLiteral("Move Annotation"));
+      }
+      setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+      update();
+      return;
+    }
     case DragKind::kMoveLabel:
       drag_kind_ = DragKind::kNone;
       setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
@@ -1309,16 +1367,18 @@ void CanvasWidget::CancelActiveDrag() {
     case DragKind::kMoveLabel:
       update();
       return;
-    case DragKind::kMoveSubsystemPort:
-      if (mode_ == RouteMode::kSync && sync_router_) {
+    case DragKind::kMoveSubsystemPort: {
+      const auto& blocks = ActiveView().all_blocks();
+      const auto bit = blocks.find(move_port_block_id_);
+      if (bit != blocks.end() && mode_ == RouteMode::kSync && sync_router_) {
         (void)sync_router_->UpdateBlockPins(
-            move_port_block_id_, ActiveView().block(move_port_block_id_).rect,
-            move_port_old_pins_);
+            move_port_block_id_, bit->second.rect, move_port_old_pins_);
         const auto ch = sync_router_->RerouteAffected({move_port_block_id_});
         UpdateRouteCacheForIds(ch);
       }
       update();
       return;
+    }
     case DragKind::kMoveSegment:
     case DragKind::kMoveVertex:
       RestoreRoutesBatch(seg_drag_before_routes_);
@@ -1326,19 +1386,30 @@ void CanvasWidget::CancelActiveDrag() {
       RefreshAfterIncrementalEdit();
       return;
     case DragKind::kResizeBlock: {
+      std::vector<std::pair<localroute::Id, localroute::Rect>> restore_peers;
+      const auto& blocks = ActiveView().all_blocks();
+      for (const auto& kv : preserve_align_blocks_) {
+        if (blocks.count(kv.first)) restore_peers.push_back(kv);
+      }
       if (mode_ == RouteMode::kSync && sync_router_) {
         (void)sync_router_->UpdateBlockPins(
             resize_block_id_, resize_initial_rect_, resize_initial_pins_);
-        const auto changed = sync_router_->RerouteAffected({resize_block_id_});
+        if (!restore_peers.empty()) sync_router_->MoveBlocksBatch(restore_peers);
+        std::vector<localroute::Id> affected{resize_block_id_};
+        for (const auto& rp : restore_peers) affected.push_back(rp.first);
+        const auto changed = sync_router_->RerouteAffected(affected);
         UpdateRouteCacheForIds(changed);
       } else if (mode_ == RouteMode::kAsync && async_router_) {
         (void)async_router_->UpdateBlockPins(
             resize_block_id_, resize_initial_rect_, resize_initial_pins_);
+        if (!restore_peers.empty()) async_router_->Move(restore_peers);
         async_router_->Settle();
       }
       RestoreRoutesBatch(resize_before_routes_);
       resize_before_routes_.clear();
       resize_initial_pins_.clear();
+      preserve_align_blocks_.clear();
+      preserve_align_conns_.clear();
       RefreshWorldBounds();
       RefreshAfterIncrementalEdit();
       return;

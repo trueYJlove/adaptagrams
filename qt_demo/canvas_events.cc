@@ -1002,16 +1002,19 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     if (target.valid && ArePinsCompatible(click_connect_src_, target)) {
       const PinHit a = click_connect_src_;
       const PinHit b = target;
-      const auto& blk_a = ActiveView().block(a.block_id);
-      bool a_is_in = false;
-      for (const auto& p : blk_a.pins) {
-        if (p.id == a.pin_id) {
-          a_is_in = IsInputPinSide(ClassifyPinSide(p));
-          break;
+      const auto& blocks = ActiveView().all_blocks();
+      const auto bit_a = blocks.find(a.block_id);
+      if (bit_a != blocks.end()) {
+        bool a_is_in = false;
+        for (const auto& p : bit_a->second.pins) {
+          if (p.id == a.pin_id) {
+            a_is_in = IsInputPinSide(ClassifyPinSide(p));
+            break;
+          }
         }
+        if (a_is_in) AddWire(b.block_id, b.pin_id, a.block_id, a.pin_id);
+        else AddWire(a.block_id, a.pin_id, b.block_id, b.pin_id);
       }
-      if (a_is_in) AddWire(b.block_id, b.pin_id, a.block_id, a.pin_id);
-      else AddWire(a.block_id, a.pin_id, b.block_id, b.pin_id);
       if (!(event->modifiers() & Qt::ShiftModifier)) {
         CancelPortClickConnect();
       }
@@ -1041,6 +1044,19 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     drag_kind_ = DragKind::kResizeBlock;
     if (!space_pressed_) {
       ComputePreserveAlignmentBaseline(resize_id);
+      std::unordered_set<localroute::Id> seen_resize_conns;
+      for (const auto& kv : resize_before_routes_) {
+        seen_resize_conns.insert(kv.first);
+      }
+      for (const auto& kv : preserve_align_blocks_) {
+        for (localroute::Id cid : view.adjacent_conns(kv.first)) {
+          if (!seen_resize_conns.insert(cid).second) continue;
+          const auto route = view.all_routes().find(cid);
+          if (route != view.all_routes().end()) {
+            resize_before_routes_.emplace_back(cid, route->second);
+          }
+        }
+      }
     }
     SetHintsMode(HintsMode::kResize);
     setCursor((resize_corner == 0 || resize_corner == 3) ? Qt::SizeFDiagCursor
@@ -1147,11 +1163,14 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
         now - click_selected_time_ms_ <= 1800) {
       click_selected_candidate_block_ = 0;
       const CanvasBlockState* vis = canvas_model_.FindBlock(name_bid);
-      const localroute::Rect& r = ActiveView().block(name_bid).rect;
-      const double y =
-          vis->name_placement == NamePlacement::kAbove ? r.t - 18.0 : r.b + 2.0;
-      BeginInlineEdit(EditPayload::TextTarget::kBlockName, name_bid,
-                      WorldToScreen(QPointF((r.l + r.r) * 0.5, y)), vis->name);
+      const auto bit = ActiveView().all_blocks().find(name_bid);
+      if (vis && bit != ActiveView().all_blocks().end()) {
+        const localroute::Rect& r = bit->second.rect;
+        const double y =
+            vis->name_placement == NamePlacement::kAbove ? r.t - 18.0 : r.b + 2.0;
+        BeginInlineEdit(EditPayload::TextTarget::kBlockName, name_bid,
+                        WorldToScreen(QPointF((r.l + r.r) * 0.5, y)), vis->name);
+      }
       return;
     }
     drag_seg_conn_id_ = 0;
@@ -1194,10 +1213,16 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
       drag_start_world_ = world_pos;
       if (ctrl_click_was_selected_) {
         for (localroute::Id id : selected_blocks_) {
-          drag_initial_rects_.emplace(id, view.block(id).rect);
+          const auto bit = view.all_blocks().find(id);
+          if (bit != view.all_blocks().end()) {
+            drag_initial_rects_.emplace(id, bit->second.rect);
+          }
         }
       } else {
-        drag_initial_rects_.emplace(hit, view.block(hit).rect);
+        const auto bit = view.all_blocks().find(hit);
+        if (bit != view.all_blocks().end()) {
+          drag_initial_rects_.emplace(hit, bit->second.rect);
+        }
       }
       return;
     }
@@ -1218,7 +1243,10 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     highlighted_conns_.clear();
     selected_dangling_ids_.clear();
     for (localroute::Id id : selected_blocks_) {
-      drag_initial_rects_.emplace(id, view.block(id).rect);
+      const auto bit = view.all_blocks().find(id);
+      if (bit != view.all_blocks().end()) {
+        drag_initial_rects_.emplace(id, bit->second.rect);
+      }
     }
     if (drag_initial_rects_.size() == 1 && !shift_at_press_) {
       ComputePreserveAlignmentBaseline(hit);
@@ -2545,10 +2573,18 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
       return;
     }
     space_pressed_ = true;
+    if (drag_kind_ != DragKind::kNone) {
+      // Mid-drag Space only toggles Preserve Alignment without triggering
+      // Minimap or FitAll().
+      space_gesture_consumed_ = true;
+      space_hold_timer_.stop();
+      minimap_visible_ = false;
+      return;
+    }
     space_gesture_consumed_ = false;
     minimap_visible_ = false;
     space_hold_timer_.start();
-    if (drag_kind_ == DragKind::kNone) setCursor(Qt::OpenHandCursor);
+    setCursor(Qt::OpenHandCursor);
     return;
   }
 
@@ -2721,8 +2757,8 @@ void CanvasWidget::keyReleaseEvent(QKeyEvent* event) {
   if (event->isAutoRepeat()) return;
   if (has_inline_editor()) return;
   if (event->key() == Qt::Key_Space) {
-    const bool fit =
-        space_pressed_ && !space_gesture_consumed_ && !selection_mode_;
+    const bool fit = drag_kind_ == DragKind::kNone && space_pressed_ &&
+                     !space_gesture_consumed_ && !selection_mode_;
     space_pressed_ = false;
     space_hold_timer_.stop();
     minimap_visible_ = false;
@@ -2738,10 +2774,15 @@ void CanvasWidget::keyReleaseEvent(QKeyEvent* event) {
 }
 
 void CanvasWidget::focusOutEvent(QFocusEvent* event) {
+  space_hold_timer_.stop();
+  edge_scroll_timer_.stop();
   space_pressed_ = false;
+  space_gesture_consumed_ = false;
+  minimap_visible_ = false;
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
   pan_button_ = Qt::NoButton;
   setCursor(Qt::ArrowCursor);
+  update();
   QWidget::focusOutEvent(event);
 }
 

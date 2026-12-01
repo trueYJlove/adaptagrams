@@ -151,7 +151,9 @@ void CanvasWidget::ComputeBlockDragSnapping(double* dx, double* dy,
     const localroute::Conn& c = cit->second;
     const bool is_src = (c.src == bid);
     const localroute::Pin* my_pin = find_pin(blk, is_src ? c.sp : c.dp);
-    const localroute::Block& peer_blk = view.block(is_src ? c.dst : c.src);
+    const auto peer_it = view.all_blocks().find(is_src ? c.dst : c.src);
+    if (peer_it == view.all_blocks().end()) continue;
+    const localroute::Block& peer_blk = peer_it->second;
     const localroute::Pin* peer_pin =
         find_pin(peer_blk, is_src ? c.dp : c.sp);
     if (!my_pin || !peer_pin) continue;
@@ -450,8 +452,18 @@ bool CanvasWidget::CommitSplitOnWireIfActive(localroute::Id block_id,
                             orig.dp};
   AddConnectorIncremental(c1);
   AddConnectorIncremental(c2);
-  cmd->conns.push_back(c1);
-  cmd->conns.push_back(c2);
+  cmd->added_conns.push_back(c1);
+  cmd->added_conns.push_back(c2);
+  for (const localroute::Conn& added : {c1, c2}) {
+    if (const CanvasSignalState* vis = canvas_model_.FindSignal(added.id)) {
+      cmd->added_signal_visuals.emplace_back(added.id, *vis);
+    }
+    if (const auto rit = ActiveView().all_routes().find(added.id);
+        rit != ActiveView().all_routes().end() &&
+        rit->second.status != localroute::Status::kPending) {
+      cmd->after_routes.emplace_back(added.id, rit->second);
+    }
+  }
   split_preview_ = SplitTargetPreview{};
   return true;
 }
@@ -469,9 +481,13 @@ bool CanvasWidget::CommitPreconnectIfActive(localroute::Id block_id,
                              preconnect_preview_.peer_pin_id, block_id,
                              preconnect_preview_.moving_pin_id};
   AddConnectorIncremental(conn);
-  cmd->conns.push_back(conn);
+  cmd->added_conns.push_back(conn);
+  if (const CanvasSignalState* vis = canvas_model_.FindSignal(conn.id)) {
+    cmd->added_signal_visuals.emplace_back(conn.id, *vis);
+  }
   if (const auto rit = ActiveView().all_routes().find(conn.id);
-      rit != ActiveView().all_routes().end()) {
+      rit != ActiveView().all_routes().end() &&
+      rit->second.status != localroute::Status::kPending) {
     cmd->after_routes.emplace_back(conn.id, rit->second);
   }
   preconnect_preview_ = PreconnectPreview{};

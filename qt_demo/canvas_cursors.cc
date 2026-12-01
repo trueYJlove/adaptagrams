@@ -1,44 +1,56 @@
 #include "canvas_cursors.h"
 
+#include <QCoreApplication>
+#include <QObject>
 #include <QPainter>
 #include <QPixmap>
+#include <QPointer>
 #include <QPolygon>
 
-namespace canvas_cursors {
+#include "theme_tokens.h"
 
-const QCursor& PaintbrushCursor() {
-  static const QCursor cursor = []() {
+namespace canvas_cursors {
+namespace {
+
+class CursorCache final : public QObject {
+ public:
+  explicit CursorCache(QObject* parent = nullptr) : QObject(parent) {
+    InitPaintbrush();
+    InitHollowCircle();
+    InitArrowPlusBox();
+  }
+
+  QCursor paintbrush;
+  QCursor hollow_circle;
+  QCursor arrow_plus_box;
+
+ private:
+  void InitPaintbrush() {
     QPixmap pix(24, 24);
     pix.fill(Qt::transparent);
     QPainter p(&pix);
     p.setRenderHint(QPainter::Antialiasing, true);
 
-    // Handle (diagonal brush shaft)
     p.setPen(QPen(QColor(30, 41, 59), 1.4));
     p.setBrush(QColor(217, 119, 6));
     const QPolygonF handle({QPointF(19.5, 2.5), QPointF(21.5, 4.5),
                             QPointF(12.5, 13.5), QPointF(10.5, 11.5)});
     p.drawPolygon(handle);
 
-    // Metal ferrule
     p.setBrush(QColor(148, 163, 184));
     const QPolygonF ferrule({QPointF(10.5, 11.5), QPointF(12.5, 13.5),
                              QPointF(10.0, 16.0), QPointF(8.0, 14.0)});
     p.drawPolygon(ferrule);
 
-    // Bristle tip (with blue paint accent)
-    p.setBrush(QColor(0, 114, 189));
+    p.setBrush(QColor::fromRgba(static_cast<QRgb>(ThemeTokens::kReference)));
     const QPolygonF tip({QPointF(8.0, 14.0), QPointF(10.0, 16.0),
                          QPointF(6.5, 19.5), QPointF(3.0, 20.5),
                          QPointF(4.5, 17.0)});
     p.drawPolygon(tip);
-    return QCursor(pix, 3, 20);
-  }();
-  return cursor;
-}
+    paintbrush = QCursor(pix, 3, 20);
+  }
 
-const QCursor& HollowCircleCursor() {
-  static const QCursor cursor = []() {
+  void InitHollowCircle() {
     QPixmap pix(20, 20);
     pix.fill(Qt::transparent);
     QPainter p(&pix);
@@ -46,21 +58,18 @@ const QCursor& HollowCircleCursor() {
     p.setPen(QPen(Qt::white, 3.0));
     p.setBrush(Qt::NoBrush);
     p.drawEllipse(QPointF(10.0, 10.0), 5.5, 5.5);
-    p.setPen(QPen(QColor(0, 114, 189), 1.8));
+    p.setPen(QPen(QColor::fromRgba(static_cast<QRgb>(ThemeTokens::kReference)),
+                  1.8));
     p.drawEllipse(QPointF(10.0, 10.0), 5.5, 5.5);
-    return QCursor(pix, 10, 10);
-  }();
-  return cursor;
-}
+    hollow_circle = QCursor(pix, 10, 10);
+  }
 
-const QCursor& ArrowPlusBoxCursor() {
-  static const QCursor cursor = []() {
+  void InitArrowPlusBox() {
     QPixmap pix(24, 24);
     pix.fill(Qt::transparent);
     QPainter p(&pix);
     p.setRenderHint(QPainter::Antialiasing, true);
 
-    // Standard crisp pointer arrow at top-left
     const QPolygonF arrow({QPointF(2.0, 2.0), QPointF(2.0, 15.0),
                            QPointF(5.5, 12.0), QPointF(8.0, 17.5),
                            QPointF(10.0, 16.5), QPointF(7.5, 11.2),
@@ -69,17 +78,35 @@ const QCursor& ArrowPlusBoxCursor() {
     p.setBrush(Qt::white);
     p.drawPolygon(arrow);
 
-    // Boxed '+' badge at bottom-right
+    const QColor ref =
+        QColor::fromRgba(static_cast<QRgb>(ThemeTokens::kReference));
     const QRectF box(12.5, 12.5, 9.5, 9.5);
-    p.setPen(QPen(QColor(0, 114, 189), 1.2));
+    p.setPen(QPen(ref, 1.2));
     p.setBrush(Qt::white);
     p.drawRect(box);
-    p.setPen(QPen(QColor(0, 114, 189), 1.6));
+    p.setPen(QPen(ref, 1.6));
     p.drawLine(QPointF(17.25, 14.5), QPointF(17.25, 20.0));
     p.drawLine(QPointF(14.5, 17.25), QPointF(20.0, 17.25));
-    return QCursor(pix, 2, 2);
-  }();
-  return cursor;
+    arrow_plus_box = QCursor(pix, 2, 2);
+  }
+};
+
+const CursorCache& GetCache() {
+  static QPointer<CursorCache> cache;
+  static const QCursor* fallback = nullptr;
+  (void)fallback;
+  if (!cache) {
+    cache = new CursorCache(QCoreApplication::instance());
+  }
+  return *cache;
 }
+
+}  // namespace
+
+const QCursor& PaintbrushCursor() { return GetCache().paintbrush; }
+
+const QCursor& HollowCircleCursor() { return GetCache().hollow_circle; }
+
+const QCursor& ArrowPlusBoxCursor() { return GetCache().arrow_plus_box; }
 
 }  // namespace canvas_cursors

@@ -3,6 +3,7 @@
 
 #include <QString>
 #include <QUndoCommand>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,6 +12,7 @@
 #include "localroute/local_route_solver.h"
 
 class CanvasWidget;
+struct CanvasPageSnapshot;
 
 struct EditPayload {
   enum class TextTarget {
@@ -38,9 +40,11 @@ struct EditPayload {
   std::vector<std::pair<localroute::Id, localroute::Rect>> after_rects;
   std::vector<localroute::Block> blocks;
   std::vector<localroute::Conn> conns;
+  std::vector<localroute::Conn> added_conns;
   std::vector<std::pair<localroute::Id, CanvasBlockState>> block_visuals;
   std::vector<std::pair<localroute::Id, CanvasBlockState>> after_block_visuals;
   std::vector<std::pair<localroute::Id, CanvasSignalState>> signal_visuals;
+  std::vector<std::pair<localroute::Id, CanvasSignalState>> added_signal_visuals;
   bool has_block_visual = false;
   CanvasBlockState old_block_visual;
   CanvasBlockState new_block_visual;
@@ -59,6 +63,8 @@ struct EditPayload {
   std::vector<localroute::Pin> new_pins;
   std::vector<CanvasAnnotation> before_annotations;
   std::vector<CanvasAnnotation> after_annotations;
+  localroute::Id subsystem_page_id = 0;
+  std::shared_ptr<CanvasPageSnapshot> subsystem_snapshot;
 };
 
 class CanvasEditCommand final : public QUndoCommand {

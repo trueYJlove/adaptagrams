@@ -39,8 +39,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   setAutoFillBackground(false);
   fps_clock_.start();
 
-  undo_stack_ = new QUndoStack(this);
-  undo_stack_->setUndoLimit(static_cast<int>(InteractionConfig::kUndoStackLimit));
+  undo_stack_ = EnsurePageUndoStack(0);
 
   async_timer_.setInterval(16);
   connect(&async_timer_, &QTimer::timeout, this, &CanvasWidget::OnAsyncTick);
@@ -50,8 +49,8 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   space_hold_timer_.setSingleShot(true);
   space_hold_timer_.setInterval(interaction_config_.minimap_delay_ms);
   connect(&space_hold_timer_, &QTimer::timeout, this, [this]() {
-    if (space_pressed_ && !space_gesture_consumed_ &&
-        ContentsExceedViewport()) {
+    if (drag_kind_ == DragKind::kNone && space_pressed_ &&
+        !space_gesture_consumed_ && ContentsExceedViewport()) {
       minimap_visible_ = true;
       space_gesture_consumed_ = true;
       SetHintsMode(HintsMode::kPanAndZoom);
@@ -66,47 +65,65 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
             const localroute::Id dangling_id = quick_insert_dangling_id_;
             quick_insert_dangling_id_ = 0;
             const QPointF world_pt = ScreenToWorld(quick_insert_screen_position_);
-            const localroute::Id id = AddBlockFromTemplate(tmpl, world_pt);
+            CanvasDanglingSignal saved;
+            bool has_dangling = false;
             if (dangling_id != 0) {
-              CanvasDanglingSignal saved;
-              bool found = false;
               for (const CanvasDanglingSignal& d :
                    canvas_model_.dangling_signals()) {
                 if (d.id == dangling_id) {
                   saved = d;
-                  found = true;
+                  has_dangling = true;
                   break;
                 }
               }
-              if (found && ActiveView().all_blocks().count(id)) {
-                const auto& blk = ActiveView().block(id);
-                localroute::Id target_pin = 0;
-                for (const localroute::Pin& p : blk.pins) {
-                  const bool is_in = IsInputPinSide(ClassifyPinSide(p));
-                  if ((saved.is_output_free_end && is_in) ||
-                      (!saved.is_output_free_end && !is_in)) {
-                    target_pin = p.id;
-                    break;
-                  }
+            }
+            const bool use_macro = has_dangling && undo_stack_ != nullptr;
+            if (use_macro) {
+              undo_stack_->beginMacro(
+                  QStringLiteral("Insert and Connect Block"));
+            }
+            const localroute::Id id = AddBlockFromTemplate(tmpl, world_pt);
+            if (has_dangling && ActiveView().all_blocks().count(id)) {
+              const auto& blk = ActiveView().block(id);
+              localroute::Id target_pin = 0;
+              for (const localroute::Pin& p : blk.pins) {
+                const bool is_in = IsInputPinSide(ClassifyPinSide(p));
+                if ((saved.is_output_free_end && is_in) ||
+                    (!saved.is_output_free_end && !is_in)) {
+                  target_pin = p.id;
+                  break;
                 }
-                if (target_pin != 0) {
-                  canvas_model_.RemoveDanglingSignal(dangling_id);
-                  if (saved.is_output_free_end) {
-                    AddWire(saved.attached_block_id, saved.attached_pin_id, id,
-                            target_pin);
-                  } else {
-                    AddWire(id, target_pin, saved.attached_block_id,
-                            saved.attached_pin_id);
-                  }
+              }
+              if (target_pin != 0) {
+                canvas_model_.RemoveDanglingSignal(dangling_id);
+                selected_dangling_ids_.erase(dangling_id);
+                EditPayload del_dang;
+                del_dang.kind = EditPayload::Kind::kDeleteItems;
+                del_dang.removed_dangling_signals.push_back(saved);
+                PushEditPayload(std::move(del_dang),
+                                QStringLiteral("Consume Dangling Signal"));
+                if (saved.is_output_free_end) {
+                  AddWire(saved.attached_block_id, saved.attached_pin_id, id,
+                          target_pin);
+                } else {
+                  AddWire(id, target_pin, saved.attached_block_id,
+                          saved.attached_pin_id);
                 }
               }
             }
+            if (use_macro) {
+              undo_stack_->endMacro();
+            }
             const CanvasBlockState* visual = canvas_model_.FindBlock(id);
             if (visual && !visual->main_parameter.empty()) {
-              const auto& r = ActiveView().block(id).rect;
-              BeginInlineEdit(EditPayload::TextTarget::kBlockParameter, id,
-                              WorldToScreen(QPointF((r.l + r.r) * 0.5, r.b + 6.0)),
-                              visual->main_parameter);
+              const auto bit = ActiveView().all_blocks().find(id);
+              if (bit != ActiveView().all_blocks().end()) {
+                const auto& r = bit->second.rect;
+                BeginInlineEdit(
+                    EditPayload::TextTarget::kBlockParameter, id,
+                    WorldToScreen(QPointF((r.l + r.r) * 0.5, r.b + 6.0)),
+                    visual->main_parameter);
+              }
             }
           });
   connect(quick_insert_popup_, &QuickInsertPopup::ActionChosen, this,
@@ -291,8 +308,82 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
 CanvasWidget::~CanvasWidget() {
   async_timer_.stop();
   edge_scroll_timer_.stop();
+  space_hold_timer_.stop();
+  undo_stack_ = nullptr;
+  page_undo_stacks_.clear();
   async_router_.reset();
   sync_router_.reset();
+}
+
+QUndoStack* CanvasWidget::EnsurePageUndoStack(localroute::Id page_id) {
+  auto it = page_undo_stacks_.find(page_id);
+  if (it != page_undo_stacks_.end() && it->second) {
+    return it->second.get();
+  }
+  auto stack = std::make_unique<QUndoStack>(nullptr);
+  stack->setUndoLimit(static_cast<int>(InteractionConfig::kUndoStackLimit));
+  QUndoStack* raw = stack.get();
+  page_undo_stacks_[page_id] = std::move(stack);
+  return raw;
+}
+
+void CanvasWidget::ClearTransientInteractionState() {
+  edge_scroll_timer_.stop();
+  space_hold_timer_.stop();
+  CancelInlineEdit();
+  if (quick_insert_popup_) quick_insert_popup_->hide();
+  if (edit_time_popup_) edit_time_popup_->hide();
+  if (port_value_popover_) port_value_popover_->hide();
+  if (trace_nav_bar_) trace_nav_bar_->hide();
+
+  drag_kind_ = DragKind::kNone;
+  pan_button_ = Qt::NoButton;
+  space_pressed_ = false;
+  space_gesture_consumed_ = false;
+  minimap_visible_ = false;
+  has_empty_box_cue_ = false;
+  hover_pin_ = PinHit{};
+  wire_src_ = PinHit{};
+  click_connect_active_ = false;
+  click_connect_src_ = PinHit{};
+  compatible_port_targets_.clear();
+  hover_branch_target_ = BranchTargetHit{};
+  dynamic_plus_block_id_ = 0;
+  active_guides_.clear();
+  preserve_align_blocks_.clear();
+  preserve_align_conns_.clear();
+  split_preview_ = SplitTargetPreview{};
+  preconnect_preview_ = PreconnectPreview{};
+  drag_seg_conn_id_ = 0;
+  drag_seg_index_ = 0;
+  ctrl_dup_armed_ = false;
+  has_pending_dup_cmd_ = false;
+  pending_dup_cmd_ = EditPayload{};
+  drag_initial_rects_.clear();
+  drag_initial_routes_.clear();
+  dup_prev_selected_blocks_.clear();
+  seg_drag_before_routes_.clear();
+  resize_before_routes_.clear();
+  resize_initial_pins_.clear();
+  shift_disconnected_conns_.clear();
+  shift_signal_visuals_.clear();
+  shift_dangling_signals_.clear();
+  shift_disconnect_performed_ = false;
+  drag_duplicate_ = false;
+  selected_dangling_ids_.clear();
+  selected_area_id_ = 0;
+  hover_area_id_ = 0;
+  hover_area_edge_ = -1;
+  active_annotation_id_ = 0;
+  reference_block_id_ = 0;
+  focused_block_id_ = 0;
+  hover_block_id_ = 0;
+  bp_highlight_conn_id_ = 0;
+  active_healing_id_ = 0;
+  format_painter_active_ = false;
+  trace_state_ = TraceState{};
+  has_drop_ghost_ = false;
+  setCursor(Qt::ArrowCursor);
 }
 
 const localroute::LocalOrthogonalRouter& CanvasWidget::ActiveView() const {
@@ -497,7 +588,11 @@ void CanvasWidget::RemoveBlockIncremental(localroute::Id bid) {
     EnsureAsyncTimerRunning();
   }
   canvas_model_.RemoveBlock(bid);
-  for (localroute::Id cid : removed_conns) RemoveRouteCacheEntry(cid);
+  content_preview_cache_.erase(bid);
+  for (localroute::Id cid : removed_conns) {
+    canvas_model_.RemoveSignal(cid);
+    RemoveRouteCacheEntry(cid);
+  }
 }
 
 void CanvasWidget::AddConnectorIncremental(localroute::Conn conn,
@@ -622,36 +717,17 @@ void CanvasWidget::ResetCanvasStateForLoad() {
   async_timer_.stop();
   async_router_.reset();
   sync_router_.reset();
+  ClearTransientInteractionState();
   selected_blocks_.clear();
   highlighted_conns_.clear();
-  selected_dangling_ids_.clear();
   connected_pins_by_block_.clear();
-  hover_pin_ = PinHit{};
-  wire_src_ = PinHit{};
-  click_connect_active_ = false;
-  compatible_port_targets_.clear();
-  hover_branch_target_ = BranchTargetHit{};
-  dynamic_plus_block_id_ = 0;
-  active_guides_.clear();
-  preserve_align_blocks_.clear();
-  preserve_align_conns_.clear();
-  split_preview_ = SplitTargetPreview{};
-  preconnect_preview_ = PreconnectPreview{};
-  drag_seg_conn_id_ = 0;
-  drag_seg_index_ = 0;
-  ctrl_dup_armed_ = false;
-  has_pending_dup_cmd_ = false;
-  drag_initial_rects_.clear();
-  dup_prev_selected_blocks_.clear();
-  seg_drag_before_routes_.clear();
   route_cache_.clear();
   route_cache_index_.clear();
   status_counts_.fill(0);
-  if (undo_stack_) undo_stack_->clear();
+  undo_stack_ = nullptr;
+  page_undo_stacks_.clear();
+  undo_stack_ = EnsurePageUndoStack(0);
   canvas_model_.Clear();
-  trace_state_ = TraceState{};
-  if (trace_nav_bar_) trace_nav_bar_->hide();
-  format_painter_active_ = false;
   next_annotation_id_ = 1;
   next_healing_id_ = 1;
   saved_pages_.clear();
@@ -663,8 +739,6 @@ void CanvasWidget::ResetCanvasStateForLoad() {
   current_page_name_ = "Model";
   content_preview_cache_.clear();
   route_samples_ms_.clear();
-  drag_kind_ = DragKind::kNone;
-  pan_button_ = Qt::NoButton;
   SyncActionBarOverlay();
   emit BreadcrumbChanged(BuildBreadcrumb());
 }
@@ -1202,6 +1276,12 @@ void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
       }
       ApplyBlockMovesDelta(live);
       if (!is_redo) {
+        for (const localroute::Conn& conn : cmd.added_conns) {
+          if (ActiveView().all_conns().count(conn.id)) {
+            highlighted_conns_.erase(conn.id);
+            RemoveConnectorIncremental(conn.id);
+          }
+        }
         for (const CanvasDanglingSignal& d : cmd.dangling_signals) {
           canvas_model_.RemoveDanglingSignal(d.id);
         }
@@ -1227,6 +1307,21 @@ void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
         }
         for (const CanvasDanglingSignal& d : cmd.dangling_signals) {
           canvas_model_.AddDanglingSignal(d);
+        }
+        for (const auto& v : cmd.added_signal_visuals) {
+          canvas_model_.EnsureSignal(v.first) = v.second;
+        }
+        for (const localroute::Conn& conn : cmd.added_conns) {
+          if (!ActiveView().all_conns().count(conn.id)) {
+            const auto saved = std::find_if(
+                cmd.after_routes.begin(), cmd.after_routes.end(),
+                [&](const auto& r) { return r.first == conn.id; });
+            AddConnectorIncremental(
+                conn, (saved == cmd.after_routes.end() ||
+                       saved->second.status == localroute::Status::kPending)
+                          ? nullptr
+                          : &saved->second);
+          }
         }
         RestoreRoutesBatch(cmd.after_routes);
       }
@@ -1404,6 +1499,25 @@ void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
           is_redo ? cmd.after_annotations : cmd.before_annotations;
       break;
     case EditPayload::Kind::kCreateSubsystem:
+      if (cmd.subsystem_page_id != 0) {
+        if (!is_redo) {
+          saved_pages_.erase(cmd.subsystem_page_id);
+        } else if (cmd.subsystem_snapshot && cmd.subsystem_snapshot->router) {
+          auto snap = std::make_unique<PageSnapshot>();
+          snap->router = std::make_unique<localroute::LocalOrthogonalRouter>(
+              cmd.subsystem_snapshot->router->Clone());
+          snap->model = cmd.subsystem_snapshot->model;
+          snap->mode = cmd.subsystem_snapshot->mode;
+          snap->zoom = cmd.subsystem_snapshot->zoom;
+          snap->pan_offset = cmd.subsystem_snapshot->pan_offset;
+          snap->name = cmd.subsystem_snapshot->name;
+          snap->parent_subsystem_id = cmd.subsystem_snapshot->parent_subsystem_id;
+          snap->next_block_id = cmd.subsystem_snapshot->next_block_id;
+          snap->next_conn_id = cmd.subsystem_snapshot->next_conn_id;
+          snap->next_annotation_id = cmd.subsystem_snapshot->next_annotation_id;
+          saved_pages_[cmd.subsystem_page_id] = std::move(snap);
+        }
+      }
       break;
   }
 
@@ -1951,7 +2065,7 @@ void CanvasWidget::CreateSubsystemFromSelection() {
 
   // Group into a Subsystem block + saved child page inside undo macro.
   undo_stack_->beginMacro(QStringLiteral("Create Subsystem"));
-  DeleteSelection();
+  DeleteSelectionInternal(/*generate_dangling_and_healing=*/false);
   BlockTemplate sub;
   sub.name = QStringLiteral("Subsystem");
   sub.block_name = QStringLiteral("Subsystem");
@@ -1975,7 +2089,7 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   auto snap = std::make_unique<PageSnapshot>();
   snap->router = std::make_unique<localroute::LocalOrthogonalRouter>(
       ActiveView().config());
-  snap->mode = mode_;
+  snap->mode = static_cast<int>(mode_);
   snap->zoom = 1.0;
   snap->pan_offset = QPointF(width() * 0.5 - center.x(), height() * 0.5 - center.y());
   snap->name = "Subsystem";
@@ -1992,7 +2106,27 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   snap->next_block_id = next_block_id_;
   snap->next_conn_id = next_conn_id_;
   snap->next_annotation_id = next_annotation_id_;
+
+  auto undo_snap = std::make_shared<CanvasPageSnapshot>();
+  undo_snap->router = std::make_unique<localroute::LocalOrthogonalRouter>(
+      snap->router->Clone());
+  undo_snap->model = snap->model;
+  undo_snap->mode = snap->mode;
+  undo_snap->zoom = snap->zoom;
+  undo_snap->pan_offset = snap->pan_offset;
+  undo_snap->name = snap->name;
+  undo_snap->parent_subsystem_id = snap->parent_subsystem_id;
+  undo_snap->next_block_id = snap->next_block_id;
+  undo_snap->next_conn_id = snap->next_conn_id;
+  undo_snap->next_annotation_id = snap->next_annotation_id;
+
   saved_pages_[sub_id] = std::move(snap);
+
+  EditPayload sub_cmd;
+  sub_cmd.kind = EditPayload::Kind::kCreateSubsystem;
+  sub_cmd.subsystem_page_id = sub_id;
+  sub_cmd.subsystem_snapshot = std::move(undo_snap);
+  PushEditPayload(std::move(sub_cmd), QStringLiteral("Save Subsystem Page"));
 
   selected_blocks_.clear();
   selected_blocks_.insert(sub_id);
@@ -2164,6 +2298,10 @@ localroute::Id CanvasWidget::AddWire(localroute::Id src_block,
 }
 
 void CanvasWidget::DeleteSelection() {
+  DeleteSelectionInternal(/*generate_dangling_and_healing=*/true);
+}
+
+void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing) {
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
   if (selected_blocks_.empty() && highlighted_conns_.empty() &&
       selected_dangling_ids_.empty() && selected_area_id_ == 0) {
@@ -2222,21 +2360,23 @@ void CanvasWidget::DeleteSelection() {
   std::unordered_set<localroute::Id> deleted_blocks(to_del_blocks.begin(),
                                                     to_del_blocks.end());
   canvas_model_.ClearHealingPrompts();
-  for (const localroute::Conn& conn : cmd.conns) {
-    const bool source_deleted = deleted_blocks.count(conn.src) != 0;
-    const bool destination_deleted = deleted_blocks.count(conn.dst) != 0;
-    if (source_deleted == destination_deleted ||
-        explicitly_deleted_conns.count(conn.id)) {
-      continue;
+  if (generate_dangling_and_healing) {
+    for (const localroute::Conn& conn : cmd.conns) {
+      const bool source_deleted = deleted_blocks.count(conn.src) != 0;
+      const bool destination_deleted = deleted_blocks.count(conn.dst) != 0;
+      if (source_deleted == destination_deleted ||
+          explicitly_deleted_conns.count(conn.id)) {
+        continue;
+      }
+      const bool attached_is_source = !source_deleted;
+      CanvasDanglingSignal dangling =
+          MakeDanglingSignal(conn, attached_is_source, true);
+      cmd.dangling_signals.push_back(dangling);
+      canvas_model_.AddDanglingSignal(std::move(dangling));
     }
-    const bool attached_is_source = !source_deleted;
-    CanvasDanglingSignal dangling =
-        MakeDanglingSignal(conn, attached_is_source, true);
-    cmd.dangling_signals.push_back(dangling);
-    canvas_model_.AddDanglingSignal(std::move(dangling));
-  }
-  if (to_del_blocks.size() == 1) {
-    CreateHealingPairsForDeletedBlock(to_del_blocks.front(), cmd.conns, &cmd);
+    if (to_del_blocks.size() == 1) {
+      CreateHealingPairsForDeletedBlock(to_del_blocks.front(), cmd.conns, &cmd);
+    }
   }
 
   std::vector<localroute::Id> removed_dangling_ids;
@@ -2253,6 +2393,47 @@ void CanvasWidget::DeleteSelection() {
   selected_blocks_.clear();
   highlighted_conns_.clear();
   selected_dangling_ids_.clear();
+
+  if (deleted_blocks.count(reference_block_id_)) reference_block_id_ = 0;
+  if (deleted_blocks.count(focused_block_id_)) focused_block_id_ = 0;
+  if (deleted_blocks.count(hover_block_id_)) hover_block_id_ = 0;
+  if (hover_pin_.valid && deleted_blocks.count(hover_pin_.block_id)) {
+    hover_pin_ = PinHit{};
+  }
+  if (click_connect_active_ &&
+      deleted_blocks.count(click_connect_src_.block_id)) {
+    CancelPortClickConnect();
+  }
+  if (seen_conns.count(bp_highlight_conn_id_)) {
+    bp_highlight_conn_id_ = 0;
+  }
+  active_healing_id_ = 0;
+  if (trace_state_.active) {
+    bool trace_affected = seen_conns.count(trace_state_.anchor_conn) != 0;
+    if (!trace_affected) {
+      for (localroute::Id bid : deleted_blocks) {
+        if (trace_state_.traced_blocks.count(bid)) {
+          trace_affected = true;
+          break;
+        }
+      }
+    }
+    if (!trace_affected) {
+      for (localroute::Id cid : seen_conns) {
+        if (trace_state_.traced_conns.count(cid) ||
+            trace_state_.custom_conns.count(cid) ||
+            std::find(trace_state_.candidate_conns.begin(),
+                      trace_state_.candidate_conns.end(),
+                      cid) != trace_state_.candidate_conns.end()) {
+          trace_affected = true;
+          break;
+        }
+      }
+    }
+    if (trace_affected) {
+      ClearSignalTrace();
+    }
+  }
 
   std::vector<std::pair<localroute::Id, localroute::Id>> cleanup_nets;
   for (const localroute::Conn& c : cmd.conns) {

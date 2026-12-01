@@ -275,7 +275,7 @@ void CanvasWidget::SaveCurrentPage() {
   snapshot->router =
       std::make_unique<localroute::LocalOrthogonalRouter>(ActiveView().Clone());
   snapshot->model = canvas_model_;
-  snapshot->mode = mode_;
+  snapshot->mode = static_cast<int>(mode_);
   snapshot->zoom = zoom_;
   snapshot->pan_offset = pan_offset_;
   snapshot->name = current_page_name_;
@@ -291,8 +291,9 @@ void CanvasWidget::ActivatePage(const PageSnapshot& snapshot) {
   async_timer_.stop();
   async_router_.reset();
   sync_router_.reset();
+  ClearTransientInteractionState();
   canvas_model_ = snapshot.model;
-  mode_ = snapshot.mode;
+  mode_ = static_cast<RouteMode>(snapshot.mode);
   zoom_ = snapshot.zoom;
   pan_offset_ = snapshot.pan_offset;
   current_page_name_ = snapshot.name;
@@ -300,6 +301,7 @@ void CanvasWidget::ActivatePage(const PageSnapshot& snapshot) {
   next_conn_id_ = std::max(next_conn_id_, snapshot.next_conn_id);
   next_annotation_id_ =
       std::max(next_annotation_id_, snapshot.next_annotation_id);
+  undo_stack_ = EnsurePageUndoStack(current_page_id_);
   localroute::LocalOrthogonalRouter router = snapshot.router->Clone();
   if (mode_ == RouteMode::kAsync) {
     async_router_ =
@@ -311,8 +313,6 @@ void CanvasWidget::ActivatePage(const PageSnapshot& snapshot) {
   }
   selected_blocks_.clear();
   highlighted_conns_.clear();
-  focused_block_id_ = 0;
-  hover_block_id_ = 0;
   route_cache_.clear();
   route_cache_index_.clear();
   connected_pins_by_block_.clear();
@@ -369,7 +369,7 @@ bool CanvasWidget::EnterSubsystem(localroute::Id block_id, bool bypass_mask) {
     PageSnapshot empty;
     empty.router = std::make_unique<localroute::LocalOrthogonalRouter>(
         ActiveView().config());
-    empty.mode = mode_;
+    empty.mode = static_cast<int>(mode_);
     empty.zoom = 1.0;
     empty.pan_offset = QPointF(width() * 0.5, height() * 0.5);
     empty.name = visual->name;
