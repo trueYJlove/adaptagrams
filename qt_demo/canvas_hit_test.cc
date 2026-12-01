@@ -345,12 +345,17 @@ bool CanvasWidget::HitTestWireVertex(const QPointF& screen_pos,
       world_pos.x() - tol_world, world_pos.y() - tol_world,
       world_pos.x() + tol_world, world_pos.y() + tol_world};
   const auto& routes = ActiveView().all_routes();
-  for (const auto& entry : route_cache_) {
-    if (!entry.bounds.Intersects(probe) ||
-        entry.status == localroute::Status::kPending) {
+  for (localroute::Id cid : route_spatial_grid_.Query(probe)) {
+    const auto idx_it = route_cache_index_.find(cid);
+    if (idx_it == route_cache_index_.end() ||
+        idx_it->second >= route_cache_.size()) {
       continue;
     }
-    const auto rit = routes.find(entry.id);
+    const CachedRoute& entry = route_cache_[idx_it->second];
+    if (entry.status == localroute::Status::kPending) {
+      continue;
+    }
+    const auto rit = routes.find(cid);
     if (rit == routes.end() || rit->second.points.size() < 3) {
       continue;
     }
@@ -359,7 +364,7 @@ bool CanvasWidget::HitTestWireVertex(const QPointF& screen_pos,
       const QPointF sp = WorldToScreen(QPointF(pts[i].x, pts[i].y));
       const QPointF d = sp - screen_pos;
       if (d.x() * d.x() + d.y() * d.y() <= tol_sq) {
-        if (out_conn_id) *out_conn_id = entry.id;
+        if (out_conn_id) *out_conn_id = cid;
         if (out_vertex_index) *out_vertex_index = i;
         return true;
       }
@@ -371,23 +376,21 @@ bool CanvasWidget::HitTestWireVertex(const QPointF& screen_pos,
 bool CanvasWidget::HitTestWire(const QPointF& screen_pos,
                                localroute::Id* out_conn_id) const {
   const QPointF world_pos = ScreenToWorld(screen_pos);
-  const double tol_world = 7.0 / std::max(zoom_, 0.05);
-  const double tol_sq = 49.0;  // 7px in screen space
+  const double tol_px = std::max(5.0, interaction_config_.wire_segment_hit_px);
+  const double tol_world = tol_px / std::max(zoom_, 0.05);
+  const double tol_sq = tol_px * tol_px;
   const localroute::Rect probe{
       world_pos.x() - tol_world, world_pos.y() - tol_world,
       world_pos.x() + tol_world, world_pos.y() + tol_world};
   const auto& view = ActiveView();
   const auto& routes = view.all_routes();
-  for (const auto& entry : route_cache_) {
-    if (!entry.bounds.Intersects(probe)) {
-      continue;
-    }
+  for (localroute::Id cid : route_spatial_grid_.Query(probe)) {
     std::vector<localroute::Point> pts;
-    const auto rit = routes.find(entry.id);
+    const auto rit = routes.find(cid);
     if (rit == routes.end() ||
         rit->second.status == localroute::Status::kPending ||
         rit->second.points.empty()) {
-      pts = view.Preview(entry.id);
+      pts = view.Preview(cid);
     } else {
       pts = rit->second.points;
     }
@@ -396,7 +399,7 @@ bool CanvasWidget::HitTestWire(const QPointF& screen_pos,
       const QPointF b = WorldToScreen(QPointF(pts[j].x, pts[j].y));
       if (PointToSegDistSq(screen_pos, a, b) <= tol_sq) {
         if (out_conn_id) {
-          *out_conn_id = entry.id;
+          *out_conn_id = cid;
         }
         return true;
       }
@@ -429,12 +432,16 @@ bool CanvasWidget::HitTestWireSegment(const QPointF& screen_pos,
   std::size_t best_idx = 0;
   bool best_vert = false;
 
-  for (const auto& entry : route_cache_) {
-    if (!entry.bounds.Intersects(probe) ||
-        entry.status == localroute::Status::kPending) {
+  for (localroute::Id cid : route_spatial_grid_.Query(probe)) {
+    const auto idx_it = route_cache_index_.find(cid);
+    if (idx_it == route_cache_index_.end() ||
+        idx_it->second >= route_cache_.size()) {
       continue;
     }
-    const auto rit = routes.find(entry.id);
+    if (route_cache_[idx_it->second].status == localroute::Status::kPending) {
+      continue;
+    }
+    const auto rit = routes.find(cid);
     if (rit == routes.end() || rit->second.points.size() < 2) {
       continue;
     }
@@ -461,7 +468,7 @@ bool CanvasWidget::HitTestWireSegment(const QPointF& screen_pos,
           found = true;
           best_dist_sq = d2;
           best_is_middle = is_middle;
-          best_cid = entry.id;
+          best_cid = cid;
           best_idx = j;
           best_vert = std::abs(p0.x - p1.x) <= std::abs(p0.y - p1.y);
         }
@@ -612,8 +619,11 @@ bool CanvasWidget::HitTestBlockNameLabel(const QPointF& screen_pos,
     return false;
   }
   const QPointF world = ScreenToWorld(screen_pos);
-  const localroute::Rect probe{world.x() - 120.0, world.y() - 40.0,
-                               world.x() + 120.0, world.y() + 40.0};
+  const double inv_z = 1.0 / std::max(zoom_, 0.2);
+  const localroute::Rect probe{world.x() - 120.0 * inv_z,
+                               world.y() - 40.0 * inv_z,
+                               world.x() + 120.0 * inv_z,
+                               world.y() + 40.0 * inv_z};
   const auto& view = ActiveView();
   QFont name_font(QStringLiteral("Arial"), 9);
   const QFontMetricsF fm(name_font);
@@ -668,18 +678,18 @@ bool CanvasWidget::HitTestSignalLabel(const QPointF& screen_pos,
     return false;
   }
   const QPointF world = ScreenToWorld(screen_pos);
-  const localroute::Rect probe{world.x() - 80.0, world.y() - 40.0,
-                               world.x() + 80.0, world.y() + 40.0};
+  const double inv_z = 1.0 / std::max(zoom_, 0.2);
+  const localroute::Rect probe{world.x() - 80.0 * inv_z,
+                               world.y() - 40.0 * inv_z,
+                               world.x() + 80.0 * inv_z,
+                               world.y() + 40.0 * inv_z};
   const auto& routes = ActiveView().all_routes();
-  for (const auto& entry : route_cache_) {
-    if (!entry.bounds.Intersects(probe)) {
-      continue;
-    }
-    const CanvasSignalState* sig = canvas_model_.FindSignal(entry.id);
+  for (localroute::Id cid : route_spatial_grid_.Query(probe)) {
+    const CanvasSignalState* sig = canvas_model_.FindSignal(cid);
     if (!sig || !sig->visible_name || sig->name.empty()) {
       continue;
     }
-    const auto rit = routes.find(entry.id);
+    const auto rit = routes.find(cid);
     if (rit == routes.end() || rit->second.points.size() < 2) {
       continue;
     }
@@ -706,7 +716,7 @@ bool CanvasWidget::HitTestSignalLabel(const QPointF& screen_pos,
     const double w = std::max(36.0, static_cast<double>(sig->name.size()) * 7.5);
     const QRectF box(sp.x() - w * 0.5, sp.y() - 10.0, w, 18.0);
     if (box.contains(screen_pos)) {
-      if (out_conn_id) *out_conn_id = entry.id;
+      if (out_conn_id) *out_conn_id = cid;
       return true;
     }
   }

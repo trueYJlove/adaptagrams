@@ -16,6 +16,8 @@
 #include <algorithm>
 #include <array>
 
+#include "theme_tokens.h"
+
 namespace {
 
 QString ModeSettingsKey(HintsMode mode) {
@@ -483,12 +485,19 @@ void HintsPanelWidget::SetMode(HintsMode mode) {
     return;
   }
   mode_ = mode;
-  LoadPersistedCollapse();
+  const int key = static_cast<int>(mode_);
+  const auto it = collapse_cache_.find(key);
+  if (it != collapse_cache_.end()) {
+    collapsed_ = it->second;
+  } else {
+    LoadPersistedCollapse();
+  }
   UpdateContent();
 }
 
 void HintsPanelWidget::ToggleCollapsed() {
   collapsed_ = !collapsed_;
+  collapse_cache_[static_cast<int>(mode_)] = collapsed_;
   SavePersistedCollapse();
   UpdateContent();
 }
@@ -497,6 +506,7 @@ void HintsPanelWidget::LoadPersistedCollapse() {
   QSettings settings(QStringLiteral("LocalOrthogonalRouter"),
                      QStringLiteral("LocalRouteCanvasUI"));
   collapsed_ = settings.value(ModeSettingsKey(mode_), false).toBool();
+  collapse_cache_[static_cast<int>(mode_)] = collapsed_;
 }
 
 void HintsPanelWidget::SavePersistedCollapse() {
@@ -541,14 +551,14 @@ EditorPaletteWidget::EditorPaletteWidget(QWidget* parent) : QFrame(parent) {
     layout->addWidget(btn);
     return btn;
   };
-  ptr_btn_ = make_btn(QStringLiteral("⌖"), QStringLiteral("Pointer / Select"), true);
+  ptr_btn_ = make_btn(QStringLiteral("Ptr"), QStringLiteral("Pointer / Select"), true);
   zoom_btn_ =
-      make_btn(QStringLiteral("🔍"), QStringLiteral("Zoom (drag region)"), true);
+      make_btn(QStringLiteral("Zm"), QStringLiteral("Zoom (drag region)"), true);
   note_btn_ = make_btn(QStringLiteral("A"), QStringLiteral("Create Annotation"), true);
-  image_btn_ = make_btn(QStringLiteral("🖼"), QStringLiteral("Insert Image"), false);
-  area_btn_ = make_btn(QStringLiteral("▢"), QStringLiteral("Create Area"), true);
+  image_btn_ = make_btn(QStringLiteral("Img"), QStringLiteral("Insert Image"), false);
+  area_btn_ = make_btn(QStringLiteral("Area"), QStringLiteral("Create Area"), true);
   viewmark_btn_ =
-      make_btn(QStringLiteral("★"), QStringLiteral("Viewmarks (Personal / Model)"), false);
+      make_btn(QStringLiteral("VM"), QStringLiteral("Viewmarks (Personal / Model)"), false);
 
   ptr_btn_->setChecked(true);
 
@@ -748,7 +758,7 @@ void FloatingActionBarWidget::Configure(TargetKind kind, bool expanded,
                           : QStringLiteral("Show Name"),
             QStringLiteral("Show / Hide Block Name"),
             QStringLiteral("toggle_name"));
-    add_btn(QStringLiteral("🖌"),
+    add_btn(QStringLiteral("Paint"),
             QStringLiteral("Copy Formatting (Format Painter)"),
             QStringLiteral("copy_format"));
     add_btn(QStringLiteral("Related"),
@@ -815,12 +825,12 @@ void FloatingActionBarWidget::CancelTimers() {
 }
 
 void FloatingActionBarWidget::enterEvent(QEvent* event) {
-  TriggerExpand(160);
+  TriggerExpand(ThemeTokens::kActionBarExpandDelayMs);
   QFrame::enterEvent(event);
 }
 
 void FloatingActionBarWidget::leaveEvent(QEvent* event) {
-  TriggerCollapse(200);
+  TriggerCollapse(ThemeTokens::kActionBarExitGraceMs);
   QFrame::leaveEvent(event);
 }
 
@@ -912,7 +922,7 @@ ShortcutsHelpDialog::ShortcutsHelpDialog(QWidget* parent) : QDialog(parent) {
   const std::vector<std::array<QString, 3>> rows = {
       {"Navigation", "Fit diagram to window", "Space (short press)"},
       {"Navigation", "Fit selection", "Space + F"},
-      {"Navigation", "Miniature Map", "Space (hold >= 250 ms when overflowing)"},
+      {"Navigation", "Miniature Map", "Space (hold >= 250 ms, demo shortcut)"},
       {"Navigation", "Pan canvas", "Middle Drag / Space + Left Drag"},
       {"Navigation", "Zoom 100%", "Alt+1 / Ctrl+0 / Space+0"},
       {"Navigation", "Step zoom", "Ctrl+= / Ctrl+- / Space++ / Space+-"},

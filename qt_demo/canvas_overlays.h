@@ -13,6 +13,7 @@
 #include <QWidget>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -94,6 +95,7 @@ class HintsPanelWidget final : public QFrame {
 
   HintsMode mode_ = HintsMode::kMovement;
   bool collapsed_ = false;
+  std::unordered_map<int, bool> collapse_cache_;
   QLabel* title_label_ = nullptr;
   QLabel* body_label_ = nullptr;
   QToolButton* toggle_btn_ = nullptr;

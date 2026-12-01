@@ -47,7 +47,7 @@ int main(int argc, char* argv[]) {
   }
 
 #ifdef _WIN32
-  if (smoke) {
+  if (smoke || ui_tests) {
     HANDLE h_out = GetStdHandle(STD_OUTPUT_HANDLE);
     const bool out_redirected =
         (h_out != nullptr && h_out != INVALID_HANDLE_VALUE &&
@@ -880,6 +880,201 @@ int main(int argc, char* argv[]) {
       canvas->StepSmokeMouseRelease(QPointF(20.0, 10.0), Qt::LeftButton);
       (void)drag_sp_blk;
 
+      // Batch 2 & 3 regression 1: Area move (+Undo/Redo), Alt+drag Area-only,
+      // and Ctrl+drag Area duplicate (+Undo).
+      canvas->LoadTopology(0);
+      const localroute::Id area_blk =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      canvas->StepSmokeSelectBlocks({area_blk});
+      canvas->CreateAreaFromSelection();
+      require(canvas->StepSmokeAreaCount() == 1u &&
+                  !canvas->canvas_model().annotations().empty(),
+              "CreateAreaFromSelection must add one Area annotation");
+      canvas->ResetLocalView();
+      const localroute::Rect area_r0 =
+          canvas->canvas_model().annotations().front().rect;
+      const localroute::Rect blk_r0 = canvas->router_view().block(area_blk).rect;
+      const QPointF grip0(area_r0.l + 10.0, area_r0.t + 10.0);
+      canvas->StepSmokeMousePress(grip0, Qt::LeftButton);
+      canvas->StepSmokeMouseMove(grip0 + QPointF(50.0, 30.0));
+      canvas->StepSmokeMouseRelease(grip0 + QPointF(50.0, 30.0), Qt::LeftButton);
+      const localroute::Rect area_r1 =
+          canvas->canvas_model().annotations().front().rect;
+      const localroute::Rect blk_r1 = canvas->router_view().block(area_blk).rect;
+      require(std::abs((area_r1.l - area_r0.l) - 50.0) < 1e-6 &&
+                  std::abs((blk_r1.l - blk_r0.l) - 50.0) < 1e-6 &&
+                  std::abs((blk_r1.t - blk_r0.t) - 30.0) < 1e-6,
+              "Area drag must move both Area and contained block");
+      require(canvas->Undo() &&
+                  std::abs(canvas->canvas_model().annotations().front().rect.l -
+                           area_r0.l) < 1e-6 &&
+                  std::abs(canvas->router_view().block(area_blk).rect.l -
+                           blk_r0.l) < 1e-6,
+              "Area drag Undo must restore Area and contained block");
+      require(canvas->Redo() &&
+                  std::abs(canvas->canvas_model().annotations().front().rect.l -
+                           area_r1.l) < 1e-6 &&
+                  std::abs(canvas->router_view().block(area_blk).rect.l -
+                           blk_r1.l) < 1e-6,
+              "Area drag Redo must move Area and contained block");
+
+      const QPointF grip1(area_r1.l + 10.0, area_r1.t + 10.0);
+      canvas->StepSmokeMousePress(grip1, Qt::LeftButton, Qt::AltModifier);
+      canvas->StepSmokeMouseMove(grip1 + QPointF(40.0, 20.0), Qt::AltModifier);
+      canvas->StepSmokeMouseRelease(grip1 + QPointF(40.0, 20.0), Qt::LeftButton,
+                                    Qt::AltModifier);
+      const localroute::Rect area_alt =
+          canvas->canvas_model().annotations().front().rect;
+      const localroute::Rect blk_alt = canvas->router_view().block(area_blk).rect;
+      require(std::abs((area_alt.l - area_r1.l) - 40.0) < 1e-6 &&
+                  std::abs(blk_alt.l - blk_r1.l) < 1e-6,
+              "Alt+drag Area must move Area without moving contained block");
+      require(canvas->Undo(), "Alt+drag Area Undo must succeed");
+
+      canvas->StepSmokeMousePress(grip1, Qt::LeftButton, Qt::ControlModifier);
+      canvas->StepSmokeMouseMove(grip1 + QPointF(60.0, 40.0),
+                                 Qt::ControlModifier);
+      canvas->StepSmokeMouseRelease(grip1 + QPointF(60.0, 40.0), Qt::LeftButton,
+                                    Qt::ControlModifier);
+      require(canvas->StepSmokeAreaCount() == 2u && canvas->block_count() == 2u,
+              "Ctrl+drag Area must duplicate Area and contained block");
+      require(canvas->Undo() && canvas->StepSmokeAreaCount() == 1u &&
+                  canvas->block_count() == 1u,
+              "Ctrl+drag Area Undo must restore original counts");
+
+      // Batch 2 & 3 regression 2: Single-input wire guard vs Simscape multi-conn.
+      canvas->LoadTopology(0);
+      const localroute::Id w_a =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      const localroute::Id w_b =
+          canvas->AddBlockFromTemplate(basic, QPointF(240.0, 0.0));
+      const localroute::Id w_c =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 140.0));
+      canvas->ResetLocalView();
+      auto pin_world = [&](localroute::Id bid, localroute::Id pid) {
+        const localroute::Point pt =
+            canvas_geometry::PinPos(canvas->router_view().block(bid), pid);
+        return QPointF(pt.x, pt.y);
+      };
+      canvas->StepSmokeMousePress(pin_world(w_a, 200), Qt::LeftButton);
+      canvas->StepSmokeMouseMove(pin_world(w_b, 100));
+      canvas->StepSmokeMouseRelease(pin_world(w_b, 100), Qt::LeftButton);
+      require(canvas->conn_count() == 1u, "first signal wire must succeed");
+      canvas->StepSmokeMousePress(pin_world(w_c, 200), Qt::LeftButton);
+      canvas->StepSmokeMouseMove(pin_world(w_b, 100));
+      canvas->StepSmokeMouseRelease(pin_world(w_b, 100), Qt::LeftButton);
+      require(canvas->conn_count() == 1u,
+              "duplicate connection into occupied scalar input pin must be blocked");
+
+      BlockTemplate elec_tmpl = basic;
+      elec_tmpl.domain = SimscapeDomain::kElectrical;
+      const localroute::Id e1 =
+          canvas->AddBlockFromTemplate(elec_tmpl, QPointF(0.0, 280.0));
+      const localroute::Id e2 =
+          canvas->AddBlockFromTemplate(elec_tmpl, QPointF(240.0, 280.0));
+      const localroute::Id e3 =
+          canvas->AddBlockFromTemplate(elec_tmpl, QPointF(0.0, 420.0));
+      canvas->StepSmokeMousePress(pin_world(e1, 200), Qt::LeftButton);
+      canvas->StepSmokeMouseMove(pin_world(e2, 100));
+      canvas->StepSmokeMouseRelease(pin_world(e2, 100), Qt::LeftButton);
+      canvas->StepSmokeMousePress(pin_world(e3, 200), Qt::LeftButton);
+      canvas->StepSmokeMouseMove(pin_world(e2, 100));
+      canvas->StepSmokeMouseRelease(pin_world(e2, 100), Qt::LeftButton);
+      require(canvas->conn_count() == 3u,
+              "Simscape physical port must allow multiple conserving connections");
+
+      // Batch 2 & 3 regression 3: Non-destructive compilation visual preview.
+      CanvasSignalState* test_sig = canvas->mutable_canvas_model().FindSignal(1);
+      require(test_sig != nullptr, "signal 1 must exist for preview test");
+      test_sig->domain = SimscapeDomain::kMechanical;
+      test_sig->logged = true;
+      test_sig->sample_time = "0.05";
+      canvas->SetCompilationVisualPreviewEnabled(true);
+      canvas->SetCompilationVisualPreviewEnabled(false);
+      require(test_sig->domain == SimscapeDomain::kMechanical &&
+                  test_sig->logged && test_sig->sample_time == "0.05" &&
+                  !test_sig->compiler_preview_state,
+              "compilation preview off must restore user signal fields intact");
+
+      // Batch 2 & 3 regression 4: Shortcuts ('?', 'Ctrl+.', 'Space+0').
+      const bool collapsed_before = canvas->hints_panel_collapsed();
+      canvas->StepSmokeKeyPress(Qt::Key_Question);
+      require(canvas->hints_panel_collapsed() != collapsed_before,
+              "'?' must toggle Hints Panel collapsed state");
+      canvas->StepSmokeKeyPress(Qt::Key_Question);
+      require(canvas->hints_panel_collapsed() == collapsed_before,
+              "second '?' must restore Hints Panel collapsed state");
+
+      canvas->StepSmokeKeyPress(Qt::Key_Period, Qt::ControlModifier);
+      QApplication::processEvents();
+      require(canvas->has_inline_editor(),
+              "single Ctrl+. must open Quick Insert");
+      QWidget* focus_w = QApplication::focusWidget();
+      QKeyEvent esc_ev(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+      QApplication::sendEvent(focus_w ? focus_w : canvas, &esc_ev);
+      QApplication::processEvents();
+      require(!canvas->has_inline_editor(),
+              "Escape must close Quick Insert opened by Ctrl+.");
+
+      canvas->ResetLocalView();
+      for (int i = 0; i < 3; ++i) {
+        canvas->StepSmokeWheel(anchor, 120, Qt::ControlModifier);
+      }
+      require(canvas->zoom() > 1.05, "wheel zoom-in precondition must raise zoom");
+      const QPointF vp_center_px(canvas->width() * 0.5, canvas->height() * 0.5);
+      const QPointF center_before_0 =
+          canvas->StepSmokeScreenToWorld(vp_center_px);
+      canvas->StepSmokeKeyPress(Qt::Key_Space);
+      canvas->StepSmokeKeyPress(Qt::Key_0);
+      canvas->StepSmokeKeyRelease(Qt::Key_Space);
+      const QPointF center_after_0 =
+          canvas->StepSmokeScreenToWorld(vp_center_px);
+      require(std::abs(canvas->zoom() - 1.0) < 1e-6 &&
+                  std::abs(center_after_0.x() - center_before_0.x()) < 1e-3 &&
+                  std::abs(center_after_0.y() - center_before_0.y()) < 1e-3,
+              "Space+0 must reset zoom to 100% while preserving viewport center");
+
+      // Batch 2 & 3 regression 5: NamePlacement flip_name + arrow nudge mergeWith().
+      canvas->LoadTopology(0);
+      const localroute::Id nb =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      canvas->ResetLocalView();
+      canvas->StepSmokeSelectBlocks({nb});
+      const CanvasBlockState* nb_state = canvas->canvas_model().FindBlock(nb);
+      require(nb_state && nb_state->name_placement == NamePlacement::kBelow,
+              "default block name_placement must be kBelow");
+      canvas->StepSmokeActionBarCommand(QStringLiteral("flip_name"));
+      require(canvas->canvas_model().FindBlock(nb)->name_placement ==
+                  NamePlacement::kAbove,
+              "flip_name must toggle kBelow -> kAbove");
+      require(canvas->Undo() &&
+                  canvas->canvas_model().FindBlock(nb)->name_placement ==
+                      NamePlacement::kBelow,
+              "flip_name Undo must restore kBelow");
+      require(canvas->Redo() &&
+                  canvas->canvas_model().FindBlock(nb)->name_placement ==
+                      NamePlacement::kAbove,
+              "flip_name Redo must reapply kAbove");
+      canvas->mutable_canvas_model().FindBlock(nb)->name_placement =
+          NamePlacement::kLeft;
+      canvas->StepSmokeActionBarCommand(QStringLiteral("flip_name"));
+      require(canvas->canvas_model().FindBlock(nb)->name_placement ==
+                  NamePlacement::kRight,
+              "flip_name must toggle kLeft -> kRight");
+
+      const double nudge_x0 = canvas->router_view().block(nb).rect.l;
+      const std::size_t undo_before_nudge = canvas->undo_count();
+      canvas->StepSmokeKeyPress(Qt::Key_Right);
+      canvas->StepSmokeKeyPress(Qt::Key_Right);
+      require(canvas->router_view().block(nb).rect.l > nudge_x0 + 1.0,
+              "arrow nudge must move selected block");
+      require(canvas->undo_count() == undo_before_nudge + 1u,
+              "consecutive arrow nudges must merge via QUndoCommand::mergeWith");
+      require(canvas->Undo() &&
+                  std::abs(canvas->router_view().block(nb).rect.l - nudge_x0) <
+                      1e-6,
+              "single Undo of merged nudges must restore original X");
+
       canvas->LoadTopology(0);
       for (int i = 0; i < 105; ++i) {
         (void)canvas->AddBlockFromTemplate(
@@ -895,7 +1090,9 @@ int main(int argc, char* argv[]) {
                    "format_painter_trace=1 mask_history=1 narrow_bar_names=1 "
                    "dangling_rigid_select_delete=1 "
                    "clipboard_internal_wire=1 align_distribute=1 match_size=1 "
-                   "inline_guard=1 hierarchy_roundtrip=1 undo_limit=101"
+                   "inline_guard=1 hierarchy_roundtrip=1 area_group=1 "
+                   "port_guard=1 preview_nondestructive=1 shortcuts=1 "
+                   "name_flip_nudge_merge=1 undo_limit=101"
                 << std::endl;
       if (!smoke_out_path.isEmpty()) {
         std::ofstream fout(smoke_out_path.toStdString());
@@ -907,7 +1104,9 @@ int main(int argc, char* argv[]) {
                 "format_painter_trace=1 mask_history=1 narrow_bar_names=1 "
                 "dangling_rigid_select_delete=1 "
                 "clipboard_internal_wire=1 align_distribute=1 match_size=1 "
-                "inline_guard=1 hierarchy_roundtrip=1 undo_limit=101\n";
+                "inline_guard=1 hierarchy_roundtrip=1 area_group=1 "
+                "port_guard=1 preview_nondestructive=1 shortcuts=1 "
+                "name_flip_nudge_merge=1 undo_limit=101\n";
       }
       return 0;
     }
@@ -1355,9 +1554,16 @@ int main(int argc, char* argv[]) {
       }
 
       const QPointF p2 = block_center(g1);
+      const int ctx_before = canvas->context_menu_trigger_count();
+      canvas->SetSuppressContextMenuPopupForTest(true);
       canvas->StepSmokeMousePress(p2, Qt::LeftButton);
       canvas->StepSmokeMouseMove(p2 + QPointF(15.0, 0.0));
       canvas->StepSmokeContextMenu(QPointF(-800.0, -800.0));
+      canvas->SetSuppressContextMenuPopupForTest(false);
+      if (canvas->context_menu_trigger_count() != ctx_before + 1) {
+        throw std::runtime_error(
+            "smoke closing contextMenu did not dispatch contextMenuEvent");
+      }
       const QPointF p3 = block_center(g1);
       canvas->StepSmokeMousePress(p3, Qt::LeftButton);
       canvas->StepSmokeMouseMove(p3 + QPointF(10.0, 0.0));

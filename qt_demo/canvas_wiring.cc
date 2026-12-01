@@ -83,10 +83,9 @@ CanvasWidget::BranchTargetHit CanvasWidget::FindBranchWireTarget(
   const auto& conns = view.all_conns();
   const auto& routes = view.all_routes();
   double best_d2 = tol_sq;
-  for (const auto& entry : route_cache_) {
-    if (!entry.bounds.Intersects(probe)) continue;
-    const auto cit = conns.find(entry.id);
-    const auto rit = routes.find(entry.id);
+  for (localroute::Id cid : route_spatial_grid_.Query(probe)) {
+    const auto cit = conns.find(cid);
+    const auto rit = routes.find(cid);
     if (cit == conns.end() || rit == routes.end() ||
         rit->second.points.size() < 2) {
       continue;
@@ -101,7 +100,7 @@ CanvasWidget::BranchTargetHit CanvasWidget::FindBranchWireTarget(
         const localroute::Point proj =
             ProjectPointToSeg(world_pos, QPointF(pts[j - 1].x, pts[j - 1].y),
                               QPointF(pts[j].x, pts[j].y));
-        best = {true, entry.id, cit->second.src, cit->second.sp, proj};
+        best = {true, cid, cit->second.src, cit->second.sp, proj};
       }
     }
   }
@@ -193,10 +192,13 @@ bool CanvasWidget::TryBranchToTargetBlock(localroute::Id conn_id,
 void CanvasWidget::CleanupDegenerateSolderJoints(localroute::Id src_block,
                                                  localroute::Id src_pin) {
   const auto& view = ActiveView();
+  const auto& all_conns = view.all_conns();
   std::vector<localroute::Id> net_conns;
-  for (const auto& kv : view.all_conns()) {
-    if (kv.second.src == src_block && kv.second.sp == src_pin) {
-      net_conns.push_back(kv.first);
+  for (localroute::Id cid : view.adjacent_conns(src_block)) {
+    const auto cit = all_conns.find(cid);
+    if (cit != all_conns.end() && cit->second.src == src_block &&
+        cit->second.sp == src_pin) {
+      net_conns.push_back(cid);
     }
   }
   // When a branch deletion brings logical fan-out back down to 1 connection (or
@@ -275,7 +277,9 @@ void CanvasWidget::UpdateOrthogonalSegmentDrag(
     // Collinear snap to adjacent parallel segments (< 5px) or endpoint pins
     // unless Alt is held.
     if (!(modifiers & Qt::AltModifier)) {
-      const double snap_tol = interaction_config_.collinear_merge_tolerance_px;
+      const double snap_tol =
+          interaction_config_.collinear_merge_tolerance_px /
+          std::max(zoom_, 0.25);
       double best_err = snap_tol + 1e-6;
       double snapped = new_coord;
       bool did_snap = false;
@@ -700,16 +704,24 @@ void CanvasWidget::CreateDanglingFromDrag(const PinHit& src,
 void CanvasWidget::DisconnectBoundaryWiresForShift() {
   if (shift_disconnect_performed_ || drag_duplicate_) return;
   shift_disconnect_performed_ = true;
+  const auto& view = ActiveView();
+  const auto& all_conns = view.all_conns();
   std::unordered_set<localroute::Id> moved;
   moved.reserve(drag_initial_rects_.size());
   for (const auto& entry : drag_initial_rects_) {
     moved.insert(entry.first);
   }
+  std::unordered_set<localroute::Id> seen;
   std::vector<localroute::Id> disconnect_ids;
-  for (const auto& entry : ActiveView().all_conns()) {
-    const localroute::Conn& conn = entry.second;
-    if ((moved.count(conn.src) != 0) != (moved.count(conn.dst) != 0)) {
-      disconnect_ids.push_back(conn.id);
+  for (const auto& entry : drag_initial_rects_) {
+    for (localroute::Id cid : view.adjacent_conns(entry.first)) {
+      if (!seen.insert(cid).second) continue;
+      const auto cit = all_conns.find(cid);
+      if (cit == all_conns.end()) continue;
+      if ((moved.count(cit->second.src) != 0) !=
+          (moved.count(cit->second.dst) != 0)) {
+        disconnect_ids.push_back(cid);
+      }
     }
   }
   std::sort(disconnect_ids.begin(), disconnect_ids.end());
@@ -1504,7 +1516,7 @@ void CanvasWidget::CommitActiveDrag() {
       pending_dup_cmd_ = EditPayload{};
       drag_duplicate_ = false;
       drag_seg_conn_id_ = 0;
-      resize_block_id_ = 0;
+      move_label_block_id_ = 0;
       setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
       update();
       return;
@@ -1525,6 +1537,7 @@ void CanvasWidget::CancelActiveDrag() {
   if (drag_kind_ == DragKind::kNone) return;
   const DragKind kind = drag_kind_;
   drag_kind_ = DragKind::kNone;
+  edge_scroll_timer_.stop();
   active_guides_.clear();
   setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
 
@@ -1627,7 +1640,7 @@ void CanvasWidget::CancelActiveDrag() {
       pending_dup_cmd_ = EditPayload{};
       drag_duplicate_ = false;
       drag_seg_conn_id_ = 0;
-      resize_block_id_ = 0;
+      move_label_block_id_ = 0;
       update();
       return;
     case DragKind::kMoveSubsystemPort: {

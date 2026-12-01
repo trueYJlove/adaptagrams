@@ -355,6 +355,7 @@ void CanvasWidget::ClearTransientInteractionState() {
   split_preview_ = SplitTargetPreview{};
   preconnect_preview_ = PreconnectPreview{};
   drag_seg_conn_id_ = 0;
+  move_label_block_id_ = 0;
   drag_seg_index_ = 0;
   ctrl_dup_armed_ = false;
   has_pending_dup_cmd_ = false;
@@ -465,28 +466,35 @@ void CanvasWidget::CaptureInternalDragRoutes() {
   drag_initial_routes_.clear();
   if (drag_initial_rects_.empty()) return;
   const auto& view = ActiveView();
-  std::unordered_set<localroute::Id> moved;
-  moved.reserve(drag_initial_rects_.size());
-  for (const auto& entry : drag_initial_rects_) moved.insert(entry.first);
-  for (const auto& entry : view.all_conns()) {
-    const localroute::Conn& conn = entry.second;
-    if (!moved.count(conn.src) && !moved.count(conn.dst)) continue;
-    const auto route = view.all_routes().find(conn.id);
-    if (route != view.all_routes().end()) {
-      drag_initial_routes_.emplace_back(conn.id, route->second);
+  const auto& all_routes = view.all_routes();
+  std::unordered_set<localroute::Id> seen_cids;
+  for (const auto& entry : drag_initial_rects_) {
+    for (localroute::Id cid : view.adjacent_conns(entry.first)) {
+      if (!seen_cids.insert(cid).second) continue;
+      const auto route = all_routes.find(cid);
+      if (route != all_routes.end()) {
+        drag_initial_routes_.emplace_back(cid, route->second);
+      }
     }
   }
 }
 
 std::vector<localroute::Id> CanvasWidget::BoundaryDragConnectors() const {
+  const auto& view = ActiveView();
+  const auto& all_conns = view.all_conns();
   std::unordered_set<localroute::Id> moved;
   moved.reserve(drag_initial_rects_.size());
   for (const auto& entry : drag_initial_rects_) moved.insert(entry.first);
+  std::unordered_set<localroute::Id> seen;
   std::vector<localroute::Id> boundary;
-  for (const auto& entry : ActiveView().all_conns()) {
-    const localroute::Conn& conn = entry.second;
-    if (moved.count(conn.src) != moved.count(conn.dst)) {
-      boundary.push_back(conn.id);
+  for (const auto& entry : drag_initial_rects_) {
+    for (localroute::Id cid : view.adjacent_conns(entry.first)) {
+      if (!seen.insert(cid).second) continue;
+      const auto cit = all_conns.find(cid);
+      if (cit == all_conns.end()) continue;
+      if (moved.count(cit->second.src) != moved.count(cit->second.dst)) {
+        boundary.push_back(cid);
+      }
     }
   }
   std::sort(boundary.begin(), boundary.end());
@@ -724,6 +732,8 @@ void CanvasWidget::ResetCanvasStateForLoad() {
   connected_pins_by_block_.clear();
   route_cache_.clear();
   route_cache_index_.clear();
+  route_spatial_grid_ = localroute::SpatialGrid<localroute::Id>(256.0);
+  route_grid_ids_.clear();
   status_counts_.fill(0);
   undo_stack_ = nullptr;
   page_undo_stacks_.clear();
@@ -1626,7 +1636,9 @@ localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
   } else if (tmpl.shape == BlockShape::kInBusElement ||
              tmpl.shape == BlockShape::kOutBusElement) {
     visual.tag = "Bus";
-    visual.port_labels = {{0, "Bus", "sig", true}};
+    const localroute::Id real_pin_id =
+        blk.pins.empty() ? 0 : blk.pins.front().id;
+    visual.port_labels = {{real_pin_id, "Bus", "sig", true}};
   } else if (tmpl.shape == BlockShape::kSubsystem ||
              tmpl.shape == BlockShape::kModelReference) {
     visual.content_preview = {
@@ -1722,18 +1734,21 @@ void CanvasWidget::CutSelection() {
 
 void CanvasWidget::PasteSelection() {
   if (!has_clipboard_payload_ || clipboard_command_.blocks.empty()) return;
-  if (std::hypot(last_mouse_pos_.x() - last_paste_cursor_pos_.x(),
-                 last_mouse_pos_.y() - last_paste_cursor_pos_.y()) > 4.0) {
+  const QPointF paste_screen =
+      last_mouse_pos_.isNull() ? QPointF(width() * 0.5, height() * 0.5)
+                               : last_mouse_pos_;
+  if (std::hypot(paste_screen.x() - last_paste_cursor_pos_.x(),
+                 paste_screen.y() - last_paste_cursor_pos_.y()) > 4.0) {
     clipboard_paste_count_ = 0;
-    last_paste_cursor_pos_ = last_mouse_pos_;
+    last_paste_cursor_pos_ = paste_screen;
   }
-  const QPointF cursor_world = ScreenToWorld(last_mouse_pos_);
+  const QPointF cursor_world = ScreenToWorld(paste_screen);
   const QPointF offset =
       cursor_world - clipboard_anchor_world_ +
       QPointF(static_cast<double>(clipboard_paste_count_) *
-                  interaction_config_.repeated_paste_offset_x_px,
+                  interaction_config_.repeated_paste_offset_x_world_px,
               static_cast<double>(clipboard_paste_count_) *
-                  interaction_config_.repeated_paste_offset_y_px);
+                  interaction_config_.repeated_paste_offset_y_world_px);
   ++clipboard_paste_count_;
 
   EditPayload command;
@@ -2595,6 +2610,8 @@ void CanvasWidget::AddRouteCacheEntry(localroute::Id conn_id) {
   ++status_counts_[static_cast<std::size_t>(entry.status)];
   route_cache_index_.emplace(conn_id, route_cache_.size());
   route_cache_.push_back(entry);
+  route_spatial_grid_.Insert(conn_id, entry.bounds, /*allow_overflow=*/true);
+  route_grid_ids_.insert(conn_id);
 }
 
 void CanvasWidget::RemoveRouteCacheEntry(localroute::Id conn_id) {
@@ -2605,6 +2622,9 @@ void CanvasWidget::RemoveRouteCacheEntry(localroute::Id conn_id) {
   RemovePinConnectionRef(removed.src, removed.sp);
   RemovePinConnectionRef(removed.dst, removed.dp);
   --status_counts_[static_cast<std::size_t>(removed.status)];
+  if (route_grid_ids_.erase(conn_id)) {
+    route_spatial_grid_.Remove(conn_id);
+  }
   const std::size_t last = route_cache_.size() - 1;
   if (idx != last) {
     route_cache_[idx] = route_cache_[last];
@@ -2624,6 +2644,9 @@ void CanvasWidget::RebuildRouteCache() {
   route_cache_.reserve(conns.size());
   route_cache_index_.clear();
   route_cache_index_.reserve(conns.size());
+  route_spatial_grid_ = localroute::SpatialGrid<localroute::Id>(256.0);
+  route_grid_ids_.clear();
+  route_grid_ids_.reserve(conns.size());
   connected_pins_by_block_.clear();
   connected_pins_by_block_.reserve(blocks.size());
   status_counts_.fill(0);
@@ -2641,6 +2664,8 @@ void CanvasWidget::RebuildRouteCache() {
     ++status_counts_[static_cast<std::size_t>(entry.status)];
     route_cache_index_.emplace(kv.second.id, route_cache_.size());
     route_cache_.push_back(entry);
+    route_spatial_grid_.Insert(entry.id, entry.bounds, /*allow_overflow=*/true);
+    route_grid_ids_.insert(entry.id);
   }
 }
 
@@ -2658,6 +2683,12 @@ void CanvasWidget::UpdateRouteCacheForIds(
     --status_counts_[static_cast<std::size_t>(entry.status)];
     FillCachedRouteEntry(conns.at(id), blocks, routes, &entry);
     ++status_counts_[static_cast<std::size_t>(entry.status)];
+    if (route_grid_ids_.count(id)) {
+      route_spatial_grid_.Remove(id);
+    } else {
+      route_grid_ids_.insert(id);
+    }
+    route_spatial_grid_.Insert(id, entry.bounds, /*allow_overflow=*/true);
   }
 }
 
@@ -2673,6 +2704,12 @@ void CanvasWidget::UpdateRouteBoundsFromBlock(localroute::Id block_id) {
     --status_counts_[static_cast<std::size_t>(entry.status)];
     FillCachedRouteEntry(conns.at(cid), blocks, routes, &entry);
     ++status_counts_[static_cast<std::size_t>(entry.status)];
+    if (route_grid_ids_.count(cid)) {
+      route_spatial_grid_.Remove(cid);
+    } else {
+      route_grid_ids_.insert(cid);
+    }
+    route_spatial_grid_.Insert(cid, entry.bounds, /*allow_overflow=*/true);
   }
 }
 

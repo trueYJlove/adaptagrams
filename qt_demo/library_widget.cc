@@ -84,11 +84,43 @@ QPixmap RenderTemplateIcon(const BlockTemplate& t) {
   return pix;
 }
 
+bool IsValidBlockShapeValue(quint32 raw) {
+  switch (static_cast<BlockShape>(raw)) {
+    case BlockShape::kStandardRect:
+    case BlockShape::kPill:
+    case BlockShape::kGainTriangle:
+    case BlockShape::kSumCircle:
+    case BlockShape::kSumRect:
+    case BlockShape::kNarrowBar:
+    case BlockShape::kSubsystem:
+    case BlockShape::kModelReference:
+    case BlockShape::kInBusElement:
+    case BlockShape::kOutBusElement:
+    case BlockShape::kGoto:
+    case BlockShape::kFrom:
+      return true;
+  }
+  return false;
+}
+
+bool IsValidSimscapeDomainValue(quint32 raw) {
+  switch (static_cast<SimscapeDomain>(raw)) {
+    case SimscapeDomain::kNone:
+    case SimscapeDomain::kElectrical:
+    case SimscapeDomain::kMechanical:
+    case SimscapeDomain::kThermal:
+    case SimscapeDomain::kTwoPhase:
+      return true;
+  }
+  return false;
+}
+
 }  // namespace
 
 QByteArray EncodeBlockTemplate(const BlockTemplate& tmpl) {
   QByteArray bytes;
   QDataStream out(&bytes, QIODevice::WriteOnly);
+  out.setVersion(QDataStream::Qt_5_12);
   out << tmpl.name << tmpl.width << tmpl.height << tmpl.left_pins
       << tmpl.right_pins << tmpl.top_pins << tmpl.bottom_pins;
   out << static_cast<quint32>(tmpl.shape) << tmpl.block_name
@@ -101,14 +133,14 @@ bool DecodeBlockTemplate(const QByteArray& data, BlockTemplate* out) {
     return false;
   }
   QDataStream in(data);
+  in.setVersion(QDataStream::Qt_5_12);
   in >> out->name >> out->width >> out->height >> out->left_pins >>
       out->right_pins >> out->top_pins >> out->bottom_pins;
   quint32 shape = 0;
   quint32 domain = 0;
   in >> shape >> out->block_name >> out->main_parameter >> domain;
-  if (in.status() != QDataStream::Ok ||
-      shape > static_cast<quint32>(BlockShape::kFrom) ||
-      domain > static_cast<quint32>(SimscapeDomain::kTwoPhase)) {
+  if (in.status() != QDataStream::Ok || !IsValidBlockShapeValue(shape) ||
+      !IsValidSimscapeDomainValue(domain)) {
     return false;
   }
   out->shape = static_cast<BlockShape>(shape);

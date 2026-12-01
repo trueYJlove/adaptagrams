@@ -290,8 +290,13 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
   } else if (action_id == QStringLiteral("toggle_log") &&
              highlighted_conns_.size() == 1) {
     const localroute::Id cid = *highlighted_conns_.begin();
+    EditPayload cmd;
+    cmd.kind = EditPayload::Kind::kModifyRoutes;
     CanvasSignalState& s = canvas_model_.EnsureSignal(cid);
+    cmd.signal_visuals.emplace_back(cid, s);
     s.logged = !s.logged;
+    cmd.added_signal_visuals.emplace_back(cid, s);
+    PushEditPayload(std::move(cmd), QStringLiteral("Toggle Signal Logging"));
     if (s.logged) compilation_visual_preview_enabled_ = true;
     SyncActionBarOverlay();
     update();
@@ -746,42 +751,6 @@ void CanvasWidget::ShowViewmarksMenu(const QPoint& global_pos) {
   }
 }
 
-void CanvasWidget::ShowBusDuplicateMenu(const QPoint& global_pos,
-                                        localroute::Id src_id,
-                                        const QPointF& drop_world) {
-  const auto& view = ActiveView();
-  if (!view.all_blocks().count(src_id)) return;
-  const CanvasBlockState* src_vis = canvas_model_.FindBlock(src_id);
-  if (!src_vis) return;
-  QMenu menu(this);
-  QAction* new_port = menu.addAction("New Port");
-  QAction* new_elem = menu.addAction("New Element");
-  QAction* dup = menu.addAction("Duplicate");
-  QAction* chosen = menu.exec(global_pos);
-  if (!chosen) return;
-  BlockTemplate tmpl;
-  tmpl.shape = src_vis->shape;
-  tmpl.width = view.block(src_id).rect.r - view.block(src_id).rect.l;
-  tmpl.height = view.block(src_id).rect.b - view.block(src_id).rect.t;
-  tmpl.left_pins = (src_vis->shape == BlockShape::kOutBusElement) ? 1 : 0;
-  tmpl.right_pins = (src_vis->shape == BlockShape::kInBusElement) ? 1 : 0;
-  if (chosen == new_port) {
-    tmpl.name = QStringLiteral("Bus2");
-    tmpl.main_parameter = QStringLiteral("Bus2.sig");
-  } else if (chosen == new_elem) {
-    tmpl.name = QString::fromUtf8(src_vis->name.c_str());
-    tmpl.main_parameter = QString::fromUtf8(src_vis->tag.c_str()) + ".elem2";
-  } else {
-    tmpl.name = QString::fromUtf8(src_vis->name.c_str());
-    tmpl.main_parameter = QString::fromUtf8(src_vis->main_parameter.c_str());
-  }
-  tmpl.block_name = tmpl.name;
-  const localroute::Id new_id = AddBlockFromTemplate(tmpl, drop_world);
-  if (CanvasBlockState* nv = canvas_model_.FindBlock(new_id)) {
-    nv->tag = chosen == new_port ? "Bus2" : src_vis->tag;
-  }
-}
-
 void CanvasWidget::wheelEvent(QWheelEvent* event) {
   const QPoint angle = event->angleDelta();
   const QPoint pixels = event->pixelDelta();
@@ -839,7 +808,12 @@ bool CanvasWidget::event(QEvent* event) {
 }
 
 void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
-                                    Qt::KeyboardModifiers mods) {
+                                    Qt::KeyboardModifiers mods,
+                                    bool has_precomputed_hover,
+                                    localroute::Id pre_hover_block,
+                                    const PinHit* pre_pin,
+                                    localroute::Id pre_area,
+                                    localroute::Id pre_dyn_plus) {
   if (format_painter_active_) {
     setCursor(canvas_cursors::PaintbrushCursor());
     return;
@@ -868,7 +842,11 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
                                                          : Qt::SizeBDiagCursor);
     return;
   }
-  if (HitTestPin(pos, interaction_config_.port_hit_radius_px).valid) {
+  const bool pin_valid =
+      has_precomputed_hover && pre_pin
+          ? pre_pin->valid
+          : HitTestPin(pos, interaction_config_.port_hit_radius_px).valid;
+  if (pin_valid) {
     setCursor(Qt::CrossCursor);
     return;
   }
@@ -879,17 +857,26 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
     setCursor(Qt::CrossCursor);
     return;
   }
-  if (HitTestMultiInputDynamicEdge(pos, &dummy_id)) {
+  const bool dyn_hit =
+      has_precomputed_hover
+          ? (pre_dyn_plus != 0)
+          : HitTestMultiInputDynamicEdge(pos, &dummy_id);
+  if (dyn_hit) {
     setCursor(canvas_cursors::ArrowPlusBoxCursor());
     return;
   }
-  if (HitTestAreaGrip(pos) != 0) {
+  const localroute::Id area_hit =
+      has_precomputed_hover ? pre_area : HitTestAreaGrip(pos);
+  if (area_hit != 0) {
     setCursor(Qt::SizeAllCursor);
     return;
   }
-  if (zoom_ >= 0.25 &&
-      HitTestBlock(ScreenToWorld(pos)) ==
-          std::numeric_limits<localroute::Id>::max()) {
+  const bool no_block_hit =
+      has_precomputed_hover
+          ? (pre_hover_block == 0)
+          : (HitTestBlock(ScreenToWorld(pos)) ==
+             std::numeric_limits<localroute::Id>::max());
+  if (zoom_ >= 0.25 && no_block_hit) {
     std::size_t seg_idx = 0;
     bool seg_vert = false;
     if (HitTestWireSegment(pos, &dummy_id, &seg_idx, &seg_vert)) {
@@ -1305,7 +1292,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   localroute::Id lbl_cid = 0;
   if (HitTestSignalLabel(event->pos(), &lbl_cid)) {
     drag_seg_conn_id_ = lbl_cid;
-    resize_block_id_ = 0;
+    move_label_block_id_ = 0;
     drag_duplicate_ = (event->modifiers() & Qt::ControlModifier) != 0;
     drag_kind_ = DragKind::kMoveLabel;
     drag_start_world_ = ScreenToWorld(event->pos());
@@ -1335,7 +1322,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
       return;
     }
     drag_seg_conn_id_ = 0;
-    resize_block_id_ = name_bid;
+    move_label_block_id_ = name_bid;
     drag_kind_ = DragKind::kMoveLabel;
     pending_dup_cmd_ = EditPayload{};
     if (const CanvasBlockState* blk = canvas_model_.FindBlock(name_bid)) {
@@ -2013,10 +2000,10 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
           }
         }
       }
-    } else if (resize_block_id_ != 0 &&
-               ActiveView().all_blocks().count(resize_block_id_)) {
-      const localroute::Rect& r = ActiveView().block(resize_block_id_).rect;
-      if (CanvasBlockState* b = canvas_model_.FindBlock(resize_block_id_)) {
+    } else if (move_label_block_id_ != 0 &&
+               ActiveView().all_blocks().count(move_label_block_id_)) {
+      const localroute::Rect& r = ActiveView().block(move_label_block_id_).rect;
+      if (CanvasBlockState* b = canvas_model_.FindBlock(move_label_block_id_)) {
         const double cx = (r.l + r.r) * 0.5;
         const double cy = (r.t + r.b) * 0.5;
         const double nx =
@@ -2135,20 +2122,27 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         }
         AddBlockIncremental(std::move(copy));
       }
-      for (const auto& kv : view.all_conns()) {
-        const localroute::Conn& c = kv.second;
-        const auto sit = old_to_new.find(c.src);
-        const auto dit = old_to_new.find(c.dst);
-        if (sit != old_to_new.end() && dit != old_to_new.end()) {
-          const localroute::Id new_cid = next_conn_id_++;
-          const localroute::Conn new_conn{new_cid, sit->second, c.sp,
-                                          dit->second, c.dp};
-          dup_cmd.conns.push_back(new_conn);
-          if (const CanvasSignalState* old_signal =
-                  canvas_model_.FindSignal(c.id)) {
-            CanvasSignalState copy_signal = *old_signal;
-            canvas_model_.EnsureSignal(new_cid) = copy_signal;
-            dup_cmd.signal_visuals.emplace_back(new_cid, copy_signal);
+      std::unordered_set<localroute::Id> seen_dup_conns;
+      const auto& all_conns = view.all_conns();
+      for (const auto& kv : drag_initial_rects_) {
+        for (localroute::Id cid : view.adjacent_conns(kv.first)) {
+          if (!seen_dup_conns.insert(cid).second) continue;
+          const auto cit = all_conns.find(cid);
+          if (cit == all_conns.end()) continue;
+          const localroute::Conn& c = cit->second;
+          const auto sit = old_to_new.find(c.src);
+          const auto dit = old_to_new.find(c.dst);
+          if (sit != old_to_new.end() && dit != old_to_new.end()) {
+            const localroute::Id new_cid = next_conn_id_++;
+            const localroute::Conn new_conn{new_cid, sit->second, c.sp,
+                                            dit->second, c.dp};
+            dup_cmd.conns.push_back(new_conn);
+            if (const CanvasSignalState* old_signal =
+                    canvas_model_.FindSignal(c.id)) {
+              CanvasSignalState copy_signal = *old_signal;
+              canvas_model_.EnsureSignal(new_cid) = copy_signal;
+              dup_cmd.signal_visuals.emplace_back(new_cid, copy_signal);
+            }
           }
         }
       }
@@ -2273,7 +2267,8 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       update();
     }
     localroute::Id dyn_plus = 0;
-    if (!HitTestPin(pos, interaction_config_.port_hit_radius_px).valid) {
+    const PinHit p = HitTestPin(pos, interaction_config_.port_hit_radius_px);
+    if (!p.valid) {
       (void)HitTestMultiInputDynamicEdge(pos, &dyn_plus);
     }
     if (dynamic_plus_block_id_ != dyn_plus) {
@@ -2287,7 +2282,6 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       hover_area_edge_ = edge;
       update();
     }
-    const PinHit p = HitTestPin(pos, interaction_config_.port_hit_radius_px);
     const bool changed =
         (p.valid != hover_pin_.valid) ||
         (p.valid &&
@@ -2296,7 +2290,8 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       hover_pin_ = p;
       update();
     }
-    UpdateIdleCursor(pos, event->modifiers());
+    UpdateIdleCursor(pos, event->modifiers(), /*has_precomputed_hover=*/true,
+                     clean_hover, &hover_pin_, area_hover, dyn_plus);
   }
 }
 
@@ -2770,7 +2765,13 @@ void CanvasWidget::UpdateEdgeScrollTimer(const QPointF& screen_pos,
                                drag_kind_ == DragKind::kWiring ||
                                drag_kind_ == DragKind::kMoveSegment ||
                                drag_kind_ == DragKind::kReattachEndpoint ||
-                               drag_kind_ == DragKind::kResizeBlock;
+                               drag_kind_ == DragKind::kResizeBlock ||
+                               drag_kind_ == DragKind::kMoveArea ||
+                               drag_kind_ == DragKind::kMoveAnnotation ||
+                               drag_kind_ == DragKind::kMoveVertex ||
+                               drag_kind_ == DragKind::kMoveSubsystemPort ||
+                               drag_kind_ == DragKind::kCreateAreaBox ||
+                               drag_kind_ == DragKind::kZoomBox;
   const double band = interaction_config_.edge_scroll_band_px;
   const bool near_edge =
       screen_pos.x() < band || screen_pos.x() > width() - band ||
@@ -2788,7 +2789,13 @@ void CanvasWidget::OnEdgeScrollTick() {
                                drag_kind_ == DragKind::kWiring ||
                                drag_kind_ == DragKind::kMoveSegment ||
                                drag_kind_ == DragKind::kReattachEndpoint ||
-                               drag_kind_ == DragKind::kResizeBlock;
+                               drag_kind_ == DragKind::kResizeBlock ||
+                               drag_kind_ == DragKind::kMoveArea ||
+                               drag_kind_ == DragKind::kMoveAnnotation ||
+                               drag_kind_ == DragKind::kMoveVertex ||
+                               drag_kind_ == DragKind::kMoveSubsystemPort ||
+                               drag_kind_ == DragKind::kCreateAreaBox ||
+                               drag_kind_ == DragKind::kZoomBox;
   if (!drag_can_scroll) {
     edge_scroll_timer_.stop();
     return;
@@ -3582,28 +3589,44 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     else if (chosen == trace_src) StartSignalTrace(hit_cid, true);
     else if (chosen == trace_dst) StartSignalTrace(hit_cid, false);
     else if (chosen == log_sig) {
-      compilation_visual_preview_enabled_ = true;
+      EditPayload cmd;
+      cmd.kind = EditPayload::Kind::kModifyRoutes;
       for (localroute::Id cid : highlighted_conns_) {
         CanvasSignalState& s = canvas_model_.EnsureSignal(cid);
+        cmd.signal_visuals.emplace_back(cid, s);
         s.logged = !s.logged;
+        cmd.added_signal_visuals.emplace_back(cid, s);
       }
+      PushEditPayload(std::move(cmd), QStringLiteral("Toggle Signal Logging"));
+      compilation_visual_preview_enabled_ = true;
       update();
     } else if (chosen == tp_sig) {
-      compilation_visual_preview_enabled_ = true;
+      EditPayload cmd;
+      cmd.kind = EditPayload::Kind::kModifyRoutes;
       for (localroute::Id cid : highlighted_conns_) {
         CanvasSignalState& s = canvas_model_.EnsureSignal(cid);
+        cmd.signal_visuals.emplace_back(cid, s);
         s.test_point = !s.test_point;
+        cmd.added_signal_visuals.emplace_back(cid, s);
       }
+      PushEditPayload(std::move(cmd), QStringLiteral("Toggle Test Point"));
+      compilation_visual_preview_enabled_ = true;
       update();
     } else if (chosen == bp_en || chosen == bp_dis || chosen == bp_clr) {
-      compilation_visual_preview_enabled_ = true;
       const BreakpointState st =
           chosen == bp_en ? BreakpointState::kEnabled
                           : (chosen == bp_dis ? BreakpointState::kDisabled
                                               : BreakpointState::kNone);
+      EditPayload cmd;
+      cmd.kind = EditPayload::Kind::kModifyRoutes;
       for (localroute::Id cid : highlighted_conns_) {
-        canvas_model_.EnsureSignal(cid).breakpoint = st;
+        CanvasSignalState& s = canvas_model_.EnsureSignal(cid);
+        cmd.signal_visuals.emplace_back(cid, s);
+        s.breakpoint = st;
+        cmd.added_signal_visuals.emplace_back(cid, s);
       }
+      PushEditPayload(std::move(cmd), QStringLiteral("Update Breakpoint"));
+      compilation_visual_preview_enabled_ = true;
       update();
     } else if (chosen == edit_name) {
       CanvasSignalState& s = canvas_model_.EnsureSignal(hit_cid);

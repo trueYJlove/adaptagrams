@@ -113,9 +113,9 @@ struct ThemeTokens {
   static constexpr std::uint32_t kSampleMultirate = 0xFF8B6606;
   static constexpr std::uint32_t kSampleUnion = 0xFF674C06;
 
-  // Calibration #12: repeated paste offset & 60 Hz edge scroll curve.
-  static constexpr double kRepeatedPasteOffsetXPx = 20.0;
-  static constexpr double kRepeatedPasteOffsetYPx = 20.0;
+  // Calibration #12: repeated paste world offset & 60 Hz edge scroll curve.
+  static constexpr double kRepeatedPasteOffsetXWorldPx = 20.0;
+  static constexpr double kRepeatedPasteOffsetYWorldPx = 20.0;
   static constexpr int kEdgeScrollIntervalMs = 16;
   static constexpr double kEdgeScrollBandPx = 32.0;
   static constexpr double kEdgeScrollMinPxPerFrame = 4.0;

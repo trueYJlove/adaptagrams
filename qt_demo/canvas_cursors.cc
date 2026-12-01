@@ -1,16 +1,26 @@
 #include "canvas_cursors.h"
 
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <QObject>
 #include <QPainter>
 #include <QPixmap>
 #include <QPointer>
 #include <QPolygon>
+#include <QScreen>
+#include <algorithm>
 
 #include "theme_tokens.h"
 
 namespace canvas_cursors {
 namespace {
+
+double CurrentDpr() {
+  if (QScreen* screen = QGuiApplication::primaryScreen()) {
+    return std::max(1.0, screen->devicePixelRatio());
+  }
+  return 1.0;
+}
 
 class CursorCache final : public QObject {
  public:
@@ -26,7 +36,10 @@ class CursorCache final : public QObject {
 
  private:
   void InitPaintbrush() {
-    QPixmap pix(24, 24);
+    const double dpr = CurrentDpr();
+    QPixmap pix(static_cast<int>(std::ceil(24.0 * dpr)),
+                static_cast<int>(std::ceil(24.0 * dpr)));
+    pix.setDevicePixelRatio(dpr);
     pix.fill(Qt::transparent);
     QPainter p(&pix);
     p.setRenderHint(QPainter::Antialiasing, true);
@@ -51,7 +64,10 @@ class CursorCache final : public QObject {
   }
 
   void InitHollowCircle() {
-    QPixmap pix(20, 20);
+    const double dpr = CurrentDpr();
+    QPixmap pix(static_cast<int>(std::ceil(20.0 * dpr)),
+                static_cast<int>(std::ceil(20.0 * dpr)));
+    pix.setDevicePixelRatio(dpr);
     pix.fill(Qt::transparent);
     QPainter p(&pix);
     p.setRenderHint(QPainter::Antialiasing, true);
@@ -65,7 +81,10 @@ class CursorCache final : public QObject {
   }
 
   void InitArrowPlusBox() {
-    QPixmap pix(24, 24);
+    const double dpr = CurrentDpr();
+    QPixmap pix(static_cast<int>(std::ceil(24.0 * dpr)),
+                static_cast<int>(std::ceil(24.0 * dpr)));
+    pix.setDevicePixelRatio(dpr);
     pix.fill(Qt::transparent);
     QPainter p(&pix);
     p.setRenderHint(QPainter::Antialiasing, true);

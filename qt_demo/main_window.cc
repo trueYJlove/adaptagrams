@@ -11,6 +11,7 @@
 #include <QMessageBox>
 #include <QSignalBlocker>
 #include <QStatusBar>
+#include <QTabBar>
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -327,15 +328,23 @@ void MainWindow::ConnectCanvasSignals(CanvasWidget* c) {
           &MainWindow::OnOpenSubsystemInNewTab);
   connect(c, &CanvasWidget::OpenSubsystemInNewWindowRequested, this,
           &MainWindow::OnOpenSubsystemInNewWindow);
-  connect(c, &CanvasWidget::ToggleExplorerBarRequested, this, [this]() {
+  connect(c, &CanvasWidget::ToggleExplorerBarRequested, this, [this, c]() {
+    if (c != active_canvas()) return;
     if (explorer_bar_) explorer_bar_->setVisible(!explorer_bar_->isVisible());
   });
-  connect(c, &CanvasWidget::ToggleModelBrowserRequested, this, [this]() {
+  connect(c, &CanvasWidget::ToggleModelBrowserRequested, this, [this, c]() {
+    if (c != active_canvas()) return;
     if (lib_dock_) lib_dock_->setVisible(!lib_dock_->isVisible());
   });
 }
 
 void MainWindow::RebuildBreadcrumbBar() {
+  if (QObject* src = sender()) {
+    if (auto* cw = qobject_cast<CanvasWidget*>(src);
+        cw && cw != active_canvas()) {
+      return;
+    }
+  }
   if (!breadcrumb_layout_) return;
   while (QLayoutItem* item = breadcrumb_layout_->takeAt(0)) {
     if (QWidget* w = item->widget()) w->deleteLater();
@@ -363,6 +372,12 @@ void MainWindow::RebuildBreadcrumbBar() {
 }
 
 void MainWindow::OnOpenSubsystemInNewTab(localroute::Id block_id) {
+  if (QObject* src = sender()) {
+    if (auto* cw = qobject_cast<CanvasWidget*>(src);
+        cw && cw != active_canvas()) {
+      return;
+    }
+  }
   CanvasModel child_model;
   QString name;
   auto router =
@@ -377,6 +392,12 @@ void MainWindow::OnOpenSubsystemInNewTab(localroute::Id block_id) {
 }
 
 void MainWindow::OnOpenSubsystemInNewWindow(localroute::Id block_id) {
+  if (QObject* src = sender()) {
+    if (auto* cw = qobject_cast<CanvasWidget*>(src);
+        cw && cw != active_canvas()) {
+      return;
+    }
+  }
   CanvasModel child_model;
   QString name;
   auto router =
@@ -516,6 +537,12 @@ void MainWindow::OnPortSpinChanged() {
 }
 
 void MainWindow::SyncInspectorFromSelection() {
+  if (QObject* src = sender()) {
+    if (auto* cw = qobject_cast<CanvasWidget*>(src);
+        cw && cw != active_canvas()) {
+      return;
+    }
+  }
   if (!left_spin_ || !right_spin_ || !top_spin_ || !bottom_spin_ ||
       !make_obs_btn_ || !clear_wires_btn_ || !delete_sel_btn_ ||
       !auto_route_btn_ || !sel_title_label_) {
@@ -558,6 +585,12 @@ void MainWindow::SyncInspectorFromSelection() {
 }
 
 void MainWindow::UpdateStatusSummary() {
+  if (QObject* src = sender()) {
+    if (auto* cw = qobject_cast<CanvasWidget*>(src);
+        cw && cw != active_canvas()) {
+      return;
+    }
+  }
   CanvasWidget* c = active_canvas();
   if (undo_btn_) undo_btn_->setEnabled(c->can_undo());
   if (redo_btn_) redo_btn_->setEnabled(c->can_redo());

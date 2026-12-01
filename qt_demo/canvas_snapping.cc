@@ -273,7 +273,8 @@ void CanvasWidget::ComputeBlockDragSnapping(double* dx, double* dy,
   const double bh = init_r.b - init_r.t;
   const localroute::Rect raw_r{raw_l, raw_t, raw_l + bw, raw_t + bh};
 
-  const double hyst = interaction_config_.snap_hysteresis_px;
+  const double inv_zoom = 1.0 / std::max(zoom_, 0.25);
+  const double hyst = interaction_config_.snap_hysteresis_px * inv_zoom;
   double best_dx = 0.0;
   double best_dy = 0.0;
   double best_dx_err = std::numeric_limits<double>::max();
@@ -298,7 +299,7 @@ void CanvasWidget::ComputeBlockDragSnapping(double* dx, double* dy,
 
   // Tier 1 (Highest): Connected port horizontal/vertical straight-line snap.
   const double port_tol =
-      interaction_config_.port_alignment_tolerance_px +
+      interaction_config_.port_alignment_tolerance_px * inv_zoom +
       (has_snap_x_lock_ || has_snap_y_lock_ ? hyst : 0.0);
   for (localroute::Id cid : view.adjacent_conns(bid)) {
     const auto cit = view.all_conns().find(cid);
@@ -344,7 +345,8 @@ void CanvasWidget::ComputeBlockDragSnapping(double* dx, double* dy,
   const localroute::Rect query_box{raw_r.l - 420.0, raw_r.t - 420.0,
                                    raw_r.r + 420.0, raw_r.b + 420.0};
   const std::vector<localroute::Id> neighbors = view.QueryBlocks(query_box);
-  const double guide_tol = interaction_config_.smart_guide_tolerance_px;
+  const double guide_tol =
+      interaction_config_.smart_guide_tolerance_px * inv_zoom;
   const double my_cx = (raw_r.l + raw_r.r) * 0.5;
   const double my_cy = (raw_r.t + raw_r.b) * 0.5;
 
@@ -390,7 +392,8 @@ void CanvasWidget::ComputeBlockDragSnapping(double* dx, double* dy,
   }
 
   // Tier 3: Equal-spacing guides across >= 3 blocks in row or column.
-  const double eq_tol = interaction_config_.equal_spacing_tolerance_px;
+  const double eq_tol =
+      interaction_config_.equal_spacing_tolerance_px * inv_zoom;
   if (!found_x && peer_rects.size() >= 2) {
     std::vector<localroute::Rect> row_peers;
     for (const auto& pr : peer_rects) {
@@ -463,7 +466,6 @@ void CanvasWidget::ComputeBlockDragSnapping(double* dx, double* dy,
   const double grid = interaction_config_.implicit_grid_world_px;
   if (found_x) {
     *dx += best_dx;
-    snapped_lock_x_ = *dx;
     has_snap_x_lock_ = true;
     active_guides_.push_back(guide_x);
   } else {
@@ -474,7 +476,6 @@ void CanvasWidget::ComputeBlockDragSnapping(double* dx, double* dy,
   }
   if (found_y) {
     *dy += best_dy;
-    snapped_lock_y_ = *dy;
     has_snap_y_lock_ = true;
     active_guides_.push_back(guide_y);
   } else {
@@ -507,11 +508,10 @@ void CanvasWidget::UpdateSplitAndPreconnectPreview(
   if (has_in && has_out && view.adjacent_conns(bid).empty()) {
     const auto& routes = view.all_routes();
     const auto& conns = view.all_conns();
-    for (const auto& entry : route_cache_) {
-      if (!entry.bounds.Intersects(raw_rect)) continue;
-      const auto cit = conns.find(entry.id);
+    for (localroute::Id cid : route_spatial_grid_.Query(raw_rect)) {
+      const auto cit = conns.find(cid);
       if (cit == conns.end() || cit->second.src == cit->second.dst) continue;
-      const auto rit = routes.find(entry.id);
+      const auto rit = routes.find(cid);
       if (rit == routes.end() || rit->second.points.size() < 2) continue;
       const auto& pts = rit->second.points;
       for (std::size_t j = 0; j + 1 < pts.size(); ++j) {
@@ -522,7 +522,7 @@ void CanvasWidget::UpdateSplitAndPreconnectPreview(
         if (!horiz && !vert) continue;
         if (!SegmentIntersectsRect(a, b, raw_rect)) continue;
         split_preview_.active = true;
-        split_preview_.conn_id = entry.id;
+        split_preview_.conn_id = cid;
         split_preview_.seg_index = j;
         split_preview_.horizontal_flow = horiz;
         if (horiz) {

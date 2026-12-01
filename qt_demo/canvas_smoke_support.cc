@@ -1,3 +1,4 @@
+#include <QContextMenuEvent>
 #include <QFocusEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -135,16 +136,17 @@ void CanvasWidget::StepSmokeMousePress(QPointF world_pos,
                                        Qt::MouseButton button,
                                        Qt::KeyboardModifiers mods) {
   const QPointF screen_pos = WorldToScreen(world_pos);
-  QMouseEvent ev(QEvent::MouseButtonPress, screen_pos, button, button, mods);
+  smoke_pressed_buttons_ |= button;
+  QMouseEvent ev(QEvent::MouseButtonPress, screen_pos, button,
+                 smoke_pressed_buttons_, mods);
   mousePressEvent(&ev);
 }
 
 void CanvasWidget::StepSmokeMouseMove(QPointF world_pos,
                                       Qt::KeyboardModifiers mods) {
   const QPointF screen_pos = WorldToScreen(world_pos);
-  const Qt::MouseButtons btns =
-      (drag_kind_ == DragKind::kNone) ? Qt::NoButton : Qt::LeftButton;
-  QMouseEvent ev(QEvent::MouseMove, screen_pos, Qt::NoButton, btns, mods);
+  QMouseEvent ev(QEvent::MouseMove, screen_pos, Qt::NoButton,
+                 smoke_pressed_buttons_, mods);
   mouseMoveEvent(&ev);
 }
 
@@ -152,8 +154,9 @@ void CanvasWidget::StepSmokeMouseRelease(QPointF world_pos,
                                          Qt::MouseButton button,
                                          Qt::KeyboardModifiers mods) {
   const QPointF screen_pos = WorldToScreen(world_pos);
-  QMouseEvent ev(QEvent::MouseButtonRelease, screen_pos, button, Qt::NoButton,
-                 mods);
+  smoke_pressed_buttons_ &= ~button;
+  QMouseEvent ev(QEvent::MouseButtonRelease, screen_pos, button,
+                 smoke_pressed_buttons_, mods);
   mouseReleaseEvent(&ev);
 }
 
@@ -192,13 +195,21 @@ QPointF CanvasWidget::StepSmokeScreenToWorld(QPointF screen_pos) const {
 void CanvasWidget::StepSmokeFocusOut() {
   QFocusEvent ev(QEvent::FocusOut);
   focusOutEvent(&ev);
+  smoke_pressed_buttons_ = Qt::NoButton;
 }
 
 void CanvasWidget::StepSmokeContextMenu(QPointF world_pos) {
-  (void)world_pos;
-  if (drag_kind_ != DragKind::kNone) {
-    CommitActiveDrag();
+  const QPoint screen_pt = WorldToScreen(world_pos).toPoint();
+  QContextMenuEvent ev(QContextMenuEvent::Mouse, screen_pt,
+                       mapToGlobal(screen_pt));
+  contextMenuEvent(&ev);
+  if (drag_kind_ == DragKind::kNone) {
+    smoke_pressed_buttons_ = Qt::NoButton;
   }
+}
+
+void CanvasWidget::StepSmokeActionBarCommand(const QString& action_id) {
+  HandleActionBarCommand(action_id, QPoint());
 }
 
 bool CanvasWidget::StepSmokeHitTestWire(QPointF world_pos,

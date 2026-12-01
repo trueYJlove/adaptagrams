@@ -9,9 +9,9 @@ enum class MarqueeSelectionPolicy { kIntersection, kContainment };
 enum class CrossStyle { kTunnel, kHop, kNone };
 
 struct InteractionConfig {
-  static constexpr std::size_t kUndoStackLimit = 101;  // [官方实证] 101-step cap
+  static constexpr std::size_t kUndoStackLimit = 101;
 
-  // Calibration #2: [行为推演] marquee block/wire selection policy switch.
+  // Calibration #2: marquee block/wire selection policy switch.
   MarqueeSelectionPolicy block_selection =
       MarqueeSelectionPolicy::kIntersection;
   MarqueeSelectionPolicy wire_selection = MarqueeSelectionPolicy::kIntersection;
@@ -69,9 +69,11 @@ struct InteractionConfig {
   double hop_corner_clearance_px = ThemeTokens::kHopCornerClearancePx;
   double line_hop_radius_px = ThemeTokens::kLineHopRadiusPx;
 
-  // Calibration #12: repeated paste offset and 60 Hz edge scroll curve.
-  double repeated_paste_offset_x_px = ThemeTokens::kRepeatedPasteOffsetXPx;
-  double repeated_paste_offset_y_px = ThemeTokens::kRepeatedPasteOffsetYPx;
+  // Calibration #12: repeated paste world offset and 60 Hz edge scroll curve.
+  double repeated_paste_offset_x_world_px =
+      ThemeTokens::kRepeatedPasteOffsetXWorldPx;
+  double repeated_paste_offset_y_world_px =
+      ThemeTokens::kRepeatedPasteOffsetYWorldPx;
   int edge_scroll_interval_ms = ThemeTokens::kEdgeScrollIntervalMs;
   double edge_scroll_band_px = ThemeTokens::kEdgeScrollBandPx;
   double edge_scroll_min_px_per_frame = ThemeTokens::kEdgeScrollMinPxPerFrame;

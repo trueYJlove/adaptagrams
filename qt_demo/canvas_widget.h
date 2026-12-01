@@ -28,6 +28,7 @@
 #include "library_widget.h"
 #include "localroute/async_local_router.h"
 #include "localroute/local_orthogonal_router.h"
+#include "localroute/spatial_grid_index.h"
 
 class QLineEdit;
 class QPlainTextEdit;
@@ -157,6 +158,9 @@ class CanvasWidget : public QWidget {
   HintsMode current_hints_mode() const {
     return hints_panel_ ? hints_panel_->mode() : HintsMode::kMovement;
   }
+  bool hints_panel_collapsed() const {
+    return hints_panel_ && hints_panel_->is_collapsed();
+  }
   localroute::Id reference_block_id() const { return reference_block_id_; }
   const CanvasModel& canvas_model() const { return canvas_model_; }
   CanvasModel& mutable_canvas_model() { return canvas_model_; }
@@ -265,6 +269,7 @@ class CanvasWidget : public QWidget {
     suppress_context_menu_popup_for_test_ = suppress;
   }
   int context_menu_trigger_count() const { return context_menu_trigger_count_; }
+  void StepSmokeActionBarCommand(const QString& action_id);
 
  signals:
   void StatusChanged();
@@ -592,12 +597,14 @@ class CanvasWidget : public QWidget {
   void UpdateEdgeScrollTimer(const QPointF& screen_pos,
                              Qt::KeyboardModifiers modifiers,
                              Qt::MouseButtons buttons);
-  void UpdateIdleCursor(const QPointF& pos, Qt::KeyboardModifiers mods);
+  void UpdateIdleCursor(
+      const QPointF& pos, Qt::KeyboardModifiers mods,
+      bool has_precomputed_hover = false,
+      localroute::Id pre_hover_block = 0, const PinHit* pre_pin = nullptr,
+      localroute::Id pre_area = 0, localroute::Id pre_dyn_plus = 0);
   void ShowBreakpointsDialog();
   void StepDebugSimulation(bool step_in);
   void ShowViewmarksMenu(const QPoint& global_pos);
-  void ShowBusDuplicateMenu(const QPoint& global_pos, localroute::Id src_id,
-                            const QPointF& drop_world);
 
   // Inline editing & Quick Insert (canvas_inline_editor.cc)
   void BeginInlineEdit(EditPayload::TextTarget target, localroute::Id object_id,
@@ -622,8 +629,15 @@ class CanvasWidget : public QWidget {
   // Router & visual mode state
   RouteMode mode_ = RouteMode::kSync;
   InteractionConfig interaction_config_;
+  struct ContentPreviewEntry {
+    QPixmap pixmap;
+    double dpr = 1.0;
+    std::uint64_t version = 0;
+  };
   CanvasModel canvas_model_;
-  std::unordered_map<localroute::Id, QPixmap> content_preview_cache_;
+  std::unordered_map<localroute::Id, ContentPreviewEntry>
+      content_preview_cache_;
+  std::uint64_t content_preview_version_ = 1;
   bool compilation_visual_preview_enabled_ = false;
   bool simulation_visual_preview_enabled_ = false;
   bool wide_lines_preview_enabled_ = true;
@@ -651,11 +665,22 @@ class CanvasWidget : public QWidget {
 
   std::vector<CachedRoute> route_cache_;
   std::unordered_map<localroute::Id, std::size_t> route_cache_index_;
+  localroute::SpatialGrid<localroute::Id> route_spatial_grid_{256.0};
+  std::unordered_set<localroute::Id> route_grid_ids_;
   std::unordered_map<localroute::Id, std::vector<localroute::Id>>
       connected_pins_by_block_;
   std::array<std::size_t, 4> status_counts_{};
 
   // Reusable per-frame render scratch buffers
+  QVector<QLineF> render_valid_segs_;
+  QVector<QLineF> render_pending_segs_;
+  QVector<QLineF> render_display_segs_;
+  QVector<QLineF> render_warn_segs_;
+  QVector<QLineF> render_hi_valid_segs_;
+  QVector<QLineF> render_hi_pending_segs_;
+  QVector<QLineF> render_hi_display_segs_;
+  QVector<QLineF> render_hi_warn_segs_;
+  QVector<QRectF> minimap_block_rects_;
   std::vector<VisHSeg> vis_h_;
   std::vector<VisVSeg> vis_v_;
   std::array<std::vector<GapFadeCap>, 6> gap_fades_;
@@ -681,8 +706,6 @@ class CanvasWidget : public QWidget {
   bool minimap_pan_has_offset_ = false;
   QPointF minimap_pan_grab_offset_world_;
   int axis_lock_ = 0;
-  double snapped_lock_x_ = 0.0;
-  double snapped_lock_y_ = 0.0;
   bool has_snap_x_lock_ = false;
   bool has_snap_y_lock_ = false;
   bool minimap_visible_ = false;
@@ -789,10 +812,12 @@ class CanvasWidget : public QWidget {
 
   // Segment / vertex / reattach / label drag state
   localroute::Id drag_seg_conn_id_ = 0;
+  localroute::Id move_label_block_id_ = 0;
   std::size_t drag_seg_index_ = 0;
   bool drag_seg_is_vertical_ = false;
   std::size_t drag_vertex_index_ = 0;
   bool reattach_is_start_ = false;
+  Qt::MouseButtons smoke_pressed_buttons_ = Qt::NoButton;
   std::vector<std::pair<localroute::Id, localroute::Route>>
       seg_drag_before_routes_;
   std::vector<SmartGuideLine> active_guides_;

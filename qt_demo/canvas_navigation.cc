@@ -227,33 +227,22 @@ void CanvasWidget::ScrollBy(const QPointF& screen_delta) {
 
 bool CanvasWidget::ContentsExceedViewport() const {
   if (ActiveView().all_blocks().empty()) return false;
-  localroute::Rect bounds{std::numeric_limits<double>::max(),
-                          std::numeric_limits<double>::max(),
-                          std::numeric_limits<double>::lowest(),
-                          std::numeric_limits<double>::lowest()};
-  for (const auto& entry : ActiveView().all_blocks()) {
-    const localroute::Rect& r = entry.second.rect;
-    bounds.l = std::min(bounds.l, r.l);
-    bounds.t = std::min(bounds.t, r.t);
-    bounds.r = std::max(bounds.r, r.r);
-    bounds.b = std::max(bounds.b, r.b);
-  }
   const localroute::Rect viewport = WorldViewportRect();
-  return bounds.l < viewport.l || bounds.t < viewport.t ||
-         bounds.r > viewport.r || bounds.b > viewport.b;
+  return world_bounds_.l < viewport.l || world_bounds_.t < viewport.t ||
+         world_bounds_.r > viewport.r || world_bounds_.b > viewport.b;
 }
 
 QRectF CanvasWidget::MinimapRect() const {
-  const double w =
-      std::min(interaction_config_.minimap_width_px, width() - 32.0);
-  const double h =
-      std::min(interaction_config_.minimap_height_px, height() - 32.0);
+  const double max_w = std::max(40.0, static_cast<double>(width()) - 24.0);
+  const double max_h = std::max(40.0, static_cast<double>(height()) - 24.0);
+  const double w = std::min(interaction_config_.minimap_width_px, max_w);
+  const double h = std::min(interaction_config_.minimap_height_px, max_h);
   const double bottom_reserve =
       (hints_panel_ && hints_panel_->isVisible()) ? hints_panel_->height() + 20.0
                                                   : 16.0;
-  return QRectF(width() - w - 16.0,
-                std::max(16.0, height() - h - bottom_reserve),
-                std::max(80.0, w), std::max(60.0, h));
+  const double x = std::max(8.0, static_cast<double>(width()) - w - 16.0);
+  const double y = std::max(8.0, static_cast<double>(height()) - h - bottom_reserve);
+  return QRectF(x, y, w, h);
 }
 
 void CanvasWidget::PanViewportCenterTo(const QPointF& world_point) {
@@ -712,6 +701,7 @@ void CanvasWidget::MoveSelectionBy(double dx, double dy) {
   CaptureInternalDragRoutes();
   EditPayload command;
   command.kind = EditPayload::Kind::kMoveBlocks;
+  command.mergeable_nudge = true;
   command.before_rects.reserve(drag_initial_rects_.size());
   command.after_rects.reserve(drag_initial_rects_.size());
   for (const auto& entry : drag_initial_rects_) {

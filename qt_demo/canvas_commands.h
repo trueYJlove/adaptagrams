@@ -65,6 +65,7 @@ struct EditPayload {
   std::vector<CanvasAnnotation> after_annotations;
   localroute::Id subsystem_page_id = 0;
   std::shared_ptr<CanvasPageSnapshot> subsystem_snapshot;
+  bool mergeable_nudge = false;
 };
 
 class CanvasEditCommand final : public QUndoCommand {
@@ -73,6 +74,8 @@ class CanvasEditCommand final : public QUndoCommand {
                     const QString& text = QString(),
                     bool already_applied = true);
 
+  int id() const override;
+  bool mergeWith(const QUndoCommand* other) override;
   void undo() override;
   void redo() override;
 

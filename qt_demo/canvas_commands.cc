@@ -11,6 +11,39 @@ CanvasEditCommand::CanvasEditCommand(CanvasWidget* canvas, EditPayload payload,
       payload_(std::move(payload)),
       skip_first_redo_(already_applied) {}
 
+int CanvasEditCommand::id() const {
+  return payload_.mergeable_nudge ? 1001 : -1;
+}
+
+bool CanvasEditCommand::mergeWith(const QUndoCommand* other) {
+  if (!payload_.mergeable_nudge || !other || other->id() != id()) {
+    return false;
+  }
+  const auto* next_cmd = static_cast<const CanvasEditCommand*>(other);
+  if (next_cmd->canvas_ != canvas_ || !next_cmd->payload_.mergeable_nudge ||
+      payload_.kind != EditPayload::Kind::kMoveBlocks ||
+      next_cmd->payload_.kind != EditPayload::Kind::kMoveBlocks ||
+      !payload_.conns.empty() || !next_cmd->payload_.conns.empty() ||
+      !payload_.added_conns.empty() || !next_cmd->payload_.added_conns.empty() ||
+      !payload_.dangling_signals.empty() ||
+      !next_cmd->payload_.dangling_signals.empty() ||
+      payload_.pin_block_id != 0 || next_cmd->payload_.pin_block_id != 0 ||
+      payload_.after_rects.size() != next_cmd->payload_.after_rects.size()) {
+    return false;
+  }
+  for (std::size_t i = 0; i < payload_.after_rects.size(); ++i) {
+    if (payload_.after_rects[i].first !=
+        next_cmd->payload_.after_rects[i].first) {
+      return false;
+    }
+  }
+  payload_.after_rects = next_cmd->payload_.after_rects;
+  if (!next_cmd->payload_.after_routes.empty()) {
+    payload_.after_routes = next_cmd->payload_.after_routes;
+  }
+  return true;
+}
+
 void CanvasEditCommand::undo() {
   if (canvas_) {
     canvas_->ApplyEditPayload(payload_, /*is_redo=*/false);
