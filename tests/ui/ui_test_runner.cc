@@ -930,7 +930,7 @@ int main(int argc, char* argv[]) {
             "duplicate connection into occupied scalar input pin must be blocked");
 
     BlockTemplate elec_tmpl = basic;
-    elec_tmpl.domain = SimscapeDomain::kElectrical;
+    elec_tmpl.domain = PhysicalDomain::kElectrical;
     const localroute::Id e1 =
         canvas->AddBlockFromTemplate(elec_tmpl, QPointF(0.0, 280.0));
     const localroute::Id e2 =
@@ -949,12 +949,12 @@ int main(int argc, char* argv[]) {
     // Batch 2 & 3 regression 3: Non-destructive compilation visual preview.
     CanvasSignalState* test_sig = canvas->mutable_canvas_model().FindSignal(1);
     require(test_sig != nullptr, "signal 1 must exist for preview test");
-    test_sig->domain = SimscapeDomain::kMechanical;
+    test_sig->domain = PhysicalDomain::kMechanical;
     test_sig->logged = true;
     test_sig->sample_time = "0.05";
     canvas->SetCompilationVisualPreviewEnabled(true);
     canvas->SetCompilationVisualPreviewEnabled(false);
-    require(test_sig->domain == SimscapeDomain::kMechanical &&
+    require(test_sig->domain == PhysicalDomain::kMechanical &&
                 test_sig->logged && test_sig->sample_time == "0.05" &&
                 !test_sig->compiler_preview_state,
             "compilation preview off must restore user signal fields intact");

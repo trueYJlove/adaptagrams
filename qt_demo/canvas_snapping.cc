@@ -37,8 +37,8 @@ void CanvasWidget::ComputePreserveAlignmentBaseline(localroute::Id block_id) {
     if (cit == all_conns.end() || cit->second.src == cit->second.dst) continue;
     const localroute::Conn& c = cit->second;
     const CanvasSignalState* sig = canvas_model_.FindSignal(cid);
-    if (sig && (sig->type == SignalType::kSimscape ||
-                sig->domain != SimscapeDomain::kNone)) {
+    if (sig && (sig->type == SignalType::kPhysical ||
+                sig->domain != PhysicalDomain::kNone)) {
       continue;
     }
     // Exclude branched signals (>1 outgoing conn sharing the same (src, sp)).
@@ -61,8 +61,8 @@ void CanvasWidget::ComputePreserveAlignmentBaseline(localroute::Id block_id) {
     const localroute::Block& peer = pit->second;
     if (peer.pins.empty() || peer.pins.size() > 2) continue;
     const CanvasBlockState* peer_vis = canvas_model_.FindBlock(peer_id);
-    if ((self_vis && self_vis->domain != SimscapeDomain::kNone) ||
-        (peer_vis && peer_vis->domain != SimscapeDomain::kNone)) {
+    if ((self_vis && self_vis->domain != PhysicalDomain::kNone) ||
+        (peer_vis && peer_vis->domain != PhysicalDomain::kNone)) {
       continue;
     }
 
@@ -146,8 +146,8 @@ void CanvasWidget::UpdatePreserveAlignmentMoves(
       if (cit == all_conns.end() || cit->second.src == cit->second.dst) continue;
       const localroute::Conn& c = cit->second;
       const CanvasSignalState* sig = canvas_model_.FindSignal(cid);
-      if (sig && (sig->type == SignalType::kSimscape ||
-                  sig->domain != SimscapeDomain::kNone)) {
+      if (sig && (sig->type == SignalType::kPhysical ||
+                  sig->domain != PhysicalDomain::kNone)) {
         continue;
       }
       int branch_fanout = 0;
@@ -169,8 +169,8 @@ void CanvasWidget::UpdatePreserveAlignmentMoves(
       const localroute::Block& peer = pit->second;
       if (peer.pins.empty() || peer.pins.size() > 2) continue;
       const CanvasBlockState* peer_vis = canvas_model_.FindBlock(peer_id);
-      if ((self_vis && self_vis->domain != SimscapeDomain::kNone) ||
-          (peer_vis && peer_vis->domain != SimscapeDomain::kNone)) {
+      if ((self_vis && self_vis->domain != PhysicalDomain::kNone) ||
+          (peer_vis && peer_vis->domain != PhysicalDomain::kNone)) {
         continue;
       }
       const localroute::Pin* my_pin =

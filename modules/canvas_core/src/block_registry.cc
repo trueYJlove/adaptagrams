@@ -1,0 +1,337 @@
+#include "canvas/core/block_registry.h"
+
+#include <algorithm>
+#include <cctype>
+#include <utility>
+
+namespace canvas::core {
+namespace {
+
+std::string ToLowerAscii(const std::string& s) {
+  std::string out = s;
+  for (char& ch : out) {
+    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  }
+  return out;
+}
+
+bool ContainsAscii(const std::string& haystack_lower,
+                   const std::string& needle_lower) {
+  return !needle_lower.empty() &&
+         haystack_lower.find(needle_lower) != std::string::npos;
+}
+
+}  // namespace
+
+const BlockRegistry& BlockRegistry::Default() {
+  static const BlockRegistry* const kDefaultRegistry = []() {
+    auto* reg = new BlockRegistry();
+    reg->RegisterBuiltinBlocks();
+    return reg;
+  }();
+  return *kDefaultRegistry;
+}
+
+void BlockRegistry::RegisterDescriptor(BlockDescriptor desc) {
+  if (desc.type_id.empty()) {
+    return;
+  }
+  const auto it = index_by_type_id_.find(desc.type_id);
+  if (it != index_by_type_id_.end()) {
+    descriptors_[it->second] = std::move(desc);
+    return;
+  }
+  index_by_type_id_.emplace(desc.type_id, descriptors_.size());
+  descriptors_.push_back(std::move(desc));
+}
+
+const BlockDescriptor* BlockRegistry::FindByTypeId(
+    const std::string& type_id) const {
+  const auto it = index_by_type_id_.find(type_id);
+  if (it == index_by_type_id_.end()) {
+    return nullptr;
+  }
+  return &descriptors_[it->second];
+}
+
+const BlockDescriptor* BlockRegistry::FindBestMatch(
+    BlockShape shape, const std::string& display_or_block_name) const {
+  const std::string key = ToLowerAscii(display_or_block_name);
+  if (!key.empty()) {
+    for (const BlockDescriptor& desc : descriptors_) {
+      if (desc.shape == shape &&
+          (ToLowerAscii(desc.display_name) == key ||
+           ToLowerAscii(desc.default_block_name) == key)) {
+        return &desc;
+      }
+    }
+    for (const BlockDescriptor& desc : descriptors_) {
+      if (ToLowerAscii(desc.display_name) == key ||
+          ToLowerAscii(desc.default_block_name) == key) {
+        return &desc;
+      }
+    }
+  }
+  for (const BlockDescriptor& desc : descriptors_) {
+    if (desc.shape == shape) {
+      return &desc;
+    }
+  }
+  return nullptr;
+}
+
+std::vector<const BlockDescriptor*> BlockRegistry::Search(
+    const std::string& query) const {
+  std::string q = ToLowerAscii(query);
+  while (!q.empty() && std::isspace(static_cast<unsigned char>(q.front()))) {
+    q.erase(q.begin());
+  }
+  while (!q.empty() && std::isspace(static_cast<unsigned char>(q.back()))) {
+    q.pop_back();
+  }
+  if (q.empty()) {
+    std::vector<const BlockDescriptor*> all;
+    all.reserve(descriptors_.size());
+    for (const BlockDescriptor& desc : descriptors_) {
+      all.push_back(&desc);
+    }
+    return all;
+  }
+
+  struct RankedMatch {
+    int rank = 0;
+    std::size_t order = 0;
+    const BlockDescriptor* desc = nullptr;
+  };
+  std::vector<RankedMatch> matches;
+  for (std::size_t i = 0; i < descriptors_.size(); ++i) {
+    const BlockDescriptor& d = descriptors_[i];
+    const std::string name_l = ToLowerAscii(d.display_name);
+    const std::string block_l = ToLowerAscii(d.default_block_name);
+    const std::string type_l = ToLowerAscii(d.type_id);
+    const std::string cat_l = ToLowerAscii(d.category);
+    const std::string path_l = ToLowerAscii(d.library_path);
+    const std::string desc_l = ToLowerAscii(d.description);
+
+    int rank = -1;
+    if (name_l == q || block_l == q) {
+      rank = 0;
+    } else if (name_l.rfind(q, 0) == 0 || block_l.rfind(q, 0) == 0 ||
+               type_l.rfind(q, 0) == 0) {
+      rank = 1;
+    } else if (ContainsAscii(name_l, q) || ContainsAscii(block_l, q) ||
+               ContainsAscii(type_l, q)) {
+      rank = 2;
+    } else if (ContainsAscii(cat_l, q) || ContainsAscii(path_l, q)) {
+      rank = 3;
+    } else if (ContainsAscii(desc_l, q)) {
+      rank = 4;
+    }
+    if (rank >= 0) {
+      matches.push_back({rank, i, &d});
+    }
+  }
+
+  std::sort(matches.begin(), matches.end(),
+            [](const RankedMatch& a, const RankedMatch& b) {
+              if (a.rank != b.rank) {
+                return a.rank < b.rank;
+              }
+              return a.order < b.order;
+            });
+
+  std::vector<const BlockDescriptor*> result;
+  result.reserve(matches.size());
+  for (const RankedMatch& m : matches) {
+    result.push_back(m.desc);
+  }
+  return result;
+}
+
+void BlockRegistry::RegisterBuiltinBlocks() {
+  RegisterDescriptor(
+      {"builtin.basic.block", BlockKind::kGeneric, "Basic Block", "Basic",
+       "Commonly Used Blocks/Basic Block",
+       "Generic block with 1 input and 1 output port.",
+       BlockShape::kStandardRect, "Block", "", 100.0, 60.0, 1, 1, 0, 0,
+       PhysicalDomain::kNone, false, "", "", false, false, false, false});
+
+  RegisterDescriptor(
+      {"builtin.math.gain", BlockKind::kGain, "Gain", "Math",
+       "Commonly Used Blocks/Math Operations/Gain",
+       "Multiply input by gain value K (1 input, 1 output).",
+       BlockShape::kGainTriangle, "Gain", "K", 48.0, 44.0, 1, 1, 0, 0,
+       PhysicalDomain::kNone, true, "Gain", "-K-", false, false, false, false});
+
+  RegisterDescriptor(
+      {"builtin.math.sum_circle", BlockKind::kSum, "Sum (Circle)", "Math",
+       "Commonly Used Blocks/Math Operations/Sum",
+       "Add or subtract inputs (++ or +-) in circular layout.",
+       BlockShape::kSumCircle, "Sum", "+-", 48.0, 48.0, 2, 1, 0, 0,
+       PhysicalDomain::kNone, false, "Inputs", "", true, false, false, false});
+
+  RegisterDescriptor(
+      {"builtin.math.sum_rect", BlockKind::kSum, "Sum (Rect)", "Math",
+       "Math Operations/Sum (Rectangular)",
+       "Add or subtract inputs (++) in rectangular bar layout.",
+       BlockShape::kSumRect, "Sum", "++", 48.0, 48.0, 2, 1, 0, 0,
+       PhysicalDomain::kNone, false, "Inputs", "", true, false, false, false});
+
+  RegisterDescriptor(
+      {"builtin.sources.constant", BlockKind::kConstant, "Constant", "Sources",
+       "Commonly Used Blocks/Sources/Constant",
+       "Generate a constant numeric or vector value.",
+       BlockShape::kStandardRect, "Constant", "1", 60.0, 42.0, 0, 1, 0, 0,
+       PhysicalDomain::kNone, true, "Value", "-C-", false, false, false, false});
+
+  RegisterDescriptor(
+      {"builtin.strings.constant", BlockKind::kStringConstant,
+       "String Constant", "Strings", "String Operations/String Constant",
+       "Generate a constant string signal value.", BlockShape::kStandardRect,
+       "String Constant", "\"str\"", 72.0, 42.0, 0, 1, 0, 0,
+       PhysicalDomain::kNone, true, "String", "-S-", false, false, false,
+       false});
+
+  RegisterDescriptor(
+      {"builtin.strings.scan", BlockKind::kScanString, "Scan String", "Strings",
+       "String Operations/Scan String",
+       "Parse formatted tokens from an input string signal.",
+       BlockShape::kStandardRect, "Scan String", "%d", 88.0, 46.0, 1, 1, 0, 0,
+       PhysicalDomain::kNone, true, "Format", "-%-", false, false, false,
+       false});
+
+  RegisterDescriptor(
+      {"builtin.routing.mux", BlockKind::kMux, "Mux", "Signal Routing",
+       "Commonly Used Blocks/Signal Routing/Mux",
+       "Combine scalar signals into a vector or virtual bus.",
+       BlockShape::kNarrowBar, "Mux", "", 5.0, 72.0, 2, 1, 0, 0,
+       PhysicalDomain::kNone, false, "", "", true, false, false, false});
+
+  RegisterDescriptor(
+      {"builtin.routing.demux", BlockKind::kDemux, "Demux", "Signal Routing",
+       "Commonly Used Blocks/Signal Routing/Demux",
+       "Extract components of a vector signal.", BlockShape::kNarrowBar, "Demux",
+       "", 5.0, 72.0, 1, 2, 0, 0, PhysicalDomain::kNone, false, "", "", false,
+       false, false, false});
+
+  RegisterDescriptor(
+      {"builtin.routing.bus_creator", BlockKind::kBusCreator, "Bus Creator",
+       "Signal Routing", "Signal Routing/Bus Creator",
+       "Create a composite bus signal from input elements.",
+       BlockShape::kNarrowBar, "Bus Creator", "", 5.0, 72.0, 2, 1, 0, 0,
+       PhysicalDomain::kNone, false, "", "", true, false, false, false});
+
+  RegisterDescriptor(
+      {"builtin.routing.bus_selector", BlockKind::kBusSelector, "Bus Selector",
+       "Signal Routing", "Signal Routing/Bus Selector",
+       "Select named elements from an incoming bus.", BlockShape::kNarrowBar,
+       "Bus Selector", "", 5.0, 72.0, 1, 2, 0, 0, PhysicalDomain::kNone, false,
+       "", "", false, true, false, false});
+
+  RegisterDescriptor(
+      {"builtin.routing.goto", BlockKind::kGoto, "Goto", "Signal Routing",
+       "Signal Routing/Goto",
+       "Pass signal to matching From blocks without wires.",
+       BlockShape::kGoto, "Goto", "A", 78.0, 36.0, 1, 0, 0, 0,
+       PhysicalDomain::kNone, true, "GotoTag", "-A-", false, false, true,
+       false});
+
+  RegisterDescriptor(
+      {"builtin.routing.from", BlockKind::kFrom, "From", "Signal Routing",
+       "Signal Routing/From", "Receive signal from matching Goto block.",
+       BlockShape::kFrom, "From", "A", 78.0, 36.0, 0, 1, 0, 0,
+       PhysicalDomain::kNone, true, "GotoTag", "-A-", false, false, true,
+       false});
+
+  RegisterDescriptor(
+      {"builtin.routing.data_store_read", BlockKind::kDataStoreRead,
+       "Data Store Read", "Signal Routing", "Signal Routing/Data Store Read",
+       "Read values from the named data store memory.",
+       BlockShape::kStandardRect, "Data Store Read", "A", 78.0, 42.0, 0, 1, 0,
+       0, PhysicalDomain::kNone, true, "DataStoreName", "-A-", false, false,
+       false, false});
+
+  RegisterDescriptor(
+      {"builtin.routing.data_store_write", BlockKind::kDataStoreWrite,
+       "Data Store Write", "Signal Routing", "Signal Routing/Data Store Write",
+       "Write values to the named data store memory.",
+       BlockShape::kStandardRect, "Data Store Write", "A", 78.0, 42.0, 1, 0, 0,
+       0, PhysicalDomain::kNone, true, "DataStoreName", "-A-", false, false,
+       false, false});
+
+  RegisterDescriptor(
+      {"builtin.ports.subsystem", BlockKind::kSubsystem, "Subsystem",
+       "Ports & Subsystems", "Ports & Subsystems/Subsystem",
+       "Group blocks into a hierarchical subsystem.", BlockShape::kSubsystem,
+       "Subsystem", "", 120.0, 76.0, 1, 1, 0, 0, PhysicalDomain::kNone, false,
+       "", "", false, false, false, true});
+
+  RegisterDescriptor(
+      {"builtin.ports.model_reference", BlockKind::kModelReference,
+       "Model Reference", "Ports & Subsystems", "Ports & Subsystems/Model",
+       "Reference another model with content preview.",
+       BlockShape::kModelReference, "Model", "", 120.0, 76.0, 1, 1, 0, 0,
+       PhysicalDomain::kNone, false, "", "", false, false, false, true});
+
+  RegisterDescriptor(
+      {"builtin.ports.inport", BlockKind::kInport, "Inport", "Sources / Ports",
+       "Ports & Subsystems/Inport",
+       "Provide an input port for a subsystem or model.", BlockShape::kPill,
+       "Inport", "1", 44.0, 28.0, 0, 1, 0, 0, PhysicalDomain::kNone, false,
+       "Port", "", false, false, false, false});
+
+  RegisterDescriptor(
+      {"builtin.ports.outport", BlockKind::kOutport, "Outport", "Sinks / Ports",
+       "Ports & Subsystems/Outport",
+       "Provide an output port for a subsystem or model.", BlockShape::kPill,
+       "Outport", "1", 44.0, 28.0, 1, 0, 0, 0, PhysicalDomain::kNone, false,
+       "Port", "", false, false, false, false});
+
+  RegisterDescriptor(
+      {"builtin.ports.in_bus_element", BlockKind::kInBusElement,
+       "In Bus Element", "Ports & Subsystems",
+       "Ports & Subsystems/In Bus Element",
+       "Select a bus element at subsystem input.", BlockShape::kInBusElement,
+       "In Bus Element", "Bus.sig", 118.0, 34.0, 0, 1, 0, 0,
+       PhysicalDomain::kNone, false, "Element", "", false, false, false,
+       false});
+
+  RegisterDescriptor(
+      {"builtin.ports.out_bus_element", BlockKind::kOutBusElement,
+       "Out Bus Element", "Ports & Subsystems",
+       "Ports & Subsystems/Out Bus Element",
+       "Assign a bus element at subsystem output.", BlockShape::kOutBusElement,
+       "Out Bus Element", "Bus.sig", 118.0, 34.0, 1, 0, 0, 0,
+       PhysicalDomain::kNone, false, "Element", "", false, false, false,
+       false});
+
+  RegisterDescriptor(
+      {"builtin.discrete.unit_delay", BlockKind::kUnitDelay, "Unit Delay",
+       "Discrete", "Discrete/Unit Delay",
+       "Sample and hold with one sample period delay.",
+       BlockShape::kStandardRect, "Unit Delay", "1/z", 76.0, 48.0, 1, 1, 0, 0,
+       PhysicalDomain::kNone, false, "", "", false, false, false, false});
+
+  RegisterDescriptor(
+      {"builtin.sinks.scope", BlockKind::kScope, "Scope", "Sinks",
+       "Sinks/Scope", "Display signals generated during simulation.",
+       BlockShape::kStandardRect, "Scope", "", 64.0, 48.0, 1, 0, 0, 0,
+       PhysicalDomain::kNone, false, "", "", false, false, false, false});
+
+  RegisterDescriptor(
+      {"builtin.physical.resistor", BlockKind::kPhysicalComponent,
+       "Physical Resistor", "Physical",
+       "Physical Domains/Electrical/Resistor",
+       "Acausal electrical domain resistor with conserving ports.",
+       BlockShape::kStandardRect, "Resistor", "R", 76.0, 46.0, 1, 1, 0, 0,
+       PhysicalDomain::kElectrical, false, "R", "", false, false, false,
+       false});
+
+  RegisterDescriptor(
+      {"builtin.basic.obstacle", BlockKind::kObstacle, "Obstacle", "Basic",
+       "Layout/Obstacle", "Routing obstacle block with zero ports.",
+       BlockShape::kStandardRect, "Obstacle", "", 90.0, 60.0, 0, 0, 0, 0,
+       PhysicalDomain::kNone, false, "", "", false, false, false, false});
+}
+
+}  // namespace canvas::core

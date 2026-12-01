@@ -1,0 +1,331 @@
+#ifndef LOCALROUTE_CANVAS_CORE_CANVAS_MODEL_H_
+#define LOCALROUTE_CANVAS_CORE_CANVAS_MODEL_H_
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include "localroute/local_route_solver.h"
+
+namespace canvas::core {
+
+enum class BlockShape {
+  kStandardRect,
+  kPill,
+  kGainTriangle,
+  kSumCircle,
+  kSumRect,
+  kNarrowBar,
+  kSubsystem,
+  kModelReference,
+  kInBusElement,
+  kOutBusElement,
+  kGoto,
+  kFrom,
+};
+
+enum class BlockKind {
+  kGeneric,
+  kConstant,
+  kStringConstant,
+  kGain,
+  kSum,
+  kInport,
+  kOutport,
+  kGoto,
+  kFrom,
+  kDataStoreRead,
+  kDataStoreWrite,
+  kScanString,
+  kSubsystem,
+  kModelReference,
+  kBusCreator,
+  kBusSelector,
+  kInBusElement,
+  kOutBusElement,
+  kMux,
+  kDemux,
+  kUnitDelay,
+  kScope,
+  kPhysicalComponent,
+  kObstacle,
+};
+
+enum class PortLabelMode {
+  kAuto,
+  kOn,
+  kOff,
+};
+
+inline bool IsInlineValueBlockKind(BlockKind kind) {
+  return kind == BlockKind::kConstant || kind == BlockKind::kStringConstant ||
+         kind == BlockKind::kGain || kind == BlockKind::kGoto ||
+         kind == BlockKind::kFrom || kind == BlockKind::kDataStoreRead ||
+         kind == BlockKind::kDataStoreWrite || kind == BlockKind::kScanString;
+}
+
+inline bool IsSemanticShowNameShape(BlockShape shape) {
+  return shape == BlockShape::kPill || shape == BlockShape::kSubsystem ||
+         shape == BlockShape::kModelReference ||
+         shape == BlockShape::kInBusElement ||
+         shape == BlockShape::kOutBusElement || shape == BlockShape::kGoto ||
+         shape == BlockShape::kFrom;
+}
+
+enum class NamePlacement { kAbove, kBelow, kLeft, kRight };
+
+enum class SignalType {
+  kScalar,
+  kWide,
+  kControl,
+  kVariableSize,
+  kVirtualBus,
+  kNonvirtualBus,
+  kArrayBus,
+  kPhysical,
+};
+
+enum class PhysicalDomain {
+  kNone,
+  kElectrical,
+  kMechanical,
+  kThermal,
+  kTwoPhase,
+};
+
+enum class BreakpointState { kNone, kEnabled, kDisabled, kInvalid };
+
+enum class PortValueState {
+  kNone,
+  kNoData,
+  kGround,
+  kAction,
+  kFunctionCall,
+  kMatrix,
+};
+
+enum class CanvasAnnotationKind { kArea, kMarkup, kNote, kImage };
+
+struct PortElementLabel {
+  localroute::Id pin_id = 0;
+  std::string port_name;
+  std::string element_name;
+  bool expanded = true;
+};
+
+struct PreviewBlock {
+  double x = 0.0;
+  double y = 0.0;
+  double width = 0.0;
+  double height = 0.0;
+  BlockShape shape = BlockShape::kStandardRect;
+};
+
+struct CanvasBlockState {
+  std::string type_id;
+  BlockKind kind = BlockKind::kGeneric;
+  BlockShape shape = BlockShape::kStandardRect;
+  std::string name;
+  std::string main_parameter;
+  std::string key_parameter_name;
+  std::string overflow_placeholder;
+  std::string sample_time;
+  std::string tag;
+  std::string font_family;
+  int font_size = 10;
+  std::vector<PortElementLabel> port_labels;
+  std::vector<PreviewBlock> content_preview;
+  std::vector<std::pair<localroute::Point, localroute::Point>>
+      content_preview_wires;
+  std::uint64_t z_order = 0;
+  std::uint32_t foreground_color = 0;
+  std::uint32_t fill_color = 0;
+  std::uint32_t shadow_color = 0;
+  std::uint32_t bus_port_color = 0xFF0072BD;
+  PhysicalDomain domain = PhysicalDomain::kNone;
+  NamePlacement name_placement = NamePlacement::kBelow;
+  PortLabelMode port_label_mode = PortLabelMode::kAuto;
+  int quarter_turns = 0;
+  bool flipped = false;
+  bool generated_name = true;
+  bool manually_renamed = false;
+  bool force_show_name = false;
+  bool force_hide_name = false;
+  bool supports_inline_value = false;
+  bool commented_out = false;
+  bool commented_through = false;
+  bool content_preview_enabled = true;
+  bool shadow_enabled = true;
+  bool show_shadow_accent = false;
+  bool opaque_mask = false;
+  bool has_mask = false;
+  bool has_custom_mask_image = false;
+  bool no_read_or_write = false;
+  bool protected_or_unloaded_model = false;
+  bool bus_compact_notation = false;
+  bool test_point = false;
+  bool edit_time_error = false;
+  bool edit_time_warning = false;
+  bool edit_time_suppressed = false;
+  std::string edit_time_message;
+  std::uint32_t sample_time_color = 0;
+};
+
+struct CanvasSignalState {
+  std::uint64_t z_order = 0;
+  SignalType type = SignalType::kScalar;
+  PhysicalDomain domain = PhysicalDomain::kNone;
+  BreakpointState breakpoint = BreakpointState::kNone;
+  bool breakpoint_hit = false;
+  PortValueState value_state = PortValueState::kNone;
+  std::string name;
+  std::string sample_time;
+  std::string value_text;
+  std::vector<std::pair<std::string, std::string>> bus_leaf_values;
+  std::vector<std::pair<std::string, double>> extra_labels;
+  double label_t = 0.5;
+  double label_dx = 0.0;
+  double label_dy = -10.0;
+  bool label_offset_custom = false;
+  bool logged = false;
+  bool test_point = false;
+  bool simulation_value_visible = false;
+  bool compatible = true;
+  bool visible_name = false;
+  bool compiler_preview_state = false;
+  bool simulation_preview_state = false;
+  bool is_diagonal_manual = false;
+};
+
+struct CanvasDanglingSignal {
+  localroute::Id id = 0;
+  localroute::Id attached_block_id = 0;
+  localroute::Id attached_pin_id = 0;
+  std::vector<localroute::Point> points;
+  CanvasSignalState visual;
+  std::uint64_t z_order = 0;
+  bool attached_at_start = true;
+  bool healing_prompt = false;
+  bool is_output_free_end = true;
+  bool is_branch_anchor = false;
+};
+
+struct HealingPair {
+  localroute::Id id = 0;
+  localroute::Id stub_in_id = 0;
+  localroute::Id stub_out_id = 0;
+  localroute::Id src_block = 0;
+  localroute::Id src_pin = 0;
+  localroute::Id dst_block = 0;
+  localroute::Id dst_pin = 0;
+  localroute::Point gap_center{0.0, 0.0};
+  CanvasSignalState visual;
+};
+
+struct CanvasAnnotation {
+  localroute::Id id = 0;
+  CanvasAnnotationKind kind = CanvasAnnotationKind::kMarkup;
+  localroute::Rect rect;
+  std::string text;
+  std::uint32_t color = 0;
+  std::uint64_t z_order = 0;
+  std::string font_family;
+  int font_size = 10;
+};
+
+struct Viewmark {
+  std::string id;
+  std::string name;
+  bool is_model = false;
+  localroute::Id page_id = 0;
+  std::vector<localroute::Id> navigation_stack;
+  double zoom = 1.0;
+  double pan_x = 0.0;
+  double pan_y = 0.0;
+};
+
+struct TraceState {
+  bool active = false;
+  bool trace_to_source = true;
+  localroute::Id anchor_conn = 0;
+  std::unordered_set<localroute::Id> traced_conns;
+  std::unordered_set<localroute::Id> traced_blocks;
+  std::vector<localroute::Id> candidate_conns;
+  int active_candidate_idx = 0;
+  std::unordered_set<localroute::Id> custom_conns;
+};
+
+struct HierarchyPage {
+  std::string name;
+  std::string mask_path;
+  localroute::Id parent_subsystem_id = 0;
+  std::vector<localroute::Id> block_ids;
+  std::vector<CanvasAnnotation> annotations;
+  double zoom = 1.0;
+  double pan_x = 0.0;
+  double pan_y = 0.0;
+};
+
+class CanvasModel {
+ public:
+  CanvasBlockState& EnsureBlock(localroute::Id id, std::string default_name);
+  CanvasSignalState& EnsureSignal(localroute::Id id);
+  CanvasBlockState* FindBlock(localroute::Id id);
+  const CanvasBlockState* FindBlock(localroute::Id id) const;
+  CanvasSignalState* FindSignal(localroute::Id id);
+  const CanvasSignalState* FindSignal(localroute::Id id) const;
+  void RemoveBlock(localroute::Id id);
+  void RemoveSignal(localroute::Id id);
+  void Clear();
+  std::string UniqueCopyName(const std::string& base) const;
+  bool BlockShouldShowName(localroute::Id id, bool hovered,
+                           bool selected) const;
+
+  const std::unordered_map<localroute::Id, CanvasBlockState>& blocks() const {
+    return blocks_;
+  }
+  const std::unordered_map<localroute::Id, CanvasSignalState>& signal_states()
+      const {
+    return signals_;
+  }
+  std::vector<CanvasAnnotation>& annotations() { return annotations_; }
+  const std::vector<CanvasAnnotation>& annotations() const {
+    return annotations_;
+  }
+  std::vector<HierarchyPage>& hierarchy() { return hierarchy_; }
+  const std::vector<HierarchyPage>& hierarchy() const { return hierarchy_; }
+  std::vector<CanvasDanglingSignal>& dangling_signals() {
+    return dangling_signals_;
+  }
+  const std::vector<CanvasDanglingSignal>& dangling_signals() const {
+    return dangling_signals_;
+  }
+  std::vector<HealingPair>& healing_pairs() { return healing_pairs_; }
+  const std::vector<HealingPair>& healing_pairs() const {
+    return healing_pairs_;
+  }
+  std::vector<Viewmark>& viewmarks() { return viewmarks_; }
+  const std::vector<Viewmark>& viewmarks() const { return viewmarks_; }
+
+  void AddDanglingSignal(CanvasDanglingSignal signal);
+  void RemoveDanglingSignal(localroute::Id id);
+  void ClearHealingPrompts();
+  std::uint64_t NextZOrder() { return next_z_order_++; }
+
+ private:
+  std::unordered_map<localroute::Id, CanvasBlockState> blocks_;
+  std::unordered_map<localroute::Id, CanvasSignalState> signals_;
+  std::vector<CanvasAnnotation> annotations_;
+  std::vector<HierarchyPage> hierarchy_;
+  std::vector<CanvasDanglingSignal> dangling_signals_;
+  std::vector<HealingPair> healing_pairs_;
+  std::vector<Viewmark> viewmarks_;
+  std::uint64_t next_z_order_ = 1;
+};
+
+}  // namespace canvas::core
+
+#endif  // LOCALROUTE_CANVAS_CORE_CANVAS_MODEL_H_

@@ -157,7 +157,7 @@ MainWindow::MainWindow(unsigned initial_scale,
   act_wide_ = debug_menu->addAction("Wide Nonscalar Lines");
   act_wide_->setCheckable(true);
   act_wide_->setChecked(true);
-  act_domains_ = debug_menu->addAction("Simscape Domains 域色");
+  act_domains_ = debug_menu->addAction("物理域配色 (Physical Domains)");
   act_domains_->setCheckable(true);
   act_domains_->setChecked(true);
   act_sample_txt_ = debug_menu->addAction("Sample Time 文本角标");
@@ -244,7 +244,7 @@ MainWindow::MainWindow(unsigned initial_scale,
     active_canvas()->SetWideLinesPreviewEnabled(on);
   });
   connect(act_domains_, &QAction::toggled, this, [this](bool on) {
-    active_canvas()->SetSimscapeDomainsColorEnabled(on);
+    active_canvas()->SetPhysicalDomainsColorEnabled(on);
   });
   connect(act_sample_txt_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetSampleTimeTextPreviewEnabled(on);
@@ -316,7 +316,7 @@ void MainWindow::SyncToolbarFromActiveCanvas() {
   sync_action(act_compile_, c->compilation_visual_preview_enabled());
   sync_action(act_sim_, c->simulation_visual_preview_enabled());
   sync_action(act_wide_, c->wide_lines_preview_enabled());
-  sync_action(act_domains_, c->simscape_domains_color_enabled());
+  sync_action(act_domains_, c->physical_domains_color_enabled());
   sync_action(act_sample_txt_, c->sample_time_text_preview_enabled());
   sync_action(act_log_tp_, c->log_testpoint_overlay_enabled());
   sync_action(act_edit_diag_, c->edit_time_diagnostics_enabled());

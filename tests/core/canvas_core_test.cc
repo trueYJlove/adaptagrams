@@ -5,13 +5,17 @@
 #include <QSaveFile>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 
+#include "canvas/core/block_registry.h"
+#include "canvas/core/canvas_model.h"
 #include "canvas/core/config_service.h"
 #include "canvas/core/interaction_config.h"
+#include "canvas/core/selection_model.h"
 #include "canvas/core/theme_config.h"
 
 namespace {
@@ -183,6 +187,129 @@ int main(int argc, char* argv[]) {
                   svc.interaction().block_name_hover_delay_ms == 120 &&
                   svc.interaction().edit_key_parameter_on_add,
               "Hot-reload failed on second atomic update");
+    }
+
+    // 5) BlockRegistry single source of truth & extension points.
+    {
+      const auto& reg = canvas::core::BlockRegistry::Default();
+      Require(reg.All().size() >= 25,
+              "BlockRegistry::Default must contain all built-in blocks");
+
+      constexpr std::array<const char*, 8> kInlineTypeIds = {
+          "builtin.sources.constant",      "builtin.strings.constant",
+          "builtin.math.gain",             "builtin.routing.goto",
+          "builtin.routing.from",          "builtin.routing.data_store_read",
+          "builtin.routing.data_store_write", "builtin.strings.scan",
+      };
+      for (const char* id : kInlineTypeIds) {
+        const auto* d = reg.FindByTypeId(id);
+        Require(d != nullptr, "Missing built-in inline-value block descriptor");
+        Require(d->supports_inline_value && !d->key_parameter_name.empty() &&
+                    !d->overflow_placeholder.empty() &&
+                    canvas::core::IsInlineValueBlockKind(d->kind),
+                "Inline-value block metadata incomplete");
+      }
+
+      const auto* bus_sel = reg.FindByTypeId("builtin.routing.bus_selector");
+      Require(bus_sel && bus_sel->supports_bus_edge_picker,
+              "Bus Selector must advertise bus edge picker");
+      const auto* goto_d = reg.FindByTypeId("builtin.routing.goto");
+      Require(goto_d && goto_d->supports_tear_off,
+              "Goto must advertise tear-off support");
+      const auto* sub_d = reg.FindByTypeId("builtin.ports.subsystem");
+      Require(sub_d && sub_d->supports_content_preview,
+              "Subsystem must advertise content preview");
+      const auto* res_d = reg.FindByTypeId("builtin.physical.resistor");
+      Require(res_d &&
+                  res_d->default_domain ==
+                      canvas::core::PhysicalDomain::kElectrical,
+              "Physical Resistor must use PhysicalDomain::kElectrical");
+
+      const auto gain_results = reg.Search("gain");
+      Require(!gain_results.empty() &&
+                  gain_results.front()->type_id == "builtin.math.gain",
+              "Exact name search must rank Gain first");
+
+      canvas::core::BlockRegistry custom;
+      custom.RegisterBuiltinBlocks();
+      canvas::core::BlockDescriptor plugin_blk;
+      plugin_blk.type_id = "plugin.custom.filter";
+      plugin_blk.display_name = "Biquad Filter";
+      plugin_blk.category = "DSP";
+      plugin_blk.description = "Custom second-order IIR filter";
+      plugin_blk.supports_inline_value = false;
+      custom.RegisterDescriptor(plugin_blk);
+      Require(custom.FindByTypeId("plugin.custom.filter") != nullptr &&
+                  custom.Search("Biquad").size() == 1,
+              "Custom BlockRegistry plugin registration must succeed");
+    }
+
+    // 6) CanvasModel invariants: UniqueCopyName, BlockShouldShowName, domains.
+    {
+      canvas::core::CanvasModel model;
+      auto& g1 = model.EnsureBlock(1, "Gain");
+      g1.shape = canvas::core::BlockShape::kGainTriangle;
+      g1.generated_name = true;
+      g1.force_hide_name = true;
+      Require(!model.BlockShouldShowName(1, false, true),
+              "force_hide_name must hide non-hovered selected block name");
+      Require(model.BlockShouldShowName(1, true, false),
+              "hover must reveal block name even with force_hide_name");
+
+      auto& g2 = model.EnsureBlock(2, model.UniqueCopyName("Gain"));
+      Require(g2.name == "Gain1", "First Gain copy must be Gain1");
+      auto& sub = model.EnsureBlock(3, "Sub");
+      sub.shape = canvas::core::BlockShape::kSubsystem;
+      sub.generated_name = true;
+      Require(model.BlockShouldShowName(3, false, false),
+              "Semantic shape must display name by default");
+
+      auto& sig = model.EnsureSignal(10);
+      sig.type = canvas::core::SignalType::kPhysical;
+      sig.domain = canvas::core::PhysicalDomain::kThermal;
+      Require(model.FindSignal(10)->domain ==
+                  canvas::core::PhysicalDomain::kThermal,
+              "Signal PhysicalDomain must persist");
+    }
+
+    // 7) SelectionModel mutual exclusion & reference promotion.
+    {
+      canvas::core::SelectionModel sel;
+      int callback_count = 0;
+      sel.SetOnChanged([&]() { ++callback_count; });
+
+      sel.SelectSingleBlock(10);
+      Require(sel.IsBlockSelected(10) && sel.reference_block_id() == 10 &&
+                  callback_count == 1,
+              "SelectSingleBlock must select block and set reference");
+
+      sel.ToggleBlock(20);
+      Require(sel.selected_blocks().size() == 2 &&
+                  sel.reference_block_id() == 10,
+              "ToggleBlock add must preserve existing reference");
+      sel.ToggleBlock(10);
+      Require(sel.selected_blocks().size() == 1 &&
+                  sel.reference_block_id() == 20,
+              "ToggleBlock remove must promote remaining block to reference");
+
+      sel.SelectSingleConn(50);
+      Require(sel.selected_blocks().empty() && sel.reference_block_id() == 0 &&
+                  sel.IsConnSelected(50),
+              "Selecting connection must clear block selection and reference");
+
+      sel.SetSelectedBlocks({30, 40}, 40);
+      sel.SetFocusedBlock(30);
+      Require(sel.selected_conns().empty() && sel.reference_block_id() == 40 &&
+                  sel.focused_block_id() == 30,
+              "SetSelectedBlocks must honor preferred reference and focus");
+
+      sel.PruneRemovedIds([](localroute::Id id) { return id == 30; },
+                          [](localroute::Id) { return false; },
+                          [](localroute::Id) { return false; },
+                          [](localroute::Id) { return false; });
+      Require(sel.selected_blocks().size() == 1 && sel.IsBlockSelected(30) &&
+                  sel.reference_block_id() == 30 && sel.focused_block_id() == 30,
+              "PruneRemovedIds must promote surviving reference block");
     }
 
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;

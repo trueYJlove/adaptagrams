@@ -21,21 +21,21 @@ QColor TokenColor(std::uint32_t rgba) {
   return QColor::fromRgba(static_cast<QRgb>(rgba));
 }
 
-QColor DomainColor(SimscapeDomain domain, bool domain_colors_enabled,
+QColor DomainColor(PhysicalDomain domain, bool domain_colors_enabled,
                    const ThemeConfig& theme) {
   if (!domain_colors_enabled) {
     return TokenColor(theme.block_border);
   }
   switch (domain) {
-    case SimscapeDomain::kElectrical:
+    case PhysicalDomain::kElectrical:
       return TokenColor(theme.domain_electrical);
-    case SimscapeDomain::kMechanical:
+    case PhysicalDomain::kMechanical:
       return TokenColor(theme.domain_mechanical);
-    case SimscapeDomain::kThermal:
+    case PhysicalDomain::kThermal:
       return TokenColor(theme.domain_thermal);
-    case SimscapeDomain::kTwoPhase:
+    case PhysicalDomain::kTwoPhase:
       return TokenColor(theme.domain_two_phase);
-    case SimscapeDomain::kNone:
+    case PhysicalDomain::kNone:
       return TokenColor(theme.block_border);
   }
   return TokenColor(theme.block_border);
@@ -582,16 +582,16 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       out = *s;
     }
     if (compilation_visual_preview_enabled_) {
-      constexpr std::array<SimscapeDomain, 4> kDomains = {
-          SimscapeDomain::kElectrical, SimscapeDomain::kMechanical,
-          SimscapeDomain::kThermal, SimscapeDomain::kTwoPhase};
+      constexpr std::array<PhysicalDomain, 4> kDomains = {
+          PhysicalDomain::kElectrical, PhysicalDomain::kMechanical,
+          PhysicalDomain::kThermal, PhysicalDomain::kTwoPhase};
       constexpr std::array<const char*, 7> kSampleTimes = {
           "Cont", "D1", "FiM", "Inf", "A1", "U#", "N/A"};
-      if (out.type == SignalType::kScalar && out.domain == SimscapeDomain::kNone &&
+      if (out.type == SignalType::kScalar && out.domain == PhysicalDomain::kNone &&
           out.sample_time.empty() && !out.logged && !out.test_point &&
           out.breakpoint == BreakpointState::kNone) {
         out.type = static_cast<SignalType>(cid % 8);
-        if (out.type == SignalType::kSimscape) {
+        if (out.type == SignalType::kPhysical) {
           out.domain = kDomains[cid % kDomains.size()];
         }
         out.logged = (cid % 5 == 0);
@@ -622,7 +622,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     }
     const CanvasSignalState signal = resolve_render_signal(conn_id);
     if (compilation_visual_preview_enabled_ &&
-        signal.type == SignalType::kSimscape) {
+        signal.type == SignalType::kPhysical) {
       return;
     }
     const localroute::Point tip = pts.back();
@@ -1176,7 +1176,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       const CanvasSignalState* signal = canvas_model_.FindSignal(ah.conn_id);
       if (is_hi_bucket(ah.bucket) == highlighted_only &&
           !(compilation_visual_preview_enabled_ && signal &&
-            signal->type == SignalType::kSimscape)) {
+            signal->type == SignalType::kPhysical)) {
         has_any = true;
         break;
       }
@@ -1192,7 +1192,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       if (is_hi_bucket(ah.bucket) != highlighted_only) continue;
       const CanvasSignalState* signal = canvas_model_.FindSignal(ah.conn_id);
       if (compilation_visual_preview_enabled_ && signal &&
-          signal->type == SignalType::kSimscape) {
+          signal->type == SignalType::kPhysical) {
         continue;
       }
       switch (ah.bucket) {
@@ -1270,7 +1270,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   draw_hops(4, warn_pen);
   draw_hops(5, hi_warn_pen);
 
-  // Compiled signal styles, Simscape domain wires, signal names & micro-badges.
+  // Compiled signal styles, physical domain wires, signal names & micro-badges.
   if (!low_detail) {
     auto append_offset_route = [&](QVector<QLineF>* lines,
                                    const std::vector<localroute::Point>& points,
@@ -1333,11 +1333,11 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
           case SignalType::kNonvirtualBus:
           case SignalType::kArrayBus:
             break;
-          case SignalType::kSimscape:
+          case SignalType::kPhysical:
             color = selected
                         ? TokenColor(theme_config_.reference)
                         : DomainColor(state->domain,
-                                      simscape_domains_color_enabled_,
+                                      physical_domains_color_enabled_,
                                       theme_config_);
             width = 1.6;
             break;
@@ -1740,8 +1740,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
                     ? TokenColor(visual->foreground_color)
                     : (is_obstacle ? QColor(180, 95, 40)
                                    : TokenColor(theme_config_.block_border));
-    if (compilation_visual_preview_enabled_ && simscape_domains_color_enabled_ &&
-        visual && visual->domain != SimscapeDomain::kNone) {
+    if (compilation_visual_preview_enabled_ && physical_domains_color_enabled_ &&
+        visual && visual->domain != PhysicalDomain::kNone) {
       fg = DomainColor(visual->domain, true, theme_config_);
     }
     QPen border_pen(fg, border_width);
@@ -1769,7 +1769,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
             : &connected_it->second;
     const bool physical_domain =
         compilation_visual_preview_enabled_ && visual &&
-        visual->domain != SimscapeDomain::kNone;
+        visual->domain != PhysicalDomain::kNone;
 
     painter->setRenderHint(QPainter::Antialiasing, true);
     for (const localroute::Pin& pin : block.pins) {
@@ -1787,12 +1787,12 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       if (physical_domain) {
         const double half = 3.2 * chev_scale;
         painter->setBrush(Qt::NoBrush);
-        QPen sim_pen(
-            DomainColor(visual->domain, simscape_domains_color_enabled_,
+        QPen physical_pen(
+            DomainColor(visual->domain, physical_domains_color_enabled_,
                         theme_config_),
             std::max(1.2, 1.6 * zoom_));
-        sim_pen.setCosmetic(true);
-        painter->setPen(sim_pen);
+        physical_pen.setCosmetic(true);
+        painter->setPen(physical_pen);
         painter->drawRect(
             QRectF(point.x - half, point.y - half, 2.0 * half, 2.0 * half));
         continue;

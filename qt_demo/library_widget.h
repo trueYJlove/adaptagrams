@@ -5,6 +5,7 @@
 #include <QListWidget>
 #include <QString>
 
+#include "canvas/core/block_registry.h"
 #include "canvas_model.h"
 
 struct BlockTemplate {
@@ -18,8 +19,13 @@ struct BlockTemplate {
   BlockShape shape = BlockShape::kStandardRect;
   QString block_name;
   QString main_parameter;
-  SimscapeDomain domain = SimscapeDomain::kNone;
+  PhysicalDomain domain = PhysicalDomain::kNone;
+  QString type_id;
+  canvas::core::BlockKind kind = canvas::core::BlockKind::kGeneric;
 };
+
+BlockTemplate MakeTemplateFromDescriptor(
+    const canvas::core::BlockDescriptor& desc);
 
 inline constexpr char kBlockTemplateMime[] = "application/x-localroute-block";
 

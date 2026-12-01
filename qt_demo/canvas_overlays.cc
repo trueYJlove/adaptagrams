@@ -166,95 +166,26 @@ QuickInsertPopup::QuickInsertPopup(QWidget* parent) : QFrame(parent) {
 
 void QuickInsertPopup::PopulateCatalog() {
   catalog_.clear();
-  auto add_block = [&](const QString& title, const QString& cat,
-                       const QString& details, BlockTemplate tmpl) {
+  for (const canvas::core::BlockDescriptor& desc :
+       canvas::core::BlockRegistry::Default().All()) {
     QuickInsertChoice c;
     c.is_action = false;
-    c.id = title.toLower();
-    c.title = title;
-    c.category = cat;
-    c.details = details;
-    c.block_template = std::move(tmpl);
+    c.id = QString::fromUtf8(desc.type_id.data(),
+                           static_cast<int>(desc.type_id.size()));
+    c.title = QString::fromUtf8(desc.display_name.data(),
+                                static_cast<int>(desc.display_name.size()));
+    c.category = QString::fromUtf8(desc.category.data(),
+                                   static_cast<int>(desc.category.size()));
+    const QString path =
+        QString::fromUtf8(desc.library_path.data(),
+                          static_cast<int>(desc.library_path.size()));
+    const QString description =
+        QString::fromUtf8(desc.description.data(),
+                          static_cast<int>(desc.description.size()));
+    c.details = QString("%1 — %2").arg(path, description);
+    c.block_template = MakeTemplateFromDescriptor(desc);
     catalog_.push_back(std::move(c));
-  };
-  add_block(QStringLiteral("Gain"), QStringLiteral("Math"),
-            QStringLiteral("Multiply input by gain value K (1 input, 1 output)."),
-            {QStringLiteral("Gain"), 48.0, 44.0, 1, 1, 0, 0,
-             BlockShape::kGainTriangle, QStringLiteral("Gain"),
-             QStringLiteral("K")});
-  add_block(QStringLiteral("Sum"), QStringLiteral("Math"),
-            QStringLiteral("Add or subtract inputs (++ or +-)."),
-            {QStringLiteral("Sum"), 48.0, 48.0, 2, 1, 0, 0,
-             BlockShape::kSumCircle, QStringLiteral("Sum"),
-             QStringLiteral("+-")});
-  add_block(QStringLiteral("Mux"), QStringLiteral("Signal Routing"),
-            QStringLiteral("Combine scalar signals into a vector or virtual bus."),
-            {QStringLiteral("Mux"), 5.0, 72.0, 2, 1, 0, 0,
-             BlockShape::kNarrowBar, QStringLiteral("Mux"), QString()});
-  add_block(QStringLiteral("Demux"), QStringLiteral("Signal Routing"),
-            QStringLiteral("Extract components of a vector signal."),
-            {QStringLiteral("Demux"), 5.0, 72.0, 1, 2, 0, 0,
-             BlockShape::kNarrowBar, QStringLiteral("Demux"), QString()});
-  add_block(QStringLiteral("Bus Creator"), QStringLiteral("Signal Routing"),
-            QStringLiteral("Create a bus signal from inputs."),
-            {QStringLiteral("Bus Creator"), 5.0, 72.0, 2, 1, 0, 0,
-             BlockShape::kNarrowBar, QStringLiteral("Bus Creator"), QString()});
-  add_block(QStringLiteral("Bus Selector"), QStringLiteral("Signal Routing"),
-            QStringLiteral("Select signals from an incoming bus."),
-            {QStringLiteral("Bus Selector"), 5.0, 72.0, 1, 2, 0, 0,
-             BlockShape::kNarrowBar, QStringLiteral("Bus Selector"),
-             QString()});
-  add_block(QStringLiteral("Inport"), QStringLiteral("Sources / Ports"),
-            QStringLiteral("Provide an input port for a subsystem or model."),
-            {QStringLiteral("Inport"), 44.0, 28.0, 0, 1, 0, 0,
-             BlockShape::kPill, QStringLiteral("Inport"), QStringLiteral("1")});
-  add_block(QStringLiteral("Outport"), QStringLiteral("Sinks / Ports"),
-            QStringLiteral("Provide an output port for a subsystem or model."),
-            {QStringLiteral("Outport"), 44.0, 28.0, 1, 0, 0, 0,
-             BlockShape::kPill, QStringLiteral("Outport"),
-             QStringLiteral("1")});
-  add_block(QStringLiteral("Subsystem"), QStringLiteral("Ports & Subsystems"),
-            QStringLiteral("Group blocks into a hierarchical subsystem."),
-            {QStringLiteral("Subsystem"), 120.0, 76.0, 1, 1, 0, 0,
-             BlockShape::kSubsystem, QStringLiteral("Subsystem"), QString()});
-  add_block(QStringLiteral("Model Reference"),
-            QStringLiteral("Ports & Subsystems"),
-            QStringLiteral("Reference another model with content preview."),
-            {QStringLiteral("Model"), 120.0, 76.0, 1, 1, 0, 0,
-             BlockShape::kModelReference, QStringLiteral("Model"), QString()});
-  add_block(QStringLiteral("In Bus Element"), QStringLiteral("Ports & Subsystems"),
-            QStringLiteral("Select a bus element at subsystem input."),
-            {QStringLiteral("In Bus Element"), 118.0, 34.0, 0, 1, 0, 0,
-             BlockShape::kInBusElement, QStringLiteral("In Bus Element"),
-             QStringLiteral("Bus.sig")});
-  add_block(QStringLiteral("Out Bus Element"),
-            QStringLiteral("Ports & Subsystems"),
-            QStringLiteral("Assign a bus element at subsystem output."),
-            {QStringLiteral("Out Bus Element"), 118.0, 34.0, 1, 0, 0, 0,
-             BlockShape::kOutBusElement, QStringLiteral("Out Bus Element"),
-             QStringLiteral("Bus.sig")});
-  add_block(QStringLiteral("Goto"), QStringLiteral("Signal Routing"),
-            QStringLiteral("Pass signal to matching From blocks without wires."),
-            {QStringLiteral("Goto"), 78.0, 36.0, 1, 0, 0, 0, BlockShape::kGoto,
-             QStringLiteral("Goto"), QStringLiteral("A")});
-  add_block(QStringLiteral("From"), QStringLiteral("Signal Routing"),
-            QStringLiteral("Receive signal from matching Goto block."),
-            {QStringLiteral("From"), 78.0, 36.0, 0, 1, 0, 0, BlockShape::kFrom,
-             QStringLiteral("From"), QStringLiteral("A")});
-  add_block(QStringLiteral("Unit Delay"), QStringLiteral("Discrete"),
-            QStringLiteral("Sample and hold with one sample period delay."),
-            {QStringLiteral("Unit Delay"), 76.0, 48.0, 1, 1, 0, 0,
-             BlockShape::kStandardRect, QStringLiteral("Unit Delay"),
-             QStringLiteral("1/z")});
-  add_block(QStringLiteral("Constant"), QStringLiteral("Sources"),
-            QStringLiteral("Generate a constant value."),
-            {QStringLiteral("Constant"), 60.0, 42.0, 0, 1, 0, 0,
-             BlockShape::kStandardRect, QStringLiteral("Constant"),
-             QStringLiteral("1")});
-  add_block(QStringLiteral("Scope"), QStringLiteral("Sinks"),
-            QStringLiteral("Display signals generated during simulation."),
-            {QStringLiteral("Scope"), 64.0, 48.0, 1, 0, 0, 0,
-             BlockShape::kStandardRect, QStringLiteral("Scope"), QString()});
+  }
 
   auto add_action = [&](const QString& id, const QString& title,
                         const QString& details) {
@@ -319,7 +250,8 @@ void QuickInsertPopup::RefreshList() {
       }
     }
     if (!query.isEmpty() && !c.title.toLower().contains(query) &&
-        !c.category.toLower().contains(query)) {
+        !c.category.toLower().contains(query) &&
+        !c.details.toLower().contains(query)) {
       continue;
     }
     auto* item = new QListWidgetItem(

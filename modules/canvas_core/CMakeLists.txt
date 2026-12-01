@@ -2,10 +2,16 @@ set(CMAKE_AUTOMOC ON)
 find_package(Qt5 COMPONENTS Core REQUIRED)
 
 add_library(canvas_core STATIC
-    include/canvas/core/theme_config.h
-    include/canvas/core/interaction_config.h
+    include/canvas/core/block_registry.h
+    include/canvas/core/canvas_model.h
     include/canvas/core/config_service.h
+    include/canvas/core/interaction_config.h
+    include/canvas/core/selection_model.h
+    include/canvas/core/theme_config.h
+    src/block_registry.cc
+    src/canvas_model.cc
     src/config_service.cc
+    src/selection_model.cc
 )
 
 target_include_directories(canvas_core PUBLIC

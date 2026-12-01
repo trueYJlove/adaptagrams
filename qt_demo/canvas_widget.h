@@ -92,9 +92,9 @@ class CanvasWidget : public QWidget {
   bool edit_time_diagnostics_enabled() const {
     return edit_time_diagnostics_enabled_;
   }
-  void SetSimscapeDomainsColorEnabled(bool enabled);
-  bool simscape_domains_color_enabled() const {
-    return simscape_domains_color_enabled_;
+  void SetPhysicalDomainsColorEnabled(bool enabled);
+  bool physical_domains_color_enabled() const {
+    return physical_domains_color_enabled_;
   }
   void SetHudVisible(bool visible);
   bool hud_visible() const { return hud_visible_; }
@@ -671,7 +671,7 @@ class CanvasWidget : public QWidget {
   bool sample_time_text_preview_enabled_ = true;
   bool log_testpoint_overlay_enabled_ = true;
   bool edit_time_diagnostics_enabled_ = true;
-  bool simscape_domains_color_enabled_ = true;
+  bool physical_domains_color_enabled_ = true;
   bool modern_theme_enabled_ = true;
   bool hud_visible_ = false;
   bool channel_nudging_ = true;

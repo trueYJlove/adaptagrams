@@ -27,9 +27,9 @@ bool CanvasWidget::ArePinsCompatible(const PinHit& a, const PinHit& b) const {
 
   const CanvasBlockState* va = canvas_model_.FindBlock(a.block_id);
   const CanvasBlockState* vb = canvas_model_.FindBlock(b.block_id);
-  const SimscapeDomain da = va ? va->domain : SimscapeDomain::kNone;
-  const SimscapeDomain db = vb ? vb->domain : SimscapeDomain::kNone;
-  if (da != SimscapeDomain::kNone || db != SimscapeDomain::kNone) {
+  const PhysicalDomain da = va ? va->domain : PhysicalDomain::kNone;
+  const PhysicalDomain db = vb ? vb->domain : PhysicalDomain::kNone;
+  if (da != PhysicalDomain::kNone || db != PhysicalDomain::kNone) {
     return da == db;
   }
 

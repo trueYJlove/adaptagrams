@@ -21,7 +21,6 @@ add_library(canvas_ui_lib STATIC
     canvas_inline_editor.cc
     canvas_smoke_support.cc
     canvas_model.h
-    canvas_model.cc
     interaction_config.h
     theme_tokens.h
     canvas_geometry.h

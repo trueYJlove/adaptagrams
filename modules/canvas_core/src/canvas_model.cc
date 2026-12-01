@@ -1,8 +1,10 @@
-#include "canvas_model.h"
+#include "canvas/core/canvas_model.h"
 
 #include <algorithm>
 #include <cctype>
 #include <utility>
+
+namespace canvas::core {
 
 CanvasBlockState& CanvasModel::EnsureBlock(localroute::Id id,
                                            std::string default_name) {
@@ -125,3 +127,5 @@ bool CanvasModel::BlockShouldShowName(localroute::Id id, bool hovered,
   }
   return selected;
 }
+
+}  // namespace canvas::core

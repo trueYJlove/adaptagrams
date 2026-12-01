@@ -126,7 +126,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
             }
             const CanvasBlockState* visual = canvas_model_.FindBlock(id);
             if (interaction_config_.edit_key_parameter_on_add && visual &&
-                !visual->main_parameter.empty()) {
+                !visual->key_parameter_name.empty()) {
               const auto bit = ActiveView().all_blocks().find(id);
               if (bit != ActiveView().all_blocks().end()) {
                 const auto& r = bit->second.rect;
@@ -1143,8 +1143,8 @@ void CanvasWidget::SetEditTimeDiagnosticsEnabled(bool enabled) {
   edit_time_diagnostics_enabled_ = enabled;
   update();
 }
-void CanvasWidget::SetSimscapeDomainsColorEnabled(bool enabled) {
-  simscape_domains_color_enabled_ = enabled;
+void CanvasWidget::SetPhysicalDomainsColorEnabled(bool enabled) {
+  physical_domains_color_enabled_ = enabled;
   update();
 }
 void CanvasWidget::SetHudVisible(bool visible) {
@@ -1737,12 +1737,32 @@ localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
                                            tmpl.top_pins, tmpl.bottom_pins)};
   const QString default_name =
       tmpl.block_name.isEmpty() ? tmpl.name : tmpl.block_name;
-  const std::string unique_name =
-      canvas_model_.UniqueCopyName(default_name.toUtf8().toStdString());
+  const std::string default_name_utf8 = default_name.toUtf8().toStdString();
+  const auto& registry = canvas::core::BlockRegistry::Default();
+  const canvas::core::BlockDescriptor* desc =
+      !tmpl.type_id.isEmpty()
+          ? registry.FindByTypeId(tmpl.type_id.toUtf8().toStdString())
+          : registry.FindBestMatch(tmpl.shape, default_name_utf8);
+  const std::string unique_name = canvas_model_.UniqueCopyName(default_name_utf8);
   CanvasBlockState& visual = canvas_model_.EnsureBlock(new_id, unique_name);
   visual.shape = tmpl.shape;
   visual.main_parameter = tmpl.main_parameter.toUtf8().toStdString();
   visual.domain = tmpl.domain;
+  visual.kind = tmpl.kind;
+  visual.type_id = tmpl.type_id.toUtf8().toStdString();
+  if (desc) {
+    if (visual.type_id.empty()) {
+      visual.type_id = desc->type_id;
+    }
+    if (visual.kind == BlockKind::kGeneric) {
+      visual.kind = desc->kind;
+    }
+    visual.key_parameter_name = desc->key_parameter_name;
+    visual.overflow_placeholder = desc->overflow_placeholder;
+    visual.supports_inline_value = desc->supports_inline_value;
+  } else {
+    visual.supports_inline_value = IsInlineValueBlockKind(visual.kind);
+  }
   visual.generated_name = true;
   if (tmpl.shape == BlockShape::kGoto || tmpl.shape == BlockShape::kFrom) {
     visual.tag = visual.main_parameter.empty() ? "A" : visual.main_parameter;

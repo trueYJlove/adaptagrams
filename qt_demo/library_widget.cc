@@ -103,19 +103,44 @@ bool IsValidBlockShapeValue(quint32 raw) {
   return false;
 }
 
-bool IsValidSimscapeDomainValue(quint32 raw) {
-  switch (static_cast<SimscapeDomain>(raw)) {
-    case SimscapeDomain::kNone:
-    case SimscapeDomain::kElectrical:
-    case SimscapeDomain::kMechanical:
-    case SimscapeDomain::kThermal:
-    case SimscapeDomain::kTwoPhase:
+bool IsValidPhysicalDomainValue(quint32 raw) {
+  switch (static_cast<PhysicalDomain>(raw)) {
+    case PhysicalDomain::kNone:
+    case PhysicalDomain::kElectrical:
+    case PhysicalDomain::kMechanical:
+    case PhysicalDomain::kThermal:
+    case PhysicalDomain::kTwoPhase:
       return true;
   }
   return false;
 }
 
 }  // namespace
+
+BlockTemplate MakeTemplateFromDescriptor(
+    const canvas::core::BlockDescriptor& desc) {
+  BlockTemplate t;
+  t.name = QString::fromUtf8(desc.display_name.data(),
+                             static_cast<int>(desc.display_name.size()));
+  t.width = desc.default_width;
+  t.height = desc.default_height;
+  t.left_pins = desc.default_left_pins;
+  t.right_pins = desc.default_right_pins;
+  t.top_pins = desc.default_top_pins;
+  t.bottom_pins = desc.default_bottom_pins;
+  t.shape = desc.shape;
+  t.block_name =
+      QString::fromUtf8(desc.default_block_name.data(),
+                        static_cast<int>(desc.default_block_name.size()));
+  t.main_parameter =
+      QString::fromUtf8(desc.default_main_parameter.data(),
+                        static_cast<int>(desc.default_main_parameter.size()));
+  t.domain = desc.default_domain;
+  t.type_id = QString::fromUtf8(desc.type_id.data(),
+                                static_cast<int>(desc.type_id.size()));
+  t.kind = desc.kind;
+  return t;
+}
 
 QByteArray EncodeBlockTemplate(const BlockTemplate& tmpl) {
   QByteArray bytes;
@@ -124,7 +149,8 @@ QByteArray EncodeBlockTemplate(const BlockTemplate& tmpl) {
   out << tmpl.name << tmpl.width << tmpl.height << tmpl.left_pins
       << tmpl.right_pins << tmpl.top_pins << tmpl.bottom_pins;
   out << static_cast<quint32>(tmpl.shape) << tmpl.block_name
-      << tmpl.main_parameter << static_cast<quint32>(tmpl.domain);
+      << tmpl.main_parameter << static_cast<quint32>(tmpl.domain)
+      << tmpl.type_id << static_cast<quint32>(tmpl.kind);
   return bytes;
 }
 
@@ -140,11 +166,21 @@ bool DecodeBlockTemplate(const QByteArray& data, BlockTemplate* out) {
   quint32 domain = 0;
   in >> shape >> out->block_name >> out->main_parameter >> domain;
   if (in.status() != QDataStream::Ok || !IsValidBlockShapeValue(shape) ||
-      !IsValidSimscapeDomainValue(domain)) {
+      !IsValidPhysicalDomainValue(domain)) {
     return false;
   }
   out->shape = static_cast<BlockShape>(shape);
-  out->domain = static_cast<SimscapeDomain>(domain);
+  out->domain = static_cast<PhysicalDomain>(domain);
+  out->type_id.clear();
+  out->kind = canvas::core::BlockKind::kGeneric;
+  if (!in.atEnd()) {
+    quint32 kind = 0;
+    in >> out->type_id >> kind;
+    if (in.status() != QDataStream::Ok) {
+      return false;
+    }
+    out->kind = static_cast<canvas::core::BlockKind>(kind);
+  }
   return true;
 }
 
@@ -167,45 +203,21 @@ LibraryWidget::LibraryWidget(QWidget* parent) : QListWidget(parent) {
 }
 
 void LibraryWidget::PopulateTemplates() {
-  const std::vector<BlockTemplate> presets = {
-      {"基础模块 (1入 / 1出)", 92.0, 52.0, 1, 1, 0, 0,
-       BlockShape::kStandardRect, "Block", "", SimscapeDomain::kNone},
-      {"Gain 三角模块", 48.0, 44.0, 1, 1, 0, 0, BlockShape::kGainTriangle,
-       "Gain", "K", SimscapeDomain::kNone},
-      {"Sum 圆形模块", 48.0, 48.0, 2, 1, 0, 0, BlockShape::kSumCircle, "Sum",
-       "+-", SimscapeDomain::kNone},
-      {"Mux 黑条 (5px)", 5.0, 72.0, 3, 1, 0, 0, BlockShape::kNarrowBar,
-       "Mux", "", SimscapeDomain::kNone},
-      {"Demux 黑条 (5px)", 5.0, 72.0, 1, 3, 0, 0, BlockShape::kNarrowBar,
-       "Demux", "", SimscapeDomain::kNone},
-      {"Subsystem 子系统", 120.0, 80.0, 2, 2, 0, 0, BlockShape::kSubsystem,
-       "Subsystem", "", SimscapeDomain::kNone},
-      {"Model Reference", 120.0, 80.0, 2, 2, 0, 0, BlockShape::kModelReference,
-       "Model", "", SimscapeDomain::kNone},
-      {"Inport 胶囊", 44.0, 28.0, 0, 1, 0, 0, BlockShape::kPill, "Inport", "1",
-       SimscapeDomain::kNone},
-      {"Outport 胶囊", 44.0, 28.0, 1, 0, 0, 0, BlockShape::kPill, "Outport",
-       "1", SimscapeDomain::kNone},
-      {"In Bus Element", 118.0, 34.0, 0, 1, 0, 0, BlockShape::kInBusElement,
-       "In Bus Element", "Bus.sig", SimscapeDomain::kNone},
-      {"Out Bus Element", 118.0, 34.0, 1, 0, 0, 0, BlockShape::kOutBusElement,
-       "Out Bus Element", "Bus.sig", SimscapeDomain::kNone},
-      {"Goto 模块", 78.0, 36.0, 1, 0, 0, 0, BlockShape::kGoto, "Goto", "A",
-       SimscapeDomain::kNone},
-      {"From 模块", 78.0, 36.0, 0, 1, 0, 0, BlockShape::kFrom, "From", "A",
-       SimscapeDomain::kNone},
-      {"Simscape 电气块", 76.0, 46.0, 1, 1, 0, 0, BlockShape::kStandardRect,
-       "Resistor", "R", SimscapeDomain::kElectrical},
-      {"障碍物块 (0端口)", 120.0, 70.0, 0, 0, 0, 0, BlockShape::kStandardRect,
-       "Obstacle", "", SimscapeDomain::kNone},
-      {"Sum 方形节点", 60.0, 44.0, 2, 1, 0, 0, BlockShape::kSumRect, "Sum",
-       "++", SimscapeDomain::kNone},
-  };
-  for (const auto& t : presets) {
+  clear();
+  for (const canvas::core::BlockDescriptor& desc :
+       canvas::core::BlockRegistry::Default().All()) {
+    const BlockTemplate t = MakeTemplateFromDescriptor(desc);
     auto* item =
         new QListWidgetItem(QIcon(RenderTemplateIcon(t)), t.name, this);
     item->setData(kRoleTemplateData, EncodeBlockTemplate(t));
-    item->setToolTip("拖拽到右侧画布放置，或双击在视口中心创建");
+    const QString path =
+        QString::fromUtf8(desc.library_path.data(),
+                          static_cast<int>(desc.library_path.size()));
+    const QString details =
+        QString::fromUtf8(desc.description.data(),
+                          static_cast<int>(desc.description.size()));
+    item->setToolTip(QString("%1\n%2\n拖拽到右侧画布放置，或双击在视口中心创建")
+                         .arg(path, details));
   }
 }
 
