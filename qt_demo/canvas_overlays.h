@@ -47,7 +47,7 @@ class QuickInsertPopup final : public QFrame {
 
   void OpenAt(const QPoint& pos, const QRect& host_bounds,
               bool contextual_dangling = false,
-              bool dangling_expects_sink = true);
+              bool dangling_expects_sink = true, int initial_tab = 0);
   QLineEdit* search_edit() const { return search_edit_; }
 
  signals:
@@ -70,6 +70,7 @@ class QuickInsertPopup final : public QFrame {
   std::vector<QuickInsertChoice> catalog_;
   bool contextual_dangling_ = false;
   bool dangling_expects_sink_ = true;
+  qint64 last_ctrl_period_ms_ = -10000;
 };
 
 class HintsPanelWidget final : public QFrame {

@@ -27,10 +27,10 @@ bool CanvasWidget::ArePinsCompatible(const PinHit& a, const PinHit& b) const {
 
   const CanvasBlockState* va = canvas_model_.FindBlock(a.block_id);
   const CanvasBlockState* vb = canvas_model_.FindBlock(b.block_id);
-  if (va && vb &&
-      (va->domain != SimscapeDomain::kNone ||
-       vb->domain != SimscapeDomain::kNone)) {
-    return va->domain == vb->domain;
+  const SimscapeDomain da = va ? va->domain : SimscapeDomain::kNone;
+  const SimscapeDomain db = vb ? vb->domain : SimscapeDomain::kNone;
+  if (da != SimscapeDomain::kNone || db != SimscapeDomain::kNone) {
+    return da == db;
   }
 
   auto find_pin = [](const localroute::Block& blk, localroute::Id pid) {
@@ -42,8 +42,14 @@ bool CanvasWidget::ArePinsCompatible(const PinHit& a, const PinHit& b) const {
   const localroute::Pin* pa = find_pin(ba->second, a.pin_id);
   const localroute::Pin* pb = find_pin(bb->second, b.pin_id);
   if (!pa || !pb) return false;
-  return IsInputPinSide(ClassifyPinSide(*pa)) !=
-         IsInputPinSide(ClassifyPinSide(*pb));
+  const bool a_in = IsInputPinSide(ClassifyPinSide(*pa));
+  const bool b_in = IsInputPinSide(ClassifyPinSide(*pb));
+  if (a_in == b_in) return false;
+  const PinHit& in_hit = a_in ? a : b;
+  if (IsPinConnected(in_hit.block_id, in_hit.pin_id)) {
+    return false;
+  }
+  return true;
 }
 
 std::vector<CanvasWidget::PinHit> CanvasWidget::CollectCompatiblePortTargets(
@@ -436,11 +442,27 @@ void CanvasWidget::FinishVertexDrag() {
   EditPayload cmd;
   cmd.kind = EditPayload::Kind::kModifyRoutes;
   const auto& all_routes = ActiveView().all_routes();
+  auto has_diagonal = [](const std::vector<localroute::Point>& pts) {
+    for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+      if (std::abs(pts[i].x - pts[i + 1].x) > 1e-4 &&
+          std::abs(pts[i].y - pts[i + 1].y) > 1e-4) {
+        return true;
+      }
+    }
+    return false;
+  };
   for (const auto& kv : seg_drag_before_routes_) {
     const auto rit = all_routes.find(kv.first);
     if (rit != all_routes.end() && !(rit->second.points == kv.second.points)) {
       cmd.before_routes.push_back(kv);
       cmd.after_routes.emplace_back(kv.first, rit->second);
+      CanvasSignalState before_vis;
+      if (const CanvasSignalState* cur = canvas_model_.FindSignal(kv.first)) {
+        before_vis = *cur;
+        cmd.added_signal_visuals.emplace_back(kv.first, *cur);
+      }
+      before_vis.is_diagonal_manual = has_diagonal(kv.second.points);
+      cmd.signal_visuals.emplace_back(kv.first, std::move(before_vis));
     }
   }
   seg_drag_before_routes_.clear();
@@ -454,7 +476,19 @@ void CanvasWidget::UpdateReattachEndpointDrag(const QPointF& screen_pos) {
   drag_current_world_ = ScreenToWorld(screen_pos);
   const PinHit target =
       HitTestPin(screen_pos, interaction_config_.port_hit_radius_px);
-  if (target.valid && ArePinsCompatible(wire_src_, target)) {
+  bool matches_self_endpoint = false;
+  if (target.valid) {
+    const auto cit = ActiveView().all_conns().find(drag_seg_conn_id_);
+    if (cit != ActiveView().all_conns().end()) {
+      matches_self_endpoint =
+          (reattach_is_start_ && target.block_id == cit->second.src &&
+           target.pin_id == cit->second.sp) ||
+          (!reattach_is_start_ && target.block_id == cit->second.dst &&
+           target.pin_id == cit->second.dp);
+    }
+  }
+  if (target.valid &&
+      (matches_self_endpoint || ArePinsCompatible(wire_src_, target))) {
     hover_pin_ = target;
     drag_current_world_ = QPointF(target.world_pos.x, target.world_pos.y);
   } else {
@@ -478,6 +512,15 @@ void CanvasWidget::FinishReattachEndpointDrag(const QPointF& screen_pos) {
     return;
   }
   const localroute::Conn old_conn = cit->second;
+  if (target.valid &&
+      ((reattach_is_start_ && target.block_id == old_conn.src &&
+        target.pin_id == old_conn.sp) ||
+       (!reattach_is_start_ && target.block_id == old_conn.dst &&
+        target.pin_id == old_conn.dp))) {
+    wire_src_ = PinHit{};
+    update();
+    return;
+  }
   EditPayload cmd;
   cmd.kind = EditPayload::Kind::kModifyRoutes;
   cmd.conns.push_back(old_conn);
@@ -510,18 +553,6 @@ void CanvasWidget::FinishReattachEndpointDrag(const QPointF& screen_pos) {
     AddConnectorIncremental(new_conn);
     highlighted_conns_.insert(new_conn.id);
 
-    EditPayload add_del_cmd;
-    add_del_cmd.kind = EditPayload::Kind::kDeleteItems;
-    // Use AddItems/Modify hybrid: store old in conns[0], new in
-    // dangling/after_routes; cleaner: store as kDeleteItems? Wait: let's handle
-    // reattach directly via Delete + Add two-step? No, atomic 1-command:
-    // Reuse kHealSignal inverse semantics: old conn in conns, new conn in
-    // conns with id tracking or two consecutive? Better: make kHealSignal
-    // general OR make two sub-ops. Actually let's use kHealSignal ONLY for
-    // stubs->wire and handle reattach cleanly by keeping old_conn in
-    // before_routes and new_conn in after_routes + conns!
-    // Wait: let's keep Undo 100% exact by wrapping Delete + Add in QUndoStack
-    // macro `beginMacro("Reattach Signal")`!
     undo_stack_->beginMacro(QStringLiteral("Reattach Signal"));
     EditPayload del_p;
     del_p.kind = EditPayload::Kind::kDeleteItems;
@@ -602,7 +633,8 @@ CanvasDanglingSignal CanvasWidget::MakeDanglingSignal(
 }
 
 void CanvasWidget::CreateDanglingFromDrag(const PinHit& src,
-                                          const QPointF& end_world) {
+                                          const QPointF& end_world,
+                                          bool is_branch_anchor) {
   const localroute::Point start = src.world_pos;
   const auto& all_blocks = ActiveView().all_blocks();
   const auto bit = all_blocks.find(src.block_id);
@@ -622,11 +654,7 @@ void CanvasWidget::CreateDanglingFromDrag(const PinHit& src,
     outward = PinOutwardNormal(side);
     is_output = !IsInputPinSide(side);
   }
-  const double lead = interaction_config_.minimum_lead_out_world_px;
-  const localroute::Point lead_end{start.x + outward.x * lead,
-                                   start.y + outward.y * lead};
   const localroute::Point free_end{end_world.x(), end_world.y()};
-  const localroute::Point bend{free_end.x, lead_end.y};
   CanvasDanglingSignal dangling;
   dangling.id = next_conn_id_++;
   dangling.z_order = canvas_model_.NextZOrder();
@@ -634,14 +662,32 @@ void CanvasWidget::CreateDanglingFromDrag(const PinHit& src,
   dangling.attached_pin_id = src.pin_id;
   dangling.attached_at_start = true;
   dangling.is_output_free_end = is_output;
-  dangling.points = {start, lead_end};
-  if (std::abs(bend.x - dangling.points.back().x) > 1e-6 ||
-      std::abs(bend.y - dangling.points.back().y) > 1e-6) {
-    dangling.points.push_back(bend);
-  }
-  if (std::abs(free_end.x - dangling.points.back().x) > 1e-6 ||
-      std::abs(free_end.y - dangling.points.back().y) > 1e-6) {
-    dangling.points.push_back(free_end);
+  dangling.is_branch_anchor = is_branch_anchor;
+  if (is_branch_anchor) {
+    dangling.points = {start};
+    const localroute::Point bend{free_end.x, start.y};
+    if (std::abs(bend.x - start.x) > 1e-6 ||
+        std::abs(bend.y - start.y) > 1e-6) {
+      dangling.points.push_back(bend);
+    }
+    if (std::abs(free_end.x - dangling.points.back().x) > 1e-6 ||
+        std::abs(free_end.y - dangling.points.back().y) > 1e-6) {
+      dangling.points.push_back(free_end);
+    }
+  } else {
+    const double lead = interaction_config_.minimum_lead_out_world_px;
+    const localroute::Point lead_end{start.x + outward.x * lead,
+                                     start.y + outward.y * lead};
+    const localroute::Point bend{free_end.x, lead_end.y};
+    dangling.points = {start, lead_end};
+    if (std::abs(bend.x - dangling.points.back().x) > 1e-6 ||
+        std::abs(bend.y - dangling.points.back().y) > 1e-6) {
+      dangling.points.push_back(bend);
+    }
+    if (std::abs(free_end.x - dangling.points.back().x) > 1e-6 ||
+        std::abs(free_end.y - dangling.points.back().y) > 1e-6) {
+      dangling.points.push_back(free_end);
+    }
   }
   EditPayload cmd;
   cmd.kind = EditPayload::Kind::kAddItems;
@@ -704,6 +750,7 @@ void CanvasWidget::CreateHealingPairsForDeletedBlock(
     gap_center = {(bit->second.rect.l + bit->second.rect.r) * 0.5,
                   (bit->second.rect.t + bit->second.rect.b) * 0.5};
   }
+  std::unordered_set<localroute::Id> used_stubs;
   const std::size_t pair_count = std::min(incoming.size(), outgoing.size());
   for (std::size_t i = 0; i < pair_count; ++i) {
     const localroute::Conn& cin = incoming[i];
@@ -711,15 +758,19 @@ void CanvasWidget::CreateHealingPairsForDeletedBlock(
     CanvasDanglingSignal* stub_in = nullptr;
     CanvasDanglingSignal* stub_out = nullptr;
     for (CanvasDanglingSignal& d : cmd->dangling_signals) {
-      if (d.attached_block_id == cin.src && d.attached_pin_id == cin.sp &&
-          !stub_in) {
+      if (used_stubs.count(d.id)) continue;
+      if (d.is_output_free_end && d.attached_block_id == cin.src &&
+          d.attached_pin_id == cin.sp && !stub_in) {
         stub_in = &d;
-      } else if (d.attached_block_id == cout.dst &&
-                 d.attached_pin_id == cout.dp && !stub_out) {
+      } else if (!d.is_output_free_end && d.attached_block_id == cout.dst &&
+                 d.attached_pin_id == cout.dp && !stub_out &&
+                 (!stub_in || d.id != stub_in->id)) {
         stub_out = &d;
       }
     }
     if (!stub_in || !stub_out) continue;
+    used_stubs.insert(stub_in->id);
+    used_stubs.insert(stub_out->id);
     HealingPair hp;
     hp.id = next_healing_id_++;
     hp.stub_in_id = stub_in->id;
@@ -927,43 +978,56 @@ void CanvasWidget::UpdateBlockResize(const QPointF& screen_pos,
   const bool drag_left = resize_corner_ == 0 || resize_corner_ == 2;
   const bool drag_top = resize_corner_ == 0 || resize_corner_ == 1;
 
+  const double min_sz = interaction_config_.minimum_block_size_px;
   localroute::Rect next = initial;
   if (center) {
-    double half_width = std::abs(pointer.x() - center_x);
-    double half_height = std::abs(pointer.y() - center_y);
+    double width = std::abs(pointer.x() - center_x) * 2.0;
+    double height = std::abs(pointer.y() - center_y) * 2.0;
     if (preserve_aspect && initial_width > 1e-6 && initial_height > 1e-6) {
-      const double wr = half_width / (initial_width * 0.5);
-      const double hr = half_height / (initial_height * 0.5);
-      if (wr >= hr) half_height = half_width * initial_height / initial_width;
-      else half_width = half_height * initial_width / initial_height;
+      const double min_scale =
+          std::max(min_sz / initial_width, min_sz / initial_height);
+      const double scale = std::max(
+          min_scale, std::max(width / initial_width, height / initial_height));
+      width = initial_width * scale;
+      height = initial_height * scale;
+    } else {
+      width = std::max(min_sz, width);
+      height = std::max(min_sz, height);
     }
-    half_width =
-        std::max(interaction_config_.minimum_block_size_px * 0.5, half_width);
-    half_height =
-        std::max(interaction_config_.minimum_block_size_px * 0.5, half_height);
-    next = {center_x - half_width, center_y - half_height,
-            center_x + half_width, center_y + half_height};
+    next = {center_x - width * 0.5, center_y - height * 0.5,
+            center_x + width * 0.5, center_y + height * 0.5};
   } else {
     const double anchor_x = drag_left ? initial.r : initial.l;
     const double anchor_y = drag_top ? initial.b : initial.t;
-    double width = std::abs(pointer.x() - anchor_x);
-    double height = std::abs(pointer.y() - anchor_y);
+    double width =
+        std::max(0.0, drag_left ? (anchor_x - pointer.x())
+                                : (pointer.x() - anchor_x));
+    double height =
+        std::max(0.0, drag_top ? (anchor_y - pointer.y())
+                               : (pointer.y() - anchor_y));
     if (preserve_aspect && initial_width > 1e-6 && initial_height > 1e-6) {
-      if (width / initial_width >= height / initial_height) {
-        height = width * initial_height / initial_width;
-      } else {
-        width = height * initial_width / initial_height;
+      const double min_scale =
+          std::max(min_sz / initial_width, min_sz / initial_height);
+      double scale = std::max(width / initial_width, height / initial_height);
+      if (!(modifiers & Qt::AltModifier)) {
+        const double grid = interaction_config_.implicit_grid_world_px;
+        if (grid > 0.0) {
+          scale = (std::round((initial_width * scale) / grid) * grid) /
+                  initial_width;
+        }
       }
-    }
-    width = std::max(interaction_config_.minimum_block_size_px, width);
-    height = std::max(interaction_config_.minimum_block_size_px, height);
-    if (!(modifiers & Qt::AltModifier)) {
-      const double grid = interaction_config_.implicit_grid_world_px;
-      if (grid > 0.0) {
-        width = std::max(interaction_config_.minimum_block_size_px,
-                         std::round(width / grid) * grid);
-        height = std::max(interaction_config_.minimum_block_size_px,
-                          std::round(height / grid) * grid);
+      scale = std::max(min_scale, scale);
+      width = initial_width * scale;
+      height = initial_height * scale;
+    } else {
+      width = std::max(min_sz, width);
+      height = std::max(min_sz, height);
+      if (!(modifiers & Qt::AltModifier)) {
+        const double grid = interaction_config_.implicit_grid_world_px;
+        if (grid > 0.0) {
+          width = std::max(min_sz, std::round(width / grid) * grid);
+          height = std::max(min_sz, std::round(height / grid) * grid);
+        }
       }
     }
     if (drag_left) {
@@ -1286,7 +1350,100 @@ void CanvasWidget::CommitActiveDrag() {
     case DragKind::kRubberBand:
     case DragKind::kZoomBox:
     case DragKind::kCreateAreaBox:
-    case DragKind::kMoveArea:
+      drag_kind_ = DragKind::kNone;
+      setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+      update();
+      return;
+    case DragKind::kMoveArea: {
+      drag_kind_ = DragKind::kNone;
+      if (area_dup_spawned_) {
+        for (auto& blk : pending_dup_cmd_.blocks) {
+          const auto bit = ActiveView().all_blocks().find(blk.id);
+          if (bit != ActiveView().all_blocks().end()) {
+            blk.rect = bit->second.rect;
+          }
+        }
+        EditPayload ann_cmd;
+        ann_cmd.kind = EditPayload::Kind::kModifyAnnotations;
+        ann_cmd.before_annotations = pending_dup_cmd_.before_annotations;
+        ann_cmd.after_annotations = canvas_model_.annotations();
+        pending_dup_cmd_.before_annotations.clear();
+        pending_dup_cmd_.after_annotations.clear();
+        undo_stack_->beginMacro(QStringLiteral("Duplicate Area"));
+        PushEditPayload(std::move(pending_dup_cmd_),
+                        QStringLiteral("Duplicate Area Contents"));
+        PushEditPayload(std::move(ann_cmd), QStringLiteral("Duplicate Area"));
+        undo_stack_->endMacro();
+        pending_dup_cmd_ = EditPayload{};
+        has_pending_dup_cmd_ = false;
+      } else {
+        EditPayload ann_cmd;
+        ann_cmd.kind = EditPayload::Kind::kModifyAnnotations;
+        ann_cmd.after_annotations = canvas_model_.annotations();
+        ann_cmd.before_annotations = ann_cmd.after_annotations;
+        bool ann_changed = false;
+        for (CanvasAnnotation& a : ann_cmd.before_annotations) {
+          if (a.id == active_annotation_id_) {
+            ann_changed =
+                ann_changed ||
+                std::abs(a.rect.l - annotation_drag_initial_rect_.l) > 1e-6 ||
+                std::abs(a.rect.t - annotation_drag_initial_rect_.t) > 1e-6;
+            a.rect = annotation_drag_initial_rect_;
+            continue;
+          }
+          for (const auto& ca : area_drag_ann_initial_) {
+            if (a.id == ca.first) {
+              a.rect = ca.second;
+              break;
+            }
+          }
+        }
+        EditPayload move_cmd;
+        move_cmd.kind = EditPayload::Kind::kMoveBlocks;
+        move_cmd.before_routes = area_drag_before_routes_;
+        const auto& view = ActiveView();
+        for (const auto& kv : area_drag_block_initial_) {
+          const auto bit = view.all_blocks().find(kv.first);
+          if (bit == view.all_blocks().end()) continue;
+          const localroute::Rect& after_r = bit->second.rect;
+          if (std::abs(after_r.l - kv.second.l) > 1e-6 ||
+              std::abs(after_r.t - kv.second.t) > 1e-6) {
+            move_cmd.before_rects.push_back(kv);
+            move_cmd.after_rects.emplace_back(kv.first, after_r);
+          }
+        }
+        if (ann_changed || !move_cmd.after_rects.empty()) {
+          const bool use_macro = ann_changed && !move_cmd.after_rects.empty();
+          if (use_macro) undo_stack_->beginMacro(QStringLiteral("Move Area"));
+          if (ann_changed) {
+            PushEditPayload(std::move(ann_cmd), QStringLiteral("Move Area"));
+          }
+          if (!move_cmd.after_rects.empty()) {
+            for (const auto& r : move_cmd.before_routes) {
+              const auto it = view.all_routes().find(r.first);
+              if (it != view.all_routes().end() &&
+                  it->second.status != localroute::Status::kPending) {
+                move_cmd.after_routes.emplace_back(r.first, it->second);
+              }
+            }
+            PushEditPayload(std::move(move_cmd),
+                            QStringLiteral("Move Area Contents"));
+          }
+          if (use_macro) undo_stack_->endMacro();
+        }
+      }
+      area_dup_spawned_ = false;
+      area_drag_duplicate_ = false;
+      area_drag_move_contents_ = true;
+      area_drag_block_ids_.clear();
+      area_drag_block_initial_.clear();
+      area_drag_ann_initial_.clear();
+      area_drag_before_routes_.clear();
+      setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+      RefreshWorldBounds();
+      RefreshAfterIncrementalEdit();
+      return;
+    }
     case DragKind::kMoveAnnotation: {
       drag_kind_ = DragKind::kNone;
       EditPayload cmd;
@@ -1309,11 +1466,49 @@ void CanvasWidget::CommitActiveDrag() {
       update();
       return;
     }
-    case DragKind::kMoveLabel:
+    case DragKind::kMoveLabel: {
       drag_kind_ = DragKind::kNone;
+      if (drag_seg_conn_id_ != 0 && !pending_dup_cmd_.signal_visuals.empty()) {
+        if (const CanvasSignalState* cur =
+                canvas_model_.FindSignal(drag_seg_conn_id_)) {
+          const CanvasSignalState& prev =
+              pending_dup_cmd_.signal_visuals.front().second;
+          if (cur->label_t != prev.label_t || cur->label_dx != prev.label_dx ||
+              cur->label_dy != prev.label_dy ||
+              cur->extra_labels != prev.extra_labels) {
+            EditPayload cmd;
+            cmd.kind = EditPayload::Kind::kModifyRoutes;
+            cmd.signal_visuals = std::move(pending_dup_cmd_.signal_visuals);
+            cmd.added_signal_visuals.emplace_back(drag_seg_conn_id_, *cur);
+            PushEditPayload(std::move(cmd),
+                            drag_duplicate_ ? QStringLiteral("Add Signal Label")
+                                            : QStringLiteral("Move Signal Label"));
+          }
+        }
+      } else if (pending_dup_cmd_.has_block_visual &&
+                 pending_dup_cmd_.pin_block_id != 0) {
+        if (const CanvasBlockState* cur =
+                canvas_model_.FindBlock(pending_dup_cmd_.pin_block_id)) {
+          if (cur->name_placement !=
+              pending_dup_cmd_.old_block_visual.name_placement) {
+            EditPayload cmd;
+            cmd.kind = EditPayload::Kind::kFormatBlocks;
+            cmd.block_visuals.emplace_back(pending_dup_cmd_.pin_block_id,
+                                           pending_dup_cmd_.old_block_visual);
+            cmd.after_block_visuals.emplace_back(pending_dup_cmd_.pin_block_id,
+                                                 *cur);
+            PushEditPayload(std::move(cmd), QStringLiteral("Move Block Label"));
+          }
+        }
+      }
+      pending_dup_cmd_ = EditPayload{};
+      drag_duplicate_ = false;
+      drag_seg_conn_id_ = 0;
+      resize_block_id_ = 0;
       setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
       update();
       return;
+    }
     case DragKind::kPan:
       drag_kind_ = DragKind::kNone;
       pan_button_ = Qt::NoButton;
@@ -1355,6 +1550,61 @@ void CanvasWidget::CancelActiveDrag() {
       update();
       return;
     case DragKind::kMoveArea:
+      if (area_dup_spawned_) {
+        for (const auto& c : pending_dup_cmd_.conns) {
+          RemoveConnectorIncremental(c.id);
+        }
+        for (const auto& b : pending_dup_cmd_.blocks) {
+          RemoveBlockIncremental(b.id);
+        }
+        canvas_model_.annotations() = pending_dup_cmd_.before_annotations;
+        pending_dup_cmd_ = EditPayload{};
+        has_pending_dup_cmd_ = false;
+        area_dup_spawned_ = false;
+        area_drag_duplicate_ = false;
+        area_drag_move_contents_ = true;
+        area_drag_block_ids_.clear();
+        area_drag_block_initial_.clear();
+        area_drag_ann_initial_.clear();
+        area_drag_before_routes_.clear();
+        selected_blocks_.clear();
+        selected_area_id_ = 0;
+        active_annotation_id_ = 0;
+        RefreshAfterIncrementalEdit();
+        return;
+      }
+      for (CanvasAnnotation& a : canvas_model_.annotations()) {
+        if (a.id == active_annotation_id_) {
+          a.rect = annotation_drag_initial_rect_;
+          continue;
+        }
+        for (const auto& init_ann : area_drag_ann_initial_) {
+          if (a.id == init_ann.first) {
+            a.rect = init_ann.second;
+            break;
+          }
+        }
+      }
+      if (!area_drag_block_initial_.empty()) {
+        std::vector<std::pair<localroute::Id, localroute::Rect>> restore_moves;
+        const auto& view_blocks = ActiveView().all_blocks();
+        for (const auto& kv : area_drag_block_initial_) {
+          if (view_blocks.count(kv.first)) restore_moves.push_back(kv);
+        }
+        ApplyBlockMovesDelta(restore_moves);
+        RestoreRoutesBatch(area_drag_before_routes_);
+        if (mode_ == RouteMode::kAsync && async_router_) {
+          async_router_->Settle();
+        }
+      }
+      area_drag_block_ids_.clear();
+      area_drag_block_initial_.clear();
+      area_drag_ann_initial_.clear();
+      area_drag_before_routes_.clear();
+      area_drag_duplicate_ = false;
+      area_drag_move_contents_ = true;
+      RefreshAfterIncrementalEdit();
+      return;
     case DragKind::kMoveAnnotation:
       for (CanvasAnnotation& a : canvas_model_.annotations()) {
         if (a.id == active_annotation_id_) {
@@ -1365,18 +1615,41 @@ void CanvasWidget::CancelActiveDrag() {
       update();
       return;
     case DragKind::kMoveLabel:
+      for (const auto& sv : pending_dup_cmd_.signal_visuals) {
+        canvas_model_.EnsureSignal(sv.first) = sv.second;
+      }
+      if (pending_dup_cmd_.has_block_visual &&
+          pending_dup_cmd_.pin_block_id != 0) {
+        canvas_model_.EnsureBlock(pending_dup_cmd_.pin_block_id,
+                                  pending_dup_cmd_.old_block_visual.name) =
+            pending_dup_cmd_.old_block_visual;
+      }
+      pending_dup_cmd_ = EditPayload{};
+      drag_duplicate_ = false;
+      drag_seg_conn_id_ = 0;
+      resize_block_id_ = 0;
       update();
       return;
     case DragKind::kMoveSubsystemPort: {
       const auto& blocks = ActiveView().all_blocks();
       const auto bit = blocks.find(move_port_block_id_);
-      if (bit != blocks.end() && mode_ == RouteMode::kSync && sync_router_) {
-        (void)sync_router_->UpdateBlockPins(
-            move_port_block_id_, bit->second.rect, move_port_old_pins_);
-        const auto ch = sync_router_->RerouteAffected({move_port_block_id_});
-        UpdateRouteCacheForIds(ch);
+      if (bit != blocks.end()) {
+        if (mode_ == RouteMode::kSync && sync_router_) {
+          (void)sync_router_->UpdateBlockPins(
+              move_port_block_id_, bit->second.rect, move_port_old_pins_);
+          const auto ch = sync_router_->RerouteAffected({move_port_block_id_});
+          UpdateRouteCacheForIds(ch);
+        } else if (mode_ == RouteMode::kAsync && async_router_) {
+          (void)async_router_->UpdateBlockPins(
+              move_port_block_id_, bit->second.rect, move_port_old_pins_);
+          async_router_->Settle();
+          std::vector<localroute::Id> changed;
+          SafePollAsync(512, &changed);
+          UpdateRouteCacheForIds(changed);
+          EnsureAsyncTimerRunning();
+        }
       }
-      update();
+      RefreshAfterIncrementalEdit();
       return;
     }
     case DragKind::kMoveSegment:

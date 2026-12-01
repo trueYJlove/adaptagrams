@@ -89,10 +89,9 @@ struct ThemeTokens {
   static constexpr std::uint32_t kCommentThroughLine = 0xFF6B7280;
   static constexpr double kCommentBadgePx = 13.0;
 
-  // Calibration #10: geometry-clipped Tunnel (grad_pin) and Line Hop (hop).
-  static constexpr double kTunnelGapRadiusPx = 5.5;
+  // Calibration #10: continuous fade Tunnel (grad_pin) and Line Hop (hop).
   static constexpr double kTunnelFadeLengthPx = 7.0;
-  static constexpr double kTunnelCornerClearancePx = 8.0;
+  static constexpr double kHopCornerClearancePx = 8.0;
   static constexpr double kLineHopRadiusPx = 6.0;
 
   // Calibration #11: bus pixel geometry, Simscape domains & sample time palette.

@@ -64,9 +64,9 @@ struct InteractionConfig {
 
   // Calibration #10: crossing mode and clipping geometry (never white masks).
   CrossStyle cross_style = CrossStyle::kTunnel;
-  double tunnel_gap_radius_px = ThemeTokens::kTunnelGapRadiusPx;
   double tunnel_fade_length_px = ThemeTokens::kTunnelFadeLengthPx;
-  double tunnel_corner_clearance_px = ThemeTokens::kTunnelCornerClearancePx;
+  // Applied exclusively to CrossStyle::kHop (kTunnel uses adaptive fade clip).
+  double hop_corner_clearance_px = ThemeTokens::kHopCornerClearancePx;
   double line_hop_radius_px = ThemeTokens::kLineHopRadiusPx;
 
   // Calibration #12: repeated paste offset and 60 Hz edge scroll curve.

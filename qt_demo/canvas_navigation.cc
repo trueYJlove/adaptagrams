@@ -31,24 +31,60 @@ void CanvasWidget::FitAll() {
 }
 
 void CanvasWidget::FitSelection() {
-  if (selected_blocks_.empty()) {
+  if (selected_blocks_.empty() && highlighted_conns_.empty() &&
+      selected_area_id_ == 0) {
     FitAll();
     return;
   }
-  const auto& blocks = ActiveView().all_blocks();
+  const auto& view = ActiveView();
+  const auto& blocks = view.all_blocks();
+  const auto& conns = view.all_conns();
   localroute::Rect bounds{std::numeric_limits<double>::max(),
                           std::numeric_limits<double>::max(),
                           std::numeric_limits<double>::lowest(),
                           std::numeric_limits<double>::lowest()};
   bool found = false;
+  auto expand_point = [&](double x, double y) {
+    found = true;
+    bounds.l = std::min(bounds.l, x);
+    bounds.t = std::min(bounds.t, y);
+    bounds.r = std::max(bounds.r, x);
+    bounds.b = std::max(bounds.b, y);
+  };
   for (localroute::Id id : selected_blocks_) {
     const auto it = blocks.find(id);
     if (it == blocks.end()) continue;
-    found = true;
-    bounds.l = std::min(bounds.l, it->second.rect.l);
-    bounds.t = std::min(bounds.t, it->second.rect.t);
-    bounds.r = std::max(bounds.r, it->second.rect.r);
-    bounds.b = std::max(bounds.b, it->second.rect.b);
+    expand_point(it->second.rect.l, it->second.rect.t);
+    expand_point(it->second.rect.r, it->second.rect.b);
+  }
+  for (localroute::Id cid : highlighted_conns_) {
+    const auto cit = conns.find(cid);
+    if (cit == conns.end()) continue;
+    const auto bit_s = blocks.find(cit->second.src);
+    const auto bit_d = blocks.find(cit->second.dst);
+    if (bit_s != blocks.end()) {
+      const localroute::Point p = PinPos(bit_s->second, cit->second.sp);
+      expand_point(p.x, p.y);
+    }
+    if (bit_d != blocks.end()) {
+      const localroute::Point p = PinPos(bit_d->second, cit->second.dp);
+      expand_point(p.x, p.y);
+    }
+    if (const auto rit = view.all_routes().find(cid);
+        rit != view.all_routes().end()) {
+      for (const localroute::Point& pt : rit->second.points) {
+        expand_point(pt.x, pt.y);
+      }
+    }
+  }
+  if (selected_area_id_ != 0) {
+    for (const CanvasAnnotation& ann : canvas_model_.annotations()) {
+      if (ann.id == selected_area_id_) {
+        expand_point(ann.rect.l, ann.rect.t);
+        expand_point(ann.rect.r, ann.rect.b);
+        break;
+      }
+    }
   }
   if (!found) {
     FitAll();
@@ -107,6 +143,19 @@ void CanvasWidget::ResetLocalView() {
   } else {
     pan_offset_ = QPointF(width() * 0.5, height() * 0.5);
   }
+  UpdateViewportPriority();
+  SyncActionBarOverlay();
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::SetZoom100Percent() {
+  const QPointF center(width() * 0.5, height() * 0.5);
+  const QPointF world_center = ScreenToWorld(center);
+  zoom_ = std::clamp(1.0, interaction_config_.minimum_zoom,
+                     interaction_config_.maximum_zoom);
+  pan_offset_ = QPointF(center.x() - world_center.x() * zoom_,
+                        center.y() - world_center.y() * zoom_);
   UpdateViewportPriority();
   SyncActionBarOverlay();
   update();
@@ -213,6 +262,7 @@ void CanvasWidget::PanViewportCenterTo(const QPointF& world_point) {
   UpdateViewportPriority();
   SyncActionBarOverlay();
   update();
+  emit StatusChanged();
 }
 
 std::vector<std::pair<localroute::Id, QString>>
@@ -392,19 +442,19 @@ bool CanvasWidget::LookUnderMask(localroute::Id block_id) {
 
 bool CanvasWidget::NavigateToParent() {
   if (navigation_stack_.empty()) return false;
+  const localroute::Id parent_page =
+      navigation_stack_.size() > 1
+          ? navigation_stack_[navigation_stack_.size() - 2]
+          : 0;
+  const auto parent = saved_pages_.find(parent_page);
+  if (parent == saved_pages_.end()) return false;
   if (nav_history_.empty()) {
     PushNavHistory();
   }
   SaveCurrentPage();
   const localroute::Id exited_page = navigation_stack_.back();
-  const localroute::Id parent_page =
-      navigation_stack_.size() > 1
-          ? navigation_stack_[navigation_stack_.size() - 2]
-          : 0;
   navigation_stack_.pop_back();
   current_page_id_ = parent_page;
-  const auto parent = saved_pages_.find(parent_page);
-  if (parent == saved_pages_.end()) return false;
   ActivatePage(*parent->second);
 
   // Sync ContentPreview blocks & internal wires from exited child page.
@@ -484,12 +534,17 @@ bool CanvasWidget::NavigateToPageIndex(int stack_depth) {
 
 bool CanvasWidget::NavigateHistoryBack() {
   if (nav_history_index_ <= 0) return false;
-  SaveCurrentPage();
-  --nav_history_index_;
+  const int target_index = nav_history_index_ - 1;
   const NavHistoryEntry target =
-      nav_history_[static_cast<std::size_t>(nav_history_index_)];
+      nav_history_[static_cast<std::size_t>(target_index)];
+  if (target.page_id != current_page_id_ &&
+      saved_pages_.find(target.page_id) == saved_pages_.end()) {
+    return false;
+  }
+  SaveCurrentPage();
   const auto page_it = saved_pages_.find(target.page_id);
   if (page_it == saved_pages_.end()) return false;
+  nav_history_index_ = target_index;
   restoring_history_ = true;
   navigation_stack_ = target.stack;
   current_page_id_ = target.page_id;
@@ -497,7 +552,10 @@ bool CanvasWidget::NavigateHistoryBack() {
   zoom_ = target.zoom;
   pan_offset_ = target.pan_offset;
   restoring_history_ = false;
+  UpdateViewportPriority();
+  SyncActionBarOverlay();
   emit BreadcrumbChanged(BuildBreadcrumb());
+  emit StatusChanged();
   update();
   return true;
 }
@@ -506,12 +564,17 @@ bool CanvasWidget::NavigateHistoryForward() {
   if (nav_history_index_ + 1 >= static_cast<int>(nav_history_.size())) {
     return false;
   }
-  SaveCurrentPage();
-  ++nav_history_index_;
+  const int target_index = nav_history_index_ + 1;
   const NavHistoryEntry target =
-      nav_history_[static_cast<std::size_t>(nav_history_index_)];
+      nav_history_[static_cast<std::size_t>(target_index)];
+  if (target.page_id != current_page_id_ &&
+      saved_pages_.find(target.page_id) == saved_pages_.end()) {
+    return false;
+  }
+  SaveCurrentPage();
   const auto page_it = saved_pages_.find(target.page_id);
   if (page_it == saved_pages_.end()) return false;
+  nav_history_index_ = target_index;
   restoring_history_ = true;
   navigation_stack_ = target.stack;
   current_page_id_ = target.page_id;
@@ -519,7 +582,10 @@ bool CanvasWidget::NavigateHistoryForward() {
   zoom_ = target.zoom;
   pan_offset_ = target.pan_offset;
   restoring_history_ = false;
+  UpdateViewportPriority();
+  SyncActionBarOverlay();
   emit BreadcrumbChanged(BuildBreadcrumb());
+  emit StatusChanged();
   update();
   return true;
 }
@@ -558,6 +624,15 @@ void CanvasWidget::InstallExternalPage(localroute::LocalOrthogonalRouter router,
   }
   for (const auto& kv : router.all_conns()) {
     next_conn_id_ = std::max(next_conn_id_, kv.first + 1);
+  }
+  for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
+    next_conn_id_ = std::max(next_conn_id_, d.id + 1);
+  }
+  for (const CanvasAnnotation& ann : canvas_model_.annotations()) {
+    next_annotation_id_ = std::max(next_annotation_id_, ann.id + 1);
+  }
+  for (const HealingPair& hp : canvas_model_.healing_pairs()) {
+    next_healing_id_ = std::max(next_healing_id_, hp.id + 1);
   }
   InstallInitialRouter(std::move(router));
   emit BreadcrumbChanged(BuildBreadcrumb());

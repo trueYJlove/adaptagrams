@@ -145,31 +145,31 @@ MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
   debug_btn->setText("Debug 视觉态 ▾");
   debug_btn->setPopupMode(QToolButton::InstantPopup);
   auto* debug_menu = new QMenu(debug_btn);
-  QAction* act_compile = debug_menu->addAction("编译视觉态 (信号线型/域/采样/徽章)");
-  act_compile->setCheckable(true);
-  QAction* act_sim = debug_menu->addAction("仿真叠加态 (Port Value Labels)");
-  act_sim->setCheckable(true);
+  act_compile_ = debug_menu->addAction("编译视觉态 (信号线型/域/采样/徽章)");
+  act_compile_->setCheckable(true);
+  act_sim_ = debug_menu->addAction("仿真叠加态 (Port Value Labels)");
+  act_sim_->setCheckable(true);
   debug_menu->addSeparator();
-  QAction* act_wide = debug_menu->addAction("Wide Nonscalar Lines");
-  act_wide->setCheckable(true);
-  act_wide->setChecked(true);
-  QAction* act_domains = debug_menu->addAction("Simscape Domains 域色");
-  act_domains->setCheckable(true);
-  act_domains->setChecked(true);
-  QAction* act_sample_txt = debug_menu->addAction("Sample Time 文本角标");
-  act_sample_txt->setCheckable(true);
-  act_sample_txt->setChecked(true);
-  QAction* act_log_tp = debug_menu->addAction("Log & Testpoint 徽章");
-  act_log_tp->setCheckable(true);
-  act_log_tp->setChecked(true);
-  QAction* act_edit_diag = debug_menu->addAction("Edit-Time 错误/警告角标");
-  act_edit_diag->setCheckable(true);
-  act_edit_diag->setChecked(true);
+  act_wide_ = debug_menu->addAction("Wide Nonscalar Lines");
+  act_wide_->setCheckable(true);
+  act_wide_->setChecked(true);
+  act_domains_ = debug_menu->addAction("Simscape Domains 域色");
+  act_domains_->setCheckable(true);
+  act_domains_->setChecked(true);
+  act_sample_txt_ = debug_menu->addAction("Sample Time 文本角标");
+  act_sample_txt_->setCheckable(true);
+  act_sample_txt_->setChecked(true);
+  act_log_tp_ = debug_menu->addAction("Log & Testpoint 徽章");
+  act_log_tp_->setCheckable(true);
+  act_log_tp_->setChecked(true);
+  act_edit_diag_ = debug_menu->addAction("Edit-Time 错误/警告角标");
+  act_edit_diag_->setCheckable(true);
+  act_edit_diag_->setChecked(true);
   debug_menu->addSeparator();
-  QAction* act_marquee = debug_menu->addAction("框选采用完全包围 (Containment)");
-  act_marquee->setCheckable(true);
-  QAction* act_hud = debug_menu->addAction("显示性能诊断 HUD");
-  act_hud->setCheckable(true);
+  act_marquee_ = debug_menu->addAction("框选采用完全包围 (Containment)");
+  act_marquee_->setCheckable(true);
+  act_hud_ = debug_menu->addAction("显示性能诊断 HUD");
+  act_hud_->setCheckable(true);
   debug_btn->setMenu(debug_menu);
   bar_layout->addWidget(debug_btn);
 
@@ -197,6 +197,7 @@ MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
   BuildDocks();
   ConnectCanvasSignals(root_canvas_);
   connect(tabs_, &QTabWidget::currentChanged, this, [this](int) {
+    SyncToolbarFromActiveCanvas();
     RebuildBreadcrumbBar();
     SyncInspectorFromSelection();
     UpdateStatusSummary();
@@ -226,33 +227,33 @@ MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
   connect(auto_route_btn_, &QPushButton::clicked, this,
           [this]() { active_canvas()->AutoRouteSelection(); });
 
-  connect(act_compile, &QAction::toggled, this, [this](bool on) {
+  connect(act_compile_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetCompilationVisualPreviewEnabled(on);
   });
-  connect(act_sim, &QAction::toggled, this, [this](bool on) {
+  connect(act_sim_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetSimulationVisualPreviewEnabled(on);
   });
-  connect(act_wide, &QAction::toggled, this, [this](bool on) {
+  connect(act_wide_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetWideLinesPreviewEnabled(on);
   });
-  connect(act_domains, &QAction::toggled, this, [this](bool on) {
+  connect(act_domains_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetSimscapeDomainsColorEnabled(on);
   });
-  connect(act_sample_txt, &QAction::toggled, this, [this](bool on) {
+  connect(act_sample_txt_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetSampleTimeTextPreviewEnabled(on);
   });
-  connect(act_log_tp, &QAction::toggled, this, [this](bool on) {
+  connect(act_log_tp_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetLogAndTestpointOverlayEnabled(on);
   });
-  connect(act_edit_diag, &QAction::toggled, this, [this](bool on) {
+  connect(act_edit_diag_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetEditTimeDiagnosticsEnabled(on);
   });
-  connect(act_marquee, &QAction::toggled, this, [this](bool on) {
+  connect(act_marquee_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetMarqueeSelectionPolicy(
         on ? MarqueeSelectionPolicy::kContainment
            : MarqueeSelectionPolicy::kIntersection);
   });
-  connect(act_hud, &QAction::toggled, this, [this](bool on) {
+  connect(act_hud_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetHudVisible(on);
   });
 
@@ -275,6 +276,44 @@ CanvasWidget* MainWindow::active_canvas() const {
     }
   }
   return root_canvas_;
+}
+
+void MainWindow::SyncToolbarFromActiveCanvas() {
+  CanvasWidget* c = active_canvas();
+  if (!c) return;
+  if (mode_combo_) {
+    const QSignalBlocker blocker(mode_combo_);
+    const int idx = mode_combo_->findData(static_cast<int>(c->route_mode()));
+    if (idx >= 0) mode_combo_->setCurrentIndex(idx);
+  }
+  if (nudging_check_) {
+    const QSignalBlocker blocker(nudging_check_);
+    nudging_check_->setChecked(c->enable_channel_nudging());
+  }
+  if (highlight_fallback_check_) {
+    const QSignalBlocker blocker(highlight_fallback_check_);
+    highlight_fallback_check_->setChecked(c->highlight_fallback());
+  }
+  if (wheel_zoom_check_) {
+    const QSignalBlocker blocker(wheel_zoom_check_);
+    wheel_zoom_check_->setChecked(c->scroll_wheel_controls_zoom());
+  }
+  auto sync_action = [](QAction* act, bool val) {
+    if (!act) return;
+    const QSignalBlocker blocker(act);
+    act->setChecked(val);
+  };
+  sync_action(act_compile_, c->compilation_visual_preview_enabled());
+  sync_action(act_sim_, c->simulation_visual_preview_enabled());
+  sync_action(act_wide_, c->wide_lines_preview_enabled());
+  sync_action(act_domains_, c->simscape_domains_color_enabled());
+  sync_action(act_sample_txt_, c->sample_time_text_preview_enabled());
+  sync_action(act_log_tp_, c->log_testpoint_overlay_enabled());
+  sync_action(act_edit_diag_, c->edit_time_diagnostics_enabled());
+  sync_action(act_marquee_,
+              c->marquee_selection_policy() ==
+                  MarqueeSelectionPolicy::kContainment);
+  sync_action(act_hud_, c->hud_visible());
 }
 
 void MainWindow::ConnectCanvasSignals(CanvasWidget* c) {
@@ -408,9 +447,9 @@ void MainWindow::BuildDocks() {
   auto* tips = new QLabel(
       "画布快捷键:\n"
       "• Space 短按 Fit / 长按 Minimap / 拖平移\n"
-      "• 双击空白 / 连按两次 Ctrl+. 唤起 Quick Insert\n"
+      "• Ctrl+. / 连按两次 唤起 Quick Insert（或双击空白）\n"
       "• 悬停端口拖线 / 右键拖线或 Ctrl+拖线分叉\n"
-      "• M 切换选区模式 / ? 折叠 Hints / Shift+? 文档\n"
+      "• M 切换选区模式 / ? 折叠 Hints / F1 或 Ctrl+Shift+? 文档\n"
       "• Ctrl+R/I 旋转翻转 / Ctrl+G 建子系统 / Esc 返回",
       panel);
   tips->setWordWrap(true);

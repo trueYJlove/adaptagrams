@@ -33,7 +33,7 @@ inline bool IsSemanticShowNameShape(BlockShape shape) {
          shape == BlockShape::kFrom;
 }
 
-enum class NamePlacement { kAbove, kBelow };
+enum class NamePlacement { kAbove, kBelow, kLeft, kRight };
 enum class SignalType {
   kScalar,
   kWide,
@@ -154,6 +154,7 @@ struct CanvasDanglingSignal {
   bool attached_at_start = true;
   bool healing_prompt = false;
   bool is_output_free_end = true;
+  bool is_branch_anchor = false;
 };
 
 struct HealingPair {
@@ -184,6 +185,7 @@ struct Viewmark {
   std::string name;
   bool is_model = false;
   localroute::Id page_id = 0;
+  std::vector<localroute::Id> navigation_stack;
   double zoom = 1.0;
   double pan_x = 0.0;
   double pan_y = 0.0;

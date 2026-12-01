@@ -110,13 +110,15 @@ bool CanvasWidget::HitTestDanglingEndpoint(
     }
     localroute::Point free_end =
         d.attached_at_start ? d.points.back() : d.points.front();
-    const auto bit = blocks.find(d.attached_block_id);
-    if (bit != blocks.end()) {
-      const localroute::Point pin = PinPos(bit->second, d.attached_pin_id);
-      const localroute::Point anchor =
-          d.attached_at_start ? d.points.front() : d.points.back();
-      free_end.x += (pin.x - anchor.x);
-      free_end.y += (pin.y - anchor.y);
+    if (!d.is_branch_anchor) {
+      const auto bit = blocks.find(d.attached_block_id);
+      if (bit != blocks.end()) {
+        const localroute::Point pin = PinPos(bit->second, d.attached_pin_id);
+        const localroute::Point anchor =
+            d.attached_at_start ? d.points.front() : d.points.back();
+        free_end.x += (pin.x - anchor.x);
+        free_end.y += (pin.y - anchor.y);
+      }
     }
     const QPointF sp = WorldToScreen(QPointF(free_end.x, free_end.y));
     const QPointF delta = sp - screen_pos;
@@ -141,13 +143,15 @@ bool CanvasWidget::HitTestDanglingSignal(
     if (d.points.size() < 2) continue;
     double dx_shift = 0.0;
     double dy_shift = 0.0;
-    const auto bit = blocks.find(d.attached_block_id);
-    if (bit != blocks.end()) {
-      const localroute::Point pin = PinPos(bit->second, d.attached_pin_id);
-      const localroute::Point anchor =
-          d.attached_at_start ? d.points.front() : d.points.back();
-      dx_shift = pin.x - anchor.x;
-      dy_shift = pin.y - anchor.y;
+    if (!d.is_branch_anchor) {
+      const auto bit = blocks.find(d.attached_block_id);
+      if (bit != blocks.end()) {
+        const localroute::Point pin = PinPos(bit->second, d.attached_pin_id);
+        const localroute::Point anchor =
+            d.attached_at_start ? d.points.front() : d.points.back();
+        dx_shift = pin.x - anchor.x;
+        dy_shift = pin.y - anchor.y;
+      }
     }
     for (std::size_t j = 1; j < d.points.size(); ++j) {
       const QPointF a = WorldToScreen(
@@ -608,9 +612,11 @@ bool CanvasWidget::HitTestBlockNameLabel(const QPointF& screen_pos,
     return false;
   }
   const QPointF world = ScreenToWorld(screen_pos);
-  const localroute::Rect probe{world.x() - 40.0, world.y() - 30.0,
-                               world.x() + 40.0, world.y() + 30.0};
+  const localroute::Rect probe{world.x() - 120.0, world.y() - 40.0,
+                               world.x() + 120.0, world.y() + 40.0};
   const auto& view = ActiveView();
+  QFont name_font(QStringLiteral("Arial"), 9);
+  const QFontMetricsF fm(name_font);
   for (localroute::Id id : view.QueryBlocks(probe)) {
     const bool selected = selected_blocks_.count(id) != 0;
     const bool hovered = hover_block_id_ == id;
@@ -618,14 +624,37 @@ bool CanvasWidget::HitTestBlockNameLabel(const QPointF& screen_pos,
       continue;
     }
     const CanvasBlockState* visual = canvas_model_.FindBlock(id);
+    if (!visual) continue;
     const localroute::Rect& r = view.block(id).rect;
-    const QRectF sr(WorldToScreen(QPointF(r.l, r.t)),
-                    WorldToScreen(QPointF(r.r, r.b)));
-    const QRectF label_rect =
-        visual->name_placement == NamePlacement::kAbove
-            ? QRectF(sr.left() - 28.0, sr.top() - 20.0, sr.width() + 56.0, 18.0)
-            : QRectF(sr.left() - 28.0, sr.bottom() + 2.0, sr.width() + 56.0, 18.0);
-    if (label_rect.contains(screen_pos)) {
+    const QString name_text = QString::fromUtf8(visual->name.c_str());
+    const double tw = std::max(12.0, fm.horizontalAdvance(name_text));
+    const double th = std::max(12.0, fm.height());
+    const double cx = (r.l + r.r) * 0.5;
+    const double cy = (r.t + r.b) * 0.5;
+    QRectF world_label;
+    switch (visual->name_placement) {
+      case NamePlacement::kAbove:
+        world_label = QRectF(cx - tw * 0.5 - 4.0, r.t - 2.0 - th - 2.0,
+                             tw + 8.0, th + 4.0);
+        break;
+      case NamePlacement::kBelow:
+        world_label =
+            QRectF(cx - tw * 0.5 - 4.0, r.b + 2.0, tw + 8.0, th + 4.0);
+        break;
+      case NamePlacement::kLeft:
+        world_label = QRectF(r.l - 4.0 - tw - 8.0, cy - th * 0.5 - 2.0,
+                             tw + 8.0, th + 4.0);
+        break;
+      case NamePlacement::kRight:
+        world_label =
+            QRectF(r.r + 4.0, cy - th * 0.5 - 2.0, tw + 8.0, th + 4.0);
+        break;
+    }
+    const QRectF screen_label = QRectF(WorldToScreen(world_label.topLeft()),
+                                       WorldToScreen(world_label.bottomRight()))
+                                    .normalized()
+                                    .adjusted(-3.0, -3.0, 3.0, 3.0);
+    if (screen_label.contains(screen_pos)) {
       if (out_block_id) *out_block_id = id;
       return true;
     }

@@ -2,11 +2,13 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QDateTime>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMessageBox>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QTableWidget>
 #include <QHeaderView>
 #include <QTimer>
@@ -271,8 +273,8 @@ void QuickInsertPopup::PopulateCatalog() {
   add_action(QStringLiteral("create_area"), QStringLiteral("Create Area"),
              QStringLiteral("Create a background Area container."));
   add_action(QStringLiteral("arrange_system"),
-             QStringLiteral("Arrange System Automatically (Ctrl+Shift+A)"),
-             QStringLiteral("Auto-route and tidy diagram connections."));
+             QStringLiteral("Re-route All Lines (Ctrl+Shift+A)"),
+             QStringLiteral("Auto-route and tidy all diagram connections."));
   add_action(QStringLiteral("fit_to_view"),
              QStringLiteral("Fit Diagram to Window (Space)"),
              QStringLiteral("Zoom to fit all blocks in the current view."));
@@ -280,10 +282,11 @@ void QuickInsertPopup::PopulateCatalog() {
 
 void QuickInsertPopup::OpenAt(const QPoint& pos, const QRect& host_bounds,
                               bool contextual_dangling,
-                              bool dangling_expects_sink) {
+                              bool dangling_expects_sink, int initial_tab) {
   contextual_dangling_ = contextual_dangling;
   dangling_expects_sink_ = dangling_expects_sink;
-  tabs_->setCurrentIndex(0);
+  tabs_->setCurrentIndex(std::clamp(initial_tab, 0, 1));
+  last_ctrl_period_ms_ = QDateTime::currentMSecsSinceEpoch();
   search_edit_->clear();
   RefreshList();
   const int x = std::clamp(pos.x(), 8, std::max(8, host_bounds.width() - width() - 8));
@@ -341,7 +344,7 @@ void QuickInsertPopup::RefreshList() {
     list_->setCurrentRow(0);
   } else {
     details_label_->setText(
-        query.isEmpty()
+        (actions_only || query.isEmpty())
             ? QStringLiteral("No matching items.")
             : QString("Press Enter to create block \"%1\".").arg(search_edit_->text()));
   }
@@ -364,7 +367,7 @@ void QuickInsertPopup::AcceptCurrent() {
   }
   const QString raw = search_edit_->text().trimmed();
   hide();
-  if (raw.isEmpty()) {
+  if (raw.isEmpty() || tabs_->currentIndex() == 1) {
     emit Cancelled();
     return;
   }
@@ -383,6 +386,17 @@ bool QuickInsertPopup::eventFilter(QObject* watched, QEvent* event) {
   if ((watched == search_edit_ || watched == list_) &&
       event->type() == QEvent::KeyPress) {
     auto* key = static_cast<QKeyEvent*>(event);
+    if ((key->modifiers() & Qt::ControlModifier) &&
+        key->key() == Qt::Key_Period) {
+      const qint64 now = QDateTime::currentMSecsSinceEpoch();
+      if (now - last_ctrl_period_ms_ <= 450) {
+        tabs_->setCurrentIndex(0);
+      } else {
+        tabs_->setCurrentIndex((tabs_->currentIndex() + 1) % 2);
+      }
+      last_ctrl_period_ms_ = now;
+      return true;
+    }
     if (key->key() == Qt::Key_Escape) {
       hide();
       emit Cancelled();
@@ -435,8 +449,9 @@ HintsPanelWidget::HintsPanelWidget(QWidget* parent) : QFrame(parent) {
   title_label_ = new QLabel(this);
   title_label_->setObjectName(QStringLiteral("hintsTitle"));
   help_btn_ = new QToolButton(this);
-  help_btn_->setText(QStringLiteral("Shift+?"));
-  help_btn_->setToolTip(QStringLiteral("Open complete shortcuts reference"));
+  help_btn_->setText(QStringLiteral("F1"));
+  help_btn_->setToolTip(
+      QStringLiteral("Open complete shortcuts reference (F1 / Ctrl+Shift+?)"));
   toggle_btn_ = new QToolButton(this);
   toggle_btn_->setText(QStringLiteral("?"));
   toggle_btn_->setToolTip(QStringLiteral("Toggle Hints Panel (?)"));
@@ -687,6 +702,7 @@ FloatingActionBarWidget::FloatingActionBarWidget(QWidget* parent)
     }
   });
   connect(ellipsis_btn_, &QToolButton::clicked, this, [this]() {
+    CancelTimers();
     expanded_ = !expanded_;
     buttons_host_->setVisible(expanded_);
     adjustSize();
@@ -701,12 +717,13 @@ void FloatingActionBarWidget::Configure(TargetKind kind, bool expanded,
                                         bool is_logged) {
   kind_ = kind;
   expanded_ = expanded;
+  auto* layout = qobject_cast<QHBoxLayout*>(buttons_host_->layout());
   for (QToolButton* b : action_buttons_) {
+    if (layout) layout->removeWidget(b);
+    b->hide();
     b->deleteLater();
   }
   action_buttons_.clear();
-
-  auto* layout = qobject_cast<QHBoxLayout*>(buttons_host_->layout());
   auto add_btn = [&](const QString& label, const QString& tip,
                      const QString& id) {
     auto* btn = new QToolButton(buttons_host_);
@@ -912,8 +929,9 @@ ShortcutsHelpDialog::ShortcutsHelpDialog(QWidget* parent) : QDialog(parent) {
       {"Wiring", "4 Branch Gestures", "Ctrl+Drag / Right-Drag / Input->Wire / Sel+Ctrl+Click"},
       {"Wiring", "Auto-connect / Bypass Snap", "Ctrl+Click target / Alt (drag)"},
       {"Wiring", "Preserve Alignment toggle", "Hold Space while moving >=3-port block"},
-      {"Editing", "Quick Insert / Block Name / Param", "2x Ctrl+. (Dbl-Click) / F2 / Alt+Enter"},
-      {"Editing", "Create Subsystem / Auto-arrange", "Ctrl+G / Ctrl+Shift+A"},
+      {"Editing", "Quick Insert (Actions / Blocks)", "Ctrl+. / 2x Ctrl+. or Dbl-Click / F2 / Alt+Enter"},
+      {"Editing", "Create Subsystem / Re-route All", "Ctrl+G / Ctrl+Shift+A"},
+      {"Help", "Toggle Hints Panel / Shortcuts Help", "? / F1 or Ctrl+Shift+?"},
       {"Trace/Debug", "Clear Highlighting / Step", "Ctrl+Shift+H / F10, F11"},
   };
   table->setRowCount(static_cast<int>(rows.size()));
@@ -1031,6 +1049,10 @@ void PortValuePopover::ShowSignal(
     const QPoint& pos, const QRect& host_bounds) {
   leaves_ = leaves;
   header_label_->setText(title);
+  {
+    const QSignalBlocker blocker(search_edit_);
+    search_edit_->clear();
+  }
   search_edit_->setVisible(!leaves.empty());
   list_->clear();
   if (leaves.empty()) {

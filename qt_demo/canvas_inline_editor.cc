@@ -1,3 +1,4 @@
+#include <QFocusEvent>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QPlainTextEdit>
@@ -67,7 +68,8 @@ void CanvasWidget::BeginInlineEdit(EditPayload::TextTarget target,
 }
 
 void CanvasWidget::BeginQuickInsert(const QPointF& screen_position,
-                                    localroute::Id dangling_id) {
+                                    localroute::Id dangling_id,
+                                    int initial_tab) {
   CancelInlineEdit();
   quick_insert_screen_position_ = screen_position;
   quick_insert_dangling_id_ = dangling_id;
@@ -85,7 +87,7 @@ void CanvasWidget::BeginQuickInsert(const QPointF& screen_position,
   }
   if (quick_insert_popup_) {
     quick_insert_popup_->OpenAt(screen_position.toPoint(), rect(), contextual,
-                                expects_sink);
+                                expects_sink, initial_tab);
   }
 }
 
@@ -121,6 +123,10 @@ bool CanvasWidget::eventFilter(QObject* watched, QEvent* event) {
       return false;
     }
     if (event->type() == QEvent::FocusOut) {
+      const auto* fe = static_cast<const QFocusEvent*>(event);
+      if (fe && fe->reason() == Qt::PopupFocusReason) {
+        return false;
+      }
       CommitInlineEdit();
     }
   }
@@ -164,7 +170,20 @@ void CanvasWidget::CommitInlineEdit() {
     update();
     return;
   }
+  if (target == EditPayload::TextTarget::kBlockName ||
+      target == EditPayload::TextTarget::kBlockParameter) {
+    if (const CanvasBlockState* prev = canvas_model_.FindBlock(object_id)) {
+      command.old_block_visual = *prev;
+    }
+  }
   ApplyTextEdit(command, true);
+  if (target == EditPayload::TextTarget::kBlockName ||
+      target == EditPayload::TextTarget::kBlockParameter) {
+    if (const CanvasBlockState* updated = canvas_model_.FindBlock(object_id)) {
+      command.new_block_visual = *updated;
+      command.has_block_visual = true;
+    }
+  }
   PushEditPayload(std::move(command), QStringLiteral("Edit Text"));
   RefreshAfterIncrementalEdit();
 }
@@ -200,27 +219,37 @@ void CanvasWidget::ApplyTextEdit(const EditPayload& command,
     case EditPayload::TextTarget::kBlockName:
       if (CanvasBlockState* block =
               canvas_model_.FindBlock(command.text_object_id)) {
-        block->name = text;
-        block->generated_name = false;
-        block->manually_renamed = true;
-        block->force_show_name = true;
+        if (command.has_block_visual) {
+          *block = use_new_text ? command.new_block_visual
+                                : command.old_block_visual;
+        } else {
+          block->name = text;
+          block->generated_name = false;
+          block->manually_renamed = true;
+          block->force_show_name = true;
+        }
       }
       break;
     case EditPayload::TextTarget::kBlockParameter:
       if (CanvasBlockState* block =
               canvas_model_.FindBlock(command.text_object_id)) {
-        block->main_parameter = text;
-        if (block->shape == BlockShape::kGoto ||
-            block->shape == BlockShape::kFrom) {
-          block->tag = text;
-        } else if (block->shape == BlockShape::kInBusElement ||
-                   block->shape == BlockShape::kOutBusElement) {
-          const QString full = FromUtf8(text);
-          const int dot = full.indexOf('.');
-          if (dot > 0) {
-            block->tag = ToUtf8(full.left(dot));
-            block->port_labels = {
-                {0, ToUtf8(full.left(dot)), ToUtf8(full.mid(dot + 1)), true}};
+        if (command.has_block_visual) {
+          *block = use_new_text ? command.new_block_visual
+                                : command.old_block_visual;
+        } else {
+          block->main_parameter = text;
+          if (block->shape == BlockShape::kGoto ||
+              block->shape == BlockShape::kFrom) {
+            block->tag = text;
+          } else if (block->shape == BlockShape::kInBusElement ||
+                     block->shape == BlockShape::kOutBusElement) {
+            const QString full = FromUtf8(text);
+            const int dot = full.indexOf('.');
+            if (dot > 0) {
+              block->tag = ToUtf8(full.left(dot));
+              block->port_labels = {
+                  {0, ToUtf8(full.left(dot)), ToUtf8(full.mid(dot + 1)), true}};
+            }
           }
         }
       }

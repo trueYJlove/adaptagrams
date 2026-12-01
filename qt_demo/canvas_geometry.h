@@ -92,27 +92,32 @@ inline bool IsInputPinSide(PinSide side) {
 
 inline std::vector<localroute::Pin> BuildPinsForCounts(int left, int right,
                                                        int top, int bottom) {
+  left = std::max(0, left);
+  right = std::max(0, right);
+  top = std::max(0, top);
+  bottom = std::max(0, bottom);
+  auto make_pin_id = [](int side_idx, int base, int i) -> localroute::Id {
+    return i < 100 ? static_cast<localroute::Id>(base + i)
+                   : static_cast<localroute::Id>(10000 + side_idx * 1000 + i);
+  };
   std::vector<localroute::Pin> pins;
   pins.reserve(static_cast<std::size_t>(left + right + top + bottom));
   for (int i = 0; i < left; ++i) {
     const double fraction = (2.0 * i + 1.0) / (2.0 * left);
-    pins.push_back({static_cast<localroute::Id>(100 + i), 0.0, fraction,
-                    localroute::kLeft});
+    pins.push_back({make_pin_id(0, 100, i), 0.0, fraction, localroute::kLeft});
   }
   for (int i = 0; i < right; ++i) {
     const double fraction = (2.0 * i + 1.0) / (2.0 * right);
-    pins.push_back({static_cast<localroute::Id>(200 + i), 1.0, fraction,
-                    localroute::kRight});
+    pins.push_back(
+        {make_pin_id(1, 200, i), 1.0, fraction, localroute::kRight});
   }
   for (int i = 0; i < top; ++i) {
     const double fraction = (2.0 * i + 1.0) / (2.0 * top);
-    pins.push_back(
-        {static_cast<localroute::Id>(300 + i), fraction, 0.0, localroute::kUp});
+    pins.push_back({make_pin_id(2, 300, i), fraction, 0.0, localroute::kUp});
   }
   for (int i = 0; i < bottom; ++i) {
     const double fraction = (2.0 * i + 1.0) / (2.0 * bottom);
-    pins.push_back({static_cast<localroute::Id>(400 + i), fraction, 1.0,
-                    localroute::kDown});
+    pins.push_back({make_pin_id(3, 400, i), fraction, 1.0, localroute::kDown});
   }
   return pins;
 }

@@ -75,6 +75,7 @@ void CanvasModel::Clear() {
   hierarchy_.clear();
   dangling_signals_.clear();
   healing_pairs_.clear();
+  viewmarks_.clear();
   next_z_order_ = 1;
 }
 

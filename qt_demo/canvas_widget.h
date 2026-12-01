@@ -65,12 +65,33 @@ class CanvasWidget : public QWidget {
   void SetEnableChannelNudging(bool enabled);
   void SetHighlightFallback(bool enabled);
   void SetCompilationVisualPreviewEnabled(bool enabled);
+  bool compilation_visual_preview_enabled() const {
+    return compilation_visual_preview_enabled_;
+  }
   void SetSimulationVisualPreviewEnabled(bool enabled);
+  bool simulation_visual_preview_enabled() const {
+    return simulation_visual_preview_enabled_;
+  }
   void SetWideLinesPreviewEnabled(bool enabled);
+  bool wide_lines_preview_enabled() const {
+    return wide_lines_preview_enabled_;
+  }
   void SetSampleTimeTextPreviewEnabled(bool enabled);
+  bool sample_time_text_preview_enabled() const {
+    return sample_time_text_preview_enabled_;
+  }
   void SetLogAndTestpointOverlayEnabled(bool enabled);
+  bool log_testpoint_overlay_enabled() const {
+    return log_testpoint_overlay_enabled_;
+  }
   void SetEditTimeDiagnosticsEnabled(bool enabled);
+  bool edit_time_diagnostics_enabled() const {
+    return edit_time_diagnostics_enabled_;
+  }
   void SetSimscapeDomainsColorEnabled(bool enabled);
+  bool simscape_domains_color_enabled() const {
+    return simscape_domains_color_enabled_;
+  }
   void SetHudVisible(bool visible);
   bool hud_visible() const { return hud_visible_; }
   void SetScrollWheelControlsZoom(bool enabled);
@@ -91,6 +112,7 @@ class CanvasWidget : public QWidget {
   void FitAll();
   void FitSelection();
   void ResetLocalView();
+  void SetZoom100Percent();
   bool ExportViewportSvg(const QString& path) const;
   bool Undo();
   bool Redo();
@@ -531,7 +553,8 @@ class CanvasWidget : public QWidget {
   CanvasDanglingSignal MakeDanglingSignal(const localroute::Conn& conn,
                                           bool attached_is_source,
                                           bool healing_prompt);
-  void CreateDanglingFromDrag(const PinHit& src, const QPointF& end_world);
+  void CreateDanglingFromDrag(const PinHit& src, const QPointF& end_world,
+                              bool is_branch_anchor = false);
   void DisconnectBoundaryWiresForShift();
   void CreateHealingPairsForDeletedBlock(
       localroute::Id block_id, const std::vector<localroute::Conn>& conns,
@@ -581,7 +604,8 @@ class CanvasWidget : public QWidget {
                        const QPointF& screen_position,
                        const std::string& current_text, bool multiline = false);
   void BeginQuickInsert(const QPointF& screen_position,
-                        localroute::Id dangling_id = 0);
+                        localroute::Id dangling_id = 0,
+                        int initial_tab = 0);
   void CommitInlineEdit();
   void CancelInlineEdit();
   void ApplyTextEdit(const EditPayload& command, bool use_new_text);
@@ -607,6 +631,7 @@ class CanvasWidget : public QWidget {
   bool log_testpoint_overlay_enabled_ = true;
   bool edit_time_diagnostics_enabled_ = true;
   bool simscape_domains_color_enabled_ = true;
+  bool modern_theme_enabled_ = true;
   bool hud_visible_ = false;
   bool channel_nudging_ = true;
   bool highlight_fallback_ = false;
@@ -645,10 +670,16 @@ class CanvasWidget : public QWidget {
   QPointF pan_offset_{40.0, 40.0};
 
   DragKind drag_kind_ = DragKind::kNone;
+  Qt::MouseButton drag_button_ = Qt::NoButton;
   Qt::MouseButton pan_button_ = Qt::NoButton;
+  bool right_drag_exceeded_ = false;
   bool space_pressed_ = false;
   bool space_gesture_consumed_ = false;
   bool shift_at_press_ = false;
+  bool shift_click_toggle_pending_ = false;
+  localroute::Id shift_click_block_ = 0;
+  bool minimap_pan_has_offset_ = false;
+  QPointF minimap_pan_grab_offset_world_;
   int axis_lock_ = 0;
   double snapped_lock_x_ = 0.0;
   double snapped_lock_y_ = 0.0;
@@ -678,6 +709,14 @@ class CanvasWidget : public QWidget {
   localroute::Id selected_area_id_ = 0;
   localroute::Id active_annotation_id_ = 0;
   localroute::Rect annotation_drag_initial_rect_{};
+  std::vector<localroute::Id> area_drag_block_ids_;
+  std::unordered_map<localroute::Id, localroute::Rect> area_drag_block_initial_;
+  std::vector<std::pair<localroute::Id, localroute::Rect>> area_drag_ann_initial_;
+  std::vector<std::pair<localroute::Id, localroute::Route>> area_drag_before_routes_;
+  bool area_drag_move_contents_ = true;
+  bool area_drag_duplicate_ = false;
+  bool area_dup_spawned_ = false;
+  std::vector<Viewmark> viewmarks_;
   std::unordered_set<localroute::Id> highlighted_conns_;
   std::unordered_set<localroute::Id> selected_dangling_ids_;
   localroute::Id click_selected_candidate_block_ = 0;

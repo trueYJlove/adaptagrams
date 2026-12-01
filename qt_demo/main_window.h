@@ -38,6 +38,7 @@ class MainWindow : public QMainWindow {
  private:
   CanvasWidget* active_canvas() const;
   void ConnectCanvasSignals(CanvasWidget* c);
+  void SyncToolbarFromActiveCanvas();
   void BuildDocks();
 
   QTabWidget* tabs_ = nullptr;
@@ -57,6 +58,15 @@ class MainWindow : public QMainWindow {
   QCheckBox* wheel_zoom_check_ = nullptr;
   QPushButton* undo_btn_ = nullptr;
   QPushButton* redo_btn_ = nullptr;
+  QAction* act_compile_ = nullptr;
+  QAction* act_sim_ = nullptr;
+  QAction* act_wide_ = nullptr;
+  QAction* act_domains_ = nullptr;
+  QAction* act_sample_txt_ = nullptr;
+  QAction* act_log_tp_ = nullptr;
+  QAction* act_edit_diag_ = nullptr;
+  QAction* act_marquee_ = nullptr;
+  QAction* act_hud_ = nullptr;
 
   // Inspector controls
   QLabel* sel_title_label_ = nullptr;
