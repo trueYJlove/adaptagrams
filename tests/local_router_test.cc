@@ -206,7 +206,7 @@ void TestOverlap() {
     CHECK((rt.points[1] == Point{44.0, 20.0}));
   }
 
-  // Overlapping Right -> Left reversed blocks: Simulink outer-loop fallback.
+  // Overlapping Right -> Left reversed blocks: outer-loop fallback.
   {
     LocalOrthogonalRouter ov;
     const Rect r1{100.0, 0.0, 180.0, 60.0};

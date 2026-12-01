@@ -172,9 +172,9 @@ double ComputeTerminalBufferFromIndex(
   return buf;
 }
 
-std::vector<Point> MakeSimulinkFallback(Point a, Point b, const Block& src,
-                                        const Block& dst, const Pin& sp,
-                                        const Pin& dp, const Config& cfg) {
+std::vector<Point> MakeOuterLoopFallback(Point a, Point b, const Block& src,
+                                         const Block& dst, const Pin& sp,
+                                         const Pin& dp, const Config& cfg) {
   if (a == b) {
     return {a, b};
   }
@@ -837,7 +837,7 @@ Route LocalOrthogonalRouter::SolveOne(
     out.outcome = Outcome::kCoincidentPins;
     return out;
   }
-  out.points = MakeSimulinkFallback(a, b, src, dst, sp, dp, cfg_);
+  out.points = MakeOuterLoopFallback(a, b, src, dst, sp, dp, cfg_);
   out.status = Status::kDisplayOnly;
   Profile* profile = cfg_.profile ? &out.profile : nullptr;
   auto query = [&](Rect rect) {

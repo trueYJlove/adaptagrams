@@ -3,9 +3,9 @@
 
 #include <cstdint>
 
-// Simulink R2023b-R2025b light editor theme (EditorModernTheme = "on")
-// reference design tokens. All [工程参考值] visual constants live here with
-// explicit Calibration #1-#12 indices matching docs/simulink_canvas_ui_spec.md.
+// Modern light editor theme (EditorModernTheme = "on") reference design
+// tokens. All engineering calibration constants live here with explicit
+// Calibration #1-#12 indices.
 struct ThemeTokens {
   // Calibration #1: selection outline, glow, reference brackets, focus & handles.
   static constexpr std::uint32_t kSelection = 0xFF3399FF;
@@ -122,7 +122,7 @@ struct ThemeTokens {
   static constexpr double kEdgeScrollMinPxPerFrame = 4.0;
   static constexpr double kEdgeScrollMaxPxPerFrame = 24.0;
 
-  // Core light-theme surface & state colors (Simulink R2023b-R2025b).
+  // Core light-theme surface & state colors.
   static constexpr std::uint32_t kCanvasBackground = 0xFFFFFFFF;
   static constexpr std::uint32_t kTraceDimVeil = 0x40808080;  // rgba(128,128,128,0.25)
   static constexpr std::uint32_t kBlockFill = 0xFFFFFFFF;

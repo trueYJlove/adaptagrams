@@ -1,4 +1,4 @@
-# Local Orthogonal Router (Simulink-Scale C++17 Routing Engine)
+# Local Orthogonal Router (Large-Scale C++17 Routing Engine)
 
 > 权威架构、算法与 API 说明请参阅 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**；协作与工程规范请参阅 **[AGENTS.md](AGENTS.md)**。
 
@@ -34,7 +34,7 @@
 │   └── run_benchmark.py
 └── qt_demo/                           # 基于 Qt Widgets 视口裁剪 + LOD 的万级交互画布
     ├── CMakeLists.txt
-    ├── library_widget.h / .cc         # 可拖拽 Simulink 风格图元库浏览器
+    ├── library_widget.h / .cc         # 可拖拽框图图元库浏览器
     ├── canvas_widget.h / .cc
     ├── main_window.h / .cc
     └── main.cc

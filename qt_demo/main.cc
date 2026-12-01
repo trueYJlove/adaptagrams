@@ -820,7 +820,7 @@ int main(int argc, char* argv[]) {
     const double async_box20_route_ms = canvas->last_route_ms();
     const double async_box20_paint_ms = canvas->last_paint_ms();
 
-    // Exercise Simulink gap crossing fade rendering.
+    // Exercise gap crossing fade rendering.
     canvas->render(&scratch);
 
     canvas->FitAll();

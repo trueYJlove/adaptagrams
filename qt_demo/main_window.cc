@@ -18,7 +18,7 @@
 
 MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
     : QMainWindow(parent) {
-  setWindowTitle("Local Orthogonal Router - Simulink Canvas UI & Routing");
+  setWindowTitle("Local Orthogonal Router - Block Diagram Canvas & Routing");
   resize(1480, 900);
 
   auto* central_host = new QWidget(this);
@@ -26,7 +26,7 @@ MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
   central_vbox->setContentsMargins(0, 0, 0, 0);
   central_vbox->setSpacing(0);
 
-  // Explorer Bar with clickable Simulink hierarchy breadcrumb path.
+  // Explorer Bar with clickable hierarchy breadcrumb path.
   explorer_bar_ = new QWidget(central_host);
   explorer_bar_->setFixedHeight(30);
   explorer_bar_->setStyleSheet(
@@ -97,7 +97,7 @@ MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
   scale_combo_ = new QComboBox(bar_host);
   scale_combo_->setMinimumWidth(168);
   scale_combo_->addItem("0 模块 (空白画布)", 0);
-  scale_combo_->addItem("Simulink 建模全特性演示", -3);
+  scale_combo_->addItem("画布建模全特性演示", -3);
   scale_combo_->addItem("预设: B1-B2 10线平行对连", -1);
   scale_combo_->addItem("预设: B9/B3/B8 级联布线", -2);
   scale_combo_->addItem("1,000 模块 (2k 线)", 1000);
@@ -352,7 +352,7 @@ void MainWindow::OnOpenSubsystemInNewWindow(localroute::Id block_id) {
 }
 
 void MainWindow::BuildDocks() {
-  lib_dock_ = new QDockWidget("Simulink 图元库", this);
+  lib_dock_ = new QDockWidget("图元库", this);
   lib_dock_->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
   lib_dock_->setFeatures(QDockWidget::DockWidgetMovable |
                          QDockWidget::DockWidgetFloatable |
@@ -406,7 +406,7 @@ void MainWindow::BuildDocks() {
   vbox->addWidget(delete_sel_btn_);
 
   auto* tips = new QLabel(
-      "Simulink 画布快捷键:\n"
+      "画布快捷键:\n"
       "• Space 短按 Fit / 长按 Minimap / 拖平移\n"
       "• 双击空白 / 连按两次 Ctrl+. 唤起 Quick Insert\n"
       "• 悬停端口拖线 / 右键拖线或 Ctrl+拖线分叉\n"
@@ -444,7 +444,7 @@ void MainWindow::OnScaleChanged(int index) {
   const int val = scale_combo_->itemData(index).toInt();
   if (val == -1) active_canvas()->LoadPresetParallelBundle();
   else if (val == -2) active_canvas()->LoadPresetCascade();
-  else if (val == -3) active_canvas()->LoadPresetSimulinkShowcase();
+  else if (val == -3) active_canvas()->LoadPresetModelingShowcase();
   else active_canvas()->LoadTopology(static_cast<unsigned>(val));
 }
 

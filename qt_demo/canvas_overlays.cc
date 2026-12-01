@@ -267,7 +267,7 @@ void QuickInsertPopup::PopulateCatalog() {
              QStringLiteral("Insert a text annotation at the cursor location."));
   add_action(QStringLiteral("create_markup"),
              QStringLiteral("Create Markup Annotation"),
-             QStringLiteral("Insert a light-blue Simulink markup note."));
+             QStringLiteral("Insert a light-blue markup note."));
   add_action(QStringLiteral("create_area"), QStringLiteral("Create Area"),
              QStringLiteral("Create a background Area container."));
   add_action(QStringLiteral("arrange_system"),
@@ -480,13 +480,13 @@ void HintsPanelWidget::ToggleCollapsed() {
 
 void HintsPanelWidget::LoadPersistedCollapse() {
   QSettings settings(QStringLiteral("LocalOrthogonalRouter"),
-                     QStringLiteral("SimulinkCanvasUI"));
+                     QStringLiteral("LocalRouteCanvasUI"));
   collapsed_ = settings.value(ModeSettingsKey(mode_), false).toBool();
 }
 
 void HintsPanelWidget::SavePersistedCollapse() {
   QSettings settings(QStringLiteral("LocalOrthogonalRouter"),
-                     QStringLiteral("SimulinkCanvasUI"));
+                     QStringLiteral("LocalRouteCanvasUI"));
   settings.setValue(ModeSettingsKey(mode_), collapsed_);
 }
 
@@ -881,7 +881,7 @@ void EditTimeCardPopup::ShowForBlock(localroute::Id block_id, bool is_error,
 // ======================== ShortcutsHelpDialog ========================
 
 ShortcutsHelpDialog::ShortcutsHelpDialog(QWidget* parent) : QDialog(parent) {
-  setWindowTitle(QStringLiteral("Simulink Canvas Keyboard & Mouse Reference"));
+  setWindowTitle(QStringLiteral("Canvas Keyboard & Mouse Reference"));
   resize(680, 520);
   auto* layout = new QVBoxLayout(this);
   auto* table = new QTableWidget(this);

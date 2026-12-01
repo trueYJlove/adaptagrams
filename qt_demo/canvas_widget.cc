@@ -59,7 +59,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
     }
   });
 
-  // Initialize crisp Simulink R2023b-R2025b overlay widgets.
+  // Initialize crisp canvas overlay widgets.
   quick_insert_popup_ = new QuickInsertPopup(this);
   connect(quick_insert_popup_, &QuickInsertPopup::BlockChosen, this,
           [this](const BlockTemplate& tmpl) {
@@ -272,7 +272,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   data_badge_pill_ = make_corner_pill(
       QStringLiteral("Data"), QStringLiteral("Model Data & Signals"));
   perspectives_pill_ = make_corner_pill(
-      QStringLiteral("Perspectives"), QStringLiteral("Simulink Perspectives"));
+      QStringLiteral("Perspectives"), QStringLiteral("Canvas Perspectives"));
   connect(explorer_toggle_pill_, &QPushButton::clicked, this,
           &CanvasWidget::ToggleExplorerBarRequested);
   connect(browser_toggle_pill_, &QPushButton::clicked, this,
@@ -766,12 +766,12 @@ void CanvasWidget::LoadPresetCascade() {
   }
 }
 
-void CanvasWidget::LoadPresetSimulinkShowcase() {
+void CanvasWidget::LoadPresetModelingShowcase() {
   ResetCanvasStateForLoad();
   localroute::Config cfg = MakeDemoConfig(channel_nudging_);
   localroute::LocalOrthogonalRouter initial(cfg);
 
-  // Build an authentic Simulink showcase diagram with Area, Markup, Inport,
+  // Build a full modeling showcase diagram with Area, Markup, Inport,
   // Gain, Sum, Mux, Subsystem (with ContentPreview), In/Out Bus Element,
   // Goto/From, and Outport.
   initial.AddBlock(

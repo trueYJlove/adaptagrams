@@ -45,7 +45,7 @@ class CanvasWidget : public QWidget {
   void LoadTopology(unsigned block_count);
   void LoadPresetParallelBundle();
   void LoadPresetCascade();
-  void LoadPresetSimulinkShowcase();
+  void LoadPresetModelingShowcase();
 
   // Settings & debug visual-state toggles (no solver fabrication)
   void SetRouteMode(RouteMode mode);

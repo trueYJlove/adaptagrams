@@ -23,7 +23,7 @@ inline QRectF CrispRect(const QRectF& r) {
 }
 
 inline QPolygonF GainTrianglePolygon(const QRectF& rect) {
-  // Simulink Gain triangle points right (input on left base, output at apex).
+  // Gain triangle points right (input on left base, output at apex).
   return QPolygonF({QPointF(rect.left(), rect.top()),
                     QPointF(rect.right(), rect.center().y()),
                     QPointF(rect.left(), rect.bottom())});
