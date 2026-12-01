@@ -5,11 +5,13 @@
 #include <QLineF>
 #include <QPixmap>
 #include <QPointF>
+#include <QPointer>
 #include <QRectF>
 #include <QString>
 #include <QTimer>
 #include <QUndoStack>
 #include <QWidget>
+#include <QWindow>
 #include <array>
 #include <cstddef>
 #include <deque>
@@ -20,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "canvas/core/config_service.h"
 #include "canvas_commands.h"
 #include "canvas_geometry.h"
 #include "canvas_model.h"
@@ -105,6 +108,23 @@ class CanvasWidget : public QWidget {
   }
   void SetCrossStyle(CrossStyle style);
   CrossStyle cross_style() const { return interaction_config_.cross_style; }
+  void BindConfigService(canvas::core::ConfigService* service);
+  void ApplyThemeConfig(const ThemeConfig& cfg);
+  void ApplyInteractionConfig(const InteractionConfig& cfg);
+  const ThemeConfig& theme_config() const { return theme_config_; }
+  const InteractionConfig& interaction_config() const {
+    return interaction_config_;
+  }
+  void SetModernThemeEnabled(bool enabled);
+  bool modern_theme_enabled() const { return modern_theme_enabled_; }
+  void InvalidateOffscreenCaches();
+  std::uint64_t content_preview_version() const {
+    return content_preview_version_;
+  }
+  localroute::Id hover_name_revealed_block_id() const {
+    return hover_name_revealed_block_id_;
+  }
+  void StepSmokeTriggerHoverNameTimeout();
 
   // Actions
   std::vector<localroute::Id> AutoRouteSelection();
@@ -292,6 +312,8 @@ class CanvasWidget : public QWidget {
   void keyReleaseEvent(QKeyEvent* event) override;
   void focusOutEvent(QFocusEvent* event) override;
   void resizeEvent(QResizeEvent* event) override;
+  void showEvent(QShowEvent* event) override;
+  void moveEvent(QMoveEvent* event) override;
   void dragEnterEvent(QDragEnterEvent* event) override;
   void dragMoveEvent(QDragMoveEvent* event) override;
   void dragLeaveEvent(QDragLeaveEvent* event) override;
@@ -442,6 +464,7 @@ class CanvasWidget : public QWidget {
   void PushEditPayload(EditPayload payload, const QString& text = QString(),
                        bool already_applied = true);
   void EnsureAsyncTimerRunning();
+  void SyncObservedWindowAndDpr();
   void RestoreRoutesBatch(
       const std::vector<std::pair<localroute::Id, localroute::Route>>& routes);
   void ApplyBlockMovesDelta(
@@ -628,7 +651,11 @@ class CanvasWidget : public QWidget {
 
   // Router & visual mode state
   RouteMode mode_ = RouteMode::kSync;
+  ThemeConfig theme_config_;
   InteractionConfig interaction_config_;
+  QPointer<canvas::core::ConfigService> config_service_;
+  QPointer<QWindow> observed_window_;
+  double last_dpr_ = 1.0;
   struct ContentPreviewEntry {
     QPixmap pixmap;
     double dpr = 1.0;
@@ -727,6 +754,7 @@ class CanvasWidget : public QWidget {
   std::unordered_set<localroute::Id> selected_blocks_;
   localroute::Id reference_block_id_ = 0;
   localroute::Id hover_block_id_ = 0;
+  localroute::Id hover_name_revealed_block_id_ = 0;
   localroute::Id hover_area_id_ = 0;
   int hover_area_edge_ = -1;
   localroute::Id selected_area_id_ = 0;
@@ -848,6 +876,7 @@ class CanvasWidget : public QWidget {
   QTimer async_timer_;
   QTimer edge_scroll_timer_;
   QTimer space_hold_timer_;
+  QTimer hover_name_timer_;
   QElapsedTimer fps_clock_;
   std::deque<qint64> frame_timestamps_ms_;
   std::deque<double> route_samples_ms_;

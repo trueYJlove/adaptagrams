@@ -990,7 +990,8 @@ void CanvasWidget::UpdateBlockResize(const QPointF& screen_pos,
   const bool drag_left = resize_corner_ == 0 || resize_corner_ == 2;
   const bool drag_top = resize_corner_ == 0 || resize_corner_ == 1;
 
-  const double min_sz = interaction_config_.minimum_block_size_px;
+  const double min_sz = std::max(ThemeTokens::kMinimumBlockSizePx,
+                                 interaction_config_.minimum_block_size_px);
   localroute::Rect next = initial;
   if (center) {
     double width = std::abs(pointer.x() - center_x) * 2.0;

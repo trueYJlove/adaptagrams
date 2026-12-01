@@ -1,8 +1,7 @@
 set(CMAKE_AUTOMOC ON)
 find_package(Qt5 COMPONENTS Widgets REQUIRED)
 
-set(QT_DEMO_SOURCES
-    main.cc
+add_library(canvas_ui_lib STATIC
     main_window.h
     main_window.cc
     canvas_widget.h
@@ -30,21 +29,21 @@ set(QT_DEMO_SOURCES
     library_widget.cc
 )
 
-if(WIN32)
-    add_executable(qt_demo WIN32 ${QT_DEMO_SOURCES})
-    target_link_libraries(qt_demo PRIVATE local_router Qt5::Widgets Qt5::WinMain)
-else()
-    add_executable(qt_demo ${QT_DEMO_SOURCES})
-    target_link_libraries(qt_demo PRIVATE local_router Qt5::Widgets)
-endif()
+target_link_libraries(canvas_ui_lib PUBLIC
+    local_router
+    canvas_core
+    Qt5::Widgets
+)
 
-target_include_directories(qt_demo PRIVATE
+target_include_directories(canvas_ui_lib PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
     ${PROJECT_SOURCE_DIR}/tests
 )
 
-if(LOCALROUTE_BUILD_TESTS)
-    add_test(NAME qt.ui_interactions COMMAND qt_demo --ui-tests)
-    set_tests_properties(qt.ui_interactions PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-    )
+if(WIN32)
+    add_executable(qt_demo WIN32 main.cc)
+    target_link_libraries(qt_demo PRIVATE canvas_ui_lib Qt5::WinMain)
+else()
+    add_executable(qt_demo main.cc)
+    target_link_libraries(qt_demo PRIVATE canvas_ui_lib)
 endif()

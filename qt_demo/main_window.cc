@@ -17,8 +17,10 @@
 #include <QVBoxLayout>
 #include <cmath>
 
-MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
-    : QMainWindow(parent) {
+MainWindow::MainWindow(unsigned initial_scale,
+                       canvas::core::ConfigService* config_service,
+                       QWidget* parent)
+    : QMainWindow(parent), config_service_(config_service) {
   setWindowTitle("Local Orthogonal Router - Block Diagram Canvas & Routing");
   resize(1480, 900);
 
@@ -52,6 +54,7 @@ MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
   });
 
   root_canvas_ = new CanvasWidget(tabs_);
+  root_canvas_->BindConfigService(config_service_);
   tabs_->addTab(root_canvas_, QStringLiteral("Model"));
   // Hide close button on root Model tab.
   if (tabs_->tabBar()) {
@@ -169,6 +172,9 @@ MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
   debug_menu->addSeparator();
   act_marquee_ = debug_menu->addAction("框选采用完全包围 (Containment)");
   act_marquee_->setCheckable(true);
+  act_modern_theme_ = debug_menu->addAction("现代浅色主题 (Modern Theme)");
+  act_modern_theme_->setCheckable(true);
+  act_modern_theme_->setChecked(root_canvas_->modern_theme_enabled());
   act_hud_ = debug_menu->addAction("显示性能诊断 HUD");
   act_hud_->setCheckable(true);
   debug_btn->setMenu(debug_menu);
@@ -254,6 +260,9 @@ MainWindow::MainWindow(unsigned initial_scale, QWidget* parent)
         on ? MarqueeSelectionPolicy::kContainment
            : MarqueeSelectionPolicy::kIntersection);
   });
+  connect(act_modern_theme_, &QAction::toggled, this, [this](bool on) {
+    active_canvas()->SetModernThemeEnabled(on);
+  });
   connect(act_hud_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetHudVisible(on);
   });
@@ -314,6 +323,7 @@ void MainWindow::SyncToolbarFromActiveCanvas() {
   sync_action(act_marquee_,
               c->marquee_selection_policy() ==
                   MarqueeSelectionPolicy::kContainment);
+  sync_action(act_modern_theme_, c->modern_theme_enabled());
   sync_action(act_hud_, c->hud_visible());
 }
 
@@ -384,6 +394,7 @@ void MainWindow::OnOpenSubsystemInNewTab(localroute::Id block_id) {
       active_canvas()->CloneSubsystemPage(block_id, &child_model, &name);
   if (!router) return;
   auto* tab_canvas = new CanvasWidget(tabs_);
+  tab_canvas->BindConfigService(config_service_);
   tab_canvas->InstallExternalPage(std::move(*router), std::move(child_model),
                                   name);
   ConnectCanvasSignals(tab_canvas);
@@ -403,7 +414,7 @@ void MainWindow::OnOpenSubsystemInNewWindow(localroute::Id block_id) {
   auto router =
       active_canvas()->CloneSubsystemPage(block_id, &child_model, &name);
   if (!router) return;
-  auto* win = new MainWindow(0);
+  auto* win = new MainWindow(0, config_service_);
   win->setAttribute(Qt::WA_DeleteOnClose);
   win->setWindowTitle(QString("Subsystem: %1").arg(name));
   win->canvas_widget()->InstallExternalPage(std::move(*router),

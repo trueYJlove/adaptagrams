@@ -12,6 +12,7 @@
 #include <QTabWidget>
 #include <QWidget>
 
+#include "canvas/core/config_service.h"
 #include "canvas_widget.h"
 #include "library_widget.h"
 
@@ -20,6 +21,7 @@ class MainWindow : public QMainWindow {
 
  public:
   explicit MainWindow(unsigned initial_scale = 10000,
+                      canvas::core::ConfigService* config_service = nullptr,
                       QWidget* parent = nullptr);
   CanvasWidget* canvas_widget() const { return active_canvas(); }
 
@@ -66,7 +68,9 @@ class MainWindow : public QMainWindow {
   QAction* act_log_tp_ = nullptr;
   QAction* act_edit_diag_ = nullptr;
   QAction* act_marquee_ = nullptr;
+  QAction* act_modern_theme_ = nullptr;
   QAction* act_hud_ = nullptr;
+  canvas::core::ConfigService* config_service_ = nullptr;
 
   // Inspector controls
   QLabel* sel_title_label_ = nullptr;

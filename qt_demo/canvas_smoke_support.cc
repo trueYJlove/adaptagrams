@@ -246,3 +246,11 @@ std::size_t CanvasWidget::StepSmokeAreaCount() const {
   }
   return cnt;
 }
+
+void CanvasWidget::StepSmokeTriggerHoverNameTimeout() {
+  hover_name_timer_.stop();
+  if (drag_kind_ == DragKind::kNone && hover_block_id_ != 0) {
+    hover_name_revealed_block_id_ = hover_block_id_;
+    update();
+  }
+}

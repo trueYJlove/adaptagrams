@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(LOCALROUTE_BUILD_TESTS "Build unit tests and benchmarks" ON)
-option(LOCALROUTE_BUILD_QT_DEMO "Build Qt interactive demo" ON)
+option(LOCALROUTE_BUILD_QT_DEMO "Build Qt interactive canvas application" ON)
 
 find_package(Threads REQUIRED)
 
@@ -21,6 +21,14 @@ target_include_directories(local_router PUBLIC
     $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(local_router PUBLIC Threads::Threads)
+
+if(LOCALROUTE_BUILD_QT_DEMO AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/modules/canvas_core/CMakeLists.txt")
+    add_subdirectory(modules/canvas_core)
+endif()
+
+if(LOCALROUTE_BUILD_QT_DEMO AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/qt_demo/CMakeLists.txt")
+    add_subdirectory(qt_demo)
+endif()
 
 if(LOCALROUTE_BUILD_TESTS)
     enable_testing()
@@ -80,8 +88,33 @@ if(LOCALROUTE_BUILD_TESTS)
 
     add_executable(bench_large_scale tests/bench_large_scale.cc)
     target_link_libraries(bench_large_scale PRIVATE local_router)
-endif()
 
-if(LOCALROUTE_BUILD_QT_DEMO AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/qt_demo/CMakeLists.txt")
-    add_subdirectory(qt_demo)
+    if(TARGET canvas_core)
+        add_executable(test_canvas_core tests/core/canvas_core_test.cc)
+        target_link_libraries(test_canvas_core PRIVATE canvas_core)
+        add_test(NAME canvas.core COMMAND test_canvas_core)
+    endif()
+
+    if(TARGET canvas_ui_lib)
+        add_executable(test_canvas_ui tests/ui/ui_test_runner.cc)
+        target_link_libraries(test_canvas_ui PRIVATE canvas_ui_lib)
+        add_test(NAME qt.ui_interactions COMMAND test_canvas_ui)
+        set_tests_properties(qt.ui_interactions PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        )
+        add_test(NAME qt.ui_interactions_hidpi COMMAND test_canvas_ui --hidpi=on)
+        set_tests_properties(qt.ui_interactions_hidpi PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        )
+
+        add_executable(bench_canvas_smoke tests/bench/canvas_bench_runner.cc)
+        target_link_libraries(bench_canvas_smoke PRIVATE canvas_ui_lib)
+    endif()
+
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_EXECUTABLE)
+        add_test(NAME repo.redlines
+                 COMMAND ${Python3_EXECUTABLE}
+                         ${PROJECT_SOURCE_DIR}/scripts/check_repo_redlines.py)
+    endif()
 endif()

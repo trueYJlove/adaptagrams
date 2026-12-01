@@ -34,26 +34,48 @@ src/
 ├── channel_nudger.h / .cc       # 轻量局部通道分轨（按 NetKey 等距无交叉分轨）
 └── async_local_router.cc        # 异步双副本隔离与代际版本管理实现
 
+modules/canvas_core/               # L1 无 GUI 领域与配置内核（C++17 + Qt5::Core）
+├── include/canvas/core/
+│   ├── theme_config.h           # ThemeTokens 出厂常量、ThemeConfig、SampleTimePalette 与 ClampBlockDimensions
+│   ├── interaction_config.h     # 框选、缩放、吸附、分轨/交叉、悬停延时与参数编辑开关配置
+│   └── config_service.h         # 外部 JSON 热配置服务与统一 QSettings("localroute", "block_canvas") 工厂
+└── src/
+    └── config_service.cc        # 目录级 QFileSystemWatcher + 100 ms 防抖热重载（防 Windows 原子保存丢监听）
+
+config/
+├── CanvasThemeConfig.json       # 出厂浅色/经典主题色值、LOD 与 Sample Time 调色板配置
+└── InteractionConfig.json       # 出厂交互容差、延时与行为开关配置
+
+scripts/
+└── check_repo_redlines.py       # Qt 5.12.11 禁用 API、去品牌化命名与分层依赖 DAG 静态门禁
+
 qt_demo/
 ├── canvas_model.h / .cc         # 画布块、信号、Annotation、Area、悬空线、自愈配对、Trace 与层级页数据
-├── theme_tokens.h               # 默认浅色主题及 12 项真机校准索引（Calibration #1–#12）
-├── interaction_config.h         # 框选、缩放、吸附、通道分轨/交叉模式与边缘滚屏配置
+├── theme_tokens.h               # 转发桥接 modules/canvas_core/include/canvas/core/theme_config.h
+├── interaction_config.h         # 转发桥接 modules/canvas_core/include/canvas/core/interaction_config.h
 ├── canvas_geometry.h            # 形状、像素中心对齐、变换、端口与共享正交几何工具
 ├── canvas_cursors.h / .cc       # HiDPI 自适应 Paintbrush、HollowCircle 与复制光标等矢量光标资源
 ├── canvas_commands.h / .cc      # 每页独立 QUndoStack（101 步，含箭头微调合并）的原子化 CanvasEditCommand 与 EditPayload
-├── canvas_overlays.h / .cc      # Quick Insert、Hints Panel（QSettings+缓存）、Palette、Trace 导航、Action Bar 与气泡浮层
-├── canvas_widget.h / .cc        # 画布生命周期、路由器/SpatialGrid 路线索引同步、增量编辑、批排版与预设模型
-├── canvas_events.cc             # 键鼠/右键判定隔离、Area 组/Alt/Ctrl-复制、Format Painter、Trace 与上下文菜单
+├── canvas_overlays.h / .cc      # Quick Insert、Hints Panel（统一 QSettings+缓存）、Palette、Trace 导航、Action Bar 与气泡浮层
+├── canvas_widget.h / .cc        # 画布生命周期、ConfigService 绑定、QWindow::screenChanged/DPR 缓存失效、5x5 钳制与路由同步
+├── canvas_events.cc             # 键鼠/右键判定、Hover 名称停顿计时器、Area 组、Format Painter、Trace 与上下文菜单
 ├── canvas_snapping.cc           # 缩放自适应 4 级吸附、Preserve Alignment 联动与 SpatialGrid 拖块切线
-├── canvas_wiring.cc             # 单输入防重连（放行 Simscape）、4 种分支手势、自愈与 Corner-only 缩放
+├── canvas_wiring.cc             # 单输入防重连（放行物理端口）、4 种分支手势、自愈与 Corner-only 缩放
 ├── canvas_navigation.cc         # 锚点缩放、Wheel 互斥、Space Fit/Minimap/Pan/0、M 模式与层级页/历史/Mask 导航
 ├── canvas_hit_test.cc           # SpatialGrid 路线加速与缩放自适应容差 Hit-Test（含 5px 窄条 ±4px 外扩与徽章热区）
-├── canvas_renderer.cc           # Qt 六层渲染管线（Layer 0–5）、X 分桶渐变断口/Hop、视口裁剪与 HiDPI 预览缓存
+├── canvas_renderer.cc           # Qt 六层实时 ThemeConfig 渲染管线（Layer 0–5）、Classic/Modern 阴影与 LOD、HiDPI 预览缓存
 ├── canvas_inline_editor.cc      # Inline Editing Guard 快捷键隔离、块/线/参数内联编辑与上下文 Quick Insert
-├── canvas_smoke_support.cc      # 可复用交互驱动与无头回归测试钩子
-├── library_widget.h / .cc       # 可拖拽框图图元库（Gain 三角、Mux 窄条、Goto/From、Simscape 等）
-├── main_window.h / .cc          # 多标签/多窗口管理、可点击面包屑、调试视觉态开关与端口检查器
-└── main.cc                      # 交互入口、`--ui-tests` 与 `--smoke-bench` 回归校验
+├── canvas_smoke_support.cc      # 交互测试与压测驱动辅助接口（编译至静态库 canvas_ui_lib）
+├── library_widget.h / .cc       # 可拖拽框图图元库（Gain 三角、Mux 窄条、Goto/From、物理域块等）
+├── main_window.h / .cc          # 多标签/多窗口管理、ConfigService 传递、现代/经典主题切换、面包屑与端口检查器
+└── main.cc                      # 纯桌面入口（支持 --hidpi=on|off、--config-dir）
+
+tests/
+├── local_router_test.cc         # L0 路由引擎 47 项单元测试（test_unit）
+├── bench_large_scale.cc         # L0 10k 节点路由性能基准（bench_large_scale）
+├── core/canvas_core_test.cc     # L1 canvas_core 无头单元测试（test_canvas_core）
+├── ui/ui_test_runner.cc         # L3 UI 离屏交互回归测试（test_canvas_ui，含 HiDPI 对照）
+└── bench/canvas_bench_runner.cc # UI 10k 综合冒烟基准（bench_canvas_smoke）
 ```
 
 ## 3. 核心算法与机制详解
@@ -306,10 +328,10 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
    * **多方式连线与主干随拖**：支持从端口圆点拉线，以及在已有信号线上 **`Ctrl+左键拖拽`** 直接分叉引出同源新分支；直接拖拽线段可平移线段并自动联动同源共享主干，拖拽过程支持向起止端口坐标直线吸附（`<= 5.0`，按住 `Alt` 取消），松手不推动任何旁路非关联线；点 `整理选中线 (Auto-route)` 恢复避障与分轨（`AutoRouteConnectors` 仅将其参数集合纳入 `mutable_set`，非目标邻线保持只读静止）。
    * **轻量增量 Undo/Redo、全图重算与互斥多选**：支持 `Ctrl+Z / Ctrl+Y`（及工具栏按钮）基于轻量增量 `EditCommand` 回放移动、增删、改端口、手调线与 `Auto-route`（10k 规模 `< 1 ms`）；`Undo/Redo` 撤销/重做块移动在异步模式下对齐 `Settle()` 收口语义，`Redo kDeleteItems` 同步清理 `highlighted_conns_`、`has_selected_conn_` 与 `selected_conn_id_`；`RouteAll()` 若存在未收口拖拽先 `CommitActiveDrag()` 并清空 `undo_stack_ / redo_stack_` 以维持命令历史一致性；点击、框选或右键选中模块时不自动高亮其关联连线，`Ctrl+点击`/`Ctrl+框选` 在 `selected_blocks_` 与 `highlighted_conns_` 之间严格保持互斥（防止“模块+连线”隐藏混合选中导致 `Del` 误删无关连线），右键已多选连线保留现有集合并提供批量删除菜单；`ResetLocalView()` 优先居中当前 `selected_blocks_` 包围盒中心，其次居中 `world_bounds_` 中心；关闭分轨开关（`SetEnableChannelNudging(false)`）纯拓扑重建时自动收集并还原全部 `user_modified == true` 手调路线；所有 `AsyncLocalRouter::Poll` 调用点均具备异常捕获与基于 `NeedsPoll()` 的定时器安全停止防护；支持 `Ctrl+拖拽` 模块复制（先收集新连线再统一插入以杜绝哈希表 rehash 迭代器失效，`>= 5 px` 触发，保留 `Ctrl+点击` 多选）、端口对齐 Smart Guides、工具栏 `导出 SVG`（Windows 下通过 `std::filesystem::u8path` 支持含中文与 Emoji 的 UTF-8 文件路径）以及左侧图元库拖放、右键/面板动态修改端口数。
    * **拖拽交互收尾与焦点安全**：统一由 `CommitActiveDrag()` / `CancelActiveDrag()` 收口活动拖拽状态——拖拽（含 `Ctrl+拖拽` 已生成副本）中途触发 `Undo`/`Redo` 或 `Delete`/`Backspace` 时先原子落盘当前拖拽为独立命令再执行撤销或删除（迟到鼠标释放绝不重复压栈）；`Esc` 完全回滚未完成移动、线段拖拽或未提交副本且不压栈；`focusOutEvent` 自动重置 `space_pressed_` 并清理 `kPan` 状态防止粘滞平移；仅当空闲态进入 `kPan` 且按住与起手一致的按键才允许结束平移；`R` / `F` 视图快捷键过滤 `Ctrl` / `Alt` 修饰键。
-   * **无黑框桌面启动**：Windows 下以 `WIN32` 子系统链接 `Qt5::WinMain`，双击不弹出控制台黑框；命令行传入 `--smoke-bench` 或 `--ui-tests` 时自动通过 `AttachConsole(ATTACH_PARENT_PROCESS)` 恢复控制台/管道输出（并支持 `--smoke-out <path>`）。
+   * **独立桌面入口、测试拆离与 HiDPI 跨屏适配**：Windows 下以 `WIN32` 子系统链接 `Qt5::WinMain` 启动 `qt_demo`（仅包含薄入口 `main.cc`，支持 `--hidpi=on|off` 默认开启 `AA_EnableHighDpiScaling`/`AA_UseHighDpiPixmaps`，以及 `--config-dir <path>` 覆盖外置配置目录）；原内置 `--ui-tests` 与 `--smoke-bench` 已彻底拆离至独立可执行测试/压测目标 `test_canvas_ui`、`test_canvas_core` 与 `bench_canvas_smoke`（链接静态库 `canvas_ui_lib` / `canvas_core`）。`CanvasWidget` 在 `showEvent` / `moveEvent` 中跟踪顶层 `QWindow::screenChanged` 与 DPR 变化并自动递增版本号失效离屏缓存。
 4. **近距模块缓冲**：若业务画布允许两个相连模块间距小于 `2 * cfg.buffer`（默认 `16 px`），建议将 `cfg.buffer` 调至 `4.0 ~ 6.0` 以减少缓冲框互叠导致的 `Status::kDisplayOnly` 退化。
-5. **分层画布建模 UI（`qt_demo`）**：
-   * **集中常量、空间路线索引与每页 Undo 隔离**：`ThemeTokens` 与 `InteractionConfig` 集中维护默认浅色现代主题（`EditorModernTheme = "on"`）与交互配置（连续粘贴偏移显式按世界坐标命名 `repeated_paste_offset_*_world_px`，并校准 `last_mouse_pos_` 视口中心回退）；`CanvasModel` 持久化模块/信号 `z_order`、差异化形状（`StandardRect`/`Pill`/`GainTriangle`/`SumCircle`/`SumRect`/`NarrowBar` 5px 窄条/`Subsystem`/`ModelReference`/`InOutBusElement`/`Goto`/`From`）、四向名称位置 `NamePlacement`（`kAbove`/`kBelow`/`kLeft`/`kRight`）、`HideAutomaticName` 生命周期、悬空信号与自愈配对、Annotation/Area（恒居 Layer 1）、Commented Out / Through（`/* */`）及子系统页状态。每个 `CanvasPageSnapshot` 持有独立 `QUndoStack`（上限 101 步），切页互不污染；`saved_pages_` 生命周期纳入 `EditPayload` 随 `Ctrl+G`/删除子系统的 Undo/Redo 自动托管，并在 `ResetCanvasStateForLoad` 统一清理；连续键盘箭头微调通过 `CanvasEditCommand::mergeWith()`（固定 ID `1001`）合并为单步 Undo。UI 侧增量维护 `localroute::SpatialGrid` 路线索引 `route_spatial_grid_`（同步由 `route_grid_ids_` 追踪），为连线/顶点/分支/切线/信号标签 Hit-Test 提供近 $O(1)$ 空间裁剪。
+5. **分层画布建模 UI（`canvas_core` + `qt_demo`）**：
+   * **外置 JSON 热配置、5×5 px 硬下限与每页 Undo 隔离**：`modules/canvas_core` 落地运行时 `ThemeConfig`、`SampleTimePalette`、`InteractionConfig` 与 `ConfigService`，通过 `QFileSystemWatcher` 监听 `config/` 目录并配合 100 ms 防抖与 `QSaveFile` 原子写入安全热重载 `CanvasThemeConfig.json` / `InteractionConfig.json`（保留 `ThemeTokens` 编译期默认回退），并统一全部 `QSettings` 为 `("localroute", "block_canvas")`；所有建块（`AddBlockFromTemplate`）、缩放（`UpdateBlockResize`）、匹配尺寸（`MatchSizeSelection`）与路由器加载（`InstallInitialRouter`）入口统一通过 `ClampBlockDimensions` 强制执行 `>= 5.0 × 5.0 px` 世界尺寸下限。`CanvasModel::BlockShouldShowName` 确立 Hover 最高优先级（悬停无视 `force_hide_name` 并配合可配置 `block_name_hover_delay_ms` 停顿显示，同时支持 `edit_key_parameter_on_add` 开关）；`CanvasRenderer` 全量绑定实时 `ThemeConfig`，并在 Classic 主题（`!modern_theme_enabled_`）与低缩放（`zoom_ < shadow_lod_min_zoom`）下严格跳过块阴影绘制。每个 `CanvasPageSnapshot` 持有独立 `QUndoStack`（上限 101 步），切页互不污染；`saved_pages_` 生命周期纳入 `EditPayload` 随 `Ctrl+G`/删除子系统的 Undo/Redo 自动托管，并在 `ResetCanvasStateForLoad` 统一清理；连续键盘箭头微调通过 `CanvasEditCommand::mergeWith()`（固定 ID `1001`）合并为单步 Undo。UI 侧增量维护 `localroute::SpatialGrid` 路线索引 `route_spatial_grid_`（同步由 `route_grid_ids_` 追踪），为连线/顶点/分支/切线/信号标签 Hit-Test 提供近 $O(1)$ 空间裁剪。
    * **六层高分屏渲染管线与固定 `1px` Cosmetic 线宽**：Layer 0（画布/Watermark/Trace Dim Veil）→ Layer 1（视口裁剪后的 Area 底框）→ Layer 2（固定 `1px` Cosmetic 信号线与编译态/Simscape 域色、X 分桶无底色缺口连续 `QLinearGradient` 渐变断口 / `kHop` 跨线跳桥、度数 ≥ 3 焊点、悬空红虚线 stub、饱满 `8.0 × 8.8` 实心入线箭头）→ Layer 3（视口裁剪模块与按 DPR/版本号缓存的 HiDPI `ContentPreview` 离屏 `QPixmap`、端口 `>` 与动态 `+`/独立裁剪的非 Area Annotation）→ Layer 4（Smart Guides/Preserve Alignment 绿框/预连接提示/新建虚线框）→ Layer 5（单选/多选 Reference 四角蓝括号、仅悬停/单选显示 Corner Resize Handles、Action Bar `...`、小窗口安全夹紧的 Minimap、Hints、Palette 及右上角深色半透明 HUD）。自定义光标按当前屏幕 DPR 渲染高分屏位图；100% 缩放对齐 `0.5px` 像素中心且强制 `Qt::MiterJoin`。
    * **完整导航、Area 组操作与操控闭环**：支持 `Scroll wheel controls zooming` 互斥、鼠标锚点缩放、触摸板 `ZoomNativeGesture`、`Space` 多义手势（短按 Fit、长按 250ms 弹 Minimap——帮助面板显式标注为 Demo 快捷键、按住平移、`Space+F/0/+/-/Arrow`，其中 `Space+0` 保持视口世界中心并恢复 100% 缩放）、`M` 切换 Movement / Selection 模式、双/多标签页（`Ctrl+双击`）与独立窗口（`Shift+双击`）打开子系统（`MainWindow` 所有多标签信号连接均校验发送者为当前激活标签页）、可点击面包屑、`Esc` 返回并高亮退出块、`Ctrl+[/]` 视图历史、`Ctrl+U` `Look Under Mask`；Area 支持拖曳顶栏/边框整组移动所含块与内嵌注释（+Undo/Redo）、`Alt+拖拽` 仅移动 Area 本身及 `Ctrl+拖拽` 整组复制（+Undo）；悬空红虚线可点击/框选选中与 `Delete`/右键删除（支持 `Undo/Redo`），且绑定模块移动/缩放/旋转/翻转时整条悬空折线严格正交刚性随动；Corner-only 缩放、缩放自适应吸附与 Hit-Test 容差、`mousePressEvent` 快照 `shiftAtPress/ctrlAtPress`、`Ctrl+Drag`/`RightDrag` 复制（与右键单击菜单零冲突）、4 级吸附优先级 + 滞后、R2024a+ `Preserve Alignment` 与拖块自动切分信号线。真自动排布与跨窗口双向同步拆出独立排期，当前重布线入口明确文案为 `"Re-route All Lines"`。
    * **单输入防重连、4 种分支、内联隔离与快捷键分工**：连线校验对标量单输入端口阻止重复接入占用引脚，同时对 `SimscapeDomain != kNone` 物理守恒端口放行多线连接；支持完整 4 种分支手势、退化焊点清理、12px 最小 Lead-out 与缩放自适应 `<5px` 共线自动合并、`Shift+Drag` 拐点斜线、线端改接/脱开、中段删块 `Signal Line Healing` 恢复；使用 `Inline Editing Guard` 完全隔离编辑态快捷键，`Quick Insert` 支持 `Ctrl+.` 单击直开 Actions 页签、Blocks+Details+上下文过滤与插块后主参数续编；`?` 切换 `HintsPanelWidget` 折叠态（带 `collapse_cache_` 仅模式变化读 `QSettings`），`F1` / `Ctrl+Shift+?` 打开 `ShortcutsHelpDialog`（全 UI 禁用彩色 Emoji，改用纯矢量图标与 ASCII 徽标）；`QDataStream` 剪贴板锁定 `QDataStream::Qt_5_12` 并显式包含 `<QTabBar>`。
@@ -332,4 +354,4 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 | `qt_demo --smoke-bench`（Sync/Async 10k 离线） | Async Undo / Redo / Fit-All Paint | **0.2703 ms** / **0.0544 ms** / **30.47 ms**（`fit_vis = 9,086 / 18,839`） |
 
 > [!NOTE]
-> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。2026-12-01 完成 `qt_demo` UI 专项审查 Batch 1–3 全量修复（每页独立 `QUndoStack`、UI `SpatialGrid`、X 分桶交叉与视口裁剪、HiDPI 缓存/光标、Area 组/单输入保护/非破坏预览/快捷键收敛）后，同机 Release 与 Debug 全量验证：`ctest --test-dir out-Release` **48/48 PASS**，`ctest --test-dir out-Debug` **48/48 PASS**，`qt_demo --ui-tests` 输出 `UI_TESTS_PASS`（exit 0）；`bench_large_scale local4 10000`：`D_cold` `3946.37 ms`（**19,906 Valid / 94 DisplayOnly / 0 Failed**），`D_drag` mean `0.99167 ms` / P50 `0.8145 ms` / P99 `2.0676 ms`，`A` mean `1.07764 ms` / P50 `0.8568 ms` / P99 `6.4113 ms`，`B20` mean `5.42785 ms` / P50 `4.1219 ms` / P99 `14.5062 ms`，`B50` mean `18.6673 ms` / P50 `17.0494 ms` / P99 `43.6687 ms`，`C` mean `4.05868 ms` / P50 `2.9339 ms` / P99 `9.3038 ms`；`qt_demo --smoke-bench`：`SMOKE_PASS`，`async_cold_route_ms=32.768100 ms`，`async_cold_paint_ms=7.679000 ms`，`async_single_route_ms=0.220000 ms`，`async_single_paint_ms=11.151600 ms`，`async_box20_route_ms=0.763300 ms`，`async_box20_paint_ms=11.401400 ms`，`fit_all_paint_ms=21.515300 ms`（`fit_vis=2789/7537`，相比 Batch 2 的 `25.960200 ms` 进一步降低），`undo_ms=0.468700 ms`，`redo_ms=0.352600 ms`，`dup_rehash_ok=1`（底层 `src/` 与 `include/localroute/` 零改动）。
+> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。2026-12-01 完成 Stage 0（建立 `modules/canvas_core` 与外置 JSON 热配置、抽离 `test_canvas_core` / `test_canvas_ui` / `bench_canvas_smoke` 与薄桌面入口、新增 `scripts/check_repo_redlines.py` 红线门禁、修复 Hover 块名优先级与停顿延时/5×5 硬钳制/Classic 与 LOD 阴影开关/统一 `QSettings`/HiDPI 与跨屏缓存失效），同机 Debug 与 Release 全量验证：`ctest --test-dir out-Debug` **51/51 PASS**（含 47 项 `local.*` + `canvas.core` + `qt.ui_interactions` + `qt.ui_interactions_hidpi` + `repo.redlines`），`ctest --test-dir out-Release` **51/51 PASS**，`bench_canvas_smoke` 输出 `SMOKE_PASS`（`async_cold_route_ms=40.49 ms`，`async_single_route_ms=0.29 ms`，`async_single_paint_ms=11.00 ms`，`undo_ms=0.69 ms`，`redo_ms=0.53 ms`，`dup_rehash_ok=1`）。

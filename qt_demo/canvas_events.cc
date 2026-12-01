@@ -12,8 +12,9 @@
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QMoveEvent>
 #include <QNativeGestureEvent>
-#include <QSettings>
+#include <QShowEvent>
 #include <QWheelEvent>
 #include <QtGlobal>
 #include <algorithm>
@@ -24,6 +25,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include "canvas/core/config_service.h"
 #include "canvas_cursors.h"
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
@@ -631,52 +633,50 @@ void CanvasWidget::StepDebugSimulation(bool /*step_in*/) {
 void CanvasWidget::ShowViewmarksMenu(const QPoint& global_pos) {
   auto load_personal_viewmarks = []() -> std::vector<Viewmark> {
     std::vector<Viewmark> out;
-    QSettings settings(QStringLiteral("local_orthogonal_router"),
-                       QStringLiteral("qt_demo"));
-    const int n = settings.beginReadArray(QStringLiteral("personal_viewmarks"));
+    auto settings = canvas::core::ConfigService::CreateSettings();
+    const int n = settings->beginReadArray(QStringLiteral("personal_viewmarks"));
     for (int i = 0; i < n; ++i) {
-      settings.setArrayIndex(i);
+      settings->setArrayIndex(i);
       Viewmark vm;
-      vm.id = settings.value(QStringLiteral("id")).toString().toStdString();
-      vm.name = settings.value(QStringLiteral("name")).toString().toStdString();
+      vm.id = settings->value(QStringLiteral("id")).toString().toStdString();
+      vm.name = settings->value(QStringLiteral("name")).toString().toStdString();
       vm.is_model = false;
       vm.page_id = static_cast<localroute::Id>(
-          settings.value(QStringLiteral("page_id")).toULongLong());
+          settings->value(QStringLiteral("page_id")).toULongLong());
       for (const QVariant& v :
-           settings.value(QStringLiteral("stack")).toList()) {
+           settings->value(QStringLiteral("stack")).toList()) {
         vm.navigation_stack.push_back(
             static_cast<localroute::Id>(v.toULongLong()));
       }
-      vm.zoom = settings.value(QStringLiteral("zoom"), 1.0).toDouble();
-      vm.pan_x = settings.value(QStringLiteral("pan_x"), 0.0).toDouble();
-      vm.pan_y = settings.value(QStringLiteral("pan_y"), 0.0).toDouble();
+      vm.zoom = settings->value(QStringLiteral("zoom"), 1.0).toDouble();
+      vm.pan_x = settings->value(QStringLiteral("pan_x"), 0.0).toDouble();
+      vm.pan_y = settings->value(QStringLiteral("pan_y"), 0.0).toDouble();
       if (!vm.name.empty()) out.push_back(std::move(vm));
     }
-    settings.endArray();
+    settings->endArray();
     return out;
   };
   auto save_personal_viewmarks = [](const std::vector<Viewmark>& vms) {
-    QSettings settings(QStringLiteral("local_orthogonal_router"),
-                       QStringLiteral("qt_demo"));
-    settings.beginWriteArray(QStringLiteral("personal_viewmarks"),
-                             static_cast<int>(vms.size()));
+    auto settings = canvas::core::ConfigService::CreateSettings();
+    settings->beginWriteArray(QStringLiteral("personal_viewmarks"),
+                              static_cast<int>(vms.size()));
     for (int i = 0; i < static_cast<int>(vms.size()); ++i) {
       const Viewmark& vm = vms[static_cast<std::size_t>(i)];
-      settings.setArrayIndex(i);
-      settings.setValue(QStringLiteral("id"), QString::fromStdString(vm.id));
-      settings.setValue(QStringLiteral("name"), QString::fromStdString(vm.name));
-      settings.setValue(QStringLiteral("page_id"),
-                        static_cast<qulonglong>(vm.page_id));
+      settings->setArrayIndex(i);
+      settings->setValue(QStringLiteral("id"), QString::fromStdString(vm.id));
+      settings->setValue(QStringLiteral("name"), QString::fromStdString(vm.name));
+      settings->setValue(QStringLiteral("page_id"),
+                         static_cast<qulonglong>(vm.page_id));
       QVariantList st;
       for (localroute::Id pid : vm.navigation_stack) {
         st.append(static_cast<qulonglong>(pid));
       }
-      settings.setValue(QStringLiteral("stack"), st);
-      settings.setValue(QStringLiteral("zoom"), vm.zoom);
-      settings.setValue(QStringLiteral("pan_x"), vm.pan_x);
-      settings.setValue(QStringLiteral("pan_y"), vm.pan_y);
+      settings->setValue(QStringLiteral("stack"), st);
+      settings->setValue(QStringLiteral("zoom"), vm.zoom);
+      settings->setValue(QStringLiteral("pan_x"), vm.pan_x);
+      settings->setValue(QStringLiteral("pan_y"), vm.pan_y);
     }
-    settings.endArray();
+    settings->endArray();
   };
 
   QMenu menu(this);
@@ -2263,6 +2263,16 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     }
     if (hover_block_id_ != clean_hover) {
       hover_block_id_ = clean_hover;
+      if (clean_hover == 0) {
+        hover_name_timer_.stop();
+        hover_name_revealed_block_id_ = 0;
+      } else if (interaction_config_.block_name_hover_delay_ms <= 0) {
+        hover_name_timer_.stop();
+        hover_name_revealed_block_id_ = clean_hover;
+      } else {
+        hover_name_revealed_block_id_ = 0;
+        hover_name_timer_.start(interaction_config_.block_name_hover_delay_ms);
+      }
       if (selection_mode_ && clean_hover != 0) focused_block_id_ = clean_hover;
       update();
     }
@@ -3304,6 +3314,16 @@ void CanvasWidget::resizeEvent(QResizeEvent* event) {
   QWidget::resizeEvent(event);
   LayoutOverlayWidgets();
   UpdateViewportPriority();
+}
+
+void CanvasWidget::showEvent(QShowEvent* event) {
+  QWidget::showEvent(event);
+  SyncObservedWindowAndDpr();
+}
+
+void CanvasWidget::moveEvent(QMoveEvent* event) {
+  QWidget::moveEvent(event);
+  SyncObservedWindowAndDpr();
 }
 
 void CanvasWidget::dragEnterEvent(QDragEnterEvent* event) {

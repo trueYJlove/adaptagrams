@@ -7,15 +7,15 @@
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMessageBox>
-#include <QSettings>
+#include <QHeaderView>
 #include <QSignalBlocker>
 #include <QTableWidget>
-#include <QHeaderView>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <array>
 
+#include "canvas/core/config_service.h"
 #include "theme_tokens.h"
 
 namespace {
@@ -503,16 +503,14 @@ void HintsPanelWidget::ToggleCollapsed() {
 }
 
 void HintsPanelWidget::LoadPersistedCollapse() {
-  QSettings settings(QStringLiteral("LocalOrthogonalRouter"),
-                     QStringLiteral("LocalRouteCanvasUI"));
-  collapsed_ = settings.value(ModeSettingsKey(mode_), false).toBool();
+  auto settings = canvas::core::ConfigService::CreateSettings();
+  collapsed_ = settings->value(ModeSettingsKey(mode_), false).toBool();
   collapse_cache_[static_cast<int>(mode_)] = collapsed_;
 }
 
 void HintsPanelWidget::SavePersistedCollapse() {
-  QSettings settings(QStringLiteral("LocalOrthogonalRouter"),
-                     QStringLiteral("LocalRouteCanvasUI"));
-  settings.setValue(ModeSettingsKey(mode_), collapsed_);
+  auto settings = canvas::core::ConfigService::CreateSettings();
+  settings->setValue(ModeSettingsKey(mode_), collapsed_);
 }
 
 void HintsPanelWidget::UpdateContent() {

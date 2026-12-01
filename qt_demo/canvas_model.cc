@@ -110,12 +110,18 @@ std::string CanvasModel::UniqueCopyName(const std::string& base) const {
 bool CanvasModel::BlockShouldShowName(localroute::Id id, bool hovered,
                                       bool selected) const {
   const CanvasBlockState* visual = FindBlock(id);
-  if (!visual || visual->force_hide_name || visual->name.empty()) {
+  if (!visual || visual->name.empty()) {
+    return false;
+  }
+  if (hovered) {
+    return true;
+  }
+  if (visual->force_hide_name) {
     return false;
   }
   if (visual->force_show_name || visual->manually_renamed ||
       !visual->generated_name || IsSemanticShowNameShape(visual->shape)) {
     return true;
   }
-  return hovered || selected;
+  return selected;
 }

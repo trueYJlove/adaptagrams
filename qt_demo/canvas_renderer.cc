@@ -21,46 +21,48 @@ QColor TokenColor(std::uint32_t rgba) {
   return QColor::fromRgba(static_cast<QRgb>(rgba));
 }
 
-QColor DomainColor(SimscapeDomain domain, bool domain_colors_enabled) {
+QColor DomainColor(SimscapeDomain domain, bool domain_colors_enabled,
+                   const ThemeConfig& theme) {
   if (!domain_colors_enabled) {
-    return TokenColor(ThemeTokens::kBlockBorder);
+    return TokenColor(theme.block_border);
   }
   switch (domain) {
     case SimscapeDomain::kElectrical:
-      return TokenColor(ThemeTokens::kDomainElectrical);
+      return TokenColor(theme.domain_electrical);
     case SimscapeDomain::kMechanical:
-      return TokenColor(ThemeTokens::kDomainMechanical);
+      return TokenColor(theme.domain_mechanical);
     case SimscapeDomain::kThermal:
-      return TokenColor(ThemeTokens::kDomainThermal);
+      return TokenColor(theme.domain_thermal);
     case SimscapeDomain::kTwoPhase:
-      return TokenColor(ThemeTokens::kDomainTwoPhase);
+      return TokenColor(theme.domain_two_phase);
     case SimscapeDomain::kNone:
-      return TokenColor(ThemeTokens::kBlockBorder);
+      return TokenColor(theme.block_border);
   }
-  return TokenColor(ThemeTokens::kBlockBorder);
+  return TokenColor(theme.block_border);
 }
 
-QColor SampleTimeBadgeColor(const std::string& sample_time) {
-  if (sample_time == "Cont") return TokenColor(ThemeTokens::kSampleContinuous);
-  if (sample_time == "FiM") return TokenColor(ThemeTokens::kSampleFixedMinor);
+QColor SampleTimeBadgeColor(const std::string& sample_time,
+                            const ThemeConfig& theme) {
+  if (sample_time == "Cont") return TokenColor(theme.sample_continuous);
+  if (sample_time == "FiM") return TokenColor(theme.sample_fixed_minor);
   if (!sample_time.empty() && sample_time[0] == 'A') {
-    return TokenColor(ThemeTokens::kSampleAsynchronous);
+    return TokenColor(theme.sample_asynchronous);
   }
-  if (sample_time == "Inf") return TokenColor(ThemeTokens::kSampleConstant);
+  if (sample_time == "Inf") return TokenColor(theme.sample_constant);
   if (!sample_time.empty() && sample_time[0] == 'U') {
-    return TokenColor(ThemeTokens::kSampleUnion);
+    return TokenColor(theme.sample_union);
   }
   if (sample_time == "IE" || sample_time == "TE") {
-    return TokenColor(ThemeTokens::kSampleInitTermReset);
+    return TokenColor(theme.sample_init_term_reset);
   }
   if (!sample_time.empty() && sample_time[0] == 'M') {
-    return TokenColor(ThemeTokens::kSampleMultirate);
+    return TokenColor(theme.sample_multirate);
   }
   return QColor(30, 41, 59);
 }
 
 void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
-                    const CanvasBlockState* visual) {
+                    const CanvasBlockState* visual, const ThemeConfig& theme) {
   switch (shape) {
     case BlockShape::kPill: {
       const double rad = std::min(rect.height(), rect.width()) * 0.5;
@@ -78,10 +80,10 @@ void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
       painter->setPen(Qt::NoPen);
       painter->setBrush(visual && visual->foreground_color != 0
                             ? TokenColor(visual->foreground_color)
-                            : TokenColor(ThemeTokens::kBlockBorder));
+                            : TokenColor(theme.block_border));
       painter->drawRect(
-          QRectF(rect.center().x() - ThemeTokens::kMuxBarWorldWidthPx * 0.5,
-                 rect.top(), ThemeTokens::kMuxBarWorldWidthPx, rect.height()));
+          QRectF(rect.center().x() - theme.mux_bar_world_width_px * 0.5,
+                 rect.top(), theme.mux_bar_world_width_px, rect.height()));
       painter->restore();
       break;
     }
@@ -105,7 +107,7 @@ void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
       painter->drawRoundedRect(rect, rad, rad);
       const QColor tab_color =
           visual ? TokenColor(visual->bus_port_color)
-                 : TokenColor(ThemeTokens::kReference);
+                 : TokenColor(theme.reference);
       const double tab_w = 6.0;
       const QRectF tab = shape == BlockShape::kInBusElement
                              ? QRectF(rect.left(), rect.top(), tab_w, rect.height())
@@ -130,7 +132,8 @@ void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
 
 void DrawOrientedBlockShape(QPainter* painter, BlockShape shape,
                             const QRectF& rect,
-                            const CanvasBlockState* visual, bool crisp_1px) {
+                            const CanvasBlockState* visual, bool crisp_1px,
+                            const ThemeConfig& theme) {
   const int turns = visual ? (visual->quarter_turns % 4 + 4) % 4 : 0;
   const bool flipped = visual && visual->flipped;
   if (turns == 0 && !flipped) {
@@ -140,7 +143,7 @@ void DrawOrientedBlockShape(QPainter* painter, BlockShape shape,
          shape != BlockShape::kNarrowBar)
             ? CrispRect(rect)
             : rect;
-    DrawBlockShape(painter, shape, target, visual);
+    DrawBlockShape(painter, shape, target, visual, theme);
     return;
   }
   painter->save();
@@ -154,11 +157,12 @@ void DrawOrientedBlockShape(QPainter* painter, BlockShape shape,
   const double local_h = odd_turn ? rect.width() : rect.height();
   DrawBlockShape(
       painter, shape,
-      QRectF(-local_w * 0.5, -local_h * 0.5, local_w, local_h), visual);
+      QRectF(-local_w * 0.5, -local_h * 0.5, local_w, local_h), visual, theme);
   painter->restore();
 }
 
-QPixmap BuildContentPreviewPixmap(const CanvasBlockState& state, double dpr) {
+QPixmap BuildContentPreviewPixmap(const CanvasBlockState& state, double dpr,
+                                  const ThemeConfig& theme) {
   const double safe_dpr = std::max(1.0, dpr);
   QPixmap pixmap(static_cast<int>(std::ceil(112.0 * safe_dpr)),
                  static_cast<int>(std::ceil(64.0 * safe_dpr)));
@@ -186,7 +190,7 @@ QPixmap BuildContentPreviewPixmap(const CanvasBlockState& state, double dpr) {
       const QRectF r(node.x * 112.0, node.y * 64.0,
                      std::max(4.0, node.width * 112.0),
                      std::max(4.0, node.height * 64.0));
-      DrawBlockShape(&painter, node.shape, r, nullptr);
+      DrawBlockShape(&painter, node.shape, r, nullptr, theme);
     }
   }
   return pixmap;
@@ -239,7 +243,7 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
 
   QPainter painter(this);
   // Layer 0: pure white background (+ dim gray veil during Signal Trace mode).
-  painter.fillRect(rect(), TokenColor(ThemeTokens::kCanvasBackground));
+  painter.fillRect(rect(), TokenColor(theme_config_.canvas_background));
 
   const localroute::Rect vp = WorldViewportRect();
   painter.save();
@@ -259,7 +263,7 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
   if (trace_state_.active) {
     painter.save();
     painter.resetTransform();
-    painter.fillRect(rect(), TokenColor(ThemeTokens::kTraceDimVeil));
+    painter.fillRect(rect(), TokenColor(theme_config_.trace_dim_veil));
     painter.restore();
 
     const auto& view = ActiveView();
@@ -274,7 +278,7 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
       painter.setRenderHint(QPainter::Antialiasing, true);
       QPen band_pen(band_col, band_px * inv_zoom, Qt::SolidLine, Qt::RoundCap,
                     Qt::RoundJoin);
-      QPen core_pen(TokenColor(ThemeTokens::kBlockBorder), 1.4);
+      QPen core_pen(TokenColor(theme_config_.block_border), 1.4);
       core_pen.setCosmetic(true);
       for (localroute::Id cid : set) {
         const auto rit = routes.find(cid);
@@ -291,9 +295,9 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
     };
 
     draw_traced_wire_set(trace_state_.traced_conns,
-                         TokenColor(ThemeTokens::kTracePath), 5.0);
+                         TokenColor(theme_config_.trace_path), 5.0);
     draw_traced_wire_set(trace_state_.custom_conns,
-                         TokenColor(ThemeTokens::kTraceCustom), 5.0);
+                         TokenColor(theme_config_.trace_custom), 5.0);
     if (!trace_state_.candidate_conns.empty()) {
       painter.save();
       painter.setRenderHint(QPainter::Antialiasing, true);
@@ -303,12 +307,12 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
             trace_state_.candidate_conns[static_cast<std::size_t>(i)];
         const auto rit = routes.find(cid);
         if (rit == routes.end() || rit->second.points.size() < 2) continue;
-        QColor c = TokenColor(ThemeTokens::kTraceCandidate);
+        QColor c = TokenColor(theme_config_.trace_candidate);
         if (i == trace_state_.active_candidate_idx) c = c.lighter(115);
         QPen band_pen(
             c, (i == trace_state_.active_candidate_idx ? 6.0 : 4.0) * inv_zoom,
             Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-        QPen core_pen(TokenColor(ThemeTokens::kBlockBorder), 1.4);
+        QPen core_pen(TokenColor(theme_config_.block_border), 1.4);
         core_pen.setCosmetic(true);
         QPolygonF poly;
         for (const auto& pt : rit->second.points) poly << QPointF(pt.x, pt.y);
@@ -323,7 +327,7 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
     if (!trace_state_.traced_blocks.empty()) {
       painter.save();
       painter.setRenderHint(QPainter::Antialiasing, true);
-      const double bw = std::max(ThemeTokens::kBlockBorderWorldPx, inv_zoom);
+      const double bw = std::max(theme_config_.block_border_world_px, inv_zoom);
       for (localroute::Id bid : trace_state_.traced_blocks) {
         const auto bit = blocks.find(bid);
         if (bit == blocks.end() || !bit->second.rect.Intersects(vp)) continue;
@@ -332,18 +336,18 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
         const CanvasBlockState* visual = canvas_model_.FindBlock(bid);
         const BlockShape shape =
             visual ? visual->shape : BlockShape::kStandardRect;
-        painter.setPen(QPen(TokenColor(ThemeTokens::kTracePath), 4.0 * inv_zoom));
+        painter.setPen(QPen(TokenColor(theme_config_.trace_path), 4.0 * inv_zoom));
         painter.setBrush(Qt::NoBrush);
         DrawOrientedBlockShape(&painter, shape, r.adjusted(-2.0, -2.0, 2.0, 2.0),
-                               visual, false);
-        painter.setPen(QPen(TokenColor(ThemeTokens::kBlockBorder), bw));
+                               visual, false, theme_config_);
+        painter.setPen(QPen(TokenColor(theme_config_.block_border), bw));
         painter.setBrush(visual && visual->fill_color != 0
                              ? QBrush(TokenColor(visual->fill_color))
-                             : QBrush(TokenColor(ThemeTokens::kBlockFill)));
-        DrawOrientedBlockShape(&painter, shape, r, visual, false);
+                             : QBrush(TokenColor(theme_config_.block_fill)));
+        DrawOrientedBlockShape(&painter, shape, r, visual, false, theme_config_);
         if (visual && !visual->name.empty() &&
-            zoom_ * 10.0 >= ThemeTokens::kTextLodScreenPx) {
-          painter.setPen(TokenColor(ThemeTokens::kBlockBorder));
+            zoom_ * 10.0 >= theme_config_.text_lod_screen_px) {
+          painter.setPen(TokenColor(theme_config_.block_border));
           painter.drawText(r.adjusted(4.0, 2.0, -4.0, -2.0), Qt::AlignCenter,
                            QString::fromUtf8(visual->name.c_str()));
         }
@@ -386,7 +390,7 @@ void CanvasWidget::DrawLayer1Areas(QPainter* painter,
     painter->save();
     const QRectF r(area->rect.l, area->rect.t, area->rect.r - area->rect.l,
                    area->rect.b - area->rect.t);
-    const QColor fill = area->color == 0 ? TokenColor(ThemeTokens::kAreaFill)
+    const QColor fill = area->color == 0 ? TokenColor(theme_config_.area_fill)
                                          : TokenColor(area->color);
     painter->setPen(QPen(QColor(203, 213, 225), bw));
     painter->setBrush(fill);
@@ -395,13 +399,13 @@ void CanvasWidget::DrawLayer1Areas(QPainter* painter,
     // Gray drag grip bar along edge on hover or selection.
     const bool hovered_edge = hover_area_id_ == area->id ||
                               selected_area_id_ == area->id;
-    if (hovered_edge && zoom_ >= ThemeTokens::kIconLodZoom) {
+    if (hovered_edge && zoom_ >= theme_config_.icon_lod_zoom) {
       const double bar_h = 6.0 / std::max(zoom_, 0.05);
       painter->fillRect(QRectF(r.left(), r.top(), r.width(), bar_h),
-                        TokenColor(ThemeTokens::kAreaGrip));
+                        TokenColor(theme_config_.area_grip));
     }
 
-    if (zoom_ * 11.0 >= ThemeTokens::kTextLodScreenPx && !area->text.empty()) {
+    if (zoom_ * 11.0 >= theme_config_.text_lod_screen_px && !area->text.empty()) {
       QFont f(area->font_family.empty()
                   ? QStringLiteral("Arial")
                   : QString::fromUtf8(area->font_family.c_str()),
@@ -428,8 +432,8 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   const double inv_zoom = 1.0 / std::max(zoom_, 0.05);
 
   painter->setRenderHint(QPainter::Antialiasing, false);
-  QPen valid_pen(TokenColor(ThemeTokens::kBlockBorder),
-                 ThemeTokens::kScalarWireWorldPx);
+  QPen valid_pen(TokenColor(theme_config_.block_border),
+                 theme_config_.scalar_wire_world_px);
   valid_pen.setCapStyle(Qt::FlatCap);
   valid_pen.setJoinStyle(Qt::MiterJoin);
   valid_pen.setCosmetic(true);
@@ -440,18 +444,18 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   QPen display_pen =
       highlight_fallback_ ? QPen(QColor(230, 126, 34), 1.5) : valid_pen;
   display_pen.setCosmetic(true);
-  QPen warn_pen(TokenColor(ThemeTokens::kDanglingSignal), 1.8, Qt::DashLine);
+  QPen warn_pen(TokenColor(theme_config_.dangling_signal), 1.8, Qt::DashLine);
   warn_pen.setCapStyle(Qt::FlatCap);
   warn_pen.setJoinStyle(Qt::MiterJoin);
   warn_pen.setCosmetic(true);
-  QPen hi_valid_pen(TokenColor(ThemeTokens::kReference), 2.2);
+  QPen hi_valid_pen(TokenColor(theme_config_.reference), 2.2);
   hi_valid_pen.setCosmetic(true);
-  QPen hi_pending_pen(TokenColor(ThemeTokens::kReference), 1.8, Qt::DashLine);
+  QPen hi_pending_pen(TokenColor(theme_config_.reference), 1.8, Qt::DashLine);
   hi_pending_pen.setCosmetic(true);
   QPen hi_display_pen =
       highlight_fallback_ ? QPen(QColor(230, 126, 34), 2.2) : hi_valid_pen;
   hi_display_pen.setCosmetic(true);
-  QPen hi_warn_pen(TokenColor(ThemeTokens::kDanglingSignal), 2.4, Qt::DashLine);
+  QPen hi_warn_pen(TokenColor(theme_config_.dangling_signal), 2.4, Qt::DashLine);
   hi_warn_pen.setCosmetic(true);
 
   const auto& view = ActiveView();
@@ -477,16 +481,16 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         painter->drawPolyline(poly);
       }
     };
-    draw_trace_band(trace_state_.traced_conns, TokenColor(ThemeTokens::kTracePath));
+    draw_trace_band(trace_state_.traced_conns, TokenColor(theme_config_.trace_path));
     draw_trace_band(trace_state_.custom_conns,
-                    TokenColor(ThemeTokens::kTraceCustom));
+                    TokenColor(theme_config_.trace_custom));
     for (int i = 0; i < static_cast<int>(trace_state_.candidate_conns.size());
          ++i) {
       const localroute::Id cid =
           trace_state_.candidate_conns[static_cast<std::size_t>(i)];
       const auto rit = routes.find(cid);
       if (rit == routes.end() || rit->second.points.size() < 2) continue;
-      QColor c = TokenColor(ThemeTokens::kTraceCandidate);
+      QColor c = TokenColor(theme_config_.trace_candidate);
       if (i == trace_state_.active_candidate_idx) {
         c = c.lighter(115);
       }
@@ -501,10 +505,10 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     painter->setRenderHint(QPainter::Antialiasing, false);
   }
 
-  // R2024a+ Preserve Alignment green highlight band under linked wires.
+  // Preserve Alignment green highlight band under linked wires.
   if (!preserve_align_conns_.empty()) {
     painter->setRenderHint(QPainter::Antialiasing, true);
-    QPen pa_pen(TokenColor(ThemeTokens::kPreserveAlignment), 2.5 * inv_zoom,
+    QPen pa_pen(TokenColor(theme_config_.preserve_alignment), 2.5 * inv_zoom,
                 Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
     painter->setPen(pa_pen);
     for (localroute::Id cid : preserve_align_conns_) {
@@ -564,7 +568,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   top_highlight.reserve(highlighted_conns_.size());
 
   const double arrow_len = std::max(
-      2.0, std::min(ThemeTokens::kInputArrowLengthPx,
+      2.0, std::min(theme_config_.input_arrow_length_px,
                     interaction_config_.minimum_destination_stub_world_px - 2.0));
 
   auto snap_ortho_pt = [&](localroute::Point p) {
@@ -1180,9 +1184,10 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     if (!has_any) return;
     painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setPen(Qt::NoPen);
-    const double a_half_w = ThemeTokens::kInputArrowWidthPx * 0.5;
+    const double a_half_w = theme_config_.input_arrow_width_px * 0.5;
     const double tip_inset =
-        highlighted_only ? 0.0 : std::min(ThemeTokens::kArrowTipInsetPx * inv_zoom, 1.2);
+        highlighted_only ? 0.0
+                         : std::min(theme_config_.arrow_tip_inset_px * inv_zoom, 1.2);
     for (const ArrowHead& ah : arrows_) {
       if (is_hi_bucket(ah.bucket) != highlighted_only) continue;
       const CanvasSignalState* signal = canvas_model_.FindSignal(ah.conn_id);
@@ -1200,13 +1205,13 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
           break;
         case 2:
         case 3:
-          painter->setBrush(TokenColor(ThemeTokens::kReference));
+          painter->setBrush(TokenColor(theme_config_.reference));
           break;
         case 6:
           painter->setBrush(QColor(115, 134, 158));
           break;
         default:
-          painter->setBrush(TokenColor(ThemeTokens::kDanglingSignal));
+          painter->setBrush(TokenColor(theme_config_.dangling_signal));
           break;
       }
       const double tx = ah.x - ah.dx * tip_inset;
@@ -1298,31 +1303,31 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       const bool selected = highlighted_conns_.count(cached.id) != 0;
       const bool custom_style = is_compiled_custom_wire(cached.id);
       const QColor base_col =
-          selected ? TokenColor(ThemeTokens::kReference)
+          selected ? TokenColor(theme_config_.reference)
                    : (bp_highlight_conn_id_ == cached.id
-                          ? TokenColor(ThemeTokens::kAssociatedElement)
-                          : TokenColor(ThemeTokens::kBlockBorder));
+                          ? TokenColor(theme_config_.associated_element)
+                          : TokenColor(theme_config_.block_border));
 
       if (custom_style && route_it->second.status == localroute::Status::kValid) {
         QColor color = base_col;
         Qt::PenStyle style = Qt::SolidLine;
-        double width = ThemeTokens::kScalarWireWorldPx;
+        double width = theme_config_.scalar_wire_world_px;
         switch (state->type) {
           case SignalType::kScalar:
             break;
           case SignalType::kWide:
             width = wide_lines_preview_enabled_
-                        ? std::max(ThemeTokens::kWideWireFloorPx,
-                                   ThemeTokens::kWideWireWorldPx * zoom_)
-                        : ThemeTokens::kScalarWireWorldPx;
+                        ? std::max(theme_config_.wide_wire_floor_px,
+                                   theme_config_.wide_wire_world_px * zoom_)
+                        : theme_config_.scalar_wire_world_px;
             break;
           case SignalType::kControl:
             style = Qt::DashDotLine;
-            width = ThemeTokens::kControlWireWorldPx;
+            width = theme_config_.control_wire_world_px;
             break;
           case SignalType::kVariableSize:
             style = Qt::DashLine;
-            width = ThemeTokens::kWideWireWorldPx;
+            width = theme_config_.wide_wire_world_px;
             break;
           case SignalType::kVirtualBus:
           case SignalType::kNonvirtualBus:
@@ -1330,9 +1335,10 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
             break;
           case SignalType::kSimscape:
             color = selected
-                        ? TokenColor(ThemeTokens::kReference)
+                        ? TokenColor(theme_config_.reference)
                         : DomainColor(state->domain,
-                                      simscape_domains_color_enabled_);
+                                      simscape_domains_color_enabled_,
+                                      theme_config_);
             width = 1.6;
             break;
         }
@@ -1348,7 +1354,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         signal_lines.reserve(static_cast<int>(route_it->second.points.size()));
         const auto& points = route_it->second.points;
         if (state->type == SignalType::kVirtualBus) {
-          const double offset = ThemeTokens::kVirtualBusOffsetPx * inv_zoom;
+          const double offset = theme_config_.virtual_bus_offset_px * inv_zoom;
           append_offset_route(&signal_lines, points, -offset);
           painter->drawLines(signal_lines);
           signal_lines.clear();
@@ -1373,7 +1379,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
           append_offset_route(&signal_lines, points, offset);
           painter->drawLines(signal_lines);
         } else if (state->type == SignalType::kArrayBus) {
-          const double offset = ThemeTokens::kArrayBusOffsetPx * inv_zoom;
+          const double offset = theme_config_.array_bus_offset_px * inv_zoom;
           append_offset_route(&signal_lines, points, -offset);
           painter->drawLines(signal_lines);
           signal_lines.clear();
@@ -1401,7 +1407,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         painter->save();
         painter->resetTransform();
         painter->setPen(QPen(Qt::white, 0.9));
-        painter->setBrush(state->logged ? TokenColor(ThemeTokens::kReference)
+        painter->setBrush(state->logged ? TokenColor(theme_config_.reference)
                                         : QColor(71, 85, 105));
         painter->drawEllipse(badge_s);
         painter->setPen(Qt::white);
@@ -1427,13 +1433,13 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         const localroute::Point bp_pt = RoutePointAtFraction(points, 0.32);
         if (bp_highlight_conn_id_ == cached.id) {
           painter->setPen(
-              QPen(TokenColor(ThemeTokens::kAssociatedElement), 2.0 * inv_zoom));
+              QPen(TokenColor(theme_config_.associated_element), 2.0 * inv_zoom));
           painter->setBrush(Qt::NoBrush);
           painter->drawEllipse(QPointF(bp_pt.x, bp_pt.y), r * 1.6, r * 1.6);
         }
         if (state->breakpoint == BreakpointState::kEnabled) {
           painter->setPen(QPen(Qt::white, 1.0 * inv_zoom));
-          painter->setBrush(TokenColor(ThemeTokens::kDanglingSignal));
+          painter->setBrush(TokenColor(theme_config_.dangling_signal));
           painter->drawEllipse(QPointF(bp_pt.x, bp_pt.y), r, r);
         } else if (state->breakpoint == BreakpointState::kDisabled) {
           painter->setPen(QPen(QColor(120, 128, 138), 1.4 * inv_zoom));
@@ -1441,7 +1447,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
           painter->drawEllipse(QPointF(bp_pt.x, bp_pt.y), r, r);
         } else {
           painter->setPen(
-              QPen(TokenColor(ThemeTokens::kEditTimeWarning), 1.6 * inv_zoom));
+              QPen(TokenColor(theme_config_.edit_time_warning), 1.6 * inv_zoom));
           painter->drawLine(QPointF(bp_pt.x - r, bp_pt.y - r),
                             QPointF(bp_pt.x + r, bp_pt.y + r));
           painter->drawLine(QPointF(bp_pt.x + r, bp_pt.y - r),
@@ -1454,7 +1460,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
               QPointF(bp_pt.x - 10.0 * inv_zoom, bp_pt.y + 4.0 * inv_zoom),
           });
           painter->setPen(Qt::NoPen);
-          painter->setBrush(TokenColor(ThemeTokens::kBreakpointHitArrow));
+          painter->setBrush(TokenColor(theme_config_.breakpoint_hit_arrow));
           painter->drawPolygon(hit_arrow);
         }
         badge_hit_rects_.push_back(
@@ -1476,7 +1482,8 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         painter->save();
         painter->resetTransform();
         painter->setPen(Qt::NoPen);
-        painter->setBrush(SampleTimeBadgeColor(state->sample_time));
+        painter->setBrush(
+            SampleTimeBadgeColor(state->sample_time, theme_config_));
         painter->drawRoundedRect(badge_s, 2.0, 2.0);
         painter->setPen(Qt::white);
         QFont sf(QStringLiteral("Arial"));
@@ -1489,7 +1496,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
 
       // Signal name + copied extra labels (with LOD threshold).
       if (state->visible_name && !state->name.empty() &&
-          zoom_ * 10.0 >= ThemeTokens::kTextLodScreenPx) {
+          zoom_ * 10.0 >= theme_config_.text_lod_screen_px) {
         QFont lf(QStringLiteral("Arial"), 9);
         painter->setFont(lf);
         painter->setPen(base_col);
@@ -1510,7 +1517,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   if (draw_solder && !normal_solder_joints.empty()) {
     painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setPen(Qt::NoPen);
-    painter->setBrush(TokenColor(ThemeTokens::kBlockBorder));
+    painter->setBrush(TokenColor(theme_config_.block_border));
     const double dot_r = zoom_ < 0.5 ? 2.0 * inv_zoom : 3.0 / std::clamp(zoom_, 0.4, 1.5);
     for (const localroute::Point pt : normal_solder_joints) {
       painter->drawEllipse(QPointF(pt.x, pt.y), dot_r, dot_r);
@@ -1545,7 +1552,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   if (draw_solder && !hi_solder_joints.empty()) {
     painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setPen(Qt::NoPen);
-    painter->setBrush(TokenColor(ThemeTokens::kReference));
+    painter->setBrush(TokenColor(theme_config_.reference));
     const double dot_r = zoom_ < 0.5 ? 2.0 * inv_zoom : 3.2 / std::clamp(zoom_, 0.4, 1.5);
     for (const localroute::Point pt : hi_solder_joints) {
       painter->drawEllipse(QPointF(pt.x, pt.y), dot_r, dot_r);
@@ -1582,9 +1589,9 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       path << QPointF(pt.x, pt.y);
     }
     QPen dangling_pen(
-        selected ? TokenColor(ThemeTokens::kReference)
-                 : TokenColor(ThemeTokens::kDanglingSignal),
-        selected ? 2.0 : ThemeTokens::kScalarWireWorldPx, Qt::DashLine,
+        selected ? TokenColor(theme_config_.reference)
+                 : TokenColor(theme_config_.dangling_signal),
+        selected ? 2.0 : theme_config_.scalar_wire_world_px, Qt::DashLine,
         Qt::FlatCap, Qt::MiterJoin);
     dangling_pen.setCosmetic(true);
     painter->setRenderHint(QPainter::Antialiasing, false);
@@ -1617,8 +1624,8 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
                 free_end.y - dy * cs - ty * cs),
     };
     painter->setRenderHint(QPainter::Antialiasing, true);
-    QPen chev_pen(selected ? TokenColor(ThemeTokens::kReference)
-                           : TokenColor(ThemeTokens::kDanglingSignal),
+    QPen chev_pen(selected ? TokenColor(theme_config_.reference)
+                           : TokenColor(theme_config_.dangling_signal),
                   selected ? 2.0 : 1.4, Qt::SolidLine, Qt::RoundCap,
                   Qt::MiterJoin);
     chev_pen.setCosmetic(true);
@@ -1627,7 +1634,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     if (selected) {
       const double hr = interaction_config_.line_endpoint_handle_radius_px *
                         std::clamp(inv_zoom, 0.7, 1.3);
-      QPen h_pen(TokenColor(ThemeTokens::kReference), 1.6);
+      QPen h_pen(TokenColor(theme_config_.reference), 1.6);
       h_pen.setCosmetic(true);
       painter->setPen(h_pen);
       painter->setBrush(Qt::white);
@@ -1663,8 +1670,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
   visible_block_count_ = vis_ids.size();
 
   const double border_width =
-      std::max(ThemeTokens::kBlockBorderWorldPx, inv_zoom);
-  const QBrush block_brush(TokenColor(ThemeTokens::kBlockFill));
+      std::max(theme_config_.block_border_world_px, inv_zoom);
+  const QBrush block_brush(TokenColor(theme_config_.block_fill));
   const QBrush obs_brush(QColor(255, 243, 232));
   const QBrush low_block_brush(QColor(186, 200, 218));
   const QFont default_body_font(QStringLiteral("Arial"), 10);
@@ -1677,7 +1684,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
   const double chev_len = 5.5 * chev_scale;
   const double chev_half_w = 5.5 * chev_scale;
 
-  QPen port_chev_pen(TokenColor(ThemeTokens::kBlockBorder),
+  QPen port_chev_pen(TokenColor(theme_config_.block_border),
                      std::max(1.3, 2.2 * zoom_), Qt::SolidLine, Qt::RoundCap,
                      Qt::MiterJoin);
   port_chev_pen.setMiterLimit(4.0);
@@ -1700,7 +1707,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       const bool selected = selected_blocks_.count(id) != 0;
       if (!run_rects.isEmpty() && selected != run_selected) {
         painter->setBrush(run_selected
-                              ? QBrush(TokenColor(ThemeTokens::kSelection))
+                              ? QBrush(TokenColor(theme_config_.selection))
                               : low_block_brush);
         painter->drawRects(run_rects);
         run_rects.clear();
@@ -1710,7 +1717,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     }
     if (!run_rects.isEmpty()) {
       painter->setBrush(run_selected
-                            ? QBrush(TokenColor(ThemeTokens::kSelection))
+                            ? QBrush(TokenColor(theme_config_.selection))
                             : low_block_brush);
       painter->drawRects(run_rects);
     }
@@ -1724,7 +1731,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     const BlockShape shape =
         visual ? visual->shape : BlockShape::kStandardRect;
     const bool selected = selected_blocks_.count(id) != 0;
-    const bool hovered = hover_block_id_ == id;
+    const bool hovered = (id == hover_name_revealed_block_id_);
     const bool is_obstacle = block.pins.empty();
     const QRectF rect(block.rect.l, block.rect.t, block.rect.r - block.rect.l,
                       block.rect.b - block.rect.t);
@@ -1732,10 +1739,10 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     QColor fg = visual && visual->foreground_color != 0
                     ? TokenColor(visual->foreground_color)
                     : (is_obstacle ? QColor(180, 95, 40)
-                                   : TokenColor(ThemeTokens::kBlockBorder));
+                                   : TokenColor(theme_config_.block_border));
     if (compilation_visual_preview_enabled_ && simscape_domains_color_enabled_ &&
         visual && visual->domain != SimscapeDomain::kNone) {
-      fg = DomainColor(visual->domain, true);
+      fg = DomainColor(visual->domain, true, theme_config_);
     }
     QPen border_pen(fg, border_width);
     border_pen.setJoinStyle(Qt::MiterJoin);
@@ -1748,7 +1755,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       painter->setRenderHint(QPainter::Antialiasing, false);
       painter->setPen(border_pen);
       painter->setBrush(fill_brush);
-      DrawOrientedBlockShape(painter, shape, rect, visual, false);
+      DrawOrientedBlockShape(painter, shape, rect, visual, false, theme_config_);
       painter->restore();
       continue;
     }
@@ -1781,7 +1788,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         const double half = 3.2 * chev_scale;
         painter->setBrush(Qt::NoBrush);
         QPen sim_pen(
-            DomainColor(visual->domain, simscape_domains_color_enabled_),
+            DomainColor(visual->domain, simscape_domains_color_enabled_,
+                        theme_config_),
             std::max(1.2, 1.6 * zoom_));
         sim_pen.setCosmetic(true);
         painter->setPen(sim_pen);
@@ -1816,16 +1824,17 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       painter->drawPolyline(chevron, 3);
     }
 
-    // 2) Subtle modern light-theme drop shadow (2-pass soft spread).
-    if (visual && visual->shadow_enabled && shape != BlockShape::kNarrowBar) {
+    // 2) Subtle modern light-theme drop shadow (2-pass soft spread, LOD & theme gated).
+    if (modern_theme_enabled_ && zoom_ >= theme_config_.shadow_lod_min_zoom &&
+        visual && visual->shadow_enabled && shape != BlockShape::kNarrowBar) {
       painter->setPen(Qt::NoPen);
       const int base_alpha = visual->show_shadow_accent ? 36 : 16;
       painter->setBrush(QColor(0, 0, 0, base_alpha));
       DrawOrientedBlockShape(painter, shape, rect.translated(2.0, 3.0), visual,
-                             false);
+                             false, theme_config_);
       painter->setBrush(QColor(0, 0, 0, base_alpha + 10));
       DrawOrientedBlockShape(painter, shape, rect.translated(1.0, 1.5), visual,
-                             false);
+                             false, theme_config_);
     }
 
     // 3) Block body & border (crisp 1px at zoom=1.0 for rect shapes).
@@ -1837,7 +1846,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
                            round_shape || !crisp_1px);
     painter->setPen(border_pen);
     painter->setBrush(fill_brush);
-    DrawOrientedBlockShape(painter, shape, rect, visual, crisp_1px);
+    DrawOrientedBlockShape(painter, shape, rect, visual, crisp_1px,
+                           theme_config_);
 
     // 4) Shape-specific inner graphics & labels (LOD guarded).
     painter->setRenderHint(QPainter::Antialiasing, true);
@@ -1848,7 +1858,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         visual && visual->font_size > 0 ? visual->font_size : 10);
     painter->setFont(body_font);
     const bool text_visible =
-        zoom_ * body_font.pointSizeF() >= ThemeTokens::kTextLodScreenPx;
+        zoom_ * body_font.pointSizeF() >= theme_config_.text_lod_screen_px;
 
     if (visual && text_visible) {
       painter->setPen(fg);
@@ -1983,21 +1993,22 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         !visual->opaque_mask &&
         (shape == BlockShape::kSubsystem ||
          shape == BlockShape::kModelReference) &&
-        rect.width() >= ThemeTokens::kContentPreviewMinBlockWidthPx &&
-        rect.height() >= ThemeTokens::kContentPreviewMinBlockHeightPx &&
-        rect.width() * zoom_ >= ThemeTokens::kContentPreviewMinScreenPx &&
-        rect.height() * zoom_ >= ThemeTokens::kContentPreviewMinScreenPx) {
+        rect.width() >= theme_config_.content_preview_min_block_width_px &&
+        rect.height() >= theme_config_.content_preview_min_block_height_px &&
+        rect.width() * zoom_ >= theme_config_.content_preview_min_screen_px &&
+        rect.height() * zoom_ >= theme_config_.content_preview_min_screen_px) {
       const double dpr = std::max(1.0, devicePixelRatioF());
       auto preview_it = content_preview_cache_.find(id);
       if (preview_it == content_preview_cache_.end() ||
           std::abs(preview_it->second.dpr - dpr) > 1e-3 ||
           preview_it->second.version != content_preview_version_) {
-        ContentPreviewEntry entry{BuildContentPreviewPixmap(*visual, dpr), dpr,
-                                  content_preview_version_};
+        ContentPreviewEntry entry{
+            BuildContentPreviewPixmap(*visual, dpr, theme_config_), dpr,
+            content_preview_version_};
         preview_it =
             content_preview_cache_.insert_or_assign(id, std::move(entry)).first;
       }
-      const double inset = ThemeTokens::kContentPreviewInsetPx;
+      const double inset = theme_config_.content_preview_inset_px;
       const QRectF preview_rect =
           rect.adjusted(inset + 14.0, inset + 4.0, -(inset + 14.0), -inset - 4.0);
       if (preview_rect.width() > 6.0 && preview_rect.height() > 6.0) {
@@ -2012,9 +2023,9 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
 
     // 6) Commented Out / Commented Through veil + /* */ badge.
     if (visual && (visual->commented_out || visual->commented_through)) {
-      painter->fillRect(rect, TokenColor(ThemeTokens::kCommentVeil));
+      painter->fillRect(rect, TokenColor(theme_config_.comment_veil));
       if (visual->commented_through) {
-        QPen through_pen(TokenColor(ThemeTokens::kCommentThroughLine),
+        QPen through_pen(TokenColor(theme_config_.comment_through_line),
                          std::max(1.2, 1.5 * inv_zoom), Qt::DashLine);
         painter->setPen(through_pen);
         painter->drawLine(QPointF(rect.left(), rect.center().y()),
@@ -2024,13 +2035,13 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       painter->setPen(QColor(51, 65, 85));
       painter->drawText(
           QRectF(rect.left() + 2.0, rect.top() + 1.0, 28.0,
-                 ThemeTokens::kCommentBadgePx),
+                 theme_config_.comment_badge_px),
           Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("/* */"));
     }
 
     // 7) Auto-Hide Block Name (HideAutomaticName lifecycle, 4-side support).
     if (canvas_model_.BlockShouldShowName(id, hovered, selected) &&
-        zoom_ * 11.0 >= ThemeTokens::kTextLodScreenPx) {
+        zoom_ * 11.0 >= theme_config_.text_lod_screen_px) {
       const bool custom_font = visual && !visual->font_family.empty();
       if (custom_font) {
         QFont nf = body_font;
@@ -2039,7 +2050,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       } else {
         painter->setFont(default_name_font);
       }
-      painter->setPen(TokenColor(ThemeTokens::kBlockBorder));
+      painter->setPen(TokenColor(theme_config_.block_border));
       const QString name_text = QString::fromUtf8(visual->name.c_str());
       const double adv =
           custom_font ? QFontMetricsF(painter->font()).horizontalAdvance(name_text)
@@ -2077,7 +2088,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         sample_time_text_preview_enabled_ && !visual->sample_time.empty()) {
       const QRectF badge(rect.right() - 26.0, rect.top() - 12.0, 26.0, 11.0);
       painter->setPen(Qt::NoPen);
-      painter->setBrush(SampleTimeBadgeColor(visual->sample_time));
+      painter->setBrush(
+          SampleTimeBadgeColor(visual->sample_time, theme_config_));
       painter->drawRoundedRect(badge, 2.0, 2.0);
       painter->setPen(Qt::white);
       painter->setFont(sample_badge_font);
@@ -2093,8 +2105,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         !(visual && visual->edit_time_suppressed) &&
         (has_diag_err || has_diag_warn)) {
       const QColor badge_color =
-          has_diag_err ? TokenColor(ThemeTokens::kEditTimeError)
-                       : TokenColor(ThemeTokens::kEditTimeWarning);
+          has_diag_err ? TokenColor(theme_config_.edit_time_error)
+                       : TokenColor(theme_config_.edit_time_warning);
       // Subtle highlight outline around violating block
       painter->setPen(QPen(badge_color, 1.8 * inv_zoom));
       painter->setBrush(Qt::NoBrush);
@@ -2168,11 +2180,11 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
                    annotation->rect.r - annotation->rect.l,
                    annotation->rect.b - annotation->rect.t);
     const QColor accent = annotation->color == 0
-                              ? TokenColor(ThemeTokens::kReference)
+                              ? TokenColor(theme_config_.reference)
                               : TokenColor(annotation->color);
     if (annotation->kind == CanvasAnnotationKind::kMarkup) {
       painter->setPen(QPen(accent, std::max(1.0, inv_zoom)));
-      painter->setBrush(TokenColor(ThemeTokens::kMarkupFill));
+      painter->setBrush(TokenColor(theme_config_.markup_fill));
       painter->drawRoundedRect(r, 3.0, 3.0);
       painter->setPen(QColor(30, 41, 59));
       painter->drawText(r.adjusted(6.0, 4.0, -6.0, -4.0),
@@ -2206,8 +2218,8 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
   // Smart Guides (edge/centerline & equal-spacing guides).
   if (!active_guides_.empty()) {
     painter->setRenderHint(QPainter::Antialiasing, false);
-    QPen guide_pen(TokenColor(ThemeTokens::kSmartGuide),
-                   ThemeTokens::kSmartGuideWidthPx, Qt::DashLine);
+    QPen guide_pen(TokenColor(theme_config_.smart_guide),
+                   theme_config_.smart_guide_width_px, Qt::DashLine);
     guide_pen.setCosmetic(true);
     painter->setPen(guide_pen);
     for (const SmartGuideLine& g : active_guides_) {
@@ -2252,7 +2264,7 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
   }
   if (!active_compat_targets.empty()) {
     painter->setRenderHint(QPainter::Antialiasing, true);
-    QPen compat_pen(TokenColor(ThemeTokens::kReference), 2.2, Qt::SolidLine,
+    QPen compat_pen(TokenColor(theme_config_.reference), 2.2, Qt::SolidLine,
                     Qt::RoundCap, Qt::MiterJoin);
     compat_pen.setCosmetic(true);
     painter->setPen(compat_pen);
@@ -2286,7 +2298,7 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
     }
     if (click_connect_active_ && hover_pin_.valid &&
         ArePinsCompatible(active_compat_src, hover_pin_)) {
-      QPen prev_pen(TokenColor(ThemeTokens::kPortPreview), 2.0, Qt::SolidLine);
+      QPen prev_pen(TokenColor(theme_config_.port_preview), 2.0, Qt::SolidLine);
       prev_pen.setCosmetic(true);
       painter->setPen(prev_pen);
       const QPointF p0(active_compat_src.world_pos.x,
@@ -2308,8 +2320,8 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
         !hover_pin_.valid || ArePinsCompatible(wire_src_, hover_pin_);
     QColor col = hover_pin_.valid
                      ? (compat_ok ? QColor(0, 168, 107)
-                                  : TokenColor(ThemeTokens::kDanglingSignal))
-                     : TokenColor(ThemeTokens::kPortPreview);
+                                  : TokenColor(theme_config_.dangling_signal))
+                     : TokenColor(theme_config_.port_preview);
     QPen wire_pen(col, 2.0,
                   compat_ok ? Qt::SolidLine : Qt::DashLine);
     wire_pen.setCosmetic(true);
@@ -2324,7 +2336,7 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
 
     if (hover_branch_target_.valid) {
       painter->setPen(QPen(Qt::white, 1.5 * inv_zoom));
-      painter->setBrush(TokenColor(ThemeTokens::kReference));
+      painter->setBrush(TokenColor(theme_config_.reference));
       painter->drawEllipse(QPointF(hover_branch_target_.point.x,
                                    hover_branch_target_.point.y),
                            4.5 * inv_zoom, 4.5 * inv_zoom);
@@ -2334,7 +2346,7 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
   // Near-block preconnect preview (light blue bridge).
   if (preconnect_preview_.active) {
     painter->setRenderHint(QPainter::Antialiasing, true);
-    QPen pre_pen(TokenColor(ThemeTokens::kPortPreview), 2.2, Qt::DashLine);
+    QPen pre_pen(TokenColor(theme_config_.port_preview), 2.2, Qt::DashLine);
     pre_pen.setCosmetic(true);
     painter->setPen(pre_pen);
     painter->drawLine(
@@ -2345,7 +2357,7 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
   // Multi-input dynamic '+' block highlight + new port number preview.
   if (dynamic_plus_block_id_ != 0 && all_blocks.count(dynamic_plus_block_id_)) {
     const localroute::Rect& r = all_blocks.at(dynamic_plus_block_id_).rect;
-    QPen dp_pen(TokenColor(ThemeTokens::kReference), 2.2);
+    QPen dp_pen(TokenColor(theme_config_.reference), 2.2);
     dp_pen.setCosmetic(true);
     painter->setPen(dp_pen);
     painter->setBrush(QColor(51, 153, 255, 25));
@@ -2356,7 +2368,7 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
   if (has_drop_ghost_) {
     const double gw =
         drop_ghost_tmpl_.shape == BlockShape::kNarrowBar
-            ? ThemeTokens::kMuxBarWorldWidthPx
+            ? theme_config_.mux_bar_world_width_px
             : std::max(drop_ghost_tmpl_.width,
                        std::max(drop_ghost_tmpl_.top_pins,
                                 drop_ghost_tmpl_.bottom_pins) *
@@ -2369,7 +2381,7 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
             16.0);
     const QRectF ghost(drop_ghost_world_.x() - gw * 0.5,
                        drop_ghost_world_.y() - gh * 0.5, gw, gh);
-    QPen g_pen(TokenColor(ThemeTokens::kReference), 1.6, Qt::DashLine);
+    QPen g_pen(TokenColor(theme_config_.reference), 1.6, Qt::DashLine);
     g_pen.setCosmetic(true);
     painter->setPen(g_pen);
     painter->setBrush(QColor(51, 153, 255, 36));
@@ -2407,10 +2419,10 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
         if (kv.first == sel || kv.second.tag != sel_vis->tag) continue;
         const QRectF sr = screen_rect_for_block(kv.first);
         if (sr.isEmpty()) continue;
-        painter->setPen(QPen(TokenColor(ThemeTokens::kAssociatedGlow), 6.0));
+        painter->setPen(QPen(TokenColor(theme_config_.associated_glow), 6.0));
         painter->setBrush(Qt::NoBrush);
         painter->drawRect(sr);
-        painter->setPen(QPen(TokenColor(ThemeTokens::kAssociatedElement), 2.0));
+        painter->setPen(QPen(TokenColor(theme_config_.associated_element), 2.0));
         painter->drawRect(sr);
       }
     }
@@ -2420,13 +2432,13 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
   for (const auto& kv : preserve_align_blocks_) {
     const QRectF sr = screen_rect_for_block(kv.first);
     if (sr.isEmpty()) continue;
-    painter->setPen(QPen(TokenColor(ThemeTokens::kPreserveAlignment), 2.5));
+    painter->setPen(QPen(TokenColor(theme_config_.preserve_alignment), 2.5));
     painter->setBrush(Qt::NoBrush);
     painter->drawRect(sr.adjusted(-2.0, -2.0, 2.0, 2.0));
   }
 
   // 3) Selection glow + crisp blue outline + multi-select group bounding box.
-  const QColor selection_color = TokenColor(ThemeTokens::kSelection);
+  const QColor selection_color = TokenColor(theme_config_.selection);
   std::vector<localroute::Id> selected_ids(selected_blocks_.begin(),
                                            selected_blocks_.end());
   std::sort(selected_ids.begin(), selected_ids.end());
@@ -2438,19 +2450,19 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     selection_bounds =
         have_selection_bounds ? selection_bounds.united(block_rect) : block_rect;
     have_selection_bounds = true;
-    painter->setPen(QPen(TokenColor(ThemeTokens::kSelectionGlow),
-                         ThemeTokens::kSelectionGlowPx));
+    painter->setPen(QPen(TokenColor(theme_config_.selection_glow),
+                         theme_config_.selection_glow_px));
     painter->setBrush(Qt::NoBrush);
     painter->drawRect(block_rect.adjusted(-1.0, -1.0, 1.0, 1.0));
-    painter->setPen(QPen(selection_color, ThemeTokens::kSelectionOutlinePx));
+    painter->setPen(QPen(selection_color, theme_config_.selection_outline_px));
     painter->drawRect(block_rect);
   }
   if (selected_ids.size() > 1 && have_selection_bounds) {
     painter->setPen(QPen(selection_color, 1.0));
     painter->setBrush(Qt::NoBrush);
     painter->drawRect(selection_bounds.adjusted(
-        -ThemeTokens::kMultiBoxOutsetPx, -ThemeTokens::kMultiBoxOutsetPx,
-        ThemeTokens::kMultiBoxOutsetPx, ThemeTokens::kMultiBoxOutsetPx));
+        -theme_config_.multi_box_outset_px, -theme_config_.multi_box_outset_px,
+        theme_config_.multi_box_outset_px, theme_config_.multi_box_outset_px));
   }
 
   // 4) Reference Object blue corner brackets.
@@ -2458,10 +2470,10 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
   if (!reference_rect.isEmpty() &&
       selected_blocks_.count(reference_block_id_) != 0) {
     const QRectF r = reference_rect.adjusted(
-        -ThemeTokens::kReferenceOutsetPx, -ThemeTokens::kReferenceOutsetPx,
-        ThemeTokens::kReferenceOutsetPx, ThemeTokens::kReferenceOutsetPx);
-    const double arm = ThemeTokens::kReferenceArmPx;
-    painter->setPen(QPen(TokenColor(ThemeTokens::kReference), 2.0,
+        -theme_config_.reference_outset_px, -theme_config_.reference_outset_px,
+        theme_config_.reference_outset_px, theme_config_.reference_outset_px);
+    const double arm = theme_config_.reference_arm_px;
+    painter->setPen(QPen(TokenColor(theme_config_.reference), 2.0,
                          Qt::SolidLine, Qt::SquareCap));
     painter->drawLine(r.topLeft(), r.topLeft() + QPointF(arm, 0.0));
     painter->drawLine(r.topLeft(), r.topLeft() + QPointF(0.0, arm));
@@ -2478,15 +2490,15 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
       all_blocks.count(focused_block_id_)) {
     const QRectF focus =
         screen_rect_for_block(focused_block_id_).adjusted(-3.0, -3.0, 3.0, 3.0);
-    QPen focus_pen(TokenColor(ThemeTokens::kReference),
-                   ThemeTokens::kFocusOutlinePx, Qt::DashLine);
+    QPen focus_pen(TokenColor(theme_config_.reference),
+                   theme_config_.focus_outline_px, Qt::DashLine);
     painter->setPen(focus_pen);
     painter->setBrush(Qt::NoBrush);
     painter->drawRect(focus);
   }
 
   // 6) Corner Resize Handles (ONLY on hovered block or single selection).
-  if (!selection_mode_ && zoom_ >= ThemeTokens::kIconLodZoom) {
+  if (!selection_mode_ && zoom_ >= theme_config_.icon_lod_zoom) {
     localroute::Id handle_block = 0;
     if (hover_block_id_ != 0 && all_blocks.count(hover_block_id_)) {
       handle_block = hover_block_id_;
@@ -2497,7 +2509,7 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     if (handle_block != 0) {
       const QRectF r = screen_rect_for_block(handle_block);
       const double handle = interaction_config_.resize_handle_px;
-      painter->setPen(QPen(TokenColor(ThemeTokens::kReference), 1.2));
+      painter->setPen(QPen(TokenColor(theme_config_.reference), 1.2));
       painter->setBrush(Qt::white);
       for (const QPointF& corner :
            {r.topLeft(), r.topRight(), r.bottomLeft(), r.bottomRight()}) {
@@ -2508,14 +2520,14 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
   }
 
   // 7) Selected wire endpoint blue reattach handles.
-  if (zoom_ >= ThemeTokens::kIconLodZoom) {
+  if (zoom_ >= theme_config_.icon_lod_zoom) {
     const double r_ep = interaction_config_.line_endpoint_handle_radius_px;
     for (localroute::Id id : highlighted_conns_) {
       const auto route_it = routes.find(id);
       if (route_it == routes.end() || route_it->second.points.size() < 2) {
         continue;
       }
-      painter->setPen(QPen(TokenColor(ThemeTokens::kReference), 2.0));
+      painter->setPen(QPen(TokenColor(theme_config_.reference), 2.0));
       painter->setBrush(Qt::white);
       for (const localroute::Point point :
            {route_it->second.points.front(), route_it->second.points.back()}) {
@@ -2533,10 +2545,10 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     const QPointF p1 = WorldToScreen(drag_current_world_);
     const QRectF rb = QRectF(p0, p1).normalized();
     const QColor border = drag_kind_ == DragKind::kCreateAreaBox
-                              ? TokenColor(ThemeTokens::kAreaGrip)
-                              : TokenColor(ThemeTokens::kSelection);
-    painter->setPen(QPen(border, ThemeTokens::kMarqueeOutlinePx));
-    painter->setBrush(TokenColor(ThemeTokens::kMarqueeFill));
+                              ? TokenColor(theme_config_.area_grip)
+                              : TokenColor(theme_config_.selection);
+    painter->setPen(QPen(border, theme_config_.marquee_outline_px));
+    painter->setBrush(TokenColor(theme_config_.marquee_fill));
     painter->drawRect(rb);
   }
 
@@ -2701,7 +2713,7 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     const localroute::Rect viewport = WorldViewportRect();
     const QRectF view_rect(map_point(viewport.l, viewport.t),
                            map_point(viewport.r, viewport.b));
-    painter->setPen(QPen(TokenColor(ThemeTokens::kSelection), 1.5));
+    painter->setPen(QPen(TokenColor(theme_config_.selection), 1.5));
     painter->setBrush(QColor(51, 153, 255, 28));
     painter->drawRect(view_rect.normalized());
     painter->restore();

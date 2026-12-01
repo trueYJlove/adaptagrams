@@ -5,6 +5,7 @@
 #include <QDebug>
 #include <QMenu>
 #include <QMessageBox>
+#include <QScreen>
 #include <QtGlobal>
 #include <algorithm>
 #include <cmath>
@@ -37,6 +38,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   setAcceptDrops(true);
   setContextMenuPolicy(Qt::PreventContextMenu);
   setAutoFillBackground(false);
+  last_dpr_ = std::max(1.0, devicePixelRatioF());
   fps_clock_.start();
 
   undo_stack_ = EnsurePageUndoStack(0);
@@ -46,6 +48,14 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   edge_scroll_timer_.setInterval(interaction_config_.edge_scroll_interval_ms);
   connect(&edge_scroll_timer_, &QTimer::timeout, this,
           &CanvasWidget::OnEdgeScrollTick);
+  hover_name_timer_.setSingleShot(true);
+  hover_name_timer_.setInterval(interaction_config_.block_name_hover_delay_ms);
+  connect(&hover_name_timer_, &QTimer::timeout, this, [this]() {
+    if (drag_kind_ == DragKind::kNone && hover_block_id_ != 0) {
+      hover_name_revealed_block_id_ = hover_block_id_;
+      update();
+    }
+  });
   space_hold_timer_.setSingleShot(true);
   space_hold_timer_.setInterval(interaction_config_.minimap_delay_ms);
   connect(&space_hold_timer_, &QTimer::timeout, this, [this]() {
@@ -115,7 +125,8 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
               undo_stack_->endMacro();
             }
             const CanvasBlockState* visual = canvas_model_.FindBlock(id);
-            if (visual && !visual->main_parameter.empty()) {
+            if (interaction_config_.edit_key_parameter_on_add && visual &&
+                !visual->main_parameter.empty()) {
               const auto bit = ActiveView().all_blocks().find(id);
               if (bit != ActiveView().all_blocks().end()) {
                 const auto& r = bit->second.rect;
@@ -309,6 +320,7 @@ CanvasWidget::~CanvasWidget() {
   async_timer_.stop();
   edge_scroll_timer_.stop();
   space_hold_timer_.stop();
+  hover_name_timer_.stop();
   undo_stack_ = nullptr;
   page_undo_stacks_.clear();
   async_router_.reset();
@@ -330,6 +342,8 @@ QUndoStack* CanvasWidget::EnsurePageUndoStack(localroute::Id page_id) {
 void CanvasWidget::ClearTransientInteractionState() {
   edge_scroll_timer_.stop();
   space_hold_timer_.stop();
+  hover_name_timer_.stop();
+  hover_name_revealed_block_id_ = 0;
   CancelInlineEdit();
   if (quick_insert_popup_) quick_insert_popup_->hide();
   if (edit_time_popup_) edit_time_popup_->hide();
@@ -658,6 +672,26 @@ void CanvasWidget::RefreshAfterIncrementalEdit() {
 
 void CanvasWidget::InstallInitialRouter(
     localroute::LocalOrthogonalRouter initial) {
+  const double min_sz = std::max(ThemeTokens::kMinimumBlockSizePx,
+                                 interaction_config_.minimum_block_size_px);
+  std::vector<std::pair<localroute::Id, localroute::Rect>> clamped_rects;
+  for (const auto& entry : initial.all_blocks()) {
+    const localroute::Rect& r = entry.second.rect;
+    double w = r.r - r.l;
+    double h = r.b - r.t;
+    if (w < min_sz || h < min_sz) {
+      const double cx = (r.l + r.r) * 0.5;
+      const double cy = (r.t + r.b) * 0.5;
+      ClampBlockDimensions(&w, &h, min_sz);
+      clamped_rects.emplace_back(
+          entry.first,
+          localroute::Rect{cx - w * 0.5, cy - h * 0.5, cx + w * 0.5, cy + h * 0.5});
+    }
+  }
+  if (!clamped_rects.empty()) {
+    initial.MoveBlocksBatch(clamped_rects);
+  }
+
   current_block_count_ = static_cast<unsigned>(initial.all_blocks().size());
   current_conn_count_ = static_cast<unsigned>(initial.all_conns().size());
 
@@ -1127,6 +1161,83 @@ void CanvasWidget::SetMarqueeSelectionPolicy(MarqueeSelectionPolicy policy) {
 void CanvasWidget::SetCrossStyle(CrossStyle style) {
   interaction_config_.cross_style = style;
   update();
+}
+
+void CanvasWidget::BindConfigService(canvas::core::ConfigService* service) {
+  if (config_service_ == service) return;
+  if (config_service_) {
+    disconnect(config_service_, nullptr, this, nullptr);
+  }
+  config_service_ = service;
+  if (!config_service_) return;
+  ApplyThemeConfig(config_service_->theme());
+  ApplyInteractionConfig(config_service_->interaction());
+  connect(config_service_, &canvas::core::ConfigService::ThemeConfigChanged,
+          this, [this]() {
+            if (config_service_) ApplyThemeConfig(config_service_->theme());
+          });
+  connect(config_service_,
+          &canvas::core::ConfigService::InteractionConfigChanged, this,
+          [this]() {
+            if (config_service_) {
+              ApplyInteractionConfig(config_service_->interaction());
+            }
+          });
+}
+
+void CanvasWidget::ApplyThemeConfig(const ThemeConfig& cfg) {
+  theme_config_ = cfg;
+  modern_theme_enabled_ = cfg.modern_theme_enabled;
+  InvalidateOffscreenCaches();
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::ApplyInteractionConfig(const InteractionConfig& cfg) {
+  interaction_config_ = cfg;
+  interaction_config_.minimum_block_size_px =
+      std::max(ThemeTokens::kMinimumBlockSizePx, cfg.minimum_block_size_px);
+  edge_scroll_timer_.setInterval(interaction_config_.edge_scroll_interval_ms);
+  space_hold_timer_.setInterval(interaction_config_.minimap_delay_ms);
+  hover_name_timer_.setInterval(
+      std::max(0, interaction_config_.block_name_hover_delay_ms));
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::SetModernThemeEnabled(bool enabled) {
+  if (modern_theme_enabled_ == enabled &&
+      theme_config_.modern_theme_enabled == enabled) {
+    return;
+  }
+  modern_theme_enabled_ = enabled;
+  theme_config_.modern_theme_enabled = enabled;
+  InvalidateOffscreenCaches();
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::InvalidateOffscreenCaches() {
+  ++content_preview_version_;
+  content_preview_cache_.clear();
+  update();
+}
+
+void CanvasWidget::SyncObservedWindowAndDpr() {
+  QWindow* win = window() ? window()->windowHandle() : nullptr;
+  if (win && win != observed_window_) {
+    if (observed_window_) {
+      disconnect(observed_window_, &QWindow::screenChanged, this, nullptr);
+    }
+    observed_window_ = win;
+    connect(observed_window_, &QWindow::screenChanged, this,
+            [this](QScreen*) { InvalidateOffscreenCaches(); });
+  }
+  const double dpr = std::max(1.0, devicePixelRatioF());
+  if (std::abs(dpr - last_dpr_) > 1e-3) {
+    last_dpr_ = dpr;
+    InvalidateOffscreenCaches();
+  }
 }
 
 std::vector<localroute::Id> CanvasWidget::AutoRouteSelection() {
@@ -1609,13 +1720,15 @@ void CanvasWidget::RouteAll() {
 localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
                                                   QPointF world_center) {
   const localroute::Id new_id = next_block_id_++;
-  const double min_h = std::max(
+  double min_h = std::max(
       tmpl.height, std::max(tmpl.left_pins, tmpl.right_pins) * 20.0 + 16.0);
-  const double min_w =
+  double min_w =
       tmpl.shape == BlockShape::kNarrowBar
-          ? ThemeTokens::kMuxBarWorldWidthPx
+          ? theme_config_.mux_bar_world_width_px
           : std::max(tmpl.width,
                      std::max(tmpl.top_pins, tmpl.bottom_pins) * 24.0 + 20.0);
+  ClampBlockDimensions(&min_w, &min_h,
+                       interaction_config_.minimum_block_size_px);
   const localroute::Rect rect{
       world_center.x() - min_w * 0.5, world_center.y() - min_h * 0.5,
       world_center.x() + min_w * 0.5, world_center.y() + min_h * 0.5};
@@ -1933,8 +2046,10 @@ void CanvasWidget::MatchSizeSelection(bool match_width, bool match_height) {
     const localroute::Rect before = it->second.rect;
     const double cx = (before.l + before.r) * 0.5;
     const double cy = (before.t + before.b) * 0.5;
-    const double width = match_width ? ref_width : before.r - before.l;
-    const double height = match_height ? ref_height : before.b - before.t;
+    double width = match_width ? ref_width : before.r - before.l;
+    double height = match_height ? ref_height : before.b - before.t;
+    ClampBlockDimensions(&width, &height,
+                         interaction_config_.minimum_block_size_px);
     const localroute::Rect after{cx - width * 0.5, cy - height * 0.5,
                                  cx + width * 0.5, cy + height * 0.5};
     if (std::abs(after.l - before.l) <= 1e-6 &&
@@ -2258,7 +2373,7 @@ void CanvasWidget::SetBlockPorts(localroute::Id block_id, int left, int right,
   const bool is_narrow = old_vis && old_vis->shape == BlockShape::kNarrowBar;
   const double need_h = std::max(40.0, std::max(left, right) * 20.0 + 16.0);
   const double need_w =
-      is_narrow ? ThemeTokens::kMuxBarWorldWidthPx
+      is_narrow ? theme_config_.mux_bar_world_width_px
                 : std::max(60.0, std::max(top, bottom) * 24.0 + 20.0);
   const double cx = (new_rect.l + new_rect.r) * 0.5;
   const double cy = (new_rect.t + new_rect.b) * 0.5;
