@@ -1,0 +1,61 @@
+#ifndef LOCALROUTE_MODULES_CANVAS_CORE_MODEL_SERIALIZER_H_
+#define LOCALROUTE_MODULES_CANVAS_CORE_MODEL_SERIALIZER_H_
+
+#include <QByteArray>
+#include <QJsonObject>
+#include <QString>
+#include <string>
+#include <vector>
+
+#include "canvas/core/canvas_model.h"
+#include "localroute/local_route_solver.h"
+
+namespace canvas::core {
+
+struct SerializedPage {
+  localroute::Id page_id = 0;
+  std::string name = "Model";
+  std::vector<localroute::Block> blocks;
+  std::vector<localroute::Conn> conns;
+  std::vector<std::pair<localroute::Id, localroute::Route>> routes;
+  CanvasModel model;
+  double zoom = 1.0;
+  double pan_x = 0.0;
+  double pan_y = 0.0;
+};
+
+struct SerializedProject {
+  static constexpr int kCurrentSchemaVersion = 1;
+  int schema_version = kCurrentSchemaVersion;
+  std::string app_version = "1.0.0";
+  localroute::Id active_page_id = 0;
+  std::vector<localroute::Id> navigation_stack;
+  std::vector<SerializedPage> pages;
+  std::vector<Viewmark> model_viewmarks;
+};
+
+class SchemaMigrator {
+ public:
+  static bool MigrateToLatest(QJsonObject* root, std::string* error = nullptr);
+};
+
+class ModelSerializer {
+ public:
+  static QJsonObject ToJson(const SerializedProject& project);
+  static bool FromJson(const QJsonObject& root, SerializedProject* out,
+                       std::string* error = nullptr);
+
+  static QByteArray SerializeToBytes(const SerializedProject& project);
+  static bool DeserializeFromBytes(const QByteArray& bytes,
+                                   SerializedProject* out,
+                                   std::string* error = nullptr);
+
+  static bool SaveToFile(const QString& path, const SerializedProject& project,
+                         std::string* error = nullptr);
+  static bool LoadFromFile(const QString& path, SerializedProject* out,
+                           std::string* error = nullptr);
+};
+
+}  // namespace canvas::core
+
+#endif  // LOCALROUTE_MODULES_CANVAS_CORE_MODEL_SERIALIZER_H_

@@ -20,6 +20,7 @@
 #include "canvas/core/command_engine.h"
 #include "canvas/core/config_service.h"
 #include "canvas/core/interaction_config.h"
+#include "canvas/core/model_serializer.h"
 #include "canvas/core/preserve_alignment_solver.h"
 #include "canvas/core/selection_model.h"
 #include "canvas/core/snap_engine.h"
@@ -582,6 +583,141 @@ int main(int argc, char* argv[]) {
       const auto r_undef = eval.Evaluate("unknown_sym + 1");
       Require(!r_undef.ok && r_undef.error.find("undef") != std::string::npos,
               "SymbolEvaluator must reject undefined symbol");
+    }
+
+    // 15) All 7 Content Preview suppression rules + ExpandTeXSymbols.
+    {
+      canvas::core::ThemeConfig theme;
+      theme.content_preview_max_depth = 2;
+      theme.content_preview_min_block_width_px = 60.0;
+      theme.content_preview_min_block_height_px = 40.0;
+      theme.content_preview_min_screen_px = 36.0;
+
+      canvas::core::CanvasBlockState sub;
+      sub.shape = canvas::core::BlockShape::kSubsystem;
+      sub.content_preview_enabled = true;
+
+      Require(canvas::core::ShouldRenderContentPreview(sub, 120.0, 80.0, 1.0, 0,
+                                                       true, theme),
+              "Baseline unmasked subsystem preview must be allowed");
+      Require(!canvas::core::ShouldRenderContentPreview(sub, 120.0, 80.0, 1.0,
+                                                        0, false, theme),
+              "Rule 1a: Classic theme suppresses content preview");
+      sub.content_preview_enabled = false;
+      Require(!canvas::core::ShouldRenderContentPreview(sub, 120.0, 80.0, 1.0,
+                                                        0, true, theme),
+              "Rule 1b: Opt-out suppresses content preview");
+      sub.content_preview_enabled = true;
+      sub.shape = canvas::core::BlockShape::kStandardRect;
+      Require(!canvas::core::ShouldRenderContentPreview(sub, 120.0, 80.0, 1.0,
+                                                        0, true, theme),
+              "Rule 2: Non-subsystem shape suppresses content preview");
+      sub.shape = canvas::core::BlockShape::kSubsystem;
+      sub.has_custom_mask_image = true;
+      Require(!canvas::core::ShouldRenderContentPreview(sub, 120.0, 80.0, 1.0,
+                                                        0, true, theme),
+              "Rule 3: Custom mask image suppresses content preview");
+      sub.has_custom_mask_image = false;
+      sub.protected_or_unloaded_model = true;
+      Require(!canvas::core::ShouldRenderContentPreview(sub, 120.0, 80.0, 1.0,
+                                                        0, true, theme),
+              "Rule 4: Protected/unloaded model suppresses content preview");
+      sub.protected_or_unloaded_model = false;
+      Require(!canvas::core::ShouldRenderContentPreview(sub, 120.0, 80.0, 1.0,
+                                                        3, true, theme),
+              "Rule 5: Exceeding max nesting depth suppresses content preview");
+      Require(!canvas::core::ShouldRenderContentPreview(sub, 40.0, 80.0, 1.0, 0,
+                                                        true, theme),
+              "Rule 6: Small world size suppresses content preview");
+      Require(!canvas::core::ShouldRenderContentPreview(sub, 120.0, 80.0, 0.25,
+                                                        0, true, theme),
+              "Rule 7: Small screen size suppresses content preview");
+
+      const std::string tex = canvas::core::ExpandTeXSymbols(
+          "Gain \\alpha \\times \\omega \\rightarrow \\infty");
+      Require(tex.find("\\alpha") == std::string::npos &&
+                  tex.find("\xCE\xB1") != std::string::npos &&
+                  tex.find("\xE2\x88\x9E") != std::string::npos,
+              "ExpandTeXSymbols must substitute Greek and math symbols");
+    }
+
+    // 16) Versioned ModelSerializer + SchemaMigrator round-trip, clamp & Viewmark dimming.
+    {
+      canvas::core::SerializedProject proj;
+      proj.active_page_id = 0;
+
+      canvas::core::SerializedPage root;
+      root.page_id = 0;
+      root.name = "Model";
+      root.blocks.push_back(
+          {1, {1.0, 1.0, 3.0, 3.0}, {{100, 0.0, 0.5, localroute::kLeft}}});
+      root.blocks.push_back(
+          {2, {200.0, 0.0, 300.0, 60.0}, {{200, 0.0, 0.5, localroute::kLeft}}});
+      root.conns.push_back({10, 1, 100, 2, 200});
+      localroute::Route manual_rt;
+      manual_rt.status = localroute::Status::kValid;
+      manual_rt.user_modified = true;
+      manual_rt.points = {{3.0, 2.0}, {100.0, 2.0}, {200.0, 30.0}};
+      root.routes.emplace_back(10, manual_rt);
+      root.model.EnsureBlock(1, "Tiny").port_label_mode =
+          canvas::core::PortLabelMode::kSignalName;
+      root.model.EnsureSignal(10).is_diagonal_manual = true;
+
+      canvas::core::CanvasAnnotation ann;
+      ann.id = 77;
+      ann.kind = canvas::core::CanvasAnnotationKind::kNote;
+      ann.rect = {10.0, 100.0, 160.0, 160.0};
+      ann.text = "\\alpha + 1";
+      ann.rich_text_html = true;
+      ann.tex_enabled = true;
+      ann.link_url = "https://example.org";
+      ann.connectors.push_back({1, 2, 0, {250.0, 30.0}});
+      root.model.annotations().push_back(std::move(ann));
+      proj.pages.push_back(std::move(root));
+
+      canvas::core::Viewmark valid_vm;
+      valid_vm.id = "vm1";
+      valid_vm.name = "Root";
+      valid_vm.is_model = true;
+      valid_vm.page_id = 0;
+      proj.model_viewmarks.push_back(valid_vm);
+
+      canvas::core::Viewmark stale_vm;
+      stale_vm.id = "vm2";
+      stale_vm.name = "DeletedSub";
+      stale_vm.is_model = true;
+      stale_vm.page_id = 999;
+      proj.model_viewmarks.push_back(stale_vm);
+
+      const QString json_path =
+          tmp_dir.filePath(QStringLiteral("stage3_project.json"));
+      std::string err;
+      Require(canvas::core::ModelSerializer::SaveToFile(json_path, proj, &err),
+              "ModelSerializer::SaveToFile failed");
+
+      canvas::core::SerializedProject loaded;
+      Require(canvas::core::ModelSerializer::LoadFromFile(json_path, &loaded,
+                                                          &err),
+              "ModelSerializer::LoadFromFile failed");
+      Require(loaded.schema_version == 1 && loaded.pages.size() == 1 &&
+                  loaded.pages[0].blocks[0].rect.r -
+                          loaded.pages[0].blocks[0].rect.l >=
+                      5.0 &&
+                  loaded.pages[0].routes[0].second.user_modified &&
+                  loaded.pages[0].model.annotations().size() == 1 &&
+                  loaded.pages[0].model.annotations()[0].connectors.size() == 1 &&
+                  loaded.model_viewmarks.size() == 2 &&
+                  !loaded.model_viewmarks[0].dimmed &&
+                  loaded.model_viewmarks[1].dimmed,
+              "ModelSerializer round-trip, 5x5 clamp or Viewmark dimming failed");
+
+      canvas::core::SerializedProject bad;
+      Require(!canvas::core::ModelSerializer::DeserializeFromBytes(
+                  "{\"schema_version\": 99, \"pages\": []}", &bad, &err),
+              "SchemaMigrator must reject future schema versions");
+      Require(!canvas::core::ModelSerializer::DeserializeFromBytes(
+                  "{broken", &bad, &err),
+              "ModelSerializer must reject corrupt JSON");
     }
 
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;

@@ -55,9 +55,10 @@ enum class BlockKind {
 };
 
 enum class PortLabelMode {
-  kAuto,
-  kOn,
-  kOff,
+  kFromPortIcon = 0,
+  kFromPortBlockName = 1,
+  kSignalName = 2,
+  kNone = 3,
 };
 
 inline bool IsInlineValueBlockKind(BlockKind kind) {
@@ -147,7 +148,7 @@ struct CanvasBlockState {
   std::uint32_t bus_port_color = 0xFF0072BD;
   PhysicalDomain domain = PhysicalDomain::kNone;
   NamePlacement name_placement = NamePlacement::kBelow;
-  PortLabelMode port_label_mode = PortLabelMode::kAuto;
+  PortLabelMode port_label_mode = PortLabelMode::kFromPortIcon;
   int quarter_turns = 0;
   bool flipped = false;
   bool generated_name = true;
@@ -225,6 +226,13 @@ struct HealingPair {
   CanvasSignalState visual;
 };
 
+struct AnnotationConnector {
+  localroute::Id id = 0;
+  localroute::Id target_block_id = 0;
+  localroute::Id target_area_id = 0;
+  localroute::Point fallback_point{0.0, 0.0};
+};
+
 struct CanvasAnnotation {
   localroute::Id id = 0;
   CanvasAnnotationKind kind = CanvasAnnotationKind::kMarkup;
@@ -234,18 +242,33 @@ struct CanvasAnnotation {
   std::uint64_t z_order = 0;
   std::string font_family;
   int font_size = 10;
+  bool rich_text_html = false;
+  bool tex_enabled = false;
+  std::string link_url;
+  std::vector<AnnotationConnector> connectors;
 };
 
 struct Viewmark {
   std::string id;
   std::string name;
   bool is_model = false;
+  bool dimmed = false;
   localroute::Id page_id = 0;
   std::vector<localroute::Id> navigation_stack;
   double zoom = 1.0;
   double pan_x = 0.0;
   double pan_y = 0.0;
+  std::string thumbnail_png_base64;
 };
+
+struct ThemeConfig;
+
+bool ShouldRenderContentPreview(const CanvasBlockState& block, double block_w,
+                                double block_h, double zoom, int nesting_depth,
+                                bool modern_theme_enabled,
+                                const ThemeConfig& theme);
+
+std::string ExpandTeXSymbols(const std::string& input);
 
 struct TraceState {
   bool active = false;

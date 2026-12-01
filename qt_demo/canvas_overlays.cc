@@ -1121,6 +1121,153 @@ void PortValuePopover::ShowSignal(
   raise();
 }
 
+// ======================== ViewmarksGalleryWidget ========================
+
+ViewmarksGalleryWidget::ViewmarksGalleryWidget(QWidget* parent)
+    : QDialog(parent) {
+  setWindowTitle(QStringLiteral("Viewmarks Gallery"));
+  setObjectName(QStringLiteral("ViewmarksGalleryWidget"));
+  resize(560, 380);
+
+  auto* layout = new QVBoxLayout(this);
+  layout->setContentsMargins(10, 10, 10, 10);
+  layout->setSpacing(8);
+
+  tabs_ = new QTabWidget(this);
+  auto make_list = [this]() {
+    auto* lw = new QListWidget(tabs_);
+    lw->setViewMode(QListView::IconMode);
+    lw->setIconSize(QSize(140, 90));
+    lw->setGridSize(QSize(164, 128));
+    lw->setResizeMode(QListView::Adjust);
+    lw->setMovement(QListView::Static);
+    lw->setWordWrap(true);
+    return lw;
+  };
+  personal_list_ = make_list();
+  model_list_ = make_list();
+  tabs_->addTab(personal_list_, QStringLiteral("Personal Viewmarks"));
+  tabs_->addTab(model_list_, QStringLiteral("Model Viewmarks"));
+  layout->addWidget(tabs_, 1);
+
+  auto* btn_row = new QHBoxLayout();
+  add_btn_ = new QPushButton(QStringLiteral("Add Current View"), this);
+  jump_btn_ = new QPushButton(QStringLiteral("Go To"), this);
+  rename_btn_ = new QPushButton(QStringLiteral("Rename"), this);
+  refresh_btn_ = new QPushButton(QStringLiteral("Refresh"), this);
+  delete_btn_ = new QPushButton(QStringLiteral("Delete"), this);
+  btn_row->addWidget(add_btn_);
+  btn_row->addStretch(1);
+  btn_row->addWidget(jump_btn_);
+  btn_row->addWidget(rename_btn_);
+  btn_row->addWidget(refresh_btn_);
+  btn_row->addWidget(delete_btn_);
+  layout->addLayout(btn_row);
+
+  auto update_buttons = [this]() {
+    QListWidget* lw = ActiveList();
+    QListWidgetItem* item = lw ? lw->currentItem() : nullptr;
+    const bool has_item = item != nullptr;
+    const bool dimmed = has_item && item->data(Qt::UserRole + 2).toBool();
+    jump_btn_->setEnabled(has_item && !dimmed);
+    rename_btn_->setEnabled(has_item);
+    refresh_btn_->setEnabled(has_item && !dimmed);
+    delete_btn_->setEnabled(has_item);
+  };
+  connect(tabs_, &QTabWidget::currentChanged, this,
+          [update_buttons](int) { update_buttons(); });
+  connect(personal_list_, &QListWidget::currentRowChanged, this,
+          [update_buttons](int) { update_buttons(); });
+  connect(model_list_, &QListWidget::currentRowChanged, this,
+          [update_buttons](int) { update_buttons(); });
+
+  connect(add_btn_, &QPushButton::clicked, this, [this]() {
+    const bool is_model = tabs_->currentIndex() == 1;
+    emit AddViewmarkRequested(
+        is_model, QString("Viewmark %1")
+                      .arg((is_model ? model_list_ : personal_list_)->count() +
+                           1));
+  });
+  auto trigger_jump = [this]() {
+    QListWidget* lw = ActiveList();
+    QListWidgetItem* item = lw ? lw->currentItem() : nullptr;
+    if (!item || item->data(Qt::UserRole + 2).toBool()) return;
+    emit JumpViewmarkRequested(item->data(Qt::UserRole).toString(),
+                               tabs_->currentIndex() == 1);
+  };
+  connect(jump_btn_, &QPushButton::clicked, this, trigger_jump);
+  connect(personal_list_, &QListWidget::itemDoubleClicked, this,
+          [trigger_jump](QListWidgetItem*) { trigger_jump(); });
+  connect(model_list_, &QListWidget::itemDoubleClicked, this,
+          [trigger_jump](QListWidgetItem*) { trigger_jump(); });
+  connect(refresh_btn_, &QPushButton::clicked, this, [this]() {
+    QListWidget* lw = ActiveList();
+    QListWidgetItem* item = lw ? lw->currentItem() : nullptr;
+    if (!item) return;
+    emit RefreshViewmarkRequested(item->data(Qt::UserRole).toString(),
+                                  tabs_->currentIndex() == 1);
+  });
+  connect(delete_btn_, &QPushButton::clicked, this, [this]() {
+    QListWidget* lw = ActiveList();
+    QListWidgetItem* item = lw ? lw->currentItem() : nullptr;
+    if (!item) return;
+    emit DeleteViewmarkRequested(item->data(Qt::UserRole).toString(),
+                                 tabs_->currentIndex() == 1);
+  });
+  connect(rename_btn_, &QPushButton::clicked, this, [this]() {
+    QListWidget* lw = ActiveList();
+    QListWidgetItem* item = lw ? lw->currentItem() : nullptr;
+    if (!item) return;
+    emit RenameViewmarkRequested(item->data(Qt::UserRole).toString(),
+                                 tabs_->currentIndex() == 1,
+                                 item->text() + QStringLiteral(" (Renamed)"));
+  });
+  update_buttons();
+}
+
+QListWidget* ViewmarksGalleryWidget::ActiveList() const {
+  return tabs_->currentIndex() == 1 ? model_list_ : personal_list_;
+}
+
+void ViewmarksGalleryWidget::Populate(const std::vector<Viewmark>& personal_vms,
+                                      const std::vector<Viewmark>& model_vms) {
+  auto fill = [](QListWidget* lw, const std::vector<Viewmark>& vms) {
+    lw->clear();
+    for (const Viewmark& vm : vms) {
+      QPixmap thumb(140, 90);
+      thumb.fill(vm.dimmed ? QColor(226, 232, 240) : QColor(248, 250, 252));
+      if (!vm.thumbnail_png_base64.empty()) {
+        const QByteArray raw = QByteArray::fromBase64(QByteArray::fromRawData(
+            vm.thumbnail_png_base64.data(),
+            static_cast<int>(vm.thumbnail_png_base64.size())));
+        QPixmap decoded;
+        if (decoded.loadFromData(raw, "PNG")) {
+          thumb = decoded.scaled(140, 90, Qt::KeepAspectRatio,
+                                 Qt::SmoothTransformation);
+        }
+      }
+      const QString title = QString::fromUtf8(vm.name.data(),
+                                              static_cast<int>(vm.name.size()));
+      auto* item = new QListWidgetItem(
+          QIcon(thumb),
+          vm.dimmed ? (title + QStringLiteral(" [Unavailable]")) : title);
+      item->setData(Qt::UserRole,
+                    QString::fromUtf8(vm.id.data(), static_cast<int>(vm.id.size())));
+      item->setData(Qt::UserRole + 1, vm.is_model);
+      item->setData(Qt::UserRole + 2, vm.dimmed);
+      if (vm.dimmed) {
+        item->setForeground(QColor(148, 163, 184));
+      }
+      lw->addItem(item);
+    }
+    if (lw->count() > 0) {
+      lw->setCurrentRow(0);
+    }
+  };
+  fill(personal_list_, personal_vms);
+  fill(model_list_, model_vms);
+}
+
 // ======================== BusElementPickerPopup ========================
 
 BusElementPickerPopup::BusElementPickerPopup(QWidget* parent) : QFrame(parent) {

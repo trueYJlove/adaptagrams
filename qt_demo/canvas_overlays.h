@@ -296,4 +296,36 @@ class BusElementPickerPopup final : public QFrame {
   QPushButton* add_btn_ = nullptr;
 };
 
+class ViewmarksGalleryWidget final : public QDialog {
+  Q_OBJECT
+
+ public:
+  explicit ViewmarksGalleryWidget(QWidget* parent = nullptr);
+
+  void Populate(const std::vector<Viewmark>& personal_vms,
+                const std::vector<Viewmark>& model_vms);
+  QTabWidget* tabs() const { return tabs_; }
+  QListWidget* personal_list() const { return personal_list_; }
+  QListWidget* model_list() const { return model_list_; }
+
+ signals:
+  void AddViewmarkRequested(bool is_model, const QString& name);
+  void JumpViewmarkRequested(const QString& id, bool is_model);
+  void RenameViewmarkRequested(const QString& id, bool is_model,
+                               const QString& new_name);
+  void RefreshViewmarkRequested(const QString& id, bool is_model);
+  void DeleteViewmarkRequested(const QString& id, bool is_model);
+
+ private:
+  QListWidget* ActiveList() const;
+  QTabWidget* tabs_ = nullptr;
+  QListWidget* personal_list_ = nullptr;
+  QListWidget* model_list_ = nullptr;
+  QPushButton* add_btn_ = nullptr;
+  QPushButton* jump_btn_ = nullptr;
+  QPushButton* rename_btn_ = nullptr;
+  QPushButton* refresh_btn_ = nullptr;
+  QPushButton* delete_btn_ = nullptr;
+};
+
 #endif  // LOCALROUTE_QT_DEMO_CANVAS_OVERLAYS_H_

@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "canvas/core/config_service.h"
+#include "canvas/core/model_serializer.h"
 #include "canvas/core/preserve_alignment_solver.h"
 #include "canvas/core/spatial_scene_index.h"
 #include "canvas/core/symbol_evaluator.h"
@@ -32,10 +33,12 @@
 #include "canvas_overlays.h"
 #include "interaction_config.h"
 #include "library_widget.h"
+#include "model_browser_widget.h"
 #include "localroute/async_local_router.h"
 #include "localroute/local_orthogonal_router.h"
 #include "localroute/spatial_grid_index.h"
 
+class QFrame;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -167,6 +170,13 @@ class CanvasWidget : public QWidget {
   bool NavigateHistoryForward();
   std::vector<std::pair<localroute::Id, QString>> BreadcrumbSegments() const;
   QString hierarchy_breadcrumb() const;
+  std::vector<HierarchyTreeNode> BuildHierarchyTreeNodes() const;
+  bool NavigateToHierarchyTarget(localroute::Id block_id,
+                                 localroute::Id parent_page_id);
+  localroute::Id current_page_id() const { return current_page_id_; }
+  bool SaveProjectFile(const QString& path, std::string* error = nullptr);
+  bool LoadProjectFile(const QString& path, std::string* error = nullptr);
+  bool is_project_dirty() const { return undo_stack_ && !undo_stack_->isClean(); }
   std::unique_ptr<localroute::LocalOrthogonalRouter> CloneSubsystemPage(
       localroute::Id block_id, CanvasModel* out_model, QString* out_name) const;
   void InstallExternalPage(localroute::LocalOrthogonalRouter router,
@@ -229,6 +239,22 @@ class CanvasWidget : public QWidget {
                                const QString& signal_name);
   localroute::Id CreatePairedFromForGoto(localroute::Id source_block_id,
                                          QPointF world_center);
+  void AddAnnotationConnector(localroute::Id ann_id,
+                              localroute::Id target_block_id,
+                              localroute::Id target_area_id);
+  void BeginSubsystemPortLabelEdit(localroute::Id block_id, int pin_index);
+  QPixmap CaptureViewportThumbnail(QSize size = QSize(140, 90));
+  void RefreshViewmarksValidity();
+  void AddCurrentViewmark(bool is_model, const QString& name);
+  bool JumpToViewmarkById(const QString& id, bool is_model);
+  const std::vector<Viewmark>& model_viewmarks() const { return viewmarks_; }
+  ViewmarksGalleryWidget* OpenViewmarksGallery();
+  const QString& last_clicked_annotation_link() const {
+    return last_clicked_annotation_link_;
+  }
+  const std::unordered_set<localroute::Id>& selected_areas() const {
+    return selected_area_ids_;
+  }
   bool HealSignalPair(localroute::Id healing_id);
 
   // Command application hook (called by CanvasEditCommand)
@@ -328,6 +354,7 @@ class CanvasWidget : public QWidget {
   void OpenSubsystemInNewWindowRequested(localroute::Id block_id);
   void ToggleExplorerBarRequested();
   void ToggleModelBrowserRequested();
+  void AnnotationLinkClicked(const QString& url);
 
  protected:
   bool event(QEvent* event) override;
@@ -791,6 +818,7 @@ class CanvasWidget : public QWidget {
   localroute::Id hover_area_id_ = 0;
   int hover_area_edge_ = -1;
   localroute::Id selected_area_id_ = 0;
+  std::unordered_set<localroute::Id> selected_area_ids_;
   localroute::Id active_annotation_id_ = 0;
   localroute::Rect annotation_drag_initial_rect_{};
   std::vector<localroute::Id> area_drag_block_ids_;
@@ -849,7 +877,17 @@ class CanvasWidget : public QWidget {
   QLineEdit* inline_line_edit_ = nullptr;
   QLabel* inline_eval_preview_ = nullptr;
   QPlainTextEdit* inline_text_edit_ = nullptr;
+  QFrame* inline_annot_toolbar_ = nullptr;
+  bool inline_annot_rich_ = false;
+  bool inline_annot_tex_ = false;
+  QString inline_annot_link_;
+  localroute::Id inline_port_label_block_id_ = 0;
+  int inline_port_label_pin_index_ = -1;
   std::shared_ptr<canvas::core::ISymbolEvaluator> symbol_evaluator_;
+  bool alt_ann_connector_active_ = false;
+  localroute::Id alt_ann_connector_id_ = 0;
+  QString last_clicked_annotation_link_;
+  QPointer<ViewmarksGalleryWidget> viewmarks_gallery_;
 
   QuickInsertPopup* quick_insert_popup_ = nullptr;
   HintsPanelWidget* hints_panel_ = nullptr;

@@ -557,6 +557,8 @@ void CanvasWidget::ConvertWireToGotoFrom(localroute::Id conn_id) {
 
 void CanvasWidget::AddSubsystemEdgePort(localroute::Id block_id, PinSide side,
                                         double fraction) {
+  const CanvasBlockState* bv = canvas_model_.FindBlock(block_id);
+  if (!bv || bv->has_mask || bv->protected_or_unloaded_model) return;
   const auto& view = ActiveView();
   const auto bit = view.all_blocks().find(block_id);
   if (bit == view.all_blocks().end()) return;
@@ -642,13 +644,63 @@ void CanvasWidget::FinishSubsystemPortMove() {
   drag_kind_ = DragKind::kNone;
   const auto& view = ActiveView();
   if (view.all_blocks().count(move_port_block_id_)) {
+    std::vector<localroute::Pin> sorted =
+        view.block(move_port_block_id_).pins;
+    auto side_rank = [](const localroute::Pin& p) {
+      if (p.dirs & localroute::kLeft) return 0;
+      if (p.dirs & localroute::kRight) return 1;
+      if (p.dirs & localroute::kUp) return 2;
+      return 3;
+    };
+    std::stable_sort(sorted.begin(), sorted.end(),
+                     [&](const localroute::Pin& a, const localroute::Pin& b) {
+                       const int ra = side_rank(a);
+                       const int rb = side_rank(b);
+                       if (ra != rb) return ra < rb;
+                       if (ra <= 1) return a.y < b.y;
+                       return a.x < b.x;
+                     });
+    const localroute::Rect br = view.block(move_port_block_id_).rect;
+    if (mode_ == RouteMode::kSync && sync_router_) {
+      (void)sync_router_->UpdateBlockPins(move_port_block_id_, br, sorted);
+      UpdateRouteCacheForIds(
+          sync_router_->RerouteAffected({move_port_block_id_}));
+    } else if (mode_ == RouteMode::kAsync && async_router_) {
+      UpdateRouteCacheForIds(
+          async_router_->UpdateBlockPins(move_port_block_id_, br, sorted));
+    }
+
     EditPayload cmd;
     cmd.kind = EditPayload::Kind::kUpdatePins;
     cmd.pin_block_id = move_port_block_id_;
-    cmd.old_rect = view.block(move_port_block_id_).rect;
-    cmd.new_rect = cmd.old_rect;
+    cmd.old_rect = br;
+    cmd.new_rect = br;
     cmd.old_pins = move_port_old_pins_;
-    cmd.new_pins = view.block(move_port_block_id_).pins;
+    cmd.new_pins = sorted;
+    if (CanvasBlockState* bv = canvas_model_.FindBlock(move_port_block_id_)) {
+      cmd.old_block_visual = *bv;
+      std::unordered_map<localroute::Id, PortElementLabel> by_pin;
+      for (const PortElementLabel& pl : bv->port_labels) {
+        by_pin.emplace(pl.pin_id, pl);
+      }
+      bv->port_labels.clear();
+      int in_ord = 0;
+      int out_ord = 0;
+      for (const localroute::Pin& p : sorted) {
+        const bool is_in = IsInputPinSide(ClassifyPinSide(p));
+        const int ord = is_in ? ++in_ord : ++out_ord;
+        const auto it = by_pin.find(p.id);
+        if (it != by_pin.end()) {
+          bv->port_labels.push_back(it->second);
+        } else {
+          const std::string def =
+              (is_in ? "In" : "Out") + std::to_string(ord);
+          bv->port_labels.push_back({p.id, def, def, true});
+        }
+      }
+      cmd.new_block_visual = *bv;
+      cmd.has_block_visual = true;
+    }
     PushEditPayload(std::move(cmd), QStringLiteral("Move Subsystem Port"));
   }
   move_port_old_pins_.clear();
@@ -768,6 +820,8 @@ void CanvasWidget::ShowViewmarksMenu(const QPoint& global_pos) {
   };
 
   QMenu menu(this);
+  QAction* open_gallery = menu.addAction("Open Viewmarks Gallery...");
+  menu.addSeparator();
   QAction* add_personal = menu.addAction("Viewmark This View (Personal)");
   QAction* add_model = menu.addAction("Viewmark This View (Model)");
   menu.addSeparator();
@@ -788,6 +842,10 @@ void CanvasWidget::ShowViewmarksMenu(const QPoint& global_pos) {
   }
   QAction* chosen = menu.exec(global_pos);
   if (!chosen) return;
+  if (chosen == open_gallery) {
+    OpenViewmarksGallery();
+    return;
+  }
   if (chosen == add_personal || chosen == add_model) {
     bool ok = false;
     const QString name = QInputDialog::getText(
@@ -1331,6 +1389,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   if (pin_hit.valid) {
     const CanvasBlockState* bv = canvas_model_.FindBlock(pin_hit.block_id);
     if ((event->modifiers() & Qt::AltModifier) && bv &&
+        !bv->has_mask && !bv->protected_or_unloaded_model &&
         (bv->shape == BlockShape::kSubsystem ||
          bv->shape == BlockShape::kModelReference)) {
       move_port_block_id_ = pin_hit.block_id;
@@ -1707,6 +1766,21 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   if (ann_id != 0) {
     for (const CanvasAnnotation& a : canvas_model_.annotations()) {
       if (a.id == ann_id) {
+        if ((event->modifiers() & Qt::AltModifier) &&
+            event->button() == Qt::LeftButton) {
+          alt_ann_connector_active_ = true;
+          alt_ann_connector_id_ = ann_id;
+          active_annotation_id_ = ann_id;
+          drag_start_world_ = world_pos;
+          drag_kind_ = DragKind::kMoveAnnotation;
+          setCursor(Qt::CrossCursor);
+          return;
+        }
+        if (!a.link_url.empty() && event->button() == Qt::LeftButton) {
+          last_clicked_annotation_link_ = QString::fromUtf8(
+              a.link_url.data(), static_cast<int>(a.link_url.size()));
+          emit AnnotationLinkClicked(last_clicked_annotation_link_);
+        }
         active_annotation_id_ = ann_id;
         annotation_drag_initial_rect_ = a.rect;
         drag_start_world_ = world_pos;
@@ -2486,6 +2560,26 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
     FinishVertexDrag();
     return;
   }
+  if (drag_kind_ == DragKind::kMoveAnnotation && alt_ann_connector_active_ &&
+      event->button() == Qt::LeftButton) {
+    const localroute::Id aid = alt_ann_connector_id_;
+    alt_ann_connector_active_ = false;
+    alt_ann_connector_id_ = 0;
+    drag_kind_ = DragKind::kNone;
+    drag_button_ = Qt::NoButton;
+    setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+    const QPointF rel_w = ScreenToWorld(event->pos());
+    const localroute::Id hit_blk = HitTestBlock(rel_w);
+    if (hit_blk != std::numeric_limits<localroute::Id>::max()) {
+      AddAnnotationConnector(aid, hit_blk, 0);
+    } else {
+      const localroute::Id hit_area = HitTestAnnotation(rel_w, true);
+      if (hit_area != 0 && hit_area != aid) {
+        AddAnnotationConnector(aid, 0, hit_area);
+      }
+    }
+    return;
+  }
   if ((drag_kind_ == DragKind::kMoveArea ||
        drag_kind_ == DragKind::kMoveAnnotation ||
        drag_kind_ == DragKind::kMoveLabel) &&
@@ -2728,9 +2822,19 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
         if (!marquee_additive_) {
           selected_blocks_.clear();
           selected_dangling_ids_.clear();
+          selected_area_ids_.clear();
+          selected_area_id_ = 0;
         }
         for (localroute::Id id : hit_blocks) selected_blocks_.insert(id);
         reference_block_id_ = hit_blocks.back();
+        for (const CanvasAnnotation& a : canvas_model_.annotations()) {
+          if (a.kind != CanvasAnnotationKind::kArea) continue;
+          if (a.rect.l >= sel_box.l && a.rect.t >= sel_box.t &&
+              a.rect.r <= sel_box.r && a.rect.b <= sel_box.b) {
+            selected_area_ids_.insert(a.id);
+            if (selected_area_id_ == 0) selected_area_id_ = a.id;
+          }
+        }
       } else {
         const auto& all_blocks = view.all_blocks();
         const auto& all_conns = view.all_conns();
@@ -2823,23 +2927,26 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
             any_dangling_hit = true;
           }
         }
-        // Check Area containment ONLY when nothing else hit (anti-accidental
-        // rule: Area selected ONLY by full containment).
+        // Collect any Area completely contained inside sel_box (both for
+        // Area-only selection and combined Area + inner Block deletion).
+        selected_area_ids_.clear();
         bool any_area_hit = false;
         if (!any_wire_hit && !any_dangling_hit) {
           for (const CanvasAnnotation& a : canvas_model_.annotations()) {
             if (a.kind != CanvasAnnotationKind::kArea) continue;
             if (a.rect.l >= sel_box.l && a.rect.t >= sel_box.t &&
                 a.rect.r <= sel_box.r && a.rect.b <= sel_box.b) {
-              selected_area_id_ = a.id;
+              selected_area_ids_.insert(a.id);
+              if (selected_area_id_ == 0) selected_area_id_ = a.id;
               any_area_hit = true;
-              break;
             }
           }
         }
         if (any_wire_hit || any_dangling_hit) {
           selected_blocks_.clear();
-        } else if (!any_area_hit) {
+          selected_area_ids_.clear();
+          selected_area_id_ = 0;
+        } else if (!any_area_hit && selected_blocks_.empty()) {
           has_empty_box_cue_ = true;
           empty_box_world_rect_ = sel_box;
         }
@@ -3316,6 +3423,11 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
   if (event->key() == Qt::Key_F2 && selected_blocks_.size() == 1) {
     const localroute::Id id = *selected_blocks_.begin();
     if (CanvasBlockState* block = canvas_model_.FindBlock(id)) {
+      if (block->shape == BlockShape::kSubsystem && !block->has_mask &&
+          !shift && !ActiveView().block(id).pins.empty()) {
+        BeginSubsystemPortLabelEdit(id, 0);
+        return;
+      }
       const localroute::Rect& rect = ActiveView().block(id).rect;
       const double y = block->name_placement == NamePlacement::kAbove
                            ? rect.t - 18.0
@@ -3325,6 +3437,22 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
                       block->name);
     }
     return;
+  }
+  if (ctrl && (event->key() == Qt::Key_1 || event->key() == Qt::Key_2) &&
+      selected_blocks_.size() == 1) {
+    const localroute::Id id = *selected_blocks_.begin();
+    const CanvasBlockState* block = canvas_model_.FindBlock(id);
+    if (block && block->shape == BlockShape::kSubsystem && !block->has_mask) {
+      const auto& pins = ActiveView().block(id).pins;
+      const bool want_input = (event->key() == Qt::Key_1);
+      for (int idx = 0; idx < static_cast<int>(pins.size()); ++idx) {
+        if (IsInputPinSide(ClassifyPinSide(pins[static_cast<std::size_t>(idx)])) ==
+            want_input) {
+          BeginSubsystemPortLabelEdit(id, idx);
+          return;
+        }
+      }
+    }
   }
   if (alt &&
       (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
@@ -3707,12 +3835,21 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
 
     QAction* enter_sub = nullptr;
     QAction* under_mask = nullptr;
+    QAction* pl_icon = nullptr;
+    QAction* pl_blk = nullptr;
+    QAction* pl_sig = nullptr;
+    QAction* pl_none = nullptr;
     QAction* bus_pick = nullptr;
     QAction* tear_paired = nullptr;
     if (block_state && (block_state->shape == BlockShape::kSubsystem ||
                         block_state->shape == BlockShape::kModelReference)) {
       enter_sub = menu.addAction("Open Subsystem");
       under_mask = menu.addAction("Look Under Mask (Ctrl+U)");
+      QMenu* pl_menu = menu.addMenu("Show Port Labels");
+      pl_icon = pl_menu->addAction("FromPortIcon");
+      pl_blk = pl_menu->addAction("FromPortBlockName");
+      pl_sig = pl_menu->addAction("SignalName");
+      pl_none = pl_menu->addAction("none");
       menu.addSeparator();
     }
     if (block_state && block_state->kind == BlockKind::kBusSelector) {
@@ -3763,7 +3900,23 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     if (!chosen) return;
     if (chosen == enter_sub) (void)EnterSubsystem(hit_blk);
     else if (chosen == under_mask) (void)LookUnderMask(hit_blk);
-    else if (chosen == bus_pick) OpenBusElementPicker(hit_blk, event->pos());
+    else if (chosen == pl_icon || chosen == pl_blk || chosen == pl_sig ||
+             chosen == pl_none) {
+      if (CanvasBlockState* bs = canvas_model_.FindBlock(hit_blk)) {
+        EditPayload cmd;
+        cmd.kind = EditPayload::Kind::kFormatBlocks;
+        cmd.block_visuals.emplace_back(hit_blk, *bs);
+        if (chosen == pl_icon) bs->port_label_mode = PortLabelMode::kFromPortIcon;
+        else if (chosen == pl_blk)
+          bs->port_label_mode = PortLabelMode::kFromPortBlockName;
+        else if (chosen == pl_sig)
+          bs->port_label_mode = PortLabelMode::kSignalName;
+        else bs->port_label_mode = PortLabelMode::kNone;
+        cmd.after_block_visuals.emplace_back(hit_blk, *bs);
+        PushEditPayload(std::move(cmd), QStringLiteral("Change Port Labels"));
+        update();
+      }
+    } else if (chosen == bus_pick) OpenBusElementPicker(hit_blk, event->pos());
     else if (chosen == tear_paired) {
       const localroute::Rect& rc = ActiveView().block(hit_blk).rect;
       (void)CreatePairedFromForGoto(
@@ -3993,6 +4146,44 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
       selected_blocks_.clear();
       highlighted_conns_.clear();
       DeleteSelection();
+    }
+    return;
+  }
+
+  // 3b) Non-Area Annotation Context Menu.
+  const localroute::Id hit_note_id = HitTestAnnotation(world_pos, false);
+  if (hit_note_id != 0) {
+    QMenu menu(this);
+    QAction* edit_note = menu.addAction("Edit Annotation...");
+    QAction* connect_blk = menu.addAction("Connect to Selected Block");
+    connect_blk->setEnabled(!selected_blocks_.empty());
+    QAction* del_note = menu.addAction("Delete Annotation");
+    QAction* chosen = menu.exec(event->globalPos());
+    if (!chosen) return;
+    if (chosen == edit_note) {
+      for (const CanvasAnnotation& a : canvas_model_.annotations()) {
+        if (a.id == hit_note_id) {
+          BeginInlineEdit(EditPayload::TextTarget::kAnnotationText, hit_note_id,
+                          event->pos(), a.text,
+                          a.kind == CanvasAnnotationKind::kNote);
+          break;
+        }
+      }
+    } else if (chosen == connect_blk && !selected_blocks_.empty()) {
+      AddAnnotationConnector(hit_note_id, *selected_blocks_.begin(), 0);
+    } else if (chosen == del_note) {
+      EditPayload cmd;
+      cmd.kind = EditPayload::Kind::kModifyAnnotations;
+      cmd.before_annotations = canvas_model_.annotations();
+      auto& anns = canvas_model_.annotations();
+      anns.erase(std::remove_if(anns.begin(), anns.end(),
+                                [&](const CanvasAnnotation& a) {
+                                  return a.id == hit_note_id;
+                                }),
+                 anns.end());
+      cmd.after_annotations = anns;
+      PushEditPayload(std::move(cmd), QStringLiteral("Delete Annotation"));
+      update();
     }
     return;
   }

@@ -442,10 +442,10 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
                                                              : QBrush(fill));
       DrawBlockShapeOutline(painter, shape, rect);
 
-      if (visual && visual->content_preview_enabled &&
-          (shape == core::BlockShape::kSubsystem ||
-           shape == core::BlockShape::kModelReference) &&
-          rect.width() * zoom >= 48.0 && rect.height() * zoom >= 30.0) {
+      if (visual &&
+          core::ShouldRenderContentPreview(
+              *visual, rect.width(), rect.height(), zoom, scene.nesting_depth,
+              scene.theme.modern_theme_enabled, scene.theme)) {
         const QImage& preview =
             cache.GetOrBuildPreview(block.id, *visual, scene.theme);
         painter.drawImage(rect.adjusted(6.0, 6.0, -6.0, -6.0), preview);

@@ -43,6 +43,7 @@ modules/canvas_core/               # L1 无 GUI 领域与配置内核（C++17 + 
 │   ├── command_engine.h         # 纯 C++17 ICanvasCommand、CommandStack（限 101 步/合并/宏）与 ScopedTransaction
 │   ├── config_service.h         # 外部 JSON 热配置服务与统一 QSettings("localroute", "block_canvas") 工厂
 │   ├── interaction_config.h     # 框选、缩放、吸附、分轨/交叉、悬停延时与参数编辑开关配置
+│   ├── model_serializer.h       # 版本化（schema_version=1）多层级模型 .json 序列化与 SchemaMigrator
 │   ├── preserve_alignment_solver.h # 纯 C++17 递归 BFS 端口共线链与动态锁存求解器 PreserveAlignmentSolver
 │   ├── selection_model.h        # 互斥选区 SelectionModel（块/线/悬空线/Area、参考块与焦点管理）
 │   ├── snap_engine.h            # 四级优先级（Port > Center > Edge > Grid）与滞后锁存对齐引擎 SnapEngine
@@ -52,9 +53,10 @@ modules/canvas_core/               # L1 无 GUI 领域与配置内核（C++17 + 
 └── src/
     ├── block_registry.cc        # 25 类内建语义块注册、能力标记与排序检索实现
     ├── canvas_document.cc       # 多页会话创建、父子层级导航与历史截断实现
-    ├── canvas_model.cc          # CanvasModel 实体索引、UniqueCopyName 与 BlockShouldShowName 实现
+    ├── canvas_model.cc          # CanvasModel、ShouldRenderContentPreview(7 规则) 与 ExpandTeXSymbols 实现
     ├── command_engine.cc        # Undo/Redo 上限淘汰、MergeId 合并与事务回滚实现
     ├── config_service.cc        # 目录级 QFileSystemWatcher + 100 ms 防抖热重载（防 Windows 原子保存丢监听）
+    ├── model_serializer.cc      # Windows 原子 QSaveFile 5 次重试存盘、5×5 加载钳制与失效 Viewmark 标灰
     ├── preserve_alignment_solver.cc # 递归共线链发现（最大深度 6、物理域阻断与 1-2 端口延续约束）实现
     ├── selection_model.cc       # SelectionModel 互斥约束、参考块递补与生命周期裁剪实现
     ├── snap_engine.cc           # 缩放自适应容差与双向滞后吸附计算实现
@@ -115,7 +117,8 @@ qt_demo/
 ├── canvas_inline_editor.cc      # Inline Editing Guard 快捷键隔离、块/线/参数内联编辑与上下文 Quick Insert
 ├── canvas_smoke_support.cc      # 交互测试与压测驱动辅助接口（编译至静态库 canvas_ui_lib）
 ├── library_widget.h / .cc       # 由 BlockRegistry::Default() 驱动的可拖拽框图图元库与模板编解码
-├── main_window.h / .cc          # 多标签/多窗口管理、ConfigService 传递、现代/经典主题切换、物理域开关与端口检查器
+├── model_browser_widget.h / .cc # 独立模型层级浏览器（单击/Ctrl+单击新标签/Shift+单击新窗口导航）
+├── main_window.h / .cc          # 多标签/多窗口/Open-Save-SaveAs(* 脏标)/ModelBrowserDock 与检查器
 └── main.cc                      # 纯桌面入口（支持 --hidpi=on|off、--config-dir）
 
 tests/
@@ -388,6 +391,7 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
    * **非破坏性编译态与仿真态视觉覆盖层**：顶栏 `Debug` 视觉覆盖下拉菜单及信号/模块模型中提供编译态线型、物理域色（`PhysicalDomain` / `SetPhysicalDomainsColorEnabled`）、Sample Time 文本角标、Logging/TestPoint/Breakpoint 列表联动（切换记录/测试点/断点已接入 `Undo`）、Edit-Time Diagnostic 卡片以及 Port Value Labels 数值/矩阵/Bus 气泡的渲染与热区交互切换；开启 `Compilation Visual Preview` 时以只读/暂存覆盖语义展示预览，关闭后完整恢复用户原有的 `domain`、`logged` 与 `sample_time`。
    * **递归 Preserve Alignment、物理端口随转、Selection Mode 完整键盘与前景遗传（Stage 2A）**：`PreserveAlignmentSolver`（`canvas_core`）支持最多 6 跳下游共线链递归传播（单源扇出 1、中间块 1-2 端口且遇物理守恒域自动停止），并支持拖拽中 3+ 端口模块直线拉平时动态锁存、`Debug -> Preserve Alignment` 菜单与 `SetPreserveAlignmentEnabled()` 开关，而键盘方向键微调严格隔离不触发链式连带；`TransformBlockPins` 区分 `PortRotationMode::kDefault`（标准控制块翻转方向时保持上/下端口分布语义，顺/逆时针 `Ctrl+R` / `Ctrl+Shift+R` 旋转）与 `kPhysical`（物理域刚性随转全引脚并维持守恒域标签）；Selection Mode（`M`）支持 `Ctrl+Space` 切换焦点选中、`Arrow` 切换焦点、`Ctrl+Arrow` 仅移动焦点、`Shift+Arrow` / `Ctrl+Shift+Arrow`（跳过跳至最远块）增补多选以及 `Ctrl+Home` 跳至左上角首块并保持单击 `Space` 的 Fit/Pan/Minimap 手势不变；实时渲染器 `CanvasRenderer` 与 `canvas_render` 在 `kTunnel` 模式下同步接入零白底连续渐隐（含 `crossing_vertical_under_horizontal=false` 时的双向 Y 轴 64 分桶切割），出线及入线箭头继承源模块非黑 `foreground_color`，过窄块内关键参数按块型触发 `-K-` / `-C-` 紧凑溢出退化。
    * **表达式估值内联编辑、空画布双栏 Quick Insert、空框选/关联跳帧与总线/标签/拖放增强（Stage 2B）**：`canvas_core` 提供零 GUI 依赖的 `ISymbolEvaluator` / `DefaultSymbolEvaluator`（支持四则/乘方/括号、`pi`/`e` 与工作区符号表，通过 `SetSymbolEvaluator` / `SetWorkspaceVariable` 注入画布）；对已单选且支持 `supports_inline_value` 的模块单击块体即可原位编辑关键参数，未提交修改以浅黄底色（`#fffbe6`）及琥珀描边标注并在右侧实时浮出 `"= <val>"` / `"! <err>"` 表达式估值预览，`FitSelectedBlocksToContent()` / 右键 `Fit to Content` 自动按参数、标签与端口名称延展模块尺寸（+Undo）；`QuickInsertPopup` 升级为 `470×290` 左右分栏结构（右侧 `DetailsPane` 实时展示库路径、端口/直显能力徽标与语义描述），空画布双击打开时预选首行 `"Create Annotation"`；空框选释放激活 `FloatingActionBarWidget::kEmptyMarquee`（直达从框选区域创建 `Area` / `Subsystem`）；`Related` 动作除高亮同名 `Goto`/`From` 或直连邻居外通过 `PanViewportCenterTo` 自动将视口跳帧并轮询对准相关块；`Bus Selector` 右边界或右键触发 `BusElementPickerPopup` 收集上游信号与端口元素并发起 `AddBusSelectorOutputPin`（带 `PortElementLabel` 与完整 `Undo/Redo`）；`Goto`/`From` 支持 `Ctrl+Shift+Drag` 拖曳撕离与右键生成配对块（`CreatePairedFromForGoto`）；从左侧 `EditorPaletteWidget` 拖出 `Zm` 缩放工具（MIME `application/x-localroute-zoom-tool`）释放至目标块自动调用 `ZoomToBlock()` 特写居中。
+   * **模型层次浏览、端口标签四模式、Content Preview 七规则、富文本注释连接线与工程序列化（Stage 3）**：新增与 `LibraryWidget` 彻底分离的 `ModelBrowserWidget`（挂载于 `ModelBrowserDock`，`ToggleModelBrowserRequested` 切换模型树面板，`Click` / `Ctrl+Click` / `Shift+Click` 分别支持当前页、新标签页与独立新窗口导航）；子系统支持 `Show Port Labels` 四种模式（`FromPortIcon` / `FromPortBlockName` / `SignalName` / `none`）、未封装保护的端口边沿重排与编号自动递增，以及 `F2` / `Ctrl+1` / `Ctrl+2` + `Up/Down` 连续快编相邻端口标签；`ShouldRenderContentPreview(...)` 在 `canvas_render` 与 `CanvasRenderer` 中严格裁决全部 7 条抑制规则（开关、封装、自定义图标、`has_custom_mask_image` / `no_read_or_write` / `protected_or_unloaded_model`、嵌套深度 `nesting_depth >= content_preview_max_depth` 与最小像素门槛）；框选同时覆盖 `Area` 与内部块按 `Delete` 时通过 `selected_area_ids_` 纳入单一原子 `kDeleteItems` 事务一键双删与单步 Undo；`CanvasAnnotation` 扩展富文本 HTML 渲染、悬浮格式化工具条、`ExpandTeXSymbols()` 希腊字母替换、`link_url` 超链接与随目标移动的 `Alt+拖拽` 注释 `AnnotationConnector`；`ViewmarksGalleryWidget` 提供 Personal/Model 双页签缩略图画廊，并在子系统删除或加载缺页时将对应书签标记 `dimmed = true` 变灰禁跳；`ModelSerializer`（`schema_version = 1`）与 `SchemaMigrator` 实现多层级工程、手调折点、注释与模型 Viewmark 的 `.json` 原子存取及 `MainWindow` `*` 脏状态提示。
 
 ## 7. 万级规模实测性能基线（Release `-O3`，开启 `enable_channel_nudging = true`）
 
@@ -406,4 +410,4 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 | `qt_demo --smoke-bench`（Sync/Async 10k 离线） | Async Undo / Redo / Fit-All Paint | **0.2703 ms** / **0.0544 ms** / **30.47 ms**（`fit_vis = 9,086 / 18,839`） |
 
 > [!NOTE]
-> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。2026-12-01 ~ 2026-12-02 依次完成 Stage 0（`77030ff`）、Stage 1A（`64c23c5`）、Stage 1B（`57e0980`）、Stage 1C（独立零 `QWidget` 依赖的 L2 `modules/canvas_render` 六层 `IRenderPass` 管线、`ViewportCamera`、零白底 `TunnelCrossingMath`、Classic/LOD 阴影门控、`FormatBlockFaceParameter` 与 `test_visual_golden`，`9653dcc`）、Stage 1D（独立零 `QWidget` 依赖的 L2 `modules/canvas_interaction`：12 个高内聚 `IInteractionTool` 工具类、`ShortcutRegistry` + Inline Editing Guard、`InteractionController`、无头事件宿主 `CanvasTestDriver` 与 `test_canvas_interaction`，`94fab8f`）、Stage 2A（递归 BFS `PreserveAlignmentSolver`、`PortRotationMode`、`Selection Mode` 完整键盘、`CanvasRenderer` 双向零白底渐隐/前景遗传/溢出退化，`01f1767`）与 Stage 2B（`ISymbolEvaluator`/`DefaultSymbolEvaluator`、`#fffbe6` 内联编辑与实时估值预览、`FitSelectedBlocksToContent`、双栏 `QuickInsertPopup`、`FloatingActionBarWidget::kEmptyMarquee`、`Related` 视口跳帧、`BusElementPickerPopup`、`Goto -> From` 撕离及调色板拖放缩放）。同机 Debug 与 Release 全量验证：`ctest --test-dir out-Debug` **53/53 PASS**，`ctest --test-dir out-Release` **53/53 PASS**（含 47 项 `local.*`、`canvas.core`、`canvas.visual_golden`、`canvas.interaction`、`qt.ui_interactions`、`qt.ui_interactions_hidpi` 与 `repo.redlines`），`bench_canvas_smoke` 输出 `SMOKE_PASS`（`async_single_paint_ms = 13.33 ms`）。
+> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。2026-12-01 ~ 2026-12-02 依次完成 Stage 0（`77030ff`）、Stage 1A（`64c23c5`）、Stage 1B（`57e0980`）、Stage 1C（独立零 `QWidget` 依赖的 L2 `modules/canvas_render` 六层 `IRenderPass` 管线、`ViewportCamera`、零白底 `TunnelCrossingMath`、Classic/LOD 阴影门控、`FormatBlockFaceParameter` 与 `test_visual_golden`，`9653dcc`）、Stage 1D（独立零 `QWidget` 依赖的 L2 `modules/canvas_interaction`：12 个高内聚 `IInteractionTool` 工具类、`ShortcutRegistry` + Inline Editing Guard、`InteractionController`、无头事件宿主 `CanvasTestDriver` 与 `test_canvas_interaction`，`94fab8f`）、Stage 2A（递归 BFS `PreserveAlignmentSolver`、`PortRotationMode`、`Selection Mode` 完整键盘、`CanvasRenderer` 双向零白底渐隐/前景遗传/溢出退化，`01f1767`）、Stage 2B（`ISymbolEvaluator`/`DefaultSymbolEvaluator`、`#fffbe6` 内联编辑与实时估值预览、`FitSelectedBlocksToContent`、双栏 `QuickInsertPopup`、`FloatingActionBarWidget::kEmptyMarquee`、`Related` 视口跳帧、`BusElementPickerPopup`、`Goto -> From` 撕离及调色板拖放缩放，`b0d9d43`）与 Stage 3（独立 `ModelBrowserWidget`、子系统四模式端口标签及 `F2/Up/Down` 快编、7 规则 `ShouldRenderContentPreview`、Area+Block 原子框删、富文本/TeX 注释与 Connector、`ViewmarksGalleryWidget` 缩略图/失效标灰及 `ModelSerializer` `.json` 工程持久化）。同机 Debug 与 Release 全量验证：`ctest --test-dir out-Debug` **53/53 PASS**（17.31 s），`ctest --test-dir out-Release` **53/53 PASS**（7.38 s），`check_repo_redlines.py` 输出 `REPO_REDLINES_PASS files=100`，`bench_canvas_smoke` 输出 `SMOKE_PASS`（`async_single_paint_ms = 13.33 ms`）。

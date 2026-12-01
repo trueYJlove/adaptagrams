@@ -113,7 +113,16 @@ MainWindow::MainWindow(unsigned initial_scale,
   bar_layout->addWidget(scale_combo_);
 
   auto* clear_btn = new QPushButton("清空", bar_host);
+  auto* open_btn = new QPushButton("打开", bar_host);
+  open_btn->setShortcut(QKeySequence(QStringLiteral("Ctrl+O")));
+  auto* save_btn = new QPushButton("保存", bar_host);
+  save_btn->setShortcut(QKeySequence(QStringLiteral("Ctrl+S")));
+  auto* save_as_btn = new QPushButton("另存为", bar_host);
+  save_as_btn->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+S")));
   bar_layout->addWidget(clear_btn);
+  bar_layout->addWidget(open_btn);
+  bar_layout->addWidget(save_btn);
+  bar_layout->addWidget(save_as_btn);
   add_divider();
 
   // Group 2: 布线引擎
@@ -217,6 +226,12 @@ MainWindow::MainWindow(unsigned initial_scale,
   connect(scale_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
           this, &MainWindow::OnScaleChanged);
   connect(clear_btn, &QPushButton::clicked, this, &MainWindow::OnClearCanvas);
+  connect(open_btn, &QPushButton::clicked, this,
+          &MainWindow::OnOpenProjectClicked);
+  connect(save_btn, &QPushButton::clicked, this,
+          &MainWindow::OnSaveProjectClicked);
+  connect(save_as_btn, &QPushButton::clicked, this,
+          &MainWindow::OnSaveProjectAsClicked);
   connect(mode_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
           this, &MainWindow::OnModeChanged);
   connect(nudging_check_, &QCheckBox::toggled, this, [this](bool on) {
@@ -352,8 +367,18 @@ void MainWindow::ConnectCanvasSignals(CanvasWidget* c) {
   });
   connect(c, &CanvasWidget::ToggleModelBrowserRequested, this, [this, c]() {
     if (c != active_canvas()) return;
-    if (lib_dock_) lib_dock_->setVisible(!lib_dock_->isVisible());
+    if (model_browser_dock_) {
+      model_browser_dock_->setVisible(!model_browser_dock_->isVisible());
+    }
   });
+}
+
+void MainWindow::RefreshModelBrowser() {
+  CanvasWidget* c = active_canvas();
+  if (model_browser_ && c) {
+    model_browser_->SetHierarchy(c->BuildHierarchyTreeNodes(),
+                                 c->current_page_id());
+  }
 }
 
 void MainWindow::RebuildBreadcrumbBar() {
@@ -387,6 +412,7 @@ void MainWindow::RebuildBreadcrumbBar() {
     breadcrumb_layout_->addWidget(btn);
   }
   breadcrumb_layout_->addStretch(1);
+  RefreshModelBrowser();
 }
 
 void MainWindow::OnOpenSubsystemInNewTab(localroute::Id block_id) {
@@ -443,6 +469,32 @@ void MainWindow::BuildDocks() {
   connect(library_, &LibraryWidget::TemplateActivated, this,
           [this](const BlockTemplate& tmpl) {
             active_canvas()->SpawnBlockAtCenter(tmpl);
+          });
+
+  model_browser_dock_ = new QDockWidget("模型层次浏览器", this);
+  model_browser_dock_->setObjectName(QStringLiteral("ModelBrowserDock"));
+  model_browser_dock_->setAllowedAreas(Qt::LeftDockWidgetArea |
+                                       Qt::RightDockWidgetArea);
+  model_browser_dock_->setFeatures(QDockWidget::DockWidgetMovable |
+                                   QDockWidget::DockWidgetFloatable |
+                                   QDockWidget::DockWidgetClosable);
+  model_browser_ = new ModelBrowserWidget(model_browser_dock_);
+  model_browser_dock_->setWidget(model_browser_);
+  model_browser_dock_->setMinimumWidth(210);
+  addDockWidget(Qt::LeftDockWidgetArea, model_browser_dock_);
+  tabifyDockWidget(lib_dock_, model_browser_dock_);
+  lib_dock_->raise();
+  connect(model_browser_, &ModelBrowserWidget::NavigateRequested, this,
+          [this](localroute::Id block_id, localroute::Id parent_page_id,
+                 Qt::KeyboardModifiers mods) {
+            if (mods & Qt::ControlModifier) {
+              OnOpenSubsystemInNewTab(block_id);
+            } else if (mods & Qt::ShiftModifier) {
+              OnOpenSubsystemInNewWindow(block_id);
+            } else {
+              (void)active_canvas()->NavigateToHierarchyTarget(block_id,
+                                                               parent_page_id);
+            }
           });
 
   insp_dock_ = new QDockWidget("模块端口与检查器", this);
@@ -539,6 +591,49 @@ void MainWindow::OnModeChanged(int index) {
   active_canvas()->SetRouteMode(m);
 }
 
+void MainWindow::OnOpenProjectClicked() {
+  const QString path = QFileDialog::getOpenFileName(
+      this, "打开模型工程", current_project_path_, "Canvas Project (*.json)");
+  if (path.isEmpty()) return;
+  std::string err;
+  if (active_canvas()->LoadProjectFile(path, &err)) {
+    current_project_path_ = path;
+    UpdateStatusSummary();
+    RefreshModelBrowser();
+  } else {
+    QMessageBox::warning(this, "打开失败", QString::fromStdString(err));
+  }
+}
+
+void MainWindow::OnSaveProjectClicked() {
+  if (current_project_path_.isEmpty()) {
+    OnSaveProjectAsClicked();
+    return;
+  }
+  std::string err;
+  if (active_canvas()->SaveProjectFile(current_project_path_, &err)) {
+    UpdateStatusSummary();
+  } else {
+    QMessageBox::warning(this, "保存失败", QString::fromStdString(err));
+  }
+}
+
+void MainWindow::OnSaveProjectAsClicked() {
+  const QString path = QFileDialog::getSaveFileName(
+      this, "保存模型工程",
+      current_project_path_.isEmpty() ? QStringLiteral("canvas_project.json")
+                                      : current_project_path_,
+      "Canvas Project (*.json)");
+  if (path.isEmpty()) return;
+  std::string err;
+  if (active_canvas()->SaveProjectFile(path, &err)) {
+    current_project_path_ = path;
+    UpdateStatusSummary();
+  } else {
+    QMessageBox::warning(this, "保存失败", QString::fromStdString(err));
+  }
+}
+
 void MainWindow::OnExportSvgClicked() {
   const QString path = QFileDialog::getSaveFileName(
       this, "导出当前视口 SVG", "viewport_routes.svg", "SVG Files (*.svg)");
@@ -615,6 +710,11 @@ void MainWindow::UpdateStatusSummary() {
   if (redo_btn_) redo_btn_->setEnabled(c->can_redo());
   const int zoom_pct = static_cast<int>(std::lround(c->zoom() * 100.0));
   if (zoom_label_) zoom_label_->setText(QString("%1%").arg(zoom_pct));
+  const QString base_title =
+      QStringLiteral("Local Orthogonal Router - Block Diagram Canvas & Routing");
+  const QString dirty_mark = c->is_project_dirty() ? QStringLiteral(" *") : QString();
+  setWindowTitle(base_title + dirty_mark);
+  RefreshModelBrowser();
   statusBar()->showMessage(
       QString("缩放 %1% | %2 模块 / %3 连线 | Route %4 ms (P99 %5 ms) | "
               "Paint %6 ms | ? 快捷键提示")

@@ -279,6 +279,33 @@ int main(int argc, char* argv[]) {
               "Outgoing signal wire must inherit source block foreground_color");
     }
 
+    // 8) Subsystem Content Preview renders when valid and suppresses under mask/depth.
+    {
+      canvas::render::RenderPipeline pipeline;
+      pipeline.AddDefaultPasses();
+      std::unordered_map<localroute::Id, localroute::Block> blocks;
+      blocks[1] = {1, {20.0, 20.0, 180.0, 120.0}, {}};
+      canvas::core::CanvasModel model;
+      auto& vis = model.EnsureBlock(1, "Sub");
+      vis.shape = canvas::core::BlockShape::kSubsystem;
+      vis.content_preview_enabled = true;
+      vis.content_preview = {{0.18, 0.25, 0.28, 0.50,
+                              canvas::core::BlockShape::kStandardRect}};
+
+      canvas::render::RenderSceneSnapshot scene;
+      scene.blocks = &blocks;
+      scene.model = &model;
+      scene.nesting_depth = 0;
+      const QImage visible_img = pipeline.RenderToImage(scene, 200, 140, 1.0);
+      vis.has_custom_mask_image = true;
+      const QImage masked_img = pipeline.RenderToImage(scene, 200, 140, 1.0);
+      vis.has_custom_mask_image = false;
+      scene.nesting_depth = scene.theme.content_preview_max_depth + 1;
+      const QImage deep_img = pipeline.RenderToImage(scene, 200, 140, 1.0);
+      Require(visible_img != masked_img && masked_img == deep_img,
+              "Content preview must render cleanly and suppress on mask or depth");
+    }
+
     std::cout << "VISUAL_GOLDEN_TESTS_PASS" << std::endl;
     return 0;
   } catch (const std::exception& e) {

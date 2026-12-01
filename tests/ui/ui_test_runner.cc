@@ -1501,6 +1501,169 @@ int main(int argc, char* argv[]) {
               .c_str());
     }
 
+    // Stage 3 regressions:
+    // 1) Real ModelBrowserWidget distinct from LibraryWidget, ToggleModelBrowserRequested
+    //    toggles ModelBrowserDock, tree opens current/tab/window.
+    {
+      canvas->LoadTopology(0);
+      BlockTemplate sub_tmpl = basic;
+      sub_tmpl.name = QStringLiteral("Subsystem");
+      sub_tmpl.block_name = QStringLiteral("ControllerSub");
+      sub_tmpl.shape = BlockShape::kSubsystem;
+      sub_tmpl.kind = BlockKind::kSubsystem;
+      sub_tmpl.width = 120.0;
+      sub_tmpl.height = 72.0;
+      const localroute::Id sid =
+          canvas->AddBlockFromTemplate(sub_tmpl, QPointF(0.0, 0.0));
+      QApplication::processEvents();
+      require(win.model_browser() != nullptr &&
+                  win.model_browser_dock() != win.library_dock() &&
+                  win.model_browser()->tree_widget()->topLevelItemCount() == 1 &&
+                  win.model_browser()
+                          ->tree_widget()
+                          ->topLevelItem(0)
+                          ->childCount() >= 1,
+              "ModelBrowserWidget must stay distinct and list subsystem hierarchy");
+
+      const bool vis_before = win.model_browser_dock()->isVisible();
+      emit canvas->ToggleModelBrowserRequested();
+      QApplication::processEvents();
+      require(win.model_browser_dock()->isVisible() != vis_before,
+              "ToggleModelBrowserRequested must toggle model_browser_dock");
+      emit canvas->ToggleModelBrowserRequested();
+
+      const int tabs_before = win.tab_widget()->count();
+      emit win.model_browser()->NavigateRequested(sid, 0, Qt::ControlModifier);
+      QApplication::processEvents();
+      require(win.tab_widget()->count() == tabs_before + 1,
+              "Ctrl+Click in ModelBrowser must open subsystem in new tab");
+      win.tab_widget()->setCurrentIndex(0);
+      QApplication::processEvents();
+    }
+
+    // 2) Subsystem PortLabelMode + F2/Up/Down sequential port label edit + masked guard.
+    {
+      canvas->LoadTopology(0);
+      BlockTemplate sub_tmpl = basic;
+      sub_tmpl.name = QStringLiteral("Subsystem");
+      sub_tmpl.block_name = QStringLiteral("PortSub");
+      sub_tmpl.shape = BlockShape::kSubsystem;
+      sub_tmpl.kind = BlockKind::kSubsystem;
+      sub_tmpl.left_pins = 1;
+      sub_tmpl.right_pins = 1;
+      const localroute::Id sid =
+          canvas->AddBlockFromTemplate(sub_tmpl, QPointF(0.0, 0.0));
+      canvas->StepSmokeSelectBlocks({sid});
+      canvas->StepSmokeKeyPress(Qt::Key_F2);
+      require(canvas->has_inline_editor() && canvas->inline_line_edit() != nullptr,
+              "F2 on single subsystem must open port label inline editor");
+      canvas->inline_line_edit()->setText(QStringLiteral("cmd_in"));
+      QKeyEvent down_ev(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
+      QApplication::sendEvent(canvas->inline_line_edit(), &down_ev);
+      QApplication::processEvents();
+      require(canvas->has_inline_editor() && canvas->inline_line_edit() != nullptr,
+              "Down arrow must commit first port label and advance to next pin");
+      canvas->inline_line_edit()->setText(QStringLiteral("resp_out"));
+      QKeyEvent ret_ev(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+      QApplication::sendEvent(canvas->inline_line_edit(), &ret_ev);
+      QApplication::processEvents();
+      const CanvasBlockState* svis = canvas->canvas_model().FindBlock(sid);
+      require(svis && svis->port_labels.size() >= 2 &&
+                  svis->port_labels[0].element_name == "cmd_in" &&
+                  svis->port_labels[1].element_name == "resp_out",
+              "Sequential port label editing must persist both port labels");
+
+      // Masked subsystem blocks adding edge ports.
+      canvas->mutable_canvas_model().EnsureBlock(sid, "PortSub").has_mask = true;
+      const std::size_t pins_before = canvas->router_view().block(sid).pins.size();
+      const localroute::Rect sr = canvas->router_view().block(sid).rect;
+      canvas->StepSmokeMousePress(QPointF(sr.r, sr.t + 12.0), Qt::LeftButton,
+                                  Qt::AltModifier);
+      canvas->StepSmokeMouseRelease(QPointF(sr.r, sr.t + 12.0), Qt::LeftButton,
+                                    Qt::AltModifier);
+      require(canvas->router_view().block(sid).pins.size() == pins_before,
+              "Masked subsystem must guard against Alt edge port creation");
+    }
+
+    // 3) Marquee covering Area + inner Block + Delete removes BOTH in 1 Undo step.
+    {
+      canvas->LoadTopology(0);
+      canvas->StepSmokeMousePress(QPointF(-100.0, -80.0), Qt::LeftButton);
+      canvas->StepSmokeMouseMove(QPointF(100.0, 80.0));
+      canvas->StepSmokeMouseRelease(QPointF(100.0, 80.0), Qt::LeftButton);
+      canvas->StepSmokeActionBarCommand(
+          QStringLiteral("create_area_from_marquee"));
+      const localroute::Id inner_b =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      Q_UNUSED(inner_b);
+      require(canvas->StepSmokeAreaCount() == 1 && canvas->block_count() == 1,
+              "Setup Area + inner Block failed");
+
+      // Marquee encompassing both Area and inner Block.
+      canvas->StepSmokeMousePress(QPointF(-140.0, -120.0), Qt::LeftButton);
+      canvas->StepSmokeMouseMove(QPointF(140.0, 120.0));
+      canvas->StepSmokeMouseRelease(QPointF(140.0, 120.0), Qt::LeftButton);
+      canvas->StepSmokeKeyPress(Qt::Key_Delete);
+      require(canvas->block_count() == 0 && canvas->StepSmokeAreaCount() == 0,
+              "Marquee Delete covering Area + Block must delete both");
+      require(canvas->Undo() && canvas->block_count() == 1 &&
+                  canvas->StepSmokeAreaCount() == 1,
+              "Single Undo must restore both Block and Area");
+    }
+
+    // 4) Annotation connectors + Viewmarks Gallery dimming + Save/Load round-trip.
+    {
+      canvas->LoadTopology(0);
+      BlockTemplate sub_tmpl = basic;
+      sub_tmpl.name = QStringLiteral("Subsystem");
+      sub_tmpl.block_name = QStringLiteral("SavedSub");
+      sub_tmpl.shape = BlockShape::kSubsystem;
+      sub_tmpl.kind = BlockKind::kSubsystem;
+      const localroute::Id sid =
+          canvas->AddBlockFromTemplate(sub_tmpl, QPointF(120.0, 0.0));
+      const localroute::Id b1 =
+          canvas->AddBlockFromTemplate(basic, QPointF(-80.0, 0.0));
+      canvas->EnterSubsystem(sid);
+      (void)canvas->AddBlockFromTemplate(basic, QPointF(10.0, 10.0));
+      canvas->AddCurrentViewmark(true, QStringLiteral("SubView"));
+      canvas->NavigateToParent();
+
+      CanvasAnnotation note;
+      note.id = 900;
+      note.kind = CanvasAnnotationKind::kNote;
+      note.rect = {-120.0, -100.0, 0.0, -50.0};
+      note.text = "Check \\alpha";
+      note.tex_enabled = true;
+      canvas->mutable_canvas_model().annotations().push_back(note);
+      canvas->AddAnnotationConnector(900, b1, 0);
+      require(canvas->canvas_model().annotations().back().connectors.size() == 1,
+              "AddAnnotationConnector must attach connector to annotation");
+
+      QTemporaryDir save_dir;
+      require(save_dir.isValid(), "QTemporaryDir for Stage 3 save/load failed");
+      const QString proj_path =
+          save_dir.filePath(QStringLiteral("model_stage3.json"));
+      std::string err;
+      require(canvas->SaveProjectFile(proj_path, &err) &&
+                  canvas->LoadProjectFile(proj_path, &err) &&
+                  canvas->block_count() == 2 &&
+                  canvas->model_viewmarks().size() == 1 &&
+                  !canvas->model_viewmarks()[0].dimmed,
+              "SaveProjectFile -> LoadProjectFile must preserve multi-page project & viewmark");
+
+      // Deleting target subsystem must dim its Viewmark cleanly.
+      canvas->StepSmokeSelectBlocks({sid});
+      canvas->StepSmokeKeyPress(Qt::Key_Delete);
+      ViewmarksGalleryWidget* gallery = canvas->OpenViewmarksGallery();
+      QApplication::processEvents();
+      require(canvas->model_viewmarks().size() == 1 &&
+                  canvas->model_viewmarks()[0].dimmed &&
+                  gallery && gallery->model_list()->count() == 1 &&
+                  gallery->model_list()->item(0)->data(Qt::UserRole + 2).toBool(),
+              "Deleting referenced subsystem must mark its Viewmark dimmed in Gallery");
+      gallery->hide();
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "
@@ -1514,7 +1677,8 @@ int main(int argc, char* argv[]) {
         "port_guard=1 preview_nondestructive=1 shortcuts=1 "
         "name_flip_nudge_merge=1 undo_limit=101 "
         "stage0_hover_clamp_theme_hotreload=1 stage2a_recursive_pa=1 "
-        "stage2b_eval_quick_marquee_related_bus_tearoff_zoom=1";
+        "stage2b_eval_quick_marquee_related_bus_tearoff_zoom=1 "
+        "stage3_browser_portlabels_areadel_annot_viewmarks_json=1";
     std::cout << pass_msg << std::endl;
     if (!out_path.isEmpty()) {
       std::ofstream fout(out_path.toStdString());

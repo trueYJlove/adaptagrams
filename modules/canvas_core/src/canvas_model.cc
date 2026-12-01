@@ -1,8 +1,11 @@
 #include "canvas/core/canvas_model.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <utility>
+
+#include "canvas/core/theme_config.h"
 
 namespace canvas::core {
 
@@ -126,6 +129,94 @@ bool CanvasModel::BlockShouldShowName(localroute::Id id, bool hovered,
     return true;
   }
   return selected;
+}
+
+bool ShouldRenderContentPreview(const CanvasBlockState& block, double block_w,
+                                double block_h, double zoom, int nesting_depth,
+                                bool modern_theme_enabled,
+                                const ThemeConfig& theme) {
+  // 7 canonical suppression rules:
+  // 1) Classic theme or per-block preview opt-out
+  if (!modern_theme_enabled || !block.content_preview_enabled) {
+    return false;
+  }
+  // 2) Only hierarchy container blocks render internal preview
+  if (block.shape != BlockShape::kSubsystem &&
+      block.shape != BlockShape::kModelReference) {
+    return false;
+  }
+  // 3) Masked / custom-icon blocks hide underlying contents
+  if (block.opaque_mask || block.has_custom_mask_image) {
+    return false;
+  }
+  // 4) Access-restricted or unloaded referenced models hide contents
+  if (block.no_read_or_write || block.protected_or_unloaded_model) {
+    return false;
+  }
+  // 5) Hierarchy nesting depth cap
+  if (nesting_depth > theme.content_preview_max_depth) {
+    return false;
+  }
+  // 6) Minimum world-space block dimensions
+  if (block_w < theme.content_preview_min_block_width_px ||
+      block_h < theme.content_preview_min_block_height_px) {
+    return false;
+  }
+  // 7) Minimum screen-space pixel dimensions at current zoom
+  if (block_w * zoom < theme.content_preview_min_screen_px ||
+      block_h * zoom < theme.content_preview_min_screen_px) {
+    return false;
+  }
+  return true;
+}
+
+std::string ExpandTeXSymbols(const std::string& input) {
+  struct Mapping {
+    const char* tex;
+    const char* utf8;
+  };
+  static constexpr std::array<Mapping, 23> kTeXMap{{
+      {"\\rightarrow", "\xE2\x86\x92"},
+      {"\\epsilon", "\xCE\xB5"},
+      {"\\lambda", "\xCE\xBB"},
+      {"\\sigma", "\xCF\x83"},
+      {"\\alpha", "\xCE\xB1"},
+      {"\\theta", "\xCE\xB8"},
+      {"\\omega", "\xCF\x89"},
+      {"\\Delta", "\xCE\x94"},
+      {"\\Omega", "\xCE\xA9"},
+      {"\\Sigma", "\xCE\xA3"},
+      {"\\times", "\xC3\x97"},
+      {"\\infty", "\xE2\x88\x9E"},
+      {"\\beta", "\xCE\xB2"},
+      {"\\gamma", "\xCE\xB3"},
+      {"\\delta", "\xCE\xB4"},
+      {"\\tau", "\xCF\x84"},
+      {"\\phi", "\xCF\x86"},
+      {"\\mu", "\xCE\xBC"},
+      {"\\pi", "\xCF\x80"},
+      {"\\pm", "\xC2\xB1"},
+      {"\\leq", "\xE2\x89\xA4"},
+      {"\\geq", "\xE2\x89\xA5"},
+      {"\\neq", "\xE2\x89\xA0"},
+  }};
+  std::string out = input;
+  for (const Mapping& m : kTeXMap) {
+    const std::string key(m.tex);
+    const std::string rep(m.utf8);
+    std::size_t pos = 0;
+    while ((pos = out.find(key, pos)) != std::string::npos) {
+      const std::size_t after = pos + key.size();
+      if (after < out.size() &&
+          std::isalpha(static_cast<unsigned char>(out[after]))) {
+        pos = after;
+        continue;
+      }
+      out.replace(pos, key.size(), rep);
+      pos += rep.size();
+    }
+  }
+  return out;
 }
 
 }  // namespace canvas::core

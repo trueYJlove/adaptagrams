@@ -1,0 +1,717 @@
+#include "canvas/core/model_serializer.h"
+
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonParseError>
+#include <QSaveFile>
+#include <chrono>
+#include <thread>
+#include <unordered_set>
+
+#include "canvas/core/theme_config.h"
+
+namespace canvas::core {
+namespace {
+
+QString ToQStr(const std::string& s) {
+  return QString::fromUtf8(s.data(), static_cast<int>(s.size()));
+}
+
+std::string FromQStr(const QString& s) {
+  const QByteArray u8 = s.toUtf8();
+  return std::string(u8.constData(), static_cast<std::size_t>(u8.size()));
+}
+
+QJsonObject RectToJson(const localroute::Rect& r) {
+  QJsonObject obj;
+  obj.insert(QStringLiteral("l"), r.l);
+  obj.insert(QStringLiteral("t"), r.t);
+  obj.insert(QStringLiteral("r"), r.r);
+  obj.insert(QStringLiteral("b"), r.b);
+  return obj;
+}
+
+localroute::Rect RectFromJson(const QJsonObject& obj) {
+  return localroute::Rect{obj.value(QStringLiteral("l")).toDouble(0.0),
+                          obj.value(QStringLiteral("t")).toDouble(0.0),
+                          obj.value(QStringLiteral("r")).toDouble(60.0),
+                          obj.value(QStringLiteral("b")).toDouble(40.0)};
+}
+
+QJsonArray PointsToJson(const std::vector<localroute::Point>& pts) {
+  QJsonArray arr;
+  for (const auto& pt : pts) {
+    QJsonObject o;
+    o.insert(QStringLiteral("x"), pt.x);
+    o.insert(QStringLiteral("y"), pt.y);
+    arr.append(o);
+  }
+  return arr;
+}
+
+std::vector<localroute::Point> PointsFromJson(const QJsonArray& arr) {
+  std::vector<localroute::Point> pts;
+  pts.reserve(static_cast<std::size_t>(arr.size()));
+  for (const auto& v : arr) {
+    const QJsonObject o = v.toObject();
+    pts.push_back({o.value(QStringLiteral("x")).toDouble(),
+                   o.value(QStringLiteral("y")).toDouble()});
+  }
+  return pts;
+}
+
+QJsonObject SignalVisualToJson(const CanvasSignalState& s) {
+  QJsonObject o;
+  o.insert(QStringLiteral("z_order"), static_cast<double>(s.z_order));
+  o.insert(QStringLiteral("type"), static_cast<int>(s.type));
+  o.insert(QStringLiteral("domain"), static_cast<int>(s.domain));
+  o.insert(QStringLiteral("breakpoint"), static_cast<int>(s.breakpoint));
+  o.insert(QStringLiteral("value_state"), static_cast<int>(s.value_state));
+  o.insert(QStringLiteral("name"), ToQStr(s.name));
+  o.insert(QStringLiteral("sample_time"), ToQStr(s.sample_time));
+  o.insert(QStringLiteral("value_text"), ToQStr(s.value_text));
+  o.insert(QStringLiteral("label_t"), s.label_t);
+  o.insert(QStringLiteral("label_dx"), s.label_dx);
+  o.insert(QStringLiteral("label_dy"), s.label_dy);
+  o.insert(QStringLiteral("label_offset_custom"), s.label_offset_custom);
+  o.insert(QStringLiteral("logged"), s.logged);
+  o.insert(QStringLiteral("test_point"), s.test_point);
+  o.insert(QStringLiteral("visible_name"), s.visible_name);
+  o.insert(QStringLiteral("simulation_value_visible"),
+           s.simulation_value_visible);
+  o.insert(QStringLiteral("is_diagonal_manual"), s.is_diagonal_manual);
+  if (!s.bus_leaf_values.empty()) {
+    QJsonArray leaves;
+    for (const auto& kv : s.bus_leaf_values) {
+      QJsonObject lo;
+      lo.insert(QStringLiteral("k"), ToQStr(kv.first));
+      lo.insert(QStringLiteral("v"), ToQStr(kv.second));
+      leaves.append(lo);
+    }
+    o.insert(QStringLiteral("bus_leaf_values"), leaves);
+  }
+  return o;
+}
+
+CanvasSignalState SignalVisualFromJson(const QJsonObject& o) {
+  CanvasSignalState s;
+  s.z_order = static_cast<std::uint64_t>(
+      o.value(QStringLiteral("z_order")).toDouble(1.0));
+  s.type = static_cast<SignalType>(o.value(QStringLiteral("type")).toInt(0));
+  s.domain =
+      static_cast<PhysicalDomain>(o.value(QStringLiteral("domain")).toInt(0));
+  s.breakpoint = static_cast<BreakpointState>(
+      o.value(QStringLiteral("breakpoint")).toInt(0));
+  s.value_state = static_cast<PortValueState>(
+      o.value(QStringLiteral("value_state")).toInt(0));
+  s.name = FromQStr(o.value(QStringLiteral("name")).toString());
+  s.sample_time = FromQStr(o.value(QStringLiteral("sample_time")).toString());
+  s.value_text = FromQStr(o.value(QStringLiteral("value_text")).toString());
+  s.label_t = o.value(QStringLiteral("label_t")).toDouble(0.5);
+  s.label_dx = o.value(QStringLiteral("label_dx")).toDouble(0.0);
+  s.label_dy = o.value(QStringLiteral("label_dy")).toDouble(-10.0);
+  s.label_offset_custom =
+      o.value(QStringLiteral("label_offset_custom")).toBool(false);
+  s.logged = o.value(QStringLiteral("logged")).toBool(false);
+  s.test_point = o.value(QStringLiteral("test_point")).toBool(false);
+  s.visible_name = o.value(QStringLiteral("visible_name")).toBool(false);
+  s.simulation_value_visible =
+      o.value(QStringLiteral("simulation_value_visible")).toBool(false);
+  s.is_diagonal_manual =
+      o.value(QStringLiteral("is_diagonal_manual")).toBool(false);
+  const QJsonArray leaves =
+      o.value(QStringLiteral("bus_leaf_values")).toArray();
+  for (const auto& lv : leaves) {
+    const QJsonObject lo = lv.toObject();
+    s.bus_leaf_values.emplace_back(
+        FromQStr(lo.value(QStringLiteral("k")).toString()),
+        FromQStr(lo.value(QStringLiteral("v")).toString()));
+  }
+  return s;
+}
+
+QJsonObject ViewmarkToJson(const Viewmark& vm) {
+  QJsonObject o;
+  o.insert(QStringLiteral("id"), ToQStr(vm.id));
+  o.insert(QStringLiteral("name"), ToQStr(vm.name));
+  o.insert(QStringLiteral("is_model"), vm.is_model);
+  o.insert(QStringLiteral("dimmed"), vm.dimmed);
+  o.insert(QStringLiteral("page_id"), static_cast<double>(vm.page_id));
+  QJsonArray stack;
+  for (localroute::Id pid : vm.navigation_stack) {
+    stack.append(static_cast<double>(pid));
+  }
+  o.insert(QStringLiteral("navigation_stack"), stack);
+  o.insert(QStringLiteral("zoom"), vm.zoom);
+  o.insert(QStringLiteral("pan_x"), vm.pan_x);
+  o.insert(QStringLiteral("pan_y"), vm.pan_y);
+  if (!vm.thumbnail_png_base64.empty()) {
+    o.insert(QStringLiteral("thumbnail_png_base64"),
+             ToQStr(vm.thumbnail_png_base64));
+  }
+  return o;
+}
+
+Viewmark ViewmarkFromJson(const QJsonObject& o) {
+  Viewmark vm;
+  vm.id = FromQStr(o.value(QStringLiteral("id")).toString());
+  vm.name = FromQStr(o.value(QStringLiteral("name")).toString());
+  vm.is_model = o.value(QStringLiteral("is_model")).toBool(false);
+  vm.dimmed = o.value(QStringLiteral("dimmed")).toBool(false);
+  vm.page_id = static_cast<localroute::Id>(
+      o.value(QStringLiteral("page_id")).toDouble(0.0));
+  for (const auto& sv : o.value(QStringLiteral("navigation_stack")).toArray()) {
+    vm.navigation_stack.push_back(static_cast<localroute::Id>(sv.toDouble()));
+  }
+  vm.zoom = o.value(QStringLiteral("zoom")).toDouble(1.0);
+  vm.pan_x = o.value(QStringLiteral("pan_x")).toDouble(0.0);
+  vm.pan_y = o.value(QStringLiteral("pan_y")).toDouble(0.0);
+  vm.thumbnail_png_base64 =
+      FromQStr(o.value(QStringLiteral("thumbnail_png_base64")).toString());
+  return vm;
+}
+
+}  // namespace
+
+bool SchemaMigrator::MigrateToLatest(QJsonObject* root, std::string* error) {
+  if (!root) {
+    if (error) *error = "null json object";
+    return false;
+  }
+  if (!root->contains(QStringLiteral("pages")) ||
+      !root->value(QStringLiteral("pages")).isArray()) {
+    if (error) *error = "missing pages array";
+    return false;
+  }
+  const int ver = root->value(QStringLiteral("schema_version")).toInt(0);
+  if (ver < 0 || ver > SerializedProject::kCurrentSchemaVersion) {
+    if (error) *error = "unsupported schema_version";
+    return false;
+  }
+  if (ver == 0) {
+    root->insert(QStringLiteral("schema_version"),
+                 SerializedProject::kCurrentSchemaVersion);
+  }
+  return true;
+}
+
+QJsonObject ModelSerializer::ToJson(const SerializedProject& project) {
+  QJsonObject root;
+  root.insert(QStringLiteral("schema_version"),
+              SerializedProject::kCurrentSchemaVersion);
+  root.insert(QStringLiteral("app_version"), ToQStr(project.app_version));
+  root.insert(QStringLiteral("active_page_id"),
+              static_cast<double>(project.active_page_id));
+  QJsonArray nav_arr;
+  for (localroute::Id id : project.navigation_stack) {
+    nav_arr.append(static_cast<double>(id));
+  }
+  root.insert(QStringLiteral("navigation_stack"), nav_arr);
+
+  QJsonArray pages_arr;
+  for (const SerializedPage& page : project.pages) {
+    QJsonObject po;
+    po.insert(QStringLiteral("page_id"), static_cast<double>(page.page_id));
+    po.insert(QStringLiteral("name"), ToQStr(page.name));
+    po.insert(QStringLiteral("zoom"), page.zoom);
+    po.insert(QStringLiteral("pan_x"), page.pan_x);
+    po.insert(QStringLiteral("pan_y"), page.pan_y);
+
+    QJsonArray blocks_arr;
+    for (const localroute::Block& b : page.blocks) {
+      QJsonObject bo;
+      bo.insert(QStringLiteral("id"), static_cast<double>(b.id));
+      bo.insert(QStringLiteral("rect"), RectToJson(b.rect));
+      QJsonArray pins_arr;
+      for (const localroute::Pin& p : b.pins) {
+        QJsonObject pino;
+        pino.insert(QStringLiteral("id"), static_cast<double>(p.id));
+        pino.insert(QStringLiteral("x"), p.x);
+        pino.insert(QStringLiteral("y"), p.y);
+        pino.insert(QStringLiteral("dirs"), static_cast<int>(p.dirs));
+        pins_arr.append(pino);
+      }
+      bo.insert(QStringLiteral("pins"), pins_arr);
+      if (const CanvasBlockState* vis = page.model.FindBlock(b.id)) {
+        QJsonObject vo;
+        vo.insert(QStringLiteral("type_id"), ToQStr(vis->type_id));
+        vo.insert(QStringLiteral("kind"), static_cast<int>(vis->kind));
+        vo.insert(QStringLiteral("shape"), static_cast<int>(vis->shape));
+        vo.insert(QStringLiteral("name"), ToQStr(vis->name));
+        vo.insert(QStringLiteral("main_parameter"),
+                  ToQStr(vis->main_parameter));
+        vo.insert(QStringLiteral("key_parameter_name"),
+                  ToQStr(vis->key_parameter_name));
+        vo.insert(QStringLiteral("overflow_placeholder"),
+                  ToQStr(vis->overflow_placeholder));
+        vo.insert(QStringLiteral("sample_time"), ToQStr(vis->sample_time));
+        vo.insert(QStringLiteral("tag"), ToQStr(vis->tag));
+        vo.insert(QStringLiteral("font_family"), ToQStr(vis->font_family));
+        vo.insert(QStringLiteral("font_size"), vis->font_size);
+        vo.insert(QStringLiteral("z_order"),
+                  static_cast<double>(vis->z_order));
+        vo.insert(QStringLiteral("foreground_color"),
+                  static_cast<double>(vis->foreground_color));
+        vo.insert(QStringLiteral("fill_color"),
+                  static_cast<double>(vis->fill_color));
+        vo.insert(QStringLiteral("shadow_color"),
+                  static_cast<double>(vis->shadow_color));
+        vo.insert(QStringLiteral("domain"), static_cast<int>(vis->domain));
+        vo.insert(QStringLiteral("name_placement"),
+                  static_cast<int>(vis->name_placement));
+        vo.insert(QStringLiteral("port_label_mode"),
+                  static_cast<int>(vis->port_label_mode));
+        vo.insert(QStringLiteral("quarter_turns"), vis->quarter_turns);
+        vo.insert(QStringLiteral("flipped"), vis->flipped);
+        vo.insert(QStringLiteral("generated_name"), vis->generated_name);
+        vo.insert(QStringLiteral("manually_renamed"), vis->manually_renamed);
+        vo.insert(QStringLiteral("force_show_name"), vis->force_show_name);
+        vo.insert(QStringLiteral("force_hide_name"), vis->force_hide_name);
+        vo.insert(QStringLiteral("supports_inline_value"),
+                  vis->supports_inline_value);
+        vo.insert(QStringLiteral("commented_out"), vis->commented_out);
+        vo.insert(QStringLiteral("commented_through"), vis->commented_through);
+        vo.insert(QStringLiteral("content_preview_enabled"),
+                  vis->content_preview_enabled);
+        vo.insert(QStringLiteral("shadow_enabled"), vis->shadow_enabled);
+        vo.insert(QStringLiteral("show_shadow_accent"),
+                  vis->show_shadow_accent);
+        vo.insert(QStringLiteral("opaque_mask"), vis->opaque_mask);
+        vo.insert(QStringLiteral("has_mask"), vis->has_mask);
+        vo.insert(QStringLiteral("has_custom_mask_image"),
+                  vis->has_custom_mask_image);
+        vo.insert(QStringLiteral("no_read_or_write"), vis->no_read_or_write);
+        vo.insert(QStringLiteral("protected_or_unloaded_model"),
+                  vis->protected_or_unloaded_model);
+        vo.insert(QStringLiteral("bus_compact_notation"),
+                  vis->bus_compact_notation);
+        QJsonArray pls;
+        for (const PortElementLabel& pl : vis->port_labels) {
+          QJsonObject plo;
+          plo.insert(QStringLiteral("pin_id"),
+                     static_cast<double>(pl.pin_id));
+          plo.insert(QStringLiteral("port_name"), ToQStr(pl.port_name));
+          plo.insert(QStringLiteral("element_name"), ToQStr(pl.element_name));
+          plo.insert(QStringLiteral("expanded"), pl.expanded);
+          pls.append(plo);
+        }
+        vo.insert(QStringLiteral("port_labels"), pls);
+        bo.insert(QStringLiteral("visual"), vo);
+      }
+      blocks_arr.append(bo);
+    }
+    po.insert(QStringLiteral("blocks"), blocks_arr);
+
+    QJsonArray conns_arr;
+    for (const localroute::Conn& c : page.conns) {
+      QJsonObject co;
+      co.insert(QStringLiteral("id"), static_cast<double>(c.id));
+      co.insert(QStringLiteral("src"), static_cast<double>(c.src));
+      co.insert(QStringLiteral("sp"), static_cast<double>(c.sp));
+      co.insert(QStringLiteral("dst"), static_cast<double>(c.dst));
+      co.insert(QStringLiteral("dp"), static_cast<double>(c.dp));
+      if (const CanvasSignalState* sig = page.model.FindSignal(c.id)) {
+        co.insert(QStringLiteral("visual"), SignalVisualToJson(*sig));
+      }
+      conns_arr.append(co);
+    }
+    po.insert(QStringLiteral("conns"), conns_arr);
+
+    QJsonArray routes_arr;
+    for (const auto& rkv : page.routes) {
+      QJsonObject ro;
+      ro.insert(QStringLiteral("id"), static_cast<double>(rkv.first));
+      ro.insert(QStringLiteral("status"), static_cast<int>(rkv.second.status));
+      ro.insert(QStringLiteral("user_modified"), rkv.second.user_modified);
+      ro.insert(QStringLiteral("points"), PointsToJson(rkv.second.points));
+      routes_arr.append(ro);
+    }
+    po.insert(QStringLiteral("routes"), routes_arr);
+
+    QJsonArray anns_arr;
+    for (const CanvasAnnotation& a : page.model.annotations()) {
+      QJsonObject ao;
+      ao.insert(QStringLiteral("id"), static_cast<double>(a.id));
+      ao.insert(QStringLiteral("kind"), static_cast<int>(a.kind));
+      ao.insert(QStringLiteral("rect"), RectToJson(a.rect));
+      ao.insert(QStringLiteral("text"), ToQStr(a.text));
+      ao.insert(QStringLiteral("color"), static_cast<double>(a.color));
+      ao.insert(QStringLiteral("z_order"), static_cast<double>(a.z_order));
+      ao.insert(QStringLiteral("font_family"), ToQStr(a.font_family));
+      ao.insert(QStringLiteral("font_size"), a.font_size);
+      ao.insert(QStringLiteral("rich_text_html"), a.rich_text_html);
+      ao.insert(QStringLiteral("tex_enabled"), a.tex_enabled);
+      ao.insert(QStringLiteral("link_url"), ToQStr(a.link_url));
+      QJsonArray conns_a;
+      for (const AnnotationConnector& ac : a.connectors) {
+        QJsonObject aco;
+        aco.insert(QStringLiteral("id"), static_cast<double>(ac.id));
+        aco.insert(QStringLiteral("target_block_id"),
+                   static_cast<double>(ac.target_block_id));
+        aco.insert(QStringLiteral("target_area_id"),
+                   static_cast<double>(ac.target_area_id));
+        aco.insert(QStringLiteral("fx"), ac.fallback_point.x);
+        aco.insert(QStringLiteral("fy"), ac.fallback_point.y);
+        conns_a.append(aco);
+      }
+      ao.insert(QStringLiteral("connectors"), conns_a);
+      anns_arr.append(ao);
+    }
+    po.insert(QStringLiteral("annotations"), anns_arr);
+
+    QJsonArray dang_arr;
+    for (const CanvasDanglingSignal& d : page.model.dangling_signals()) {
+      QJsonObject d_o;
+      d_o.insert(QStringLiteral("id"), static_cast<double>(d.id));
+      d_o.insert(QStringLiteral("attached_block_id"),
+                 static_cast<double>(d.attached_block_id));
+      d_o.insert(QStringLiteral("attached_pin_id"),
+                 static_cast<double>(d.attached_pin_id));
+      d_o.insert(QStringLiteral("z_order"), static_cast<double>(d.z_order));
+      d_o.insert(QStringLiteral("attached_at_start"), d.attached_at_start);
+      d_o.insert(QStringLiteral("is_output_free_end"), d.is_output_free_end);
+      d_o.insert(QStringLiteral("points"), PointsToJson(d.points));
+      d_o.insert(QStringLiteral("visual"), SignalVisualToJson(d.visual));
+      dang_arr.append(d_o);
+    }
+    po.insert(QStringLiteral("dangling_signals"), dang_arr);
+    pages_arr.append(po);
+  }
+  root.insert(QStringLiteral("pages"), pages_arr);
+
+  QJsonArray vms_arr;
+  for (const Viewmark& vm : project.model_viewmarks) {
+    vms_arr.append(ViewmarkToJson(vm));
+  }
+  root.insert(QStringLiteral("model_viewmarks"), vms_arr);
+  return root;
+}
+
+bool ModelSerializer::FromJson(const QJsonObject& raw_root,
+                               SerializedProject* out, std::string* error) {
+  if (!out) {
+    if (error) *error = "null output";
+    return false;
+  }
+  QJsonObject root = raw_root;
+  if (!SchemaMigrator::MigrateToLatest(&root, error)) {
+    return false;
+  }
+
+  SerializedProject proj;
+  proj.schema_version = root.value(QStringLiteral("schema_version")).toInt(1);
+  proj.app_version =
+      FromQStr(root.value(QStringLiteral("app_version")).toString("1.0.0"));
+  proj.active_page_id = static_cast<localroute::Id>(
+      root.value(QStringLiteral("active_page_id")).toDouble(0.0));
+  for (const auto& nv :
+       root.value(QStringLiteral("navigation_stack")).toArray()) {
+    proj.navigation_stack.push_back(static_cast<localroute::Id>(nv.toDouble()));
+  }
+
+  std::unordered_set<localroute::Id> page_ids;
+  for (const auto& pv : root.value(QStringLiteral("pages")).toArray()) {
+    if (!pv.isObject()) {
+      if (error) *error = "invalid page entry";
+      return false;
+    }
+    const QJsonObject po = pv.toObject();
+    SerializedPage page;
+    page.page_id = static_cast<localroute::Id>(
+        po.value(QStringLiteral("page_id")).toDouble(0.0));
+    if (!page_ids.insert(page.page_id).second) {
+      if (error) *error = "duplicate page_id";
+      return false;
+    }
+    page.name = FromQStr(po.value(QStringLiteral("name")).toString("Model"));
+    page.zoom = std::clamp(po.value(QStringLiteral("zoom")).toDouble(1.0), 0.05,
+                           4.0);
+    page.pan_x = po.value(QStringLiteral("pan_x")).toDouble(0.0);
+    page.pan_y = po.value(QStringLiteral("pan_y")).toDouble(0.0);
+
+    std::unordered_set<localroute::Id> block_ids;
+    for (const auto& bv : po.value(QStringLiteral("blocks")).toArray()) {
+      const QJsonObject bo = bv.toObject();
+      localroute::Block blk;
+      blk.id = static_cast<localroute::Id>(
+          bo.value(QStringLiteral("id")).toDouble(0.0));
+      if (blk.id == 0 || !block_ids.insert(blk.id).second) {
+        if (error) *error = "invalid or duplicate block id";
+        return false;
+      }
+      localroute::Rect r = RectFromJson(bo.value(QStringLiteral("rect")).toObject());
+      const double cx = (r.l + r.r) * 0.5;
+      const double cy = (r.t + r.b) * 0.5;
+      double bw = r.r - r.l;
+      double bh = r.b - r.t;
+      ClampBlockDimensions(&bw, &bh, ThemeTokens::kMinimumBlockSizePx);
+      blk.rect = {cx - bw * 0.5, cy - bh * 0.5, cx + bw * 0.5, cy + bh * 0.5};
+
+      for (const auto& pinv : bo.value(QStringLiteral("pins")).toArray()) {
+        const QJsonObject pino = pinv.toObject();
+        localroute::Pin p;
+        p.id = static_cast<localroute::Id>(
+            pino.value(QStringLiteral("id")).toDouble(0.0));
+        p.x = pino.value(QStringLiteral("x")).toDouble();
+        p.y = pino.value(QStringLiteral("y")).toDouble();
+        p.dirs = static_cast<unsigned>(pino.value(QStringLiteral("dirs")).toInt());
+        blk.pins.push_back(p);
+      }
+      page.blocks.push_back(blk);
+
+      if (bo.contains(QStringLiteral("visual"))) {
+        const QJsonObject vo = bo.value(QStringLiteral("visual")).toObject();
+        CanvasBlockState& vis = page.model.EnsureBlock(
+            blk.id, FromQStr(vo.value(QStringLiteral("name")).toString()));
+        vis.type_id = FromQStr(vo.value(QStringLiteral("type_id")).toString());
+        vis.kind =
+            static_cast<BlockKind>(vo.value(QStringLiteral("kind")).toInt(0));
+        vis.shape =
+            static_cast<BlockShape>(vo.value(QStringLiteral("shape")).toInt(0));
+        vis.main_parameter =
+            FromQStr(vo.value(QStringLiteral("main_parameter")).toString());
+        vis.key_parameter_name =
+            FromQStr(vo.value(QStringLiteral("key_parameter_name")).toString());
+        vis.overflow_placeholder = FromQStr(
+            vo.value(QStringLiteral("overflow_placeholder")).toString());
+        vis.sample_time =
+            FromQStr(vo.value(QStringLiteral("sample_time")).toString());
+        vis.tag = FromQStr(vo.value(QStringLiteral("tag")).toString());
+        vis.font_family =
+            FromQStr(vo.value(QStringLiteral("font_family")).toString());
+        vis.font_size = vo.value(QStringLiteral("font_size")).toInt(10);
+        vis.z_order = static_cast<std::uint64_t>(
+            vo.value(QStringLiteral("z_order")).toDouble(1.0));
+        vis.foreground_color = static_cast<std::uint32_t>(
+            vo.value(QStringLiteral("foreground_color")).toDouble(0.0));
+        vis.fill_color = static_cast<std::uint32_t>(
+            vo.value(QStringLiteral("fill_color")).toDouble(0.0));
+        vis.shadow_color = static_cast<std::uint32_t>(
+            vo.value(QStringLiteral("shadow_color")).toDouble(0.0));
+        vis.domain = static_cast<PhysicalDomain>(
+            vo.value(QStringLiteral("domain")).toInt(0));
+        vis.name_placement = static_cast<NamePlacement>(
+            vo.value(QStringLiteral("name_placement")).toInt(1));
+        vis.port_label_mode = static_cast<PortLabelMode>(
+            vo.value(QStringLiteral("port_label_mode")).toInt(0));
+        vis.quarter_turns = vo.value(QStringLiteral("quarter_turns")).toInt(0);
+        vis.flipped = vo.value(QStringLiteral("flipped")).toBool(false);
+        vis.generated_name =
+            vo.value(QStringLiteral("generated_name")).toBool(true);
+        vis.manually_renamed =
+            vo.value(QStringLiteral("manually_renamed")).toBool(false);
+        vis.force_show_name =
+            vo.value(QStringLiteral("force_show_name")).toBool(false);
+        vis.force_hide_name =
+            vo.value(QStringLiteral("force_hide_name")).toBool(false);
+        vis.supports_inline_value =
+            vo.value(QStringLiteral("supports_inline_value")).toBool(false);
+        vis.commented_out =
+            vo.value(QStringLiteral("commented_out")).toBool(false);
+        vis.commented_through =
+            vo.value(QStringLiteral("commented_through")).toBool(false);
+        vis.content_preview_enabled =
+            vo.value(QStringLiteral("content_preview_enabled")).toBool(true);
+        vis.shadow_enabled =
+            vo.value(QStringLiteral("shadow_enabled")).toBool(true);
+        vis.show_shadow_accent =
+            vo.value(QStringLiteral("show_shadow_accent")).toBool(false);
+        vis.opaque_mask =
+            vo.value(QStringLiteral("opaque_mask")).toBool(false);
+        vis.has_mask = vo.value(QStringLiteral("has_mask")).toBool(false);
+        vis.has_custom_mask_image =
+            vo.value(QStringLiteral("has_custom_mask_image")).toBool(false);
+        vis.no_read_or_write =
+            vo.value(QStringLiteral("no_read_or_write")).toBool(false);
+        vis.protected_or_unloaded_model =
+            vo.value(QStringLiteral("protected_or_unloaded_model")).toBool(false);
+        vis.bus_compact_notation =
+            vo.value(QStringLiteral("bus_compact_notation")).toBool(false);
+        for (const auto& plv :
+             vo.value(QStringLiteral("port_labels")).toArray()) {
+          const QJsonObject plo = plv.toObject();
+          PortElementLabel pl;
+          pl.pin_id = static_cast<localroute::Id>(
+              plo.value(QStringLiteral("pin_id")).toDouble(0.0));
+          pl.port_name =
+              FromQStr(plo.value(QStringLiteral("port_name")).toString());
+          pl.element_name =
+              FromQStr(plo.value(QStringLiteral("element_name")).toString());
+          pl.expanded = plo.value(QStringLiteral("expanded")).toBool(true);
+          vis.port_labels.push_back(std::move(pl));
+        }
+      }
+    }
+
+    std::unordered_set<localroute::Id> conn_ids;
+    for (const auto& cv : po.value(QStringLiteral("conns")).toArray()) {
+      const QJsonObject co = cv.toObject();
+      localroute::Conn c;
+      c.id = static_cast<localroute::Id>(
+          co.value(QStringLiteral("id")).toDouble(0.0));
+      c.src = static_cast<localroute::Id>(
+          co.value(QStringLiteral("src")).toDouble(0.0));
+      c.sp = static_cast<localroute::Id>(
+          co.value(QStringLiteral("sp")).toDouble(0.0));
+      c.dst = static_cast<localroute::Id>(
+          co.value(QStringLiteral("dst")).toDouble(0.0));
+      c.dp = static_cast<localroute::Id>(
+          co.value(QStringLiteral("dp")).toDouble(0.0));
+      if (c.id == 0 || !conn_ids.insert(c.id).second) {
+        if (error) *error = "invalid or duplicate conn id";
+        return false;
+      }
+      page.conns.push_back(c);
+      if (co.contains(QStringLiteral("visual"))) {
+        page.model.EnsureSignal(c.id) =
+            SignalVisualFromJson(co.value(QStringLiteral("visual")).toObject());
+      }
+    }
+
+    for (const auto& rv : po.value(QStringLiteral("routes")).toArray()) {
+      const QJsonObject ro = rv.toObject();
+      const localroute::Id cid = static_cast<localroute::Id>(
+          ro.value(QStringLiteral("id")).toDouble(0.0));
+      localroute::Route rt;
+      rt.status = static_cast<localroute::Status>(
+          ro.value(QStringLiteral("status")).toInt(0));
+      rt.user_modified = ro.value(QStringLiteral("user_modified")).toBool(false);
+      rt.points = PointsFromJson(ro.value(QStringLiteral("points")).toArray());
+      page.routes.emplace_back(cid, std::move(rt));
+    }
+
+    for (const auto& av : po.value(QStringLiteral("annotations")).toArray()) {
+      const QJsonObject ao = av.toObject();
+      CanvasAnnotation ann;
+      ann.id = static_cast<localroute::Id>(
+          ao.value(QStringLiteral("id")).toDouble(0.0));
+      ann.kind = static_cast<CanvasAnnotationKind>(
+          ao.value(QStringLiteral("kind")).toInt(1));
+      ann.rect = RectFromJson(ao.value(QStringLiteral("rect")).toObject());
+      ann.text = FromQStr(ao.value(QStringLiteral("text")).toString());
+      ann.color = static_cast<std::uint32_t>(
+          ao.value(QStringLiteral("color")).toDouble(0.0));
+      ann.z_order = static_cast<std::uint64_t>(
+          ao.value(QStringLiteral("z_order")).toDouble(1.0));
+      ann.font_family =
+          FromQStr(ao.value(QStringLiteral("font_family")).toString());
+      ann.font_size = ao.value(QStringLiteral("font_size")).toInt(10);
+      ann.rich_text_html =
+          ao.value(QStringLiteral("rich_text_html")).toBool(false);
+      ann.tex_enabled = ao.value(QStringLiteral("tex_enabled")).toBool(false);
+      ann.link_url = FromQStr(ao.value(QStringLiteral("link_url")).toString());
+      for (const auto& acv :
+           ao.value(QStringLiteral("connectors")).toArray()) {
+        const QJsonObject aco = acv.toObject();
+        AnnotationConnector ac;
+        ac.id = static_cast<localroute::Id>(
+            aco.value(QStringLiteral("id")).toDouble(0.0));
+        ac.target_block_id = static_cast<localroute::Id>(
+            aco.value(QStringLiteral("target_block_id")).toDouble(0.0));
+        ac.target_area_id = static_cast<localroute::Id>(
+            aco.value(QStringLiteral("target_area_id")).toDouble(0.0));
+        ac.fallback_point = {aco.value(QStringLiteral("fx")).toDouble(),
+                             aco.value(QStringLiteral("fy")).toDouble()};
+        ann.connectors.push_back(ac);
+      }
+      page.model.annotations().push_back(std::move(ann));
+    }
+
+    for (const auto& dv :
+         po.value(QStringLiteral("dangling_signals")).toArray()) {
+      const QJsonObject d_o = dv.toObject();
+      CanvasDanglingSignal d;
+      d.id = static_cast<localroute::Id>(
+          d_o.value(QStringLiteral("id")).toDouble(0.0));
+      d.attached_block_id = static_cast<localroute::Id>(
+          d_o.value(QStringLiteral("attached_block_id")).toDouble(0.0));
+      d.attached_pin_id = static_cast<localroute::Id>(
+          d_o.value(QStringLiteral("attached_pin_id")).toDouble(0.0));
+      d.z_order = static_cast<std::uint64_t>(
+          d_o.value(QStringLiteral("z_order")).toDouble(1.0));
+      d.attached_at_start =
+          d_o.value(QStringLiteral("attached_at_start")).toBool(true);
+      d.is_output_free_end =
+          d_o.value(QStringLiteral("is_output_free_end")).toBool(true);
+      d.points = PointsFromJson(d_o.value(QStringLiteral("points")).toArray());
+      d.visual =
+          SignalVisualFromJson(d_o.value(QStringLiteral("visual")).toObject());
+      page.model.AddDanglingSignal(std::move(d));
+    }
+
+    proj.pages.push_back(std::move(page));
+  }
+
+  for (const auto& vmv :
+       root.value(QStringLiteral("model_viewmarks")).toArray()) {
+    Viewmark vm = ViewmarkFromJson(vmv.toObject());
+    bool valid = page_ids.count(vm.page_id) != 0;
+    for (localroute::Id pid : vm.navigation_stack) {
+      if (page_ids.count(pid) == 0) {
+        valid = false;
+        break;
+      }
+    }
+    if (!valid) {
+      vm.dimmed = true;
+    }
+    proj.model_viewmarks.push_back(std::move(vm));
+  }
+
+  *out = std::move(proj);
+  return true;
+}
+
+QByteArray ModelSerializer::SerializeToBytes(const SerializedProject& project) {
+  return QJsonDocument(ToJson(project)).toJson(QJsonDocument::Indented);
+}
+
+bool ModelSerializer::DeserializeFromBytes(const QByteArray& bytes,
+                                           SerializedProject* out,
+                                           std::string* error) {
+  QJsonParseError parse_err;
+  const QJsonDocument doc = QJsonDocument::fromJson(bytes, &parse_err);
+  if (parse_err.error != QJsonParseError::NoError || !doc.isObject()) {
+    if (error) *error = "invalid json";
+    return false;
+  }
+  return FromJson(doc.object(), out, error);
+}
+
+bool ModelSerializer::SaveToFile(const QString& path,
+                                 const SerializedProject& project,
+                                 std::string* error) {
+  const QByteArray bytes = SerializeToBytes(project);
+  for (int attempt = 0; attempt < 5; ++attempt) {
+    if (attempt > 0) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    QSaveFile sf(path);
+    if (!sf.open(QIODevice::WriteOnly)) {
+      if (attempt == 4 && error) *error = "failed to open file";
+      continue;
+    }
+    if (sf.write(bytes) != bytes.size()) {
+      if (attempt == 4 && error) *error = "failed to write bytes";
+      continue;
+    }
+    if (sf.commit()) {
+      return true;
+    }
+  }
+  if (error && error->empty()) *error = "QSaveFile commit failed";
+  return false;
+}
+
+bool ModelSerializer::LoadFromFile(const QString& path, SerializedProject* out,
+                                   std::string* error) {
+  QFile f(path);
+  if (!f.open(QIODevice::ReadOnly)) {
+    if (error) *error = "failed to open file";
+    return false;
+  }
+  return DeserializeFromBytes(f.readAll(), out, error);
+}
+
+}  // namespace canvas::core

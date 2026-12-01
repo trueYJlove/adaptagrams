@@ -1,9 +1,14 @@
+#include <QApplication>
 #include <QFocusEvent>
 #include <QFontMetricsF>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
+#include <QToolButton>
 #include <QWidget>
 #include <algorithm>
 #include <cctype>
@@ -85,6 +90,78 @@ void CanvasWidget::BeginInlineEdit(EditPayload::TextTarget target,
     inline_text_edit_->raise();
     inline_text_edit_->setFocus(Qt::OtherFocusReason);
     inline_text_edit_->selectAll();
+
+    if (target == EditPayload::TextTarget::kAnnotationText) {
+      inline_annot_rich_ = false;
+      inline_annot_tex_ = false;
+      inline_annot_link_.clear();
+      for (const CanvasAnnotation& ann : canvas_model_.annotations()) {
+        if (ann.id == object_id) {
+          inline_annot_rich_ = ann.rich_text_html;
+          inline_annot_tex_ = ann.tex_enabled;
+          inline_annot_link_ = FromUtf8(ann.link_url);
+          break;
+        }
+      }
+      inline_annot_toolbar_ = new QFrame(this);
+      inline_annot_toolbar_->setObjectName(QStringLiteral("InlineAnnotToolbar"));
+      inline_annot_toolbar_->setStyleSheet(
+          "QFrame#InlineAnnotToolbar { background: #ffffff; border: 1px solid "
+          "#94a3b8; border-radius: 4px; }"
+          "QToolButton { border: none; border-radius: 3px; padding: 2px 6px; "
+          "font-size: 11px; color: #1e293b; }"
+          "QToolButton:checked { background: #e0f2fe; color: #0369a1; "
+          "font-weight: 700; }");
+      auto* hbox = new QHBoxLayout(inline_annot_toolbar_);
+      hbox->setContentsMargins(4, 2, 4, 2);
+      hbox->setSpacing(2);
+      auto* bold_btn = new QToolButton(inline_annot_toolbar_);
+      bold_btn->setText(QStringLiteral("B"));
+      auto* italic_btn = new QToolButton(inline_annot_toolbar_);
+      italic_btn->setText(QStringLiteral("I"));
+      auto* tex_btn = new QToolButton(inline_annot_toolbar_);
+      tex_btn->setText(QStringLiteral("TeX"));
+      tex_btn->setCheckable(true);
+      tex_btn->setChecked(inline_annot_tex_);
+      auto* link_btn = new QToolButton(inline_annot_toolbar_);
+      link_btn->setText(QStringLiteral("Link"));
+      link_btn->setCheckable(true);
+      link_btn->setChecked(!inline_annot_link_.isEmpty());
+      for (QToolButton* b : {bold_btn, italic_btn, tex_btn, link_btn}) {
+        b->setFocusPolicy(Qt::NoFocus);
+        hbox->addWidget(b);
+      }
+      connect(bold_btn, &QToolButton::clicked, this, [this]() {
+        if (!inline_text_edit_) return;
+        inline_annot_rich_ = true;
+        inline_text_edit_->setPlainText(
+            QString("<b>%1</b>").arg(inline_text_edit_->toPlainText()));
+      });
+      connect(italic_btn, &QToolButton::clicked, this, [this]() {
+        if (!inline_text_edit_) return;
+        inline_annot_rich_ = true;
+        inline_text_edit_->setPlainText(
+            QString("<i>%1</i>").arg(inline_text_edit_->toPlainText()));
+      });
+      connect(tex_btn, &QToolButton::toggled, this,
+              [this](bool on) { inline_annot_tex_ = on; });
+      connect(link_btn, &QToolButton::clicked, this, [this, link_btn]() {
+        bool ok = false;
+        const QString url = QInputDialog::getText(
+            this, QStringLiteral("Annotation Link"), QStringLiteral("Target URL:"),
+            QLineEdit::Normal, inline_annot_link_, &ok);
+        if (ok) {
+          inline_annot_link_ = url.trimmed();
+        }
+        link_btn->setChecked(!inline_annot_link_.isEmpty());
+        if (inline_text_edit_) inline_text_edit_->setFocus(Qt::OtherFocusReason);
+      });
+      inline_annot_toolbar_->adjustSize();
+      inline_annot_toolbar_->move(
+          x, std::max(8, y - inline_annot_toolbar_->height() - 4));
+      inline_annot_toolbar_->show();
+      inline_annot_toolbar_->raise();
+    }
   } else {
     inline_line_edit_ = new QLineEdit(this);
     inline_line_edit_->setObjectName(QStringLiteral("InlineLineEditor"));
@@ -208,6 +285,23 @@ bool CanvasWidget::eventFilter(QObject* watched, QEvent* event) {
         CancelInlineEdit();
         return true;
       }
+      if (is_line && inline_port_label_block_id_ != 0 &&
+          (key->key() == Qt::Key_Up || key->key() == Qt::Key_Down)) {
+        const localroute::Id sub_bid = inline_port_label_block_id_;
+        const int cur_idx = inline_port_label_pin_index_;
+        const int step = (key->key() == Qt::Key_Down) ? 1 : -1;
+        int pin_count = 0;
+        if (ActiveView().all_blocks().count(sub_bid)) {
+          pin_count =
+              static_cast<int>(ActiveView().block(sub_bid).pins.size());
+        }
+        CommitInlineEdit();
+        if (pin_count > 0) {
+          const int next_idx = (cur_idx + step + pin_count) % pin_count;
+          BeginSubsystemPortLabelEdit(sub_bid, next_idx);
+        }
+        return true;
+      }
       if (is_line &&
           (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)) {
         CommitInlineEdit();
@@ -227,6 +321,12 @@ bool CanvasWidget::eventFilter(QObject* watched, QEvent* event) {
       const auto* fe = static_cast<const QFocusEvent*>(event);
       if (fe && fe->reason() == Qt::PopupFocusReason) {
         return false;
+      }
+      if (inline_annot_toolbar_) {
+        if (QWidget* fw = QApplication::focusWidget();
+            fw && inline_annot_toolbar_->isAncestorOf(fw)) {
+          return false;
+        }
       }
       CommitInlineEdit();
     }
@@ -264,7 +364,83 @@ void CanvasWidget::CommitInlineEdit() {
     inline_text_edit_->deleteLater();
     inline_text_edit_ = nullptr;
   }
+  if (inline_annot_toolbar_) {
+    inline_annot_toolbar_->hide();
+    inline_annot_toolbar_->deleteLater();
+    inline_annot_toolbar_ = nullptr;
+  }
   setFocus(Qt::OtherFocusReason);
+
+  if (inline_port_label_block_id_ != 0 && inline_port_label_pin_index_ >= 0 &&
+      target == EditPayload::TextTarget::kNone) {
+    const localroute::Id sub_bid = inline_port_label_block_id_;
+    const int p_idx = inline_port_label_pin_index_;
+    inline_port_label_block_id_ = 0;
+    inline_port_label_pin_index_ = -1;
+    const std::string new_lbl = ToUtf8(input.trimmed());
+    if (!new_lbl.empty() && new_lbl != original_text &&
+        ActiveView().all_blocks().count(sub_bid)) {
+      const auto& pins = ActiveView().block(sub_bid).pins;
+      if (p_idx < static_cast<int>(pins.size())) {
+        const localroute::Id pin_id = pins[static_cast<std::size_t>(p_idx)].id;
+        if (CanvasBlockState* blk = canvas_model_.FindBlock(sub_bid)) {
+          EditPayload fcmd;
+          fcmd.kind = EditPayload::Kind::kFormatBlocks;
+          fcmd.block_visuals.emplace_back(sub_bid, *blk);
+          bool updated = false;
+          for (PortElementLabel& pl : blk->port_labels) {
+            if (pl.pin_id == pin_id) {
+              pl.element_name = new_lbl;
+              pl.port_name = new_lbl;
+              updated = true;
+              break;
+            }
+          }
+          if (!updated) {
+            blk->port_labels.push_back({pin_id, new_lbl, new_lbl, true});
+          }
+          fcmd.after_block_visuals.emplace_back(sub_bid, *blk);
+          PushEditPayload(std::move(fcmd), QStringLiteral("Edit Port Label"));
+          RefreshAfterIncrementalEdit();
+        }
+      }
+    }
+    update();
+    return;
+  }
+  inline_port_label_block_id_ = 0;
+  inline_port_label_pin_index_ = -1;
+
+  if (target == EditPayload::TextTarget::kAnnotationText) {
+    const std::string new_text = ToUtf8(input);
+    const std::string new_link = ToUtf8(inline_annot_link_);
+    for (const CanvasAnnotation& ann : canvas_model_.annotations()) {
+      if (ann.id == object_id) {
+        const bool meta_changed = ann.rich_text_html != inline_annot_rich_ ||
+                                  ann.tex_enabled != inline_annot_tex_ ||
+                                  ann.link_url != new_link;
+        if (new_text != original_text || meta_changed) {
+          EditPayload acmd;
+          acmd.kind = EditPayload::Kind::kModifyAnnotations;
+          acmd.before_annotations = canvas_model_.annotations();
+          for (CanvasAnnotation& mod : canvas_model_.annotations()) {
+            if (mod.id == object_id) {
+              mod.text = new_text;
+              mod.rich_text_html = inline_annot_rich_;
+              mod.tex_enabled = inline_annot_tex_;
+              mod.link_url = new_link;
+              break;
+            }
+          }
+          acmd.after_annotations = canvas_model_.annotations();
+          PushEditPayload(std::move(acmd), QStringLiteral("Edit Annotation"));
+          RefreshAfterIncrementalEdit();
+        }
+        update();
+        return;
+      }
+    }
+  }
 
   EditPayload command;
   command.kind = EditPayload::Kind::kEditText;
@@ -315,6 +491,13 @@ void CanvasWidget::CancelInlineEdit() {
     inline_text_edit_->deleteLater();
     inline_text_edit_ = nullptr;
   }
+  if (inline_annot_toolbar_) {
+    inline_annot_toolbar_->hide();
+    inline_annot_toolbar_->deleteLater();
+    inline_annot_toolbar_ = nullptr;
+  }
+  inline_port_label_block_id_ = 0;
+  inline_port_label_pin_index_ = -1;
   if (quick_insert_popup_ && quick_insert_popup_->isVisible()) {
     quick_insert_popup_->hide();
     quick_insert_dangling_id_ = 0;
@@ -462,4 +645,33 @@ void CanvasWidget::FitSelectedBlocksToContent() {
   PushEditPayload(std::move(command), QStringLiteral("Fit Block to Content"));
   RefreshWorldBounds();
   RefreshAfterIncrementalEdit();
+}
+
+void CanvasWidget::BeginSubsystemPortLabelEdit(localroute::Id block_id,
+                                               int pin_index) {
+  const auto& view = ActiveView();
+  const auto bit = view.all_blocks().find(block_id);
+  if (bit == view.all_blocks().end() || bit->second.pins.empty()) return;
+  const int count = static_cast<int>(bit->second.pins.size());
+  const int idx = std::clamp(pin_index, 0, count - 1);
+  const localroute::Pin& pin = bit->second.pins[static_cast<std::size_t>(idx)];
+  const localroute::Point pp = canvas_geometry::PinPos(bit->second, pin.id);
+  std::string cur_label;
+  if (const CanvasBlockState* vis = canvas_model_.FindBlock(block_id)) {
+    for (const PortElementLabel& pl : vis->port_labels) {
+      if (pl.pin_id == pin.id) {
+        cur_label = !pl.element_name.empty() ? pl.element_name : pl.port_name;
+        break;
+      }
+    }
+  }
+  if (cur_label.empty()) {
+    const bool is_in =
+        canvas_geometry::IsInputPinSide(canvas_geometry::ClassifyPinSide(pin));
+    cur_label = (is_in ? "In" : "Out") + std::to_string(idx + 1);
+  }
+  BeginInlineEdit(EditPayload::TextTarget::kNone, block_id,
+                  WorldToScreen(QPointF(pp.x, pp.y)), cur_label, false);
+  inline_port_label_block_id_ = block_id;
+  inline_port_label_pin_index_ = idx;
 }

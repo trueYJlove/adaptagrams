@@ -2,6 +2,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPolygonF>
+#include <QTextDocument>
 #include <QVector>
 #include <QtGlobal>
 #include <algorithm>
@@ -2152,15 +2153,12 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       }
     }
 
-    // 5) Subsystem Content Preview (offscreen HiDPI QPixmap cache).
-    if (modern_theme_enabled_ && visual && visual->content_preview_enabled &&
-        !visual->opaque_mask &&
-        (shape == BlockShape::kSubsystem ||
-         shape == BlockShape::kModelReference) &&
-        rect.width() >= theme_config_.content_preview_min_block_width_px &&
-        rect.height() >= theme_config_.content_preview_min_block_height_px &&
-        rect.width() * zoom_ >= theme_config_.content_preview_min_screen_px &&
-        rect.height() * zoom_ >= theme_config_.content_preview_min_screen_px) {
+    // 5) Subsystem Content Preview (7 suppression rules + offscreen HiDPI QPixmap cache).
+    if (visual &&
+        canvas::core::ShouldRenderContentPreview(
+            *visual, rect.width(), rect.height(), zoom_,
+            static_cast<int>(navigation_stack_.size()), modern_theme_enabled_,
+            theme_config_)) {
       const double dpr = std::max(1.0, devicePixelRatioF());
       auto preview_it = content_preview_cache_.find(id);
       if (preview_it == content_preview_cache_.end() ||
@@ -2182,6 +2180,83 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         painter->drawPixmap(preview_rect, preview_it->second.pixmap,
                             QRectF(preview_it->second.pixmap.rect()));
         painter->restore();
+      }
+    }
+
+    // 5b) Subsystem 4-mode Port Labels inside block edges.
+    if (shape == BlockShape::kSubsystem &&
+        (!visual || visual->port_label_mode != PortLabelMode::kNone) &&
+        zoom_ >= 0.35) {
+      const PortLabelMode pl_mode =
+          visual ? visual->port_label_mode : PortLabelMode::kFromPortIcon;
+      QFont port_lbl_font = painter->font();
+      port_lbl_font.setPointSize(8);
+      painter->setFont(port_lbl_font);
+      painter->setPen(QColor(51, 65, 85));
+      int in_ord = 0;
+      int out_ord = 0;
+      for (const localroute::Pin& p : block.pins) {
+        const bool is_in = IsInputPinSide(ClassifyPinSide(p));
+        const int ord = is_in ? ++in_ord : ++out_ord;
+        QString pl_text;
+        const canvas::core::PortElementLabel* custom_lbl = nullptr;
+        if (visual) {
+          for (const auto& entry : visual->port_labels) {
+            if (entry.pin_id == p.id) {
+              custom_lbl = &entry;
+              break;
+            }
+          }
+        }
+        if (pl_mode == PortLabelMode::kSignalName) {
+          for (localroute::Id cid : view.adjacent_conns(id)) {
+            const auto cit = view.all_conns().find(cid);
+            if (cit == view.all_conns().end()) continue;
+            if ((cit->second.src == id && cit->second.sp == p.id) ||
+                (cit->second.dst == id && cit->second.dp == p.id)) {
+              if (const CanvasSignalState* sig = canvas_model_.FindSignal(cid);
+                  sig && !sig->name.empty()) {
+                pl_text = QString::fromUtf8(sig->name.c_str());
+              }
+              break;
+            }
+          }
+        }
+        if (pl_text.isEmpty() && custom_lbl) {
+          if (pl_mode == PortLabelMode::kFromPortBlockName &&
+              !custom_lbl->port_name.empty()) {
+            pl_text = QString::fromUtf8(custom_lbl->port_name.c_str());
+          } else if (!custom_lbl->element_name.empty()) {
+            pl_text = QString::fromUtf8(custom_lbl->element_name.c_str());
+          } else if (!custom_lbl->port_name.empty()) {
+            pl_text = QString::fromUtf8(custom_lbl->port_name.c_str());
+          }
+        }
+        if (pl_text.isEmpty()) {
+          if (pl_mode == PortLabelMode::kFromPortIcon) {
+            pl_text = QString::number(ord);
+          } else {
+            pl_text = QString("%1%2").arg(is_in ? "In" : "Out").arg(ord);
+          }
+        }
+        const localroute::Point pp = PinPos(block, p.id);
+        if (p.dirs & localroute::kLeft) {
+          painter->drawText(QRectF(rect.left() + 4.0, pp.y - 8.0,
+                                   std::max(16.0, rect.width() * 0.45), 16.0),
+                            Qt::AlignLeft | Qt::AlignVCenter, pl_text);
+        } else if (p.dirs & localroute::kRight) {
+          painter->drawText(
+              QRectF(rect.right() - std::max(16.0, rect.width() * 0.45) - 4.0,
+                     pp.y - 8.0, std::max(16.0, rect.width() * 0.45), 16.0),
+              Qt::AlignRight | Qt::AlignVCenter, pl_text);
+        } else if (p.dirs & localroute::kUp) {
+          painter->drawText(QRectF(pp.x - 24.0, rect.top() + 3.0, 48.0, 14.0),
+                            Qt::AlignCenter, pl_text);
+        } else {
+          painter->drawText(
+              QRectF(pp.x - 24.0, rect.bottom() - 17.0, 48.0, 14.0),
+              Qt::AlignCenter, pl_text);
+        }
       }
     }
 
@@ -2334,11 +2409,49 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
                      return a->z_order < b->z_order;
                    });
   for (const CanvasAnnotation* annotation : annotations) {
+    // Annotation leader connectors following target block / area centers.
+    for (const canvas::core::AnnotationConnector& conn :
+         annotation->connectors) {
+      localroute::Point target_pt = conn.fallback_point;
+      if (conn.target_block_id != 0) {
+        if (const auto bit = view.all_blocks().find(conn.target_block_id);
+            bit != view.all_blocks().end()) {
+          target_pt = {(bit->second.rect.l + bit->second.rect.r) * 0.5,
+                       (bit->second.rect.t + bit->second.rect.b) * 0.5};
+        }
+      } else if (conn.target_area_id != 0) {
+        for (const CanvasAnnotation& area_a : canvas_model_.annotations()) {
+          if (area_a.id == conn.target_area_id) {
+            target_pt = {(area_a.rect.l + area_a.rect.r) * 0.5,
+                         (area_a.rect.t + area_a.rect.b) * 0.5};
+            break;
+          }
+        }
+      }
+      const double ax = std::clamp(target_pt.x, annotation->rect.l,
+                                   annotation->rect.r);
+      const double ay = std::clamp(target_pt.y, annotation->rect.t,
+                                   annotation->rect.b);
+      painter->save();
+      QPen cpen(QColor(100, 116, 139), 1.2, Qt::DashLine);
+      cpen.setCosmetic(true);
+      painter->setPen(cpen);
+      painter->drawLine(QPointF(ax, ay), QPointF(target_pt.x, target_pt.y));
+      painter->setPen(Qt::NoPen);
+      painter->setBrush(QColor(100, 116, 139));
+      painter->drawEllipse(QPointF(target_pt.x, target_pt.y), 2.8 * inv_zoom,
+                           2.8 * inv_zoom);
+      painter->restore();
+    }
+
     painter->save();
     QFont af(annotation->font_family.empty()
                  ? QStringLiteral("Arial")
                  : QString::fromUtf8(annotation->font_family.c_str()),
              annotation->font_size > 0 ? annotation->font_size : 10);
+    if (!annotation->link_url.empty()) {
+      af.setUnderline(true);
+    }
     painter->setFont(af);
     const QRectF r(annotation->rect.l, annotation->rect.t,
                    annotation->rect.r - annotation->rect.l,
@@ -2346,30 +2459,51 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     const QColor accent = annotation->color == 0
                               ? TokenColor(theme_config_.reference)
                               : TokenColor(annotation->color);
+    const std::string rendered_raw =
+        annotation->tex_enabled
+            ? canvas::core::ExpandTeXSymbols(annotation->text)
+            : annotation->text;
+    const QString display_text = QString::fromUtf8(rendered_raw.c_str());
+
+    auto draw_ann_body = [&]() {
+      const QRectF text_rect = r.adjusted(6.0, 4.0, -6.0, -4.0);
+      if (annotation->rich_text_html) {
+        QTextDocument doc;
+        doc.setDefaultFont(af);
+        doc.setHtml(display_text);
+        doc.setTextWidth(std::max(16.0, text_rect.width()));
+        painter->save();
+        painter->translate(text_rect.topLeft());
+        painter->setClipRect(QRectF(0.0, 0.0, text_rect.width(),
+                                    text_rect.height()));
+        doc.drawContents(painter);
+        painter->restore();
+      } else {
+        painter->setPen(!annotation->link_url.empty() ? QColor(3, 105, 161)
+                                                      : QColor(30, 41, 59));
+        painter->drawText(text_rect,
+                          Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
+                          display_text);
+      }
+    };
+
     if (annotation->kind == CanvasAnnotationKind::kMarkup) {
       painter->setPen(QPen(accent, std::max(1.0, inv_zoom)));
       painter->setBrush(TokenColor(theme_config_.markup_fill));
       painter->drawRoundedRect(r, 3.0, 3.0);
-      painter->setPen(QColor(30, 41, 59));
-      painter->drawText(r.adjusted(6.0, 4.0, -6.0, -4.0),
-                        Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
-                        QString::fromUtf8(annotation->text.c_str()));
+      draw_ann_body();
     } else if (annotation->kind == CanvasAnnotationKind::kNote) {
       painter->setPen(QPen(QColor(148, 163, 184), std::max(1.0, inv_zoom)));
       painter->setBrush(QColor(255, 254, 240));
       painter->drawRect(r);
-      painter->setPen(QColor(30, 41, 59));
-      painter->drawText(r.adjusted(6.0, 5.0, -6.0, -5.0),
-                        Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
-                        QString::fromUtf8(annotation->text.c_str()));
+      draw_ann_body();
     } else {
       painter->setPen(QPen(QColor(140, 148, 158), std::max(1.0, inv_zoom),
                            Qt::DashLine));
       painter->setBrush(QColor(245, 247, 250));
       painter->drawRect(r);
       painter->setPen(QColor(100, 109, 120));
-      painter->drawText(r, Qt::AlignCenter,
-                        QString::fromUtf8(annotation->text.c_str()));
+      painter->drawText(r, Qt::AlignCenter, display_text);
     }
     painter->restore();
   }

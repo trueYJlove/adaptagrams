@@ -26,6 +26,8 @@ add_library(canvas_ui_lib STATIC
     canvas_geometry.h
     library_widget.h
     library_widget.cc
+    model_browser_widget.h
+    model_browser_widget.cc
 )
 
 target_link_libraries(canvas_ui_lib PUBLIC

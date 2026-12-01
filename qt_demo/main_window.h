@@ -15,6 +15,7 @@
 #include "canvas/core/config_service.h"
 #include "canvas_widget.h"
 #include "library_widget.h"
+#include "model_browser_widget.h"
 
 class MainWindow : public QMainWindow {
   Q_OBJECT
@@ -24,10 +25,17 @@ class MainWindow : public QMainWindow {
                       canvas::core::ConfigService* config_service = nullptr,
                       QWidget* parent = nullptr);
   CanvasWidget* canvas_widget() const { return active_canvas(); }
+  ModelBrowserWidget* model_browser() const { return model_browser_; }
+  QDockWidget* model_browser_dock() const { return model_browser_dock_; }
+  QDockWidget* library_dock() const { return lib_dock_; }
+  QTabWidget* tab_widget() const { return tabs_; }
 
  private slots:
   void OnScaleChanged(int index);
   void OnModeChanged(int index);
+  void OnOpenProjectClicked();
+  void OnSaveProjectClicked();
+  void OnSaveProjectAsClicked();
   void OnExportSvgClicked();
   void OnClearCanvas();
   void OnPortSpinChanged();
@@ -41,15 +49,19 @@ class MainWindow : public QMainWindow {
   CanvasWidget* active_canvas() const;
   void ConnectCanvasSignals(CanvasWidget* c);
   void SyncToolbarFromActiveCanvas();
+  void RefreshModelBrowser();
   void BuildDocks();
 
   QTabWidget* tabs_ = nullptr;
   CanvasWidget* root_canvas_ = nullptr;
   LibraryWidget* library_ = nullptr;
+  ModelBrowserWidget* model_browser_ = nullptr;
   QDockWidget* lib_dock_ = nullptr;
+  QDockWidget* model_browser_dock_ = nullptr;
   QDockWidget* insp_dock_ = nullptr;
   QWidget* explorer_bar_ = nullptr;
   QHBoxLayout* breadcrumb_layout_ = nullptr;
+  QString current_project_path_;
 
   QComboBox* scale_combo_ = nullptr;
   QComboBox* mode_combo_ = nullptr;
