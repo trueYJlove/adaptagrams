@@ -26,6 +26,10 @@ if(LOCALROUTE_BUILD_QT_DEMO AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/modules/canv
     add_subdirectory(modules/canvas_core)
 endif()
 
+if(LOCALROUTE_BUILD_QT_DEMO AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/modules/canvas_render/CMakeLists.txt")
+    add_subdirectory(modules/canvas_render)
+endif()
+
 if(LOCALROUTE_BUILD_QT_DEMO AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/qt_demo/CMakeLists.txt")
     add_subdirectory(qt_demo)
 endif()
@@ -93,6 +97,15 @@ if(LOCALROUTE_BUILD_TESTS)
         add_executable(test_canvas_core tests/core/canvas_core_test.cc)
         target_link_libraries(test_canvas_core PRIVATE canvas_core)
         add_test(NAME canvas.core COMMAND test_canvas_core)
+    endif()
+
+    if(TARGET canvas_render)
+        add_executable(test_visual_golden tests/visual/visual_golden_test.cc)
+        target_link_libraries(test_visual_golden PRIVATE canvas_render)
+        add_test(NAME canvas.visual_golden COMMAND test_visual_golden)
+        set_tests_properties(canvas.visual_golden PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        )
     endif()
 
     if(TARGET canvas_ui_lib)

@@ -1,0 +1,255 @@
+#include <QColor>
+#include <QFont>
+#include <QGuiApplication>
+#include <QImage>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+#include <unordered_map>
+#include <vector>
+
+#include "canvas/render/render_cache_manager.h"
+#include "canvas/render/render_pass.h"
+#include "canvas/render/render_passes.h"
+#include "canvas/render/tunnel_crossing_math.h"
+#include "canvas/render/viewport_camera.h"
+
+namespace {
+
+void Require(bool cond, const char* msg) {
+  if (!cond) {
+    throw std::runtime_error(msg);
+  }
+}
+
+bool SameRgb(const QColor& a, const QColor& b, int tol = 2) {
+  return std::abs(a.red() - b.red()) <= tol &&
+         std::abs(a.green() - b.green()) <= tol &&
+         std::abs(a.blue() - b.blue()) <= tol;
+}
+
+}  // namespace
+
+int main(int argc, char* argv[]) {
+  QGuiApplication app(argc, argv);
+  try {
+    // 1) ViewportCamera anchor-zoom invariance, FitRect & Reset100KeepingCenter.
+    {
+      canvas::render::ViewportCamera cam;
+      cam.SetViewport(1000.0, 600.0, 1.5);
+      const QPointF anchor(320.0, 210.0);
+      const QPointF world_before = cam.ScreenToWorld(anchor);
+      cam.SetZoomAtAnchor(2.0, anchor);
+      const QPointF world_after = cam.ScreenToWorld(anchor);
+      Require(std::abs(world_before.x() - world_after.x()) < 1e-6 &&
+                  std::abs(world_before.y() - world_after.y()) < 1e-6,
+              "ViewportCamera anchor zoom must preserve world point under cursor");
+
+      cam.FitRect({100.0, 50.0, 500.0, 250.0}, 0.08, 36.0);
+      const QPointF screen_center = cam.WorldToScreen(localroute::Point{300.0, 150.0});
+      Require(std::abs(screen_center.x() - 500.0) < 1e-6 &&
+                  std::abs(screen_center.y() - 300.0) < 1e-6,
+              "FitRect must center world bounds in viewport");
+
+      cam.Reset100KeepingCenter();
+      const QPointF world_center = cam.ScreenToWorld(QPointF(500.0, 300.0));
+      Require(std::abs(cam.zoom() - 1.0) < 1e-9 &&
+                  std::abs(world_center.x() - 300.0) < 1e-6 &&
+                  std::abs(world_center.y() - 150.0) < 1e-6,
+              "Reset100KeepingCenter must restore zoom=1 keeping center");
+    }
+
+    // 2) TunnelCrossingMath exact zero gap, linear ramp, and overlap midpoint.
+    {
+      const std::vector<double> single{100.0};
+      Require(canvas::render::EvaluateTunnelAlpha(100.0, single, 3.0, 10.0) == 0,
+              "Tunnel alpha at crossing center must be 0");
+      Require(canvas::render::EvaluateTunnelAlpha(97.0, single, 3.0, 10.0) == 0,
+              "Tunnel alpha at gap edge must be 0");
+      Require(canvas::render::EvaluateTunnelAlpha(92.0, single, 3.0, 10.0) == 128,
+              "Tunnel alpha halfway up ramp must be ~128");
+      Require(canvas::render::EvaluateTunnelAlpha(87.0, single, 3.0, 10.0) == 255,
+              "Tunnel alpha beyond half_gap+fade_len must be 255");
+
+      const std::vector<double> overlap{100.0, 114.0};
+      const auto decomp = canvas::render::ComputeTunnelCrossings(
+          50.0, 160.0, overlap, 3.0, 10.0);
+      Require(decomp.solid_spans.size() == 2 && !decomp.fade_spans.empty(),
+              "Overlapping tunnel crossings must emit 2 outer solid spans and inner fades");
+      const int mid_alpha =
+          canvas::render::EvaluateTunnelAlpha(107.0, overlap, 3.0, 10.0);
+      Require(mid_alpha > 0 && mid_alpha < 255,
+              "Midpoint between overlapping crossings must stay partial alpha");
+    }
+
+    // 3) RenderToImage golden test: Tunnel clear gap lets Area color shine
+    //    through (zero white mask), and bidirectional tie-break swaps cut wire.
+    {
+      canvas::render::RenderPipeline pipeline;
+      pipeline.AddDefaultPasses();
+      Require(pipeline.PassCount() == 6, "RenderPipeline must register 6 passes");
+
+      std::unordered_map<localroute::Id, localroute::Block> blocks;
+      std::unordered_map<localroute::Id, localroute::Conn> conns;
+      conns[1] = {1, 1, 200, 2, 100};
+      conns[2] = {2, 3, 200, 4, 100};
+      std::unordered_map<localroute::Id, localroute::Route> routes;
+      // Horizontal wire at y=120, Vertical wire at x=120.
+      localroute::Route r1;
+      r1.status = localroute::Status::kValid;
+      r1.points = {localroute::Point{60.0, 120.0},
+                   localroute::Point{180.0, 120.0}};
+      r1.method = localroute::RouteMethod::kSimple;
+      routes[1] = std::move(r1);
+
+      localroute::Route r2;
+      r2.status = localroute::Status::kValid;
+      r2.points = {localroute::Point{120.0, 60.0},
+                   localroute::Point{120.0, 180.0}};
+      r2.method = localroute::RouteMethod::kSimple;
+      routes[2] = std::move(r2);
+
+      canvas::core::CanvasModel model;
+      canvas::core::CanvasAnnotation area;
+      area.id = 1;
+      area.kind = canvas::core::CanvasAnnotationKind::kArea;
+      area.rect = {30.0, 30.0, 210.0, 210.0};
+      area.color = 0xFFD8E8FF;  // rgb(216, 232, 255)
+      model.annotations().push_back(area);
+
+      canvas::render::RenderSceneSnapshot scene;
+      scene.blocks = &blocks;
+      scene.conns = &conns;
+      scene.routes = &routes;
+      scene.model = &model;
+      scene.interaction.cross_style = canvas::core::CrossStyle::kTunnel;
+      scene.interaction.tunnel_half_gap_px = 4.0;
+      scene.interaction.tunnel_fade_length_px = 8.0;
+      scene.interaction.crossing_vertical_under_horizontal = true;
+
+      const QImage img_vcut = pipeline.RenderToImage(scene, 240, 240, 1.0);
+      const QColor area_rgb(216, 232, 255);
+      // On vertical wire inside gap (y=118 is 2px above crossing at 120):
+      Require(SameRgb(img_vcut.pixelColor(120, 118), area_rgb),
+              "Tunnel vertical gap must expose underlying Area color without white mask");
+      // Horizontal wire passes uncut through x=118, y=120:
+      Require(img_vcut.pixelColor(118, 120).red() < 60,
+              "Horizontal wire must remain solid under vertical-under-horizontal mode");
+
+      scene.interaction.crossing_vertical_under_horizontal = false;
+      const QImage img_hcut = pipeline.RenderToImage(scene, 240, 240, 1.0);
+      Require(SameRgb(img_hcut.pixelColor(118, 120), area_rgb),
+              "Horizontal-under-vertical mode must expose Area color on horizontal gap");
+      Require(img_hcut.pixelColor(120, 118).red() < 60,
+              "Vertical wire must remain solid when cutting horizontal wire");
+    }
+
+    // 4) Classic vs Modern shadow toggle + shadow LOD zoom gate.
+    {
+      canvas::render::RenderPipeline pipeline;
+      pipeline.AddDefaultPasses();
+      std::unordered_map<localroute::Id, localroute::Block> blocks;
+      blocks[1] = {1, {60.0, 60.0, 140.0, 110.0}, {}};
+      canvas::core::CanvasModel model;
+      model.EnsureBlock(1, "B1");
+
+      canvas::render::RenderSceneSnapshot scene;
+      scene.blocks = &blocks;
+      scene.model = &model;
+      scene.theme.canvas_background = 0xFFFFFFFF;
+      scene.theme.shadow_lod_min_zoom = 0.35;
+
+      // Modern + zoom=1.0 -> pixel at (141, 90) (inside +2px/+1px right shadow) darkens.
+      scene.theme.modern_theme_enabled = true;
+      scene.camera.SetZoom(1.0);
+      const QImage modern_img = pipeline.RenderToImage(scene, 240, 200, 1.0);
+      Require(modern_img.pixelColor(141, 90).red() < 252,
+              "Modern theme at zoom=1.0 must render drop shadow");
+
+      // Classic theme -> exact white canvas background at shadow offset.
+      scene.theme.modern_theme_enabled = false;
+      const QImage classic_img = pipeline.RenderToImage(scene, 240, 200, 1.0);
+      Require(SameRgb(classic_img.pixelColor(141, 90), QColor(255, 255, 255), 0),
+              "Classic theme must suppress block shadow");
+
+      // Modern + zoom=0.25 < shadow_lod_min_zoom=0.35 -> world (140,110) scales to (35,27.5);
+      // right-of-block pixel (36, 24) stays exact white without shadow.
+      scene.theme.modern_theme_enabled = true;
+      scene.camera.SetZoom(0.25);
+      const QImage low_zoom_img = pipeline.RenderToImage(scene, 240, 200, 1.0);
+      Require(SameRgb(low_zoom_img.pixelColor(36, 24), QColor(255, 255, 255), 0),
+              "Low zoom below shadow_lod_min_zoom must skip shadow rendering");
+    }
+
+    // 5) Overflow placeholder degradation (-K- / -C-) + PhysicalDomain wire toggle.
+    {
+      canvas::core::CanvasBlockState gain;
+      gain.main_parameter = "1234567890.12345";
+      gain.overflow_placeholder = "-K-";
+      canvas::core::CanvasBlockState constant;
+      constant.main_parameter = "999999999.99999";
+      constant.overflow_placeholder = "-C-";
+      QFont font;
+      font.setPointSize(10);
+      Require(canvas::render::FormatBlockFaceParameter(gain, font, 16.0) ==
+                  QLatin1String("-K-"),
+              "Gain overflow must degrade to -K-");
+      Require(canvas::render::FormatBlockFaceParameter(constant, font, 16.0) ==
+                  QLatin1String("-C-"),
+              "Constant overflow must degrade to -C-");
+
+      canvas::render::RenderPipeline pipeline;
+      pipeline.AddDefaultPasses();
+      std::unordered_map<localroute::Id, localroute::Conn> conns;
+      conns[1] = {1, 1, 200, 2, 100};
+      std::unordered_map<localroute::Id, localroute::Route> routes;
+      localroute::Route phys_route;
+      phys_route.status = localroute::Status::kValid;
+      phys_route.points = {localroute::Point{20.0, 50.0},
+                           localroute::Point{120.0, 50.0}};
+      phys_route.method = localroute::RouteMethod::kSimple;
+      routes[1] = std::move(phys_route);
+      canvas::core::CanvasModel model;
+      auto& sig = model.EnsureSignal(1);
+      sig.type = canvas::core::SignalType::kPhysical;
+      sig.domain = canvas::core::PhysicalDomain::kElectrical;
+
+      canvas::render::RenderSceneSnapshot scene;
+      scene.conns = &conns;
+      scene.routes = &routes;
+      scene.model = &model;
+      scene.theme.domain_electrical = 0xFF0072BD;
+      scene.theme.block_border = 0xFF000000;
+
+      scene.physical_domains_color_enabled = true;
+      const QImage phys_on = pipeline.RenderToImage(scene, 160, 100, 1.0);
+      Require(SameRgb(phys_on.pixelColor(60, 50), QColor(0, 114, 189), 4),
+              "Physical wire must render domain color when enabled");
+
+      scene.physical_domains_color_enabled = false;
+      const QImage phys_off = pipeline.RenderToImage(scene, 160, 100, 1.0);
+      Require(SameRgb(phys_off.pixelColor(60, 50), QColor(0, 0, 0), 4),
+              "Physical wire must fall back to black when domain colors disabled");
+    }
+
+    // 6) RenderCacheManager DPR invalidation & preview reuse.
+    {
+      canvas::render::RenderCacheManager cache(4);
+      canvas::core::CanvasBlockState sub;
+      sub.shape = canvas::core::BlockShape::kSubsystem;
+      canvas::core::ThemeConfig theme;
+      const auto& img1 = cache.GetOrBuildPreview(1, sub, theme);
+      Require(!img1.isNull() && cache.size() == 1 && cache.cache_version() == 1,
+              "RenderCacheManager must populate cached preview image");
+      cache.SetDpr(2.0);
+      Require(cache.size() == 0 && cache.cache_version() == 2,
+              "Changing DPR must invalidate cache and increment version");
+    }
+
+    std::cout << "VISUAL_GOLDEN_TESTS_PASS" << std::endl;
+    return 0;
+  } catch (const std::exception& e) {
+    std::cerr << "VISUAL_GOLDEN_TESTS_FAIL: " << e.what() << std::endl;
+    return 1;
+  }
+}

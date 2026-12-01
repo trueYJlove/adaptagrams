@@ -57,6 +57,20 @@ modules/canvas_core/               # L1 无 GUI 领域与配置内核（C++17 + 
     ├── snap_engine.cc           # 缩放自适应容差与双向滞后吸附计算实现
     └── spatial_scene_index.cc   # SpatialGrid 安全封装（Upsert / Remove / Query）实现
 
+modules/canvas_render/             # L2 无 QWidget 六层渲染引擎（Qt5::Gui + canvas_core）
+├── include/canvas/render/
+│   ├── render_cache_manager.h   # HiDPI ContentPreview 离屏 QImage LRU 缓存与帧暂存缓冲
+│   ├── render_pass.h            # IRenderPass 抽象、RenderSceneSnapshot 与 RenderPipeline
+│   ├── render_passes.h          # 6 层具体 RenderPass 与 FormatBlockFaceParameter 溢出退化器
+│   ├── tunnel_crossing_math.h   # 精确分段线性 Tunnel 交叉透明间隙数学求解器
+│   └── viewport_camera.h        # 锚点缩放、FitRect、Reset100KeepingCenter 与视口投影相机
+└── src/
+    ├── render_cache_manager.cc  # DPR 感知缓存失效与 ContentPreview 离屏位图合成实现
+    ├── render_passes.cc         # Layer 0-5（Grid/Area/Signal+Tunnel/Block+Shadow LOD/Preview/Overlay）
+    ├── render_pipeline.cc       # 多层按序绘制与离屏 QImage::RenderToImage 入口实现
+    ├── tunnel_crossing_math.cc  # 零白底净空（alpha=0）与重叠交叉斜坡截断拆分实现
+    └── viewport_camera.cc       # 相机坐标变换与适配边界计算实现
+
 config/
 ├── CanvasThemeConfig.json       # 出厂浅色/经典主题色值、LOD 与 Sample Time 调色板配置
 └── InteractionConfig.json       # 出厂交互容差、延时与行为开关配置
@@ -89,6 +103,7 @@ tests/
 ├── local_router_test.cc         # L0 路由引擎 47 项单元测试（test_unit）
 ├── bench_large_scale.cc         # L0 10k 节点路由性能基准（bench_large_scale）
 ├── core/canvas_core_test.cc     # L1 canvas_core 无头单元测试（test_canvas_core）
+├── visual/visual_golden_test.cc # L2 canvas_render 无 QWidget 像素级离屏黄金测试（test_visual_golden）
 ├── ui/ui_test_runner.cc         # L3 UI 离屏交互回归测试（test_canvas_ui，含 HiDPI 对照）
 └── bench/canvas_bench_runner.cc # UI 10k 综合冒烟基准（bench_canvas_smoke）
 ```
@@ -369,4 +384,4 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 | `qt_demo --smoke-bench`（Sync/Async 10k 离线） | Async Undo / Redo / Fit-All Paint | **0.2703 ms** / **0.0544 ms** / **30.47 ms**（`fit_vis = 9,086 / 18,839`） |
 
 > [!NOTE]
-> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。2026-12-01 ~ 2026-12-02 依次完成 Stage 0（建立 `modules/canvas_core` 与外置 JSON 热配置、抽离 `test_canvas_core` / `test_canvas_ui` / `bench_canvas_smoke` 与薄桌面入口、新增 `scripts/check_repo_redlines.py` 红线门禁、修复 Hover 块名优先级与停顿延时/5×5 硬钳制/Classic 与 LOD 阴影开关/统一 `QSettings`/HiDPI 与跨屏缓存失效，commit `77030ff`）、Stage 1A（将 `CanvasModel`、`BlockRegistry`（25 类内建语义块含全部 8 类数值直显块）与 `SelectionModel` 沉入纯 C++17 `modules/canvas_core`，`LibraryWidget` / `QuickInsertPopup` 统一目录驱动及全仓库 `PhysicalDomain` 命名中立化，commit `64c23c5`）与 Stage 1B（沉入纯 C++17 `SpatialSceneIndex`、`canvas_geometry_core.h`、`SnapEngine`、`CommandEngine`（`CommandStack` / `ScopedTransaction`）与 `CanvasDocument` / `PageSession`，并将 `CanvasWidget` 路线空间索引接入 `SpatialSceneIndex`），同机 Debug 与 Release 全量验证：`ctest --test-dir out-Debug` **51/51 PASS**，`ctest --test-dir out-Release` **51/51 PASS**，`bench_canvas_smoke` 输出 `SMOKE_PASS`（`async_cold_route_ms=27.73 ms`，`async_single_route_ms=1.37 ms`，`async_single_paint_ms=9.22 ms`，`undo_ms=0.52 ms`，`redo_ms=1.08 ms`，`dup_rehash_ok=1`）。
+> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。2026-12-01 ~ 2026-12-02 依次完成 Stage 0（`77030ff`）、Stage 1A（`64c23c5`）、Stage 1B（沉入纯 C++17 `SpatialSceneIndex`、`canvas_geometry_core.h`、`SnapEngine`、`CommandEngine` 与 `CanvasDocument`，并接入 `CanvasWidget` 空间索引，`57e0980`）与 Stage 1C（独立零 `QWidget` 依赖的 L2 `modules/canvas_render` 六层 `IRenderPass` 管线、`ViewportCamera`、零白底 `TunnelCrossingMath`、Classic/LOD 阴影门控、`FormatBlockFaceParameter` `-K-`/`-C-` 退化与像素级 `test_visual_golden`），同机 Debug 与 Release 全量验证：`ctest --test-dir out-Debug` **52/52 PASS**，`ctest --test-dir out-Release` **52/52 PASS**（含 47 项 `local.*`、`canvas.core`、`canvas.visual_golden`、`qt.ui_interactions`、`qt.ui_interactions_hidpi` 与 `repo.redlines`）。
