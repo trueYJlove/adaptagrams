@@ -345,7 +345,7 @@ bool CanvasWidget::HitTestWireVertex(const QPointF& screen_pos,
       world_pos.x() - tol_world, world_pos.y() - tol_world,
       world_pos.x() + tol_world, world_pos.y() + tol_world};
   const auto& routes = ActiveView().all_routes();
-  for (localroute::Id cid : route_spatial_grid_.Query(probe)) {
+  for (localroute::Id cid : route_spatial_index_.Query(probe)) {
     const auto idx_it = route_cache_index_.find(cid);
     if (idx_it == route_cache_index_.end() ||
         idx_it->second >= route_cache_.size()) {
@@ -384,7 +384,7 @@ bool CanvasWidget::HitTestWire(const QPointF& screen_pos,
       world_pos.x() + tol_world, world_pos.y() + tol_world};
   const auto& view = ActiveView();
   const auto& routes = view.all_routes();
-  for (localroute::Id cid : route_spatial_grid_.Query(probe)) {
+  for (localroute::Id cid : route_spatial_index_.Query(probe)) {
     std::vector<localroute::Point> pts;
     const auto rit = routes.find(cid);
     if (rit == routes.end() ||
@@ -432,7 +432,7 @@ bool CanvasWidget::HitTestWireSegment(const QPointF& screen_pos,
   std::size_t best_idx = 0;
   bool best_vert = false;
 
-  for (localroute::Id cid : route_spatial_grid_.Query(probe)) {
+  for (localroute::Id cid : route_spatial_index_.Query(probe)) {
     const auto idx_it = route_cache_index_.find(cid);
     if (idx_it == route_cache_index_.end() ||
         idx_it->second >= route_cache_.size()) {
@@ -684,7 +684,7 @@ bool CanvasWidget::HitTestSignalLabel(const QPointF& screen_pos,
                                world.x() + 80.0 * inv_z,
                                world.y() + 40.0 * inv_z};
   const auto& routes = ActiveView().all_routes();
-  for (localroute::Id cid : route_spatial_grid_.Query(probe)) {
+  for (localroute::Id cid : route_spatial_index_.Query(probe)) {
     const CanvasSignalState* sig = canvas_model_.FindSignal(cid);
     if (!sig || !sig->visible_name || sig->name.empty()) {
       continue;

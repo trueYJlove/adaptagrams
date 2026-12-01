@@ -8,14 +8,20 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 
 #include "canvas/core/block_registry.h"
+#include "canvas/core/canvas_document.h"
+#include "canvas/core/canvas_geometry_core.h"
 #include "canvas/core/canvas_model.h"
+#include "canvas/core/command_engine.h"
 #include "canvas/core/config_service.h"
 #include "canvas/core/interaction_config.h"
 #include "canvas/core/selection_model.h"
+#include "canvas/core/snap_engine.h"
+#include "canvas/core/spatial_scene_index.h"
 #include "canvas/core/theme_config.h"
 
 namespace {
@@ -310,6 +316,157 @@ int main(int argc, char* argv[]) {
       Require(sel.selected_blocks().size() == 1 && sel.IsBlockSelected(30) &&
                   sel.reference_block_id() == 30 && sel.focused_block_id() == 30,
               "PruneRemovedIds must promote surviving reference block");
+    }
+
+    // 8) SpatialSceneIndex upsert/move/remove/clear + pure geometry core.
+    {
+      canvas::core::SpatialSceneIndex idx(128.0);
+      idx.Upsert(1, {0.0, 0.0, 50.0, 50.0});
+      idx.Upsert(2, {400.0, 400.0, 460.0, 460.0});
+      Require(idx.Contains(1) && idx.size() == 2,
+              "SpatialSceneIndex must track active IDs");
+      Require(idx.Query({-10.0, -10.0, 60.0, 60.0}).size() == 1,
+              "Initial spatial query must return block 1");
+
+      idx.Upsert(1, {410.0, 410.0, 450.0, 450.0});
+      Require(idx.Query({-10.0, -10.0, 60.0, 60.0}).empty(),
+              "Upsert move must evict old bounds cleanly");
+      Require(idx.Query({390.0, 390.0, 470.0, 470.0}).size() == 2,
+              "Upsert move must index new bounds");
+      Require(idx.Remove(1) && !idx.Contains(1) && idx.size() == 1,
+              "Remove must erase tracked entry");
+      idx.Clear();
+      Require(idx.size() == 0, "Clear must empty SpatialSceneIndex");
+
+      const auto pins = canvas::core::BuildPinsForCounts(2, 1, 0, 0);
+      Require(pins.size() == 3 &&
+                  canvas::core::IsInputPinSide(
+                      canvas::core::ClassifyPinSide(pins.front())),
+              "canvas_geometry_core pin builder & classifier failed");
+    }
+
+    // 9) SnapEngine 4-tier priority & hysteresis lock.
+    {
+      canvas::core::SnapEngine snapper;
+      canvas::core::InteractionConfig cfg;
+      cfg.port_alignment_tolerance_px = 6.0;
+      cfg.smart_guide_tolerance_px = 6.0;
+      cfg.snap_hysteresis_px = 3.0;
+
+      // Block 1 pins: right pin at y = 30.0 (top=0, height=60 -> mid=30).
+      // Block 2 (peer): taller block (top=-8, bottom=64 -> center y = 28.0)
+      // with left pin at y = 30.0 (`y = (30 - (-8))/72 = 38/72`).
+      // Moving block has raw dy = +1.0 -> pin at 31.0 (1px from peer pin at
+      // 30.0 -> kPort!), center at 31.0 (3px from peer center 28.0 -> kCenter!).
+      localroute::Block moving{
+          1, {0.0, 0.0, 80.0, 60.0},
+          {{200, 1.0, 0.5, localroute::kRight}}};
+      localroute::Block peer{
+          2, {200.0, -8.0, 300.0, 64.0},
+          {{100, 0.0, 38.0 / 72.0, localroute::kLeft}}};
+      std::vector<localroute::Block> peers{peer};
+
+      canvas::core::SnapState state;
+      const auto res1 = snapper.ComputeSnap(moving, 0.0, 1.0, peers, 1.0, cfg,
+                                            &state, {{1, 1, 200, 2, 100}});
+      Require(res1.y_priority == canvas::core::SnapPriority::kPort &&
+                  std::abs(res1.dy - 0.0) < 1e-6 && state.y_lock.locked,
+              "kPort must beat kCenter and snap pin y back to 30.0 (dy=0)");
+
+      // Pull raw_dy to +7.5 (> 6.0 acquire_tol, <= 9.0 release_tol): lock holds.
+      const auto res_hold = snapper.ComputeSnap(moving, 0.0, 7.5, peers, 1.0,
+                                                cfg, &state, {{1, 1, 200, 2, 100}});
+      Require(state.y_lock.locked && std::abs(res_hold.dy - 0.0) < 1e-6,
+              "Hysteresis must hold axis lock inside release band");
+
+      // Pull raw_dy to +12.0 (> 9.0 release_tol): lock releases.
+      const auto res_rel = snapper.ComputeSnap(moving, 0.0, 12.0, peers, 1.0,
+                                               cfg, &state, {{1, 1, 200, 2, 100}});
+      Require(!state.y_lock.locked && std::abs(res_rel.dy - 12.0) < 1e-6,
+              "Snap must release past hysteresis threshold");
+    }
+
+    // 10) CommandStack: limit 101, MergeId coalescing, ScopedTransaction rollback.
+    {
+      struct NudgeCmd final : public canvas::core::ICanvasCommand {
+        int* value;
+        int delta;
+        NudgeCmd(int* v, int d) : value(v), delta(d) {}
+        void Undo() override { *value -= delta; }
+        void Redo() override { *value += delta; }
+        std::string Label() const override { return "Nudge"; }
+        int MergeId() const override { return 1001; }
+        bool TryMergeWith(const ICanvasCommand& next) override {
+          const auto* other = dynamic_cast<const NudgeCmd*>(&next);
+          if (!other || other->value != value) return false;
+          delta += other->delta;
+          return true;
+        }
+      };
+
+      canvas::core::CommandStack stack;
+      int counter = 0;
+      stack.Push(std::make_unique<NudgeCmd>(&counter, 2),
+                 /*already_applied=*/false);
+      stack.Push(std::make_unique<NudgeCmd>(&counter, 3),
+                 /*already_applied=*/false);
+      Require(counter == 5 && stack.UndoCount() == 1,
+              "Consecutive MergeId commands must coalesce into 1 entry");
+      Require(stack.Undo() && counter == 0 && stack.IsClean(),
+              "Undoing coalesced nudge must return to clean state");
+      Require(stack.Redo() && counter == 5 && !stack.IsClean(),
+              "Redo must restore coalesced state");
+
+      {
+        canvas::core::ScopedTransaction tx(stack, "Failed Tx");
+        stack.Push(std::make_unique<canvas::core::LambdaCommand>(
+                       "Step1", [&]() { counter -= 10; },
+                       [&]() { counter += 10; }),
+                   /*already_applied=*/false);
+        Require(counter == 15, "Applied step inside transaction must take effect");
+        tx.Rollback();
+      }
+      Require(counter == 5 && stack.UndoCount() == 1,
+              "Rolled-back ScopedTransaction must undo steps cleanly without pushing");
+
+      stack.Clear();
+      stack.MarkClean();
+      for (int i = 0; i < 110; ++i) {
+        stack.Push(std::make_unique<canvas::core::LambdaCommand>(
+                       "Inc", [&]() { --counter; }, [&]() { ++counter; }),
+                   /*already_applied=*/false);
+      }
+      Require(stack.UndoCount() == 101 && !stack.IsClean(),
+              "CommandStack must enforce default limit 101 and evict oldest");
+    }
+
+    // 11) CanvasDocument: multi-page isolation, BreadcrumbTrail, nav history.
+    {
+      canvas::core::CanvasDocument doc;
+      Require(doc.active_page_id() == 0 && doc.PageCount() == 1,
+              "CanvasDocument must initialize with root page 0");
+      doc.ActivePage().model.EnsureBlock(1, "RootBlock");
+
+      auto& sub = doc.EnsureSubPage(10, "Controller", 0, 5);
+      sub.model.EnsureBlock(2, "SubBlock");
+      doc.EnsureSubPage(20, "InnerPID", 10, 8);
+
+      const auto trail = doc.BreadcrumbTrail(20);
+      Require(trail.size() == 3 && trail[0] == 0 && trail[1] == 10 &&
+                  trail[2] == 20,
+              "BreadcrumbTrail must walk from root to target page");
+
+      Require(doc.NavigateToPage(10) && doc.NavigateToPage(20) &&
+                  doc.active_page_id() == 20,
+              "NavigateToPage must update active page");
+      Require(doc.NavigateBack() && doc.active_page_id() == 10 &&
+                  doc.FindPage(0)->model.FindBlock(1) != nullptr,
+              "NavigateBack must return to Controller and preserve root page");
+      Require(doc.NavigateForward() && doc.active_page_id() == 20,
+              "NavigateForward must step forward to InnerPID");
+      Require(doc.RemovePage(20) && doc.active_page_id() == 10 &&
+                  doc.PageCount() == 2,
+              "RemovePage on active page must fall back to parent page");
     }
 
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;

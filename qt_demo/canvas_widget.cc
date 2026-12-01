@@ -766,8 +766,7 @@ void CanvasWidget::ResetCanvasStateForLoad() {
   connected_pins_by_block_.clear();
   route_cache_.clear();
   route_cache_index_.clear();
-  route_spatial_grid_ = localroute::SpatialGrid<localroute::Id>(256.0);
-  route_grid_ids_.clear();
+  route_spatial_index_.Clear(256.0);
   status_counts_.fill(0);
   undo_stack_ = nullptr;
   page_undo_stacks_.clear();
@@ -2745,8 +2744,7 @@ void CanvasWidget::AddRouteCacheEntry(localroute::Id conn_id) {
   ++status_counts_[static_cast<std::size_t>(entry.status)];
   route_cache_index_.emplace(conn_id, route_cache_.size());
   route_cache_.push_back(entry);
-  route_spatial_grid_.Insert(conn_id, entry.bounds, /*allow_overflow=*/true);
-  route_grid_ids_.insert(conn_id);
+  route_spatial_index_.Upsert(conn_id, entry.bounds);
 }
 
 void CanvasWidget::RemoveRouteCacheEntry(localroute::Id conn_id) {
@@ -2757,9 +2755,7 @@ void CanvasWidget::RemoveRouteCacheEntry(localroute::Id conn_id) {
   RemovePinConnectionRef(removed.src, removed.sp);
   RemovePinConnectionRef(removed.dst, removed.dp);
   --status_counts_[static_cast<std::size_t>(removed.status)];
-  if (route_grid_ids_.erase(conn_id)) {
-    route_spatial_grid_.Remove(conn_id);
-  }
+  route_spatial_index_.Remove(conn_id);
   const std::size_t last = route_cache_.size() - 1;
   if (idx != last) {
     route_cache_[idx] = route_cache_[last];
@@ -2779,9 +2775,8 @@ void CanvasWidget::RebuildRouteCache() {
   route_cache_.reserve(conns.size());
   route_cache_index_.clear();
   route_cache_index_.reserve(conns.size());
-  route_spatial_grid_ = localroute::SpatialGrid<localroute::Id>(256.0);
-  route_grid_ids_.clear();
-  route_grid_ids_.reserve(conns.size());
+  route_spatial_index_.Clear(256.0);
+  route_spatial_index_.Reserve(conns.size());
   connected_pins_by_block_.clear();
   connected_pins_by_block_.reserve(blocks.size());
   status_counts_.fill(0);
@@ -2799,8 +2794,7 @@ void CanvasWidget::RebuildRouteCache() {
     ++status_counts_[static_cast<std::size_t>(entry.status)];
     route_cache_index_.emplace(kv.second.id, route_cache_.size());
     route_cache_.push_back(entry);
-    route_spatial_grid_.Insert(entry.id, entry.bounds, /*allow_overflow=*/true);
-    route_grid_ids_.insert(entry.id);
+    route_spatial_index_.Upsert(entry.id, entry.bounds);
   }
 }
 
@@ -2818,12 +2812,7 @@ void CanvasWidget::UpdateRouteCacheForIds(
     --status_counts_[static_cast<std::size_t>(entry.status)];
     FillCachedRouteEntry(conns.at(id), blocks, routes, &entry);
     ++status_counts_[static_cast<std::size_t>(entry.status)];
-    if (route_grid_ids_.count(id)) {
-      route_spatial_grid_.Remove(id);
-    } else {
-      route_grid_ids_.insert(id);
-    }
-    route_spatial_grid_.Insert(id, entry.bounds, /*allow_overflow=*/true);
+    route_spatial_index_.Upsert(id, entry.bounds);
   }
 }
 
@@ -2839,12 +2828,7 @@ void CanvasWidget::UpdateRouteBoundsFromBlock(localroute::Id block_id) {
     --status_counts_[static_cast<std::size_t>(entry.status)];
     FillCachedRouteEntry(conns.at(cid), blocks, routes, &entry);
     ++status_counts_[static_cast<std::size_t>(entry.status)];
-    if (route_grid_ids_.count(cid)) {
-      route_spatial_grid_.Remove(cid);
-    } else {
-      route_grid_ids_.insert(cid);
-    }
-    route_spatial_grid_.Insert(cid, entry.bounds, /*allow_overflow=*/true);
+    route_spatial_index_.Upsert(cid, entry.bounds);
   }
 }
 

@@ -83,7 +83,7 @@ CanvasWidget::BranchTargetHit CanvasWidget::FindBranchWireTarget(
   const auto& conns = view.all_conns();
   const auto& routes = view.all_routes();
   double best_d2 = tol_sq;
-  for (localroute::Id cid : route_spatial_grid_.Query(probe)) {
+  for (localroute::Id cid : route_spatial_index_.Query(probe)) {
     const auto cit = conns.find(cid);
     const auto rit = routes.find(cid);
     if (cit == conns.end() || rit == routes.end() ||

@@ -508,7 +508,7 @@ void CanvasWidget::UpdateSplitAndPreconnectPreview(
   if (has_in && has_out && view.adjacent_conns(bid).empty()) {
     const auto& routes = view.all_routes();
     const auto& conns = view.all_conns();
-    for (localroute::Id cid : route_spatial_grid_.Query(raw_rect)) {
+    for (localroute::Id cid : route_spatial_index_.Query(raw_rect)) {
       const auto cit = conns.find(cid);
       if (cit == conns.end() || cit->second.src == cit->second.dst) continue;
       const auto rit = routes.find(cid);

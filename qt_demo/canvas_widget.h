@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "canvas/core/config_service.h"
+#include "canvas/core/spatial_scene_index.h"
 #include "canvas_commands.h"
 #include "canvas_geometry.h"
 #include "canvas_model.h"
@@ -692,8 +693,7 @@ class CanvasWidget : public QWidget {
 
   std::vector<CachedRoute> route_cache_;
   std::unordered_map<localroute::Id, std::size_t> route_cache_index_;
-  localroute::SpatialGrid<localroute::Id> route_spatial_grid_{256.0};
-  std::unordered_set<localroute::Id> route_grid_ids_;
+  canvas::core::SpatialSceneIndex route_spatial_index_{256.0};
   std::unordered_map<localroute::Id, std::vector<localroute::Id>>
       connected_pins_by_block_;
   std::array<std::size_t, 4> status_counts_{};
