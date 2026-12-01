@@ -1,6 +1,8 @@
 #ifndef LOCALROUTE_QT_DEMO_CANVAS_OVERLAYS_H_
 #define LOCALROUTE_QT_DEMO_CANVAS_OVERLAYS_H_
 
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDialog>
 #include <QFrame>
 #include <QLabel>
@@ -8,12 +10,14 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QString>
+#include <QStringList>
 #include <QTabWidget>
 #include <QToolButton>
 #include <QWidget>
 #include <functional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -267,13 +271,65 @@ class PortValuePopover final : public QFrame {
   void ShowSignal(localroute::Id conn_id, const QString& title,
                   const QString& value_text,
                   const std::vector<std::pair<std::string, std::string>>& leaves,
-                  const QPoint& pos, const QRect& host_bounds);
+                  const QPoint& pos, const QRect& host_bounds,
+                  const std::unordered_set<std::string>& selected_leaves = {},
+                  bool only_selected = false);
+  QListWidget* list_widget() const { return list_; }
+  QCheckBox* only_selected_checkbox() const { return only_selected_check_; }
+
+ signals:
+  void BusLeafFilterChanged(localroute::Id conn_id,
+                            const QStringList& selected_leaves,
+                            bool only_selected);
 
  private:
+  void RebuildLeafList(const QString& query, const QString& fallback_value);
+  void EmitFilterChanged();
+
+  localroute::Id conn_id_ = 0;
   QLineEdit* search_edit_ = nullptr;
   QListWidget* list_ = nullptr;
   QLabel* header_label_ = nullptr;
+  QCheckBox* only_selected_check_ = nullptr;
   std::vector<std::pair<std::string, std::string>> leaves_;
+  std::unordered_set<std::string> selected_leaves_;
+  bool updating_list_ = false;
+};
+
+class TimingLegendDialog final : public QDialog {
+  Q_OBJECT
+
+ public:
+  struct RateEntry {
+    QString code;
+    QString description;
+    double period_sec = 0.0;
+    QColor color;
+    int block_count = 0;
+    bool checked = true;
+  };
+
+  explicit TimingLegendDialog(QWidget* parent = nullptr);
+
+  void Populate(const std::vector<RateEntry>& entries,
+                const std::string& preset_name);
+  QComboBox* preset_combo() const { return preset_combo_; }
+  QCheckBox* freq_mode_check() const { return freq_mode_check_; }
+  QListWidget* rate_list() const { return rate_list_; }
+
+ signals:
+  void PresetChanged(const QString& preset_name);
+  void RateFilterChanged(const QStringList& enabled_rates);
+  void RateSourceFocusRequested(const QString& rate_code);
+
+ private:
+  void RebuildRows();
+
+  QComboBox* preset_combo_ = nullptr;
+  QCheckBox* freq_mode_check_ = nullptr;
+  QListWidget* rate_list_ = nullptr;
+  std::vector<RateEntry> entries_;
+  bool updating_rows_ = false;
 };
 
 class BusElementPickerPopup final : public QFrame {

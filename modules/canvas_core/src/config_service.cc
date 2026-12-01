@@ -366,11 +366,8 @@ bool ThemeFromJson(const QJsonObject& root, ThemeConfig* out_cfg) {
     if (pal.value(QStringLiteral("preset")).isString()) {
       cfg.sample_time_preset =
           pal.value(QStringLiteral("preset")).toString().toStdString();
-      if (cfg.sample_time_preset == "color_blind_accessible") {
-        cfg.sample_time_palette = SampleTimePalette::ColorBlindAccessible();
-      } else {
-        cfg.sample_time_palette = SampleTimePalette::Classic();
-      }
+      cfg.sample_time_palette =
+          SampleTimePalette::ForPreset(cfg.sample_time_preset);
     }
     ReadColor(pal, "continuous", &cfg.sample_time_palette.continuous);
     ReadColor(pal, "fixed_minor", &cfg.sample_time_palette.fixed_minor);

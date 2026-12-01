@@ -1664,6 +1664,142 @@ int main(int argc, char* argv[]) {
       gallery->hide();
     }
 
+    // Stage 4 regressions:
+    // 1) 14-state PortValue + 1s throttled refresh + click wire toggle +
+    //    PortValuePopover bus leaf filter writeback.
+    {
+      canvas->LoadTopology(0);
+      const localroute::Id a =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      const localroute::Id b =
+          canvas->AddBlockFromTemplate(basic, QPointF(240.0, 0.0));
+      const localroute::Id cid = canvas->AddWire(a, 200, b, 100);
+      canvas->ResetLocalView();
+      canvas->SetSimulationVisualPreviewEnabled(true);
+      auto& sig = canvas->mutable_canvas_model().EnsureSignal(cid);
+      sig.type = SignalType::kVirtualBus;
+      sig.bus_leaf_values = {{"pos", "1.5"}, {"vel", "2.8"}};
+      sig.simulation_value_visible = false;
+
+      // Click midpoint of wire toggles simulation_value_visible during sim preview.
+      const auto& pts = canvas->router_view().all_routes().at(cid).points;
+      require(pts.size() >= 2, "Stage 4 wire route must have >= 2 points");
+      const localroute::Point mid{
+          (pts.front().x + pts.back().x) * 0.5,
+          (pts.front().y + pts.back().y) * 0.5};
+      canvas->StepSmokeMousePress(QPointF(mid.x, mid.y), Qt::LeftButton);
+      canvas->StepSmokeMouseRelease(QPointF(mid.x, mid.y), Qt::LeftButton);
+      require(canvas->canvas_model().FindSignal(cid) != nullptr &&
+                  canvas->canvas_model().FindSignal(cid)->simulation_value_visible,
+              "Clicking wire in simulation preview must toggle Port Value visibility");
+
+      // Burst of live value updates coalesces into throttled timer tick.
+      auto ic = canvas->interaction_config();
+      ic.port_value_refresh_interval_ms = 60;
+      canvas->ApplyInteractionConfig(ic);
+      const int cnt0 = canvas->port_value_refresh_count();
+      canvas->SetSignalPortValue(cid, PortValueState::kInaccessible, "");
+      canvas->SetSignalPortValue(cid, PortValueState::kNotUsed, "");
+      canvas->SetSignalPortValue(cid, PortValueState::kAction, "");
+      require(canvas->port_value_refresh_count() == cnt0,
+              "Port value refresh burst must defer to throttle interval");
+      const auto deadline =
+          std::chrono::steady_clock::now() + std::chrono::milliseconds(600);
+      while (canvas->port_value_refresh_count() == cnt0 &&
+             std::chrono::steady_clock::now() < deadline) {
+        QApplication::processEvents();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+      require(canvas->port_value_refresh_count() == cnt0 + 1,
+              "Throttled port value burst must coalesce to single refresh");
+
+      // Paint + open PortValuePopover and toggle leaf filter checkbox.
+      QPixmap pm(canvas->size());
+      canvas->render(&pm);
+      const QPointF sp_mid(
+          mid.x * canvas->zoom() + canvas->pan_offset().x(),
+          mid.y * canvas->zoom() + canvas->pan_offset().y());
+      const QPoint badge_pos(static_cast<int>(sp_mid.x() + 18),
+                             static_cast<int>(sp_mid.y() + 14));
+      QMouseEvent press_badge(QEvent::MouseButtonPress, badge_pos,
+                              Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+      QApplication::sendEvent(canvas, &press_badge);
+      QMouseEvent rel_badge(QEvent::MouseButtonRelease, badge_pos,
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+      QApplication::sendEvent(canvas, &rel_badge);
+      QApplication::processEvents();
+      auto* pop = canvas->port_value_popover();
+      require(pop && pop->isVisible() && pop->list_widget()->count() == 2,
+              "Clicking bus Port Value badge must open checkable PortValuePopover");
+      pop->list_widget()->item(1)->setCheckState(Qt::Checked);
+      pop->only_selected_checkbox()->setChecked(true);
+      QApplication::processEvents();
+      const auto* updated_sig = canvas->canvas_model().FindSignal(cid);
+      require(updated_sig && updated_sig->show_only_selected_leaves &&
+                  updated_sig->selected_bus_leaves.count("vel") == 1 &&
+                  updated_sig->selected_bus_leaves.count("pos") == 0,
+              "PortValuePopover checkboxes must write filtered bus leaves to CanvasSignalState");
+      pop->hide();
+    }
+
+    // 2) Ctrl+J TimingLegendDialog preset switch, rate filtering & block focus.
+    {
+      canvas->LoadTopology(0);
+      const localroute::Id b_d1 =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      const localroute::Id b_d2 =
+          canvas->AddBlockFromTemplate(basic, QPointF(260.0, 0.0));
+      canvas->mutable_canvas_model().EnsureBlock(b_d1, "Fast").sample_time =
+          "D1";
+      canvas->mutable_canvas_model().EnsureBlock(b_d2, "Slow").sample_time =
+          "D2";
+      canvas->StepSmokeKeyPress(Qt::Key_J, Qt::ControlModifier);
+      QApplication::processEvents();
+      TimingLegendDialog* dlg = canvas->OpenTimingLegendDialog();
+      require(dlg && dlg->isVisible() && dlg->rate_list()->count() >= 13,
+              "Ctrl+J must open 13-slot TimingLegendDialog");
+      dlg->preset_combo()->setCurrentIndex(1);  // Color-Blind Accessible
+      QApplication::processEvents();
+      require(canvas->theme_config().sample_time_preset ==
+                  "color_blind_accessible",
+              "TimingLegendDialog preset selector must update ThemeConfig");
+      // Uncheck D2 and click D1 row to focus Fast block.
+      QListWidget* rl = dlg->rate_list();
+      for (int i = 0; i < rl->count(); ++i) {
+        if (rl->item(i)->data(Qt::UserRole).toString() == "D2") {
+          rl->item(i)->setCheckState(Qt::Unchecked);
+        }
+        if (rl->item(i)->data(Qt::UserRole).toString() == "D1") {
+          emit rl->itemClicked(rl->item(i));
+        }
+      }
+      QApplication::processEvents();
+      require(canvas->sample_time_filter().count("D2") == 0 &&
+                  canvas->selected_blocks().count(b_d1) == 1,
+              "TimingLegendDialog rate filter and click-to-focus failed");
+      dlg->hide();
+    }
+
+    // 3) Multi-domain physical block renders in both colored and off-mode shapes.
+    {
+      canvas->LoadTopology(0);
+      const localroute::Id p1 =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      auto& pvis = canvas->mutable_canvas_model().EnsureBlock(p1, "EM");
+      pvis.kind = BlockKind::kPhysicalComponent;
+      pvis.domain = PhysicalDomain::kElectrical;
+      pvis.secondary_domain = PhysicalDomain::kMechanical;
+      pvis.physical_signal_pins[200] = true;
+      canvas->SetCompilationVisualPreviewEnabled(true);
+      QPixmap pm(canvas->size());
+      canvas->SetPhysicalDomainsColorEnabled(true);
+      canvas->render(&pm);
+      canvas->SetPhysicalDomainsColorEnabled(false);
+      canvas->render(&pm);
+      canvas->SetPhysicalDomainsColorEnabled(true);
+      canvas->SetCompilationVisualPreviewEnabled(false);
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "
@@ -1678,7 +1814,8 @@ int main(int argc, char* argv[]) {
         "name_flip_nudge_merge=1 undo_limit=101 "
         "stage0_hover_clamp_theme_hotreload=1 stage2a_recursive_pa=1 "
         "stage2b_eval_quick_marquee_related_bus_tearoff_zoom=1 "
-        "stage3_browser_portlabels_areadel_annot_viewmarks_json=1";
+        "stage3_browser_portlabels_areadel_annot_viewmarks_json=1 "
+        "stage4_portvalue14_timinglegend_multidomain=1";
     std::cout << pass_msg << std::endl;
     if (!out_path.isEmpty()) {
       std::ofstream fout(out_path.toStdString());

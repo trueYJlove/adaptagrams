@@ -412,6 +412,10 @@ void CanvasWidget::FinishSegmentDrag() {
   seg_drag_before_routes_.clear();
   if (!cmd.after_routes.empty()) {
     PushEditPayload(std::move(cmd), QStringLiteral("Move Signal Segment"));
+  } else if (simulation_visual_preview_enabled_ && drag_seg_conn_id_ != 0 &&
+             ActiveView().all_conns().count(drag_seg_conn_id_)) {
+    CanvasSignalState& s = canvas_model_.EnsureSignal(drag_seg_conn_id_);
+    s.simulation_value_visible = !s.simulation_value_visible;
   }
   update();
   emit StatusChanged();

@@ -46,22 +46,8 @@ QColor DomainColor(PhysicalDomain domain, bool domain_colors_enabled,
 
 QColor SampleTimeBadgeColor(const std::string& sample_time,
                             const ThemeConfig& theme) {
-  if (sample_time == "Cont") return TokenColor(theme.sample_continuous);
-  if (sample_time == "FiM") return TokenColor(theme.sample_fixed_minor);
-  if (!sample_time.empty() && sample_time[0] == 'A') {
-    return TokenColor(theme.sample_asynchronous);
-  }
-  if (sample_time == "Inf") return TokenColor(theme.sample_constant);
-  if (!sample_time.empty() && sample_time[0] == 'U') {
-    return TokenColor(theme.sample_union);
-  }
-  if (sample_time == "IE" || sample_time == "TE") {
-    return TokenColor(theme.sample_init_term_reset);
-  }
-  if (!sample_time.empty() && sample_time[0] == 'M') {
-    return TokenColor(theme.sample_multirate);
-  }
-  return QColor(30, 41, 59);
+  return TokenColor(
+      canvas::core::ResolveSampleTimeColor(sample_time, theme.sample_time_palette));
 }
 
 void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
@@ -1878,6 +1864,11 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     painter->save();
     const localroute::Block& block = view.block(id);
     const CanvasBlockState* visual = canvas_model_.FindBlock(id);
+    if (!sample_time_filter_.empty() && visual &&
+        !visual->sample_time.empty() &&
+        sample_time_filter_.count(visual->sample_time) == 0) {
+      painter->setOpacity(0.28);
+    }
     const BlockShape shape =
         visual ? visual->shape : BlockShape::kStandardRect;
     const bool selected = selected_blocks_.count(id) != 0;
@@ -1917,9 +1908,16 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         connected_it == connected_pins_by_block_.end()
             ? nullptr
             : &connected_it->second;
+    const bool is_phys_block =
+        visual && (visual->domain != PhysicalDomain::kNone ||
+                   visual->kind == BlockKind::kPhysicalComponent);
     const bool physical_domain =
-        compilation_visual_preview_enabled_ && visual &&
-        visual->domain != PhysicalDomain::kNone;
+        compilation_visual_preview_enabled_ && is_phys_block;
+    const bool multi_domain =
+        physical_domain && physical_domains_color_enabled_ &&
+        visual->domain != PhysicalDomain::kNone &&
+        visual->secondary_domain != PhysicalDomain::kNone &&
+        visual->secondary_domain != visual->domain;
 
     painter->setRenderHint(QPainter::Antialiasing, true);
     for (const localroute::Pin& pin : block.pins) {
@@ -1927,24 +1925,51 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
           connected_pins &&
           std::find(connected_pins->begin(), connected_pins->end(), pin.id) !=
               connected_pins->end();
-      if (connected) continue;
+      if (connected &&
+          !(is_phys_block && !physical_domains_color_enabled_)) {
+        continue;
+      }
       const localroute::Point point = PinPos(block, pin.id);
       const bool hot =
           (hover_pin_.valid && hover_pin_.block_id == id &&
            hover_pin_.pin_id == pin.id) ||
           ((drag_kind_ == DragKind::kWiring || click_connect_active_) &&
            wire_src_.block_id == id && wire_src_.pin_id == pin.id);
-      if (physical_domain) {
+      if (is_phys_block &&
+          (compilation_visual_preview_enabled_ ||
+           !physical_domains_color_enabled_)) {
         const double half = 3.2 * chev_scale;
-        painter->setBrush(Qt::NoBrush);
+        const auto ps_it = visual->physical_signal_pins.find(pin.id);
+        const bool is_phys_sig =
+            ps_it != visual->physical_signal_pins.end() && ps_it->second;
+        const PhysicalDomain pin_dom =
+            (multi_domain && pin.x > 0.5) ? visual->secondary_domain
+                                          : visual->domain;
         QPen physical_pen(
-            DomainColor(visual->domain, physical_domains_color_enabled_,
-                        theme_config_),
+            DomainColor(pin_dom, physical_domains_color_enabled_, theme_config_),
             std::max(1.2, 1.6 * zoom_));
         physical_pen.setCosmetic(true);
         painter->setPen(physical_pen);
-        painter->drawRect(
-            QRectF(point.x - half, point.y - half, 2.0 * half, 2.0 * half));
+        painter->setBrush(fill_brush);
+        if (is_phys_sig) {
+          const PinSide side = ClassifyPinSide(pin);
+          const localroute::Point outward = PinOutwardNormal(side);
+          const double tx = -outward.y;
+          const double ty = outward.x;
+          const QPolygonF tri({
+              QPointF(point.x + tx * half, point.y + ty * half),
+              QPointF(point.x + outward.x * half * 1.35,
+                      point.y + outward.y * half * 1.35),
+              QPointF(point.x - tx * half, point.y - ty * half),
+          });
+          painter->drawPolygon(tri);
+        } else if (!physical_domains_color_enabled_) {
+          painter->drawEllipse(QPointF(point.x, point.y), half, half);
+        } else {
+          painter->setBrush(Qt::NoBrush);
+          painter->drawRect(
+              QRectF(point.x - half, point.y - half, 2.0 * half, 2.0 * half));
+        }
         continue;
       }
       const PinSide side = ClassifyPinSide(pin);
@@ -1994,10 +2019,44 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         (visual && (visual->quarter_turns % 4) != 0);
     painter->setRenderHint(QPainter::Antialiasing,
                            round_shape || !crisp_1px);
-    painter->setPen(border_pen);
-    painter->setBrush(fill_brush);
-    DrawOrientedBlockShape(painter, shape, rect, visual, crisp_1px,
-                           theme_config_);
+    if (multi_domain) {
+      painter->setPen(Qt::NoPen);
+      painter->setBrush(fill_brush);
+      DrawOrientedBlockShape(painter, shape, rect, visual, crisp_1px,
+                             theme_config_);
+      const double mid_x = rect.center().x();
+      painter->save();
+      painter->setClipRect(QRectF(rect.left() - 2.0, rect.top() - 2.0,
+                                  mid_x - rect.left() + 2.0,
+                                  rect.height() + 4.0));
+      QPen left_pen(DomainColor(visual->domain, true, theme_config_),
+                    border_width);
+      left_pen.setJoinStyle(Qt::MiterJoin);
+      painter->setPen(left_pen);
+      painter->setBrush(Qt::NoBrush);
+      DrawOrientedBlockShape(painter, shape, rect, visual, crisp_1px,
+                             theme_config_);
+      painter->restore();
+
+      painter->save();
+      painter->setClipRect(QRectF(mid_x, rect.top() - 2.0,
+                                  rect.right() - mid_x + 2.0,
+                                  rect.height() + 4.0));
+      QPen right_pen(
+          DomainColor(visual->secondary_domain, true, theme_config_),
+          border_width);
+      right_pen.setJoinStyle(Qt::MiterJoin);
+      painter->setPen(right_pen);
+      painter->setBrush(Qt::NoBrush);
+      DrawOrientedBlockShape(painter, shape, rect, visual, crisp_1px,
+                             theme_config_);
+      painter->restore();
+    } else {
+      painter->setPen(border_pen);
+      painter->setBrush(fill_brush);
+      DrawOrientedBlockShape(painter, shape, rect, visual, crisp_1px,
+                             theme_config_);
+    }
 
     // 4) Shape-specific inner graphics & labels (LOD guarded).
     painter->setRenderHint(QPainter::Antialiasing, true);
@@ -2910,10 +2969,9 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     healing_prompt_screen_rect_ = QRectF();
   }
 
-  // 11) Port Value Labels (Pure Screen cards, clickable for Bus leaf tree).
+  // 11) Port Value Labels (Pure Screen cards, 14 states + bus leaf filter).
   if (simulation_visual_preview_enabled_) {
     QFont vf(QStringLiteral("Consolas"), 8);
-    painter->setFont(vf);
     const QFontMetricsF vfm(vf);
     for (const CachedRoute& cached : route_cache_) {
       const CanvasSignalState* sig = canvas_model_.FindSignal(cached.id);
@@ -2924,43 +2982,63 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
       const QPointF sp = WorldToScreen(QPointF(wp.x, wp.y));
       if (!rect().adjusted(-80, -40, 80, 40).contains(sp.toPoint())) continue;
 
-      QString text = sig->value_text.empty()
-                         ? QStringLiteral("no data yet")
-                         : QString::fromUtf8(sig->value_text.c_str());
-      if (sig->value_state == PortValueState::kGround) {
-        text = QStringLiteral("ground");
-      } else if (sig->value_state == PortValueState::kAction) {
-        text = QStringLiteral("action");
-      } else if (sig->value_state == PortValueState::kFunctionCall) {
-        text = QStringLiteral("fcn-call");
-      } else if (sig->value_state == PortValueState::kMatrix) {
-        text = QStringLiteral("[matrix]");
+      const std::string display_str = canvas::core::PortValueStateDisplayText(
+          sig->value_state, sig->value_text);
+      const QString text = QString::fromUtf8(
+          display_str.data(), static_cast<int>(display_str.size()));
+      const bool muted = canvas::core::PortValueStateIsMuted(sig->value_state);
+      const bool blue_pill =
+          sig->value_state == PortValueState::kAction ||
+          sig->value_state == PortValueState::kFunctionCall ||
+          sig->value_state == PortValueState::kClickToAddSignals;
+
+      std::vector<std::pair<std::string, std::string>> shown_leaves;
+      for (const auto& leaf : sig->bus_leaf_values) {
+        if (!sig->show_only_selected_leaves ||
+            sig->selected_bus_leaves.count(leaf.first)) {
+          shown_leaves.push_back(leaf);
+        }
       }
+
       QString bus_line1;
       QString bus_line2;
-      double w = std::max(72.0, vfm.horizontalAdvance(text) + 16.0);
+      double w = std::max(sig->value_state == PortValueState::kEmpty ? 28.0 : 64.0,
+                          vfm.horizontalAdvance(text) + 16.0);
+      bool show_bus_rows = false;
       if (!sig->bus_leaf_values.empty()) {
-        bus_line1 =
-            QString::fromUtf8(sig->bus_leaf_values.front().first.c_str()) +
-            ": " +
-            QString::fromUtf8(sig->bus_leaf_values.front().second.c_str());
-        bus_line2 =
-            sig->bus_leaf_values.size() > 1
-                ? QString("+%1 more bus elements")
-                      .arg(sig->bus_leaf_values.size() - 1)
-                : QStringLiteral("1 bus element");
-        w = std::max({72.0, vfm.horizontalAdvance(bus_line1) + 16.0,
-                      vfm.horizontalAdvance(bus_line2) + 16.0});
+        if (shown_leaves.empty() && sig->show_only_selected_leaves) {
+          bus_line1 = QStringLiteral("click to add signals");
+          w = std::max(72.0, vfm.horizontalAdvance(bus_line1) + 16.0);
+        } else if (!shown_leaves.empty()) {
+          show_bus_rows = true;
+          bus_line1 = QString::fromUtf8(shown_leaves.front().first.c_str()) +
+                      ": " +
+                      QString::fromUtf8(shown_leaves.front().second.c_str());
+          bus_line2 =
+              shown_leaves.size() > 1
+                  ? QString("+%1 more bus elements")
+                        .arg(shown_leaves.size() - 1)
+                  : QStringLiteral("1 bus element");
+          w = std::max({72.0, vfm.horizontalAdvance(bus_line1) + 16.0,
+                        vfm.horizontalAdvance(bus_line2) + 16.0});
+        }
       }
-      const double h = sig->bus_leaf_values.empty() ? 22.0 : 38.0;
+      const double h = show_bus_rows ? 38.0 : 22.0;
       const QRectF bubble(sp.x() + 8.0, sp.y() + 6.0, w, h);
-      painter->setPen(QPen(QColor(148, 163, 184), 1.0));
+      painter->setPen(
+          QPen(blue_pill ? QColor(59, 130, 246) : QColor(148, 163, 184), 1.0));
       painter->setBrush(QColor(255, 255, 255, 246));
       painter->drawRoundedRect(bubble, 4.0, 4.0);
-      painter->setPen(QColor(30, 41, 59));
-      if (sig->bus_leaf_values.empty()) {
-        painter->drawText(bubble.adjusted(6, 0, -6, 0),
-                          Qt::AlignVCenter | Qt::AlignLeft, text);
+      QFont row_font = vf;
+      row_font.setItalic(muted);
+      painter->setFont(row_font);
+      painter->setPen(muted ? QColor(100, 116, 139)
+                            : (blue_pill ? QColor(29, 78, 216)
+                                         : QColor(30, 41, 59)));
+      if (!show_bus_rows) {
+        painter->drawText(
+            bubble.adjusted(6, 0, -6, 0), Qt::AlignVCenter | Qt::AlignLeft,
+            bus_line1.isEmpty() ? text : bus_line1);
       } else {
         painter->drawText(bubble.adjusted(6, 3, -6, -18),
                           Qt::AlignVCenter | Qt::AlignLeft, bus_line1);

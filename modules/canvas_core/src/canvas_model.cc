@@ -219,4 +219,50 @@ std::string ExpandTeXSymbols(const std::string& input) {
   return out;
 }
 
+std::string PortValueStateDisplayText(PortValueState state,
+                                      const std::string& value_text) {
+  switch (state) {
+    case PortValueState::kNone:
+      return value_text;
+    case PortValueState::kNoData:
+      return value_text.empty() ? std::string("no data yet") : value_text;
+    case PortValueState::kGround:
+      return "ground";
+    case PortValueState::kAction:
+      return "action";
+    case PortValueState::kFunctionCall:
+      return "fcn-call";
+    case PortValueState::kNotADataSignal:
+      return "not a data signal";
+    case PortValueState::kMatrix:
+      return value_text.empty() ? std::string("[m\xC3\x97n]") : value_text;
+    case PortValueState::kEllipsis:
+      return "...";
+    case PortValueState::kClickToAddSignals:
+      return "click to add signals";
+    case PortValueState::kEmpty:
+      return "";
+    case PortValueState::kInaccessible:
+      return "inaccessible";
+    case PortValueState::kNotUsed:
+      return "not used";
+    case PortValueState::kRemoved:
+      return "removed";
+    case PortValueState::kOptimized:
+      return "optimized";
+    case PortValueState::kUnavailable:
+      return "unavailable";
+  }
+  return value_text;
+}
+
+bool PortValueStateIsMuted(PortValueState state) {
+  return state == PortValueState::kNoData ||
+         state == PortValueState::kNotADataSignal ||
+         state == PortValueState::kInaccessible ||
+         state == PortValueState::kNotUsed || state == PortValueState::kRemoved ||
+         state == PortValueState::kOptimized ||
+         state == PortValueState::kUnavailable;
+}
+
 }  // namespace canvas::core

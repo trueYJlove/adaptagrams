@@ -91,6 +91,16 @@ QJsonObject SignalVisualToJson(const CanvasSignalState& s) {
     }
     o.insert(QStringLiteral("bus_leaf_values"), leaves);
   }
+  if (!s.selected_bus_leaves.empty()) {
+    QJsonArray sel;
+    for (const std::string& leaf : s.selected_bus_leaves) {
+      sel.append(ToQStr(leaf));
+    }
+    o.insert(QStringLiteral("selected_bus_leaves"), sel);
+  }
+  if (s.show_only_selected_leaves) {
+    o.insert(QStringLiteral("show_only_selected_leaves"), true);
+  }
   return o;
 }
 
@@ -128,6 +138,12 @@ CanvasSignalState SignalVisualFromJson(const QJsonObject& o) {
         FromQStr(lo.value(QStringLiteral("k")).toString()),
         FromQStr(lo.value(QStringLiteral("v")).toString()));
   }
+  for (const auto& sv :
+       o.value(QStringLiteral("selected_bus_leaves")).toArray()) {
+    s.selected_bus_leaves.insert(FromQStr(sv.toString()));
+  }
+  s.show_only_selected_leaves =
+      o.value(QStringLiteral("show_only_selected_leaves")).toBool(false);
   return s;
 }
 
@@ -258,6 +274,19 @@ QJsonObject ModelSerializer::ToJson(const SerializedProject& project) {
         vo.insert(QStringLiteral("shadow_color"),
                   static_cast<double>(vis->shadow_color));
         vo.insert(QStringLiteral("domain"), static_cast<int>(vis->domain));
+        if (vis->secondary_domain != PhysicalDomain::kNone) {
+          vo.insert(QStringLiteral("secondary_domain"),
+                    static_cast<int>(vis->secondary_domain));
+        }
+        if (!vis->physical_signal_pins.empty()) {
+          QJsonArray ps_arr;
+          for (const auto& pkv : vis->physical_signal_pins) {
+            if (pkv.second) {
+              ps_arr.append(static_cast<double>(pkv.first));
+            }
+          }
+          vo.insert(QStringLiteral("physical_signal_pins"), ps_arr);
+        }
         vo.insert(QStringLiteral("name_placement"),
                   static_cast<int>(vis->name_placement));
         vo.insert(QStringLiteral("port_label_mode"),
@@ -491,6 +520,13 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
             vo.value(QStringLiteral("shadow_color")).toDouble(0.0));
         vis.domain = static_cast<PhysicalDomain>(
             vo.value(QStringLiteral("domain")).toInt(0));
+        vis.secondary_domain = static_cast<PhysicalDomain>(
+            vo.value(QStringLiteral("secondary_domain")).toInt(0));
+        for (const auto& psv :
+             vo.value(QStringLiteral("physical_signal_pins")).toArray()) {
+          vis.physical_signal_pins[static_cast<localroute::Id>(psv.toDouble())] =
+              true;
+        }
         vis.name_placement = static_cast<NamePlacement>(
             vo.value(QStringLiteral("name_placement")).toInt(1));
         vis.port_label_mode = static_cast<PortLabelMode>(

@@ -249,6 +249,17 @@ class CanvasWidget : public QWidget {
   bool JumpToViewmarkById(const QString& id, bool is_model);
   const std::vector<Viewmark>& model_viewmarks() const { return viewmarks_; }
   ViewmarksGalleryWidget* OpenViewmarksGallery();
+  void RequestPortValueRefresh();
+  void SetSignalPortValue(localroute::Id conn_id, PortValueState state,
+                          const std::string& value_text);
+  int port_value_refresh_count() const { return port_value_refresh_count_; }
+  void SetSampleTimePreset(const std::string& preset_name);
+  void SetSampleTimeFilter(const std::unordered_set<std::string>& enabled_rates);
+  const std::unordered_set<std::string>& sample_time_filter() const {
+    return sample_time_filter_;
+  }
+  bool FocusBlocksBySampleTime(const QString& rate_code);
+  TimingLegendDialog* OpenTimingLegendDialog();
   const QString& last_clicked_annotation_link() const {
     return last_clicked_annotation_link_;
   }
@@ -340,6 +351,7 @@ class CanvasWidget : public QWidget {
   void StepSmokeActionBarCommand(const QString& action_id);
   QuickInsertPopup* quick_insert_popup() const { return quick_insert_popup_; }
   FloatingActionBarWidget* action_bar() const { return action_bar_; }
+  PortValuePopover* port_value_popover() const { return port_value_popover_; }
   BusElementPickerPopup* bus_element_picker() const {
     return bus_element_picker_;
   }
@@ -888,6 +900,8 @@ class CanvasWidget : public QWidget {
   localroute::Id alt_ann_connector_id_ = 0;
   QString last_clicked_annotation_link_;
   QPointer<ViewmarksGalleryWidget> viewmarks_gallery_;
+  QPointer<TimingLegendDialog> timing_legend_dialog_;
+  std::unordered_set<std::string> sample_time_filter_;
 
   QuickInsertPopup* quick_insert_popup_ = nullptr;
   HintsPanelWidget* hints_panel_ = nullptr;
@@ -958,6 +972,9 @@ class CanvasWidget : public QWidget {
   QTimer edge_scroll_timer_;
   QTimer space_hold_timer_;
   QTimer hover_name_timer_;
+  QTimer port_value_refresh_timer_;
+  bool port_value_refresh_pending_ = false;
+  int port_value_refresh_count_ = 0;
   QElapsedTimer fps_clock_;
   std::deque<qint64> frame_timestamps_ms_;
   std::deque<double> route_samples_ms_;

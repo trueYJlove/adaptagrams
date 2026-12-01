@@ -60,6 +60,14 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
       update();
     }
   });
+  port_value_refresh_timer_.setSingleShot(true);
+  connect(&port_value_refresh_timer_, &QTimer::timeout, this, [this]() {
+    if (port_value_refresh_pending_) {
+      port_value_refresh_pending_ = false;
+      ++port_value_refresh_count_;
+      update();
+    }
+  });
   space_hold_timer_.setSingleShot(true);
   space_hold_timer_.setInterval(interaction_config_.minimap_delay_ms);
   connect(&space_hold_timer_, &QTimer::timeout, this, [this]() {
@@ -286,6 +294,17 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
           });
 
   port_value_popover_ = new PortValuePopover(this);
+  connect(port_value_popover_, &PortValuePopover::BusLeafFilterChanged, this,
+          [this](localroute::Id conn_id, const QStringList& leaves,
+                 bool only_selected) {
+            CanvasSignalState& sig = canvas_model_.EnsureSignal(conn_id);
+            sig.selected_bus_leaves.clear();
+            for (const QString& k : leaves) {
+              sig.selected_bus_leaves.insert(k.toStdString());
+            }
+            sig.show_only_selected_leaves = only_selected;
+            update();
+          });
   bus_element_picker_ = new BusElementPickerPopup(this);
   connect(bus_element_picker_, &BusElementPickerPopup::ElementSelected, this,
           &CanvasWidget::AddBusSelectorOutputPin);
@@ -329,6 +348,7 @@ CanvasWidget::~CanvasWidget() {
   edge_scroll_timer_.stop();
   space_hold_timer_.stop();
   hover_name_timer_.stop();
+  port_value_refresh_timer_.stop();
   inline_edit_target_ = EditPayload::TextTarget::kNone;
   if (inline_line_edit_) {
     inline_line_edit_->removeEventFilter(this);
@@ -2667,6 +2687,172 @@ ViewmarksGalleryWidget* CanvasWidget::OpenViewmarksGallery() {
   viewmarks_gallery_->show();
   viewmarks_gallery_->raise();
   return viewmarks_gallery_;
+}
+
+void CanvasWidget::RequestPortValueRefresh() {
+  port_value_refresh_pending_ = true;
+  if (!port_value_refresh_timer_.isActive()) {
+    port_value_refresh_timer_.start(
+        std::max(50, interaction_config_.port_value_refresh_interval_ms));
+  }
+}
+
+void CanvasWidget::SetSignalPortValue(localroute::Id conn_id,
+                                      PortValueState state,
+                                      const std::string& value_text) {
+  if (!ActiveView().all_conns().count(conn_id)) return;
+  CanvasSignalState& sig = canvas_model_.EnsureSignal(conn_id);
+  sig.value_state = state;
+  sig.value_text = value_text;
+  sig.simulation_preview_state = simulation_visual_preview_enabled_;
+  RequestPortValueRefresh();
+}
+
+void CanvasWidget::SetSampleTimePreset(const std::string& preset_name) {
+  theme_config_.sample_time_preset =
+      preset_name.empty() ? std::string("classic") : preset_name;
+  theme_config_.sample_time_palette =
+      canvas::core::SampleTimePalette::ForPreset(
+          theme_config_.sample_time_preset);
+  if (config_service_) {
+    config_service_->SetTheme(theme_config_);
+  }
+  if (timing_legend_dialog_ && timing_legend_dialog_->isVisible()) {
+    OpenTimingLegendDialog();
+  }
+  update();
+}
+
+void CanvasWidget::SetSampleTimeFilter(
+    const std::unordered_set<std::string>& enabled_rates) {
+  sample_time_filter_ = enabled_rates;
+  update();
+}
+
+bool CanvasWidget::FocusBlocksBySampleTime(const QString& rate_code) {
+  const std::string target = rate_code.toStdString();
+  if (target.empty()) return false;
+  const auto& view = ActiveView();
+  std::vector<localroute::Id> matched;
+  localroute::Rect first_rect{};
+  bool have_first = false;
+  for (const auto& bkv : view.all_blocks()) {
+    const CanvasBlockState* vis = canvas_model_.FindBlock(bkv.first);
+    if (vis && vis->sample_time == target) {
+      matched.push_back(bkv.first);
+      if (!have_first || bkv.first < matched.front()) {
+        first_rect = bkv.second.rect;
+        have_first = true;
+      }
+    }
+  }
+  if (matched.empty()) return false;
+  selected_blocks_.clear();
+  highlighted_conns_.clear();
+  for (localroute::Id id : matched) {
+    selected_blocks_.insert(id);
+  }
+  reference_block_id_ = matched.front();
+  if (have_first) {
+    PanViewportCenterTo(QPointF((first_rect.l + first_rect.r) * 0.5,
+                                (first_rect.t + first_rect.b) * 0.5));
+  }
+  SyncActionBarOverlay();
+  update();
+  emit SelectionChanged();
+  return true;
+}
+
+TimingLegendDialog* CanvasWidget::OpenTimingLegendDialog() {
+  if (!timing_legend_dialog_) {
+    timing_legend_dialog_ = new TimingLegendDialog(this);
+    connect(timing_legend_dialog_, &TimingLegendDialog::PresetChanged, this,
+            [this](const QString& preset) {
+              SetSampleTimePreset(preset.toStdString());
+            });
+    connect(timing_legend_dialog_, &TimingLegendDialog::RateFilterChanged, this,
+            [this](const QStringList& enabled) {
+              std::unordered_set<std::string> set;
+              for (const QString& r : enabled) {
+                set.insert(r.toStdString());
+              }
+              SetSampleTimeFilter(set);
+            });
+    connect(timing_legend_dialog_,
+            &TimingLegendDialog::RateSourceFocusRequested, this,
+            [this](const QString& rate_code) {
+              (void)FocusBlocksBySampleTime(rate_code);
+            });
+  }
+
+  std::unordered_map<std::string, int> counts;
+  auto accum_model = [&](const CanvasModel& m) {
+    for (const auto& bkv : m.blocks()) {
+      if (!bkv.second.sample_time.empty()) {
+        ++counts[bkv.second.sample_time];
+      }
+    }
+    for (const auto& skv : m.signal_states()) {
+      if (!skv.second.sample_time.empty()) {
+        ++counts[skv.second.sample_time];
+      }
+    }
+  };
+  accum_model(canvas_model_);
+  for (const auto& sp : saved_pages_) {
+    if (sp.first != current_page_id_ && sp.second) {
+      accum_model(sp.second->model);
+    }
+  }
+
+  struct SlotMeta {
+    const char* code;
+    const char* desc;
+    double period;
+  };
+  static const std::array<SlotMeta, 13> kCanonicalSlots{{
+      {"Cont", "Continuous", 0.0},
+      {"FiM", "Fixed in Minor Step", 0.0},
+      {"D1", "Discrete 1", 0.01},
+      {"D2", "Discrete 2", 0.02},
+      {"D3", "Discrete 3", 0.05},
+      {"D4", "Discrete 4", 0.1},
+      {"D5", "Discrete 5", 0.2},
+      {"A1", "Asynchronous", 0.0},
+      {"IE", "Init / Term / Reset", 0.0},
+      {"Inf", "Constant (Inf)", 0.0},
+      {"M1", "Multirate", 0.0},
+      {"U1", "Union Rate", 0.0},
+      {"Trig", "Triggered", 0.0},
+  }};
+
+  std::vector<TimingLegendDialog::RateEntry> entries;
+  std::unordered_set<std::string> seen;
+  auto push_slot = [&](const std::string& code, const QString& desc,
+                       double period) {
+    if (!seen.insert(code).second) return;
+    TimingLegendDialog::RateEntry e;
+    e.code = QString::fromStdString(code);
+    e.description = desc;
+    e.period_sec = period;
+    e.color = QColor::fromRgba(static_cast<QRgb>(
+        canvas::core::ResolveSampleTimeColor(
+            code, theme_config_.sample_time_palette)));
+    e.block_count = counts.count(code) ? counts[code] : 0;
+    e.checked = sample_time_filter_.empty() || sample_time_filter_.count(code);
+    entries.push_back(std::move(e));
+  };
+
+  for (const SlotMeta& s : kCanonicalSlots) {
+    push_slot(s.code, QString::fromUtf8(s.desc), s.period);
+  }
+  for (const auto& ck : counts) {
+    push_slot(ck.first, QStringLiteral("Custom Rate"), 0.0);
+  }
+  timing_legend_dialog_->Populate(entries, theme_config_.sample_time_preset);
+  timing_legend_dialog_->show();
+  timing_legend_dialog_->raise();
+  return timing_legend_dialog_;
 }
 
 void CanvasWidget::SetSelectedBlockPorts(int left, int right, int top,

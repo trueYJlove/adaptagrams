@@ -169,10 +169,50 @@ struct SampleTimePalette {
     p.discrete_3 = 0xFF0072B2;
     p.discrete_4 = 0xFF56B4E9;
     p.discrete_5 = 0xFFCC79A7;
-    p.constant = 0xFFE69F00;
+    p.asynchronous = 0xFFE69F00;
+    p.init_term_reset = 0xFF882255;
+    p.constant = 0xFF999933;
+    p.multirate = 0xFFAA4499;
+    p.union_rate = 0xFF44AA99;
+    p.triggered = 0xFF332288;
     return p;
   }
+
+  static SampleTimePalette ForPreset(const std::string& preset_name) {
+    if (preset_name == "color_blind_accessible") {
+      return ColorBlindAccessible();
+    }
+    return Classic();
+  }
 };
+
+inline std::uint32_t ResolveSampleTimeColor(const std::string& sample_time,
+                                            const SampleTimePalette& palette) {
+  if (sample_time == "Cont") return palette.continuous;
+  if (sample_time == "FiM") return palette.fixed_minor;
+  if (sample_time == "D1") return palette.discrete_1;
+  if (sample_time == "D2") return palette.discrete_2;
+  if (sample_time == "D3") return palette.discrete_3;
+  if (sample_time == "D4") return palette.discrete_4;
+  if (sample_time == "D5") return palette.discrete_5;
+  if (!sample_time.empty() && sample_time[0] == 'A') {
+    return palette.asynchronous;
+  }
+  if (sample_time == "IE" || sample_time == "TE" || sample_time == "RE") {
+    return palette.init_term_reset;
+  }
+  if (sample_time == "Inf") return palette.constant;
+  if (!sample_time.empty() && sample_time[0] == 'M') {
+    return palette.multirate;
+  }
+  if (!sample_time.empty() && sample_time[0] == 'U') {
+    return palette.union_rate;
+  }
+  if (sample_time == "T" || sample_time == "Trig") {
+    return palette.triggered;
+  }
+  return palette.discrete_1;
+}
 
 struct ThemeConfig {
   bool modern_theme_enabled = true;

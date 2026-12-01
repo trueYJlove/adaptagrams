@@ -190,6 +190,11 @@ MainWindow::MainWindow(unsigned initial_scale,
   act_modern_theme_->setChecked(root_canvas_->modern_theme_enabled());
   act_hud_ = debug_menu->addAction("显示性能诊断 HUD");
   act_hud_->setCheckable(true);
+  debug_menu->addSeparator();
+  QAction* act_timing_legend =
+      debug_menu->addAction("Timing Legend (Ctrl+J)...");
+  connect(act_timing_legend, &QAction::triggered, this,
+          [this]() { active_canvas()->OpenTimingLegendDialog(); });
   debug_btn->setMenu(debug_menu);
   bar_layout->addWidget(debug_btn);
 

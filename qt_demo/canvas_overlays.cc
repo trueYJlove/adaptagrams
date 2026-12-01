@@ -1057,8 +1057,9 @@ PortValuePopover::PortValuePopover(QWidget* parent) : QFrame(parent) {
       "QFrame#PortValuePopover { background: #ffffff; border: 1px solid "
       "#64748b; border-radius: 6px; }"
       "QLineEdit { border: 1px solid #cbd5e1; border-radius: 3px; padding: "
-      "2px 6px; font-size: 11px; }");
-  setFixedSize(230, 180);
+      "2px 6px; font-size: 11px; }"
+      "QCheckBox { font-size: 11px; color: #334155; }");
+  setFixedSize(250, 210);
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(8, 6, 8, 6);
   layout->setSpacing(4);
@@ -1075,47 +1076,92 @@ PortValuePopover::PortValuePopover(QWidget* parent) : QFrame(parent) {
   search_edit_ = new QLineEdit(this);
   search_edit_->setPlaceholderText(QStringLiteral("Filter bus elements..."));
   list_ = new QListWidget(this);
+  only_selected_check_ = new QCheckBox(QStringLiteral("Show only selected"), this);
   layout->addWidget(search_edit_);
   layout->addWidget(list_, 1);
+  layout->addWidget(only_selected_check_);
 
   connect(close_btn, &QToolButton::clicked, this, &QWidget::hide);
   connect(search_edit_, &QLineEdit::textChanged, this, [this](const QString& q) {
-    list_->clear();
-    const QString lower = q.trimmed().toLower();
-    for (const auto& leaf : leaves_) {
-      const QString k = QString::fromUtf8(leaf.first.c_str());
-      const QString v = QString::fromUtf8(leaf.second.c_str());
-      if (lower.isEmpty() || k.toLower().contains(lower)) {
-        list_->addItem(QString("%1 : %2").arg(k, v));
-      }
+    RebuildLeafList(q, QString{});
+  });
+  connect(list_, &QListWidget::itemChanged, this, [this](QListWidgetItem* item) {
+    if (updating_list_ || !item || leaves_.empty()) return;
+    const std::string key = item->data(Qt::UserRole).toString().toStdString();
+    if (key.empty()) return;
+    if (item->checkState() == Qt::Checked) {
+      selected_leaves_.insert(key);
+    } else {
+      selected_leaves_.erase(key);
+    }
+    EmitFilterChanged();
+  });
+  connect(only_selected_check_, &QCheckBox::toggled, this, [this](bool) {
+    if (!updating_list_) {
+      EmitFilterChanged();
     }
   });
   hide();
 }
 
-void PortValuePopover::ShowSignal(
-    localroute::Id /*conn_id*/, const QString& title, const QString& value_text,
-    const std::vector<std::pair<std::string, std::string>>& leaves,
-    const QPoint& pos, const QRect& host_bounds) {
-  leaves_ = leaves;
-  header_label_->setText(title);
-  {
-    const QSignalBlocker blocker(search_edit_);
-    search_edit_->clear();
-  }
-  search_edit_->setVisible(!leaves.empty());
+void PortValuePopover::RebuildLeafList(const QString& query,
+                                       const QString& fallback_value) {
+  updating_list_ = true;
   list_->clear();
-  if (leaves.empty()) {
-    list_->addItem(value_text);
-  } else {
-    for (const auto& leaf : leaves_) {
-      list_->addItem(QString("%1 : %2")
-                         .arg(QString::fromUtf8(leaf.first.c_str()),
-                              QString::fromUtf8(leaf.second.c_str())));
+  if (leaves_.empty()) {
+    list_->addItem(fallback_value);
+    updating_list_ = false;
+    return;
+  }
+  const QString lower = query.trimmed().toLower();
+  for (const auto& leaf : leaves_) {
+    const QString k = QString::fromUtf8(leaf.first.c_str());
+    const QString v = QString::fromUtf8(leaf.second.c_str());
+    if (lower.isEmpty() || k.toLower().contains(lower)) {
+      auto* item = new QListWidgetItem(QString("%1 : %2").arg(k, v), list_);
+      item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+      item->setData(Qt::UserRole, k);
+      item->setCheckState(selected_leaves_.count(leaf.first) ? Qt::Checked
+                                                             : Qt::Unchecked);
     }
   }
-  const int x = std::clamp(pos.x(), 8, std::max(8, host_bounds.width() - width() - 8));
-  const int y = std::clamp(pos.y(), 8, std::max(8, host_bounds.height() - height() - 8));
+  updating_list_ = false;
+}
+
+void PortValuePopover::EmitFilterChanged() {
+  if (conn_id_ == 0 || leaves_.empty()) return;
+  QStringList selected;
+  for (const auto& leaf : leaves_) {
+    if (selected_leaves_.count(leaf.first)) {
+      selected.push_back(QString::fromUtf8(leaf.first.c_str()));
+    }
+  }
+  emit BusLeafFilterChanged(conn_id_, selected, only_selected_check_->isChecked());
+}
+
+void PortValuePopover::ShowSignal(
+    localroute::Id conn_id, const QString& title, const QString& value_text,
+    const std::vector<std::pair<std::string, std::string>>& leaves,
+    const QPoint& pos, const QRect& host_bounds,
+    const std::unordered_set<std::string>& selected_leaves,
+    bool only_selected) {
+  conn_id_ = conn_id;
+  leaves_ = leaves;
+  selected_leaves_ = selected_leaves;
+  header_label_->setText(title);
+  {
+    const QSignalBlocker b1(search_edit_);
+    const QSignalBlocker b2(only_selected_check_);
+    search_edit_->clear();
+    only_selected_check_->setChecked(only_selected);
+  }
+  search_edit_->setVisible(!leaves.empty());
+  only_selected_check_->setVisible(!leaves.empty());
+  RebuildLeafList(QString{}, value_text);
+  const int x =
+      std::clamp(pos.x(), 8, std::max(8, host_bounds.width() - width() - 8));
+  const int y =
+      std::clamp(pos.y(), 8, std::max(8, host_bounds.height() - height() - 8));
   move(x, y);
   show();
   raise();
@@ -1349,4 +1395,111 @@ void BusElementPickerPopup::OpenForBlock(localroute::Id block_id,
   show();
   raise();
   custom_edit_->setFocus(Qt::PopupFocusReason);
+}
+
+// ======================== TimingLegendDialog ========================
+
+TimingLegendDialog::TimingLegendDialog(QWidget* parent) : QDialog(parent) {
+  setWindowTitle(QStringLiteral("Timing Legend (Ctrl+J)"));
+  setObjectName(QStringLiteral("TimingLegendDialog"));
+  resize(460, 360);
+
+  auto* layout = new QVBoxLayout(this);
+  layout->setContentsMargins(10, 10, 10, 10);
+  layout->setSpacing(8);
+
+  auto* top = new QHBoxLayout();
+  top->addWidget(new QLabel(QStringLiteral("Color Palette:"), this));
+  preset_combo_ = new QComboBox(this);
+  preset_combo_->addItem(QStringLiteral("Classic"), QStringLiteral("classic"));
+  preset_combo_->addItem(QStringLiteral("Color-Blind Accessible"),
+                         QStringLiteral("color_blind_accessible"));
+  top->addWidget(preset_combo_, 1);
+
+  freq_mode_check_ =
+      new QCheckBox(QStringLiteral("Show Frequency (Hz)"), this);
+  top->addWidget(freq_mode_check_);
+  layout->addLayout(top);
+
+  rate_list_ = new QListWidget(this);
+  rate_list_->setIconSize(QSize(14, 14));
+  layout->addWidget(rate_list_, 1);
+
+  auto* hint = new QLabel(
+      QStringLiteral("Check rates to highlight; click a rate row to focus its "
+                     "blocks."),
+      this);
+  hint->setStyleSheet(QStringLiteral("color: #64748b; font-size: 11px;"));
+  layout->addWidget(hint);
+
+  connect(preset_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+          this, [this](int idx) {
+            if (updating_rows_ || idx < 0) return;
+            emit PresetChanged(preset_combo_->itemData(idx).toString());
+          });
+  connect(freq_mode_check_, &QCheckBox::toggled, this,
+          [this](bool) { RebuildRows(); });
+  connect(rate_list_, &QListWidget::itemChanged, this,
+          [this](QListWidgetItem* item) {
+            if (updating_rows_ || !item) return;
+            const QString code = item->data(Qt::UserRole).toString();
+            for (RateEntry& e : entries_) {
+              if (e.code == code) {
+                e.checked = (item->checkState() == Qt::Checked);
+                break;
+              }
+            }
+            QStringList enabled;
+            for (const RateEntry& e : entries_) {
+              if (e.checked) enabled.push_back(e.code);
+            }
+            emit RateFilterChanged(enabled);
+          });
+  connect(rate_list_, &QListWidget::itemClicked, this,
+          [this](QListWidgetItem* item) {
+            if (!item) return;
+            const QString code = item->data(Qt::UserRole).toString();
+            if (!code.isEmpty()) {
+              emit RateSourceFocusRequested(code);
+            }
+          });
+}
+
+void TimingLegendDialog::Populate(const std::vector<RateEntry>& entries,
+                                  const std::string& preset_name) {
+  entries_ = entries;
+  {
+    const QSignalBlocker b(preset_combo_);
+    const int idx =
+        preset_combo_->findData(QString::fromStdString(preset_name));
+    if (idx >= 0) preset_combo_->setCurrentIndex(idx);
+  }
+  RebuildRows();
+}
+
+void TimingLegendDialog::RebuildRows() {
+  updating_rows_ = true;
+  rate_list_->clear();
+  const bool freq = freq_mode_check_ && freq_mode_check_->isChecked();
+  for (const RateEntry& e : entries_) {
+    QString timing_str;
+    if (e.period_sec > 0.0) {
+      timing_str =
+          freq ? QString("%1 Hz").arg(1.0 / e.period_sec, 0, 'g', 4)
+               : QString("%1 s").arg(e.period_sec, 0, 'g', 4);
+    } else {
+      timing_str = e.description;
+    }
+    const QString label = QString("%1   [%2]   (%3 blocks)")
+                              .arg(e.code, timing_str)
+                              .arg(e.block_count);
+    auto* item = new QListWidgetItem(label, rate_list_);
+    QPixmap swatch(14, 14);
+    swatch.fill(e.color);
+    item->setIcon(QIcon(swatch));
+    item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+    item->setCheckState(e.checked ? Qt::Checked : Qt::Unchecked);
+    item->setData(Qt::UserRole, e.code);
+  }
+  updating_rows_ = false;
 }

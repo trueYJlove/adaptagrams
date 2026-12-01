@@ -433,14 +433,84 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
           (visual && visual->fill_color != 0)
               ? Rgba(visual->fill_color)
               : Rgba(scene.theme.block_fill);
-      const QColor border =
+      const bool is_phys =
+          visual && (visual->domain != core::PhysicalDomain::kNone ||
+                     visual->kind == core::BlockKind::kPhysicalComponent);
+      QColor border =
           (visual && visual->foreground_color != 0)
               ? Rgba(visual->foreground_color)
               : Rgba(scene.theme.block_border);
-      painter.setPen(QPen(border, 1.0));
-      painter.setBrush(shape == core::BlockShape::kNarrowBar ? QBrush(border)
-                                                             : QBrush(fill));
-      DrawBlockShapeOutline(painter, shape, rect);
+      if (is_phys && visual->domain != core::PhysicalDomain::kNone) {
+        border = DomainColor(visual->domain,
+                             scene.physical_domains_color_enabled, scene.theme);
+      }
+      const bool multi_domain =
+          is_phys && scene.physical_domains_color_enabled &&
+          visual->domain != core::PhysicalDomain::kNone &&
+          visual->secondary_domain != core::PhysicalDomain::kNone &&
+          visual->secondary_domain != visual->domain;
+      if (multi_domain) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(fill);
+        DrawBlockShapeOutline(painter, shape, rect);
+        const double mid_x = rect.center().x();
+        painter.save();
+        painter.setClipRect(QRectF(rect.left() - 2.0, rect.top() - 2.0,
+                                   mid_x - rect.left() + 2.0,
+                                   rect.height() + 4.0));
+        painter.setPen(QPen(DomainColor(visual->domain, true, scene.theme), 1.4));
+        painter.setBrush(Qt::NoBrush);
+        DrawBlockShapeOutline(painter, shape, rect);
+        painter.restore();
+
+        painter.save();
+        painter.setClipRect(QRectF(mid_x, rect.top() - 2.0,
+                                   rect.right() - mid_x + 2.0,
+                                   rect.height() + 4.0));
+        painter.setPen(QPen(
+            DomainColor(visual->secondary_domain, true, scene.theme), 1.4));
+        painter.setBrush(Qt::NoBrush);
+        DrawBlockShapeOutline(painter, shape, rect);
+        painter.restore();
+      } else {
+        painter.setPen(QPen(border, 1.0));
+        painter.setBrush(shape == core::BlockShape::kNarrowBar ? QBrush(border)
+                                                               : QBrush(fill));
+        DrawBlockShapeOutline(painter, shape, rect);
+      }
+
+      if (is_phys && zoom >= scene.theme.icon_lod_zoom) {
+        for (const localroute::Pin& pin : block.pins) {
+          const double px = block.rect.l + pin.x * rect.width();
+          const double py = block.rect.t + pin.y * rect.height();
+          const auto ps_it = visual->physical_signal_pins.find(pin.id);
+          const bool is_phys_sig =
+              ps_it != visual->physical_signal_pins.end() && ps_it->second;
+          const core::PhysicalDomain pin_domain =
+              (multi_domain && pin.x > 0.5) ? visual->secondary_domain
+                                            : visual->domain;
+          const QColor pin_col = DomainColor(
+              pin_domain, scene.physical_domains_color_enabled, scene.theme);
+          QPen p_pen(pin_col, 1.2);
+          p_pen.setCosmetic(true);
+          painter.setPen(p_pen);
+          painter.setBrush(fill);
+          if (is_phys_sig) {
+            const double dir = pin.x >= 0.5 ? 1.0 : -1.0;
+            const double s = 3.2 / std::max(zoom, 0.25);
+            const QPolygonF tri({QPointF(px - dir * s, py - s),
+                                 QPointF(px + dir * s, py),
+                                 QPointF(px - dir * s, py + s)});
+            painter.drawPolygon(tri);
+          } else if (!scene.physical_domains_color_enabled) {
+            const double r_p = 3.0 / std::max(zoom, 0.25);
+            painter.drawEllipse(QPointF(px, py), r_p, r_p);
+          } else {
+            const double h = 2.8 / std::max(zoom, 0.25);
+            painter.drawRect(QRectF(px - h, py - h, 2.0 * h, 2.0 * h));
+          }
+        }
+      }
 
       if (visual &&
           core::ShouldRenderContentPreview(
@@ -525,6 +595,37 @@ void ScreenOverlayPass::Render(QPainter& painter,
                                const RenderSceneSnapshot& scene,
                                RenderFrameScratch& /*scratch*/,
                                RenderCacheManager& /*cache*/) const {
+  if (scene.simulation_visual_preview_enabled && scene.model && scene.routes) {
+    QFont vf(QStringLiteral("Consolas"), 8);
+    painter.setFont(vf);
+    const QFontMetricsF fm(vf);
+    for (const auto& kv : *scene.routes) {
+      const core::CanvasSignalState* sig = scene.model->FindSignal(kv.first);
+      if (!sig || !sig->simulation_value_visible ||
+          kv.second.points.size() < 2) {
+        continue;
+      }
+      const auto& pts = kv.second.points;
+      const localroute::Point& mid = pts[pts.size() / 2];
+      const QPointF sp = scene.camera.WorldToScreen(mid);
+      const std::string text_str =
+          core::PortValueStateDisplayText(sig->value_state, sig->value_text);
+      const QString text =
+          QString::fromUtf8(text_str.data(), static_cast<int>(text_str.size()));
+      const double w = std::max(54.0, fm.horizontalAdvance(text) + 14.0);
+      const QRectF bubble(sp.x() + 6.0, sp.y() + 6.0, w, 20.0);
+      const bool muted = core::PortValueStateIsMuted(sig->value_state);
+      QFont row_font = vf;
+      row_font.setItalic(muted);
+      painter.setFont(row_font);
+      painter.setPen(QPen(QColor(148, 163, 184), 1.0));
+      painter.setBrush(QColor(255, 255, 255, 245));
+      painter.drawRoundedRect(bubble, 4.0, 4.0);
+      painter.setPen(muted ? QColor(100, 116, 139) : QColor(30, 41, 59));
+      painter.drawText(bubble.adjusted(6.0, 0.0, -6.0, 0.0),
+                       Qt::AlignVCenter | Qt::AlignLeft, text);
+    }
+  }
   if (!scene.selection || !scene.blocks ||
       scene.selection->selected_blocks().empty()) {
     return;

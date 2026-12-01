@@ -720,6 +720,104 @@ int main(int argc, char* argv[]) {
               "ModelSerializer must reject corrupt JSON");
     }
 
+    // 17) Stage 4: 14-state PortValueState, 13-slot SampleTimePalette presets,
+    //     refresh interval config & multi-domain serializer fields.
+    {
+      using PVS = canvas::core::PortValueState;
+      const std::array<PVS, 14> all_states = {{
+          PVS::kNoData, PVS::kGround, PVS::kAction, PVS::kFunctionCall,
+          PVS::kNotADataSignal, PVS::kMatrix, PVS::kEllipsis,
+          PVS::kClickToAddSignals, PVS::kEmpty, PVS::kInaccessible,
+          PVS::kNotUsed, PVS::kRemoved, PVS::kOptimized, PVS::kUnavailable,
+      }};
+      for (PVS st : all_states) {
+        const std::string txt =
+            canvas::core::PortValueStateDisplayText(st, "[3x3]");
+        if (st == PVS::kEmpty) {
+          Require(txt.empty(), "kEmpty PortValueState must format as empty");
+        } else {
+          Require(!txt.empty(),
+                  "Non-empty PortValueState must return label text");
+        }
+      }
+      Require(canvas::core::PortValueStateDisplayText(PVS::kAction, "") ==
+                  "action" &&
+              canvas::core::PortValueStateDisplayText(
+                  PVS::kClickToAddSignals, "") == "click to add signals" &&
+              canvas::core::PortValueStateIsMuted(PVS::kInaccessible) &&
+              canvas::core::PortValueStateIsMuted(PVS::kOptimized) &&
+              !canvas::core::PortValueStateIsMuted(PVS::kAction),
+              "14-state PortValueStateDisplayText / IsMuted mismatch");
+
+      const auto classic =
+          canvas::core::SampleTimePalette::ForPreset("classic");
+      const auto cb =
+          canvas::core::SampleTimePalette::ForPreset("color_blind_accessible");
+      Require(classic.discrete_1 != cb.discrete_1 &&
+                  classic.discrete_2 != cb.discrete_2 &&
+                  classic.triggered != cb.triggered,
+              "Color-blind accessible preset must override sample time slots");
+      const std::array<const char*, 13> codes = {{
+          "Cont", "FiM", "D1", "D2", "D3", "D4", "D5", "A1", "IE", "Inf", "M1",
+          "U1", "Trig",
+      }};
+      for (const char* code : codes) {
+        Require(canvas::core::ResolveSampleTimeColor(code, cb) != 0,
+                "ResolveSampleTimeColor must resolve all 13 canonical slots");
+      }
+
+      QTemporaryDir cfg_dir;
+      Require(cfg_dir.isValid(), "Stage 4 ConfigService dir failed");
+      canvas::core::ConfigService svc;
+      canvas::core::InteractionConfig ic;
+      ic.port_value_refresh_interval_ms = 750;
+      svc.SetInteraction(ic);
+      const QString ic_path =
+          cfg_dir.filePath(QStringLiteral("InteractionConfig.json"));
+      Require(svc.SaveInteractionFile(ic_path),
+              "SaveInteractionFile for Stage 4 failed");
+      canvas::core::ConfigService svc2;
+      Require(svc2.LoadFromDirectory(cfg_dir.path()) &&
+                  svc2.interaction().port_value_refresh_interval_ms == 750,
+              "port_value_refresh_interval_ms must round-trip through JSON");
+
+      canvas::core::SerializedProject s4_proj;
+      canvas::core::SerializedPage pg;
+      pg.page_id = 0;
+      localroute::Block pb{1, {0.0, 0.0, 80.0, 50.0}, {
+                                  {100, 0.0, 0.5, localroute::kLeft},
+                                  {200, 1.0, 0.5, localroute::kRight},
+                              }};
+      pg.blocks.push_back(pb);
+      auto& pvis = pg.model.EnsureBlock(1, "MultiDom");
+      pvis.domain = canvas::core::PhysicalDomain::kElectrical;
+      pvis.secondary_domain = canvas::core::PhysicalDomain::kMechanical;
+      pvis.physical_signal_pins[200] = true;
+      pg.conns.push_back({10, 1, 200, 1, 100});
+      auto& svis = pg.model.EnsureSignal(10);
+      svis.selected_bus_leaves = {"pos", "vel"};
+      svis.show_only_selected_leaves = true;
+      s4_proj.pages.push_back(std::move(pg));
+
+      const QByteArray bytes =
+          canvas::core::ModelSerializer::SerializeToBytes(s4_proj);
+      canvas::core::SerializedProject s4_loaded;
+      std::string err;
+      Require(canvas::core::ModelSerializer::DeserializeFromBytes(
+                  bytes, &s4_loaded, &err) &&
+                  s4_loaded.pages.size() == 1,
+              "Stage 4 ModelSerializer deserialize failed");
+      const auto* l_blk = s4_loaded.pages[0].model.FindBlock(1);
+      const auto* l_sig = s4_loaded.pages[0].model.FindSignal(10);
+      Require(l_blk &&
+                  l_blk->secondary_domain ==
+                      canvas::core::PhysicalDomain::kMechanical &&
+                  l_blk->physical_signal_pins.at(200) &&
+                  l_sig && l_sig->show_only_selected_leaves &&
+                  l_sig->selected_bus_leaves.count("vel") == 1,
+              "Stage 4 ModelSerializer fields failed round-trip");
+    }
+
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;
     return 0;
   } catch (const std::exception& e) {

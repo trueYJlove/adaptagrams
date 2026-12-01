@@ -105,8 +105,21 @@ enum class PortValueState {
   kGround,
   kAction,
   kFunctionCall,
+  kNotADataSignal,
   kMatrix,
+  kEllipsis,
+  kClickToAddSignals,
+  kEmpty,
+  kInaccessible,
+  kNotUsed,
+  kRemoved,
+  kOptimized,
+  kUnavailable,
 };
+
+std::string PortValueStateDisplayText(PortValueState state,
+                                      const std::string& value_text);
+bool PortValueStateIsMuted(PortValueState state);
 
 enum class CanvasAnnotationKind { kArea, kMarkup, kNote, kImage };
 
@@ -147,6 +160,8 @@ struct CanvasBlockState {
   std::uint32_t shadow_color = 0;
   std::uint32_t bus_port_color = 0xFF0072BD;
   PhysicalDomain domain = PhysicalDomain::kNone;
+  PhysicalDomain secondary_domain = PhysicalDomain::kNone;
+  std::unordered_map<localroute::Id, bool> physical_signal_pins;
   NamePlacement name_placement = NamePlacement::kBelow;
   PortLabelMode port_label_mode = PortLabelMode::kFromPortIcon;
   int quarter_turns = 0;
@@ -186,6 +201,8 @@ struct CanvasSignalState {
   std::string sample_time;
   std::string value_text;
   std::vector<std::pair<std::string, std::string>> bus_leaf_values;
+  std::unordered_set<std::string> selected_bus_leaves;
+  bool show_only_selected_leaves = false;
   std::vector<std::pair<std::string, double>> extra_labels;
   double label_t = 0.5;
   double label_dx = 0.0;

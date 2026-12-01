@@ -35,6 +35,7 @@ struct RenderSceneSnapshot {
   int nesting_depth = 0;
   bool physical_domains_color_enabled = true;
   bool compilation_visual_preview_enabled = false;
+  bool simulation_visual_preview_enabled = false;
   std::function<void(QPainter&)> tool_overlay_callback;
 };
 

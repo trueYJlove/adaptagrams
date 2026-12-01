@@ -1258,7 +1258,8 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
             s->name.empty() ? QString("Signal #%1").arg(badge_hit.object_id)
                             : QString::fromUtf8(s->name.c_str()),
             QString::fromUtf8(s->value_text.c_str()), s->bus_leaf_values,
-            event->pos(), rect());
+            event->pos(), rect(), s->selected_bus_leaves,
+            s->show_only_selected_leaves);
         return;
       }
     }
@@ -1736,6 +1737,10 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     highlighted_conns_.clear();
     selected_dangling_ids_.clear();
     highlighted_conns_.insert(hit_cid);
+    if (simulation_visual_preview_enabled_) {
+      CanvasSignalState& s = canvas_model_.EnsureSignal(hit_cid);
+      s.simulation_value_visible = !s.simulation_value_visible;
+    }
     SyncActionBarOverlay();
     update();
     emit SelectionChanged();
@@ -3298,6 +3303,10 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
   if (ctrl && !shift && event->key() == Qt::Key_U &&
       selected_blocks_.size() == 1) {
     (void)LookUnderMask(*selected_blocks_.begin());
+    return;
+  }
+  if (ctrl && !shift && !alt && event->key() == Qt::Key_J) {
+    OpenTimingLegendDialog();
     return;
   }
   if (ctrl && event->key() == Qt::Key_BracketLeft) {

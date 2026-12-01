@@ -306,6 +306,66 @@ int main(int argc, char* argv[]) {
               "Content preview must render cleanly and suppress on mask or depth");
     }
 
+    // 9) Multi-domain split borders, off-mode black wires + o/triangle ports,
+    //    and 14-state PortValue labels.
+    {
+      canvas::render::RenderPipeline pipeline;
+      pipeline.AddDefaultPasses();
+      std::unordered_map<localroute::Id, localroute::Block> blocks;
+      blocks[1] = {1, {20.0, 40.0, 120.0, 100.0}, {
+                          {100, 0.0, 0.5, localroute::kLeft},
+                          {200, 1.0, 0.5, localroute::kRight},
+                      }};
+      blocks[2] = {2, {180.0, 40.0, 260.0, 100.0}, {
+                          {100, 0.0, 0.5, localroute::kLeft},
+                      }};
+      std::unordered_map<localroute::Id, localroute::Conn> conns;
+      conns[1] = {1, 1, 200, 2, 100};
+      std::unordered_map<localroute::Id, localroute::Route> routes;
+      routes[1] = {localroute::Status::kValid,
+                   {{120.0, 70.0}, {180.0, 70.0}},
+                   false};
+
+      canvas::core::CanvasModel model;
+      auto& b1 = model.EnsureBlock(1, "Conv");
+      b1.kind = canvas::core::BlockKind::kPhysicalComponent;
+      b1.domain = canvas::core::PhysicalDomain::kElectrical;
+      b1.secondary_domain = canvas::core::PhysicalDomain::kMechanical;
+      b1.physical_signal_pins[200] = true;
+      auto& b2 = model.EnsureBlock(2, "Load");
+      b2.kind = canvas::core::BlockKind::kPhysicalComponent;
+      b2.domain = canvas::core::PhysicalDomain::kMechanical;
+
+      auto& sig = model.EnsureSignal(1);
+      sig.type = canvas::core::SignalType::kPhysical;
+      sig.domain = canvas::core::PhysicalDomain::kElectrical;
+      sig.simulation_value_visible = true;
+      sig.value_state = canvas::core::PortValueState::kAction;
+
+      canvas::render::RenderSceneSnapshot scene;
+      scene.blocks = &blocks;
+      scene.conns = &conns;
+      scene.routes = &routes;
+      scene.model = &model;
+      scene.physical_domains_color_enabled = true;
+      scene.compilation_visual_preview_enabled = true;
+      scene.simulation_visual_preview_enabled = true;
+      const QImage multi_on = pipeline.RenderToImage(scene, 300, 140, 1.0);
+      Require(multi_on.pixelColor(45, 40).blue() >
+                  multi_on.pixelColor(45, 40).green(),
+              "Left half of multi-domain block must use electrical blue");
+      Require(multi_on.pixelColor(100, 40).green() >
+                  multi_on.pixelColor(100, 40).red(),
+              "Right half of multi-domain block must use mechanical green");
+
+      scene.physical_domains_color_enabled = false;
+      const QImage multi_off = pipeline.RenderToImage(scene, 300, 140, 1.0);
+      const QColor wire_off = multi_off.pixelColor(150, 70);
+      Require(wire_off.red() < 40 && wire_off.green() < 40 &&
+                  wire_off.blue() < 40 && multi_on != multi_off,
+              "Disabled physical domain overlay must fall back to black wires");
+    }
+
     std::cout << "VISUAL_GOLDEN_TESTS_PASS" << std::endl;
     return 0;
   } catch (const std::exception& e) {
