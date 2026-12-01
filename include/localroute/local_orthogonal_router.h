@@ -29,6 +29,8 @@ class LocalOrthogonalRouter {
   void MoveBlock(Id id, double dx, double dy);
   std::vector<Id> RerouteAffected(const std::vector<Id>& moved,
                                   bool settled = false);
+  std::vector<Id> RerouteConnectors(const std::vector<Id>& conn_ids,
+                                    bool settled = false);
   void RouteAllParallel(unsigned threads = 0);
   void RouteConnector(Id id);
   void MarkConnector(Id id);

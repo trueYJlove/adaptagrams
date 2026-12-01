@@ -5,6 +5,8 @@
 #include <QListWidget>
 #include <QString>
 
+#include "canvas_model.h"
+
 struct BlockTemplate {
   QString name;
   double width = 100.0;
@@ -13,6 +15,10 @@ struct BlockTemplate {
   int right_pins = 1;
   int top_pins = 0;
   int bottom_pins = 0;
+  BlockShape shape = BlockShape::kStandardRect;
+  QString block_name;
+  QString main_parameter;
+  SimscapeDomain domain = SimscapeDomain::kNone;
 };
 
 inline constexpr char kBlockTemplateMime[] = "application/x-localroute-block";

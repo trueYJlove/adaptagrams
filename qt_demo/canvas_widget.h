@@ -3,21 +3,34 @@
 
 #include <QElapsedTimer>
 #include <QLineF>
+#include <QPixmap>
 #include <QPointF>
 #include <QRectF>
+#include <QString>
 #include <QTimer>
+#include <QUndoStack>
 #include <QWidget>
 #include <array>
 #include <cstddef>
 #include <deque>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
+#include "canvas_commands.h"
+#include "canvas_geometry.h"
+#include "canvas_model.h"
+#include "canvas_overlays.h"
+#include "interaction_config.h"
 #include "library_widget.h"
 #include "localroute/async_local_router.h"
 #include "localroute/local_orthogonal_router.h"
+
+class QLineEdit;
+class QPlainTextEdit;
 
 class CanvasWidget : public QWidget {
   Q_OBJECT
@@ -28,27 +41,92 @@ class CanvasWidget : public QWidget {
   explicit CanvasWidget(QWidget* parent = nullptr);
   ~CanvasWidget() override;
 
+  // Topology & presets
   void LoadTopology(unsigned block_count);
   void LoadPresetParallelBundle();
   void LoadPresetCascade();
+  void LoadPresetSimulinkShowcase();
+
+  // Settings & debug visual-state toggles (no solver fabrication)
   void SetRouteMode(RouteMode mode);
   void SetEnableChannelNudging(bool enabled);
   void SetHighlightFallback(bool enabled);
+  void SetCompilationVisualPreviewEnabled(bool enabled);
+  void SetSimulationVisualPreviewEnabled(bool enabled);
+  void SetWideLinesPreviewEnabled(bool enabled);
+  void SetSampleTimeTextPreviewEnabled(bool enabled);
+  void SetLogAndTestpointOverlayEnabled(bool enabled);
+  void SetEditTimeDiagnosticsEnabled(bool enabled);
+  void SetSimscapeDomainsColorEnabled(bool enabled);
+  void SetHudVisible(bool visible);
+  bool hud_visible() const { return hud_visible_; }
+  void SetScrollWheelControlsZoom(bool enabled);
+  bool scroll_wheel_controls_zoom() const {
+    return interaction_config_.scroll_wheel_controls_zoom;
+  }
+  void SetMarqueeSelectionPolicy(MarqueeSelectionPolicy policy);
+  MarqueeSelectionPolicy marquee_selection_policy() const {
+    return interaction_config_.block_selection;
+  }
+  void SetCrossStyle(CrossStyle style);
+  CrossStyle cross_style() const { return interaction_config_.cross_style; }
+
+  // Actions
   std::vector<localroute::Id> AutoRouteSelection();
   void RouteAll();
+  void ArrangeSystemAutomatically();
   void FitAll();
+  void FitSelection();
   void ResetLocalView();
   bool ExportViewportSvg(const QString& path) const;
   bool Undo();
   bool Redo();
-  bool can_undo() const { return !undo_stack_.empty(); }
-  bool can_redo() const { return !redo_stack_.empty(); }
-  std::size_t undo_count() const { return undo_stack_.size(); }
-  std::size_t redo_count() const { return redo_stack_.size(); }
+  bool can_undo() const { return undo_stack_ && undo_stack_->canUndo(); }
+  bool can_redo() const { return undo_stack_ && undo_stack_->canRedo(); }
+  std::size_t undo_count() const {
+    return undo_stack_ ? static_cast<std::size_t>(undo_stack_->index()) : 0;
+  }
+  std::size_t redo_count() const {
+    return undo_stack_
+               ? static_cast<std::size_t>(undo_stack_->count() -
+                                          undo_stack_->index())
+               : 0;
+  }
+
+  // Hierarchy navigation
+  bool EnterSubsystem(localroute::Id block_id, bool bypass_mask = false);
+  bool LookUnderMask(localroute::Id block_id);
+  bool NavigateToParent();
+  bool NavigateToPageIndex(int stack_depth);
+  bool NavigateHistoryBack();
+  bool NavigateHistoryForward();
+  std::vector<std::pair<localroute::Id, QString>> BreadcrumbSegments() const;
+  QString hierarchy_breadcrumb() const;
+  std::unique_ptr<localroute::LocalOrthogonalRouter> CloneSubsystemPage(
+      localroute::Id block_id, CanvasModel* out_model, QString* out_name) const;
+  void InstallExternalPage(localroute::LocalOrthogonalRouter router,
+                           CanvasModel model, const QString& page_name);
+
+  // State accessors
   bool is_async_timer_active() const { return async_timer_.isActive(); }
   double zoom() const { return zoom_; }
   QPointF pan_offset() const { return pan_offset_; }
+  bool minimap_visible() const { return minimap_visible_; }
+  bool has_inline_editor() const {
+    return inline_line_edit_ != nullptr || inline_text_edit_ != nullptr ||
+           (quick_insert_popup_ && quick_insert_popup_->isVisible());
+  }
+  bool selection_mode() const { return selection_mode_; }
+  bool format_painter_active() const { return format_painter_active_; }
+  bool trace_mode_active() const { return trace_state_.active; }
+  HintsMode current_hints_mode() const {
+    return hints_panel_ ? hints_panel_->mode() : HintsMode::kMovement;
+  }
+  localroute::Id reference_block_id() const { return reference_block_id_; }
+  const CanvasModel& canvas_model() const { return canvas_model_; }
+  CanvasModel& mutable_canvas_model() { return canvas_model_; }
 
+  // Block & wire mutations
   localroute::Id AddBlockFromTemplate(const BlockTemplate& tmpl,
                                       QPointF world_center);
   localroute::Id SpawnBlockAtCenter(const BlockTemplate& tmpl);
@@ -57,10 +135,27 @@ class CanvasWidget : public QWidget {
   void SetSelectedBlockPorts(int left, int right, int top, int bottom);
   void SetBlockPorts(localroute::Id block_id, int left, int right, int top,
                      int bottom);
+  void ResetBlockPorts(localroute::Id block_id);
   localroute::Id AddWire(localroute::Id src_block, localroute::Id src_pin,
                          localroute::Id dst_block, localroute::Id dst_pin);
   void DeleteSelection();
   void ClearBlockWires(localroute::Id block_id);
+  void CopySelection();
+  void CutSelection();
+  void PasteSelection();
+  void SelectAll();
+  void ClearSelection();
+  void AlignSelection(int alignment);
+  void DistributeSelection(bool horizontal);
+  void MatchSizeSelection(bool match_width, bool match_height);
+  void ToggleCommentOutSelection();
+  void ToggleCommentThroughSelection();
+  void CreateSubsystemFromSelection();
+  void CreateAreaFromSelection();
+  bool HealSignalPair(localroute::Id healing_id);
+
+  // Command application hook (called by CanvasEditCommand)
+  void ApplyEditPayload(const EditPayload& payload, bool is_redo);
 
   unsigned block_count() const { return current_block_count_; }
   unsigned conn_count() const { return current_conn_count_; }
@@ -70,6 +165,9 @@ class CanvasWidget : public QWidget {
   std::size_t selected_block_count() const { return selected_blocks_.size(); }
   bool has_selected_conn() const { return !highlighted_conns_.empty(); }
   std::size_t selected_conn_count() const { return highlighted_conns_.size(); }
+  std::size_t selected_dangling_count() const {
+    return selected_dangling_ids_.size();
+  }
   const localroute::LocalOrthogonalRouter& router_view() const {
     return ActiveView();
   }
@@ -79,6 +177,8 @@ class CanvasWidget : public QWidget {
   double last_paint_ms() const { return paint_time_ms_; }
   std::size_t last_visible_blocks() const { return visible_block_count_; }
   std::size_t last_visible_conns() const { return visible_conn_count_; }
+
+  // Smoke & UI test hooks
   void StepSmokeDrag(const std::vector<localroute::Id>& ids, double dx,
                      double dy);
   bool StepSmokeSegmentDrag(localroute::Id conn_id, std::size_t seg_index,
@@ -88,6 +188,7 @@ class CanvasWidget : public QWidget {
   double StepSmokeUndo(bool* ok_out = nullptr);
   double StepSmokeRedo(bool* ok_out = nullptr);
   void StepSmokeSelectBlocks(const std::vector<localroute::Id>& ids);
+  void StepSmokeSelectConns(const std::vector<localroute::Id>& ids);
   void StepSmokeMousePress(QPointF world_pos, Qt::MouseButton button,
                            Qt::KeyboardModifiers mods = Qt::NoModifier);
   void StepSmokeMouseMove(QPointF world_pos,
@@ -95,22 +196,58 @@ class CanvasWidget : public QWidget {
   void StepSmokeMouseRelease(QPointF world_pos, Qt::MouseButton button,
                              Qt::KeyboardModifiers mods = Qt::NoModifier);
   void StepSmokeKeyPress(int key, Qt::KeyboardModifiers mods = Qt::NoModifier);
+  void StepSmokeKeyRelease(int key,
+                           Qt::KeyboardModifiers mods = Qt::NoModifier);
+  void StepSmokeWheel(QPointF screen_pos, int vertical_delta,
+                      Qt::KeyboardModifiers mods = Qt::NoModifier);
+  void StepSmokeEdgeScrollTick();
+  void StepSmokeDoubleClick(QPointF world_pos,
+                            Qt::KeyboardModifiers mods = Qt::NoModifier);
+  QPointF StepSmokeScreenToWorld(QPointF screen_pos) const;
   void StepSmokeFocusOut();
   void StepSmokeContextMenu(QPointF world_pos);
   bool StepSmokeHitTestWire(QPointF world_pos,
                             localroute::Id* out_conn_id) const;
   localroute::Rect StepSmokeCachedRouteBounds(localroute::Id conn_id) const;
+  std::size_t StepSmokePreserveAlignCount() const {
+    return preserve_align_blocks_.size();
+  }
+  std::size_t StepSmokeDanglingCount() const {
+    return canvas_model_.dangling_signals().size();
+  }
+  std::size_t StepSmokeHealingCount() const {
+    return canvas_model_.healing_pairs().size();
+  }
+  bool StepSmokeHealFirst();
+  void StepSmokeStartFormatPainter(localroute::Id source_block_id);
+  void StepSmokeStartTrace(localroute::Id conn_id, bool to_source);
+  std::size_t StepSmokeAreaCount() const;
+  std::size_t StepSmokeCrossingFadeCount() const {
+    return last_total_gap_fades_;
+  }
+  std::size_t StepSmokeHopCount() const { return last_hop_count_; }
+  void SetSuppressContextMenuPopupForTest(bool suppress) {
+    suppress_context_menu_popup_for_test_ = suppress;
+  }
+  int context_menu_trigger_count() const { return context_menu_trigger_count_; }
 
  signals:
   void StatusChanged();
   void SelectionChanged();
+  void BreadcrumbChanged(const QString& breadcrumb);
+  void OpenSubsystemInNewTabRequested(localroute::Id block_id);
+  void OpenSubsystemInNewWindowRequested(localroute::Id block_id);
+  void ToggleExplorerBarRequested();
+  void ToggleModelBrowserRequested();
 
  protected:
+  bool event(QEvent* event) override;
   void paintEvent(QPaintEvent* event) override;
   void wheelEvent(QWheelEvent* event) override;
   void mousePressEvent(QMouseEvent* event) override;
   void mouseMoveEvent(QMouseEvent* event) override;
   void mouseReleaseEvent(QMouseEvent* event) override;
+  void mouseDoubleClickEvent(QMouseEvent* event) override;
   void keyPressEvent(QKeyEvent* event) override;
   void keyReleaseEvent(QKeyEvent* event) override;
   void focusOutEvent(QFocusEvent* event) override;
@@ -120,9 +257,11 @@ class CanvasWidget : public QWidget {
   void dragLeaveEvent(QDragLeaveEvent* event) override;
   void dropEvent(QDropEvent* event) override;
   void contextMenuEvent(QContextMenuEvent* event) override;
+  bool eventFilter(QObject* watched, QEvent* event) override;
 
  private slots:
   void OnAsyncTick();
+  void OnEdgeScrollTick();
 
  private:
   struct CachedRoute {
@@ -133,6 +272,26 @@ class CanvasWidget : public QWidget {
     localroute::Id dp = 0;
     localroute::Rect bounds{0, 0, 0, 0};
     localroute::Status status = localroute::Status::kPending;
+  };
+
+  struct PageSnapshot {
+    std::unique_ptr<localroute::LocalOrthogonalRouter> router;
+    CanvasModel model;
+    RouteMode mode = RouteMode::kSync;
+    double zoom = 1.0;
+    QPointF pan_offset;
+    std::string name;
+    localroute::Id parent_subsystem_id = 0;
+    localroute::Id next_block_id = 1;
+    localroute::Id next_conn_id = 1;
+    localroute::Id next_annotation_id = 1;
+  };
+
+  struct NavHistoryEntry {
+    std::vector<localroute::Id> stack;
+    localroute::Id page_id = 0;
+    double zoom = 1.0;
+    QPointF pan_offset;
   };
 
   struct VisHSeg {
@@ -158,6 +317,7 @@ class CanvasWidget : public QWidget {
     int start_alpha = 255;
   };
   struct ArrowHead {
+    localroute::Id conn_id = 0;
     double x = 0.0;
     double y = 0.0;
     double dx = 0.0;
@@ -172,13 +332,38 @@ class CanvasWidget : public QWidget {
     localroute::Point world_pos{0.0, 0.0};
   };
 
+  struct BadgeHitRect {
+    enum class Kind {
+      kLogging,
+      kTestPoint,
+      kBreakpoint,
+      kEditTime,
+      kPortValue,
+      kSampleTime
+    };
+    Kind kind = Kind::kLogging;
+    localroute::Id object_id = 0;
+    QRectF screen_rect;
+  };
+
   enum class DragKind {
     kNone,
     kPan,
     kMoveBlocks,
     kRubberBand,
     kWiring,
-    kMoveSegment
+    kMoveSegment,
+    kMoveVertex,
+    kReattachEndpoint,
+    kMinimapPan,
+    kResizeBlock,
+    kRightPress,
+    kMoveArea,
+    kMoveAnnotation,
+    kMoveLabel,
+    kMoveSubsystemPort,
+    kZoomBox,
+    kCreateAreaBox,
   };
 
   struct SmartGuideLine {
@@ -186,41 +371,47 @@ class CanvasWidget : public QWidget {
     double coord = 0.0;
     double span0 = 0.0;
     double span1 = 0.0;
+    bool is_equal_spacing = false;
   };
 
-  struct EditCommand {
-    enum class Kind {
-      kMoveBlocks,
-      kAddItems,
-      kDeleteItems,
-      kUpdatePins,
-      kModifyRoutes,
-    };
-    Kind kind = Kind::kMoveBlocks;
-    std::vector<std::pair<localroute::Id, localroute::Rect>> before_rects;
-    std::vector<std::pair<localroute::Id, localroute::Rect>> after_rects;
-    std::vector<localroute::Block> blocks;
-    std::vector<localroute::Conn> conns;
-    std::vector<std::pair<localroute::Id, localroute::Route>> before_routes;
-    std::vector<std::pair<localroute::Id, localroute::Route>> after_routes;
-    localroute::Id pin_block_id = 0;
-    localroute::Rect old_rect{};
-    localroute::Rect new_rect{};
-    std::vector<localroute::Pin> old_pins;
-    std::vector<localroute::Pin> new_pins;
+  struct SplitTargetPreview {
+    bool active = false;
+    localroute::Id conn_id = 0;
+    std::size_t seg_index = 0;
+    bool horizontal_flow = true;
+    int target_turns = 0;
   };
 
+  struct PreconnectPreview {
+    bool active = false;
+    localroute::Id moving_pin_id = 0;
+    localroute::Id peer_block_id = 0;
+    localroute::Id peer_pin_id = 0;
+    bool moving_is_source = true;
+    localroute::Point p_moving;
+    localroute::Point p_peer;
+  };
+
+  struct BranchTargetHit {
+    bool valid = false;
+    localroute::Id conn_id = 0;
+    localroute::Id src_block = 0;
+    localroute::Id src_pin = 0;
+    localroute::Point point{0.0, 0.0};
+  };
+
+  // Core lifecycle & cache helpers (canvas_widget.cc)
   const localroute::LocalOrthogonalRouter& ActiveView() const;
   void ResetCanvasStateForLoad();
   void InstallInitialRouter(localroute::LocalOrthogonalRouter initial);
   bool SafePollAsync(std::size_t max_results,
                      std::vector<localroute::Id>* updated_ids,
                      std::size_t* polled_count = nullptr);
-  void PushUndoCommand(EditCommand cmd);
-  void FinishBlockDrag();
-  void FinishSegmentDrag();
-  void CommitActiveDrag();
-  void CancelActiveDrag();
+  void PushEditPayload(EditPayload payload, const QString& text = QString(),
+                       bool already_applied = true);
+  void EnsureAsyncTimerRunning();
+  void RestoreRoutesBatch(
+      const std::vector<std::pair<localroute::Id, localroute::Route>>& routes);
   void ApplyBlockMovesDelta(
       const std::vector<std::pair<localroute::Id, localroute::Rect>>& moves);
   void AddBlockIncremental(localroute::Block blk);
@@ -235,9 +426,6 @@ class CanvasWidget : public QWidget {
       const std::unordered_map<localroute::Id, localroute::Block>& blocks,
       const std::unordered_map<localroute::Id, localroute::Route>& routes,
       CachedRoute* entry);
-  void EnsureAsyncTimerRunning();
-  void RestoreRoutesBatch(
-      const std::vector<std::pair<localroute::Id, localroute::Route>>& routes);
   void RebuildRouteCache();
   void AddPinConnectionRef(localroute::Id block_id, localroute::Id pin_id);
   void RemovePinConnectionRef(localroute::Id block_id, localroute::Id pin_id);
@@ -247,30 +435,187 @@ class CanvasWidget : public QWidget {
   void UpdateRouteBoundsFromBlock(localroute::Id block_id);
   void RecordRouteSample(double ms);
   void UpdateViewportPriority();
+
+  // Navigation (canvas_navigation.cc)
   localroute::Rect WorldViewportRect() const;
   QPointF ScreenToWorld(const QPointF& p) const;
   QPointF WorldToScreen(const QPointF& p) const;
+  void ZoomAt(const QPointF& screen_anchor, double factor);
+  void ZoomByKeyboard(double factor);
+  void ScrollBy(const QPointF& screen_delta);
+  bool ContentsExceedViewport() const;
+  QRectF MinimapRect() const;
+  void PanViewportCenterTo(const QPointF& world_point);
+  void FocusNextBlock(Qt::Key direction);
+  void ToggleFocusedBlockSelection();
+  void MoveSelectionBy(double dx, double dy);
+  void SaveCurrentPage();
+  void ActivatePage(const PageSnapshot& snapshot);
+  void PushNavHistory();
+  QString BuildBreadcrumb() const;
+
+  // Hit testing (canvas_hit_test.cc)
   localroute::Id HitTestBlock(const QPointF& world_pos) const;
-  PinHit HitTestPin(const QPointF& screen_pos, double max_px = 12.0) const;
+  PinHit HitTestPin(const QPointF& screen_pos, double max_px = 8.0) const;
   bool HitTestWire(const QPointF& screen_pos,
                    localroute::Id* out_conn_id) const;
   bool HitTestWireSegment(const QPointF& screen_pos,
                           localroute::Id* out_conn_id,
                           std::size_t* out_seg_index,
                           bool* out_is_vertical) const;
+  bool HitTestWireVertex(const QPointF& screen_pos, localroute::Id* out_conn_id,
+                         std::size_t* out_vertex_index) const;
+  bool HitTestSelectedWireEndpoint(const QPointF& screen_pos,
+                                   localroute::Id* out_conn_id,
+                                   bool* out_is_start) const;
+  bool HitTestResizeHandle(const QPointF& screen_pos, localroute::Id* block_id,
+                           int* corner) const;
+  bool HitTestMultiSelectBorder(const QPointF& screen_pos) const;
+  bool HitTestDanglingEndpoint(const QPointF& screen_pos,
+                               localroute::Id* out_dangling_id) const;
+  bool HitTestDanglingSignal(const QPointF& screen_pos,
+                             localroute::Id* out_dangling_id) const;
+  void SyncAttachedDanglingSignals();
+  bool HitTestSubsystemEdge(const QPointF& screen_pos,
+                            localroute::Id* out_block_id,
+                            canvas_geometry::PinSide* out_side,
+                            double* out_fraction) const;
+  bool HitTestMultiInputDynamicEdge(const QPointF& screen_pos,
+                                    localroute::Id* out_block_id) const;
+  localroute::Id HitTestAreaGrip(const QPointF& screen_pos,
+                                 int* out_edge = nullptr) const;
+  localroute::Id HitTestAnnotation(const QPointF& world_pos,
+                                   bool include_areas = false) const;
+  bool HitTestBlockNameLabel(const QPointF& screen_pos,
+                             localroute::Id* out_block_id) const;
+  bool HitTestSignalLabel(const QPointF& screen_pos,
+                          localroute::Id* out_conn_id) const;
+  bool HitTestBadge(const QPointF& screen_pos, BadgeHitRect* out_hit) const;
+
+  // Snapping, Preserve Alignment, Split & Preconnect (canvas_snapping.cc)
+  void ComputeBlockDragSnapping(double* dx, double* dy, bool skip_guides,
+                                bool preserve_alignment);
+  void ComputePreserveAlignmentBaseline(localroute::Id block_id);
+  void UpdatePreserveAlignmentMoves(
+      double dx, double dy,
+      std::vector<std::pair<localroute::Id, localroute::Rect>>* moves);
+  void UpdateSplitAndPreconnectPreview(const localroute::Rect& raw_rect);
+  bool CommitSplitOnWireIfActive(localroute::Id block_id, EditPayload* cmd);
+  bool CommitPreconnectIfActive(localroute::Id block_id, EditPayload* cmd);
+
+  // Wiring, 4 Branch Gestures, Segment/Vertex Edit & Healing (canvas_wiring.cc)
+  bool IsPinConnected(localroute::Id block_id, localroute::Id pin_id) const;
+  bool ArePinsCompatible(const PinHit& a, const PinHit& b) const;
+  std::vector<PinHit> CollectCompatiblePortTargets(const PinHit& source) const;
+  BranchTargetHit FindBranchWireTarget(const QPointF& screen_pos) const;
+  void StartPortClickConnect(const PinHit& pin);
+  void CancelPortClickConnect();
+  bool TryAutoConnectBlocks(localroute::Id target_block_id);
+  bool TryBranchToTargetBlock(localroute::Id conn_id,
+                              localroute::Id target_block_id);
+  void CleanupDegenerateSolderJoints(localroute::Id src_block,
+                                     localroute::Id src_pin);
+  void UpdateOrthogonalSegmentDrag(const QPointF& screen_pos,
+                                   Qt::KeyboardModifiers modifiers);
+  void UpdateVertexDiagonalDrag(const QPointF& screen_pos,
+                                Qt::KeyboardModifiers modifiers);
+  void UpdateReattachEndpointDrag(const QPointF& screen_pos);
+  void FinishReattachEndpointDrag(const QPointF& screen_pos);
+  void FinishVertexDrag();
+  void FinishSegmentDrag();
+  CanvasDanglingSignal MakeDanglingSignal(const localroute::Conn& conn,
+                                          bool attached_is_source,
+                                          bool healing_prompt);
+  void CreateDanglingFromDrag(const PinHit& src, const QPointF& end_world);
+  void DisconnectBoundaryWiresForShift();
+  void CreateHealingPairsForDeletedBlock(
+      localroute::Id block_id, const std::vector<localroute::Conn>& conns,
+      EditPayload* cmd);
+  void FinishBlockDrag();
+  void FinishBlockResize();
+  void UpdateBlockResize(const QPointF& screen_pos,
+                         Qt::KeyboardModifiers modifiers);
+  void TransformSelectedBlock(bool clockwise, bool flip_horizontal);
+  void CaptureInternalDragRoutes();
+  std::vector<localroute::Id> BoundaryDragConnectors() const;
+  void RestoreInternalDragRoutes(double dx, double dy,
+                                 std::vector<localroute::Id>* restored_ids);
+  void CommitActiveDrag();
+  void CancelActiveDrag();
+
+  // Overlays, Trace, Format Painter & Context Menus (canvas_events.cc)
+  void LayoutOverlayWidgets();
+  void SyncActionBarOverlay();
+  void SetHintsMode(HintsMode mode);
+  void HandleActionBarCommand(const QString& action_id,
+                              const QPoint& global_pos);
+  void StartFormatPainter(localroute::Id source_block_id);
+  void ApplyFormatPainterToBlock(localroute::Id target_block_id);
+  void ExitFormatPainter();
+  void StartSignalTrace(localroute::Id conn_id, bool to_source);
+  void StepSignalTrace(bool forward);
+  void CycleTraceCandidate(int delta);
+  void ClearSignalTrace();
+  void ConvertWireToGotoFrom(localroute::Id conn_id);
+  void AddSubsystemEdgePort(localroute::Id block_id,
+                            canvas_geometry::PinSide side, double fraction);
+  void UpdateSubsystemPortMove(const QPointF& screen_pos);
+  void FinishSubsystemPortMove();
+  void UpdateEdgeScrollTimer(const QPointF& screen_pos,
+                             Qt::KeyboardModifiers modifiers,
+                             Qt::MouseButtons buttons);
+  void UpdateIdleCursor(const QPointF& pos, Qt::KeyboardModifiers mods);
+  void ShowBreakpointsDialog();
+  void StepDebugSimulation(bool step_in);
+  void ShowViewmarksMenu(const QPoint& global_pos);
+  void ShowBusDuplicateMenu(const QPoint& global_pos, localroute::Id src_id,
+                            const QPointF& drop_world);
+
+  // Inline editing & Quick Insert (canvas_inline_editor.cc)
+  void BeginInlineEdit(EditPayload::TextTarget target, localroute::Id object_id,
+                       const QPointF& screen_position,
+                       const std::string& current_text, bool multiline = false);
+  void BeginQuickInsert(const QPointF& screen_position,
+                        localroute::Id dangling_id = 0);
+  void CommitInlineEdit();
+  void CancelInlineEdit();
+  void ApplyTextEdit(const EditPayload& command, bool use_new_text);
+
+  // Rendering helpers (canvas_renderer.cc)
+  void DrawLayer1Areas(QPainter* painter, const localroute::Rect& vp);
+  void DrawLayer2Signals(QPainter* painter, const localroute::Rect& vp);
+  void DrawLayer3BlocksAndAnnotations(QPainter* painter,
+                                      const localroute::Rect& vp);
+  void DrawLayer4Previews(QPainter* painter);
+  void DrawLayer5ScreenOverlays(QPainter* painter);
   void DrawHud(QPainter* painter);
 
+  // Router & visual mode state
   RouteMode mode_ = RouteMode::kSync;
+  InteractionConfig interaction_config_;
+  CanvasModel canvas_model_;
+  std::unordered_map<localroute::Id, QPixmap> content_preview_cache_;
+  bool compilation_visual_preview_enabled_ = false;
+  bool simulation_visual_preview_enabled_ = false;
+  bool wide_lines_preview_enabled_ = true;
+  bool sample_time_text_preview_enabled_ = true;
+  bool log_testpoint_overlay_enabled_ = true;
+  bool edit_time_diagnostics_enabled_ = true;
+  bool simscape_domains_color_enabled_ = true;
+  bool hud_visible_ = false;
   bool channel_nudging_ = true;
   bool highlight_fallback_ = false;
   unsigned current_block_count_ = 0;
   unsigned current_conn_count_ = 0;
   localroute::Id next_block_id_ = 1;
   localroute::Id next_conn_id_ = 1;
+  localroute::Id next_annotation_id_ = 1;
+  localroute::Id next_healing_id_ = 1;
   localroute::Rect world_bounds_{-400, -300, 400, 300};
 
   std::unique_ptr<localroute::LocalOrthogonalRouter> sync_router_;
   std::unique_ptr<localroute::AsyncLocalRouter> async_router_;
+  QUndoStack* undo_stack_ = nullptr;
 
   std::vector<CachedRoute> route_cache_;
   std::unordered_map<localroute::Id, std::size_t> route_cache_index_;
@@ -278,13 +623,16 @@ class CanvasWidget : public QWidget {
       connected_pins_by_block_;
   std::array<std::size_t, 4> status_counts_{};
 
-  // Reusable per-frame render scratch buffers to avoid heap churn.
+  // Reusable per-frame render scratch buffers
   std::vector<VisHSeg> vis_h_;
   std::vector<VisVSeg> vis_v_;
   std::array<std::vector<GapFadeCap>, 6> gap_fades_;
   std::vector<double> cross_ys_;
   std::array<std::array<std::vector<QLineF>, 3>, 4> gap_tiers_;
   std::vector<ArrowHead> arrows_;
+  std::vector<BadgeHitRect> badge_hit_rects_;
+  std::size_t last_total_gap_fades_ = 0;
+  std::size_t last_hop_count_ = 0;
 
   double zoom_ = 1.0;
   QPointF pan_offset_{40.0, 40.0};
@@ -292,17 +640,113 @@ class CanvasWidget : public QWidget {
   DragKind drag_kind_ = DragKind::kNone;
   Qt::MouseButton pan_button_ = Qt::NoButton;
   bool space_pressed_ = false;
+  bool space_gesture_consumed_ = false;
+  bool shift_at_press_ = false;
+  int axis_lock_ = 0;
+  double snapped_lock_x_ = 0.0;
+  double snapped_lock_y_ = 0.0;
+  bool has_snap_x_lock_ = false;
+  bool has_snap_y_lock_ = false;
+  bool minimap_visible_ = false;
+  bool selection_mode_ = false;
+  bool marquee_additive_ = false;
+  bool has_empty_box_cue_ = false;
+  QRectF minimap_screen_rect_;
+  QRectF empty_box_cue_screen_rect_;
+  localroute::Rect empty_box_world_rect_{};
+  localroute::Id active_healing_id_ = 0;
+  QRectF healing_prompt_screen_rect_;
+  localroute::Id focused_block_id_ = 0;
   QPointF last_mouse_pos_;
+  QPointF last_paste_cursor_pos_{-1e9, -1e9};
   QPointF drag_start_world_;
   QPointF drag_current_world_;
-  std::unordered_set<localroute::Id> selected_blocks_;
-  std::unordered_map<localroute::Id, localroute::Rect> drag_initial_rects_;
-  std::unordered_set<localroute::Id> highlighted_conns_;
 
-  // Segment drag, Ctrl+Drag duplicate, & Smart Guides state
+  // Selection & hover
+  std::unordered_set<localroute::Id> selected_blocks_;
+  localroute::Id reference_block_id_ = 0;
+  localroute::Id hover_block_id_ = 0;
+  localroute::Id hover_area_id_ = 0;
+  int hover_area_edge_ = -1;
+  localroute::Id selected_area_id_ = 0;
+  localroute::Id active_annotation_id_ = 0;
+  localroute::Rect annotation_drag_initial_rect_{};
+  std::unordered_set<localroute::Id> highlighted_conns_;
+  std::unordered_set<localroute::Id> selected_dangling_ids_;
+  localroute::Id click_selected_candidate_block_ = 0;
+  qint64 click_selected_time_ms_ = -10000;
+
+  // Block drag, Preserve Alignment, Split & Preconnect state
+  std::unordered_map<localroute::Id, localroute::Rect> drag_initial_rects_;
+  std::vector<std::pair<localroute::Id, localroute::Route>>
+      drag_initial_routes_;
+  std::unordered_map<localroute::Id, localroute::Rect> preserve_align_blocks_;
+  std::unordered_set<localroute::Id> preserve_align_conns_;
+  SplitTargetPreview split_preview_;
+  PreconnectPreview preconnect_preview_;
+
+  // Resize state
+  localroute::Id resize_block_id_ = 0;
+  int resize_corner_ = 0;
+  localroute::Rect resize_initial_rect_{};
+  std::vector<localroute::Pin> resize_initial_pins_;
+  std::vector<std::pair<localroute::Id, localroute::Route>>
+      resize_before_routes_;
+
+  // Shift-detach / duplicate state
+  bool drag_duplicate_ = false;
+  bool shift_disconnect_performed_ = false;
+  std::vector<localroute::Conn> shift_disconnected_conns_;
+  std::vector<std::pair<localroute::Id, CanvasSignalState>>
+      shift_signal_visuals_;
+  std::vector<CanvasDanglingSignal> shift_dangling_signals_;
+
+  // Inline editors & overlay widgets
+  EditPayload::TextTarget inline_edit_target_ = EditPayload::TextTarget::kNone;
+  localroute::Id inline_edit_object_id_ = 0;
+  std::string inline_edit_original_text_;
+  localroute::Id quick_insert_dangling_id_ = 0;
+  QPointF quick_insert_screen_position_;
+  qint64 quick_insert_last_press_ms_ = -10000;
+  bool inline_edit_multiline_ = false;
+  QLineEdit* inline_line_edit_ = nullptr;
+  QPlainTextEdit* inline_text_edit_ = nullptr;
+
+  QuickInsertPopup* quick_insert_popup_ = nullptr;
+  HintsPanelWidget* hints_panel_ = nullptr;
+  EditorPaletteWidget* editor_palette_ = nullptr;
+  TraceNavBarWidget* trace_nav_bar_ = nullptr;
+  FloatingActionBarWidget* action_bar_ = nullptr;
+  EditTimeCardPopup* edit_time_popup_ = nullptr;
+  PortValuePopover* port_value_popover_ = nullptr;
+  QPushButton* explorer_toggle_pill_ = nullptr;
+  QPushButton* browser_toggle_pill_ = nullptr;
+  QPushButton* data_badge_pill_ = nullptr;
+  QPushButton* perspectives_pill_ = nullptr;
+  PaletteTool palette_tool_ = PaletteTool::kPointer;
+
+  // Format painter & Trace state
+  bool format_painter_active_ = false;
+  CanvasBlockState format_painter_source_;
+  TraceState trace_state_;
+  localroute::Id bp_highlight_conn_id_ = 0;
+
+  // Right-press & clipboard
+  QPointF right_press_screen_;
+  QPointF right_press_world_;
+  localroute::Id right_target_block_id_ = 0;
+  localroute::Id right_target_conn_id_ = 0;
+  EditPayload clipboard_command_;
+  QPointF clipboard_anchor_world_;
+  std::size_t clipboard_paste_count_ = 0;
+  bool has_clipboard_payload_ = false;
+
+  // Segment / vertex / reattach / label drag state
   localroute::Id drag_seg_conn_id_ = 0;
   std::size_t drag_seg_index_ = 0;
   bool drag_seg_is_vertical_ = false;
+  std::size_t drag_vertex_index_ = 0;
+  bool reattach_is_start_ = false;
   std::vector<std::pair<localroute::Id, localroute::Route>>
       seg_drag_before_routes_;
   std::vector<SmartGuideLine> active_guides_;
@@ -311,19 +755,28 @@ class CanvasWidget : public QWidget {
   QPointF ctrl_press_screen_;
   bool ctrl_click_was_selected_ = false;
   bool has_pending_dup_cmd_ = false;
-  EditCommand pending_dup_cmd_;
+  EditPayload pending_dup_cmd_;
   std::unordered_set<localroute::Id> dup_prev_selected_blocks_;
-  std::deque<EditCommand> undo_stack_;
-  std::deque<EditCommand> redo_stack_;
 
-  // Interactive wiring & library drop ghost state
+  // Port click-connect, branch, multi-input '+' & subsystem port drag state
   PinHit hover_pin_;
   PinHit wire_src_;
+  PinHit click_connect_src_;
+  bool click_connect_active_ = false;
+  std::vector<PinHit> compatible_port_targets_;
+  BranchTargetHit hover_branch_target_;
+  localroute::Id dynamic_plus_block_id_ = 0;
+  localroute::Id move_port_block_id_ = 0;
+  localroute::Id move_port_pin_id_ = 0;
+  std::vector<localroute::Pin> move_port_old_pins_;
   bool has_drop_ghost_ = false;
   BlockTemplate drop_ghost_tmpl_;
   QPointF drop_ghost_world_;
 
+  // Timers & metrics
   QTimer async_timer_;
+  QTimer edge_scroll_timer_;
+  QTimer space_hold_timer_;
   QElapsedTimer fps_clock_;
   std::deque<qint64> frame_timestamps_ms_;
   std::deque<double> route_samples_ms_;
@@ -332,6 +785,22 @@ class CanvasWidget : public QWidget {
   double current_fps_ = 0.0;
   std::size_t visible_block_count_ = 0;
   std::size_t visible_conn_count_ = 0;
+  QPointF edge_scroll_pointer_pos_;
+  Qt::KeyboardModifiers edge_scroll_modifiers_ = Qt::NoModifier;
+  Qt::MouseButtons edge_scroll_buttons_ = Qt::NoButton;
+
+  // Hierarchy & view history
+  std::unordered_map<localroute::Id, std::unique_ptr<PageSnapshot>>
+      saved_pages_;
+  std::vector<localroute::Id> navigation_stack_;
+  std::vector<NavHistoryEntry> nav_history_;
+  int nav_history_index_ = -1;
+  bool restoring_history_ = false;
+  localroute::Id current_page_id_ = 0;
+  localroute::Id exited_subsystem_id_ = 0;
+  std::string current_page_name_ = "Model";
+  bool suppress_context_menu_popup_for_test_ = false;
+  int context_menu_trigger_count_ = 0;
 };
 
 #endif  // LOCALROUTE_QT_DEMO_CANVAS_WIDGET_H_

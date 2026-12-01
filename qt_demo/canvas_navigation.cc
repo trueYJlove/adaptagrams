@@ -1,0 +1,687 @@
+#include <QStringList>
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <utility>
+
+#include "canvas_widget.h"
+
+using namespace canvas_geometry;
+
+void CanvasWidget::FitAll() {
+  RefreshWorldBounds();
+  const double bw = std::max(1.0, world_bounds_.r - world_bounds_.l);
+  const double bh = std::max(1.0, world_bounds_.b - world_bounds_.t);
+  const double pad = std::max(
+      interaction_config_.fit_padding_min_px,
+      std::min(width(), height()) * interaction_config_.fit_padding_fraction);
+  const double vw = std::max(1.0, static_cast<double>(width()) - 2.0 * pad);
+  const double vh = std::max(1.0, static_cast<double>(height()) - 2.0 * pad);
+  zoom_ = std::clamp(std::min(vw / bw, vh / bh),
+                     interaction_config_.minimum_zoom,
+                     interaction_config_.maximum_zoom);
+  const double cx = (world_bounds_.l + world_bounds_.r) * 0.5;
+  const double cy = (world_bounds_.t + world_bounds_.b) * 0.5;
+  pan_offset_ =
+      QPointF(width() * 0.5 - cx * zoom_, height() * 0.5 - cy * zoom_);
+  UpdateViewportPriority();
+  SyncActionBarOverlay();
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::FitSelection() {
+  if (selected_blocks_.empty()) {
+    FitAll();
+    return;
+  }
+  const auto& blocks = ActiveView().all_blocks();
+  localroute::Rect bounds{std::numeric_limits<double>::max(),
+                          std::numeric_limits<double>::max(),
+                          std::numeric_limits<double>::lowest(),
+                          std::numeric_limits<double>::lowest()};
+  bool found = false;
+  for (localroute::Id id : selected_blocks_) {
+    const auto it = blocks.find(id);
+    if (it == blocks.end()) continue;
+    found = true;
+    bounds.l = std::min(bounds.l, it->second.rect.l);
+    bounds.t = std::min(bounds.t, it->second.rect.t);
+    bounds.r = std::max(bounds.r, it->second.rect.r);
+    bounds.b = std::max(bounds.b, it->second.rect.b);
+  }
+  if (!found) {
+    FitAll();
+    return;
+  }
+  const double pad = std::max(
+      interaction_config_.fit_padding_min_px,
+      std::min(width(), height()) * interaction_config_.fit_padding_fraction);
+  const double bw = std::max(1.0, bounds.r - bounds.l);
+  const double bh = std::max(1.0, bounds.b - bounds.t);
+  const double vw = std::max(1.0, static_cast<double>(width()) - 2.0 * pad);
+  const double vh = std::max(1.0, static_cast<double>(height()) - 2.0 * pad);
+  zoom_ = std::clamp(std::min(vw / bw, vh / bh),
+                     interaction_config_.minimum_zoom,
+                     interaction_config_.maximum_zoom);
+  const QPointF center((bounds.l + bounds.r) * 0.5,
+                       (bounds.t + bounds.b) * 0.5);
+  pan_offset_ = QPointF(width() * 0.5 - center.x() * zoom_,
+                        height() * 0.5 - center.y() * zoom_);
+  UpdateViewportPriority();
+  SyncActionBarOverlay();
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::ResetLocalView() {
+  zoom_ = std::clamp(1.0, interaction_config_.minimum_zoom,
+                     interaction_config_.maximum_zoom);
+  const auto& view = ActiveView();
+  const auto& blocks = view.all_blocks();
+  bool has_sel = false;
+  double min_x = std::numeric_limits<double>::max();
+  double min_y = std::numeric_limits<double>::max();
+  double max_x = std::numeric_limits<double>::lowest();
+  double max_y = std::numeric_limits<double>::lowest();
+  for (localroute::Id bid : selected_blocks_) {
+    const auto it = blocks.find(bid);
+    if (it == blocks.end()) continue;
+    has_sel = true;
+    min_x = std::min(min_x, it->second.rect.l);
+    min_y = std::min(min_y, it->second.rect.t);
+    max_x = std::max(max_x, it->second.rect.r);
+    max_y = std::max(max_y, it->second.rect.b);
+  }
+  if (has_sel) {
+    const double cx = (min_x + max_x) * 0.5;
+    const double cy = (min_y + max_y) * 0.5;
+    pan_offset_ =
+        QPointF(width() * 0.5 - cx * zoom_, height() * 0.5 - cy * zoom_);
+  } else if (!blocks.empty()) {
+    RefreshWorldBounds();
+    const double cx = (world_bounds_.l + world_bounds_.r) * 0.5;
+    const double cy = (world_bounds_.t + world_bounds_.b) * 0.5;
+    pan_offset_ =
+        QPointF(width() * 0.5 - cx * zoom_, height() * 0.5 - cy * zoom_);
+  } else {
+    pan_offset_ = QPointF(width() * 0.5, height() * 0.5);
+  }
+  UpdateViewportPriority();
+  SyncActionBarOverlay();
+  update();
+  emit StatusChanged();
+}
+
+localroute::Rect CanvasWidget::WorldViewportRect() const {
+  const QPointF tl = ScreenToWorld(QPointF(0, 0));
+  const QPointF br = ScreenToWorld(QPointF(width(), height()));
+  return {std::min(tl.x(), br.x()), std::min(tl.y(), br.y()),
+          std::max(tl.x(), br.x()), std::max(tl.y(), br.y())};
+}
+
+QPointF CanvasWidget::ScreenToWorld(const QPointF& p) const {
+  return {(p.x() - pan_offset_.x()) / zoom_, (p.y() - pan_offset_.y()) / zoom_};
+}
+
+QPointF CanvasWidget::WorldToScreen(const QPointF& p) const {
+  return {p.x() * zoom_ + pan_offset_.x(), p.y() * zoom_ + pan_offset_.y()};
+}
+
+void CanvasWidget::ZoomAt(const QPointF& screen_anchor, double factor) {
+  if (!std::isfinite(factor) || factor <= 0.0) return;
+  const QPointF world_anchor = ScreenToWorld(screen_anchor);
+  zoom_ = std::clamp(zoom_ * factor, interaction_config_.minimum_zoom,
+                     interaction_config_.maximum_zoom);
+  pan_offset_ = QPointF(screen_anchor.x() - world_anchor.x() * zoom_,
+                        screen_anchor.y() - world_anchor.y() * zoom_);
+  UpdateViewportPriority();
+  SyncActionBarOverlay();
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::ZoomByKeyboard(double factor) {
+  QPointF anchor(width() * 0.5, height() * 0.5);
+  if (!selected_blocks_.empty()) {
+    const auto& blocks = ActiveView().all_blocks();
+    localroute::Rect bounds{};
+    bool initialized = false;
+    for (localroute::Id id : selected_blocks_) {
+      const auto it = blocks.find(id);
+      if (it == blocks.end()) continue;
+      if (!initialized) {
+        bounds = it->second.rect;
+        initialized = true;
+      } else {
+        bounds.l = std::min(bounds.l, it->second.rect.l);
+        bounds.t = std::min(bounds.t, it->second.rect.t);
+        bounds.r = std::max(bounds.r, it->second.rect.r);
+        bounds.b = std::max(bounds.b, it->second.rect.b);
+      }
+    }
+    if (initialized) {
+      anchor = WorldToScreen(
+          QPointF((bounds.l + bounds.r) * 0.5, (bounds.t + bounds.b) * 0.5));
+    }
+  }
+  ZoomAt(anchor, factor);
+}
+
+void CanvasWidget::ScrollBy(const QPointF& screen_delta) {
+  pan_offset_ += screen_delta;
+  UpdateViewportPriority();
+  SyncActionBarOverlay();
+  update();
+  emit StatusChanged();
+}
+
+bool CanvasWidget::ContentsExceedViewport() const {
+  if (ActiveView().all_blocks().empty()) return false;
+  localroute::Rect bounds{std::numeric_limits<double>::max(),
+                          std::numeric_limits<double>::max(),
+                          std::numeric_limits<double>::lowest(),
+                          std::numeric_limits<double>::lowest()};
+  for (const auto& entry : ActiveView().all_blocks()) {
+    const localroute::Rect& r = entry.second.rect;
+    bounds.l = std::min(bounds.l, r.l);
+    bounds.t = std::min(bounds.t, r.t);
+    bounds.r = std::max(bounds.r, r.r);
+    bounds.b = std::max(bounds.b, r.b);
+  }
+  const localroute::Rect viewport = WorldViewportRect();
+  return bounds.l < viewport.l || bounds.t < viewport.t ||
+         bounds.r > viewport.r || bounds.b > viewport.b;
+}
+
+QRectF CanvasWidget::MinimapRect() const {
+  const double w =
+      std::min(interaction_config_.minimap_width_px, width() - 32.0);
+  const double h =
+      std::min(interaction_config_.minimap_height_px, height() - 32.0);
+  const double bottom_reserve =
+      (hints_panel_ && hints_panel_->isVisible()) ? hints_panel_->height() + 20.0
+                                                  : 16.0;
+  return QRectF(width() - w - 16.0,
+                std::max(16.0, height() - h - bottom_reserve),
+                std::max(80.0, w), std::max(60.0, h));
+}
+
+void CanvasWidget::PanViewportCenterTo(const QPointF& world_point) {
+  pan_offset_ = QPointF(width() * 0.5 - world_point.x() * zoom_,
+                        height() * 0.5 - world_point.y() * zoom_);
+  UpdateViewportPriority();
+  SyncActionBarOverlay();
+  update();
+}
+
+std::vector<std::pair<localroute::Id, QString>>
+CanvasWidget::BreadcrumbSegments() const {
+  std::vector<std::pair<localroute::Id, QString>> out;
+  out.emplace_back(0, QStringLiteral("Model"));
+  for (std::size_t i = 0; i < navigation_stack_.size(); ++i) {
+    const localroute::Id page_id = navigation_stack_[i];
+    const localroute::Id parent_page = i == 0 ? 0 : navigation_stack_[i - 1];
+    const auto parent = saved_pages_.find(parent_page);
+    const CanvasBlockState* block = nullptr;
+    if (parent != saved_pages_.end()) {
+      block = parent->second->model.FindBlock(page_id);
+    }
+    const std::string name =
+        block == nullptr ? std::string("Subsystem") : block->name;
+    out.emplace_back(
+        page_id, QString::fromUtf8(name.data(), static_cast<int>(name.size())));
+  }
+  if (navigation_stack_.empty() && current_page_name_ != "Model") {
+    out.emplace_back(current_page_id_,
+                     QString::fromUtf8(current_page_name_.data(),
+                                       static_cast<int>(current_page_name_.size())));
+  }
+  return out;
+}
+
+QString CanvasWidget::BuildBreadcrumb() const {
+  QStringList parts;
+  for (const auto& seg : BreadcrumbSegments()) {
+    parts.push_back(seg.second);
+  }
+  return parts.join(QStringLiteral("  ›  "));
+}
+
+QString CanvasWidget::hierarchy_breadcrumb() const { return BuildBreadcrumb(); }
+
+void CanvasWidget::PushNavHistory() {
+  if (restoring_history_) return;
+  if (nav_history_index_ >= 0 &&
+      nav_history_index_ + 1 < static_cast<int>(nav_history_.size())) {
+    nav_history_.erase(nav_history_.begin() + nav_history_index_ + 1,
+                       nav_history_.end());
+  }
+  NavHistoryEntry entry{navigation_stack_, current_page_id_, zoom_, pan_offset_};
+  nav_history_.push_back(std::move(entry));
+  if (nav_history_.size() > 64) {
+    nav_history_.erase(nav_history_.begin());
+  }
+  nav_history_index_ = static_cast<int>(nav_history_.size()) - 1;
+}
+
+void CanvasWidget::SaveCurrentPage() {
+  if (mode_ == RouteMode::kAsync && async_router_) {
+    async_router_->Settle();
+    std::vector<localroute::Id> updated;
+    SafePollAsync(std::numeric_limits<std::size_t>::max(), &updated);
+  }
+  auto snapshot = std::make_unique<PageSnapshot>();
+  snapshot->router =
+      std::make_unique<localroute::LocalOrthogonalRouter>(ActiveView().Clone());
+  snapshot->model = canvas_model_;
+  snapshot->mode = mode_;
+  snapshot->zoom = zoom_;
+  snapshot->pan_offset = pan_offset_;
+  snapshot->name = current_page_name_;
+  snapshot->parent_subsystem_id =
+      navigation_stack_.empty() ? 0 : navigation_stack_.back();
+  snapshot->next_block_id = next_block_id_;
+  snapshot->next_conn_id = next_conn_id_;
+  snapshot->next_annotation_id = next_annotation_id_;
+  saved_pages_[current_page_id_] = std::move(snapshot);
+}
+
+void CanvasWidget::ActivatePage(const PageSnapshot& snapshot) {
+  async_timer_.stop();
+  async_router_.reset();
+  sync_router_.reset();
+  canvas_model_ = snapshot.model;
+  mode_ = snapshot.mode;
+  zoom_ = snapshot.zoom;
+  pan_offset_ = snapshot.pan_offset;
+  current_page_name_ = snapshot.name;
+  next_block_id_ = std::max(next_block_id_, snapshot.next_block_id);
+  next_conn_id_ = std::max(next_conn_id_, snapshot.next_conn_id);
+  next_annotation_id_ =
+      std::max(next_annotation_id_, snapshot.next_annotation_id);
+  localroute::LocalOrthogonalRouter router = snapshot.router->Clone();
+  if (mode_ == RouteMode::kAsync) {
+    async_router_ =
+        std::make_unique<localroute::AsyncLocalRouter>(std::move(router));
+    async_router_->StartAll();
+  } else {
+    sync_router_ =
+        std::make_unique<localroute::LocalOrthogonalRouter>(std::move(router));
+  }
+  selected_blocks_.clear();
+  highlighted_conns_.clear();
+  focused_block_id_ = 0;
+  hover_block_id_ = 0;
+  route_cache_.clear();
+  route_cache_index_.clear();
+  connected_pins_by_block_.clear();
+  current_block_count_ =
+      static_cast<unsigned>(ActiveView().all_blocks().size());
+  current_conn_count_ = static_cast<unsigned>(ActiveView().all_conns().size());
+  RefreshWorldBounds();
+  RebuildRouteCache();
+  if (mode_ == RouteMode::kAsync) {
+    async_router_->Prioritize(WorldViewportRect(), {});
+    EnsureAsyncTimerRunning();
+  }
+  SyncActionBarOverlay();
+  update();
+  emit StatusChanged();
+  emit SelectionChanged();
+}
+
+bool CanvasWidget::EnterSubsystem(localroute::Id block_id, bool bypass_mask) {
+  const auto block_it = ActiveView().all_blocks().find(block_id);
+  const CanvasBlockState* visual = canvas_model_.FindBlock(block_id);
+  if (block_it == ActiveView().all_blocks().end() || visual == nullptr ||
+      (visual->shape != BlockShape::kSubsystem &&
+       visual->shape != BlockShape::kModelReference)) {
+    return false;
+  }
+  if (visual->has_mask && !bypass_mask) {
+    // Masked subsystem double-click edits parameter unless Ctrl+U Look Under Mask.
+    return false;
+  }
+
+  auto& pages = canvas_model_.hierarchy();
+  auto page = std::find_if(pages.begin(), pages.end(),
+                           [block_id](const HierarchyPage& item) {
+                             return item.parent_subsystem_id == block_id;
+                           });
+  if (page == pages.end()) {
+    HierarchyPage child_page;
+    child_page.name = visual->name;
+    child_page.parent_subsystem_id = block_id;
+    pages.push_back(std::move(child_page));
+  }
+
+  if (nav_history_.empty()) {
+    PushNavHistory();
+  }
+  SaveCurrentPage();
+  navigation_stack_.push_back(block_id);
+  current_page_id_ = block_id;
+  auto child = saved_pages_.find(block_id);
+  if (child != saved_pages_.end()) {
+    ActivatePage(*child->second);
+  } else {
+    PageSnapshot empty;
+    empty.router = std::make_unique<localroute::LocalOrthogonalRouter>(
+        ActiveView().config());
+    empty.mode = mode_;
+    empty.zoom = 1.0;
+    empty.pan_offset = QPointF(width() * 0.5, height() * 0.5);
+    empty.name = visual->name;
+    empty.parent_subsystem_id = block_id;
+    empty.next_block_id = next_block_id_;
+    empty.next_conn_id = next_conn_id_;
+    empty.next_annotation_id = next_annotation_id_;
+    saved_pages_[block_id] = std::make_unique<PageSnapshot>(std::move(empty));
+    ActivatePage(*saved_pages_[block_id]);
+  }
+  exited_subsystem_id_ = 0;
+  PushNavHistory();
+  emit BreadcrumbChanged(BuildBreadcrumb());
+  return true;
+}
+
+bool CanvasWidget::LookUnderMask(localroute::Id block_id) {
+  return EnterSubsystem(block_id, /*bypass_mask=*/true);
+}
+
+bool CanvasWidget::NavigateToParent() {
+  if (navigation_stack_.empty()) return false;
+  if (nav_history_.empty()) {
+    PushNavHistory();
+  }
+  SaveCurrentPage();
+  const localroute::Id exited_page = navigation_stack_.back();
+  const localroute::Id parent_page =
+      navigation_stack_.size() > 1
+          ? navigation_stack_[navigation_stack_.size() - 2]
+          : 0;
+  navigation_stack_.pop_back();
+  current_page_id_ = parent_page;
+  const auto parent = saved_pages_.find(parent_page);
+  if (parent == saved_pages_.end()) return false;
+  ActivatePage(*parent->second);
+
+  // Sync ContentPreview blocks & internal wires from exited child page.
+  const auto child = saved_pages_.find(exited_page);
+  if (child != saved_pages_.end()) {
+    if (CanvasBlockState* parent_block = canvas_model_.FindBlock(exited_page)) {
+      parent_block->content_preview.clear();
+      parent_block->content_preview_wires.clear();
+      const auto& child_blocks = child->second->router->all_blocks();
+      if (!child_blocks.empty()) {
+        std::vector<localroute::Id> child_ids;
+        child_ids.reserve(child_blocks.size());
+        for (const auto& entry : child_blocks) child_ids.push_back(entry.first);
+        std::sort(child_ids.begin(), child_ids.end());
+
+        localroute::Rect bounds{std::numeric_limits<double>::max(),
+                                std::numeric_limits<double>::max(),
+                                std::numeric_limits<double>::lowest(),
+                                std::numeric_limits<double>::lowest()};
+        for (localroute::Id id : child_ids) {
+          const localroute::Rect& rect = child_blocks.at(id).rect;
+          bounds.l = std::min(bounds.l, rect.l);
+          bounds.t = std::min(bounds.t, rect.t);
+          bounds.r = std::max(bounds.r, rect.r);
+          bounds.b = std::max(bounds.b, rect.b);
+        }
+        const double bw = std::max(1.0, bounds.r - bounds.l);
+        const double bh = std::max(1.0, bounds.b - bounds.t);
+        for (std::size_t i = 0; i < std::min<std::size_t>(12, child_ids.size());
+             ++i) {
+          const localroute::Rect& rect = child_blocks.at(child_ids[i]).rect;
+          const CanvasBlockState* child_state =
+              child->second->model.FindBlock(child_ids[i]);
+          parent_block->content_preview.push_back(
+              {(rect.l - bounds.l) / bw, (rect.t - bounds.t) / bh,
+               (rect.r - rect.l) / bw, (rect.b - rect.t) / bh,
+               child_state ? child_state->shape : BlockShape::kStandardRect});
+        }
+        for (const auto& rkv : child->second->router->all_routes()) {
+          const auto& pts = rkv.second.points;
+          for (std::size_t j = 1; j < pts.size(); ++j) {
+            parent_block->content_preview_wires.push_back(
+                {{(pts[j - 1].x - bounds.l) / bw,
+                  (pts[j - 1].y - bounds.t) / bh},
+                 {(pts[j].x - bounds.l) / bw, (pts[j].y - bounds.t) / bh}});
+          }
+        }
+      }
+      content_preview_cache_.erase(exited_page);
+    }
+  }
+  if (ActiveView().all_blocks().count(exited_page)) {
+    selected_blocks_.clear();
+    selected_blocks_.insert(exited_page);
+    reference_block_id_ = exited_page;
+    focused_block_id_ = exited_page;
+    exited_subsystem_id_ = exited_page;
+    SyncActionBarOverlay();
+    update();
+    emit SelectionChanged();
+  }
+  PushNavHistory();
+  emit BreadcrumbChanged(BuildBreadcrumb());
+  return true;
+}
+
+bool CanvasWidget::NavigateToPageIndex(int stack_depth) {
+  if (stack_depth < 0 ||
+      stack_depth >= static_cast<int>(navigation_stack_.size())) {
+    return false;
+  }
+  while (static_cast<int>(navigation_stack_.size()) > stack_depth) {
+    if (!NavigateToParent()) return false;
+  }
+  return true;
+}
+
+bool CanvasWidget::NavigateHistoryBack() {
+  if (nav_history_index_ <= 0) return false;
+  SaveCurrentPage();
+  --nav_history_index_;
+  const NavHistoryEntry target =
+      nav_history_[static_cast<std::size_t>(nav_history_index_)];
+  const auto page_it = saved_pages_.find(target.page_id);
+  if (page_it == saved_pages_.end()) return false;
+  restoring_history_ = true;
+  navigation_stack_ = target.stack;
+  current_page_id_ = target.page_id;
+  ActivatePage(*page_it->second);
+  zoom_ = target.zoom;
+  pan_offset_ = target.pan_offset;
+  restoring_history_ = false;
+  emit BreadcrumbChanged(BuildBreadcrumb());
+  update();
+  return true;
+}
+
+bool CanvasWidget::NavigateHistoryForward() {
+  if (nav_history_index_ + 1 >= static_cast<int>(nav_history_.size())) {
+    return false;
+  }
+  SaveCurrentPage();
+  ++nav_history_index_;
+  const NavHistoryEntry target =
+      nav_history_[static_cast<std::size_t>(nav_history_index_)];
+  const auto page_it = saved_pages_.find(target.page_id);
+  if (page_it == saved_pages_.end()) return false;
+  restoring_history_ = true;
+  navigation_stack_ = target.stack;
+  current_page_id_ = target.page_id;
+  ActivatePage(*page_it->second);
+  zoom_ = target.zoom;
+  pan_offset_ = target.pan_offset;
+  restoring_history_ = false;
+  emit BreadcrumbChanged(BuildBreadcrumb());
+  update();
+  return true;
+}
+
+std::unique_ptr<localroute::LocalOrthogonalRouter>
+CanvasWidget::CloneSubsystemPage(localroute::Id block_id,
+                                 CanvasModel* out_model,
+                                 QString* out_name) const {
+  const CanvasBlockState* vis = canvas_model_.FindBlock(block_id);
+  if (!vis || (vis->shape != BlockShape::kSubsystem &&
+               vis->shape != BlockShape::kModelReference)) {
+    return nullptr;
+  }
+  if (out_name) {
+    *out_name = QString::fromUtf8(vis->name.c_str());
+  }
+  const auto it = saved_pages_.find(block_id);
+  if (it != saved_pages_.end() && it->second->router) {
+    if (out_model) *out_model = it->second->model;
+    return std::make_unique<localroute::LocalOrthogonalRouter>(
+        it->second->router->Clone());
+  }
+  if (out_model) out_model->Clear();
+  return std::make_unique<localroute::LocalOrthogonalRouter>(
+      ActiveView().config());
+}
+
+void CanvasWidget::InstallExternalPage(localroute::LocalOrthogonalRouter router,
+                                       CanvasModel model,
+                                       const QString& page_name) {
+  ResetCanvasStateForLoad();
+  canvas_model_ = std::move(model);
+  current_page_name_ = page_name.toUtf8().toStdString();
+  for (const auto& kv : router.all_blocks()) {
+    next_block_id_ = std::max(next_block_id_, kv.first + 1);
+  }
+  for (const auto& kv : router.all_conns()) {
+    next_conn_id_ = std::max(next_conn_id_, kv.first + 1);
+  }
+  InstallInitialRouter(std::move(router));
+  emit BreadcrumbChanged(BuildBreadcrumb());
+}
+
+void CanvasWidget::FocusNextBlock(Qt::Key direction) {
+  const auto& blocks = ActiveView().all_blocks();
+  if (blocks.empty()) {
+    focused_block_id_ = 0;
+    return;
+  }
+  auto current = blocks.find(focused_block_id_);
+  if (current == blocks.end()) {
+    focused_block_id_ = blocks.begin()->first;
+    update();
+    return;
+  }
+  const QPointF origin((current->second.rect.l + current->second.rect.r) * 0.5,
+                       (current->second.rect.t + current->second.rect.b) * 0.5);
+  QPointF axis(0.0, 0.0);
+  if (direction == Qt::Key_Left) axis = {-1.0, 0.0};
+  else if (direction == Qt::Key_Right) axis = {1.0, 0.0};
+  else if (direction == Qt::Key_Up) axis = {0.0, -1.0};
+  else axis = {0.0, 1.0};
+
+  double best_score = std::numeric_limits<double>::max();
+  localroute::Id best_id = focused_block_id_;
+  for (const auto& entry : blocks) {
+    if (entry.first == focused_block_id_) continue;
+    const QPointF center((entry.second.rect.l + entry.second.rect.r) * 0.5,
+                         (entry.second.rect.t + entry.second.rect.b) * 0.5);
+    const QPointF delta = center - origin;
+    const double primary = delta.x() * axis.x() + delta.y() * axis.y();
+    if (primary <= 0.0) continue;
+    const double cross = std::abs(delta.x() * axis.y() - delta.y() * axis.x());
+    const double score = primary + 2.0 * cross;
+    if (score < best_score) {
+      best_score = score;
+      best_id = entry.first;
+    }
+  }
+  focused_block_id_ = best_id;
+  update();
+}
+
+void CanvasWidget::ToggleFocusedBlockSelection() {
+  const localroute::Id id =
+      focused_block_id_ != 0 ? focused_block_id_ : hover_block_id_;
+  if (id == 0 || !ActiveView().all_blocks().count(id)) return;
+  if (selected_blocks_.count(id)) {
+    selected_blocks_.erase(id);
+    if (reference_block_id_ == id) {
+      reference_block_id_ =
+          selected_blocks_.empty() ? 0 : *selected_blocks_.begin();
+    }
+  } else {
+    selected_blocks_.insert(id);
+    reference_block_id_ = id;
+    highlighted_conns_.clear();
+  }
+  SyncActionBarOverlay();
+  update();
+  emit SelectionChanged();
+}
+
+void CanvasWidget::MoveSelectionBy(double dx, double dy) {
+  const auto& blocks = ActiveView().all_blocks();
+  drag_initial_rects_.clear();
+  for (localroute::Id id : selected_blocks_) {
+    const auto it = blocks.find(id);
+    if (it != blocks.end()) {
+      drag_initial_rects_.emplace(id, it->second.rect);
+    }
+  }
+  if (drag_initial_rects_.empty()) return;
+  SetHintsMode(HintsMode::kKeyboardMovement);
+  CaptureInternalDragRoutes();
+  EditPayload command;
+  command.kind = EditPayload::Kind::kMoveBlocks;
+  command.before_rects.reserve(drag_initial_rects_.size());
+  command.after_rects.reserve(drag_initial_rects_.size());
+  for (const auto& entry : drag_initial_rects_) {
+    const localroute::Rect& r = entry.second;
+    command.before_rects.push_back(entry);
+    command.after_rects.emplace_back(
+        entry.first, localroute::Rect{r.l + dx, r.t + dy, r.r + dx, r.b + dy});
+  }
+  command.before_routes = drag_initial_routes_;
+  const std::vector<localroute::Id> boundary = BoundaryDragConnectors();
+  QElapsedTimer timer;
+  timer.start();
+  if (mode_ == RouteMode::kSync && sync_router_) {
+    sync_router_->MoveBlocksBatch(command.after_rects);
+    const std::vector<localroute::Id> changed =
+        sync_router_->RerouteConnectors(boundary, true);
+    std::vector<localroute::Id> restored;
+    RestoreInternalDragRoutes(dx, dy, &restored);
+    std::vector<localroute::Id> all_changed = changed;
+    all_changed.insert(all_changed.end(), restored.begin(), restored.end());
+    UpdateRouteCacheForIds(all_changed);
+  } else if (mode_ == RouteMode::kAsync && async_router_) {
+    async_router_->Move(command.after_rects, boundary);
+    std::vector<localroute::Id> restored;
+    RestoreInternalDragRoutes(dx, dy, &restored);
+    async_router_->Settle();
+    SafePollAsync(128, &restored);
+    UpdateRouteCacheForIds(restored);
+    for (const auto& entry : command.after_rects) {
+      UpdateRouteBoundsFromBlock(entry.first);
+    }
+    EnsureAsyncTimerRunning();
+  }
+  SyncAttachedDanglingSignals();
+  for (const auto& route : command.before_routes) {
+    const auto it = ActiveView().all_routes().find(route.first);
+    if (it != ActiveView().all_routes().end()) {
+      command.after_routes.emplace_back(route.first, it->second);
+    }
+  }
+  drag_initial_rects_.clear();
+  drag_initial_routes_.clear();
+  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(route_time_ms_);
+  PushEditPayload(std::move(command), QStringLiteral("Nudge Blocks"));
+  RefreshWorldBounds();
+  RefreshAfterIncrementalEdit();
+}

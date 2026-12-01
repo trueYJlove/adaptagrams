@@ -3,10 +3,14 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDockWidget>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QMainWindow>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QTabWidget>
+#include <QWidget>
 
 #include "canvas_widget.h"
 #include "library_widget.h"
@@ -17,7 +21,7 @@ class MainWindow : public QMainWindow {
  public:
   explicit MainWindow(unsigned initial_scale = 10000,
                       QWidget* parent = nullptr);
-  CanvasWidget* canvas_widget() const { return canvas_; }
+  CanvasWidget* canvas_widget() const { return active_canvas(); }
 
  private slots:
   void OnScaleChanged(int index);
@@ -27,18 +31,30 @@ class MainWindow : public QMainWindow {
   void OnPortSpinChanged();
   void SyncInspectorFromSelection();
   void UpdateStatusSummary();
+  void RebuildBreadcrumbBar();
+  void OnOpenSubsystemInNewTab(localroute::Id block_id);
+  void OnOpenSubsystemInNewWindow(localroute::Id block_id);
 
  private:
+  CanvasWidget* active_canvas() const;
+  void ConnectCanvasSignals(CanvasWidget* c);
   void BuildDocks();
 
-  CanvasWidget* canvas_ = nullptr;
+  QTabWidget* tabs_ = nullptr;
+  CanvasWidget* root_canvas_ = nullptr;
   LibraryWidget* library_ = nullptr;
+  QDockWidget* lib_dock_ = nullptr;
+  QDockWidget* insp_dock_ = nullptr;
+  QWidget* explorer_bar_ = nullptr;
+  QHBoxLayout* breadcrumb_layout_ = nullptr;
+
   QComboBox* scale_combo_ = nullptr;
   QComboBox* mode_combo_ = nullptr;
   QCheckBox* nudging_check_ = nullptr;
   QCheckBox* highlight_fallback_check_ = nullptr;
   QLabel* zoom_label_ = nullptr;
   QPushButton* auto_route_btn_ = nullptr;
+  QCheckBox* wheel_zoom_check_ = nullptr;
   QPushButton* undo_btn_ = nullptr;
   QPushButton* redo_btn_ = nullptr;
 

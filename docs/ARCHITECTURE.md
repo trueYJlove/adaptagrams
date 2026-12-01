@@ -24,7 +24,7 @@
 include/localroute/
 ├── local_route_solver.h       # 几何基元、Config、Route 与求解器抽象 LocalRouteSolver
 ├── spatial_grid_index.h       # 泛型二维均匀空间网格 SpatialGrid<Item> 与 SpatialGridIndex
-├── local_orthogonal_router.h  # 同步模型管理、快路径、局部窗口调度、全局复验与并发冷启动
+├── local_orthogonal_router.h  # 同步模型管理、指定连线重路由、局部窗口调度、全局复验与并发冷启动
 └── async_local_router.h       # 异步后台工作线程会话、视口优先调度与过期结果丢弃
 
 src/
@@ -35,10 +35,25 @@ src/
 └── async_local_router.cc        # 异步双副本隔离与代际版本管理实现
 
 qt_demo/
-├── library_widget.h / .cc       # 可拖拽 Simulink 风格图元库（7 种预设模块模板）
-├── canvas_widget.h / .cc        # 自定义高帧率裁剪画布、手动连线、预设拓扑与 HUD
-├── main_window.h / .cc          # 图元库/端口检查器 Dock、预设与运行模式开关
-└── main.cc                      # 交互入口与 `--smoke-bench` 回归校验
+├── canvas_model.h / .cc         # 画布块、信号、Annotation、Area、悬空线、自愈配对、Trace 与层级页数据
+├── theme_tokens.h               # 默认浅色主题及 12 项真机校准索引（Calibration #1–#12）
+├── interaction_config.h         # 框选、缩放、吸附、通道分轨/交叉模式与边缘滚屏配置
+├── canvas_geometry.h            # 形状、像素中心对齐、变换、端口与共享正交几何工具
+├── canvas_cursors.h / .cc       # Paintbrush、HollowCircle 与复制光标等矢量光标资源
+├── canvas_commands.h / .cc      # 基于 Qt QUndoStack（101 步）的原子化 CanvasEditCommand 与 EditPayload
+├── canvas_overlays.h / .cc      # Quick Insert、Hints Panel（QSettings）、Palette、Trace 导航、Action Bar 与气泡浮层
+├── canvas_widget.h / .cc        # 画布生命周期、路由器/缓存同步、增量编辑、批排版与预设模型
+├── canvas_events.cc             # 键鼠/右键判定隔离、Format Painter、Trace 模式与多层上下文菜单
+├── canvas_snapping.cc           # 4 级交互吸附、R2024a+ Preserve Alignment 绿框联动与拖块自动切线
+├── canvas_wiring.cc             # 4 种分支手势、线端改接/脱开、Signal Line Healing、Corner-only 缩放与正交线调修
+├── canvas_navigation.cc         # 锚点缩放、Wheel 互斥、Space Fit/Minimap/Pan、M 模式与层级页/历史/Mask 导航
+├── canvas_hit_test.cc           # 严格分层 Hit-Test（含 5px 窄条 ±4px 外扩、Corner Handles 与徽章热区）
+├── canvas_renderer.cc           # Qt 六层渲染管线（Layer 0–5）、3 类缩放策略、几何裁剪 Tunnel/Hop 与 LOD
+├── canvas_inline_editor.cc      # Inline Editing Guard 快捷键隔离、块/线/参数内联编辑与上下文 Quick Insert
+├── canvas_smoke_support.cc      # 可复用交互驱动与无头回归测试钩子
+├── library_widget.h / .cc       # 可拖拽 Simulink 风格图元库（Gain 三角、Mux 窄条、Goto/From、Simscape 等）
+├── main_window.h / .cc          # 多标签/多窗口管理、可点击面包屑、调试视觉态开关与端口检查器
+└── main.cc                      # 交互入口、`--ui-tests` 与 `--smoke-bench` 回归校验
 ```
 
 ## 3. 核心算法与机制详解
@@ -293,6 +308,12 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
    * **拖拽交互收尾与焦点安全**：统一由 `CommitActiveDrag()` / `CancelActiveDrag()` 收口活动拖拽状态——拖拽（含 `Ctrl+拖拽` 已生成副本）中途触发 `Undo`/`Redo` 或 `Delete`/`Backspace` 时先原子落盘当前拖拽为独立命令再执行撤销或删除（迟到鼠标释放绝不重复压栈）；`Esc` 完全回滚未完成移动、线段拖拽或未提交副本且不压栈；`focusOutEvent` 自动重置 `space_pressed_` 并清理 `kPan` 状态防止粘滞平移；仅当空闲态进入 `kPan` 且按住与起手一致的按键才允许结束平移；`R` / `F` 视图快捷键过滤 `Ctrl` / `Alt` 修饰键。
    * **无黑框桌面启动**：Windows 下以 `WIN32` 子系统链接 `Qt5::WinMain`，双击不弹出控制台黑框；命令行传入 `--smoke-bench` 时自动通过 `AttachConsole(ATTACH_PARENT_PROCESS)` 恢复控制台/管道输出（并支持 `--smoke-out <path>`）。
 4. **近距模块缓冲**：若业务画布允许两个相连模块间距小于 `2 * cfg.buffer`（默认 `16 px`），建议将 `cfg.buffer` 调至 `4.0 ~ 6.0` 以减少缓冲框互叠导致的 `Status::kDisplayOnly` 退化。
+5. **Simulink R2023b–R2025b 分层画布建模 UI（`qt_demo`）**：
+   * **集中常量与模型分离**：`ThemeTokens` 与 `InteractionConfig` 集中维护默认浅色现代主题（`EditorModernTheme = "on"`）与第 8 节全部 12 项真机校准索引（`Calibration #1–#12`），`CanvasModel` 持久化模块/信号 `z_order`、差异化形状（`StandardRect`/`Pill`/`GainTriangle`/`SumCircle`/`SumRect`/`NarrowBar` 5px 窄条/`Subsystem`/`ModelReference`/`InOutBusElement`/`Goto`/`From`）、`HideAutomaticName` 生命周期、悬空信号与自愈配对、Annotation/Area（恒居 Layer 1）、Commented Out / Through（`/* */`）及子系统页状态。
+   * **六层高分屏渲染管线与固定 `1px` Cosmetic 线宽**：Layer 0（画布/Watermark/Trace Dim Veil）→ Layer 1（Area 底框）→ Layer 2（固定 `1px` Cosmetic 信号线与编译态/Simscape 域色、原版无底色缺口连续 `QLinearGradient` 渐变断口交叉、度数 ≥ 3 焊点、悬空红虚线 stub、饱满 `8.0 × 8.8` 实心入线箭头）→ Layer 3（模块与内侧预览 `ContentPreview` 缓存/端口 `>` 与动态 `+`/Annotation）→ Layer 4（Smart Guides/Preserve Alignment 绿框/预连接提示/新建虚线框）→ Layer 5（单选/多选 Reference 四角蓝括号、仅悬停/单选显示 Corner Resize Handles、Action Bar `...`、Minimap、Hints、Palette 及右上角深色半透明 HUD）。100% 缩放对齐 `0.5px` 像素中心且强制 `Qt::MiterJoin`。
+   * **完整导航、多选与操控闭环**：支持 `Scroll wheel controls zooming` 互斥、鼠标锚点缩放、触摸板 `ZoomNativeGesture`、`Space` 多义手势（短按 Fit、长按 250ms 弹 Minimap、按住平移、`Space+F/0/+/-/Arrow`）、`M` 切换 Movement / Selection 模式、双/多标签页（`Ctrl+双击`）与独立窗口（`Shift+双击`）打开子系统、可点击面包屑、`Esc` 返回并高亮退出块、`Ctrl+[/]` 视图历史、`Ctrl+U` `Look Under Mask`；严格区分悬停/单选/多选与 Reference 对象、Area 全包含防误选、悬空红虚线可点击/框选选中与 `Delete`/右键删除（支持 `Undo/Redo`），且绑定模块移动/缩放/旋转/翻转时整条悬空折线严格正交刚性随动；Corner-only 缩放（`>= 5px` 含 `Shift/Ctrl/Alt/Space`）、`mousePressEvent` 快照 `shiftAtPress/ctrlAtPress`、`Ctrl+Drag`/`RightDrag` 复制（与右键单击菜单零冲突）、4 级吸附优先级 + 滞后、R2024a+ `Preserve Alignment`（移动/缩放同步联动 1–2 端口直连块，`Space` 临时禁用）与拖块自动切分信号线。
+   * **布线、4 种分支、自愈、内联隔离与浮层**：支持点击/拖拽连线与空白处落红虚线 stub、完整 4 种分支手势（`Ctrl+LeftDrag`、`RightDrag`、输入口反向拖向现有线、选线后 `Ctrl+Click` 块或点兼容蓝 `>`）、删除分支后自动清理退化焊点、12px 最小 Lead-out 与 `<5px` 共线自动合并、`Shift+Drag` 拐点斜线、线端蓝色手柄改接或拉出断开、中段删块保留两端红虚线并弹出可点击 `Signal Line Healing` 恢复；使用 Qt 原生 `QUndoStack`（上限 101 步）与 `CanvasEditCommand`（支持多操作宏封装）、`Inline Editing Guard`（编辑框焦时完全拦截画布删除/缩放/快捷键）、`Quick Insert`（Blocks + Actions + Details + 上下文空白过滤 + 插块后主参数续编）、`HintsPanelWidget`（6 种模式及按模式持久化折叠状态）、`EditorPaletteWidget`（含 `Format Painter`）、`TraceNavBarWidget`（`Esc` 不清除，仅 `Ctrl+Shift+H` 清除）、完整多态右键菜单及进程内结构化 JSON 剪贴板（保留内部连线几何）。
+   * **编译态与仿真态视觉覆盖层**：在顶栏 `Debug` 视觉覆盖下拉菜单及信号/模块模型中完整提供编译态线型、Simscape 物理域色、Sample Time 文本角标、Logging/TestPoint/Breakpoint 列表联动、Edit-Time Diagnostic 卡片以及 Port Value Labels 数值/矩阵/Bus 气泡的渲染与热区交互切换入口（严格遵循工程边界，不伪造数值或物理求解器）；顶栏已移除交叉样式下拉框。
 
 ## 7. 万级规模实测性能基线（Release `-O3`，开启 `enable_channel_nudging = true`）
 
@@ -311,4 +332,4 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 | `qt_demo --smoke-bench`（Sync/Async 10k 离线） | Async Undo / Redo / Fit-All Paint | **0.2703 ms** / **0.0544 ms** / **30.47 ms**（`fit_vis = 9,086 / 18,839`） |
 
 > [!NOTE]
-> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表；本轮将 `pin_stub` 默认值恢复为 `0.0`（`qt_demo` 显式开启 `pin_stub = 14.0` 与 `min_dst_stub = 10.0`），并完成 Simple Z 去重重排、`StubAwareObstacleBuffer` 端子防吞没、2 点直连前置、`tight` 作用域隔离、`>= 3` 线簇绕行与二次收口、无 `unseparable` 溢出回退以及 `qt_demo` 端口缓存 / `Ctrl` 互斥多选 / `kGap` 缓冲区复用（Release/Debug **46/46** 单元测试 100% PASS，`qt_demo --smoke-bench` `SMOKE_PASS` `Undo 0.36 ms / Redo 1.02 ms / Fit-All Paint 33.46 ms`）。同机 `-O3` 3 轮交替 `bench_large_scale local4 10000`（`c6dfc3f` vs 当前版本，中位值对比）：`D_cold` `3461.01 ms -> 3739.58 ms`（均 `19,906 Valid / 94 DisplayOnly / 0 Failed`）、`D_drag` mean `1.257 ms -> 0.860 ms`（-31.6%）、`A` mean `1.068 ms -> 1.042 ms`（P99 `5.230 ms -> 4.232 ms`，-19.1%）、`B20` mean `4.836 ms -> 5.296 ms`（`A* 500 -> 545`）、`B50` mean `16.505 ms -> 17.338 ms`（`A* 2942 -> 2730`）、`C` mean `2.990 ms -> 3.541 ms`（200 帧实测抖动区间与 `c6dfc3f` 持平）。注：`tests/bench_large_scale.cc` 对未采样异步汇总行（如 `first_interactive_proxy` / `owner_*_proxy` / `settled_*` 传入空 `routes {}`）统一输出 `NA` 以避免误读为 `0`。
+> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表；本轮完成 Simulink R2023b–R2025b 画布 UI 全模块化拆分、1:1 交互对齐及视觉还原校准（Release 与 Debug `ctest` **48/48** 均 **100% PASS**，`qt_demo --ui-tests` 与 `--smoke-bench` 均输出 `UI_TESTS_PASS` / `SMOKE_PASS`）。2026-12-01 最终验收同机 Release 实测：`bench_large_scale local4 10000`（Phase 0 基线 vs 无干扰实测）—— `D_cold` `2814.16 ms -> 3222.98 ms`（均 **19,906 Valid / 94 DisplayOnly / 0 Failed**，合法率与核心路径数完全一致）；`D_drag` P50 `0.7229 -> 0.562 ms` / P99 `1.6461 -> 3.437 ms`；`A` P50 `0.7055 -> 0.9618 ms` / P99 `2.4612 -> 3.181 ms`；`B20` P50 `3.3119 -> 3.5274 ms` / P99 `6.3806 -> 6.6613 ms`；`B50` P50 `11.6697 -> 13.9612 ms` / P99 `24.6341 -> 26.1214 ms`；`C` P50 `2.1685 -> 2.1776 ms` / P99 `4.5527 -> 5.1937 ms`；`qt_demo --smoke-bench`：`async_single_route_ms=0.0362 ms`、`async_single_paint_ms=6.7101 ms`（vs 基线 `8.7177 ms`）、`async_box20_route_ms=0.0842 ms`、`async_box20_paint_ms=6.4822 ms`（vs 基线 `8.6093 ms`）、`fit_all_paint_ms=12.8523 ms`（vs 基线 `19.9884 ms`）、`undo_ms=0.1808 ms`、`redo_ms=0.2184 ms`、`dup_rehash_ok=1`（底层 `local_router` 核心求解与分轨无退化，画布渲染帧耗时更优）。

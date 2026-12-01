@@ -1285,6 +1285,26 @@ std::vector<Id> LocalOrthogonalRouter::RerouteAffected(
   return {ids.begin(), ids.end()};
 }
 
+std::vector<Id> LocalOrthogonalRouter::RerouteConnectors(
+    const std::vector<Id>& conn_ids, bool settled) {
+  std::set<Id> ids(conn_ids.begin(), conn_ids.end());
+  for (Id id : ids) {
+    const auto it = conns_.find(id);
+    if (it == conns_.end()) {
+      throw std::out_of_range("unknown connector id");
+    }
+  }
+  for (Id id : ids) {
+    Publish(id, SolveOne(conns_.at(id), settled,
+                         /*force_auto_route=*/false,
+                         /*allow_congestion=*/false));
+  }
+  if (cfg_.enable_channel_nudging && !ids.empty()) {
+    (void)ApplyChannelNudging({ids.begin(), ids.end()}, false, settled);
+  }
+  return {ids.begin(), ids.end()};
+}
+
 void LocalOrthogonalRouter::RouteConnector(Id id) {
   Publish(id, SolveOne(conns_.at(id), false, /*force_auto_route=*/false,
                        /*allow_congestion=*/false));

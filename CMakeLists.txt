@@ -45,6 +45,7 @@ if(LOCALROUTE_BUILD_TESTS)
         WireCongestionSoftPenalty
         UpdateBlockPinsPreservesValidWires
         AsyncIncrementalTopoFifoOrder
+        AsyncSelectiveMoveKeepsInternalRouteRigid
         AsyncViewportPriorityNudge
         SharedTrunkSegmentDragNoNeighborPush
         ChannelNudgingElasticSpacing

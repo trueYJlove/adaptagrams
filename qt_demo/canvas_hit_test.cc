@@ -1,0 +1,685 @@
+#include <QFontMetricsF>
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+#include "canvas_geometry.h"
+#include "canvas_widget.h"
+
+using namespace canvas_geometry;
+
+bool CanvasWidget::HitTestBadge(const QPointF& screen_pos,
+                                BadgeHitRect* out_hit) const {
+  for (auto it = badge_hit_rects_.rbegin(); it != badge_hit_rects_.rend(); ++it) {
+    if (it->screen_rect.contains(screen_pos)) {
+      if (out_hit) {
+        *out_hit = *it;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+bool CanvasWidget::HitTestResizeHandle(const QPointF& screen_pos,
+                                       localroute::Id* block_id,
+                                       int* corner) const {
+  if (selection_mode_ || zoom_ < ThemeTokens::kIconLodZoom) {
+    return false;
+  }
+  // Spec §3.1/§4.3: corner handles appear on hovered block (or single selected
+  // block), never simultaneously on every block in a multi-selection.
+  localroute::Id target_id = 0;
+  if (hover_block_id_ != 0 &&
+      hover_block_id_ != std::numeric_limits<localroute::Id>::max() &&
+      ActiveView().all_blocks().count(hover_block_id_)) {
+    target_id = hover_block_id_;
+  } else if (selected_blocks_.size() == 1 &&
+             ActiveView().all_blocks().count(*selected_blocks_.begin())) {
+    target_id = *selected_blocks_.begin();
+  }
+  if (target_id == 0) {
+    return false;
+  }
+  const localroute::Rect& rect = ActiveView().block(target_id).rect;
+  const QPointF points[4] = {
+      WorldToScreen(QPointF(rect.l, rect.t)),
+      WorldToScreen(QPointF(rect.r, rect.t)),
+      WorldToScreen(QPointF(rect.l, rect.b)),
+      WorldToScreen(QPointF(rect.r, rect.b)),
+  };
+  const double radius = interaction_config_.resize_handle_px + 2.0;
+  const double radius_sq = radius * radius;
+  for (int i = 0; i < 4; ++i) {
+    const QPointF delta = points[i] - screen_pos;
+    if (delta.x() * delta.x() + delta.y() * delta.y() <= radius_sq) {
+      if (block_id) {
+        *block_id = target_id;
+      }
+      if (corner) {
+        *corner = i;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+bool CanvasWidget::HitTestSelectedWireEndpoint(const QPointF& screen_pos,
+                                               localroute::Id* out_conn_id,
+                                               bool* out_is_start) const {
+  if (highlighted_conns_.empty() || zoom_ < ThemeTokens::kIconLodZoom) {
+    return false;
+  }
+  const auto& routes = ActiveView().all_routes();
+  const double r = interaction_config_.line_endpoint_handle_radius_px + 2.5;
+  const double r_sq = r * r;
+  for (localroute::Id cid : highlighted_conns_) {
+    const auto rit = routes.find(cid);
+    if (rit == routes.end() || rit->second.points.size() < 2) {
+      continue;
+    }
+    const QPointF p_start = WorldToScreen(
+        QPointF(rit->second.points.front().x, rit->second.points.front().y));
+    const QPointF p_end = WorldToScreen(
+        QPointF(rit->second.points.back().x, rit->second.points.back().y));
+    const QPointF ds = p_start - screen_pos;
+    if (ds.x() * ds.x() + ds.y() * ds.y() <= r_sq) {
+      if (out_conn_id) *out_conn_id = cid;
+      if (out_is_start) *out_is_start = true;
+      return true;
+    }
+    const QPointF de = p_end - screen_pos;
+    if (de.x() * de.x() + de.y() * de.y() <= r_sq) {
+      if (out_conn_id) *out_conn_id = cid;
+      if (out_is_start) *out_is_start = false;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool CanvasWidget::HitTestDanglingEndpoint(
+    const QPointF& screen_pos, localroute::Id* out_dangling_id) const {
+  const double r = interaction_config_.dangling_endpoint_radius_px + 4.0;
+  const double r_sq = r * r;
+  const auto& blocks = ActiveView().all_blocks();
+  for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
+    if (d.points.size() < 2) {
+      continue;
+    }
+    localroute::Point free_end =
+        d.attached_at_start ? d.points.back() : d.points.front();
+    const auto bit = blocks.find(d.attached_block_id);
+    if (bit != blocks.end()) {
+      const localroute::Point pin = PinPos(bit->second, d.attached_pin_id);
+      const localroute::Point anchor =
+          d.attached_at_start ? d.points.front() : d.points.back();
+      free_end.x += (pin.x - anchor.x);
+      free_end.y += (pin.y - anchor.y);
+    }
+    const QPointF sp = WorldToScreen(QPointF(free_end.x, free_end.y));
+    const QPointF delta = sp - screen_pos;
+    if (delta.x() * delta.x() + delta.y() * delta.y() <= r_sq) {
+      if (out_dangling_id) {
+        *out_dangling_id = d.id;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+bool CanvasWidget::HitTestDanglingSignal(
+    const QPointF& screen_pos, localroute::Id* out_dangling_id) const {
+  const double tol_px = std::max(7.0, interaction_config_.wire_segment_hit_px);
+  const double tol_sq = tol_px * tol_px;
+  const auto& blocks = ActiveView().all_blocks();
+  for (auto it = canvas_model_.dangling_signals().rbegin();
+       it != canvas_model_.dangling_signals().rend(); ++it) {
+    const CanvasDanglingSignal& d = *it;
+    if (d.points.size() < 2) continue;
+    double dx_shift = 0.0;
+    double dy_shift = 0.0;
+    const auto bit = blocks.find(d.attached_block_id);
+    if (bit != blocks.end()) {
+      const localroute::Point pin = PinPos(bit->second, d.attached_pin_id);
+      const localroute::Point anchor =
+          d.attached_at_start ? d.points.front() : d.points.back();
+      dx_shift = pin.x - anchor.x;
+      dy_shift = pin.y - anchor.y;
+    }
+    for (std::size_t j = 1; j < d.points.size(); ++j) {
+      const QPointF a = WorldToScreen(
+          QPointF(d.points[j - 1].x + dx_shift, d.points[j - 1].y + dy_shift));
+      const QPointF b = WorldToScreen(
+          QPointF(d.points[j].x + dx_shift, d.points[j].y + dy_shift));
+      if (PointToSegDistSq(screen_pos, a, b) <= tol_sq) {
+        if (out_dangling_id) *out_dangling_id = d.id;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+CanvasWidget::PinHit CanvasWidget::HitTestPin(const QPointF& screen_pos,
+                                              double max_px) const {
+  if (zoom_ < ThemeTokens::kIconLodZoom) {
+    return PinHit{};
+  }
+  const QPointF world_pos = ScreenToWorld(screen_pos);
+  const double pad = max_px / zoom_ + 6.0;
+  const localroute::Rect probe{world_pos.x() - pad, world_pos.y() - pad,
+                               world_pos.x() + pad, world_pos.y() + pad};
+  const auto& view = ActiveView();
+  const double chev_scale = 1.0 / std::clamp(zoom_, 0.65, 1.0);
+  const double chev_mid = 2.75 * chev_scale;
+  PinHit best;
+  double best_dist_sq = max_px * max_px;
+  for (localroute::Id bid : view.QueryBlocks(probe)) {
+    const auto& b = view.block(bid);
+    for (const auto& p : b.pins) {
+      const localroute::Point wp = PinPos(b, p.id);
+      const localroute::Point out = PinOutwardNormal(ClassifyPinSide(p));
+      const QPointF sp = WorldToScreen(QPointF(wp.x, wp.y));
+      const QPointF chev_sp = WorldToScreen(
+          QPointF(wp.x + out.x * chev_mid, wp.y + out.y * chev_mid));
+      const double dx0 = sp.x() - screen_pos.x();
+      const double dy0 = sp.y() - screen_pos.y();
+      const double dx1 = chev_sp.x() - screen_pos.x();
+      const double dy1 = chev_sp.y() - screen_pos.y();
+      const double d2 = std::min(dx0 * dx0 + dy0 * dy0, dx1 * dx1 + dy1 * dy1);
+      if (d2 <= best_dist_sq) {
+        best_dist_sq = d2;
+        best = {true, bid, p.id, wp};
+      }
+    }
+  }
+  return best;
+}
+
+bool CanvasWidget::HitTestSubsystemEdge(const QPointF& screen_pos,
+                                        localroute::Id* out_block_id,
+                                        PinSide* out_side,
+                                        double* out_fraction) const {
+  if (zoom_ < ThemeTokens::kIconLodZoom) {
+    return false;
+  }
+  const QPointF world_pos = ScreenToWorld(screen_pos);
+  const double band_w =
+      interaction_config_.dynamic_edge_band_px / std::max(zoom_, 0.05);
+  const localroute::Rect probe{world_pos.x() - band_w, world_pos.y() - band_w,
+                               world_pos.x() + band_w, world_pos.y() + band_w};
+  const auto& view = ActiveView();
+  std::vector<localroute::Id> ids = view.QueryBlocks(probe);
+  std::sort(ids.begin(), ids.end(), [&](localroute::Id a, localroute::Id b) {
+    const auto* sa = canvas_model_.FindBlock(a);
+    const auto* sb = canvas_model_.FindBlock(b);
+    return (sa ? sa->z_order : a) > (sb ? sb->z_order : b);
+  });
+  for (localroute::Id id : ids) {
+    const CanvasBlockState* visual = canvas_model_.FindBlock(id);
+    if (!visual || (visual->shape != BlockShape::kSubsystem &&
+                    visual->shape != BlockShape::kModelReference)) {
+      continue;
+    }
+    const localroute::Rect& r = view.block(id).rect;
+    const QPointF tl = WorldToScreen(QPointF(r.l, r.t));
+    const QPointF br = WorldToScreen(QPointF(r.r, r.b));
+    const QRectF sr(tl, br);
+    const double band = interaction_config_.dynamic_edge_band_px;
+    const double corner_guard = 10.0;
+    if (screen_pos.x() < sr.left() - band ||
+        screen_pos.x() > sr.right() + band ||
+        screen_pos.y() < sr.top() - band ||
+        screen_pos.y() > sr.bottom() + band) {
+      continue;
+    }
+    PinSide side = PinSide::kLeft;
+    double frac = 0.5;
+    bool hit = false;
+    if (std::abs(screen_pos.x() - sr.left()) <= band &&
+        screen_pos.y() >= sr.top() + corner_guard &&
+        screen_pos.y() <= sr.bottom() - corner_guard) {
+      side = PinSide::kLeft;
+      frac = std::clamp((screen_pos.y() - sr.top()) / std::max(1.0, sr.height()),
+                        0.1, 0.9);
+      hit = true;
+    } else if (std::abs(screen_pos.x() - sr.right()) <= band &&
+               screen_pos.y() >= sr.top() + corner_guard &&
+               screen_pos.y() <= sr.bottom() - corner_guard) {
+      side = PinSide::kRight;
+      frac = std::clamp((screen_pos.y() - sr.top()) / std::max(1.0, sr.height()),
+                        0.1, 0.9);
+      hit = true;
+    } else if (std::abs(screen_pos.y() - sr.top()) <= band &&
+               screen_pos.x() >= sr.left() + corner_guard &&
+               screen_pos.x() <= sr.right() - corner_guard) {
+      side = PinSide::kTop;
+      frac = std::clamp((screen_pos.x() - sr.left()) / std::max(1.0, sr.width()),
+                        0.1, 0.9);
+      hit = true;
+    } else if (std::abs(screen_pos.y() - sr.bottom()) <= band &&
+               screen_pos.x() >= sr.left() + corner_guard &&
+               screen_pos.x() <= sr.right() - corner_guard) {
+      side = PinSide::kBottom;
+      frac = std::clamp((screen_pos.x() - sr.left()) / std::max(1.0, sr.width()),
+                        0.1, 0.9);
+      hit = true;
+    }
+    if (hit) {
+      if (out_block_id) *out_block_id = id;
+      if (out_side) *out_side = side;
+      if (out_fraction) *out_fraction = frac;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool CanvasWidget::HitTestMultiInputDynamicEdge(
+    const QPointF& screen_pos, localroute::Id* out_block_id) const {
+  if (zoom_ < ThemeTokens::kIconLodZoom) {
+    return false;
+  }
+  const QPointF world_pos = ScreenToWorld(screen_pos);
+  const double band_w =
+      (interaction_config_.dynamic_edge_band_px + 6.0) / std::max(zoom_, 0.05);
+  const localroute::Rect probe{world_pos.x() - band_w, world_pos.y() - band_w,
+                               world_pos.x() + band_w, world_pos.y() + band_w};
+  const auto& view = ActiveView();
+  for (localroute::Id id : view.QueryBlocks(probe)) {
+    const CanvasBlockState* visual = canvas_model_.FindBlock(id);
+    if (!visual) {
+      continue;
+    }
+    const bool supports_dynamic_add =
+        visual->shape == BlockShape::kSumCircle ||
+        visual->shape == BlockShape::kSumRect ||
+        visual->shape == BlockShape::kNarrowBar ||
+        visual->shape == BlockShape::kSubsystem ||
+        visual->shape == BlockShape::kModelReference;
+    if (!supports_dynamic_add) {
+      continue;
+    }
+    const localroute::Block& b = view.block(id);
+    int left_inputs = 0;
+    for (const localroute::Pin& p : b.pins) {
+      if (ClassifyPinSide(p) == PinSide::kLeft) {
+        ++left_inputs;
+      }
+    }
+    if (left_inputs < 1) {
+      continue;
+    }
+    const QPointF tl = WorldToScreen(QPointF(b.rect.l, b.rect.t));
+    const QPointF br = WorldToScreen(QPointF(b.rect.r, b.rect.b));
+    const QRectF sr(tl, br);
+    const double band = interaction_config_.dynamic_edge_band_px + 4.0;
+    if (std::abs(screen_pos.x() - sr.left()) <= band &&
+        screen_pos.y() >= sr.top() - 4.0 &&
+        screen_pos.y() <= sr.bottom() + 4.0) {
+      if (out_block_id) *out_block_id = id;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool CanvasWidget::HitTestWireVertex(const QPointF& screen_pos,
+                                     localroute::Id* out_conn_id,
+                                     std::size_t* out_vertex_index) const {
+  if (zoom_ < ThemeTokens::kIconLodZoom) {
+    return false;
+  }
+  const QPointF world_pos = ScreenToWorld(screen_pos);
+  const double tol_px = interaction_config_.wire_vertex_hit_px;
+  const double tol_world = tol_px / zoom_;
+  const double tol_sq = tol_px * tol_px;
+  const localroute::Rect probe{
+      world_pos.x() - tol_world, world_pos.y() - tol_world,
+      world_pos.x() + tol_world, world_pos.y() + tol_world};
+  const auto& routes = ActiveView().all_routes();
+  for (const auto& entry : route_cache_) {
+    if (!entry.bounds.Intersects(probe) ||
+        entry.status == localroute::Status::kPending) {
+      continue;
+    }
+    const auto rit = routes.find(entry.id);
+    if (rit == routes.end() || rit->second.points.size() < 3) {
+      continue;
+    }
+    const auto& pts = rit->second.points;
+    for (std::size_t i = 1; i + 1 < pts.size(); ++i) {
+      const QPointF sp = WorldToScreen(QPointF(pts[i].x, pts[i].y));
+      const QPointF d = sp - screen_pos;
+      if (d.x() * d.x() + d.y() * d.y() <= tol_sq) {
+        if (out_conn_id) *out_conn_id = entry.id;
+        if (out_vertex_index) *out_vertex_index = i;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool CanvasWidget::HitTestWire(const QPointF& screen_pos,
+                               localroute::Id* out_conn_id) const {
+  const QPointF world_pos = ScreenToWorld(screen_pos);
+  const double tol_world = 7.0 / std::max(zoom_, 0.05);
+  const double tol_sq = 49.0;  // 7px in screen space
+  const localroute::Rect probe{
+      world_pos.x() - tol_world, world_pos.y() - tol_world,
+      world_pos.x() + tol_world, world_pos.y() + tol_world};
+  const auto& view = ActiveView();
+  const auto& routes = view.all_routes();
+  for (const auto& entry : route_cache_) {
+    if (!entry.bounds.Intersects(probe)) {
+      continue;
+    }
+    std::vector<localroute::Point> pts;
+    const auto rit = routes.find(entry.id);
+    if (rit == routes.end() ||
+        rit->second.status == localroute::Status::kPending ||
+        rit->second.points.empty()) {
+      pts = view.Preview(entry.id);
+    } else {
+      pts = rit->second.points;
+    }
+    for (std::size_t j = 1; j < pts.size(); ++j) {
+      const QPointF a = WorldToScreen(QPointF(pts[j - 1].x, pts[j - 1].y));
+      const QPointF b = WorldToScreen(QPointF(pts[j].x, pts[j].y));
+      if (PointToSegDistSq(screen_pos, a, b) <= tol_sq) {
+        if (out_conn_id) {
+          *out_conn_id = entry.id;
+        }
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool CanvasWidget::HitTestWireSegment(const QPointF& screen_pos,
+                                      localroute::Id* out_conn_id,
+                                      std::size_t* out_seg_index,
+                                      bool* out_is_vertical) const {
+  if (zoom_ < ThemeTokens::kIconLodZoom) {
+    return false;
+  }
+  const QPointF world_pos = ScreenToWorld(screen_pos);
+  const double tol_px = interaction_config_.wire_segment_hit_px;
+  const double tol_world = tol_px / zoom_;
+  const double tol_sq = tol_px * tol_px;
+  const localroute::Rect probe{
+      world_pos.x() - tol_world, world_pos.y() - tol_world,
+      world_pos.x() + tol_world, world_pos.y() + tol_world};
+  const auto& view = ActiveView();
+  const auto& routes = view.all_routes();
+
+  bool found = false;
+  double best_dist_sq = tol_sq + 1.0;
+  bool best_is_middle = false;
+  localroute::Id best_cid = 0;
+  std::size_t best_idx = 0;
+  bool best_vert = false;
+
+  for (const auto& entry : route_cache_) {
+    if (!entry.bounds.Intersects(probe) ||
+        entry.status == localroute::Status::kPending) {
+      continue;
+    }
+    const auto rit = routes.find(entry.id);
+    if (rit == routes.end() || rit->second.points.size() < 2) {
+      continue;
+    }
+    const auto& pts = rit->second.points;
+    for (std::size_t j = 0; j + 1 < pts.size(); ++j) {
+      const localroute::Point& p0 = pts[j];
+      const localroute::Point& p1 = pts[j + 1];
+      if (std::abs(p0.x - p1.x) <= 1e-6 && std::abs(p0.y - p1.y) <= 1e-6) {
+        continue;
+      }
+      // Diagonal segments cannot be orthogonal-dragged as segments.
+      if (std::abs(p0.x - p1.x) > 1e-4 && std::abs(p0.y - p1.y) > 1e-4) {
+        continue;
+      }
+      const QPointF a = WorldToScreen(QPointF(p0.x, p0.y));
+      const QPointF b = WorldToScreen(QPointF(p1.x, p1.y));
+      const double d2 = PointToSegDistSq(screen_pos, a, b);
+      if (d2 <= tol_sq) {
+        const bool is_middle =
+            (pts.size() >= 4 && j >= 1 && j + 2 < pts.size());
+        if (!found || d2 < best_dist_sq - 1.0 ||
+            (std::abs(d2 - best_dist_sq) <= 1.0 && is_middle &&
+             !best_is_middle)) {
+          found = true;
+          best_dist_sq = d2;
+          best_is_middle = is_middle;
+          best_cid = entry.id;
+          best_idx = j;
+          best_vert = std::abs(p0.x - p1.x) <= std::abs(p0.y - p1.y);
+        }
+      }
+    }
+  }
+  if (!found) {
+    return false;
+  }
+  if (out_conn_id) *out_conn_id = best_cid;
+  if (out_seg_index) *out_seg_index = best_idx;
+  if (out_is_vertical) *out_is_vertical = best_vert;
+  return true;
+}
+
+localroute::Id CanvasWidget::HitTestBlock(const QPointF& world_pos) const {
+  const auto& view = ActiveView();
+  const double pad =
+      interaction_config_.narrow_block_hit_outset_px / std::max(zoom_, 0.05);
+  const localroute::Rect probe{world_pos.x() - pad, world_pos.y() - pad,
+                               world_pos.x() + pad, world_pos.y() + pad};
+  std::vector<localroute::Id> ids = view.QueryBlocks(probe);
+  std::sort(ids.begin(), ids.end(), [&](localroute::Id a, localroute::Id b) {
+    const CanvasBlockState* state_a = canvas_model_.FindBlock(a);
+    const CanvasBlockState* state_b = canvas_model_.FindBlock(b);
+    const std::uint64_t za = state_a ? state_a->z_order : a;
+    const std::uint64_t zb = state_b ? state_b->z_order : b;
+    return za > zb;
+  });
+  for (localroute::Id id : ids) {
+    const localroute::Rect& rect = view.block(id).rect;
+    const CanvasBlockState* state = canvas_model_.FindBlock(id);
+    localroute::Rect hit_rect = rect;
+    if (state && state->shape == BlockShape::kNarrowBar) {
+      const double center_x = (rect.l + rect.r) * 0.5;
+      const double bar_half = ThemeTokens::kMuxBarWorldWidthPx * 0.5;
+      hit_rect = {center_x - bar_half - pad, rect.t - pad,
+                  center_x + bar_half + pad, rect.b + pad};
+    }
+    if (world_pos.x() >= hit_rect.l && world_pos.x() <= hit_rect.r &&
+        world_pos.y() >= hit_rect.t && world_pos.y() <= hit_rect.b) {
+      return id;
+    }
+  }
+  return std::numeric_limits<localroute::Id>::max();
+}
+
+bool CanvasWidget::HitTestMultiSelectBorder(const QPointF& screen_pos) const {
+  if (selected_blocks_.size() < 2) {
+    return false;
+  }
+  const auto& blocks = ActiveView().all_blocks();
+  QRectF bounds;
+  bool initialized = false;
+  for (localroute::Id id : selected_blocks_) {
+    const auto it = blocks.find(id);
+    if (it == blocks.end()) {
+      continue;
+    }
+    const QRectF r(WorldToScreen(QPointF(it->second.rect.l, it->second.rect.t)),
+                   WorldToScreen(QPointF(it->second.rect.r, it->second.rect.b)));
+    bounds = initialized ? bounds.united(r.normalized()) : r.normalized();
+    initialized = true;
+  }
+  if (!initialized) {
+    return false;
+  }
+  const QRectF outer =
+      bounds.adjusted(-ThemeTokens::kMultiBoxOutsetPx - 4.0,
+                      -ThemeTokens::kMultiBoxOutsetPx - 4.0,
+                      ThemeTokens::kMultiBoxOutsetPx + 4.0,
+                      ThemeTokens::kMultiBoxOutsetPx + 4.0);
+  const QRectF inner =
+      bounds.adjusted(-ThemeTokens::kMultiBoxOutsetPx + 4.0,
+                      -ThemeTokens::kMultiBoxOutsetPx + 4.0,
+                      ThemeTokens::kMultiBoxOutsetPx - 4.0,
+                      ThemeTokens::kMultiBoxOutsetPx - 4.0);
+  return outer.contains(screen_pos) && !inner.contains(screen_pos);
+}
+
+localroute::Id CanvasWidget::HitTestAreaGrip(const QPointF& screen_pos,
+                                             int* out_edge) const {
+  const double band = ThemeTokens::kDynamicEdgeBandPx;
+  std::vector<const CanvasAnnotation*> areas;
+  for (const CanvasAnnotation& a : canvas_model_.annotations()) {
+    if (a.kind == CanvasAnnotationKind::kArea) {
+      areas.push_back(&a);
+    }
+  }
+  std::stable_sort(areas.begin(), areas.end(),
+                   [](const CanvasAnnotation* a, const CanvasAnnotation* b) {
+                     return a->z_order > b->z_order;
+                   });
+  for (const CanvasAnnotation* area : areas) {
+    const QRectF sr(WorldToScreen(QPointF(area->rect.l, area->rect.t)),
+                    WorldToScreen(QPointF(area->rect.r, area->rect.b)));
+    const QRectF norm = sr.normalized();
+    if (!norm.adjusted(-band, -band, band, band).contains(screen_pos)) {
+      continue;
+    }
+    const QRectF title_rect(norm.left(), norm.top(), norm.width(), 22.0);
+    if (title_rect.contains(screen_pos)) {
+      if (out_edge) *out_edge = 1;
+      return area->id;
+    }
+    if (std::abs(screen_pos.x() - norm.left()) <= band) {
+      if (out_edge) *out_edge = 0;
+      return area->id;
+    }
+    if (std::abs(screen_pos.y() - norm.top()) <= band) {
+      if (out_edge) *out_edge = 1;
+      return area->id;
+    }
+    if (std::abs(screen_pos.x() - norm.right()) <= band) {
+      if (out_edge) *out_edge = 2;
+      return area->id;
+    }
+    if (std::abs(screen_pos.y() - norm.bottom()) <= band) {
+      if (out_edge) *out_edge = 3;
+      return area->id;
+    }
+  }
+  return 0;
+}
+
+localroute::Id CanvasWidget::HitTestAnnotation(const QPointF& world_pos,
+                                               bool include_areas) const {
+  std::vector<const CanvasAnnotation*> items;
+  for (const CanvasAnnotation& a : canvas_model_.annotations()) {
+    if (!include_areas && a.kind == CanvasAnnotationKind::kArea) {
+      continue;
+    }
+    if (world_pos.x() >= a.rect.l && world_pos.x() <= a.rect.r &&
+        world_pos.y() >= a.rect.t && world_pos.y() <= a.rect.b) {
+      items.push_back(&a);
+    }
+  }
+  std::stable_sort(items.begin(), items.end(),
+                   [](const CanvasAnnotation* a, const CanvasAnnotation* b) {
+                     return a->z_order > b->z_order;
+                   });
+  return items.empty() ? 0 : items.front()->id;
+}
+
+bool CanvasWidget::HitTestBlockNameLabel(const QPointF& screen_pos,
+                                         localroute::Id* out_block_id) const {
+  if (zoom_ * 11.0 < ThemeTokens::kTextLodScreenPx) {
+    return false;
+  }
+  const QPointF world = ScreenToWorld(screen_pos);
+  const localroute::Rect probe{world.x() - 40.0, world.y() - 30.0,
+                               world.x() + 40.0, world.y() + 30.0};
+  const auto& view = ActiveView();
+  for (localroute::Id id : view.QueryBlocks(probe)) {
+    const bool selected = selected_blocks_.count(id) != 0;
+    const bool hovered = hover_block_id_ == id;
+    if (!canvas_model_.BlockShouldShowName(id, hovered, selected)) {
+      continue;
+    }
+    const CanvasBlockState* visual = canvas_model_.FindBlock(id);
+    const localroute::Rect& r = view.block(id).rect;
+    const QRectF sr(WorldToScreen(QPointF(r.l, r.t)),
+                    WorldToScreen(QPointF(r.r, r.b)));
+    const QRectF label_rect =
+        visual->name_placement == NamePlacement::kAbove
+            ? QRectF(sr.left() - 28.0, sr.top() - 20.0, sr.width() + 56.0, 18.0)
+            : QRectF(sr.left() - 28.0, sr.bottom() + 2.0, sr.width() + 56.0, 18.0);
+    if (label_rect.contains(screen_pos)) {
+      if (out_block_id) *out_block_id = id;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool CanvasWidget::HitTestSignalLabel(const QPointF& screen_pos,
+                                      localroute::Id* out_conn_id) const {
+  if (zoom_ * 10.0 < ThemeTokens::kTextLodScreenPx) {
+    return false;
+  }
+  const QPointF world = ScreenToWorld(screen_pos);
+  const localroute::Rect probe{world.x() - 80.0, world.y() - 40.0,
+                               world.x() + 80.0, world.y() + 40.0};
+  const auto& routes = ActiveView().all_routes();
+  for (const auto& entry : route_cache_) {
+    if (!entry.bounds.Intersects(probe)) {
+      continue;
+    }
+    const CanvasSignalState* sig = canvas_model_.FindSignal(entry.id);
+    if (!sig || !sig->visible_name || sig->name.empty()) {
+      continue;
+    }
+    const auto rit = routes.find(entry.id);
+    if (rit == routes.end() || rit->second.points.size() < 2) {
+      continue;
+    }
+    const auto& pts = rit->second.points;
+    double total = 0.0;
+    for (std::size_t i = 1; i < pts.size(); ++i) {
+      total += std::hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    }
+    double target = total * std::clamp(sig->label_t, 0.05, 0.95);
+    localroute::Point anchor = pts.front();
+    for (std::size_t i = 1; i < pts.size(); ++i) {
+      const double len =
+          std::hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+      if (target <= len && len > 1e-6) {
+        const double t = target / len;
+        anchor = {pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t,
+                  pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t};
+        break;
+      }
+      target -= len;
+    }
+    const QPointF sp = WorldToScreen(QPointF(anchor.x, anchor.y)) +
+                       QPointF(sig->label_dx, sig->label_dy);
+    const double w = std::max(36.0, static_cast<double>(sig->name.size()) * 7.5);
+    const QRectF box(sp.x() - w * 0.5, sp.y() - 10.0, w, 18.0);
+    if (box.contains(screen_pos)) {
+      if (out_conn_id) *out_conn_id = entry.id;
+      return true;
+    }
+  }
+  return false;
+}

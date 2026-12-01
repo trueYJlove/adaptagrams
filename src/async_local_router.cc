@@ -248,9 +248,25 @@ void AsyncLocalRouter::Move(const std::vector<std::pair<Id, Rect>>& moves) {
   if (moves.empty()) {
     return;
   }
+  std::set<Id> affected;
+  for (const auto& move : moves) {
+    const auto adjacent = model_.adjacent_.find(move.first);
+    if (adjacent != model_.adjacent_.end()) {
+      affected.insert(adjacent->second.begin(), adjacent->second.end());
+    }
+  }
+  Move(moves, std::vector<Id>(affected.begin(), affected.end()));
+}
+
+void AsyncLocalRouter::Move(const std::vector<std::pair<Id, Rect>>& moves,
+                            const std::vector<Id>& connectors_to_reroute) {
+  if (moves.empty()) {
+    return;
+  }
   model_.MoveBlocksBatch(moves);
-  auto affected = std::move(model_.dirty_);
   model_.dirty_.clear();
+  std::set<Id> affected(connectors_to_reroute.begin(),
+                        connectors_to_reroute.end());
   std::lock_guard<std::mutex> lock(mutex_);
   for (const auto& m : moves) {
     edits_[m.first] = m.second;

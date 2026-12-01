@@ -922,6 +922,49 @@ void TestAsyncIncrementalTopoFifoOrder() {
   CHECK(std::abs(v.route(2).points.front().x - 100.0) <= 1e-6);
 }
 
+void TestAsyncSelectiveMoveKeepsInternalRouteRigid() {
+  Config cfg;
+  cfg.buffer = 6.0;
+  LocalOrthogonalRouter initial(cfg);
+  initial.AddBlock({1, {0.0, 0.0, 80.0, 60.0}, {{11, 1.0, 0.5, kRight}}});
+  initial.AddBlock({2,
+                    {240.0, 0.0, 320.0, 60.0},
+                    {{21, 0.0, 0.5, kLeft}, {22, 1.0, 0.5, kRight}}});
+  initial.AddBlock({3, {520.0, 100.0, 600.0, 160.0}, {{31, 0.0, 0.5, kLeft}}});
+  initial.AddConnector({1, 1, 11, 2, 21});
+  initial.AddConnector({2, 2, 22, 3, 31});
+  initial.RouteAllParallel(1);
+  const Route internal_before = initial.route(1);
+  CHECK(internal_before.status == Status::kValid);
+  CHECK(initial.route(2).status == Status::kValid);
+
+  AsyncLocalRouter router(std::move(initial));
+  router.Move({{1, {0.0, 50.0, 80.0, 110.0}}, {2, {240.0, 50.0, 320.0, 110.0}}},
+              {2});
+  Route translated_internal = internal_before;
+  for (Point& point : translated_internal.points) {
+    point.y += 50.0;
+  }
+  router.RestoreRoute(1, translated_internal);
+  router.Settle();
+
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (router.NeedsPoll() && std::chrono::steady_clock::now() < deadline) {
+    router.Poll(32);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  CHECK(!router.NeedsPoll());
+  const Route& internal_after = router.view().route(1);
+  CHECK(internal_after.status == Status::kValid);
+  CHECK(internal_after.points.size() == translated_internal.points.size());
+  for (std::size_t i = 0; i < internal_after.points.size(); ++i) {
+    CHECK(internal_after.points[i] == translated_internal.points[i]);
+  }
+  CHECK(internal_after.calls == internal_before.calls);
+  CHECK(router.view().route(2).status == Status::kValid);
+}
+
 void TestAsyncViewportPriorityNudge() {
   Config cfg;
   cfg.buffer = 6.0;
@@ -1474,7 +1517,7 @@ void TestExportRegionToSvgUtf8Path() {
   r.RouteAllParallel(1);
 
   const std::filesystem::path target =
-      std::filesystem::temp_directory_path() /
+      std::filesystem::current_path() /
       std::filesystem::u8path(
           "localroute_\xE6\xB5\x8B\xE8\xAF\x95_\xF0\x9F\x94\x8C.svg");
   std::filesystem::remove(target);
@@ -3135,6 +3178,8 @@ int main(int argc, char** argv) {
        localroute::TestUpdateBlockPinsPreservesValidWires},
       {"AsyncIncrementalTopoFifoOrder",
        localroute::TestAsyncIncrementalTopoFifoOrder},
+      {"AsyncSelectiveMoveKeepsInternalRouteRigid",
+       localroute::TestAsyncSelectiveMoveKeepsInternalRouteRigid},
       {"AsyncViewportPriorityNudge",
        localroute::TestAsyncViewportPriorityNudge},
       {"SharedTrunkSegmentDragNoNeighborPush",

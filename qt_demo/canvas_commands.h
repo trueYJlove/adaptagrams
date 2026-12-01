@@ -1,0 +1,79 @@
+#ifndef LOCALROUTE_QT_DEMO_CANVAS_COMMANDS_H_
+#define LOCALROUTE_QT_DEMO_CANVAS_COMMANDS_H_
+
+#include <QString>
+#include <QUndoCommand>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "canvas_model.h"
+#include "localroute/local_route_solver.h"
+
+class CanvasWidget;
+
+struct EditPayload {
+  enum class TextTarget {
+    kNone,
+    kBlockName,
+    kBlockParameter,
+    kSignalName,
+    kAnnotationText
+  };
+  enum class Kind {
+    kMoveBlocks,
+    kAddItems,
+    kDeleteItems,
+    kUpdatePins,
+    kModifyRoutes,
+    kEditText,
+    kFormatBlocks,
+    kHealSignal,
+    kModifyAnnotations,
+    kCreateSubsystem,
+  };
+
+  Kind kind = Kind::kMoveBlocks;
+  std::vector<std::pair<localroute::Id, localroute::Rect>> before_rects;
+  std::vector<std::pair<localroute::Id, localroute::Rect>> after_rects;
+  std::vector<localroute::Block> blocks;
+  std::vector<localroute::Conn> conns;
+  std::vector<std::pair<localroute::Id, CanvasBlockState>> block_visuals;
+  std::vector<std::pair<localroute::Id, CanvasBlockState>> after_block_visuals;
+  std::vector<std::pair<localroute::Id, CanvasSignalState>> signal_visuals;
+  bool has_block_visual = false;
+  CanvasBlockState old_block_visual;
+  CanvasBlockState new_block_visual;
+  std::vector<CanvasDanglingSignal> dangling_signals;
+  std::vector<CanvasDanglingSignal> removed_dangling_signals;
+  TextTarget text_target = TextTarget::kNone;
+  localroute::Id text_object_id = 0;
+  std::string old_text;
+  std::string new_text;
+  std::vector<std::pair<localroute::Id, localroute::Route>> before_routes;
+  std::vector<std::pair<localroute::Id, localroute::Route>> after_routes;
+  localroute::Id pin_block_id = 0;
+  localroute::Rect old_rect{};
+  localroute::Rect new_rect{};
+  std::vector<localroute::Pin> old_pins;
+  std::vector<localroute::Pin> new_pins;
+  std::vector<CanvasAnnotation> before_annotations;
+  std::vector<CanvasAnnotation> after_annotations;
+};
+
+class CanvasEditCommand final : public QUndoCommand {
+ public:
+  CanvasEditCommand(CanvasWidget* canvas, EditPayload payload,
+                    const QString& text = QString(),
+                    bool already_applied = true);
+
+  void undo() override;
+  void redo() override;
+
+ private:
+  CanvasWidget* canvas_ = nullptr;
+  EditPayload payload_;
+  bool skip_first_redo_ = true;
+};
+
+#endif  // LOCALROUTE_QT_DEMO_CANVAS_COMMANDS_H_

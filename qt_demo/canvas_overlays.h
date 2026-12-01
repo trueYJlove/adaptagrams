@@ -1,0 +1,253 @@
+#ifndef LOCALROUTE_QT_DEMO_CANVAS_OVERLAYS_H_
+#define LOCALROUTE_QT_DEMO_CANVAS_OVERLAYS_H_
+
+#include <QDialog>
+#include <QFrame>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPushButton>
+#include <QString>
+#include <QTabWidget>
+#include <QToolButton>
+#include <QWidget>
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "canvas_model.h"
+#include "library_widget.h"
+
+enum class HintsMode {
+  kMovement = 0,
+  kKeyboardSelection = 1,
+  kKeyboardMovement = 2,
+  kSignalTracing = 3,
+  kPanAndZoom = 4,
+  kResize = 5,
+};
+
+enum class PaletteTool { kPointer = 0, kZoom = 1, kArea = 2, kAnnotation = 3 };
+
+struct QuickInsertChoice {
+  bool is_action = false;
+  QString id;
+  QString title;
+  QString category;
+  QString details;
+  BlockTemplate block_template;
+};
+
+class QuickInsertPopup final : public QFrame {
+  Q_OBJECT
+
+ public:
+  explicit QuickInsertPopup(QWidget* parent = nullptr);
+
+  void OpenAt(const QPoint& pos, const QRect& host_bounds,
+              bool contextual_dangling = false,
+              bool dangling_expects_sink = true);
+  QLineEdit* search_edit() const { return search_edit_; }
+
+ signals:
+  void BlockChosen(const BlockTemplate& tmpl);
+  void ActionChosen(const QString& action_id);
+  void Cancelled();
+
+ protected:
+  bool eventFilter(QObject* watched, QEvent* event) override;
+
+ private:
+  void PopulateCatalog();
+  void RefreshList();
+  void AcceptCurrent();
+
+  QLineEdit* search_edit_ = nullptr;
+  QTabWidget* tabs_ = nullptr;
+  QListWidget* list_ = nullptr;
+  QLabel* details_label_ = nullptr;
+  std::vector<QuickInsertChoice> catalog_;
+  bool contextual_dangling_ = false;
+  bool dangling_expects_sink_ = true;
+};
+
+class HintsPanelWidget final : public QFrame {
+  Q_OBJECT
+
+ public:
+  explicit HintsPanelWidget(QWidget* parent = nullptr);
+
+  void SetMode(HintsMode mode);
+  HintsMode mode() const { return mode_; }
+  void ToggleCollapsed();
+  bool is_collapsed() const { return collapsed_; }
+
+ signals:
+  void ShortcutsHelpRequested();
+
+ private:
+  void LoadPersistedCollapse();
+  void SavePersistedCollapse();
+  void UpdateContent();
+
+  HintsMode mode_ = HintsMode::kMovement;
+  bool collapsed_ = false;
+  QLabel* title_label_ = nullptr;
+  QLabel* body_label_ = nullptr;
+  QToolButton* toggle_btn_ = nullptr;
+  QToolButton* help_btn_ = nullptr;
+  QWidget* body_host_ = nullptr;
+};
+
+class EditorPaletteWidget final : public QFrame {
+  Q_OBJECT
+
+ public:
+  explicit EditorPaletteWidget(QWidget* parent = nullptr);
+
+  void SetActiveTool(PaletteTool tool);
+  PaletteTool active_tool() const { return active_tool_; }
+
+ signals:
+  void ToolSelected(PaletteTool tool);
+  void CreateImageRequested();
+  void ViewmarksMenuRequested(const QPoint& global_pos);
+
+ private:
+  PaletteTool active_tool_ = PaletteTool::kPointer;
+  QToolButton* ptr_btn_ = nullptr;
+  QToolButton* zoom_btn_ = nullptr;
+  QToolButton* note_btn_ = nullptr;
+  QToolButton* image_btn_ = nullptr;
+  QToolButton* area_btn_ = nullptr;
+  QToolButton* viewmark_btn_ = nullptr;
+};
+
+class TraceNavBarWidget final : public QFrame {
+  Q_OBJECT
+
+ public:
+  explicit TraceNavBarWidget(QWidget* parent = nullptr);
+
+  void SetInfo(const QString& info_text, int candidate_idx,
+               int candidate_count);
+
+ signals:
+  void StepBackwardRequested();
+  void StepForwardRequested();
+  void PrevCandidateRequested();
+  void NextCandidateRequested();
+  void TogglePortValueRequested();
+  void ClearTraceRequested();
+
+ private:
+  QLabel* info_label_ = nullptr;
+  QLabel* cand_label_ = nullptr;
+  QToolButton* prev_cand_btn_ = nullptr;
+  QToolButton* next_cand_btn_ = nullptr;
+};
+
+class FloatingActionBarWidget final : public QFrame {
+  Q_OBJECT
+
+ public:
+  enum class TargetKind { kNone, kSingleBlock, kMultiSelect, kSignalLine };
+
+  explicit FloatingActionBarWidget(QWidget* parent = nullptr);
+
+  void Configure(TargetKind kind, bool expanded, bool is_commented,
+                 bool is_name_shown, bool is_bus_element, bool bus_compact,
+                 bool is_logged);
+  void TriggerExpand(int delay_ms);
+  void TriggerCollapse(int grace_ms);
+  void CancelTimers();
+  bool is_expanded() const { return expanded_; }
+
+ signals:
+  void ExpandedChanged(bool expanded);
+  void ActionTriggered(const QString& action_id, const QPoint& global_pos);
+
+ protected:
+  void enterEvent(QEvent* event) override;
+  void leaveEvent(QEvent* event) override;
+
+ private:
+  TargetKind kind_ = TargetKind::kNone;
+  bool expanded_ = false;
+  QToolButton* ellipsis_btn_ = nullptr;
+  QWidget* buttons_host_ = nullptr;
+  QTimer* expand_timer_ = nullptr;
+  QTimer* exit_timer_ = nullptr;
+  std::vector<QToolButton*> action_buttons_;
+};
+
+class EditTimeCardPopup final : public QFrame {
+  Q_OBJECT
+
+ public:
+  explicit EditTimeCardPopup(QWidget* parent = nullptr);
+
+  void ShowForBlock(localroute::Id block_id, bool is_error,
+                    const QString& title, const QString& message,
+                    const QPoint& pos, const QRect& host_bounds);
+
+ signals:
+  void FixRequested(localroute::Id block_id);
+  void SuppressRequested(localroute::Id block_id);
+  void HelpRequested(const QString& topic);
+
+ private:
+  localroute::Id block_id_ = 0;
+  QLabel* badge_label_ = nullptr;
+  QLabel* message_label_ = nullptr;
+};
+
+class ShortcutsHelpDialog final : public QDialog {
+  Q_OBJECT
+
+ public:
+  explicit ShortcutsHelpDialog(QWidget* parent = nullptr);
+};
+
+class BreakpointsListDialog final : public QDialog {
+  Q_OBJECT
+
+ public:
+  struct Entry {
+    localroute::Id conn_id = 0;
+    QString label;
+    BreakpointState state = BreakpointState::kEnabled;
+    bool hit = false;
+  };
+
+  explicit BreakpointsListDialog(QWidget* parent = nullptr);
+  void Populate(const std::vector<Entry>& entries);
+
+ signals:
+  void SignalHighlighted(localroute::Id conn_id);
+  void BreakpointStateChanged(localroute::Id conn_id, BreakpointState state);
+  void StepDebugRequested(int step_kind);
+
+ private:
+  QListWidget* list_ = nullptr;
+};
+
+class PortValuePopover final : public QFrame {
+  Q_OBJECT
+
+ public:
+  explicit PortValuePopover(QWidget* parent = nullptr);
+  void ShowSignal(localroute::Id conn_id, const QString& title,
+                  const QString& value_text,
+                  const std::vector<std::pair<std::string, std::string>>& leaves,
+                  const QPoint& pos, const QRect& host_bounds);
+
+ private:
+  QLineEdit* search_edit_ = nullptr;
+  QListWidget* list_ = nullptr;
+  QLabel* header_label_ = nullptr;
+  std::vector<std::pair<std::string, std::string>> leaves_;
+};
+
+#endif  // LOCALROUTE_QT_DEMO_CANVAS_OVERLAYS_H_
