@@ -105,9 +105,12 @@ void CanvasWidget::InstallInitialRouter(
 
 void CanvasWidget::ResetCanvasStateForLoad() {
   async_timer_.stop();
+  minimap_refresh_timer_.stop();
   async_router_.reset();
   sync_router_.reset();
   ClearTransientInteractionState();
+  minimap_cache_ = QImage();
+  minimap_cache_dirty_ = true;
   selected_blocks_.clear();
   highlighted_conns_.clear();
   connected_pins_by_block_.clear();
@@ -677,6 +680,8 @@ void CanvasWidget::ApplyInteractionConfig(const InteractionConfig& cfg) {
   space_hold_timer_.setInterval(interaction_config_.minimap_delay_ms);
   hover_name_timer_.setInterval(
       std::max(0, interaction_config_.block_name_hover_delay_ms));
+  InvalidateMinimapCache(false);
+  SyncMinimapTogglePill();
   update();
   emit StatusChanged();
 }
@@ -696,6 +701,8 @@ void CanvasWidget::SetModernThemeEnabled(bool enabled) {
 void CanvasWidget::InvalidateOffscreenCaches() {
   ++content_preview_version_;
   content_preview_cache_.clear();
+  minimap_cache_ = QImage();
+  InvalidateMinimapCache(false);
   update();
 }
 

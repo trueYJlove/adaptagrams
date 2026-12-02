@@ -2458,6 +2458,103 @@ int main(int argc, char* argv[]) {
               "Undo must restore unflipped Z_0 on 1,000-block preset");
     }
 
+    // 8) Bottom-left Bird's-Eye Minimap: anti-overlap positioning, Auto/Always/
+    //    Off state machine, close button, kMinimapPan jump/drag, wheel zoom,
+    //    and zero redundant offscreen QImage rebuilds during pan & zoom.
+    {
+      canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
+      canvas->SetMinimapMode(canvas::core::MinimapMode::kAuto);
+      canvas->LoadTopology(0);
+      const localroute::Id m_left =
+          canvas->AddBlockFromTemplate(basic, QPointF(-1500.0, 0.0));
+      const localroute::Id m_right =
+          canvas->AddBlockFromTemplate(basic, QPointF(1500.0, 0.0));
+      (void)m_right;
+      canvas->FitAll();
+      QApplication::processEvents();
+      require(!canvas->ShouldShowMinimap(),
+              "kAuto minimap must stay hidden when entire diagram fits viewport");
+
+      // Zoom in past viewport bounds -> minimap appears automatically in the
+      // bottom-left quadrant without overlapping editor_palette_.
+      const QPointF center_scr(canvas->width() * 0.5, canvas->height() * 0.5);
+      for (int i = 0; i < 6; ++i) {
+        canvas->StepSmokeWheel(center_scr, 120);
+      }
+      require(canvas->ShouldShowMinimap(),
+              "kAuto minimap must appear automatically when content overflows");
+      const QRectF mrect = canvas->minimap_rect();
+      require(mrect.left() < canvas->width() * 0.5 &&
+                  mrect.bottom() > canvas->height() * 0.5,
+              "Minimap must dock in the bottom-left quadrant");
+      const QRect pal = canvas->editor_palette_geometry();
+      if (!pal.isNull()) {
+        require(!mrect.intersects(QRectF(pal)),
+                "Bottom-left minimap must not overlap editor_palette_");
+      }
+
+      // Trigger first paint to build offscreen QImage cache, then pan & zoom
+      // and verify rebuild count stays completely unchanged.
+      (void)canvas->grab();
+      QApplication::processEvents();
+      const std::size_t builds_before = canvas->minimap_cache_rebuild_count();
+      require(builds_before >= 1,
+              "Minimap must populate offscreen QImage cache on initial paint");
+
+      const double zoom_before_mm_wheel = canvas->zoom();
+      canvas->StepSmokeWheel(mrect.center(), 120);
+      (void)canvas->grab();
+      QApplication::processEvents();
+      require(canvas->zoom() > zoom_before_mm_wheel,
+              "Scrolling wheel inside MinimapRect must zoom canvas");
+      require(canvas->minimap_cache_rebuild_count() == builds_before,
+              "Zooming canvas must NOT rebuild offscreen minimap cache");
+
+      // Click & drag inside minimap jumps viewport and never dismisses kAuto.
+      const QPointF pan_before_mm = canvas->pan_offset();
+      const QPointF click_pt(mrect.left() + mrect.width() * 0.25,
+                             mrect.top() + mrect.height() * 0.65);
+      const QPointF drag_pt(mrect.left() + mrect.width() * 0.72,
+                            mrect.top() + mrect.height() * 0.65);
+      canvas->StepSmokeMousePress(canvas->StepSmokeScreenToWorld(click_pt),
+                                  Qt::LeftButton);
+      canvas->StepSmokeMouseMove(canvas->StepSmokeScreenToWorld(drag_pt));
+      canvas->StepSmokeMouseRelease(canvas->StepSmokeScreenToWorld(drag_pt),
+                                    Qt::LeftButton);
+      (void)canvas->grab();
+      QApplication::processEvents();
+      require(canvas->ShouldShowMinimap() &&
+                  (canvas->pan_offset() - pan_before_mm).manhattanLength() > 5.0,
+              "Minimap pan click/drag must navigate canvas and stay visible in kAuto");
+      require(canvas->minimap_cache_rebuild_count() == builds_before,
+              "Minimap panning must NOT rebuild offscreen minimap cache");
+
+      // Changing selection marks minimap dirty and triggers 1 offscreen rebuild.
+      canvas->StepSmokeSelectBlocks({m_left});
+      (void)canvas->grab();
+      QApplication::processEvents();
+      require(canvas->minimap_cache_rebuild_count() == builds_before + 1,
+              "Selection change must refresh offscreen minimap highlight");
+
+      // FitAll hides kAuto, kAlways forces visible, close button sets kOff.
+      canvas->StepSmokeSelectBlocks({});
+      canvas->FitAll();
+      require(!canvas->ShouldShowMinimap(),
+              "FitAll must auto-hide minimap in kAuto mode");
+      canvas->SetMinimapMode(canvas::core::MinimapMode::kAlways);
+      require(canvas->ShouldShowMinimap(),
+              "kAlways mode must keep minimap visible even when fitted");
+      const QPointF close_center = canvas->minimap_close_rect().center();
+      canvas->StepSmokeMousePress(canvas->StepSmokeScreenToWorld(close_center),
+                                  Qt::LeftButton);
+      canvas->StepSmokeMouseRelease(canvas->StepSmokeScreenToWorld(close_center),
+                                    Qt::LeftButton);
+      require(canvas->minimap_mode() == canvas::core::MinimapMode::kOff &&
+                  !canvas->ShouldShowMinimap(),
+              "Clicking minimap close button must switch mode to kOff");
+      canvas->SetMinimapMode(canvas::core::MinimapMode::kAuto);
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "

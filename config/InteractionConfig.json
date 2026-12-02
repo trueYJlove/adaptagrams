@@ -32,6 +32,8 @@
   "fit_padding_min_px": 24.0,
   "minimap_delay_ms": 250,
   "fit_animation_ms": 0,
+  "minimap_mode": "auto",
+  "minimap_wire_limit": 3000,
   "minimap_width_px": 220.0,
   "minimap_height_px": 150.0,
   "keyboard_pan_step_px": 32.0,

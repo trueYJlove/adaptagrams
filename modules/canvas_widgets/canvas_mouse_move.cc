@@ -45,22 +45,18 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     return;
   }
   if (drag_kind_ == DragKind::kMinimapPan) {
-    const QRectF raw_map = MinimapRect().adjusted(8.0, 8.0, -8.0, -8.0);
-    const double wb_w = std::max(1.0, world_bounds_.r - world_bounds_.l);
-    const double wb_h = std::max(1.0, world_bounds_.b - world_bounds_.t);
-    const double scale =
-        std::min(raw_map.width() / wb_w, raw_map.height() / wb_h);
-    const QRectF map(raw_map.center().x() - wb_w * scale * 0.5,
-                     raw_map.center().y() - wb_h * scale * 0.5, wb_w * scale,
-                     wb_h * scale);
+    localroute::Rect bounds;
+    double scale = 1.0;
+    const QRectF map = MinimapInnerRect(MinimapRect(), &bounds, &scale);
+    const double wb_w = std::max(1.0, bounds.r - bounds.l);
+    const double wb_h = std::max(1.0, bounds.b - bounds.t);
     const double nx =
         std::clamp((pos.x() - map.left()) / std::max(1.0, map.width()), 0.0,
                    1.0);
     const double ny =
         std::clamp((pos.y() - map.top()) / std::max(1.0, map.height()), 0.0,
                    1.0);
-    QPointF target_center(world_bounds_.l + nx * wb_w,
-                          world_bounds_.t + ny * wb_h);
+    QPointF target_center(bounds.l + nx * wb_w, bounds.t + ny * wb_h);
     if (minimap_pan_has_offset_) {
       target_center += minimap_pan_grab_offset_world_;
     }
@@ -295,6 +291,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       }
       ApplyBlockMovesDelta(moves);
     }
+    InvalidateMinimapCache(true);
     update();
     return;
   }
@@ -599,6 +596,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     }
     SyncAttachedDanglingSignals();
     RecordRouteSample(route_time_ms_);
+    InvalidateMinimapCache(true);
     SyncActionBarOverlay();
     update();
     emit StatusChanged();

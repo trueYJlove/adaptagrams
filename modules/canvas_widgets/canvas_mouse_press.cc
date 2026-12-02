@@ -48,7 +48,11 @@ void CanvasWidget::wheelEvent(QWheelEvent* event) {
                                       : static_cast<double>(pixels.x()) / 40.0;
 
   if (!shift && zoom_mode_matches && vertical_steps != 0.0) {
-    ZoomAt(event->pos(),
+    const QPointF anchor =
+        (ShouldShowMinimap() && MinimapRect().contains(event->pos()))
+            ? QPointF(width() * 0.5, height() * 0.5)
+            : QPointF(event->pos());
+    ZoomAt(anchor,
            std::pow(interaction_config_.wheel_zoom_step, vertical_steps));
     event->accept();
     return;
@@ -260,43 +264,46 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   pressed_already_single_selected_block_ = false;
   pressed_single_block_id_ = 0;
 
-  // Layer 5: Minimap click/drag.
-  if (event->button() == Qt::LeftButton && minimap_visible_ &&
-      MinimapRect().contains(event->pos())) {
-    drag_kind_ = DragKind::kMinimapPan;
-    space_gesture_consumed_ = true;
-    const QRectF raw_map = MinimapRect().adjusted(8.0, 8.0, -8.0, -8.0);
-    const double wb_w = std::max(1.0, world_bounds_.r - world_bounds_.l);
-    const double wb_h = std::max(1.0, world_bounds_.b - world_bounds_.t);
-    const double scale = std::min(raw_map.width() / wb_w,
-                                  raw_map.height() / wb_h);
-    const QRectF map(raw_map.center().x() - wb_w * scale * 0.5,
-                     raw_map.center().y() - wb_h * scale * 0.5,
-                     wb_w * scale, wb_h * scale);
-    const localroute::Rect vp_world = WorldViewportRect();
-    const QRectF vp_map(
-        map.left() + (vp_world.l - world_bounds_.l) * scale,
-        map.top() + (vp_world.t - world_bounds_.t) * scale,
-        std::max(8.0, (vp_world.r - vp_world.l) * scale),
-        std::max(6.0, (vp_world.b - vp_world.t) * scale));
-    const double nx =
-        std::clamp((event->pos().x() - map.left()) / std::max(1.0, map.width()),
-                   0.0, 1.0);
-    const double ny =
-        std::clamp((event->pos().y() - map.top()) / std::max(1.0, map.height()),
-                   0.0, 1.0);
-    const QPointF cursor_world(world_bounds_.l + nx * wb_w,
-                               world_bounds_.t + ny * wb_h);
-    if (vp_map.contains(event->pos())) {
-      const QPointF cur_center((vp_world.l + vp_world.r) * 0.5,
-                               (vp_world.t + vp_world.b) * 0.5);
-      minimap_pan_has_offset_ = true;
-      minimap_pan_grab_offset_world_ = cur_center - cursor_world;
-    } else {
-      minimap_pan_has_offset_ = false;
-      PanViewportCenterTo(cursor_world);
+  // Layer 5: Minimap close button & click/drag pan.
+  if (event->button() == Qt::LeftButton && ShouldShowMinimap()) {
+    const QRectF map_rect = MinimapRect();
+    if (MinimapCloseRect(map_rect).contains(event->pos())) {
+      minimap_visible_ = false;
+      SetMinimapMode(canvas::core::MinimapMode::kOff);
+      return;
     }
-    return;
+    if (map_rect.contains(event->pos())) {
+      drag_kind_ = DragKind::kMinimapPan;
+      space_gesture_consumed_ = true;
+      localroute::Rect bounds;
+      double scale = 1.0;
+      const QRectF map = MinimapInnerRect(map_rect, &bounds, &scale);
+      const double wb_w = std::max(1.0, bounds.r - bounds.l);
+      const double wb_h = std::max(1.0, bounds.b - bounds.t);
+      const localroute::Rect vp_world = WorldViewportRect();
+      const QRectF vp_map(
+          map.left() + (vp_world.l - bounds.l) * scale,
+          map.top() + (vp_world.t - bounds.t) * scale,
+          std::max(8.0, (vp_world.r - vp_world.l) * scale),
+          std::max(6.0, (vp_world.b - vp_world.t) * scale));
+      const double nx =
+          std::clamp((event->pos().x() - map.left()) / std::max(1.0, map.width()),
+                     0.0, 1.0);
+      const double ny =
+          std::clamp((event->pos().y() - map.top()) / std::max(1.0, map.height()),
+                     0.0, 1.0);
+      const QPointF cursor_world(bounds.l + nx * wb_w, bounds.t + ny * wb_h);
+      if (vp_map.contains(event->pos())) {
+        const QPointF cur_center((vp_world.l + vp_world.r) * 0.5,
+                                 (vp_world.t + vp_world.b) * 0.5);
+        minimap_pan_has_offset_ = true;
+        minimap_pan_grab_offset_world_ = cur_center - cursor_world;
+      } else {
+        minimap_pan_has_offset_ = false;
+        PanViewportCenterTo(cursor_world);
+      }
+      return;
+    }
   }
 
   // Panning via Middle mouse or Space+Left.

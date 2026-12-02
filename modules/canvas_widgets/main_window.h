@@ -1,6 +1,8 @@
 #ifndef LOCALROUTE_QT_DEMO_MAIN_WINDOW_H_
 #define LOCALROUTE_QT_DEMO_MAIN_WINDOW_H_
 
+#include <QAction>
+#include <QActionGroup>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDockWidget>
@@ -96,6 +98,9 @@ class MainWindow : public QMainWindow {
   QAction* act_wheel_zoom_ = nullptr;
   QAction* act_nudging_ = nullptr;
   QAction* act_fallback_ = nullptr;
+  QAction* act_minimap_auto_ = nullptr;
+  QAction* act_minimap_always_ = nullptr;
+  QAction* act_minimap_off_ = nullptr;
   canvas::core::ConfigService* config_service_ = nullptr;
 };
 

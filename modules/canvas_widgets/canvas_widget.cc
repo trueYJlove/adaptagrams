@@ -64,6 +64,15 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   view_anim_timer_.setInterval(16);
   connect(&view_anim_timer_, &QTimer::timeout, this,
           &CanvasWidget::StepCameraAnimation);
+  minimap_refresh_timer_.setSingleShot(true);
+  minimap_refresh_timer_.setInterval(100);
+  connect(&minimap_refresh_timer_, &QTimer::timeout, this, [this]() {
+    if (minimap_cache_dirty_ && drag_kind_ == DragKind::kNone) {
+      update();
+    }
+  });
+  connect(this, &CanvasWidget::SelectionChanged, this,
+          [this]() { InvalidateMinimapCache(false); });
   space_hold_timer_.setSingleShot(true);
   space_hold_timer_.setInterval(interaction_config_.minimap_delay_ms);
   connect(&space_hold_timer_, &QTimer::timeout, this, [this]() {
@@ -330,6 +339,9 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   data_badge_pill_ = make_corner_pill(
       canvas::ui::UiIcon::kPillData, QStringLiteral("Data"),
       QStringLiteral("Model Data & Signals"));
+  minimap_toggle_pill_ = make_corner_pill(
+      canvas::ui::UiIcon::kFit, QStringLiteral("Map: Auto"),
+      QStringLiteral("鸟瞰预览模式 (点击切换 Auto / Always / Off)"));
   perspectives_pill_ = make_corner_pill(
       canvas::ui::UiIcon::kPillPerspectives, QStringLiteral("Perspectives"),
       QStringLiteral("Canvas Perspectives"));
@@ -340,12 +352,14 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   connect(data_badge_pill_, &QPushButton::clicked, this, [this]() {
     SetCompilationVisualPreviewEnabled(!compilation_visual_preview_enabled_);
   });
+  connect(minimap_toggle_pill_, &QPushButton::clicked, this,
+          &CanvasWidget::CycleMinimapMode);
   connect(perspectives_pill_, &QPushButton::clicked, this, [this]() {
     ShowBreakpointsDialog();
   });
 
   sync_router_ = std::make_unique<localroute::LocalOrthogonalRouter>();
-  LayoutOverlayWidgets();
+  SyncMinimapTogglePill();
 }
 
 CanvasWidget::~CanvasWidget() {
@@ -354,6 +368,7 @@ CanvasWidget::~CanvasWidget() {
   space_hold_timer_.stop();
   hover_name_timer_.stop();
   port_value_refresh_timer_.stop();
+  minimap_refresh_timer_.stop();
   inline_edit_target_ = EditPayload::TextTarget::kNone;
   if (inline_line_edit_) {
     inline_line_edit_->removeEventFilter(this);
@@ -458,23 +473,30 @@ const localroute::LocalOrthogonalRouter& CanvasWidget::ActiveView() const {
 }
 
 void CanvasWidget::RefreshWorldBounds() {
+  const localroute::Rect prev = world_bounds_;
   const auto& blocks = ActiveView().all_blocks();
   if (blocks.empty()) {
     world_bounds_ = {-400.0, -300.0, 400.0, 300.0};
-    return;
+  } else {
+    double min_x = std::numeric_limits<double>::max();
+    double min_y = std::numeric_limits<double>::max();
+    double max_x = std::numeric_limits<double>::lowest();
+    double max_y = std::numeric_limits<double>::lowest();
+    for (const auto& kv : blocks) {
+      const auto& r = kv.second.rect;
+      min_x = std::min(min_x, r.l);
+      min_y = std::min(min_y, r.t);
+      max_x = std::max(max_x, r.r);
+      max_y = std::max(max_y, r.b);
+    }
+    world_bounds_ = {min_x, min_y, max_x, max_y};
   }
-  double min_x = std::numeric_limits<double>::max();
-  double min_y = std::numeric_limits<double>::max();
-  double max_x = std::numeric_limits<double>::lowest();
-  double max_y = std::numeric_limits<double>::lowest();
-  for (const auto& kv : blocks) {
-    const auto& r = kv.second.rect;
-    min_x = std::min(min_x, r.l);
-    min_y = std::min(min_y, r.t);
-    max_x = std::max(max_x, r.r);
-    max_y = std::max(max_y, r.b);
+  if (std::abs(prev.l - world_bounds_.l) > 1e-6 ||
+      std::abs(prev.t - world_bounds_.t) > 1e-6 ||
+      std::abs(prev.r - world_bounds_.r) > 1e-6 ||
+      std::abs(prev.b - world_bounds_.b) > 1e-6) {
+    InvalidateMinimapCache(false);
   }
-  world_bounds_ = {min_x, min_y, max_x, max_y};
 }
 
 bool CanvasWidget::SafePollAsync(std::size_t max_results,
@@ -499,6 +521,7 @@ bool CanvasWidget::SafePollAsync(std::size_t max_results,
 void CanvasWidget::PushEditPayload(EditPayload payload, const QString& text,
                                    bool already_applied) {
   if (!undo_stack_) return;
+  InvalidateMinimapCache(false);
   auto* cmd =
       new CanvasEditCommand(this, std::move(payload), text, already_applied);
   const bool track_large =

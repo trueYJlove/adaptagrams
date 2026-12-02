@@ -717,6 +717,8 @@ int main(int argc, char* argv[]) {
       canvas::core::ConfigService svc;
       canvas::core::InteractionConfig ic;
       ic.port_value_refresh_interval_ms = 750;
+      ic.minimap_mode = canvas::core::MinimapMode::kAlways;
+      ic.minimap_wire_limit = 1234;
       ic.auto_layout_max_undo_snapshots = 5;
       ic.auto_layout.base_col_gap = 72.0;
       ic.auto_layout.row_gap = 40.0;
@@ -734,6 +736,9 @@ int main(int argc, char* argv[]) {
               "SaveInteractionFile for Stage 4 failed");
       canvas::core::ConfigService svc2;
       Require(svc2.LoadFromDirectory(cfg_dir.path()) &&
+                  svc2.interaction().minimap_mode ==
+                      canvas::core::MinimapMode::kAlways &&
+                  svc2.interaction().minimap_wire_limit == 1234 &&
                   svc2.interaction().port_value_refresh_interval_ms == 750 &&
                   svc2.interaction().auto_layout_max_undo_snapshots == 5 &&
                   svc2.interaction().auto_layout.base_col_gap == 72.0 &&
@@ -748,7 +753,8 @@ int main(int argc, char* argv[]) {
                   !svc2.interaction().auto_layout.enable_shared_net_dummies &&
                   !svc2.interaction()
                        .auto_layout.enable_layered_channel_routing,
-              "port_value_refresh_interval_ms and auto_layout must round-trip through JSON");
+              "minimap_mode, minimap_wire_limit, port_value_refresh_interval_ms "
+              "and auto_layout must round-trip through JSON");
 
       // Invalid negative auto_layout values must be safely clamped to defaults.
       {

@@ -68,9 +68,13 @@
    * `Space + Arrow` / `Shift + Space + Arrow`：按 `keyboard_pan_step_px = 32.0` 单步平移或按视口尺寸 `keyboard_pan_page_fraction = 0.8` 整页平移。
    触发以上任一分支后抑制松开时的 Fit 动作。
 3. **`SpacePan`（`Space + 左键拖拽`）**：按住鼠标左键进入平移态，释放后不触发 Fit。
-4. **`Minimap & Hints`（`minimap_delay_ms = 250 ms` 到期无其他输入）**：在局部视图下弹出 `Minimap`（`220 × 150 px`，支持点击与拖拽视口红框）与 Pan & Zoom 模式提示（帮助面板显式标注为 Demo 快捷键），松开 `Space` 不执行 Fit。
-5. **短按释放（仅 Movement Mode 下非拖拽态、既未触发组合键/拖拽、也未超时）**：执行 **Fit to View**（`fit_padding_fraction = 0.05`，最小边距 `fit_padding_min_px = 24.0`）。
-6. **平滑动画与初始居中**：桌面端默认启用 `fit_animation_ms = 140` 三次缓出动画（`1 - (1 - t)^3`），鼠标滚轮或拖拽起手即刻中断；离屏或 `fit_animation_ms <= 0`（JSON 默认基线 `0`）时采用零延迟瞬时贴合保障测试确定性。窗口构造期未完成布局时通过 `pending_initial_center_` 延后至 `showEvent`/`resizeEvent` 按真实视口居中并保持 `100%` 缩放。
+4. **`Minimap & Hints`（`minimap_delay_ms = 250 ms` 到期无其他输入）**：在局部视图下临时弹出左下角 `Minimap` 与 Pan & Zoom 模式提示（帮助面板显式标注为 Demo 快捷键），松开 `Space` 清除临时呼出态且不执行 Fit。
+5. **左下角常驻/自动浮现鸟瞰预览窗（`MinimapMode` + 离屏 `QImage` 缓存）**：
+   * **显隐策略**：支持三态 `MinimapMode`——`kAuto`（默认，画布非空且内容超出当前视口时自动在左下角浮现，全图可见时自动隐藏）、`kAlways`（始终显示）、`kOff`（关闭，仍允许长按 `Space >= 250 ms` 在局部视图下兜底呼出），可通过小窗右上角 `×` 热区（切换至 `kOff`）、左下角 `Map: Auto/Always/Off` 胶囊或顶部 `视图 -> 鸟瞰预览` 菜单实时切换；
+   * **左下角防遮挡与操作**：停靠画布左下角（默认 `220 × 150 px`），动态预留左下角 `Data`/`Map` 胶囊高度并检查纵轴重叠以主动避让左侧 `EditorPaletteWidget`；支持点击跳转、框内拖拽（松手不关闭 `kAuto`/`kAlways`）以及在预览窗内滚轮以视口中心缩放；
+   * **HiDPI 离屏底图缓存与分级内容**：在 `minimap_cache_`（DPR 自适应 `QImage`）中依次绘制 `Area` 半透明地标、`all_conns.size() <= minimap_wire_limit`（默认 `3000`）时的 1 px 简化 `kValid` 信号线以及中性色普通块 / 主题高亮选中块；仅在拓扑/布局/选区/Area/DPR 变更时标脏（拖拽/异步更新期配合 100 ms 防抖），主画布日常平移与缩放零重绘底图、仅实时叠画 1 个当前视口高亮框。
+6. **短按释放（仅 Movement Mode 下非拖拽态、既未触发组合键/拖拽、也未超时）**：执行 **Fit to View**（`fit_padding_fraction = 0.05`，最小边距 `fit_padding_min_px = 24.0`）。
+7. **平滑动画与初始居中**：桌面端默认启用 `fit_animation_ms = 140` 三次缓出动画（`1 - (1 - t)^3`），鼠标滚轮或拖拽起手即刻中断；离屏或 `fit_animation_ms <= 0`（JSON 默认基线 `0`）时采用零延迟瞬时贴合保障测试确定性。窗口构造期未完成布局时通过 `pending_initial_center_` 延后至 `showEvent`/`resizeEvent` 按真实视口居中并保持 `100%` 缩放。
 
 ---
 
@@ -237,7 +241,7 @@ $$\alpha(p) = \min_{i=1..k} \alpha_i(p)$$
 | **`Calibration #5`** | 端口/线/拐点命中热区、引出段长、预连接与入线箭头几何 | `InteractionConfig`: `port_hit_radius_px`, `narrow_block_hit_outset_px`, `resize_handle_px`, `minimum_block_size_px`, `minimum_lead_out_world_px`, `preferred_pin_stub_world_px`, `minimum_destination_stub_world_px`, `dangling_endpoint_radius_px`, `preconnect_tolerance_px`, `dynamic_edge_band_px`, `wire_segment_hit_px`, `wire_vertex_hit_px`, `line_endpoint_handle_radius_px`；`ThemeConfig`: `input_arrow_*`, `mux_bar_world_width_px`, `arrow_tip_inset_px` |
 | **`Calibration #6`** | 4 级吸附容差、共线合并阈值、5px 隐式网格与防抖迟滞 | `InteractionConfig`: `port_alignment_tolerance_px`, `smart_guide_tolerance_px`, `equal_spacing_tolerance_px`, `collinear_merge_tolerance_px`, `implicit_grid_world_px`, `snap_hysteresis_px`；`ThemeConfig`: `smart_guide`, `smart_guide_width_px` |
 | **`Calibration #7`** | Action Bar `...` 位置、紧凑/展开尺寸与悬停/离场延时 | `InteractionConfig`: `action_bar_expand_delay_ms`, `action_bar_exit_grace_ms`；`ThemeTokens`: `ActionBar*` 尺寸 |
-| **`Calibration #8`** | 滚轮互斥、缩放倍率/上下限、Minimap 延时与 Fit 动画时长 | `InteractionConfig`: `scroll_wheel_controls_zoom`, `wheel_zoom_step`, `wheel_pan_step_px`, `minimum_zoom`, `maximum_zoom`, `fit_padding_*`, `minimap_delay_ms`, `fit_animation_ms`, `minimap_width_px`, `minimap_height_px`, `keyboard_pan_*`, `keyboard_nudge_*` |
+| **`Calibration #8`** | 滚轮互斥、缩放倍率/上下限、Minimap 模式/延时/连线阈值与 Fit 动画时长 | `InteractionConfig`: `scroll_wheel_controls_zoom`, `wheel_zoom_step`, `wheel_pan_step_px`, `minimum_zoom`, `maximum_zoom`, `fit_padding_*`, `minimap_mode`, `minimap_wire_limit`, `minimap_delay_ms`, `fit_animation_ms`, `minimap_width_px`, `minimap_height_px`, `keyboard_pan_*`, `keyboard_nudge_*` |
 | **`Calibration #9`** | Commented Out 灰罩、Comment Through 线色与 `/* */` 徽标尺寸 | `ThemeConfig`: `comment_veil`, `comment_through_line`, `comment_badge_px` |
 | **`Calibration #10`** | 交叉样式开关、Tunnel 半宽/羽化与平局下穿方向、Hop 拐角避让 | `InteractionConfig`: `cross_style`, `tunnel_fade_length_px`, `tunnel_half_gap_px`, `crossing_vertical_under_horizontal`, `hop_corner_clearance_px`, `line_hop_radius_px` |
 | **`Calibration #11`** | 各类总线间距线宽、4 种物理域色彩与 13 槽 Sample Time 调色板 | `ThemeConfig`: `virtual_bus_*`, `nonvirtual_bus_*`, `array_bus_*`, `domain_*`, `sample_time_palette`（`classic` / `color_blind_accessible`） |

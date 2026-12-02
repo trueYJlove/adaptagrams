@@ -347,6 +347,7 @@ void CanvasWidget::RebuildRouteCache() {
     route_cache_.push_back(entry);
     route_spatial_index_.Upsert(entry.id, entry.bounds);
   }
+  InvalidateMinimapCache(false);
 }
 
 void CanvasWidget::UpdateRouteCacheForIds(
@@ -427,6 +428,10 @@ void CanvasWidget::OnAsyncTick() {
       RecordRouteSample(poll_ms);
     }
     UpdateRouteCacheForIds(updated);
+    if (ActiveView().all_conns().size() <=
+        interaction_config_.minimap_wire_limit) {
+      InvalidateMinimapCache(true);
+    }
     update();
     emit StatusChanged();
   }

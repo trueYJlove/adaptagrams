@@ -1,6 +1,7 @@
 #include "main_window.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QMenu>
 #include <QMenuBar>
 
@@ -63,6 +64,29 @@ void MainWindow::BuildMenuBar() {
                        [this]() { active_canvas()->FitAll(); });
   view_menu->addAction(QStringLiteral("恢复 100% (Space+0)"),
                        [this]() { active_canvas()->SetZoom100Percent(); });
+  view_menu->addSeparator();
+  {
+    QMenu* minimap_menu = view_menu->addMenu(QStringLiteral("鸟瞰预览 (Minimap)"));
+    auto* grp = new QActionGroup(minimap_menu);
+    grp->setExclusive(true);
+    act_minimap_auto_ =
+        minimap_menu->addAction(QStringLiteral("自动 (超出视口显示)"));
+    act_minimap_always_ = minimap_menu->addAction(QStringLiteral("始终显示"));
+    act_minimap_off_ = minimap_menu->addAction(QStringLiteral("关闭"));
+    for (QAction* a : {act_minimap_auto_, act_minimap_always_, act_minimap_off_}) {
+      a->setCheckable(true);
+      grp->addAction(a);
+    }
+    connect(act_minimap_auto_, &QAction::triggered, this, [this]() {
+      active_canvas()->SetMinimapMode(canvas::core::MinimapMode::kAuto);
+    });
+    connect(act_minimap_always_, &QAction::triggered, this, [this]() {
+      active_canvas()->SetMinimapMode(canvas::core::MinimapMode::kAlways);
+    });
+    connect(act_minimap_off_, &QAction::triggered, this, [this]() {
+      active_canvas()->SetMinimapMode(canvas::core::MinimapMode::kOff);
+    });
+  }
   view_menu->addSeparator();
   view_menu->addAction(lib_dock_->toggleViewAction());
   view_menu->addAction(model_browser_dock_->toggleViewAction());

@@ -372,17 +372,119 @@ bool CanvasWidget::ContentsExceedViewport() const {
          world_bounds_.r > viewport.r || world_bounds_.b > viewport.b;
 }
 
+bool CanvasWidget::ShouldShowMinimap() const {
+  if (ActiveView().all_blocks().empty()) return false;
+  using canvas::core::MinimapMode;
+  const MinimapMode mode = interaction_config_.minimap_mode;
+  if (mode == MinimapMode::kAlways) return true;
+  if (mode == MinimapMode::kAuto && ContentsExceedViewport()) return true;
+  return minimap_visible_ && ContentsExceedViewport();
+}
+
+void CanvasWidget::SyncMinimapTogglePill() {
+  if (!minimap_toggle_pill_) return;
+  using canvas::core::MinimapMode;
+  switch (interaction_config_.minimap_mode) {
+    case MinimapMode::kAuto:
+      minimap_toggle_pill_->setText(QStringLiteral("Map: Auto"));
+      break;
+    case MinimapMode::kAlways:
+      minimap_toggle_pill_->setText(QStringLiteral("Map: Always"));
+      break;
+    case MinimapMode::kOff:
+      minimap_toggle_pill_->setText(QStringLiteral("Map: Off"));
+      break;
+  }
+  minimap_toggle_pill_->adjustSize();
+  LayoutOverlayWidgets();
+}
+
+void CanvasWidget::SetMinimapMode(canvas::core::MinimapMode mode) {
+  if (interaction_config_.minimap_mode == mode) return;
+  interaction_config_.minimap_mode = mode;
+  SyncMinimapTogglePill();
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::CycleMinimapMode() {
+  using canvas::core::MinimapMode;
+  switch (interaction_config_.minimap_mode) {
+    case MinimapMode::kAuto:
+      SetMinimapMode(MinimapMode::kAlways);
+      break;
+    case MinimapMode::kAlways:
+      SetMinimapMode(MinimapMode::kOff);
+      break;
+    case MinimapMode::kOff:
+      SetMinimapMode(MinimapMode::kAuto);
+      break;
+  }
+}
+
+QRectF CanvasWidget::MinimapCloseRect(const QRectF& map_rect) const {
+  return QRectF(map_rect.right() - 22.0, map_rect.top() + 3.0, 18.0, 16.0);
+}
+
+localroute::Rect CanvasWidget::MinimapWorldBounds() const {
+  localroute::Rect b = world_bounds_;
+  for (const CanvasAnnotation& ann : canvas_model_.annotations()) {
+    if (ann.kind == CanvasAnnotationKind::kArea) {
+      b.l = std::min(b.l, ann.rect.l);
+      b.t = std::min(b.t, ann.rect.t);
+      b.r = std::max(b.r, ann.rect.r);
+      b.b = std::max(b.b, ann.rect.b);
+    }
+  }
+  return b;
+}
+
+QRectF CanvasWidget::MinimapInnerRect(const QRectF& map_rect,
+                                      localroute::Rect* out_bounds,
+                                      double* out_scale) const {
+  const QRectF raw_inner = map_rect.adjusted(8.0, 22.0, -8.0, -8.0);
+  const localroute::Rect bounds = MinimapWorldBounds();
+  const double bw = std::max(1.0, bounds.r - bounds.l);
+  const double bh = std::max(1.0, bounds.b - bounds.t);
+  const double scale = std::min(raw_inner.width() / bw, raw_inner.height() / bh);
+  if (out_bounds) *out_bounds = bounds;
+  if (out_scale) *out_scale = scale;
+  return QRectF(raw_inner.center().x() - bw * scale * 0.5,
+                raw_inner.center().y() - bh * scale * 0.5, bw * scale,
+                bh * scale);
+}
+
 QRectF CanvasWidget::MinimapRect() const {
-  const double max_w = std::max(40.0, static_cast<double>(width()) - 24.0);
-  const double max_h = std::max(40.0, static_cast<double>(height()) - 24.0);
-  const double w = std::min(interaction_config_.minimap_width_px, max_w);
+  int pill_h = 0;
+  if (data_badge_pill_ && data_badge_pill_->isVisible()) {
+    pill_h = std::max(pill_h, data_badge_pill_->height());
+  }
+  if (minimap_toggle_pill_ && minimap_toggle_pill_->isVisible()) {
+    pill_h = std::max(pill_h, minimap_toggle_pill_->height());
+  }
+  const double bottom_reserve = pill_h > 0 ? static_cast<double>(pill_h) + 18.0
+                                           : 12.0;
+  const double max_h =
+      std::max(40.0, static_cast<double>(height()) - bottom_reserve - 12.0);
   const double h = std::min(interaction_config_.minimap_height_px, max_h);
-  const double bottom_reserve =
-      (hints_panel_ && hints_panel_->isVisible()) ? hints_panel_->height() + 20.0
-                                                  : 16.0;
-  const double x = std::max(8.0, static_cast<double>(width()) - w - 16.0);
-  const double y = std::max(8.0, static_cast<double>(height()) - h - bottom_reserve);
-  return QRectF(x, y, w, h);
+  const double y =
+      std::max(8.0, static_cast<double>(height()) - h - bottom_reserve);
+
+  double left_reserve = 10.0;
+  if (editor_palette_ && editor_palette_->isVisible()) {
+    const double pal_top = static_cast<double>(editor_palette_->y());
+    const double pal_bot = pal_top + static_cast<double>(editor_palette_->height());
+    if (y < pal_bot + 8.0 && (y + h) > pal_top - 8.0) {
+      left_reserve = std::max(
+          left_reserve,
+          static_cast<double>(editor_palette_->x() + editor_palette_->width() +
+                              10));
+    }
+  }
+  const double max_w =
+      std::max(40.0, static_cast<double>(width()) - left_reserve - 16.0);
+  const double w = std::min(interaction_config_.minimap_width_px, max_w);
+  return QRectF(left_reserve, y, w, h);
 }
 
 void CanvasWidget::PanViewportCenterTo(const QPointF& world_point) {
@@ -505,6 +607,7 @@ void CanvasWidget::ActivatePage(const PageSnapshot& snapshot) {
   current_conn_count_ = static_cast<unsigned>(ActiveView().all_conns().size());
   RefreshWorldBounds();
   RebuildRouteCache();
+  InvalidateMinimapCache(false);
   if (mode_ == RouteMode::kAsync) {
     async_router_->Prioritize(WorldViewportRect(), {});
     EnsureAsyncTimerRunning();

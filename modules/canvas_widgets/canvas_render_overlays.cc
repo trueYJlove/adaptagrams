@@ -1,3 +1,4 @@
+#include <QCursor>
 #include <QFontMetricsF>
 #include <QPainter>
 #include <QPainterPath>
@@ -509,58 +510,190 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     }
   }
 
-  // 12) Miniature Map (Space hold >= 250ms when overflowing, demo shortcut).
-  if (minimap_visible_ && ContentsExceedViewport()) {
+  // 12) Bottom-left Bird's-Eye Minimap (Auto on overflow / Always / Off + Space).
+  if (ShouldShowMinimap()) {
     const QRectF map_rect = MinimapRect();
     minimap_screen_rect_ = map_rect;
-    painter->setPen(QPen(QColor(148, 163, 184), 1.0));
-    painter->setBrush(QColor(255, 255, 255, 248));
+
+    const QSize target_sz(
+        std::max(1, static_cast<int>(std::ceil(map_rect.width()))),
+        std::max(1, static_cast<int>(std::ceil(map_rect.height()))));
+    const double dpr = std::max(1.0, devicePixelRatioF());
+    const localroute::Rect cur_bounds = MinimapWorldBounds();
+    const bool cache_geom_changed =
+        minimap_cache_.isNull() || minimap_cache_logical_size_ != target_sz ||
+        std::abs(minimap_cache_dpr_ - dpr) > 1e-3 ||
+        std::abs(minimap_cache_bounds_.l - cur_bounds.l) > 1e-3 ||
+        std::abs(minimap_cache_bounds_.r - cur_bounds.r) > 1e-3 ||
+        std::abs(minimap_cache_bounds_.t - cur_bounds.t) > 1e-3 ||
+        std::abs(minimap_cache_bounds_.b - cur_bounds.b) > 1e-3;
+    if (minimap_cache_.isNull() ||
+        ((minimap_cache_dirty_ || cache_geom_changed) &&
+         drag_kind_ == DragKind::kNone &&
+         !minimap_refresh_timer_.isActive())) {
+      RebuildMinimapCache(map_rect);
+    }
+
+    painter->setPen(QPen(QColor(148, 163, 184, 220), 1.0));
+    painter->setBrush(QColor(255, 255, 255, 242));
     painter->drawRoundedRect(map_rect, 6.0, 6.0);
-    const QRectF raw_inner = map_rect.adjusted(8.0, 8.0, -8.0, -8.0);
-    const localroute::Rect bounds = world_bounds_;
-    const double bw = std::max(1.0, bounds.r - bounds.l);
-    const double bh = std::max(1.0, bounds.b - bounds.t);
-    const double scale =
-        std::min(raw_inner.width() / bw, raw_inner.height() / bh);
-    const QRectF inner(raw_inner.center().x() - bw * scale * 0.5,
-                       raw_inner.center().y() - bh * scale * 0.5, bw * scale,
-                       bh * scale);
-    painter->save();
-    painter->setClipRect(raw_inner);
+
+    // Subtle header separator + title + close button.
+    const double header_y = map_rect.top() + 20.0;
+    painter->setPen(QPen(QColor(226, 232, 240, 210), 1.0));
+    painter->drawLine(QPointF(map_rect.left() + 6.0, header_y),
+                      QPointF(map_rect.right() - 6.0, header_y));
+    painter->setPen(QColor(71, 85, 105));
+    painter->setFont(QFont(QStringLiteral("Segoe UI"), 8, QFont::Medium));
+    painter->drawText(QRectF(map_rect.left() + 8.0, map_rect.top() + 2.0,
+                             map_rect.width() - 34.0, 17.0),
+                      Qt::AlignLeft | Qt::AlignVCenter,
+                      QStringLiteral("Miniature Map"));
+
+    const QRectF close_r = MinimapCloseRect(map_rect);
+    const QPointF cursor_local = mapFromGlobal(QCursor::pos());
+    if (close_r.contains(cursor_local)) {
+      painter->setPen(Qt::NoPen);
+      painter->setBrush(QColor(226, 232, 240, 220));
+      painter->drawRoundedRect(close_r, 3.0, 3.0);
+    }
+    painter->setPen(QPen(QColor(100, 116, 139), 1.4, Qt::SolidLine,
+                         Qt::RoundCap));
+    const QRectF xr = close_r.adjusted(5.0, 4.0, -5.0, -4.0);
+    painter->drawLine(xr.topLeft(), xr.bottomRight());
+    painter->drawLine(xr.topRight(), xr.bottomLeft());
+
+    if (!minimap_cache_.isNull()) {
+      painter->drawImage(map_rect.topLeft(), minimap_cache_);
+    }
+
+    localroute::Rect bounds;
+    double scale = 1.0;
+    const QRectF inner = MinimapInnerRect(map_rect, &bounds, &scale);
+    const QRectF raw_inner = map_rect.adjusted(6.0, 21.0, -6.0, -6.0);
     auto map_point = [&](double x, double y) {
       return QPointF(inner.left() + (x - bounds.l) * scale,
                      inner.top() + (y - bounds.t) * scale);
     };
-    painter->setPen(Qt::NoPen);
-    painter->setBrush(QColor(100, 116, 139, 175));
-    minimap_block_rects_.clear();
-    minimap_block_rects_.reserve(static_cast<int>(all_blocks.size()));
-    for (const auto& entry : all_blocks) {
-      minimap_block_rects_.append(
-          QRectF(map_point(entry.second.rect.l, entry.second.rect.t),
-                 map_point(entry.second.rect.r, entry.second.rect.b))
-              .normalized());
-    }
-    if (!minimap_block_rects_.isEmpty()) {
-      painter->drawRects(minimap_block_rects_);
-    }
     const localroute::Rect viewport = WorldViewportRect();
     const QRectF view_rect(map_point(viewport.l, viewport.t),
                            map_point(viewport.r, viewport.b));
+    painter->save();
+    painter->setClipRect(raw_inner);
     painter->setPen(QPen(TokenColor(theme_config_.selection), 1.5));
     painter->setBrush(QColor(51, 153, 255, 28));
     painter->drawRect(view_rect.normalized());
     painter->restore();
-    painter->setPen(QColor(71, 85, 105));
-    painter->setFont(QFont(QStringLiteral("Arial"), 8));
-    painter->drawText(map_rect.adjusted(0.0, 0.0, -8.0, -3.0),
-                      Qt::AlignRight | Qt::AlignBottom,
-                      QStringLiteral("Miniature Map"));
   } else {
     minimap_screen_rect_ = QRectF();
   }
 
   painter->restore();
+}
+
+void CanvasWidget::InvalidateMinimapCache(bool debounced) {
+  minimap_cache_dirty_ = true;
+  if (debounced) {
+    if (!minimap_refresh_timer_.isActive()) {
+      minimap_refresh_timer_.start(100);
+    }
+  } else {
+    minimap_refresh_timer_.stop();
+  }
+}
+
+void CanvasWidget::RebuildMinimapCache(const QRectF& map_rect) {
+  const QSize target_sz(
+      std::max(1, static_cast<int>(std::ceil(map_rect.width()))),
+      std::max(1, static_cast<int>(std::ceil(map_rect.height()))));
+  const double dpr = std::max(1.0, devicePixelRatioF());
+  const QSize pix_sz(
+      std::max(1, static_cast<int>(std::lround(target_sz.width() * dpr))),
+      std::max(1, static_cast<int>(std::lround(target_sz.height() * dpr))));
+  if (minimap_cache_.size() != pix_sz ||
+      std::abs(minimap_cache_dpr_ - dpr) > 1e-3) {
+    minimap_cache_ = QImage(pix_sz, QImage::Format_ARGB32_Premultiplied);
+    minimap_cache_.setDevicePixelRatio(dpr);
+  }
+  minimap_cache_.fill(Qt::transparent);
+
+  const QRectF local_rect(0.0, 0.0, target_sz.width(), target_sz.height());
+  localroute::Rect bounds;
+  double scale = 1.0;
+  const QRectF inner = MinimapInnerRect(local_rect, &bounds, &scale);
+
+  QPainter mp(&minimap_cache_);
+  mp.setClipRect(local_rect.adjusted(6.0, 21.0, -6.0, -6.0));
+  auto map_pt = [&](double x, double y) {
+    return QPointF(inner.left() + (x - bounds.l) * scale,
+                   inner.top() + (y - bounds.t) * scale);
+  };
+
+  // 1) Translucent Area landmark frames.
+  mp.setPen(QPen(QColor(100, 116, 139, 95), 1.0));
+  mp.setBrush(QColor(148, 163, 184, 34));
+  for (const CanvasAnnotation& ann : canvas_model_.annotations()) {
+    if (ann.kind != CanvasAnnotationKind::kArea) continue;
+    const QRectF ar(map_pt(ann.rect.l, ann.rect.t),
+                    map_pt(ann.rect.r, ann.rect.b));
+    mp.drawRoundedRect(ar.normalized(), 2.0, 2.0);
+  }
+
+  // 2) Simplified valid signal wires (skipped above minimap_wire_limit).
+  const auto& view = ActiveView();
+  if (view.all_conns().size() <= interaction_config_.minimap_wire_limit) {
+    const auto& all_routes = view.all_routes();
+    QVector<QLineF> wire_segs;
+    wire_segs.reserve(static_cast<int>(all_routes.size() * 2));
+    for (const auto& rkv : all_routes) {
+      const localroute::Route& rt = rkv.second;
+      if (rt.status != localroute::Status::kValid || rt.points.size() < 2) {
+        continue;
+      }
+      for (std::size_t i = 1; i < rt.points.size(); ++i) {
+        wire_segs.append(QLineF(map_pt(rt.points[i - 1].x, rt.points[i - 1].y),
+                                map_pt(rt.points[i].x, rt.points[i].y)));
+      }
+    }
+    if (!wire_segs.isEmpty()) {
+      mp.setPen(QPen(QColor(100, 116, 139, 76), 1.0));
+      mp.drawLines(wire_segs);
+    }
+  }
+
+  // 3) Batch-drawn blocks (neutral slate-blue vs selection highlight).
+  const auto& all_blocks = view.all_blocks();
+  QVector<QRectF> normal_rects;
+  QVector<QRectF> selected_rects;
+  normal_rects.reserve(static_cast<int>(all_blocks.size()));
+  selected_rects.reserve(static_cast<int>(selected_blocks_.size()));
+  for (const auto& entry : all_blocks) {
+    QRectF r = QRectF(map_pt(entry.second.rect.l, entry.second.rect.t),
+                      map_pt(entry.second.rect.r, entry.second.rect.b))
+                   .normalized();
+    if (r.width() < 1.5) r.setWidth(1.5);
+    if (r.height() < 1.5) r.setHeight(1.5);
+    if (selected_blocks_.count(entry.first) != 0) {
+      selected_rects.append(r);
+    } else {
+      normal_rects.append(r);
+    }
+  }
+  mp.setPen(Qt::NoPen);
+  if (!normal_rects.isEmpty()) {
+    mp.setBrush(QColor(100, 116, 139, 175));
+    mp.drawRects(normal_rects);
+  }
+  if (!selected_rects.isEmpty()) {
+    mp.setBrush(TokenColor(theme_config_.selection));
+    mp.drawRects(selected_rects);
+  }
+
+  minimap_cache_logical_size_ = target_sz;
+  minimap_cache_dpr_ = dpr;
+  minimap_cache_bounds_ = bounds;
+  minimap_cache_dirty_ = false;
+  ++minimap_cache_rebuild_count_;
 }
 
 void CanvasWidget::DrawHud(QPainter* painter) {

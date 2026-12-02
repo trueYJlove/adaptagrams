@@ -95,6 +95,27 @@ CrossStyle CrossStyleFromJson(const QJsonValue& val, CrossStyle fallback) {
   return fallback;
 }
 
+QString MinimapModeToString(MinimapMode mode) {
+  switch (mode) {
+    case MinimapMode::kAuto:
+      return QStringLiteral("auto");
+    case MinimapMode::kAlways:
+      return QStringLiteral("always");
+    case MinimapMode::kOff:
+      return QStringLiteral("off");
+  }
+  return QStringLiteral("auto");
+}
+
+MinimapMode MinimapModeFromJson(const QJsonValue& val, MinimapMode fallback) {
+  if (!val.isString()) return fallback;
+  const QString s = val.toString().trimmed().toLower();
+  if (s == QLatin1String("auto")) return MinimapMode::kAuto;
+  if (s == QLatin1String("always")) return MinimapMode::kAlways;
+  if (s == QLatin1String("off")) return MinimapMode::kOff;
+  return fallback;
+}
+
 QJsonObject ThemeToJson(const ThemeConfig& cfg) {
   QJsonObject colors;
   colors.insert(QStringLiteral("selection"),
@@ -438,6 +459,10 @@ QJsonObject InteractionToJson(const InteractionConfig& cfg) {
   root.insert(QStringLiteral("fit_padding_min_px"), cfg.fit_padding_min_px);
   root.insert(QStringLiteral("minimap_delay_ms"), cfg.minimap_delay_ms);
   root.insert(QStringLiteral("fit_animation_ms"), cfg.fit_animation_ms);
+  root.insert(QStringLiteral("minimap_mode"),
+              MinimapModeToString(cfg.minimap_mode));
+  root.insert(QStringLiteral("minimap_wire_limit"),
+              static_cast<qint64>(cfg.minimap_wire_limit));
   root.insert(QStringLiteral("minimap_width_px"), cfg.minimap_width_px);
   root.insert(QStringLiteral("minimap_height_px"), cfg.minimap_height_px);
   root.insert(QStringLiteral("keyboard_pan_step_px"), cfg.keyboard_pan_step_px);
@@ -588,6 +613,11 @@ bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
   ReadDouble(root, "fit_padding_min_px", &cfg.fit_padding_min_px, 0.0);
   ReadInt(root, "minimap_delay_ms", &cfg.minimap_delay_ms, 0);
   ReadInt(root, "fit_animation_ms", &cfg.fit_animation_ms, 0);
+  cfg.minimap_mode = MinimapModeFromJson(root.value(QStringLiteral("minimap_mode")),
+                                         cfg.minimap_mode);
+  int wire_limit = static_cast<int>(cfg.minimap_wire_limit);
+  ReadInt(root, "minimap_wire_limit", &wire_limit, 0);
+  cfg.minimap_wire_limit = static_cast<std::size_t>(wire_limit);
   ReadDouble(root, "minimap_width_px", &cfg.minimap_width_px, 40.0);
   ReadDouble(root, "minimap_height_px", &cfg.minimap_height_px, 30.0);
   ReadDouble(root, "keyboard_pan_step_px", &cfg.keyboard_pan_step_px, 1.0);

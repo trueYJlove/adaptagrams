@@ -449,6 +449,12 @@ void MainWindow::SyncToolbarFromActiveCanvas() {
                   MarqueeSelectionPolicy::kContainment);
   sync_action(act_modern_theme_, c->modern_theme_enabled());
   sync_action(act_hud_, c->hud_visible());
+  sync_action(act_minimap_auto_,
+              c->minimap_mode() == canvas::core::MinimapMode::kAuto);
+  sync_action(act_minimap_always_,
+              c->minimap_mode() == canvas::core::MinimapMode::kAlways);
+  sync_action(act_minimap_off_,
+              c->minimap_mode() == canvas::core::MinimapMode::kOff);
 }
 
 void MainWindow::ConnectCanvasSignals(CanvasWidget* c) {
@@ -692,6 +698,17 @@ void MainWindow::UpdateStatusSummary() {
     last_can_auto_route_ = can_auto_route;
     auto_route_btn_->setEnabled(can_auto_route);
   }
+  auto sync_mode_act = [](QAction* act, bool val) {
+    if (!act || act->isChecked() == val) return;
+    const QSignalBlocker blocker(act);
+    act->setChecked(val);
+  };
+  sync_mode_act(act_minimap_auto_,
+                c->minimap_mode() == canvas::core::MinimapMode::kAuto);
+  sync_mode_act(act_minimap_always_,
+                c->minimap_mode() == canvas::core::MinimapMode::kAlways);
+  sync_mode_act(act_minimap_off_,
+                c->minimap_mode() == canvas::core::MinimapMode::kOff);
   const int zoom_pct = static_cast<int>(std::lround(c->zoom() * 100.0));
   if (zoom_label_ && zoom_pct != last_zoom_pct_) {
     last_zoom_pct_ = zoom_pct;

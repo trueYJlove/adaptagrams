@@ -52,6 +52,14 @@ void CanvasWidget::LayoutOverlayWidgets() {
         10, std::max(10, height() - data_badge_pill_->height() - 10));
     data_badge_pill_->raise();
   }
+  if (minimap_toggle_pill_) {
+    const int mx = data_badge_pill_
+                       ? data_badge_pill_->x() + data_badge_pill_->width() + 6
+                       : 10;
+    const int my = std::max(10, height() - minimap_toggle_pill_->height() - 10);
+    minimap_toggle_pill_->move(mx, my);
+    minimap_toggle_pill_->raise();
+  }
   if (perspectives_pill_) {
     perspectives_pill_->move(
         std::max(10, width() - perspectives_pill_->width() - 10),

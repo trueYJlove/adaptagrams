@@ -2,6 +2,7 @@
 #define LOCALROUTE_QT_DEMO_CANVAS_WIDGET_H_
 
 #include <QElapsedTimer>
+#include <QImage>
 #include <QLineF>
 #include <QPixmap>
 #include <QPointF>
@@ -177,6 +178,20 @@ class CanvasWidget : public QWidget {
   double zoom() const { return zoom_; }
   QPointF pan_offset() const { return pan_offset_; }
   bool minimap_visible() const { return minimap_visible_; }
+  canvas::core::MinimapMode minimap_mode() const {
+    return interaction_config_.minimap_mode;
+  }
+  void SetMinimapMode(canvas::core::MinimapMode mode);
+  void CycleMinimapMode();
+  bool ShouldShowMinimap() const;
+  QRectF minimap_rect() const { return MinimapRect(); }
+  QRectF minimap_close_rect() const { return MinimapCloseRect(MinimapRect()); }
+  QRect editor_palette_geometry() const {
+    return editor_palette_ ? editor_palette_->geometry() : QRect();
+  }
+  std::size_t minimap_cache_rebuild_count() const {
+    return minimap_cache_rebuild_count_;
+  }
   bool has_inline_editor() const {
     return inline_line_edit_ != nullptr || inline_text_edit_ != nullptr ||
            (quick_insert_popup_ && quick_insert_popup_->isVisible()) ||
@@ -472,6 +487,14 @@ class CanvasWidget : public QWidget {
   void ScrollBy(const QPointF& screen_delta);
   bool ContentsExceedViewport() const;
   QRectF MinimapRect() const;
+  QRectF MinimapCloseRect(const QRectF& map_rect) const;
+  localroute::Rect MinimapWorldBounds() const;
+  QRectF MinimapInnerRect(const QRectF& map_rect,
+                          localroute::Rect* out_bounds,
+                          double* out_scale) const;
+  void InvalidateMinimapCache(bool debounced = false);
+  void RebuildMinimapCache(const QRectF& map_rect);
+  void SyncMinimapTogglePill();
   void PanViewportCenterTo(const QPointF& world_point);
   void FocusNextBlock(Qt::Key direction);
   void FocusFarthestBlock(Qt::Key direction);
@@ -681,7 +704,13 @@ class CanvasWidget : public QWidget {
   QVector<QLineF> render_hi_pending_segs_;
   QVector<QLineF> render_hi_display_segs_;
   QVector<QLineF> render_hi_warn_segs_;
-  QVector<QRectF> minimap_block_rects_;
+  QImage minimap_cache_;
+  bool minimap_cache_dirty_ = true;
+  QSize minimap_cache_logical_size_;
+  double minimap_cache_dpr_ = 1.0;
+  localroute::Rect minimap_cache_bounds_{};
+  QTimer minimap_refresh_timer_;
+  std::size_t minimap_cache_rebuild_count_ = 0;
   std::vector<VisHSeg> vis_h_;
   std::vector<VisVSeg> vis_v_;
   std::array<std::vector<GapFadeCap>, 6> gap_fades_;
@@ -816,6 +845,7 @@ class CanvasWidget : public QWidget {
   QPushButton* explorer_toggle_pill_ = nullptr;
   QPushButton* browser_toggle_pill_ = nullptr;
   QPushButton* data_badge_pill_ = nullptr;
+  QPushButton* minimap_toggle_pill_ = nullptr;
   QPushButton* perspectives_pill_ = nullptr;
   PaletteTool palette_tool_ = PaletteTool::kPointer;
 

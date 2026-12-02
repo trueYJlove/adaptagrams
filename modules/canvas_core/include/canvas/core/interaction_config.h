@@ -10,6 +10,7 @@ namespace canvas::core {
 
 enum class MarqueeSelectionPolicy { kIntersection, kContainment };
 enum class CrossStyle { kTunnel, kHop, kNone };
+enum class MinimapMode { kAuto = 0, kAlways = 1, kOff = 2 };
 
 struct InteractionConfig {
   static constexpr std::size_t kUndoStackLimit = 101;
@@ -57,6 +58,8 @@ struct InteractionConfig {
   double fit_padding_min_px = ThemeTokens::kFitPaddingMinPx;
   int minimap_delay_ms = ThemeTokens::kMinimapDelayMs;
   int fit_animation_ms = ThemeTokens::kFitAnimationMs;
+  MinimapMode minimap_mode = MinimapMode::kAuto;
+  std::size_t minimap_wire_limit = 3000;
   double minimap_width_px = ThemeTokens::kMinimapWidthPx;
   double minimap_height_px = ThemeTokens::kMinimapHeightPx;
   double keyboard_pan_step_px = ThemeTokens::kKeyboardPanStepPx;
