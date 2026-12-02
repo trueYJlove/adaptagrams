@@ -402,6 +402,10 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
      * **`RenderPipeline` 与 `ViewportCamera` 正式切换**：`CanvasWidget` 内置 `ViewportCamera`（统一 `WorldToScreen`/`ScreenToWorld`/`WorldViewportRect`/锚点缩放与视口平移变换数学）与 `RenderPipeline`（以 `GridBackgroundPass` 作为 Layer 0，并通过 `CallbackRenderPass` 顺序调度 Layer 1 Areas → Layer 2 Signals/Crossings/Badges → Layer 3 Blocks/Annotations/Trace → Layer 4 Interactive Previews → Layer 5 Screen Overlays/HUD）。
      * **`ShortcutRegistry` 快捷键接入**：`CanvasWidget::keyPressEvent` 将帮助、提示开关、撤销/重做、创建子系统、`Look Under Mask` 及视图历史等热键统一交由 `canvas::interaction::ShortcutRegistry` 解析并延续 `Inline Editing Guard` 隔离契约。
      * **单体拆分治理**：提取 `canvas_widget_types.h` 与 `canvas_render_helpers.h`，消除原 `canvas_widget.cc`（3,513 行）、`canvas_events.cc`（4,249 行）、`canvas_renderer.cc`（3,161 行）、`canvas_wiring.cc`（1,985 行）、`canvas_overlays.cc`（1,513 行）、`canvas_navigation.cc`（1,039 行）、`main_window.cc`（888 行）等超级文件，全部 `.cc` 源码按职责拆分为 ≤ 795 行的独立编译单元。
+   * **人机工学平滑视口动画、浏览器高分屏图标与紧凑视口防重叠（Phase C）**：
+     * **平滑三次缓出拟合动画**：`CanvasWidget` 新增 `AnimateCameraTo(...)` / `SetFitAnimationMs(...)`，桌面端默认启用 `140 ms` 三次缓出（`1 - (1 - t)^3`）视口过渡并在鼠标滚轮/拖拽起手即刻中断以保持零滞后；当 `fit_animation_ms <= 0` 或离屏不可见时自动切换零延迟瞬时贴合以保证测试确定性。
+     * **层次浏览器高分屏矢量图标**：`ModelBrowserWidget` 直接复用 `RenderBlockDescriptorIconImage` 为根节点（`ModelReference`）与各级 `Subsystem` 节点生成 `18×14 @2x` HiDPI 矢量图标。
+     * **紧凑视口浮层防重叠布局**：重构 `LayoutOverlayWidgets()`，根据底部胶囊控件（`data_badge_pill_`、`perspectives_pill_`）与左侧工具条（`editor_palette_`）动态留白，`HintsPanelWidget` 与 `TraceNavBarWidget` 在 `640×480` 小视口下保持无遮挡零碰撞排布；完善 `QMenu` 分隔线与深色 `QToolTip` 视觉样式。
 
 ## 7. 万级规模实测性能基线（Release `-O3`，开启 `enable_channel_nudging = true`）
 
@@ -420,4 +424,4 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 | `qt_demo --smoke-bench`（Sync/Async 10k 离线） | Async Undo / Redo / Fit-All Paint | **0.2703 ms** / **0.0544 ms** / **30.47 ms**（`fit_vis = 9,086 / 18,839`） |
 
 > [!NOTE]
-> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。2026-12-01 ~ 2026-12-02 已陆续完成五阶段工程内核建设与商业化桌面重构 Phase A–B：Stage 0（`77030ff`）至 Stage 4（`8b84b05`）奠定内核、并发与多物理域/采样率/Port Value 基础；**Phase A**（`2247de5`）落地商业工作台壳层、矢量符号库与 4 页属性检查器；**Phase B** 完成 `RenderPipeline` / `ViewportCamera` / `ShortcutRegistry` 架构切换及单体大文件全面模块化拆分（全部 `.cc` ≤ 795 行），实测 `check_repo_redlines.py` 输出 `REPO_REDLINES_PASS files=129`，Debug 与 Release `ctest` 均 **53/53 PASS**（Release `9.07 s`），`bench_canvas_smoke` 输出 `SMOKE_PASS`（`async_single_route_ms = 0.2265 ms`、`async_single_paint_ms = 13.0019 ms`、`undo_ms = 1.2664 ms`、`redo_ms = 0.5443 ms`），`bench_large_scale local4 10000` 输出 `19,906 Valid / 94 DisplayOnly / 0 Failed`、`D_drag` P50 = `0.6756 ms`、单模块拖拽 `A` P50 = `0.7714 ms`。
+> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。2026-12-01 ~ 2026-12-02 已陆续完成五阶段工程内核建设与商业化桌面重构 Phase A–C：Stage 0（`77030ff`）至 Stage 4（`8b84b05`）奠定内核、并发与多物理域/采样率/Port Value 基础；**Phase A**（`2247de5`）落地商业工作台壳层、矢量符号库与 4 页属性检查器；**Phase B**（`eae5182`）完成 `RenderPipeline` / `ViewportCamera` / `ShortcutRegistry` 架构切换及单体大文件全面模块化拆分（全部 `.cc` ≤ 795 行）；**Phase C** 落地平滑拟合动画、模型浏览器矢量图标与紧凑视口浮层防碰撞排版，实测 `check_repo_redlines.py` 输出 `REPO_REDLINES_PASS files=129`，Debug 与 Release `ctest` **53/53 PASS**（Release `7.71 s`），`bench_canvas_smoke` 输出 `SMOKE_PASS`（`async_single_paint_ms = 13.6589 ms`、`async_single_route_ms = 0.2511 ms`）。

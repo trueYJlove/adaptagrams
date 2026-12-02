@@ -8,6 +8,79 @@
 
 using namespace canvas_geometry;
 
+void CanvasWidget::SetFitAnimationMs(int ms) {
+  interaction_config_.fit_animation_ms = std::clamp(ms, 0, 1000);
+  if (interaction_config_.fit_animation_ms <= 0) {
+    CancelCameraAnimation();
+  }
+}
+
+void CanvasWidget::CancelCameraAnimation() {
+  if (view_anim_active_) {
+    view_anim_active_ = false;
+    view_anim_timer_.stop();
+  }
+}
+
+void CanvasWidget::AnimateCameraTo(double target_zoom,
+                                   const QPointF& target_pan) {
+  const double clamped_zoom = std::clamp(target_zoom,
+                                         interaction_config_.minimum_zoom,
+                                         interaction_config_.maximum_zoom);
+  const bool should_animate = interaction_config_.fit_animation_ms > 0 &&
+                              isVisible() &&
+                              (std::abs(clamped_zoom - zoom_) > 1e-4 ||
+                               (target_pan - pan_offset_).manhattanLength() > 0.75);
+  if (!should_animate) {
+    CancelCameraAnimation();
+    zoom_ = clamped_zoom;
+    pan_offset_ = target_pan;
+    SyncCameraState();
+    UpdateViewportPriority();
+    SyncActionBarOverlay();
+    update();
+    emit StatusChanged();
+    return;
+  }
+  view_anim_start_zoom_ = zoom_;
+  view_anim_target_zoom_ = clamped_zoom;
+  view_anim_start_pan_ = pan_offset_;
+  view_anim_target_pan_ = target_pan;
+  view_anim_active_ = true;
+  view_anim_clock_.restart();
+  if (!view_anim_timer_.isActive()) {
+    view_anim_timer_.start();
+  }
+  StepCameraAnimation();
+}
+
+void CanvasWidget::StepCameraAnimation() {
+  if (!view_anim_active_) {
+    view_anim_timer_.stop();
+    return;
+  }
+  const int duration = std::max(1, interaction_config_.fit_animation_ms);
+  const double t = std::clamp(
+      static_cast<double>(view_anim_clock_.elapsed()) /
+          static_cast<double>(duration),
+      0.0, 1.0);
+  const double ease = 1.0 - std::pow(1.0 - t, 3.0);
+  zoom_ = view_anim_start_zoom_ +
+          (view_anim_target_zoom_ - view_anim_start_zoom_) * ease;
+  pan_offset_ = view_anim_start_pan_ +
+                (view_anim_target_pan_ - view_anim_start_pan_) * ease;
+  SyncCameraState();
+  if (t >= 1.0 - 1e-6) {
+    zoom_ = view_anim_target_zoom_;
+    pan_offset_ = view_anim_target_pan_;
+    CancelCameraAnimation();
+  }
+  UpdateViewportPriority();
+  SyncActionBarOverlay();
+  update();
+  emit StatusChanged();
+}
+
 void CanvasWidget::FitAll() {
   RefreshWorldBounds();
   const double bw = std::max(1.0, world_bounds_.r - world_bounds_.l);
@@ -17,17 +90,14 @@ void CanvasWidget::FitAll() {
       std::min(width(), height()) * interaction_config_.fit_padding_fraction);
   const double vw = std::max(1.0, static_cast<double>(width()) - 2.0 * pad);
   const double vh = std::max(1.0, static_cast<double>(height()) - 2.0 * pad);
-  zoom_ = std::clamp(std::min(vw / bw, vh / bh),
-                     interaction_config_.minimum_zoom,
-                     interaction_config_.maximum_zoom);
+  const double target_zoom = std::clamp(std::min(vw / bw, vh / bh),
+                                        interaction_config_.minimum_zoom,
+                                        interaction_config_.maximum_zoom);
   const double cx = (world_bounds_.l + world_bounds_.r) * 0.5;
   const double cy = (world_bounds_.t + world_bounds_.b) * 0.5;
-  pan_offset_ =
-      QPointF(width() * 0.5 - cx * zoom_, height() * 0.5 - cy * zoom_);
-  UpdateViewportPriority();
-  SyncActionBarOverlay();
-  update();
-  emit StatusChanged();
+  const QPointF target_pan(width() * 0.5 - cx * target_zoom,
+                           height() * 0.5 - cy * target_zoom);
+  AnimateCameraTo(target_zoom, target_pan);
 }
 
 void CanvasWidget::ZoomToBlock(localroute::Id block_id) {
@@ -42,17 +112,14 @@ void CanvasWidget::ZoomToBlock(localroute::Id block_id) {
       std::min(width(), height()) * interaction_config_.fit_padding_fraction);
   const double vw = std::max(40.0, static_cast<double>(width()) - 2.0 * pad);
   const double vh = std::max(40.0, static_cast<double>(height()) - 2.0 * pad);
-  zoom_ = std::clamp(std::min(vw / (bw * 2.2), vh / (bh * 2.2)),
-                     interaction_config_.minimum_zoom,
-                     interaction_config_.maximum_zoom);
+  const double target_zoom = std::clamp(std::min(vw / (bw * 2.2), vh / (bh * 2.2)),
+                                        interaction_config_.minimum_zoom,
+                                        interaction_config_.maximum_zoom);
   const double cx = (r.l + r.r) * 0.5;
   const double cy = (r.t + r.b) * 0.5;
-  pan_offset_ =
-      QPointF(width() * 0.5 - cx * zoom_, height() * 0.5 - cy * zoom_);
-  UpdateViewportPriority();
-  SyncActionBarOverlay();
-  update();
-  emit StatusChanged();
+  const QPointF target_pan(width() * 0.5 - cx * target_zoom,
+                           height() * 0.5 - cy * target_zoom);
+  AnimateCameraTo(target_zoom, target_pan);
 }
 
 void CanvasWidget::FitSelection() {
@@ -122,22 +189,19 @@ void CanvasWidget::FitSelection() {
   const double bh = std::max(1.0, bounds.b - bounds.t);
   const double vw = std::max(1.0, static_cast<double>(width()) - 2.0 * pad);
   const double vh = std::max(1.0, static_cast<double>(height()) - 2.0 * pad);
-  zoom_ = std::clamp(std::min(vw / bw, vh / bh),
-                     interaction_config_.minimum_zoom,
-                     interaction_config_.maximum_zoom);
+  const double target_zoom = std::clamp(std::min(vw / bw, vh / bh),
+                                        interaction_config_.minimum_zoom,
+                                        interaction_config_.maximum_zoom);
   const QPointF center((bounds.l + bounds.r) * 0.5,
                        (bounds.t + bounds.b) * 0.5);
-  pan_offset_ = QPointF(width() * 0.5 - center.x() * zoom_,
-                        height() * 0.5 - center.y() * zoom_);
-  UpdateViewportPriority();
-  SyncActionBarOverlay();
-  update();
-  emit StatusChanged();
+  const QPointF target_pan(width() * 0.5 - center.x() * target_zoom,
+                           height() * 0.5 - center.y() * target_zoom);
+  AnimateCameraTo(target_zoom, target_pan);
 }
 
 void CanvasWidget::ResetLocalView() {
-  zoom_ = std::clamp(1.0, interaction_config_.minimum_zoom,
-                     interaction_config_.maximum_zoom);
+  const double target_zoom = std::clamp(1.0, interaction_config_.minimum_zoom,
+                                        interaction_config_.maximum_zoom);
   const auto& view = ActiveView();
   const auto& blocks = view.all_blocks();
   bool has_sel = false;
@@ -154,24 +218,20 @@ void CanvasWidget::ResetLocalView() {
     max_x = std::max(max_x, it->second.rect.r);
     max_y = std::max(max_y, it->second.rect.b);
   }
+  QPointF target_pan(width() * 0.5, height() * 0.5);
   if (has_sel) {
     const double cx = (min_x + max_x) * 0.5;
     const double cy = (min_y + max_y) * 0.5;
-    pan_offset_ =
-        QPointF(width() * 0.5 - cx * zoom_, height() * 0.5 - cy * zoom_);
+    target_pan = QPointF(width() * 0.5 - cx * target_zoom,
+                         height() * 0.5 - cy * target_zoom);
   } else if (!blocks.empty()) {
     RefreshWorldBounds();
     const double cx = (world_bounds_.l + world_bounds_.r) * 0.5;
     const double cy = (world_bounds_.t + world_bounds_.b) * 0.5;
-    pan_offset_ =
-        QPointF(width() * 0.5 - cx * zoom_, height() * 0.5 - cy * zoom_);
-  } else {
-    pan_offset_ = QPointF(width() * 0.5, height() * 0.5);
+    target_pan = QPointF(width() * 0.5 - cx * target_zoom,
+                         height() * 0.5 - cy * target_zoom);
   }
-  UpdateViewportPriority();
-  SyncActionBarOverlay();
-  update();
-  emit StatusChanged();
+  AnimateCameraTo(target_zoom, target_pan);
 }
 
 void CanvasWidget::SyncCameraState() {
@@ -186,13 +246,11 @@ void CanvasWidget::SyncCameraState() {
 void CanvasWidget::SetZoom100Percent() {
   SyncCameraState();
   camera_.Reset100KeepingCenter();
-  zoom_ = std::clamp(camera_.zoom(), interaction_config_.minimum_zoom,
-                     interaction_config_.maximum_zoom);
-  pan_offset_ = QPointF(camera_.pan_x(), camera_.pan_y());
-  UpdateViewportPriority();
-  SyncActionBarOverlay();
-  update();
-  emit StatusChanged();
+  const double target_zoom = std::clamp(camera_.zoom(),
+                                        interaction_config_.minimum_zoom,
+                                        interaction_config_.maximum_zoom);
+  const QPointF target_pan(camera_.pan_x(), camera_.pan_y());
+  AnimateCameraTo(target_zoom, target_pan);
 }
 
 localroute::Rect CanvasWidget::WorldViewportRect() const {
@@ -224,6 +282,7 @@ QPointF CanvasWidget::WorldToScreen(const QPointF& p) const {
 
 void CanvasWidget::ZoomAt(const QPointF& screen_anchor, double factor) {
   if (!std::isfinite(factor) || factor <= 0.0) return;
+  CancelCameraAnimation();
   SyncCameraState();
   camera_.SetZoomAtAnchor(zoom_ * factor, screen_anchor,
                           interaction_config_.minimum_zoom,
@@ -264,6 +323,7 @@ void CanvasWidget::ZoomByKeyboard(double factor) {
 }
 
 void CanvasWidget::ScrollBy(const QPointF& screen_delta) {
+  CancelCameraAnimation();
   SyncCameraState();
   camera_.PanByScreenDelta(screen_delta.x(), screen_delta.y());
   pan_offset_ = QPointF(camera_.pan_x(), camera_.pan_y());
@@ -294,6 +354,7 @@ QRectF CanvasWidget::MinimapRect() const {
 }
 
 void CanvasWidget::PanViewportCenterTo(const QPointF& world_point) {
+  CancelCameraAnimation();
   SyncCameraState();
   camera_.SetPan(width() * 0.5 - world_point.x() * zoom_,
                  height() * 0.5 - world_point.y() * zoom_);

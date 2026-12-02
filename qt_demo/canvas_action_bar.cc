@@ -34,20 +34,9 @@ using namespace canvas_geometry;
 
 void CanvasWidget::LayoutOverlayWidgets() {
   if (editor_palette_) {
-    editor_palette_->move(10, std::max(44, (height() - editor_palette_->height()) / 2));
+    editor_palette_->move(
+        10, std::max(44, (height() - editor_palette_->height()) / 2));
     editor_palette_->raise();
-  }
-  if (hints_panel_) {
-    hints_panel_->adjustSize();
-    hints_panel_->move(std::max(8, width() - hints_panel_->width() - 12),
-                       std::max(8, height() - hints_panel_->height() - 32));
-    hints_panel_->raise();
-  }
-  if (trace_nav_bar_ && trace_nav_bar_->isVisible()) {
-    trace_nav_bar_->adjustSize();
-    trace_nav_bar_->move(std::max(8, (width() - trace_nav_bar_->width()) / 2),
-                         std::max(8, height() - trace_nav_bar_->height() - 16));
-    trace_nav_bar_->raise();
   }
   if (explorer_toggle_pill_) {
     explorer_toggle_pill_->move(10, 10);
@@ -59,7 +48,8 @@ void CanvasWidget::LayoutOverlayWidgets() {
     browser_toggle_pill_->raise();
   }
   if (data_badge_pill_) {
-    data_badge_pill_->move(10, std::max(10, height() - data_badge_pill_->height() - 10));
+    data_badge_pill_->move(
+        10, std::max(10, height() - data_badge_pill_->height() - 10));
     data_badge_pill_->raise();
   }
   if (perspectives_pill_) {
@@ -67,6 +57,32 @@ void CanvasWidget::LayoutOverlayWidgets() {
         std::max(10, width() - perspectives_pill_->width() - 10),
         std::max(10, height() - perspectives_pill_->height() - 10));
     perspectives_pill_->raise();
+  }
+  if (hints_panel_) {
+    hints_panel_->adjustSize();
+    const int bottom_clear =
+        (perspectives_pill_ && perspectives_pill_->isVisible())
+            ? perspectives_pill_->height() + 18
+            : 40;
+    const int left_clear =
+        (editor_palette_ && editor_palette_->isVisible())
+            ? editor_palette_->x() + editor_palette_->width() + 8
+            : 8;
+    const int x = std::max(left_clear, width() - hints_panel_->width() - 12);
+    const int y = std::max(8, height() - hints_panel_->height() - bottom_clear);
+    hints_panel_->move(x, y);
+    hints_panel_->raise();
+  }
+  if (trace_nav_bar_ && trace_nav_bar_->isVisible()) {
+    trace_nav_bar_->adjustSize();
+    const int bottom_clear =
+        (data_badge_pill_ && data_badge_pill_->isVisible())
+            ? data_badge_pill_->height() + 20
+            : 16;
+    const int x = std::max(8, (width() - trace_nav_bar_->width()) / 2);
+    const int y = std::max(8, height() - trace_nav_bar_->height() - bottom_clear);
+    trace_nav_bar_->move(x, y);
+    trace_nav_bar_->raise();
   }
   SyncActionBarOverlay();
 }

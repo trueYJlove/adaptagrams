@@ -42,6 +42,9 @@ int main(int argc, char* argv[]) {
   }
 
   MainWindow win(initial_scale, &config_service);
+  if (win.canvas_widget()) {
+    win.canvas_widget()->SetFitAnimationMs(140);
+  }
   win.show();
   return app.exec();
 }

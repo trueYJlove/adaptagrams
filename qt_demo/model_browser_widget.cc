@@ -1,10 +1,15 @@
 #include "model_browser_widget.h"
 
 #include <QApplication>
+#include <QIcon>
 #include <QLabel>
+#include <QPixmap>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
 #include <unordered_map>
+
+#include "canvas/core/block_registry.h"
+#include "canvas/render/block_symbol_painter.h"
 
 ModelBrowserWidget::ModelBrowserWidget(QWidget* parent) : QWidget(parent) {
   setObjectName(QStringLiteral("ModelBrowserWidget"));
@@ -20,6 +25,7 @@ ModelBrowserWidget::ModelBrowserWidget(QWidget* parent) : QWidget(parent) {
 
   tree_ = new QTreeWidget(this);
   tree_->setHeaderHidden(true);
+  tree_->setIconSize(QSize(18, 14));
   tree_->setStyleSheet(
       "QTreeWidget { border: 1px solid #cbd5e1; border-radius: 4px; "
       "font-size: 12px; background: #ffffff; }"
@@ -42,6 +48,18 @@ ModelBrowserWidget::ModelBrowserWidget(QWidget* parent) : QWidget(parent) {
 void ModelBrowserWidget::SetHierarchy(
     const std::vector<HierarchyTreeNode>& nodes, localroute::Id active_page_id) {
   tree_->clear();
+  const auto& reg = canvas::core::BlockRegistry::Default();
+  QIcon root_icon;
+  if (const auto* mdl = reg.FindByTypeId(std::string("builtin.ports.model_reference"))) {
+    root_icon = QIcon(QPixmap::fromImage(
+        canvas::render::RenderBlockDescriptorIconImage(*mdl, 18, 14, 2.0)));
+  }
+  QIcon sub_icon;
+  if (const auto* sub = reg.FindByTypeId(std::string("builtin.ports.subsystem"))) {
+    sub_icon = QIcon(QPixmap::fromImage(
+        canvas::render::RenderBlockDescriptorIconImage(*sub, 18, 14, 2.0)));
+  }
+
   std::unordered_map<localroute::Id, QTreeWidgetItem*> by_page;
   QTreeWidgetItem* active_item = nullptr;
 
@@ -53,6 +71,11 @@ void ModelBrowserWidget::SetHierarchy(
       item = new QTreeWidgetItem(by_page[n.parent_page_id]);
     }
     item->setText(0, n.name);
+    if (n.is_root && !root_icon.isNull()) {
+      item->setIcon(0, root_icon);
+    } else if (!sub_icon.isNull()) {
+      item->setIcon(0, sub_icon);
+    }
     item->setData(0, Qt::UserRole, static_cast<qulonglong>(n.block_id));
     item->setData(0, Qt::UserRole + 1,
                   static_cast<qulonglong>(n.parent_page_id));

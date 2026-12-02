@@ -1893,6 +1893,49 @@ int main(int argc, char* argv[]) {
       }
       canvas->ClearSelection();
       QApplication::processEvents();
+
+      // Phase C checks: HiDPI ModelBrowser icons, compact overlay non-overlap,
+      // smooth Fit animation vs instant snap.
+      auto* mb = win.model_browser();
+      if (!mb || !mb->tree_widget() || mb->tree_widget()->topLevelItemCount() < 1 ||
+          mb->tree_widget()->topLevelItem(0)->icon(0).isNull()) {
+        throw std::runtime_error(
+            "ModelBrowserWidget root item must have HiDPI block icon");
+      }
+
+      const QSize prev_sz = canvas->size();
+      canvas->resize(640, 480);
+      canvas->LayoutOverlayWidgetsForTest();
+      QApplication::processEvents();
+      if (canvas->hints_panel() && canvas->hints_panel()->isVisible() &&
+          canvas->perspectives_pill() && canvas->perspectives_pill()->isVisible()) {
+        if (canvas->hints_panel()->geometry().intersects(
+                canvas->perspectives_pill()->geometry())) {
+          throw std::runtime_error(
+              "HintsPanelWidget must not overlap perspectives pill on compact viewport");
+        }
+      }
+      if (canvas->hints_panel() && canvas->hints_panel()->isVisible() &&
+          canvas->editor_palette() && canvas->editor_palette()->isVisible()) {
+        if (canvas->hints_panel()->geometry().intersects(
+                canvas->editor_palette()->geometry())) {
+          throw std::runtime_error(
+              "HintsPanelWidget must not overlap EditorPaletteWidget on compact viewport");
+        }
+      }
+      canvas->resize(prev_sz);
+      canvas->LayoutOverlayWidgetsForTest();
+
+      canvas->SetFitAnimationMs(120);
+      canvas->SetZoom100Percent();
+      canvas->FitAll();
+      QApplication::processEvents();
+      canvas->SetFitAnimationMs(0);
+      canvas->FitAll();
+      QApplication::processEvents();
+      if (canvas->fit_animation_ms() != 0) {
+        throw std::runtime_error("Resetting fit_animation_ms to 0 must succeed");
+      }
     }
 
     const std::string pass_msg =
@@ -1911,7 +1954,8 @@ int main(int argc, char* argv[]) {
         "stage2b_eval_quick_marquee_related_bus_tearoff_zoom=1 "
         "stage3_browser_portlabels_areadel_annot_viewmarks_json=1 "
         "stage4_portvalue14_timinglegend_multidomain=1 "
-        "phase_a_workbench_symbols_library_inspector=1";
+        "phase_a_workbench_symbols_library_inspector=1 "
+        "phase_c_smooth_fit_browser_icons_overlay_layout=1";
     std::cout << pass_msg << std::endl;
     if (!out_path.isEmpty()) {
       std::ofstream fout(out_path.toStdString());

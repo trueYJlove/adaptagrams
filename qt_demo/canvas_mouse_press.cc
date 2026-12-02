@@ -33,6 +33,7 @@
 using namespace canvas_geometry;
 
 void CanvasWidget::wheelEvent(QWheelEvent* event) {
+  CancelCameraAnimation();
   const QPoint angle = event->angleDelta();
   const QPoint pixels = event->pixelDelta();
   const bool shift = event->modifiers() & Qt::ShiftModifier;
@@ -171,6 +172,7 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
 }
 
 void CanvasWidget::mousePressEvent(QMouseEvent* event) {
+  CancelCameraAnimation();
   if (drag_kind_ != DragKind::kNone) return;
   if (edit_time_popup_ && edit_time_popup_->isVisible()) edit_time_popup_->hide();
   if (port_value_popover_ && port_value_popover_->isVisible()) {

@@ -354,6 +354,12 @@ class CanvasWidget : public QWidget {
   void StepSmokeActionBarCommand(const QString& action_id);
   QuickInsertPopup* quick_insert_popup() const { return quick_insert_popup_; }
   FloatingActionBarWidget* action_bar() const { return action_bar_; }
+  HintsPanelWidget* hints_panel() const { return hints_panel_; }
+  EditorPaletteWidget* editor_palette() const { return editor_palette_; }
+  QPushButton* perspectives_pill() const { return perspectives_pill_; }
+  void LayoutOverlayWidgetsForTest() { LayoutOverlayWidgets(); }
+  void SetFitAnimationMs(int ms);
+  int fit_animation_ms() const { return interaction_config_.fit_animation_ms; }
   PortValuePopover* port_value_popover() const { return port_value_popover_; }
   BusElementPickerPopup* bus_element_picker() const {
     return bus_element_picker_;
@@ -456,6 +462,9 @@ class CanvasWidget : public QWidget {
   void UpdateViewportPriority();
 
   // Navigation (canvas_navigation.cc)
+  void AnimateCameraTo(double target_zoom, const QPointF& target_pan);
+  void CancelCameraAnimation();
+  void StepCameraAnimation();
   localroute::Rect WorldViewportRect() const;
   QPointF ScreenToWorld(const QPointF& p) const;
   QPointF WorldToScreen(const QPointF& p) const;
@@ -875,6 +884,13 @@ class CanvasWidget : public QWidget {
   QTimer space_hold_timer_;
   QTimer hover_name_timer_;
   QTimer port_value_refresh_timer_;
+  QTimer view_anim_timer_;
+  QElapsedTimer view_anim_clock_;
+  bool view_anim_active_ = false;
+  double view_anim_start_zoom_ = 1.0;
+  double view_anim_target_zoom_ = 1.0;
+  QPointF view_anim_start_pan_;
+  QPointF view_anim_target_pan_;
   bool port_value_refresh_pending_ = false;
   int port_value_refresh_count_ = 0;
   QElapsedTimer fps_clock_;

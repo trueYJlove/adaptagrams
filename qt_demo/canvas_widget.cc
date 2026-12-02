@@ -60,6 +60,9 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
       update();
     }
   });
+  view_anim_timer_.setInterval(16);
+  connect(&view_anim_timer_, &QTimer::timeout, this,
+          &CanvasWidget::StepCameraAnimation);
   space_hold_timer_.setSingleShot(true);
   space_hold_timer_.setInterval(interaction_config_.minimap_delay_ms);
   connect(&space_hold_timer_, &QTimer::timeout, this, [this]() {
