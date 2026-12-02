@@ -188,10 +188,10 @@ MainWindow::MainWindow(int initial_scale,
   scale_combo_->addItem("建模工作台全特性演示", -3);
   scale_combo_->addItem("预设: B1-B2 10线平行对连", -1);
   scale_combo_->addItem("预设: B9/B3/B8 级联布线", -2);
-  scale_combo_->addItem("1,000 模块 (2k 线)", 1000);
-  scale_combo_->addItem("3,000 模块 (6k 线)", 3000);
-  scale_combo_->addItem("5,000 模块 (10k 线)", 5000);
-  scale_combo_->addItem("10,000 模块 (20k 线)", 10000);
+  scale_combo_->addItem("1,000 模块 (控制系统)", 1000);
+  scale_combo_->addItem("3,000 模块 (控制系统)", 3000);
+  scale_combo_->addItem("5,000 模块 (控制系统)", 5000);
+  scale_combo_->addItem("10,000 模块 (控制系统)", 10000);
   const int init_idx = scale_combo_->findData(initial_scale);
   scale_combo_->setCurrentIndex(init_idx >= 0 ? init_idx : 1);
 

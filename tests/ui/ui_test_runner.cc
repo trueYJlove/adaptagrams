@@ -2425,6 +2425,39 @@ int main(int argc, char* argv[]) {
               "Single Undo must restore exact nested Area geometry");
     }
 
+    // 7) 1,000-block realistic control-system preset: valid Auto Arrange with
+    //    zero budget truncation, automatic feedback flip on Z_0 (block 12),
+    //    all routes valid, and clean Undo restoration.
+    {
+      canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
+      canvas->LoadTopology(1000);
+      require(canvas->router_view().all_blocks().size() == 1000,
+              "LoadTopology(1000) must create 1000 control blocks");
+      const CanvasBlockState* z0_before = canvas->canvas_model().FindBlock(12);
+      require(z0_before && z0_before->kind == BlockKind::kUnitDelay &&
+                  !z0_before->flipped,
+              "Z_0 (block 12) must load as unflipped UnitDelay");
+
+      canvas->StepSmokeSelectBlocks({});
+      canvas->ArrangeSystemAutomatically();
+
+      const CanvasBlockState* z0_after = canvas->canvas_model().FindBlock(12);
+      require(z0_after && z0_after->flipped,
+              "Auto Arrange on 1,000-block control preset must flip Z_0 "
+              "without budget skip");
+      for (const auto& rkv : canvas->router_view().all_routes()) {
+        require(rkv.second.status == localroute::Status::kValid &&
+                    rkv.second.points.size() >= 2,
+                "All 1,000-block control routes must remain kValid after "
+                "Auto Arrange");
+      }
+
+      require(canvas->Undo(), "Undo of 1,000-block Auto Arrange must succeed");
+      const CanvasBlockState* z0_undo = canvas->canvas_model().FindBlock(12);
+      require(z0_undo && !z0_undo->flipped,
+              "Undo must restore unflipped Z_0 on 1,000-block preset");
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "

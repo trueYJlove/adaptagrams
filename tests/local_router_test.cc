@@ -4415,6 +4415,185 @@ void TestLayeredLayoutQualityGate() {
   VerifyNoBlockOverlap(gate_accept.block_rects);
 }
 
+void TestControlSystemTopologyWiringAndAutoArrange() {
+  // Verify remainder handling (n = 25) and both interactive scale presets
+  // (n = 1000 and n = 10000).
+  for (const unsigned n : {25u, 1000u, 10000u}) {
+    const ControlSystemTopology top = GenerateControlSystemTopology(n);
+    CHECK(top.blocks.size() == n);
+    CHECK(top.meta.size() == n);
+    CHECK(top.side > 0);
+
+    std::unordered_map<Id, Block> blocks;
+    blocks.reserve(n);
+    for (unsigned i = 0; i < n; ++i) {
+      CHECK(top.blocks[i].id == static_cast<Id>(i));
+      CHECK(top.meta[i].id == static_cast<Id>(i));
+      blocks.emplace(top.blocks[i].id, top.blocks[i]);
+    }
+
+    // Zero initial block-block overlaps (checked via local grid / exact pair on
+    // n <= 1000).
+    if (n <= 1000u) {
+      VerifyNoBlockOverlap(
+          std::vector<std::pair<Id, Rect>>([&] {
+            std::vector<std::pair<Id, Rect>> r;
+            r.reserve(n);
+            for (const Block& b : top.blocks) {
+              r.emplace_back(b.id, b.rect);
+            }
+            return r;
+          }()));
+    }
+
+    // Strict wiring rules: every input pin driven at most once; valid pin
+    // directions; zero self-loops.
+    std::unordered_set<uint64_t> driven_inputs;
+    driven_inputs.reserve(top.conns.size() * 2);
+    std::unordered_map<Id, Conn> conns;
+    conns.reserve(top.conns.size());
+    for (const Conn& c : top.conns) {
+      CHECK(c.src != c.dst);
+      const Block& sb = blocks.at(c.src);
+      const Block& db = blocks.at(c.dst);
+      bool found_sp = false;
+      for (const Pin& p : sb.pins) {
+        if (p.id == c.sp) {
+          CHECK((p.dirs & kRight) != 0);
+          found_sp = true;
+          break;
+        }
+      }
+      CHECK(found_sp);
+      bool found_dp = false;
+      for (const Pin& p : db.pins) {
+        if (p.id == c.dp) {
+          CHECK((p.dirs & kLeft) != 0);
+          found_dp = true;
+          break;
+        }
+      }
+      CHECK(found_dp);
+      const uint64_t dst_key = (static_cast<uint64_t>(c.dst) << 32) |
+                               static_cast<uint64_t>(c.dp);
+      CHECK(driven_inputs.insert(dst_key).second);
+      conns.emplace(c.id, c);
+    }
+
+    if (n < 1000u) {
+      continue;
+    }
+
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    hints.reserve(n / 10);
+    unsigned delay_count = 0;
+    for (const ControlBlockMeta& m : top.meta) {
+      if (m.role == ControlBlockRole::kUnitDelay) {
+        hints[m.id].is_state_or_delay = true;
+        ++delay_count;
+      } else if (m.role == ControlBlockRole::kInport) {
+        hints[m.id].pin_to_left_boundary = true;
+      } else if (m.role == ControlBlockRole::kOutport) {
+        hints[m.id].pin_to_right_boundary = true;
+      }
+    }
+    CHECK(delay_count == n / 20);
+
+    LayoutConfig cfg;
+    cfg.auto_flip_feedback = true;
+    const auto t0 = std::chrono::steady_clock::now();
+    const LayoutResult res = ComputeLayeredLayout(blocks, conns, hints, cfg);
+    const double ms =
+        std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - t0)
+            .count();
+
+    CHECK(!res.skipped_due_to_budget);
+    CHECK(res.layered_routes.size() * 100 >= top.conns.size() * 80);
+    CHECK(res.block_rects.size() == n);
+
+    double min_l = std::numeric_limits<double>::max();
+    double min_t = std::numeric_limits<double>::max();
+    double max_r = std::numeric_limits<double>::lowest();
+    double max_b = std::numeric_limits<double>::lowest();
+    for (const auto& kv : res.block_rects) {
+      min_l = std::min(min_l, kv.second.l);
+      min_t = std::min(min_t, kv.second.t);
+      max_r = std::max(max_r, kv.second.r);
+      max_b = std::max(max_b, kv.second.b);
+    }
+    const double bbox_w = max_r - min_l;
+    const double bbox_h = max_b - min_t;
+    const double aspect = bbox_w / std::max(1.0, bbox_h);
+    CHECK(aspect >= 1.0 && aspect <= 2.6);
+
+    if (n == 1000u) {
+      VerifyNoBlockOverlap(res.block_rects);
+      LocalOrthogonalRouter router(Config{});
+      for (const Block& b : top.blocks) router.AddBlock(b);
+      for (const Conn& c : top.conns) router.AddConnector(c);
+      const auto rmap = ToRectMap(res.block_rects);
+      for (const auto& pu : res.block_updated_pins) {
+        router.UpdateBlockPins(pu.first, rmap.at(pu.first), pu.second);
+      }
+      router.MoveBlocksBatch(res.block_rects);
+      const auto rej = router.ApplyLayeredRoutesBatch(res.layered_routes);
+      CHECK(rej.empty());
+      std::vector<Id> fb = res.fallback_route_conns;
+      fb.insert(fb.end(), rej.begin(), rej.end());
+      if (!fb.empty()) {
+        router.AutoRouteConnectors(fb);
+      }
+      CHECK(router.all_routes().size() == top.conns.size());
+      for (const auto& rkv : router.all_routes()) {
+        CHECK(rkv.second.status == Status::kValid);
+        CHECK(rkv.second.points.size() >= 2);
+      }
+    }
+
+    // Every closed-loop channel's 3-block feedback return (Sens/Z/Fb) should
+    // flip cleanly without hitting budget truncation.
+    unsigned flipped_true = 0;
+    for (const auto& kv : res.block_flipped_states) {
+      if (kv.second) {
+        ++flipped_true;
+      }
+    }
+    CHECK(flipped_true >= 3u * (n / 20));
+    std::cout << "  ControlSystemTopology(" << n
+              << "): conns=" << top.conns.size()
+              << " dummies=" << res.dummy_node_count
+              << " flipped=" << flipped_true
+              << " bbox=" << bbox_w << "x" << bbox_h
+              << " aspect=" << aspect
+              << " layout_ms=" << ms << "\n";
+  }
+
+  // Verify disabling target_component_aspect_ratio preserves vertical stack.
+  {
+    const ControlSystemTopology small = GenerateControlSystemTopology(240);
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    for (const Block& b : small.blocks) blocks.emplace(b.id, b);
+    for (const Conn& c : small.conns) conns.emplace(c.id, c);
+    LayoutConfig vert_cfg;
+    vert_cfg.target_component_aspect_ratio = 0.0;
+    const LayoutResult vres = ComputeLayeredLayout(blocks, conns, {}, vert_cfg);
+    CHECK(!vres.skipped_due_to_budget);
+    double min_l = std::numeric_limits<double>::max();
+    double min_t = std::numeric_limits<double>::max();
+    double max_r = std::numeric_limits<double>::lowest();
+    double max_b = std::numeric_limits<double>::lowest();
+    for (const auto& kv : vres.block_rects) {
+      min_l = std::min(min_l, kv.second.l);
+      min_t = std::min(min_t, kv.second.t);
+      max_r = std::max(max_r, kv.second.r);
+      max_b = std::max(max_b, kv.second.b);
+    }
+    CHECK((max_b - min_t) > (max_r - min_l));
+  }
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -4533,6 +4712,8 @@ int main(int argc, char** argv) {
        localroute::TestLayeredLayoutNestedAreasAndEdgeLabels},
       {"LayeredLayoutQualityGate",
        localroute::TestLayeredLayoutQualityGate},
+      {"ControlSystemTopologyWiringAndAutoArrange",
+       localroute::TestControlSystemTopologyWiringAndAutoArrange},
   };
   try {
     for (const auto& t : kCases) {

@@ -65,6 +65,10 @@ struct LayoutConfig {
   bool enable_quality_gate = false;
   bool resize_to_fit_content = false;
   int max_area_nesting_depth = 3;
+  // Target width/height aspect ratio for 2D shelf packing when a subgraph has
+  // multiple disconnected components (> 2). Set <= 0.0 to stack in a single
+  // vertical column.
+  double target_component_aspect_ratio = 1.6;
 };
 
 struct LayoutQualityMetrics {

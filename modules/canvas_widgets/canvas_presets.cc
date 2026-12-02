@@ -142,8 +142,9 @@ void CanvasWidget::LoadTopology(unsigned block_count) {
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = 1;
   next_conn_id_ = 1;
+  localroute::ControlSystemTopology top;
   if (block_count > 0) {
-    const localroute::Topology top = localroute::GenerateTopology(block_count);
+    top = localroute::GenerateControlSystemTopology(block_count);
     for (const auto& b : top.blocks) {
       initial.AddBlock(b);
       next_block_id_ = std::max(next_block_id_, b.id + 1);
@@ -154,6 +155,62 @@ void CanvasWidget::LoadTopology(unsigned block_count) {
     }
   }
   InstallInitialRouter(std::move(initial));
+
+  if (!top.meta.empty()) {
+    using localroute::ControlBlockRole;
+    for (const auto& m : top.meta) {
+      CanvasBlockState& b = canvas_model_.EnsureBlock(m.id, m.name);
+      switch (m.role) {
+        case ControlBlockRole::kInport:
+          b.kind = BlockKind::kInport;
+          b.shape = BlockShape::kPill;
+          break;
+        case ControlBlockRole::kOutport:
+          b.kind = BlockKind::kOutport;
+          b.shape = BlockShape::kPill;
+          break;
+        case ControlBlockRole::kSum:
+          b.kind = BlockKind::kSum;
+          b.shape = BlockShape::kSumCircle;
+          break;
+        case ControlBlockRole::kGain:
+          b.kind = BlockKind::kGain;
+          b.shape = BlockShape::kGainTriangle;
+          break;
+        case ControlBlockRole::kUnitDelay:
+          b.kind = BlockKind::kUnitDelay;
+          b.shape = BlockShape::kStandardRect;
+          break;
+        case ControlBlockRole::kConstant:
+          b.kind = BlockKind::kConstant;
+          b.shape = BlockShape::kStandardRect;
+          break;
+        case ControlBlockRole::kMux:
+          b.kind = BlockKind::kMux;
+          b.shape = BlockShape::kNarrowBar;
+          break;
+        case ControlBlockRole::kScope:
+          b.kind = BlockKind::kScope;
+          b.shape = BlockShape::kStandardRect;
+          break;
+        case ControlBlockRole::kIntegrator:
+        case ControlBlockRole::kSaturation:
+        case ControlBlockRole::kTransferFcn:
+        default:
+          b.kind = BlockKind::kGeneric;
+          b.shape = BlockShape::kStandardRect;
+          break;
+      }
+      b.name = m.name;
+      b.main_parameter = m.main_parameter;
+      b.generated_name = true;
+      b.manually_renamed = false;
+      if (canvas::core::IsInlineValueBlockKind(b.kind)) {
+        b.supports_inline_value = true;
+      }
+    }
+    update();
+  }
 }
 
 void CanvasWidget::LoadPresetParallelBundle() {

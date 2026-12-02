@@ -244,6 +244,16 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
     }
   };
 
+  struct BuiltComponent {
+    std::vector<std::pair<std::size_t, Rect>> local_rects;
+    double width = 0.0;
+    double height = 0.0;
+    bool has_plan = false;
+    ComponentRoutePlan plan;
+  };
+  std::vector<BuiltComponent> built_comps;
+  built_comps.reserve(multi_comps.size());
+
   for (const Component& comp : multi_comps) {
     const std::size_t cn = comp.node_indices.size();
     const int max_sweeps =
@@ -403,18 +413,23 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
       }
     }
 
-    const double dx = SnapValue(-comp_l, cfg.grid_snap);
-    const double dy = SnapValue(cursor_y - comp_t, cfg.grid_snap);
+    const double norm_dx = -comp_l;
+    const double norm_dy = -comp_t;
+    BuiltComponent bc;
+    bc.width = std::max(0.0, comp_r - comp_l);
+    bc.height = std::max(0.0, comp_b - comp_t);
+    bc.local_rects.reserve(cn);
     for (std::size_t i = 0; i < cn; ++i) {
       const LayeredNode& ln = lnodes[i];
       const std::size_t sub_idx = comp.node_indices[ln.local_node_idx];
-      const double l = ln.x + dx;
-      const double t = ln.y + dy;
-      out.node_rects[sub_idx] = {l, t, l + ln.width, t + ln.height};
+      const double l = ln.x + norm_dx;
+      const double t = ln.y + norm_dy;
+      bc.local_rects.emplace_back(sub_idx, Rect{l, t, l + ln.width, t + ln.height});
     }
 
     if (emit_route_plans) {
-      ComponentRoutePlan cplan;
+      bc.has_plan = true;
+      ComponentRoutePlan& cplan = bc.plan;
       cplan.layer_real_blocks.resize(num_layers);
       for (std::size_t l = 0; l < num_layers; ++l) {
         for (std::size_t lid : layers[l]) {
@@ -437,7 +452,7 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
           slot.dummy_id = cplan.dummies.size();
           slot.layer = ln.layer;
           slot.net_key = ln.dummy_net_key;
-          slot.y_rel = ln.occ_t + ln.occ_h * 0.5 + dy;
+          slot.y_rel = ln.occ_t + ln.occ_h * 0.5 + norm_dy;
           slot.height = ln.occ_h;
           dummy_slot_by_lnode.emplace(lid, slot.dummy_id);
           cplan.dummies.push_back(slot);
@@ -447,7 +462,7 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
       std::unordered_map<std::uint64_t, GlobalBusRouteInfo*> gbus_by_net;
       cplan.global_buses = std::move(gbus_infos);
       for (GlobalBusRouteInfo& gb : cplan.global_buses) {
-        gb.bus_y_rel += dy;
+        gb.bus_y_rel += norm_dy;
         gbus_by_net.emplace(gb.net_key, &gb);
       }
 
@@ -507,11 +522,70 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
         }
         cplan.edges.push_back(std::move(ep));
       }
-      out.comp_plans.push_back(std::move(cplan));
     }
 
-    accumulate_bbox(comp_l + dx, comp_t + dy, comp_r + dx, comp_b + dy);
-    cursor_y = SnapValue(comp_b + dy + comp_gap, cfg.grid_snap);
+    built_comps.push_back(std::move(bc));
+  }
+
+  if (!built_comps.empty()) {
+    bool use_2d_pack =
+        (built_comps.size() > 2) && (cfg.target_component_aspect_ratio > 0.0);
+    double max_comp_w = 0.0;
+    double total_stack_h = 0.0;
+    double total_cell_area = 0.0;
+    for (std::size_t bi = 0; bi < built_comps.size(); ++bi) {
+      const BuiltComponent& bc = built_comps[bi];
+      max_comp_w = std::max(max_comp_w, bc.width);
+      total_stack_h += bc.height + (bi > 0 ? comp_gap : 0.0);
+      total_cell_area += (bc.width + comp_gap) * (bc.height + comp_gap);
+    }
+    if (use_2d_pack &&
+        total_stack_h <= max_comp_w / cfg.target_component_aspect_ratio) {
+      use_2d_pack = false;
+    }
+
+    const double target_row_w =
+        use_2d_pack
+            ? std::max(max_comp_w,
+                       std::sqrt(total_cell_area *
+                                 cfg.target_component_aspect_ratio))
+            : 0.0;
+
+    double row_x = 0.0;
+    double row_h = 0.0;
+    for (BuiltComponent& bc : built_comps) {
+      if (use_2d_pack && row_x > 0.0 &&
+          row_x + bc.width > target_row_w * 1.12) {
+        row_x = 0.0;
+        cursor_y = SnapValue(cursor_y + row_h + comp_gap, cfg.grid_snap);
+        row_h = 0.0;
+      }
+      const double dx = use_2d_pack ? SnapValue(row_x, cfg.grid_snap) : 0.0;
+      const double dy = SnapValue(cursor_y, cfg.grid_snap);
+      for (const auto& lr : bc.local_rects) {
+        out.node_rects[lr.first] = {lr.second.l + dx, lr.second.t + dy,
+                                    lr.second.r + dx, lr.second.b + dy};
+      }
+      if (bc.has_plan) {
+        for (LayerDummySlot& slot : bc.plan.dummies) {
+          slot.y_rel += dy;
+        }
+        for (GlobalBusRouteInfo& gb : bc.plan.global_buses) {
+          gb.bus_y_rel += dy;
+        }
+        out.comp_plans.push_back(std::move(bc.plan));
+      }
+      accumulate_bbox(dx, dy, dx + bc.width, dy + bc.height);
+      if (use_2d_pack) {
+        row_x = dx + bc.width + comp_gap;
+        row_h = std::max(row_h, bc.height);
+      } else {
+        cursor_y = SnapValue(dy + bc.height + comp_gap, cfg.grid_snap);
+      }
+    }
+    if (use_2d_pack && row_h > 0.0) {
+      cursor_y = SnapValue(cursor_y + row_h + comp_gap, cfg.grid_snap);
+    }
   }
 
   // Pack isolated nodes neatly in rows at the bottom.

@@ -19,7 +19,7 @@
 
 ## 2. L0 纯 C++17 核心排布管线（`src/layered_*.cc`）
 
-整体按弱连通分量（WCC）与有限深度嵌套 `Area` 森林拆解，孤立块沉底按紧凑网格收拢，每个多节点连通分量确定性执行以下五阶段：
+整体按弱连通分量（WCC）与有限深度嵌套 `Area` 森林拆解：孤立块沉底按紧凑网格收拢；多节点连通分量不超过 2 个时纵向排列，超过 2 个且单列总高超出 `target_component_aspect_ratio`（默认 `1.6`）时自动启用行优先 **2D 货架装箱（Shelf Packing）**收拢为横向矩形（设 `<= 0.0` 可恢复纯单列竖排），每个多节点连通分量确定性执行以下五阶段：
 
 ### 2.1 语义反馈破环与保守顺时针自动翻转（`layered_layering.cc`）
 
@@ -85,4 +85,5 @@
 | `preserve_mental_map_ties` / `respect_areas` | `true` / `true` | 平局原 Y 序位继承与有限深度 Area 树形装箱开关 |
 | `enable_quality_gate` / `resize_to_fit_content` | `false` / `false` | 可选质量回归门禁与可选参数宽容度适配 |
 | `max_total_nodes_budget` / `max_area_nesting_depth` | `60000` / `3` | 节点总预算上限与嵌套 Area 最大层数 |
+| `target_component_aspect_ratio` | `1.6` | 多节点连通分量超过 2 个时 2D 货架装箱的目标宽高比（`<= 0.0` 恢复纯单列竖排；L0 核心 `LayoutConfig` 默认） |
 | `auto_layout_max_undo_snapshots` / `auto_layout_async_threshold` | `3` / `0` | 顶层交互配置：大文档撤销快照上限与后台线程测速阈值预留 |
