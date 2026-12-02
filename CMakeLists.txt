@@ -15,6 +15,7 @@ add_library(local_router STATIC
     src/local_orthogonal_router.cc
     src/channel_nudger.cc
     src/async_local_router.cc
+    src/layered_layout.cc
 )
 target_include_directories(local_router PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -94,6 +95,14 @@ if(LOCALROUTE_BUILD_TESTS)
         PinStubLeadInAndGracefulFallback
         MinDstStubArrowClearance
         TightCorridorNudgeAndDetour
+        LayeredLayoutFeedbackAndFlipped
+        LayeredLayoutSourcePullAndLeftPin
+        LayeredLayoutSelfLoopAndLocked
+        LayeredLayoutUniqueNetKeyCorridor
+        LayeredLayoutPortCrossingReduction
+        LayeredLayoutAreaGroupingAndFallback
+        LayeredLayoutDeterminismAndBudget
+        RouteAllResetAndAsyncLayoutBatch
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

@@ -40,6 +40,8 @@ IconSpec ResolveSpec(UiIcon icon) {
       return {":/icons/redo-2.svg", QColor(51, 65, 85)};
     case UiIcon::kAutoRoute:
       return {":/icons/waypoints.svg", QColor(0, 114, 189)};
+    case UiIcon::kAutoArrange:
+      return {":/icons/layout-grid.svg", QColor(0, 114, 189)};
     case UiIcon::kRouteAll:
       return {":/icons/network.svg", QColor(51, 65, 85)};
     case UiIcon::kCompile:

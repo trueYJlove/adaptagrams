@@ -31,7 +31,7 @@ class LocalOrthogonalRouter {
                                   bool settled = false);
   std::vector<Id> RerouteConnectors(const std::vector<Id>& conn_ids,
                                     bool settled = false);
-  void RouteAllParallel(unsigned threads = 0);
+  void RouteAllParallel(unsigned threads = 0, bool reset_user_modified = false);
   void RouteConnector(Id id);
   void MarkConnector(Id id);
   std::vector<Id> UpdateBlockPins(Id block_id, Rect new_rect,

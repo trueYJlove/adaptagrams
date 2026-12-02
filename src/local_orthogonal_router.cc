@@ -2023,7 +2023,18 @@ std::vector<Point> LocalOrthogonalRouter::ComputeSolderJoints(
   return out;
 }
 
-void LocalOrthogonalRouter::RouteAllParallel(unsigned threads) {
+void LocalOrthogonalRouter::RouteAllParallel(unsigned threads,
+                                             bool reset_user_modified) {
+  if (reset_user_modified) {
+    tight_nudged_conns_.clear();
+    dirty_.clear();
+    for (auto& entry : routes_) {
+      entry.second.points.clear();
+      entry.second.method = RouteMethod::kNone;
+      entry.second.status = Status::kPending;
+      entry.second.user_modified = false;
+    }
+  }
   std::vector<Id> ids;
   ids.reserve(conns_.size());
   for (const auto& entry : conns_) {

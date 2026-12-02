@@ -282,6 +282,59 @@ void AsyncLocalRouter::Move(const std::vector<std::pair<Id, Rect>>& moves,
   Refresh();
 }
 
+void AsyncLocalRouter::ApplyLayoutBatch(
+    const std::vector<std::pair<Id, Rect>>& moves,
+    const std::vector<std::pair<Id, Route>>& routes) {
+  std::vector<std::pair<Id, Rect>> live_moves;
+  live_moves.reserve(moves.size());
+  for (const auto& m : moves) {
+    if (model_.blocks_.count(m.first)) {
+      live_moves.push_back(m);
+    }
+  }
+  if (!live_moves.empty()) {
+    model_.MoveBlocksBatch(live_moves);
+  }
+
+  std::vector<std::pair<Id, Route>> restored;
+  restored.reserve(routes.size());
+  for (const auto& kv : routes) {
+    if (!model_.conns_.count(kv.first)) {
+      continue;
+    }
+    model_.RestoreRoute(kv.first, kv.second);
+    restored.emplace_back(kv.first, model_.route(kv.first));
+  }
+  model_.dirty_.clear();
+
+  if (live_moves.empty() && restored.empty()) {
+    return;
+  }
+
+  std::lock_guard<std::mutex> lock(mutex_);
+  FlushCoalescedEditsLocked();
+  if (!live_moves.empty()) {
+    PendingOp op;
+    op.kind = PendingOp::Kind::kMoveBatch;
+    op.moves = std::move(live_moves);
+    pending_ops_.push_back(std::move(op));
+  }
+  for (auto& kv : restored) {
+    const Id cid = kv.first;
+    Route& copy = kv.second;
+    ClearConnOverrideStateLocked(cid);
+    if (copy.status == Status::kPending) {
+      if (priority_.count(cid)) {
+        priority_nudged_ = false;
+      }
+      pending_.insert(cid);
+    }
+    PushSetRouteOpLocked(cid, std::move(copy));
+  }
+  ClearFullWaveIfIdleLocked();
+  Refresh();
+}
+
 void AsyncLocalRouter::Prioritize(Rect viewport,
                                   const std::vector<Id>& selection) {
   auto visible = model_.index_.Query(viewport);

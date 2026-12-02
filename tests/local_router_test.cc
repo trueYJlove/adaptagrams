@@ -13,6 +13,7 @@
 
 #include "../src/channel_nudger.h"
 #include "localroute/async_local_router.h"
+#include "localroute/layered_layout.h"
 #include "topology_generator.h"
 
 namespace localroute {
@@ -3149,6 +3150,307 @@ void TestTightCorridorNudgeAndDetour() {
   }
 }
 
+void VerifyNoBlockOverlap(const std::vector<std::pair<Id, Rect>>& rects) {
+  for (std::size_t i = 0; i < rects.size(); ++i) {
+    const Rect& a = rects[i].second;
+    CHECK(a.l < a.r && a.t < a.b);
+    for (std::size_t j = i + 1; j < rects.size(); ++j) {
+      const Rect& b = rects[j].second;
+      const bool sep = a.r <= b.l + 1e-6 || b.r <= a.l + 1e-6 ||
+                       a.b <= b.t + 1e-6 || b.b <= a.t + 1e-6;
+      CHECK(sep);
+    }
+  }
+}
+
+std::unordered_map<Id, Rect> ToRectMap(
+    const std::vector<std::pair<Id, Rect>>& rects) {
+  std::unordered_map<Id, Rect> out;
+  for (const auto& kv : rects) {
+    out.emplace(kv.first, kv.second);
+  }
+  return out;
+}
+
+void TestLayeredLayoutFeedbackAndFlipped() {
+  std::unordered_map<Id, Block> blocks;
+  blocks[1] = {1, {500, 400, 560, 440}, {{1, 1.0, 0.5, kRight}}};  // Setpoint
+  blocks[2] = {2, {50, 50, 100, 100}, {{1, 0.0, 0.25, kLeft}, {2, 0.0, 0.75, kLeft}, {3, 1.0, 0.5, kRight}}};  // Sum
+  blocks[3] = {3, {300, 10, 380, 70}, {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};  // Controller
+  blocks[4] = {4, {10, 300, 90, 360}, {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};  // Plant
+  blocks[5] = {5, {220, 220, 300, 270}, {{1, 1.0, 0.5, kRight}, {2, 0.0, 0.5, kLeft}}};  // Flipped Sensor
+
+  std::unordered_map<Id, Conn> conns;
+  conns[10] = {10, 1, 1, 2, 1};
+  conns[11] = {11, 2, 3, 3, 1};
+  conns[12] = {12, 3, 2, 4, 1};
+  conns[13] = {13, 4, 2, 5, 1};  // enters sensor right pin
+  conns[14] = {14, 5, 2, 2, 2};  // leaves sensor left pin -> Sum bottom
+
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  hints[1].pin_to_left_boundary = true;
+  hints[5].is_flipped = true;
+
+  const LayoutResult res = ComputeLayeredLayout(blocks, conns, hints);
+  CHECK(!res.skipped_due_to_budget);
+  CHECK(res.block_rects.size() == 5);
+  CHECK(res.feedback_edges_reversed >= 1);
+  VerifyNoBlockOverlap(res.block_rects);
+
+  const auto rmap = ToRectMap(res.block_rects);
+  CHECK(rmap.at(1).r <= rmap.at(2).l);
+  CHECK(rmap.at(2).r <= rmap.at(3).l);
+  CHECK(rmap.at(3).r <= rmap.at(4).l);
+  // Flipped feedback node should sit below the main forward chain.
+  const double main_top = std::max({rmap.at(2).t, rmap.at(3).t, rmap.at(4).t});
+  CHECK(rmap.at(5).t >= main_top);
+}
+
+void TestLayeredLayoutSourcePullAndLeftPin() {
+  std::unordered_map<Id, Block> blocks;
+  blocks[1] = {1, {0, 0, 60, 40}, {{1, 1.0, 0.5, kRight}}};  // Inport (left boundary)
+  blocks[2] = {2, {0, 80, 60, 120}, {{1, 1.0, 0.5, kRight}}};  // Constant (should pull right)
+  blocks[3] = {3, {120, 0, 180, 40}, {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+  blocks[4] = {4, {240, 0, 300, 40}, {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+  blocks[5] = {5, {360, 0, 420, 60}, {{1, 0.0, 0.3, kLeft}, {2, 0.0, 0.7, kLeft}, {3, 1.0, 0.5, kRight}}};
+
+  std::unordered_map<Id, Conn> conns;
+  conns[1] = {1, 1, 1, 3, 1};
+  conns[2] = {2, 3, 2, 4, 1};
+  conns[3] = {3, 4, 2, 5, 1};
+  conns[4] = {4, 2, 1, 5, 2};  // Constant feeds deep layer block 5
+
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  hints[1].pin_to_left_boundary = true;
+
+  LayoutConfig cfg;
+  cfg.pull_sources_right = true;
+  const LayoutResult res = ComputeLayeredLayout(blocks, conns, hints, cfg);
+  VerifyNoBlockOverlap(res.block_rects);
+  const auto rmap = ToRectMap(res.block_rects);
+  // Block 1 stays at layer 0 (left of block 3); block 2 pulls right to layer of block 4.
+  CHECK(rmap.at(1).r < rmap.at(3).l);
+  CHECK(rmap.at(2).l > rmap.at(3).r);
+  CHECK(std::abs(rmap.at(2).l - rmap.at(4).l) < 1e-3);
+  CHECK(rmap.at(2).r < rmap.at(5).l);
+}
+
+void TestLayeredLayoutSelfLoopAndLocked() {
+  std::unordered_map<Id, Block> blocks;
+  blocks[1] = {1, {0, 0, 80, 50}, {{1, 1.0, 0.5, kRight}, {2, 0.0, 0.5, kLeft}}};
+  blocks[2] = {2, {0, 100, 80, 150}, {{1, 0.0, 0.5, kLeft}}};
+  blocks[3] = {3, {20, 20, 120, 80}, {}};  // Locked obstacle right in the middle
+
+  std::unordered_map<Id, Conn> conns;
+  conns[1] = {1, 1, 1, 1, 2};  // self-loop on block 1
+  conns[2] = {2, 1, 1, 2, 1};
+
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  hints[3].locked = true;
+  hints[1].label_bottom_pad = 16.0;
+
+  LayoutConfig cfg;
+  cfg.self_loop_headroom = 24.0;
+  const LayoutResult res = ComputeLayeredLayout(blocks, conns, hints, cfg);
+  CHECK(res.block_rects.size() == 2);  // Locked block excluded.
+  VerifyNoBlockOverlap(res.block_rects);
+  const Rect& locked_r = blocks[3].rect;
+  for (const auto& kv : res.block_rects) {
+    CHECK(!kv.second.Intersects(locked_r));
+  }
+}
+
+void TestLayeredLayoutUniqueNetKeyCorridor() {
+  auto measure_gap = [](bool distinct_nets) {
+    std::unordered_map<Id, Block> blocks;
+    std::vector<Pin> src_pins;
+    std::vector<Pin> dst_pins;
+    for (int i = 0; i < 8; ++i) {
+      const double y = (static_cast<double>(i) + 0.5) / 8.0;
+      src_pins.push_back({static_cast<Id>(10 + i), 1.0, y, kRight});
+      dst_pins.push_back({static_cast<Id>(20 + i), 0.0, y, kLeft});
+    }
+    blocks[1] = {1, {0, 0, 80, 200}, src_pins};
+    blocks[2] = {2, {200, 0, 280, 200}, dst_pins};
+    std::unordered_map<Id, Conn> conns;
+    for (int i = 0; i < 8; ++i) {
+      const Id sp = distinct_nets ? static_cast<Id>(10 + i) : 10u;
+      conns[static_cast<Id>(100 + i)] = {
+          static_cast<Id>(100 + i), 1, sp, 2, static_cast<Id>(20 + i)};
+    }
+    LayoutConfig cfg;
+    cfg.base_col_gap = 60.0;
+    cfg.wire_channel_step = 12.0;
+    cfg.max_col_gap = 180.0;
+    const LayoutResult res = ComputeLayeredLayout(blocks, conns, {}, cfg);
+    const auto rmap = ToRectMap(res.block_rects);
+    return rmap.at(2).l - rmap.at(1).r;
+  };
+  const double shared_gap = measure_gap(false);
+  const double distinct_gap = measure_gap(true);
+  CHECK(shared_gap >= 60.0 && shared_gap < distinct_gap);
+  CHECK(distinct_gap >= 140.0);
+}
+
+void TestLayeredLayoutPortCrossingReduction() {
+  std::unordered_map<Id, Block> blocks;
+  // Multi-port block on left with pins top(0.2) and bottom(0.8),
+  // connected to two blocks whose IDs are ordered opposite to ports.
+  blocks[1] = {1,
+               {0, 0, 80, 80},
+               {{1, 1.0, 0.2, kRight}, {2, 1.0, 0.8, kRight}}};
+  blocks[2] = {2, {200, 300, 280, 360}, {{1, 0.0, 0.5, kLeft}}};  // ID 2 wired to bottom port!
+  blocks[3] = {3, {200, 10, 280, 70}, {{1, 0.0, 0.5, kLeft}}};    // ID 3 wired to top port!
+  std::unordered_map<Id, Conn> conns;
+  conns[10] = {10, 1, 1, 3, 1};
+  conns[11] = {11, 1, 2, 2, 1};
+
+  const LayoutResult res = ComputeLayeredLayout(blocks, conns, {});
+  VerifyNoBlockOverlap(res.block_rects);
+  CHECK(res.crossings_before >= 1);
+  CHECK(res.crossings_after == 0);
+  const auto rmap = ToRectMap(res.block_rects);
+  // Block 3 (wired to top pin) must sit above Block 2 (wired to bottom pin).
+  CHECK(rmap.at(3).b < rmap.at(2).t);
+}
+
+void TestLayeredLayoutAreaGroupingAndFallback() {
+  std::unordered_map<Id, Block> blocks;
+  blocks[1] = {1, {0, 0, 60, 40}, {{1, 1.0, 0.5, kRight}}};
+  blocks[2] = {2, {300, 300, 360, 340}, {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+  blocks[3] = {3, {10, 400, 70, 440}, {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+  blocks[4] = {4, {400, 10, 460, 50}, {{1, 0.0, 0.5, kLeft}}};
+  std::unordered_map<Id, Conn> conns;
+  conns[1] = {1, 1, 1, 2, 1};
+  conns[2] = {2, 2, 2, 3, 1};
+  conns[3] = {3, 3, 2, 4, 1};
+
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  hints[1].area_id = 50;
+  hints[2].area_id = 50;
+  hints[3].area_id = 51;
+  hints[4].area_id = 51;
+
+  LayoutConfig cfg;
+  cfg.respect_areas = true;
+  const LayoutResult grouped = ComputeLayeredLayout(blocks, conns, hints, cfg);
+  VerifyNoBlockOverlap(grouped.block_rects);
+  CHECK(grouped.area_rects.size() == 2);
+  const auto rmap = ToRectMap(grouped.block_rects);
+  const auto amap = ToRectMap(grouped.area_rects);
+  CHECK(!amap.at(50).Intersects(amap.at(51)));
+  for (Id bid : {1u, 2u}) {
+    const Rect& br = rmap.at(bid);
+    const Rect& ar = amap.at(50);
+    CHECK(ar.l <= br.l && ar.t <= br.t && ar.r >= br.r && ar.b >= br.b);
+  }
+  for (Id bid : {3u, 4u}) {
+    const Rect& br = rmap.at(bid);
+    const Rect& ar = amap.at(51);
+    CHECK(ar.l <= br.l && ar.t <= br.t && ar.r >= br.r && ar.b >= br.b);
+  }
+
+  cfg.respect_areas = false;
+  const LayoutResult flat = ComputeLayeredLayout(blocks, conns, hints, cfg);
+  CHECK(flat.area_rects.empty());
+  VerifyNoBlockOverlap(flat.block_rects);
+}
+
+void TestLayeredLayoutDeterminismAndBudget() {
+  std::unordered_map<Id, Block> blocks;
+  std::unordered_map<Id, Conn> conns;
+  std::mt19937 rng(42);
+  std::uniform_real_distribution<double> pos_dist(0.0, 2000.0);
+  const Id kCount = 500;
+  for (Id i = 1; i <= kCount; ++i) {
+    const double x = pos_dist(rng);
+    const double y = pos_dist(rng);
+    blocks[i] = {i,
+                 {x, y, x + 80.0, y + 40.0},
+                 {{1, 0.0, 0.35, kLeft},
+                  {2, 0.0, 0.7, kLeft},
+                  {3, 1.0, 0.5, kRight}}};
+  }
+  Id cid = 1;
+  for (Id i = 1; i < kCount; ++i) {
+    conns[cid++] = {cid, i, 3, i + 1, 1};
+    if (i + 7 <= kCount && (i % 5 == 0)) {
+      conns[cid++] = {cid, i, 3, i + 7, 2};
+    }
+    if (i > 12 && (i % 19 == 0)) {
+      conns[cid++] = {cid, i, 3, i - 6, 2};  // periodic feedback edge
+    }
+  }
+
+  LayoutConfig cfg;
+  const LayoutResult r1 = ComputeLayeredLayout(blocks, conns, {}, cfg);
+  const LayoutResult r2 = ComputeLayeredLayout(blocks, conns, {}, cfg);
+  CHECK(!r1.skipped_due_to_budget);
+  CHECK(r1.block_rects.size() == kCount);
+  CHECK(r1.block_rects.size() == r2.block_rects.size());
+  for (std::size_t i = 0; i < r1.block_rects.size(); ++i) {
+    CHECK(r1.block_rects[i].first == r2.block_rects[i].first);
+    CHECK(r1.block_rects[i].second.l == r2.block_rects[i].second.l);
+    CHECK(r1.block_rects[i].second.t == r2.block_rects[i].second.t);
+    CHECK(r1.block_rects[i].second.r == r2.block_rects[i].second.r);
+    CHECK(r1.block_rects[i].second.b == r2.block_rects[i].second.b);
+  }
+  VerifyNoBlockOverlap(r1.block_rects);
+
+  cfg.max_total_nodes_budget = 50;
+  const LayoutResult budget_hit = ComputeLayeredLayout(blocks, conns, {}, cfg);
+  CHECK(budget_hit.skipped_due_to_budget);
+  CHECK(budget_hit.block_rects.empty());
+}
+
+void TestRouteAllResetAndAsyncLayoutBatch() {
+  Config cfg;
+  LocalOrthogonalRouter sync_r(cfg);
+  sync_r.AddBlock({1, {0, 0, 80, 40}, {{1, 1.0, 0.5, kRight}}});
+  sync_r.AddBlock({2, {200, 0, 280, 40}, {{1, 0.0, 0.5, kLeft}}});
+  sync_r.AddConnector({1, 1, 1, 2, 1});
+  sync_r.RouteAllParallel(1);
+  Route manual = sync_r.route(1);
+  manual.user_modified = true;
+  manual.points = {{80, 20}, {140, 20}, {140, 90}, {200, 90}, {200, 20}};
+  manual.points = {{80, 20}, {140, 20}, {140, 80}, {200, 80}, {200, 20}};
+  // Restore valid orthogonal detour with user_modified = true.
+  manual.points = {{80, 20}, {140, 20}, {140, 80}, {190, 80}, {190, 20}, {200, 20}};
+  sync_r.RestoreRoute(1, manual);
+  CHECK(sync_r.route(1).user_modified);
+
+  // Default RouteAllParallel(1) preserves manual route; reset=true clears it cleanly.
+  sync_r.RouteAllParallel(1, false);
+  CHECK(sync_r.route(1).user_modified);
+  sync_r.RouteAllParallel(1, true);
+  CHECK(!sync_r.route(1).user_modified);
+  CHECK(sync_r.route(1).status == Status::kValid);
+  CHECK(sync_r.route(1).points.size() == 2);
+
+  // AsyncLocalRouter::ApplyLayoutBatch atomically commits moves + routes.
+  AsyncLocalRouter async_r(sync_r);
+  LocalOrthogonalRouter scratch = async_r.view().Clone();
+  std::vector<std::pair<Id, Rect>> new_moves = {
+      {1, {0, 100, 80, 140}},
+      {2, {220, 100, 300, 140}},
+  };
+  scratch.MoveBlocksBatch(new_moves);
+  scratch.RouteAllParallel(1, true);
+  std::vector<std::pair<Id, Route>> new_routes;
+  for (const auto& kv : scratch.all_routes()) {
+    new_routes.push_back(kv);
+  }
+  async_r.ApplyLayoutBatch(new_moves, new_routes);
+  CHECK(async_r.view().block(1).rect.t == 100.0);
+  CHECK(async_r.view().route(1).status == Status::kValid);
+  CHECK(async_r.view().route(1).points.front().y == 120.0);
+  // Worker must drain cleanly with zero unexpected kPending churn.
+  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  async_r.Poll(64);
+  CHECK(async_r.view().route(1).status == Status::kValid);
+  CHECK(async_r.view().route(1).points.front().y == 120.0);
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -3229,6 +3531,22 @@ int main(int argc, char** argv) {
       {"MinDstStubArrowClearance", localroute::TestMinDstStubArrowClearance},
       {"TightCorridorNudgeAndDetour",
        localroute::TestTightCorridorNudgeAndDetour},
+      {"LayeredLayoutFeedbackAndFlipped",
+       localroute::TestLayeredLayoutFeedbackAndFlipped},
+      {"LayeredLayoutSourcePullAndLeftPin",
+       localroute::TestLayeredLayoutSourcePullAndLeftPin},
+      {"LayeredLayoutSelfLoopAndLocked",
+       localroute::TestLayeredLayoutSelfLoopAndLocked},
+      {"LayeredLayoutUniqueNetKeyCorridor",
+       localroute::TestLayeredLayoutUniqueNetKeyCorridor},
+      {"LayeredLayoutPortCrossingReduction",
+       localroute::TestLayeredLayoutPortCrossingReduction},
+      {"LayeredLayoutAreaGroupingAndFallback",
+       localroute::TestLayeredLayoutAreaGroupingAndFallback},
+      {"LayeredLayoutDeterminismAndBudget",
+       localroute::TestLayeredLayoutDeterminismAndBudget},
+      {"RouteAllResetAndAsyncLayoutBatch",
+       localroute::TestRouteAllResetAndAsyncLayoutBatch},
   };
   try {
     for (const auto& t : kCases) {

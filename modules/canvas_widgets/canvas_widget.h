@@ -362,6 +362,7 @@ class CanvasWidget : public QWidget {
 
  signals:
   void StatusChanged();
+  void StatusMessageRequested(const QString& message);
   void SelectionChanged();
   void HierarchyChanged();
   void BreadcrumbChanged(const QString& breadcrumb);

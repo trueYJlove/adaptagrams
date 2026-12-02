@@ -2000,6 +2000,7 @@ int main(int argc, char* argv[]) {
                canvas::ui::UiIcon::kAppLogo,
                canvas::ui::UiIcon::kOpen,
                canvas::ui::UiIcon::kAutoRoute,
+               canvas::ui::UiIcon::kAutoArrange,
                canvas::ui::UiIcon::kToolPointer,
                canvas::ui::UiIcon::kToolZoom,
                canvas::ui::UiIcon::kActionArea,
@@ -2020,6 +2021,191 @@ int main(int argc, char* argv[]) {
                     !pm2.isNull() && pm2.width() == 32 && pm2.height() == 32,
                 "Vector UiIcon engine must rasterize 1x and 2x HiDPI pixmaps");
       }
+    }
+
+    // Auto Arrange regressions:
+    // 1) Sync full-graph arrange clears user_modified + is_diagonal_manual,
+    //    produces ordered non-overlapping layout, and single Undo/Redo restores.
+    {
+      canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
+      canvas->LoadTopology(0);
+      const localroute::Id b1 =
+          canvas->AddBlockFromTemplate(basic, QPointF(360.0, 260.0));
+      const localroute::Id b2 =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      const localroute::Id b3 =
+          canvas->AddBlockFromTemplate(basic, QPointF(180.0, 140.0));
+      const localroute::Id b4 =
+          canvas->AddBlockFromTemplate(basic, QPointF(-140.0, 220.0));
+      const localroute::Id c12 = canvas->AddWire(b1, 200, b2, 100);
+      const localroute::Id c23 = canvas->AddWire(b2, 200, b3, 100);
+      const localroute::Id c34 = canvas->AddWire(b3, 200, b4, 100);
+      const localroute::Id c42 = canvas->AddWire(b4, 200, b2, 100);
+      Q_UNUSED(c23);
+      Q_UNUSED(c34);
+      Q_UNUSED(c42);
+
+      // Mark one connector user_modified + diagonal manual.
+      (void)canvas->StepSmokeSegmentDrag(c12, 1, 215.0);
+      canvas->mutable_canvas_model().EnsureSignal(c12).is_diagonal_manual =
+          true;
+      const bool was_manual = canvas->router_view().route(c12).user_modified;
+      const localroute::Rect orig_b1 = canvas->router_view().block(b1).rect;
+      const localroute::Rect orig_b4 = canvas->router_view().block(b4).rect;
+
+      canvas->StepSmokeSelectBlocks({});
+      canvas->ArrangeSystemAutomatically();
+
+      const localroute::Rect arr_b1 = canvas->router_view().block(b1).rect;
+      const localroute::Rect arr_b2 = canvas->router_view().block(b2).rect;
+      const localroute::Rect arr_b3 = canvas->router_view().block(b3).rect;
+      const localroute::Rect arr_b4 = canvas->router_view().block(b4).rect;
+      require(arr_b1.r < arr_b2.l && arr_b2.r < arr_b3.l && arr_b3.r < arr_b4.l,
+              "Auto Arrange must lay out forward chain left-to-right");
+      require(!canvas->router_view().route(c12).user_modified &&
+                  canvas->router_view().route(c12).status ==
+                      localroute::Status::kValid &&
+                  !canvas->canvas_model().FindSignal(c12)->is_diagonal_manual,
+              "Auto Arrange must clear user_modified and is_diagonal_manual");
+
+      require(canvas->Undo(), "Single Undo after Auto Arrange must succeed");
+      const localroute::Rect undo_b1 = canvas->router_view().block(b1).rect;
+      const localroute::Rect undo_b4 = canvas->router_view().block(b4).rect;
+      require(std::abs(undo_b1.l - orig_b1.l) < 1e-6 &&
+                  std::abs(undo_b1.t - orig_b1.t) < 1e-6 &&
+                  std::abs(undo_b4.l - orig_b4.l) < 1e-6 &&
+                  std::abs(undo_b4.t - orig_b4.t) < 1e-6 &&
+                  canvas->router_view().route(c12).user_modified == was_manual &&
+                  canvas->canvas_model().FindSignal(c12)->is_diagonal_manual,
+              "Single Undo must restore pre-arrange rects, manual route, and diagonal flag");
+
+      require(canvas->Redo(), "Single Redo after Auto Arrange must succeed");
+      const localroute::Rect redo_b1 = canvas->router_view().block(b1).rect;
+      require(std::abs(redo_b1.l - arr_b1.l) < 1e-6 &&
+                  std::abs(redo_b1.t - arr_b1.t) < 1e-6 &&
+                  !canvas->canvas_model().FindSignal(c12)->is_diagonal_manual,
+              "Single Redo must restore arranged rects and cleared signal state");
+    }
+
+    // 2) Async full-graph arrange commits converged routes immediately (zero kPending).
+    {
+      canvas->SetRouteMode(CanvasWidget::RouteMode::kAsync);
+      canvas->LoadTopology(0);
+      const localroute::Id a1 =
+          canvas->AddBlockFromTemplate(basic, QPointF(300.0, 180.0));
+      const localroute::Id a2 =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 20.0));
+      const localroute::Id ac = canvas->AddWire(a1, 200, a2, 100);
+      const localroute::Rect orig_a1 = canvas->router_view().block(a1).rect;
+
+      canvas->StepSmokeSelectBlocks({});
+      canvas->ArrangeSystemAutomatically();
+      require(canvas->router_view().route(ac).status !=
+                      localroute::Status::kPending &&
+                  canvas->router_view().route(ac).status ==
+                      localroute::Status::kValid &&
+                  canvas->router_view().block(a1).rect.r <
+                      canvas->router_view().block(a2).rect.l,
+              "Async Auto Arrange must commit converged non-pending routes immediately");
+
+      const localroute::Rect arr_a1 = canvas->router_view().block(a1).rect;
+      require(canvas->Undo() &&
+                  std::abs(canvas->router_view().block(a1).rect.l - orig_a1.l) <
+                      1e-6,
+              "Async Auto Arrange Undo must restore original block rect");
+      require(canvas->Redo() &&
+                  std::abs(canvas->router_view().block(a1).rect.l - arr_a1.l) <
+                      1e-6 &&
+                  canvas->router_view().route(ac).status ==
+                      localroute::Status::kValid,
+              "Async Auto Arrange Redo must restore arranged rect and valid route");
+      canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
+    }
+
+    // 3) Partial subgraph arrange avoids overlapping unselected neighbor block.
+    {
+      canvas->LoadTopology(0);
+      const localroute::Id s1 =
+          canvas->AddBlockFromTemplate(basic, QPointF(160.0, 0.0));
+      const localroute::Id s2 =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 120.0));
+      const localroute::Id ext =
+          canvas->AddBlockFromTemplate(basic, QPointF(100.0, 60.0));
+      (void)canvas->AddWire(s1, 200, s2, 100);
+      const localroute::Rect orig_ext = canvas->router_view().block(ext).rect;
+
+      canvas->StepSmokeSelectBlocks({s1, s2});
+      canvas->ArrangeSystemAutomatically();
+
+      const localroute::Rect cur_s1 = canvas->router_view().block(s1).rect;
+      const localroute::Rect cur_s2 = canvas->router_view().block(s2).rect;
+      const localroute::Rect cur_ext = canvas->router_view().block(ext).rect;
+      require(std::abs(cur_ext.l - orig_ext.l) < 1e-6 &&
+                  std::abs(cur_ext.t - orig_ext.t) < 1e-6,
+              "Partial Auto Arrange must not move unselected external block");
+      require(!cur_s1.Intersects(cur_ext) && !cur_s2.Intersects(cur_ext),
+              "Partial Auto Arrange must push subgraph clear of unselected neighbor");
+      require(canvas->Undo(), "Undo after partial Auto Arrange must succeed");
+    }
+
+    // 4) Area two-level update + AnnotationConnector follow + single Undo.
+    {
+      canvas->LoadTopology(0);
+      const localroute::Id ab1 =
+          canvas->AddBlockFromTemplate(basic, QPointF(300.0, 200.0));
+      const localroute::Id ab2 =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      (void)canvas->AddWire(ab1, 200, ab2, 100);
+      canvas->StepSmokeSelectBlocks({ab1, ab2});
+      canvas->CreateAreaFromSelection();
+      require(canvas->StepSmokeAreaCount() == 1,
+              "CreateAreaFromSelection must create 1 Area");
+      const localroute::Rect orig_area =
+          canvas->canvas_model().annotations().back().rect;
+
+      CanvasAnnotation note;
+      note.id = 995;
+      note.kind = CanvasAnnotationKind::kNote;
+      note.rect = {280.0, 140.0, 360.0, 180.0};
+      note.text = "FollowTarget";
+      canvas->mutable_canvas_model().annotations().push_back(note);
+      canvas->AddAnnotationConnector(995, ab1, 0);
+      const localroute::Rect orig_ab1 = canvas->router_view().block(ab1).rect;
+
+      canvas->StepSmokeSelectBlocks({});
+      canvas->ArrangeSystemAutomatically();
+
+      const localroute::Rect new_ab1 = canvas->router_view().block(ab1).rect;
+      const localroute::Rect new_ab2 = canvas->router_view().block(ab2).rect;
+      localroute::Rect new_area{};
+      localroute::Rect new_note{};
+      for (const CanvasAnnotation& ann : canvas->canvas_model().annotations()) {
+        if (ann.kind == CanvasAnnotationKind::kArea) new_area = ann.rect;
+        if (ann.id == 995) new_note = ann.rect;
+      }
+      require(new_area.l <= new_ab1.l && new_area.t <= new_ab1.t &&
+                  new_area.r >= new_ab1.r && new_area.b >= new_ab1.b &&
+                  new_area.l <= new_ab2.l && new_area.t <= new_ab2.t &&
+                  new_area.r >= new_ab2.r && new_area.b >= new_ab2.b,
+              "Auto Arrange must resize Area to enclose arranged member blocks");
+      const double dx = new_ab1.l - orig_ab1.l;
+      const double dy = new_ab1.t - orig_ab1.t;
+      require(std::abs((new_note.l - note.rect.l) - dx) < 1e-6 &&
+                  std::abs((new_note.t - note.rect.t) - dy) < 1e-6,
+              "Auto Arrange must shift connected note by target block delta");
+
+      require(canvas->Undo(), "Single Undo must revert Area + Note + Blocks");
+      localroute::Rect undo_area{};
+      localroute::Rect undo_note{};
+      for (const CanvasAnnotation& ann : canvas->canvas_model().annotations()) {
+        if (ann.kind == CanvasAnnotationKind::kArea) undo_area = ann.rect;
+        if (ann.id == 995) undo_note = ann.rect;
+      }
+      require(std::abs(undo_area.l - orig_area.l) < 1e-6 &&
+                  std::abs(undo_area.r - orig_area.r) < 1e-6 &&
+                  std::abs(undo_note.l - note.rect.l) < 1e-6 &&
+                  std::abs(undo_note.t - note.rect.t) < 1e-6,
+              "Single Undo must restore exact Area and Note rects");
     }
 
     const std::string pass_msg =

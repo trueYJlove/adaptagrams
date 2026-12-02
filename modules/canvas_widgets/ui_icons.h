@@ -19,6 +19,7 @@ enum class UiIcon {
   kUndo,
   kRedo,
   kAutoRoute,
+  kAutoArrange,
   kRouteAll,
   kCompile,
   kSim,

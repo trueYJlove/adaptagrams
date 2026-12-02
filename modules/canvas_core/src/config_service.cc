@@ -474,6 +474,37 @@ QJsonObject InteractionToJson(const InteractionConfig& cfg) {
               cfg.block_name_hover_delay_ms);
   root.insert(QStringLiteral("port_value_refresh_interval_ms"),
               cfg.port_value_refresh_interval_ms);
+  QJsonObject auto_layout;
+  auto_layout.insert(QStringLiteral("base_col_gap"),
+                     cfg.auto_layout.base_col_gap);
+  auto_layout.insert(QStringLiteral("wire_channel_step"),
+                     cfg.auto_layout.wire_channel_step);
+  auto_layout.insert(QStringLiteral("max_col_gap"),
+                     cfg.auto_layout.max_col_gap);
+  auto_layout.insert(QStringLiteral("row_gap"), cfg.auto_layout.row_gap);
+  auto_layout.insert(QStringLiteral("dummy_track_height"),
+                     cfg.auto_layout.dummy_track_height);
+  auto_layout.insert(QStringLiteral("self_loop_headroom"),
+                     cfg.auto_layout.self_loop_headroom);
+  auto_layout.insert(QStringLiteral("component_gap"),
+                     cfg.auto_layout.component_gap);
+  auto_layout.insert(QStringLiteral("area_padding"),
+                     cfg.auto_layout.area_padding);
+  auto_layout.insert(QStringLiteral("grid_snap"), cfg.auto_layout.grid_snap);
+  auto_layout.insert(QStringLiteral("max_crossing_sweeps"),
+                     cfg.auto_layout.max_crossing_sweeps);
+  auto_layout.insert(
+      QStringLiteral("max_total_nodes_budget"),
+      static_cast<qint64>(cfg.auto_layout.max_total_nodes_budget));
+  auto_layout.insert(QStringLiteral("pull_sources_right"),
+                     cfg.auto_layout.pull_sources_right);
+  auto_layout.insert(QStringLiteral("align_sinks_right"),
+                     cfg.auto_layout.align_sinks_right);
+  auto_layout.insert(QStringLiteral("respect_areas"),
+                     cfg.auto_layout.respect_areas);
+  auto_layout.insert(QStringLiteral("align_ports_straight"),
+                     cfg.auto_layout.align_ports_straight);
+  root.insert(QStringLiteral("auto_layout"), auto_layout);
   return root;
 }
 
@@ -560,6 +591,33 @@ bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
   ReadInt(root, "block_name_hover_delay_ms", &cfg.block_name_hover_delay_ms, 0);
   ReadInt(root, "port_value_refresh_interval_ms",
           &cfg.port_value_refresh_interval_ms, 50);
+  const QJsonValue al_val = root.value(QStringLiteral("auto_layout"));
+  if (al_val.isObject()) {
+    const QJsonObject al = al_val.toObject();
+    ReadDouble(al, "base_col_gap", &cfg.auto_layout.base_col_gap, 10.0);
+    ReadDouble(al, "wire_channel_step", &cfg.auto_layout.wire_channel_step,
+               0.0);
+    ReadDouble(al, "max_col_gap", &cfg.auto_layout.max_col_gap,
+               cfg.auto_layout.base_col_gap);
+    ReadDouble(al, "row_gap", &cfg.auto_layout.row_gap, 4.0);
+    ReadDouble(al, "dummy_track_height", &cfg.auto_layout.dummy_track_height,
+               4.0);
+    ReadDouble(al, "self_loop_headroom", &cfg.auto_layout.self_loop_headroom,
+               0.0);
+    ReadDouble(al, "component_gap", &cfg.auto_layout.component_gap, 8.0);
+    ReadDouble(al, "area_padding", &cfg.auto_layout.area_padding, 4.0);
+    ReadDouble(al, "grid_snap", &cfg.auto_layout.grid_snap, 0.0);
+    ReadInt(al, "max_crossing_sweeps", &cfg.auto_layout.max_crossing_sweeps,
+            1);
+    int budget = static_cast<int>(cfg.auto_layout.max_total_nodes_budget);
+    ReadInt(al, "max_total_nodes_budget", &budget, 64);
+    cfg.auto_layout.max_total_nodes_budget = static_cast<std::size_t>(budget);
+    ReadBool(al, "pull_sources_right", &cfg.auto_layout.pull_sources_right);
+    ReadBool(al, "align_sinks_right", &cfg.auto_layout.align_sinks_right);
+    ReadBool(al, "respect_areas", &cfg.auto_layout.respect_areas);
+    ReadBool(al, "align_ports_straight",
+             &cfg.auto_layout.align_ports_straight);
+  }
   cfg.minimum_block_size_px =
       std::max(ThemeTokens::kMinimumBlockSizePx, cfg.minimum_block_size_px);
   *out_cfg = cfg;

@@ -210,12 +210,16 @@ MainWindow::MainWindow(int initial_scale,
       canvas::ui::UiIcon::kAutoRoute, QStringLiteral("整理选中"),
       QStringLiteral("仅重新布线当前选中连线"), QColor(29, 78, 216));
   auto_route_btn_->setObjectName(QStringLiteral("primaryActionBtn"));
+  auto* arrange_btn = make_text_btn(
+      canvas::ui::UiIcon::kAutoArrange, QStringLiteral("自动排版"),
+      QStringLiteral("自动整理模块布局并重新布线 (Ctrl+Shift+A)"));
   auto* route_all_btn = make_text_btn(
       canvas::ui::UiIcon::kRouteAll, QStringLiteral("重布"),
       QStringLiteral("全图重新布线"));
   toolbar->addWidget(undo_btn_);
   toolbar->addWidget(redo_btn_);
   toolbar->addWidget(auto_route_btn_);
+  toolbar->addWidget(arrange_btn);
   toolbar->addWidget(route_all_btn);
   toolbar->addSeparator();
 
@@ -342,6 +346,8 @@ MainWindow::MainWindow(int initial_scale,
           [this]() { active_canvas()->SetZoom100Percent(); });
   connect(route_all_btn, &QToolButton::clicked, this,
           [this]() { active_canvas()->RouteAll(); });
+  connect(arrange_btn, &QToolButton::clicked, this,
+          [this]() { active_canvas()->ArrangeSystemAutomatically(); });
   connect(auto_route_btn_, &QToolButton::clicked, this,
           [this]() { active_canvas()->AutoRouteSelection(); });
   connect(timing_btn, &QToolButton::clicked, this,
@@ -448,6 +454,12 @@ void MainWindow::SyncToolbarFromActiveCanvas() {
 void MainWindow::ConnectCanvasSignals(CanvasWidget* c) {
   connect(c, &CanvasWidget::StatusChanged, this,
           &MainWindow::UpdateStatusSummary);
+  connect(c, &CanvasWidget::StatusMessageRequested, this,
+          [this, c](const QString& msg) {
+            if (c != active_canvas() || msg.isEmpty()) return;
+            status_bar_timer_.restart();
+            statusBar()->showMessage(msg, 4000);
+          });
   connect(c, &CanvasWidget::SelectionChanged, this,
           &MainWindow::SyncInspectorFromSelection);
   connect(c, &CanvasWidget::HierarchyChanged, this,

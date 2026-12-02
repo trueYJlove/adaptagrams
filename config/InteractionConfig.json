@@ -52,5 +52,22 @@
   "edge_scroll_max_px_per_frame": 24.0,
   "edit_key_parameter_on_add": true,
   "block_name_hover_delay_ms": 250,
-  "port_value_refresh_interval_ms": 1000
+  "port_value_refresh_interval_ms": 1000,
+  "auto_layout": {
+    "base_col_gap": 60.0,
+    "wire_channel_step": 12.0,
+    "max_col_gap": 180.0,
+    "row_gap": 32.0,
+    "dummy_track_height": 18.0,
+    "self_loop_headroom": 24.0,
+    "component_gap": 64.0,
+    "area_padding": 24.0,
+    "grid_snap": 5.0,
+    "max_crossing_sweeps": 12,
+    "max_total_nodes_budget": 6000,
+    "pull_sources_right": true,
+    "align_sinks_right": false,
+    "respect_areas": true,
+    "align_ports_straight": true
+  }
 }

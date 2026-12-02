@@ -39,6 +39,8 @@ class AsyncLocalRouter {
   void Move(const std::vector<std::pair<Id, Rect>>& moves);
   void Move(const std::vector<std::pair<Id, Rect>>& moves,
             const std::vector<Id>& connectors_to_reroute);
+  void ApplyLayoutBatch(const std::vector<std::pair<Id, Rect>>& moves,
+                        const std::vector<std::pair<Id, Route>>& routes);
   void Prioritize(Rect viewport, const std::vector<Id>& selection = {});
   void Settle();
   bool MoveRouteSegment(Id conn_id, std::size_t seg_index, double new_coord,

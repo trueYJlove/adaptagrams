@@ -33,6 +33,7 @@ struct EditPayload {
     kHealSignal,
     kModifyAnnotations,
     kCreateSubsystem,
+    kAutoArrange,
   };
 
   Kind kind = Kind::kMoveBlocks;
@@ -44,6 +45,8 @@ struct EditPayload {
   std::vector<std::pair<localroute::Id, CanvasBlockState>> block_visuals;
   std::vector<std::pair<localroute::Id, CanvasBlockState>> after_block_visuals;
   std::vector<std::pair<localroute::Id, CanvasSignalState>> signal_visuals;
+  std::vector<std::pair<localroute::Id, CanvasSignalState>>
+      after_signal_visuals;
   std::vector<std::pair<localroute::Id, CanvasSignalState>> added_signal_visuals;
   bool has_block_visual = false;
   CanvasBlockState old_block_visual;
