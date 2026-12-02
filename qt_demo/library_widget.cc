@@ -3,86 +3,62 @@
 #include <QDataStream>
 #include <QDrag>
 #include <QIODevice>
+#include <QLabel>
 #include <QMimeData>
-#include <QPainter>
 #include <QPixmap>
+#include <QTreeWidgetItem>
+#include <QVBoxLayout>
+#include <unordered_map>
 #include <vector>
 
-#include "canvas_geometry.h"
+#include "canvas/render/block_symbol_painter.h"
 
 namespace {
 
 constexpr int kRoleTemplateData = Qt::UserRole + 1;
 
-QPixmap RenderTemplateIcon(const BlockTemplate& t) {
-  QPixmap pix(72, 48);
-  pix.fill(Qt::transparent);
-  QPainter p(&pix);
-  p.setRenderHint(QPainter::Antialiasing, true);
-
-  const QRectF r(14, 8, 44, 32);
-  const bool is_obstacle =
-      (t.left_pins + t.right_pins + t.top_pins + t.bottom_pins) == 0;
-  p.setPen(QPen(is_obstacle ? QColor(180, 95, 40) : QColor(0, 0, 0), 1.3));
-  p.setBrush(is_obstacle ? QColor(255, 238, 224) : QColor(255, 255, 255));
-  switch (t.shape) {
-    case BlockShape::kPill:
-      p.drawRoundedRect(r.adjusted(4, 5, -4, -5), 11.0, 11.0);
-      break;
-    case BlockShape::kGainTriangle:
-      p.drawPolygon(canvas_geometry::GainTrianglePolygon(r));
-      break;
-    case BlockShape::kSumCircle:
-      p.drawEllipse(r.adjusted(6.0, 0.0, -6.0, 0.0));
-      break;
-    case BlockShape::kNarrowBar:
-      p.setPen(Qt::NoPen);
-      p.setBrush(Qt::black);
-      p.drawRect(QRectF(r.center().x() - 2.5, r.top(), 5.0, r.height()));
-      break;
-    case BlockShape::kSubsystem:
-    case BlockShape::kModelReference:
-      p.drawRect(r);
-      p.drawRect(r.adjusted(4.0, 4.0, -4.0, -4.0));
-      break;
-    case BlockShape::kInBusElement:
-    case BlockShape::kOutBusElement:
-      p.drawRect(r.adjusted(0, 4, 0, -4));
-      p.fillRect(QRectF(r.left(), r.top() + 4, 6.0, r.height() - 8),
-                 QColor(0, 114, 189));
-      break;
-    case BlockShape::kGoto:
-    case BlockShape::kFrom:
-    case BlockShape::kSumRect:
-    case BlockShape::kStandardRect:
-      p.drawRect(r);
-      break;
-  }
-
-  p.setPen(Qt::NoPen);
-  p.setBrush(QColor(0, 114, 189));
-  for (int i = 0; i < t.left_pins; ++i) {
-    const double y =
-        r.top() + (2.0 * i + 1.0) / (2.0 * t.left_pins) * r.height();
-    p.drawEllipse(QPointF(r.left(), y), 2.3, 2.3);
-  }
-  for (int i = 0; i < t.right_pins; ++i) {
-    const double y =
-        r.top() + (2.0 * i + 1.0) / (2.0 * t.right_pins) * r.height();
-    p.drawEllipse(QPointF(r.right(), y), 2.3, 2.3);
-  }
-  for (int i = 0; i < t.top_pins; ++i) {
-    const double x =
-        r.left() + (2.0 * i + 1.0) / (2.0 * t.top_pins) * r.width();
-    p.drawEllipse(QPointF(x, r.top()), 2.3, 2.3);
-  }
-  for (int i = 0; i < t.bottom_pins; ++i) {
-    const double x =
-        r.left() + (2.0 * i + 1.0) / (2.0 * t.bottom_pins) * r.width();
-    p.drawEllipse(QPointF(x, r.bottom()), 2.3, 2.3);
-  }
-  return pix;
+QPixmap RenderTemplateIcon(const canvas::core::BlockDescriptor& desc) {
+  return QPixmap::fromImage(
+      canvas::render::RenderBlockDescriptorIconImage(desc, 52, 34, 2.0));
 }
+
+class DraggableLibraryTree final : public QTreeWidget {
+ public:
+  explicit DraggableLibraryTree(QWidget* parent = nullptr)
+      : QTreeWidget(parent) {
+    setHeaderHidden(true);
+    setDragEnabled(true);
+    setIconSize(QSize(52, 34));
+    setIndentation(14);
+    setUniformRowHeights(false);
+    setSelectionMode(QAbstractItemView::SingleSelection);
+    setStyleSheet(
+        "QTreeWidget { border: 1px solid #cbd5e1; border-radius: 5px; "
+        "background: #ffffff; font-size: 12px; color: #1e293b; }"
+        "QTreeWidget::item { padding: 3px 4px; border-radius: 3px; }"
+        "QTreeWidget::item:hover { background: #f1f5f9; }"
+        "QTreeWidget::item:selected { background: #e0f2fe; color: #0369a1; }");
+  }
+
+ protected:
+  void startDrag(Qt::DropActions /*supported_actions*/) override {
+    QTreeWidgetItem* item = currentItem();
+    if (!item) return;
+    const QByteArray payload = item->data(0, kRoleTemplateData).toByteArray();
+    if (payload.isEmpty()) return;
+    auto* mime = new QMimeData();
+    mime->setData(kBlockTemplateMime, payload);
+
+    auto* drag = new QDrag(this);
+    drag->setMimeData(mime);
+    const QPixmap icon = item->icon(0).pixmap(iconSize());
+    if (!icon.isNull()) {
+      drag->setPixmap(icon);
+      drag->setHotSpot(QPoint(icon.width() / 2, icon.height() / 2));
+    }
+    drag->exec(Qt::CopyAction);
+  }
+};
 
 bool IsValidBlockShapeValue(quint32 raw) {
   switch (static_cast<BlockShape>(raw)) {
@@ -184,58 +160,89 @@ bool DecodeBlockTemplate(const QByteArray& data, BlockTemplate* out) {
   return true;
 }
 
-LibraryWidget::LibraryWidget(QWidget* parent) : QListWidget(parent) {
-  setDragEnabled(true);
-  setSelectionMode(QAbstractItemView::SingleSelection);
-  setIconSize(QSize(72, 48));
-  setSpacing(4);
+LibraryWidget::LibraryWidget(QWidget* parent) : QWidget(parent) {
+  auto* vbox = new QVBoxLayout(this);
+  vbox->setContentsMargins(6, 6, 6, 6);
+  vbox->setSpacing(6);
+
+  search_edit_ = new QLineEdit(this);
+  search_edit_->setPlaceholderText(QStringLiteral("搜索图元 (名称 / 分类 / 路径)..."));
+  search_edit_->setClearButtonEnabled(true);
+  search_edit_->setStyleSheet(
+      "QLineEdit { border: 1px solid #cbd5e1; border-radius: 5px; "
+      "padding: 4px 8px; background: #ffffff; font-size: 12px; }"
+      "QLineEdit:focus { border-color: #2563eb; }");
+  vbox->addWidget(search_edit_);
+
+  tree_ = new DraggableLibraryTree(this);
+  vbox->addWidget(tree_, 1);
+
   PopulateTemplates();
 
-  connect(
-      this, &QListWidget::itemDoubleClicked, this,
-      [this](QListWidgetItem* item) {
-        BlockTemplate tmpl;
-        if (item && DecodeBlockTemplate(
-                        item->data(kRoleTemplateData).toByteArray(), &tmpl)) {
-          emit TemplateActivated(tmpl);
-        }
-      });
+  connect(search_edit_, &QLineEdit::textChanged, this,
+          [this](const QString& q) { PopulateTemplates(q); });
+  connect(tree_, &QTreeWidget::itemDoubleClicked, this,
+          [this](QTreeWidgetItem* item, int) {
+            BlockTemplate tmpl;
+            if (item && DecodeBlockTemplate(
+                            item->data(0, kRoleTemplateData).toByteArray(),
+                            &tmpl)) {
+              emit TemplateActivated(tmpl);
+            }
+          });
 }
 
-void LibraryWidget::PopulateTemplates() {
-  clear();
+void LibraryWidget::PopulateTemplates(const QString& filter) {
+  tree_->clear();
+  const QString q = filter.trimmed().toLower();
+  std::unordered_map<std::string, QTreeWidgetItem*> cat_nodes;
   for (const canvas::core::BlockDescriptor& desc :
        canvas::core::BlockRegistry::Default().All()) {
     const BlockTemplate t = MakeTemplateFromDescriptor(desc);
-    auto* item =
-        new QListWidgetItem(QIcon(RenderTemplateIcon(t)), t.name, this);
-    item->setData(kRoleTemplateData, EncodeBlockTemplate(t));
     const QString path =
         QString::fromUtf8(desc.library_path.data(),
                           static_cast<int>(desc.library_path.size()));
     const QString details =
         QString::fromUtf8(desc.description.data(),
                           static_cast<int>(desc.description.size()));
-    item->setToolTip(QString("%1\n%2\n拖拽到右侧画布放置，或双击在视口中心创建")
-                         .arg(path, details));
+    const QString category =
+        QString::fromUtf8(desc.category.data(),
+                          static_cast<int>(desc.category.size()));
+    if (!q.isEmpty() && !t.name.toLower().contains(q) &&
+        !category.toLower().contains(q) && !path.toLower().contains(q) &&
+        !details.toLower().contains(q)) {
+      continue;
+    }
+
+    QTreeWidgetItem* cat_item = nullptr;
+    const auto it = cat_nodes.find(desc.category);
+    if (it == cat_nodes.end()) {
+      cat_item = new QTreeWidgetItem(tree_);
+      cat_item->setText(0, category.isEmpty() ? QStringLiteral("Other") : category);
+      QFont cf = cat_item->font(0);
+      cf.setBold(true);
+      cat_item->setFont(0, cf);
+      cat_item->setFlags(Qt::ItemIsEnabled);
+      cat_nodes.emplace(desc.category, cat_item);
+    } else {
+      cat_item = it->second;
+    }
+
+    auto* item = new QTreeWidgetItem(cat_item);
+    item->setText(0, t.name);
+    item->setIcon(0, QIcon(RenderTemplateIcon(desc)));
+    item->setData(0, kRoleTemplateData, EncodeBlockTemplate(t));
+    item->setToolTip(
+        0, QString("%1\n%2\n拖拽到画布放置，或双击在视口中心创建")
+               .arg(path, details));
   }
+  tree_->expandAll();
 }
 
-void LibraryWidget::startDrag(Qt::DropActions /*supported_actions*/) {
-  QListWidgetItem* item = currentItem();
-  if (!item) {
-    return;
+int LibraryWidget::VisibleTemplateCount() const {
+  int count = 0;
+  for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
+    count += tree_->topLevelItem(i)->childCount();
   }
-  const QByteArray payload = item->data(kRoleTemplateData).toByteArray();
-  auto* mime = new QMimeData();
-  mime->setData(kBlockTemplateMime, payload);
-
-  auto* drag = new QDrag(this);
-  drag->setMimeData(mime);
-  const QPixmap icon = item->icon().pixmap(iconSize());
-  if (!icon.isNull()) {
-    drag->setPixmap(icon);
-    drag->setHotSpot(QPoint(icon.width() / 2, icon.height() / 2));
-  }
-  drag->exec(Qt::CopyAction);
+  return count;
 }

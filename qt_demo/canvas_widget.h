@@ -285,6 +285,16 @@ class CanvasWidget : public QWidget {
   std::size_t selected_dangling_count() const {
     return selected_dangling_ids_.size();
   }
+  bool GetSingleSelectedBlockId(localroute::Id* out_id) const;
+  bool GetSingleSelectedConnId(localroute::Id* out_id) const;
+  void UpdateBlockVisualFromInspector(localroute::Id block_id,
+                                      const CanvasBlockState& updated);
+  void UpdateSignalVisualFromInspector(localroute::Id conn_id,
+                                       const CanvasSignalState& updated);
+  std::shared_ptr<canvas::core::ISymbolEvaluator> symbol_evaluator() const {
+    return symbol_evaluator_;
+  }
+  const std::string& current_page_name() const { return current_page_name_; }
   const localroute::LocalOrthogonalRouter& router_view() const {
     return ActiveView();
   }

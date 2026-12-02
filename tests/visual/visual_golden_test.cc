@@ -8,6 +8,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "canvas/core/block_registry.h"
+#include "canvas/render/block_symbol_painter.h"
 #include "canvas/render/render_cache_manager.h"
 #include "canvas/render/render_pass.h"
 #include "canvas/render/render_passes.h"
@@ -364,6 +366,57 @@ int main(int argc, char* argv[]) {
       Require(wire_off.red() < 40 && wire_off.green() < 40 &&
                   wire_off.blue() < 40 && multi_on != multi_off,
               "Disabled physical domain overlay must fall back to black wires");
+    }
+
+    // 10) Phase A: BlockSymbolPainter renders distinct crisp vector symbols
+    // for Scope, UnitDelay, PhysicalComponent, and Obstacle, plus 2x HiDPI icons.
+    {
+      auto render_symbol = [&](canvas::core::BlockKind kind,
+                               canvas::core::PhysicalDomain d1,
+                               canvas::core::PhysicalDomain d2) {
+        QImage img(160, 100, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::white);
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        canvas::core::CanvasBlockState blk;
+        blk.kind = kind;
+        blk.domain = d1;
+        blk.secondary_domain = d2;
+        canvas::core::ThemeConfig theme;
+        canvas::render::DrawBlockVectorSymbol(
+            p, blk, QRectF(10.0, 10.0, 140.0, 80.0), QColor(20, 24, 30),
+            QFont(QStringLiteral("Segoe UI"), 10), false, theme);
+        return img;
+      };
+      const QImage scope_img =
+          render_symbol(canvas::core::BlockKind::kScope,
+                        canvas::core::PhysicalDomain::kNone,
+                        canvas::core::PhysicalDomain::kNone);
+      const QImage delay_img =
+          render_symbol(canvas::core::BlockKind::kUnitDelay,
+                        canvas::core::PhysicalDomain::kNone,
+                        canvas::core::PhysicalDomain::kNone);
+      const QImage phys_img =
+          render_symbol(canvas::core::BlockKind::kPhysicalComponent,
+                        canvas::core::PhysicalDomain::kElectrical,
+                        canvas::core::PhysicalDomain::kMechanical);
+      const QImage obs_img =
+          render_symbol(canvas::core::BlockKind::kObstacle,
+                        canvas::core::PhysicalDomain::kNone,
+                        canvas::core::PhysicalDomain::kNone);
+      Require(scope_img.pixelColor(80, 50) != QColor(Qt::white),
+              "Scope symbol center must draw dark CRT bezel");
+      Require(scope_img != delay_img && delay_img != phys_img &&
+                  phys_img != obs_img,
+              "BlockSymbolPainter must produce distinct symbols per block kind");
+
+      const auto& reg = canvas::core::BlockRegistry::Default();
+      const auto* scope_desc = reg.FindByTypeId(std::string("builtin.sinks.scope"));
+      Require(scope_desc != nullptr, "BlockRegistry must contain Scope");
+      const QImage icon =
+          canvas::render::RenderBlockDescriptorIconImage(*scope_desc, 28, 22, 2.0);
+      Require(icon.width() == 56 && icon.height() == 44,
+              "HiDPI icon image must match 2x physical dimensions");
     }
 
     std::cout << "VISUAL_GOLDEN_TESTS_PASS" << std::endl;

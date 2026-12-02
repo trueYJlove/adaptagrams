@@ -28,6 +28,8 @@ add_library(canvas_ui_lib STATIC
     library_widget.cc
     model_browser_widget.h
     model_browser_widget.cc
+    property_inspector_widget.h
+    property_inspector_widget.cc
 )
 
 target_link_libraries(canvas_ui_lib PUBLIC

@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "canvas/render/block_symbol_painter.h"
 #include "canvas/render/tunnel_crossing_math.h"
 
 namespace canvas::render {
@@ -521,16 +522,28 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
         painter.drawImage(rect.adjusted(6.0, 6.0, -6.0, -6.0), preview);
       }
 
-      if (visual && !visual->main_parameter.empty() && zoom >= 0.25 &&
-          shape != core::BlockShape::kNarrowBar) {
+      if (visual && zoom >= 0.25 && shape != core::BlockShape::kNarrowBar) {
         QFont face_font = painter.font();
         face_font.setPointSize(std::max(6, visual->font_size));
         painter.setFont(face_font);
-        const QString text = FormatBlockFaceParameter(
-            *visual, face_font, std::max(0.0, rect.width() - 8.0));
-        painter.setPen(Rgba(scene.theme.block_border));
-        painter.drawText(rect.adjusted(2.0, 1.0, -2.0, -1.0),
-                         Qt::AlignCenter, text);
+        const bool special_vector =
+            visual->kind == core::BlockKind::kScope ||
+            visual->kind == core::BlockKind::kUnitDelay ||
+            visual->kind == core::BlockKind::kPhysicalComponent ||
+            visual->kind == core::BlockKind::kDataStoreRead ||
+            visual->kind == core::BlockKind::kDataStoreWrite ||
+            visual->kind == core::BlockKind::kObstacle ||
+            block.pins.empty();
+        if (special_vector) {
+          DrawBlockVectorSymbol(painter, *visual, rect, border, face_font,
+                                block.pins.empty(), scene.theme);
+        } else if (!visual->main_parameter.empty()) {
+          const QString text = FormatBlockFaceParameter(
+              *visual, face_font, std::max(0.0, rect.width() - 8.0));
+          painter.setPen(Rgba(scene.theme.block_border));
+          painter.drawText(rect.adjusted(2.0, 1.0, -2.0, -1.0),
+                           Qt::AlignCenter, text);
+        }
       }
 
       if (scene.model && visual &&

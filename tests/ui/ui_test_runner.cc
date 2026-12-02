@@ -23,7 +23,9 @@
 #include <vector>
 
 #include "canvas/core/config_service.h"
+#include "library_widget.h"
 #include "main_window.h"
+#include "property_inspector_widget.h"
 #include "theme_tokens.h"
 
 int main(int argc, char* argv[]) {
@@ -1800,6 +1802,99 @@ int main(int argc, char* argv[]) {
       canvas->SetCompilationVisualPreviewEnabled(false);
     }
 
+    // -------------------------------------------------------------------------
+    // Phase A regression suite:
+    // 1) LibraryWidget search filters categorized templates; visible docks exist
+    // 2) PropertyInspectorWidget 4-page context sync & live block/signal edit
+    // 3) Enriched LoadPresetModelingShowcase populates multi-area showcase
+    // -------------------------------------------------------------------------
+    {
+      if (!win.library_dock() || !win.model_browser_dock() ||
+          !win.property_inspector() || !win.library_widget()) {
+        throw std::runtime_error(
+            "MainWindow must expose library, model browser, and property inspector");
+      }
+      auto* lib = win.library_widget();
+      const int all_count = lib->VisibleTemplateCount();
+      if (all_count < 20) {
+        throw std::runtime_error(
+            "Categorized LibraryWidget must populate >= 20 built-in blocks");
+      }
+      lib->search_edit()->setText(QStringLiteral("Gain"));
+      QApplication::processEvents();
+      const int gain_count = lib->VisibleTemplateCount();
+      if (gain_count < 1 || gain_count >= all_count) {
+        throw std::runtime_error(
+            "LibraryWidget search filter must narrow visible block count");
+      }
+      lib->search_edit()->clear();
+      QApplication::processEvents();
+      if (lib->VisibleTemplateCount() != all_count) {
+        throw std::runtime_error(
+            "Clearing LibraryWidget search must restore all blocks");
+      }
+
+      // Context-sensitive PropertyInspectorWidget sync & live edits
+      canvas->LoadPresetModelingShowcase();
+      QApplication::processEvents();
+      if (canvas->block_count() < 13 || canvas->conn_count() < 10) {
+        throw std::runtime_error(
+            "Rich LoadPresetModelingShowcase must spawn full workbench model");
+      }
+      QPixmap showcase_pm(canvas->size());
+      canvas->render(&showcase_pm);
+
+      auto* insp = win.property_inspector();
+      canvas->ClearSelection();
+      QApplication::processEvents();
+      if (insp->stacked_widget()->currentIndex() != 0) {
+        throw std::runtime_error(
+            "Empty selection must show PropertyInspector Overview page (0)");
+      }
+
+      // Select first block in showcase and edit parameter
+      const auto& sh_blocks = canvas->canvas_model().blocks();
+      if (sh_blocks.empty()) {
+        throw std::runtime_error("Showcase must contain blocks");
+      }
+      const localroute::Id first_bid = sh_blocks.begin()->first;
+      canvas->StepSmokeSelectBlocks({first_bid});
+      QApplication::processEvents();
+      if (insp->stacked_widget()->currentIndex() != 1) {
+        throw std::runtime_error(
+            "Single block selection must switch PropertyInspector to page 1");
+      }
+      insp->block_param_edit()->setText(QStringLiteral("9.5"));
+      emit insp->block_param_edit()->editingFinished();
+      QApplication::processEvents();
+      if (canvas->canvas_model().FindBlock(first_bid)->main_parameter != "9.5") {
+        throw std::runtime_error(
+            "Editing PropertyInspector parameter must update CanvasBlockState");
+      }
+
+      // Select first signal connection and edit signal name
+      const auto& cs = canvas->canvas_model().signal_states();
+      if (!cs.empty()) {
+        const localroute::Id cid = cs.begin()->first;
+        canvas->ClearSelection();
+        canvas->StepSmokeSelectConns({cid});
+        QApplication::processEvents();
+        if (insp->stacked_widget()->currentIndex() != 2) {
+          throw std::runtime_error(
+              "Single signal selection must switch PropertyInspector to page 2");
+        }
+        insp->signal_name_edit()->setText(QStringLiteral("torque_cmd"));
+        emit insp->signal_name_edit()->editingFinished();
+        QApplication::processEvents();
+        if (canvas->canvas_model().FindSignal(cid)->name != "torque_cmd") {
+          throw std::runtime_error(
+              "Editing PropertyInspector signal name must update CanvasSignalState");
+        }
+      }
+      canvas->ClearSelection();
+      QApplication::processEvents();
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "
@@ -1815,7 +1910,8 @@ int main(int argc, char* argv[]) {
         "stage0_hover_clamp_theme_hotreload=1 stage2a_recursive_pa=1 "
         "stage2b_eval_quick_marquee_related_bus_tearoff_zoom=1 "
         "stage3_browser_portlabels_areadel_annot_viewmarks_json=1 "
-        "stage4_portvalue14_timinglegend_multidomain=1";
+        "stage4_portvalue14_timinglegend_multidomain=1 "
+        "phase_a_workbench_symbols_library_inspector=1";
     std::cout << pass_msg << std::endl;
     if (!out_path.isEmpty()) {
       std::ofstream fout(out_path.toStdString());

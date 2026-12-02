@@ -8,7 +8,6 @@
 #include <QLabel>
 #include <QMainWindow>
 #include <QPushButton>
-#include <QSpinBox>
 #include <QTabWidget>
 #include <QWidget>
 
@@ -16,18 +15,21 @@
 #include "canvas_widget.h"
 #include "library_widget.h"
 #include "model_browser_widget.h"
+#include "property_inspector_widget.h"
 
 class MainWindow : public QMainWindow {
   Q_OBJECT
 
  public:
-  explicit MainWindow(unsigned initial_scale = 10000,
+  explicit MainWindow(int initial_scale = -3,
                       canvas::core::ConfigService* config_service = nullptr,
                       QWidget* parent = nullptr);
   CanvasWidget* canvas_widget() const { return active_canvas(); }
+  LibraryWidget* library_widget() const { return library_; }
   ModelBrowserWidget* model_browser() const { return model_browser_; }
   QDockWidget* model_browser_dock() const { return model_browser_dock_; }
   QDockWidget* library_dock() const { return lib_dock_; }
+  PropertyInspectorWidget* property_inspector() const { return inspector_; }
   QTabWidget* tab_widget() const { return tabs_; }
 
  private slots:
@@ -38,7 +40,6 @@ class MainWindow : public QMainWindow {
   void OnSaveProjectAsClicked();
   void OnExportSvgClicked();
   void OnClearCanvas();
-  void OnPortSpinChanged();
   void SyncInspectorFromSelection();
   void UpdateStatusSummary();
   void RebuildBreadcrumbBar();
@@ -50,12 +51,14 @@ class MainWindow : public QMainWindow {
   void ConnectCanvasSignals(CanvasWidget* c);
   void SyncToolbarFromActiveCanvas();
   void RefreshModelBrowser();
+  void BuildMenuBar();
   void BuildDocks();
 
   QTabWidget* tabs_ = nullptr;
   CanvasWidget* root_canvas_ = nullptr;
   LibraryWidget* library_ = nullptr;
   ModelBrowserWidget* model_browser_ = nullptr;
+  PropertyInspectorWidget* inspector_ = nullptr;
   QDockWidget* lib_dock_ = nullptr;
   QDockWidget* model_browser_dock_ = nullptr;
   QDockWidget* insp_dock_ = nullptr;
@@ -65,11 +68,8 @@ class MainWindow : public QMainWindow {
 
   QComboBox* scale_combo_ = nullptr;
   QComboBox* mode_combo_ = nullptr;
-  QCheckBox* nudging_check_ = nullptr;
-  QCheckBox* highlight_fallback_check_ = nullptr;
   QLabel* zoom_label_ = nullptr;
   QPushButton* auto_route_btn_ = nullptr;
-  QCheckBox* wheel_zoom_check_ = nullptr;
   QPushButton* undo_btn_ = nullptr;
   QPushButton* redo_btn_ = nullptr;
   QAction* act_compile_ = nullptr;
@@ -83,18 +83,10 @@ class MainWindow : public QMainWindow {
   QAction* act_preserve_align_ = nullptr;
   QAction* act_modern_theme_ = nullptr;
   QAction* act_hud_ = nullptr;
+  QAction* act_wheel_zoom_ = nullptr;
+  QAction* act_nudging_ = nullptr;
+  QAction* act_fallback_ = nullptr;
   canvas::core::ConfigService* config_service_ = nullptr;
-
-  // Inspector controls
-  QLabel* sel_title_label_ = nullptr;
-  QSpinBox* left_spin_ = nullptr;
-  QSpinBox* right_spin_ = nullptr;
-  QSpinBox* top_spin_ = nullptr;
-  QSpinBox* bottom_spin_ = nullptr;
-  QPushButton* make_obs_btn_ = nullptr;
-  QPushButton* clear_wires_btn_ = nullptr;
-  QPushButton* delete_sel_btn_ = nullptr;
-  bool updating_inspector_ = false;
 };
 
 #endif  // LOCALROUTE_QT_DEMO_MAIN_WINDOW_H_

@@ -11,6 +11,7 @@
 #include <limits>
 #include <utility>
 
+#include "canvas/render/block_symbol_painter.h"
 #include "canvas/render/render_passes.h"
 #include "canvas/render/tunnel_crossing_math.h"
 #include "canvas_geometry.h"
@@ -2203,12 +2204,10 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
           }
         }
         painter->setFont(body_font);
-      } else if (shape == BlockShape::kStandardRect &&
-                 !visual->main_parameter.empty()) {
-        const QString text = canvas::render::FormatBlockFaceParameter(
-            *visual, body_font, std::max(0.0, rect.width() - 8.0));
-        painter->drawText(rect.adjusted(4.0, 2.0, -4.0, -2.0), Qt::AlignCenter,
-                          text);
+      } else if (shape == BlockShape::kStandardRect) {
+        canvas::render::DrawBlockVectorSymbol(*painter, *visual, rect, fg,
+                                              body_font, is_obstacle,
+                                              theme_config_);
       }
     }
 

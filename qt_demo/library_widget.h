@@ -2,8 +2,10 @@
 #define LOCALROUTE_QT_DEMO_LIBRARY_WIDGET_H_
 
 #include <QByteArray>
-#include <QListWidget>
+#include <QLineEdit>
 #include <QString>
+#include <QTreeWidget>
+#include <QWidget>
 
 #include "canvas/core/block_registry.h"
 #include "canvas_model.h"
@@ -32,20 +34,24 @@ inline constexpr char kBlockTemplateMime[] = "application/x-localroute-block";
 QByteArray EncodeBlockTemplate(const BlockTemplate& tmpl);
 bool DecodeBlockTemplate(const QByteArray& data, BlockTemplate* out);
 
-class LibraryWidget : public QListWidget {
+class LibraryWidget : public QWidget {
   Q_OBJECT
 
  public:
   explicit LibraryWidget(QWidget* parent = nullptr);
 
+  QLineEdit* search_edit() const { return search_edit_; }
+  QTreeWidget* tree_widget() const { return tree_; }
+  int VisibleTemplateCount() const;
+
  signals:
   void TemplateActivated(const BlockTemplate& tmpl);
 
- protected:
-  void startDrag(Qt::DropActions supported_actions) override;
-
  private:
-  void PopulateTemplates();
+  void PopulateTemplates(const QString& filter = QString{});
+
+  QLineEdit* search_edit_ = nullptr;
+  QTreeWidget* tree_ = nullptr;
 };
 
 #endif  // LOCALROUTE_QT_DEMO_LIBRARY_WIDGET_H_

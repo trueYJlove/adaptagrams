@@ -939,67 +939,93 @@ void CanvasWidget::LoadPresetModelingShowcase() {
   localroute::Config cfg = MakeDemoConfig(channel_nudging_);
   localroute::LocalOrthogonalRouter initial(cfg);
 
-  // Build a full modeling showcase diagram with Area, Markup, Inport,
-  // Gain, Sum, Mux, Subsystem (with ContentPreview), In/Out Bus Element,
-  // Goto/From, and Outport.
+  // Full commercial workbench showcase:
+  // Area 1 ("Control Loop"): Inports, Gain, Sum, UnitDelay (1/z), Subsystem
+  // ("PID Controller" with ContentPreview & port labels), Mux, OutBusElement,
+  // Scope, Goto/From, and TeX Note with live AnnotationConnector.
+  // Area 2 ("Electro-Mechanical Plant"): Multi-domain Converter + Resistor.
   initial.AddBlock(
-      {1, {60, 80, 104, 108}, {{200, 1.0, 0.5, localroute::kRight}}});
+      {1, {60, 86, 108, 114}, {{200, 1.0, 0.5, localroute::kRight}}});
   initial.AddBlock(
-      {2, {60, 150, 104, 178}, {{200, 1.0, 0.5, localroute::kRight}}});
+      {2, {60, 160, 108, 188}, {{200, 1.0, 0.5, localroute::kRight}}});
   initial.AddBlock({3,
-                    {170, 72, 220, 116},
+                    {176, 78, 228, 122},
                     {{100, 0.0, 0.5, localroute::kLeft},
                      {200, 1.0, 0.5, localroute::kRight}}});
   initial.AddBlock({4,
-                    {280, 96, 328, 144},
+                    {284, 102, 332, 150},
                     {{100, 0.0, 0.3, localroute::kLeft},
                      {101, 0.0, 0.7, localroute::kLeft},
                      {200, 1.0, 0.5, localroute::kRight}}});
   initial.AddBlock({5,
-                    {390, 90, 510, 170},
+                    {392, 92, 520, 174},
                     {{100, 0.0, 0.35, localroute::kLeft},
                      {101, 0.0, 0.65, localroute::kLeft},
                      {200, 1.0, 0.5, localroute::kRight}}});
   initial.AddBlock({6,
-                    {580, 106, 585, 166},
+                    {590, 108, 595, 168},
                     {{100, 0.0, 0.25, localroute::kLeft},
                      {101, 0.0, 0.75, localroute::kLeft},
                      {200, 1.0, 0.5, localroute::kRight}}});
   initial.AddBlock(
-      {7, {650, 122, 694, 150}, {{100, 0.0, 0.5, localroute::kLeft}}});
+      {7, {656, 124, 738, 152}, {{100, 0.0, 0.5, localroute::kLeft}}});
   initial.AddBlock(
-      {8, {390, 210, 470, 246}, {{100, 0.0, 0.5, localroute::kLeft}}});
+      {8, {392, 222, 476, 256}, {{100, 0.0, 0.5, localroute::kLeft}}});
   initial.AddBlock(
-      {9, {540, 210, 620, 246}, {{200, 1.0, 0.5, localroute::kRight}}});
+      {9, {546, 222, 630, 256}, {{200, 1.0, 0.5, localroute::kRight}}});
+  initial.AddBlock({10,
+                    {284, 178, 354, 222},
+                    {{100, 0.0, 0.5, localroute::kLeft},
+                     {200, 1.0, 0.5, localroute::kRight}}});
+  initial.AddBlock(
+      {11, {656, 56, 720, 102}, {{100, 0.0, 0.5, localroute::kLeft}}});
+  initial.AddBlock({12,
+                    {80, 326, 176, 378},
+                    {{100, 0.0, 0.5, localroute::kLeft},
+                     {200, 1.0, 0.5, localroute::kRight}}});
+  initial.AddBlock({13,
+                    {250, 326, 342, 378},
+                    {{100, 0.0, 0.5, localroute::kLeft},
+                     {200, 1.0, 0.5, localroute::kRight}}});
 
   initial.AddConnector({1, 1, 200, 3, 100});
   initial.AddConnector({2, 3, 200, 4, 100});
-  initial.AddConnector({3, 2, 200, 4, 101});
-  initial.AddConnector({4, 4, 200, 5, 100});
-  initial.AddConnector({5, 2, 200, 5, 101});
-  initial.AddConnector({6, 5, 200, 6, 100});
-  initial.AddConnector({7, 6, 200, 7, 100});
-  initial.AddConnector({8, 5, 200, 8, 100});
-  initial.AddConnector({9, 9, 200, 6, 101});
+  initial.AddConnector({3, 2, 200, 10, 100});
+  initial.AddConnector({4, 10, 200, 4, 101});
+  initial.AddConnector({5, 4, 200, 5, 100});
+  initial.AddConnector({6, 2, 200, 5, 101});
+  initial.AddConnector({7, 5, 200, 6, 100});
+  initial.AddConnector({8, 6, 200, 7, 100});
+  initial.AddConnector({9, 5, 200, 8, 100});
+  initial.AddConnector({10, 9, 200, 6, 101});
+  initial.AddConnector({11, 5, 200, 11, 100});
+  initial.AddConnector({12, 12, 200, 13, 100});
 
-  next_block_id_ = 10;
-  next_conn_id_ = 10;
+  next_block_id_ = 14;
+  next_conn_id_ = 13;
   InstallInitialRouter(std::move(initial));
 
-  auto set_b = [&](localroute::Id id, BlockShape sh, const char* name,
-                   const char* param, bool show_name = false) {
+  auto set_b = [&](localroute::Id id, BlockKind kind, BlockShape sh,
+                   const char* name, const char* param,
+                   bool show_name = false, const char* st = "") {
     CanvasBlockState& b = canvas_model_.EnsureBlock(id, name);
+    b.kind = kind;
     b.shape = sh;
     b.name = name;
     b.main_parameter = param;
     b.generated_name = !show_name;
     b.manually_renamed = show_name;
+    b.sample_time = st;
+    if (canvas::core::IsInlineValueBlockKind(kind)) {
+      b.supports_inline_value = true;
+    }
   };
-  set_b(1, BlockShape::kPill, "u1", "1", true);
-  set_b(2, BlockShape::kPill, "u2", "2", true);
-  set_b(3, BlockShape::kGainTriangle, "Gain", "2.5");
-  set_b(4, BlockShape::kSumCircle, "Sum", "+-");
-  set_b(5, BlockShape::kSubsystem, "Controller", "", true);
+  set_b(1, BlockKind::kInport, BlockShape::kPill, "r_cmd", "1", true, "D1");
+  set_b(2, BlockKind::kInport, BlockShape::kPill, "y_meas", "2", true, "D2");
+  set_b(3, BlockKind::kGain, BlockShape::kGainTriangle, "Gain", "2.5", false, "D1");
+  set_b(4, BlockKind::kSum, BlockShape::kSumCircle, "Sum", "+-", false, "D1");
+  set_b(5, BlockKind::kSubsystem, BlockShape::kSubsystem, "PID Controller", "",
+        true, "D1");
   if (CanvasBlockState* sub = canvas_model_.FindBlock(5)) {
     sub->content_preview = {
         {0.15, 0.25, 0.24, 0.35, BlockShape::kGainTriangle},
@@ -1011,39 +1037,84 @@ void CanvasWidget::LoadPresetModelingShowcase() {
                         {101, "ref", "", true},
                         {200, "cmd", "", true}};
   }
-  set_b(6, BlockShape::kNarrowBar, "Mux", "");
-  set_b(7, BlockShape::kOutBusElement, "Out Bus", "Bus.cmd", true);
+  set_b(6, BlockKind::kMux, BlockShape::kNarrowBar, "Mux", "", false, "D1");
+  set_b(7, BlockKind::kOutBusElement, BlockShape::kOutBusElement, "Out Bus",
+        "Bus.cmd", true, "D1");
   if (CanvasBlockState* ob = canvas_model_.FindBlock(7)) {
     ob->tag = "Bus";
     ob->port_labels = {{100, "Bus", "cmd", true}};
   }
-  set_b(8, BlockShape::kGoto, "Goto", "sigA", true);
+  set_b(8, BlockKind::kGoto, BlockShape::kGoto, "Goto", "sigA", true, "D1");
   if (CanvasBlockState* g = canvas_model_.FindBlock(8)) g->tag = "sigA";
-  set_b(9, BlockShape::kFrom, "From", "sigA", true);
+  set_b(9, BlockKind::kFrom, BlockShape::kFrom, "From", "sigA", true, "D1");
   if (CanvasBlockState* f = canvas_model_.FindBlock(9)) f->tag = "sigA";
+  set_b(10, BlockKind::kUnitDelay, BlockShape::kStandardRect, "Unit Delay",
+        "1/z", false, "D2");
+  set_b(11, BlockKind::kScope, BlockShape::kStandardRect, "Scope", "", true,
+        "D1");
 
-  CanvasAnnotation area;
-  area.id = next_annotation_id_++;
-  area.kind = CanvasAnnotationKind::kArea;
-  area.rect = {40, 44, 535, 270};
-  area.text = "Control Loop";
-  area.z_order = canvas_model_.NextZOrder();
-  canvas_model_.annotations().push_back(std::move(area));
-
-  CanvasAnnotation markup;
-  markup.id = next_annotation_id_++;
-  markup.kind = CanvasAnnotationKind::kMarkup;
-  markup.rect = {560, 44, 710, 92};
-  markup.text = "Mux outputs Bus.cmd\nDouble-click Controller";
-  markup.z_order = canvas_model_.NextZOrder();
-  canvas_model_.annotations().push_back(std::move(markup));
-
-  if (CanvasSignalState* s4 = canvas_model_.FindSignal(4)) {
-    s4->name = "err_sig";
-    s4->visible_name = true;
-    s4->logged = true;
-    s4->sample_time = "D1";
+  set_b(12, BlockKind::kPhysicalComponent, BlockShape::kStandardRect,
+        "EM Actuator", "K_t", true, "Cont");
+  if (CanvasBlockState* em = canvas_model_.FindBlock(12)) {
+    em->domain = PhysicalDomain::kElectrical;
+    em->secondary_domain = PhysicalDomain::kMechanical;
+    em->physical_signal_pins[100] = true;
   }
+  set_b(13, BlockKind::kPhysicalComponent, BlockShape::kStandardRect,
+        "Load Resistor", "50 Ohm", true, "Cont");
+  if (CanvasBlockState* res = canvas_model_.FindBlock(13)) {
+    res->domain = PhysicalDomain::kMechanical;
+  }
+
+  CanvasAnnotation area1;
+  area1.id = next_annotation_id_++;
+  area1.kind = CanvasAnnotationKind::kArea;
+  area1.rect = {36, 40, 760, 276};
+  area1.text = "Control Loop";
+  area1.z_order = canvas_model_.NextZOrder();
+  canvas_model_.annotations().push_back(std::move(area1));
+
+  CanvasAnnotation area2;
+  area2.id = next_annotation_id_++;
+  area2.kind = CanvasAnnotationKind::kArea;
+  area2.rect = {36, 294, 410, 406};
+  area2.text = "Electro-Mechanical Plant";
+  area2.color = 0xFFEAF6EE;
+  area2.z_order = canvas_model_.NextZOrder();
+  canvas_model_.annotations().push_back(std::move(area2));
+
+  CanvasAnnotation note;
+  note.id = next_annotation_id_++;
+  note.kind = CanvasAnnotationKind::kNote;
+  note.rect = {438, 308, 690, 388};
+  note.text = "Closed-loop gain \\alpha = 2.5, \\omega_n = 10 rad/s\nDouble-click Controller or press Ctrl+J";
+  note.tex_enabled = true;
+  note.z_order = canvas_model_.NextZOrder();
+  note.connectors.push_back({1, 5, 0, {456.0, 174.0}});
+  canvas_model_.annotations().push_back(std::move(note));
+
+  if (CanvasSignalState* s5 = canvas_model_.FindSignal(5)) {
+    s5->name = "err_sig";
+    s5->visible_name = true;
+    s5->logged = true;
+    s5->sample_time = "D1";
+    s5->value_text = "0.42";
+  }
+  if (CanvasSignalState* s8 = canvas_model_.FindSignal(8)) {
+    s8->name = "Bus.cmd";
+    s8->visible_name = true;
+    s8->type = SignalType::kVirtualBus;
+    s8->sample_time = "D1";
+    s8->bus_leaf_values = {{"pos", "1.25"}, {"vel", "0.42"}, {"ok", "true"}};
+  }
+  if (CanvasSignalState* s12 = canvas_model_.FindSignal(12)) {
+    s12->type = SignalType::kPhysical;
+    s12->domain = PhysicalDomain::kElectrical;
+    s12->sample_time = "Cont";
+  }
+
+  RefreshWorldBounds();
+  FitAll();
   update();
 }
 
@@ -2687,6 +2758,45 @@ ViewmarksGalleryWidget* CanvasWidget::OpenViewmarksGallery() {
   viewmarks_gallery_->show();
   viewmarks_gallery_->raise();
   return viewmarks_gallery_;
+}
+
+bool CanvasWidget::GetSingleSelectedBlockId(localroute::Id* out_id) const {
+  if (selected_blocks_.size() != 1) return false;
+  const localroute::Id bid = *selected_blocks_.begin();
+  if (!ActiveView().all_blocks().count(bid)) return false;
+  if (out_id) *out_id = bid;
+  return true;
+}
+
+bool CanvasWidget::GetSingleSelectedConnId(localroute::Id* out_id) const {
+  if (highlighted_conns_.size() != 1) return false;
+  const localroute::Id cid = *highlighted_conns_.begin();
+  if (!ActiveView().all_conns().count(cid)) return false;
+  if (out_id) *out_id = cid;
+  return true;
+}
+
+void CanvasWidget::UpdateBlockVisualFromInspector(
+    localroute::Id block_id, const CanvasBlockState& updated) {
+  if (!ActiveView().all_blocks().count(block_id)) return;
+  CanvasBlockState& cur = canvas_model_.EnsureBlock(block_id, updated.name);
+  cur = updated;
+  content_preview_cache_.erase(block_id);
+  SyncActionBarOverlay();
+  update();
+  emit StatusChanged();
+  emit SelectionChanged();
+}
+
+void CanvasWidget::UpdateSignalVisualFromInspector(
+    localroute::Id conn_id, const CanvasSignalState& updated) {
+  if (!ActiveView().all_conns().count(conn_id)) return;
+  CanvasSignalState& cur = canvas_model_.EnsureSignal(conn_id);
+  cur = updated;
+  SyncActionBarOverlay();
+  update();
+  emit StatusChanged();
+  emit SelectionChanged();
 }
 
 void CanvasWidget::RequestPortValueRefresh() {

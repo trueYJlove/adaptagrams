@@ -19,6 +19,7 @@
 #include <array>
 
 #include "canvas/core/config_service.h"
+#include "canvas/render/block_symbol_painter.h"
 #include "theme_tokens.h"
 
 namespace {
@@ -293,6 +294,13 @@ void QuickInsertPopup::RefreshList() {
     item->setData(Qt::UserRole + 3, c.title);
     item->setData(Qt::UserRole + 4, c.library_path);
     item->setData(Qt::UserRole + 5, c.capabilities);
+    if (!c.is_action) {
+      if (const auto* desc = canvas::core::BlockRegistry::Default().FindByTypeId(
+              c.block_template.type_id.toStdString())) {
+        item->setIcon(QIcon(QPixmap::fromImage(
+            canvas::render::RenderBlockDescriptorIconImage(*desc, 34, 22, 2.0))));
+      }
+    }
     list_->addItem(item);
   };
 

@@ -7,6 +7,7 @@
 
 int main(int argc, char* argv[]) {
   bool hidpi_enabled = true;
+  int initial_scale = -3;
   QString config_dir;
   for (int i = 1; i < argc; ++i) {
     const QString arg = QString::fromLocal8Bit(argv[i]);
@@ -16,6 +17,10 @@ int main(int argc, char* argv[]) {
       hidpi_enabled = true;
     } else if (arg == QLatin1String("--config-dir") && i + 1 < argc) {
       config_dir = QString::fromLocal8Bit(argv[++i]);
+    } else if (arg == QLatin1String("--scale") && i + 1 < argc) {
+      bool ok = false;
+      const int v = QString::fromLocal8Bit(argv[++i]).toInt(&ok);
+      if (ok) initial_scale = v;
     }
   }
 
@@ -36,7 +41,7 @@ int main(int argc, char* argv[]) {
     config_service.EnableHotReload(true);
   }
 
-  MainWindow win(10000, &config_service);
+  MainWindow win(initial_scale, &config_service);
   win.show();
   return app.exec();
 }
