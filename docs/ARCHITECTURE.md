@@ -65,12 +65,14 @@ modules/canvas_core/               # L1 无 GUI 领域与配置内核（C++17 + 
 
 modules/canvas_render/             # L2 无 QWidget 六层渲染引擎（Qt5::Gui + canvas_core）
 ├── include/canvas/render/
+│   ├── block_symbol_painter.h   # Scope / UnitDelay / PhysicalComponent 等纯 Qt5::Gui 矢量图元与 2x 图标生成器
 │   ├── render_cache_manager.h   # HiDPI ContentPreview 离屏 QImage LRU 缓存与帧暂存缓冲
 │   ├── render_pass.h            # IRenderPass 抽象、RenderSceneSnapshot 与 RenderPipeline
-│   ├── render_passes.h          # 6 层具体 RenderPass 与 FormatBlockFaceParameter 溢出退化器
+│   ├── render_passes.h          # 6 层具体 RenderPass、CallbackRenderPass 与 FormatBlockFaceParameter
 │   ├── tunnel_crossing_math.h   # 精确分段线性 Tunnel 交叉透明间隙数学求解器
 │   └── viewport_camera.h        # 锚点缩放、FitRect、Reset100KeepingCenter 与视口投影相机
 └── src/
+    ├── block_symbol_painter.cc  # 模块内容矢量符号与描述符预览位图渲染实现
     ├── render_cache_manager.cc  # DPR 感知缓存失效与 ContentPreview 离屏位图合成实现
     ├── render_passes.cc         # Layer 0-5（Grid/Area/Signal+Tunnel/Block+Shadow LOD/Preview/Overlay）
     ├── render_pipeline.cc       # 多层按序绘制与离屏 QImage::RenderToImage 入口实现
@@ -99,27 +101,24 @@ config/
 scripts/
 └── check_repo_redlines.py       # Qt 5.12.11 禁用 API、去品牌化命名与分层依赖 DAG 静态门禁
 
-qt_demo/
-├── canvas_model.h               # 转发桥接 modules/canvas_core/include/canvas/core/canvas_model.h（Strangler-Fig 过渡层）
-├── theme_tokens.h               # 转发桥接 modules/canvas_core/include/canvas/core/theme_config.h
-├── interaction_config.h         # 转发桥接 modules/canvas_core/include/canvas/core/interaction_config.h
-├── canvas_geometry.h            # 桥接 canvas_geometry_core.h 并保留 QRectF/QPolygonF/QPointF Qt 重载
-├── canvas_cursors.h / .cc       # HiDPI 自适应 Paintbrush、HollowCircle 与复制光标等矢量光标资源
-├── canvas_commands.h / .cc      # 每页独立 QUndoStack（101 步，含箭头微调合并）的原子化 CanvasEditCommand 与 EditPayload
-├── canvas_overlays.h / .cc      # Quick Insert（由 BlockRegistry 驱动）、Hints Panel、Palette、Trace 导航、Action Bar 与气泡浮层
-├── canvas_widget.h / .cc        # 画布生命周期、ConfigService 绑定、QWindow::screenChanged/DPR 缓存失效、5x5 钳制与路由同步
-├── canvas_events.cc             # 键鼠/右键判定、Hover 名称停顿计时器、Area 组、Format Painter、Trace 与上下文菜单
-├── canvas_snapping.cc           # 缩放自适应 4 级吸附、Preserve Alignment 联动与 SpatialGrid 拖块切线
-├── canvas_wiring.cc             # 单输入防重连（放行物理端口）、4 种分支手势、自愈与 Corner-only 缩放
-├── canvas_navigation.cc         # 锚点缩放、Wheel 互斥、Space Fit/Minimap/Pan/0、M 模式与层级页/历史/Mask 导航
-├── canvas_hit_test.cc           # SpatialGrid 路线加速与缩放自适应容差 Hit-Test（含 5px 窄条 ±4px 外扩与徽章热区）
-├── canvas_renderer.cc           # Qt 六层实时 ThemeConfig 渲染管线（Layer 0–5）、Classic/Modern 阴影与 LOD、HiDPI 预览缓存
-├── canvas_inline_editor.cc      # Inline Editing Guard 快捷键隔离、块/线/参数内联编辑与上下文 Quick Insert
-├── canvas_smoke_support.cc      # 交互测试与压测驱动辅助接口（编译至静态库 canvas_ui_lib）
-├── library_widget.h / .cc       # 由 BlockRegistry::Default() 驱动的可拖拽框图图元库与模板编解码
-├── model_browser_widget.h / .cc # 独立模型层级浏览器（单击/Ctrl+单击新标签/Shift+单击新窗口导航）
-├── main_window.h / .cc          # 多标签/多窗口/Open-Save-SaveAs(* 脏标)/ModelBrowserDock 与 Debug->Timing Legend
-└── main.cc                      # 桌面应用入口（同时生成 qt_demo 与兼容目标 canvas_app，支持 --hidpi=on|off、--config-dir）
+modules/canvas_widgets/            # L3 Qt5::Widgets 商业工作台控件库（静态库 canvas_widgets）
+├── canvas_widget.h / .cc        # 画布生命周期、ConfigService 绑定、DPR 缓存失效、5x5 钳制与路由同步
+├── canvas_widget_types.h / canvas_render_helpers.h # 内部共享交互/渲染数据结构与轻量配置工具
+├── canvas_presets.cc / canvas_edit_commands.cc / canvas_editing.cc / canvas_model_ops.cc / canvas_cache_ops.cc # 预设场景、Undo 命令回放、选区对齐与增量缓存维护
+├── canvas_render_pipeline_host.cc / canvas_render_signals.cc / canvas_render_signal_crossings.cc / canvas_render_signal_badges.cc / canvas_render_blocks.cc / canvas_render_overlays.cc # 接入 RenderPipeline 的六层宿主渲染实现
+├── canvas_action_bar.cc / canvas_dialogs_and_ports.cc / canvas_mouse_press.cc / canvas_mouse_press_primary.cc / canvas_mouse_move.cc / canvas_mouse_release.cc / canvas_keyboard.cc / canvas_dnd_and_menu.cc # 鼠标状态机、ShortcutRegistry 快捷键与上下文菜单
+├── canvas_wiring_drag.cc / canvas_wiring_heal.cc / canvas_wiring_commit.cc # 4 种分支手势、自愈、Corner 缩放与提交
+├── canvas_navigation.cc / canvas_selection_nav.cc # ViewportCamera 委托、平滑拟合动画与层级历史导航
+├── canvas_hit_test.cc / canvas_snapping.cc / canvas_inline_editor.cc / canvas_commands.h/.cc / canvas_cursors.h/.cc / canvas_smoke_support.cc
+├── canvas_overlays.h / canvas_overlay_bars.cc / canvas_overlay_widgets.cc / canvas_overlay_dialogs.cc
+├── library_widget.h / .cc       # 分类可搜索元件库（BlockRegistry::Default() 驱动）
+├── model_browser_widget.h / .cc # 独立模型层级浏览器（附带 2x HiDPI 矢量图标）
+├── property_inspector_widget.h / .cc # 4 页上下文敏感属性检查器（Overview/Block/Signal/Multi）
+└── main_window.h / main_window.cc / main_window_menus.cc # 桌面工作台主窗体、菜单栏、矢量工具栏与双侧栏布局
+
+apps/canvas_app/
+├── CMakeLists.txt
+└── main.cc                      # 商业化块图工作台唯一桌面主入口（canvas_app，支持 --hidpi=on|off、--config-dir、--scale）
 
 tests/
 ├── local_router_test.cc         # L0 路由引擎 47 项单元测试（test_unit）
@@ -147,7 +146,7 @@ tests/
 1. **前置退化检测与窄缝自适应放行**：
    * 起止引脚重合 → 标记 `Outcome::kCoincidentPins`、`Status::kFailed`；
    * 仅当起点或终点引脚埋入**第三方模块本体矩形 `rect.Inside(end)`** 内部时标记 `Outcome::kBuriedPin`、`Status::kDisplayOnly`；
-   * 若引脚位于第三方模块 `2 * buffer` 膨胀净空缝隙中（`gap < 2 * cfg.buffer` 且未进入本体矩形），不直接弃算或落入 `[buffer, 2 * buffer)` 封闭死区，而是将对应起止端点与近距第三方障碍的有效缓冲通过 `PinchedBuffer(gap, cfg.buffer)` 统一收缩至 `std::clamp(gap * 0.5 - 0.5, 0.0, cfg.buffer)`（无方向距离口径：包含位于端口侧后方但距引脚 `< 2 * cfg.buffer` 的第三方障碍；`LazyHananAStarSolver`、`SolveOne::accept()`、`ValidateAndSimplifyRoute()` 与 `ValidateNudgedMiddleSegment()` 均通过共享规则同步），允许从窄缝正常出线并执行完整 A* 避障；起止块自身正对且无第三方障碍的窄缝契约不变（`g = 4 px` 为 `Status::kDisplayOnly`，`g >= 8 px` 为 `Status::kValid`）。当启用 `Config::min_dst_stub > 0.0`（如 `qt_demo` 默认 `10.0 px` 避让入线实心箭头）时，针对终点输入口正前方第三方障碍启用 `FrontGap` 与 `StubAwareObstacleBuffer`（`kMinStubObstacleClearance = 2.0`）：正前方缝隙 `< min_dst_stub + 2.0` 判定该入线方向走不通（若 `dp.dirs` 全部正前方受阻，先尝试直连 2 点直线路径 `{a, b}`，仍不通再退回 `Outcome::kBuriedPin` / `Status::kDisplayOnly`）；缝隙在 `[min_dst_stub + 2.0, min_dst_stub + buffer)` 内按 `min(buf, fg - min_dst_stub)` 收缩第三方障碍缓冲，同时对多方向引脚中单一方向极近障（`room < 2.0`）以 `max_safe = max(0.0, min(fg, RectPointGap(r, a)) - 0.5)` 封顶防反向膨胀吞没 `a/b`，保留其余合法入线方向并维护 `>= min_dst_stub` 直入段。
+   * 若引脚位于第三方模块 `2 * buffer` 膨胀净空缝隙中（`gap < 2 * cfg.buffer` 且未进入本体矩形），不直接弃算或落入 `[buffer, 2 * buffer)` 封闭死区，而是将对应起止端点与近距第三方障碍的有效缓冲通过 `PinchedBuffer(gap, cfg.buffer)` 统一收缩至 `std::clamp(gap * 0.5 - 0.5, 0.0, cfg.buffer)`（无方向距离口径：包含位于端口侧后方但距引脚 `< 2 * cfg.buffer` 的第三方障碍；`LazyHananAStarSolver`、`SolveOne::accept()`、`ValidateAndSimplifyRoute()` 与 `ValidateNudgedMiddleSegment()` 均通过共享规则同步），允许从窄缝正常出线并执行完整 A* 避障；起止块自身正对且无第三方障碍的窄缝契约不变（`g = 4 px` 为 `Status::kDisplayOnly`，`g >= 8 px` 为 `Status::kValid`）。当启用 `Config::min_dst_stub > 0.0`（如 `canvas_widgets` 默认 `10.0 px` 避让入线实心箭头）时，针对终点输入口正前方第三方障碍启用 `FrontGap` 与 `StubAwareObstacleBuffer`（`kMinStubObstacleClearance = 2.0`）：正前方缝隙 `< min_dst_stub + 2.0` 判定该入线方向走不通（若 `dp.dirs` 全部正前方受阻，先尝试直连 2 点直线路径 `{a, b}`，仍不通再退回 `Outcome::kBuriedPin` / `Status::kDisplayOnly`）；缝隙在 `[min_dst_stub + 2.0, min_dst_stub + buffer)` 内按 `min(buf, fg - min_dst_stub)` 收缩第三方障碍缓冲，同时对多方向引脚中单一方向极近障（`room < 2.0`）以 `max_safe = max(0.0, min(fg, RectPointGap(r, a)) - 0.5)` 封顶防反向膨胀吞没 `a/b`，保留其余合法入线方向并维护 `>= min_dst_stub` 直入段。
    * **Simple L/Z 快速候选重排与去重**：`SolveOne()` 在水平与垂直方向的 Z 候选坐标尝试中采用栈上 `tried[6]`（容差 `1e-6`）去重以减少冗余空间查询，并固定按“中点 → `pin_stub` → `min_dst_stub` → `buffer`”顺序尝试，确保 `pin_stub` 充裕时不被更短的 `min_dst_stub` 抢占。
 2. **轻量快路径与手动路径锁定（`Config::fast_paths` / `Route::user_modified`）**：
    * **第零优先级 — 手调路径保留（`user_modified == true`）**：当用户通过 `MoveRouteSegment()` 手动调整过连线线段后，在后续关联模块拖动（含松手 `settled = true`）时优先尝试整线平移与**端点正交修补复用（`RouteMethod::kReuse`）**（其中 3 点 L 线直接重算唯一正交拐点，并在非 `kNative` 验收前经 `SimplifyCoaxialOrtho` 消除共线冗余点与 180° 自重叠回折），通过 `accept()` 复验即保留 `user_modified = true` 与手调中段（不再被 `Simple` L/Z 强行覆盖）；仅当手调中段撞上障碍物或方向非法无法通过复验时，才回退常规求解并自动清除 `user_modified`。
@@ -239,8 +238,8 @@ tests/
 | `cell` | `256.0` | `SpatialGridIndex` 单元格边长（建议为模块平均宽度的 2～3 倍） |
 | `padding` | `250.0` | 初始局部路由窗口外扩边距，重试时按 $2^k$ 扩张 |
 | `buffer` | `8.0` | 连线与模块边界的最小避障缓冲净空（近距排版场景可适当调小至 `4.0 ~ 6.0`） |
-| `pin_stub` | `0.0` | 起止端口首选直出/直入引线长度（像素，核心库默认 `0.0` 以保持 10k 拖拽零开销；`qt_demo` 默认显式开启 `14.0`，空间充裕时优先在 `pin_stub` 处折弯，窄缝或遇障时自动优雅退让至 `buffer`） |
-| `min_dst_stub` | `0.0` | 终点输入口最后一段硬性最小直入长度（像素，默认 `0.0` 保持兼容；`qt_demo` 默认启用 `10.0` 为入线实心箭头预留净空） |
+| `pin_stub` | `0.0` | 起止端口首选直出/直入引线长度（像素，核心库默认 `0.0` 以保持 10k 拖拽零开销；`canvas_widgets` 默认显式开启 `14.0`，空间充裕时优先在 `pin_stub` 处折弯，窄缝或遇障时自动优雅退让至 `buffer`） |
+| `min_dst_stub` | `0.0` | 终点输入口最后一段硬性最小直入长度（像素，默认 `0.0` 保持兼容；`canvas_widgets` 默认启用 `10.0` 为入线实心箭头预留净空） |
 | `tight_clearance` | `3.0` | 窄缝多线重叠分轨时对第三方障碍允许紧缩的最小净空（像素；起止块与端口段仍保持 `buffer`） |
 | `min_track_gap` | `4.0` | 窄缝分轨线间最小允许间距（像素；小于该值且紧缩仍放不下时判定为不可分簇并触发绕行） |
 | `penalty` | `50.0` | 单次 90° 拐弯惩罚（越高越倾向少拐点） |
@@ -271,7 +270,7 @@ tests/
 
 ```cmake
 set(LOCALROUTE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(LOCALROUTE_BUILD_QT_DEMO OFF CACHE BOOL "" FORCE)
+set(LOCALROUTE_BUILD_CANVAS_APP OFF CACHE BOOL "" FORCE)
 add_subdirectory(path/to/local_orthogonal_router)
 
 target_link_libraries(your_app PRIVATE local_router)
@@ -370,20 +369,20 @@ class CustomSolver final : public localroute::LocalRouteSolver {
 localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 ```
 
-## 6. 线程安全与 `qt_demo` 交互能力说明
+## 6. 线程安全与商业工作台（`canvas_widgets` / `canvas_app`）交互能力说明
 
 1. **同步对象线程契约**：`LocalOrthogonalRouter` 本身不是线程安全的；除其内部 `RouteAllParallel()` 冻结只读阶段外，禁止多线程并发读写同一实例。
 2. **异步增量拓扑变更规则**：`AsyncLocalRouter` 通过 `AddBlock`、`RemoveBlock`、`AddConnector`、`RemoveConnector` 与 `UpdateBlockPins` 原生支持运行时增量拓扑编辑（与 `Move` 共用 FIFO `pending_ops_` 队列并递增 `generation_`），无需销毁重建会话或整图 `Clone()`。
-3. **GUI 渲染与专业框图交互能力（`qt_demo`）**：
+3. **GUI 渲染与专业框图交互能力（`modules/canvas_widgets`）**：
    * **默认空状态安全与分组工具栏**：`CanvasWidget` 构造即默认初始化空 `sync_router_`，保障未显式 `LoadTopology` 时调用 `router_view()` / `ActiveView()` 安全（预设拓扑加载统一走 `ResetCanvasStateForLoad()`，避免冗余构造）；默认以 `Sync (同步)` 路由模式启动（支持切换 `Async (异步)`）；顶部工具栏按“拓扑 / 布线 / 编辑 / 视图与导出”四组清爽排版，已移除第三方压线重算开关与交叉样式切换控件，并在视图组旁、底部状态栏及右上角 HUD 同步实时展示当前画布缩放百分比（`5% ~ 400%`，滚轮缩放、`F` 适应全图与 `R` 恢复 100% 均即时刷新）。
    * **视口裁剪、增量缓存、正确 Z-Order 与入线箭头**：通过 `view().QueryBlocks(viewport)` 做模块裁剪，并增量维护 `route_cache_` 与每块已连端口缓存 `connected_pins_by_block_`（`high_detail` `zoom >= 0.35` 直接 $O(1)$ 查询，避免逐帧遍历全图连接与堆分配）；渲染按严格图层顺序组织：**常规未高亮连线、常规入线箭头（`zoom >= 0.35`）与常规焊点均绘制在模块层之前**，确保常规线端元素不压盖模块，`kPending` 预览线的入线箭头朝向严格对齐实际末段（直线按 `a -> b`、`{b.x, a.y}` L 形按竖直进线）；`low_detail` 低缩放态按原空间查询顺序（同状态连续合批）绘制选中框，不临时跃迁置顶；`high_detail`（`zoom >= 0.35`）下完整呈现标准端口视觉语义：未连线输入/输出端口采用 1:1 比例 90° 粗黑空心折角 `>`（随放大等比加粗且**先于模块矩形绘制**，由不透明模块填充与边框自然裁齐内侧；`HitTestPin` 按 `2.75 * chev_scale` 与缩放同步），连线后源端输出端口自动隐藏、目标输入端口由 `8.0 × 8.8` 饱满等比例实心三角箭头 `▶` 替代（常规层尖端微退 `min(0.6 / zoom_, 1.2)` 防边框描边磨钝；悬停已连端口显示绿色圆点、悬停未连端口显示绿色粗折角，低缩放 LOD 自动剔除以保帧率）；`CanvasWidget` 通过 `MakeDemoConfig` 默认显式启用 `pin_stub = 14.0` 与 `kDemoMinDstStub = 10.0`（`8.0` 箭头 + `2.0` 最小余量），严格杜绝窄缝中箭头穿过竖线或越出引出段。
    * **同源焊点、连续渐隐交叉与撞障警示**：`zoom >= 0.25` 时分常规与高亮网络分别绘制同源分叉焊点圆点（保证同源扇出完整性同时维持常规层与高亮层 Z-order）；`zoom >= 0.4` 时交叉渲染在 `kTunnel` 模式下读取 `tunnel_fade_length_px` 执行无底色缺口、无拐角/焊点退化的连续渐隐（拐角/焊点避让 `hop_corner_clearance_px` 仅作用于 `CrossStyle::kHop`），并通过对可见水平线段 `vis_h_` 执行 X 轴 64 分桶、复用预收集视口模块包围盒及焊点缓存、`vis_h_` / `vis_v_` / `gap_fades_` / `cross_ys_` / `gap_tiers_` 成员变量消除逐帧重分配与逐交叉 `QueryBlocks()` 堆分配；常规视图逐条 `QLinearGradient` 丝滑渐隐，高密度视图 `> 300` 自动按 `cap.start_alpha` 分为 4 组不透明度 × 3 档批绘 `drawLines` 以兼顾短间距渐隐层次与万级帧率；手调线段碰撞障碍物（`user_modified && Status::kDisplayOnly`）时固定以红色虚线警示，常规连线采用纯黑固定 `1px` 渲染（默认兜底线同色并支持 `兜底高亮` 开关）。
    * **多方式连线与主干随拖**：支持从端口圆点拉线，以及在已有信号线上 **`Ctrl+左键拖拽`** 直接分叉引出同源新分支；直接拖拽线段可平移线段并自动联动同源共享主干，拖拽过程支持向起止端口坐标直线吸附（`<= 5.0`，按住 `Alt` 取消），松手不推动任何旁路非关联线；点 `整理选中线 (Auto-route)` 恢复避障与分轨（`AutoRouteConnectors` 仅将其参数集合纳入 `mutable_set`，非目标邻线保持只读静止）。
    * **轻量增量 Undo/Redo、全图重算与互斥多选**：支持 `Ctrl+Z / Ctrl+Y`（及工具栏按钮）基于轻量增量 `EditCommand` 回放移动、增删、改端口、手调线与 `Auto-route`（10k 规模 `< 1 ms`）；`Undo/Redo` 撤销/重做块移动在异步模式下对齐 `Settle()` 收口语义，`Redo kDeleteItems` 同步清理 `highlighted_conns_`、`has_selected_conn_` 与 `selected_conn_id_`；`RouteAll()` 若存在未收口拖拽先 `CommitActiveDrag()` 并清空 `undo_stack_ / redo_stack_` 以维持命令历史一致性；点击、框选或右键选中模块时不自动高亮其关联连线，`Ctrl+点击`/`Ctrl+框选` 在 `selected_blocks_` 与 `highlighted_conns_` 之间严格保持互斥（防止“模块+连线”隐藏混合选中导致 `Del` 误删无关连线），右键已多选连线保留现有集合并提供批量删除菜单；`ResetLocalView()` 优先居中当前 `selected_blocks_` 包围盒中心，其次居中 `world_bounds_` 中心；关闭分轨开关（`SetEnableChannelNudging(false)`）纯拓扑重建时自动收集并还原全部 `user_modified == true` 手调路线；所有 `AsyncLocalRouter::Poll` 调用点均具备异常捕获与基于 `NeedsPoll()` 的定时器安全停止防护；支持 `Ctrl+拖拽` 模块复制（先收集新连线再统一插入以杜绝哈希表 rehash 迭代器失效，`>= 5 px` 触发，保留 `Ctrl+点击` 多选）、端口对齐 Smart Guides、工具栏 `导出 SVG`（Windows 下通过 `std::filesystem::u8path` 支持含中文与 Emoji 的 UTF-8 文件路径）以及左侧图元库拖放、右键/面板动态修改端口数。
    * **拖拽交互收尾与焦点安全**：统一由 `CommitActiveDrag()` / `CancelActiveDrag()` 收口活动拖拽状态——拖拽（含 `Ctrl+拖拽` 已生成副本）中途触发 `Undo`/`Redo` 或 `Delete`/`Backspace` 时先原子落盘当前拖拽为独立命令再执行撤销或删除（迟到鼠标释放绝不重复压栈）；`Esc` 完全回滚未完成移动、线段拖拽或未提交副本且不压栈；`focusOutEvent` 自动重置 `space_pressed_` 并清理 `kPan` 状态防止粘滞平移；仅当空闲态进入 `kPan` 且按住与起手一致的按键才允许结束平移；`R` / `F` 视图快捷键过滤 `Ctrl` / `Alt` 修饰键。
-   * **独立桌面入口、测试拆离与 HiDPI 跨屏适配**：Windows 下以 `WIN32` 子系统链接 `Qt5::WinMain` 启动 `qt_demo`（仅包含薄入口 `main.cc`，支持 `--hidpi=on|off` 默认开启 `AA_EnableHighDpiScaling`/`AA_UseHighDpiPixmaps`，以及 `--config-dir <path>` 覆盖外置配置目录）；原内置 `--ui-tests` 与 `--smoke-bench` 已彻底拆离至独立可执行测试/压测目标 `test_canvas_ui`、`test_canvas_core` 与 `bench_canvas_smoke`（链接静态库 `canvas_ui_lib` / `canvas_core`）。`CanvasWidget` 在 `showEvent` / `moveEvent` 中跟踪顶层 `QWindow::screenChanged` 与 DPR 变化并自动递增版本号失效离屏缓存。
+   * **独立桌面入口、测试拆离与 HiDPI 跨屏适配**：Windows 下以 `WIN32` 子系统链接 `Qt5::WinMain` 启动 `apps/canvas_app`（产出现有唯一商业桌面可执行程序 `canvas_app`，支持 `--hidpi=on|off` 默认开启 `AA_EnableHighDpiScaling`/`AA_UseHighDpiPixmaps`、`--scale <N>` 默认加载多领域示范模型，以及 `--config-dir <path>` 覆盖外置配置目录）；独立可执行测试/压测目标 `test_canvas_ui`、`test_canvas_core`、`test_visual_golden`、`test_canvas_interaction` 与 `bench_canvas_smoke` 分别链接静态库 `canvas_widgets` / `canvas_interaction` / `canvas_render` / `canvas_core`。`CanvasWidget` 在 `showEvent` / `moveEvent` 中跟踪顶层 `QWindow::screenChanged` 与 DPR 变化并自动递增版本号失效离屏缓存。
 4. **近距模块缓冲**：若业务画布允许两个相连模块间距小于 `2 * cfg.buffer`（默认 `16 px`），建议将 `cfg.buffer` 调至 `4.0 ~ 6.0` 以减少缓冲框互叠导致的 `Status::kDisplayOnly` 退化。
-5. **分层画布建模 UI（`canvas_core` + `qt_demo`）**：
+5. **分层画布建模 UI（`canvas_core` + `canvas_render` + `canvas_interaction` + `canvas_widgets`）**：
    * **外置 JSON 热配置、领域内核、`BlockRegistry` 单一真相源与 5×5 px 硬下限**：`modules/canvas_core` 落地纯 C++17 无 GUI 领域内核——包含 `CanvasModel`（统一语义 `BlockKind`、中性化 `PhysicalDomain` / `SignalType::kPhysical` 与 8 类数值直显能力字段）、`BlockRegistry`（统一注册 25 类内建块及 `key_parameter_name` / `overflow_placeholder` / 能力标记并驱动 `LibraryWidget` 与 `QuickInsertPopup`）、`SelectionModel`（互斥选区与参考块/焦点管理），以及基于 `QFileSystemWatcher` 目录监听 + 100 ms 防抖 + `QSaveFile` 原子写入的 `ConfigService`（管理 `CanvasThemeConfig.json` / `InteractionConfig.json` 并统一全部 `QSettings` 为 `("localroute", "block_canvas")`）；所有建块（`AddBlockFromTemplate`）、缩放（`UpdateBlockResize`）、匹配尺寸（`MatchSizeSelection`）与路由器加载（`InstallInitialRouter`）入口统一通过 `ClampBlockDimensions` 强制执行 `>= 5.0 × 5.0 px` 世界尺寸下限。`CanvasModel::BlockShouldShowName` 确立 Hover 最高优先级（悬停无视 `force_hide_name` 并配合可配置 `block_name_hover_delay_ms` 停顿显示，`edit_key_parameter_on_add` 仅对含非空 `key_parameter_name` 块生效）；`CanvasRenderer` 全量绑定实时 `ThemeConfig`，并在 Classic 主题（`!modern_theme_enabled_`）与低缩放（`zoom_ < shadow_lod_min_zoom`）下严格跳过块阴影绘制。每个 `CanvasPageSnapshot` 持有独立 `QUndoStack`（上限 101 步），切页互不污染；`saved_pages_` 生命周期纳入 `EditPayload` 随 `Ctrl+G`/删除子系统的 Undo/Redo 自动托管，并在 `ResetCanvasStateForLoad` 统一清理；连续键盘箭头微调通过 `CanvasEditCommand::mergeWith()`（固定 ID `1001`）合并为单步 Undo。UI 侧已将路线空间索引统一切换为 `canvas::core::SpatialSceneIndex` 成员 `route_spatial_index_`（与 `canvas_geometry_core.h` 共享纯 C++17 正交几何工具），为连线/顶点/分支/切线/信号标签 Hit-Test 提供近 $O(1)$ 安全空间裁剪；同时 `SnapEngine`、`CommandStack` / `ScopedTransaction` 与 `CanvasDocument` / `PageSession` 已作为无 GUI 领域组件在 `canvas_core` 就绪并通过无头测试。
    * **六层高分屏渲染管线与固定 `1px` Cosmetic 线宽**：Layer 0（画布/Watermark/Trace Dim Veil）→ Layer 1（视口裁剪后的 Area 底框）→ Layer 2（固定 `1px` Cosmetic 信号线与编译态/物理域色、X 分桶无底色缺口连续 `QLinearGradient` 渐变断口 / `kHop` 跨线跳桥、度数 ≥ 3 焊点、悬空红虚线 stub、饱满 `8.0 × 8.8` 实心入线箭头）→ Layer 3（视口裁剪模块与按 DPR/版本号缓存的 HiDPI `ContentPreview` 离屏 `QPixmap`、端口 `>` 与动态 `+`/独立裁剪的非 Area Annotation）→ Layer 4（Smart Guides/Preserve Alignment 绿框/预连接提示/新建虚线框）→ Layer 5（单选/多选 Reference 四角蓝括号、仅悬停/单选显示 Corner Resize Handles、Action Bar `...`、小窗口安全夹紧的 Minimap、Hints、Palette 及右上角深色半透明 HUD）。自定义光标按当前屏幕 DPR 渲染高分屏位图；100% 缩放对齐 `0.5px` 像素中心且强制 `Qt::MiterJoin`。
    * **完整导航、Area 组操作与操控闭环**：支持 `Scroll wheel controls zooming` 互斥、鼠标锚点缩放、触摸板 `ZoomNativeGesture`、`Space` 多义手势（短按 Fit、长按 250ms 弹 Minimap——帮助面板显式标注为 Demo 快捷键、按住平移、`Space+F/0/+/-/Arrow`，其中 `Space+0` 保持视口世界中心并恢复 100% 缩放）、`M` 切换 Movement / Selection 模式、双/多标签页（`Ctrl+双击`）与独立窗口（`Shift+双击`）打开子系统（`MainWindow` 所有多标签信号连接均校验发送者为当前激活标签页）、可点击面包屑、`Esc` 返回并高亮退出块、`Ctrl+[/]` 视图历史、`Ctrl+U` `Look Under Mask`；Area 支持拖曳顶栏/边框整组移动所含块与内嵌注释（+Undo/Redo）、`Alt+拖拽` 仅移动 Area 本身及 `Ctrl+拖拽` 整组复制（+Undo）；悬空红虚线可点击/框选选中与 `Delete`/右键删除（支持 `Undo/Redo`），且绑定模块移动/缩放/旋转/翻转时整条悬空折线严格正交刚性随动；Corner-only 缩放、缩放自适应吸附与 Hit-Test 容差、`mousePressEvent` 快照 `shiftAtPress/ctrlAtPress`、`Ctrl+Drag`/`RightDrag` 复制（与右键单击菜单零冲突）、4 级吸附优先级 + 滞后、R2024a+ `Preserve Alignment` 与拖块自动切分信号线。真自动排布与跨窗口双向同步拆出独立排期，当前重布线入口明确文案为 `"Re-route All Lines"`。
@@ -392,7 +391,7 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
    * **递归 Preserve Alignment、物理端口随转、Selection Mode 完整键盘与前景遗传（Stage 2A）**：`PreserveAlignmentSolver`（`canvas_core`）支持最多 6 跳下游共线链递归传播（单源扇出 1、中间块 1-2 端口且遇物理守恒域自动停止），并支持拖拽中 3+ 端口模块直线拉平时动态锁存、`Debug -> Preserve Alignment` 菜单与 `SetPreserveAlignmentEnabled()` 开关，而键盘方向键微调严格隔离不触发链式连带；`TransformBlockPins` 区分 `PortRotationMode::kDefault`（标准控制块翻转方向时保持上/下端口分布语义，顺/逆时针 `Ctrl+R` / `Ctrl+Shift+R` 旋转）与 `kPhysical`（物理域刚性随转全引脚并维持守恒域标签）；Selection Mode（`M`）支持 `Ctrl+Space` 切换焦点选中、`Arrow` 切换焦点、`Ctrl+Arrow` 仅移动焦点、`Shift+Arrow` / `Ctrl+Shift+Arrow`（跳过跳至最远块）增补多选以及 `Ctrl+Home` 跳至左上角首块并保持单击 `Space` 的 Fit/Pan/Minimap 手势不变；实时渲染器 `CanvasRenderer` 与 `canvas_render` 在 `kTunnel` 模式下同步接入零白底连续渐隐（含 `crossing_vertical_under_horizontal=false` 时的双向 Y 轴 64 分桶切割），出线及入线箭头继承源模块非黑 `foreground_color`，过窄块内关键参数按块型触发 `-K-` / `-C-` 紧凑溢出退化。
    * **表达式估值内联编辑、空画布双栏 Quick Insert、空框选/关联跳帧与总线/标签/拖放增强（Stage 2B）**：`canvas_core` 提供零 GUI 依赖的 `ISymbolEvaluator` / `DefaultSymbolEvaluator`（支持四则/乘方/括号、`pi`/`e` 与工作区符号表，通过 `SetSymbolEvaluator` / `SetWorkspaceVariable` 注入画布）；对已单选且支持 `supports_inline_value` 的模块单击块体即可原位编辑关键参数，未提交修改以浅黄底色（`#fffbe6`）及琥珀描边标注并在右侧实时浮出 `"= <val>"` / `"! <err>"` 表达式估值预览，`FitSelectedBlocksToContent()` / 右键 `Fit to Content` 自动按参数、标签与端口名称延展模块尺寸（+Undo）；`QuickInsertPopup` 升级为 `470×290` 左右分栏结构（右侧 `DetailsPane` 实时展示库路径、端口/直显能力徽标与语义描述），空画布双击打开时预选首行 `"Create Annotation"`；空框选释放激活 `FloatingActionBarWidget::kEmptyMarquee`（直达从框选区域创建 `Area` / `Subsystem`）；`Related` 动作除高亮同名 `Goto`/`From` 或直连邻居外通过 `PanViewportCenterTo` 自动将视口跳帧并轮询对准相关块；`Bus Selector` 右边界或右键触发 `BusElementPickerPopup` 收集上游信号与端口元素并发起 `AddBusSelectorOutputPin`（带 `PortElementLabel` 与完整 `Undo/Redo`）；`Goto`/`From` 支持 `Ctrl+Shift+Drag` 拖曳撕离与右键生成配对块（`CreatePairedFromForGoto`）；从左侧 `EditorPaletteWidget` 拖出 `Zm` 缩放工具（MIME `application/x-localroute-zoom-tool`）释放至目标块自动调用 `ZoomToBlock()` 特写居中。
    * **模型层次浏览、端口标签四模式、Content Preview 七规则、富文本注释连接线与工程序列化（Stage 3）**：新增与 `LibraryWidget` 彻底分离的 `ModelBrowserWidget`（挂载于 `ModelBrowserDock`，`ToggleModelBrowserRequested` 切换模型树面板，`Click` / `Ctrl+Click` / `Shift+Click` 分别支持当前页、新标签页与独立新窗口导航）；子系统支持 `Show Port Labels` 四种模式（`FromPortIcon` / `FromPortBlockName` / `SignalName` / `none`）、未封装保护的端口边沿重排与编号自动递增，以及 `F2` / `Ctrl+1` / `Ctrl+2` + `Up/Down` 连续快编相邻端口标签；`ShouldRenderContentPreview(...)` 在 `canvas_render` 与 `CanvasRenderer` 中严格裁决全部 7 条抑制规则（开关、封装、自定义图标、`has_custom_mask_image` / `no_read_or_write` / `protected_or_unloaded_model`、嵌套深度 `nesting_depth >= content_preview_max_depth` 与最小像素门槛）；框选同时覆盖 `Area` 与内部块按 `Delete` 时通过 `selected_area_ids_` 纳入单一原子 `kDeleteItems` 事务一键双删与单步 Undo；`CanvasAnnotation` 扩展富文本 HTML 渲染、悬浮格式化工具条、`ExpandTeXSymbols()` 希腊字母替换、`link_url` 超链接与随目标移动的 `Alt+拖拽` 注释 `AnnotationConnector`；`ViewmarksGalleryWidget` 提供 Personal/Model 双页签缩略图画廊，并在子系统删除或加载缺页时将对应书签标记 `dimmed = true` 变灰禁跳；`ModelSerializer`（`schema_version = 1`）与 `SchemaMigrator` 实现多层级工程、手调折点、注释与模型 Viewmark 的 `.json` 原子存取及 `MainWindow` `*` 脏状态提示。
-   * **14 态 Port Value、13 槽 Timing Legend (`Ctrl+J`) 与多物理域端口体系（Stage 4）**：`PortValueState` 扩展至全部 14 种语义态（`kNoData`/`kGround`/`kAction`/`kFunctionCall`/`kNotADataSignal`/`kMatrix`/`kEllipsis`/`kClickToAddSignals`/`kEmpty`/`kInaccessible`/`kNotUsed`/`kRemoved`/`kOptimized`/`kUnavailable`）并配备 `PortValueStateDisplayText()`、`PortValueStateIsMuted()`、`port_value_refresh_interval_ms`（默认 `1000 ms`）合并节流计时器及仿真态单击信号线切换浮窗；`PortValuePopover` 升级为可勾选总线叶节点与 `"Show only selected"` 过滤并回写至 `CanvasSignalState`（同步纳入 `ModelSerializer` 持久化）；`SampleTimePalette` 提供 `classic` 与 Okabe-Ito `color_blind_accessible` 双预设及 `ResolveSampleTimeColor()` 全 13 槽映射，配套 `TimingLegendDialog`（`Ctrl+J` 与 `Debug -> Timing Legend...`，支持预设切换、`Period (s) / Freq (Hz)` 切换、速率勾选过滤变暗非匹配块及点击行聚焦源模块）；`CanvasBlockState` 支持主/副双物理域 `secondary_domain` 与 `physical_signal_pins`（渲染期开域呈左右双色描边、关域呈黑线与圆形保守口 `o` / 三角形物理信号口 `▷`）；CMake `qt_demo/` 同步产出 `canvas_app` 与 `qt_demo` 双桌面可执行目标。
+   * **14 态 Port Value、13 槽 Timing Legend (`Ctrl+J`) 与多物理域端口体系（Stage 4）**：`PortValueState` 扩展至全部 14 种语义态（`kNoData`/`kGround`/`kAction`/`kFunctionCall`/`kNotADataSignal`/`kMatrix`/`kEllipsis`/`kClickToAddSignals`/`kEmpty`/`kInaccessible`/`kNotUsed`/`kRemoved`/`kOptimized`/`kUnavailable`）并配备 `PortValueStateDisplayText()`、`PortValueStateIsMuted()`、`port_value_refresh_interval_ms`（默认 `1000 ms`）合并节流计时器及仿真态单击信号线切换浮窗；`PortValuePopover` 升级为可勾选总线叶节点与 `"Show only selected"` 过滤并回写至 `CanvasSignalState`（同步纳入 `ModelSerializer` 持久化）；`SampleTimePalette` 提供 `classic` 与 Okabe-Ito `color_blind_accessible` 双预设及 `ResolveSampleTimeColor()` 全 13 槽映射，配套 `TimingLegendDialog`（`Ctrl+J` 与 `Debug -> Timing Legend...`，支持预设切换、`Period (s) / Freq (Hz)` 切换、速率勾选过滤变暗非匹配块及点击行聚焦源模块）；`CanvasBlockState` 支持主/副双物理域 `secondary_domain` 与 `physical_signal_pins`（渲染期开域呈左右双色描边、关域呈黑线与圆形保守口 `o` / 三角形物理信号口 `▷`）；CMake `apps/canvas_app/` 产出唯一商业桌面主可执行程序 `canvas_app`（链接静态库 `modules/canvas_widgets`）。
    * **商业工作台壳层、矢量符号绘制、4 页上下文属性检查器与分类元件库（Phase A）**：
      * **`BlockSymbolPainter`（`modules/canvas_render`）**：基于纯 `Qt5::Gui` 的 `DrawBlockVectorSymbol(...)` 与 `RenderBlockDescriptorIconImage(...)` 为 `Scope`（深灰波形屏幕 + 青色波形）、`UnitDelay`（标准分式 `1/z`）、`PhysicalComponent`（分域锯齿/电磁纹饰）、`DataStoreRead/Write`、`Obstacle`（斜线阴影）及字符串等内建块提供精细矢量图元与 2x HiDPI 预览图标，同时接入 `RenderPipeline`、`CanvasRenderer`、`LibraryWidget` 与 `QuickInsertPopup`。
      * **可搜索分类元件库（`LibraryWidget`）**：由扁平列表重构为“顶部实时过滤框 + 分类折叠树（`QTreeWidget`）”，内置 `BlockRegistry::Default()` 全量块并附带 2x 矢量图标，支持 `kBlockTemplateMime` 拖拽建块及双击触发 `TemplateActivated`；`ModelBrowserDock` 与 `LibraryDock` 改为左侧垂直分栏常驻显示，不再互相折叠遮挡。
@@ -421,7 +420,7 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 | 同步穿插密集连线区（`C`，200 帧） | P50 / P99 | **1.9621 ms**（`1.8456 ~ 2.0783 ms`） / **3.4503 ms**（`3.3997 ~ 3.9996 ms`） |
 | 异步 10k 全图冷启动（`async_full`） | 首次可交互 / 收敛总耗时 | **31.4969 ms**（`26.2963 ~ 32.1660 ms`） / **6458.68 ms**（`6139.41 ~ 6585.86 ms`，99.53% Valid） |
 | 异步交互代理（`owner_A_proxy` / `owner_B20_proxy`） | P99 / 收口（`settled_A` / `B20`） | **0.0758 ms** / **0.1372 ms**（settled **`15.8551 ms`** / **`15.6460 ms`**） |
-| `qt_demo --smoke-bench`（Sync/Async 10k 离线） | Async Undo / Redo / Fit-All Paint | **0.2703 ms** / **0.0544 ms** / **30.47 ms**（`fit_vis = 9,086 / 18,839`） |
+| `bench_canvas_smoke`（Sync/Async 10k 离线） | Async Undo / Redo / Fit-All Paint | **1.0999 ms** / **0.5967 ms** / **30.40 ms**（`fit_vis = 3,455 / 8,874`） |
 
 > [!NOTE]
-> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。2026-12-01 ~ 2026-12-02 已陆续完成五阶段工程内核建设与商业化桌面重构 Phase A–C：Stage 0（`77030ff`）至 Stage 4（`8b84b05`）奠定内核、并发与多物理域/采样率/Port Value 基础；**Phase A**（`2247de5`）落地商业工作台壳层、矢量符号库与 4 页属性检查器；**Phase B**（`eae5182`）完成 `RenderPipeline` / `ViewportCamera` / `ShortcutRegistry` 架构切换及单体大文件全面模块化拆分（全部 `.cc` ≤ 795 行）；**Phase C** 落地平滑拟合动画、模型浏览器矢量图标与紧凑视口浮层防碰撞排版，实测 `check_repo_redlines.py` 输出 `REPO_REDLINES_PASS files=129`，Debug 与 Release `ctest` **53/53 PASS**（Release `7.71 s`），`bench_canvas_smoke` 输出 `SMOKE_PASS`（`async_single_paint_ms = 13.6589 ms`、`async_single_route_ms = 0.2511 ms`）。
+> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。2026-12-01 ~ 2026-12-02 已完成五阶段工程内核建设与商业化桌面重构全四阶段：Stage 0（`77030ff`）至 Stage 4（`8b84b05`）奠定内核与多物理域/采样率/Port Value 基础；**Phase A**（`2247de5`）落地商业工作台壳层、矢量符号库与 4 页属性检查器；**Phase B**（`eae5182`）完成 `RenderPipeline` / `ViewportCamera` / `ShortcutRegistry` 切换及单体大文件全面拆离；**Phase C**（`2274f05`）落地平滑拟合动画、模型浏览器高分屏图标与紧凑视口浮层防碰撞；**Phase D** 完成 `modules/canvas_widgets/` 静态库与 `apps/canvas_app/` 主桌面入口物理迁移并彻底删除 `qt_demo/` 目录。Phase D 终验实测结果：`check_repo_redlines.py` 输出 `REPO_REDLINES_PASS files=130`，Debug 与 Release `ctest` 均 **53/53 PASS**（Release `9.51 s`），`bench_canvas_smoke` 输出 `SMOKE_PASS`（`async_single_paint_ms = 19.9770 ms`、`async_cold_paint_ms = 16.4937 ms`、`undo_ms = 1.0999 ms`、`redo_ms = 0.5967 ms`），`bench_large_scale local4 10000` 保持 `19,906 Valid / 94 DisplayOnly / 0 Failed`、`D_drag` P50 = `0.8326 ms`、单模块拖拽 `A` P50 = `0.9950 ms`，`async 10000` 下 `owner_A_proxy` P50 = `0.0216 ms`（`settled_A = 15.4631 ms`）、`owner_B20_proxy` P50 = `0.1102 ms`（`settled_B20 = 16.0282 ms`）。

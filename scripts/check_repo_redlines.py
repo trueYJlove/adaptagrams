@@ -6,7 +6,7 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
-SCAN_DIRS = ("include", "src", "modules", "apps", "qt_demo", "config", "tests",
+SCAN_DIRS = ("include", "src", "modules", "apps", "config", "tests",
              "docs", "scripts")
 IGNORE_DIRS = {".git", "__pycache__"}
 IGNORE_FILE_SUFFIXES = ("_plan.md", "_review.md", "_results.md")

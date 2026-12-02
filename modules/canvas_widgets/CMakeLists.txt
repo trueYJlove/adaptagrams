@@ -1,7 +1,7 @@
 set(CMAKE_AUTOMOC ON)
 find_package(Qt5 COMPONENTS Widgets REQUIRED)
 
-add_library(canvas_ui_lib STATIC
+add_library(canvas_widgets STATIC
     main_window.h
     main_window.cc
     main_window_menus.cc
@@ -57,7 +57,7 @@ add_library(canvas_ui_lib STATIC
     property_inspector_widget.cc
 )
 
-target_link_libraries(canvas_ui_lib PUBLIC
+target_link_libraries(canvas_widgets PUBLIC
     local_router
     canvas_core
     canvas_render
@@ -65,19 +65,7 @@ target_link_libraries(canvas_ui_lib PUBLIC
     Qt5::Widgets
 )
 
-target_include_directories(canvas_ui_lib PUBLIC
+target_include_directories(canvas_widgets PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${PROJECT_SOURCE_DIR}/tests
 )
-
-if(WIN32)
-    add_executable(qt_demo WIN32 main.cc)
-    target_link_libraries(qt_demo PRIVATE canvas_ui_lib Qt5::WinMain)
-    add_executable(canvas_app WIN32 main.cc)
-    target_link_libraries(canvas_app PRIVATE canvas_ui_lib Qt5::WinMain)
-else()
-    add_executable(qt_demo main.cc)
-    target_link_libraries(qt_demo PRIVATE canvas_ui_lib)
-    add_executable(canvas_app main.cc)
-    target_link_libraries(canvas_app PRIVATE canvas_ui_lib)
-endif()

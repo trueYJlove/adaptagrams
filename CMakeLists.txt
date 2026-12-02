@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(LOCALROUTE_BUILD_TESTS "Build unit tests and benchmarks" ON)
-option(LOCALROUTE_BUILD_QT_DEMO "Build Qt interactive canvas application" ON)
+option(LOCALROUTE_BUILD_CANVAS_APP "Build Qt interactive canvas workbench application" ON)
 
 find_package(Threads REQUIRED)
 
@@ -22,20 +22,24 @@ target_include_directories(local_router PUBLIC
 )
 target_link_libraries(local_router PUBLIC Threads::Threads)
 
-if(LOCALROUTE_BUILD_QT_DEMO AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/modules/canvas_core/CMakeLists.txt")
+if(LOCALROUTE_BUILD_CANVAS_APP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/modules/canvas_core/CMakeLists.txt")
     add_subdirectory(modules/canvas_core)
 endif()
 
-if(LOCALROUTE_BUILD_QT_DEMO AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/modules/canvas_render/CMakeLists.txt")
+if(LOCALROUTE_BUILD_CANVAS_APP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/modules/canvas_render/CMakeLists.txt")
     add_subdirectory(modules/canvas_render)
 endif()
 
-if(LOCALROUTE_BUILD_QT_DEMO AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/modules/canvas_interaction/CMakeLists.txt")
+if(LOCALROUTE_BUILD_CANVAS_APP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/modules/canvas_interaction/CMakeLists.txt")
     add_subdirectory(modules/canvas_interaction)
 endif()
 
-if(LOCALROUTE_BUILD_QT_DEMO AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/qt_demo/CMakeLists.txt")
-    add_subdirectory(qt_demo)
+if(LOCALROUTE_BUILD_CANVAS_APP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/modules/canvas_widgets/CMakeLists.txt")
+    add_subdirectory(modules/canvas_widgets)
+endif()
+
+if(LOCALROUTE_BUILD_CANVAS_APP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/apps/canvas_app/CMakeLists.txt")
+    add_subdirectory(apps/canvas_app)
 endif()
 
 if(LOCALROUTE_BUILD_TESTS)
@@ -121,9 +125,9 @@ if(LOCALROUTE_BUILD_TESTS)
         )
     endif()
 
-    if(TARGET canvas_ui_lib)
+    if(TARGET canvas_widgets)
         add_executable(test_canvas_ui tests/ui/ui_test_runner.cc)
-        target_link_libraries(test_canvas_ui PRIVATE canvas_ui_lib)
+        target_link_libraries(test_canvas_ui PRIVATE canvas_widgets)
         add_test(NAME qt.ui_interactions COMMAND test_canvas_ui)
         set_tests_properties(qt.ui_interactions PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
@@ -134,7 +138,7 @@ if(LOCALROUTE_BUILD_TESTS)
         )
 
         add_executable(bench_canvas_smoke tests/bench/canvas_bench_runner.cc)
-        target_link_libraries(bench_canvas_smoke PRIVATE canvas_ui_lib)
+        target_link_libraries(bench_canvas_smoke PRIVATE canvas_widgets)
     endif()
 
     find_package(Python3 COMPONENTS Interpreter QUIET)
