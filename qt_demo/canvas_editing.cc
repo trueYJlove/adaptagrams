@@ -1,0 +1,708 @@
+#include "canvas_widget.h"
+
+#include <QApplication>
+#include <QBuffer>
+#include <QClipboard>
+#include <QDateTime>
+#include <QDebug>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QScreen>
+#include <QtGlobal>
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <limits>
+#include <utility>
+
+#include "canvas_geometry.h"
+#include "interaction_config.h"
+#include "topology_generator.h"
+
+using namespace canvas_geometry;
+
+using canvas_widget_detail::MakeDemoConfig;
+
+localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
+                                                  QPointF world_center) {
+  const localroute::Id new_id = next_block_id_++;
+  double min_h = std::max(
+      tmpl.height, std::max(tmpl.left_pins, tmpl.right_pins) * 20.0 + 16.0);
+  double min_w =
+      tmpl.shape == BlockShape::kNarrowBar
+          ? theme_config_.mux_bar_world_width_px
+          : std::max(tmpl.width,
+                     std::max(tmpl.top_pins, tmpl.bottom_pins) * 24.0 + 20.0);
+  ClampBlockDimensions(&min_w, &min_h,
+                       interaction_config_.minimum_block_size_px);
+  const localroute::Rect rect{
+      world_center.x() - min_w * 0.5, world_center.y() - min_h * 0.5,
+      world_center.x() + min_w * 0.5, world_center.y() + min_h * 0.5};
+  localroute::Block blk{new_id, rect,
+                        BuildPinsForCounts(tmpl.left_pins, tmpl.right_pins,
+                                           tmpl.top_pins, tmpl.bottom_pins)};
+  const QString default_name =
+      tmpl.block_name.isEmpty() ? tmpl.name : tmpl.block_name;
+  const std::string default_name_utf8 = default_name.toUtf8().toStdString();
+  const auto& registry = canvas::core::BlockRegistry::Default();
+  const canvas::core::BlockDescriptor* desc =
+      !tmpl.type_id.isEmpty()
+          ? registry.FindByTypeId(tmpl.type_id.toUtf8().toStdString())
+          : registry.FindBestMatch(tmpl.shape, default_name_utf8);
+  const std::string unique_name = canvas_model_.UniqueCopyName(default_name_utf8);
+  CanvasBlockState& visual = canvas_model_.EnsureBlock(new_id, unique_name);
+  visual.shape = tmpl.shape;
+  visual.main_parameter = tmpl.main_parameter.toUtf8().toStdString();
+  visual.domain = tmpl.domain;
+  visual.kind = tmpl.kind;
+  visual.type_id = tmpl.type_id.toUtf8().toStdString();
+  if (desc) {
+    if (visual.type_id.empty()) {
+      visual.type_id = desc->type_id;
+    }
+    if (visual.kind == BlockKind::kGeneric) {
+      visual.kind = desc->kind;
+    }
+    visual.key_parameter_name = desc->key_parameter_name;
+    visual.overflow_placeholder = desc->overflow_placeholder;
+    visual.supports_inline_value = desc->supports_inline_value;
+  } else {
+    visual.supports_inline_value = IsInlineValueBlockKind(visual.kind);
+  }
+  visual.generated_name = true;
+  if (tmpl.shape == BlockShape::kGoto || tmpl.shape == BlockShape::kFrom) {
+    visual.tag = visual.main_parameter.empty() ? "A" : visual.main_parameter;
+  } else if (tmpl.shape == BlockShape::kInBusElement ||
+             tmpl.shape == BlockShape::kOutBusElement) {
+    visual.tag = "Bus";
+    const localroute::Id real_pin_id =
+        blk.pins.empty() ? 0 : blk.pins.front().id;
+    visual.port_labels = {{real_pin_id, "Bus", "sig", true}};
+  } else if (tmpl.shape == BlockShape::kSubsystem ||
+             tmpl.shape == BlockShape::kModelReference) {
+    visual.content_preview = {
+        {0.18, 0.28, 0.24, 0.36, BlockShape::kStandardRect},
+        {0.58, 0.28, 0.24, 0.36, BlockShape::kStandardRect}};
+    visual.content_preview_wires = {{{0.05, 0.46}, {0.18, 0.46}},
+                                    {{0.42, 0.46}, {0.58, 0.46}},
+                                    {{0.82, 0.46}, {0.95, 0.46}}};
+  }
+
+  selected_blocks_.clear();
+  selected_blocks_.insert(new_id);
+  reference_block_id_ = new_id;
+  highlighted_conns_.clear();
+
+  QElapsedTimer timer;
+  timer.start();
+  EditPayload cmd;
+  cmd.kind = EditPayload::Kind::kAddItems;
+  cmd.blocks.push_back(blk);
+  cmd.block_visuals.emplace_back(new_id, visual);
+  AddBlockIncremental(std::move(blk));
+  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(route_time_ms_);
+  PushEditPayload(std::move(cmd), QStringLiteral("Add Block"));
+  RefreshAfterIncrementalEdit();
+  return new_id;
+}
+
+localroute::Id CanvasWidget::SpawnBlockAtCenter(const BlockTemplate& tmpl) {
+  return AddBlockFromTemplate(
+      tmpl, ScreenToWorld(QPointF(width() * 0.5, height() * 0.5)));
+}
+
+void CanvasWidget::CopySelection() {
+  const auto& view = ActiveView();
+  if (selected_blocks_.empty()) return;
+  EditPayload payload;
+  std::vector<localroute::Id> ids(selected_blocks_.begin(),
+                                  selected_blocks_.end());
+  std::sort(ids.begin(), ids.end());
+  std::unordered_set<localroute::Id> selected(ids.begin(), ids.end());
+  localroute::Rect bounds{std::numeric_limits<double>::max(),
+                          std::numeric_limits<double>::max(),
+                          std::numeric_limits<double>::lowest(),
+                          std::numeric_limits<double>::lowest()};
+  for (localroute::Id id : ids) {
+    const auto block = view.all_blocks().find(id);
+    if (block == view.all_blocks().end()) continue;
+    payload.blocks.push_back(block->second);
+    bounds.l = std::min(bounds.l, block->second.rect.l);
+    bounds.t = std::min(bounds.t, block->second.rect.t);
+    bounds.r = std::max(bounds.r, block->second.rect.r);
+    bounds.b = std::max(bounds.b, block->second.rect.b);
+    if (const CanvasBlockState* visual = canvas_model_.FindBlock(id)) {
+      payload.block_visuals.emplace_back(id, *visual);
+    }
+  }
+  for (const auto& entry : view.all_conns()) {
+    const localroute::Conn& conn = entry.second;
+    if (!selected.count(conn.src) || !selected.count(conn.dst)) continue;
+    payload.conns.push_back(conn);
+    if (const CanvasSignalState* visual = canvas_model_.FindSignal(conn.id)) {
+      payload.signal_visuals.emplace_back(conn.id, *visual);
+    }
+    if (const auto route = view.all_routes().find(conn.id);
+        route != view.all_routes().end()) {
+      payload.before_routes.emplace_back(conn.id, route->second);
+    }
+  }
+  std::sort(payload.conns.begin(), payload.conns.end(),
+            [](const localroute::Conn& a, const localroute::Conn& b) {
+              return a.id < b.id;
+            });
+  clipboard_command_ = std::move(payload);
+  clipboard_anchor_world_ =
+      QPointF((bounds.l + bounds.r) * 0.5, (bounds.t + bounds.b) * 0.5);
+  clipboard_paste_count_ = 0;
+  last_paste_cursor_pos_ = QPointF(-1e9, -1e9);
+  has_clipboard_payload_ = !clipboard_command_.blocks.empty();
+  if (has_clipboard_payload_) {
+    QApplication::clipboard()->setText(
+        QStringLiteral("LocalRoute:%1 blocks")
+            .arg(clipboard_command_.blocks.size()));
+  }
+}
+
+void CanvasWidget::CutSelection() {
+  if (selected_blocks_.empty()) return;
+  CopySelection();
+  DeleteSelection();
+}
+
+void CanvasWidget::PasteSelection() {
+  if (!has_clipboard_payload_ || clipboard_command_.blocks.empty()) return;
+  const QPointF paste_screen =
+      last_mouse_pos_.isNull() ? QPointF(width() * 0.5, height() * 0.5)
+                               : last_mouse_pos_;
+  if (std::hypot(paste_screen.x() - last_paste_cursor_pos_.x(),
+                 paste_screen.y() - last_paste_cursor_pos_.y()) > 4.0) {
+    clipboard_paste_count_ = 0;
+    last_paste_cursor_pos_ = paste_screen;
+  }
+  const QPointF cursor_world = ScreenToWorld(paste_screen);
+  const QPointF offset =
+      cursor_world - clipboard_anchor_world_ +
+      QPointF(static_cast<double>(clipboard_paste_count_) *
+                  interaction_config_.repeated_paste_offset_x_world_px,
+              static_cast<double>(clipboard_paste_count_) *
+                  interaction_config_.repeated_paste_offset_y_world_px);
+  ++clipboard_paste_count_;
+
+  EditPayload command;
+  command.kind = EditPayload::Kind::kAddItems;
+  std::unordered_map<localroute::Id, localroute::Id> block_ids;
+  std::unordered_map<localroute::Id, CanvasBlockState> visual_by_id;
+  for (const auto& entry : clipboard_command_.block_visuals) {
+    visual_by_id.emplace(entry.first, entry.second);
+  }
+  selected_blocks_.clear();
+  for (const localroute::Block& source : clipboard_command_.blocks) {
+    localroute::Block copy = source;
+    copy.id = next_block_id_++;
+    copy.rect = {source.rect.l + offset.x(), source.rect.t + offset.y(),
+                 source.rect.r + offset.x(), source.rect.b + offset.y()};
+    block_ids.emplace(source.id, copy.id);
+    CanvasBlockState visual;
+    const auto original = visual_by_id.find(source.id);
+    if (original != visual_by_id.end()) visual = original->second;
+    visual.name = canvas_model_.UniqueCopyName(visual.name);
+    visual.z_order = canvas_model_.NextZOrder();
+    canvas_model_.EnsureBlock(copy.id, visual.name) = visual;
+    command.blocks.push_back(copy);
+    command.block_visuals.emplace_back(copy.id, visual);
+    AddBlockIncremental(copy);
+    selected_blocks_.insert(copy.id);
+  }
+
+  std::unordered_map<localroute::Id, CanvasSignalState> signal_by_id;
+  for (const auto& entry : clipboard_command_.signal_visuals) {
+    signal_by_id.emplace(entry.first, entry.second);
+  }
+  std::unordered_map<localroute::Id, localroute::Route> route_by_id;
+  for (const auto& entry : clipboard_command_.before_routes) {
+    route_by_id.emplace(entry.first, entry.second);
+  }
+  for (const localroute::Conn& source : clipboard_command_.conns) {
+    const auto src = block_ids.find(source.src);
+    const auto dst = block_ids.find(source.dst);
+    if (src == block_ids.end() || dst == block_ids.end()) continue;
+    localroute::Conn copy = source;
+    copy.id = next_conn_id_++;
+    copy.src = src->second;
+    copy.dst = dst->second;
+    CanvasSignalState signal;
+    if (const auto visual = signal_by_id.find(source.id);
+        visual != signal_by_id.end()) {
+      signal = visual->second;
+    }
+    signal.z_order = canvas_model_.NextZOrder();
+    canvas_model_.EnsureSignal(copy.id) = signal;
+    command.conns.push_back(copy);
+    command.signal_visuals.emplace_back(copy.id, signal);
+
+    localroute::Route copied_route;
+    const auto saved = route_by_id.find(source.id);
+    if (saved != route_by_id.end()) {
+      copied_route = saved->second;
+      for (localroute::Point& point : copied_route.points) {
+        point.x += offset.x();
+        point.y += offset.y();
+      }
+    }
+    AddConnectorIncremental(
+        copy, saved == route_by_id.end() ? nullptr : &copied_route);
+    if (const auto route = ActiveView().all_routes().find(copy.id);
+        route != ActiveView().all_routes().end()) {
+      command.after_routes.emplace_back(copy.id, route->second);
+    }
+  }
+  highlighted_conns_.clear();
+  reference_block_id_ =
+      selected_blocks_.empty()
+          ? 0
+          : *std::max_element(selected_blocks_.begin(), selected_blocks_.end());
+  PushEditPayload(std::move(command), QStringLiteral("Paste"));
+  RefreshAfterIncrementalEdit();
+}
+
+void CanvasWidget::SelectAll() {
+  selected_blocks_.clear();
+  highlighted_conns_.clear();
+  selected_dangling_ids_.clear();
+  for (const auto& kv : ActiveView().all_blocks()) {
+    selected_blocks_.insert(kv.first);
+  }
+  for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
+    selected_dangling_ids_.insert(d.id);
+  }
+  reference_block_id_ =
+      selected_blocks_.empty() ? 0 : *selected_blocks_.begin();
+  SyncActionBarOverlay();
+  update();
+  emit SelectionChanged();
+}
+
+void CanvasWidget::ClearSelection() {
+  selected_blocks_.clear();
+  highlighted_conns_.clear();
+  selected_dangling_ids_.clear();
+  selected_area_id_ = 0;
+  reference_block_id_ = 0;
+  SyncActionBarOverlay();
+  update();
+  emit SelectionChanged();
+}
+
+void CanvasWidget::AlignSelection(int alignment) {
+  if (selected_blocks_.size() < 2) return;
+  const auto& blocks = ActiveView().all_blocks();
+  localroute::Id reference =
+      selected_blocks_.count(reference_block_id_)
+          ? reference_block_id_
+          : *std::min_element(selected_blocks_.begin(), selected_blocks_.end());
+  const auto ref = blocks.find(reference);
+  if (ref == blocks.end()) return;
+  const localroute::Rect target = ref->second.rect;
+  EditPayload command;
+  command.kind = EditPayload::Kind::kMoveBlocks;
+  std::vector<std::pair<localroute::Id, localroute::Rect>> moves;
+  for (localroute::Id id : selected_blocks_) {
+    const auto it = blocks.find(id);
+    if (it == blocks.end()) continue;
+    const localroute::Rect before = it->second.rect;
+    localroute::Rect after = before;
+    const double width = before.r - before.l;
+    const double height = before.b - before.t;
+    if (alignment == 0) {
+      after.l = target.l;
+      after.r = after.l + width;
+    } else if (alignment == 1) {
+      after.l = (target.l + target.r - width) * 0.5;
+      after.r = after.l + width;
+    } else if (alignment == 2) {
+      after.r = target.r;
+      after.l = after.r - width;
+    } else if (alignment == 3) {
+      after.t = target.t;
+      after.b = after.t + height;
+    } else if (alignment == 4) {
+      after.t = (target.t + target.b - height) * 0.5;
+      after.b = after.t + height;
+    } else {
+      after.b = target.b;
+      after.t = after.b - height;
+    }
+    if (std::abs(after.l - before.l) <= 1e-6 &&
+        std::abs(after.t - before.t) <= 1e-6) {
+      continue;
+    }
+    command.before_rects.emplace_back(id, before);
+    command.after_rects.emplace_back(id, after);
+    moves.emplace_back(id, after);
+  }
+  if (moves.empty()) return;
+  for (const auto& mv : moves) content_preview_cache_.erase(mv.first);
+  ApplyBlockMovesDelta(moves);
+  PushEditPayload(std::move(command), QStringLiteral("Align Blocks"));
+  RefreshWorldBounds();
+  RefreshAfterIncrementalEdit();
+}
+
+void CanvasWidget::MatchSizeSelection(bool match_width, bool match_height) {
+  if (selected_blocks_.size() < 2 || (!match_width && !match_height)) return;
+  const auto& blocks = ActiveView().all_blocks();
+  const localroute::Id reference =
+      selected_blocks_.count(reference_block_id_)
+          ? reference_block_id_
+          : *std::min_element(selected_blocks_.begin(), selected_blocks_.end());
+  const auto ref = blocks.find(reference);
+  if (ref == blocks.end()) return;
+  const localroute::Rect ref_rect = ref->second.rect;
+  const double ref_width = ref_rect.r - ref_rect.l;
+  const double ref_height = ref_rect.b - ref_rect.t;
+  EditPayload command;
+  command.kind = EditPayload::Kind::kMoveBlocks;
+  std::vector<std::pair<localroute::Id, localroute::Rect>> moves;
+  for (localroute::Id id : selected_blocks_) {
+    if (id == reference) continue;
+    const auto it = blocks.find(id);
+    if (it == blocks.end()) continue;
+    const localroute::Rect before = it->second.rect;
+    const double cx = (before.l + before.r) * 0.5;
+    const double cy = (before.t + before.b) * 0.5;
+    double width = match_width ? ref_width : before.r - before.l;
+    double height = match_height ? ref_height : before.b - before.t;
+    ClampBlockDimensions(&width, &height,
+                         interaction_config_.minimum_block_size_px);
+    const localroute::Rect after{cx - width * 0.5, cy - height * 0.5,
+                                 cx + width * 0.5, cy + height * 0.5};
+    if (std::abs(after.l - before.l) <= 1e-6 &&
+        std::abs(after.t - before.t) <= 1e-6 &&
+        std::abs(after.r - before.r) <= 1e-6 &&
+        std::abs(after.b - before.b) <= 1e-6) {
+      continue;
+    }
+    command.before_rects.emplace_back(id, before);
+    command.after_rects.emplace_back(id, after);
+    moves.emplace_back(id, after);
+  }
+  if (moves.empty()) return;
+  for (const auto& mv : moves) content_preview_cache_.erase(mv.first);
+  ApplyBlockMovesDelta(moves);
+  PushEditPayload(std::move(command), QStringLiteral("Match Size"));
+  RefreshWorldBounds();
+  RefreshAfterIncrementalEdit();
+}
+
+void CanvasWidget::DistributeSelection(bool horizontal) {
+  if (selected_blocks_.size() < 3) return;
+  const auto& blocks = ActiveView().all_blocks();
+  std::vector<localroute::Id> ids;
+  for (localroute::Id id : selected_blocks_) {
+    if (blocks.count(id)) ids.push_back(id);
+  }
+  std::sort(ids.begin(), ids.end(), [&](localroute::Id a, localroute::Id b) {
+    const localroute::Rect& ra = blocks.at(a).rect;
+    const localroute::Rect& rb = blocks.at(b).rect;
+    const double ca = horizontal ? (ra.l + ra.r) * 0.5 : (ra.t + ra.b) * 0.5;
+    const double cb = horizontal ? (rb.l + rb.r) * 0.5 : (rb.t + rb.b) * 0.5;
+    return ca == cb ? a < b : ca < cb;
+  });
+  if (ids.size() < 3) return;
+  const localroute::Rect first = blocks.at(ids.front()).rect;
+  const localroute::Rect last = blocks.at(ids.back()).rect;
+  double total_size = 0.0;
+  for (localroute::Id id : ids) {
+    const localroute::Rect& rect = blocks.at(id).rect;
+    total_size += horizontal ? rect.r - rect.l : rect.b - rect.t;
+  }
+  const double span = horizontal ? last.r - first.l : last.b - first.t;
+  const double gap = (span - total_size) / static_cast<double>(ids.size() - 1);
+  double cursor = horizontal ? first.l : first.t;
+  EditPayload command;
+  command.kind = EditPayload::Kind::kMoveBlocks;
+  std::vector<std::pair<localroute::Id, localroute::Rect>> moves;
+  for (localroute::Id id : ids) {
+    const localroute::Rect before = blocks.at(id).rect;
+    localroute::Rect after = before;
+    const double size = horizontal ? before.r - before.l : before.b - before.t;
+    if (horizontal) {
+      after.l = cursor;
+      after.r = cursor + size;
+    } else {
+      after.t = cursor;
+      after.b = cursor + size;
+    }
+    if (std::abs(after.l - before.l) > 1e-6 ||
+        std::abs(after.t - before.t) > 1e-6) {
+      command.before_rects.emplace_back(id, before);
+      command.after_rects.emplace_back(id, after);
+      moves.emplace_back(id, after);
+    }
+    cursor += size + gap;
+  }
+  if (moves.empty()) return;
+  for (const auto& mv : moves) content_preview_cache_.erase(mv.first);
+  ApplyBlockMovesDelta(moves);
+  PushEditPayload(std::move(command), QStringLiteral("Distribute"));
+  RefreshWorldBounds();
+  RefreshAfterIncrementalEdit();
+}
+
+void CanvasWidget::ToggleCommentOutSelection() {
+  if (selected_blocks_.empty()) return;
+  EditPayload cmd;
+  cmd.kind = EditPayload::Kind::kFormatBlocks;
+  for (localroute::Id id : selected_blocks_) {
+    CanvasBlockState* b = canvas_model_.FindBlock(id);
+    if (!b) continue;
+    cmd.block_visuals.emplace_back(id, *b);
+    b->commented_out = !b->commented_out;
+    if (b->commented_out) b->commented_through = false;
+    cmd.after_block_visuals.emplace_back(id, *b);
+  }
+  if (!cmd.block_visuals.empty()) {
+    PushEditPayload(std::move(cmd), QStringLiteral("Comment Out"));
+    update();
+  }
+}
+
+void CanvasWidget::ToggleCommentThroughSelection() {
+  if (selected_blocks_.empty()) return;
+  const auto& blocks = ActiveView().all_blocks();
+  EditPayload cmd;
+  cmd.kind = EditPayload::Kind::kFormatBlocks;
+  for (localroute::Id id : selected_blocks_) {
+    const auto bit = blocks.find(id);
+    CanvasBlockState* b = canvas_model_.FindBlock(id);
+    if (bit == blocks.end() || !b) continue;
+    int in_cnt = 0;
+    int out_cnt = 0;
+    for (const localroute::Pin& p : bit->second.pins) {
+      if (IsInputPinSide(ClassifyPinSide(p))) ++in_cnt;
+      else ++out_cnt;
+    }
+    // Spec §3.1: Comment Through requires equal input & output port counts;
+    // mixed selections silently skip unsupported blocks (R2023a+).
+    if (in_cnt == 0 || in_cnt != out_cnt) continue;
+    cmd.block_visuals.emplace_back(id, *b);
+    b->commented_through = !b->commented_through;
+    if (b->commented_through) b->commented_out = false;
+    cmd.after_block_visuals.emplace_back(id, *b);
+  }
+  if (!cmd.block_visuals.empty()) {
+    PushEditPayload(std::move(cmd), QStringLiteral("Comment Through"));
+    update();
+  }
+}
+
+void CanvasWidget::CreateAreaFromSelection() {
+  if (selected_blocks_.empty()) return;
+  const auto& blocks = ActiveView().all_blocks();
+  localroute::Rect bounds{std::numeric_limits<double>::max(),
+                          std::numeric_limits<double>::max(),
+                          std::numeric_limits<double>::lowest(),
+                          std::numeric_limits<double>::lowest()};
+  bool found = false;
+  for (localroute::Id id : selected_blocks_) {
+    const auto it = blocks.find(id);
+    if (it == blocks.end()) continue;
+    found = true;
+    bounds.l = std::min(bounds.l, it->second.rect.l);
+    bounds.t = std::min(bounds.t, it->second.rect.t);
+    bounds.r = std::max(bounds.r, it->second.rect.r);
+    bounds.b = std::max(bounds.b, it->second.rect.b);
+  }
+  if (!found) return;
+  CanvasAnnotation area;
+  area.id = next_annotation_id_++;
+  area.kind = CanvasAnnotationKind::kArea;
+  area.rect = {bounds.l - 22.0, bounds.t - 32.0, bounds.r + 22.0,
+               bounds.b + 20.0};
+  area.text = "Area";
+  area.z_order = canvas_model_.NextZOrder();
+  EditPayload cmd;
+  cmd.kind = EditPayload::Kind::kModifyAnnotations;
+  cmd.before_annotations = canvas_model_.annotations();
+  canvas_model_.annotations().push_back(std::move(area));
+  cmd.after_annotations = canvas_model_.annotations();
+  PushEditPayload(std::move(cmd), QStringLiteral("Create Area"));
+  update();
+}
+
+void CanvasWidget::CreateSubsystemFromSelection() {
+  if (selected_blocks_.empty()) return;
+  const auto& view = ActiveView();
+  const auto& blocks = view.all_blocks();
+  localroute::Rect bounds{std::numeric_limits<double>::max(),
+                          std::numeric_limits<double>::max(),
+                          std::numeric_limits<double>::lowest(),
+                          std::numeric_limits<double>::lowest()};
+  std::vector<localroute::Block> inner_blocks;
+  std::vector<std::pair<localroute::Id, CanvasBlockState>> inner_visuals;
+  for (localroute::Id id : selected_blocks_) {
+    const auto bit = blocks.find(id);
+    if (bit == blocks.end()) continue;
+    inner_blocks.push_back(bit->second);
+    if (const CanvasBlockState* bv = canvas_model_.FindBlock(id)) {
+      inner_visuals.emplace_back(id, *bv);
+    }
+    bounds.l = std::min(bounds.l, bit->second.rect.l);
+    bounds.t = std::min(bounds.t, bit->second.rect.t);
+    bounds.r = std::max(bounds.r, bit->second.rect.r);
+    bounds.b = std::max(bounds.b, bit->second.rect.b);
+  }
+  if (inner_blocks.empty()) return;
+
+  const QPointF center((bounds.l + bounds.r) * 0.5,
+                       (bounds.t + bounds.b) * 0.5);
+  std::vector<localroute::Conn> ext_in;
+  std::vector<localroute::Conn> ext_out;
+  std::vector<localroute::Conn> internal_conns;
+  for (const auto& kv : view.all_conns()) {
+    const localroute::Conn& c = kv.second;
+    const bool s_in = selected_blocks_.count(c.src) != 0;
+    const bool d_in = selected_blocks_.count(c.dst) != 0;
+    if (s_in && d_in) internal_conns.push_back(c);
+    else if (!s_in && d_in) ext_in.push_back(c);
+    else if (s_in && !d_in) ext_out.push_back(c);
+  }
+
+  // Group into a Subsystem block + saved child page inside undo macro.
+  undo_stack_->beginMacro(QStringLiteral("Create Subsystem"));
+  DeleteSelectionInternal(/*generate_dangling_and_healing=*/false);
+  BlockTemplate sub;
+  sub.name = QStringLiteral("Subsystem");
+  sub.block_name = QStringLiteral("Subsystem");
+  sub.shape = BlockShape::kSubsystem;
+  sub.width = 120.0;
+  sub.height = std::max(72.0, std::max(ext_in.size(), ext_out.size()) * 24.0 + 24.0);
+  sub.left_pins = static_cast<int>(std::max<std::size_t>(1, ext_in.size()));
+  sub.right_pins = static_cast<int>(std::max<std::size_t>(1, ext_out.size()));
+  const localroute::Id sub_id = AddBlockFromTemplate(sub, center);
+
+  for (std::size_t i = 0; i < ext_in.size(); ++i) {
+    AddWire(ext_in[i].src, ext_in[i].sp, sub_id,
+            static_cast<localroute::Id>(100 + i));
+  }
+  for (std::size_t i = 0; i < ext_out.size(); ++i) {
+    AddWire(sub_id, static_cast<localroute::Id>(200 + i), ext_out[i].dst,
+            ext_out[i].dp);
+  }
+
+  // Populate child page snapshot with the grouped inner blocks & wires.
+  auto snap = std::make_unique<PageSnapshot>();
+  snap->router = std::make_unique<localroute::LocalOrthogonalRouter>(
+      ActiveView().config());
+  snap->mode = static_cast<int>(mode_);
+  snap->zoom = 1.0;
+  snap->pan_offset = QPointF(width() * 0.5 - center.x(), height() * 0.5 - center.y());
+  snap->name = "Subsystem";
+  snap->parent_subsystem_id = sub_id;
+  for (const auto& b : inner_blocks) snap->router->AddBlock(b);
+  for (const auto& v : inner_visuals) {
+    snap->model.EnsureBlock(v.first, v.second.name) = v.second;
+  }
+  for (const auto& c : internal_conns) {
+    snap->router->AddConnector(c);
+    snap->model.EnsureSignal(c.id);
+  }
+  snap->router->RouteAllParallel();
+  snap->next_block_id = next_block_id_;
+  snap->next_conn_id = next_conn_id_;
+  snap->next_annotation_id = next_annotation_id_;
+
+  auto undo_snap = std::make_shared<CanvasPageSnapshot>();
+  undo_snap->router = std::make_unique<localroute::LocalOrthogonalRouter>(
+      snap->router->Clone());
+  undo_snap->model = snap->model;
+  undo_snap->mode = snap->mode;
+  undo_snap->zoom = snap->zoom;
+  undo_snap->pan_offset = snap->pan_offset;
+  undo_snap->name = snap->name;
+  undo_snap->parent_subsystem_id = snap->parent_subsystem_id;
+  undo_snap->next_block_id = snap->next_block_id;
+  undo_snap->next_conn_id = snap->next_conn_id;
+  undo_snap->next_annotation_id = snap->next_annotation_id;
+
+  saved_pages_[sub_id] = std::move(snap);
+
+  EditPayload sub_cmd;
+  sub_cmd.kind = EditPayload::Kind::kCreateSubsystem;
+  sub_cmd.subsystem_page_id = sub_id;
+  sub_cmd.subsystem_snapshot = std::move(undo_snap);
+  PushEditPayload(std::move(sub_cmd), QStringLiteral("Save Subsystem Page"));
+
+  selected_blocks_.clear();
+  selected_blocks_.insert(sub_id);
+  reference_block_id_ = sub_id;
+  undo_stack_->endMacro();
+  RefreshAfterIncrementalEdit();
+}
+
+bool CanvasWidget::GetSelectedBlockPorts(localroute::Id* block_id, int* left,
+                                         int* right, int* top,
+                                         int* bottom) const {
+  if (selected_blocks_.size() != 1) return false;
+  const localroute::Id id = *selected_blocks_.begin();
+  const auto& blocks = ActiveView().all_blocks();
+  const auto it = blocks.find(id);
+  if (it == blocks.end()) return false;
+  int l = 0, r = 0, t = 0, b = 0;
+  for (const auto& p : it->second.pins) {
+    switch (ClassifyPinSide(p)) {
+      case PinSide::kLeft: ++l; break;
+      case PinSide::kRight: ++r; break;
+      case PinSide::kTop: ++t; break;
+      case PinSide::kBottom: ++b; break;
+    }
+  }
+  if (block_id) *block_id = id;
+  if (left) *left = l;
+  if (right) *right = r;
+  if (top) *top = t;
+  if (bottom) *bottom = b;
+  return true;
+}
+
+void CanvasWidget::AddAnnotationConnector(localroute::Id ann_id,
+                                          localroute::Id target_block_id,
+                                          localroute::Id target_area_id) {
+  if (ann_id == 0 || (target_block_id == 0 && target_area_id == 0)) return;
+  EditPayload cmd;
+  cmd.kind = EditPayload::Kind::kModifyAnnotations;
+  cmd.before_annotations = canvas_model_.annotations();
+  bool found = false;
+  const auto& all_blocks = ActiveView().all_blocks();
+  for (CanvasAnnotation& ann : canvas_model_.annotations()) {
+    if (ann.id != ann_id) continue;
+    canvas::core::AnnotationConnector conn;
+    conn.id = next_annotation_id_++;
+    conn.target_block_id = target_block_id;
+    conn.target_area_id = target_area_id;
+    if (target_block_id != 0 && all_blocks.count(target_block_id)) {
+      const localroute::Rect& r = all_blocks.at(target_block_id).rect;
+      conn.fallback_point = {(r.l + r.r) * 0.5, (r.t + r.b) * 0.5};
+    } else if (target_area_id != 0) {
+      for (const CanvasAnnotation& a : canvas_model_.annotations()) {
+        if (a.id == target_area_id) {
+          conn.fallback_point = {(a.rect.l + a.rect.r) * 0.5,
+                                 (a.rect.t + a.rect.b) * 0.5};
+          break;
+        }
+      }
+    }
+    ann.connectors.push_back(conn);
+    found = true;
+    break;
+  }
+  if (!found) return;
+  cmd.after_annotations = canvas_model_.annotations();
+  PushEditPayload(std::move(cmd), QStringLiteral("Add Annotation Connector"));
+  update();
+}
+

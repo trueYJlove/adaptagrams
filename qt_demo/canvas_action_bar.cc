@@ -1,0 +1,557 @@
+#include <QApplication>
+#include <QColorDialog>
+#include <QContextMenuEvent>
+#include <QCursor>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
+#include <QFocusEvent>
+#include <QInputDialog>
+#include <QKeyEvent>
+#include <QMenu>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QMoveEvent>
+#include <QNativeGestureEvent>
+#include <QShowEvent>
+#include <QWheelEvent>
+#include <QtGlobal>
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <queue>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+
+#include "canvas/core/config_service.h"
+#include "canvas_cursors.h"
+#include "canvas_geometry.h"
+#include "canvas_widget.h"
+
+using namespace canvas_geometry;
+
+void CanvasWidget::LayoutOverlayWidgets() {
+  if (editor_palette_) {
+    editor_palette_->move(10, std::max(44, (height() - editor_palette_->height()) / 2));
+    editor_palette_->raise();
+  }
+  if (hints_panel_) {
+    hints_panel_->adjustSize();
+    hints_panel_->move(std::max(8, width() - hints_panel_->width() - 12),
+                       std::max(8, height() - hints_panel_->height() - 32));
+    hints_panel_->raise();
+  }
+  if (trace_nav_bar_ && trace_nav_bar_->isVisible()) {
+    trace_nav_bar_->adjustSize();
+    trace_nav_bar_->move(std::max(8, (width() - trace_nav_bar_->width()) / 2),
+                         std::max(8, height() - trace_nav_bar_->height() - 16));
+    trace_nav_bar_->raise();
+  }
+  if (explorer_toggle_pill_) {
+    explorer_toggle_pill_->move(10, 10);
+    explorer_toggle_pill_->raise();
+  }
+  if (browser_toggle_pill_ && explorer_toggle_pill_) {
+    browser_toggle_pill_->move(
+        explorer_toggle_pill_->x() + explorer_toggle_pill_->width() + 6, 10);
+    browser_toggle_pill_->raise();
+  }
+  if (data_badge_pill_) {
+    data_badge_pill_->move(10, std::max(10, height() - data_badge_pill_->height() - 10));
+    data_badge_pill_->raise();
+  }
+  if (perspectives_pill_) {
+    perspectives_pill_->move(
+        std::max(10, width() - perspectives_pill_->width() - 10),
+        std::max(10, height() - perspectives_pill_->height() - 10));
+    perspectives_pill_->raise();
+  }
+  SyncActionBarOverlay();
+}
+
+void CanvasWidget::SetHintsMode(HintsMode mode) {
+  if (hints_panel_) {
+    hints_panel_->SetMode(mode);
+    LayoutOverlayWidgets();
+  }
+}
+
+void CanvasWidget::SyncActionBarOverlay() {
+  if (!action_bar_) return;
+  if (drag_kind_ != DragKind::kNone || selection_mode_) {
+    action_bar_->hide();
+    return;
+  }
+  const auto& view = ActiveView();
+  if (!selected_blocks_.empty()) {
+    QRectF bounds;
+    bool ok = false;
+    for (localroute::Id id : selected_blocks_) {
+      const auto it = view.all_blocks().find(id);
+      if (it == view.all_blocks().end()) continue;
+      const QRectF r(WorldToScreen(QPointF(it->second.rect.l, it->second.rect.t)),
+                     WorldToScreen(QPointF(it->second.rect.r, it->second.rect.b)));
+      bounds = ok ? bounds.united(r.normalized()) : r.normalized();
+      ok = true;
+    }
+    if (!ok) {
+      action_bar_->hide();
+      return;
+    }
+    if (selected_blocks_.size() == 1) {
+      const localroute::Id bid = *selected_blocks_.begin();
+      const CanvasBlockState* vis = canvas_model_.FindBlock(bid);
+      const bool commented = vis && (vis->commented_out || vis->commented_through);
+      const bool name_shown = canvas_model_.BlockShouldShowName(bid, false, true);
+      const bool is_bus =
+          vis && (vis->shape == BlockShape::kInBusElement ||
+                  vis->shape == BlockShape::kOutBusElement);
+      const bool bus_compact = vis && vis->bus_compact_notation;
+      action_bar_->Configure(FloatingActionBarWidget::TargetKind::kSingleBlock,
+                             action_bar_->is_expanded(), commented, name_shown,
+                             is_bus, bus_compact, false);
+    } else {
+      action_bar_->Configure(FloatingActionBarWidget::TargetKind::kMultiSelect,
+                             action_bar_->is_expanded(), false, false, false,
+                             false, false);
+    }
+    const double x = std::clamp(bounds.right() - action_bar_->width(), 8.0,
+                                std::max(8.0, static_cast<double>(width() - action_bar_->width() - 8)));
+    const double y = std::clamp(bounds.top() - action_bar_->height() - ThemeTokens::kActionBarOffsetPx,
+                                8.0, std::max(8.0, static_cast<double>(height() - action_bar_->height() - 8)));
+    action_bar_->move(static_cast<int>(x), static_cast<int>(y));
+    action_bar_->show();
+    action_bar_->raise();
+    return;
+  }
+
+  if (highlighted_conns_.size() == 1) {
+    const localroute::Id cid = *highlighted_conns_.begin();
+    const auto rit = view.all_routes().find(cid);
+    if (rit != view.all_routes().end() && rit->second.points.size() >= 2) {
+      const auto& pts = rit->second.points;
+      const localroute::Point mp = pts[pts.size() / 2];
+      const QPointF sp = WorldToScreen(QPointF(mp.x, mp.y));
+      const CanvasSignalState* sig = canvas_model_.FindSignal(cid);
+      action_bar_->Configure(FloatingActionBarWidget::TargetKind::kSignalLine,
+                             action_bar_->is_expanded(), false, false, false,
+                             false, sig && sig->logged);
+      const double x = std::clamp(sp.x() - action_bar_->width() * 0.5, 8.0,
+                                  std::max(8.0, static_cast<double>(width() - action_bar_->width() - 8)));
+      const double y = std::clamp(sp.y() - action_bar_->height() - 10.0, 8.0,
+                                  std::max(8.0, static_cast<double>(height() - action_bar_->height() - 8)));
+      action_bar_->move(static_cast<int>(x), static_cast<int>(y));
+      action_bar_->show();
+      action_bar_->raise();
+      return;
+    }
+  }
+  if (has_empty_box_cue_ && selected_blocks_.empty() &&
+      highlighted_conns_.empty()) {
+    action_bar_->Configure(FloatingActionBarWidget::TargetKind::kEmptyMarquee,
+                           true, false, false, false, false, false);
+    const QPointF tr = WorldToScreen(
+        QPointF(empty_box_world_rect_.r, empty_box_world_rect_.t));
+    const double x = std::clamp(
+        tr.x() - action_bar_->width(), 8.0,
+        std::max(8.0, static_cast<double>(width() - action_bar_->width() - 8)));
+    const double y = std::clamp(
+        tr.y() - action_bar_->height() - 6.0, 8.0,
+        std::max(8.0, static_cast<double>(height() - action_bar_->height() - 8)));
+    action_bar_->move(static_cast<int>(x), static_cast<int>(y));
+    action_bar_->show();
+    action_bar_->raise();
+    return;
+  }
+  action_bar_->hide();
+}
+
+void CanvasWidget::HandleActionBarCommand(const QString& action_id,
+                                          const QPoint& global_pos) {
+  if (action_id == QStringLiteral("comment_out")) {
+    ToggleCommentOutSelection();
+  } else if (action_id == QStringLiteral("auto_route")) {
+    AutoRouteSelection();
+  } else if (action_id == QStringLiteral("toggle_name") &&
+             selected_blocks_.size() == 1) {
+    const localroute::Id bid = *selected_blocks_.begin();
+    if (CanvasBlockState* b = canvas_model_.FindBlock(bid)) {
+      EditPayload cmd;
+      cmd.kind = EditPayload::Kind::kFormatBlocks;
+      cmd.block_visuals.emplace_back(bid, *b);
+      const bool currently_shown =
+          canvas_model_.BlockShouldShowName(bid, false, true);
+      b->force_show_name = !currently_shown;
+      b->force_hide_name = currently_shown;
+      cmd.after_block_visuals.emplace_back(bid, *b);
+      PushEditPayload(std::move(cmd), QStringLiteral("Toggle Block Name"));
+      SyncActionBarOverlay();
+      update();
+    }
+  } else if (action_id == QStringLiteral("flip_name") &&
+             selected_blocks_.size() == 1) {
+    const localroute::Id bid = *selected_blocks_.begin();
+    if (CanvasBlockState* b = canvas_model_.FindBlock(bid)) {
+      EditPayload cmd;
+      cmd.kind = EditPayload::Kind::kFormatBlocks;
+      cmd.block_visuals.emplace_back(bid, *b);
+      switch (b->name_placement) {
+        case NamePlacement::kBelow:
+          b->name_placement = NamePlacement::kAbove;
+          break;
+        case NamePlacement::kAbove:
+          b->name_placement = NamePlacement::kBelow;
+          break;
+        case NamePlacement::kLeft:
+          b->name_placement = NamePlacement::kRight;
+          break;
+        case NamePlacement::kRight:
+          b->name_placement = NamePlacement::kLeft;
+          break;
+      }
+      cmd.after_block_visuals.emplace_back(bid, *b);
+      PushEditPayload(std::move(cmd), QStringLiteral("Flip Block Name"));
+      SyncActionBarOverlay();
+      update();
+    }
+  } else if (action_id == QStringLiteral("copy_format") &&
+             selected_blocks_.size() == 1) {
+    StartFormatPainter(*selected_blocks_.begin());
+  } else if (action_id == QStringLiteral("related_blocks") &&
+             selected_blocks_.size() == 1) {
+    const localroute::Id bid = *selected_blocks_.begin();
+    const CanvasBlockState* vis = canvas_model_.FindBlock(bid);
+    std::vector<localroute::Id> peers;
+    if (vis && !vis->tag.empty()) {
+      for (const auto& kv : canvas_model_.blocks()) {
+        if (kv.second.tag == vis->tag) {
+          selected_blocks_.insert(kv.first);
+          if (kv.first != bid) peers.push_back(kv.first);
+        }
+      }
+    } else {
+      const auto& view = ActiveView();
+      for (localroute::Id cid : view.adjacent_conns(bid)) {
+        const auto cit = view.all_conns().find(cid);
+        if (cit == view.all_conns().end()) continue;
+        const localroute::Id other =
+            cit->second.src == bid ? cit->second.dst : cit->second.src;
+        if (other != bid && view.all_blocks().count(other)) {
+          selected_blocks_.insert(other);
+          peers.push_back(other);
+        }
+      }
+    }
+    if (!peers.empty()) {
+      std::sort(peers.begin(), peers.end());
+      peers.erase(std::unique(peers.begin(), peers.end()), peers.end());
+      if (related_anchor_block_id_ != bid) {
+        related_anchor_block_id_ = bid;
+        related_jump_index_ = 0;
+      }
+      const localroute::Id target =
+          peers[static_cast<std::size_t>(related_jump_index_) % peers.size()];
+      ++related_jump_index_;
+      const auto& blocks = ActiveView().all_blocks();
+      if (const auto bit = blocks.find(target); bit != blocks.end()) {
+        const localroute::Rect& r = bit->second.rect;
+        PanViewportCenterTo(QPointF((r.l + r.r) * 0.5, (r.t + r.b) * 0.5));
+      }
+    }
+    SyncActionBarOverlay();
+    update();
+    emit SelectionChanged();
+  } else if (action_id == QStringLiteral("create_area_from_marquee") &&
+             has_empty_box_cue_) {
+    CanvasAnnotation area;
+    area.id = next_annotation_id_++;
+    area.kind = CanvasAnnotationKind::kArea;
+    area.rect = {empty_box_world_rect_.l, empty_box_world_rect_.t,
+                 std::max(empty_box_world_rect_.l + 40.0,
+                          empty_box_world_rect_.r),
+                 std::max(empty_box_world_rect_.t + 32.0,
+                          empty_box_world_rect_.b)};
+    area.text = "Area";
+    area.z_order = canvas_model_.NextZOrder();
+    has_empty_box_cue_ = false;
+    EditPayload cmd;
+    cmd.kind = EditPayload::Kind::kModifyAnnotations;
+    cmd.before_annotations = canvas_model_.annotations();
+    canvas_model_.annotations().push_back(std::move(area));
+    cmd.after_annotations = canvas_model_.annotations();
+    PushEditPayload(std::move(cmd), QStringLiteral("Create Area"));
+    SyncActionBarOverlay();
+    update();
+  } else if (action_id == QStringLiteral("create_subsystem_from_marquee") &&
+             has_empty_box_cue_) {
+    const QPointF center(
+        (empty_box_world_rect_.l + empty_box_world_rect_.r) * 0.5,
+        (empty_box_world_rect_.t + empty_box_world_rect_.b) * 0.5);
+    has_empty_box_cue_ = false;
+    BlockTemplate subsystem;
+    subsystem.name = QStringLiteral("Subsystem");
+    subsystem.block_name = subsystem.name;
+    subsystem.width = 120.0;
+    subsystem.height = 72.0;
+    subsystem.left_pins = 1;
+    subsystem.right_pins = 1;
+    subsystem.shape = BlockShape::kSubsystem;
+    (void)AddBlockFromTemplate(subsystem, center);
+    SyncActionBarOverlay();
+    update();
+  } else if (action_id == QStringLiteral("toggle_bus_notation") &&
+             selected_blocks_.size() == 1) {
+    const localroute::Id bid = *selected_blocks_.begin();
+    if (CanvasBlockState* b = canvas_model_.FindBlock(bid)) {
+      b->bus_compact_notation = !b->bus_compact_notation;
+      SyncActionBarOverlay();
+      update();
+    }
+  } else if (action_id == QStringLiteral("create_subsystem")) {
+    CreateSubsystemFromSelection();
+  } else if (action_id == QStringLiteral("create_area")) {
+    CreateAreaFromSelection();
+  } else if (action_id == QStringLiteral("create_bus")) {
+    // Wrap multi-selection right outputs into a Mux/Bus Creator block.
+    if (!selected_blocks_.empty()) {
+      double max_r = std::numeric_limits<double>::lowest();
+      double sum_y = 0.0;
+      int cnt = 0;
+      for (localroute::Id id : selected_blocks_) {
+        if (ActiveView().all_blocks().count(id)) {
+          const auto& r = ActiveView().block(id).rect;
+          max_r = std::max(max_r, r.r);
+          sum_y += (r.t + r.b) * 0.5;
+          ++cnt;
+        }
+      }
+      if (cnt > 0) {
+        BlockTemplate bus;
+        bus.name = QStringLiteral("Bus Creator");
+        bus.block_name = bus.name;
+        bus.shape = BlockShape::kNarrowBar;
+        bus.width = ThemeTokens::kMuxBarWorldWidthPx;
+        bus.height = std::max(48.0, cnt * 24.0);
+        bus.left_pins = cnt;
+        bus.right_pins = 1;
+        AddBlockFromTemplate(bus, QPointF(max_r + 80.0, sum_y / cnt));
+      }
+    }
+  } else if (action_id == QStringLiteral("align_menu")) {
+    QMenu menu(this);
+    QAction* al = menu.addAction("Align Left");
+    QAction* ac = menu.addAction("Align Center");
+    QAction* ar = menu.addAction("Align Right");
+    QAction* at = menu.addAction("Align Top");
+    QAction* am = menu.addAction("Align Middle");
+    QAction* ab = menu.addAction("Align Bottom");
+    menu.addSeparator();
+    QAction* dh = menu.addAction("Distribute Horizontally");
+    QAction* dv = menu.addAction("Distribute Vertically");
+    dh->setEnabled(selected_blocks_.size() > 2);
+    dv->setEnabled(selected_blocks_.size() > 2);
+    menu.addSeparator();
+    QAction* mw = menu.addAction("Match Width");
+    QAction* mh = menu.addAction("Match Height");
+    QAction* mb = menu.addAction("Match Both");
+    QAction* c = menu.exec(global_pos);
+    if (c == al) AlignSelection(0);
+    else if (c == ac) AlignSelection(1);
+    else if (c == ar) AlignSelection(2);
+    else if (c == at) AlignSelection(3);
+    else if (c == am) AlignSelection(4);
+    else if (c == ab) AlignSelection(5);
+    else if (c == dh) DistributeSelection(true);
+    else if (c == dv) DistributeSelection(false);
+    else if (c == mw) MatchSizeSelection(true, false);
+    else if (c == mh) MatchSizeSelection(false, true);
+    else if (c == mb) MatchSizeSelection(true, true);
+  } else if (action_id == QStringLiteral("trace_source") &&
+             highlighted_conns_.size() == 1) {
+    StartSignalTrace(*highlighted_conns_.begin(), true);
+  } else if (action_id == QStringLiteral("trace_dest") &&
+             highlighted_conns_.size() == 1) {
+    StartSignalTrace(*highlighted_conns_.begin(), false);
+  } else if (action_id == QStringLiteral("convert_goto_from") &&
+             highlighted_conns_.size() == 1) {
+    ConvertWireToGotoFrom(*highlighted_conns_.begin());
+  } else if (action_id == QStringLiteral("toggle_log") &&
+             highlighted_conns_.size() == 1) {
+    const localroute::Id cid = *highlighted_conns_.begin();
+    EditPayload cmd;
+    cmd.kind = EditPayload::Kind::kModifyRoutes;
+    CanvasSignalState& s = canvas_model_.EnsureSignal(cid);
+    cmd.signal_visuals.emplace_back(cid, s);
+    s.logged = !s.logged;
+    cmd.added_signal_visuals.emplace_back(cid, s);
+    PushEditPayload(std::move(cmd), QStringLiteral("Toggle Signal Logging"));
+    if (s.logged) compilation_visual_preview_enabled_ = true;
+    SyncActionBarOverlay();
+    update();
+  }
+}
+
+void CanvasWidget::StartFormatPainter(localroute::Id source_block_id) {
+  const CanvasBlockState* src = canvas_model_.FindBlock(source_block_id);
+  if (!src) return;
+  format_painter_active_ = true;
+  format_painter_source_ = *src;
+  setCursor(canvas_cursors::PaintbrushCursor());
+  update();
+}
+
+void CanvasWidget::ApplyFormatPainterToBlock(localroute::Id target_block_id) {
+  CanvasBlockState* dst = canvas_model_.FindBlock(target_block_id);
+  if (!dst) return;
+  EditPayload cmd;
+  cmd.kind = EditPayload::Kind::kFormatBlocks;
+  cmd.block_visuals.emplace_back(target_block_id, *dst);
+  dst->foreground_color = format_painter_source_.foreground_color;
+  dst->fill_color = format_painter_source_.fill_color;
+  dst->shadow_enabled = format_painter_source_.shadow_enabled;
+  dst->show_shadow_accent = format_painter_source_.show_shadow_accent;
+  dst->font_family = format_painter_source_.font_family;
+  dst->font_size = format_painter_source_.font_size;
+  cmd.after_block_visuals.emplace_back(target_block_id, *dst);
+  PushEditPayload(std::move(cmd), QStringLiteral("Apply Formatting"));
+  update();
+}
+
+void CanvasWidget::ExitFormatPainter() {
+  if (!format_painter_active_) return;
+  format_painter_active_ = false;
+  setCursor(Qt::ArrowCursor);
+  update();
+}
+
+void CanvasWidget::StartSignalTrace(localroute::Id conn_id, bool to_source) {
+  const auto& view = ActiveView();
+  if (!view.all_conns().count(conn_id)) return;
+  trace_state_ = TraceState{};
+  trace_state_.active = true;
+  trace_state_.trace_to_source = to_source;
+  trace_state_.anchor_conn = conn_id;
+
+  std::queue<localroute::Id> q;
+  q.push(conn_id);
+  while (!q.empty()) {
+    const localroute::Id cur = q.front();
+    q.pop();
+    if (!trace_state_.traced_conns.insert(cur).second) continue;
+    const auto cit = view.all_conns().find(cur);
+    if (cit == view.all_conns().end()) continue;
+    const localroute::Id blk_id = to_source ? cit->second.src : cit->second.dst;
+    trace_state_.traced_blocks.insert(blk_id);
+    for (localroute::Id adj : view.adjacent_conns(blk_id)) {
+      const auto acit = view.all_conns().find(adj);
+      if (acit == view.all_conns().end()) continue;
+      const bool next_hop = to_source ? (acit->second.dst == blk_id)
+                                      : (acit->second.src == blk_id);
+      if (next_hop && !trace_state_.traced_conns.count(adj)) {
+        if (q.empty()) {
+          q.push(adj);
+        } else {
+          trace_state_.candidate_conns.push_back(adj);
+        }
+      }
+    }
+  }
+  SetHintsMode(HintsMode::kSignalTracing);
+  if (trace_nav_bar_) {
+    trace_nav_bar_->SetInfo(
+        to_source ? QStringLiteral("Trace to Source")
+                  : QStringLiteral("Trace to Destination"),
+        trace_state_.active_candidate_idx,
+        static_cast<int>(trace_state_.candidate_conns.size()));
+    trace_nav_bar_->show();
+    LayoutOverlayWidgets();
+  }
+  update();
+}
+
+void CanvasWidget::StepSignalTrace(bool forward) {
+  if (!trace_state_.active) return;
+  const auto& view = ActiveView();
+  const auto cit = view.all_conns().find(trace_state_.anchor_conn);
+  if (cit == view.all_conns().end()) return;
+  const localroute::Id blk = forward ? cit->second.dst : cit->second.src;
+  for (localroute::Id adj : view.adjacent_conns(blk)) {
+    const auto acit = view.all_conns().find(adj);
+    if (acit == view.all_conns().end()) continue;
+    if ((forward && acit->second.src == blk) ||
+        (!forward && acit->second.dst == blk)) {
+      StartSignalTrace(adj, !forward);
+      return;
+    }
+  }
+}
+
+void CanvasWidget::CycleTraceCandidate(int delta) {
+  if (!trace_state_.active || trace_state_.candidate_conns.empty()) return;
+  const int n = static_cast<int>(trace_state_.candidate_conns.size());
+  trace_state_.active_candidate_idx =
+      (trace_state_.active_candidate_idx + delta % n + n) % n;
+  if (trace_nav_bar_) {
+    trace_nav_bar_->SetInfo(
+        trace_state_.trace_to_source ? QStringLiteral("Trace to Source")
+                                     : QStringLiteral("Trace to Destination"),
+        trace_state_.active_candidate_idx, n);
+  }
+  update();
+}
+
+void CanvasWidget::ClearSignalTrace() {
+  if (!trace_state_.active) return;
+  trace_state_ = TraceState{};
+  if (trace_nav_bar_) trace_nav_bar_->hide();
+  SetHintsMode(selection_mode_ ? HintsMode::kKeyboardSelection
+                               : HintsMode::kMovement);
+  update();
+}
+
+void CanvasWidget::ConvertWireToGotoFrom(localroute::Id conn_id) {
+  const auto& view = ActiveView();
+  const auto cit = view.all_conns().find(conn_id);
+  if (cit == view.all_conns().end()) return;
+  const localroute::Conn orig = cit->second;
+  const localroute::Point a = PinPos(view.block(orig.src), orig.sp);
+  const localroute::Point b = PinPos(view.block(orig.dst), orig.dp);
+  const std::string tag = "tag_" + std::to_string(conn_id);
+
+  undo_stack_->beginMacro(QStringLiteral("Convert to Goto & From"));
+  highlighted_conns_.clear();
+  highlighted_conns_.insert(conn_id);
+  DeleteSelection();
+  canvas_model_.ClearHealingPrompts();
+
+  BlockTemplate go;
+  go.name = QStringLiteral("Goto");
+  go.block_name = QStringLiteral("Goto");
+  go.shape = BlockShape::kGoto;
+  go.width = 74.0;
+  go.height = 34.0;
+  go.left_pins = 1;
+  go.right_pins = 0;
+  go.main_parameter = QString::fromStdString(tag);
+  const localroute::Id gid = AddBlockFromTemplate(go, QPointF(a.x + 65.0, a.y));
+  if (CanvasBlockState* gv = canvas_model_.FindBlock(gid)) gv->tag = tag;
+
+  BlockTemplate fr;
+  fr.name = QStringLiteral("From");
+  fr.block_name = QStringLiteral("From");
+  fr.shape = BlockShape::kFrom;
+  fr.width = 74.0;
+  fr.height = 34.0;
+  fr.left_pins = 0;
+  fr.right_pins = 1;
+  fr.main_parameter = QString::fromStdString(tag);
+  const localroute::Id fid = AddBlockFromTemplate(fr, QPointF(b.x - 65.0, b.y));
+  if (CanvasBlockState* fv = canvas_model_.FindBlock(fid)) fv->tag = tag;
+
+  AddWire(orig.src, orig.sp, gid, 100);
+  AddWire(fid, 200, orig.dst, orig.dp);
+  undo_stack_->endMacro();
+}
+

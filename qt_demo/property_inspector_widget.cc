@@ -16,22 +16,13 @@ void PopulateSampleTimeItems(QComboBox* combo) {
   const struct {
     const char* code;
     const char* label;
-  } kRates[] = {
-      {"", "Inherited (自动)"},
-      {"Cont", "Cont — Continuous"},
-      {"FiM", "FiM — Fixed in Minor"},
-      {"D1", "D1 — Discrete 1 (0.01s)"},
-      {"D2", "D2 — Discrete 2 (0.02s)"},
-      {"D3", "D3 — Discrete 3 (0.05s)"},
-      {"D4", "D4 — Discrete 4 (0.1s)"},
-      {"D5", "D5 — Discrete 5 (0.2s)"},
-      {"Inf", "Inf — Constant"},
-      {"A1", "A1 — Asynchronous"},
-      {"IE", "IE — Init/Term/Reset"},
-      {"M1", "M1 — Multirate"},
-      {"U1", "U1 — Union Rate"},
-      {"Trig", "Trig — Triggered"},
-  };
+  } kRates[] = {{"", "Inherited (自动)"},     {"Cont", "Cont — Continuous"},
+                {"FiM", "FiM — Fixed in Minor"}, {"D1", "D1 — Discrete 1 (0.01s)"},
+                {"D2", "D2 — Discrete 2 (0.02s)"}, {"D3", "D3 — Discrete 3 (0.05s)"},
+                {"D4", "D4 — Discrete 4 (0.1s)"},  {"D5", "D5 — Discrete 5 (0.2s)"},
+                {"Inf", "Inf — Constant"},     {"A1", "A1 — Asynchronous"},
+                {"IE", "IE — Init/Term/Reset"}, {"M1", "M1 — Multirate"},
+                {"U1", "U1 — Union Rate"},     {"Trig", "Trig — Triggered"}};
   for (const auto& r : kRates) {
     combo->addItem(QString::fromUtf8(r.label), QString::fromUtf8(r.code));
   }
@@ -39,15 +30,17 @@ void PopulateSampleTimeItems(QComboBox* combo) {
 
 void PopulateDomainItems(QComboBox* combo) {
   combo->clear();
-  combo->addItem(QStringLiteral("None"), static_cast<int>(PhysicalDomain::kNone));
-  combo->addItem(QStringLiteral("Electrical (蓝)"),
-                 static_cast<int>(PhysicalDomain::kElectrical));
-  combo->addItem(QStringLiteral("Mechanical (绿)"),
-                 static_cast<int>(PhysicalDomain::kMechanical));
-  combo->addItem(QStringLiteral("Thermal (橙)"),
-                 static_cast<int>(PhysicalDomain::kThermal));
-  combo->addItem(QStringLiteral("Two-Phase (青)"),
-                 static_cast<int>(PhysicalDomain::kTwoPhase));
+  const struct {
+    PhysicalDomain d;
+    const char* label;
+  } kDomains[] = {{PhysicalDomain::kNone, "None"},
+                  {PhysicalDomain::kElectrical, "Electrical (蓝)"},
+                  {PhysicalDomain::kMechanical, "Mechanical (绿)"},
+                  {PhysicalDomain::kThermal, "Thermal (橙)"},
+                  {PhysicalDomain::kTwoPhase, "Two-Phase (青)"}};
+  for (const auto& d : kDomains) {
+    combo->addItem(QString::fromUtf8(d.label), static_cast<int>(d.d));
+  }
 }
 
 QGroupBox* MakeInspectorGroup(const QString& title, QWidget* parent) {
@@ -435,18 +428,12 @@ void PropertyInspectorWidget::BuildSignalPage(QWidget* page) {
   } kPvStates[] = {
       {PortValueState::kNone, "None (Value Text)"},
       {PortValueState::kNoData, "no data yet"},
-      {PortValueState::kGround, "ground"},
-      {PortValueState::kAction, "action"},
-      {PortValueState::kFunctionCall, "fcn-call"},
-      {PortValueState::kNotADataSignal, "not a data signal"},
-      {PortValueState::kMatrix, "[m×n] Matrix"},
-      {PortValueState::kEllipsis, "..."},
-      {PortValueState::kClickToAddSignals, "click to add signals"},
-      {PortValueState::kEmpty, "(empty)"},
-      {PortValueState::kInaccessible, "inaccessible"},
-      {PortValueState::kNotUsed, "not used"},
-      {PortValueState::kRemoved, "removed"},
-      {PortValueState::kOptimized, "optimized"},
+      {PortValueState::kGround, "ground"},        {PortValueState::kAction, "action"},
+      {PortValueState::kFunctionCall, "fcn-call"}, {PortValueState::kNotADataSignal, "not a data signal"},
+      {PortValueState::kMatrix, "[m×n] Matrix"}, {PortValueState::kEllipsis, "..."},
+      {PortValueState::kClickToAddSignals, "click to add signals"}, {PortValueState::kEmpty, "(empty)"},
+      {PortValueState::kInaccessible, "inaccessible"}, {PortValueState::kNotUsed, "not used"},
+      {PortValueState::kRemoved, "removed"},      {PortValueState::kOptimized, "optimized"},
       {PortValueState::kUnavailable, "unavailable"},
   };
   for (const auto& s : kPvStates) {

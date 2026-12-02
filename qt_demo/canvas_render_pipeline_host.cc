@@ -1,0 +1,603 @@
+#include <QFontMetricsF>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPolygonF>
+#include <QTextDocument>
+#include <QtGlobal>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <utility>
+
+#include "canvas/render/render_passes.h"
+#include "canvas_geometry.h"
+#include "canvas_render_helpers.h"
+#include "canvas_widget.h"
+
+using namespace canvas_geometry;
+
+namespace canvas_render_internal {
+
+void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
+                    const CanvasBlockState* visual, const ThemeConfig& theme) {
+  switch (shape) {
+    case BlockShape::kPill: {
+      const double rad = std::min(rect.height(), rect.width()) * 0.5;
+      painter->drawRoundedRect(rect, rad, rad);
+      break;
+    }
+    case BlockShape::kGainTriangle:
+      painter->drawPolygon(GainTrianglePolygon(rect));
+      break;
+    case BlockShape::kSumCircle:
+      painter->drawEllipse(rect);
+      break;
+    case BlockShape::kNarrowBar: {
+      painter->save();
+      painter->setPen(Qt::NoPen);
+      painter->setBrush(visual && visual->foreground_color != 0
+                            ? TokenColor(visual->foreground_color)
+                            : TokenColor(theme.block_border));
+      painter->drawRect(
+          QRectF(rect.center().x() - theme.mux_bar_world_width_px * 0.5,
+                 rect.top(), theme.mux_bar_world_width_px, rect.height()));
+      painter->restore();
+      break;
+    }
+    case BlockShape::kModelReference: {
+      painter->drawRect(rect);
+      const QRectF inner = rect.adjusted(3.0, 3.0, -3.0, -3.0);
+      if (inner.width() > 6.0 && inner.height() > 6.0) {
+        painter->save();
+        QPen inner_pen(painter->pen().color(),
+                       std::max(0.7, painter->pen().widthF() * 0.75));
+        painter->setPen(inner_pen);
+        painter->setBrush(Qt::NoBrush);
+        painter->drawRect(inner);
+        painter->restore();
+      }
+      break;
+    }
+    case BlockShape::kInBusElement:
+    case BlockShape::kOutBusElement: {
+      const double rad = visual && visual->bus_compact_notation ? 6.0 : 2.0;
+      painter->drawRoundedRect(rect, rad, rad);
+      const QColor tab_color = visual ? TokenColor(visual->bus_port_color)
+                                      : TokenColor(theme.reference);
+      const double tab_w = 6.0;
+      const QRectF tab =
+          shape == BlockShape::kInBusElement
+              ? QRectF(rect.left(), rect.top(), tab_w, rect.height())
+              : QRectF(rect.right() - tab_w, rect.top(), tab_w, rect.height());
+      painter->save();
+      painter->setPen(Qt::NoPen);
+      painter->setBrush(tab_color);
+      painter->drawRect(tab);
+      painter->restore();
+      break;
+    }
+    case BlockShape::kSubsystem:
+    case BlockShape::kGoto:
+    case BlockShape::kFrom:
+    case BlockShape::kStandardRect:
+    case BlockShape::kSumRect:
+      painter->drawRect(rect);
+      break;
+  }
+}
+
+void DrawOrientedBlockShape(QPainter* painter, BlockShape shape,
+                            const QRectF& rect, const CanvasBlockState* visual,
+                            bool crisp_1px, const ThemeConfig& theme) {
+  const int turns = visual ? (visual->quarter_turns % 4 + 4) % 4 : 0;
+  const bool flipped = visual && visual->flipped;
+  if (turns == 0 && !flipped) {
+    const QRectF target =
+        (crisp_1px && shape != BlockShape::kGainTriangle &&
+         shape != BlockShape::kSumCircle && shape != BlockShape::kPill &&
+         shape != BlockShape::kNarrowBar)
+            ? CrispRect(rect)
+            : rect;
+    DrawBlockShape(painter, shape, target, visual, theme);
+    return;
+  }
+  painter->save();
+  painter->translate(rect.center());
+  painter->rotate(turns * 90.0);
+  if (flipped) {
+    painter->scale(-1.0, 1.0);
+  }
+  const bool odd_turn = turns % 2 != 0;
+  const double local_w = odd_turn ? rect.height() : rect.width();
+  const double local_h = odd_turn ? rect.width() : rect.height();
+  DrawBlockShape(painter, shape,
+                 QRectF(-local_w * 0.5, -local_h * 0.5, local_w, local_h),
+                 visual, theme);
+  painter->restore();
+}
+
+QPixmap BuildContentPreviewPixmap(const CanvasBlockState& state, double dpr,
+                                  const ThemeConfig& theme) {
+  const double safe_dpr = std::max(1.0, dpr);
+  QPixmap pixmap(static_cast<int>(std::ceil(112.0 * safe_dpr)),
+                 static_cast<int>(std::ceil(64.0 * safe_dpr)));
+  pixmap.setDevicePixelRatio(safe_dpr);
+  pixmap.fill(Qt::transparent);
+  QPainter painter(&pixmap);
+  painter.setRenderHint(QPainter::Antialiasing, true);
+  if (!state.content_preview_wires.empty()) {
+    painter.setPen(QPen(QColor(80, 90, 105), 1.0));
+    for (const auto& w : state.content_preview_wires) {
+      painter.drawLine(QPointF(w.first.x * 112.0, w.first.y * 64.0),
+                       QPointF(w.second.x * 112.0, w.second.y * 64.0));
+    }
+  } else {
+    painter.setPen(QPen(QColor(90, 100, 115), 1.0));
+    painter.drawLine(QPointF(6.0, 32.0), QPointF(106.0, 32.0));
+  }
+  painter.setPen(QPen(QColor(45, 55, 70), 1.1));
+  painter.setBrush(QColor(255, 255, 255, 235));
+  if (state.content_preview.empty()) {
+    painter.drawRect(QRectF(20.0, 18.0, 24.0, 28.0));
+    painter.drawRect(QRectF(68.0, 18.0, 24.0, 28.0));
+  } else {
+    for (const PreviewBlock& node : state.content_preview) {
+      const QRectF r(node.x * 112.0, node.y * 64.0,
+                     std::max(4.0, node.width * 112.0),
+                     std::max(4.0, node.height * 64.0));
+      DrawBlockShape(&painter, node.shape, r, nullptr, theme);
+    }
+  }
+  return pixmap;
+}
+
+localroute::Point RoutePointAtFraction(
+    const std::vector<localroute::Point>& points, double frac) {
+  if (points.empty()) return {0.0, 0.0};
+  if (points.size() == 1) return points.front();
+  double total = 0.0;
+  for (std::size_t i = 1; i < points.size(); ++i) {
+    total += std::hypot(points[i].x - points[i - 1].x,
+                        points[i].y - points[i - 1].y);
+  }
+  double target = total * std::clamp(frac, 0.05, 0.95);
+  for (std::size_t i = 1; i < points.size(); ++i) {
+    const double dx = points[i].x - points[i - 1].x;
+    const double dy = points[i].y - points[i - 1].y;
+    const double len = std::hypot(dx, dy);
+    if (target <= len && len > 1e-9) {
+      const double t = target / len;
+      return {points[i - 1].x + dx * t, points[i - 1].y + dy * t};
+    }
+    target -= len;
+  }
+  return points.back();
+}
+
+CanvasSignalState ResolveRenderSignal(const CanvasModel& model,
+                                      localroute::Id cid,
+                                      bool compilation_preview) {
+  CanvasSignalState out;
+  if (const CanvasSignalState* s = model.FindSignal(cid)) {
+    out = *s;
+  }
+  if (compilation_preview) {
+    constexpr std::array<PhysicalDomain, 4> kDomains = {
+        PhysicalDomain::kElectrical, PhysicalDomain::kMechanical,
+        PhysicalDomain::kThermal, PhysicalDomain::kTwoPhase};
+    constexpr std::array<const char*, 7> kSampleTimes = {
+        "Cont", "D1", "FiM", "Inf", "A1", "U#", "N/A"};
+    if (out.type == SignalType::kScalar &&
+        out.domain == PhysicalDomain::kNone && out.sample_time.empty() &&
+        !out.logged && !out.test_point &&
+        out.breakpoint == BreakpointState::kNone) {
+      out.type = static_cast<SignalType>(cid % 8);
+      if (out.type == SignalType::kPhysical) {
+        out.domain = kDomains[cid % kDomains.size()];
+      }
+      out.logged = (cid % 5 == 0);
+      out.test_point = (cid % 7 == 0);
+      out.breakpoint = (cid % 11 == 0)
+                           ? BreakpointState::kEnabled
+                           : ((cid % 11 == 1) ? BreakpointState::kDisabled
+                                              : BreakpointState::kNone);
+      out.sample_time = kSampleTimes[cid % kSampleTimes.size()];
+    }
+    out.compiler_preview_state = true;
+  }
+  return out;
+}
+
+QColor SourceBlockFgColor(
+    const CanvasModel& model,
+    const std::unordered_map<localroute::Id, localroute::Conn>& all_conns,
+    localroute::Id cid) {
+  const auto cit = all_conns.find(cid);
+  if (cit == all_conns.end()) return QColor();
+  const CanvasBlockState* src_vis = model.FindBlock(cit->second.src);
+  if (src_vis && src_vis->foreground_color != 0) {
+    return TokenColor(src_vis->foreground_color);
+  }
+  return QColor();
+}
+
+bool IsCompiledCustomWire(
+    const CanvasModel& model,
+    const std::unordered_map<localroute::Id, localroute::Conn>& all_conns,
+    localroute::Id cid, bool compilation_preview) {
+  const CanvasSignalState s =
+      ResolveRenderSignal(model, cid, compilation_preview);
+  if (s.is_diagonal_manual) return true;
+  if (SourceBlockFgColor(model, all_conns, cid).isValid()) return true;
+  if (!compilation_preview) return false;
+  return s.type != SignalType::kScalar;
+}
+
+}  // namespace canvas_render_internal
+
+void CanvasWidget::InitRenderPipeline() {
+  render_pipeline_.ClearPasses();
+  render_pipeline_.AddPass(std::make_unique<canvas::render::GridBackgroundPass>());
+
+  auto apply_world = [](QPainter& p,
+                        const canvas::render::RenderSceneSnapshot& scene) {
+    p.translate(scene.camera.pan_x(), scene.camera.pan_y());
+    p.scale(scene.camera.zoom(), scene.camera.zoom());
+  };
+
+  render_pipeline_.AddPass(std::make_unique<canvas::render::CallbackRenderPass>(
+      "CanvasAreaPass", 1,
+      [this, apply_world](QPainter& p,
+                          const canvas::render::RenderSceneSnapshot& scene) {
+        apply_world(p, scene);
+        DrawLayer1Areas(&p, scene.camera.VisibleWorldRect());
+      }));
+  render_pipeline_.AddPass(std::make_unique<canvas::render::CallbackRenderPass>(
+      "CanvasSignalPass", 2,
+      [this, apply_world](QPainter& p,
+                          const canvas::render::RenderSceneSnapshot& scene) {
+        apply_world(p, scene);
+        DrawLayer2Signals(&p, scene.camera.VisibleWorldRect());
+      }));
+  render_pipeline_.AddPass(std::make_unique<canvas::render::CallbackRenderPass>(
+      "CanvasBlockPass", 3,
+      [this, apply_world](QPainter& p,
+                          const canvas::render::RenderSceneSnapshot& scene) {
+        apply_world(p, scene);
+        const localroute::Rect vp = scene.camera.VisibleWorldRect();
+        DrawLayer3BlocksAndAnnotations(&p, vp);
+        DrawTraceModeOverlay(&p, vp);
+      }));
+  render_pipeline_.AddPass(std::make_unique<canvas::render::CallbackRenderPass>(
+      "CanvasPreviewPass", 4,
+      [this, apply_world](QPainter& p,
+                          const canvas::render::RenderSceneSnapshot& scene) {
+        apply_world(p, scene);
+        DrawLayer4Previews(&p);
+      }));
+  render_pipeline_.AddPass(std::make_unique<canvas::render::CallbackRenderPass>(
+      "CanvasScreenOverlayPass", 5,
+      [this](QPainter& p, const canvas::render::RenderSceneSnapshot&) {
+        DrawLayer5ScreenOverlays(&p);
+        if (hud_visible_) {
+          DrawHud(&p);
+        }
+      }));
+}
+
+void CanvasWidget::DrawTraceModeOverlay(QPainter* painter,
+                                        const localroute::Rect& vp) {
+  if (!trace_state_.active) {
+    return;
+  }
+  using canvas_render_internal::DrawOrientedBlockShape;
+  using canvas_render_internal::TokenColor;
+
+  painter->save();
+  painter->resetTransform();
+  painter->fillRect(rect(), TokenColor(theme_config_.trace_dim_veil));
+  painter->restore();
+
+  const auto& view = ActiveView();
+  const auto& routes = view.all_routes();
+  const auto& blocks = view.all_blocks();
+  const double inv_zoom = 1.0 / std::max(zoom_, 0.05);
+
+  auto draw_traced_wire_set = [&](const std::unordered_set<localroute::Id>& set,
+                                  const QColor& band_col, double band_px) {
+    if (set.empty()) return;
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    QPen band_pen(band_col, band_px * inv_zoom, Qt::SolidLine, Qt::RoundCap,
+                  Qt::RoundJoin);
+    QPen core_pen(TokenColor(theme_config_.block_border), 1.4);
+    core_pen.setCosmetic(true);
+    for (localroute::Id cid : set) {
+      const auto rit = routes.find(cid);
+      if (rit == routes.end() || rit->second.points.size() < 2) continue;
+      QPolygonF poly;
+      poly.reserve(static_cast<int>(rit->second.points.size()));
+      for (const auto& pt : rit->second.points) poly << QPointF(pt.x, pt.y);
+      painter->setPen(band_pen);
+      painter->drawPolyline(poly);
+      painter->setPen(core_pen);
+      painter->drawPolyline(poly);
+    }
+    painter->restore();
+  };
+
+  draw_traced_wire_set(trace_state_.traced_conns,
+                       TokenColor(theme_config_.trace_path), 5.0);
+  draw_traced_wire_set(trace_state_.custom_conns,
+                       TokenColor(theme_config_.trace_custom), 5.0);
+  if (!trace_state_.candidate_conns.empty()) {
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    for (int i = 0; i < static_cast<int>(trace_state_.candidate_conns.size());
+         ++i) {
+      const localroute::Id cid =
+          trace_state_.candidate_conns[static_cast<std::size_t>(i)];
+      const auto rit = routes.find(cid);
+      if (rit == routes.end() || rit->second.points.size() < 2) continue;
+      QColor c = TokenColor(theme_config_.trace_candidate);
+      if (i == trace_state_.active_candidate_idx) c = c.lighter(115);
+      QPen band_pen(
+          c, (i == trace_state_.active_candidate_idx ? 6.0 : 4.0) * inv_zoom,
+          Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+      QPen core_pen(TokenColor(theme_config_.block_border), 1.4);
+      core_pen.setCosmetic(true);
+      QPolygonF poly;
+      for (const auto& pt : rit->second.points) poly << QPointF(pt.x, pt.y);
+      painter->setPen(band_pen);
+      painter->drawPolyline(poly);
+      painter->setPen(core_pen);
+      painter->drawPolyline(poly);
+    }
+    painter->restore();
+  }
+
+  if (!trace_state_.traced_blocks.empty()) {
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    const double bw = std::max(theme_config_.block_border_world_px, inv_zoom);
+    for (localroute::Id bid : trace_state_.traced_blocks) {
+      const auto bit = blocks.find(bid);
+      if (bit == blocks.end() || !bit->second.rect.Intersects(vp)) continue;
+      const localroute::Rect& br = bit->second.rect;
+      const QRectF r(br.l, br.t, br.r - br.l, br.b - br.t);
+      const CanvasBlockState* visual = canvas_model_.FindBlock(bid);
+      const BlockShape shape =
+          visual ? visual->shape : BlockShape::kStandardRect;
+      painter->setPen(QPen(TokenColor(theme_config_.trace_path), 4.0 * inv_zoom));
+      painter->setBrush(Qt::NoBrush);
+      DrawOrientedBlockShape(painter, shape, r.adjusted(-2.0, -2.0, 2.0, 2.0),
+                             visual, false, theme_config_);
+      painter->setPen(QPen(TokenColor(theme_config_.block_border), bw));
+      painter->setBrush(visual && visual->fill_color != 0
+                            ? QBrush(TokenColor(visual->fill_color))
+                            : QBrush(TokenColor(theme_config_.block_fill)));
+      DrawOrientedBlockShape(painter, shape, r, visual, false, theme_config_);
+      if (visual && !visual->name.empty() &&
+          zoom_ * 10.0 >= theme_config_.text_lod_screen_px) {
+        painter->setPen(TokenColor(theme_config_.block_border));
+        painter->drawText(r.adjusted(4.0, 2.0, -4.0, -2.0), Qt::AlignCenter,
+                          QString::fromUtf8(visual->name.c_str()));
+      }
+    }
+    painter->restore();
+  }
+}
+
+void CanvasWidget::DrawLayer3Annotations(QPainter* painter,
+                                         const localroute::Rect& vp) {
+  using canvas_render_internal::TokenColor;
+  const auto& view = ActiveView();
+  const double inv_zoom = 1.0 / std::max(zoom_, 0.05);
+  std::vector<const CanvasAnnotation*> annotations;
+  for (const CanvasAnnotation& a : canvas_model_.annotations()) {
+    if (a.kind != CanvasAnnotationKind::kArea && a.rect.Intersects(vp)) {
+      annotations.push_back(&a);
+    }
+  }
+  if (annotations.empty()) {
+    return;
+  }
+  std::stable_sort(annotations.begin(), annotations.end(),
+                   [](const CanvasAnnotation* a, const CanvasAnnotation* b) {
+                     return a->z_order < b->z_order;
+                   });
+  for (const CanvasAnnotation* annotation : annotations) {
+    for (const canvas::core::AnnotationConnector& conn :
+         annotation->connectors) {
+      localroute::Point target_pt = conn.fallback_point;
+      if (conn.target_block_id != 0) {
+        if (const auto bit = view.all_blocks().find(conn.target_block_id);
+            bit != view.all_blocks().end()) {
+          target_pt = {(bit->second.rect.l + bit->second.rect.r) * 0.5,
+                       (bit->second.rect.t + bit->second.rect.b) * 0.5};
+        }
+      } else if (conn.target_area_id != 0) {
+        for (const CanvasAnnotation& area_a : canvas_model_.annotations()) {
+          if (area_a.id == conn.target_area_id) {
+            target_pt = {(area_a.rect.l + area_a.rect.r) * 0.5,
+                         (area_a.rect.t + area_a.rect.b) * 0.5};
+            break;
+          }
+        }
+      }
+      const double ax = std::clamp(target_pt.x, annotation->rect.l,
+                                   annotation->rect.r);
+      const double ay = std::clamp(target_pt.y, annotation->rect.t,
+                                   annotation->rect.b);
+      painter->save();
+      QPen cpen(QColor(100, 116, 139), 1.2, Qt::DashLine);
+      cpen.setCosmetic(true);
+      painter->setPen(cpen);
+      painter->drawLine(QPointF(ax, ay), QPointF(target_pt.x, target_pt.y));
+      painter->setPen(Qt::NoPen);
+      painter->setBrush(QColor(100, 116, 139));
+      painter->drawEllipse(QPointF(target_pt.x, target_pt.y), 2.8 * inv_zoom,
+                           2.8 * inv_zoom);
+      painter->restore();
+    }
+
+    painter->save();
+    QFont af(annotation->font_family.empty()
+                 ? QStringLiteral("Arial")
+                 : QString::fromUtf8(annotation->font_family.c_str()),
+             annotation->font_size > 0 ? annotation->font_size : 10);
+    if (!annotation->link_url.empty()) {
+      af.setUnderline(true);
+    }
+    painter->setFont(af);
+    const QRectF r(annotation->rect.l, annotation->rect.t,
+                   annotation->rect.r - annotation->rect.l,
+                   annotation->rect.b - annotation->rect.t);
+    const QColor accent = annotation->color == 0
+                              ? TokenColor(theme_config_.reference)
+                              : TokenColor(annotation->color);
+    const std::string rendered_raw =
+        annotation->tex_enabled
+            ? canvas::core::ExpandTeXSymbols(annotation->text)
+            : annotation->text;
+    const QString display_text = QString::fromUtf8(rendered_raw.c_str());
+
+    auto draw_ann_body = [&]() {
+      const QRectF text_rect = r.adjusted(6.0, 4.0, -6.0, -4.0);
+      if (annotation->rich_text_html) {
+        QTextDocument doc;
+        doc.setDefaultFont(af);
+        doc.setHtml(display_text);
+        doc.setTextWidth(std::max(16.0, text_rect.width()));
+        painter->save();
+        painter->translate(text_rect.topLeft());
+        painter->setClipRect(
+            QRectF(0.0, 0.0, text_rect.width(), text_rect.height()));
+        doc.drawContents(painter);
+        painter->restore();
+      } else {
+        painter->setPen(!annotation->link_url.empty() ? QColor(3, 105, 161)
+                                                      : QColor(30, 41, 59));
+        painter->drawText(text_rect,
+                          Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
+                          display_text);
+      }
+    };
+
+    if (annotation->kind == CanvasAnnotationKind::kMarkup) {
+      painter->setPen(QPen(accent, std::max(1.0, inv_zoom)));
+      painter->setBrush(TokenColor(theme_config_.markup_fill));
+      painter->drawRoundedRect(r, 3.0, 3.0);
+      draw_ann_body();
+    } else if (annotation->kind == CanvasAnnotationKind::kNote) {
+      painter->setPen(QPen(QColor(148, 163, 184), std::max(1.0, inv_zoom)));
+      painter->setBrush(QColor(255, 254, 240));
+      painter->drawRect(r);
+      draw_ann_body();
+    } else {
+      painter->setPen(QPen(QColor(140, 148, 158), std::max(1.0, inv_zoom),
+                           Qt::DashLine));
+      painter->setBrush(QColor(245, 247, 250));
+      painter->drawRect(r);
+      painter->setPen(QColor(100, 109, 120));
+      painter->drawText(r, Qt::AlignCenter, display_text);
+    }
+    painter->restore();
+  }
+}
+
+void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
+  QElapsedTimer paint_timer;
+  paint_timer.start();
+
+  const qint64 now_ms = fps_clock_.elapsed();
+  frame_timestamps_ms_.push_back(now_ms);
+  while (frame_timestamps_ms_.size() > 1 &&
+         now_ms - frame_timestamps_ms_.front() > 1000) {
+    frame_timestamps_ms_.pop_front();
+  }
+  if (frame_timestamps_ms_.size() >= 2) {
+    const qint64 span_ms = now_ms - frame_timestamps_ms_.front();
+    current_fps_ = span_ms > 0
+                       ? static_cast<double>(frame_timestamps_ms_.size() - 1) *
+                             1000.0 / static_cast<double>(span_ms)
+                       : 0.0;
+  }
+
+  badge_hit_rects_.clear();
+  SyncCameraState();
+
+  canvas::render::RenderSceneSnapshot scene;
+  const auto& view = ActiveView();
+  scene.blocks = &view.all_blocks();
+  scene.conns = &view.all_conns();
+  scene.routes = &view.all_routes();
+  scene.model = &canvas_model_;
+  scene.camera = camera_;
+  scene.theme = theme_config_;
+  scene.interaction = interaction_config_;
+  scene.hovered_block_id = hover_block_id_;
+  scene.nesting_depth = static_cast<int>(navigation_stack_.size());
+  scene.physical_domains_color_enabled = physical_domains_color_enabled_;
+  scene.compilation_visual_preview_enabled = compilation_visual_preview_enabled_;
+  scene.simulation_visual_preview_enabled = simulation_visual_preview_enabled_;
+
+  QPainter painter(this);
+  render_pipeline_.RenderFrame(painter, scene);
+  paint_time_ms_ = static_cast<double>(paint_timer.nsecsElapsed()) / 1e6;
+}
+
+void CanvasWidget::DrawLayer1Areas(QPainter* painter,
+                                   const localroute::Rect& vp) {
+  using canvas_render_internal::TokenColor;
+  std::vector<const CanvasAnnotation*> areas;
+  for (const CanvasAnnotation& annotation : canvas_model_.annotations()) {
+    if (annotation.kind == CanvasAnnotationKind::kArea &&
+        annotation.rect.Intersects(vp)) {
+      areas.push_back(&annotation);
+    }
+  }
+  if (areas.empty()) {
+    return;
+  }
+  std::stable_sort(areas.begin(), areas.end(),
+                   [](const CanvasAnnotation* a, const CanvasAnnotation* b) {
+                     return a->z_order < b->z_order;
+                   });
+  const double bw = std::max(1.0, 1.0 / std::max(zoom_, 0.05));
+  for (const CanvasAnnotation* area : areas) {
+    painter->save();
+    const QRectF r(area->rect.l, area->rect.t, area->rect.r - area->rect.l,
+                   area->rect.b - area->rect.t);
+    const QColor fill = area->color == 0 ? TokenColor(theme_config_.area_fill)
+                                         : TokenColor(area->color);
+    painter->setPen(QPen(QColor(203, 213, 225), bw));
+    painter->setBrush(fill);
+    painter->drawRoundedRect(r, 3.0, 3.0);
+
+    const bool hovered_edge =
+        hover_area_id_ == area->id || selected_area_id_ == area->id;
+    if (hovered_edge && zoom_ >= theme_config_.icon_lod_zoom) {
+      const double bar_h = 6.0 / std::max(zoom_, 0.05);
+      painter->fillRect(QRectF(r.left(), r.top(), r.width(), bar_h),
+                        TokenColor(theme_config_.area_grip));
+    }
+
+    if (zoom_ * 11.0 >= theme_config_.text_lod_screen_px &&
+        !area->text.empty()) {
+      QFont f(area->font_family.empty()
+                  ? QStringLiteral("Arial")
+                  : QString::fromUtf8(area->font_family.c_str()),
+              area->font_size > 0 ? area->font_size : 10);
+      f.setBold(true);
+      painter->setFont(f);
+      painter->setPen(QColor(51, 65, 85));
+      painter->drawText(
+          QRectF(r.left() + 8.0, r.top() + 6.0,
+                 std::max(10.0, r.width() - 16.0), 20.0),
+          Qt::AlignLeft | Qt::AlignVCenter,
+          QString::fromUtf8(area->text.c_str()));
+    }
+    painter->restore();
+  }
+}

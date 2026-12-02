@@ -1,0 +1,600 @@
+#include "canvas_widget.h"
+
+#include <QApplication>
+#include <QBuffer>
+#include <QClipboard>
+#include <QDateTime>
+#include <QDebug>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QScreen>
+#include <QtGlobal>
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <limits>
+#include <utility>
+
+#include "canvas_geometry.h"
+#include "interaction_config.h"
+#include "topology_generator.h"
+
+using namespace canvas_geometry;
+
+using canvas_widget_detail::MakeDemoConfig;
+
+QPixmap CanvasWidget::CaptureViewportThumbnail(QSize size) {
+  QPixmap pm(size);
+  pm.fill(Qt::white);
+  if (width() <= 0 || height() <= 0) return pm;
+  QPixmap full(this->size());
+  full.fill(Qt::white);
+  render(&full);
+  return full.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
+
+void CanvasWidget::RefreshViewmarksValidity() {
+  auto page_still_exists = [this](const Viewmark& vm) -> bool {
+    if (vm.page_id == 0 || vm.page_id == current_page_id_) return true;
+    if (ActiveView().all_blocks().count(vm.page_id) != 0) return true;
+    for (const auto& sp : saved_pages_) {
+      if (sp.first == current_page_id_ || sp.first == vm.page_id) continue;
+      if (sp.second && sp.second->router &&
+          sp.second->router->all_blocks().count(vm.page_id) != 0) {
+        return true;
+      }
+    }
+    return false;
+  };
+  for (Viewmark& vm : viewmarks_) {
+    vm.dimmed = !page_still_exists(vm);
+  }
+  if (viewmarks_gallery_ && viewmarks_gallery_->isVisible()) {
+    viewmarks_gallery_->Populate({}, viewmarks_);
+  }
+}
+
+void CanvasWidget::AddCurrentViewmark(bool is_model, const QString& name) {
+  Viewmark vm;
+  vm.id = QString("vm_%1_%2")
+              .arg(is_model ? "m" : "p")
+              .arg(QDateTime::currentMSecsSinceEpoch())
+              .toStdString();
+  vm.name = name.toStdString();
+  vm.is_model = is_model;
+  vm.page_id = current_page_id_;
+  vm.navigation_stack = navigation_stack_;
+  vm.zoom = zoom_;
+  vm.pan_x = pan_offset_.x();
+  vm.pan_y = pan_offset_.y();
+  vm.dimmed = false;
+
+  const QPixmap thumb = CaptureViewportThumbnail(QSize(140, 90));
+  QByteArray png_bytes;
+  QBuffer buf(&png_bytes);
+  if (buf.open(QIODevice::WriteOnly)) {
+    thumb.save(&buf, "PNG");
+    vm.thumbnail_png_base64 = png_bytes.toBase64().toStdString();
+  }
+
+  if (is_model) {
+    viewmarks_.push_back(std::move(vm));
+  } else {
+    auto settings = canvas::core::ConfigService::CreateSettings();
+    const int n = settings->beginReadArray(QStringLiteral("personal_viewmarks"));
+    std::vector<Viewmark> personal;
+    for (int i = 0; i < n; ++i) {
+      settings->setArrayIndex(i);
+      Viewmark pv;
+      pv.id = settings->value(QStringLiteral("id")).toString().toStdString();
+      pv.name = settings->value(QStringLiteral("name")).toString().toStdString();
+      pv.is_model = false;
+      pv.page_id = static_cast<localroute::Id>(
+          settings->value(QStringLiteral("page_id")).toULongLong());
+      for (const QVariant& v : settings->value(QStringLiteral("stack")).toList()) {
+        pv.navigation_stack.push_back(
+            static_cast<localroute::Id>(v.toULongLong()));
+      }
+      pv.zoom = settings->value(QStringLiteral("zoom"), 1.0).toDouble();
+      pv.pan_x = settings->value(QStringLiteral("pan_x"), 0.0).toDouble();
+      pv.pan_y = settings->value(QStringLiteral("pan_y"), 0.0).toDouble();
+      pv.thumbnail_png_base64 =
+          settings->value(QStringLiteral("thumb")).toString().toStdString();
+      if (!pv.name.empty()) personal.push_back(std::move(pv));
+    }
+    settings->endArray();
+    personal.push_back(std::move(vm));
+    settings->beginWriteArray(QStringLiteral("personal_viewmarks"),
+                              static_cast<int>(personal.size()));
+    for (int i = 0; i < static_cast<int>(personal.size()); ++i) {
+      const Viewmark& item = personal[static_cast<std::size_t>(i)];
+      settings->setArrayIndex(i);
+      settings->setValue(QStringLiteral("id"), QString::fromStdString(item.id));
+      settings->setValue(QStringLiteral("name"), QString::fromStdString(item.name));
+      settings->setValue(QStringLiteral("page_id"),
+                         static_cast<qulonglong>(item.page_id));
+      QVariantList st;
+      for (localroute::Id pid : item.navigation_stack) {
+        st.append(static_cast<qulonglong>(pid));
+      }
+      settings->setValue(QStringLiteral("stack"), st);
+      settings->setValue(QStringLiteral("zoom"), item.zoom);
+      settings->setValue(QStringLiteral("pan_x"), item.pan_x);
+      settings->setValue(QStringLiteral("pan_y"), item.pan_y);
+      settings->setValue(QStringLiteral("thumb"),
+                         QString::fromStdString(item.thumbnail_png_base64));
+    }
+    settings->endArray();
+  }
+}
+
+bool CanvasWidget::JumpToViewmarkById(const QString& id, bool is_model) {
+  RefreshViewmarksValidity();
+  const std::string sid = id.toStdString();
+  if (is_model) {
+    for (const Viewmark& vm : viewmarks_) {
+      if (vm.id == sid) {
+        if (vm.dimmed) return false;
+        if (vm.page_id != current_page_id_) {
+          if (vm.page_id == 0) {
+            NavigateToPageIndex(0);
+          } else if (saved_pages_.count(vm.page_id)) {
+            SaveCurrentPage();
+            navigation_stack_ = vm.navigation_stack;
+            current_page_id_ = vm.page_id;
+            ActivatePage(*saved_pages_[vm.page_id]);
+            emit BreadcrumbChanged(BuildBreadcrumb());
+          }
+        }
+        zoom_ = std::clamp(vm.zoom, interaction_config_.minimum_zoom,
+                           interaction_config_.maximum_zoom);
+        pan_offset_ = QPointF(vm.pan_x, vm.pan_y);
+        UpdateViewportPriority();
+        SyncActionBarOverlay();
+        update();
+        emit StatusChanged();
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+ViewmarksGalleryWidget* CanvasWidget::OpenViewmarksGallery() {
+  RefreshViewmarksValidity();
+  if (!viewmarks_gallery_) {
+    viewmarks_gallery_ = new ViewmarksGalleryWidget(this);
+    connect(viewmarks_gallery_, &ViewmarksGalleryWidget::AddViewmarkRequested,
+            this, [this](bool is_model, const QString& name) {
+              AddCurrentViewmark(is_model, name);
+              OpenViewmarksGallery();
+            });
+    connect(viewmarks_gallery_, &ViewmarksGalleryWidget::JumpViewmarkRequested,
+            this, [this](const QString& id, bool is_model) {
+              (void)JumpToViewmarkById(id, is_model);
+            });
+    connect(viewmarks_gallery_,
+            &ViewmarksGalleryWidget::DeleteViewmarkRequested, this,
+            [this](const QString& id, bool is_model) {
+              if (!is_model) return;
+              const std::string sid = id.toStdString();
+              viewmarks_.erase(std::remove_if(viewmarks_.begin(),
+                                              viewmarks_.end(),
+                                              [&](const Viewmark& vm) {
+                                                return vm.id == sid;
+                                              }),
+                               viewmarks_.end());
+              OpenViewmarksGallery();
+            });
+    connect(viewmarks_gallery_,
+            &ViewmarksGalleryWidget::RenameViewmarkRequested, this,
+            [this](const QString& id, bool is_model, const QString& new_name) {
+              if (!is_model) return;
+              const std::string sid = id.toStdString();
+              for (Viewmark& vm : viewmarks_) {
+                if (vm.id == sid) {
+                  vm.name = new_name.toStdString();
+                  break;
+                }
+              }
+              OpenViewmarksGallery();
+            });
+    connect(viewmarks_gallery_,
+            &ViewmarksGalleryWidget::RefreshViewmarkRequested, this,
+            [this](const QString& id, bool is_model) {
+              if (!is_model) return;
+              const std::string sid = id.toStdString();
+              const QPixmap thumb = CaptureViewportThumbnail(QSize(140, 90));
+              QByteArray png_bytes;
+              QBuffer buf(&png_bytes);
+              if (buf.open(QIODevice::WriteOnly)) {
+                thumb.save(&buf, "PNG");
+              }
+              for (Viewmark& vm : viewmarks_) {
+                if (vm.id == sid) {
+                  vm.zoom = zoom_;
+                  vm.pan_x = pan_offset_.x();
+                  vm.pan_y = pan_offset_.y();
+                  vm.thumbnail_png_base64 = png_bytes.toBase64().toStdString();
+                  break;
+                }
+              }
+              OpenViewmarksGallery();
+            });
+  }
+
+  std::vector<Viewmark> personal_vms;
+  {
+    auto settings = canvas::core::ConfigService::CreateSettings();
+    const int n = settings->beginReadArray(QStringLiteral("personal_viewmarks"));
+    for (int i = 0; i < n; ++i) {
+      settings->setArrayIndex(i);
+      Viewmark pv;
+      pv.id = settings->value(QStringLiteral("id")).toString().toStdString();
+      pv.name = settings->value(QStringLiteral("name")).toString().toStdString();
+      pv.is_model = false;
+      pv.page_id = static_cast<localroute::Id>(
+          settings->value(QStringLiteral("page_id")).toULongLong());
+      for (const QVariant& v : settings->value(QStringLiteral("stack")).toList()) {
+        pv.navigation_stack.push_back(
+            static_cast<localroute::Id>(v.toULongLong()));
+      }
+      pv.zoom = settings->value(QStringLiteral("zoom"), 1.0).toDouble();
+      pv.pan_x = settings->value(QStringLiteral("pan_x"), 0.0).toDouble();
+      pv.pan_y = settings->value(QStringLiteral("pan_y"), 0.0).toDouble();
+      pv.thumbnail_png_base64 =
+          settings->value(QStringLiteral("thumb")).toString().toStdString();
+      if (!pv.name.empty()) personal_vms.push_back(std::move(pv));
+    }
+    settings->endArray();
+  }
+  viewmarks_gallery_->Populate(personal_vms, viewmarks_);
+  viewmarks_gallery_->show();
+  viewmarks_gallery_->raise();
+  return viewmarks_gallery_;
+}
+
+bool CanvasWidget::GetSingleSelectedBlockId(localroute::Id* out_id) const {
+  if (selected_blocks_.size() != 1) return false;
+  const localroute::Id bid = *selected_blocks_.begin();
+  if (!ActiveView().all_blocks().count(bid)) return false;
+  if (out_id) *out_id = bid;
+  return true;
+}
+
+bool CanvasWidget::GetSingleSelectedConnId(localroute::Id* out_id) const {
+  if (highlighted_conns_.size() != 1) return false;
+  const localroute::Id cid = *highlighted_conns_.begin();
+  if (!ActiveView().all_conns().count(cid)) return false;
+  if (out_id) *out_id = cid;
+  return true;
+}
+
+void CanvasWidget::UpdateBlockVisualFromInspector(
+    localroute::Id block_id, const CanvasBlockState& updated) {
+  if (!ActiveView().all_blocks().count(block_id)) return;
+  CanvasBlockState& cur = canvas_model_.EnsureBlock(block_id, updated.name);
+  cur = updated;
+  content_preview_cache_.erase(block_id);
+  SyncActionBarOverlay();
+  update();
+  emit StatusChanged();
+  emit SelectionChanged();
+}
+
+void CanvasWidget::UpdateSignalVisualFromInspector(
+    localroute::Id conn_id, const CanvasSignalState& updated) {
+  if (!ActiveView().all_conns().count(conn_id)) return;
+  CanvasSignalState& cur = canvas_model_.EnsureSignal(conn_id);
+  cur = updated;
+  SyncActionBarOverlay();
+  update();
+  emit StatusChanged();
+  emit SelectionChanged();
+}
+
+void CanvasWidget::RequestPortValueRefresh() {
+  port_value_refresh_pending_ = true;
+  if (!port_value_refresh_timer_.isActive()) {
+    port_value_refresh_timer_.start(
+        std::max(50, interaction_config_.port_value_refresh_interval_ms));
+  }
+}
+
+void CanvasWidget::SetSignalPortValue(localroute::Id conn_id,
+                                      PortValueState state,
+                                      const std::string& value_text) {
+  if (!ActiveView().all_conns().count(conn_id)) return;
+  CanvasSignalState& sig = canvas_model_.EnsureSignal(conn_id);
+  sig.value_state = state;
+  sig.value_text = value_text;
+  sig.simulation_preview_state = simulation_visual_preview_enabled_;
+  RequestPortValueRefresh();
+}
+
+void CanvasWidget::SetSampleTimePreset(const std::string& preset_name) {
+  theme_config_.sample_time_preset =
+      preset_name.empty() ? std::string("classic") : preset_name;
+  theme_config_.sample_time_palette =
+      canvas::core::SampleTimePalette::ForPreset(
+          theme_config_.sample_time_preset);
+  if (config_service_) {
+    config_service_->SetTheme(theme_config_);
+  }
+  if (timing_legend_dialog_ && timing_legend_dialog_->isVisible()) {
+    OpenTimingLegendDialog();
+  }
+  update();
+}
+
+void CanvasWidget::SetSampleTimeFilter(
+    const std::unordered_set<std::string>& enabled_rates) {
+  sample_time_filter_ = enabled_rates;
+  update();
+}
+
+bool CanvasWidget::FocusBlocksBySampleTime(const QString& rate_code) {
+  const std::string target = rate_code.toStdString();
+  if (target.empty()) return false;
+  const auto& view = ActiveView();
+  std::vector<localroute::Id> matched;
+  localroute::Rect first_rect{};
+  bool have_first = false;
+  for (const auto& bkv : view.all_blocks()) {
+    const CanvasBlockState* vis = canvas_model_.FindBlock(bkv.first);
+    if (vis && vis->sample_time == target) {
+      matched.push_back(bkv.first);
+      if (!have_first || bkv.first < matched.front()) {
+        first_rect = bkv.second.rect;
+        have_first = true;
+      }
+    }
+  }
+  if (matched.empty()) return false;
+  selected_blocks_.clear();
+  highlighted_conns_.clear();
+  for (localroute::Id id : matched) {
+    selected_blocks_.insert(id);
+  }
+  reference_block_id_ = matched.front();
+  if (have_first) {
+    PanViewportCenterTo(QPointF((first_rect.l + first_rect.r) * 0.5,
+                                (first_rect.t + first_rect.b) * 0.5));
+  }
+  SyncActionBarOverlay();
+  update();
+  emit SelectionChanged();
+  return true;
+}
+
+TimingLegendDialog* CanvasWidget::OpenTimingLegendDialog() {
+  if (!timing_legend_dialog_) {
+    timing_legend_dialog_ = new TimingLegendDialog(this);
+    connect(timing_legend_dialog_, &TimingLegendDialog::PresetChanged, this,
+            [this](const QString& preset) {
+              SetSampleTimePreset(preset.toStdString());
+            });
+    connect(timing_legend_dialog_, &TimingLegendDialog::RateFilterChanged, this,
+            [this](const QStringList& enabled) {
+              std::unordered_set<std::string> set;
+              for (const QString& r : enabled) {
+                set.insert(r.toStdString());
+              }
+              SetSampleTimeFilter(set);
+            });
+    connect(timing_legend_dialog_,
+            &TimingLegendDialog::RateSourceFocusRequested, this,
+            [this](const QString& rate_code) {
+              (void)FocusBlocksBySampleTime(rate_code);
+            });
+  }
+
+  std::unordered_map<std::string, int> counts;
+  auto accum_model = [&](const CanvasModel& m) {
+    for (const auto& bkv : m.blocks()) {
+      if (!bkv.second.sample_time.empty()) {
+        ++counts[bkv.second.sample_time];
+      }
+    }
+    for (const auto& skv : m.signal_states()) {
+      if (!skv.second.sample_time.empty()) {
+        ++counts[skv.second.sample_time];
+      }
+    }
+  };
+  accum_model(canvas_model_);
+  for (const auto& sp : saved_pages_) {
+    if (sp.first != current_page_id_ && sp.second) {
+      accum_model(sp.second->model);
+    }
+  }
+
+  struct SlotMeta {
+    const char* code;
+    const char* desc;
+    double period;
+  };
+  static const std::array<SlotMeta, 13> kCanonicalSlots{{
+      {"Cont", "Continuous", 0.0},
+      {"FiM", "Fixed in Minor Step", 0.0},
+      {"D1", "Discrete 1", 0.01},
+      {"D2", "Discrete 2", 0.02},
+      {"D3", "Discrete 3", 0.05},
+      {"D4", "Discrete 4", 0.1},
+      {"D5", "Discrete 5", 0.2},
+      {"A1", "Asynchronous", 0.0},
+      {"IE", "Init / Term / Reset", 0.0},
+      {"Inf", "Constant (Inf)", 0.0},
+      {"M1", "Multirate", 0.0},
+      {"U1", "Union Rate", 0.0},
+      {"Trig", "Triggered", 0.0},
+  }};
+
+  std::vector<TimingLegendDialog::RateEntry> entries;
+  std::unordered_set<std::string> seen;
+  auto push_slot = [&](const std::string& code, const QString& desc,
+                       double period) {
+    if (!seen.insert(code).second) return;
+    TimingLegendDialog::RateEntry e;
+    e.code = QString::fromStdString(code);
+    e.description = desc;
+    e.period_sec = period;
+    e.color = QColor::fromRgba(static_cast<QRgb>(
+        canvas::core::ResolveSampleTimeColor(
+            code, theme_config_.sample_time_palette)));
+    e.block_count = counts.count(code) ? counts[code] : 0;
+    e.checked = sample_time_filter_.empty() || sample_time_filter_.count(code);
+    entries.push_back(std::move(e));
+  };
+
+  for (const SlotMeta& s : kCanonicalSlots) {
+    push_slot(s.code, QString::fromUtf8(s.desc), s.period);
+  }
+  for (const auto& ck : counts) {
+    push_slot(ck.first, QStringLiteral("Custom Rate"), 0.0);
+  }
+  timing_legend_dialog_->Populate(entries, theme_config_.sample_time_preset);
+  timing_legend_dialog_->show();
+  timing_legend_dialog_->raise();
+  return timing_legend_dialog_;
+}
+
+void CanvasWidget::SetSelectedBlockPorts(int left, int right, int top,
+                                         int bottom) {
+  if (selected_blocks_.size() != 1) return;
+  SetBlockPorts(*selected_blocks_.begin(), left, right, top, bottom);
+}
+
+void CanvasWidget::ResetBlockPorts(localroute::Id block_id) {
+  int l = 0, r = 0, t = 0, b = 0;
+  if (!ActiveView().all_blocks().count(block_id)) return;
+  const auto& pins = ActiveView().block(block_id).pins;
+  for (const auto& p : pins) {
+    if (IsInputPinSide(ClassifyPinSide(p))) ++l;
+    else ++r;
+  }
+  (void)t;
+  (void)b;
+  SetBlockPorts(block_id, l, r, 0, 0);
+}
+
+void CanvasWidget::SetBlockPorts(localroute::Id block_id, int left, int right,
+                                 int top, int bottom) {
+  const auto& view = ActiveView();
+  if (!view.all_blocks().count(block_id)) return;
+  const localroute::Block old_blk = view.block(block_id);
+  const CanvasBlockState* old_vis = canvas_model_.FindBlock(block_id);
+  std::vector<localroute::Pin> new_pins =
+      BuildPinsForCounts(left, right, top, bottom);
+
+  localroute::Rect new_rect = old_blk.rect;
+  const bool is_narrow = old_vis && old_vis->shape == BlockShape::kNarrowBar;
+  const double need_h = std::max(40.0, std::max(left, right) * 20.0 + 16.0);
+  const double need_w =
+      is_narrow ? theme_config_.mux_bar_world_width_px
+                : std::max(60.0, std::max(top, bottom) * 24.0 + 20.0);
+  const double cx = (new_rect.l + new_rect.r) * 0.5;
+  const double cy = (new_rect.t + new_rect.b) * 0.5;
+  if (!is_narrow && (new_rect.r - new_rect.l < need_w)) {
+    new_rect.l = cx - need_w * 0.5;
+    new_rect.r = cx + need_w * 0.5;
+  }
+  if (new_rect.b - new_rect.t < need_h) {
+    new_rect.t = cy - need_h * 0.5;
+    new_rect.b = cy + need_h * 0.5;
+  }
+
+  std::unordered_set<localroute::Id> new_pin_ids;
+  for (const auto& p : new_pins) new_pin_ids.insert(p.id);
+
+  EditPayload cmd;
+  cmd.kind = EditPayload::Kind::kUpdatePins;
+  cmd.pin_block_id = block_id;
+  cmd.old_rect = old_blk.rect;
+  cmd.new_rect = new_rect;
+  cmd.old_pins = old_blk.pins;
+  cmd.new_pins = new_pins;
+
+  std::vector<localroute::Id> removed_cids;
+  const auto& all_conns = view.all_conns();
+  const auto& all_routes = view.all_routes();
+  for (localroute::Id cid : view.adjacent_conns(block_id)) {
+    const auto cit = all_conns.find(cid);
+    if (cit == all_conns.end()) continue;
+    const localroute::Conn& c = cit->second;
+    if (const auto rit = all_routes.find(cid); rit != all_routes.end()) {
+      cmd.before_routes.emplace_back(cid, rit->second);
+    }
+    if ((c.src == block_id && !new_pin_ids.count(c.sp)) ||
+        (c.dst == block_id && !new_pin_ids.count(c.dp))) {
+      cmd.conns.push_back(c);
+      if (const CanvasSignalState* visual = canvas_model_.FindSignal(cid)) {
+        cmd.signal_visuals.emplace_back(cid, *visual);
+      }
+      removed_cids.push_back(cid);
+    }
+  }
+
+  QElapsedTimer timer;
+  timer.start();
+  if (mode_ == RouteMode::kSync && sync_router_) {
+    (void)sync_router_->UpdateBlockPins(block_id, new_rect,
+                                        std::move(new_pins));
+    const auto changed = sync_router_->RerouteAffected({block_id});
+    UpdateRouteCacheForIds(changed);
+  } else if (mode_ == RouteMode::kAsync && async_router_) {
+    const auto surviving =
+        async_router_->UpdateBlockPins(block_id, new_rect, std::move(new_pins));
+    UpdateRouteCacheForIds(surviving);
+  }
+  for (localroute::Id cid : removed_cids) {
+    highlighted_conns_.erase(cid);
+    RemoveRouteCacheEntry(cid);
+    canvas_model_.RemoveSignal(cid);
+  }
+  for (const auto& route : cmd.before_routes) {
+    const auto current = ActiveView().all_routes().find(route.first);
+    if (current != ActiveView().all_routes().end()) {
+      cmd.after_routes.emplace_back(route.first, current->second);
+    }
+  }
+  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(route_time_ms_);
+  PushEditPayload(std::move(cmd), QStringLiteral("Update Block Ports"));
+  RefreshAfterIncrementalEdit();
+}
+
+localroute::Id CanvasWidget::AddWire(localroute::Id src_block,
+                                     localroute::Id src_pin,
+                                     localroute::Id dst_block,
+                                     localroute::Id dst_pin) {
+  const localroute::Id new_cid = next_conn_id_++;
+  const localroute::Conn conn{new_cid, src_block, src_pin, dst_block, dst_pin};
+  selected_blocks_.clear();
+  highlighted_conns_.clear();
+  selected_dangling_ids_.clear();
+  highlighted_conns_.insert(new_cid);
+
+  QElapsedTimer timer;
+  timer.start();
+  AddConnectorIncremental(conn);
+  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(route_time_ms_);
+
+  EditPayload cmd;
+  cmd.kind = EditPayload::Kind::kAddItems;
+  cmd.conns.push_back(conn);
+  if (const CanvasSignalState* visual = canvas_model_.FindSignal(new_cid)) {
+    cmd.signal_visuals.emplace_back(new_cid, *visual);
+  }
+  if (const auto rit = ActiveView().all_routes().find(new_cid);
+      rit != ActiveView().all_routes().end()) {
+    cmd.after_routes.emplace_back(new_cid, rit->second);
+  }
+  PushEditPayload(std::move(cmd), QStringLiteral("Connect Wire"));
+  RefreshAfterIncrementalEdit();
+  return new_cid;
+}
+

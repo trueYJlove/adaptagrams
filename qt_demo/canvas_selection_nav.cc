@@ -1,0 +1,370 @@
+#include <QStringList>
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <utility>
+
+#include "canvas_widget.h"
+
+using namespace canvas_geometry;
+
+void CanvasWidget::FocusNextBlock(Qt::Key direction) {
+  const auto& blocks = ActiveView().all_blocks();
+  if (blocks.empty()) {
+    focused_block_id_ = 0;
+    return;
+  }
+  auto current = blocks.find(focused_block_id_);
+  if (current == blocks.end()) {
+    focused_block_id_ = blocks.begin()->first;
+    update();
+    return;
+  }
+  const QPointF origin((current->second.rect.l + current->second.rect.r) * 0.5,
+                       (current->second.rect.t + current->second.rect.b) * 0.5);
+  QPointF axis(0.0, 0.0);
+  if (direction == Qt::Key_Left) axis = {-1.0, 0.0};
+  else if (direction == Qt::Key_Right) axis = {1.0, 0.0};
+  else if (direction == Qt::Key_Up) axis = {0.0, -1.0};
+  else axis = {0.0, 1.0};
+
+  double best_score = std::numeric_limits<double>::max();
+  localroute::Id best_id = focused_block_id_;
+  for (const auto& entry : blocks) {
+    if (entry.first == focused_block_id_) continue;
+    const QPointF center((entry.second.rect.l + entry.second.rect.r) * 0.5,
+                         (entry.second.rect.t + entry.second.rect.b) * 0.5);
+    const QPointF delta = center - origin;
+    const double primary = delta.x() * axis.x() + delta.y() * axis.y();
+    if (primary <= 0.0) continue;
+    const double cross = std::abs(delta.x() * axis.y() - delta.y() * axis.x());
+    const double score = primary + 2.0 * cross;
+    if (score < best_score) {
+      best_score = score;
+      best_id = entry.first;
+    }
+  }
+  focused_block_id_ = best_id;
+  update();
+}
+
+void CanvasWidget::FocusFarthestBlock(Qt::Key direction) {
+  const auto& blocks = ActiveView().all_blocks();
+  if (blocks.empty()) {
+    focused_block_id_ = 0;
+    return;
+  }
+  localroute::Id best_id = focused_block_id_ != 0 ? focused_block_id_
+                                                  : blocks.begin()->first;
+  double best_coord = 0.0;
+  bool has_best = false;
+  for (const auto& entry : blocks) {
+    const double cx = (entry.second.rect.l + entry.second.rect.r) * 0.5;
+    const double cy = (entry.second.rect.t + entry.second.rect.b) * 0.5;
+    double score = 0.0;
+    if (direction == Qt::Key_Left) score = -cx;
+    else if (direction == Qt::Key_Right) score = cx;
+    else if (direction == Qt::Key_Up) score = -cy;
+    else score = cy;
+    if (!has_best || score > best_coord) {
+      has_best = true;
+      best_coord = score;
+      best_id = entry.first;
+    }
+  }
+  focused_block_id_ = best_id;
+  update();
+}
+
+void CanvasWidget::FocusTopLeftBlock() {
+  const auto& blocks = ActiveView().all_blocks();
+  if (blocks.empty()) {
+    focused_block_id_ = 0;
+    return;
+  }
+  localroute::Id best_id = 0;
+  double best_y = std::numeric_limits<double>::max();
+  double best_x = std::numeric_limits<double>::max();
+  for (const auto& entry : blocks) {
+    const double x = entry.second.rect.l;
+    const double y = entry.second.rect.t;
+    if (best_id == 0 || y < best_y - 1e-6 ||
+        (std::abs(y - best_y) <= 1e-6 && x < best_x)) {
+      best_id = entry.first;
+      best_y = y;
+      best_x = x;
+    }
+  }
+  focused_block_id_ = best_id;
+  update();
+}
+
+void CanvasWidget::ToggleFocusedBlockSelection() {
+  const localroute::Id id =
+      focused_block_id_ != 0 ? focused_block_id_ : hover_block_id_;
+  if (id == 0 || !ActiveView().all_blocks().count(id)) return;
+  if (selected_blocks_.count(id)) {
+    selected_blocks_.erase(id);
+    if (reference_block_id_ == id) {
+      reference_block_id_ =
+          selected_blocks_.empty() ? 0 : *selected_blocks_.begin();
+    }
+  } else {
+    selected_blocks_.insert(id);
+    reference_block_id_ = id;
+    highlighted_conns_.clear();
+  }
+  SyncActionBarOverlay();
+  update();
+  emit SelectionChanged();
+}
+
+void CanvasWidget::MoveSelectionBy(double dx, double dy) {
+  const auto& blocks = ActiveView().all_blocks();
+  drag_initial_rects_.clear();
+  for (localroute::Id id : selected_blocks_) {
+    const auto it = blocks.find(id);
+    if (it != blocks.end()) {
+      drag_initial_rects_.emplace(id, it->second.rect);
+    }
+  }
+  if (drag_initial_rects_.empty()) return;
+  SetHintsMode(HintsMode::kKeyboardMovement);
+  CaptureInternalDragRoutes();
+  EditPayload command;
+  command.kind = EditPayload::Kind::kMoveBlocks;
+  command.mergeable_nudge = true;
+  command.before_rects.reserve(drag_initial_rects_.size());
+  command.after_rects.reserve(drag_initial_rects_.size());
+  for (const auto& entry : drag_initial_rects_) {
+    const localroute::Rect& r = entry.second;
+    command.before_rects.push_back(entry);
+    command.after_rects.emplace_back(
+        entry.first, localroute::Rect{r.l + dx, r.t + dy, r.r + dx, r.b + dy});
+  }
+  command.before_routes = drag_initial_routes_;
+  const std::vector<localroute::Id> boundary = BoundaryDragConnectors();
+  QElapsedTimer timer;
+  timer.start();
+  if (mode_ == RouteMode::kSync && sync_router_) {
+    sync_router_->MoveBlocksBatch(command.after_rects);
+    const std::vector<localroute::Id> changed =
+        sync_router_->RerouteConnectors(boundary, true);
+    std::vector<localroute::Id> restored;
+    RestoreInternalDragRoutes(dx, dy, &restored);
+    std::vector<localroute::Id> all_changed = changed;
+    all_changed.insert(all_changed.end(), restored.begin(), restored.end());
+    UpdateRouteCacheForIds(all_changed);
+  } else if (mode_ == RouteMode::kAsync && async_router_) {
+    async_router_->Move(command.after_rects, boundary);
+    std::vector<localroute::Id> restored;
+    RestoreInternalDragRoutes(dx, dy, &restored);
+    async_router_->Settle();
+    SafePollAsync(128, &restored);
+    UpdateRouteCacheForIds(restored);
+    for (const auto& entry : command.after_rects) {
+      UpdateRouteBoundsFromBlock(entry.first);
+    }
+    EnsureAsyncTimerRunning();
+  }
+  SyncAttachedDanglingSignals();
+  for (const auto& route : command.before_routes) {
+    const auto it = ActiveView().all_routes().find(route.first);
+    if (it != ActiveView().all_routes().end()) {
+      command.after_routes.emplace_back(route.first, it->second);
+    }
+  }
+  drag_initial_rects_.clear();
+  drag_initial_routes_.clear();
+  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(route_time_ms_);
+  PushEditPayload(std::move(command), QStringLiteral("Nudge Blocks"));
+  RefreshWorldBounds();
+  RefreshAfterIncrementalEdit();
+}
+
+std::vector<HierarchyTreeNode> CanvasWidget::BuildHierarchyTreeNodes() const {
+  std::vector<HierarchyTreeNode> out;
+  out.push_back({0, 0, 0, QStringLiteral("Model"), true});
+  if (!sync_router_ && !async_router_) {
+    return out;
+  }
+
+  std::unordered_set<localroute::Id> visited_pages;
+  std::function<void(localroute::Id)> walk_page = [&](localroute::Id page_id) {
+    if (!visited_pages.insert(page_id).second) return;
+    const auto* model_ptr = &canvas_model_;
+    const auto* router_ptr = &ActiveView();
+    if (page_id != current_page_id_) {
+      const auto it = saved_pages_.find(page_id);
+      if (it == saved_pages_.end() || !it->second || !it->second->router) {
+        return;
+      }
+      model_ptr = &it->second->model;
+      router_ptr = it->second->router.get();
+    }
+    std::vector<std::pair<localroute::Id, QString>> children;
+    for (const auto& kv : router_ptr->all_blocks()) {
+      const CanvasBlockState* vis = model_ptr->FindBlock(kv.first);
+      if (!vis) continue;
+      if (vis->shape == BlockShape::kSubsystem ||
+          vis->shape == BlockShape::kModelReference) {
+        children.emplace_back(
+            kv.first,
+            QString::fromUtf8(vis->name.data(), static_cast<int>(vis->name.size())));
+      }
+    }
+    std::sort(children.begin(), children.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& ch : children) {
+      out.push_back({ch.first, page_id, ch.first, ch.second, false});
+      if (ch.first == current_page_id_ || saved_pages_.count(ch.first)) {
+        walk_page(ch.first);
+      }
+    }
+  };
+  walk_page(0);
+  return out;
+}
+
+bool CanvasWidget::NavigateToHierarchyTarget(localroute::Id block_id,
+                                             localroute::Id parent_page_id) {
+  if (block_id == 0 && parent_page_id == 0) {
+    NavigateToPageIndex(0);
+    return true;
+  }
+  if (parent_page_id == current_page_id_ &&
+      ActiveView().all_blocks().count(block_id)) {
+    return EnterSubsystem(block_id);
+  }
+  if (block_id == current_page_id_) {
+    return true;
+  }
+  if (saved_pages_.count(parent_page_id)) {
+    SaveCurrentPage();
+    std::vector<localroute::Id> new_stack;
+    localroute::Id cursor = parent_page_id;
+    while (cursor != 0 && saved_pages_.count(cursor)) {
+      new_stack.push_back(cursor);
+      cursor = saved_pages_[cursor]->parent_subsystem_id;
+    }
+    std::reverse(new_stack.begin(), new_stack.end());
+    navigation_stack_ = std::move(new_stack);
+    current_page_id_ = parent_page_id;
+    ActivatePage(*saved_pages_[parent_page_id]);
+    emit BreadcrumbChanged(BuildBreadcrumb());
+    if (ActiveView().all_blocks().count(block_id)) {
+      return EnterSubsystem(block_id);
+    }
+    return true;
+  }
+  return false;
+}
+
+bool CanvasWidget::SaveProjectFile(const QString& path, std::string* error) {
+  SaveCurrentPage();
+  canvas::core::SerializedProject project;
+  project.active_page_id = current_page_id_;
+  project.navigation_stack = navigation_stack_;
+  project.model_viewmarks = viewmarks_;
+
+  std::vector<localroute::Id> ids;
+  ids.reserve(saved_pages_.size());
+  for (const auto& kv : saved_pages_) {
+    ids.push_back(kv.first);
+  }
+  std::sort(ids.begin(), ids.end());
+  for (localroute::Id pid : ids) {
+    const auto& snap = saved_pages_.at(pid);
+    if (!snap || !snap->router) continue;
+    canvas::core::SerializedPage sp;
+    sp.page_id = pid;
+    sp.name = snap->name;
+    sp.zoom = snap->zoom;
+    sp.pan_x = snap->pan_offset.x();
+    sp.pan_y = snap->pan_offset.y();
+    sp.model = snap->model;
+    for (const auto& bkv : snap->router->all_blocks()) {
+      sp.blocks.push_back(bkv.second);
+    }
+    std::sort(sp.blocks.begin(), sp.blocks.end(),
+              [](const auto& a, const auto& b) { return a.id < b.id; });
+    for (const auto& ckv : snap->router->all_conns()) {
+      sp.conns.push_back(ckv.second);
+    }
+    std::sort(sp.conns.begin(), sp.conns.end(),
+              [](const auto& a, const auto& b) { return a.id < b.id; });
+    for (const auto& rkv : snap->router->all_routes()) {
+      sp.routes.push_back(rkv);
+    }
+    project.pages.push_back(std::move(sp));
+  }
+  const bool ok = canvas::core::ModelSerializer::SaveToFile(path, project, error);
+  if (ok && undo_stack_) {
+    undo_stack_->setClean();
+    emit StatusChanged();
+  }
+  return ok;
+}
+
+bool CanvasWidget::LoadProjectFile(const QString& path, std::string* error) {
+  canvas::core::SerializedProject project;
+  if (!canvas::core::ModelSerializer::LoadFromFile(path, &project, error)) {
+    return false;
+  }
+  if (project.pages.empty()) {
+    if (error) *error = "empty project";
+    return false;
+  }
+
+  localroute::Id max_bid = 1;
+  localroute::Id max_cid = 1;
+  localroute::Id max_aid = 1;
+  std::unordered_map<localroute::Id, std::unique_ptr<PageSnapshot>> loaded;
+  for (const auto& sp : project.pages) {
+    auto snap = std::make_unique<PageSnapshot>();
+    snap->router = std::make_unique<localroute::LocalOrthogonalRouter>(
+        ActiveView().config());
+    snap->model = sp.model;
+    snap->mode = static_cast<int>(mode_);
+    snap->zoom = sp.zoom;
+    snap->pan_offset = QPointF(sp.pan_x, sp.pan_y);
+    snap->name = sp.name;
+    for (const auto& b : sp.blocks) {
+      snap->router->AddBlock(b);
+      max_bid = std::max(max_bid, b.id + 1);
+    }
+    for (const auto& c : sp.conns) {
+      snap->router->AddConnector(c);
+      max_cid = std::max(max_cid, c.id + 1);
+    }
+    for (const auto& rkv : sp.routes) {
+      snap->router->RestoreRoute(rkv.first, rkv.second);
+    }
+    for (const auto& a : sp.model.annotations()) {
+      max_aid = std::max(max_aid, a.id + 1);
+    }
+    snap->next_block_id = max_bid;
+    snap->next_conn_id = max_cid;
+    snap->next_annotation_id = max_aid;
+    loaded[sp.page_id] = std::move(snap);
+  }
+
+  saved_pages_ = std::move(loaded);
+  page_undo_stacks_.clear();
+  navigation_stack_ = project.navigation_stack;
+  current_page_id_ =
+      saved_pages_.count(project.active_page_id) ? project.active_page_id : 0;
+  viewmarks_ = std::move(project.model_viewmarks);
+  next_block_id_ = std::max(next_block_id_, max_bid);
+  next_conn_id_ = std::max(next_conn_id_, max_cid);
+  next_annotation_id_ = std::max(next_annotation_id_, max_aid);
+  ActivatePage(*saved_pages_[current_page_id_]);
+  RefreshViewmarksValidity();
+  if (undo_stack_) {
+    undo_stack_->setClean();
+  }
+  emit BreadcrumbChanged(BuildBreadcrumb());
+  emit StatusChanged();
+  return true;
+}

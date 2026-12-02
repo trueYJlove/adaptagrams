@@ -1,0 +1,620 @@
+#include "canvas_overlays.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QDateTime>
+#include <QDrag>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QMenu>
+#include <QMessageBox>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QHeaderView>
+#include <QSignalBlocker>
+#include <QTableWidget>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <algorithm>
+#include <array>
+
+#include "canvas/core/config_service.h"
+#include "canvas/render/block_symbol_painter.h"
+#include "theme_tokens.h"
+
+
+namespace {
+
+QString ModeSettingsKey(HintsMode mode) {
+  switch (mode) {
+    case HintsMode::kMovement:
+      return QStringLiteral("hints/collapsed/movement");
+    case HintsMode::kKeyboardSelection:
+      return QStringLiteral("hints/collapsed/keyboard_selection");
+    case HintsMode::kKeyboardMovement:
+      return QStringLiteral("hints/collapsed/keyboard_movement");
+    case HintsMode::kSignalTracing:
+      return QStringLiteral("hints/collapsed/signal_tracing");
+    case HintsMode::kPanAndZoom:
+      return QStringLiteral("hints/collapsed/pan_and_zoom");
+    case HintsMode::kResize:
+      return QStringLiteral("hints/collapsed/resize");
+  }
+  return QStringLiteral("hints/collapsed/movement");
+}
+
+QString ModeTitle(HintsMode mode) {
+  switch (mode) {
+    case HintsMode::kMovement:
+      return QStringLiteral("Movement");
+    case HintsMode::kKeyboardSelection:
+      return QStringLiteral("Keyboard Selection");
+    case HintsMode::kKeyboardMovement:
+      return QStringLiteral("Keyboard Movement");
+    case HintsMode::kSignalTracing:
+      return QStringLiteral("Signal tracing");
+    case HintsMode::kPanAndZoom:
+      return QStringLiteral("Pan and zoom");
+    case HintsMode::kResize:
+      return QStringLiteral("Resize");
+  }
+  return QStringLiteral("Movement");
+}
+
+QString ModeHintsText(HintsMode mode) {
+  switch (mode) {
+    case HintsMode::kMovement:
+      return QStringLiteral(
+          "Shift+Drag  Disconnect & move\n"
+          "Drag+Shift  Lock X / Y axis\n"
+          "Ctrl+Drag   Duplicate block\n"
+          "Alt         Disable Smart Guides\n"
+          "Space       Disable alignment link");
+    case HintsMode::kKeyboardSelection:
+      return QStringLiteral(
+          "Arrows      Move focus cursor\n"
+          "Space/Enter Toggle selection\n"
+          "M           Return to Movement\n"
+          "Ctrl+A      Select all");
+    case HintsMode::kKeyboardMovement:
+      return QStringLiteral(
+          "Arrows      Nudge 1 px\n"
+          "Shift+Arrow Nudge 10 px\n"
+          "M           Selection mode\n"
+          "Ctrl+R / I  Rotate / Flip");
+    case HintsMode::kSignalTracing:
+      return QStringLiteral(
+          "Left/Right  Step source / dest\n"
+          "Up/Down     Switch blue branch\n"
+          "L           Port value label\n"
+          "Ctrl+Shift+H Clear highlighting");
+    case HintsMode::kPanAndZoom:
+      return QStringLiteral(
+          "Space+Drag  Pan canvas\n"
+          "Space+F     Fit selection\n"
+          "Space+0     Reset 100% zoom\n"
+          "Space+/-    Step zoom");
+    case HintsMode::kResize:
+      return QStringLiteral(
+          "Shift+Drag  Keep aspect ratio\n"
+          "Ctrl+Drag   Resize around center\n"
+          "Alt         Disable snap\n"
+          "Space       Disable alignment link");
+  }
+  return QString();
+}
+
+}  // namespace
+
+
+// ======================== HintsPanelWidget ========================
+
+HintsPanelWidget::HintsPanelWidget(QWidget* parent) : QFrame(parent) {
+  setObjectName(QStringLiteral("HintsPanelWidget"));
+  setStyleSheet(
+      "QFrame#HintsPanelWidget { background: rgba(255,255,255,242); border: "
+      "1px solid #cbd5e1; border-radius: 6px; }"
+      "QLabel#hintsTitle { font-size: 11px; font-weight: 600; color: #1e293b; }"
+      "QLabel#hintsBody { font-size: 11px; color: #475569; }"
+      "QToolButton { border: none; border-radius: 3px; font-size: 11px; "
+      "color: #334155; padding: 2px 5px; }"
+      "QToolButton:hover { background: #e2e8f0; }");
+
+  auto* root = new QVBoxLayout(this);
+  root->setContentsMargins(8, 6, 8, 6);
+  root->setSpacing(4);
+
+  auto* header = new QHBoxLayout();
+  header->setContentsMargins(0, 0, 0, 0);
+  header->setSpacing(4);
+  title_label_ = new QLabel(this);
+  title_label_->setObjectName(QStringLiteral("hintsTitle"));
+  help_btn_ = new QToolButton(this);
+  help_btn_->setText(QStringLiteral("F1"));
+  help_btn_->setToolTip(
+      QStringLiteral("Open complete shortcuts reference (F1 / Ctrl+Shift+?)"));
+  toggle_btn_ = new QToolButton(this);
+  toggle_btn_->setText(QStringLiteral("?"));
+  toggle_btn_->setToolTip(QStringLiteral("Toggle Hints Panel (?)"));
+  header->addWidget(title_label_, 1);
+  header->addWidget(help_btn_);
+  header->addWidget(toggle_btn_);
+  root->addLayout(header);
+
+  body_host_ = new QWidget(this);
+  auto* body_layout = new QVBoxLayout(body_host_);
+  body_layout->setContentsMargins(0, 2, 0, 0);
+  body_label_ = new QLabel(body_host_);
+  body_label_->setObjectName(QStringLiteral("hintsBody"));
+  body_label_->setStyleSheet(QStringLiteral("font-family: Consolas, monospace;"));
+  body_layout->addWidget(body_label_);
+  root->addWidget(body_host_);
+
+  connect(toggle_btn_, &QToolButton::clicked, this,
+          &HintsPanelWidget::ToggleCollapsed);
+  connect(help_btn_, &QToolButton::clicked, this,
+          &HintsPanelWidget::ShortcutsHelpRequested);
+
+  LoadPersistedCollapse();
+  UpdateContent();
+}
+
+void HintsPanelWidget::SetMode(HintsMode mode) {
+  if (mode_ == mode) {
+    return;
+  }
+  mode_ = mode;
+  const int key = static_cast<int>(mode_);
+  const auto it = collapse_cache_.find(key);
+  if (it != collapse_cache_.end()) {
+    collapsed_ = it->second;
+  } else {
+    LoadPersistedCollapse();
+  }
+  UpdateContent();
+}
+
+void HintsPanelWidget::ToggleCollapsed() {
+  collapsed_ = !collapsed_;
+  collapse_cache_[static_cast<int>(mode_)] = collapsed_;
+  SavePersistedCollapse();
+  UpdateContent();
+}
+
+void HintsPanelWidget::LoadPersistedCollapse() {
+  auto settings = canvas::core::ConfigService::CreateSettings();
+  collapsed_ = settings->value(ModeSettingsKey(mode_), false).toBool();
+  collapse_cache_[static_cast<int>(mode_)] = collapsed_;
+}
+
+void HintsPanelWidget::SavePersistedCollapse() {
+  auto settings = canvas::core::ConfigService::CreateSettings();
+  settings->setValue(ModeSettingsKey(mode_), collapsed_);
+}
+
+void HintsPanelWidget::UpdateContent() {
+  title_label_->setText(collapsed_ ? QStringLiteral("")
+                                   : ModeTitle(mode_));
+  title_label_->setVisible(!collapsed_);
+  help_btn_->setVisible(!collapsed_);
+  body_host_->setVisible(!collapsed_);
+  body_label_->setText(ModeHintsText(mode_));
+  adjustSize();
+}
+
+// ======================== EditorPaletteWidget ========================
+
+EditorPaletteWidget::EditorPaletteWidget(QWidget* parent) : QFrame(parent) {
+  setObjectName(QStringLiteral("EditorPaletteWidget"));
+  setStyleSheet(
+      "QFrame#EditorPaletteWidget { background: rgba(255,255,255,244); "
+      "border: 1px solid #cbd5e1; border-radius: 6px; }"
+      "QToolButton { border: none; border-radius: 4px; width: 28px; height: "
+      "26px; font-size: 13px; color: #334155; }"
+      "QToolButton:hover { background: #e2e8f0; }"
+      "QToolButton:checked { background: #dbeafe; color: #0072bd; border: 1px "
+      "solid #93c5fd; }");
+
+  auto* layout = new QVBoxLayout(this);
+  layout->setContentsMargins(4, 5, 4, 5);
+  layout->setSpacing(3);
+
+  auto make_btn = [&](const QString& text, const QString& tip,
+                      bool checkable) {
+    auto* btn = new QToolButton(this);
+    btn->setText(text);
+    btn->setToolTip(tip);
+    btn->setCheckable(checkable);
+    layout->addWidget(btn);
+    return btn;
+  };
+  ptr_btn_ = make_btn(QStringLiteral("Ptr"), QStringLiteral("Pointer / Select"), true);
+  zoom_btn_ =
+      make_btn(QStringLiteral("Zm"), QStringLiteral("Zoom (drag region)"), true);
+  note_btn_ = make_btn(QStringLiteral("A"), QStringLiteral("Create Annotation"), true);
+  image_btn_ = make_btn(QStringLiteral("Img"), QStringLiteral("Insert Image"), false);
+  area_btn_ = make_btn(QStringLiteral("Area"), QStringLiteral("Create Area"), true);
+  viewmark_btn_ =
+      make_btn(QStringLiteral("VM"), QStringLiteral("Viewmarks (Personal / Model)"), false);
+
+  ptr_btn_->setChecked(true);
+  zoom_btn_->installEventFilter(this);
+
+  connect(ptr_btn_, &QToolButton::clicked, this, [this]() {
+    SetActiveTool(PaletteTool::kPointer);
+    emit ToolSelected(PaletteTool::kPointer);
+  });
+  connect(zoom_btn_, &QToolButton::clicked, this, [this]() {
+    SetActiveTool(PaletteTool::kZoom);
+    emit ToolSelected(PaletteTool::kZoom);
+  });
+  connect(note_btn_, &QToolButton::clicked, this, [this]() {
+    SetActiveTool(PaletteTool::kAnnotation);
+    emit ToolSelected(PaletteTool::kAnnotation);
+  });
+  connect(area_btn_, &QToolButton::clicked, this, [this]() {
+    SetActiveTool(PaletteTool::kArea);
+    emit ToolSelected(PaletteTool::kArea);
+  });
+  connect(image_btn_, &QToolButton::clicked, this,
+          &EditorPaletteWidget::CreateImageRequested);
+  connect(viewmark_btn_, &QToolButton::clicked, this, [this]() {
+    emit ViewmarksMenuRequested(
+        viewmark_btn_->mapToGlobal(QPoint(viewmark_btn_->width() + 4, 0)));
+  });
+  adjustSize();
+}
+
+void EditorPaletteWidget::SetActiveTool(PaletteTool tool) {
+  active_tool_ = tool;
+  ptr_btn_->setChecked(tool == PaletteTool::kPointer);
+  zoom_btn_->setChecked(tool == PaletteTool::kZoom);
+  note_btn_->setChecked(tool == PaletteTool::kAnnotation);
+  area_btn_->setChecked(tool == PaletteTool::kArea);
+}
+
+bool EditorPaletteWidget::eventFilter(QObject* watched, QEvent* event) {
+  if (watched == zoom_btn_) {
+    if (event->type() == QEvent::MouseButtonPress) {
+      const auto* me = static_cast<const QMouseEvent*>(event);
+      if (me->button() == Qt::LeftButton) {
+        zoom_drag_armed_ = true;
+        zoom_drag_press_pos_ = me->pos();
+      }
+    } else if (event->type() == QEvent::MouseMove && zoom_drag_armed_) {
+      const auto* me = static_cast<const QMouseEvent*>(event);
+      if ((me->pos() - zoom_drag_press_pos_).manhattanLength() >=
+          QApplication::startDragDistance()) {
+        zoom_drag_armed_ = false;
+        auto* drag = new QDrag(zoom_btn_);
+        auto* mime = new QMimeData();
+        mime->setData(QByteArrayLiteral("application/x-localroute-zoom-tool"),
+                      QByteArrayLiteral("zoom"));
+        drag->setMimeData(mime);
+        drag->exec(Qt::CopyAction);
+        return true;
+      }
+    } else if (event->type() == QEvent::MouseButtonRelease) {
+      zoom_drag_armed_ = false;
+    }
+  }
+  return QFrame::eventFilter(watched, event);
+}
+
+// ======================== TraceNavBarWidget ========================
+
+TraceNavBarWidget::TraceNavBarWidget(QWidget* parent) : QFrame(parent) {
+  setObjectName(QStringLiteral("TraceNavBarWidget"));
+  setStyleSheet(
+      "QFrame#TraceNavBarWidget { background: #1e293b; border: 1px solid "
+      "#475569; border-radius: 6px; }"
+      "QLabel { color: #f8fafc; font-size: 12px; }"
+      "QToolButton { background: #334155; color: #f8fafc; border: 1px solid "
+      "#475569; border-radius: 4px; padding: 3px 8px; font-size: 11px; }"
+      "QToolButton:hover { background: #475569; }");
+
+  auto* layout = new QHBoxLayout(this);
+  layout->setContentsMargins(10, 5, 10, 5);
+  layout->setSpacing(6);
+
+  info_label_ = new QLabel(QStringLiteral("Tracing Signal"), this);
+  auto* back_btn = new QToolButton(this);
+  back_btn->setText(QStringLiteral("◀ Step (Left)"));
+  auto* fwd_btn = new QToolButton(this);
+  fwd_btn->setText(QStringLiteral("Step (Right) ▶"));
+  prev_cand_btn_ = new QToolButton(this);
+  prev_cand_btn_->setText(QStringLiteral("▲"));
+  cand_label_ = new QLabel(QStringLiteral("1/1"), this);
+  next_cand_btn_ = new QToolButton(this);
+  next_cand_btn_->setText(QStringLiteral("▼"));
+  auto* val_btn = new QToolButton(this);
+  val_btn->setText(QStringLiteral("Value (L)"));
+  auto* clear_btn = new QToolButton(this);
+  clear_btn->setText(QStringLiteral("Clear (Ctrl+Shift+H)"));
+
+  layout->addWidget(info_label_);
+  layout->addWidget(back_btn);
+  layout->addWidget(fwd_btn);
+  layout->addWidget(prev_cand_btn_);
+  layout->addWidget(cand_label_);
+  layout->addWidget(next_cand_btn_);
+  layout->addWidget(val_btn);
+  layout->addWidget(clear_btn);
+
+  connect(back_btn, &QToolButton::clicked, this,
+          &TraceNavBarWidget::StepBackwardRequested);
+  connect(fwd_btn, &QToolButton::clicked, this,
+          &TraceNavBarWidget::StepForwardRequested);
+  connect(prev_cand_btn_, &QToolButton::clicked, this,
+          &TraceNavBarWidget::PrevCandidateRequested);
+  connect(next_cand_btn_, &QToolButton::clicked, this,
+          &TraceNavBarWidget::NextCandidateRequested);
+  connect(val_btn, &QToolButton::clicked, this,
+          &TraceNavBarWidget::TogglePortValueRequested);
+  connect(clear_btn, &QToolButton::clicked, this,
+          &TraceNavBarWidget::ClearTraceRequested);
+  hide();
+}
+
+void TraceNavBarWidget::SetInfo(const QString& info_text, int candidate_idx,
+                                int candidate_count) {
+  info_label_->setText(info_text);
+  const bool multi = candidate_count > 1;
+  prev_cand_btn_->setVisible(multi);
+  cand_label_->setVisible(multi);
+  next_cand_btn_->setVisible(multi);
+  if (multi) {
+    cand_label_->setText(
+        QString("%1/%2").arg(candidate_idx + 1).arg(candidate_count));
+  }
+  adjustSize();
+}
+
+// ======================== FloatingActionBarWidget ========================
+
+FloatingActionBarWidget::FloatingActionBarWidget(QWidget* parent)
+    : QFrame(parent) {
+  setObjectName(QStringLiteral("FloatingActionBar"));
+  setStyleSheet(
+      "QFrame#FloatingActionBar { background: rgba(255,255,255,248); border: "
+      "1px solid #94a3b8; border-radius: 5px; }"
+      "QToolButton { border: none; border-radius: 3px; padding: 3px 6px; "
+      "font-size: 11px; color: #1e293b; }"
+      "QToolButton:hover { background: #e0f2fe; color: #0072bd; }");
+
+  auto* layout = new QHBoxLayout(this);
+  layout->setContentsMargins(3, 2, 3, 2);
+  layout->setSpacing(2);
+
+  ellipsis_btn_ = new QToolButton(this);
+  ellipsis_btn_->setText(QStringLiteral("⋯"));
+  layout->addWidget(ellipsis_btn_);
+
+  buttons_host_ = new QWidget(this);
+  auto* btns_layout = new QHBoxLayout(buttons_host_);
+  btns_layout->setContentsMargins(0, 0, 0, 0);
+  btns_layout->setSpacing(2);
+  layout->addWidget(buttons_host_);
+  buttons_host_->hide();
+
+  expand_timer_ = new QTimer(this);
+  expand_timer_->setSingleShot(true);
+  connect(expand_timer_, &QTimer::timeout, this, [this]() {
+    if (!expanded_) {
+      expanded_ = true;
+      buttons_host_->setVisible(true);
+      adjustSize();
+      emit ExpandedChanged(true);
+    }
+  });
+  exit_timer_ = new QTimer(this);
+  exit_timer_->setSingleShot(true);
+  connect(exit_timer_, &QTimer::timeout, this, [this]() {
+    if (expanded_) {
+      expanded_ = false;
+      buttons_host_->setVisible(false);
+      adjustSize();
+      emit ExpandedChanged(false);
+    }
+  });
+  connect(ellipsis_btn_, &QToolButton::clicked, this, [this]() {
+    CancelTimers();
+    expanded_ = !expanded_;
+    buttons_host_->setVisible(expanded_);
+    adjustSize();
+    emit ExpandedChanged(expanded_);
+  });
+  hide();
+}
+
+void FloatingActionBarWidget::Configure(TargetKind kind, bool expanded,
+                                        bool is_commented, bool is_name_shown,
+                                        bool is_bus_element, bool bus_compact,
+                                        bool is_logged) {
+  kind_ = kind;
+  expanded_ = expanded;
+  auto* layout = qobject_cast<QHBoxLayout*>(buttons_host_->layout());
+  for (QToolButton* b : action_buttons_) {
+    if (layout) layout->removeWidget(b);
+    b->hide();
+    b->deleteLater();
+  }
+  action_buttons_.clear();
+  auto add_btn = [&](const QString& label, const QString& tip,
+                     const QString& id) {
+    auto* btn = new QToolButton(buttons_host_);
+    btn->setText(label);
+    btn->setToolTip(tip);
+    connect(btn, &QToolButton::clicked, this, [this, btn, id]() {
+      emit ActionTriggered(
+          id, btn->mapToGlobal(QPoint(0, btn->height() + 2)));
+    });
+    layout->addWidget(btn);
+    action_buttons_.push_back(btn);
+  };
+
+  if (kind == TargetKind::kSingleBlock) {
+    add_btn(is_commented ? QStringLiteral("Uncomment")
+                         : QStringLiteral("/* */"),
+            QStringLiteral("Comment Out / Uncomment (Ctrl+Shift+X)"),
+            QStringLiteral("comment_out"));
+    add_btn(QStringLiteral("Route"), QStringLiteral("Auto-route connected lines"),
+            QStringLiteral("auto_route"));
+    add_btn(is_name_shown ? QStringLiteral("Hide Name")
+                          : QStringLiteral("Show Name"),
+            QStringLiteral("Show / Hide Block Name"),
+            QStringLiteral("toggle_name"));
+    add_btn(QStringLiteral("Paint"),
+            QStringLiteral("Copy Formatting (Format Painter)"),
+            QStringLiteral("copy_format"));
+    add_btn(QStringLiteral("Related"),
+            QStringLiteral("Highlight Related Blocks"),
+            QStringLiteral("related_blocks"));
+    if (is_bus_element) {
+      add_btn(bus_compact ? QStringLiteral("Expand")
+                          : QStringLiteral("Compact"),
+              QStringLiteral("Toggle Compact / Expanded Bus Notation"),
+              QStringLiteral("toggle_bus_notation"));
+    }
+  } else if (kind == TargetKind::kMultiSelect) {
+    add_btn(QStringLiteral("Subsys"),
+            QStringLiteral("Create Subsystem (Ctrl+G)"),
+            QStringLiteral("create_subsystem"));
+    add_btn(QStringLiteral("Area"), QStringLiteral("Create Area"),
+            QStringLiteral("create_area"));
+    add_btn(QStringLiteral("Bus"), QStringLiteral("Create Bus"),
+            QStringLiteral("create_bus"));
+    add_btn(QStringLiteral("Align ▾"),
+            QStringLiteral("Align / Distribute / Match Size"),
+            QStringLiteral("align_menu"));
+    add_btn(QStringLiteral("Route"), QStringLiteral("Auto-route Lines"),
+            QStringLiteral("auto_route"));
+  } else if (kind == TargetKind::kSignalLine) {
+    add_btn(QStringLiteral("◀ Src"),
+            QStringLiteral("Highlight Signal to Source"),
+            QStringLiteral("trace_source"));
+    add_btn(QStringLiteral("Dst ▶"),
+            QStringLiteral("Highlight Signal to Destination"),
+            QStringLiteral("trace_dest"));
+    add_btn(QStringLiteral("Route"), QStringLiteral("Auto-route Line"),
+            QStringLiteral("auto_route"));
+    add_btn(QStringLiteral("Goto/From"),
+            QStringLiteral("Convert to Goto & From"),
+            QStringLiteral("convert_goto_from"));
+    add_btn(is_logged ? QStringLiteral("Unlog") : QStringLiteral("Log"),
+            QStringLiteral("Toggle Signal Logging"),
+            QStringLiteral("toggle_log"));
+  } else if (kind == TargetKind::kEmptyMarquee) {
+    add_btn(QStringLiteral("Area"),
+            QStringLiteral("Create Area from Marquee"),
+            QStringLiteral("create_area_from_marquee"));
+    add_btn(QStringLiteral("Subsys"),
+            QStringLiteral("Create Subsystem inside Marquee"),
+            QStringLiteral("create_subsystem_from_marquee"));
+  }
+
+  buttons_host_->setVisible(expanded_ && kind != TargetKind::kNone);
+  ellipsis_btn_->setVisible(kind != TargetKind::kNone);
+  adjustSize();
+}
+
+void FloatingActionBarWidget::TriggerExpand(int delay_ms) {
+  exit_timer_->stop();
+  if (!expanded_ && !expand_timer_->isActive()) {
+    expand_timer_->start(delay_ms);
+  }
+}
+
+void FloatingActionBarWidget::TriggerCollapse(int grace_ms) {
+  expand_timer_->stop();
+  if (expanded_ && !exit_timer_->isActive()) {
+    exit_timer_->start(grace_ms);
+  }
+}
+
+void FloatingActionBarWidget::CancelTimers() {
+  expand_timer_->stop();
+  exit_timer_->stop();
+}
+
+void FloatingActionBarWidget::enterEvent(QEvent* event) {
+  TriggerExpand(ThemeTokens::kActionBarExpandDelayMs);
+  QFrame::enterEvent(event);
+}
+
+void FloatingActionBarWidget::leaveEvent(QEvent* event) {
+  TriggerCollapse(ThemeTokens::kActionBarExitGraceMs);
+  QFrame::leaveEvent(event);
+}
+
+// ======================== EditTimeCardPopup ========================
+
+EditTimeCardPopup::EditTimeCardPopup(QWidget* parent) : QFrame(parent) {
+  setObjectName(QStringLiteral("EditTimeCardPopup"));
+  setStyleSheet(
+      "QFrame#EditTimeCardPopup { background: #ffffff; border: 1px solid "
+      "#cbd5e1; border-radius: 6px; }"
+      "QPushButton { padding: 3px 10px; border: 1px solid #cbd5e1; "
+      "border-radius: 4px; background: #f8fafc; font-size: 11px; }"
+      "QPushButton:hover { background: #e2e8f0; }");
+  setFixedWidth(260);
+  auto* layout = new QVBoxLayout(this);
+  layout->setContentsMargins(10, 8, 10, 8);
+  layout->setSpacing(6);
+
+  badge_label_ = new QLabel(this);
+  badge_label_->setStyleSheet(QStringLiteral("font-weight: 700; font-size: 12px;"));
+  message_label_ = new QLabel(this);
+  message_label_->setWordWrap(true);
+  message_label_->setStyleSheet(QStringLiteral("font-size: 11px; color: #334155;"));
+
+  auto* btns = new QHBoxLayout();
+  auto* fix_btn = new QPushButton(QStringLiteral("Fix"), this);
+  auto* suppress_btn = new QPushButton(QStringLiteral("Suppress"), this);
+  auto* help_btn = new QPushButton(QStringLiteral("?"), this);
+  help_btn->setFixedWidth(28);
+  auto* close_btn = new QPushButton(QStringLiteral("×"), this);
+  close_btn->setFixedWidth(26);
+  btns->addWidget(fix_btn);
+  btns->addWidget(suppress_btn);
+  btns->addWidget(help_btn);
+  btns->addStretch(1);
+  btns->addWidget(close_btn);
+
+  layout->addWidget(badge_label_);
+  layout->addWidget(message_label_);
+  layout->addLayout(btns);
+
+  connect(fix_btn, &QPushButton::clicked, this, [this]() {
+    hide();
+    emit FixRequested(block_id_);
+  });
+  connect(suppress_btn, &QPushButton::clicked, this, [this]() {
+    hide();
+    emit SuppressRequested(block_id_);
+  });
+  connect(help_btn, &QPushButton::clicked, this, [this]() {
+    emit HelpRequested(badge_label_->text());
+  });
+  connect(close_btn, &QPushButton::clicked, this, &QWidget::hide);
+  hide();
+}
+
+void EditTimeCardPopup::ShowForBlock(localroute::Id block_id, bool is_error,
+                                     const QString& title,
+                                     const QString& message, const QPoint& pos,
+                                     const QRect& host_bounds) {
+  block_id_ = block_id;
+  badge_label_->setText(title);
+  badge_label_->setStyleSheet(is_error
+                                  ? QStringLiteral("font-weight:700;color:#d93025;")
+                                  : QStringLiteral("font-weight:700;color:#d97706;"));
+  message_label_->setText(message);
+  adjustSize();
+  const int x = std::clamp(pos.x(), 8, std::max(8, host_bounds.width() - width() - 8));
+  const int y = std::clamp(pos.y(), 8, std::max(8, host_bounds.height() - height() - 8));
+  move(x, y);
+  show();
+  raise();
+}
+

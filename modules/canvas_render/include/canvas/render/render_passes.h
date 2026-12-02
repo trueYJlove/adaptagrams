@@ -3,6 +3,8 @@
 
 #include <QFont>
 #include <QString>
+#include <functional>
+#include <utility>
 
 #include "canvas/core/canvas_model.h"
 #include "canvas/render/render_pass.h"
@@ -66,6 +68,30 @@ class ScreenOverlayPass final : public IRenderPass {
   void Render(QPainter& painter, const RenderSceneSnapshot& scene,
               RenderFrameScratch& scratch,
               RenderCacheManager& cache) const override;
+};
+
+/// Lightweight host-delegated pass for progressive Strangler-Fig migration.
+class CallbackRenderPass final : public IRenderPass {
+ public:
+  using RenderFn = std::function<void(QPainter&, const RenderSceneSnapshot&)>;
+
+  CallbackRenderPass(const char* name, int layer_index, RenderFn fn)
+      : name_(name), layer_index_(layer_index), fn_(std::move(fn)) {}
+
+  const char* Name() const override { return name_; }
+  int LayerIndex() const override { return layer_index_; }
+  void Render(QPainter& painter, const RenderSceneSnapshot& scene,
+              RenderFrameScratch& /*scratch*/,
+              RenderCacheManager& /*cache*/) const override {
+    if (fn_) {
+      fn_(painter, scene);
+    }
+  }
+
+ private:
+  const char* name_ = "CallbackRenderPass";
+  int layer_index_ = 0;
+  RenderFn fn_;
 };
 
 }  // namespace canvas::render

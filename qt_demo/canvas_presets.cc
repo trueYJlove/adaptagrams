@@ -1,0 +1,674 @@
+#include "canvas_widget.h"
+
+#include <QApplication>
+#include <QBuffer>
+#include <QClipboard>
+#include <QDateTime>
+#include <QDebug>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QScreen>
+#include <QtGlobal>
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <limits>
+#include <utility>
+
+#include "canvas_geometry.h"
+#include "interaction_config.h"
+#include "topology_generator.h"
+
+using namespace canvas_geometry;
+
+using canvas_widget_detail::MakeDemoConfig;
+
+void CanvasWidget::InstallInitialRouter(
+    localroute::LocalOrthogonalRouter initial) {
+  const double min_sz = std::max(ThemeTokens::kMinimumBlockSizePx,
+                                 interaction_config_.minimum_block_size_px);
+  std::vector<std::pair<localroute::Id, localroute::Rect>> clamped_rects;
+  for (const auto& entry : initial.all_blocks()) {
+    const localroute::Rect& r = entry.second.rect;
+    double w = r.r - r.l;
+    double h = r.b - r.t;
+    if (w < min_sz || h < min_sz) {
+      const double cx = (r.l + r.r) * 0.5;
+      const double cy = (r.t + r.b) * 0.5;
+      ClampBlockDimensions(&w, &h, min_sz);
+      clamped_rects.emplace_back(
+          entry.first,
+          localroute::Rect{cx - w * 0.5, cy - h * 0.5, cx + w * 0.5, cy + h * 0.5});
+    }
+  }
+  if (!clamped_rects.empty()) {
+    initial.MoveBlocksBatch(clamped_rects);
+  }
+
+  current_block_count_ = static_cast<unsigned>(initial.all_blocks().size());
+  current_conn_count_ = static_cast<unsigned>(initial.all_conns().size());
+
+  std::vector<localroute::Id> block_ids;
+  block_ids.reserve(initial.all_blocks().size());
+  for (const auto& entry : initial.all_blocks()) {
+    block_ids.push_back(entry.first);
+  }
+  std::sort(block_ids.begin(), block_ids.end());
+  for (localroute::Id id : block_ids) {
+    canvas_model_.EnsureBlock(id, "Block" + std::to_string(id));
+  }
+  for (const auto& entry : initial.all_conns()) {
+    canvas_model_.EnsureSignal(entry.first);
+  }
+
+  QElapsedTimer timer;
+  timer.start();
+  if (mode_ == RouteMode::kSync) {
+    sync_router_ =
+        std::make_unique<localroute::LocalOrthogonalRouter>(std::move(initial));
+    sync_router_->RouteAllParallel();
+  } else {
+    async_router_ =
+        std::make_unique<localroute::AsyncLocalRouter>(std::move(initial));
+  }
+  double setup_ms = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+
+  RefreshWorldBounds();
+  if (current_block_count_ > 0 && current_block_count_ <= 32) {
+    zoom_ = 1.0;
+    const double cx = (world_bounds_.l + world_bounds_.r) * 0.5;
+    const double cy = (world_bounds_.t + world_bounds_.b) * 0.5;
+    pan_offset_ =
+        QPointF(width() * 0.5 - cx * zoom_, height() * 0.5 - cy * zoom_);
+    UpdateViewportPriority();
+  } else {
+    ResetLocalView();
+  }
+
+  if (mode_ == RouteMode::kAsync && async_router_) {
+    QElapsedTimer start_timer;
+    start_timer.start();
+    async_router_->Prioritize(WorldViewportRect(), {});
+    async_router_->StartAll();
+    setup_ms += static_cast<double>(start_timer.nsecsElapsed()) / 1e6;
+    EnsureAsyncTimerRunning();
+  }
+  RebuildRouteCache();
+  if (compilation_visual_preview_enabled_) {
+    SetCompilationVisualPreviewEnabled(true);
+  }
+  if (simulation_visual_preview_enabled_) {
+    SetSimulationVisualPreviewEnabled(true);
+  }
+
+  route_time_ms_ = setup_ms;
+  RecordRouteSample(setup_ms);
+  SyncActionBarOverlay();
+  update();
+  emit StatusChanged();
+  emit SelectionChanged();
+}
+
+void CanvasWidget::ResetCanvasStateForLoad() {
+  async_timer_.stop();
+  async_router_.reset();
+  sync_router_.reset();
+  ClearTransientInteractionState();
+  selected_blocks_.clear();
+  highlighted_conns_.clear();
+  connected_pins_by_block_.clear();
+  route_cache_.clear();
+  route_cache_index_.clear();
+  route_spatial_index_.Clear(256.0);
+  status_counts_.fill(0);
+  undo_stack_ = nullptr;
+  page_undo_stacks_.clear();
+  undo_stack_ = EnsurePageUndoStack(0);
+  canvas_model_.Clear();
+  next_annotation_id_ = 1;
+  next_healing_id_ = 1;
+  saved_pages_.clear();
+  navigation_stack_.clear();
+  nav_history_.clear();
+  nav_history_index_ = -1;
+  current_page_id_ = 0;
+  exited_subsystem_id_ = 0;
+  current_page_name_ = "Model";
+  viewmarks_.clear();
+  content_preview_cache_.clear();
+  route_samples_ms_.clear();
+  SyncActionBarOverlay();
+  emit BreadcrumbChanged(BuildBreadcrumb());
+}
+
+void CanvasWidget::LoadTopology(unsigned block_count) {
+  ResetCanvasStateForLoad();
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::LocalOrthogonalRouter initial(cfg);
+  next_block_id_ = 1;
+  next_conn_id_ = 1;
+  if (block_count > 0) {
+    const localroute::Topology top = localroute::GenerateTopology(block_count);
+    for (const auto& b : top.blocks) {
+      initial.AddBlock(b);
+      next_block_id_ = std::max(next_block_id_, b.id + 1);
+    }
+    for (const auto& c : top.conns) {
+      initial.AddConnector(c);
+      next_conn_id_ = std::max(next_conn_id_, c.id + 1);
+    }
+  }
+  InstallInitialRouter(std::move(initial));
+}
+
+void CanvasWidget::LoadPresetParallelBundle() {
+  ResetCanvasStateForLoad();
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::LocalOrthogonalRouter initial(cfg);
+  std::vector<localroute::Pin> b1_pins;
+  std::vector<localroute::Pin> b2_pins;
+  for (int i = 0; i < 10; ++i) {
+    const double y = (2.0 * i + 1.0) / 20.0;
+    b1_pins.push_back(
+        {static_cast<localroute::Id>(200 + i), 1.0, y, localroute::kRight});
+    b2_pins.push_back(
+        {static_cast<localroute::Id>(100 + i), 0.0, y, localroute::kLeft});
+  }
+  initial.AddBlock({1, {0.0, 0.0, 90.0, 260.0}, b1_pins});
+  initial.AddBlock({2, {350.0, 60.0, 440.0, 320.0}, b2_pins});
+  for (int i = 0; i < 10; ++i) {
+    initial.AddConnector({static_cast<localroute::Id>(1 + i), 1,
+                          static_cast<localroute::Id>(200 + i), 2,
+                          static_cast<localroute::Id>(100 + i)});
+  }
+  next_block_id_ = 3;
+  next_conn_id_ = 11;
+  InstallInitialRouter(std::move(initial));
+}
+
+void CanvasWidget::LoadPresetCascade() {
+  ResetCanvasStateForLoad();
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::LocalOrthogonalRouter initial(cfg);
+  initial.AddBlock(
+      {9, {0.0, 0.0, 90.0, 50.0}, {{200, 1.0, 0.5, localroute::kRight}}});
+  initial.AddBlock(
+      {3, {0.0, 80.0, 90.0, 130.0}, {{200, 1.0, 0.5, localroute::kRight}}});
+  initial.AddBlock(
+      {8, {0.0, 160.0, 90.0, 210.0}, {{200, 1.0, 0.5, localroute::kRight}}});
+  initial.AddBlock({10,
+                    {270.0, 150.0, 360.0, 230.0},
+                    {{100, 0.0, 0.33, localroute::kLeft},
+                     {101, 0.0, 0.67, localroute::kLeft}}});
+  initial.AddBlock(
+      {11, {270.0, 240.0, 360.0, 290.0}, {{100, 0.0, 0.5, localroute::kLeft}}});
+  initial.AddBlock(
+      {12, {270.0, 320.0, 360.0, 370.0}, {{100, 0.0, 0.5, localroute::kLeft}}});
+  initial.AddConnector({1, 9, 200, 10, 100});
+  initial.AddConnector({2, 3, 200, 10, 101});
+  initial.AddConnector({3, 8, 200, 11, 100});
+  initial.AddConnector({4, 8, 200, 12, 100});
+  next_block_id_ = 13;
+  next_conn_id_ = 5;
+  InstallInitialRouter(std::move(initial));
+  for (const auto& named :
+       std::vector<std::pair<localroute::Id, const char*>>{{9, "Inport1"},
+                                                           {3, "Inport2"},
+                                                           {8, "Inport3"},
+                                                           {10, "Sum"},
+                                                           {11, "Gain"},
+                                                           {12, "Outport"}}) {
+    if (CanvasBlockState* state = canvas_model_.FindBlock(named.first)) {
+      state->name = named.second;
+      state->generated_name = true;
+      if (named.first == 10) {
+        state->shape = BlockShape::kSumCircle;
+        state->main_parameter = "+-";
+      }
+      if (named.first == 11) {
+        state->shape = BlockShape::kGainTriangle;
+        state->main_parameter = "K";
+      }
+      if (named.first == 9 || named.first == 3 || named.first == 8 ||
+          named.first == 12) {
+        state->shape = BlockShape::kPill;
+        state->main_parameter = "1";
+      }
+    }
+  }
+}
+
+void CanvasWidget::LoadPresetModelingShowcase() {
+  ResetCanvasStateForLoad();
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::LocalOrthogonalRouter initial(cfg);
+
+  // Full commercial workbench showcase:
+  // Area 1 ("Control Loop"): Inports, Gain, Sum, UnitDelay (1/z), Subsystem
+  // ("PID Controller" with ContentPreview & port labels), Mux, OutBusElement,
+  // Scope, Goto/From, and TeX Note with live AnnotationConnector.
+  // Area 2 ("Electro-Mechanical Plant"): Multi-domain Converter + Resistor.
+  initial.AddBlock(
+      {1, {60, 86, 108, 114}, {{200, 1.0, 0.5, localroute::kRight}}});
+  initial.AddBlock(
+      {2, {60, 160, 108, 188}, {{200, 1.0, 0.5, localroute::kRight}}});
+  initial.AddBlock({3,
+                    {176, 78, 228, 122},
+                    {{100, 0.0, 0.5, localroute::kLeft},
+                     {200, 1.0, 0.5, localroute::kRight}}});
+  initial.AddBlock({4,
+                    {284, 102, 332, 150},
+                    {{100, 0.0, 0.3, localroute::kLeft},
+                     {101, 0.0, 0.7, localroute::kLeft},
+                     {200, 1.0, 0.5, localroute::kRight}}});
+  initial.AddBlock({5,
+                    {392, 92, 520, 174},
+                    {{100, 0.0, 0.35, localroute::kLeft},
+                     {101, 0.0, 0.65, localroute::kLeft},
+                     {200, 1.0, 0.5, localroute::kRight}}});
+  initial.AddBlock({6,
+                    {590, 108, 595, 168},
+                    {{100, 0.0, 0.25, localroute::kLeft},
+                     {101, 0.0, 0.75, localroute::kLeft},
+                     {200, 1.0, 0.5, localroute::kRight}}});
+  initial.AddBlock(
+      {7, {656, 124, 738, 152}, {{100, 0.0, 0.5, localroute::kLeft}}});
+  initial.AddBlock(
+      {8, {392, 222, 476, 256}, {{100, 0.0, 0.5, localroute::kLeft}}});
+  initial.AddBlock(
+      {9, {546, 222, 630, 256}, {{200, 1.0, 0.5, localroute::kRight}}});
+  initial.AddBlock({10,
+                    {284, 178, 354, 222},
+                    {{100, 0.0, 0.5, localroute::kLeft},
+                     {200, 1.0, 0.5, localroute::kRight}}});
+  initial.AddBlock(
+      {11, {656, 56, 720, 102}, {{100, 0.0, 0.5, localroute::kLeft}}});
+  initial.AddBlock({12,
+                    {80, 326, 176, 378},
+                    {{100, 0.0, 0.5, localroute::kLeft},
+                     {200, 1.0, 0.5, localroute::kRight}}});
+  initial.AddBlock({13,
+                    {250, 326, 342, 378},
+                    {{100, 0.0, 0.5, localroute::kLeft},
+                     {200, 1.0, 0.5, localroute::kRight}}});
+
+  initial.AddConnector({1, 1, 200, 3, 100});
+  initial.AddConnector({2, 3, 200, 4, 100});
+  initial.AddConnector({3, 2, 200, 10, 100});
+  initial.AddConnector({4, 10, 200, 4, 101});
+  initial.AddConnector({5, 4, 200, 5, 100});
+  initial.AddConnector({6, 2, 200, 5, 101});
+  initial.AddConnector({7, 5, 200, 6, 100});
+  initial.AddConnector({8, 6, 200, 7, 100});
+  initial.AddConnector({9, 5, 200, 8, 100});
+  initial.AddConnector({10, 9, 200, 6, 101});
+  initial.AddConnector({11, 5, 200, 11, 100});
+  initial.AddConnector({12, 12, 200, 13, 100});
+
+  next_block_id_ = 14;
+  next_conn_id_ = 13;
+  InstallInitialRouter(std::move(initial));
+
+  auto set_b = [&](localroute::Id id, BlockKind kind, BlockShape sh,
+                   const char* name, const char* param,
+                   bool show_name = false, const char* st = "") {
+    CanvasBlockState& b = canvas_model_.EnsureBlock(id, name);
+    b.kind = kind;
+    b.shape = sh;
+    b.name = name;
+    b.main_parameter = param;
+    b.generated_name = !show_name;
+    b.manually_renamed = show_name;
+    b.sample_time = st;
+    if (canvas::core::IsInlineValueBlockKind(kind)) {
+      b.supports_inline_value = true;
+    }
+  };
+  set_b(1, BlockKind::kInport, BlockShape::kPill, "r_cmd", "1", true, "D1");
+  set_b(2, BlockKind::kInport, BlockShape::kPill, "y_meas", "2", true, "D2");
+  set_b(3, BlockKind::kGain, BlockShape::kGainTriangle, "Gain", "2.5", false, "D1");
+  set_b(4, BlockKind::kSum, BlockShape::kSumCircle, "Sum", "+-", false, "D1");
+  set_b(5, BlockKind::kSubsystem, BlockShape::kSubsystem, "PID Controller", "",
+        true, "D1");
+  if (CanvasBlockState* sub = canvas_model_.FindBlock(5)) {
+    sub->content_preview = {
+        {0.15, 0.25, 0.24, 0.35, BlockShape::kGainTriangle},
+        {0.58, 0.25, 0.24, 0.35, BlockShape::kStandardRect}};
+    sub->content_preview_wires = {{{0.05, 0.42}, {0.15, 0.42}},
+                                  {{0.39, 0.42}, {0.58, 0.42}},
+                                  {{0.82, 0.42}, {0.95, 0.42}}};
+    sub->port_labels = {{100, "err", "", true},
+                        {101, "ref", "", true},
+                        {200, "cmd", "", true}};
+  }
+  set_b(6, BlockKind::kMux, BlockShape::kNarrowBar, "Mux", "", false, "D1");
+  set_b(7, BlockKind::kOutBusElement, BlockShape::kOutBusElement, "Out Bus",
+        "Bus.cmd", true, "D1");
+  if (CanvasBlockState* ob = canvas_model_.FindBlock(7)) {
+    ob->tag = "Bus";
+    ob->port_labels = {{100, "Bus", "cmd", true}};
+  }
+  set_b(8, BlockKind::kGoto, BlockShape::kGoto, "Goto", "sigA", true, "D1");
+  if (CanvasBlockState* g = canvas_model_.FindBlock(8)) g->tag = "sigA";
+  set_b(9, BlockKind::kFrom, BlockShape::kFrom, "From", "sigA", true, "D1");
+  if (CanvasBlockState* f = canvas_model_.FindBlock(9)) f->tag = "sigA";
+  set_b(10, BlockKind::kUnitDelay, BlockShape::kStandardRect, "Unit Delay",
+        "1/z", false, "D2");
+  set_b(11, BlockKind::kScope, BlockShape::kStandardRect, "Scope", "", true,
+        "D1");
+
+  set_b(12, BlockKind::kPhysicalComponent, BlockShape::kStandardRect,
+        "EM Actuator", "K_t", true, "Cont");
+  if (CanvasBlockState* em = canvas_model_.FindBlock(12)) {
+    em->domain = PhysicalDomain::kElectrical;
+    em->secondary_domain = PhysicalDomain::kMechanical;
+    em->physical_signal_pins[100] = true;
+  }
+  set_b(13, BlockKind::kPhysicalComponent, BlockShape::kStandardRect,
+        "Load Resistor", "50 Ohm", true, "Cont");
+  if (CanvasBlockState* res = canvas_model_.FindBlock(13)) {
+    res->domain = PhysicalDomain::kMechanical;
+  }
+
+  CanvasAnnotation area1;
+  area1.id = next_annotation_id_++;
+  area1.kind = CanvasAnnotationKind::kArea;
+  area1.rect = {36, 40, 760, 276};
+  area1.text = "Control Loop";
+  area1.z_order = canvas_model_.NextZOrder();
+  canvas_model_.annotations().push_back(std::move(area1));
+
+  CanvasAnnotation area2;
+  area2.id = next_annotation_id_++;
+  area2.kind = CanvasAnnotationKind::kArea;
+  area2.rect = {36, 294, 410, 406};
+  area2.text = "Electro-Mechanical Plant";
+  area2.color = 0xFFEAF6EE;
+  area2.z_order = canvas_model_.NextZOrder();
+  canvas_model_.annotations().push_back(std::move(area2));
+
+  CanvasAnnotation note;
+  note.id = next_annotation_id_++;
+  note.kind = CanvasAnnotationKind::kNote;
+  note.rect = {438, 308, 690, 388};
+  note.text = "Closed-loop gain \\alpha = 2.5, \\omega_n = 10 rad/s\nDouble-click Controller or press Ctrl+J";
+  note.tex_enabled = true;
+  note.z_order = canvas_model_.NextZOrder();
+  note.connectors.push_back({1, 5, 0, {456.0, 174.0}});
+  canvas_model_.annotations().push_back(std::move(note));
+
+  if (CanvasSignalState* s5 = canvas_model_.FindSignal(5)) {
+    s5->name = "err_sig";
+    s5->visible_name = true;
+    s5->logged = true;
+    s5->sample_time = "D1";
+    s5->value_text = "0.42";
+  }
+  if (CanvasSignalState* s8 = canvas_model_.FindSignal(8)) {
+    s8->name = "Bus.cmd";
+    s8->visible_name = true;
+    s8->type = SignalType::kVirtualBus;
+    s8->sample_time = "D1";
+    s8->bus_leaf_values = {{"pos", "1.25"}, {"vel", "0.42"}, {"ok", "true"}};
+  }
+  if (CanvasSignalState* s12 = canvas_model_.FindSignal(12)) {
+    s12->type = SignalType::kPhysical;
+    s12->domain = PhysicalDomain::kElectrical;
+    s12->sample_time = "Cont";
+  }
+
+  RefreshWorldBounds();
+  FitAll();
+  update();
+}
+
+void CanvasWidget::SetRouteMode(RouteMode new_mode) {
+  if (mode_ == new_mode) return;
+  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
+  if (undo_stack_) undo_stack_->clear();
+  async_timer_.stop();
+  localroute::LocalOrthogonalRouter model = ActiveView().Clone();
+  model.set_enable_channel_nudging(channel_nudging_);
+  async_router_.reset();
+  sync_router_.reset();
+  mode_ = new_mode;
+
+  QElapsedTimer timer;
+  timer.start();
+  if (mode_ == RouteMode::kSync) {
+    sync_router_ =
+        std::make_unique<localroute::LocalOrthogonalRouter>(std::move(model));
+    sync_router_->RouteAllParallel();
+  } else {
+    async_router_ =
+        std::make_unique<localroute::AsyncLocalRouter>(std::move(model));
+    async_router_->Prioritize(WorldViewportRect(),
+                              std::vector<localroute::Id>(
+                                  selected_blocks_.begin(),
+                                  selected_blocks_.end()));
+    async_router_->StartAll();
+    EnsureAsyncTimerRunning();
+  }
+  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(route_time_ms_);
+  RebuildRouteCache();
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::SetEnableChannelNudging(bool enabled) {
+  if (channel_nudging_ == enabled) return;
+  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
+  channel_nudging_ = enabled;
+  if (undo_stack_) undo_stack_->clear();
+  if (!enabled) {
+    async_timer_.stop();
+    const auto& cur = ActiveView();
+    std::vector<std::pair<localroute::Id, localroute::Route>> user_routes;
+    for (const auto& kv : cur.all_routes()) {
+      if (kv.second.user_modified &&
+          kv.second.status != localroute::Status::kPending &&
+          kv.second.points.size() >= 2) {
+        user_routes.emplace_back(kv.first, kv.second);
+      }
+    }
+    localroute::Config cfg = cur.config();
+    cfg.enable_channel_nudging = false;
+    localroute::LocalOrthogonalRouter fresh(cfg);
+    for (const auto& kv : cur.all_blocks()) fresh.AddBlock(kv.second);
+    for (const auto& kv : cur.all_conns()) fresh.AddConnector(kv.second);
+    async_router_.reset();
+    sync_router_.reset();
+    QElapsedTimer timer;
+    timer.start();
+    if (mode_ == RouteMode::kSync) {
+      sync_router_ =
+          std::make_unique<localroute::LocalOrthogonalRouter>(std::move(fresh));
+      sync_router_->RouteAllParallel();
+      for (const auto& kv : user_routes) {
+        sync_router_->RestoreRoute(kv.first, kv.second);
+      }
+    } else {
+      async_router_ =
+          std::make_unique<localroute::AsyncLocalRouter>(std::move(fresh));
+      async_router_->Prioritize(WorldViewportRect(),
+                                std::vector<localroute::Id>(
+                                    selected_blocks_.begin(),
+                                    selected_blocks_.end()));
+      async_router_->StartAll();
+      for (const auto& kv : user_routes) {
+        async_router_->RestoreRoute(kv.first, kv.second);
+      }
+      EnsureAsyncTimerRunning();
+    }
+    route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+    RecordRouteSample(route_time_ms_);
+    RebuildRouteCache();
+    update();
+    emit StatusChanged();
+    return;
+  }
+  if (mode_ == RouteMode::kSync && sync_router_) {
+    sync_router_->set_enable_channel_nudging(true);
+  } else if (mode_ == RouteMode::kAsync && async_router_) {
+    async_router_->set_enable_channel_nudging(true);
+  }
+  RouteAll();
+}
+
+void CanvasWidget::SetHighlightFallback(bool enabled) {
+  if (highlight_fallback_ == enabled) return;
+  highlight_fallback_ = enabled;
+  update();
+}
+
+void CanvasWidget::SetCompilationVisualPreviewEnabled(bool enabled) {
+  compilation_visual_preview_enabled_ = enabled;
+  update();
+}
+
+void CanvasWidget::SetSimulationVisualPreviewEnabled(bool enabled) {
+  simulation_visual_preview_enabled_ = enabled;
+  const auto& view = ActiveView();
+  std::vector<localroute::Id> ids;
+  ids.reserve(view.all_conns().size());
+  for (const auto& entry : view.all_conns()) ids.push_back(entry.first);
+  std::sort(ids.begin(), ids.end());
+  for (std::size_t i = 0; i < ids.size(); ++i) {
+    CanvasSignalState& state = canvas_model_.EnsureSignal(ids[i]);
+    state.simulation_preview_state = enabled;
+    state.simulation_value_visible = enabled && (i % 3 == 0);
+    state.value_state =
+        enabled ? PortValueState::kNoData : PortValueState::kNone;
+    state.value_text = enabled ? "no data yet" : std::string{};
+    if (enabled && state.type == SignalType::kVirtualBus) {
+      state.bus_leaf_values = {{"vel", "1.25"}, {"pos", "0.42"}, {"ok", "true"}};
+    } else if (!enabled) {
+      state.bus_leaf_values.clear();
+    }
+  }
+  update();
+}
+
+void CanvasWidget::SetWideLinesPreviewEnabled(bool enabled) {
+  wide_lines_preview_enabled_ = enabled;
+  update();
+}
+void CanvasWidget::SetSampleTimeTextPreviewEnabled(bool enabled) {
+  sample_time_text_preview_enabled_ = enabled;
+  update();
+}
+void CanvasWidget::SetLogAndTestpointOverlayEnabled(bool enabled) {
+  log_testpoint_overlay_enabled_ = enabled;
+  update();
+}
+void CanvasWidget::SetEditTimeDiagnosticsEnabled(bool enabled) {
+  edit_time_diagnostics_enabled_ = enabled;
+  update();
+}
+void CanvasWidget::SetPhysicalDomainsColorEnabled(bool enabled) {
+  physical_domains_color_enabled_ = enabled;
+  update();
+}
+void CanvasWidget::SetHudVisible(bool visible) {
+  hud_visible_ = visible;
+  update();
+}
+void CanvasWidget::SetScrollWheelControlsZoom(bool enabled) {
+  interaction_config_.scroll_wheel_controls_zoom = enabled;
+}
+void CanvasWidget::SetMarqueeSelectionPolicy(MarqueeSelectionPolicy policy) {
+  interaction_config_.block_selection = policy;
+  interaction_config_.wire_selection = policy;
+}
+void CanvasWidget::SetCrossStyle(CrossStyle style) {
+  interaction_config_.cross_style = style;
+  update();
+}
+void CanvasWidget::SetPreserveAlignmentEnabled(bool enabled) {
+  interaction_config_.preserve_alignment_enabled = enabled;
+  if (config_service_) {
+    config_service_->SetInteraction(interaction_config_);
+  }
+  update();
+}
+
+void CanvasWidget::BindConfigService(canvas::core::ConfigService* service) {
+  if (config_service_ == service) return;
+  if (config_service_) {
+    disconnect(config_service_, nullptr, this, nullptr);
+  }
+  config_service_ = service;
+  if (!config_service_) return;
+  ApplyThemeConfig(config_service_->theme());
+  ApplyInteractionConfig(config_service_->interaction());
+  connect(config_service_, &canvas::core::ConfigService::ThemeConfigChanged,
+          this, [this]() {
+            if (config_service_) ApplyThemeConfig(config_service_->theme());
+          });
+  connect(config_service_,
+          &canvas::core::ConfigService::InteractionConfigChanged, this,
+          [this]() {
+            if (config_service_) {
+              ApplyInteractionConfig(config_service_->interaction());
+            }
+          });
+}
+
+void CanvasWidget::ApplyThemeConfig(const ThemeConfig& cfg) {
+  theme_config_ = cfg;
+  modern_theme_enabled_ = cfg.modern_theme_enabled;
+  InvalidateOffscreenCaches();
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::ApplyInteractionConfig(const InteractionConfig& cfg) {
+  interaction_config_ = cfg;
+  interaction_config_.minimum_block_size_px =
+      std::max(ThemeTokens::kMinimumBlockSizePx, cfg.minimum_block_size_px);
+  edge_scroll_timer_.setInterval(interaction_config_.edge_scroll_interval_ms);
+  space_hold_timer_.setInterval(interaction_config_.minimap_delay_ms);
+  hover_name_timer_.setInterval(
+      std::max(0, interaction_config_.block_name_hover_delay_ms));
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::SetModernThemeEnabled(bool enabled) {
+  if (modern_theme_enabled_ == enabled &&
+      theme_config_.modern_theme_enabled == enabled) {
+    return;
+  }
+  modern_theme_enabled_ = enabled;
+  theme_config_.modern_theme_enabled = enabled;
+  InvalidateOffscreenCaches();
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::InvalidateOffscreenCaches() {
+  ++content_preview_version_;
+  content_preview_cache_.clear();
+  update();
+}
+
+void CanvasWidget::SyncObservedWindowAndDpr() {
+  QWindow* win = window() ? window()->windowHandle() : nullptr;
+  if (win && win != observed_window_) {
+    if (observed_window_) {
+      disconnect(observed_window_, &QWindow::screenChanged, this, nullptr);
+    }
+    observed_window_ = win;
+    connect(observed_window_, &QWindow::screenChanged, this,
+            [this](QScreen*) { InvalidateOffscreenCaches(); });
+  }
+  const double dpr = std::max(1.0, devicePixelRatioF());
+  if (std::abs(dpr - last_dpr_) > 1e-3) {
+    last_dpr_ = dpr;
+    InvalidateOffscreenCaches();
+  }
+}
+

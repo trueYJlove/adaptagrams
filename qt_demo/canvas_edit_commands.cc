@@ -1,0 +1,509 @@
+#include "canvas_widget.h"
+
+#include <QApplication>
+#include <QBuffer>
+#include <QClipboard>
+#include <QDateTime>
+#include <QDebug>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QScreen>
+#include <QtGlobal>
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <limits>
+#include <utility>
+
+#include "canvas_geometry.h"
+#include "interaction_config.h"
+#include "topology_generator.h"
+
+using namespace canvas_geometry;
+
+using canvas_widget_detail::MakeDemoConfig;
+
+std::vector<localroute::Id> CanvasWidget::AutoRouteSelection() {
+  std::vector<localroute::Id> targets;
+  const auto& view = ActiveView();
+  for (localroute::Id cid : highlighted_conns_) {
+    if (view.all_conns().count(cid)) targets.push_back(cid);
+  }
+  for (localroute::Id bid : selected_blocks_) {
+    for (localroute::Id cid : view.adjacent_conns(bid)) targets.push_back(cid);
+  }
+  if (targets.empty()) return {};
+  std::sort(targets.begin(), targets.end());
+  targets.erase(std::unique(targets.begin(), targets.end()), targets.end());
+
+  EditPayload cmd;
+  cmd.kind = EditPayload::Kind::kModifyRoutes;
+  const auto& prev_routes = view.all_routes();
+  for (localroute::Id cid : targets) {
+    if (const auto it = prev_routes.find(cid); it != prev_routes.end()) {
+      cmd.before_routes.emplace_back(cid, it->second);
+    }
+  }
+  QElapsedTimer timer;
+  timer.start();
+  std::vector<localroute::Id> changed;
+  if (mode_ == RouteMode::kSync && sync_router_) {
+    changed = sync_router_->AutoRouteConnectors(targets);
+  } else if (mode_ == RouteMode::kAsync && async_router_) {
+    changed = async_router_->AutoRouteConnectors(targets);
+    EnsureAsyncTimerRunning();
+  }
+  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(route_time_ms_);
+  const auto& new_routes = ActiveView().all_routes();
+  for (localroute::Id cid : changed) {
+    if (const auto it = new_routes.find(cid); it != new_routes.end()) {
+      cmd.after_routes.emplace_back(cid, it->second);
+    }
+  }
+  if (!cmd.before_routes.empty() && !cmd.after_routes.empty()) {
+    PushEditPayload(std::move(cmd), QStringLiteral("Auto-route Lines"));
+  }
+  UpdateRouteCacheForIds(changed);
+  update();
+  emit StatusChanged();
+  return changed;
+}
+
+void CanvasWidget::ArrangeSystemAutomatically() {
+  RouteAll();
+}
+
+bool CanvasWidget::ExportViewportSvg(const QString& path) const {
+  if (path.isEmpty()) return false;
+  try {
+    std::vector<localroute::Id> hi(highlighted_conns_.begin(),
+                                   highlighted_conns_.end());
+    ActiveView().ExportRegionToSvg(path.toStdString(), WorldViewportRect(), hi);
+    return true;
+  } catch (const std::exception& error) {
+    qWarning() << "SVG export failed:" << path << error.what();
+    return false;
+  } catch (...) {
+    qWarning() << "SVG export failed:" << path;
+    return false;
+  }
+}
+
+bool CanvasWidget::Undo() {
+  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
+  if (!undo_stack_ || !undo_stack_->canUndo()) return false;
+  undo_stack_->undo();
+  return true;
+}
+
+bool CanvasWidget::Redo() {
+  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
+  if (!undo_stack_ || !undo_stack_->canRedo()) return false;
+  undo_stack_->redo();
+  return true;
+}
+
+void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
+  QElapsedTimer timer;
+  timer.start();
+  const auto& view = ActiveView();
+
+  switch (cmd.kind) {
+    case EditPayload::Kind::kMoveBlocks: {
+      const auto& rects = is_redo ? cmd.after_rects : cmd.before_rects;
+      std::vector<std::pair<localroute::Id, localroute::Rect>> live;
+      for (const auto& kv : rects) {
+        if (view.all_blocks().count(kv.first)) live.push_back(kv);
+      }
+      ApplyBlockMovesDelta(live);
+      if (!is_redo) {
+        for (const localroute::Conn& conn : cmd.added_conns) {
+          if (ActiveView().all_conns().count(conn.id)) {
+            highlighted_conns_.erase(conn.id);
+            RemoveConnectorIncremental(conn.id);
+          }
+        }
+        if (cmd.pin_block_id != 0 &&
+            ActiveView().all_blocks().count(cmd.pin_block_id)) {
+          const localroute::Rect cur_r =
+              ActiveView().block(cmd.pin_block_id).rect;
+          if (mode_ == RouteMode::kSync && sync_router_) {
+            (void)sync_router_->UpdateBlockPins(cmd.pin_block_id, cur_r,
+                                                cmd.old_pins);
+          } else if (mode_ == RouteMode::kAsync && async_router_) {
+            (void)async_router_->UpdateBlockPins(cmd.pin_block_id, cur_r,
+                                                 cmd.old_pins);
+          }
+          if (cmd.has_block_visual) {
+            canvas_model_.EnsureBlock(cmd.pin_block_id,
+                                      cmd.old_block_visual.name) =
+                cmd.old_block_visual;
+            content_preview_cache_.erase(cmd.pin_block_id);
+          }
+        }
+        for (const CanvasDanglingSignal& d : cmd.dangling_signals) {
+          canvas_model_.RemoveDanglingSignal(d.id);
+        }
+        for (const auto& v : cmd.signal_visuals) {
+          canvas_model_.EnsureSignal(v.first) = v.second;
+        }
+        for (const localroute::Conn& conn : cmd.conns) {
+          if (!ActiveView().all_conns().count(conn.id)) {
+            const auto saved = std::find_if(
+                cmd.before_routes.begin(), cmd.before_routes.end(),
+                [&](const auto& r) { return r.first == conn.id; });
+            AddConnectorIncremental(
+                conn, saved == cmd.before_routes.end() ? nullptr : &saved->second);
+          }
+        }
+        RestoreRoutesBatch(cmd.before_routes);
+      } else {
+        for (const localroute::Conn& conn : cmd.conns) {
+          if (ActiveView().all_conns().count(conn.id)) {
+            highlighted_conns_.erase(conn.id);
+            RemoveConnectorIncremental(conn.id);
+          }
+        }
+        if (cmd.pin_block_id != 0 &&
+            ActiveView().all_blocks().count(cmd.pin_block_id)) {
+          const localroute::Rect cur_r =
+              ActiveView().block(cmd.pin_block_id).rect;
+          if (mode_ == RouteMode::kSync && sync_router_) {
+            (void)sync_router_->UpdateBlockPins(cmd.pin_block_id, cur_r,
+                                                cmd.new_pins);
+          } else if (mode_ == RouteMode::kAsync && async_router_) {
+            (void)async_router_->UpdateBlockPins(cmd.pin_block_id, cur_r,
+                                                 cmd.new_pins);
+          }
+          if (cmd.has_block_visual) {
+            canvas_model_.EnsureBlock(cmd.pin_block_id,
+                                      cmd.new_block_visual.name) =
+                cmd.new_block_visual;
+            content_preview_cache_.erase(cmd.pin_block_id);
+          }
+        }
+        for (const CanvasDanglingSignal& d : cmd.dangling_signals) {
+          canvas_model_.AddDanglingSignal(d);
+        }
+        for (const auto& v : cmd.added_signal_visuals) {
+          canvas_model_.EnsureSignal(v.first) = v.second;
+        }
+        for (const localroute::Conn& conn : cmd.added_conns) {
+          if (!ActiveView().all_conns().count(conn.id)) {
+            const auto saved = std::find_if(
+                cmd.after_routes.begin(), cmd.after_routes.end(),
+                [&](const auto& r) { return r.first == conn.id; });
+            AddConnectorIncremental(
+                conn, (saved == cmd.after_routes.end() ||
+                       saved->second.status == localroute::Status::kPending)
+                          ? nullptr
+                          : &saved->second);
+          }
+        }
+        RestoreRoutesBatch(cmd.after_routes);
+      }
+      if (mode_ == RouteMode::kAsync && async_router_) async_router_->Settle();
+  SyncAttachedDanglingSignals();
+      break;
+    }
+    case EditPayload::Kind::kAddItems: {
+      if (!is_redo) {
+        for (const auto& c : cmd.conns) {
+          highlighted_conns_.erase(c.id);
+          RemoveConnectorIncremental(c.id);
+        }
+        for (const auto& b : cmd.blocks) {
+          selected_blocks_.erase(b.id);
+          RemoveBlockIncremental(b.id);
+        }
+        for (const CanvasDanglingSignal& d : cmd.dangling_signals) {
+          canvas_model_.RemoveDanglingSignal(d.id);
+        }
+      } else {
+        for (const auto& v : cmd.block_visuals) {
+          canvas_model_.EnsureBlock(v.first, v.second.name) = v.second;
+        }
+        for (const auto& v : cmd.signal_visuals) {
+          canvas_model_.EnsureSignal(v.first) = v.second;
+        }
+        for (const auto& b : cmd.blocks) AddBlockIncremental(b);
+        std::unordered_map<localroute::Id, const localroute::Route*> saved;
+        for (const auto& kv : cmd.after_routes) saved.emplace(kv.first, &kv.second);
+        for (const auto& c : cmd.conns) {
+          const auto sit = saved.find(c.id);
+          AddConnectorIncremental(c, sit != saved.end() ? sit->second : nullptr);
+        }
+        for (const CanvasDanglingSignal& d : cmd.dangling_signals) {
+          canvas_model_.AddDanglingSignal(d);
+        }
+      }
+      break;
+    }
+    case EditPayload::Kind::kDeleteItems: {
+      if (!is_redo) {
+        for (const auto& v : cmd.block_visuals) {
+          canvas_model_.EnsureBlock(v.first, v.second.name) = v.second;
+        }
+        for (const auto& v : cmd.signal_visuals) {
+          canvas_model_.EnsureSignal(v.first) = v.second;
+        }
+        for (const auto& b : cmd.blocks) AddBlockIncremental(b);
+        std::unordered_map<localroute::Id, const localroute::Route*> saved;
+        for (const auto& kv : cmd.before_routes) saved.emplace(kv.first, &kv.second);
+        for (const auto& c : cmd.conns) {
+          const auto sit = saved.find(c.id);
+          AddConnectorIncremental(c, sit != saved.end() ? sit->second : nullptr);
+        }
+        for (const CanvasDanglingSignal& d : cmd.dangling_signals) {
+          canvas_model_.RemoveDanglingSignal(d.id);
+        }
+        for (const CanvasDanglingSignal& d : cmd.removed_dangling_signals) {
+          canvas_model_.AddDanglingSignal(d);
+        }
+        canvas_model_.ClearHealingPrompts();
+      } else {
+        for (const auto& c : cmd.conns) {
+          highlighted_conns_.erase(c.id);
+          RemoveConnectorIncremental(c.id);
+        }
+        for (const auto& b : cmd.blocks) {
+          selected_blocks_.erase(b.id);
+          RemoveBlockIncremental(b.id);
+        }
+        for (const CanvasDanglingSignal& d : cmd.removed_dangling_signals) {
+          selected_dangling_ids_.erase(d.id);
+          canvas_model_.RemoveDanglingSignal(d.id);
+        }
+        for (const CanvasDanglingSignal& d : cmd.dangling_signals) {
+          canvas_model_.AddDanglingSignal(d);
+        }
+        if (cmd.blocks.size() == 1 && !cmd.dangling_signals.empty()) {
+          const localroute::Block& deleted_blk = cmd.blocks.front();
+          const localroute::Point gap_center{
+              (deleted_blk.rect.l + deleted_blk.rect.r) * 0.5,
+              (deleted_blk.rect.t + deleted_blk.rect.b) * 0.5};
+          std::vector<localroute::Conn> incoming;
+          std::vector<localroute::Conn> outgoing;
+          for (const localroute::Conn& c : cmd.conns) {
+            if (c.dst == deleted_blk.id && c.src != deleted_blk.id) {
+              incoming.push_back(c);
+            }
+            if (c.src == deleted_blk.id && c.dst != deleted_blk.id) {
+              outgoing.push_back(c);
+            }
+          }
+          std::unordered_set<localroute::Id> used_stubs;
+          const std::size_t pair_count =
+              std::min(incoming.size(), outgoing.size());
+          auto& stubs = canvas_model_.dangling_signals();
+          for (std::size_t i = 0; i < pair_count; ++i) {
+            const CanvasDanglingSignal* stub_in = nullptr;
+            const CanvasDanglingSignal* stub_out = nullptr;
+            for (const CanvasDanglingSignal& d : stubs) {
+              if (used_stubs.count(d.id)) continue;
+              if (d.is_output_free_end &&
+                  d.attached_block_id == incoming[i].src &&
+                  d.attached_pin_id == incoming[i].sp && !stub_in) {
+                stub_in = &d;
+              } else if (!d.is_output_free_end &&
+                         d.attached_block_id == outgoing[i].dst &&
+                         d.attached_pin_id == outgoing[i].dp && !stub_out &&
+                         (!stub_in || d.id != stub_in->id)) {
+                stub_out = &d;
+              }
+            }
+            if (!stub_in || !stub_out) continue;
+            used_stubs.insert(stub_in->id);
+            used_stubs.insert(stub_out->id);
+            HealingPair hp;
+            hp.id = next_healing_id_++;
+            hp.stub_in_id = stub_in->id;
+            hp.stub_out_id = stub_out->id;
+            hp.src_block = incoming[i].src;
+            hp.src_pin = incoming[i].sp;
+            hp.dst_block = outgoing[i].dst;
+            hp.dst_pin = outgoing[i].dp;
+            hp.gap_center = gap_center;
+            hp.visual = stub_in->visual;
+            canvas_model_.healing_pairs().push_back(std::move(hp));
+          }
+        }
+      }
+      if (!cmd.before_annotations.empty() || !cmd.after_annotations.empty()) {
+        canvas_model_.annotations() =
+            is_redo ? cmd.after_annotations : cmd.before_annotations;
+      }
+      RefreshViewmarksValidity();
+      break;
+    }
+    case EditPayload::Kind::kUpdatePins: {
+      if (view.all_blocks().count(cmd.pin_block_id)) {
+        const auto& rect_target = is_redo ? cmd.new_rect : cmd.old_rect;
+        const auto& pins_target = is_redo ? cmd.new_pins : cmd.old_pins;
+        std::vector<localroute::Id> surviving;
+        if (mode_ == RouteMode::kSync && sync_router_) {
+          surviving = sync_router_->UpdateBlockPins(cmd.pin_block_id,
+                                                    rect_target, pins_target);
+          if (is_redo) {
+            const auto ch = sync_router_->RerouteAffected({cmd.pin_block_id});
+            UpdateRouteCacheForIds(ch);
+          }
+        } else if (mode_ == RouteMode::kAsync && async_router_) {
+          surviving = async_router_->UpdateBlockPins(cmd.pin_block_id,
+                                                     rect_target, pins_target);
+          UpdateRouteCacheForIds(surviving);
+        }
+        if (!is_redo) {
+          std::unordered_map<localroute::Id, const localroute::Route*> saved;
+          for (const auto& kv : cmd.before_routes) saved.emplace(kv.first, &kv.second);
+          for (const auto& v : cmd.signal_visuals) {
+            canvas_model_.EnsureSignal(v.first) = v.second;
+          }
+          for (const auto& c : cmd.conns) {
+            const auto sit = saved.find(c.id);
+            AddConnectorIncremental(c, sit != saved.end() ? sit->second : nullptr);
+          }
+          for (localroute::Id cid : surviving) {
+            if (const auto sit = saved.find(cid);
+                sit != saved.end() &&
+                sit->second->status != localroute::Status::kPending &&
+                !sit->second->points.empty()) {
+              if (mode_ == RouteMode::kSync && sync_router_) {
+                sync_router_->RestoreRoute(cid, *sit->second);
+              } else if (mode_ == RouteMode::kAsync && async_router_) {
+                async_router_->RestoreRoute(cid, *sit->second);
+              }
+            }
+          }
+          if (mode_ == RouteMode::kSync && sync_router_ && !surviving.empty()) {
+            std::vector<localroute::Id> missing_or_pending;
+            const auto& routes = sync_router_->all_routes();
+            for (localroute::Id cid : surviving) {
+              const auto rit = routes.find(cid);
+              if (rit == routes.end() ||
+                  rit->second.status == localroute::Status::kPending ||
+                  rit->second.points.size() < 2) {
+                missing_or_pending.push_back(cid);
+              }
+            }
+            if (!missing_or_pending.empty()) {
+              const auto ch =
+                  sync_router_->AutoRouteConnectors(missing_or_pending);
+              UpdateRouteCacheForIds(ch);
+            }
+          }
+          UpdateRouteCacheForIds(surviving);
+        } else {
+          for (const auto& c : cmd.conns) {
+            highlighted_conns_.erase(c.id);
+            RemoveRouteCacheEntry(c.id);
+            canvas_model_.RemoveSignal(c.id);
+          }
+          RestoreRoutesBatch(cmd.after_routes);
+        }
+        if (cmd.has_block_visual) {
+          const auto& bv = is_redo ? cmd.new_block_visual : cmd.old_block_visual;
+          canvas_model_.EnsureBlock(cmd.pin_block_id, bv.name) = bv;
+          content_preview_cache_.erase(cmd.pin_block_id);
+        }
+      }
+      break;
+    }
+    case EditPayload::Kind::kModifyRoutes: {
+      const auto& visuals =
+          is_redo ? cmd.added_signal_visuals : cmd.signal_visuals;
+      for (const auto& v : visuals) {
+        canvas_model_.EnsureSignal(v.first) = v.second;
+      }
+      RestoreRoutesBatch(is_redo ? cmd.after_routes : cmd.before_routes);
+      break;
+    }
+    case EditPayload::Kind::kEditText:
+      ApplyTextEdit(cmd, is_redo);
+      break;
+    case EditPayload::Kind::kFormatBlocks: {
+      const auto& list = is_redo ? cmd.after_block_visuals : cmd.block_visuals;
+      for (const auto& kv : list) {
+        canvas_model_.EnsureBlock(kv.first, kv.second.name) = kv.second;
+      }
+      break;
+    }
+    case EditPayload::Kind::kHealSignal: {
+      if (!is_redo) {
+        for (const auto& c : cmd.conns) RemoveConnectorIncremental(c.id);
+        for (const auto& d : cmd.removed_dangling_signals) {
+          canvas_model_.AddDanglingSignal(d);
+        }
+      } else {
+        for (const auto& d : cmd.removed_dangling_signals) {
+          canvas_model_.RemoveDanglingSignal(d.id);
+        }
+        for (const auto& v : cmd.signal_visuals) {
+          canvas_model_.EnsureSignal(v.first) = v.second;
+        }
+        std::unordered_map<localroute::Id, const localroute::Route*> saved;
+        for (const auto& kv : cmd.after_routes) saved.emplace(kv.first, &kv.second);
+        for (const auto& c : cmd.conns) {
+          const auto sit = saved.find(c.id);
+          AddConnectorIncremental(c, sit != saved.end() ? sit->second : nullptr);
+        }
+      }
+      break;
+    }
+    case EditPayload::Kind::kModifyAnnotations:
+      canvas_model_.annotations() =
+          is_redo ? cmd.after_annotations : cmd.before_annotations;
+      break;
+    case EditPayload::Kind::kCreateSubsystem:
+      if (cmd.subsystem_page_id != 0) {
+        if (!is_redo) {
+          saved_pages_.erase(cmd.subsystem_page_id);
+        } else if (cmd.subsystem_snapshot && cmd.subsystem_snapshot->router) {
+          auto snap = std::make_unique<PageSnapshot>();
+          snap->router = std::make_unique<localroute::LocalOrthogonalRouter>(
+              cmd.subsystem_snapshot->router->Clone());
+          snap->model = cmd.subsystem_snapshot->model;
+          snap->mode = cmd.subsystem_snapshot->mode;
+          snap->zoom = cmd.subsystem_snapshot->zoom;
+          snap->pan_offset = cmd.subsystem_snapshot->pan_offset;
+          snap->name = cmd.subsystem_snapshot->name;
+          snap->parent_subsystem_id = cmd.subsystem_snapshot->parent_subsystem_id;
+          snap->next_block_id = cmd.subsystem_snapshot->next_block_id;
+          snap->next_conn_id = cmd.subsystem_snapshot->next_conn_id;
+          snap->next_annotation_id = cmd.subsystem_snapshot->next_annotation_id;
+          saved_pages_[cmd.subsystem_page_id] = std::move(snap);
+        }
+      }
+      break;
+  }
+
+  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(route_time_ms_);
+  RefreshAfterIncrementalEdit();
+}
+
+void CanvasWidget::RouteAll() {
+  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
+  if (undo_stack_) undo_stack_->clear();
+  QElapsedTimer timer;
+  timer.start();
+  if (mode_ == RouteMode::kSync && sync_router_) {
+    sync_router_->RouteAllParallel();
+  } else if (mode_ == RouteMode::kAsync && async_router_) {
+    async_router_->Prioritize(WorldViewportRect(),
+                              std::vector<localroute::Id>(
+                                  selected_blocks_.begin(),
+                                  selected_blocks_.end()));
+    async_router_->StartAll();
+    EnsureAsyncTimerRunning();
+  }
+  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(route_time_ms_);
+  RebuildRouteCache();
+  update();
+  emit StatusChanged();
+}
+
