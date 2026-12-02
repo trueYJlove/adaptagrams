@@ -21,6 +21,7 @@
 #include "canvas/core/config_service.h"
 #include "canvas/render/block_symbol_painter.h"
 #include "theme_tokens.h"
+#include "ui_icons.h"
 
 
 namespace {
@@ -68,8 +69,7 @@ QString ModeHintsText(HintsMode mode) {
           "Shift+Drag  Disconnect & move\n"
           "Drag+Shift  Lock X / Y axis\n"
           "Ctrl+Drag   Duplicate block\n"
-          "Alt         Disable Smart Guides\n"
-          "Space       Disable alignment link");
+          "Alt         Disable Smart Guides");
     case HintsMode::kKeyboardSelection:
       return QStringLiteral(
           "Arrows      Move focus cursor\n"
@@ -98,8 +98,7 @@ QString ModeHintsText(HintsMode mode) {
       return QStringLiteral(
           "Shift+Drag  Keep aspect ratio\n"
           "Ctrl+Drag   Resize around center\n"
-          "Alt         Disable snap\n"
-          "Space       Disable alignment link");
+          "Alt         Disable snap");
   }
   return QString();
 }
@@ -112,11 +111,13 @@ QString ModeHintsText(HintsMode mode) {
 HintsPanelWidget::HintsPanelWidget(QWidget* parent) : QFrame(parent) {
   setObjectName(QStringLiteral("HintsPanelWidget"));
   setStyleSheet(
-      "QFrame#HintsPanelWidget { background: rgba(255,255,255,242); border: "
-      "1px solid #cbd5e1; border-radius: 6px; }"
-      "QLabel#hintsTitle { font-size: 11px; font-weight: 600; color: #1e293b; }"
+      "QFrame#HintsPanelWidget { background: rgba(255,255,255,244); border: "
+      "1px solid #cbd5e1; border-radius: 7px; }"
+      "QLabel#hintsTitle { font-family: \"Segoe UI\", \"Microsoft YaHei UI\", "
+      "sans-serif; font-size: 11px; font-weight: 600; color: #1e293b; }"
       "QLabel#hintsBody { font-size: 11px; color: #475569; }"
       "QToolButton { border: none; border-radius: 3px; font-size: 11px; "
+      "font-family: \"Segoe UI\", \"Microsoft YaHei UI\", sans-serif; "
       "color: #334155; padding: 2px 5px; }"
       "QToolButton:hover { background: #e2e8f0; }");
 
@@ -207,35 +208,42 @@ void HintsPanelWidget::UpdateContent() {
 EditorPaletteWidget::EditorPaletteWidget(QWidget* parent) : QFrame(parent) {
   setObjectName(QStringLiteral("EditorPaletteWidget"));
   setStyleSheet(
-      "QFrame#EditorPaletteWidget { background: rgba(255,255,255,244); "
-      "border: 1px solid #cbd5e1; border-radius: 6px; }"
-      "QToolButton { border: none; border-radius: 4px; width: 28px; height: "
-      "26px; font-size: 13px; color: #334155; }"
-      "QToolButton:hover { background: #e2e8f0; }"
-      "QToolButton:checked { background: #dbeafe; color: #0072bd; border: 1px "
-      "solid #93c5fd; }");
+      "QFrame#EditorPaletteWidget { background: rgba(255,255,255,246); "
+      "border: 1px solid #cbd5e1; border-radius: 7px; }"
+      "QToolButton { border: 1px solid transparent; border-radius: 5px; "
+      "background: transparent; padding: 3px; }"
+      "QToolButton:hover { background: #f1f5f9; border-color: #cbd5e1; }"
+      "QToolButton:checked { background: #dbeafe; border-color: #60a5fa; }");
 
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(4, 5, 4, 5);
   layout->setSpacing(3);
 
-  auto make_btn = [&](const QString& text, const QString& tip,
+  auto make_btn = [&](canvas::ui::UiIcon icon, const QString& tip,
                       bool checkable) {
     auto* btn = new QToolButton(this);
-    btn->setText(text);
+    btn->setIcon(canvas::ui::MakeUiIcon(icon));
+    btn->setIconSize(QSize(16, 16));
+    btn->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    btn->setFixedSize(30, 30);
     btn->setToolTip(tip);
     btn->setCheckable(checkable);
+    btn->setCursor(Qt::PointingHandCursor);
     layout->addWidget(btn);
     return btn;
   };
-  ptr_btn_ = make_btn(QStringLiteral("Ptr"), QStringLiteral("Pointer / Select"), true);
-  zoom_btn_ =
-      make_btn(QStringLiteral("Zm"), QStringLiteral("Zoom (drag region)"), true);
-  note_btn_ = make_btn(QStringLiteral("A"), QStringLiteral("Create Annotation"), true);
-  image_btn_ = make_btn(QStringLiteral("Img"), QStringLiteral("Insert Image"), false);
-  area_btn_ = make_btn(QStringLiteral("Area"), QStringLiteral("Create Area"), true);
-  viewmark_btn_ =
-      make_btn(QStringLiteral("VM"), QStringLiteral("Viewmarks (Personal / Model)"), false);
+  ptr_btn_ = make_btn(canvas::ui::UiIcon::kToolPointer,
+                      QStringLiteral("Pointer / Select"), true);
+  zoom_btn_ = make_btn(canvas::ui::UiIcon::kToolZoom,
+                       QStringLiteral("Zoom (drag region)"), true);
+  note_btn_ = make_btn(canvas::ui::UiIcon::kToolAnnotation,
+                       QStringLiteral("Create Annotation"), true);
+  image_btn_ = make_btn(canvas::ui::UiIcon::kToolImage,
+                        QStringLiteral("Insert Image"), false);
+  area_btn_ = make_btn(canvas::ui::UiIcon::kToolArea,
+                       QStringLiteral("Create Area"), true);
+  viewmark_btn_ = make_btn(canvas::ui::UiIcon::kToolViewmark,
+                           QStringLiteral("Viewmarks (Personal / Model)"), false);
 
   ptr_btn_->setChecked(true);
   zoom_btn_->installEventFilter(this);
@@ -376,18 +384,25 @@ FloatingActionBarWidget::FloatingActionBarWidget(QWidget* parent)
     : QFrame(parent) {
   setObjectName(QStringLiteral("FloatingActionBar"));
   setStyleSheet(
-      "QFrame#FloatingActionBar { background: rgba(255,255,255,248); border: "
-      "1px solid #94a3b8; border-radius: 5px; }"
-      "QToolButton { border: none; border-radius: 3px; padding: 3px 6px; "
-      "font-size: 11px; color: #1e293b; }"
-      "QToolButton:hover { background: #e0f2fe; color: #0072bd; }");
+      "QFrame#FloatingActionBar { background: rgba(255,255,255,250); border: "
+      "1px solid #cbd5e1; border-radius: 7px; }"
+      "QToolButton { border: 1px solid transparent; border-radius: 4px; "
+      "padding: 4px 8px; font-size: 11px; font-weight: 500; "
+      "font-family: \"Segoe UI\", \"Microsoft YaHei UI\", sans-serif; "
+      "color: #1e293b; background: transparent; }"
+      "QToolButton:hover { background: #eff6ff; border-color: #bfdbfe; "
+      "color: #0072bd; }");
 
   auto* layout = new QHBoxLayout(this);
-  layout->setContentsMargins(3, 2, 3, 2);
+  layout->setContentsMargins(4, 3, 4, 3);
   layout->setSpacing(2);
 
   ellipsis_btn_ = new QToolButton(this);
-  ellipsis_btn_->setText(QStringLiteral("⋯"));
+  ellipsis_btn_->setIcon(
+      canvas::ui::MakeUiIcon(canvas::ui::UiIcon::kActionEllipsis));
+  ellipsis_btn_->setIconSize(QSize(16, 16));
+  ellipsis_btn_->setToolButtonStyle(Qt::ToolButtonIconOnly);
+  ellipsis_btn_->setToolTip(QStringLiteral("Actions"));
   layout->addWidget(ellipsis_btn_);
 
   buttons_host_ = new QWidget(this);
@@ -453,11 +468,15 @@ void FloatingActionBarWidget::Configure(TargetKind kind, bool expanded,
     b->deleteLater();
   }
   action_buttons_.clear();
-  auto add_btn = [&](const QString& label, const QString& tip,
-                     const QString& id) {
+  auto add_btn = [&](canvas::ui::UiIcon icon, const QString& label,
+                     const QString& tip, const QString& id) {
     auto* btn = new QToolButton(buttons_host_);
+    btn->setIcon(canvas::ui::MakeUiIcon(icon));
+    btn->setIconSize(QSize(15, 15));
+    btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     btn->setText(label);
     btn->setToolTip(tip);
+    btn->setCursor(Qt::PointingHandCursor);
     connect(btn, &QToolButton::clicked, this, [this, btn, id]() {
       emit ActionTriggered(
           id, btn->mapToGlobal(QPoint(0, btn->height() + 2)));
@@ -467,68 +486,82 @@ void FloatingActionBarWidget::Configure(TargetKind kind, bool expanded,
   };
 
   if (kind == TargetKind::kSingleBlock) {
-    add_btn(is_commented ? QStringLiteral("Uncomment")
-                         : QStringLiteral("/* */"),
+    add_btn(canvas::ui::UiIcon::kActionComment,
+            is_commented ? QStringLiteral("Uncomment")
+                         : QStringLiteral("Comment"),
             QStringLiteral("Comment Out / Uncomment (Ctrl+Shift+X)"),
             QStringLiteral("comment_out"));
-    add_btn(QStringLiteral("Route"), QStringLiteral("Auto-route connected lines"),
+    add_btn(canvas::ui::UiIcon::kActionRoute, QStringLiteral("Route"),
+            QStringLiteral("Auto-route connected lines"),
             QStringLiteral("auto_route"));
-    add_btn(is_name_shown ? QStringLiteral("Hide Name")
+    add_btn(canvas::ui::UiIcon::kActionNameToggle,
+            is_name_shown ? QStringLiteral("Hide Name")
                           : QStringLiteral("Show Name"),
             QStringLiteral("Show / Hide Block Name"),
             QStringLiteral("toggle_name"));
-    add_btn(QStringLiteral("Paint"),
+    add_btn(canvas::ui::UiIcon::kActionFormatPainter, QStringLiteral("Paint"),
             QStringLiteral("Copy Formatting (Format Painter)"),
             QStringLiteral("copy_format"));
-    add_btn(QStringLiteral("Related"),
+    add_btn(canvas::ui::UiIcon::kActionRelated, QStringLiteral("Related"),
             QStringLiteral("Highlight Related Blocks"),
             QStringLiteral("related_blocks"));
     if (is_bus_element) {
-      add_btn(bus_compact ? QStringLiteral("Expand")
+      add_btn(canvas::ui::UiIcon::kActionBusToggle,
+              bus_compact ? QStringLiteral("Expand")
                           : QStringLiteral("Compact"),
               QStringLiteral("Toggle Compact / Expanded Bus Notation"),
               QStringLiteral("toggle_bus_notation"));
     }
   } else if (kind == TargetKind::kMultiSelect) {
-    add_btn(QStringLiteral("Subsys"),
+    add_btn(canvas::ui::UiIcon::kActionSubsystem, QStringLiteral("Subsys"),
             QStringLiteral("Create Subsystem (Ctrl+G)"),
             QStringLiteral("create_subsystem"));
-    add_btn(QStringLiteral("Area"), QStringLiteral("Create Area"),
-            QStringLiteral("create_area"));
-    add_btn(QStringLiteral("Bus"), QStringLiteral("Create Bus"),
-            QStringLiteral("create_bus"));
-    add_btn(QStringLiteral("Align ▾"),
+    add_btn(canvas::ui::UiIcon::kActionArea, QStringLiteral("Area"),
+            QStringLiteral("Create Area"), QStringLiteral("create_area"));
+    add_btn(canvas::ui::UiIcon::kActionBus, QStringLiteral("Bus"),
+            QStringLiteral("Create Bus"), QStringLiteral("create_bus"));
+    add_btn(canvas::ui::UiIcon::kActionAlign, QStringLiteral("Align ▾"),
             QStringLiteral("Align / Distribute / Match Size"),
             QStringLiteral("align_menu"));
-    add_btn(QStringLiteral("Route"), QStringLiteral("Auto-route Lines"),
-            QStringLiteral("auto_route"));
+    add_btn(canvas::ui::UiIcon::kActionRoute, QStringLiteral("Route"),
+            QStringLiteral("Auto-route Lines"), QStringLiteral("auto_route"));
   } else if (kind == TargetKind::kSignalLine) {
-    add_btn(QStringLiteral("◀ Src"),
+    add_btn(canvas::ui::UiIcon::kActionTraceSrc, QStringLiteral("Src"),
             QStringLiteral("Highlight Signal to Source"),
             QStringLiteral("trace_source"));
-    add_btn(QStringLiteral("Dst ▶"),
+    add_btn(canvas::ui::UiIcon::kActionTraceDst, QStringLiteral("Dst"),
             QStringLiteral("Highlight Signal to Destination"),
             QStringLiteral("trace_dest"));
-    add_btn(QStringLiteral("Route"), QStringLiteral("Auto-route Line"),
-            QStringLiteral("auto_route"));
-    add_btn(QStringLiteral("Goto/From"),
+    add_btn(canvas::ui::UiIcon::kActionRoute, QStringLiteral("Route"),
+            QStringLiteral("Auto-route Line"), QStringLiteral("auto_route"));
+    add_btn(canvas::ui::UiIcon::kActionGotoFrom, QStringLiteral("Goto/From"),
             QStringLiteral("Convert to Goto & From"),
             QStringLiteral("convert_goto_from"));
-    add_btn(is_logged ? QStringLiteral("Unlog") : QStringLiteral("Log"),
+    add_btn(canvas::ui::UiIcon::kActionLog,
+            is_logged ? QStringLiteral("Unlog") : QStringLiteral("Log"),
             QStringLiteral("Toggle Signal Logging"),
             QStringLiteral("toggle_log"));
   } else if (kind == TargetKind::kEmptyMarquee) {
-    add_btn(QStringLiteral("Area"),
+    add_btn(canvas::ui::UiIcon::kActionArea, QStringLiteral("Create Area"),
             QStringLiteral("Create Area from Marquee"),
             QStringLiteral("create_area_from_marquee"));
-    add_btn(QStringLiteral("Subsys"),
+    add_btn(canvas::ui::UiIcon::kActionSubsystem,
+            QStringLiteral("Create Subsystem"),
             QStringLiteral("Create Subsystem inside Marquee"),
             QStringLiteral("create_subsystem_from_marquee"));
   }
 
-  buttons_host_->setVisible(expanded_ && kind != TargetKind::kNone);
-  ellipsis_btn_->setVisible(kind != TargetKind::kNone);
+  const bool show_buttons =
+      (kind == TargetKind::kEmptyMarquee) ||
+      (expanded_ && kind != TargetKind::kNone);
+  buttons_host_->setVisible(show_buttons);
+  ellipsis_btn_->setVisible(kind != TargetKind::kNone &&
+                            kind != TargetKind::kEmptyMarquee);
+  if (buttons_host_->layout()) buttons_host_->layout()->activate();
+  buttons_host_->adjustSize();
+  if (this->layout()) this->layout()->activate();
   adjustSize();
+  resize(sizeHint());
 }
 
 void FloatingActionBarWidget::TriggerExpand(int delay_ms) {
@@ -540,6 +573,9 @@ void FloatingActionBarWidget::TriggerExpand(int delay_ms) {
 
 void FloatingActionBarWidget::TriggerCollapse(int grace_ms) {
   expand_timer_->stop();
+  if (kind_ == TargetKind::kEmptyMarquee) {
+    return;
+  }
   if (expanded_ && !exit_timer_->isActive()) {
     exit_timer_->start(grace_ms);
   }

@@ -20,8 +20,6 @@ void CanvasWidget::CommitActiveDrag() {
         active_guides_.clear();
         drag_initial_rects_.clear();
         drag_initial_routes_.clear();
-        preserve_align_blocks_.clear();
-        preserve_align_conns_.clear();
         drag_duplicate_ = false;
         dup_prev_selected_blocks_.clear();
         setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
@@ -371,32 +369,20 @@ void CanvasWidget::CancelActiveDrag() {
       RefreshAfterIncrementalEdit();
       return;
     case DragKind::kResizeBlock: {
-      std::vector<std::pair<localroute::Id, localroute::Rect>> restore_peers;
-      const auto& blocks = ActiveView().all_blocks();
-      for (const auto& kv : preserve_align_blocks_) {
-        if (blocks.count(kv.first)) restore_peers.push_back(kv);
-      }
       if (mode_ == RouteMode::kSync && sync_router_) {
         (void)sync_router_->UpdateBlockPins(
             resize_block_id_, resize_initial_rect_, resize_initial_pins_);
-        if (!restore_peers.empty()) sync_router_->MoveBlocksBatch(restore_peers);
-        std::vector<localroute::Id> affected{resize_block_id_};
-        for (const auto& rp : restore_peers) affected.push_back(rp.first);
-        const auto changed = sync_router_->RerouteAffected(affected);
+        const auto changed =
+            sync_router_->RerouteAffected({resize_block_id_});
         UpdateRouteCacheForIds(changed);
       } else if (mode_ == RouteMode::kAsync && async_router_) {
         (void)async_router_->UpdateBlockPins(
             resize_block_id_, resize_initial_rect_, resize_initial_pins_);
-        if (!restore_peers.empty()) async_router_->Move(restore_peers);
         async_router_->Settle();
       }
       RestoreRoutesBatch(resize_before_routes_);
       resize_before_routes_.clear();
       resize_initial_pins_.clear();
-      preserve_align_blocks_.clear();
-      preserve_align_conns_.clear();
-      preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
-      preserve_align_computed_ = false;
       RefreshWorldBounds();
       RefreshAfterIncrementalEdit();
       return;
@@ -406,10 +392,6 @@ void CanvasWidget::CancelActiveDrag() {
         ctrl_dup_armed_ = false;
         drag_initial_rects_.clear();
         drag_initial_routes_.clear();
-        preserve_align_blocks_.clear();
-        preserve_align_conns_.clear();
-        preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
-        preserve_align_computed_ = false;
         drag_duplicate_ = false;
         dup_prev_selected_blocks_.clear();
         update();
@@ -428,10 +410,6 @@ void CanvasWidget::CancelActiveDrag() {
         pending_dup_cmd_ = EditPayload{};
         drag_initial_rects_.clear();
         drag_initial_routes_.clear();
-        preserve_align_blocks_.clear();
-        preserve_align_conns_.clear();
-        preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
-        preserve_align_computed_ = false;
         drag_duplicate_ = false;
         selected_blocks_ = std::move(dup_prev_selected_blocks_);
         dup_prev_selected_blocks_.clear();
@@ -440,20 +418,12 @@ void CanvasWidget::CancelActiveDrag() {
         return;
       }
       std::vector<std::pair<localroute::Id, localroute::Rect>> restore_moves;
-      restore_moves.reserve(drag_initial_rects_.size() +
-                            preserve_align_blocks_.size());
+      restore_moves.reserve(drag_initial_rects_.size());
       const auto& view = ActiveView();
       for (const auto& kv : drag_initial_rects_) {
         if (view.all_blocks().count(kv.first)) restore_moves.push_back(kv);
       }
-      for (const auto& kv : preserve_align_blocks_) {
-        if (view.all_blocks().count(kv.first)) restore_moves.push_back(kv);
-      }
       drag_initial_rects_.clear();
-      preserve_align_blocks_.clear();
-      preserve_align_conns_.clear();
-      preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
-      preserve_align_computed_ = false;
       split_preview_ = SplitTargetPreview{};
       preconnect_preview_ = PreconnectPreview{};
       ApplyBlockMovesDelta(restore_moves);

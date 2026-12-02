@@ -85,11 +85,8 @@ struct InteractionConfig {
 
   // Interaction & overlay behavior switches.
   bool edit_key_parameter_on_add = true;
-  bool preserve_alignment_enabled = true;
   int block_name_hover_delay_ms = 250;
   int port_value_refresh_interval_ms = 1000;
-  int preserve_alignment_max_chain_depth = 8;
-  double preserve_alignment_max_wire_length_px = 240.0;
 };
 
 }  // namespace canvas::core

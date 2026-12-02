@@ -76,16 +76,7 @@ void CanvasWidget::InstallInitialRouter(
   double setup_ms = static_cast<double>(timer.nsecsElapsed()) / 1e6;
 
   RefreshWorldBounds();
-  if (current_block_count_ > 0 && current_block_count_ <= 32) {
-    zoom_ = 1.0;
-    const double cx = (world_bounds_.l + world_bounds_.r) * 0.5;
-    const double cy = (world_bounds_.t + world_bounds_.b) * 0.5;
-    pan_offset_ =
-        QPointF(width() * 0.5 - cx * zoom_, height() * 0.5 - cy * zoom_);
-    UpdateViewportPriority();
-  } else {
-    ResetLocalView();
-  }
+  ResetLocalView();
 
   if (mode_ == RouteMode::kAsync && async_router_) {
     QElapsedTimer start_timer;
@@ -421,7 +412,7 @@ void CanvasWidget::LoadPresetModelingShowcase() {
   }
 
   RefreshWorldBounds();
-  FitAll();
+  ResetLocalView();
   update();
   emit HierarchyChanged();
 }
@@ -587,13 +578,6 @@ void CanvasWidget::SetMarqueeSelectionPolicy(MarqueeSelectionPolicy policy) {
 }
 void CanvasWidget::SetCrossStyle(CrossStyle style) {
   interaction_config_.cross_style = style;
-  update();
-}
-void CanvasWidget::SetPreserveAlignmentEnabled(bool enabled) {
-  interaction_config_.preserve_alignment_enabled = enabled;
-  if (config_service_) {
-    config_service_->SetInteraction(interaction_config_);
-  }
   update();
 }
 

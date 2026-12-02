@@ -235,14 +235,7 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     }
   }
 
-  // 2) Preserve Alignment green block outlines & Breakpoint-hit upstream blocks.
-  for (const auto& kv : preserve_align_blocks_) {
-    const QRectF sr = screen_rect_for_block(kv.first);
-    if (sr.isEmpty()) continue;
-    painter->setPen(QPen(TokenColor(theme_config_.preserve_alignment), 2.5));
-    painter->setBrush(Qt::NoBrush);
-    painter->drawRect(sr.adjusted(-2.0, -2.0, 2.0, 2.0));
-  }
+  // 2) Associated blocks highlight & Breakpoint-hit upstream blocks.
 
   // 3) Selection glow + crisp blue outline + multi-select group bounding box.
   const QColor selection_color = TokenColor(theme_config_.selection);
@@ -399,32 +392,7 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     painter->drawRect(rb);
   }
 
-  // 9) EmptyBoxCue floating prompt (Create Subsystem | Create Area).
-  if (has_empty_box_cue_) {
-    const QPointF tl = WorldToScreen(
-        QPointF(empty_box_world_rect_.l, empty_box_world_rect_.t));
-    const double x = std::clamp(tl.x(), 8.0, std::max(8.0, width() - 232.0));
-    const double y =
-        std::clamp(tl.y() - 42.0, 8.0, std::max(8.0, height() - 42.0));
-    empty_box_cue_screen_rect_ = QRectF(x, y, 224.0, 32.0);
-    painter->setPen(QPen(QColor(137, 180, 230), 1.0));
-    painter->setBrush(QColor(255, 255, 255, 248));
-    painter->drawRoundedRect(empty_box_cue_screen_rect_, 5.0, 5.0);
-    painter->setPen(QColor(0, 114, 189));
-    painter->setFont(QFont(QStringLiteral("Arial"), 9));
-    painter->drawText(empty_box_cue_screen_rect_.adjusted(8.0, 0.0, -112.0, 0.0),
-                      Qt::AlignCenter, QStringLiteral("Create Subsystem"));
-    painter->setPen(QPen(QColor(203, 213, 225), 1.0));
-    painter->drawLine(empty_box_cue_screen_rect_.center().x(), y + 6.0,
-                      empty_box_cue_screen_rect_.center().x(), y + 26.0);
-    painter->setPen(QColor(0, 114, 189));
-    painter->drawText(empty_box_cue_screen_rect_.adjusted(112.0, 0.0, -4.0, 0.0),
-                      Qt::AlignCenter, QStringLiteral("Create Area"));
-  } else {
-    empty_box_cue_screen_rect_ = QRectF();
-  }
-
-  // 10) Signal Line Healing clickable floating pill.
+  // 9) Signal Line Healing clickable floating pill.
   if (active_healing_id_ != 0) {
     const auto it = std::find_if(
         canvas_model_.healing_pairs().begin(),

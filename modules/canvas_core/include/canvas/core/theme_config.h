@@ -132,7 +132,6 @@ struct ThemeTokens {
   static constexpr std::uint32_t kDanglingSignal = 0xFFD93025;
   static constexpr std::uint32_t kAssociatedElement = 0xFF8E44AD;
   static constexpr std::uint32_t kAssociatedGlow = 0x409B51E0;
-  static constexpr std::uint32_t kPreserveAlignment = 0xFF2E9E47;
   static constexpr std::uint32_t kAreaFill = 0xFFF2F4F7;
   static constexpr std::uint32_t kAreaGrip = 0xFF8C96A3;
   static constexpr std::uint32_t kMarkupFill = 0xFFE6F2FF;
@@ -248,7 +247,6 @@ struct ThemeConfig {
   std::uint32_t dangling_signal = ThemeTokens::kDanglingSignal;
   std::uint32_t associated_element = ThemeTokens::kAssociatedElement;
   std::uint32_t associated_glow = ThemeTokens::kAssociatedGlow;
-  std::uint32_t preserve_alignment = ThemeTokens::kPreserveAlignment;
   std::uint32_t area_fill = ThemeTokens::kAreaFill;
   std::uint32_t area_grip = ThemeTokens::kAreaGrip;
   std::uint32_t markup_fill = ThemeTokens::kMarkupFill;

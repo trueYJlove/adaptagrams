@@ -47,6 +47,7 @@ void CanvasWidget::focusOutEvent(QFocusEvent* event) {
 
 void CanvasWidget::resizeEvent(QResizeEvent* event) {
   QWidget::resizeEvent(event);
+  ApplyPendingInitialCenter(/*clear_flag=*/isVisible());
   LayoutOverlayWidgets();
   UpdateViewportPriority();
 }
@@ -54,6 +55,8 @@ void CanvasWidget::resizeEvent(QResizeEvent* event) {
 void CanvasWidget::showEvent(QShowEvent* event) {
   QWidget::showEvent(event);
   SyncObservedWindowAndDpr();
+  ApplyPendingInitialCenter(/*clear_flag=*/true);
+  LayoutOverlayWidgets();
 }
 
 void CanvasWidget::moveEvent(QMoveEvent* event) {

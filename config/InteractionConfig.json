@@ -51,9 +51,6 @@
   "edge_scroll_min_px_per_frame": 4.0,
   "edge_scroll_max_px_per_frame": 24.0,
   "edit_key_parameter_on_add": true,
-  "preserve_alignment_enabled": true,
   "block_name_hover_delay_ms": 250,
-  "port_value_refresh_interval_ms": 1000,
-  "preserve_alignment_max_chain_depth": 8,
-  "preserve_alignment_max_wire_length_px": 240.0
+  "port_value_refresh_interval_ms": 1000
 }

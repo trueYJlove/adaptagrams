@@ -56,7 +56,6 @@ ShortcutsHelpDialog::ShortcutsHelpDialog(QWidget* parent) : QDialog(parent) {
       {"Blocks", "Corner Resize (Ratio / Center)", "Drag Corner + Shift / Ctrl"},
       {"Wiring", "4 Branch Gestures", "Ctrl+Drag / Right-Drag / Input->Wire / Sel+Ctrl+Click"},
       {"Wiring", "Auto-connect / Bypass Snap", "Ctrl+Click target / Alt (drag)"},
-      {"Wiring", "Preserve Alignment toggle", "Hold Space while moving >=3-port block"},
       {"Editing", "Quick Insert (Actions / Blocks)", "Ctrl+. / 2x Ctrl+. or Dbl-Click / F2 / Alt+Enter"},
       {"Editing", "Create Subsystem / Re-route All", "Ctrl+G / Ctrl+Shift+A"},
       {"Help", "Toggle Hints Panel / Shortcuts Help", "? / F1 or Ctrl+Shift+?"},

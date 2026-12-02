@@ -82,6 +82,7 @@ void CanvasWidget::StepCameraAnimation() {
 }
 
 void CanvasWidget::FitAll() {
+  pending_initial_center_ = false;
   RefreshWorldBounds();
   const double bw = std::max(1.0, world_bounds_.r - world_bounds_.l);
   const double bh = std::max(1.0, world_bounds_.b - world_bounds_.t);
@@ -101,6 +102,7 @@ void CanvasWidget::FitAll() {
 }
 
 void CanvasWidget::ZoomToBlock(localroute::Id block_id) {
+  pending_initial_center_ = false;
   const auto& blocks = ActiveView().all_blocks();
   const auto it = blocks.find(block_id);
   if (it == blocks.end()) return;
@@ -123,6 +125,7 @@ void CanvasWidget::ZoomToBlock(localroute::Id block_id) {
 }
 
 void CanvasWidget::FitSelection() {
+  pending_initial_center_ = false;
   if (selected_blocks_.empty() && highlighted_conns_.empty() &&
       selected_area_id_ == 0) {
     FitAll();
@@ -231,7 +234,35 @@ void CanvasWidget::ResetLocalView() {
     target_pan = QPointF(width() * 0.5 - cx * target_zoom,
                          height() * 0.5 - cy * target_zoom);
   }
+  pending_initial_center_ = (!isVisible() || width() <= 120 || height() <= 120);
   AnimateCameraTo(target_zoom, target_pan);
+}
+
+void CanvasWidget::ApplyPendingInitialCenter(bool clear_flag) {
+  if (!pending_initial_center_ || width() <= 120 || height() <= 120) {
+    return;
+  }
+  CancelCameraAnimation();
+  const double target_zoom = std::clamp(1.0, interaction_config_.minimum_zoom,
+                                        interaction_config_.maximum_zoom);
+  RefreshWorldBounds();
+  QPointF target_pan(width() * 0.5, height() * 0.5);
+  if (!ActiveView().all_blocks().empty()) {
+    const double cx = (world_bounds_.l + world_bounds_.r) * 0.5;
+    const double cy = (world_bounds_.t + world_bounds_.b) * 0.5;
+    target_pan = QPointF(width() * 0.5 - cx * target_zoom,
+                         height() * 0.5 - cy * target_zoom);
+  }
+  zoom_ = target_zoom;
+  pan_offset_ = target_pan;
+  if (clear_flag) {
+    pending_initial_center_ = false;
+  }
+  SyncCameraState();
+  UpdateViewportPriority();
+  SyncActionBarOverlay();
+  update();
+  emit StatusChanged();
 }
 
 void CanvasWidget::SyncCameraState() {
@@ -244,6 +275,7 @@ void CanvasWidget::SyncCameraState() {
 }
 
 void CanvasWidget::SetZoom100Percent() {
+  pending_initial_center_ = false;
   SyncCameraState();
   camera_.Reset100KeepingCenter();
   const double target_zoom = std::clamp(camera_.zoom(),
@@ -280,6 +312,7 @@ QPointF CanvasWidget::WorldToScreen(const QPointF& p) const {
 
 void CanvasWidget::ZoomAt(const QPointF& screen_anchor, double factor) {
   if (!std::isfinite(factor) || factor <= 0.0) return;
+  pending_initial_center_ = false;
   CancelCameraAnimation();
   SyncCameraState();
   camera_.SetZoomAtAnchor(zoom_ * factor, screen_anchor,
@@ -321,6 +354,7 @@ void CanvasWidget::ZoomByKeyboard(double factor) {
 }
 
 void CanvasWidget::ScrollBy(const QPointF& screen_delta) {
+  pending_initial_center_ = false;
   CancelCameraAnimation();
   SyncCameraState();
   camera_.PanByScreenDelta(screen_delta.x(), screen_delta.y());
@@ -352,6 +386,7 @@ QRectF CanvasWidget::MinimapRect() const {
 }
 
 void CanvasWidget::PanViewportCenterTo(const QPointF& world_point) {
+  pending_initial_center_ = false;
   CancelCameraAnimation();
   SyncCameraState();
   camera_.SetPan(width() * 0.5 - world_point.x() * zoom_,
@@ -436,6 +471,7 @@ void CanvasWidget::SaveCurrentPage() {
 }
 
 void CanvasWidget::ActivatePage(const PageSnapshot& snapshot) {
+  pending_initial_center_ = false;
   async_timer_.stop();
   async_router_.reset();
   sync_router_.reset();

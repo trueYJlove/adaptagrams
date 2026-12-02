@@ -40,7 +40,6 @@ class PropertyInspectorWidget final : public QWidget {
   void RouteModeRequested(int mode_value);
   void ChannelNudgingToggled(bool enabled);
   void CrossStyleRequested(int style_value);
-  void PreserveAlignmentToggled(bool enabled);
   void ModernThemeToggled(bool enabled);
   void OpenTimingLegendRequested();
   void OpenViewmarksGalleryRequested();
@@ -72,7 +71,6 @@ class PropertyInspectorWidget final : public QWidget {
   QComboBox* ov_route_mode_combo_ = nullptr;
   QCheckBox* ov_nudging_check_ = nullptr;
   QComboBox* ov_cross_style_combo_ = nullptr;
-  QCheckBox* ov_preserve_align_check_ = nullptr;
   QCheckBox* ov_modern_theme_check_ = nullptr;
 
   // Page 1: Single Block

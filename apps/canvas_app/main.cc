@@ -1,9 +1,62 @@
 #include <QApplication>
 #include <QCoreApplication>
+#include <QFont>
+#include <QPalette>
+#include <QProxyStyle>
 #include <QString>
+#include <QStyleFactory>
 
 #include "canvas/core/config_service.h"
 #include "main_window.h"
+
+namespace {
+
+class WorkbenchProxyStyle final : public QProxyStyle {
+ public:
+  explicit WorkbenchProxyStyle(QStyle* base) : QProxyStyle(base) {}
+
+  int styleHint(StyleHint hint, const QStyleOption* option = nullptr,
+                const QWidget* widget = nullptr,
+                QStyleHintReturn* return_data = nullptr) const override {
+    if (hint == QStyle::SH_ComboBox_Popup) {
+      return 0;
+    }
+    return QProxyStyle::styleHint(hint, option, widget, return_data);
+  }
+};
+
+void ApplyModernWorkbenchTheme(QApplication* app) {
+  if (!app) return;
+  if (QStyle* fusion = QStyleFactory::create(QStringLiteral("Fusion"))) {
+    app->setStyle(new WorkbenchProxyStyle(fusion));
+  }
+  QPalette pal;
+  pal.setColor(QPalette::Window, QColor(241, 245, 249));
+  pal.setColor(QPalette::WindowText, QColor(15, 23, 42));
+  pal.setColor(QPalette::Base, QColor(255, 255, 255));
+  pal.setColor(QPalette::AlternateBase, QColor(248, 250, 252));
+  pal.setColor(QPalette::ToolTipBase, QColor(15, 23, 42));
+  pal.setColor(QPalette::ToolTipText, QColor(248, 250, 252));
+  pal.setColor(QPalette::Text, QColor(15, 23, 42));
+  pal.setColor(QPalette::Button, QColor(255, 255, 255));
+  pal.setColor(QPalette::ButtonText, QColor(30, 41, 59));
+  pal.setColor(QPalette::Highlight, QColor(0, 114, 189));
+  pal.setColor(QPalette::HighlightedText, QColor(255, 255, 255));
+  pal.setColor(QPalette::Disabled, QPalette::Text, QColor(148, 163, 184));
+  pal.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(148, 163, 184));
+  app->setPalette(pal);
+
+#ifdef Q_OS_WIN
+  QFont ui_font(QStringLiteral("Microsoft YaHei UI"), 9);
+#else
+  QFont ui_font = app->font();
+  ui_font.setPointSize(9);
+#endif
+  ui_font.setStyleStrategy(QFont::PreferAntialias);
+  app->setFont(ui_font);
+}
+
+}  // namespace
 
 int main(int argc, char* argv[]) {
   bool hidpi_enabled = true;
@@ -30,6 +83,7 @@ int main(int argc, char* argv[]) {
   }
 
   QApplication app(argc, argv);
+  ApplyModernWorkbenchTheme(&app);
 
   canvas::core::ConfigService config_service;
   if (config_dir.isEmpty()) {

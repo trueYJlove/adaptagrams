@@ -1,5 +1,6 @@
 set(CMAKE_AUTOMOC ON)
-find_package(Qt5 COMPONENTS Widgets REQUIRED)
+set(CMAKE_AUTORCC ON)
+find_package(Qt5 COMPONENTS Widgets Svg REQUIRED)
 
 add_library(canvas_widgets STATIC
     main_window.h
@@ -48,6 +49,9 @@ add_library(canvas_widgets STATIC
     canvas_model.h
     interaction_config.h
     theme_tokens.h
+    ui_icons.h
+    ui_icons.cc
+    resources/workbench_icons.qrc
     canvas_geometry.h
     library_widget.h
     library_widget.cc
@@ -63,6 +67,7 @@ target_link_libraries(canvas_widgets PUBLIC
     canvas_render
     canvas_interaction
     Qt5::Widgets
+    Qt5::Svg
 )
 
 target_include_directories(canvas_widgets PUBLIC

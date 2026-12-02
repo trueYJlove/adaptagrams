@@ -10,6 +10,7 @@
 #include <QMainWindow>
 #include <QPushButton>
 #include <QTabWidget>
+#include <QToolButton>
 #include <QWidget>
 
 #include "canvas/core/config_service.h"
@@ -79,9 +80,9 @@ class MainWindow : public QMainWindow {
   QComboBox* scale_combo_ = nullptr;
   QComboBox* mode_combo_ = nullptr;
   QLabel* zoom_label_ = nullptr;
-  QPushButton* auto_route_btn_ = nullptr;
-  QPushButton* undo_btn_ = nullptr;
-  QPushButton* redo_btn_ = nullptr;
+  QToolButton* auto_route_btn_ = nullptr;
+  QToolButton* undo_btn_ = nullptr;
+  QToolButton* redo_btn_ = nullptr;
   QAction* act_compile_ = nullptr;
   QAction* act_sim_ = nullptr;
   QAction* act_wide_ = nullptr;
@@ -90,7 +91,6 @@ class MainWindow : public QMainWindow {
   QAction* act_log_tp_ = nullptr;
   QAction* act_edit_diag_ = nullptr;
   QAction* act_marquee_ = nullptr;
-  QAction* act_preserve_align_ = nullptr;
   QAction* act_modern_theme_ = nullptr;
   QAction* act_hud_ = nullptr;
   QAction* act_wheel_zoom_ = nullptr;

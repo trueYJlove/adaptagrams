@@ -246,13 +246,6 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
         drag_initial_rects_.emplace(id, bit->second.rect);
       }
     }
-    preserve_align_blocks_.clear();
-    preserve_align_conns_.clear();
-    preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
-    preserve_align_computed_ = false;
-    if (drag_initial_rects_.size() == 1 && !shift_at_press_) {
-      ComputePreserveAlignmentBaseline(hit);
-    }
     CaptureInternalDragRoutes();
     UpdateViewportPriority();
     SetHintsMode(HintsMode::kMovement);

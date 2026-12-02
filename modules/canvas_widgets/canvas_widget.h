@@ -24,7 +24,6 @@
 
 #include "canvas/core/config_service.h"
 #include "canvas/core/model_serializer.h"
-#include "canvas/core/preserve_alignment_solver.h"
 #include "canvas/core/spatial_scene_index.h"
 #include "canvas/core/symbol_evaluator.h"
 #include "canvas/interaction/shortcut_registry.h"
@@ -108,10 +107,6 @@ class CanvasWidget : public QWidget {
   }
   void SetCrossStyle(CrossStyle style);
   CrossStyle cross_style() const { return interaction_config_.cross_style; }
-  void SetPreserveAlignmentEnabled(bool enabled);
-  bool preserve_alignment_enabled() const {
-    return interaction_config_.preserve_alignment_enabled;
-  }
   void BindConfigService(canvas::core::ConfigService* service);
   void ApplyThemeConfig(const ThemeConfig& cfg);
   void ApplyInteractionConfig(const InteractionConfig& cfg);
@@ -330,9 +325,7 @@ class CanvasWidget : public QWidget {
   bool StepSmokeHitTestWire(QPointF world_pos,
                             localroute::Id* out_conn_id) const;
   localroute::Rect StepSmokeCachedRouteBounds(localroute::Id conn_id) const;
-  std::size_t StepSmokePreserveAlignCount() const {
-    return preserve_align_blocks_.size();
-  }
+  localroute::Rect StepSmokeWorldBounds() const { return world_bounds_; }
   std::size_t StepSmokeDanglingCount() const {
     return canvas_model_.dangling_signals().size();
   }
@@ -466,6 +459,7 @@ class CanvasWidget : public QWidget {
   void AnimateCameraTo(double target_zoom, const QPointF& target_pan);
   void CancelCameraAnimation();
   void StepCameraAnimation();
+  void ApplyPendingInitialCenter(bool clear_flag);
   localroute::Rect WorldViewportRect() const;
   QPointF ScreenToWorld(const QPointF& p) const;
   QPointF WorldToScreen(const QPointF& p) const;
@@ -523,13 +517,8 @@ class CanvasWidget : public QWidget {
                           localroute::Id* out_conn_id) const;
   bool HitTestBadge(const QPointF& screen_pos, BadgeHitRect* out_hit) const;
 
-  // Snapping, Preserve Alignment, Split & Preconnect (canvas_snapping.cc)
-  void ComputeBlockDragSnapping(double* dx, double* dy, bool skip_guides,
-                                bool preserve_alignment);
-  void ComputePreserveAlignmentBaseline(localroute::Id block_id);
-  void UpdatePreserveAlignmentMoves(
-      double dx, double dy,
-      std::vector<std::pair<localroute::Id, localroute::Rect>>* moves);
+  // Snapping, Split & Preconnect (canvas_snapping.cc)
+  void ComputeBlockDragSnapping(double* dx, double* dy, bool skip_guides);
   void UpdateSplitAndPreconnectPreview(const localroute::Rect& raw_rect);
   bool CommitSplitOnWireIfActive(localroute::Id block_id, EditPayload* cmd);
   bool CommitPreconnectIfActive(localroute::Id block_id, EditPayload* cmd);
@@ -701,6 +690,7 @@ class CanvasWidget : public QWidget {
 
   double zoom_ = 1.0;
   QPointF pan_offset_{40.0, 40.0};
+  bool pending_initial_center_ = false;
   canvas::render::ViewportCamera camera_;
   canvas::render::RenderPipeline render_pipeline_;
   canvas::interaction::ShortcutRegistry shortcut_registry_;
@@ -724,7 +714,6 @@ class CanvasWidget : public QWidget {
   bool marquee_additive_ = false;
   bool has_empty_box_cue_ = false;
   QRectF minimap_screen_rect_;
-  QRectF empty_box_cue_screen_rect_;
   localroute::Rect empty_box_world_rect_{};
   localroute::Id active_healing_id_ = 0;
   QRectF healing_prompt_screen_rect_;
@@ -764,14 +753,10 @@ class CanvasWidget : public QWidget {
   bool goto_tear_off_active_ = false;
   localroute::Id goto_tear_off_source_id_ = 0;
 
-  // Block drag, Preserve Alignment, Split & Preconnect state
+  // Block drag, Split & Preconnect state
   std::unordered_map<localroute::Id, localroute::Rect> drag_initial_rects_;
   std::vector<std::pair<localroute::Id, localroute::Route>>
       drag_initial_routes_;
-  std::unordered_map<localroute::Id, localroute::Rect> preserve_align_blocks_;
-  std::unordered_set<localroute::Id> preserve_align_conns_;
-  canvas::core::PreserveAlignmentChain preserve_align_chain_;
-  bool preserve_align_computed_ = false;
   SplitTargetPreview split_preview_;
   PreconnectPreview preconnect_preview_;
 

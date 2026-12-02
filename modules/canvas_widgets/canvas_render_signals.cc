@@ -64,22 +64,6 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     painter->setRenderHint(QPainter::Antialiasing, false);
   }
 
-  // Preserve Alignment green highlight band under linked wires.
-  if (!preserve_align_conns_.empty()) {
-    painter->setRenderHint(QPainter::Antialiasing, true);
-    QPen pa_pen(TokenColor(theme_config_.preserve_alignment), 2.5 * inv_zoom,
-                Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-    painter->setPen(pa_pen);
-    for (localroute::Id cid : preserve_align_conns_) {
-      const auto rit = routes.find(cid);
-      if (rit == routes.end() || rit->second.points.size() < 2) continue;
-      QPolygonF poly;
-      for (const auto& pt : rit->second.points) poly << QPointF(pt.x, pt.y);
-      painter->drawPolyline(poly);
-    }
-    painter->setRenderHint(QPainter::Antialiasing, false);
-  }
-
   render_valid_segs_.clear();
   render_pending_segs_.clear();
   render_display_segs_.clear();

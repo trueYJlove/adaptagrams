@@ -8,8 +8,11 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QFont>
+#include <QPalette>
 #include <QPixmap>
 #include <QSaveFile>
+#include <QStyleFactory>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <algorithm>
@@ -27,10 +30,12 @@
 #include "main_window.h"
 #include "property_inspector_widget.h"
 #include "theme_tokens.h"
+#include "ui_icons.h"
 
 int main(int argc, char* argv[]) {
   bool hidpi_enabled = false;
   QString out_path;
+  QString capture_dir;
   for (int i = 1; i < argc; ++i) {
     const QString arg = QString::fromLocal8Bit(argv[i]);
     if (arg == QLatin1String("--hidpi=on")) {
@@ -39,6 +44,8 @@ int main(int argc, char* argv[]) {
       hidpi_enabled = false;
     } else if (arg == QLatin1String("--smoke-out") && i + 1 < argc) {
       out_path = QString::fromLocal8Bit(argv[++i]);
+    } else if (arg == QLatin1String("--capture-ui") && i + 1 < argc) {
+      capture_dir = QString::fromLocal8Bit(argv[++i]);
     }
   }
 
@@ -48,6 +55,17 @@ int main(int argc, char* argv[]) {
   }
 
   QApplication app(argc, argv);
+  if (!capture_dir.isEmpty()) {
+    if (QStyle* fusion = QStyleFactory::create(QStringLiteral("Fusion"))) {
+      app.setStyle(fusion);
+    }
+#ifdef Q_OS_WIN
+    QFont ui_font(QStringLiteral("Microsoft YaHei UI"), 9);
+    ui_font.setStyleStrategy(QFont::PreferAntialias);
+    app.setFont(ui_font);
+#endif
+    QDir().mkpath(capture_dir);
+  }
 
   MainWindow win(0);
   win.show();
@@ -515,7 +533,7 @@ int main(int argc, char* argv[]) {
                 canvas->conn_count() == 2u,
             "undo after Signal Line Healing must restore deleted block and wires");
 
-    // Preserve Alignment green linkage + Space override
+    // Minimal-disturbance single-block drag: moving >=3-port hub moves ONLY the hub
     canvas->LoadTopology(0);
     BlockTemplate hub_tmpl = basic;
     hub_tmpl.left_pins = 3;
@@ -530,26 +548,21 @@ int main(int argc, char* argv[]) {
         canvas->AddBlockFromTemplate(peer_tmpl, QPointF(180.0, 0.0));
     (void)canvas->AddWire(pa_hub, 200, pa_peer, 100);
     canvas->ResetLocalView();
+    const double hub_y_before = canvas->router_view().block(pa_hub).rect.t;
     const double peer_y_before = canvas->router_view().block(pa_peer).rect.t;
     canvas->StepSmokeMousePress(QPointF(0.0, 0.0), Qt::LeftButton);
     canvas->StepSmokeMouseMove(QPointF(0.0, 30.0));
-    require(canvas->StepSmokePreserveAlignCount() >= 1u,
-            "dragging >=3-port hub must compute Preserve Alignment linked peer");
     canvas->StepSmokeMouseRelease(QPointF(0.0, 30.0), Qt::LeftButton);
-    require(std::abs((canvas->router_view().block(pa_peer).rect.t - peer_y_before) -
+    require(std::abs((canvas->router_view().block(pa_hub).rect.t - hub_y_before) -
                      30.0) < 1e-6 &&
+                std::abs(canvas->router_view().block(pa_peer).rect.t -
+                         peer_y_before) < 1e-6 &&
                 canvas->Undo() &&
+                std::abs(canvas->router_view().block(pa_hub).rect.t -
+                         hub_y_before) < 1e-6 &&
                 std::abs(canvas->router_view().block(pa_peer).rect.t -
                          peer_y_before) < 1e-6,
-            "Preserve Alignment must move linked 1-port peer and undo atomically");
-    canvas->StepSmokeKeyPress(Qt::Key_Space);
-    canvas->StepSmokeMousePress(QPointF(0.0, 0.0), Qt::LeftButton);
-    canvas->StepSmokeMouseMove(QPointF(0.0, 30.0));
-    canvas->StepSmokeMouseRelease(QPointF(0.0, 30.0), Qt::LeftButton);
-    canvas->StepSmokeKeyRelease(Qt::Key_Space);
-    require(std::abs(canvas->router_view().block(pa_peer).rect.t -
-                     peer_y_before) < 1e-6,
-            "holding Space during drag must disable Preserve Alignment linkage");
+            "Minimal-disturbance drag must move only dragged hub and undo cleanly");
 
     // Tunnel (grad_pin) & Hop crossing styles
     canvas->LoadTopology(0);
@@ -1236,7 +1249,7 @@ int main(int argc, char* argv[]) {
       canvas->StepSmokeKeyPress(Qt::Key_Escape);
     }
 
-    // Stage 2A regression 6: Recursive 2-hop Preserve Alignment chain, toggle,
+    // Stage 2A regression 6: Minimal-disturbance drag isolation,
     // Ctrl+Shift+R rotation, Space+Arrow, and arrow nudge isolation.
     {
       canvas->LoadTopology(0);
@@ -1257,6 +1270,7 @@ int main(int argc, char* argv[]) {
       canvas->repaint();
       QApplication::processEvents();
 
+      const double p0_y0 = canvas->router_view().block(p0).rect.t;
       const double p1_y0 = canvas->router_view().block(p1).rect.t;
       const double p2_y0 = canvas->router_view().block(p2).rect.t;
       const localroute::Rect p0_r = canvas->router_view().block(p0).rect;
@@ -1266,28 +1280,19 @@ int main(int argc, char* argv[]) {
       canvas->StepSmokeMouseMove(QPointF(p0_center.x(), p0_center.y() + 35.0));
       canvas->StepSmokeMouseRelease(QPointF(p0_center.x(), p0_center.y() + 35.0),
                                     Qt::LeftButton);
+      const double p0_y1 = canvas->router_view().block(p0).rect.t;
       const double p1_y1 = canvas->router_view().block(p1).rect.t;
       const double p2_y1 = canvas->router_view().block(p2).rect.t;
-      require(std::abs((p1_y1 - p1_y0) - 35.0) < 2.5 &&
-                  std::abs((p2_y1 - p2_y0) - 35.0) < 2.5,
-              "2-hop Preserve Alignment chain must propagate dy to p1 and p2");
+      require(std::abs((p0_y1 - p0_y0) - 35.0) < 2.5 &&
+                  std::abs(p1_y1 - p1_y0) < 1e-6 &&
+                  std::abs(p2_y1 - p2_y0) < 1e-6,
+              "Minimal-disturbance drag must move only p0 without shifting p1 or p2");
 
-      // Disabling Preserve Alignment stops propagation on subsequent drags.
-      canvas->SetPreserveAlignmentEnabled(false);
-      const localroute::Rect p0_r2 = canvas->router_view().block(p0).rect;
-      const QPointF p0_c2((p0_r2.l + p0_r2.r) * 0.5, (p0_r2.t + p0_r2.b) * 0.5);
-      canvas->StepSmokeMousePress(p0_c2, Qt::LeftButton);
-      canvas->StepSmokeMouseMove(QPointF(p0_c2.x(), p0_c2.y() + 20.0));
-      canvas->StepSmokeMouseRelease(QPointF(p0_c2.x(), p0_c2.y() + 20.0),
-                                    Qt::LeftButton);
-      require(std::abs(canvas->router_view().block(p1).rect.t - p1_y1) < 1e-6,
-              "Disabling Preserve Alignment must stop downstream propagation");
-      canvas->SetPreserveAlignmentEnabled(true);
-
-      // Arrow nudge moves ONLY selected p0, never triggering Preserve Alignment.
+      // Arrow nudge moves ONLY selected p0.
       canvas->StepSmokeKeyPress(Qt::Key_Down);
-      require(std::abs(canvas->router_view().block(p2).rect.t - p2_y1) < 1e-6,
-              "Arrow nudge must not move downstream Preserve Alignment peers");
+      require(std::abs(canvas->router_view().block(p1).rect.t - p1_y1) < 1e-6 &&
+                  std::abs(canvas->router_view().block(p2).rect.t - p2_y1) < 1e-6,
+              "Arrow nudge must not move downstream peers");
 
       // Space+Arrow pans viewport without zooming.
       const QPointF pan0 = canvas->pan_offset();
@@ -1938,12 +1943,91 @@ int main(int argc, char* argv[]) {
       }
     }
 
+    // Startup 100% zoom + centered topology + unified empty-marquee action bar + vector icons
+    {
+      MainWindow startup_win(-3);
+      if (!capture_dir.isEmpty()) {
+        startup_win.resize(1280, 760);
+      }
+      startup_win.show();
+      QApplication::processEvents();
+      CanvasWidget* startup_canvas = startup_win.canvas_widget();
+      require(startup_canvas != nullptr, "Startup MainWindow must have CanvasWidget");
+      require(startup_win.property_inspector() &&
+                  startup_win.property_inspector()->isVisible() &&
+                  startup_canvas->width() >= 400,
+              "Inspector dock and canvas must both fit comfortably inside MainWindow");
+      require(std::abs(startup_canvas->zoom() - 1.0) < 1e-6,
+              ("Startup showcase zoom must default to 100% (1.0), got " +
+               std::to_string(startup_canvas->zoom()))
+                  .c_str());
+      const localroute::Rect wb = startup_canvas->StepSmokeWorldBounds();
+      const QPointF world_center((wb.l + wb.r) * 0.5, (wb.t + wb.b) * 0.5);
+      const QPointF screen_center(
+          world_center.x() * startup_canvas->zoom() + startup_canvas->pan_offset().x(),
+          world_center.y() * startup_canvas->zoom() + startup_canvas->pan_offset().y());
+      require(std::abs(screen_center.x() - startup_canvas->width() * 0.5) <= 4.0 &&
+                  std::abs(screen_center.y() - startup_canvas->height() * 0.5) <= 4.0,
+              "Startup showcase topology must be centered in the canvas viewport");
+      if (!capture_dir.isEmpty()) {
+        startup_win.grab().save(capture_dir + QStringLiteral("/startup.png"));
+      }
+
+      startup_canvas->LoadTopology(0);
+      startup_canvas->ResetLocalView();
+      QApplication::processEvents();
+      startup_canvas->StepSmokeMousePress(QPointF(-80.0, -60.0), Qt::LeftButton);
+      startup_canvas->StepSmokeMouseMove(QPointF(80.0, 60.0));
+      startup_canvas->StepSmokeMouseRelease(QPointF(80.0, 60.0), Qt::LeftButton);
+      QApplication::processEvents();
+      require(startup_canvas->action_bar() &&
+                  startup_canvas->action_bar()->isVisible() &&
+                  startup_canvas->action_bar()->width() >= 140 &&
+                  startup_canvas->rect().contains(
+                      startup_canvas->action_bar()->geometry()),
+              "Empty marquee FloatingActionBar must be visible, sized, and inside canvas");
+      if (!capture_dir.isEmpty()) {
+        startup_canvas->grab().save(
+            capture_dir + QStringLiteral("/empty_marquee.png"));
+      }
+      startup_canvas->StepSmokeMousePress(QPointF(-240.0, -200.0), Qt::LeftButton);
+      startup_canvas->StepSmokeMouseRelease(QPointF(-240.0, -200.0), Qt::LeftButton);
+      QApplication::processEvents();
+      require(!startup_canvas->action_bar()->isVisible(),
+              "Clicking empty canvas must dismiss empty marquee FloatingActionBar");
+
+      for (const canvas::ui::UiIcon icon : {
+               canvas::ui::UiIcon::kAppLogo,
+               canvas::ui::UiIcon::kOpen,
+               canvas::ui::UiIcon::kAutoRoute,
+               canvas::ui::UiIcon::kToolPointer,
+               canvas::ui::UiIcon::kToolZoom,
+               canvas::ui::UiIcon::kActionArea,
+               canvas::ui::UiIcon::kActionSubsystem,
+               canvas::ui::UiIcon::kPillLibrary,
+           }) {
+        const QIcon qi = canvas::ui::MakeUiIcon(icon);
+        const QPixmap qpm = qi.pixmap(QSize(16, 16));
+        const double qdpr = std::max(1.0, qpm.devicePixelRatio());
+        require(qi.actualSize(QSize(16, 16)) == QSize(16, 16) &&
+                    !qpm.isNull() &&
+                    std::lround(qpm.width() / qdpr) == 16 &&
+                    std::lround(qpm.height() / qdpr) == 16,
+                "QIcon logical size must stay 16x16 under HiDPI without 2x blow-up");
+        const QPixmap pm1 = canvas::ui::RenderUiIconPixmap(icon, QSize(16, 16), 1.0);
+        const QPixmap pm2 = canvas::ui::RenderUiIconPixmap(icon, QSize(16, 16), 2.0);
+        require(!pm1.isNull() && pm1.width() == 16 && pm1.height() == 16 &&
+                    !pm2.isNull() && pm2.width() == 32 && pm2.height() == 32,
+                "Vector UiIcon engine must rasterize 1x and 2x HiDPI pixmaps");
+      }
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "
         "edge_autoscroll=1 shift_timing=1 right_drag_clone=1 "
         "branch_gestures=1 endpoint_reattach=1 signal_healing=1 "
-        "preserve_align=1 tunnel_hop=1 area_marquee=1 "
+        "minimal_disturbance_drag=1 tunnel_hop=1 area_marquee=1 "
         "format_painter_trace=1 mask_history=1 narrow_bar_names=1 "
         "dangling_rigid_select_delete=1 "
         "clipboard_internal_wire=1 align_distribute=1 match_size=1 "

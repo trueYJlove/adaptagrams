@@ -248,48 +248,10 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     return;
   }
 
-  // Layer 5 priority: EmptyBoxCue clickable pill.
-  if (event->button() == Qt::LeftButton && has_empty_box_cue_ &&
-      empty_box_cue_screen_rect_.contains(event->pos())) {
-    const bool create_subsystem =
-        event->pos().x() < empty_box_cue_screen_rect_.center().x();
-    has_empty_box_cue_ = false;
-    if (create_subsystem) {
-      BlockTemplate subsystem;
-      subsystem.name = QStringLiteral("Subsystem");
-      subsystem.block_name = subsystem.name;
-      subsystem.width = 120.0;
-      subsystem.height = 72.0;
-      subsystem.left_pins = 1;
-      subsystem.right_pins = 1;
-      subsystem.shape = BlockShape::kSubsystem;
-      AddBlockFromTemplate(
-          subsystem,
-          QPointF((empty_box_world_rect_.l + empty_box_world_rect_.r) * 0.5,
-                  (empty_box_world_rect_.t + empty_box_world_rect_.b) * 0.5));
-    } else {
-      CanvasAnnotation area;
-      area.id = next_annotation_id_++;
-      area.kind = CanvasAnnotationKind::kArea;
-      area.rect = {empty_box_world_rect_.l, empty_box_world_rect_.t,
-                   std::max(empty_box_world_rect_.l + 40.0,
-                            empty_box_world_rect_.r),
-                   std::max(empty_box_world_rect_.t + 32.0,
-                            empty_box_world_rect_.b)};
-      area.text = "Area";
-      area.z_order = canvas_model_.NextZOrder();
-      EditPayload cmd;
-      cmd.kind = EditPayload::Kind::kModifyAnnotations;
-      cmd.before_annotations = canvas_model_.annotations();
-      canvas_model_.annotations().push_back(std::move(area));
-      cmd.after_annotations = canvas_model_.annotations();
-      PushEditPayload(std::move(cmd), QStringLiteral("Create Area"));
-      update();
-    }
-    return;
-  }
   if (has_empty_box_cue_ && event->button() == Qt::LeftButton) {
     has_empty_box_cue_ = false;
+    SyncActionBarOverlay();
+    update();
   }
   if (bus_element_picker_ && bus_element_picker_->isVisible() &&
       !bus_element_picker_->geometry().contains(event->pos())) {
@@ -453,26 +415,6 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     selected_blocks_.insert(resize_id);
     reference_block_id_ = resize_id;
     drag_kind_ = DragKind::kResizeBlock;
-    preserve_align_blocks_.clear();
-    preserve_align_conns_.clear();
-    preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
-    preserve_align_computed_ = false;
-    if (!space_pressed_) {
-      ComputePreserveAlignmentBaseline(resize_id);
-      std::unordered_set<localroute::Id> seen_resize_conns;
-      for (const auto& kv : resize_before_routes_) {
-        seen_resize_conns.insert(kv.first);
-      }
-      for (const auto& kv : preserve_align_blocks_) {
-        for (localroute::Id cid : view.adjacent_conns(kv.first)) {
-          if (!seen_resize_conns.insert(cid).second) continue;
-          const auto route = view.all_routes().find(cid);
-          if (route != view.all_routes().end()) {
-            resize_before_routes_.emplace_back(cid, route->second);
-          }
-        }
-      }
-    }
     SetHintsMode(HintsMode::kResize);
     setCursor((resize_corner == 0 || resize_corner == 3) ? Qt::SizeFDiagCursor
                                                          : Qt::SizeBDiagCursor);

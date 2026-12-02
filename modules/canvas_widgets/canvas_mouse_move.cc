@@ -97,10 +97,6 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       }
       drag_start_world_ = right_press_world_;
       drag_kind_ = DragKind::kMoveBlocks;
-      preserve_align_blocks_.clear();
-      preserve_align_conns_.clear();
-      preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
-      preserve_align_computed_ = false;
       mouseMoveEvent(event);
       return;
     }
@@ -527,10 +523,6 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         AddConnectorIncremental(new_conn);
       }
       drag_initial_rects_ = std::move(new_initial);
-      preserve_align_blocks_.clear();
-      preserve_align_conns_.clear();
-      preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
-      preserve_align_computed_ = false;
       CaptureInternalDragRoutes();
       pending_dup_cmd_ = std::move(dup_cmd);
       has_pending_dup_cmd_ = true;
@@ -566,13 +558,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     }
 
     const bool skip_guides = (event->modifiers() & Qt::AltModifier) != 0;
-    const bool allow_preserve = !space_pressed_;
-    if (allow_preserve && !preserve_align_computed_ &&
-        drag_initial_rects_.size() == 1 && !shift_at_press_) {
-      ComputePreserveAlignmentBaseline(drag_initial_rects_.begin()->first);
-    }
-
-    ComputeBlockDragSnapping(&dx, &dy, skip_guides, allow_preserve);
+    ComputeBlockDragSnapping(&dx, &dy, skip_guides);
 
     if (drag_initial_rects_.size() == 1) {
       const localroute::Rect& r0 = drag_initial_rects_.begin()->second;
@@ -581,21 +567,12 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
 
     std::vector<std::pair<localroute::Id, localroute::Rect>> moves;
     std::vector<localroute::Id> moved_ids;
-    moves.reserve(drag_initial_rects_.size() + preserve_align_blocks_.size());
-    moved_ids.reserve(drag_initial_rects_.size() + preserve_align_blocks_.size());
+    moves.reserve(drag_initial_rects_.size());
+    moved_ids.reserve(drag_initial_rects_.size());
     for (const auto& kv : drag_initial_rects_) {
       const auto& r = kv.second;
       moves.push_back({kv.first, {r.l + dx, r.t + dy, r.r + dx, r.b + dy}});
       moved_ids.push_back(kv.first);
-    }
-    if (allow_preserve) {
-      UpdatePreserveAlignmentMoves(dx, dy, &moves);
-      for (const auto& kv : preserve_align_blocks_) moved_ids.push_back(kv.first);
-    } else if (!preserve_align_blocks_.empty()) {
-      for (const auto& kv : preserve_align_blocks_) {
-        moves.push_back(kv);
-        moved_ids.push_back(kv.first);
-      }
     }
 
     const std::vector<localroute::Id> boundary = BoundaryDragConnectors();

@@ -10,7 +10,6 @@ add_library(canvas_core STATIC
     include/canvas/core/config_service.h
     include/canvas/core/interaction_config.h
     include/canvas/core/model_serializer.h
-    include/canvas/core/preserve_alignment_solver.h
     include/canvas/core/selection_model.h
     include/canvas/core/snap_engine.h
     include/canvas/core/spatial_scene_index.h
@@ -22,7 +21,6 @@ add_library(canvas_core STATIC
     src/command_engine.cc
     src/config_service.cc
     src/model_serializer.cc
-    src/preserve_alignment_solver.cc
     src/selection_model.cc
     src/snap_engine.cc
     src/spatial_scene_index.cc

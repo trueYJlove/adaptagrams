@@ -98,7 +98,7 @@ void MainWindow::BuildDocks() {
                          QDockWidget::DockWidgetClosable);
   library_ = new LibraryWidget(lib_dock_);
   lib_dock_->setWidget(library_);
-  lib_dock_->setMinimumWidth(230);
+  lib_dock_->setMinimumWidth(200);
   addDockWidget(Qt::LeftDockWidgetArea, lib_dock_);
   connect(library_, &LibraryWidget::TemplateActivated, this,
           [this](const BlockTemplate& tmpl) {
@@ -114,7 +114,7 @@ void MainWindow::BuildDocks() {
                                    QDockWidget::DockWidgetClosable);
   model_browser_ = new ModelBrowserWidget(model_browser_dock_);
   model_browser_dock_->setWidget(model_browser_);
-  model_browser_dock_->setMinimumWidth(230);
+  model_browser_dock_->setMinimumWidth(200);
   addDockWidget(Qt::LeftDockWidgetArea, model_browser_dock_);
   splitDockWidget(lib_dock_, model_browser_dock_, Qt::Vertical);
   resizeDocks({lib_dock_, model_browser_dock_}, {520, 260}, Qt::Vertical);
@@ -138,11 +138,12 @@ void MainWindow::BuildDocks() {
   insp_dock_->setFeatures(QDockWidget::DockWidgetMovable |
                           QDockWidget::DockWidgetFloatable |
                           QDockWidget::DockWidgetClosable);
-  insp_dock_->setMinimumWidth(270);
+  insp_dock_->setMinimumWidth(240);
 
   inspector_ = new PropertyInspectorWidget(insp_dock_);
   insp_dock_->setWidget(inspector_);
   addDockWidget(Qt::RightDockWidgetArea, insp_dock_);
+  resizeDocks({lib_dock_, insp_dock_}, {225, 265}, Qt::Horizontal);
 
   connect(inspector_, &PropertyInspectorWidget::RouteModeRequested, this,
           [this](int m) {
@@ -158,11 +159,6 @@ void MainWindow::BuildDocks() {
   connect(inspector_, &PropertyInspectorWidget::CrossStyleRequested, this,
           [this](int st) {
             active_canvas()->SetCrossStyle(static_cast<CrossStyle>(st));
-          });
-  connect(inspector_, &PropertyInspectorWidget::PreserveAlignmentToggled, this,
-          [this](bool on) {
-            active_canvas()->SetPreserveAlignmentEnabled(on);
-            SyncToolbarFromActiveCanvas();
           });
   connect(inspector_, &PropertyInspectorWidget::ModernThemeToggled, this,
           [this](bool on) {

@@ -177,14 +177,32 @@ void CanvasWidget::SyncActionBarOverlay() {
       highlighted_conns_.empty()) {
     action_bar_->Configure(FloatingActionBarWidget::TargetKind::kEmptyMarquee,
                            true, false, false, false, false, false);
-    const QPointF tr = WorldToScreen(
-        QPointF(empty_box_world_rect_.r, empty_box_world_rect_.t));
+    const QPointF tl = WorldToScreen(
+        QPointF(empty_box_world_rect_.l, empty_box_world_rect_.t));
+    const QPointF br = WorldToScreen(
+        QPointF(empty_box_world_rect_.r, empty_box_world_rect_.b));
+    const QRectF box_screen = QRectF(tl, br).normalized();
+    const double left_min =
+        (editor_palette_ && editor_palette_->isVisible())
+            ? static_cast<double>(editor_palette_->x() +
+                                  editor_palette_->width() + 8)
+            : 8.0;
+    const double top_min =
+        (explorer_toggle_pill_ && explorer_toggle_pill_->isVisible())
+            ? static_cast<double>(explorer_toggle_pill_->y() +
+                                  explorer_toggle_pill_->height() + 8)
+            : 8.0;
+    const double max_x = std::max(
+        left_min, static_cast<double>(width() - action_bar_->width() - 8));
+    const double max_y = std::max(
+        top_min, static_cast<double>(height() - action_bar_->height() - 8));
     const double x = std::clamp(
-        tr.x() - action_bar_->width(), 8.0,
-        std::max(8.0, static_cast<double>(width() - action_bar_->width() - 8)));
-    const double y = std::clamp(
-        tr.y() - action_bar_->height() - 6.0, 8.0,
-        std::max(8.0, static_cast<double>(height() - action_bar_->height() - 8)));
+        box_screen.center().x() - action_bar_->width() * 0.5, left_min, max_x);
+    double y = box_screen.top() - action_bar_->height() - 8.0;
+    if (y < top_min) {
+      y = box_screen.bottom() + 8.0;
+    }
+    y = std::clamp(y, top_min, max_y);
     action_bar_->move(static_cast<int>(x), static_cast<int>(y));
     action_bar_->show();
     action_bar_->raise();

@@ -153,8 +153,6 @@ QJsonObject ThemeToJson(const ThemeConfig& cfg) {
                 ConfigService::FormatColorHex(cfg.associated_element));
   colors.insert(QStringLiteral("associated_glow"),
                 ConfigService::FormatColorHex(cfg.associated_glow));
-  colors.insert(QStringLiteral("preserve_alignment"),
-                ConfigService::FormatColorHex(cfg.preserve_alignment));
   colors.insert(QStringLiteral("area_fill"),
                 ConfigService::FormatColorHex(cfg.area_fill));
   colors.insert(QStringLiteral("area_grip"),
@@ -310,7 +308,6 @@ bool ThemeFromJson(const QJsonObject& root, ThemeConfig* out_cfg) {
   ReadColor(colors, "dangling_signal", &cfg.dangling_signal);
   ReadColor(colors, "associated_element", &cfg.associated_element);
   ReadColor(colors, "associated_glow", &cfg.associated_glow);
-  ReadColor(colors, "preserve_alignment", &cfg.preserve_alignment);
   ReadColor(colors, "area_fill", &cfg.area_fill);
   ReadColor(colors, "area_grip", &cfg.area_grip);
   ReadColor(colors, "markup_fill", &cfg.markup_fill);
@@ -473,16 +470,10 @@ QJsonObject InteractionToJson(const InteractionConfig& cfg) {
               cfg.edge_scroll_max_px_per_frame);
   root.insert(QStringLiteral("edit_key_parameter_on_add"),
               cfg.edit_key_parameter_on_add);
-  root.insert(QStringLiteral("preserve_alignment_enabled"),
-              cfg.preserve_alignment_enabled);
   root.insert(QStringLiteral("block_name_hover_delay_ms"),
               cfg.block_name_hover_delay_ms);
   root.insert(QStringLiteral("port_value_refresh_interval_ms"),
               cfg.port_value_refresh_interval_ms);
-  root.insert(QStringLiteral("preserve_alignment_max_chain_depth"),
-              cfg.preserve_alignment_max_chain_depth);
-  root.insert(QStringLiteral("preserve_alignment_max_wire_length_px"),
-              cfg.preserve_alignment_max_wire_length_px);
   return root;
 }
 
@@ -566,14 +557,9 @@ bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
   ReadDouble(root, "edge_scroll_max_px_per_frame",
              &cfg.edge_scroll_max_px_per_frame, 1.0);
   ReadBool(root, "edit_key_parameter_on_add", &cfg.edit_key_parameter_on_add);
-  ReadBool(root, "preserve_alignment_enabled", &cfg.preserve_alignment_enabled);
   ReadInt(root, "block_name_hover_delay_ms", &cfg.block_name_hover_delay_ms, 0);
   ReadInt(root, "port_value_refresh_interval_ms",
           &cfg.port_value_refresh_interval_ms, 50);
-  ReadInt(root, "preserve_alignment_max_chain_depth",
-          &cfg.preserve_alignment_max_chain_depth, 1);
-  ReadDouble(root, "preserve_alignment_max_wire_length_px",
-             &cfg.preserve_alignment_max_wire_length_px, 1.0);
   cfg.minimum_block_size_px =
       std::max(ThemeTokens::kMinimumBlockSizePx, cfg.minimum_block_size_px);
   *out_cfg = cfg;

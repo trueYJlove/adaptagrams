@@ -220,8 +220,7 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
     }
     space_pressed_ = true;
     if (drag_kind_ != DragKind::kNone) {
-      // Mid-drag Space only toggles Preserve Alignment without triggering
-      // Minimap or FitAll().
+      // Mid-drag Space never triggers Minimap or FitAll().
       space_gesture_consumed_ = true;
       space_hold_timer_.stop();
       minimap_visible_ = false;

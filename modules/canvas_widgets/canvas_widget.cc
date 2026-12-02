@@ -20,6 +20,7 @@
 #include "canvas_geometry.h"
 #include "interaction_config.h"
 #include "topology_generator.h"
+#include "ui_icons.h"
 
 using namespace canvas_geometry;
 
@@ -304,25 +305,34 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   connect(bus_element_picker_, &BusElementPickerPopup::ElementSelected, this,
           &CanvasWidget::AddBusSelectorOutputPin);
 
-  auto make_corner_pill = [&](const QString& label, const QString& tip) {
-    auto* btn = new QPushButton(label, this);
+  auto make_corner_pill = [&](canvas::ui::UiIcon icon, const QString& label,
+                            const QString& tip) {
+    auto* btn = new QPushButton(canvas::ui::MakeUiIcon(icon), label, this);
+    btn->setIconSize(QSize(13, 13));
     btn->setToolTip(tip);
+    btn->setCursor(Qt::PointingHandCursor);
     btn->setStyleSheet(
-        "QPushButton { background: rgba(255,255,255,235); border: 1px solid "
-        "#cbd5e1; border-radius: 4px; padding: 2px 7px; font-size: 11px; "
-        "color: #475569; }"
-        "QPushButton:hover { background: #e2e8f0; color: #0f172a; }");
+        "QPushButton { background: rgba(255,255,255,240); border: 1px solid "
+        "#cbd5e1; border-radius: 5px; padding: 3px 9px; font-size: 11px; "
+        "font-family: \"Segoe UI\", \"Microsoft YaHei UI\", sans-serif; "
+        "color: #334155; font-weight: 500; }"
+        "QPushButton:hover { background: #eff6ff; border-color: #93c5fd; "
+        "color: #0072bd; }");
     btn->adjustSize();
     return btn;
   };
   explorer_toggle_pill_ = make_corner_pill(
-      QStringLiteral("Explorer"), QStringLiteral("Toggle Explorer Bar"));
+      canvas::ui::UiIcon::kPillExplorer, QStringLiteral("Explorer"),
+      QStringLiteral("Toggle Explorer Bar"));
   browser_toggle_pill_ = make_corner_pill(
-      QStringLiteral("Library"), QStringLiteral("Toggle Model Browser / Library"));
+      canvas::ui::UiIcon::kPillLibrary, QStringLiteral("Library"),
+      QStringLiteral("Toggle Model Browser / Library"));
   data_badge_pill_ = make_corner_pill(
-      QStringLiteral("Data"), QStringLiteral("Model Data & Signals"));
+      canvas::ui::UiIcon::kPillData, QStringLiteral("Data"),
+      QStringLiteral("Model Data & Signals"));
   perspectives_pill_ = make_corner_pill(
-      QStringLiteral("Perspectives"), QStringLiteral("Canvas Perspectives"));
+      canvas::ui::UiIcon::kPillPerspectives, QStringLiteral("Perspectives"),
+      QStringLiteral("Canvas Perspectives"));
   connect(explorer_toggle_pill_, &QPushButton::clicked, this,
           &CanvasWidget::ToggleExplorerBarRequested);
   connect(browser_toggle_pill_, &QPushButton::clicked, this,
@@ -407,9 +417,6 @@ void CanvasWidget::ClearTransientInteractionState() {
   hover_branch_target_ = BranchTargetHit{};
   dynamic_plus_block_id_ = 0;
   active_guides_.clear();
-  preserve_align_blocks_.clear();
-  preserve_align_conns_.clear();
-  preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
   split_preview_ = SplitTargetPreview{};
   preconnect_preview_ = PreconnectPreview{};
   drag_seg_conn_id_ = 0;

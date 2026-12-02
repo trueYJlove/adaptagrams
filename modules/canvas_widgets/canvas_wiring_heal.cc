@@ -246,10 +246,6 @@ void CanvasWidget::FinishBlockDrag() {
     ctrl_dup_armed_ = false;
     drag_initial_rects_.clear();
     drag_initial_routes_.clear();
-    preserve_align_blocks_.clear();
-    preserve_align_conns_.clear();
-    preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
-    preserve_align_computed_ = false;
     split_preview_ = SplitTargetPreview{};
     preconnect_preview_ = PreconnectPreview{};
     drag_duplicate_ = false;
@@ -343,16 +339,6 @@ void CanvasWidget::FinishBlockDrag() {
       move_cmd.before_rects.push_back(kv);
       move_cmd.after_rects.emplace_back(kv.first, after_r);
     }
-    for (const auto& kv : preserve_align_blocks_) {
-      if (!view.all_blocks().count(kv.first)) continue;
-      const localroute::Rect after_r = view.block(kv.first).rect;
-      if (std::abs(after_r.l - kv.second.l) > 1e-6 ||
-          std::abs(after_r.t - kv.second.t) > 1e-6) {
-        move_cmd.before_rects.push_back(kv);
-        move_cmd.after_rects.emplace_back(kv.first, after_r);
-        any_moved = true;
-      }
-    }
     if (any_moved) {
       if (drag_initial_rects_.size() == 1) {
         const localroute::Id bid = drag_initial_rects_.begin()->first;
@@ -385,10 +371,6 @@ void CanvasWidget::FinishBlockDrag() {
 
   drag_initial_rects_.clear();
   drag_initial_routes_.clear();
-  preserve_align_blocks_.clear();
-  preserve_align_conns_.clear();
-  preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
-  preserve_align_computed_ = false;
   split_preview_ = SplitTargetPreview{};
   preconnect_preview_ = PreconnectPreview{};
   shift_disconnected_conns_.clear();
@@ -493,77 +475,14 @@ void CanvasWidget::UpdateBlockResize(const QPointF& screen_pos,
   }
   QElapsedTimer timer;
   timer.start();
-  // Propagate Preserve Alignment to connected 1-2 port blocks during resize
-  // unless Space is held.
-  std::vector<std::pair<localroute::Id, localroute::Rect>> linked_moves;
-  if (interaction_config_.preserve_alignment_enabled && !space_pressed_ &&
-      !preserve_align_chain_.topo_order.empty()) {
-    const localroute::Block next_blk{resize_block_id_, next,
-                                     resize_initial_pins_};
-    const localroute::Block init_blk{resize_block_id_, resize_initial_rect_,
-                                     resize_initial_pins_};
-    const auto& all_conns = view.all_conns();
-    std::unordered_map<localroute::Id, std::pair<double, double>> resolved_deltas;
-    resolved_deltas.emplace(resize_block_id_, std::make_pair(0.0, 0.0));
-
-    for (localroute::Id peer_id : preserve_align_chain_.topo_order) {
-      const auto init_it = preserve_align_chain_.initial_peer_rects.find(peer_id);
-      const auto pit = view.all_blocks().find(peer_id);
-      if (init_it == preserve_align_chain_.initial_peer_rects.end() ||
-          pit == view.all_blocks().end()) {
-        continue;
-      }
-      const localroute::Rect& init_peer = init_it->second;
-      double pdx = 0.0;
-      double pdy = 0.0;
-      for (localroute::Id cid : preserve_align_chain_.chain_conns) {
-        const auto cit = all_conns.find(cid);
-        if (cit == all_conns.end()) continue;
-        const localroute::Conn& c = cit->second;
-        if (c.src != peer_id && c.dst != peer_id) continue;
-        const localroute::Id other_id = (c.src == peer_id) ? c.dst : c.src;
-        if (resolved_deltas.count(other_id) == 0) continue;
-
-        if (other_id == resize_block_id_) {
-          const bool self_is_src = (c.src == resize_block_id_);
-          const localroute::Point p_old =
-              PinPos(init_blk, self_is_src ? c.sp : c.dp);
-          const localroute::Point p_new =
-              PinPos(next_blk, self_is_src ? c.sp : c.dp);
-          const localroute::Point p_peer =
-              PinPos({peer_id, init_peer, pit->second.pins},
-                     self_is_src ? c.dp : c.sp);
-          if (std::abs(p_old.y - p_peer.y) <= 1.5) pdy = p_new.y - p_old.y;
-          else if (std::abs(p_old.x - p_peer.x) <= 1.5) pdx = p_new.x - p_old.x;
-        } else {
-          const auto d_it = resolved_deltas.at(other_id);
-          const auto ait = preserve_align_chain_.follow_y_axis.find(peer_id);
-          const bool follow_y =
-              (ait == preserve_align_chain_.follow_y_axis.end()) ? true
-                                                                 : ait->second;
-          if (follow_y) pdy = d_it.second;
-          else pdx = d_it.first;
-        }
-        break;
-      }
-      resolved_deltas[peer_id] = {pdx, pdy};
-      linked_moves.emplace_back(
-          peer_id, localroute::Rect{init_peer.l + pdx, init_peer.t + pdy,
-                                    init_peer.r + pdx, init_peer.b + pdy});
-    }
-  }
   if (mode_ == RouteMode::kSync && sync_router_) {
     (void)sync_router_->UpdateBlockPins(resize_block_id_, next,
                                         resize_initial_pins_);
-    if (!linked_moves.empty()) sync_router_->MoveBlocksBatch(linked_moves);
-    std::vector<localroute::Id> affected{resize_block_id_};
-    for (const auto& lm : linked_moves) affected.push_back(lm.first);
-    const auto changed = sync_router_->RerouteAffected(affected);
+    const auto changed = sync_router_->RerouteAffected({resize_block_id_});
     UpdateRouteCacheForIds(changed);
   } else if (mode_ == RouteMode::kAsync && async_router_) {
     const auto changed = async_router_->UpdateBlockPins(resize_block_id_, next,
                                                         resize_initial_pins_);
-    if (!linked_moves.empty()) async_router_->Move(linked_moves);
     std::vector<localroute::Id> updated = changed;
     SafePollAsync(128, &updated);
     UpdateRouteCacheForIds(updated);
@@ -592,23 +511,7 @@ void CanvasWidget::FinishBlockResize() {
                          std::abs(after.t - resize_initial_rect_.t) > 1e-6 ||
                          std::abs(after.r - resize_initial_rect_.r) > 1e-6 ||
                          std::abs(after.b - resize_initial_rect_.b) > 1e-6;
-    EditPayload linked_cmd;
-    linked_cmd.kind = EditPayload::Kind::kMoveBlocks;
-    for (const auto& kv : preserve_align_blocks_) {
-      const auto pit = view.all_blocks().find(kv.first);
-      if (pit == view.all_blocks().end()) continue;
-      const localroute::Rect& peer_after = pit->second.rect;
-      if (std::abs(peer_after.l - kv.second.l) > 1e-6 ||
-          std::abs(peer_after.t - kv.second.t) > 1e-6 ||
-          std::abs(peer_after.r - kv.second.r) > 1e-6 ||
-          std::abs(peer_after.b - kv.second.b) > 1e-6) {
-        linked_cmd.before_rects.push_back(kv);
-        linked_cmd.after_rects.emplace_back(kv.first, peer_after);
-      }
-    }
     if (changed) {
-      const bool use_macro = !linked_cmd.after_rects.empty() && undo_stack_;
-      if (use_macro) undo_stack_->beginMacro(QStringLiteral("Resize Block"));
       EditPayload cmd;
       cmd.kind = EditPayload::Kind::kUpdatePins;
       cmd.pin_block_id = resize_block_id_;
@@ -625,28 +528,11 @@ void CanvasWidget::FinishBlockResize() {
         }
       }
       PushEditPayload(std::move(cmd), QStringLiteral("Resize Block"));
-      if (!linked_cmd.after_rects.empty()) {
-        linked_cmd.before_routes = resize_before_routes_;
-        for (const auto& route : linked_cmd.before_routes) {
-          const auto current = view.all_routes().find(route.first);
-          if (current != view.all_routes().end() &&
-              current->second.status != localroute::Status::kPending) {
-            linked_cmd.after_routes.emplace_back(route.first, current->second);
-          }
-        }
-        PushEditPayload(std::move(linked_cmd),
-                        QStringLiteral("Preserve Alignment"));
-      }
-      if (use_macro) undo_stack_->endMacro();
     }
   }
   drag_kind_ = DragKind::kNone;
   resize_before_routes_.clear();
   resize_initial_pins_.clear();
-  preserve_align_blocks_.clear();
-  preserve_align_conns_.clear();
-  preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
-  preserve_align_computed_ = false;
   setCursor(Qt::ArrowCursor);
   RefreshWorldBounds();
   RefreshAfterIncrementalEdit();

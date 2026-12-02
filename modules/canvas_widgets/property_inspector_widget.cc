@@ -119,14 +119,11 @@ void PropertyInspectorWidget::BuildOverviewPage(QWidget* page) {
                                   static_cast<int>(CrossStyle::kHop));
   ov_cross_style_combo_->addItem(QStringLiteral("None 直穿"),
                                   static_cast<int>(CrossStyle::kNone));
-  ov_preserve_align_check_ =
-      new QCheckBox(QStringLiteral("Preserve Alignment 直线保持"), opts);
   ov_modern_theme_check_ =
       new QCheckBox(QStringLiteral("现代浅色主题 (含阴影 LOD)"), opts);
   of->addRow(QStringLiteral("路由模式:"), ov_route_mode_combo_);
   of->addRow(QStringLiteral("交叉样式:"), ov_cross_style_combo_);
   of->addRow(ov_nudging_check_);
-  of->addRow(ov_preserve_align_check_);
   of->addRow(ov_modern_theme_check_);
   v->addWidget(opts);
 
@@ -156,9 +153,6 @@ void PropertyInspectorWidget::BuildOverviewPage(QWidget* page) {
               emit CrossStyleRequested(ov_cross_style_combo_->itemData(idx).toInt());
             }
           });
-  connect(ov_preserve_align_check_, &QCheckBox::toggled, this, [this](bool on) {
-    if (!syncing_) emit PreserveAlignmentToggled(on);
-  });
   connect(ov_modern_theme_check_, &QCheckBox::toggled, this, [this](bool on) {
     if (!syncing_) emit ModernThemeToggled(on);
   });
@@ -756,8 +750,6 @@ void PropertyInspectorWidget::SyncFromCanvas(CanvasWidget* canvas) {
       const QSignalBlocker b3(ov_cross_style_combo_);
       ov_cross_style_combo_->setCurrentIndex(ov_cross_style_combo_->findData(
           static_cast<int>(canvas_->cross_style())));
-      const QSignalBlocker b4(ov_preserve_align_check_);
-      ov_preserve_align_check_->setChecked(canvas_->preserve_alignment_enabled());
       const QSignalBlocker b5(ov_modern_theme_check_);
       ov_modern_theme_check_->setChecked(canvas_->modern_theme_enabled());
     }

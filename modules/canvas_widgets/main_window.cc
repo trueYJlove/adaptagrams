@@ -2,128 +2,23 @@
 
 #include <QAction>
 #include <QFileDialog>
-#include <QFrame>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
-#include <QPainter>
-#include <QPainterPath>
-#include <QPixmap>
+#include <QScreen>
 #include <QSignalBlocker>
+#include <QSizePolicy>
 #include <QStatusBar>
 #include <QTabBar>
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <cmath>
 
-namespace {
-
-enum class ToolbarGlyph {
-  kNew,
-  kOpen,
-  kSave,
-  kUndo,
-  kRedo,
-  kAutoRoute,
-  kRouteAll,
-  kCompile,
-  kSim,
-  kTiming,
-  kFit,
-  kReset100,
-  kExportSvg,
-};
-
-QIcon MakeToolbarIcon(ToolbarGlyph glyph, const QColor& stroke = QColor(51, 65, 85)) {
-  QPixmap pm(32, 32);
-  pm.setDevicePixelRatio(2.0);
-  pm.fill(Qt::transparent);
-  QPainter p(&pm);
-  p.setRenderHint(QPainter::Antialiasing, true);
-  QPen pen(stroke, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-  p.setPen(pen);
-  p.setBrush(Qt::NoBrush);
-
-  switch (glyph) {
-    case ToolbarGlyph::kNew:
-      p.drawRect(3, 2, 10, 12);
-      p.drawLine(8, 6, 8, 10);
-      p.drawLine(6, 8, 10, 8);
-      break;
-    case ToolbarGlyph::kOpen:
-      p.drawRoundedRect(2, 4, 12, 9, 1.5, 1.5);
-      p.drawLine(2, 6, 7, 6);
-      break;
-    case ToolbarGlyph::kSave:
-      p.drawRect(2, 2, 12, 12);
-      p.fillRect(QRectF(4.5, 2.5, 7, 4), stroke);
-      p.drawRect(4, 9, 8, 5);
-      break;
-    case ToolbarGlyph::kUndo:
-      p.drawArc(4, 5, 9, 8, 0, 180 * 16);
-      p.drawLine(4, 8, 2, 5);
-      p.drawLine(4, 8, 7, 6);
-      break;
-    case ToolbarGlyph::kRedo:
-      p.drawArc(3, 5, 9, 8, 0, 180 * 16);
-      p.drawLine(12, 8, 14, 5);
-      p.drawLine(12, 8, 9, 6);
-      break;
-    case ToolbarGlyph::kAutoRoute:
-      p.drawLine(2, 4, 7, 4);
-      p.drawLine(7, 4, 7, 12);
-      p.drawLine(7, 12, 14, 12);
-      p.drawEllipse(QPointF(2.5, 4), 1.3, 1.3);
-      p.drawEllipse(QPointF(13.5, 12), 1.3, 1.3);
-      break;
-    case ToolbarGlyph::kRouteAll:
-      p.drawRect(2, 2, 4, 4);
-      p.drawRect(10, 10, 4, 4);
-      p.drawLine(6, 4, 8, 4);
-      p.drawLine(8, 4, 8, 12);
-      p.drawLine(8, 12, 10, 12);
-      break;
-    case ToolbarGlyph::kCompile:
-      p.drawPolygon(QPolygonF({QPointF(8, 2), QPointF(14, 8), QPointF(8, 14),
-                               QPointF(2, 8)}));
-      break;
-    case ToolbarGlyph::kSim:
-      p.setBrush(QColor(37, 99, 235));
-      p.setPen(Qt::NoPen);
-      p.drawPolygon(QPolygonF({QPointF(4, 2.5), QPointF(13, 8), QPointF(4, 13.5)}));
-      break;
-    case ToolbarGlyph::kTiming:
-      p.drawEllipse(2, 2, 12, 12);
-      p.drawLine(8, 8, 8, 4);
-      p.drawLine(8, 8, 11, 10);
-      break;
-    case ToolbarGlyph::kFit:
-      p.drawLine(2, 5, 2, 2);
-      p.drawLine(2, 2, 5, 2);
-      p.drawLine(11, 2, 14, 2);
-      p.drawLine(14, 2, 14, 5);
-      p.drawLine(2, 11, 2, 14);
-      p.drawLine(2, 14, 5, 14);
-      p.drawLine(14, 11, 14, 14);
-      p.drawLine(11, 14, 14, 14);
-      break;
-    case ToolbarGlyph::kReset100:
-      p.drawRect(3, 3, 10, 10);
-      p.drawEllipse(QPointF(8, 8), 2.0, 2.0);
-      break;
-    case ToolbarGlyph::kExportSvg:
-      p.drawRect(2, 4, 12, 10);
-      p.drawLine(8, 10, 8, 2);
-      p.drawLine(QPointF(5.5, 4.5), QPointF(8.0, 2.0));
-      p.drawLine(QPointF(10.5, 4.5), QPointF(8.0, 2.0));
-      break;
-  }
-  return QIcon(pm);
-}
-
-}  // namespace
+#include "ui_icons.h"
 
 MainWindow::MainWindow(int initial_scale,
                        canvas::core::ConfigService* config_service,
@@ -131,27 +26,54 @@ MainWindow::MainWindow(int initial_scale,
     : QMainWindow(parent), config_service_(config_service) {
   status_bar_timer_.start();
   setWindowTitle("Local Orthogonal Router - Block Diagram Workbench");
-  resize(1520, 920);
+  setWindowIcon(canvas::ui::MakeUiIcon(canvas::ui::UiIcon::kAppLogo));
+  QSize init_size(1440, 880);
+  if (QScreen* scr = QGuiApplication::primaryScreen()) {
+    const QRect avail = scr->availableGeometry();
+    if (avail.width() >= 960 && avail.height() >= 640) {
+      init_size.setWidth(std::min(init_size.width(), avail.width() - 32));
+      init_size.setHeight(std::min(init_size.height(), avail.height() - 48));
+    }
+  }
+  resize(init_size);
   setDockOptions(QMainWindow::AnimatedDocks | QMainWindow::AllowNestedDocks);
   setStyleSheet(
+      "QMainWindow, QWidget { font-family: \"Segoe UI\", \"Microsoft YaHei UI\", "
+      "\"PingFang SC\", sans-serif; }"
       "QMainWindow { background: #f1f5f9; }"
       "QMenuBar { background: #ffffff; border-bottom: 1px solid #e2e8f0; "
       "padding: 2px 6px; font-size: 12px; color: #1e293b; }"
       "QMenuBar::item { padding: 4px 10px; border-radius: 4px; }"
       "QMenuBar::item:selected { background: #e2e8f0; }"
-      "QMenu { background: #ffffff; border: 1px solid #cbd5e1; padding: 4px; border-radius: 5px; }"
-      "QMenu::item { padding: 5px 22px 5px 12px; border-radius: 3px; font-size: 12px; color: #0f172a; }"
+      "QMenu { background: #ffffff; border: 1px solid #cbd5e1; padding: 4px; border-radius: 6px; }"
+      "QMenu::item { padding: 5px 22px 5px 12px; border-radius: 4px; font-size: 12px; color: #0f172a; }"
       "QMenu::item:selected { background: #eff6ff; color: #1d4ed8; }"
       "QMenu::separator { height: 1px; background: #e2e8f0; margin: 4px 8px; }"
-      "QToolTip { background: #0f172a; color: #f8fafc; border: 1px solid #334155; padding: 3px 7px; border-radius: 4px; font-size: 11px; }"
+      "QToolTip { background: #0f172a; color: #f8fafc; border: 1px solid #334155; padding: 4px 8px; border-radius: 4px; font-size: 11px; }"
       "QDockWidget { font-size: 12px; font-weight: 600; color: #1e293b; }"
-      "QDockWidget::title { background: #e2e8f0; padding: 5px 8px; "
-      "border-bottom: 1px solid #cbd5e1; }"
-      "QTabWidget::pane { border: none; }"
-      "QTabBar::tab { background: #e2e8f0; color: #475569; padding: 6px 14px; "
-      "margin-right: 2px; border-top-left-radius: 5px; border-top-right-radius: 5px; "
-      "font-size: 12px; }"
-      "QTabBar::tab:selected { background: #ffffff; color: #0f172a; font-weight: 600; }"
+      "QDockWidget::title { background: #eef2f6; padding: 6px 10px; "
+      "border-bottom: 1px solid #d5dde7; color: #1e293b; }"
+      "QTabWidget::pane { border: none; border-top: 1px solid #cbd5e1; background: #ffffff; }"
+      "QTabBar::tab { background: #e2e8f0; color: #475569; padding: 6px 16px; "
+      "min-width: 78px; margin-right: 2px; border-top-left-radius: 5px; "
+      "border-top-right-radius: 5px; font-size: 12px; font-weight: 500; "
+      "border-bottom: 2px solid transparent; }"
+      "QTabBar::tab:selected { background: #ffffff; color: #0f172a; "
+      "border-bottom: 2px solid #0072bd; }"
+      "QTabBar::tab:hover:!selected { background: #edf2f7; color: #1e293b; }"
+      "QScrollBar:vertical { width: 8px; background: transparent; margin: 2px; }"
+      "QScrollBar::handle:vertical { background: #cbd5e1; border-radius: 4px; min-height: 24px; }"
+      "QScrollBar::handle:vertical:hover { background: #94a3b8; }"
+      "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+      "QScrollBar:horizontal { height: 8px; background: transparent; margin: 2px; }"
+      "QScrollBar::handle:horizontal { background: #cbd5e1; border-radius: 4px; min-width: 24px; }"
+      "QScrollBar::handle:horizontal:hover { background: #94a3b8; }"
+      "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }"
+      "QComboBox { combobox-popup: 0; }"
+      "QComboBox QAbstractItemView { background: #ffffff; border: 1px solid #cbd5e1; "
+      "border-radius: 5px; padding: 3px; outline: none; "
+      "selection-background-color: #eff6ff; selection-color: #1d4ed8; }"
+      "QComboBox QAbstractItemView::item { min-height: 24px; padding: 2px 8px; border-radius: 3px; }"
       "QStatusBar { background: #f8fafc; border-top: 1px solid #e2e8f0; "
       "color: #475569; font-size: 12px; }");
 
@@ -195,49 +117,73 @@ MainWindow::MainWindow(int initial_scale,
   QToolBar* toolbar = addToolBar("MainToolbar");
   toolbar->setMovable(false);
   toolbar->setFloatable(false);
+  toolbar->setIconSize(QSize(16, 16));
   toolbar->setContextMenuPolicy(Qt::PreventContextMenu);
   toolbar->setStyleSheet(
-      "QToolBar { background: #f8fafc; border-bottom: 1px solid #cbd5e1; "
-      "padding: 4px 8px; }"
+      "QToolBar { background: #ffffff; border-bottom: 1px solid #cbd5e1; "
+      "padding: 3px 6px; spacing: 3px; }"
+      "QToolBar::separator { width: 1px; background: #cbd5e1; margin: 4px 5px; }"
       "QLabel { color: #475569; font-size: 12px; font-weight: 500; }"
-      "QLabel#zoomLabel { background: #ffffff; border: 1px solid #cbd5e1; "
-      "border-radius: 4px; padding: 0 8px; min-height: 24px; color: #0f172a; "
+      "QLabel#zoomLabel { background: #f8fafc; border: 1px solid #cbd5e1; "
+      "border-radius: 5px; padding: 0 6px; min-height: 26px; color: #0f172a; "
       "font-weight: 600; }"
-      "QComboBox, QPushButton, QToolButton { min-height: 24px; padding: 0 8px; "
-      "border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff; "
+      "QComboBox { min-height: 26px; padding: 0 7px; border: 1px solid #cbd5e1; "
+      "border-radius: 5px; background: #ffffff; color: #1e293b; font-size: 12px; }"
+      "QComboBox:hover { border-color: #94a3b8; background: #f8fafc; }"
+      "QComboBox:focus { border-color: #2563eb; }"
+      "QToolButton { min-height: 26px; padding: 3px 7px; "
+      "border: 1px solid transparent; border-radius: 5px; background: transparent; "
       "color: #1e293b; font-size: 12px; }"
-      "QPushButton:hover, QToolButton:hover { background: #edf2f7; }"
-      "QPushButton:checked, QToolButton:checked { background: #dbeafe; "
-      "border-color: #60a5fa; color: #1d4ed8; }"
-      "QPushButton#primaryActionBtn { background: #eff6ff; border-color: "
-      "#93c5fd; color: #1d4ed8; font-weight: 600; }");
+      "QToolButton:hover { background: #f1f5f9; border-color: #cbd5e1; }"
+      "QToolButton:pressed { background: #e2e8f0; }"
+      "QToolButton:checked { background: #dbeafe; border-color: #60a5fa; "
+      "color: #005a9e; font-weight: 600; }"
+      "QToolButton:disabled { color: #94a3b8; }"
+      "QToolButton#iconOnlyBtn { padding: 4px; min-width: 26px; }"
+      "QToolButton#primaryActionBtn { background: #eff6ff; border-color: "
+      "#93c5fd; color: #1d4ed8; font-weight: 600; }"
+      "QToolButton#primaryActionBtn:hover { background: #dbeafe; border-color: #60a5fa; }"
+      "QToolButton#primaryActionBtn:disabled { background: transparent; "
+      "border-color: transparent; color: #94a3b8; font-weight: 400; }");
 
-  auto* bar_host = new QWidget(toolbar);
-  auto* bar_layout = new QHBoxLayout(bar_host);
-  bar_layout->setContentsMargins(0, 0, 0, 0);
-  bar_layout->setSpacing(5);
-
-  auto add_divider = [&]() {
-    auto* line = new QFrame(bar_host);
-    line->setFrameShape(QFrame::VLine);
-    line->setFrameShadow(QFrame::Plain);
-    line->setFixedHeight(20);
-    line->setStyleSheet("color: #cbd5e1; margin: 0 3px;");
-    bar_layout->addWidget(line);
+  auto make_icon_btn = [&](canvas::ui::UiIcon icon, const QString& tip,
+                           const QColor& accent = QColor()) {
+    auto* btn = new QToolButton(toolbar);
+    btn->setIcon(canvas::ui::MakeUiIcon(icon, accent));
+    btn->setIconSize(QSize(16, 16));
+    btn->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    btn->setObjectName(QStringLiteral("iconOnlyBtn"));
+    btn->setToolTip(tip);
+    btn->setCursor(Qt::PointingHandCursor);
+    return btn;
+  };
+  auto make_text_btn = [&](canvas::ui::UiIcon icon, const QString& label,
+                           const QString& tip,
+                           const QColor& accent = QColor()) {
+    auto* btn = new QToolButton(toolbar);
+    btn->setIcon(canvas::ui::MakeUiIcon(icon, accent));
+    btn->setIconSize(QSize(15, 15));
+    btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    btn->setText(label);
+    btn->setToolTip(tip);
+    btn->setCursor(Qt::PointingHandCursor);
+    return btn;
   };
 
   // Group 1: 工程文件与预设场景
   auto* open_btn =
-      new QPushButton(MakeToolbarIcon(ToolbarGlyph::kOpen), "打开", bar_host);
+      make_icon_btn(canvas::ui::UiIcon::kOpen, QStringLiteral("打开工程 (Ctrl+O)"));
   open_btn->setShortcut(QKeySequence(QStringLiteral("Ctrl+O")));
   auto* save_btn =
-      new QPushButton(MakeToolbarIcon(ToolbarGlyph::kSave), "保存", bar_host);
+      make_icon_btn(canvas::ui::UiIcon::kSave, QStringLiteral("保存工程 (Ctrl+S)"));
   save_btn->setShortcut(QKeySequence(QStringLiteral("Ctrl+S")));
   auto* clear_btn =
-      new QPushButton(MakeToolbarIcon(ToolbarGlyph::kNew), "新建空白", bar_host);
+      make_icon_btn(canvas::ui::UiIcon::kNew, QStringLiteral("新建空白画布"));
 
-  scale_combo_ = new QComboBox(bar_host);
-  scale_combo_->setMinimumWidth(168);
+  scale_combo_ = new QComboBox(toolbar);
+  scale_combo_->setMinimumWidth(148);
+  scale_combo_->setMaximumWidth(182);
+  scale_combo_->setToolTip(QStringLiteral("切换演示模型或规模拓扑"));
   scale_combo_->addItem("0 模块 (空白画布)", 0);
   scale_combo_->addItem("建模工作台全特性演示", -3);
   scale_combo_->addItem("预设: B1-B2 10线平行对连", -1);
@@ -249,45 +195,53 @@ MainWindow::MainWindow(int initial_scale,
   const int init_idx = scale_combo_->findData(initial_scale);
   scale_combo_->setCurrentIndex(init_idx >= 0 ? init_idx : 1);
 
-  bar_layout->addWidget(open_btn);
-  bar_layout->addWidget(save_btn);
-  bar_layout->addWidget(clear_btn);
-  bar_layout->addWidget(scale_combo_);
-  add_divider();
+  toolbar->addWidget(open_btn);
+  toolbar->addWidget(save_btn);
+  toolbar->addWidget(clear_btn);
+  toolbar->addWidget(scale_combo_);
+  toolbar->addSeparator();
 
   // Group 2: 编辑与整理
   undo_btn_ =
-      new QPushButton(MakeToolbarIcon(ToolbarGlyph::kUndo), "撤销", bar_host);
+      make_icon_btn(canvas::ui::UiIcon::kUndo, QStringLiteral("撤销 (Ctrl+Z)"));
   redo_btn_ =
-      new QPushButton(MakeToolbarIcon(ToolbarGlyph::kRedo), "重做", bar_host);
-  auto_route_btn_ = new QPushButton(
-      MakeToolbarIcon(ToolbarGlyph::kAutoRoute, QColor(29, 78, 216)),
-      "整理选中", bar_host);
-  auto_route_btn_->setObjectName("primaryActionBtn");
-  auto* route_all_btn = new QPushButton(
-      MakeToolbarIcon(ToolbarGlyph::kRouteAll), "全图重布", bar_host);
-  bar_layout->addWidget(undo_btn_);
-  bar_layout->addWidget(redo_btn_);
-  bar_layout->addWidget(auto_route_btn_);
-  bar_layout->addWidget(route_all_btn);
-  add_divider();
+      make_icon_btn(canvas::ui::UiIcon::kRedo, QStringLiteral("重做 (Ctrl+Y)"));
+  auto_route_btn_ = make_text_btn(
+      canvas::ui::UiIcon::kAutoRoute, QStringLiteral("整理选中"),
+      QStringLiteral("仅重新布线当前选中连线"), QColor(29, 78, 216));
+  auto_route_btn_->setObjectName(QStringLiteral("primaryActionBtn"));
+  auto* route_all_btn = make_text_btn(
+      canvas::ui::UiIcon::kRouteAll, QStringLiteral("重布"),
+      QStringLiteral("全图重新布线"));
+  toolbar->addWidget(undo_btn_);
+  toolbar->addWidget(redo_btn_);
+  toolbar->addWidget(auto_route_btn_);
+  toolbar->addWidget(route_all_btn);
+  toolbar->addSeparator();
 
   // Group 3: 模型调试与视觉覆盖
-  mode_combo_ = new QComboBox(bar_host);
-  mode_combo_->addItem("Sync (同步)",
+  mode_combo_ = new QComboBox(toolbar);
+  mode_combo_->setMinimumWidth(74);
+  mode_combo_->setMaximumWidth(86);
+  mode_combo_->setToolTip(QStringLiteral("切换同步/异步路由引擎"));
+  mode_combo_->addItem("Sync",
                        static_cast<int>(CanvasWidget::RouteMode::kSync));
-  mode_combo_->addItem("Async (异步)",
+  mode_combo_->addItem("Async",
                        static_cast<int>(CanvasWidget::RouteMode::kAsync));
-  auto* compile_btn = new QPushButton(
-      MakeToolbarIcon(ToolbarGlyph::kCompile), "编译视图态", bar_host);
+  auto* compile_btn = make_text_btn(
+      canvas::ui::UiIcon::kCompile, QStringLiteral("编译态"),
+      QStringLiteral("切换编译视觉态预览（线型/域/采样/徽章）"));
   compile_btn->setCheckable(true);
-  auto* sim_btn = new QPushButton(
-      MakeToolbarIcon(ToolbarGlyph::kSim), "端口值预览", bar_host);
+  auto* sim_btn = make_text_btn(
+      canvas::ui::UiIcon::kSim, QStringLiteral("端口值"),
+      QStringLiteral("切换仿真端口值气泡预览"));
   sim_btn->setCheckable(true);
-  auto* timing_btn = new QPushButton(
-      MakeToolbarIcon(ToolbarGlyph::kTiming), "Timing Legend", bar_host);
-  auto* debug_btn = new QToolButton(bar_host);
-  debug_btn->setText("调试选项 ▾");
+  auto* timing_btn = make_text_btn(
+      canvas::ui::UiIcon::kTiming, QStringLiteral("采样率"),
+      QStringLiteral("打开 Timing Legend (Ctrl+J)"));
+  auto* debug_btn = make_text_btn(
+      canvas::ui::UiIcon::kDebug, QStringLiteral("调试"),
+      QStringLiteral("更多调试与渲染选项"));
   debug_btn->setPopupMode(QToolButton::InstantPopup);
   auto* debug_menu = new QMenu(debug_btn);
 
@@ -314,10 +268,6 @@ MainWindow::MainWindow(int initial_scale,
   debug_menu->addSeparator();
   act_marquee_ = debug_menu->addAction("框选采用完全包围 (Containment)");
   act_marquee_->setCheckable(true);
-  act_preserve_align_ =
-      debug_menu->addAction("Preserve Alignment (保持直线对齐)");
-  act_preserve_align_->setCheckable(true);
-  act_preserve_align_->setChecked(root_canvas_->preserve_alignment_enabled());
   act_nudging_ = debug_menu->addAction("启用通道防重叠分轨");
   act_nudging_->setCheckable(true);
   act_nudging_->setChecked(true);
@@ -336,31 +286,33 @@ MainWindow::MainWindow(int initial_scale,
       debug_menu->addAction("Timing Legend (Ctrl+J)...");
   debug_btn->setMenu(debug_menu);
 
-  bar_layout->addWidget(mode_combo_);
-  bar_layout->addWidget(compile_btn);
-  bar_layout->addWidget(sim_btn);
-  bar_layout->addWidget(timing_btn);
-  bar_layout->addWidget(debug_btn);
-  bar_layout->addStretch(1);
-  add_divider();
+  toolbar->addWidget(mode_combo_);
+  toolbar->addWidget(compile_btn);
+  toolbar->addWidget(sim_btn);
+  toolbar->addWidget(timing_btn);
+  toolbar->addWidget(debug_btn);
+
+  auto* toolbar_spacer = new QWidget(toolbar);
+  toolbar_spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+  toolbar->addWidget(toolbar_spacer);
+  toolbar->addSeparator();
 
   // Group 4: 视图与导出
-  zoom_label_ = new QLabel("100%", bar_host);
+  zoom_label_ = new QLabel("100%", toolbar);
   zoom_label_->setObjectName("zoomLabel");
-  zoom_label_->setMinimumWidth(52);
+  zoom_label_->setMinimumWidth(46);
   zoom_label_->setAlignment(Qt::AlignCenter);
   auto* fit_btn =
-      new QPushButton(MakeToolbarIcon(ToolbarGlyph::kFit), "Fit", bar_host);
-  auto* reset_btn =
-      new QPushButton(MakeToolbarIcon(ToolbarGlyph::kReset100), "100%", bar_host);
-  auto* export_svg_btn =
-      new QPushButton(MakeToolbarIcon(ToolbarGlyph::kExportSvg), "导出 SVG", bar_host);
-  bar_layout->addWidget(zoom_label_);
-  bar_layout->addWidget(fit_btn);
-  bar_layout->addWidget(reset_btn);
-  bar_layout->addWidget(export_svg_btn);
+      make_icon_btn(canvas::ui::UiIcon::kFit, QStringLiteral("适应全部 (Space)"));
+  auto* reset_btn = make_icon_btn(
+      canvas::ui::UiIcon::kReset100, QStringLiteral("恢复 100% 缩放 (Space+0)"));
+  auto* export_svg_btn = make_icon_btn(
+      canvas::ui::UiIcon::kExportSvg, QStringLiteral("导出当前视口 SVG"));
+  toolbar->addWidget(zoom_label_);
+  toolbar->addWidget(fit_btn);
+  toolbar->addWidget(reset_btn);
+  toolbar->addWidget(export_svg_btn);
 
-  toolbar->addWidget(bar_host);
   BuildDocks();
   BuildMenuBar();
   ConnectCanvasSignals(root_canvas_);
@@ -373,37 +325,37 @@ MainWindow::MainWindow(int initial_scale,
 
   connect(scale_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
           this, &MainWindow::OnScaleChanged);
-  connect(clear_btn, &QPushButton::clicked, this, &MainWindow::OnClearCanvas);
-  connect(open_btn, &QPushButton::clicked, this,
+  connect(clear_btn, &QToolButton::clicked, this, &MainWindow::OnClearCanvas);
+  connect(open_btn, &QToolButton::clicked, this,
           &MainWindow::OnOpenProjectClicked);
-  connect(save_btn, &QPushButton::clicked, this,
+  connect(save_btn, &QToolButton::clicked, this,
           &MainWindow::OnSaveProjectClicked);
   connect(mode_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
           this, &MainWindow::OnModeChanged);
-  connect(undo_btn_, &QPushButton::clicked, this,
+  connect(undo_btn_, &QToolButton::clicked, this,
           [this]() { active_canvas()->Undo(); });
-  connect(redo_btn_, &QPushButton::clicked, this,
+  connect(redo_btn_, &QToolButton::clicked, this,
           [this]() { active_canvas()->Redo(); });
-  connect(fit_btn, &QPushButton::clicked, this,
+  connect(fit_btn, &QToolButton::clicked, this,
           [this]() { active_canvas()->FitAll(); });
-  connect(reset_btn, &QPushButton::clicked, this,
+  connect(reset_btn, &QToolButton::clicked, this,
           [this]() { active_canvas()->SetZoom100Percent(); });
-  connect(route_all_btn, &QPushButton::clicked, this,
+  connect(route_all_btn, &QToolButton::clicked, this,
           [this]() { active_canvas()->RouteAll(); });
-  connect(auto_route_btn_, &QPushButton::clicked, this,
+  connect(auto_route_btn_, &QToolButton::clicked, this,
           [this]() { active_canvas()->AutoRouteSelection(); });
-  connect(timing_btn, &QPushButton::clicked, this,
+  connect(timing_btn, &QToolButton::clicked, this,
           [this]() { active_canvas()->OpenTimingLegendDialog(); });
   connect(act_timing_legend, &QAction::triggered, this,
           [this]() { active_canvas()->OpenTimingLegendDialog(); });
 
-  connect(compile_btn, &QPushButton::toggled, act_compile_, &QAction::setChecked);
-  connect(act_compile_, &QAction::toggled, compile_btn, &QPushButton::setChecked);
+  connect(compile_btn, &QToolButton::toggled, act_compile_, &QAction::setChecked);
+  connect(act_compile_, &QAction::toggled, compile_btn, &QToolButton::setChecked);
   connect(act_compile_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetCompilationVisualPreviewEnabled(on);
   });
-  connect(sim_btn, &QPushButton::toggled, act_sim_, &QAction::setChecked);
-  connect(act_sim_, &QAction::toggled, sim_btn, &QPushButton::setChecked);
+  connect(sim_btn, &QToolButton::toggled, act_sim_, &QAction::setChecked);
+  connect(act_sim_, &QAction::toggled, sim_btn, &QToolButton::setChecked);
   connect(act_sim_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetSimulationVisualPreviewEnabled(on);
   });
@@ -428,10 +380,6 @@ MainWindow::MainWindow(int initial_scale,
         on ? MarqueeSelectionPolicy::kContainment
            : MarqueeSelectionPolicy::kIntersection);
   });
-  connect(act_preserve_align_, &QAction::toggled, this, [this](bool on) {
-    active_canvas()->SetPreserveAlignmentEnabled(on);
-    SyncInspectorFromSelection();
-  });
   connect(act_nudging_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetEnableChannelNudging(on);
     SyncInspectorFromSelection();
@@ -449,7 +397,7 @@ MainWindow::MainWindow(int initial_scale,
   connect(act_hud_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetHudVisible(on);
   });
-  connect(export_svg_btn, &QPushButton::clicked, this,
+  connect(export_svg_btn, &QToolButton::clicked, this,
           &MainWindow::OnExportSvgClicked);
 
   OnScaleChanged(scale_combo_->currentIndex());
@@ -493,7 +441,6 @@ void MainWindow::SyncToolbarFromActiveCanvas() {
   sync_action(act_marquee_,
               c->marquee_selection_policy() ==
                   MarqueeSelectionPolicy::kContainment);
-  sync_action(act_preserve_align_, c->preserve_alignment_enabled());
   sync_action(act_modern_theme_, c->modern_theme_enabled());
   sync_action(act_hud_, c->hud_visible());
 }
@@ -561,9 +508,18 @@ void MainWindow::RebuildBreadcrumbBar() {
     }
     auto* btn = new QPushButton(segs[static_cast<std::size_t>(i)].second,
                                 explorer_bar_);
-    if (i + 1 == static_cast<int>(segs.size())) {
-      btn->setStyleSheet("font-weight: 600; color: #0f172a;");
+    btn->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
+    if (i == 0) {
+      btn->setIcon(canvas::ui::MakeUiIcon(canvas::ui::UiIcon::kBreadcrumbModel));
+      btn->setIconSize(QSize(14, 14));
     }
+    if (i + 1 == static_cast<int>(segs.size())) {
+      btn->setStyleSheet(
+          "QPushButton { border: none; border-radius: 4px; padding: 3px 8px; "
+          "font-size: 12px; font-weight: 600; color: #0f172a; background: transparent; }"
+          "QPushButton:hover { background: #e2e8f0; color: #0072bd; }");
+    }
+    btn->adjustSize();
     connect(btn, &QPushButton::clicked, this, [this, i]() {
       active_canvas()->NavigateToPageIndex(i);
     });
