@@ -4551,6 +4551,25 @@ void TestControlSystemTopologyWiringAndAutoArrange() {
       }
     }
 
+    auto total_manhattan = [&](const std::unordered_map<Id, Rect>& rlookup) {
+      double sum = 0.0;
+      for (const Conn& c : top.conns) {
+        const Rect& sr = rlookup.at(c.src);
+        const Rect& dr = rlookup.at(c.dst);
+        sum += std::abs((sr.l + sr.r) * 0.5 - (dr.l + dr.r) * 0.5) +
+               std::abs((sr.t + sr.b) * 0.5 - (dr.t + dr.b) * 0.5);
+      }
+      return sum;
+    };
+    std::unordered_map<Id, Rect> init_rmap;
+    init_rmap.reserve(n);
+    for (const Block& b : top.blocks) {
+      init_rmap.emplace(b.id, b.rect);
+    }
+    const double init_wire_len = total_manhattan(init_rmap);
+    const double arr_wire_len = total_manhattan(ToRectMap(res.block_rects));
+    CHECK(arr_wire_len < init_wire_len * 0.7);
+
     // Every closed-loop channel's 3-block feedback return (Sens/Z/Fb) should
     // flip cleanly without hitting budget truncation.
     unsigned flipped_true = 0;
@@ -4566,6 +4585,7 @@ void TestControlSystemTopologyWiringAndAutoArrange() {
               << " flipped=" << flipped_true
               << " bbox=" << bbox_w << "x" << bbox_h
               << " aspect=" << aspect
+              << " wire_len=" << init_wire_len << "->" << arr_wire_len
               << " layout_ms=" << ms << "\n";
   }
 

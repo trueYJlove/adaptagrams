@@ -311,6 +311,196 @@ inline ControlSystemTopology GenerateControlSystemTopology(unsigned n) {
     }
   }
 
+  // Deterministic topology-preserving layout scrambler: keep t.conns 100%
+  // untouched while creating an authentically tangled, misaligned initial layout
+  // with zero block-block overlaps so Auto Arrange produces clear contrast.
+  if (num_channels >= 1) {
+    const unsigned total_chan_blocks = num_channels * kChannelBlocks;
+    const unsigned tile_rows =
+        (num_channels + tiles_per_row - 1) / tiles_per_row;
+    std::mt19937 rng(20261202u);
+
+    auto center_of = [](const Rect& r) -> Point {
+      return {(r.l + r.r) * 0.5, (r.t + r.b) * 0.5};
+    };
+    auto rect_at_center = [](double cx, double cy, double w, double h) -> Rect {
+      return {cx - w * 0.5, cy - h * 0.5, cx + w * 0.5, cy + h * 0.5};
+    };
+    auto shift_block_rect = [](Rect& r, double dx, double dy) {
+      r.l += dx;
+      r.r += dx;
+      r.t += dy;
+      r.b += dy;
+    };
+
+    std::vector<unsigned> block_tile(total_chan_blocks, 0);
+    std::vector<std::vector<Id>> tile_members(num_channels);
+    for (unsigned c = 0; c < num_channels; ++c) {
+      tile_members[c].reserve(kChannelBlocks);
+      for (unsigned k = 0; k < kChannelBlocks; ++k) {
+        const Id bid = static_cast<Id>(c * kChannelBlocks + k);
+        block_tile[bid] = c;
+        tile_members[c].push_back(bid);
+      }
+    }
+
+    auto is_anchor_block = [](Id bid) -> bool {
+      return bid == 0 || bid == 3535;
+    };
+
+    // 1. Ragged per-tile origin drift so the overall grid silhouette is broken.
+    for (unsigned c = 1; c < num_channels; ++c) {
+      bool has_anchor = false;
+      for (Id bid : tile_members[c]) {
+        if (is_anchor_block(bid)) {
+          has_anchor = true;
+          break;
+        }
+      }
+      if (has_anchor) {
+        continue;
+      }
+      const int dx = static_cast<int>(rng() % 261) - 110;  // [-110, +150]
+      const int dy = static_cast<int>(rng() % 85) - 42;    // [-42, +42]
+      for (Id bid : tile_members[c]) {
+        shift_block_rect(t.blocks[bid].rect, static_cast<double>(dx),
+                         static_cast<double>(dy));
+      }
+    }
+
+    auto can_place_near_tile = [&](unsigned tile_idx, const Rect& cand,
+                                   Id ignore_a, Id ignore_b) -> bool {
+      if (cand.l < 0.0 || cand.t < 0.0) {
+        return false;
+      }
+      constexpr double kClearance = 6.0;
+      const Rect padded = cand.Pad(kClearance);
+      const unsigned tr = tile_idx / tiles_per_row;
+      const unsigned tc = tile_idx % tiles_per_row;
+      const unsigned r_lo = tr > 0 ? tr - 1 : 0;
+      const unsigned r_hi = std::min(tile_rows - 1, tr + 1);
+      const unsigned c_lo = tc > 0 ? tc - 1 : 0;
+      const unsigned c_hi = std::min(tiles_per_row - 1, tc + 1);
+      for (unsigned nr = r_lo; nr <= r_hi; ++nr) {
+        for (unsigned nc = c_lo; nc <= c_hi; ++nc) {
+          const unsigned nt = nr * tiles_per_row + nc;
+          if (nt >= num_channels) {
+            continue;
+          }
+          for (Id other : tile_members[nt]) {
+            if (other == ignore_a || other == ignore_b) {
+              continue;
+            }
+            if (padded.Intersects(t.blocks[other].rect)) {
+              return false;
+            }
+          }
+        }
+      }
+      return true;
+    };
+
+    auto try_swap_centers = [&](Id a, Id b) -> bool {
+      if (a == b || is_anchor_block(a) || is_anchor_block(b)) {
+        return false;
+      }
+      Rect& ra = t.blocks[a].rect;
+      Rect& rb = t.blocks[b].rect;
+      const Point ca = center_of(ra);
+      const Point cb = center_of(rb);
+      const Rect new_a = rect_at_center(cb.x, cb.y, ra.r - ra.l, ra.b - ra.t);
+      const Rect new_b = rect_at_center(ca.x, ca.y, rb.r - rb.l, rb.b - rb.t);
+      if (new_a.Pad(6.0).Intersects(new_b)) {
+        return false;
+      }
+      const unsigned ta = block_tile[a];
+      const unsigned tb = block_tile[b];
+      if (!can_place_near_tile(tb, new_a, a, b) ||
+          !can_place_near_tile(ta, new_b, a, b)) {
+        return false;
+      }
+      ra = new_a;
+      rb = new_b;
+      if (ta != tb) {
+        auto& ma = tile_members[ta];
+        auto& mb = tile_members[tb];
+        for (Id& id : ma) {
+          if (id == a) {
+            id = b;
+            break;
+          }
+        }
+        for (Id& id : mb) {
+          if (id == b) {
+            id = a;
+            break;
+          }
+        }
+        block_tile[a] = tb;
+        block_tile[b] = ta;
+      }
+      return true;
+    };
+
+    // 2. Intra-channel chaotic slot swaps (reverse order / scramble stages).
+    for (unsigned c = 0; c < num_channels; ++c) {
+      for (unsigned k = 0; k < kChannelBlocks; ++k) {
+        if (rng() % 10 >= 8) {
+          continue;
+        }
+        const Id a = static_cast<Id>(c * kChannelBlocks + k);
+        const Id b =
+            static_cast<Id>(c * kChannelBlocks + (rng() % kChannelBlocks));
+        try_swap_centers(a, b);
+      }
+    }
+
+    // 3. Neighbor-channel cross-tangle swaps (1-tile Manhattan radius).
+    for (Id a = 0; a < total_chan_blocks; ++a) {
+      if (is_anchor_block(a) || (rng() % 10) >= 4) {
+        continue;
+      }
+      const unsigned ta = block_tile[a];
+      const unsigned tr = ta / tiles_per_row;
+      const unsigned tc = ta % tiles_per_row;
+      const int dr = static_cast<int>(rng() % 3) - 1;
+      const int dc = static_cast<int>(rng() % 3) - 1;
+      if (dr == 0 && dc == 0) {
+        continue;
+      }
+      const int nr = static_cast<int>(tr) + dr;
+      const int nc = static_cast<int>(tc) + dc;
+      if (nr < 0 || nc < 0 || nr >= static_cast<int>(tile_rows) ||
+          nc >= static_cast<int>(tiles_per_row)) {
+        continue;
+      }
+      const unsigned tb = static_cast<unsigned>(nr) * tiles_per_row +
+                          static_cast<unsigned>(nc);
+      if (tb >= num_channels || tile_members[tb].empty()) {
+        continue;
+      }
+      const Id b = tile_members[tb][rng() % tile_members[tb].size()];
+      try_swap_centers(a, b);
+    }
+
+    // 4. Local micro-jitter to break remaining aligned rows and columns.
+    for (Id a = 0; a < total_chan_blocks; ++a) {
+      if (is_anchor_block(a)) {
+        continue;
+      }
+      const int jx = static_cast<int>(rng() % 49) - 24;  // [-24, +24]
+      const int jy = static_cast<int>(rng() % 41) - 20;  // [-20, +20]
+      if (jx == 0 && jy == 0) {
+        continue;
+      }
+      Rect cand = t.blocks[a].rect;
+      shift_block_rect(cand, static_cast<double>(jx), static_cast<double>(jy));
+      if (can_place_near_tile(block_tile[a], cand, a, a)) {
+        t.blocks[a].rect = cand;
+      }
+    }
+  }
+
   return t;
 }
 
