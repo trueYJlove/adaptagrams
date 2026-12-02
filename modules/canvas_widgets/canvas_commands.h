@@ -1,6 +1,7 @@
 #ifndef LOCALROUTE_QT_DEMO_CANVAS_COMMANDS_H_
 #define LOCALROUTE_QT_DEMO_CANVAS_COMMANDS_H_
 
+#include <QPointer>
 #include <QString>
 #include <QUndoCommand>
 #include <memory>
@@ -64,6 +65,11 @@ struct EditPayload {
   localroute::Rect new_rect{};
   std::vector<localroute::Pin> old_pins;
   std::vector<localroute::Pin> new_pins;
+  std::vector<std::pair<localroute::Id, std::vector<localroute::Pin>>>
+      before_block_pins;
+  std::vector<std::pair<localroute::Id, std::vector<localroute::Pin>>>
+      after_block_pins;
+  bool routes_pruned = false;
   std::vector<CanvasAnnotation> before_annotations;
   std::vector<CanvasAnnotation> after_annotations;
   localroute::Id subsystem_page_id = 0;
@@ -76,6 +82,10 @@ class CanvasEditCommand final : public QUndoCommand {
   CanvasEditCommand(CanvasWidget* canvas, EditPayload payload,
                     const QString& text = QString(),
                     bool already_applied = true);
+  ~CanvasEditCommand() override;
+
+  const EditPayload& payload() const { return payload_; }
+  void PruneRoutes();
 
   int id() const override;
   bool mergeWith(const QUndoCommand* other) override;
@@ -83,7 +93,7 @@ class CanvasEditCommand final : public QUndoCommand {
   void redo() override;
 
  private:
-  CanvasWidget* canvas_ = nullptr;
+  QPointer<CanvasWidget> canvas_;
   EditPayload payload_;
   bool skip_first_redo_ = true;
 };

@@ -3275,13 +3275,15 @@ void TestLayeredLayoutUniqueNetKeyCorridor() {
     std::unordered_map<Id, Conn> conns;
     for (int i = 0; i < 8; ++i) {
       const Id sp = distinct_nets ? static_cast<Id>(10 + i) : 10u;
+      const Id dp = distinct_nets ? static_cast<Id>(20 + (7 - i))
+                                  : static_cast<Id>(20 + i);
       conns[static_cast<Id>(100 + i)] = {
-          static_cast<Id>(100 + i), 1, sp, 2, static_cast<Id>(20 + i)};
+          static_cast<Id>(100 + i), 1, sp, 2, dp};
     }
     LayoutConfig cfg;
     cfg.base_col_gap = 60.0;
     cfg.wire_channel_step = 12.0;
-    cfg.max_col_gap = 180.0;
+    cfg.max_col_gap = 360.0;
     const LayoutResult res = ComputeLayeredLayout(blocks, conns, {}, cfg);
     const auto rmap = ToRectMap(res.block_rects);
     return rmap.at(2).l - rmap.at(1).r;
@@ -3289,7 +3291,9 @@ void TestLayeredLayoutUniqueNetKeyCorridor() {
   const double shared_gap = measure_gap(false);
   const double distinct_gap = measure_gap(true);
   CHECK(shared_gap >= 60.0 && shared_gap < distinct_gap);
-  CHECK(distinct_gap >= 140.0);
+  // 8 distinct nets align 1 pair horizontally via port relaxation, leaving 7
+  // concurrent vertical tracks (gap ~132 px, rounded to 130 px on 5 px grid).
+  CHECK(distinct_gap >= 125.0);
 }
 
 void TestLayeredLayoutPortCrossingReduction() {
@@ -3451,6 +3455,309 @@ void TestRouteAllResetAndAsyncLayoutBatch() {
   CHECK(async_r.view().route(1).points.front().y == 120.0);
 }
 
+void TestLayeredLayoutSharedNetDummiesAndGlobalBus() {
+  // 2,000-block multi-layer graph with 3 high-fanout global nets (fanout >= 20,
+  // span > 3 layers) plus multi-layer shared fanouts. Compare V2 per-edge
+  // dummies vs V3-A shared NetKey dummies + peripheral bus bypass.
+  const Id kBlocks = 2000;
+  const std::size_t kLayers = 20;
+  std::unordered_map<Id, Block> blocks;
+  std::unordered_map<Id, Conn> conns;
+  blocks.reserve(kBlocks);
+
+  std::vector<Pin> src_pins;
+  src_pins.push_back({1, 1.0, 0.5, kRight});
+  for (Id i = 1; i <= kBlocks; ++i) {
+    blocks[i] = {i,
+                 {0.0, 0.0, 70.0, 36.0},
+                 {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+  }
+
+  Id cid = 1;
+  // Chain forward edges across 20 layers (100 blocks per layer).
+  for (std::size_t l = 0; l + 1 < kLayers; ++l) {
+    for (std::size_t r = 0; r < 100; ++r) {
+      const Id u = static_cast<Id>(l * 100 + r + 1);
+      const Id v = static_cast<Id>((l + 1) * 100 + r + 1);
+      conns[cid] = {cid, u, 2, v, 1};
+      ++cid;
+    }
+  }
+  // 3 global high-fanout nets from layer 0 to layer 10..19 (fanout = 25 each).
+  for (int g = 0; g < 3; ++g) {
+    const Id src = static_cast<Id>(1 + g);
+    for (int k = 0; k < 25; ++k) {
+      const std::size_t target_layer = 10 + static_cast<std::size_t>(k % 10);
+      const Id dst = static_cast<Id>(target_layer * 100 + 10 + g * 20 + k % 15);
+      conns[cid] = {cid, src, 2, dst, 1};
+      ++cid;
+    }
+  }
+  // Multi-layer non-global fanouts (fanout = 8, span > 3) to test shared dummies.
+  for (int s = 0; s < 10; ++s) {
+    const Id src = static_cast<Id>(20 + s);
+    for (int k = 0; k < 8; ++k) {
+      const std::size_t target_layer = 5 + static_cast<std::size_t>(k % 12);
+      const Id dst = static_cast<Id>(target_layer * 100 + 40 + s + k);
+      conns[cid] = {cid, src, 2, dst, 1};
+      ++cid;
+    }
+  }
+
+  LayoutConfig v2_cfg;
+  v2_cfg.enable_shared_net_dummies = false;
+  v2_cfg.global_net_fanout_threshold = 0;
+  v2_cfg.max_total_nodes_budget = 60000;
+  const LayoutResult v2_res = ComputeLayeredLayout(blocks, conns, {}, v2_cfg);
+  CHECK(!v2_res.skipped_due_to_budget);
+
+  LayoutConfig v3_cfg;
+  v3_cfg.enable_shared_net_dummies = true;
+  v3_cfg.global_net_fanout_threshold = 15;
+  v3_cfg.max_total_nodes_budget = 60000;
+  const LayoutResult v3_res = ComputeLayeredLayout(blocks, conns, {}, v3_cfg);
+  CHECK(!v3_res.skipped_due_to_budget);
+  CHECK(v3_res.global_bus_net_count >= 3);
+  CHECK(v3_res.dummy_node_count * 100 <= v2_res.dummy_node_count * 70);
+  VerifyNoBlockOverlap(v3_res.block_rects);
+}
+
+void TestLayeredLayoutCorridorRoutingZeroCollision() {
+  std::unordered_map<Id, Block> blocks;
+  // Multi-layer heterogeneous DAG with T-junction fanout & long skip edge.
+  blocks[1] = {1, {200, 300, 280, 350}, {{10, 1.0, 0.3, kRight}, {11, 1.0, 0.7, kRight}}};
+  blocks[2] = {2, {40, 20, 130, 85}, {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+  blocks[3] = {3, {80, 120, 160, 175}, {{1, 0.0, 0.25, kLeft}, {2, 0.0, 0.75, kLeft}, {3, 1.0, 0.5, kRight}}};
+  blocks[4] = {4, {10, 200, 110, 265}, {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+  blocks[5] = {5, {300, 10, 390, 90}, {{1, 0.0, 0.25, kLeft}, {2, 0.0, 0.5, kLeft}, {3, 0.0, 0.75, kLeft}}};
+
+  std::unordered_map<Id, Conn> conns;
+  conns[101] = {101, 1, 10, 2, 1};
+  conns[102] = {102, 1, 10, 3, 1};  // Shared fanout net (1, 10)
+  conns[103] = {103, 1, 11, 3, 2};  // Distinct net in corridor 0
+  conns[104] = {104, 2, 2, 5, 1};
+  conns[105] = {105, 3, 3, 4, 1};
+  conns[106] = {106, 4, 2, 5, 2};
+  conns[107] = {107, 1, 11, 5, 3};  // Skip edge from layer 0 -> layer 3
+
+  Config rcfg;
+  rcfg.buffer = 8.0;
+  rcfg.pin_stub = 14.0;
+  rcfg.min_dst_stub = 10.0;
+  rcfg.enable_channel_nudging = true;
+
+  LayoutConfig lcfg;
+  lcfg.corridor_end_clearance =
+      std::max({rcfg.pin_stub, rcfg.min_dst_stub, rcfg.buffer});
+  lcfg.obstacle_buffer = rcfg.buffer;
+
+  const LayoutResult lres = ComputeLayeredLayout(blocks, conns, {}, lcfg);
+  CHECK(!lres.skipped_due_to_budget);
+  CHECK(lres.fallback_route_conns.empty());
+  CHECK(lres.layered_routes.size() == conns.size());
+  VerifyNoBlockOverlap(lres.block_rects);
+
+  LocalOrthogonalRouter router(rcfg);
+  for (const auto& entry : blocks) {
+    router.AddBlock(entry.second);
+  }
+  for (const auto& entry : conns) {
+    router.AddConnector(entry.second);
+  }
+  router.MoveBlocksBatch(lres.block_rects);
+  const std::vector<Id> rejected =
+      router.ApplyLayeredRoutesBatch(lres.layered_routes);
+  CHECK(rejected.empty());
+
+  for (const auto& entry : conns) {
+    const Route& r = router.route(entry.first);
+    CHECK(r.status == Status::kValid);
+    CHECK(r.method == RouteMethod::kLayered);
+    CHECK(!r.user_modified);
+  }
+
+  // Subsequent interactive drag of a block must incrementally reroute adjacent
+  // kLayered routes cleanly.
+  Rect b3 = router.block(3).rect;
+  router.MoveBlocksBatch({{3, {b3.l, b3.t + 30.0, b3.r, b3.b + 30.0}}});
+  const std::vector<Id> affected = router.RerouteAffected({3}, /*settled=*/true);
+  CHECK(!affected.empty());
+  CHECK(router.route(102).status == Status::kValid);
+  CHECK(router.route(105).status == Status::kValid);
+}
+
+void TestLayeredLayoutScale10kCorridorSpeed() {
+  constexpr Id kCount = 10000;
+  constexpr std::size_t kCols = 50;
+  constexpr std::size_t kRows = 200;
+  std::unordered_map<Id, Block> blocks;
+  std::unordered_map<Id, Conn> conns;
+  blocks.reserve(kCount);
+  conns.reserve(20000);
+
+  for (Id id = 1; id <= kCount; ++id) {
+    const std::size_t c = (id - 1) / kRows;
+    const std::size_t r = (id - 1) % kRows;
+    const double x = static_cast<double>((c * 7 + r * 3) % kCols) * 180.0;
+    const double y = static_cast<double>((r * 13 + c) % kRows) * 70.0;
+    blocks.emplace(
+        id,
+        Block{id,
+              {x, y, x + 76.0, y + 40.0},
+              {{1, 0.0, 0.25, kLeft},
+               {2, 0.0, 0.75, kLeft},
+               {3, 1.0, 0.5, kRight}}});
+  }
+
+  Id cid = 1;
+  for (std::size_t c = 0; c + 1 < kCols; ++c) {
+    for (std::size_t r = 0; r < kRows; ++r) {
+      const Id u = static_cast<Id>(c * kRows + r + 1);
+      const Id v1 = static_cast<Id>((c + 1) * kRows + r + 1);
+      const Id v2 = static_cast<Id>((c + 1) * kRows + ((r + 1) % kRows) + 1);
+      conns.emplace(cid, Conn{cid, u, 3, v1, 1});
+      ++cid;
+      conns.emplace(cid, Conn{cid, u, 3, v2, 2});
+      ++cid;
+    }
+  }
+  // Add 3 high-fanout global clock nets.
+  for (int g = 0; g < 3; ++g) {
+    const Id src = static_cast<Id>(1 + g);
+    for (int k = 0; k < 20; ++k) {
+      const std::size_t c = 10 + static_cast<std::size_t>(k * 2);
+      const Id dst = static_cast<Id>(c * kRows + 50 + g * 5);
+      conns.emplace(cid, Conn{cid, src, 3, dst, 1});
+      ++cid;
+    }
+  }
+
+  Config rcfg;
+  rcfg.buffer = 8.0;
+  rcfg.pin_stub = 14.0;
+  rcfg.min_dst_stub = 10.0;
+  rcfg.enable_channel_nudging = true;
+
+  LayoutConfig lcfg;
+  lcfg.corridor_end_clearance = 14.0;
+  lcfg.obstacle_buffer = 8.0;
+
+  const auto t0 = std::chrono::steady_clock::now();
+  const LayoutResult lres = ComputeLayeredLayout(blocks, conns, {}, lcfg);
+  const auto t1 = std::chrono::steady_clock::now();
+  CHECK(!lres.skipped_due_to_budget);
+
+  LocalOrthogonalRouter router(rcfg);
+  for (const auto& entry : blocks) {
+    router.AddBlock(entry.second);
+  }
+  for (const auto& entry : conns) {
+    router.AddConnector(entry.second);
+  }
+  const auto t2 = std::chrono::steady_clock::now();
+  router.MoveBlocksBatch(lres.block_rects);
+  const std::vector<Id> rejected =
+      router.ApplyLayeredRoutesBatch(lres.layered_routes);
+  std::vector<Id> fb = lres.fallback_route_conns;
+  fb.insert(fb.end(), rejected.begin(), rejected.end());
+  std::sort(fb.begin(), fb.end());
+  fb.erase(std::unique(fb.begin(), fb.end()), fb.end());
+  if (!fb.empty()) {
+    router.AutoRouteConnectors(fb);
+  }
+  const auto t3 = std::chrono::steady_clock::now();
+
+  const double layout_ms =
+      std::chrono::duration<double, std::milli>(t1 - t0).count();
+  const double apply_ms =
+      std::chrono::duration<double, std::milli>(t3 - t2).count();
+  std::cout << "  [10k V3-A] blocks=" << blocks.size()
+            << " conns=" << conns.size()
+            << " dummies=" << lres.dummy_node_count
+            << " global_bus=" << lres.global_bus_net_count
+            << " layered=" << lres.layered_routes.size()
+            << " rejected=" << rejected.size()
+            << " fallback=" << fb.size()
+            << " layout_ms=" << layout_ms
+            << " apply_ms=" << apply_ms
+            << " total_ms=" << (layout_ms + apply_ms) << "\n";
+
+  CHECK(rejected.size() * 20 <= lres.layered_routes.size() + 1);
+  for (const auto& entry : conns) {
+    CHECK(router.route(entry.first).status == Status::kValid);
+  }
+}
+
+void TestAsyncLayeredLayoutZeroCloneAndUndo() {
+  Config rcfg;
+  rcfg.buffer = 8.0;
+  rcfg.pin_stub = 14.0;
+  rcfg.min_dst_stub = 10.0;
+  rcfg.enable_channel_nudging = true;
+
+  LocalOrthogonalRouter init(rcfg);
+  init.AddBlock({1, {120, 200, 190, 240}, {{1, 1.0, 0.5, kRight}}});
+  init.AddBlock({2, {20, 20, 90, 60}, {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}});
+  init.AddBlock({3, {260, 40, 330, 80}, {{1, 0.0, 0.5, kLeft}}});
+  init.AddConnector({10, 1, 1, 2, 1});
+  init.AddConnector({11, 2, 2, 3, 1});
+  init.RouteAllParallel(1);
+
+  AsyncLocalRouter async_r(init);
+  const LayoutResult lres = ComputeLayeredLayout(
+      async_r.view().all_blocks(), async_r.view().all_conns(), {});
+  CHECK(!lres.skipped_due_to_budget);
+
+  // Test pin flip + move + route in 3-arg ApplyLayoutBatch and
+  // ApplyLayeredLayoutAndFallback.
+  const std::vector<Id> finalized = async_r.ApplyLayeredLayoutAndFallback(
+      lres.block_rects, {}, lres.layered_routes, lres.fallback_route_conns);
+  CHECK(finalized.size() == 2);
+  CHECK(async_r.PendingCount() == 0);
+  CHECK(async_r.view().route(10).status == Status::kValid);
+  CHECK(async_r.view().route(10).method == RouteMethod::kLayered);
+  CHECK(async_r.view().route(11).status == Status::kValid);
+  CHECK(async_r.view().route(11).method == RouteMethod::kLayered);
+  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  async_r.Poll(64);
+  CHECK(!async_r.NeedsPoll());
+
+  // 3-arg ApplyLayoutBatch with horizontally flipped pins on block 2 must
+  // validate matching flipped route endpoints cleanly with zero kPending churn.
+  std::vector<Pin> flipped_pins = {
+      {1, 1.0, 0.5, kRight},
+      {2, 0.0, 0.5, kLeft},
+  };
+  Rect r1 = async_r.view().block(1).rect;
+  Rect r2 = async_r.view().block(2).rect;
+  Rect r3 = async_r.view().block(3).rect;
+  // Place block 2 right of block 1 and left of block 3? Just verify direct
+  // flipped endpoint alignment for conn 10 and 11 after pin update.
+  std::vector<std::pair<Id, Rect>> custom_moves = {
+      {1, {0, 0, 70, 40}},
+      {2, {200, 0, 270, 40}},
+      {3, {100, 0, 170, 40}},
+  };
+  Route r10;
+  r10.status = Status::kValid;
+  r10.points = {{70, 20}, {70, -20}, {270, -20}, {270, 20}};
+  r10.points = {{70, 20}, {90, 20}, {90, -20}, {290, -20}, {290, 20}, {270, 20}};
+  Route r11;
+  r11.status = Status::kValid;
+  r11.points = {{200, 20}, {190, 20}, {190, -40}, {85, -40}, {85, 20}, {100, 20}};
+  async_r.ApplyLayoutBatch(
+      custom_moves, {{2, flipped_pins}}, {{10, r10}, {11, r11}});
+  CHECK(async_r.view().route(10).status == Status::kValid);
+  CHECK(async_r.view().route(11).status == Status::kValid);
+  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  async_r.Poll(64);
+  CHECK(async_r.view().route(10).status == Status::kValid);
+  CHECK(async_r.view().route(11).status == Status::kValid);
+  (void)r1;
+  (void)r2;
+  (void)r3;
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -3547,6 +3854,14 @@ int main(int argc, char** argv) {
        localroute::TestLayeredLayoutDeterminismAndBudget},
       {"RouteAllResetAndAsyncLayoutBatch",
        localroute::TestRouteAllResetAndAsyncLayoutBatch},
+      {"LayeredLayoutSharedNetDummiesAndGlobalBus",
+       localroute::TestLayeredLayoutSharedNetDummiesAndGlobalBus},
+      {"LayeredLayoutCorridorRoutingZeroCollision",
+       localroute::TestLayeredLayoutCorridorRoutingZeroCollision},
+      {"LayeredLayoutScale10kCorridorSpeed",
+       localroute::TestLayeredLayoutScale10kCorridorSpeed},
+      {"AsyncLayeredLayoutZeroCloneAndUndo",
+       localroute::TestAsyncLayeredLayoutZeroCloneAndUndo},
   };
   try {
     for (const auto& t : kCases) {

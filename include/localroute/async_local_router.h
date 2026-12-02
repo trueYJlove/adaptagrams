@@ -41,6 +41,19 @@ class AsyncLocalRouter {
             const std::vector<Id>& connectors_to_reroute);
   void ApplyLayoutBatch(const std::vector<std::pair<Id, Rect>>& moves,
                         const std::vector<std::pair<Id, Route>>& routes);
+  void ApplyLayoutBatch(
+      const std::vector<std::pair<Id, Rect>>& moves,
+      const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
+      const std::vector<std::pair<Id, Route>>& routes);
+  // Clone-free layered layout commit: updates pins, moves blocks, validates and
+  // publishes layered corridor routes, routes only fallback_conns + rejected
+  // edges via AutoRouteConnectors on model_, then enqueues the ordered delta
+  // sequence under a single lock. Returns all finalized connector IDs.
+  std::vector<Id> ApplyLayeredLayoutAndFallback(
+      const std::vector<std::pair<Id, Rect>>& moves,
+      const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
+      const std::vector<std::pair<Id, std::vector<Point>>>& layered_routes,
+      const std::vector<Id>& fallback_conns);
   void Prioritize(Rect viewport, const std::vector<Id>& selection = {});
   void Settle();
   bool MoveRouteSegment(Id conn_id, std::size_t seg_index, double new_coord,

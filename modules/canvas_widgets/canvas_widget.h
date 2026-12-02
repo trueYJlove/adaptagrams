@@ -52,6 +52,8 @@ class CanvasWidget : public QWidget {
   Q_OBJECT
 
  public:
+  friend class CanvasEditCommand;
+
   enum class RouteMode { kAsync, kSync };
 
   explicit CanvasWidget(QWidget* parent = nullptr);
@@ -428,6 +430,7 @@ class CanvasWidget : public QWidget {
                      std::size_t* polled_count = nullptr);
   void PushEditPayload(EditPayload payload, const QString& text = QString(),
                        bool already_applied = true);
+  void UnregisterLargeAutoArrangeCommand(CanvasEditCommand* cmd);
   void EnsureAsyncTimerRunning();
   void SyncObservedWindowAndDpr();
   void RestoreRoutesBatch(
@@ -907,6 +910,7 @@ class CanvasWidget : public QWidget {
   int context_menu_trigger_count_ = 0;
 
   // Static Layer 0-3 backdrop pixmap cache during rubber-band/box drags.
+  std::deque<CanvasEditCommand*> large_auto_arrange_cmds_;
   QPixmap rubber_band_backdrop_;
   double backdrop_zoom_ = 0.0;
   QPointF backdrop_pan_;

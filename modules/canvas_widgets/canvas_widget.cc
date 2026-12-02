@@ -499,8 +499,36 @@ bool CanvasWidget::SafePollAsync(std::size_t max_results,
 void CanvasWidget::PushEditPayload(EditPayload payload, const QString& text,
                                    bool already_applied) {
   if (!undo_stack_) return;
-  undo_stack_->push(
-      new CanvasEditCommand(this, std::move(payload), text, already_applied));
+  auto* cmd =
+      new CanvasEditCommand(this, std::move(payload), text, already_applied);
+  const bool track_large =
+      cmd->payload().kind == EditPayload::Kind::kAutoArrange &&
+      cmd->payload().after_rects.size() >= 1000;
+  undo_stack_->push(cmd);
+  if (track_large) {
+    large_auto_arrange_cmds_.push_back(cmd);
+    const std::size_t limit =
+        std::max<std::size_t>(1, interaction_config_.auto_layout_max_undo_snapshots);
+    while (large_auto_arrange_cmds_.size() > limit) {
+      CanvasEditCommand* oldest = large_auto_arrange_cmds_.front();
+      large_auto_arrange_cmds_.pop_front();
+      if (oldest) {
+        oldest->PruneRoutes();
+      }
+    }
+  }
+}
+
+void CanvasWidget::UnregisterLargeAutoArrangeCommand(CanvasEditCommand* cmd) {
+  if (!cmd || large_auto_arrange_cmds_.empty()) return;
+  for (auto it = large_auto_arrange_cmds_.begin();
+       it != large_auto_arrange_cmds_.end();) {
+    if (*it == cmd) {
+      it = large_auto_arrange_cmds_.erase(it);
+    } else {
+      ++it;
+    }
+  }
 }
 
 void CanvasWidget::EnsureAsyncTimerRunning() {

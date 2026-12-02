@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <queue>
 #include <tuple>
@@ -12,41 +13,29 @@
 #include <utility>
 #include <vector>
 
+#include "layered_layout_internal.h"
+
 namespace localroute {
 namespace {
 
-struct SubNode {
-  Id orig_id = 0;
-  double width = 0.0;
-  double height = 0.0;
-  bool pin_to_left_boundary = false;
-  bool pin_to_right_boundary = false;
-  bool is_flipped = false;
-  bool has_self_loop = false;
-  double label_top_pad = 0.0;
-  double label_bottom_pad = 0.0;
-  double label_left_pad = 0.0;
-  double label_right_pad = 0.0;
-};
-
-struct SubEdge {
-  Id orig_id = 0;
-  std::size_t src_idx = 0;
-  std::size_t dst_idx = 0;
-  double src_pin_y = 0.5;
-  double dst_pin_y = 0.5;
-  unsigned src_dirs = 0;
-  unsigned dst_dirs = 0;
-  std::uint64_t net_key = 0;
-};
+using layered_detail::ComponentRoutePlan;
+using layered_detail::GlobalBusRouteInfo;
+using layered_detail::LayerDummySlot;
+using layered_detail::RoutedEdgePlan;
+using layered_detail::RouteLayeredCorridors;
+using layered_detail::SubEdge;
+using layered_detail::SubNode;
 
 struct SubLayoutOutput {
   bool skipped_due_to_budget = false;
   std::vector<Rect> node_rects;
+  std::vector<ComponentRoutePlan> comp_plans;
   std::size_t layer_count = 0;
   std::size_t feedback_edges_reversed = 0;
   std::size_t crossings_before = 0;
   std::size_t crossings_after = 0;
+  std::size_t dummy_node_count = 0;
+  std::size_t global_bus_net_count = 0;
   double bbox_l = 0.0;
   double bbox_t = 0.0;
   double bbox_r = 0.0;
@@ -118,7 +107,6 @@ void ComputeSccs(std::size_t n,
   int cur_index = 0;
   int scc_count = 0;
 
-  // Iterative Tarjan to prevent stack overflow on large components.
   struct Frame {
     std::size_t v = 0;
     std::size_t edge_pos = 0;
@@ -196,10 +184,37 @@ bool IsReachable(std::size_t start, std::size_t target,
   return false;
 }
 
+std::size_t SweepMaxConcurrentTracks(
+    std::vector<std::pair<double, double>>& intervals) {
+  if (intervals.empty()) {
+    return 0;
+  }
+  std::sort(intervals.begin(), intervals.end(),
+            [](const auto& a, const auto& b) {
+              if (a.first != b.first) {
+                return a.first < b.first;
+              }
+              return a.second < b.second;
+            });
+  std::priority_queue<double, std::vector<double>, std::greater<double>>
+      active_ends;
+  std::size_t peak = 0;
+  constexpr double kEps = 1.0;
+  for (const auto& iv : intervals) {
+    while (!active_ends.empty() && active_ends.top() + kEps < iv.first) {
+      active_ends.pop();
+    }
+    active_ends.push(iv.second);
+    peak = std::max(peak, active_ends.size());
+  }
+  return peak;
+}
+
 SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
                                const std::vector<SubEdge>& edges,
                                const LayoutConfig& cfg,
-                               std::size_t budget_limit) {
+                               std::size_t budget_limit,
+                               bool emit_route_plans) {
   SubLayoutOutput out;
   const std::size_t n = nodes.size();
   out.node_rects.resize(n);
@@ -246,9 +261,10 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
         }
       }
     }
-    std::sort(comp_nodes.begin(), comp_nodes.end(), [&](std::size_t a, std::size_t b) {
-      return nodes[a].orig_id < nodes[b].orig_id;
-    });
+    std::sort(comp_nodes.begin(), comp_nodes.end(),
+              [&](std::size_t a, std::size_t b) {
+                return nodes[a].orig_id < nodes[b].orig_id;
+              });
     if (comp_nodes.size() == 1 && node_edges[comp_nodes[0]].empty()) {
       isolated_nodes.push_back(comp_nodes[0]);
       continue;
@@ -283,14 +299,23 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
               return nodes[a].orig_id < nodes[b].orig_id;
             });
 
-  const double row_gap = std::max(4.0, cfg.row_gap);
+  const double obs_buf = std::max(0.0, cfg.obstacle_buffer);
+  const double row_gap =
+      cfg.enable_layered_channel_routing
+          ? std::max(std::max(4.0, cfg.row_gap), 2.0 * obs_buf + 4.0)
+          : std::max(4.0, cfg.row_gap);
   const double base_col_gap = std::max(10.0, cfg.base_col_gap);
   const double max_col_gap = std::max(base_col_gap, cfg.max_col_gap);
   const double wire_step = std::max(0.0, cfg.wire_channel_step);
-  const double dummy_h = std::max(4.0, cfg.dummy_track_height);
+  const double dummy_h =
+      cfg.enable_layered_channel_routing
+          ? std::max(cfg.dummy_track_height, 2.0 * obs_buf + 2.0)
+          : std::max(4.0, cfg.dummy_track_height);
   const double self_loop_pad = std::max(0.0, cfg.self_loop_headroom);
   const double comp_gap = std::max(8.0, cfg.component_gap);
-  const int max_sweeps = std::max(1, cfg.max_crossing_sweeps);
+  const double end_clear =
+      std::max(0.0, cfg.corridor_end_clearance) +
+      (cfg.grid_snap > 0.0 ? cfg.grid_snap : 0.0);
 
   std::size_t used_budget_nodes = n;
   double cursor_y = 0.0;
@@ -318,6 +343,9 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
   for (const Component& comp : multi_comps) {
     const std::size_t cn = comp.node_indices.size();
     const std::size_t ce = comp.edge_indices.size();
+    const int max_sweeps =
+        cn > 2000 ? std::min(4, std::max(1, cfg.max_crossing_sweeps))
+                  : std::max(1, cfg.max_crossing_sweeps);
     std::unordered_map<std::size_t, std::size_t> local_idx;
     local_idx.reserve(cn);
     for (std::size_t i = 0; i < cn; ++i) {
@@ -328,11 +356,14 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
       Id orig_id = 0;
       std::size_t u = 0;
       std::size_t v = 0;
+      Id src_pin_id = 0;
+      Id dst_pin_id = 0;
       double u_pin_y = 0.5;
       double v_pin_y = 0.5;
       unsigned u_dirs = 0;
       unsigned v_dirs = 0;
       std::uint64_t net_key = 0;
+      double label_width = 0.0;
       int fb_score = 0;
       bool reversed = false;
     };
@@ -360,8 +391,9 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
       if (nv.pin_to_left_boundary) {
         score += 2;
       }
-      cedges.push_back({se.orig_id, lu, lv, se.src_pin_y, se.dst_pin_y,
-                        se.src_dirs, se.dst_dirs, se.net_key, score, false});
+      cedges.push_back({se.orig_id, lu, lv, se.src_pin_id, se.dst_pin_id,
+                        se.src_pin_y, se.dst_pin_y, se.src_dirs, se.dst_dirs,
+                        se.net_key, se.label_width, score, false});
       ++orig_out_deg[lu];
       ++orig_in_deg[lv];
     }
@@ -393,8 +425,6 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
     };
 
     if (has_nontrivial_scc()) {
-      // Phase 1a: Greedily reverse high-fb_score edges inside non-trivial SCCs
-      // when doing so actually breaks/shrinks an active feedback path.
       std::vector<std::size_t> scored_order;
       for (std::size_t i = 0; i < cedges.size(); ++i) {
         if (cedges[i].fb_score > 0 &&
@@ -422,7 +452,6 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
         if (e.reversed || scc_id[e.u] != scc_id[e.v]) {
           continue;
         }
-        // Only reverse e=(u->v) if v can still reach u without u->v.
         build_active_adj(&active_adj);
         auto& out_u = active_adj[e.u];
         auto it = std::find(out_u.begin(), out_u.end(), e.v);
@@ -440,7 +469,6 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
       }
     }
 
-    // Phase 1b: Source-seeded DFS back-edge removal for any remaining cycles.
     if (has_nontrivial_scc()) {
       build_active_adj(&active_adj);
       std::vector<std::vector<std::size_t>> out_edge_ids(cn);
@@ -469,26 +497,27 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
       for (std::size_t i = 0; i < cn; ++i) {
         dfs_seeds[i] = i;
       }
-      std::sort(dfs_seeds.begin(), dfs_seeds.end(), [&](std::size_t a, std::size_t b) {
-        const SubNode& na = nodes[comp.node_indices[a]];
-        const SubNode& nb = nodes[comp.node_indices[b]];
-        if (na.pin_to_left_boundary != nb.pin_to_left_boundary) {
-          return na.pin_to_left_boundary > nb.pin_to_left_boundary;
-        }
-        const bool zero_a = (cur_in[a] == 0);
-        const bool zero_b = (cur_in[b] == 0);
-        if (zero_a != zero_b) {
-          return zero_a > zero_b;
-        }
-        const int bal_a = cur_out[a] - cur_in[a];
-        const int bal_b = cur_out[b] - cur_in[b];
-        if (bal_a != bal_b) {
-          return bal_a > bal_b;
-        }
-        return na.orig_id < nb.orig_id;
-      });
+      std::sort(dfs_seeds.begin(), dfs_seeds.end(),
+                [&](std::size_t a, std::size_t b) {
+                  const SubNode& na = nodes[comp.node_indices[a]];
+                  const SubNode& nb = nodes[comp.node_indices[b]];
+                  if (na.pin_to_left_boundary != nb.pin_to_left_boundary) {
+                    return na.pin_to_left_boundary > nb.pin_to_left_boundary;
+                  }
+                  const bool zero_a = (cur_in[a] == 0);
+                  const bool zero_b = (cur_in[b] == 0);
+                  if (zero_a != zero_b) {
+                    return zero_a > zero_b;
+                  }
+                  const int bal_a = cur_out[a] - cur_in[a];
+                  const int bal_b = cur_out[b] - cur_in[b];
+                  if (bal_a != bal_b) {
+                    return bal_a > bal_b;
+                  }
+                  return na.orig_id < nb.orig_id;
+                });
 
-      std::vector<int> color(cn, 0);  // 0=unvisited, 1=visiting, 2=done
+      std::vector<int> color(cn, 0);
       struct DfsFrame {
         std::size_t u = 0;
         std::size_t pos = 0;
@@ -542,7 +571,7 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
       is_feedback_node[i] = all_rev || flipped_rev;
     }
 
-    // Step 2: Topological sort, longest-path layering, source pull, dummy nodes.
+    // Step 2: Topological sort, longest-path layering, source pull.
     std::vector<std::vector<std::size_t>> dag_out(cn);
     std::vector<std::vector<std::size_t>> dag_in(cn);
     std::vector<int> in_deg(cn, 0);
@@ -620,19 +649,127 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
       }
     }
 
+    // Step 2b: Detect high-fanout global peripheral bus nets & shared NetKey
+    // dummy chains.
+    std::unordered_set<std::uint64_t> global_bus_nets;
+    std::vector<std::uint64_t> global_bus_order;
+    if (emit_route_plans && cfg.enable_layered_channel_routing &&
+        cfg.global_net_fanout_threshold > 0) {
+      struct NetStats {
+        std::size_t src = 0;
+        std::size_t src_layer = 0;
+        std::size_t max_dst_layer = 0;
+        std::unordered_set<std::size_t> dst_nodes;
+        std::vector<std::size_t> edge_indices;
+      };
+      std::unordered_map<std::uint64_t, NetStats> net_stats;
+      std::vector<std::uint64_t> net_keys_ordered;
+      for (std::size_t ei = 0; ei < cedges.size(); ++ei) {
+        const LocalEdge& e = cedges[ei];
+        if (e.reversed || layer[e.v] <= layer[e.u] ||
+            (e.u_dirs & kRight) == 0 || (e.v_dirs & kLeft) == 0) {
+          continue;
+        }
+        auto it = net_stats.find(e.net_key);
+        if (it == net_stats.end()) {
+          net_keys_ordered.push_back(e.net_key);
+          it = net_stats.emplace(e.net_key, NetStats{}).first;
+          it->second.src = e.u;
+          it->second.src_layer = layer[e.u];
+          it->second.max_dst_layer = layer[e.v];
+        } else {
+          it->second.max_dst_layer =
+              std::max(it->second.max_dst_layer, layer[e.v]);
+        }
+        it->second.dst_nodes.insert(e.v);
+        it->second.edge_indices.push_back(ei);
+      }
+      for (std::uint64_t nk : net_keys_ordered) {
+        const NetStats& st = net_stats.at(nk);
+        if (st.dst_nodes.size() >= cfg.global_net_fanout_threshold &&
+            st.max_dst_layer > st.src_layer + 3) {
+          global_bus_nets.insert(nk);
+          global_bus_order.push_back(nk);
+        }
+      }
+      out.global_bus_net_count += global_bus_nets.size();
+    }
+
+    // Group non-global-bus forward edges by net_key when shared NetKey dummies
+    // are enabled, so each multi-layer net creates at most 1 dummy per layer.
+    struct SharedNetSpan {
+      std::size_t src_node = 0;
+      std::size_t src_layer = 0;
+      double src_pin_y = 0.5;
+      std::size_t max_dst_layer = 0;
+      Id min_edge_id = 0;
+      std::vector<std::size_t> direct_edge_indices;  // span <= 1
+      std::vector<std::size_t> long_edge_indices;    // span > 1
+    };
+    std::unordered_map<std::uint64_t, SharedNetSpan> shared_nets;
+    std::vector<std::uint64_t> shared_net_keys;
     std::size_t comp_dummies = 0;
-    for (const LocalEdge& e : cedges) {
-      const std::size_t a = e.reversed ? e.v : e.u;
-      const std::size_t b = e.reversed ? e.u : e.v;
-      if (layer[b] > layer[a] + 1) {
-        comp_dummies += (layer[b] - layer[a] - 1);
+
+    if (cfg.enable_shared_net_dummies) {
+      for (std::size_t ei = 0; ei < cedges.size(); ++ei) {
+        const LocalEdge& e = cedges[ei];
+        if (global_bus_nets.count(e.net_key)) {
+          continue;
+        }
+        if (e.reversed) {
+          const std::size_t l0 = layer[e.v];
+          const std::size_t l1 = layer[e.u];
+          if (l1 > l0 + 1) {
+            comp_dummies += (l1 - l0 - 1);
+          }
+          continue;
+        }
+        auto it = shared_nets.find(e.net_key);
+        if (it == shared_nets.end()) {
+          shared_net_keys.push_back(e.net_key);
+          it = shared_nets.emplace(e.net_key, SharedNetSpan{}).first;
+          it->second.src_node = e.u;
+          it->second.src_layer = layer[e.u];
+          it->second.src_pin_y = e.u_pin_y;
+          it->second.max_dst_layer = layer[e.v];
+          it->second.min_edge_id = e.orig_id;
+        } else {
+          it->second.max_dst_layer =
+              std::max(it->second.max_dst_layer, layer[e.v]);
+          it->second.min_edge_id = std::min(it->second.min_edge_id, e.orig_id);
+        }
+        if (layer[e.v] > layer[e.u] + 1) {
+          it->second.long_edge_indices.push_back(ei);
+        } else {
+          it->second.direct_edge_indices.push_back(ei);
+        }
+      }
+      for (std::uint64_t nk : shared_net_keys) {
+        const SharedNetSpan& sp = shared_nets.at(nk);
+        if (!sp.long_edge_indices.empty() &&
+            sp.max_dst_layer > sp.src_layer + 1) {
+          comp_dummies += (sp.max_dst_layer - sp.src_layer - 1);
+        }
+      }
+    } else {
+      for (const LocalEdge& e : cedges) {
+        if (global_bus_nets.count(e.net_key)) {
+          continue;
+        }
+        const std::size_t a = e.reversed ? e.v : e.u;
+        const std::size_t b = e.reversed ? e.u : e.v;
+        if (layer[b] > layer[a] + 1) {
+          comp_dummies += (layer[b] - layer[a] - 1);
+        }
       }
     }
+
     if (used_budget_nodes + comp_dummies > budget_limit) {
       out.skipped_due_to_budget = true;
       return out;
     }
     used_budget_nodes += comp_dummies;
+    out.dummy_node_count += comp_dummies;
 
     const std::size_t num_layers = max_layer + 1;
     out.layer_count = std::max(out.layer_count, num_layers);
@@ -642,6 +779,7 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
       std::size_t local_node_idx = 0;  // valid if !is_dummy
       Id tie_id = 0;
       bool is_feedback = false;
+      std::uint64_t dummy_net_key = 0;
       std::size_t layer = 0;
       std::size_t order = 0;
       double width = 0.0;
@@ -662,6 +800,7 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
       double left_pin_y = 0.5;
       double right_pin_y = 0.5;
       std::uint64_t net_key = 0;
+      double label_width = 0.0;
     };
 
     std::vector<LayeredNode> lnodes;
@@ -691,35 +830,133 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
 
     std::vector<SegEdge> seg_edges;
     seg_edges.reserve(ce + comp_dummies);
-    for (const LocalEdge& e : cedges) {
-      const std::size_t left_node = e.reversed ? e.v : e.u;
-      const std::size_t right_node = e.reversed ? e.u : e.v;
-      const double left_pin_y = e.reversed ? e.v_pin_y : e.u_pin_y;
-      const double right_pin_y = e.reversed ? e.u_pin_y : e.v_pin_y;
-      const std::size_t l0 = layer[left_node];
-      const std::size_t l1 = layer[right_node];
-      if (l1 <= l0 + 1) {
-        seg_edges.push_back(
-            {left_node, right_node, left_pin_y, right_pin_y, e.net_key});
-      } else {
-        std::size_t prev_lnode = left_node;
-        double prev_pin_y = left_pin_y;
-        for (std::size_t ml = l0 + 1; ml < l1; ++ml) {
+    // Per cedges[ei], stores dummy lnode indices [l0+1 .. l1-1].
+    std::vector<std::vector<std::size_t>> edge_dummy_lnodes(cedges.size());
+
+    if (cfg.enable_shared_net_dummies) {
+      // 1) Shared NetKey forward dummy chains.
+      for (std::uint64_t nk : shared_net_keys) {
+        const SharedNetSpan& sp = shared_nets.at(nk);
+        for (std::size_t ei : sp.direct_edge_indices) {
+          const LocalEdge& e = cedges[ei];
+          seg_edges.push_back(
+              {e.u, e.v, e.u_pin_y, e.v_pin_y, e.net_key, e.label_width});
+        }
+        if (sp.long_edge_indices.empty() ||
+            sp.max_dst_layer <= sp.src_layer + 1) {
+          continue;
+        }
+        std::vector<std::size_t> chain_dummies;
+        chain_dummies.reserve(sp.max_dst_layer - sp.src_layer - 1);
+        std::size_t prev_lnode = sp.src_node;
+        double prev_pin_y = sp.src_pin_y;
+        for (std::size_t ml = sp.src_layer + 1; ml < sp.max_dst_layer; ++ml) {
           LayeredNode d;
           d.is_dummy = true;
-          d.tie_id = e.orig_id;
-          d.is_feedback = e.reversed;
+          d.tie_id = sp.min_edge_id;
+          d.is_feedback = false;
+          d.dummy_net_key = nk;
           d.layer = ml;
           d.occ_h = dummy_h;
           const std::size_t d_id = lnodes.size();
           lnodes.push_back(d);
           layers[ml].push_back(d_id);
-          seg_edges.push_back({prev_lnode, d_id, prev_pin_y, 0.5, e.net_key});
+          chain_dummies.push_back(d_id);
+          seg_edges.push_back({prev_lnode, d_id, prev_pin_y, 0.5, nk, 0.0});
           prev_lnode = d_id;
           prev_pin_y = 0.5;
         }
-        seg_edges.push_back(
-            {prev_lnode, right_node, 0.5, right_pin_y, e.net_key});
+        for (std::size_t ei : sp.long_edge_indices) {
+          const LocalEdge& e = cedges[ei];
+          const std::size_t l0 = layer[e.u];
+          const std::size_t l1 = layer[e.v];
+          const std::size_t count = l1 - l0 - 1;
+          edge_dummy_lnodes[ei].assign(chain_dummies.begin(),
+                                       chain_dummies.begin() + count);
+          const std::size_t last_d = chain_dummies[count - 1];
+          seg_edges.push_back(
+              {last_d, e.v, 0.5, e.v_pin_y, e.net_key, e.label_width});
+        }
+      }
+      // 2) Reversed feedback edges still split individually so FAS layout stays
+      //    symmetric with V2 until V3-B reverse layering lands.
+      for (std::size_t ei = 0; ei < cedges.size(); ++ei) {
+        const LocalEdge& e = cedges[ei];
+        if (!e.reversed) {
+          continue;
+        }
+        const std::size_t left_node = e.v;
+        const std::size_t right_node = e.u;
+        const double left_pin_y = e.v_pin_y;
+        const double right_pin_y = e.u_pin_y;
+        const std::size_t l0 = layer[left_node];
+        const std::size_t l1 = layer[right_node];
+        if (l1 <= l0 + 1) {
+          seg_edges.push_back({left_node, right_node, left_pin_y, right_pin_y,
+                               e.net_key, e.label_width});
+        } else {
+          std::size_t prev_lnode = left_node;
+          double prev_pin_y = left_pin_y;
+          for (std::size_t ml = l0 + 1; ml < l1; ++ml) {
+            LayeredNode d;
+            d.is_dummy = true;
+            d.tie_id = e.orig_id;
+            d.is_feedback = true;
+            d.dummy_net_key = e.net_key;
+            d.layer = ml;
+            d.occ_h = dummy_h;
+            const std::size_t d_id = lnodes.size();
+            lnodes.push_back(d);
+            layers[ml].push_back(d_id);
+            seg_edges.push_back(
+                {prev_lnode, d_id, prev_pin_y, 0.5, e.net_key, 0.0});
+            prev_lnode = d_id;
+            prev_pin_y = 0.5;
+          }
+          seg_edges.push_back({prev_lnode, right_node, 0.5, right_pin_y,
+                               e.net_key, e.label_width});
+        }
+      }
+    } else {
+      for (std::size_t ei = 0; ei < cedges.size(); ++ei) {
+        const LocalEdge& e = cedges[ei];
+        if (global_bus_nets.count(e.net_key)) {
+          continue;
+        }
+        const std::size_t left_node = e.reversed ? e.v : e.u;
+        const std::size_t right_node = e.reversed ? e.u : e.v;
+        const double left_pin_y = e.reversed ? e.v_pin_y : e.u_pin_y;
+        const double right_pin_y = e.reversed ? e.u_pin_y : e.v_pin_y;
+        const std::size_t l0 = layer[left_node];
+        const std::size_t l1 = layer[right_node];
+        if (l1 <= l0 + 1) {
+          seg_edges.push_back({left_node, right_node, left_pin_y, right_pin_y,
+                               e.net_key, e.label_width});
+        } else {
+          std::size_t prev_lnode = left_node;
+          double prev_pin_y = left_pin_y;
+          for (std::size_t ml = l0 + 1; ml < l1; ++ml) {
+            LayeredNode d;
+            d.is_dummy = true;
+            d.tie_id = e.orig_id;
+            d.is_feedback = e.reversed;
+            d.dummy_net_key = e.net_key;
+            d.layer = ml;
+            d.occ_h = dummy_h;
+            const std::size_t d_id = lnodes.size();
+            lnodes.push_back(d);
+            layers[ml].push_back(d_id);
+            if (!e.reversed) {
+              edge_dummy_lnodes[ei].push_back(d_id);
+            }
+            seg_edges.push_back(
+                {prev_lnode, d_id, prev_pin_y, 0.5, e.net_key, 0.0});
+            prev_lnode = d_id;
+            prev_pin_y = 0.5;
+          }
+          seg_edges.push_back({prev_lnode, right_node, 0.5, right_pin_y,
+                               e.net_key, e.label_width});
+        }
       }
     }
 
@@ -925,24 +1162,25 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
         }
       }
 
-      // Adjacent transpose refinement.
-      for (std::size_t l = 0; l < num_layers; ++l) {
-        if (layers[l].size() < 2 || layers[l].size() > 128) {
-          continue;
-        }
-        std::size_t cur_c = crossings_around(l);
-        for (std::size_t i = 0; i + 1 < layers[l].size(); ++i) {
-          std::swap(layers[l][i], layers[l][i + 1]);
-          lnodes[layers[l][i]].order = i;
-          lnodes[layers[l][i + 1]].order = i + 1;
-          const std::size_t new_c = crossings_around(l);
-          if (new_c < cur_c) {
-            cur_c = new_c;
-            improved = true;
-          } else {
+      if (cn <= 2000) {
+        for (std::size_t l = 0; l < num_layers; ++l) {
+          if (layers[l].size() < 2 || layers[l].size() > 128) {
+            continue;
+          }
+          std::size_t cur_c = crossings_around(l);
+          for (std::size_t i = 0; i + 1 < layers[l].size(); ++i) {
             std::swap(layers[l][i], layers[l][i + 1]);
             lnodes[layers[l][i]].order = i;
             lnodes[layers[l][i + 1]].order = i + 1;
+            const std::size_t new_c = crossings_around(l);
+            if (new_c < cur_c) {
+              cur_c = new_c;
+              improved = true;
+            } else {
+              std::swap(layers[l][i], layers[l][i + 1]);
+              lnodes[layers[l][i]].order = i;
+              lnodes[layers[l][i + 1]].order = i + 1;
+            }
           }
         }
       }
@@ -964,45 +1202,8 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
     }
     out.crossings_after += best_crossings;
 
-    // Step 4: Unique NetKey corridors (X) & port-straightening relaxation (Y).
-    std::vector<double> col_w(num_layers, 0.0);
-    for (std::size_t l = 0; l < num_layers; ++l) {
-      for (std::size_t lid : layers[l]) {
-        const LayeredNode& ln = lnodes[lid];
-        if (!ln.is_dummy) {
-          col_w[l] = std::max(col_w[l], ln.width + ln.left_pad + ln.right_pad);
-        }
-      }
-    }
-
-    std::vector<double> col_x(num_layers, 0.0);
-    for (std::size_t l = 0; l + 1 < num_layers; ++l) {
-      std::unordered_set<std::uint64_t> unique_nets;
-      for (std::size_t si : layer_edges[l]) {
-        unique_nets.insert(seg_edges[si].net_key);
-      }
-      const std::size_t capped =
-          std::min<std::size_t>(unique_nets.size(), 12);
-      const double gap = ClampVal(
-          base_col_gap + static_cast<double>(capped) * wire_step,
-          base_col_gap, max_col_gap);
-      col_x[l + 1] = col_x[l] + col_w[l] + gap;
-    }
-
-    for (std::size_t l = 0; l < num_layers; ++l) {
-      for (std::size_t lid : layers[l]) {
-        LayeredNode& ln = lnodes[lid];
-        if (!ln.is_dummy) {
-          const double padded_w = ln.width + ln.left_pad + ln.right_pad;
-          const double padded_l = col_x[l] + (col_w[l] - padded_w) * 0.5;
-          ln.x = padded_l + ln.left_pad;
-        } else {
-          ln.x = col_x[l] + col_w[l] * 0.5;
-        }
-      }
-    }
-
-    // Initial compact vertical stack per layer.
+    // Step 4a: Vertical Y assignment & port-straightening relaxation FIRST so
+    // Step 4b can measure true max concurrent vertical tracks T_max(L).
     for (std::size_t l = 0; l < num_layers; ++l) {
       double y_cur = 0.0;
       for (std::size_t lid : layers[l]) {
@@ -1021,10 +1222,12 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
         for (std::size_t idx = 0; idx < vec.size(); ++idx) {
           LayeredNode& ln = lnodes[vec[idx]];
           cands.clear();
-          const auto& segs = use_incoming ? in_segs[vec[idx]] : out_segs[vec[idx]];
+          const auto& segs =
+              use_incoming ? in_segs[vec[idx]] : out_segs[vec[idx]];
           for (std::size_t si : segs) {
             const SegEdge& se = seg_edges[si];
-            const std::size_t nbr_id = use_incoming ? se.left_lnode : se.right_lnode;
+            const std::size_t nbr_id =
+                use_incoming ? se.left_lnode : se.right_lnode;
             const double nbr_rel_y = use_incoming ? se.left_pin_y : se.right_pin_y;
             const double my_rel_y = use_incoming ? se.right_pin_y : se.left_pin_y;
             const LayeredNode& nbr = lnodes[nbr_id];
@@ -1073,18 +1276,127 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
       }
     }
 
-    // Normalize component occupied bbox to (0, cursor_y).
+    // Step 4b: Dynamic corridor width by T_max(L) + edge label width + end
+    // clearance.
+    std::vector<double> col_w(num_layers, 0.0);
+    for (std::size_t l = 0; l < num_layers; ++l) {
+      for (std::size_t lid : layers[l]) {
+        const LayeredNode& ln = lnodes[lid];
+        if (!ln.is_dummy) {
+          col_w[l] = std::max(col_w[l], ln.width + ln.left_pad + ln.right_pad);
+        }
+      }
+    }
+
+    std::vector<double> col_x(num_layers, 0.0);
+    for (std::size_t l = 0; l + 1 < num_layers; ++l) {
+      std::unordered_map<std::uint64_t, std::pair<double, double>> net_spans;
+      double max_label_w = 0.0;
+      for (std::size_t si : layer_edges[l]) {
+        const SegEdge& se = seg_edges[si];
+        max_label_w = std::max(max_label_w, se.label_width);
+        const LayeredNode& ln_u = lnodes[se.left_lnode];
+        const LayeredNode& ln_v = lnodes[se.right_lnode];
+        const double uy = ln_u.is_dummy ? (ln_u.occ_t + ln_u.occ_h * 0.5)
+                                        : (ln_u.y + se.left_pin_y * ln_u.height);
+        const double vy = ln_v.is_dummy ? (ln_v.occ_t + ln_v.occ_h * 0.5)
+                                        : (ln_v.y + se.right_pin_y * ln_v.height);
+        const double lo = std::min(uy, vy);
+        const double hi = std::max(uy, vy);
+        if (hi - lo < 0.5) {
+          continue;
+        }
+        auto it = net_spans.find(se.net_key);
+        if (it == net_spans.end()) {
+          net_spans.emplace(se.net_key, std::make_pair(lo, hi));
+        } else {
+          it->second.first = std::min(it->second.first, lo);
+          it->second.second = std::max(it->second.second, hi);
+        }
+      }
+      std::vector<std::pair<double, double>> intervals;
+      intervals.reserve(net_spans.size());
+      for (const auto& kv : net_spans) {
+        intervals.push_back(kv.second);
+      }
+      const std::size_t t_max = SweepMaxConcurrentTracks(intervals);
+      // Include global bus drops/taps touching this corridor if any.
+      const double track_space =
+          static_cast<double>(std::max<std::size_t>(1, t_max)) * wire_step;
+      const double clear_needed =
+          2.0 * end_clear + track_space + max_label_w;
+      const double step_ref =
+          base_col_gap +
+          static_cast<double>(t_max > 0 ? t_max - 1 : 0) * wire_step +
+          max_label_w;
+      double gap = std::max({base_col_gap, clear_needed, step_ref});
+      if (gap > max_col_gap && t_max > 1) {
+        const double compact_step = std::max(4.0, wire_step * 0.5);
+        const double compact_needed =
+            2.0 * end_clear + static_cast<double>(t_max) * compact_step +
+            max_label_w;
+        gap = std::max(max_col_gap, compact_needed);
+      }
+      col_x[l + 1] = col_x[l] + col_w[l] + gap;
+    }
+
+    for (std::size_t l = 0; l < num_layers; ++l) {
+      for (std::size_t lid : layers[l]) {
+        LayeredNode& ln = lnodes[lid];
+        if (!ln.is_dummy) {
+          const double padded_w = ln.width + ln.left_pad + ln.right_pad;
+          const double padded_l = col_x[l] + (col_w[l] - padded_w) * 0.5;
+          ln.x = padded_l + ln.left_pad;
+        } else {
+          ln.x = col_x[l] + col_w[l] * 0.5;
+        }
+      }
+    }
+
+    // Reserve top/bottom peripheral bus tracks outside component real nodes.
     double comp_l = std::numeric_limits<double>::max();
     double comp_t = std::numeric_limits<double>::max();
     double comp_r = std::numeric_limits<double>::lowest();
     double comp_b = std::numeric_limits<double>::lowest();
-    for (std::size_t i = 0; i < cn; ++i) {
+    for (std::size_t i = 0; i < lnodes.size(); ++i) {
       const LayeredNode& ln = lnodes[i];
-      comp_l = std::min(comp_l, ln.x - ln.left_pad);
-      comp_r = std::max(comp_r, ln.x + ln.width + ln.right_pad);
+      if (!ln.is_dummy) {
+        comp_l = std::min(comp_l, ln.x - ln.left_pad);
+        comp_r = std::max(comp_r, ln.x + ln.width + ln.right_pad);
+      }
       comp_t = std::min(comp_t, ln.occ_t);
       comp_b = std::max(comp_b, ln.occ_b);
     }
+    if (comp_l == std::numeric_limits<double>::max()) {
+      comp_l = 0.0;
+      comp_r = 0.0;
+    }
+
+    const double bus_step = std::max(8.0, wire_step);
+    const double bus_margin = std::max(obs_buf + 8.0, row_gap * 0.5);
+    double top_bus_cursor = comp_t - bus_margin;
+    double bot_bus_cursor = comp_b + bus_margin;
+    std::vector<GlobalBusRouteInfo> gbus_infos;
+    if (!global_bus_order.empty()) {
+      gbus_infos.reserve(global_bus_order.size());
+      for (std::size_t gi = 0; gi < global_bus_order.size(); ++gi) {
+        const std::uint64_t nk = global_bus_order[gi];
+        GlobalBusRouteInfo info;
+        info.net_key = nk;
+        info.route_top = (gi % 2 == 0);
+        if (info.route_top) {
+          info.bus_y_rel = top_bus_cursor;
+          comp_t = std::min(comp_t, info.bus_y_rel - bus_step);
+          top_bus_cursor -= bus_step;
+        } else {
+          info.bus_y_rel = bot_bus_cursor;
+          comp_b = std::max(comp_b, info.bus_y_rel + bus_step);
+          bot_bus_cursor += bus_step;
+        }
+        gbus_infos.push_back(std::move(info));
+      }
+    }
+
     const double dx = -comp_l;
     const double dy = cursor_y - comp_t;
     for (std::size_t i = 0; i < cn; ++i) {
@@ -1094,7 +1406,83 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
       const double t = ln.y + dy;
       out.node_rects[sub_idx] = {l, t, l + ln.width, t + ln.height};
     }
-    accumulate_bbox(0.0, cursor_y, comp_r - comp_l, cursor_y + (comp_b - comp_t));
+
+    if (emit_route_plans) {
+      ComponentRoutePlan cplan;
+      cplan.layer_real_blocks.resize(num_layers);
+      for (std::size_t l = 0; l < num_layers; ++l) {
+        for (std::size_t lid : layers[l]) {
+          const LayeredNode& ln = lnodes[lid];
+          if (!ln.is_dummy) {
+            cplan.layer_real_blocks[l].push_back(
+                nodes[comp.node_indices[ln.local_node_idx]].orig_id);
+          }
+        }
+      }
+
+      std::unordered_map<std::size_t, std::size_t> dummy_slot_by_lnode;
+      for (std::size_t l = 0; l < num_layers; ++l) {
+        for (std::size_t lid : layers[l]) {
+          const LayeredNode& ln = lnodes[lid];
+          if (!ln.is_dummy) {
+            continue;
+          }
+          LayerDummySlot slot;
+          slot.dummy_id = cplan.dummies.size();
+          slot.layer = ln.layer;
+          slot.net_key = ln.dummy_net_key;
+          slot.y_rel = ln.occ_t + ln.occ_h * 0.5 + dy;
+          slot.height = ln.occ_h;
+          dummy_slot_by_lnode.emplace(lid, slot.dummy_id);
+          cplan.dummies.push_back(slot);
+        }
+      }
+
+      std::unordered_map<std::uint64_t, GlobalBusRouteInfo*> gbus_by_net;
+      cplan.global_buses = std::move(gbus_infos);
+      for (GlobalBusRouteInfo& gb : cplan.global_buses) {
+        gb.bus_y_rel += dy;
+        gbus_by_net.emplace(gb.net_key, &gb);
+      }
+
+      cplan.edges.reserve(cedges.size());
+      for (std::size_t ei = 0; ei < cedges.size(); ++ei) {
+        const LocalEdge& e = cedges[ei];
+        if (e.reversed) {
+          continue;  // Feedback reversed edges fall back cleanly in V3-A.
+        }
+        RoutedEdgePlan ep;
+        ep.conn_id = e.orig_id;
+        ep.src_block = nodes[comp.node_indices[e.u]].orig_id;
+        ep.src_pin = e.src_pin_id;
+        ep.dst_block = nodes[comp.node_indices[e.v]].orig_id;
+        ep.dst_pin = e.dst_pin_id;
+        ep.net_key = e.net_key;
+        ep.src_layer = layer[e.u];
+        ep.dst_layer = layer[e.v];
+        const auto git = gbus_by_net.find(e.net_key);
+        if (git != gbus_by_net.end() && ep.dst_layer > ep.src_layer + 0 &&
+            (e.u_dirs & kRight) != 0 && (e.v_dirs & kLeft) != 0) {
+          ep.is_global_bus = true;
+          git->second->src_block = ep.src_block;
+          git->second->src_pin = ep.src_pin;
+          git->second->src_layer = ep.src_layer;
+          git->second->edge_ids.push_back(ep.conn_id);
+        } else {
+          for (std::size_t dlid : edge_dummy_lnodes[ei]) {
+            const auto dit = dummy_slot_by_lnode.find(dlid);
+            if (dit != dummy_slot_by_lnode.end()) {
+              ep.dummy_slot_indices.push_back(dit->second);
+            }
+          }
+        }
+        cplan.edges.push_back(std::move(ep));
+      }
+      out.comp_plans.push_back(std::move(cplan));
+    }
+
+    accumulate_bbox(0.0, cursor_y, comp_r - comp_l,
+                    cursor_y + (comp_b - comp_t));
     cursor_y += (comp_b - comp_t) + comp_gap;
   }
 
@@ -1144,7 +1532,8 @@ LayoutResult ComputeLayeredLayout(
     const std::unordered_map<Id, Block>& blocks,
     const std::unordered_map<Id, Conn>& conns,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
-    const LayoutConfig& cfg) {
+    const LayoutConfig& cfg,
+    const std::unordered_map<Id, EdgeLayoutHint>& edge_hints) {
   const auto t_start = std::chrono::steady_clock::now();
   LayoutResult result;
   if (blocks.empty()) {
@@ -1161,6 +1550,10 @@ LayoutResult ComputeLayeredLayout(
   auto get_hint = [&](Id id) -> BlockLayoutHint {
     const auto it = hints.find(id);
     return it == hints.end() ? BlockLayoutHint{} : it->second;
+  };
+  auto get_edge_hint = [&](Id cid) -> EdgeLayoutHint {
+    const auto it = edge_hints.find(cid);
+    return it == edge_hints.end() ? EdgeLayoutHint{} : it->second;
   };
 
   std::vector<Id> movable_ids;
@@ -1211,30 +1604,38 @@ LayoutResult ComputeLayeredLayout(
     Id src = 0;
     Id dst = 0;
     Id sp = 0;
+    Id dp = 0;
     double src_pin_y = 0.5;
     double dst_pin_y = 0.5;
     unsigned src_dirs = 0;
     unsigned dst_dirs = 0;
     std::uint64_t net_key = 0;
+    double label_width = 0.0;
+    double label_height = 0.0;
   };
   std::vector<CleanConn> clean_conns;
   clean_conns.reserve(conn_ids.size());
+  std::vector<Id> non_layered_conns;
 
   for (Id cid : conn_ids) {
     const Conn& c = conns.at(cid);
     if (!movable_set.count(c.src) || !movable_set.count(c.dst)) {
+      non_layered_conns.push_back(cid);
       continue;
     }
     if (c.src == c.dst) {
       has_self_loop[c.src] = true;
+      non_layered_conns.push_back(cid);
       continue;
     }
     unsigned sdirs = 0;
     unsigned ddirs = 0;
     const double sy = FindPinRelY(blocks.at(c.src), c.sp, &sdirs);
     const double dy = FindPinRelY(blocks.at(c.dst), c.dp, &ddirs);
-    clean_conns.push_back({cid, c.src, c.dst, c.sp, sy, dy, sdirs, ddirs,
-                           MakeNetKey(c.src, c.sp)});
+    const EdgeLayoutHint eh = get_edge_hint(cid);
+    clean_conns.push_back({cid, c.src, c.dst, c.sp, c.dp, sy, dy, sdirs, ddirs,
+                           MakeNetKey(c.src, c.sp), eh.label_width,
+                           eh.label_height});
   }
 
   // Group by Area when respect_areas is enabled.
@@ -1263,6 +1664,8 @@ LayoutResult ComputeLayeredLayout(
   std::size_t remaining_budget =
       std::max<std::size_t>(movable_ids.size(), cfg.max_total_nodes_budget);
 
+  std::vector<ComponentRoutePlan> all_route_plans;
+
   if (cfg.respect_areas && !area_ids.empty()) {
     struct InnerAreaLayout {
       Id area_id = 0;
@@ -1270,6 +1673,9 @@ LayoutResult ComputeLayeredLayout(
       std::vector<Rect> rel_rects;
       Rect rel_area_box{};
       std::unordered_map<Id, std::size_t> local_pos;
+      double inner_offset_x = 0.0;
+      double inner_offset_y = 0.0;
+      std::vector<ComponentRoutePlan> comp_plans;
     };
     std::unordered_map<Id, InnerAreaLayout> inner_layouts;
     for (Id aid : area_ids) {
@@ -1285,7 +1691,9 @@ LayoutResult ComputeLayeredLayout(
         const BlockLayoutHint h = get_hint(bid);
         snodes.push_back({bid, blk.rect.r - blk.rect.l, blk.rect.b - blk.rect.t,
                           h.pin_to_left_boundary, h.pin_to_right_boundary,
-                          h.is_flipped, has_self_loop[bid], h.label_top_pad,
+                          h.is_flipped, has_self_loop[bid], h.is_state_or_delay,
+                          h.allow_auto_flip, h.has_orig_pos, h.orig_center_y,
+                          h.min_content_width, h.label_top_pad,
                           h.label_bottom_pad, h.label_left_pad,
                           h.label_right_pad});
       }
@@ -1294,13 +1702,14 @@ LayoutResult ComputeLayeredLayout(
         const auto sit = inner.local_pos.find(cc.src);
         const auto dit = inner.local_pos.find(cc.dst);
         if (sit != inner.local_pos.end() && dit != inner.local_pos.end()) {
-          sedges.push_back({cc.id, sit->second, dit->second, cc.src_pin_y,
-                            cc.dst_pin_y, cc.src_dirs, cc.dst_dirs,
-                            cc.net_key});
+          sedges.push_back({cc.id, sit->second, dit->second, cc.sp, cc.dp,
+                            cc.src_pin_y, cc.dst_pin_y, cc.src_dirs,
+                            cc.dst_dirs, cc.net_key, cc.label_width,
+                            cc.label_height});
         }
       }
-      const SubLayoutOutput sub_out =
-          LayoutSubgraph(snodes, sedges, cfg, remaining_budget);
+      SubLayoutOutput sub_out = LayoutSubgraph(
+          snodes, sedges, cfg, remaining_budget, /*emit_route_plans=*/true);
       if (sub_out.skipped_due_to_budget) {
         result.skipped_due_to_budget = true;
         result.elapsed_ms = std::chrono::duration<double, std::milli>(
@@ -1311,10 +1720,14 @@ LayoutResult ComputeLayeredLayout(
       result.feedback_edges_reversed += sub_out.feedback_edges_reversed;
       result.crossings_before += sub_out.crossings_before;
       result.crossings_after += sub_out.crossings_after;
+      result.dummy_node_count += sub_out.dummy_node_count;
+      result.global_bus_net_count += sub_out.global_bus_net_count;
       result.layer_count = std::max(result.layer_count, sub_out.layer_count);
 
       const double origin_x = area_pad - sub_out.bbox_l;
       const double origin_y = area_pad + kAreaTitleHeight - sub_out.bbox_t;
+      inner.inner_offset_x = origin_x;
+      inner.inner_offset_y = origin_y;
       inner.rel_rects.reserve(sub_out.node_rects.size());
       for (const Rect& r : sub_out.node_rects) {
         inner.rel_rects.push_back(
@@ -1324,6 +1737,7 @@ LayoutResult ComputeLayeredLayout(
       const double ah =
           (sub_out.bbox_b - sub_out.bbox_t) + 2.0 * area_pad + kAreaTitleHeight;
       inner.rel_area_box = {0.0, 0.0, aw, ah};
+      inner.comp_plans = std::move(sub_out.comp_plans);
       inner_layouts.emplace(aid, std::move(inner));
     }
 
@@ -1341,7 +1755,8 @@ LayoutResult ComputeLayeredLayout(
       const std::size_t tidx = top_nodes.size();
       top_map.push_back({true, aid});
       top_nodes.push_back({aid, inner.rel_area_box.r, inner.rel_area_box.b,
-                           false, false, false, false, 0.0, 0.0, 0.0, 0.0});
+                           false, false, false, false, false, false, false, 0.0,
+                           0.0, 0.0, 0.0, 0.0, 0.0});
       for (Id bid : inner.block_ids) {
         block_to_top.emplace(bid, tidx);
       }
@@ -1357,7 +1772,9 @@ LayoutResult ComputeLayeredLayout(
       top_nodes.push_back({bid, blk.rect.r - blk.rect.l,
                            blk.rect.b - blk.rect.t, h.pin_to_left_boundary,
                            h.pin_to_right_boundary, h.is_flipped,
-                           has_self_loop[bid], h.label_top_pad,
+                           has_self_loop[bid], h.is_state_or_delay,
+                           h.allow_auto_flip, h.has_orig_pos, h.orig_center_y,
+                           h.min_content_width, h.label_top_pad,
                            h.label_bottom_pad, h.label_left_pad,
                            h.label_right_pad});
       block_to_top.emplace(bid, tidx);
@@ -1368,7 +1785,11 @@ LayoutResult ComputeLayeredLayout(
       const std::size_t u = block_to_top.at(cc.src);
       const std::size_t v = block_to_top.at(cc.dst);
       if (u == v) {
-        continue;  // Internal to an Area; already laid out.
+        continue;
+      }
+      // Cross-Area edges fall back cleanly in V3-A.
+      if (top_map[u].is_area || top_map[v].is_area) {
+        non_layered_conns.push_back(cc.id);
       }
       double sy = cc.src_pin_y;
       if (top_map[u].is_area) {
@@ -1384,12 +1805,13 @@ LayoutResult ComputeLayeredLayout(
         const double py = r.t + dy * (r.b - r.t);
         dy = ClampVal(py / std::max(1.0, inner.rel_area_box.b), 0.0, 1.0);
       }
-      top_edges.push_back({cc.id, u, v, sy, dy, cc.src_dirs, cc.dst_dirs,
-                           cc.net_key});
+      top_edges.push_back({cc.id, u, v, cc.sp, cc.dp, sy, dy, cc.src_dirs,
+                           cc.dst_dirs, cc.net_key, cc.label_width,
+                           cc.label_height});
     }
 
-    const SubLayoutOutput top_out =
-        LayoutSubgraph(top_nodes, top_edges, cfg, remaining_budget);
+    SubLayoutOutput top_out = LayoutSubgraph(
+        top_nodes, top_edges, cfg, remaining_budget, /*emit_route_plans=*/true);
     if (top_out.skipped_due_to_budget) {
       result.skipped_due_to_budget = true;
       result.elapsed_ms = std::chrono::duration<double, std::milli>(
@@ -1400,13 +1822,15 @@ LayoutResult ComputeLayeredLayout(
     result.feedback_edges_reversed += top_out.feedback_edges_reversed;
     result.crossings_before += top_out.crossings_before;
     result.crossings_after += top_out.crossings_after;
+    result.dummy_node_count += top_out.dummy_node_count;
+    result.global_bus_net_count += top_out.global_bus_net_count;
     result.layer_count = std::max(result.layer_count, top_out.layer_count);
 
     for (std::size_t i = 0; i < top_map.size(); ++i) {
       const Rect& r = top_out.node_rects[i];
       if (top_map[i].is_area) {
         const Id aid = top_map[i].id;
-        const auto& inner = inner_layouts.at(aid);
+        auto& inner = inner_layouts.at(aid);
         placed_areas.emplace_back(aid, r);
         for (std::size_t j = 0; j < inner.block_ids.size(); ++j) {
           const Rect& rr = inner.rel_rects[j];
@@ -1414,8 +1838,41 @@ LayoutResult ComputeLayeredLayout(
               inner.block_ids[j],
               Rect{r.l + rr.l, r.t + rr.t, r.l + rr.r, r.t + rr.b});
         }
+        for (ComponentRoutePlan& cplan : inner.comp_plans) {
+          cplan.offset_x = r.l + inner.inner_offset_x;
+          cplan.offset_y = r.t + inner.inner_offset_y;
+          all_route_plans.push_back(std::move(cplan));
+        }
       } else {
         placed_blocks.emplace_back(top_map[i].id, r);
+      }
+    }
+
+    // For top-level free-block edges, strip Area-supernode edges from top plans.
+    for (ComponentRoutePlan& tplan : top_out.comp_plans) {
+      ComponentRoutePlan free_plan;
+      free_plan.layer_real_blocks.resize(tplan.layer_real_blocks.size());
+      std::unordered_set<Id> area_id_set(area_ids.begin(), area_ids.end());
+      std::unordered_set<Id> free_set;
+      for (std::size_t l = 0; l < tplan.layer_real_blocks.size(); ++l) {
+        for (Id nid : tplan.layer_real_blocks[l]) {
+          if (!area_id_set.count(nid)) {
+            free_plan.layer_real_blocks[l].push_back(nid);
+            free_set.insert(nid);
+          }
+        }
+      }
+      free_plan.dummies = std::move(tplan.dummies);
+      free_plan.global_buses = std::move(tplan.global_buses);
+      for (RoutedEdgePlan& ep : tplan.edges) {
+        if (free_set.count(ep.src_block) && free_set.count(ep.dst_block)) {
+          free_plan.edges.push_back(std::move(ep));
+        } else {
+          non_layered_conns.push_back(ep.conn_id);
+        }
+      }
+      if (!free_plan.edges.empty()) {
+        all_route_plans.push_back(std::move(free_plan));
       }
     }
   } else {
@@ -1430,7 +1887,9 @@ LayoutResult ComputeLayeredLayout(
       const BlockLayoutHint h = get_hint(bid);
       snodes.push_back({bid, blk.rect.r - blk.rect.l, blk.rect.b - blk.rect.t,
                         h.pin_to_left_boundary, h.pin_to_right_boundary,
-                        h.is_flipped, has_self_loop[bid], h.label_top_pad,
+                        h.is_flipped, has_self_loop[bid], h.is_state_or_delay,
+                        h.allow_auto_flip, h.has_orig_pos, h.orig_center_y,
+                        h.min_content_width, h.label_top_pad,
                         h.label_bottom_pad, h.label_left_pad,
                         h.label_right_pad});
     }
@@ -1438,11 +1897,12 @@ LayoutResult ComputeLayeredLayout(
     sedges.reserve(clean_conns.size());
     for (const CleanConn& cc : clean_conns) {
       sedges.push_back({cc.id, id_to_idx.at(cc.src), id_to_idx.at(cc.dst),
-                        cc.src_pin_y, cc.dst_pin_y, cc.src_dirs, cc.dst_dirs,
-                        cc.net_key});
+                        cc.sp, cc.dp, cc.src_pin_y, cc.dst_pin_y, cc.src_dirs,
+                        cc.dst_dirs, cc.net_key, cc.label_width,
+                        cc.label_height});
     }
-    const SubLayoutOutput sub_out =
-        LayoutSubgraph(snodes, sedges, cfg, remaining_budget);
+    SubLayoutOutput sub_out = LayoutSubgraph(
+        snodes, sedges, cfg, remaining_budget, /*emit_route_plans=*/true);
     if (sub_out.skipped_due_to_budget) {
       result.skipped_due_to_budget = true;
       result.elapsed_ms = std::chrono::duration<double, std::milli>(
@@ -1453,10 +1913,13 @@ LayoutResult ComputeLayeredLayout(
     result.feedback_edges_reversed = sub_out.feedback_edges_reversed;
     result.crossings_before = sub_out.crossings_before;
     result.crossings_after = sub_out.crossings_after;
+    result.dummy_node_count = sub_out.dummy_node_count;
+    result.global_bus_net_count = sub_out.global_bus_net_count;
     result.layer_count = sub_out.layer_count;
     for (std::size_t i = 0; i < movable_ids.size(); ++i) {
       placed_blocks.emplace_back(movable_ids[i], sub_out.node_rects[i]);
     }
+    all_route_plans = std::move(sub_out.comp_plans);
   }
 
   // Grid snap individual block origins while preserving exact width & height.
@@ -1512,6 +1975,8 @@ LayoutResult ComputeLayeredLayout(
       new_bbox.b = std::max(new_bbox.b, kv.second.b);
     }
   }
+  double total_shift_x = 0.0;
+  double total_shift_y = 0.0;
   if (has_orig_bbox && has_new_bbox) {
     const double orig_cx = (orig_bbox.l + orig_bbox.r) * 0.5;
     const double orig_cy = (orig_bbox.t + orig_bbox.b) * 0.5;
@@ -1519,6 +1984,8 @@ LayoutResult ComputeLayeredLayout(
     const double new_cy = (new_bbox.t + new_bbox.b) * 0.5;
     const double shift_x = SnapValue(orig_cx - new_cx, cfg.grid_snap);
     const double shift_y = SnapValue(orig_cy - new_cy, cfg.grid_snap);
+    total_shift_x += shift_x;
+    total_shift_y += shift_y;
     for (auto& kv : placed_blocks) {
       kv.second.l += shift_x;
       kv.second.r += shift_x;
@@ -1588,6 +2055,8 @@ LayoutResult ComputeLayeredLayout(
       };
       for (const auto& cand : candidates) {
         if (!overlaps_locked(cand.first, cand.second)) {
+          total_shift_x += cand.first;
+          total_shift_y += cand.second;
           for (auto& kv : placed_blocks) {
             kv.second.l += cand.first;
             kv.second.r += cand.first;
@@ -1605,6 +2074,24 @@ LayoutResult ComputeLayeredLayout(
       }
     }
   }
+
+  for (ComponentRoutePlan& cplan : all_route_plans) {
+    cplan.offset_x += total_shift_x;
+    cplan.offset_y += total_shift_y;
+  }
+
+  std::unordered_map<Id, Rect> final_rect_map;
+  final_rect_map.reserve(blocks.size());
+  for (const auto& entry : blocks) {
+    final_rect_map.emplace(entry.first, entry.second.rect);
+  }
+  for (const auto& kv : placed_blocks) {
+    final_rect_map[kv.first] = kv.second;
+  }
+
+  RouteLayeredCorridors(blocks, final_rect_map, hints, all_route_plans,
+                        non_layered_conns, cfg, &result.layered_routes,
+                        &result.fallback_route_conns);
 
   std::sort(placed_blocks.begin(), placed_blocks.end(),
             [](const auto& a, const auto& b) { return a.first < b.first; });

@@ -1,5 +1,6 @@
 #include "localroute/async_local_router.h"
 
+#include <algorithm>
 #include <unordered_set>
 #include <utility>
 
@@ -285,6 +286,35 @@ void AsyncLocalRouter::Move(const std::vector<std::pair<Id, Rect>>& moves,
 void AsyncLocalRouter::ApplyLayoutBatch(
     const std::vector<std::pair<Id, Rect>>& moves,
     const std::vector<std::pair<Id, Route>>& routes) {
+  ApplyLayoutBatch(moves, {}, routes);
+}
+
+void AsyncLocalRouter::ApplyLayoutBatch(
+    const std::vector<std::pair<Id, Rect>>& moves,
+    const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
+    const std::vector<std::pair<Id, Route>>& routes) {
+  std::vector<std::pair<Id, Rect>> rect_after_pins;
+  std::vector<std::pair<Id, std::vector<Pin>>> live_pin_updates;
+  std::unordered_map<Id, Rect> move_map;
+  move_map.reserve(moves.size());
+  for (const auto& m : moves) {
+    move_map[m.first] = m.second;
+  }
+
+  for (const auto& pu : pin_updates) {
+    const auto bit = model_.blocks_.find(pu.first);
+    if (bit == model_.blocks_.end()) {
+      continue;
+    }
+    const auto mit = move_map.find(pu.first);
+    const Rect target_rect =
+        (mit != move_map.end()) ? mit->second : bit->second.rect;
+    std::vector<Pin> pins_copy = pu.second;
+    (void)model_.UpdateBlockPins(pu.first, target_rect, std::move(pins_copy));
+    live_pin_updates.emplace_back(pu.first, pu.second);
+    rect_after_pins.emplace_back(pu.first, target_rect);
+  }
+
   std::vector<std::pair<Id, Rect>> live_moves;
   live_moves.reserve(moves.size());
   for (const auto& m : moves) {
@@ -307,12 +337,20 @@ void AsyncLocalRouter::ApplyLayoutBatch(
   }
   model_.dirty_.clear();
 
-  if (live_moves.empty() && restored.empty()) {
+  if (live_pin_updates.empty() && live_moves.empty() && restored.empty()) {
     return;
   }
 
   std::lock_guard<std::mutex> lock(mutex_);
   FlushCoalescedEditsLocked();
+  for (std::size_t i = 0; i < live_pin_updates.size(); ++i) {
+    PendingOp op;
+    op.kind = PendingOp::Kind::kUpdateBlockPins;
+    op.id = live_pin_updates[i].first;
+    op.rect = rect_after_pins[i].second;
+    op.pins = std::move(live_pin_updates[i].second);
+    pending_ops_.push_back(std::move(op));
+  }
   if (!live_moves.empty()) {
     PendingOp op;
     op.kind = PendingOp::Kind::kMoveBatch;
@@ -333,6 +371,111 @@ void AsyncLocalRouter::ApplyLayoutBatch(
   }
   ClearFullWaveIfIdleLocked();
   Refresh();
+}
+
+std::vector<Id> AsyncLocalRouter::ApplyLayeredLayoutAndFallback(
+    const std::vector<std::pair<Id, Rect>>& moves,
+    const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
+    const std::vector<std::pair<Id, std::vector<Point>>>& layered_routes,
+    const std::vector<Id>& fallback_conns) {
+  std::vector<std::pair<Id, Rect>> rect_after_pins;
+  std::vector<std::pair<Id, std::vector<Pin>>> live_pin_updates;
+  std::unordered_map<Id, Rect> move_map;
+  move_map.reserve(moves.size());
+  for (const auto& m : moves) {
+    move_map[m.first] = m.second;
+  }
+
+  for (const auto& pu : pin_updates) {
+    const auto bit = model_.blocks_.find(pu.first);
+    if (bit == model_.blocks_.end()) {
+      continue;
+    }
+    const auto mit = move_map.find(pu.first);
+    const Rect target_rect =
+        (mit != move_map.end()) ? mit->second : bit->second.rect;
+    std::vector<Pin> pins_copy = pu.second;
+    (void)model_.UpdateBlockPins(pu.first, target_rect, std::move(pins_copy));
+    live_pin_updates.emplace_back(pu.first, pu.second);
+    rect_after_pins.emplace_back(pu.first, target_rect);
+  }
+
+  std::vector<std::pair<Id, Rect>> live_moves;
+  live_moves.reserve(moves.size());
+  for (const auto& m : moves) {
+    if (model_.blocks_.count(m.first)) {
+      live_moves.push_back(m);
+    }
+  }
+  if (!live_moves.empty()) {
+    model_.MoveBlocksBatch(live_moves);
+  }
+
+  // 1. Validate & publish corridor routes directly on model_ (zero Clone()).
+  const std::vector<Id> rejected =
+      model_.ApplyLayeredRoutesBatch(layered_routes);
+  std::unordered_set<Id> rejected_set(rejected.begin(), rejected.end());
+
+  std::unordered_set<Id> finalized_set;
+  finalized_set.reserve(layered_routes.size() + fallback_conns.size());
+  for (const auto& kv : layered_routes) {
+    if (model_.conns_.count(kv.first) && !rejected_set.count(kv.first)) {
+      finalized_set.insert(kv.first);
+    }
+  }
+
+  // 2. Fallback routing only on non-layered + rejected connections.
+  std::vector<Id> all_fallback;
+  all_fallback.reserve(fallback_conns.size() + rejected.size());
+  for (Id cid : fallback_conns) {
+    if (model_.conns_.count(cid)) {
+      all_fallback.push_back(cid);
+    }
+  }
+  for (Id cid : rejected) {
+    if (model_.conns_.count(cid)) {
+      all_fallback.push_back(cid);
+    }
+  }
+  std::sort(all_fallback.begin(), all_fallback.end());
+  all_fallback.erase(std::unique(all_fallback.begin(), all_fallback.end()),
+                     all_fallback.end());
+  if (!all_fallback.empty()) {
+    const std::vector<Id> fb_changed = model_.AutoRouteConnectors(all_fallback);
+    finalized_set.insert(all_fallback.begin(), all_fallback.end());
+    finalized_set.insert(fb_changed.begin(), fb_changed.end());
+  }
+  model_.dirty_.clear();
+
+  std::vector<Id> finalized_ids(finalized_set.begin(), finalized_set.end());
+  std::sort(finalized_ids.begin(), finalized_ids.end());
+
+  std::lock_guard<std::mutex> lock(mutex_);
+  FlushCoalescedEditsLocked();
+  for (std::size_t i = 0; i < live_pin_updates.size(); ++i) {
+    PendingOp op;
+    op.kind = PendingOp::Kind::kUpdateBlockPins;
+    op.id = live_pin_updates[i].first;
+    op.rect = rect_after_pins[i].second;
+    op.pins = std::move(live_pin_updates[i].second);
+    pending_ops_.push_back(std::move(op));
+  }
+  if (!live_moves.empty()) {
+    PendingOp op;
+    op.kind = PendingOp::Kind::kMoveBatch;
+    op.moves = std::move(live_moves);
+    pending_ops_.push_back(std::move(op));
+  }
+  for (Id cid : finalized_ids) {
+    ClearConnOverrideStateLocked(cid);
+    const auto rit = model_.routes_.find(cid);
+    if (rit != model_.routes_.end()) {
+      PushSetRouteOpLocked(cid, rit->second);
+    }
+  }
+  ClearFullWaveIfIdleLocked();
+  Refresh();
+  return finalized_ids;
 }
 
 void AsyncLocalRouter::Prioritize(Rect viewport,

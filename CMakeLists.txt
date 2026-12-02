@@ -16,6 +16,7 @@ add_library(local_router STATIC
     src/channel_nudger.cc
     src/async_local_router.cc
     src/layered_layout.cc
+    src/layered_channel_router.cc
 )
 target_include_directories(local_router PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -103,6 +104,10 @@ if(LOCALROUTE_BUILD_TESTS)
         LayeredLayoutAreaGroupingAndFallback
         LayeredLayoutDeterminismAndBudget
         RouteAllResetAndAsyncLayoutBatch
+        LayeredLayoutSharedNetDummiesAndGlobalBus
+        LayeredLayoutCorridorRoutingZeroCollision
+        LayeredLayoutScale10kCorridorSpeed
+        AsyncLayeredLayoutZeroCloneAndUndo
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

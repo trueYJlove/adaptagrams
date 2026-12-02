@@ -2023,6 +2023,33 @@ std::vector<Point> LocalOrthogonalRouter::ComputeSolderJoints(
   return out;
 }
 
+std::vector<Id> LocalOrthogonalRouter::ApplyLayeredRoutesBatch(
+    const std::vector<std::pair<Id, std::vector<Point>>>& routes) {
+  std::vector<Id> rejected;
+  for (const auto& entry : routes) {
+    const Id cid = entry.first;
+    const auto cit = conns_.find(cid);
+    if (cit == conns_.end()) {
+      continue;
+    }
+    std::vector<Point> pts = entry.second;
+    if (ValidateAndSimplifyRoute(cit->second, &pts)) {
+      Route r;
+      r.status = Status::kValid;
+      r.points = std::move(pts);
+      r.outcome = Outcome::kNone;
+      r.method = RouteMethod::kLayered;
+      r.user_modified = false;
+      Publish(cid, std::move(r));
+    } else {
+      rejected.push_back(cid);
+    }
+  }
+  std::sort(rejected.begin(), rejected.end());
+  rejected.erase(std::unique(rejected.begin(), rejected.end()), rejected.end());
+  return rejected;
+}
+
 void LocalOrthogonalRouter::RouteAllParallel(unsigned threads,
                                              bool reset_user_modified) {
   if (reset_user_modified) {

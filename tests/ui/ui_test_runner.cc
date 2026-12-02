@@ -2065,8 +2065,10 @@ int main(int argc, char* argv[]) {
       require(!canvas->router_view().route(c12).user_modified &&
                   canvas->router_view().route(c12).status ==
                       localroute::Status::kValid &&
+                  canvas->router_view().route(c12).method ==
+                      localroute::RouteMethod::kLayered &&
                   !canvas->canvas_model().FindSignal(c12)->is_diagonal_manual,
-              "Auto Arrange must clear user_modified and is_diagonal_manual");
+              "Auto Arrange must commit RouteMethod::kLayered and clear manual flags");
 
       require(canvas->Undo(), "Single Undo after Auto Arrange must succeed");
       const localroute::Rect undo_b1 = canvas->router_view().block(b1).rect;
@@ -2083,8 +2085,24 @@ int main(int argc, char* argv[]) {
       const localroute::Rect redo_b1 = canvas->router_view().block(b1).rect;
       require(std::abs(redo_b1.l - arr_b1.l) < 1e-6 &&
                   std::abs(redo_b1.t - arr_b1.t) < 1e-6 &&
+                  canvas->router_view().route(c12).method ==
+                      localroute::RouteMethod::kLayered &&
                   !canvas->canvas_model().FindSignal(c12)->is_diagonal_manual,
               "Single Redo must restore arranged rects and cleared signal state");
+
+      // Dragging a block after V3-A layered arrange must trigger incremental
+      // rerouting of kLayered wires without remaining locked.
+      canvas->StepSmokeSelectBlocks({b2});
+      const QPointF b2_center(
+          (arr_b2.l + arr_b2.r) * 0.5, (arr_b2.t + arr_b2.b) * 0.5);
+      canvas->StepSmokeMousePress(b2_center, Qt::LeftButton);
+      canvas->StepSmokeMouseMove(b2_center + QPointF(0.0, 45.0));
+      canvas->StepSmokeMouseRelease(b2_center + QPointF(0.0, 45.0),
+                                    Qt::LeftButton);
+      require(canvas->router_view().route(c12).status ==
+                      localroute::Status::kValid &&
+                  !canvas->router_view().route(c12).user_modified,
+              "Dragging after kLayered arrange must incrementally reroute wires");
     }
 
     // 2) Async full-graph arrange commits converged routes immediately (zero kPending).
@@ -2104,9 +2122,11 @@ int main(int argc, char* argv[]) {
                       localroute::Status::kPending &&
                   canvas->router_view().route(ac).status ==
                       localroute::Status::kValid &&
+                  canvas->router_view().route(ac).method ==
+                      localroute::RouteMethod::kLayered &&
                   canvas->router_view().block(a1).rect.r <
                       canvas->router_view().block(a2).rect.l,
-              "Async Auto Arrange must commit converged non-pending routes immediately");
+              "Async Auto Arrange must commit converged RouteMethod::kLayered routes immediately");
 
       const localroute::Rect arr_a1 = canvas->router_view().block(a1).rect;
       require(canvas->Undo() &&

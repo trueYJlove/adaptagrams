@@ -88,6 +88,8 @@ struct InteractionConfig {
   bool edit_key_parameter_on_add = true;
   int block_name_hover_delay_ms = 250;
   int port_value_refresh_interval_ms = 1000;
+  std::size_t auto_layout_max_undo_snapshots = 3;
+  std::size_t auto_layout_async_threshold = 0;
 
   // Layered auto-arrange configuration.
   localroute::LayoutConfig auto_layout;

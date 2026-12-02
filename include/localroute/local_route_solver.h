@@ -102,7 +102,7 @@ enum class Outcome {
   kObstacleBudget,
 };
 
-enum class RouteMethod { kNone, kReuse, kSimple, kNative };
+enum class RouteMethod { kNone, kReuse, kSimple, kNative, kLayered };
 
 struct Profile {
   double query_ms = 0.0;

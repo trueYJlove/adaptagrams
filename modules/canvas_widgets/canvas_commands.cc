@@ -11,6 +11,20 @@ CanvasEditCommand::CanvasEditCommand(CanvasWidget* canvas, EditPayload payload,
       payload_(std::move(payload)),
       skip_first_redo_(already_applied) {}
 
+CanvasEditCommand::~CanvasEditCommand() {
+  if (canvas_) {
+    canvas_->UnregisterLargeAutoArrangeCommand(this);
+  }
+}
+
+void CanvasEditCommand::PruneRoutes() {
+  payload_.before_routes.clear();
+  payload_.before_routes.shrink_to_fit();
+  payload_.after_routes.clear();
+  payload_.after_routes.shrink_to_fit();
+  payload_.routes_pruned = true;
+}
+
 int CanvasEditCommand::id() const {
   return payload_.mergeable_nudge ? 1001 : -1;
 }

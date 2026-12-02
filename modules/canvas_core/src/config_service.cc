@@ -474,6 +474,10 @@ QJsonObject InteractionToJson(const InteractionConfig& cfg) {
               cfg.block_name_hover_delay_ms);
   root.insert(QStringLiteral("port_value_refresh_interval_ms"),
               cfg.port_value_refresh_interval_ms);
+  root.insert(QStringLiteral("auto_layout_max_undo_snapshots"),
+              static_cast<qint64>(cfg.auto_layout_max_undo_snapshots));
+  root.insert(QStringLiteral("auto_layout_async_threshold"),
+              static_cast<qint64>(cfg.auto_layout_async_threshold));
   QJsonObject auto_layout;
   auto_layout.insert(QStringLiteral("base_col_gap"),
                      cfg.auto_layout.base_col_gap);
@@ -504,6 +508,31 @@ QJsonObject InteractionToJson(const InteractionConfig& cfg) {
                      cfg.auto_layout.respect_areas);
   auto_layout.insert(QStringLiteral("align_ports_straight"),
                      cfg.auto_layout.align_ports_straight);
+  auto_layout.insert(QStringLiteral("corridor_end_clearance"),
+                     cfg.auto_layout.corridor_end_clearance);
+  auto_layout.insert(QStringLiteral("obstacle_buffer"),
+                     cfg.auto_layout.obstacle_buffer);
+  auto_layout.insert(QStringLiteral("enable_shared_net_dummies"),
+                     cfg.auto_layout.enable_shared_net_dummies);
+  auto_layout.insert(
+      QStringLiteral("global_net_fanout_threshold"),
+      static_cast<qint64>(cfg.auto_layout.global_net_fanout_threshold));
+  auto_layout.insert(QStringLiteral("enable_layered_channel_routing"),
+                     cfg.auto_layout.enable_layered_channel_routing);
+  auto_layout.insert(QStringLiteral("enable_network_simplex_layering"),
+                     cfg.auto_layout.enable_network_simplex_layering);
+  auto_layout.insert(QStringLiteral("enable_port_aware_bk"),
+                     cfg.auto_layout.enable_port_aware_bk);
+  auto_layout.insert(QStringLiteral("auto_flip_feedback"),
+                     cfg.auto_layout.auto_flip_feedback);
+  auto_layout.insert(QStringLiteral("preserve_mental_map_ties"),
+                     cfg.auto_layout.preserve_mental_map_ties);
+  auto_layout.insert(QStringLiteral("enable_quality_gate"),
+                     cfg.auto_layout.enable_quality_gate);
+  auto_layout.insert(QStringLiteral("resize_to_fit_content"),
+                     cfg.auto_layout.resize_to_fit_content);
+  auto_layout.insert(QStringLiteral("max_area_nesting_depth"),
+                     cfg.auto_layout.max_area_nesting_depth);
   root.insert(QStringLiteral("auto_layout"), auto_layout);
   return root;
 }
@@ -591,6 +620,12 @@ bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
   ReadInt(root, "block_name_hover_delay_ms", &cfg.block_name_hover_delay_ms, 0);
   ReadInt(root, "port_value_refresh_interval_ms",
           &cfg.port_value_refresh_interval_ms, 50);
+  int max_undo = static_cast<int>(cfg.auto_layout_max_undo_snapshots);
+  ReadInt(root, "auto_layout_max_undo_snapshots", &max_undo, 1);
+  cfg.auto_layout_max_undo_snapshots = static_cast<std::size_t>(max_undo);
+  int async_thresh = static_cast<int>(cfg.auto_layout_async_threshold);
+  ReadInt(root, "auto_layout_async_threshold", &async_thresh, 0);
+  cfg.auto_layout_async_threshold = static_cast<std::size_t>(async_thresh);
   const QJsonValue al_val = root.value(QStringLiteral("auto_layout"));
   if (al_val.isObject()) {
     const QJsonObject al = al_val.toObject();
@@ -617,6 +652,29 @@ bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
     ReadBool(al, "respect_areas", &cfg.auto_layout.respect_areas);
     ReadBool(al, "align_ports_straight",
              &cfg.auto_layout.align_ports_straight);
+    ReadDouble(al, "corridor_end_clearance",
+               &cfg.auto_layout.corridor_end_clearance, 0.0);
+    ReadDouble(al, "obstacle_buffer", &cfg.auto_layout.obstacle_buffer, 0.0);
+    ReadBool(al, "enable_shared_net_dummies",
+             &cfg.auto_layout.enable_shared_net_dummies);
+    int fanout_thresh =
+        static_cast<int>(cfg.auto_layout.global_net_fanout_threshold);
+    ReadInt(al, "global_net_fanout_threshold", &fanout_thresh, 0);
+    cfg.auto_layout.global_net_fanout_threshold =
+        static_cast<std::size_t>(fanout_thresh);
+    ReadBool(al, "enable_layered_channel_routing",
+             &cfg.auto_layout.enable_layered_channel_routing);
+    ReadBool(al, "enable_network_simplex_layering",
+             &cfg.auto_layout.enable_network_simplex_layering);
+    ReadBool(al, "enable_port_aware_bk", &cfg.auto_layout.enable_port_aware_bk);
+    ReadBool(al, "auto_flip_feedback", &cfg.auto_layout.auto_flip_feedback);
+    ReadBool(al, "preserve_mental_map_ties",
+             &cfg.auto_layout.preserve_mental_map_ties);
+    ReadBool(al, "enable_quality_gate", &cfg.auto_layout.enable_quality_gate);
+    ReadBool(al, "resize_to_fit_content",
+             &cfg.auto_layout.resize_to_fit_content);
+    ReadInt(al, "max_area_nesting_depth",
+            &cfg.auto_layout.max_area_nesting_depth, 1);
   }
   cfg.minimum_block_size_px =
       std::max(ThemeTokens::kMinimumBlockSizePx, cfg.minimum_block_size_px);

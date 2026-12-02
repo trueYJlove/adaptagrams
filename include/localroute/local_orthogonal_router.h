@@ -32,6 +32,12 @@ class LocalOrthogonalRouter {
   std::vector<Id> RerouteConnectors(const std::vector<Id>& conn_ids,
                                     bool settled = false);
   void RouteAllParallel(unsigned threads = 0, bool reset_user_modified = false);
+  // Validates each candidate layered polyline against global obstacle buffers
+  // and pin clearances. Passing routes are published as Status::kValid with
+  // RouteMethod::kLayered (user_modified = false); rejected connector IDs are
+  // returned for fallback routing without publishing partial invalid paths.
+  std::vector<Id> ApplyLayeredRoutesBatch(
+      const std::vector<std::pair<Id, std::vector<Point>>>& routes);
   void RouteConnector(Id id);
   void MarkConnector(Id id);
   std::vector<Id> UpdateBlockPins(Id block_id, Rect new_rect,

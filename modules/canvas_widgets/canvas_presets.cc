@@ -116,6 +116,7 @@ void CanvasWidget::ResetCanvasStateForLoad() {
   route_spatial_index_.Clear(256.0);
   status_counts_.fill(0);
   undo_stack_ = nullptr;
+  large_auto_arrange_cmds_.clear();
   page_undo_stacks_.clear();
   undo_stack_ = EnsurePageUndoStack(0);
   canvas_model_.Clear();

@@ -717,11 +717,16 @@ int main(int argc, char* argv[]) {
       canvas::core::ConfigService svc;
       canvas::core::InteractionConfig ic;
       ic.port_value_refresh_interval_ms = 750;
+      ic.auto_layout_max_undo_snapshots = 5;
       ic.auto_layout.base_col_gap = 72.0;
       ic.auto_layout.row_gap = 40.0;
       ic.auto_layout.max_crossing_sweeps = 8;
       ic.auto_layout.pull_sources_right = false;
       ic.auto_layout.align_sinks_right = true;
+      ic.auto_layout.corridor_end_clearance = 18.0;
+      ic.auto_layout.global_net_fanout_threshold = 24;
+      ic.auto_layout.enable_shared_net_dummies = false;
+      ic.auto_layout.enable_layered_channel_routing = false;
       svc.SetInteraction(ic);
       const QString ic_path =
           cfg_dir.filePath(QStringLiteral("InteractionConfig.json"));
@@ -730,11 +735,19 @@ int main(int argc, char* argv[]) {
       canvas::core::ConfigService svc2;
       Require(svc2.LoadFromDirectory(cfg_dir.path()) &&
                   svc2.interaction().port_value_refresh_interval_ms == 750 &&
+                  svc2.interaction().auto_layout_max_undo_snapshots == 5 &&
                   svc2.interaction().auto_layout.base_col_gap == 72.0 &&
                   svc2.interaction().auto_layout.row_gap == 40.0 &&
                   svc2.interaction().auto_layout.max_crossing_sweeps == 8 &&
                   !svc2.interaction().auto_layout.pull_sources_right &&
-                  svc2.interaction().auto_layout.align_sinks_right,
+                  svc2.interaction().auto_layout.align_sinks_right &&
+                  svc2.interaction().auto_layout.corridor_end_clearance ==
+                      18.0 &&
+                  svc2.interaction().auto_layout.global_net_fanout_threshold ==
+                      24 &&
+                  !svc2.interaction().auto_layout.enable_shared_net_dummies &&
+                  !svc2.interaction()
+                       .auto_layout.enable_layered_channel_routing,
               "port_value_refresh_interval_ms and auto_layout must round-trip through JSON");
 
       // Invalid negative auto_layout values must be safely clamped to defaults.

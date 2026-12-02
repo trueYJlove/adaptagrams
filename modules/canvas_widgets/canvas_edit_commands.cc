@@ -83,26 +83,30 @@ void CanvasWidget::ArrangeSystemAutomatically() {
   if (all_blocks.empty()) return;
 
   const bool partial_mode = selected_blocks_.size() >= 2;
-  if (!partial_mode && all_blocks.size() > 2000) {
-    emit StatusMessageRequested(
-        QStringLiteral("模型规模超过 2000 个模块，请框选不超过 500 个模块执行局部自动排版"));
-    return;
-  }
-  if (partial_mode && selected_blocks_.size() > 500) {
-    emit StatusMessageRequested(
-        QStringLiteral("局部自动排版最多支持 500 个选中模块"));
-    return;
-  }
-
   const std::size_t scope_count =
       partial_mode ? selected_blocks_.size() : all_blocks.size();
   localroute::LayoutConfig cfg = interaction_config_.auto_layout;
+  cfg.corridor_end_clearance = std::max(
+      {cfg.corridor_end_clearance, view.config().pin_stub,
+       view.config().min_dst_stub, view.config().buffer});
+  cfg.obstacle_buffer = view.config().buffer;
   if (scope_count > 500) {
     cfg.max_crossing_sweeps = std::min(cfg.max_crossing_sweeps, 4);
   }
   if (partial_mode) {
     cfg.respect_areas = false;
   }
+
+  struct WaitCursorGuard {
+    bool active = false;
+    explicit WaitCursorGuard(bool enable) : active(enable) {
+      if (active) QApplication::setOverrideCursor(Qt::WaitCursor);
+    }
+    ~WaitCursorGuard() {
+      if (active) QApplication::restoreOverrideCursor();
+    }
+  };
+  WaitCursorGuard wait_guard(scope_count >= 1000);
 
   std::unordered_map<localroute::Id, localroute::Block> input_blocks;
   std::unordered_map<localroute::Id, localroute::Conn> input_conns;
@@ -364,6 +368,12 @@ void CanvasWidget::ArrangeSystemAutomatically() {
             kv.second.t += cand.second;
             kv.second.b += cand.second;
           }
+          for (auto& rkv : layout_res.layered_routes) {
+            for (localroute::Point& pt : rkv.second) {
+              pt.x += cand.first;
+              pt.y += cand.second;
+            }
+          }
           break;
         }
       }
@@ -415,6 +425,23 @@ void CanvasWidget::ArrangeSystemAutomatically() {
   }
   canvas_model_.annotations() = cmd.after_annotations;
 
+  std::unordered_set<localroute::Id> all_fallback_set(
+      layout_res.fallback_route_conns.begin(),
+      layout_res.fallback_route_conns.end());
+  std::unordered_set<localroute::Id> layered_conn_set;
+  layered_conn_set.reserve(layout_res.layered_routes.size());
+  for (const auto& rkv : layout_res.layered_routes) {
+    layered_conn_set.insert(rkv.first);
+  }
+  for (localroute::Id cid : affected_conns) {
+    if (!layered_conn_set.count(cid)) {
+      all_fallback_set.insert(cid);
+    }
+  }
+  std::vector<localroute::Id> all_fallback(all_fallback_set.begin(),
+                                           all_fallback_set.end());
+  std::sort(all_fallback.begin(), all_fallback.end());
+
   if (mode_ == RouteMode::kSync && sync_router_) {
     std::unordered_map<localroute::Id, localroute::Route> pre_routes;
     if (!partial_mode || view.all_conns().size() <= 4000) {
@@ -428,19 +455,24 @@ void CanvasWidget::ArrangeSystemAutomatically() {
       }
     }
     sync_router_->MoveBlocksBatch(cmd.after_rects);
-    std::vector<localroute::Id> routed_ids;
-    if (!partial_mode) {
-      sync_router_->RouteAllParallel(0, /*reset_user_modified=*/true);
-      routed_ids = affected_conns;
-    } else {
-      std::vector<localroute::Id> changed =
-          sync_router_->AutoRouteConnectors(affected_conns);
-      std::unordered_set<localroute::Id> union_ids(affected_conns.begin(),
-                                                   affected_conns.end());
-      union_ids.insert(changed.begin(), changed.end());
-      routed_ids.assign(union_ids.begin(), union_ids.end());
-      std::sort(routed_ids.begin(), routed_ids.end());
+    const std::vector<localroute::Id> rejected =
+        sync_router_->ApplyLayeredRoutesBatch(layout_res.layered_routes);
+    if (!rejected.empty()) {
+      all_fallback_set.insert(rejected.begin(), rejected.end());
+      all_fallback.assign(all_fallback_set.begin(), all_fallback_set.end());
+      std::sort(all_fallback.begin(), all_fallback.end());
     }
+    std::unordered_set<localroute::Id> union_ids(layered_conn_set.begin(),
+                                                 layered_conn_set.end());
+    if (!all_fallback.empty()) {
+      const std::vector<localroute::Id> fb_changed =
+          sync_router_->AutoRouteConnectors(all_fallback);
+      union_ids.insert(all_fallback.begin(), all_fallback.end());
+      union_ids.insert(fb_changed.begin(), fb_changed.end());
+    }
+    std::vector<localroute::Id> routed_ids(union_ids.begin(), union_ids.end());
+    std::sort(routed_ids.begin(), routed_ids.end());
+
     const auto& post_routes = sync_router_->all_routes();
     for (localroute::Id cid : routed_ids) {
       if (const auto pit = pre_routes.find(cid); pit != pre_routes.end()) {
@@ -458,23 +490,21 @@ void CanvasWidget::ArrangeSystemAutomatically() {
       }
     }
   } else if (mode_ == RouteMode::kAsync && async_router_) {
-    localroute::LocalOrthogonalRouter scratch = async_router_->view().Clone();
-    scratch.MoveBlocksBatch(cmd.after_rects);
-    std::vector<localroute::Id> routed_ids;
-    if (!partial_mode) {
-      scratch.RouteAllParallel(0, /*reset_user_modified=*/true);
-      routed_ids = affected_conns;
+    std::unordered_map<localroute::Id, localroute::Route> pre_routes;
+    if (!partial_mode || view.all_conns().size() <= 4000) {
+      pre_routes = async_router_->view().all_routes();
     } else {
-      std::vector<localroute::Id> changed =
-          scratch.AutoRouteConnectors(affected_conns);
-      std::unordered_set<localroute::Id> union_ids(affected_conns.begin(),
-                                                   affected_conns.end());
-      union_ids.insert(changed.begin(), changed.end());
-      routed_ids.assign(union_ids.begin(), union_ids.end());
-      std::sort(routed_ids.begin(), routed_ids.end());
+      for (localroute::Id cid : affected_conns) {
+        if (const auto rit = async_router_->view().all_routes().find(cid);
+            rit != async_router_->view().all_routes().end()) {
+          pre_routes.emplace(cid, rit->second);
+        }
+      }
     }
-    const auto& pre_routes = async_router_->view().all_routes();
-    const auto& post_routes = scratch.all_routes();
+    const std::vector<localroute::Id> routed_ids =
+        async_router_->ApplyLayeredLayoutAndFallback(
+            cmd.after_rects, {}, layout_res.layered_routes, all_fallback);
+    const auto& post_routes = async_router_->view().all_routes();
     for (localroute::Id cid : routed_ids) {
       if (const auto pit = pre_routes.find(cid); pit != pre_routes.end()) {
         cmd.before_routes.emplace_back(cid, pit->second);
@@ -490,7 +520,6 @@ void CanvasWidget::ArrangeSystemAutomatically() {
         cmd.after_signal_visuals.emplace_back(cid, *sv);
       }
     }
-    async_router_->ApplyLayoutBatch(cmd.after_rects, cmd.after_routes);
   }
 
   route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
@@ -910,6 +939,10 @@ void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
     case EditPayload::Kind::kAutoArrange: {
       const auto& rects = is_redo ? cmd.after_rects : cmd.before_rects;
       const auto& routes = is_redo ? cmd.after_routes : cmd.before_routes;
+      const auto& pin_updates =
+          is_redo ? cmd.after_block_pins : cmd.before_block_pins;
+      const auto& b_visuals =
+          is_redo ? cmd.after_block_visuals : cmd.block_visuals;
       const auto& anns =
           is_redo ? cmd.after_annotations : cmd.before_annotations;
       const auto& sigs =
@@ -921,6 +954,14 @@ void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
           live_rects.push_back(kv);
         }
       }
+      std::vector<std::pair<localroute::Id, std::vector<localroute::Pin>>>
+          live_pins;
+      live_pins.reserve(pin_updates.size());
+      for (const auto& pk : pin_updates) {
+        if (view.all_blocks().count(pk.first)) {
+          live_pins.push_back(pk);
+        }
+      }
       std::vector<std::pair<localroute::Id, localroute::Route>> live_routes;
       live_routes.reserve(routes.size());
       for (const auto& kv : routes) {
@@ -928,13 +969,38 @@ void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
           live_routes.push_back(kv);
         }
       }
+      for (const auto& bv : b_visuals) {
+        if (view.all_blocks().count(bv.first)) {
+          canvas_model_.EnsureBlock(bv.first, bv.second.name) = bv.second;
+          content_preview_cache_.erase(bv.first);
+        }
+      }
       if (mode_ == RouteMode::kSync && sync_router_) {
+        for (const auto& pk : live_pins) {
+          const localroute::Rect cur_r = sync_router_->block(pk.first).rect;
+          (void)sync_router_->UpdateBlockPins(pk.first, cur_r, pk.second);
+        }
         if (!live_rects.empty()) {
           sync_router_->MoveBlocksBatch(live_rects);
         }
-        RestoreRoutesBatch(live_routes);
+        if (cmd.routes_pruned && live_routes.empty()) {
+          sync_router_->RouteAllParallel(0, /*reset_user_modified=*/false);
+        } else {
+          RestoreRoutesBatch(live_routes);
+        }
       } else if (mode_ == RouteMode::kAsync && async_router_) {
-        async_router_->ApplyLayoutBatch(live_rects, live_routes);
+        if (cmd.routes_pruned && live_routes.empty()) {
+          std::vector<localroute::Id> all_cids;
+          all_cids.reserve(async_router_->view().all_conns().size());
+          for (const auto& ce : async_router_->view().all_conns()) {
+            all_cids.push_back(ce.first);
+          }
+          std::sort(all_cids.begin(), all_cids.end());
+          (void)async_router_->ApplyLayeredLayoutAndFallback(
+              live_rects, live_pins, {}, all_cids);
+        } else {
+          async_router_->ApplyLayoutBatch(live_rects, live_pins, live_routes);
+        }
       }
       canvas_model_.annotations() = anns;
       for (const auto& sv : sigs) {
