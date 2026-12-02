@@ -1,9 +1,11 @@
 #ifndef LOCALROUTE_QT_DEMO_MODEL_BROWSER_WIDGET_H_
 #define LOCALROUTE_QT_DEMO_MODEL_BROWSER_WIDGET_H_
 
+#include <QIcon>
 #include <QString>
 #include <QTreeWidget>
 #include <QWidget>
+#include <limits>
 #include <vector>
 
 #include "localroute/local_route_solver.h"
@@ -14,6 +16,12 @@ struct HierarchyTreeNode {
   localroute::Id block_id = 0;
   QString name;
   bool is_root = false;
+
+  bool operator==(const HierarchyTreeNode& rhs) const {
+    return page_id == rhs.page_id && parent_page_id == rhs.parent_page_id &&
+           block_id == rhs.block_id && name == rhs.name &&
+           is_root == rhs.is_root;
+  }
 };
 
 class ModelBrowserWidget final : public QWidget {
@@ -32,6 +40,11 @@ class ModelBrowserWidget final : public QWidget {
 
  private:
   QTreeWidget* tree_ = nullptr;
+  QIcon root_icon_;
+  QIcon sub_icon_;
+  std::vector<HierarchyTreeNode> last_nodes_;
+  localroute::Id last_active_page_id_ =
+      std::numeric_limits<localroute::Id>::max();
 };
 
 #endif  // LOCALROUTE_QT_DEMO_MODEL_BROWSER_WIDGET_H_

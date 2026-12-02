@@ -211,31 +211,30 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       }
     };
 
-    for (const CachedRoute& cached : route_cache_) {
-      if (!cached.bounds.Intersects(vp)) continue;
-      const auto route_it = routes.find(cached.id);
+    for (localroute::Id cid : st.visible_overlay_conns) {
+      const auto route_it = routes.find(cid);
       if (route_it == routes.end() || route_it->second.points.size() < 2) {
         continue;
       }
-      const CanvasSignalState* raw_state = canvas_model_.FindSignal(cached.id);
+      const CanvasSignalState* raw_state = canvas_model_.FindSignal(cid);
       const QColor src_fg =
-          SourceBlockFgColor(canvas_model_, all_conns, cached.id);
+          SourceBlockFgColor(canvas_model_, all_conns, cid);
       if (!raw_state && !compilation_visual_preview_enabled_ &&
           !src_fg.isValid()) {
         continue;
       }
       const CanvasSignalState state = ResolveRenderSignal(
-          canvas_model_, cached.id, compilation_visual_preview_enabled_);
+          canvas_model_, cid, compilation_visual_preview_enabled_);
 
-      const bool selected = highlighted_conns_.count(cached.id) != 0;
+      const bool selected = highlighted_conns_.count(cid) != 0;
       const bool custom_style = IsCompiledCustomWire(
-          canvas_model_, all_conns, cached.id,
+          canvas_model_, all_conns, cid,
           compilation_visual_preview_enabled_);
       const QColor default_col =
           src_fg.isValid() ? src_fg : TokenColor(theme_config_.block_border);
       const QColor base_col =
           selected ? TokenColor(theme_config_.reference)
-                   : (bp_highlight_conn_id_ == cached.id
+                   : (bp_highlight_conn_id_ == cid
                           ? TokenColor(theme_config_.associated_element)
                           : default_col);
 
@@ -353,14 +352,14 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         badge_hit_rects_.push_back(
             {state.logged ? BadgeHitRect::Kind::kLogging
                           : BadgeHitRect::Kind::kTestPoint,
-             cached.id, badge_s});
+             cid, badge_s});
       }
 
       if (compilation_visual_preview_enabled_ &&
           state.breakpoint != BreakpointState::kNone) {
         const double r = 4.2 * inv_zoom;
         const localroute::Point bp_pt = RoutePointAtFraction(points, 0.32);
-        if (bp_highlight_conn_id_ == cached.id) {
+        if (bp_highlight_conn_id_ == cid) {
           painter->setPen(
               QPen(TokenColor(theme_config_.associated_element), 2.0 * inv_zoom));
           painter->setBrush(Qt::NoBrush);
@@ -393,7 +392,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
           painter->drawPolygon(hit_arrow);
         }
         badge_hit_rects_.push_back(
-            {BadgeHitRect::Kind::kBreakpoint, cached.id,
+            {BadgeHitRect::Kind::kBreakpoint, cid,
              QRectF(WorldToScreen(QPointF(bp_pt.x - r * 1.5, bp_pt.y - r * 1.5)),
                     WorldToScreen(QPointF(bp_pt.x + r * 1.5, bp_pt.y + r * 1.5)))
                  .normalized()});

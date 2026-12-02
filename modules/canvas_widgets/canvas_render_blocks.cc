@@ -29,16 +29,32 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
   const double inv_zoom = 1.0 / std::max(zoom_, 0.05);
 
   const std::vector<localroute::Id> raw_vis_ids = view.QueryBlocks(vp);
-  std::vector<std::pair<std::uint64_t, localroute::Id>> sort_keys;
-  sort_keys.reserve(raw_vis_ids.size());
-  for (localroute::Id id : raw_vis_ids) {
-    const CanvasBlockState* s = canvas_model_.FindBlock(id);
-    sort_keys.emplace_back(s ? s->z_order : 0, id);
-  }
-  std::stable_sort(sort_keys.begin(), sort_keys.end());
   std::vector<localroute::Id> vis_ids;
-  vis_ids.reserve(sort_keys.size());
-  for (const auto& kv : sort_keys) vis_ids.push_back(kv.second);
+  if (low_detail || raw_vis_ids.size() <= 1) {
+    vis_ids = raw_vis_ids;
+  } else {
+    bool already_sorted = true;
+    std::uint64_t prev_z = 0;
+    std::vector<std::pair<std::uint64_t, localroute::Id>> sort_keys;
+    sort_keys.reserve(raw_vis_ids.size());
+    for (std::size_t i = 0; i < raw_vis_ids.size(); ++i) {
+      const localroute::Id id = raw_vis_ids[i];
+      const CanvasBlockState* s = canvas_model_.FindBlock(id);
+      const std::uint64_t z = s ? s->z_order : 0;
+      sort_keys.emplace_back(z, id);
+      if (i > 0 && (z < prev_z || (z == prev_z && id < raw_vis_ids[i - 1]))) {
+        already_sorted = false;
+      }
+      prev_z = z;
+    }
+    if (already_sorted) {
+      vis_ids = raw_vis_ids;
+    } else {
+      std::stable_sort(sort_keys.begin(), sort_keys.end());
+      vis_ids.reserve(sort_keys.size());
+      for (const auto& kv : sort_keys) vis_ids.push_back(kv.second);
+    }
+  }
   visible_block_count_ = vis_ids.size();
 
   const double border_width =

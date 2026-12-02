@@ -28,12 +28,32 @@ bool IsPhysicalEntity(const CanvasModel& model, localroute::Id block_id,
   return vis && vis->domain != PhysicalDomain::kNone;
 }
 
-int CountSourceFanout(
+int CountSourceFanoutLocal(
     const std::unordered_map<localroute::Id, localroute::Conn>& conns,
+    const std::unordered_map<localroute::Id, std::vector<const localroute::Conn*>>&
+        fallback_adj,
+    const PreserveAlignmentSolver::AdjacencyLookup& adj_lookup,
     localroute::Id src_block, localroute::Id src_pin) {
   int count = 0;
-  for (const auto& kv : conns) {
-    if (kv.second.src == src_block && kv.second.sp == src_pin) {
+  if (adj_lookup) {
+    for (localroute::Id cid : adj_lookup(src_block)) {
+      const auto cit = conns.find(cid);
+      if (cit != conns.end() && cit->second.src == src_block &&
+          cit->second.sp == src_pin) {
+        ++count;
+        if (count > 1) {
+          return count;
+        }
+      }
+    }
+    return count;
+  }
+  const auto it = fallback_adj.find(src_block);
+  if (it == fallback_adj.end()) {
+    return 0;
+  }
+  for (const localroute::Conn* c : it->second) {
+    if (c && c->src == src_block && c->sp == src_pin) {
       ++count;
       if (count > 1) {
         return count;
@@ -50,7 +70,9 @@ void RunBfs(
     const std::unordered_map<localroute::Id, localroute::Route>& routes,
     const CanvasModel& model,
     const std::unordered_set<localroute::Id>& excluded_ids,
-    const PreserveAlignmentConfig& cfg, PreserveAlignmentChain* chain) {
+    const PreserveAlignmentConfig& cfg,
+    const PreserveAlignmentSolver::AdjacencyLookup& adj_lookup,
+    PreserveAlignmentChain* chain) {
   if (!chain || !cfg.enabled) {
     return;
   }
@@ -62,11 +84,13 @@ void RunBfs(
   };
 
   std::unordered_map<localroute::Id, std::vector<const localroute::Conn*>>
-      adj;
-  for (const auto& kv : conns) {
-    adj[kv.second.src].push_back(&kv.second);
-    if (kv.second.dst != kv.second.src) {
-      adj[kv.second.dst].push_back(&kv.second);
+      fallback_adj;
+  if (!adj_lookup) {
+    for (const auto& kv : conns) {
+      fallback_adj[kv.second.src].push_back(&kv.second);
+      if (kv.second.dst != kv.second.src) {
+        fallback_adj[kv.second.dst].push_back(&kv.second);
+      }
     }
   }
 
@@ -77,6 +101,7 @@ void RunBfs(
   }
 
   const double tol = std::max(0.1, cfg.collinear_tol_world);
+  std::vector<const localroute::Conn*> cur_adj;
   while (!q.empty()) {
     const Node cur = q.front();
     q.pop();
@@ -91,12 +116,26 @@ void RunBfs(
     if (IsPhysicalEntity(model, cur.block_id)) {
       continue;
     }
-    const auto adj_it = adj.find(cur.block_id);
-    if (adj_it == adj.end()) {
-      continue;
+
+    const std::vector<const localroute::Conn*>* adj_list = nullptr;
+    if (adj_lookup) {
+      cur_adj.clear();
+      for (localroute::Id cid : adj_lookup(cur.block_id)) {
+        const auto cit = conns.find(cid);
+        if (cit != conns.end()) {
+          cur_adj.push_back(&cit->second);
+        }
+      }
+      adj_list = &cur_adj;
+    } else {
+      const auto adj_it = fallback_adj.find(cur.block_id);
+      if (adj_it == fallback_adj.end()) {
+        continue;
+      }
+      adj_list = &adj_it->second;
     }
 
-    for (const localroute::Conn* c : adj_it->second) {
+    for (const localroute::Conn* c : *adj_list) {
       if (!c || c->src == c->dst) {
         continue;
       }
@@ -105,7 +144,8 @@ void RunBfs(
           IsPhysicalEntity(model, c->dst, sig)) {
         continue;
       }
-      if (CountSourceFanout(conns, c->src, c->sp) > 1) {
+      if (CountSourceFanoutLocal(conns, fallback_adj, adj_lookup, c->src,
+                                 c->sp) > 1) {
         continue;
       }
 
@@ -188,7 +228,7 @@ PreserveAlignmentChain PreserveAlignmentSolver::ComputeChain(
     const std::unordered_map<localroute::Id, localroute::Route>& routes,
     const CanvasModel& model,
     const std::unordered_set<localroute::Id>& excluded_ids,
-    const PreserveAlignmentConfig& cfg) {
+    const PreserveAlignmentConfig& cfg, AdjacencyLookup adj_lookup) {
   PreserveAlignmentChain chain;
   if (!cfg.enabled || cfg.max_chain_depth <= 0) {
     return chain;
@@ -200,7 +240,7 @@ PreserveAlignmentChain PreserveAlignmentSolver::ComputeChain(
   std::unordered_set<localroute::Id> full_excl = excluded_ids;
   full_excl.insert(primary_id);
   RunBfs({{primary_id, {true, 0}}}, blocks, conns, routes, model, full_excl, cfg,
-         &chain);
+         adj_lookup, &chain);
   return chain;
 }
 
@@ -211,12 +251,13 @@ void PreserveAlignmentSolver::ExpandFromPeer(
     const std::unordered_map<localroute::Id, localroute::Route>& routes,
     const CanvasModel& model,
     const std::unordered_set<localroute::Id>& excluded_ids,
-    const PreserveAlignmentConfig& cfg, PreserveAlignmentChain* chain) {
+    const PreserveAlignmentConfig& cfg, PreserveAlignmentChain* chain,
+    AdjacencyLookup adj_lookup) {
   if (!chain || !cfg.enabled || start_depth >= cfg.max_chain_depth) {
     return;
   }
   RunBfs({{seed_peer_id, {horizontal_axis, start_depth}}}, blocks, conns, routes,
-         model, excluded_ids, cfg, chain);
+         model, excluded_ids, cfg, adj_lookup, chain);
 }
 
 std::vector<std::pair<localroute::Id, localroute::Rect>>

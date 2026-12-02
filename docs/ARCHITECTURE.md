@@ -405,22 +405,26 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
      * **平滑三次缓出拟合动画**：`CanvasWidget` 新增 `AnimateCameraTo(...)` / `SetFitAnimationMs(...)`，桌面端默认启用 `140 ms` 三次缓出（`1 - (1 - t)^3`）视口过渡并在鼠标滚轮/拖拽起手即刻中断以保持零滞后；当 `fit_animation_ms <= 0` 或离屏不可见时自动切换零延迟瞬时贴合以保证测试确定性。
      * **层次浏览器高分屏矢量图标**：`ModelBrowserWidget` 直接复用 `RenderBlockDescriptorIconImage` 为根节点（`ModelReference`）与各级 `Subsystem` 节点生成 `18×14 @2x` HiDPI 矢量图标。
      * **紧凑视口浮层防重叠布局**：重构 `LayoutOverlayWidgets()`，根据底部胶囊控件（`data_badge_pill_`、`perspectives_pill_`）与左侧工具条（`editor_palette_`）动态留白，`HintsPanelWidget` 与 `TraceNavBarWidget` 在 `640×480` 小视口下保持无遮挡零碰撞排布；完善 `QMenu` 分隔线与深色 `QToolTip` 视觉样式。
+   * **万级交互与渲染热路径治理（10k/20k 60+ FPS Fast Paths）**：
+     * **按需局部邻接求解**：`PreserveAlignmentSolver::ComputeChain` / `ExpandFromPeer` 新增可选 `AdjacencyLookup` 回调并配合单次拖拽记忆标志 `preserve_align_computed_`，消除拖拽每帧 `O(V + E)` 邻接表重建与线性扇出全表扫描；`UpdateSplitAndPreconnectPreview` 当模块全部端口已连线时直接跳过 `QueryBlocks`。
+     * **工作台事件与样式节流解耦**：新增结构变更信号 `HierarchyChanged()`，将 `StatusChanged` 与 `ModelBrowserWidget` 全树重建 / 2x 图标光栅化及 `PropertyInspectorWidget` QSS 重算彻底解耦；`UpdateStatusSummary` 对窗口标题与 `QStatusBar` 文本实施变更去重与 80 ms 节流；`FloatingActionBarWidget::Configure` 缓存配置签名避免高频缩放/选区同步销毁重建按钮。
+     * **六层绘制全视口裁剪、合批与静态背景缓存**：`ScreenToWorld` / `WorldToScreen` 改为内联仿射数学；`IsCompiledCustomWire` 与 Layer 2 信号覆盖过滤（`visible_overlay_conns`）消除默认 20k 连线的按值结构体拷贝与双遍全表扫描，且缩放足够时优先走 `route_spatial_index_.Query(vp)`；`low_detail` 低倍视图跳过次像素短线段与 10k `z_order` 排序；`DrawLayer5ScreenOverlays` 先做视口裁剪，在 `zoom >= 0.15` 下以 `QVector<QRectF>` 批量 `drawRects` 替代逐块抗锯齿描边（>256 块跳过外围发光描边），`low_detail` 下跳过逐块重复轮廓（仅留总包围盒与基准角标）；`kRubberBand` / `kZoomBox` / `kCreateAreaBox` 拉框期间将静态 Layers 0–3 缓存在 DPR 感知的 `rubber_band_backdrop_` `QPixmap` 中，实现约 1.7–2.0 ms/帧拉框实时反馈；框选松手连线相交检测同步切换为 `route_spatial_index_.Query(sel_box)`。
 
 ## 7. 万级规模实测性能基线（Release `-O3`，开启 `enable_channel_nudging = true`）
 
-以下为默认 `LazyHananAStarSolver` + `ChannelNudger` 在 10,000 模块 / 20,000 连线（seed 42，含 15% 超长跨度连线，Windows Clang + Ninja Release，默认 `nudge_distance = 12.0`、`max_nudge_distance = 36.0`，2026-11-30 同台 3 轮交替实测中位值与波动区间）基线数据（完整历史 `libavoid` 同台对照记录归档于 Git 标签 `v1-libavoid-baseline`）：
+以下为默认 `LazyHananAStarSolver` + `ChannelNudger` 在 10,000 模块 / 20,000 连线（seed 42，含 15% 超长跨度连线，Windows Clang + Ninja Release，默认 `nudge_distance = 12.0`、`max_nudge_distance = 36.0`，2026-11-30 ~ 2026-12-02 实测）基线数据（完整历史 `libavoid` 同台对照记录归档于 Git 标签 `v1-libavoid-baseline`）：
 
-| 场景（10,000 模块 / 20,000 连线） | 指标 | 实测表现（3 轮中位值 / 区间） |
+| 场景（10,000 模块 / 20,000 连线） | 指标 | 实测表现 |
 | :--- | :--- | :--- |
-| 同步 4 线程全图冷启动（`D_cold`） | 总耗时 / 合法率 | **2629.21 ms**（`2424.36 ~ 2929.25 ms`） / **99.53%**（19,906 Valid, 94 DisplayOnly, 0 Failed） |
-| 同步单长线局部拖拽（`D_drag`，10 帧） | P50 / P99 | **0.6179 ms**（`0.5948 ~ 0.7104 ms`） / **1.3094 ms**（`1.2673 ~ 2.8134 ms`） |
-| 同步单模块拖拽（`A`，200 帧） | P50 / P99 | **0.6975 ms**（`0.6595 ~ 0.8054 ms`） / **3.8733 ms**（`3.6061 ~ 4.0203 ms`，80 calls，reused `684`） |
-| 同步 20 模块框选拖拽（`B20`，200 帧） | P50 / P99 | **3.0049 ms**（`2.8142 ~ 3.1382 ms`） / **5.0469 ms**（`4.0980 ~ 5.6187 ms`，500 calls，reused `8,585`） |
-| 同步 50 模块框选拖拽（`B50`，200 帧） | P50 / P99 | **11.2775 ms**（`10.0288 ~ 11.4654 ms`） / **27.2224 ms**（`22.3077 ~ 27.6585 ms`） |
-| 同步穿插密集连线区（`C`，200 帧） | P50 / P99 | **1.9621 ms**（`1.8456 ~ 2.0783 ms`） / **3.4503 ms**（`3.3997 ~ 3.9996 ms`） |
-| 异步 10k 全图冷启动（`async_full`） | 首次可交互 / 收敛总耗时 | **31.4969 ms**（`26.2963 ~ 32.1660 ms`） / **6458.68 ms**（`6139.41 ~ 6585.86 ms`，99.53% Valid） |
+| 同步 4 线程全图冷启动（`D_cold`） | 总耗时 / 合法率 | **2629.21 ms**（`2424.36 ~ 3741.25 ms`） / **99.53%**（19,906 Valid, 94 DisplayOnly, 0 Failed） |
+| 同步单长线局部拖拽（`D_drag`，10 帧） | P50 / P99 | **0.6179 ms**（`0.5948 ~ 0.9534 ms`） / **1.3094 ms**（`1.2673 ~ 2.8134 ms`） |
+| 同步单模块拖拽（`A`，200 帧） | P50 / P99 | **0.6975 ms**（`0.6595 ~ 0.8820 ms`） / **3.8733 ms**（`3.1608 ~ 4.0694 ms`） |
+| 同步 20 模块框选拖拽（`B20`，200 帧） | P50 / P99 | **3.0049 ms**（`2.8142 ~ 4.0677 ms`） / **5.0469 ms**（`4.0980 ~ 9.7585 ms`） |
+| 同步 50 模块框选拖拽（`B50`，200 帧） | P50 / P99 | **11.2775 ms**（`10.0288 ~ 16.0860 ms`） / **27.2224 ms**（`22.3077 ~ 36.8467 ms`） |
+| 同步穿插密集连线区（`C`，200 帧） | P50 / P99 | **1.9621 ms**（`1.8456 ~ 2.9496 ms`） / **3.4503 ms**（`3.3997 ~ 9.8407 ms`） |
+| 异步 10k 全图冷启动（`async_full`） | 首次可交互 / 收敛总耗时 | **31.4969 ms**（`23.06 ~ 32.17 ms`） / **6458.68 ms**（`6139.41 ~ 6585.86 ms`，99.53% Valid） |
 | 异步交互代理（`owner_A_proxy` / `owner_B20_proxy`） | P99 / 收口（`settled_A` / `B20`） | **0.0758 ms** / **0.1372 ms**（settled **`15.8551 ms`** / **`15.6460 ms`**） |
-| `bench_canvas_smoke`（Sync/Async 10k 离线） | Async Undo / Redo / Fit-All Paint | **1.0999 ms** / **0.5967 ms** / **30.40 ms**（`fit_vis = 3,455 / 8,874`） |
+| `bench_canvas_smoke`（Sync/Async 10k 离线，2026-12-02） | 真实鼠标单块拖拽（Move + Paint）/ 拉框 Drag / 1,296 块松手 / 放大选区重绘 | **`3.17 + 5.46 = 8.62 ms`**（HiDPI **`8.52 ms`**） / **`2.03 ms`**（HiDPI **`1.71 ms`**） / **`1.20 ms`**（HiDPI **`0.57 ms`**） / **`12.52 ms`**（HiDPI **`8.28 ms`**） |
 
 > [!NOTE]
-> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。2026-12-01 ~ 2026-12-02 已完成五阶段工程内核建设与商业化桌面重构全四阶段：Stage 0（`77030ff`）至 Stage 4（`8b84b05`）奠定内核与多物理域/采样率/Port Value 基础；**Phase A**（`2247de5`）落地商业工作台壳层、矢量符号库与 4 页属性检查器；**Phase B**（`eae5182`）完成 `RenderPipeline` / `ViewportCamera` / `ShortcutRegistry` 切换及单体大文件全面拆离；**Phase C**（`2274f05`）落地平滑拟合动画、模型浏览器高分屏图标与紧凑视口浮层防碰撞；**Phase D** 完成 `modules/canvas_widgets/` 静态库与 `apps/canvas_app/` 主桌面入口物理迁移并彻底删除 `qt_demo/` 目录。Phase D 终验实测结果：`check_repo_redlines.py` 输出 `REPO_REDLINES_PASS files=130`，Debug 与 Release `ctest` 均 **53/53 PASS**（Release `9.51 s`），`bench_canvas_smoke` 输出 `SMOKE_PASS`（`async_single_paint_ms = 19.9770 ms`、`async_cold_paint_ms = 16.4937 ms`、`undo_ms = 1.0999 ms`、`redo_ms = 0.5967 ms`），`bench_large_scale local4 10000` 保持 `19,906 Valid / 94 DisplayOnly / 0 Failed`、`D_drag` P50 = `0.8326 ms`、单模块拖拽 `A` P50 = `0.9950 ms`，`async 10000` 下 `owner_A_proxy` P50 = `0.0216 ms`（`settled_A = 15.4631 ms`）、`owner_B20_proxy` P50 = `0.1102 ms`（`settled_B20 = 16.0282 ms`）。
+> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。2026-12-01 ~ 2026-12-02 已完成五阶段工程内核建设与商业化桌面重构全四阶段：Stage 0（`77030ff`）至 Stage 4（`8b84b05`）奠定内核与多物理域/采样率/Port Value 基础；**Phase A**（`2247de5`）落地商业工作台壳层、矢量符号库与 4 页属性检查器；**Phase B**（`eae5182`）完成 `RenderPipeline` / `ViewportCamera` / `ShortcutRegistry` 切换及单体大文件全面拆离；**Phase C**（`2274f05`）落地平滑拟合动画、模型浏览器高分屏图标与紧凑视口浮层防碰撞；**Phase D**（`feb0311`）完成 `modules/canvas_widgets/` 静态库与 `apps/canvas_app/` 主桌面入口物理迁移并彻底删除 `qt_demo/` 目录；随后完成 **10k/20k 交互与渲染热路径专项优化**。最新终验实测结果：Debug 与 Release `ctest` 均 **53/53 PASS**（Release `7.50 s`、Debug `16.40 s`，含 `repo.redlines`、`visual_golden`、`ui_interactions`、`ui_interactions_hidpi`、`canvas.core`），`bench_canvas_smoke`（Sync/Async 10k 离屏 `--hidpi=off / on`）单模块鼠标拖拽每帧合计 **`8.52 ~ 8.62 ms`**、拉框重绘 **`1.71 ~ 2.03 ms`**、1,296 块框选松手 **`0.57 ~ 1.20 ms`**、`undo_ms = 0.61 ~ 0.72 ms`。

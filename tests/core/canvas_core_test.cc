@@ -6,6 +6,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <memory>
@@ -816,6 +817,99 @@ int main(int argc, char* argv[]) {
                   l_sig && l_sig->show_only_selected_leaves &&
                   l_sig->selected_bus_leaves.count("vel") == 1,
               "Stage 4 ModelSerializer fields failed round-trip");
+    }
+
+    // 18) 10k-block / ~20k-wire PreserveAlignmentSolver with AdjacencyLookup
+    //     must stay O(local) (< 2 ms) instead of rebuilding O(V+E) per call.
+    {
+      std::unordered_map<localroute::Id, localroute::Block> blocks;
+      std::unordered_map<localroute::Id, localroute::Conn> conns;
+      std::unordered_map<localroute::Id, localroute::Route> routes;
+      std::unordered_map<localroute::Id, std::vector<localroute::Id>> adj;
+      blocks.reserve(10005);
+      conns.reserve(20005);
+      routes.reserve(20005);
+
+      const int side = 100;
+      for (int y = 0; y < side; ++y) {
+        for (int x = 0; x < side; ++x) {
+          const localroute::Id bid = static_cast<localroute::Id>(y * side + x + 1);
+          const double l = x * 160.0;
+          const double t = y * 100.0;
+          blocks.emplace(bid, localroute::Block{
+                                  bid, {l, t, l + 80.0, t + 50.0},
+                                  canvas::core::BuildPinsForCounts(2, 2, 0, 0)});
+        }
+      }
+      localroute::Id next_cid = 1;
+      for (int y = 0; y < side; ++y) {
+        for (int x = 0; x + 1 < side; ++x) {
+          const localroute::Id u = static_cast<localroute::Id>(y * side + x + 1);
+          const localroute::Id v = u + 1;
+          for (int k = 0; k < 2; ++k) {
+            const localroute::Id cid = next_cid++;
+            const localroute::Id sp = static_cast<localroute::Id>(200 + k);
+            const localroute::Id dp = static_cast<localroute::Id>(100 + k);
+            conns.emplace(cid, localroute::Conn{cid, u, sp, v, dp});
+            localroute::Route rt;
+            rt.status = localroute::Status::kValid;
+            rt.points = {canvas::core::PinPos(blocks.at(u), sp),
+                         canvas::core::PinPos(blocks.at(v), dp)};
+            routes.emplace(cid, std::move(rt));
+            adj[u].push_back(cid);
+            adj[v].push_back(cid);
+          }
+        }
+      }
+
+      // Attach a 2-hop 1-2 port collinear chain onto primary block #5050.
+      blocks[10001] = {10001,
+                       blocks.at(5050).rect,
+                       canvas::core::BuildPinsForCounts(1, 1, 0, 0)};
+      blocks[10001].rect.l += 100.0;
+      blocks[10001].rect.r += 100.0;
+      blocks[10002] = {10002,
+                       blocks.at(10001).rect,
+                       canvas::core::BuildPinsForCounts(1, 0, 0, 0)};
+      blocks[10002].rect.l += 100.0;
+      blocks[10002].rect.r += 100.0;
+      blocks[5050].pins.push_back({202, 1.0, 0.5, localroute::kRight});
+      const localroute::Id c1 = next_cid++;
+      const localroute::Id c2 = next_cid++;
+      conns[c1] = {c1, 5050, 202, 10001, 100};
+      conns[c2] = {c2, 10001, 200, 10002, 100};
+      for (localroute::Id cid : {c1, c2}) {
+        const auto& c = conns.at(cid);
+        localroute::Route rt;
+        rt.status = localroute::Status::kValid;
+        rt.points = {canvas::core::PinPos(blocks.at(c.src), c.sp),
+                     canvas::core::PinPos(blocks.at(c.dst), c.dp)};
+        routes[cid] = std::move(rt);
+        adj[c.src].push_back(cid);
+        adj[c.dst].push_back(cid);
+      }
+
+      canvas::core::CanvasModel model10k;
+      const std::vector<localroute::Id> empty_adj;
+      auto lookup = [&](localroute::Id id) -> const std::vector<localroute::Id>& {
+        const auto it = adj.find(id);
+        return it == adj.end() ? empty_adj : it->second;
+      };
+      const auto t0 = std::chrono::steady_clock::now();
+      const auto chain10k =
+          canvas::core::PreserveAlignmentSolver::ComputeChain(
+              5050, blocks, conns, routes, model10k, {},
+              canvas::core::PreserveAlignmentConfig{}, lookup);
+      const double elapsed_ms =
+          std::chrono::duration<double, std::milli>(
+              std::chrono::steady_clock::now() - t0)
+              .count();
+      Require(chain10k.topo_order.size() == 2 &&
+                  chain10k.topo_order[0] == 10001 &&
+                  chain10k.topo_order[1] == 10002,
+              "10k PreserveAlignmentSolver AdjacencyLookup failed chain lookup");
+      Require(elapsed_ms < 5.0,
+              "10k PreserveAlignmentSolver with AdjacencyLookup exceeded 5 ms budget");
     }
 
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;

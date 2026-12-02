@@ -254,30 +254,28 @@ void CanvasWidget::SetZoom100Percent() {
 }
 
 localroute::Rect CanvasWidget::WorldViewportRect() const {
-  canvas::render::ViewportCamera cam = camera_;
-  cam.SetViewport(static_cast<double>(std::max(1, width())),
-                  static_cast<double>(std::max(1, height())),
-                  std::max(1.0, devicePixelRatioF()));
-  cam.SetZoom(zoom_, interaction_config_.minimum_zoom,
-              interaction_config_.maximum_zoom);
-  cam.SetPan(pan_offset_.x(), pan_offset_.y());
-  return cam.VisibleWorldRect();
+  const double z = std::clamp(zoom_, interaction_config_.minimum_zoom,
+                              interaction_config_.maximum_zoom);
+  const double inv = 1.0 / std::max(z, 1e-6);
+  const double w = static_cast<double>(std::max(1, width()));
+  const double h = static_cast<double>(std::max(1, height()));
+  return localroute::Rect{(-pan_offset_.x()) * inv, (-pan_offset_.y()) * inv,
+                          (w - pan_offset_.x()) * inv,
+                          (h - pan_offset_.y()) * inv};
 }
 
 QPointF CanvasWidget::ScreenToWorld(const QPointF& p) const {
-  canvas::render::ViewportCamera cam = camera_;
-  cam.SetZoom(zoom_, interaction_config_.minimum_zoom,
-              interaction_config_.maximum_zoom);
-  cam.SetPan(pan_offset_.x(), pan_offset_.y());
-  return cam.ScreenToWorld(p);
+  const double z = std::clamp(zoom_, interaction_config_.minimum_zoom,
+                              interaction_config_.maximum_zoom);
+  const double inv = 1.0 / std::max(z, 1e-6);
+  return QPointF((p.x() - pan_offset_.x()) * inv,
+                 (p.y() - pan_offset_.y()) * inv);
 }
 
 QPointF CanvasWidget::WorldToScreen(const QPointF& p) const {
-  canvas::render::ViewportCamera cam = camera_;
-  cam.SetZoom(zoom_, interaction_config_.minimum_zoom,
-              interaction_config_.maximum_zoom);
-  cam.SetPan(pan_offset_.x(), pan_offset_.y());
-  return cam.WorldToScreen(p);
+  const double z = std::clamp(zoom_, interaction_config_.minimum_zoom,
+                              interaction_config_.maximum_zoom);
+  return QPointF(p.x() * z + pan_offset_.x(), p.y() * z + pan_offset_.y());
 }
 
 void CanvasWidget::ZoomAt(const QPointF& screen_anchor, double factor) {

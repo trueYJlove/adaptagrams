@@ -197,12 +197,16 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing) {
   RefreshViewmarksValidity();
   route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
   RecordRouteSample(route_time_ms_);
+  const bool deleted_blocks_any = !cmd.blocks.empty();
   if (!cmd.blocks.empty() || !cmd.conns.empty() ||
       !cmd.dangling_signals.empty() || !cmd.removed_dangling_signals.empty() ||
       !cmd.before_annotations.empty()) {
     PushEditPayload(std::move(cmd), QStringLiteral("Delete Selection"));
   }
   RefreshAfterIncrementalEdit();
+  if (deleted_blocks_any) {
+    emit HierarchyChanged();
+  }
 }
 
 void CanvasWidget::ClearBlockWires(localroute::Id block_id) {

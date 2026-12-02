@@ -129,6 +129,7 @@ MainWindow::MainWindow(int initial_scale,
                        canvas::core::ConfigService* config_service,
                        QWidget* parent)
     : QMainWindow(parent), config_service_(config_service) {
+  status_bar_timer_.start();
   setWindowTitle("Local Orthogonal Router - Block Diagram Workbench");
   resize(1520, 920);
   setDockOptions(QMainWindow::AnimatedDocks | QMainWindow::AllowNestedDocks);
@@ -429,9 +430,11 @@ MainWindow::MainWindow(int initial_scale,
   });
   connect(act_preserve_align_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetPreserveAlignmentEnabled(on);
+    SyncInspectorFromSelection();
   });
   connect(act_nudging_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetEnableChannelNudging(on);
+    SyncInspectorFromSelection();
   });
   connect(act_fallback_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetHighlightFallback(on);
@@ -441,6 +444,7 @@ MainWindow::MainWindow(int initial_scale,
   });
   connect(act_modern_theme_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetModernThemeEnabled(on);
+    SyncInspectorFromSelection();
   });
   connect(act_hud_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetHudVisible(on);
@@ -499,6 +503,10 @@ void MainWindow::ConnectCanvasSignals(CanvasWidget* c) {
           &MainWindow::UpdateStatusSummary);
   connect(c, &CanvasWidget::SelectionChanged, this,
           &MainWindow::SyncInspectorFromSelection);
+  connect(c, &CanvasWidget::HierarchyChanged, this,
+          &MainWindow::RefreshModelBrowser);
+  connect(c, &CanvasWidget::HierarchyChanged, this,
+          &MainWindow::SyncInspectorFromSelection);
   connect(c, &CanvasWidget::BreadcrumbChanged, this,
           &MainWindow::RebuildBreadcrumbBar);
   connect(c, &CanvasWidget::OpenSubsystemInNewTabRequested, this,
@@ -518,6 +526,12 @@ void MainWindow::ConnectCanvasSignals(CanvasWidget* c) {
 }
 
 void MainWindow::RefreshModelBrowser() {
+  if (QObject* src = sender()) {
+    if (auto* cw = qobject_cast<CanvasWidget*>(src);
+        cw && cw != active_canvas()) {
+      return;
+    }
+  }
   CanvasWidget* c = active_canvas();
   if (model_browser_ && c) {
     model_browser_->SetHierarchy(c->BuildHierarchyTreeNodes(),
@@ -619,6 +633,7 @@ void MainWindow::OnModeChanged(int index) {
   const auto m = static_cast<CanvasWidget::RouteMode>(
       mode_combo_->itemData(index).toInt());
   active_canvas()->SetRouteMode(m);
+  SyncInspectorFromSelection();
 }
 
 void MainWindow::OnOpenProjectClicked() {
@@ -693,28 +708,55 @@ void MainWindow::UpdateStatusSummary() {
     }
   }
   CanvasWidget* c = active_canvas();
-  if (undo_btn_) undo_btn_->setEnabled(c->can_undo());
-  if (redo_btn_) redo_btn_->setEnabled(c->can_redo());
-  if (auto_route_btn_) {
-    auto_route_btn_->setEnabled(c->selected_block_count() > 0 ||
-                                c->selected_conn_count() > 0);
+  const bool can_undo = c->can_undo();
+  const bool can_redo = c->can_redo();
+  const bool can_auto_route =
+      (c->selected_block_count() > 0 || c->selected_conn_count() > 0);
+  if (undo_btn_ && can_undo != last_can_undo_) {
+    last_can_undo_ = can_undo;
+    undo_btn_->setEnabled(can_undo);
+  }
+  if (redo_btn_ && can_redo != last_can_redo_) {
+    last_can_redo_ = can_redo;
+    redo_btn_->setEnabled(can_redo);
+  }
+  if (auto_route_btn_ && can_auto_route != last_can_auto_route_) {
+    last_can_auto_route_ = can_auto_route;
+    auto_route_btn_->setEnabled(can_auto_route);
   }
   const int zoom_pct = static_cast<int>(std::lround(c->zoom() * 100.0));
-  if (zoom_label_) zoom_label_->setText(QString("%1%").arg(zoom_pct));
+  if (zoom_label_ && zoom_pct != last_zoom_pct_) {
+    last_zoom_pct_ = zoom_pct;
+    zoom_label_->setText(QString("%1%").arg(zoom_pct));
+  }
   const QString base_title =
       QStringLiteral("Local Orthogonal Router - Block Diagram Workbench");
   const QString dirty_mark =
       c->is_project_dirty() ? QStringLiteral(" *") : QString();
-  setWindowTitle(base_title + dirty_mark);
-  RefreshModelBrowser();
-  SyncInspectorFromSelection();
-  statusBar()->showMessage(
-      QString("缩放 %1% | %2 模块 / %3 连线 | Route %4 ms (P99 %5 ms) | "
-              "Paint %6 ms | Ctrl+. 快速插入 | ? 快捷键提示")
-          .arg(zoom_pct)
-          .arg(c->block_count())
-          .arg(c->conn_count())
-          .arg(c->last_route_ms(), 0, 'f', 3)
-          .arg(c->RouteP99Ms(), 0, 'f', 3)
-          .arg(c->last_paint_ms(), 0, 'f', 3));
+  const QString next_title = base_title + dirty_mark;
+  if (next_title != last_window_title_) {
+    last_window_title_ = next_title;
+    setWindowTitle(next_title);
+  }
+  const unsigned blocks = c->block_count();
+  const unsigned conns = c->conn_count();
+  const bool metrics_changed =
+      (blocks != last_status_blocks_ || conns != last_status_conns_ ||
+       zoom_pct != last_status_zoom_pct_);
+  if (metrics_changed || !status_bar_timer_.isValid() ||
+      status_bar_timer_.elapsed() >= 80) {
+    last_status_blocks_ = blocks;
+    last_status_conns_ = conns;
+    last_status_zoom_pct_ = zoom_pct;
+    status_bar_timer_.restart();
+    statusBar()->showMessage(
+        QString("缩放 %1% | %2 模块 / %3 连线 | Route %4 ms (P99 %5 ms) | "
+                "Paint %6 ms | Ctrl+. 快速插入 | ? 快捷键提示")
+            .arg(zoom_pct)
+            .arg(blocks)
+            .arg(conns)
+            .arg(c->last_route_ms(), 0, 'f', 3)
+            .arg(c->RouteP99Ms(), 0, 'f', 3)
+            .arg(c->last_paint_ms(), 0, 'f', 3));
+  }
 }

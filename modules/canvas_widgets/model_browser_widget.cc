@@ -43,22 +43,28 @@ ModelBrowserWidget::ModelBrowserWidget(QWidget* parent) : QWidget(parent) {
             emit NavigateRequested(block_id, parent_page_id,
                                    QApplication::keyboardModifiers());
           });
+  const auto& reg = canvas::core::BlockRegistry::Default();
+  if (const auto* mdl =
+          reg.FindByTypeId(std::string("builtin.ports.model_reference"))) {
+    root_icon_ = QIcon(QPixmap::fromImage(
+        canvas::render::RenderBlockDescriptorIconImage(*mdl, 18, 14, 2.0)));
+  }
+  if (const auto* sub =
+          reg.FindByTypeId(std::string("builtin.ports.subsystem"))) {
+    sub_icon_ = QIcon(QPixmap::fromImage(
+        canvas::render::RenderBlockDescriptorIconImage(*sub, 18, 14, 2.0)));
+  }
 }
 
 void ModelBrowserWidget::SetHierarchy(
     const std::vector<HierarchyTreeNode>& nodes, localroute::Id active_page_id) {
+  if (nodes == last_nodes_ && active_page_id == last_active_page_id_ &&
+      tree_->topLevelItemCount() > 0) {
+    return;
+  }
+  last_nodes_ = nodes;
+  last_active_page_id_ = active_page_id;
   tree_->clear();
-  const auto& reg = canvas::core::BlockRegistry::Default();
-  QIcon root_icon;
-  if (const auto* mdl = reg.FindByTypeId(std::string("builtin.ports.model_reference"))) {
-    root_icon = QIcon(QPixmap::fromImage(
-        canvas::render::RenderBlockDescriptorIconImage(*mdl, 18, 14, 2.0)));
-  }
-  QIcon sub_icon;
-  if (const auto* sub = reg.FindByTypeId(std::string("builtin.ports.subsystem"))) {
-    sub_icon = QIcon(QPixmap::fromImage(
-        canvas::render::RenderBlockDescriptorIconImage(*sub, 18, 14, 2.0)));
-  }
 
   std::unordered_map<localroute::Id, QTreeWidgetItem*> by_page;
   QTreeWidgetItem* active_item = nullptr;
@@ -71,10 +77,10 @@ void ModelBrowserWidget::SetHierarchy(
       item = new QTreeWidgetItem(by_page[n.parent_page_id]);
     }
     item->setText(0, n.name);
-    if (n.is_root && !root_icon.isNull()) {
-      item->setIcon(0, root_icon);
-    } else if (!sub_icon.isNull()) {
-      item->setIcon(0, sub_icon);
+    if (n.is_root && !root_icon_.isNull()) {
+      item->setIcon(0, root_icon_);
+    } else if (!sub_icon_.isNull()) {
+      item->setIcon(0, sub_icon_);
     }
     item->setData(0, Qt::UserRole, static_cast<qulonglong>(n.block_id));
     item->setData(0, Qt::UserRole + 1,

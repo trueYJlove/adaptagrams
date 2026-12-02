@@ -483,6 +483,10 @@ void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
   route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
   RecordRouteSample(route_time_ms_);
   RefreshAfterIncrementalEdit();
+  if (cmd.kind != EditPayload::Kind::kMoveBlocks &&
+      cmd.kind != EditPayload::Kind::kModifyRoutes) {
+    emit HierarchyChanged();
+  }
 }
 
 void CanvasWidget::RouteAll() {

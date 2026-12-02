@@ -370,6 +370,7 @@ class CanvasWidget : public QWidget {
  signals:
   void StatusChanged();
   void SelectionChanged();
+  void HierarchyChanged();
   void BreadcrumbChanged(const QString& breadcrumb);
   void OpenSubsystemInNewTabRequested(localroute::Id block_id);
   void OpenSubsystemInNewWindowRequested(localroute::Id block_id);
@@ -770,6 +771,7 @@ class CanvasWidget : public QWidget {
   std::unordered_map<localroute::Id, localroute::Rect> preserve_align_blocks_;
   std::unordered_set<localroute::Id> preserve_align_conns_;
   canvas::core::PreserveAlignmentChain preserve_align_chain_;
+  bool preserve_align_computed_ = false;
   SplitTargetPreview split_preview_;
   PreconnectPreview preconnect_preview_;
 
@@ -917,6 +919,15 @@ class CanvasWidget : public QWidget {
   std::string current_page_name_ = "Model";
   bool suppress_context_menu_popup_for_test_ = false;
   int context_menu_trigger_count_ = 0;
+
+  // Static Layer 0-3 backdrop pixmap cache during rubber-band/box drags.
+  QPixmap rubber_band_backdrop_;
+  double backdrop_zoom_ = 0.0;
+  QPointF backdrop_pan_;
+  QSize backdrop_size_;
+  double backdrop_dpr_ = 0.0;
+  bool backdrop_valid_ = false;
+  bool static_backdrop_pass_ = false;
 };
 
 #endif  // LOCALROUTE_QT_DEMO_CANVAS_WIDGET_H_

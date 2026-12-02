@@ -282,6 +282,7 @@ void CanvasWidget::UpdateBlockVisualFromInspector(
   update();
   emit StatusChanged();
   emit SelectionChanged();
+  emit HierarchyChanged();
 }
 
 void CanvasWidget::UpdateSignalVisualFromInspector(
@@ -293,6 +294,7 @@ void CanvasWidget::UpdateSignalVisualFromInspector(
   update();
   emit StatusChanged();
   emit SelectionChanged();
+  emit HierarchyChanged();
 }
 
 void CanvasWidget::RequestPortValueRefresh() {

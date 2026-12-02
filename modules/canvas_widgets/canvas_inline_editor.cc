@@ -468,6 +468,9 @@ void CanvasWidget::CommitInlineEdit() {
   }
   PushEditPayload(std::move(command), QStringLiteral("Edit Text"));
   RefreshAfterIncrementalEdit();
+  if (target == EditPayload::TextTarget::kBlockName) {
+    emit HierarchyChanged();
+  }
 }
 
 void CanvasWidget::CancelInlineEdit() {

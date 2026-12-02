@@ -246,25 +246,65 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
 
   // 3) Selection glow + crisp blue outline + multi-select group bounding box.
   const QColor selection_color = TokenColor(theme_config_.selection);
-  std::vector<localroute::Id> selected_ids(selected_blocks_.begin(),
-                                           selected_blocks_.end());
-  std::sort(selected_ids.begin(), selected_ids.end());
-  QRectF selection_bounds;
+  const localroute::Rect vp = WorldViewportRect();
+  const bool draw_per_block_outline = (zoom_ >= 0.15);
+  double min_l = std::numeric_limits<double>::max();
+  double min_t = std::numeric_limits<double>::max();
+  double max_r = std::numeric_limits<double>::lowest();
+  double max_b = std::numeric_limits<double>::lowest();
   bool have_selection_bounds = false;
-  for (localroute::Id id : selected_ids) {
-    const QRectF block_rect = screen_rect_for_block(id);
-    if (block_rect.isEmpty()) continue;
-    selection_bounds =
-        have_selection_bounds ? selection_bounds.united(block_rect) : block_rect;
-    have_selection_bounds = true;
-    painter->setPen(QPen(TokenColor(theme_config_.selection_glow),
-                         theme_config_.selection_glow_px));
-    painter->setBrush(Qt::NoBrush);
-    painter->drawRect(block_rect.adjusted(-1.0, -1.0, 1.0, 1.0));
-    painter->setPen(QPen(selection_color, theme_config_.selection_outline_px));
-    painter->drawRect(block_rect);
+  QVector<QRectF> outline_rects;
+  QVector<QRectF> glow_rects;
+  if (draw_per_block_outline) {
+    outline_rects.reserve(
+        static_cast<int>(std::min<std::size_t>(selected_blocks_.size(), 1024)));
   }
-  if (selected_ids.size() > 1 && have_selection_bounds) {
+
+  for (localroute::Id id : selected_blocks_) {
+    const auto it = all_blocks.find(id);
+    if (it == all_blocks.end()) continue;
+    const localroute::Rect& wr = it->second.rect;
+    min_l = std::min(min_l, wr.l);
+    min_t = std::min(min_t, wr.t);
+    max_r = std::max(max_r, wr.r);
+    max_b = std::max(max_b, wr.b);
+    have_selection_bounds = true;
+    if (!draw_per_block_outline || !wr.Intersects(vp)) continue;
+
+    const QPointF tl = WorldToScreen(QPointF(wr.l, wr.t));
+    const QPointF br = WorldToScreen(QPointF(wr.r, wr.b));
+    const QRectF block_rect = QRectF(tl, br).normalized();
+    if (block_rect.isEmpty()) continue;
+    outline_rects.append(block_rect);
+  }
+
+  if (!outline_rects.isEmpty()) {
+    painter->setBrush(Qt::NoBrush);
+    if (outline_rects.size() <= 256) {
+      glow_rects.reserve(outline_rects.size());
+      for (const QRectF& r : outline_rects) {
+        glow_rects.append(r.adjusted(-1.0, -1.0, 1.0, 1.0));
+      }
+      painter->setPen(QPen(TokenColor(theme_config_.selection_glow),
+                           theme_config_.selection_glow_px));
+      painter->drawRects(glow_rects);
+      painter->setPen(
+          QPen(selection_color, theme_config_.selection_outline_px));
+      painter->drawRects(outline_rects);
+    } else {
+      painter->setRenderHint(QPainter::Antialiasing, false);
+      painter->setPen(
+          QPen(selection_color, theme_config_.selection_outline_px));
+      painter->drawRects(outline_rects);
+      painter->setRenderHint(QPainter::Antialiasing, true);
+    }
+  }
+
+  if (selected_blocks_.size() > 1 && have_selection_bounds) {
+    const QRectF selection_bounds =
+        QRectF(WorldToScreen(QPointF(min_l, min_t)),
+               WorldToScreen(QPointF(max_r, max_b)))
+            .normalized();
     painter->setPen(QPen(selection_color, 1.0));
     painter->setBrush(Qt::NoBrush);
     painter->drawRect(selection_bounds.adjusted(

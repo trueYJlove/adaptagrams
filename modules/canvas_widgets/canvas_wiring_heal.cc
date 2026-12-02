@@ -248,6 +248,8 @@ void CanvasWidget::FinishBlockDrag() {
     drag_initial_routes_.clear();
     preserve_align_blocks_.clear();
     preserve_align_conns_.clear();
+    preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
+    preserve_align_computed_ = false;
     split_preview_ = SplitTargetPreview{};
     preconnect_preview_ = PreconnectPreview{};
     drag_duplicate_ = false;
@@ -320,6 +322,7 @@ void CanvasWidget::FinishBlockDrag() {
     PushEditPayload(std::move(pending_dup_cmd_),
                     QStringLiteral("Duplicate Blocks"));
     pending_dup_cmd_ = EditPayload{};
+    emit HierarchyChanged();
   } else {
     EditPayload move_cmd;
     move_cmd.kind = EditPayload::Kind::kMoveBlocks;
@@ -385,6 +388,7 @@ void CanvasWidget::FinishBlockDrag() {
   preserve_align_blocks_.clear();
   preserve_align_conns_.clear();
   preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
+  preserve_align_computed_ = false;
   split_preview_ = SplitTargetPreview{};
   preconnect_preview_ = PreconnectPreview{};
   shift_disconnected_conns_.clear();
@@ -642,6 +646,7 @@ void CanvasWidget::FinishBlockResize() {
   preserve_align_blocks_.clear();
   preserve_align_conns_.clear();
   preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
+  preserve_align_computed_ = false;
   setCursor(Qt::ArrowCursor);
   RefreshWorldBounds();
   RefreshAfterIncrementalEdit();

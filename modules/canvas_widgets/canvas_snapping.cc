@@ -12,6 +12,7 @@ void CanvasWidget::ComputePreserveAlignmentBaseline(localroute::Id block_id) {
   preserve_align_blocks_.clear();
   preserve_align_conns_.clear();
   preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
+  preserve_align_computed_ = true;
   if (!interaction_config_.preserve_alignment_enabled) {
     return;
   }
@@ -21,9 +22,13 @@ void CanvasWidget::ComputePreserveAlignmentBaseline(localroute::Id block_id) {
   cfg.max_chain_depth = 6;
   cfg.collinear_tol_world = 1.5;
 
+  auto adj_lookup =
+      [&view](localroute::Id id) -> const std::vector<localroute::Id>& {
+    return view.adjacent_conns(id);
+  };
   preserve_align_chain_ = canvas::core::PreserveAlignmentSolver::ComputeChain(
       block_id, view.all_blocks(), view.all_conns(), view.all_routes(),
-      canvas_model_, {}, cfg);
+      canvas_model_, {}, cfg, adj_lookup);
   for (const auto& kv : preserve_align_chain_.initial_peer_rects) {
     if (drag_initial_rects_.count(kv.first) != 0) {
       continue;
@@ -136,9 +141,13 @@ void CanvasWidget::UpdatePreserveAlignmentMoves(
       preserve_align_chain_.follow_y_axis[peer_id] = straight_h;
 
       std::unordered_set<localroute::Id> excl{primary_id};
+      auto adj_lookup =
+          [&view](localroute::Id id) -> const std::vector<localroute::Id>& {
+        return view.adjacent_conns(id);
+      };
       canvas::core::PreserveAlignmentSolver::ExpandFromPeer(
           peer_id, straight_h, 1, all_blocks, all_conns, view.all_routes(),
-          canvas_model_, excl, cfg, &preserve_align_chain_);
+          canvas_model_, excl, cfg, &preserve_align_chain_, adj_lookup);
 
       preserve_align_blocks_.clear();
       for (const auto& kv : preserve_align_chain_.initial_peer_rects) {
@@ -450,6 +459,16 @@ void CanvasWidget::UpdateSplitAndPreconnectPreview(
   }
 
   // 2) Near-block pre-connect preview (within preconnect_tolerance_px).
+  bool has_unconnected_pin = false;
+  for (const localroute::Pin& mp : blk.pins) {
+    if (!IsPinConnected(bid, mp.id)) {
+      has_unconnected_pin = true;
+      break;
+    }
+  }
+  if (!has_unconnected_pin) {
+    return;
+  }
   const double tol =
       interaction_config_.preconnect_tolerance_px / std::max(zoom_, 0.25);
   const localroute::Rect search_r{raw_rect.l - tol - 16.0,

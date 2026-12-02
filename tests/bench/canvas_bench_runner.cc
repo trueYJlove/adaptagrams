@@ -675,6 +675,112 @@ int main(int argc, char* argv[]) {
       }
     }
 
+    // 10k/20k interactive mouse drag & large marquee selection latency benchmark.
+    double drag10k_avg_move_ms = 0.0;
+    double drag10k_avg_paint_ms = 0.0;
+    double marquee10k_drag_paint_ms = 0.0;
+    double marquee10k_release_ms = 0.0;
+    double marquee10k_overview_paint_ms = 0.0;
+    double marquee10k_zoomed_paint_ms = 0.0;
+    std::size_t marquee10k_selected = 0;
+    {
+      canvas->SetFitAnimationMs(0);
+      canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
+      canvas->LoadTopology(10000);
+      canvas->ZoomToBlock(5000);
+      canvas->render(&scratch);
+      QApplication::processEvents();
+
+      const localroute::Rect r5000 = canvas->router_view().block(5000).rect;
+      const QPointF start_w((r5000.l + r5000.r) * 0.5,
+                            (r5000.t + r5000.b) * 0.5);
+      canvas->StepSmokeMousePress(start_w, Qt::LeftButton);
+      constexpr int kSteps = 20;
+      double sum_move_ms = 0.0;
+      double sum_paint_ms = 0.0;
+      for (int s = 1; s <= kSteps; ++s) {
+        const QPointF p(start_w.x() + s * 4.0, start_w.y() + s * 2.5);
+        const auto m0 = std::chrono::steady_clock::now();
+        canvas->StepSmokeMouseMove(p);
+        const double m_ms =
+            std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - m0)
+                .count();
+        const auto p0 = std::chrono::steady_clock::now();
+        canvas->render(&scratch);
+        const double p_ms =
+            std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - p0)
+                .count();
+        sum_move_ms += m_ms;
+        sum_paint_ms += p_ms;
+      }
+      canvas->StepSmokeMouseRelease(
+          QPointF(start_w.x() + kSteps * 4.0, start_w.y() + kSteps * 2.5),
+          Qt::LeftButton);
+      QApplication::processEvents();
+      drag10k_avg_move_ms = sum_move_ms / kSteps;
+      drag10k_avg_paint_ms = sum_paint_ms / kSteps;
+
+      // Marquee select large subset (~1,296 blocks) on 10k FitAll overview.
+      canvas->ClearSelection();
+      canvas->FitAll();
+      canvas->render(&scratch);
+      QApplication::processEvents();
+      const localroute::Rect r_tl = canvas->router_view().block(0).rect;
+      const localroute::Rect r_br =
+          canvas->router_view().block(35 * top.side + 35).rect;
+      const QPointF box_a(r_tl.l - 25.0, r_tl.t - 25.0);
+      const QPointF box_b(r_br.r + 25.0, r_br.b + 25.0);
+      canvas->StepSmokeMousePress(box_a, Qt::LeftButton);
+      canvas->StepSmokeMouseMove(
+          QPointF((box_a.x() + box_b.x()) * 0.5, (box_a.y() + box_b.y()) * 0.5));
+      canvas->render(&scratch);  // Warm static backdrop cache on first frame.
+      double sum_rb_paint_ms = 0.0;
+      constexpr int kRbSteps = 10;
+      for (int s = 1; s <= kRbSteps; ++s) {
+        const double t = 0.5 + 0.5 * (static_cast<double>(s) / kRbSteps);
+        const QPointF cur(box_a.x() + (box_b.x() - box_a.x()) * t,
+                          box_a.y() + (box_b.y() - box_a.y()) * t);
+        canvas->StepSmokeMouseMove(cur);
+        const auto rp0 = std::chrono::steady_clock::now();
+        canvas->render(&scratch);
+        sum_rb_paint_ms +=
+            std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - rp0)
+                .count();
+      }
+      marquee10k_drag_paint_ms = sum_rb_paint_ms / kRbSteps;
+
+      const auto rel0 = std::chrono::steady_clock::now();
+      canvas->StepSmokeMouseRelease(box_b, Qt::LeftButton);
+      marquee10k_release_ms =
+          std::chrono::duration<double, std::milli>(
+              std::chrono::steady_clock::now() - rel0)
+              .count();
+      QApplication::processEvents();
+      marquee10k_selected = canvas->selected_block_count();
+      if (marquee10k_selected < 500) {
+        throw std::runtime_error(
+            "smoke 10k marquee benchmark selected fewer than 500 blocks");
+      }
+      const auto ov0 = std::chrono::steady_clock::now();
+      canvas->render(&scratch);
+      marquee10k_overview_paint_ms =
+          std::chrono::duration<double, std::milli>(
+              std::chrono::steady_clock::now() - ov0)
+              .count();
+
+      // Zoom into mid/high detail with that huge selection still active.
+      canvas->ZoomToBlock(2525);
+      const auto zp0 = std::chrono::steady_clock::now();
+      canvas->render(&scratch);
+      marquee10k_zoomed_paint_ms =
+          std::chrono::duration<double, std::milli>(
+              std::chrono::steady_clock::now() - zp0)
+              .count();
+    }
+
     const std::string summary =
         std::string("SMOKE_PASS async_cold_route_ms=") +
         std::to_string(async_cold_route_ms) +
@@ -694,6 +800,16 @@ int main(int argc, char* argv[]) {
         " fit_all_paint_ms=" + std::to_string(fit_all_paint_ms) +
         " fit_vis=" + std::to_string(fit_vis_blocks) + "/" +
         std::to_string(fit_vis_conns) +
+        " drag10k_move_ms=" + std::to_string(drag10k_avg_move_ms) +
+        " drag10k_paint_ms=" + std::to_string(drag10k_avg_paint_ms) +
+        " marquee10k_drag_paint_ms=" +
+        std::to_string(marquee10k_drag_paint_ms) +
+        " marquee10k_sel=" + std::to_string(marquee10k_selected) +
+        " marquee10k_rel_ms=" + std::to_string(marquee10k_release_ms) +
+        " marquee10k_ov_paint_ms=" +
+        std::to_string(marquee10k_overview_paint_ms) +
+        " marquee10k_zoom_paint_ms=" +
+        std::to_string(marquee10k_zoomed_paint_ms) +
         " custom_wire1_pts=" + std::to_string(cw1) +
         " custom_wire2_pts=" + std::to_string(cw2) +
         " preset_bundle_min_gap=" + std::to_string(bundle_min_gap) +

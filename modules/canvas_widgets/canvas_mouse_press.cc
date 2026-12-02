@@ -453,6 +453,10 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     selected_blocks_.insert(resize_id);
     reference_block_id_ = resize_id;
     drag_kind_ = DragKind::kResizeBlock;
+    preserve_align_blocks_.clear();
+    preserve_align_conns_.clear();
+    preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
+    preserve_align_computed_ = false;
     if (!space_pressed_) {
       ComputePreserveAlignmentBaseline(resize_id);
       std::unordered_set<localroute::Id> seen_resize_conns;

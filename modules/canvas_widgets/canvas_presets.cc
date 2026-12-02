@@ -109,6 +109,7 @@ void CanvasWidget::InstallInitialRouter(
   update();
   emit StatusChanged();
   emit SelectionChanged();
+  emit HierarchyChanged();
 }
 
 void CanvasWidget::ResetCanvasStateForLoad() {
@@ -422,6 +423,7 @@ void CanvasWidget::LoadPresetModelingShowcase() {
   RefreshWorldBounds();
   FitAll();
   update();
+  emit HierarchyChanged();
 }
 
 void CanvasWidget::SetRouteMode(RouteMode new_mode) {

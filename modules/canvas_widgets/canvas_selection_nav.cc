@@ -204,15 +204,17 @@ std::vector<HierarchyTreeNode> CanvasWidget::BuildHierarchyTreeNodes() const {
       router_ptr = it->second->router.get();
     }
     std::vector<std::pair<localroute::Id, QString>> children;
-    for (const auto& kv : router_ptr->all_blocks()) {
-      const CanvasBlockState* vis = model_ptr->FindBlock(kv.first);
-      if (!vis) continue;
-      if (vis->shape == BlockShape::kSubsystem ||
-          vis->shape == BlockShape::kModelReference) {
-        children.emplace_back(
-            kv.first,
-            QString::fromUtf8(vis->name.data(), static_cast<int>(vis->name.size())));
+    const auto& router_blocks = router_ptr->all_blocks();
+    for (const auto& kv : model_ptr->blocks()) {
+      const CanvasBlockState& vis = kv.second;
+      if (vis.shape != BlockShape::kSubsystem &&
+          vis.shape != BlockShape::kModelReference) {
+        continue;
       }
+      if (!router_blocks.count(kv.first)) continue;
+      children.emplace_back(
+          kv.first,
+          QString::fromUtf8(vis.name.data(), static_cast<int>(vis.name.size())));
     }
     std::sort(children.begin(), children.end(),
               [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -366,5 +368,7 @@ bool CanvasWidget::LoadProjectFile(const QString& path, std::string* error) {
   }
   emit BreadcrumbChanged(BuildBreadcrumb());
   emit StatusChanged();
+  emit SelectionChanged();
+  emit HierarchyChanged();
   return true;
 }

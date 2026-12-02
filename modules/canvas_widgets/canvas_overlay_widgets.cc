@@ -431,8 +431,21 @@ void FloatingActionBarWidget::Configure(TargetKind kind, bool expanded,
                                         bool is_commented, bool is_name_shown,
                                         bool is_bus_element, bool bus_compact,
                                         bool is_logged) {
+  if (configured_ && kind_ == kind && expanded_ == expanded &&
+      last_is_commented_ == is_commented &&
+      last_is_name_shown_ == is_name_shown &&
+      last_is_bus_element_ == is_bus_element &&
+      last_bus_compact_ == bus_compact && last_is_logged_ == is_logged) {
+    return;
+  }
+  configured_ = true;
   kind_ = kind;
   expanded_ = expanded;
+  last_is_commented_ = is_commented;
+  last_is_name_shown_ = is_name_shown;
+  last_is_bus_element_ = is_bus_element;
+  last_bus_compact_ = bus_compact;
+  last_is_logged_ = is_logged;
   auto* layout = qobject_cast<QHBoxLayout*>(buttons_host_->layout());
   for (QToolButton* b : action_buttons_) {
     if (layout) layout->removeWidget(b);

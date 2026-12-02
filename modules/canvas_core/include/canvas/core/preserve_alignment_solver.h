@@ -1,6 +1,7 @@
 #ifndef LOCALROUTE_CANVAS_CORE_PRESERVE_ALIGNMENT_SOLVER_H_
 #define LOCALROUTE_CANVAS_CORE_PRESERVE_ALIGNMENT_SOLVER_H_
 
+#include <functional>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -30,6 +31,9 @@ struct PreserveAlignmentChain {
 /// block (or along an explicit axis).
 class PreserveAlignmentSolver {
  public:
+  using AdjacencyLookup =
+      std::function<const std::vector<localroute::Id>&(localroute::Id)>;
+
   static PreserveAlignmentChain ComputeChain(
       localroute::Id primary_id,
       const std::unordered_map<localroute::Id, localroute::Block>& blocks,
@@ -37,7 +41,8 @@ class PreserveAlignmentSolver {
       const std::unordered_map<localroute::Id, localroute::Route>& routes,
       const CanvasModel& model,
       const std::unordered_set<localroute::Id>& excluded_ids,
-      const PreserveAlignmentConfig& cfg = PreserveAlignmentConfig{});
+      const PreserveAlignmentConfig& cfg = PreserveAlignmentConfig{},
+      AdjacencyLookup adj_lookup = nullptr);
 
   /// Continues BFS expansion from an already-latched 1-2 port peer block along
   /// a fixed axis when a wire straightens dynamically mid-drag.
@@ -48,7 +53,8 @@ class PreserveAlignmentSolver {
       const std::unordered_map<localroute::Id, localroute::Route>& routes,
       const CanvasModel& model,
       const std::unordered_set<localroute::Id>& excluded_ids,
-      const PreserveAlignmentConfig& cfg, PreserveAlignmentChain* chain);
+      const PreserveAlignmentConfig& cfg, PreserveAlignmentChain* chain,
+      AdjacencyLookup adj_lookup = nullptr);
 
   static std::vector<std::pair<localroute::Id, localroute::Rect>> ComputeMoves(
       double dx, double dy, const PreserveAlignmentChain& chain);

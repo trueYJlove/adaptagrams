@@ -102,20 +102,29 @@ void CanvasWidget::SyncActionBarOverlay() {
   }
   const auto& view = ActiveView();
   if (!selected_blocks_.empty()) {
-    QRectF bounds;
+    const auto& blocks = view.all_blocks();
+    double min_l = std::numeric_limits<double>::max();
+    double min_t = std::numeric_limits<double>::max();
+    double max_r = std::numeric_limits<double>::lowest();
+    double max_b = std::numeric_limits<double>::lowest();
     bool ok = false;
     for (localroute::Id id : selected_blocks_) {
-      const auto it = view.all_blocks().find(id);
-      if (it == view.all_blocks().end()) continue;
-      const QRectF r(WorldToScreen(QPointF(it->second.rect.l, it->second.rect.t)),
-                     WorldToScreen(QPointF(it->second.rect.r, it->second.rect.b)));
-      bounds = ok ? bounds.united(r.normalized()) : r.normalized();
+      const auto it = blocks.find(id);
+      if (it == blocks.end()) continue;
+      min_l = std::min(min_l, it->second.rect.l);
+      min_t = std::min(min_t, it->second.rect.t);
+      max_r = std::max(max_r, it->second.rect.r);
+      max_b = std::max(max_b, it->second.rect.b);
       ok = true;
     }
     if (!ok) {
       action_bar_->hide();
       return;
     }
+    const QRectF bounds =
+        QRectF(WorldToScreen(QPointF(min_l, min_t)),
+               WorldToScreen(QPointF(max_r, max_b)))
+            .normalized();
     if (selected_blocks_.size() == 1) {
       const localroute::Id bid = *selected_blocks_.begin();
       const CanvasBlockState* vis = canvas_model_.FindBlock(bid);

@@ -4,6 +4,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDockWidget>
+#include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMainWindow>
@@ -65,6 +66,15 @@ class MainWindow : public QMainWindow {
   QWidget* explorer_bar_ = nullptr;
   QHBoxLayout* breadcrumb_layout_ = nullptr;
   QString current_project_path_;
+  QString last_window_title_;
+  int last_zoom_pct_ = -1;
+  bool last_can_undo_ = false;
+  bool last_can_redo_ = false;
+  bool last_can_auto_route_ = false;
+  QElapsedTimer status_bar_timer_;
+  unsigned last_status_blocks_ = 0;
+  unsigned last_status_conns_ = 0;
+  int last_status_zoom_pct_ = -1;
 
   QComboBox* scale_combo_ = nullptr;
   QComboBox* mode_combo_ = nullptr;

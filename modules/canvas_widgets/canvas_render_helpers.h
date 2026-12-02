@@ -92,6 +92,7 @@ struct Layer2RenderState {
   std::array<std::vector<QPainterPath>, 6> hop_paths;
   std::vector<localroute::Point> normal_solder_joints;
   std::vector<localroute::Point> hi_solder_joints;
+  std::vector<localroute::Id> visible_overlay_conns;
 };
 
 #endif  // LOCALROUTE_QT_DEMO_CANVAS_RENDER_HELPERS_H_

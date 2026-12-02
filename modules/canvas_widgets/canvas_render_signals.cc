@@ -267,11 +267,23 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
                 rit->second.status == localroute::Status::kDisplayOnly)
                    ? warn_bucket
                    : fallback_bucket);
+    if (st->low_detail) {
+      const double min_seg_world = 0.75 * inv_zoom;
+      QVector<QLineF>* dst = bucket_lines(bucket);
+      for (std::size_t j = 1; j < pts.size(); ++j) {
+        if (std::abs(pts[j].x - pts[j - 1].x) +
+                std::abs(pts[j].y - pts[j - 1].y) <
+            min_seg_world) {
+          continue;
+        }
+        append_clipped(dst, pts[j - 1], pts[j]);
+      }
+      return;
+    }
     record_arrow(bucket, cid, pts);
     const auto cit = all_conns.find(cid);
     if (cit == all_conns.end()) return;
     const bool drawn_custom_later =
-        !st->low_detail &&
         IsCompiledCustomWire(canvas_model_, all_conns, cid,
                              compilation_visual_preview_enabled_) &&
         rit->second.status == localroute::Status::kValid;
@@ -288,21 +300,66 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     }
   };
 
-  for (const auto& entry : route_cache_) {
-    if (highlighted_conns_.count(entry.id)) {
-      top_highlight.push_back(entry.id);
-      if (st->draw_solder && entry.bounds.Intersects(vp)) {
-        visible_conn_ids.push_back(entry.id);
-      }
-      continue;
+  auto maybe_record_overlay = [&](localroute::Id cid) {
+    if (st->low_detail) return;
+    if (compilation_visual_preview_enabled_) {
+      st->visible_overlay_conns.push_back(cid);
+      return;
     }
-    if (!entry.bounds.Intersects(vp)) continue;
+    if (SourceBlockFgColor(canvas_model_, all_conns, cid).isValid()) {
+      st->visible_overlay_conns.push_back(cid);
+      return;
+    }
+    if (const CanvasSignalState* raw = canvas_model_.FindSignal(cid)) {
+      if (raw->is_diagonal_manual || raw->type != SignalType::kScalar ||
+          (raw->visible_name && !raw->name.empty())) {
+        st->visible_overlay_conns.push_back(cid);
+      }
+    }
+  };
+
+  auto handle_normal_entry = [&](const CachedRoute& entry) {
+    if (!entry.bounds.Intersects(vp)) return;
+    if (st->low_detail && (entry.bounds.r - entry.bounds.l) < 0.5 * inv_zoom &&
+        (entry.bounds.b - entry.bounds.t) < 0.5 * inv_zoom) {
+      return;
+    }
     ++st->drawn_conns;
     if (st->draw_solder) visible_conn_ids.push_back(entry.id);
     if (entry.status == localroute::Status::kPending) {
       append_pending_wire(entry.id, 6, &render_pending_segs_);
     } else {
       process_routed_conn(entry.id, 0, 4, 1);
+      maybe_record_overlay(entry.id);
+    }
+  };
+
+  if (route_cache_.size() > 1024 && zoom_ >= 0.20) {
+    const std::vector<localroute::Id> spatial_cids = route_spatial_index_.Query(vp);
+    for (localroute::Id cid : spatial_cids) {
+      if (highlighted_conns_.count(cid)) continue;
+      const auto idx_it = route_cache_index_.find(cid);
+      if (idx_it == route_cache_index_.end()) continue;
+      handle_normal_entry(route_cache_[idx_it->second]);
+    }
+    for (localroute::Id cid : highlighted_conns_) {
+      const auto idx_it = route_cache_index_.find(cid);
+      if (idx_it == route_cache_index_.end()) continue;
+      top_highlight.push_back(cid);
+      if (st->draw_solder && route_cache_[idx_it->second].bounds.Intersects(vp)) {
+        visible_conn_ids.push_back(cid);
+      }
+    }
+  } else {
+    for (const auto& entry : route_cache_) {
+      if (highlighted_conns_.count(entry.id)) {
+        top_highlight.push_back(entry.id);
+        if (st->draw_solder && entry.bounds.Intersects(vp)) {
+          visible_conn_ids.push_back(entry.id);
+        }
+        continue;
+      }
+      handle_normal_entry(entry);
     }
   }
 
@@ -315,6 +372,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
       append_pending_wire(cid, 2, &render_hi_pending_segs_);
     } else {
       process_routed_conn(cid, 2, 5, 3);
+      maybe_record_overlay(cid);
     }
   }
 

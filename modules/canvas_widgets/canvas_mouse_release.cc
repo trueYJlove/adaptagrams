@@ -356,7 +356,10 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
         const auto& routes = view.all_routes();
         bool any_wire_hit = false;
         if (!marquee_additive_) selected_dangling_ids_.clear();
-        for (const auto& entry : route_cache_) {
+        for (localroute::Id cid : route_spatial_index_.Query(sel_box)) {
+          const auto idx_it = route_cache_index_.find(cid);
+          if (idx_it == route_cache_index_.end()) continue;
+          const CachedRoute& entry = route_cache_[idx_it->second];
           if (!entry.bounds.Intersects(sel_box)) continue;
           bool hit_wire = false;
           const auto rit = routes.find(entry.id);

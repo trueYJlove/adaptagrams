@@ -225,12 +225,19 @@ bool IsCompiledCustomWire(
     const CanvasModel& model,
     const std::unordered_map<localroute::Id, localroute::Conn>& all_conns,
     localroute::Id cid, bool compilation_preview) {
-  const CanvasSignalState s =
-      ResolveRenderSignal(model, cid, compilation_preview);
-  if (s.is_diagonal_manual) return true;
+  const CanvasSignalState* s = model.FindSignal(cid);
+  if (s && s->is_diagonal_manual) return true;
   if (SourceBlockFgColor(model, all_conns, cid).isValid()) return true;
   if (!compilation_preview) return false;
-  return s.type != SignalType::kScalar;
+  if (s) {
+    if (s->type != SignalType::kScalar) return true;
+    if (s->domain != PhysicalDomain::kNone || !s->sample_time.empty() ||
+        s->logged || s->test_point ||
+        s->breakpoint != BreakpointState::kNone) {
+      return false;
+    }
+  }
+  return static_cast<SignalType>(cid % 8) != SignalType::kScalar;
 }
 
 }  // namespace canvas_render_internal
@@ -272,12 +279,14 @@ void CanvasWidget::InitRenderPipeline() {
       "CanvasPreviewPass", 4,
       [this, apply_world](QPainter& p,
                           const canvas::render::RenderSceneSnapshot& scene) {
+        if (static_backdrop_pass_) return;
         apply_world(p, scene);
         DrawLayer4Previews(&p);
       }));
   render_pipeline_.AddPass(std::make_unique<canvas::render::CallbackRenderPass>(
       "CanvasScreenOverlayPass", 5,
       [this](QPainter& p, const canvas::render::RenderSceneSnapshot&) {
+        if (static_backdrop_pass_) return;
         DrawLayer5ScreenOverlays(&p);
         if (hud_visible_) {
           DrawHud(&p);
@@ -543,7 +552,54 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
   scene.simulation_visual_preview_enabled = simulation_visual_preview_enabled_;
 
   QPainter painter(this);
-  render_pipeline_.RenderFrame(painter, scene);
+  const bool use_backdrop = (drag_kind_ == DragKind::kRubberBand ||
+                             drag_kind_ == DragKind::kZoomBox ||
+                             drag_kind_ == DragKind::kCreateAreaBox) &&
+                            !async_timer_.isActive();
+  if (!use_backdrop) {
+    if (backdrop_valid_) {
+      rubber_band_backdrop_ = QPixmap();
+      backdrop_valid_ = false;
+    }
+    render_pipeline_.RenderFrame(painter, scene);
+  } else {
+    const double dpr = std::max(1.0, devicePixelRatioF());
+    const bool need_rebuild =
+        !backdrop_valid_ || backdrop_size_ != size() ||
+        std::abs(backdrop_dpr_ - dpr) > 1e-4 ||
+        std::abs(backdrop_zoom_ - zoom_) > 1e-9 ||
+        (backdrop_pan_ - pan_offset_).manhattanLength() > 1e-6;
+    if (need_rebuild) {
+      const int pw =
+          std::max(1, static_cast<int>(std::lround(width() * dpr)));
+      const int ph =
+          std::max(1, static_cast<int>(std::lround(height() * dpr)));
+      if (rubber_band_backdrop_.size() != QSize(pw, ph) ||
+          std::abs(rubber_band_backdrop_.devicePixelRatioF() - dpr) > 1e-4) {
+        rubber_band_backdrop_ = QPixmap(pw, ph);
+        rubber_band_backdrop_.setDevicePixelRatio(dpr);
+      }
+      QPainter bp(&rubber_band_backdrop_);
+      static_backdrop_pass_ = true;
+      render_pipeline_.RenderFrame(bp, scene);
+      static_backdrop_pass_ = false;
+      backdrop_zoom_ = zoom_;
+      backdrop_pan_ = pan_offset_;
+      backdrop_size_ = size();
+      backdrop_dpr_ = dpr;
+      backdrop_valid_ = true;
+    }
+    painter.drawPixmap(0, 0, rubber_band_backdrop_);
+    painter.save();
+    painter.translate(scene.camera.pan_x(), scene.camera.pan_y());
+    painter.scale(scene.camera.zoom(), scene.camera.zoom());
+    DrawLayer4Previews(&painter);
+    painter.restore();
+    DrawLayer5ScreenOverlays(&painter);
+    if (hud_visible_) {
+      DrawHud(&painter);
+    }
+  }
   paint_time_ms_ = static_cast<double>(paint_timer.nsecsElapsed()) / 1e6;
 }
 

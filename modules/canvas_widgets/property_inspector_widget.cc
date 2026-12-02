@@ -559,37 +559,57 @@ void PropertyInspectorWidget::RefreshColorButton(QPushButton* btn,
                                                    const QString& empty_label) {
   if (!btn) return;
   if (argb == 0) {
-    btn->setText(empty_label);
-    btn->setStyleSheet(QString{});
+    if (btn->text() != empty_label) {
+      btn->setText(empty_label);
+    }
+    if (!btn->styleSheet().isEmpty()) {
+      btn->setStyleSheet(QString{});
+    }
     return;
   }
   const QColor c = QColor::fromRgba(static_cast<QRgb>(argb));
   const QString txt_col = c.lightness() < 128 ? QStringLiteral("#ffffff")
                                               : QStringLiteral("#0f172a");
-  btn->setText(c.name().toUpper());
-  btn->setStyleSheet(
-      QString("background: %1; color: %2; font-weight: 600;").arg(c.name(), txt_col));
+  const QString next_text = c.name().toUpper();
+  const QString next_style =
+      QString("background: %1; color: %2; font-weight: 600;").arg(c.name(), txt_col);
+  if (btn->text() != next_text) {
+    btn->setText(next_text);
+  }
+  if (btn->styleSheet() != next_style) {
+    btn->setStyleSheet(next_style);
+  }
 }
 
 void PropertyInspectorWidget::UpdateParamEvalBadge(const QString& text) {
   if (!blk_eval_label_) return;
   const QString trimmed = text.trimmed();
   if (trimmed.isEmpty()) {
-    blk_eval_label_->setText(QStringLiteral("-"));
+    if (blk_eval_label_->text() != QStringLiteral("-")) {
+      blk_eval_label_->setText(QStringLiteral("-"));
+    }
     return;
   }
   auto eval = canvas_ ? canvas_->symbol_evaluator() : nullptr;
   if (!eval) {
-    blk_eval_label_->setText(QStringLiteral("-"));
+    if (blk_eval_label_->text() != QStringLiteral("-")) {
+      blk_eval_label_->setText(QStringLiteral("-"));
+    }
     return;
   }
   const auto res = eval->Evaluate(trimmed.toStdString());
+  const QString ok_style = QStringLiteral("color: #0369a1; font-size: 11px;");
+  const QString err_style = QStringLiteral("color: #64748b; font-size: 11px;");
   if (res.ok) {
-    blk_eval_label_->setStyleSheet(QStringLiteral("color: #0369a1; font-size: 11px;"));
+    if (blk_eval_label_->styleSheet() != ok_style) {
+      blk_eval_label_->setStyleSheet(ok_style);
+    }
     blk_eval_label_->setText(
         QString("= %1").arg(QString::fromStdString(res.display_text)));
   } else {
-    blk_eval_label_->setStyleSheet(QStringLiteral("color: #64748b; font-size: 11px;"));
+    if (blk_eval_label_->styleSheet() != err_style) {
+      blk_eval_label_->setStyleSheet(err_style);
+    }
     blk_eval_label_->setText(QString::fromStdString(res.error));
   }
 }

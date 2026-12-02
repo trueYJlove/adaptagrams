@@ -395,6 +395,8 @@ void CanvasWidget::CancelActiveDrag() {
       resize_initial_pins_.clear();
       preserve_align_blocks_.clear();
       preserve_align_conns_.clear();
+      preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
+      preserve_align_computed_ = false;
       RefreshWorldBounds();
       RefreshAfterIncrementalEdit();
       return;
@@ -406,6 +408,8 @@ void CanvasWidget::CancelActiveDrag() {
         drag_initial_routes_.clear();
         preserve_align_blocks_.clear();
         preserve_align_conns_.clear();
+        preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
+        preserve_align_computed_ = false;
         drag_duplicate_ = false;
         dup_prev_selected_blocks_.clear();
         update();
@@ -426,6 +430,8 @@ void CanvasWidget::CancelActiveDrag() {
         drag_initial_routes_.clear();
         preserve_align_blocks_.clear();
         preserve_align_conns_.clear();
+        preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
+        preserve_align_computed_ = false;
         drag_duplicate_ = false;
         selected_blocks_ = std::move(dup_prev_selected_blocks_);
         dup_prev_selected_blocks_.clear();
@@ -446,6 +452,8 @@ void CanvasWidget::CancelActiveDrag() {
       drag_initial_rects_.clear();
       preserve_align_blocks_.clear();
       preserve_align_conns_.clear();
+      preserve_align_chain_ = canvas::core::PreserveAlignmentChain{};
+      preserve_align_computed_ = false;
       split_preview_ = SplitTargetPreview{};
       preconnect_preview_ = PreconnectPreview{};
       ApplyBlockMovesDelta(restore_moves);

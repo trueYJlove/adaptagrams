@@ -521,21 +521,28 @@ bool CanvasWidget::HitTestMultiSelectBorder(const QPointF& screen_pos) const {
     return false;
   }
   const auto& blocks = ActiveView().all_blocks();
-  QRectF bounds;
+  double min_l = std::numeric_limits<double>::max();
+  double min_t = std::numeric_limits<double>::max();
+  double max_r = std::numeric_limits<double>::lowest();
+  double max_b = std::numeric_limits<double>::lowest();
   bool initialized = false;
   for (localroute::Id id : selected_blocks_) {
     const auto it = blocks.find(id);
     if (it == blocks.end()) {
       continue;
     }
-    const QRectF r(WorldToScreen(QPointF(it->second.rect.l, it->second.rect.t)),
-                   WorldToScreen(QPointF(it->second.rect.r, it->second.rect.b)));
-    bounds = initialized ? bounds.united(r.normalized()) : r.normalized();
+    min_l = std::min(min_l, it->second.rect.l);
+    min_t = std::min(min_t, it->second.rect.t);
+    max_r = std::max(max_r, it->second.rect.r);
+    max_b = std::max(max_b, it->second.rect.b);
     initialized = true;
   }
   if (!initialized) {
     return false;
   }
+  const QRectF bounds = QRectF(WorldToScreen(QPointF(min_l, min_t)),
+                               WorldToScreen(QPointF(max_r, max_b)))
+                            .normalized();
   const QRectF outer =
       bounds.adjusted(-ThemeTokens::kMultiBoxOutsetPx - 4.0,
                       -ThemeTokens::kMultiBoxOutsetPx - 4.0,

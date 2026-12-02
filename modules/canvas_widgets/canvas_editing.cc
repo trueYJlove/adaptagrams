@@ -106,6 +106,7 @@ localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
   RecordRouteSample(route_time_ms_);
   PushEditPayload(std::move(cmd), QStringLiteral("Add Block"));
   RefreshAfterIncrementalEdit();
+  emit HierarchyChanged();
   return new_id;
 }
 
@@ -267,6 +268,7 @@ void CanvasWidget::PasteSelection() {
           : *std::max_element(selected_blocks_.begin(), selected_blocks_.end());
   PushEditPayload(std::move(command), QStringLiteral("Paste"));
   RefreshAfterIncrementalEdit();
+  emit HierarchyChanged();
 }
 
 void CanvasWidget::SelectAll() {
@@ -642,6 +644,7 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   reference_block_id_ = sub_id;
   undo_stack_->endMacro();
   RefreshAfterIncrementalEdit();
+  emit HierarchyChanged();
 }
 
 bool CanvasWidget::GetSelectedBlockPorts(localroute::Id* block_id, int* left,

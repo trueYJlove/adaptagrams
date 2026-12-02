@@ -205,6 +205,12 @@ class FloatingActionBarWidget final : public QFrame {
  private:
   TargetKind kind_ = TargetKind::kNone;
   bool expanded_ = false;
+  bool configured_ = false;
+  bool last_is_commented_ = false;
+  bool last_is_name_shown_ = false;
+  bool last_is_bus_element_ = false;
+  bool last_bus_compact_ = false;
+  bool last_is_logged_ = false;
   QToolButton* ellipsis_btn_ = nullptr;
   QWidget* buttons_host_ = nullptr;
   QTimer* expand_timer_ = nullptr;
