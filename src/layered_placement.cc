@@ -1,0 +1,948 @@
+#include "layered_layout_internal.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <queue>
+#include <tuple>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace localroute {
+namespace layered_detail {
+namespace {
+
+class FenwickTree {
+ public:
+  explicit FenwickTree(std::size_t n) : bit_(n + 1, 0) {}
+
+  void Add(std::size_t idx_1based, std::size_t delta) {
+    for (std::size_t i = idx_1based; i < bit_.size(); i += i & (~i + 1)) {
+      bit_[i] += delta;
+    }
+  }
+
+  std::size_t Query(std::size_t idx_1based) const {
+    std::size_t sum = 0;
+    for (std::size_t i = idx_1based; i > 0; i -= i & (~i + 1)) {
+      sum += bit_[i];
+    }
+    return sum;
+  }
+
+ private:
+  std::vector<std::size_t> bit_;
+};
+
+// Maps E/W/N/S port positions into a collision-free virtual Y sort key on
+// [~ -0.45 .. +0.45] around the node center order, keeping North ports above
+// E/W ports and South ports below E/W ports, with distinct North/South X
+// positions strictly separated.
+double ComputePortOrderBias(int ns_side, double pin_x, double pin_y,
+                            bool exiting_to_right) {
+  if (ns_side < 0) {
+    const double x_key = exiting_to_right ? (1.0 - pin_x) : pin_x;
+    return -0.25 - 0.2 * std::clamp(x_key, 0.0, 1.0);
+  }
+  if (ns_side > 0) {
+    const double x_key = exiting_to_right ? (1.0 - pin_x) : pin_x;
+    return 0.25 + 0.2 * std::clamp(x_key, 0.0, 1.0);
+  }
+  return 0.2 * (std::clamp(pin_y, 0.0, 1.0) - 0.5);
+}
+
+double ComputePortLocalSortKey(int ns_side, double pin_x, double pin_y,
+                               bool exiting_to_right) {
+  if (ns_side < 0) {
+    const double x_key = exiting_to_right ? (1.0 - pin_x) : pin_x;
+    return -1.0 - std::clamp(x_key, 0.0, 1.0);
+  }
+  if (ns_side > 0) {
+    const double x_key = exiting_to_right ? (1.0 - pin_x) : pin_x;
+    return 2.0 + std::clamp(x_key, 0.0, 1.0);
+  }
+  return std::clamp(pin_y, 0.0, 1.0);
+}
+
+// Computes Brandes-Walter-Zink (2020 errata Alg. 3a + Alg. 3b) + Ruegg (GD 2015)
+// port-aware horizontal/vertical alignment for one of the 4 passes.
+std::vector<double> RunBrandesKopfPass(
+    const std::vector<LayeredNode>& lnodes,
+    const std::vector<std::vector<std::size_t>>& layers,
+    const std::vector<SegEdge>& seg_edges,
+    const std::vector<std::vector<std::size_t>>& in_segs,
+    const std::vector<std::vector<std::size_t>>& out_segs,
+    const std::vector<bool>& type1_conflict,
+    double row_gap,
+    bool align_from_left,
+    bool dir_down,
+    bool prefer_top_bias) {
+  const std::size_t n = lnodes.size();
+  const std::size_t num_layers = layers.size();
+  std::vector<double> occ_t_out(n, 0.0);
+  if (n == 0 || num_layers == 0) {
+    return occ_t_out;
+  }
+
+  // Pass-local ordering (reversed within each layer when !dir_down).
+  std::vector<std::vector<std::size_t>> pass_layers(num_layers);
+  std::vector<std::size_t> pass_order(n, 0);
+  for (std::size_t l = 0; l < num_layers; ++l) {
+    const auto& src = layers[l];
+    pass_layers[l].resize(src.size());
+    for (std::size_t i = 0; i < src.size(); ++i) {
+      const std::size_t nid =
+          dir_down ? src[i] : src[src.size() - 1 - i];
+      pass_layers[l][i] = nid;
+      pass_order[nid] = i;
+    }
+  }
+
+  auto real_port_off = [&](std::size_t nid, double pin_y) -> double {
+    const LayeredNode& ln = lnodes[nid];
+    return ln.is_dummy ? (ln.occ_h * 0.5) : (ln.top_ext + pin_y * ln.height);
+  };
+  auto pass_port_off = [&](std::size_t nid, double pin_y) -> double {
+    const double roff = real_port_off(nid, pin_y);
+    return dir_down ? roff : (lnodes[nid].occ_h - roff);
+  };
+
+  // Phase 1: Vertical Alignment (Alg. 2) with Ruegg inner_shift.
+  std::vector<std::size_t> root(n);
+  std::vector<std::size_t> align(n);
+  std::vector<double> inner_shift(n, 0.0);
+  for (std::size_t i = 0; i < n; ++i) {
+    root[i] = i;
+    align[i] = i;
+  }
+
+  auto is_alignable_edge = [&](std::size_t si) -> bool {
+    if (type1_conflict[si]) {
+      return false;
+    }
+    const SegEdge& se = seg_edges[si];
+    if (se.left_ns_side != 0 || se.right_ns_side != 0) {
+      return false;
+    }
+    if (lnodes[se.left_lnode].is_feedback !=
+        lnodes[se.right_lnode].is_feedback) {
+      return false;
+    }
+    return true;
+  };
+
+  if (align_from_left) {
+    for (std::size_t l = 1; l < num_layers; ++l) {
+      int r_prev = -1;
+      for (std::size_t idx = 0; idx < pass_layers[l].size(); ++idx) {
+        const std::size_t v = pass_layers[l][idx];
+        std::vector<std::pair<std::size_t, std::size_t>> cands;  // (nbr_ord, si)
+        for (std::size_t si : in_segs[v]) {
+          if (is_alignable_edge(si)) {
+            cands.emplace_back(pass_order[seg_edges[si].left_lnode], si);
+          }
+        }
+        if (cands.empty()) {
+          continue;
+        }
+        std::sort(cands.begin(), cands.end(),
+                  [&](const auto& a, const auto& b) {
+                    if (a.first != b.first) {
+                      return a.first < b.first;
+                    }
+                    const SegEdge& sa = seg_edges[a.second];
+                    const SegEdge& sb = seg_edges[b.second];
+                    const double ya = dir_down ? sa.left_pin_y : -sa.left_pin_y;
+                    const double yb = dir_down ? sb.left_pin_y : -sb.left_pin_y;
+                    if (ya != yb) {
+                      return ya < yb;
+                    }
+                    return a.second < b.second;
+                  });
+        const std::size_t d = cands.size();
+        const std::size_t m0 = (d - 1) / 2;
+        const std::size_t m1 = d / 2;
+        std::size_t pick[2] = {m0, m1};
+        std::size_t pick_cnt = (m0 == m1) ? 1 : 2;
+        if (prefer_top_bias && pick_cnt == 2 && !dir_down) {
+          std::swap(pick[0], pick[1]);
+        }
+        for (std::size_t pi = 0; pi < pick_cnt; ++pi) {
+          if (align[v] != v) {
+            break;
+          }
+          const std::size_t si = cands[pick[pi]].second;
+          const SegEdge& se = seg_edges[si];
+          const std::size_t u = se.left_lnode;
+          const int u_ord = static_cast<int>(pass_order[u]);
+          if (u_ord > r_prev) {
+            align[u] = v;
+            root[v] = root[u];
+            align[v] = root[v];
+            inner_shift[v] =
+                inner_shift[u] + pass_port_off(u, se.left_pin_y) -
+                pass_port_off(v, se.right_pin_y);
+            r_prev = u_ord;
+          }
+        }
+      }
+    }
+  } else {
+    for (std::size_t l_plus = num_layers; l_plus > 1; --l_plus) {
+      const std::size_t l = l_plus - 2;
+      int r_prev = -1;
+      for (std::size_t idx = 0; idx < pass_layers[l].size(); ++idx) {
+        const std::size_t u = pass_layers[l][idx];
+        std::vector<std::pair<std::size_t, std::size_t>> cands;
+        for (std::size_t si : out_segs[u]) {
+          if (is_alignable_edge(si)) {
+            cands.emplace_back(pass_order[seg_edges[si].right_lnode], si);
+          }
+        }
+        if (cands.empty()) {
+          continue;
+        }
+        std::sort(cands.begin(), cands.end(),
+                  [&](const auto& a, const auto& b) {
+                    if (a.first != b.first) {
+                      return a.first < b.first;
+                    }
+                    const SegEdge& sa = seg_edges[a.second];
+                    const SegEdge& sb = seg_edges[b.second];
+                    const double ya =
+                        dir_down ? sa.right_pin_y : -sa.right_pin_y;
+                    const double yb =
+                        dir_down ? sb.right_pin_y : -sb.right_pin_y;
+                    if (ya != yb) {
+                      return ya < yb;
+                    }
+                    return a.second < b.second;
+                  });
+        const std::size_t d = cands.size();
+        std::vector<std::size_t> order_picks;
+        // Multi-fanout highest-target bias avoids 4-way cross branches and
+        // preserves main trunk alignment in upper passes.
+        if (!lnodes[u].is_dummy && d >= 2) {
+          if (dir_down) {
+            order_picks.push_back(0);
+            order_picks.push_back(d / 2);
+          } else {
+            order_picks.push_back(d - 1);
+            order_picks.push_back((d - 1) / 2);
+          }
+        } else {
+          const std::size_t m0 = (d - 1) / 2;
+          const std::size_t m1 = d / 2;
+          order_picks.push_back(m0);
+          if (m1 != m0) {
+            order_picks.push_back(m1);
+          }
+        }
+        for (std::size_t pi : order_picks) {
+          if (align[u] != u) {
+            break;
+          }
+          const std::size_t si = cands[pi].second;
+          const SegEdge& se = seg_edges[si];
+          const std::size_t v = se.right_lnode;
+          const int v_ord = static_cast<int>(pass_order[v]);
+          if (v_ord > r_prev) {
+            align[v] = u;
+            root[u] = root[v];
+            align[u] = root[u];
+            inner_shift[u] =
+                inner_shift[v] + pass_port_off(v, se.right_pin_y) -
+                pass_port_off(u, se.left_pin_y);
+            r_prev = v_ord;
+          }
+        }
+      }
+    }
+  }
+
+  // Phase 2: Brandes-Walter-Zink (2020 errata) Alg. 3a + Alg. 3b.
+  std::vector<std::size_t> sink(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    sink[i] = i;
+  }
+  std::vector<double> y_root(n, 0.0);
+  std::vector<bool> placed(n, false);
+  std::vector<bool> active_dfs(n, false);
+
+  struct ClassEdge {
+    std::size_t from_class = 0;
+    std::size_t to_class = 0;
+    double cap = 0.0;
+  };
+  std::vector<ClassEdge> class_edges;
+
+  std::vector<bool> initial_root(n, true);
+  struct PlaceFrame {
+    std::size_t v = 0;
+    std::size_t cur_w = 0;
+  };
+  std::vector<PlaceFrame> place_stack;
+  place_stack.reserve(1024);
+
+  auto place_block_iter = [&](std::size_t start_v) {
+    if (placed[start_v]) {
+      return;
+    }
+    place_stack.push_back({start_v, start_v});
+    while (!place_stack.empty()) {
+      PlaceFrame& top = place_stack.back();
+      const std::size_t v = top.v;
+      if (!placed[v]) {
+        placed[v] = true;
+        active_dfs[v] = true;
+        y_root[v] = 0.0;
+        initial_root[v] = true;
+      }
+
+      const std::size_t w = top.cur_w;
+      const std::size_t l = lnodes[w].layer;
+      const std::size_t idx = pass_order[w];
+      if (idx > 0) {
+        const std::size_t p = pass_layers[l][idx - 1];
+        const std::size_t u = root[p];
+        if (!placed[u]) {
+          place_stack.push_back({u, u});
+          continue;
+        }
+        if (!active_dfs[u]) {
+          if (sink[v] == v) {
+            sink[v] = sink[u];
+          }
+          if (sink[v] == sink[u]) {
+            const double req = y_root[u] + inner_shift[p] + lnodes[p].occ_h +
+                               row_gap - inner_shift[w];
+            y_root[v] = initial_root[v] ? req : std::max(y_root[v], req);
+            initial_root[v] = false;
+          }
+        }
+      }
+
+      const std::size_t next_w = align[w];
+      if (next_w == v) {
+        active_dfs[v] = false;
+        place_stack.pop_back();
+      } else {
+        top.cur_w = next_w;
+      }
+    }
+  };
+
+  for (std::size_t i = 0; i < n; ++i) {
+    if (root[i] == i && !placed[i]) {
+      place_block_iter(i);
+    }
+  }
+
+  // Collect all inter-class separation constraints C_u -> C_v.
+  for (std::size_t l = 0; l < num_layers; ++l) {
+    for (std::size_t idx = 1; idx < pass_layers[l].size(); ++idx) {
+      const std::size_t p = pass_layers[l][idx - 1];
+      const std::size_t w = pass_layers[l][idx];
+      const std::size_t u = root[p];
+      const std::size_t v = root[w];
+      const std::size_t c_u = sink[u];
+      const std::size_t c_v = sink[v];
+      if (c_u != c_v) {
+        const double cap = (y_root[v] + inner_shift[w]) -
+                           (y_root[u] + inner_shift[p] + lnodes[p].occ_h +
+                            row_gap);
+        class_edges.push_back({c_u, c_v, cap});
+      }
+    }
+  }
+
+  // Alg. 3b: Propagate class shifts in reverse topological order from sink
+  // classes (out_deg == 0 -> shift = 0.0).
+  constexpr double kInf = 1e18;
+  std::vector<double> shift(n, kInf);
+  std::vector<std::size_t> class_out_deg(n, 0);
+  std::vector<std::vector<std::pair<std::size_t, double>>> rev_class_adj(n);
+  for (const ClassEdge& ce : class_edges) {
+    ++class_out_deg[ce.from_class];
+    rev_class_adj[ce.to_class].emplace_back(ce.from_class, ce.cap);
+  }
+
+  std::queue<std::size_t> cq;
+  std::vector<bool> class_done(n, false);
+  for (std::size_t i = 0; i < n; ++i) {
+    if (root[i] == i && sink[i] == i && class_out_deg[i] == 0) {
+      shift[i] = 0.0;
+      class_done[i] = true;
+      cq.push(i);
+    }
+  }
+  while (!cq.empty()) {
+    const std::size_t c_v = cq.front();
+    cq.pop();
+    for (const auto& inc : rev_class_adj[c_v]) {
+      const std::size_t c_u = inc.first;
+      shift[c_u] = std::min(shift[c_u], shift[c_v] + inc.second);
+      if (--class_out_deg[c_u] == 0 && !class_done[c_u]) {
+        class_done[c_u] = true;
+        cq.push(c_u);
+      }
+    }
+  }
+  for (std::size_t i = 0; i < n; ++i) {
+    if (shift[i] > kInf * 0.5) {
+      shift[i] = 0.0;
+    }
+  }
+  // Bounded relaxation in case residual crossings created a class cycle.
+  if (!class_edges.empty()) {
+    for (int it = 0; it < 6; ++it) {
+      bool changed = false;
+      for (const ClassEdge& ce : class_edges) {
+        const double cand = shift[ce.to_class] + ce.cap;
+        if (cand + 1e-6 < shift[ce.from_class]) {
+          shift[ce.from_class] = cand;
+          changed = true;
+        }
+      }
+      if (!changed) {
+        break;
+      }
+    }
+  }
+
+  std::vector<double> y_pass(n, 0.0);
+  for (std::size_t i = 0; i < n; ++i) {
+    const std::size_t r = root[i];
+    const std::size_t c = sink[r];
+    y_pass[i] = y_root[r] + shift[c] + inner_shift[i];
+  }
+
+  // Layerwise monotone safety verification in pass order.
+  for (std::size_t l = 0; l < num_layers; ++l) {
+    for (std::size_t idx = 1; idx < pass_layers[l].size(); ++idx) {
+      const std::size_t p = pass_layers[l][idx - 1];
+      const std::size_t w = pass_layers[l][idx];
+      const double min_w = y_pass[p] + lnodes[p].occ_h + row_gap;
+      if (y_pass[w] < min_w) {
+        y_pass[w] = min_w;
+      }
+    }
+  }
+
+  for (std::size_t i = 0; i < n; ++i) {
+    occ_t_out[i] = dir_down ? y_pass[i] : -(y_pass[i] + lnodes[i].occ_h);
+  }
+  return occ_t_out;
+}
+
+}  // namespace
+
+void RunComponentOrderingAndPlacement(
+    const LayoutConfig& cfg,
+    std::size_t real_node_count,
+    int max_sweeps,
+    double row_gap,
+    ComponentLayeringResult* layered,
+    std::size_t* crossings_before_out,
+    std::size_t* crossings_after_out) {
+  auto& lnodes = layered->lnodes;
+  auto& layers = layered->layers;
+  const auto& seg_edges = layered->seg_edges;
+  const std::size_t num_layers = layered->num_layers;
+  if (num_layers == 0 || lnodes.empty()) {
+    return;
+  }
+
+  std::vector<std::vector<std::size_t>> layer_edges(
+      num_layers > 0 ? num_layers - 1 : 0);
+  std::vector<std::vector<std::size_t>> in_segs(lnodes.size());
+  std::vector<std::vector<std::size_t>> out_segs(lnodes.size());
+  for (std::size_t si = 0; si < seg_edges.size(); ++si) {
+    const SegEdge& se = seg_edges[si];
+    const std::size_t ll = lnodes[se.left_lnode].layer;
+    if (ll + 1 < num_layers) {
+      layer_edges[ll].push_back(si);
+    }
+    out_segs[se.left_lnode].push_back(si);
+    in_segs[se.right_lnode].push_back(si);
+  }
+
+  auto refresh_orders = [&](std::size_t l) {
+    for (std::size_t i = 0; i < layers[l].size(); ++i) {
+      lnodes[layers[l][i]].order = i;
+    }
+  };
+
+  auto tie_break_less = [&](std::size_t a, std::size_t b) -> bool {
+    const LayeredNode& na = lnodes[a];
+    const LayeredNode& nb = lnodes[b];
+    if (na.is_feedback != nb.is_feedback) {
+      return !na.is_feedback;
+    }
+    if (cfg.preserve_mental_map_ties && na.has_orig_pos && nb.has_orig_pos &&
+        std::abs(na.orig_center_y - nb.orig_center_y) > 1e-6) {
+      return na.orig_center_y < nb.orig_center_y;
+    }
+    if (na.is_dummy != nb.is_dummy) {
+      return !na.is_dummy;
+    }
+    if (na.tie_id != nb.tie_id) {
+      return na.tie_id < nb.tie_id;
+    }
+    return a < b;
+  };
+
+  for (std::size_t l = 0; l < num_layers; ++l) {
+    std::sort(layers[l].begin(), layers[l].end(), tie_break_less);
+    refresh_orders(l);
+  }
+
+  // Hyperedge-span approximate O(E log E) Fenwick-tree crossing count using
+  // unique NetKey median span endpoints + North/South collision-free port keys.
+  auto count_bipartite_crossings = [&](std::size_t l) -> std::size_t {
+    if (l >= layer_edges.size() || layer_edges[l].size() < 2) {
+      return 0;
+    }
+    struct NetPortGroup {
+      std::size_t l_ord = 0;
+      double l_port = 0.5;
+      std::uint64_t net_key = 0;
+      std::vector<std::pair<std::size_t, double>> rights;
+    };
+    std::vector<std::tuple<std::size_t, double, std::uint64_t, std::size_t,
+                           double>>
+        raw;
+    raw.reserve(layer_edges[l].size());
+    for (std::size_t si : layer_edges[l]) {
+      const SegEdge& se = seg_edges[si];
+      const double lp = ComputePortLocalSortKey(se.left_ns_side, se.left_pin_x,
+                                                se.left_pin_y, true);
+      const double rp = ComputePortLocalSortKey(se.right_ns_side,
+                                                se.right_pin_x, se.right_pin_y,
+                                                false);
+      raw.emplace_back(lnodes[se.left_lnode].order, lp, se.net_key,
+                       lnodes[se.right_lnode].order, rp);
+    }
+    std::sort(raw.begin(), raw.end());
+
+    struct CrossItem {
+      std::size_t l_ord = 0;
+      double l_pin = 0.5;
+      std::size_t r_ord = 0;
+      double r_pin = 0.5;
+    };
+    std::vector<CrossItem> items;
+    items.reserve(raw.size());
+
+    std::size_t idx = 0;
+    while (idx < raw.size()) {
+      const std::size_t l_ord = std::get<0>(raw[idx]);
+      const double l_port = std::get<1>(raw[idx]);
+      const std::uint64_t nk = std::get<2>(raw[idx]);
+      std::size_t end = idx + 1;
+      while (end < raw.size() && std::get<0>(raw[end]) == l_ord &&
+             std::get<1>(raw[end]) == l_port && std::get<2>(raw[end]) == nk) {
+        ++end;
+      }
+      const std::size_t mid = idx + (end - idx) / 2;
+      items.push_back(
+          {l_ord, l_port, std::get<3>(raw[mid]), std::get<4>(raw[mid])});
+      idx = end;
+    }
+
+    if (items.size() < 2) {
+      return 0;
+    }
+
+    std::vector<std::pair<std::size_t, double>> right_keys;
+    right_keys.reserve(items.size());
+    for (const auto& it : items) {
+      right_keys.emplace_back(it.r_ord, it.r_pin);
+    }
+    std::sort(right_keys.begin(), right_keys.end());
+    right_keys.erase(std::unique(right_keys.begin(), right_keys.end()),
+                     right_keys.end());
+
+    FenwickTree bit(right_keys.size());
+    std::size_t total_inserted = 0;
+    std::size_t crossings = 0;
+    for (const auto& it : items) {
+      const auto rk = std::make_pair(it.r_ord, it.r_pin);
+      const std::size_t rank =
+          static_cast<std::size_t>(
+              std::lower_bound(right_keys.begin(), right_keys.end(), rk) -
+              right_keys.begin()) +
+          1;
+      crossings += total_inserted - bit.Query(rank);
+      bit.Add(rank, 1);
+      ++total_inserted;
+    }
+    return crossings;
+  };
+
+  auto total_crossings = [&]() -> std::size_t {
+    std::size_t sum = 0;
+    for (std::size_t l = 0; l < layer_edges.size(); ++l) {
+      sum += count_bipartite_crossings(l);
+    }
+    return sum;
+  };
+
+  auto crossings_around = [&](std::size_t l) -> std::size_t {
+    std::size_t sum = 0;
+    if (l > 0) {
+      sum += count_bipartite_crossings(l - 1);
+    }
+    if (l < layer_edges.size()) {
+      sum += count_bipartite_crossings(l);
+    }
+    return sum;
+  };
+
+  const std::size_t initial_crossings = total_crossings();
+  *crossings_before_out += initial_crossings;
+  std::size_t best_crossings = initial_crossings;
+  std::vector<std::vector<std::size_t>> best_layers = layers;
+
+  for (int sweep = 0; sweep < max_sweeps; ++sweep) {
+    bool improved = false;
+    const bool left_to_right = (sweep % 2 == 0);
+    if (left_to_right) {
+      for (std::size_t l = 1; l < num_layers; ++l) {
+        std::vector<std::pair<double, std::size_t>> keys;
+        keys.reserve(layers[l].size());
+        for (std::size_t lid : layers[l]) {
+          const auto& inc = in_segs[lid];
+          double val = static_cast<double>(lnodes[lid].order);
+          if (!inc.empty()) {
+            double sum = 0.0;
+            for (std::size_t si : inc) {
+              const SegEdge& se = seg_edges[si];
+              sum += static_cast<double>(lnodes[se.left_lnode].order) +
+                     ComputePortOrderBias(se.left_ns_side, se.left_pin_x,
+                                          se.left_pin_y, true);
+            }
+            val = sum / static_cast<double>(inc.size());
+          }
+          keys.emplace_back(val, lid);
+        }
+        std::sort(keys.begin(), keys.end(),
+                  [&](const auto& a, const auto& b) {
+                    const LayeredNode& na = lnodes[a.second];
+                    const LayeredNode& nb = lnodes[b.second];
+                    if (na.is_feedback != nb.is_feedback) {
+                      return !na.is_feedback;
+                    }
+                    if (std::abs(a.first - b.first) > 1e-9) {
+                      return a.first < b.first;
+                    }
+                    return tie_break_less(a.second, b.second);
+                  });
+        for (std::size_t i = 0; i < keys.size(); ++i) {
+          layers[l][i] = keys[i].second;
+        }
+        refresh_orders(l);
+      }
+    } else {
+      for (std::size_t l_plus = num_layers; l_plus > 1; --l_plus) {
+        const std::size_t l = l_plus - 2;
+        std::vector<std::pair<double, std::size_t>> keys;
+        keys.reserve(layers[l].size());
+        for (std::size_t lid : layers[l]) {
+          const auto& out_s = out_segs[lid];
+          double val = static_cast<double>(lnodes[lid].order);
+          if (!out_s.empty()) {
+            double sum = 0.0;
+            for (std::size_t si : out_s) {
+              const SegEdge& se = seg_edges[si];
+              sum += static_cast<double>(lnodes[se.right_lnode].order) +
+                     ComputePortOrderBias(se.right_ns_side, se.right_pin_x,
+                                          se.right_pin_y, false);
+            }
+            val = sum / static_cast<double>(out_s.size());
+          }
+          keys.emplace_back(val, lid);
+        }
+        std::sort(keys.begin(), keys.end(),
+                  [&](const auto& a, const auto& b) {
+                    const LayeredNode& na = lnodes[a.second];
+                    const LayeredNode& nb = lnodes[b.second];
+                    if (na.is_feedback != nb.is_feedback) {
+                      return !na.is_feedback;
+                    }
+                    if (std::abs(a.first - b.first) > 1e-9) {
+                      return a.first < b.first;
+                    }
+                    return tie_break_less(a.second, b.second);
+                  });
+        for (std::size_t i = 0; i < keys.size(); ++i) {
+          layers[l][i] = keys[i].second;
+        }
+        refresh_orders(l);
+      }
+    }
+
+    if (real_node_count <= 2000) {
+      for (std::size_t l = 0; l < num_layers; ++l) {
+        if (layers[l].size() < 2 || layers[l].size() > 128) {
+          continue;
+        }
+        std::size_t cur_c = crossings_around(l);
+        for (std::size_t i = 0; i + 1 < layers[l].size(); ++i) {
+          if (lnodes[layers[l][i]].is_feedback !=
+              lnodes[layers[l][i + 1]].is_feedback) {
+            continue;
+          }
+          std::swap(layers[l][i], layers[l][i + 1]);
+          lnodes[layers[l][i]].order = i;
+          lnodes[layers[l][i + 1]].order = i + 1;
+          const std::size_t new_c = crossings_around(l);
+          if (new_c < cur_c) {
+            cur_c = new_c;
+            improved = true;
+          } else {
+            std::swap(layers[l][i], layers[l][i + 1]);
+            lnodes[layers[l][i]].order = i;
+            lnodes[layers[l][i + 1]].order = i + 1;
+          }
+        }
+      }
+    }
+
+    const std::size_t cur_total = total_crossings();
+    if (cur_total < best_crossings) {
+      best_crossings = cur_total;
+      best_layers = layers;
+      improved = true;
+    }
+    if (!improved && sweep >= 1) {
+      break;
+    }
+  }
+
+  layers = std::move(best_layers);
+  for (std::size_t l = 0; l < num_layers; ++l) {
+    refresh_orders(l);
+  }
+  *crossings_after_out += best_crossings;
+
+  // Step 4a: Vertical Y assignment.
+  if (cfg.enable_port_aware_bk && cfg.align_ports_straight && num_layers > 1) {
+    // Detect Type-1 conflicts in O(E log E): non-inner segments crossing inner
+    // (dummy->dummy) segments in the same corridor c = [0..num_layers-2].
+    std::vector<bool> type1_conflict(seg_edges.size(), false);
+    for (std::size_t c = 0; c < layer_edges.size(); ++c) {
+      struct InnerOrd {
+        std::size_t br = 0;
+        std::size_t bl = 0;
+      };
+      std::vector<InnerOrd> inners;
+      for (std::size_t si : layer_edges[c]) {
+        const SegEdge& se = seg_edges[si];
+        if (lnodes[se.left_lnode].is_dummy && lnodes[se.right_lnode].is_dummy) {
+          inners.push_back(
+              {lnodes[se.right_lnode].order, lnodes[se.left_lnode].order});
+        }
+      }
+      if (inners.empty()) {
+        continue;
+      }
+      std::sort(inners.begin(), inners.end(),
+                [](const InnerOrd& a, const InnerOrd& b) {
+                  if (a.br != b.br) {
+                    return a.br < b.br;
+                  }
+                  return a.bl < b.bl;
+                });
+      const std::size_t m = inners.size();
+      std::vector<std::size_t> brs(m);
+      std::vector<std::size_t> pref_max_bl(m);
+      std::vector<std::size_t> suff_min_bl(m);
+      std::size_t cur_max = 0;
+      for (std::size_t i = 0; i < m; ++i) {
+        brs[i] = inners[i].br;
+        cur_max = std::max(cur_max, inners[i].bl);
+        pref_max_bl[i] = cur_max;
+      }
+      std::size_t cur_min = std::numeric_limits<std::size_t>::max();
+      for (std::size_t i = m; i > 0; --i) {
+        cur_min = std::min(cur_min, inners[i - 1].bl);
+        suff_min_bl[i - 1] = cur_min;
+      }
+
+      for (std::size_t si : layer_edges[c]) {
+        const SegEdge& sa = seg_edges[si];
+        if (lnodes[sa.left_lnode].is_dummy && lnodes[sa.right_lnode].is_dummy) {
+          continue;
+        }
+        const std::size_t al = lnodes[sa.left_lnode].order;
+        const std::size_t ar = lnodes[sa.right_lnode].order;
+        const auto it_lo = std::lower_bound(brs.begin(), brs.end(), ar);
+        if (it_lo != brs.begin()) {
+          const std::size_t idx_lo =
+              static_cast<std::size_t>(it_lo - brs.begin()) - 1;
+          if (pref_max_bl[idx_lo] > al) {
+            type1_conflict[si] = true;
+            continue;
+          }
+        }
+        const auto it_hi = std::upper_bound(brs.begin(), brs.end(), ar);
+        if (it_hi != brs.end()) {
+          const std::size_t idx_hi =
+              static_cast<std::size_t>(it_hi - brs.begin());
+          if (suff_min_bl[idx_hi] < al) {
+            type1_conflict[si] = true;
+          }
+        }
+      }
+    }
+
+    const std::array<std::vector<double>, 4> passes = {{
+        RunBrandesKopfPass(lnodes, layers, seg_edges, in_segs, out_segs,
+                           type1_conflict, row_gap, true, true, true),
+        RunBrandesKopfPass(lnodes, layers, seg_edges, in_segs, out_segs,
+                           type1_conflict, row_gap, false, true, true),
+        RunBrandesKopfPass(lnodes, layers, seg_edges, in_segs, out_segs,
+                           type1_conflict, row_gap, true, false, false),
+        RunBrandesKopfPass(lnodes, layers, seg_edges, in_segs, out_segs,
+                           type1_conflict, row_gap, false, false, false),
+    }};
+
+    double min_t[4] = {};
+    double max_b[4] = {};
+    double span[4] = {};
+    std::size_t min_span_idx = 0;
+    for (std::size_t p = 0; p < 4; ++p) {
+      double lo = std::numeric_limits<double>::max();
+      double hi = std::numeric_limits<double>::lowest();
+      for (std::size_t i = 0; i < lnodes.size(); ++i) {
+        lo = std::min(lo, passes[p][i]);
+        hi = std::max(hi, passes[p][i] + lnodes[i].occ_h);
+      }
+      min_t[p] = lo;
+      max_b[p] = hi;
+      span[p] = hi - lo;
+      if (span[p] < span[min_span_idx]) {
+        min_span_idx = p;
+      }
+    }
+
+    double shift_p[4] = {};
+    shift_p[0] = min_t[min_span_idx] - min_t[0];
+    shift_p[1] = min_t[min_span_idx] - min_t[1];
+    shift_p[2] = max_b[min_span_idx] - max_b[2];
+    shift_p[3] = max_b[min_span_idx] - max_b[3];
+
+    for (std::size_t i = 0; i < lnodes.size(); ++i) {
+      std::array<double, 4> vals = {
+          passes[0][i] + shift_p[0],
+          passes[1][i] + shift_p[1],
+          passes[2][i] + shift_p[2],
+          passes[3][i] + shift_p[3],
+      };
+      std::sort(vals.begin(), vals.end());
+      lnodes[i].occ_t = 0.5 * (vals[1] + vals[2]);
+    }
+
+    // Final non-overlap verification & feedback-band extra separation.
+    for (std::size_t l = 0; l < num_layers; ++l) {
+      for (std::size_t idx = 0; idx < layers[l].size(); ++idx) {
+        LayeredNode& ln = lnodes[layers[l][idx]];
+        if (idx > 0) {
+          const LayeredNode& prev = lnodes[layers[l][idx - 1]];
+          double req = prev.occ_b + row_gap;
+          if (!prev.is_feedback && ln.is_feedback) {
+            req += 12.0;
+          }
+          if (ln.occ_t < req) {
+            ln.occ_t = req;
+          }
+        }
+        ln.occ_b = ln.occ_t + ln.occ_h;
+        ln.y = ln.occ_t + ln.top_ext;
+      }
+    }
+    return;
+  }
+
+  // Fallback local relaxation mode (when enable_port_aware_bk == false).
+  for (std::size_t l = 0; l < num_layers; ++l) {
+    double y_cur = 0.0;
+    for (std::size_t lid : layers[l]) {
+      LayeredNode& ln = lnodes[lid];
+      ln.occ_t = y_cur;
+      ln.occ_b = y_cur + ln.occ_h;
+      ln.y = ln.occ_t + ln.top_ext;
+      y_cur = ln.occ_b + row_gap;
+    }
+  }
+
+  if (cfg.align_ports_straight && num_layers > 1) {
+    auto relax_layer = [&](std::size_t l, bool use_incoming) {
+      const auto& vec = layers[l];
+      std::vector<double> cands;
+      for (std::size_t idx = 0; idx < vec.size(); ++idx) {
+        LayeredNode& ln = lnodes[vec[idx]];
+        cands.clear();
+        const auto& segs = use_incoming ? in_segs[vec[idx]] : out_segs[vec[idx]];
+        for (std::size_t si : segs) {
+          const SegEdge& se = seg_edges[si];
+          if (se.left_ns_side != 0 || se.right_ns_side != 0) {
+            continue;
+          }
+          const std::size_t nbr_id =
+              use_incoming ? se.left_lnode : se.right_lnode;
+          const double nbr_rel_y = use_incoming ? se.left_pin_y : se.right_pin_y;
+          const double my_rel_y = use_incoming ? se.right_pin_y : se.left_pin_y;
+          const LayeredNode& nbr = lnodes[nbr_id];
+          const double nbr_world_y =
+              nbr.is_dummy ? (nbr.occ_t + nbr.occ_h * 0.5)
+                           : (nbr.y + nbr_rel_y * nbr.height);
+          const double my_offset =
+              ln.is_dummy ? (ln.occ_h * 0.5) : (ln.top_ext + my_rel_y * ln.height);
+          cands.push_back(nbr_world_y - my_offset);
+        }
+        if (cands.empty()) {
+          continue;
+        }
+        std::nth_element(cands.begin(), cands.begin() + cands.size() / 2,
+                         cands.end());
+        double desired_t = cands[cands.size() / 2];
+        if (ln.is_feedback) {
+          desired_t += 4.0;
+        }
+        const double min_t =
+            (idx == 0) ? -1e6 : (lnodes[vec[idx - 1]].occ_b + row_gap);
+        const double max_t =
+            (idx + 1 == vec.size())
+                ? 1e6
+                : (lnodes[vec[idx + 1]].occ_t - row_gap - ln.occ_h);
+        if (min_t <= max_t) {
+          const double clamped_t = std::clamp(desired_t, min_t, max_t);
+          ln.occ_t = clamped_t;
+          ln.occ_b = clamped_t + ln.occ_h;
+          ln.y = ln.occ_t + ln.top_ext;
+        }
+      }
+    };
+
+    for (int pass = 0; pass < 3; ++pass) {
+      if (pass % 2 == 0) {
+        for (std::size_t l = 1; l < num_layers; ++l) {
+          relax_layer(l, true);
+        }
+      } else {
+        for (std::size_t l_plus = num_layers; l_plus > 1; --l_plus) {
+          relax_layer(l_plus - 2, false);
+        }
+      }
+    }
+  }
+}
+
+}  // namespace layered_detail
+}  // namespace localroute

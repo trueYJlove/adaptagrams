@@ -16,6 +16,8 @@ add_library(local_router STATIC
     src/channel_nudger.cc
     src/async_local_router.cc
     src/layered_layout.cc
+    src/layered_layering.cc
+    src/layered_placement.cc
     src/layered_channel_router.cc
 )
 target_include_directories(local_router PUBLIC
@@ -108,6 +110,10 @@ if(LOCALROUTE_BUILD_TESTS)
         LayeredLayoutCorridorRoutingZeroCollision
         LayeredLayoutScale10kCorridorSpeed
         AsyncLayeredLayoutZeroCloneAndUndo
+        LayeredLayoutNetworkSimplexAuxChains
+        LayeredLayoutBrandesKopfStraightTrunk
+        LayeredLayoutFeedbackFlipAndCoupledGuard
+        LayeredLayoutNorthSouthPortsAndMentalMap
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

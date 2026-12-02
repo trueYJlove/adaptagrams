@@ -2228,6 +2228,132 @@ int main(int argc, char* argv[]) {
               "Single Undo must restore exact Area and Note rects");
     }
 
+    // 5) V3-B closed feedback loop auto-flip + atomic Undo/Redo in Sync & Async.
+    for (const CanvasWidget::RouteMode rm :
+         {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
+      canvas->SetRouteMode(rm);
+      canvas->LoadTopology(0);
+
+      BlockTemplate in_tmpl = basic;
+      in_tmpl.block_name = QStringLiteral("In");
+      in_tmpl.kind = BlockKind::kInport;
+      in_tmpl.left_pins = 0;
+
+      BlockTemplate out_tmpl = basic;
+      out_tmpl.block_name = QStringLiteral("Out");
+      out_tmpl.kind = BlockKind::kOutport;
+      out_tmpl.right_pins = 0;
+
+      BlockTemplate sum_tmpl = basic;
+      sum_tmpl.block_name = QStringLiteral("Sum");
+      sum_tmpl.left_pins = 2;
+
+      BlockTemplate delay_tmpl = basic;
+      delay_tmpl.block_name = QStringLiteral("UnitDelay");
+      delay_tmpl.kind = BlockKind::kUnitDelay;
+
+      const localroute::Id f_in =
+          canvas->AddBlockFromTemplate(in_tmpl, QPointF(0.0, 0.0));
+      const localroute::Id f_sum =
+          canvas->AddBlockFromTemplate(sum_tmpl, QPointF(140.0, 0.0));
+      const localroute::Id f_pid =
+          canvas->AddBlockFromTemplate(basic, QPointF(280.0, 0.0));
+      const localroute::Id f_act =
+          canvas->AddBlockFromTemplate(basic, QPointF(420.0, 0.0));
+      const localroute::Id f_plant =
+          canvas->AddBlockFromTemplate(basic, QPointF(560.0, 0.0));
+      const localroute::Id f_out =
+          canvas->AddBlockFromTemplate(out_tmpl, QPointF(700.0, 0.0));
+
+      const localroute::Id fb_sensor =
+          canvas->AddBlockFromTemplate(basic, QPointF(500.0, 180.0));
+      const localroute::Id fb_delay =
+          canvas->AddBlockFromTemplate(delay_tmpl, QPointF(340.0, 180.0));
+      const localroute::Id fb_gain =
+          canvas->AddBlockFromTemplate(basic, QPointF(180.0, 180.0));
+
+      (void)canvas->AddWire(f_in, 200, f_sum, 100);
+      (void)canvas->AddWire(f_sum, 200, f_pid, 100);
+      (void)canvas->AddWire(f_pid, 200, f_act, 100);
+      (void)canvas->AddWire(f_act, 200, f_plant, 100);
+      (void)canvas->AddWire(f_plant, 200, f_out, 100);
+      (void)canvas->AddWire(f_plant, 200, fb_sensor, 100);
+      (void)canvas->AddWire(fb_sensor, 200, fb_delay, 100);
+      (void)canvas->AddWire(fb_delay, 200, fb_gain, 100);
+      (void)canvas->AddWire(fb_gain, 200, f_sum, 101);
+
+      // In Async mode, wait briefly for initial AddWire routes to converge
+      // to kValid before ArrangeSystemAutomatically captures before_routes.
+      if (rm == CanvasWidget::RouteMode::kAsync) {
+        for (int wait_i = 0; wait_i < 100; ++wait_i) {
+          bool all_ready = true;
+          for (const auto& rkv : canvas->router_view().all_routes()) {
+            if (rkv.second.status != localroute::Status::kValid) {
+              all_ready = false;
+              break;
+            }
+          }
+          if (all_ready) break;
+          QApplication::processEvents();
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+      }
+
+      const localroute::Rect orig_delay_r =
+          canvas->router_view().block(fb_delay).rect;
+      canvas->StepSmokeSelectBlocks({});
+      canvas->ArrangeSystemAutomatically();
+
+      auto verify_all_routes_valid = [&](const char* msg) {
+        for (const auto& rkv : canvas->router_view().all_routes()) {
+          require(rkv.second.status == localroute::Status::kValid &&
+                      rkv.second.points.size() >= 2,
+                  msg);
+        }
+      };
+      verify_all_routes_valid(
+          "Feedback auto-flip arrange must leave all wires kValid (zero kPending)");
+
+      for (const localroute::Id fbid : {fb_sensor, fb_delay, fb_gain}) {
+        const CanvasBlockState* fvis = canvas->canvas_model().FindBlock(fbid);
+        require(fvis && fvis->flipped,
+                "Pure feedback chain blocks must flip horizontally");
+        const auto& pins = canvas->router_view().block(fbid).pins;
+        require(pins.size() == 2 && (pins[0].dirs & localroute::kRight) != 0 &&
+                    (pins[1].dirs & localroute::kLeft) != 0,
+                "Flipped feedback block pins must swap kLeft/kRight");
+      }
+      require(!canvas->canvas_model().FindBlock(f_sum)->flipped &&
+                  !canvas->canvas_model().FindBlock(f_plant)->flipped,
+              "Forward backbone blocks must remain unflipped");
+
+      const localroute::Rect arr_delay_r =
+          canvas->router_view().block(fb_delay).rect;
+      require(canvas->Undo(), "Feedback flip Undo must succeed");
+      verify_all_routes_valid(
+          "Feedback flip Undo must leave all wires kValid (zero kPending)");
+      for (const localroute::Id fbid : {fb_sensor, fb_delay, fb_gain}) {
+        require(!canvas->canvas_model().FindBlock(fbid)->flipped,
+                "Undo must restore flipped=false on feedback blocks");
+        const auto& pins = canvas->router_view().block(fbid).pins;
+        require(pins.size() == 2 && (pins[0].dirs & localroute::kLeft) != 0 &&
+                    (pins[1].dirs & localroute::kRight) != 0,
+                "Undo must restore original Pin::dirs on feedback blocks");
+      }
+      require(std::abs(canvas->router_view().block(fb_delay).rect.l -
+                       orig_delay_r.l) < 1e-6,
+              "Undo must restore pre-arrange UnitDelay rect");
+
+      require(canvas->Redo(), "Feedback flip Redo must succeed");
+      verify_all_routes_valid(
+          "Feedback flip Redo must leave all wires kValid (zero kPending)");
+      require(canvas->canvas_model().FindBlock(fb_delay)->flipped &&
+                  std::abs(canvas->router_view().block(fb_delay).rect.l -
+                           arr_delay_r.l) < 1e-6,
+              "Redo must restore flipped feedback state and arranged rect");
+    }
+    canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "

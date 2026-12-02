@@ -170,6 +170,8 @@ void CanvasWidget::ArrangeSystemAutomatically() {
     input_blocks.emplace(id, blk);
     const CanvasBlockState* vis = canvas_model_.FindBlock(id);
     localroute::BlockLayoutHint h;
+    h.has_orig_pos = true;
+    h.orig_center_y = (blk.rect.t + blk.rect.b) * 0.5;
     if (vis) {
       h.pin_to_left_boundary = (vis->kind == BlockKind::kInport ||
                                 vis->kind == BlockKind::kInBusElement);
@@ -177,9 +179,19 @@ void CanvasWidget::ArrangeSystemAutomatically() {
                                  vis->kind == BlockKind::kOutBusElement);
       h.locked = (vis->kind == BlockKind::kObstacle && blk.pins.empty());
       h.is_flipped = vis->flipped;
+      const QString lower_name =
+          QString::fromUtf8(vis->name.c_str()).toLower();
+      h.is_state_or_delay = (vis->kind == BlockKind::kUnitDelay ||
+                             lower_name.contains(QStringLiteral("delay")) ||
+                             lower_name.contains(QStringLiteral("memory")));
+      h.allow_auto_flip =
+          !h.locked && !h.pin_to_left_boundary && !h.pin_to_right_boundary &&
+          vis->shape != BlockShape::kSubsystem &&
+          vis->shape != BlockShape::kModelReference;
       compute_label_pads(id, vis, &h);
     } else if (blk.pins.empty()) {
       h.locked = true;
+      h.allow_auto_flip = false;
     }
     hints.emplace(id, h);
   }
@@ -384,14 +396,33 @@ void CanvasWidget::ArrangeSystemAutomatically() {
   cmd.kind = EditPayload::Kind::kAutoArrange;
   cmd.after_rects = std::move(layout_res.block_rects);
   cmd.before_rects.reserve(cmd.after_rects.size());
+  std::unordered_map<localroute::Id, localroute::Rect> after_rect_map;
+  after_rect_map.reserve(cmd.after_rects.size());
   std::unordered_map<localroute::Id, std::pair<double, double>> block_deltas;
   block_deltas.reserve(cmd.after_rects.size());
   for (const auto& kv : cmd.after_rects) {
     const localroute::Rect& old_r = all_blocks.at(kv.first).rect;
     cmd.before_rects.emplace_back(kv.first, old_r);
+    after_rect_map.emplace(kv.first, kv.second);
     block_deltas.emplace(kv.first,
                          std::make_pair(kv.second.l - old_r.l,
                                         kv.second.t - old_r.t));
+  }
+
+  for (const auto& fs : layout_res.block_flipped_states) {
+    if (CanvasBlockState* vis = canvas_model_.FindBlock(fs.first)) {
+      cmd.block_visuals.emplace_back(fs.first, *vis);
+      vis->flipped = fs.second;
+      cmd.after_block_visuals.emplace_back(fs.first, *vis);
+      content_preview_cache_.erase(fs.first);
+    }
+  }
+  for (const auto& pu : layout_res.block_updated_pins) {
+    const auto bit = all_blocks.find(pu.first);
+    if (bit != all_blocks.end()) {
+      cmd.before_block_pins.emplace_back(pu.first, bit->second.pins);
+      cmd.after_block_pins.emplace_back(pu.first, pu.second);
+    }
   }
 
   cmd.before_annotations = canvas_model_.annotations();
@@ -454,6 +485,13 @@ void CanvasWidget::ArrangeSystemAutomatically() {
         }
       }
     }
+    for (const auto& pk : cmd.after_block_pins) {
+      const auto arit = after_rect_map.find(pk.first);
+      const localroute::Rect target_r =
+          (arit != after_rect_map.end()) ? arit->second
+                                         : sync_router_->block(pk.first).rect;
+      (void)sync_router_->UpdateBlockPins(pk.first, target_r, pk.second);
+    }
     sync_router_->MoveBlocksBatch(cmd.after_rects);
     const std::vector<localroute::Id> rejected =
         sync_router_->ApplyLayeredRoutesBatch(layout_res.layered_routes);
@@ -503,7 +541,8 @@ void CanvasWidget::ArrangeSystemAutomatically() {
     }
     const std::vector<localroute::Id> routed_ids =
         async_router_->ApplyLayeredLayoutAndFallback(
-            cmd.after_rects, {}, layout_res.layered_routes, all_fallback);
+            cmd.after_rects, cmd.after_block_pins, layout_res.layered_routes,
+            all_fallback);
     const auto& post_routes = async_router_->view().all_routes();
     for (localroute::Id cid : routed_ids) {
       if (const auto pit = pre_routes.find(cid); pit != pre_routes.end()) {

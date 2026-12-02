@@ -287,7 +287,33 @@ void RouteLayeredCorridors(
       }
       const Pin* sp = FindBlockPin(src_bit->second, ep.src_pin);
       const Pin* dp = FindBlockPin(dst_bit->second, ep.dst_pin);
-      if (!sp || !dp || (sp->dirs & kRight) == 0 || (dp->dirs & kLeft) == 0 ||
+      if (!sp || !dp) {
+        fallback_set.insert(ep.conn_id);
+        continue;
+      }
+
+      if (ep.is_reverse_corridor) {
+        if ((sp->dirs & kLeft) == 0 || (dp->dirs & kRight) == 0 ||
+            ep.src_layer != ep.dst_layer + 1 || ep.src_layer >= num_layers) {
+          fallback_set.insert(ep.conn_id);
+          continue;
+        }
+        const std::size_t c_idx = ep.dst_layer;
+        if (!col_has_real[c_idx] || !col_has_real[c_idx + 1] ||
+            col_l[c_idx + 1] - col_r[c_idx] < 2.0 * end_clear) {
+          fallback_set.insert(ep.conn_id);
+          continue;
+        }
+        const Point a = PinPosition(src_rit->second, *sp);
+        const Point b = PinPosition(dst_rit->second, *dp);
+        if (std::abs(a.y - b.y) >= kStraightEps) {
+          record_span(c_idx, ep.net_key, a.y, b.y);
+        }
+        prepared.push_back({&ep, a, b, 0.0});
+        continue;
+      }
+
+      if ((sp->dirs & kRight) == 0 || (dp->dirs & kLeft) == 0 ||
           ep.dst_layer <= ep.src_layer || ep.dst_layer >= num_layers) {
         fallback_set.insert(ep.conn_id);
         continue;
@@ -390,7 +416,29 @@ void RouteLayeredCorridors(
       pts.reserve(6 + ep.dummy_slot_indices.size() * 2);
       pts.push_back(pe.a);
 
-      if (ep.is_global_bus) {
+      if (ep.is_reverse_corridor) {
+        const std::size_t c_idx = ep.dst_layer;
+        if (std::abs(pe.a.y - pe.b.y) < kStraightEps) {
+          if (pe.a.y == pe.b.y) {
+            AppendOrthoPoint(&pts, pe.b);
+          } else {
+            const double xm = (col_r[c_idx] + col_l[c_idx + 1]) * 0.5;
+            AppendOrthoPoint(&pts, {xm, pe.a.y});
+            AppendOrthoPoint(&pts, {xm, pe.b.y});
+            AppendOrthoPoint(&pts, pe.b);
+          }
+        } else {
+          const auto it = corridor_track_x[c_idx].find(ep.net_key);
+          if (it == corridor_track_x[c_idx].end()) {
+            fallback_set.insert(ep.conn_id);
+            continue;
+          }
+          const double xk = it->second;
+          AppendOrthoPoint(&pts, {xk, pe.a.y});
+          AppendOrthoPoint(&pts, {xk, pe.b.y});
+          AppendOrthoPoint(&pts, pe.b);
+        }
+      } else if (ep.is_global_bus) {
         const auto it_src = corridor_track_x[ep.src_layer].find(ep.net_key);
         const auto it_dst =
             corridor_track_x[ep.dst_layer - 1].find(ep.net_key);
