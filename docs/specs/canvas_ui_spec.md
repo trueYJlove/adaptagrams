@@ -1,0 +1,244 @@
+# 商业级 MBD 框图画布 UI 与交互权威规格（`canvas_ui_spec`）
+
+> **文档定位**：本文档提炼自画布 UI 深度调研（R2023b–R2026b 交互参考基线）与当前代码库多阶段落地实践，并已与 `modules/canvas_core`、`modules/canvas_render`、`modules/canvas_interaction`、`modules/canvas_widgets` 及 `apps/canvas_app` 源码逐项核验对齐。本文档为画布视觉外观、交互状态机、快捷键真值表、调试叠层与外置校准参数的**唯一功能行为规格**。
+> **关联文档**：系统架构与模块依赖见 [ARCHITECTURE.md](../ARCHITECTURE.md)；关键技术选型与行为取舍见 [docs/adr/](../adr/)。
+
+---
+
+## 1. 证据分级体系与美学总纲
+
+### 1.1 五级证据标记约定
+
+为区分硬性行为契约、视觉风格目标与可调手感参数，本规格沿用五级证据标记（外置校准项一律禁止硬编码）：
+
+| 证据标记 | 含义与来源边界 | 工程落地约束 |
+| :--- | :--- | :--- |
+| **`[规范契约]`** | 明确的用户可见交互语义与几何不变量 | 必须在核心状态机与数据模型中严格保证，并有自动化单测覆盖 |
+| **`[行业视觉实证]`** | 行业标准 MBD 框图编辑器证实的符号几何、线型与色彩编码语义 | 保留几何轮廓与视觉语义（如三角形 Gain、三线虚拟总线），像素尺寸与色值参数化 |
+| **`[真机实测]`** | 实机对照观察验证的图形学渲染目标（如无白底 Tunnel 渐隐断口） | 必须采用无遮罩透明合成算法，不得退化为实色补丁 |
+| **`[工程架构决策]`** | 为实现万级节点 60+ FPS 与零第三方重依赖而选定的实现路线 | 遵循已批准 ADR，严禁擅自推翻既定架构边界 |
+| **`[外置校准项]`** | 未公开精确阈值的色值、像素容差、动画时长与悬停延时 | **严禁写死在 `.cc` 中**，统一收敛于 [CanvasThemeConfig.json](../../config/CanvasThemeConfig.json) 与 [InteractionConfig.json](../../config/InteractionConfig.json) |
+
+### 1.2 单一浅色主题与“静默默认、语义着色”原则
+
+* **单一浅色基线**：画布仅提供浅色工作台视觉体系，通过 `ThemeConfig::modern_theme_enabled` 切换 **Modern Light Theme**（默认 `true`，柔和投影 + Content Preview）与 **Classic Light Theme**（`false`，扁平无阴影且禁用 Content Preview）。现阶段不引入暗色主题、系统暗色监听或双色板反转逻辑。
+* **视觉克制原则**：常规拓扑元素（块框 `#FFFFFFFF` / `#FF000000`、标量细实线、未连线端口 `>`）保持高对比黑灰中性色；高饱和语义色仅在瞬态交互或诊断语义出现时介入：
+  * 蓝色系：选区轮廓（`#FF3399FF`）、参考基准角括号（`#FF0072BD`）、Smart Guides（`#FF4DA6FF`）、端口对齐预连接（`#FF5EB3F6`）；
+  * 红色系：悬空未连接线（`#FFD93025`）、编辑时错误（`#FFD93025`）；
+  * 琥珀 / 黄色系：编辑时警告（`#FFE69228`）、未回车确认内联输入框（`#FFFBE6`）、信号追踪通路（`#FFF7D154`）、Port Value 淡黄数值浮窗；
+  * 绿色系：端口悬停反馈、条件断点命中高亮（`#FF2E9E47`）；
+  * 紫色系：断点信号高亮（`#FF8E44AD`）；
+  * 物理域与采样率：按域/速率语义调色板着色。
+
+---
+
+## 2. 四项核心基础硬约束
+
+| 约束编号 | 规格契约与实现落点 | 证据标记 |
+| :--- | :--- | :--- |
+| **C1 · 语义几何外框与元数据驱动** | 严禁所有模块画成统一圆角矩形。全部内置块元数据统一由 `canvas::core::BlockRegistry`（[block_registry.cc](../../modules/canvas_core/src/block_registry.cc)，26 类内建块）注册，并在 `BlockSymbolPainter` 与 `CanvasRenderer` 中按 `BlockShape` 与 `BlockKind` 绘制语义外框：`kGainTriangle`（随方向旋转三角形）、`kPill`（椭圆胶囊 `Inport`/`Outport`）、`kSumCircle` / `kSumRect`、`kNarrowBar`（5 px 窄竖条 `Mux`/`Demux`/`BusCreator`/`BusSelector`）、`kSubsystem`、`kModelReference`、`kInBusElement`/`kOutBusElement`、`kGoto`/`kFrom` 及矢量波形/分式/物理纹饰符号。 | `[行业视觉实证]` + `[工程架构决策]` |
+| **C2 · 三级内联改参与占位符退化** | 1) **插入即改**：`edit_key_parameter_on_add = true` 时，通过 Quick Insert / 库拖拽新增 `key_parameter_name` 非空的模块立即进入 `kBlockParameter` 内联输入；<br>2) **快捷键唤出**：选中模块按 `Alt+Enter` 编辑主参数；<br>3) **块面单击直改**：针对 **8 类数值直显块**（`Constant`、`String Constant`、`Gain`、`Goto`、`From`、`Data Store Read`、`Data Store Write`、`Scan String`，见 `IsInlineValueBlockKind`），已单选后单击块面参数区即可原位改写。未回车确认前框底为浅黄 `#FFFBE6`（琥珀描边），变量/表达式通过 `ISymbolEvaluator` 在右侧浮出 `"= <val>"` / `"! <err>"` 实时估值。面积不足时按 `QFontMetricsF::horizontalAdvance()` 自动退化为 `overflow_placeholder`（`-K-` / `-C-` / `-S-` / `-%-` / `-A-`），支持 `Fit to Content` 一键撑开。 | `[规范契约]` + `[行业视觉实证]` |
+| **C3 · 块名显示优先级与 Hover 最高权** | `CanvasModel::BlockShouldShowName(id, hovered, selected)`（[canvas_model.cc](../../modules/canvas_core/src/canvas_model.cc#L115-L132)）严格按如下优先级裁决：<br>1) 名称为空 → `false`；<br>2) **`hovered == true` → 立即返回 `true`（无视 `force_hide_name` 等一切隐藏开关）**，UI 配合 `block_name_hover_delay_ms`（默认 `250 ms`）停顿触发；<br>3) `force_hide_name == true` → `false`；<br>4) `force_show_name \|\| manually_renamed \|\| !generated_name \|\| IsSemanticShowNameShape(shape)` → `true`；<br>5) 否则仅在 `selected == true` 时显示。<br>默认放置方位：水平端口块在**块下方**，垂直端口块在**块左侧**；支持 `Flip Name` 与拖放至四边；信号标签默认水平在线下、垂直在线左，支持 `Ctrl+拖` 复制信号标签。 | `[规范契约]` |
+| **C4 · 模块 `5 × 5 px` 世界尺寸硬下限** | 所有模块世界尺寸强制满足 `width >= 5.0 && height >= 5.0`（`InteractionConfig::minimum_block_size_px = 5.0`，由 `ClampBlockDimensions` 在建块 `AddBlockFromTemplate`、缩放 `UpdateBlockResize`、匹配尺寸 `MatchSizeSelection`、模型加载 `ModelSerializer` 及路由器加载 `InstallInitialRouter` 全入口统一钳制）。 | `[规范契约]` |
+
+---
+
+## 3. 视口导航与 `Space` 多态状态机
+
+### 3.1 滚轮与触控板导航互斥真值表
+
+| 输入操作 | `scroll_wheel_controls_zoom = true`（默认） | `scroll_wheel_controls_zoom = false` | 行为细节与配置项 |
+| :--- | :--- | :--- | :--- |
+| **裸 `Wheel`** | 光标锚定缩放 | 垂直平移 | 缩放步进 `wheel_zoom_step = 1.15`，范围 `[minimum_zoom = 0.10, maximum_zoom = 8.0]` |
+| **`Ctrl + Wheel`** | 垂直平移 | 光标锚定缩放 | `wheel_pan_step_px = 40.0`，两者严格互斥 |
+| **`Shift + Wheel`** | 水平平移 | 水平平移 | `wheel_pan_step_px = 40.0` |
+| **触控板双指缩放** | 触发 `ZoomNativeGesture` | 触发 `ZoomNativeGesture` | 以手势中心为世界坐标锚点 |
+| **中键 / `Space + 左键拖拽`** | 平移画布 | 平移画布 | 仅空闲态进入 `kPan`；`focusOutEvent` 强制复位 `space_pressed_` 防粘滞 |
+| **Palette `Zm` 拖放** | 拖至模块上特写居中 | 同左 | MIME `application/x-localroute-zoom-tool` 调用 `ZoomToBlock()` |
+
+### 3.2 `Space` 键多态 FSM 与拟合动画
+
+`Space` 键同时承担“自适应全图 / 组合缩放平移 / 长按小地图 / 拖拽平移”四重职责，状态机必须忽略操作系统键盘自动重复事件（`isAutoRepeat()`）：
+
+1. **`SpacePending`（首次按下 `Space`）**：在非拖拽状态（且处于 Movement Mode 时可触发短按 Fit，Selection Mode 下 `Ctrl+Space` 优先用于切换焦点选中，且松开裸 `Space` **不触发** `FitAll()`）记录 `space_pressed_ = true`，启动 `minimap_delay_ms`（默认 `250 ms`）一次性定时器；若在拖拽中（`drag_kind_ != DragKind::kNone`）按下 `Space`，仅抑制小地图与释放后的 `FitAll()`，不打断当前拖拽。
+2. **`SpaceChord`（计时器窗口内或按住期间触发组合输入）**：
+   * `Space + F`：适应当前选区；裸按 `F`（无 `Ctrl`/`Alt`）调用 `FitAll()`；
+   * `Space + 0` / `Ctrl + 0` / `Alt + 1`：保持当前视口世界中心不变并恢复 `100%` 缩放；裸按 `R`（无 `Ctrl`/`Alt`）调用 `ResetLocalView()`（恢复 `100%` 缩放并优先居中当前 `selected_blocks_` 包围盒中心，其次居中 `world_bounds_` 中心）；
+   * `Space + +/-` / `Ctrl + +/-`：中心或光标缩放；
+   * `Space + Arrow` / `Shift + Space + Arrow`：按 `keyboard_pan_step_px = 32.0` 单步平移或按视口尺寸 `keyboard_pan_page_fraction = 0.8` 整页平移。
+   触发以上任一分支后抑制松开时的 Fit 动作。
+3. **`SpacePan`（`Space + 左键拖拽`）**：按住鼠标左键进入平移态，释放后不触发 Fit。
+4. **`Minimap & Hints`（`minimap_delay_ms = 250 ms` 到期无其他输入）**：在局部视图下弹出 `Minimap`（`220 × 150 px`，支持点击与拖拽视口红框）与 Pan & Zoom 模式提示（帮助面板显式标注为 Demo 快捷键），松开 `Space` 不执行 Fit。
+5. **短按释放（仅 Movement Mode 下非拖拽态、既未触发组合键/拖拽、也未超时）**：执行 **Fit to View**（`fit_padding_fraction = 0.05`，最小边距 `fit_padding_min_px = 24.0`）。
+6. **平滑动画与初始居中**：桌面端默认启用 `fit_animation_ms = 140` 三次缓出动画（`1 - (1 - t)^3`），鼠标滚轮或拖拽起手即刻中断；离屏或 `fit_animation_ms <= 0`（JSON 默认基线 `0`）时采用零延迟瞬时贴合保障测试确定性。窗口构造期未完成布局时通过 `pending_initial_center_` 延后至 `showEvent`/`resizeEvent` 按真实视口居中并保持 `100%` 缩放。
+
+---
+
+## 4. 选择模态（`M`）、修饰键时序与最小扰动拖拽
+
+### 4.1 两种全局键盘交互模态与三态高亮
+
+按 **`M`** 键在 **Movement Mode（默认，移动模式）** 与 **Selection Mode（选择模式）** 之间切换（由 [ShortcutRegistry](../../modules/canvas_interaction/src/shortcut_registry.cc) 结合 `Inline Editing Guard` 解析，进入内联编辑时自动屏蔽画布单键热键）：
+
+* **三态蓝色高亮体系**：
+  1. 所有选中元素：绘制 `selection_outline_px = 2.0` 蓝色实线框（`#FF3399FF`）+ 柔和外发光 `selection_glow_px = 5.0`；
+  2. 多选参考基准块（最近选中块，用于 Align/Match Size 基准）：额外绘制蓝色角括号（`reference_arm_px = 6.0`、`reference_outset_px = 4.0`、`#FF0072BD`）；
+  3. Selection Mode 键盘焦点元素：绘制 `focus_outline_px = 1.5` 蓝色虚线焦点框。
+* **双模态键盘行为对照**：
+
+| 快捷键 | Movement Mode（默认） | Selection Mode（按 `M` 进入） |
+| :--- | :--- | :--- |
+| **`Arrow`** | 移动选中块（`keyboard_nudge_world_px = 1.0`；连续微调合并为单步 Undo，merge ID `1001`） | 焦点跳至该方向最近元素并设为选中 |
+| **`Shift + Arrow`** | 10 倍步进加速微调移动选中块（`keyboard_nudge_world_px * keyboard_nudge_shift_multiplier = 10.0 px`；**键盘移块不触发断线**，断线移出为鼠标 `Shift` 起手拖拽手势） | 连续累加选中该方向相邻元素 |
+| **`Ctrl + Arrow`** | — | 仅移动虚线键盘焦点，**不改变现有选区** |
+| **`Ctrl + Shift + Arrow`** | — | 跳过邻近项，直接选至该方向最远/跨组元素 |
+| **`Ctrl + Space`** | — | 切换/累加当前焦点块至选区 |
+| **`Enter`** | 单选 `Subsystem`/`ModelReference` 时进入下层子系统 | 切换当前焦点块至选区 |
+| **`Ctrl + Home`** | — | 聚焦并选中画布左上角首个元素 |
+| **`Ctrl + Alt + A` / 点空白** | 清空全部选区 | 清空全部选区 |
+
+* **其他通用编辑与调试快捷键**：`Ctrl + A` 全选、`Ctrl + C / X / V` 复制剪切粘贴、`Ctrl + Z` 撤销、`Ctrl + Y` / `Ctrl + Shift + Z` 重做、`Ctrl + Shift + X` Comment Out、`Ctrl + Shift + Y` Comment Through、`F10 / F11` 单步仿真调试。
+
+### 4.2 修饰键“起手锁定语义、过程实时调制约束”消歧表
+
+在 `mousePressEvent` 瞬间快照 `shiftAtPress` 与 `ctrlAtPress`，彻底隔离起手动作与拖中约束：
+
+| 命中目标 | `shiftAtPress / ctrlAtPress` 与实时按键 | 确定性语义行为 |
+| :--- | :--- | :--- |
+| **模块体** | `Shift` 起手按住拖拽 | **断开该块全部关联信号线并移出（Disconnect & Move）** |
+| **模块体** | 裸拖起手，拖拽过程中按住 `Shift` | **正交锁轴移动**（投影至 $\|\Delta x\| \ge \|\Delta y\|$ 主轴，不退化为断线） |
+| **模块体** | `Ctrl` 起手拖拽（位移 `>= 5 px`）或右键拖拽 | **复制并移动所选块及内部连线**（与右键单击弹出上下文菜单严格隔离；`< 5 px` 保留 `Ctrl+点击` 多选语义） |
+| **已连信号线** | `Ctrl + 左键拖拽` 或右键拖拽 | 从信号线拉出同源新分支（见第 5 节） |
+| **四角 Resize 手柄** | 仅单选或悬停显示（`resize_handle_px = 6.0`） | 裸拖自由缩放；拖中 `Shift` 保持宽高比；拖中 `Ctrl` 以块中心对称缩放 |
+| **多选 / 互斥原则** | `Ctrl + 点击` / 框选 | `selected_blocks_` 与 `highlighted_conns_` 严格互斥（防止“模块 + 连线”隐藏混合选区在 `Delete` 时误删无关连线） |
+
+### 4.3 最小扰动拖拽原则与 4 级对齐吸附
+
+* **最小扰动原则（工程实态口径，见 [ADR-0003](../adr/0003-minimal-perturbation-drag-over-preserve-alignment.md)）**：上游调研曾讨论“移动 ≥3 端口块时连带拖动周边 1–2 端口块”的 Preserve Alignment 机制；经实际手感与确定性评审，本仓库已于提交 `59b5dbe` 显式移除该邻块联动逻辑。无论鼠标拖拽、Resize 还是键盘方向键移动，均**严格仅移动当前选中模块并局部增量重算关联连线**，绝不私自移动未选中的邻接模块。
+* **4 级优先级吸附（`SnapEngine`，[snap_engine.h](../../modules/canvas_core/include/canvas/core/snap_engine.h)）**：拖拽时按住 `Alt` 临时关闭所有吸附；默认按优先级递减裁决，并带 `snap_hysteresis_px = 2.0` 防抖迟滞：
+  1. **端口对齐（`kPort`，`port_alignment_tolerance_px = 5.0`）**；
+  2. **Smart Guides 中心与边沿对齐（`kCenter` / `kEdge`，`smart_guide_tolerance_px = 6.0`）**；
+  3. **等间距分布（`equal_spacing_tolerance_px = 6.0`）**；
+  4. **隐式网格对齐（`kGrid`，`implicit_grid_world_px = 5.0`）**。
+* **旋转与翻转策略（`TransformBlockPins`）**：
+  * `Ctrl + R` 顺时针 90°、`Ctrl + Shift + R` 逆时针 90°、`Ctrl + I` 水平翻转；
+  * `PortRotationMode::kDefault`（控制流模块）：旋转/翻转后按标准阅读顺序重排端口坐标；
+  * `PortRotationMode::kPhysical`（物理域模块）：刚性旋转全引脚并严格保留原有相对端口顺序与守恒域标签。
+* **原子撤回与拖拽安全**：每个 `CanvasPageSnapshot` 拥有独立 `QUndoStack`（`kUndoStackLimit = 101`，切页互不污染）；拖拽中途触发 `Undo`/`Redo`/`Delete` 时先通过 `CommitActiveDrag()` 原子提交拖拽结果；按 `Esc` 通过 `CancelActiveDrag()` 无痕回滚且不压栈。
+
+---
+
+## 5. 智能连线、分支、动态端口与线路自愈
+
+1. **五类高效连线与预览路径**：
+   * **基础拖拽连线**：从源输出口（`port_hit_radius_px = 8.0`、`narrow_block_hit_outset_px = 4.0`）拖至目标输入口；标量单输入端口阻止重复接入已有连线，物理守恒端口（`PhysicalDomain != kNone`）允许合法多线并联；
+   * **端口对齐预连接（Preconnect）**：移动块使输入/输出口对齐且间距落在 `preconnect_tolerance_px = 10.0` / 无遮挡范围时浮现淡蓝方向箭头预览，单击即连；
+   * **Blue Chevron 提示与连续连线**：单击输出口在兼容输入口旁显示蓝色尖括号提示，悬停 preview、单击固化，按住 `Shift` 连续连接多目标；
+   * **多块批量连线**：选中多个源块后 `Ctrl + 点击` 目标块，按垂直序一一配对自动连线；
+   * **线上直接插块（Splice）**：拖拽单输入单输出模块压到现有信号线上对齐时，切开原线并串接两端，整步纳入单条 Undo。
+2. **四入口分支与主干拖拽**：
+   * 四种合法分支入口：① 已有线 `Ctrl + 左键拖拽`；② 已有线右键拖拽；③ 从未连输入口拖到已有线上；④ 选中单条信号线后，点击兼容未连输入口（`>`）或 `Ctrl + 点击` 目标模块直接分叉连线（`TryBranchToTargetBlock`）；
+   * 直接拖拽信号线段仅平移该段及共线共享主干（支持 `<= 5.0` 端口对齐吸附，`Alt` 取消），**松手不推动旁路非关联邻线**，且自动置 `user_modified = true`；`Shift + 拖拽` 线段拐点（`wire_vertex_hit_px = 6.0`）可拉出斜线段（`is_diagonal_manual = true`）。选线点击 **Auto-route** 恢复正交避障并清理手动锁。
+3. **动态增口、Bus Selector 与线路自愈**：
+   * 拖线靠近多输入块左边缘（`dynamic_edge_band_px = 6.0`）高亮预览新端口号并自动加口；悬停出现带框 `+` 可拖出新口与悬空线；多输入口支持选中按 `Delete` 删口；
+   * `Bus Selector` 右边界点击或连入触发 `BusElementPickerPopup`，支持层级点号（如 `bus.sub.sig`）搜索并回车自动创建带 `PortElementLabel` 的输出口（+Undo）；
+   * **悬空红虚线（`CanvasDanglingSignal`）**：可点击/框选删除并接入 Undo，绑定块移动/旋转/翻转时全折线刚性跟随；悬空末端（`dangling_endpoint_radius_px = 5.0`）双击弹出上下文预测 Quick Insert；
+   * **Signal Line Healing**：删除串联中间块后形成 `HealingPair` 断口提示，点击即刻重连上下游；
+   * **引出段与焊点几何约定**：`minimum_lead_out_world_px = 12.0`、`preferred_pin_stub_world_px = 14.0`、`minimum_destination_stub_world_px = 10.0`（确保容纳 `8.0 px` 实心入线箭头不压边框）、共线合并阈值 `collinear_merge_tolerance_px = 5.0`，拓扑度数 `>= 3` 汇接点自动绘制实心焊点圆点。
+
+---
+
+## 6. Smart Editing 浮层套件与商业工作台壳层
+
+| 组件 | 触发方式与尺寸/延时 | 核心交互与当前实现约定 |
+| :--- | :--- | :--- |
+| **`QuickInsertPopup`** | 空白双击 / 悬空线末端双击 / `Ctrl+.`（单击开 Actions、双击切 Blocks） | `470 × 290` 左右分栏，右侧 `DetailsPane` 显示库路径、端口/直显徽标与功能描述；空白画布双击默认首选项为 `Create Annotation`（直接回车创建注释）；键入字符检索 `BlockRegistry::Search` 并支持上下面板提示。 |
+| **`FloatingActionBarWidget`** | 选区附近 `...` 浮标（`action_bar_expand_delay_ms = 220` 展开，`200 ms` 离场宽限） | 单块：`Name Toggle`、`Copy Formatting`（格式刷逐个点击目标模块复制填充色/前景色/字体/阴影等样式，点击空白或按 `Esc` 退出）、`Related`（高亮同名 `Goto`/`From` 或邻居并 `PanViewportCenterTo` 跳帧聚焦）；`Goto`/`From` 支持 `Ctrl+Shift+Drag` 撕离配对与右键生成配对块；信号线：`Auto-route`、`Highlight Source/Dest`、`Convert to Goto/From`；多选：`Create Subsystem`（`Ctrl+G`）、`Create Area`；**空白框选**：统一由 `kEmptyMarquee` 承载 `Create Area` / `Create Subsystem`（已移除旧版自绘 `EmptyBoxCue` 避免重叠）。 |
+| **`HintsPanelWidget`** | 随交互态自动切入 6 种模态 | 覆盖 Keyboard Selection（`M`）、Movement、Keyboard Movement、Signal Tracing、Pan & Zoom（长按 `Space`）与 Resize；按 **`?`** 切换折叠态并**分模式独立持久化**至 `QSettings("localroute", "block_canvas")`；按 `F1` / `Ctrl+Shift+?` 打开全Vector无Emoji快捷键帮助弹窗 `ShortcutsHelpDialog`。 |
+| **`ModelBrowserWidget`** | 左侧顶部常驻 Dock（与 `LibraryWidget` 垂直分栏，由 `HierarchyChanged()` 驱动刷新） | 显示 `ModelReference` 根与各级 `Subsystem`（`18×14 @2x` HiDPI 矢量图标）；支持 **单击**（当前标签页）、**`Ctrl+单击`**（新标签页）、**`Shift+单击`**（独立新窗口）打开对应层级页面。 |
+| **`LibraryWidget`** | 左侧底部常驻可搜索分类树 Dock | 顶部实时过滤框 + 分类折叠 `QTreeWidget`，全量加载 `BlockRegistry::Default()` 26 类语义块与 2x 矢量图标，支持拖放与双击建块。 |
+| **`PropertyInspectorWidget`** | 右侧上下文敏感 4 页 Dock | 自动切换 **Overview / Block / Signal / Multi-Selection** 四视图：Overview 提供主题/覆盖开关与外部配置重加载；Block 编辑名称/主参数（含实时表达式求值）/颜色/方位/注释态/物理域/采样率/子系统端口标签；Signal 编辑名/Port Value/Logging/TestPoint/Breakpoint；Multi-Selection 提供 Align / Distribute / Match Size。 |
+| **桌面壳层与 SVG 图标** | `MainWindow`（`apps/canvas_app` + `modules/canvas_widgets`） | 采用 `Fusion` + `WorkbenchProxyStyle`（禁用 `SH_ComboBox_Popup` 修复上弹错位）、原生折叠自适应 `QToolBar`、39 枚 Lucide SVG 图标（`UiSvgIconEngine` 正确实现 `ScaledPixmapHook` 防 Qt 5.12 DPR 翻倍裁剪）、动态防碰撞 `LayoutOverlayWidgets()`（`640×480` 小视口零重叠）。 |
+
+---
+
+## 7. 层级导航、Content Preview、Area、注释、Viewmarks 与持久化
+
+1. **层级导航与子系统端口流**：
+   * 双击进子系统（当前页）、`Ctrl+双击` 新标签页、`Shift+双击` 新窗口；带 Mask 子系统双击默认打开参数/检查器，点击左下角向下徽章或 **`Ctrl+U`**（Look Under Mask）进入下层；
+   * 面包屑路径条 + `Ctrl+[/]` 导航历史（`nav_history_` 上限 64 条） + `Esc` 返回父级并高亮刚才退出的子系统；
+   * 未封装且未受保护的 `Subsystem` / `ModelReference` 支持按住 **`Alt + 拖拽端口`** 沿四边移动端口并自动重排编号、按住 **`Alt + 单击子系统边缘`** 动态新增端口（防止劫持正常连线与拖拽）；支持 `PortLabelMode` 四模式（`FromPortIcon` / `FromPortBlockName` / `SignalName` / `none`）及 `F2` / `Ctrl+1` / `Ctrl+2` + `Up`/`Down` 连续快编相邻端口标签。
+2. **Content Preview 完整 7 条抑制规则**：
+   `ShouldRenderContentPreview(...)`（[canvas_model.cc](../../modules/canvas_core/src/canvas_model.cc#L134-L171)）同时校验以下 7 条（任一命中即不渲染预览）：
+   1. 全局关闭现代主题或本块关闭预览（`!modern_theme_enabled || !block.content_preview_enabled`）；
+   2. 仅 `kSubsystem` 与 `kModelReference` 支持内部预览；
+   3. 存在不透明 Mask 或自定义 Mask 图标（`opaque_mask || has_custom_mask_image`）；
+   4. 子系统权限为读写禁绝或引用模型未加载/受保护（`no_read_or_write || protected_or_unloaded_model`）；
+   5. 嵌套深度超限（`nesting_depth > theme.content_preview_max_depth`，默认 `2`）；
+   6. 块世界宽高低于阈值（`< content_preview_min_block_width_px (60.0) × content_preview_min_block_height_px (40.0)`）；
+   7. 当前屏幕缩放投影像素不足（`block_w * zoom < 36.0 || block_h * zoom < 36.0`）。
+3. **Area 容器语义与差异化删除**：
+   * 位于下层（Layer 1），带标题与边缘灰色拖拽条（`area_fill = #FFF2F4F7`、`area_grip = #FF8C96A3`）；
+   * 拖拽边缘/顶栏连同内部所有块、线、内嵌注释整体平移（+Undo）；**`Alt + 拖拽`** 仅移动 Area 外框；**`Ctrl + 拖拽`** 整组复制；拖拽四角缩放范围；
+   * **差异化删除**：直接单击选中 Area 本身按 `Delete` 仅移除 Area 容器并保留内部元件；框选覆盖 Area 与内部块按 `Delete` 时通过 `selected_area_ids_` 纳入单一原子 `kDeleteItems` 事务一键连带删除并支持单步 Undo。
+4. **富文本 / TeX 注释与连接线（Connector）**：
+   * `CanvasAnnotation` 支持 `rich_text_html`、双击弹出悬浮格式化工具条、`ExpandTeXSymbols()`（23 组希腊字母与数学运算符如 `\alpha`→`α`、`\rightarrow`→`→`）、左键点击含 `link_url` 注释触发 `AnnotationLinkClicked`；
+   * 在非 Area 注释上按 **`Alt + 左键拖拽`** 至目标块或 Area 拉出 `AnnotationConnector`，随目标移动自动跟随并支持 Undo。
+5. **Viewmarks 缩略图画廊与 `.json` 工程持久化**：
+   * `ViewmarksGalleryWidget` 提供 `Personal`（本机）与 `Model`（随工程保存）双标签页缩略图、重命名与 `Refresh`；目标子系统被删或加载缺页时对应 Viewmark 自动置 `dimmed = true` 变灰并禁止跳转；
+   * `ModelSerializer` + `SchemaMigrator`（`schema_version = 1`）完整存取多层级页面、块、端口、手调折点（含 `is_diagonal_manual`）、Area、富文本注释与 Connector、Model Viewmarks、Sample Time 与 Port Value 过滤选择，加载入口强制执行 `5×5` 尺寸钳制，`MainWindow` 维护 `*` 脏状态提示。
+
+---
+
+## 8. 六层渲染管线、Tunnel 算法与调试叠层
+
+### 8.1 六层 `RenderPipeline` 与双坐标空间
+
+画布以独立 `ViewportCamera` 隔离世界坐标与屏幕 DIP 坐标，按确定性 Z-Order 调度 6 个渲染 Pass（拾取优先级与绘制逆序）：
+
+| 图层 | Pass 职责 | 关键图形学与性能规范 |
+| :--- | :--- | :--- |
+| **Layer 0** | `GridBackgroundPass` | 浅色画布背景、对齐网点、Watermark、`trace_dim_veil` |
+| **Layer 1** | `AreaPass` | 视口裁剪后绘制全部 Area 底框、半透明标题与边缘灰条 |
+| **Layer 2** | `SignalsAndCrossingsPass` | 固定 `1px` Cosmetic 信号线、编译态线型、块前景色→输出线继承、无白底 Tunnel / Hop 交叉、度数 `>= 3` 实心焊点、悬空红虚线、已连入线 `8.0 × 8.8` 实心三角箭头 `▶`（微退 `min(0.6/zoom, 1.2)` 防边框磨钝，确保常规箭头不压盖模块） |
+| **Layer 3** | `BlocksAndAnnotationsPass` | Modern Theme 且 `zoom >= shadow_lod_min_zoom (0.35)` 下绘制柔和阴影；未连线端口 `>` 先于块填充绘制由边框自然裁齐内侧；BlockSymbolPainter 矢量符号；版本戳 + DPR 感知 `ContentPreview` 缓存；独立裁剪非 Area 注释与 Connector；`text_lod_screen_px (4.5)` 字体剔除 |
+| **Layer 4** | `InteractionPreviewPass` | 当前工具预览：Smart Guides、端口对齐预连接、线上插块实心化、`kPending` 虚线预览、新建虚线框、Healing 提示 |
+| **Layer 5** | `ScreenOverlayPass` | 三态选中框与多选参考角括号（`>256` 块省略外发光并按 `QVector<QRectF>` 批量 `drawRects`）、Resize 手柄、Port Value 气泡 / Sample Time 徽章 / Edit-Time 徽章、HUD；拉框期间 `Layers 0–3` 缓存为 DPR 感知 `rubber_band_backdrop_` `QPixmap` |
+
+* **Qt 5.12.11 渲染保真约束**：100% 缩放 `0.5px` 像素对齐 + `Qt::MiterJoin`；自定义光标与离屏缓存按屏幕 `dpr` 构造并调用 `setDevicePixelRatio(dpr)`；`CanvasWidget` 监听顶层 `QWindow::screenChanged` 与 `moveEvent` 自动失效缓存；禁止使用 `QGraphicsDropShadowEffect`、`QGradient::ObjectMode` 与 `QOpenGLWidget`。
+
+### 8.2 无白底渐变 Tunnel（`CrossStyle::kTunnel`）算法
+
+严禁在交叉点绘制白色矩形遮罩（会在彩色 Area 与图片注释上穿帮）。`CrossStyle::kTunnel` 沿下穿线段构建分段线性 Alpha 衰减函数：
+$$\alpha(p) = \min_{i=1..k} \alpha_i(p)$$
+其中每个严格非连通内点交叉 $p_i$ 具有完全透明半宽 $h = \text{tunnel\_half\_gap\_px}$（默认 `3.0 px`）与羽化长度 $f = \text{tunnel\_fade\_length\_px}$（默认 `7.0 px`）：在 $[p_i - h, p_i + h]$ 严格 $\alpha_i(p) = 0$，两侧线性恢复至 $1$。算法收集端点 $[0, L]$、所有 $p_i \pm h$ / $p_i \pm (h+f)$ 及重叠交点（$|p_{i+1}-p_i| < 2(h+f)$）斜坡交点，裁剪共线冗余停靠点后传入 `QLinearGradient(QGradient::LogicalMode)` 赋给 `QPen` 一次性绘制。
+* **平局方向开关与万级性能保护**：由 `crossing_vertical_under_horizontal` 控制默认下穿方向（`true` 竖穿横、`false` 横穿竖），X/Y 双向均启用 64 空间分桶与成员变量零堆分配缓存；当视口可见交点超过 `300` 时自动切换 `4` 档透明度 × `3` 档 `drawLines` 高速批绘回退；`hop_corner_clearance_px (8.0)` 仅作用于 `CrossStyle::kHop`。
+
+### 8.3 编译态线型、物理域与调试信息叠层
+
+* **编辑态 vs 编译态 8 种 `SignalType`**：编辑态统一细实线（未连线为红虚线+空心箭头）；开启 `Compilation Visual Preview`（非破坏性，关闭后完整还原原始 `domain`/`logged`/`sample_time`）后按类型分化为：标量 `kScalar`（`1px` 细实线）、`kWide`（`wide_wire_world_px = 2.5` 加粗实线，底限 `2.0 px`）、`kControl`（点画/虚线）、`kVariableSize`（加粗虚线）、`kVirtualBus`（三线束，`virtual_bus_offset_px = 2.0`）、`kNonvirtualBus`（`nonvirtual_bus_width_px = 2.6` 加粗复合样式）、`kArrayBus`（`array_bus_offset_px = 1.6` 复合阵列总线）与 `kPhysical`。
+* **4 种 `PhysicalDomain` 多域物理连接**：支持 `kElectrical`（`#FF0072BD`）、`kMechanical`（`#FF2E9E47`）、`kThermal`（`#FFE58B2A`）、`kTwoPhase`（`#FF69BFE8`）与 `secondary_domain` 双物理域左右双色描边；关闭物理域着色叠层后，物理连线与块框回落为黑线并露出圆形保守口 `o` 与三角形物理信号口 `▷`（由 `physical_signal_pins` 区分）。
+* **Sample Time 13 槽调色板与 Timing Legend（`Ctrl+J`）**：`SampleTimePalette` 覆盖 `continuous`、`fixed_minor`、`discrete_1..5`、`asynchronous`、`init_term_reset`、`constant`、`multirate`、`union_rate`、`triggered` 共 13 个语义槽位，内置 `classic` 与 Okabe-Ito `color_blind_accessible` 双预设，通过 `TimingLegendDialog`（`Ctrl+J` / `Debug -> Timing Legend...`）提供 `Period (s) / Freq (Hz)` 切换、按速率过滤变暗及点击定位源块。
+* **Port Value Labels（14 态 + 1 秒节流 + 总线过滤）**：支持全部 14 种语义态（`no data yet`、`ground`、`action`、`fcn-call`、`not a data signal`、`[m×n]`、`...`、`click to add signals`、空、`inaccessible`、`not used`、`removed`、`optimized`、`unavailable`）；启用 `port_value_refresh_interval_ms`（默认 `1000 ms`）合并节流定时器，支持仿真期单击信号线开关淡黄浮窗及 `PortValuePopover` 总线叶勾选与 `Show only selected` 过滤。
+* **诊断与追踪徽章**：集成信号记录/测试点开关（接入 Undo）、`BreakpointState` 断点列表与绿色命中箭头、Edit-Time 红/黄诊断卡片；进入 TraceMode 后支持 **`Left / Right`** 沿源/目标步进追踪、**`Up / Down`** 切换分支候选、**`L`** 开关锚定信号 Port Value 浮窗及 **`Ctrl + Shift + H`** 清除追踪（`Esc` 不退出 TraceMode）。
+
+---
+
+## 9. 12 项外置校准清单与热配置映射
+
+所有未定死的设计参数均归口于 [ConfigService](../../modules/canvas_core/include/canvas/core/config_service.h)，采用 `config/` **目录级 `QFileSystemWatcher` + `100 ms` 防抖 + `QSaveFile` 原子写**实现零 C++ 重编译热重载（并保持 `ThemeTokens` 编译期默认回退）：
+
+| 校准编号 | 校准目标 | 对应配置字段与文件 |
+| :--- | :--- | :--- |
+| **`Calibration #1`** | 选区蓝框/发光、参考角括号、焦点框、Resize 手柄像素 | `ThemeConfig`: `selection`, `reference`, `selection_glow`, `selection_outline_px`, `selection_glow_px`, `reference_arm_px`, `reference_outset_px`, `focus_outline_px`, `multi_box_outset_px` (`CanvasThemeConfig.json`) |
+| **`Calibration #2`** | 框选矩形填充/描边与相交/全包含判定策略 | `ThemeConfig`: `marquee_fill`, `marquee_outline_px`；`InteractionConfig`: `block_selection`, `wire_selection` (`intersection` / `containment`) |
+| **`Calibration #3`** | 块边框、标量/宽线/控制线世界线宽与屏幕保底宽度 | `ThemeConfig`: `block_border_world_px`, `scalar_wire_world_px`, `wide_wire_world_px`, `wide_wire_floor_px`, `control_wire_world_px` |
+| **`Calibration #4`** | 阴影与字号/图标 LOD 阈值、Content Preview 尺寸与深度 | `ThemeConfig`: `modern_theme_enabled`, `shadow_lod_min_zoom`, `text_lod_screen_px`, `icon_lod_zoom`, `content_preview_max_depth`, `content_preview_min_*` |
+| **`Calibration #5`** | 端口/线/拐点命中热区、引出段长、预连接与入线箭头几何 | `InteractionConfig`: `port_hit_radius_px`, `narrow_block_hit_outset_px`, `resize_handle_px`, `minimum_block_size_px`, `minimum_lead_out_world_px`, `preferred_pin_stub_world_px`, `minimum_destination_stub_world_px`, `dangling_endpoint_radius_px`, `preconnect_tolerance_px`, `dynamic_edge_band_px`, `wire_segment_hit_px`, `wire_vertex_hit_px`, `line_endpoint_handle_radius_px`；`ThemeConfig`: `input_arrow_*`, `mux_bar_world_width_px`, `arrow_tip_inset_px` |
+| **`Calibration #6`** | 4 级吸附容差、共线合并阈值、5px 隐式网格与防抖迟滞 | `InteractionConfig`: `port_alignment_tolerance_px`, `smart_guide_tolerance_px`, `equal_spacing_tolerance_px`, `collinear_merge_tolerance_px`, `implicit_grid_world_px`, `snap_hysteresis_px`；`ThemeConfig`: `smart_guide`, `smart_guide_width_px` |
+| **`Calibration #7`** | Action Bar `...` 位置、紧凑/展开尺寸与悬停/离场延时 | `InteractionConfig`: `action_bar_expand_delay_ms`, `action_bar_exit_grace_ms`；`ThemeTokens`: `ActionBar*` 尺寸 |
+| **`Calibration #8`** | 滚轮互斥、缩放倍率/上下限、Minimap 延时与 Fit 动画时长 | `InteractionConfig`: `scroll_wheel_controls_zoom`, `wheel_zoom_step`, `wheel_pan_step_px`, `minimum_zoom`, `maximum_zoom`, `fit_padding_*`, `minimap_delay_ms`, `fit_animation_ms`, `minimap_width_px`, `minimap_height_px`, `keyboard_pan_*`, `keyboard_nudge_*` |
+| **`Calibration #9`** | Commented Out 灰罩、Comment Through 线色与 `/* */` 徽标尺寸 | `ThemeConfig`: `comment_veil`, `comment_through_line`, `comment_badge_px` |
+| **`Calibration #10`** | 交叉样式开关、Tunnel 半宽/羽化与平局下穿方向、Hop 拐角避让 | `InteractionConfig`: `cross_style`, `tunnel_fade_length_px`, `tunnel_half_gap_px`, `crossing_vertical_under_horizontal`, `hop_corner_clearance_px`, `line_hop_radius_px` |
+| **`Calibration #11`** | 各类总线间距线宽、4 种物理域色彩与 13 槽 Sample Time 调色板 | `ThemeConfig`: `virtual_bus_*`, `nonvirtual_bus_*`, `array_bus_*`, `domain_*`, `sample_time_palette`（`classic` / `color_blind_accessible`） |
+| **`Calibration #12`** | 块名悬停延时、Port Value 刷新周期、连续粘贴步长与边缘自动滚屏 | `InteractionConfig`: `edit_key_parameter_on_add`, `block_name_hover_delay_ms`, `port_value_refresh_interval_ms`, `repeated_paste_offset_*`, `edge_scroll_*` |
