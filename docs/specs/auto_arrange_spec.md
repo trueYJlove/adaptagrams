@@ -1,0 +1,88 @@
+# 分层自动排版（Auto Arrange）功能行为规格
+
+本文档为 `local_orthogonal_router` 仓库分层自动排版子系统的品牌中性权威行为规格，与真实源码（`include/localroute/layered_layout.h`、`src/layered_*.cc`、`modules/canvas_core/`、`modules/canvas_widgets/canvas_edit_commands.cc`）保持 1:1 对齐。
+
+> **架构与决策导航**：系统分层与全量 API 总览见 [ARCHITECTURE.md](../ARCHITECTURE.md)；设计权衡见 [ADR-0004](../adr/0004-v3-layered-auto-arrange-architecture.md)；画布交互总规见 [canvas_ui_spec.md](canvas_ui_spec.md)。
+
+---
+
+## 1. 触发入口、作用域与规模政策
+
+| 场景 | 触发条件 | 作用域与行为 |
+| :--- | :--- | :--- |
+| **全图一键自动排版** | 工具栏“自动排版”或 `Ctrl+Shift+A`，当前选中模块 `< 2` | 对当前页全部未锁定模块执行全图排版（支持 10,000+ 模块规模；已解除 `> 2000` 拒绝截断） |
+| **局部子图自动排版** | 框选/多选 `>= 2` 个模块后触发 | 仅对选中模块及其内部连接执行排版；未选中外部块与外部 `Area` 设为严格不可动固定障碍物（遵循 [ADR-0003](../adr/0003-minimal-perturbation-drag-over-preserve-alignment.md)），采用两级消重叠求解 |
+| **预算熔断保护** | 模块与跨层虚节点总规模超过 `LayoutConfig::max_total_nodes_budget`（默认 `60000`） | 置 `LayoutResult::skipped_due_to_budget = true` 并通过状态栏提示用户改用局部框选，不修改画布状态 |
+| **大图可读性引导** | 全图排版模块数 `>= 1500` 落盘后 | 状态栏温和建议将高内聚模块归入 `Area` 或子系统以提升可读性 |
+
+---
+
+## 2. L0 纯 C++17 核心排布管线（`src/layered_*.cc`）
+
+整体按弱连通分量（WCC）与有限深度嵌套 `Area` 森林拆解，孤立块沉底按紧凑网格收拢，每个多节点连通分量确定性执行以下五阶段：
+
+### 2.1 语义反馈破环与保守顺时针自动翻转（`layered_layering.cc`）
+
+1. **延迟感知语义打分（FAS）**：优先反转具有回流语义的边，权重叠加：`is_state_or_delay == true`（`+6`）、源仅左出/目标仅右入（`+4`）、已翻转块（`+3`）、目标为左边界端口（`+2`）。
+2. **保守纯反馈单链自动翻转（`auto_flip_feedback`）**：
+   - 在每个非平凡强连通分量（SCC）内检索全 `(1,1)` 度数、允许翻转（`allow_auto_flip == true` 且非左右边界接口、非子系统/模型引用块）的极大简单路径 $C$；
+   - **严格无歧义门禁**：仅当移除 $C$ 后 SCC 剩余子图**严格无环**（杜绝双闭环共用传感器等多环耦合 SCC 误翻前向核心块），且路径方向不逆转入口/出口主干、语义/端向评分显著胜出时才接受翻转；
+   - 被接受链上的未翻转模块通过 `FlipBlockPinsHorizontal()` 执行与 `canvas::core::TransformBlockPins(..., flip_horizontal=true)` 完全一致的水平镜像（`pin.x = 1.0 - pin.x`，`kLeft <-> kRight` 互换，`kUp`/`kDown`/`pin.y`/`pin.id` 不变），下置于主链下方按右向左独立通道排布（**零反馈虚节点**），并经 `LayoutResult::block_flipped_states` 与 `block_updated_pins` 回传。
+
+### 2.2 规模自适应拓扑分层与全局网表压缩（`layered_layering.cc`）
+
+| 连通分量规模 | 分层策略 | 高扇出与虚节点治理 |
+| :--- | :--- | :--- |
+| **$N \le 2000$**（且 `enable_network_simplex_layering = true`） | Gansner（1993）**Network Simplex 最小边长分层**：紧生成树割值交换（设 `min(max(64, 4*V), 4000)` 迭代上限与零差防循环计数），左边界节点经虚拟超源高权重（`10000`）钉在第 0 列 | 1. **高扇出外围总线**：同源 `NetKey` 扇出 $\ge$ `global_net_fanout_threshold`（默认 `15`）且跨度 $> 3$ 层的信号不拆入主图虚节点，改铺顶/底外围水平总线；<br>2. **同源共享 `NetKey` 虚节点链**：启用 `enable_shared_net_dummies` 时，同一 `(src_block, src_pin)` 跨多层仅在各中间层插入 1 个共享虚节点与水平直通轨 |
+| **$N > 2000$** | 拓扑最长路径分层 + 4 轮 $O(k(V+E))$ **逆拓扑右推启发式**（将非左边界多级辅助前驱链整体右推贴紧消费者） | 同上，单连通分量总节点预算超限时提前熔断 |
+
+### 2.3 端口代理、超边去交叉与 2020 勘误版 Brandes–Köpf 对齐（`layered_placement.cc`）
+
+1. **北/南端口代理预处理**：按 `Pin::dirs` 与位置识别顶/底（`kUp`/`kDown`）端口，映射为互相分离的虚拟纵序偏置键（如多北口按 `pin.x` 严格保序），既消除多北/南口交叉键碰撞，又将其彻底排除在东西向水平拉直对齐之外。
+2. **超边跨度交叉优化**：树状数组（Fenwick Tree）按唯一 `(left_lnode, left_port_key, net_key)` 中位数跨度执行 $O(E \log E)$ 交叉计数；$N > 2000$ 时扫描轮数封顶 $\le 4$ 轮并跳过邻接交换。启用 `preserve_mental_map_ties` 时，同层平局优先按原始中心 `orig_center_y` 升序决胜以保护空间记忆。
+3. **2020 勘误版尺寸与端口感知 Brandes–Köpf**：按 Brandes–Walter–Zink（2020）Alg. 3a + Alg. 3b 编码（显式迭代栈实现以彻底免疫万级图栈溢出，分离块内基线计算与类别 DAG 拓扑 `shift` 传播以消除跨类别嵌套重叠），叠加 Rüegg（GD 2015）`inner_shift` 使互连端口精确对齐至同一 Y 坐标；四向（UL/UR/DL/DR）平衡取中值，并对多扇出非虚节点优先偏向最高目标端口以减少四叉分支十字分线。
+
+### 2.4 走廊超边分轨与直出契约（`layered_channel_router.cc` + `local_orthogonal_router.cc`）
+
+1. **动态走廊定宽与端头净空**：相邻列 $L \leftrightarrow L+1$ 依据最大并发不同 `NetKey` 垂直轨数 $T_{\max}(L)$ 与信号标签宽度 `EdgeLayoutHint::label_width` 计算间隙（受 `base_col_gap` 与 `max_col_gap` 约束）；走廊左右两端净空严格满足 `>= corridor_end_clearance`（`canvas_widgets` 同步取 `max(pin_stub, min_dst_stub, buffer)`）。
+2. **$O(E \log E)$ 区间图着色与精准端点**：`RouteLayeredCorridors` 使用 Post-Snap 实际矩形边界，严格以 `PinPosition(rect, updated_pin)` 生成起止点（**严禁对首尾端点做 `grid_snap`**），为常规直出边及翻转反馈链相邻右向左回流边（`is_reverse_corridor`）分配互不重叠的竖直 X 轨与穿层虚节点安全水平轨。
+3. **全局复验与兜底闭环**：L0 路由器提供 `ApplyLayeredRoutesBatch()`，逐条调用 `ValidateAndSimplifyRoute()` 复验后以 `Status::kValid`、`RouteMethod::kLayered` 与 `user_modified = false` 发布（后续拖块仍可正常触发增量避障重布）；未通过复验者以及自环、跨 `Area`、反馈折返边等统一合并进 `fallback_route_conns` 交由 `AutoRouteConnectors` 兜底。
+
+---
+
+## 3. 复杂画布边界、嵌套区域与质量门禁
+
+1. **局部固定障碍两级消重叠（`ResolvePartialLayoutAgainstFixedObstacles`）**：
+   - **Tier 1**：对碰撞外部固定障碍物（未选中块 / 非归属 `Area`）的选中子图，在局部半径内按位移平方和递增搜索最近零碰撞整体平移向量，命中时同步平移全部 `layered_routes`，零变形保留列对齐；
+   - **Tier 2**：在密集围困无法整体落位时清空 `layered_routes` 转兜底布线，保持全部固定障碍物绝对静止，按确定性扫描顺序为各选中模块就近避让（支持跨越小于块宽的固定障碍窄缝）。
+2. **有限深度树形嵌套 Area 装箱（`max_area_nesting_depth = 3`）**：
+   - L3 自动识别严格包含关系的父子 `Area` 树（深度超过上限时折叠超深叶层），部分交叠非包含冲突组自动降级为扁平排布；
+   - L0 由深至浅（自底向上）递归完成内层 `Area` 装箱与超节点抽象，顶层定位后再自顶向下回传世界坐标并重算各层紧凑包围盒。
+3. **可选文本适配与质量回归门禁**：
+   - `resize_to_fit_content`（默认 `false`）启用时按 `min_content_width` 放宽显值块宽（不低于 `5×5` 下限）；
+   - `enable_quality_gate`（默认 `false`）启用时对比排版前后重叠块对数、近似交叉数、预估拐点数与曼哈顿总线长：若原图零重叠且综合改善 $< 5\%$，设置 `skipped_by_quality_gate = true`、跳过修改并在状态栏提示用户。
+
+---
+
+## 4. `kAsync` 零拷贝提交与单步原子 Undo/Redo
+
+- **单锁无 `Clone()` 提交**：`AsyncLocalRouter::ApplyLayeredLayoutAndFallback(moves, pin_updates, layered_routes, fallback_conns)` 直接在主线程 `model_` 完成全量批处理与局部兜底后，同一把锁内执行 `FlushCoalescedEditsLocked()` 并按严格 FIFO 顺序入队 `kUpdateBlockPins -> kMoveBatch -> kSetRoute`，彻底消除 `Clone()` 内存峰值与多线程抢跑。
+- **全要素原子快照（`EditPayload::Kind::kAutoArrange`）**：单步 `Ctrl+Z / Ctrl+Y` 统一覆盖模块矩形、`before_block_pins / after_block_pins`、`block_visuals / after_block_visuals`（含 `flipped` 状态及 `content_preview_cache_` 清理）、收敛路由快照（零 `kPending`）、`is_diagonal_manual`、`Area` 包围框及跟随移动的注释连接器；大文档按 `auto_layout_max_undo_snapshots`（默认 `3`）修剪最旧快照的路由重负载并支持安全重布还原。
+
+---
+
+## 5. 核心外置配置真值表（`config/InteractionConfig.json` -> `auto_layout`）
+
+| 字段 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `base_col_gap` / `max_col_gap` | `60.0` / `360.0` | 相邻列基础/上限走廊宽度（px） |
+| `wire_channel_step` / `row_gap` | `12.0` / `32.0` | 走廊并发线轨步长 / 同列竖向行距（px） |
+| `corridor_end_clearance` / `obstacle_buffer` | `14.0` / `8.0` | 走廊左右端引出净空与穿层垂直净空对齐缓冲（px） |
+| `dummy_track_height` / `self_loop_headroom` | `18.0` / `24.0` | 穿层虚节点水平轨道高度与自环顶部留白（px） |
+| `enable_shared_net_dummies` / `global_net_fanout_threshold` | `true` / `15` | 共享 `NetKey` 虚节点链与高扇出外围总线扇出阈值 |
+| `enable_layered_channel_routing` / `enable_network_simplex_layering` | `true` / `true` | 走廊超边直出布线与中小图 Network Simplex 分层开关 |
+| `enable_port_aware_bk` / `auto_flip_feedback` | `true` / `true` | 2020 勘误版端口感知 BK 与保守反馈链自动水平翻转 |
+| `preserve_mental_map_ties` / `respect_areas` | `true` / `true` | 平局原 Y 序位继承与有限深度 Area 树形装箱开关 |
+| `enable_quality_gate` / `resize_to_fit_content` | `false` / `false` | 可选质量回归门禁与可选参数宽容度适配 |
+| `max_total_nodes_budget` / `max_area_nesting_depth` | `60000` / `3` | 节点总预算上限与嵌套 Area 最大层数 |
+| `auto_layout_max_undo_snapshots` / `auto_layout_async_threshold` | `3` / `0` | 顶层交互配置：大文档撤销快照上限与后台线程测速阈值预留 |

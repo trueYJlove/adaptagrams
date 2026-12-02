@@ -4242,6 +4242,179 @@ void TestLayeredLayoutNorthSouthPortsAndMentalMap() {
   CHECK(smap.at(1).t < smap.at(2).t);  // Flips to match swapped orig_center_y.
 }
 
+void TestLayeredLayoutFixedObstacleTwoTier() {
+  // 1. Tier 1: Nearest rigid translation preserves column alignment & translates routes.
+  std::vector<std::pair<Id, Rect>> tier1_rects = {
+      {1, {0, 0, 60, 40}},
+      {2, {120, 0, 180, 40}},
+  };
+  std::vector<std::pair<Id, std::vector<Point>>> tier1_routes = {
+      {10, {{60, 20}, {120, 20}}},
+  };
+  std::vector<Rect> tier1_obs = {
+      {40, -10, 140, 25},  // Closest escape is slightly downward (+57..60 dy).
+  };
+  LayoutConfig cfg;
+  const bool t1 = ResolvePartialLayoutAgainstFixedObstacles(
+      &tier1_rects, &tier1_routes, tier1_obs, cfg);
+  CHECK(t1);
+  CHECK(!tier1_rects[0].second.Intersects(tier1_obs[0]));
+  CHECK(!tier1_rects[1].second.Intersects(tier1_obs[0]));
+  CHECK(std::abs(tier1_rects[1].second.l - tier1_rects[0].second.r - 60.0) < 1e-6);
+  CHECK(std::abs(tier1_routes[0].second.front().y -
+                 tier1_rects[0].second.t - 20.0) < 1e-6);
+
+  // 2. Tier 2: Dense surrounding fixed-obstacle cage blocks rigid translation,
+  //    escalating to per-block avoidance while fixed obstacles remain immutable.
+  std::vector<std::pair<Id, Rect>> tier2_rects = {
+      {1, {0, 0, 80, 50}},
+      {2, {160, 0, 240, 50}},
+  };
+  std::vector<std::pair<Id, std::vector<Point>>> tier2_routes = {
+      {10, {{80, 25}, {160, 25}}},
+  };
+  // Dense barrier field with narrow 30px gaps (< block width) covering local
+  // translation radius [-500..+750] x [-500..+550].
+  std::vector<Rect> dense_obs;
+  for (int x = -600; x <= 800; x += 110) {
+    for (int y = -500; y <= 500; y += 80) {
+      dense_obs.push_back({static_cast<double>(x), static_cast<double>(y),
+                           static_cast<double>(x + 80),
+                           static_cast<double>(y + 50)});
+    }
+  }
+  const bool t2 = ResolvePartialLayoutAgainstFixedObstacles(
+      &tier2_rects, &tier2_routes, dense_obs, cfg);
+  CHECK(!t2);
+  CHECK(tier2_routes.empty());
+  VerifyNoBlockOverlap(tier2_rects);
+  for (const auto& kv : tier2_rects) {
+    for (const Rect& fo : dense_obs) {
+      CHECK(!kv.second.Intersects(fo));
+    }
+  }
+}
+
+void TestLayeredLayoutNestedAreasAndEdgeLabels() {
+  // 1. 3-level nested Area tree: Root(100) -> Mid(101) -> Leaf(102),
+  //    plus a direct child inside Mid(101) and a free external block(5).
+  std::unordered_map<Id, Block> blocks;
+  blocks[1] = {1, {200, 200, 270, 240}, {{1, 1.0, 0.5, kRight}}};
+  blocks[2] = {2, {0, 0, 70, 40}, {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+  blocks[3] = {3, {300, 100, 370, 140}, {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+  blocks[4] = {4, {400, 300, 470, 340}, {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+  blocks[5] = {5, {600, 0, 670, 40}, {{1, 0.0, 0.5, kLeft}}};
+
+  std::unordered_map<Id, Conn> conns;
+  conns[1] = {1, 1, 1, 2, 1};
+  conns[2] = {2, 2, 2, 3, 1};
+  conns[3] = {3, 3, 2, 4, 1};
+  conns[4] = {4, 4, 2, 5, 1};
+
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  hints[1].area_id = 102;
+  hints[1].parent_area_id = 101;
+  hints[2].area_id = 102;
+  hints[2].parent_area_id = 101;
+  hints[3].area_id = 101;
+  hints[3].parent_area_id = 100;
+  hints[4].area_id = 100;
+
+  std::unordered_map<Id, Id> area_parents = {{102, 101}, {101, 100}};
+
+  LayoutConfig cfg;
+  cfg.respect_areas = true;
+  cfg.max_area_nesting_depth = 3;
+  const LayoutResult res = ComputeLayeredLayout(
+      blocks, conns, hints, cfg, /*edge_hints=*/{}, area_parents);
+  CHECK(!res.skipped_due_to_budget);
+  CHECK(res.block_rects.size() == 5);
+  CHECK(res.area_rects.size() == 3);
+  VerifyNoBlockOverlap(res.block_rects);
+
+  const auto rmap = ToRectMap(res.block_rects);
+  const auto amap = ToRectMap(res.area_rects);
+  // Leaf Area 102 wraps 1, 2; Mid Area 101 wraps 102 + 3; Root 100 wraps 101 + 4;
+  // free block 5 sits outside Root Area 100 cleanly.
+  CHECK(amap.at(102).l <= rmap.at(1).l && amap.at(102).r >= rmap.at(1).r);
+  CHECK(amap.at(102).t <= rmap.at(1).t && amap.at(102).b >= rmap.at(1).b);
+  CHECK(amap.at(102).l <= rmap.at(2).l && amap.at(102).r >= rmap.at(2).r);
+  CHECK(amap.at(101).l <= amap.at(102).l && amap.at(101).r >= amap.at(102).r);
+  CHECK(amap.at(101).t <= amap.at(102).t && amap.at(101).b >= amap.at(102).b);
+  CHECK(amap.at(101).l <= rmap.at(3).l && amap.at(101).r >= rmap.at(3).r);
+  CHECK(amap.at(100).l <= amap.at(101).l && amap.at(100).r >= amap.at(101).r);
+  CHECK(amap.at(100).t <= amap.at(101).t && amap.at(100).b >= amap.at(101).b);
+  CHECK(amap.at(100).l <= rmap.at(4).l && amap.at(100).r >= rmap.at(4).r);
+  CHECK(!amap.at(100).Intersects(rmap.at(5)));
+
+  // 2. EdgeLayoutHint::label_width widening + optional resize_to_fit_content.
+  std::unordered_map<Id, Block> eb;
+  eb[1] = {1, {0, 0, 50, 40}, {{1, 1.0, 0.5, kRight}}};
+  eb[2] = {2, {120, 0, 170, 40}, {{1, 0.0, 0.5, kLeft}}};
+  std::unordered_map<Id, Conn> ec;
+  ec[10] = {10, 1, 1, 2, 1};
+  std::unordered_map<Id, BlockLayoutHint> eh_blk;
+  eh_blk[1].min_content_width = 110.0;
+  std::unordered_map<Id, EdgeLayoutHint> eh_edge;
+  eh_edge[10].label_width = 120.0;
+
+  LayoutConfig fit_off = cfg;
+  fit_off.resize_to_fit_content = false;
+  const LayoutResult r_off =
+      ComputeLayeredLayout(eb, ec, eh_blk, fit_off, eh_edge);
+  const auto m_off = ToRectMap(r_off.block_rects);
+  CHECK(std::abs((m_off.at(1).r - m_off.at(1).l) - 50.0) < 1e-6);
+  CHECK((m_off.at(2).l - m_off.at(1).r) >= 130.0);
+
+  LayoutConfig fit_on = cfg;
+  fit_on.resize_to_fit_content = true;
+  const LayoutResult r_on =
+      ComputeLayeredLayout(eb, ec, eh_blk, fit_on, eh_edge);
+  const auto m_on = ToRectMap(r_on.block_rects);
+  CHECK((m_on.at(1).r - m_on.at(1).l) >= 110.0);
+  CHECK((m_on.at(2).l - m_on.at(1).r) >= 130.0);
+}
+
+void TestLayeredLayoutQualityGate() {
+  // 1. Clean already-aligned 2-column layout -> quality gate skips (< 5% gain).
+  std::unordered_map<Id, Block> clean_b;
+  clean_b[1] = {1, {0, 0, 60, 40}, {{1, 1.0, 0.5, kRight}}};
+  clean_b[2] = {2, {120, 0, 180, 40}, {{1, 0.0, 0.5, kLeft}}};
+  std::unordered_map<Id, Conn> clean_c;
+  clean_c[1] = {1, 1, 1, 2, 1};
+
+  LayoutConfig gate_cfg;
+  gate_cfg.enable_quality_gate = true;
+  const LayoutResult gate_skip =
+      ComputeLayeredLayout(clean_b, clean_c, {}, gate_cfg);
+  CHECK(gate_skip.skipped_by_quality_gate);
+  CHECK(gate_skip.block_rects.empty());
+
+  // With gate disabled (default), layout executes normally.
+  LayoutConfig default_cfg;
+  CHECK(!default_cfg.enable_quality_gate);
+  const LayoutResult no_gate =
+      ComputeLayeredLayout(clean_b, clean_c, {}, default_cfg);
+  CHECK(!no_gate.skipped_by_quality_gate);
+  CHECK(no_gate.block_rects.size() == 2);
+
+  // 2. Messy overlapping graph -> gate runs and resolves overlaps completely.
+  std::unordered_map<Id, Block> messy_b;
+  messy_b[1] = {1, {100, 10, 170, 50}, {{1, 1.0, 0.5, kRight}}};
+  messy_b[2] = {2, {110, 20, 180, 60}, {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+  messy_b[3] = {3, {120, 25, 190, 65}, {{1, 0.0, 0.5, kLeft}}};
+  std::unordered_map<Id, Conn> messy_c;
+  messy_c[1] = {1, 1, 1, 2, 1};
+  messy_c[2] = {2, 2, 2, 3, 1};
+
+  const LayoutResult gate_accept =
+      ComputeLayeredLayout(messy_b, messy_c, {}, gate_cfg);
+  CHECK(!gate_accept.skipped_by_quality_gate);
+  CHECK(gate_accept.quality_before.overlapping_block_pairs > 0);
+  CHECK(gate_accept.quality_after.overlapping_block_pairs == 0);
+  VerifyNoBlockOverlap(gate_accept.block_rects);
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -4354,6 +4527,12 @@ int main(int argc, char** argv) {
        localroute::TestLayeredLayoutFeedbackFlipAndCoupledGuard},
       {"LayeredLayoutNorthSouthPortsAndMentalMap",
        localroute::TestLayeredLayoutNorthSouthPortsAndMentalMap},
+      {"LayeredLayoutFixedObstacleTwoTier",
+       localroute::TestLayeredLayoutFixedObstacleTwoTier},
+      {"LayeredLayoutNestedAreasAndEdgeLabels",
+       localroute::TestLayeredLayoutNestedAreasAndEdgeLabels},
+      {"LayeredLayoutQualityGate",
+       localroute::TestLayeredLayoutQualityGate},
   };
   try {
     for (const auto& t : kCases) {

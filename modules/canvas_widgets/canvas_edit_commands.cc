@@ -188,6 +188,12 @@ void CanvasWidget::ArrangeSystemAutomatically() {
           !h.locked && !h.pin_to_left_boundary && !h.pin_to_right_boundary &&
           vis->shape != BlockShape::kSubsystem &&
           vis->shape != BlockShape::kModelReference;
+      if (cfg.resize_to_fit_content && !vis->main_parameter.empty()) {
+        const double pw = default_name_fm.horizontalAdvance(
+            QString::fromUtf8(vis->main_parameter.c_str()));
+        h.min_content_width =
+            std::max(blk.rect.r - blk.rect.l, pw + 24.0);
+      }
       compute_label_pads(id, vis, &h);
     } else if (blk.pins.empty()) {
       h.locked = true;
@@ -196,8 +202,10 @@ void CanvasWidget::ArrangeSystemAutomatically() {
     hints.emplace(id, h);
   }
 
-  // Geometric Area ownership & nesting/overlap flat fallback in full-graph mode.
+  // Tree-nested Area ownership (up to max_area_nesting_depth levels); partial
+  // crossing overlaps still fall back flat in full-graph mode.
   std::unordered_set<localroute::Id> managed_area_ids;
+  std::unordered_map<localroute::Id, localroute::Id> area_parent_map;
   if (!partial_mode && cfg.respect_areas) {
     std::vector<const CanvasAnnotation*> areas;
     for (const CanvasAnnotation& ann : canvas_model_.annotations()) {
@@ -211,6 +219,16 @@ void CanvasWidget::ArrangeSystemAutomatically() {
       for (const CanvasAnnotation* a : areas) {
         area_by_id.emplace(a->id, a);
       }
+      auto rect_area = [](const localroute::Rect& r) -> double {
+        return std::max(0.0, r.r - r.l) * std::max(0.0, r.b - r.t);
+      };
+      auto encloses = [&](const localroute::Rect& outer,
+                          const localroute::Rect& inner) -> bool {
+        return outer.l <= inner.l + 2.0 && outer.r >= inner.r - 2.0 &&
+               outer.t <= inner.t + 2.0 && outer.b >= inner.b - 2.0 &&
+               rect_area(outer) > rect_area(inner) + 1.0;
+      };
+
       for (localroute::Id bid : target_ids) {
         auto& h = hints.at(bid);
         if (h.locked) continue;
@@ -222,9 +240,7 @@ void CanvasWidget::ArrangeSystemAutomatically() {
         for (const CanvasAnnotation* a : areas) {
           if (cx >= a->rect.l && cx <= a->rect.r && cy >= a->rect.t &&
               cy <= a->rect.b) {
-            const double area_sz =
-                std::max(0.0, a->rect.r - a->rect.l) *
-                std::max(0.0, a->rect.b - a->rect.t);
+            const double area_sz = rect_area(a->rect);
             if (!best || area_sz < best_area ||
                 (area_sz == best_area && a->id < best->id)) {
               best = a;
@@ -238,17 +254,81 @@ void CanvasWidget::ArrangeSystemAutomatically() {
         }
       }
 
-      std::unordered_set<localroute::Id> conflicting_areas;
-      std::vector<localroute::Id> active_list(non_empty_areas.begin(),
-                                              non_empty_areas.end());
-      for (std::size_t i = 0; i < active_list.size(); ++i) {
-        const localroute::Rect& ra = area_by_id.at(active_list[i])->rect;
-        for (std::size_t j = i + 1; j < active_list.size(); ++j) {
-          const localroute::Rect& rb = area_by_id.at(active_list[j])->rect;
-          if (ra.Intersects(rb)) {
-            conflicting_areas.insert(active_list[i]);
-            conflicting_areas.insert(active_list[j]);
+      // Discover parent container Areas for all active inner Areas.
+      std::unordered_set<localroute::Id> involved_areas = non_empty_areas;
+      bool added = true;
+      while (added) {
+        added = false;
+        std::vector<localroute::Id> cur_list(involved_areas.begin(),
+                                             involved_areas.end());
+        for (localroute::Id aid : cur_list) {
+          if (area_parent_map.count(aid)) continue;
+          const CanvasAnnotation* a_ptr = area_by_id.at(aid);
+          const CanvasAnnotation* best_parent = nullptr;
+          double best_area = std::numeric_limits<double>::max();
+          for (const CanvasAnnotation* cand : areas) {
+            if (cand->id == aid) continue;
+            if (encloses(cand->rect, a_ptr->rect)) {
+              const double ca = rect_area(cand->rect);
+              if (!best_parent || ca < best_area ||
+                  (ca == best_area && cand->id < best_parent->id)) {
+                best_parent = cand;
+                best_area = ca;
+              }
+            }
           }
+          if (best_parent) {
+            area_parent_map.emplace(aid, best_parent->id);
+            if (involved_areas.insert(best_parent->id).second) {
+              added = true;
+            }
+          }
+        }
+      }
+
+      // Check only pairs that neither nest nor enclose for partial overlaps.
+      auto is_ancestor = [&](localroute::Id anc, localroute::Id desc) -> bool {
+        localroute::Id cur = desc;
+        for (int hop = 0; hop < 16 && cur != 0; ++hop) {
+          if (cur == anc) return true;
+          const auto pit = area_parent_map.find(cur);
+          cur = (pit != area_parent_map.end()) ? pit->second : 0;
+        }
+        return false;
+      };
+
+      std::unordered_set<localroute::Id> conflicting_areas;
+      std::vector<localroute::Id> active_list(involved_areas.begin(),
+                                              involved_areas.end());
+      for (std::size_t i = 0; i < active_list.size(); ++i) {
+        const localroute::Id ia = active_list[i];
+        const localroute::Rect& ra = area_by_id.at(ia)->rect;
+        for (std::size_t j = i + 1; j < active_list.size(); ++j) {
+          const localroute::Id ib = active_list[j];
+          const localroute::Rect& rb = area_by_id.at(ib)->rect;
+          if (!ra.Intersects(rb)) continue;
+          if (is_ancestor(ia, ib) || is_ancestor(ib, ia)) continue;
+          conflicting_areas.insert(ia);
+          conflicting_areas.insert(ib);
+        }
+      }
+      if (!conflicting_areas.empty()) {
+        for (localroute::Id aid : active_list) {
+          for (localroute::Id ca : conflicting_areas) {
+            if (is_ancestor(ca, aid)) {
+              conflicting_areas.insert(aid);
+              break;
+            }
+          }
+        }
+        for (auto& kv : hints) {
+          if (conflicting_areas.count(kv.second.area_id)) {
+            kv.second.area_id = 0;
+            kv.second.parent_area_id = 0;
+          }
+        }
+        for (localroute::Id ca : conflicting_areas) {
+          area_parent_map.erase(ca);
         }
       }
       for (localroute::Id aid : active_list) {
@@ -256,11 +336,11 @@ void CanvasWidget::ArrangeSystemAutomatically() {
           managed_area_ids.insert(aid);
         }
       }
-      if (!conflicting_areas.empty()) {
-        for (auto& kv : hints) {
-          if (conflicting_areas.count(kv.second.area_id)) {
-            kv.second.area_id = 0;
-          }
+      for (auto& kv : hints) {
+        if (kv.second.area_id != 0) {
+          const auto pit = area_parent_map.find(kv.second.area_id);
+          kv.second.parent_area_id =
+              (pit != area_parent_map.end()) ? pit->second : 0;
         }
       }
     }
@@ -292,17 +372,36 @@ void CanvasWidget::ArrangeSystemAutomatically() {
     std::sort(affected_conns.begin(), affected_conns.end());
   }
 
+  std::unordered_map<localroute::Id, localroute::EdgeLayoutHint> edge_hints;
+  for (const auto& entry : input_conns) {
+    const CanvasSignalState* sv = canvas_model_.FindSignal(entry.first);
+    if (sv && !sv->name.empty()) {
+      localroute::EdgeLayoutHint eh;
+      const QString sname = QString::fromUtf8(sv->name.c_str());
+      eh.label_width =
+          std::max(16.0, default_name_fm.horizontalAdvance(sname) + 16.0);
+      eh.label_height = std::max(12.0, default_name_fm.height() + 4.0);
+      edge_hints.emplace(entry.first, eh);
+    }
+  }
+
   QElapsedTimer timer;
   timer.start();
-  localroute::LayoutResult layout_res =
-      localroute::ComputeLayeredLayout(input_blocks, input_conns, hints, cfg);
+  localroute::LayoutResult layout_res = localroute::ComputeLayeredLayout(
+      input_blocks, input_conns, hints, cfg, edge_hints, area_parent_map);
+  if (layout_res.skipped_by_quality_gate) {
+    emit StatusMessageRequested(QStringLiteral(
+        "当前布局已较规整，自动排版改善不足 5%，已保持原布局"));
+    return;
+  }
   if (layout_res.skipped_due_to_budget || layout_res.block_rects.empty()) {
     emit StatusMessageRequested(
         QStringLiteral("布局节点/跨层虚节点超过预算上限，请框选局部子图执行自动排版"));
     return;
   }
 
-  // Partial-mode deterministic overlap avoidance against unselected blocks & Areas.
+  // Partial-mode 2-tier fixed-obstacle overlap avoidance (Tier 1 nearest rigid
+  // shift; Tier 2 dense per-block avoidance keeping external blocks fixed).
   if (partial_mode) {
     std::vector<localroute::Rect> ext_obstacles;
     for (const auto& entry : all_blocks) {
@@ -327,69 +426,8 @@ void CanvasWidget::ArrangeSystemAutomatically() {
         ext_obstacles.push_back(ann.rect);
       }
     }
-    auto overlaps_ext = [&](double dx, double dy) -> bool {
-      for (const auto& kv : layout_res.block_rects) {
-        const localroute::Rect shifted{kv.second.l + dx, kv.second.t + dy,
-                                       kv.second.r + dx, kv.second.b + dy};
-        for (const localroute::Rect& obs : ext_obstacles) {
-          if (shifted.Intersects(obs)) return true;
-        }
-      }
-      return false;
-    };
-    if (!ext_obstacles.empty() && overlaps_ext(0.0, 0.0)) {
-      localroute::Rect group_box = layout_res.block_rects.front().second;
-      for (const auto& kv : layout_res.block_rects) {
-        group_box.l = std::min(group_box.l, kv.second.l);
-        group_box.t = std::min(group_box.t, kv.second.t);
-        group_box.r = std::max(group_box.r, kv.second.r);
-        group_box.b = std::max(group_box.b, kv.second.b);
-      }
-      localroute::Rect obs_union = ext_obstacles.front();
-      bool has_hit = false;
-      for (const localroute::Rect& obs : ext_obstacles) {
-        if (obs.Intersects(group_box)) {
-          if (!has_hit) {
-            has_hit = true;
-            obs_union = obs;
-          } else {
-            obs_union.l = std::min(obs_union.l, obs.l);
-            obs_union.t = std::min(obs_union.t, obs.t);
-            obs_union.r = std::max(obs_union.r, obs.r);
-            obs_union.b = std::max(obs_union.b, obs.b);
-          }
-        }
-      }
-      auto snap_shift = [&](double d) {
-        if (!(cfg.grid_snap > 0.0)) return d;
-        return std::round(d / cfg.grid_snap) * cfg.grid_snap;
-      };
-      const double v_pad = std::max(8.0, cfg.row_gap);
-      const double h_pad = std::max(8.0, cfg.base_col_gap);
-      const std::pair<double, double> candidates[4] = {
-          {0.0, snap_shift((obs_union.b + v_pad) - group_box.t)},
-          {snap_shift((obs_union.r + h_pad) - group_box.l), 0.0},
-          {0.0, snap_shift((obs_union.t - v_pad) - group_box.b)},
-          {snap_shift((obs_union.l - h_pad) - group_box.r), 0.0},
-      };
-      for (const auto& cand : candidates) {
-        if (!overlaps_ext(cand.first, cand.second)) {
-          for (auto& kv : layout_res.block_rects) {
-            kv.second.l += cand.first;
-            kv.second.r += cand.first;
-            kv.second.t += cand.second;
-            kv.second.b += cand.second;
-          }
-          for (auto& rkv : layout_res.layered_routes) {
-            for (localroute::Point& pt : rkv.second) {
-              pt.x += cand.first;
-              pt.y += cand.second;
-            }
-          }
-          break;
-        }
-      }
-    }
+    (void)localroute::ResolvePartialLayoutAgainstFixedObstacles(
+        &layout_res.block_rects, &layout_res.layered_routes, ext_obstacles, cfg);
   }
 
   EditPayload cmd;
@@ -571,6 +609,11 @@ void CanvasWidget::ArrangeSystemAutomatically() {
   update();
   emit StatusChanged();
   emit HierarchyChanged();
+  if (!partial_mode && target_ids.size() >= 1500) {
+    emit StatusMessageRequested(
+        QStringLiteral("已完成 %1 个模块自动排版；单页模块较多，建议将高内聚模块归入 Area 或子系统以提升可读性")
+            .arg(target_ids.size()));
+  }
 }
 
 bool CanvasWidget::ExportViewportSvg(const QString& path) const {

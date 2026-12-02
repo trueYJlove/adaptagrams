@@ -945,4 +945,297 @@ void RunComponentOrderingAndPlacement(
 }
 
 }  // namespace layered_detail
+
+bool ResolvePartialLayoutAgainstFixedObstacles(
+    std::vector<std::pair<Id, Rect>>* block_rects,
+    std::vector<std::pair<Id, std::vector<Point>>>* layered_routes,
+    const std::vector<Rect>& fixed_obstacles,
+    const LayoutConfig& cfg) {
+  if (!block_rects || block_rects->empty() || fixed_obstacles.empty()) {
+    return true;
+  }
+
+  auto snap_v = [&](double v) -> double {
+    if (!(cfg.grid_snap > 0.0 && std::isfinite(cfg.grid_snap))) {
+      return v;
+    }
+    return std::round(v / cfg.grid_snap) * cfg.grid_snap;
+  };
+
+  auto overlaps_fixed = [&](double dx, double dy) -> bool {
+    for (const auto& kv : *block_rects) {
+      const Rect shifted{kv.second.l + dx, kv.second.t + dy,
+                         kv.second.r + dx, kv.second.b + dy};
+      for (const Rect& obs : fixed_obstacles) {
+        if (shifted.Intersects(obs)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  if (!overlaps_fixed(0.0, 0.0)) {
+    return true;
+  }
+
+  Rect group_box = block_rects->front().second;
+  for (const auto& kv : *block_rects) {
+    group_box.l = std::min(group_box.l, kv.second.l);
+    group_box.t = std::min(group_box.t, kv.second.t);
+    group_box.r = std::max(group_box.r, kv.second.r);
+    group_box.b = std::max(group_box.b, kv.second.b);
+  }
+  const double group_w = std::max(1.0, group_box.r - group_box.l);
+  const double group_h = std::max(1.0, group_box.b - group_box.t);
+
+  std::vector<Rect> hit_obs;
+  Rect hit_union{};
+  for (const Rect& obs : fixed_obstacles) {
+    if (obs.Intersects(group_box)) {
+      if (hit_obs.empty()) {
+        hit_union = obs;
+      } else {
+        hit_union.l = std::min(hit_union.l, obs.l);
+        hit_union.t = std::min(hit_union.t, obs.t);
+        hit_union.r = std::max(hit_union.r, obs.r);
+        hit_union.b = std::max(hit_union.b, obs.b);
+      }
+      hit_obs.push_back(obs);
+    }
+  }
+  if (hit_obs.empty()) {
+    hit_union = fixed_obstacles.front();
+    for (const Rect& obs : fixed_obstacles) {
+      hit_union.l = std::min(hit_union.l, obs.l);
+      hit_union.t = std::min(hit_union.t, obs.t);
+      hit_union.r = std::max(hit_union.r, obs.r);
+      hit_union.b = std::max(hit_union.b, obs.b);
+    }
+  }
+
+  const double v_pad = std::max(8.0, cfg.row_gap);
+  const double h_pad = std::max(8.0, cfg.base_col_gap);
+
+  struct ShiftCand {
+    double dx = 0.0;
+    double dy = 0.0;
+    int prio = 0;
+  };
+  std::vector<ShiftCand> cands;
+  cands.reserve(96);
+
+  // Cardinal and diagonal union clearances first.
+  const double dy_down = snap_v((hit_union.b + v_pad) - group_box.t);
+  const double dx_right = snap_v((hit_union.r + h_pad) - group_box.l);
+  const double dy_up = snap_v((hit_union.t - v_pad) - group_box.b);
+  const double dx_left = snap_v((hit_union.l - h_pad) - group_box.r);
+  cands.push_back({0.0, dy_down, 0});
+  cands.push_back({dx_right, 0.0, 1});
+  cands.push_back({0.0, dy_up, 2});
+  cands.push_back({dx_left, 0.0, 3});
+  cands.push_back({dx_right, dy_down, 4});
+  cands.push_back({dx_left, dy_down, 5});
+  cands.push_back({dx_right, dy_up, 6});
+  cands.push_back({dx_left, dy_up, 7});
+
+  // Individual hitting obstacle jump shifts (covers thin walls / single hits).
+  const std::size_t max_hit_cands = std::min<std::size_t>(hit_obs.size(), 16);
+  for (std::size_t hi = 0; hi < max_hit_cands; ++hi) {
+    const Rect& obs = hit_obs[hi];
+    cands.push_back({0.0, snap_v((obs.b + v_pad) - group_box.t), 8});
+    cands.push_back({snap_v((obs.r + h_pad) - group_box.l), 0.0, 9});
+    cands.push_back({0.0, snap_v((obs.t - v_pad) - group_box.b), 10});
+    cands.push_back({snap_v((obs.l - h_pad) - group_box.r), 0.0, 11});
+  }
+
+  // Concentric multi-direction search rings around original centroid.
+  const double ring_x = std::max(24.0, cfg.base_col_gap * 0.5);
+  const double ring_y = std::max(20.0, cfg.row_gap);
+  for (int ring = 1; ring <= 6; ++ring) {
+    const double rx = snap_v(static_cast<double>(ring) * ring_x);
+    const double ry = snap_v(static_cast<double>(ring) * ring_y);
+    cands.push_back({0.0, ry, 12});
+    cands.push_back({rx, 0.0, 13});
+    cands.push_back({0.0, -ry, 14});
+    cands.push_back({-rx, 0.0, 15});
+    cands.push_back({rx, ry, 16});
+    cands.push_back({-rx, ry, 17});
+    cands.push_back({rx, -ry, 18});
+    cands.push_back({-rx, -ry, 19});
+  }
+
+  std::sort(cands.begin(), cands.end(), [](const ShiftCand& a, const ShiftCand& b) {
+    const double da = a.dx * a.dx + a.dy * a.dy;
+    const double db = b.dx * b.dx + b.dy * b.dy;
+    if (std::abs(da - db) > 1e-6) {
+      return da < db;
+    }
+    return a.prio < b.prio;
+  });
+
+  // Bound Tier 1 to local reach so dense surrounding cages escalate to Tier 2.
+  const double max_local_dist =
+      std::max({320.0, group_w * 1.35 + h_pad + 80.0,
+                group_h * 1.35 + v_pad + 80.0});
+  const double max_local_dist_sq = max_local_dist * max_local_dist;
+
+  for (const ShiftCand& c : cands) {
+    if (c.dx * c.dx + c.dy * c.dy > max_local_dist_sq) {
+      break;
+    }
+    if (!overlaps_fixed(c.dx, c.dy)) {
+      for (auto& kv : *block_rects) {
+        kv.second.l += c.dx;
+        kv.second.r += c.dx;
+        kv.second.t += c.dy;
+        kv.second.b += c.dy;
+      }
+      if (layered_routes) {
+        for (auto& rkv : *layered_routes) {
+          for (Point& pt : rkv.second) {
+            pt.x += c.dx;
+            pt.y += c.dy;
+          }
+        }
+      }
+      return true;
+    }
+  }
+
+  // Tier 2: Fixed-obstacle per-block avoidance (keeps fixed_obstacles strictly
+  // immutable and allows blocks to leap past narrow unplaceable gaps).
+  if (layered_routes) {
+    layered_routes->clear();
+  }
+  std::vector<std::size_t> order(block_rects->size());
+  for (std::size_t i = 0; i < block_rects->size(); ++i) {
+    order[i] = i;
+  }
+  std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+    const Rect& ra = (*block_rects)[a].second;
+    const Rect& rb = (*block_rects)[b].second;
+    if (std::abs(ra.t - rb.t) > 1e-6) {
+      return ra.t < rb.t;
+    }
+    if (std::abs(ra.l - rb.l) > 1e-6) {
+      return ra.l < rb.l;
+    }
+    return (*block_rects)[a].first < (*block_rects)[b].first;
+  });
+
+  std::vector<Rect> placed_rects;
+  placed_rects.reserve(block_rects->size());
+  auto collides_all = [&](const Rect& r, double margin) -> bool {
+    const Rect pr{r.l - margin, r.t - margin, r.r + margin, r.b + margin};
+    for (const Rect& obs : fixed_obstacles) {
+      if (pr.Intersects(obs)) {
+        return true;
+      }
+    }
+    for (const Rect& pl : placed_rects) {
+      if (pr.Intersects(pl)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const double local_step_x = std::max(16.0, h_pad * 0.5);
+  const double local_step_y = std::max(16.0, v_pad * 0.75);
+
+  for (std::size_t idx : order) {
+    Rect& cur = (*block_rects)[idx].second;
+    if (!collides_all(cur, 0.0)) {
+      placed_rects.push_back(cur);
+      continue;
+    }
+    const double bw = cur.r - cur.l;
+    const double bh = cur.b - cur.t;
+
+    struct PosCand {
+      double l = 0.0;
+      double t = 0.0;
+      double dist_sq = 0.0;
+    };
+    std::vector<PosCand> pcands;
+    pcands.reserve(256);
+
+    auto add_pos = [&](double nl, double nt) {
+      const double snl = snap_v(nl);
+      const double snt = snap_v(nt);
+      const double dx = snl - cur.l;
+      const double dy = snt - cur.t;
+      pcands.push_back({snl, snt, dx * dx + dy * dy});
+    };
+
+    const double gap_pad = std::max(8.0, cfg.obstacle_buffer);
+    auto add_obstacle_jumps = [&](const Rect& obs) {
+      add_pos(cur.l, obs.b + gap_pad);
+      add_pos(cur.l, obs.t - gap_pad - bh);
+      add_pos(obs.r + gap_pad, cur.t);
+      add_pos(obs.l - gap_pad - bw, cur.t);
+      add_pos(obs.r + gap_pad, obs.b + gap_pad);
+      add_pos(obs.l - gap_pad - bw, obs.b + gap_pad);
+      add_pos(obs.r + gap_pad, obs.t - gap_pad - bh);
+      add_pos(obs.l - gap_pad - bw, obs.t - gap_pad - bh);
+    };
+    for (const Rect& obs : fixed_obstacles) {
+      add_obstacle_jumps(obs);
+    }
+    for (const Rect& pl : placed_rects) {
+      add_obstacle_jumps(pl);
+    }
+    for (int ring = 1; ring <= 10; ++ring) {
+      const double rx = static_cast<double>(ring) * local_step_x;
+      const double ry = static_cast<double>(ring) * local_step_y;
+      for (int dx_i = -1; dx_i <= 1; ++dx_i) {
+        for (int dy_i = -1; dy_i <= 1; ++dy_i) {
+          if (dx_i == 0 && dy_i == 0) {
+            continue;
+          }
+          add_pos(cur.l + static_cast<double>(dx_i) * rx,
+                  cur.t + static_cast<double>(dy_i) * ry);
+        }
+      }
+    }
+
+    std::sort(pcands.begin(), pcands.end(),
+              [](const PosCand& a, const PosCand& b) {
+                if (std::abs(a.dist_sq - b.dist_sq) > 1e-6) {
+                  return a.dist_sq < b.dist_sq;
+                }
+                if (std::abs(a.t - b.t) > 1e-6) {
+                  return a.t < b.t;
+                }
+                return a.l < b.l;
+              });
+
+    bool placed = false;
+    for (const double margin : {4.0, 0.0}) {
+      for (const PosCand& pc : pcands) {
+        const Rect trial{pc.l, pc.t, pc.l + bw, pc.t + bh};
+        if (!collides_all(trial, margin)) {
+          cur = trial;
+          placed = true;
+          break;
+        }
+      }
+      if (placed) {
+        break;
+      }
+    }
+    if (!placed) {
+      // Deterministic outside fallback past global union if completely dense.
+      double max_b = cur.b;
+      for (const Rect& obs : fixed_obstacles) max_b = std::max(max_b, obs.b);
+      for (const Rect& pl : placed_rects) max_b = std::max(max_b, pl.b);
+      const double nt = snap_v(max_b + gap_pad);
+      cur = {cur.l, nt, cur.l + bw, nt + bh};
+    }
+    placed_rects.push_back(cur);
+  }
+  return false;
+}
+
 }  // namespace localroute

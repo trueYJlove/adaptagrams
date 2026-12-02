@@ -114,6 +114,9 @@ if(LOCALROUTE_BUILD_TESTS)
         LayeredLayoutBrandesKopfStraightTrunk
         LayeredLayoutFeedbackFlipAndCoupledGuard
         LayeredLayoutNorthSouthPortsAndMentalMap
+        LayeredLayoutFixedObstacleTwoTier
+        LayeredLayoutNestedAreasAndEdgeLabels
+        LayeredLayoutQualityGate
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

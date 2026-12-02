@@ -2354,6 +2354,77 @@ int main(int argc, char* argv[]) {
     }
     canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
 
+    // 6) V3-C 2-level nested Areas + named signal corridor widening + single Undo.
+    {
+      canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
+      canvas->LoadTopology(0);
+      const localroute::Id nb1 =
+          canvas->AddBlockFromTemplate(basic, QPointF(260.0, 260.0));
+      const localroute::Id nb2 =
+          canvas->AddBlockFromTemplate(basic, QPointF(40.0, 40.0));
+      const localroute::Id nb3 =
+          canvas->AddBlockFromTemplate(basic, QPointF(440.0, 120.0));
+      const localroute::Id nc1 = canvas->AddWire(nb1, 200, nb2, 100);
+      (void)canvas->AddWire(nb2, 200, nb3, 100);
+      canvas->mutable_canvas_model().EnsureSignal(nc1).name =
+          "LongControlFeedbackSignalName";
+
+      canvas->StepSmokeSelectBlocks({nb1, nb2});
+      canvas->CreateAreaFromSelection();  // Inner Area
+      canvas->StepSmokeSelectBlocks({nb1, nb2, nb3});
+      canvas->CreateAreaFromSelection();  // Outer Area enclosing Inner Area + nb3
+
+      std::vector<localroute::Rect> orig_areas;
+      for (const CanvasAnnotation& ann : canvas->canvas_model().annotations()) {
+        if (ann.kind == CanvasAnnotationKind::kArea) {
+          orig_areas.push_back(ann.rect);
+        }
+      }
+      require(orig_areas.size() == 2,
+              "Expected 2 nested Areas before V3-C arrange");
+
+      canvas->StepSmokeSelectBlocks({});
+      canvas->ArrangeSystemAutomatically();
+
+      std::vector<localroute::Rect> arr_areas;
+      for (const CanvasAnnotation& ann : canvas->canvas_model().annotations()) {
+        if (ann.kind == CanvasAnnotationKind::kArea) {
+          arr_areas.push_back(ann.rect);
+        }
+      }
+      require(arr_areas.size() == 2,
+              "Nested Areas must remain intact after V3-C arrange");
+      // Determine outer vs inner by area size.
+      auto area_sz = [](const localroute::Rect& r) {
+        return (r.r - r.l) * (r.b - r.t);
+      };
+      const localroute::Rect outer_arr =
+          area_sz(arr_areas[0]) >= area_sz(arr_areas[1]) ? arr_areas[0]
+                                                         : arr_areas[1];
+      const localroute::Rect inner_arr =
+          area_sz(arr_areas[0]) < area_sz(arr_areas[1]) ? arr_areas[0]
+                                                        : arr_areas[1];
+      require(outer_arr.l <= inner_arr.l && outer_arr.r >= inner_arr.r &&
+                  outer_arr.t <= inner_arr.t && outer_arr.b >= inner_arr.b,
+              "Outer Area must strictly enclose inner Area after nested arrange");
+      const localroute::Rect r_nb1 = canvas->router_view().block(nb1).rect;
+      const localroute::Rect r_nb2 = canvas->router_view().block(nb2).rect;
+      require((r_nb2.l - r_nb1.r) >= 90.0,
+              "Signal name label hint must widen corridor between nb1 and nb2");
+
+      require(canvas->Undo(), "Single Undo must revert nested Areas");
+      std::vector<localroute::Rect> undo_areas;
+      for (const CanvasAnnotation& ann : canvas->canvas_model().annotations()) {
+        if (ann.kind == CanvasAnnotationKind::kArea) {
+          undo_areas.push_back(ann.rect);
+        }
+      }
+      require(undo_areas.size() == 2 &&
+                  std::abs(undo_areas[0].l - orig_areas[0].l) < 1e-6 &&
+                  std::abs(undo_areas[1].l - orig_areas[1].l) < 1e-6,
+              "Single Undo must restore exact nested Area geometry");
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "

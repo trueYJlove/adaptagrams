@@ -99,7 +99,21 @@ LayoutResult ComputeLayeredLayout(
     const std::unordered_map<Id, Conn>& conns,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const LayoutConfig& cfg = {},
-    const std::unordered_map<Id, EdgeLayoutHint>& edge_hints = {});
+    const std::unordered_map<Id, EdgeLayoutHint>& edge_hints = {},
+    const std::unordered_map<Id, Id>& area_parent_map = {});
+
+// Resolves collisions between an already-arranged movable block set and
+// strictly immovable fixed obstacles using a 2-tier strategy:
+// - Tier 1: Nearest collision-free rigid translation preserving column
+//   alignment (returns true and translates layered_routes by the same delta).
+// - Tier 2: Dense-canvas per-block obstacle avoidance keeping fixed_obstacles
+//   stationary and allowing blocks to leap across narrow unplaceable gaps
+//   (clears layered_routes for connector fallback and returns false).
+bool ResolvePartialLayoutAgainstFixedObstacles(
+    std::vector<std::pair<Id, Rect>>* block_rects,
+    std::vector<std::pair<Id, std::vector<Point>>>* layered_routes,
+    const std::vector<Rect>& fixed_obstacles,
+    const LayoutConfig& cfg = {});
 
 }  // namespace localroute
 
