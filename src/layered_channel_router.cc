@@ -986,11 +986,11 @@ void RouteLayeredCorridors(
           const double avail = std::max(0.0, gap_y_hi - gap_y_lo);
           step = std::min(pref_step, avail / static_cast<double>(g_cnt - 1));
           const double span = step * static_cast<double>(g_cnt - 1);
+          const double max_start = std::max(gap_y_lo, gap_y_hi - span);
           if (has_south && !has_north) {
-            start_y = std::clamp(min_south_pref, gap_y_lo, gap_y_hi - span);
+            start_y = std::clamp(min_south_pref, gap_y_lo, max_start);
           } else if (has_north && !has_south) {
-            start_y = std::clamp(max_north_pref - span, gap_y_lo,
-                                 gap_y_hi - span);
+            start_y = std::clamp(max_north_pref - span, gap_y_lo, max_start);
           } else {
             start_y = 0.5 * (gap_y_lo + gap_y_hi) - 0.5 * span;
           }
