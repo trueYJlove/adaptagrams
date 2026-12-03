@@ -2555,6 +2555,159 @@ int main(int argc, char* argv[]) {
       canvas->SetMinimapMode(canvas::core::MinimapMode::kAuto);
     }
 
+    // Batch regression: rotated block never auto-flipped, target_area_id
+    // translates with Area, and Minimap intercepts all clicks/double-clicks/
+    // context-menu/Esc/Space drags cleanly.
+    {
+      canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
+      canvas->LoadTopology(0);
+      const localroute::Id f_a =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      const localroute::Id f_b =
+          canvas->AddBlockFromTemplate(basic, QPointF(200.0, 0.0));
+      const localroute::Id f_rot =
+          canvas->AddBlockFromTemplate(basic, QPointF(100.0, 120.0));
+      canvas->StepSmokeSelectBlocks({f_rot});
+      canvas->StepSmokeKeyPress(Qt::Key_R, Qt::ControlModifier);
+      require(canvas->canvas_model().FindBlock(f_rot)->quarter_turns == 1,
+              "Ctrl+R must set quarter_turns=1");
+      // Feedback cycle: f_a -> f_b -> f_rot -> f_a so f_rot is a feedback node.
+      const auto& fb_blocks = canvas->router_view().all_blocks();
+      const auto find_pin = [&](localroute::Id bid, unsigned dir) {
+        for (const auto& p : fb_blocks.at(bid).pins) {
+          if (p.dirs & dir) return p.id;
+        }
+        return fb_blocks.at(bid).pins.front().id;
+      };
+      (void)canvas->AddWire(f_a, find_pin(f_a, localroute::kRight),
+                            f_b, find_pin(f_b, localroute::kLeft));
+      (void)canvas->AddWire(f_b, find_pin(f_b, localroute::kRight),
+                            f_rot, find_pin(f_rot, localroute::kDown));
+      (void)canvas->AddWire(f_rot, find_pin(f_rot, localroute::kUp),
+                            f_a, find_pin(f_a, localroute::kLeft));
+
+      // Create an Area around f_a and attach an AnnotationConnector via target_area_id.
+      canvas->StepSmokeSelectBlocks({f_a});
+      canvas->CreateAreaFromSelection();
+      localroute::Id area_id = 0;
+      for (const auto& ann : canvas->canvas_model().annotations()) {
+        if (ann.kind == CanvasAnnotationKind::kArea) {
+          area_id = ann.id;
+          break;
+        }
+      }
+      require(area_id != 0, "CreateAreaFromSelection must create an Area");
+      CanvasAnnotation note;
+      note.id = 9001;
+      note.kind = CanvasAnnotationKind::kNote;
+      note.rect = {20.0, -80.0, 120.0, -40.0};
+      note.text = "AreaNote";
+      canvas->mutable_canvas_model().annotations().push_back(note);
+      canvas->AddAnnotationConnector(9001, 0, area_id);
+      const localroute::Rect area_before = [&]() {
+        for (const auto& ann : canvas->canvas_model().annotations()) {
+          if (ann.id == area_id) return ann.rect;
+        }
+        return localroute::Rect{};
+      }();
+      const localroute::Rect note_before = note.rect;
+
+      canvas->StepSmokeSelectBlocks({});
+      canvas->ArrangeSystemAutomatically();
+      require(!canvas->canvas_model().FindBlock(f_rot)->flipped,
+              "Rotated block (quarter_turns != 0) must NOT be auto-flipped");
+      localroute::Rect area_after{};
+      localroute::Rect note_after{};
+      for (const auto& ann : canvas->canvas_model().annotations()) {
+        if (ann.id == area_id) area_after = ann.rect;
+        if (ann.id == 9001) note_after = ann.rect;
+      }
+      const double expected_dx =
+          (area_after.l + area_after.r) * 0.5 -
+          (area_before.l + area_before.r) * 0.5;
+      const double expected_dy =
+          (area_after.t + area_after.b) * 0.5 -
+          (area_before.t + area_before.b) * 0.5;
+      require(std::abs((note_after.l - note_before.l) - expected_dx) < 1e-3 &&
+                  std::abs((note_after.t - note_before.t) - expected_dy) < 1e-3,
+              "Annotation linked via target_area_id must move with Area");
+
+      // Minimap Esc / Space ghost drag, double-click, right-click, and FormatPainter.
+      canvas->LoadTopology(0);
+      const localroute::Id mm_far =
+          canvas->AddBlockFromTemplate(basic, QPointF(2600.0, 2600.0));
+      const localroute::Id mm_origin =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      canvas->SetMinimapMode(canvas::core::MinimapMode::kAlways);
+      canvas->ResetLocalView();
+      const QRectF mrect = canvas->minimap_rect();
+      const QPointF mcenter_screen = mrect.center();
+
+      // Double-click inside Minimap must not open Quick Insert or Inline Editor.
+      canvas->StepSmokeDoubleClick(canvas->StepSmokeScreenToWorld(mcenter_screen));
+      require(!canvas->has_inline_editor(),
+              "Double-click inside Minimap must not trigger inline edit");
+
+      // Right-click & context menu inside Minimap must not trigger contextMenuEvent.
+      canvas->SetSuppressContextMenuPopupForTest(true);
+      const auto ctx_before = canvas->context_menu_trigger_count();
+      canvas->StepSmokeMousePress(canvas->StepSmokeScreenToWorld(mcenter_screen),
+                                  Qt::RightButton);
+      canvas->StepSmokeMouseRelease(canvas->StepSmokeScreenToWorld(mcenter_screen),
+                                    Qt::RightButton);
+      canvas->StepSmokeContextMenu(canvas->StepSmokeScreenToWorld(mcenter_screen));
+      require(canvas->context_menu_trigger_count() == ctx_before,
+              "Right-click / contextMenu inside Minimap must be blocked");
+      canvas->SetSuppressContextMenuPopupForTest(false);
+
+      // Format Painter active + clicking Minimap must NOT exit Format Painter or paint.
+      canvas->StepSmokeStartFormatPainter(mm_origin);
+      canvas->StepSmokeMousePress(canvas->StepSmokeScreenToWorld(mcenter_screen),
+                                  Qt::LeftButton);
+      canvas->StepSmokeMouseRelease(canvas->StepSmokeScreenToWorld(mcenter_screen),
+                                    Qt::LeftButton);
+      require(canvas->format_painter_active(),
+              "Format Painter click inside Minimap must stay intercepted by Minimap");
+      canvas->StepSmokeKeyPress(Qt::Key_Escape);  // exit Format Painter
+
+      // Esc during Space-hold kMinimapPan must cancel drag_kind_ (no ghost pan).
+      canvas->SetMinimapMode(canvas::core::MinimapMode::kOff);
+      canvas->StepSmokeKeyPress(Qt::Key_Space);
+      QEventLoop sp_loop;
+      QTimer::singleShot(320, &sp_loop, &QEventLoop::quit);
+      sp_loop.exec();
+      require(canvas->ShouldShowMinimap(), "Space hold should reveal minimap");
+      canvas->StepSmokeMousePress(canvas->StepSmokeScreenToWorld(mcenter_screen),
+                                  Qt::LeftButton);
+      canvas->StepSmokeKeyPress(Qt::Key_Escape);
+      const QPointF pan_after_esc = canvas->pan_offset();
+      canvas->StepSmokeMouseMove(
+          canvas->StepSmokeScreenToWorld(mcenter_screen + QPointF(30.0, 20.0)));
+      require((canvas->pan_offset() - pan_after_esc).manhattanLength() < 1e-6,
+              "Esc during minimap drag must cancel kMinimapPan (no ghost drag)");
+      canvas->StepSmokeMouseRelease(
+          canvas->StepSmokeScreenToWorld(mcenter_screen + QPointF(30.0, 20.0)),
+          Qt::LeftButton);
+      canvas->StepSmokeKeyRelease(Qt::Key_Space);
+
+      // Short Space + clicking close button in kAuto must NOT trigger FitAll().
+      canvas->SetMinimapMode(canvas::core::MinimapMode::kAuto);
+      canvas->ResetLocalView();
+      const double zoom_before_space_x = canvas->zoom();
+      canvas->StepSmokeKeyPress(Qt::Key_Space);
+      const QPointF x_pt = canvas->minimap_close_rect().center();
+      canvas->StepSmokeMousePress(canvas->StepSmokeScreenToWorld(x_pt),
+                                  Qt::LeftButton);
+      canvas->StepSmokeMouseRelease(canvas->StepSmokeScreenToWorld(x_pt),
+                                    Qt::LeftButton);
+      canvas->StepSmokeKeyRelease(Qt::Key_Space);
+      require(canvas->minimap_mode() == canvas::core::MinimapMode::kOff &&
+                  std::abs(canvas->zoom() - zoom_before_space_x) < 1e-6,
+              "Closing minimap while Space is held must not fire FitAll()");
+      (void)mm_far;
+      canvas->SetMinimapMode(canvas::core::MinimapMode::kAuto);
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "
@@ -2572,7 +2725,8 @@ int main(int argc, char* argv[]) {
         "stage3_browser_portlabels_areadel_annot_viewmarks_json=1 "
         "stage4_portvalue14_timinglegend_multidomain=1 "
         "phase_a_workbench_symbols_library_inspector=1 "
-        "phase_c_smooth_fit_browser_icons_overlay_layout=1";
+        "phase_c_smooth_fit_browser_icons_overlay_layout=1 "
+        "review30_regressions=1";
     std::cout << pass_msg << std::endl;
     if (!out_path.isEmpty()) {
       std::ofstream fout(out_path.toStdString());

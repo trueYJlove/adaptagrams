@@ -743,6 +743,7 @@ class CanvasWidget : public QWidget {
   bool has_snap_x_lock_ = false;
   bool has_snap_y_lock_ = false;
   bool minimap_visible_ = false;
+  bool minimap_close_hovered_ = false;
   bool selection_mode_ = false;
   bool marquee_additive_ = false;
   bool has_empty_box_cue_ = false;

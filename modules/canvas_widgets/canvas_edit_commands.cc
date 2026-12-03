@@ -186,6 +186,7 @@ void CanvasWidget::ArrangeSystemAutomatically() {
                              lower_name.contains(QStringLiteral("memory")));
       h.allow_auto_flip =
           !h.locked && !h.pin_to_left_boundary && !h.pin_to_right_boundary &&
+          ((vis->quarter_turns % 4) == 0) &&
           vis->shape != BlockShape::kSubsystem &&
           vis->shape != BlockShape::kModelReference;
       if (cfg.resize_to_fit_content && !vis->main_parameter.empty()) {
@@ -394,9 +395,14 @@ void CanvasWidget::ArrangeSystemAutomatically() {
         "当前布局已较规整，自动排版改善不足 5%，已保持原布局"));
     return;
   }
-  if (layout_res.skipped_due_to_budget || layout_res.block_rects.empty()) {
+  if (layout_res.skipped_due_to_budget) {
     emit StatusMessageRequested(
         QStringLiteral("布局节点/跨层虚节点超过预算上限，请框选局部子图执行自动排版"));
+    return;
+  }
+  if (layout_res.block_rects.empty()) {
+    emit StatusMessageRequested(
+        QStringLiteral("当前范围内没有可自动排版的未锁定模块"));
     return;
   }
 
@@ -405,7 +411,10 @@ void CanvasWidget::ArrangeSystemAutomatically() {
   if (partial_mode) {
     std::vector<localroute::Rect> ext_obstacles;
     for (const auto& entry : all_blocks) {
-      if (!target_ids.count(entry.first)) {
+      const auto hit = hints.find(entry.first);
+      const bool is_locked_selected =
+          (hit != hints.end() && hit->second.locked);
+      if (!target_ids.count(entry.first) || is_locked_selected) {
         ext_obstacles.push_back(entry.second.rect);
       }
     }
@@ -471,12 +480,23 @@ void CanvasWidget::ArrangeSystemAutomatically() {
       area_rect_map.emplace(akv.first, akv.second);
     }
   }
+  std::unordered_map<localroute::Id, std::pair<double, double>> area_deltas;
   for (CanvasAnnotation& ann : cmd.after_annotations) {
     if (ann.kind == CanvasAnnotationKind::kArea) {
       const auto ait = area_rect_map.find(ann.id);
       if (ait != area_rect_map.end()) {
+        const double old_cx = (ann.rect.l + ann.rect.r) * 0.5;
+        const double old_cy = (ann.rect.t + ann.rect.b) * 0.5;
+        const double new_cx = (ait->second.l + ait->second.r) * 0.5;
+        const double new_cy = (ait->second.t + ait->second.b) * 0.5;
+        area_deltas.emplace(
+            ann.id, std::make_pair(new_cx - old_cx, new_cy - old_cy));
         ann.rect = ait->second;
       }
+    }
+  }
+  for (CanvasAnnotation& ann : cmd.after_annotations) {
+    if (ann.kind == CanvasAnnotationKind::kArea) {
       continue;
     }
     for (const canvas::core::AnnotationConnector& ac : ann.connectors) {
@@ -487,6 +507,16 @@ void CanvasWidget::ArrangeSystemAutomatically() {
           ann.rect.r += dit->second.first;
           ann.rect.t += dit->second.second;
           ann.rect.b += dit->second.second;
+          break;
+        }
+      }
+      if (ac.target_area_id != 0) {
+        const auto adit = area_deltas.find(ac.target_area_id);
+        if (adit != area_deltas.end()) {
+          ann.rect.l += adit->second.first;
+          ann.rect.r += adit->second.first;
+          ann.rect.t += adit->second.second;
+          ann.rect.b += adit->second.second;
           break;
         }
       }
@@ -1072,14 +1102,9 @@ void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
         }
       } else if (mode_ == RouteMode::kAsync && async_router_) {
         if (cmd.routes_pruned && live_routes.empty()) {
-          std::vector<localroute::Id> all_cids;
-          all_cids.reserve(async_router_->view().all_conns().size());
-          for (const auto& ce : async_router_->view().all_conns()) {
-            all_cids.push_back(ce.first);
-          }
-          std::sort(all_cids.begin(), all_cids.end());
-          (void)async_router_->ApplyLayeredLayoutAndFallback(
-              live_rects, live_pins, {}, all_cids);
+          async_router_->ApplyLayoutBatch(live_rects, live_pins, {});
+          async_router_->StartAll();
+          EnsureAsyncTimerRunning();
         } else {
           async_router_->ApplyLayoutBatch(live_rects, live_pins, live_routes);
         }

@@ -729,6 +729,7 @@ int main(int argc, char* argv[]) {
       ic.auto_layout.global_net_fanout_threshold = 24;
       ic.auto_layout.enable_shared_net_dummies = false;
       ic.auto_layout.enable_layered_channel_routing = false;
+      ic.auto_layout.target_component_aspect_ratio = 2.25;
       svc.SetInteraction(ic);
       const QString ic_path =
           cfg_dir.filePath(QStringLiteral("InteractionConfig.json"));
@@ -752,26 +753,34 @@ int main(int argc, char* argv[]) {
                       24 &&
                   !svc2.interaction().auto_layout.enable_shared_net_dummies &&
                   !svc2.interaction()
-                       .auto_layout.enable_layered_channel_routing,
+                       .auto_layout.enable_layered_channel_routing &&
+                  std::abs(svc2.interaction()
+                               .auto_layout.target_component_aspect_ratio -
+                           2.25) < 1e-6,
               "minimap_mode, minimap_wire_limit, port_value_refresh_interval_ms "
               "and auto_layout must round-trip through JSON");
 
-      // Invalid negative auto_layout values must be safely clamped to defaults.
+      // Invalid negative auto_layout values, base_col_gap > default max_col_gap,
+      // and minimap_height_px < 60.0 must be safely clamped/rejected.
       {
         QFile bad(ic_path);
         Require(bad.open(QIODevice::WriteOnly), "Open bad InteractionConfig failed");
         bad.write(
-            "{\"auto_layout\":{\"base_col_gap\":-5.0,\"row_gap\":-10.0,"
+            "{\"minimap_height_px\":35.0,"
+            "\"auto_layout\":{\"base_col_gap\":420.0,\"row_gap\":-10.0,"
             "\"max_crossing_sweeps\":0,\"max_total_nodes_budget\":10}}");
         bad.close();
         canvas::core::ConfigService svc_bad;
         Require(svc_bad.LoadFromDirectory(cfg_dir.path()) &&
-                    svc_bad.interaction().auto_layout.base_col_gap >= 10.0 &&
+                    svc_bad.interaction().minimap_height_px >= 60.0 &&
+                    svc_bad.interaction().auto_layout.base_col_gap >= 420.0 &&
+                    svc_bad.interaction().auto_layout.max_col_gap >=
+                        svc_bad.interaction().auto_layout.base_col_gap &&
                     svc_bad.interaction().auto_layout.row_gap >= 4.0 &&
                     svc_bad.interaction().auto_layout.max_crossing_sweeps >= 1 &&
                     svc_bad.interaction().auto_layout.max_total_nodes_budget >=
                         64,
-                "Invalid auto_layout config values must clamp cleanly");
+                "Invalid auto_layout and minimap config values must clamp cleanly");
       }
 
       canvas::core::SerializedProject s4_proj;

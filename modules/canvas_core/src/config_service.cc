@@ -558,6 +558,8 @@ QJsonObject InteractionToJson(const InteractionConfig& cfg) {
                      cfg.auto_layout.resize_to_fit_content);
   auto_layout.insert(QStringLiteral("max_area_nesting_depth"),
                      cfg.auto_layout.max_area_nesting_depth);
+  auto_layout.insert(QStringLiteral("target_component_aspect_ratio"),
+                     cfg.auto_layout.target_component_aspect_ratio);
   root.insert(QStringLiteral("auto_layout"), auto_layout);
   return root;
 }
@@ -619,7 +621,7 @@ bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
   ReadInt(root, "minimap_wire_limit", &wire_limit, 0);
   cfg.minimap_wire_limit = static_cast<std::size_t>(wire_limit);
   ReadDouble(root, "minimap_width_px", &cfg.minimap_width_px, 40.0);
-  ReadDouble(root, "minimap_height_px", &cfg.minimap_height_px, 30.0);
+  ReadDouble(root, "minimap_height_px", &cfg.minimap_height_px, 60.0);
   ReadDouble(root, "keyboard_pan_step_px", &cfg.keyboard_pan_step_px, 1.0);
   ReadDouble(root, "keyboard_pan_page_fraction",
              &cfg.keyboard_pan_page_fraction, 0.1);
@@ -705,7 +707,11 @@ bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
              &cfg.auto_layout.resize_to_fit_content);
     ReadInt(al, "max_area_nesting_depth",
             &cfg.auto_layout.max_area_nesting_depth, 1);
+    ReadDouble(al, "target_component_aspect_ratio",
+               &cfg.auto_layout.target_component_aspect_ratio, 0.0);
   }
+  cfg.auto_layout.max_col_gap =
+      std::max(cfg.auto_layout.max_col_gap, cfg.auto_layout.base_col_gap);
   cfg.minimum_block_size_px =
       std::max(ThemeTokens::kMinimumBlockSizePx, cfg.minimum_block_size_px);
   *out_cfg = cfg;

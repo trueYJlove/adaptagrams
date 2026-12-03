@@ -145,8 +145,9 @@ void RouteLayeredCorridors(
     return;
   }
 
-  const double end_clear = std::max(4.0, cfg.corridor_end_clearance);
   const double obs_buf = std::max(0.0, cfg.obstacle_buffer);
+  const double end_clear =
+      std::max({4.0, cfg.corridor_end_clearance, obs_buf});
   constexpr double kStraightEps = 0.5;
 
   for (const ComponentRoutePlan& plan : plans) {
@@ -202,9 +203,12 @@ void RouteLayeredCorridors(
         dummy_y[di] = desired_y;
         continue;
       }
-      // Find immediate gap containing desired_y or nearest vertical clearance.
+      // Check first if desired_y is already inside any safe gap; otherwise
+      // pick the nearest safe gap within slot.height.
       double safe_y = desired_y;
       bool inside_safe = false;
+      double best_cand = desired_y;
+      double best_dist = std::numeric_limits<double>::infinity();
       for (std::size_t bi = 0; bi <= bands.size(); ++bi) {
         const double gap_top =
             (bi == 0) ? -std::numeric_limits<double>::infinity()
@@ -212,20 +216,23 @@ void RouteLayeredCorridors(
         const double gap_bot =
             (bi == bands.size()) ? std::numeric_limits<double>::infinity()
                                  : (bands[bi].t - obs_buf);
-        if (gap_top <= gap_bot && desired_y >= gap_top && desired_y <= gap_bot) {
-          safe_y = desired_y;
-          inside_safe = true;
-          break;
-        }
         if (gap_top <= gap_bot) {
-          const double cand =
-              std::clamp(desired_y, gap_top, gap_bot);
-          if (std::abs(cand - desired_y) <= slot.height) {
-            safe_y = cand;
+          if (desired_y >= gap_top && desired_y <= gap_bot) {
+            safe_y = desired_y;
             inside_safe = true;
             break;
           }
+          const double cand = std::clamp(desired_y, gap_top, gap_bot);
+          const double dist = std::abs(cand - desired_y);
+          if (dist < best_dist) {
+            best_dist = dist;
+            best_cand = cand;
+          }
         }
+      }
+      if (!inside_safe && best_dist <= slot.height) {
+        safe_y = best_cand;
+        inside_safe = true;
       }
       dummy_y[di] = safe_y;
       dummy_ok[di] = inside_safe;

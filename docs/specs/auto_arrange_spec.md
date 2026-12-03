@@ -25,7 +25,7 @@
 
 1. **延迟感知语义打分（FAS）**：优先反转具有回流语义的边，权重叠加：`is_state_or_delay == true`（`+6`）、源仅左出/目标仅右入（`+4`）、已翻转块（`+3`）、目标为左边界端口（`+2`）。
 2. **保守纯反馈单链自动翻转（`auto_flip_feedback`）**：
-   - 在每个非平凡强连通分量（SCC）内检索全 `(1,1)` 度数、允许翻转（`allow_auto_flip == true` 且非左右边界接口、非子系统/模型引用块）的极大简单路径 $C$；
+   - 在每个非平凡强连通分量（SCC）内检索全 `(1,1)` 度数、允许翻转（`allow_auto_flip == true` 且非左右边界接口、非子系统/模型引用块、且 `quarter_turns % 4 == 0` 未旋转）的极大简单路径 $C$；
    - **严格无歧义门禁**：仅当移除 $C$ 后 SCC 剩余子图**严格无环**（杜绝双闭环共用传感器等多环耦合 SCC 误翻前向核心块），且路径方向不逆转入口/出口主干、语义/端向评分显著胜出时才接受翻转；
    - 被接受链上的未翻转模块通过 `FlipBlockPinsHorizontal()` 执行与 `canvas::core::TransformBlockPins(..., flip_horizontal=true)` 完全一致的水平镜像（`pin.x = 1.0 - pin.x`，`kLeft <-> kRight` 互换，`kUp`/`kDown`/`pin.y`/`pin.id` 不变），下置于主链下方按右向左独立通道排布（**零反馈虚节点**），并经 `LayoutResult::block_flipped_states` 与 `block_updated_pins` 回传。
 
@@ -67,7 +67,7 @@
 ## 4. `kAsync` 零拷贝提交与单步原子 Undo/Redo
 
 - **单锁无 `Clone()` 提交**：`AsyncLocalRouter::ApplyLayeredLayoutAndFallback(moves, pin_updates, layered_routes, fallback_conns)` 直接在主线程 `model_` 完成全量批处理与局部兜底后，同一把锁内执行 `FlushCoalescedEditsLocked()` 并按严格 FIFO 顺序入队 `kUpdateBlockPins -> kMoveBatch -> kSetRoute`，彻底消除 `Clone()` 内存峰值与多线程抢跑。
-- **全要素原子快照（`EditPayload::Kind::kAutoArrange`）**：单步 `Ctrl+Z / Ctrl+Y` 统一覆盖模块矩形、`before_block_pins / after_block_pins`、`block_visuals / after_block_visuals`（含 `flipped` 状态及 `content_preview_cache_` 清理）、收敛路由快照（零 `kPending`）、`is_diagonal_manual`、`Area` 包围框及跟随移动的注释连接器；大文档按 `auto_layout_max_undo_snapshots`（默认 `3`）修剪最旧快照的路由重负载并支持安全重布还原。
+- **全要素原子快照（`EditPayload::Kind::kAutoArrange`）**：单步 `Ctrl+Z / Ctrl+Y` 统一覆盖模块矩形、`before_block_pins / after_block_pins`、`block_visuals / after_block_visuals`（含 `flipped` 状态及 `content_preview_cache_` 清理）、收敛路由快照（零 `kPending`）、`is_diagonal_manual`、`Area` 包围框及跟随移动的注释连接器（同时支持 `target_block_id` 与 `target_area_id`）；大文档按 `auto_layout_max_undo_snapshots`（默认 `3`，配置热重载调小时立即裁剪存量）修剪最旧快照的路由重负载并支持在同步/异步模式下安全重布还原（不清空 `user_modified`）。
 
 ---
 
@@ -85,5 +85,5 @@
 | `preserve_mental_map_ties` / `respect_areas` | `true` / `true` | 平局原 Y 序位继承与有限深度 Area 树形装箱开关 |
 | `enable_quality_gate` / `resize_to_fit_content` | `false` / `false` | 可选质量回归门禁与可选参数宽容度适配 |
 | `max_total_nodes_budget` / `max_area_nesting_depth` | `60000` / `3` | 节点总预算上限与嵌套 Area 最大层数 |
-| `target_component_aspect_ratio` | `1.6` | 多节点连通分量超过 2 个时 2D 货架装箱的目标宽高比（`<= 0.0` 恢复纯单列竖排；L0 核心 `LayoutConfig` 默认） |
+| `target_component_aspect_ratio` | `1.6` | 多节点连通分量超过 2 个时 2D 货架装箱的目标宽高比（`<= 0.0` 恢复纯单列竖排；支持 `InteractionConfig.json` 持久化） |
 | `auto_layout_max_undo_snapshots` / `auto_layout_async_threshold` | `3` / `0` | 顶层交互配置：大文档撤销快照上限与后台线程测速阈值预留 |

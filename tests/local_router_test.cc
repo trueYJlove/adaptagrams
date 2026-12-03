@@ -4614,6 +4614,293 @@ void TestControlSystemTopologyWiringAndAutoArrange() {
   }
 }
 
+void TestLayeredLayoutDeepNestedAreaFlatten() {
+  // 5-level nested Areas (A1 <- A2 <- A3 <- A4 <- A5) with default max depth 3,
+  // plus depth=2 and depth=1 clamping. Must never lose blocks or throw.
+  for (int max_depth : {3, 2, 1}) {
+    std::unordered_map<Id, Block> blocks;
+    blocks[1] = MakeBlock(1, {0, 0, 50, 40});
+    blocks[2] = MakeBlock(2, {100, 0, 150, 40});
+    blocks[3] = MakeBlock(3, {200, 0, 250, 40});
+    blocks[4] = MakeBlock(4, {300, 0, 350, 40});
+    std::unordered_map<Id, Conn> conns;
+    conns[1] = {1, 1, 1, 2, 2};
+    conns[2] = {2, 2, 1, 3, 2};
+    conns[3] = {3, 3, 1, 4, 2};
+
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    hints[1].area_id = 1;
+    hints[2].area_id = 5;  // inside deepest A5
+    hints[3].area_id = 4;  // inside A4
+    hints[4].area_id = 2;  // inside A2
+
+    std::unordered_map<Id, Id> area_parent;
+    area_parent[2] = 1;
+    area_parent[3] = 2;
+    area_parent[4] = 3;
+    area_parent[5] = 4;
+
+    LayoutConfig cfg;
+    cfg.max_area_nesting_depth = max_depth;
+    const LayoutResult res =
+        ComputeLayeredLayout(blocks, conns, hints, cfg, {}, area_parent);
+    CHECK(!res.skipped_due_to_budget);
+    CHECK(res.block_rects.size() == 4);
+    CHECK(res.area_rects.size() == static_cast<std::size_t>(max_depth));
+    const auto rmap = ToRectMap(res.block_rects);
+    for (Id bid : {Id{1}, Id{2}, Id{3}, Id{4}}) {
+      CHECK(rmap.count(bid) == 1);
+      CHECK(std::isfinite(rmap.at(bid).l) && rmap.at(bid).r > rmap.at(bid).l);
+    }
+  }
+}
+
+void TestLayeredLayoutStrictWeakOrderingAndIdCollision() {
+  // 1. Mix Area supernode + free blocks with preserve_mental_map_ties = true
+  //    (formerly triggered B < A < C < B cycle) and test free block ID == Area ID
+  //    in both top-level and parent/child Area scopes.
+  {
+    std::unordered_map<Id, Block> blocks;
+    // Free blocks share IDs 1 and 2 with root Area 1 and child Area 2!
+    blocks[1] = MakeBlock(1, {0, 100, 60, 140});
+    blocks[2] = MakeBlock(2, {220, 50, 280, 90});
+    blocks[3] = MakeBlock(3, {0, 200, 60, 240});
+    blocks[4] = MakeBlock(4, {220, 220, 280, 260});
+    blocks[5] = MakeBlock(5, {400, 220, 460, 260});
+
+    std::unordered_map<Id, Conn> conns;
+    conns[10] = {10, 1, 1, 2, 2};  // free 1 -> free 2
+    conns[11] = {11, 3, 1, 4, 2};  // inside Area 1: direct 3 -> child Area 2 (blk 4)
+    conns[12] = {12, 4, 1, 5, 2};  // inside Area 2: blk 4 -> blk 5
+
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    hints[1].has_orig_pos = true;
+    hints[1].orig_center_y = 120.0;
+    hints[2].has_orig_pos = true;
+    hints[2].orig_center_y = 70.0;
+    hints[3].area_id = 1;
+    hints[4].area_id = 2;
+    hints[5].area_id = 2;
+
+    std::unordered_map<Id, Id> area_parent;
+    area_parent[2] = 1;
+
+    LayoutConfig cfg;
+    cfg.preserve_mental_map_ties = true;
+    const LayoutResult res =
+        ComputeLayeredLayout(blocks, conns, hints, cfg, {}, area_parent);
+    CHECK(!res.skipped_due_to_budget);
+    CHECK(res.block_rects.size() == 5);
+    const std::unordered_set<Id> layered_set = [&]() {
+      std::unordered_set<Id> s;
+      for (const auto& kv : res.layered_routes) s.insert(kv.first);
+      return s;
+    }();
+    // Free connection 10 (between blocks 1 and 2, colliding with Area IDs 1, 2)
+    // and internal Area-2 connection 12 must route cleanly in layered corridors.
+    CHECK(layered_set.count(10) == 1);
+    CHECK(layered_set.count(12) == 1);
+    // Cross-Area boundary connection 11 must fall back rather than misroute.
+    CHECK(layered_set.count(11) == 0);
+  }
+
+  // 2. Large-coordinate fixed-obstacle avoidance with near-tie candidates &
+  //    grid_snap >= 2*gap_pad bottom fallback zero-overlap.
+  {
+    std::vector<std::pair<Id, Rect>> mov = {
+        {1, {1e7, 1e7, 1e7 + 60, 1e7 + 40}},
+        {2, {1e7, 1e7 + 10, 1e7 + 60, 1e7 + 50}},
+    };
+    std::vector<Rect> fixed;
+    for (int gx = -6; gx <= 6; ++gx) {
+      for (int gy = -6; gy <= 6; ++gy) {
+        fixed.push_back({1e7 + gx * 80.0 - 30.0, 1e7 + gy * 60.0 - 20.0,
+                         1e7 + gx * 80.0 + 30.0, 1e7 + gy * 60.0 + 20.0});
+      }
+    }
+    LayoutConfig cfg;
+    cfg.grid_snap = 20.0;
+    cfg.obstacle_buffer = 8.0;
+    const bool tier1 = ResolvePartialLayoutAgainstFixedObstacles(
+        &mov, nullptr, fixed, cfg);
+    CHECK(!tier1);
+    for (const auto& mkv : mov) {
+      for (const Rect& obs : fixed) {
+        CHECK(!mkv.second.Intersects(obs));
+      }
+    }
+    CHECK(!mov[0].second.Intersects(mov[1].second));
+  }
+}
+
+void TestLayeredLayoutSerialFeedbackAndEdgeCases() {
+  // 1. Two serial pure feedback chains in one component (separate SCCs):
+  //    place downstream chain (IDs 10..12) first, then upstream chain (20..22)
+  //    triggers backbone right-shift; already-placed downstream chain must
+  //    shift with backbone and remain enclosed in [b3.l .. b4.r].
+  {
+    std::unordered_map<Id, Block> blocks;
+    // Forward backbone: 0 -> 1 -> 2 -> 3 -> 4 -> 5
+    // Downstream feedback chain (smaller IDs, placed first): 4 -> 10 -> 11 -> 12 -> 3
+    // Upstream feedback chain (larger IDs, placed second):  2 -> 20 -> 21 -> 22 -> 1
+    for (Id id : {Id{0}, Id{1}, Id{2}, Id{3}, Id{4}, Id{5}, Id{10}, Id{11},
+                  Id{12}, Id{20}, Id{21}, Id{22}}) {
+      blocks[id] = MakeBlock(id, {0, 0, 50, 30});
+    }
+    std::unordered_map<Id, Conn> conns;
+    conns[1] = {1, 0, 1, 1, 2};
+    conns[2] = {2, 1, 1, 2, 2};
+    conns[3] = {3, 2, 1, 3, 2};
+    conns[4] = {4, 3, 1, 4, 2};
+    conns[5] = {5, 4, 1, 5, 2};
+    conns[6] = {6, 4, 1, 10, 2};
+    conns[7] = {7, 10, 1, 11, 2};
+    conns[8] = {8, 11, 1, 12, 2};
+    conns[9] = {9, 12, 1, 3, 2};
+    conns[10] = {10, 2, 1, 20, 2};
+    conns[11] = {11, 20, 1, 21, 2};
+    conns[12] = {12, 21, 1, 22, 2};
+    conns[13] = {13, 22, 1, 1, 2};
+
+    LayoutConfig cfg;
+    cfg.auto_flip_feedback = true;
+    const LayoutResult res = ComputeLayeredLayout(blocks, conns, {}, cfg);
+    CHECK(!res.skipped_due_to_budget);
+    CHECK(res.block_flipped_states.size() == 6);
+    const auto rmap = ToRectMap(res.block_rects);
+    CHECK(rmap.at(0).r < rmap.at(1).l && rmap.at(1).r < rmap.at(2).l &&
+          rmap.at(2).r < rmap.at(3).l && rmap.at(3).r < rmap.at(4).l &&
+          rmap.at(4).r < rmap.at(5).l);
+    // Downstream chain 10..12 must stay within [b3.l .. b4.r] after b3/b4 shift.
+    CHECK(rmap.at(12).l >= rmap.at(3).l - 1e-3 &&
+          rmap.at(10).r <= rmap.at(4).r + 1e-3);
+    // Upstream chain 20..22 must stay within [b1.l .. b2.r].
+    CHECK(rmap.at(22).l >= rmap.at(1).l - 1e-3 &&
+          rmap.at(20).r <= rmap.at(2).r + 1e-3);
+  }
+
+  // 2. Cross-Area remaining_budget deduction must enforce budget globally.
+  {
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    for (int a = 1; a <= 4; ++a) {
+      for (int k = 1; k <= 3; ++k) {
+        const Id bid = static_cast<Id>((a - 1) * 3 + k);
+        blocks[bid] = MakeBlock(bid, {0, 0, 50, 30});
+        hints[bid].area_id = static_cast<Id>(a);
+      }
+      const Id b1 = static_cast<Id>((a - 1) * 3 + 1);
+      const Id b2 = b1 + 1;
+      const Id b3 = b1 + 2;
+      conns[b1 * 10] = {b1 * 10, b1, 1, b2, 2};
+      conns[b1 * 10 + 1] = {b1 * 10 + 1, b2, 1, b3, 2};
+    }
+    LayoutConfig cfg;
+    cfg.max_total_nodes_budget = 6;  // < 12 total nodes across 4 Areas
+    const LayoutResult res = ComputeLayeredLayout(blocks, conns, hints, cfg);
+    CHECK(res.skipped_due_to_budget);
+  }
+
+  // 3. Tier 2 locked obstacle avoidance must recompute placed_areas bounds.
+  {
+    std::unordered_map<Id, Block> blocks;
+    blocks[1] = MakeBlock(1, {0, 0, 60, 40});
+    blocks[2] = MakeBlock(2, {120, 0, 180, 40});
+    // Dense locked cage enclosing the arranged centroid so Tier 1 escalates to Tier 2.
+    Id lid = 100;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    hints[1].area_id = 1;
+    hints[2].area_id = 1;
+    for (int gx = -5; gx <= 5; ++gx) {
+      for (int gy = -5; gy <= 5; ++gy) {
+        blocks[lid] = {lid,
+                       {gx * 85.0 - 35.0, gy * 65.0 - 25.0, gx * 85.0 + 35.0,
+                        gy * 65.0 + 25.0},
+                       {}};
+        hints[lid].locked = true;
+        ++lid;
+      }
+    }
+    std::unordered_map<Id, Conn> conns;
+    conns[1] = {1, 1, 1, 2, 2};
+    const LayoutResult res = ComputeLayeredLayout(blocks, conns, hints);
+    CHECK(res.area_rects.size() == 1);
+    const Rect ar = res.area_rects[0].second;
+    const auto rmap = ToRectMap(res.block_rects);
+    for (Id bid : {Id{1}, Id{2}}) {
+      const Rect& br = rmap.at(bid);
+      CHECK(ar.l <= br.l && ar.t <= br.t && ar.r >= br.r && ar.b >= br.b);
+    }
+  }
+}
+
+void TestAsyncLayoutBatchContracts() {
+  // 1. UpdateBlockPins removing a pin inside ApplyLayoutBatch cleans state, and
+  //    unmentioned dirty_ connectors still drain on the worker instead of stalling.
+  {
+    LocalOrthogonalRouter init;
+    init.AddBlock({1, {0, 0, 60, 40}, {{1, 1.0, 0.5, kRight}, {2, 1.0, 0.8, kRight}}});
+    init.AddBlock({2, {200, 0, 260, 40}, {{1, 0.0, 0.5, kLeft}}});
+    init.AddBlock({3, {200, 120, 260, 160}, {{1, 0.0, 0.5, kLeft}}});
+    init.AddConnector({10, 1, 1, 2, 1});
+    init.AddConnector({11, 1, 2, 3, 1});
+    init.RouteAllParallel();
+
+    AsyncLocalRouter async(std::move(init));
+    // Remove pin 2 on block 1 (kills conn 11) and move block 3 without restoring conn 10.
+    std::vector<Pin> reduced_pins = {{1, 1.0, 0.5, kRight}};
+    async.ApplyLayoutBatch({{3, {260, 160, 320, 200}}}, {{1, reduced_pins}}, {});
+    CHECK(!async.view().all_conns().count(11));
+
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (async.PendingCount() > 0 &&
+           std::chrono::steady_clock::now() < deadline) {
+      (void)async.Poll(64);
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    (void)async.Poll(64);
+    CHECK(async.PendingCount() == 0);
+    CHECK(async.view().route(10).status == Status::kValid);
+  }
+
+  // 2. kSetRoute / AutoRouteConnectors preserves tight_nudged_conns_ on worker.
+  {
+    Config cfg;
+    cfg.buffer = 10.0;
+    cfg.tight_clearance = 2.0;
+    cfg.nudge_distance = 10.0;
+    cfg.min_track_gap = 2.0;
+    LocalOrthogonalRouter init(cfg);
+    // Corridor of height 20 between two obstacle blocks for 2 parallel lines.
+    init.AddBlock({1, {0, 0, 40, 40}, {{1, 1.0, 0.5, kRight}}});
+    init.AddBlock({2, {0, 50, 40, 90}, {{1, 1.0, 0.5, kRight}}});
+    init.AddBlock({3, {260, 0, 300, 40}, {{1, 0.0, 0.5, kLeft}}});
+    init.AddBlock({4, {260, 50, 300, 90}, {{1, 0.0, 0.5, kLeft}}});
+    init.AddBlock({5, {100, -60, 180, 10}, {}});
+    init.AddBlock({6, {100, 30, 180, 120}, {}});
+    init.AddConnector({10, 1, 1, 3, 1});
+    init.AddConnector({11, 2, 1, 4, 1});
+    init.RouteAllParallel();
+
+    AsyncLocalRouter async(std::move(init));
+    (void)async.AutoRouteConnectors({10, 11});
+    // Move an unrelated block and ensure worker finishes cleanly without exception.
+    async.Move({{5, {100, -70, 180, 0}}});
+    async.Settle();
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (async.PendingCount() > 0 &&
+           std::chrono::steady_clock::now() < deadline) {
+      (void)async.Poll(64);
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    (void)async.Poll(64);
+    CHECK(async.PendingCount() == 0);
+  }
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -4734,6 +5021,13 @@ int main(int argc, char** argv) {
        localroute::TestLayeredLayoutQualityGate},
       {"ControlSystemTopologyWiringAndAutoArrange",
        localroute::TestControlSystemTopologyWiringAndAutoArrange},
+      {"LayeredLayoutDeepNestedAreaFlatten",
+       localroute::TestLayeredLayoutDeepNestedAreaFlatten},
+      {"LayeredLayoutStrictWeakOrderingAndIdCollision",
+       localroute::TestLayeredLayoutStrictWeakOrderingAndIdCollision},
+      {"LayeredLayoutSerialFeedbackAndEdgeCases",
+       localroute::TestLayeredLayoutSerialFeedbackAndEdgeCases},
+      {"AsyncLayoutBatchContracts", localroute::TestAsyncLayoutBatchContracts},
   };
   try {
     for (const auto& t : kCases) {

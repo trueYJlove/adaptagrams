@@ -148,6 +148,9 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
   if (drag_kind_ == DragKind::kMinimapPan &&
       event->button() == Qt::LeftButton) {
     drag_kind_ = DragKind::kNone;
+    if (minimap_cache_dirty_ && !minimap_refresh_timer_.isActive()) {
+      update();
+    }
     return;
   }
   if (drag_kind_ == DragKind::kPan) {
@@ -155,6 +158,9 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
       drag_kind_ = DragKind::kNone;
       pan_button_ = Qt::NoButton;
       setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+      if (minimap_cache_dirty_ && !minimap_refresh_timer_.isActive()) {
+        update();
+      }
     }
     return;
   }
@@ -541,6 +547,10 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
 }
 
 void CanvasWidget::mouseDoubleClickEvent(QMouseEvent* event) {
+  if (ShouldShowMinimap() && MinimapRect().contains(event->pos())) {
+    event->accept();
+    return;
+  }
   if (event->button() != Qt::LeftButton) return;
   pressed_already_single_selected_block_ = false;
   pressed_single_block_id_ = 0;

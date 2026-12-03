@@ -118,6 +118,10 @@ if(LOCALROUTE_BUILD_TESTS)
         LayeredLayoutNestedAreasAndEdgeLabels
         LayeredLayoutQualityGate
         ControlSystemTopologyWiringAndAutoArrange
+        LayeredLayoutDeepNestedAreaFlatten
+        LayeredLayoutStrictWeakOrderingAndIdCollision
+        LayeredLayoutSerialFeedbackAndEdgeCases
+        AsyncLayoutBatchContracts
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

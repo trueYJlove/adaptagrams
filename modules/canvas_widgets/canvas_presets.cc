@@ -680,6 +680,15 @@ void CanvasWidget::ApplyInteractionConfig(const InteractionConfig& cfg) {
   space_hold_timer_.setInterval(interaction_config_.minimap_delay_ms);
   hover_name_timer_.setInterval(
       std::max(0, interaction_config_.block_name_hover_delay_ms));
+  const std::size_t max_undo_limit = std::max<std::size_t>(
+      1, interaction_config_.auto_layout_max_undo_snapshots);
+  while (large_auto_arrange_cmds_.size() > max_undo_limit) {
+    CanvasEditCommand* oldest = large_auto_arrange_cmds_.front();
+    large_auto_arrange_cmds_.pop_front();
+    if (oldest) {
+      oldest->PruneRoutes();
+    }
+  }
   InvalidateMinimapCache(false);
   SyncMinimapTogglePill();
   update();

@@ -22,6 +22,7 @@ struct SubNode {
   bool has_self_loop = false;
   bool is_state_or_delay = false;
   bool allow_auto_flip = true;
+  bool is_supernode = false;
   bool has_orig_pos = false;
   double orig_center_y = 0.0;
   double min_content_width = 0.0;

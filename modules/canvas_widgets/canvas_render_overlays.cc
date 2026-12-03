@@ -552,7 +552,7 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
 
     const QRectF close_r = MinimapCloseRect(map_rect);
     const QPointF cursor_local = mapFromGlobal(QCursor::pos());
-    if (close_r.contains(cursor_local)) {
+    if (minimap_close_hovered_ || close_r.contains(cursor_local)) {
       painter->setPen(Qt::NoPen);
       painter->setBrush(QColor(226, 232, 240, 220));
       painter->drawRoundedRect(close_r, 3.0, 3.0);

@@ -1087,7 +1087,7 @@ ComponentLayeringResult RunComponentLayering(
           if (left_pinned[u] || dag_out[u].empty()) {
             continue;
           }
-          if (!dag_in[u].empty() && dag_out[u].size() > dag_in[u].size()) {
+          if (!dag_in[u].empty() && dag_in[u].size() > dag_out[u].size()) {
             continue;
           }
           std::size_t min_succ = std::numeric_limits<std::size_t>::max();
@@ -1156,10 +1156,11 @@ ComponentLayeringResult RunComponentLayering(
       const LocalEdge& ent = res.cedges[chain_entry_of.at(i)];
       const std::size_t u_src = ent.u;
       std::vector<std::size_t> chain_nodes;
+      std::unordered_set<std::size_t> in_cur_chain;
       std::size_t cur = i;
-      while (cur != cn && !fb_placed[cur]) {
+      while (cur != cn && !fb_placed[cur] &&
+             in_cur_chain.insert(cur).second) {
         chain_nodes.push_back(cur);
-        fb_placed[cur] = true;
         const auto nit = chain_next_edge.find(cur);
         if (nit == chain_next_edge.end()) {
           break;
@@ -1168,6 +1169,9 @@ ComponentLayeringResult RunComponentLayering(
       }
       const std::size_t last = chain_nodes.back();
       if (!chain_exit_of.count(last)) {
+        for (std::size_t cni : chain_nodes) {
+          fb_placed[cni] = true;
+        }
         continue;
       }
       const std::size_t u_dst = res.cedges[chain_exit_of.at(last)].v;
@@ -1178,7 +1182,8 @@ ComponentLayeringResult RunComponentLayering(
       if (k > span + 1) {
         const std::size_t shift = k - (span + 1);
         for (std::size_t ni = 0; ni < cn; ++ni) {
-          if (!res.is_feedback_chain_node[ni] && res.layer[ni] >= l_src) {
+          if ((!res.is_feedback_chain_node[ni] || fb_placed[ni]) &&
+              res.layer[ni] >= l_src) {
             res.layer[ni] += shift;
           }
         }
@@ -1198,6 +1203,9 @@ ComponentLayeringResult RunComponentLayering(
           res.layer[chain_nodes[ci]] =
               (l_src >= ci) ? (l_src - ci) : 0;
         }
+      }
+      for (std::size_t cni : chain_nodes) {
+        fb_placed[cni] = true;
       }
     }
   }
@@ -1223,6 +1231,8 @@ ComponentLayeringResult RunComponentLayering(
     for (const LocalEdge& e : res.cedges) {
       if (e.reversed || e.is_feedback_chain_internal ||
           e.is_feedback_turnaround || res.layer[e.v] <= res.layer[e.u] ||
+          nodes[comp_node_indices[e.u]].is_supernode ||
+          nodes[comp_node_indices[e.v]].is_supernode ||
           (e.u_dirs & kRight) == 0 || (e.v_dirs & kLeft) == 0) {
         continue;
       }
@@ -1414,7 +1424,8 @@ ComponentLayeringResult RunComponentLayering(
     }
     for (std::size_t ei = 0; ei < res.cedges.size(); ++ei) {
       const LocalEdge& e = res.cedges[ei];
-      if (!e.reversed || e.is_feedback_turnaround) {
+      if (!e.reversed || e.is_feedback_turnaround ||
+          res.global_bus_set_map.count(e.net_key)) {
         continue;
       }
       if (e.is_feedback_chain_internal) {

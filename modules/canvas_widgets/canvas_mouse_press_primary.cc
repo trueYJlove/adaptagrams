@@ -281,9 +281,14 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
       drag_seg_conn_id_ = vtx_cid;
       drag_vertex_index_ = vtx_idx;
       drag_kind_ = DragKind::kMoveVertex;
+      const bool had_selected_blocks = !selected_blocks_.empty();
       selected_blocks_.clear();
       highlighted_conns_.clear();
       highlighted_conns_.insert(vtx_cid);
+      if (had_selected_blocks) {
+        InvalidateMinimapCache(false);
+        emit SelectionChanged();
+      }
       return;
     }
   }

@@ -84,6 +84,7 @@
     "preserve_mental_map_ties": true,
     "enable_quality_gate": false,
     "resize_to_fit_content": false,
-    "max_area_nesting_depth": 3
+    "max_area_nesting_depth": 3,
+    "target_component_aspect_ratio": 1.6
   }
 }

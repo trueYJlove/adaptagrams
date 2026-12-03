@@ -443,10 +443,12 @@ QRectF CanvasWidget::MinimapInnerRect(const QRectF& map_rect,
                                       localroute::Rect* out_bounds,
                                       double* out_scale) const {
   const QRectF raw_inner = map_rect.adjusted(8.0, 22.0, -8.0, -8.0);
+  const double inner_w = std::max(1.0, raw_inner.width());
+  const double inner_h = std::max(1.0, raw_inner.height());
   const localroute::Rect bounds = MinimapWorldBounds();
   const double bw = std::max(1.0, bounds.r - bounds.l);
   const double bh = std::max(1.0, bounds.b - bounds.t);
-  const double scale = std::min(raw_inner.width() / bw, raw_inner.height() / bh);
+  const double scale = std::min(inner_w / bw, inner_h / bh);
   if (out_bounds) *out_bounds = bounds;
   if (out_scale) *out_scale = scale;
   return QRectF(raw_inner.center().x() - bw * scale * 0.5,
@@ -464,11 +466,22 @@ QRectF CanvasWidget::MinimapRect() const {
   }
   const double bottom_reserve = pill_h > 0 ? static_cast<double>(pill_h) + 18.0
                                            : 12.0;
-  const double max_h =
-      std::max(40.0, static_cast<double>(height()) - bottom_reserve - 12.0);
-  const double h = std::min(interaction_config_.minimap_height_px, max_h);
+  double top_reserve = 8.0;
+  for (const QWidget* top_pill :
+       {static_cast<const QWidget*>(explorer_toggle_pill_),
+        static_cast<const QWidget*>(browser_toggle_pill_)}) {
+    if (top_pill && top_pill->isVisible()) {
+      top_reserve =
+          std::max(top_reserve,
+                   static_cast<double>(top_pill->y() + top_pill->height() + 8));
+    }
+  }
+  const double avail_h = static_cast<double>(height()) - bottom_reserve - top_reserve;
+  const double max_h = std::max(40.0, avail_h);
+  const double min_h = std::min(60.0, max_h);
+  const double h = std::clamp(interaction_config_.minimap_height_px, min_h, max_h);
   const double y =
-      std::max(8.0, static_cast<double>(height()) - h - bottom_reserve);
+      std::max(top_reserve, static_cast<double>(height()) - h - bottom_reserve);
 
   double left_reserve = 10.0;
   if (editor_palette_ && editor_palette_->isVisible()) {
@@ -481,8 +494,21 @@ QRectF CanvasWidget::MinimapRect() const {
                               10));
     }
   }
-  const double max_w =
-      std::max(40.0, static_cast<double>(width()) - left_reserve - 16.0);
+  double right_limit = static_cast<double>(width()) - 16.0;
+  for (const QWidget* right_ov :
+       {static_cast<const QWidget*>(trace_nav_bar_),
+        static_cast<const QWidget*>(hints_panel_)}) {
+    if (right_ov && right_ov->isVisible()) {
+      const double ov_top = static_cast<double>(right_ov->y());
+      const double ov_bot = ov_top + static_cast<double>(right_ov->height());
+      if (y < ov_bot + 6.0 && (y + h) > ov_top - 6.0 &&
+          static_cast<double>(right_ov->x()) > left_reserve + 60.0) {
+        right_limit =
+            std::min(right_limit, static_cast<double>(right_ov->x()) - 10.0);
+      }
+    }
+  }
+  const double max_w = std::max(60.0, right_limit - left_reserve);
   const double w = std::min(interaction_config_.minimap_width_px, max_w);
   return QRectF(left_reserve, y, w, h);
 }

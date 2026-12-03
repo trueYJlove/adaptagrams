@@ -16,6 +16,13 @@ namespace localroute {
 namespace layered_detail {
 namespace {
 
+double QuantizeSortKey(double v, double scale) {
+  if (!std::isfinite(v)) {
+    return 0.0;
+  }
+  return std::floor(v * scale + 0.5);
+}
+
 class FenwickTree {
  public:
   explicit FenwickTree(std::size_t n) : bit_(n + 1, 0) {}
@@ -483,12 +490,20 @@ void RunComponentOrderingAndPlacement(
     if (na.is_feedback != nb.is_feedback) {
       return !na.is_feedback;
     }
-    if (cfg.preserve_mental_map_ties && na.has_orig_pos && nb.has_orig_pos &&
-        std::abs(na.orig_center_y - nb.orig_center_y) > 1e-6) {
-      return na.orig_center_y < nb.orig_center_y;
-    }
     if (na.is_dummy != nb.is_dummy) {
       return !na.is_dummy;
+    }
+    if (cfg.preserve_mental_map_ties) {
+      if (na.has_orig_pos != nb.has_orig_pos) {
+        return na.has_orig_pos;
+      }
+      if (na.has_orig_pos) {
+        const double qa = QuantizeSortKey(na.orig_center_y, 1e3);
+        const double qb = QuantizeSortKey(nb.orig_center_y, 1e3);
+        if (qa != qb) {
+          return qa < qb;
+        }
+      }
     }
     if (na.tie_id != nb.tie_id) {
       return na.tie_id < nb.tie_id;
@@ -628,7 +643,7 @@ void RunComponentOrderingAndPlacement(
             }
             val = sum / static_cast<double>(inc.size());
           }
-          keys.emplace_back(val, lid);
+          keys.emplace_back(QuantizeSortKey(val, 1e6), lid);
         }
         std::sort(keys.begin(), keys.end(),
                   [&](const auto& a, const auto& b) {
@@ -637,7 +652,7 @@ void RunComponentOrderingAndPlacement(
                     if (na.is_feedback != nb.is_feedback) {
                       return !na.is_feedback;
                     }
-                    if (std::abs(a.first - b.first) > 1e-9) {
+                    if (a.first != b.first) {
                       return a.first < b.first;
                     }
                     return tie_break_less(a.second, b.second);
@@ -665,7 +680,7 @@ void RunComponentOrderingAndPlacement(
             }
             val = sum / static_cast<double>(out_s.size());
           }
-          keys.emplace_back(val, lid);
+          keys.emplace_back(QuantizeSortKey(val, 1e6), lid);
         }
         std::sort(keys.begin(), keys.end(),
                   [&](const auto& a, const auto& b) {
@@ -674,7 +689,7 @@ void RunComponentOrderingAndPlacement(
                     if (na.is_feedback != nb.is_feedback) {
                       return !na.is_feedback;
                     }
-                    if (std::abs(a.first - b.first) > 1e-9) {
+                    if (a.first != b.first) {
                       return a.first < b.first;
                     }
                     return tie_break_less(a.second, b.second);
@@ -1066,9 +1081,11 @@ bool ResolvePartialLayoutAgainstFixedObstacles(
   }
 
   std::sort(cands.begin(), cands.end(), [](const ShiftCand& a, const ShiftCand& b) {
-    const double da = a.dx * a.dx + a.dy * a.dy;
-    const double db = b.dx * b.dx + b.dy * b.dy;
-    if (std::abs(da - db) > 1e-6) {
+    const double da =
+        layered_detail::QuantizeSortKey(std::hypot(a.dx, a.dy), 1e3);
+    const double db =
+        layered_detail::QuantizeSortKey(std::hypot(b.dx, b.dy), 1e3);
+    if (da != db) {
       return da < db;
     }
     return a.prio < b.prio;
@@ -1115,11 +1132,15 @@ bool ResolvePartialLayoutAgainstFixedObstacles(
   std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
     const Rect& ra = (*block_rects)[a].second;
     const Rect& rb = (*block_rects)[b].second;
-    if (std::abs(ra.t - rb.t) > 1e-6) {
-      return ra.t < rb.t;
+    const double qat = layered_detail::QuantizeSortKey(ra.t, 1e3);
+    const double qbt = layered_detail::QuantizeSortKey(rb.t, 1e3);
+    if (qat != qbt) {
+      return qat < qbt;
     }
-    if (std::abs(ra.l - rb.l) > 1e-6) {
-      return ra.l < rb.l;
+    const double qal = layered_detail::QuantizeSortKey(ra.l, 1e3);
+    const double qbl = layered_detail::QuantizeSortKey(rb.l, 1e3);
+    if (qal != qbl) {
+      return qal < qbl;
     }
     return (*block_rects)[a].first < (*block_rects)[b].first;
   });
@@ -1156,7 +1177,9 @@ bool ResolvePartialLayoutAgainstFixedObstacles(
     struct PosCand {
       double l = 0.0;
       double t = 0.0;
-      double dist_sq = 0.0;
+      double qdist = 0.0;
+      double qt = 0.0;
+      double ql = 0.0;
     };
     std::vector<PosCand> pcands;
     pcands.reserve(256);
@@ -1166,7 +1189,10 @@ bool ResolvePartialLayoutAgainstFixedObstacles(
       const double snt = snap_v(nt);
       const double dx = snl - cur.l;
       const double dy = snt - cur.t;
-      pcands.push_back({snl, snt, dx * dx + dy * dy});
+      pcands.push_back({snl, snt,
+                        layered_detail::QuantizeSortKey(std::hypot(dx, dy), 1e3),
+                        layered_detail::QuantizeSortKey(snt, 1e3),
+                        layered_detail::QuantizeSortKey(snl, 1e3)});
     };
 
     const double gap_pad = std::max(8.0, cfg.obstacle_buffer);
@@ -1202,13 +1228,8 @@ bool ResolvePartialLayoutAgainstFixedObstacles(
 
     std::sort(pcands.begin(), pcands.end(),
               [](const PosCand& a, const PosCand& b) {
-                if (std::abs(a.dist_sq - b.dist_sq) > 1e-6) {
-                  return a.dist_sq < b.dist_sq;
-                }
-                if (std::abs(a.t - b.t) > 1e-6) {
-                  return a.t < b.t;
-                }
-                return a.l < b.l;
+                return std::tie(a.qdist, a.qt, a.ql) <
+                       std::tie(b.qdist, b.qt, b.ql);
               });
 
     bool placed = false;
@@ -1230,7 +1251,10 @@ bool ResolvePartialLayoutAgainstFixedObstacles(
       double max_b = cur.b;
       for (const Rect& obs : fixed_obstacles) max_b = std::max(max_b, obs.b);
       for (const Rect& pl : placed_rects) max_b = std::max(max_b, pl.b);
-      const double nt = snap_v(max_b + gap_pad);
+      const double nt =
+          (cfg.grid_snap > 0.0 && std::isfinite(cfg.grid_snap))
+              ? std::ceil((max_b + gap_pad) / cfg.grid_snap) * cfg.grid_snap
+              : (max_b + gap_pad);
       cur = {cur.l, nt, cur.l + bw, nt + bh};
     }
     placed_rects.push_back(cur);

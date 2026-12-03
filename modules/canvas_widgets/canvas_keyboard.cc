@@ -195,6 +195,9 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
       minimap_visible_ = false;
       space_gesture_consumed_ = true;
       space_hold_timer_.stop();
+      if (drag_kind_ == DragKind::kMinimapPan) {
+        CancelActiveDrag();
+      }
       update();
       return;
     }
@@ -473,6 +476,9 @@ void CanvasWidget::keyReleaseEvent(QKeyEvent* event) {
     space_pressed_ = false;
     space_hold_timer_.stop();
     minimap_visible_ = false;
+    if (drag_kind_ == DragKind::kMinimapPan && !ShouldShowMinimap()) {
+      CancelActiveDrag();
+    }
     if (fit) FitAll();
     space_gesture_consumed_ = false;
     if (drag_kind_ == DragKind::kNone) {

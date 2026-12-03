@@ -170,6 +170,10 @@ void CanvasWidget::dropEvent(QDropEvent* event) {
 }
 
 void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
+  if (ShouldShowMinimap() && MinimapRect().contains(event->pos())) {
+    event->accept();
+    return;
+  }
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
   ++context_menu_trigger_count_;
   if (suppress_context_menu_popup_for_test_) {

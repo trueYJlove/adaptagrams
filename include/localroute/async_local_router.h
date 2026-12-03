@@ -85,6 +85,7 @@ class AsyncLocalRouter {
     std::vector<Pin> pins;
     std::vector<std::pair<Id, Rect>> moves;
     Route route;
+    bool is_tight = false;
   };
 
   void Run(LocalOrthogonalRouter snapshot);
@@ -94,7 +95,7 @@ class AsyncLocalRouter {
   void EraseConnStateLocked(Id cid);
   void ClearConnOverrideStateLocked(Id cid);
   void EnqueuePendingConnLocked(Id cid);
-  void PushSetRouteOpLocked(Id cid, Route route);
+  void PushSetRouteOpLocked(Id cid, Route route, bool is_tight = false);
 
   LocalOrthogonalRouter model_;
   std::mutex mutex_;

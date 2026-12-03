@@ -45,6 +45,10 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     return;
   }
   if (drag_kind_ == DragKind::kMinimapPan) {
+    if (!ShouldShowMinimap()) {
+      CancelActiveDrag();
+      return;
+    }
     localroute::Rect bounds;
     double scale = 1.0;
     const QRectF map = MinimapInnerRect(MinimapRect(), &bounds, &scale);
@@ -603,8 +607,44 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     return;
   }
 
-  // Idle hover detection (block, pin, Area edge, cursor).
+  // Idle hover detection (Minimap short-circuit, then block, pin, Area edge, cursor).
   if (drag_kind_ == DragKind::kNone) {
+    if (ShouldShowMinimap()) {
+      const QRectF map_rect = MinimapRect();
+      if (map_rect.contains(pos)) {
+        const bool close_hov = MinimapCloseRect(map_rect).contains(pos);
+        bool need_update = (minimap_close_hovered_ != close_hov);
+        minimap_close_hovered_ = close_hov;
+        if (hover_block_id_ != 0 || hover_name_revealed_block_id_ != 0) {
+          hover_block_id_ = 0;
+          hover_name_revealed_block_id_ = 0;
+          hover_name_timer_.stop();
+          need_update = true;
+        }
+        if (dynamic_plus_block_id_ != 0) {
+          dynamic_plus_block_id_ = 0;
+          need_update = true;
+        }
+        if (hover_area_id_ != 0 || hover_area_edge_ != -1) {
+          hover_area_id_ = 0;
+          hover_area_edge_ = -1;
+          need_update = true;
+        }
+        if (hover_pin_.valid) {
+          hover_pin_ = PinHit{};
+          need_update = true;
+        }
+        if (need_update) {
+          update();
+        }
+        setCursor(close_hov ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        return;
+      }
+    }
+    if (minimap_close_hovered_) {
+      minimap_close_hovered_ = false;
+      update();
+    }
     const localroute::Id hover_block = HitTestBlock(ScreenToWorld(pos));
     localroute::Id clean_hover =
         hover_block == std::numeric_limits<localroute::Id>::max() ? 0

@@ -73,11 +73,13 @@ void AsyncLocalRouter::EnqueuePendingConnLocked(Id cid) {
   }
 }
 
-void AsyncLocalRouter::PushSetRouteOpLocked(Id cid, Route route) {
+void AsyncLocalRouter::PushSetRouteOpLocked(Id cid, Route route,
+                                            bool is_tight) {
   PendingOp op;
   op.kind = PendingOp::Kind::kSetRoute;
   op.id = cid;
   op.route = std::move(route);
+  op.is_tight = is_tight;
   pending_ops_.push_back(std::move(op));
 }
 
@@ -295,6 +297,7 @@ void AsyncLocalRouter::ApplyLayoutBatch(
     const std::vector<std::pair<Id, Route>>& routes) {
   std::vector<std::pair<Id, Rect>> rect_after_pins;
   std::vector<std::pair<Id, std::vector<Pin>>> live_pin_updates;
+  std::vector<Id> removed_conns;
   std::unordered_map<Id, Rect> move_map;
   move_map.reserve(moves.size());
   for (const auto& m : moves) {
@@ -306,11 +309,17 @@ void AsyncLocalRouter::ApplyLayoutBatch(
     if (bit == model_.blocks_.end()) {
       continue;
     }
+    const std::vector<Id> old_adj = model_.adjacent_conns(pu.first);
     const auto mit = move_map.find(pu.first);
     const Rect target_rect =
         (mit != move_map.end()) ? mit->second : bit->second.rect;
     std::vector<Pin> pins_copy = pu.second;
     (void)model_.UpdateBlockPins(pu.first, target_rect, std::move(pins_copy));
+    for (Id cid : old_adj) {
+      if (!model_.conns_.count(cid)) {
+        removed_conns.push_back(cid);
+      }
+    }
     live_pin_updates.emplace_back(pu.first, pu.second);
     rect_after_pins.emplace_back(pu.first, target_rect);
   }
@@ -333,11 +342,14 @@ void AsyncLocalRouter::ApplyLayoutBatch(
       continue;
     }
     model_.RestoreRoute(kv.first, kv.second);
+    model_.dirty_.erase(kv.first);
     restored.emplace_back(kv.first, model_.route(kv.first));
   }
+  auto extra_dirty = std::move(model_.dirty_);
   model_.dirty_.clear();
 
-  if (live_pin_updates.empty() && live_moves.empty() && restored.empty()) {
+  if (live_pin_updates.empty() && live_moves.empty() && restored.empty() &&
+      removed_conns.empty() && extra_dirty.empty()) {
     return;
   }
 
@@ -357,6 +369,9 @@ void AsyncLocalRouter::ApplyLayoutBatch(
     op.moves = std::move(live_moves);
     pending_ops_.push_back(std::move(op));
   }
+  for (Id cid : removed_conns) {
+    EraseConnStateLocked(cid);
+  }
   for (auto& kv : restored) {
     const Id cid = kv.first;
     Route& copy = kv.second;
@@ -367,7 +382,13 @@ void AsyncLocalRouter::ApplyLayoutBatch(
       }
       pending_.insert(cid);
     }
-    PushSetRouteOpLocked(cid, std::move(copy));
+    PushSetRouteOpLocked(cid, std::move(copy),
+                         model_.tight_nudged_conns_.count(cid) > 0);
+  }
+  for (Id cid : extra_dirty) {
+    if (model_.conns_.count(cid)) {
+      EnqueuePendingConnLocked(cid);
+    }
   }
   ClearFullWaveIfIdleLocked();
   Refresh();
@@ -380,6 +401,7 @@ std::vector<Id> AsyncLocalRouter::ApplyLayeredLayoutAndFallback(
     const std::vector<Id>& fallback_conns) {
   std::vector<std::pair<Id, Rect>> rect_after_pins;
   std::vector<std::pair<Id, std::vector<Pin>>> live_pin_updates;
+  std::vector<Id> removed_conns;
   std::unordered_map<Id, Rect> move_map;
   move_map.reserve(moves.size());
   for (const auto& m : moves) {
@@ -391,11 +413,17 @@ std::vector<Id> AsyncLocalRouter::ApplyLayeredLayoutAndFallback(
     if (bit == model_.blocks_.end()) {
       continue;
     }
+    const std::vector<Id> old_adj = model_.adjacent_conns(pu.first);
     const auto mit = move_map.find(pu.first);
     const Rect target_rect =
         (mit != move_map.end()) ? mit->second : bit->second.rect;
     std::vector<Pin> pins_copy = pu.second;
     (void)model_.UpdateBlockPins(pu.first, target_rect, std::move(pins_copy));
+    for (Id cid : old_adj) {
+      if (!model_.conns_.count(cid)) {
+        removed_conns.push_back(cid);
+      }
+    }
     live_pin_updates.emplace_back(pu.first, pu.second);
     rect_after_pins.emplace_back(pu.first, target_rect);
   }
@@ -445,6 +473,10 @@ std::vector<Id> AsyncLocalRouter::ApplyLayeredLayoutAndFallback(
     finalized_set.insert(all_fallback.begin(), all_fallback.end());
     finalized_set.insert(fb_changed.begin(), fb_changed.end());
   }
+  for (Id cid : finalized_set) {
+    model_.dirty_.erase(cid);
+  }
+  auto extra_dirty = std::move(model_.dirty_);
   model_.dirty_.clear();
 
   std::vector<Id> finalized_ids(finalized_set.begin(), finalized_set.end());
@@ -466,11 +498,20 @@ std::vector<Id> AsyncLocalRouter::ApplyLayeredLayoutAndFallback(
     op.moves = std::move(live_moves);
     pending_ops_.push_back(std::move(op));
   }
+  for (Id cid : removed_conns) {
+    EraseConnStateLocked(cid);
+  }
   for (Id cid : finalized_ids) {
     ClearConnOverrideStateLocked(cid);
     const auto rit = model_.routes_.find(cid);
     if (rit != model_.routes_.end()) {
-      PushSetRouteOpLocked(cid, rit->second);
+      PushSetRouteOpLocked(cid, rit->second,
+                           model_.tight_nudged_conns_.count(cid) > 0);
+    }
+  }
+  for (Id cid : extra_dirty) {
+    if (model_.conns_.count(cid)) {
+      EnqueuePendingConnLocked(cid);
     }
   }
   ClearFullWaveIfIdleLocked();
@@ -550,7 +591,8 @@ bool AsyncLocalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
   FlushCoalescedEditsLocked();
   for (Id cid : changed) {
     ClearConnOverrideStateLocked(cid);
-    PushSetRouteOpLocked(cid, model_.route(cid));
+    PushSetRouteOpLocked(cid, model_.route(cid),
+                         model_.tight_nudged_conns_.count(cid) > 0);
   }
   ClearFullWaveIfIdleLocked();
   Refresh();
@@ -572,7 +614,8 @@ std::vector<Id> AsyncLocalRouter::AutoRouteConnectors(
     ClearConnOverrideStateLocked(cid);
     const auto rit = model_.routes_.find(cid);
     if (rit != model_.routes_.end()) {
-      PushSetRouteOpLocked(cid, rit->second);
+      PushSetRouteOpLocked(cid, rit->second,
+                           model_.tight_nudged_conns_.count(cid) > 0);
     }
   }
   ClearFullWaveIfIdleLocked();
@@ -825,7 +868,11 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
             break;
           case PendingOp::Kind::kSetRoute:
             if (snapshot.conns_.count(op.id)) {
-              snapshot.Publish(op.id, std::move(op.route));
+              snapshot.Publish(op.id, std::move(op.route),
+                               /*keep_tight=*/op.is_tight);
+              if (op.is_tight) {
+                snapshot.tight_nudged_conns_.insert(op.id);
+              }
             }
             break;
         }
