@@ -243,7 +243,8 @@ void AsyncLocalRouter::RestoreRoute(Id conn_id, Route route) {
   } else {
     ClearFullWaveIfIdleLocked();
   }
-  PushSetRouteOpLocked(conn_id, std::move(copy));
+  PushSetRouteOpLocked(conn_id, std::move(copy),
+                       model_.tight_nudged_conns_.count(conn_id) > 0);
   Refresh();
 }
 
@@ -737,7 +738,8 @@ std::size_t AsyncLocalRouter::Poll(std::size_t max_results,
       for (Id cid : nudged) {
         const auto rit = model_.routes_.find(cid);
         if (rit != model_.routes_.end()) {
-          PushSetRouteOpLocked(cid, rit->second);
+          PushSetRouteOpLocked(cid, rit->second,
+                               model_.tight_nudged_conns_.count(cid) > 0);
         }
       }
     }
@@ -872,6 +874,8 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
                                /*keep_tight=*/op.is_tight);
               if (op.is_tight) {
                 snapshot.tight_nudged_conns_.insert(op.id);
+              } else {
+                snapshot.tight_nudged_conns_.erase(op.id);
               }
             }
             break;

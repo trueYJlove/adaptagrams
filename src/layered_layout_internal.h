@@ -142,6 +142,8 @@ struct RoutedEdgePlan {
 struct ComponentRoutePlan {
   // Block IDs belonging to each column (excluding Area supernodes).
   std::vector<std::vector<Id>> layer_real_blocks;
+  // Area supernode IDs in each column (used for column bounds/bands only).
+  std::vector<std::vector<Id>> layer_supernode_areas;
   std::vector<LayerDummySlot> dummies;
   std::vector<GlobalBusRouteInfo> global_buses;
   std::vector<RoutedEdgePlan> edges;
@@ -207,6 +209,7 @@ void RunComponentOrderingAndPlacement(
 void RouteLayeredCorridors(
     const std::unordered_map<Id, Block>& blocks,
     const std::unordered_map<Id, Rect>& final_rects,
+    const std::unordered_map<Id, Rect>& final_area_rects,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const std::vector<ComponentRoutePlan>& plans,
     const std::vector<Id>& non_layered_conn_ids,

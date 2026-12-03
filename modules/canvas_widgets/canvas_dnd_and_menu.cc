@@ -38,11 +38,20 @@ void CanvasWidget::focusOutEvent(QFocusEvent* event) {
   space_pressed_ = false;
   space_gesture_consumed_ = false;
   minimap_visible_ = false;
+  minimap_close_hovered_ = false;
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
   pan_button_ = Qt::NoButton;
   setCursor(Qt::ArrowCursor);
   update();
   QWidget::focusOutEvent(event);
+}
+
+void CanvasWidget::leaveEvent(QEvent* event) {
+  if (minimap_close_hovered_) {
+    minimap_close_hovered_ = false;
+    update();
+  }
+  QWidget::leaveEvent(event);
 }
 
 void CanvasWidget::resizeEvent(QResizeEvent* event) {

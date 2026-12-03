@@ -100,10 +100,6 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
                                     const PinHit* pre_pin,
                                     localroute::Id pre_area,
                                     localroute::Id pre_dyn_plus) {
-  if (format_painter_active_) {
-    setCursor(canvas_cursors::PaintbrushCursor());
-    return;
-  }
   if (ShouldShowMinimap()) {
     const QRectF map_rect = MinimapRect();
     if (map_rect.contains(pos)) {
@@ -111,6 +107,10 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
                                                         : Qt::ArrowCursor);
       return;
     }
+  }
+  if (format_painter_active_) {
+    setCursor(canvas_cursors::PaintbrushCursor());
+    return;
   }
   if (space_pressed_) {
     setCursor(Qt::OpenHandCursor);

@@ -122,6 +122,7 @@ void AppendOrthoPoint(std::vector<Point>* pts, Point next) {
 void RouteLayeredCorridors(
     const std::unordered_map<Id, Block>& blocks,
     const std::unordered_map<Id, Rect>& final_rects,
+    const std::unordered_map<Id, Rect>& final_area_rects,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const std::vector<ComponentRoutePlan>& plans,
     const std::vector<Id>& non_layered_conn_ids,
@@ -179,6 +180,19 @@ void RouteLayeredCorridors(
         col_l[l] = std::min(col_l[l], r.l);
         col_r[l] = std::max(col_r[l], r.r);
         col_bands[l].push_back({r.t, r.b});
+      }
+      if (l < plan.layer_supernode_areas.size()) {
+        for (Id aid : plan.layer_supernode_areas[l]) {
+          const auto ait = final_area_rects.find(aid);
+          if (ait == final_area_rects.end()) {
+            continue;
+          }
+          const Rect& r = ait->second;
+          col_has_real[l] = true;
+          col_l[l] = std::min(col_l[l], r.l);
+          col_r[l] = std::max(col_r[l], r.r);
+          col_bands[l].push_back({r.t, r.b});
+        }
       }
       std::sort(col_bands[l].begin(), col_bands[l].end(),
                 [](const BlockYBand& a, const BlockYBand& b) {

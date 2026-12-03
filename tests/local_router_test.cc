@@ -4653,6 +4653,39 @@ void TestLayeredLayoutDeepNestedAreaFlatten() {
       CHECK(std::isfinite(rmap.at(bid).l) && rmap.at(bid).r > rmap.at(bid).l);
     }
   }
+
+  // Cyclic area_parent_map cycle-breaking must be deterministic.
+  {
+    std::unordered_map<Id, Block> blocks;
+    blocks[1] = MakeBlock(1, {0, 0, 50, 40});
+    blocks[2] = MakeBlock(2, {100, 0, 150, 40});
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    hints[1].area_id = 10;
+    hints[2].area_id = 20;
+    std::unordered_map<Id, Id> cyclic_parent;
+    cyclic_parent[10] = 20;
+    cyclic_parent[20] = 10;
+    const LayoutResult r1 =
+        ComputeLayeredLayout(blocks, {}, hints, {}, {}, cyclic_parent);
+    const LayoutResult r2 =
+        ComputeLayeredLayout(blocks, {}, hints, {}, {}, cyclic_parent);
+    CHECK(r1.area_rects.size() == 2 && r2.area_rects.size() == 2);
+    for (std::size_t i = 0; i < r1.area_rects.size(); ++i) {
+      CHECK(r1.area_rects[i].first == r2.area_rects[i].first &&
+            r1.area_rects[i].second.l == r2.area_rects[i].second.l &&
+            r1.area_rects[i].second.t == r2.area_rects[i].second.t &&
+            r1.area_rects[i].second.r == r2.area_rects[i].second.r &&
+            r1.area_rects[i].second.b == r2.area_rects[i].second.b);
+    }
+    CHECK(r1.block_rects.size() == r2.block_rects.size());
+    for (std::size_t i = 0; i < r1.block_rects.size(); ++i) {
+      CHECK(r1.block_rects[i].first == r2.block_rects[i].first &&
+            r1.block_rects[i].second.l == r2.block_rects[i].second.l &&
+            r1.block_rects[i].second.t == r2.block_rects[i].second.t &&
+            r1.block_rects[i].second.r == r2.block_rects[i].second.r &&
+            r1.block_rects[i].second.b == r2.block_rects[i].second.b);
+    }
+  }
 }
 
 void TestLayeredLayoutStrictWeakOrderingAndIdCollision() {
@@ -4702,6 +4735,44 @@ void TestLayeredLayoutStrictWeakOrderingAndIdCollision() {
     CHECK(layered_set.count(12) == 1);
     // Cross-Area boundary connection 11 must fall back rather than misroute.
     CHECK(layered_set.count(11) == 0);
+  }
+
+  // 1b. Same-column narrow free blocks + wider Area supernode: corridor vertical
+  //     track between columns must stay strictly right of the wide Area box.
+  {
+    std::unordered_map<Id, Block> blocks;
+    // Left column (layer 0): narrow free block 1 and wide Area 10 (blocks 101->102).
+    // Right column (layer 1): free blocks 2 and 3 connected from block 1 and Area 10.
+    blocks[1] = MakeBlock(1, {0, 0, 40, 30});
+    blocks[2] = MakeBlock(2, {200, 0, 240, 30});
+    blocks[3] = MakeBlock(3, {200, 80, 240, 110});
+    blocks[101] = MakeBlock(101, {0, 200, 60, 240});
+    blocks[102] = MakeBlock(102, {120, 200, 180, 240});
+
+    std::unordered_map<Id, Conn> conns;
+    conns[1] = {1, 1, 1, 2, 2};      // free 1 -> free 2
+    conns[2] = {2, 1, 1, 3, 2};      // free 1 -> free 3 (forces corridor drop)
+    conns[3] = {3, 101, 1, 102, 2};  // inside Area 10
+    conns[4] = {4, 102, 1, 3, 2};    // Area 10 -> free 3 (forces Area 10 in layer 0)
+
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    hints[101].area_id = 10;
+    hints[102].area_id = 10;
+
+    const LayoutResult res = ComputeLayeredLayout(blocks, conns, hints);
+    CHECK(!res.skipped_due_to_budget);
+    CHECK(res.area_rects.size() == 1);
+    const Rect area_box = res.area_rects[0].second;
+    for (const auto& rkv : res.layered_routes) {
+      if (rkv.first == 2) {
+        const auto& pts = rkv.second;
+        for (std::size_t i = 1; i + 2 < pts.size(); ++i) {
+          if (std::abs(pts[i].x - pts[i + 1].x) < 1e-6) {
+            CHECK(pts[i].x >= area_box.r - 1e-6);
+          }
+        }
+      }
+    }
   }
 
   // 2. Large-coordinate fixed-obstacle avoidance with near-tie candidates &

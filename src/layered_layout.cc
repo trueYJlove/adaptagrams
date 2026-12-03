@@ -435,12 +435,15 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
       bc.has_plan = true;
       ComponentRoutePlan& cplan = bc.plan;
       cplan.layer_real_blocks.resize(num_layers);
+      cplan.layer_supernode_areas.resize(num_layers);
       for (std::size_t l = 0; l < num_layers; ++l) {
         for (std::size_t lid : layers[l]) {
           const LayeredNode& ln = lnodes[lid];
           if (!ln.is_dummy) {
             const SubNode& sn = nodes[comp.node_indices[ln.local_node_idx]];
-            if (!sn.is_supernode) {
+            if (sn.is_supernode) {
+              cplan.layer_supernode_areas[l].push_back(sn.orig_id);
+            } else {
               cplan.layer_real_blocks[l].push_back(sn.orig_id);
             }
           }
@@ -900,6 +903,7 @@ LayoutResult ComputeLayeredLayout(
     }
     // Include ancestor Areas along parent chain with strict cycle protection.
     std::vector<Id> seed_areas(active_area_set.begin(), active_area_set.end());
+    std::sort(seed_areas.begin(), seed_areas.end());
     for (Id aid : seed_areas) {
       std::unordered_set<Id> vis;
       vis.insert(aid);
@@ -1599,9 +1603,15 @@ LayoutResult ComputeLayeredLayout(
     routing_blocks = &updated_blocks_copy;
   }
 
-  RouteLayeredCorridors(*routing_blocks, final_rect_map, hints, all_route_plans,
-                        non_layered_conns, cfg, &result.layered_routes,
-                        &result.fallback_route_conns);
+  std::unordered_map<Id, Rect> final_area_rect_map;
+  final_area_rect_map.reserve(placed_areas.size());
+  for (const auto& akv : placed_areas) {
+    final_area_rect_map.emplace(akv.first, akv.second);
+  }
+
+  RouteLayeredCorridors(*routing_blocks, final_rect_map, final_area_rect_map,
+                        hints, all_route_plans, non_layered_conns, cfg,
+                        &result.layered_routes, &result.fallback_route_conns);
 
   // Build post-layout quality metrics & apply optional quality regression gate.
   std::unordered_set<Id> clean_conn_set;
