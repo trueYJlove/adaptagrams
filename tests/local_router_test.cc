@@ -5022,6 +5022,78 @@ void TestLayeredLayoutCorridorHcgAndNsPorts() {
     return rmap;
   };
 
+  auto verify_no_block_penetration = [](const LayoutResult& res) {
+    constexpr double kEps = 0.5;
+    for (const auto& rkv : res.layered_routes) {
+      const auto& pts = rkv.second;
+      CHECK(pts.size() >= 2);
+      for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+        const Point& p0 = pts[i];
+        const Point& p1 = pts[i + 1];
+        const bool is_h = std::abs(p0.y - p1.y) < 1e-6;
+        const bool is_v = std::abs(p0.x - p1.x) < 1e-6;
+        CHECK(is_h || is_v);
+        for (const auto& bkv : res.block_rects) {
+          const Rect& r = bkv.second;
+          if (is_h) {
+            const double xlo = std::min(p0.x, p1.x);
+            const double xhi = std::max(p0.x, p1.x);
+            if (p0.y > r.t + kEps && p0.y < r.b - kEps &&
+                xhi > r.l + kEps && xlo < r.r - kEps) {
+              CHECK(false);
+            }
+          } else {
+            const double ylo = std::min(p0.y, p1.y);
+            const double yhi = std::max(p0.y, p1.y);
+            if (p0.x > r.l + kEps && p0.x < r.r - kEps &&
+                yhi > r.t + kEps && ylo < r.b - kEps) {
+              CHECK(false);
+            }
+          }
+        }
+      }
+    }
+  };
+
+  auto verify_no_distinct_net_collinear_overlap =
+      [](const LayoutResult& res, const std::unordered_map<Id, Conn>& conns) {
+        constexpr double kEps = 1e-3;
+        for (std::size_t a = 0; a < res.layered_routes.size(); ++a) {
+          const Conn& ca = conns.at(res.layered_routes[a].first);
+          const auto& pa = res.layered_routes[a].second;
+          for (std::size_t b = a + 1; b < res.layered_routes.size(); ++b) {
+            const Conn& cb = conns.at(res.layered_routes[b].first);
+            if (ca.src == cb.src && ca.sp == cb.sp) {
+              continue;
+            }
+            const auto& pb = res.layered_routes[b].second;
+            for (std::size_t i = 0; i + 1 < pa.size(); ++i) {
+              const Point& a0 = pa[i];
+              const Point& a1 = pa[i + 1];
+              const bool ah = std::abs(a0.y - a1.y) < kEps;
+              const bool av = std::abs(a0.x - a1.x) < kEps;
+              for (std::size_t j = 0; j + 1 < pb.size(); ++j) {
+                const Point& b0 = pb[j];
+                const Point& b1 = pb[j + 1];
+                const bool bh = std::abs(b0.y - b1.y) < kEps;
+                const bool bv = std::abs(b0.x - b1.x) < kEps;
+                if (ah && bh && std::abs(a0.y - b0.y) < kEps) {
+                  const double ov =
+                      std::min(std::max(a0.x, a1.x), std::max(b0.x, b1.x)) -
+                      std::max(std::min(a0.x, a1.x), std::min(b0.x, b1.x));
+                  CHECK(ov <= kEps);
+                } else if (av && bv && std::abs(a0.x - b0.x) < kEps) {
+                  const double ov =
+                      std::min(std::max(a0.y, a1.y), std::max(b0.y, b1.y)) -
+                      std::max(std::min(a0.y, a1.y), std::min(b0.y, b1.y));
+                  CHECK(ov <= kEps);
+                }
+              }
+            }
+          }
+        }
+      };
+
   // Case 1: Overlapping downward & upward wire bundles (Mux 5-in + Demux 3-out).
   {
     std::unordered_map<Id, Block> blocks;
@@ -5145,36 +5217,370 @@ void TestLayeredLayoutCorridorHcgAndNsPorts() {
     const double b5_west_y = 0.5 * (rmap.at(5).t + rmap.at(5).b);
     CHECK(b5_west_y - rmap.at(4).b >= 16.0 - 1e-6);
     CHECK(routes.at(4).size() == 3);
+    verify_no_block_penetration(res);
+    verify_no_distinct_net_collinear_overlap(res, conns);
   }
 
-  // Case 3: Stress test with 160 overlapping downward edges in a single cluster
-  // (exercises C > 128 directional O(C log C) fallback).
+  // Case 1b: Multi-fanout HCG stub deduplication (1-to-8 fanout net vs single
+  // spanning net must count 1 left physical crossing instead of 8).
   {
     std::unordered_map<Id, Block> blocks;
     std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    // Block 1 (high) -> Block 10 (lowest): single crossing net [40 -> 520].
+    // Block 2 (y=90) -> Blocks 3..9 + Block 11 (y=130..450): 8-way fanout from one pin.
+    blocks[1] = {1, {0.0, 20.0, 60.0, 50.0}, {{1, 1.0, 0.5, kRight}}};
+    blocks[2] = {2, {0.0, 80.0, 60.0, 110.0}, {{1, 1.0, 0.5, kRight}}};
+    for (Id i = 3; i <= 10; ++i) {
+      const double y0 = 130.0 + static_cast<double>(i - 3) * 42.0;
+      blocks[i] = {i, {200.0, y0, 260.0, y0 + 24.0}, {{1, 0.0, 0.5, kLeft}}};
+      conns[i] = {i, 2, 1, i, 1};
+    }
+    blocks[11] = {11, {200.0, 500.0, 260.0, 530.0},
+                  {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+    blocks[10].pins.push_back({2, 1.0, 0.5, kRight});
+    blocks[30] = {30,
+                  {400.0, 440.0, 460.0, 530.0},
+                  {{1, 0.0, 0.25, kLeft}, {2, 0.0, 0.75, kLeft}}};
+    conns[1] = {1, 1, 1, 11, 1};
+    conns[20] = {20, 10, 2, 30, 1};
+    conns[21] = {21, 11, 2, 30, 2};
+
+    for (const auto& kv : blocks) {
+      BlockLayoutHint h;
+      h.has_orig_pos = true;
+      h.orig_center_y = 0.5 * (kv.second.rect.t + kv.second.rect.b);
+      hints[kv.first] = h;
+    }
+
+    LayoutConfig cfg;
+    cfg.base_col_gap = 90.0;
+    cfg.row_gap = 20.0;
+    cfg.max_crossing_sweeps = 0;
+    cfg.preserve_mental_map_ties = true;
+    const LayoutResult res = ComputeLayeredLayout(blocks, conns, hints, cfg);
+    CHECK(!res.skipped_due_to_budget);
+    VerifyNoBlockOverlap(res.block_rects);
+    verify_no_block_penetration(res);
+    verify_no_distinct_net_collinear_overlap(res, conns);
+    const auto routes = to_route_map(res);
+    CHECK(routes.size() == conns.size());
+    const auto find_vx = [&](Id cid) -> double {
+      const auto& pts = routes.at(cid);
+      for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+        if (std::abs(pts[i].x - pts[i + 1].x) < 1e-6 &&
+            std::abs(pts[i].y - pts[i + 1].y) > 1.0) {
+          return pts[i].x;
+        }
+      }
+      return -1e18;
+    };
+    const double vx1 = find_vx(1);
+    double vx2 = -1e18;
+    for (Id i = 3; i <= 10; ++i) {
+      const double vx = find_vx(i);
+      if (vx > 0.0) {
+        vx2 = vx;
+        break;
+      }
+    }
+    CHECK(vx1 > 0.0 && vx2 > 0.0);
+    // Deduplicating left_ys avoids inflating 1 physical stub crossing into 8,
+    // so Net 1 strictly wins track left of Net 2 (vx1 < vx2).
+    CHECK(vx1 < vx2);
+
+    std::vector<Point> unique_cross_pts;
+    const auto& pa = routes.at(1);
+    for (Id i = 3; i <= 10; ++i) {
+      const auto& pb = routes.at(i);
+      for (std::size_t ai = 0; ai + 1 < pa.size(); ++ai) {
+        const Point& a0 = pa[ai];
+        const Point& a1 = pa[ai + 1];
+        const bool av = std::abs(a0.x - a1.x) < 1e-6;
+        for (std::size_t bi = 0; bi + 1 < pb.size(); ++bi) {
+          const Point& b0 = pb[bi];
+          const Point& b1 = pb[bi + 1];
+          const bool bh = std::abs(b0.y - b1.y) < 1e-6;
+          if (av && bh) {
+            const double xlo = std::min(b0.x, b1.x);
+            const double xhi = std::max(b0.x, b1.x);
+            const double ylo = std::min(a0.y, a1.y);
+            const double yhi = std::max(a0.y, a1.y);
+            if (a0.x > xlo + 1e-6 && a0.x < xhi - 1e-6 &&
+                b0.y > ylo + 1e-6 && b0.y < yhi - 1e-6) {
+              const Point cp{a0.x, b0.y};
+              bool dup = false;
+              for (const Point& ep : unique_cross_pts) {
+                if (std::abs(ep.x - cp.x) < 1e-3 &&
+                    std::abs(ep.y - cp.y) < 1e-3) {
+                  dup = true;
+                  break;
+                }
+              }
+              if (!dup) {
+                unique_cross_pts.push_back(cp);
+              }
+            }
+          }
+        }
+      }
+    }
+    CHECK(unique_cross_pts.size() <= 1);
+  }
+
+  // Case 1c: HCG cycle-breaking path & narrow-corridor HCG track compression.
+  {
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    // Construct overlapping opposing/cyclic left-right intervals in one corridor.
+    for (Id i = 1; i <= 4; ++i) {
+      const double y = static_cast<double>(i - 1) * 50.0;
+      blocks[i] = {i, {0.0, y, 50.0, y + 30.0}, {{1, 1.0, 0.5, kRight}}};
+      blocks[10 + i] = {
+          10 + i, {200.0, y, 250.0, y + 30.0}, {{1, 0.0, 0.5, kLeft}}};
+    }
+    conns[1] = {1, 1, 1, 13, 1};
+    conns[2] = {2, 2, 1, 11, 1};
+    conns[3] = {3, 3, 1, 14, 1};
+    conns[4] = {4, 4, 1, 12, 1};
+    const LayoutResult res = ComputeLayeredLayout(blocks, conns, {}, LayoutConfig{});
+    CHECK(!res.skipped_due_to_budget);
+    VerifyNoBlockOverlap(res.block_rects);
+    verify_no_block_penetration(res);
+    verify_no_distinct_net_collinear_overlap(res, conns);
+  }
+  {
+    // Narrow corridor with a transitive HCG chain of 12 staggered blocks.
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    for (Id i = 1; i <= 12; ++i) {
+      const double yl = static_cast<double>(i - 1) * 32.0;
+      const double yr = static_cast<double>(i) * 32.0 + 16.0;
+      blocks[i] = {i, {0.0, yl, 40.0, yl + 20.0}, {{1, 1.0, 0.5, kRight}}};
+      blocks[20 + i] = {
+          20 + i, {120.0, yr, 160.0, yr + 20.0}, {{1, 0.0, 0.5, kLeft}}};
+      conns[i] = {i, i, 1, 20 + i, 1};
+      hints[i].has_orig_pos = true;
+      hints[i].orig_center_y = yl + 10.0;
+      hints[20 + i].has_orig_pos = true;
+      hints[20 + i].orig_center_y = yr + 10.0;
+    }
+    LayoutConfig cfg;
+    cfg.base_col_gap = 20.0;
+    cfg.max_col_gap = 28.0;
+    cfg.corridor_end_clearance = 4.0;
+    const LayoutResult res = ComputeLayeredLayout(blocks, conns, hints, cfg);
+    CHECK(!res.skipped_due_to_budget);
+    VerifyNoBlockOverlap(res.block_rects);
+    verify_no_block_penetration(res);
+    verify_no_distinct_net_collinear_overlap(res, conns);
+  }
+
+  // Case 2b: E->S, N->W routing + distant S->W block must NOT be dragged down
+  // across hundreds of pixels by the post-BK N/S clearance window.
+  {
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    // E->S and N->W clean corridor routing.
+    blocks[1] = {1, {0.0, 260.0, 60.0, 300.0}, {{1, 1.0, 0.5, kRight}}};
+    blocks[2] = {2, {160.0, 120.0, 220.0, 180.0}, {{1, 0.5, 1.0, kDown}}};
+    blocks[3] = {3, {0.0, 420.0, 60.0, 480.0}, {{1, 0.5, 0.0, kUp}}};
+    blocks[4] = {4, {160.0, 340.0, 220.0, 380.0}, {{1, 0.0, 0.5, kLeft}}};
+    conns[1] = {1, 1, 1, 2, 1};  // E -> S
+    conns[2] = {2, 3, 1, 4, 1};  // N -> W
+    for (const auto& kv : blocks) {
+      hints[kv.first].has_orig_pos = true;
+      hints[kv.first].orig_center_y = 0.5 * (kv.second.rect.t + kv.second.rect.b);
+    }
+
+    const LayoutResult res = ComputeLayeredLayout(blocks, conns, hints, LayoutConfig{});
+    CHECK(!res.skipped_due_to_budget);
+    VerifyNoBlockOverlap(res.block_rects);
+    verify_no_block_penetration(res);
+    verify_no_distinct_net_collinear_overlap(res, conns);
+    const auto routes = to_route_map(res);
+    CHECK(routes.count(1) == 1);
+    CHECK(routes.count(2) == 1);
+  }
+  {
+    // Single connected component where Target 5 sits at top (anchored high by
+    // E->W into 7) while South-source 6 sits far below tall block 10 (>= 350 px);
+    // post-BK N/S window must NOT drag Target 5 down below Block 6.
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    blocks[10] = {10, {0.0, 0.0, 60.0, 320.0}, {{1, 1.0, 0.8, kRight}}};
+    blocks[6] = {6, {0.0, 360.0, 60.0, 420.0}, {{1, 0.5, 1.0, kDown}}};
+    blocks[5] = {5,
+                 {160.0, 0.0, 220.0, 40.0},
+                 {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+    blocks[8] = {8,
+                 {160.0, 240.0, 220.0, 280.0},
+                 {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+    blocks[7] = {7,
+                 {320.0, 0.0, 380.0, 60.0},
+                 {{1, 0.0, 0.25, kLeft}, {2, 0.0, 0.75, kLeft}}};
+    conns[1] = {1, 10, 1, 8, 1};
+    conns[2] = {2, 8, 2, 7, 2};
+    conns[3] = {3, 6, 1, 5, 1};  // distant S -> W
+    conns[4] = {4, 5, 2, 7, 1};  // E -> W anchor keeping 5 high
+    for (const auto& kv : blocks) {
+      hints[kv.first].has_orig_pos = true;
+      hints[kv.first].orig_center_y = 0.5 * (kv.second.rect.t + kv.second.rect.b);
+    }
+    LayoutConfig cfg;
+    cfg.max_crossing_sweeps = 0;
+    cfg.preserve_mental_map_ties = true;
+    const LayoutResult res = ComputeLayeredLayout(blocks, conns, hints, cfg);
+    CHECK(!res.skipped_due_to_budget);
+    VerifyNoBlockOverlap(res.block_rects);
+    verify_no_block_penetration(res);
+    verify_no_distinct_net_collinear_overlap(res, conns);
+    const auto rmap = ToRectMap(res.block_rects);
+    CHECK(rmap.at(5).b < rmap.at(6).t);
+  }
+
+  // Case 2c: Dual same-side North/South ports share a gap without horizontal
+  // collinear overlap, large obstacle_buffer=12 respects unified N/S padding,
+  // and constrained tight multi-N/S gap falls back cleanly.
+  {
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    // Block 1 has two South pins; Blocks 4, 5 are right-column destinations.
+    blocks[1] = {1,
+                 {0.0, 0.0, 80.0, 50.0},
+                 {{1, 0.25, 1.0, kDown}, {2, 0.75, 1.0, kDown}}};
+    blocks[2] = {2, {0.0, 120.0, 60.0, 160.0}, {{1, 1.0, 0.5, kRight}}};
+    blocks[3] = {3, {0.0, 180.0, 60.0, 220.0}, {{1, 1.0, 0.5, kRight}}};
+    // Block 6 has two North pins receiving E->N from Blocks 2 and 3.
+    blocks[4] = {4, {200.0, 60.0, 260.0, 100.0}, {{1, 0.0, 0.5, kLeft}}};
+    blocks[5] = {5, {200.0, 120.0, 260.0, 160.0}, {{1, 0.0, 0.5, kLeft}}};
+    blocks[6] = {6,
+                 {200.0, 240.0, 280.0, 290.0},
+                 {{1, 0.25, 0.0, kUp}, {2, 0.75, 0.0, kUp}}};
+    conns[1] = {1, 1, 1, 4, 1};
+    conns[2] = {2, 1, 2, 5, 1};
+    conns[3] = {3, 2, 1, 6, 1};
+    conns[4] = {4, 3, 1, 6, 2};
+
+    LayoutConfig cfg;
+    cfg.base_col_gap = 80.0;
+    cfg.obstacle_buffer = 12.0;
+    cfg.corridor_end_clearance = 10.0;
+    cfg.row_gap = 4.0;
+    const LayoutResult res = ComputeLayeredLayout(blocks, conns, {}, cfg);
+    CHECK(!res.skipped_due_to_budget);
+    VerifyNoBlockOverlap(res.block_rects);
+    verify_no_block_penetration(res);
+    verify_no_distinct_net_collinear_overlap(res, conns);
+    const auto routes = to_route_map(res);
+    CHECK(routes.size() == 4);
+    CHECK(count_proper_crossings(routes.at(1), routes.at(2)) == 0);
+    CHECK(count_proper_crossings(routes.at(3), routes.at(4)) == 0);
+  }
+  {
+    // Bounded tight inter-block gap with 12 distinct South ports cannot fit
+    // >= 4 px horizontal channel spacing and must fall back cleanly.
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    Block top_blk{1, {0.0, 0.0, 120.0, 40.0}, {}};
+    for (Id p = 1; p <= 12; ++p) {
+      top_blk.pins.push_back(
+          {p, static_cast<double>(p) / 13.0, 1.0, kDown});
+      blocks[10 + p] = {10 + p,
+                        {220.0, 60.0 + static_cast<double>(p) * 32.0, 270.0,
+                         84.0 + static_cast<double>(p) * 32.0},
+                        {{1, 0.0, 0.5, kLeft}}};
+      conns[p] = {p, 1, p, 10 + p, 1};
+    }
+    blocks[1] = std::move(top_blk);
+    // Anchor Block 2 directly below Block 1 in column 0 by wiring it into
+    // layer-1 Block 22 so pull_sources_right keeps it in column 0, bounding the
+    // inter-block gap below Block 1 on both sides.
+    blocks[2] = {2, {0.0, 200.0, 120.0, 240.0}, {{1, 1.0, 0.5, kRight}}};
+    blocks[22].pins.push_back({2, 0.0, 0.75, kLeft});
+    conns[99] = {99, 2, 1, 22, 2};
+    for (const auto& kv : blocks) {
+      hints[kv.first].has_orig_pos = true;
+      hints[kv.first].orig_center_y = 0.5 * (kv.second.rect.t + kv.second.rect.b);
+    }
+
+    LayoutConfig cfg;
+    cfg.row_gap = 4.0;
+    cfg.corridor_end_clearance = 10.0;
+    cfg.obstacle_buffer = 8.0;
+    cfg.max_crossing_sweeps = 0;
+    cfg.preserve_mental_map_ties = true;
+    const LayoutResult res = ComputeLayeredLayout(blocks, conns, hints, cfg);
+    CHECK(!res.skipped_due_to_budget);
+    VerifyNoBlockOverlap(res.block_rects);
+    verify_no_block_penetration(res);
+    verify_no_distinct_net_collinear_overlap(res, conns);
+    CHECK(res.fallback_route_conns.size() >= 12);
+  }
+
+  // Case 3: Stress test with 160 overlapping edges in a single cluster
+  // (exercises C > 128 directional O(C log C) fallback for downward, upward,
+  // and mixed-direction clusters with full pairwise checks).
+  auto run_large_cluster_stress = [&](int mode) {
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
     constexpr Id kCount = 160;
     for (Id i = 1; i <= kCount; ++i) {
-      const double y_left = static_cast<double>(i - 1) * 40.0;
-      const double y_right = 8000.0 + static_cast<double>(i - 1) * 40.0;
+      double y_left = 0.0;
+      double y_right = 0.0;
+      if (mode == 0) {
+        y_left = static_cast<double>(i - 1) * 40.0;
+        y_right = 8000.0 + static_cast<double>(i - 1) * 40.0;
+      } else if (mode == 1) {
+        y_left = 8000.0 + static_cast<double>(i - 1) * 40.0;
+        y_right = static_cast<double>(i - 1) * 40.0;
+      } else {
+        if (i <= kCount / 2) {
+          y_left = static_cast<double>(i - 1) * 40.0;
+          y_right = 8000.0 + static_cast<double>(i - 1) * 40.0;
+        } else {
+          const Id j = i - kCount / 2;
+          y_left = 8000.0 + static_cast<double>(j - 1) * 40.0;
+          y_right = static_cast<double>(j - 1) * 40.0;
+        }
+      }
       blocks[i] = {i, {0.0, y_left, 50.0, y_left + 24.0}, {{1, 1.0, 0.5, kRight}}};
       blocks[kCount + i] = {kCount + i,
                             {260.0, y_right, 310.0, y_right + 24.0},
                             {{1, 0.0, 0.5, kLeft}}};
       conns[i] = {i, i, 1, kCount + i, 1};
+      hints[i].has_orig_pos = true;
+      hints[i].orig_center_y = y_left + 12.0;
+      hints[kCount + i].has_orig_pos = true;
+      hints[kCount + i].orig_center_y = y_right + 12.0;
     }
 
     LayoutConfig cfg;
     cfg.base_col_gap = 200.0;
     cfg.row_gap = 12.0;
-    const LayoutResult res = ComputeLayeredLayout(blocks, conns, {}, cfg);
+    const LayoutResult res = ComputeLayeredLayout(blocks, conns, hints, cfg);
     CHECK(!res.skipped_due_to_budget);
     VerifyNoBlockOverlap(res.block_rects);
+    verify_no_block_penetration(res);
+    verify_no_distinct_net_collinear_overlap(res, conns);
     const auto routes = to_route_map(res);
     CHECK(routes.size() == kCount);
-    for (Id i = 1; i + 1 <= kCount; ++i) {
-      CHECK(count_proper_crossings(routes.at(i), routes.at(i + 1)) == 0);
+    if (mode < 2) {
+      for (Id i = 1; i <= kCount; ++i) {
+        for (Id j = i + 1; j <= kCount; ++j) {
+          CHECK(count_proper_crossings(routes.at(i), routes.at(j)) == 0);
+        }
+      }
     }
-  }
+  };
+  run_large_cluster_stress(0);  // Downward cluster (dir_score > 0).
+  run_large_cluster_stress(1);  // Upward cluster (dir_score < 0).
+  run_large_cluster_stress(2);  // Mixed-direction cluster.
 }
 
 }  // namespace

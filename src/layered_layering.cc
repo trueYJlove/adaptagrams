@@ -103,24 +103,6 @@ bool IsReachable(std::size_t start, std::size_t target,
   return false;
 }
 
-int ClassifyNorthSouthSide(unsigned dirs, double pin_y) {
-  const bool has_ns = (dirs & (kUp | kDown)) != 0;
-  const bool has_ew = (dirs & (kLeft | kRight)) != 0;
-  if (!has_ns) {
-    return 0;
-  }
-  if (!has_ew) {
-    return ((dirs & kUp) != 0) ? -1 : 1;
-  }
-  if ((dirs & kUp) != 0 && pin_y <= 0.05) {
-    return -1;
-  }
-  if ((dirs & kDown) != 0 && pin_y >= 0.95) {
-    return 1;
-  }
-  return 0;
-}
-
 void ApplyFlipToNodeEdges(std::size_t flipped_lu,
                           std::vector<LocalEdge>* cedges) {
   auto mirror_dirs = [](unsigned dirs) -> unsigned {
@@ -1355,8 +1337,7 @@ ComponentLayeringResult RunComponentLayering(
       has_south_pin[e.v] = true;
     }
   }
-  const double ns_port_pad =
-      std::max(cfg.corridor_end_clearance, cfg.obstacle_buffer + 6.0);
+  const double ns_port_pad = ComputeNsClearanceParams(cfg).ns_port_pad;
 
   res.lnodes.reserve(cn + comp_dummies);
   res.layers.resize(res.num_layers);

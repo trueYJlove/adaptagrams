@@ -886,8 +886,7 @@ void RunComponentOrderingAndPlacement(
     // When a non-dummy block fed via an N/S adjacent edge has no E->W
     // incoming edge anchoring its Y, ensure at least `ns_stub` vertical
     // lead-out room and propagate layer non-overlap constraints.
-    const double ns_stub =
-        std::max({16.0, cfg.corridor_end_clearance, cfg.obstacle_buffer + 8.0});
+    const double ns_stub = ComputeNsClearanceParams(cfg).pref_stub;
     for (std::size_t l = 0; l < num_layers; ++l) {
       double min_occ_t = 0.0;
       for (std::size_t idx = 0; idx < layers[l].size(); ++idx) {
@@ -909,6 +908,15 @@ void RunComponentOrderingAndPlacement(
               break;
             }
           }
+          bool has_ew_out = false;
+          for (std::size_t si : out_segs[nid]) {
+            const SegEdge& se = seg_edges[si];
+            if (!se.is_feedback_seg && se.left_ns_side == 0 &&
+                se.right_ns_side == 0) {
+              has_ew_out = true;
+              break;
+            }
+          }
           if (!has_ew_in) {
             double shift_down = 0.0;
             double shift_up = 0.0;
@@ -919,13 +927,20 @@ void RunComponentOrderingAndPlacement(
               }
               const LayeredNode& src = lnodes[se.left_lnode];
               if (se.left_ns_side > 0 && se.right_ns_side == 0) {
+                const double src_top = src.y;
                 const double src_bot = src.y + src.height;
                 const double dst_y = ln.y + ln.height * se.right_pin_y;
-                shift_down = std::max(shift_down, (src_bot + ns_stub) - dst_y);
+                if (!has_ew_out ||
+                    (dst_y > src_top - ns_stub && dst_y < src_bot + ns_stub)) {
+                  shift_down = std::max(shift_down, (src_bot + ns_stub) - dst_y);
+                }
               } else if (se.left_ns_side < 0 && se.right_ns_side == 0) {
                 const double src_top = src.y;
+                const double src_bot = src.y + src.height;
                 const double dst_y = ln.y + ln.height * se.right_pin_y;
-                shift_up = std::max(shift_up, dst_y - (src_top - ns_stub));
+                if (dst_y > src_top - ns_stub && dst_y < src_bot + ns_stub) {
+                  shift_up = std::max(shift_up, dst_y - (src_top - ns_stub));
+                }
               } else if (se.left_ns_side == 0 && se.right_ns_side < 0) {
                 const double src_y = src.y + src.height * se.left_pin_y;
                 const double dst_top = ln.y;
@@ -940,7 +955,9 @@ void RunComponentOrderingAndPlacement(
                 }
               }
             }
-            if (shift_down > 0.0) {
+            if (shift_down > 0.0 && shift_up > 0.0) {
+              // Bidirectional N/S pull conflicts: leave Y unchanged for corridor routing.
+            } else if (shift_down > 0.0) {
               ln.occ_t += shift_down;
             } else if (shift_up > 0.0) {
               const double avail =

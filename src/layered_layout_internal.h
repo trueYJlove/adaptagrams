@@ -1,6 +1,7 @@
 #ifndef LOCALROUTE_SRC_LAYERED_LAYOUT_INTERNAL_H_
 #define LOCALROUTE_SRC_LAYERED_LAYOUT_INTERNAL_H_
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
@@ -11,6 +12,45 @@
 
 namespace localroute {
 namespace layered_detail {
+
+// Classifies a pin's effective vertical side (-1 North, 0 E/W, +1 South).
+inline int ClassifyNorthSouthSide(unsigned dirs, double pin_y) {
+  const bool has_ns = (dirs & (kUp | kDown)) != 0;
+  const bool has_ew = (dirs & (kLeft | kRight)) != 0;
+  if (!has_ns) {
+    return 0;
+  }
+  if (!has_ew) {
+    return ((dirs & kUp) != 0 && ((dirs & kDown) == 0 || pin_y <= 0.5)) ? -1 : 1;
+  }
+  if ((dirs & kUp) != 0 && pin_y <= 0.05) {
+    return -1;
+  }
+  if ((dirs & kDown) != 0 && pin_y >= 0.95) {
+    return 1;
+  }
+  return 0;
+}
+
+struct NsClearanceParams {
+  double obs_clear = 0.0;
+  double min_stub = 8.0;
+  double pref_stub = 16.0;
+  double ns_port_pad = 16.0;
+};
+
+// Shared vertical clearance thresholds ensuring layering N/S padding >=
+// post-BK lead-out stub requirements >= router turn-range viability.
+inline NsClearanceParams ComputeNsClearanceParams(const LayoutConfig& cfg) {
+  NsClearanceParams p;
+  p.obs_clear = std::max(0.0, cfg.obstacle_buffer);
+  p.pref_stub =
+      std::max({16.0, cfg.corridor_end_clearance, p.obs_clear + 8.0});
+  p.min_stub = std::max(
+      8.0, std::min(p.pref_stub, p.obs_clear > 0.0 ? p.obs_clear : 8.0));
+  p.ns_port_pad = std::max(p.pref_stub, p.min_stub + p.obs_clear);
+  return p;
+}
 
 struct SubNode {
   Id orig_id = 0;
