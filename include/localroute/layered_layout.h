@@ -2,6 +2,7 @@
 #define LOCALROUTE_INCLUDE_LOCALROUTE_LAYERED_LAYOUT_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -9,6 +10,23 @@
 #include "localroute/local_route_solver.h"
 
 namespace localroute {
+
+enum class LayoutPhysicalDomain {
+  kNone = 0,
+  kElectrical,
+  kMechanical,
+  kThermal,
+  kTwoPhase,
+};
+
+enum class ElectricalRole {
+  kAuto = 0,
+  kGroundRef,         // Explicit ground/reference node
+  kPowerRail,         // Power rail/positive bus
+  kSource,            // Independent or controlled source
+  kIsolationBarrier,  // Transformer/optocoupler isolation barrier
+  kThreePhaseBundle,  // Three-phase component (A/B/C order-preserving)
+};
 
 struct BlockLayoutHint {
   bool pin_to_left_boundary = false;
@@ -28,11 +46,24 @@ struct BlockLayoutHint {
   bool has_orig_pos = false;
   double orig_center_y = 0.0;
   double min_content_width = 0.0;
+
+  // Physical / electrical layout extensions (Phase E0-E2).
+  bool is_physical = false;
+  LayoutPhysicalDomain physical_domain = LayoutPhysicalDomain::kNone;
+  LayoutPhysicalDomain secondary_physical_domain = LayoutPhysicalDomain::kNone;
+  ElectricalRole electrical_role = ElectricalRole::kAuto;
+  int quarter_turns = 0;  // Current 0..3 clockwise 90-degree rotation state.
+  std::uint8_t allowed_orientations_mask =
+      0x01;  // bit[0..3]=0/90/180/270, bit[4..7]=flipped+0/90/180/270
+  bool orientation_locked = false;
 };
 
 struct EdgeLayoutHint {
   double label_width = 0.0;
   double label_height = 0.0;
+  bool is_physical = false;
+  LayoutPhysicalDomain physical_domain = LayoutPhysicalDomain::kNone;
+  int phase_index = -1;  // Three-phase index: 0=A, 1=B, 2=C, -1=none.
 };
 
 struct LayoutConfig {
@@ -69,6 +100,13 @@ struct LayoutConfig {
   // multiple disconnected components (> 2). Set <= 0.0 to stack in a single
   // vertical column.
   double target_component_aspect_ratio = 1.6;
+
+  // Electrical / hybrid layout extensions (Phase E0-E2).
+  bool flow_right_to_left = false;
+  bool enable_electrical_layout = true;
+  bool auto_rotate_physical_components = false;
+  std::size_t rail_fanout_threshold = 6;
+  std::size_t ladder_max_blocks = 120;
 };
 
 struct LayoutQualityMetrics {
@@ -96,6 +134,8 @@ struct LayoutResult {
   std::size_t dummy_node_count = 0;
   std::size_t global_bus_net_count = 0;
   double elapsed_ms = 0.0;
+  std::vector<std::pair<Id, int>> block_quarter_turns;
+  RouteMethod primary_route_method = RouteMethod::kLayered;
 };
 
 LayoutResult ComputeLayeredLayout(

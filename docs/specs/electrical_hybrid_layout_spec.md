@@ -1,0 +1,184 @@
+# 电气无向图与混合域自动排版工程架构规格书（Spec）
+
+**版本**：v1.0  
+**适用代码基线**：Auto-Arrange V3（`layered_layout` + `LocalOrthogonalRouter` + `ChannelNudger`，全量 L0 单测通过）  
+**核心目标**：在**零改动、零回归现有 V3 控制有向图引擎**的前提下，为纯物理/电气无向图及数模混合闭环图（如 Boost/Buck/H 桥/三相逆变器 + 控制回路）提供独立的自动排版与正交布线子系统。
+
+## 1. 设计原则与五条不可妥协的红线
+
+1. **纯控制有向图零回归**：当画布中物理边占比 $r_{\text{phys}} = 0$ 时，顶层调度器直接透传现有 `ComputeLayeredLayout()`，行为与性能与当前 V3 完全一致。
+2. **绝不静默修改网表拓扑**：自动排版（Auto-Arrange）只改变图元几何位置、合法朝向与走线折点，**严禁**静默增删接地符号、电源符号、网络标签或断开/合并逻辑连接（例如将大扇出地网转为局部标签，参考 [Weave (2026)](https://arxiv.org/html/2607.03835v1) 的做法仅可作为独立的显式重构工具，不得混入自动排版）。
+3. **单一路由事实源与零穿块铁律**：不另起炉灶重写第二套可见图正交布线器。电气布局器仅输出规整的母线/梯形/直角斯坦纳树折线，所有输出路线必须统一通过现有 `ValidateAndSimplifyRoute()` 校验；任何存在穿块、自交或越界的边自动进入 `fallback_route_conns`，交由现有 `LocalOrthogonalRouter` 与 `ChannelNudger` 完成零穿块兜底。
+4. **多物理域语义隔离**：直流电势（上正下负）Y 轴软锚定严格限定在 `PhysicalDomain::kElectrical`，绝不作用于 `kMechanical`、`kThermal`、`kTwoPhase` 等其他物理域，避免把机械参考点或热沉误拉至底部地轨。
+5. **工程合规红线**：全部新增代码与文档严格遵循 Qt 5.12.11 API 兼容约束、仓库 DAG 依赖方向与品牌中立规范，确保 `scripts/check_repo_redlines.py` 零告警通过。
+
+## 2. 顶层分流架构与模块隔离
+
+在自动排版入口新增轻量级顶层调度器 **`LayoutDispatcher`**，直接依据现有 L1/L3 物理域建模字段计算物理边占比 $r_{\text{phys}} = |E_{\text{phys}}| / \max(1, |E|)$，实施硬分流：
+
+| 场景分类 | 判定条件 | 路由目标引擎 | 路由方法标记 | 对现有 V3 控制引擎的影响 |
+| :--- | :--- | :--- | :--- | :--- |
+| **纯控制有向图** | $r_{\text{phys}} = 0$ | 现有 `ComputeLayeredLayout()` | `RouteMethod::kLayered` | **零改动**，100% 保持原路径 |
+| **纯物理/电气无向图** | $r_{\text{phys}} = 1$ | 新增 `ComputeElectricalLayout()` | `RouteMethod::kElectrical` | **完全隔离**，仅复用 VPSC 与路由器基础件 |
+| **数模混合闭环图** | $0 < r_{\text{phys}} < 1$ | 新增 `ComputeHybridLayout()` | 分区标记 `kElectrical` / `kLayered` | **仅需在 Phase E2 为 V3 增加可选 RTL 镜像开关**（默认 LTR 不变） |
+
+### 模块文件规划
+
+| 文件路径 | 职责说明 | 阶段 |
+| :--- | :--- | :--- |
+| `include/localroute/local_route_solver.h` | 在 `enum class RouteMethod` 追加 `kElectrical` | Phase E0 |
+| `include/localroute/layered_layout.h` | 为 `BlockLayoutHint`、`EdgeLayoutHint`、`LayoutConfig`、`LayoutResult` 追加带默认值的向后兼容扩展字段 | Phase E0–E2 |
+| `include/localroute/electrical_layout.h` | 声明 `LayoutDispatcher`、`ComputeElectricalLayout()`、`ComputeHybridLayout()` 及电气/混合配置项 | Phase E0 |
+| `src/electrical_layout.cc` | 实现等势网合并、Rail 剥离、梯形/骨架对齐、Sparse Pivot Stress、电势 Y 锚定、8 态朝向与 HVW-RSMT 走线 | Phase E0–E1 |
+| `src/hybrid_layout_coordinator.cc` | 实现数模分区、上下走廊布局、闭环 RTL 流向自适应与跨域走线协同 | Phase E2 |
+| `modules/canvas_core/`（控制器与文档层） | 透传 `canvas_model.h` 物理域字段、接入 `ApplyLayoutBatch` 旋转同步与 `EditPayload::Kind::kAutoArrange` Undo 快照 | Phase E0–E1 |
+
+## 3. 数据契约与 L0/L1/L3 接口对齐
+
+### 3.1 复用现有 L1/L3 物理域模型（无需改动用户数据模型）
+
+当前 `modules/canvas_core/include/canvas/core/canvas_model.h` 与 `canvas_geometry_core.h` 已具备完整物理域描述，控制器层直接透传至 L0：
+
+| 现有 L1/L3 字段 | 所在文件 | 透传至 L0 的语义映射 |
+| :--- | :--- | :--- |
+| `BlockVisual::kind == BlockKind::kPhysicalComponent` | `canvas_model.h` | `BlockLayoutHint::is_physical = true` |
+| `BlockVisual::domain` / `secondary_domain` (`PhysicalDomain`) | `canvas_model.h` | `BlockLayoutHint::physical_domain` / `secondary_physical_domain` |
+| `BlockVisual::physical_signal_pins` | `canvas_model.h` | 区分物理守恒端口与有向控制端口（用于混合元件如受控源、传感器、IGBT 栅极） |
+| `BlockVisual::quarter_turns` / `flipped` | `canvas_model.h` | `BlockLayoutHint::quarter_turns` / `is_flipped` |
+| `CanvasSignalState::type == SignalType::kPhysical` | `canvas_model.h` | `EdgeLayoutHint::is_physical = true`（无向守恒边） |
+| `CanvasSignalState::domain` | `canvas_model.h` | `EdgeLayoutHint::physical_domain` |
+| `PortRotationMode::kPhysical` | `canvas_geometry_core.h` | L0 与 L3 共用刚性引脚旋转逻辑，严禁重排物理引脚序号 |
+
+### 3.2 L0 增量结构体契约（全默认值向后兼容）
+
+```cpp
+// include/localroute/local_route_solver.h
+enum class RouteMethod { kNone, kReuse, kSimple, kNative, kLayered, kElectrical };
+
+// include/localroute/layered_layout.h (新增轻量枚举与扩展字段)
+enum class LayoutPhysicalDomain { kNone = 0, kElectrical, kMechanical, kThermal, kTwoPhase };
+
+enum class ElectricalRole {
+  kAuto = 0,
+  kGroundRef,          // 显式接地/参考节点
+  kPowerRail,          // 电源母线/正轨
+  kSource,             // 独立或受控电源
+  kIsolationBarrier,   // 变压器/光耦等电气隔离器件
+  kThreePhaseBundle    // 三相器件（A/B/C 保序）
+};
+
+struct BlockLayoutHint {
+  // ... 保留全部现有 V3 字段 ...
+  bool is_physical = false;
+  LayoutPhysicalDomain physical_domain = LayoutPhysicalDomain::kNone;
+  LayoutPhysicalDomain secondary_physical_domain = LayoutPhysicalDomain::kNone;
+  ElectricalRole electrical_role = ElectricalRole::kAuto;
+  int quarter_turns = 0;               // 当前 0..3 顺时针 90 度旋转态
+  uint8_t allowed_orientations_mask = 0x01;  // bit[0..3]=0/90/180/270, bit[4..7]=flipped+0/90/180/270
+  bool orientation_locked = false;     // true 时禁止自动旋转与翻转
+};
+
+struct EdgeLayoutHint {
+  double label_width = 0.0;
+  double label_height = 0.0;
+  bool is_physical = false;
+  LayoutPhysicalDomain physical_domain = LayoutPhysicalDomain::kNone;
+  int phase_index = -1;                // 三相保序索引：0=A, 1=B, 2=C，-1=非三相
+};
+
+struct LayoutConfig {
+  // ... 保留全部现有 V3 字段 ...
+  bool flow_right_to_left = false;     // Phase E2：V3 可选 RTL 水平镜像模式，默认 LTR
+  bool enable_electrical_layout = true;
+  bool auto_rotate_physical_components = false;  // 默认关闭或显式开启，保护元件文字/图标朝向
+  std::size_t rail_fanout_threshold = 6;         // 识别高扇出母线/地轨的度数阈值
+  std::size_t ladder_max_blocks = 120;           // 优先启用梯形/骨架对齐的规模上限
+};
+
+struct LayoutResult {
+  // ... 保留全部现有 V3 字段 ...
+  std::vector<std::pair<Id, int>> block_quarter_turns;  // 仅当旋转态变化时写入
+  RouteMethod primary_route_method = RouteMethod::kLayered;
+};
+```
+
+### 3.3 旋转/翻转与 Undo 原子落盘契约
+
+当 `ComputeElectricalLayout()` 启用 `auto_rotate_physical_components` 并产生 `quarter_turns` 或 `flipped` 变更时，必须遵守以下原子契约：
+
+1. **引脚变换同源**：L0 计算新朝向下的引脚坐标时，必须复用与 L3 `TransformBlockPins(..., PortRotationMode::kPhysical)` 完全等价的刚性旋转数学模型。
+2. **原子批次落盘**：复用现有 `ApplyLayoutBatch` / `ApplyLayeredLayoutAndFallback` 管线，在同一事务中一次性提交 `block_rects`、`block_quarter_turns`、`block_flipped_states`、`block_updated_pins` 与 `layered_routes`（标记为 `RouteMethod::kElectrical`）。
+3. **Undo/Redo 无退化**：在 `EditPayload::Kind::kAutoArrange` 中补充 `before_quarter_turns`、`after_quarter_turns` 与对应的 `before_pins`、`after_pins` 快照，确保撤销操作可完整恢复块姿态、引脚位置与既有路由，不退化为 `kPending`。
+
+## 4. 核心算法流水线设计
+
+### 4.1 等势网合并与 Rail 识别剥离（防毛球塌缩）
+
+无向物理网络中多条物理线连接在同一电气节点上属于同一等势网（Equipotential Net）。
+
+1. **并查集等势网构建**：遍历所有 `EdgeLayoutHint::is_physical == true` 的连接，以 `(block_id, pin_id)` 为端点做 Union-Find，生成无向超边（Hypernet）集合。
+2. **Rail 识别**：满足以下任一条件的等势网标记为 Rail：
+   - 显式连接至 `ElectricalRole::kGroundRef` 或 `kPowerRail`；
+   - 网络扇出度数 $\ge \text{rail\_fanout\_threshold}$（默认 6），且具备“多支路共底/共顶回流”特征（如 Boost 转换器底部公共回流线）。
+3. **布局期剥离与布局后重建**：
+   - 摆位阶段将 Rail 超边从距离矩阵中临时剔除，避免高扇出地网把所有元件拉成中心团块（毛球塌缩）；
+   - 摆位完成后，中小规模电路在主回路顶部/底部绘制水平直母线，并用最短垂直支线就近接入元件端口；超大规模电路（母线跨度过长或支路拥挤）直接交由 `LocalOrthogonalRouter` 路由，**绝不删改网表**。
+
+### 4.2 双轨互补摆位引擎（梯形/骨架对齐 + Sparse Pivot Stress）
+
+针对电力电子电路与一般大型无向电路的形态差异，采用自动判定的双轨摆位策略：
+
+| 轨道 | 适用拓扑 | 核心算法 | 视觉效果 |
+| :--- | :--- | :--- | :--- |
+| **轨道 A：梯形/SPQR 骨架对齐** | `blocks.size() <= ladder_max_blocks` 且具备明显电源→负载串联主干与并联支路（如 Boost/Buck/半桥/全桥/滤波梯形网） | 借鉴 [Template-Based SPQR-Tree](https://www.techrxiv.org/doi/pdf/10.36227/techrxiv.21769298) 与 [PowSyBl Single Line Diagrams](https://powsybl.readthedocs.io/projects/powsybl-diagram/latest/single_line_diagrams/layout/layout.html) 母线思想：提取电源到负载的最长串联主干排成顶部水平行（左源右载），将跨接主干与底轨的并联器件（电压表、IGBT/MOSFET、电容、负载电阻）垂直对齐挂接在对应主干节点下方，底部拉通平直回流轨 | 精准还原教科书级电力电子原理图（顶部水平串联 + 垂直并联支路 + 底部平直回流线） |
+| **轨道 B：Sparse Pivot Stress + VPSC** | 一般无向网状图、非梯形复杂拓扑，或 `blocks.size() > ladder_max_blocks` 的中大规模电路 | 选取 $k \le 50$ 个最远点采样地标（Pivot），基于剥离 Rail 后的图测地距离迭代最小化加权 Stress 能量函数，再通过现有 2D VPSC（分离约束投影）消除节点重叠并对齐网格（参考 [OGDF](https://cs.brown.edu/people/rtamassi/gdhandbook/chapters/ogdf.pdf) 与 [Hegemann & Wolff (2023)](https://arxiv.org/html/2309.01671)） | $O(k \cdot (V + E))$ 线性近似复杂度，1k–10k 规模下布局舒展、无重叠 |
+
+### 4.3 仅限电气域的直流电势 Y 轴软锚定（规避两类数学退化）
+
+对于轨道 B 布局，若元件属于 `LayoutPhysicalDomain::kElectrical`，可引入温和的直流电势 Y 轴软引力（高电势偏上、地轨偏下），但必须内置两项数学护栏：
+
+1. **隔离孤岛虚拟耦合桥**：对标记为 `ElectricalRole::kIsolationBarrier`（变压器、光耦等）的原副边端口之间注入极小电导虚拟边（如 $g_{\text{virt}} = 10^{-3}$），确保拉普拉斯矩阵 $L$ 在存在电气隔离孤岛时非奇异（$\det(L) \ne 0$），杜绝 `NaN` 崩溃。
+2. **仅作 Y 轴软约束**：对称 H 桥中点、三相平衡负载等节点在单位电导下存在 $\Delta V = 0$。电势结果**只能**作为 Y 轴弱权重软锚定，绝不用于推导 X 轴坐标或强制翻转元件，避免对称支路水平塌缩重合。
+
+### 4.4 受保护的 8 态离散朝向优化
+
+在块中心坐标基本稳定后，若 `auto_rotate_physical_components == true` 且 `!hint.orientation_locked`，按块执行坐标下降搜索：
+
+- 枚举 `allowed_orientations_mask` 允许的候选姿态（最多 4 旋转 × 2 镜像 = 8 态）；
+- 代价函数最小化：`HPWL（半周长线长） + λ_uturn * 端口背向折返惩罚 + λ_orient * 偏离原姿态惩罚`；
+- 二极管、电解电容、受控源等有极性或图标可读性要求的器件，由 L1/L3 通过 `allowed_orientations_mask` 限制合法姿态（例如禁止文字倒置的 180° 翻转）。
+
+### 4.5 无向多端 HVW-RSMT 布线与错位 3 路 T 节点
+
+电气连线不区分源/汇方向，不能直接套用有向干线假设，采用以下三步生成规整正交走线：
+
+1. **HVW-RSMT 拓扑生成**：对每个非 Rail 的 $k$ 端等势网（$k \ge 3$），先构 Prim 最小生成树，再执行纯 C++17 Ho–Vijayan–Wong（1990）L 型动态规划，最大化共享直角线段，消除星型连线冗余。
+2. **错位 3 路 T 节点消歧**：检查生成树中所有度数 $\ge 4$ 的交汇点，沿母线方向微移 1 个网格步长（`grid_snap`），将其拆分为两个间距清晰的 **3 路 T 节点**，严格避免原理图中“十字交叉是否电气相连”的歧义。
+3. **零穿块校验与自动回退**：所有电气折线（包括 Rail 母线与 HVW-RSMT 支线）统一调用 `ValidateAndSimplifyRoute()` 校验；校验通过的路线写入 `layered_routes` 并标记 `RouteMethod::kElectrical`，校验失败（存在障碍穿块或窄缝冲突）的边自动写入 `fallback_route_conns`，交由现有 `LocalOrthogonalRouter::AutoRouteConnectors` 与 `ChannelNudger` 完成最终安全布线。
+
+### 4.6 混合域双引擎协同（`HybridLayoutCoordinator`）
+
+当画布同时包含物理电气回路与有向控制逻辑（如截图中的 Boost 主回路 + Step/Pulse 驱动 + 未来可能扩展的 PI 电压电流闭环）时：
+
+1. **图切分**：按 `BlockLayoutHint::is_physical` 将节点分为物理子图 $G_{\text{phys}}$（含双域混合元件如受控源、电压/电流传感器、开关管）与控制子图 $G_{\text{ctrl}}$；连接两者的有向控制线归入跨域边集 $E_{\text{cross}}$。
+2. **上方排物理主回路**：调用 `ComputeElectricalLayout(G_phys)` 排布电气区，获得物理区包围盒 $B_{\text{phys}}$ 及所有跨域接口端口在 $B_{\text{phys}}$ 上的锚点 X 坐标。
+3. **自动判定下方控制区流向（LTR vs. RTL）**：
+   - 计算所有“物理→控制”采样边源端口的平均 X 坐标 $\bar{x}_{\text{sense}}$，以及“控制→物理”驱动边目标端口的平均 X 坐标 $\bar{x}_{\text{drive}}$；
+   - 若 $\bar{x}_{\text{sense}} > \bar{x}_{\text{drive}} + \delta$（典型闭环特征：右侧采样、左侧驱动），设置 `ctrl_cfg.flow_right_to_left = true`，让下方现有 V3 控制引擎按 **RTL 右到左**流向排布，使反馈控制链路自然从右向左回流，大幅压低跨域总长与交叉数；
+   - 若仅存在开环激励（如 Boost 截图中的 Step 与 Pulse 发生器，无采样反馈），则将单输入驱动源就近紧贴其驱动的物理元件左侧放置，或置于下方控制区按锚点 X 对齐，避免无意义的远距离拉线。
+4. **跨域水平走廊与合图**：在 $B_{\text{phys}}$ 下方预留高度自适应的水平走廊，放置下方控制区 $B_{\text{ctrl}}$；跨域边先尝试通过水平走廊走洁净 2 折线并过 `ValidateAndSimplifyRoute()`，冲突边自动回退至 `LocalOrthogonalRouter`。
+
+## 5. 分期实施路线与验收标准
+
+| 阶段 | 核心交付范围 | 关键验收标准（DoD） |
+| :--- | :--- | :--- |
+| **Phase E0：数据贯通与安全底座** | 1. 追加 `RouteMethod::kElectrical` 与 `BlockLayoutHint`/`EdgeLayoutHint` 物理域字段；<br>2. 控制器层透传 `canvas_model.h` 物理域属性；<br>3. 实现 `LayoutDispatcher` 硬分流；<br>4. 实现 Union-Find 等势网、Rail 识别剥离、HVW-RSMT 与错位 3 路 T 节点，接入 `ValidateAndSimplifyRoute()` 与现有路由器回退。 | - 现有 72/72 L0 单测 100% 通过，纯控制图输出字节级零变化；<br>- 新增等势网、错位 T 节点、零穿块回退单测全部通过；<br>- `scripts/check_repo_redlines.py` 零告警。 |
+| **Phase E1：电气美学摆位与旋转闭环** | 1. 实现轨道 A（梯形/SPQR 骨架对齐，覆盖 Boost/Buck/H 桥）；<br>2. 实现轨道 B（Sparse Pivot Stress + VPSC + 仅限 `kElectrical` 的电势 Y 软锚定与隔离虚拟桥）；<br>3. 实现受保护 8 态朝向优化及 `ApplyLayoutBatch` / `EditPayload::Kind::kAutoArrange` 旋转 Undo 闭环。 | - Boost 转换器基准用例自动产出“上串联主干 + 垂直并联支路 + 下平直回流线”，零穿块、零 4 路十字节点；<br>- 反激变压器隔离电路与 H 桥对称电路无 `NaN`、无水平塌缩；<br>- 5,000 器件合成电气网表排版耗时 < 150 ms；<br>- Undo/Redo 完整恢复旋转态、引脚与路由，无 `kPending` 退化。 |
+| **Phase E2：混合闭环协同与工业打磨** | 1. 落地 `HybridLayoutCoordinator`（上电气 + 跨域走廊 + 下 V3 控制）；<br>2. 为 V3 增加可选 `flow_right_to_left`（RTL）水平镜像模式；<br>3. 实现开环驱动源就近贴靠与闭环 $\bar{x}_{\text{sense}} > \bar{x}_{\text{drive}}$ 自动 RTL 切换；<br>4. 支持 `phase_index`（A/B/C）三相平行线束保序布线与端到端网表连通性不变测试。 | - 闭环电力电子+PI 控制基准图跨域线长显著下降，零块重叠、零穿块；<br>- 纯控制图默认 LTR 行为 100% 无变化；<br>- 端到端自动排版前后网表连通性（等势网集合与有向边集合）完全一致。 |
+
+## 6. 边界条件与风险防控清单
+
+1. **局部选中排版（Partial Auto-Arrange）**：当用户仅框选部分电气元件执行排版时，电气引擎输出同样必须走现有 `ResolvePartialLayoutAgainstFixedObstacles()` 二级避障管线，确保不撞击未选中的静止元件。
+2. **跨多物理域混合元件**：当元件同时拥有 `domain = kElectrical` 与 `secondary_domain = kMechanical`（如直流电机）时，将其视为电气域与机械域的边界桥接节点，仅对其电气端口应用等势网与电势锚定，不把机械轴端口拉向电气地轨。
+3. **用户手动走线保护**：延续 V3 的 `user_modified` 保护机制，除非用户显式触发全图重排，否则不覆盖已锁定的手工布线；开启 `enable_quality_gate` 时，若新布局在块重叠或线长指标上发生显著退化，允许安全回滚。
+4. **品牌中立检查**：新增头文件、源码、注释与测试用例中不得出现任何受限商业品牌关键词，每次提交前运行 `python3 scripts/check_repo_redlines.py` 校验。

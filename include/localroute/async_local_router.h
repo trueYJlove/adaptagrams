@@ -53,7 +53,8 @@ class AsyncLocalRouter {
       const std::vector<std::pair<Id, Rect>>& moves,
       const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
       const std::vector<std::pair<Id, std::vector<Point>>>& layered_routes,
-      const std::vector<Id>& fallback_conns);
+      const std::vector<Id>& fallback_conns,
+      RouteMethod applied_method = RouteMethod::kLayered);
   void Prioritize(Rect viewport, const std::vector<Id>& selection = {});
   void Settle();
   bool MoveRouteSegment(Id conn_id, std::size_t seg_index, double new_coord,

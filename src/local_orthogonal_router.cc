@@ -2024,7 +2024,8 @@ std::vector<Point> LocalOrthogonalRouter::ComputeSolderJoints(
 }
 
 std::vector<Id> LocalOrthogonalRouter::ApplyLayeredRoutesBatch(
-    const std::vector<std::pair<Id, std::vector<Point>>>& routes) {
+    const std::vector<std::pair<Id, std::vector<Point>>>& routes,
+    RouteMethod applied_method) {
   std::vector<Id> rejected;
   for (const auto& entry : routes) {
     const Id cid = entry.first;
@@ -2038,7 +2039,7 @@ std::vector<Id> LocalOrthogonalRouter::ApplyLayeredRoutesBatch(
       r.status = Status::kValid;
       r.points = std::move(pts);
       r.outcome = Outcome::kNone;
-      r.method = RouteMethod::kLayered;
+      r.method = applied_method;
       r.user_modified = false;
       Publish(cid, std::move(r));
     } else {

@@ -19,6 +19,7 @@ add_library(local_router STATIC
     src/layered_layering.cc
     src/layered_placement.cc
     src/layered_channel_router.cc
+    src/electrical_layout.cc
 )
 target_include_directories(local_router PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -123,6 +124,11 @@ if(LOCALROUTE_BUILD_TESTS)
         LayeredLayoutSerialFeedbackAndEdgeCases
         AsyncLayoutBatchContracts
         LayeredLayoutCorridorHcgAndNsPorts
+        ElectricalAutoLayoutPureControlZeroRegression
+        ElectricalEquipotentialNetUnionFindAndRailDetection
+        ElectricalHvwRsmtStaggeredThreeWayTJunctions
+        ElectricalObstacleFallbackAndRouteMethodCommit
+        ElectricalMultiPhysicsDomainGuardrail
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

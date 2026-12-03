@@ -22,12 +22,34 @@
 
 #include "canvas_geometry.h"
 #include "interaction_config.h"
+#include "localroute/electrical_layout.h"
 #include "localroute/layered_layout.h"
 #include "topology_generator.h"
 
 using namespace canvas_geometry;
 
 using canvas_widget_detail::MakeDemoConfig;
+
+namespace {
+
+localroute::LayoutPhysicalDomain ToLayoutPhysicalDomain(
+    canvas::core::PhysicalDomain domain) {
+  switch (domain) {
+    case canvas::core::PhysicalDomain::kNone:
+      return localroute::LayoutPhysicalDomain::kNone;
+    case canvas::core::PhysicalDomain::kElectrical:
+      return localroute::LayoutPhysicalDomain::kElectrical;
+    case canvas::core::PhysicalDomain::kMechanical:
+      return localroute::LayoutPhysicalDomain::kMechanical;
+    case canvas::core::PhysicalDomain::kThermal:
+      return localroute::LayoutPhysicalDomain::kThermal;
+    case canvas::core::PhysicalDomain::kTwoPhase:
+      return localroute::LayoutPhysicalDomain::kTwoPhase;
+  }
+  return localroute::LayoutPhysicalDomain::kNone;
+}
+
+}  // namespace
 
 std::vector<localroute::Id> CanvasWidget::AutoRouteSelection() {
   std::vector<localroute::Id> targets;
@@ -179,6 +201,11 @@ void CanvasWidget::ArrangeSystemAutomatically() {
                                  vis->kind == BlockKind::kOutBusElement);
       h.locked = (vis->kind == BlockKind::kObstacle && blk.pins.empty());
       h.is_flipped = vis->flipped;
+      h.is_physical = (vis->kind == BlockKind::kPhysicalComponent);
+      h.physical_domain = ToLayoutPhysicalDomain(vis->domain);
+      h.secondary_physical_domain =
+          ToLayoutPhysicalDomain(vis->secondary_domain);
+      h.quarter_turns = ((vis->quarter_turns % 4) + 4) % 4;
       const QString lower_name =
           QString::fromUtf8(vis->name.c_str()).toLower();
       h.is_state_or_delay = (vis->kind == BlockKind::kUnitDelay ||
@@ -376,19 +403,27 @@ void CanvasWidget::ArrangeSystemAutomatically() {
   std::unordered_map<localroute::Id, localroute::EdgeLayoutHint> edge_hints;
   for (const auto& entry : input_conns) {
     const CanvasSignalState* sv = canvas_model_.FindSignal(entry.first);
-    if (sv && !sv->name.empty()) {
-      localroute::EdgeLayoutHint eh;
+    if (!sv) {
+      continue;
+    }
+    localroute::EdgeLayoutHint eh;
+    eh.is_physical = (sv->type == SignalType::kPhysical);
+    eh.physical_domain = ToLayoutPhysicalDomain(sv->domain);
+    if (!sv->name.empty()) {
       const QString sname = QString::fromUtf8(sv->name.c_str());
       eh.label_width =
           std::max(16.0, default_name_fm.horizontalAdvance(sname) + 16.0);
       eh.label_height = std::max(12.0, default_name_fm.height() + 4.0);
+    }
+    if (!sv->name.empty() || eh.is_physical ||
+        eh.physical_domain != localroute::LayoutPhysicalDomain::kNone) {
       edge_hints.emplace(entry.first, eh);
     }
   }
 
   QElapsedTimer timer;
   timer.start();
-  localroute::LayoutResult layout_res = localroute::ComputeLayeredLayout(
+  localroute::LayoutResult layout_res = localroute::ComputeAutoLayout(
       input_blocks, input_conns, hints, cfg, edge_hints, area_parent_map);
   if (layout_res.skipped_by_quality_gate) {
     emit StatusMessageRequested(QStringLiteral(
@@ -562,7 +597,8 @@ void CanvasWidget::ArrangeSystemAutomatically() {
     }
     sync_router_->MoveBlocksBatch(cmd.after_rects);
     const std::vector<localroute::Id> rejected =
-        sync_router_->ApplyLayeredRoutesBatch(layout_res.layered_routes);
+        sync_router_->ApplyLayeredRoutesBatch(layout_res.layered_routes,
+                                              layout_res.primary_route_method);
     if (!rejected.empty()) {
       all_fallback_set.insert(rejected.begin(), rejected.end());
       all_fallback.assign(all_fallback_set.begin(), all_fallback_set.end());
@@ -610,7 +646,7 @@ void CanvasWidget::ArrangeSystemAutomatically() {
     const std::vector<localroute::Id> routed_ids =
         async_router_->ApplyLayeredLayoutAndFallback(
             cmd.after_rects, cmd.after_block_pins, layout_res.layered_routes,
-            all_fallback);
+            all_fallback, layout_res.primary_route_method);
     const auto& post_routes = async_router_->view().all_routes();
     for (localroute::Id cid : routed_ids) {
       if (const auto pit = pre_routes.find(cid); pit != pre_routes.end()) {
