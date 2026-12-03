@@ -16,7 +16,6 @@
 #include <vector>
 
 #include "geometry_utils.h"
-#include "localroute/spatial_grid_index.h"
 
 namespace localroute {
 namespace {
@@ -189,68 +188,312 @@ bool CanExitBlock(Point end, Point next, Rect own, Rect buffered) {
          (own.Inside(end) || !Crosses(end, next, own));
 }
 
-double ComputeTerminalBuf(const SpatialGridIndex& index,
-                          const std::unordered_map<Id, Rect>& rects,
-                          const Conn& c, Point pin_pt, double base_buffer) {
-  double buf = base_buffer;
-  for (Id id : index.Query(Box(pin_pt, pin_pt).Pad(2.0 * base_buffer))) {
-    if (id == c.src || id == c.dst) {
-      continue;
+struct FlatRectGrid {
+  struct Slot {
+    std::uint64_t key = 0;
+    std::uint32_t start = 0;
+    std::uint32_t len = 0;
+  };
+
+  double cell = 96.0;
+  std::vector<Id> ids;
+  std::vector<Rect> rects;
+  std::unordered_map<Id, std::size_t> id_to_idx;
+  std::vector<std::uint32_t> cell_items;
+  std::vector<Slot> slots;
+  std::size_t mask = 0;
+  std::vector<std::uint32_t> overflow;
+  mutable std::vector<std::uint32_t> stamp;
+  mutable std::uint32_t cur_stamp = 0;
+
+  static std::uint64_t PackKey(int x, int y) {
+    return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) << 32) |
+           static_cast<std::uint64_t>(static_cast<std::uint32_t>(y));
+  }
+
+  static std::size_t HashKey(std::uint64_t k) {
+    k ^= k >> 30;
+    k *= 0xbf58476d1ce4e5b9ULL;
+    k ^= k >> 27;
+    k *= 0x94d049bb133111ebULL;
+    k ^= k >> 31;
+    return static_cast<std::size_t>(k);
+  }
+
+  int CellCoord(double v) const {
+    return static_cast<int>(std::floor(v / cell));
+  }
+
+  const Slot* FindCell(std::uint64_t key) const {
+    if (slots.empty()) {
+      return nullptr;
     }
-    const Rect r = rects.at(id);
-    if (r.Inside(pin_pt)) {
-      continue;
+    std::size_t pos = HashKey(key) & mask;
+    while (slots[pos].len != 0) {
+      if (slots[pos].key == key) {
+        return &slots[pos];
+      }
+      pos = (pos + 1) & mask;
     }
-    const double g = RectPointGap(r, pin_pt);
-    if (g < 2.0 * base_buffer) {
-      buf = std::min(buf, PinchedBuffer(g, base_buffer));
+    return nullptr;
+  }
+
+  FlatRectGrid(const std::unordered_map<Id, Rect>& final_rects,
+               double cell_size = 96.0)
+      : cell(cell_size) {
+    const std::size_t n = final_rects.size();
+    ids.reserve(n);
+    rects.reserve(n);
+    id_to_idx.reserve(n);
+    stamp.assign(n, 0);
+
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> entries;
+    entries.reserve(n * 2);
+
+    for (const auto& kv : final_rects) {
+      const std::uint32_t idx = static_cast<std::uint32_t>(ids.size());
+      ids.push_back(kv.first);
+      rects.push_back(kv.second);
+      id_to_idx.emplace(kv.first, idx);
+      const Rect& a = kv.second;
+      if (!std::isfinite(a.l) || !std::isfinite(a.r) ||
+          !std::isfinite(a.t) || !std::isfinite(a.b)) {
+        overflow.push_back(idx);
+        continue;
+      }
+      const int lx = CellCoord(a.l);
+      const int rx = CellCoord(a.r);
+      const int ty = CellCoord(a.t);
+      const int by = CellCoord(a.b);
+      const std::int64_t span = static_cast<std::int64_t>(rx - lx + 1) *
+                                static_cast<std::int64_t>(by - ty + 1);
+      if (span <= 0 || span > 1024) {
+        overflow.push_back(idx);
+        continue;
+      }
+      for (int y = ty; y <= by; ++y) {
+        for (int x = lx; x <= rx; ++x) {
+          entries.emplace_back(PackKey(x, y), idx);
+        }
+      }
+    }
+
+    if (entries.empty()) {
+      return;
+    }
+    std::sort(entries.begin(), entries.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    cell_items.resize(entries.size());
+    std::size_t unique_cells = 0;
+    for (std::size_t i = 0; i < entries.size();) {
+      const std::uint64_t key = entries[i].first;
+      cell_items[i] = entries[i].second;
+      ++i;
+      while (i < entries.size() && entries[i].first == key) {
+        cell_items[i] = entries[i].second;
+        ++i;
+      }
+      ++unique_cells;
+    }
+
+    std::size_t cap = 16;
+    while (cap < unique_cells * 2) {
+      cap <<= 1;
+    }
+    slots.resize(cap);
+    mask = cap - 1;
+    for (std::size_t i = 0; i < entries.size();) {
+      const std::uint64_t key = entries[i].first;
+      const std::uint32_t start = static_cast<std::uint32_t>(i);
+      ++i;
+      while (i < entries.size() && entries[i].first == key) {
+        ++i;
+      }
+      const std::uint32_t len = static_cast<std::uint32_t>(i) - start;
+      std::size_t pos = HashKey(key) & mask;
+      while (slots[pos].len != 0) {
+        pos = (pos + 1) & mask;
+      }
+      slots[pos] = {key, start, len};
     }
   }
+
+  template <class Fn>
+  bool ForEachCandidate(Rect box, Fn&& fn) const {
+    const int lx = CellCoord(box.l);
+    const int rx = CellCoord(box.r);
+    const int ty = CellCoord(box.t);
+    const int by = CellCoord(box.b);
+    const std::int64_t span = static_cast<std::int64_t>(rx - lx + 1) *
+                              static_cast<std::int64_t>(by - ty + 1);
+    if (span <= 0 ||
+        span > std::max<std::int64_t>(32, static_cast<std::int64_t>(ids.size()))) {
+      for (std::size_t i = 0; i < rects.size(); ++i) {
+        if (rects[i].Intersects(box)) {
+          if (!fn(i)) {
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+    if (lx == rx && ty == by && overflow.empty()) {
+      if (const Slot* s = FindCell(PackKey(lx, ty))) {
+        const std::uint32_t end = s->start + s->len;
+        for (std::uint32_t idx = s->start; idx < end; ++idx) {
+          const std::uint32_t oi = cell_items[idx];
+          if (rects[oi].Intersects(box)) {
+            if (!fn(oi)) {
+              return false;
+            }
+          }
+        }
+      }
+      return true;
+    }
+    if (++cur_stamp == 0) {
+      std::fill(stamp.begin(), stamp.end(), 0);
+      cur_stamp = 1;
+    }
+    for (int y = ty; y <= by; ++y) {
+      for (int x = lx; x <= rx; ++x) {
+        const Slot* s = FindCell(PackKey(x, y));
+        if (!s) {
+          continue;
+        }
+        const std::uint32_t end = s->start + s->len;
+        for (std::uint32_t idx = s->start; idx < end; ++idx) {
+          const std::uint32_t oi = cell_items[idx];
+          if (stamp[oi] == cur_stamp) {
+            continue;
+          }
+          stamp[oi] = cur_stamp;
+          if (rects[oi].Intersects(box)) {
+            if (!fn(oi)) {
+              return false;
+            }
+          }
+        }
+      }
+    }
+    for (std::uint32_t oi : overflow) {
+      if (stamp[oi] == cur_stamp) {
+        continue;
+      }
+      stamp[oi] = cur_stamp;
+      if (rects[oi].Intersects(box)) {
+        if (!fn(oi)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+};
+
+double ComputeTerminalBuf(const FlatRectGrid& grid, const Conn& c,
+                          Point pin_pt, double base_buffer) {
+  double buf = base_buffer;
+  grid.ForEachCandidate(Box(pin_pt, pin_pt).Pad(2.0 * base_buffer),
+                        [&](std::size_t oi) {
+                          const Id id = grid.ids[oi];
+                          if (id == c.src || id == c.dst) {
+                            return true;
+                          }
+                          const Rect& r = grid.rects[oi];
+                          if (r.Inside(pin_pt)) {
+                            return true;
+                          }
+                          const double g = RectPointGap(r, pin_pt);
+                          if (g < 2.0 * base_buffer) {
+                            buf = std::min(buf, PinchedBuffer(g, base_buffer));
+                          }
+                          return true;
+                        });
   return buf;
 }
 
-// Equivalent obstacle/clearance validation to
-// LocalOrthogonalRouter::ValidateAndSimplifyRoute, plus strict
-// non-adjacent self-intersection and collinear overlap rejection.
-bool ValidateAndSimplifyElectricalRoute(
-    const SpatialGridIndex& index, const std::unordered_map<Id, Block>& blocks,
-    const std::unordered_map<Id, Rect>& rects, const Conn& c,
-    double base_buffer, std::vector<Point>* points) {
-  if (!points) {
-    return false;
-  }
+struct PreparedRouteContext {
+  bool valid = false;
+  Id src_id = 0;
+  Id dst_id = 0;
+  unsigned src_dirs = 0;
+  unsigned dst_dirs = 0;
+  Rect src_rect{};
+  Rect dst_rect{};
+  Point a{};
+  Point b{};
+  double src_buf = 0.0;
+  double dst_buf = 0.0;
+  Rect aa{};
+  Rect bb{};
+};
+
+PreparedRouteContext PrepareRouteContext(
+    const FlatRectGrid& grid, const std::unordered_map<Id, Block>& blocks,
+    const Conn& c, double base_buffer) {
+  PreparedRouteContext ctx;
   const auto sit = blocks.find(c.src);
   const auto dit = blocks.find(c.dst);
-  const auto srit = rects.find(c.src);
-  const auto drit = rects.find(c.dst);
-  if (sit == blocks.end() || dit == blocks.end() || srit == rects.end() ||
-      drit == rects.end()) {
-    return false;
+  const auto srit = grid.id_to_idx.find(c.src);
+  const auto drit = grid.id_to_idx.find(c.dst);
+  if (sit == blocks.end() || dit == blocks.end() ||
+      srit == grid.id_to_idx.end() || drit == grid.id_to_idx.end()) {
+    return ctx;
   }
   const Pin* sp = FindPinPtr(sit->second, c.sp);
   const Pin* dp = FindPinPtr(dit->second, c.dp);
   if (!sp || !dp) {
+    return ctx;
+  }
+  ctx.valid = true;
+  ctx.src_id = c.src;
+  ctx.dst_id = c.dst;
+  ctx.src_dirs = sp->dirs;
+  ctx.dst_dirs = dp->dirs;
+  ctx.src_rect = grid.rects[srit->second];
+  ctx.dst_rect = grid.rects[drit->second];
+  ctx.a = PinPosition(ctx.src_rect, *sp);
+  ctx.b = PinPosition(ctx.dst_rect, *dp);
+  const double obs_buf = std::max(0.0, base_buffer);
+  ctx.src_buf = ComputeTerminalBuf(grid, c, ctx.a, obs_buf);
+  ctx.dst_buf = ComputeTerminalBuf(grid, c, ctx.b, obs_buf);
+  ctx.aa = ctx.src_rect.Pad(ctx.src_buf);
+  ctx.bb = ctx.dst_rect.Pad(ctx.dst_buf);
+  return ctx;
+}
+
+bool IsSegmentExternallyBlocked(const FlatRectGrid& grid,
+                                const PreparedRouteContext& ctx,
+                                double obs_buf, Point u, Point v) {
+  return !grid.ForEachCandidate(Box(u, v).Pad(obs_buf), [&](std::size_t oi) {
+    const Id id = grid.ids[oi];
+    if (id == ctx.src_id || id == ctx.dst_id) {
+      return true;
+    }
+    const Rect& raw = grid.rects[oi];
+    const double buf = EffectiveObstacleBuffer(raw, ctx.a, ctx.b, obs_buf);
+    return !Crosses(u, v, raw.Pad(buf));
+  });
+}
+
+bool ValidateAndSimplifyPreparedRoute(const FlatRectGrid& grid,
+                                      const PreparedRouteContext& ctx,
+                                      double base_buffer,
+                                      std::vector<Point>* points) {
+  if (!points || !ctx.valid) {
     return false;
   }
-  const Rect& src_rect = srit->second;
-  const Rect& dst_rect = drit->second;
-  const Point a = PinPosition(src_rect, *sp);
-  const Point b = PinPosition(dst_rect, *dp);
   const double obs_buf = std::max(0.0, base_buffer);
-  const double src_buf = ComputeTerminalBuf(index, rects, c, a, obs_buf);
-  const double dst_buf = ComputeTerminalBuf(index, rects, c, b, obs_buf);
-  const Rect aa = src_rect.Pad(src_buf);
-  const Rect bb = dst_rect.Pad(dst_buf);
-
   auto& p = *points;
   if (!std::all_of(p.begin(), p.end(), FinitePt)) {
     return false;
   }
   SimplifyOrthoPoints(&p);
 
-  if (p.size() < 2 || !(p.front() == a && p.back() == b) ||
-      !(OrthoDir(a, p[1]) & sp->dirs) ||
-      !(OrthoDir(b, p[p.size() - 2]) & dp->dirs)) {
+  if (p.size() < 2 || !(p.front() == ctx.a && p.back() == ctx.b) ||
+      !(OrthoDir(ctx.a, p[1]) & ctx.src_dirs) ||
+      !(OrthoDir(ctx.b, p[p.size() - 2]) & ctx.dst_dirs)) {
     return false;
   }
 
@@ -272,29 +515,42 @@ bool ValidateAndSimplifyElectricalRoute(
         return false;
       }
     }
-    for (Id id : index.Query(Box(u, v).Pad(obs_buf))) {
-      const Rect raw = rects.at(id);
+    const bool ok = grid.ForEachCandidate(Box(u, v).Pad(obs_buf), [&](std::size_t oi) {
+      const Id id = grid.ids[oi];
+      const Rect& raw = grid.rects[oi];
       double buf = 0.0;
-      if (id == c.src) {
-        buf = src_buf;
-      } else if (id == c.dst) {
-        buf = dst_buf;
+      if (id == ctx.src_id) {
+        buf = ctx.src_buf;
+      } else if (id == ctx.dst_id) {
+        buf = ctx.dst_buf;
       } else {
-        buf = EffectiveObstacleBuffer(raw, a, b, obs_buf);
+        buf = EffectiveObstacleBuffer(raw, ctx.a, ctx.b, obs_buf);
       }
       const Rect rect = raw.Pad(buf);
       if (!Crosses(u, v, rect)) {
-        continue;
+        return true;
       }
-      if ((id == c.src && j == 1 && CanExitBlock(u, v, src_rect, aa)) ||
-          (id == c.dst && j + 1 == p.size() &&
-           CanExitBlock(v, u, dst_rect, bb))) {
-        continue;
+      if ((id == ctx.src_id && j == 1 &&
+           CanExitBlock(u, v, ctx.src_rect, ctx.aa)) ||
+          (id == ctx.dst_id && j + 1 == p.size() &&
+           CanExitBlock(v, u, ctx.dst_rect, ctx.bb))) {
+        return true;
       }
+      return false;
+    });
+    if (!ok) {
       return false;
     }
   }
   return true;
+}
+
+bool ValidateAndSimplifyElectricalRoute(
+    const FlatRectGrid& grid, const std::unordered_map<Id, Block>& blocks,
+    const Conn& c, double base_buffer, std::vector<Point>* points) {
+  const PreparedRouteContext ctx =
+      PrepareRouteContext(grid, blocks, c, base_buffer);
+  return ValidateAndSimplifyPreparedRoute(grid, ctx, base_buffer, points);
 }
 
 struct DisjointSet {
@@ -423,10 +679,6 @@ struct PlanarOrthoGraph {
   std::vector<std::vector<std::size_t>> adj;
 };
 
-// Splits all horizontal/vertical segments at mutual intersections and merges
-// collinear overlapping intervals to produce a canonical planar graph in
-// O((|H| + |V|) log N + K), ensuring all |required_vertices| along any
-// segment remain explicit graph vertices.
 PlanarOrthoGraph PlanarizeSegments(
     const std::vector<RawSegment>& raw,
     const std::vector<Point>& required_vertices = {}) {
@@ -478,7 +730,6 @@ PlanarOrthoGraph PlanarizeSegments(
     if (list.empty()) {
       return;
     }
-    // Exact lexicographical strict weak ordering (no epsilon in comparator).
     std::sort(list.begin(), list.end(),
               [](const Interval& a, const Interval& b) {
                 if (a.fixed != b.fixed) {
@@ -784,7 +1035,6 @@ bool TrySplitCrossJunction(const PlanarOrthoGraph& graph, std::size_t cross_v,
                            std::size_t north, std::size_t south, double step,
                            std::vector<RawSegment>* next_segs_out) {
   const Point p = graph.vertices[cross_v];
-  const std::array<std::size_t, 4> nbrs = {west, east, north, south};
 
   auto seg_conflicts = [&](Point s0, Point s1, std::size_t trunk_arm_nbr,
                            Point trunk_join_pt, std::size_t branch_nbr,
@@ -804,11 +1054,10 @@ bool TrySplitCrossJunction(const PlanarOrthoGraph& graph, std::size_t cross_v,
           (e.second == cross_v && e.first == trunk_arm_nbr);
       if (is_trunk_arm &&
           (SamePoint(s0, trunk_join_pt) || SamePoint(s1, trunk_join_pt)) &&
-          !(OrthoSegmentsTouchOrOverlap(s0, s1, e0, e1, kPlanarEps) &&
-            ((std::abs(s0.y - s1.y) <= kPlanarEps &&
-              std::abs(e0.y - e1.y) <= kPlanarEps) ||
-             (std::abs(s0.x - s1.x) <= kPlanarEps &&
-              std::abs(e0.x - e1.x) <= kPlanarEps)))) {
+          !((std::abs(s0.y - s1.y) <= kPlanarEps &&
+             std::abs(e0.y - e1.y) <= kPlanarEps) ||
+            (std::abs(s0.x - s1.x) <= kPlanarEps &&
+             std::abs(e0.x - e1.x) <= kPlanarEps))) {
         continue;
       }
       const bool touches_rejoin =
@@ -918,10 +1167,10 @@ bool TrySplitCrossJunction(const PlanarOrthoGraph& graph, std::size_t cross_v,
     return true;
   };
 
-  const double len_w = std::abs(p.x - graph.vertices[nbrs[0]].x);
-  const double len_e = std::abs(graph.vertices[nbrs[1]].x - p.x);
-  const double len_n = std::abs(p.y - graph.vertices[nbrs[2]].y);
-  const double len_s = std::abs(graph.vertices[nbrs[3]].y - p.y);
+  const double len_w = std::abs(p.x - graph.vertices[west].x);
+  const double len_e = std::abs(graph.vertices[east].x - p.x);
+  const double len_n = std::abs(p.y - graph.vertices[north].y);
+  const double len_s = std::abs(graph.vertices[south].y - p.y);
 
   const std::pair<std::size_t, double> h_arms[2] = {
       len_e >= len_w ? std::make_pair(east, 1.0) : std::make_pair(west, -1.0),
@@ -955,53 +1204,88 @@ void RouteElectricalNetsAndValidate(
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
     const std::vector<Id>& target_conn_ids, const LayoutConfig& cfg,
+    const std::vector<EquipotentialNet>* precomputed_nets,
     std::vector<std::pair<Id, std::vector<Point>>>* routes_out,
     std::unordered_set<Id>* fallback_set) {
   if (target_conn_ids.empty()) {
     return;
   }
 
-  std::unordered_map<Id, Conn> sub_conns;
-  sub_conns.reserve(target_conn_ids.size());
-  std::unordered_set<Id> phys_block_ids;
-  for (Id cid : target_conn_ids) {
+  const FlatRectGrid grid_index(final_rects, 96.0);
+
+  std::vector<Id> sorted_targets;
+  const std::vector<Id>* sorted_ptr = &target_conn_ids;
+  if (!std::is_sorted(target_conn_ids.begin(), target_conn_ids.end())) {
+    sorted_targets = target_conn_ids;
+    std::sort(sorted_targets.begin(), sorted_targets.end());
+    sorted_ptr = &sorted_targets;
+  }
+  const std::vector<Id>& sorted_ids = *sorted_ptr;
+  auto target_slot = [&](Id cid) -> std::ptrdiff_t {
+    const auto it = std::lower_bound(sorted_ids.begin(), sorted_ids.end(), cid);
+    if (it == sorted_ids.end() || *it != cid) {
+      return -1;
+    }
+    return it - sorted_ids.begin();
+  };
+
+  std::vector<uint8_t> covered(sorted_ids.size(), 0);
+  std::vector<uint8_t> is_phys_blk(grid_index.ids.size(), 0);
+  std::size_t valid_conn_count = 0;
+  for (std::size_t ti = 0; ti < sorted_ids.size(); ++ti) {
+    const Id cid = sorted_ids[ti];
     const auto cit = conns.find(cid);
     if (cit == conns.end()) {
+      covered[ti] = 1;
       continue;
     }
     if (cit->second.src == cit->second.dst) {
       fallback_set->insert(cid);
+      covered[ti] = 1;
       continue;
     }
-    sub_conns.emplace(cid, cit->second);
-    phys_block_ids.insert(cit->second.src);
-    phys_block_ids.insert(cit->second.dst);
+    ++valid_conn_count;
+    const auto sit = grid_index.id_to_idx.find(cit->second.src);
+    if (sit != grid_index.id_to_idx.end()) {
+      is_phys_blk[sit->second] = 1;
+    }
+    const auto dit = grid_index.id_to_idx.find(cit->second.dst);
+    if (dit != grid_index.id_to_idx.end()) {
+      is_phys_blk[dit->second] = 1;
+    }
   }
   for (const auto& kv : hints) {
-    if (kv.second.is_physical && final_rects.count(kv.first)) {
-      phys_block_ids.insert(kv.first);
+    if (kv.second.is_physical) {
+      const auto rit = grid_index.id_to_idx.find(kv.first);
+      if (rit != grid_index.id_to_idx.end()) {
+        is_phys_blk[rit->second] = 1;
+      }
     }
   }
-  if (sub_conns.empty()) {
+  if (valid_conn_count == 0) {
     return;
   }
-  const std::size_t phys_block_count = phys_block_ids.size();
+  std::size_t phys_block_count = 0;
+  for (uint8_t flag : is_phys_blk) {
+    phys_block_count += flag;
+  }
 
-  std::unordered_map<Id, Block> placed_blocks = blocks;
-  for (auto& kv : placed_blocks) {
-    const auto rit = final_rects.find(kv.first);
-    if (rit != final_rects.end()) {
-      kv.second.rect = rit->second;
+  std::vector<EquipotentialNet> owned_nets;
+  const std::vector<EquipotentialNet>* nets_ptr = precomputed_nets;
+  if (!nets_ptr) {
+    std::unordered_map<Id, Conn> sub_conns;
+    sub_conns.reserve(valid_conn_count);
+    for (std::size_t ti = 0; ti < sorted_ids.size(); ++ti) {
+      if (!covered[ti]) {
+        const Id cid = sorted_ids[ti];
+        sub_conns.emplace(cid, conns.at(cid));
+      }
     }
+    owned_nets =
+        BuildEquipotentialNets(blocks, sub_conns, hints, edge_hints, cfg);
+    nets_ptr = &owned_nets;
   }
-
-  const std::vector<EquipotentialNet> nets =
-      BuildEquipotentialNets(placed_blocks, sub_conns, hints, edge_hints, cfg);
-
-  SpatialGridIndex grid_index(256.0);
-  for (const auto& kv : final_rects) {
-    grid_index.Insert(kv.first, kv.second);
-  }
+  const std::vector<EquipotentialNet>& nets = *nets_ptr;
 
   Rect global_bbox{};
   bool has_bbox = false;
@@ -1029,13 +1313,24 @@ void RouteElectricalNetsAndValidate(
                 cfg.grid_snap > 0.0 ? cfg.grid_snap : 5.0});
   const double track_step = std::max(8.0, cfg.wire_channel_step);
 
-  std::unordered_set<Id> covered_conns;
+  routes_out->reserve(routes_out->size() + valid_conn_count);
+  std::vector<Id> active_conns;
+  std::vector<Point> pts_buf;
+  pts_buf.reserve(6);
   std::size_t top_rail_idx = 0;
   std::size_t bot_rail_idx = 0;
 
   for (const EquipotentialNet& net : nets) {
+    active_conns.clear();
     for (Id cid : net.conn_ids) {
-      covered_conns.insert(cid);
+      const std::ptrdiff_t slot = target_slot(cid);
+      if (slot >= 0 && !covered[static_cast<std::size_t>(slot)]) {
+        active_conns.push_back(cid);
+        covered[static_cast<std::size_t>(slot)] = 1;
+      }
+    }
+    if (active_conns.empty()) {
+      continue;
     }
 
     if (net.is_rail) {
@@ -1044,15 +1339,16 @@ void RouteElectricalNetsAndValidate(
       double sum_y = 0.0;
       std::size_t valid_terms = 0;
       for (const TerminalRef& tr : net.terminals) {
-        const auto bit = placed_blocks.find(tr.block_id);
-        if (bit == placed_blocks.end()) {
+        const auto bit = blocks.find(tr.block_id);
+        const auto rit = final_rects.find(tr.block_id);
+        if (bit == blocks.end() || rit == final_rects.end()) {
           continue;
         }
         const Pin* pin = FindPinPtr(bit->second, tr.pin_id);
         if (!pin) {
           continue;
         }
-        const Point pt = PinPosition(bit->second.rect, *pin);
+        const Point pt = PinPosition(rit->second, *pin);
         min_x = std::min(min_x, pt.x);
         max_x = std::max(max_x, pt.x);
         sum_y += pt.y;
@@ -1062,7 +1358,7 @@ void RouteElectricalNetsAndValidate(
       if (net.terminals.size() > kMaxSteinerTerminals ||
           phys_block_count > cfg.ladder_max_blocks || !has_bbox ||
           valid_terms == 0 || (max_x - min_x) > 4000.0) {
-        fallback_set->insert(net.conn_ids.begin(), net.conn_ids.end());
+        fallback_set->insert(active_conns.begin(), active_conns.end());
         continue;
       }
 
@@ -1083,26 +1379,73 @@ void RouteElectricalNetsAndValidate(
                                                      : bot_rail_idx++);
       const double raw_bus_y = place_top ? (global_bbox.t - bus_offset)
                                          : (global_bbox.b + bus_offset);
-      const double bus_y = SnapValOutward(raw_bus_y, cfg.grid_snap, place_top);
+      double bus_y = SnapValOutward(raw_bus_y, cfg.grid_snap, place_top);
+      if (!place_top) {
+        double max_other_b = std::numeric_limits<double>::lowest();
+        double min_gnd_t = std::numeric_limits<double>::max();
+        bool has_other = false;
+        bool has_gnd = false;
+        for (const TerminalRef& tr : net.terminals) {
+          const auto rit = final_rects.find(tr.block_id);
+          if (rit == final_rects.end()) {
+            continue;
+          }
+          const auto hit = hints.find(tr.block_id);
+          const bool is_gnd =
+              (hit != hints.end() &&
+               hit->second.electrical_role == ElectricalRole::kGroundRef);
+          const double tpad =
+              (hit != hints.end()) ? hit->second.label_top_pad : 0.0;
+          const double bpad =
+              (hit != hints.end()) ? hit->second.label_bottom_pad : 0.0;
+          if (is_gnd) {
+            min_gnd_t = std::min(min_gnd_t, rit->second.t - tpad);
+            has_gnd = true;
+          } else {
+            max_other_b = std::max(max_other_b, rit->second.b + bpad);
+            has_other = true;
+          }
+        }
+        const double corridor_lo = max_other_b + stub_dist;
+        const double corridor_hi = min_gnd_t - stub_dist;
+        if (has_gnd && has_other && corridor_lo <= corridor_hi) {
+          const double inner_raw = 0.5 * (corridor_lo + corridor_hi);
+          const double inner_y =
+              std::clamp(SnapVal(inner_raw, cfg.grid_snap), corridor_lo,
+                         corridor_hi);
+          const Rect bus_band{min_x - stub_dist, inner_y - obs_buf,
+                              max_x + stub_dist, inner_y + obs_buf};
+          const bool clear = grid_index.ForEachCandidate(
+              bus_band, [&](std::size_t oi) {
+                return !Crosses({bus_band.l, inner_y}, {bus_band.r, inner_y},
+                                grid_index.rects[oi].Pad(obs_buf));
+              });
+          if (clear) {
+            bus_y = inner_y;
+          }
+        }
+      }
 
-      for (Id cid : net.conn_ids) {
-        const Conn& c = sub_conns.at(cid);
-        const Block& sb = placed_blocks.at(c.src);
-        const Block& db = placed_blocks.at(c.dst);
+      for (Id cid : active_conns) {
+        const Conn& c = conns.at(cid);
+        const Block& sb = blocks.at(c.src);
+        const Block& db = blocks.at(c.dst);
+        const Rect& sr = final_rects.at(c.src);
+        const Rect& dr = final_rects.at(c.dst);
         const Pin* sp = FindPinPtr(sb, c.sp);
         const Pin* dp = FindPinPtr(db, c.dp);
         if (!sp || !dp) {
           fallback_set->insert(cid);
           continue;
         }
-        const Point a = PinPosition(sb.rect, *sp);
-        const Point b = PinPosition(db.rect, *dp);
+        const Point a = PinPosition(sr, *sp);
+        const Point b = PinPosition(dr, *dp);
         const Point a_exit = StepFromPin(a, PrimaryPinDir(sp->dirs), stub_dist);
         const Point b_exit = StepFromPin(b, PrimaryPinDir(dp->dirs), stub_dist);
         std::vector<Point> pts = {
             a, a_exit, {a_exit.x, bus_y}, {b_exit.x, bus_y}, b_exit, b};
-        if (ValidateAndSimplifyElectricalRoute(grid_index, placed_blocks,
-                                               final_rects, c, obs_buf, &pts)) {
+        if (ValidateAndSimplifyElectricalRoute(grid_index, blocks, c, obs_buf,
+                                               &pts)) {
           routes_out->emplace_back(cid, std::move(pts));
         } else {
           fallback_set->insert(cid);
@@ -1113,22 +1456,23 @@ void RouteElectricalNetsAndValidate(
 
     if (net.terminals.size() >= 3) {
       if (net.terminals.size() > kMaxSteinerTerminals) {
-        fallback_set->insert(net.conn_ids.begin(), net.conn_ids.end());
+        fallback_set->insert(active_conns.begin(), active_conns.end());
         continue;
       }
       std::vector<Point> anchors;
       anchors.reserve(net.terminals.size());
       std::map<TerminalRef, Point> anchor_map;
       for (const TerminalRef& tr : net.terminals) {
-        const auto bit = placed_blocks.find(tr.block_id);
-        if (bit == placed_blocks.end()) {
+        const auto bit = blocks.find(tr.block_id);
+        const auto rit = final_rects.find(tr.block_id);
+        if (bit == blocks.end() || rit == final_rects.end()) {
           continue;
         }
         const Pin* pin = FindPinPtr(bit->second, tr.pin_id);
         if (!pin) {
           continue;
         }
-        const Point pt = PinPosition(bit->second.rect, *pin);
+        const Point pt = PinPosition(rit->second, *pin);
         const Point anc =
             QuantizePoint(StepFromPin(pt, PrimaryPinDir(pin->dirs), stub_dist));
         anchor_map.emplace(tr, anc);
@@ -1138,7 +1482,7 @@ void RouteElectricalNetsAndValidate(
       const SteinerTreeResult steiner =
           BuildHvwRsmtWithStaggeredT(anchors, cfg.grid_snap);
       if (steiner.segments.empty()) {
-        fallback_set->insert(net.conn_ids.begin(), net.conn_ids.end());
+        fallback_set->insert(active_conns.begin(), active_conns.end());
         continue;
       }
       std::vector<RawSegment> raw_segs;
@@ -1148,10 +1492,12 @@ void RouteElectricalNetsAndValidate(
       }
       const PlanarOrthoGraph tree_graph = PlanarizeSegments(raw_segs, anchors);
 
-      for (Id cid : net.conn_ids) {
-        const Conn& c = sub_conns.at(cid);
-        const Block& sb = placed_blocks.at(c.src);
-        const Block& db = placed_blocks.at(c.dst);
+      for (Id cid : active_conns) {
+        const Conn& c = conns.at(cid);
+        const Block& sb = blocks.at(c.src);
+        const Block& db = blocks.at(c.dst);
+        const Rect& sr = final_rects.at(c.src);
+        const Rect& dr = final_rects.at(c.dst);
         const Pin* sp = FindPinPtr(sb, c.sp);
         const Pin* dp = FindPinPtr(db, c.dp);
         const auto ait = anchor_map.find({c.src, c.sp});
@@ -1167,16 +1513,16 @@ void RouteElectricalNetsAndValidate(
           fallback_set->insert(cid);
           continue;
         }
-        const Point pin_a = PinPosition(sb.rect, *sp);
-        const Point pin_b = PinPosition(db.rect, *dp);
+        const Point pin_a = PinPosition(sr, *sp);
+        const Point pin_b = PinPosition(dr, *dp);
         const Point a_exit =
             StepFromPin(pin_a, PrimaryPinDir(sp->dirs), stub_dist);
         const Point b_exit =
             StepFromPin(pin_b, PrimaryPinDir(dp->dirs), stub_dist);
         std::vector<Point> pts =
             StitchPinToSteinerSpine(pin_a, a_exit, spine, b_exit, pin_b);
-        if (ValidateAndSimplifyElectricalRoute(grid_index, placed_blocks,
-                                               final_rects, c, obs_buf, &pts)) {
+        if (ValidateAndSimplifyElectricalRoute(grid_index, blocks, c, obs_buf,
+                                               &pts)) {
           routes_out->emplace_back(cid, std::move(pts));
         } else {
           fallback_set->insert(cid);
@@ -1185,52 +1531,58 @@ void RouteElectricalNetsAndValidate(
       continue;
     }
 
-    // 2-terminal non-rail physical net: try clean stub-aware L/Z routes.
-    for (Id cid : net.conn_ids) {
-      const Conn& c = sub_conns.at(cid);
-      const Block& sb = placed_blocks.at(c.src);
-      const Block& db = placed_blocks.at(c.dst);
-      const Pin* sp = FindPinPtr(sb, c.sp);
-      const Pin* dp = FindPinPtr(db, c.dp);
-      if (!sp || !dp) {
+    // 2-terminal non-rail physical net: try clean direct / L / Z routes reusing a
+    // single PreparedRouteContext and point buffer per connection.
+    for (Id cid : active_conns) {
+      const Conn& c = conns.at(cid);
+      const PreparedRouteContext ctx =
+          PrepareRouteContext(grid_index, blocks, c, obs_buf);
+      if (!ctx.valid) {
         fallback_set->insert(cid);
         continue;
       }
-      const Point a = PinPosition(sb.rect, *sp);
-      const Point b = PinPosition(db.rect, *dp);
-      const unsigned sd = PrimaryPinDir(sp->dirs);
-      const unsigned dd = PrimaryPinDir(dp->dirs);
+      const Point a = ctx.a;
+      const Point b = ctx.b;
+      const unsigned sd = PrimaryPinDir(ctx.src_dirs);
+      const unsigned dd = PrimaryPinDir(ctx.dst_dirs);
       const Point a_exit = StepFromPin(a, sd, stub_dist);
       const Point b_exit = StepFromPin(b, dd, stub_dist);
 
-      std::vector<std::vector<Point>> candidates;
-      if (a.y == b.y && ((sd == kRight && dd == kLeft && b.x > a.x) ||
-                         (sd == kLeft && dd == kRight && b.x < a.x))) {
-        candidates.push_back({a, b});
-      }
-      if (a.x == b.x && ((sd == kDown && dd == kUp && b.y > a.y) ||
-                         (sd == kUp && dd == kDown && b.y < a.y))) {
-        candidates.push_back({a, b});
-      }
-      candidates.push_back({a, a_exit, {b_exit.x, a_exit.y}, b_exit, b});
-      candidates.push_back({a, a_exit, {a_exit.x, b_exit.y}, b_exit, b});
-      if ((sd & (kLeft | kRight)) && (dd & (kLeft | kRight))) {
-        const double mid_x = 0.5 * (a_exit.x + b_exit.x);
-        candidates.push_back(
-            {a, a_exit, {mid_x, a_exit.y}, {mid_x, b_exit.y}, b_exit, b});
-      } else if ((sd & (kUp | kDown)) && (dd & (kUp | kDown))) {
-        const double mid_y = 0.5 * (a_exit.y + b_exit.y);
-        candidates.push_back(
-            {a, a_exit, {a_exit.x, mid_y}, {b_exit.x, mid_y}, b_exit, b});
-      }
+      auto try_pts = [&](std::initializer_list<Point> list) -> bool {
+        pts_buf.assign(list);
+        if (ValidateAndSimplifyPreparedRoute(grid_index, ctx, obs_buf,
+                                             &pts_buf)) {
+          routes_out->emplace_back(cid, pts_buf);
+          return true;
+        }
+        return false;
+      };
 
       bool accepted = false;
-      for (std::vector<Point> pts : candidates) {
-        if (ValidateAndSimplifyElectricalRoute(grid_index, placed_blocks,
-                                               final_rects, c, obs_buf, &pts)) {
-          routes_out->emplace_back(cid, std::move(pts));
-          accepted = true;
-          break;
+      if (a.y == b.y && ((sd == kRight && dd == kLeft && b.x > a.x) ||
+                         (sd == kLeft && dd == kRight && b.x < a.x))) {
+        accepted = try_pts({a, b});
+      }
+      if (!accepted && a.x == b.x &&
+          ((sd == kDown && dd == kUp && b.y > a.y) ||
+           (sd == kUp && dd == kDown && b.y < a.y))) {
+        accepted = try_pts({a, b});
+      }
+      if (!accepted &&
+          !IsSegmentExternallyBlocked(grid_index, ctx, obs_buf, a, a_exit) &&
+          !IsSegmentExternallyBlocked(grid_index, ctx, obs_buf, b_exit, b)) {
+        accepted = try_pts({a, a_exit, {b_exit.x, a_exit.y}, b_exit, b});
+        if (!accepted) {
+          accepted = try_pts({a, a_exit, {a_exit.x, b_exit.y}, b_exit, b});
+        }
+        if (!accepted && (sd & (kLeft | kRight)) && (dd & (kLeft | kRight))) {
+          const double mid_x = 0.5 * (a_exit.x + b_exit.x);
+          accepted = try_pts(
+              {a, a_exit, {mid_x, a_exit.y}, {mid_x, b_exit.y}, b_exit, b});
+        } else if (!accepted && (sd & (kUp | kDown)) && (dd & (kUp | kDown))) {
+          const double mid_y = 0.5 * (a_exit.y + b_exit.y);
+          accepted = try_pts(
+              {a, a_exit, {a_exit.x, mid_y}, {b_exit.x, mid_y}, b_exit, b});
         }
       }
       if (!accepted) {
@@ -1239,9 +1591,1793 @@ void RouteElectricalNetsAndValidate(
     }
   }
 
-  for (Id cid : target_conn_ids) {
-    if (!covered_conns.count(cid)) {
-      fallback_set->insert(cid);
+  for (std::size_t ti = 0; ti < sorted_ids.size(); ++ti) {
+    if (!covered[ti]) {
+      fallback_set->insert(sorted_ids[ti]);
+    }
+  }
+}
+
+std::vector<Pin> ApplyPhysicalPose(const std::vector<Pin>& pins,
+                                   bool orig_flipped, int orig_qt,
+                                   bool target_flipped, int target_qt) {
+  const int norm_orig = ((orig_qt % 4) + 4) % 4;
+  const int norm_target = ((target_qt % 4) + 4) % 4;
+  if (orig_flipped == target_flipped && norm_orig == norm_target) {
+    return pins;
+  }
+  std::vector<Pin> cur = pins;
+  // Undo original orientation: invert clockwise turns, then undo flip.
+  const int undo_cw = (4 - norm_orig) % 4;
+  for (int t = 0; t < undo_cw; ++t) {
+    cur = TransformPhysicalBlockPins(cur, /*clockwise=*/true, false);
+  }
+  if (orig_flipped) {
+    cur = TransformPhysicalBlockPins(cur, false, /*flip_horizontal=*/true);
+  }
+  // Apply target flip, then clockwise turns.
+  if (target_flipped) {
+    cur = TransformPhysicalBlockPins(cur, false, /*flip_horizontal=*/true);
+  }
+  for (int t = 0; t < norm_target; ++t) {
+    cur = TransformPhysicalBlockPins(cur, /*clockwise=*/true, false);
+  }
+  return cur;
+}
+
+// Fast O(N log N) scanline 2D overlap removal (VPSC-style horizontal/vertical
+// separation projection) accounting for label pads and obstacle clearance.
+void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
+                          const std::unordered_map<Id, BlockLayoutHint>& hints,
+                          const LayoutConfig& cfg) {
+  if (!placed_blocks || placed_blocks->size() <= 1) {
+    return;
+  }
+  const std::size_t n = placed_blocks->size();
+  const double obs_buf = std::max(0.0, cfg.obstacle_buffer);
+  const double pad_gap = std::max({2.0 * obs_buf + 4.0,
+                                   cfg.corridor_end_clearance + obs_buf + 4.0,
+                                   cfg.grid_snap > 0.0 ? 2.0 * cfg.grid_snap : 8.0,
+                                   12.0});
+  const double half_gap = 0.5 * pad_gap;
+
+  struct NodeBox {
+    Id id = 0;
+    double cx = 0.0;
+    double cy = 0.0;
+    double w = 0.0;
+    double h = 0.0;
+    double l_ext = 0.0;
+    double r_ext = 0.0;
+    double t_ext = 0.0;
+    double b_ext = 0.0;
+
+    double Pl() const { return cx - 0.5 * w - l_ext; }
+    double Pr() const { return cx + 0.5 * w + r_ext; }
+    double Pt() const { return cy - 0.5 * h - t_ext; }
+    double Pb() const { return cy + 0.5 * h + b_ext; }
+  };
+
+  std::vector<NodeBox> boxes(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    const Id bid = (*placed_blocks)[i].first;
+    const Rect& r = (*placed_blocks)[i].second;
+    const auto hit = hints.find(bid);
+    const BlockLayoutHint h_val =
+        (hit != hints.end()) ? hit->second : BlockLayoutHint{};
+    NodeBox& nb = boxes[i];
+    nb.id = bid;
+    nb.w = std::max(1.0, r.r - r.l);
+    nb.h = std::max(1.0, r.b - r.t);
+    nb.cx = std::isfinite(r.l) && std::isfinite(r.r) ? 0.5 * (r.l + r.r) : 0.0;
+    nb.cy = std::isfinite(r.t) && std::isfinite(r.b) ? 0.5 * (r.t + r.b) : 0.0;
+    nb.l_ext = std::max(0.0, h_val.label_left_pad) + half_gap;
+    nb.r_ext = std::max(0.0, h_val.label_right_pad) + half_gap;
+    nb.t_ext = std::max(0.0, h_val.label_top_pad) + half_gap;
+    nb.b_ext = std::max(0.0, h_val.label_bottom_pad) + half_gap;
+  }
+
+  std::vector<std::size_t> order(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    order[i] = i;
+  }
+
+  auto sweep_x = [&]() -> bool {
+    bool moved = false;
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+      const double la = boxes[a].Pl();
+      const double lb = boxes[b].Pl();
+      if (OrderedDoubleLess(la, lb)) {
+        return true;
+      }
+      if (OrderedDoubleLess(lb, la)) {
+        return false;
+      }
+      return boxes[a].id < boxes[b].id;
+    });
+
+    // Active indices sorted by bottom edge (Pb) for O(log N) Y-window lookup.
+    struct RightEv {
+      double right = 0.0;
+      std::size_t idx = 0;
+      bool operator>(const RightEv& o) const {
+        if (OrderedDoubleLess(o.right, right)) {
+          return true;
+        }
+        if (OrderedDoubleLess(right, o.right)) {
+          return false;
+        }
+        return idx > o.idx;
+      }
+    };
+    std::priority_queue<RightEv, std::vector<RightEv>, std::greater<RightEv>>
+        expire;
+    std::vector<std::pair<double, std::size_t>> active_by_top;
+    active_by_top.reserve(256);
+    std::vector<bool> is_active(n, false);
+
+    for (std::size_t u : order) {
+      const double ul = boxes[u].Pl();
+      while (!expire.empty() && expire.top().right <= ul + 1e-6) {
+        const std::size_t v = expire.top().idx;
+        expire.pop();
+        if (is_active[v]) {
+          const std::pair<double, std::size_t> key{boxes[v].Pt(), v};
+          const auto eit =
+              std::lower_bound(active_by_top.begin(), active_by_top.end(), key);
+          if (eit != active_by_top.end() && *eit == key) {
+            active_by_top.erase(eit);
+          }
+          is_active[v] = false;
+        }
+      }
+      const double ut = boxes[u].Pt();
+      const double ub = boxes[u].Pb();
+      auto it = std::lower_bound(active_by_top.begin(), active_by_top.end(),
+                                 std::make_pair(ub - 1e-6, std::size_t{0}));
+      std::size_t checked = 0;
+      double min_new_pl = ul;
+      while (it != active_by_top.begin() && checked < 24) {
+        --it;
+        ++checked;
+        const std::size_t v = it->second;
+        if (boxes[v].Pb() > ut + 1e-6 && boxes[v].Pt() < ub - 1e-6) {
+          const double req_pl = boxes[v].Pr() + 0.5;
+          if (req_pl > min_new_pl) {
+            min_new_pl = req_pl;
+          }
+        }
+      }
+      if (min_new_pl > ul + 1e-6) {
+        boxes[u].cx += (min_new_pl - ul);
+        moved = true;
+      }
+      const std::pair<double, std::size_t> u_key{boxes[u].Pt(), u};
+      active_by_top.insert(
+          std::lower_bound(active_by_top.begin(), active_by_top.end(), u_key),
+          u_key);
+      is_active[u] = true;
+      expire.push({boxes[u].Pr(), u});
+    }
+    return moved;
+  };
+
+  auto sweep_y = [&]() -> bool {
+    bool moved = false;
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+      const double ta = boxes[a].Pt();
+      const double tb = boxes[b].Pt();
+      if (OrderedDoubleLess(ta, tb)) {
+        return true;
+      }
+      if (OrderedDoubleLess(tb, ta)) {
+        return false;
+      }
+      return boxes[a].id < boxes[b].id;
+    });
+
+    struct BotEv {
+      double bot = 0.0;
+      std::size_t idx = 0;
+      bool operator>(const BotEv& o) const {
+        if (OrderedDoubleLess(o.bot, bot)) {
+          return true;
+        }
+        if (OrderedDoubleLess(bot, o.bot)) {
+          return false;
+        }
+        return idx > o.idx;
+      }
+    };
+    std::priority_queue<BotEv, std::vector<BotEv>, std::greater<BotEv>> expire;
+    std::vector<std::pair<double, std::size_t>> active_by_left;
+    active_by_left.reserve(256);
+    std::vector<bool> is_active(n, false);
+
+    for (std::size_t u : order) {
+      const double ut = boxes[u].Pt();
+      while (!expire.empty() && expire.top().bot <= ut + 1e-6) {
+        const std::size_t v = expire.top().idx;
+        expire.pop();
+        if (is_active[v]) {
+          const std::pair<double, std::size_t> key{boxes[v].Pl(), v};
+          const auto eit = std::lower_bound(active_by_left.begin(),
+                                            active_by_left.end(), key);
+          if (eit != active_by_left.end() && *eit == key) {
+            active_by_left.erase(eit);
+          }
+          is_active[v] = false;
+        }
+      }
+      const double ul = boxes[u].Pl();
+      const double ur = boxes[u].Pr();
+      auto it = std::lower_bound(active_by_left.begin(), active_by_left.end(),
+                                 std::make_pair(ur - 1e-6, std::size_t{0}));
+      std::size_t checked = 0;
+      double min_new_pt = ut;
+      while (it != active_by_left.begin() && checked < 24) {
+        --it;
+        ++checked;
+        const std::size_t v = it->second;
+        if (boxes[v].Pr() > ul + 1e-6 && boxes[v].Pl() < ur - 1e-6) {
+          const double req_pt = boxes[v].Pb() + 0.5;
+          if (req_pt > min_new_pt) {
+            min_new_pt = req_pt;
+          }
+        }
+      }
+      if (min_new_pt > ut + 1e-6) {
+        boxes[u].cy += (min_new_pt - ut);
+        moved = true;
+      }
+      const std::pair<double, std::size_t> u_key{boxes[u].Pl(), u};
+      active_by_left.insert(
+          std::lower_bound(active_by_left.begin(), active_by_left.end(), u_key),
+          u_key);
+      is_active[u] = true;
+      expire.push({boxes[u].Pb(), u});
+    }
+    return moved;
+  };
+
+  for (int pass = 0; pass < 8; ++pass) {
+    const bool mx = sweep_x();
+    const bool my = sweep_y();
+    if (!mx && !my) {
+      break;
+    }
+  }
+
+  for (std::size_t i = 0; i < n; ++i) {
+    double nl = SnapVal(boxes[i].cx - 0.5 * boxes[i].w, cfg.grid_snap);
+    double nt = SnapVal(boxes[i].cy - 0.5 * boxes[i].h, cfg.grid_snap);
+    if (!std::isfinite(nl)) {
+      nl = 0.0;
+    }
+    if (!std::isfinite(nt)) {
+      nt = 0.0;
+    }
+    (*placed_blocks)[i].second = {nl, nt, nl + boxes[i].w, nt + boxes[i].h};
+  }
+
+  // Exact O(N log N) sweep verification: if any pairwise overlap survives
+  // grid snapping or tall-block window truncation, push right deterministically.
+  auto rect_of = [&](std::size_t idx) -> const Rect& {
+    return (*placed_blocks)[idx].second;
+  };
+  for (int guard_pass = 0; guard_pass < 4; ++guard_pass) {
+    bool any_overlap = false;
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+      const double la = rect_of(a).l;
+      const double lb = rect_of(b).l;
+      if (OrderedDoubleLess(la, lb)) {
+        return true;
+      }
+      if (OrderedDoubleLess(lb, la)) {
+        return false;
+      }
+      return (*placed_blocks)[a].first < (*placed_blocks)[b].first;
+    });
+    struct ExpEv {
+      double r = 0.0;
+      std::size_t idx = 0;
+      bool operator>(const ExpEv& o) const {
+        if (OrderedDoubleLess(o.r, r)) {
+          return true;
+        }
+        if (OrderedDoubleLess(r, o.r)) {
+          return false;
+        }
+        return idx > o.idx;
+      }
+    };
+    std::priority_queue<ExpEv, std::vector<ExpEv>, std::greater<ExpEv>> exp_q;
+    std::vector<std::size_t> active;
+    for (std::size_t u : order) {
+      Rect& ru = (*placed_blocks)[u].second;
+      while (!exp_q.empty() && exp_q.top().r < ru.l - 1e-6) {
+        const std::size_t rem = exp_q.top().idx;
+        exp_q.pop();
+        auto ait = std::find(active.begin(), active.end(), rem);
+        if (ait != active.end()) {
+          *ait = active.back();
+          active.pop_back();
+        }
+      }
+      double req_l = ru.l;
+      for (std::size_t v : active) {
+        const Rect& rv = rect_of(v);
+        if (rv.l <= req_l + (ru.r - ru.l) + 1e-6 &&
+            req_l <= rv.r + pad_gap - 1e-6 && rv.t <= ru.b + 1e-6 &&
+            ru.t <= rv.b + 1e-6) {
+          req_l = std::max(req_l, rv.r + pad_gap);
+        }
+      }
+      if (req_l > ru.l + 1e-6) {
+        any_overlap = true;
+        const double w = ru.r - ru.l;
+        const double nl =
+            (cfg.grid_snap > 0.0)
+                ? std::ceil(req_l / cfg.grid_snap) * cfg.grid_snap
+                : req_l;
+        ru.l = nl;
+        ru.r = nl + w;
+      }
+      active.push_back(u);
+      exp_q.push({ru.r + pad_gap, u});
+    }
+    if (!any_overlap) {
+      break;
+    }
+  }
+}
+
+// Track A: Power Electronics Ladder / Spine Alignment.
+bool TryPlaceLadderTrackA(
+    const std::vector<Id>& movable_ids,
+    const std::unordered_map<Id, Block>& blocks,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::vector<EquipotentialNet>& nets, const LayoutConfig& cfg,
+    const std::vector<Rect>& locked_rects, Rect orig_bbox, bool has_orig_bbox,
+    std::vector<std::pair<Id, Rect>>* placed_blocks_out) {
+  if (movable_ids.size() < 3 || movable_ids.size() > cfg.ladder_max_blocks) {
+    return false;
+  }
+
+  auto get_hint = [&](Id bid) -> BlockLayoutHint {
+    const auto it = hints.find(bid);
+    return (it != hints.end()) ? it->second : BlockLayoutHint{};
+  };
+
+  std::unordered_map<Id, std::size_t> id_to_idx;
+  id_to_idx.reserve(movable_ids.size());
+  for (std::size_t i = 0; i < movable_ids.size(); ++i) {
+    id_to_idx.emplace(movable_ids[i], i);
+  }
+
+  // Locate return / ground rail net.
+  std::size_t return_rail_idx = nets.size();
+  std::size_t best_rail_size = 0;
+  for (std::size_t ni = 0; ni < nets.size(); ++ni) {
+    if (!nets[ni].is_rail) {
+      continue;
+    }
+    if (nets[ni].is_ground_rail) {
+      return_rail_idx = ni;
+      break;
+    }
+    if (!nets[ni].is_power_rail &&
+        nets[ni].terminals.size() > best_rail_size) {
+      best_rail_size = nets[ni].terminals.size();
+      return_rail_idx = ni;
+    }
+  }
+  if (return_rail_idx >= nets.size()) {
+    return false;
+  }
+
+  const std::size_t n = movable_ids.size();
+  std::vector<bool> touches_return(n, false);
+  std::vector<bool> touches_power(n, false);
+  std::vector<bool> is_rail_ref(n, false);
+  std::vector<bool> is_source_blk(n, false);
+  for (std::size_t i = 0; i < n; ++i) {
+    const BlockLayoutHint h = get_hint(movable_ids[i]);
+    if (h.electrical_role == ElectricalRole::kIsolationBarrier) {
+      return false;  // Isolation multi-island topologies belong to Track B.
+    }
+    if (h.electrical_role == ElectricalRole::kGroundRef ||
+        h.electrical_role == ElectricalRole::kPowerRail) {
+      is_rail_ref[i] = true;
+    }
+    if (h.electrical_role == ElectricalRole::kSource) {
+      is_source_blk[i] = true;
+    }
+  }
+
+  std::vector<std::vector<std::size_t>> blk_nonrail_nets(n);
+  std::vector<std::vector<std::size_t>> net_blks(nets.size());
+  for (std::size_t ni = 0; ni < nets.size(); ++ni) {
+    std::vector<std::size_t> seen_b;
+    for (const TerminalRef& tr : nets[ni].terminals) {
+      const auto it = id_to_idx.find(tr.block_id);
+      if (it == id_to_idx.end()) {
+        continue;
+      }
+      seen_b.push_back(it->second);
+    }
+    std::sort(seen_b.begin(), seen_b.end());
+    seen_b.erase(std::unique(seen_b.begin(), seen_b.end()), seen_b.end());
+    net_blks[ni] = seen_b;
+    if (ni == return_rail_idx) {
+      for (std::size_t b : seen_b) {
+        touches_return[b] = true;
+      }
+    } else if (nets[ni].is_power_rail) {
+      for (std::size_t b : seen_b) {
+        touches_power[b] = true;
+      }
+    } else if (!nets[ni].is_rail) {
+      for (std::size_t b : seen_b) {
+        blk_nonrail_nets[b].push_back(ni);
+      }
+    }
+  }
+
+  // Symmetric bridges (e.g., H-bridge with >= 2 non-source switches tying to an
+  // explicit power rail) should use Track B so bridge arms separate cleanly.
+  std::size_t power_bridge_cnt = 0;
+  for (std::size_t i = 0; i < n; ++i) {
+    if (touches_power[i] && !is_source_blk[i] && !is_rail_ref[i]) {
+      ++power_bridge_cnt;
+    }
+  }
+  if (power_bridge_cnt >= 2) {
+    return false;
+  }
+
+  // Shunt candidates: non-source, non-rail-ref blocks with 1 non-rail net and
+  // touching the return rail.
+  std::vector<bool> is_shunt(n, false);
+  std::size_t shunt_cnt = 0;
+  for (std::size_t i = 0; i < n; ++i) {
+    if (!is_source_blk[i] && !is_rail_ref[i] && touches_return[i] &&
+        blk_nonrail_nets[i].size() == 1) {
+      is_shunt[i] = true;
+      ++shunt_cnt;
+    }
+  }
+  if (shunt_cnt == 0) {
+    return false;
+  }
+
+  // Build adjacency among series spine candidates (non-shunt, non-rail-ref).
+  std::vector<std::vector<std::size_t>> spine_adj(n);
+  for (std::size_t ni = 0; ni < nets.size(); ++ni) {
+    if (nets[ni].is_rail) {
+      continue;
+    }
+    const auto& members = net_blks[ni];
+    for (std::size_t a = 0; a < members.size(); ++a) {
+      const std::size_t u = members[a];
+      if (is_shunt[u] || is_rail_ref[u]) {
+        continue;
+      }
+      for (std::size_t b = a + 1; b < members.size(); ++b) {
+        const std::size_t v = members[b];
+        if (is_shunt[v] || is_rail_ref[v]) {
+          continue;
+        }
+        spine_adj[u].push_back(v);
+        spine_adj[v].push_back(u);
+      }
+    }
+  }
+  for (auto& nbrs : spine_adj) {
+    std::sort(nbrs.begin(), nbrs.end());
+    nbrs.erase(std::unique(nbrs.begin(), nbrs.end()), nbrs.end());
+  }
+
+  // Extract longest simple path from kSource (if present) or across leaves.
+  std::vector<std::size_t> seeds;
+  for (std::size_t i = 0; i < n; ++i) {
+    if (is_source_blk[i]) {
+      seeds.push_back(i);
+    }
+  }
+  if (seeds.empty()) {
+    for (std::size_t i = 0; i < n; ++i) {
+      if (!is_shunt[i] && !is_rail_ref[i] && spine_adj[i].size() == 1) {
+        seeds.push_back(i);
+      }
+    }
+  }
+  if (seeds.empty()) {
+    for (std::size_t i = 0; i < n; ++i) {
+      if (!is_shunt[i] && !is_rail_ref[i] && !spine_adj[i].empty()) {
+        seeds.push_back(i);
+      }
+    }
+  }
+  if (seeds.empty()) {
+    return false;
+  }
+
+  std::vector<std::size_t> best_spine;
+  std::vector<std::size_t> cur_path;
+  std::vector<bool> on_path(n, false);
+  std::size_t dfs_steps = 0;
+  constexpr std::size_t kMaxDfsSteps = 8000;
+
+  auto dfs_longest = [&](auto& self, std::size_t u) -> void {
+    if (++dfs_steps > kMaxDfsSteps) {
+      return;
+    }
+    on_path[u] = true;
+    cur_path.push_back(u);
+    if (cur_path.size() > best_spine.size()) {
+      best_spine = cur_path;
+    }
+    for (std::size_t v : spine_adj[u]) {
+      if (!on_path[v]) {
+        self(self, v);
+      }
+    }
+    cur_path.pop_back();
+    on_path[u] = false;
+  };
+
+  for (std::size_t s : seeds) {
+    dfs_longest(dfs_longest, s);
+    if (dfs_steps > kMaxDfsSteps) {
+      break;
+    }
+  }
+  if (best_spine.size() < 2) {
+    return false;
+  }
+
+  // Map consecutive spine edges to shared non-rail net indices, plus optional
+  // head/tail output nets.
+  const std::size_t m = best_spine.size();
+  std::vector<bool> in_spine(n, false);
+  for (std::size_t b : best_spine) {
+    in_spine[b] = true;
+  }
+
+  auto find_shared_net = [&](std::size_t u, std::size_t v) -> std::size_t {
+    for (std::size_t nu : blk_nonrail_nets[u]) {
+      for (std::size_t nv : blk_nonrail_nets[v]) {
+        if (nu == nv) {
+          return nu;
+        }
+      }
+    }
+    return nets.size();
+  };
+
+  std::unordered_map<std::size_t, std::size_t> net_to_slot;
+  for (std::size_t i = 0; i + 1 < m; ++i) {
+    const std::size_t snet = find_shared_net(best_spine[i], best_spine[i + 1]);
+    if (snet < nets.size()) {
+      net_to_slot[snet] = i;  // Gap right of spine_blocks[i].
+    }
+  }
+  // Tail output net attached to best_spine.back() (e.g. Boost output rail).
+  for (std::size_t nu : blk_nonrail_nets[best_spine.back()]) {
+    if (!net_to_slot.count(nu)) {
+      net_to_slot[nu] = m - 1;  // Output slot right of spine_blocks.back().
+    }
+  }
+  // Head net on best_spine.front() if distinct from spine edges.
+  for (std::size_t nu : blk_nonrail_nets[best_spine.front()]) {
+    if (!net_to_slot.count(nu)) {
+      net_to_slot[nu] = 0;
+    }
+  }
+
+  std::vector<std::vector<std::size_t>> slot_shunts(m);
+  std::size_t attached_shunt_cnt = 0;
+  for (std::size_t i = 0; i < n; ++i) {
+    if (!is_shunt[i] || blk_nonrail_nets[i].empty()) {
+      continue;
+    }
+    const auto sit = net_to_slot.find(blk_nonrail_nets[i][0]);
+    if (sit != net_to_slot.end()) {
+      slot_shunts[sit->second].push_back(i);
+      ++attached_shunt_cnt;
+    }
+  }
+  if (attached_shunt_cnt == 0) {
+    return false;
+  }
+
+  // Coverage gate: at least 65% of movable blocks must belong to spine +
+  // attached shunts + rail references.
+  std::size_t covered_cnt = m + attached_shunt_cnt;
+  for (std::size_t i = 0; i < n; ++i) {
+    if (is_rail_ref[i]) {
+      ++covered_cnt;
+    }
+  }
+  if (covered_cnt * 100 < n * 65) {
+    return false;
+  }
+
+  for (auto& sl : slot_shunts) {
+    std::sort(sl.begin(), sl.end(), [&](std::size_t a, std::size_t b) {
+      const Rect& ra = blocks.at(movable_ids[a]).rect;
+      const Rect& rb = blocks.at(movable_ids[b]).rect;
+      const double xa = 0.5 * (ra.l + ra.r);
+      const double xb = 0.5 * (rb.l + rb.r);
+      if (OrderedDoubleLess(xa, xb)) {
+        return true;
+      }
+      if (OrderedDoubleLess(xb, xa)) {
+        return false;
+      }
+      return movable_ids[a] < movable_ids[b];
+    });
+  }
+
+  // Compute clean non-overlapping coordinates: top horizontal spine + vertical
+  // shunt drops below gaps/output + bottom return path.
+  const double obs_buf = std::max(0.0, cfg.obstacle_buffer);
+  const double col_gap = std::max(cfg.base_col_gap, 2.0 * obs_buf + 28.0);
+  const double shunt_gap = std::max(cfg.wire_channel_step + 16.0,
+                                    2.0 * obs_buf + 20.0);
+  const double row_gap = std::max(cfg.row_gap, 2.0 * obs_buf + 32.0);
+
+  double max_spine_above = 0.0;
+  double max_spine_below = 0.0;
+  for (std::size_t u : best_spine) {
+    const Id bid = movable_ids[u];
+    const Rect& r = blocks.at(bid).rect;
+    const BlockLayoutHint h = get_hint(bid);
+    const double bh = r.b - r.t;
+    max_spine_above = std::max(max_spine_above, 0.5 * bh + h.label_top_pad);
+    max_spine_below =
+        std::max(max_spine_below, 0.5 * bh + h.label_bottom_pad);
+  }
+  const double spine_cy = SnapVal(max_spine_above, cfg.grid_snap);
+  double max_shunt_top_pad = 0.0;
+  for (const auto& sl : slot_shunts) {
+    for (std::size_t su : sl) {
+      max_shunt_top_pad =
+          std::max(max_shunt_top_pad, get_hint(movable_ids[su]).label_top_pad);
+    }
+  }
+  const double shunt_row_top = SnapVal(
+      spine_cy + max_spine_below + row_gap + max_shunt_top_pad, cfg.grid_snap);
+
+  std::vector<std::pair<Id, Rect>> placed;
+  placed.reserve(n);
+  std::vector<bool> is_placed(n, false);
+  double cursor_x = 0.0;
+  double max_shunt_bottom = shunt_row_top;
+
+  for (std::size_t i = 0; i < m; ++i) {
+    const std::size_t u = best_spine[i];
+    const Id bid = movable_ids[u];
+    const Rect& orig = blocks.at(bid).rect;
+    const BlockLayoutHint h = get_hint(bid);
+    const double w = orig.r - orig.l;
+    const double ht = orig.b - orig.t;
+    const double nl = SnapVal(cursor_x + h.label_left_pad, cfg.grid_snap);
+    const double nt = SnapVal(spine_cy - 0.5 * ht, cfg.grid_snap);
+    placed.emplace_back(bid, Rect{nl, nt, nl + w, nt + ht});
+    is_placed[u] = true;
+    cursor_x = nl + w + h.label_right_pad + col_gap;
+
+    if (!slot_shunts[i].empty()) {
+      double sx = cursor_x;
+      for (std::size_t si = 0; si < slot_shunts[i].size(); ++si) {
+        const std::size_t su = slot_shunts[i][si];
+        const Id sbid = movable_ids[su];
+        const Rect& sorig = blocks.at(sbid).rect;
+        const BlockLayoutHint sh = get_hint(sbid);
+        const double sw = sorig.r - sorig.l;
+        const double sht = sorig.b - sorig.t;
+        const double snl = SnapVal(sx + sh.label_left_pad, cfg.grid_snap);
+        const double snt = shunt_row_top;
+        placed.emplace_back(sbid, Rect{snl, snt, snl + sw, snt + sht});
+        is_placed[su] = true;
+        max_shunt_bottom =
+            std::max(max_shunt_bottom, snt + sht + sh.label_bottom_pad);
+        sx = snl + sw + sh.label_right_pad + shunt_gap;
+      }
+      cursor_x = sx - shunt_gap + col_gap;
+    }
+  }
+
+  // Place any remaining unplaced movable blocks (e.g. explicit ground/power ref
+  // symbols or minor extra nodes) cleanly on the bottom row below shunts so
+  // they never block the vertical drops and keep bottom bus clear.
+  double extra_x = 0.0;
+  const double extra_top = SnapVal(max_shunt_bottom + row_gap, cfg.grid_snap);
+  for (std::size_t i = 0; i < n; ++i) {
+    if (is_placed[i]) {
+      continue;
+    }
+    const Id bid = movable_ids[i];
+    const Rect& orig = blocks.at(bid).rect;
+    const BlockLayoutHint h = get_hint(bid);
+    const double w = orig.r - orig.l;
+    const double ht = orig.b - orig.t;
+    const double nl = SnapVal(extra_x + h.label_left_pad, cfg.grid_snap);
+    const double nt = SnapVal(extra_top + h.label_top_pad, cfg.grid_snap);
+    placed.emplace_back(bid, Rect{nl, nt, nl + w, nt + ht});
+    extra_x = nl + w + h.label_right_pad + col_gap;
+  }
+
+  RemoveOverlapsVpsc2D(&placed, hints, cfg);
+
+  // Re-center centroid to original movable bbox center.
+  Rect new_bbox{};
+  bool has_new_bbox = false;
+  for (const auto& kv : placed) {
+    if (!has_new_bbox) {
+      new_bbox = kv.second;
+      has_new_bbox = true;
+    } else {
+      new_bbox.l = std::min(new_bbox.l, kv.second.l);
+      new_bbox.t = std::min(new_bbox.t, kv.second.t);
+      new_bbox.r = std::max(new_bbox.r, kv.second.r);
+      new_bbox.b = std::max(new_bbox.b, kv.second.b);
+    }
+  }
+  if (has_orig_bbox && has_new_bbox) {
+    const double dx = SnapVal(
+        0.5 * (orig_bbox.l + orig_bbox.r) - 0.5 * (new_bbox.l + new_bbox.r),
+        cfg.grid_snap);
+    const double dy = SnapVal(
+        0.5 * (orig_bbox.t + orig_bbox.b) - 0.5 * (new_bbox.t + new_bbox.b),
+        cfg.grid_snap);
+    for (auto& kv : placed) {
+      kv.second.l += dx;
+      kv.second.r += dx;
+      kv.second.t += dy;
+      kv.second.b += dy;
+    }
+  }
+
+  if (!locked_rects.empty()) {
+    (void)ResolvePartialLayoutAgainstFixedObstacles(&placed, nullptr,
+                                                    locked_rects, cfg);
+  }
+  *placed_blocks_out = std::move(placed);
+  return true;
+}
+
+// Track B: Sparse Pivot Stress + Electrical-Only DC Potential Y Soft Anchoring
+// + 2D VPSC Overlap Removal.
+void PlaceSparsePivotStressTrackB(
+    const std::vector<Id>& movable_ids,
+    const std::unordered_map<Id, Block>& blocks,
+    const std::unordered_map<Id, Conn>& conns,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
+    const std::vector<EquipotentialNet>& nets, const LayoutConfig& cfg,
+    const std::vector<Rect>& locked_rects, Rect orig_bbox, bool has_orig_bbox,
+    std::vector<std::pair<Id, Rect>>* placed_blocks_out) {
+  const std::size_t n = movable_ids.size();
+  auto get_hint = [&](Id bid) -> BlockLayoutHint {
+    const auto it = hints.find(bid);
+    return (it != hints.end()) ? it->second : BlockLayoutHint{};
+  };
+
+  std::unordered_map<Id, std::size_t> id_to_idx;
+  id_to_idx.reserve(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    id_to_idx.emplace(movable_ids[i], i);
+  }
+
+  // 1. Rail-stripped undirected graph.
+  std::vector<std::vector<std::size_t>> adj(n);
+  auto add_edge = [&](Id a, Id b) {
+    if (a == b) {
+      return;
+    }
+    const auto ita = id_to_idx.find(a);
+    const auto itb = id_to_idx.find(b);
+    if (ita == id_to_idx.end() || itb == id_to_idx.end()) {
+      return;
+    }
+    adj[ita->second].push_back(itb->second);
+    adj[itb->second].push_back(ita->second);
+  };
+
+  std::unordered_set<Id> rail_conn_ids;
+  for (const EquipotentialNet& net : nets) {
+    if (net.is_rail) {
+      rail_conn_ids.insert(net.conn_ids.begin(), net.conn_ids.end());
+      continue;
+    }
+    if (net.terminals.size() >= 2) {
+      std::vector<Id> uniq_blks;
+      uniq_blks.reserve(net.terminals.size());
+      for (const TerminalRef& tr : net.terminals) {
+        if (id_to_idx.count(tr.block_id)) {
+          uniq_blks.push_back(tr.block_id);
+        }
+      }
+      std::sort(uniq_blks.begin(), uniq_blks.end());
+      uniq_blks.erase(std::unique(uniq_blks.begin(), uniq_blks.end()),
+                      uniq_blks.end());
+      if (uniq_blks.size() >= 3 && uniq_blks.size() <= 8) {
+        for (std::size_t i = 0; i < uniq_blks.size(); ++i) {
+          for (std::size_t j = i + 1; j < uniq_blks.size(); ++j) {
+            add_edge(uniq_blks[i], uniq_blks[j]);
+          }
+        }
+      } else if (uniq_blks.size() >= 2) {
+        const Id anchor_blk = uniq_blks.front();
+        for (std::size_t i = 1; i < uniq_blks.size(); ++i) {
+          add_edge(anchor_blk, uniq_blks[i]);
+        }
+      }
+    }
+  }
+  for (const auto& kv : conns) {
+    if (!rail_conn_ids.count(kv.first)) {
+      add_edge(kv.second.src, kv.second.dst);
+    }
+  }
+  for (auto& nbrs : adj) {
+    std::sort(nbrs.begin(), nbrs.end());
+    nbrs.erase(std::unique(nbrs.begin(), nbrs.end()), nbrs.end());
+  }
+
+  struct PinEdge {
+    std::size_t nbr = 0;
+    double dx = 0.0;
+    double dy = 0.0;
+  };
+  std::vector<std::vector<PinEdge>> pin_edges(n);
+  auto pin_unit_vec = [](unsigned dir, double* ux, double* uy) {
+    switch (dir) {
+      case kRight:
+        *ux = 1.0;
+        *uy = 0.0;
+        break;
+      case kLeft:
+        *ux = -1.0;
+        *uy = 0.0;
+        break;
+      case kDown:
+        *ux = 0.0;
+        *uy = 1.0;
+        break;
+      case kUp:
+        *ux = 0.0;
+        *uy = -1.0;
+        break;
+      default:
+        *ux = 0.0;
+        *uy = 0.0;
+        break;
+    }
+  };
+  for (const auto& kv : conns) {
+    if (rail_conn_ids.count(kv.first)) {
+      continue;
+    }
+    const Conn& c = kv.second;
+    if (c.src == c.dst) {
+      continue;
+    }
+    const auto ita = id_to_idx.find(c.src);
+    const auto itb = id_to_idx.find(c.dst);
+    if (ita == id_to_idx.end() || itb == id_to_idx.end()) {
+      continue;
+    }
+    const Pin* sp = FindPinPtr(blocks.at(c.src), c.sp);
+    const Pin* dp = FindPinPtr(blocks.at(c.dst), c.dp);
+    const bool src_pin_fixed =
+        !cfg.auto_rotate_physical_components || get_hint(c.src).orientation_locked;
+    const bool dst_pin_fixed =
+        !cfg.auto_rotate_physical_components || get_hint(c.dst).orientation_locked;
+    if (sp && src_pin_fixed) {
+      double ux = 0.0, uy = 0.0;
+      pin_unit_vec(PrimaryPinDir(sp->dirs), &ux, &uy);
+      pin_edges[ita->second].push_back({itb->second, ux, uy});
+    }
+    if (dp && dst_pin_fixed) {
+      double ux = 0.0, uy = 0.0;
+      pin_unit_vec(PrimaryPinDir(dp->dirs), &ux, &uy);
+      pin_edges[itb->second].push_back({ita->second, ux, uy});
+    }
+  }
+
+  // Estimate average block span for ideal geodesic edge length L.
+  double span_sum = 0.0;
+  for (Id bid : movable_ids) {
+    const Rect& r = blocks.at(bid).rect;
+    span_sum += std::max(r.r - r.l, r.b - r.t);
+  }
+  const double avg_span = span_sum / static_cast<double>(std::max<std::size_t>(1, n));
+  const double obs_buf = std::max(0.0, cfg.obstacle_buffer);
+  const double ideal_len =
+      avg_span + std::max(cfg.base_col_gap, 2.0 * obs_buf + 28.0);
+
+  // 2. Partition into connected components and run Sparse Pivot Stress on each.
+  std::vector<double> pos_x(n, 0.0);
+  std::vector<double> pos_y(n, 0.0);
+  std::vector<bool> vis(n, false);
+  std::vector<int> local_idx(n, -1);
+  std::vector<std::vector<std::size_t>> components;
+
+  for (std::size_t seed = 0; seed < n; ++seed) {
+    if (vis[seed]) {
+      continue;
+    }
+    std::vector<std::size_t> comp;
+    std::queue<std::size_t> q;
+    vis[seed] = true;
+    q.push(seed);
+    while (!q.empty()) {
+      const std::size_t u = q.front();
+      q.pop();
+      comp.push_back(u);
+      for (std::size_t v : adj[u]) {
+        if (!vis[v]) {
+          vis[v] = true;
+          q.push(v);
+        }
+      }
+    }
+    std::sort(comp.begin(), comp.end());
+    const std::size_t m = comp.size();
+    for (std::size_t i = 0; i < m; ++i) {
+      local_idx[comp[i]] = static_cast<int>(i);
+    }
+
+    if (m == 1) {
+      pos_x[comp[0]] = 0.0;
+      pos_y[comp[0]] = 0.0;
+    } else if (m == 2) {
+      pos_x[comp[0]] = -0.5 * ideal_len;
+      pos_y[comp[0]] = 0.0;
+      pos_x[comp[1]] = 0.5 * ideal_len;
+      pos_y[comp[1]] = 0.0;
+    } else {
+      const std::size_t max_pivots = (m > 1000) ? 16 : 50;
+      const std::size_t k = std::min(m, max_pivots);
+
+      // Farthest-point pivot sampling with BFS hop distances.
+      std::size_t first_piv = 0;
+      for (std::size_t i = 0; i < m; ++i) {
+        const BlockLayoutHint h = get_hint(movable_ids[comp[i]]);
+        if (h.physical_domain == LayoutPhysicalDomain::kElectrical &&
+            h.electrical_role == ElectricalRole::kSource) {
+          first_piv = i;
+          break;
+        }
+      }
+
+      std::vector<std::size_t> pivots;
+      pivots.reserve(k);
+      std::vector<std::vector<int>> piv_dist(k, std::vector<int>(m, 0));
+      std::vector<int> min_piv_dist(m, std::numeric_limits<int>::max());
+      std::vector<std::size_t> bfs_q(m);
+
+      std::size_t cur_piv = first_piv;
+      for (std::size_t pi = 0; pi < k; ++pi) {
+        pivots.push_back(cur_piv);
+        std::vector<int>& dists = piv_dist[pi];
+        std::fill(dists.begin(), dists.end(), -1);
+        std::size_t qh = 0, qt = 0;
+        dists[cur_piv] = 0;
+        bfs_q[qt++] = cur_piv;
+        while (qh < qt) {
+          const std::size_t lu = bfs_q[qh++];
+          const int du = dists[lu] + 1;
+          for (std::size_t gv : adj[comp[lu]]) {
+            const int lv = local_idx[gv];
+            if (lv >= 0 && dists[static_cast<std::size_t>(lv)] < 0) {
+              dists[static_cast<std::size_t>(lv)] = du;
+              bfs_q[qt++] = static_cast<std::size_t>(lv);
+            }
+          }
+        }
+        std::size_t next_piv = 0;
+        int best_d = -1;
+        for (std::size_t i = 0; i < m; ++i) {
+          if (dists[i] >= 0 && dists[i] < min_piv_dist[i]) {
+            min_piv_dist[i] = dists[i];
+          }
+          if (min_piv_dist[i] > best_d) {
+            best_d = min_piv_dist[i];
+            next_piv = i;
+          }
+        }
+        cur_piv = next_piv;
+      }
+
+      // PivotMDS double-centered spectral initialization.
+      std::vector<double> cx(m, 0.0);
+      std::vector<double> cy(m, 0.0);
+      {
+        std::vector<double> col_mean(k, 0.0);
+        std::vector<double> row_mean(m, 0.0);
+        double grand_mean = 0.0;
+        std::vector<double> d2(m * k, 0.0);
+        for (std::size_t i = 0; i < m; ++i) {
+          for (std::size_t p = 0; p < k; ++p) {
+            const double d =
+                static_cast<double>(std::max(0, piv_dist[p][i])) * ideal_len;
+            const double val = d * d;
+            d2[i * k + p] = val;
+            row_mean[i] += val;
+            col_mean[p] += val;
+            grand_mean += val;
+          }
+        }
+        for (std::size_t i = 0; i < m; ++i) {
+          row_mean[i] /= static_cast<double>(k);
+        }
+        for (std::size_t p = 0; p < k; ++p) {
+          col_mean[p] /= static_cast<double>(m);
+        }
+        grand_mean /= static_cast<double>(m * k);
+
+        for (std::size_t i = 0; i < m; ++i) {
+          for (std::size_t p = 0; p < k; ++p) {
+            d2[i * k + p] =
+                -0.5 * (d2[i * k + p] - row_mean[i] - col_mean[p] + grand_mean);
+          }
+        }
+
+        // Compute k x k Gram matrix M = C^T C.
+        std::vector<double> gram(k * k, 0.0);
+        for (std::size_t i = 0; i < m; ++i) {
+          const double* row = &d2[i * k];
+          for (std::size_t a = 0; a < k; ++a) {
+            const double ra = row[a];
+            for (std::size_t b = a; b < k; ++b) {
+              gram[a * k + b] += ra * row[b];
+            }
+          }
+        }
+        for (std::size_t a = 0; a < k; ++a) {
+          for (std::size_t b = 0; b < a; ++b) {
+            gram[a * k + b] = gram[b * k + a];
+          }
+        }
+
+        auto power_vec = [&](std::vector<double>& v,
+                             const std::vector<double>* orth) {
+          for (std::size_t p = 0; p < k; ++p) {
+            v[p] = 1.0 / std::sqrt(static_cast<double>(k)) +
+                   0.01 * static_cast<double>(p + 1);
+          }
+          for (int it = 0; it < 20; ++it) {
+            if (orth) {
+              double dot = 0.0;
+              for (std::size_t p = 0; p < k; ++p) {
+                dot += v[p] * (*orth)[p];
+              }
+              for (std::size_t p = 0; p < k; ++p) {
+                v[p] -= dot * (*orth)[p];
+              }
+            }
+            std::vector<double> nxt(k, 0.0);
+            for (std::size_t a = 0; a < k; ++a) {
+              double s = 0.0;
+              for (std::size_t b = 0; b < k; ++b) {
+                s += gram[a * k + b] * v[b];
+              }
+              nxt[a] = s;
+            }
+            if (orth) {
+              double dot = 0.0;
+              for (std::size_t p = 0; p < k; ++p) {
+                dot += nxt[p] * (*orth)[p];
+              }
+              for (std::size_t p = 0; p < k; ++p) {
+                nxt[p] -= dot * (*orth)[p];
+              }
+            }
+            double norm = 0.0;
+            for (double x : nxt) {
+              norm += x * x;
+            }
+            norm = std::sqrt(norm);
+            if (!(norm > 1e-12) || !std::isfinite(norm)) {
+              break;
+            }
+            for (std::size_t p = 0; p < k; ++p) {
+              v[p] = nxt[p] / norm;
+            }
+          }
+        };
+
+        std::vector<double> e0(k, 0.0), e1(k, 0.0);
+        power_vec(e0, nullptr);
+        power_vec(e1, &e0);
+
+        for (std::size_t i = 0; i < m; ++i) {
+          double vx = 0.0, vy = 0.0;
+          for (std::size_t p = 0; p < k; ++p) {
+            vx += d2[i * k + p] * e0[p];
+            vy += d2[i * k + p] * e1[p];
+          }
+          cx[i] = std::isfinite(vx) ? vx : 0.0;
+          cy[i] = std::isfinite(vy) ? vy : 0.0;
+        }
+      }
+
+      // Guard against degenerate/collinear spectral projection.
+      double var_x = 0.0, var_y = 0.0;
+      for (std::size_t i = 0; i < m; ++i) {
+        var_x += cx[i] * cx[i];
+        var_y += cy[i] * cy[i];
+      }
+      if (var_x < 1e-3 * ideal_len * ideal_len ||
+          var_y < 1e-3 * ideal_len * ideal_len) {
+        const double inv_m = 1.0 / static_cast<double>(m);
+        for (std::size_t i = 0; i < m; ++i) {
+          const double ang =
+              2.0 * 3.14159265358979323846 * static_cast<double>(i) * inv_m;
+          if (var_x < 1e-3 * ideal_len * ideal_len) {
+            cx[i] += 0.5 * ideal_len * std::cos(ang);
+          }
+          if (var_y < 1e-3 * ideal_len * ideal_len) {
+            cy[i] += 0.5 * ideal_len * std::sin(ang);
+          }
+        }
+      }
+
+      // Normalize PivotMDS embedding scale before Stress Majorization.
+      double edge_len_sum = 0.0;
+      std::size_t edge_cnt = 0;
+      for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t gv : adj[comp[i]]) {
+          const std::size_t j = static_cast<std::size_t>(local_idx[gv]);
+          if (i < j) {
+            const double d2 = (cx[i] - cx[j]) * (cx[i] - cx[j]) +
+                              (cy[i] - cy[j]) * (cy[i] - cy[j]);
+            if (std::isfinite(d2) && d2 > 1e-12) {
+              edge_len_sum += std::sqrt(d2);
+              ++edge_cnt;
+            }
+          }
+        }
+      }
+      if (edge_cnt > 0 && edge_len_sum > 1e-6) {
+        const double avg_e = edge_len_sum / static_cast<double>(edge_cnt);
+        const double scale = ideal_len / avg_e;
+        if (std::isfinite(scale) && scale > 0.0) {
+          for (std::size_t i = 0; i < m; ++i) {
+            cx[i] *= scale;
+            cy[i] *= scale;
+          }
+        }
+      }
+
+      // Localized Pivot Stress Majorization (O(k * m) per pass).
+      const int stress_iters = (m > 1000) ? 8 : 20;
+      const double w_edge = 1.0 / std::max(1.0, ideal_len * ideal_len);
+      std::vector<double> nx(m), ny(m);
+      for (int iter = 0; iter < stress_iters; ++iter) {
+        for (std::size_t i = 0; i < m; ++i) {
+          double sum_w = 0.0;
+          double acc_x = 0.0;
+          double acc_y = 0.0;
+
+          for (std::size_t gv : adj[comp[i]]) {
+            const std::size_t j = static_cast<std::size_t>(local_idx[gv]);
+            const double dx = cx[i] - cx[j];
+            const double dy = cy[i] - cy[j];
+            const double d2 = dx * dx + dy * dy;
+            const double dist = std::isfinite(d2) ? std::sqrt(d2) : 0.0;
+            const double ux = (dist > 1e-6) ? (dx / dist)
+                                            : ((i < j) ? -1.0 : 1.0);
+            const double uy = (dist > 1e-6) ? (dy / dist) : 0.0;
+            sum_w += w_edge;
+            acc_x += w_edge * (cx[j] + ideal_len * ux);
+            acc_y += w_edge * (cy[j] + ideal_len * uy);
+          }
+
+          for (std::size_t p = 0; p < k; ++p) {
+            const std::size_t pj = pivots[p];
+            if (pj == i || piv_dist[p][i] <= 0) {
+              continue;
+            }
+            const double target_d =
+                static_cast<double>(piv_dist[p][i]) * ideal_len;
+            const double w = 1.0 / std::max(1.0, target_d * target_d);
+            const double dx = cx[i] - cx[pj];
+            const double dy = cy[i] - cy[pj];
+            const double d2 = dx * dx + dy * dy;
+            const double dist = std::isfinite(d2) ? std::sqrt(d2) : 0.0;
+            const double ux = (dist > 1e-6) ? (dx / dist)
+                                            : ((i < pj) ? -1.0 : 1.0);
+            const double uy = (dist > 1e-6) ? (dy / dist) : 0.0;
+            sum_w += w;
+            acc_x += w * (cx[pj] + target_d * ux);
+            acc_y += w * (cy[pj] + target_d * uy);
+          }
+
+          if (sum_w > 1e-12) {
+            const double tx = acc_x / sum_w;
+            const double ty = acc_y / sum_w;
+            nx[i] = std::isfinite(tx) ? tx : cx[i];
+            ny[i] = std::isfinite(ty) ? ty : cy[i];
+          } else {
+            nx[i] = cx[i];
+            ny[i] = cy[i];
+          }
+        }
+        cx.swap(nx);
+        cy.swap(ny);
+      }
+
+      // Rigid 8-symmetry port-facing alignment on the component embedding.
+      {
+        double mean_x = 0.0, mean_y = 0.0;
+        double orig_mx = 0.0, orig_my = 0.0;
+        std::vector<double> ox(m, 0.0), oy(m, 0.0);
+        for (std::size_t i = 0; i < m; ++i) {
+          mean_x += cx[i];
+          mean_y += cy[i];
+          const Rect& r = blocks.at(movable_ids[comp[i]]).rect;
+          ox[i] = 0.5 * (r.l + r.r);
+          oy[i] = 0.5 * (r.t + r.b);
+          orig_mx += ox[i];
+          orig_my += oy[i];
+        }
+        mean_x /= static_cast<double>(m);
+        mean_y /= static_cast<double>(m);
+        orig_mx /= static_cast<double>(m);
+        orig_my /= static_cast<double>(m);
+
+        auto apply_sym = [](double dx, double dy, bool flip_x, int rot,
+                            double* tx, double* ty) {
+          const double fx = flip_x ? -dx : dx;
+          const double fy = dy;
+          switch (rot) {
+            case 0: *tx = fx; *ty = fy; break;
+            case 1: *tx = -fy; *ty = fx; break;
+            case 2: *tx = -fx; *ty = -fy; break;
+            default: *tx = fy; *ty = -fx; break;
+          }
+        };
+
+        std::vector<double> tx(m), ty(m);
+        bool best_flip = false;
+        int best_rot = 0;
+        double best_score = -1e30;
+        const double mm_norm =
+            std::max(1.0, ideal_len * ideal_len * static_cast<double>(m));
+
+        for (int f = 0; f < 2; ++f) {
+          const bool flip_x = (f == 1);
+          for (int rot = 0; rot < 4; ++rot) {
+            double mm_corr = 0.0;
+            for (std::size_t i = 0; i < m; ++i) {
+              apply_sym(cx[i] - mean_x, cy[i] - mean_y, flip_x, rot, &tx[i],
+                        &ty[i]);
+              mm_corr += tx[i] * (ox[i] - orig_mx) + ty[i] * (oy[i] - orig_my);
+            }
+            double port_score = 0.0;
+            for (std::size_t i = 0; i < m; ++i) {
+              for (const PinEdge& pe : pin_edges[comp[i]]) {
+                const int lj = local_idx[pe.nbr];
+                if (lj < 0) {
+                  continue;
+                }
+                const double vx = tx[static_cast<std::size_t>(lj)] - tx[i];
+                const double vy = ty[static_cast<std::size_t>(lj)] - ty[i];
+                const double len = std::sqrt(vx * vx + vy * vy);
+                if (len > 1e-6 && std::isfinite(len)) {
+                  const double proj = (pe.dx * vx + pe.dy * vy) / len;
+                  if (std::abs(proj) >= 0.25) {
+                    port_score += proj;
+                  }
+                }
+              }
+            }
+            const double total_score = port_score + 0.05 * (mm_corr / mm_norm);
+            if (total_score > best_score) {
+              best_score = total_score;
+              best_flip = flip_x;
+              best_rot = rot;
+            }
+          }
+        }
+
+        for (std::size_t i = 0; i < m; ++i) {
+          double rx = 0.0, ry = 0.0;
+          apply_sym(cx[i] - mean_x, cy[i] - mean_y, best_flip, best_rot, &rx,
+                    &ry);
+          cx[i] = mean_x + rx;
+          cy[i] = mean_y + ry;
+        }
+      }
+
+      for (std::size_t i = 0; i < m; ++i) {
+        pos_x[comp[i]] = cx[i];
+        pos_y[comp[i]] = cy[i];
+      }
+    }
+
+    for (std::size_t g_idx : comp) {
+      local_idx[g_idx] = -1;
+    }
+    components.push_back(std::move(comp));
+  }
+
+  // 3. Electrical-Only DC Potential Y-Axis Soft Anchoring (Spec Section 4.3).
+  // Strictly skips kMechanical / kThermal / kTwoPhase / kNone.
+  std::vector<bool> is_elec_node(n, false);
+  bool has_any_elec = false;
+  for (std::size_t i = 0; i < n; ++i) {
+    const BlockLayoutHint h = get_hint(movable_ids[i]);
+    if (SupportsElectricalPotentialAnchoring(h.physical_domain) &&
+        !IsNonElectricalPhysicalDomain(h.secondary_physical_domain)) {
+      is_elec_node[i] = true;
+      has_any_elec = true;
+    }
+  }
+  for (const auto& kv : conns) {
+    const auto ehit = edge_hints.find(kv.first);
+    if (ehit == edge_hints.end()) {
+      continue;
+    }
+    if (SupportsElectricalPotentialAnchoring(ehit->second.physical_domain)) {
+      const auto ia = id_to_idx.find(kv.second.src);
+      const auto ib = id_to_idx.find(kv.second.dst);
+      if (ia != id_to_idx.end() &&
+          !IsNonElectricalPhysicalDomain(
+              get_hint(kv.second.src).physical_domain)) {
+        is_elec_node[ia->second] = true;
+        has_any_elec = true;
+      }
+      if (ib != id_to_idx.end() &&
+          !IsNonElectricalPhysicalDomain(
+              get_hint(kv.second.dst).physical_domain)) {
+        is_elec_node[ib->second] = true;
+        has_any_elec = true;
+      }
+    }
+  }
+
+  if (has_any_elec) {
+    struct CondEdge {
+      std::size_t to = 0;
+      double g = 0.0;
+    };
+    std::vector<std::vector<CondEdge>> cond_adj(n);
+    std::vector<double> anchor_g(n, 1e-3);  // Strict SPD regularization.
+    std::vector<double> anchor_gv(n, 1e-3 * 0.5);
+
+    auto add_cond = [&](std::size_t u, std::size_t v, double g) {
+      if (u == v || !is_elec_node[u] || !is_elec_node[v]) {
+        return;
+      }
+      cond_adj[u].push_back({v, g});
+      cond_adj[v].push_back({u, g});
+    };
+
+    // Normal electrical edges: unit conductance.
+    for (const auto& kv : conns) {
+      if (rail_conn_ids.count(kv.first)) {
+        continue;
+      }
+      const auto ia = id_to_idx.find(kv.second.src);
+      const auto ib = id_to_idx.find(kv.second.dst);
+      if (ia != id_to_idx.end() && ib != id_to_idx.end()) {
+        add_cond(ia->second, ib->second, 1.0);
+      }
+    }
+
+    // Cross-island virtual coupling bridges across kIsolationBarrier nodes.
+    std::vector<std::size_t> barrier_nodes;
+    for (std::size_t i = 0; i < n; ++i) {
+      if (!is_elec_node[i]) {
+        continue;
+      }
+      const BlockLayoutHint h = get_hint(movable_ids[i]);
+      if (h.electrical_role == ElectricalRole::kIsolationBarrier) {
+        barrier_nodes.push_back(i);
+        for (std::size_t a = 0; a < adj[i].size(); ++a) {
+          for (std::size_t b = a + 1; b < adj[i].size(); ++b) {
+            add_cond(adj[i][a], adj[i][b], 1e-3);
+          }
+        }
+      }
+      if (h.electrical_role == ElectricalRole::kPowerRail ||
+          h.electrical_role == ElectricalRole::kSource) {
+        anchor_g[i] += 2.0;
+        anchor_gv[i] += 2.0 * 1.0;
+      } else if (h.electrical_role == ElectricalRole::kGroundRef) {
+        anchor_g[i] += 2.0;
+        anchor_gv[i] += 2.0 * 0.0;
+      }
+    }
+    for (std::size_t bi = 1; bi < barrier_nodes.size(); ++bi) {
+      add_cond(barrier_nodes[0], barrier_nodes[bi], 1e-3);
+    }
+
+    // Power / Ground rail boundary anchors.
+    for (const EquipotentialNet& net : nets) {
+      if (!net.is_rail || !SupportsElectricalPotentialAnchoring(net.domain)) {
+        continue;
+      }
+      if (!net.is_power_rail && !net.is_ground_rail) {
+        continue;
+      }
+      const double target_v = net.is_power_rail ? 1.0 : 0.0;
+      for (const TerminalRef& tr : net.terminals) {
+        const auto it = id_to_idx.find(tr.block_id);
+        if (it != id_to_idx.end() && is_elec_node[it->second]) {
+          anchor_g[it->second] += 2.0;
+          anchor_gv[it->second] += 2.0 * target_v;
+        }
+      }
+    }
+
+    // Gauss-Seidel SPD solve (30 iterations -> O(V + E), guaranteed finite).
+    std::vector<double> potential(n, 0.5);
+    for (int iter = 0; iter < 30; ++iter) {
+      for (std::size_t i = 0; i < n; ++i) {
+        if (!is_elec_node[i]) {
+          continue;
+        }
+        double num = anchor_gv[i];
+        double den = anchor_g[i];
+        for (const CondEdge& ce : cond_adj[i]) {
+          num += ce.g * potential[ce.to];
+          den += ce.g;
+        }
+        const double v = (den > 1e-12) ? (num / den) : 0.5;
+        potential[i] = std::isfinite(v) ? std::clamp(v, 0.0, 1.0) : 0.5;
+      }
+    }
+
+    // Apply ONLY as a gentle Y-axis soft bias per component (never X!).
+    for (const auto& comp : components) {
+      double min_v = 1.0, max_v = 0.0;
+      double min_y = std::numeric_limits<double>::max();
+      double max_y = std::numeric_limits<double>::lowest();
+      std::size_t elec_cnt = 0;
+      for (std::size_t u : comp) {
+        min_y = std::min(min_y, pos_y[u]);
+        max_y = std::max(max_y, pos_y[u]);
+        if (is_elec_node[u]) {
+          min_v = std::min(min_v, potential[u]);
+          max_v = std::max(max_v, potential[u]);
+          ++elec_cnt;
+        }
+      }
+      if (elec_cnt == 0 || (max_v - min_v) <= 1e-3) {
+        continue;
+      }
+      const double y_span = std::max(
+          max_y - min_y,
+          ideal_len * static_cast<double>(
+                          std::max<std::size_t>(2, comp.size() / 2)));
+      const double y_mid = 0.5 * (min_y + max_y);
+      const double y_top = y_mid - 0.5 * y_span;
+      const double y_bot = y_mid + 0.5 * y_span;
+      for (std::size_t u : comp) {
+        if (!is_elec_node[u]) {
+          continue;
+        }
+        const double v_norm =
+            std::clamp((potential[u] - min_v) / (max_v - min_v), 0.0, 1.0);
+        const double y_target = y_bot - v_norm * (y_bot - y_top);
+        pos_y[u] = 0.65 * pos_y[u] + 0.35 * y_target;
+      }
+    }
+  }
+
+  // 4. Pack disconnected components cleanly into 2D shelves, then run fast 2D
+  // VPSC overlap removal.
+  struct CompBox {
+    std::size_t idx = 0;
+    double l = 0.0;
+    double t = 0.0;
+    double w = 0.0;
+    double h = 0.0;
+  };
+  std::vector<CompBox> cboxes(components.size());
+  double total_area = 0.0;
+  for (std::size_t ci = 0; ci < components.size(); ++ci) {
+    double cl = std::numeric_limits<double>::max();
+    double ct = std::numeric_limits<double>::max();
+    double cr = std::numeric_limits<double>::lowest();
+    double cb = std::numeric_limits<double>::lowest();
+    for (std::size_t u : components[ci]) {
+      const Rect& r = blocks.at(movable_ids[u]).rect;
+      const double w = r.r - r.l;
+      const double ht = r.b - r.t;
+      cl = std::min(cl, pos_x[u] - 0.5 * w);
+      cr = std::max(cr, pos_x[u] + 0.5 * w);
+      ct = std::min(ct, pos_y[u] - 0.5 * ht);
+      cb = std::max(cb, pos_y[u] + 0.5 * ht);
+    }
+    const double cw = std::max(1.0, cr - cl);
+    const double ch = std::max(1.0, cb - ct);
+    cboxes[ci] = {ci, cl, ct, cw, ch};
+    total_area += (cw + cfg.component_gap) * (ch + cfg.component_gap);
+  }
+
+  const double comp_gap = std::max(cfg.component_gap, 48.0);
+  const double target_ratio = (cfg.target_component_aspect_ratio > 0.0)
+                                  ? cfg.target_component_aspect_ratio
+                                  : 1.6;
+  const double shelf_max_w =
+      std::max(400.0, std::sqrt(std::max(1.0, total_area) * target_ratio));
+
+  double shelf_x = 0.0;
+  double shelf_y = 0.0;
+  double row_max_h = 0.0;
+  std::vector<std::pair<Id, Rect>> placed;
+  placed.reserve(n);
+
+  for (const CompBox& cb : cboxes) {
+    if (shelf_x > 0.0 && shelf_x + cb.w > shelf_max_w) {
+      shelf_x = 0.0;
+      shelf_y += row_max_h + comp_gap;
+      row_max_h = 0.0;
+    }
+    const double off_x = shelf_x - cb.l;
+    const double off_y = shelf_y - cb.t;
+    for (std::size_t u : components[cb.idx]) {
+      const Id bid = movable_ids[u];
+      const Rect& orig = blocks.at(bid).rect;
+      const double w = orig.r - orig.l;
+      const double ht = orig.b - orig.t;
+      const double nl = pos_x[u] + off_x - 0.5 * w;
+      const double nt = pos_y[u] + off_y - 0.5 * ht;
+      placed.emplace_back(bid, Rect{nl, nt, nl + w, nt + ht});
+    }
+    shelf_x += cb.w + comp_gap;
+    row_max_h = std::max(row_max_h, cb.h);
+  }
+
+  RemoveOverlapsVpsc2D(&placed, hints, cfg);
+
+  // Re-center movable centroid to original bbox center.
+  Rect new_bbox{};
+  bool has_new_bbox = false;
+  for (const auto& kv : placed) {
+    if (!has_new_bbox) {
+      new_bbox = kv.second;
+      has_new_bbox = true;
+    } else {
+      new_bbox.l = std::min(new_bbox.l, kv.second.l);
+      new_bbox.t = std::min(new_bbox.t, kv.second.t);
+      new_bbox.r = std::max(new_bbox.r, kv.second.r);
+      new_bbox.b = std::max(new_bbox.b, kv.second.b);
+    }
+  }
+  if (has_orig_bbox && has_new_bbox) {
+    const double dx = SnapVal(
+        0.5 * (orig_bbox.l + orig_bbox.r) - 0.5 * (new_bbox.l + new_bbox.r),
+        cfg.grid_snap);
+    const double dy = SnapVal(
+        0.5 * (orig_bbox.t + orig_bbox.b) - 0.5 * (new_bbox.t + new_bbox.b),
+        cfg.grid_snap);
+    for (auto& kv : placed) {
+      kv.second.l += dx;
+      kv.second.r += dx;
+      kv.second.t += dy;
+      kv.second.b += dy;
+    }
+  }
+
+  if (!locked_rects.empty()) {
+    (void)ResolvePartialLayoutAgainstFixedObstacles(&placed, nullptr,
+                                                    locked_rects, cfg);
+  }
+  *placed_blocks_out = std::move(placed);
+}
+
+// Protected 8-state discrete orientation coordinate descent (Phase E1).
+void OptimizePhysicalOrientations(
+    const std::vector<Id>& movable_ids,
+    const std::unordered_map<Id, Conn>& conns,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const LayoutConfig& cfg, const std::vector<Rect>& locked_rects,
+    std::unordered_map<Id, Block>* working_blocks,
+    std::unordered_map<Id, Rect>* final_rects,
+    std::vector<std::pair<Id, Rect>>* placed_blocks, LayoutResult* result) {
+  if (!cfg.auto_rotate_physical_components || movable_ids.empty()) {
+    return;
+  }
+
+  auto get_hint = [&](Id bid) -> BlockLayoutHint {
+    const auto it = hints.find(bid);
+    return (it != hints.end()) ? it->second : BlockLayoutHint{};
+  };
+
+  std::vector<Id> eligible;
+  eligible.reserve(movable_ids.size());
+  for (Id bid : movable_ids) {
+    const BlockLayoutHint h = get_hint(bid);
+    if (!h.locked && !h.orientation_locked && h.is_physical &&
+        h.allowed_orientations_mask != 0) {
+      eligible.push_back(bid);
+    }
+  }
+  if (eligible.empty()) {
+    return;
+  }
+
+  // Save original pins, rects, and pose states.
+  struct OrigPose {
+    bool flipped = false;
+    int qt = 0;
+    std::vector<Pin> pins;
+    Rect rect;
+  };
+  std::unordered_map<Id, OrigPose> orig_poses;
+  orig_poses.reserve(eligible.size());
+  for (Id bid : eligible) {
+    const BlockLayoutHint h = get_hint(bid);
+    const Block& blk = working_blocks->at(bid);
+    orig_poses.emplace(
+        bid, OrigPose{h.is_flipped, ((h.quarter_turns % 4) + 4) % 4, blk.pins,
+                      final_rects->at(bid)});
+  }
+
+  // Build incident connection list per block.
+  std::unordered_map<Id, std::vector<const Conn*>> inc_conns;
+  for (const auto& kv : conns) {
+    const Conn& c = kv.second;
+    if (c.src == c.dst) {
+      continue;
+    }
+    if (orig_poses.count(c.src)) {
+      inc_conns[c.src].push_back(&c);
+    }
+    if (orig_poses.count(c.dst)) {
+      inc_conns[c.dst].push_back(&c);
+    }
+  }
+
+  std::unordered_map<Id, std::pair<bool, int>> cur_pose;
+  for (Id bid : eligible) {
+    const OrigPose& op = orig_poses.at(bid);
+    cur_pose[bid] = {op.flipped, op.qt};
+  }
+
+  auto evaluate_cost = [&](Id bid, const std::vector<Pin>& cand_pins,
+                           Rect cand_rect, bool cand_flipped, int cand_qt,
+                           const OrigPose& op) -> double {
+    double hpwl = 0.0;
+    double uturn = 0.0;
+    const auto cit = inc_conns.find(bid);
+    if (cit != inc_conns.end()) {
+      for (const Conn* c : cit->second) {
+        const bool is_src = (c->src == bid);
+        const Id other_id = is_src ? c->dst : c->src;
+        const Id self_pin_id = is_src ? c->sp : c->dp;
+        const Id other_pin_id = is_src ? c->dp : c->sp;
+        const auto oit = working_blocks->find(other_id);
+        const auto orit = final_rects->find(other_id);
+        if (oit == working_blocks->end() || orit == final_rects->end()) {
+          continue;
+        }
+        const Pin* self_pin = nullptr;
+        for (const Pin& p : cand_pins) {
+          if (p.id == self_pin_id) {
+            self_pin = &p;
+            break;
+          }
+        }
+        const Pin* other_pin = FindPinPtr(oit->second, other_pin_id);
+        if (!self_pin || !other_pin) {
+          continue;
+        }
+        const Point pa = PinPosition(cand_rect, *self_pin);
+        const Point pb = PinPosition(orit->second, *other_pin);
+        const double dx = pb.x - pa.x;
+        const double dy = pb.y - pa.y;
+        hpwl += std::abs(dx) + std::abs(dy);
+
+        const unsigned sd = PrimaryPinDir(self_pin->dirs);
+        if ((sd == kRight && dx < -1.0) || (sd == kLeft && dx > 1.0) ||
+            (sd == kDown && dy < -1.0) || (sd == kUp && dy > 1.0)) {
+          uturn += 1.0;
+        }
+      }
+    }
+    const double orient_pen =
+        (cand_flipped == op.flipped && cand_qt == op.qt) ? 0.0 : 2.0;
+    return hpwl + 40.0 * uturn + orient_pen;
+  };
+
+  bool any_aspect_changed = false;
+  for (int pass = 0; pass < 2; ++pass) {
+    bool improved = false;
+    for (Id bid : eligible) {
+      const BlockLayoutHint h = get_hint(bid);
+      const OrigPose& op = orig_poses.at(bid);
+      const Rect base_r = final_rects->at(bid);
+      const double cx = 0.5 * (base_r.l + base_r.r);
+      const double cy = 0.5 * (base_r.t + base_r.b);
+      const double orig_w = op.rect.r - op.rect.l;
+      const double orig_h = op.rect.b - op.rect.t;
+
+      int best_qt = cur_pose[bid].second;
+      bool best_flipped = cur_pose[bid].first;
+      double best_cost = std::numeric_limits<double>::infinity();
+      std::vector<Pin> best_pins = working_blocks->at(bid).pins;
+      Rect best_rect = base_r;
+
+      for (int s = 0; s < 8; ++s) {
+        if ((h.allowed_orientations_mask & static_cast<std::uint8_t>(1u << s)) ==
+            0) {
+          continue;
+        }
+        const bool cand_flipped = (s >= 4);
+        const int cand_qt = s % 4;
+        const bool swap_wh = (((cand_qt - op.qt) & 1) != 0);
+        const double cw = swap_wh ? orig_h : orig_w;
+        const double ch = swap_wh ? orig_w : orig_h;
+        const Rect cand_rect{cx - 0.5 * cw, cy - 0.5 * ch, cx + 0.5 * cw,
+                             cy + 0.5 * ch};
+        const std::vector<Pin> cand_pins = ApplyPhysicalPose(
+            op.pins, op.flipped, op.qt, cand_flipped, cand_qt);
+        const double cost = evaluate_cost(bid, cand_pins, cand_rect,
+                                          cand_flipped, cand_qt, op);
+        if (cost + 1e-6 < best_cost) {
+          best_cost = cost;
+          best_qt = cand_qt;
+          best_flipped = cand_flipped;
+          best_pins = cand_pins;
+          best_rect = cand_rect;
+        }
+      }
+
+      if (best_qt != cur_pose[bid].second ||
+          best_flipped != cur_pose[bid].first) {
+        improved = true;
+        if ((((best_qt - cur_pose[bid].second) & 1) != 0)) {
+          any_aspect_changed = true;
+        }
+        cur_pose[bid] = {best_flipped, best_qt};
+        (*working_blocks)[bid].pins = std::move(best_pins);
+        (*final_rects)[bid] = best_rect;
+      }
+    }
+    if (!improved) {
+      break;
+    }
+  }
+
+  for (auto& kv : *placed_blocks) {
+    const auto rit = final_rects->find(kv.first);
+    if (rit != final_rects->end()) {
+      kv.second = rit->second;
+    }
+  }
+  if (any_aspect_changed) {
+    RemoveOverlapsVpsc2D(placed_blocks, hints, cfg);
+    if (!locked_rects.empty()) {
+      (void)ResolvePartialLayoutAgainstFixedObstacles(placed_blocks, nullptr,
+                                                      locked_rects, cfg);
+    }
+    for (const auto& kv : *placed_blocks) {
+      (*final_rects)[kv.first] = kv.second;
+    }
+  }
+
+  for (Id bid : eligible) {
+    const OrigPose& op = orig_poses.at(bid);
+    const auto [final_flipped, final_qt] = cur_pose.at(bid);
+    if (final_qt != op.qt || final_flipped != op.flipped) {
+      if (final_qt != op.qt) {
+        result->block_quarter_turns.emplace_back(bid, final_qt);
+      }
+      if (final_flipped != op.flipped) {
+        result->block_flipped_states.emplace_back(bid, final_flipped);
+      }
+      result->block_updated_pins.emplace_back(bid, working_blocks->at(bid).pins);
     }
   }
 }
@@ -1250,6 +3386,49 @@ void RouteElectricalNetsAndValidate(
 
 bool SupportsElectricalPotentialAnchoring(LayoutPhysicalDomain domain) {
   return domain == LayoutPhysicalDomain::kElectrical;
+}
+
+std::vector<Pin> TransformPhysicalBlockPins(const std::vector<Pin>& pins,
+                                            bool clockwise,
+                                            bool flip_horizontal) {
+  auto rotate_dirs = [clockwise](unsigned dirs) -> unsigned {
+    unsigned result = 0;
+    if (clockwise) {
+      if (dirs & kUp) result |= kRight;
+      if (dirs & kRight) result |= kDown;
+      if (dirs & kDown) result |= kLeft;
+      if (dirs & kLeft) result |= kUp;
+    } else {
+      if (dirs & kUp) result |= kLeft;
+      if (dirs & kLeft) result |= kDown;
+      if (dirs & kDown) result |= kRight;
+      if (dirs & kRight) result |= kUp;
+    }
+    return result;
+  };
+
+  std::vector<Pin> transformed = pins;
+  for (Pin& pin : transformed) {
+    if (flip_horizontal) {
+      pin.x = 1.0 - pin.x;
+      const bool left = (pin.dirs & kLeft) != 0;
+      const bool right = (pin.dirs & kRight) != 0;
+      pin.dirs &= ~(kLeft | kRight);
+      if (left) pin.dirs |= kRight;
+      if (right) pin.dirs |= kLeft;
+    } else if (clockwise) {
+      const double x = pin.x;
+      pin.x = 1.0 - pin.y;
+      pin.y = x;
+      pin.dirs = rotate_dirs(pin.dirs);
+    } else {
+      const double x = pin.x;
+      pin.x = pin.y;
+      pin.y = 1.0 - x;
+      pin.dirs = rotate_dirs(pin.dirs);
+    }
+  }
+  return transformed;
 }
 
 std::vector<EquipotentialNet> BuildEquipotentialNets(
@@ -1322,7 +3501,6 @@ std::vector<EquipotentialNet> BuildEquipotentialNets(
     std::sort(net.terminals.begin(), net.terminals.end());
     std::sort(net.conn_ids.begin(), net.conn_ids.end());
 
-    // Infer domain with strict non-electrical priority from edges first.
     LayoutPhysicalDomain edge_non_elec = LayoutPhysicalDomain::kNone;
     bool has_edge_elec = false;
     for (Id cid : net.conn_ids) {
@@ -1344,9 +3522,6 @@ std::vector<EquipotentialNet> BuildEquipotentialNets(
     } else if (has_edge_elec) {
       net.domain = LayoutPhysicalDomain::kElectrical;
     } else {
-      // Fallback to block domains; dual-domain blocks carrying any
-      // non-electrical secondary domain are conservatively treated as
-      // non-electrical so mechanical/thermal ports are never rail-anchored.
       LayoutPhysicalDomain blk_non_elec = LayoutPhysicalDomain::kNone;
       bool has_blk_elec = false;
       for (const TerminalRef& tr : net.terminals) {
@@ -1374,8 +3549,6 @@ std::vector<EquipotentialNet> BuildEquipotentialNets(
       }
     }
 
-    // Strict whitelist: electrical rail heuristics apply exclusively to
-    // LayoutPhysicalDomain::kElectrical.
     if (SupportsElectricalPotentialAnchoring(net.domain)) {
       for (const TerminalRef& tr : net.terminals) {
         const auto bhit = hints.find(tr.block_id);
@@ -1446,7 +3619,6 @@ SteinerTreeResult BuildHvwRsmtWithStaggeredT(
   if (pts.size() == 2) {
     EmitLSegments(pts[0], pts[1], 0, &raw_segs);
   } else {
-    // 1. Prim's Rectilinear MST on unique terminals.
     const std::size_t n = pts.size();
     std::vector<bool> in_mst(n, false);
     std::vector<double> min_dist(n, std::numeric_limits<double>::infinity());
@@ -1484,7 +3656,6 @@ SteinerTreeResult BuildHvwRsmtWithStaggeredT(
       }
     }
 
-    // Root the MST at vertex 0 (or highest degree with smallest index).
     std::size_t root = 0;
     for (std::size_t i = 1; i < n; ++i) {
       if (tree_adj[i].size() > tree_adj[root].size()) {
@@ -1516,7 +3687,6 @@ SteinerTreeResult BuildHvwRsmtWithStaggeredT(
       }
     }
 
-    // 2. Ho-Vijayan-Wong (1990) L-shape DP (shape 0 = HV, shape 1 = VH).
     std::vector<std::array<double, 2>> dp(n, {0.0, 0.0});
     std::vector<std::array<std::vector<int>, 2>> best_child_shapes(n);
 
@@ -1594,7 +3764,6 @@ SteinerTreeResult BuildHvwRsmtWithStaggeredT(
       }
     }
 
-    // Reconstruct chosen L-shapes top-down.
     std::vector<int> incoming_shape(n, 0);
     for (std::size_t u : bfs_order) {
       const int ps = (u == root) ? 0 : incoming_shape[u];
@@ -1608,8 +3777,6 @@ SteinerTreeResult BuildHvwRsmtWithStaggeredT(
     }
   }
 
-  // 3. Planarize & split any degree >= 4 cross junctions into staggered 3-way
-  // T-junctions.
   PlanarOrthoGraph graph = PlanarizeSegments(raw_segs, pts);
   const double step = (grid_snap > 0.0) ? grid_snap : 5.0;
   std::set<PointKey> skipped_crosses;
@@ -1725,214 +3892,18 @@ LayoutResult ComputeElectricalLayout(
     }
   }
 
+  const std::vector<EquipotentialNet> nets =
+      BuildEquipotentialNets(blocks, conns, hints, edge_hints, cfg);
+
   std::vector<std::pair<Id, Rect>> placed_blocks;
   if (!movable_ids.empty()) {
-    // 1. Build Rail-stripped undirected adjacency for safe Phase E0 placement.
-    const std::vector<EquipotentialNet> nets =
-        BuildEquipotentialNets(blocks, conns, hints, edge_hints, cfg);
-
-    std::unordered_map<Id, std::size_t> id_to_idx;
-    id_to_idx.reserve(movable_ids.size());
-    for (std::size_t i = 0; i < movable_ids.size(); ++i) {
-      id_to_idx.emplace(movable_ids[i], i);
-    }
-
-    std::vector<std::vector<std::size_t>> adj(movable_ids.size());
-    auto add_undirected = [&](Id a, Id b) {
-      if (a == b) {
-        return;
-      }
-      const auto ita = id_to_idx.find(a);
-      const auto itb = id_to_idx.find(b);
-      if (ita == id_to_idx.end() || itb == id_to_idx.end()) {
-        return;
-      }
-      adj[ita->second].push_back(itb->second);
-      adj[itb->second].push_back(ita->second);
-    };
-
-    std::unordered_set<Id> rail_conn_ids;
-    for (const EquipotentialNet& net : nets) {
-      if (net.is_rail) {
-        rail_conn_ids.insert(net.conn_ids.begin(), net.conn_ids.end());
-        continue;
-      }
-      if (net.terminals.size() >= 2) {
-        const Id anchor_blk = net.terminals.front().block_id;
-        for (std::size_t i = 1; i < net.terminals.size(); ++i) {
-          add_undirected(anchor_blk, net.terminals[i].block_id);
-        }
-      }
-    }
-    for (const auto& kv : conns) {
-      if (!rail_conn_ids.count(kv.first)) {
-        add_undirected(kv.second.src, kv.second.dst);
-      }
-    }
-    for (auto& nbrs : adj) {
-      std::sort(nbrs.begin(), nbrs.end());
-      nbrs.erase(std::unique(nbrs.begin(), nbrs.end()), nbrs.end());
-    }
-
-    // 2. Partition into connected components & place each component
-    // column-wise.
-    std::vector<bool> vis(movable_ids.size(), false);
-    placed_blocks.reserve(movable_ids.size());
-
-    const double obs_buf = std::max(0.0, cfg.obstacle_buffer);
-    const double col_gap = std::max(cfg.base_col_gap, 2.0 * obs_buf + 24.0);
-    const double row_gap = std::max(cfg.row_gap, 2.0 * obs_buf + 16.0);
-    const double comp_gap = std::max(cfg.component_gap, 48.0);
-    double cursor_comp_y = 0.0;
-
-    for (std::size_t seed = 0; seed < movable_ids.size(); ++seed) {
-      if (vis[seed]) {
-        continue;
-      }
-      std::vector<std::size_t> comp_nodes;
-      std::queue<std::size_t> q;
-      vis[seed] = true;
-      q.push(seed);
-      while (!q.empty()) {
-        const std::size_t u = q.front();
-        q.pop();
-        comp_nodes.push_back(u);
-        for (std::size_t v : adj[u]) {
-          if (!vis[v]) {
-            vis[v] = true;
-            q.push(v);
-          }
-        }
-      }
-
-      // Prefer an electrical source as BFS root when available.
-      std::size_t bfs_root = comp_nodes.front();
-      for (std::size_t u : comp_nodes) {
-        const BlockLayoutHint h = get_hint(movable_ids[u]);
-        if (h.physical_domain == LayoutPhysicalDomain::kElectrical &&
-            h.electrical_role == ElectricalRole::kSource) {
-          bfs_root = u;
-          break;
-        }
-      }
-
-      std::unordered_map<std::size_t, std::size_t> depth;
-      std::queue<std::size_t> dq;
-      depth[bfs_root] = 0;
-      dq.push(bfs_root);
-      std::size_t max_depth = 0;
-      while (!dq.empty()) {
-        const std::size_t u = dq.front();
-        dq.pop();
-        const std::size_t du = depth[u];
-        max_depth = std::max(max_depth, du);
-        for (std::size_t v : adj[u]) {
-          if (!depth.count(v)) {
-            depth[v] = du + 1;
-            dq.push(v);
-          }
-        }
-      }
-
-      std::vector<std::vector<std::size_t>> cols(max_depth + 1);
-      for (std::size_t u : comp_nodes) {
-        cols[depth[u]].push_back(u);
-      }
-
-      std::vector<double> col_widths(cols.size(), 0.0);
-      std::vector<double> col_heights(cols.size(), 0.0);
-      double max_col_h = 0.0;
-
-      for (std::size_t c = 0; c < cols.size(); ++c) {
-        std::sort(cols[c].begin(), cols[c].end(),
-                  [&](std::size_t a, std::size_t b) {
-                    const Rect& ra = blocks.at(movable_ids[a]).rect;
-                    const Rect& rb = blocks.at(movable_ids[b]).rect;
-                    const double ya = 0.5 * (ra.t + ra.b);
-                    const double yb = 0.5 * (rb.t + rb.b);
-                    if (OrderedDoubleLess(ya, yb)) {
-                      return true;
-                    }
-                    if (OrderedDoubleLess(yb, ya)) {
-                      return false;
-                    }
-                    return movable_ids[a] < movable_ids[b];
-                  });
-        double total_h = 0.0;
-        for (std::size_t idx = 0; idx < cols[c].size(); ++idx) {
-          const Id bid = movable_ids[cols[c][idx]];
-          const Rect& r = blocks.at(bid).rect;
-          const BlockLayoutHint h = get_hint(bid);
-          const double eff_w =
-              (r.r - r.l) + h.label_left_pad + h.label_right_pad;
-          const double eff_h =
-              (r.b - r.t) + h.label_top_pad + h.label_bottom_pad;
-          col_widths[c] = std::max(col_widths[c], eff_w);
-          total_h += eff_h;
-          if (idx + 1 < cols[c].size()) {
-            total_h += row_gap;
-          }
-        }
-        col_heights[c] = total_h;
-        max_col_h = std::max(max_col_h, total_h);
-      }
-
-      double cursor_x = 0.0;
-      for (std::size_t c = 0; c < cols.size(); ++c) {
-        double cursor_y = cursor_comp_y + 0.5 * (max_col_h - col_heights[c]);
-        for (std::size_t u : cols[c]) {
-          const Id bid = movable_ids[u];
-          const Rect& orig = blocks.at(bid).rect;
-          const BlockLayoutHint h = get_hint(bid);
-          const double w = orig.r - orig.l;
-          const double ht = orig.b - orig.t;
-          const double nl =
-              SnapVal(cursor_x + h.label_left_pad +
-                          0.5 * (col_widths[c] - w - h.label_left_pad -
-                                 h.label_right_pad),
-                      cfg.grid_snap);
-          const double nt = SnapVal(cursor_y + h.label_top_pad, cfg.grid_snap);
-          placed_blocks.emplace_back(bid, Rect{nl, nt, nl + w, nt + ht});
-          cursor_y += ht + h.label_top_pad + h.label_bottom_pad + row_gap;
-        }
-        cursor_x += col_widths[c] + col_gap;
-      }
-
-      cursor_comp_y += max_col_h + comp_gap;
-    }
-
-    // Re-center centroid to original movable bounding box center.
-    Rect new_bbox{};
-    bool has_new_bbox = false;
-    for (const auto& kv : placed_blocks) {
-      if (!has_new_bbox) {
-        new_bbox = kv.second;
-        has_new_bbox = true;
-      } else {
-        new_bbox.l = std::min(new_bbox.l, kv.second.l);
-        new_bbox.t = std::min(new_bbox.t, kv.second.t);
-        new_bbox.r = std::max(new_bbox.r, kv.second.r);
-        new_bbox.b = std::max(new_bbox.b, kv.second.b);
-      }
-    }
-    if (has_orig_bbox && has_new_bbox) {
-      const double dx = SnapVal(
-          0.5 * (orig_bbox.l + orig_bbox.r) - 0.5 * (new_bbox.l + new_bbox.r),
-          cfg.grid_snap);
-      const double dy = SnapVal(
-          0.5 * (orig_bbox.t + orig_bbox.b) - 0.5 * (new_bbox.t + new_bbox.b),
-          cfg.grid_snap);
-      for (auto& kv : placed_blocks) {
-        kv.second.l += dx;
-        kv.second.r += dx;
-        kv.second.t += dy;
-        kv.second.b += dy;
-      }
-    }
-
-    if (!locked_rects.empty()) {
-      (void)ResolvePartialLayoutAgainstFixedObstacles(&placed_blocks, nullptr,
-                                                      locked_rects, cfg);
+    const bool used_track_a = TryPlaceLadderTrackA(
+        movable_ids, blocks, hints, nets, cfg, locked_rects, orig_bbox,
+        has_orig_bbox, &placed_blocks);
+    if (!used_track_a) {
+      PlaceSparsePivotStressTrackB(
+          movable_ids, blocks, conns, hints, edge_hints, nets, cfg,
+          locked_rects, orig_bbox, has_orig_bbox, &placed_blocks);
     }
   }
 
@@ -1945,6 +3916,16 @@ LayoutResult ComputeElectricalLayout(
     final_rects[kv.first] = kv.second;
   }
 
+  const std::unordered_map<Id, Block>* routing_blocks = &blocks;
+  std::unordered_map<Id, Block> working_blocks_storage;
+  if (cfg.auto_rotate_physical_components && !movable_ids.empty()) {
+    working_blocks_storage = blocks;
+    OptimizePhysicalOrientations(movable_ids, conns, hints, cfg, locked_rects,
+                                 &working_blocks_storage, &final_rects,
+                                 &placed_blocks, &result);
+    routing_blocks = &working_blocks_storage;
+  }
+
   std::vector<Id> all_conn_ids;
   all_conn_ids.reserve(conns.size());
   for (const auto& kv : conns) {
@@ -1953,9 +3934,9 @@ LayoutResult ComputeElectricalLayout(
   std::sort(all_conn_ids.begin(), all_conn_ids.end());
 
   std::unordered_set<Id> fallback_set;
-  RouteElectricalNetsAndValidate(blocks, conns, final_rects, hints, edge_hints,
-                                 all_conn_ids, cfg, &result.layered_routes,
-                                 &fallback_set);
+  RouteElectricalNetsAndValidate(*routing_blocks, conns, final_rects, hints,
+                                 edge_hints, all_conn_ids, cfg, &nets,
+                                 &result.layered_routes, &fallback_set);
 
   std::sort(placed_blocks.begin(), placed_blocks.end(),
             [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -1981,9 +3962,6 @@ LayoutResult ComputeHybridLayout(
     const LayoutConfig& cfg,
     const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
     const std::unordered_map<Id, Id>& area_parent_map) {
-  // Phase E0 safe transition: preserve existing V3 layered placement & control
-  // routing so mixed canvases are never disrupted, and validate any physical
-  // edges through undirected Rail/HVW-RSMT routing or safe router fallback.
   LayoutResult result = ComputeLayeredLayout(blocks, conns, hints, cfg,
                                              edge_hints, area_parent_map);
   result.primary_route_method = RouteMethod::kLayered;
@@ -2013,7 +3991,6 @@ LayoutResult ComputeHybridLayout(
     final_rects[kv.first] = kv.second;
   }
 
-  // Strip directed layered routes for physical edges before undirected routing.
   std::vector<std::pair<Id, std::vector<Point>>> kept_routes;
   kept_routes.reserve(result.layered_routes.size());
   for (auto& kv : result.layered_routes) {
@@ -2031,7 +4008,8 @@ LayoutResult ComputeHybridLayout(
 
   std::vector<std::pair<Id, std::vector<Point>>> phys_routes;
   RouteElectricalNetsAndValidate(blocks, conns, final_rects, hints, edge_hints,
-                                 phys_conns, cfg, &phys_routes, &fallback_set);
+                                 phys_conns, cfg, nullptr, &phys_routes,
+                                 &fallback_set);
   for (auto& kv : phys_routes) {
     result.route_methods[kv.first] = RouteMethod::kElectrical;
     kept_routes.push_back(std::move(kv));

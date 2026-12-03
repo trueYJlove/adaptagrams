@@ -49,6 +49,42 @@ localroute::LayoutPhysicalDomain ToLayoutPhysicalDomain(
   return localroute::LayoutPhysicalDomain::kNone;
 }
 
+localroute::ElectricalRole InferElectricalRole(const CanvasBlockState& vis) {
+  if (vis.domain != canvas::core::PhysicalDomain::kElectrical) {
+    return localroute::ElectricalRole::kAuto;
+  }
+  const QString text =
+      (QString::fromUtf8(vis.type_id.c_str()) + QLatin1Char(' ') +
+       QString::fromUtf8(vis.name.c_str()))
+          .toLower();
+  if (text.contains(QStringLiteral("ground")) ||
+      text.contains(QStringLiteral("gnd")) ||
+      text.contains(QStringLiteral("ref"))) {
+    return localroute::ElectricalRole::kGroundRef;
+  }
+  if (text.contains(QStringLiteral("rail")) ||
+      text.contains(QStringLiteral("vcc")) ||
+      text.contains(QStringLiteral("vdd")) ||
+      text.contains(QStringLiteral("busbar"))) {
+    return localroute::ElectricalRole::kPowerRail;
+  }
+  if (text.contains(QStringLiteral("transformer")) ||
+      text.contains(QStringLiteral("optocoupler")) ||
+      text.contains(QStringLiteral("isolat"))) {
+    return localroute::ElectricalRole::kIsolationBarrier;
+  }
+  if (text.contains(QStringLiteral("three_phase")) ||
+      text.contains(QStringLiteral("3phase"))) {
+    return localroute::ElectricalRole::kThreePhaseBundle;
+  }
+  if (text.contains(QStringLiteral("source")) ||
+      text.contains(QStringLiteral("supply")) ||
+      text.contains(QStringLiteral("battery"))) {
+    return localroute::ElectricalRole::kSource;
+  }
+  return localroute::ElectricalRole::kAuto;
+}
+
 }  // namespace
 
 std::vector<localroute::Id> CanvasWidget::AutoRouteSelection() {
@@ -206,6 +242,18 @@ void CanvasWidget::ArrangeSystemAutomatically() {
       h.secondary_physical_domain =
           ToLayoutPhysicalDomain(vis->secondary_domain);
       h.quarter_turns = ((vis->quarter_turns % 4) + 4) % 4;
+      h.electrical_role = InferElectricalRole(*vis);
+      h.orientation_locked =
+          h.locked ||
+          (vis->domain != PhysicalDomain::kNone &&
+           vis->secondary_domain != PhysicalDomain::kNone);
+      const std::uint8_t cur_pose_bit = static_cast<std::uint8_t>(
+          1u << ((vis->flipped ? 4 : 0) + h.quarter_turns));
+      h.allowed_orientations_mask =
+          h.orientation_locked
+              ? cur_pose_bit
+              : (h.is_physical ? static_cast<std::uint8_t>(0x0Fu | cur_pose_bit)
+                               : cur_pose_bit);
       const QString lower_name =
           QString::fromUtf8(vis->name.c_str()).toLower();
       h.is_state_or_delay = (vis->kind == BlockKind::kUnitDelay ||
@@ -491,12 +539,45 @@ void CanvasWidget::ArrangeSystemAutomatically() {
                                         kv.second.t - old_r.t));
   }
 
-  for (const auto& fs : layout_res.block_flipped_states) {
-    if (CanvasBlockState* vis = canvas_model_.FindBlock(fs.first)) {
-      cmd.block_visuals.emplace_back(fs.first, *vis);
-      vis->flipped = fs.second;
-      cmd.after_block_visuals.emplace_back(fs.first, *vis);
-      content_preview_cache_.erase(fs.first);
+  {
+    struct VisualPoseDelta {
+      bool has_flip = false;
+      bool flipped = false;
+      bool has_qt = false;
+      int quarter_turns = 0;
+    };
+    std::unordered_map<localroute::Id, VisualPoseDelta> pose_deltas;
+    std::vector<localroute::Id> pose_ids;
+    for (const auto& fs : layout_res.block_flipped_states) {
+      auto [it, inserted] = pose_deltas.emplace(fs.first, VisualPoseDelta{});
+      if (inserted) {
+        pose_ids.push_back(fs.first);
+      }
+      it->second.has_flip = true;
+      it->second.flipped = fs.second;
+    }
+    for (const auto& qt : layout_res.block_quarter_turns) {
+      auto [it, inserted] = pose_deltas.emplace(qt.first, VisualPoseDelta{});
+      if (inserted) {
+        pose_ids.push_back(qt.first);
+      }
+      it->second.has_qt = true;
+      it->second.quarter_turns = ((qt.second % 4) + 4) % 4;
+    }
+    std::sort(pose_ids.begin(), pose_ids.end());
+    for (localroute::Id bid : pose_ids) {
+      if (CanvasBlockState* vis = canvas_model_.FindBlock(bid)) {
+        const VisualPoseDelta& pd = pose_deltas.at(bid);
+        cmd.block_visuals.emplace_back(bid, *vis);
+        if (pd.has_flip) {
+          vis->flipped = pd.flipped;
+        }
+        if (pd.has_qt) {
+          vis->quarter_turns = pd.quarter_turns;
+        }
+        cmd.after_block_visuals.emplace_back(bid, *vis);
+        content_preview_cache_.erase(bid);
+      }
     }
   }
   for (const auto& pu : layout_res.block_updated_pins) {

@@ -133,6 +133,11 @@ if(LOCALROUTE_BUILD_TESTS)
         ElectricalShortArmStaggeredTAndSelfIntersectionReject
         ElectricalAllLockedSelfLoopAndLargeFanoutFallback
         ElectricalThermalAndTwoPhaseDomainIsolation
+        ElectricalPhaseE1BoostConverterLadder
+        ElectricalPhaseE1IsolationIslandAndHBridge
+        ElectricalPhaseE1Scale5kPivotStressPerformance
+        ElectricalPhaseE1OrientationOptimization8State
+        ElectricalPhaseE1NonElectricalTrackBIsolation
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

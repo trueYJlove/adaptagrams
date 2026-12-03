@@ -51,6 +51,12 @@ struct SteinerTreeResult {
 // to kMechanical, kThermal, or kTwoPhase domains.
 bool SupportsElectricalPotentialAnchoring(LayoutPhysicalDomain domain);
 
+// Rigidly transforms physical block pins without reordering pin indices,
+// matching canvas::core::TransformBlockPins(..., PortRotationMode::kPhysical).
+std::vector<Pin> TransformPhysicalBlockPins(const std::vector<Pin>& pins,
+                                            bool clockwise,
+                                            bool flip_horizontal);
+
 // Builds undirected equipotential hypernets from physical edges
 // (EdgeLayoutHint::is_physical == true) using Union-Find over (block_id,
 // pin_id) endpoints, and classifies electrical power/ground/high-fanout rails.
