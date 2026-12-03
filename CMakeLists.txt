@@ -122,6 +122,7 @@ if(LOCALROUTE_BUILD_TESTS)
         LayeredLayoutStrictWeakOrderingAndIdCollision
         LayeredLayoutSerialFeedbackAndEdgeCases
         AsyncLayoutBatchContracts
+        LayeredLayoutCorridorHcgAndNsPorts
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

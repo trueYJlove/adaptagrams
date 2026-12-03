@@ -1339,6 +1339,25 @@ ComponentLayeringResult RunComponentLayering(
   }
   res.dummy_node_count = comp_dummies;
 
+  std::vector<bool> has_north_pin(cn, false);
+  std::vector<bool> has_south_pin(cn, false);
+  for (const LocalEdge& e : res.cedges) {
+    const int su = ClassifyNorthSouthSide(e.u_dirs, e.u_pin_y);
+    if (su < 0) {
+      has_north_pin[e.u] = true;
+    } else if (su > 0) {
+      has_south_pin[e.u] = true;
+    }
+    const int sv = ClassifyNorthSouthSide(e.v_dirs, e.v_pin_y);
+    if (sv < 0) {
+      has_north_pin[e.v] = true;
+    } else if (sv > 0) {
+      has_south_pin[e.v] = true;
+    }
+  }
+  const double ns_port_pad =
+      std::max(cfg.corridor_end_clearance, cfg.obstacle_buffer + 6.0);
+
   res.lnodes.reserve(cn + comp_dummies);
   res.layers.resize(res.num_layers);
 
@@ -1357,6 +1376,12 @@ ComponentLayeringResult RunComponentLayering(
     ln.height = sn.height;
     ln.top_ext = sn.label_top_pad + (sn.has_self_loop ? self_loop_pad : 0.0);
     ln.bot_ext = sn.label_bottom_pad;
+    if (has_north_pin[i]) {
+      ln.top_ext = std::max(ln.top_ext, ns_port_pad);
+    }
+    if (has_south_pin[i]) {
+      ln.bot_ext = std::max(ln.bot_ext, ns_port_pad);
+    }
     ln.left_pad = sn.label_left_pad;
     ln.right_pad = sn.label_right_pad;
     ln.occ_h = ln.height + ln.top_ext + ln.bot_ext;

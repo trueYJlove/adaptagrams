@@ -881,6 +881,85 @@ void RunComponentOrderingAndPlacement(
         ln.y = ln.occ_t + ln.top_ext;
       }
     }
+
+    // Post-BK N/S vertical lead-out clearance pass (O(V + E)):
+    // When a non-dummy block fed via an N/S adjacent edge has no E->W
+    // incoming edge anchoring its Y, ensure at least `ns_stub` vertical
+    // lead-out room and propagate layer non-overlap constraints.
+    const double ns_stub =
+        std::max({16.0, cfg.corridor_end_clearance, cfg.obstacle_buffer + 8.0});
+    for (std::size_t l = 0; l < num_layers; ++l) {
+      double min_occ_t = 0.0;
+      for (std::size_t idx = 0; idx < layers[l].size(); ++idx) {
+        const std::size_t nid = layers[l][idx];
+        LayeredNode& ln = lnodes[nid];
+        if (idx > 0 && ln.occ_t < min_occ_t) {
+          ln.occ_t = min_occ_t;
+        }
+        ln.occ_b = ln.occ_t + ln.occ_h;
+        ln.y = ln.occ_t + ln.top_ext;
+
+        if (!ln.is_dummy && !ln.is_feedback && !in_segs[nid].empty()) {
+          bool has_ew_in = false;
+          for (std::size_t si : in_segs[nid]) {
+            const SegEdge& se = seg_edges[si];
+            if (!se.is_feedback_seg && se.left_ns_side == 0 &&
+                se.right_ns_side == 0) {
+              has_ew_in = true;
+              break;
+            }
+          }
+          if (!has_ew_in) {
+            double shift_down = 0.0;
+            double shift_up = 0.0;
+            for (std::size_t si : in_segs[nid]) {
+              const SegEdge& se = seg_edges[si];
+              if (se.is_feedback_seg) {
+                continue;
+              }
+              const LayeredNode& src = lnodes[se.left_lnode];
+              if (se.left_ns_side > 0 && se.right_ns_side == 0) {
+                const double src_bot = src.y + src.height;
+                const double dst_y = ln.y + ln.height * se.right_pin_y;
+                shift_down = std::max(shift_down, (src_bot + ns_stub) - dst_y);
+              } else if (se.left_ns_side < 0 && se.right_ns_side == 0) {
+                const double src_top = src.y;
+                const double dst_y = ln.y + ln.height * se.right_pin_y;
+                shift_up = std::max(shift_up, dst_y - (src_top - ns_stub));
+              } else if (se.left_ns_side == 0 && se.right_ns_side < 0) {
+                const double src_y = src.y + src.height * se.left_pin_y;
+                const double dst_top = ln.y;
+                if (dst_top > src_y - ns_stub && dst_top < src_y + ns_stub) {
+                  shift_down = std::max(shift_down, (src_y + ns_stub) - dst_top);
+                }
+              } else if (se.left_ns_side == 0 && se.right_ns_side > 0) {
+                const double src_y = src.y + src.height * se.left_pin_y;
+                const double dst_bot = ln.y + ln.height;
+                if (dst_bot > src_y - ns_stub && dst_bot < src_y + ns_stub) {
+                  shift_up = std::max(shift_up, dst_bot - (src_y - ns_stub));
+                }
+              }
+            }
+            if (shift_down > 0.0) {
+              ln.occ_t += shift_down;
+            } else if (shift_up > 0.0) {
+              const double avail =
+                  idx > 0 ? std::max(0.0, ln.occ_t - min_occ_t) : shift_up;
+              ln.occ_t -= std::min(shift_up, avail);
+            }
+            ln.occ_b = ln.occ_t + ln.occ_h;
+            ln.y = ln.occ_t + ln.top_ext;
+          }
+        }
+
+        const double gap_to_next =
+            (idx + 1 < layers[l].size() && !ln.is_feedback &&
+             lnodes[layers[l][idx + 1]].is_feedback)
+                ? (row_gap + 12.0)
+                : row_gap;
+        min_occ_t = ln.occ_b + gap_to_next;
+      }
+    }
     return;
   }
 

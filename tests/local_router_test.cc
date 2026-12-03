@@ -4972,6 +4972,211 @@ void TestAsyncLayoutBatchContracts() {
   }
 }
 
+void TestLayeredLayoutCorridorHcgAndNsPorts() {
+  auto count_proper_crossings = [](const std::vector<Point>& pa,
+                                   const std::vector<Point>& pb) -> int {
+    int cross = 0;
+    constexpr double kEps = 1e-6;
+    for (std::size_t i = 0; i + 1 < pa.size(); ++i) {
+      const Point& a0 = pa[i];
+      const Point& a1 = pa[i + 1];
+      const bool a_h = std::abs(a0.y - a1.y) < kEps;
+      const bool a_v = std::abs(a0.x - a1.x) < kEps;
+      if (!a_h && !a_v) {
+        continue;
+      }
+      for (std::size_t j = 0; j + 1 < pb.size(); ++j) {
+        const Point& b0 = pb[j];
+        const Point& b1 = pb[j + 1];
+        const bool b_h = std::abs(b0.y - b1.y) < kEps;
+        const bool b_v = std::abs(b0.x - b1.x) < kEps;
+        if (a_h && b_v) {
+          const double xlo = std::min(a0.x, a1.x);
+          const double xhi = std::max(a0.x, a1.x);
+          const double ylo = std::min(b0.y, b1.y);
+          const double yhi = std::max(b0.y, b1.y);
+          if (b0.x > xlo + kEps && b0.x < xhi - kEps &&
+              a0.y > ylo + kEps && a0.y < yhi - kEps) {
+            ++cross;
+          }
+        } else if (a_v && b_h) {
+          const double ylo = std::min(a0.y, a1.y);
+          const double yhi = std::max(a0.y, a1.y);
+          const double xlo = std::min(b0.x, b1.x);
+          const double xhi = std::max(b0.x, b1.x);
+          if (a0.x > xlo + kEps && a0.x < xhi - kEps &&
+              b0.y > ylo + kEps && b0.y < yhi - kEps) {
+            ++cross;
+          }
+        }
+      }
+    }
+    return cross;
+  };
+
+  auto to_route_map = [](const LayoutResult& res) {
+    std::unordered_map<Id, std::vector<Point>> rmap;
+    for (const auto& kv : res.layered_routes) {
+      rmap.emplace(kv.first, kv.second);
+    }
+    return rmap;
+  };
+
+  // Case 1: Overlapping downward & upward wire bundles (Mux 5-in + Demux 3-out).
+  {
+    std::unordered_map<Id, Block> blocks;
+    for (Id i = 1; i <= 5; ++i) {
+      blocks[i] = {i,
+                   {0.0, static_cast<double>(i) * 55.0, 60.0,
+                    static_cast<double>(i) * 55.0 + 36.0},
+                   {{1, 1.0, 0.5, kRight}}};
+    }
+    blocks[6] = {6,
+                 {180.0, 140.0, 190.0, 260.0},
+                 {{1, 0.0, 0.1, kLeft},
+                  {2, 0.0, 0.3, kLeft},
+                  {3, 0.0, 0.5, kLeft},
+                  {4, 0.0, 0.7, kLeft},
+                  {5, 0.0, 0.9, kLeft},
+                  {6, 1.0, 0.5, kRight}}};
+    blocks[7] = {7,
+                 {320.0, 160.0, 330.0, 240.0},
+                 {{1, 0.0, 0.5, kLeft},
+                  {2, 1.0, 0.2, kRight},
+                  {3, 1.0, 0.5, kRight},
+                  {4, 1.0, 0.8, kRight}}};
+    for (Id i = 8; i <= 10; ++i) {
+      const double y0 = 100.0 + static_cast<double>(i - 8) * 90.0;
+      blocks[i] = {i,
+                   {460.0, y0, 540.0, y0 + 36.0},
+                   {{1, 0.0, 0.5, kLeft}}};
+    }
+
+    std::unordered_map<Id, Conn> conns;
+    for (Id i = 1; i <= 5; ++i) {
+      conns[i] = {i, i, 1, 6, i};
+    }
+    conns[6] = {6, 6, 6, 7, 1};
+    conns[7] = {7, 7, 2, 8, 1};
+    conns[8] = {8, 7, 3, 9, 1};
+    conns[9] = {9, 7, 4, 10, 1};
+
+    LayoutConfig cfg;
+    cfg.base_col_gap = 90.0;
+    cfg.row_gap = 28.0;
+    const LayoutResult res = ComputeLayeredLayout(blocks, conns, {}, cfg);
+    CHECK(!res.skipped_due_to_budget);
+    VerifyNoBlockOverlap(res.block_rects);
+    const auto routes = to_route_map(res);
+    for (Id cid = 1; cid <= 9; ++cid) {
+      CHECK(routes.count(cid) == 1);
+    }
+    for (Id a = 1; a <= 5; ++a) {
+      for (Id b = a + 1; b <= 5; ++b) {
+        CHECK(count_proper_crossings(routes.at(a), routes.at(b)) == 0);
+      }
+    }
+    for (Id a = 7; a <= 9; ++a) {
+      for (Id b = a + 1; b <= 9; ++b) {
+        CHECK(count_proper_crossings(routes.at(a), routes.at(b)) == 0);
+      }
+    }
+  }
+
+  // Case 2: Mixed E->W and E->N same-pin fanout shares a single vertical trunk X,
+  // and rotated S->W block receives >= 16 px vertical lead-out with a 1-bend L.
+  {
+    std::unordered_map<Id, Block> blocks;
+    blocks[1] = {1, {0.0, 100.0, 70.0, 140.0}, {{1, 1.0, 0.5, kRight}}};
+    blocks[2] = {2, {200.0, 20.0, 270.0, 60.0}, {{1, 0.0, 0.5, kLeft}}};
+    blocks[3] = {3, {200.0, 120.0, 270.0, 160.0}, {{1, 0.0, 0.5, kLeft}}};
+    blocks[4] = {4,
+                 {200.0, 230.0, 240.0, 310.0},
+                 {{1, 0.5, 0.0, kUp}, {2, 0.5, 1.0, kDown}}};
+    blocks[5] = {5, {360.0, 295.0, 405.0, 335.0}, {{1, 0.0, 0.5, kLeft}}};
+
+    std::unordered_map<Id, Conn> conns;
+    conns[1] = {1, 1, 1, 2, 1};
+    conns[2] = {2, 1, 1, 3, 1};
+    conns[3] = {3, 1, 1, 4, 1};
+    conns[4] = {4, 4, 2, 5, 1};
+
+    LayoutConfig cfg;
+    cfg.base_col_gap = 90.0;
+    cfg.row_gap = 28.0;
+    cfg.obstacle_buffer = 8.0;
+    cfg.corridor_end_clearance = 10.0;
+    const LayoutResult res = ComputeLayeredLayout(blocks, conns, {}, cfg);
+    CHECK(!res.skipped_due_to_budget);
+    VerifyNoBlockOverlap(res.block_rects);
+
+    const auto rmap = ToRectMap(res.block_rects);
+    const auto routes = to_route_map(res);
+    CHECK(routes.count(1) == 1);
+    CHECK(routes.count(2) == 1);
+    CHECK(routes.count(3) == 1);
+    CHECK(routes.count(4) == 1);
+
+    const double col1_l = std::min({rmap.at(2).l, rmap.at(3).l, rmap.at(4).l});
+    std::vector<double> trunk_xs;
+    for (Id cid : {Id{1}, Id{2}, Id{3}}) {
+      const auto& pts = routes.at(cid);
+      bool found_vert = false;
+      for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+        if (std::abs(pts[i].x - pts[i + 1].x) < 1e-6 &&
+            std::abs(pts[i].y - pts[i + 1].y) > 1.0 &&
+            pts[i].x > rmap.at(1).r + 1.0 && pts[i].x < col1_l - 1.0) {
+          trunk_xs.push_back(pts[i].x);
+          found_vert = true;
+          break;
+        }
+      }
+      if (!found_vert) {
+        // Aligned straight E->W wire (collinear across the shared trunk X).
+        CHECK(pts.size() == 2);
+        CHECK(std::abs(pts[0].y - pts[1].y) < 1e-6);
+      }
+    }
+    CHECK(trunk_xs.size() >= 2);
+    for (std::size_t i = 1; i < trunk_xs.size(); ++i) {
+      CHECK(std::abs(trunk_xs[0] - trunk_xs[i]) < 1e-6);
+    }
+
+    const double b5_west_y = 0.5 * (rmap.at(5).t + rmap.at(5).b);
+    CHECK(b5_west_y - rmap.at(4).b >= 16.0 - 1e-6);
+    CHECK(routes.at(4).size() == 3);
+  }
+
+  // Case 3: Stress test with 160 overlapping downward edges in a single cluster
+  // (exercises C > 128 directional O(C log C) fallback).
+  {
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    constexpr Id kCount = 160;
+    for (Id i = 1; i <= kCount; ++i) {
+      const double y_left = static_cast<double>(i - 1) * 40.0;
+      const double y_right = 8000.0 + static_cast<double>(i - 1) * 40.0;
+      blocks[i] = {i, {0.0, y_left, 50.0, y_left + 24.0}, {{1, 1.0, 0.5, kRight}}};
+      blocks[kCount + i] = {kCount + i,
+                            {260.0, y_right, 310.0, y_right + 24.0},
+                            {{1, 0.0, 0.5, kLeft}}};
+      conns[i] = {i, i, 1, kCount + i, 1};
+    }
+
+    LayoutConfig cfg;
+    cfg.base_col_gap = 200.0;
+    cfg.row_gap = 12.0;
+    const LayoutResult res = ComputeLayeredLayout(blocks, conns, {}, cfg);
+    CHECK(!res.skipped_due_to_budget);
+    VerifyNoBlockOverlap(res.block_rects);
+    const auto routes = to_route_map(res);
+    CHECK(routes.size() == kCount);
+    for (Id i = 1; i + 1 <= kCount; ++i) {
+      CHECK(count_proper_crossings(routes.at(i), routes.at(i + 1)) == 0);
+    }
+  }
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -5099,6 +5304,8 @@ int main(int argc, char** argv) {
       {"LayeredLayoutSerialFeedbackAndEdgeCases",
        localroute::TestLayeredLayoutSerialFeedbackAndEdgeCases},
       {"AsyncLayoutBatchContracts", localroute::TestAsyncLayoutBatchContracts},
+      {"LayeredLayoutCorridorHcgAndNsPorts",
+       localroute::TestLayeredLayoutCorridorHcgAndNsPorts},
   };
   try {
     for (const auto& t : kCases) {

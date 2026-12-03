@@ -38,14 +38,17 @@
 
 ### 2.3 端口代理、超边去交叉与 2020 勘误版 Brandes–Köpf 对齐（`layered_placement.cc`）
 
-1. **北/南端口代理预处理**：按 `Pin::dirs` 与位置识别顶/底（`kUp`/`kDown`）端口，映射为互相分离的虚拟纵序偏置键（如多北口按 `pin.x` 严格保序），既消除多北/南口交叉键碰撞，又将其彻底排除在东西向水平拉直对齐之外。
+1. **北/南端口代理与活动 N/S 引脚占位**：在 `layered_layering.cc` 中扫描实际连线端点的 `ClassifyNorthSouthSide`，为挂有活动北/南连线的模块在 `top_ext`/`bot_ext` 预留 `ns_port_pad = max(corridor_end_clearance, obstacle_buffer + 6.0)` 垂直引出高度；排布前按 `Pin::dirs` 与位置映射北/南口为互相分离的虚拟纵序偏置键（如多北口按 `pin.x` 严格保序），消除多北/南口交叉键碰撞，并将其排除在东西向水平拉直对齐之外。
 2. **超边跨度交叉优化**：树状数组（Fenwick Tree）按唯一 `(left_lnode, left_port_key, net_key)` 中位数跨度执行 $O(E \log E)$ 交叉计数；$N > 2000$ 时扫描轮数封顶 $\le 4$ 轮并跳过邻接交换。启用 `preserve_mental_map_ties` 时，同层平局优先按原始中心 `orig_center_y` 升序决胜以保护空间记忆。
 3. **2020 勘误版尺寸与端口感知 Brandes–Köpf**：按 Brandes–Walter–Zink（2020）Alg. 3a + Alg. 3b 编码（显式迭代栈实现以彻底免疫万级图栈溢出，分离块内基线计算与类别 DAG 拓扑 `shift` 传播以消除跨类别嵌套重叠），叠加 Rüegg（GD 2015）`inner_shift` 使互连端口精确对齐至同一 Y 坐标；四向（UL/UR/DL/DR）平衡取中值，并对多扇出非虚节点优先偏向最高目标端口以减少四叉分支十字分线。
+4. **Post-BK N/S 垂直引出空间补足（$O(V + E)$）**：在 BK 平衡与同层非重叠扫描完成后，对存在邻层 N/S 入边且无 `E->W` 入边锚定 Y 的非虚节点执行单遍扫描，确保至少 `ns_stub = max({16.0, corridor_end_clearance, obstacle_buffer + 8.0})` 垂直引出净空，并沿同列向下传递非重叠约束。
 
 ### 2.4 走廊超边分轨与直出契约（`layered_channel_router.cc` + `local_orthogonal_router.cc`）
 
 1. **动态走廊定宽与端头净空**：相邻列 $L \leftrightarrow L+1$ 依据最大并发不同 `NetKey` 垂直轨数 $T_{\max}(L)$ 与信号标签宽度 `EdgeLayoutHint::label_width` 计算间隙（受 `base_col_gap` 与 `max_col_gap` 约束）；走廊左右两端净空严格满足 `>= corridor_end_clearance`（`canvas_widgets` 同步取 `max(pin_stub, min_dst_stub, buffer)`）。
-2. **$O(E \log E)$ 区间图着色与精准端点**：`RouteLayeredCorridors` 使用 Post-Snap 实际矩形边界，严格以 `PinPosition(rect, updated_pin)` 生成起止点（**严禁对首尾端点做 `grid_snap`**），为常规直出边及翻转反馈链相邻右向左回流边（`is_reverse_corridor`）分配互不重叠的竖直 X 轨与穿层虚节点安全水平轨。
+2. **方向感知 HCG 分轨、邻层 N/S 共干线与精准端点**：`RouteLayeredCorridors` 使用 Post-Snap 实际矩形边界与 `PinPosition(rect, updated_pin)` 生成精确起止点（**严禁对首尾端点做 `grid_snap`**）：
+   - `AssignCorridorTrackX()` 先按 Y 重叠区间划分为互不干涉的重叠簇：对簇内规模 $C \le 128$ 构建立体水平约束图（HCG，精确统计桩线交叉数差为有向边权）并经 Kahn 拓扑排序（最小出入权差破环）结合区间兼容性分轨，对下行/上行束彻底消除单调排序造成的伪交叉；对 $C > 128$ 大簇自动切换方向感知 $O(C \log C)$ 区间着色兜底以保证万级复杂度边界；
+   - 除常规 `E->W` 及反馈回流边（`is_reverse_corridor`）外，相邻零虚节点 `E->N/S` 与 `N/S->W` 边在通过同列障碍带 `col_bands` 垂直安全区间校验后纳入直出走廊：同 `(corridor, net_key)` 仅此单边且对端 Y 已落入安全折点区间时采用零多余折弯的 1-bend L 形直连；与同源 `E->W` 等分支共存时则汇入共享 `NetKey` 竖直干线 `xk`，消除双干线闭环与重复焊点。
 3. **全局复验与兜底闭环**：L0 路由器提供 `ApplyLayeredRoutesBatch()`，逐条调用 `ValidateAndSimplifyRoute()` 复验后以 `Status::kValid`、`RouteMethod::kLayered` 与 `user_modified = false` 发布（后续拖块仍可正常触发增量避障重布）；未通过复验者以及自环、跨 `Area`、反馈折返边等统一合并进 `fallback_route_conns` 交由 `AutoRouteConnectors` 兜底。
 
 ---
