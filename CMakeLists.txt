@@ -129,6 +129,10 @@ if(LOCALROUTE_BUILD_TESTS)
         ElectricalHvwRsmtStaggeredThreeWayTJunctions
         ElectricalObstacleFallbackAndRouteMethodCommit
         ElectricalMultiPhysicsDomainGuardrail
+        ElectricalHybridLayoutPerEdgeRouteMethodAndNoPhysicalFlip
+        ElectricalShortArmStaggeredTAndSelfIntersectionReject
+        ElectricalAllLockedSelfLoopAndLargeFanoutFallback
+        ElectricalThermalAndTwoPhaseDomainIsolation
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

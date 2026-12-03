@@ -5586,6 +5586,156 @@ void TestLayeredLayoutCorridorHcgAndNsPorts() {
   run_large_cluster_stress(2);  // Mixed-direction cluster.
 }
 
+std::unordered_map<Id, Rect> BuildFinalRectMap(
+    const std::unordered_map<Id, Block>& blocks,
+    const LayoutResult& res) {
+  std::unordered_map<Id, Rect> final_rects;
+  final_rects.reserve(blocks.size());
+  for (const auto& kv : blocks) {
+    final_rects.emplace(kv.first, kv.second.rect);
+  }
+  for (const auto& kv : res.block_rects) {
+    final_rects[kv.first] = kv.second;
+  }
+  return final_rects;
+}
+
+void VerifyDisjointRoutesAndFallback(
+    const LayoutResult& res, const std::unordered_map<Id, Conn>& conns) {
+  std::set<Id> layered_ids;
+  for (const auto& kv : res.layered_routes) {
+    CHECK(layered_ids.insert(kv.first).second);
+  }
+  std::set<Id> fallback_ids;
+  for (Id cid : res.fallback_route_conns) {
+    CHECK(fallback_ids.insert(cid).second);
+    CHECK(layered_ids.count(cid) == 0);
+  }
+  CHECK(layered_ids.size() + fallback_ids.size() == conns.size());
+  for (const auto& kv : conns) {
+    CHECK(layered_ids.count(kv.first) == 1 ||
+          fallback_ids.count(kv.first) == 1);
+  }
+}
+
+void VerifyElectricalRouteGeometry(
+    const Conn& c, const std::vector<Point>& pts,
+    const std::unordered_map<Id, Block>& blocks,
+    const std::unordered_map<Id, Rect>& rects) {
+  CHECK(pts.size() >= 2);
+  for (const Point& pt : pts) {
+    CHECK(std::isfinite(pt.x) && std::isfinite(pt.y));
+  }
+  auto find_pin_in = [](const Block& b, Id pid) -> Pin {
+    for (const Pin& p : b.pins) {
+      if (p.id == pid) {
+        return p;
+      }
+    }
+    CHECK(false);
+    return {};
+  };
+  auto pin_world = [](Rect r, Pin p) -> Point {
+    return {p.x == 1.0 ? r.r : r.l + p.x * (r.r - r.l),
+            p.y == 1.0 ? r.b : r.t + p.y * (r.b - r.t)};
+  };
+  const Pin sp = find_pin_in(blocks.at(c.src), c.sp);
+  const Pin dp = find_pin_in(blocks.at(c.dst), c.dp);
+  const Rect& sr = rects.at(c.src);
+  const Rect& dr = rects.at(c.dst);
+  const Point a = pin_world(sr, sp);
+  const Point b = pin_world(dr, dp);
+  CHECK(std::abs(pts.front().x - a.x) <= 1e-6 &&
+        std::abs(pts.front().y - a.y) <= 1e-6);
+  CHECK(std::abs(pts.back().x - b.x) <= 1e-6 &&
+        std::abs(pts.back().y - b.y) <= 1e-6);
+
+  auto ortho_dir = [](Point u, Point v) -> unsigned {
+    if (u == v) {
+      return 0;
+    }
+    if (u.x == v.x) {
+      return u.y < v.y ? kDown : kUp;
+    }
+    if (u.y == v.y) {
+      return u.x < v.x ? kRight : kLeft;
+    }
+    return 0;
+  };
+  auto coaxial = [](unsigned d1, unsigned d2) -> bool {
+    return ((d1 & (kLeft | kRight)) && (d2 & (kLeft | kRight))) ||
+           ((d1 & (kUp | kDown)) && (d2 & (kUp | kDown)));
+  };
+  auto segs_touch_or_overlap = [](Point a0, Point a1, Point b0,
+                                  Point b1) -> bool {
+    constexpr double kEps = 1e-6;
+    const bool ah = std::abs(a0.y - a1.y) <= kEps;
+    const bool av = std::abs(a0.x - a1.x) <= kEps;
+    const bool bh = std::abs(b0.y - b1.y) <= kEps;
+    const bool bv = std::abs(b0.x - b1.x) <= kEps;
+    if (ah && bh) {
+      if (std::abs(a0.y - b0.y) > kEps) {
+        return false;
+      }
+      return std::max(std::min(a0.x, a1.x), std::min(b0.x, b1.x)) <=
+             std::min(std::max(a0.x, a1.x), std::max(b0.x, b1.x)) + kEps;
+    }
+    if (av && bv) {
+      if (std::abs(a0.x - b0.x) > kEps) {
+        return false;
+      }
+      return std::max(std::min(a0.y, a1.y), std::min(b0.y, b1.y)) <=
+             std::min(std::max(a0.y, a1.y), std::max(b0.y, b1.y)) + kEps;
+    }
+    if (ah && bv) {
+      const double hx0 = std::min(a0.x, a1.x);
+      const double hx1 = std::max(a0.x, a1.x);
+      const double hy = 0.5 * (a0.y + a1.y);
+      const double vx = 0.5 * (b0.x + b1.x);
+      const double vy0 = std::min(b0.y, b1.y);
+      const double vy1 = std::max(b0.y, b1.y);
+      return vx >= hx0 - kEps && vx <= hx1 + kEps && hy >= vy0 - kEps &&
+             hy <= vy1 + kEps;
+    }
+    if (av && bh) {
+      const double hx0 = std::min(b0.x, b1.x);
+      const double hx1 = std::max(b0.x, b1.x);
+      const double hy = 0.5 * (b0.y + b1.y);
+      const double vx = 0.5 * (a0.x + a1.x);
+      const double vy0 = std::min(a0.y, a1.y);
+      const double vy1 = std::max(a0.y, a1.y);
+      return vx >= hx0 - kEps && vx <= hx1 + kEps && hy >= vy0 - kEps &&
+             hy <= vy1 + kEps;
+    }
+    return false;
+  };
+
+  for (std::size_t j = 1; j < pts.size(); ++j) {
+    const unsigned dir = ortho_dir(pts[j - 1], pts[j]);
+    CHECK(dir != 0);
+    if (j + 1 < pts.size()) {
+      const unsigned ndir = ortho_dir(pts[j], pts[j + 1]);
+      CHECK(ndir != 0);
+      CHECK(!coaxial(dir, ndir));
+    }
+    for (std::size_t k = j + 2; k < pts.size(); ++k) {
+      CHECK(!segs_touch_or_overlap(pts[j - 1], pts[j], pts[k - 1], pts[k]));
+    }
+    const Rect seg_box = Box(pts[j - 1], pts[j]);
+    for (const auto& rkv : rects) {
+      const Rect& r = rkv.second;
+      const bool crosses = seg_box.r > r.l + 1e-6 && seg_box.l < r.r - 1e-6 &&
+                           seg_box.b > r.t + 1e-6 && seg_box.t < r.b - 1e-6;
+      if (crosses) {
+        const bool own_src = (rkv.first == c.src && j == 1 && r.Inside(a));
+        const bool own_dst =
+            (rkv.first == c.dst && j + 1 == pts.size() && r.Inside(b));
+        CHECK(own_src || own_dst);
+      }
+    }
+  }
+}
+
 void TestElectricalAutoLayoutPureControlZeroRegression() {
   std::unordered_map<Id, Block> blocks;
   blocks[1] = {1, {200, 140, 260, 180}, {{1, 1.0, 0.5, kRight}}};
@@ -5605,29 +5755,34 @@ void TestElectricalAutoLayoutPureControlZeroRegression() {
   std::unordered_map<Id, BlockLayoutHint> hints;
   hints[4].is_state_or_delay = true;
 
+  auto check_equal_layout = [&](const LayoutResult& a, const LayoutResult& b) {
+    CHECK(a.primary_route_method == b.primary_route_method);
+    CHECK(a.block_rects.size() == b.block_rects.size());
+    for (std::size_t i = 0; i < b.block_rects.size(); ++i) {
+      CHECK(a.block_rects[i].first == b.block_rects[i].first);
+      CHECK(a.block_rects[i].second.l == b.block_rects[i].second.l);
+      CHECK(a.block_rects[i].second.t == b.block_rects[i].second.t);
+      CHECK(a.block_rects[i].second.r == b.block_rects[i].second.r);
+      CHECK(a.block_rects[i].second.b == b.block_rects[i].second.b);
+    }
+    CHECK(a.block_flipped_states == b.block_flipped_states);
+    CHECK(a.area_rects.size() == b.area_rects.size());
+    CHECK(a.fallback_route_conns == b.fallback_route_conns);
+    CHECK(a.layered_routes.size() == b.layered_routes.size());
+    for (std::size_t i = 0; i < b.layered_routes.size(); ++i) {
+      CHECK(a.layered_routes[i].first == b.layered_routes[i].first);
+      CHECK(a.layered_routes[i].second == b.layered_routes[i].second);
+    }
+  };
+
   LayoutConfig cfg;
   const LayoutResult ref = ComputeLayeredLayout(blocks, conns, hints, cfg);
   const LayoutResult disp = ComputeAutoLayout(blocks, conns, hints, cfg);
-
   CHECK(disp.primary_route_method == RouteMethod::kLayered);
-  CHECK(disp.block_rects.size() == ref.block_rects.size());
-  for (std::size_t i = 0; i < ref.block_rects.size(); ++i) {
-    CHECK(disp.block_rects[i].first == ref.block_rects[i].first);
-    CHECK(disp.block_rects[i].second.l == ref.block_rects[i].second.l);
-    CHECK(disp.block_rects[i].second.t == ref.block_rects[i].second.t);
-    CHECK(disp.block_rects[i].second.r == ref.block_rects[i].second.r);
-    CHECK(disp.block_rects[i].second.b == ref.block_rects[i].second.b);
-  }
-  CHECK(disp.block_flipped_states == ref.block_flipped_states);
-  CHECK(disp.area_rects.size() == ref.area_rects.size());
-  CHECK(disp.fallback_route_conns == ref.fallback_route_conns);
-  CHECK(disp.layered_routes.size() == ref.layered_routes.size());
-  for (std::size_t i = 0; i < ref.layered_routes.size(); ++i) {
-    CHECK(disp.layered_routes[i].first == ref.layered_routes[i].first);
-    CHECK(disp.layered_routes[i].second == ref.layered_routes[i].second);
-  }
+  check_equal_layout(disp, ref);
 
-  // Disabling electrical layout must also fall back strictly to layered layout.
+  // Disabling electrical layout must produce identical block rects and routes
+  // to direct ComputeLayeredLayout even when physical hints are present.
   std::unordered_map<Id, EdgeLayoutHint> phys_edge_hints;
   for (const auto& kv : conns) {
     EdgeLayoutHint eh;
@@ -5637,11 +5792,13 @@ void TestElectricalAutoLayoutPureControlZeroRegression() {
   }
   LayoutConfig disabled_cfg = cfg;
   disabled_cfg.enable_electrical_layout = false;
+  const LayoutResult disabled_ref = ComputeLayeredLayout(
+      blocks, conns, hints, disabled_cfg, phys_edge_hints);
   const LayoutResult disabled_res = ComputeAutoLayout(
       blocks, conns, hints, disabled_cfg, phys_edge_hints);
   CHECK(disabled_res.primary_route_method == RouteMethod::kLayered);
-  CHECK(disabled_res.block_rects.size() == ref.block_rects.size());
-  CHECK(disabled_res.layered_routes.size() == ref.layered_routes.size());
+  check_equal_layout(disabled_res, disabled_ref);
+  check_equal_layout(disabled_res, ref);
 }
 
 void TestElectricalEquipotentialNetUnionFindAndRailDetection() {
@@ -5664,18 +5821,13 @@ void TestElectricalEquipotentialNetUnionFindAndRailDetection() {
   hints[8].electrical_role = ElectricalRole::kGroundRef;
 
   std::unordered_map<Id, Conn> conns;
-  // Net A (explicit power rail): transitive chain (1,2)-(2,1) and (2,1)-(3,1).
   conns[101] = {101, 1, 2, 2, 1};
   conns[102] = {102, 2, 1, 3, 1};
-  // Net B (explicit ground rail): (8,3)-(4,3), (4,3)-(5,3).
   conns[103] = {103, 8, 3, 4, 3};
   conns[104] = {104, 4, 3, 5, 3};
-  // Net C (high-fanout rail via threshold >= 4): terminals (6,3), (7,3), (2,3),
-  // (3,3).
   conns[105] = {105, 6, 3, 7, 3};
   conns[106] = {106, 7, 3, 2, 3};
   conns[107] = {107, 2, 3, 3, 3};
-  // Net D (regular 2-terminal net): (4,2)-(5,1).
   conns[108] = {108, 4, 2, 5, 1};
 
   std::unordered_map<Id, EdgeLayoutHint> edge_hints;
@@ -5720,20 +5872,18 @@ void TestElectricalEquipotentialNetUnionFindAndRailDetection() {
   }
   CHECK(saw_power && saw_ground && saw_fanout_rail && saw_normal);
 
-  // Topology preservation check: ComputeAutoLayout must preserve all blocks and
-  // account for every connection in layered_routes U fallback_route_conns.
   const LayoutResult res =
       ComputeAutoLayout(blocks, conns, hints, cfg, edge_hints);
   CHECK(res.primary_route_method == RouteMethod::kElectrical);
   CHECK(res.block_rects.size() == blocks.size());
-  std::set<Id> covered;
+  VerifyNoBlockOverlap(res.block_rects);
+  VerifyDisjointRoutesAndFallback(res, conns);
+  CHECK(!res.layered_routes.empty());
+  const auto final_rects = BuildFinalRectMap(blocks, res);
   for (const auto& kv : res.layered_routes) {
-    covered.insert(kv.first);
+    VerifyElectricalRouteGeometry(conns.at(kv.first), kv.second, blocks,
+                                  final_rects);
   }
-  for (Id cid : res.fallback_route_conns) {
-    covered.insert(cid);
-  }
-  CHECK(covered.size() == conns.size());
 }
 
 void TestElectricalHvwRsmtStaggeredThreeWayTJunctions() {
@@ -5766,12 +5916,10 @@ void TestElectricalHvwRsmtStaggeredThreeWayTJunctions() {
       adj[ka].push_back(kb);
       adj[kb].push_back(ka);
     }
-    // Every junction in the disambiguated Steiner graph must have degree <= 3.
     for (const auto& kv : deg) {
       CHECK(kv.second <= 3);
     }
 
-    // All input terminals must lie in a single connected component.
     std::set<std::pair<std::int64_t, std::int64_t>> visited;
     std::queue<std::pair<std::int64_t, std::int64_t>> q;
     q.push(key_of(pts.front()));
@@ -5790,16 +5938,12 @@ void TestElectricalHvwRsmtStaggeredThreeWayTJunctions() {
     }
   };
 
-  // Explicit 4-way cross constellation forces a degree-4 cross in the raw HVW
-  // tree that must be split into staggered 3-way T-junctions.
   verify_staggered_tree(
       {{0.0, 50.0}, {100.0, 50.0}, {50.0, 0.0}, {50.0, 100.0}}, 5.0, true);
-  // 5-terminal multi-branch network.
   verify_staggered_tree(
       {{0.0, 40.0}, {120.0, 40.0}, {60.0, 0.0}, {60.0, 100.0}, {160.0, 90.0}},
       5.0, false);
 
-  // End-to-end 4-terminal non-rail electrical circuit through ComputeAutoLayout.
   std::unordered_map<Id, Block> blocks;
   blocks[1] = {1, {0, 40, 40, 80}, {{1, 1.0, 0.5, kRight}}};
   blocks[2] = {2, {180, 40, 220, 80}, {{1, 0.0, 0.5, kLeft}}};
@@ -5824,12 +5968,17 @@ void TestElectricalHvwRsmtStaggeredThreeWayTJunctions() {
   const LayoutResult res =
       ComputeAutoLayout(blocks, conns, hints, cfg, edge_hints);
   CHECK(res.primary_route_method == RouteMethod::kElectrical);
-  CHECK(res.layered_routes.size() + res.fallback_route_conns.size() == 3);
+  VerifyNoBlockOverlap(res.block_rects);
+  VerifyDisjointRoutesAndFallback(res, conns);
+  CHECK(!res.layered_routes.empty());
+  const auto final_rects = BuildFinalRectMap(blocks, res);
+  for (const auto& kv : res.layered_routes) {
+    VerifyElectricalRouteGeometry(conns.at(kv.first), kv.second, blocks,
+                                  final_rects);
+  }
 }
 
 void TestElectricalObstacleFallbackAndRouteMethodCommit() {
-  // Unobstructed pair (1 -> 2) plus a locked pair (3 -> 4) blocked directly by
-  // a locked obstacle block (5) sitting strictly between them.
   std::unordered_map<Id, Block> blocks;
   blocks[1] = {1, {0, 0, 40, 40}, {{1, 1.0, 0.5, kRight}}};
   blocks[2] = {2, {140, 0, 180, 40}, {{1, 0.0, 0.5, kLeft}}};
@@ -5861,6 +6010,8 @@ void TestElectricalObstacleFallbackAndRouteMethodCommit() {
   const LayoutResult res =
       ComputeAutoLayout(blocks, conns, hints, cfg, edge_hints);
   CHECK(res.primary_route_method == RouteMethod::kElectrical);
+  VerifyDisjointRoutesAndFallback(res, conns);
+  const auto final_rects = BuildFinalRectMap(blocks, res);
 
   bool conn10_in_layered = false;
   for (const auto& kv : res.layered_routes) {
@@ -5868,22 +6019,13 @@ void TestElectricalObstacleFallbackAndRouteMethodCommit() {
       conn10_in_layered = true;
     }
     CHECK(kv.first != 11);
+    VerifyElectricalRouteGeometry(conns.at(kv.first), kv.second, blocks,
+                                  final_rects);
   }
   CHECK(conn10_in_layered);
   CHECK(std::find(res.fallback_route_conns.begin(),
                   res.fallback_route_conns.end(),
                   11) != res.fallback_route_conns.end());
-
-  auto verify_segments_clear_obstacle = [&](const std::vector<Point>& pts,
-                                            Rect obs) {
-    CHECK(pts.size() >= 2);
-    for (std::size_t i = 1; i < pts.size(); ++i) {
-      const Rect seg_box = Box(pts[i - 1], pts[i]);
-      const bool crosses = seg_box.r > obs.l && seg_box.l < obs.r &&
-                           seg_box.b > obs.t && seg_box.t < obs.b;
-      CHECK(!crosses);
-    }
-  };
 
   // Sync router commit + fallback.
   {
@@ -5895,17 +6037,18 @@ void TestElectricalObstacleFallbackAndRouteMethodCommit() {
     router.AddConnector(conns.at(11));
     router.MoveBlocksBatch(res.block_rects);
     const std::vector<Id> rejected = router.ApplyLayeredRoutesBatch(
-        res.layered_routes, res.primary_route_method);
-    std::vector<Id> fb = res.fallback_route_conns;
-    fb.insert(fb.end(), rejected.begin(), rejected.end());
-    (void)router.AutoRouteConnectors(fb);
+        res.layered_routes, res.primary_route_method, &res.route_methods);
+    CHECK(rejected.empty());
+    (void)router.AutoRouteConnectors(res.fallback_route_conns);
 
     const Route& r10 = router.route(10);
     const Route& r11 = router.route(11);
     CHECK(r10.status == Status::kValid);
     CHECK(r10.method == RouteMethod::kElectrical);
     CHECK(r11.status == Status::kValid);
-    verify_segments_clear_obstacle(r11.points, blocks.at(5).rect);
+    CHECK(r11.method != RouteMethod::kElectrical);
+    VerifyElectricalRouteGeometry(conns.at(10), r10.points, blocks, final_rects);
+    VerifyElectricalRouteGeometry(conns.at(11), r11.points, blocks, final_rects);
   }
 
   // Async router commit + fallback.
@@ -5919,14 +6062,16 @@ void TestElectricalObstacleFallbackAndRouteMethodCommit() {
     AsyncLocalRouter async_router(std::move(initial));
     const std::vector<Id> finalized = async_router.ApplyLayeredLayoutAndFallback(
         res.block_rects, res.block_updated_pins, res.layered_routes,
-        res.fallback_route_conns, res.primary_route_method);
+        res.fallback_route_conns, res.primary_route_method, &res.route_methods);
     CHECK(finalized.size() == 2);
     const Route& r10 = async_router.view().route(10);
     const Route& r11 = async_router.view().route(11);
     CHECK(r10.status == Status::kValid);
     CHECK(r10.method == RouteMethod::kElectrical);
     CHECK(r11.status == Status::kValid);
-    verify_segments_clear_obstacle(r11.points, blocks.at(5).rect);
+    CHECK(r11.method != RouteMethod::kElectrical);
+    VerifyElectricalRouteGeometry(conns.at(10), r10.points, blocks, final_rects);
+    VerifyElectricalRouteGeometry(conns.at(11), r11.points, blocks, final_rects);
   }
 }
 
@@ -5937,8 +6082,6 @@ void TestElectricalMultiPhysicsDomainGuardrail() {
   CHECK(!SupportsElectricalPotentialAnchoring(LayoutPhysicalDomain::kThermal));
   CHECK(!SupportsElectricalPotentialAnchoring(LayoutPhysicalDomain::kTwoPhase));
 
-  // Mechanical physical network must not trigger electrical rail / ground logic
-  // even when high-fanout or mistakenly tagged with kGroundRef.
   std::unordered_map<Id, Block> blocks;
   for (Id id = 1; id <= 6; ++id) {
     blocks[id] = {id,
@@ -5952,8 +6095,6 @@ void TestElectricalMultiPhysicsDomainGuardrail() {
     hints[id].physical_domain = LayoutPhysicalDomain::kMechanical;
   }
   hints[1].electrical_role = ElectricalRole::kGroundRef;
-  // Dual-domain block (e.g., electromechanical actuator): primary electrical,
-  // secondary mechanical. Mechanical edges attached to it must stay mechanical.
   hints[6].physical_domain = LayoutPhysicalDomain::kElectrical;
   hints[6].secondary_physical_domain = LayoutPhysicalDomain::kMechanical;
 
@@ -5967,7 +6108,6 @@ void TestElectricalMultiPhysicsDomainGuardrail() {
     eh.physical_domain = LayoutPhysicalDomain::kMechanical;
     edge_hints.emplace(cid, eh);
   }
-  // Connect multiple mechanical pins onto block 1 pin 2 to exceed rail threshold.
   conns[110] = {110, 1, 2, 3, 1};
   conns[111] = {111, 1, 2, 4, 1};
   edge_hints[110] = {0.0, 0.0, true, LayoutPhysicalDomain::kMechanical, -1};
@@ -5984,6 +6124,339 @@ void TestElectricalMultiPhysicsDomainGuardrail() {
     CHECK(!net.is_rail);
     CHECK(!net.is_ground_rail);
     CHECK(!net.is_power_rail);
+  }
+
+  // Dual-domain block connected via an unspecified-domain physical edge must
+  // conservatively resolve to non-electrical and avoid electrical Rail logic.
+  std::unordered_map<Id, Block> dual_blocks;
+  dual_blocks[1] = {1, {0, 0, 40, 40}, {{1, 1.0, 0.5, kRight}}};
+  dual_blocks[2] = {2, {120, 0, 160, 40}, {{1, 0.0, 0.5, kLeft}}};
+  dual_blocks[3] = {3, {240, 0, 280, 40}, {{1, 0.0, 0.5, kLeft}}};
+  std::unordered_map<Id, BlockLayoutHint> dual_hints;
+  dual_hints[1].is_physical = true;
+  dual_hints[1].physical_domain = LayoutPhysicalDomain::kElectrical;
+  dual_hints[1].secondary_physical_domain = LayoutPhysicalDomain::kMechanical;
+  dual_hints[1].electrical_role = ElectricalRole::kGroundRef;
+  dual_hints[2].is_physical = true;
+  dual_hints[2].physical_domain = LayoutPhysicalDomain::kElectrical;
+  dual_hints[3].is_physical = true;
+  dual_hints[3].physical_domain = LayoutPhysicalDomain::kElectrical;
+  std::unordered_map<Id, Conn> dual_conns;
+  dual_conns[1] = {1, 1, 1, 2, 1};
+  dual_conns[2] = {2, 1, 1, 3, 1};
+  std::unordered_map<Id, EdgeLayoutHint> dual_edge_hints;
+  dual_edge_hints[1].is_physical = true;
+  dual_edge_hints[2].is_physical = true;
+  LayoutConfig dual_cfg;
+  dual_cfg.rail_fanout_threshold = 3;
+  const std::vector<EquipotentialNet> dual_nets = BuildEquipotentialNets(
+      dual_blocks, dual_conns, dual_hints, dual_edge_hints, dual_cfg);
+  CHECK(dual_nets.size() == 1);
+  CHECK(dual_nets[0].domain == LayoutPhysicalDomain::kMechanical);
+  CHECK(!dual_nets[0].is_rail);
+}
+
+void TestElectricalHybridLayoutPerEdgeRouteMethodAndNoPhysicalFlip() {
+  // Mixed graph (0 < r_phys < 1): a 3-block control feedback cycle (1->2->3->1)
+  // alongside a physical electrical pair (4 <-> 5).
+  std::unordered_map<Id, Block> blocks;
+  blocks[1] = {1, {0, 0, 40, 40},
+               {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+  blocks[2] = {2, {120, 0, 160, 40},
+               {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+  blocks[3] = {3, {60, 80, 100, 120},
+               {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+  blocks[4] = {4, {0, 200, 40, 240}, {{1, 1.0, 0.5, kRight}}};
+  blocks[5] = {5, {140, 200, 180, 240}, {{1, 0.0, 0.5, kLeft}}};
+
+  std::unordered_map<Id, Conn> conns;
+  conns[10] = {10, 1, 2, 2, 1};
+  conns[11] = {11, 2, 2, 3, 1};
+  conns[12] = {12, 3, 2, 1, 1};
+  conns[20] = {20, 4, 1, 5, 1};
+
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  hints[3].is_state_or_delay = true;
+  hints[4].is_physical = true;
+  hints[4].physical_domain = LayoutPhysicalDomain::kElectrical;
+  hints[4].allow_auto_flip = false;
+  hints[5].is_physical = true;
+  hints[5].physical_domain = LayoutPhysicalDomain::kElectrical;
+  hints[5].allow_auto_flip = false;
+
+  std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+  edge_hints[20].is_physical = true;
+  edge_hints[20].physical_domain = LayoutPhysicalDomain::kElectrical;
+
+  LayoutConfig cfg;
+  const LayoutResult res =
+      ComputeAutoLayout(blocks, conns, hints, cfg, edge_hints);
+  CHECK(res.primary_route_method == RouteMethod::kLayered);
+  VerifyNoBlockOverlap(res.block_rects);
+  VerifyDisjointRoutesAndFallback(res, conns);
+
+  // Physical blocks must never be auto-flipped in hybrid layout.
+  for (const auto& fs : res.block_flipped_states) {
+    CHECK(fs.first != 4 && fs.first != 5);
+  }
+  CHECK(res.route_methods.count(20) == 1);
+  CHECK(res.route_methods.at(20) == RouteMethod::kElectrical);
+
+  const auto final_rects = BuildFinalRectMap(blocks, res);
+  for (const auto& kv : res.layered_routes) {
+    VerifyElectricalRouteGeometry(conns.at(kv.first), kv.second, blocks,
+                                  final_rects);
+  }
+
+  // Sync commit preserves kLayered for control edges and kElectrical for
+  // physical edges.
+  {
+    LocalOrthogonalRouter router;
+    for (Id id = 1; id <= 5; ++id) {
+      router.AddBlock(blocks.at(id));
+    }
+    for (const auto& kv : conns) {
+      router.AddConnector(kv.second);
+    }
+    router.MoveBlocksBatch(res.block_rects);
+    const std::vector<Id> rejected = router.ApplyLayeredRoutesBatch(
+        res.layered_routes, res.primary_route_method, &res.route_methods);
+    CHECK(rejected.empty());
+    (void)router.AutoRouteConnectors(res.fallback_route_conns);
+
+    CHECK(router.route(10).status == Status::kValid);
+    CHECK(router.route(10).method == RouteMethod::kLayered);
+    CHECK(router.route(20).status == Status::kValid);
+    CHECK(router.route(20).method == RouteMethod::kElectrical);
+    VerifyElectricalRouteGeometry(conns.at(20), router.route(20).points, blocks,
+                                  final_rects);
+  }
+
+  // Async commit preserves per-edge RouteMethod as well.
+  {
+    LocalOrthogonalRouter initial;
+    for (Id id = 1; id <= 5; ++id) {
+      initial.AddBlock(blocks.at(id));
+    }
+    for (const auto& kv : conns) {
+      initial.AddConnector(kv.second);
+    }
+    AsyncLocalRouter async_router(std::move(initial));
+    const std::vector<Id> finalized = async_router.ApplyLayeredLayoutAndFallback(
+        res.block_rects, res.block_updated_pins, res.layered_routes,
+        res.fallback_route_conns, res.primary_route_method, &res.route_methods);
+    CHECK(finalized.size() == conns.size());
+    CHECK(async_router.view().route(10).method == RouteMethod::kLayered);
+    CHECK(async_router.view().route(20).method == RouteMethod::kElectrical);
+    VerifyElectricalRouteGeometry(
+        conns.at(20), async_router.view().route(20).points, blocks, final_rects);
+  }
+}
+
+void TestElectricalShortArmStaggeredTAndSelfIntersectionReject() {
+  // 1) Short arms / tiny grid_snap must never drop edges or disconnect graph.
+  auto check_connected_ortho = [](const std::vector<Point>& pts,
+                                  double grid_snap) {
+    const SteinerTreeResult tree = BuildHvwRsmtWithStaggeredT(pts, grid_snap);
+    CHECK(!tree.segments.empty());
+    auto key_of = [](Point p) -> std::pair<std::int64_t, std::int64_t> {
+      return {static_cast<std::int64_t>(std::llround(p.x * 1e4)),
+              static_cast<std::int64_t>(std::llround(p.y * 1e4))};
+    };
+    std::map<std::pair<std::int64_t, std::int64_t>,
+             std::vector<std::pair<std::int64_t, std::int64_t>>>
+        adj;
+    for (const SteinerSegment& s : tree.segments) {
+      const bool horiz = std::abs(s.a.y - s.b.y) <= 1e-4;
+      const bool vert = std::abs(s.a.x - s.b.x) <= 1e-4;
+      CHECK(horiz || vert);
+      CHECK(std::abs(s.a.x - s.b.x) + std::abs(s.a.y - s.b.y) > 1e-4);
+      const auto ka = key_of(s.a);
+      const auto kb = key_of(s.b);
+      adj[ka].push_back(kb);
+      adj[kb].push_back(ka);
+    }
+    std::set<std::pair<std::int64_t, std::int64_t>> vis;
+    std::queue<std::pair<std::int64_t, std::int64_t>> q;
+    q.push(key_of(pts.front()));
+    vis.insert(key_of(pts.front()));
+    while (!q.empty()) {
+      const auto u = q.front();
+      q.pop();
+      for (const auto& v : adj[u]) {
+        if (vis.insert(v).second) {
+          q.push(v);
+        }
+      }
+    }
+    for (const Point& p : pts) {
+      CHECK(vis.count(key_of(p)) == 1);
+    }
+  };
+  check_connected_ortho(
+      {{49.9995, 50.0}, {50.0005, 50.0}, {50.0, 49.9995}, {50.0, 50.0005}},
+      5.0);
+  check_connected_ortho(
+      {{0.0, 50.0}, {100.0, 50.0}, {50.0, 0.0}, {50.0, 100.0}}, 1e-4);
+  check_connected_ortho(
+      {{0.0, 50.0}, {100.0, 50.0}, {50.0, 0.0}, {50.0, 100.0}}, 0.001);
+
+  // 2) Self-intersecting Rail candidate without block collision must be rejected
+  // into fallback_route_conns and resolved cleanly by LocalOrthogonalRouter.
+  std::unordered_map<Id, Block> blocks;
+  blocks[1] = {1, {0, 60, 40, 100}, {{1, 1.0, 0.5, kRight}}};
+  blocks[2] = {2, {64, 90, 104, 130}, {{1, 0.0, 0.5, kLeft}}};
+
+  std::unordered_map<Id, Conn> conns;
+  conns[1] = {1, 1, 1, 2, 1};
+
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  hints[1].is_physical = true;
+  hints[1].physical_domain = LayoutPhysicalDomain::kElectrical;
+  hints[1].electrical_role = ElectricalRole::kGroundRef;
+  hints[1].locked = true;
+  hints[2].is_physical = true;
+  hints[2].physical_domain = LayoutPhysicalDomain::kElectrical;
+  hints[2].locked = true;
+
+  std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+  edge_hints[1].is_physical = true;
+  edge_hints[1].physical_domain = LayoutPhysicalDomain::kElectrical;
+
+  LayoutConfig cfg;
+  cfg.obstacle_buffer = 2.0;
+  cfg.corridor_end_clearance = 20.0;
+  const LayoutResult res =
+      ComputeAutoLayout(blocks, conns, hints, cfg, edge_hints);
+  CHECK(res.primary_route_method == RouteMethod::kElectrical);
+  CHECK(res.layered_routes.empty());
+  CHECK(res.fallback_route_conns.size() == 1);
+  CHECK(res.fallback_route_conns[0] == 1);
+
+  Config rcfg;
+  rcfg.buffer = 2.0;
+  LocalOrthogonalRouter router(rcfg);
+  router.AddBlock(blocks.at(1));
+  router.AddBlock(blocks.at(2));
+  router.AddConnector(conns.at(1));
+  (void)router.AutoRouteConnectors(res.fallback_route_conns);
+  CHECK(router.route(1).status == Status::kValid);
+  std::unordered_map<Id, Rect> rects = {
+      {1, blocks.at(1).rect}, {2, blocks.at(2).rect}};
+  VerifyElectricalRouteGeometry(conns.at(1), router.route(1).points, blocks,
+                                rects);
+}
+
+void TestElectricalAllLockedSelfLoopAndLargeFanoutFallback() {
+  // 1) All-locked pure electrical graph must still produce valid routes and
+  // fallback without silently dropping edges.
+  {
+    std::unordered_map<Id, Block> blocks;
+    blocks[1] = {1, {0, 0, 40, 40}, {{1, 1.0, 0.5, kRight}}};
+    blocks[2] = {2, {140, 0, 180, 40},
+                 {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+    std::unordered_map<Id, Conn> conns;
+    conns[1] = {1, 1, 1, 2, 1};
+    // Same-block self-loop must cleanly land in fallback_route_conns.
+    conns[2] = {2, 2, 2, 2, 1};
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    hints[1].is_physical = true;
+    hints[1].physical_domain = LayoutPhysicalDomain::kElectrical;
+    hints[1].locked = true;
+    hints[2].is_physical = true;
+    hints[2].physical_domain = LayoutPhysicalDomain::kElectrical;
+    hints[2].locked = true;
+    std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+    edge_hints[1].is_physical = true;
+    edge_hints[1].physical_domain = LayoutPhysicalDomain::kElectrical;
+    edge_hints[2].is_physical = true;
+    edge_hints[2].physical_domain = LayoutPhysicalDomain::kElectrical;
+
+    const LayoutResult res =
+        ComputeAutoLayout(blocks, conns, hints, {}, edge_hints);
+    CHECK(res.primary_route_method == RouteMethod::kElectrical);
+    CHECK(res.block_rects.empty());
+    VerifyDisjointRoutesAndFallback(res, conns);
+    CHECK(res.layered_routes.size() == 1);
+    CHECK(res.layered_routes[0].first == 1);
+    CHECK(res.fallback_route_conns.size() == 1);
+    CHECK(res.fallback_route_conns[0] == 2);
+    const auto final_rects = BuildFinalRectMap(blocks, res);
+    VerifyElectricalRouteGeometry(conns.at(1), res.layered_routes[0].second,
+                                  blocks, final_rects);
+  }
+
+  // 2) > 64-terminal net (both non-rail and rail) falls back safely and
+  // BuildHvwRsmtWithStaggeredT guards > 64 terminals.
+  {
+    std::vector<Point> pts66;
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+    for (Id i = 1; i <= 66; ++i) {
+      pts66.push_back({static_cast<double>(i * 10), static_cast<double>(i)});
+      blocks[i] = {i,
+                   {static_cast<double>(i * 60), 0.0,
+                    static_cast<double>(i * 60 + 30), 30.0},
+                   {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+      hints[i].is_physical = true;
+      hints[i].physical_domain = LayoutPhysicalDomain::kMechanical;
+    }
+    CHECK(BuildHvwRsmtWithStaggeredT(pts66, 5.0).segments.empty());
+
+    for (Id i = 1; i <= 65; ++i) {
+      conns[i] = {i, 1, 2, i + 1, 1};
+      edge_hints[i].is_physical = true;
+      edge_hints[i].physical_domain = LayoutPhysicalDomain::kMechanical;
+    }
+    LayoutConfig cfg;
+    cfg.rail_fanout_threshold = 200;  // Force non-rail > 64 terminal path.
+    const LayoutResult res =
+        ComputeAutoLayout(blocks, conns, hints, cfg, edge_hints);
+    CHECK(res.primary_route_method == RouteMethod::kElectrical);
+    VerifyDisjointRoutesAndFallback(res, conns);
+    CHECK(res.layered_routes.empty());
+    CHECK(res.fallback_route_conns.size() == 65);
+  }
+}
+
+void TestElectricalThermalAndTwoPhaseDomainIsolation() {
+  for (LayoutPhysicalDomain dom :
+       {LayoutPhysicalDomain::kThermal, LayoutPhysicalDomain::kTwoPhase}) {
+    std::unordered_map<Id, Block> blocks;
+    for (Id id = 1; id <= 5; ++id) {
+      blocks[id] = {id,
+                    {static_cast<double>(id * 70), 0.0,
+                     static_cast<double>(id * 70 + 40), 40.0},
+                    {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+    }
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    for (Id id = 1; id <= 5; ++id) {
+      hints[id].is_physical = true;
+      hints[id].physical_domain = dom;
+    }
+    hints[1].electrical_role = ElectricalRole::kGroundRef;
+    hints[2].electrical_role = ElectricalRole::kPowerRail;
+
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+    for (Id id = 1; id <= 4; ++id) {
+      conns[id] = {id, 1, 2, id + 1, 1};
+      edge_hints[id].is_physical = true;
+      edge_hints[id].physical_domain = dom;
+    }
+
+    LayoutConfig cfg;
+    cfg.rail_fanout_threshold = 3;
+    const std::vector<EquipotentialNet> nets =
+        BuildEquipotentialNets(blocks, conns, hints, edge_hints, cfg);
+    CHECK(nets.size() == 1);
+    CHECK(nets[0].domain == dom);
+    CHECK(!SupportsElectricalPotentialAnchoring(nets[0].domain));
+    CHECK(!nets[0].is_rail);
+    CHECK(!nets[0].is_ground_rail);
+    CHECK(!nets[0].is_power_rail);
   }
 }
 
@@ -6126,6 +6599,14 @@ int main(int argc, char** argv) {
        localroute::TestElectricalObstacleFallbackAndRouteMethodCommit},
       {"ElectricalMultiPhysicsDomainGuardrail",
        localroute::TestElectricalMultiPhysicsDomainGuardrail},
+      {"ElectricalHybridLayoutPerEdgeRouteMethodAndNoPhysicalFlip",
+       localroute::TestElectricalHybridLayoutPerEdgeRouteMethodAndNoPhysicalFlip},
+      {"ElectricalShortArmStaggeredTAndSelfIntersectionReject",
+       localroute::TestElectricalShortArmStaggeredTAndSelfIntersectionReject},
+      {"ElectricalAllLockedSelfLoopAndLargeFanoutFallback",
+       localroute::TestElectricalAllLockedSelfLoopAndLargeFanoutFallback},
+      {"ElectricalThermalAndTwoPhaseDomainIsolation",
+       localroute::TestElectricalThermalAndTwoPhaseDomainIsolation},
   };
   try {
     for (const auto& t : kCases) {

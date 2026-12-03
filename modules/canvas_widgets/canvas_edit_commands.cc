@@ -212,8 +212,8 @@ void CanvasWidget::ArrangeSystemAutomatically() {
                              lower_name.contains(QStringLiteral("delay")) ||
                              lower_name.contains(QStringLiteral("memory")));
       h.allow_auto_flip =
-          !h.locked && !h.pin_to_left_boundary && !h.pin_to_right_boundary &&
-          ((vis->quarter_turns % 4) == 0) &&
+          !h.locked && !h.is_physical && !h.pin_to_left_boundary &&
+          !h.pin_to_right_boundary && ((vis->quarter_turns % 4) == 0) &&
           vis->shape != BlockShape::kSubsystem &&
           vis->shape != BlockShape::kModelReference;
       if (cfg.resize_to_fit_content && !vis->main_parameter.empty()) {
@@ -598,7 +598,8 @@ void CanvasWidget::ArrangeSystemAutomatically() {
     sync_router_->MoveBlocksBatch(cmd.after_rects);
     const std::vector<localroute::Id> rejected =
         sync_router_->ApplyLayeredRoutesBatch(layout_res.layered_routes,
-                                              layout_res.primary_route_method);
+                                              layout_res.primary_route_method,
+                                              &layout_res.route_methods);
     if (!rejected.empty()) {
       all_fallback_set.insert(rejected.begin(), rejected.end());
       all_fallback.assign(all_fallback_set.begin(), all_fallback_set.end());
@@ -646,7 +647,8 @@ void CanvasWidget::ArrangeSystemAutomatically() {
     const std::vector<localroute::Id> routed_ids =
         async_router_->ApplyLayeredLayoutAndFallback(
             cmd.after_rects, cmd.after_block_pins, layout_res.layered_routes,
-            all_fallback, layout_res.primary_route_method);
+            all_fallback, layout_res.primary_route_method,
+            &layout_res.route_methods);
     const auto& post_routes = async_router_->view().all_routes();
     for (localroute::Id cid : routed_ids) {
       if (const auto pit = pre_routes.find(cid); pit != pre_routes.end()) {

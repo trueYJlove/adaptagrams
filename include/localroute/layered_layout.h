@@ -136,6 +136,7 @@ struct LayoutResult {
   double elapsed_ms = 0.0;
   std::vector<std::pair<Id, int>> block_quarter_turns;
   RouteMethod primary_route_method = RouteMethod::kLayered;
+  std::unordered_map<Id, RouteMethod> route_methods;
 };
 
 LayoutResult ComputeLayeredLayout(

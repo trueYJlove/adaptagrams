@@ -399,7 +399,8 @@ std::vector<Id> AsyncLocalRouter::ApplyLayeredLayoutAndFallback(
     const std::vector<std::pair<Id, Rect>>& moves,
     const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
     const std::vector<std::pair<Id, std::vector<Point>>>& layered_routes,
-    const std::vector<Id>& fallback_conns, RouteMethod applied_method) {
+    const std::vector<Id>& fallback_conns, RouteMethod applied_method,
+    const std::unordered_map<Id, RouteMethod>* per_conn_methods) {
   std::vector<std::pair<Id, Rect>> rect_after_pins;
   std::vector<std::pair<Id, std::vector<Pin>>> live_pin_updates;
   std::vector<Id> removed_conns;
@@ -441,8 +442,8 @@ std::vector<Id> AsyncLocalRouter::ApplyLayeredLayoutAndFallback(
   }
 
   // 1. Validate & publish corridor routes directly on model_ (zero Clone()).
-  const std::vector<Id> rejected =
-      model_.ApplyLayeredRoutesBatch(layered_routes, applied_method);
+  const std::vector<Id> rejected = model_.ApplyLayeredRoutesBatch(
+      layered_routes, applied_method, per_conn_methods);
   std::unordered_set<Id> rejected_set(rejected.begin(), rejected.end());
 
   std::unordered_set<Id> finalized_set;
