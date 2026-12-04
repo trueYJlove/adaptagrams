@@ -348,6 +348,10 @@ class CanvasWidget : public QWidget {
   bool StepSmokeHitTestWire(QPointF world_pos,
                             localroute::Id* out_conn_id) const;
   localroute::Rect StepSmokeCachedRouteBounds(localroute::Id conn_id) const;
+  bool StepSmokeSelectionWorldBounds(localroute::Rect* out_bounds) const {
+    return ComputeSelectionWorldBounds(
+        out_bounds, selected_blocks_.size() > 1, selected_blocks_.size() > 1);
+  }
   localroute::Rect StepSmokeWorldBounds() const { return world_bounds_; }
   std::size_t StepSmokeDanglingCount() const {
     return canvas_model_.dangling_signals().size();
@@ -603,6 +607,9 @@ class CanvasWidget : public QWidget {
 
   // Overlays, Trace, Format Painter & Context Menus (canvas_events.cc)
   void LayoutOverlayWidgets();
+  bool ComputeSelectionWorldBounds(localroute::Rect* out_bounds,
+                                   bool include_internal_wires,
+                                   bool include_visible_labels) const;
   void SyncActionBarOverlay();
   void SetHintsMode(HintsMode mode);
   void HandleActionBarCommand(const QString& action_id,

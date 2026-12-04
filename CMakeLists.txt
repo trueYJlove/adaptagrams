@@ -152,6 +152,7 @@ if(LOCALROUTE_BUILD_TESTS)
         HybridDockingAvoidsPhysicalBusAndBfsReachableRtl
         ChannelNudgerPhysicalEquipotentialNetSharedBus
         ElectricalBoostNoGndSymmetricShuntsAndLabelClearance
+        LayeredLayoutFeedbackChainStraightAlignment
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

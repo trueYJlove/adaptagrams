@@ -86,7 +86,7 @@
 
 * **三态蓝色高亮体系**：
   1. 所有选中元素：绘制 `selection_outline_px = 2.0` 蓝色实线框（`#FF3399FF`）+ 柔和外发光 `selection_glow_px = 5.0`；
-  2. 多选参考基准块（最近选中块，用于 Align/Match Size 基准）：额外绘制蓝色角括号（`reference_arm_px = 6.0`、`reference_outset_px = 4.0`、`#FF0072BD`）；
+  2. 多选参考基准块（最近选中块，用于 Align/Match Size 基准）：额外绘制蓝色角括号（`reference_arm_px = 6.0`、`reference_outset_px = 4.0`、`#FF0072BD`）；多选蓝色包围框（`multi_box_outset_px = 4.0`）与 `FloatingActionBarWidget` 统一调用 `ComputeSelectionWorldBounds`，将块矩形、可见标签留白及两端均在选区内的 `Status::kValid` 内部连线极值（`±4.0 px`）一并纳入；
   3. Selection Mode 键盘焦点元素：绘制 `focus_outline_px = 1.5` 蓝色虚线焦点框。
 * **双模态键盘行为对照**：
 

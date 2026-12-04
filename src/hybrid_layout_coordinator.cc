@@ -767,11 +767,14 @@ LayoutResult ComputeHybridLayout(
       const double bpad_d = SanitizeNonNeg(dh.label_bottom_pad);
       const double dock_gap_local =
           std::max({2.0 * obs_buf + 12.0, stub_dist + obs_buf + 8.0, 28.0});
+      const Pin* sp = FindPinPtr(blocks.at(dc.bid), c0.sp);
+      const double src_pin_y_off =
+          (sp && std::isfinite(sp->y)) ? (sp->y * ht) : (0.5 * ht);
 
       auto make_left = [&]() -> Rect {
         const double nl = SnapOutward(dr.l - lpad_d - dock_gap_x - rpad_b - w,
                                       safe_grid_snap, true);
-        const double nt = SnapVal(dc.anchor_y - 0.5 * ht, safe_grid_snap);
+        const double nt = dc.anchor_y - src_pin_y_off;
         return {nl, nt, nl + w, nt + ht};
       };
       auto make_below = [&]() -> Rect {
@@ -789,7 +792,7 @@ LayoutResult ComputeHybridLayout(
       auto make_right = [&]() -> Rect {
         const double nl = SnapOutward(dr.r + rpad_d + dock_gap_x + lpad_b,
                                       safe_grid_snap, false);
-        const double nt = SnapVal(dc.anchor_y - 0.5 * ht, safe_grid_snap);
+        const double nt = dc.anchor_y - src_pin_y_off;
         return {nl, nt, nl + w, nt + ht};
       };
 

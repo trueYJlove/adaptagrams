@@ -102,6 +102,77 @@ void CanvasWidget::SetHintsMode(HintsMode mode) {
   }
 }
 
+bool CanvasWidget::ComputeSelectionWorldBounds(
+    localroute::Rect* out_bounds, bool include_internal_wires,
+    bool include_visible_labels) const {
+  if (!out_bounds || selected_blocks_.empty()) {
+    return false;
+  }
+  const auto& view = ActiveView();
+  const auto& blocks = view.all_blocks();
+  double min_l = std::numeric_limits<double>::max();
+  double min_t = std::numeric_limits<double>::max();
+  double max_r = std::numeric_limits<double>::lowest();
+  double max_b = std::numeric_limits<double>::lowest();
+  bool ok = false;
+  for (localroute::Id id : selected_blocks_) {
+    const auto it = blocks.find(id);
+    if (it == blocks.end()) continue;
+    const localroute::Rect& wr = it->second.rect;
+    min_l = std::min(min_l, wr.l);
+    min_t = std::min(min_t, wr.t);
+    max_r = std::max(max_r, wr.r);
+    max_b = std::max(max_b, wr.b);
+    if (include_visible_labels &&
+        canvas_model_.BlockShouldShowName(id, false, true)) {
+      const CanvasBlockState* vis = canvas_model_.FindBlock(id);
+      if (vis && !vis->name.empty()) {
+        switch (vis->name_placement) {
+          case NamePlacement::kAbove:
+            min_t = std::min(min_t, wr.t - 16.0);
+            break;
+          case NamePlacement::kBelow:
+            max_b = std::max(max_b, wr.b + 16.0);
+            break;
+          case NamePlacement::kLeft:
+          case NamePlacement::kRight:
+            break;
+        }
+      }
+    }
+    ok = true;
+  }
+  if (!ok) {
+    return false;
+  }
+  if (include_internal_wires) {
+    constexpr double kWirePad = 4.0;
+    const auto& routes = view.all_routes();
+    for (const auto& ckv : view.all_conns()) {
+      const localroute::Conn& c = ckv.second;
+      if (selected_blocks_.count(c.src) == 0 ||
+          selected_blocks_.count(c.dst) == 0) {
+        continue;
+      }
+      const auto rit = routes.find(ckv.first);
+      if (rit == routes.end() ||
+          rit->second.status != localroute::Status::kValid ||
+          rit->second.points.empty()) {
+        continue;
+      }
+      for (const localroute::Point& pt : rit->second.points) {
+        if (!std::isfinite(pt.x) || !std::isfinite(pt.y)) continue;
+        min_l = std::min(min_l, pt.x - kWirePad);
+        min_t = std::min(min_t, pt.y - kWirePad);
+        max_r = std::max(max_r, pt.x + kWirePad);
+        max_b = std::max(max_b, pt.y + kWirePad);
+      }
+    }
+  }
+  *out_bounds = {min_l, min_t, max_r, max_b};
+  return true;
+}
+
 void CanvasWidget::SyncActionBarOverlay() {
   if (!action_bar_) return;
   if (drag_kind_ != DragKind::kNone || selection_mode_) {
@@ -110,28 +181,15 @@ void CanvasWidget::SyncActionBarOverlay() {
   }
   const auto& view = ActiveView();
   if (!selected_blocks_.empty()) {
-    const auto& blocks = view.all_blocks();
-    double min_l = std::numeric_limits<double>::max();
-    double min_t = std::numeric_limits<double>::max();
-    double max_r = std::numeric_limits<double>::lowest();
-    double max_b = std::numeric_limits<double>::lowest();
-    bool ok = false;
-    for (localroute::Id id : selected_blocks_) {
-      const auto it = blocks.find(id);
-      if (it == blocks.end()) continue;
-      min_l = std::min(min_l, it->second.rect.l);
-      min_t = std::min(min_t, it->second.rect.t);
-      max_r = std::max(max_r, it->second.rect.r);
-      max_b = std::max(max_b, it->second.rect.b);
-      ok = true;
-    }
-    if (!ok) {
+    localroute::Rect sel_world{};
+    const bool multi = selected_blocks_.size() > 1;
+    if (!ComputeSelectionWorldBounds(&sel_world, multi, multi)) {
       action_bar_->hide();
       return;
     }
     const QRectF bounds =
-        QRectF(WorldToScreen(QPointF(min_l, min_t)),
-               WorldToScreen(QPointF(max_r, max_b)))
+        QRectF(WorldToScreen(QPointF(sel_world.l, sel_world.t)),
+               WorldToScreen(QPointF(sel_world.r, sel_world.b)))
             .normalized();
     if (selected_blocks_.size() == 1) {
       const localroute::Id bid = *selected_blocks_.begin();

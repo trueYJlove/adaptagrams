@@ -19,7 +19,7 @@ constexpr int kRoleTemplateData = Qt::UserRole + 1;
 
 QPixmap RenderTemplateIcon(const canvas::core::BlockDescriptor& desc) {
   return QPixmap::fromImage(
-      canvas::render::RenderBlockDescriptorIconImage(desc, 52, 34, 2.0));
+      canvas::render::RenderBlockDescriptorIconImage(desc, 56, 36, 2.0));
 }
 
 class DraggableLibraryTree final : public QTreeWidget {
@@ -28,16 +28,20 @@ class DraggableLibraryTree final : public QTreeWidget {
       : QTreeWidget(parent) {
     setHeaderHidden(true);
     setDragEnabled(true);
-    setIconSize(QSize(52, 34));
+    setIconSize(QSize(56, 36));
     setIndentation(14);
     setUniformRowHeights(false);
     setSelectionMode(QAbstractItemView::SingleSelection);
     setStyleSheet(
         "QTreeWidget { border: 1px solid #cbd5e1; border-radius: 5px; "
-        "background: #ffffff; font-size: 12px; color: #1e293b; }"
-        "QTreeWidget::item { padding: 3px 4px; border-radius: 3px; }"
+        "background: #ffffff; font-size: 12px; color: #1e293b; outline: 0; }"
+        "QTreeWidget::item { padding: 4px 6px; border-radius: 3px; }"
         "QTreeWidget::item:hover { background: #f1f5f9; }"
-        "QTreeWidget::item:selected { background: #e0f2fe; color: #0369a1; }");
+        "QTreeWidget::item:selected { background: #e0f2fe; color: #0369a1; }"
+        "QTreeWidget::item:selected:!active { background: #e0f2fe; color: #0369a1; }"
+        "QTreeWidget::branch:hover { background: #f1f5f9; }"
+        "QTreeWidget::branch:selected { background: #e0f2fe; }"
+        "QTreeWidget::branch:selected:!active { background: #e0f2fe; }");
   }
 
  protected:

@@ -3547,6 +3547,49 @@ int main(int argc, char* argv[]) {
       verify_all_routes_valid_and_clear(
           "Boost preset Redo must maintain valid clear routes");
 
+      // Step -> V_in_src and Pulse -> IGBT control excitations must be 2-pt straight horizontal.
+      {
+        const localroute::Id id_step = find_id_by_name("Step");
+        const localroute::Id id_pulse = find_id_by_name("Pulse");
+        const localroute::Id id_igbt = find_id_by_name("IGBT");
+        require(id_step && id_pulse && id_igbt,
+                "Boost preset must contain Step, Pulse, and IGBT");
+        bool checked_step = false;
+        bool checked_pulse = false;
+        for (const auto& kv : canvas->router_view().all_conns()) {
+          const localroute::Conn& c = kv.second;
+          if ((c.src == id_step && c.dst == id_cvs) ||
+              (c.src == id_pulse && c.dst == id_igbt)) {
+            const localroute::Route& rt = canvas->router_view().route(kv.first);
+            require(rt.status == localroute::Status::kValid &&
+                        rt.points.size() == 2 &&
+                        std::abs(rt.points.front().y - rt.points.back().y) <= 1e-3,
+                    "Boost excitation wire must be a 2-pt horizontal straight line");
+            if (c.src == id_step) checked_step = true;
+            if (c.src == id_pulse) checked_pulse = true;
+          }
+        }
+        require(checked_step && checked_pulse,
+                "Must verify both Step -> V_in_src and Pulse -> IGBT routes");
+
+        // SelectAll multi-select bounding box must encompass bottom return rail.
+        canvas->SelectAll();
+        localroute::Rect sel_box{};
+        require(canvas->StepSmokeSelectionWorldBounds(&sel_box),
+                "StepSmokeSelectionWorldBounds must succeed when all Boost blocks selected");
+        double max_wire_y = std::numeric_limits<double>::lowest();
+        for (const auto& kv : canvas->router_view().all_conns()) {
+          const localroute::Route& rt = canvas->router_view().route(kv.first);
+          if (rt.status != localroute::Status::kValid) continue;
+          for (const localroute::Point& pt : rt.points) {
+            max_wire_y = std::max(max_wire_y, pt.y);
+          }
+        }
+        require(sel_box.b >= max_wire_y,
+                "Multi-select bounding box must include bottom Boost return bus");
+        canvas->StepSmokeSelectBlocks({});
+      }
+
       // 3) Preset -5: Boost Closed-Loop (upper electrical + lower RTL loop)
       canvas->LoadPresetBoostClosedLoop();
       require(canvas->block_count() == 15 && canvas->conn_count() == 20,

@@ -462,6 +462,68 @@ int main(int argc, char* argv[]) {
                   "All 16 electrical/source icons must be pairwise distinct");
         }
       }
+
+      // WYSIWYG icon pin verification at 56x36 @ 2.0 (112x72 physical px):
+      // control ports draw '>' chevrons (not blue dots) and physical conserving
+      // ports draw hollow squares.
+      const auto* step_desc = reg.FindByTypeId("builtin.sources.step");
+      const auto* ind_desc = reg.FindByTypeId("builtin.electrical.inductor");
+      const auto* igbt_desc = reg.FindByTypeId("builtin.electrical.igbt_switch");
+      Require(step_desc && ind_desc && igbt_desc,
+              "Missing descriptors for WYSIWYG icon verification");
+      const QImage step_icon =
+          canvas::render::RenderBlockDescriptorIconImage(*step_desc, 56, 36, 2.0);
+      const QImage ind_icon =
+          canvas::render::RenderBlockDescriptorIconImage(*ind_desc, 56, 36, 2.0);
+      const QImage igbt_icon =
+          canvas::render::RenderBlockDescriptorIconImage(*igbt_desc, 56, 36, 2.0);
+      Require(step_icon.width() == 112 && step_icon.height() == 72,
+              "Library 56x36 @2x icon physical dimensions mismatch");
+      // Right edge of 56x36 body is at logical x = 56 - 9 = 47 (physical 94), mid y = 36.
+      // Step right control chevron extends outward into [95..102] without solid blue dot fill.
+      bool step_right_chev_ink = false;
+      for (int x = 95; x <= 101; ++x) {
+        for (int y = 31; y <= 41; ++y) {
+          const QColor c = step_icon.pixelColor(x, y);
+          if (c.alpha() > 40) {
+            step_right_chev_ink = true;
+            Require(c.blue() < 120 || c.red() > 10,
+                    "Control icon port must use dark '>' chevron, not blue circle");
+          }
+        }
+      }
+      Require(step_right_chev_ink, "Step icon must draw right control '>' chevron");
+
+      // Inductor left conserving pin at physical (18, 36): white hollow center + colored frame.
+      const QColor ind_pin_center = ind_icon.pixelColor(18, 36);
+      Require(ind_pin_center.red() > 235 && ind_pin_center.green() > 235 &&
+                  ind_pin_center.blue() > 235,
+              "Electrical inductor icon left port center must be hollow white");
+      bool ind_pin_frame = false;
+      for (int dy = -5; dy <= 5; ++dy) {
+        const QColor c = ind_icon.pixelColor(15, 36 + dy);
+        if (c.alpha() > 80 && c.blue() > c.red() + 40) {
+          ind_pin_frame = true;
+          break;
+        }
+      }
+      Require(ind_pin_frame,
+              "Electrical inductor icon left port must draw colored square frame");
+
+      // IGBT has left control '>' chevron (x in [12..17]) and top/bottom hollow squares.
+      bool igbt_left_chev = false;
+      for (int x = 12; x <= 17; ++x) {
+        if (igbt_icon.pixelColor(x, 31).alpha() > 40 ||
+            igbt_icon.pixelColor(x, 41).alpha() > 40) {
+          igbt_left_chev = true;
+        }
+      }
+      Require(igbt_left_chev,
+              "IGBT icon must draw left control '>' gate chevron");
+      const QColor igbt_top_pin_center = igbt_icon.pixelColor(56, 10);
+      Require(igbt_top_pin_center.red() > 235 && igbt_top_pin_center.green() > 235 &&
+                  igbt_top_pin_center.blue() > 235,
+              "IGBT icon top conserving port must be hollow white square");
     }
 
     // 11) Default non-preview physical rendering contract:

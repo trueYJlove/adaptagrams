@@ -9,6 +9,7 @@
 #include <queue>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -977,78 +978,250 @@ void RunComponentOrderingAndPlacement(
         min_occ_t = ln.occ_b + gap_to_next;
       }
     }
-    return;
-  }
+  } else {
+    // Fallback local relaxation mode (when enable_port_aware_bk == false).
+    for (std::size_t l = 0; l < num_layers; ++l) {
+      double y_cur = 0.0;
+      for (std::size_t lid : layers[l]) {
+        LayeredNode& ln = lnodes[lid];
+        ln.occ_t = y_cur;
+        ln.occ_b = y_cur + ln.occ_h;
+        ln.y = ln.occ_t + ln.top_ext;
+        y_cur = ln.occ_b + row_gap;
+      }
+    }
 
-  // Fallback local relaxation mode (when enable_port_aware_bk == false).
-  for (std::size_t l = 0; l < num_layers; ++l) {
-    double y_cur = 0.0;
-    for (std::size_t lid : layers[l]) {
-      LayeredNode& ln = lnodes[lid];
-      ln.occ_t = y_cur;
-      ln.occ_b = y_cur + ln.occ_h;
-      ln.y = ln.occ_t + ln.top_ext;
-      y_cur = ln.occ_b + row_gap;
+    if (cfg.align_ports_straight && num_layers > 1) {
+      auto relax_layer = [&](std::size_t l, bool use_incoming) {
+        const auto& vec = layers[l];
+        std::vector<double> cands;
+        for (std::size_t idx = 0; idx < vec.size(); ++idx) {
+          LayeredNode& ln = lnodes[vec[idx]];
+          cands.clear();
+          const auto& segs =
+              use_incoming ? in_segs[vec[idx]] : out_segs[vec[idx]];
+          for (std::size_t si : segs) {
+            const SegEdge& se = seg_edges[si];
+            if (se.left_ns_side != 0 || se.right_ns_side != 0) {
+              continue;
+            }
+            const std::size_t nbr_id =
+                use_incoming ? se.left_lnode : se.right_lnode;
+            const double nbr_rel_y =
+                use_incoming ? se.left_pin_y : se.right_pin_y;
+            const double my_rel_y =
+                use_incoming ? se.right_pin_y : se.left_pin_y;
+            const LayeredNode& nbr = lnodes[nbr_id];
+            const double nbr_world_y =
+                nbr.is_dummy ? (nbr.occ_t + nbr.occ_h * 0.5)
+                             : (nbr.y + nbr_rel_y * nbr.height);
+            const double my_offset =
+                ln.is_dummy ? (ln.occ_h * 0.5)
+                            : (ln.top_ext + my_rel_y * ln.height);
+            cands.push_back(nbr_world_y - my_offset);
+          }
+          if (cands.empty()) {
+            continue;
+          }
+          std::nth_element(cands.begin(), cands.begin() + cands.size() / 2,
+                           cands.end());
+          double desired_t = cands[cands.size() / 2];
+          if (ln.is_feedback) {
+            desired_t += 4.0;
+          }
+          const double min_t =
+              (idx == 0) ? -1e6 : (lnodes[vec[idx - 1]].occ_b + row_gap);
+          const double max_t =
+              (idx + 1 == vec.size())
+                  ? 1e6
+                  : (lnodes[vec[idx + 1]].occ_t - row_gap - ln.occ_h);
+          if (min_t <= max_t) {
+            const double clamped_t = std::clamp(desired_t, min_t, max_t);
+            ln.occ_t = clamped_t;
+            ln.occ_b = clamped_t + ln.occ_h;
+            ln.y = ln.occ_t + ln.top_ext;
+          }
+        }
+      };
+
+      for (int pass = 0; pass < 3; ++pass) {
+        if (pass % 2 == 0) {
+          for (std::size_t l = 1; l < num_layers; ++l) {
+            relax_layer(l, true);
+          }
+        } else {
+          for (std::size_t l_plus = num_layers; l_plus > 1; --l_plus) {
+            relax_layer(l_plus - 2, false);
+          }
+        }
+      }
     }
   }
 
-  if (cfg.align_ports_straight && num_layers > 1) {
-    auto relax_layer = [&](std::size_t l, bool use_incoming) {
-      const auto& vec = layers[l];
-      std::vector<double> cands;
-      for (std::size_t idx = 0; idx < vec.size(); ++idx) {
-        LayeredNode& ln = lnodes[vec[idx]];
-        cands.clear();
-        const auto& segs = use_incoming ? in_segs[vec[idx]] : out_segs[vec[idx]];
-        for (std::size_t si : segs) {
-          const SegEdge& se = seg_edges[si];
-          if (se.left_ns_side != 0 || se.right_ns_side != 0) {
-            continue;
+  // Align connected pure feedback-chain nodes (all nodes is_feedback, horizontal
+  // E->W feedback edges across distinct layers) onto a shared pin Y axis without
+  // re-snapping block tops or introducing overlaps with forward/area blocks.
+  if (cfg.align_ports_straight && lnodes.size() >= 2) {
+    const std::size_t n_nodes = lnodes.size();
+    std::vector<std::size_t> pos_in_layer(n_nodes, 0);
+    for (std::size_t l = 0; l < num_layers; ++l) {
+      for (std::size_t idx = 0; idx < layers[l].size(); ++idx) {
+        pos_in_layer[layers[l][idx]] = idx;
+      }
+    }
+    std::vector<std::vector<std::size_t>> fb_adj(n_nodes);
+    std::vector<double> min_rel_y(n_nodes, 1.0);
+    std::vector<double> max_rel_y(n_nodes, 0.0);
+    std::vector<bool> has_rel_y(n_nodes, false);
+    for (const SegEdge& se : seg_edges) {
+      const LayeredNode& lu = lnodes[se.left_lnode];
+      const LayeredNode& lv = lnodes[se.right_lnode];
+      if (!lu.is_feedback || !lv.is_feedback || se.left_ns_side != 0 ||
+          se.right_ns_side != 0 || lu.layer == lv.layer) {
+        continue;
+      }
+      fb_adj[se.left_lnode].push_back(se.right_lnode);
+      fb_adj[se.right_lnode].push_back(se.left_lnode);
+      auto record_pin = [&](std::size_t nid, double py) {
+        const double clamped = std::clamp(py, 0.0, 1.0);
+        if (!has_rel_y[nid]) {
+          has_rel_y[nid] = true;
+          min_rel_y[nid] = clamped;
+          max_rel_y[nid] = clamped;
+        } else {
+          min_rel_y[nid] = std::min(min_rel_y[nid], clamped);
+          max_rel_y[nid] = std::max(max_rel_y[nid], clamped);
+        }
+      };
+      record_pin(se.left_lnode, se.left_pin_y);
+      record_pin(se.right_lnode, se.right_pin_y);
+    }
+
+    struct FbChain {
+      double min_occ_t = 0.0;
+      std::size_t min_nid = 0;
+      std::vector<std::size_t> members;
+    };
+    std::vector<FbChain> chains;
+    std::vector<bool> visited(n_nodes, false);
+    std::queue<std::size_t> q;
+    for (std::size_t start = 0; start < n_nodes; ++start) {
+      if (visited[start] || fb_adj[start].empty()) {
+        continue;
+      }
+      visited[start] = true;
+      q.push(start);
+      std::vector<std::size_t> members;
+      while (!q.empty()) {
+        const std::size_t u = q.front();
+        q.pop();
+        members.push_back(u);
+        for (std::size_t v : fb_adj[u]) {
+          if (!visited[v]) {
+            visited[v] = true;
+            q.push(v);
           }
-          const std::size_t nbr_id =
-              use_incoming ? se.left_lnode : se.right_lnode;
-          const double nbr_rel_y = use_incoming ? se.left_pin_y : se.right_pin_y;
-          const double my_rel_y = use_incoming ? se.right_pin_y : se.left_pin_y;
-          const LayeredNode& nbr = lnodes[nbr_id];
-          const double nbr_world_y =
-              nbr.is_dummy ? (nbr.occ_t + nbr.occ_h * 0.5)
-                           : (nbr.y + nbr_rel_y * nbr.height);
-          const double my_offset =
-              ln.is_dummy ? (ln.occ_h * 0.5) : (ln.top_ext + my_rel_y * ln.height);
-          cands.push_back(nbr_world_y - my_offset);
-        }
-        if (cands.empty()) {
-          continue;
-        }
-        std::nth_element(cands.begin(), cands.begin() + cands.size() / 2,
-                         cands.end());
-        double desired_t = cands[cands.size() / 2];
-        if (ln.is_feedback) {
-          desired_t += 4.0;
-        }
-        const double min_t =
-            (idx == 0) ? -1e6 : (lnodes[vec[idx - 1]].occ_b + row_gap);
-        const double max_t =
-            (idx + 1 == vec.size())
-                ? 1e6
-                : (lnodes[vec[idx + 1]].occ_t - row_gap - ln.occ_h);
-        if (min_t <= max_t) {
-          const double clamped_t = std::clamp(desired_t, min_t, max_t);
-          ln.occ_t = clamped_t;
-          ln.occ_b = clamped_t + ln.occ_h;
-          ln.y = ln.occ_t + ln.top_ext;
         }
       }
+      if (members.size() < 2) {
+        continue;
+      }
+      bool ok = true;
+      std::unordered_set<std::size_t> seen_layers;
+      double min_t = std::numeric_limits<double>::max();
+      std::size_t min_id = members.front();
+      for (std::size_t nid : members) {
+        const LayeredNode& ln = lnodes[nid];
+        if (!seen_layers.insert(ln.layer).second) {
+          ok = false;
+          break;
+        }
+        if (!ln.is_dummy &&
+            (!has_rel_y[nid] || (max_rel_y[nid] - min_rel_y[nid]) > 1e-3)) {
+          ok = false;
+          break;
+        }
+        min_t = std::min(min_t, ln.occ_t);
+        min_id = std::min(min_id, nid);
+      }
+      if (ok) {
+        std::sort(members.begin(), members.end());
+        chains.push_back({min_t, min_id, std::move(members)});
+      }
+    }
+
+    std::sort(chains.begin(), chains.end(),
+              [](const FbChain& a, const FbChain& b) {
+                if (std::abs(a.min_occ_t - b.min_occ_t) > 1e-6) {
+                  return a.min_occ_t < b.min_occ_t;
+                }
+                return a.min_nid < b.min_nid;
+              });
+
+    auto pin_off_from_occ_t = [&](std::size_t nid) -> double {
+      const LayeredNode& ln = lnodes[nid];
+      if (ln.is_dummy) {
+        return 0.5 * ln.occ_h;
+      }
+      return ln.top_ext + min_rel_y[nid] * ln.height;
     };
 
-    for (int pass = 0; pass < 3; ++pass) {
-      if (pass % 2 == 0) {
-        for (std::size_t l = 1; l < num_layers; ++l) {
-          relax_layer(l, true);
+    for (const FbChain& ch : chains) {
+      double chain_pin_y = std::numeric_limits<double>::lowest();
+      for (std::size_t nid : ch.members) {
+        chain_pin_y =
+            std::max(chain_pin_y, lnodes[nid].occ_t + pin_off_from_occ_t(nid));
+      }
+      bool safe = std::isfinite(chain_pin_y);
+      if (!safe) {
+        continue;
+      }
+      for (std::size_t nid : ch.members) {
+        const LayeredNode& ln = lnodes[nid];
+        const double new_occ_t = chain_pin_y - pin_off_from_occ_t(nid);
+        const double new_occ_b = new_occ_t + ln.occ_h;
+        const std::size_t l = ln.layer;
+        const std::size_t idx = pos_in_layer[nid];
+        if (idx > 0 &&
+            new_occ_t < lnodes[layers[l][idx - 1]].occ_b + row_gap - 1e-6) {
+          safe = false;
+          break;
         }
-      } else {
-        for (std::size_t l_plus = num_layers; l_plus > 1; --l_plus) {
-          relax_layer(l_plus - 2, false);
+        if (idx + 1 < layers[l].size() &&
+            new_occ_b + row_gap > lnodes[layers[l][idx + 1]].occ_t + 1e-6) {
+          for (std::size_t j = idx + 1; j < layers[l].size(); ++j) {
+            if (!lnodes[layers[l][j]].is_feedback) {
+              safe = false;
+              break;
+            }
+          }
+          if (!safe) {
+            break;
+          }
+        }
+      }
+      if (!safe) {
+        continue;
+      }
+      for (std::size_t nid : ch.members) {
+        LayeredNode& ln = lnodes[nid];
+        const double new_occ_t = chain_pin_y - pin_off_from_occ_t(nid);
+        ln.occ_t = new_occ_t;
+        ln.occ_b = new_occ_t + ln.occ_h;
+        ln.y = ln.occ_t + ln.top_ext;
+      }
+      for (std::size_t nid : ch.members) {
+        const std::size_t l = lnodes[nid].layer;
+        const std::size_t idx = pos_in_layer[nid];
+        for (std::size_t j = idx + 1; j < layers[l].size(); ++j) {
+          LayeredNode& cur = lnodes[layers[l][j]];
+          const LayeredNode& prev = lnodes[layers[l][j - 1]];
+          const double req = prev.occ_b + row_gap;
+          if (cur.occ_t < req) {
+            cur.occ_t = req;
+            cur.occ_b = cur.occ_t + cur.occ_h;
+            cur.y = cur.occ_t + cur.top_ext;
+          }
         }
       }
     }

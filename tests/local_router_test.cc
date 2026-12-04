@@ -8001,6 +8001,10 @@ void TestHybridLayoutOpenLoopBoostExcitationDocking() {
     VerifyElectricalRouteGeometry(kv.second, r.points, updated_blocks,
                                   final_rects);
   }
+  const Route& r10_route = router.route(10);
+  CHECK(r10_route.points.size() == 2);
+  CHECK(std::abs(r10_route.points.front().y - r10_route.points.back().y) <=
+        1e-3);
 }
 
 void TestElectricalThreePhaseBundleOrderPreserving() {
@@ -9092,6 +9096,167 @@ void TestElectricalBoostNoGndSymmetricShuntsAndLabelClearance() {
   CHECK(bot_dots == 4);
 }
 
+void TestLayeredLayoutFeedbackChainStraightAlignment() {
+  // 1) Pure feedback chain of mixed-height blocks (36, 50, 42) beneath a
+  // forward branch: horizontal feedback pin Y axes must unify onto one line
+  // and produce 2-point horizontal straight routes with zero overlaps.
+  {
+    std::unordered_map<Id, Block> blocks;
+    auto make_io = [](Id id, double x, double y, double w, double h) -> Block {
+      return {id,
+              {x, y, x + w, y + h},
+              {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}}};
+    };
+    blocks[1] = make_io(1, 0.0, 0.0, 56.0, 44.0);
+    blocks[2] = make_io(2, 120.0, 0.0, 72.0, 68.0);
+    blocks[3] = make_io(3, 240.0, 0.0, 56.0, 44.0);
+    blocks[4] = make_io(4, 240.0, 200.0, 56.0, 36.0);
+    blocks[5] = make_io(5, 120.0, 200.0, 60.0, 50.0);
+    blocks[6] = make_io(6, 0.0, 200.0, 56.0, 42.0);
+
+    std::unordered_map<Id, Conn> conns;
+    conns[1] = {1, 1, 200, 2, 100};
+    conns[2] = {2, 2, 200, 3, 100};
+    conns[3] = {3, 3, 200, 4, 100};
+    conns[4] = {4, 4, 200, 5, 100};
+    conns[5] = {5, 5, 200, 6, 100};
+    conns[6] = {6, 6, 200, 1, 100};
+
+    LayoutConfig cfg;
+    const LayoutResult res =
+        ComputeLayeredLayout(blocks, conns, {}, cfg, {});
+    CHECK(res.block_rects.size() == blocks.size());
+    const auto final_rects = BuildFinalRectMap(blocks, res);
+    std::vector<std::pair<Id, Rect>> padded;
+    for (const auto& kv : final_rects) {
+      padded.emplace_back(
+          kv.first,
+          Rect{kv.second.l - cfg.obstacle_buffer, kv.second.t - cfg.obstacle_buffer,
+               kv.second.r + cfg.obstacle_buffer,
+               kv.second.b + cfg.obstacle_buffer});
+    }
+    VerifyNoBlockOverlap(padded);
+
+    const double cy4 = 0.5 * (final_rects.at(4).t + final_rects.at(4).b);
+    const double cy5 = 0.5 * (final_rects.at(5).t + final_rects.at(5).b);
+    const double cy6 = 0.5 * (final_rects.at(6).t + final_rects.at(6).b);
+    CHECK(std::abs(cy4 - cy5) <= 1e-3);
+    CHECK(std::abs(cy5 - cy6) <= 1e-3);
+
+    std::unordered_map<Id, std::vector<Point>> routes_by_id;
+    for (const auto& rkv : res.layered_routes) {
+      routes_by_id[rkv.first] = rkv.second;
+    }
+    for (Id cid : {Id{4}, Id{5}}) {
+      const auto rit = routes_by_id.find(cid);
+      CHECK(rit != routes_by_id.end());
+      CHECK(rit->second.size() == 2);
+      CHECK(std::abs(rit->second.front().y - rit->second.back().y) <= 1e-3);
+    }
+  }
+
+  // 2) Mismatched-height open-loop excitations on realistic Boost stage
+  // (Step h=42 -> V_in_src h=52, Pulse h=42 -> IGBT h=52) must align exact pin Y
+  // and emit 2-pt horizontal straight lines.
+  {
+    std::unordered_map<Id, Block> blocks;
+    auto make_series = [](Id id, double x, double y) -> Block {
+      return {id,
+              {x, y, x + 64.0, y + 42.0},
+              {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}}};
+    };
+    auto make_shunt = [](Id id, double x, double y, double h) -> Block {
+      return {id,
+              {x, y, x + 48.0, y + h},
+              {{300, 0.5, 0.0, kUp}, {400, 0.5, 1.0, kDown}}};
+    };
+    blocks[1] = {1,
+                 {430.0, 310.0, 490.0, 356.0},
+                 {{100, 0.0, 0.5, kLeft},
+                  {200, 1.0, 0.5, kRight},
+                  {400, 0.5, 1.0, kDown}}};
+    blocks[2] = make_series(2, 140.0, 220.0);
+    blocks[3] = make_series(3, 560.0, 120.0);
+    blocks[4] = make_series(4, 240.0, 60.0);
+    blocks[5] = {5,
+                 {590.0, 340.0, 642.0, 392.0},
+                 {{100, 0.0, 0.5, kLeft},
+                  {300, 0.5, 0.0, kUp},
+                  {400, 0.5, 1.0, kDown}}};
+    blocks[6] = {6,
+                 {80.0, 410.0, 128.0, 462.0},
+                 {{200, 1.0, 0.5, kRight},
+                  {300, 0.5, 0.0, kUp},
+                  {400, 0.5, 1.0, kDown}}};
+    blocks[7] = {7,
+                 {330.0, 170.0, 386.0, 222.0},
+                 {{100, 0.0, 0.5, kLeft},
+                  {300, 0.5, 0.0, kUp},
+                  {400, 0.5, 1.0, kDown}}};
+    blocks[8] = {8,
+                 {640.0, 440.0, 688.0, 492.0},
+                 {{200, 1.0, 0.5, kRight},
+                  {300, 0.5, 0.0, kUp},
+                  {400, 0.5, 1.0, kDown}}};
+    blocks[9] = make_shunt(9, 490.0, 360.0, 56.0);
+    blocks[10] = make_shunt(10, 210.0, 220.0, 56.0);
+    blocks[11] = {11, {20.0, 40.0, 72.0, 82.0}, {{200, 1.0, 0.5, kRight}}};
+    blocks[12] = {12, {20.0, 520.0, 72.0, 562.0}, {{200, 1.0, 0.5, kRight}}};
+
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    for (Id id = 1; id <= 10; ++id) {
+      hints[id].is_physical = true;
+      hints[id].physical_domain = LayoutPhysicalDomain::kElectrical;
+    }
+    for (Id sh = 5; sh <= 10; ++sh) {
+      hints[sh].label_bottom_pad = 18.0;
+    }
+    hints[5].electrical_role = ElectricalRole::kSource;
+    hints[6].electrical_role = ElectricalRole::kSensor;
+    hints[8].electrical_role = ElectricalRole::kSensor;
+    hints[10].electrical_role = ElectricalRole::kLoad;
+
+    std::unordered_map<Id, Conn> conns;
+    conns[1] = {1, 5, 300, 1, 100};
+    conns[2] = {2, 6, 300, 1, 100};
+    conns[3] = {3, 1, 200, 2, 100};
+    conns[4] = {4, 2, 200, 3, 100};
+    conns[5] = {5, 3, 200, 4, 100};
+    conns[6] = {6, 3, 200, 7, 300};
+    conns[7] = {7, 4, 200, 8, 300};
+    conns[8] = {8, 4, 200, 9, 300};
+    conns[9] = {9, 4, 200, 10, 300};
+    conns[10] = {10, 5, 400, 6, 400};
+    conns[11] = {11, 6, 400, 7, 400};
+    conns[12] = {12, 7, 400, 8, 400};
+    conns[13] = {13, 8, 400, 9, 400};
+    conns[14] = {14, 9, 400, 10, 400};
+    conns[20] = {20, 11, 200, 5, 100};  // Step -> V_in_src left pin
+    conns[21] = {21, 12, 200, 7, 100};  // Pulse -> IGBT left pin
+
+    std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+    for (Id id = 1; id <= 14; ++id) {
+      edge_hints[id] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    }
+    edge_hints[20] = {0.0, 0.0, false, LayoutPhysicalDomain::kNone, -1};
+    edge_hints[21] = {0.0, 0.0, false, LayoutPhysicalDomain::kNone, -1};
+
+    LayoutConfig cfg;
+    const LayoutResult res =
+        ComputeAutoLayout(blocks, conns, hints, cfg, edge_hints);
+    std::unordered_map<Id, std::vector<Point>> routes_by_id;
+    for (const auto& rkv : res.layered_routes) {
+      routes_by_id[rkv.first] = rkv.second;
+    }
+    for (Id cid : {Id{20}, Id{21}}) {
+      const auto rit = routes_by_id.find(cid);
+      CHECK(rit != routes_by_id.end());
+      CHECK(rit->second.size() == 2);
+      CHECK(std::abs(rit->second.front().y - rit->second.back().y) <= 1e-3);
+    }
+  }
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -9275,6 +9440,8 @@ int main(int argc, char** argv) {
        localroute::TestChannelNudgerPhysicalEquipotentialNetSharedBus},
       {"ElectricalBoostNoGndSymmetricShuntsAndLabelClearance",
        localroute::TestElectricalBoostNoGndSymmetricShuntsAndLabelClearance},
+      {"LayeredLayoutFeedbackChainStraightAlignment",
+       localroute::TestLayeredLayoutFeedbackChainStraightAlignment},
   };
   try {
     for (const auto& t : kCases) {

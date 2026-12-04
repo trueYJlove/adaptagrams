@@ -28,9 +28,14 @@ ModelBrowserWidget::ModelBrowserWidget(QWidget* parent) : QWidget(parent) {
   tree_->setIconSize(QSize(18, 14));
   tree_->setStyleSheet(
       "QTreeWidget { border: 1px solid #cbd5e1; border-radius: 4px; "
-      "font-size: 12px; background: #ffffff; }"
+      "font-size: 12px; background: #ffffff; color: #1e293b; outline: 0; }"
       "QTreeWidget::item { padding: 3px 4px; }"
-      "QTreeWidget::item:selected { background: #e0f2fe; color: #0369a1; }");
+      "QTreeWidget::item:hover { background: #f1f5f9; }"
+      "QTreeWidget::item:selected { background: #e0f2fe; color: #0369a1; }"
+      "QTreeWidget::item:selected:!active { background: #e0f2fe; color: #0369a1; }"
+      "QTreeWidget::branch:hover { background: #f1f5f9; }"
+      "QTreeWidget::branch:selected { background: #e0f2fe; }"
+      "QTreeWidget::branch:selected:!active { background: #e0f2fe; }");
   layout->addWidget(tree_, 1);
 
   connect(tree_, &QTreeWidget::itemClicked, this,

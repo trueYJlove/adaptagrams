@@ -242,11 +242,6 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
   const QColor selection_color = TokenColor(theme_config_.selection);
   const localroute::Rect vp = WorldViewportRect();
   const bool draw_per_block_outline = (zoom_ >= 0.15);
-  double min_l = std::numeric_limits<double>::max();
-  double min_t = std::numeric_limits<double>::max();
-  double max_r = std::numeric_limits<double>::lowest();
-  double max_b = std::numeric_limits<double>::lowest();
-  bool have_selection_bounds = false;
   QVector<QRectF> outline_rects;
   QVector<QRectF> glow_rects;
   if (draw_per_block_outline) {
@@ -258,11 +253,6 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     const auto it = all_blocks.find(id);
     if (it == all_blocks.end()) continue;
     const localroute::Rect& wr = it->second.rect;
-    min_l = std::min(min_l, wr.l);
-    min_t = std::min(min_t, wr.t);
-    max_r = std::max(max_r, wr.r);
-    max_b = std::max(max_b, wr.b);
-    have_selection_bounds = true;
     if (!draw_per_block_outline || !wr.Intersects(vp)) continue;
 
     const QPointF tl = WorldToScreen(QPointF(wr.l, wr.t));
@@ -294,10 +284,12 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     }
   }
 
-  if (selected_blocks_.size() > 1 && have_selection_bounds) {
+  localroute::Rect multi_world{};
+  if (selected_blocks_.size() > 1 &&
+      ComputeSelectionWorldBounds(&multi_world, true, true)) {
     const QRectF selection_bounds =
-        QRectF(WorldToScreen(QPointF(min_l, min_t)),
-               WorldToScreen(QPointF(max_r, max_b)))
+        QRectF(WorldToScreen(QPointF(multi_world.l, multi_world.t)),
+               WorldToScreen(QPointF(multi_world.r, multi_world.b)))
             .normalized();
     painter->setPen(QPen(selection_color, 1.0));
     painter->setBrush(Qt::NoBrush);
