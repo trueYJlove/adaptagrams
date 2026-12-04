@@ -57,6 +57,9 @@ class LocalOrthogonalRouter {
                         std::vector<Id>* changed_out = nullptr);
   std::vector<Id> AutoRouteConnectors(const std::vector<Id>& conn_ids);
   std::vector<Point> ComputeSolderJoints(const std::vector<Id>& conn_ids) const;
+  std::vector<Point> ComputeSolderJoints(
+      const std::vector<Id>& conn_ids,
+      const std::unordered_map<Id, std::uint64_t>* conn_net_ids) const;
   LocalOrthogonalRouter Clone() const { return *this; }
   std::vector<Point> Preview(Id id) const;
   void set_enable_channel_nudging(bool enabled);

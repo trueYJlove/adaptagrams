@@ -250,7 +250,10 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
         AddWire(wire_src_.block_id, wire_src_.pin_id, target.block_id,
                 target.pin_id);
       }
-    } else if (wire_src_.valid && branch_hit.valid) {
+    } else if (wire_src_.valid && branch_hit.valid &&
+               ArePinsCompatible(
+                   PinHit{true, branch_hit.src_block, branch_hit.src_pin, {}},
+                   wire_src_)) {
       // Branch Gesture #3 committed: reverse drag from input port to wire!
       AddWire(branch_hit.src_block, branch_hit.src_pin, wire_src_.block_id,
               wire_src_.pin_id);

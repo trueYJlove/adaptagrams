@@ -26,6 +26,8 @@ enum class ElectricalRole {
   kSource,            // Independent or controlled source
   kIsolationBarrier,  // Transformer/optocoupler isolation barrier
   kThreePhaseBundle,  // Three-phase component (A/B/C order-preserving)
+  kSensor,            // Voltage/current sensor
+  kLoad,              // Terminal load element
 };
 
 struct BlockLayoutHint {

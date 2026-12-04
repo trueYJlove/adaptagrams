@@ -624,7 +624,7 @@ LayoutResult ComputeHybridLayout(
   // Verify directed reachability from sense-entry control nodes to
   // drive-exit control nodes inside G_ctrl so independent open-loop Scope +
   // Excitation pairs do not mis-trigger closed-loop RTL mirroring.
-  bool has_closed_loop_path = false;
+  std::unordered_set<Id> loop_drive_nodes;
   if (!sense_ctrl_nodes.empty() && !drive_ctrl_nodes.empty()) {
     std::vector<Id> bfs_q;
     std::unordered_set<Id> visited;
@@ -632,22 +632,20 @@ LayoutResult ComputeHybridLayout(
     visited.reserve(ctrl_block_set.size());
     for (Id s : sense_ctrl_nodes) {
       if (drive_ctrl_nodes.count(s)) {
-        has_closed_loop_path = true;
-        break;
+        loop_drive_nodes.insert(s);
       }
       if (visited.insert(s).second) {
         bfs_q.push_back(s);
       }
     }
-    for (std::size_t qh = 0; qh < bfs_q.size() && !has_closed_loop_path; ++qh) {
+    for (std::size_t qh = 0; qh < bfs_q.size(); ++qh) {
       const auto ait = ctrl_adj.find(bfs_q[qh]);
       if (ait == ctrl_adj.end()) {
         continue;
       }
       for (Id nxt : ait->second) {
         if (drive_ctrl_nodes.count(nxt)) {
-          has_closed_loop_path = true;
-          break;
+          loop_drive_nodes.insert(nxt);
         }
         if (visited.insert(nxt).second) {
           bfs_q.push_back(nxt);
@@ -655,6 +653,7 @@ LayoutResult ComputeHybridLayout(
       }
     }
   }
+  const bool has_closed_loop_path = !loop_drive_nodes.empty();
 
   // 3. Independent open-loop excitation docking + Closed-loop RTL adaptive switch.
   std::unordered_set<Id> docked_ctrl_set;
@@ -717,13 +716,22 @@ LayoutResult ComputeHybridLayout(
     existing_padded.insert(existing_padded.end(), locked_ctrl_padded.begin(),
                            locked_ctrl_padded.end());
 
-    auto fits_cleanly = [&](const Rect& cand_pad) -> bool {
+    auto fits_cleanly = [&](const Rect& cand_pad, const Rect& cand_raw) -> bool {
       if (!FiniteRect(cand_pad)) {
         return false;
       }
       for (const Rect& ex : existing_padded) {
         if (PaddedBoxesOverlap(cand_pad, ex)) {
           return false;
+        }
+      }
+      const Rect route_avoid = cand_raw.Pad(obs_buf);
+      for (const auto& rkv : phys_res.layered_routes) {
+        const auto& rpts = rkv.second;
+        for (std::size_t si = 1; si < rpts.size(); ++si) {
+          if (Crosses(rpts[si - 1], rpts[si], route_avoid)) {
+            return false;
+          }
         }
       }
       return true;
@@ -808,7 +816,7 @@ LayoutResult ComputeHybridLayout(
       Rect chosen_pad{};
       for (const Rect& cand : local_cands) {
         const Rect cpad = MakePaddedBox(cand, bh, obs_buf);
-        if (fits_cleanly(cpad)) {
+        if (fits_cleanly(cpad, cand)) {
           chosen = cand;
           chosen_pad = cpad;
           picked_local = true;
@@ -825,7 +833,7 @@ LayoutResult ComputeHybridLayout(
             base_bottom + dock_gap_y + tpad_b + obs_buf, safe_grid_snap, false);
         Rect rect2{nl2, nt2, nl2 + w, nt2 + ht};
         Rect pad2 = MakePaddedBox(rect2, bh, obs_buf);
-        for (int guard = 0; guard < 16 && !fits_cleanly(pad2); ++guard) {
+        for (int guard = 0; guard < 16 && !fits_cleanly(pad2, rect2); ++guard) {
           double push_pl = pad2.l;
           for (const Rect& ex : existing_padded) {
             if (PaddedBoxesOverlap(pad2, ex)) {
@@ -836,7 +844,7 @@ LayoutResult ComputeHybridLayout(
           rect2 = {nl2, nt2, nl2 + w, nt2 + ht};
           pad2 = MakePaddedBox(rect2, bh, obs_buf);
         }
-        if (!fits_cleanly(pad2)) {
+        if (!fits_cleanly(pad2, rect2)) {
           continue;
         }
         chosen = rect2;
@@ -857,7 +865,7 @@ LayoutResult ComputeHybridLayout(
     for (Id cid : cross_conn_ids) {
       const Conn& c = conns.at(cid);
       if (!ctrl_block_set.count(c.src) || !phys_block_set.count(c.dst) ||
-          docked_ctrl_set.count(c.src)) {
+          docked_ctrl_set.count(c.src) || !loop_drive_nodes.count(c.src)) {
         continue;
       }
       const auto wbit = working_blocks.find(c.dst);

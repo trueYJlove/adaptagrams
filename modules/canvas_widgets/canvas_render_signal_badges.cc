@@ -76,8 +76,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     for (const ArrowHead& ah : arrows_) {
       const CanvasSignalState* signal = canvas_model_.FindSignal(ah.conn_id);
       if (is_hi_bucket(ah.bucket) == highlighted_only &&
-          !(compilation_visual_preview_enabled_ && signal &&
-            signal->type == SignalType::kPhysical)) {
+          !(signal && signal->type == SignalType::kPhysical)) {
         has_any = true;
         break;
       }
@@ -93,8 +92,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     for (const ArrowHead& ah : arrows_) {
       if (is_hi_bucket(ah.bucket) != highlighted_only) continue;
       const CanvasSignalState* signal = canvas_model_.FindSignal(ah.conn_id);
-      if (compilation_visual_preview_enabled_ && signal &&
-          signal->type == SignalType::kPhysical) {
+      if (signal && signal->type == SignalType::kPhysical) {
         continue;
       }
       switch (ah.bucket) {

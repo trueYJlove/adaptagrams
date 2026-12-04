@@ -148,6 +148,8 @@ if(LOCALROUTE_BUILD_TESTS)
         HybridLayoutNestedAreaAndLockedBlocksAvoidance
         HybridLayoutDenseCrossDomainCorridorNoCollinearOverlap
         ElectricalBoostVerticalShuntSourceAndHybridDocking
+        ElectricalEquipotentialSolderJoints
+        HybridDockingAvoidsPhysicalBusAndBfsReachableRtl
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

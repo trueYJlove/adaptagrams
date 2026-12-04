@@ -8,8 +8,10 @@
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
+#include "canvas/core/canvas_geometry_core.h"
 #include "canvas/render/block_symbol_painter.h"
 #include "canvas/render/tunnel_crossing_math.h"
 
@@ -45,17 +47,9 @@ void ApplyCameraTransform(QPainter& painter, const ViewportCamera& camera) {
   painter.scale(camera.zoom(), camera.zoom());
 }
 
-struct NetKey {
-  localroute::Id src = 0;
-  localroute::Id sp = 0;
-  bool operator==(const NetKey& other) const {
-    return src == other.src && sp == other.sp;
-  }
-};
-
 struct OrthoSeg {
   localroute::Id conn_id = 0;
-  NetKey net;
+  std::uint64_t net = 0;
   double fixed = 0.0;
   double start = 0.0;
   double end = 0.0;
@@ -182,6 +176,9 @@ void SignalAndCrossingPass::Render(QPainter& painter,
   ApplyCameraTransform(painter, scene.camera);
   painter.setRenderHint(QPainter::Antialiasing, false);
 
+  const std::unordered_map<localroute::Id, std::uint64_t> conn_net_ids =
+      core::BuildConnectionNetIds(*scene.conns, scene.model);
+
   std::vector<OrthoSeg> h_segs;
   std::vector<OrthoSeg> v_segs;
   h_segs.reserve(scene.routes->size() * 2);
@@ -194,9 +191,14 @@ void SignalAndCrossingPass::Render(QPainter& painter,
       continue;
     }
     const auto cit = scene.conns->find(cid);
-    const NetKey net = cit != scene.conns->end()
-                           ? NetKey{cit->second.src, cit->second.sp}
-                           : NetKey{cid, 0};
+    const auto nit = conn_net_ids.find(cid);
+    const std::uint64_t net =
+        nit != conn_net_ids.end()
+            ? nit->second
+            : (cit != scene.conns->end()
+                   ? ((static_cast<std::uint64_t>(cit->second.src) << 32) |
+                      cit->second.sp)
+                   : cid);
     const core::CanvasSignalState* sig =
         scene.model ? scene.model->FindSignal(cid) : nullptr;
     const bool selected =
@@ -325,30 +327,207 @@ void SignalAndCrossingPass::Render(QPainter& painter,
     draw_cut(h_segs, v_segs, /*cut_is_vertical=*/false);
   }
 
-  // Solder joints at shared source branches (degree >= 3) and 8.0 x 8.8 input arrows.
+  // Solder joints at shared equipotential/source branches and 8.0 x 8.8 input arrows.
   if (scene.camera.zoom() >= 0.35) {
-    std::unordered_map<std::uint64_t, int> point_degree;
+    constexpr double kEps = 1e-3;
+    auto near_pt = [](localroute::Point a, localroute::Point b) {
+      return std::abs(a.x - b.x) <= kEps && std::abs(a.y - b.y) <= kEps;
+    };
+    struct NetWire {
+      std::uint64_t net = 0;
+      localroute::Id cid = 0;
+      const std::vector<localroute::Point>* pts = nullptr;
+    };
+    std::vector<NetWire> valid_wires;
+    valid_wires.reserve(scene.routes->size());
     for (const auto& kv : *scene.routes) {
-      for (const localroute::Point& p : kv.second.points) {
-        const std::uint64_t kx = static_cast<std::uint64_t>(
-            static_cast<std::int64_t>(std::llround(p.x * 2.0)));
-        const std::uint64_t ky = static_cast<std::uint64_t>(
-            static_cast<std::int64_t>(std::llround(p.y * 2.0)));
-        ++point_degree[(kx << 32) ^ (ky & 0xffffffffULL)];
+      if (kv.second.status != localroute::Status::kValid ||
+          kv.second.points.size() < 2) {
+        continue;
       }
+      const auto nit = conn_net_ids.find(kv.first);
+      const std::uint64_t nk =
+          nit != conn_net_ids.end() ? nit->second : kv.first;
+      valid_wires.push_back({nk, kv.first, &kv.second.points});
+    }
+    std::sort(valid_wires.begin(), valid_wires.end(),
+              [](const NetWire& a, const NetWire& b) {
+                return a.net != b.net ? a.net < b.net : a.cid < b.cid;
+              });
+
+    struct HSpan {
+      double y = 0.0, x0 = 0.0, x1 = 0.0;
+      std::size_t idx = 0;
+    };
+    struct VSpan {
+      double x = 0.0, y0 = 0.0, y1 = 0.0;
+      std::size_t idx = 0;
+    };
+    struct WireGeo {
+      const std::vector<localroute::Point>* pts = nullptr;
+      std::vector<HSpan> hs;
+      std::vector<VSpan> vs;
+    };
+    auto out_dir_h = [&](const WireGeo& wg, const HSpan& s, double px,
+                         unsigned away) -> unsigned {
+      if (s.x0 + kEps < px && px < s.x1 - kEps) return away;
+      const auto& pts = *wg.pts;
+      const localroute::Point p{px, s.y};
+      std::size_t v_idx = near_pt(pts[s.idx + 1], p) ? s.idx + 1 : s.idx;
+      std::size_t in_idx = (v_idx == s.idx + 1) ? s.idx : s.idx + 1;
+      if (v_idx == 0 || v_idx + 1 == pts.size()) return 0;
+      const std::size_t o_idx = (in_idx == v_idx + 1) ? (v_idx - 1) : (v_idx + 1);
+      const localroute::Point a = pts[v_idx];
+      const localroute::Point b = pts[o_idx];
+      if (std::abs(a.y - b.y) <= kEps) {
+        return b.x > a.x ? localroute::kRight : localroute::kLeft;
+      }
+      return b.y > a.y ? localroute::kDown : localroute::kUp;
+    };
+    auto out_dir_v = [&](const WireGeo& wg, const VSpan& s, double py,
+                         unsigned away) -> unsigned {
+      if (s.y0 + kEps < py && py < s.y1 - kEps) return away;
+      const auto& pts = *wg.pts;
+      const localroute::Point p{s.x, py};
+      std::size_t v_idx = near_pt(pts[s.idx + 1], p) ? s.idx + 1 : s.idx;
+      std::size_t in_idx = (v_idx == s.idx + 1) ? s.idx : s.idx + 1;
+      if (v_idx == 0 || v_idx + 1 == pts.size()) return 0;
+      const std::size_t o_idx = (in_idx == v_idx + 1) ? (v_idx - 1) : (v_idx + 1);
+      const localroute::Point a = pts[v_idx];
+      const localroute::Point b = pts[o_idx];
+      if (std::abs(a.x - b.x) <= kEps) {
+        return b.y > a.y ? localroute::kDown : localroute::kUp;
+      }
+      return b.x > a.x ? localroute::kRight : localroute::kLeft;
+    };
+
+    std::vector<localroute::Point> raw_joints;
+    for (std::size_t gs = 0; gs < valid_wires.size();) {
+      std::size_t ge = gs + 1;
+      while (ge < valid_wires.size() &&
+             valid_wires[ge].net == valid_wires[gs].net) {
+        ++ge;
+      }
+      if (ge - gs >= 2) {
+        std::vector<WireGeo> wgs;
+        std::vector<localroute::Point> terms;
+        wgs.reserve(ge - gs);
+        terms.reserve((ge - gs) * 2);
+        for (std::size_t k = gs; k < ge; ++k) {
+          WireGeo g;
+          g.pts = valid_wires[k].pts;
+          const auto& pts = *g.pts;
+          terms.push_back(pts.front());
+          terms.push_back(pts.back());
+          for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+            if (std::abs(pts[i].y - pts[i + 1].y) <= kEps &&
+                std::abs(pts[i].x - pts[i + 1].x) > kEps) {
+              g.hs.push_back({0.5 * (pts[i].y + pts[i + 1].y),
+                              std::min(pts[i].x, pts[i + 1].x),
+                              std::max(pts[i].x, pts[i + 1].x), i});
+            } else if (std::abs(pts[i].x - pts[i + 1].x) <= kEps &&
+                       std::abs(pts[i].y - pts[i + 1].y) > kEps) {
+              g.vs.push_back({0.5 * (pts[i].x + pts[i + 1].x),
+                              std::min(pts[i].y, pts[i + 1].y),
+                              std::max(pts[i].y, pts[i + 1].y), i});
+            }
+          }
+          wgs.push_back(std::move(g));
+        }
+        auto push_j = [&](localroute::Point pt) {
+          for (const localroute::Point& t : terms) {
+            if (near_pt(pt, t)) return;
+          }
+          raw_joints.push_back(pt);
+        };
+        for (std::size_t i = 0; i < wgs.size(); ++i) {
+          for (std::size_t j = i + 1; j < wgs.size(); ++j) {
+            auto chk_v = [&](const WireGeo& sw, const WireGeo& gw) {
+              const auto& pts = *sw.pts;
+              for (std::size_t k = 1; k + 1 < pts.size(); ++k) {
+                const localroute::Point p = pts[k];
+                if (near_pt(p, gw.pts->front()) || near_pt(p, gw.pts->back())) {
+                  continue;
+                }
+                bool hit = false;
+                for (const auto& h : gw.hs) {
+                  if (std::abs(p.y - h.y) <= kEps && h.x0 + kEps < p.x &&
+                      p.x < h.x1 - kEps) {
+                    hit = true;
+                    break;
+                  }
+                }
+                if (!hit) {
+                  for (const auto& v : gw.vs) {
+                    if (std::abs(p.x - v.x) <= kEps && v.y0 + kEps < p.y &&
+                        p.y < v.y1 - kEps) {
+                      hit = true;
+                      break;
+                    }
+                  }
+                }
+                if (hit) push_j(p);
+              }
+            };
+            chk_v(wgs[i], wgs[j]);
+            chk_v(wgs[j], wgs[i]);
+            for (const auto& h1 : wgs[i].hs) {
+              for (const auto& h2 : wgs[j].hs) {
+                if (std::abs(h1.y - h2.y) > kEps) continue;
+                const double ox0 = std::max(h1.x0, h2.x0);
+                const double ox1 = std::min(h1.x1, h2.x1);
+                if (ox1 - ox0 <= kEps) continue;
+                const double my = 0.5 * (h1.y + h2.y);
+                const unsigned dl1 = out_dir_h(wgs[i], h1, ox0, localroute::kLeft);
+                const unsigned dl2 = out_dir_h(wgs[j], h2, ox0, localroute::kLeft);
+                if (dl1 && dl2 && dl1 != dl2) push_j({ox0, my});
+                const unsigned dr1 = out_dir_h(wgs[i], h1, ox1, localroute::kRight);
+                const unsigned dr2 = out_dir_h(wgs[j], h2, ox1, localroute::kRight);
+                if (dr1 && dr2 && dr1 != dr2) push_j({ox1, my});
+              }
+            }
+            for (const auto& v1 : wgs[i].vs) {
+              for (const auto& v2 : wgs[j].vs) {
+                if (std::abs(v1.x - v2.x) > kEps) continue;
+                const double oy0 = std::max(v1.y0, v2.y0);
+                const double oy1 = std::min(v1.y1, v2.y1);
+                if (oy1 - oy0 <= kEps) continue;
+                const double mx = 0.5 * (v1.x + v2.x);
+                const unsigned du1 = out_dir_v(wgs[i], v1, oy0, localroute::kUp);
+                const unsigned du2 = out_dir_v(wgs[j], v2, oy0, localroute::kUp);
+                if (du1 && du2 && du1 != du2) push_j({mx, oy0});
+                const unsigned dd1 = out_dir_v(wgs[i], v1, oy1, localroute::kDown);
+                const unsigned dd2 = out_dir_v(wgs[j], v2, oy1, localroute::kDown);
+                if (dd1 && dd2 && dd1 != dd2) push_j({mx, oy1});
+              }
+            }
+          }
+        }
+      }
+      gs = ge;
+    }
+    std::sort(raw_joints.begin(), raw_joints.end(),
+              [](localroute::Point a, localroute::Point b) {
+                return a.x != b.x ? a.x < b.x : a.y < b.y;
+              });
+    std::vector<localroute::Point> dedup_joints;
+    for (const localroute::Point pt : raw_joints) {
+      bool dup = false;
+      for (std::size_t k = dedup_joints.size(); k > 0; --k) {
+        if (pt.x - dedup_joints[k - 1].x > kEps) break;
+        if (std::abs(pt.y - dedup_joints[k - 1].y) <= kEps) {
+          dup = true;
+          break;
+        }
+      }
+      if (!dup) dedup_joints.push_back(pt);
     }
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.setPen(Qt::NoPen);
     painter.setBrush(Rgba(scene.theme.block_border));
     const double joint_r = 2.6 * inv_zoom;
-    for (const auto& kv : point_degree) {
-      if (kv.second < 3) {
-        continue;
-      }
-      const std::int32_t ix = static_cast<std::int32_t>(kv.first >> 32);
-      const std::int32_t iy =
-          static_cast<std::int32_t>(kv.first & 0xffffffffULL);
-      painter.drawEllipse(QPointF(ix * 0.5, iy * 0.5), joint_r, joint_r);
+    for (const localroute::Point pt : dedup_joints) {
+      painter.drawEllipse(QPointF(pt.x, pt.y), joint_r, joint_r);
     }
 
     const double arrow_len = scene.theme.input_arrow_length_px * inv_zoom;
@@ -396,6 +575,17 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
   const double zoom = scene.camera.zoom();
 
   if (scene.blocks) {
+    std::unordered_set<std::uint64_t> connected_pins;
+    if (scene.conns) {
+      connected_pins.reserve(scene.conns->size() * 2);
+      for (const auto& ckv : *scene.conns) {
+        const localroute::Conn& c = ckv.second;
+        connected_pins.insert((static_cast<std::uint64_t>(c.src) << 32) |
+                              static_cast<std::uint64_t>(c.sp));
+        connected_pins.insert((static_cast<std::uint64_t>(c.dst) << 32) |
+                              static_cast<std::uint64_t>(c.dp));
+      }
+    }
     for (const auto& kv : *scene.blocks) {
       const localroute::Block& block = kv.second;
       if (block.rect.r < vp.l - 12.0 || block.rect.l > vp.r + 12.0 ||
@@ -482,6 +672,12 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
 
       if (is_phys && zoom >= scene.theme.icon_lod_zoom) {
         for (const localroute::Pin& pin : block.pins) {
+          const std::uint64_t pk =
+              (static_cast<std::uint64_t>(block.id) << 32) |
+              static_cast<std::uint64_t>(pin.id);
+          if (connected_pins.count(pk)) {
+            continue;
+          }
           const double px = block.rect.l + pin.x * rect.width();
           const double py = block.rect.t + pin.y * rect.height();
           const auto ps_it = visual->physical_signal_pins.find(pin.id);
@@ -497,15 +693,17 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
           painter.setPen(p_pen);
           painter.setBrush(fill);
           if (is_phys_sig) {
-            const double dir = pin.x >= 0.5 ? 1.0 : -1.0;
+            const core::PinSide side = core::ClassifyPinSide(pin);
+            const localroute::Point outward = core::PinOutwardNormal(side);
+            const double tx = -outward.y;
+            const double ty = outward.x;
             const double s = 3.2 / std::max(zoom, 0.25);
-            const QPolygonF tri({QPointF(px - dir * s, py - s),
-                                 QPointF(px + dir * s, py),
-                                 QPointF(px - dir * s, py + s)});
+            const QPolygonF tri({
+                QPointF(px + tx * s, py + ty * s),
+                QPointF(px + outward.x * s * 1.35, py + outward.y * s * 1.35),
+                QPointF(px - tx * s, py - ty * s),
+            });
             painter.drawPolygon(tri);
-          } else if (!scene.physical_domains_color_enabled) {
-            const double r_p = 3.0 / std::max(zoom, 0.25);
-            painter.drawEllipse(QPointF(px, py), r_p, r_p);
           } else {
             const double h = 2.8 / std::max(zoom, 0.25);
             painter.drawRect(QRectF(px - h, py - h, 2.0 * h, 2.0 * h));

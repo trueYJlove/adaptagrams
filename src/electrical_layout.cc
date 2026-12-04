@@ -1851,6 +1851,106 @@ void RouteElectricalNetsAndValidate(
         fallback_set->insert(active_conns.begin(), active_conns.end());
         continue;
       }
+
+      // Trunk-and-Tap fast path for top-spine + vertical shunt junctions:
+      // when all horizontal terminals share exact y_trunk and all vertical
+      // terminals sit on one side facing y_trunk, lay a straight horizontal
+      // trunk along y_trunk with direct perpendicular taps (no Z-jog).
+      {
+        struct TapTerm {
+          Point pt{};
+          unsigned dir = 0;
+        };
+        std::vector<TapTerm> h_terms;
+        std::vector<TapTerm> v_terms;
+        bool valid_terms = true;
+        for (const TerminalRef& tr : net.terminals) {
+          const auto bit = blocks.find(tr.block_id);
+          const auto rit = final_rects.find(tr.block_id);
+          if (bit == blocks.end() || rit == final_rects.end()) {
+            valid_terms = false;
+            break;
+          }
+          const Pin* pin = FindPinPtr(bit->second, tr.pin_id);
+          if (!pin) {
+            valid_terms = false;
+            break;
+          }
+          const Point pt = PinPosition(rit->second, *pin);
+          const unsigned pdir = PrimaryPinDir(pin->dirs);
+          if (pdir == kLeft || pdir == kRight) {
+            h_terms.push_back({pt, pdir});
+          } else if (pdir == kUp || pdir == kDown) {
+            v_terms.push_back({pt, pdir});
+          } else {
+            valid_terms = false;
+            break;
+          }
+        }
+        if (valid_terms && !h_terms.empty() && !v_terms.empty()) {
+          const double y_trunk = h_terms.front().pt.y;
+          bool h_collinear = true;
+          for (const TapTerm& ht : h_terms) {
+            if (std::abs(ht.pt.y - y_trunk) > 1e-3) {
+              h_collinear = false;
+              break;
+            }
+          }
+          bool all_below_up = true;
+          bool all_above_down = true;
+          for (const TapTerm& vt : v_terms) {
+            if (!(vt.pt.y > y_trunk + 1e-3 && vt.dir == kUp)) {
+              all_below_up = false;
+            }
+            if (!(vt.pt.y < y_trunk - 1e-3 && vt.dir == kDown)) {
+              all_above_down = false;
+            }
+          }
+          if (h_collinear && (all_below_up || all_above_down)) {
+            std::vector<std::pair<Id, std::vector<Point>>> tap_routes;
+            tap_routes.reserve(active_conns.size());
+            bool all_ok = true;
+            for (Id cid : active_conns) {
+              const Conn& c = conns.at(cid);
+              const Pin* sp = FindPinPtr(blocks.at(c.src), c.sp);
+              const Pin* dp = FindPinPtr(blocks.at(c.dst), c.dp);
+              if (!sp || !dp) {
+                all_ok = false;
+                break;
+              }
+              const Point pa = PinPosition(final_rects.at(c.src), *sp);
+              const Point pb = PinPosition(final_rects.at(c.dst), *dp);
+              const unsigned sd = PrimaryPinDir(sp->dirs);
+              const unsigned dd = PrimaryPinDir(dp->dirs);
+              const bool s_h = (sd == kLeft || sd == kRight);
+              const bool d_h = (dd == kLeft || dd == kRight);
+              std::vector<Point> pts;
+              if (s_h && d_h) {
+                pts = {pa, pb};
+              } else if (s_h && !d_h) {
+                pts = {pa, {pb.x, y_trunk}, pb};
+              } else if (!s_h && d_h) {
+                pts = {pa, {pa.x, y_trunk}, pb};
+              } else {
+                pts = {pa, {pa.x, y_trunk}, {pb.x, y_trunk}, pb};
+              }
+              if (!ValidateAndSimplifyElectricalRoute(grid_index, blocks, c,
+                                                      obs_buf, &pts)) {
+                all_ok = false;
+                break;
+              }
+              tap_routes.emplace_back(cid, std::move(pts));
+            }
+            if (all_ok) {
+              for (auto& tr_route : tap_routes) {
+                routes_out->push_back(std::move(tr_route));
+              }
+              continue;
+            }
+          }
+        }
+      }
+
       std::vector<Point> anchors;
       anchors.reserve(net.terminals.size());
       std::map<TerminalRef, Point> anchor_map;
@@ -2021,7 +2121,8 @@ std::vector<Pin> ApplyPhysicalPose(const std::vector<Pin>& pins,
 // separation projection) accounting for label pads and obstacle clearance.
 void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
                           const std::unordered_map<Id, BlockLayoutHint>& hints,
-                          const LayoutConfig& cfg) {
+                          const LayoutConfig& cfg,
+                          bool preserve_unmoved_axes = false) {
   if (!placed_blocks || placed_blocks->size() <= 1) {
     return;
   }
@@ -2218,6 +2319,13 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
     return moved;
   };
 
+  std::vector<double> orig_cx(n, 0.0);
+  std::vector<double> orig_cy(n, 0.0);
+  for (std::size_t i = 0; i < n; ++i) {
+    orig_cx[i] = boxes[i].cx;
+    orig_cy[i] = boxes[i].cy;
+  }
+
   for (int pass = 0; pass < 8; ++pass) {
     const bool mx = sweep_x();
     const bool my = sweep_y();
@@ -2226,14 +2334,19 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
     }
   }
 
-  // Snap outward (never inward) to grid_snap so separated gaps are preserved.
+  // Snap outward (never inward) to grid_snap (optionally only on axes moved by
+  // overlap removal so pre-aligned pin collinearity is preserved in Track A).
   for (std::size_t i = 0; i < n; ++i) {
+    const bool snap_x =
+        !preserve_unmoved_axes || std::abs(boxes[i].cx - orig_cx[i]) > 1e-6;
+    const bool snap_y =
+        !preserve_unmoved_axes || std::abs(boxes[i].cy - orig_cy[i]) > 1e-6;
     const double raw_nl = boxes[i].cx - 0.5 * boxes[i].w;
     const double raw_nt = boxes[i].cy - 0.5 * boxes[i].h;
-    double nl = (cfg.grid_snap > 0.0 && std::isfinite(raw_nl))
+    double nl = (snap_x && cfg.grid_snap > 0.0 && std::isfinite(raw_nl))
                     ? std::ceil(raw_nl / cfg.grid_snap - 1e-9) * cfg.grid_snap
                     : raw_nl;
-    double nt = (cfg.grid_snap > 0.0 && std::isfinite(raw_nt))
+    double nt = (snap_y && cfg.grid_snap > 0.0 && std::isfinite(raw_nt))
                     ? std::ceil(raw_nt / cfg.grid_snap - 1e-9) * cfg.grid_snap
                     : raw_nt;
     if (!std::isfinite(nl)) {
@@ -2577,8 +2690,15 @@ bool TryPlaceLadderTrackA(
       }
     }
     for (std::size_t i = 0; i < n; ++i) {
-      if (attached_to_source_shunt[i]) {
+      if (attached_to_source_shunt[i] && spine_adj[i].size() <= 1) {
         seeds.push_back(i);
+      }
+    }
+    if (seeds.empty()) {
+      for (std::size_t i = 0; i < n; ++i) {
+        if (attached_to_source_shunt[i]) {
+          seeds.push_back(i);
+        }
       }
     }
   }
@@ -2708,11 +2828,31 @@ bool TryPlaceLadderTrackA(
     return false;
   }
 
+  auto shunt_role_rank = [&](std::size_t idx) -> int {
+    if (is_source_blk[idx]) {
+      return 0;
+    }
+    const Id bid = movable_ids[idx];
+    const BlockLayoutHint h = get_hint(bid);
+    if (h.electrical_role == ElectricalRole::kLoad) {
+      return 3;
+    }
+    if (h.electrical_role == ElectricalRole::kSensor) {
+      return 1;
+    }
+    const auto bit = blocks.find(bid);
+    if (bit != blocks.end() && bit->second.pins.size() > 2) {
+      return 1;
+    }
+    return 2;
+  };
   auto sort_shunt_list = [&](std::vector<std::size_t>& sl) {
     std::sort(sl.begin(), sl.end(),
               [&](std::size_t a, std::size_t b) -> bool {
-      if (is_source_blk[a] != is_source_blk[b]) {
-        return static_cast<bool>(is_source_blk[a]);
+      const int ra_rank = shunt_role_rank(a);
+      const int rb_rank = shunt_role_rank(b);
+      if (ra_rank != rb_rank) {
+        return ra_rank < rb_rank;
       }
       const Rect& ra = blocks.at(movable_ids[a]).rect;
       const Rect& rb = blocks.at(movable_ids[b]).rect;
@@ -2735,10 +2875,35 @@ bool TryPlaceLadderTrackA(
   // Compute clean non-overlapping coordinates: top horizontal spine + vertical
   // shunt drops below gaps/output + bottom return path.
   const double obs_buf = std::max(0.0, cfg.obstacle_buffer);
-  const double col_gap = std::max(cfg.base_col_gap, 2.0 * obs_buf + 28.0);
+  const double series_gap =
+      std::max(std::min(cfg.base_col_gap, 36.0), 2.0 * obs_buf + 20.0);
+  const double spine_shunt_gap = std::max(2.0 * obs_buf + 12.0, 24.0);
   const double shunt_gap = std::max(cfg.wire_channel_step + 16.0,
                                     2.0 * obs_buf + 20.0);
   const double row_gap = std::max(cfg.row_gap, 2.0 * obs_buf + 32.0);
+  const double stub_dist = std::max(
+      {cfg.corridor_end_clearance, obs_buf + 4.0,
+       cfg.grid_snap > 0.0 ? cfg.grid_snap : 5.0});
+  const double track_step = std::max(8.0, cfg.wire_channel_step);
+
+  // Align horizontal spine pins strictly along one common Y axis so mixed-
+  // height series blocks (e.g. Current Sensor vs Inductor) connect cleanly.
+  auto spine_pin_y_offset = [&](Id bid, double ht) -> double {
+    const auto bit = blocks.find(bid);
+    if (bit == blocks.end()) {
+      return 0.5 * ht;
+    }
+    double sum_y = 0.0;
+    std::size_t cnt = 0;
+    for (const Pin& p : bit->second.pins) {
+      const unsigned pdir = PrimaryPinDir(p.dirs);
+      if (pdir == kLeft || pdir == kRight) {
+        sum_y += p.y * ht;
+        ++cnt;
+      }
+    }
+    return cnt > 0 ? (sum_y / static_cast<double>(cnt)) : (0.5 * ht);
+  };
 
   double max_spine_above = 0.0;
   double max_spine_below = 0.0;
@@ -2748,11 +2913,12 @@ bool TryPlaceLadderTrackA(
     const BlockLayoutHint h = get_hint(bid);
     const double raw_bh = r.b - r.t;
     const double bh = std::max(1.0, std::isfinite(raw_bh) ? raw_bh : 1.0);
-    max_spine_above = std::max(max_spine_above, 0.5 * bh + h.label_top_pad);
+    const double py_off = spine_pin_y_offset(bid, bh);
+    max_spine_above = std::max(max_spine_above, py_off + h.label_top_pad);
     max_spine_below =
-        std::max(max_spine_below, 0.5 * bh + h.label_bottom_pad);
+        std::max(max_spine_below, (bh - py_off) + h.label_bottom_pad);
   }
-  const double spine_cy = SnapVal(max_spine_above, cfg.grid_snap);
+  const double spine_axis_y = SnapVal(max_spine_above, cfg.grid_snap);
   double max_shunt_top_pad = 0.0;
   for (std::size_t su : head_shunts) {
     max_shunt_top_pad =
@@ -2765,15 +2931,37 @@ bool TryPlaceLadderTrackA(
     }
   }
   const double shunt_row_top = SnapVal(
-      spine_cy + max_spine_below + row_gap + max_shunt_top_pad, cfg.grid_snap);
+      spine_axis_y + max_spine_below + row_gap + max_shunt_top_pad,
+      cfg.grid_snap);
 
   std::vector<std::pair<Id, Rect>> placed;
   placed.reserve(n);
   std::vector<bool> is_placed(n, false);
   double cursor_x = 0.0;
   double max_shunt_bottom = shunt_row_top;
+  bool has_anchor_shunt_pin_x = false;
+  double anchor_shunt_pin_x = 0.0;
+  auto record_return_pin_x = [&](std::size_t idx, const Rect& r) {
+    if (!touches_return[idx]) {
+      return;
+    }
+    const Id bid = movable_ids[idx];
+    for (const TerminalRef& tr : nets[return_rail_idx].terminals) {
+      if (tr.block_id == bid) {
+        if (const Pin* rp = FindPinPtr(blocks.at(bid), tr.pin_id)) {
+          const double px = PinPosition(r, *rp).x;
+          if (!has_anchor_shunt_pin_x || px < anchor_shunt_pin_x) {
+            anchor_shunt_pin_x = px;
+            has_anchor_shunt_pin_x = true;
+          }
+          break;
+        }
+      }
+    }
+  };
 
-  auto place_shunt_group = [&](const std::vector<std::size_t>& group) {
+  auto place_shunt_group = [&](const std::vector<std::size_t>& group,
+                               double trail_gap) {
     if (group.empty()) {
       return;
     }
@@ -2790,16 +2978,18 @@ bool TryPlaceLadderTrackA(
           std::max(1.0, std::isfinite(raw_sht) ? raw_sht : 1.0);
       const double snl = SnapVal(sx + sh.label_left_pad, cfg.grid_snap);
       const double snt = shunt_row_top;
-      placed.emplace_back(sbid, Rect{snl, snt, snl + sw, snt + sht});
+      const Rect srect{snl, snt, snl + sw, snt + sht};
+      placed.emplace_back(sbid, srect);
       is_placed[su] = true;
+      record_return_pin_x(su, srect);
       max_shunt_bottom =
           std::max(max_shunt_bottom, snt + sht + sh.label_bottom_pad);
       sx = snl + sw + sh.label_right_pad + shunt_gap;
     }
-    cursor_x = sx - shunt_gap + col_gap;
+    cursor_x = sx - shunt_gap + trail_gap;
   };
 
-  place_shunt_group(head_shunts);
+  place_shunt_group(head_shunts, spine_shunt_gap);
 
   for (std::size_t i = 0; i < m; ++i) {
     const std::size_t u = best_spine[i];
@@ -2811,19 +3001,26 @@ bool TryPlaceLadderTrackA(
     const double w = std::max(1.0, std::isfinite(raw_w) ? raw_w : 1.0);
     const double ht = std::max(1.0, std::isfinite(raw_ht) ? raw_ht : 1.0);
     const double nl = SnapVal(cursor_x + h.label_left_pad, cfg.grid_snap);
-    const double nt = SnapVal(spine_cy - 0.5 * ht, cfg.grid_snap);
-    placed.emplace_back(bid, Rect{nl, nt, nl + w, nt + ht});
+    const double py_off = spine_pin_y_offset(bid, ht);
+    const double nt = spine_axis_y - py_off;
+    const Rect spine_rect{nl, nt, nl + w, nt + ht};
+    placed.emplace_back(bid, spine_rect);
     is_placed[u] = true;
-    cursor_x = nl + w + h.label_right_pad + col_gap;
+    record_return_pin_x(u, spine_rect);
+    const double next_gap =
+        slot_shunts[i].empty() ? series_gap : spine_shunt_gap;
+    cursor_x = nl + w + h.label_right_pad + next_gap;
 
-    place_shunt_group(slot_shunts[i]);
+    const double trail_gap =
+        (i + 1 < m) ? spine_shunt_gap : series_gap;
+    place_shunt_group(slot_shunts[i], trail_gap);
   }
 
   // Place any remaining unplaced movable blocks (e.g. explicit ground/power ref
   // symbols or minor extra nodes) cleanly on the bottom row below shunts so
   // they never block the vertical drops and keep bottom bus clear.
   double extra_x = 0.0;
-  const double extra_top = SnapVal(max_shunt_bottom + row_gap, cfg.grid_snap);
+  const double extra_top = max_shunt_bottom + 2.0 * stub_dist + track_step;
   for (std::size_t i = 0; i < n; ++i) {
     if (is_placed[i]) {
       continue;
@@ -2835,13 +3032,25 @@ bool TryPlaceLadderTrackA(
     const double raw_ht = orig.b - orig.t;
     const double w = std::max(1.0, std::isfinite(raw_w) ? raw_w : 1.0);
     const double ht = std::max(1.0, std::isfinite(raw_ht) ? raw_ht : 1.0);
-    const double nl = SnapVal(extra_x + h.label_left_pad, cfg.grid_snap);
+    double nl = SnapVal(extra_x + h.label_left_pad, cfg.grid_snap);
+    if (h.electrical_role == ElectricalRole::kGroundRef &&
+        has_anchor_shunt_pin_x) {
+      double gnd_pin_x_off = 0.5 * w;
+      const auto bit = blocks.find(bid);
+      if (bit != blocks.end() && !bit->second.pins.empty()) {
+        gnd_pin_x_off = bit->second.pins.front().x * w;
+      }
+      const double aligned_nl = anchor_shunt_pin_x - gnd_pin_x_off;
+      if (aligned_nl >= extra_x + h.label_left_pad - 1e-6) {
+        nl = aligned_nl;
+      }
+    }
     const double nt = SnapVal(extra_top + h.label_top_pad, cfg.grid_snap);
     placed.emplace_back(bid, Rect{nl, nt, nl + w, nt + ht});
-    extra_x = nl + w + h.label_right_pad + col_gap;
+    extra_x = nl + w + h.label_right_pad + series_gap;
   }
 
-  RemoveOverlapsVpsc2D(&placed, hints, cfg);
+  RemoveOverlapsVpsc2D(&placed, hints, cfg, true);
 
   // Re-center centroid to original movable bbox center.
   Rect new_bbox{};

@@ -586,34 +586,8 @@ localroute::Id CanvasWidget::AddWire(localroute::Id src_block,
   RecordRouteSample(route_time_ms_);
 
   {
-    const auto& all_blocks = ActiveView().all_blocks();
-    auto find_pin = [](const localroute::Block& blk, localroute::Id pid) {
-      for (const auto& p : blk.pins) {
-        if (p.id == pid) return &p;
-      }
-      return static_cast<const localroute::Pin*>(nullptr);
-    };
-    auto effective_pin_domain = [&](localroute::Id bid, localroute::Id pid) {
-      const auto bit = all_blocks.find(bid);
-      const CanvasBlockState* vis = canvas_model_.FindBlock(bid);
-      if (bit == all_blocks.end() || !vis ||
-          vis->domain == PhysicalDomain::kNone) {
-        return PhysicalDomain::kNone;
-      }
-      const auto ps_it = vis->physical_signal_pins.find(pid);
-      if (ps_it != vis->physical_signal_pins.end() && ps_it->second) {
-        return PhysicalDomain::kNone;
-      }
-      if (const localroute::Pin* pin = find_pin(bit->second, pid)) {
-        if (vis->secondary_domain != PhysicalDomain::kNone &&
-            vis->secondary_domain != vis->domain && pin->x > 0.5) {
-          return vis->secondary_domain;
-        }
-      }
-      return vis->domain;
-    };
-    const PhysicalDomain da = effective_pin_domain(src_block, src_pin);
-    const PhysicalDomain db = effective_pin_domain(dst_block, dst_pin);
+    const PhysicalDomain da = EffectivePinDomain(src_block, src_pin);
+    const PhysicalDomain db = EffectivePinDomain(dst_block, dst_pin);
     if (da != PhysicalDomain::kNone && da == db) {
       CanvasSignalState& sig = canvas_model_.EnsureSignal(new_cid);
       sig.type = SignalType::kPhysical;

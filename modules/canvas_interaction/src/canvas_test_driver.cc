@@ -42,6 +42,9 @@ localroute::Id CanvasTestDriver::AddBlock(const std::string& type_id,
     vis.overflow_placeholder = desc->overflow_placeholder;
     vis.supports_inline_value = desc->supports_inline_value;
     vis.domain = desc->default_domain;
+    for (localroute::Id ps_pin : desc->default_physical_signal_pin_ids) {
+      vis.physical_signal_pins[ps_pin] = true;
+    }
   }
   return id;
 }

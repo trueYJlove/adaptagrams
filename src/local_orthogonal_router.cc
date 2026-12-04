@@ -1739,6 +1739,12 @@ std::vector<Id> LocalOrthogonalRouter::AutoRouteConnectors(
 
 std::vector<Point> LocalOrthogonalRouter::ComputeSolderJoints(
     const std::vector<Id>& conn_ids) const {
+  return ComputeSolderJoints(conn_ids, nullptr);
+}
+
+std::vector<Point> LocalOrthogonalRouter::ComputeSolderJoints(
+    const std::vector<Id>& conn_ids,
+    const std::unordered_map<Id, std::uint64_t>* conn_net_ids) const {
   if (conn_ids.size() < 2) {
     return {};
   }
@@ -1762,7 +1768,13 @@ std::vector<Point> LocalOrthogonalRouter::ComputeSolderJoints(
       continue;
     }
     const Conn& c = cit->second;
-    const std::uint64_t key = (static_cast<std::uint64_t>(c.src) << 32) | c.sp;
+    std::uint64_t key = (static_cast<std::uint64_t>(c.src) << 32) | c.sp;
+    if (conn_net_ids) {
+      const auto nit = conn_net_ids->find(cid);
+      if (nit != conn_net_ids->end()) {
+        key = nit->second;
+      }
+    }
     valid_conns.push_back({key, cid, &rit->second.points});
   }
   if (valid_conns.size() < 2) {
@@ -1875,15 +1887,22 @@ std::vector<Point> LocalOrthogonalRouter::ComputeSolderJoints(
       wires.push_back(std::move(wg));
     }
 
-    const Id src_id = static_cast<Id>(group_key >> 32);
-    const Id sp_id = static_cast<Id>(group_key & 0xffffffffu);
-    const Point src_pin = PinPosition(blocks_.at(src_id).rect,
-                                      FindPin(blocks_.at(src_id), sp_id));
+    std::vector<Point> group_terminals;
+    group_terminals.reserve(wires.size() * 2);
+    for (const WireGeom& wg : wires) {
+      if (wg.pts && wg.pts->size() >= 2) {
+        group_terminals.push_back(wg.pts->front());
+        group_terminals.push_back(wg.pts->back());
+      }
+    }
 
     auto push_joint = [&](Point p) {
-      if (!near_pt(p, src_pin)) {
-        raw_joints.push_back(p);
+      for (const Point& term : group_terminals) {
+        if (near_pt(p, term)) {
+          return;
+        }
       }
+      raw_joints.push_back(p);
     };
 
     for (std::size_t i = 0; i < wires.size(); ++i) {

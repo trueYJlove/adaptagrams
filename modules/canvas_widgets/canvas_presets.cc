@@ -571,9 +571,9 @@ std::vector<PresetBlockSpec> BoostPowerStageScrambledSpecs() {
        590.0, 340.0},
       {6, "builtin.electrical.voltage_sensor", "V_in", "V", 80.0, 410.0},
       {7, "builtin.electrical.igbt_switch", "IGBT", "", 330.0, 170.0},
-      {8, "builtin.electrical.voltage_sensor", "V_out", "V", 390.0, 440.0},
-      {9, "builtin.electrical.capacitor", "C", "C", 510.0, 360.0},
-      {10, "builtin.electrical.load_resistor", "R_load", "R_load", 640.0,
+      {8, "builtin.electrical.voltage_sensor", "V_out", "V", 640.0, 440.0},
+      {9, "builtin.electrical.capacitor", "C", "C", 490.0, 360.0},
+      {10, "builtin.electrical.load_resistor", "R_load", "R_load", 210.0,
        220.0},
       {11, "builtin.electrical.ground", "GND", "", 410.0, 40.0},
   };

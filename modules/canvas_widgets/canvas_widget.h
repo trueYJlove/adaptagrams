@@ -556,6 +556,8 @@ class CanvasWidget : public QWidget {
 
   // Wiring, 4 Branch Gestures, Segment/Vertex Edit & Healing (canvas_wiring.cc)
   bool IsPinConnected(localroute::Id block_id, localroute::Id pin_id) const;
+  PhysicalDomain EffectivePinDomain(localroute::Id block_id,
+                                    localroute::Id pin_id) const;
   bool ArePinsCompatible(const PinHit& a, const PinHit& b) const;
   std::vector<PinHit> CollectCompatiblePortTargets(const PinHit& source) const;
   BranchTargetHit FindBranchWireTarget(const QPointF& screen_pos) const;

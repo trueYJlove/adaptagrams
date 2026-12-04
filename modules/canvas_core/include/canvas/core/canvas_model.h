@@ -287,6 +287,16 @@ bool ShouldRenderContentPreview(const CanvasBlockState& block, double block_w,
 
 std::string ExpandTeXSymbols(const std::string& input);
 
+class CanvasModel;
+
+/// Assigns net keys per connector: control signals group by directed
+/// `(src_block << 32) | src_pin`, whereas `SignalType::kPhysical` wires group
+/// via undirected Union-Find over shared `(block_id, pin_id)` in the same
+/// `PhysicalDomain` (never bridging across distinct pins of a component).
+std::unordered_map<localroute::Id, std::uint64_t> BuildConnectionNetIds(
+    const std::unordered_map<localroute::Id, localroute::Conn>& conns,
+    const CanvasModel* model);
+
 struct TraceState {
   bool active = false;
   bool trace_to_source = true;

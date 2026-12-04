@@ -130,7 +130,7 @@ struct LayoutResult {
 
 | 轨道 | 适用拓扑 | 核心算法 | 视觉效果 |
 | :--- | :--- | :--- | :--- |
-| **轨道 A：梯形/SPQR 骨架对齐** | `blocks.size() <= ladder_max_blocks` 且具备明显电源→负载串联主干与并联支路（如 Boost/Buck/半桥/全桥/滤波梯形网） | 借鉴 [Template-Based SPQR-Tree](https://www.techrxiv.org/doi/pdf/10.36227/techrxiv.21769298) 与 [PowSyBl Single Line Diagrams](https://powsybl.readthedocs.io/projects/powsybl-diagram/latest/single_line_diagrams/layout/layout.html) 母线思想：提取电源到负载的最长串联主干排成顶部水平行（左源右载），将跨接主干与底轨的并联器件（电压表、IGBT/MOSFET、电容、负载电阻）垂直对齐挂接在对应主干节点下方，底部拉通平直回流轨 | 精准还原教科书级电力电子原理图（顶部水平串联 + 垂直并联支路 + 底部平直回流线） |
+| **轨道 A：梯形/SPQR 骨架对齐** | `blocks.size() <= ladder_max_blocks` 且具备明显电源→负载串联主干与并联支路（如 Boost/Buck/半桥/全桥/滤波梯形网） | 借鉴 [Template-Based SPQR-Tree](https://www.techrxiv.org/doi/pdf/10.36227/techrxiv.21769298) 与 [PowSyBl Single Line Diagrams](https://powsybl.readthedocs.io/projects/powsybl-diagram/latest/single_line_diagrams/layout/layout.html) 母线思想：优先从度 `<= 1` 的叶电源提取电源到负载的最长串联主干排成顶部水平行（左源右载），按 `nt = spine_axis_y - py_off` 精确对齐水平引脚 Y 轴并仅在 Track A 通过 `RemoveOverlapsVpsc2D(..., preserve_unmoved_axes=true)` 保留未移动轴不二次重吸附；跨接主干与底轨的并联器件按 `ElectricalRole`（源 → 传感器 `kSensor`/受控混合块 → 普通无源 → 负载 `kLoad`）有序垂直挂接在对应主干节点下方，显式 `kGroundRef` 顶部引脚 X 精确对齐最左非地回流端子（保证回流节点度数 `<= 3`），底部拉通平直回流轨 | 精准还原教科书级电力电子原理图（顶部水平串联引脚共线直连 + 语义序垂直并联支路 + 底部平直回流线与紧凑无 4 路十字交汇） |
 | **轨道 B：Sparse Pivot Stress + VPSC** | 一般无向网状图、非梯形复杂拓扑，或 `blocks.size() > ladder_max_blocks` 的中大规模电路 | 选取 $k \le 50$ 个最远点采样地标（Pivot），基于剥离 Rail 后的图测地距离迭代最小化加权 Stress 能量函数，再通过现有 2D VPSC（分离约束投影）消除节点重叠并对齐网格（参考 [OGDF](https://cs.brown.edu/people/rtamassi/gdhandbook/chapters/ogdf.pdf) 与 [Hegemann & Wolff (2023)](https://arxiv.org/html/2309.01671)） | $O(k \cdot (V + E))$ 线性近似复杂度，1k–10k 规模下布局舒展、无重叠 |
 
 ### 4.3 仅限电气域的直流电势 Y 轴软锚定（规避两类数学退化）
@@ -152,7 +152,7 @@ struct LayoutResult {
 
 电气连线不区分源/汇方向，不能直接套用有向干线假设，采用以下三步生成规整正交走线：
 
-1. **HVW-RSMT 拓扑生成**：对每个非 Rail 的 $k$ 端等势网（$k \ge 3$），先构 Prim 最小生成树，再执行纯 C++17 Ho–Vijayan–Wong（1990）L 型动态规划，最大化共享直角线段，消除星型连线冗余。
+1. **Trunk-and-Tap 与 HVW-RSMT 拓扑生成**：对每个非 Rail 的 $k$ 端等势网（$k \ge 3$），首先检查 **Trunk-and-Tap 快速路径**——若所有水平端口（`kLeft`/`kRight`）共线于精确 `y_trunk` 且所有垂直端口（`kUp`/`kDown`）均位于 `y_trunk` 同侧并朝向 `y_trunk`，直接铺设沿 `y_trunk` 的直通水平干线与正交垂直抽头（消除顶轨多余 Z 折，仅当全网线段均通过 `ValidateAndSimplifyElectricalRoute` 时采用）；其余非 Rail 网先构 Prim 最小生成树，再执行纯 C++17 Ho–Vijayan–Wong（1990）L 型动态规划，最大化共享直角线段，消除星型连线冗余。
 2. **错位 3 路 T 节点消歧**：检查生成树中所有度数 $\ge 4$ 的交汇点，沿母线方向微移 1 个网格步长（`grid_snap`），将其拆分为两个间距清晰的 **3 路 T 节点**，严格避免原理图中“十字交叉是否电气相连”的歧义。
 3. **零穿块校验与自动回退**：所有电气折线（包括 Rail 母线与 HVW-RSMT 支线）统一调用 `ValidateAndSimplifyRoute()` 校验；校验通过的路线写入 `layered_routes` 并标记 `RouteMethod::kElectrical`，校验失败（存在障碍穿块或窄缝冲突）的边自动写入 `fallback_route_conns`，交由现有 `LocalOrthogonalRouter::AutoRouteConnectors` 与 `ChannelNudger` 完成最终安全布线。
 
@@ -163,10 +163,10 @@ struct LayoutResult {
 1. **图切分**：按 `BlockLayoutHint::is_physical` 将节点分为物理子图 $G_{\text{phys}}$（含双域混合元件如受控源、电压/电流传感器、开关管）与控制子图 $G_{\text{ctrl}}$；连接两者的有向控制线归入跨域边集 $E_{\text{cross}}$。
 2. **上方排物理主回路**：调用 `ComputeElectricalLayout(G_phys)` 排布电气区，获得物理区包围盒 $B_{\text{phys}}$ 及所有跨域接口端口在 $B_{\text{phys}}$ 上的锚点 X 坐标。
 3. **自动判定下方控制区流向（LTR vs. RTL）**：
-   - 计算所有“物理→控制”采样边源端口的平均 X 坐标 $\bar{x}_{\text{sense}}$，以及“控制→物理”驱动边目标端口的平均 X 坐标 $\bar{x}_{\text{drive}}$；
+   - 由全图 BFS 统计所有闭环可达驱动节点 `loop_drive_nodes` 并计算所有“物理→控制”采样边源端口的平均 X 坐标 $\bar{x}_{\text{sense}}$ 及闭环“控制→物理”驱动边目标端口的平均 X 坐标 $\bar{x}_{\text{drive}}$；
    - 若 $\bar{x}_{\text{sense}} > \bar{x}_{\text{drive}} + \delta$（典型闭环特征：右侧采样、左侧驱动），设置 `ctrl_cfg.flow_right_to_left = true`，让下方现有 V3 控制引擎按 **RTL 右到左**流向排布，使反馈控制链路自然从右向左回流，大幅压低跨域总长与交叉数；
    - 若存在垂直端接的独立电源支路（如 Boost 受控电压源通过上/下物理口接入输入节点与地轨，且保留不少于 2 个串联主干元件），轨道 A 将其归入垂直并联支路首位（位于电流/电压传感器左外侧），并从其关联输入主干节点起提取最左到右串联主干。
-   - 若同时存在开环独立激励源（如 `Step` 驱动受控源、`Pulse` 驱动开关管且无内部控制连线）或存在闭环控制路径时，先将独立开环激励源就近贴靠至目标物理端口旁，再对剩余闭环控制链应用 $\bar{x}_{\text{sense}} > \bar{x}_{\text{drive}} + \delta$ 自适应 RTL 翻转判断。
+   - 若同时存在开环独立激励源（如 `Step` 驱动受控源、`Pulse` 驱动开关管且无内部控制连线）或存在闭环控制路径时，`fits_cleanly` 会同时避让已落位物理块与 `phys_res.layered_routes`（含 `obs_buf` 线障净空），优先无碰撞就近贴靠至目标物理端口旁，再对完整 `loop_drive_nodes` 闭环控制链应用 $\bar{x}_{\text{sense}} > \bar{x}_{\text{drive}} + \delta$ 自适应 RTL 翻转判断。
 4. **跨域水平走廊与合图**：在 $B_{\text{phys}}$ 下方预留高度自适应的水平走廊，放置下方控制区 $B_{\text{ctrl}}$；跨域边先尝试通过水平走廊走洁净 2 折线并过 `ValidateAndSimplifyRoute()`，冲突边自动回退至 `LocalOrthogonalRouter`。
 
 ## 5. 分期实施路线与验收标准

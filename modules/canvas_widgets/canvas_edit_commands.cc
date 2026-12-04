@@ -131,6 +131,16 @@ localroute::ElectricalRole InferRoleFromTokens(
       }
     }
   }
+  for (const std::string& tok : tokens) {
+    if (is_tok(tok, {"sensor", "voltmeter", "ammeter", "probe"})) {
+      return localroute::ElectricalRole::kSensor;
+    }
+  }
+  for (const std::string& tok : tokens) {
+    if (is_tok(tok, {"load", "rload"})) {
+      return localroute::ElectricalRole::kLoad;
+    }
+  }
   return localroute::ElectricalRole::kAuto;
 }
 

@@ -17,6 +17,30 @@ bool CanvasWidget::IsPinConnected(localroute::Id block_id,
          it->second.end();
 }
 
+PhysicalDomain CanvasWidget::EffectivePinDomain(localroute::Id block_id,
+                                                localroute::Id pin_id) const {
+  const auto& all_blocks = ActiveView().all_blocks();
+  const auto bit = all_blocks.find(block_id);
+  const CanvasBlockState* vis = canvas_model_.FindBlock(block_id);
+  if (bit == all_blocks.end() || !vis || vis->domain == PhysicalDomain::kNone) {
+    return PhysicalDomain::kNone;
+  }
+  const auto ps_it = vis->physical_signal_pins.find(pin_id);
+  if (ps_it != vis->physical_signal_pins.end() && ps_it->second) {
+    return PhysicalDomain::kNone;
+  }
+  for (const auto& p : bit->second.pins) {
+    if (p.id == pin_id) {
+      if (vis->secondary_domain != PhysicalDomain::kNone &&
+          vis->secondary_domain != vis->domain && p.x > 0.5) {
+        return vis->secondary_domain;
+      }
+      break;
+    }
+  }
+  return vis->domain;
+}
+
 bool CanvasWidget::ArePinsCompatible(const PinHit& a, const PinHit& b) const {
   if (!a.valid || !b.valid) return false;
   if (a.block_id == b.block_id && a.pin_id == b.pin_id) return false;
@@ -35,25 +59,8 @@ bool CanvasWidget::ArePinsCompatible(const PinHit& a, const PinHit& b) const {
   const localroute::Pin* pb = find_pin(bb->second, b.pin_id);
   if (!pa || !pb) return false;
 
-  const CanvasBlockState* va = canvas_model_.FindBlock(a.block_id);
-  const CanvasBlockState* vb = canvas_model_.FindBlock(b.block_id);
-  auto effective_pin_domain = [](const CanvasBlockState* vis,
-                                 const localroute::Pin& pin) {
-    if (!vis || vis->domain == PhysicalDomain::kNone) {
-      return PhysicalDomain::kNone;
-    }
-    const auto ps_it = vis->physical_signal_pins.find(pin.id);
-    if (ps_it != vis->physical_signal_pins.end() && ps_it->second) {
-      return PhysicalDomain::kNone;
-    }
-    if (vis->secondary_domain != PhysicalDomain::kNone &&
-        vis->secondary_domain != vis->domain && pin.x > 0.5) {
-      return vis->secondary_domain;
-    }
-    return vis->domain;
-  };
-  const PhysicalDomain da = effective_pin_domain(va, *pa);
-  const PhysicalDomain db = effective_pin_domain(vb, *pb);
+  const PhysicalDomain da = EffectivePinDomain(a.block_id, a.pin_id);
+  const PhysicalDomain db = EffectivePinDomain(b.block_id, b.pin_id);
   if (da != PhysicalDomain::kNone || db != PhysicalDomain::kNone) {
     return da == db;
   }
@@ -147,14 +154,13 @@ bool CanvasWidget::TryAutoConnectBlocks(localroute::Id target_block_id) {
   if (tit == view.all_blocks().end()) return false;
   const localroute::Block& target = tit->second;
 
-  std::vector<localroute::Id> dst_inputs;
+  std::vector<localroute::Id> dst_candidates;
   for (const auto& p : target.pins) {
-    if (IsInputPinSide(ClassifyPinSide(p)) &&
-        !IsPinConnected(target_block_id, p.id)) {
-      dst_inputs.push_back(p.id);
+    if (!IsPinConnected(target_block_id, p.id)) {
+      dst_candidates.push_back(p.id);
     }
   }
-  if (dst_inputs.empty()) return false;
+  if (dst_candidates.empty()) return false;
 
   std::vector<localroute::Id> sources(selected_blocks_.begin(),
                                       selected_blocks_.end());
@@ -162,22 +168,37 @@ bool CanvasWidget::TryAutoConnectBlocks(localroute::Id target_block_id) {
 
   EditPayload cmd;
   cmd.kind = EditPayload::Kind::kAddItems;
-  std::size_t dst_idx = 0;
+  std::unordered_set<localroute::Id> used_dst_pins;
   for (localroute::Id sid : sources) {
     const auto sit = view.all_blocks().find(sid);
     if (sit == view.all_blocks().end()) continue;
     for (const auto& sp : sit->second.pins) {
-      if (dst_idx >= dst_inputs.size()) break;
-      if (IsInputPinSide(ClassifyPinSide(sp))) continue;
       if (IsPinConnected(sid, sp.id)) continue;
-      const localroute::Id cid = next_conn_id_++;
-      const localroute::Conn conn{cid, sid, sp.id, target_block_id,
-                                  dst_inputs[dst_idx++]};
-      AddConnectorIncremental(conn);
-      cmd.conns.push_back(conn);
-      if (const auto rit = ActiveView().all_routes().find(cid);
-          rit != ActiveView().all_routes().end()) {
-        cmd.after_routes.emplace_back(cid, rit->second);
+      const PinHit src_hit{true, sid, sp.id, {}};
+      for (localroute::Id dp_id : dst_candidates) {
+        if (used_dst_pins.count(dp_id)) continue;
+        const PinHit dst_hit{true, target_block_id, dp_id, {}};
+        if (!ArePinsCompatible(src_hit, dst_hit)) continue;
+        used_dst_pins.insert(dp_id);
+        const localroute::Id cid = next_conn_id_++;
+        const localroute::Conn conn{cid, sid, sp.id, target_block_id, dp_id};
+        AddConnectorIncremental(conn);
+        const PhysicalDomain da = EffectivePinDomain(sid, sp.id);
+        const PhysicalDomain db = EffectivePinDomain(target_block_id, dp_id);
+        if (da != PhysicalDomain::kNone && da == db) {
+          CanvasSignalState& sig = canvas_model_.EnsureSignal(cid);
+          sig.type = SignalType::kPhysical;
+          sig.domain = da;
+          cmd.signal_visuals.emplace_back(cid, sig);
+        } else if (const CanvasSignalState* sv = canvas_model_.FindSignal(cid)) {
+          cmd.signal_visuals.emplace_back(cid, *sv);
+        }
+        cmd.conns.push_back(conn);
+        if (const auto rit = ActiveView().all_routes().find(cid);
+            rit != ActiveView().all_routes().end()) {
+          cmd.after_routes.emplace_back(cid, rit->second);
+        }
+        break;
       }
     }
   }
@@ -195,9 +216,10 @@ bool CanvasWidget::TryBranchToTargetBlock(localroute::Id conn_id,
   if (cit == view.all_conns().end() || tit == view.all_blocks().end()) {
     return false;
   }
+  const PinHit src_hit{true, cit->second.src, cit->second.sp, {}};
   for (const auto& p : tit->second.pins) {
-    if (IsInputPinSide(ClassifyPinSide(p)) &&
-        !IsPinConnected(target_block_id, p.id)) {
+    const PinHit dst_hit{true, target_block_id, p.id, {}};
+    if (ArePinsCompatible(src_hit, dst_hit)) {
       AddWire(cit->second.src, cit->second.sp, target_block_id, p.id);
       return true;
     }

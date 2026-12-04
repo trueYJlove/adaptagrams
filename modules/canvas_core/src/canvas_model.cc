@@ -265,4 +265,101 @@ bool PortValueStateIsMuted(PortValueState state) {
          state == PortValueState::kUnavailable;
 }
 
+std::unordered_map<localroute::Id, std::uint64_t> BuildConnectionNetIds(
+    const std::unordered_map<localroute::Id, localroute::Conn>& conns,
+    const CanvasModel* model) {
+  std::unordered_map<localroute::Id, std::uint64_t> net_ids;
+  net_ids.reserve(conns.size());
+  if (conns.empty()) {
+    return net_ids;
+  }
+
+  std::vector<localroute::Id> phys_cids;
+  for (const auto& kv : conns) {
+    const localroute::Id cid = kv.first;
+    const localroute::Conn& c = kv.second;
+    const CanvasSignalState* sig = model ? model->FindSignal(cid) : nullptr;
+    if (sig && sig->type == SignalType::kPhysical) {
+      phys_cids.push_back(cid);
+    } else {
+      net_ids.emplace(cid, (static_cast<std::uint64_t>(c.src) << 32) |
+                               static_cast<std::uint64_t>(c.sp));
+    }
+  }
+  if (phys_cids.empty()) {
+    return net_ids;
+  }
+  std::sort(phys_cids.begin(), phys_cids.end());
+
+  const std::size_t n = phys_cids.size();
+  std::vector<std::size_t> parent(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    parent[i] = i;
+  }
+  auto find_root = [&](std::size_t x) {
+    while (parent[x] != x) {
+      parent[x] = parent[parent[x]];
+      x = parent[x];
+    }
+    return x;
+  };
+  auto unite = [&](std::size_t a, std::size_t b) {
+    const std::size_t ra = find_root(a);
+    const std::size_t rb = find_root(b);
+    if (ra != rb) {
+      if (ra < rb) {
+        parent[rb] = ra;
+      } else {
+        parent[ra] = rb;
+      }
+    }
+  };
+
+  struct TermDomKey {
+    localroute::Id block_id = 0;
+    localroute::Id pin_id = 0;
+    std::uint32_t domain = 0;
+    bool operator==(const TermDomKey& o) const {
+      return block_id == o.block_id && pin_id == o.pin_id &&
+             domain == o.domain;
+    }
+  };
+  struct TermDomHash {
+    std::size_t operator()(const TermDomKey& k) const {
+      std::size_t h = std::hash<localroute::Id>{}(k.block_id);
+      h ^= std::hash<localroute::Id>{}(k.pin_id) * 0x9e3779b97f4a7c15ULL;
+      h ^= std::hash<std::uint32_t>{}(k.domain) * 0x517cc1b727220a95ULL;
+      return h;
+    }
+  };
+
+  std::unordered_map<TermDomKey, std::size_t, TermDomHash> term_owner;
+  term_owner.reserve(n * 2);
+  for (std::size_t i = 0; i < n; ++i) {
+    const localroute::Id cid = phys_cids[i];
+    const localroute::Conn& c = conns.at(cid);
+    const CanvasSignalState* sig = model->FindSignal(cid);
+    const std::uint32_t dom =
+        sig ? static_cast<std::uint32_t>(sig->domain) : 0u;
+    const TermDomKey t1{c.src, c.sp, dom};
+    const TermDomKey t2{c.dst, c.dp, dom};
+    auto [it1, ins1] = term_owner.emplace(t1, i);
+    if (!ins1) {
+      unite(i, it1->second);
+    }
+    auto [it2, ins2] = term_owner.emplace(t2, i);
+    if (!ins2) {
+      unite(i, it2->second);
+    }
+  }
+
+  for (std::size_t i = 0; i < n; ++i) {
+    const std::size_t root = find_root(i);
+    const std::uint64_t net_key =
+        0x8000000000000000ULL | static_cast<std::uint64_t>(phys_cids[root]);
+    net_ids.emplace(phys_cids[i], net_key);
+  }
+  return net_ids;
+}
+
 }  // namespace canvas::core

@@ -21,7 +21,6 @@ using namespace canvas_render_internal;
 void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
                                                   const localroute::Rect& vp) {
   const auto& view = ActiveView();
-  const bool high_detail = zoom_ >= 0.35;
   const bool mid_detail = zoom_ >= 0.15 && zoom_ < 0.35;
   const bool low_detail = zoom_ < 0.15;
   const bool crisp_1px = std::abs(zoom_ - 1.0) < 1e-4 &&
@@ -177,9 +176,16 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
           connected_pins &&
           std::find(connected_pins->begin(), connected_pins->end(), pin.id) !=
               connected_pins->end();
-      if (connected &&
-          !(is_phys_block && !physical_domains_color_enabled_)) {
+      if (connected) {
         continue;
+      }
+      const auto ps_it =
+          visual ? visual->physical_signal_pins.find(pin.id)
+                 : std::unordered_map<localroute::Id, bool>::const_iterator{};
+      const bool is_phys_sig =
+          visual && ps_it != visual->physical_signal_pins.end() && ps_it->second;
+      if (is_phys_block && !is_phys_sig) {
+        continue;  // Unconnected physical conserving boxes draw after block body.
       }
       const localroute::Point point = PinPos(block, pin.id);
       const bool hot =
@@ -187,43 +193,6 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
            hover_pin_.pin_id == pin.id) ||
           ((drag_kind_ == DragKind::kWiring || click_connect_active_) &&
            wire_src_.block_id == id && wire_src_.pin_id == pin.id);
-      if (is_phys_block &&
-          (compilation_visual_preview_enabled_ ||
-           !physical_domains_color_enabled_)) {
-        const double half = 3.2 * chev_scale;
-        const auto ps_it = visual->physical_signal_pins.find(pin.id);
-        const bool is_phys_sig =
-            ps_it != visual->physical_signal_pins.end() && ps_it->second;
-        const PhysicalDomain pin_dom =
-            (multi_domain && pin.x > 0.5) ? visual->secondary_domain
-                                          : visual->domain;
-        QPen physical_pen(
-            DomainColor(pin_dom, physical_domains_color_enabled_, theme_config_),
-            std::max(1.2, 1.6 * zoom_));
-        physical_pen.setCosmetic(true);
-        painter->setPen(physical_pen);
-        painter->setBrush(fill_brush);
-        if (is_phys_sig) {
-          const PinSide side = ClassifyPinSide(pin);
-          const localroute::Point outward = PinOutwardNormal(side);
-          const double tx = -outward.y;
-          const double ty = outward.x;
-          const QPolygonF tri({
-              QPointF(point.x + tx * half, point.y + ty * half),
-              QPointF(point.x + outward.x * half * 1.35,
-                      point.y + outward.y * half * 1.35),
-              QPointF(point.x - tx * half, point.y - ty * half),
-          });
-          painter->drawPolygon(tri);
-        } else if (!physical_domains_color_enabled_) {
-          painter->drawEllipse(QPointF(point.x, point.y), half, half);
-        } else {
-          painter->setBrush(Qt::NoBrush);
-          painter->drawRect(
-              QRectF(point.x - half, point.y - half, 2.0 * half, 2.0 * half));
-        }
-        continue;
-      }
       const PinSide side = ClassifyPinSide(pin);
       const localroute::Point outward = PinOutwardNormal(side);
       const double tx = -outward.y;
@@ -308,6 +277,45 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       painter->setBrush(fill_brush);
       DrawOrientedBlockShape(painter, shape, rect, visual, crisp_1px,
                              theme_config_);
+    }
+
+    // 3b) Unconnected physical conserving ports: hollow square □ drawn on top
+    //     of block border unconditionally; disappears automatically when wired.
+    if (is_phys_block) {
+      painter->setRenderHint(QPainter::Antialiasing, false);
+      const double half = 3.0 * chev_scale;
+      for (const localroute::Pin& pin : block.pins) {
+        const bool connected =
+            connected_pins &&
+            std::find(connected_pins->begin(), connected_pins->end(), pin.id) !=
+                connected_pins->end();
+        if (connected) {
+          continue;
+        }
+        const auto ps_it = visual->physical_signal_pins.find(pin.id);
+        const bool is_phys_sig =
+            ps_it != visual->physical_signal_pins.end() && ps_it->second;
+        if (is_phys_sig) {
+          continue;
+        }
+        const localroute::Point point = PinPos(block, pin.id);
+        const bool hot =
+            (hover_pin_.valid && hover_pin_.block_id == id &&
+             hover_pin_.pin_id == pin.id) ||
+            ((drag_kind_ == DragKind::kWiring || click_connect_active_) &&
+             wire_src_.block_id == id && wire_src_.pin_id == pin.id);
+        const PhysicalDomain pin_dom =
+            (multi_domain && pin.x > 0.5) ? visual->secondary_domain
+                                          : visual->domain;
+        QPen physical_pen(
+            DomainColor(pin_dom, physical_domains_color_enabled_, theme_config_),
+            std::max(1.2, 1.5 * zoom_));
+        physical_pen.setCosmetic(true);
+        painter->setPen(hot ? hot_chev_pen : physical_pen);
+        painter->setBrush(fill_brush);
+        painter->drawRect(
+            QRectF(point.x - half, point.y - half, 2.0 * half, 2.0 * half));
+      }
     }
 
     // 4) Shape-specific inner graphics & labels (LOD guarded).

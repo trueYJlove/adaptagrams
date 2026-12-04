@@ -61,6 +61,7 @@ struct VisHSeg {
   double y = 0.0;
   localroute::Id src = 0;
   localroute::Id sp = 0;
+  std::uint64_t net_key = 0;
   int bucket = 0;
 };
 
@@ -70,6 +71,7 @@ struct VisVSeg {
   double y1 = 0.0;
   localroute::Id src = 0;
   localroute::Id sp = 0;
+  std::uint64_t net_key = 0;
   int bucket = 0;
 };
 

@@ -165,7 +165,7 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
         for (auto it = it0; it != h_list.end(); ++it) {
           const VisHSeg& h = vis_h_[*it];
           if (h.y >= v.y1 - 1e-3) break;
-          if (h.src == v.src && h.sp == v.sp) continue;
+          if (h.net_key == v.net_key) continue;
           if (v_hi && !is_hi_bucket(h.bucket)) continue;
           if (h.x0 + 1e-3 < v.x && v.x < h.x1 - 1e-3) {
             if ((h.y - v.y0) < corner_clear || (v.y1 - h.y) < corner_clear ||
@@ -265,7 +265,7 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
         for (auto it = it0; it != v_list.end(); ++it) {
           const VisVSeg& v = vis_v_[*it];
           if (v.x >= h.x1 - 1e-3) break;
-          if (h.src == v.src && h.sp == v.sp) continue;
+          if (h.net_key == v.net_key) continue;
           if (h_hi && !is_hi_bucket(v.bucket)) continue;
           if (v.y0 + 1e-3 < h.y && h.y < v.y1 - 1e-3) {
             if (is_hop &&

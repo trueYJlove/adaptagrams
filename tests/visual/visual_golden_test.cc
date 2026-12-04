@@ -456,9 +456,131 @@ int main(int argc, char* argv[]) {
         Require(has_ink, "Electrical/source icon interior must draw vector symbol");
         sym_icons.push_back(d_icon);
       }
-      Require(sym_icons[0] != sym_icons[1] && sym_icons[3] != sym_icons[4] &&
-                  sym_icons[6] != sym_icons[11],
-              "Electrical/source icons must be visually distinct");
+      for (std::size_t i = 0; i < sym_icons.size(); ++i) {
+        for (std::size_t j = i + 1; j < sym_icons.size(); ++j) {
+          Require(sym_icons[i] != sym_icons[j],
+                  "All 16 electrical/source icons must be pairwise distinct");
+        }
+      }
+    }
+
+    // 11) Default non-preview physical rendering contract:
+    // - Physical conserving ports draw hollow square only when unconnected;
+    // - Physical wires suppress solid arrows even with preview disabled;
+    // - Equipotential T-junction draws a solder dot while distinct-net crossing does not.
+    {
+      canvas::render::RenderPipeline pipeline;
+      pipeline.AddDefaultPasses();
+      std::unordered_map<localroute::Id, localroute::Block> blocks;
+      blocks[1] = {1,
+                   {20.0, 40.0, 80.0, 100.0},
+                   {{100, 0.0, 0.5, localroute::kLeft},
+                    {200, 1.0, 0.5, localroute::kRight},
+                    {300, 0.5, 0.0, localroute::kUp}}};
+      blocks[2] = {2,
+                   {180.0, 40.0, 240.0, 100.0},
+                   {{100, 0.0, 0.5, localroute::kLeft},
+                    {200, 1.0, 0.5, localroute::kRight}}};
+      blocks[3] = {
+          3, {120.0, 160.0, 180.0, 220.0}, {{300, 0.5, 0.0, localroute::kUp}}};
+      blocks[4] = {
+          4, {20.0, 110.0, 80.0, 150.0}, {{200, 1.0, 0.5, localroute::kRight}}};
+      blocks[5] = {
+          5, {220.0, 110.0, 280.0, 150.0}, {{100, 0.0, 0.5, localroute::kLeft}}};
+
+      std::unordered_map<localroute::Id, localroute::Conn> conns;
+      conns[1] = {1, 1, 200, 2, 100};
+      conns[2] = {2, 1, 200, 3, 300};
+      conns[3] = {3, 4, 200, 5, 100};
+
+      std::unordered_map<localroute::Id, localroute::Route> routes;
+      routes[1] = {localroute::Status::kValid, {{80.0, 70.0}, {180.0, 70.0}}};
+      routes[2] = {localroute::Status::kValid,
+                   {{80.0, 70.0}, {150.0, 70.0}, {150.0, 160.0}}};
+      routes[3] = {localroute::Status::kValid, {{80.0, 130.0}, {220.0, 130.0}}};
+
+      canvas::core::CanvasModel model;
+      for (localroute::Id pid : {1, 2, 3}) {
+        auto& b = model.EnsureBlock(pid, "Elec");
+        b.kind = canvas::core::BlockKind::kPhysicalComponent;
+        b.domain = canvas::core::PhysicalDomain::kElectrical;
+      }
+      model.EnsureBlock(1, "Elec").physical_signal_pins[100] = true;
+      model.EnsureBlock(4, "CtrlSrc");
+      model.EnsureBlock(5, "CtrlDst");
+
+      auto& s1 = model.EnsureSignal(1);
+      s1.type = canvas::core::SignalType::kPhysical;
+      s1.domain = canvas::core::PhysicalDomain::kElectrical;
+      auto& s2 = model.EnsureSignal(2);
+      s2.type = canvas::core::SignalType::kPhysical;
+      s2.domain = canvas::core::PhysicalDomain::kElectrical;
+      model.EnsureSignal(3).type = canvas::core::SignalType::kScalar;
+
+      canvas::render::RenderSceneSnapshot scene;
+      scene.blocks = &blocks;
+      scene.conns = &conns;
+      scene.routes = &routes;
+      scene.model = &model;
+      scene.physical_domains_color_enabled = true;
+      scene.compilation_visual_preview_enabled = false;
+      scene.simulation_visual_preview_enabled = false;
+
+      const QImage img = pipeline.RenderToImage(scene, 320, 250, 1.0);
+      auto is_white = [](const QColor& c) {
+        return c.red() > 245 && c.green() > 245 && c.blue() > 245;
+      };
+      // 11a) Physical wire ending at (180, 70) must NOT draw an arrowhead.
+      bool phys_arrow_ink = false;
+      for (int x = 172; x <= 178; ++x) {
+        if (!is_white(img.pixelColor(x, 68)) || !is_white(img.pixelColor(x, 72))) {
+          phys_arrow_ink = true;
+        }
+      }
+      Require(!phys_arrow_ink,
+              "Physical wire must suppress solid arrowhead when preview is off");
+
+      // 11b) Control wire ending at (220, 130) MUST draw an arrowhead.
+      bool ctrl_arrow_ink = false;
+      for (int x = 212; x <= 218; ++x) {
+        if (!is_white(img.pixelColor(x, 128)) ||
+            !is_white(img.pixelColor(x, 132))) {
+          ctrl_arrow_ink = true;
+        }
+      }
+      Require(ctrl_arrow_ink,
+              "Control wire must draw arrowhead when preview is off");
+
+      // 11c) Unconnected conserving right pin at (240, 70) draws square;
+      // connected conserving right pin at (80, 70) skips square.
+      bool unconn_sq_ink = false;
+      for (int x = 241; x <= 243; ++x) {
+        if (!is_white(img.pixelColor(x, 68)) && !is_white(img.pixelColor(x, 72))) {
+          unconn_sq_ink = true;
+        }
+      }
+      Require(unconn_sq_ink,
+              "Unconnected physical conserving pin must draw hollow square");
+      bool conn_sq_ink = false;
+      for (int x = 82; x <= 83; ++x) {
+        if (!is_white(img.pixelColor(x, 68)) || !is_white(img.pixelColor(x, 72))) {
+          conn_sq_ink = true;
+        }
+      }
+      Require(!conn_sq_ink,
+              "Connected physical conserving pin must not draw residual square");
+
+      // 11d) Equipotential T-junction at (150, 70) draws a solder dot,
+      // whereas distinct-net crossing at (150, 130) does not.
+      auto has_solder_diag = [&](int cx, int cy) {
+        return !is_white(img.pixelColor(cx + 2, cy + 1)) &&
+               !is_white(img.pixelColor(cx - 2, cy - 1)) &&
+               !is_white(img.pixelColor(cx + 1, cy + 2));
+      };
+      Require(has_solder_diag(150, 70),
+              "Physical equipotential T-junction must draw solder dot");
+      Require(!has_solder_diag(150, 130),
+              "Distinct-net wire crossing must not draw solder dot");
     }
 
     std::cout << "VISUAL_GOLDEN_TESTS_PASS" << std::endl;

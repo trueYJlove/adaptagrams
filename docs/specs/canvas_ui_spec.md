@@ -36,7 +36,7 @@
 
 | 约束编号 | 规格契约与实现落点 | 证据标记 |
 | :--- | :--- | :--- |
-| **C1 · 语义几何外框与元数据驱动** | 严禁所有模块画成统一圆角矩形。全部内置块元数据统一由 `canvas::core::BlockRegistry`（[block_registry.cc](../../modules/canvas_core/src/block_registry.cc)，40 类内建块，含 `Sources` 激励源、`Electrical` 电气图元及 `default_physical_signal_pin_ids` 混合端口真值）注册，并在 `BlockSymbolPainter` 与 `CanvasRenderer` 中按 `BlockShape`、`BlockKind` 与 `type_id` 绘制语义外框及专业原理图矢量符号（`kGainTriangle`、`kPill`、`kSumCircle`/`kSumRect`、`kNarrowBar`、`kSubsystem`、`kModelReference`、`kInBusElement`/`kOutBusElement`、`kGoto`/`kFrom` 及激励源/电气器件矢量图标）。 | `[行业视觉实证]` + `[工程架构决策]` |
+| **C1 · 语义几何外框与元数据驱动** | 严禁所有模块画成统一圆角矩形。全部内置块元数据统一由 `canvas::core::BlockRegistry`（[block_registry.cc](../../modules/canvas_core/src/block_registry.cc)，40 类内建块，含 `Sources` 激励源、`Electrical` 电气图元及 `default_physical_signal_pin_ids` 混合端口真值）注册，并在 `BlockSymbolPainter` 与 `CanvasRenderer` 中按 `BlockShape`、`BlockKind`、`type_id` 与 `(quarter_turns, flipped)` 刚性随转变换（$R_{\text{cw}}^{qt} \circ F_h$，保持文本正向可读）绘制语义外框及专业原理图矢量符号。 | `[行业视觉实证]` + `[工程架构决策]` |
 | **C2 · 三级内联改参与占位符退化** | 1) **插入即改**：`edit_key_parameter_on_add = true` 时，通过 Quick Insert / 库拖拽新增 `key_parameter_name` 非空的模块立即进入 `kBlockParameter` 内联输入；<br>2) **快捷键唤出**：选中模块按 `Alt+Enter` 编辑主参数；<br>3) **块面单击直改**：针对 **8 类数值直显块**（`Constant`、`String Constant`、`Gain`、`Goto`、`From`、`Data Store Read`、`Data Store Write`、`Scan String`，见 `IsInlineValueBlockKind`），已单选后单击块面参数区即可原位改写。未回车确认前框底为浅黄 `#FFFBE6`（琥珀描边），变量/表达式通过 `ISymbolEvaluator` 在右侧浮出 `"= <val>"` / `"! <err>"` 实时估值。面积不足时按 `QFontMetricsF::horizontalAdvance()` 自动退化为 `overflow_placeholder`（`-K-` / `-C-` / `-S-` / `-%-` / `-A-`），支持 `Fit to Content` 一键撑开。 | `[规范契约]` + `[行业视觉实证]` |
 | **C3 · 块名显示优先级与 Hover 最高权** | `CanvasModel::BlockShouldShowName(id, hovered, selected)`（[canvas_model.cc](../../modules/canvas_core/src/canvas_model.cc#L115-L132)）严格按如下优先级裁决：<br>1) 名称为空 → `false`；<br>2) **`hovered == true` → 立即返回 `true`（无视 `force_hide_name` 等一切隐藏开关）**，UI 配合 `block_name_hover_delay_ms`（默认 `250 ms`）停顿触发；<br>3) `force_hide_name == true` → `false`；<br>4) `force_show_name \|\| manually_renamed \|\| !generated_name \|\| IsSemanticShowNameShape(shape)` → `true`；<br>5) 否则仅在 `selected == true` 时显示。<br>默认放置方位：水平端口块在**块下方**，垂直端口块在**块左侧**；支持 `Flip Name` 与拖放至四边；信号标签默认水平在线下、垂直在线左，支持 `Ctrl+拖` 复制信号标签。 | `[规范契约]` |
 | **C4 · 模块 `5 × 5 px` 世界尺寸硬下限** | 所有模块世界尺寸强制满足 `width >= 5.0 && height >= 5.0`（`InteractionConfig::minimum_block_size_px = 5.0`，由 `ClampBlockDimensions` 在建块 `AddBlockFromTemplate`、缩放 `UpdateBlockResize`、匹配尺寸 `MatchSizeSelection`、模型加载 `ModelSerializer` 及路由器加载 `InstallInitialRouter` 全入口统一钳制）。 | `[规范契约]` |
@@ -135,7 +135,8 @@
 ## 5. 智能连线、分支、动态端口与线路自愈
 
 1. **五类高效连线与预览路径**：
-   * **基础拖拽连线**：从源输出口（`port_hit_radius_px = 8.0`、`narrow_block_hit_outset_px = 4.0`）拖至目标输入口；标量单输入端口阻止重复接入已有连线，物理守恒端口（`PhysicalDomain != kNone`）允许合法多线并联；
+   * **基础拖拽连线与跨类兼容防护**：从源输出口（`port_hit_radius_px = 8.0`、`narrow_block_hit_outset_px = 4.0`）拖至目标输入口；标量单输入端口阻止重复接入已有连线，物理守恒端口（`PhysicalDomain != kNone` 且未标入 `physical_signal_pins`）允许合法多线并联；拖拽连线、`TryAutoConnectBlocks`、`TryBranchToTargetBlock` 与反向拖线分支（Branch Gesture #3）统一通过 `EffectivePinDomain` + `ArePinsCompatible` 拦截物理口与控制口跨类误连；
+   * **端口/线型/等势焊点无条件语义渲染**：无论是否开启 `Compilation Visual Preview`，实时与离屏渲染器均对**未连线物理守恒端口**无条件绘制空心小方框 `□`（置于块体填充与边框之后防裁剪，连线后全部端口标记彻底隐藏），对 `SignalType::kPhysical` 物理连线（含待提交 `kPending` 物理线）**无条件不画终点实心箭头**；通过 `BuildConnectionNetIds` 按同物理域共享 `(block_id, pin_id)` 无向 Union-Find 构建等势网 ID，统一驱动 `ComputeSolderJoints(..., &conn_net_ids)` 等势 T 节点焊点（排除组内起终点、仅在同网组内出点，跨网十字交叉不画焊点）、同网高亮与交叉跳线过滤；
    * **端口对齐预连接（Preconnect）**：移动块使输入/输出口对齐且间距落在 `preconnect_tolerance_px = 10.0` / 无遮挡范围时浮现淡蓝方向箭头预览，单击即连；
    * **Blue Chevron 提示与连续连线**：单击输出口在兼容输入口旁显示蓝色尖括号提示，悬停 preview、单击固化，按住 `Shift` 连续连接多目标；
    * **多块批量连线**：选中多个源块后 `Ctrl + 点击` 目标块，按垂直序一一配对自动连线；

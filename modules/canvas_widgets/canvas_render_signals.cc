@@ -93,6 +93,17 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
   std::vector<localroute::Id> top_highlight;
   top_highlight.reserve(highlighted_conns_.size());
 
+  std::unordered_map<localroute::Id, std::uint64_t> conn_net_ids;
+  if (!st->low_detail && (st->draw_crossings || st->draw_solder)) {
+    conn_net_ids = canvas::core::BuildConnectionNetIds(all_conns, &canvas_model_);
+  }
+  auto net_key_of = [&](const localroute::Conn& c) -> std::uint64_t {
+    const auto nit = conn_net_ids.find(c.id);
+    if (nit != conn_net_ids.end()) return nit->second;
+    return (static_cast<std::uint64_t>(c.src) << 32) |
+           static_cast<std::uint64_t>(c.sp);
+  };
+
   auto snap_ortho_pt = [&](localroute::Point p) {
     if (!st->crisp_1px) return p;
     return localroute::Point{CrispCoord(p.x), CrispCoord(p.y)};
@@ -103,8 +114,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     if (!st->draw_arrows || pts.size() < 2) return;
     const CanvasSignalState signal = ResolveRenderSignal(
         canvas_model_, conn_id, compilation_visual_preview_enabled_);
-    if (compilation_visual_preview_enabled_ &&
-        signal.type == SignalType::kPhysical) {
+    if (signal.type == SignalType::kPhysical) {
       return;
     }
     const localroute::Point tip = pts.back();
@@ -173,7 +183,8 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
       const double y1 = std::clamp(std::max(p0.y, p1.y), vp.t, vp.b);
       if (y0 < y1) {
         if (!cut_vertical) dst->append(QLineF(p0.x, y0, p0.x, y1));
-        vis_v_.push_back({p0.x, y0, y1, conn.src, conn.sp, bucket});
+        vis_v_.push_back({p0.x, y0, y1, conn.src, conn.sp, net_key_of(conn),
+                          bucket});
       }
     } else if (std::abs(p0.y - p1.y) <= 1e-6) {
       if (p0.y < vp.t || p0.y > vp.b) return;
@@ -181,7 +192,8 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
       const double x1 = std::clamp(std::max(p0.x, p1.x), vp.l, vp.r);
       if (x0 < x1) {
         if (cut_vertical) dst->append(QLineF(x0, p0.y, x1, p0.y));
-        vis_h_.push_back({x0, x1, p0.y, conn.src, conn.sp, bucket});
+        vis_h_.push_back({x0, x1, p0.y, conn.src, conn.sp, net_key_of(conn),
+                          bucket});
       }
     } else if (localroute::Box(p0, p1).Intersects(vp)) {
       dst->append(QLineF(p0.x, p0.y, p1.x, p1.y));
@@ -191,6 +203,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
   auto collect_custom_crossing = [&](int bucket, const localroute::Conn& conn,
                                      const std::vector<localroute::Point>& pts) {
     if (!st->draw_crossings) return;
+    const std::uint64_t nk = net_key_of(conn);
     for (std::size_t j = 1; j < pts.size(); ++j) {
       const localroute::Point p0 = snap_ortho_pt(pts[j - 1]);
       const localroute::Point p1 = snap_ortho_pt(pts[j]);
@@ -198,12 +211,12 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
           p0.y >= vp.t && p0.y <= vp.b) {
         const double x0 = std::clamp(std::min(p0.x, p1.x), vp.l, vp.r);
         const double x1 = std::clamp(std::max(p0.x, p1.x), vp.l, vp.r);
-        if (x0 < x1) vis_h_.push_back({x0, x1, p0.y, conn.src, conn.sp, bucket});
+        if (x0 < x1) vis_h_.push_back({x0, x1, p0.y, conn.src, conn.sp, nk, bucket});
       } else if (!cut_vertical && std::abs(p0.x - p1.x) <= 1e-6 &&
                  p0.x >= vp.l && p0.x <= vp.r) {
         const double y0 = std::clamp(std::min(p0.y, p1.y), vp.t, vp.b);
         const double y1 = std::clamp(std::max(p0.y, p1.y), vp.t, vp.b);
-        if (y0 < y1) vis_v_.push_back({p0.x, y0, y1, conn.src, conn.sp, bucket});
+        if (y0 < y1) vis_v_.push_back({p0.x, y0, y1, conn.src, conn.sp, nk, bucket});
       }
     }
   };
@@ -218,7 +231,10 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     if (bit_src == all_blocks.end() || bit_dst == all_blocks.end()) return;
     const localroute::Point a = PinPos(bit_src->second, c.sp);
     const localroute::Point b = PinPos(bit_dst->second, c.dp);
-    if (st->draw_arrows && b.x >= vp.l - 12.0 && b.x <= vp.r + 12.0 &&
+    const CanvasSignalState pending_sig = ResolveRenderSignal(
+        canvas_model_, cid, compilation_visual_preview_enabled_);
+    if (st->draw_arrows && pending_sig.type != SignalType::kPhysical &&
+        b.x >= vp.l - 12.0 && b.x <= vp.r + 12.0 &&
         b.y >= vp.t - 12.0 && b.y <= vp.b + 12.0) {
       localroute::Point in_dir{1.0, 0.0};
       if (a.x == b.x) {
@@ -371,9 +387,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
         if (highlighted_conns_.count(cid)) {
           const auto cit = all_conns.find(cid);
           if (cit == all_conns.end()) continue;
-          const auto& c = cit->second;
-          hi_nets.insert((static_cast<std::uint64_t>(c.src) << 32) |
-                         static_cast<std::uint64_t>(c.sp));
+          hi_nets.insert(net_key_of(cit->second));
         }
       }
       if (hi_nets.empty()) {
@@ -384,10 +398,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
         for (localroute::Id cid : visible_conn_ids) {
           const auto cit = all_conns.find(cid);
           if (cit == all_conns.end()) continue;
-          const auto& c = cit->second;
-          const std::uint64_t net_key =
-              (static_cast<std::uint64_t>(c.src) << 32) |
-              static_cast<std::uint64_t>(c.sp);
+          const std::uint64_t net_key = net_key_of(cit->second);
           if (hi_nets.count(net_key)) {
             hi_vis_conn_ids.push_back(cid);
           } else {
@@ -397,10 +408,12 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
       }
     }
     if (!normal_vis_conn_ids.empty()) {
-      st->normal_solder_joints = view.ComputeSolderJoints(normal_vis_conn_ids);
+      st->normal_solder_joints =
+          view.ComputeSolderJoints(normal_vis_conn_ids, &conn_net_ids);
     }
     if (!hi_vis_conn_ids.empty()) {
-      st->hi_solder_joints = view.ComputeSolderJoints(hi_vis_conn_ids);
+      st->hi_solder_joints =
+          view.ComputeSolderJoints(hi_vis_conn_ids, &conn_net_ids);
     }
   }
 }
