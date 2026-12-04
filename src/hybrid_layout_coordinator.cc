@@ -896,6 +896,15 @@ LayoutResult ComputeHybridLayout(
   // Compute upper zone padded bounding box including docked excitations.
   double upper_pad_b = has_phys_bbox ? phys_padded_bbox.b : 0.0;
   bool has_upper_b = has_phys_bbox;
+  for (const auto& rkv : phys_res.layered_routes) {
+    for (const Point& pt : rkv.second) {
+      if (std::isfinite(pt.y)) {
+        const double py = pt.y + obs_buf;
+        upper_pad_b = has_upper_b ? std::max(upper_pad_b, py) : py;
+        has_upper_b = true;
+      }
+    }
+  }
   for (const auto& kv : docked_rects) {
     const Rect pbox =
         MakePaddedBox(kv.second, get_hint(kv.first), obs_buf);

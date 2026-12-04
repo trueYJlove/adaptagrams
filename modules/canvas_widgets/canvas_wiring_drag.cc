@@ -182,7 +182,6 @@ bool CanvasWidget::TryAutoConnectBlocks(localroute::Id target_block_id) {
         used_dst_pins.insert(dp_id);
         const localroute::Id cid = next_conn_id_++;
         const localroute::Conn conn{cid, sid, sp.id, target_block_id, dp_id};
-        AddConnectorIncremental(conn);
         const PhysicalDomain da = EffectivePinDomain(sid, sp.id);
         const PhysicalDomain db = EffectivePinDomain(target_block_id, dp_id);
         if (da != PhysicalDomain::kNone && da == db) {
@@ -193,6 +192,7 @@ bool CanvasWidget::TryAutoConnectBlocks(localroute::Id target_block_id) {
         } else if (const CanvasSignalState* sv = canvas_model_.FindSignal(cid)) {
           cmd.signal_visuals.emplace_back(cid, *sv);
         }
+        AddConnectorIncremental(conn);
         cmd.conns.push_back(conn);
         if (const auto rit = ActiveView().all_routes().find(cid);
             rit != ActiveView().all_routes().end()) {

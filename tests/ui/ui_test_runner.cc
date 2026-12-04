@@ -3368,7 +3368,7 @@ int main(int argc, char* argv[]) {
 
       // 2) Preset -4: Boost Converter (scrambled -> auto-arrange -> Undo/Redo)
       canvas->LoadPresetBoostConverter();
-      require(canvas->block_count() == 13 && canvas->conn_count() == 17,
+      require(canvas->block_count() == 12 && canvas->conn_count() == 16,
               "Boost converter preset block/wire count mismatch");
       const localroute::Id id_a = find_id_by_name("A");
       const localroute::Id id_l = find_id_by_name("L");
@@ -3380,12 +3380,11 @@ int main(int argc, char* argv[]) {
       const localroute::Id id_vout = find_id_by_name("V_out");
       const localroute::Id id_c = find_id_by_name("C");
       const localroute::Id id_rload = find_id_by_name("R_load");
-      const localroute::Id id_gnd = find_id_by_name("GND");
       const localroute::Id id_step = find_id_by_name("Step");
       const localroute::Id id_pulse = find_id_by_name("Pulse");
       require(id_a && id_l && id_rs && id_d && id_cvs && id_vin && id_igbt &&
-                  id_vout && id_c && id_rload && id_gnd && id_step && id_pulse,
-              "All 13 Boost preset blocks must exist");
+                  id_vout && id_c && id_rload && id_step && id_pulse,
+              "All 12 Boost preset blocks must exist");
 
       const localroute::Rect init_a_rect = canvas->router_view().block(id_a).rect;
       const localroute::Rect init_cvs_rect =
@@ -3467,9 +3466,50 @@ int main(int argc, char* argv[]) {
       require(rcx(id_d) < rcx(id_vout) && rcx(id_vout) < rcx(id_c) &&
                   rcx(id_c) < rcx(id_rload),
               "Boost output shunts must order V_out < C < R_load right of Diode");
-      require(std::abs(pin_world_pos(id_gnd, 300).x -
-                       pin_world_pos(id_cvs, 400).x) <= 1e-3,
-              "Boost GND top pin X must align with leftmost shunt V_in_src bottom pin X");
+      // Open-loop excitations docked closely left of driven blocks
+      require(rect_of(id_step).r < rect_of(id_cvs).l &&
+                  rect_of(id_cvs).l - rect_of(id_step).r < 120.0 &&
+                  std::abs(rcy(id_step) - rcy(id_cvs)) < 20.0,
+              "Step must dock closely left of Controlled Voltage Source");
+      require(rect_of(id_pulse).r < rect_of(id_igbt).l &&
+                  rect_of(id_igbt).l - rect_of(id_pulse).r < 120.0 &&
+                  std::abs(rcy(id_pulse) - rcy(id_igbt)) < 20.0,
+              "Pulse must dock closely left of IGBT");
+      // Return rail wires are flat horizontally below shunts and vertically symmetric
+      const double shunt_min_t = std::min(
+          {rect_of(id_cvs).t, rect_of(id_vin).t, rect_of(id_igbt).t,
+           rect_of(id_vout).t, rect_of(id_c).t, rect_of(id_rload).t});
+      const double shunt_max_b = std::max(
+          {rect_of(id_cvs).b, rect_of(id_vin).b, rect_of(id_igbt).b,
+           rect_of(id_vout).b, rect_of(id_c).b, rect_of(id_rload).b});
+      bool saw_flat_return_seg = false;
+      double return_bus_y = 0.0;
+      for (const auto& kv : canvas->router_view().all_conns()) {
+        if (kv.second.sp == 400 && kv.second.dp == 400) {
+          const auto& pts = canvas->router_view().route(kv.first).points;
+          for (std::size_t pi = 1; pi < pts.size(); ++pi) {
+            if (std::abs(pts[pi - 1].y - pts[pi].y) <= 1e-6 &&
+                std::abs(pts[pi - 1].x - pts[pi].x) > 10.0 &&
+                pts[pi].y > shunt_max_b) {
+              if (!saw_flat_return_seg) {
+                return_bus_y = pts[pi].y;
+                saw_flat_return_seg = true;
+              } else {
+                require(std::abs(pts[pi].y - return_bus_y) <= 1e-6,
+                        "All Boost return bus segments must share identical Y");
+              }
+            }
+          }
+        }
+      }
+      require(saw_flat_return_seg,
+              "Boost bottom return rail must form clean horizontal bus below shunts");
+      {
+        const double top_drop = shunt_min_t - pin_world_pos(id_a, 200).y;
+        const double bottom_drop = return_bus_y - shunt_max_b;
+        require(std::abs(bottom_drop - top_drop) <= 5.0 + 1e-3,
+                "Boost shunts must sit vertically symmetric between top spine and bottom bus");
+      }
       // Equipotential physical T-junction solder dots must cover top & return rails.
       {
         std::vector<localroute::Id> all_cids;
@@ -3481,37 +3521,15 @@ int main(int argc, char* argv[]) {
             canvas->router_view().all_conns(), &canvas->canvas_model());
         const auto joints =
             canvas->router_view().ComputeSolderJoints(all_cids, &net_ids);
-        require(joints.size() >= 6,
-                "Boost preset must emit >= 6 equipotential T-junction solder dots");
-      }
-      // Open-loop excitations docked closely left of driven blocks
-      require(rect_of(id_step).r < rect_of(id_cvs).l &&
-                  rect_of(id_cvs).l - rect_of(id_step).r < 120.0 &&
-                  std::abs(rcy(id_step) - rcy(id_cvs)) < 20.0,
-              "Step must dock closely left of Controlled Voltage Source");
-      require(rect_of(id_pulse).r < rect_of(id_igbt).l &&
-                  rect_of(id_igbt).l - rect_of(id_pulse).r < 120.0 &&
-                  std::abs(rcy(id_pulse) - rcy(id_igbt)) < 20.0,
-              "Pulse must dock closely left of IGBT");
-      // Return rail wires are flat horizontally below shunts
-      const double shunt_max_b = std::max(
-          {rect_of(id_cvs).b, rect_of(id_vin).b, rect_of(id_igbt).b,
-           rect_of(id_vout).b, rect_of(id_c).b, rect_of(id_rload).b});
-      bool saw_flat_return_seg = false;
-      for (const auto& kv : canvas->router_view().all_conns()) {
-        if (kv.second.dst == id_gnd) {
-          const auto& pts = canvas->router_view().route(kv.first).points;
-          for (std::size_t pi = 1; pi < pts.size(); ++pi) {
-            if (std::abs(pts[pi - 1].y - pts[pi].y) <= 1e-6 &&
-                std::abs(pts[pi - 1].x - pts[pi].x) > 40.0 &&
-                pts[pi].y > shunt_max_b) {
-              saw_flat_return_seg = true;
-            }
+        int bot_bus_dots = 0;
+        for (const auto& j : joints) {
+          if (std::abs(j.y - return_bus_y) <= 1e-2) {
+            ++bot_bus_dots;
           }
         }
+        require(joints.size() >= 8 && bot_bus_dots == 4,
+                "Boost preset must emit >= 8 solder dots with 4 interior bottom-bus T-dots");
       }
-      require(saw_flat_return_seg,
-              "Boost bottom return rail must form clean horizontal bus below shunts");
 
       const localroute::Rect arr_a_rect = rect_of(id_a);
       require(canvas->Undo(), "Boost preset auto-arrange Undo must succeed");
@@ -3531,22 +3549,31 @@ int main(int argc, char* argv[]) {
 
       // 3) Preset -5: Boost Closed-Loop (upper electrical + lower RTL loop)
       canvas->LoadPresetBoostClosedLoop();
-      require(canvas->block_count() == 16 && canvas->conn_count() == 21,
+      require(canvas->block_count() == 15 && canvas->conn_count() == 20,
               "Boost closed-loop preset count mismatch");
       const localroute::Id cl_sum = find_id_by_name("Sum");
       const localroute::Id cl_pi = find_id_by_name("PI");
       const localroute::Id cl_pwm = find_id_by_name("PWM");
-      const localroute::Id cl_gnd = find_id_by_name("GND");
       const localroute::Id cl_step = find_id_by_name("Step");
       const localroute::Id cl_cvs = find_id_by_name("V_in_src");
-      require(cl_sum && cl_pi && cl_pwm && cl_gnd && cl_step && cl_cvs,
+      require(cl_sum && cl_pi && cl_pwm && cl_step && cl_cvs,
               "Missing Boost closed-loop preset blocks");
       canvas->StepSmokeSelectBlocks({});
       canvas->ArrangeSystemAutomatically();
       verify_all_routes_valid_and_clear(
           "Boost closed-loop preset must arrange cleanly with 100% kValid");
-      require(rect_of(cl_gnd).b < rect_of(cl_sum).t,
-              "Lower control loop must sit strictly below physical stage");
+      {
+        double max_return_bus_y = 0.0;
+        for (const auto& kv : canvas->router_view().all_conns()) {
+          if (kv.second.sp == 400 && kv.second.dp == 400) {
+            for (const auto& pt : canvas->router_view().route(kv.first).points) {
+              max_return_bus_y = std::max(max_return_bus_y, pt.y);
+            }
+          }
+        }
+        require(max_return_bus_y < rect_of(cl_sum).t,
+                "Lower control loop must sit strictly below physical return bus");
+      }
       require(rcx(cl_sum) > rcx(cl_pi) && rcx(cl_pi) > rcx(cl_pwm),
               "Boost closed-loop must flip lower Sum -> PI -> PWM RTL");
       require(canvas->canvas_model().FindBlock(cl_sum)->flipped &&
@@ -3570,9 +3597,6 @@ int main(int argc, char* argv[]) {
                     rcx(cl_rs) < rcx(cl_d) &&
                     rcx(cl_vout) < rcx(cl_c) && rcx(cl_c) < rcx(cl_rload),
                 "Closed-loop Boost preset must preserve spine and output shunt order");
-        require(std::abs(pin_world_pos(cl_gnd, 300).x -
-                         pin_world_pos(cl_cvs, 400).x) <= 1e-3,
-                "Closed-loop Boost GND top pin must align with leftmost shunt");
       }
       require(canvas->Undo() && canvas->Redo(),
               "Boost closed-loop Undo/Redo must succeed");

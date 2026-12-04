@@ -24,18 +24,34 @@ constexpr std::size_t kMaxFixedAnchors = 128;
 enum class Axis { kVertical, kHorizontal };
 
 struct NetKey {
+  bool use_custom = false;
+  std::uint64_t custom_id = 0;
   Id src_block = 0;
   Id src_pin = 0;
 
   bool operator==(const NetKey& other) const {
-    return src_block == other.src_block && src_pin == other.src_pin;
+    return std::tie(use_custom, custom_id, src_block, src_pin) ==
+           std::tie(other.use_custom, other.custom_id, other.src_block,
+                    other.src_pin);
   }
 
   bool operator<(const NetKey& other) const {
-    return std::tie(src_block, src_pin) <
-           std::tie(other.src_block, other.src_pin);
+    return std::tie(use_custom, custom_id, src_block, src_pin) <
+           std::tie(other.use_custom, other.custom_id, other.src_block,
+                    other.src_pin);
   }
 };
+
+NetKey ResolveNetKey(Id cid, const Conn& conn,
+                     const std::unordered_map<Id, std::uint64_t>& net_ids) {
+  if (!net_ids.empty()) {
+    const auto it = net_ids.find(cid);
+    if (it != net_ids.end()) {
+      return {true, it->second, 0, 0};
+    }
+  }
+  return {false, 0, conn.src, conn.sp};
+}
 
 struct MiddleSegment {
   Id conn_id = 0;
@@ -349,7 +365,8 @@ std::vector<MiddleSegment> ExtractMiddleSegments(
     const std::vector<Id>& participants,
     const std::unordered_set<Id>& mutable_set,
     const std::unordered_map<Id, Conn>& conns,
-    const std::unordered_map<Id, Route>& routes, Axis axis) {
+    const std::unordered_map<Id, Route>& routes,
+    const std::unordered_map<Id, std::uint64_t>& net_ids, Axis axis) {
   std::vector<MiddleSegment> segments;
   for (Id cid : participants) {
     const auto rit = routes.find(cid);
@@ -359,7 +376,7 @@ std::vector<MiddleSegment> ExtractMiddleSegments(
     }
     const auto& pts = rit->second.points;
     const Conn& conn = conns.at(cid);
-    const NetKey net{conn.src, conn.sp};
+    const NetKey net = ResolveNetKey(cid, conn, net_ids);
     const bool is_mut = mutable_set.count(cid) != 0;
     for (std::size_t j = 1; j + 2 < pts.size(); ++j) {
       const double p0_prim = PrimaryCoord(pts[j], axis);
@@ -715,6 +732,7 @@ double PickNearestFreeTrack(const Config& cfg, const TrackGroup& group,
 void NudgeAxis(const Config& cfg, const SpatialGridIndex& index,
                const std::unordered_map<Id, Block>& blocks,
                const std::unordered_map<Id, Conn>& conns,
+               const std::unordered_map<Id, std::uint64_t>& net_ids,
                const std::vector<Id>& participants,
                const std::unordered_set<Id>& mutable_set, bool full_graph,
                Axis axis, std::unordered_map<Id, Route>* routes,
@@ -725,8 +743,8 @@ void NudgeAxis(const Config& cfg, const SpatialGridIndex& index,
                std::unordered_set<Id>* tight_committed_out,
                std::vector<std::vector<Id>>* unseparable_out,
                std::size_t max_unseparable, std::set<Id>* changed_out) {
-  std::vector<MiddleSegment> all_segs =
-      ExtractMiddleSegments(participants, mutable_set, conns, *routes, axis);
+  std::vector<MiddleSegment> all_segs = ExtractMiddleSegments(
+      participants, mutable_set, conns, *routes, net_ids, axis);
   if (all_segs.size() < 2) {
     return;
   }
@@ -926,7 +944,7 @@ void NudgeAxis(const Config& cfg, const SpatialGridIndex& index,
           for (auto it = planned->begin(); it != planned->end(); ++it) {
             const Route& original = routes->at(it->cid);
             const Conn& conn = conns.at(it->cid);
-            const NetKey net{conn.src, conn.sp};
+            const NetKey net = ResolveNetKey(it->cid, conn, net_ids);
             bool crossing_increased = false;
             const Rect candidate_bounds = RouteBounds(it->points);
             const Rect compare_bounds =
@@ -936,7 +954,7 @@ void NudgeAxis(const Config& cfg, const SpatialGridIndex& index,
                 continue;
               }
               const Conn& retained_conn = conns.at(retained_id);
-              if (net == NetKey{retained_conn.src, retained_conn.sp}) {
+              if (net == ResolveNetKey(retained_id, retained_conn, net_ids)) {
                 continue;
               }
               const auto& retained = routes->at(retained_id).points;
@@ -949,7 +967,7 @@ void NudgeAxis(const Config& cfg, const SpatialGridIndex& index,
             for (auto prior = planned->begin();
                  !crossing_increased && prior != it; ++prior) {
               const Conn& prior_conn = conns.at(prior->cid);
-              if (net == NetKey{prior_conn.src, prior_conn.sp}) {
+              if (net == ResolveNetKey(prior->cid, prior_conn, net_ids)) {
                 continue;
               }
               const Route& prior_original = routes->at(prior->cid);
@@ -1653,13 +1671,15 @@ std::vector<Id> ChannelNudger::Nudge(
 
   std::set<Id> changed;
   NudgeAxis(router->cfg_, router->index_, router->blocks_, router->conns_,
-            participants, mutable_set, full_graph, Axis::kVertical,
-            &router->routes_, validate_fn, validate_seg_fn, tight_committed_out,
-            unseparable_out, max_unseparable, &changed);
+            router->equipotential_net_ids_, participants, mutable_set,
+            full_graph, Axis::kVertical, &router->routes_, validate_fn,
+            validate_seg_fn, tight_committed_out, unseparable_out,
+            max_unseparable, &changed);
   NudgeAxis(router->cfg_, router->index_, router->blocks_, router->conns_,
-            participants, mutable_set, full_graph, Axis::kHorizontal,
-            &router->routes_, validate_fn, validate_seg_fn, tight_committed_out,
-            unseparable_out, max_unseparable, &changed);
+            router->equipotential_net_ids_, participants, mutable_set,
+            full_graph, Axis::kHorizontal, &router->routes_, validate_fn,
+            validate_seg_fn, tight_committed_out, unseparable_out,
+            max_unseparable, &changed);
   return {changed.begin(), changed.end()};
 }
 

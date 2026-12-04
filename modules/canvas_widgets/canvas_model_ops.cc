@@ -579,12 +579,6 @@ localroute::Id CanvasWidget::AddWire(localroute::Id src_block,
   selected_dangling_ids_.clear();
   highlighted_conns_.insert(new_cid);
 
-  QElapsedTimer timer;
-  timer.start();
-  AddConnectorIncremental(conn);
-  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-  RecordRouteSample(route_time_ms_);
-
   {
     const PhysicalDomain da = EffectivePinDomain(src_block, src_pin);
     const PhysicalDomain db = EffectivePinDomain(dst_block, dst_pin);
@@ -594,6 +588,12 @@ localroute::Id CanvasWidget::AddWire(localroute::Id src_block,
       sig.domain = da;
     }
   }
+
+  QElapsedTimer timer;
+  timer.start();
+  AddConnectorIncremental(conn);
+  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(route_time_ms_);
 
   EditPayload cmd;
   cmd.kind = EditPayload::Kind::kAddItems;

@@ -555,6 +555,7 @@ class CanvasWidget : public QWidget {
   bool CommitPreconnectIfActive(localroute::Id block_id, EditPayload* cmd);
 
   // Wiring, 4 Branch Gestures, Segment/Vertex Edit & Healing (canvas_wiring.cc)
+  void SyncRouterEquipotentialNets();
   bool IsPinConnected(localroute::Id block_id, localroute::Id pin_id) const;
   PhysicalDomain EffectivePinDomain(localroute::Id block_id,
                                     localroute::Id pin_id) const;

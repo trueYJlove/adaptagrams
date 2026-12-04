@@ -63,6 +63,10 @@ class LocalOrthogonalRouter {
   LocalOrthogonalRouter Clone() const { return *this; }
   std::vector<Point> Preview(Id id) const;
   void set_enable_channel_nudging(bool enabled);
+  void SetEquipotentialNetIds(std::unordered_map<Id, std::uint64_t> net_ids);
+  const std::unordered_map<Id, std::uint64_t>& equipotential_net_ids() const {
+    return equipotential_net_ids_;
+  }
 
   const Config& config() const { return cfg_; }
   std::vector<Id> QueryBlocks(Rect area) const { return index_.Query(area); }
@@ -108,6 +112,7 @@ class LocalOrthogonalRouter {
   std::unordered_map<Id, Conn> conns_;
   std::unordered_map<Id, std::vector<Id>> adjacent_;
   std::unordered_map<Id, Route> routes_;
+  std::unordered_map<Id, std::uint64_t> equipotential_net_ids_;
   std::unordered_set<Id> tight_nudged_conns_;
   std::set<Id> dirty_;
 };

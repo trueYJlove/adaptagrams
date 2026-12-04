@@ -635,8 +635,11 @@ void CanvasWidget::ActivatePage(const PageSnapshot& snapshot) {
   RebuildRouteCache();
   InvalidateMinimapCache(false);
   if (mode_ == RouteMode::kAsync) {
+    SyncRouterEquipotentialNets();
     async_router_->Prioritize(WorldViewportRect(), {});
     EnsureAsyncTimerRunning();
+  } else {
+    SyncRouterEquipotentialNets();
   }
   SyncActionBarOverlay();
   update();

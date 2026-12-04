@@ -8697,15 +8697,26 @@ void TestElectricalEquipotentialSolderJoints() {
   router.AddConnector({4, 2, 400, 6, 300});
   router.AddConnector({5, 3, 400, 6, 300});
 
+  auto make_route = [](Status st, std::vector<Point> pts) {
+    Route r;
+    r.status = st;
+    r.points = std::move(pts);
+    return r;
+  };
   router.RestoreRoute(
-      1, {Status::kValid, {{150.0, 200.0}, {150.0, 100.0}, {50.0, 100.0}}});
+      1, make_route(Status::kValid,
+                    {{150.0, 200.0}, {150.0, 100.0}, {50.0, 100.0}}));
   router.RestoreRoute(
-      2, {Status::kValid, {{250.0, 200.0}, {250.0, 100.0}, {50.0, 100.0}}});
-  router.RestoreRoute(3, {Status::kValid, {{180.0, 60.0}, {180.0, 140.0}}});
+      2, make_route(Status::kValid,
+                    {{250.0, 200.0}, {250.0, 100.0}, {50.0, 100.0}}));
   router.RestoreRoute(
-      4, {Status::kValid, {{150.0, 240.0}, {150.0, 300.0}, {300.0, 300.0}}});
+      3, make_route(Status::kValid, {{180.0, 60.0}, {180.0, 140.0}}));
   router.RestoreRoute(
-      5, {Status::kValid, {{250.0, 240.0}, {250.0, 300.0}, {300.0, 300.0}}});
+      4, make_route(Status::kValid,
+                    {{150.0, 240.0}, {150.0, 300.0}, {300.0, 300.0}}));
+  router.RestoreRoute(
+      5, make_route(Status::kValid,
+                    {{250.0, 240.0}, {250.0, 300.0}, {300.0, 300.0}}));
 
   std::unordered_map<Id, std::uint64_t> net_ids;
   net_ids[1] = 0x8000000000000001ULL;
@@ -8820,6 +8831,214 @@ void TestHybridDockingAvoidsPhysicalBusAndBfsReachableRtl() {
   // Step(6) sits strictly left of CVS(3) without intersecting physical blocks.
   CHECK(fr.at(6).r < fr.at(3).l);
   CHECK(fr.at(5).b < fr.at(7).t);
+}
+
+void TestChannelNudgerPhysicalEquipotentialNetSharedBus() {
+  Config cfg;
+  cfg.enable_channel_nudging = true;
+  cfg.nudge_distance = 12.0;
+  cfg.max_nudge_distance = 36.0;
+  LocalOrthogonalRouter router(cfg);
+  // Two distinct source blocks (1, 2) feeding shared target block (3) bottom
+  // rail, plus an unrelated control pair (4 -> 5) sharing the same channel Y.
+  router.AddBlock({1, {80.0, 60.0, 120.0, 100.0}, {{400, 0.5, 1.0, kDown}}});
+  router.AddBlock({2, {180.0, 60.0, 220.0, 100.0}, {{400, 0.5, 1.0, kDown}}});
+  router.AddBlock({3, {280.0, 60.0, 320.0, 100.0}, {{400, 0.5, 1.0, kDown}}});
+  router.AddBlock({4, {20.0, 80.0, 60.0, 120.0}, {{400, 0.5, 1.0, kDown}}});
+  router.AddBlock({5, {340.0, 80.0, 380.0, 120.0}, {{400, 0.5, 1.0, kDown}}});
+
+  router.AddConnector({1, 1, 400, 3, 400});
+  router.AddConnector({2, 2, 400, 3, 400});
+  router.AddConnector({3, 4, 400, 5, 400});
+
+  auto make_route = [](Status st, std::vector<Point> pts) {
+    Route r;
+    r.status = st;
+    r.points = std::move(pts);
+    return r;
+  };
+  router.RestoreRoute(
+      1, make_route(Status::kValid,
+                    {{100.0, 100.0}, {100.0, 160.0}, {300.0, 160.0}, {300.0, 100.0}}));
+  router.RestoreRoute(
+      2, make_route(Status::kValid,
+                    {{200.0, 100.0}, {200.0, 160.0}, {300.0, 160.0}, {300.0, 100.0}}));
+  router.RestoreRoute(
+      3, make_route(Status::kValid,
+                    {{40.0, 120.0}, {40.0, 160.0}, {360.0, 160.0}, {360.0, 120.0}}));
+
+  router.SetEquipotentialNetIds({{1, 0x8000000000000001ULL},
+                                 {2, 0x8000000000000001ULL}});
+
+  // Full-graph nudge: conn 1 and conn 2 belong to the same physical net so
+  // they MUST remain collinear on a single shared bus while separating from 3.
+  (void)ChannelNudger::Nudge(&router, {1, 2, 3}, true);
+  CHECK(router.route(1).points.size() >= 4 && router.route(2).points.size() >= 4);
+  const double bus_y1 = router.route(1).points[1].y;
+  const double bus_y2 = router.route(2).points[1].y;
+  const double sep_y3 = router.route(3).points[1].y;
+  CHECK(std::abs(bus_y1 - bus_y2) <= 1e-6);
+  CHECK(std::abs(sep_y3 - bus_y1) >= cfg.nudge_distance - 1.0);
+
+  // Incremental drag of source 1: restore conn 1 to its collinear sibling conn 2
+  // and verify incremental nudge keeps conn 1 & conn 2 unified on bus_y2.
+  router.RestoreRoute(
+      1, make_route(Status::kValid,
+                    {{100.0, 100.0}, {100.0, bus_y2}, {300.0, bus_y2}, {300.0, 100.0}}));
+  (void)ChannelNudger::Nudge(&router, {1}, false);
+  CHECK(std::abs(router.route(1).points[1].y - bus_y2) <= 1e-6);
+}
+
+void TestElectricalBoostNoGndSymmetricShuntsAndLabelClearance() {
+  std::unordered_map<Id, Block> blocks;
+  auto make_series = [](Id id, double x, double y) -> Block {
+    return {id,
+            {x, y, x + 64.0, y + 42.0},
+            {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}}};
+  };
+  auto make_shunt = [](Id id, double x, double y) -> Block {
+    return {id,
+            {x, y, x + 48.0, y + 56.0},
+            {{300, 0.5, 0.0, kUp}, {400, 0.5, 1.0, kDown}}};
+  };
+
+  blocks[1] = {1,
+               {430.0, 310.0, 490.0, 356.0},
+               {{100, 0.0, 0.5, kLeft},
+                {200, 1.0, 0.5, kRight},
+                {400, 0.5, 1.0, kDown}}};
+  blocks[2] = make_series(2, 140.0, 220.0);
+  blocks[3] = make_series(3, 560.0, 120.0);
+  blocks[4] = make_series(4, 240.0, 60.0);
+  blocks[5] = {5,
+               {590.0, 340.0, 642.0, 396.0},
+               {{100, 0.0, 0.5, kLeft},
+                {300, 0.5, 0.0, kUp},
+                {400, 0.5, 1.0, kDown}}};
+  blocks[6] = {6,
+               {80.0, 410.0, 128.0, 466.0},
+               {{200, 1.0, 0.5, kRight},
+                {300, 0.5, 0.0, kUp},
+                {400, 0.5, 1.0, kDown}}};
+  blocks[7] = {7,
+               {330.0, 170.0, 386.0, 226.0},
+               {{100, 0.0, 0.5, kLeft},
+                {300, 0.5, 0.0, kUp},
+                {400, 0.5, 1.0, kDown}}};
+  blocks[8] = {8,
+               {640.0, 440.0, 688.0, 496.0},
+               {{200, 1.0, 0.5, kRight},
+                {300, 0.5, 0.0, kUp},
+                {400, 0.5, 1.0, kDown}}};
+  blocks[9] = make_shunt(9, 490.0, 360.0);
+  blocks[10] = make_shunt(10, 210.0, 220.0);
+
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  for (Id id = 1; id <= 10; ++id) {
+    hints[id].is_physical = true;
+    hints[id].physical_domain = LayoutPhysicalDomain::kElectrical;
+  }
+  for (Id sh = 5; sh <= 10; ++sh) {
+    hints[sh].label_bottom_pad = 18.0;
+  }
+  hints[5].electrical_role = ElectricalRole::kSource;
+  hints[6].electrical_role = ElectricalRole::kSensor;
+  hints[8].electrical_role = ElectricalRole::kSensor;
+  hints[10].electrical_role = ElectricalRole::kLoad;
+
+  std::unordered_map<Id, Conn> conns;
+  conns[1] = {1, 5, 300, 1, 100};
+  conns[2] = {2, 6, 300, 1, 100};
+  conns[3] = {3, 1, 200, 2, 100};
+  conns[4] = {4, 2, 200, 3, 100};
+  conns[5] = {5, 3, 200, 4, 100};
+  conns[6] = {6, 3, 200, 7, 300};
+  conns[7] = {7, 4, 200, 8, 300};
+  conns[8] = {8, 4, 200, 9, 300};
+  conns[9] = {9, 4, 200, 10, 300};
+  // 6 shunts chained directly on bottom pin 400 (no explicit GND block).
+  conns[10] = {10, 5, 400, 6, 400};
+  conns[11] = {11, 6, 400, 7, 400};
+  conns[12] = {12, 7, 400, 8, 400};
+  conns[13] = {13, 8, 400, 9, 400};
+  conns[14] = {14, 9, 400, 10, 400};
+
+  std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+  for (Id id = 1; id <= 14; ++id) {
+    edge_hints[id] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+  }
+
+  LayoutConfig cfg;
+  const LayoutResult res =
+      ComputeAutoLayout(blocks, conns, hints, cfg, edge_hints);
+  CHECK(res.primary_route_method == RouteMethod::kElectrical);
+  VerifyNoBlockOverlap(res.block_rects);
+  VerifyDisjointRoutesAndFallback(res, conns);
+
+  const auto fr = BuildFinalRectMap(blocks, res);
+  std::unordered_map<Id, std::vector<Point>> layered_pts;
+  for (const auto& kv : res.layered_routes) {
+    layered_pts[kv.first] = kv.second;
+  }
+
+  double bus_y = 0.0;
+  bool has_bus = false;
+  for (Id cid = 10; cid <= 14; ++cid) {
+    const auto& pts = layered_pts.at(cid);
+    CHECK(pts.size() >= 3);
+    for (std::size_t i = 1; i < pts.size(); ++i) {
+      if (std::abs(pts[i - 1].y - pts[i].y) <= 1e-6 &&
+          std::abs(pts[i - 1].x - pts[i].x) > 1.0) {
+        if (!has_bus) {
+          bus_y = pts[i].y;
+          has_bus = true;
+        } else {
+          CHECK(std::abs(pts[i].y - bus_y) <= 1e-6);
+        }
+      }
+    }
+  }
+  CHECK(has_bus);
+
+  const double spine_axis_y =
+      fr.at(1).t + 0.5 * (fr.at(1).b - fr.at(1).t);
+  double min_shunt_top = std::numeric_limits<double>::max();
+  double max_shunt_bottom = std::numeric_limits<double>::lowest();
+  for (Id sh = 5; sh <= 10; ++sh) {
+    min_shunt_top = std::min(min_shunt_top, fr.at(sh).t);
+    max_shunt_bottom = std::max(max_shunt_bottom, fr.at(sh).b);
+  }
+  const double top_drop = min_shunt_top - spine_axis_y;
+  const double bottom_drop = bus_y - max_shunt_bottom;
+  CHECK(std::abs(bottom_drop - top_drop) <= cfg.grid_snap + 1e-3);
+  CHECK(bus_y >= max_shunt_bottom + 18.0 + cfg.obstacle_buffer - 1e-6);
+
+  // Verify 4 interior bottom-bus T-junction dots (6, 7, 8, 9) and clean
+  // L-corners at outer terminals (5, 10).
+  LocalOrthogonalRouter router;
+  for (const auto& kv : blocks) router.AddBlock(kv.second);
+  for (const auto& kv : conns) router.AddConnector(kv.second);
+  router.MoveBlocksBatch(res.block_rects);
+  (void)router.ApplyLayeredRoutesBatch(res.layered_routes,
+                                       res.primary_route_method);
+  std::vector<Id> all_cids;
+  std::unordered_map<Id, std::uint64_t> phys_nets;
+  for (Id cid = 1; cid <= 14; ++cid) {
+    all_cids.push_back(cid);
+    if (cid <= 2) phys_nets[cid] = 0x8000000000000001ULL;
+    else if (cid <= 5) phys_nets[cid] = 0x8000000000000000ULL + cid;
+    else if (cid == 6) phys_nets[cid] = 0x8000000000000005ULL;
+    else if (cid <= 9) phys_nets[cid] = 0x8000000000000007ULL;
+    else phys_nets[cid] = 0x800000000000000AULL;
+  }
+  const auto joints = router.ComputeSolderJoints(all_cids, &phys_nets);
+  int bot_dots = 0;
+  for (const Point& j : joints) {
+    if (std::abs(j.y - bus_y) <= 1e-2) {
+      ++bot_dots;
+    }
+  }
+  CHECK(bot_dots == 4);
 }
 
 }  // namespace
@@ -9001,6 +9220,10 @@ int main(int argc, char** argv) {
        localroute::TestElectricalEquipotentialSolderJoints},
       {"HybridDockingAvoidsPhysicalBusAndBfsReachableRtl",
        localroute::TestHybridDockingAvoidsPhysicalBusAndBfsReachableRtl},
+      {"ChannelNudgerPhysicalEquipotentialNetSharedBus",
+       localroute::TestChannelNudgerPhysicalEquipotentialNetSharedBus},
+      {"ElectricalBoostNoGndSymmetricShuntsAndLabelClearance",
+       localroute::TestElectricalBoostNoGndSymmetricShuntsAndLabelClearance},
   };
   try {
     for (const auto& t : kCases) {

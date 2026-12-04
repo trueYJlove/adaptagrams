@@ -635,6 +635,17 @@ void AsyncLocalRouter::set_enable_channel_nudging(bool enabled) {
   Refresh();
 }
 
+void AsyncLocalRouter::SetEquipotentialNetIds(
+    std::unordered_map<Id, std::uint64_t> net_ids) {
+  model_.SetEquipotentialNetIds(net_ids);
+  std::lock_guard<std::mutex> lock(mutex_);
+  has_net_ids_update_ = true;
+  pending_equipotential_net_ids_ = std::move(net_ids);
+  if (NeedsPoll()) {
+    Refresh();
+  }
+}
+
 std::size_t AsyncLocalRouter::Poll(std::size_t max_results,
                                    std::vector<Id>* updated_ids) {
   std::deque<std::pair<Id, Route>> batch;
@@ -781,6 +792,8 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
       std::vector<Id> revert_ids;
       bool apply_nudging = false;
       bool target_nudging = true;
+      bool apply_net_ids = false;
+      std::unordered_map<Id, std::uint64_t> target_net_ids;
       {
         std::unique_lock<std::mutex> lock(mutex_);
         wake_.wait(lock, [&] { return stopped_ || version != generation_; });
@@ -802,6 +815,11 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
           apply_nudging = true;
           target_nudging = pending_enable_channel_nudging_;
           has_nudging_update_ = false;
+        }
+        if (has_net_ids_update_) {
+          apply_net_ids = true;
+          target_net_ids = pending_equipotential_net_ids_;
+          has_net_ids_update_ = false;
         }
         for (Id id : priority_) {
           if (pending_.count(id)) {
@@ -825,6 +843,9 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
       prior_routes.clear();
       if (apply_nudging) {
         snapshot.set_enable_channel_nudging(target_nudging);
+      }
+      if (apply_net_ids) {
+        snapshot.SetEquipotentialNetIds(std::move(target_net_ids));
       }
       for (auto& op : ops) {
         switch (op.kind) {

@@ -93,6 +93,7 @@ void CanvasWidget::InstallInitialRouter(
   if (simulation_visual_preview_enabled_) {
     SetSimulationVisualPreviewEnabled(true);
   }
+  SyncRouterEquipotentialNets();
 
   route_time_ms_ = setup_ms;
   RecordRouteSample(setup_ms);
@@ -472,6 +473,7 @@ void CanvasWidget::LoadPresetModelingShowcase() {
     s12->sample_time = "Cont";
   }
 
+  SyncRouterEquipotentialNets();
   RefreshWorldBounds();
   ResetLocalView();
   update();
@@ -575,7 +577,6 @@ std::vector<PresetBlockSpec> BoostPowerStageScrambledSpecs() {
       {9, "builtin.electrical.capacitor", "C", "C", 490.0, 360.0},
       {10, "builtin.electrical.load_resistor", "R_load", "R_load", 210.0,
        220.0},
-      {11, "builtin.electrical.ground", "GND", "", 410.0, 40.0},
   };
 }
 
@@ -590,12 +591,11 @@ std::vector<PresetWireSpec> BoostPowerStageWires() {
       {7, 4, 200, 8, 300, true, ""},
       {8, 4, 200, 9, 300, true, ""},
       {9, 4, 200, 10, 300, true, ""},
-      {10, 5, 400, 11, 300, true, ""},
-      {11, 6, 400, 11, 300, true, ""},
-      {12, 7, 400, 11, 300, true, ""},
-      {13, 8, 400, 11, 300, true, ""},
-      {14, 9, 400, 11, 300, true, ""},
-      {15, 10, 400, 11, 300, true, ""},
+      {10, 5, 400, 6, 400, true, ""},
+      {11, 6, 400, 7, 400, true, ""},
+      {12, 7, 400, 8, 400, true, ""},
+      {13, 8, 400, 9, 400, true, ""},
+      {14, 9, 400, 10, 400, true, ""},
   };
 }
 
@@ -613,8 +613,8 @@ void CanvasWidget::LoadPresetBoostConverter() {
   specs.push_back({13, "builtin.sources.pulse", "Pulse", "", 270.0, 430.0});
 
   std::vector<PresetWireSpec> wires = BoostPowerStageWires();
-  wires.push_back({16, 12, 200, 5, 100, false, ""});
-  wires.push_back({17, 13, 200, 7, 100, false, ""});
+  wires.push_back({15, 12, 200, 5, 100, false, ""});
+  wires.push_back({16, 13, 200, 7, 100, false, ""});
 
   std::vector<std::pair<localroute::Id, CanvasBlockState>> visuals;
   std::vector<std::pair<localroute::Id, CanvasSignalState>> sigs;
@@ -628,6 +628,7 @@ void CanvasWidget::LoadPresetBoostConverter() {
   for (auto& kv : sigs) {
     canvas_model_.EnsureSignal(kv.first) = std::move(kv.second);
   }
+  SyncRouterEquipotentialNets();
   RefreshWorldBounds();
   ResetLocalView();
   update();
@@ -649,12 +650,12 @@ void CanvasWidget::LoadPresetBoostClosedLoop() {
   specs.push_back({16, "builtin.basic.block", "PWM", "PWM", 430.0, 490.0});
 
   std::vector<PresetWireSpec> wires = BoostPowerStageWires();
-  wires.push_back({16, 12, 200, 5, 100, false, ""});
-  wires.push_back({17, 13, 200, 14, 100, false, ""});
-  wires.push_back({18, 8, 200, 14, 101, false, "V_fb"});
-  wires.push_back({19, 14, 200, 15, 100, false, ""});
-  wires.push_back({20, 15, 200, 16, 100, false, ""});
-  wires.push_back({21, 16, 200, 7, 100, false, "Gate"});
+  wires.push_back({15, 12, 200, 5, 100, false, ""});
+  wires.push_back({16, 13, 200, 14, 100, false, ""});
+  wires.push_back({17, 8, 200, 14, 101, false, "V_fb"});
+  wires.push_back({18, 14, 200, 15, 100, false, ""});
+  wires.push_back({19, 15, 200, 16, 100, false, ""});
+  wires.push_back({20, 16, 200, 7, 100, false, "Gate"});
 
   std::vector<std::pair<localroute::Id, CanvasBlockState>> visuals;
   std::vector<std::pair<localroute::Id, CanvasSignalState>> sigs;
@@ -668,6 +669,7 @@ void CanvasWidget::LoadPresetBoostClosedLoop() {
   for (auto& kv : sigs) {
     canvas_model_.EnsureSignal(kv.first) = std::move(kv.second);
   }
+  SyncRouterEquipotentialNets();
   RefreshWorldBounds();
   ResetLocalView();
   update();
@@ -725,6 +727,7 @@ void CanvasWidget::LoadPresetThreePhaseAndIsolation() {
   for (auto& kv : sigs) {
     canvas_model_.EnsureSignal(kv.first) = std::move(kv.second);
   }
+  SyncRouterEquipotentialNets();
   RefreshWorldBounds();
   ResetLocalView();
   update();
@@ -760,6 +763,7 @@ void CanvasWidget::SetRouteMode(RouteMode new_mode) {
   }
   route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
   RecordRouteSample(route_time_ms_);
+  SyncRouterEquipotentialNets();
   RebuildRouteCache();
   update();
   emit StatusChanged();
@@ -812,6 +816,7 @@ void CanvasWidget::SetEnableChannelNudging(bool enabled) {
     }
     route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
     RecordRouteSample(route_time_ms_);
+    SyncRouterEquipotentialNets();
     RebuildRouteCache();
     update();
     emit StatusChanged();

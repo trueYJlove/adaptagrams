@@ -1765,10 +1765,10 @@ void RouteElectricalNetsAndValidate(
         place_top = avg_y < mid_y;
       }
 
+      const std::size_t rail_slot =
+          place_top ? top_rail_idx++ : bot_rail_idx++;
       const double bus_offset =
-          stub_dist + obs_buf +
-          track_step * static_cast<double>(place_top ? top_rail_idx++
-                                                     : bot_rail_idx++);
+          stub_dist + obs_buf + track_step * static_cast<double>(rail_slot);
       const double raw_bus_y = place_top ? (global_bbox.t - bus_offset)
                                          : (global_bbox.b + bus_offset);
       double bus_y = SnapValOutward(raw_bus_y, cfg.grid_snap, place_top);
@@ -1814,6 +1814,127 @@ void RouteElectricalNetsAndValidate(
               });
           if (clear) {
             bus_y = inner_y;
+          }
+        }
+
+        // Center vertical shunts symmetrically between the top series spine
+        // axis and bottom return bus while strictly clearing bottom labels.
+        if (phys_block_count <= cfg.ladder_max_blocks) {
+          std::unordered_set<Id> rail_blks;
+          rail_blks.reserve(net.terminals.size());
+          for (const TerminalRef& tr : net.terminals) {
+            rail_blks.insert(tr.block_id);
+          }
+          std::unordered_map<Id, bool> has_horiz_phys;
+          std::unordered_map<Id, std::vector<const EquipotentialNet*>>
+              up_nonrail_nets;
+          for (const EquipotentialNet& onet : nets) {
+            if (onet.is_rail) {
+              continue;
+            }
+            for (const TerminalRef& otr : onet.terminals) {
+              if (!rail_blks.count(otr.block_id)) {
+                continue;
+              }
+              const auto bit = blocks.find(otr.block_id);
+              if (bit == blocks.end()) {
+                continue;
+              }
+              const Pin* op = FindPinPtr(bit->second, otr.pin_id);
+              if (!op) {
+                continue;
+              }
+              const unsigned odir = PrimaryPinDir(op->dirs);
+              if (odir == kLeft || odir == kRight) {
+                has_horiz_phys[otr.block_id] = true;
+              } else if (odir == kUp) {
+                up_nonrail_nets[otr.block_id].push_back(&onet);
+              }
+            }
+          }
+          double min_shunt_top = std::numeric_limits<double>::max();
+          double max_shunt_raw_b = std::numeric_limits<double>::lowest();
+          double max_shunt_bot_pad = 0.0;
+          bool has_shunts = false;
+          double min_spine_y = std::numeric_limits<double>::max();
+          double max_spine_y = std::numeric_limits<double>::lowest();
+          double sum_spine_y = 0.0;
+          std::size_t spine_cnt = 0;
+          for (const TerminalRef& tr : net.terminals) {
+            const auto hit = hints.find(tr.block_id);
+            const bool is_gnd =
+                (hit != hints.end() &&
+                 hit->second.electrical_role == ElectricalRole::kGroundRef);
+            if (is_gnd || has_horiz_phys.count(tr.block_id)) {
+              continue;
+            }
+            const auto unit_it = up_nonrail_nets.find(tr.block_id);
+            if (unit_it == up_nonrail_nets.end() || unit_it->second.empty()) {
+              continue;
+            }
+            const auto rit = final_rects.find(tr.block_id);
+            if (rit == final_rects.end()) {
+              continue;
+            }
+            has_shunts = true;
+            min_shunt_top = std::min(min_shunt_top, rit->second.t);
+            max_shunt_raw_b = std::max(max_shunt_raw_b, rit->second.b);
+            if (hit != hints.end()) {
+              max_shunt_bot_pad =
+                  std::max(max_shunt_bot_pad, hit->second.label_bottom_pad);
+            }
+            for (const EquipotentialNet* snet : unit_it->second) {
+              for (const TerminalRef& str : snet->terminals) {
+                if (str.block_id == tr.block_id) {
+                  continue;
+                }
+                const auto sbit = blocks.find(str.block_id);
+                const auto srit = final_rects.find(str.block_id);
+                if (sbit == blocks.end() || srit == final_rects.end()) {
+                  continue;
+                }
+                const Pin* sp = FindPinPtr(sbit->second, str.pin_id);
+                if (!sp) {
+                  continue;
+                }
+                const unsigned sdir = PrimaryPinDir(sp->dirs);
+                if (sdir == kLeft || sdir == kRight) {
+                  const double sy = PinPosition(srit->second, *sp).y;
+                  min_spine_y = std::min(min_spine_y, sy);
+                  max_spine_y = std::max(max_spine_y, sy);
+                  sum_spine_y += sy;
+                  ++spine_cnt;
+                }
+              }
+            }
+          }
+          if (has_shunts && spine_cnt > 0 &&
+              (max_spine_y - min_spine_y) <= 10.0) {
+            const double spine_axis_y =
+                sum_spine_y / static_cast<double>(spine_cnt);
+            if (min_shunt_top > spine_axis_y + 1.0) {
+              const double top_drop = min_shunt_top - spine_axis_y;
+              const double bottom_drop = std::max(
+                  top_drop, max_shunt_bot_pad + stub_dist + obs_buf);
+              const double sym_bus_y = SnapValOutward(
+                  max_shunt_raw_b + bottom_drop +
+                      track_step * static_cast<double>(rail_slot),
+                  cfg.grid_snap, false);
+              if ((!has_gnd || sym_bus_y <= corridor_hi + 1e-6) &&
+                  sym_bus_y >= corridor_lo - 1e-6) {
+                const Rect sym_band{min_x - stub_dist, sym_bus_y - obs_buf,
+                                    max_x + stub_dist, sym_bus_y + obs_buf};
+                const bool sym_clear = grid_index.ForEachCandidate(
+                    sym_band, [&](std::size_t oi) {
+                      return !Crosses({sym_band.l, sym_bus_y},
+                                      {sym_band.r, sym_bus_y},
+                                      grid_index.rects[oi].Pad(obs_buf));
+                    });
+                if (sym_clear) {
+                  bus_y = sym_bus_y;
+                }
+              }
+            }
           }
         }
       }
@@ -2939,6 +3060,8 @@ bool TryPlaceLadderTrackA(
   std::vector<bool> is_placed(n, false);
   double cursor_x = 0.0;
   double max_shunt_bottom = shunt_row_top;
+  double max_shunt_raw_bottom = shunt_row_top;
+  double max_shunt_bottom_pad = 0.0;
   bool has_anchor_shunt_pin_x = false;
   double anchor_shunt_pin_x = 0.0;
   auto record_return_pin_x = [&](std::size_t idx, const Rect& r) {
@@ -2984,6 +3107,8 @@ bool TryPlaceLadderTrackA(
       record_return_pin_x(su, srect);
       max_shunt_bottom =
           std::max(max_shunt_bottom, snt + sht + sh.label_bottom_pad);
+      max_shunt_raw_bottom = std::max(max_shunt_raw_bottom, snt + sht);
+      max_shunt_bottom_pad = std::max(max_shunt_bottom_pad, sh.label_bottom_pad);
       sx = snl + sw + sh.label_right_pad + shunt_gap;
     }
     cursor_x = sx - shunt_gap + trail_gap;
@@ -3020,7 +3145,13 @@ bool TryPlaceLadderTrackA(
   // symbols or minor extra nodes) cleanly on the bottom row below shunts so
   // they never block the vertical drops and keep bottom bus clear.
   double extra_x = 0.0;
-  const double extra_top = max_shunt_bottom + 2.0 * stub_dist + track_step;
+  const double top_drop = std::max(0.0, shunt_row_top - spine_axis_y);
+  const double bottom_drop =
+      std::max(top_drop, max_shunt_bottom_pad + stub_dist + obs_buf);
+  const double sym_bus_y =
+      SnapValOutward(max_shunt_raw_bottom + bottom_drop, cfg.grid_snap, false);
+  const double extra_top = std::max(max_shunt_bottom + 2.0 * stub_dist + track_step,
+                                    sym_bus_y + stub_dist + obs_buf);
   for (std::size_t i = 0; i < n; ++i) {
     if (is_placed[i]) {
       continue;

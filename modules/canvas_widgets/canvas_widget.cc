@@ -720,12 +720,46 @@ void CanvasWidget::RemoveBlockIncremental(localroute::Id bid) {
   }
 }
 
+void CanvasWidget::SyncRouterEquipotentialNets() {
+  if (!sync_router_ && !async_router_) {
+    return;
+  }
+  bool any_physical = false;
+  for (const auto& ckv : ActiveView().all_conns()) {
+    const CanvasSignalState* sig = canvas_model_.FindSignal(ckv.first);
+    if (sig && sig->type == SignalType::kPhysical) {
+      any_physical = true;
+      break;
+    }
+  }
+  const auto& existing = ActiveView().equipotential_net_ids();
+  std::unordered_map<localroute::Id, std::uint64_t> phys_nets;
+  if (any_physical) {
+    const auto all_nets = canvas::core::BuildConnectionNetIds(
+        ActiveView().all_conns(), &canvas_model_);
+    for (const auto& kv : all_nets) {
+      const CanvasSignalState* sig = canvas_model_.FindSignal(kv.first);
+      if (sig && sig->type == SignalType::kPhysical) {
+        phys_nets.emplace(kv.first, kv.second);
+      }
+    }
+  } else if (existing.empty()) {
+    return;
+  }
+  if (mode_ == RouteMode::kSync && sync_router_) {
+    sync_router_->SetEquipotentialNetIds(std::move(phys_nets));
+  } else if (mode_ == RouteMode::kAsync && async_router_) {
+    async_router_->SetEquipotentialNetIds(std::move(phys_nets));
+  }
+}
+
 void CanvasWidget::AddConnectorIncremental(localroute::Conn conn,
                                            const localroute::Route* opt_route) {
   const localroute::Id cid = conn.id;
   canvas_model_.EnsureSignal(cid);
   if (mode_ == RouteMode::kSync && sync_router_) {
     sync_router_->AddConnector(conn);
+    SyncRouterEquipotentialNets();
     if (opt_route != nullptr &&
         opt_route->status != localroute::Status::kPending &&
         !opt_route->points.empty()) {
@@ -735,6 +769,7 @@ void CanvasWidget::AddConnectorIncremental(localroute::Conn conn,
     }
   } else if (mode_ == RouteMode::kAsync && async_router_) {
     async_router_->AddConnector(conn);
+    SyncRouterEquipotentialNets();
     if (opt_route != nullptr &&
         opt_route->status != localroute::Status::kPending &&
         !opt_route->points.empty()) {
@@ -761,6 +796,7 @@ void CanvasWidget::RemoveConnectorIncremental(localroute::Id cid) {
 }
 
 void CanvasWidget::RefreshAfterIncrementalEdit() {
+  SyncRouterEquipotentialNets();
   const auto& view = ActiveView();
   current_block_count_ = static_cast<unsigned>(view.all_blocks().size());
   current_conn_count_ = static_cast<unsigned>(view.all_conns().size());

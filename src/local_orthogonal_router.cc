@@ -304,11 +304,27 @@ bool RouteOverlapsOccupied(const std::vector<Point>& pts,
   return false;
 }
 
+bool SameNet(Id a_id, const Conn& a, Id b_id, const Conn& b,
+             const std::unordered_map<Id, std::uint64_t>* net_ids) {
+  if (net_ids && !net_ids->empty()) {
+    const auto ia = net_ids->find(a_id);
+    const auto ib = net_ids->find(b_id);
+    if (ia != net_ids->end() && ib != net_ids->end()) {
+      return ia->second == ib->second;
+    }
+    if (ia != net_ids->end() || ib != net_ids->end()) {
+      return false;
+    }
+  }
+  return a.src == b.src && a.sp == b.sp;
+}
+
 std::vector<OccupiedSegment> CollectOccupiedForBlocks(
     const Conn& target, const std::vector<Id>& block_ids,
     const std::unordered_map<Id, Conn>& conns,
     const std::unordered_map<Id, std::vector<Id>>& adjacent,
-    const std::unordered_map<Id, Route>& routes, std::size_t max_segments) {
+    const std::unordered_map<Id, Route>& routes, std::size_t max_segments,
+    const std::unordered_map<Id, std::uint64_t>* net_ids = nullptr) {
   std::vector<Id> cand_conns;
   cand_conns.reserve(block_ids.size() * 4);
   for (Id bid : block_ids) {
@@ -333,7 +349,7 @@ std::vector<OccupiedSegment> CollectOccupiedForBlocks(
       continue;
     }
     const Conn& other = cit->second;
-    if (other.src == target.src && other.sp == target.sp) {
+    if (SameNet(target.id, target, cid, other, net_ids)) {
       continue;
     }
     const auto rit = routes.find(cid);
@@ -421,6 +437,7 @@ void LocalOrthogonalRouter::RemoveConnector(Id id) {
   }
   routes_.erase(id);
   dirty_.erase(id);
+  equipotential_net_ids_.erase(id);
   tight_nudged_conns_.erase(id);
   conns_.erase(id);
 }
@@ -464,6 +481,11 @@ void LocalOrthogonalRouter::MoveBlock(Id id, double dx, double dy) {
 
 void LocalOrthogonalRouter::set_enable_channel_nudging(bool enabled) {
   cfg_.enable_channel_nudging = enabled;
+}
+
+void LocalOrthogonalRouter::SetEquipotentialNetIds(
+    std::unordered_map<Id, std::uint64_t> net_ids) {
+  equipotential_net_ids_ = std::move(net_ids);
 }
 
 std::vector<Id> LocalOrthogonalRouter::ApplyChannelNudging(
@@ -542,8 +564,15 @@ std::vector<Id> LocalOrthogonalRouter::ApplyChannelNudging(
           route_box.b = std::max(route_box.b, pt.y);
         }
       }
+      const Conn& target = conns_.at(cid);
       for (Id other_cid : cluster) {
         if (other_cid == cid) {
+          continue;
+        }
+        const auto cit = conns_.find(other_cid);
+        if (cit == conns_.end() ||
+            SameNet(cid, target, other_cid, cit->second,
+                    &equipotential_net_ids_)) {
           continue;
         }
         const auto rit = routes_.find(other_cid);
@@ -551,7 +580,7 @@ std::vector<Id> LocalOrthogonalRouter::ApplyChannelNudging(
             rit->second.points.size() < 2) {
           continue;
         }
-        const Conn& other = conns_.at(other_cid);
+        const Conn& other = cit->second;
         const auto& pts = rit->second.points;
         for (std::size_t j = 1; j < pts.size(); ++j) {
           if (!(pts[j - 1] == pts[j])) {
@@ -563,14 +592,13 @@ std::vector<Id> LocalOrthogonalRouter::ApplyChannelNudging(
         continue;
       }
 
-      const Conn& target = conns_.at(cid);
       std::vector<OccupiedSegment> full_occ = cluster_occ;
       if (box_init) {
         const std::vector<Id> nearby_blocks =
             index_.Query(route_box.Pad(cfg_.nudge_distance + cfg_.buffer));
         const std::vector<OccupiedSegment> neighbor_occ =
             CollectOccupiedForBlocks(target, nearby_blocks, conns_, adjacent_,
-                                     routes_, 16);
+                                     routes_, 16, &equipotential_net_ids_);
         full_occ.insert(full_occ.end(), neighbor_occ.begin(),
                         neighbor_occ.end());
       }
@@ -1077,8 +1105,9 @@ Route LocalOrthogonalRouter::SolveOne(
   if (force_auto_route && cfg_.wire_overlap_penalty > 0.0) {
     const std::vector<Id> nearby_blocks =
         query(Box(a, b).Pad(cfg_.padding + cfg_.buffer));
-    precollected_occupied = CollectOccupiedForBlocks(c, nearby_blocks, conns_,
-                                                     adjacent_, routes_, 128);
+    precollected_occupied = CollectOccupiedForBlocks(
+        c, nearby_blocks, conns_, adjacent_, routes_, 128,
+        &equipotential_net_ids_);
   }
   auto accept_simple = [&](std::vector<Point> p) {
     if (hard_avoid && !hard_avoid->empty() &&
@@ -1243,8 +1272,8 @@ Route LocalOrthogonalRouter::SolveOne(
       for (const Block* b_obs : obs) {
         obs_ids.push_back(b_obs->id);
       }
-      local_occupied =
-          CollectOccupiedForBlocks(c, obs_ids, conns_, adjacent_, routes_, 128);
+      local_occupied = CollectOccupiedForBlocks(
+          c, obs_ids, conns_, adjacent_, routes_, 128, &equipotential_net_ids_);
       if (!local_occupied.empty()) {
         occ_ptr = &local_occupied;
       }

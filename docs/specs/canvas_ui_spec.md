@@ -136,7 +136,7 @@
 
 1. **五类高效连线与预览路径**：
    * **基础拖拽连线与跨类兼容防护**：从源输出口（`port_hit_radius_px = 8.0`、`narrow_block_hit_outset_px = 4.0`）拖至目标输入口；标量单输入端口阻止重复接入已有连线，物理守恒端口（`PhysicalDomain != kNone` 且未标入 `physical_signal_pins`）允许合法多线并联；拖拽连线、`TryAutoConnectBlocks`、`TryBranchToTargetBlock` 与反向拖线分支（Branch Gesture #3）统一通过 `EffectivePinDomain` + `ArePinsCompatible` 拦截物理口与控制口跨类误连；
-   * **端口/线型/等势焊点无条件语义渲染**：无论是否开启 `Compilation Visual Preview`，实时与离屏渲染器均对**未连线物理守恒端口**无条件绘制空心小方框 `□`（置于块体填充与边框之后防裁剪，连线后全部端口标记彻底隐藏），对 `SignalType::kPhysical` 物理连线（含待提交 `kPending` 物理线）**无条件不画终点实心箭头**；通过 `BuildConnectionNetIds` 按同物理域共享 `(block_id, pin_id)` 无向 Union-Find 构建等势网 ID，统一驱动 `ComputeSolderJoints(..., &conn_net_ids)` 等势 T 节点焊点（排除组内起终点、仅在同网组内出点，跨网十字交叉不画焊点）、同网高亮与交叉跳线过滤；
+   * **端口/线型/等势焊点与通道分轨一致渲染**：无论是否开启 `Compilation Visual Preview`，实时与离屏渲染器均对**未连线物理守恒端口**无条件绘制空心小方框 `□`（置于块体填充与边框之后防裁剪，连线后全部端口标记彻底隐藏），对 `SignalType::kPhysical` 物理连线（含待提交 `kPending` 物理线）**无条件不画终点实心箭头**；通过 `BuildConnectionNetIds` 按同物理域共享 `(block_id, pin_id)` 无向 Union-Find 构建等势网 ID，统一驱动 `ComputeSolderJoints(..., &conn_net_ids)` 等势 T 节点焊点（排除组内起终点、仅在同网组内出点，跨网十字交叉不画焊点）、同网高亮、交叉跳线过滤，并经 `SyncRouterEquipotentialNets()` / `SetEquipotentialNetIds(...)` 同步至 `LocalOrthogonalRouter` 与 `AsyncLocalRouter`，保证 `ChannelNudger` 在局部拖拽重布时保持同物理等势网多源共享母线不裂散；
    * **端口对齐预连接（Preconnect）**：移动块使输入/输出口对齐且间距落在 `preconnect_tolerance_px = 10.0` / 无遮挡范围时浮现淡蓝方向箭头预览，单击即连；
    * **Blue Chevron 提示与连续连线**：单击输出口在兼容输入口旁显示蓝色尖括号提示，悬停 preview、单击固化，按住 `Shift` 连续连接多目标；
    * **多块批量连线**：选中多个源块后 `Ctrl + 点击` 目标块，按垂直序一一配对自动连线；

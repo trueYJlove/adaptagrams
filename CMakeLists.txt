@@ -150,6 +150,8 @@ if(LOCALROUTE_BUILD_TESTS)
         ElectricalBoostVerticalShuntSourceAndHybridDocking
         ElectricalEquipotentialSolderJoints
         HybridDockingAvoidsPhysicalBusAndBfsReachableRtl
+        ChannelNudgerPhysicalEquipotentialNetSharedBus
+        ElectricalBoostNoGndSymmetricShuntsAndLabelClearance
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()
