@@ -103,6 +103,9 @@ class CanvasWidget : public QWidget {
   }
   void SetHudVisible(bool visible);
   bool hud_visible() const { return hud_visible_; }
+  QRectF hud_rect() const { return HudRect(); }
+  QRectF hud_header_rect() const { return HudHeaderRect(HudRect()); }
+  QRectF hud_close_rect() const { return HudCloseRect(HudRect()); }
   void SetScrollWheelControlsZoom(bool enabled);
   bool scroll_wheel_controls_zoom() const {
     return interaction_config_.scroll_wheel_controls_zoom;
@@ -657,6 +660,9 @@ class CanvasWidget : public QWidget {
   void DrawTraceModeOverlay(QPainter* painter, const localroute::Rect& vp);
   void DrawLayer4Previews(QPainter* painter);
   void DrawLayer5ScreenOverlays(QPainter* painter);
+  QRectF HudRect() const;
+  QRectF HudHeaderRect(const QRectF& hud_rect) const;
+  QRectF HudCloseRect(const QRectF& hud_rect) const;
   void DrawHud(QPainter* painter);
 
   // Router & visual mode state
@@ -678,7 +684,13 @@ class CanvasWidget : public QWidget {
   bool edit_time_diagnostics_enabled_ = true;
   bool physical_domains_color_enabled_ = true;
   bool modern_theme_enabled_ = true;
-  bool hud_visible_ = false;
+  bool hud_visible_ = true;
+  bool hud_close_hovered_ = false;
+  bool hud_has_custom_pos_ = false;
+  QPointF hud_pos_{12.0, 12.0};
+  QPointF hud_drag_grab_offset_;
+  QPointF hud_drag_start_pos_;
+  bool hud_drag_had_custom_pos_ = false;
   bool channel_nudging_ = true;
   bool highlight_fallback_ = false;
   unsigned current_block_count_ = 0;

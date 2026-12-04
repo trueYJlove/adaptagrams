@@ -885,8 +885,15 @@ void CanvasWidget::SetPhysicalDomainsColorEnabled(bool enabled) {
   update();
 }
 void CanvasWidget::SetHudVisible(bool visible) {
+  if (hud_visible_ == visible) {
+    return;
+  }
   hud_visible_ = visible;
+  if (!hud_visible_) {
+    hud_close_hovered_ = false;
+  }
   update();
+  emit StatusChanged();
 }
 void CanvasWidget::SetScrollWheelControlsZoom(bool enabled) {
   interaction_config_.scroll_wheel_controls_zoom = enabled;

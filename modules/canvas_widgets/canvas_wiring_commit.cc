@@ -224,8 +224,10 @@ void CanvasWidget::CommitActiveDrag() {
       setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
       return;
     case DragKind::kMinimapPan:
+    case DragKind::kHudDrag:
     case DragKind::kRightPress:
       drag_kind_ = DragKind::kNone;
+      setCursor(Qt::ArrowCursor);
       return;
   }
 }
@@ -250,6 +252,11 @@ void CanvasWidget::CancelActiveDrag() {
       if (minimap_cache_dirty_ && !minimap_refresh_timer_.isActive()) {
         update();
       }
+      return;
+    case DragKind::kHudDrag:
+      hud_has_custom_pos_ = hud_drag_had_custom_pos_;
+      hud_pos_ = hud_drag_start_pos_;
+      update();
       return;
     case DragKind::kRightPress:
       return;

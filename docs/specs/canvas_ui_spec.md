@@ -208,7 +208,7 @@
 | **Layer 2** | `SignalsAndCrossingsPass` | 固定 `1px` Cosmetic 信号线、编译态线型、块前景色→输出线继承、无白底 Tunnel / Hop 交叉、度数 `>= 3` 实心焊点、悬空红虚线、已连入线 `8.0 × 8.8` 实心三角箭头 `▶`（微退 `min(0.6/zoom, 1.2)` 防边框磨钝，确保常规箭头不压盖模块） |
 | **Layer 3** | `BlocksAndAnnotationsPass` | Modern Theme 且 `zoom >= shadow_lod_min_zoom (0.35)` 下绘制柔和阴影；未连线端口 `>` 先于块填充绘制由边框自然裁齐内侧；BlockSymbolPainter 矢量符号；版本戳 + DPR 感知 `ContentPreview` 缓存；独立裁剪非 Area 注释与 Connector；`text_lod_screen_px (4.5)` 字体剔除 |
 | **Layer 4** | `InteractionPreviewPass` | 当前工具预览：Smart Guides、端口对齐预连接、线上插块实心化、`kPending` 虚线预览、新建虚线框、Healing 提示 |
-| **Layer 5** | `ScreenOverlayPass` | 三态选中框与多选参考角括号（`>256` 块省略外发光并按 `QVector<QRectF>` 批量 `drawRects`）、Resize 手柄、Port Value 气泡 / Sample Time 徽章 / Edit-Time 徽章、HUD；拉框期间 `Layers 0–3` 缓存为 DPR 感知 `rubber_band_backdrop_` `QPixmap` |
+| **Layer 5** | `ScreenOverlayPass` | 三态选中框与多选参考角括号（`>256` 块省略外发光并按 `QVector<QRectF>` 批量 `drawRects`）、Resize 手柄、Port Value 气泡 / Sample Time 徽章 / Edit-Time 徽章、默认开启的现代浅色卡片式性能诊断 HUD（`#ffffff`/`#f8fafc` 浅底 + `#cbd5e1` 边框 + 标题栏拖拽定位与 `×` 关闭按钮 + 全卡片鼠标/滚轮事件屏蔽以防边缘自动滚屏穿透，并与 `调试` 菜单同步）；拉框期间 `Layers 0–3` 缓存为 DPR 感知 `rubber_band_backdrop_` `QPixmap` |
 
 * **Qt 5.12.11 渲染保真约束**：100% 缩放 `0.5px` 像素对齐 + `Qt::MiterJoin`；自定义光标与离屏缓存按屏幕 `dpr` 构造并调用 `setDevicePixelRatio(dpr)`；`CanvasWidget` 监听顶层 `QWindow::screenChanged` 与 `moveEvent` 自动失效缓存；禁止使用 `QGraphicsDropShadowEffect`、`QGradient::ObjectMode` 与 `QOpenGLWidget`。
 

@@ -68,6 +68,22 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     last_mouse_pos_ = pos;
     return;
   }
+  if (drag_kind_ == DragKind::kHudDrag) {
+    if (!hud_visible_) {
+      CancelActiveDrag();
+      return;
+    }
+    const QRectF cur = HudRect();
+    const double max_x = std::max(12.0, width() - cur.width() - 12.0);
+    const double max_y = std::max(12.0, height() - cur.height() - 12.0);
+    const QPointF raw = pos - hud_drag_grab_offset_;
+    hud_pos_ = QPointF(std::clamp(raw.x(), 12.0, max_x),
+                       std::clamp(raw.y(), 12.0, max_y));
+    hud_has_custom_pos_ = true;
+    last_mouse_pos_ = pos;
+    update();
+    return;
+  }
   if (drag_kind_ == DragKind::kRightPress) {
     const QPointF delta = pos - right_press_screen_;
     const double threshold = QApplication::startDragDistance();
@@ -607,8 +623,48 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     return;
   }
 
-  // Idle hover detection (Minimap short-circuit, then block, pin, Area edge, cursor).
+  // Idle hover detection (HUD short-circuit, Minimap short-circuit, then block, pin, Area edge, cursor).
   if (drag_kind_ == DragKind::kNone) {
+    if (hud_visible_) {
+      const QRectF hud_rect = HudRect();
+      if (hud_rect.contains(pos)) {
+        const bool close_hov = HudCloseRect(hud_rect).contains(pos);
+        bool need_update = (hud_close_hovered_ != close_hov);
+        hud_close_hovered_ = close_hov;
+        if (hover_block_id_ != 0 || hover_name_revealed_block_id_ != 0) {
+          hover_block_id_ = 0;
+          hover_name_revealed_block_id_ = 0;
+          hover_name_timer_.stop();
+          need_update = true;
+        }
+        if (dynamic_plus_block_id_ != 0) {
+          dynamic_plus_block_id_ = 0;
+          need_update = true;
+        }
+        if (hover_area_id_ != 0 || hover_area_edge_ != -1) {
+          hover_area_id_ = 0;
+          hover_area_edge_ = -1;
+          need_update = true;
+        }
+        if (hover_pin_.valid) {
+          hover_pin_ = PinHit{};
+          need_update = true;
+        }
+        if (need_update) {
+          update();
+        }
+        setCursor(close_hov
+                      ? Qt::PointingHandCursor
+                      : (HudHeaderRect(hud_rect).contains(pos)
+                             ? Qt::OpenHandCursor
+                             : Qt::ArrowCursor));
+        return;
+      }
+    }
+    if (hud_close_hovered_) {
+      hud_close_hovered_ = false;
+      update();
+    }
     if (ShouldShowMinimap()) {
       const QRectF map_rect = MinimapRect();
       if (map_rect.contains(pos)) {

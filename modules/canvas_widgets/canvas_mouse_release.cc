@@ -153,6 +153,12 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
     }
     return;
   }
+  if (drag_kind_ == DragKind::kHudDrag && event->button() == Qt::LeftButton) {
+    drag_kind_ = DragKind::kNone;
+    UpdateIdleCursor(event->pos(), event->modifiers());
+    update();
+    return;
+  }
   if (drag_kind_ == DragKind::kPan) {
     if (event->button() == pan_button_) {
       drag_kind_ = DragKind::kNone;
@@ -550,7 +556,8 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
 }
 
 void CanvasWidget::mouseDoubleClickEvent(QMouseEvent* event) {
-  if (ShouldShowMinimap() && MinimapRect().contains(event->pos())) {
+  if ((hud_visible_ && HudRect().contains(event->pos())) ||
+      (ShouldShowMinimap() && MinimapRect().contains(event->pos()))) {
     event->accept();
     return;
   }

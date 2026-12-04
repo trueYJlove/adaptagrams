@@ -124,6 +124,7 @@ enum class DragKind {
   kMoveVertex,
   kReattachEndpoint,
   kMinimapPan,
+  kHudDrag,
   kResizeBlock,
   kRightPress,
   kMoveArea,

@@ -39,6 +39,7 @@ void CanvasWidget::focusOutEvent(QFocusEvent* event) {
   space_gesture_consumed_ = false;
   minimap_visible_ = false;
   minimap_close_hovered_ = false;
+  hud_close_hovered_ = false;
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
   pan_button_ = Qt::NoButton;
   setCursor(Qt::ArrowCursor);
@@ -47,8 +48,16 @@ void CanvasWidget::focusOutEvent(QFocusEvent* event) {
 }
 
 void CanvasWidget::leaveEvent(QEvent* event) {
+  bool need_update = false;
   if (minimap_close_hovered_) {
     minimap_close_hovered_ = false;
+    need_update = true;
+  }
+  if (hud_close_hovered_) {
+    hud_close_hovered_ = false;
+    need_update = true;
+  }
+  if (need_update) {
     update();
   }
   QWidget::leaveEvent(event);
@@ -179,7 +188,8 @@ void CanvasWidget::dropEvent(QDropEvent* event) {
 }
 
 void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
-  if (ShouldShowMinimap() && MinimapRect().contains(event->pos())) {
+  if ((hud_visible_ && HudRect().contains(event->pos())) ||
+      (ShouldShowMinimap() && MinimapRect().contains(event->pos()))) {
     event->accept();
     return;
   }

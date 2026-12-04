@@ -696,58 +696,198 @@ void CanvasWidget::RebuildMinimapCache(const QRectF& map_rect) {
   ++minimap_cache_rebuild_count_;
 }
 
+QRectF CanvasWidget::HudRect() const {
+  const double hud_w = std::min(368.0, std::max(260.0, width() - 24.0));
+  const double hud_h = 160.0;
+  const double max_x = std::max(12.0, width() - hud_w - 12.0);
+  const double max_y = std::max(12.0, height() - hud_h - 12.0);
+  if (hud_has_custom_pos_) {
+    const double x = std::clamp(hud_pos_.x(), 12.0, max_x);
+    const double y = std::clamp(hud_pos_.y(), 12.0, max_y);
+    return QRectF(x, y, hud_w, hud_h);
+  }
+  return QRectF(max_x, 12.0, hud_w, hud_h);
+}
+
+QRectF CanvasWidget::HudHeaderRect(const QRectF& hud_rect) const {
+  return QRectF(hud_rect.left(), hud_rect.top(), hud_rect.width(), 28.0);
+}
+
+QRectF CanvasWidget::HudCloseRect(const QRectF& hud_rect) const {
+  return QRectF(hud_rect.right() - 24.0, hud_rect.top() + 5.0, 18.0, 18.0);
+}
+
 void CanvasWidget::DrawHud(QPainter* painter) {
   painter->save();
   painter->setRenderHint(QPainter::Antialiasing, true);
 
-  const double hud_x = std::max(12.0, width() - 432.0);
-  const QRectF hud_rect(hud_x, 12.0, 420.0, 152.0);
-  painter->setPen(QPen(QColor(45, 58, 76, 180), 1.0));
-  painter->setBrush(QColor(18, 24, 34, 210));
-  painter->drawRoundedRect(hud_rect, 8.0, 8.0);
+  const QRectF hud_rect = HudRect();
+  const double header_h = 28.0;
 
-  QFont f(QStringLiteral("Consolas"), 9);
-  if (!f.exactMatch()) {
-    f = QFont(QStringLiteral("Monospace"), 9);
+  // Soft elevation shadow matching HintsPanelWidget / Minimap cards.
+  painter->setPen(Qt::NoPen);
+  painter->setBrush(QColor(15, 23, 42, 16));
+  painter->drawRoundedRect(hud_rect.translated(0.0, 2.0), 7.0, 7.0);
+
+  // Light Slate/White card surface.
+  painter->setPen(QPen(QColor(203, 213, 225, 235), 1.0));
+  painter->setBrush(QColor(255, 255, 255, 244));
+  painter->drawRoundedRect(hud_rect, 7.0, 7.0);
+
+  const std::size_t valid_count =
+      status_counts_[static_cast<std::size_t>(localroute::Status::kValid)];
+  const std::size_t pending_count =
+      status_counts_[static_cast<std::size_t>(localroute::Status::kPending)];
+  const std::size_t fallback_count =
+      status_counts_[static_cast<std::size_t>(
+          localroute::Status::kDisplayOnly)] +
+      status_counts_[static_cast<std::size_t>(localroute::Status::kFailed)];
+
+  // Subtle header strip clipped to the card's rounded top corners.
+  painter->save();
+  QPainterPath card_clip;
+  card_clip.addRoundedRect(hud_rect.adjusted(0.5, 0.5, -0.5, -0.5), 6.5, 6.5);
+  painter->setClipPath(card_clip);
+  const QRectF header_rect(hud_rect.left(), hud_rect.top(), hud_rect.width(),
+                           header_h);
+  painter->setPen(Qt::NoPen);
+  painter->setBrush(QColor(248, 250, 252, 248));
+  painter->drawRect(header_rect);
+  painter->setPen(QPen(QColor(226, 232, 240), 1.0));
+  painter->drawLine(QPointF(hud_rect.left(), hud_rect.top() + header_h),
+                    QPointF(hud_rect.right(), hud_rect.top() + header_h));
+  painter->restore();
+
+  // Header status indicator dot.
+  QColor dot_color(0, 114, 189);
+  if (pending_count > 0) {
+    dot_color = QColor(217, 119, 6);
+  } else if (fallback_count > 0) {
+    dot_color = QColor(220, 38, 38);
   }
-  painter->setFont(f);
-  painter->setPen(QColor(235, 242, 250));
+  painter->setPen(Qt::NoPen);
+  painter->setBrush(dot_color);
+  painter->drawEllipse(QPointF(hud_rect.left() + 13.0, hud_rect.top() + 14.0),
+                       3.0, 3.0);
 
-  const char* mode_str = (mode_ == RouteMode::kAsync) ? "Async" : "Sync";
+  // Header title.
+  QFont ui_font(QStringLiteral("Segoe UI"), 9);
+  ui_font.setPointSizeF(8.5);
+  ui_font.setWeight(QFont::DemiBold);
+  painter->setFont(ui_font);
+  painter->setPen(QColor(30, 41, 59));
+  painter->drawText(
+      QRectF(hud_rect.left() + 21.0, hud_rect.top(), hud_rect.width() - 102.0,
+             header_h),
+      Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("调试诊断 (HUD)"));
+
+  // Header route-mode pill badge.
+  const QString mode_str = (mode_ == RouteMode::kAsync)
+                               ? QStringLiteral("Async")
+                               : QStringLiteral("Sync");
+  const QRectF mode_pill(hud_rect.right() - 76.0, hud_rect.top() + 6.0, 46.0,
+                         16.0);
+  painter->setPen(QPen(QColor(147, 197, 253), 1.0));
+  painter->setBrush(QColor(239, 246, 255));
+  painter->drawRoundedRect(mode_pill, 4.0, 4.0);
+  QFont badge_font = ui_font;
+  badge_font.setPointSizeF(7.8);
+  painter->setFont(badge_font);
+  painter->setPen(QColor(29, 78, 216));
+  painter->drawText(mode_pill, Qt::AlignCenter, mode_str);
+
+  // Header close ('x') button matching MinimapCloseRect styling.
+  const QRectF close_r = HudCloseRect(hud_rect);
+  const QPointF cursor_local = mapFromGlobal(QCursor::pos());
+  if (hud_close_hovered_ || close_r.contains(cursor_local)) {
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(QColor(226, 232, 240, 220));
+    painter->drawRoundedRect(close_r, 3.0, 3.0);
+  }
+  painter->setPen(
+      QPen(QColor(100, 116, 139), 1.4, Qt::SolidLine, Qt::RoundCap));
+  const QRectF xr = close_r.adjusted(5.0, 5.0, -5.0, -5.0);
+  painter->drawLine(xr.topLeft(), xr.bottomRight());
+  painter->drawLine(xr.topRight(), xr.bottomLeft());
+
+  // 2-column key-value body rows.
+  QFont label_font(QStringLiteral("Segoe UI"), 9);
+  label_font.setPointSizeF(8.5);
+  label_font.setWeight(QFont::Medium);
+
+  QFont val_font(QStringLiteral("Consolas"), 9);
+  if (!val_font.exactMatch()) {
+    val_font = QFont(QStringLiteral("Monospace"), 9);
+  }
+  val_font.setPointSizeF(8.5);
+
   const char* nudge_str = channel_nudging_ ? "ON" : "OFF";
   const int zoom_pct = static_cast<int>(std::lround(zoom_ * 100.0));
-  const QString lines[6] = {
-      QString("Scale       : %1 blocks / %2 conns")
-          .arg(current_block_count_)
-          .arg(current_conn_count_),
-      QString("Mode        : %1 | Nudge: %2").arg(mode_str).arg(nudge_str),
-      QString("FPS / Zoom  : %1 fps | %2% (%3x)")
-          .arg(current_fps_, 0, 'f', 1)
-          .arg(zoom_pct)
-          .arg(zoom_, 0, 'f', 2),
-      QString("Route Time  : %1 ms (P99: %2 ms)")
-          .arg(route_time_ms_, 0, 'f', 3)
-          .arg(RouteP99Ms(), 0, 'f', 3),
-      QString("Paint Time  : %1 ms (Vis: %2 blks / %3 conns)")
-          .arg(paint_time_ms_, 0, 'f', 3)
-          .arg(visible_block_count_)
-          .arg(visible_conn_count_),
-      QString("Route Status: Valid %1 | Pending %2 | Display %3")
-          .arg(status_counts_[static_cast<std::size_t>(
-              localroute::Status::kValid)])
-          .arg(status_counts_[static_cast<std::size_t>(
-              localroute::Status::kPending)])
-          .arg(status_counts_[static_cast<std::size_t>(
-                   localroute::Status::kDisplayOnly)] +
-               status_counts_[static_cast<std::size_t>(
-                   localroute::Status::kFailed)]),
+  struct HudRow {
+    QString label;
+    QString value;
+    QColor value_color;
+  };
+  QColor status_val_color(15, 23, 42);
+  if (pending_count > 0) {
+    status_val_color = QColor(180, 83, 9);
+  } else if (fallback_count > 0) {
+    status_val_color = QColor(185, 28, 28);
+  } else if (valid_count > 0) {
+    status_val_color = QColor(21, 128, 61);
+  }
+  const HudRow rows[6] = {
+      {QStringLiteral("规模"),
+       QString("%1 blocks / %2 conns")
+           .arg(current_block_count_)
+           .arg(current_conn_count_),
+       QColor(15, 23, 42)},
+      {QStringLiteral("路由模式"),
+       QString("%1 | 分轨 %2").arg(mode_str).arg(nudge_str),
+       QColor(15, 23, 42)},
+      {QStringLiteral("帧率 / 缩放"),
+       QString("%1 fps | %2% (%3x)")
+           .arg(current_fps_, 0, 'f', 1)
+           .arg(zoom_pct)
+           .arg(zoom_, 0, 'f', 2),
+       QColor(15, 23, 42)},
+      {QStringLiteral("布线耗时"),
+       QString("%1 ms (P99 %2 ms)")
+           .arg(route_time_ms_, 0, 'f', 3)
+           .arg(RouteP99Ms(), 0, 'f', 3),
+       QColor(15, 23, 42)},
+      {QStringLiteral("绘制耗时"),
+       QString("%1 ms (可见 %2 / %3)")
+           .arg(paint_time_ms_, 0, 'f', 3)
+           .arg(visible_block_count_)
+           .arg(visible_conn_count_),
+       QColor(15, 23, 42)},
+      {QStringLiteral("连线状态"),
+       QString("Valid %1 | Pending %2 | Display %3")
+           .arg(valid_count)
+           .arg(pending_count)
+           .arg(fallback_count),
+       status_val_color},
   };
 
-  int y = 34;
-  const int text_x = static_cast<int>(hud_rect.left()) + 12;
-  for (const QString& line : lines) {
-    painter->drawText(text_x, y, line);
-    y += 22;
+  painter->setClipRect(hud_rect.adjusted(10.0, header_h + 1.0, -10.0, -6.0));
+  const double row_h = 20.0;
+  const double label_x = hud_rect.left() + 12.0;
+  const double label_w = 82.0;
+  const double val_x = hud_rect.left() + 96.0;
+  const double val_w = std::max(40.0, hud_rect.right() - 12.0 - val_x);
+  double row_y = hud_rect.top() + header_h + 6.0;
+  for (const HudRow& row : rows) {
+    painter->setFont(label_font);
+    painter->setPen(QColor(100, 116, 139));
+    painter->drawText(QRectF(label_x, row_y, label_w, row_h),
+                      Qt::AlignLeft | Qt::AlignVCenter, row.label);
+
+    painter->setFont(val_font);
+    painter->setPen(row.value_color);
+    painter->drawText(QRectF(val_x, row_y, val_w, row_h),
+                      Qt::AlignLeft | Qt::AlignVCenter, row.value);
+    row_y += row_h;
   }
   painter->restore();
 }

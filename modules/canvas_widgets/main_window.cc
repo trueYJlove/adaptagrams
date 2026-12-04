@@ -292,6 +292,7 @@ MainWindow::MainWindow(int initial_scale,
   act_modern_theme_->setChecked(root_canvas_->modern_theme_enabled());
   act_hud_ = debug_menu->addAction("显示性能诊断 HUD");
   act_hud_->setCheckable(true);
+  act_hud_->setChecked(root_canvas_->hud_visible());
   debug_menu->addSeparator();
   QAction* act_timing_legend =
       debug_menu->addAction("Timing Legend (Ctrl+J)...");
@@ -719,6 +720,7 @@ void MainWindow::UpdateStatusSummary() {
                 c->minimap_mode() == canvas::core::MinimapMode::kAlways);
   sync_mode_act(act_minimap_off_,
                 c->minimap_mode() == canvas::core::MinimapMode::kOff);
+  sync_mode_act(act_hud_, c->hud_visible());
   const int zoom_pct = static_cast<int>(std::lround(c->zoom() * 100.0));
   if (zoom_label_ && zoom_pct != last_zoom_pct_) {
     last_zoom_pct_ = zoom_pct;

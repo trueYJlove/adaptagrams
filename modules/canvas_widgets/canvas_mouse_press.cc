@@ -34,6 +34,10 @@ using namespace canvas_geometry;
 
 void CanvasWidget::wheelEvent(QWheelEvent* event) {
   CancelCameraAnimation();
+  if (hud_visible_ && HudRect().contains(event->pos())) {
+    event->accept();
+    return;
+  }
   const QPoint angle = event->angleDelta();
   const QPoint pixels = event->pixelDelta();
   const bool shift = event->modifiers() & Qt::ShiftModifier;
@@ -100,6 +104,17 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
                                     const PinHit* pre_pin,
                                     localroute::Id pre_area,
                                     localroute::Id pre_dyn_plus) {
+  if (hud_visible_) {
+    const QRectF hud_rect = HudRect();
+    if (hud_rect.contains(pos)) {
+      setCursor(HudCloseRect(hud_rect).contains(pos)
+                    ? Qt::PointingHandCursor
+                    : (HudHeaderRect(hud_rect).contains(pos)
+                           ? Qt::OpenHandCursor
+                           : Qt::ArrowCursor));
+      return;
+    }
+  }
   if (ShouldShowMinimap()) {
     const QRectF map_rect = MinimapRect();
     if (map_rect.contains(pos)) {
@@ -202,6 +217,35 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   shift_disconnected_conns_.clear();
   shift_signal_visuals_.clear();
   shift_dangling_signals_.clear();
+
+  // Layer 5 priority: Diagnostics HUD (close button, header drag, full-card shield).
+  if (hud_visible_) {
+    const QRectF hud_rect = HudRect();
+    if (hud_rect.contains(event->pos())) {
+      if (event->button() == Qt::LeftButton) {
+        if (HudCloseRect(hud_rect).contains(event->pos())) {
+          space_gesture_consumed_ = true;
+          space_hold_timer_.stop();
+          SetHudVisible(false);
+          event->accept();
+          return;
+        }
+        if (HudHeaderRect(hud_rect).contains(event->pos())) {
+          drag_kind_ = DragKind::kHudDrag;
+          hud_drag_grab_offset_ = QPointF(event->pos()) - hud_rect.topLeft();
+          hud_drag_start_pos_ = hud_rect.topLeft();
+          hud_drag_had_custom_pos_ = hud_has_custom_pos_;
+          space_gesture_consumed_ = true;
+          space_hold_timer_.stop();
+          setCursor(Qt::ClosedHandCursor);
+          event->accept();
+          return;
+        }
+      }
+      event->accept();
+      return;
+    }
+  }
 
   // Layer 5 priority: Minimap close button & click/drag pan (blocks all buttons).
   if (ShouldShowMinimap()) {

@@ -3648,6 +3648,91 @@ int main(int argc, char* argv[]) {
           "Three-phase & isolation Redo must leave all wires kValid");
     }
 
+    // Diagnostics HUD: open by default, modern light Slate/White UI styling, closeable.
+    {
+      MainWindow hud_win(0);
+      hud_win.show();
+      QApplication::processEvents();
+      CanvasWidget* hc = hud_win.canvas_widget();
+      require(hc && hc->hud_visible(),
+              "Diagnostics HUD must be open by default on startup");
+      const QImage img = hc->grab().toImage();
+      const qreal dpr = img.devicePixelRatio();
+      const QRectF hr = hc->hud_rect();
+      const int bx =
+          std::clamp(static_cast<int>(std::lround((hr.left() + 8.0) * dpr)), 0,
+                     img.width() - 1);
+      const int by =
+          std::clamp(static_cast<int>(std::lround((hr.bottom() - 6.0) * dpr)), 0,
+                     img.height() - 1);
+      const QColor card_bg = img.pixelColor(bx, by);
+      require(card_bg.red() > 220 && card_bg.green() > 220 &&
+                  card_bg.blue() > 220,
+              "Diagnostics HUD must render with light Slate/White card styling");
+      const int hx =
+          std::clamp(static_cast<int>(std::lround((hr.right() - 100.0) * dpr)),
+                     0, img.width() - 1);
+      const int hy =
+          std::clamp(static_cast<int>(std::lround((hr.top() + 3.0) * dpr)), 0,
+                     img.height() - 1);
+      const QColor hdr_bg = img.pixelColor(hx, hy);
+      require(hdr_bg.red() > 230 && hdr_bg.green() > 235 &&
+                  hdr_bg.blue() > 240,
+              "Diagnostics HUD header must render light Slate-50 background");
+      const QPointF close_pt = hc->hud_close_rect().center();
+      hc->StepSmokeMousePress(hc->StepSmokeScreenToWorld(close_pt),
+                              Qt::LeftButton);
+      hc->StepSmokeMouseRelease(hc->StepSmokeScreenToWorld(close_pt),
+                                Qt::LeftButton);
+      QApplication::processEvents();
+      require(!hc->hud_visible(),
+              "Clicking HUD header close button must hide diagnostics HUD");
+      hc->SetHudVisible(true);
+      require(hc->hud_visible(),
+              "SetHudVisible(true) must re-open diagnostics HUD");
+
+      // Dragging HUD title bar moves HUD cleanly without leaking to canvas pan
+      // or triggering top-edge auto-scroll.
+      const QPointF pan_before = hc->pan_offset();
+      const double zoom_before = hc->zoom();
+      const QRectF hdr = hc->hud_header_rect();
+      const QPointF drag_start(hdr.left() + 60.0, hdr.top() + 14.0);
+      const QPointF drag_end = drag_start + QPointF(-80.0, 60.0);
+      hc->StepSmokeMousePress(hc->StepSmokeScreenToWorld(drag_start),
+                              Qt::LeftButton);
+      hc->StepSmokeMouseMove(hc->StepSmokeScreenToWorld(drag_end));
+      hc->StepSmokeEdgeScrollTick();
+      hc->StepSmokeMouseRelease(hc->StepSmokeScreenToWorld(drag_end),
+                                Qt::LeftButton);
+      QApplication::processEvents();
+      const QRectF hr_after_drag = hc->hud_rect();
+      require((hc->pan_offset() - pan_before).manhattanLength() < 1e-6,
+              "Dragging HUD header must NOT pan canvas or trigger edge auto-scroll");
+      require(hr_after_drag.left() < hr.left() - 50.0 &&
+                  hr_after_drag.top() > hr.top() + 40.0,
+              "Dragging HUD header must reposition HUD card");
+
+      // Clicking & sliding inside HUD body and wheel scrolling over HUD must
+      // also be completely shielded from canvas pan/zoom/edge auto-scroll.
+      const QPointF body_start(hr_after_drag.left() + 40.0,
+                               hr_after_drag.bottom() - 20.0);
+      const QPointF body_end = body_start + QPointF(60.0, 50.0);
+      hc->StepSmokeMousePress(hc->StepSmokeScreenToWorld(body_start),
+                              Qt::LeftButton);
+      hc->StepSmokeMouseMove(hc->StepSmokeScreenToWorld(body_end));
+      hc->StepSmokeEdgeScrollTick();
+      hc->StepSmokeMouseRelease(hc->StepSmokeScreenToWorld(body_end),
+                                Qt::LeftButton);
+      hc->StepSmokeWheel(hr_after_drag.center(), 120);
+      QApplication::processEvents();
+      require((hc->pan_offset() - pan_before).manhattanLength() < 1e-6 &&
+                  std::abs(hc->zoom() - zoom_before) < 1e-9,
+              "Mouse/wheel events over HUD must NOT pan/zoom canvas");
+      require((hc->hud_rect().topLeft() - hr_after_drag.topLeft())
+                      .manhattanLength() < 1e-6,
+              "Dragging HUD body must leave HUD position unchanged");
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "

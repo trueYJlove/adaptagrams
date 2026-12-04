@@ -101,6 +101,7 @@ void MainWindow::BuildMenuBar() {
   dbg_menu->addAction(act_sim_);
   dbg_menu->addAction(act_domains_);
   dbg_menu->addAction(act_sample_txt_);
+  dbg_menu->addAction(act_hud_);
   dbg_menu->addSeparator();
   dbg_menu->addAction(QStringLiteral("Timing Legend (Ctrl+J)..."), [this]() {
     active_canvas()->OpenTimingLegendDialog();
