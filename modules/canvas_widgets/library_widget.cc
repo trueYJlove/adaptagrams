@@ -78,6 +78,7 @@ bool IsValidBlockShapeValue(quint32 raw) {
     case BlockShape::kOutBusElement:
     case BlockShape::kGoto:
     case BlockShape::kFrom:
+    case BlockShape::kBusbar:
       return true;
   }
   return false;

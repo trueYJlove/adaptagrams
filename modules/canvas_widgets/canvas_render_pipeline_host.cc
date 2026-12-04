@@ -9,6 +9,7 @@
 #include <cmath>
 #include <utility>
 
+#include "canvas/render/block_symbol_painter.h"
 #include "canvas/render/render_passes.h"
 #include "canvas_geometry.h"
 #include "canvas_render_helpers.h"
@@ -73,6 +74,9 @@ void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
       painter->restore();
       break;
     }
+    case BlockShape::kBusbar:
+      canvas::render::DrawBusbarShape(*painter, rect, visual, theme);
+      break;
     case BlockShape::kModelReference: {
       painter->drawRect(rect);
       const QRectF inner = rect.adjusted(3.0, 3.0, -3.0, -3.0);
@@ -124,7 +128,7 @@ void DrawOrientedBlockShape(QPainter* painter, BlockShape shape,
     const QRectF target =
         (crisp_1px && shape != BlockShape::kGainTriangle &&
          shape != BlockShape::kSumCircle && shape != BlockShape::kPill &&
-         shape != BlockShape::kNarrowBar)
+         shape != BlockShape::kNarrowBar && shape != BlockShape::kBusbar)
             ? CrispRect(rect)
             : rect;
     DrawBlockShape(painter, shape, target, visual, theme);

@@ -28,6 +28,10 @@ enum class ElectricalRole {
   kThreePhaseBundle,  // Three-phase component (A/B/C order-preserving)
   kSensor,            // Voltage/current sensor
   kLoad,              // Terminal load element
+  kBusbar,            // Explicit linear busbar (resizable + sliding pins)
+  kTransmissionLine,  // Series transmission line / feeder segment
+  kBreakerSwitch,     // Circuit breaker / disconnector / bay switch
+  kFaultBranch,       // Shunt fault or grounding branch
 };
 
 struct BlockLayoutHint {
@@ -58,6 +62,15 @@ struct BlockLayoutHint {
   std::uint8_t allowed_orientations_mask =
       0x01;  // bit[0..3]=0/90/180/270, bit[4..7]=flipped+0/90/180/270
   bool orientation_locked = false;
+
+  // Busbar / Power-Grid SLD extensions (Phase S0-S3).
+  bool is_busbar = false;
+  bool allow_busbar_resize = true;
+  bool allow_busbar_pin_slide = true;
+  double min_busbar_span = 56.0;
+  double busbar_pin_spacing = 24.0;
+  double voltage_level_kv = 0.0;
+  Id substation_group_id = 0;
 };
 
 struct EdgeLayoutHint {
@@ -109,6 +122,12 @@ struct LayoutConfig {
   bool auto_rotate_physical_components = false;
   std::size_t rail_fanout_threshold = 6;
   std::size_t ladder_max_blocks = 120;
+
+  // Busbar / Power-Grid SLD extensions (Phase S0-S3).
+  bool enable_busbar_sld_layout = true;
+  std::size_t sld_exact_grid_max_buses = 80;
+  double sld_busbar_end_margin = 16.0;
+  double sld_busbar_pin_spacing = 24.0;
 };
 
 struct LayoutQualityMetrics {

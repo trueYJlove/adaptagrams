@@ -440,6 +440,7 @@ class CanvasWidget : public QWidget {
   using SplitTargetPreview = canvas_widget_detail::SplitTargetPreview;
   using PreconnectPreview = canvas_widget_detail::PreconnectPreview;
   using BranchTargetHit = canvas_widget_detail::BranchTargetHit;
+  using BusbarAttachTarget = canvas_widget_detail::BusbarAttachTarget;
   using ContentPreviewEntry = canvas_widget_detail::ContentPreviewEntry;
 
   void HandleMousePressPrimaryCanvas(QMouseEvent* event);
@@ -545,6 +546,9 @@ class CanvasWidget : public QWidget {
                             double* out_fraction) const;
   bool HitTestMultiInputDynamicEdge(const QPointF& screen_pos,
                                     localroute::Id* out_block_id) const;
+  bool IsBusbarBlock(localroute::Id block_id) const;
+  BusbarAttachTarget HitTestBusbarAttachTarget(const QPointF& screen_pos,
+                                               const PinHit& wire_src) const;
   localroute::Id HitTestAreaGrip(const QPointF& screen_pos,
                                  int* out_edge = nullptr) const;
   localroute::Id HitTestAnnotation(const QPointF& world_pos,
@@ -569,6 +573,9 @@ class CanvasWidget : public QWidget {
   bool ArePinsCompatible(const PinHit& a, const PinHit& b) const;
   std::vector<PinHit> CollectCompatiblePortTargets(const PinHit& source) const;
   BranchTargetHit FindBranchWireTarget(const QPointF& screen_pos) const;
+  localroute::Id ConnectPinToBusbarDynamicPort(localroute::Id src_block,
+                                               localroute::Id src_pin,
+                                               const BusbarAttachTarget& target);
   void StartPortClickConnect(const PinHit& pin);
   void CancelPortClickConnect();
   bool TryAutoConnectBlocks(localroute::Id target_block_id);
@@ -918,6 +925,7 @@ class CanvasWidget : public QWidget {
   bool click_connect_active_ = false;
   std::vector<PinHit> compatible_port_targets_;
   BranchTargetHit hover_branch_target_;
+  BusbarAttachTarget hover_busbar_target_;
   localroute::Id dynamic_plus_block_id_ = 0;
   localroute::Id move_port_block_id_ = 0;
   localroute::Id move_port_pin_id_ = 0;

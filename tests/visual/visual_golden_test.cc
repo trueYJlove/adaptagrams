@@ -693,6 +693,66 @@ int main(int argc, char* argv[]) {
               "Distinct-net wire crossing must not draw solder dot");
     }
 
+    // 12) Phase S0: Electrical / Power Grid 2x icon rendering & Busbar H/V + kV tint.
+    {
+      const auto& reg = canvas::core::BlockRegistry::Default();
+      constexpr const char* kPowerIds[7] = {
+          "builtin.power.busbar",
+          "builtin.power.sync_generator",
+          "builtin.power.load",
+          "builtin.power.transmission_line",
+          "builtin.power.two_winding_xfmr",
+          "builtin.power.circuit_breaker",
+          "builtin.power.three_phase_fault",
+      };
+      for (const char* tid : kPowerIds) {
+        const auto* d = reg.FindByTypeId(tid);
+        Require(d != nullptr, "Missing Power Grid descriptor in visual test");
+        const QImage icon =
+            canvas::render::RenderBlockDescriptorIconImage(*d, 56, 36, 2.0);
+        Require(icon.width() == 112 && icon.height() == 72,
+                "Power Grid 2x icon must render at 112x72");
+        int non_empty_pixels = 0;
+        for (int y = 0; y < icon.height(); ++y) {
+          for (int x = 0; x < icon.width(); ++x) {
+            if (icon.pixelColor(x, y).alpha() > 20) {
+              ++non_empty_pixels;
+            }
+          }
+        }
+        Require(non_empty_pixels >= 25,
+                "Power Grid 2x icon must contain visible non-empty vector pixels");
+      }
+
+      canvas::render::RenderPipeline pipeline;
+      pipeline.AddDefaultPasses();
+      std::unordered_map<localroute::Id, localroute::Block> blocks;
+      blocks[1] = {1, {20.0, 50.0, 140.0, 56.0}, {}};
+      blocks[2] = {2, {180.0, 20.0, 186.0, 140.0}, {}};
+      canvas::core::CanvasModel model;
+      auto& bh = model.EnsureBlock(1, "BusH");
+      bh.kind = canvas::core::BlockKind::kBusbar;
+      bh.shape = canvas::core::BlockShape::kBusbar;
+      bh.domain = canvas::core::PhysicalDomain::kElectrical;
+      auto& bv = model.EnsureBlock(2, "BusV500");
+      bv.kind = canvas::core::BlockKind::kBusbar;
+      bv.shape = canvas::core::BlockShape::kBusbar;
+      bv.domain = canvas::core::PhysicalDomain::kElectrical;
+      bv.quarter_turns = 1;
+      bv.voltage_level_kv = 500.0;
+
+      canvas::render::RenderSceneSnapshot scene;
+      scene.blocks = &blocks;
+      scene.model = &model;
+      const QImage img = pipeline.RenderToImage(scene, 240, 180, 1.0);
+      const QColor h_mid = img.pixelColor(80, 53);
+      Require(h_mid.red() < 40 && h_mid.green() < 45 && h_mid.blue() < 65,
+              "Default horizontal busbar must draw deep slate 4.5px bar");
+      const QColor v_mid = img.pixelColor(183, 80);
+      Require(v_mid.red() > 150 && v_mid.green() < 60 && v_mid.blue() < 60,
+              "500kV vertical busbar must draw voltage-coded crimson vertical bar");
+    }
+
     std::cout << "VISUAL_GOLDEN_TESTS_PASS" << std::endl;
     return 0;
   } catch (const std::exception& e) {

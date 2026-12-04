@@ -406,6 +406,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
   if (drag_kind_ == DragKind::kWiring) {
     drag_current_world_ = ScreenToWorld(pos);
     hover_branch_target_ = BranchTargetHit{};
+    hover_busbar_target_ = BusbarAttachTarget{};
     dynamic_plus_block_id_ = 0;
 
     const PinHit target =
@@ -417,6 +418,14 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       setCursor(Qt::CrossCursor);
     } else {
       hover_pin_ = PinHit{};
+      hover_busbar_target_ = HitTestBusbarAttachTarget(pos, wire_src_);
+      if (hover_busbar_target_.valid) {
+        drag_current_world_ = QPointF(hover_busbar_target_.world_pos.x,
+                                      hover_busbar_target_.world_pos.y);
+        setCursor(canvas_cursors::ArrowPlusBoxCursor());
+        update();
+        return;
+      }
       // Branch Gesture #3: reverse drag from an input port onto an existing
       // wire shows a solder-joint target preview.
       bool src_is_input = (wire_src_.pin_id == 0);

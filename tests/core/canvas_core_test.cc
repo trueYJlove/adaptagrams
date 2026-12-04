@@ -878,6 +878,127 @@ int main(int argc, char* argv[]) {
               "Stage 4 ModelSerializer fields failed round-trip");
     }
 
+    // 16) Phase S0: Electrical / Power Grid catalog, Busbar model & JSON round-trip.
+    {
+      const auto& reg = canvas::core::BlockRegistry::Default();
+      struct PowerGridExpect {
+        const char* type_id;
+        canvas::core::BlockKind kind;
+        canvas::core::BlockShape shape;
+        double w;
+        double h;
+        int lp;
+        int rp;
+        int tp;
+        int bp;
+      };
+      constexpr std::array<PowerGridExpect, 7> kPowerGrid = {{
+          {"builtin.power.busbar", canvas::core::BlockKind::kBusbar,
+           canvas::core::BlockShape::kBusbar, 120.0, 6.0, 0, 0, 0, 0},
+          {"builtin.power.sync_generator",
+           canvas::core::BlockKind::kPhysicalComponent,
+           canvas::core::BlockShape::kSumCircle, 40.0, 40.0, 0, 1, 0, 0},
+          {"builtin.power.load", canvas::core::BlockKind::kPhysicalComponent,
+           canvas::core::BlockShape::kStandardRect, 32.0, 36.0, 0, 0, 1, 0},
+          {"builtin.power.transmission_line",
+           canvas::core::BlockKind::kPhysicalComponent,
+           canvas::core::BlockShape::kStandardRect, 56.0, 14.0, 1, 1, 0, 0},
+          {"builtin.power.two_winding_xfmr",
+           canvas::core::BlockKind::kPhysicalComponent,
+           canvas::core::BlockShape::kStandardRect, 44.0, 44.0, 1, 1, 0, 0},
+          {"builtin.power.circuit_breaker",
+           canvas::core::BlockKind::kPhysicalComponent,
+           canvas::core::BlockShape::kStandardRect, 28.0, 28.0, 1, 1, 0, 0},
+          {"builtin.power.three_phase_fault",
+           canvas::core::BlockKind::kPhysicalComponent,
+           canvas::core::BlockShape::kStandardRect, 48.0, 36.0, 0, 0, 3, 0},
+      }};
+      for (const PowerGridExpect& ex : kPowerGrid) {
+        const auto* d = reg.FindByTypeId(ex.type_id);
+        Require(d && d->category == "Electrical / Power Grid" &&
+                    d->default_domain ==
+                        canvas::core::PhysicalDomain::kElectrical &&
+                    d->kind == ex.kind && d->shape == ex.shape &&
+                    std::abs(d->default_width - ex.w) < 1e-6 &&
+                    std::abs(d->default_height - ex.h) < 1e-6 &&
+                    d->default_left_pins == ex.lp &&
+                    d->default_right_pins == ex.rp &&
+                    d->default_top_pins == ex.tp &&
+                    d->default_bottom_pins == ex.bp,
+                "Power Grid block descriptor metadata mismatch");
+      }
+
+      canvas::core::SerializedProject s0_proj;
+      canvas::core::SerializedPage pg;
+      pg.page_id = 0;
+      pg.blocks.push_back({1, {0.0, 0.0, 120.0, 6.0}, {}});
+      auto& bus_vis = pg.model.EnsureBlock(1, "Bus7");
+      bus_vis.type_id = "builtin.power.busbar";
+      bus_vis.kind = canvas::core::BlockKind::kBusbar;
+      bus_vis.shape = canvas::core::BlockShape::kBusbar;
+      bus_vis.domain = canvas::core::PhysicalDomain::kElectrical;
+      bus_vis.voltage_level_kv = 220.0;
+      bus_vis.substation_group_id = 42;
+      bus_vis.busbar_auto_resize = false;
+      s0_proj.pages.push_back(std::move(pg));
+
+      const QByteArray bytes =
+          canvas::core::ModelSerializer::SerializeToBytes(s0_proj);
+      canvas::core::SerializedProject s0_loaded;
+      std::string err;
+      Require(canvas::core::ModelSerializer::DeserializeFromBytes(
+                  bytes, &s0_loaded, &err) &&
+                  s0_loaded.pages.size() == 1,
+              "Phase S0 ModelSerializer deserialize failed");
+      const auto* l_bus = s0_loaded.pages[0].model.FindBlock(1);
+      Require(l_bus && l_bus->kind == canvas::core::BlockKind::kBusbar &&
+                  l_bus->shape == canvas::core::BlockShape::kBusbar &&
+                  std::abs(l_bus->voltage_level_kv - 220.0) < 1e-6 &&
+                  l_bus->substation_group_id == 42 && !l_bus->busbar_auto_resize,
+              "Phase S0 busbar fields failed JSON round-trip");
+
+      // Legacy JSON without Phase S0 keys must load with safe defaults.
+      const QByteArray legacy_json =
+          "{\"schema_version\":1,\"pages\":[{\"page_id\":0,\"name\":\"M\","
+          "\"blocks\":[{\"id\":9,\"rect\":{\"l\":0,\"t\":0,\"r\":60,\"b\":40},"
+          "\"pins\":[],\"visual\":{\"name\":\"Legacy\",\"kind\":0,\"shape\":0}}],"
+          "\"conns\":[],\"routes\":[],\"annotations\":[],\"dangling_signals\":[]}]}";
+      canvas::core::SerializedProject legacy_loaded;
+      Require(canvas::core::ModelSerializer::DeserializeFromBytes(
+                  legacy_json, &legacy_loaded, &err),
+              "Legacy JSON missing Phase S0 fields must still load");
+      const auto* l_leg = legacy_loaded.pages[0].model.FindBlock(9);
+      Require(l_leg && l_leg->voltage_level_kv == 0.0 &&
+                  l_leg->substation_group_id == 0 && l_leg->busbar_auto_resize,
+              "Legacy JSON must default-initialize Phase S0 fields");
+
+      QTemporaryDir s0_cfg_dir;
+      Require(s0_cfg_dir.isValid(), "Phase S0 ConfigService dir failed");
+      canvas::core::ConfigService s0_svc;
+      canvas::core::InteractionConfig s0_ic;
+      s0_ic.auto_layout.enable_busbar_sld_layout = false;
+      s0_ic.auto_layout.sld_exact_grid_max_buses = 64;
+      s0_ic.auto_layout.sld_busbar_end_margin = 20.0;
+      s0_ic.auto_layout.sld_busbar_pin_spacing = 28.0;
+      s0_svc.SetInteraction(s0_ic);
+      const QString s0_ic_path =
+          s0_cfg_dir.filePath(QStringLiteral("InteractionConfig.json"));
+      Require(s0_svc.SaveInteractionFile(s0_ic_path),
+              "SaveInteractionFile for Phase S0 failed");
+      canvas::core::ConfigService s0_svc2;
+      Require(s0_svc2.LoadFromDirectory(s0_cfg_dir.path()) &&
+                  !s0_svc2.interaction().auto_layout.enable_busbar_sld_layout &&
+                  s0_svc2.interaction().auto_layout.sld_exact_grid_max_buses ==
+                      64 &&
+                  std::abs(s0_svc2.interaction()
+                               .auto_layout.sld_busbar_end_margin -
+                           20.0) < 1e-6 &&
+                  std::abs(s0_svc2.interaction()
+                               .auto_layout.sld_busbar_pin_spacing -
+                           28.0) < 1e-6,
+              "Phase S0 LayoutConfig fields must round-trip through JSON");
+    }
+
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;
     return 0;
   } catch (const std::exception& e) {

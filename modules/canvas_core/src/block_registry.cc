@@ -462,6 +462,68 @@ void BlockRegistry::RegisterBuiltinBlocks() {
        false, {}});
 
   RegisterDescriptor(
+      {"builtin.power.busbar", BlockKind::kBusbar, "Busbar",
+       "Electrical / Power Grid", "Electrical/Power Grid/Busbar",
+       "Explicit linear electrical busbar with single-axis resize and "
+       "dynamic sliding ports.",
+       BlockShape::kBusbar, "Bus", "", 120.0, 6.0, 0, 0, 0, 0,
+       PhysicalDomain::kElectrical, false, "", "", false, false, false, false,
+       {}});
+
+  RegisterDescriptor(
+      {"builtin.power.sync_generator", BlockKind::kPhysicalComponent,
+       "Sync Generator (SG)", "Electrical / Power Grid",
+       "Electrical/Power Grid/Sync Generator (SG)",
+       "Synchronous generator source for power-grid single-line diagrams.",
+       BlockShape::kSumCircle, "SG", "SG", 40.0, 40.0, 0, 1, 0, 0,
+       PhysicalDomain::kElectrical, false, "", "", false, false, false, false,
+       {}});
+
+  RegisterDescriptor(
+      {"builtin.power.load", BlockKind::kPhysicalComponent, "Power Load",
+       "Electrical / Power Grid", "Electrical/Power Grid/Power Load",
+       "Single-line diagram power load arrow with top conserving port.",
+       BlockShape::kStandardRect, "Load", "", 32.0, 36.0, 0, 0, 1, 0,
+       PhysicalDomain::kElectrical, false, "", "", false, false, false, false,
+       {}});
+
+  RegisterDescriptor(
+      {"builtin.power.transmission_line", BlockKind::kPhysicalComponent,
+       "Transmission Line", "Electrical / Power Grid",
+       "Electrical/Power Grid/Transmission Line",
+       "Series power transmission line / feeder segment.",
+       BlockShape::kStandardRect, "Line", "", 56.0, 14.0, 1, 1, 0, 0,
+       PhysicalDomain::kElectrical, false, "", "", false, false, false, false,
+       {}});
+
+  RegisterDescriptor(
+      {"builtin.power.two_winding_xfmr", BlockKind::kPhysicalComponent,
+       "Two-Winding Transformer", "Electrical / Power Grid",
+       "Electrical/Power Grid/Two-Winding Transformer",
+       "Two-winding power transformer with Y/Delta single-line symbol.",
+       BlockShape::kStandardRect, "T", "", 44.0, 44.0, 1, 1, 0, 0,
+       PhysicalDomain::kElectrical, false, "", "", false, false, false, false,
+       {}});
+
+  RegisterDescriptor(
+      {"builtin.power.circuit_breaker", BlockKind::kPhysicalComponent,
+       "Circuit Breaker", "Electrical / Power Grid",
+       "Electrical/Power Grid/Circuit Breaker",
+       "Power circuit breaker / bay switch with dual conserving ports.",
+       BlockShape::kStandardRect, "CB", "", 28.0, 28.0, 1, 1, 0, 0,
+       PhysicalDomain::kElectrical, false, "", "", false, false, false, false,
+       {}});
+
+  RegisterDescriptor(
+      {"builtin.power.three_phase_fault", BlockKind::kPhysicalComponent,
+       "Three-Phase Fault", "Electrical / Power Grid",
+       "Electrical/Power Grid/Three-Phase Fault",
+       "Three-phase shunt short-circuit fault branch module.",
+       BlockShape::kStandardRect, "Fault", "3\xCF\x86", 48.0, 36.0, 0, 0, 3, 0,
+       PhysicalDomain::kElectrical, false, "", "", false, false, false, false,
+       {}});
+
+  RegisterDescriptor(
       {"builtin.basic.obstacle", BlockKind::kObstacle, "Obstacle", "Basic",
        "Layout/Obstacle", "Routing obstacle block with zero ports.",
        BlockShape::kStandardRect, "Obstacle", "", 90.0, 60.0, 0, 0, 0, 0,

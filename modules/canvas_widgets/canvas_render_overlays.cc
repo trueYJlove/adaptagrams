@@ -125,8 +125,9 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
       drag_kind_ == DragKind::kReattachEndpoint) {
     painter->setRenderHint(QPainter::Antialiasing, true);
     const bool compat_ok =
+        hover_busbar_target_.valid ||
         !hover_pin_.valid || ArePinsCompatible(wire_src_, hover_pin_);
-    QColor col = hover_pin_.valid
+    QColor col = (hover_pin_.valid || hover_busbar_target_.valid)
                      ? (compat_ok ? QColor(0, 168, 107)
                                   : TokenColor(theme_config_.dangling_signal))
                      : TokenColor(theme_config_.port_preview);
@@ -147,6 +148,13 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
       painter->setBrush(TokenColor(theme_config_.reference));
       painter->drawEllipse(QPointF(hover_branch_target_.point.x,
                                    hover_branch_target_.point.y),
+                           4.5 * inv_zoom, 4.5 * inv_zoom);
+    }
+    if (hover_busbar_target_.valid) {
+      painter->setPen(QPen(Qt::white, 1.5 * inv_zoom));
+      painter->setBrush(QColor(0, 168, 107));
+      painter->drawEllipse(QPointF(hover_busbar_target_.world_pos.x,
+                                   hover_busbar_target_.world_pos.y),
                            4.5 * inv_zoom, 4.5 * inv_zoom);
     }
   }
@@ -178,20 +186,30 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
         drop_ghost_tmpl_.shape == BlockShape::kNarrowBar &&
         (drop_ghost_tmpl_.kind == BlockKind::kBusCreator ||
          drop_ghost_tmpl_.kind == BlockKind::kBusSelector);
+    const bool preserve_exact =
+        drop_ghost_tmpl_.shape == BlockShape::kBusbar ||
+        drop_ghost_tmpl_.kind == BlockKind::kBusbar ||
+        drop_ghost_tmpl_.type_id.startsWith(QStringLiteral("builtin.power."));
     double gw =
         drop_ghost_tmpl_.shape == BlockShape::kNarrowBar
             ? (theme_config_.mux_bar_world_width_px + (is_bus_bar ? 2.0 : 0.0))
-            : std::max(drop_ghost_tmpl_.width,
-                       std::max(drop_ghost_tmpl_.top_pins,
-                                drop_ghost_tmpl_.bottom_pins) *
-                               24.0 +
-                           20.0);
-    double gh = std::max(
-        drop_ghost_tmpl_.height,
-        std::max(drop_ghost_tmpl_.left_pins, drop_ghost_tmpl_.right_pins) *
-                20.0 +
-            16.0);
-    if (drop_ghost_tmpl_.shape == BlockShape::kSumCircle) {
+            : (preserve_exact
+                   ? drop_ghost_tmpl_.width
+                   : std::max(drop_ghost_tmpl_.width,
+                              std::max(drop_ghost_tmpl_.top_pins,
+                                       drop_ghost_tmpl_.bottom_pins) *
+                                      24.0 +
+                                  20.0));
+    double gh =
+        preserve_exact
+            ? drop_ghost_tmpl_.height
+            : std::max(
+                  drop_ghost_tmpl_.height,
+                  std::max(drop_ghost_tmpl_.left_pins,
+                           drop_ghost_tmpl_.right_pins) *
+                          20.0 +
+                      16.0);
+    if (drop_ghost_tmpl_.shape == BlockShape::kSumCircle && !preserve_exact) {
       const double side = std::max(gw, gh);
       gw = side;
       gh = side;
@@ -357,10 +375,28 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
       const double handle = interaction_config_.resize_handle_px;
       painter->setPen(QPen(TokenColor(theme_config_.reference), 1.2));
       painter->setBrush(Qt::white);
-      for (const QPointF& corner :
-           {r.topLeft(), r.topRight(), r.bottomLeft(), r.bottomRight()}) {
-        painter->drawRect(QRectF(corner.x() - handle * 0.5,
-                                 corner.y() - handle * 0.5, handle, handle));
+      if (IsBusbarBlock(handle_block)) {
+        const auto bit = all_blocks.find(handle_block);
+        const bool horiz =
+            bit == all_blocks.end() ||
+            (bit->second.rect.r - bit->second.rect.l) >=
+                (bit->second.rect.b - bit->second.rect.t);
+        const QPointF end_a =
+            horiz ? QPointF(r.left(), r.center().y())
+                  : QPointF(r.center().x(), r.top());
+        const QPointF end_b =
+            horiz ? QPointF(r.right(), r.center().y())
+                  : QPointF(r.center().x(), r.bottom());
+        for (const QPointF& ep : {end_a, end_b}) {
+          painter->drawRect(QRectF(ep.x() - handle * 0.5,
+                                   ep.y() - handle * 0.5, handle, handle));
+        }
+      } else {
+        for (const QPointF& corner :
+             {r.topLeft(), r.topRight(), r.bottomLeft(), r.bottomRight()}) {
+          painter->drawRect(QRectF(corner.x() - handle * 0.5,
+                                   corner.y() - handle * 0.5, handle, handle));
+        }
       }
     }
   }

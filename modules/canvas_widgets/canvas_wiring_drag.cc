@@ -130,6 +130,65 @@ CanvasWidget::BranchTargetHit CanvasWidget::FindBranchWireTarget(
   return best;
 }
 
+localroute::Id CanvasWidget::ConnectPinToBusbarDynamicPort(
+    localroute::Id src_block, localroute::Id src_pin,
+    const BusbarAttachTarget& target) {
+  const auto& view = ActiveView();
+  if (!target.valid || src_block == 0 || src_pin == 0 ||
+      src_block == target.block_id || !view.all_blocks().count(src_block) ||
+      !view.all_blocks().count(target.block_id) ||
+      !IsBusbarBlock(target.block_id)) {
+    return 0;
+  }
+
+  const localroute::Block bus_blk = view.block(target.block_id);
+  localroute::Id max_pid = 999;
+  for (const localroute::Pin& p : bus_blk.pins) {
+    max_pid = std::max(max_pid, p.id);
+  }
+  const localroute::Id new_pin_id = max_pid + 1;
+  std::vector<localroute::Pin> new_pins = bus_blk.pins;
+  new_pins.push_back(
+      {new_pin_id, target.norm_x, target.norm_y, target.dirs});
+
+  EditPayload port_cmd;
+  port_cmd.kind = EditPayload::Kind::kUpdatePins;
+  port_cmd.pin_block_id = target.block_id;
+  port_cmd.old_rect = bus_blk.rect;
+  port_cmd.new_rect = bus_blk.rect;
+  port_cmd.old_pins = bus_blk.pins;
+  port_cmd.new_pins = new_pins;
+  for (localroute::Id cid : view.adjacent_conns(target.block_id)) {
+    const auto rit = view.all_routes().find(cid);
+    if (rit != view.all_routes().end()) {
+      port_cmd.before_routes.emplace_back(cid, rit->second);
+    }
+  }
+
+  undo_stack_->beginMacro(QStringLiteral("Connect to Busbar"));
+  if (mode_ == RouteMode::kSync && sync_router_) {
+    (void)sync_router_->UpdateBlockPins(target.block_id, bus_blk.rect,
+                                        std::move(new_pins));
+    const auto ch = sync_router_->RerouteAffected({target.block_id});
+    UpdateRouteCacheForIds(ch);
+  } else if (mode_ == RouteMode::kAsync && async_router_) {
+    const auto ch = async_router_->UpdateBlockPins(target.block_id, bus_blk.rect,
+                                                   std::move(new_pins));
+    UpdateRouteCacheForIds(ch);
+  }
+  for (const auto& br : port_cmd.before_routes) {
+    const auto rit = ActiveView().all_routes().find(br.first);
+    if (rit != ActiveView().all_routes().end()) {
+      port_cmd.after_routes.emplace_back(br.first, rit->second);
+    }
+  }
+  PushEditPayload(std::move(port_cmd), QStringLiteral("Add Busbar Port"));
+  const localroute::Id conn_id =
+      AddWire(src_block, src_pin, target.block_id, new_pin_id);
+  undo_stack_->endMacro();
+  return conn_id;
+}
+
 void CanvasWidget::StartPortClickConnect(const PinHit& pin) {
   click_connect_active_ = true;
   click_connect_src_ = pin;

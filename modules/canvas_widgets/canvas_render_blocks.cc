@@ -122,9 +122,14 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     }
     const BlockShape shape =
         visual ? visual->shape : BlockShape::kStandardRect;
+    const bool is_busbar =
+        shape == BlockShape::kBusbar ||
+        (visual && visual->kind == BlockKind::kBusbar);
+    const bool borderless_power =
+        visual && canvas::render::IsBorderlessPowerGridSymbol(visual->type_id);
     const bool selected = selected_blocks_.count(id) != 0;
     const bool hovered = (id == hover_name_revealed_block_id_);
-    const bool is_obstacle = block.pins.empty();
+    const bool is_obstacle = block.pins.empty() && !is_busbar;
     const QRectF rect(block.rect.l, block.rect.t, block.rect.r - block.rect.l,
                       block.rect.b - block.rect.t);
 
@@ -161,7 +166,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
             : &connected_it->second;
     const bool is_phys_block =
         visual && (visual->domain != PhysicalDomain::kNone ||
-                   visual->kind == BlockKind::kPhysicalComponent);
+                   visual->kind == BlockKind::kPhysicalComponent || is_busbar);
     const bool physical_domain =
         compilation_visual_preview_enabled_ && is_phys_block;
     const bool multi_domain =
@@ -236,7 +241,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
 
     // 2) Subtle modern light-theme drop shadow (2-pass soft spread, LOD & theme gated).
     if (modern_theme_enabled_ && zoom_ >= theme_config_.shadow_lod_min_zoom &&
-        visual && visual->shadow_enabled && shape != BlockShape::kNarrowBar) {
+        visual && visual->shadow_enabled && shape != BlockShape::kNarrowBar &&
+        !is_busbar && !borderless_power) {
       painter->setPen(Qt::NoPen);
       const int base_alpha = visual->show_shadow_accent ? 36 : 16;
       painter->setBrush(QColor(0, 0, 0, base_alpha));
@@ -286,23 +292,52 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       DrawOrientedBlockShape(painter, shape, rect, visual, crisp_1px,
                              theme_config_);
       painter->restore();
-    } else {
+    } else if (!borderless_power) {
       painter->setPen(border_pen);
       painter->setBrush(fill_brush);
       DrawOrientedBlockShape(painter, shape, rect, visual, crisp_1px,
                              theme_config_);
     }
 
-    // 3b) Unconnected physical conserving ports: hollow square □ drawn on top
-    //     of block border unconditionally; disappears automatically when wired.
+    // 3b) Physical conserving ports: hollow square □ on unconnected non-busbar
+    //     ports; solid node dot + stem on connected busbar intersections.
     if (is_phys_block) {
-      painter->setRenderHint(QPainter::Antialiasing, false);
+      painter->setRenderHint(QPainter::Antialiasing, is_busbar);
       const double half = 3.0 * chev_scale;
       for (const localroute::Pin& pin : block.pins) {
         const bool connected =
             connected_pins &&
             std::find(connected_pins->begin(), connected_pins->end(), pin.id) !=
                 connected_pins->end();
+        const localroute::Point point = PinPos(block, pin.id);
+        const bool hot =
+            (hover_pin_.valid && hover_pin_.block_id == id &&
+             hover_pin_.pin_id == pin.id) ||
+            ((drag_kind_ == DragKind::kWiring || click_connect_active_) &&
+             wire_src_.block_id == id && wire_src_.pin_id == pin.id);
+        if (is_busbar) {
+          if (connected) {
+            const bool vert_bus = rect.height() > rect.width() + 1e-6;
+            const QPointF center_pt =
+                vert_bus ? QPointF(rect.center().x(), point.y)
+                         : QPointF(point.x, rect.center().y());
+            const QColor bus_col =
+                canvas::render::ResolveBusbarColor(visual, theme_config_);
+            QPen stem_pen(bus_col, 1.5, Qt::SolidLine, Qt::FlatCap);
+            stem_pen.setCosmetic(true);
+            painter->setPen(stem_pen);
+            painter->drawLine(QPointF(point.x, point.y), center_pt);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(bus_col);
+            painter->drawEllipse(center_pt, 3.0, 3.0);
+          } else if (hot) {
+            painter->setPen(hot_chev_pen);
+            painter->setBrush(fill_brush);
+            painter->drawRect(
+                QRectF(point.x - half, point.y - half, 2.0 * half, 2.0 * half));
+          }
+          continue;
+        }
         if (connected) {
           continue;
         }
@@ -312,12 +347,6 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         if (is_phys_sig) {
           continue;
         }
-        const localroute::Point point = PinPos(block, pin.id);
-        const bool hot =
-            (hover_pin_.valid && hover_pin_.block_id == id &&
-             hover_pin_.pin_id == pin.id) ||
-            ((drag_kind_ == DragKind::kWiring || click_connect_active_) &&
-             wire_src_.block_id == id && wire_src_.pin_id == pin.id);
         const PhysicalDomain pin_dom =
             (multi_domain && pin.x > 0.5) ? visual->secondary_domain
                                           : visual->domain;
@@ -342,8 +371,12 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     painter->setFont(body_font);
     const bool text_visible =
         zoom_ * body_font.pointSizeF() >= theme_config_.text_lod_screen_px;
+    const bool symbol_visible =
+        text_visible ||
+        (visual && visual->kind == BlockKind::kPhysicalComponent &&
+         zoom_ >= theme_config_.icon_lod_zoom);
 
-    if (visual && text_visible) {
+    if (visual && symbol_visible) {
       painter->setPen(fg);
       if (shape == BlockShape::kPill) {
         const QString port_num =
@@ -369,6 +402,11 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
               *visual, body_font, std::max(0.0, text_rect.width() - 4.0));
         }
         painter->drawText(text_rect, Qt::AlignCenter, param);
+      } else if (shape == BlockShape::kSumCircle &&
+                 visual->kind == BlockKind::kPhysicalComponent) {
+        canvas::render::DrawBlockVectorSymbol(*painter, *visual, rect, fg,
+                                              body_font, is_obstacle,
+                                              theme_config_);
       } else if (shape == BlockShape::kSumCircle || shape == BlockShape::kSumRect) {
         std::string signs = visual->main_parameter;
         std::string filtered;

@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "canvas/core/config_service.h"
+#include "canvas/render/block_symbol_painter.h"
 #include "library_widget.h"
 #include "localroute/electrical_layout.h"
 #include "main_window.h"
@@ -3849,6 +3850,266 @@ int main(int argc, char* argv[]) {
       }
     }
 
+    // Phase S0: Busbar single-axis resize, world-coord pin preservation,
+    // Undo/Redo, dynamic sliding port wiring, and Electrical / Power Grid 2x library.
+    {
+      MainWindow pgrid_win(0);
+      pgrid_win.resize(1280, 780);
+      pgrid_win.show();
+      QApplication::processEvents();
+      CanvasWidget* pc = pgrid_win.canvas_widget();
+      pc->LoadTopology(0);
+      pc->SetHudVisible(false);
+
+      const auto& reg = canvas::core::BlockRegistry::Default();
+      constexpr const char* kPowerIds[7] = {
+          "builtin.power.busbar",
+          "builtin.power.sync_generator",
+          "builtin.power.load",
+          "builtin.power.transmission_line",
+          "builtin.power.two_winding_xfmr",
+          "builtin.power.circuit_breaker",
+          "builtin.power.three_phase_fault",
+      };
+      for (const char* tid : kPowerIds) {
+        const auto* desc = reg.FindByTypeId(tid);
+        require(desc != nullptr, "Missing Power Grid descriptor");
+        const BlockTemplate tmpl = MakeTemplateFromDescriptor(*desc);
+        BlockTemplate decoded;
+        require(DecodeBlockTemplate(EncodeBlockTemplate(tmpl), &decoded) &&
+                    decoded.shape == tmpl.shape && decoded.kind == tmpl.kind &&
+                    decoded.type_id == tmpl.type_id,
+                "Power Grid template MIME encode/decode failed");
+        const QImage icon =
+            canvas::render::RenderBlockDescriptorIconImage(*desc, 56, 36, 2.0);
+        int non_empty = 0;
+        for (int y = 0; y < icon.height(); ++y) {
+          for (int x = 0; x < icon.width(); ++x) {
+            if (icon.pixelColor(x, y).alpha() > 20) ++non_empty;
+          }
+        }
+        require(non_empty >= 25,
+                "Power Grid 2x icon must have non-empty pixels");
+      }
+
+      if (QTreeWidget* lib_tree = pgrid_win.library_widget()->tree_widget()) {
+        int power_grid_items = 0;
+        for (int i = 0; i < lib_tree->topLevelItemCount(); ++i) {
+          QTreeWidgetItem* cat = lib_tree->topLevelItem(i);
+          if (cat->text(0) == QStringLiteral("Electrical / Power Grid")) {
+            power_grid_items = cat->childCount();
+            cat->setExpanded(true);
+            cat->setHidden(false);
+          } else {
+            cat->setExpanded(false);
+            cat->setHidden(true);
+          }
+        }
+        require(power_grid_items == 7,
+                "LibraryWidget must show 7 items in Electrical / Power Grid");
+        QApplication::processEvents();
+        if (!capture_dir.isEmpty()) {
+          pgrid_win.library_widget()->grab().save(
+              capture_dir + QStringLiteral("/power_grid_library.png"));
+        }
+        for (int i = 0; i < lib_tree->topLevelItemCount(); ++i) {
+          lib_tree->topLevelItem(i)->setHidden(false);
+        }
+      }
+
+      const auto* bus_desc = reg.FindByTypeId("builtin.power.busbar");
+      const auto* sg_desc = reg.FindByTypeId("builtin.power.sync_generator");
+      const auto* load_desc = reg.FindByTypeId("builtin.power.load");
+      const auto* xfmr_desc = reg.FindByTypeId("builtin.power.two_winding_xfmr");
+      const auto* line_desc = reg.FindByTypeId("builtin.power.transmission_line");
+      const auto* cb_desc = reg.FindByTypeId("builtin.power.circuit_breaker");
+      const auto* fault_desc = reg.FindByTypeId("builtin.power.three_phase_fault");
+
+      const localroute::Id bus_id = pc->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*bus_desc), QPointF(0.0, 0.0));
+      const localroute::Rect bus_r0 = pc->router_view().block(bus_id).rect;
+      require(std::abs((bus_r0.r - bus_r0.l) - 120.0) < 1e-6 &&
+                  std::abs((bus_r0.b - bus_r0.t) - 6.0) < 1e-6,
+              "Busbar dropped onto canvas must preserve 120x6 geometry");
+      require(pc->router_view().block(bus_id).pins.empty(),
+              "New busbar must start with 0 static placeholder pins");
+
+      // Rotate Busbar 90 deg (quarter_turns 0 -> 1) and back cleanly.
+      pc->StepSmokeSelectBlocks({bus_id});
+      QKeyEvent rot_ev(QEvent::KeyPress, Qt::Key_R, Qt::ControlModifier);
+      QApplication::sendEvent(pc, &rot_ev);
+      QApplication::processEvents();
+      const localroute::Rect bus_rot = pc->router_view().block(bus_id).rect;
+      require(std::abs((bus_rot.r - bus_rot.l) - 6.0) < 1e-6 &&
+                  std::abs((bus_rot.b - bus_rot.t) - 120.0) < 1e-6 &&
+                  pc->canvas_model().FindBlock(bus_id)->quarter_turns == 1,
+              "Ctrl+R on Busbar must toggle to 6x120 vertical orientation");
+      require(pc->Undo(), "Undo Busbar rotation must succeed");
+      const localroute::Rect bus_back = pc->router_view().block(bus_id).rect;
+      require(std::abs((bus_back.r - bus_back.l) - 120.0) < 1e-6 &&
+                  std::abs((bus_back.b - bus_back.t) - 6.0) < 1e-6,
+              "Undo must restore 120x6 horizontal busbar");
+
+      // Place Sync Generator and Power Load and wire dynamically to Busbar blank spots.
+      const localroute::Id sg_id = pc->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*sg_desc), QPointF(-100.0, -70.0));
+      const localroute::Id load_id = pc->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*load_desc), QPointF(30.0, 70.0));
+
+      const localroute::Block& sg_blk = pc->router_view().block(sg_id);
+      const localroute::Point sg_pin =
+          canvas_geometry::PinPos(sg_blk, sg_blk.pins.front().id);
+      const QPointF bus_drop1(-35.0, 0.0);
+      pc->StepSmokeMousePress(QPointF(sg_pin.x, sg_pin.y), Qt::LeftButton);
+      pc->StepSmokeMouseMove(bus_drop1);
+      pc->StepSmokeMouseRelease(bus_drop1, Qt::LeftButton);
+      QApplication::processEvents();
+
+      require(pc->router_view().block(bus_id).pins.size() == 1 &&
+                  pc->conn_count() == 1,
+              "Dragging wire from SG to Busbar blank spot must dynamically create 1 port & wire");
+      const localroute::Id dyn_pin1 =
+          pc->router_view().block(bus_id).pins[0].id;
+      const localroute::Point p1_world_before =
+          canvas_geometry::PinPos(pc->router_view().block(bus_id), dyn_pin1);
+      require(std::abs(p1_world_before.x - (-35.0)) < 1e-6,
+              "First dynamic busbar pin must snap to 5px grid at x=-35");
+
+      const localroute::Block& load_blk = pc->router_view().block(load_id);
+      const localroute::Point load_pin =
+          canvas_geometry::PinPos(load_blk, load_blk.pins.front().id);
+      const QPointF bus_drop2(30.0, 0.0);
+      pc->StepSmokeMousePress(QPointF(load_pin.x, load_pin.y), Qt::LeftButton);
+      pc->StepSmokeMouseMove(bus_drop2);
+      pc->StepSmokeMouseRelease(bus_drop2, Qt::LeftButton);
+      QApplication::processEvents();
+
+      require(pc->router_view().block(bus_id).pins.size() == 2 &&
+                  pc->conn_count() == 2,
+              "Dragging wire from Load to Busbar blank spot must dynamically create 2nd port & wire");
+      const localroute::Id dyn_pin2 =
+          pc->router_view().block(bus_id).pins[1].id;
+      const localroute::Point p2_world_before =
+          canvas_geometry::PinPos(pc->router_view().block(bus_id), dyn_pin2);
+      require(std::abs(p2_world_before.x - 30.0) < 1e-6,
+              "Second dynamic busbar pin must snap to 5px grid at x=30");
+
+      for (const auto& ckv : pc->router_view().all_conns()) {
+        const auto* sv = pc->canvas_model().FindSignal(ckv.first);
+        require(sv && sv->type == canvas::core::SignalType::kPhysical &&
+                    sv->domain == canvas::core::PhysicalDomain::kElectrical,
+                "Dynamic busbar connection must carry electrical physical signal");
+        require(pc->router_view().route(ckv.first).status ==
+                    localroute::Status::kValid,
+                "Dynamic busbar connection route must be kValid");
+      }
+
+      // Undo/Redo of 2nd dynamic port + wire macro transaction.
+      require(pc->Undo(), "Undo 2nd dynamic busbar wiring must succeed");
+      require(pc->router_view().block(bus_id).pins.size() == 1 &&
+                  pc->conn_count() == 1,
+              "Undo must remove both 2nd wire and 2nd dynamic busbar pin");
+      require(pc->Redo(), "Redo 2nd dynamic busbar wiring must succeed");
+      require(pc->router_view().block(bus_id).pins.size() == 2 &&
+                  pc->conn_count() == 2,
+              "Redo must restore both 2nd dynamic busbar pin and 2nd wire");
+
+      // Single-axis stretch on right endpoint handle: thickness stays 6.0,
+      // pin world coordinates stay invariant, normalized pin.x updates & Undo/Redo works.
+      pc->StepSmokeSelectBlocks({bus_id});
+      QApplication::processEvents();
+      const localroute::Rect before_stretch = pc->router_view().block(bus_id).rect;
+      const double norm1_before = pc->router_view().block(bus_id).pins[0].x;
+      const double norm2_before = pc->router_view().block(bus_id).pins[1].x;
+      const QPointF right_handle(before_stretch.r,
+                                 (before_stretch.t + before_stretch.b) * 0.5);
+      const QPointF stretch_target(before_stretch.r + 80.0,
+                                   (before_stretch.t + before_stretch.b) * 0.5 +
+                                       35.0);
+      pc->StepSmokeMousePress(right_handle, Qt::LeftButton);
+      pc->StepSmokeMouseMove(stretch_target);
+      pc->StepSmokeMouseRelease(stretch_target, Qt::LeftButton);
+      QApplication::processEvents();
+
+      const localroute::Block& bus_stretched = pc->router_view().block(bus_id);
+      require(std::abs((bus_stretched.rect.r - bus_stretched.rect.l) - 200.0) <
+                      1e-6 &&
+                  std::abs((bus_stretched.rect.b - bus_stretched.rect.t) - 6.0) <
+                      1e-6,
+              "Busbar single-axis stretch must expand span to 200 and keep 6px thickness");
+      const localroute::Point p1_world_after =
+          canvas_geometry::PinPos(bus_stretched, dyn_pin1);
+      const localroute::Point p2_world_after =
+          canvas_geometry::PinPos(bus_stretched, dyn_pin2);
+      require(std::abs(p1_world_after.x - p1_world_before.x) < 1e-4 &&
+                  std::abs(p2_world_after.x - p2_world_before.x) < 1e-4,
+              "Busbar stretch must keep existing pin world X coordinates invariant");
+      require(std::abs(bus_stretched.pins[0].x - norm1_before) > 0.01 &&
+                  std::abs(bus_stretched.pins[1].x - norm2_before) > 0.01,
+              "Busbar stretch must re-normalize pin.x against new span");
+      for (const auto& ckv : pc->router_view().all_conns()) {
+        require(pc->router_view().route(ckv.first).status ==
+                    localroute::Status::kValid,
+                "All busbar wires must remain kValid after stretch");
+      }
+
+      require(pc->Undo(), "Undo Busbar stretch must succeed");
+      const localroute::Block& bus_undone = pc->router_view().block(bus_id);
+      require(std::abs((bus_undone.rect.r - bus_undone.rect.l) - 120.0) < 1e-6 &&
+                  std::abs(bus_undone.pins[0].x - norm1_before) < 1e-6 &&
+                  std::abs(bus_undone.pins[1].x - norm2_before) < 1e-6,
+              "Undo Busbar stretch must atomically restore rect and normalized pin.x");
+      require(pc->Redo(), "Redo Busbar stretch must succeed");
+      const localroute::Block& bus_redone = pc->router_view().block(bus_id);
+      require(std::abs((bus_redone.rect.r - bus_redone.rect.l) - 200.0) < 1e-6 &&
+                  std::abs(canvas_geometry::PinPos(bus_redone, dyn_pin1).x -
+                           p1_world_before.x) < 1e-4,
+              "Redo Busbar stretch must restore stretched rect and world-pinned ports");
+
+      // Add remaining SLD components + vertical busbar for visual showcase & screenshot.
+      const localroute::Id xfmr_id = pc->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*xfmr_desc), QPointF(195.0, 0.0));
+      const localroute::Id line_id = pc->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*line_desc), QPointF(275.0, 0.0));
+      const localroute::Id cb_id = pc->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*cb_desc), QPointF(345.0, 0.0));
+      const localroute::Id vbus_id = pc->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*bus_desc), QPointF(405.0, 0.0));
+      pc->StepSmokeSelectBlocks({vbus_id});
+      QApplication::sendEvent(pc, &rot_ev);
+      QApplication::processEvents();
+      if (auto* vbus_vis = const_cast<CanvasBlockState*>(
+              pc->canvas_model().FindBlock(vbus_id))) {
+        vbus_vis->voltage_level_kv = 500.0;
+      }
+      const localroute::Id fault_id = pc->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*fault_desc), QPointF(120.0, 85.0));
+      require(xfmr_id && line_id && cb_id && vbus_id && fault_id,
+              "Remaining Power Grid SLD blocks must instantiate");
+
+      // Dynamically wire CB right pin onto vertical 500kV busbar.
+      const localroute::Block& cb_blk = pc->router_view().block(cb_id);
+      const localroute::Point cb_rpin =
+          canvas_geometry::PinPos(cb_blk, cb_blk.pins[1].id);
+      pc->StepSmokeMousePress(QPointF(cb_rpin.x, cb_rpin.y), Qt::LeftButton);
+      pc->StepSmokeMouseMove(QPointF(405.0, 0.0));
+      pc->StepSmokeMouseRelease(QPointF(405.0, 0.0), Qt::LeftButton);
+      QApplication::processEvents();
+      require(pc->router_view().block(vbus_id).pins.size() == 1 &&
+                  pc->conn_count() == 3,
+              "Dynamic wiring onto vertical busbar must succeed");
+
+      if (!capture_dir.isEmpty()) {
+        pc->StepSmokeSelectBlocks({bus_id});
+        pc->FitAll();
+        pc->StepSmokeWheel(QPointF(pc->width() * 0.5, pc->height() * 0.5),
+                           -120);
+        QApplication::processEvents();
+        pc->grab().save(
+            capture_dir + QStringLiteral("/busbar_dynamic_wiring_resize.png"));
+      }
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "
@@ -3867,7 +4128,8 @@ int main(int argc, char* argv[]) {
         "stage4_portvalue14_timinglegend_multidomain=1 "
         "phase_a_workbench_symbols_library_inspector=1 "
         "phase_c_smooth_fit_browser_icons_overlay_layout=1 "
-        "review30_regressions=1 phase_e2_hybrid_rtl=1";
+        "review30_regressions=1 phase_e2_hybrid_rtl=1 "
+        "phase_s0_busbar_power_grid=1";
     std::cout << pass_msg << std::endl;
     if (!out_path.isEmpty()) {
       std::ofstream fout(out_path.toStdString());

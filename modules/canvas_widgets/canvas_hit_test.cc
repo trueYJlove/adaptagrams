@@ -42,14 +42,33 @@ bool CanvasWidget::HitTestResizeHandle(const QPointF& screen_pos,
     return false;
   }
   const localroute::Rect& rect = ActiveView().block(target_id).rect;
+  const double radius = interaction_config_.resize_handle_px + 2.0;
+  const double radius_sq = radius * radius;
+  if (IsBusbarBlock(target_id)) {
+    const bool horiz = (rect.r - rect.l) >= (rect.b - rect.t);
+    const QPointF endpoints[2] = {
+        horiz ? WorldToScreen(QPointF(rect.l, (rect.t + rect.b) * 0.5))
+              : WorldToScreen(QPointF((rect.l + rect.r) * 0.5, rect.t)),
+        horiz ? WorldToScreen(QPointF(rect.r, (rect.t + rect.b) * 0.5))
+              : WorldToScreen(QPointF((rect.l + rect.r) * 0.5, rect.b)),
+    };
+    const int codes[2] = {horiz ? 4 : 6, horiz ? 5 : 7};
+    for (int i = 0; i < 2; ++i) {
+      const QPointF delta = endpoints[i] - screen_pos;
+      if (delta.x() * delta.x() + delta.y() * delta.y() <= radius_sq) {
+        if (block_id) *block_id = target_id;
+        if (corner) *corner = codes[i];
+        return true;
+      }
+    }
+    return false;
+  }
   const QPointF points[4] = {
       WorldToScreen(QPointF(rect.l, rect.t)),
       WorldToScreen(QPointF(rect.r, rect.t)),
       WorldToScreen(QPointF(rect.l, rect.b)),
       WorldToScreen(QPointF(rect.r, rect.b)),
   };
-  const double radius = interaction_config_.resize_handle_px + 2.0;
-  const double radius_sq = radius * radius;
   for (int i = 0; i < 4; ++i) {
     const QPointF delta = points[i] - screen_pos;
     if (delta.x() * delta.x() + delta.y() * delta.y() <= radius_sq) {
@@ -507,6 +526,9 @@ localroute::Id CanvasWidget::HitTestBlock(const QPointF& world_pos) const {
       const double bar_half = ThemeTokens::kMuxBarWorldWidthPx * 0.5;
       hit_rect = {center_x - bar_half - pad, rect.t - pad,
                   center_x + bar_half + pad, rect.b + pad};
+    } else if (state && (state->shape == BlockShape::kBusbar ||
+                         state->kind == BlockKind::kBusbar)) {
+      hit_rect = {rect.l - pad, rect.t - pad, rect.r + pad, rect.b + pad};
     }
     if (world_pos.x() >= hit_rect.l && world_pos.x() <= hit_rect.r &&
         world_pos.y() >= hit_rect.t && world_pos.y() <= hit_rect.b) {
@@ -728,4 +750,98 @@ bool CanvasWidget::HitTestSignalLabel(const QPointF& screen_pos,
     }
   }
   return false;
+}
+
+bool CanvasWidget::IsBusbarBlock(localroute::Id block_id) const {
+  const CanvasBlockState* vis = canvas_model_.FindBlock(block_id);
+  return vis && (vis->shape == BlockShape::kBusbar ||
+                 vis->kind == BlockKind::kBusbar);
+}
+
+CanvasWidget::BusbarAttachTarget CanvasWidget::HitTestBusbarAttachTarget(
+    const QPointF& screen_pos, const PinHit& wire_src) const {
+  BusbarAttachTarget out;
+  if (!wire_src.valid || wire_src.pin_id == 0 ||
+      zoom_ < ThemeTokens::kIconLodZoom) {
+    return out;
+  }
+  const PhysicalDomain src_dom =
+      EffectivePinDomain(wire_src.block_id, wire_src.pin_id);
+  if (src_dom == PhysicalDomain::kNone) {
+    return out;
+  }
+  const QPointF world_pos = ScreenToWorld(screen_pos);
+  if (!std::isfinite(world_pos.x()) || !std::isfinite(world_pos.y())) {
+    return out;
+  }
+  const double tol_world =
+      std::max(interaction_config_.port_hit_radius_px, 10.0) /
+      std::max(zoom_, 0.05);
+  const localroute::Rect probe{world_pos.x() - tol_world,
+                               world_pos.y() - tol_world,
+                               world_pos.x() + tol_world,
+                               world_pos.y() + tol_world};
+  const auto& view = ActiveView();
+  std::vector<localroute::Id> ids = view.QueryBlocks(probe);
+  std::sort(ids.begin(), ids.end(), [&](localroute::Id a, localroute::Id b) {
+    const CanvasBlockState* sa = canvas_model_.FindBlock(a);
+    const CanvasBlockState* sb = canvas_model_.FindBlock(b);
+    const std::uint64_t za = sa ? sa->z_order : a;
+    const std::uint64_t zb = sb ? sb->z_order : b;
+    if (za != zb) return za > zb;
+    return a < b;
+  });
+
+  const double grid = interaction_config_.implicit_grid_world_px > 0.0
+                          ? interaction_config_.implicit_grid_world_px
+                          : 5.0;
+  for (localroute::Id bid : ids) {
+    if (bid == wire_src.block_id || !IsBusbarBlock(bid)) {
+      continue;
+    }
+    const CanvasBlockState* vis = canvas_model_.FindBlock(bid);
+    if (!vis || vis->domain != src_dom) {
+      continue;
+    }
+    const localroute::Rect& r = view.block(bid).rect;
+    if (world_pos.x() < r.l - tol_world || world_pos.x() > r.r + tol_world ||
+        world_pos.y() < r.t - tol_world || world_pos.y() > r.b + tol_world) {
+      continue;
+    }
+    const double w = std::max(1.0, r.r - r.l);
+    const double h = std::max(1.0, r.b - r.t);
+    const bool horiz = (w >= h);
+    if (horiz) {
+      const double margin = std::min(4.0, w * 0.2);
+      const double lo = r.l + margin;
+      const double hi = std::max(lo, r.r - margin);
+      double sx = std::round(world_pos.x() / grid) * grid;
+      sx = std::clamp(sx, lo, hi);
+      const double cy = (r.t + r.b) * 0.5;
+      const bool attach_top = wire_src.world_pos.y <= cy;
+      out.valid = true;
+      out.block_id = bid;
+      out.norm_x = std::clamp((sx - r.l) / w, 0.0, 1.0);
+      out.norm_y = attach_top ? 0.0 : 1.0;
+      out.dirs = attach_top ? localroute::kUp : localroute::kDown;
+      out.world_pos = {r.l + out.norm_x * w, attach_top ? r.t : r.b};
+      return out;
+    } else {
+      const double margin = std::min(4.0, h * 0.2);
+      const double lo = r.t + margin;
+      const double hi = std::max(lo, r.b - margin);
+      double sy = std::round(world_pos.y() / grid) * grid;
+      sy = std::clamp(sy, lo, hi);
+      const double cx = (r.l + r.r) * 0.5;
+      const bool attach_left = wire_src.world_pos.x <= cx;
+      out.valid = true;
+      out.block_id = bid;
+      out.norm_x = attach_left ? 0.0 : 1.0;
+      out.norm_y = std::clamp((sy - r.t) / h, 0.0, 1.0);
+      out.dirs = attach_left ? localroute::kLeft : localroute::kRight;
+      out.world_pos = {attach_left ? r.l : r.r, r.t + out.norm_y * h};
+      return out;
+    }
+  }
+  return out;
 }

@@ -145,10 +145,32 @@ localroute::ElectricalRole InferRoleFromTokens(
 }
 
 localroute::ElectricalRole InferElectricalRole(const CanvasBlockState& vis) {
+  if (vis.kind == BlockKind::kBusbar || vis.shape == BlockShape::kBusbar ||
+      vis.type_id == "builtin.power.busbar") {
+    return localroute::ElectricalRole::kBusbar;
+  }
   if (vis.kind != BlockKind::kPhysicalComponent ||
       vis.domain != canvas::core::PhysicalDomain::kElectrical ||
       vis.secondary_domain != canvas::core::PhysicalDomain::kNone) {
     return localroute::ElectricalRole::kAuto;
+  }
+  if (vis.type_id == "builtin.power.sync_generator") {
+    return localroute::ElectricalRole::kSource;
+  }
+  if (vis.type_id == "builtin.power.load") {
+    return localroute::ElectricalRole::kLoad;
+  }
+  if (vis.type_id == "builtin.power.transmission_line") {
+    return localroute::ElectricalRole::kTransmissionLine;
+  }
+  if (vis.type_id == "builtin.power.two_winding_xfmr") {
+    return localroute::ElectricalRole::kIsolationBarrier;
+  }
+  if (vis.type_id == "builtin.power.circuit_breaker") {
+    return localroute::ElectricalRole::kBreakerSwitch;
+  }
+  if (vis.type_id == "builtin.power.three_phase_fault") {
+    return localroute::ElectricalRole::kFaultBranch;
   }
   const localroute::ElectricalRole by_type =
       InferRoleFromTokens(TokenizeAsciiLower(vis.type_id));
@@ -399,12 +421,22 @@ void CanvasWidget::ArrangeSystemAutomatically() {
                                  vis->kind == BlockKind::kOutBusElement);
       h.locked = (vis->kind == BlockKind::kObstacle && blk.pins.empty());
       h.is_flipped = vis->flipped;
-      h.is_physical = (vis->kind == BlockKind::kPhysicalComponent);
+      h.is_physical = (vis->kind == BlockKind::kPhysicalComponent ||
+                       vis->kind == BlockKind::kBusbar);
       h.physical_domain = ToLayoutPhysicalDomain(vis->domain);
       h.secondary_physical_domain =
           ToLayoutPhysicalDomain(vis->secondary_domain);
       h.quarter_turns = ((vis->quarter_turns % 4) + 4) % 4;
       h.electrical_role = InferElectricalRole(*vis);
+      h.is_busbar = (vis->kind == BlockKind::kBusbar ||
+                     vis->shape == BlockShape::kBusbar ||
+                     h.electrical_role == localroute::ElectricalRole::kBusbar);
+      h.allow_busbar_resize = vis->busbar_auto_resize;
+      h.allow_busbar_pin_slide = true;
+      h.min_busbar_span = 56.0;
+      h.busbar_pin_spacing = cfg.sld_busbar_pin_spacing;
+      h.voltage_level_kv = vis->voltage_level_kv;
+      h.substation_group_id = vis->substation_group_id;
       h.orientation_locked =
           h.locked ||
           (vis->domain != PhysicalDomain::kNone &&
@@ -416,8 +448,11 @@ void CanvasWidget::ArrangeSystemAutomatically() {
       h.allowed_orientations_mask =
           h.orientation_locked
               ? cur_pose_bit
-              : (h.is_physical ? static_cast<std::uint8_t>(0x0Fu | cur_pose_bit)
-                               : cur_pose_bit);
+              : (h.is_busbar
+                     ? static_cast<std::uint8_t>(0x03u | cur_pose_bit)
+                     : (h.is_physical
+                            ? static_cast<std::uint8_t>(0x0Fu | cur_pose_bit)
+                            : cur_pose_bit));
       const QString lower_name =
           QString::fromUtf8(vis->name.c_str()).toLower();
       h.is_state_or_delay = (vis->kind == BlockKind::kUnitDelay ||

@@ -25,6 +25,7 @@ enum class BlockShape {
   kOutBusElement,
   kGoto,
   kFrom,
+  kBusbar,
 };
 
 enum class BlockKind {
@@ -52,6 +53,7 @@ enum class BlockKind {
   kScope,
   kPhysicalComponent,
   kObstacle,
+  kBusbar,
 };
 
 enum class PortLabelMode {
@@ -188,6 +190,9 @@ struct CanvasBlockState {
   bool edit_time_suppressed = false;
   std::string edit_time_message;
   std::uint32_t sample_time_color = 0;
+  double voltage_level_kv = 0.0;
+  localroute::Id substation_group_id = 0;
+  bool busbar_auto_resize = true;
 };
 
 struct CanvasSignalState {

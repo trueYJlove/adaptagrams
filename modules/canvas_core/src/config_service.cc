@@ -560,6 +560,15 @@ QJsonObject InteractionToJson(const InteractionConfig& cfg) {
                      cfg.auto_layout.max_area_nesting_depth);
   auto_layout.insert(QStringLiteral("target_component_aspect_ratio"),
                      cfg.auto_layout.target_component_aspect_ratio);
+  auto_layout.insert(QStringLiteral("enable_busbar_sld_layout"),
+                     cfg.auto_layout.enable_busbar_sld_layout);
+  auto_layout.insert(
+      QStringLiteral("sld_exact_grid_max_buses"),
+      static_cast<qint64>(cfg.auto_layout.sld_exact_grid_max_buses));
+  auto_layout.insert(QStringLiteral("sld_busbar_end_margin"),
+                     cfg.auto_layout.sld_busbar_end_margin);
+  auto_layout.insert(QStringLiteral("sld_busbar_pin_spacing"),
+                     cfg.auto_layout.sld_busbar_pin_spacing);
   root.insert(QStringLiteral("auto_layout"), auto_layout);
   return root;
 }
@@ -709,6 +718,16 @@ bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
             &cfg.auto_layout.max_area_nesting_depth, 1);
     ReadDouble(al, "target_component_aspect_ratio",
                &cfg.auto_layout.target_component_aspect_ratio, 0.0);
+    ReadBool(al, "enable_busbar_sld_layout",
+             &cfg.auto_layout.enable_busbar_sld_layout);
+    int max_buses = static_cast<int>(cfg.auto_layout.sld_exact_grid_max_buses);
+    ReadInt(al, "sld_exact_grid_max_buses", &max_buses, 1);
+    cfg.auto_layout.sld_exact_grid_max_buses =
+        static_cast<std::size_t>(max_buses);
+    ReadDouble(al, "sld_busbar_end_margin",
+               &cfg.auto_layout.sld_busbar_end_margin, 0.0);
+    ReadDouble(al, "sld_busbar_pin_spacing",
+               &cfg.auto_layout.sld_busbar_pin_spacing, 4.0);
   }
   cfg.auto_layout.max_col_gap =
       std::max(cfg.auto_layout.max_col_gap, cfg.auto_layout.base_col_gap);

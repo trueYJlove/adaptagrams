@@ -147,8 +147,15 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
   }
   int resize_corner = 0;
   if (HitTestResizeHandle(pos, &dummy_id, &resize_corner)) {
-    setCursor((resize_corner == 0 || resize_corner == 3) ? Qt::SizeFDiagCursor
-                                                         : Qt::SizeBDiagCursor);
+    if (resize_corner == 4 || resize_corner == 5) {
+      setCursor(Qt::SizeHorCursor);
+    } else if (resize_corner == 6 || resize_corner == 7) {
+      setCursor(Qt::SizeVerCursor);
+    } else {
+      setCursor((resize_corner == 0 || resize_corner == 3)
+                    ? Qt::SizeFDiagCursor
+                    : Qt::SizeBDiagCursor);
+    }
     return;
   }
   const bool pin_valid =
@@ -461,6 +468,21 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
       }
       return;
     }
+    const BusbarAttachTarget busbar_target =
+        HitTestBusbarAttachTarget(event->pos(), click_connect_src_);
+    if (busbar_target.valid) {
+      (void)ConnectPinToBusbarDynamicPort(click_connect_src_.block_id,
+                                          click_connect_src_.pin_id,
+                                          busbar_target);
+      if (!(event->modifiers() & Qt::ShiftModifier)) {
+        CancelPortClickConnect();
+      } else {
+        compatible_port_targets_ =
+            CollectCompatiblePortTargets(click_connect_src_);
+        update();
+      }
+      return;
+    }
     CancelPortClickConnect();
   }
   // Layer 5 priority: Corner Resize Handles (ONLY 4 corners, zero 1D edge resize).
@@ -484,8 +506,15 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     reference_block_id_ = resize_id;
     drag_kind_ = DragKind::kResizeBlock;
     SetHintsMode(HintsMode::kResize);
-    setCursor((resize_corner == 0 || resize_corner == 3) ? Qt::SizeFDiagCursor
-                                                         : Qt::SizeBDiagCursor);
+    if (resize_corner == 4 || resize_corner == 5) {
+      setCursor(Qt::SizeHorCursor);
+    } else if (resize_corner == 6 || resize_corner == 7) {
+      setCursor(Qt::SizeVerCursor);
+    } else {
+      setCursor((resize_corner == 0 || resize_corner == 3)
+                    ? Qt::SizeFDiagCursor
+                    : Qt::SizeBDiagCursor);
+    }
     SyncActionBarOverlay();
     update();
     emit SelectionChanged();
@@ -516,13 +545,18 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     }
   }
 
-  // Branch Gesture #4: selected wire -> click compatible unconnected blue '>'.
+  // Branch Gesture #4: selected control wire -> click compatible unconnected blue '>'.
+  // Physical wires require dragging from a port (or Ctrl+Click) so wiring
+  // subsequent components onto a busbar is not hijacked by the previously selected wire.
   if (highlighted_conns_.size() == 1) {
+    const localroute::Id sel_cid = *highlighted_conns_.begin();
+    const CanvasSignalState* sel_sig = canvas_model_.FindSignal(sel_cid);
+    const bool is_phys_sig =
+        sel_sig && sel_sig->type == SignalType::kPhysical;
     const PinHit target =
         HitTestPin(event->pos(), interaction_config_.port_hit_radius_px);
-    const localroute::Id sel_cid = *highlighted_conns_.begin();
     const auto cit = ActiveView().all_conns().find(sel_cid);
-    if (target.valid && cit != ActiveView().all_conns().end()) {
+    if (!is_phys_sig && target.valid && cit != ActiveView().all_conns().end()) {
       const PinHit wire_origin{
           true, cit->second.src, cit->second.sp,
           PinPos(ActiveView().block(cit->second.src), cit->second.sp)};

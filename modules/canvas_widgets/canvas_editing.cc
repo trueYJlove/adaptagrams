@@ -43,14 +43,23 @@ localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
   const bool is_bus_bar =
       tmpl.shape == BlockShape::kNarrowBar &&
       (eff_kind == BlockKind::kBusCreator || eff_kind == BlockKind::kBusSelector);
-  double min_h = std::max(
-      tmpl.height, std::max(tmpl.left_pins, tmpl.right_pins) * 20.0 + 16.0);
+  const bool preserve_exact_size =
+      tmpl.shape == BlockShape::kBusbar || eff_kind == BlockKind::kBusbar ||
+      tmpl.type_id.startsWith(QStringLiteral("builtin.power."));
+  double min_h =
+      preserve_exact_size
+          ? tmpl.height
+          : std::max(tmpl.height,
+                     std::max(tmpl.left_pins, tmpl.right_pins) * 20.0 + 16.0);
   double min_w =
       tmpl.shape == BlockShape::kNarrowBar
           ? (theme_config_.mux_bar_world_width_px + (is_bus_bar ? 2.0 : 0.0))
-          : std::max(tmpl.width,
-                     std::max(tmpl.top_pins, tmpl.bottom_pins) * 24.0 + 20.0);
-  if (tmpl.shape == BlockShape::kSumCircle) {
+          : (preserve_exact_size
+                 ? tmpl.width
+                 : std::max(tmpl.width,
+                            std::max(tmpl.top_pins, tmpl.bottom_pins) * 24.0 +
+                                20.0));
+  if (tmpl.shape == BlockShape::kSumCircle && !preserve_exact_size) {
     const double side = std::max(min_w, min_h);
     min_w = side;
     min_h = side;

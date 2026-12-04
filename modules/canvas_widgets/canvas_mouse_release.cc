@@ -181,9 +181,11 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
     setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
     const PinHit target = hover_pin_;
     const BranchTargetHit branch_hit = hover_branch_target_;
+    const BusbarAttachTarget busbar_hit = hover_busbar_target_;
     const localroute::Id dyn_bid = dynamic_plus_block_id_;
     hover_pin_ = PinHit{};
     hover_branch_target_ = BranchTargetHit{};
+    hover_busbar_target_ = BusbarAttachTarget{};
     dynamic_plus_block_id_ = 0;
 
     if (wire_src_.valid && wire_src_.pin_id == 0) {
@@ -256,6 +258,9 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
         AddWire(wire_src_.block_id, wire_src_.pin_id, target.block_id,
                 target.pin_id);
       }
+    } else if (wire_src_.valid && busbar_hit.valid) {
+      (void)ConnectPinToBusbarDynamicPort(wire_src_.block_id, wire_src_.pin_id,
+                                          busbar_hit);
     } else if (wire_src_.valid && branch_hit.valid &&
                ArePinsCompatible(
                    PinHit{true, branch_hit.src_block, branch_hit.src_pin, {}},

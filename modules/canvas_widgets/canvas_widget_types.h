@@ -169,6 +169,15 @@ struct BranchTargetHit {
   localroute::Point point{0.0, 0.0};
 };
 
+struct BusbarAttachTarget {
+  bool valid = false;
+  localroute::Id block_id = 0;
+  localroute::Point world_pos{0.0, 0.0};
+  double norm_x = 0.5;
+  double norm_y = 0.0;
+  unsigned dirs = localroute::kUp;
+};
+
 struct ContentPreviewEntry {
   QPixmap pixmap;
   double dpr = 1.0;

@@ -210,7 +210,13 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
       tid == "builtin.electrical.igbt_switch" ||
       tid == "builtin.electrical.transformer" ||
       tid == "builtin.electrical.three_phase_source" ||
-      tid == "builtin.electrical.three_phase_load";
+      tid == "builtin.electrical.three_phase_load" ||
+      tid == "builtin.power.sync_generator" ||
+      tid == "builtin.power.load" ||
+      tid == "builtin.power.transmission_line" ||
+      tid == "builtin.power.two_winding_xfmr" ||
+      tid == "builtin.power.circuit_breaker" ||
+      tid == "builtin.power.three_phase_fault";
   QRectF sym_rect = rect;
   if (is_known_elec && (qt != 0 || visual.flipped)) {
     const QPointF rc = rect.center();
@@ -596,6 +602,166 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
     return;
   }
 
+  if (tid == "builtin.power.sync_generator") {
+    const double rad = std::min(sw, sh) * 0.5;
+    QFont gf = body_font;
+    gf.setBold(true);
+    gf.setPointSizeF(std::clamp(rad * 0.54, 6.0, 10.0));
+    painter.setFont(gf);
+    painter.setPen(dom_col);
+    draw_upright_text(
+        QRectF(sym_rect.left() + 2.0, sym_rect.top() + sh * 0.14, sw - 4.0,
+               sh * 0.44),
+        Qt::AlignCenter, QStringLiteral("SG"));
+    DrawSineWaveInBox(
+        painter,
+        QRectF(sym_rect.center().x() - rad * 0.44, sym_rect.top() + sh * 0.56,
+               rad * 0.88, sh * 0.24),
+        dom_col, 1.3);
+    painter.restore();
+    return;
+  }
+
+  if (tid == "builtin.power.load") {
+    const double cx = sym_rect.center().x();
+    const double pad_t = std::clamp(sh * 0.08, 1.5, 4.0);
+    const double pad_b = std::clamp(sh * 0.10, 2.0, 5.0);
+    const double tri_h = std::clamp(sh * 0.42, 7.0, 15.0);
+    const double tri_half_w = std::clamp(sw * 0.34, 5.5, 11.5);
+    const double base_y = sym_rect.bottom() - pad_b - tri_h;
+    const double tip_y = sym_rect.bottom() - pad_b;
+    painter.setPen(dom_pen);
+    painter.drawLine(QPointF(cx, sym_rect.top() + pad_t), QPointF(cx, base_y));
+    painter.setBrush(QColor(255, 255, 255));
+    painter.drawPolygon(QPolygonF({QPointF(cx - tri_half_w, base_y),
+                                   QPointF(cx + tri_half_w, base_y),
+                                   QPointF(cx, tip_y)}));
+    painter.restore();
+    return;
+  }
+
+  if (tid == "builtin.power.transmission_line") {
+    const double cy = sym_rect.center().y();
+    const double pad_x = std::clamp(sw * 0.04, 1.5, 4.0);
+    const double x0 = sym_rect.left() + pad_x;
+    const double x1 = sym_rect.right() - pad_x;
+    const double bw = std::max(10.0, (x1 - x0) * 0.72);
+    const double bh = std::clamp(sh * 0.62, 5.0, 10.0);
+    const double bx = sym_rect.center().x() - bw * 0.5;
+    painter.setPen(dom_pen);
+    painter.drawLine(QPointF(x0, cy), QPointF(bx, cy));
+    painter.drawLine(QPointF(bx + bw, cy), QPointF(x1, cy));
+    painter.setBrush(QColor(255, 255, 255));
+    painter.drawRect(QRectF(bx, cy - bh * 0.5, bw, bh));
+    painter.restore();
+    return;
+  }
+
+  if (tid == "builtin.power.two_winding_xfmr") {
+    const double cx = sym_rect.center().x();
+    const double cy = sym_rect.center().y();
+    const double rad = std::clamp(std::min(sw * 0.25, sh * 0.34), 5.0, 13.0);
+    const double offset = rad * 0.58;
+    const double cx1 = cx - offset;
+    const double cx2 = cx + offset;
+    const double pad_x = std::clamp(sw * 0.04, 1.5, 4.0);
+    painter.setPen(dom_pen);
+    painter.drawLine(QPointF(sym_rect.left() + pad_x, cy),
+                     QPointF(cx1 - rad, cy));
+    painter.drawLine(QPointF(cx2 + rad, cy),
+                     QPointF(sym_rect.right() - pad_x, cy));
+    painter.setBrush(QColor(255, 255, 255));
+    painter.drawEllipse(QPointF(cx1, cy), rad, rad);
+    painter.setBrush(Qt::NoBrush);
+    painter.drawEllipse(QPointF(cx2, cy), rad, rad);
+    if (rad >= 6.5) {
+      QFont wf = body_font;
+      wf.setPointSizeF(std::clamp(rad * 0.68, 5.5, 8.5));
+      wf.setBold(true);
+      painter.setFont(wf);
+      painter.setPen(dom_col);
+      draw_upright_text(
+          QRectF(cx1 - rad * 0.85, cy - rad * 0.7, rad * 1.4, rad * 1.4),
+          Qt::AlignCenter, QStringLiteral("Y"));
+      draw_upright_text(
+          QRectF(cx2 - rad * 0.55, cy - rad * 0.7, rad * 1.4, rad * 1.4),
+          Qt::AlignCenter, QString(QChar(0x0394)));
+    }
+    painter.restore();
+    return;
+  }
+
+  if (tid == "builtin.power.circuit_breaker") {
+    const double cx = sym_rect.center().x();
+    const double cy = sym_rect.center().y();
+    const double pad_x = std::clamp(sw * 0.06, 1.5, 4.0);
+    const double box_half =
+        std::clamp(std::min(sw, sh) * 0.28, 4.5, 9.5);
+    painter.setPen(dom_pen);
+    painter.drawLine(QPointF(sym_rect.left() + pad_x, cy),
+                     QPointF(cx - box_half, cy));
+    painter.drawLine(QPointF(cx + box_half, cy),
+                     QPointF(sym_rect.right() - pad_x, cy));
+    const QRectF sq(cx - box_half, cy - box_half, box_half * 2.0,
+                    box_half * 2.0);
+    painter.setBrush(QColor(255, 255, 255));
+    painter.drawRect(sq);
+    const double inset = std::max(1.5, box_half * 0.34);
+    painter.drawLine(QPointF(sq.left() + inset, sq.top() + inset),
+                     QPointF(sq.right() - inset, sq.bottom() - inset));
+    painter.drawLine(QPointF(sq.right() - inset, sq.top() + inset),
+                     QPointF(sq.left() + inset, sq.bottom() - inset));
+    painter.restore();
+    return;
+  }
+
+  if (tid == "builtin.power.three_phase_fault") {
+    const double cx = sym_rect.center().x();
+    const double bar_y = sym_rect.top() + sh * 0.30;
+    const double bar_l = sym_rect.left() + sw * 0.16;
+    const double bar_r = sym_rect.right() - sw * 0.16;
+    painter.setPen(dom_pen);
+    for (int i = 0; i < 3; ++i) {
+      const double px = sym_rect.left() + (2.0 * i + 1.0) / 6.0 * sw;
+      painter.drawLine(QPointF(px, sym_rect.top() + 2.0), QPointF(px, bar_y));
+    }
+    painter.setPen(QPen(dom_col, 1.8, Qt::SolidLine, Qt::RoundCap));
+    painter.drawLine(QPointF(bar_l, bar_y), QPointF(bar_r, bar_y));
+
+    const QColor fault_red(220, 38, 38);
+    const double tip_y = sym_rect.bottom() - std::clamp(sh * 0.12, 3.0, 5.0);
+    const double mid_y = bar_y + (tip_y - bar_y) * 0.48;
+    const double jx = std::clamp(sw * 0.10, 2.5, 5.5);
+    QPainterPath bolt;
+    bolt.moveTo(cx, bar_y);
+    bolt.lineTo(cx - jx, mid_y);
+    bolt.lineTo(cx + jx * 0.75, mid_y);
+    bolt.lineTo(cx, tip_y);
+    painter.setPen(
+        QPen(fault_red, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawPath(bolt);
+
+    const double ah = std::clamp(sh * 0.10, 2.5, 4.0);
+    painter.setBrush(fault_red);
+    painter.setPen(Qt::NoPen);
+    painter.drawPolygon(QPolygonF(
+        {QPointF(cx, tip_y + 1.0), QPointF(cx - ah * 0.8, tip_y - ah * 1.1),
+         QPointF(cx + ah * 0.8, tip_y - ah * 1.1)}));
+    if (sw >= 32.0) {
+      QFont ff = body_font;
+      ff.setPointSizeF(std::clamp(sh * 0.22, 6.0, 8.5));
+      ff.setBold(true);
+      painter.setFont(ff);
+      painter.setPen(fault_red);
+      draw_upright_text(
+          QRectF(sym_rect.left() + 2.0, bar_y + 2.0, sw * 0.36, sh * 0.50),
+          Qt::AlignCenter, QString::fromUtf8("3\xCF\x86"));
+    }
+    painter.restore();
+    return;
+  }
+
   const bool show_param = !visual.main_parameter.empty() && h >= 28.0;
   const double cy = show_param ? rect.top() + h * 0.42 : rect.center().y();
   const double pad_x = std::clamp(w * 0.14, 6.0, 12.0);
@@ -686,6 +852,92 @@ void DrawDataStoreSymbol(QPainter& painter,
 
 }  // namespace
 
+QColor ResolveBusbarColor(const core::CanvasBlockState* visual,
+                          const core::ThemeConfig& theme) {
+  if (visual && visual->foreground_color != 0) {
+    return QColor::fromRgba(static_cast<QRgb>(visual->foreground_color));
+  }
+  if (visual && std::isfinite(visual->voltage_level_kv) &&
+      visual->voltage_level_kv > 0.0) {
+    const double kv = visual->voltage_level_kv;
+    if (kv >= 500.0) return QColor(185, 28, 28);
+    if (kv >= 220.0) return QColor(124, 58, 237);
+    if (kv >= 110.0) return QColor(29, 78, 216);
+    if (kv >= 35.0) return QColor(15, 118, 110);
+  }
+  Q_UNUSED(theme);
+  return QColor(15, 23, 42);
+}
+
+void DrawBusbarShape(QPainter& painter, const QRectF& rect,
+                     const core::CanvasBlockState* visual,
+                     const core::ThemeConfig& theme) {
+  if (!std::isfinite(rect.x()) || !std::isfinite(rect.y()) ||
+      !std::isfinite(rect.width()) || !std::isfinite(rect.height())) {
+    return;
+  }
+  const int turns = visual ? ((visual->quarter_turns % 4) + 4) % 4 : 0;
+  const bool vertical =
+      (rect.height() > rect.width() + 1e-6) ||
+      (std::abs(rect.height() - rect.width()) <= 1e-6 && (turns % 2) != 0);
+
+  const QPointF p0 = vertical ? QPointF(rect.center().x(), rect.top())
+                              : QPointF(rect.left(), rect.center().y());
+  const QPointF p1 = vertical ? QPointF(rect.center().x(), rect.bottom())
+                              : QPointF(rect.right(), rect.center().y());
+
+  const bool halo_stroke_only =
+      painter.brush().style() == Qt::NoBrush &&
+      painter.pen().style() != Qt::NoPen && painter.pen().widthF() >= 3.0;
+  painter.save();
+  if (halo_stroke_only) {
+    QPen halo_pen = painter.pen();
+    halo_pen.setCapStyle(Qt::FlatCap);
+    painter.setPen(halo_pen);
+    painter.drawLine(p0, p1);
+    painter.restore();
+    return;
+  }
+
+  const QColor bus_col = ResolveBusbarColor(visual, theme);
+  QPen bar_pen(bus_col, 4.5, Qt::SolidLine, Qt::FlatCap);
+  painter.setPen(bar_pen);
+  painter.drawLine(p0, p1);
+
+  const double span = vertical ? rect.height() : rect.width();
+  if (span >= 14.0) {
+    QPen tick_pen(bus_col, 1.3, Qt::SolidLine, Qt::RoundCap);
+    painter.setPen(tick_pen);
+    const double tick_half_perp = 4.8;
+    const double tick_tilt = 2.4;
+    for (int i = 0; i < 3; ++i) {
+      const double off = 5.0 + static_cast<double>(i) * 4.2;
+      if (off >= span - 4.0) {
+        break;
+      }
+      if (!vertical) {
+        const double x = rect.left() + off;
+        const double cy = rect.center().y();
+        painter.drawLine(QPointF(x - tick_tilt, cy + tick_half_perp),
+                         QPointF(x + tick_tilt, cy - tick_half_perp));
+      } else {
+        const double y = rect.top() + off;
+        const double cx = rect.center().x();
+        painter.drawLine(QPointF(cx - tick_half_perp, y + tick_tilt),
+                         QPointF(cx + tick_half_perp, y - tick_tilt));
+      }
+    }
+  }
+  painter.restore();
+}
+
+bool IsBorderlessPowerGridSymbol(const std::string& type_id) {
+  return type_id == "builtin.power.load" ||
+         type_id == "builtin.power.transmission_line" ||
+         type_id == "builtin.power.two_winding_xfmr" ||
+         type_id == "builtin.power.circuit_breaker";
+}
+
 void DrawBlockVectorSymbol(QPainter& painter,
                            const core::CanvasBlockState& visual,
                            const QRectF& rect, const QColor& fg,
@@ -708,6 +960,8 @@ void DrawBlockVectorSymbol(QPainter& painter,
       return;
     case core::BlockKind::kPhysicalComponent:
       DrawPhysicalComponentSymbol(painter, visual, rect, fg, body_font, theme);
+      return;
+    case core::BlockKind::kBusbar:
       return;
     case core::BlockKind::kDataStoreRead:
     case core::BlockKind::kDataStoreWrite:
@@ -770,13 +1024,18 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
   const QRectF r(mx, my, std::max(14.0, logical_w - 2.0 * mx),
                  std::max(12.0, logical_h - 2.0 * my));
   const core::ThemeConfig theme;
+  const bool is_busbar =
+      desc.kind == core::BlockKind::kBusbar ||
+      desc.shape == core::BlockShape::kBusbar;
   const bool is_obstacle =
-      desc.kind == core::BlockKind::kObstacle ||
-      (desc.default_left_pins + desc.default_right_pins + desc.default_top_pins +
-       desc.default_bottom_pins) == 0;
+      !is_busbar &&
+      (desc.kind == core::BlockKind::kObstacle ||
+       (desc.default_left_pins + desc.default_right_pins +
+        desc.default_top_pins + desc.default_bottom_pins) == 0);
   const bool is_phys_block =
       desc.default_domain != core::PhysicalDomain::kNone ||
-      desc.kind == core::BlockKind::kPhysicalComponent;
+      desc.kind == core::BlockKind::kPhysicalComponent || is_busbar;
+  const bool borderless_power = IsBorderlessPowerGridSymbol(desc.type_id);
   const bool is_bus_bar =
       desc.shape == core::BlockShape::kNarrowBar &&
       (desc.kind == core::BlockKind::kBusCreator ||
@@ -784,10 +1043,12 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
   const QColor fg =
       is_obstacle
           ? QColor(180, 95, 40)
-          : (is_bus_bar
-                 ? QColor::fromRgba(static_cast<QRgb>(theme.reference))
-                 : SymbolDomainColor(desc.default_domain, theme,
-                                     QColor(15, 23, 42)));
+          : (is_busbar
+                 ? ResolveBusbarColor(nullptr, theme)
+                 : (is_bus_bar
+                        ? QColor::fromRgba(static_cast<QRgb>(theme.reference))
+                        : SymbolDomainColor(desc.default_domain, theme,
+                                            QColor(15, 23, 42))));
   const QColor bg =
       is_obstacle ? QColor(255, 243, 232) : QColor(255, 255, 255);
 
@@ -822,6 +1083,9 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
       body_r = QRectF(r.center().x() - bar_w * 0.5, r.top(), bar_w, r.height());
       break;
     }
+    case core::BlockShape::kBusbar:
+      body_r = QRectF(r.left(), r.center().y() - 3.0, r.width(), 6.0);
+      break;
     case core::BlockShape::kPill:
       body_r = r.adjusted(2.0, 3.0, -2.0, -3.0);
       break;
@@ -953,6 +1217,7 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
         p.drawEllipse(sr);
         break;
       case core::BlockShape::kNarrowBar:
+      case core::BlockShape::kBusbar:
       case core::BlockShape::kSubsystem:
       case core::BlockShape::kModelReference:
       case core::BlockShape::kInBusElement:
@@ -970,7 +1235,8 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
     }
   };
 
-  if (desc.shape != core::BlockShape::kNarrowBar || is_bus_bar) {
+  if ((desc.shape != core::BlockShape::kNarrowBar || is_bus_bar) &&
+      desc.shape != core::BlockShape::kBusbar && !borderless_power) {
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(15, 23, 42, 22));
     draw_icon_shape(body_r.translated(1.0, 1.4));
@@ -978,7 +1244,11 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
 
   QPen border_pen(fg, 1.25, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
   p.setPen(border_pen);
-  if (desc.shape == core::BlockShape::kNarrowBar) {
+  if (desc.shape == core::BlockShape::kBusbar) {
+    DrawBusbarShape(p, body_r, &vis, theme);
+  } else if (borderless_power) {
+    // Borderless IEEE/IEC power-grid symbols paint their own stroke/fill.
+  } else if (desc.shape == core::BlockShape::kNarrowBar) {
     if (is_bus_bar) {
       QPen bus_pen(fg, 1.4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
       p.setPen(bus_pen);
@@ -1021,6 +1291,9 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
     p.drawText(QRectF(body_r.left() + 2.0, body_r.top(),
                       body_r.width() * 0.58, body_r.height()),
                Qt::AlignCenter, QStringLiteral("K"));
+  } else if (desc.shape == core::BlockShape::kSumCircle &&
+             desc.kind == core::BlockKind::kPhysicalComponent) {
+    DrawBlockVectorSymbol(p, vis, body_r, fg, body_font, false, theme);
   } else if (desc.shape == core::BlockShape::kSumCircle ||
              desc.shape == core::BlockShape::kSumRect) {
     p.setPen(fg);

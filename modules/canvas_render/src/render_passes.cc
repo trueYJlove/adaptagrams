@@ -91,6 +91,7 @@ void DrawBlockShapeOutline(QPainter& painter, core::BlockShape shape,
     case core::BlockShape::kGoto:
     case core::BlockShape::kFrom:
     case core::BlockShape::kNarrowBar:
+    case core::BlockShape::kBusbar:
     case core::BlockShape::kSumRect:
     case core::BlockShape::kStandardRect:
       painter.drawRect(r);
@@ -604,11 +605,17 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
                         block.rect.b - block.rect.t);
 
       // Modern vs Classic drop shadow + zoom LOD gate (matches CanvasRenderer 2-pass spread).
+      const bool is_busbar =
+          shape == core::BlockShape::kBusbar ||
+          (visual && visual->kind == core::BlockKind::kBusbar);
+      const bool borderless_power =
+          visual && IsBorderlessPowerGridSymbol(visual->type_id);
       const bool draw_shadow =
           scene.theme.modern_theme_enabled &&
           zoom >= scene.theme.shadow_lod_min_zoom &&
           (!visual || visual->shadow_enabled);
-      if (draw_shadow && shape != core::BlockShape::kNarrowBar) {
+      if (draw_shadow && shape != core::BlockShape::kNarrowBar && !is_busbar &&
+          !borderless_power) {
         painter.setPen(Qt::NoPen);
         if (visual && visual->shadow_color != 0) {
           painter.setBrush(Rgba(visual->shadow_color));
@@ -629,7 +636,8 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
               : Rgba(scene.theme.block_fill);
       const bool is_phys =
           visual && (visual->domain != core::PhysicalDomain::kNone ||
-                     visual->kind == core::BlockKind::kPhysicalComponent);
+                     visual->kind == core::BlockKind::kPhysicalComponent ||
+                     visual->kind == core::BlockKind::kBusbar);
       QColor border =
           (visual && visual->foreground_color != 0)
               ? Rgba(visual->foreground_color)
@@ -666,6 +674,10 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
         painter.setBrush(Qt::NoBrush);
         DrawBlockShapeOutline(painter, shape, rect);
         painter.restore();
+      } else if (is_busbar) {
+        DrawBusbarShape(painter, rect, visual, scene.theme);
+      } else if (borderless_power) {
+        // Borderless IEEE/IEC power-grid symbols paint their own stroke/fill.
       } else if (shape == core::BlockShape::kNarrowBar) {
         const bool is_bus_bar =
             visual && (visual->kind == core::BlockKind::kBusCreator ||
@@ -707,11 +719,30 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
           const std::uint64_t pk =
               (static_cast<std::uint64_t>(block.id) << 32) |
               static_cast<std::uint64_t>(pin.id);
-          if (connected_pins.count(pk)) {
-            continue;
-          }
           const double px = block.rect.l + pin.x * rect.width();
           const double py = block.rect.t + pin.y * rect.height();
+          if (connected_pins.count(pk)) {
+            if (is_busbar) {
+              const bool vert_bus = rect.height() > rect.width() + 1e-6;
+              const QPointF center_pt =
+                  vert_bus ? QPointF(rect.center().x(), py)
+                           : QPointF(px, rect.center().y());
+              const QColor bus_col = ResolveBusbarColor(visual, scene.theme);
+              painter.save();
+              QPen stem_pen(bus_col, 1.5, Qt::SolidLine, Qt::FlatCap);
+              stem_pen.setCosmetic(true);
+              painter.setPen(stem_pen);
+              painter.drawLine(QPointF(px, py), center_pt);
+              painter.setPen(Qt::NoPen);
+              painter.setBrush(bus_col);
+              painter.drawEllipse(center_pt, 2.8, 2.8);
+              painter.restore();
+            }
+            continue;
+          }
+          if (is_busbar) {
+            continue;
+          }
           const auto ps_it = visual->physical_signal_pins.find(pin.id);
           const bool is_phys_sig =
               ps_it != visual->physical_signal_pins.end() && ps_it->second;
@@ -752,10 +783,12 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
         painter.drawImage(rect.adjusted(6.0, 6.0, -6.0, -6.0), preview);
       }
 
-      if (visual && zoom >= 0.25 && shape != core::BlockShape::kNarrowBar) {
+      if (visual && zoom >= 0.25 && shape != core::BlockShape::kNarrowBar &&
+          !is_busbar) {
         QFont face_font = painter.font();
         face_font.setPointSize(std::max(6, visual->font_size));
         painter.setFont(face_font);
+        const bool is_obstacle = block.pins.empty() && !is_busbar;
         const bool special_vector =
             visual->kind == core::BlockKind::kScope ||
             visual->kind == core::BlockKind::kUnitDelay ||
@@ -765,10 +798,10 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
             visual->kind == core::BlockKind::kObstacle ||
             visual->type_id == "builtin.sources.step" ||
             visual->type_id == "builtin.sources.pulse" ||
-            block.pins.empty();
+            is_obstacle;
         if (special_vector) {
           DrawBlockVectorSymbol(painter, *visual, rect, border, face_font,
-                                block.pins.empty(), scene.theme);
+                                is_obstacle, scene.theme);
         } else if (!visual->main_parameter.empty()) {
           const QString text = FormatBlockFaceParameter(
               *visual, face_font, std::max(0.0, rect.width() - 8.0));

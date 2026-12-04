@@ -52,6 +52,7 @@ void CanvasWidget::CommitActiveDrag() {
       wire_src_ = PinHit{};
       hover_pin_ = PinHit{};
       hover_branch_target_ = BranchTargetHit{};
+      hover_busbar_target_ = BusbarAttachTarget{};
       dynamic_plus_block_id_ = 0;
       setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
       update();
@@ -265,6 +266,7 @@ void CanvasWidget::CancelActiveDrag() {
       wire_src_ = PinHit{};
       hover_pin_ = PinHit{};
       hover_branch_target_ = BranchTargetHit{};
+      hover_busbar_target_ = BusbarAttachTarget{};
       dynamic_plus_block_id_ = 0;
       update();
       return;

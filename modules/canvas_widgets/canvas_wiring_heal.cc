@@ -389,6 +389,9 @@ void CanvasWidget::UpdateBlockResize(const QPointF& screen_pos,
   const bool center = modifiers & Qt::ControlModifier;
   const bool preserve_aspect = modifiers & Qt::ShiftModifier;
   const QPointF pointer = ScreenToWorld(screen_pos);
+  if (!std::isfinite(pointer.x()) || !std::isfinite(pointer.y())) {
+    return;
+  }
   const localroute::Rect& initial = resize_initial_rect_;
   const double initial_width = initial.r - initial.l;
   const double initial_height = initial.b - initial.t;
@@ -400,7 +403,105 @@ void CanvasWidget::UpdateBlockResize(const QPointF& screen_pos,
   const double min_sz = std::max(ThemeTokens::kMinimumBlockSizePx,
                                  interaction_config_.minimum_block_size_px);
   localroute::Rect next = initial;
-  if (center) {
+  std::vector<localroute::Pin> next_pins = resize_initial_pins_;
+
+  if (resize_corner_ >= 4 || IsBusbarBlock(resize_block_id_)) {
+    const bool horiz = (resize_corner_ == 4 || resize_corner_ == 5) ||
+                       (resize_corner_ < 4 && initial_width >= initial_height);
+    const bool drag_min_end =
+        (resize_corner_ == 4 || resize_corner_ == 6 ||
+         (resize_corner_ < 4 && (horiz ? drag_left : drag_top)));
+    const double grid = (!(modifiers & Qt::AltModifier) &&
+                         interaction_config_.implicit_grid_world_px > 0.0)
+                            ? interaction_config_.implicit_grid_world_px
+                            : 0.0;
+    const double min_bus_span = 24.0;
+    if (horiz) {
+      double min_pin_x = initial.r;
+      double max_pin_x = initial.l;
+      const bool has_pins = !resize_initial_pins_.empty();
+      for (const localroute::Pin& p : resize_initial_pins_) {
+        const double wx = initial.l + p.x * initial_width;
+        min_pin_x = std::min(min_pin_x, wx);
+        max_pin_x = std::max(max_pin_x, wx);
+      }
+      if (center) {
+        double half = std::max(min_bus_span * 0.5, std::abs(pointer.x() - center_x));
+        if (grid > 0.0) {
+          half = std::max(min_bus_span * 0.5, std::round(half / grid) * grid);
+        }
+        next.l = center_x - half;
+        next.r = center_x + half;
+      } else if (drag_min_end) {
+        double nl = pointer.x();
+        if (grid > 0.0) nl = std::round(nl / grid) * grid;
+        nl = std::min(nl, initial.r - min_bus_span);
+        if (has_pins) nl = std::min(nl, min_pin_x - 4.0);
+        next.l = nl;
+        next.r = initial.r;
+      } else {
+        double nr = pointer.x();
+        if (grid > 0.0) nr = std::round(nr / grid) * grid;
+        nr = std::max(nr, initial.l + min_bus_span);
+        if (has_pins) nr = std::max(nr, max_pin_x + 4.0);
+        next.l = initial.l;
+        next.r = nr;
+      }
+      if (has_pins) {
+        next.l = std::min(next.l, min_pin_x - 4.0);
+        next.r = std::max(next.r, max_pin_x + 4.0);
+      }
+      next.t = initial.t;
+      next.b = initial.b;
+      const double new_w = std::max(1e-6, next.r - next.l);
+      for (std::size_t i = 0; i < resize_initial_pins_.size(); ++i) {
+        const double wx = initial.l + resize_initial_pins_[i].x * initial_width;
+        next_pins[i].x = std::clamp((wx - next.l) / new_w, 0.0, 1.0);
+      }
+    } else {
+      double min_pin_y = initial.b;
+      double max_pin_y = initial.t;
+      const bool has_pins = !resize_initial_pins_.empty();
+      for (const localroute::Pin& p : resize_initial_pins_) {
+        const double wy = initial.t + p.y * initial_height;
+        min_pin_y = std::min(min_pin_y, wy);
+        max_pin_y = std::max(max_pin_y, wy);
+      }
+      if (center) {
+        double half = std::max(min_bus_span * 0.5, std::abs(pointer.y() - center_y));
+        if (grid > 0.0) {
+          half = std::max(min_bus_span * 0.5, std::round(half / grid) * grid);
+        }
+        next.t = center_y - half;
+        next.b = center_y + half;
+      } else if (drag_min_end) {
+        double nt = pointer.y();
+        if (grid > 0.0) nt = std::round(nt / grid) * grid;
+        nt = std::min(nt, initial.b - min_bus_span);
+        if (has_pins) nt = std::min(nt, min_pin_y - 4.0);
+        next.t = nt;
+        next.b = initial.b;
+      } else {
+        double nb = pointer.y();
+        if (grid > 0.0) nb = std::round(nb / grid) * grid;
+        nb = std::max(nb, initial.t + min_bus_span);
+        if (has_pins) nb = std::max(nb, max_pin_y + 4.0);
+        next.t = initial.t;
+        next.b = nb;
+      }
+      if (has_pins) {
+        next.t = std::min(next.t, min_pin_y - 4.0);
+        next.b = std::max(next.b, max_pin_y + 4.0);
+      }
+      next.l = initial.l;
+      next.r = initial.r;
+      const double new_h = std::max(1e-6, next.b - next.t);
+      for (std::size_t i = 0; i < resize_initial_pins_.size(); ++i) {
+        const double wy = initial.t + resize_initial_pins_[i].y * initial_height;
+        next_pins[i].y = std::clamp((wy - next.t) / new_h, 0.0, 1.0);
+      }
+    }
+  } else if (center) {
     double width = std::abs(pointer.x() - center_x) * 2.0;
     double height = std::abs(pointer.y() - center_y) * 2.0;
     if (preserve_aspect && initial_width > 1e-6 && initial_height > 1e-6) {
@@ -476,13 +577,12 @@ void CanvasWidget::UpdateBlockResize(const QPointF& screen_pos,
   QElapsedTimer timer;
   timer.start();
   if (mode_ == RouteMode::kSync && sync_router_) {
-    (void)sync_router_->UpdateBlockPins(resize_block_id_, next,
-                                        resize_initial_pins_);
+    (void)sync_router_->UpdateBlockPins(resize_block_id_, next, next_pins);
     const auto changed = sync_router_->RerouteAffected({resize_block_id_});
     UpdateRouteCacheForIds(changed);
   } else if (mode_ == RouteMode::kAsync && async_router_) {
-    const auto changed = async_router_->UpdateBlockPins(resize_block_id_, next,
-                                                        resize_initial_pins_);
+    const auto changed =
+        async_router_->UpdateBlockPins(resize_block_id_, next, next_pins);
     std::vector<localroute::Id> updated = changed;
     SafePollAsync(128, &updated);
     UpdateRouteCacheForIds(updated);
@@ -518,7 +618,7 @@ void CanvasWidget::FinishBlockResize() {
       cmd.old_rect = resize_initial_rect_;
       cmd.new_rect = after;
       cmd.old_pins = resize_initial_pins_;
-      cmd.new_pins = resize_initial_pins_;
+      cmd.new_pins = it->second.pins;
       cmd.before_routes = resize_before_routes_;
       for (const auto& route : resize_before_routes_) {
         const auto current = view.all_routes().find(route.first);

@@ -6,6 +6,7 @@
 #include <QJsonParseError>
 #include <QSaveFile>
 #include <chrono>
+#include <cmath>
 #include <thread>
 #include <unordered_set>
 
@@ -315,6 +316,20 @@ QJsonObject ModelSerializer::ToJson(const SerializedProject& project) {
                   vis->protected_or_unloaded_model);
         vo.insert(QStringLiteral("bus_compact_notation"),
                   vis->bus_compact_notation);
+        if (std::isfinite(vis->voltage_level_kv) &&
+            vis->voltage_level_kv != 0.0) {
+          vo.insert(QStringLiteral("voltage_level_kv"),
+                    vis->voltage_level_kv);
+        }
+        if (vis->substation_group_id != 0) {
+          vo.insert(QStringLiteral("substation_group_id"),
+                    static_cast<double>(vis->substation_group_id));
+        }
+        if (!vis->busbar_auto_resize || vis->kind == BlockKind::kBusbar ||
+            vis->shape == BlockShape::kBusbar) {
+          vo.insert(QStringLiteral("busbar_auto_resize"),
+                    vis->busbar_auto_resize);
+        }
         QJsonArray pls;
         for (const PortElementLabel& pl : vis->port_labels) {
           QJsonObject plo;
@@ -564,6 +579,18 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
             vo.value(QStringLiteral("protected_or_unloaded_model")).toBool(false);
         vis.bus_compact_notation =
             vo.value(QStringLiteral("bus_compact_notation")).toBool(false);
+        const double v_kv =
+            vo.value(QStringLiteral("voltage_level_kv")).toDouble(0.0);
+        vis.voltage_level_kv =
+            (std::isfinite(v_kv) && v_kv >= 0.0) ? v_kv : 0.0;
+        const double sg =
+            vo.value(QStringLiteral("substation_group_id")).toDouble(0.0);
+        vis.substation_group_id =
+            (std::isfinite(sg) && sg >= 0.0)
+                ? static_cast<localroute::Id>(sg)
+                : 0;
+        vis.busbar_auto_resize =
+            vo.value(QStringLiteral("busbar_auto_resize")).toBool(true);
         for (const auto& plv :
              vo.value(QStringLiteral("port_labels")).toArray()) {
           const QJsonObject plo = plv.toObject();
