@@ -641,9 +641,7 @@ void AsyncLocalRouter::SetEquipotentialNetIds(
   std::lock_guard<std::mutex> lock(mutex_);
   has_net_ids_update_ = true;
   pending_equipotential_net_ids_ = std::move(net_ids);
-  if (NeedsPoll()) {
-    Refresh();
-  }
+  Refresh();
 }
 
 std::size_t AsyncLocalRouter::Poll(std::size_t max_results,

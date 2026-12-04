@@ -8887,6 +8887,57 @@ void TestChannelNudgerPhysicalEquipotentialNetSharedBus() {
                     {{100.0, 100.0}, {100.0, bus_y2}, {300.0, bus_y2}, {300.0, 100.0}}));
   (void)ChannelNudger::Nudge(&router, {1}, false);
   CHECK(std::abs(router.route(1).points[1].y - bus_y2) <= 1e-6);
+
+  // Async path regression: idle SetEquipotentialNetIds + StartAll + Move +
+  // Settle must not self-deadlock and must keep conn 1 & conn 2 unified.
+  {
+    LocalOrthogonalRouter async_init(cfg);
+    async_init.AddBlock({1, {80.0, 60.0, 120.0, 100.0}, {{400, 0.5, 1.0, kDown}}});
+    async_init.AddBlock({2, {180.0, 60.0, 220.0, 100.0}, {{400, 0.5, 1.0, kDown}}});
+    async_init.AddBlock({3, {280.0, 60.0, 320.0, 100.0}, {{400, 0.5, 1.0, kDown}}});
+    async_init.AddBlock({4, {20.0, 60.0, 60.0, 100.0}, {{400, 0.5, 1.0, kDown}}});
+    async_init.AddBlock({5, {340.0, 60.0, 380.0, 100.0}, {{400, 0.5, 1.0, kDown}}});
+    async_init.AddConnector({1, 1, 400, 3, 400});
+    async_init.AddConnector({2, 2, 400, 3, 400});
+    async_init.AddConnector({3, 4, 400, 5, 400});
+    async_init.RestoreRoute(
+        1, make_route(Status::kValid,
+                      {{100.0, 100.0}, {100.0, 116.0}, {300.0, 116.0}, {300.0, 100.0}}));
+    async_init.RestoreRoute(
+        2, make_route(Status::kValid,
+                      {{200.0, 100.0}, {200.0, 116.0}, {300.0, 116.0}, {300.0, 100.0}}));
+    async_init.RestoreRoute(
+        3, make_route(Status::kValid,
+                      {{40.0, 100.0}, {40.0, 116.0}, {360.0, 116.0}, {360.0, 100.0}}));
+
+    AsyncLocalRouter async_router(std::move(async_init));
+    async_router.SetEquipotentialNetIds({{1, 0x8000000000000001ULL},
+                                         {2, 0x8000000000000001ULL}});
+    async_router.StartAll();
+    async_router.Settle();
+    auto drain = [&]() {
+      const auto deadline =
+          std::chrono::steady_clock::now() + std::chrono::seconds(5);
+      while (async_router.NeedsPoll() &&
+             std::chrono::steady_clock::now() < deadline) {
+        async_router.Poll(32);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      CHECK(!async_router.NeedsPoll());
+    };
+    drain();
+    CHECK(async_router.view().equipotential_net_ids().size() == 2);
+    CHECK(std::abs(async_router.view().route(1).points[1].y -
+                   async_router.view().route(2).points[1].y) <= 1e-6);
+
+    async_router.Move({{1, {82.0, 60.0, 122.0, 100.0}}});
+    async_router.Settle();
+    drain();
+    CHECK(async_router.view().route(1).status == Status::kValid);
+    CHECK(async_router.view().route(1).points.size() >= 4);
+    CHECK(std::abs(async_router.view().route(1).points[1].y -
+                   async_router.view().route(2).points[1].y) <= 1e-6);
+  }
 }
 
 void TestElectricalBoostNoGndSymmetricShuntsAndLabelClearance() {
