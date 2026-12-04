@@ -2922,6 +2922,99 @@ int main(int argc, char* argv[]) {
       canvas->ApplyInteractionConfig(saved_ic);
     }
 
+    // -------------------------------------------------------------------------
+    // Phase E2 L3 Hybrid closed-loop E2E regression:
+    // Upper physical circuit (Source -> Switch -> Sensor) + cross-domain
+    // sense/drive wires + lower directed PI/PWM chain; verify ArrangeSystemAutomatically()
+    // adaptive RTL, atomic Undo()/Redo(), and 100% kValid wires without kPending.
+    // -------------------------------------------------------------------------
+    {
+      canvas->LoadTopology(0);
+      BlockTemplate phys_tmpl = basic;
+      phys_tmpl.kind = BlockKind::kPhysicalComponent;
+      phys_tmpl.domain = PhysicalDomain::kElectrical;
+
+      const localroute::Id h_src =
+          canvas->AddBlockFromTemplate(phys_tmpl, QPointF(0.0, 0.0));
+      const localroute::Id h_sw =
+          canvas->AddBlockFromTemplate(phys_tmpl, QPointF(140.0, 0.0));
+      const localroute::Id h_sen =
+          canvas->AddBlockFromTemplate(phys_tmpl, QPointF(280.0, 0.0));
+      canvas->mutable_canvas_model().FindBlock(h_src)->name = "DC_Source";
+      canvas->mutable_canvas_model().FindBlock(h_sw)->name = "Switch";
+      canvas->mutable_canvas_model().FindBlock(h_sen)->name = "Sensor";
+
+      const localroute::Id h_pi =
+          canvas->AddBlockFromTemplate(basic, QPointF(40.0, 180.0));
+      const localroute::Id h_pwm =
+          canvas->AddBlockFromTemplate(basic, QPointF(180.0, 180.0));
+      canvas->mutable_canvas_model().FindBlock(h_pi)->name = "PI";
+      canvas->mutable_canvas_model().FindBlock(h_pwm)->name = "PWM";
+
+      const localroute::Id c_phys = canvas->AddWire(h_src, 200, h_sw, 100);
+      if (auto* sv = canvas->mutable_canvas_model().FindSignal(c_phys)) {
+        sv->type = canvas::core::SignalType::kPhysical;
+        sv->domain = PhysicalDomain::kElectrical;
+      }
+      const localroute::Id c_phys2 = canvas->AddWire(h_sw, 200, h_sen, 100);
+      if (auto* sv = canvas->mutable_canvas_model().FindSignal(c_phys2)) {
+        sv->type = canvas::core::SignalType::kPhysical;
+        sv->domain = PhysicalDomain::kElectrical;
+      }
+      // Sense from right-most physical block -> PI -> PWM -> drive left-most
+      // physical block (h_src), triggering lower control RTL!
+      (void)canvas->AddWire(h_sen, 200, h_pi, 100);
+      (void)canvas->AddWire(h_pi, 200, h_pwm, 100);
+      (void)canvas->AddWire(h_pwm, 200, h_src, 100);
+
+      const localroute::Rect before_pi_rect =
+          canvas->router_view().block(h_pi).rect;
+      const bool before_pi_flip = canvas->canvas_model().FindBlock(h_pi)->flipped;
+
+      canvas->StepSmokeSelectBlocks({});
+      canvas->ArrangeSystemAutomatically();
+
+      for (const auto& kv : canvas->router_view().all_conns()) {
+        require(canvas->router_view().route(kv.first).status ==
+                    localroute::Status::kValid,
+                "Phase E2 hybrid closed-loop arrange must leave all wires kValid");
+      }
+      const localroute::Rect after_pi_rect =
+          canvas->router_view().block(h_pi).rect;
+      const localroute::Rect after_pwm_rect =
+          canvas->router_view().block(h_pwm).rect;
+      const double pi_cx = 0.5 * (after_pi_rect.l + after_pi_rect.r);
+      const double pwm_cx = 0.5 * (after_pwm_rect.l + after_pwm_rect.r);
+      require(pi_cx > pwm_cx,
+              "Closed-loop hybrid arrange must flip lower PI->PWM flow RTL");
+      require(!canvas->canvas_model().FindBlock(h_src)->flipped &&
+                  !canvas->canvas_model().FindBlock(h_sw)->flipped &&
+                  !canvas->canvas_model().FindBlock(h_sen)->flipped,
+              "Hybrid arrange must keep physical blocks unflipped");
+
+      require(canvas->Undo(), "Phase E2 hybrid Undo must succeed");
+      require(std::abs(canvas->router_view().block(h_pi).rect.l -
+                       before_pi_rect.l) < 1e-6 &&
+                  canvas->canvas_model().FindBlock(h_pi)->flipped ==
+                      before_pi_flip,
+              "Phase E2 Undo must restore exact rect and flip state");
+      for (const auto& kv : canvas->router_view().all_conns()) {
+        require(canvas->router_view().route(kv.first).status ==
+                    localroute::Status::kValid,
+                "Phase E2 Undo must leave all wires kValid (zero kPending)");
+      }
+
+      require(canvas->Redo(), "Phase E2 hybrid Redo must succeed");
+      require(std::abs(canvas->router_view().block(h_pi).rect.l -
+                       after_pi_rect.l) < 1e-6,
+              "Phase E2 Redo must reapply arranged lower RTL position");
+      for (const auto& kv : canvas->router_view().all_conns()) {
+        require(canvas->router_view().route(kv.first).status ==
+                    localroute::Status::kValid,
+                "Phase E2 Redo must leave all wires kValid");
+      }
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "

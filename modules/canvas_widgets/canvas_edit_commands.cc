@@ -148,6 +148,42 @@ localroute::ElectricalRole InferElectricalRole(const CanvasBlockState& vis) {
   return InferRoleFromTokens(TokenizeAsciiLower(vis.name));
 }
 
+int InferPhaseIndex(const std::string& raw_name) {
+  if (raw_name.empty()) {
+    return -1;
+  }
+  const std::vector<std::string> tokens = TokenizeAsciiLower(raw_name);
+  for (std::size_t i = 0; i < tokens.size(); ++i) {
+    const std::string& tok = tokens[i];
+    if (tok == "a" || tok == "l1" || tok == "va" || tok == "ia" ||
+        tok == "ua" || tok == "phasea") {
+      return 0;
+    }
+    if (tok == "b" || tok == "l2" || tok == "vb" || tok == "ib" ||
+        tok == "ub" || tok == "phaseb") {
+      return 1;
+    }
+    if (tok == "c" || tok == "l3" || tok == "vc" || tok == "ic" ||
+        tok == "uc" || tok == "phasec") {
+      return 2;
+    }
+    if ((tok == "phase" || tok == "ph" || tok == "line") &&
+        i + 1 < tokens.size()) {
+      const std::string& nxt = tokens[i + 1];
+      if (nxt == "a" || nxt == "1") {
+        return 0;
+      }
+      if (nxt == "b" || nxt == "2") {
+        return 1;
+      }
+      if (nxt == "c" || nxt == "3") {
+        return 2;
+      }
+    }
+  }
+  return -1;
+}
+
 }  // namespace
 
 std::vector<localroute::Id> CanvasWidget::AutoRouteSelection() {
@@ -522,6 +558,10 @@ void CanvasWidget::ArrangeSystemAutomatically() {
     localroute::EdgeLayoutHint eh;
     eh.is_physical = (sv->type == SignalType::kPhysical);
     eh.physical_domain = ToLayoutPhysicalDomain(sv->domain);
+    if (eh.is_physical &&
+        eh.physical_domain == localroute::LayoutPhysicalDomain::kElectrical) {
+      eh.phase_index = InferPhaseIndex(sv->name);
+    }
     if (!sv->name.empty()) {
       const QString sname = QString::fromUtf8(sv->name.c_str());
       eh.label_width =

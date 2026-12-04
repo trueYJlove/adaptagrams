@@ -1362,9 +1362,263 @@ void RouteElectricalNetsAndValidate(
   std::size_t top_rail_idx = 0;
   std::size_t bot_rail_idx = 0;
 
+  // Phase E2: Detect & route 3-phase electrical wire bundles (phase_index 0..2)
+  // connecting a shared block pair in strict phase order (A -> B -> C) along
+  // parallel track_step-spaced channels.
+  std::unordered_set<Id> phase_handled;
+  bool any_phase_edge = false;
+  for (const auto& ehkv : edge_hints) {
+    if (ehkv.second.is_physical &&
+        ehkv.second.physical_domain == LayoutPhysicalDomain::kElectrical &&
+        ehkv.second.phase_index >= 0 && ehkv.second.phase_index <= 2) {
+      any_phase_edge = true;
+      break;
+    }
+  }
+  if (any_phase_edge) {
+    struct PhaseBundleEdge {
+      Id cid = 0;
+      int phase = 0;
+      Id src_blk = 0;
+      Id dst_blk = 0;
+      bool reversed = false;
+      Point pa{};
+      Point pb{};
+      unsigned sd = 0;
+      unsigned dd = 0;
+    };
+    struct PairHash {
+      std::size_t operator()(const std::pair<Id, Id>& p) const {
+        return std::hash<std::uint64_t>{}(
+            (static_cast<std::uint64_t>(p.first) << 32) |
+            static_cast<std::uint64_t>(p.second));
+      }
+    };
+    std::unordered_map<std::pair<Id, Id>, std::vector<PhaseBundleEdge>,
+                       PairHash>
+        bundle_groups;
+    for (const EquipotentialNet& net : nets) {
+      if (net.is_rail || net.terminals.size() != 2 ||
+          net.domain != LayoutPhysicalDomain::kElectrical) {
+        continue;
+      }
+      for (Id cid : net.conn_ids) {
+        const std::ptrdiff_t slot = target_slot(cid);
+        if (slot < 0 || covered[static_cast<std::size_t>(slot)]) {
+          continue;
+        }
+        const auto ehit = edge_hints.find(cid);
+        if (ehit == edge_hints.end() || !ehit->second.is_physical ||
+            ehit->second.physical_domain != LayoutPhysicalDomain::kElectrical ||
+            ehit->second.phase_index < 0 || ehit->second.phase_index > 2) {
+          continue;
+        }
+        const Conn& c = conns.at(cid);
+        const auto sbit = blocks.find(c.src);
+        const auto dbit = blocks.find(c.dst);
+        const auto srit = final_rects.find(c.src);
+        const auto drit = final_rects.find(c.dst);
+        if (sbit == blocks.end() || dbit == blocks.end() ||
+            srit == final_rects.end() || drit == final_rects.end()) {
+          continue;
+        }
+        const Pin* sp = FindPinPtr(sbit->second, c.sp);
+        const Pin* dp = FindPinPtr(dbit->second, c.dp);
+        if (!sp || !dp) {
+          continue;
+        }
+        const Id u_id = std::min(c.src, c.dst);
+        const Id v_id = std::max(c.src, c.dst);
+        const bool rev = (c.src > c.dst);
+        const Point a = PinPosition(srit->second, *sp);
+        const Point b = PinPosition(drit->second, *dp);
+        PhaseBundleEdge item;
+        item.cid = cid;
+        item.phase = ehit->second.phase_index;
+        item.src_blk = u_id;
+        item.dst_blk = v_id;
+        item.reversed = rev;
+        item.pa = rev ? b : a;
+        item.pb = rev ? a : b;
+        item.sd = PrimaryPinDir(rev ? dp->dirs : sp->dirs);
+        item.dd = PrimaryPinDir(rev ? sp->dirs : dp->dirs);
+        bundle_groups[{u_id, v_id}].push_back(item);
+      }
+    }
+
+    std::vector<std::pair<Id, Id>> group_keys;
+    group_keys.reserve(bundle_groups.size());
+    for (const auto& kv : bundle_groups) {
+      if (kv.second.size() >= 2) {
+        group_keys.push_back(kv.first);
+      }
+    }
+    std::sort(group_keys.begin(), group_keys.end());
+
+    for (const auto& gkey : group_keys) {
+      auto& group = bundle_groups.at(gkey);
+      std::sort(group.begin(), group.end(),
+                [](const PhaseBundleEdge& a, const PhaseBundleEdge& b) {
+                  if (a.phase != b.phase) {
+                    return a.phase < b.phase;
+                  }
+                  return a.cid < b.cid;
+                });
+      std::size_t distinct_phases = 1;
+      for (std::size_t k = 1; k < group.size(); ++k) {
+        if (group[k].phase != group[k - 1].phase) {
+          ++distinct_phases;
+        }
+      }
+      if (distinct_phases < 2) {
+        continue;
+      }
+
+      for (const auto& item : group) {
+        phase_handled.insert(item.cid);
+        const std::ptrdiff_t slot = target_slot(item.cid);
+        if (slot >= 0) {
+          covered[static_cast<std::size_t>(slot)] = 1;
+        }
+      }
+
+      const std::size_t m = group.size();
+      const unsigned ref_sd = group.front().sd;
+      const unsigned ref_dd = group.front().dd;
+      const bool same_dirs = std::all_of(group.begin(), group.end(),
+                                         [&](const PhaseBundleEdge& e) {
+                                           return e.sd == ref_sd &&
+                                                  e.dd == ref_dd;
+                                         });
+      bool all_horiz_straight =
+          same_dirs &&
+          ((ref_sd == kRight && ref_dd == kLeft) ||
+           (ref_sd == kLeft && ref_dd == kRight));
+      bool all_vert_straight =
+          same_dirs &&
+          ((ref_sd == kDown && ref_dd == kUp) ||
+           (ref_sd == kUp && ref_dd == kDown));
+      double dx_sum = 0.0;
+      double dy_sum = 0.0;
+      double mid_x_sum = 0.0;
+      double mid_y_sum = 0.0;
+      for (const auto& item : group) {
+        const Point ae = StepFromPin(item.pa, item.sd, stub_dist);
+        const Point be = StepFromPin(item.pb, item.dd, stub_dist);
+        dx_sum += (item.pb.x - item.pa.x);
+        dy_sum += (item.pb.y - item.pa.y);
+        mid_x_sum += 0.5 * (ae.x + be.x);
+        mid_y_sum += 0.5 * (ae.y + be.y);
+        if (std::abs(item.pa.y - item.pb.y) > kGeomEps ||
+            (ref_sd == kRight && !(item.pb.x > item.pa.x)) ||
+            (ref_sd == kLeft && !(item.pb.x < item.pa.x))) {
+          all_horiz_straight = false;
+        }
+        if (std::abs(item.pa.x - item.pb.x) > kGeomEps ||
+            (ref_sd == kDown && !(item.pb.y > item.pa.y)) ||
+            (ref_sd == kUp && !(item.pb.y < item.pa.y))) {
+          all_vert_straight = false;
+        }
+      }
+      const double base_mid_x = mid_x_sum / static_cast<double>(m);
+      const double base_mid_y = mid_y_sum / static_cast<double>(m);
+      const double bundle_step =
+          (cfg.grid_snap > 0.0)
+              ? (std::ceil(track_step / cfg.grid_snap - 1e-9) * cfg.grid_snap)
+              : track_step;
+      const double snapped_mid_x = SnapVal(base_mid_x, cfg.grid_snap);
+      const double snapped_mid_y = SnapVal(base_mid_y, cfg.grid_snap);
+      const double center_idx =
+          std::floor(0.5 * static_cast<double>(m - 1));
+
+      std::vector<std::vector<Point>> accepted_bundle_wires;
+      accepted_bundle_wires.reserve(m);
+      for (std::size_t k = 0; k < m; ++k) {
+        const PhaseBundleEdge& item = group[k];
+        const Conn& c = conns.at(item.cid);
+        const PreparedRouteContext ctx =
+            PrepareRouteContext(grid_index, blocks, c, obs_buf);
+        if (!ctx.valid) {
+          fallback_set->insert(item.cid);
+          continue;
+        }
+
+        const double exit_d =
+            stub_dist + static_cast<double>(k) * bundle_step;
+        const Point ae = StepFromPin(item.pa, item.sd, stub_dist);
+        const Point be = StepFromPin(item.pb, item.dd, stub_dist);
+        std::vector<Point> pts;
+        if (all_horiz_straight || all_vert_straight) {
+          pts = {item.pa, item.pb};
+        } else if ((item.sd & (kLeft | kRight)) &&
+                   (item.dd & (kLeft | kRight))) {
+          const double y_order_sign =
+              (m >= 2 && group.back().pa.y < group.front().pa.y) ? -1.0 : 1.0;
+          const double step_offset =
+              ((dy_sum * y_order_sign >= 0.0)
+                   ? (center_idx - static_cast<double>(k))
+                   : (static_cast<double>(k) - center_idx)) *
+              bundle_step;
+          const double mx = snapped_mid_x + step_offset;
+          pts = {item.pa, ae, {mx, ae.y}, {mx, be.y}, be, item.pb};
+        } else if ((item.sd & (kUp | kDown)) && (item.dd & (kUp | kDown))) {
+          const double x_order_sign =
+              (m >= 2 && group.back().pa.x < group.front().pa.x) ? -1.0 : 1.0;
+          const double step_offset =
+              ((dx_sum * x_order_sign >= 0.0)
+                   ? (center_idx - static_cast<double>(k))
+                   : (static_cast<double>(k) - center_idx)) *
+              bundle_step;
+          const double my = snapped_mid_y + step_offset;
+          pts = {item.pa, ae, {ae.x, my}, {be.x, my}, be, item.pb};
+        } else if (item.sd & (kLeft | kRight)) {
+          const Point ae_k = StepFromPin(item.pa, item.sd, exit_d);
+          const Point be_k = StepFromPin(item.pb, item.dd, exit_d);
+          pts = {item.pa, ae_k, {ae_k.x, be_k.y}, be_k, item.pb};
+        } else {
+          const Point ae_k = StepFromPin(item.pa, item.sd, exit_d);
+          const Point be_k = StepFromPin(item.pb, item.dd, exit_d);
+          pts = {item.pa, ae_k, {be_k.x, ae_k.y}, be_k, item.pb};
+        }
+
+        if (item.reversed) {
+          std::reverse(pts.begin(), pts.end());
+        }
+
+        bool clean = ValidateAndSimplifyPreparedRoute(grid_index, ctx, obs_buf,
+                                                      &pts);
+        if (clean) {
+          for (const auto& prev : accepted_bundle_wires) {
+            for (std::size_t i = 1; i < pts.size() && clean; ++i) {
+              for (std::size_t j = 1; j < prev.size(); ++j) {
+                if (OrthoSegmentsTouchOrOverlap(pts[i - 1], pts[i], prev[j - 1],
+                                                prev[j])) {
+                  clean = false;
+                  break;
+                }
+              }
+            }
+            if (!clean) {
+              break;
+            }
+          }
+        }
+        if (clean) {
+          accepted_bundle_wires.push_back(pts);
+          routes_out->emplace_back(item.cid, std::move(pts));
+        } else {
+          fallback_set->insert(item.cid);
+        }
+      }
+    }
+  }
+
   for (const EquipotentialNet& net : nets) {
     active_conns.clear();
     for (Id cid : net.conn_ids) {
+      if (phase_handled.count(cid)) {
+        continue;
+      }
       const std::ptrdiff_t slot = target_slot(cid);
       if (slot >= 0 && !covered[static_cast<std::size_t>(slot)]) {
         active_conns.push_back(cid);
@@ -4143,76 +4397,6 @@ LayoutResult ComputeElectricalLayout(
   result.elapsed_ms = std::chrono::duration<double, std::milli>(
                           std::chrono::steady_clock::now() - t_start)
                           .count();
-  return result;
-}
-
-LayoutResult ComputeHybridLayout(
-    const std::unordered_map<Id, Block>& blocks,
-    const std::unordered_map<Id, Conn>& conns,
-    const std::unordered_map<Id, BlockLayoutHint>& hints,
-    const LayoutConfig& cfg,
-    const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
-    const std::unordered_map<Id, Id>& area_parent_map) {
-  LayoutResult result = ComputeLayeredLayout(blocks, conns, hints, cfg,
-                                             edge_hints, area_parent_map);
-  result.primary_route_method = RouteMethod::kLayered;
-  if (result.skipped_due_to_budget || result.skipped_by_quality_gate) {
-    return result;
-  }
-
-  std::vector<Id> phys_conns;
-  for (const auto& kv : conns) {
-    const auto ehit = edge_hints.find(kv.first);
-    if (ehit != edge_hints.end() && ehit->second.is_physical) {
-      phys_conns.push_back(kv.first);
-    }
-  }
-  if (phys_conns.empty()) {
-    return result;
-  }
-  std::sort(phys_conns.begin(), phys_conns.end());
-  std::unordered_set<Id> phys_set(phys_conns.begin(), phys_conns.end());
-
-  std::unordered_map<Id, Rect> final_rects;
-  final_rects.reserve(blocks.size());
-  for (const auto& kv : blocks) {
-    final_rects.emplace(kv.first, kv.second.rect);
-  }
-  for (const auto& kv : result.block_rects) {
-    final_rects[kv.first] = kv.second;
-  }
-
-  std::vector<std::pair<Id, std::vector<Point>>> kept_routes;
-  kept_routes.reserve(result.layered_routes.size());
-  for (auto& kv : result.layered_routes) {
-    if (!phys_set.count(kv.first)) {
-      kept_routes.push_back(std::move(kv));
-    }
-  }
-
-  std::unordered_set<Id> fallback_set;
-  for (Id cid : result.fallback_route_conns) {
-    if (!phys_set.count(cid)) {
-      fallback_set.insert(cid);
-    }
-  }
-
-  std::vector<std::pair<Id, std::vector<Point>>> phys_routes;
-  RouteElectricalNetsAndValidate(blocks, conns, final_rects, hints, edge_hints,
-                                 phys_conns, cfg, nullptr, &phys_routes,
-                                 &fallback_set);
-  for (auto& kv : phys_routes) {
-    result.route_methods[kv.first] = RouteMethod::kElectrical;
-    kept_routes.push_back(std::move(kv));
-  }
-
-  std::sort(kept_routes.begin(), kept_routes.end(),
-            [](const auto& a, const auto& b) { return a.first < b.first; });
-  result.layered_routes = std::move(kept_routes);
-
-  result.fallback_route_conns.assign(fallback_set.begin(), fallback_set.end());
-  std::sort(result.fallback_route_conns.begin(),
-            result.fallback_route_conns.end());
   return result;
 }
 

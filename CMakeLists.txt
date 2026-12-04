@@ -20,6 +20,7 @@ add_library(local_router STATIC
     src/layered_placement.cc
     src/layered_channel_router.cc
     src/electrical_layout.cc
+    src/hybrid_layout_coordinator.cc
 )
 target_include_directories(local_router PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -139,6 +140,11 @@ if(LOCALROUTE_BUILD_TESTS)
         ElectricalPhaseE1OrientationOptimization8State
         ElectricalPhaseE1NonElectricalTrackBIsolation
         ElectricalPhaseE1PaddedOverlapAndLargeCoords
+        LayeredLayoutRtlMirrorAndLtrZeroRegression
+        HybridLayoutClosedLoopRtlAndCorridor
+        HybridLayoutOpenLoopBoostExcitationDocking
+        ElectricalThreePhaseBundleOrderPreserving
+        AutoLayoutEndToEndNetlistInvariance
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

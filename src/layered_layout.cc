@@ -693,6 +693,106 @@ LayoutResult ComputeLayeredLayout(
     const LayoutConfig& cfg,
     const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
     const std::unordered_map<Id, Id>& area_parent_map) {
+  if (cfg.flow_right_to_left) {
+    auto norm_zero = [](double v) -> double { return (v == 0.0) ? 0.0 : v; };
+    auto mirror_rect = [&](const Rect& r) -> Rect {
+      if (!std::isfinite(r.l) || !std::isfinite(r.r)) {
+        return r;
+      }
+      return Rect{norm_zero(-r.r), r.t, norm_zero(-r.l), r.b};
+    };
+
+    std::unordered_map<Id, Block> m_blocks;
+    std::unordered_map<Id, BlockLayoutHint> m_hints;
+    std::unordered_map<Id, bool> want_flip_for_rtl;
+    std::unordered_map<Id, BlockLayoutHint> orig_hints;
+    m_blocks.reserve(blocks.size());
+    m_hints.reserve(blocks.size());
+    want_flip_for_rtl.reserve(blocks.size());
+    orig_hints.reserve(blocks.size());
+
+    for (const auto& entry : blocks) {
+      const Id id = entry.first;
+      const Block& b = entry.second;
+      const auto hit = hints.find(id);
+      const BlockLayoutHint h =
+          (hit != hints.end()) ? hit->second : BlockLayoutHint{};
+      orig_hints.emplace(id, h);
+
+      const int norm_qt = ((h.quarter_turns % 4) + 4) % 4;
+      const bool can_rtl_flip =
+          !h.locked && h.allow_auto_flip && !h.is_physical && (norm_qt == 0);
+      const bool want_flip = can_rtl_flip && !h.is_flipped;
+      want_flip_for_rtl.emplace(id, want_flip);
+
+      Block mb = b;
+      mb.rect = mirror_rect(b.rect);
+      if (!want_flip) {
+        mb.pins = FlipBlockPinsHorizontal(b.pins);
+      }
+
+      BlockLayoutHint mh = h;
+      mh.is_flipped = false;
+      mh.allow_auto_flip = can_rtl_flip;
+      std::swap(mh.pin_to_left_boundary, mh.pin_to_right_boundary);
+      std::swap(mh.label_left_pad, mh.label_right_pad);
+
+      m_blocks.emplace(id, std::move(mb));
+      m_hints.emplace(id, std::move(mh));
+    }
+
+    LayoutConfig m_cfg = cfg;
+    m_cfg.flow_right_to_left = false;
+    LayoutResult res = ComputeLayeredLayout(m_blocks, conns, m_hints, m_cfg,
+                                            edge_hints, area_parent_map);
+    if (res.skipped_due_to_budget || res.skipped_by_quality_gate) {
+      return res;
+    }
+
+    for (auto& kv : res.block_rects) {
+      kv.second = mirror_rect(kv.second);
+    }
+    for (auto& akv : res.area_rects) {
+      akv.second = mirror_rect(akv.second);
+    }
+    for (auto& rkv : res.layered_routes) {
+      for (Point& pt : rkv.second) {
+        if (std::isfinite(pt.x)) {
+          pt.x = norm_zero(-pt.x);
+        }
+      }
+    }
+
+    std::unordered_set<Id> inner_flipped;
+    inner_flipped.reserve(res.block_flipped_states.size());
+    for (const auto& fs : res.block_flipped_states) {
+      if (fs.second) {
+        inner_flipped.insert(fs.first);
+      }
+    }
+    res.block_flipped_states.clear();
+    res.block_updated_pins.clear();
+
+    std::vector<Id> sorted_ids;
+    sorted_ids.reserve(blocks.size());
+    for (const auto& entry : blocks) {
+      sorted_ids.push_back(entry.first);
+    }
+    std::sort(sorted_ids.begin(), sorted_ids.end());
+
+    for (Id id : sorted_ids) {
+      const bool want_f = want_flip_for_rtl.at(id);
+      const bool inner_f = inner_flipped.count(id) > 0;
+      if (want_f != inner_f) {
+        const BlockLayoutHint& oh = orig_hints.at(id);
+        res.block_flipped_states.emplace_back(id, !oh.is_flipped);
+        res.block_updated_pins.emplace_back(
+            id, FlipBlockPinsHorizontal(blocks.at(id).pins));
+      }
+    }
+    return res;
+  }
+
   const auto t_start = std::chrono::steady_clock::now();
   LayoutResult result;
   if (blocks.empty()) {
