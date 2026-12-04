@@ -1152,7 +1152,7 @@ void RunComponentOrderingAndPlacement(
 
     std::sort(chains.begin(), chains.end(),
               [](const FbChain& a, const FbChain& b) {
-                if (std::abs(a.min_occ_t - b.min_occ_t) > 1e-6) {
+                if (a.min_occ_t != b.min_occ_t) {
                   return a.min_occ_t < b.min_occ_t;
                 }
                 return a.min_nid < b.min_nid;

@@ -72,9 +72,12 @@ void DrawBlockShapeOutline(QPainter& painter, core::BlockShape shape,
       painter.drawPolygon(tri);
       break;
     }
-    case core::BlockShape::kSumCircle:
-      painter.drawEllipse(r);
+    case core::BlockShape::kSumCircle: {
+      const double d = std::min(r.width(), r.height());
+      painter.drawEllipse(
+          QRectF(r.center().x() - d * 0.5, r.center().y() - d * 0.5, d, d));
       break;
+    }
     case core::BlockShape::kSubsystem:
     case core::BlockShape::kModelReference: {
       painter.drawRect(r);
@@ -663,10 +666,39 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
         painter.setBrush(Qt::NoBrush);
         DrawBlockShapeOutline(painter, shape, rect);
         painter.restore();
+      } else if (shape == core::BlockShape::kNarrowBar) {
+        const bool is_bus_bar =
+            visual && (visual->kind == core::BlockKind::kBusCreator ||
+                       visual->kind == core::BlockKind::kBusSelector);
+        const QColor bar_accent =
+            (visual && visual->foreground_color != 0)
+                ? Rgba(visual->foreground_color)
+                : (is_bus_bar ? Rgba(scene.theme.reference) : border);
+        if (is_bus_bar) {
+          const double bar_w = scene.theme.mux_bar_world_width_px + 2.0;
+          const QRectF bar(rect.center().x() - bar_w * 0.5, rect.top(), bar_w,
+                           rect.height());
+          const QColor bar_fill = (visual && visual->fill_color != 0)
+                                      ? Rgba(visual->fill_color)
+                                      : QColor(239, 246, 255);
+          painter.setPen(QPen(bar_accent, 1.5, Qt::SolidLine, Qt::SquareCap,
+                              Qt::MiterJoin));
+          painter.setBrush(bar_fill);
+          painter.drawRect(bar);
+          painter.setPen(QPen(bar_accent, 1.0, Qt::SolidLine, Qt::FlatCap));
+          painter.drawLine(QPointF(bar.center().x(), bar.top() + 2.5),
+                           QPointF(bar.center().x(), bar.bottom() - 2.5));
+        } else {
+          const double bar_w = scene.theme.mux_bar_world_width_px;
+          const QRectF bar(rect.center().x() - bar_w * 0.5, rect.top(), bar_w,
+                           rect.height());
+          painter.setPen(Qt::NoPen);
+          painter.setBrush(bar_accent);
+          painter.drawRect(bar);
+        }
       } else {
         painter.setPen(QPen(border, 1.0));
-        painter.setBrush(shape == core::BlockShape::kNarrowBar ? QBrush(border)
-                                                               : QBrush(fill));
+        painter.setBrush(QBrush(fill));
         DrawBlockShapeOutline(painter, shape, rect);
       }
 

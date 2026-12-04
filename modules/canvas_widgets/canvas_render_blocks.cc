@@ -187,13 +187,27 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       if (is_phys_block && !is_phys_sig) {
         continue;  // Unconnected physical conserving boxes draw after block body.
       }
-      const localroute::Point point = PinPos(block, pin.id);
+      localroute::Point point = PinPos(block, pin.id);
+      const PinSide side = ClassifyPinSide(pin);
+      if (shape == BlockShape::kSumCircle) {
+        const double rad = 0.5 * std::min(rect.width(), rect.height());
+        const double cx = rect.center().x();
+        const double cy = rect.center().y();
+        if (side == PinSide::kLeft || side == PinSide::kRight) {
+          const double dy = std::clamp(point.y - cy, -rad, rad);
+          const double dx = std::sqrt(std::max(0.0, rad * rad - dy * dy));
+          point.x = (side == PinSide::kLeft) ? (cx - dx) : (cx + dx);
+        } else {
+          const double dx = std::clamp(point.x - cx, -rad, rad);
+          const double dy = std::sqrt(std::max(0.0, rad * rad - dx * dx));
+          point.y = (side == PinSide::kTop) ? (cy - dy) : (cy + dy);
+        }
+      }
       const bool hot =
           (hover_pin_.valid && hover_pin_.block_id == id &&
            hover_pin_.pin_id == pin.id) ||
           ((drag_kind_ == DragKind::kWiring || click_connect_active_) &&
            wire_src_.block_id == id && wire_src_.pin_id == pin.id);
-      const PinSide side = ClassifyPinSide(pin);
       const localroute::Point outward = PinOutwardNormal(side);
       const double tx = -outward.y;
       const double ty = outward.x;
@@ -366,9 +380,23 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
           if (IsInputPinSide(ClassifyPinSide(p))) input_pins.push_back(&p);
         }
         for (std::size_t idx = 0; idx < input_pins.size(); ++idx) {
-          const localroute::Point pp = PinPos(block, input_pins[idx]->id);
-          const localroute::Point n =
-              PinOutwardNormal(ClassifyPinSide(*input_pins[idx]));
+          localroute::Point pp = PinPos(block, input_pins[idx]->id);
+          const PinSide side = ClassifyPinSide(*input_pins[idx]);
+          if (shape == BlockShape::kSumCircle) {
+            const double rad = 0.5 * std::min(rect.width(), rect.height());
+            const double cx = rect.center().x();
+            const double cy = rect.center().y();
+            if (side == PinSide::kLeft || side == PinSide::kRight) {
+              const double dy = std::clamp(pp.y - cy, -rad, rad);
+              const double dx = std::sqrt(std::max(0.0, rad * rad - dy * dy));
+              pp.x = (side == PinSide::kLeft) ? (cx - dx) : (cx + dx);
+            } else {
+              const double dx = std::clamp(pp.x - cx, -rad, rad);
+              const double dy = std::sqrt(std::max(0.0, rad * rad - dx * dx));
+              pp.y = (side == PinSide::kTop) ? (cy - dy) : (cy + dy);
+            }
+          }
+          const localroute::Point n = PinOutwardNormal(side);
           const QChar ch =
               idx < filtered.size() ? QChar(filtered[idx]) : QChar('+');
           const double inset = 9.0;

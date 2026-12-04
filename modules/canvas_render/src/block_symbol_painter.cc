@@ -777,10 +777,17 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
   const bool is_phys_block =
       desc.default_domain != core::PhysicalDomain::kNone ||
       desc.kind == core::BlockKind::kPhysicalComponent;
+  const bool is_bus_bar =
+      desc.shape == core::BlockShape::kNarrowBar &&
+      (desc.kind == core::BlockKind::kBusCreator ||
+       desc.kind == core::BlockKind::kBusSelector);
   const QColor fg =
       is_obstacle
           ? QColor(180, 95, 40)
-          : SymbolDomainColor(desc.default_domain, theme, QColor(15, 23, 42));
+          : (is_bus_bar
+                 ? QColor::fromRgba(static_cast<QRgb>(theme.reference))
+                 : SymbolDomainColor(desc.default_domain, theme,
+                                     QColor(15, 23, 42)));
   const QColor bg =
       is_obstacle ? QColor(255, 243, 232) : QColor(255, 255, 255);
 
@@ -803,6 +810,53 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
     return ps_it != vis.physical_signal_pins.end() && ps_it->second;
   };
 
+  QRectF body_r = r;
+  switch (desc.shape) {
+    case core::BlockShape::kSumCircle: {
+      const double d = std::min(r.width(), r.height());
+      body_r = QRectF(r.center().x() - d * 0.5, r.center().y() - d * 0.5, d, d);
+      break;
+    }
+    case core::BlockShape::kNarrowBar: {
+      const double bar_w = is_bus_bar ? 7.0 : 5.0;
+      body_r = QRectF(r.center().x() - bar_w * 0.5, r.top(), bar_w, r.height());
+      break;
+    }
+    case core::BlockShape::kPill:
+      body_r = r.adjusted(2.0, 3.0, -2.0, -3.0);
+      break;
+    case core::BlockShape::kInBusElement:
+    case core::BlockShape::kOutBusElement:
+    case core::BlockShape::kGoto:
+    case core::BlockShape::kFrom:
+      body_r = r.adjusted(0.0, 3.0, 0.0, -3.0);
+      break;
+    case core::BlockShape::kGainTriangle:
+    case core::BlockShape::kSubsystem:
+    case core::BlockShape::kModelReference:
+    case core::BlockShape::kSumRect:
+    case core::BlockShape::kStandardRect:
+      break;
+  }
+
+  auto project_circle_pin = [&](QPointF pt, bool horiz_side,
+                                bool positive_side) -> QPointF {
+    if (desc.shape != core::BlockShape::kSumCircle) {
+      return pt;
+    }
+    const double rad = body_r.width() * 0.5;
+    const double cx = body_r.center().x();
+    const double cy = body_r.center().y();
+    if (horiz_side) {
+      const double dy = std::clamp(pt.y() - cy, -rad, rad);
+      const double dx = std::sqrt(std::max(0.0, rad * rad - dy * dy));
+      return QPointF(positive_side ? (cx + dx) : (cx - dx), pt.y());
+    }
+    const double dx = std::clamp(pt.x() - cx, -rad, rad);
+    const double dy = std::sqrt(std::max(0.0, rad * rad - dx * dx));
+    return QPointF(pt.x(), positive_side ? (cy + dy) : (cy - dy));
+  };
+
   struct IconPin {
     localroute::Id id = 0;
     QPointF pos;
@@ -815,32 +869,40 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
       desc.default_left_pins + desc.default_right_pins + desc.default_top_pins +
       desc.default_bottom_pins));
   for (int i = 0; i < desc.default_left_pins; ++i) {
-    const double y =
-        r.top() + (2.0 * i + 1.0) / (2.0 * desc.default_left_pins) * r.height();
+    const double y = body_r.top() +
+                     (2.0 * i + 1.0) / (2.0 * desc.default_left_pins) *
+                         body_r.height();
     const localroute::Id pid = static_cast<localroute::Id>(100 + i);
-    icon_pins.push_back(
-        {pid, QPointF(r.left(), y), QPointF(-1.0, 0.0), true, is_control_pin(pid)});
+    icon_pins.push_back({pid,
+                         project_circle_pin(QPointF(body_r.left(), y), true, false),
+                         QPointF(-1.0, 0.0), true, is_control_pin(pid)});
   }
   for (int i = 0; i < desc.default_right_pins; ++i) {
-    const double y =
-        r.top() + (2.0 * i + 1.0) / (2.0 * desc.default_right_pins) * r.height();
+    const double y = body_r.top() +
+                     (2.0 * i + 1.0) / (2.0 * desc.default_right_pins) *
+                         body_r.height();
     const localroute::Id pid = static_cast<localroute::Id>(200 + i);
-    icon_pins.push_back(
-        {pid, QPointF(r.right(), y), QPointF(1.0, 0.0), false, is_control_pin(pid)});
+    icon_pins.push_back({pid,
+                         project_circle_pin(QPointF(body_r.right(), y), true, true),
+                         QPointF(1.0, 0.0), false, is_control_pin(pid)});
   }
   for (int i = 0; i < desc.default_top_pins; ++i) {
-    const double x =
-        r.left() + (2.0 * i + 1.0) / (2.0 * desc.default_top_pins) * r.width();
+    const double x = body_r.left() +
+                     (2.0 * i + 1.0) / (2.0 * desc.default_top_pins) *
+                         body_r.width();
     const localroute::Id pid = static_cast<localroute::Id>(300 + i);
-    icon_pins.push_back(
-        {pid, QPointF(x, r.top()), QPointF(0.0, -1.0), true, is_control_pin(pid)});
+    icon_pins.push_back({pid,
+                         project_circle_pin(QPointF(x, body_r.top()), false, false),
+                         QPointF(0.0, -1.0), true, is_control_pin(pid)});
   }
   for (int i = 0; i < desc.default_bottom_pins; ++i) {
-    const double x =
-        r.left() + (2.0 * i + 1.0) / (2.0 * desc.default_bottom_pins) * r.width();
+    const double x = body_r.left() +
+                     (2.0 * i + 1.0) / (2.0 * desc.default_bottom_pins) *
+                         body_r.width();
     const localroute::Id pid = static_cast<localroute::Id>(400 + i);
     icon_pins.push_back(
-        {pid, QPointF(x, r.bottom()), QPointF(0.0, 1.0), false, is_control_pin(pid)});
+        {pid, project_circle_pin(QPointF(x, body_r.bottom()), false, true),
+         QPointF(0.0, 1.0), false, is_control_pin(pid)});
   }
 
   // Phase 1 (before block body): control signal chevrons ('>') clipped cleanly by border.
@@ -876,35 +938,30 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
   // Phase 2: subtle modern drop shadow + crisp block body matching canvas renderer.
   auto draw_icon_shape = [&](const QRectF& sr) {
     switch (desc.shape) {
-      case core::BlockShape::kPill:
-        p.drawRoundedRect(sr.adjusted(2.0, 3.0, -2.0, -3.0), 8.0, 8.0);
+      case core::BlockShape::kPill: {
+        const double rad = std::min(sr.width(), sr.height()) * 0.5;
+        p.drawRoundedRect(sr, rad, rad);
         break;
+      }
       case core::BlockShape::kGainTriangle: {
         const QPolygonF tri(
             {sr.topLeft(), QPointF(sr.right(), sr.center().y()), sr.bottomLeft()});
         p.drawPolygon(tri);
         break;
       }
-      case core::BlockShape::kSumCircle: {
-        const double d = std::min(sr.width(), sr.height());
-        const QRectF sq(sr.center().x() - d * 0.5, sr.center().y() - d * 0.5, d, d);
-        p.drawEllipse(sq);
+      case core::BlockShape::kSumCircle:
+        p.drawEllipse(sr);
         break;
-      }
       case core::BlockShape::kNarrowBar:
-        p.drawRect(QRectF(sr.center().x() - 2.5, sr.top(), 5.0, sr.height()));
-        break;
       case core::BlockShape::kSubsystem:
       case core::BlockShape::kModelReference:
-        p.drawRect(sr);
-        break;
       case core::BlockShape::kInBusElement:
       case core::BlockShape::kOutBusElement:
-        p.drawRect(sr.adjusted(0.0, 3.0, 0.0, -3.0));
+        p.drawRect(sr);
         break;
       case core::BlockShape::kGoto:
       case core::BlockShape::kFrom:
-        p.drawRoundedRect(sr.adjusted(0.0, 3.0, 0.0, -3.0), 4.0, 4.0);
+        p.drawRoundedRect(sr, 4.0, 4.0);
         break;
       case core::BlockShape::kSumRect:
       case core::BlockShape::kStandardRect:
@@ -913,34 +970,46 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
     }
   };
 
-  if (desc.shape != core::BlockShape::kNarrowBar) {
+  if (desc.shape != core::BlockShape::kNarrowBar || is_bus_bar) {
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(15, 23, 42, 22));
-    draw_icon_shape(r.translated(1.0, 1.4));
+    draw_icon_shape(body_r.translated(1.0, 1.4));
   }
 
   QPen border_pen(fg, 1.25, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
   p.setPen(border_pen);
   if (desc.shape == core::BlockShape::kNarrowBar) {
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(15, 23, 42));
-    draw_icon_shape(r);
+    if (is_bus_bar) {
+      QPen bus_pen(fg, 1.4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
+      p.setPen(bus_pen);
+      p.setBrush(QColor(239, 246, 255));
+      p.drawRect(body_r);
+      p.setPen(QPen(fg, 1.0, Qt::SolidLine, Qt::FlatCap));
+      p.drawLine(QPointF(body_r.center().x(), body_r.top() + 2.0),
+                 QPointF(body_r.center().x(), body_r.bottom() - 2.0));
+    } else {
+      p.setPen(Qt::NoPen);
+      p.setBrush(QColor(15, 23, 42));
+      p.drawRect(body_r);
+    }
   } else if (desc.shape == core::BlockShape::kGoto ||
              desc.shape == core::BlockShape::kFrom) {
     p.setBrush(QColor(239, 246, 255));
-    draw_icon_shape(r);
+    draw_icon_shape(body_r);
   } else {
     p.setBrush(bg);
-    draw_icon_shape(r);
+    draw_icon_shape(body_r);
     if (desc.shape == core::BlockShape::kSubsystem ||
         desc.shape == core::BlockShape::kModelReference) {
       p.setBrush(Qt::NoBrush);
-      p.drawRect(r.adjusted(3.0, 3.0, -3.0, -3.0));
+      p.drawRect(body_r.adjusted(3.0, 3.0, -3.0, -3.0));
     } else if (desc.shape == core::BlockShape::kInBusElement) {
-      p.fillRect(QRectF(r.left() + 0.5, r.top() + 3.5, 4.5, r.height() - 7.0),
+      p.fillRect(QRectF(body_r.left() + 0.5, body_r.top() + 0.5, 4.5,
+                        body_r.height() - 1.0),
                  QColor(0, 114, 189));
     } else if (desc.shape == core::BlockShape::kOutBusElement) {
-      p.fillRect(QRectF(r.right() - 5.0, r.top() + 3.5, 4.5, r.height() - 7.0),
+      p.fillRect(QRectF(body_r.right() - 5.0, body_r.top() + 0.5, 4.5,
+                        body_r.height() - 1.0),
                  QColor(0, 114, 189));
     }
   }
@@ -949,21 +1018,24 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
   p.setFont(body_font);
   if (desc.shape == core::BlockShape::kGainTriangle) {
     p.setPen(fg);
-    p.drawText(QRectF(r.left() + 2.0, r.top(), r.width() * 0.58, r.height()),
+    p.drawText(QRectF(body_r.left() + 2.0, body_r.top(),
+                      body_r.width() * 0.58, body_r.height()),
                Qt::AlignCenter, QStringLiteral("K"));
   } else if (desc.shape == core::BlockShape::kSumCircle ||
              desc.shape == core::BlockShape::kSumRect) {
     p.setPen(fg);
-    p.drawText(r, Qt::AlignCenter, QString::fromStdString(desc.default_main_parameter));
+    p.drawText(body_r, Qt::AlignCenter,
+               QString::fromStdString(desc.default_main_parameter));
   } else if (desc.shape == core::BlockShape::kPill) {
     p.setPen(fg);
-    p.drawText(r, Qt::AlignCenter, QString::fromStdString(desc.default_main_parameter));
+    p.drawText(body_r, Qt::AlignCenter,
+               QString::fromStdString(desc.default_main_parameter));
   } else if (desc.shape == core::BlockShape::kGoto ||
              desc.shape == core::BlockShape::kFrom) {
     p.setPen(fg);
-    p.drawText(r, Qt::AlignCenter, QStringLiteral("[A]"));
+    p.drawText(body_r, Qt::AlignCenter, QStringLiteral("[A]"));
   } else {
-    DrawBlockVectorSymbol(p, vis, r, fg, body_font, is_obstacle, theme);
+    DrawBlockVectorSymbol(p, vis, body_r, fg, body_font, is_obstacle, theme);
   }
 
   // Phase 3 (after block border): physical conserving ports as crisp hollow squares.

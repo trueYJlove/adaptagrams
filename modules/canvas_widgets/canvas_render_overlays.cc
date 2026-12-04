@@ -174,26 +174,39 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
 
   // Drag-and-drop ghost preview.
   if (has_drop_ghost_) {
-    const double gw =
+    const bool is_bus_bar =
+        drop_ghost_tmpl_.shape == BlockShape::kNarrowBar &&
+        (drop_ghost_tmpl_.kind == BlockKind::kBusCreator ||
+         drop_ghost_tmpl_.kind == BlockKind::kBusSelector);
+    double gw =
         drop_ghost_tmpl_.shape == BlockShape::kNarrowBar
-            ? theme_config_.mux_bar_world_width_px
+            ? (theme_config_.mux_bar_world_width_px + (is_bus_bar ? 2.0 : 0.0))
             : std::max(drop_ghost_tmpl_.width,
                        std::max(drop_ghost_tmpl_.top_pins,
                                 drop_ghost_tmpl_.bottom_pins) *
                                24.0 +
                            20.0);
-    const double gh = std::max(
+    double gh = std::max(
         drop_ghost_tmpl_.height,
         std::max(drop_ghost_tmpl_.left_pins, drop_ghost_tmpl_.right_pins) *
                 20.0 +
             16.0);
+    if (drop_ghost_tmpl_.shape == BlockShape::kSumCircle) {
+      const double side = std::max(gw, gh);
+      gw = side;
+      gh = side;
+    }
     const QRectF ghost(drop_ghost_world_.x() - gw * 0.5,
                        drop_ghost_world_.y() - gh * 0.5, gw, gh);
     QPen g_pen(TokenColor(theme_config_.reference), 1.6, Qt::DashLine);
     g_pen.setCosmetic(true);
     painter->setPen(g_pen);
     painter->setBrush(QColor(51, 153, 255, 36));
-    painter->drawRoundedRect(ghost, 3.0, 3.0);
+    if (drop_ghost_tmpl_.shape == BlockShape::kSumCircle) {
+      painter->drawEllipse(ghost);
+    } else {
+      painter->drawRoundedRect(ghost, 3.0, 3.0);
+    }
   }
 }
 

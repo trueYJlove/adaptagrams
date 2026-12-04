@@ -3776,6 +3776,79 @@ int main(int argc, char* argv[]) {
               "Dragging HUD body must leave HUD position unchanged");
     }
 
+    // Sum (Circle) square lock + arc-projected ports & Bus vs Mux width/WYSIWYG:
+    {
+      MainWindow wysiwyg_win(0);
+      if (!capture_dir.isEmpty()) {
+        wysiwyg_win.resize(1280, 780);
+      }
+      wysiwyg_win.show();
+      QApplication::processEvents();
+      CanvasWidget* wc = wysiwyg_win.canvas_widget();
+      wc->LoadTopology(0);
+
+      const auto& reg = canvas::core::BlockRegistry::Default();
+      const auto* sum_desc = reg.FindByTypeId("builtin.math.sum_circle");
+      const auto* mux_desc = reg.FindByTypeId("builtin.routing.mux");
+      const auto* demux_desc = reg.FindByTypeId("builtin.routing.demux");
+      const auto* bcre_desc = reg.FindByTypeId("builtin.routing.bus_creator");
+      const auto* bsel_desc = reg.FindByTypeId("builtin.routing.bus_selector");
+      require(sum_desc && mux_desc && demux_desc && bcre_desc && bsel_desc,
+              "Missing Sum/Mux/Demux/Bus descriptors");
+
+      const localroute::Id id_sum = wc->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*sum_desc), QPointF(-160.0, 0.0));
+      const localroute::Id id_mux = wc->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*mux_desc), QPointF(-55.0, 0.0));
+      const localroute::Id id_demux = wc->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*demux_desc), QPointF(30.0, 0.0));
+      const localroute::Id id_bcre = wc->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*bcre_desc), QPointF(115.0, 0.0));
+      const localroute::Id id_bsel = wc->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*bsel_desc), QPointF(200.0, 0.0));
+
+      const localroute::Rect r_sum = wc->router_view().block(id_sum).rect;
+      const double sum_w = r_sum.r - r_sum.l;
+      const double sum_h = r_sum.b - r_sum.t;
+      require(std::abs(sum_w - sum_h) < 1e-6 && std::abs(sum_w - 56.0) < 1e-6,
+              "Sum (Circle) dropped on canvas must preserve 56x56 square dimensions");
+
+      const localroute::Rect r_mux = wc->router_view().block(id_mux).rect;
+      const localroute::Rect r_demux = wc->router_view().block(id_demux).rect;
+      const localroute::Rect r_bcre = wc->router_view().block(id_bcre).rect;
+      const localroute::Rect r_bsel = wc->router_view().block(id_bsel).rect;
+      require(std::abs((r_mux.r - r_mux.l) - 5.0) < 1e-6 &&
+                  std::abs((r_demux.r - r_demux.l) - 5.0) < 1e-6,
+              "Mux/Demux dropped on canvas must have 5px narrow bar width");
+      require(std::abs((r_bcre.r - r_bcre.l) - 7.0) < 1e-6 &&
+                  std::abs((r_bsel.r - r_bsel.l) - 7.0) < 1e-6,
+              "Bus Creator/Selector dropped on canvas must have 7px bus bar width");
+
+      if (!capture_dir.isEmpty()) {
+        wc->StepSmokeSelectBlocks({});
+        wc->SetHudVisible(false);
+        wc->FitAll();
+        wc->StepSmokeWheel(QPointF(wc->width() * 0.5, wc->height() * 0.5),
+                           -240);
+        QApplication::processEvents();
+        wc->grab().save(capture_dir + QStringLiteral("/sum_mux_bus_canvas.png"));
+
+        if (QTreeWidget* lib_tree = wysiwyg_win.library_widget()->tree_widget()) {
+          for (int i = 0; i < lib_tree->topLevelItemCount(); ++i) {
+            QTreeWidgetItem* cat = lib_tree->topLevelItem(i);
+            const QString title = cat->text(0);
+            const bool keep = (title == QStringLiteral("Math") ||
+                               title == QStringLiteral("Signal Routing"));
+            cat->setExpanded(keep);
+            cat->setHidden(!keep);
+          }
+          QApplication::processEvents();
+          wysiwyg_win.library_widget()->grab().save(
+              capture_dir + QStringLiteral("/sum_mux_bus_library.png"));
+        }
+      }
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "

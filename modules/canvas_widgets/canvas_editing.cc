@@ -28,21 +28,6 @@ using canvas_widget_detail::MakeDemoConfig;
 localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
                                                   QPointF world_center) {
   const localroute::Id new_id = next_block_id_++;
-  double min_h = std::max(
-      tmpl.height, std::max(tmpl.left_pins, tmpl.right_pins) * 20.0 + 16.0);
-  double min_w =
-      tmpl.shape == BlockShape::kNarrowBar
-          ? theme_config_.mux_bar_world_width_px
-          : std::max(tmpl.width,
-                     std::max(tmpl.top_pins, tmpl.bottom_pins) * 24.0 + 20.0);
-  ClampBlockDimensions(&min_w, &min_h,
-                       interaction_config_.minimum_block_size_px);
-  const localroute::Rect rect{
-      world_center.x() - min_w * 0.5, world_center.y() - min_h * 0.5,
-      world_center.x() + min_w * 0.5, world_center.y() + min_h * 0.5};
-  localroute::Block blk{new_id, rect,
-                        BuildPinsForCounts(tmpl.left_pins, tmpl.right_pins,
-                                           tmpl.top_pins, tmpl.bottom_pins)};
   const QString default_name =
       tmpl.block_name.isEmpty() ? tmpl.name : tmpl.block_name;
   const std::string default_name_utf8 = default_name.toUtf8().toStdString();
@@ -51,19 +36,43 @@ localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
       !tmpl.type_id.isEmpty()
           ? registry.FindByTypeId(tmpl.type_id.toUtf8().toStdString())
           : registry.FindBestMatch(tmpl.shape, default_name_utf8);
+  const BlockKind eff_kind =
+      (tmpl.kind != BlockKind::kGeneric)
+          ? tmpl.kind
+          : (desc ? desc->kind : BlockKind::kGeneric);
+  const bool is_bus_bar =
+      tmpl.shape == BlockShape::kNarrowBar &&
+      (eff_kind == BlockKind::kBusCreator || eff_kind == BlockKind::kBusSelector);
+  double min_h = std::max(
+      tmpl.height, std::max(tmpl.left_pins, tmpl.right_pins) * 20.0 + 16.0);
+  double min_w =
+      tmpl.shape == BlockShape::kNarrowBar
+          ? (theme_config_.mux_bar_world_width_px + (is_bus_bar ? 2.0 : 0.0))
+          : std::max(tmpl.width,
+                     std::max(tmpl.top_pins, tmpl.bottom_pins) * 24.0 + 20.0);
+  if (tmpl.shape == BlockShape::kSumCircle) {
+    const double side = std::max(min_w, min_h);
+    min_w = side;
+    min_h = side;
+  }
+  ClampBlockDimensions(&min_w, &min_h,
+                       interaction_config_.minimum_block_size_px);
+  const localroute::Rect rect{
+      world_center.x() - min_w * 0.5, world_center.y() - min_h * 0.5,
+      world_center.x() + min_w * 0.5, world_center.y() + min_h * 0.5};
+  localroute::Block blk{new_id, rect,
+                        BuildPinsForCounts(tmpl.left_pins, tmpl.right_pins,
+                                           tmpl.top_pins, tmpl.bottom_pins)};
   const std::string unique_name = canvas_model_.UniqueCopyName(default_name_utf8);
   CanvasBlockState& visual = canvas_model_.EnsureBlock(new_id, unique_name);
   visual.shape = tmpl.shape;
   visual.main_parameter = tmpl.main_parameter.toUtf8().toStdString();
   visual.domain = tmpl.domain;
-  visual.kind = tmpl.kind;
+  visual.kind = eff_kind;
   visual.type_id = tmpl.type_id.toUtf8().toStdString();
   if (desc) {
     if (visual.type_id.empty()) {
       visual.type_id = desc->type_id;
-    }
-    if (visual.kind == BlockKind::kGeneric) {
-      visual.kind = desc->kind;
     }
     visual.key_parameter_name = desc->key_parameter_name;
     visual.overflow_placeholder = desc->overflow_placeholder;

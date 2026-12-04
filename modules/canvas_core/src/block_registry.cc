@@ -232,14 +232,14 @@ void BlockRegistry::RegisterBuiltinBlocks() {
       {"builtin.routing.bus_creator", BlockKind::kBusCreator, "Bus Creator",
        "Signal Routing", "Signal Routing/Bus Creator",
        "Create a composite bus signal from input elements.",
-       BlockShape::kNarrowBar, "Bus Creator", "", 5.0, 72.0, 2, 1, 0, 0,
+       BlockShape::kNarrowBar, "Bus Creator", "", 7.0, 72.0, 2, 1, 0, 0,
        PhysicalDomain::kNone, false, "", "", true, false, false, false, {}});
 
   RegisterDescriptor(
       {"builtin.routing.bus_selector", BlockKind::kBusSelector, "Bus Selector",
        "Signal Routing", "Signal Routing/Bus Selector",
        "Select named elements from an incoming bus.", BlockShape::kNarrowBar,
-       "Bus Selector", "", 5.0, 72.0, 1, 2, 0, 0, PhysicalDomain::kNone, false,
+       "Bus Selector", "", 7.0, 72.0, 1, 2, 0, 0, PhysicalDomain::kNone, false,
        "", "", false, true, false, false, {}});
 
   RegisterDescriptor(

@@ -29,18 +29,47 @@ void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
     case BlockShape::kGainTriangle:
       painter->drawPolygon(GainTrianglePolygon(rect));
       break;
-    case BlockShape::kSumCircle:
-      painter->drawEllipse(rect);
+    case BlockShape::kSumCircle: {
+      const double d = std::min(rect.width(), rect.height());
+      painter->drawEllipse(QRectF(rect.center().x() - d * 0.5,
+                                  rect.center().y() - d * 0.5, d, d));
       break;
+    }
     case BlockShape::kNarrowBar: {
       painter->save();
-      painter->setPen(Qt::NoPen);
-      painter->setBrush(visual && visual->foreground_color != 0
-                            ? TokenColor(visual->foreground_color)
+      const bool is_bus_bar =
+          visual && (visual->kind == BlockKind::kBusCreator ||
+                     visual->kind == BlockKind::kBusSelector);
+      const QColor bar_accent =
+          (visual && visual->foreground_color != 0)
+              ? TokenColor(visual->foreground_color)
+              : (is_bus_bar ? TokenColor(theme.reference)
                             : TokenColor(theme.block_border));
-      painter->drawRect(
-          QRectF(rect.center().x() - theme.mux_bar_world_width_px * 0.5,
-                 rect.top(), theme.mux_bar_world_width_px, rect.height()));
+      if (is_bus_bar) {
+        const double bar_w = theme.mux_bar_world_width_px + 2.0;
+        const QRectF bar(rect.center().x() - bar_w * 0.5, rect.top(), bar_w,
+                         rect.height());
+        const QColor bar_fill = (visual && visual->fill_color != 0)
+                                    ? TokenColor(visual->fill_color)
+                                    : QColor(239, 246, 255);
+        QPen bus_pen(bar_accent, 1.5, Qt::SolidLine, Qt::SquareCap,
+                     Qt::MiterJoin);
+        bus_pen.setCosmetic(true);
+        painter->setPen(bus_pen);
+        painter->setBrush(bar_fill);
+        painter->drawRect(bar);
+        QPen spine_pen(bar_accent, 1.0, Qt::SolidLine, Qt::FlatCap);
+        spine_pen.setCosmetic(true);
+        painter->setPen(spine_pen);
+        painter->drawLine(QPointF(bar.center().x(), bar.top() + 2.5),
+                          QPointF(bar.center().x(), bar.bottom() - 2.5));
+      } else {
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(bar_accent);
+        painter->drawRect(
+            QRectF(rect.center().x() - theme.mux_bar_world_width_px * 0.5,
+                   rect.top(), theme.mux_bar_world_width_px, rect.height()));
+      }
       painter->restore();
       break;
     }

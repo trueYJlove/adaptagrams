@@ -524,6 +524,54 @@ int main(int argc, char* argv[]) {
       Require(igbt_top_pin_center.red() > 235 && igbt_top_pin_center.green() > 235 &&
                   igbt_top_pin_center.blue() > 235,
               "IGBT icon top conserving port must be hollow white square");
+
+      // Non-rectangular icon port anchoring + Bus vs Mux visual distinction at 56x36 @2x:
+      const auto* sum_desc = reg.FindByTypeId("builtin.math.sum_circle");
+      const auto* mux_desc = reg.FindByTypeId("builtin.routing.mux");
+      const auto* demux_desc = reg.FindByTypeId("builtin.routing.demux");
+      const auto* bcre_desc = reg.FindByTypeId("builtin.routing.bus_creator");
+      const auto* bsel_desc = reg.FindByTypeId("builtin.routing.bus_selector");
+      Require(sum_desc && mux_desc && demux_desc && bcre_desc && bsel_desc,
+              "Missing Sum/Mux/Demux/Bus descriptors");
+      const QImage sum_icon =
+          canvas::render::RenderBlockDescriptorIconImage(*sum_desc, 56, 36, 2.0);
+      const QImage mux_icon =
+          canvas::render::RenderBlockDescriptorIconImage(*mux_desc, 56, 36, 2.0);
+      const QImage demux_icon =
+          canvas::render::RenderBlockDescriptorIconImage(*demux_desc, 56, 36, 2.0);
+      const QImage bcre_icon =
+          canvas::render::RenderBlockDescriptorIconImage(*bcre_desc, 56, 36, 2.0);
+      const QImage bsel_icon =
+          canvas::render::RenderBlockDescriptorIconImage(*bsel_desc, 56, 36, 2.0);
+      Require(mux_icon != bcre_icon && demux_icon != bsel_icon,
+              "Mux/Demux and Bus Creator/Selector icons must be visually distinct");
+
+      // Mux/Demux left chevron must sit next to central bar, NOT at outer r.left() (x=18).
+      bool mux_outer_gap_clean = true;
+      for (int y = 12; y < 60; ++y) {
+        if (mux_icon.pixelColor(18, y).alpha() > 20) {
+          mux_outer_gap_clean = false;
+          break;
+        }
+      }
+      Require(mux_outer_gap_clean,
+              "Mux icon left '>' chevron must anchor on narrow bar edge, not outer box");
+
+      // Bus Creator bar interior has light-blue fill + blue accent (#0072bd).
+      const QColor bus_mid = bcre_icon.pixelColor(56, 36);
+      Require(bus_mid.alpha() > 200 && bus_mid.blue() > bus_mid.red() + 40,
+              "Bus Creator icon center must draw #0072bd vertical spine");
+
+      // Sum Circle top-left pin must project onto circle arc (no outer-box gap at x=30).
+      bool sum_outer_left_clean = true;
+      for (int y = 14; y < 32; ++y) {
+        if (sum_icon.pixelColor(22, y).alpha() > 20) {
+          sum_outer_left_clean = false;
+          break;
+        }
+      }
+      Require(sum_outer_left_clean,
+              "Sum Circle icon '>' chevron must hug inscribed circle, not outer box");
     }
 
     // 11) Default non-preview physical rendering contract:
