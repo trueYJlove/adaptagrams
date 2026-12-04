@@ -6564,16 +6564,108 @@ void TestElectricalPhaseE1BoostConverterLadder() {
   CHECK(center_x(8) > center_x(5) && center_x(9) > center_x(5));
 
   // Verify all layered routes satisfy strict geometry & zero block penetration,
-  // and bottom return rail is present in layered_routes without 4-way crosses.
-  bool saw_return_rail_route = false;
+  // and all 5 bottom return-rail routes appear on a shared flat bus with zero
+  // 4-way cross junctions.
+  std::size_t return_rail_cnt = 0;
+  std::vector<double> return_bus_ys;
   for (const auto& kv : res.layered_routes) {
     VerifyElectricalRouteGeometry(conns.at(kv.first), kv.second, blocks,
                                   final_rects);
     if (kv.first >= 9 && kv.first <= 13) {
-      saw_return_rail_route = true;
+      ++return_rail_cnt;
+      for (std::size_t i = 1; i < kv.second.size(); ++i) {
+        if (std::abs(kv.second[i - 1].y - kv.second[i].y) <= 1e-6 &&
+            std::abs(kv.second[i - 1].x - kv.second[i].x) > 1e-3) {
+          return_bus_ys.push_back(kv.second[i].y);
+        }
+      }
     }
   }
-  CHECK(saw_return_rail_route);
+  CHECK(return_rail_cnt == 5);
+  CHECK(!return_bus_ys.empty());
+  for (double y : return_bus_ys) {
+    CHECK(std::abs(y - return_bus_ys.front()) <= 1e-6);
+  }
+
+  // Planarize all return-rail wire segments (collinear overlap merging +
+  // perpendicular split) and verify zero 4-way cross junctions (degree <= 3).
+  {
+    auto qcoord = [](double v) -> double {
+      return std::round(v * 100.0) / 100.0;
+    };
+    auto key_pt = [&](Point pt) -> std::pair<std::int64_t, std::int64_t> {
+      return {static_cast<std::int64_t>(std::llround(pt.x * 100.0)),
+              static_cast<std::int64_t>(std::llround(pt.y * 100.0))};
+    };
+    struct Seg2 {
+      double fixed = 0.0;
+      double lo = 0.0;
+      double hi = 0.0;
+    };
+    std::vector<Seg2> horiz, vert;
+    std::vector<double> xs, ys;
+    for (const auto& kv : res.layered_routes) {
+      if (kv.first < 9 || kv.first > 13) {
+        continue;
+      }
+      for (std::size_t i = 1; i < kv.second.size(); ++i) {
+        const Point a = kv.second[i - 1];
+        const Point b = kv.second[i];
+        xs.push_back(qcoord(a.x));
+        xs.push_back(qcoord(b.x));
+        ys.push_back(qcoord(a.y));
+        ys.push_back(qcoord(b.y));
+        if (std::abs(a.y - b.y) <= 1e-6 && std::abs(a.x - b.x) > 1e-3) {
+          horiz.push_back(
+              {qcoord(a.y), std::min(qcoord(a.x), qcoord(b.x)),
+               std::max(qcoord(a.x), qcoord(b.x))});
+        } else if (std::abs(a.x - b.x) <= 1e-6 &&
+                   std::abs(a.y - b.y) > 1e-3) {
+          vert.push_back(
+              {qcoord(a.x), std::min(qcoord(a.y), qcoord(b.y)),
+               std::max(qcoord(a.y), qcoord(b.y))});
+        }
+      }
+    }
+    std::sort(xs.begin(), xs.end());
+    xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
+    std::sort(ys.begin(), ys.end());
+    ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
+
+    std::map<std::pair<std::int64_t, std::int64_t>,
+             std::set<std::pair<std::int64_t, std::int64_t>>>
+        deg_map;
+    for (const Seg2& s : horiz) {
+      auto it0 = std::lower_bound(xs.begin(), xs.end(), s.lo - 1e-6);
+      auto it1 = std::upper_bound(xs.begin(), xs.end(), s.hi + 1e-6);
+      for (auto it = it0; it + 1 < it1; ++it) {
+        if (*(it + 1) - *it <= 1e-4) {
+          continue;
+        }
+        const auto ka = key_pt({*it, s.fixed});
+        const auto kb = key_pt({*(it + 1), s.fixed});
+        deg_map[ka].insert(kb);
+        deg_map[kb].insert(ka);
+      }
+    }
+    for (const Seg2& s : vert) {
+      auto it0 = std::lower_bound(ys.begin(), ys.end(), s.lo - 1e-6);
+      auto it1 = std::upper_bound(ys.begin(), ys.end(), s.hi + 1e-6);
+      for (auto it = it0; it + 1 < it1; ++it) {
+        if (*(it + 1) - *it <= 1e-4) {
+          continue;
+        }
+        const auto ka = key_pt({s.fixed, *it});
+        const auto kb = key_pt({s.fixed, *(it + 1)});
+        deg_map[ka].insert(kb);
+        deg_map[kb].insert(ka);
+      }
+    }
+    CHECK(!deg_map.empty());
+    for (const auto& kv : deg_map) {
+      CHECK(kv.second.size() <= 3);
+    }
+  }
 
   // Commit through LocalOrthogonalRouter and verify 100% valid routes and
   // zero 4-way cross junctions in any multi-pin net.
@@ -6596,6 +6688,59 @@ void TestElectricalPhaseE1BoostConverterLadder() {
     const Route& r = router.route(kv.first);
     CHECK(r.status == Status::kValid);
     VerifyElectricalRouteGeometry(kv.second, r.points, blocks, final_rects);
+  }
+
+  // Sub-test: independent head-side net on best_spine.front() must get a
+  // dedicated left-side head slot strictly left of spine_front (not gap 0).
+  {
+    std::unordered_map<Id, Block> hblocks;
+    hblocks[1] = {1,
+                  {200.0, 200.0, 248.0, 240.0},
+                  {{1, 1.0, 0.5, kRight},
+                   {2, 0.5, 1.0, kDown},
+                   {3, 0.0, 0.5, kLeft}}};
+    hblocks[2] = make_series(2, 20.0, 40.0);
+    hblocks[3] = {3,
+                  {40.0, 120.0, 88.0, 152.0},
+                  {{1, 0.0, 0.5, kLeft}, {2, 0.5, 1.0, kDown}}};
+    hblocks[4] = make_shunt(4, 300.0, 10.0);  // Head-side independent shunt.
+    hblocks[5] = make_shunt(5, 360.0, 10.0);  // Spine gap shunt.
+    hblocks[6] = {6, {10.0, 10.0, 40.0, 34.0}, {{1, 0.5, 0.0, kUp}}};
+
+    std::unordered_map<Id, BlockLayoutHint> hhints;
+    for (Id id = 1; id <= 6; ++id) {
+      hhints[id].is_physical = true;
+      hhints[id].physical_domain = LayoutPhysicalDomain::kElectrical;
+    }
+    hhints[1].electrical_role = ElectricalRole::kSource;
+    hhints[6].electrical_role = ElectricalRole::kGroundRef;
+
+    std::unordered_map<Id, Conn> hconns;
+    hconns[1] = {1, 1, 1, 2, 1};
+    hconns[2] = {2, 2, 2, 3, 1};
+    hconns[3] = {3, 1, 3, 4, 1};  // Head net on front spine left pin!
+    hconns[4] = {4, 1, 1, 5, 1};  // Gap 0 shunt.
+    hconns[5] = {5, 1, 2, 6, 1};
+    hconns[6] = {6, 4, 2, 6, 1};
+    hconns[7] = {7, 5, 2, 6, 1};
+    hconns[8] = {8, 3, 2, 6, 1};
+
+    std::unordered_map<Id, EdgeLayoutHint> hedg;
+    for (const auto& kv : hconns) {
+      hedg[kv.first] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    }
+
+    const LayoutResult hres =
+        ComputeAutoLayout(hblocks, hconns, hhints, {}, hedg);
+    VerifyNoBlockOverlap(hres.block_rects);
+    VerifyDisjointRoutesAndFallback(hres, hconns);
+    const auto hr = BuildFinalRectMap(hblocks, hres);
+    auto hcx = [&](Id id) {
+      const Rect& r = hr.at(id);
+      return 0.5 * (r.l + r.r);
+    };
+    CHECK(hcx(4) < hcx(1));
+    CHECK(hcx(5) > hcx(1) && hcx(5) < hcx(2));
   }
 }
 
@@ -6670,6 +6815,11 @@ void TestElectricalPhaseE1IsolationIslandAndHBridge() {
       VerifyElectricalRouteGeometry(kv.second, router.route(kv.first).points,
                                     blocks, final_rects);
     }
+    auto fcy = [&](Id id) {
+      const Rect& r = final_rects.at(id);
+      return 0.5 * (r.t + r.b);
+    };
+    CHECK(fcy(6) < fcy(7));
   }
 
   // 2) Symmetric H-Bridge: must not collapse horizontally despite midpoints
@@ -6730,9 +6880,37 @@ void TestElectricalPhaseE1IsolationIslandAndHBridge() {
       const Rect& r = final_rects.at(id);
       return 0.5 * (r.l + r.r);
     };
+    auto cy = [&](Id id) {
+      const Rect& r = final_rects.at(id);
+      return 0.5 * (r.t + r.b);
+    };
     const double left_arm_x = 0.5 * (cx(3) + cx(4));
     const double right_arm_x = 0.5 * (cx(5) + cx(6));
     CHECK(std::abs(left_arm_x - right_arm_x) > 40.0);
+    CHECK(cy(1) < cy(3) && cy(1) < cy(5));
+    CHECK(cy(3) < cy(4) && cy(5) < cy(6));
+    CHECK(cy(4) < cy(2) && cy(6) < cy(2));
+
+    LocalOrthogonalRouter router;
+    for (const auto& kv : blocks) {
+      router.AddBlock(kv.second);
+    }
+    for (const auto& kv : conns) {
+      router.AddConnector(kv.second);
+    }
+    router.MoveBlocksBatch(res.block_rects);
+    const std::vector<Id> rejected = router.ApplyLayeredRoutesBatch(
+        res.layered_routes, res.primary_route_method, &res.route_methods);
+    std::vector<Id> fb = res.fallback_route_conns;
+    fb.insert(fb.end(), rejected.begin(), rejected.end());
+    if (!fb.empty()) {
+      (void)router.AutoRouteConnectors(fb);
+    }
+    for (const auto& kv : conns) {
+      CHECK(router.route(kv.first).status == Status::kValid);
+      VerifyElectricalRouteGeometry(kv.second, router.route(kv.first).points,
+                                    blocks, final_rects);
+    }
   }
 }
 
@@ -6815,7 +6993,7 @@ void TestElectricalPhaseE1Scale5kPivotStressPerformance() {
   }
   VerifyNoBlockOverlap(res.block_rects);
   VerifyDisjointRoutesAndFallback(res, conns);
-#ifdef NDEBUG
+#if defined(NDEBUG) || defined(__OPTIMIZE__)
   CHECK(elapsed_ms < 150.0);
 #endif
 }
@@ -6932,11 +7110,113 @@ void TestElectricalPhaseE1OrientationOptimization8State() {
           final_rects);
     }
   }
+
+  // 3) Full 8-state (0xFF) with 90/270 deg w<->h swap + flipped combination on
+  // an asymmetric multi-pin block, verifying zero overlap with tight neighbors
+  // and exact PortRotationMode::kPhysical pin parity.
+  {
+    std::unordered_map<Id, Block> mblocks;
+    mblocks[1] = {1,
+                  {0.0, 80.0, 48.0, 120.0},
+                  {{1, 0.5, 1.0, kDown}, {2, 1.0, 0.5, kRight}}};
+    // Asymmetric w=60, h=24 starting horizontal; rotated 90/270 swaps w<->h!
+    mblocks[2] = {2,
+                  {100.0, 140.0, 160.0, 164.0},
+                  {{1, 0.25, 0.0, kUp},
+                   {2, 0.75, 1.0, kDown},
+                   {3, 0.0, 0.3, kLeft}}};
+    mblocks[3] = {3,
+                  {210.0, 80.0, 258.0, 120.0},
+                  {{1, 0.0, 0.5, kLeft}}};
+    // Tight passive neighbor right beside block 2 to stress aspect-swap VPSC.
+    mblocks[4] = {4,
+                  {135.0, 130.0, 175.0, 170.0},
+                  {{1, 0.5, 1.0, kDown}}};
+    mblocks[5] = {5,
+                  {135.0, 200.0, 175.0, 232.0},
+                  {{1, 0.5, 0.0, kUp}}};
+
+    std::unordered_map<Id, Conn> mconns;
+    mconns[1] = {1, 1, 2, 2, 1};
+    mconns[2] = {2, 2, 2, 3, 1};
+    mconns[3] = {3, 2, 3, 4, 1};
+    mconns[4] = {4, 4, 1, 5, 1};
+
+    std::unordered_map<Id, BlockLayoutHint> mhints;
+    for (Id id = 1; id <= 5; ++id) {
+      mhints[id].is_physical = true;
+      mhints[id].physical_domain = LayoutPhysicalDomain::kElectrical;
+      mhints[id].orientation_locked = (id != 2);
+      mhints[id].allowed_orientations_mask =
+          (id == 2) ? static_cast<std::uint8_t>(0xFFu)
+                    : static_cast<std::uint8_t>(0x01u);
+    }
+
+    std::unordered_map<Id, EdgeLayoutHint> medg;
+    for (const auto& kv : mconns) {
+      medg[kv.first] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    }
+
+    LayoutConfig mcfg;
+    mcfg.auto_rotate_physical_components = true;
+    mcfg.ladder_max_blocks = 2;
+    const LayoutResult mres =
+        ComputeAutoLayout(mblocks, mconns, mhints, mcfg, medg);
+    VerifyNoBlockOverlap(mres.block_rects);
+    VerifyDisjointRoutesAndFallback(mres, mconns);
+
+    int qt2 = 0;
+    bool fl2 = false;
+    bool saw2 = false;
+    for (const auto& kv : mres.block_quarter_turns) {
+      if (kv.first == 2) {
+        qt2 = ((kv.second % 4) + 4) % 4;
+        saw2 = true;
+      }
+    }
+    for (const auto& kv : mres.block_flipped_states) {
+      if (kv.first == 2) {
+        fl2 = kv.second;
+        saw2 = true;
+      }
+    }
+    CHECK(saw2);
+    CHECK((qt2 & 1) == 1 || fl2);
+
+    std::vector<Pin> exp = mblocks[2].pins;
+    if (fl2) {
+      exp = TransformPhysicalBlockPins(exp, false, true);
+    }
+    for (int t = 0; t < qt2; ++t) {
+      exp = TransformPhysicalBlockPins(exp, true, false);
+    }
+    bool saw_pins = false;
+    for (const auto& pu : mres.block_updated_pins) {
+      if (pu.first == 2) {
+        saw_pins = true;
+        CHECK(pu.second.size() == exp.size());
+        for (std::size_t i = 0; i < exp.size(); ++i) {
+          CHECK(pu.second[i].id == exp[i].id);
+          CHECK(std::abs(pu.second[i].x - exp[i].x) <= 1e-9);
+          CHECK(std::abs(pu.second[i].y - exp[i].y) <= 1e-9);
+          CHECK(pu.second[i].dirs == exp[i].dirs);
+        }
+      }
+    }
+    CHECK(saw_pins);
+    if ((qt2 & 1) == 1) {
+      const auto frects = BuildFinalRectMap(mblocks, mres);
+      const Rect& r2 = frects.at(2);
+      CHECK(std::abs((r2.r - r2.l) - 24.0) <= 1e-6);
+      CHECK(std::abs((r2.b - r2.t) - 60.0) <= 1e-6);
+    }
+  }
 }
 
 void TestElectricalPhaseE1NonElectricalTrackBIsolation() {
   for (LayoutPhysicalDomain dom :
-       {LayoutPhysicalDomain::kMechanical, LayoutPhysicalDomain::kThermal}) {
+       {LayoutPhysicalDomain::kMechanical, LayoutPhysicalDomain::kThermal,
+        LayoutPhysicalDomain::kTwoPhase}) {
     std::unordered_map<Id, Block> blocks;
     for (Id id = 1; id <= 8; ++id) {
       blocks[id] = {id,
@@ -6981,6 +7261,184 @@ void TestElectricalPhaseE1NonElectricalTrackBIsolation() {
       CHECK(r_plain.block_rects[i].second.b ==
             r_tagged.block_rects[i].second.b);
     }
+  }
+
+  // Dual-domain (kElectrical + kThermal secondary) connected by kElectrical edge
+  // must stay excluded from DC potential anchoring.
+  {
+    std::unordered_map<Id, Block> blocks;
+    for (Id id = 1; id <= 6; ++id) {
+      blocks[id] = {id,
+                    {static_cast<double>(id * 30), 0.0,
+                     static_cast<double>(id * 30 + 40), 30.0},
+                    {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+    }
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+    for (Id id = 1; id <= 5; ++id) {
+      conns[id] = {id, id, 2, id + 1, 1};
+      edge_hints[id] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    }
+    std::unordered_map<Id, BlockLayoutHint> h_plain;
+    std::unordered_map<Id, BlockLayoutHint> h_tagged;
+    for (Id id = 1; id <= 6; ++id) {
+      h_plain[id].is_physical = true;
+      h_plain[id].physical_domain = LayoutPhysicalDomain::kElectrical;
+      h_plain[id].secondary_physical_domain = LayoutPhysicalDomain::kThermal;
+      h_tagged[id] = h_plain[id];
+    }
+    h_tagged[1].electrical_role = ElectricalRole::kPowerRail;
+    h_tagged[6].electrical_role = ElectricalRole::kGroundRef;
+
+    LayoutConfig cfg;
+    cfg.ladder_max_blocks = 2;
+    const LayoutResult r_plain =
+        ComputeAutoLayout(blocks, conns, h_plain, cfg, edge_hints);
+    const LayoutResult r_tagged =
+        ComputeAutoLayout(blocks, conns, h_tagged, cfg, edge_hints);
+    VerifyNoBlockOverlap(r_plain.block_rects);
+    CHECK(r_plain.block_rects.size() == r_tagged.block_rects.size());
+    for (std::size_t i = 0; i < r_plain.block_rects.size(); ++i) {
+      CHECK(r_plain.block_rects[i].first == r_tagged.block_rects[i].first);
+      CHECK(r_plain.block_rects[i].second.l ==
+            r_tagged.block_rects[i].second.l);
+      CHECK(r_plain.block_rects[i].second.t ==
+            r_tagged.block_rects[i].second.t);
+      CHECK(r_plain.block_rects[i].second.r ==
+            r_tagged.block_rects[i].second.r);
+      CHECK(r_plain.block_rects[i].second.b ==
+            r_tagged.block_rects[i].second.b);
+    }
+  }
+
+  // Positive control: pure kElectrical domain MUST anchor PowerRail above
+  // GroundRef via Y-axis soft bias.
+  {
+    std::unordered_map<Id, Block> blocks;
+    for (Id id = 1; id <= 4; ++id) {
+      blocks[id] = {id,
+                    {static_cast<double>(id * 60), 0.0,
+                     static_cast<double>(id * 60 + 40), 30.0},
+                    {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+    }
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+    for (Id id = 1; id <= 3; ++id) {
+      conns[id] = {id, id, 2, id + 1, 1};
+      edge_hints[id] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    }
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    for (Id id = 1; id <= 4; ++id) {
+      hints[id].is_physical = true;
+      hints[id].physical_domain = LayoutPhysicalDomain::kElectrical;
+    }
+    hints[1].electrical_role = ElectricalRole::kPowerRail;
+    hints[4].electrical_role = ElectricalRole::kGroundRef;
+
+    LayoutConfig cfg;
+    cfg.ladder_max_blocks = 2;
+    const LayoutResult res =
+        ComputeAutoLayout(blocks, conns, hints, cfg, edge_hints);
+    const auto fr = BuildFinalRectMap(blocks, res);
+    auto cy = [&](Id id) { return 0.5 * (fr.at(id).t + fr.at(id).b); };
+    CHECK(cy(1) < cy(4));
+  }
+}
+
+void TestElectricalPhaseE1PaddedOverlapAndLargeCoords() {
+  // 1) Non-zero 4-way label_*_pad + obstacle_buffer + grid_snap > 0:
+  // expanded padded bounding boxes must have strictly zero overlap.
+  {
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+    for (Id id = 1; id <= 12; ++id) {
+      const double w = (id % 3 == 0) ? 90.0 : 40.0;
+      const double h = (id % 4 == 0) ? 160.0 : 28.0;
+      blocks[id] = {id,
+                    {static_cast<double>((id % 3) * 10),
+                     static_cast<double>((id / 3) * 10),
+                     static_cast<double>((id % 3) * 10) + w,
+                     static_cast<double>((id / 3) * 10) + h},
+                    {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+      BlockLayoutHint hb;
+      hb.is_physical = true;
+      hb.physical_domain = LayoutPhysicalDomain::kElectrical;
+      hb.label_left_pad = (id % 2 == 0) ? 14.0 : 6.0;
+      hb.label_right_pad = 18.0;
+      hb.label_top_pad = 12.0;
+      hb.label_bottom_pad = (id % 3 == 0) ? 22.0 : 10.0;
+      hints[id] = hb;
+    }
+    for (Id id = 1; id < 12; ++id) {
+      conns[id] = {id, id, 2, id + 1, 1};
+      edge_hints[id] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    }
+
+    LayoutConfig cfg;
+    cfg.ladder_max_blocks = 2;
+    cfg.obstacle_buffer = 8.0;
+    cfg.grid_snap = 5.0;
+    const LayoutResult res =
+        ComputeAutoLayout(blocks, conns, hints, cfg, edge_hints);
+    CHECK(res.block_rects.size() == 12);
+
+    std::vector<std::pair<Id, Rect>> padded;
+    padded.reserve(res.block_rects.size());
+    for (const auto& kv : res.block_rects) {
+      const BlockLayoutHint& hb = hints.at(kv.first);
+      padded.emplace_back(
+          kv.first, Rect{kv.second.l - hb.label_left_pad - cfg.obstacle_buffer,
+                         kv.second.t - hb.label_top_pad - cfg.obstacle_buffer,
+                         kv.second.r + hb.label_right_pad + cfg.obstacle_buffer,
+                         kv.second.b + hb.label_bottom_pad +
+                             cfg.obstacle_buffer});
+    }
+    VerifyNoBlockOverlap(padded);
+  }
+
+  // 2) Extreme +/-1e9 coordinates: finite rects, zero overflow/UB, zero overlap.
+  {
+    std::unordered_map<Id, Block> blocks;
+    blocks[1] = {1,
+                 {-1e9, -1e9, -1e9 + 48.0, -1e9 + 32.0},
+                 {{1, 1.0, 0.5, kRight}}};
+    blocks[2] = {2,
+                 {1e9, 1e9, 1e9 + 48.0, 1e9 + 32.0},
+                 {{1, 0.0, 0.5, kLeft}}};
+    blocks[3] = {3,
+                 {-1e9 + 5.0, -1e9 + 5.0, -1e9 + 53.0, -1e9 + 37.0},
+                 {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+    blocks[4] = {4,
+                 {1e9 - 5.0, 1e9 - 5.0, 1e9 + 43.0, 1e9 + 27.0},
+                 {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+    std::unordered_map<Id, Conn> conns;
+    conns[1] = {1, 1, 1, 3, 1};
+    conns[2] = {2, 3, 2, 4, 1};
+    conns[3] = {3, 4, 2, 2, 1};
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    for (Id id = 1; id <= 4; ++id) {
+      hints[id].is_physical = true;
+      hints[id].physical_domain = LayoutPhysicalDomain::kElectrical;
+      hints[id].locked = (id == 1 || id == 2);
+    }
+    std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+    for (Id id = 1; id <= 3; ++id) {
+      edge_hints[id] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    }
+    LayoutConfig cfg;
+    cfg.ladder_max_blocks = 1;
+    const LayoutResult res =
+        ComputeAutoLayout(blocks, conns, hints, cfg, edge_hints);
+    for (const auto& kv : res.block_rects) {
+      CHECK(std::isfinite(kv.second.l) && std::isfinite(kv.second.t) &&
+            std::isfinite(kv.second.r) && std::isfinite(kv.second.b));
+    }
+    VerifyDisjointRoutesAndFallback(res, conns);
+    const auto fr = BuildFinalRectMap(blocks, res);
+    std::vector<std::pair<Id, Rect>> all_rects(fr.begin(), fr.end());
+    VerifyNoBlockOverlap(all_rects);
   }
 }
 
@@ -7141,6 +7599,8 @@ int main(int argc, char** argv) {
        localroute::TestElectricalPhaseE1OrientationOptimization8State},
       {"ElectricalPhaseE1NonElectricalTrackBIsolation",
        localroute::TestElectricalPhaseE1NonElectricalTrackBIsolation},
+      {"ElectricalPhaseE1PaddedOverlapAndLargeCoords",
+       localroute::TestElectricalPhaseE1PaddedOverlapAndLargeCoords},
   };
   try {
     for (const auto& t : kCases) {

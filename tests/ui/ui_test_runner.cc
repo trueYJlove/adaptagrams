@@ -27,6 +27,7 @@
 
 #include "canvas/core/config_service.h"
 #include "library_widget.h"
+#include "localroute/electrical_layout.h"
 #include "main_window.h"
 #include "property_inspector_widget.h"
 #include "theme_tokens.h"
@@ -2706,6 +2707,219 @@ int main(int argc, char* argv[]) {
               "Closing minimap while Space is held must not fire FitAll()");
       (void)mm_far;
       canvas->SetMinimapMode(canvas::core::MinimapMode::kAuto);
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase E1 L3 E2E regressions:
+    // 1) D4 non-commutativity: Ctrl+R (90 CW) -> Ctrl+I (Flip H) -> auto_rotate
+    //    arrange -> atomic Undo/Redo parity with TransformPhysicalBlockPins.
+    // 2) InferElectricalRole false-positive immunity (Vref/Rail_to_Rail_OpAmp/
+    //    R_source/dual-domain) & kGroundRef/kPowerRail default orientation lock.
+    // -------------------------------------------------------------------------
+    {
+      using canvas::core::InteractionConfig;
+      const InteractionConfig saved_ic = canvas->interaction_config();
+
+      auto verify_pins_match_d4 = [&](localroute::Id bid,
+                                      const std::vector<localroute::Pin>& base) {
+        const CanvasBlockState* vis = canvas->canvas_model().FindBlock(bid);
+        require(vis != nullptr, "Phase E1 L3 block visual must exist");
+        std::vector<localroute::Pin> exp = base;
+        if (vis->flipped) {
+          exp = localroute::TransformPhysicalBlockPins(exp, false, true);
+        }
+        const int norm_qt = ((vis->quarter_turns % 4) + 4) % 4;
+        for (int t = 0; t < norm_qt; ++t) {
+          exp = localroute::TransformPhysicalBlockPins(exp, true, false);
+        }
+        const auto& actual = canvas->router_view().block(bid).pins;
+        require(actual.size() == exp.size(), "D4 pin count mismatch");
+        for (std::size_t i = 0; i < exp.size(); ++i) {
+          require(actual[i].id == exp[i].id &&
+                      std::abs(actual[i].x - exp[i].x) <= 1e-9 &&
+                      std::abs(actual[i].y - exp[i].y) <= 1e-9 &&
+                      actual[i].dirs == exp[i].dirs,
+                  "L3 block pins must match canonical R_cw^qt o F_h transform");
+        }
+      };
+
+      canvas->LoadTopology(0);
+      BlockTemplate phys_tmpl = basic;
+      phys_tmpl.kind = BlockKind::kPhysicalComponent;
+      phys_tmpl.domain = PhysicalDomain::kElectrical;
+      const localroute::Id ps =
+          canvas->AddBlockFromTemplate(phys_tmpl, QPointF(0.0, 0.0));
+      const localroute::Id pm =
+          canvas->AddBlockFromTemplate(phys_tmpl, QPointF(160.0, 0.0));
+      const localroute::Id pd =
+          canvas->AddBlockFromTemplate(phys_tmpl, QPointF(320.0, 0.0));
+
+      // Name physical components so role inference leaves them unlocked.
+      canvas->mutable_canvas_model().FindBlock(ps)->name = "DC_Source";
+      canvas->mutable_canvas_model().FindBlock(pm)->name = "AsymComp";
+      canvas->mutable_canvas_model().FindBlock(pd)->name = "LoadComp";
+
+      // Wire and mark signals as physical electrical before Ctrl+R -> Ctrl+I.
+      auto add_phys_wire = [&](localroute::Id s, localroute::Id sp,
+                               localroute::Id d, localroute::Id dp) {
+        const localroute::Id cid = canvas->AddWire(s, sp, d, dp);
+        if (auto* sv = canvas->mutable_canvas_model().FindSignal(cid)) {
+          sv->type = canvas::core::SignalType::kPhysical;
+          sv->domain = PhysicalDomain::kElectrical;
+        }
+        return cid;
+      };
+      add_phys_wire(ps, 200, pm, 100);
+      add_phys_wire(pm, 200, pd, 100);
+      canvas->StepSmokeSelectBlocks({pm});
+      const std::vector<localroute::Pin> pm_initial_pins =
+          canvas->router_view().block(pm).pins;
+
+      canvas->StepSmokeKeyPress(Qt::Key_R, Qt::ControlModifier);
+      require(canvas->canvas_model().FindBlock(pm)->quarter_turns == 1 &&
+                  !canvas->canvas_model().FindBlock(pm)->flipped,
+              "Ctrl+R must set quarter_turns=1, flipped=false");
+      verify_pins_match_d4(pm, pm_initial_pins);
+
+      canvas->StepSmokeKeyPress(Qt::Key_I, Qt::ControlModifier);
+      require(canvas->canvas_model().FindBlock(pm)->flipped &&
+                  canvas->canvas_model().FindBlock(pm)->quarter_turns == 3,
+              "Ctrl+I after quarter_turns=1 must set flipped=true, "
+              "quarter_turns=3 under R_cw^qt o F_h");
+      verify_pins_match_d4(pm, pm_initial_pins);
+
+      const localroute::Rect pre_arr_rect =
+          canvas->router_view().block(pm).rect;
+      const bool pre_arr_flipped = canvas->canvas_model().FindBlock(pm)->flipped;
+      const int pre_arr_qt =
+          canvas->canvas_model().FindBlock(pm)->quarter_turns;
+      const std::vector<localroute::Pin> pre_arr_pins =
+          canvas->router_view().block(pm).pins;
+
+      InteractionConfig rot_ic = saved_ic;
+      rot_ic.auto_layout.auto_rotate_physical_components = true;
+      canvas->ApplyInteractionConfig(rot_ic);
+      canvas->StepSmokeSelectBlocks({});
+      canvas->ArrangeSystemAutomatically();
+
+      for (const auto& kv : canvas->router_view().all_conns()) {
+        require(canvas->router_view().route(kv.first).status ==
+                    localroute::Status::kValid,
+                "Phase E1 L3 auto-rotate arrange must leave all wires kValid");
+      }
+      verify_pins_match_d4(pm, pm_initial_pins);
+      const localroute::Rect post_arr_rect =
+          canvas->router_view().block(pm).rect;
+      const bool post_arr_flipped =
+          canvas->canvas_model().FindBlock(pm)->flipped;
+      const int post_arr_qt =
+          canvas->canvas_model().FindBlock(pm)->quarter_turns;
+      const std::vector<localroute::Pin> post_arr_pins =
+          canvas->router_view().block(pm).pins;
+
+      require(canvas->Undo(), "Phase E1 L3 auto-arrange Undo must succeed");
+      {
+        const auto* v = canvas->canvas_model().FindBlock(pm);
+        const auto& r = canvas->router_view().block(pm).rect;
+        require(v && v->flipped == pre_arr_flipped &&
+                    v->quarter_turns == pre_arr_qt &&
+                    std::abs(r.l - pre_arr_rect.l) < 1e-6 &&
+                    std::abs(r.t - pre_arr_rect.t) < 1e-6 &&
+                    canvas->router_view().block(pm).pins.size() ==
+                        pre_arr_pins.size(),
+                "Undo must atomically restore D4 pose, rect, and pins");
+        for (const auto& kv : canvas->router_view().all_conns()) {
+          require(canvas->router_view().route(kv.first).status ==
+                      localroute::Status::kValid,
+                  "Undo must leave all wires kValid");
+        }
+      }
+
+      require(canvas->Redo(), "Phase E1 L3 auto-arrange Redo must succeed");
+      {
+        const auto* v = canvas->canvas_model().FindBlock(pm);
+        const auto& r = canvas->router_view().block(pm).rect;
+        require(v && v->flipped == post_arr_flipped &&
+                    v->quarter_turns == post_arr_qt &&
+                    std::abs(r.l - post_arr_rect.l) < 1e-6 &&
+                    std::abs(r.t - post_arr_rect.t) < 1e-6 &&
+                    canvas->router_view().block(pm).pins.size() ==
+                        post_arr_pins.size(),
+                "Redo must atomically restore arranged D4 pose, rect, and pins");
+        verify_pins_match_d4(pm, pm_initial_pins);
+      }
+
+      // 2) InferElectricalRole immunity + kGroundRef / kPowerRail / dual-domain lock.
+      struct RoleChain {
+        const char* type_id;
+        const char* name;
+        PhysicalDomain sec_dom;
+        bool expect_locked;
+        localroute::Id mid_id = 0;
+      };
+      std::vector<RoleChain> cases = {
+          {"phys.vref", "Vref", PhysicalDomain::kNone, false, 0},
+          {"phys.opamp", "Rail_to_Rail_OpAmp", PhysicalDomain::kNone, false, 0},
+          {"phys.resistor", "R_source", PhysicalDomain::kNone, false, 0},
+          {"phys.heater", "Ground_Heater", PhysicalDomain::kThermal, true, 0},
+          {"phys.ground", "GND", PhysicalDomain::kNone, true, 0},
+          {"phys.vcc", "VCC", PhysicalDomain::kNone, true, 0},
+      };
+      for (auto& rc : cases) {
+        canvas->LoadTopology(0);
+        const localroute::Id a_id =
+            canvas->AddBlockFromTemplate(phys_tmpl, QPointF(0.0, 0.0));
+        const localroute::Id mid =
+            canvas->AddBlockFromTemplate(phys_tmpl, QPointF(160.0, 0.0));
+        const localroute::Id b_id =
+            canvas->AddBlockFromTemplate(phys_tmpl, QPointF(320.0, 0.0));
+        // Lock endpoints via obstacle/fixed semantics? Keep pins, give mid a
+        // 180-deg backward pose (Ctrl+R twice) so unlocked components rotate back
+        // to quarter_turns == 0 while locked ones stay stuck at quarter_turns == 2!
+        auto* ma = canvas->mutable_canvas_model().FindBlock(a_id);
+        ma->name = "LeftFixed";
+        ma->type_id = "phys.block";
+        ma->kind = BlockKind::kPhysicalComponent;
+        ma->domain = PhysicalDomain::kElectrical;
+        ma->secondary_domain = PhysicalDomain::kThermal;  // Locked orientation!
+
+        auto* mb = canvas->mutable_canvas_model().FindBlock(b_id);
+        mb->name = "RightFixed";
+        mb->type_id = "phys.block";
+        mb->kind = BlockKind::kPhysicalComponent;
+        mb->domain = PhysicalDomain::kElectrical;
+        mb->secondary_domain = PhysicalDomain::kThermal;  // Locked orientation!
+
+        auto* mm = canvas->mutable_canvas_model().FindBlock(mid);
+        mm->type_id = rc.type_id;
+        mm->name = rc.name;
+        mm->kind = BlockKind::kPhysicalComponent;
+        mm->domain = PhysicalDomain::kElectrical;
+        mm->secondary_domain = rc.sec_dom;
+
+        canvas->StepSmokeSelectBlocks({mid});
+        canvas->StepSmokeKeyPress(Qt::Key_R, Qt::ControlModifier);
+        canvas->StepSmokeKeyPress(Qt::Key_R, Qt::ControlModifier);
+        require(canvas->canvas_model().FindBlock(mid)->quarter_turns == 2,
+                "Manual pre-rotation must set quarter_turns=2");
+        add_phys_wire(a_id, 200, mid, 100);
+        add_phys_wire(mid, 200, b_id, 100);
+
+        canvas->StepSmokeSelectBlocks({});
+        canvas->ArrangeSystemAutomatically();
+        const int qt_after = canvas->canvas_model().FindBlock(mid)->quarter_turns;
+        if (rc.expect_locked) {
+          require(qt_after == 2,
+                  "GND/VCC/dual-domain block must preserve orientation lock "
+                  "during auto_rotate arrange");
+        } else {
+          require(qt_after == 0,
+                  "Vref / Rail_to_Rail_OpAmp / R_source must NOT be locked by "
+                  "false InferElectricalRole classification");
+        }
+      }
+
+      canvas->ApplyInteractionConfig(saved_ic);
     }
 
     const std::string pass_msg =

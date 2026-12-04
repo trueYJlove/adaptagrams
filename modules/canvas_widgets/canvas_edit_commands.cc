@@ -13,7 +13,9 @@
 #include <QScreen>
 #include <QtGlobal>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <initializer_list>
 #include <exception>
 #include <limits>
 #include <unordered_map>
@@ -49,40 +51,101 @@ localroute::LayoutPhysicalDomain ToLayoutPhysicalDomain(
   return localroute::LayoutPhysicalDomain::kNone;
 }
 
-localroute::ElectricalRole InferElectricalRole(const CanvasBlockState& vis) {
-  if (vis.domain != canvas::core::PhysicalDomain::kElectrical) {
-    return localroute::ElectricalRole::kAuto;
+std::vector<std::string> TokenizeAsciiLower(const std::string& raw) {
+  std::vector<std::string> tokens;
+  std::string cur;
+  for (unsigned char ch : raw) {
+    if (std::isalnum(ch)) {
+      cur.push_back(static_cast<char>(std::tolower(ch)));
+    } else if (!cur.empty()) {
+      tokens.push_back(std::move(cur));
+      cur.clear();
+    }
   }
-  const QString text =
-      (QString::fromUtf8(vis.type_id.c_str()) + QLatin1Char(' ') +
-       QString::fromUtf8(vis.name.c_str()))
-          .toLower();
-  if (text.contains(QStringLiteral("ground")) ||
-      text.contains(QStringLiteral("gnd")) ||
-      text.contains(QStringLiteral("ref"))) {
-    return localroute::ElectricalRole::kGroundRef;
+  if (!cur.empty()) {
+    tokens.push_back(std::move(cur));
   }
-  if (text.contains(QStringLiteral("rail")) ||
-      text.contains(QStringLiteral("vcc")) ||
-      text.contains(QStringLiteral("vdd")) ||
-      text.contains(QStringLiteral("busbar"))) {
-    return localroute::ElectricalRole::kPowerRail;
+  return tokens;
+}
+
+localroute::ElectricalRole InferRoleFromTokens(
+    const std::vector<std::string>& tokens) {
+  auto is_tok = [](const std::string& tok,
+                   std::initializer_list<const char*> cands) {
+    for (const char* c : cands) {
+      if (tok == c) {
+        return true;
+      }
+    }
+    return false;
+  };
+  for (std::size_t i = 0; i < tokens.size(); ++i) {
+    const std::string& tok = tokens[i];
+    if (is_tok(tok, {"ground", "gnd", "earth", "agnd", "dgnd", "pgnd",
+                     "groundref"}) ||
+        (i + 1 < tokens.size() &&
+         ((tok == "ground" &&
+           (tokens[i + 1] == "ref" || tokens[i + 1] == "reference")) ||
+          (tok == "electrical" && tokens[i + 1] == "reference")))) {
+      return localroute::ElectricalRole::kGroundRef;
+    }
   }
-  if (text.contains(QStringLiteral("transformer")) ||
-      text.contains(QStringLiteral("optocoupler")) ||
-      text.contains(QStringLiteral("isolat"))) {
-    return localroute::ElectricalRole::kIsolationBarrier;
+  for (std::size_t i = 0; i < tokens.size(); ++i) {
+    const std::string& tok = tokens[i];
+    if (is_tok(tok, {"vcc", "vdd", "vss", "busbar", "powerrail", "supplyrail",
+                     "dcbus"}) ||
+        (i + 1 < tokens.size() &&
+         ((tok == "power" && tokens[i + 1] == "rail") ||
+          (tok == "supply" && tokens[i + 1] == "rail") ||
+          (tok == "dc" && tokens[i + 1] == "bus")))) {
+      return localroute::ElectricalRole::kPowerRail;
+    }
   }
-  if (text.contains(QStringLiteral("three_phase")) ||
-      text.contains(QStringLiteral("3phase"))) {
-    return localroute::ElectricalRole::kThreePhaseBundle;
+  for (const std::string& tok : tokens) {
+    if (is_tok(tok, {"transformer", "optocoupler", "optoisolator", "isolator",
+                     "isolation", "galvanic"})) {
+      return localroute::ElectricalRole::kIsolationBarrier;
+    }
   }
-  if (text.contains(QStringLiteral("source")) ||
-      text.contains(QStringLiteral("supply")) ||
-      text.contains(QStringLiteral("battery"))) {
-    return localroute::ElectricalRole::kSource;
+  for (std::size_t i = 0; i < tokens.size(); ++i) {
+    const std::string& tok = tokens[i];
+    if (tok == "3phase" ||
+        (i + 1 < tokens.size() &&
+         (tok == "three" || tok == "3") && tokens[i + 1] == "phase")) {
+      return localroute::ElectricalRole::kThreePhaseBundle;
+    }
+  }
+  for (std::size_t i = 0; i < tokens.size(); ++i) {
+    const std::string& tok = tokens[i];
+    if (is_tok(tok, {"battery", "vsource", "isource", "powersource",
+                     "powersupply", "dcsource", "acsource", "voltagesource",
+                     "currentsource", "supply"})) {
+      return localroute::ElectricalRole::kSource;
+    }
+    if (tok == "source") {
+      const bool has_passive_prefix =
+          (i > 0 && is_tok(tokens[i - 1], {"r", "res", "resistor", "z",
+                                           "impedance", "l", "c"}));
+      if (!has_passive_prefix) {
+        return localroute::ElectricalRole::kSource;
+      }
+    }
   }
   return localroute::ElectricalRole::kAuto;
+}
+
+localroute::ElectricalRole InferElectricalRole(const CanvasBlockState& vis) {
+  if (vis.kind != BlockKind::kPhysicalComponent ||
+      vis.domain != canvas::core::PhysicalDomain::kElectrical ||
+      vis.secondary_domain != canvas::core::PhysicalDomain::kNone) {
+    return localroute::ElectricalRole::kAuto;
+  }
+  const localroute::ElectricalRole by_type =
+      InferRoleFromTokens(TokenizeAsciiLower(vis.type_id));
+  if (by_type != localroute::ElectricalRole::kAuto) {
+    return by_type;
+  }
+  return InferRoleFromTokens(TokenizeAsciiLower(vis.name));
 }
 
 }  // namespace
@@ -246,7 +309,9 @@ void CanvasWidget::ArrangeSystemAutomatically() {
       h.orientation_locked =
           h.locked ||
           (vis->domain != PhysicalDomain::kNone &&
-           vis->secondary_domain != PhysicalDomain::kNone);
+           vis->secondary_domain != PhysicalDomain::kNone) ||
+          h.electrical_role == localroute::ElectricalRole::kGroundRef ||
+          h.electrical_role == localroute::ElectricalRole::kPowerRail;
       const std::uint8_t cur_pose_bit = static_cast<std::uint8_t>(
           1u << ((vis->flipped ? 4 : 0) + h.quarter_turns));
       h.allowed_orientations_mask =

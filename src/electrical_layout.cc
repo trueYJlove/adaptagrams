@@ -221,7 +221,19 @@ struct FlatRectGrid {
   }
 
   int CellCoord(double v) const {
-    return static_cast<int>(std::floor(v / cell));
+    if (!std::isfinite(v)) {
+      return 0;
+    }
+    const double scaled = std::floor(v / cell);
+    if (!std::isfinite(scaled)) {
+      return (v < 0.0) ? -1000000000 : 1000000000;
+    }
+    return static_cast<int>(std::clamp(scaled, -1e9, 1e9));
+  }
+
+  static bool IsFiniteRect(const Rect& a) {
+    return std::isfinite(a.l) && std::isfinite(a.r) && std::isfinite(a.t) &&
+           std::isfinite(a.b);
   }
 
   const Slot* FindCell(std::uint64_t key) const {
@@ -256,8 +268,7 @@ struct FlatRectGrid {
       rects.push_back(kv.second);
       id_to_idx.emplace(kv.first, idx);
       const Rect& a = kv.second;
-      if (!std::isfinite(a.l) || !std::isfinite(a.r) ||
-          !std::isfinite(a.t) || !std::isfinite(a.b)) {
+      if (!IsFiniteRect(a)) {
         overflow.push_back(idx);
         continue;
       }
@@ -265,9 +276,11 @@ struct FlatRectGrid {
       const int rx = CellCoord(a.r);
       const int ty = CellCoord(a.t);
       const int by = CellCoord(a.b);
-      const std::int64_t span = static_cast<std::int64_t>(rx - lx + 1) *
-                                static_cast<std::int64_t>(by - ty + 1);
-      if (span <= 0 || span > 1024) {
+      const std::int64_t dx =
+          static_cast<std::int64_t>(rx) - static_cast<std::int64_t>(lx) + 1;
+      const std::int64_t dy =
+          static_cast<std::int64_t>(by) - static_cast<std::int64_t>(ty) + 1;
+      if (dx <= 0 || dy <= 0 || dx > 1024 || dy > 1024 || dx * dy > 1024) {
         overflow.push_back(idx);
         continue;
       }
@@ -320,14 +333,28 @@ struct FlatRectGrid {
 
   template <class Fn>
   bool ForEachCandidate(Rect box, Fn&& fn) const {
+    if (!IsFiniteRect(box)) {
+      for (std::size_t i = 0; i < rects.size(); ++i) {
+        if (rects[i].Intersects(box)) {
+          if (!fn(i)) {
+            return false;
+          }
+        }
+      }
+      return true;
+    }
     const int lx = CellCoord(box.l);
     const int rx = CellCoord(box.r);
     const int ty = CellCoord(box.t);
     const int by = CellCoord(box.b);
-    const std::int64_t span = static_cast<std::int64_t>(rx - lx + 1) *
-                              static_cast<std::int64_t>(by - ty + 1);
-    if (span <= 0 ||
-        span > std::max<std::int64_t>(32, static_cast<std::int64_t>(ids.size()))) {
+    const std::int64_t dx =
+        static_cast<std::int64_t>(rx) - static_cast<std::int64_t>(lx) + 1;
+    const std::int64_t dy =
+        static_cast<std::int64_t>(by) - static_cast<std::int64_t>(ty) + 1;
+    const std::int64_t max_span =
+        std::max<std::int64_t>(32, static_cast<std::int64_t>(ids.size()));
+    if (dx <= 0 || dy <= 0 || dx > max_span || dy > max_span ||
+        dx * dy > max_span) {
       for (std::size_t i = 0; i < rects.size(); ++i) {
         if (rects[i].Intersects(box)) {
           if (!fn(i)) {
@@ -732,11 +759,17 @@ PlanarOrthoGraph PlanarizeSegments(
     }
     std::sort(list.begin(), list.end(),
               [](const Interval& a, const Interval& b) {
-                if (a.fixed != b.fixed) {
-                  return OrderedDoubleLess(a.fixed, b.fixed);
+                if (OrderedDoubleLess(a.fixed, b.fixed)) {
+                  return true;
                 }
-                if (a.lo != b.lo) {
-                  return OrderedDoubleLess(a.lo, b.lo);
+                if (OrderedDoubleLess(b.fixed, a.fixed)) {
+                  return false;
+                }
+                if (OrderedDoubleLess(a.lo, b.lo)) {
+                  return true;
+                }
+                if (OrderedDoubleLess(b.lo, a.lo)) {
+                  return false;
                 }
                 return OrderedDoubleLess(a.hi, b.hi);
               });
@@ -755,8 +788,11 @@ PlanarOrthoGraph PlanarizeSegments(
       std::sort(list.begin() + static_cast<std::ptrdiff_t>(i),
                 list.begin() + static_cast<std::ptrdiff_t>(j),
                 [](const Interval& a, const Interval& b) {
-                  if (a.lo != b.lo) {
-                    return OrderedDoubleLess(a.lo, b.lo);
+                  if (OrderedDoubleLess(a.lo, b.lo)) {
+                    return true;
+                  }
+                  if (OrderedDoubleLess(b.lo, a.lo)) {
+                    return false;
                   }
                   return OrderedDoubleLess(a.hi, b.hi);
                 });
@@ -785,14 +821,20 @@ PlanarOrthoGraph PlanarizeSegments(
   }
   std::vector<Point> req_xy = req_yx;
   std::sort(req_yx.begin(), req_yx.end(), [](const Point& a, const Point& b) {
-    if (a.y != b.y) {
-      return OrderedDoubleLess(a.y, b.y);
+    if (OrderedDoubleLess(a.y, b.y)) {
+      return true;
+    }
+    if (OrderedDoubleLess(b.y, a.y)) {
+      return false;
     }
     return OrderedDoubleLess(a.x, b.x);
   });
   std::sort(req_xy.begin(), req_xy.end(), [](const Point& a, const Point& b) {
-    if (a.x != b.x) {
-      return OrderedDoubleLess(a.x, b.x);
+    if (OrderedDoubleLess(a.x, b.x)) {
+      return true;
+    }
+    if (OrderedDoubleLess(b.x, a.x)) {
+      return false;
     }
     return OrderedDoubleLess(a.y, b.y);
   });
@@ -1667,14 +1709,20 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
         (hit != hints.end()) ? hit->second : BlockLayoutHint{};
     NodeBox& nb = boxes[i];
     nb.id = bid;
-    nb.w = std::max(1.0, r.r - r.l);
-    nb.h = std::max(1.0, r.b - r.t);
+    const double raw_w = r.r - r.l;
+    const double raw_h = r.b - r.t;
+    nb.w = std::max(1.0, std::isfinite(raw_w) ? raw_w : 1.0);
+    nb.h = std::max(1.0, std::isfinite(raw_h) ? raw_h : 1.0);
     nb.cx = std::isfinite(r.l) && std::isfinite(r.r) ? 0.5 * (r.l + r.r) : 0.0;
     nb.cy = std::isfinite(r.t) && std::isfinite(r.b) ? 0.5 * (r.t + r.b) : 0.0;
-    nb.l_ext = std::max(0.0, h_val.label_left_pad) + half_gap;
-    nb.r_ext = std::max(0.0, h_val.label_right_pad) + half_gap;
-    nb.t_ext = std::max(0.0, h_val.label_top_pad) + half_gap;
-    nb.b_ext = std::max(0.0, h_val.label_bottom_pad) + half_gap;
+    const double lp = std::isfinite(h_val.label_left_pad) ? h_val.label_left_pad : 0.0;
+    const double rp = std::isfinite(h_val.label_right_pad) ? h_val.label_right_pad : 0.0;
+    const double tp = std::isfinite(h_val.label_top_pad) ? h_val.label_top_pad : 0.0;
+    const double bp = std::isfinite(h_val.label_bottom_pad) ? h_val.label_bottom_pad : 0.0;
+    nb.l_ext = std::max(0.0, lp) + half_gap;
+    nb.r_ext = std::max(0.0, rp) + half_gap;
+    nb.t_ext = std::max(0.0, tp) + half_gap;
+    nb.b_ext = std::max(0.0, bp) + half_gap;
   }
 
   std::vector<std::size_t> order(n);
@@ -1696,7 +1744,7 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
       return boxes[a].id < boxes[b].id;
     });
 
-    // Active indices sorted by bottom edge (Pb) for O(log N) Y-window lookup.
+    // Active indices keyed by Pt() in O(log N) for fast Y-window lookup.
     struct RightEv {
       double right = 0.0;
       std::size_t idx = 0;
@@ -1712,8 +1760,7 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
     };
     std::priority_queue<RightEv, std::vector<RightEv>, std::greater<RightEv>>
         expire;
-    std::vector<std::pair<double, std::size_t>> active_by_top;
-    active_by_top.reserve(256);
+    std::set<std::pair<double, std::size_t>> active_by_top;
     std::vector<bool> is_active(n, false);
 
     for (std::size_t u : order) {
@@ -1722,19 +1769,13 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
         const std::size_t v = expire.top().idx;
         expire.pop();
         if (is_active[v]) {
-          const std::pair<double, std::size_t> key{boxes[v].Pt(), v};
-          const auto eit =
-              std::lower_bound(active_by_top.begin(), active_by_top.end(), key);
-          if (eit != active_by_top.end() && *eit == key) {
-            active_by_top.erase(eit);
-          }
+          active_by_top.erase({boxes[v].Pt(), v});
           is_active[v] = false;
         }
       }
       const double ut = boxes[u].Pt();
       const double ub = boxes[u].Pb();
-      auto it = std::lower_bound(active_by_top.begin(), active_by_top.end(),
-                                 std::make_pair(ub - 1e-6, std::size_t{0}));
+      auto it = active_by_top.lower_bound({ub - 1e-6, std::size_t{0}});
       std::size_t checked = 0;
       double min_new_pl = ul;
       while (it != active_by_top.begin() && checked < 24) {
@@ -1752,10 +1793,7 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
         boxes[u].cx += (min_new_pl - ul);
         moved = true;
       }
-      const std::pair<double, std::size_t> u_key{boxes[u].Pt(), u};
-      active_by_top.insert(
-          std::lower_bound(active_by_top.begin(), active_by_top.end(), u_key),
-          u_key);
+      active_by_top.insert({boxes[u].Pt(), u});
       is_active[u] = true;
       expire.push({boxes[u].Pr(), u});
     }
@@ -1790,8 +1828,7 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
       }
     };
     std::priority_queue<BotEv, std::vector<BotEv>, std::greater<BotEv>> expire;
-    std::vector<std::pair<double, std::size_t>> active_by_left;
-    active_by_left.reserve(256);
+    std::set<std::pair<double, std::size_t>> active_by_left;
     std::vector<bool> is_active(n, false);
 
     for (std::size_t u : order) {
@@ -1800,19 +1837,13 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
         const std::size_t v = expire.top().idx;
         expire.pop();
         if (is_active[v]) {
-          const std::pair<double, std::size_t> key{boxes[v].Pl(), v};
-          const auto eit = std::lower_bound(active_by_left.begin(),
-                                            active_by_left.end(), key);
-          if (eit != active_by_left.end() && *eit == key) {
-            active_by_left.erase(eit);
-          }
+          active_by_left.erase({boxes[v].Pl(), v});
           is_active[v] = false;
         }
       }
       const double ul = boxes[u].Pl();
       const double ur = boxes[u].Pr();
-      auto it = std::lower_bound(active_by_left.begin(), active_by_left.end(),
-                                 std::make_pair(ur - 1e-6, std::size_t{0}));
+      auto it = active_by_left.lower_bound({ur - 1e-6, std::size_t{0}});
       std::size_t checked = 0;
       double min_new_pt = ut;
       while (it != active_by_left.begin() && checked < 24) {
@@ -1830,10 +1861,7 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
         boxes[u].cy += (min_new_pt - ut);
         moved = true;
       }
-      const std::pair<double, std::size_t> u_key{boxes[u].Pl(), u};
-      active_by_left.insert(
-          std::lower_bound(active_by_left.begin(), active_by_left.end(), u_key),
-          u_key);
+      active_by_left.insert({boxes[u].Pl(), u});
       is_active[u] = true;
       expire.push({boxes[u].Pb(), u});
     }
@@ -1848,9 +1876,16 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
     }
   }
 
+  // Snap outward (never inward) to grid_snap so separated gaps are preserved.
   for (std::size_t i = 0; i < n; ++i) {
-    double nl = SnapVal(boxes[i].cx - 0.5 * boxes[i].w, cfg.grid_snap);
-    double nt = SnapVal(boxes[i].cy - 0.5 * boxes[i].h, cfg.grid_snap);
+    const double raw_nl = boxes[i].cx - 0.5 * boxes[i].w;
+    const double raw_nt = boxes[i].cy - 0.5 * boxes[i].h;
+    double nl = (cfg.grid_snap > 0.0 && std::isfinite(raw_nl))
+                    ? std::ceil(raw_nl / cfg.grid_snap - 1e-9) * cfg.grid_snap
+                    : raw_nl;
+    double nt = (cfg.grid_snap > 0.0 && std::isfinite(raw_nt))
+                    ? std::ceil(raw_nt / cfg.grid_snap - 1e-9) * cfg.grid_snap
+                    : raw_nt;
     if (!std::isfinite(nl)) {
       nl = 0.0;
     }
@@ -1860,16 +1895,22 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
     (*placed_blocks)[i].second = {nl, nt, nl + boxes[i].w, nt + boxes[i].h};
   }
 
-  // Exact O(N log N) sweep verification: if any pairwise overlap survives
-  // grid snapping or tall-block window truncation, push right deterministically.
+  // Exact O(N log N) sweep verification over full padded boxes (including
+  // label_*_pad and 0.5*pad_gap on both X and Y) with fixed-point chain push.
   auto rect_of = [&](std::size_t idx) -> const Rect& {
     return (*placed_blocks)[idx].second;
   };
-  for (int guard_pass = 0; guard_pass < 4; ++guard_pass) {
+  double max_pad_h = 0.0;
+  for (std::size_t i = 0; i < n; ++i) {
+    max_pad_h = std::max(
+        max_pad_h, boxes[i].h + boxes[i].t_ext + boxes[i].b_ext);
+  }
+  std::vector<std::size_t> y_ov;
+  for (int guard_pass = 0; guard_pass < 8; ++guard_pass) {
     bool any_overlap = false;
     std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-      const double la = rect_of(a).l;
-      const double lb = rect_of(b).l;
+      const double la = rect_of(a).l - boxes[a].l_ext;
+      const double lb = rect_of(b).l - boxes[b].l_ext;
       if (OrderedDoubleLess(la, lb)) {
         return true;
       }
@@ -1892,39 +1933,70 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
       }
     };
     std::priority_queue<ExpEv, std::vector<ExpEv>, std::greater<ExpEv>> exp_q;
-    std::vector<std::size_t> active;
+    std::set<std::pair<double, std::size_t>> active_by_top;
+    std::vector<bool> is_active(n, false);
     for (std::size_t u : order) {
       Rect& ru = (*placed_blocks)[u].second;
-      while (!exp_q.empty() && exp_q.top().r < ru.l - 1e-6) {
+      const double pl0 = ru.l - boxes[u].l_ext;
+      const double pt0 = ru.t - boxes[u].t_ext;
+      const double pb0 = ru.b + boxes[u].b_ext;
+      while (!exp_q.empty() && exp_q.top().r <= pl0 + 1e-6) {
         const std::size_t rem = exp_q.top().idx;
         exp_q.pop();
-        auto ait = std::find(active.begin(), active.end(), rem);
-        if (ait != active.end()) {
-          *ait = active.back();
-          active.pop_back();
+        if (is_active[rem]) {
+          active_by_top.erase({rect_of(rem).t - boxes[rem].t_ext, rem});
+          is_active[rem] = false;
         }
       }
-      double req_l = ru.l;
-      for (std::size_t v : active) {
+      y_ov.clear();
+      for (auto it = active_by_top.lower_bound(
+               {pt0 - max_pad_h - 1e-6, std::size_t{0}});
+           it != active_by_top.end() && it->first < pb0 - 1e-6; ++it) {
+        const std::size_t v = it->second;
         const Rect& rv = rect_of(v);
-        if (rv.l <= req_l + (ru.r - ru.l) + 1e-6 &&
-            req_l <= rv.r + pad_gap - 1e-6 && rv.t <= ru.b + 1e-6 &&
-            ru.t <= rv.b + 1e-6) {
-          req_l = std::max(req_l, rv.r + pad_gap);
+        if (rv.b + boxes[v].b_ext > pt0 + 1e-6 &&
+            rv.t - boxes[v].t_ext < pb0 - 1e-6) {
+          y_ov.push_back(v);
         }
       }
-      if (req_l > ru.l + 1e-6) {
-        any_overlap = true;
-        const double w = ru.r - ru.l;
-        const double nl =
-            (cfg.grid_snap > 0.0)
-                ? std::ceil(req_l / cfg.grid_snap) * cfg.grid_snap
-                : req_l;
-        ru.l = nl;
-        ru.r = nl + w;
+      double req_pl = pl0;
+      const double pad_w_u = boxes[u].w + boxes[u].l_ext + boxes[u].r_ext;
+      bool changed = true;
+      std::size_t fp_iter = 0;
+      while (changed && fp_iter <= y_ov.size()) {
+        changed = false;
+        ++fp_iter;
+        for (std::size_t v : y_ov) {
+          const Rect& rv = rect_of(v);
+          const double vl = rv.l - boxes[v].l_ext;
+          const double vr = rv.r + boxes[v].r_ext;
+          if (vl < req_pl + pad_w_u - 1e-6 && vr > req_pl + 1e-6) {
+            double next_pl = vr + 1e-3;
+            if (cfg.grid_snap > 0.0) {
+              const double req_l = vr + boxes[u].l_ext;
+              double nl =
+                  std::ceil(req_l / cfg.grid_snap - 1e-9) * cfg.grid_snap;
+              if (nl - boxes[u].l_ext < vr - 1e-6) {
+                nl += cfg.grid_snap;
+              }
+              next_pl = nl - boxes[u].l_ext;
+            }
+            if (next_pl > req_pl + 1e-6) {
+              req_pl = next_pl;
+              changed = true;
+            }
+          }
+        }
       }
-      active.push_back(u);
-      exp_q.push({ru.r + pad_gap, u});
+      if (req_pl > pl0 + 1e-6) {
+        any_overlap = true;
+        const double nl = req_pl + boxes[u].l_ext;
+        ru.l = nl;
+        ru.r = nl + boxes[u].w;
+      }
+      active_by_top.insert({pt0, u});
+      is_active[u] = true;
+      exp_q.push({ru.r + boxes[u].r_ext, u});
     }
     if (!any_overlap) {
       break;
@@ -2157,6 +2229,7 @@ bool TryPlaceLadderTrackA(
   };
 
   std::unordered_map<std::size_t, std::size_t> net_to_slot;
+  const std::size_t kHeadSlot = m;
   for (std::size_t i = 0; i + 1 < m; ++i) {
     const std::size_t snet = find_shared_net(best_spine[i], best_spine[i + 1]);
     if (snet < nets.size()) {
@@ -2169,14 +2242,16 @@ bool TryPlaceLadderTrackA(
       net_to_slot[nu] = m - 1;  // Output slot right of spine_blocks.back().
     }
   }
-  // Head net on best_spine.front() if distinct from spine edges.
+  // Head net on best_spine.front() if distinct from spine edges -> dedicated
+  // left-side head slot (strictly separate from gap 0).
   for (std::size_t nu : blk_nonrail_nets[best_spine.front()]) {
     if (!net_to_slot.count(nu)) {
-      net_to_slot[nu] = 0;
+      net_to_slot[nu] = kHeadSlot;
     }
   }
 
   std::vector<std::vector<std::size_t>> slot_shunts(m);
+  std::vector<std::size_t> head_shunts;
   std::size_t attached_shunt_cnt = 0;
   for (std::size_t i = 0; i < n; ++i) {
     if (!is_shunt[i] || blk_nonrail_nets[i].empty()) {
@@ -2184,7 +2259,11 @@ bool TryPlaceLadderTrackA(
     }
     const auto sit = net_to_slot.find(blk_nonrail_nets[i][0]);
     if (sit != net_to_slot.end()) {
-      slot_shunts[sit->second].push_back(i);
+      if (sit->second == kHeadSlot) {
+        head_shunts.push_back(i);
+      } else {
+        slot_shunts[sit->second].push_back(i);
+      }
       ++attached_shunt_cnt;
     }
   }
@@ -2204,7 +2283,7 @@ bool TryPlaceLadderTrackA(
     return false;
   }
 
-  for (auto& sl : slot_shunts) {
+  auto sort_shunt_list = [&](std::vector<std::size_t>& sl) {
     std::sort(sl.begin(), sl.end(), [&](std::size_t a, std::size_t b) {
       const Rect& ra = blocks.at(movable_ids[a]).rect;
       const Rect& rb = blocks.at(movable_ids[b]).rect;
@@ -2218,6 +2297,10 @@ bool TryPlaceLadderTrackA(
       }
       return movable_ids[a] < movable_ids[b];
     });
+  };
+  sort_shunt_list(head_shunts);
+  for (auto& sl : slot_shunts) {
+    sort_shunt_list(sl);
   }
 
   // Compute clean non-overlapping coordinates: top horizontal spine + vertical
@@ -2234,13 +2317,18 @@ bool TryPlaceLadderTrackA(
     const Id bid = movable_ids[u];
     const Rect& r = blocks.at(bid).rect;
     const BlockLayoutHint h = get_hint(bid);
-    const double bh = r.b - r.t;
+    const double raw_bh = r.b - r.t;
+    const double bh = std::max(1.0, std::isfinite(raw_bh) ? raw_bh : 1.0);
     max_spine_above = std::max(max_spine_above, 0.5 * bh + h.label_top_pad);
     max_spine_below =
         std::max(max_spine_below, 0.5 * bh + h.label_bottom_pad);
   }
   const double spine_cy = SnapVal(max_spine_above, cfg.grid_snap);
   double max_shunt_top_pad = 0.0;
+  for (std::size_t su : head_shunts) {
+    max_shunt_top_pad =
+        std::max(max_shunt_top_pad, get_hint(movable_ids[su]).label_top_pad);
+  }
   for (const auto& sl : slot_shunts) {
     for (std::size_t su : sl) {
       max_shunt_top_pad =
@@ -2256,38 +2344,50 @@ bool TryPlaceLadderTrackA(
   double cursor_x = 0.0;
   double max_shunt_bottom = shunt_row_top;
 
+  auto place_shunt_group = [&](const std::vector<std::size_t>& group) {
+    if (group.empty()) {
+      return;
+    }
+    double sx = cursor_x;
+    for (std::size_t si = 0; si < group.size(); ++si) {
+      const std::size_t su = group[si];
+      const Id sbid = movable_ids[su];
+      const Rect& sorig = blocks.at(sbid).rect;
+      const BlockLayoutHint sh = get_hint(sbid);
+      const double raw_sw = sorig.r - sorig.l;
+      const double raw_sht = sorig.b - sorig.t;
+      const double sw = std::max(1.0, std::isfinite(raw_sw) ? raw_sw : 1.0);
+      const double sht =
+          std::max(1.0, std::isfinite(raw_sht) ? raw_sht : 1.0);
+      const double snl = SnapVal(sx + sh.label_left_pad, cfg.grid_snap);
+      const double snt = shunt_row_top;
+      placed.emplace_back(sbid, Rect{snl, snt, snl + sw, snt + sht});
+      is_placed[su] = true;
+      max_shunt_bottom =
+          std::max(max_shunt_bottom, snt + sht + sh.label_bottom_pad);
+      sx = snl + sw + sh.label_right_pad + shunt_gap;
+    }
+    cursor_x = sx - shunt_gap + col_gap;
+  };
+
+  place_shunt_group(head_shunts);
+
   for (std::size_t i = 0; i < m; ++i) {
     const std::size_t u = best_spine[i];
     const Id bid = movable_ids[u];
     const Rect& orig = blocks.at(bid).rect;
     const BlockLayoutHint h = get_hint(bid);
-    const double w = orig.r - orig.l;
-    const double ht = orig.b - orig.t;
+    const double raw_w = orig.r - orig.l;
+    const double raw_ht = orig.b - orig.t;
+    const double w = std::max(1.0, std::isfinite(raw_w) ? raw_w : 1.0);
+    const double ht = std::max(1.0, std::isfinite(raw_ht) ? raw_ht : 1.0);
     const double nl = SnapVal(cursor_x + h.label_left_pad, cfg.grid_snap);
     const double nt = SnapVal(spine_cy - 0.5 * ht, cfg.grid_snap);
     placed.emplace_back(bid, Rect{nl, nt, nl + w, nt + ht});
     is_placed[u] = true;
     cursor_x = nl + w + h.label_right_pad + col_gap;
 
-    if (!slot_shunts[i].empty()) {
-      double sx = cursor_x;
-      for (std::size_t si = 0; si < slot_shunts[i].size(); ++si) {
-        const std::size_t su = slot_shunts[i][si];
-        const Id sbid = movable_ids[su];
-        const Rect& sorig = blocks.at(sbid).rect;
-        const BlockLayoutHint sh = get_hint(sbid);
-        const double sw = sorig.r - sorig.l;
-        const double sht = sorig.b - sorig.t;
-        const double snl = SnapVal(sx + sh.label_left_pad, cfg.grid_snap);
-        const double snt = shunt_row_top;
-        placed.emplace_back(sbid, Rect{snl, snt, snl + sw, snt + sht});
-        is_placed[su] = true;
-        max_shunt_bottom =
-            std::max(max_shunt_bottom, snt + sht + sh.label_bottom_pad);
-        sx = snl + sw + sh.label_right_pad + shunt_gap;
-      }
-      cursor_x = sx - shunt_gap + col_gap;
-    }
+    place_shunt_group(slot_shunts[i]);
   }
 
   // Place any remaining unplaced movable blocks (e.g. explicit ground/power ref
@@ -2302,8 +2402,10 @@ bool TryPlaceLadderTrackA(
     const Id bid = movable_ids[i];
     const Rect& orig = blocks.at(bid).rect;
     const BlockLayoutHint h = get_hint(bid);
-    const double w = orig.r - orig.l;
-    const double ht = orig.b - orig.t;
+    const double raw_w = orig.r - orig.l;
+    const double raw_ht = orig.b - orig.t;
+    const double w = std::max(1.0, std::isfinite(raw_w) ? raw_w : 1.0);
+    const double ht = std::max(1.0, std::isfinite(raw_ht) ? raw_ht : 1.0);
     const double nl = SnapVal(extra_x + h.label_left_pad, cfg.grid_snap);
     const double nt = SnapVal(extra_top + h.label_top_pad, cfg.grid_snap);
     placed.emplace_back(bid, Rect{nl, nt, nl + w, nt + ht});
@@ -2333,11 +2435,13 @@ bool TryPlaceLadderTrackA(
     const double dy = SnapVal(
         0.5 * (orig_bbox.t + orig_bbox.b) - 0.5 * (new_bbox.t + new_bbox.b),
         cfg.grid_snap);
-    for (auto& kv : placed) {
-      kv.second.l += dx;
-      kv.second.r += dx;
-      kv.second.t += dy;
-      kv.second.b += dy;
+    if (std::isfinite(dx) && std::isfinite(dy)) {
+      for (auto& kv : placed) {
+        kv.second.l += dx;
+        kv.second.r += dx;
+        kv.second.t += dy;
+        kv.second.b += dy;
+      }
     }
   }
 
@@ -2493,7 +2597,9 @@ void PlaceSparsePivotStressTrackB(
   double span_sum = 0.0;
   for (Id bid : movable_ids) {
     const Rect& r = blocks.at(bid).rect;
-    span_sum += std::max(r.r - r.l, r.b - r.t);
+    const double rw = std::max(1.0, std::isfinite(r.r - r.l) ? (r.r - r.l) : 1.0);
+    const double rh = std::max(1.0, std::isfinite(r.b - r.t) ? (r.b - r.t) : 1.0);
+    span_sum += std::max(rw, rh);
   }
   const double avg_span = span_sum / static_cast<double>(std::max<std::size_t>(1, n));
   const double obs_buf = std::max(0.0, cfg.obstacle_buffer);
@@ -2928,17 +3034,21 @@ void PlaceSparsePivotStressTrackB(
     if (SupportsElectricalPotentialAnchoring(ehit->second.physical_domain)) {
       const auto ia = id_to_idx.find(kv.second.src);
       const auto ib = id_to_idx.find(kv.second.dst);
-      if (ia != id_to_idx.end() &&
-          !IsNonElectricalPhysicalDomain(
-              get_hint(kv.second.src).physical_domain)) {
-        is_elec_node[ia->second] = true;
-        has_any_elec = true;
+      if (ia != id_to_idx.end()) {
+        const BlockLayoutHint hs = get_hint(kv.second.src);
+        if (!IsNonElectricalPhysicalDomain(hs.physical_domain) &&
+            !IsNonElectricalPhysicalDomain(hs.secondary_physical_domain)) {
+          is_elec_node[ia->second] = true;
+          has_any_elec = true;
+        }
       }
-      if (ib != id_to_idx.end() &&
-          !IsNonElectricalPhysicalDomain(
-              get_hint(kv.second.dst).physical_domain)) {
-        is_elec_node[ib->second] = true;
-        has_any_elec = true;
+      if (ib != id_to_idx.end()) {
+        const BlockLayoutHint hd = get_hint(kv.second.dst);
+        if (!IsNonElectricalPhysicalDomain(hd.physical_domain) &&
+            !IsNonElectricalPhysicalDomain(hd.secondary_physical_domain)) {
+          is_elec_node[ib->second] = true;
+          has_any_elec = true;
+        }
       }
     }
   }
@@ -3059,6 +3169,18 @@ void PlaceSparsePivotStressTrackB(
           ideal_len * static_cast<double>(
                           std::max<std::size_t>(2, comp.size() / 2)));
       const double y_mid = 0.5 * (min_y + max_y);
+      const double v_mid = 0.5 * (min_v + max_v);
+      double corr_y = 0.0;
+      for (std::size_t u : comp) {
+        if (is_elec_node[u]) {
+          corr_y += (pos_y[u] - y_mid) * (potential[u] - v_mid);
+        }
+      }
+      if (corr_y > 1e-6) {
+        for (std::size_t u : comp) {
+          pos_y[u] = 2.0 * y_mid - pos_y[u];
+        }
+      }
       const double y_top = y_mid - 0.5 * y_span;
       const double y_bot = y_mid + 0.5 * y_span;
       for (std::size_t u : comp) {
@@ -3081,8 +3203,12 @@ void PlaceSparsePivotStressTrackB(
     double t = 0.0;
     double w = 0.0;
     double h = 0.0;
+    int rail_band = 0;  // -1 = top electrical power rail, 0 = main, +1 = bottom gnd.
   };
   std::vector<CompBox> cboxes(components.size());
+  std::vector<std::size_t> top_rail_comps;
+  std::vector<std::size_t> main_comps;
+  std::vector<std::size_t> bot_rail_comps;
   double total_area = 0.0;
   for (std::size_t ci = 0; ci < components.size(); ++ci) {
     double cl = std::numeric_limits<double>::max();
@@ -3091,8 +3217,10 @@ void PlaceSparsePivotStressTrackB(
     double cb = std::numeric_limits<double>::lowest();
     for (std::size_t u : components[ci]) {
       const Rect& r = blocks.at(movable_ids[u]).rect;
-      const double w = r.r - r.l;
-      const double ht = r.b - r.t;
+      const double raw_w = r.r - r.l;
+      const double raw_ht = r.b - r.t;
+      const double w = std::max(1.0, std::isfinite(raw_w) ? raw_w : 1.0);
+      const double ht = std::max(1.0, std::isfinite(raw_ht) ? raw_ht : 1.0);
       cl = std::min(cl, pos_x[u] - 0.5 * w);
       cr = std::max(cr, pos_x[u] + 0.5 * w);
       ct = std::min(ct, pos_y[u] - 0.5 * ht);
@@ -3100,8 +3228,30 @@ void PlaceSparsePivotStressTrackB(
     }
     const double cw = std::max(1.0, cr - cl);
     const double ch = std::max(1.0, cb - ct);
-    cboxes[ci] = {ci, cl, ct, cw, ch};
-    total_area += (cw + cfg.component_gap) * (ch + cfg.component_gap);
+    int band = 0;
+    if (components[ci].size() == 1) {
+      const std::size_t u = components[ci][0];
+      if (is_elec_node[u]) {
+        const ElectricalRole role = get_hint(movable_ids[u]).electrical_role;
+        if (role == ElectricalRole::kPowerRail) {
+          band = -1;
+        } else if (role == ElectricalRole::kGroundRef) {
+          band = 1;
+        }
+      }
+    }
+    cboxes[ci] = {ci, cl, ct, cw, ch, band};
+    if (band < 0) {
+      top_rail_comps.push_back(ci);
+    } else if (band > 0) {
+      bot_rail_comps.push_back(ci);
+    } else {
+      main_comps.push_back(ci);
+      total_area += (cw + cfg.component_gap) * (ch + cfg.component_gap);
+    }
+  }
+  if (main_comps.empty() && (!top_rail_comps.empty() || !bot_rail_comps.empty())) {
+    total_area = std::max(1.0, total_area);
   }
 
   const double comp_gap = std::max(cfg.component_gap, 48.0);
@@ -3114,28 +3264,69 @@ void PlaceSparsePivotStressTrackB(
   double shelf_x = 0.0;
   double shelf_y = 0.0;
   double row_max_h = 0.0;
+  double main_max_w = 0.0;
   std::vector<std::pair<Id, Rect>> placed;
   placed.reserve(n);
 
-  for (const CompBox& cb : cboxes) {
+  auto place_comp_at = [&](const CompBox& cb, double dst_x, double dst_y) {
+    const double off_x = dst_x - cb.l;
+    const double off_y = dst_y - cb.t;
+    for (std::size_t u : components[cb.idx]) {
+      const Id bid = movable_ids[u];
+      const Rect& orig = blocks.at(bid).rect;
+      const double raw_w = orig.r - orig.l;
+      const double raw_ht = orig.b - orig.t;
+      const double w = std::max(1.0, std::isfinite(raw_w) ? raw_w : 1.0);
+      const double ht = std::max(1.0, std::isfinite(raw_ht) ? raw_ht : 1.0);
+      const double nl = pos_x[u] + off_x - 0.5 * w;
+      const double nt = pos_y[u] + off_y - 0.5 * ht;
+      if (std::isfinite(nl) && std::isfinite(nt)) {
+        placed.emplace_back(bid, Rect{nl, nt, nl + w, nt + ht});
+      } else {
+        placed.emplace_back(bid, Rect{0.0, 0.0, w, ht});
+      }
+    }
+  };
+
+  for (std::size_t ci : main_comps) {
+    const CompBox& cb = cboxes[ci];
     if (shelf_x > 0.0 && shelf_x + cb.w > shelf_max_w) {
       shelf_x = 0.0;
       shelf_y += row_max_h + comp_gap;
       row_max_h = 0.0;
     }
-    const double off_x = shelf_x - cb.l;
-    const double off_y = shelf_y - cb.t;
-    for (std::size_t u : components[cb.idx]) {
-      const Id bid = movable_ids[u];
-      const Rect& orig = blocks.at(bid).rect;
-      const double w = orig.r - orig.l;
-      const double ht = orig.b - orig.t;
-      const double nl = pos_x[u] + off_x - 0.5 * w;
-      const double nt = pos_y[u] + off_y - 0.5 * ht;
-      placed.emplace_back(bid, Rect{nl, nt, nl + w, nt + ht});
-    }
+    place_comp_at(cb, shelf_x, shelf_y);
     shelf_x += cb.w + comp_gap;
+    main_max_w = std::max(main_max_w, shelf_x - comp_gap);
     row_max_h = std::max(row_max_h, cb.h);
+  }
+  const double main_bottom = (main_comps.empty()) ? 0.0 : (shelf_y + row_max_h);
+
+  if (!top_rail_comps.empty()) {
+    double row_w = 0.0;
+    double top_h = 0.0;
+    for (std::size_t i = 0; i < top_rail_comps.size(); ++i) {
+      row_w += cboxes[top_rail_comps[i]].w + (i > 0 ? comp_gap : 0.0);
+      top_h = std::max(top_h, cboxes[top_rail_comps[i]].h);
+    }
+    double rx = std::max(0.0, 0.5 * (main_max_w - row_w));
+    const double ry = -(top_h + comp_gap);
+    for (std::size_t ci : top_rail_comps) {
+      place_comp_at(cboxes[ci], rx, ry);
+      rx += cboxes[ci].w + comp_gap;
+    }
+  }
+  if (!bot_rail_comps.empty()) {
+    double row_w = 0.0;
+    for (std::size_t i = 0; i < bot_rail_comps.size(); ++i) {
+      row_w += cboxes[bot_rail_comps[i]].w + (i > 0 ? comp_gap : 0.0);
+    }
+    double rx = std::max(0.0, 0.5 * (main_max_w - row_w));
+    const double ry = main_bottom + comp_gap;
+    for (std::size_t ci : bot_rail_comps) {
+      place_comp_at(cboxes[ci], rx, ry);
+      rx += cboxes[ci].w + comp_gap;
+    }
   }
 
   RemoveOverlapsVpsc2D(&placed, hints, cfg);
@@ -3161,11 +3352,13 @@ void PlaceSparsePivotStressTrackB(
     const double dy = SnapVal(
         0.5 * (orig_bbox.t + orig_bbox.b) - 0.5 * (new_bbox.t + new_bbox.b),
         cfg.grid_snap);
-    for (auto& kv : placed) {
-      kv.second.l += dx;
-      kv.second.r += dx;
-      kv.second.t += dy;
-      kv.second.b += dy;
+    if (std::isfinite(dx) && std::isfinite(dy)) {
+      for (auto& kv : placed) {
+        kv.second.l += dx;
+        kv.second.r += dx;
+        kv.second.t += dy;
+        kv.second.b += dy;
+      }
     }
   }
 
@@ -3316,7 +3509,7 @@ void OptimizePhysicalOrientations(
         }
         const bool cand_flipped = (s >= 4);
         const int cand_qt = s % 4;
-        const bool swap_wh = (((cand_qt - op.qt) & 1) != 0);
+        const bool swap_wh = (((cand_qt ^ op.qt) & 1) != 0);
         const double cw = swap_wh ? orig_h : orig_w;
         const double ch = swap_wh ? orig_w : orig_h;
         const Rect cand_rect{cx - 0.5 * cw, cy - 0.5 * ch, cx + 0.5 * cw,
@@ -3337,7 +3530,7 @@ void OptimizePhysicalOrientations(
       if (best_qt != cur_pose[bid].second ||
           best_flipped != cur_pose[bid].first) {
         improved = true;
-        if ((((best_qt - cur_pose[bid].second) & 1) != 0)) {
+        if ((((best_qt ^ cur_pose[bid].second) & 1) != 0)) {
           any_aspect_changed = true;
         }
         cur_pose[bid] = {best_flipped, best_qt};
@@ -3517,36 +3710,34 @@ std::vector<EquipotentialNet> BuildEquipotentialNets(
       }
     }
 
+    LayoutPhysicalDomain blk_non_elec = LayoutPhysicalDomain::kNone;
+    bool has_blk_elec = false;
+    for (const TerminalRef& tr : net.terminals) {
+      const auto bhit = hints.find(tr.block_id);
+      if (bhit == hints.end()) {
+        continue;
+      }
+      const LayoutPhysicalDomain d1 = bhit->second.physical_domain;
+      const LayoutPhysicalDomain d2 = bhit->second.secondary_physical_domain;
+      if (IsNonElectricalPhysicalDomain(d1) &&
+          blk_non_elec == LayoutPhysicalDomain::kNone) {
+        blk_non_elec = d1;
+      } else if (IsNonElectricalPhysicalDomain(d2) &&
+                 blk_non_elec == LayoutPhysicalDomain::kNone) {
+        blk_non_elec = d2;
+      }
+      if (d1 == LayoutPhysicalDomain::kElectrical &&
+          !IsNonElectricalPhysicalDomain(d2)) {
+        has_blk_elec = true;
+      }
+    }
+
     if (edge_non_elec != LayoutPhysicalDomain::kNone) {
       net.domain = edge_non_elec;
-    } else if (has_edge_elec) {
+    } else if (blk_non_elec != LayoutPhysicalDomain::kNone) {
+      net.domain = blk_non_elec;
+    } else if (has_edge_elec || has_blk_elec) {
       net.domain = LayoutPhysicalDomain::kElectrical;
-    } else {
-      LayoutPhysicalDomain blk_non_elec = LayoutPhysicalDomain::kNone;
-      bool has_blk_elec = false;
-      for (const TerminalRef& tr : net.terminals) {
-        const auto bhit = hints.find(tr.block_id);
-        if (bhit == hints.end()) {
-          continue;
-        }
-        const LayoutPhysicalDomain d1 = bhit->second.physical_domain;
-        const LayoutPhysicalDomain d2 = bhit->second.secondary_physical_domain;
-        if (IsNonElectricalPhysicalDomain(d1) &&
-            blk_non_elec == LayoutPhysicalDomain::kNone) {
-          blk_non_elec = d1;
-        } else if (IsNonElectricalPhysicalDomain(d2) &&
-                   blk_non_elec == LayoutPhysicalDomain::kNone) {
-          blk_non_elec = d2;
-        }
-        if (d1 == LayoutPhysicalDomain::kElectrical) {
-          has_blk_elec = true;
-        }
-      }
-      if (blk_non_elec != LayoutPhysicalDomain::kNone) {
-        net.domain = blk_non_elec;
-      } else if (has_blk_elec) {
-        net.domain = LayoutPhysicalDomain::kElectrical;
-      }
     }
 
     if (SupportsElectricalPotentialAnchoring(net.domain)) {

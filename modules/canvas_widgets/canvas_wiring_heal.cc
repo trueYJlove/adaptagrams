@@ -578,6 +578,8 @@ void CanvasWidget::TransformSelectedBlock(bool clockwise,
   command.new_block_visual = old_visual;
   if (flip_horizontal) {
     command.new_block_visual.flipped = !old_visual.flipped;
+    command.new_block_visual.quarter_turns =
+        (4 - ((old_visual.quarter_turns % 4) + 4) % 4) % 4;
   } else {
     const int delta = clockwise ? 1 : 3;
     command.new_block_visual.quarter_turns =

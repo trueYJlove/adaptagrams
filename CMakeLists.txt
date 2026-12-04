@@ -138,6 +138,7 @@ if(LOCALROUTE_BUILD_TESTS)
         ElectricalPhaseE1Scale5kPivotStressPerformance
         ElectricalPhaseE1OrientationOptimization8State
         ElectricalPhaseE1NonElectricalTrackBIsolation
+        ElectricalPhaseE1PaddedOverlapAndLargeCoords
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()
