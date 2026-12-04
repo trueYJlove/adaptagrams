@@ -1502,9 +1502,25 @@ void RouteElectricalNetsAndValidate(
       double dy_sum = 0.0;
       double mid_x_sum = 0.0;
       double mid_y_sum = 0.0;
+      double min_ae_x = std::numeric_limits<double>::max();
+      double max_ae_x = std::numeric_limits<double>::lowest();
+      double min_be_x = std::numeric_limits<double>::max();
+      double max_be_x = std::numeric_limits<double>::lowest();
+      double min_ae_y = std::numeric_limits<double>::max();
+      double max_ae_y = std::numeric_limits<double>::lowest();
+      double min_be_y = std::numeric_limits<double>::max();
+      double max_be_y = std::numeric_limits<double>::lowest();
       for (const auto& item : group) {
         const Point ae = StepFromPin(item.pa, item.sd, stub_dist);
         const Point be = StepFromPin(item.pb, item.dd, stub_dist);
+        min_ae_x = std::min(min_ae_x, ae.x);
+        max_ae_x = std::max(max_ae_x, ae.x);
+        min_be_x = std::min(min_be_x, be.x);
+        max_be_x = std::max(max_be_x, be.x);
+        min_ae_y = std::min(min_ae_y, ae.y);
+        max_ae_y = std::max(max_ae_y, ae.y);
+        min_be_y = std::min(min_be_y, be.y);
+        max_be_y = std::max(max_be_y, be.y);
         dx_sum += (item.pb.x - item.pa.x);
         dy_sum += (item.pb.y - item.pa.y);
         mid_x_sum += 0.5 * (ae.x + be.x);
@@ -1523,13 +1539,21 @@ void RouteElectricalNetsAndValidate(
       const double base_mid_x = mid_x_sum / static_cast<double>(m);
       const double base_mid_y = mid_y_sum / static_cast<double>(m);
       const double bundle_step =
-          (cfg.grid_snap > 0.0)
+          (cfg.grid_snap > 0.0 && std::isfinite(cfg.grid_snap))
               ? (std::ceil(track_step / cfg.grid_snap - 1e-9) * cfg.grid_snap)
               : track_step;
       const double snapped_mid_x = SnapVal(base_mid_x, cfg.grid_snap);
       const double snapped_mid_y = SnapVal(base_mid_y, cfg.grid_snap);
       const double center_idx =
           std::floor(0.5 * static_cast<double>(m - 1));
+      const double y_order_sign =
+          (m >= 2 && group.back().pa.y < group.front().pa.y) ? -1.0 : 1.0;
+      const double x_order_sign =
+          (m >= 2 && group.back().pa.x < group.front().pa.x) ? -1.0 : 1.0;
+      const double y_dst_order_sign =
+          (m >= 2 && group.back().pb.y < group.front().pb.y) ? -1.0 : 1.0;
+      const double x_dst_order_sign =
+          (m >= 2 && group.back().pb.x < group.front().pb.x) ? -1.0 : 1.0;
 
       std::vector<std::vector<Point>> accepted_bundle_wires;
       accepted_bundle_wires.reserve(m);
@@ -1543,42 +1567,114 @@ void RouteElectricalNetsAndValidate(
           continue;
         }
 
-        const double exit_d =
-            stub_dist + static_cast<double>(k) * bundle_step;
         const Point ae = StepFromPin(item.pa, item.sd, stub_dist);
         const Point be = StepFromPin(item.pb, item.dd, stub_dist);
+        const bool same_side_lr =
+            (item.sd == item.dd) && (item.sd == kLeft || item.sd == kRight);
+        const bool same_side_ud =
+            (item.sd == item.dd) && (item.sd == kUp || item.sd == kDown);
         std::vector<Point> pts;
         if (all_horiz_straight || all_vert_straight) {
           pts = {item.pa, item.pb};
+        } else if (same_side_lr) {
+          const double out_dir = (item.sd == kRight) ? 1.0 : -1.0;
+          const double raw_outer_x = (item.sd == kRight)
+                                         ? std::max(max_ae_x, max_be_x)
+                                         : std::min(min_ae_x, min_be_x);
+          double outer_x = raw_outer_x;
+          if (cfg.grid_snap > 0.0 && std::isfinite(cfg.grid_snap)) {
+            outer_x =
+                (item.sd == kRight)
+                    ? (std::ceil(raw_outer_x / cfg.grid_snap - 1e-9) *
+                       cfg.grid_snap)
+                    : (std::floor(raw_outer_x / cfg.grid_snap + 1e-9) *
+                       cfg.grid_snap);
+          }
+          const std::size_t slot_k =
+              (dy_sum * y_order_sign >= 0.0) ? (m - 1 - k) : k;
+          const double mx =
+              outer_x + out_dir * static_cast<double>(slot_k) * bundle_step;
+          pts = {item.pa, ae, {mx, ae.y}, {mx, be.y}, be, item.pb};
         } else if ((item.sd & (kLeft | kRight)) &&
                    (item.dd & (kLeft | kRight))) {
-          const double y_order_sign =
-              (m >= 2 && group.back().pa.y < group.front().pa.y) ? -1.0 : 1.0;
+          const double travel_x = (dx_sum >= 0.0) ? 1.0 : -1.0;
           const double step_offset =
-              ((dy_sum * y_order_sign >= 0.0)
+              ((travel_x * dy_sum * y_order_sign >= 0.0)
                    ? (center_idx - static_cast<double>(k))
                    : (static_cast<double>(k) - center_idx)) *
               bundle_step;
           const double mx = snapped_mid_x + step_offset;
           pts = {item.pa, ae, {mx, ae.y}, {mx, be.y}, be, item.pb};
+        } else if (same_side_ud) {
+          const double out_dir = (item.sd == kDown) ? 1.0 : -1.0;
+          const double raw_outer_y = (item.sd == kDown)
+                                         ? std::max(max_ae_y, max_be_y)
+                                         : std::min(min_ae_y, min_be_y);
+          double outer_y = raw_outer_y;
+          if (cfg.grid_snap > 0.0 && std::isfinite(cfg.grid_snap)) {
+            outer_y =
+                (item.sd == kDown)
+                    ? (std::ceil(raw_outer_y / cfg.grid_snap - 1e-9) *
+                       cfg.grid_snap)
+                    : (std::floor(raw_outer_y / cfg.grid_snap + 1e-9) *
+                       cfg.grid_snap);
+          }
+          const std::size_t slot_k =
+              (dx_sum * x_order_sign >= 0.0) ? (m - 1 - k) : k;
+          const double my =
+              outer_y + out_dir * static_cast<double>(slot_k) * bundle_step;
+          pts = {item.pa, ae, {ae.x, my}, {be.x, my}, be, item.pb};
         } else if ((item.sd & (kUp | kDown)) && (item.dd & (kUp | kDown))) {
-          const double x_order_sign =
-              (m >= 2 && group.back().pa.x < group.front().pa.x) ? -1.0 : 1.0;
+          const double travel_y = (dy_sum >= 0.0) ? 1.0 : -1.0;
           const double step_offset =
-              ((dx_sum * x_order_sign >= 0.0)
+              ((travel_y * dx_sum * x_order_sign >= 0.0)
                    ? (center_idx - static_cast<double>(k))
                    : (static_cast<double>(k) - center_idx)) *
               bundle_step;
           const double my = snapped_mid_y + step_offset;
           pts = {item.pa, ae, {ae.x, my}, {be.x, my}, be, item.pb};
         } else if (item.sd & (kLeft | kRight)) {
-          const Point ae_k = StepFromPin(item.pa, item.sd, exit_d);
-          const Point be_k = StepFromPin(item.pb, item.dd, exit_d);
-          pts = {item.pa, ae_k, {ae_k.x, be_k.y}, be_k, item.pb};
+          const bool fwd_quad =
+              ((item.sd == kRight && item.pb.x > item.pa.x + stub_dist) ||
+               (item.sd == kLeft && item.pb.x < item.pa.x - stub_dist)) &&
+              ((item.dd == kUp && item.pa.y < item.pb.y - stub_dist) ||
+               (item.dd == kDown && item.pa.y > item.pb.y + stub_dist));
+          if (fwd_quad) {
+            pts = {item.pa, {item.pb.x, item.pa.y}, item.pb};
+          } else {
+            const std::size_t idx_a =
+                (dy_sum * y_order_sign >= 0.0) ? (m - 1 - k) : k;
+            const std::size_t idx_b =
+                (dx_sum * x_dst_order_sign >= 0.0) ? k : (m - 1 - k);
+            const Point ae_k = StepFromPin(
+                item.pa, item.sd,
+                stub_dist + static_cast<double>(idx_a) * bundle_step);
+            const Point be_k = StepFromPin(
+                item.pb, item.dd,
+                stub_dist + static_cast<double>(idx_b) * bundle_step);
+            pts = {item.pa, ae_k, {ae_k.x, be_k.y}, be_k, item.pb};
+          }
         } else {
-          const Point ae_k = StepFromPin(item.pa, item.sd, exit_d);
-          const Point be_k = StepFromPin(item.pb, item.dd, exit_d);
-          pts = {item.pa, ae_k, {be_k.x, ae_k.y}, be_k, item.pb};
+          const bool fwd_quad =
+              ((item.sd == kDown && item.pb.y > item.pa.y + stub_dist) ||
+               (item.sd == kUp && item.pb.y < item.pa.y - stub_dist)) &&
+              ((item.dd == kLeft && item.pa.x < item.pb.x - stub_dist) ||
+               (item.dd == kRight && item.pa.x > item.pb.x + stub_dist));
+          if (fwd_quad) {
+            pts = {item.pa, {item.pa.x, item.pb.y}, item.pb};
+          } else {
+            const std::size_t idx_a =
+                (dx_sum * x_order_sign >= 0.0) ? (m - 1 - k) : k;
+            const std::size_t idx_b =
+                (dy_sum * y_dst_order_sign >= 0.0) ? k : (m - 1 - k);
+            const Point ae_k = StepFromPin(
+                item.pa, item.sd,
+                stub_dist + static_cast<double>(idx_a) * bundle_step);
+            const Point be_k = StepFromPin(
+                item.pb, item.dd,
+                stub_dist + static_cast<double>(idx_b) * bundle_step);
+            pts = {item.pa, ae_k, {be_k.x, ae_k.y}, be_k, item.pb};
+          }
         }
 
         if (item.reversed) {

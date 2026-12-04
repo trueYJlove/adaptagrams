@@ -2987,6 +2987,22 @@ int main(int argc, char* argv[]) {
       const double pwm_cx = 0.5 * (after_pwm_rect.l + after_pwm_rect.r);
       require(pi_cx > pwm_cx,
               "Closed-loop hybrid arrange must flip lower PI->PWM flow RTL");
+      require(canvas->canvas_model().FindBlock(h_pi)->flipped &&
+                  canvas->canvas_model().FindBlock(h_pwm)->flipped,
+              "Closed-loop hybrid arrange must flip both h_pi and h_pwm");
+      auto check_mirrored_pins = [&](localroute::Id bid, const char* msg) {
+        const auto& pins = canvas->router_view().block(bid).pins;
+        bool saw_100_right = false;
+        bool saw_200_left = false;
+        for (const auto& p : pins) {
+          if (p.id == 100 && (p.dirs & localroute::kRight)) saw_100_right = true;
+          if (p.id == 200 && (p.dirs & localroute::kLeft)) saw_200_left = true;
+        }
+        require(saw_100_right && saw_200_left, msg);
+      };
+      check_mirrored_pins(h_pi, "h_pi pins must mirror horizontally under RTL");
+      check_mirrored_pins(h_pwm,
+                          "h_pwm pins must mirror horizontally under RTL");
       require(!canvas->canvas_model().FindBlock(h_src)->flipped &&
                   !canvas->canvas_model().FindBlock(h_sw)->flipped &&
                   !canvas->canvas_model().FindBlock(h_sen)->flipped,
@@ -3006,13 +3022,89 @@ int main(int argc, char* argv[]) {
 
       require(canvas->Redo(), "Phase E2 hybrid Redo must succeed");
       require(std::abs(canvas->router_view().block(h_pi).rect.l -
-                       after_pi_rect.l) < 1e-6,
-              "Phase E2 Redo must reapply arranged lower RTL position");
+                       after_pi_rect.l) < 1e-6 &&
+                  canvas->canvas_model().FindBlock(h_pi)->flipped &&
+                  canvas->canvas_model().FindBlock(h_pwm)->flipped,
+              "Phase E2 Redo must reapply arranged RTL pos and flip state");
       for (const auto& kv : canvas->router_view().all_conns()) {
         require(canvas->router_view().route(kv.first).status ==
                     localroute::Status::kValid,
                 "Phase E2 Redo must leave all wires kValid");
       }
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase E2 L3 InferPhaseIndex positive/negative lexical guardrail check
+    // -------------------------------------------------------------------------
+    {
+      auto run_named_three_wire_test = [&](const std::string& n0,
+                                           const std::string& n1,
+                                           const std::string& n2,
+                                           bool expect_bundle) {
+        canvas->LoadTopology(0);
+        BlockTemplate ph_a = basic;
+        ph_a.kind = BlockKind::kPhysicalComponent;
+        ph_a.domain = PhysicalDomain::kElectrical;
+        ph_a.left_pins = 0;
+        ph_a.right_pins = 3;
+        ph_a.height = 90.0;
+        BlockTemplate ph_b = basic;
+        ph_b.kind = BlockKind::kPhysicalComponent;
+        ph_b.domain = PhysicalDomain::kElectrical;
+        ph_b.left_pins = 5;
+        ph_b.right_pins = 0;
+        ph_b.height = 150.0;
+        const localroute::Id b_a =
+            canvas->AddBlockFromTemplate(ph_a, QPointF(0.0, 0.0));
+        const localroute::Id b_b =
+            canvas->AddBlockFromTemplate(ph_b, QPointF(220.0, 60.0));
+        const localroute::Id w0 = canvas->AddWire(b_a, 200, b_b, 100);
+        const localroute::Id w1 = canvas->AddWire(b_a, 201, b_b, 101);
+        const localroute::Id w2 = canvas->AddWire(b_a, 202, b_b, 102);
+        auto prep = [&](localroute::Id wid, const std::string& nm) {
+          if (auto* sv = canvas->mutable_canvas_model().FindSignal(wid)) {
+            sv->name = nm;
+            sv->type = canvas::core::SignalType::kPhysical;
+            sv->domain = PhysicalDomain::kElectrical;
+          }
+        };
+        prep(w0, n0);
+        prep(w1, n1);
+        prep(w2, n2);
+        canvas->StepSmokeSelectBlocks({});
+        canvas->ArrangeSystemAutomatically();
+        for (const auto& kv : canvas->router_view().all_conns()) {
+          require(canvas->router_view().route(kv.first).status ==
+                      localroute::Status::kValid,
+                  "L3 named electrical wires must remain kValid after arrange");
+        }
+        if (expect_bundle) {
+          auto trunk_x = [&](localroute::Id wid) -> double {
+            const auto& pts = canvas->router_view().route(wid).points;
+            for (std::size_t i = 1; i < pts.size(); ++i) {
+              if (std::abs(pts[i - 1].x - pts[i].x) <= 1e-6 &&
+                  std::abs(pts[i - 1].y - pts[i].y) > 1.0) {
+                return pts[i].x;
+              }
+            }
+            return 0.0;
+          };
+          const double xa = trunk_x(w0);
+          const double xb = trunk_x(w1);
+          const double xc = trunk_x(w2);
+          const bool ordered_dec =
+              (xa > xb && xb > xc && (xa - xb) >= 11.9 && (xb - xc) >= 11.9);
+          const bool ordered_inc =
+              (xa < xb && xb < xc && (xb - xa) >= 11.9 && (xc - xb) >= 11.9);
+          require(
+              ordered_dec || ordered_inc,
+              "L3 positive 3-phase names must preserve ordered bundle separation");
+        }
+      };
+      run_named_three_wire_test("Phase A", "Phase B", "Phase C", true);
+      run_named_three_wire_test("Va", "Vb", "Vc", true);
+      run_named_three_wire_test("C_out", "10 A", "Node_A", false);
+      run_named_three_wire_test("L1_sw", "Phase C", "Phase A", false);
     }
 
     const std::string pass_msg =
@@ -3033,7 +3125,7 @@ int main(int argc, char* argv[]) {
         "stage4_portvalue14_timinglegend_multidomain=1 "
         "phase_a_workbench_symbols_library_inspector=1 "
         "phase_c_smooth_fit_browser_icons_overlay_layout=1 "
-        "review30_regressions=1";
+        "review30_regressions=1 phase_e2_hybrid_rtl=1";
     std::cout << pass_msg << std::endl;
     if (!out_path.isEmpty()) {
       std::ofstream fout(out_path.toStdString());

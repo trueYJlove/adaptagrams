@@ -721,7 +721,9 @@ LayoutResult ComputeLayeredLayout(
 
       const int norm_qt = ((h.quarter_turns % 4) + 4) % 4;
       const bool can_rtl_flip =
-          !h.locked && h.allow_auto_flip && !h.is_physical && (norm_qt == 0);
+          !h.locked && h.allow_auto_flip && !h.is_physical &&
+          !h.pin_to_left_boundary && !h.pin_to_right_boundary &&
+          (norm_qt == 0);
       const bool want_flip = can_rtl_flip && !h.is_flipped;
       want_flip_for_rtl.emplace(id, want_flip);
 
@@ -734,7 +736,6 @@ LayoutResult ComputeLayeredLayout(
       BlockLayoutHint mh = h;
       mh.is_flipped = false;
       mh.allow_auto_flip = can_rtl_flip;
-      std::swap(mh.pin_to_left_boundary, mh.pin_to_right_boundary);
       std::swap(mh.label_left_pad, mh.label_right_pad);
 
       m_blocks.emplace(id, std::move(mb));

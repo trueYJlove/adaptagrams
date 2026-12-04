@@ -84,9 +84,11 @@ LayoutResult ComputeElectricalLayout(
     const std::unordered_map<Id, EdgeLayoutHint>& edge_hints = {},
     const std::unordered_map<Id, Id>& area_parent_map = {});
 
-// Mixed-domain layout coordinator (Phase E0 safe transition: preserves V3
-// layered placement and control routes while routing physical edges with
-// undirected validation/fallback).
+// Mixed-domain hybrid layout coordinator (Phase E2): partitions upper G_phys
+// (ComputeElectricalLayout) and lower G_ctrl (ComputeLayeredLayout), auto-flips
+// closed-loop control RTL when sense anchors lie right of drive anchors,
+// docks open-loop excitations cleanly, and routes cross-domain corridor edges
+// with per-edge route_methods tracking and obstacle-safe fallback.
 LayoutResult ComputeHybridLayout(
     const std::unordered_map<Id, Block>& blocks,
     const std::unordered_map<Id, Conn>& conns,

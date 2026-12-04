@@ -153,35 +153,88 @@ int InferPhaseIndex(const std::string& raw_name) {
     return -1;
   }
   const std::vector<std::string> tokens = TokenizeAsciiLower(raw_name);
+  if (tokens.empty()) {
+    return -1;
+  }
+
+  int found = -1;
+  bool ambiguous = false;
+  auto record = [&](int phase) {
+    if (phase < 0 || phase > 2) {
+      return;
+    }
+    if (found != -1 && found != phase) {
+      ambiguous = true;
+    } else {
+      found = phase;
+    }
+  };
+
+  bool has_phase_ctx = false;
   for (std::size_t i = 0; i < tokens.size(); ++i) {
     const std::string& tok = tokens[i];
-    if (tok == "a" || tok == "l1" || tok == "va" || tok == "ia" ||
-        tok == "ua" || tok == "phasea") {
-      return 0;
-    }
-    if (tok == "b" || tok == "l2" || tok == "vb" || tok == "ib" ||
-        tok == "ub" || tok == "phaseb") {
-      return 1;
-    }
-    if (tok == "c" || tok == "l3" || tok == "vc" || tok == "ic" ||
-        tok == "uc" || tok == "phasec") {
-      return 2;
+    if (tok == "phase" || tok == "ph" || tok == "line" || tok == "3ph" ||
+        tok == "three" || tok == "ac" || tok == "bus" || tok == "grid" ||
+        tok == "abc" || tok == "uvw") {
+      has_phase_ctx = true;
     }
     if ((tok == "phase" || tok == "ph" || tok == "line") &&
         i + 1 < tokens.size()) {
       const std::string& nxt = tokens[i + 1];
       if (nxt == "a" || nxt == "1") {
-        return 0;
+        record(0);
+        ++i;
+        continue;
       }
       if (nxt == "b" || nxt == "2") {
-        return 1;
+        record(1);
+        ++i;
+        continue;
       }
       if (nxt == "c" || nxt == "3") {
-        return 2;
+        record(2);
+        ++i;
+        continue;
+      }
+    }
+    if (tok == "phasea" || tok == "va" || tok == "ia" || tok == "ua") {
+      record(0);
+    } else if (tok == "phaseb" || tok == "vb" || tok == "ib" || tok == "ub") {
+      record(1);
+    } else if (tok == "phasec" || tok == "vc" || tok == "ic" || tok == "uc") {
+      record(2);
+    }
+  }
+  if (ambiguous) {
+    return -1;
+  }
+  if (found != -1) {
+    return found;
+  }
+
+  if (tokens.size() == 1) {
+    const std::string& tok = tokens.front();
+    if (tok == "a" || tok == "l1") {
+      return 0;
+    }
+    if (tok == "b" || tok == "l2") {
+      return 1;
+    }
+    if (tok == "c" || tok == "l3") {
+      return 2;
+    }
+  } else if (has_phase_ctx) {
+    for (const std::string& tok : tokens) {
+      if (tok == "l1") {
+        record(0);
+      } else if (tok == "l2") {
+        record(1);
+      } else if (tok == "l3") {
+        record(2);
       }
     }
   }
-  return -1;
+  return ambiguous ? -1 : found;
 }
 
 }  // namespace
