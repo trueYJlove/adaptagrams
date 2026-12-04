@@ -533,6 +533,8 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
             visual->kind == core::BlockKind::kDataStoreRead ||
             visual->kind == core::BlockKind::kDataStoreWrite ||
             visual->kind == core::BlockKind::kObstacle ||
+            visual->type_id == "builtin.sources.step" ||
+            visual->type_id == "builtin.sources.pulse" ||
             block.pins.empty();
         if (special_vector) {
           DrawBlockVectorSymbol(painter, *visual, rect, border, face_font,

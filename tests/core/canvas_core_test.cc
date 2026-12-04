@@ -244,9 +244,67 @@ int main(int argc, char* argv[]) {
               "Subsystem must advertise content preview");
       const auto* res_d = reg.FindByTypeId("builtin.physical.resistor");
       Require(res_d &&
+                  res_d->category == "Electrical" &&
                   res_d->default_domain ==
                       canvas::core::PhysicalDomain::kElectrical,
-              "Physical Resistor must use PhysicalDomain::kElectrical");
+              "Resistor must belong to Electrical with PhysicalDomain::kElectrical");
+
+      constexpr std::array<const char*, 2> kExtraSources = {
+          "builtin.sources.step",
+          "builtin.sources.pulse",
+      };
+      for (const char* sid : kExtraSources) {
+        const auto* sd = reg.FindByTypeId(sid);
+        Require(sd && sd->category == "Sources" &&
+                    sd->default_domain == canvas::core::PhysicalDomain::kNone &&
+                    sd->default_right_pins == 1 && sd->default_left_pins == 0,
+                "Sources excitation descriptor incomplete");
+      }
+
+      struct ElecExpect {
+        const char* id;
+        int lp;
+        int rp;
+        int tp;
+        int bp;
+        std::size_t sig_pin_cnt;
+        localroute::Id first_sig_pin;
+      };
+      constexpr std::array<ElecExpect, 14> kElectricalBlocks = {{
+          {"builtin.physical.resistor", 1, 1, 0, 0, 0, 0},
+          {"builtin.electrical.inductor", 1, 1, 0, 0, 0, 0},
+          {"builtin.electrical.diode", 1, 1, 0, 0, 0, 0},
+          {"builtin.electrical.current_sensor", 1, 1, 0, 1, 1, 400},
+          {"builtin.electrical.capacitor", 0, 0, 1, 1, 0, 0},
+          {"builtin.electrical.load_resistor", 0, 0, 1, 1, 0, 0},
+          {"builtin.electrical.voltage_sensor", 0, 1, 1, 1, 1, 200},
+          {"builtin.electrical.controlled_voltage_source", 1, 0, 1, 1, 1, 100},
+          {"builtin.electrical.igbt_switch", 1, 0, 1, 1, 1, 100},
+          {"builtin.electrical.ground", 0, 0, 1, 0, 0, 0},
+          {"builtin.electrical.dc_voltage_source", 0, 0, 1, 1, 0, 0},
+          {"builtin.electrical.transformer", 2, 2, 0, 0, 0, 0},
+          {"builtin.electrical.three_phase_source", 0, 3, 0, 0, 0, 0},
+          {"builtin.electrical.three_phase_load", 3, 0, 0, 0, 0, 0},
+      }};
+      for (const ElecExpect& ex : kElectricalBlocks) {
+        const auto* ed = reg.FindByTypeId(ex.id);
+        Require(ed && ed->category == "Electrical" &&
+                    ed->kind == canvas::core::BlockKind::kPhysicalComponent &&
+                    ed->default_domain ==
+                        canvas::core::PhysicalDomain::kElectrical &&
+                    ed->default_left_pins == ex.lp &&
+                    ed->default_right_pins == ex.rp &&
+                    ed->default_top_pins == ex.tp &&
+                    ed->default_bottom_pins == ex.bp &&
+                    ed->default_physical_signal_pin_ids.size() ==
+                        ex.sig_pin_cnt,
+                "Electrical block descriptor metadata mismatch");
+        if (ex.sig_pin_cnt > 0) {
+          Require(ed->default_physical_signal_pin_ids.front() ==
+                      ex.first_sig_pin,
+                  "Electrical hybrid control pin id mismatch");
+        }
+      }
 
       const auto gain_results = reg.Search("gain");
       Require(!gain_results.empty() &&

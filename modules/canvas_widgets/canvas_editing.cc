@@ -68,6 +68,9 @@ localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
     visual.key_parameter_name = desc->key_parameter_name;
     visual.overflow_placeholder = desc->overflow_placeholder;
     visual.supports_inline_value = desc->supports_inline_value;
+    for (localroute::Id ps_pin : desc->default_physical_signal_pin_ids) {
+      visual.physical_signal_pins[ps_pin] = true;
+    }
   } else {
     visual.supports_inline_value = IsInlineValueBlockKind(visual.kind);
   }

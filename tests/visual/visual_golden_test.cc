@@ -417,6 +417,48 @@ int main(int argc, char* argv[]) {
           canvas::render::RenderBlockDescriptorIconImage(*scope_desc, 28, 22, 2.0);
       Require(icon.width() == 56 && icon.height() == 44,
               "HiDPI icon image must match 2x physical dimensions");
+
+      constexpr const char* kVectorIds[] = {
+          "builtin.sources.step",
+          "builtin.sources.pulse",
+          "builtin.physical.resistor",
+          "builtin.electrical.inductor",
+          "builtin.electrical.diode",
+          "builtin.electrical.current_sensor",
+          "builtin.electrical.capacitor",
+          "builtin.electrical.load_resistor",
+          "builtin.electrical.voltage_sensor",
+          "builtin.electrical.controlled_voltage_source",
+          "builtin.electrical.igbt_switch",
+          "builtin.electrical.ground",
+          "builtin.electrical.dc_voltage_source",
+          "builtin.electrical.transformer",
+          "builtin.electrical.three_phase_source",
+          "builtin.electrical.three_phase_load",
+      };
+      std::vector<QImage> sym_icons;
+      for (const char* tid : kVectorIds) {
+        const auto* d = reg.FindByTypeId(tid);
+        Require(d != nullptr, "Missing electrical/source descriptor for icon test");
+        const QImage d_icon =
+            canvas::render::RenderBlockDescriptorIconImage(*d, 52, 34, 2.0);
+        Require(d_icon.width() == 104 && d_icon.height() == 68,
+                "Descriptor icon dimensions mismatch");
+        bool has_ink = false;
+        for (int y = 16; y < 52 && !has_ink; ++y) {
+          for (int x = 26; x < 78; ++x) {
+            if (d_icon.pixelColor(x, y) != QColor(255, 255, 255)) {
+              has_ink = true;
+              break;
+            }
+          }
+        }
+        Require(has_ink, "Electrical/source icon interior must draw vector symbol");
+        sym_icons.push_back(d_icon);
+      }
+      Require(sym_icons[0] != sym_icons[1] && sym_icons[3] != sym_icons[4] &&
+                  sym_icons[6] != sym_icons[11],
+              "Electrical/source icons must be visually distinct");
     }
 
     std::cout << "VISUAL_GOLDEN_TESTS_PASS" << std::endl;

@@ -103,6 +103,85 @@ void DrawUnitDelayFraction(QPainter& painter, const QRectF& rect,
   painter.restore();
 }
 
+void DrawStepSymbol(QPainter& painter, const QRectF& rect, const QColor& fg) {
+  if (rect.width() < 12.0 || rect.height() < 10.0) return;
+  const double px = std::clamp(rect.width() * 0.16, 3.0, 9.0);
+  const double py = std::clamp(rect.height() * 0.22, 3.0, 8.0);
+  const QRectF b = rect.adjusted(px, py, -px, -py);
+  if (b.width() < 6.0 || b.height() < 5.0) return;
+  painter.save();
+  painter.setPen(QPen(QColor(148, 163, 184), 0.8));
+  painter.drawLine(QPointF(b.left(), b.bottom()), QPointF(b.right(), b.bottom()));
+  const double mx = b.center().x();
+  QPainterPath path;
+  path.moveTo(b.left(), b.bottom() - 1.0);
+  path.lineTo(mx, b.bottom() - 1.0);
+  path.lineTo(mx, b.top() + 1.0);
+  path.lineTo(b.right(), b.top() + 1.0);
+  painter.setPen(QPen(fg, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  painter.setBrush(Qt::NoBrush);
+  painter.drawPath(path);
+  painter.restore();
+}
+
+void DrawPulseSymbol(QPainter& painter, const QRectF& rect, const QColor& fg) {
+  if (rect.width() < 12.0 || rect.height() < 10.0) return;
+  const double px = std::clamp(rect.width() * 0.14, 3.0, 8.0);
+  const double py = std::clamp(rect.height() * 0.24, 3.0, 9.0);
+  const QRectF b = rect.adjusted(px, py, -px, -py);
+  if (b.width() < 8.0 || b.height() < 5.0) return;
+  painter.save();
+  const double w = b.width();
+  const double y_lo = b.bottom();
+  const double y_hi = b.top();
+  QPainterPath path;
+  path.moveTo(b.left(), y_lo);
+  path.lineTo(b.left() + w * 0.14, y_lo);
+  path.lineTo(b.left() + w * 0.14, y_hi);
+  path.lineTo(b.left() + w * 0.42, y_hi);
+  path.lineTo(b.left() + w * 0.42, y_lo);
+  path.lineTo(b.left() + w * 0.62, y_lo);
+  path.lineTo(b.left() + w * 0.62, y_hi);
+  path.lineTo(b.left() + w * 0.88, y_hi);
+  path.lineTo(b.left() + w * 0.88, y_lo);
+  path.lineTo(b.right(), y_lo);
+  painter.setPen(QPen(fg, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  painter.setBrush(Qt::NoBrush);
+  painter.drawPath(path);
+  painter.restore();
+}
+
+void DrawSineWaveInBox(QPainter& painter, const QRectF& box, const QColor& col,
+                       double stroke_w = 1.2) {
+  if (box.width() < 6.0 || box.height() < 4.0) return;
+  QPainterPath wave;
+  const int steps = 16;
+  for (int i = 0; i <= steps; ++i) {
+    const double t = static_cast<double>(i) / steps;
+    const double x = box.left() + t * box.width();
+    const double y =
+        box.center().y() - std::sin(t * 2.0 * 3.14159265) * (box.height() * 0.42);
+    if (i == 0) wave.moveTo(x, y);
+    else wave.lineTo(x, y);
+  }
+  painter.setPen(QPen(col, stroke_w, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  painter.setBrush(Qt::NoBrush);
+  painter.drawPath(wave);
+}
+
+void DrawPolarityPlus(QPainter& painter, QPointF c, double half,
+                      const QColor& col) {
+  painter.setPen(QPen(col, 1.1, Qt::SolidLine, Qt::RoundCap));
+  painter.drawLine(QPointF(c.x() - half, c.y()), QPointF(c.x() + half, c.y()));
+  painter.drawLine(QPointF(c.x(), c.y() - half), QPointF(c.x(), c.y() + half));
+}
+
+void DrawPolarityMinus(QPainter& painter, QPointF c, double half,
+                       const QColor& col) {
+  painter.setPen(QPen(col, 1.1, Qt::SolidLine, Qt::RoundCap));
+  painter.drawLine(QPointF(c.x() - half, c.y()), QPointF(c.x() + half, c.y()));
+}
+
 void DrawPhysicalComponentSymbol(QPainter& painter,
                                  const core::CanvasBlockState& visual,
                                  const QRectF& rect, const QColor& fg,
@@ -111,6 +190,354 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
   painter.save();
   const double w = rect.width();
   const double h = rect.height();
+  const QColor dom_col = SymbolDomainColor(visual.domain, theme, fg);
+  const QColor sig_blue(0, 114, 189);
+  const QPen dom_pen(dom_col, 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+  const std::string& tid = visual.type_id;
+  const int qt = ((visual.quarter_turns % 4) + 4) % 4;
+  const bool swapped_axis = (qt % 2) != 0;
+
+  if (tid == "builtin.physical.resistor" ||
+      tid == "builtin.electrical.load_resistor") {
+    const bool vertical =
+        (tid == "builtin.electrical.load_resistor") ? !swapped_axis : swapped_axis;
+    painter.setPen(dom_pen);
+    painter.setBrush(Qt::NoBrush);
+    if (!vertical) {
+      const double cy = rect.center().y();
+      const double pad = std::clamp(w * 0.12, 3.0, 9.0);
+      const double x0 = rect.left() + pad;
+      const double x1 = rect.right() - pad;
+      const double bw = std::max(6.0, (x1 - x0) * 0.56);
+      const double bh = std::clamp(h * 0.34, 5.0, 14.0);
+      const double bx = rect.center().x() - bw * 0.5;
+      painter.drawLine(QPointF(x0, cy), QPointF(bx, cy));
+      painter.drawLine(QPointF(bx + bw, cy), QPointF(x1, cy));
+      painter.drawRect(QRectF(bx, cy - bh * 0.5, bw, bh));
+    } else {
+      const double cx = rect.center().x();
+      const double pad = std::clamp(h * 0.10, 2.5, 8.0);
+      const double y0 = rect.top() + pad;
+      const double y1 = rect.bottom() - pad;
+      const double bh = std::max(6.0, (y1 - y0) * 0.56);
+      const double bw = std::clamp(w * 0.36, 5.0, 14.0);
+      const double by = rect.center().y() - bh * 0.5;
+      painter.drawLine(QPointF(cx, y0), QPointF(cx, by));
+      painter.drawLine(QPointF(cx, by + bh), QPointF(cx, y1));
+      painter.drawRect(QRectF(cx - bw * 0.5, by, bw, bh));
+    }
+    painter.restore();
+    return;
+  }
+
+  if (tid == "builtin.electrical.inductor") {
+    const double cy = rect.center().y() + std::clamp(h * 0.08, 1.0, 3.0);
+    const double pad = std::clamp(w * 0.10, 3.0, 8.0);
+    const double x0 = rect.left() + pad;
+    const double x1 = rect.right() - pad;
+    const double span = std::max(8.0, x1 - x0);
+    const int loops = 4;
+    const double coil_w = span * 0.68;
+    const double cx0 = rect.center().x() - coil_w * 0.5;
+    const double lw = coil_w / loops;
+    const double lh = std::clamp(lw * 1.15, 4.0, std::max(4.5, h * 0.38));
+    QPainterPath path;
+    path.moveTo(x0, cy);
+    path.lineTo(cx0, cy);
+    for (int i = 0; i < loops; ++i) {
+      const QRectF arc_r(cx0 + i * lw, cy - lh * 0.5, lw, lh);
+      path.arcTo(arc_r, 180.0, -180.0);
+    }
+    path.lineTo(x1, cy);
+    painter.setPen(dom_pen);
+    painter.setBrush(Qt::NoBrush);
+    painter.drawPath(path);
+    painter.restore();
+    return;
+  }
+
+  if (tid == "builtin.electrical.diode") {
+    const double cy = rect.center().y();
+    const double pad = std::clamp(w * 0.12, 3.0, 9.0);
+    const double x0 = rect.left() + pad;
+    const double x1 = rect.right() - pad;
+    const double dir = visual.flipped ? -1.0 : 1.0;
+    const double tri_half_w = std::clamp((x1 - x0) * 0.22, 4.0, 10.0);
+    const double tri_half_h = std::clamp(h * 0.24, 4.0, 10.0);
+    const double cx = rect.center().x();
+    const double base_x = cx - dir * tri_half_w;
+    const double tip_x = cx + dir * tri_half_w;
+    painter.setPen(dom_pen);
+    painter.drawLine(QPointF(x0, cy), QPointF(cx - tri_half_w, cy));
+    painter.drawLine(QPointF(cx + tri_half_w, cy), QPointF(x1, cy));
+    painter.setBrush(dom_col);
+    painter.drawPolygon(QPolygonF({QPointF(base_x, cy - tri_half_h),
+                                   QPointF(tip_x, cy),
+                                   QPointF(base_x, cy + tri_half_h)}));
+    painter.drawLine(QPointF(tip_x, cy - tri_half_h),
+                     QPointF(tip_x, cy + tri_half_h));
+    painter.restore();
+    return;
+  }
+
+  if (tid == "builtin.electrical.capacitor") {
+    const double cx = rect.center().x();
+    const double cy = rect.center().y();
+    const double pad = std::clamp(h * 0.12, 2.5, 8.0);
+    const double gap = std::clamp(h * 0.14, 3.5, 7.0);
+    const double plate_w = std::clamp(w * 0.48, 8.0, 22.0);
+    painter.setPen(dom_pen);
+    painter.drawLine(QPointF(cx, rect.top() + pad), QPointF(cx, cy - gap * 0.5));
+    painter.drawLine(QPointF(cx, cy + gap * 0.5), QPointF(cx, rect.bottom() - pad));
+    QPen plate_pen(dom_col, 1.8, Qt::SolidLine, Qt::RoundCap);
+    painter.setPen(plate_pen);
+    painter.drawLine(QPointF(cx - plate_w * 0.5, cy - gap * 0.5),
+                     QPointF(cx + plate_w * 0.5, cy - gap * 0.5));
+    painter.drawLine(QPointF(cx - plate_w * 0.5, cy + gap * 0.5),
+                     QPointF(cx + plate_w * 0.5, cy + gap * 0.5));
+    painter.restore();
+    return;
+  }
+
+  if (tid == "builtin.electrical.ground") {
+    const double cx = rect.center().x();
+    const double pad_t = std::clamp(h * 0.12, 2.0, 6.0);
+    const double y_bar1 = rect.top() + h * 0.48;
+    const double step = std::clamp(h * 0.15, 2.5, 5.5);
+    painter.setPen(dom_pen);
+    painter.drawLine(QPointF(cx, rect.top() + pad_t), QPointF(cx, y_bar1));
+    const double w1 = std::clamp(w * 0.56, 8.0, 24.0);
+    const double w2 = w1 * 0.62;
+    const double w3 = w1 * 0.28;
+    painter.drawLine(QPointF(cx - w1 * 0.5, y_bar1),
+                     QPointF(cx + w1 * 0.5, y_bar1));
+    painter.drawLine(QPointF(cx - w2 * 0.5, y_bar1 + step),
+                     QPointF(cx + w2 * 0.5, y_bar1 + step));
+    painter.drawLine(QPointF(cx - w3 * 0.5, y_bar1 + step * 2.0),
+                     QPointF(cx + w3 * 0.5, y_bar1 + step * 2.0));
+    painter.restore();
+    return;
+  }
+
+  if (tid == "builtin.electrical.dc_voltage_source") {
+    const double cx = rect.center().x();
+    const double cy = rect.center().y();
+    const double rad = std::clamp(std::min(w, h) * 0.30, 5.5, 16.0);
+    const double pad = std::clamp(h * 0.08, 2.0, 6.0);
+    painter.setPen(dom_pen);
+    painter.setBrush(Qt::NoBrush);
+    painter.drawLine(QPointF(cx, rect.top() + pad), QPointF(cx, cy - rad));
+    painter.drawLine(QPointF(cx, cy + rad), QPointF(cx, rect.bottom() - pad));
+    painter.drawEllipse(QPointF(cx, cy), rad, rad);
+    const double m_half = std::clamp(rad * 0.28, 1.8, 3.6);
+    DrawPolarityPlus(painter, QPointF(cx, cy - rad * 0.42), m_half, dom_col);
+    DrawPolarityMinus(painter, QPointF(cx, cy + rad * 0.44), m_half, dom_col);
+    painter.restore();
+    return;
+  }
+
+  if (tid == "builtin.electrical.controlled_voltage_source") {
+    const double cx = rect.center().x();
+    const double cy = rect.center().y();
+    const double d = std::clamp(std::min(w, h) * 0.32, 6.0, 17.0);
+    const double pad = std::clamp(h * 0.08, 2.0, 6.0);
+    painter.setPen(dom_pen);
+    painter.setBrush(Qt::NoBrush);
+    painter.drawLine(QPointF(cx, rect.top() + pad), QPointF(cx, cy - d));
+    painter.drawLine(QPointF(cx, cy + d), QPointF(cx, rect.bottom() - pad));
+    painter.drawPolygon(QPolygonF({QPointF(cx, cy - d), QPointF(cx + d, cy),
+                                   QPointF(cx, cy + d), QPointF(cx - d, cy)}));
+    painter.setPen(QPen(sig_blue, 1.2, Qt::SolidLine, Qt::RoundCap));
+    painter.drawLine(QPointF(rect.left() + 2.5, cy), QPointF(cx - d, cy));
+    DrawSineWaveInBox(painter,
+                      QRectF(cx - d * 0.55, cy - d * 0.32, d * 1.1, d * 0.64),
+                      dom_col, 1.2);
+    DrawPolarityPlus(painter,
+                     QPointF(cx + d * 0.58, std::max(rect.top() + 5.0, cy - d * 0.65)),
+                     std::clamp(d * 0.18, 1.5, 2.8), dom_col);
+    painter.restore();
+    return;
+  }
+
+  if (tid == "builtin.electrical.current_sensor") {
+    const double cx = rect.center().x();
+    const double cy = rect.center().y() - std::clamp(h * 0.04, 0.0, 2.5);
+    const double rad = std::clamp(std::min(w, h) * 0.27, 5.5, 14.0);
+    const double pad_x = std::clamp(w * 0.08, 2.5, 6.0);
+    painter.setPen(dom_pen);
+    painter.setBrush(Qt::NoBrush);
+    painter.drawLine(QPointF(rect.left() + pad_x, cy), QPointF(cx - rad, cy));
+    painter.drawLine(QPointF(cx + rad, cy), QPointF(rect.right() - pad_x, cy));
+    painter.drawEllipse(QPointF(cx, cy), rad, rad);
+    painter.setPen(QPen(sig_blue, 1.2, Qt::SolidLine, Qt::RoundCap));
+    painter.drawLine(QPointF(cx, cy + rad), QPointF(cx, rect.bottom() - 2.5));
+    QFont lf = body_font;
+    lf.setBold(true);
+    lf.setPointSizeF(std::clamp(rad * 0.85, 6.0, 10.5));
+    painter.setFont(lf);
+    painter.setPen(sig_blue);
+    painter.drawText(QRectF(cx - rad, cy - rad, rad * 2.0, rad * 2.0),
+                     Qt::AlignCenter, QStringLiteral("A"));
+    if (w >= 34.0) {
+      const double mh = std::clamp(rad * 0.22, 1.5, 2.6);
+      DrawPolarityPlus(painter, QPointF(cx - rad - 4.5, cy - 5.5), mh, dom_col);
+      DrawPolarityMinus(painter, QPointF(cx + rad + 4.5, cy - 5.5), mh, dom_col);
+    }
+    painter.restore();
+    return;
+  }
+
+  if (tid == "builtin.electrical.voltage_sensor") {
+    const double cx = rect.center().x() - std::clamp(w * 0.04, 0.0, 2.5);
+    const double cy = rect.center().y();
+    const double rad = std::clamp(std::min(w, h) * 0.27, 5.5, 14.0);
+    const double pad_y = std::clamp(h * 0.08, 2.5, 6.0);
+    painter.setPen(dom_pen);
+    painter.setBrush(Qt::NoBrush);
+    painter.drawLine(QPointF(cx, rect.top() + pad_y), QPointF(cx, cy - rad));
+    painter.drawLine(QPointF(cx, cy + rad), QPointF(cx, rect.bottom() - pad_y));
+    painter.drawEllipse(QPointF(cx, cy), rad, rad);
+    painter.setPen(QPen(sig_blue, 1.2, Qt::SolidLine, Qt::RoundCap));
+    painter.drawLine(QPointF(cx + rad, cy), QPointF(rect.right() - 2.5, cy));
+    QFont lf = body_font;
+    lf.setBold(true);
+    lf.setPointSizeF(std::clamp(rad * 0.85, 6.0, 10.5));
+    painter.setFont(lf);
+    painter.setPen(sig_blue);
+    painter.drawText(QRectF(cx - rad, cy - rad, rad * 2.0, rad * 2.0),
+                     Qt::AlignCenter, QStringLiteral("V"));
+    if (h >= 34.0) {
+      const double mh = std::clamp(rad * 0.22, 1.5, 2.6);
+      DrawPolarityPlus(painter, QPointF(cx - 5.5, cy - rad - 4.5), mh, dom_col);
+      DrawPolarityMinus(painter, QPointF(cx - 5.5, cy + rad + 4.5), mh, dom_col);
+    }
+    painter.restore();
+    return;
+  }
+
+  if (tid == "builtin.electrical.igbt_switch") {
+    const double cx = rect.center().x() + std::clamp(w * 0.06, 1.0, 4.0);
+    const double cy = rect.center().y();
+    const double pad_y = std::clamp(h * 0.10, 2.5, 6.0);
+    const double plate_h = std::clamp(h * 0.44, 8.0, 22.0);
+    const double gate_x = cx - std::clamp(w * 0.16, 4.0, 9.0);
+    const double chan_x = gate_x + std::clamp(w * 0.08, 2.5, 4.5);
+    const double term_x = cx + std::clamp(w * 0.14, 4.0, 8.0);
+    painter.setPen(QPen(sig_blue, 1.2, Qt::SolidLine, Qt::RoundCap));
+    painter.drawLine(QPointF(rect.left() + 2.5, cy), QPointF(gate_x, cy));
+    painter.setPen(dom_pen);
+    painter.drawLine(QPointF(gate_x, cy - plate_h * 0.38),
+                     QPointF(gate_x, cy + plate_h * 0.38));
+    painter.drawLine(QPointF(chan_x, cy - plate_h * 0.5),
+                     QPointF(chan_x, cy + plate_h * 0.5));
+    painter.drawLine(QPointF(term_x, rect.top() + pad_y),
+                     QPointF(term_x, cy - plate_h * 0.32));
+    painter.drawLine(QPointF(chan_x, cy - plate_h * 0.22),
+                     QPointF(term_x, cy - plate_h * 0.32));
+    painter.drawLine(QPointF(chan_x, cy + plate_h * 0.22),
+                     QPointF(term_x, cy + plate_h * 0.32));
+    painter.drawLine(QPointF(term_x, cy + plate_h * 0.32),
+                     QPointF(term_x, rect.bottom() - pad_y));
+    const double ah = std::clamp(w * 0.07, 2.0, 4.0);
+    painter.setBrush(dom_col);
+    painter.drawPolygon(QPolygonF(
+        {QPointF(term_x, cy + plate_h * 0.32),
+         QPointF(term_x - ah * 1.4, cy + plate_h * 0.32 - ah * 0.9),
+         QPointF(term_x - ah * 0.7, cy + plate_h * 0.32 + ah * 0.7)}));
+    painter.restore();
+    return;
+  }
+
+  if (tid == "builtin.electrical.transformer") {
+    const double cx = rect.center().x();
+    const double pad_x = std::clamp(w * 0.08, 2.5, 6.0);
+    const double pad_y = std::clamp(h * 0.16, 3.0, 9.0);
+    const double y0 = rect.top() + pad_y;
+    const double y1 = rect.bottom() - pad_y;
+    const double span_y = std::max(8.0, y1 - y0);
+    const int loops = 3;
+    const double lh = span_y / loops;
+    const double lw = std::clamp(w * 0.16, 4.0, 9.0);
+    const double core_gap = std::clamp(w * 0.06, 2.0, 4.5);
+    const double p_x = cx - core_gap - lw * 0.5;
+    const double s_x = cx + core_gap + lw * 0.5;
+    painter.setPen(dom_pen);
+    painter.setBrush(Qt::NoBrush);
+    painter.drawLine(QPointF(cx - core_gap * 0.45, y0),
+                     QPointF(cx - core_gap * 0.45, y1));
+    painter.drawLine(QPointF(cx + core_gap * 0.45, y0),
+                     QPointF(cx + core_gap * 0.45, y1));
+    QPainterPath pri;
+    pri.moveTo(rect.left() + pad_x, y0);
+    pri.lineTo(p_x, y0);
+    for (int i = 0; i < loops; ++i) {
+      pri.arcTo(QRectF(p_x - lw * 0.5, y0 + i * lh, lw, lh), 90.0, -180.0);
+    }
+    pri.lineTo(rect.left() + pad_x, y1);
+    painter.drawPath(pri);
+
+    QPainterPath sec;
+    sec.moveTo(rect.right() - pad_x, y0);
+    sec.lineTo(s_x, y0);
+    for (int i = 0; i < loops; ++i) {
+      sec.arcTo(QRectF(s_x - lw * 0.5, y0 + i * lh, lw, lh), 90.0, 180.0);
+    }
+    sec.lineTo(rect.right() - pad_x, y1);
+    painter.drawPath(sec);
+    painter.restore();
+    return;
+  }
+
+  if (tid == "builtin.electrical.three_phase_source" ||
+      tid == "builtin.electrical.three_phase_load") {
+    const bool is_src = (tid == "builtin.electrical.three_phase_source");
+    const double pad_x = std::clamp(w * 0.08, 2.5, 6.0);
+    const double rad = std::clamp(std::min(w, h) * 0.22, 5.0, 14.0);
+    const double sym_cx = is_src ? rect.left() + pad_x + rad + 2.0
+                                 : rect.right() - pad_x - rad - 2.0;
+    const double cy = rect.center().y();
+    painter.setPen(dom_pen);
+    painter.setBrush(Qt::NoBrush);
+    if (is_src) {
+      painter.drawEllipse(QPointF(sym_cx, cy), rad, rad);
+    } else {
+      painter.drawRect(QRectF(sym_cx - rad, cy - rad, rad * 2.0, rad * 2.0));
+    }
+    QFont pf = body_font;
+    pf.setPointSizeF(std::clamp(rad * 0.72, 5.5, 9.0));
+    pf.setBold(true);
+    painter.setFont(pf);
+    painter.drawText(QRectF(sym_cx - rad, cy - rad, rad * 2.0, rad * 2.0),
+                     Qt::AlignCenter, QStringLiteral("3~"));
+
+    const char* labels[3] = {"A", "B", "C"};
+    for (int i = 0; i < 3; ++i) {
+      const double py = rect.top() + (2.0 * i + 1.0) / 6.0 * h;
+      painter.setPen(dom_pen);
+      if (is_src) {
+        painter.drawLine(QPointF(sym_cx + rad, py),
+                         QPointF(rect.right() - pad_x, py));
+        if (w >= 40.0) {
+          painter.setPen(fg);
+          painter.drawText(
+              QRectF(rect.right() - pad_x - 14.0, py - 7.0, 12.0, 14.0),
+              Qt::AlignRight | Qt::AlignVCenter, QString::fromLatin1(labels[i]));
+        }
+      } else {
+        painter.drawLine(QPointF(rect.left() + pad_x, py),
+                         QPointF(sym_cx - rad, py));
+        if (w >= 40.0) {
+          painter.setPen(fg);
+          painter.drawText(QRectF(rect.left() + pad_x + 2.0, py - 7.0, 12.0, 14.0),
+                           Qt::AlignLeft | Qt::AlignVCenter,
+                           QString::fromLatin1(labels[i]));
+        }
+      }
+    }
+    painter.restore();
+    return;
+  }
+
   const bool show_param = !visual.main_parameter.empty() && h >= 28.0;
   const double cy = show_param ? rect.top() + h * 0.42 : rect.center().y();
   const double pad_x = std::clamp(w * 0.14, 6.0, 12.0);
@@ -248,6 +675,15 @@ void DrawBlockVectorSymbol(QPainter& painter,
       break;
   }
 
+  if (visual.type_id == "builtin.sources.step") {
+    DrawStepSymbol(painter, rect, fg);
+    return;
+  }
+  if (visual.type_id == "builtin.sources.pulse") {
+    DrawPulseSymbol(painter, rect, fg);
+    return;
+  }
+
   if (visual.shape == core::BlockShape::kStandardRect &&
       !visual.main_parameter.empty()) {
     const QString text = FormatBlockFaceParameter(
@@ -328,10 +764,15 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
   }
 
   core::CanvasBlockState vis;
+  vis.type_id = desc.type_id;
   vis.kind = desc.kind;
   vis.shape = desc.shape;
+  vis.name = desc.default_block_name;
   vis.domain = desc.default_domain;
   vis.main_parameter = desc.default_main_parameter;
+  for (localroute::Id pid : desc.default_physical_signal_pin_ids) {
+    vis.physical_signal_pins[pid] = true;
+  }
   QFont body_font(QStringLiteral("Arial"), 8);
   p.setFont(body_font);
   if (desc.shape == core::BlockShape::kGainTriangle) {
@@ -353,29 +794,41 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
     DrawBlockVectorSymbol(p, vis, r, fg, body_font, is_obstacle, theme);
   }
 
-  p.setPen(Qt::NoPen);
-  p.setBrush(desc.default_domain == core::PhysicalDomain::kNone
-                 ? QColor(0, 114, 189)
-                 : fg);
+  const QColor ctrl_pin_col(0, 114, 189);
+  auto draw_icon_pin = [&](localroute::Id pid, QPointF pt) {
+    const auto ps_it = vis.physical_signal_pins.find(pid);
+    const bool is_ctrl_pin = desc.default_domain == core::PhysicalDomain::kNone ||
+                             (ps_it != vis.physical_signal_pins.end() &&
+                              ps_it->second);
+    if (is_ctrl_pin) {
+      p.setPen(Qt::NoPen);
+      p.setBrush(ctrl_pin_col);
+      p.drawEllipse(pt, 2.1, 2.1);
+    } else {
+      p.setPen(QPen(fg, 1.0));
+      p.setBrush(QColor(255, 255, 255));
+      p.drawRect(QRectF(pt.x() - 2.0, pt.y() - 2.0, 4.0, 4.0));
+    }
+  };
   for (int i = 0; i < desc.default_left_pins; ++i) {
     const double y =
         r.top() + (2.0 * i + 1.0) / (2.0 * desc.default_left_pins) * r.height();
-    p.drawEllipse(QPointF(r.left(), y), 2.1, 2.1);
+    draw_icon_pin(static_cast<localroute::Id>(100 + i), QPointF(r.left(), y));
   }
   for (int i = 0; i < desc.default_right_pins; ++i) {
     const double y =
         r.top() + (2.0 * i + 1.0) / (2.0 * desc.default_right_pins) * r.height();
-    p.drawEllipse(QPointF(r.right(), y), 2.1, 2.1);
+    draw_icon_pin(static_cast<localroute::Id>(200 + i), QPointF(r.right(), y));
   }
   for (int i = 0; i < desc.default_top_pins; ++i) {
     const double x =
         r.left() + (2.0 * i + 1.0) / (2.0 * desc.default_top_pins) * r.width();
-    p.drawEllipse(QPointF(x, r.top()), 2.1, 2.1);
+    draw_icon_pin(static_cast<localroute::Id>(300 + i), QPointF(x, r.top()));
   }
   for (int i = 0; i < desc.default_bottom_pins; ++i) {
     const double x = r.left() +
                      (2.0 * i + 1.0) / (2.0 * desc.default_bottom_pins) * r.width();
-    p.drawEllipse(QPointF(x, r.bottom()), 2.1, 2.1);
+    draw_icon_pin(static_cast<localroute::Id>(400 + i), QPointF(x, r.bottom()));
   }
   return img;
 }

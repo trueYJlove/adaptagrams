@@ -2458,8 +2458,41 @@ bool TryPlaceLadderTrackA(
     return false;
   }
 
-  // Shunt candidates: non-source, non-rail-ref blocks with 1 non-rail net and
-  // touching the return rail.
+  // Shunt candidates: non-source, non-rail-ref blocks (plus vertical-only
+  // shunt sources when at least two series spine blocks remain) with 1
+  // non-rail net and touching the return rail.
+  auto is_vertical_shunt_source = [&](std::size_t idx) -> bool {
+    if (!is_source_blk[idx] || is_rail_ref[idx] || !touches_return[idx] ||
+        blk_nonrail_nets[idx].size() != 1) {
+      return false;
+    }
+    const Id bid = movable_ids[idx];
+    const auto bit = blocks.find(bid);
+    if (bit == blocks.end()) {
+      return false;
+    }
+    bool saw_phys_pin = false;
+    auto check_net_pins = [&](std::size_t ni) -> bool {
+      for (const TerminalRef& tr : nets[ni].terminals) {
+        if (tr.block_id != bid) {
+          continue;
+        }
+        const Pin* p = FindPinPtr(bit->second, tr.pin_id);
+        if (!p) {
+          return false;
+        }
+        if ((p->dirs & (kLeft | kRight)) != 0 ||
+            (p->dirs & (kUp | kDown)) == 0) {
+          return false;
+        }
+        saw_phys_pin = true;
+      }
+      return true;
+    };
+    return check_net_pins(blk_nonrail_nets[idx][0]) &&
+           check_net_pins(return_rail_idx) && saw_phys_pin;
+  };
+
   std::vector<bool> is_shunt(n, false);
   std::size_t shunt_cnt = 0;
   for (std::size_t i = 0; i < n; ++i) {
@@ -2467,6 +2500,28 @@ bool TryPlaceLadderTrackA(
         blk_nonrail_nets[i].size() == 1) {
       is_shunt[i] = true;
       ++shunt_cnt;
+    }
+  }
+  std::vector<std::size_t> vert_source_shunts;
+  for (std::size_t i = 0; i < n; ++i) {
+    if (!is_shunt[i] && is_vertical_shunt_source(i)) {
+      vert_source_shunts.push_back(i);
+    }
+  }
+  if (!vert_source_shunts.empty()) {
+    std::size_t rem_non_shunt = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+      if (!is_shunt[i] && !is_rail_ref[i] &&
+          std::find(vert_source_shunts.begin(), vert_source_shunts.end(), i) ==
+              vert_source_shunts.end()) {
+        ++rem_non_shunt;
+      }
+    }
+    if (rem_non_shunt >= 2) {
+      for (std::size_t idx : vert_source_shunts) {
+        is_shunt[idx] = true;
+        ++shunt_cnt;
+      }
     }
   }
   if (shunt_cnt == 0) {
@@ -2500,11 +2555,31 @@ bool TryPlaceLadderTrackA(
     nbrs.erase(std::unique(nbrs.begin(), nbrs.end()), nbrs.end());
   }
 
-  // Extract longest simple path from kSource (if present) or across leaves.
+  // Extract longest simple path from kSource (or spine node attached to a
+  // vertical shunt source) or across leaves.
   std::vector<std::size_t> seeds;
   for (std::size_t i = 0; i < n; ++i) {
-    if (is_source_blk[i]) {
+    if (is_source_blk[i] && !is_shunt[i]) {
       seeds.push_back(i);
+    }
+  }
+  if (seeds.empty()) {
+    std::vector<bool> attached_to_source_shunt(n, false);
+    for (std::size_t i = 0; i < n; ++i) {
+      if (!is_source_blk[i] || !is_shunt[i] || blk_nonrail_nets[i].empty()) {
+        continue;
+      }
+      const std::size_t net_idx = blk_nonrail_nets[i][0];
+      for (std::size_t m_idx : net_blks[net_idx]) {
+        if (!is_shunt[m_idx] && !is_rail_ref[m_idx]) {
+          attached_to_source_shunt[m_idx] = true;
+        }
+      }
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+      if (attached_to_source_shunt[i]) {
+        seeds.push_back(i);
+      }
     }
   }
   if (seeds.empty()) {
@@ -2634,7 +2709,11 @@ bool TryPlaceLadderTrackA(
   }
 
   auto sort_shunt_list = [&](std::vector<std::size_t>& sl) {
-    std::sort(sl.begin(), sl.end(), [&](std::size_t a, std::size_t b) {
+    std::sort(sl.begin(), sl.end(),
+              [&](std::size_t a, std::size_t b) -> bool {
+      if (is_source_blk[a] != is_source_blk[b]) {
+        return static_cast<bool>(is_source_blk[a]);
+      }
       const Rect& ra = blocks.at(movable_ids[a]).rect;
       const Rect& rb = blocks.at(movable_ids[b]).rect;
       const double xa = 0.5 * (ra.l + ra.r);

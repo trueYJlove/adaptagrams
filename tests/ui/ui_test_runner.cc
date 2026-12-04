@@ -3107,6 +3107,353 @@ int main(int argc, char* argv[]) {
       run_named_three_wire_test("L1_sw", "Phase C", "Phase A", false);
     }
 
+    // -------------------------------------------------------------------------
+    // Electrical Library hybrid port initialization + manual wiring + 3 presets
+    // (Boost scrambled -> auto-arrange -> Undo/Redo, Boost Closed-Loop, 3-Phase)
+    // -------------------------------------------------------------------------
+    {
+      const auto& reg = canvas::core::BlockRegistry::Default();
+      auto find_id_by_name = [&](const std::string& bname) -> localroute::Id {
+        for (const auto& kv : canvas->canvas_model().blocks()) {
+          if (kv.second.name == bname) return kv.first;
+        }
+        return 0;
+      };
+      auto verify_all_routes_valid_and_clear = [&](const char* ctx) {
+        const auto& view = canvas->router_view();
+        const auto& all_blocks = view.all_blocks();
+        std::vector<localroute::Id> bids;
+        bids.reserve(all_blocks.size());
+        for (const auto& kv : all_blocks) bids.push_back(kv.first);
+        for (std::size_t i = 0; i < bids.size(); ++i) {
+          for (std::size_t j = i + 1; j < bids.size(); ++j) {
+            const localroute::Rect& ra = all_blocks.at(bids[i]).rect;
+            const localroute::Rect& rb = all_blocks.at(bids[j]).rect;
+            const bool overlap = ra.l < rb.r - 1e-6 && ra.r > rb.l + 1e-6 &&
+                                 ra.t < rb.b - 1e-6 && ra.b > rb.t + 1e-6;
+            require(!overlap, ctx);
+          }
+        }
+        for (const auto& kv : view.all_conns()) {
+          const auto& rt = view.route(kv.first);
+          require(rt.status == localroute::Status::kValid &&
+                      rt.points.size() >= 2,
+                  ctx);
+          for (std::size_t si = 1; si < rt.points.size(); ++si) {
+            const localroute::Point a = rt.points[si - 1];
+            const localroute::Point b = rt.points[si];
+            for (const auto& bkv : all_blocks) {
+              if (bkv.first == kv.second.src || bkv.first == kv.second.dst) {
+                continue;
+              }
+              const localroute::Rect inner = bkv.second.rect.Pad(-1.0);
+              const bool hit =
+                  std::max(a.x, b.x) > inner.l && std::min(a.x, b.x) < inner.r &&
+                  std::max(a.y, b.y) > inner.t && std::min(a.y, b.y) < inner.b;
+              require(!hit, ctx);
+            }
+          }
+        }
+      };
+
+      // 1) Hybrid port initialization + manual AddWire signal typing
+      canvas->LoadTopology(0);
+      const auto* d_step = reg.FindByTypeId("builtin.sources.step");
+      const auto* d_cvs =
+          reg.FindByTypeId("builtin.electrical.controlled_voltage_source");
+      const auto* d_ind = reg.FindByTypeId("builtin.electrical.inductor");
+      const auto* d_cs = reg.FindByTypeId("builtin.electrical.current_sensor");
+      const auto* d_scope = reg.FindByTypeId("builtin.sinks.scope");
+      require(d_step && d_cvs && d_ind && d_cs && d_scope,
+              "Missing electrical/source descriptors in registry");
+
+      const localroute::Id u_step = canvas->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*d_step), QPointF(0.0, 0.0));
+      const localroute::Id u_cvs = canvas->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*d_cvs), QPointF(160.0, 0.0));
+      const localroute::Id u_ind = canvas->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*d_ind), QPointF(320.0, 0.0));
+      const localroute::Id u_cs = canvas->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*d_cs), QPointF(480.0, 0.0));
+      const localroute::Id u_scope = canvas->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*d_scope), QPointF(620.0, 120.0));
+
+      const auto* vis_cvs = canvas->canvas_model().FindBlock(u_cvs);
+      const auto* vis_cs = canvas->canvas_model().FindBlock(u_cs);
+      require(vis_cvs && vis_cvs->physical_signal_pins.count(100) &&
+                  vis_cvs->physical_signal_pins.at(100),
+              "Controlled Voltage Source must initialize left control pin 100");
+      require(vis_cs && vis_cs->physical_signal_pins.count(400) &&
+                  vis_cs->physical_signal_pins.at(400),
+              "Current Sensor must initialize bottom control pin 400");
+
+      const localroute::Id w_ctrl1 = canvas->AddWire(u_step, 200, u_cvs, 100);
+      const localroute::Id w_phys1 = canvas->AddWire(u_cvs, 300, u_ind, 100);
+      const localroute::Id w_phys2 = canvas->AddWire(u_ind, 200, u_cs, 100);
+      const localroute::Id w_ctrl2 = canvas->AddWire(u_cs, 400, u_scope, 100);
+
+      const auto* s_ctrl1 = canvas->canvas_model().FindSignal(w_ctrl1);
+      const auto* s_phys1 = canvas->canvas_model().FindSignal(w_phys1);
+      const auto* s_phys2 = canvas->canvas_model().FindSignal(w_phys2);
+      const auto* s_ctrl2 = canvas->canvas_model().FindSignal(w_ctrl2);
+      require(s_ctrl1 && s_ctrl1->type == canvas::core::SignalType::kScalar &&
+                  s_ctrl1->domain == PhysicalDomain::kNone,
+              "Step -> CVS(100) must create normal scalar control wire");
+      require(s_phys1 && s_phys1->type == canvas::core::SignalType::kPhysical &&
+                  s_phys1->domain == PhysicalDomain::kElectrical,
+              "CVS(300) -> Inductor(100) must create kPhysical+kElectrical wire");
+      require(s_phys2 && s_phys2->type == canvas::core::SignalType::kPhysical &&
+                  s_phys2->domain == PhysicalDomain::kElectrical,
+              "Inductor(200) -> Current Sensor(100) must create kPhysical+kElectrical wire");
+      require(s_ctrl2 && s_ctrl2->type == canvas::core::SignalType::kScalar &&
+                  s_ctrl2->domain == PhysicalDomain::kNone,
+              "Current Sensor(400) -> Scope(100) must create normal scalar control wire");
+
+      // 1b) Interactive mouse-drag hybrid pin compatibility (ArePinsCompatible)
+      {
+        canvas->LoadTopology(0);
+        const localroute::Id m_step = canvas->AddBlockFromTemplate(
+            MakeTemplateFromDescriptor(*d_step), QPointF(0.0, 0.0));
+        const localroute::Id m_cvs = canvas->AddBlockFromTemplate(
+            MakeTemplateFromDescriptor(*d_cvs), QPointF(160.0, 0.0));
+        const localroute::Id m_cs = canvas->AddBlockFromTemplate(
+            MakeTemplateFromDescriptor(*d_cs), QPointF(320.0, 0.0));
+        const localroute::Id m_scope = canvas->AddBlockFromTemplate(
+            MakeTemplateFromDescriptor(*d_scope), QPointF(480.0, 100.0));
+        auto pin_world = [&](localroute::Id bid, localroute::Id pid) -> QPointF {
+          const auto& blk = canvas->router_view().block(bid);
+          for (const auto& p : blk.pins) {
+            if (p.id == pid) {
+              return QPointF(
+                  blk.rect.l + p.x * (blk.rect.r - blk.rect.l),
+                  blk.rect.t + p.y * (blk.rect.b - blk.rect.t));
+            }
+          }
+          return QPointF();
+        };
+        auto drag_wire = [&](localroute::Id b1, localroute::Id p1,
+                             localroute::Id b2, localroute::Id p2) {
+          const QPointF w1 = pin_world(b1, p1);
+          const QPointF w2 = pin_world(b2, p2);
+          canvas->StepSmokeMousePress(w1, Qt::LeftButton);
+          canvas->StepSmokeMouseMove(w2);
+          canvas->StepSmokeMouseRelease(w2, Qt::LeftButton);
+        };
+        // Control -> conserving physical port must be rejected.
+        drag_wire(m_step, 200, m_cvs, 300);
+        require(canvas->conn_count() == 0,
+                "Drag-wire Step(200) -> CVS conserving pin 300 must be rejected");
+        // Physical -> control port must be rejected.
+        drag_wire(m_cs, 200, m_scope, 100);
+        require(canvas->conn_count() == 0,
+                "Drag-wire Current Sensor(200) -> Scope(100) must be rejected");
+        // Control -> hybrid control port must succeed.
+        drag_wire(m_step, 200, m_cvs, 100);
+        require(canvas->conn_count() == 1,
+                "Drag-wire Step(200) -> CVS control pin 100 must succeed");
+        drag_wire(m_cs, 400, m_scope, 100);
+        require(canvas->conn_count() == 2,
+                "Drag-wire Current Sensor(400) -> Scope(100) must succeed");
+      }
+
+      // 1c) LibraryWidget tree exposes Sources extras and Electrical category
+      {
+        auto* lib_w = win.library_widget();
+        bool found_electrical_cat = false;
+        int electrical_items = 0;
+        for (int i = 0; i < lib_w->tree_widget()->topLevelItemCount(); ++i) {
+          QTreeWidgetItem* top = lib_w->tree_widget()->topLevelItem(i);
+          if (top && top->text(0) == QStringLiteral("Electrical")) {
+            found_electrical_cat = true;
+            electrical_items = top->childCount();
+          }
+        }
+        require(found_electrical_cat && electrical_items == 14,
+                "LibraryWidget must contain Electrical category with 14 components");
+      }
+
+      // 2) Preset -4: Boost Converter (scrambled -> auto-arrange -> Undo/Redo)
+      canvas->LoadPresetBoostConverter();
+      require(canvas->block_count() == 13 && canvas->conn_count() == 17,
+              "Boost converter preset block/wire count mismatch");
+      const localroute::Id id_a = find_id_by_name("A");
+      const localroute::Id id_l = find_id_by_name("L");
+      const localroute::Id id_rs = find_id_by_name("R_s");
+      const localroute::Id id_d = find_id_by_name("D");
+      const localroute::Id id_cvs = find_id_by_name("V_in_src");
+      const localroute::Id id_vin = find_id_by_name("V_in");
+      const localroute::Id id_igbt = find_id_by_name("IGBT");
+      const localroute::Id id_vout = find_id_by_name("V_out");
+      const localroute::Id id_c = find_id_by_name("C");
+      const localroute::Id id_rload = find_id_by_name("R_load");
+      const localroute::Id id_gnd = find_id_by_name("GND");
+      const localroute::Id id_step = find_id_by_name("Step");
+      const localroute::Id id_pulse = find_id_by_name("Pulse");
+      require(id_a && id_l && id_rs && id_d && id_cvs && id_vin && id_igbt &&
+                  id_vout && id_c && id_rload && id_gnd && id_step && id_pulse,
+              "All 13 Boost preset blocks must exist");
+
+      const localroute::Rect init_a_rect = canvas->router_view().block(id_a).rect;
+      const localroute::Rect init_cvs_rect =
+          canvas->router_view().block(id_cvs).rect;
+
+      canvas->StepSmokeSelectBlocks({});
+      canvas->ArrangeSystemAutomatically();
+      verify_all_routes_valid_and_clear(
+          "Boost preset auto-arrange must have zero overlaps/crossings and 100% kValid");
+
+      auto rect_of = [&](localroute::Id id) {
+        return canvas->router_view().block(id).rect;
+      };
+      auto rcx = [&](localroute::Id id) {
+        const auto r = rect_of(id);
+        return 0.5 * (r.l + r.r);
+      };
+      auto rcy = [&](localroute::Id id) {
+        const auto r = rect_of(id);
+        return 0.5 * (r.t + r.b);
+      };
+
+      // Spine horizontal order: A -> L -> R_s -> D
+      require(rcx(id_a) < rcx(id_l) && rcx(id_l) < rcx(id_rs) &&
+                  rcx(id_rs) < rcx(id_d),
+              "Boost spine must order A -> L -> R_s -> D left-to-right");
+      const double spine_y = rcy(id_a);
+      for (localroute::Id sid : {id_l, id_rs, id_d}) {
+        require(std::abs(rcy(sid) - spine_y) <= 10.0,
+                "Boost spine blocks must align horizontally");
+      }
+      const double spine_max_b = std::max(
+          {rect_of(id_a).b, rect_of(id_l).b, rect_of(id_rs).b, rect_of(id_d).b});
+      // Parallel shunts strictly below spine & ordered by topological slots
+      for (localroute::Id sh :
+           {id_cvs, id_vin, id_igbt, id_vout, id_c, id_rload}) {
+        require(rect_of(sh).t > spine_max_b,
+                "Boost shunt blocks must sit below series spine");
+      }
+      require(rcx(id_cvs) < rcx(id_vin) && rcx(id_vin) < rcx(id_a),
+              "Boost input shunts (CVS, V_in) must sit left of Current Sensor");
+      require(rcx(id_rs) < rcx(id_igbt) && rcx(id_igbt) < rcx(id_d),
+              "Boost IGBT switch must sit between R_s and Diode slots");
+      require(rcx(id_d) < std::min({rcx(id_vout), rcx(id_c), rcx(id_rload)}),
+              "Boost output shunts (V_out, C, R_load) must sit right of Diode");
+      // Open-loop excitations docked closely left of driven blocks
+      require(rect_of(id_step).r < rect_of(id_cvs).l &&
+                  rect_of(id_cvs).l - rect_of(id_step).r < 120.0 &&
+                  std::abs(rcy(id_step) - rcy(id_cvs)) < 20.0,
+              "Step must dock closely left of Controlled Voltage Source");
+      require(rect_of(id_pulse).r < rect_of(id_igbt).l &&
+                  rect_of(id_igbt).l - rect_of(id_pulse).r < 120.0 &&
+                  std::abs(rcy(id_pulse) - rcy(id_igbt)) < 20.0,
+              "Pulse must dock closely left of IGBT");
+      // Return rail wires are flat horizontally below shunts
+      const double shunt_max_b = std::max(
+          {rect_of(id_cvs).b, rect_of(id_vin).b, rect_of(id_igbt).b,
+           rect_of(id_vout).b, rect_of(id_c).b, rect_of(id_rload).b});
+      bool saw_flat_return_seg = false;
+      for (const auto& kv : canvas->router_view().all_conns()) {
+        if (kv.second.dst == id_gnd) {
+          const auto& pts = canvas->router_view().route(kv.first).points;
+          for (std::size_t pi = 1; pi < pts.size(); ++pi) {
+            if (std::abs(pts[pi - 1].y - pts[pi].y) <= 1e-6 &&
+                std::abs(pts[pi - 1].x - pts[pi].x) > 40.0 &&
+                pts[pi].y > shunt_max_b) {
+              saw_flat_return_seg = true;
+            }
+          }
+        }
+      }
+      require(saw_flat_return_seg,
+              "Boost bottom return rail must form clean horizontal bus below shunts");
+
+      const localroute::Rect arr_a_rect = rect_of(id_a);
+      require(canvas->Undo(), "Boost preset auto-arrange Undo must succeed");
+      require(std::abs(rect_of(id_a).l - init_a_rect.l) < 1e-6 &&
+                  std::abs(rect_of(id_cvs).l - init_cvs_rect.l) < 1e-6,
+              "Boost preset Undo must restore initial scrambled positions");
+      for (const auto& kv : canvas->router_view().all_conns()) {
+        require(canvas->router_view().route(kv.first).status ==
+                    localroute::Status::kValid,
+                "Boost preset Undo must leave all wires kValid");
+      }
+      require(canvas->Redo(), "Boost preset auto-arrange Redo must succeed");
+      require(std::abs(rect_of(id_a).l - arr_a_rect.l) < 1e-6,
+              "Boost preset Redo must restore arranged positions");
+      verify_all_routes_valid_and_clear(
+          "Boost preset Redo must maintain valid clear routes");
+
+      // 3) Preset -5: Boost Closed-Loop (upper electrical + lower RTL loop)
+      canvas->LoadPresetBoostClosedLoop();
+      require(canvas->block_count() == 16 && canvas->conn_count() == 21,
+              "Boost closed-loop preset count mismatch");
+      const localroute::Id cl_sum = find_id_by_name("Sum");
+      const localroute::Id cl_pi = find_id_by_name("PI");
+      const localroute::Id cl_pwm = find_id_by_name("PWM");
+      const localroute::Id cl_gnd = find_id_by_name("GND");
+      const localroute::Id cl_step = find_id_by_name("Step");
+      const localroute::Id cl_cvs = find_id_by_name("V_in_src");
+      require(cl_sum && cl_pi && cl_pwm && cl_gnd && cl_step && cl_cvs,
+              "Missing Boost closed-loop preset blocks");
+      canvas->StepSmokeSelectBlocks({});
+      canvas->ArrangeSystemAutomatically();
+      verify_all_routes_valid_and_clear(
+          "Boost closed-loop preset must arrange cleanly with 100% kValid");
+      require(rect_of(cl_gnd).b < rect_of(cl_sum).t,
+              "Lower control loop must sit strictly below physical stage");
+      require(rcx(cl_sum) > rcx(cl_pi) && rcx(cl_pi) > rcx(cl_pwm),
+              "Boost closed-loop must flip lower Sum -> PI -> PWM RTL");
+      require(canvas->canvas_model().FindBlock(cl_sum)->flipped &&
+                  canvas->canvas_model().FindBlock(cl_pi)->flipped &&
+                  canvas->canvas_model().FindBlock(cl_pwm)->flipped,
+              "Boost closed-loop lower blocks must be marked flipped");
+      require(!canvas->canvas_model().FindBlock(cl_cvs)->flipped,
+              "Physical Boost blocks must remain unflipped");
+      require(rect_of(cl_step).r < rect_of(cl_cvs).l &&
+                  rect_of(cl_cvs).l - rect_of(cl_step).r < 120.0,
+              "Open-loop Step must dock left of CVS even in closed-loop preset");
+      require(canvas->Undo() && canvas->Redo(),
+              "Boost closed-loop Undo/Redo must succeed");
+      verify_all_routes_valid_and_clear(
+          "Boost closed-loop Redo must leave all wires kValid");
+
+      // 4) Preset -6: Three-Phase Bundle + Transformer Isolation
+      canvas->LoadPresetThreePhaseAndIsolation();
+      require(canvas->block_count() == 10 && canvas->conn_count() == 13,
+              "Three-phase & isolation preset count mismatch");
+      canvas->StepSmokeSelectBlocks({});
+      canvas->ArrangeSystemAutomatically();
+      verify_all_routes_valid_and_clear(
+          "Three-phase & isolation preset must arrange cleanly with 100% kValid");
+      {
+        auto find_sig_coord = [&](const std::string& sname) -> double {
+          for (const auto& kv : canvas->router_view().all_conns()) {
+            const auto* sv = canvas->canvas_model().FindSignal(kv.first);
+            if (sv && sv->name == sname) {
+              const auto& pts = canvas->router_view().route(kv.first).points;
+              for (std::size_t si = 1; si < pts.size(); ++si) {
+                if (std::abs(pts[si - 1].x - pts[si].x) <= 1e-6 &&
+                    std::abs(pts[si - 1].y - pts[si].y) > 1.0) {
+                  return pts[si].x;
+                }
+              }
+              return pts.empty() ? 0.0 : pts.front().y;
+            }
+          }
+          return 0.0;
+        };
+        const double xa = find_sig_coord("Phase A");
+        const double xb = find_sig_coord("Phase B");
+        const double xc = find_sig_coord("Phase C");
+        const bool mono = (xa < xb && xb < xc) || (xa > xb && xb > xc);
+        require(mono,
+                "Preset -6 Phase A/B/C wires must remain monotonically ordered");
+      }
+      require(canvas->Undo() && canvas->Redo(),
+              "Three-phase & isolation Undo/Redo must succeed");
+      verify_all_routes_valid_and_clear(
+          "Three-phase & isolation Redo must leave all wires kValid");
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "

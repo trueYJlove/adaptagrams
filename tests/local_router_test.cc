@@ -8493,6 +8493,131 @@ void TestHybridLayoutDenseCrossDomainCorridorNoCollinearOverlap() {
   }
 }
 
+void TestElectricalBoostVerticalShuntSourceAndHybridDocking() {
+  std::unordered_map<Id, Block> blocks;
+  auto make_series = [](Id id, double x, double y) -> Block {
+    return {id,
+            {x, y, x + 64.0, y + 42.0},
+            {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}}};
+  };
+  auto make_shunt = [](Id id, double x, double y) -> Block {
+    return {id,
+            {x, y, x + 48.0, y + 56.0},
+            {{300, 0.5, 0.0, kUp}, {400, 0.5, 1.0, kDown}}};
+  };
+
+  // Spine: 1(A), 2(L), 3(R_s), 4(D) — deliberately scrambled.
+  blocks[1] = {1,
+               {430.0, 310.0, 490.0, 356.0},
+               {{100, 0.0, 0.5, kLeft},
+                {200, 1.0, 0.5, kRight},
+                {400, 0.5, 1.0, kDown}}};
+  blocks[2] = make_series(2, 140.0, 220.0);
+  blocks[3] = make_series(3, 560.0, 120.0);
+  blocks[4] = make_series(4, 240.0, 60.0);
+  // Shunts: 5(CVS), 6(V_in), 7(IGBT), 8(V_out), 9(C), 10(R_load).
+  blocks[5] = {5,
+               {590.0, 340.0, 642.0, 396.0},
+               {{100, 0.0, 0.5, kLeft},
+                {300, 0.5, 0.0, kUp},
+                {400, 0.5, 1.0, kDown}}};
+  blocks[6] = {6,
+               {80.0, 410.0, 128.0, 466.0},
+               {{200, 1.0, 0.5, kRight},
+                {300, 0.5, 0.0, kUp},
+                {400, 0.5, 1.0, kDown}}};
+  blocks[7] = {7,
+               {330.0, 170.0, 386.0, 226.0},
+               {{100, 0.0, 0.5, kLeft},
+                {300, 0.5, 0.0, kUp},
+                {400, 0.5, 1.0, kDown}}};
+  blocks[8] = {8,
+               {390.0, 440.0, 438.0, 496.0},
+               {{200, 1.0, 0.5, kRight},
+                {300, 0.5, 0.0, kUp},
+                {400, 0.5, 1.0, kDown}}};
+  blocks[9] = make_shunt(9, 510.0, 360.0);
+  blocks[10] = make_shunt(10, 640.0, 220.0);
+  blocks[11] = {11, {410.0, 40.0, 454.0, 76.0}, {{300, 0.5, 0.0, kUp}}};
+  // Control excitations / closed-loop blocks.
+  blocks[12] = {12, {30.0, 120.0, 86.0, 162.0}, {{200, 1.0, 0.5, kRight}}};
+  blocks[13] = {13, {110.0, 520.0, 170.0, 562.0}, {{200, 1.0, 0.5, kRight}}};
+  blocks[14] = {14,
+                {600.0, 500.0, 648.0, 548.0},
+                {{100, 0.0, 0.33, kLeft},
+                 {101, 0.0, 0.67, kLeft},
+                 {200, 1.0, 0.5, kRight}}};
+  blocks[15] = {15,
+                {260.0, 560.0, 308.0, 604.0},
+                {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}}};
+  blocks[16] = {16,
+                {430.0, 490.0, 530.0, 550.0},
+                {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}}};
+
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  for (Id id = 1; id <= 11; ++id) {
+    hints[id].is_physical = true;
+    hints[id].physical_domain = LayoutPhysicalDomain::kElectrical;
+  }
+  hints[5].electrical_role = ElectricalRole::kSource;
+  hints[11].electrical_role = ElectricalRole::kGroundRef;
+
+  std::unordered_map<Id, Conn> conns;
+  conns[1] = {1, 5, 300, 1, 100};
+  conns[2] = {2, 6, 300, 1, 100};
+  conns[3] = {3, 1, 200, 2, 100};
+  conns[4] = {4, 2, 200, 3, 100};
+  conns[5] = {5, 3, 200, 4, 100};
+  conns[6] = {6, 3, 200, 7, 300};
+  conns[7] = {7, 4, 200, 8, 300};
+  conns[8] = {8, 4, 200, 9, 300};
+  conns[9] = {9, 4, 200, 10, 300};
+  conns[10] = {10, 5, 400, 11, 300};
+  conns[11] = {11, 6, 400, 11, 300};
+  conns[12] = {12, 7, 400, 11, 300};
+  conns[13] = {13, 8, 400, 11, 300};
+  conns[14] = {14, 9, 400, 11, 300};
+  conns[15] = {15, 10, 400, 11, 300};
+  conns[16] = {16, 12, 200, 5, 100};
+  conns[17] = {17, 13, 200, 14, 100};
+  conns[18] = {18, 8, 200, 14, 101};
+  conns[19] = {19, 14, 200, 15, 100};
+  conns[20] = {20, 15, 200, 16, 100};
+  conns[21] = {21, 16, 200, 7, 100};
+
+  std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+  for (Id id = 1; id <= 15; ++id) {
+    edge_hints[id] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+  }
+  for (Id id = 16; id <= 21; ++id) {
+    edge_hints[id] = {0.0, 0.0, false, LayoutPhysicalDomain::kNone, -1};
+  }
+
+  LayoutConfig cfg;
+  const LayoutResult res =
+      ComputeAutoLayout(blocks, conns, hints, cfg, edge_hints);
+  VerifyNoBlockOverlap(res.block_rects);
+  VerifyDisjointRoutesAndFallback(res, conns);
+
+  const auto fr = BuildFinalRectMap(blocks, res);
+  auto cx = [&](Id id) { return 0.5 * (fr.at(id).l + fr.at(id).r); };
+  auto cy = [&](Id id) { return 0.5 * (fr.at(id).t + fr.at(id).b); };
+
+  // Top spine horizontal order: A -> L -> R_s -> D.
+  CHECK(cx(1) < cx(2) && cx(2) < cx(3) && cx(3) < cx(4));
+  // Vertical shunt CVS(5) sits below spine and leftmost before V_in(6) and A(1).
+  CHECK(fr.at(5).t > fr.at(1).b);
+  CHECK(cx(5) < cx(6) && cx(6) < cx(1));
+  // Independent Step(12) docks closely to the left of CVS(5).
+  CHECK(fr.at(12).r < fr.at(5).l);
+  CHECK(fr.at(5).l - fr.at(12).r < 120.0);
+  CHECK(std::abs(cy(12) - cy(5)) < 25.0);
+  // Lower closed-loop flips RTL: Sum(14) > PI(15) > PWM(16).
+  CHECK(cx(14) > cx(15) && cx(15) > cx(16));
+  // Strict vertical separation between physical stage and lower loop.
+  CHECK(fr.at(11).b < fr.at(14).t);
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -8666,6 +8791,8 @@ int main(int argc, char** argv) {
        localroute::TestHybridLayoutNestedAreaAndLockedBlocksAvoidance},
       {"HybridLayoutDenseCrossDomainCorridorNoCollinearOverlap",
        localroute::TestHybridLayoutDenseCrossDomainCorridorNoCollinearOverlap},
+      {"ElectricalBoostVerticalShuntSourceAndHybridDocking",
+       localroute::TestElectricalBoostVerticalShuntSourceAndHybridDocking},
   };
   try {
     for (const auto& t : kCases) {

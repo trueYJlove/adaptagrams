@@ -1,5 +1,6 @@
 #include "main_window.h"
 
+#include <QAbstractItemView>
 #include <QAction>
 #include <QFileDialog>
 #include <QGuiApplication>
@@ -182,12 +183,18 @@ MainWindow::MainWindow(int initial_scale,
 
   scale_combo_ = new QComboBox(toolbar);
   scale_combo_->setMinimumWidth(148);
-  scale_combo_->setMaximumWidth(182);
+  scale_combo_->setMaximumWidth(235);
+  if (scale_combo_->view()) {
+    scale_combo_->view()->setMinimumWidth(300);
+  }
   scale_combo_->setToolTip(QStringLiteral("切换演示模型或规模拓扑"));
   scale_combo_->addItem("0 模块 (空白画布)", 0);
   scale_combo_->addItem("建模工作台全特性演示", -3);
   scale_combo_->addItem("预设: B1-B2 10线平行对连", -1);
   scale_combo_->addItem("预设: B9/B3/B8 级联布线", -2);
+  scale_combo_->addItem("预设: Boost 变换器 (凌乱初态)", -4);
+  scale_combo_->addItem("预设: Boost 闭环控制 (电气+PI/PWM 凌乱初态)", -5);
+  scale_combo_->addItem("预设: 三相线束与隔离变换 (凌乱初态)", -6);
   scale_combo_->addItem("1,000 模块 (控制系统)", 1000);
   scale_combo_->addItem("3,000 模块 (控制系统)", 3000);
   scale_combo_->addItem("5,000 模块 (控制系统)", 5000);
@@ -594,6 +601,9 @@ void MainWindow::OnScaleChanged(int index) {
   if (val == -1) active_canvas()->LoadPresetParallelBundle();
   else if (val == -2) active_canvas()->LoadPresetCascade();
   else if (val == -3) active_canvas()->LoadPresetModelingShowcase();
+  else if (val == -4) active_canvas()->LoadPresetBoostConverter();
+  else if (val == -5) active_canvas()->LoadPresetBoostClosedLoop();
+  else if (val == -6) active_canvas()->LoadPresetThreePhaseAndIsolation();
   else active_canvas()->LoadTopology(static_cast<unsigned>(val));
 }
 

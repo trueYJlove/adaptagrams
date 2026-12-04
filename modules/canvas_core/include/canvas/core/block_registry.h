@@ -35,6 +35,7 @@ struct BlockDescriptor {
   bool supports_bus_edge_picker = false;
   bool supports_tear_off = false;
   bool supports_content_preview = false;
+  std::vector<localroute::Id> default_physical_signal_pin_ids;
 };
 
 /// Single-source-of-truth registry of built-in and extension block descriptors.

@@ -25,14 +25,6 @@ bool CanvasWidget::ArePinsCompatible(const PinHit& a, const PinHit& b) const {
   const auto bb = all_blocks.find(b.block_id);
   if (ba == all_blocks.end() || bb == all_blocks.end()) return false;
 
-  const CanvasBlockState* va = canvas_model_.FindBlock(a.block_id);
-  const CanvasBlockState* vb = canvas_model_.FindBlock(b.block_id);
-  const PhysicalDomain da = va ? va->domain : PhysicalDomain::kNone;
-  const PhysicalDomain db = vb ? vb->domain : PhysicalDomain::kNone;
-  if (da != PhysicalDomain::kNone || db != PhysicalDomain::kNone) {
-    return da == db;
-  }
-
   auto find_pin = [](const localroute::Block& blk, localroute::Id pid) {
     for (const auto& p : blk.pins) {
       if (p.id == pid) return &p;
@@ -42,6 +34,30 @@ bool CanvasWidget::ArePinsCompatible(const PinHit& a, const PinHit& b) const {
   const localroute::Pin* pa = find_pin(ba->second, a.pin_id);
   const localroute::Pin* pb = find_pin(bb->second, b.pin_id);
   if (!pa || !pb) return false;
+
+  const CanvasBlockState* va = canvas_model_.FindBlock(a.block_id);
+  const CanvasBlockState* vb = canvas_model_.FindBlock(b.block_id);
+  auto effective_pin_domain = [](const CanvasBlockState* vis,
+                                 const localroute::Pin& pin) {
+    if (!vis || vis->domain == PhysicalDomain::kNone) {
+      return PhysicalDomain::kNone;
+    }
+    const auto ps_it = vis->physical_signal_pins.find(pin.id);
+    if (ps_it != vis->physical_signal_pins.end() && ps_it->second) {
+      return PhysicalDomain::kNone;
+    }
+    if (vis->secondary_domain != PhysicalDomain::kNone &&
+        vis->secondary_domain != vis->domain && pin.x > 0.5) {
+      return vis->secondary_domain;
+    }
+    return vis->domain;
+  };
+  const PhysicalDomain da = effective_pin_domain(va, *pa);
+  const PhysicalDomain db = effective_pin_domain(vb, *pb);
+  if (da != PhysicalDomain::kNone || db != PhysicalDomain::kNone) {
+    return da == db;
+  }
+
   const bool a_in = IsInputPinSide(ClassifyPinSide(*pa));
   const bool b_in = IsInputPinSide(ClassifyPinSide(*pb));
   if (a_in == b_in) return false;

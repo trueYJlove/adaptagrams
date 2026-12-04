@@ -656,20 +656,10 @@ LayoutResult ComputeHybridLayout(
     }
   }
 
-  // 3. Closed-loop RTL adaptive switch vs. pure open-loop excitation docking.
-  LayoutConfig ctrl_cfg = cfg;
-  if (sense_cnt > 0 && drive_cnt > 0 && has_closed_loop_path) {
-    const double mean_sense = sense_x_sum / static_cast<double>(sense_cnt);
-    const double mean_drive = drive_x_sum / static_cast<double>(drive_cnt);
-    if (std::isfinite(mean_sense) && std::isfinite(mean_drive) &&
-        mean_sense > mean_drive + 20.0) {
-      ctrl_cfg.flow_right_to_left = true;
-    }
-  }
-
+  // 3. Independent open-loop excitation docking + Closed-loop RTL adaptive switch.
   std::unordered_set<Id> docked_ctrl_set;
   std::vector<std::pair<Id, Rect>> docked_rects;
-  if (sense_cnt == 0 && drive_cnt > 0) {
+  if (drive_cnt > 0) {
     struct DockCand {
       Id bid = 0;
       Id first_cid = 0;
@@ -681,7 +671,8 @@ LayoutResult ComputeHybridLayout(
       const Id bid = kv.first;
       const BlockLayoutHint h = get_hint(bid);
       if (h.locked || h.area_id != 0 || ctrl_in_deg[bid] != 0 ||
-          ctrl_out_to_ctrl[bid] != 0 || kv.second.empty()) {
+          ctrl_out_to_ctrl[bid] != 0 || sense_ctrl_nodes.count(bid) != 0 ||
+          kv.second.empty()) {
         continue;
       }
       const Conn& c0 = conns.at(kv.second.front());
@@ -856,6 +847,41 @@ LayoutResult ComputeHybridLayout(
       docked_rects.emplace_back(dc.bid, chosen);
       final_rects[dc.bid] = chosen;
       existing_padded.push_back(chosen_pad);
+    }
+  }
+
+  LayoutConfig ctrl_cfg = cfg;
+  if (sense_cnt > 0 && drive_cnt > 0 && has_closed_loop_path) {
+    double loop_drive_x_sum = 0.0;
+    std::size_t loop_drive_cnt = 0;
+    for (Id cid : cross_conn_ids) {
+      const Conn& c = conns.at(cid);
+      if (!ctrl_block_set.count(c.src) || !phys_block_set.count(c.dst) ||
+          docked_ctrl_set.count(c.src)) {
+        continue;
+      }
+      const auto wbit = working_blocks.find(c.dst);
+      const auto frit = final_rects.find(c.dst);
+      if (wbit != working_blocks.end() && frit != final_rects.end()) {
+        if (const Pin* dp = FindPinPtr(wbit->second, c.dp)) {
+          const Point pt = PinPosition(frit->second, *dp);
+          if (std::isfinite(pt.x)) {
+            loop_drive_x_sum += pt.x;
+            ++loop_drive_cnt;
+          }
+        }
+      }
+    }
+    const double eff_drive_sum =
+        loop_drive_cnt > 0 ? loop_drive_x_sum : drive_x_sum;
+    const std::size_t eff_drive_cnt =
+        loop_drive_cnt > 0 ? loop_drive_cnt : drive_cnt;
+    const double mean_sense = sense_x_sum / static_cast<double>(sense_cnt);
+    const double mean_drive =
+        eff_drive_sum / static_cast<double>(eff_drive_cnt);
+    if (std::isfinite(mean_sense) && std::isfinite(mean_drive) &&
+        mean_sense > mean_drive + 20.0) {
+      ctrl_cfg.flow_right_to_left = true;
     }
   }
 

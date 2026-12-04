@@ -478,6 +478,259 @@ void CanvasWidget::LoadPresetModelingShowcase() {
   emit HierarchyChanged();
 }
 
+namespace {
+
+struct PresetBlockSpec {
+  localroute::Id id = 0;
+  std::string type_id;
+  std::string name;
+  std::string param_override;
+  double cx = 0.0;
+  double cy = 0.0;
+};
+
+struct PresetWireSpec {
+  localroute::Id id = 0;
+  localroute::Id src = 0;
+  localroute::Id sp = 0;
+  localroute::Id dst = 0;
+  localroute::Id dp = 0;
+  bool is_physical = false;
+  std::string signal_name;
+};
+
+void PopulatePresetGraph(
+    const std::vector<PresetBlockSpec>& specs,
+    const std::vector<PresetWireSpec>& wires,
+    localroute::LocalOrthogonalRouter* router,
+    std::vector<std::pair<localroute::Id, CanvasBlockState>>* visuals_out,
+    std::vector<std::pair<localroute::Id, CanvasSignalState>>* sigs_out,
+    localroute::Id* next_block_id, localroute::Id* next_conn_id) {
+  const auto& reg = canvas::core::BlockRegistry::Default();
+  for (const PresetBlockSpec& s : specs) {
+    const canvas::core::BlockDescriptor* desc = reg.FindByTypeId(s.type_id);
+    const double w = desc ? desc->default_width : 64.0;
+    const double h = desc ? desc->default_height : 44.0;
+    const int lp = desc ? desc->default_left_pins : 1;
+    const int rp = desc ? desc->default_right_pins : 1;
+    const int tp = desc ? desc->default_top_pins : 0;
+    const int bp = desc ? desc->default_bottom_pins : 0;
+    router->AddBlock(
+        {s.id,
+         {s.cx - w * 0.5, s.cy - h * 0.5, s.cx + w * 0.5, s.cy + h * 0.5},
+         BuildPinsForCounts(lp, rp, tp, bp)});
+    *next_block_id = std::max(*next_block_id, s.id + 1);
+
+    CanvasBlockState vis;
+    vis.type_id = s.type_id;
+    vis.name = s.name;
+    vis.generated_name = false;
+    vis.manually_renamed = true;
+    if (desc) {
+      vis.kind = desc->kind;
+      vis.shape = desc->shape;
+      vis.domain = desc->default_domain;
+      vis.main_parameter =
+          s.param_override.empty() ? desc->default_main_parameter
+                                   : s.param_override;
+      vis.key_parameter_name = desc->key_parameter_name;
+      vis.overflow_placeholder = desc->overflow_placeholder;
+      vis.supports_inline_value = desc->supports_inline_value;
+      for (localroute::Id ps_pin : desc->default_physical_signal_pin_ids) {
+        vis.physical_signal_pins[ps_pin] = true;
+      }
+    } else {
+      vis.main_parameter = s.param_override;
+    }
+    visuals_out->emplace_back(s.id, std::move(vis));
+  }
+  for (const PresetWireSpec& w : wires) {
+    router->AddConnector({w.id, w.src, w.sp, w.dst, w.dp});
+    *next_conn_id = std::max(*next_conn_id, w.id + 1);
+    CanvasSignalState sig;
+    if (w.is_physical) {
+      sig.type = SignalType::kPhysical;
+      sig.domain = PhysicalDomain::kElectrical;
+      sig.sample_time = "Cont";
+    }
+    if (!w.signal_name.empty()) {
+      sig.name = w.signal_name;
+      sig.visible_name = true;
+    }
+    sigs_out->emplace_back(w.id, std::move(sig));
+  }
+}
+
+std::vector<PresetBlockSpec> BoostPowerStageScrambledSpecs() {
+  return {
+      {1, "builtin.electrical.current_sensor", "A", "A", 430.0, 310.0},
+      {2, "builtin.electrical.inductor", "L", "L", 140.0, 220.0},
+      {3, "builtin.physical.resistor", "R_s", "R_s", 560.0, 120.0},
+      {4, "builtin.electrical.diode", "D", "D", 240.0, 60.0},
+      {5, "builtin.electrical.controlled_voltage_source", "V_in_src", "",
+       590.0, 340.0},
+      {6, "builtin.electrical.voltage_sensor", "V_in", "V", 80.0, 410.0},
+      {7, "builtin.electrical.igbt_switch", "IGBT", "", 330.0, 170.0},
+      {8, "builtin.electrical.voltage_sensor", "V_out", "V", 390.0, 440.0},
+      {9, "builtin.electrical.capacitor", "C", "C", 510.0, 360.0},
+      {10, "builtin.electrical.load_resistor", "R_load", "R_load", 640.0,
+       220.0},
+      {11, "builtin.electrical.ground", "GND", "", 410.0, 40.0},
+  };
+}
+
+std::vector<PresetWireSpec> BoostPowerStageWires() {
+  return {
+      {1, 5, 300, 1, 100, true, ""},
+      {2, 6, 300, 1, 100, true, ""},
+      {3, 1, 200, 2, 100, true, ""},
+      {4, 2, 200, 3, 100, true, ""},
+      {5, 3, 200, 4, 100, true, ""},
+      {6, 3, 200, 7, 300, true, ""},
+      {7, 4, 200, 8, 300, true, ""},
+      {8, 4, 200, 9, 300, true, ""},
+      {9, 4, 200, 10, 300, true, ""},
+      {10, 5, 400, 11, 300, true, ""},
+      {11, 6, 400, 11, 300, true, ""},
+      {12, 7, 400, 11, 300, true, ""},
+      {13, 8, 400, 11, 300, true, ""},
+      {14, 9, 400, 11, 300, true, ""},
+      {15, 10, 400, 11, 300, true, ""},
+  };
+}
+
+}  // namespace
+
+void CanvasWidget::LoadPresetBoostConverter() {
+  ResetCanvasStateForLoad();
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::LocalOrthogonalRouter initial(cfg);
+  next_block_id_ = 1;
+  next_conn_id_ = 1;
+
+  std::vector<PresetBlockSpec> specs = BoostPowerStageScrambledSpecs();
+  specs.push_back({12, "builtin.sources.step", "Step", "", 30.0, 120.0});
+  specs.push_back({13, "builtin.sources.pulse", "Pulse", "", 270.0, 430.0});
+
+  std::vector<PresetWireSpec> wires = BoostPowerStageWires();
+  wires.push_back({16, 12, 200, 5, 100, false, ""});
+  wires.push_back({17, 13, 200, 7, 100, false, ""});
+
+  std::vector<std::pair<localroute::Id, CanvasBlockState>> visuals;
+  std::vector<std::pair<localroute::Id, CanvasSignalState>> sigs;
+  PopulatePresetGraph(specs, wires, &initial, &visuals, &sigs, &next_block_id_,
+                      &next_conn_id_);
+
+  InstallInitialRouter(std::move(initial));
+  for (auto& kv : visuals) {
+    canvas_model_.EnsureBlock(kv.first, kv.second.name) = std::move(kv.second);
+  }
+  for (auto& kv : sigs) {
+    canvas_model_.EnsureSignal(kv.first) = std::move(kv.second);
+  }
+  RefreshWorldBounds();
+  ResetLocalView();
+  update();
+  emit HierarchyChanged();
+}
+
+void CanvasWidget::LoadPresetBoostClosedLoop() {
+  ResetCanvasStateForLoad();
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::LocalOrthogonalRouter initial(cfg);
+  next_block_id_ = 1;
+  next_conn_id_ = 1;
+
+  std::vector<PresetBlockSpec> specs = BoostPowerStageScrambledSpecs();
+  specs.push_back({12, "builtin.sources.step", "Step", "", 30.0, 120.0});
+  specs.push_back({13, "builtin.sources.constant", "V_ref", "24", 110.0, 520.0});
+  specs.push_back({14, "builtin.math.sum_circle", "Sum", "+-", 600.0, 500.0});
+  specs.push_back({15, "builtin.math.gain", "PI", "K_pi", 260.0, 560.0});
+  specs.push_back({16, "builtin.basic.block", "PWM", "PWM", 430.0, 490.0});
+
+  std::vector<PresetWireSpec> wires = BoostPowerStageWires();
+  wires.push_back({16, 12, 200, 5, 100, false, ""});
+  wires.push_back({17, 13, 200, 14, 100, false, ""});
+  wires.push_back({18, 8, 200, 14, 101, false, "V_fb"});
+  wires.push_back({19, 14, 200, 15, 100, false, ""});
+  wires.push_back({20, 15, 200, 16, 100, false, ""});
+  wires.push_back({21, 16, 200, 7, 100, false, "Gate"});
+
+  std::vector<std::pair<localroute::Id, CanvasBlockState>> visuals;
+  std::vector<std::pair<localroute::Id, CanvasSignalState>> sigs;
+  PopulatePresetGraph(specs, wires, &initial, &visuals, &sigs, &next_block_id_,
+                      &next_conn_id_);
+
+  InstallInitialRouter(std::move(initial));
+  for (auto& kv : visuals) {
+    canvas_model_.EnsureBlock(kv.first, kv.second.name) = std::move(kv.second);
+  }
+  for (auto& kv : sigs) {
+    canvas_model_.EnsureSignal(kv.first) = std::move(kv.second);
+  }
+  RefreshWorldBounds();
+  ResetLocalView();
+  update();
+  emit HierarchyChanged();
+}
+
+void CanvasWidget::LoadPresetThreePhaseAndIsolation() {
+  ResetCanvasStateForLoad();
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::LocalOrthogonalRouter initial(cfg);
+  next_block_id_ = 1;
+  next_conn_id_ = 1;
+
+  const std::vector<PresetBlockSpec> specs = {
+      {1, "builtin.electrical.three_phase_source", "Three-Phase Source", "3~",
+       420.0, 80.0},
+      {2, "builtin.electrical.three_phase_load", "Three-Phase Load", "3~ Load",
+       110.0, 210.0},
+      {3, "builtin.electrical.dc_voltage_source", "V_pri", "400 V", 640.0,
+       290.0},
+      {4, "builtin.physical.resistor", "R_pri", "2 Ohm", 240.0, 360.0},
+      {5, "builtin.electrical.ground", "GND_pri", "", 520.0, 410.0},
+      {6, "builtin.electrical.transformer", "T1", "1:2", 380.0, 250.0},
+      {7, "builtin.electrical.diode", "D_sec", "D", 120.0, 420.0},
+      {8, "builtin.electrical.capacitor", "C_sec", "C", 720.0, 120.0},
+      {9, "builtin.electrical.load_resistor", "R_sec", "R_load", 560.0, 80.0},
+      {10, "builtin.electrical.ground", "GND_sec", "", 760.0, 380.0},
+  };
+
+  const std::vector<PresetWireSpec> wires = {
+      {1, 1, 200, 2, 100, true, "Phase A"},
+      {2, 1, 201, 2, 101, true, "Phase B"},
+      {3, 1, 202, 2, 102, true, "Phase C"},
+      {4, 3, 300, 4, 100, true, ""},
+      {5, 4, 200, 6, 100, true, ""},
+      {6, 3, 400, 6, 101, true, ""},
+      {7, 3, 400, 5, 300, true, ""},
+      {8, 6, 200, 7, 100, true, ""},
+      {9, 7, 200, 8, 300, true, ""},
+      {10, 7, 200, 9, 300, true, ""},
+      {11, 6, 201, 10, 300, true, ""},
+      {12, 8, 400, 10, 300, true, ""},
+      {13, 9, 400, 10, 300, true, ""},
+  };
+
+  std::vector<std::pair<localroute::Id, CanvasBlockState>> visuals;
+  std::vector<std::pair<localroute::Id, CanvasSignalState>> sigs;
+  PopulatePresetGraph(specs, wires, &initial, &visuals, &sigs, &next_block_id_,
+                      &next_conn_id_);
+
+  InstallInitialRouter(std::move(initial));
+  for (auto& kv : visuals) {
+    canvas_model_.EnsureBlock(kv.first, kv.second.name) = std::move(kv.second);
+  }
+  for (auto& kv : sigs) {
+    canvas_model_.EnsureSignal(kv.first) = std::move(kv.second);
+  }
+  RefreshWorldBounds();
+  ResetLocalView();
+  update();
+  emit HierarchyChanged();
+}
+
 void CanvasWidget::SetRouteMode(RouteMode new_mode) {
   if (mode_ == new_mode) return;
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
