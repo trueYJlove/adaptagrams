@@ -10849,6 +10849,425 @@ void TestBusbarSldMode2ContractsAndMultiTap() {
   }
 }
 
+void TestBusbarSldProvincialGrid3kAnd5kPerformance() {
+  auto run_scale = [](unsigned target_nodes, double max_opt_ms) {
+    const unsigned subs = std::max(1u, target_nodes / 20u);
+    const unsigned n_blocks = subs * 20u;
+
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+    blocks.reserve(n_blocks);
+    hints.reserve(n_blocks);
+    conns.reserve(n_blocks * 2);
+    edge_hints.reserve(n_blocks * 2);
+
+    Id next_cid = 1;
+    auto add_phys_wire = [&](Id a, Id ap, Id b, Id bp) {
+      const Id cid = next_cid++;
+      conns.emplace(cid, Conn{cid, a, ap, b, bp});
+      edge_hints.emplace(
+          cid, EdgeLayoutHint{0.0, 0.0, true, LayoutPhysicalDomain::kElectrical,
+                              -1});
+    };
+    auto make_hint = [&](ElectricalRole role, double kv, Id sub_group,
+                         bool is_bus = false) {
+      BlockLayoutHint h;
+      h.is_physical = true;
+      h.physical_domain = LayoutPhysicalDomain::kElectrical;
+      h.electrical_role = role;
+      h.voltage_level_kv = kv;
+      h.substation_group_id = sub_group;
+      h.is_busbar = is_bus;
+      if (is_bus) {
+        h.allow_busbar_resize = true;
+        h.allow_busbar_pin_slide = true;
+        h.allowed_orientations_mask = 0x03;
+      } else {
+        h.orientation_locked = true;
+      }
+      return h;
+    };
+
+    std::vector<Id> bus_a_ids(subs);
+    std::vector<Id> bus_b_ids(subs);
+    std::vector<double> sub_kvs(subs, 110.0);
+
+    for (unsigned s = 0; s < subs; ++s) {
+      const Id base = static_cast<Id>(s * 20u + 1u);
+      const unsigned tier_500 = subs / 5u;
+      const unsigned tier_220 = (subs * 3u) / 5u;
+      double kv = 110.0;
+      Id group_id = 0;
+      if (s < tier_500) {
+        kv = 500.0;
+        group_id = static_cast<Id>(500000u + s + 1u);
+      } else if (s < tier_220) {
+        kv = 220.0;
+        group_id = static_cast<Id>(220000u + s + 1u);
+      }
+      sub_kvs[s] = kv;
+
+      const double ox = static_cast<double>((s * 73u) % 2400);
+      const double oy = static_cast<double>((s * 41u) % 1800);
+
+      const Id b_a = base + 0;
+      const Id b_b = base + 1;
+      bus_a_ids[s] = b_a;
+      bus_b_ids[s] = b_b;
+
+      blocks.emplace(
+          b_a, Block{b_a,
+                     {ox, oy, ox + 140.0, oy + 6.0},
+                     {{100, 0.15, 1.0, kDown},
+                      {101, 0.35, 1.0, kDown},
+                      {102, 0.55, 1.0, kDown},
+                      {103, 0.75, 1.0, kDown},
+                      {104, 0.10, 0.0, kUp},
+                      {105, 0.22, 0.0, kUp},
+                      {106, 0.34, 0.0, kUp},
+                      {107, 0.46, 0.0, kUp},
+                      {108, 0.58, 0.0, kUp},
+                      {109, 0.70, 0.0, kUp},
+                      {110, 0.82, 0.0, kUp},
+                      {111, 0.92, 0.0, kUp}}});
+      hints.emplace(b_a,
+                    make_hint(ElectricalRole::kBusbar, kv, group_id, true));
+
+      blocks.emplace(
+          b_b, Block{b_b,
+                     {ox + 15.0, oy + 12.0, ox + 155.0, oy + 18.0},
+                     {{100, 0.15, 0.0, kUp},
+                      {101, 0.35, 0.0, kUp},
+                      {102, 0.55, 0.0, kUp},
+                      {103, 0.75, 0.0, kUp},
+                      {104, 0.10, 1.0, kDown},
+                      {105, 0.22, 1.0, kDown},
+                      {106, 0.34, 1.0, kDown},
+                      {107, 0.46, 1.0, kDown},
+                      {108, 0.58, 1.0, kDown},
+                      {109, 0.70, 1.0, kDown},
+                      {110, 0.82, 1.0, kDown},
+                      {111, 0.92, 1.0, kDown}}});
+      hints.emplace(b_b,
+                    make_hint(ElectricalRole::kBusbar, kv, group_id, true));
+
+      for (unsigned i = 2; i <= 9; ++i) {
+        const Id id = base + i;
+        blocks.emplace(id, Block{id,
+                                 {ox + 10.0 * i, oy + 5.0 * i,
+                                  ox + 10.0 * i + 26.0, oy + 5.0 * i + 26.0},
+                                 {{1, 0.5, 0.0, kUp}, {2, 0.5, 1.0, kDown}}});
+        const ElectricalRole role =
+            (i % 4 == 3) ? ElectricalRole::kIsolationBarrier
+                         : ElectricalRole::kBreakerSwitch;
+        hints.emplace(id, make_hint(role, kv, group_id, false));
+      }
+      add_phys_wire(b_a, 100, base + 2, 1);
+      add_phys_wire(base + 2, 2, base + 3, 1);
+      add_phys_wire(base + 3, 2, b_b, 100);
+      add_phys_wire(b_a, 101, base + 4, 1);
+      add_phys_wire(base + 4, 2, base + 5, 1);
+      add_phys_wire(base + 5, 2, b_b, 101);
+      add_phys_wire(b_a, 102, base + 6, 1);
+      add_phys_wire(base + 6, 2, base + 7, 1);
+      add_phys_wire(base + 7, 2, b_b, 102);
+      add_phys_wire(b_a, 103, base + 8, 1);
+      add_phys_wire(base + 8, 2, base + 9, 1);
+      add_phys_wire(base + 9, 2, b_b, 103);
+
+      for (unsigned i = 10; i <= 15; ++i) {
+        const Id id = base + i;
+        const bool on_top = (i < 13);
+        blocks.emplace(
+            id, Block{id,
+                      {ox + 8.0 * i, oy + 40.0, ox + 8.0 * i + 32.0, oy + 72.0},
+                      {{1, 0.5, on_top ? 1.0 : 0.0, on_top ? kDown : kUp}}});
+        const ElectricalRole role =
+            (i == 10) ? ElectricalRole::kSource : ElectricalRole::kLoad;
+        hints.emplace(id, make_hint(role, kv, group_id, false));
+        const Id pin_on_bus = static_cast<Id>(104 + (on_top ? (i - 10) : (i - 13)));
+        add_phys_wire(id, 1, on_top ? b_a : b_b, pin_on_bus);
+      }
+
+      for (unsigned i = 16; i <= 19; ++i) {
+        const Id id = base + i;
+        blocks.emplace(id, Block{id,
+                                 {ox + 4.0 * i, oy + 20.0, ox + 4.0 * i + 36.0,
+                                  oy + 40.0},
+                                 {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}});
+        const bool is_xfmr = (i == 18 && kv > 110.0);
+        hints.emplace(id, make_hint(is_xfmr ? ElectricalRole::kIsolationBarrier
+                                            : ElectricalRole::kTransmissionLine,
+                                    kv, group_id, false));
+      }
+      add_phys_wire(b_a, 107, base + 16, 1);
+      add_phys_wire(b_b, 107, base + 17, 1);
+      add_phys_wire(b_a, 108, base + 18, 1);
+      add_phys_wire(b_b, 108, base + 19, 1);
+    }
+
+    for (unsigned s = 0; s < subs; ++s) {
+      const Id base = static_cast<Id>(s * 20u + 1u);
+      const unsigned next_s = (s + 1u) % subs;
+      add_phys_wire(base + 16, 2, bus_a_ids[next_s], 109);
+      if (s + 3u < subs) {
+        add_phys_wire(base + 17, 2, bus_b_ids[s + 3u], 109);
+      }
+      if (sub_kvs[s] > 110.0) {
+        const unsigned down_s = (s * 2u + subs / 5u) % subs;
+        if (down_s != s) {
+          add_phys_wire(base + 18, 2, bus_a_ids[down_s], 110);
+        }
+        const unsigned side_s = (s + 7u) % subs;
+        if (side_s != s) {
+          add_phys_wire(base + 19, 2, bus_b_ids[side_s], 110);
+        }
+      } else {
+        const unsigned next_110 = (s + 2u) % subs;
+        if (next_110 != s) {
+          add_phys_wire(base + 19, 2, bus_b_ids[next_110], 111);
+        }
+      }
+    }
+
+    LayoutConfig cfg;
+    cfg.enable_electrical_layout = true;
+    cfg.enable_busbar_sld_layout = true;
+    cfg.auto_rotate_physical_components = true;
+
+    const auto t0 = std::chrono::steady_clock::now();
+    const LayoutResult res =
+        ComputeAutoLayout(blocks, conns, hints, cfg, edge_hints);
+    const double elapsed_ms =
+        std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - t0)
+            .count();
+
+    std::cout << "  [Phase S3 Provincial " << n_blocks
+              << "] buses=" << (subs * 2u) << " conns=" << conns.size()
+              << " routed=" << res.layered_routes.size()
+              << " fallback=" << res.fallback_route_conns.size()
+              << " elapsed_ms=" << elapsed_ms << "\n";
+
+    CHECK(res.primary_route_method == RouteMethod::kElectrical);
+    CHECK(res.block_rects.size() == n_blocks);
+    CHECK(res.layered_routes.size() + res.fallback_route_conns.size() ==
+          conns.size());
+    CHECK(!res.block_updated_pins.empty());
+
+    std::unordered_map<Id, Rect> rmap;
+    rmap.reserve(n_blocks);
+    SpatialGridIndex idx(256.0);
+    for (const auto& kv : res.block_rects) {
+      const Rect& r = kv.second;
+      CHECK(std::isfinite(r.l) && std::isfinite(r.t) && std::isfinite(r.r) &&
+            std::isfinite(r.b));
+      CHECK(r.l < r.r && r.t < r.b);
+      rmap.emplace(kv.first, r);
+      idx.Insert(kv.first, r);
+    }
+    for (const auto& kv : res.block_rects) {
+      const Rect& a = kv.second;
+      for (Id peer : idx.Query(a.Pad(1.0))) {
+        if (peer <= kv.first) {
+          continue;
+        }
+        const Rect& b = rmap.at(peer);
+        CHECK((a.r <= b.l + 1e-6) || (b.r <= a.l + 1e-6) ||
+              (a.b <= b.t + 1e-6) || (b.b <= a.t + 1e-6));
+      }
+    }
+    VerifyDisjointRoutesAndFallback(res, conns);
+#if defined(NDEBUG) || defined(__OPTIMIZE__)
+    CHECK(elapsed_ms < max_opt_ms);
+#else
+    (void)max_opt_ms;
+#endif
+  };
+
+  run_scale(3000u, 320.0);
+  run_scale(5000u, 400.0);
+}
+
+void TestBusbarSldHybridExciterGovernorProtection() {
+  std::unordered_map<Id, Block> blocks;
+  std::unordered_map<Id, Conn> conns;
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+
+  auto add_bus = [&](Id id, double cx, double cy) {
+    blocks[id] = {id,
+                  {cx - 60.0, cy - 3.0, cx + 60.0, cy + 3.0},
+                  {{1000, 0.2, 0.0, kUp},
+                   {1001, 0.8, 1.0, kDown},
+                   {1002, 0.5, 0.0, kUp}}};
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = ElectricalRole::kBusbar;
+    h.voltage_level_kv = 220.0;
+    h.is_busbar = true;
+    h.allow_busbar_resize = true;
+    h.allow_busbar_pin_slide = true;
+    h.allowed_orientations_mask = 0x03;
+    hints[id] = h;
+  };
+  // 4-busbar primary ring.
+  add_bus(1, 100.0, 100.0);
+  add_bus(2, 340.0, 100.0);
+  add_bus(3, 340.0, 260.0);
+  add_bus(4, 100.0, 260.0);
+
+  // Sync Generator SG1 on Bus1: terminal 1 -> Bus1, plus sense/drive control
+  // pins (2001/2002/2003).
+  blocks[10] = {10,
+                {20.0, 40.0, 68.0, 88.0},
+                {{1, 0.5, 1.0, kDown},
+                 {2001, 0.0, 0.3, kLeft},
+                 {2002, 0.0, 0.7, kLeft},
+                 {2003, 1.0, 0.5, kRight}}};
+  {
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = ElectricalRole::kSource;
+    h.orientation_locked = true;
+    hints[10] = h;
+  }
+
+  // Sync Generator SG2 on Bus3 with open-loop field reference block 120.
+  blocks[11] = {11,
+                {400.0, 240.0, 448.0, 288.0},
+                {{1, 0.0, 0.5, kLeft}, {2001, 1.0, 0.5, kRight}}};
+  hints[11] = hints[10];
+
+  // Circuit breaker CB1 in ring branch Bus1 -> Bus2 with protection trip pin 2001.
+  blocks[12] = {12,
+                {200.0, 86.0, 236.0, 114.0},
+                {{1, 0.0, 0.5, kLeft},
+                 {2, 1.0, 0.5, kRight},
+                 {2001, 0.5, 1.0, kDown}}};
+  {
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = ElectricalRole::kBreakerSwitch;
+    h.orientation_locked = true;
+    hints[12] = h;
+  }
+
+  // Multi-block Exciter AVR closed loop: SG1(2001) -> 100(AVR Sum) -> 101(AVR PID) -> 102(Field Drive) -> SG1(2002).
+  // Governor closed loop: SG1(2003) -> 103(Speed Sense) -> 104(Gov PID) -> 102(shared/gov sum) / separate 105 -> SG1.
+  // Relay protection chain: Bus2(1002)->... let's connect SG1 sense/CB1 trip cleanly:
+  // Protection loop: 110(CT Sensor, driven from Bus2 control measurement pin 1002? Use non-busbar measurement or CB1 sense->relay->trip CB1):
+  // Let CB1 also have pin 2002 sense out -> 110(Relay OC) -> 111(Trip Logic) -> CB1(2001).
+  blocks[12].pins.push_back({2002, 0.5, 0.0, kUp});
+  auto add_ctrl = [&](Id id, double x, double y) {
+    blocks[id] = {id,
+                  {x, y, x + 56.0, y + 36.0},
+                  {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+    hints[id] = BlockLayoutHint{};
+  };
+  add_ctrl(100, 100.0, 420.0);  // AVR Sum
+  add_ctrl(101, 200.0, 420.0);  // AVR PID
+  add_ctrl(102, 300.0, 420.0);  // Field Exciter
+  add_ctrl(103, 100.0, 500.0);  // Gov Filter
+  add_ctrl(104, 200.0, 500.0);  // Gov Actuator
+  add_ctrl(110, 320.0, 500.0);  // Overcurrent Relay
+  add_ctrl(111, 420.0, 500.0);  // Trip Logic
+
+  // Open-loop setpoint block 120 driving SG2(2001).
+  blocks[120] = {120, {520.0, 250.0, 576.0, 286.0}, {{2, 1.0, 0.5, kRight}}};
+  hints[120] = BlockLayoutHint{};
+
+  Id cid = 1;
+  auto add_pw = [&](Id a, Id ap, Id b, Id bp) {
+    conns[cid] = {cid, a, ap, b, bp};
+    edge_hints[cid] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    ++cid;
+  };
+  auto add_cw = [&](Id a, Id ap, Id b, Id bp) {
+    conns[cid] = {cid, a, ap, b, bp};
+    edge_hints[cid] = {0.0, 0.0, false, LayoutPhysicalDomain::kNone, -1};
+    ++cid;
+  };
+
+  // Physical ring + generators.
+  add_pw(1, 1001, 12, 1);
+  add_pw(12, 2, 2, 1000);
+  add_pw(2, 1001, 3, 1000);
+  add_pw(3, 1001, 4, 1000);
+  add_pw(4, 1001, 1, 1000);
+  add_pw(10, 1, 1, 1002);
+  add_pw(11, 1, 3, 1002);
+
+  const Id max_phys_cid = cid - 1;
+
+  // AVR closed loop (3 blocks)
+  add_cw(10, 2001, 100, 1);
+  add_cw(100, 2, 101, 1);
+  add_cw(101, 2, 102, 1);
+  add_cw(102, 2, 10, 2002);
+
+  // Governor loop (2 blocks)
+  add_cw(10, 2003, 103, 1);
+  add_cw(103, 2, 104, 1);
+
+  // Relay protection closed loop on CB1
+  add_cw(12, 2002, 110, 1);
+  add_cw(110, 2, 111, 1);
+  add_cw(111, 2, 12, 2001);
+
+  // Open-loop setpoint excitation on SG2
+  add_cw(120, 2, 11, 2001);
+
+  LayoutConfig cfg;
+  cfg.enable_electrical_layout = true;
+  cfg.enable_busbar_sld_layout = true;
+  cfg.auto_rotate_physical_components = true;
+
+  const LayoutResult res =
+      ComputeAutoLayout(blocks, conns, hints, cfg, edge_hints, {});
+  CHECK(res.block_rects.size() == blocks.size());
+  VerifyNoBlockOverlap(res.block_rects);
+  VerifyDisjointRoutesAndFallback(res, conns);
+
+  const auto fr = BuildFinalRectMap(blocks, res);
+  Rect bus_ring_bbox = fr.at(1);
+  for (Id bid : {Id{1}, Id{2}, Id{3}, Id{4}, Id{10}, Id{11}, Id{12}}) {
+    const Rect& r = fr.at(bid);
+    bus_ring_bbox.l = std::min(bus_ring_bbox.l, r.l);
+    bus_ring_bbox.t = std::min(bus_ring_bbox.t, r.t);
+    bus_ring_bbox.r = std::max(bus_ring_bbox.r, r.r);
+    bus_ring_bbox.b = std::max(bus_ring_bbox.b, r.b);
+  }
+
+  // Control loops (AVR, Governor, Protection) stay outside the primary busbar ring zone.
+  for (Id ctrl_id :
+       {Id{100}, Id{101}, Id{102}, Id{103}, Id{104}, Id{110}, Id{111}}) {
+    const Rect& cr = fr.at(ctrl_id);
+    CHECK(cr.t > bus_ring_bbox.b + cfg.obstacle_buffer);
+  }
+
+  // Open-loop setpoint block 120 must sit outside all busbar/ring overlap and close to SG2.
+  const Rect& dock_r = fr.at(120);
+  const Rect& sg2_r = fr.at(11);
+  CHECK(!dock_r.Intersects(bus_ring_bbox) ||
+        dock_r.l >= sg2_r.r + cfg.obstacle_buffer);
+
+  // Physical vs Control route method split and full route validation.
+  CHECK(res.route_methods.size() == res.layered_routes.size());
+  for (const auto& kv : res.layered_routes) {
+    if (kv.first <= max_phys_cid) {
+      CHECK(res.route_methods.at(kv.first) == RouteMethod::kElectrical);
+    } else {
+      CHECK(res.route_methods.at(kv.first) == RouteMethod::kLayered);
+    }
+  }
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -11054,6 +11473,10 @@ int main(int argc, char** argv) {
        localroute::TestBusbarSldMode2NegativeGuards},
       {"BusbarSldMode2ContractsAndMultiTap",
        localroute::TestBusbarSldMode2ContractsAndMultiTap},
+      {"BusbarSldProvincialGrid3kAnd5kPerformance",
+       localroute::TestBusbarSldProvincialGrid3kAnd5kPerformance},
+      {"BusbarSldHybridExciterGovernorProtection",
+       localroute::TestBusbarSldHybridExciterGovernorProtection},
   };
   try {
     for (const auto& t : kCases) {

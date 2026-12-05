@@ -43,8 +43,8 @@ src/
 ├── layered_placement.cc         # 北南端口代理、超边去交叉、2020 勘误迭代 BK 对齐与两级固定障碍消重叠
 ├── layered_channel_router.cc    # O(E log E) 走廊超边分轨器、穿层水平直通轨与高扇出外围总线布线
 ├── electrical_layout.cc         # LayoutDispatcher、等势网并查集、Rail 识别剥离、Track A/B/C 分流调度、HVW-RSMT、8 态朝向优化、三相并行线束与 CSR 校验回退
-├── busbar_sld_layout.h / .cc    # Phase S1 Track C 电网环网单线图精排引擎（C0 链缩/Tarjan 2-core 剥离、C1 正交环展开、C2 母线 H/V 决策与外挂辐射子树、C3 母线弹性伸缩与滑动端口）
-└── hybrid_layout_coordinator.cc # Phase E2 混合域闭环协同编排器（G_phys 上方/G_ctrl 下方切分、闭环 RTL 自适应、开环激励贴靠与自适应跨区走廊布线）
+├── busbar_sld_layout.h / .cc    # Track C 电网单线图精排引擎（Phase S1–S3：C0 Tarjan 2-core/间隔识别、C1 Modes 1–3〔正交环/3-2双母线双轨/省网多级粗化展开〕、C2 朝向与辐射外挂、C3 母线弹性伸缩与滑动端口）
+└── hybrid_layout_coordinator.cc # Phase E2/S3 混合域闭环协同编排器（G_phys 上方/G_ctrl 下方切分、闭环 RTL 自适应、开环外侧贴靠、母线外围逃逸走廊布线）
 
 modules/canvas_core/               # L1 无 GUI 领域与配置内核（C++17 + Qt5::Core）
 ├── include/canvas/core/
@@ -133,8 +133,8 @@ apps/canvas_app/
 └── main.cc                      # 商业化块图工作台唯一桌面主入口（canvas_app，支持 --hidpi=on|off、--config-dir、--scale）
 
 tests/
-├── local_router_test.cc         # L0 路由引擎 47 项单元测试（test_unit）
-├── bench_large_scale.cc         # L0 10k 节点路由性能基准（bench_large_scale）
+├── local_router_test.cc         # L0 路由与排版引擎 112 项单元测试（test_unit）
+├── bench_large_scale.cc         # L0 10k 节点路由与 3k/5k 省网 SLD 排版性能基准（bench_large_scale）
 ├── core/canvas_core_test.cc     # L1 canvas_core 无头单元测试（test_canvas_core）
 ├── visual/visual_golden_test.cc # L2 canvas_render 无 QWidget 像素级离屏黄金测试（test_visual_golden）
 ├── interaction/canvas_interaction_test.cc # L2 canvas_interaction 无 QWidget 12 工具端到端测试（test_canvas_interaction）
@@ -437,12 +437,13 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
      * **Phase S0（线状母线与电网 SLD 数据契约与基建，[busbar_sld_architecture_spec.md](specs/busbar_sld_architecture_spec.md)）**：① `include/localroute/layered_layout.h` 在 `ElectricalRole` 末尾扩展 `kBusbar` / `kTransmissionLine` / `kBreakerSwitch` / `kFaultBranch`，并在 `BlockLayoutHint` 与 `LayoutConfig` 末尾追加全默认初始化的母线伸缩、滑动端口间距、电压等级与厂站分组契约字段；② `canvas_core` 独立新增 `BlockShape::kBusbar` / `BlockKind::kBusbar`、`CanvasBlockState` 电网属性（`voltage_level_kv`、`substation_group_id`、`busbar_auto_resize`，向后兼容旧版 JSON）及 `Electrical / Power Grid` 分类 7 类单线图矢量元件（`Busbar`、`Sync Generator (SG)`、`Power Load`、`Transmission Line`、`Two-Winding Transformer`、`Circuit Breaker`、`Three-Phase Fault`）；③ `canvas_render` 与 `canvas_widgets` 统一实现 `4.5 px` 粗实线母线 + 端部 `///` 斜线 + 电压等级着色 + 已连线焊点渲染、选中母线主轴两端 2 手柄单轴拉伸（保持厚度不变并按世界坐标重归一化已有引脚，纳入原子 `Undo/Redo`）、拖线至母线空白处沿主轴网格吸附动态新建物理端口，以及排版前 `BlockLayoutHint` 母线与电网角色透传。
      * **Phase S1（Track C 电网环网精排引擎与 IEEE 9-Bus 验收，[busbar_sld_architecture_spec.md](specs/busbar_sld_architecture_spec.md)）**：新增 `src/busbar_sld_layout.h/.cc` 实现 **Track C**（由 `ComputeElectricalLayout` 在 `enable_busbar_sld_layout && 含显式母线 && N_bus <= sld_exact_grid_max_buses && 单分量模块数 <= kTrackCExactGridMaxNodes(400)` 时自动分流接入，超限则平滑回退 Track A/B）：**Stage C0** 通过母线/枢纽串联链缩减与 Tarjan 双连通/2-core 剥离区分主环骨架（含核心非母线枢纽节点及无环母线树直径主干）与外挂辐射子树（含单母线自环小支路）；**Stage C1 模式 1** 完成主环正交展开（含对称 `2x2` 四节点环）、顶部干线同轴对齐、平行双回线分车道错开与串联元件等距定姿；**Stage C2** 在严格尊重 `orientation_locked`、`allowed_orientations_mask` 与 `auto_rotate_physical_components` 下按入射主干边轴向权重决策母线横/竖朝向，并将发电机、负荷与三相故障支路（`Fault_A/B/C + R + GND`）统一外挂至背离环质心/主干法向的外侧；**Stage C3** 在 `ApplyPhysicalPose` 同步旋转空闲及跨域控制引脚的基础上按 `allow_busbar_resize`/`allow_busbar_pin_slide` 执行（有界/无界）1D 最小间距投影、竖向母线共线端头 `0` 折直连与两轮 VPSC 零重叠收口，下游统一正交布线同步对前向正交象限优先 1 折 L 形；同步在 `canvas_presets.cc` / `MainWindow` 新增 `LoadPresetIeee9BusWithFault()`（`-7`）及 L0/UI 一键 Auto Arrange 验收。
      * **Phase S2（变电站精细主接线模式：双母线与 3/2 接线，[busbar_sld_architecture_spec.md](specs/busbar_sld_architecture_spec.md)）**：① **Stage C0 变电站间隔识别（`SubstationBayCluster`）**：在原块图 Tarjan BCC 上识别共享一对等电压等级主母线且存在 `>= 2` 条含断路器串联间隔（3/2 断路器串或双母线+母联开关）的结构，自动提取共享节点 T 接/侧口 T 接馈线与上下主母线直挂 PT/辐射子树；② **Stage C1 模式 2 平行双轨求解器**：锁定双主母线水平平行（`qt = 0`）并经 Stage C3 端口归一化后强制左右端点等长对齐，各间隔按等距 `bay_pitch` 横向铺排且列内断路器/刀闸中心 `x` 偏差 `< 1e-6`（母联开关居中放置），T 接馈线沿 `+X` 向等距展开；③ `RouteElectricalNetsAndValidate` 补齐垂直干线对称 `Vertical Trunk-and-Tap` 快速通道，实现 3/2 垂直串 `0` 折直连与 T 接焊点 `<= 1` 折直角抽头；同步新增 `LoadPresetSubstation32Bay()`（`-8`）预设与 L0/UI 验收。
+     * **Phase S3（省网千级大图多级排版引擎与混合域联调，[busbar_sld_architecture_spec.md](specs/busbar_sld_architecture_spec.md)）**：① **Stage C1 模式 3 多级粗化与分区展开求解器（`LayoutProvincialGridMode3`）**：当显式母线数 `> sld_exact_grid_max_buses` 或可移动物理节点数 `> kTrackCExactGridMaxNodes (400)` 时自动启用（替代早期 Track B 简单回退）：**L1 多级粗化**优先按 `substation_group_id`、其次按 `voltage_level_kv` 与贪心亲和力（优先吸纳同电压非联络线内部设备与度数为 `<= 2` 的电源/负荷/接地辐射支路）将千级大图划分为 `<= 40` 节点 / `<= min(12, sld_exact_grid_max_buses)` 母线的厂站超节点并合并孤立碎片；**L3 簇内精排**先自底向上在各厂站内部独立运行 Mode 1/2（同步预留跨区联络线母线长度并计入标签留白以测得真实厂站包围盒）；**L2 宏观展开**经由 `electrical_detail::PlaceSparsePivotStressTrackB` 在超节点图上执行稀疏 Pivot Stress + 2D VPSC 无碰撞展开，随后按网格对齐全局平移各厂站、沿真实跨区连线方向重投影母线滑动端口，并通过基于 `SpatialGridIndex` 的 $O(N)$ 全局零重叠守卫（仅在检测到残余碰撞时按需补一轮 `RemoveOverlapsVpsc2D` 与引脚重投影）确保千级大图亚百毫秒零重叠收敛；② **混合域协同（`ComputeHybridLayout`）**：识别母线环网后，开环单输出激励优先朝环网外侧（避开环网内腔）无碰撞贴靠；当上区发电机/断路器控制引脚被母线/主环阻挡直下通道时，自动沿物理总包围盒左右外围分配独立错位 `perim_x` 逃逸走廊绕行接入下方励磁/调速器/继电保护闭环控制区，确保 `RouteMethod::kElectrical` 与 `kLayered` 清晰分层。
 
 ## 7. 万级规模实测性能基线（Release `-O3`，开启 `enable_channel_nudging = true`）
 
-以下为默认 `LazyHananAStarSolver` + `ChannelNudger` 在 10,000 模块 / 20,000 连线（seed 42，含 15% 超长跨度连线，Windows Clang + Ninja Release，默认 `nudge_distance = 12.0`、`max_nudge_distance = 36.0`，2026-11-30 ~ 2026-12-02 实测）基线数据（完整历史 `libavoid` 同台对照记录归档于 Git 标签 `v1-libavoid-baseline`）：
+以下为默认 `LazyHananAStarSolver` + `ChannelNudger` 在 10,000 模块 / 20,000 连线（seed 42，含 15% 超长跨度连线，Windows Clang + Ninja Release，默认 `nudge_distance = 12.0`、`max_nudge_distance = 36.0`，2026-11-30 ~ 2026-12-02 实测）以及 Track C 省网 SLD 模式 3（2026-12-05 实测）基线数据（完整历史 `libavoid` 同台对照记录归档于 Git 标签 `v1-libavoid-baseline`）：
 
-| 场景（10,000 模块 / 20,000 连线） | 指标 | 实测表现 |
+| 场景（10,000 模块 / 20,000 连线 & 省网 SLD） | 指标 | 实测表现 |
 | :--- | :--- | :--- |
 | 同步 4 线程全图冷启动（`D_cold`） | 总耗时 / 合法率 | **2629.21 ms**（`2424.36 ~ 3741.25 ms`） / **99.53%**（19,906 Valid, 94 DisplayOnly, 0 Failed） |
 | 同步单长线局部拖拽（`D_drag`，10 帧） | P50 / P99 | **0.6179 ms**（`0.5948 ~ 0.9534 ms`） / **1.3094 ms**（`1.2673 ~ 2.8134 ms`） |
@@ -452,7 +453,9 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 | 同步穿插密集连线区（`C`，200 帧） | P50 / P99 | **1.9621 ms**（`1.8456 ~ 2.9496 ms`） / **3.4503 ms**（`3.3997 ~ 9.8407 ms`） |
 | 异步 10k 全图冷启动（`async_full`） | 首次可交互 / 收敛总耗时 | **31.4969 ms**（`23.06 ~ 32.17 ms`） / **6458.68 ms**（`6139.41 ~ 6585.86 ms`，99.53% Valid） |
 | 异步交互代理（`owner_A_proxy` / `owner_B20_proxy`） | P99 / 收口（`settled_A` / `B20`） | **0.0758 ms** / **0.1372 ms**（settled **`15.8551 ms`** / **`15.6460 ms`**） |
+| Track C Mode 3 省网 3,000 节点 / 300 母线 / 3,837 线 | 总耗时 / 块重叠 / 非有限坐标 | **39.34 ms**（`-O2`: `42.20 ms`） / **0 overlaps** / **0 non_finite** |
+| Track C Mode 3 省网 5,000 节点 / 500 母线 / 6,397 线 | 总耗时 / 块重叠 / 非有限坐标 | **72.46 ms**（`-O2`: `71.26 ms`，远低于 `< 400 ms` 门禁） / **0 overlaps** / **0 non_finite** |
 | `bench_canvas_smoke`（Sync/Async 10k 离线，2026-12-02） | 真实鼠标单块拖拽（Move + Paint）/ 拉框 Drag / 1,296 块松手 / 放大选区重绘 | **`3.17 + 5.46 = 8.62 ms`**（HiDPI **`8.52 ms`**） / **`2.03 ms`**（HiDPI **`1.71 ms`**） / **`1.20 ms`**（HiDPI **`0.57 ms`**） / **`12.52 ms`**（HiDPI **`8.28 ms`**） |
 
 > [!NOTE]
-> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。2026-12-01 ~ 2026-12-04 已完成五阶段工程内核建设与商业化桌面重构全四阶段、**10k/20k 交互与渲染热路径专项优化**、**分层自动排版引擎 V3（V3-A/B/C）** 以及 **电气无向图与混合域自动排版 Phase E0–E2（含 `ChannelNudger` 等势网共享母线支持、无 `GND` 纯元件直连 Boost 拓扑及并联支路垂直居中对称精修）**。最新终验实测结果：Debug（`27.39 s`）与 Release（`8.23 s`）`ctest` 均 **105/105 PASS**（含 99 项 `local.*`、`canvas.core`、`canvas.visual_golden`、`canvas.interaction`、`qt.ui_interactions`、`qt.ui_interactions_hidpi` 与 `repo.redlines`），且 `-std=c++17 -O2 -Wall -Wextra` 编译与全量单测零告警通过。
+> 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。截至 2026-12-05，已完成五阶段工程内核建设与商业化桌面重构全四阶段、**10k/20k 交互与渲染热路径专项优化**、**分层自动排版引擎 V3（V3-A/B/C）**、**电气无向图与混合域自动排版 Phase E0–E2** 以及 **电力系统母线与单线图 SLD 全四阶段（Phase S0–S3：线状母线基建与动态插针/拉伸、Track C Modes 1–3 环网/3-2双母线/省网千级大图精排与励磁调速继保混合域联调）**。最新终验实测结果：Debug（`62.05 s`）与 Release（`19.33 s`）`ctest` 均 **118/118 PASS**（含 112 项 `local.*`、`canvas.core`、`canvas.visual_golden`、`canvas.interaction`、`qt.ui_interactions`、`qt.ui_interactions_hidpi` 与 `repo.redlines`），且 `-std=c++17 -O2 -Wall -Wextra` 编译与全量单测零告警通过。

@@ -548,8 +548,13 @@ LayoutResult ComputeHybridLayout(
   upper_padded_obstacles.reserve(phys_block_set.size());
   Rect phys_padded_bbox{};
   bool has_phys_bbox = false;
+  bool has_phys_busbar = false;
   for (Id pid : phys_block_set) {
-    const Rect pbox = MakePaddedBox(final_rects.at(pid), get_hint(pid), obs_buf);
+    const BlockLayoutHint ph = get_hint(pid);
+    if (ph.is_busbar || ph.electrical_role == ElectricalRole::kBusbar) {
+      has_phys_busbar = true;
+    }
+    const Rect pbox = MakePaddedBox(final_rects.at(pid), ph, obs_buf);
     if (!FiniteRect(pbox)) {
       continue;
     }
@@ -564,6 +569,11 @@ LayoutResult ComputeHybridLayout(
       phys_padded_bbox.b = std::max(phys_padded_bbox.b, pbox.b);
     }
   }
+  const Point phys_center =
+      has_phys_bbox
+          ? Point{0.5 * (phys_padded_bbox.l + phys_padded_bbox.r),
+                  0.5 * (phys_padded_bbox.t + phys_padded_bbox.b)}
+          : Point{0.0, 0.0};
 
   // Compute physical-zone anchor X statistics for sense (phys -> ctrl) and
   // drive (ctrl -> phys) cross-domain edges.
@@ -797,27 +807,68 @@ LayoutResult ComputeHybridLayout(
       };
 
       std::vector<Rect> local_cands;
-      local_cands.reserve(3);
-      if (target_dir == kDown) {
+      local_cands.reserve(4);
+      if (has_phys_busbar && has_phys_bbox) {
+        const double dx_out = dc.anchor_x - phys_center.x;
+        const double dy_out = dc.anchor_y - phys_center.y;
+        const Rect horiz_c = (dx_out >= 0.0) ? make_right() : make_left();
+        const Rect vert_c = (dy_out >= 0.0) ? make_below() : make_above();
+        if (target_dir == kUp) {
+          local_cands.push_back(make_above());
+        } else if (target_dir == kDown) {
+          local_cands.push_back(make_below());
+        } else if (target_dir == kRight) {
+          local_cands.push_back(make_right());
+        } else {
+          local_cands.push_back(make_left());
+        }
+        if (std::abs(dy_out) >= std::abs(dx_out)) {
+          local_cands.push_back(vert_c);
+          local_cands.push_back(horiz_c);
+        } else {
+          local_cands.push_back(horiz_c);
+          local_cands.push_back(vert_c);
+        }
         local_cands.push_back(make_below());
-      } else if (target_dir == kUp) {
-        local_cands.push_back(make_above());
-      } else if (target_dir == kRight) {
-        local_cands.push_back(make_right());
       } else {
-        local_cands.push_back(make_left());
+        if (target_dir == kDown) {
+          local_cands.push_back(make_below());
+        } else if (target_dir == kUp) {
+          local_cands.push_back(make_above());
+        } else if (target_dir == kRight) {
+          local_cands.push_back(make_right());
+        } else {
+          local_cands.push_back(make_left());
+        }
+        if (target_dir != kLeft) {
+          local_cands.push_back(make_left());
+        }
+        if (target_dir != kDown) {
+          local_cands.push_back(make_below());
+        }
       }
-      if (target_dir != kLeft) {
-        local_cands.push_back(make_left());
-      }
-      if (target_dir != kDown) {
-        local_cands.push_back(make_below());
-      }
+
+      const bool avoid_busbar_interior =
+          has_phys_busbar && has_phys_bbox && phys_block_set.size() >= 3 &&
+          (phys_padded_bbox.r - phys_padded_bbox.l) > 80.0 &&
+          (phys_padded_bbox.b - phys_padded_bbox.t) > 80.0;
+      const Rect interior_guard =
+          avoid_busbar_interior
+              ? Rect{phys_padded_bbox.l + 24.0, phys_padded_bbox.t + 24.0,
+                     phys_padded_bbox.r - 24.0, phys_padded_bbox.b - 24.0}
+              : Rect{};
 
       bool picked_local = false;
       Rect chosen{};
       Rect chosen_pad{};
       for (const Rect& cand : local_cands) {
+        if (avoid_busbar_interior) {
+          const Point cc{0.5 * (cand.l + cand.r), 0.5 * (cand.t + cand.b)};
+          if (cc.x > interior_guard.l && cc.x < interior_guard.r &&
+              cc.y > interior_guard.t && cc.y < interior_guard.b) {
+            continue;
+          }
+        }
         const Rect cpad = MakePaddedBox(cand, bh, obs_buf);
         if (fits_cleanly(cpad, cand)) {
           chosen = cand;
@@ -1488,6 +1539,9 @@ LayoutResult ComputeHybridLayout(
     if (!std::isfinite(track_base_y)) {
       track_base_y = corridor_lo_y;
     }
+    std::size_t left_perim_idx = 0;
+    std::size_t right_perim_idx = 0;
+    std::size_t top_perim_idx = 0;
 
     for (const CrossItem& item : cross_items) {
       const Conn& c = conns.at(item.cid);
@@ -1583,6 +1637,106 @@ LayoutResult ComputeHybridLayout(
           accepted = true;
           break;
         }
+      }
+      // 3) Perimeter escape around upper physical zone when busbars/rings block
+      // straight-down drop from an outer/top generator or breaker pin.
+      if (!accepted && has_phys_busbar && has_phys_bbox &&
+          corridor_hi_y >= corridor_lo_y - kGeomEps) {
+        const bool phys_is_src = (phys_block_set.count(c.src) > 0);
+        const Point phys_pt = phys_is_src ? a : b;
+        const Point phys_exit = phys_is_src ? a_exit : b_exit;
+        const unsigned phys_dir = phys_is_src ? sd : dd;
+        const Point ctrl_pt = phys_is_src ? b : a;
+        const Point ctrl_exit = phys_is_src ? b_exit : a_exit;
+
+        const bool prefer_left =
+            (phys_pt.x - phys_padded_bbox.l) <= (phys_padded_bbox.r - phys_pt.x);
+        const std::size_t side_idx =
+            prefer_left ? left_perim_idx : right_perim_idx;
+        const double perim_x =
+            prefer_left
+                ? SnapOutward(phys_padded_bbox.l - stub_dist -
+                                  static_cast<double>(side_idx) * track_pitch,
+                              safe_grid_snap, true)
+                : SnapOutward(phys_padded_bbox.r + stub_dist +
+                                  static_cast<double>(side_idx) * track_pitch,
+                              safe_grid_snap, false);
+        const double perim_top_y = SnapOutward(
+            phys_padded_bbox.t - stub_dist -
+                static_cast<double>(top_perim_idx) * track_pitch,
+            safe_grid_snap, true);
+
+        const std::size_t base_track_idx = std::min<std::size_t>(
+            track_ends.size(),
+            static_cast<std::size_t>(std::max<double>(
+                0.0, (corridor_hi_y - track_base_y) /
+                         std::max(1.0, track_pitch))));
+        const double fallback_track_y =
+            std::min(corridor_hi_y,
+                     track_base_y +
+                         static_cast<double>(base_track_idx) * track_pitch);
+
+        for (std::size_t ti = 0; ti <= track_ends.size() && !accepted; ++ti) {
+          const double ty =
+              track_base_y + static_cast<double>(ti) * track_pitch;
+          if (!std::isfinite(ty) || ty > corridor_hi_y + kGeomEps) {
+            break;
+          }
+          std::vector<std::vector<Point>> pcands;
+          if (phys_dir == kUp) {
+            pcands.push_back({phys_pt,
+                              phys_exit,
+                              {phys_exit.x, perim_top_y},
+                              {perim_x, perim_top_y},
+                              {perim_x, ty},
+                              {ctrl_exit.x, ty},
+                              ctrl_exit,
+                              ctrl_pt});
+          } else {
+            pcands.push_back({phys_pt,
+                              phys_exit,
+                              {perim_x, phys_exit.y},
+                              {perim_x, ty},
+                              {ctrl_exit.x, ty},
+                              ctrl_exit,
+                              ctrl_pt});
+            pcands.push_back({phys_pt,
+                              phys_exit,
+                              {phys_exit.x, perim_top_y},
+                              {perim_x, perim_top_y},
+                              {perim_x, ty},
+                              {ctrl_exit.x, ty},
+                              ctrl_exit,
+                              ctrl_pt});
+          }
+          for (std::vector<Point>& pts : pcands) {
+            if (!phys_is_src) {
+              std::reverse(pts.begin(), pts.end());
+            }
+            if (ValidateAndSimplifyHybridRoute(grid_index, working_blocks,
+                                               final_rects, c, obs_buf, &pts) &&
+                !conflicts_with_cross_wires(pts)) {
+              if (prefer_left) {
+                ++left_perim_idx;
+              } else {
+                ++right_perim_idx;
+              }
+              if (phys_dir == kUp) {
+                ++top_perim_idx;
+              }
+              if (ti >= track_ends.size()) {
+                track_ends.resize(ti + 1, std::numeric_limits<double>::lowest());
+              }
+              track_ends[ti] = std::max(track_ends[ti], item.hi_x);
+              result.route_methods[item.cid] = RouteMethod::kLayered;
+              accepted_cross_wires.push_back(pts);
+              accepted_routes.emplace_back(item.cid, std::move(pts));
+              accepted = true;
+              break;
+            }
+          }
+        }
+        (void)fallback_track_y;
       }
       if (!accepted) {
         fallback_set.insert(item.cid);

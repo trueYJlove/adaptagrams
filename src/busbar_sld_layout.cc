@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "geometry_utils.h"
+#include "localroute/spatial_grid_index.h"
 
 namespace localroute {
 namespace sld_detail {
@@ -3090,6 +3091,782 @@ bool LayoutSingleComponent(
   return true;
 }
 
+bool LayoutProvincialGridMode3(
+    const std::vector<Id>& movable_ids,
+    const std::unordered_set<Id>& busbar_set,
+    const std::unordered_map<Id, Block>& blocks,
+    const std::unordered_map<Id, Conn>& conns,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
+    const std::unordered_map<Id, std::vector<IncEdge>>& adj,
+    const LayoutConfig& cfg,
+    const std::vector<Rect>& locked_rects,
+    Rect orig_bbox,
+    bool has_orig_bbox,
+    std::vector<std::pair<Id, Rect>>* placed_blocks_out,
+    std::unordered_map<Id, Rect>* final_rects_out,
+    std::unordered_map<Id, Block>* working_blocks_out,
+    LayoutResult* result_out) {
+  (void)conns;
+  (void)edge_hints;
+  if (movable_ids.empty() || busbar_set.empty()) {
+    return false;
+  }
+
+  auto get_hint = [&](Id bid) -> BlockLayoutHint {
+    const auto it = hints.find(bid);
+    return (it != hints.end()) ? it->second : BlockLayoutHint{};
+  };
+  auto voltage_bucket = [&](Id bid) -> long long {
+    const double kv = get_hint(bid).voltage_level_kv;
+    if (!std::isfinite(kv) || kv <= 0.0) {
+      return 0;
+    }
+    return static_cast<long long>(std::llround(kv * 10.0));
+  };
+  auto is_busbar = [&](Id bid) -> bool {
+    return busbar_set.count(bid) != 0;
+  };
+  auto is_radial_leaf_role = [&](Id bid) -> bool {
+    const ElectricalRole r = get_hint(bid).electrical_role;
+    return r == ElectricalRole::kSource || r == ElectricalRole::kLoad ||
+           r == ElectricalRole::kFaultBranch || r == ElectricalRole::kGroundRef;
+  };
+  auto degree_of = [&](Id bid) -> std::size_t {
+    const auto it = adj.find(bid);
+    return (it != adj.end()) ? it->second.size() : 0;
+  };
+
+  const double grid = (cfg.grid_snap > 0.0 && std::isfinite(cfg.grid_snap))
+                          ? cfg.grid_snap
+                          : 5.0;
+  const double obs_buf = std::max(0.0, FiniteOr(cfg.obstacle_buffer, 8.0));
+
+  constexpr std::size_t kTargetClusterNodes = 32;
+  constexpr std::size_t kMaxClusterNodes = 40;
+  const std::size_t kMaxClusterBuses = std::max<std::size_t>(
+      1, std::min<std::size_t>(cfg.sld_exact_grid_max_buses, 12));
+
+  // L1 Multi-Level Coarsening:
+  // Priority 1: explicit substation_group_id (splitting deterministically if
+  // oversized).
+  // Priority 2: voltage_level_kv + greedy affinity community clustering.
+  std::vector<std::vector<Id>> clusters;
+  std::unordered_map<Id, std::size_t> node_to_cluster;
+  node_to_cluster.reserve(movable_ids.size());
+
+  std::unordered_map<Id, std::vector<Id>> group_members;
+  std::vector<Id> ungrouped_ids;
+  ungrouped_ids.reserve(movable_ids.size());
+
+  for (Id bid : movable_ids) {
+    const BlockLayoutHint h = get_hint(bid);
+    if (h.substation_group_id != 0) {
+      group_members[h.substation_group_id].push_back(bid);
+    } else {
+      ungrouped_ids.push_back(bid);
+    }
+  }
+
+  std::vector<Id> sorted_groups;
+  sorted_groups.reserve(group_members.size());
+  for (const auto& kv : group_members) {
+    sorted_groups.push_back(kv.first);
+  }
+  std::sort(sorted_groups.begin(), sorted_groups.end());
+
+  auto emit_cluster = [&](std::vector<Id>&& c_nodes) {
+    if (c_nodes.empty()) {
+      return;
+    }
+    std::sort(c_nodes.begin(), c_nodes.end());
+    c_nodes.erase(std::unique(c_nodes.begin(), c_nodes.end()), c_nodes.end());
+    const std::size_t cid = clusters.size();
+    for (Id bid : c_nodes) {
+      node_to_cluster[bid] = cid;
+    }
+    clusters.push_back(std::move(c_nodes));
+  };
+
+  for (Id gid : sorted_groups) {
+    std::vector<Id>& gnodes = group_members[gid];
+    std::sort(gnodes.begin(), gnodes.end());
+    std::size_t g_buses = 0;
+    for (Id bid : gnodes) {
+      if (is_busbar(bid)) {
+        ++g_buses;
+      }
+    }
+    if (gnodes.size() <= kMaxClusterNodes && g_buses <= kMaxClusterBuses) {
+      emit_cluster(std::move(gnodes));
+      continue;
+    }
+    std::unordered_set<Id> gset(gnodes.begin(), gnodes.end());
+    std::unordered_set<Id> gvis;
+    gvis.reserve(gnodes.size());
+    for (Id seed : gnodes) {
+      if (gvis.count(seed)) {
+        continue;
+      }
+      std::vector<Id> chunk;
+      std::size_t chunk_buses = 0;
+      std::queue<Id> q;
+      gvis.insert(seed);
+      q.push(seed);
+      while (!q.empty()) {
+        const Id u = q.front();
+        q.pop();
+        const std::size_t add_bus = is_busbar(u) ? 1 : 0;
+        if (!chunk.empty() && (chunk.size() >= kTargetClusterNodes ||
+                               chunk_buses + add_bus > kMaxClusterBuses)) {
+          emit_cluster(std::move(chunk));
+          chunk.clear();
+          chunk_buses = 0;
+        }
+        chunk.push_back(u);
+        chunk_buses += add_bus;
+        if (const auto ait = adj.find(u); ait != adj.end()) {
+          std::vector<Id> nbrs;
+          nbrs.reserve(ait->second.size());
+          for (const IncEdge& ie : ait->second) {
+            if (gset.count(ie.peer) && !gvis.count(ie.peer)) {
+              nbrs.push_back(ie.peer);
+            }
+          }
+          std::sort(nbrs.begin(), nbrs.end());
+          for (Id v : nbrs) {
+            if (gvis.insert(v).second) {
+              q.push(v);
+            }
+          }
+        }
+      }
+      emit_cluster(std::move(chunk));
+    }
+  }
+
+  if (!ungrouped_ids.empty()) {
+    std::unordered_set<Id> ungrouped_set(ungrouped_ids.begin(),
+                                         ungrouped_ids.end());
+    std::sort(ungrouped_ids.begin(), ungrouped_ids.end(), [&](Id a, Id b) {
+      const int ba = is_busbar(a) ? 1 : 0;
+      const int bb = is_busbar(b) ? 1 : 0;
+      if (ba != bb) return ba > bb;
+      const long long va = voltage_bucket(a);
+      const long long vb = voltage_bucket(b);
+      if (va != vb) return va > vb;
+      const std::size_t da = degree_of(a);
+      const std::size_t db = degree_of(b);
+      if (da != db) return da > db;
+      return a < b;
+    });
+
+    std::unordered_set<Id> assigned;
+    assigned.reserve(ungrouped_ids.size());
+
+    struct FrontierCand {
+      int score = 0;
+      std::size_t deg = 0;
+      Id bid = 0;
+      bool operator<(const FrontierCand& o) const {
+        if (score != o.score) return score < o.score;
+        if (deg != o.deg) return deg > o.deg;
+        return bid > o.bid;
+      }
+    };
+
+    for (Id seed : ungrouped_ids) {
+      if (assigned.count(seed)) {
+        continue;
+      }
+      std::vector<Id> chunk;
+      std::size_t chunk_buses = 0;
+      const long long seed_v = voltage_bucket(seed);
+
+      assigned.insert(seed);
+      chunk.push_back(seed);
+      if (is_busbar(seed)) {
+        ++chunk_buses;
+      }
+
+      std::priority_queue<FrontierCand> pq;
+      auto push_neighbors = [&](Id u) {
+        const auto ait = adj.find(u);
+        if (ait == adj.end()) {
+          return;
+        }
+        const long long u_v = voltage_bucket(u);
+        const bool u_tline =
+            (get_hint(u).electrical_role == ElectricalRole::kTransmissionLine);
+        for (const IncEdge& ie : ait->second) {
+          const Id v = ie.peer;
+          if (!ungrouped_set.count(v) || assigned.count(v)) {
+            continue;
+          }
+          const long long v_v = voltage_bucket(v);
+          const bool v_tline =
+              (get_hint(v).electrical_role == ElectricalRole::kTransmissionLine);
+          const bool same_non_zero_v = (v_v > 0 && (v_v == u_v || v_v == seed_v));
+          int score = 1;
+          if (same_non_zero_v && !u_tline && !v_tline) {
+            score = 4;
+          } else if (is_radial_leaf_role(v) && degree_of(v) <= 2) {
+            score = 3;
+          } else if (same_non_zero_v) {
+            score = 2;
+          }
+          pq.push({score, degree_of(v), v});
+        }
+      };
+      push_neighbors(seed);
+
+      while (!pq.empty()) {
+        const FrontierCand top = pq.top();
+        pq.pop();
+        if (assigned.count(top.bid)) {
+          continue;
+        }
+        const std::size_t add_bus = is_busbar(top.bid) ? 1 : 0;
+        const bool is_leaf =
+            (degree_of(top.bid) <= 2 && !is_busbar(top.bid) && top.score >= 3);
+        if (chunk.size() >= kMaxClusterNodes) {
+          break;
+        }
+        if (chunk.size() >= kTargetClusterNodes && !is_leaf) {
+          continue;
+        }
+        if (chunk_buses + add_bus > kMaxClusterBuses) {
+          continue;
+        }
+        assigned.insert(top.bid);
+        chunk.push_back(top.bid);
+        chunk_buses += add_bus;
+        push_neighbors(top.bid);
+      }
+
+      emit_cluster(std::move(chunk));
+    }
+
+    // Merge tiny orphan non-busbar clusters (<= 2 nodes) into best adjacent
+    // cluster with capacity, avoiding floating standalone tie-line fragments.
+    std::vector<std::size_t> cluster_bus_counts(clusters.size(), 0);
+    std::vector<bool> cluster_dead(clusters.size(), false);
+    for (std::size_t ci = 0; ci < clusters.size(); ++ci) {
+      std::size_t bc = 0;
+      for (Id bid : clusters[ci]) {
+        if (is_busbar(bid)) {
+          ++bc;
+        }
+      }
+      cluster_bus_counts[ci] = bc;
+    }
+
+    for (std::size_t ci = 0; ci < clusters.size(); ++ci) {
+      if (cluster_dead[ci] || cluster_bus_counts[ci] > 0 ||
+          clusters[ci].size() > 2) {
+        continue;
+      }
+      std::size_t best_target = clusters.size();
+      int best_aff = -1;
+      for (Id u : clusters[ci]) {
+        const long long u_v = voltage_bucket(u);
+        const auto ait = adj.find(u);
+        if (ait == adj.end()) {
+          continue;
+        }
+        for (const IncEdge& ie : ait->second) {
+          const auto nit = node_to_cluster.find(ie.peer);
+          if (nit == node_to_cluster.end()) {
+            continue;
+          }
+          const std::size_t cj = nit->second;
+          if (cj == ci || cluster_dead[cj]) {
+            continue;
+          }
+          if (clusters[cj].size() + clusters[ci].size() > kMaxClusterNodes) {
+            continue;
+          }
+          int aff = (voltage_bucket(ie.peer) == u_v && u_v > 0) ? 2 : 1;
+          if (get_hint(u).electrical_role != ElectricalRole::kTransmissionLine) {
+            aff += 1;
+          }
+          if (aff > best_aff ||
+              (aff == best_aff && cj < best_target)) {
+            best_aff = aff;
+            best_target = cj;
+          }
+        }
+      }
+      if (best_target < clusters.size()) {
+        for (Id u : clusters[ci]) {
+          node_to_cluster[u] = best_target;
+          clusters[best_target].push_back(u);
+        }
+        clusters[ci].clear();
+        cluster_dead[ci] = true;
+      }
+    }
+
+    std::vector<std::vector<Id>> compacted;
+    compacted.reserve(clusters.size());
+    for (auto& c_nodes : clusters) {
+      if (!c_nodes.empty()) {
+        std::sort(c_nodes.begin(), c_nodes.end());
+        compacted.push_back(std::move(c_nodes));
+      }
+    }
+    clusters = std::move(compacted);
+    node_to_cluster.clear();
+    for (std::size_t ci = 0; ci < clusters.size(); ++ci) {
+      for (Id bid : clusters[ci]) {
+        node_to_cluster[bid] = ci;
+      }
+    }
+  }
+
+  // Count cross-cluster incident edges per block in O(E).
+  std::unordered_map<Id, std::size_t> cross_deg;
+  cross_deg.reserve(movable_ids.size());
+  for (Id bid : movable_ids) {
+    const std::size_t ci = node_to_cluster.at(bid);
+    std::size_t cd = 0;
+    if (const auto ait = adj.find(bid); ait != adj.end()) {
+      for (const IncEdge& ie : ait->second) {
+        const auto pit = node_to_cluster.find(ie.peer);
+        if (pit != node_to_cluster.end() && pit->second != ci) {
+          ++cd;
+        }
+      }
+    }
+    if (cd > 0) {
+      cross_deg[bid] = cd;
+    }
+  }
+
+  std::unordered_map<Id, Rect> candidate_rects;
+  candidate_rects.reserve(blocks.size());
+  for (const auto& kv : blocks) {
+    candidate_rects.emplace(kv.first, SanitizeRect(kv.second.rect));
+  }
+  std::unordered_map<Id, Block> candidate_blocks = blocks;
+  std::unordered_map<Id, int> chosen_qts;
+
+  // L3 Intra-Region Fine Layout (bottom-up per cluster so L2 sees exact boxes).
+  const std::size_t K = clusters.size();
+  std::vector<Rect> cluster_local_bbox(K);
+  const double sub_gap = std::max(40.0, 2.0 * obs_buf + 20.0);
+
+  for (std::size_t ci = 0; ci < K; ++ci) {
+    const std::vector<Id>& c_nodes = clusters[ci];
+    std::unordered_set<Id> c_set(c_nodes.begin(), c_nodes.end());
+    std::unordered_set<Id> c_buses;
+    std::unordered_map<Id, std::vector<IncEdge>> local_adj;
+    local_adj.reserve(c_nodes.size());
+
+    for (Id bid : c_nodes) {
+      if (is_busbar(bid)) {
+        c_buses.insert(bid);
+      }
+      if (const auto ait = adj.find(bid); ait != adj.end()) {
+        std::vector<IncEdge>& out_edges = local_adj[bid];
+        for (const IncEdge& ie : ait->second) {
+          if (c_set.count(ie.peer)) {
+            out_edges.push_back(ie);
+          }
+        }
+      }
+    }
+
+    // Intra-cluster connected components.
+    std::unordered_set<Id> vis;
+    vis.reserve(c_nodes.size());
+    double cur_x = 0.0;
+    for (Id seed : c_nodes) {
+      if (!vis.insert(seed).second) {
+        continue;
+      }
+      std::vector<Id> sub_comp;
+      std::queue<Id> q;
+      q.push(seed);
+      while (!q.empty()) {
+        const Id u = q.front();
+        q.pop();
+        sub_comp.push_back(u);
+        if (const auto ait = local_adj.find(u); ait != local_adj.end()) {
+          for (const IncEdge& ie : ait->second) {
+            if (vis.insert(ie.peer).second) {
+              q.push(ie.peer);
+            }
+          }
+        }
+      }
+      std::sort(sub_comp.begin(), sub_comp.end());
+
+      bool has_sub_bus = false;
+      for (Id bid : sub_comp) {
+        if (c_buses.count(bid)) {
+          has_sub_bus = true;
+          break;
+        }
+      }
+
+      Rect sub_bbox{};
+      if (has_sub_bus) {
+        (void)LayoutSingleComponent(
+            sub_comp, c_buses, blocks, hints, local_adj, cfg, cur_x, 0.0,
+            &candidate_rects, &candidate_blocks, &chosen_qts, &sub_bbox);
+      } else {
+        const std::size_t cols = std::max<std::size_t>(
+            1, static_cast<std::size_t>(std::ceil(
+                   std::sqrt(static_cast<double>(sub_comp.size())))));
+        const double cell_gap = std::max(32.0, 2.0 * obs_buf + 16.0);
+        double sx = cur_x;
+        double sy = 0.0;
+        double row_h = 0.0;
+        std::vector<std::pair<Id, Rect>> sub_placed;
+        sub_placed.reserve(sub_comp.size());
+        for (std::size_t idx = 0; idx < sub_comp.size(); ++idx) {
+          const Id bid = sub_comp[idx];
+          const Rect& rr = candidate_rects.at(bid);
+          const double w = std::max(1.0, rr.r - rr.l);
+          const double ht = std::max(1.0, rr.b - rr.t);
+          if (idx > 0 && (idx % cols) == 0) {
+            sx = cur_x;
+            sy = SnapCoord(sy + row_h + cell_gap, grid);
+            row_h = 0.0;
+          }
+          const Rect placed_r{sx, sy, sx + w, sy + ht};
+          candidate_rects[bid] = placed_r;
+          sub_placed.emplace_back(bid, placed_r);
+          sx = SnapCoord(sx + w + cell_gap, grid);
+          row_h = std::max(row_h, ht);
+        }
+        electrical_detail::RemoveOverlapsVpsc2D(&sub_placed, hints, cfg,
+                                                /*preserve_unmoved_axes=*/false);
+        sub_bbox = sub_placed.front().second;
+        for (const auto& kv : sub_placed) {
+          candidate_rects[kv.first] = kv.second;
+          sub_bbox.l = std::min(sub_bbox.l, kv.second.l);
+          sub_bbox.t = std::min(sub_bbox.t, kv.second.t);
+          sub_bbox.r = std::max(sub_bbox.r, kv.second.r);
+          sub_bbox.b = std::max(sub_bbox.b, kv.second.b);
+        }
+      }
+
+      const double dx = SnapCoord(cur_x - sub_bbox.l, grid);
+      const double dy = SnapCoord(0.0 - sub_bbox.t, grid);
+      for (Id bid : sub_comp) {
+        Rect& r = candidate_rects[bid];
+        r.l += dx;
+        r.r += dx;
+        r.t += dy;
+        r.b += dy;
+      }
+      cur_x = SnapCoord(cur_x + (sub_bbox.r - sub_bbox.l) + sub_gap, grid);
+    }
+
+    // Reserve busbar span for cross-cluster tie lines before measuring cluster
+    // bbox, and do one quick cluster-local VPSC check if any busbar grew.
+    bool busbar_expanded = false;
+    for (Id bid : c_buses) {
+      if (!cross_deg.count(bid)) {
+        continue;
+      }
+      const BlockLayoutHint h = get_hint(bid);
+      if (!h.allow_busbar_resize) {
+        continue;
+      }
+      const int orig_qt = ((h.quarter_turns % 4) + 4) % 4;
+      const int qt = chosen_qts.count(bid) ? chosen_qts.at(bid) : orig_qt;
+      const bool vert = IsBusbarVerticalAtQt(blocks.at(bid), h, qt);
+      Rect& r = candidate_rects[bid];
+      const double cur_span = vert ? (r.b - r.t) : (r.r - r.l);
+      const double min_span = std::max(24.0, FiniteOr(h.min_busbar_span, 56.0));
+      const double pin_sp = std::max(
+          8.0, std::max(FiniteOr(h.busbar_pin_spacing, 24.0),
+                        FiniteOr(cfg.sld_busbar_pin_spacing, 24.0)));
+      const double req_span = std::max(
+          min_span, static_cast<double>(degree_of(bid) + 1) * pin_sp);
+      if (req_span > cur_span + 1.0) {
+        const double cx = 0.5 * (r.l + r.r);
+        const double cy = 0.5 * (r.t + r.b);
+        const double half_thick = 0.5 * (vert ? (r.r - r.l) : (r.b - r.t));
+        const double half_span = 0.5 * req_span;
+        if (vert) {
+          r = {cx - half_thick, cy - half_span, cx + half_thick, cy + half_span};
+        } else {
+          r = {cx - half_span, cy - half_thick, cx + half_span, cy + half_thick};
+        }
+        busbar_expanded = true;
+      }
+    }
+    if (busbar_expanded && c_nodes.size() > 1) {
+      std::vector<std::pair<Id, Rect>> c_placed;
+      c_placed.reserve(c_nodes.size());
+      for (Id bid : c_nodes) {
+        c_placed.emplace_back(bid, candidate_rects.at(bid));
+      }
+      electrical_detail::RemoveOverlapsVpsc2D(&c_placed, hints, cfg,
+                                              /*preserve_unmoved_axes=*/false);
+      for (const auto& kv : c_placed) {
+        candidate_rects[kv.first] = kv.second;
+      }
+    }
+
+    Rect cb{std::numeric_limits<double>::max(),
+            std::numeric_limits<double>::max(),
+            std::numeric_limits<double>::lowest(),
+            std::numeric_limits<double>::lowest()};
+    for (Id bid : c_nodes) {
+      const Rect& r = candidate_rects.at(bid);
+      const BlockLayoutHint h = get_hint(bid);
+      const double lp = std::max(0.0, FiniteOr(h.label_left_pad, 0.0));
+      const double rp = std::max(0.0, FiniteOr(h.label_right_pad, 0.0));
+      const double tp = std::max(0.0, FiniteOr(h.label_top_pad, 0.0));
+      const double bp = std::max(0.0, FiniteOr(h.label_bottom_pad, 0.0));
+      cb.l = std::min(cb.l, r.l - lp);
+      cb.t = std::min(cb.t, r.t - tp);
+      cb.r = std::max(cb.r, r.r + rp);
+      cb.b = std::max(cb.b, r.b + bp);
+    }
+    cluster_local_bbox[ci] = cb;
+  }
+
+  // L2 Macro Unfolding: build supernode graph and run Track B Sparse Pivot Stress.
+  std::vector<Id> super_ids;
+  super_ids.reserve(K);
+  std::unordered_map<Id, Block> super_blocks;
+  std::unordered_map<Id, BlockLayoutHint> super_hints;
+  super_blocks.reserve(K);
+  super_hints.reserve(K);
+
+  const double region_pad = std::max(36.0, 2.0 * obs_buf + 20.0);
+  for (std::size_t ci = 0; ci < K; ++ci) {
+    const Id sid = static_cast<Id>(ci + 1);
+    const Rect& cb = cluster_local_bbox[ci];
+    const double cw = std::max(40.0, cb.r - cb.l) + region_pad;
+    const double ch = std::max(40.0, cb.b - cb.t) + region_pad;
+    super_ids.push_back(sid);
+    super_blocks.emplace(
+        sid, Block{sid,
+                   {0.0, 0.0, cw, ch},
+                   {{1, 0.0, 0.5, kLeft},
+                    {2, 1.0, 0.5, kRight},
+                    {3, 0.5, 0.0, kUp},
+                    {4, 0.5, 1.0, kDown}}});
+    BlockLayoutHint sh;
+    sh.is_physical = true;
+    sh.physical_domain = LayoutPhysicalDomain::kElectrical;
+    sh.electrical_role = ElectricalRole::kAuto;
+    sh.orientation_locked = true;
+    super_hints.emplace(sid, sh);
+  }
+
+  std::vector<std::pair<std::size_t, std::size_t>> super_pairs;
+  for (Id u : movable_ids) {
+    const std::size_t cu = node_to_cluster.at(u);
+    const auto ait = adj.find(u);
+    if (ait == adj.end()) {
+      continue;
+    }
+    for (const IncEdge& ie : ait->second) {
+      const auto pit = node_to_cluster.find(ie.peer);
+      if (pit == node_to_cluster.end()) {
+        continue;
+      }
+      const std::size_t cv = pit->second;
+      if (cu < cv) {
+        super_pairs.emplace_back(cu, cv);
+      }
+    }
+  }
+  std::sort(super_pairs.begin(), super_pairs.end());
+  super_pairs.erase(std::unique(super_pairs.begin(), super_pairs.end()),
+                    super_pairs.end());
+
+  std::unordered_map<Id, Conn> super_conns;
+  std::unordered_map<Id, EdgeLayoutHint> super_edge_hints;
+  std::vector<EquipotentialNet> super_nets;
+  super_conns.reserve(super_pairs.size());
+  super_edge_hints.reserve(super_pairs.size());
+  super_nets.reserve(super_pairs.size());
+
+  for (std::size_t ei = 0; ei < super_pairs.size(); ++ei) {
+    const Id scid = static_cast<Id>(ei + 1);
+    const Id sa = static_cast<Id>(super_pairs[ei].first + 1);
+    const Id sb = static_cast<Id>(super_pairs[ei].second + 1);
+    super_conns.emplace(scid, Conn{scid, sa, 2, sb, 1});
+    super_edge_hints.emplace(
+        scid,
+        EdgeLayoutHint{0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1});
+    EquipotentialNet net;
+    net.domain = LayoutPhysicalDomain::kElectrical;
+    net.conn_ids.push_back(scid);
+    net.terminals.push_back({sa, 2});
+    net.terminals.push_back({sb, 1});
+    super_nets.push_back(std::move(net));
+  }
+
+  LayoutConfig super_cfg = cfg;
+  super_cfg.auto_rotate_physical_components = false;
+  super_cfg.component_gap = std::max(FiniteOr(cfg.component_gap, 48.0), 64.0);
+  std::vector<std::pair<Id, Rect>> super_placed;
+  electrical_detail::PlaceSparsePivotStressTrackB(
+      super_ids, super_blocks, super_conns, super_hints, super_edge_hints,
+      super_nets, super_cfg, /*locked_rects=*/{}, orig_bbox, has_orig_bbox,
+      &super_placed);
+
+  // Translate each cluster cleanly into its supernode box.
+  for (const auto& kv : super_placed) {
+    const std::size_t ci = static_cast<std::size_t>(kv.first - 1);
+    if (ci >= K) {
+      continue;
+    }
+    const Rect& sbox = kv.second;
+    const Rect& lbox = cluster_local_bbox[ci];
+    const double dx = SnapCoord(
+        0.5 * (sbox.l + sbox.r) - 0.5 * (lbox.l + lbox.r), grid);
+    const double dy = SnapCoord(
+        0.5 * (sbox.t + sbox.b) - 0.5 * (lbox.t + lbox.b), grid);
+    if (!std::isfinite(dx) || !std::isfinite(dy)) {
+      continue;
+    }
+    for (Id bid : clusters[ci]) {
+      Rect& r = candidate_rects[bid];
+      r.l += dx;
+      r.r += dx;
+      r.t += dy;
+      r.b += dy;
+    }
+  }
+
+  // Re-project pins on cross-cluster busbars using global peer positions
+  // without expanding into neighboring regions.
+  std::vector<Id> cross_buses;
+  for (Id bid : busbar_set) {
+    if (cross_deg.count(bid)) {
+      cross_buses.push_back(bid);
+    }
+  }
+  std::sort(cross_buses.begin(), cross_buses.end());
+  for (Id bid : cross_buses) {
+    const BlockLayoutHint h = get_hint(bid);
+    const int orig_qt = ((h.quarter_turns % 4) + 4) % 4;
+    const int qt = chosen_qts.count(bid) ? chosen_qts.at(bid) : orig_qt;
+    Rect br = candidate_rects.at(bid);
+    std::vector<Pin> updated_pins;
+    SolveBusbarResizingAndPins(bid, qt, blocks, hints, adj, candidate_rects,
+                               candidate_blocks, cfg, &br, &updated_pins,
+                               /*allow_expand_override=*/false);
+    candidate_rects[bid] = br;
+    candidate_blocks[bid].pins = std::move(updated_pins);
+  }
+
+  std::vector<std::pair<Id, Rect>> placed;
+  placed.reserve(movable_ids.size());
+  for (Id bid : movable_ids) {
+    placed.emplace_back(bid, candidate_rects.at(bid));
+  }
+
+  // Global O(N) overlap guard via SpatialGridIndex; only invoke VPSC if needed.
+  const double check_pad = std::max(1.0, obs_buf);
+  SpatialGridIndex check_idx(256.0);
+  for (const auto& kv : placed) {
+    check_idx.Insert(kv.first, kv.second);
+  }
+  bool any_global_overlap = false;
+  for (const auto& kv : placed) {
+    const Rect& ra = kv.second;
+    const Rect qa = ra.Pad(check_pad);
+    for (Id peer : check_idx.Query(qa)) {
+      if (peer <= kv.first) {
+        continue;
+      }
+      const Rect& rb = candidate_rects.at(peer);
+      if (ra.r + 1.0 > rb.l && ra.l - 1.0 < rb.r &&
+          ra.b + 1.0 > rb.t && ra.t - 1.0 < rb.b) {
+        any_global_overlap = true;
+        break;
+      }
+    }
+    if (any_global_overlap) {
+      break;
+    }
+  }
+  if (any_global_overlap) {
+    electrical_detail::RemoveOverlapsVpsc2D(&placed, hints, cfg,
+                                            /*preserve_unmoved_axes=*/false);
+    for (const auto& kv : placed) {
+      candidate_rects[kv.first] = kv.second;
+    }
+    for (Id bid : cross_buses) {
+      const BlockLayoutHint h = get_hint(bid);
+      const int orig_qt = ((h.quarter_turns % 4) + 4) % 4;
+      const int qt = chosen_qts.count(bid) ? chosen_qts.at(bid) : orig_qt;
+      Rect br = candidate_rects.at(bid);
+      std::vector<Pin> updated_pins;
+      SolveBusbarResizingAndPins(bid, qt, blocks, hints, adj, candidate_rects,
+                                 candidate_blocks, cfg, &br, &updated_pins,
+                                 /*allow_expand_override=*/false);
+      candidate_rects[bid] = br;
+      candidate_blocks[bid].pins = std::move(updated_pins);
+    }
+  }
+
+  if (has_orig_bbox && !placed.empty()) {
+    Rect new_bbox = placed.front().second;
+    for (const auto& kv : placed) {
+      new_bbox.l = std::min(new_bbox.l, kv.second.l);
+      new_bbox.t = std::min(new_bbox.t, kv.second.t);
+      new_bbox.r = std::max(new_bbox.r, kv.second.r);
+      new_bbox.b = std::max(new_bbox.b, kv.second.b);
+    }
+    const double dx = SnapCoord(
+        0.5 * (orig_bbox.l + orig_bbox.r) - 0.5 * (new_bbox.l + new_bbox.r),
+        grid);
+    const double dy = SnapCoord(
+        0.5 * (orig_bbox.t + orig_bbox.b) - 0.5 * (new_bbox.t + new_bbox.b),
+        grid);
+    if (std::isfinite(dx) && std::isfinite(dy)) {
+      for (auto& kv : placed) {
+        kv.second.l += dx;
+        kv.second.r += dx;
+        kv.second.t += dy;
+        kv.second.b += dy;
+        candidate_rects[kv.first] = kv.second;
+      }
+    }
+  }
+
+  if (!locked_rects.empty()) {
+    (void)ResolvePartialLayoutAgainstFixedObstacles(&placed, nullptr,
+                                                    locked_rects, cfg);
+    for (const auto& kv : placed) {
+      candidate_rects[kv.first] = kv.second;
+    }
+  }
+
+  for (Id bid : movable_ids) {
+    const BlockLayoutHint h = get_hint(bid);
+    const int orig_qt = ((h.quarter_turns % 4) + 4) % 4;
+    const auto qit = chosen_qts.find(bid);
+    const int new_qt = (qit != chosen_qts.end()) ? qit->second : orig_qt;
+    const bool is_bus = (busbar_set.count(bid) != 0);
+    if (new_qt != orig_qt) {
+      result_out->block_quarter_turns.emplace_back(bid, new_qt);
+    }
+    if (is_bus || new_qt != orig_qt) {
+      result_out->block_updated_pins.emplace_back(
+          bid, candidate_blocks.at(bid).pins);
+    }
+  }
+
+  *placed_blocks_out = std::move(placed);
+  *final_rects_out = std::move(candidate_rects);
+  *working_blocks_out = std::move(candidate_blocks);
+  return true;
+}
+
 }  // namespace
 
 bool TryPlaceBusbarSldTrackC(
@@ -3120,11 +3897,13 @@ bool TryPlaceBusbarSldTrackC(
       busbar_set.insert(bid);
     }
   }
-  if (busbar_set.empty() ||
-      busbar_set.size() > cfg.sld_exact_grid_max_buses ||
-      movable_ids.size() > kTrackCExactGridMaxNodes) {
+  if (busbar_set.empty()) {
     return false;
   }
+
+  const bool use_mode3 =
+      (busbar_set.size() > cfg.sld_exact_grid_max_buses) ||
+      (movable_ids.size() > kTrackCExactGridMaxNodes);
 
   // Build undirected adjacency over movable blocks.
   std::unordered_map<Id, std::vector<IncEdge>> adj;
@@ -3147,6 +3926,13 @@ bool TryPlaceBusbarSldTrackC(
     }
     adj[c.src].push_back({cid, c.dst, c.sp, c.dp, ph});
     adj[c.dst].push_back({cid, c.src, c.dp, c.sp, ph});
+  }
+
+  if (use_mode3) {
+    return LayoutProvincialGridMode3(
+        movable_ids, busbar_set, blocks, conns, hints, edge_hints, adj, cfg,
+        locked_rects, orig_bbox, has_orig_bbox, placed_blocks_out,
+        final_rects_out, working_blocks_out, result_out);
   }
 
   // Partition movable_ids into connected components.

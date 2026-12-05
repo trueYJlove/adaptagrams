@@ -5071,6 +5071,20 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
                                    preserve_unmoved_axes);
 }
 
+void PlaceSparsePivotStressTrackB(
+    const std::vector<Id>& movable_ids,
+    const std::unordered_map<Id, Block>& blocks,
+    const std::unordered_map<Id, Conn>& conns,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
+    const std::vector<EquipotentialNet>& nets, const LayoutConfig& cfg,
+    const std::vector<Rect>& locked_rects, Rect orig_bbox, bool has_orig_bbox,
+    std::vector<std::pair<Id, Rect>>* placed_blocks_out) {
+  localroute::PlaceSparsePivotStressTrackB(
+      movable_ids, blocks, conns, hints, edge_hints, nets, cfg, locked_rects,
+      orig_bbox, has_orig_bbox, placed_blocks_out);
+}
+
 }  // namespace electrical_detail
 
 }  // namespace localroute
