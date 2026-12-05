@@ -4099,6 +4099,169 @@ int main(int argc, char* argv[]) {
                   pc->conn_count() == 3,
               "Dynamic wiring onto vertical busbar must succeed");
 
+      // P1 #4: Opposite-side same-coordinate busbar wiring (x=30.0 top vs bottom).
+      const localroute::Id top_load_id = pc->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*load_desc), QPointF(30.0, -70.0));
+      pc->StepSmokeSelectBlocks({top_load_id});
+      QApplication::sendEvent(pc, &rot_ev);
+      QApplication::sendEvent(pc, &rot_ev);
+      QApplication::processEvents();
+      const localroute::Block& top_load_blk = pc->router_view().block(top_load_id);
+      const localroute::Point top_load_pin =
+          canvas_geometry::PinPos(top_load_blk, top_load_blk.pins.front().id);
+      const QPointF opp_bus_drop(30.0, 0.0);
+      pc->StepSmokeMousePress(QPointF(top_load_pin.x, top_load_pin.y),
+                              Qt::LeftButton);
+      pc->StepSmokeMouseMove(opp_bus_drop);
+      pc->StepSmokeMouseRelease(opp_bus_drop, Qt::LeftButton);
+      QApplication::processEvents();
+      require(pc->router_view().block(bus_id).pins.size() == 3 &&
+                  pc->conn_count() == 4,
+              "Opposite-side same-X busbar wire must dynamically create a 3rd pin instead of hijacking bottom pin");
+      const localroute::Pin& opp_pin = pc->router_view().block(bus_id).pins[2];
+      require((opp_pin.dirs & localroute::kUp) != 0 &&
+                  std::abs(opp_pin.y - 0.0) < 1e-6 &&
+                  std::abs(canvas_geometry::PinPos(pc->router_view().block(bus_id),
+                                                   opp_pin.id)
+                               .x -
+                           30.0) < 1e-6,
+              "Opposite-side dynamic busbar pin must exit Up at x=30");
+
+      // P1 #5: Delete wire attached to a far-right temporary busbar pin ->
+      // orphaned pin must be atomically pruned, allowing shrink past its old X,
+      // and Undo() must restore both wire & pin cleanly.
+      const localroute::Id tmp_load = pc->AddBlockFromTemplate(
+          MakeTemplateFromDescriptor(*load_desc), QPointF(120.0, 70.0));
+      const localroute::Point tmp_pin = canvas_geometry::PinPos(
+          pc->router_view().block(tmp_load),
+          pc->router_view().block(tmp_load).pins.front().id);
+      pc->StepSmokeMousePress(QPointF(tmp_pin.x, tmp_pin.y), Qt::LeftButton);
+      pc->StepSmokeMouseMove(QPointF(120.0, 0.0));
+      pc->StepSmokeMouseRelease(QPointF(120.0, 0.0), Qt::LeftButton);
+      QApplication::processEvents();
+      require(pc->router_view().block(bus_id).pins.size() == 4 &&
+                  pc->conn_count() == 5,
+              "Temporary busbar wire must create 4th pin at x=120");
+      localroute::Id tmp_conn_id = 0;
+      for (localroute::Id cid : pc->router_view().adjacent_conns(tmp_load)) {
+        tmp_conn_id = cid;
+      }
+      require(tmp_conn_id != 0, "Missing temporary busbar conn id");
+
+      // Also test kReattachEndpoint on this temporary wire: drag busbar end from x=120 to x=110.
+      pc->StepSmokeSelectConns({tmp_conn_id});
+      const localroute::Route& tmp_route = pc->router_view().route(tmp_conn_id);
+      const QPointF tmp_bus_end(tmp_route.points.back().x,
+                                tmp_route.points.back().y);
+      pc->StepSmokeMousePress(tmp_bus_end, Qt::LeftButton);
+      pc->StepSmokeMouseMove(QPointF(110.0, 0.0));
+      pc->StepSmokeMouseRelease(QPointF(110.0, 0.0), Qt::LeftButton);
+      QApplication::processEvents();
+      require(pc->router_view().block(bus_id).pins.size() == 4,
+              "Reattaching wire to another busbar spot must prune old pin & add new one");
+      localroute::Id reattached_conn_id = 0;
+      for (localroute::Id cid : pc->router_view().adjacent_conns(tmp_load)) {
+        reattached_conn_id = cid;
+      }
+      require(reattached_conn_id != 0 &&
+                  std::abs(canvas_geometry::PinPos(
+                               pc->router_view().block(bus_id),
+                               pc->router_view().block(bus_id).pins.back().id)
+                               .x -
+                           110.0) < 1e-6,
+              "Reattached busbar pin must land at x=110");
+
+      // Delete temporary wire -> pin at x=110 must be pruned immediately.
+      pc->StepSmokeSelectConns({reattached_conn_id});
+      QKeyEvent del_ev(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+      QApplication::sendEvent(pc, &del_ev);
+      QApplication::processEvents();
+      require(pc->router_view().block(bus_id).pins.size() == 3 &&
+                  pc->conn_count() == 4,
+              "Deleting busbar wire must atomically prune orphaned dynamic pin");
+
+      // Verify single-end shrink now passes x=110 down to x=95 and leaves left edge invariant!
+      pc->StepSmokeSelectBlocks({bus_id});
+      QApplication::processEvents();
+      const localroute::Rect pre_shrink = pc->router_view().block(bus_id).rect;
+      pc->StepSmokeMousePress(
+          QPointF(pre_shrink.r, (pre_shrink.t + pre_shrink.b) * 0.5),
+          Qt::LeftButton);
+      pc->StepSmokeMouseMove(QPointF(95.0, 0.0));
+      pc->StepSmokeMouseRelease(QPointF(95.0, 0.0), Qt::LeftButton);
+      QApplication::processEvents();
+      const localroute::Rect shrunk = pc->router_view().block(bus_id).rect;
+      require(std::abs(shrunk.r - 95.0) < 1e-6 &&
+                  std::abs(shrunk.l - pre_shrink.l) < 1e-6,
+              "After pruning x=110 pin, busbar must shrink to x=95 with anchored left end");
+      // Shrink past existing x=30 pin down to x=10 -> must clamp at x=34 without moving left end!
+      pc->StepSmokeMousePress(
+          QPointF(shrunk.r, (shrunk.t + shrunk.b) * 0.5), Qt::LeftButton);
+      pc->StepSmokeMouseMove(QPointF(10.0, 0.0));
+      pc->StepSmokeMouseRelease(QPointF(10.0, 0.0), Qt::LeftButton);
+      QApplication::processEvents();
+      const localroute::Rect clamped_shrink = pc->router_view().block(bus_id).rect;
+      require(clamped_shrink.r >= 34.0 - 1e-6 &&
+                  std::abs(clamped_shrink.l - shrunk.l) < 1e-6,
+              "Pin-clamped shrink must not disturb anchored opposite end");
+      require(pc->Undo(), "Undo clamped shrink must succeed");
+      require(pc->Undo(), "Undo shrink past x=110 must succeed");
+      require(pc->Undo(), "Undo delete wire must restore both wire & orphaned busbar pin");
+      require(pc->router_view().block(bus_id).pins.size() == 4 &&
+                  pc->conn_count() == 5,
+              "Undo Delete wire must restore both connection and busbar pin");
+
+      // Ctrl center resize on busbar must preserve midpoint symmetrically!
+      pc->StepSmokeSelectBlocks({bus_id});
+      QApplication::processEvents();
+      const localroute::Rect c_before = pc->router_view().block(bus_id).rect;
+      const double mid_before = (c_before.l + c_before.r) * 0.5;
+      pc->StepSmokeMousePress(
+          QPointF(c_before.r, (c_before.t + c_before.b) * 0.5), Qt::LeftButton,
+          Qt::ControlModifier);
+      pc->StepSmokeMouseMove(QPointF(c_before.r + 25.0, 0.0),
+                             Qt::ControlModifier);
+      pc->StepSmokeMouseRelease(QPointF(c_before.r + 25.0, 0.0), Qt::LeftButton,
+                                Qt::ControlModifier);
+      QApplication::processEvents();
+      const localroute::Rect c_after = pc->router_view().block(bus_id).rect;
+      const double mid_after = (c_after.l + c_after.r) * 0.5;
+      require(std::abs(mid_after - mid_before) < 1e-6 &&
+                  (c_after.r - c_after.l) > (c_before.r - c_before.l) + 40.0,
+              "Ctrl center busbar resize must preserve midpoint symmetrically");
+      require(pc->Undo(), "Undo Ctrl center resize must succeed");
+
+      // Remove temporary wire first, then temporary load block, so both orphan
+      // port pruning and clean showcase scene are verified.
+      pc->StepSmokeSelectConns({reattached_conn_id});
+      QApplication::sendEvent(pc, &del_ev);
+      QApplication::processEvents();
+      require(pc->router_view().block(bus_id).pins.size() == 3 &&
+                  pc->conn_count() == 4,
+              "Removing temporary wire must prune its orphaned busbar pin");
+      pc->StepSmokeSelectBlocks({tmp_load});
+      QApplication::sendEvent(pc, &del_ev);
+      QApplication::processEvents();
+      require(pc->router_view().block(bus_id).pins.size() == 3 &&
+                  pc->conn_count() == 4,
+              "Removing temporary load block leaves clean 3-pin busbar");
+
+      // Rotate & flip wired busbar (4 turns + flip + unflip) keeping pins & valid routes.
+      pc->StepSmokeSelectBlocks({bus_id});
+      for (int turn = 0; turn < 4; ++turn) {
+        QApplication::sendEvent(pc, &rot_ev);
+        QApplication::processEvents();
+        require(pc->router_view().block(bus_id).pins.size() == 3,
+                "90-deg Busbar rotation must preserve attached pins");
+      }
+      QKeyEvent flip_ev(QEvent::KeyPress, Qt::Key_I, Qt::ControlModifier);
+      QApplication::sendEvent(pc, &flip_ev);
+      QApplication::processEvents();
+      require(pc->router_view().block(bus_id).pins.size() == 3,
+              "Horizontal flip on Busbar must preserve pins");
+      QApplication::sendEvent(pc, &flip_ev);
+      QApplication::processEvents();
+
       if (!capture_dir.isEmpty()) {
         pc->StepSmokeSelectBlocks({bus_id});
         pc->FitAll();

@@ -169,8 +169,22 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing) {
   }
 
   std::vector<std::pair<localroute::Id, localroute::Id>> cleanup_nets;
+  std::vector<std::pair<localroute::Id, localroute::Id>> busbar_pin_candidates;
   for (const localroute::Conn& c : cmd.conns) {
     cleanup_nets.emplace_back(c.src, c.sp);
+    if (deleted_blocks.count(c.src) == 0 && IsBusbarBlock(c.src)) {
+      busbar_pin_candidates.emplace_back(c.src, c.sp);
+    }
+    if (deleted_blocks.count(c.dst) == 0 && IsBusbarBlock(c.dst)) {
+      busbar_pin_candidates.emplace_back(c.dst, c.dp);
+    }
+  }
+  for (const CanvasDanglingSignal& d : cmd.removed_dangling_signals) {
+    if (!d.is_branch_anchor &&
+        deleted_blocks.count(d.attached_block_id) == 0 &&
+        IsBusbarBlock(d.attached_block_id)) {
+      busbar_pin_candidates.emplace_back(d.attached_block_id, d.attached_pin_id);
+    }
   }
 
   QElapsedTimer timer;
@@ -198,10 +212,21 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing) {
   route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
   RecordRouteSample(route_time_ms_);
   const bool deleted_blocks_any = !cmd.blocks.empty();
-  if (!cmd.blocks.empty() || !cmd.conns.empty() ||
+  const bool has_delete_payload =
+      !cmd.blocks.empty() || !cmd.conns.empty() ||
       !cmd.dangling_signals.empty() || !cmd.removed_dangling_signals.empty() ||
-      !cmd.before_annotations.empty()) {
-    PushEditPayload(std::move(cmd), QStringLiteral("Delete Selection"));
+      !cmd.before_annotations.empty();
+  if (has_delete_payload) {
+    if (!busbar_pin_candidates.empty()) {
+      undo_stack_->beginMacro(QStringLiteral("Delete Selection"));
+      PushEditPayload(std::move(cmd), QStringLiteral("Delete Selection"));
+      PruneOrphanBusbarPins(busbar_pin_candidates, true);
+      undo_stack_->endMacro();
+    } else {
+      PushEditPayload(std::move(cmd), QStringLiteral("Delete Selection"));
+    }
+  } else if (!busbar_pin_candidates.empty()) {
+    PruneOrphanBusbarPins(busbar_pin_candidates, false);
   }
   RefreshAfterIncrementalEdit();
   if (deleted_blocks_any) {
@@ -216,9 +241,13 @@ void CanvasWidget::ClearBlockWires(localroute::Id block_id) {
   if (conns.empty()) return;
   EditPayload cmd;
   cmd.kind = EditPayload::Kind::kDeleteItems;
+  std::vector<std::pair<localroute::Id, localroute::Id>> busbar_pin_candidates;
   for (localroute::Id cid : conns) {
     if (view.all_conns().count(cid)) {
-      cmd.conns.push_back(view.all_conns().at(cid));
+      const auto& c = view.all_conns().at(cid);
+      cmd.conns.push_back(c);
+      if (IsBusbarBlock(c.src)) busbar_pin_candidates.emplace_back(c.src, c.sp);
+      if (IsBusbarBlock(c.dst)) busbar_pin_candidates.emplace_back(c.dst, c.dp);
       if (const CanvasSignalState* visual = canvas_model_.FindSignal(cid)) {
         cmd.signal_visuals.emplace_back(cid, *visual);
       }
@@ -234,7 +263,14 @@ void CanvasWidget::ClearBlockWires(localroute::Id block_id) {
   for (localroute::Id cid : conns) RemoveConnectorIncremental(cid);
   route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
   RecordRouteSample(route_time_ms_);
-  PushEditPayload(std::move(cmd), QStringLiteral("Clear Block Wires"));
+  if (!busbar_pin_candidates.empty()) {
+    undo_stack_->beginMacro(QStringLiteral("Clear Block Wires"));
+    PushEditPayload(std::move(cmd), QStringLiteral("Clear Block Wires"));
+    PruneOrphanBusbarPins(busbar_pin_candidates, true);
+    undo_stack_->endMacro();
+  } else {
+    PushEditPayload(std::move(cmd), QStringLiteral("Clear Block Wires"));
+  }
   RefreshAfterIncrementalEdit();
 }
 

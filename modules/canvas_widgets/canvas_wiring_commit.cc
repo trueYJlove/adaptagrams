@@ -38,6 +38,7 @@ void CanvasWidget::CommitActiveDrag() {
       drag_kind_ = DragKind::kNone;
       wire_src_ = PinHit{};
       hover_pin_ = PinHit{};
+      hover_busbar_target_ = BusbarAttachTarget{};
       setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
       update();
       return;

@@ -547,6 +547,8 @@ class CanvasWidget : public QWidget {
   bool HitTestMultiInputDynamicEdge(const QPointF& screen_pos,
                                     localroute::Id* out_block_id) const;
   bool IsBusbarBlock(localroute::Id block_id) const;
+  bool ShouldSkipOppositeBusbarPin(const PinHit& wire_src,
+                                   const PinHit& target) const;
   BusbarAttachTarget HitTestBusbarAttachTarget(const QPointF& screen_pos,
                                                const PinHit& wire_src) const;
   localroute::Id HitTestAreaGrip(const QPointF& screen_pos,
@@ -573,6 +575,11 @@ class CanvasWidget : public QWidget {
   bool ArePinsCompatible(const PinHit& a, const PinHit& b) const;
   std::vector<PinHit> CollectCompatiblePortTargets(const PinHit& source) const;
   BranchTargetHit FindBranchWireTarget(const QPointF& screen_pos) const;
+  localroute::Id CreateDynamicBusbarPin(const BusbarAttachTarget& target,
+                                        bool push_undo_cmd);
+  void PruneOrphanBusbarPins(
+      const std::vector<std::pair<localroute::Id, localroute::Id>>& candidates,
+      bool push_undo_cmds);
   localroute::Id ConnectPinToBusbarDynamicPort(localroute::Id src_block,
                                                localroute::Id src_pin,
                                                const BusbarAttachTarget& target);

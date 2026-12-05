@@ -758,6 +758,42 @@ bool CanvasWidget::IsBusbarBlock(localroute::Id block_id) const {
                  vis->kind == BlockKind::kBusbar);
 }
 
+bool CanvasWidget::ShouldSkipOppositeBusbarPin(const PinHit& wire_src,
+                                               const PinHit& target) const {
+  if (!wire_src.valid || !target.valid || !IsBusbarBlock(target.block_id)) {
+    return false;
+  }
+  const auto& all_blocks = ActiveView().all_blocks();
+  const auto bit = all_blocks.find(target.block_id);
+  if (bit == all_blocks.end()) {
+    return false;
+  }
+  const localroute::Block& blk = bit->second;
+  const localroute::Pin* hit_pin = nullptr;
+  for (const localroute::Pin& p : blk.pins) {
+    if (p.id == target.pin_id) {
+      hit_pin = &p;
+      break;
+    }
+  }
+  if (!hit_pin) {
+    return false;
+  }
+  const double cx = (blk.rect.l + blk.rect.r) * 0.5;
+  const double cy = (blk.rect.t + blk.rect.b) * 0.5;
+  const double w = blk.rect.r - blk.rect.l;
+  const double h = blk.rect.b - blk.rect.t;
+  auto expected_dir = localroute::kUp;
+  if (w >= h) {
+    expected_dir =
+        (wire_src.world_pos.y <= cy) ? localroute::kUp : localroute::kDown;
+  } else {
+    expected_dir =
+        (wire_src.world_pos.x <= cx) ? localroute::kLeft : localroute::kRight;
+  }
+  return (hit_pin->dirs & expected_dir) == 0;
+}
+
 CanvasWidget::BusbarAttachTarget CanvasWidget::HitTestBusbarAttachTarget(
     const QPointF& screen_pos, const PinHit& wire_src) const {
   BusbarAttachTarget out;

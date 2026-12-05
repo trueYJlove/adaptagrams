@@ -317,7 +317,7 @@ QJsonObject ModelSerializer::ToJson(const SerializedProject& project) {
         vo.insert(QStringLiteral("bus_compact_notation"),
                   vis->bus_compact_notation);
         if (std::isfinite(vis->voltage_level_kv) &&
-            vis->voltage_level_kv != 0.0) {
+            vis->voltage_level_kv > 0.0) {
           vo.insert(QStringLiteral("voltage_level_kv"),
                     vis->voltage_level_kv);
         }
@@ -583,10 +583,11 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
             vo.value(QStringLiteral("voltage_level_kv")).toDouble(0.0);
         vis.voltage_level_kv =
             (std::isfinite(v_kv) && v_kv >= 0.0) ? v_kv : 0.0;
+        constexpr double kMaxSafeJsonInt = 9007199254740991.0;
         const double sg =
             vo.value(QStringLiteral("substation_group_id")).toDouble(0.0);
         vis.substation_group_id =
-            (std::isfinite(sg) && sg >= 0.0)
+            (std::isfinite(sg) && sg >= 0.0 && sg <= kMaxSafeJsonInt)
                 ? static_cast<localroute::Id>(sg)
                 : 0;
         vis.busbar_auto_resize =

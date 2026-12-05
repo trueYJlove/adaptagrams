@@ -179,14 +179,20 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
   if (drag_kind_ == DragKind::kWiring) {
     drag_kind_ = DragKind::kNone;
     setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
-    const PinHit target = hover_pin_;
+    PinHit target = hover_pin_;
     const BranchTargetHit branch_hit = hover_branch_target_;
-    const BusbarAttachTarget busbar_hit = hover_busbar_target_;
+    BusbarAttachTarget busbar_hit = hover_busbar_target_;
     const localroute::Id dyn_bid = dynamic_plus_block_id_;
     hover_pin_ = PinHit{};
     hover_branch_target_ = BranchTargetHit{};
     hover_busbar_target_ = BusbarAttachTarget{};
     dynamic_plus_block_id_ = 0;
+    if (ShouldSkipOppositeBusbarPin(wire_src_, target)) {
+      target = PinHit{};
+      if (!busbar_hit.valid) {
+        busbar_hit = HitTestBusbarAttachTarget(event->pos(), wire_src_);
+      }
+    }
 
     if (wire_src_.valid && wire_src_.pin_id == 0) {
       // Deferred new left input port drag-out from '+' glyph.

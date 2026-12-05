@@ -20,7 +20,8 @@ using namespace canvas_geometry;
 namespace canvas_render_internal {
 
 void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
-                    const CanvasBlockState* visual, const ThemeConfig& theme) {
+                    const CanvasBlockState* visual, const ThemeConfig& theme,
+                    bool halo_stroke_only) {
   switch (shape) {
     case BlockShape::kPill: {
       const double rad = std::min(rect.height(), rect.width()) * 0.5;
@@ -75,7 +76,8 @@ void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
       break;
     }
     case BlockShape::kBusbar:
-      canvas::render::DrawBusbarShape(*painter, rect, visual, theme);
+      canvas::render::DrawBusbarShape(*painter, rect, visual, theme,
+                                      halo_stroke_only);
       break;
     case BlockShape::kModelReference: {
       painter->drawRect(rect);
@@ -121,7 +123,12 @@ void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
 
 void DrawOrientedBlockShape(QPainter* painter, BlockShape shape,
                             const QRectF& rect, const CanvasBlockState* visual,
-                            bool crisp_1px, const ThemeConfig& theme) {
+                            bool crisp_1px, const ThemeConfig& theme,
+                            bool halo_stroke_only) {
+  if (shape == BlockShape::kBusbar) {
+    DrawBlockShape(painter, shape, rect, visual, theme, halo_stroke_only);
+    return;
+  }
   const int turns = visual ? (visual->quarter_turns % 4 + 4) % 4 : 0;
   const bool flipped = visual && visual->flipped;
   if (turns == 0 && !flipped) {
@@ -131,7 +138,7 @@ void DrawOrientedBlockShape(QPainter* painter, BlockShape shape,
          shape != BlockShape::kNarrowBar && shape != BlockShape::kBusbar)
             ? CrispRect(rect)
             : rect;
-    DrawBlockShape(painter, shape, target, visual, theme);
+    DrawBlockShape(painter, shape, target, visual, theme, halo_stroke_only);
     return;
   }
   painter->save();
@@ -145,7 +152,7 @@ void DrawOrientedBlockShape(QPainter* painter, BlockShape shape,
   const double local_h = odd_turn ? rect.width() : rect.height();
   DrawBlockShape(painter, shape,
                  QRectF(-local_w * 0.5, -local_h * 0.5, local_w, local_h),
-                 visual, theme);
+                 visual, theme, halo_stroke_only);
   painter->restore();
 }
 
@@ -410,15 +417,36 @@ void CanvasWidget::DrawTraceModeOverlay(QPainter* painter,
       const CanvasBlockState* visual = canvas_model_.FindBlock(bid);
       const BlockShape shape =
           visual ? visual->shape : BlockShape::kStandardRect;
+      const bool borderless_power =
+          visual && canvas::render::IsBorderlessPowerGridSymbol(visual->type_id);
       painter->setPen(QPen(TokenColor(theme_config_.trace_path), 4.0 * inv_zoom));
       painter->setBrush(Qt::NoBrush);
-      DrawOrientedBlockShape(painter, shape, r.adjusted(-2.0, -2.0, 2.0, 2.0),
-                             visual, false, theme_config_);
-      painter->setPen(QPen(TokenColor(theme_config_.block_border), bw));
-      painter->setBrush(visual && visual->fill_color != 0
-                            ? QBrush(TokenColor(visual->fill_color))
-                            : QBrush(TokenColor(theme_config_.block_fill)));
-      DrawOrientedBlockShape(painter, shape, r, visual, false, theme_config_);
+      if (borderless_power) {
+        painter->drawRoundedRect(r.adjusted(-2.0, -2.0, 2.0, 2.0), 4.0, 4.0);
+        const QColor sym_fg =
+            (visual->foreground_color != 0)
+                ? TokenColor(visual->foreground_color)
+                : canvas_render_internal::DomainColor(
+                      visual->domain, physical_domains_color_enabled_,
+                      theme_config_);
+        const QFont body_font(
+            !visual->font_family.empty()
+                ? QString::fromUtf8(visual->font_family.c_str())
+                : QStringLiteral("Arial"),
+            visual->font_size > 0 ? visual->font_size : 10);
+        canvas::render::DrawBlockVectorSymbol(*painter, *visual, r, sym_fg,
+                                              body_font, false, theme_config_);
+      } else {
+        DrawOrientedBlockShape(painter, shape,
+                               r.adjusted(-2.0, -2.0, 2.0, 2.0), visual, false,
+                               theme_config_, true);
+        painter->setPen(QPen(TokenColor(theme_config_.block_border), bw));
+        painter->setBrush(visual && visual->fill_color != 0
+                              ? QBrush(TokenColor(visual->fill_color))
+                              : QBrush(TokenColor(theme_config_.block_fill)));
+        DrawOrientedBlockShape(painter, shape, r, visual, false, theme_config_,
+                               false);
+      }
       if (visual && !visual->name.empty() &&
           zoom_ * 10.0 >= theme_config_.text_lod_screen_px) {
         painter->setPen(TokenColor(theme_config_.block_border));

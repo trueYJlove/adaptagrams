@@ -133,13 +133,14 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     const QRectF rect(block.rect.l, block.rect.t, block.rect.r - block.rect.l,
                       block.rect.b - block.rect.t);
 
-    QColor fg = visual && visual->foreground_color != 0
-                    ? TokenColor(visual->foreground_color)
-                    : (is_obstacle ? QColor(180, 95, 40)
-                                   : TokenColor(theme_config_.block_border));
-    if (compilation_visual_preview_enabled_ && physical_domains_color_enabled_ &&
-        visual && visual->domain != PhysicalDomain::kNone) {
+    QColor fg = TokenColor(theme_config_.block_border);
+    if (visual && visual->foreground_color != 0) {
+      fg = TokenColor(visual->foreground_color);
+    } else if (physical_domains_color_enabled_ && visual &&
+               visual->domain != PhysicalDomain::kNone) {
       fg = DomainColor(visual->domain, true, theme_config_);
+    } else if (is_obstacle) {
+      fg = QColor(180, 95, 40);
     }
     QPen border_pen(fg, border_width);
     border_pen.setJoinStyle(Qt::MiterJoin);
@@ -149,10 +150,18 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
             : (is_obstacle ? obs_brush : block_brush);
 
     if (mid_detail) {
-      painter->setRenderHint(QPainter::Antialiasing, false);
-      painter->setPen(border_pen);
-      painter->setBrush(fill_brush);
-      DrawOrientedBlockShape(painter, shape, rect, visual, false, theme_config_);
+      painter->setRenderHint(QPainter::Antialiasing, borderless_power);
+      if (borderless_power) {
+        const QFont mid_font(QStringLiteral("Arial"), 8);
+        canvas::render::DrawBlockVectorSymbol(*painter, *visual, rect, fg,
+                                              mid_font, is_obstacle,
+                                              theme_config_);
+      } else {
+        painter->setPen(border_pen);
+        painter->setBrush(fill_brush);
+        DrawOrientedBlockShape(painter, shape, rect, visual, false,
+                               theme_config_);
+      }
       painter->restore();
       continue;
     }
@@ -167,10 +176,9 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     const bool is_phys_block =
         visual && (visual->domain != PhysicalDomain::kNone ||
                    visual->kind == BlockKind::kPhysicalComponent || is_busbar);
-    const bool physical_domain =
-        compilation_visual_preview_enabled_ && is_phys_block;
     const bool multi_domain =
-        physical_domain && physical_domains_color_enabled_ &&
+        is_phys_block && physical_domains_color_enabled_ &&
+        !(visual && visual->foreground_color != 0) &&
         visual->domain != PhysicalDomain::kNone &&
         visual->secondary_domain != PhysicalDomain::kNone &&
         visual->secondary_domain != visual->domain;
@@ -297,68 +305,6 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       painter->setBrush(fill_brush);
       DrawOrientedBlockShape(painter, shape, rect, visual, crisp_1px,
                              theme_config_);
-    }
-
-    // 3b) Physical conserving ports: hollow square □ on unconnected non-busbar
-    //     ports; solid node dot + stem on connected busbar intersections.
-    if (is_phys_block) {
-      painter->setRenderHint(QPainter::Antialiasing, is_busbar);
-      const double half = 3.0 * chev_scale;
-      for (const localroute::Pin& pin : block.pins) {
-        const bool connected =
-            connected_pins &&
-            std::find(connected_pins->begin(), connected_pins->end(), pin.id) !=
-                connected_pins->end();
-        const localroute::Point point = PinPos(block, pin.id);
-        const bool hot =
-            (hover_pin_.valid && hover_pin_.block_id == id &&
-             hover_pin_.pin_id == pin.id) ||
-            ((drag_kind_ == DragKind::kWiring || click_connect_active_) &&
-             wire_src_.block_id == id && wire_src_.pin_id == pin.id);
-        if (is_busbar) {
-          if (connected) {
-            const bool vert_bus = rect.height() > rect.width() + 1e-6;
-            const QPointF center_pt =
-                vert_bus ? QPointF(rect.center().x(), point.y)
-                         : QPointF(point.x, rect.center().y());
-            const QColor bus_col =
-                canvas::render::ResolveBusbarColor(visual, theme_config_);
-            QPen stem_pen(bus_col, 1.5, Qt::SolidLine, Qt::FlatCap);
-            stem_pen.setCosmetic(true);
-            painter->setPen(stem_pen);
-            painter->drawLine(QPointF(point.x, point.y), center_pt);
-            painter->setPen(Qt::NoPen);
-            painter->setBrush(bus_col);
-            painter->drawEllipse(center_pt, 3.0, 3.0);
-          } else if (hot) {
-            painter->setPen(hot_chev_pen);
-            painter->setBrush(fill_brush);
-            painter->drawRect(
-                QRectF(point.x - half, point.y - half, 2.0 * half, 2.0 * half));
-          }
-          continue;
-        }
-        if (connected) {
-          continue;
-        }
-        const auto ps_it = visual->physical_signal_pins.find(pin.id);
-        const bool is_phys_sig =
-            ps_it != visual->physical_signal_pins.end() && ps_it->second;
-        if (is_phys_sig) {
-          continue;
-        }
-        const PhysicalDomain pin_dom =
-            (multi_domain && pin.x > 0.5) ? visual->secondary_domain
-                                          : visual->domain;
-        QPen physical_pen(
-            DomainColor(pin_dom, physical_domains_color_enabled_, theme_config_),
-            std::max(1.2, 1.5 * zoom_));
-        physical_pen.setCosmetic(true);
-        painter->setPen(hot ? hot_chev_pen : physical_pen);
-        painter->setBrush(fill_brush);
-        painter->drawRect(
-            QRectF(point.x - half, point.y - half, 2.0 * half, 2.0 * half));
-      }
     }
 
     // 4) Shape-specific inner graphics & labels (LOD guarded).
@@ -533,6 +479,75 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         canvas::render::DrawBlockVectorSymbol(*painter, *visual, rect, fg,
                                               body_font, is_obstacle,
                                               theme_config_);
+      }
+    }
+
+    // 4b) Physical conserving ports & busbar solder dots (after internal vector
+    //     symbols so terminal stubs never draw over unconnected hollow squares).
+    if (is_phys_block) {
+      painter->setRenderHint(QPainter::Antialiasing, is_busbar);
+      const double half = 3.0 * chev_scale;
+      const int bus_turns = visual ? ((visual->quarter_turns % 4) + 4) % 4 : 0;
+      const bool vert_bus =
+          (rect.height() > rect.width() + 1e-6) ||
+          (std::abs(rect.height() - rect.width()) <= 1e-6 &&
+           (bus_turns % 2) != 0);
+      for (const localroute::Pin& pin : block.pins) {
+        const bool connected =
+            connected_pins &&
+            std::find(connected_pins->begin(), connected_pins->end(), pin.id) !=
+                connected_pins->end();
+        const localroute::Point point = PinPos(block, pin.id);
+        const bool hot =
+            (hover_pin_.valid && hover_pin_.block_id == id &&
+             hover_pin_.pin_id == pin.id) ||
+            ((drag_kind_ == DragKind::kWiring || click_connect_active_) &&
+             wire_src_.block_id == id && wire_src_.pin_id == pin.id);
+        if (is_busbar) {
+          if (connected) {
+            const QPointF center_pt =
+                vert_bus ? QPointF(rect.center().x(), point.y)
+                         : QPointF(point.x, rect.center().y());
+            const QColor bus_col =
+                canvas::render::ResolveBusbarColor(visual, theme_config_);
+            QPen stem_pen(bus_col, 1.5, Qt::SolidLine, Qt::FlatCap);
+            stem_pen.setCosmetic(true);
+            painter->setPen(stem_pen);
+            painter->drawLine(QPointF(point.x, point.y), center_pt);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(bus_col);
+            painter->drawEllipse(center_pt, 3.0, 3.0);
+          } else if (hot) {
+            painter->setPen(hot_chev_pen);
+            painter->setBrush(fill_brush);
+            painter->drawRect(
+                QRectF(point.x - half, point.y - half, 2.0 * half, 2.0 * half));
+          }
+          continue;
+        }
+        if (connected) {
+          continue;
+        }
+        const auto ps_it = visual->physical_signal_pins.find(pin.id);
+        const bool is_phys_sig =
+            ps_it != visual->physical_signal_pins.end() && ps_it->second;
+        if (is_phys_sig) {
+          continue;
+        }
+        const PhysicalDomain pin_dom =
+            (multi_domain && pin.x > 0.5) ? visual->secondary_domain
+                                          : visual->domain;
+        const QColor pin_col =
+            (visual && visual->foreground_color != 0)
+                ? TokenColor(visual->foreground_color)
+                : DomainColor(pin_dom, physical_domains_color_enabled_,
+                              theme_config_);
+        QPen physical_pen(pin_col, std::max(1.2, 1.5 * zoom_));
+        physical_pen.setCosmetic(true);
+        painter->setPen(hot ? hot_chev_pen : physical_pen);
+        painter->setBrush(fill_brush);
+        painter->drawRect(
+            QRectF(point.x - half, point.y - half, 2.0 * half, 2.0 * half));
       }
     }
 

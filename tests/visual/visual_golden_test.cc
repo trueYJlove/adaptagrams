@@ -705,6 +705,7 @@ int main(int argc, char* argv[]) {
           "builtin.power.circuit_breaker",
           "builtin.power.three_phase_fault",
       };
+      std::vector<QImage> pgrid_icons;
       for (const char* tid : kPowerIds) {
         const auto* d = reg.FindByTypeId(tid);
         Require(d != nullptr, "Missing Power Grid descriptor in visual test");
@@ -722,6 +723,13 @@ int main(int argc, char* argv[]) {
         }
         Require(non_empty_pixels >= 25,
                 "Power Grid 2x icon must contain visible non-empty vector pixels");
+        pgrid_icons.push_back(icon);
+      }
+      for (std::size_t i = 0; i < pgrid_icons.size(); ++i) {
+        for (std::size_t j = i + 1; j < pgrid_icons.size(); ++j) {
+          Require(pgrid_icons[i] != pgrid_icons[j],
+                  "All 7 Power Grid 2x icons must be mutually distinct");
+        }
       }
 
       canvas::render::RenderPipeline pipeline;
@@ -729,6 +737,12 @@ int main(int argc, char* argv[]) {
       std::unordered_map<localroute::Id, localroute::Block> blocks;
       blocks[1] = {1, {20.0, 50.0, 140.0, 56.0}, {}};
       blocks[2] = {2, {180.0, 20.0, 186.0, 140.0}, {}};
+      blocks[3] = {
+          3, {20.0, 90.0, 60.0, 130.0}, {{200, 1.0, 0.5, localroute::kRight}}};
+      blocks[4] = {
+          4, {80.0, 90.0, 128.0, 126.0}, {{300, 0.5, 0.0, localroute::kUp}}};
+      blocks[5] = {
+          5, {140.0, 90.0, 188.0, 126.0}, {{300, 0.5, 0.0, localroute::kUp}}};
       canvas::core::CanvasModel model;
       auto& bh = model.EnsureBlock(1, "BusH");
       bh.kind = canvas::core::BlockKind::kBusbar;
@@ -740,10 +754,28 @@ int main(int argc, char* argv[]) {
       bv.domain = canvas::core::PhysicalDomain::kElectrical;
       bv.quarter_turns = 1;
       bv.voltage_level_kv = 500.0;
+      auto& sg = model.EnsureBlock(3, "SG1");
+      sg.type_id = "builtin.power.sync_generator";
+      sg.kind = canvas::core::BlockKind::kPhysicalComponent;
+      sg.shape = canvas::core::BlockShape::kSumCircle;
+      sg.domain = canvas::core::PhysicalDomain::kElectrical;
+      auto& flt = model.EnsureBlock(4, "Flt1");
+      flt.type_id = "builtin.power.three_phase_fault";
+      flt.kind = canvas::core::BlockKind::kPhysicalComponent;
+      flt.shape = canvas::core::BlockShape::kStandardRect;
+      flt.domain = canvas::core::PhysicalDomain::kElectrical;
+      auto& flt_red = model.EnsureBlock(5, "FltCustom");
+      flt_red.type_id = "builtin.power.three_phase_fault";
+      flt_red.kind = canvas::core::BlockKind::kPhysicalComponent;
+      flt_red.shape = canvas::core::BlockShape::kStandardRect;
+      flt_red.domain = canvas::core::PhysicalDomain::kElectrical;
+      flt_red.foreground_color = 0xFFCC2222u;
 
       canvas::render::RenderSceneSnapshot scene;
       scene.blocks = &blocks;
       scene.model = &model;
+      scene.physical_domains_color_enabled = true;
+      scene.compilation_visual_preview_enabled = false;
       const QImage img = pipeline.RenderToImage(scene, 240, 180, 1.0);
       const QColor h_mid = img.pixelColor(80, 53);
       Require(h_mid.red() < 40 && h_mid.green() < 45 && h_mid.blue() < 65,
@@ -751,6 +783,41 @@ int main(int argc, char* argv[]) {
       const QColor v_mid = img.pixelColor(183, 80);
       Require(v_mid.red() > 150 && v_mid.green() < 60 && v_mid.blue() < 60,
               "500kV vertical busbar must draw voltage-coded crimson vertical bar");
+      auto has_blue_edge = [&](int x) {
+        for (int y = 89; y <= 91; ++y) {
+          const QColor c = img.pixelColor(x, y);
+          if (c.blue() > c.red() + 40) return true;
+        }
+        return false;
+      };
+      auto has_red_edge = [&](int x) {
+        for (int y = 89; y <= 91; ++y) {
+          const QColor c = img.pixelColor(x, y);
+          if (c.red() > c.blue() + 60) return true;
+        }
+        return false;
+      };
+      Require(has_blue_edge(40) && has_blue_edge(92),
+              "SG and Three-Phase Fault canvas outer borders must use electrical blue");
+      Require(has_red_edge(152),
+              "Custom foreground_color override must trump default physical domain border");
+
+      canvas::core::CanvasBlockState v1 = bv;
+      v1.quarter_turns = 1;
+      v1.flipped = false;
+      canvas::core::CanvasBlockState v3 = bv;
+      v3.quarter_turns = 3;
+      v3.flipped = true;
+      auto render_vbus = [&](const canvas::core::CanvasBlockState& st) {
+        QImage qi(40, 140, QImage::Format_ARGB32_Premultiplied);
+        qi.fill(Qt::transparent);
+        QPainter qp(&qi);
+        canvas::render::DrawBusbarShape(qp, QRectF(17.0, 10.0, 6.0, 120.0), &st,
+                                        scene.theme, false);
+        return qi;
+      };
+      Require(render_vbus(v1) == render_vbus(v3),
+              "Vertical DrawBusbarShape must be consistent across quarter_turns 1/3/flipped");
     }
 
     std::cout << "VISUAL_GOLDEN_TESTS_PASS" << std::endl;

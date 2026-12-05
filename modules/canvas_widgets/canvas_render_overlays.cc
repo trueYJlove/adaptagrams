@@ -329,10 +329,11 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
         theme_config_.multi_box_outset_px, theme_config_.multi_box_outset_px));
   }
 
-  // 4) Reference Object blue corner brackets.
+  // 4) Reference Object blue corner brackets (omitted for thin linear busbars).
   const QRectF reference_rect = screen_rect_for_block(reference_block_id_);
   if (!reference_rect.isEmpty() &&
-      selected_blocks_.count(reference_block_id_) != 0) {
+      selected_blocks_.count(reference_block_id_) != 0 &&
+      !IsBusbarBlock(reference_block_id_)) {
     const QRectF r = reference_rect.adjusted(
         -theme_config_.reference_outset_px, -theme_config_.reference_outset_px,
         theme_config_.reference_outset_px, theme_config_.reference_outset_px);

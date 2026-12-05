@@ -421,16 +421,15 @@ void CanvasWidget::ArrangeSystemAutomatically() {
                                  vis->kind == BlockKind::kOutBusElement);
       h.locked = (vis->kind == BlockKind::kObstacle && blk.pins.empty());
       h.is_flipped = vis->flipped;
-      h.is_physical = (vis->kind == BlockKind::kPhysicalComponent ||
-                       vis->kind == BlockKind::kBusbar);
-      h.physical_domain = ToLayoutPhysicalDomain(vis->domain);
-      h.secondary_physical_domain =
-          ToLayoutPhysicalDomain(vis->secondary_domain);
-      h.quarter_turns = ((vis->quarter_turns % 4) + 4) % 4;
       h.electrical_role = InferElectricalRole(*vis);
       h.is_busbar = (vis->kind == BlockKind::kBusbar ||
                      vis->shape == BlockShape::kBusbar ||
                      h.electrical_role == localroute::ElectricalRole::kBusbar);
+      h.is_physical = (vis->kind == BlockKind::kPhysicalComponent || h.is_busbar);
+      h.physical_domain = ToLayoutPhysicalDomain(vis->domain);
+      h.secondary_physical_domain =
+          ToLayoutPhysicalDomain(vis->secondary_domain);
+      h.quarter_turns = ((vis->quarter_turns % 4) + 4) % 4;
       h.allow_busbar_resize = vis->busbar_auto_resize;
       h.allow_busbar_pin_slide = true;
       h.min_busbar_span = 56.0;
@@ -463,7 +462,8 @@ void CanvasWidget::ArrangeSystemAutomatically() {
           !h.pin_to_right_boundary && ((vis->quarter_turns % 4) == 0) &&
           vis->shape != BlockShape::kSubsystem &&
           vis->shape != BlockShape::kModelReference;
-      if (cfg.resize_to_fit_content && !vis->main_parameter.empty()) {
+      if (cfg.resize_to_fit_content && !h.is_busbar &&
+          !vis->main_parameter.empty()) {
         const double pw = default_name_fm.horizontalAdvance(
             QString::fromUtf8(vis->main_parameter.c_str()));
         h.min_content_width =

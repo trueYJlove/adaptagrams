@@ -956,6 +956,26 @@ int main(int argc, char* argv[]) {
                   std::abs(l_bus->voltage_level_kv - 220.0) < 1e-6 &&
                   l_bus->substation_group_id == 42 && !l_bus->busbar_auto_resize,
               "Phase S0 busbar fields failed JSON round-trip");
+      const auto& lb_rect = s0_loaded.pages[0].blocks[0].rect;
+      Require(std::abs((lb_rect.r - lb_rect.l) - 120.0) < 1e-6 &&
+                  std::abs((lb_rect.b - lb_rect.t) - 6.0) < 1e-6,
+              "Deserialized busbar rect must stay 120x6");
+
+      // Adversarial/invalid Phase S0 JSON values must clamp/fallback safely.
+      const QByteArray invalid_s0_json =
+          "{\"schema_version\":1,\"pages\":[{\"page_id\":0,\"name\":\"M\","
+          "\"blocks\":[{\"id\":11,\"rect\":{\"l\":0,\"t\":0,\"r\":120,\"b\":6},"
+          "\"pins\":[],\"visual\":{\"name\":\"BadBus\",\"kind\":15,\"shape\":11,"
+          "\"voltage_level_kv\":-110.0,\"substation_group_id\":9007199254740992.0}}],"
+          "\"conns\":[],\"routes\":[],\"annotations\":[],\"dangling_signals\":[]}]}";
+      canvas::core::SerializedProject invalid_loaded;
+      Require(canvas::core::ModelSerializer::DeserializeFromBytes(
+                  invalid_s0_json, &invalid_loaded, &err),
+              "Invalid Phase S0 numeric bounds JSON must still load");
+      const auto* l_bad = invalid_loaded.pages[0].model.FindBlock(11);
+      Require(l_bad && l_bad->voltage_level_kv == 0.0 &&
+                  l_bad->substation_group_id == 0,
+              "Negative kV and out-of-range substation_group_id must fallback to 0");
 
       // Legacy JSON without Phase S0 keys must load with safe defaults.
       const QByteArray legacy_json =

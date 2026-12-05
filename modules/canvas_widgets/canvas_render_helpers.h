@@ -50,11 +50,13 @@ inline QColor SampleTimeBadgeColor(const std::string& sample_time,
 }
 
 void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
-                    const CanvasBlockState* visual, const ThemeConfig& theme);
+                    const CanvasBlockState* visual, const ThemeConfig& theme,
+                    bool halo_stroke_only = false);
 
 void DrawOrientedBlockShape(QPainter* painter, BlockShape shape,
                             const QRectF& rect, const CanvasBlockState* visual,
-                            bool crisp_1px, const ThemeConfig& theme);
+                            bool crisp_1px, const ThemeConfig& theme,
+                            bool halo_stroke_only = false);
 
 QPixmap BuildContentPreviewPixmap(const CanvasBlockState& state, double dpr,
                                   const ThemeConfig& theme);

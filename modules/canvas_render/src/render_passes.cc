@@ -642,12 +642,14 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
           (visual && visual->foreground_color != 0)
               ? Rgba(visual->foreground_color)
               : Rgba(scene.theme.block_border);
-      if (is_phys && visual->domain != core::PhysicalDomain::kNone) {
+      if (visual && visual->foreground_color == 0 && is_phys &&
+          visual->domain != core::PhysicalDomain::kNone) {
         border = DomainColor(visual->domain,
                              scene.physical_domains_color_enabled, scene.theme);
       }
       const bool multi_domain =
           is_phys && scene.physical_domains_color_enabled &&
+          (!visual || visual->foreground_color == 0) &&
           visual->domain != core::PhysicalDomain::kNone &&
           visual->secondary_domain != core::PhysicalDomain::kNone &&
           visual->secondary_domain != visual->domain;
@@ -675,7 +677,9 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
         DrawBlockShapeOutline(painter, shape, rect);
         painter.restore();
       } else if (is_busbar) {
-        DrawBusbarShape(painter, rect, visual, scene.theme);
+        painter.save();
+        DrawBusbarShape(painter, rect, visual, scene.theme, false);
+        painter.restore();
       } else if (borderless_power) {
         // Borderless IEEE/IEC power-grid symbols paint their own stroke/fill.
       } else if (shape == core::BlockShape::kNarrowBar) {
@@ -714,66 +718,6 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
         DrawBlockShapeOutline(painter, shape, rect);
       }
 
-      if (is_phys && zoom >= scene.theme.icon_lod_zoom) {
-        for (const localroute::Pin& pin : block.pins) {
-          const std::uint64_t pk =
-              (static_cast<std::uint64_t>(block.id) << 32) |
-              static_cast<std::uint64_t>(pin.id);
-          const double px = block.rect.l + pin.x * rect.width();
-          const double py = block.rect.t + pin.y * rect.height();
-          if (connected_pins.count(pk)) {
-            if (is_busbar) {
-              const bool vert_bus = rect.height() > rect.width() + 1e-6;
-              const QPointF center_pt =
-                  vert_bus ? QPointF(rect.center().x(), py)
-                           : QPointF(px, rect.center().y());
-              const QColor bus_col = ResolveBusbarColor(visual, scene.theme);
-              painter.save();
-              QPen stem_pen(bus_col, 1.5, Qt::SolidLine, Qt::FlatCap);
-              stem_pen.setCosmetic(true);
-              painter.setPen(stem_pen);
-              painter.drawLine(QPointF(px, py), center_pt);
-              painter.setPen(Qt::NoPen);
-              painter.setBrush(bus_col);
-              painter.drawEllipse(center_pt, 2.8, 2.8);
-              painter.restore();
-            }
-            continue;
-          }
-          if (is_busbar) {
-            continue;
-          }
-          const auto ps_it = visual->physical_signal_pins.find(pin.id);
-          const bool is_phys_sig =
-              ps_it != visual->physical_signal_pins.end() && ps_it->second;
-          const core::PhysicalDomain pin_domain =
-              (multi_domain && pin.x > 0.5) ? visual->secondary_domain
-                                            : visual->domain;
-          const QColor pin_col = DomainColor(
-              pin_domain, scene.physical_domains_color_enabled, scene.theme);
-          QPen p_pen(pin_col, 1.2);
-          p_pen.setCosmetic(true);
-          painter.setPen(p_pen);
-          painter.setBrush(fill);
-          if (is_phys_sig) {
-            const core::PinSide side = core::ClassifyPinSide(pin);
-            const localroute::Point outward = core::PinOutwardNormal(side);
-            const double tx = -outward.y;
-            const double ty = outward.x;
-            const double s = 3.2 / std::max(zoom, 0.25);
-            const QPolygonF tri({
-                QPointF(px + tx * s, py + ty * s),
-                QPointF(px + outward.x * s * 1.35, py + outward.y * s * 1.35),
-                QPointF(px - tx * s, py - ty * s),
-            });
-            painter.drawPolygon(tri);
-          } else {
-            const double h = 2.8 / std::max(zoom, 0.25);
-            painter.drawRect(QRectF(px - h, py - h, 2.0 * h, 2.0 * h));
-          }
-        }
-      }
-
       if (visual &&
           core::ShouldRenderContentPreview(
               *visual, rect.width(), rect.height(), zoom, scene.nesting_depth,
@@ -808,6 +752,74 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
           painter.setPen(Rgba(scene.theme.block_border));
           painter.drawText(rect.adjusted(2.0, 1.0, -2.0, -1.0),
                            Qt::AlignCenter, text);
+        }
+      }
+
+      // Draw physical conserving ports & busbar solder dots after internal
+      // vector symbols so lead stubs never overwrite unconnected port squares.
+      if (is_phys && zoom >= scene.theme.icon_lod_zoom) {
+        const int turns = visual ? ((visual->quarter_turns % 4) + 4) % 4 : 0;
+        const bool vert_bus =
+            (rect.height() > rect.width() + 1e-6) ||
+            (std::abs(rect.height() - rect.width()) <= 1e-6 && (turns % 2) != 0);
+        for (const localroute::Pin& pin : block.pins) {
+          const std::uint64_t pk =
+              (static_cast<std::uint64_t>(block.id) << 32) |
+              static_cast<std::uint64_t>(pin.id);
+          const double px = block.rect.l + pin.x * rect.width();
+          const double py = block.rect.t + pin.y * rect.height();
+          if (connected_pins.count(pk)) {
+            if (is_busbar) {
+              const QPointF center_pt =
+                  vert_bus ? QPointF(rect.center().x(), py)
+                           : QPointF(px, rect.center().y());
+              const QColor bus_col = ResolveBusbarColor(visual, scene.theme);
+              painter.save();
+              QPen stem_pen(bus_col, 1.5, Qt::SolidLine, Qt::FlatCap);
+              stem_pen.setCosmetic(true);
+              painter.setPen(stem_pen);
+              painter.drawLine(QPointF(px, py), center_pt);
+              painter.setPen(Qt::NoPen);
+              painter.setBrush(bus_col);
+              painter.drawEllipse(center_pt, 3.0, 3.0);
+              painter.restore();
+            }
+            continue;
+          }
+          if (is_busbar) {
+            continue;
+          }
+          const auto ps_it = visual->physical_signal_pins.find(pin.id);
+          const bool is_phys_sig =
+              ps_it != visual->physical_signal_pins.end() && ps_it->second;
+          const core::PhysicalDomain pin_domain =
+              (multi_domain && pin.x > 0.5) ? visual->secondary_domain
+                                            : visual->domain;
+          const QColor pin_col =
+              (visual && visual->foreground_color != 0)
+                  ? Rgba(visual->foreground_color)
+                  : DomainColor(pin_domain, scene.physical_domains_color_enabled,
+                                scene.theme);
+          QPen p_pen(pin_col, 1.2);
+          p_pen.setCosmetic(true);
+          painter.setPen(p_pen);
+          painter.setBrush(fill);
+          if (is_phys_sig) {
+            const core::PinSide side = core::ClassifyPinSide(pin);
+            const localroute::Point outward = core::PinOutwardNormal(side);
+            const double tx = -outward.y;
+            const double ty = outward.x;
+            const double s = 3.2 / std::max(zoom, 0.25);
+            const QPolygonF tri({
+                QPointF(px + tx * s, py + ty * s),
+                QPointF(px + outward.x * s * 1.35, py + outward.y * s * 1.35),
+                QPointF(px - tx * s, py - ty * s),
+            });
+            painter.drawPolygon(tri);
+          } else {
+            const double h = 2.8 / std::max(zoom, 0.25);
+            painter.drawRect(QRectF(px - h, py - h, 2.0 * h, 2.0 * h));
+          }
         }
       }
 

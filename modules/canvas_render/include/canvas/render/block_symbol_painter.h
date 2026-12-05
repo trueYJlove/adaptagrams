@@ -22,7 +22,8 @@ QColor ResolveBusbarColor(const core::CanvasBlockState* visual,
 /// in either horizontal or vertical orientation matching `rect`.
 void DrawBusbarShape(QPainter& painter, const QRectF& rect,
                      const core::CanvasBlockState* visual,
-                     const core::ThemeConfig& theme);
+                     const core::ThemeConfig& theme,
+                     bool halo_stroke_only = false);
 
 /// Returns true for power-grid symbols whose IEEE/IEC single-line glyph
 /// replaces the outer rectangular box.

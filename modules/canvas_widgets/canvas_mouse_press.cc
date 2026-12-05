@@ -441,8 +441,11 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
 
   // Click-to-connect or Branch Gesture #4 (selected wire -> click blue '>').
   if (click_connect_active_) {
-    const PinHit target =
+    PinHit target =
         HitTestPin(event->pos(), interaction_config_.port_hit_radius_px);
+    if (ShouldSkipOppositeBusbarPin(click_connect_src_, target)) {
+      target = PinHit{};
+    }
     if (target.valid && ArePinsCompatible(click_connect_src_, target)) {
       const PinHit a = click_connect_src_;
       const PinHit b = target;

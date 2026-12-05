@@ -409,8 +409,11 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     hover_busbar_target_ = BusbarAttachTarget{};
     dynamic_plus_block_id_ = 0;
 
-    const PinHit target =
+    PinHit target =
         HitTestPin(pos, interaction_config_.port_hit_radius_px);
+    if (ShouldSkipOppositeBusbarPin(wire_src_, target)) {
+      target = PinHit{};
+    }
     if (target.valid && (target.block_id != wire_src_.block_id ||
                          target.pin_id != wire_src_.pin_id)) {
       hover_pin_ = target;
