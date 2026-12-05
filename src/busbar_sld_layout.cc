@@ -3122,7 +3122,8 @@ bool LayoutProvincialGridMode3(
     if (!std::isfinite(kv) || kv <= 0.0) {
       return 0;
     }
-    return static_cast<long long>(std::llround(kv * 10.0));
+    const double clamped_kv = std::min(kv, 1e12);
+    return static_cast<long long>(std::llround(clamped_kv * 10.0));
   };
   auto is_busbar = [&](Id bid) -> bool {
     return busbar_set.count(bid) != 0;
@@ -3152,6 +3153,7 @@ bool LayoutProvincialGridMode3(
   // oversized).
   // Priority 2: voltage_level_kv + greedy affinity community clustering.
   std::vector<std::vector<Id>> clusters;
+  std::vector<Id> cluster_group_id;
   std::unordered_map<Id, std::size_t> node_to_cluster;
   node_to_cluster.reserve(movable_ids.size());
 
@@ -3175,7 +3177,7 @@ bool LayoutProvincialGridMode3(
   }
   std::sort(sorted_groups.begin(), sorted_groups.end());
 
-  auto emit_cluster = [&](std::vector<Id>&& c_nodes) {
+  auto emit_cluster = [&](std::vector<Id>&& c_nodes, Id gid) {
     if (c_nodes.empty()) {
       return;
     }
@@ -3186,6 +3188,7 @@ bool LayoutProvincialGridMode3(
       node_to_cluster[bid] = cid;
     }
     clusters.push_back(std::move(c_nodes));
+    cluster_group_id.push_back(gid);
   };
 
   for (Id gid : sorted_groups) {
@@ -3198,7 +3201,7 @@ bool LayoutProvincialGridMode3(
       }
     }
     if (gnodes.size() <= kMaxClusterNodes && g_buses <= kMaxClusterBuses) {
-      emit_cluster(std::move(gnodes));
+      emit_cluster(std::move(gnodes), gid);
       continue;
     }
     std::unordered_set<Id> gset(gnodes.begin(), gnodes.end());
@@ -3211,37 +3214,41 @@ bool LayoutProvincialGridMode3(
       std::vector<Id> chunk;
       std::size_t chunk_buses = 0;
       std::queue<Id> q;
-      gvis.insert(seed);
+      std::unordered_set<Id> in_queue;
       q.push(seed);
+      in_queue.insert(seed);
       while (!q.empty()) {
         const Id u = q.front();
         q.pop();
+        if (gvis.count(u)) {
+          continue;
+        }
         const std::size_t add_bus = is_busbar(u) ? 1 : 0;
         if (!chunk.empty() && (chunk.size() >= kTargetClusterNodes ||
                                chunk_buses + add_bus > kMaxClusterBuses)) {
-          emit_cluster(std::move(chunk));
-          chunk.clear();
-          chunk_buses = 0;
+          break;
         }
+        gvis.insert(u);
         chunk.push_back(u);
         chunk_buses += add_bus;
         if (const auto ait = adj.find(u); ait != adj.end()) {
           std::vector<Id> nbrs;
           nbrs.reserve(ait->second.size());
           for (const IncEdge& ie : ait->second) {
-            if (gset.count(ie.peer) && !gvis.count(ie.peer)) {
+            if (gset.count(ie.peer) && !gvis.count(ie.peer) &&
+                !in_queue.count(ie.peer)) {
               nbrs.push_back(ie.peer);
             }
           }
           std::sort(nbrs.begin(), nbrs.end());
           for (Id v : nbrs) {
-            if (gvis.insert(v).second) {
+            if (in_queue.insert(v).second) {
               q.push(v);
             }
           }
         }
       }
-      emit_cluster(std::move(chunk));
+      emit_cluster(std::move(chunk), gid);
     }
   }
 
@@ -3344,11 +3351,14 @@ bool LayoutProvincialGridMode3(
         push_neighbors(top.bid);
       }
 
-      emit_cluster(std::move(chunk));
+      emit_cluster(std::move(chunk), 0);
     }
+  }
 
-    // Merge tiny orphan non-busbar clusters (<= 2 nodes) into best adjacent
-    // cluster with capacity, avoiding floating standalone tie-line fragments.
+  // Merge tiny orphan non-busbar clusters (<= 2 nodes) strictly within the
+  // same substation_group_id (explicit stations stay isolated per group_id,
+  // ungrouped fragments only merge into ungrouped clusters).
+  {
     std::vector<std::size_t> cluster_bus_counts(clusters.size(), 0);
     std::vector<bool> cluster_dead(clusters.size(), false);
     for (std::size_t ci = 0; ci < clusters.size(); ++ci) {
@@ -3383,6 +3393,9 @@ bool LayoutProvincialGridMode3(
           if (cj == ci || cluster_dead[cj]) {
             continue;
           }
+          if (cluster_group_id[cj] != cluster_group_id[ci]) {
+            continue;
+          }
           if (clusters[cj].size() + clusters[ci].size() > kMaxClusterNodes) {
             continue;
           }
@@ -3390,8 +3403,7 @@ bool LayoutProvincialGridMode3(
           if (get_hint(u).electrical_role != ElectricalRole::kTransmissionLine) {
             aff += 1;
           }
-          if (aff > best_aff ||
-              (aff == best_aff && cj < best_target)) {
+          if (aff > best_aff || (aff == best_aff && cj < best_target)) {
             best_aff = aff;
             best_target = cj;
           }
@@ -3408,14 +3420,18 @@ bool LayoutProvincialGridMode3(
     }
 
     std::vector<std::vector<Id>> compacted;
+    std::vector<Id> compacted_groups;
     compacted.reserve(clusters.size());
-    for (auto& c_nodes : clusters) {
-      if (!c_nodes.empty()) {
-        std::sort(c_nodes.begin(), c_nodes.end());
-        compacted.push_back(std::move(c_nodes));
+    compacted_groups.reserve(clusters.size());
+    for (std::size_t ci = 0; ci < clusters.size(); ++ci) {
+      if (!clusters[ci].empty()) {
+        std::sort(clusters[ci].begin(), clusters[ci].end());
+        compacted.push_back(std::move(clusters[ci]));
+        compacted_groups.push_back(cluster_group_id[ci]);
       }
     }
     clusters = std::move(compacted);
+    cluster_group_id = std::move(compacted_groups);
     node_to_cluster.clear();
     for (std::size_t ci = 0; ci < clusters.size(); ++ci) {
       for (Id bid : clusters[ci]) {
@@ -3451,10 +3467,57 @@ bool LayoutProvincialGridMode3(
   std::unordered_map<Id, Block> candidate_blocks = blocks;
   std::unordered_map<Id, int> chosen_qts;
 
+  // Helper to re-project pins on all busbars displaced or adjacent to displaced
+  // blocks without growing busbar bodies after any VPSC / fixed-obstacle move.
+  auto reproject_affected_busbars =
+      [&](const std::vector<Id>& moved_ids,
+          const std::unordered_map<Id, std::vector<IncEdge>>& use_adj) {
+        if (moved_ids.empty()) {
+          return;
+        }
+        std::vector<Id> affected_buses;
+        affected_buses.reserve(moved_ids.size());
+        for (Id bid : moved_ids) {
+          if (is_busbar(bid)) {
+            affected_buses.push_back(bid);
+          }
+          if (const auto ait = use_adj.find(bid); ait != use_adj.end()) {
+            for (const IncEdge& ie : ait->second) {
+              if (is_busbar(ie.peer)) {
+                affected_buses.push_back(ie.peer);
+              }
+            }
+          }
+        }
+        if (affected_buses.empty()) {
+          return;
+        }
+        std::sort(affected_buses.begin(), affected_buses.end());
+        affected_buses.erase(
+            std::unique(affected_buses.begin(), affected_buses.end()),
+            affected_buses.end());
+        for (Id bid : affected_buses) {
+          const BlockLayoutHint h = get_hint(bid);
+          const int orig_qt = ((h.quarter_turns % 4) + 4) % 4;
+          const int qt = chosen_qts.count(bid) ? chosen_qts.at(bid) : orig_qt;
+          Rect br = candidate_rects.at(bid);
+          std::vector<Pin> updated_pins;
+          SolveBusbarResizingAndPins(bid, qt, blocks, hints, use_adj,
+                                     candidate_rects, candidate_blocks, cfg,
+                                     &br, &updated_pins,
+                                     /*allow_expand_override=*/false);
+          candidate_rects[bid] = br;
+          candidate_blocks[bid].pins = std::move(updated_pins);
+        }
+      };
+
   // L3 Intra-Region Fine Layout (bottom-up per cluster so L2 sees exact boxes).
   const std::size_t K = clusters.size();
   std::vector<Rect> cluster_local_bbox(K);
   const double sub_gap = std::max(40.0, 2.0 * obs_buf + 20.0);
+  LayoutConfig local_cfg = cfg;
+  local_cfg.sld_exact_grid_max_buses =
+      std::max(cfg.sld_exact_grid_max_buses, kMaxClusterBuses);
 
   for (std::size_t ci = 0; ci < K; ++ci) {
     const std::vector<Id>& c_nodes = clusters[ci];
@@ -3511,11 +3574,13 @@ bool LayoutProvincialGridMode3(
       }
 
       Rect sub_bbox{};
+      bool laid_out = false;
       if (has_sub_bus) {
-        (void)LayoutSingleComponent(
-            sub_comp, c_buses, blocks, hints, local_adj, cfg, cur_x, 0.0,
+        laid_out = LayoutSingleComponent(
+            sub_comp, c_buses, blocks, hints, local_adj, local_cfg, cur_x, 0.0,
             &candidate_rects, &candidate_blocks, &chosen_qts, &sub_bbox);
-      } else {
+      }
+      if (!laid_out) {
         const std::size_t cols = std::max<std::size_t>(
             1, static_cast<std::size_t>(std::ceil(
                    std::sqrt(static_cast<double>(sub_comp.size())))));
@@ -3551,6 +3616,9 @@ bool LayoutProvincialGridMode3(
           sub_bbox.r = std::max(sub_bbox.r, kv.second.r);
           sub_bbox.b = std::max(sub_bbox.b, kv.second.b);
         }
+        if (has_sub_bus) {
+          reproject_affected_busbars(sub_comp, local_adj);
+        }
       }
 
       const double dx = SnapCoord(cur_x - sub_bbox.l, grid);
@@ -3573,7 +3641,7 @@ bool LayoutProvincialGridMode3(
         continue;
       }
       const BlockLayoutHint h = get_hint(bid);
-      if (!h.allow_busbar_resize) {
+      if (!h.allow_busbar_resize || !h.allow_busbar_pin_slide) {
         continue;
       }
       const int orig_qt = ((h.quarter_turns % 4) + 4) % 4;
@@ -3608,9 +3676,18 @@ bool LayoutProvincialGridMode3(
       }
       electrical_detail::RemoveOverlapsVpsc2D(&c_placed, hints, cfg,
                                               /*preserve_unmoved_axes=*/false);
+      std::vector<Id> moved_in_cluster;
       for (const auto& kv : c_placed) {
+        const Rect& prev = candidate_rects.at(kv.first);
+        if (std::abs(kv.second.l - prev.l) > 1e-6 ||
+            std::abs(kv.second.t - prev.t) > 1e-6 ||
+            std::abs(kv.second.r - prev.r) > 1e-6 ||
+            std::abs(kv.second.b - prev.b) > 1e-6) {
+          moved_in_cluster.push_back(kv.first);
+        }
         candidate_rects[kv.first] = kv.second;
       }
+      reproject_affected_busbars(moved_in_cluster, local_adj);
     }
 
     Rect cb{std::numeric_limits<double>::max(),
@@ -3713,7 +3790,7 @@ bool LayoutProvincialGridMode3(
   std::vector<std::pair<Id, Rect>> super_placed;
   electrical_detail::PlaceSparsePivotStressTrackB(
       super_ids, super_blocks, super_conns, super_hints, super_edge_hints,
-      super_nets, super_cfg, /*locked_rects=*/{}, orig_bbox, has_orig_bbox,
+      super_nets, super_cfg, locked_rects, orig_bbox, has_orig_bbox,
       &super_placed);
 
   // Translate each cluster cleanly into its supernode box.
@@ -3749,18 +3826,7 @@ bool LayoutProvincialGridMode3(
     }
   }
   std::sort(cross_buses.begin(), cross_buses.end());
-  for (Id bid : cross_buses) {
-    const BlockLayoutHint h = get_hint(bid);
-    const int orig_qt = ((h.quarter_turns % 4) + 4) % 4;
-    const int qt = chosen_qts.count(bid) ? chosen_qts.at(bid) : orig_qt;
-    Rect br = candidate_rects.at(bid);
-    std::vector<Pin> updated_pins;
-    SolveBusbarResizingAndPins(bid, qt, blocks, hints, adj, candidate_rects,
-                               candidate_blocks, cfg, &br, &updated_pins,
-                               /*allow_expand_override=*/false);
-    candidate_rects[bid] = br;
-    candidate_blocks[bid].pins = std::move(updated_pins);
-  }
+  reproject_affected_busbars(cross_buses, adj);
 
   std::vector<std::pair<Id, Rect>> placed;
   placed.reserve(movable_ids.size());
@@ -3768,23 +3834,37 @@ bool LayoutProvincialGridMode3(
     placed.emplace_back(bid, candidate_rects.at(bid));
   }
 
-  // Global O(N) overlap guard via SpatialGridIndex; only invoke VPSC if needed.
-  const double check_pad = std::max(1.0, obs_buf);
+  // Global O(N) overlap guard via SpatialGridIndex (using padded guard boxes
+  // covering obs_buf + label_*_pad); only invoke global VPSC if needed.
+  const double half_guard_pad = 0.5 * std::max(1.0, obs_buf);
+  auto make_guard_box = [&](Id bid, const Rect& r) -> Rect {
+    const BlockLayoutHint h = get_hint(bid);
+    const double lp = std::max(0.0, FiniteOr(h.label_left_pad, 0.0));
+    const double rp = std::max(0.0, FiniteOr(h.label_right_pad, 0.0));
+    const double tp = std::max(0.0, FiniteOr(h.label_top_pad, 0.0));
+    const double bp = std::max(0.0, FiniteOr(h.label_bottom_pad, 0.0));
+    return {r.l - lp - half_guard_pad, r.t - tp - half_guard_pad,
+            r.r + rp + half_guard_pad, r.b + bp + half_guard_pad};
+  };
+
+  std::unordered_map<Id, Rect> guard_boxes;
+  guard_boxes.reserve(placed.size());
   SpatialGridIndex check_idx(256.0);
   for (const auto& kv : placed) {
-    check_idx.Insert(kv.first, kv.second);
+    const Rect gb = make_guard_box(kv.first, kv.second);
+    guard_boxes.emplace(kv.first, gb);
+    check_idx.Insert(kv.first, gb, /*allow_overflow=*/true);
   }
   bool any_global_overlap = false;
   for (const auto& kv : placed) {
-    const Rect& ra = kv.second;
-    const Rect qa = ra.Pad(check_pad);
-    for (Id peer : check_idx.Query(qa)) {
+    const Rect& ga = guard_boxes.at(kv.first);
+    for (Id peer : check_idx.Query(ga)) {
       if (peer <= kv.first) {
         continue;
       }
-      const Rect& rb = candidate_rects.at(peer);
-      if (ra.r + 1.0 > rb.l && ra.l - 1.0 < rb.r &&
-          ra.b + 1.0 > rb.t && ra.t - 1.0 < rb.b) {
+      const Rect& gb = guard_boxes.at(peer);
+      if (ga.r > gb.l + 1e-6 && ga.l < gb.r - 1e-6 &&
+          ga.b > gb.t + 1e-6 && ga.t < gb.b - 1e-6) {
         any_global_overlap = true;
         break;
       }
@@ -3794,26 +3874,28 @@ bool LayoutProvincialGridMode3(
     }
   }
   if (any_global_overlap) {
+    std::unordered_map<Id, Rect> pre_vpsc_rects;
+    pre_vpsc_rects.reserve(placed.size());
+    for (const auto& kv : placed) {
+      pre_vpsc_rects.emplace(kv.first, kv.second);
+    }
     electrical_detail::RemoveOverlapsVpsc2D(&placed, hints, cfg,
                                             /*preserve_unmoved_axes=*/false);
+    std::vector<Id> moved_global = cross_buses;
     for (const auto& kv : placed) {
+      const Rect& prev = pre_vpsc_rects.at(kv.first);
+      if (std::abs(kv.second.l - prev.l) > 1e-6 ||
+          std::abs(kv.second.t - prev.t) > 1e-6 ||
+          std::abs(kv.second.r - prev.r) > 1e-6 ||
+          std::abs(kv.second.b - prev.b) > 1e-6) {
+        moved_global.push_back(kv.first);
+      }
       candidate_rects[kv.first] = kv.second;
     }
-    for (Id bid : cross_buses) {
-      const BlockLayoutHint h = get_hint(bid);
-      const int orig_qt = ((h.quarter_turns % 4) + 4) % 4;
-      const int qt = chosen_qts.count(bid) ? chosen_qts.at(bid) : orig_qt;
-      Rect br = candidate_rects.at(bid);
-      std::vector<Pin> updated_pins;
-      SolveBusbarResizingAndPins(bid, qt, blocks, hints, adj, candidate_rects,
-                                 candidate_blocks, cfg, &br, &updated_pins,
-                                 /*allow_expand_override=*/false);
-      candidate_rects[bid] = br;
-      candidate_blocks[bid].pins = std::move(updated_pins);
-    }
+    reproject_affected_busbars(moved_global, adj);
   }
 
-  if (has_orig_bbox && !placed.empty()) {
+  if (has_orig_bbox && locked_rects.empty() && !placed.empty()) {
     Rect new_bbox = placed.front().second;
     for (const auto& kv : placed) {
       new_bbox.l = std::min(new_bbox.l, kv.second.l);
@@ -3839,10 +3921,41 @@ bool LayoutProvincialGridMode3(
   }
 
   if (!locked_rects.empty()) {
-    (void)ResolvePartialLayoutAgainstFixedObstacles(&placed, nullptr,
-                                                    locked_rects, cfg);
+    bool hits_locked = false;
     for (const auto& kv : placed) {
-      candidate_rects[kv.first] = kv.second;
+      const Rect padded = kv.second.Pad(obs_buf);
+      for (const Rect& lr : locked_rects) {
+        const Rect lp = lr.Pad(obs_buf);
+        if (padded.r > lp.l + 1e-6 && padded.l < lp.r - 1e-6 &&
+            padded.b > lp.t + 1e-6 && padded.t < lp.b - 1e-6) {
+          hits_locked = true;
+          break;
+        }
+      }
+      if (hits_locked) {
+        break;
+      }
+    }
+    if (hits_locked) {
+      std::unordered_map<Id, Rect> pre_lock_rects;
+      pre_lock_rects.reserve(placed.size());
+      for (const auto& kv : placed) {
+        pre_lock_rects.emplace(kv.first, kv.second);
+      }
+      (void)ResolvePartialLayoutAgainstFixedObstacles(&placed, nullptr,
+                                                      locked_rects, cfg);
+      std::vector<Id> moved_by_lock;
+      for (const auto& kv : placed) {
+        const Rect& prev = pre_lock_rects.at(kv.first);
+        if (std::abs(kv.second.l - prev.l) > 1e-6 ||
+            std::abs(kv.second.t - prev.t) > 1e-6 ||
+            std::abs(kv.second.r - prev.r) > 1e-6 ||
+            std::abs(kv.second.b - prev.b) > 1e-6) {
+          moved_by_lock.push_back(kv.first);
+        }
+        candidate_rects[kv.first] = kv.second;
+      }
+      reproject_affected_busbars(moved_by_lock, adj);
     }
   }
 

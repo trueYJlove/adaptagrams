@@ -386,7 +386,7 @@ int RunProvincialGridBench(unsigned target_nodes) {
       ++non_finite;
     }
     rmap[kv.first] = r;
-    idx.Insert(kv.first, r);
+    idx.Insert(kv.first, r, /*allow_overflow=*/true);
   }
   unsigned overlaps = 0;
   for (const auto& kv : res.block_rects) {
@@ -403,17 +403,64 @@ int RunProvincialGridBench(unsigned target_nodes) {
     }
   }
 
+  unsigned bad_routes = 0;
+  for (const auto& rkv : res.layered_routes) {
+    const std::vector<Point>& pts = rkv.second;
+    if (pts.size() < 2) {
+      ++bad_routes;
+      continue;
+    }
+    for (std::size_t i = 0; i < pts.size(); ++i) {
+      if (!std::isfinite(pts[i].x) || !std::isfinite(pts[i].y)) {
+        ++bad_routes;
+        break;
+      }
+      if (i > 0) {
+        const double dx = std::abs(pts[i].x - pts[i - 1].x);
+        const double dy = std::abs(pts[i].y - pts[i - 1].y);
+        if (!((dx <= 1e-6 && dy > 1e-6) || (dy <= 1e-6 && dx > 1e-6) ||
+              (dx <= 1e-6 && dy <= 1e-6))) {
+          ++bad_routes;
+          break;
+        }
+      }
+    }
+  }
+
+  unsigned bad_pins = 0;
+  for (const auto& pkv : res.block_updated_pins) {
+    for (const Pin& p : pkv.second) {
+      if (!std::isfinite(p.x) || !std::isfinite(p.y) ||
+          p.x < -1e-6 || p.x > 1.0 + 1e-6 ||
+          p.y < -1e-6 || p.y > 1.0 + 1e-6 || p.dirs == 0) {
+        ++bad_pins;
+      }
+    }
+  }
+
+  const double routed_ratio =
+      static_cast<double>(res.layered_routes.size()) /
+      static_cast<double>(std::max<std::size_t>(1, conns.size()));
+
   std::cout << "provincial_grid," << blocks.size() << ",buses=" << (subs * 2u)
             << ",conns=" << conns.size() << ",elapsed_ms=" << elapsed_ms
             << ",routed=" << res.layered_routes.size()
             << ",fallback=" << res.fallback_route_conns.size()
+            << ",routed_ratio=" << routed_ratio
             << ",overlaps=" << overlaps << ",non_finite=" << non_finite
+            << ",bad_routes=" << bad_routes << ",bad_pins=" << bad_pins
             << "\n";
 
   if (res.block_rects.size() != blocks.size() || non_finite > 0 ||
-      overlaps > 0) {
+      overlaps > 0 || bad_routes > 0 || bad_pins > 0 ||
+      routed_ratio < 0.40) {
     return 1;
   }
+#if defined(NDEBUG) || defined(__OPTIMIZE__)
+  if (target_nodes <= 5000u && elapsed_ms >= 400.0) {
+    return 1;
+  }
+#endif
   return 0;
 }
 
@@ -590,7 +637,8 @@ int main(int argc, char** argv) {
     r.RerouteAffected(ids);
   };
 
-  for (const std::string& scene : {"A", "B20", "B50", "C"}) {
+  for (const char* scene_cstr : {"A", "B20", "B50", "C"}) {
+    const std::string scene(scene_cstr);
     std::vector<double> times;
     std::vector<Route> stats;
     unsigned extra = 0;

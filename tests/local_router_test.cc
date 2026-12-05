@@ -11066,7 +11066,7 @@ void TestBusbarSldProvincialGrid3kAnd5kPerformance() {
             std::isfinite(r.b));
       CHECK(r.l < r.r && r.t < r.b);
       rmap.emplace(kv.first, r);
-      idx.Insert(kv.first, r);
+      idx.Insert(kv.first, r, /*allow_overflow=*/true);
     }
     for (const auto& kv : res.block_rects) {
       const Rect& a = kv.second;
@@ -11079,6 +11079,31 @@ void TestBusbarSldProvincialGrid3kAnd5kPerformance() {
               (a.b <= b.t + 1e-6) || (b.b <= a.t + 1e-6));
       }
     }
+    for (const auto& rkv : res.layered_routes) {
+      const std::vector<Point>& pts = rkv.second;
+      CHECK(pts.size() >= 2);
+      for (std::size_t i = 0; i < pts.size(); ++i) {
+        CHECK(std::isfinite(pts[i].x) && std::isfinite(pts[i].y));
+        if (i > 0) {
+          const double dx = std::abs(pts[i].x - pts[i - 1].x);
+          const double dy = std::abs(pts[i].y - pts[i - 1].y);
+          CHECK((dx <= 1e-6 && dy > 1e-6) || (dy <= 1e-6 && dx > 1e-6) ||
+                (dx <= 1e-6 && dy <= 1e-6));
+        }
+      }
+    }
+    for (const auto& pkv : res.block_updated_pins) {
+      for (const Pin& p : pkv.second) {
+        CHECK(std::isfinite(p.x) && std::isfinite(p.y));
+        CHECK(p.x >= -1e-6 && p.x <= 1.0 + 1e-6);
+        CHECK(p.y >= -1e-6 && p.y <= 1.0 + 1e-6);
+        CHECK(p.dirs != 0);
+      }
+    }
+    const double routed_ratio =
+        static_cast<double>(res.layered_routes.size()) /
+        static_cast<double>(std::max<std::size_t>(1, conns.size()));
+    CHECK(routed_ratio >= 0.40);
     VerifyDisjointRoutesAndFallback(res, conns);
 #if defined(NDEBUG) || defined(__OPTIMIZE__)
     CHECK(elapsed_ms < max_opt_ms);
@@ -11089,6 +11114,102 @@ void TestBusbarSldProvincialGrid3kAnd5kPerformance() {
 
   run_scale(3000u, 320.0);
   run_scale(5000u, 400.0);
+
+  // Edge contract regression under Mode 3:
+  // 1) cfg.sld_exact_grid_max_buses == 0 with a locked obstacle must not crash
+  //    or drop busbar layout/overlap guarantees;
+  // 2) allow_busbar_pin_slide == false on a cross-cluster busbar preserves its
+  //    span and normalized pin coordinates.
+  {
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, EdgeLayoutHint> eh;
+
+    auto add_bus = [&](Id id, double cx, double cy, Id sub_id, bool pin_slide,
+                       bool orient_lock) {
+      blocks[id] = {id,
+                    {cx - 60.0, cy - 3.0, cx + 60.0, cy + 3.0},
+                    {{100, 0.2, 1.0, kDown},
+                     {101, 0.5, 0.0, kUp},
+                     {102, 0.8, 0.0, kUp}}};
+      BlockLayoutHint h;
+      h.is_physical = true;
+      h.physical_domain = LayoutPhysicalDomain::kElectrical;
+      h.electrical_role = ElectricalRole::kBusbar;
+      h.voltage_level_kv = 220.0;
+      h.substation_group_id = sub_id;
+      h.is_busbar = true;
+      h.allow_busbar_resize = true;
+      h.allow_busbar_pin_slide = pin_slide;
+      h.orientation_locked = orient_lock;
+      h.allowed_orientations_mask = orient_lock ? 0x01 : 0x03;
+      hints[id] = h;
+    };
+    add_bus(1, 0.0, 0.0, 10, false, true);
+    add_bus(2, 300.0, 0.0, 20, true, false);
+    add_bus(3, 600.0, 0.0, 30, true, false);
+
+    blocks[10] = {10, {0.0, 40.0, 32.0, 72.0}, {{1, 0.5, 0.0, kUp}}};
+    blocks[20] = {20, {300.0, 40.0, 332.0, 72.0}, {{1, 0.5, 0.0, kUp}}};
+    blocks[30] = {30, {600.0, 40.0, 632.0, 72.0}, {{1, 0.5, 0.0, kUp}}};
+    for (Id lid : {Id{10}, Id{20}, Id{30}}) {
+      BlockLayoutHint lh;
+      lh.is_physical = true;
+      lh.physical_domain = LayoutPhysicalDomain::kElectrical;
+      lh.electrical_role = ElectricalRole::kLoad;
+      lh.substation_group_id = lid;
+      lh.orientation_locked = true;
+      hints[lid] = lh;
+    }
+    // Locked obstacle overlapping Bus2 center to exercise Tier 2 avoidance.
+    blocks[99] = {99, {-20.0, -30.0, 80.0, 30.0}, {}};
+    {
+      BlockLayoutHint oh;
+      oh.is_physical = true;
+      oh.locked = true;
+      hints[99] = oh;
+    }
+
+    Id next_cid = 1;
+    auto w = [&](Id a, Id ap, Id b, Id bp) {
+      conns[next_cid] = {next_cid, a, ap, b, bp};
+      eh[next_cid] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+      ++next_cid;
+    };
+    w(1, 100, 10, 1);
+    w(2, 100, 20, 1);
+    w(3, 100, 30, 1);
+    w(1, 101, 2, 101);
+    w(2, 102, 3, 102);
+    w(1, 102, 3, 101);
+
+    LayoutConfig cfg;
+    cfg.enable_electrical_layout = true;
+    cfg.enable_busbar_sld_layout = true;
+    cfg.auto_rotate_physical_components = true;
+    cfg.sld_exact_grid_max_buses = 0;
+
+    const LayoutResult res =
+        ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
+    CHECK(res.block_rects.size() == 6);
+    std::vector<std::pair<Id, Rect>> all_check = res.block_rects;
+    all_check.emplace_back(Id{99}, blocks.at(99).rect);
+    VerifyNoBlockOverlap(all_check);
+
+    const auto rmap2 = ToRectMap(res.block_rects);
+    const Rect& bus1_r = rmap2.at(1);
+    CHECK(std::abs((bus1_r.r - bus1_r.l) - 120.0) < 1e-6);
+    std::unordered_map<Id, std::vector<Pin>> pmap2;
+    for (const auto& pkv : res.block_updated_pins) {
+      pmap2[pkv.first] = pkv.second;
+    }
+    const auto& bus1_pins = pmap2.at(1);
+    CHECK(bus1_pins.size() == 3);
+    CHECK(std::abs(bus1_pins[0].x - 0.2) < 1e-6);
+    CHECK(std::abs(bus1_pins[1].x - 0.5) < 1e-6);
+    CHECK(std::abs(bus1_pins[2].x - 0.8) < 1e-6);
+  }
 }
 
 void TestBusbarSldHybridExciterGovernorProtection() {
@@ -11257,13 +11378,31 @@ void TestBusbarSldHybridExciterGovernorProtection() {
   CHECK(!dock_r.Intersects(bus_ring_bbox) ||
         dock_r.l >= sg2_r.r + cfg.obstacle_buffer);
 
-  // Physical vs Control route method split and full route validation.
+  // Physical vs Control route method split and full route/pin validation.
   CHECK(res.route_methods.size() == res.layered_routes.size());
   for (const auto& kv : res.layered_routes) {
+    CHECK(kv.second.size() >= 2);
+    for (std::size_t i = 0; i < kv.second.size(); ++i) {
+      CHECK(std::isfinite(kv.second[i].x) && std::isfinite(kv.second[i].y));
+      if (i > 0) {
+        const double dx = std::abs(kv.second[i].x - kv.second[i - 1].x);
+        const double dy = std::abs(kv.second[i].y - kv.second[i - 1].y);
+        CHECK((dx <= 1e-6 && dy > 1e-6) || (dy <= 1e-6 && dx > 1e-6) ||
+              (dx <= 1e-6 && dy <= 1e-6));
+      }
+    }
     if (kv.first <= max_phys_cid) {
       CHECK(res.route_methods.at(kv.first) == RouteMethod::kElectrical);
     } else {
       CHECK(res.route_methods.at(kv.first) == RouteMethod::kLayered);
+    }
+  }
+  for (const auto& pkv : res.block_updated_pins) {
+    for (const Pin& p : pkv.second) {
+      CHECK(std::isfinite(p.x) && std::isfinite(p.y));
+      CHECK(p.x >= -1e-6 && p.x <= 1.0 + 1e-6);
+      CHECK(p.y >= -1e-6 && p.y <= 1.0 + 1e-6);
+      CHECK(p.dirs != 0);
     }
   }
 }

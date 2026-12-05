@@ -947,15 +947,35 @@ LayoutResult ComputeHybridLayout(
     }
   }
 
-  // Compute upper zone padded bounding box including docked excitations.
+  // Compute upper zone padded bounding box including docked excitations and
+  // outer physical routes (`upper_escape_bbox` keeps perimeter escapes outside
+  // docked excitations and exterior physical wires).
   double upper_pad_b = has_phys_bbox ? phys_padded_bbox.b : 0.0;
   bool has_upper_b = has_phys_bbox;
+  Rect upper_escape_bbox = phys_padded_bbox;
+  bool has_upper_escape_bbox = has_phys_bbox;
+  auto expand_escape_bbox = [&](const Rect& r) {
+    if (!FiniteRect(r)) {
+      return;
+    }
+    if (!has_upper_escape_bbox) {
+      upper_escape_bbox = r;
+      has_upper_escape_bbox = true;
+    } else {
+      upper_escape_bbox.l = std::min(upper_escape_bbox.l, r.l);
+      upper_escape_bbox.t = std::min(upper_escape_bbox.t, r.t);
+      upper_escape_bbox.r = std::max(upper_escape_bbox.r, r.r);
+      upper_escape_bbox.b = std::max(upper_escape_bbox.b, r.b);
+    }
+  };
   for (const auto& rkv : phys_res.layered_routes) {
     for (const Point& pt : rkv.second) {
-      if (std::isfinite(pt.y)) {
+      if (FinitePt(pt)) {
         const double py = pt.y + obs_buf;
         upper_pad_b = has_upper_b ? std::max(upper_pad_b, py) : py;
         has_upper_b = true;
+        expand_escape_bbox(
+            {pt.x - obs_buf, pt.y - obs_buf, pt.x + obs_buf, pt.y + obs_buf});
       }
     }
   }
@@ -965,6 +985,7 @@ LayoutResult ComputeHybridLayout(
     if (FiniteRect(pbox)) {
       upper_pad_b = has_upper_b ? std::max(upper_pad_b, pbox.b) : pbox.b;
       has_upper_b = true;
+      expand_escape_bbox(pbox);
     }
   }
 
@@ -1522,14 +1543,30 @@ LayoutResult ComputeHybridLayout(
 
     auto conflicts_with_cross_wires =
         [&](const std::vector<Point>& pts) -> bool {
-      for (const auto& prev : accepted_cross_wires) {
+      auto hits_wire_segs = [&](const std::vector<Point>& other) -> bool {
         for (std::size_t i = 1; i < pts.size(); ++i) {
-          for (std::size_t j = 1; j < prev.size(); ++j) {
-            if (OrthoSegmentsCollinearOverlap(pts[i - 1], pts[i], prev[j - 1],
-                                              prev[j])) {
+          for (std::size_t j = 1; j < other.size(); ++j) {
+            if (OrthoSegmentsCollinearOverlap(pts[i - 1], pts[i],
+                                              other[j - 1], other[j])) {
               return true;
             }
           }
+        }
+        return false;
+      };
+      for (const auto& prev : accepted_cross_wires) {
+        if (hits_wire_segs(prev)) {
+          return true;
+        }
+      }
+      for (const auto& rkv : phys_res.layered_routes) {
+        if (hits_wire_segs(rkv.second)) {
+          return true;
+        }
+      }
+      for (const auto& rkv : shifted_ctrl_routes) {
+        if (hits_wire_segs(rkv.second)) {
+          return true;
         }
       }
       return false;
@@ -1640,7 +1677,7 @@ LayoutResult ComputeHybridLayout(
       }
       // 3) Perimeter escape around upper physical zone when busbars/rings block
       // straight-down drop from an outer/top generator or breaker pin.
-      if (!accepted && has_phys_busbar && has_phys_bbox &&
+      if (!accepted && has_phys_busbar && has_upper_escape_bbox &&
           corridor_hi_y >= corridor_lo_y - kGeomEps) {
         const bool phys_is_src = (phys_block_set.count(c.src) > 0);
         const Point phys_pt = phys_is_src ? a : b;
@@ -1650,66 +1687,65 @@ LayoutResult ComputeHybridLayout(
         const Point ctrl_exit = phys_is_src ? b_exit : a_exit;
 
         const bool prefer_left =
-            (phys_pt.x - phys_padded_bbox.l) <= (phys_padded_bbox.r - phys_pt.x);
+            (phys_pt.x - upper_escape_bbox.l) <=
+            (upper_escape_bbox.r - phys_pt.x);
         const std::size_t side_idx =
             prefer_left ? left_perim_idx : right_perim_idx;
         const double perim_x =
             prefer_left
-                ? SnapOutward(phys_padded_bbox.l - stub_dist -
+                ? SnapOutward(upper_escape_bbox.l - stub_dist -
                                   static_cast<double>(side_idx) * track_pitch,
                               safe_grid_snap, true)
-                : SnapOutward(phys_padded_bbox.r + stub_dist +
+                : SnapOutward(upper_escape_bbox.r + stub_dist +
                                   static_cast<double>(side_idx) * track_pitch,
                               safe_grid_snap, false);
         const double perim_top_y = SnapOutward(
-            phys_padded_bbox.t - stub_dist -
+            upper_escape_bbox.t - stub_dist -
                 static_cast<double>(top_perim_idx) * track_pitch,
             safe_grid_snap, true);
 
-        const std::size_t base_track_idx = std::min<std::size_t>(
-            track_ends.size(),
-            static_cast<std::size_t>(std::max<double>(
-                0.0, (corridor_hi_y - track_base_y) /
-                         std::max(1.0, track_pitch))));
-        const double fallback_track_y =
-            std::min(corridor_hi_y,
-                     track_base_y +
-                         static_cast<double>(base_track_idx) * track_pitch);
-
+        struct PerimCand {
+          std::vector<Point> pts;
+          bool uses_top = false;
+        };
         for (std::size_t ti = 0; ti <= track_ends.size() && !accepted; ++ti) {
           const double ty =
               track_base_y + static_cast<double>(ti) * track_pitch;
           if (!std::isfinite(ty) || ty > corridor_hi_y + kGeomEps) {
             break;
           }
-          std::vector<std::vector<Point>> pcands;
+          std::vector<PerimCand> pcands;
           if (phys_dir == kUp) {
-            pcands.push_back({phys_pt,
-                              phys_exit,
-                              {phys_exit.x, perim_top_y},
-                              {perim_x, perim_top_y},
-                              {perim_x, ty},
-                              {ctrl_exit.x, ty},
-                              ctrl_exit,
-                              ctrl_pt});
+            pcands.push_back({{phys_pt,
+                               phys_exit,
+                               {phys_exit.x, perim_top_y},
+                               {perim_x, perim_top_y},
+                               {perim_x, ty},
+                               {ctrl_exit.x, ty},
+                               ctrl_exit,
+                               ctrl_pt},
+                              true});
           } else {
-            pcands.push_back({phys_pt,
-                              phys_exit,
-                              {perim_x, phys_exit.y},
-                              {perim_x, ty},
-                              {ctrl_exit.x, ty},
-                              ctrl_exit,
-                              ctrl_pt});
-            pcands.push_back({phys_pt,
-                              phys_exit,
-                              {phys_exit.x, perim_top_y},
-                              {perim_x, perim_top_y},
-                              {perim_x, ty},
-                              {ctrl_exit.x, ty},
-                              ctrl_exit,
-                              ctrl_pt});
+            pcands.push_back({{phys_pt,
+                               phys_exit,
+                               {perim_x, phys_exit.y},
+                               {perim_x, ty},
+                               {ctrl_exit.x, ty},
+                               ctrl_exit,
+                               ctrl_pt},
+                              false});
+            pcands.push_back({{phys_pt,
+                               phys_exit,
+                               {phys_exit.x, perim_top_y},
+                               {perim_x, perim_top_y},
+                               {perim_x, ty},
+                               {ctrl_exit.x, ty},
+                               ctrl_exit,
+                               ctrl_pt},
+                              true});
           }
-          for (std::vector<Point>& pts : pcands) {
+          for (PerimCand& cand : pcands) {
+            std::vector<Point>& pts = cand.pts;
             if (!phys_is_src) {
               std::reverse(pts.begin(), pts.end());
             }
@@ -1721,13 +1757,14 @@ LayoutResult ComputeHybridLayout(
               } else {
                 ++right_perim_idx;
               }
-              if (phys_dir == kUp) {
+              if (cand.uses_top) {
                 ++top_perim_idx;
               }
               if (ti >= track_ends.size()) {
                 track_ends.resize(ti + 1, std::numeric_limits<double>::lowest());
               }
-              track_ends[ti] = std::max(track_ends[ti], item.hi_x);
+              track_ends[ti] = std::max(
+                  {track_ends[ti], perim_x, ctrl_exit.x, item.hi_x});
               result.route_methods[item.cid] = RouteMethod::kLayered;
               accepted_cross_wires.push_back(pts);
               accepted_routes.emplace_back(item.cid, std::move(pts));
@@ -1736,7 +1773,6 @@ LayoutResult ComputeHybridLayout(
             }
           }
         }
-        (void)fallback_track_y;
       }
       if (!accepted) {
         fallback_set.insert(item.cid);
