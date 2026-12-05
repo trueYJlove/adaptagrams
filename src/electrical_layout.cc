@@ -2070,6 +2070,68 @@ void RouteElectricalNetsAndValidate(
               continue;
             }
           }
+          // Vertical Trunk-and-Tap fast path for vertical breaker bay spines
+          // with single-sided horizontal T-tap feeders.
+          const double x_trunk = v_terms.front().pt.x;
+          bool v_collinear = true;
+          for (const TapTerm& vt : v_terms) {
+            if (std::abs(vt.pt.x - x_trunk) > 1e-3) {
+              v_collinear = false;
+              break;
+            }
+          }
+          bool all_right_left = true;
+          bool all_left_right = true;
+          for (const TapTerm& ht : h_terms) {
+            if (!(ht.pt.x > x_trunk + 1e-3 && ht.dir == kLeft)) {
+              all_right_left = false;
+            }
+            if (!(ht.pt.x < x_trunk - 1e-3 && ht.dir == kRight)) {
+              all_left_right = false;
+            }
+          }
+          if (v_collinear && (all_right_left || all_left_right)) {
+            std::vector<std::pair<Id, std::vector<Point>>> tap_routes;
+            tap_routes.reserve(active_conns.size());
+            bool all_ok = true;
+            for (Id cid : active_conns) {
+              const Conn& c = conns.at(cid);
+              const Pin* sp = FindPinPtr(blocks.at(c.src), c.sp);
+              const Pin* dp = FindPinPtr(blocks.at(c.dst), c.dp);
+              if (!sp || !dp) {
+                all_ok = false;
+                break;
+              }
+              const Point pa = PinPosition(final_rects.at(c.src), *sp);
+              const Point pb = PinPosition(final_rects.at(c.dst), *dp);
+              const unsigned sd = PrimaryPinDir(sp->dirs);
+              const unsigned dd = PrimaryPinDir(dp->dirs);
+              const bool s_h = (sd == kLeft || sd == kRight);
+              const bool d_h = (dd == kLeft || dd == kRight);
+              std::vector<Point> pts;
+              if (!s_h && !d_h) {
+                pts = {pa, pb};
+              } else if (!s_h && d_h) {
+                pts = {pa, {x_trunk, pb.y}, pb};
+              } else if (s_h && !d_h) {
+                pts = {pa, {x_trunk, pa.y}, pb};
+              } else {
+                pts = {pa, {x_trunk, pa.y}, {x_trunk, pb.y}, pb};
+              }
+              if (!ValidateAndSimplifyElectricalRoute(grid_index, blocks, c,
+                                                      obs_buf, &pts)) {
+                all_ok = false;
+                break;
+              }
+              tap_routes.emplace_back(cid, std::move(pts));
+            }
+            if (all_ok) {
+              for (auto& tr_route : tap_routes) {
+                routes_out->push_back(std::move(tr_route));
+              }
+              continue;
+            }
+          }
         }
       }
 

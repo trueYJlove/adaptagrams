@@ -160,6 +160,8 @@ if(LOCALROUTE_BUILD_TESTS)
         BusbarSldExceedsMaxBusesFallback
         BusbarSldContractsResizeSlideLock
         BusbarSldHybridControlLoop
+        BusbarSldSubstation32Bay
+        BusbarSldDoubleBusbarWithCoupler
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

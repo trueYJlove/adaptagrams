@@ -880,6 +880,122 @@ void CanvasWidget::LoadPresetIeee9BusWithFault() {
   emit HierarchyChanged();
 }
 
+void CanvasWidget::LoadPresetSubstation32Bay() {
+  ResetCanvasStateForLoad();
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::LocalOrthogonalRouter initial(cfg);
+  next_block_id_ = 1;
+  next_conn_id_ = 1;
+
+  // Scrambled initial layout for 500 kV 3/2 breaker-and-a-half substation:
+  // two main busbars (Bus_I, Bus_II) + 3 complete 3-breaker bays with
+  // middle T-tap transmission line/load and transformer/generator feeders.
+  const std::vector<PresetBlockSpec> specs = {
+      {1, "builtin.power.busbar", "Bus_I", "", 240.0, 90.0},
+      {2, "builtin.power.busbar", "Bus_II", "", 400.0, 440.0},
+      {11, "builtin.power.circuit_breaker", "CB11", "", 70.0, 175.0},
+      {12, "builtin.power.circuit_breaker", "CB12", "", 135.0, 265.0},
+      {13, "builtin.power.circuit_breaker", "CB13", "", 95.0, 355.0},
+      {14, "builtin.power.circuit_breaker", "CB21", "", 295.0, 195.0},
+      {15, "builtin.power.circuit_breaker", "CB22", "", 350.0, 290.0},
+      {16, "builtin.power.circuit_breaker", "CB23", "", 310.0, 375.0},
+      {17, "builtin.power.circuit_breaker", "CB31", "", 525.0, 165.0},
+      {18, "builtin.power.circuit_breaker", "CB32", "", 580.0, 265.0},
+      {19, "builtin.power.circuit_breaker", "CB33", "", 535.0, 365.0},
+      {31, "builtin.power.transmission_line", "Line_1", "", 195.0, 205.0},
+      {41, "builtin.power.load", "Load_1", "", 265.0, 185.0},
+      {32, "builtin.power.two_winding_xfmr", "Xfmr_1", "", 205.0, 325.0},
+      {42, "builtin.power.sync_generator", "SG_1", "SG", 265.0, 355.0},
+      {33, "builtin.power.transmission_line", "Line_2", "", 425.0, 215.0},
+      {43, "builtin.power.load", "Load_2", "", 495.0, 205.0},
+      {34, "builtin.power.two_winding_xfmr", "Xfmr_2", "", 425.0, 335.0},
+      {44, "builtin.power.sync_generator", "SG_2", "SG", 495.0, 360.0},
+      {35, "builtin.power.transmission_line", "Line_3", "", 655.0, 200.0},
+      {45, "builtin.power.load", "Load_3", "", 735.0, 185.0},
+      {36, "builtin.power.two_winding_xfmr", "Xfmr_3", "", 655.0, 335.0},
+      {46, "builtin.power.sync_generator", "SG_3", "SG", 735.0, 355.0},
+  };
+
+  const std::vector<PresetWireSpec> wires = {
+      {1, 1, 1000, 11, 100, true, ""},
+      {2, 11, 200, 12, 100, true, ""},
+      {3, 12, 200, 13, 100, true, ""},
+      {4, 13, 200, 2, 1000, true, ""},
+      {5, 11, 200, 31, 100, true, ""},
+      {6, 31, 200, 41, 300, true, ""},
+      {7, 12, 200, 32, 100, true, ""},
+      {8, 32, 200, 42, 200, true, ""},
+      {9, 1, 1001, 14, 100, true, ""},
+      {10, 14, 200, 15, 100, true, ""},
+      {11, 15, 200, 16, 100, true, ""},
+      {12, 16, 200, 2, 1001, true, ""},
+      {13, 14, 200, 33, 100, true, ""},
+      {14, 33, 200, 43, 300, true, ""},
+      {15, 15, 200, 34, 100, true, ""},
+      {16, 34, 200, 44, 200, true, ""},
+      {17, 1, 1002, 17, 100, true, ""},
+      {18, 17, 200, 18, 100, true, ""},
+      {19, 18, 200, 19, 100, true, ""},
+      {20, 19, 200, 2, 1002, true, ""},
+      {21, 17, 200, 35, 100, true, ""},
+      {22, 35, 200, 45, 300, true, ""},
+      {23, 18, 200, 36, 100, true, ""},
+      {24, 36, 200, 46, 200, true, ""},
+  };
+
+  std::vector<std::pair<localroute::Id, CanvasBlockState>> visuals;
+  std::vector<std::pair<localroute::Id, CanvasSignalState>> sigs;
+  PopulatePresetGraph(specs, {}, &initial, &visuals, &sigs, &next_block_id_,
+                      &next_conn_id_);
+
+  for (localroute::Id bid : {localroute::Id{1}, localroute::Id{2}}) {
+    localroute::Block blk = initial.block(bid);
+    blk.pins.clear();
+    const bool is_top = (bid == 1);
+    for (int i = 0; i < 3; ++i) {
+      const double frac = 0.20 + 0.30 * static_cast<double>(i);
+      blk.pins.push_back({static_cast<localroute::Id>(1000 + i), frac,
+                          is_top ? 1.0 : 0.0,
+                          is_top ? localroute::kDown : localroute::kUp});
+    }
+    initial.UpdateBlockPins(bid, blk.rect, std::move(blk.pins));
+  }
+  for (const PresetWireSpec& w : wires) {
+    initial.AddConnector({w.id, w.src, w.sp, w.dst, w.dp});
+    next_conn_id_ = std::max(next_conn_id_, w.id + 1);
+    CanvasSignalState sig;
+    if (w.is_physical) {
+      sig.type = SignalType::kPhysical;
+      sig.domain = PhysicalDomain::kElectrical;
+      sig.sample_time = "Cont";
+    }
+    sigs.emplace_back(w.id, std::move(sig));
+  }
+  for (auto& kv : visuals) {
+    if (kv.first == 1 || kv.first == 2) {
+      kv.second.voltage_level_kv = 500.0;
+      kv.second.substation_group_id = 1;
+    } else if (kv.first == 42 || kv.first == 44 || kv.first == 46) {
+      kv.second.voltage_level_kv = 20.0;
+    } else {
+      kv.second.voltage_level_kv = 500.0;
+    }
+  }
+
+  InstallInitialRouter(std::move(initial));
+  for (auto& kv : visuals) {
+    canvas_model_.EnsureBlock(kv.first, kv.second.name) = std::move(kv.second);
+  }
+  for (auto& kv : sigs) {
+    canvas_model_.EnsureSignal(kv.first) = std::move(kv.second);
+  }
+  SyncRouterEquipotentialNets();
+  RefreshWorldBounds();
+  ResetLocalView();
+  update();
+  emit HierarchyChanged();
+}
+
 void CanvasWidget::SetRouteMode(RouteMode new_mode) {
   if (mode_ == new_mode) return;
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();

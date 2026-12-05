@@ -10149,6 +10149,315 @@ void TestBusbarSldHybridControlLoop() {
   }
 }
 
+void TestBusbarSldSubstation32Bay() {
+  std::unordered_map<Id, Block> blocks;
+  std::unordered_map<Id, Conn> conns;
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+
+  auto add_bus = [&](Id id, double cx, double cy) {
+    blocks[id] = {id,
+                  {cx - 60.0, cy - 3.0, cx + 60.0, cy + 3.0},
+                  {{1000, 0.2, 1.0, kDown},
+                   {1001, 0.5, 1.0, kDown},
+                   {1002, 0.8, 1.0, kDown}}};
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = ElectricalRole::kBusbar;
+    h.is_busbar = true;
+    h.allow_busbar_resize = true;
+    h.allow_busbar_pin_slide = true;
+    h.voltage_level_kv = 500.0;
+    h.substation_group_id = 1;
+    h.allowed_orientations_mask = 0x03;
+    hints[id] = h;
+  };
+  auto add_dev = [&](Id id, double cx, double cy, double w, double h_px,
+                     std::vector<Pin> pins, ElectricalRole role) {
+    blocks[id] = {id,
+                  {cx - 0.5 * w, cy - 0.5 * h_px, cx + 0.5 * w, cy + 0.5 * h_px},
+                  std::move(pins)};
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = role;
+    h.allowed_orientations_mask = 0x0F;
+    hints[id] = h;
+  };
+  auto add_wire = [&](Id cid, Id s, Id sp, Id d, Id dp) {
+    conns[cid] = {cid, s, sp, d, dp};
+    edge_hints[cid] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+  };
+
+  add_bus(1, 240.0, 90.0);
+  add_bus(2, 400.0, 440.0);
+
+  // 3 complete 3/2 bays: Bus_I -> CB*1 -> CB*2 -> CB*3 -> Bus_II, plus 2 T-taps each.
+  for (int b = 0; b < 3; ++b) {
+    const Id cb1 = static_cast<Id>(11 + 3 * b);
+    const Id cb2 = static_cast<Id>(12 + 3 * b);
+    const Id cb3 = static_cast<Id>(13 + 3 * b);
+    const double ox = 90.0 + 210.0 * static_cast<double>(b);
+    add_dev(cb1, ox - 15.0, 170.0, 28.0, 28.0,
+            {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+            ElectricalRole::kBreakerSwitch);
+    add_dev(cb2, ox + 25.0, 260.0, 28.0, 28.0,
+            {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+            ElectricalRole::kBreakerSwitch);
+    add_dev(cb3, ox - 5.0, 350.0, 28.0, 28.0,
+            {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+            ElectricalRole::kBreakerSwitch);
+
+    const Id line = static_cast<Id>(31 + 2 * b);
+    const Id xfmr = static_cast<Id>(32 + 2 * b);
+    const Id load = static_cast<Id>(41 + 2 * b);
+    const Id sg = static_cast<Id>(42 + 2 * b);
+    add_dev(line, ox + 80.0, 200.0, 56.0, 14.0,
+            {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+            ElectricalRole::kTransmissionLine);
+    add_dev(load, ox + 150.0, 190.0, 32.0, 36.0, {{300, 0.5, 0.0, kUp}},
+            ElectricalRole::kLoad);
+    add_dev(xfmr, ox + 80.0, 320.0, 44.0, 44.0,
+            {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+            ElectricalRole::kIsolationBarrier);
+    add_dev(sg, ox + 150.0, 340.0, 40.0, 40.0, {{200, 1.0, 0.5, kRight}},
+            ElectricalRole::kSource);
+
+    const Id base_cid = static_cast<Id>(1 + 8 * b);
+    const Id bus_pin = static_cast<Id>(1000 + b);
+    add_wire(base_cid + 0, 1, bus_pin, cb1, 100);
+    add_wire(base_cid + 1, cb1, 200, cb2, 100);
+    add_wire(base_cid + 2, cb2, 200, cb3, 100);
+    add_wire(base_cid + 3, cb3, 200, 2, bus_pin);
+    add_wire(base_cid + 4, cb1, 200, line, 100);
+    add_wire(base_cid + 5, line, 200, load, 300);
+    add_wire(base_cid + 6, cb2, 200, xfmr, 100);
+    add_wire(base_cid + 7, xfmr, 200, sg, 200);
+  }
+
+  LayoutConfig cfg;
+  cfg.enable_busbar_sld_layout = true;
+  cfg.auto_rotate_physical_components = true;
+  const LayoutResult res =
+      ComputeElectricalLayout(blocks, conns, hints, cfg, edge_hints);
+  std::cout << "  [Substation 3/2 Bay Track C] elapsed_ms=" << res.elapsed_ms
+            << " placed=" << res.block_rects.size()
+            << " routes=" << res.layered_routes.size()
+            << " fallback=" << res.fallback_route_conns.size() << "\n";
+
+  CHECK(res.elapsed_ms < 15.0);
+  CHECK(res.block_rects.size() == 23);
+  CHECK(res.fallback_route_conns.empty());
+  CHECK(res.layered_routes.size() == 24);
+
+  std::unordered_map<Id, Rect> rmap;
+  for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+  for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
+    const Rect& a = res.block_rects[i].second;
+    for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
+      const Rect& b = res.block_rects[j].second;
+      CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) ||
+            (a.b <= b.t - 1.0) || (b.b <= a.t - 1.0));
+    }
+  }
+
+  // Parallel equal-length horizontal main busbars.
+  const Rect& rt = rmap.at(1);
+  const Rect& rb = rmap.at(2);
+  CHECK((rt.r - rt.l) > 200.0 && (rb.r - rb.l) > 200.0);
+  CHECK(std::abs((rt.b - rt.t) - 6.0) < 1e-6);
+  CHECK(std::abs((rb.b - rb.t) - 6.0) < 1e-6);
+  CHECK(std::abs(rt.l - rb.l) < 1e-6);
+  CHECK(std::abs(rt.r - rb.r) < 1e-6);
+  CHECK(rt.b < rb.t);
+
+  // Collinear center X inside each bay (< 1e-6) and uniform bay pitch.
+  auto cx = [&](Id id) {
+    const Rect& r = rmap.at(id);
+    return 0.5 * (r.l + r.r);
+  };
+  double bay_x[3]{};
+  for (int b = 0; b < 3; ++b) {
+    const Id cb1 = static_cast<Id>(11 + 3 * b);
+    const Id cb2 = static_cast<Id>(12 + 3 * b);
+    const Id cb3 = static_cast<Id>(13 + 3 * b);
+    CHECK(std::abs(cx(cb1) - cx(cb2)) < 1e-6);
+    CHECK(std::abs(cx(cb2) - cx(cb3)) < 1e-6);
+    bay_x[b] = cx(cb1);
+  }
+  CHECK(bay_x[0] < bay_x[1] && bay_x[1] < bay_x[2]);
+  CHECK(std::abs((bay_x[1] - bay_x[0]) - (bay_x[2] - bay_x[1])) < 1e-6);
+
+  // Vertical bay trunk wires (cid 1..4, 9..12, 17..20) straight 2-pt vertical;
+  // T-taps <= 3 pts, end feeder links == 2 pts.
+  std::unordered_map<Id, std::size_t> pt_cnt;
+  for (const auto& kv : res.layered_routes) pt_cnt[kv.first] = kv.second.size();
+  for (int b = 0; b < 3; ++b) {
+    const Id base = static_cast<Id>(1 + 8 * b);
+    CHECK(pt_cnt.at(base + 0) == 2);
+    CHECK(pt_cnt.at(base + 1) == 2);
+    CHECK(pt_cnt.at(base + 2) == 2);
+    CHECK(pt_cnt.at(base + 3) == 2);
+    CHECK(pt_cnt.at(base + 4) <= 3);
+    CHECK(pt_cnt.at(base + 5) == 2);
+    CHECK(pt_cnt.at(base + 6) <= 3);
+    CHECK(pt_cnt.at(base + 7) == 2);
+  }
+}
+
+void TestBusbarSldDoubleBusbarWithCoupler() {
+  std::unordered_map<Id, Block> blocks;
+  std::unordered_map<Id, Conn> conns;
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+
+  auto add_bus = [&](Id id, double cx, double cy, int n_pins) {
+    std::vector<Pin> pins;
+    for (int i = 0; i < n_pins; ++i) {
+      const double frac = 0.15 + 0.70 * i / std::max(1, n_pins - 1);
+      pins.push_back({static_cast<Id>(1000 + i), frac, 0.5, kDown});
+    }
+    blocks[id] = {id, {cx - 60.0, cy - 3.0, cx + 60.0, cy + 3.0}, std::move(pins)};
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = ElectricalRole::kBusbar;
+    h.is_busbar = true;
+    h.allow_busbar_resize = true;
+    h.allow_busbar_pin_slide = true;
+    h.voltage_level_kv = 220.0;
+    h.allowed_orientations_mask = 0x03;
+    hints[id] = h;
+  };
+  auto add_dev = [&](Id id, double cx, double cy, double w, double h_px,
+                     std::vector<Pin> pins, ElectricalRole role) {
+    blocks[id] = {id,
+                  {cx - 0.5 * w, cy - 0.5 * h_px, cx + 0.5 * w, cy + 0.5 * h_px},
+                  std::move(pins)};
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = role;
+    h.allowed_orientations_mask = 0x0F;
+    hints[id] = h;
+  };
+  auto add_wire = [&](Id cid, Id s, Id sp, Id d, Id dp) {
+    conns[cid] = {cid, s, sp, d, dp};
+    edge_hints[cid] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+  };
+
+  add_bus(1, 300.0, 120.0, 4);
+  add_bus(2, 220.0, 380.0, 4);
+
+  // Bay 1 (feeder 1): Bus_I -- Disc1a(11) -- CB1(12) -- Disc1b(13) -- Bus_II + Line_1
+  add_dev(11, 80.0, 180.0, 28.0, 28.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kBreakerSwitch);
+  add_dev(12, 110.0, 250.0, 28.0, 28.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight},
+           {300, 0.5, 0.0, kUp}},
+          ElectricalRole::kBreakerSwitch);
+  add_dev(13, 90.0, 320.0, 28.0, 28.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kBreakerSwitch);
+  add_dev(31, 180.0, 250.0, 56.0, 14.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kTransmissionLine);
+  add_dev(41, 250.0, 250.0, 32.0, 36.0, {{300, 0.5, 0.0, kUp}},
+          ElectricalRole::kLoad);
+
+  // Bay 2 (bus coupler centered between feeder bays): Bus_I -- CB_coupler(21) -- Bus_II
+  add_dev(21, 520.0, 240.0, 28.0, 28.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kBreakerSwitch);
+
+  // Bay 3 (feeder 2): Bus_I -- Disc2a(14) -- CB2(15) -- Disc2b(16) -- Bus_II + Line_2
+  add_dev(14, 340.0, 170.0, 28.0, 28.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kBreakerSwitch);
+  add_dev(15, 360.0, 260.0, 28.0, 28.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight},
+           {300, 0.5, 0.0, kUp}},
+          ElectricalRole::kBreakerSwitch);
+  add_dev(16, 330.0, 330.0, 28.0, 28.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kBreakerSwitch);
+  add_dev(32, 430.0, 260.0, 56.0, 14.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kTransmissionLine);
+  add_dev(42, 490.0, 260.0, 32.0, 36.0, {{300, 0.5, 0.0, kUp}},
+          ElectricalRole::kLoad);
+
+  // Direct top PT on Bus_I (51) & bottom PT on Bus_II (52).
+  add_dev(51, 160.0, 50.0, 24.0, 24.0, {{300, 0.5, 0.0, kUp}},
+          ElectricalRole::kSensor);
+  add_dev(52, 420.0, 440.0, 24.0, 24.0, {{300, 0.5, 0.0, kUp}},
+          ElectricalRole::kSensor);
+
+  add_wire(1, 1, 1000, 11, 100);
+  add_wire(2, 11, 200, 12, 100);
+  add_wire(3, 12, 200, 13, 100);
+  add_wire(4, 13, 200, 2, 1000);
+  add_wire(5, 12, 300, 31, 100);
+  add_wire(6, 31, 200, 41, 300);
+
+  add_wire(7, 1, 1001, 21, 100);
+  add_wire(8, 21, 200, 2, 1001);
+
+  add_wire(9, 1, 1002, 14, 100);
+  add_wire(10, 14, 200, 15, 100);
+  add_wire(11, 15, 200, 16, 100);
+  add_wire(12, 16, 200, 2, 1002);
+  add_wire(13, 15, 300, 32, 100);
+  add_wire(14, 32, 200, 42, 300);
+
+  add_wire(15, 1, 1003, 51, 300);
+  add_wire(16, 2, 1003, 52, 300);
+
+  LayoutConfig cfg;
+  cfg.enable_busbar_sld_layout = true;
+  cfg.auto_rotate_physical_components = true;
+  const LayoutResult res =
+      ComputeElectricalLayout(blocks, conns, hints, cfg, edge_hints);
+  CHECK(res.elapsed_ms < 15.0);
+  CHECK(res.block_rects.size() == blocks.size());
+  CHECK(res.fallback_route_conns.empty());
+  CHECK(res.layered_routes.size() == conns.size());
+
+  std::unordered_map<Id, Rect> rmap;
+  for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+  for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
+    const Rect& a = res.block_rects[i].second;
+    for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
+      const Rect& b = res.block_rects[j].second;
+      CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) ||
+            (a.b <= b.t - 1.0) || (b.b <= a.t - 1.0));
+    }
+  }
+  const Rect& rt = rmap.at(1);
+  const Rect& rb = rmap.at(2);
+  CHECK(std::abs(rt.l - rb.l) < 1e-6);
+  CHECK(std::abs(rt.r - rb.r) < 1e-6);
+  auto cx = [&](Id id) {
+    const Rect& r = rmap.at(id);
+    return 0.5 * (r.l + r.r);
+  };
+  auto cy = [&](Id id) {
+    const Rect& r = rmap.at(id);
+    return 0.5 * (r.t + r.b);
+  };
+  CHECK(std::abs(cx(11) - cx(12)) < 1e-6);
+  CHECK(std::abs(cx(12) - cx(13)) < 1e-6);
+  CHECK(std::abs(cx(14) - cx(15)) < 1e-6);
+  CHECK(std::abs(cx(15) - cx(16)) < 1e-6);
+  // Bus coupler (21) strictly centered between feeder bays (11 & 14).
+  CHECK(std::abs(cx(21) - 0.5 * (cx(11) + cx(14))) < 1e-6);
+  // Outer PT radials placed outside top/bottom rails respectively.
+  CHECK(cy(51) < cy(1));
+  CHECK(cy(52) > cy(2));
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -10346,6 +10655,10 @@ int main(int argc, char** argv) {
        localroute::TestBusbarSldContractsResizeSlideLock},
       {"BusbarSldHybridControlLoop",
        localroute::TestBusbarSldHybridControlLoop},
+      {"BusbarSldSubstation32Bay",
+       localroute::TestBusbarSldSubstation32Bay},
+      {"BusbarSldDoubleBusbarWithCoupler",
+       localroute::TestBusbarSldDoubleBusbarWithCoupler},
   };
   try {
     for (const auto& t : kCases) {

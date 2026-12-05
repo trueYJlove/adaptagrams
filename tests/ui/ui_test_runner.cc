@@ -4424,6 +4424,126 @@ int main(int argc, char* argv[]) {
               "Selecting IEEE 9-Bus (-7) from MainWindow combo must load 29 blocks and 31 wires");
     }
 
+    // Phase S2: Substation 3/2 breaker-and-a-half dual-rail alignment preset (-8).
+    {
+      MainWindow sub_win(0);
+      sub_win.resize(1360, 840);
+      sub_win.show();
+      CanvasWidget* sc = sub_win.canvas_widget();
+      sc->SetHudVisible(false);
+      if (sc->hints_panel()) {
+        sc->hints_panel()->hide();
+      }
+      QComboBox* sub_combo = nullptr;
+      for (QComboBox* cb : sub_win.findChildren<QComboBox*>()) {
+        if (cb->findData(-8) >= 0) {
+          sub_combo = cb;
+          break;
+        }
+      }
+      require(sub_combo != nullptr,
+              "MainWindow must expose 500kV 3/2 substation preset (-8)");
+      const int sub_idx = sub_combo->findData(-8);
+      require(sub_idx >= 0,
+              "Scale combo must include 3/2 substation (-8)");
+      sub_combo->setCurrentIndex(sub_idx);
+      if (sc->hints_panel()) {
+        sc->hints_panel()->hide();
+      }
+      QApplication::processEvents();
+
+      require(sc->block_count() == 23 && sc->conn_count() == 24,
+              "500kV 3/2 substation preset must instantiate 23 blocks and 24 wires");
+
+      if (!capture_dir.isEmpty()) {
+        sc->FitAll();
+        QApplication::processEvents();
+        require(sc->grab().save(
+                    capture_dir +
+                    QStringLiteral("/substation32_before_arrange.png")),
+                "Failed to save substation32_before_arrange.png");
+      }
+
+      const localroute::Rect bus1_before = sc->router_view().block(1).rect;
+      QElapsedTimer arrange_timer;
+      arrange_timer.start();
+      sc->ArrangeSystemAutomatically();
+      const qint64 arrange_ms = arrange_timer.elapsed();
+      QApplication::processEvents();
+      require(arrange_ms < 500,
+              "Substation 3/2 Bay Auto Arrange must finish within 500 ms");
+
+      const auto& sblocks = sc->router_view().all_blocks();
+      std::vector<localroute::Id> sids;
+      sids.reserve(sblocks.size());
+      for (const auto& kv : sblocks) sids.push_back(kv.first);
+      std::sort(sids.begin(), sids.end());
+      for (std::size_t i = 0; i < sids.size(); ++i) {
+        const localroute::Rect& a = sblocks.at(sids[i]).rect;
+        for (std::size_t j = i + 1; j < sids.size(); ++j) {
+          const localroute::Rect& b = sblocks.at(sids[j]).rect;
+          const bool sep = (a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) ||
+                           (a.b <= b.t - 1.0) || (b.b <= a.t - 1.0);
+          require(sep, "Substation 3/2 Auto Arrange must have zero block overlaps");
+        }
+      }
+
+      const localroute::Rect& rt = sblocks.at(1).rect;
+      const localroute::Rect& rb = sblocks.at(2).rect;
+      require(std::abs((rt.b - rt.t) - 6.0) < 1e-6 &&
+                  std::abs((rb.b - rb.t) - 6.0) < 1e-6 &&
+                  std::abs(rt.l - rb.l) < 1e-6 &&
+                  std::abs(rt.r - rb.r) < 1e-6 && rt.b < rb.t,
+              "Bus_I and Bus_II must align horizontally, parallel, and equal-length");
+
+      auto cx_rect = [](const localroute::Rect& r) { return 0.5 * (r.l + r.r); };
+      for (int b = 0; b < 3; ++b) {
+        const double x1 = cx_rect(sblocks.at(static_cast<localroute::Id>(11 + 3 * b)).rect);
+        const double x2 = cx_rect(sblocks.at(static_cast<localroute::Id>(12 + 3 * b)).rect);
+        const double x3 = cx_rect(sblocks.at(static_cast<localroute::Id>(13 + 3 * b)).rect);
+        require(std::abs(x1 - x2) < 1e-6 && std::abs(x2 - x3) < 1e-6,
+                "3/2 bay breakers must be strictly collinear along X (< 1e-6)");
+      }
+
+      const auto& sroutes = sc->router_view().all_routes();
+      require(sroutes.size() == 24,
+              "Substation 3/2 Auto Arrange must produce all 24 routes");
+      for (const auto& rkv : sroutes) {
+        require(rkv.second.status == localroute::Status::kValid,
+                "All Substation 3/2 wires must route as kValid");
+      }
+      for (int b = 0; b < 3; ++b) {
+        const localroute::Id base = static_cast<localroute::Id>(1 + 8 * b);
+        require(sroutes.at(base + 0).points.size() == 2 &&
+                    sroutes.at(base + 1).points.size() == 2 &&
+                    sroutes.at(base + 2).points.size() == 2 &&
+                    sroutes.at(base + 3).points.size() == 2,
+                "Substation 3/2 vertical bay spine segments must have 0 bends");
+        require(sroutes.at(base + 4).points.size() <= 3 &&
+                    sroutes.at(base + 6).points.size() <= 3,
+                "Substation 3/2 T-tap feeders must connect cleanly with <= 1 bend");
+      }
+
+      if (!capture_dir.isEmpty()) {
+        sc->FitAll();
+        QApplication::processEvents();
+        require(sc->grab().save(
+                    capture_dir +
+                    QStringLiteral("/substation32_after_arrange.png")),
+                "Failed to save substation32_after_arrange.png");
+      }
+
+      require(sc->Undo(), "Undo Substation 3/2 Auto Arrange must succeed");
+      const localroute::Rect bus1_undone = sc->router_view().block(1).rect;
+      require(std::abs(bus1_undone.l - bus1_before.l) < 1e-6 &&
+                  std::abs(bus1_undone.r - bus1_before.r) < 1e-6,
+              "Undo must restore initial scrambled Bus_I geometry");
+      require(sc->Redo(), "Redo Substation 3/2 Auto Arrange must succeed");
+      const localroute::Rect bus1_redone = sc->router_view().block(1).rect;
+      require(std::abs((bus1_redone.r - bus1_redone.l) - (rt.r - rt.l)) < 1e-6,
+              "Redo must restore parallel Bus_I span");
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "
@@ -4443,7 +4563,8 @@ int main(int argc, char* argv[]) {
         "phase_a_workbench_symbols_library_inspector=1 "
         "phase_c_smooth_fit_browser_icons_overlay_layout=1 "
         "review30_regressions=1 phase_e2_hybrid_rtl=1 "
-        "phase_s0_busbar_power_grid=1 phase_s1_ieee9bus_track_c=1";
+        "phase_s0_busbar_power_grid=1 phase_s1_ieee9bus_track_c=1 "
+        "phase_s2_substation_32_bay=1";
     std::cout << pass_msg << std::endl;
     if (!out_path.isEmpty()) {
       std::ofstream fout(out_path.toStdString());

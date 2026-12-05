@@ -196,6 +196,7 @@ MainWindow::MainWindow(int initial_scale,
   scale_combo_->addItem("预设: Boost 闭环控制 (电气+PI/PWM 凌乱初态)", -5);
   scale_combo_->addItem("预设: 三相线束与隔离变换 (凌乱初态)", -6);
   scale_combo_->addItem("预设: IEEE 9-Bus + 三相故障 (凌乱初态)", -7);
+  scale_combo_->addItem("预设: 500kV 3/2 接线变电站 (凌乱初态)", -8);
   scale_combo_->addItem("1,000 模块 (控制系统)", 1000);
   scale_combo_->addItem("3,000 模块 (控制系统)", 3000);
   scale_combo_->addItem("5,000 模块 (控制系统)", 5000);
@@ -607,6 +608,7 @@ void MainWindow::OnScaleChanged(int index) {
   else if (val == -5) active_canvas()->LoadPresetBoostClosedLoop();
   else if (val == -6) active_canvas()->LoadPresetThreePhaseAndIsolation();
   else if (val == -7) active_canvas()->LoadPresetIeee9BusWithFault();
+  else if (val == -8) active_canvas()->LoadPresetSubstation32Bay();
   else active_canvas()->LoadTopology(static_cast<unsigned>(val));
 }
 

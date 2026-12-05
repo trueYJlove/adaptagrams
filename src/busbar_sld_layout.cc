@@ -113,6 +113,38 @@ struct PinSlot {
   Id peer_block = 0;
 };
 
+struct BayTapFeeder {
+  Id anchor_block = 0;
+  Id anchor_pin = 0;
+  Id first_feeder_block = 0;
+  std::vector<Id> members;
+  double tap_slot_pos = 0.0;
+  bool has_source = false;
+  bool has_load = false;
+};
+
+struct SubstationBay {
+  std::vector<Id> series_blocks;  // ordered from bus_top -> bus_bot
+  Id top_bus_pin = 0;
+  Id bot_bus_pin = 0;
+  std::vector<BayTapFeeder> tap_feeders;
+  bool is_bus_coupler = false;
+  int breaker_count = 0;
+};
+
+struct SubstationBusRadial {
+  Id first_node = 0;
+  std::vector<Id> members;
+};
+
+struct SubstationBayCluster {
+  Id bus_top = 0;
+  Id bus_bot = 0;
+  std::vector<SubstationBay> bays;
+  std::vector<SubstationBusRadial> top_bus_radials;
+  std::vector<SubstationBusRadial> bot_bus_radials;
+};
+
 constexpr std::size_t kTrackCExactGridMaxNodes = 400;
 
 bool IsQuarterTurnAllowed(const BlockLayoutHint& h, int cand_qt,
@@ -675,7 +707,8 @@ bool LayoutSingleComponent(
     return false;
   }
 
-  // Stage C0.1: Identify series chain nodes (degree 2 unique neighbors, non-busbar).
+  // Build sorted unique-neighbor map once for both Stage C0 bay detection and
+  // series-chain contraction.
   std::unordered_map<Id, std::vector<Id>> uniq_nbrs;
   for (Id u : comp_nodes) {
     std::vector<Id> nbrs;
@@ -690,6 +723,865 @@ bool LayoutSingleComponent(
     nbrs.erase(std::unique(nbrs.begin(), nbrs.end()), nbrs.end());
     uniq_nbrs.emplace(u, std::move(nbrs));
   }
+
+  // Stage C0.0 + C1 Mode 2: Detect double-busbar / 3-of-2 substation bay
+  // structures and solve with parallel dual-rail bay alignment when applicable.
+  auto try_detect_substation_bay_cluster =
+      [&](SubstationBayCluster* out_cluster) -> bool {
+    if (comp_buses.size() < 2) {
+      return false;
+    }
+    std::unordered_map<Id, int> b_dfn, b_low;
+    int b_timer = 0;
+    struct UndirPair {
+      Id u = 0;
+      Id v = 0;
+    };
+    std::vector<UndirPair> b_stack;
+    std::vector<std::vector<UndirPair>> b_bccs;
+
+    std::vector<Id> sorted_nodes = comp_nodes;
+    std::sort(sorted_nodes.begin(), sorted_nodes.end());
+    auto tarjan_orig = [&](auto& self, Id u, Id parent) -> void {
+      b_dfn[u] = b_low[u] = ++b_timer;
+      for (Id v : uniq_nbrs.at(u)) {
+        if (v == parent) continue;
+        if (!b_dfn.count(v)) {
+          b_stack.push_back({u, v});
+          self(self, v, u);
+          b_low[u] = std::min(b_low[u], b_low[v]);
+          if (b_low[v] >= b_dfn[u]) {
+            std::vector<UndirPair> comp_e;
+            while (!b_stack.empty()) {
+              UndirPair top = b_stack.back();
+              b_stack.pop_back();
+              comp_e.push_back(top);
+              if ((top.u == u && top.v == v) || (top.u == v && top.v == u)) {
+                break;
+              }
+            }
+            b_bccs.push_back(std::move(comp_e));
+          }
+        } else if (b_dfn[v] < b_dfn[u]) {
+          b_stack.push_back({u, v});
+          b_low[u] = std::min(b_low[u], b_dfn[v]);
+        }
+      }
+    };
+    for (Id u : sorted_nodes) {
+      if (!b_dfn.count(u)) {
+        tarjan_orig(tarjan_orig, u, 0);
+      }
+    }
+
+    int multi_bus_bcc_count = 0;
+    std::vector<UndirPair> main_bcc_edges;
+    std::unordered_set<Id> main_bcc_buses;
+    for (const auto& ce : b_bccs) {
+      if (ce.size() < 2) continue;
+      std::unordered_set<Id> buses;
+      for (const UndirPair& e : ce) {
+        if (busbar_set.count(e.u)) buses.insert(e.u);
+        if (busbar_set.count(e.v)) buses.insert(e.v);
+      }
+      if (buses.size() >= 2) {
+        ++multi_bus_bcc_count;
+        main_bcc_edges = ce;
+        main_bcc_buses = std::move(buses);
+      }
+    }
+    if (multi_bus_bcc_count != 1 || main_bcc_buses.size() != 2) {
+      return false;
+    }
+
+    std::vector<Id> pair_buses(main_bcc_buses.begin(), main_bcc_buses.end());
+    std::sort(pair_buses.begin(), pair_buses.end());
+    const Id bus_a = pair_buses[0];
+    const Id bus_b = pair_buses[1];
+
+    // Guard voltage-level compatibility when both busbars carry voltage metadata.
+    const auto hait = hints.find(bus_a);
+    const auto hbit = hints.find(bus_b);
+    const double kv_a =
+        (hait != hints.end() && std::isfinite(hait->second.voltage_level_kv))
+            ? hait->second.voltage_level_kv
+            : 0.0;
+    const double kv_b =
+        (hbit != hints.end() && std::isfinite(hbit->second.voltage_level_kv))
+            ? hbit->second.voltage_level_kv
+            : 0.0;
+    if (kv_a > 0.0 && kv_b > 0.0 &&
+        std::abs(kv_a - kv_b) > 1e-3 * std::max(kv_a, kv_b) + 1e-3) {
+      return false;
+    }
+
+    // Build BCC-internal adjacency; require every non-busbar vertex inside the
+    // main BCC to be a degree-2 internal bay switch/series element.
+    std::unordered_map<Id, std::vector<Id>> bcc_adj;
+    std::unordered_set<Id> bcc_verts;
+    for (const UndirPair& e : main_bcc_edges) {
+      bcc_adj[e.u].push_back(e.v);
+      bcc_adj[e.v].push_back(e.u);
+      bcc_verts.insert(e.u);
+      bcc_verts.insert(e.v);
+    }
+    for (auto& kv : bcc_adj) {
+      std::sort(kv.second.begin(), kv.second.end());
+      kv.second.erase(std::unique(kv.second.begin(), kv.second.end()),
+                      kv.second.end());
+      if (!busbar_set.count(kv.first) && kv.second.size() != 2) {
+        return false;
+      }
+    }
+
+    // Trace every vertex-disjoint bay path from bus_a to bus_b.
+    std::vector<SubstationBay> bays;
+    std::unordered_set<Id> used_bay_starts;
+    int bays_with_breaker = 0;
+    for (Id start_node : bcc_adj[bus_a]) {
+      if (start_node == bus_b || used_bay_starts.count(start_node)) {
+        return false;
+      }
+      SubstationBay bay;
+      Id prev = bus_a;
+      Id cur = start_node;
+      std::unordered_set<Id> seen_in_bay{bus_a};
+      while (cur != bus_b) {
+        if (!seen_in_bay.insert(cur).second || busbar_set.count(cur)) {
+          return false;
+        }
+        bay.series_blocks.push_back(cur);
+        const auto hit = hints.find(cur);
+        if (hit != hints.end() &&
+            hit->second.electrical_role == ElectricalRole::kBreakerSwitch) {
+          ++bay.breaker_count;
+        }
+        const auto& bn = bcc_adj.at(cur);
+        Id nxt = 0;
+        for (Id cand : bn) {
+          if (cand != prev) {
+            nxt = cand;
+            break;
+          }
+        }
+        if (nxt == 0) {
+          return false;
+        }
+        prev = cur;
+        cur = nxt;
+      }
+      if (bay.series_blocks.empty() || bay.series_blocks.size() > 7) {
+        return false;
+      }
+      used_bay_starts.insert(start_node);
+      if (bay.breaker_count > 0) {
+        ++bays_with_breaker;
+      }
+      // Record bus_a and bus_b connection pins for this bay.
+      if (const auto ait = adj.find(bus_a); ait != adj.end()) {
+        for (const IncEdge& ie : ait->second) {
+          if (ie.peer == bay.series_blocks.front()) {
+            bay.top_bus_pin = ie.my_pin;
+            break;
+          }
+        }
+      }
+      if (const auto bit = adj.find(bus_b); bit != adj.end()) {
+        for (const IncEdge& ie : bit->second) {
+          if (ie.peer == bay.series_blocks.back()) {
+            bay.bot_bus_pin = ie.my_pin;
+            break;
+          }
+        }
+      }
+      bays.push_back(std::move(bay));
+    }
+
+    if (bays.size() < 2 || bays_with_breaker < 2) {
+      return false;
+    }
+
+    // Collect tap feeder subtrees anchored along each bay's series blocks and
+    // any external radial subtrees anchored directly on bus_a / bus_b.
+    std::unordered_set<Id> claimed = bcc_verts;
+    auto collect_feeder_bfs = [&](Id root_anchor, Id first_peer,
+                                  std::vector<Id>* members_out) -> bool {
+      if (!claimed.insert(first_peer).second) {
+        return false;
+      }
+      std::queue<Id> q;
+      q.push(first_peer);
+      members_out->push_back(first_peer);
+      while (!q.empty()) {
+        const Id u = q.front();
+        q.pop();
+        const auto ait = adj.find(u);
+        if (ait == adj.end()) continue;
+        std::vector<IncEdge> inc = ait->second;
+        std::sort(inc.begin(), inc.end(),
+                  [](const IncEdge& x, const IncEdge& y) {
+                    if (x.peer != y.peer) return x.peer < y.peer;
+                    return x.cid < y.cid;
+                  });
+        for (const IncEdge& ie : inc) {
+          if (ie.peer == root_anchor) continue;
+          if (bcc_verts.count(ie.peer)) {
+            // Do not allow feeder tree to loop back to another bay/busbar in core.
+            return false;
+          }
+          if (claimed.insert(ie.peer).second) {
+            members_out->push_back(ie.peer);
+            q.push(ie.peer);
+          }
+        }
+      }
+      return !members_out->empty();
+    };
+
+    for (SubstationBay& bay : bays) {
+      const std::size_t L = bay.series_blocks.size();
+      for (std::size_t s_idx = 0; s_idx < L; ++s_idx) {
+        const Id sb = bay.series_blocks[s_idx];
+        const Id prev_in_bay =
+            (s_idx == 0) ? bus_a : bay.series_blocks[s_idx - 1];
+        const Id next_in_bay =
+            (s_idx + 1 == L) ? bus_b : bay.series_blocks[s_idx + 1];
+        Id pin_prev = 0;
+        Id pin_next = 0;
+        const auto ait = adj.find(sb);
+        if (ait == adj.end()) continue;
+        for (const IncEdge& ie : ait->second) {
+          if (ie.peer == prev_in_bay) pin_prev = ie.my_pin;
+          if (ie.peer == next_in_bay) pin_next = ie.my_pin;
+        }
+        std::vector<IncEdge> inc = ait->second;
+        std::sort(inc.begin(), inc.end(),
+                  [](const IncEdge& x, const IncEdge& y) {
+                    if (x.peer != y.peer) return x.peer < y.peer;
+                    return x.cid < y.cid;
+                  });
+        for (const IncEdge& ie : inc) {
+          if (bcc_verts.count(ie.peer) || claimed.count(ie.peer)) continue;
+          BayTapFeeder tf;
+          tf.anchor_block = sb;
+          tf.anchor_pin = ie.my_pin;
+          tf.first_feeder_block = ie.peer;
+          if (ie.my_pin != 0 && ie.my_pin == pin_next && s_idx + 1 < L) {
+            tf.tap_slot_pos = static_cast<double>(s_idx) + 0.5;
+          } else if (ie.my_pin != 0 && ie.my_pin == pin_prev && s_idx > 0) {
+            tf.tap_slot_pos = static_cast<double>(s_idx) - 0.5;
+          } else {
+            tf.tap_slot_pos = static_cast<double>(s_idx);
+          }
+          if (!collect_feeder_bfs(sb, ie.peer, &tf.members)) {
+            return false;
+          }
+          for (Id m : tf.members) {
+            const auto mhit = hints.find(m);
+            if (mhit != hints.end()) {
+              if (mhit->second.electrical_role == ElectricalRole::kSource) {
+                tf.has_source = true;
+              } else if (mhit->second.electrical_role == ElectricalRole::kLoad) {
+                tf.has_load = true;
+              }
+            }
+          }
+          bay.tap_feeders.push_back(std::move(tf));
+        }
+      }
+      std::sort(bay.tap_feeders.begin(), bay.tap_feeders.end(),
+                [](const BayTapFeeder& x, const BayTapFeeder& y) {
+                  if (OrderedDoubleLess(x.tap_slot_pos, y.tap_slot_pos)) {
+                    return true;
+                  }
+                  if (OrderedDoubleLess(y.tap_slot_pos, x.tap_slot_pos)) {
+                    return false;
+                  }
+                  return x.first_feeder_block < y.first_feeder_block;
+                });
+      if (bay.tap_feeders.empty() && bay.breaker_count >= 1) {
+        bay.is_bus_coupler = true;
+      }
+    }
+
+    auto collect_bus_radials =
+        [&](Id bus_id, std::vector<SubstationBusRadial>* rad_out) -> bool {
+      const auto ait = adj.find(bus_id);
+      if (ait == adj.end()) return true;
+      std::vector<IncEdge> inc = ait->second;
+      std::sort(inc.begin(), inc.end(),
+                [](const IncEdge& x, const IncEdge& y) {
+                  if (x.peer != y.peer) return x.peer < y.peer;
+                  return x.cid < y.cid;
+                });
+      for (const IncEdge& ie : inc) {
+        if (bcc_verts.count(ie.peer) || claimed.count(ie.peer)) continue;
+        SubstationBusRadial br;
+        br.first_node = ie.peer;
+        if (!collect_feeder_bfs(bus_id, ie.peer, &br.members)) {
+          return false;
+        }
+        rad_out->push_back(std::move(br));
+      }
+      std::sort(rad_out->begin(), rad_out->end(),
+                [](const SubstationBusRadial& a, const SubstationBusRadial& b) {
+                  return a.first_node < b.first_node;
+                });
+      return true;
+    };
+
+    SubstationBayCluster cluster;
+    cluster.bus_top = bus_a;
+    cluster.bus_bot = bus_b;
+    if (!collect_bus_radials(bus_a, &cluster.top_bus_radials) ||
+        !collect_bus_radials(bus_b, &cluster.bot_bus_radials)) {
+      return false;
+    }
+    if (claimed.size() != comp_set.size()) {
+      return false;
+    }
+
+    // Order feeder bays deterministically and center any bus-coupler bays.
+    std::vector<SubstationBay> feeder_bays;
+    std::vector<SubstationBay> coupler_bays;
+    for (SubstationBay& b : bays) {
+      if (b.is_bus_coupler) {
+        coupler_bays.push_back(std::move(b));
+      } else {
+        feeder_bays.push_back(std::move(b));
+      }
+    }
+    auto bay_less = [](const SubstationBay& x, const SubstationBay& y) {
+      if (x.series_blocks.front() != y.series_blocks.front()) {
+        return x.series_blocks.front() < y.series_blocks.front();
+      }
+      return x.series_blocks.size() < y.series_blocks.size();
+    };
+    std::sort(feeder_bays.begin(), feeder_bays.end(), bay_less);
+    std::sort(coupler_bays.begin(), coupler_bays.end(), bay_less);
+    const std::size_t mid_ins = feeder_bays.size() / 2;
+    cluster.bays.reserve(feeder_bays.size() + coupler_bays.size());
+    for (std::size_t i = 0; i < mid_ins; ++i) {
+      cluster.bays.push_back(std::move(feeder_bays[i]));
+    }
+    for (auto& cb : coupler_bays) {
+      cluster.bays.push_back(std::move(cb));
+    }
+    for (std::size_t i = mid_ins; i < feeder_bays.size(); ++i) {
+      cluster.bays.push_back(std::move(feeder_bays[i]));
+    }
+
+    *out_cluster = std::move(cluster);
+    return true;
+  };
+
+  const double grid = (cfg.grid_snap > 0.0 && std::isfinite(cfg.grid_snap))
+                          ? cfg.grid_snap
+                          : 5.0;
+  const double corridor_end =
+      std::max(0.0, FiniteOr(cfg.corridor_end_clearance, 14.0));
+  const double obs_buf = std::max(0.0, FiniteOr(cfg.obstacle_buffer, 7.0));
+  const double stub_gap = std::max(36.0, corridor_end + 22.0);
+  const double item_gap = std::max(14.0, 2.0 * obs_buf);
+  const double pin_space =
+      std::max(24.0, FiniteOr(cfg.sld_busbar_pin_spacing, 24.0));
+
+  SubstationBayCluster sub_cluster;
+  if (try_detect_substation_bay_cluster(&sub_cluster)) {
+    std::unordered_map<Id, bool> bus_vertical;
+    for (Id bid : comp_buses) {
+      const auto hit = hints.find(bid);
+      const BlockLayoutHint h =
+          (hit != hints.end()) ? hit->second : BlockLayoutHint{};
+      bus_vertical[bid] =
+          IsBusbarVerticalAtQt(orig_blocks.at(bid), h,
+                               ((h.quarter_turns % 4) + 4) % 4);
+    }
+    auto orient_main_rail = [&](Id rail_id) {
+      const auto hit = hints.find(rail_id);
+      const BlockLayoutHint h =
+          (hit != hints.end()) ? hit->second : BlockLayoutHint{};
+      const int qt = ChooseBusbarQuarterTurn(
+          orig_blocks.at(rail_id), h, /*prefer_vertical=*/false, cfg);
+      ApplyBlockOrientation(rail_id, qt, orig_blocks, hints, cfg,
+                            working_blocks, chosen_qts);
+      bus_vertical[rail_id] =
+          IsBusbarVerticalAtQt(orig_blocks.at(rail_id), h, qt);
+    };
+    orient_main_rail(sub_cluster.bus_top);
+    orient_main_rail(sub_cluster.bus_bot);
+
+    struct MeasuredSubTree {
+      double depth = 0.0;
+      double cross_span = 0.0;
+      double ox = 1.0;
+      double oy = 0.0;
+    };
+    auto layout_sub_tree = [&](Id root_anchor,
+                               const std::vector<Id>& members,
+                               double ox, double oy, bool place_only,
+                               double ax, double ay) -> MeasuredSubTree {
+      MeasuredSubTree m_out;
+      m_out.ox = ox;
+      m_out.oy = oy;
+      const bool along_y = (std::abs(oy) > std::abs(ox));
+      const double dir_sign = along_y ? oy : ox;
+      const int axis_qt = along_y ? 1 : 0;
+
+      std::unordered_set<Id> member_set(members.begin(), members.end());
+      std::unordered_map<Id, int> depth_of;
+      depth_of[root_anchor] = 0;
+      std::queue<Id> q;
+      q.push(root_anchor);
+      std::vector<Id> bfs_nodes;
+      while (!q.empty()) {
+        const Id u = q.front();
+        q.pop();
+        const auto ait = adj.find(u);
+        if (ait == adj.end()) continue;
+        std::vector<IncEdge> inc = ait->second;
+        std::sort(inc.begin(), inc.end(),
+                  [](const IncEdge& x, const IncEdge& y) {
+                    const int kx = (x.phase_index < 0)
+                                       ? std::numeric_limits<int>::max()
+                                       : x.phase_index;
+                    const int ky = (y.phase_index < 0)
+                                       ? std::numeric_limits<int>::max()
+                                       : y.phase_index;
+                    if (kx != ky) return kx < ky;
+                    if (x.peer != y.peer) return x.peer < y.peer;
+                    return x.cid < y.cid;
+                  });
+        for (const IncEdge& ie : inc) {
+          if (!member_set.count(ie.peer)) continue;
+          if (!depth_of.count(ie.peer)) {
+            depth_of[ie.peer] = depth_of[u] + 1;
+            bfs_nodes.push_back(ie.peer);
+            q.push(ie.peer);
+          }
+        }
+      }
+      int max_d = 0;
+      for (Id bid : bfs_nodes) {
+        max_d = std::max(max_d, depth_of[bid]);
+      }
+      std::vector<std::vector<Id>> layers(static_cast<std::size_t>(max_d + 1));
+      for (Id bid : bfs_nodes) {
+        layers[static_cast<std::size_t>(depth_of[bid])].push_back(bid);
+      }
+
+      std::unordered_map<Id, int> node_qt;
+      for (Id bid : bfs_nodes) {
+        const auto hit = hints.find(bid);
+        const BlockLayoutHint h =
+            (hit != hints.end()) ? hit->second : BlockLayoutHint{};
+        if (busbar_set.count(bid)) {
+          const int qt =
+              ChooseBusbarQuarterTurn(orig_blocks.at(bid), h, !along_y, cfg);
+          node_qt[bid] = qt;
+          bus_vertical[bid] =
+              IsBusbarVerticalAtQt(orig_blocks.at(bid), h, qt);
+          continue;
+        }
+        const ElectricalRole role = h.electrical_role;
+        if (role == ElectricalRole::kSource || role == ElectricalRole::kLoad ||
+            role == ElectricalRole::kGroundRef ||
+            role == ElectricalRole::kFaultBranch) {
+          std::vector<std::pair<Id, std::pair<double, double>>> pin_t;
+          if (const auto ait = adj.find(bid); ait != adj.end()) {
+            for (const IncEdge& ie : ait->second) {
+              pin_t.emplace_back(ie.my_pin, std::make_pair(-ox, -oy));
+            }
+          }
+          node_qt[bid] =
+              ChooseBestQuarterTurns(orig_blocks.at(bid), h, pin_t, 0, cfg);
+        } else {
+          std::vector<std::pair<Id, std::pair<double, double>>> pin_t;
+          const int my_d = depth_of[bid];
+          if (const auto ait = adj.find(bid); ait != adj.end()) {
+            for (const IncEdge& ie : ait->second) {
+              const int pd =
+                  depth_of.count(ie.peer) ? depth_of[ie.peer] : (my_d - 1);
+              const double sgn = (pd < my_d) ? -1.0 : 1.0;
+              pin_t.emplace_back(ie.my_pin,
+                                 std::make_pair(sgn * ox, sgn * oy));
+            }
+          }
+          node_qt[bid] = ChooseBestQuarterTurns(orig_blocks.at(bid), h, pin_t,
+                                                axis_qt, cfg);
+        }
+      }
+
+      double max_cross_span = 0.0;
+      double cur_dist = stub_gap;
+      std::unordered_map<Id, std::pair<double, double>> local_center;
+      const double step_gap = std::max(item_gap, 16.0);
+      for (int d = 1; d <= max_d; ++d) {
+        const auto& row = layers[static_cast<std::size_t>(d)];
+        if (row.empty()) continue;
+        std::vector<std::pair<double, double>> item_dims;
+        item_dims.reserve(row.size());
+        double total_cross = 0.0;
+        double max_along = 0.0;
+        for (Id bid : row) {
+          const auto dwh =
+              OrientedDims(bid, node_qt[bid], orig_blocks, hints, cfg);
+          double cross_dim = along_y ? dwh.first : dwh.second;
+          if (busbar_set.count(bid) != 0) {
+            const auto bhit = hints.find(bid);
+            const double min_sp =
+                (bhit != hints.end())
+                    ? std::max(56.0, FiniteOr(bhit->second.min_busbar_span, 56.0))
+                    : 56.0;
+            cross_dim = std::min(cross_dim, min_sp);
+          }
+          const double along_dim = along_y ? dwh.second : dwh.first;
+          item_dims.emplace_back(cross_dim, along_dim);
+          max_along = std::max(max_along, along_dim);
+        }
+        for (std::size_t i = 0; i < row.size(); ++i) {
+          total_cross += item_dims[i].first;
+          if (i + 1 < row.size()) total_cross += step_gap;
+        }
+        max_cross_span = std::max(max_cross_span, total_cross);
+        const double c_along = cur_dist + 0.5 * max_along;
+        double cursor = -0.5 * total_cross;
+        for (std::size_t i = 0; i < row.size(); ++i) {
+          const double cw = item_dims[i].first;
+          const double cc = (row.size() == 1) ? 0.0 : (cursor + 0.5 * cw);
+          local_center[row[i]] = along_y
+                                     ? std::make_pair(cc, dir_sign * c_along)
+                                     : std::make_pair(dir_sign * c_along, cc);
+          cursor += cw + step_gap;
+        }
+        cur_dist += max_along + stub_gap;
+      }
+      m_out.cross_span = std::max(28.0, max_cross_span);
+      m_out.depth = cur_dist;
+
+      if (place_only) {
+        for (Id bid : bfs_nodes) {
+          const int qt = node_qt[bid];
+          ApplyBlockOrientation(bid, qt, orig_blocks, hints, cfg,
+                                working_blocks, chosen_qts);
+          const auto dwh = OrientedDims(bid, qt, orig_blocks, hints, cfg);
+          const auto lc = local_center[bid];
+          const double cx = SnapCoord(ax + lc.first, grid);
+          const double cy = SnapCoord(ay + lc.second, grid);
+          (*final_rects)[bid] = {cx - 0.5 * dwh.first, cy - 0.5 * dwh.second,
+                                 cx + 0.5 * dwh.first, cy + 0.5 * dwh.second};
+        }
+      }
+      return m_out;
+    };
+
+    // Determine orientations & dimensions for every bay's series blocks, plus
+    // measure every tap feeder and direct rail radial subtree.
+    const std::size_t B = sub_cluster.bays.size();
+    std::vector<std::vector<int>> series_qts(B);
+    std::vector<std::vector<std::pair<double, double>>> series_dims(B);
+    std::vector<std::vector<MeasuredSubTree>> tap_measures(B);
+    std::vector<double> col_w(B, 28.0);
+    std::vector<double> feeder_depth(B, 0.0);
+    double rail_height = 180.0;
+
+    for (std::size_t k = 0; k < B; ++k) {
+      const SubstationBay& bay = sub_cluster.bays[k];
+      const std::size_t L = bay.series_blocks.size();
+      series_qts[k].resize(L, 1);
+      series_dims[k].resize(L);
+      double max_sb_h = 28.0;
+      for (std::size_t i = 0; i < L; ++i) {
+        const Id mbid = bay.series_blocks[i];
+        const Id prev_b =
+            (i == 0) ? sub_cluster.bus_top : bay.series_blocks[i - 1];
+        const Id next_b =
+            (i + 1 == L) ? sub_cluster.bus_bot : bay.series_blocks[i + 1];
+        std::vector<std::pair<Id, std::pair<double, double>>> pin_t;
+        if (const auto ait = adj.find(mbid); ait != adj.end()) {
+          for (const IncEdge& ie : ait->second) {
+            if (ie.peer == prev_b) {
+              pin_t.emplace_back(ie.my_pin, std::make_pair(0.0, -1.0));
+            } else if (ie.peer == next_b) {
+              pin_t.emplace_back(ie.my_pin, std::make_pair(0.0, 1.0));
+            } else {
+              pin_t.emplace_back(ie.my_pin, std::make_pair(1.0, 0.0));
+            }
+          }
+        }
+        const auto hit = hints.find(mbid);
+        const BlockLayoutHint h =
+            (hit != hints.end()) ? hit->second : BlockLayoutHint{};
+        const int qt = ChooseBestQuarterTurns(orig_blocks.at(mbid), h, pin_t,
+                                              /*fallback_qt=*/1, cfg);
+        series_qts[k][i] = qt;
+        const auto dwh = OrientedDims(mbid, qt, orig_blocks, hints, cfg);
+        series_dims[k][i] = dwh;
+        col_w[k] = std::max(col_w[k], dwh.first);
+        max_sb_h = std::max(max_sb_h, dwh.second);
+      }
+
+      double max_tf_h = 0.0;
+      tap_measures[k].reserve(bay.tap_feeders.size());
+      for (const BayTapFeeder& tf : bay.tap_feeders) {
+        const MeasuredSubTree md =
+            layout_sub_tree(tf.anchor_block, tf.members, 1.0, 0.0, false, 0.0,
+                            0.0);
+        feeder_depth[k] = std::max(feeder_depth[k], md.depth);
+        max_tf_h = std::max(max_tf_h, md.cross_span);
+        tap_measures[k].push_back(md);
+      }
+      const double step_k =
+          std::max({max_sb_h + stub_gap, max_tf_h + item_gap + 16.0, 80.0});
+      rail_height =
+          std::max(rail_height, static_cast<double>(L + 1) * step_k);
+    }
+    rail_height = SnapCoord(rail_height, grid);
+
+    std::vector<MeasuredSubTree> top_rad_measures;
+    top_rad_measures.reserve(sub_cluster.top_bus_radials.size());
+    for (const SubstationBusRadial& br : sub_cluster.top_bus_radials) {
+      top_rad_measures.push_back(layout_sub_tree(
+          sub_cluster.bus_top, br.members, 0.0, -1.0, false, 0.0, 0.0));
+    }
+    std::vector<MeasuredSubTree> bot_rad_measures;
+    bot_rad_measures.reserve(sub_cluster.bot_bus_radials.size());
+    for (const SubstationBusRadial& br : sub_cluster.bot_bus_radials) {
+      bot_rad_measures.push_back(layout_sub_tree(
+          sub_cluster.bus_bot, br.members, 0.0, 1.0, false, 0.0, 0.0));
+    }
+
+    // Compute uniform horizontal bay pitch and rail vertical coordinates.
+    double bay_pitch = 120.0;
+    const double inter_bay_gap = std::max(44.0, stub_gap);
+    for (std::size_t k = 0; k + 1 < B; ++k) {
+      const double req = 0.5 * col_w[k] + feeder_depth[k] + inter_bay_gap +
+                         0.5 * col_w[k + 1];
+      bay_pitch = std::max(bay_pitch, req);
+    }
+    bay_pitch = SnapCoord(bay_pitch, grid);
+
+    std::vector<double> col_x(B, 0.0);
+    for (std::size_t k = 0; k < B; ++k) {
+      col_x[k] = SnapCoord(origin_x + static_cast<double>(k) * bay_pitch, grid);
+    }
+    const double y_top = SnapCoord(origin_y, grid);
+    const double y_bot = SnapCoord(origin_y + rail_height, grid);
+
+    // Place series bay columns & horizontal tap feeders.
+    for (std::size_t k = 0; k < B; ++k) {
+      const SubstationBay& bay = sub_cluster.bays[k];
+      const std::size_t L = bay.series_blocks.size();
+      std::vector<double> y_series(L, y_top);
+      for (std::size_t i = 0; i < L; ++i) {
+        const Id mbid = bay.series_blocks[i];
+        const int qt = series_qts[k][i];
+        ApplyBlockOrientation(mbid, qt, orig_blocks, hints, cfg, working_blocks,
+                              chosen_qts);
+        const auto dwh = series_dims[k][i];
+        const double cy = SnapCoord(
+            y_top + (static_cast<double>(i + 1) / static_cast<double>(L + 1)) *
+                        rail_height,
+            grid);
+        y_series[i] = cy;
+        (*final_rects)[mbid] = {col_x[k] - 0.5 * dwh.first,
+                                cy - 0.5 * dwh.second,
+                                col_x[k] + 0.5 * dwh.first,
+                                cy + 0.5 * dwh.second};
+      }
+
+      // Compute raw tap Y targets, grouping coincident taps if needed.
+      std::vector<double> tap_ys(bay.tap_feeders.size(), 0.0);
+      for (std::size_t ti = 0; ti < bay.tap_feeders.size(); ++ti) {
+        const double slot_pos = bay.tap_feeders[ti].tap_slot_pos;
+        const std::size_t lo = static_cast<std::size_t>(
+            std::clamp(std::floor(slot_pos), 0.0, static_cast<double>(L - 1)));
+        const std::size_t hi = static_cast<std::size_t>(
+            std::clamp(std::ceil(slot_pos), 0.0, static_cast<double>(L - 1)));
+        const double frac =
+            std::clamp(slot_pos - static_cast<double>(lo), 0.0, 1.0);
+        const double raw_y =
+            y_series[lo] + frac * (y_series[hi] - y_series[lo]);
+        tap_ys[ti] = SnapCoord(raw_y, grid);
+      }
+      if (tap_ys.size() > 1) {
+        double min_sep = item_gap;
+        for (const MeasuredSubTree& md : tap_measures[k]) {
+          min_sep = std::max(min_sep, md.cross_span + item_gap);
+        }
+        EnforceMinSpacing1D(&tap_ys, min_sep);
+      }
+
+      for (std::size_t ti = 0; ti < bay.tap_feeders.size(); ++ti) {
+        const BayTapFeeder& tf = bay.tap_feeders[ti];
+        const double anchor_right = final_rects->at(tf.anchor_block).r;
+        (void)layout_sub_tree(tf.anchor_block, tf.members, 1.0, 0.0, true,
+                              anchor_right, SnapCoord(tap_ys[ti], grid));
+      }
+    }
+
+    // Place direct top/bottom main-bus radial subtrees centered symmetrically.
+    const double mid_x =
+        SnapCoord(0.5 * (col_x.front() + col_x.back()), grid);
+    auto place_bus_radials =
+        [&](Id rail_id, double rail_y, double dir_oy,
+            const std::vector<SubstationBusRadial>& rads,
+            const std::vector<MeasuredSubTree>& measures) {
+          if (rads.empty()) return;
+          double total_w = 0.0;
+          const double r_gap = std::max(36.0, item_gap);
+          for (std::size_t i = 0; i < rads.size(); ++i) {
+            total_w += measures[i].cross_span;
+            if (i + 1 < rads.size()) total_w += r_gap;
+          }
+          double cursor = -0.5 * total_w;
+          for (std::size_t i = 0; i < rads.size(); ++i) {
+            const double ax =
+                SnapCoord(mid_x + cursor + 0.5 * measures[i].cross_span, grid);
+            (void)layout_sub_tree(rail_id, rads[i].members, 0.0, dir_oy, true,
+                                  ax, rail_y);
+            cursor += measures[i].cross_span + r_gap;
+          }
+        };
+    place_bus_radials(sub_cluster.bus_top, y_top, -1.0,
+                      sub_cluster.top_bus_radials, top_rad_measures);
+    place_bus_radials(sub_cluster.bus_bot, y_bot, 1.0,
+                      sub_cluster.bot_bus_radials, bot_rad_measures);
+
+    // Initialize horizontal main busbars before Stage C3 resizing.
+    auto init_rail_rect = [&](Id rail_id, double rail_y) {
+      const Rect orig_r = SanitizeRect(orig_blocks.at(rail_id).rect);
+      const double thick =
+          std::clamp(std::min(orig_r.r - orig_r.l, orig_r.b - orig_r.t), 4.0,
+                     24.0);
+      const double span = std::max(
+          56.0, std::max(orig_r.r - orig_r.l, orig_r.b - orig_r.t));
+      const double right_extent =
+          (feeder_depth.back() > 0.0)
+              ? (col_x.back() + 0.5 * col_w.back() + feeder_depth.back())
+              : col_x.back();
+      const double cx = SnapCoord(0.5 * (col_x.front() + right_extent), grid);
+      (*final_rects)[rail_id] = {cx - 0.5 * span, rail_y - 0.5 * thick,
+                                 cx + 0.5 * span, rail_y + 0.5 * thick};
+    };
+    init_rail_rect(sub_cluster.bus_top, y_top);
+    init_rail_rect(sub_cluster.bus_bot, y_bot);
+
+    // Execute Stage C3 on any feeder sub-busbars first, then on bus_top / bus_bot.
+    std::vector<Id> sub_comp_buses = comp_buses;
+    std::sort(sub_comp_buses.begin(), sub_comp_buses.end(), [&](Id a, Id b) {
+      const bool ma = (a == sub_cluster.bus_top || a == sub_cluster.bus_bot);
+      const bool mb = (b == sub_cluster.bus_top || b == sub_cluster.bus_bot);
+      if (ma != mb) return !ma;
+      return a < b;
+    });
+    for (Id bid : sub_comp_buses) {
+      const int qt = chosen_qts->count(bid) ? chosen_qts->at(bid)
+                                            : (bus_vertical[bid] ? 1 : 0);
+      Rect br = final_rects->at(bid);
+      std::vector<Pin> updated_pins;
+      SolveBusbarResizingAndPins(bid, qt, orig_blocks, hints, adj, *final_rects,
+                                 *working_blocks, cfg, &br, &updated_pins,
+                                 /*allow_expand_override=*/true);
+      (*final_rects)[bid] = br;
+      (*working_blocks)[bid].pins = std::move(updated_pins);
+    }
+
+    // Enforce strictly parallel equal-length left/right bounds across the two
+    // horizontal main substation busbars while keeping pin world X unchanged.
+    auto equalize_parallel_main_rails = [&]() {
+      const auto htop = hints.find(sub_cluster.bus_top);
+      const auto hbot = hints.find(sub_cluster.bus_bot);
+      const bool resize_top =
+          (htop == hints.end()) ? true : htop->second.allow_busbar_resize;
+      const bool resize_bot =
+          (hbot == hints.end()) ? true : hbot->second.allow_busbar_resize;
+      if (!resize_top || !resize_bot ||
+          bus_vertical[sub_cluster.bus_top] ||
+          bus_vertical[sub_cluster.bus_bot]) {
+        return;
+      }
+      Rect& rt = (*final_rects)[sub_cluster.bus_top];
+      Rect& rb = (*final_rects)[sub_cluster.bus_bot];
+      const double old_lt = rt.l;
+      const double old_wt = std::max(1.0, rt.r - rt.l);
+      const double old_lb = rb.l;
+      const double old_wb = std::max(1.0, rb.r - rb.l);
+      const double common_l = std::min(rt.l, rb.l);
+      const double common_r = std::max(rt.r, rb.r);
+      const double common_w = std::max(1.0, common_r - common_l);
+      rt.l = common_l;
+      rt.r = common_r;
+      rb.l = common_l;
+      rb.r = common_r;
+      for (Pin& p : (*working_blocks)[sub_cluster.bus_top].pins) {
+        const double world_x = old_lt + p.x * old_wt;
+        p.x = std::clamp((world_x - common_l) / common_w, 0.0, 1.0);
+      }
+      for (Pin& p : (*working_blocks)[sub_cluster.bus_bot].pins) {
+        const double world_x = old_lb + p.x * old_wb;
+        p.x = std::clamp((world_x - common_l) / common_w, 0.0, 1.0);
+      }
+    };
+    equalize_parallel_main_rails();
+
+    // Two-pass overlap safety guard.
+    auto rects_overlap_padded = [&](const Rect& a, const Rect& b) -> bool {
+      const double pad = std::max(4.0, obs_buf);
+      return a.r + pad > b.l && a.l - pad < b.r &&
+             a.b + pad > b.t && a.t - pad < b.b;
+    };
+    for (int pass = 0; pass < 2; ++pass) {
+      bool any_overlap = false;
+      for (std::size_t i = 0; i < comp_nodes.size() && !any_overlap; ++i) {
+        const Rect& ra = final_rects->at(comp_nodes[i]);
+        for (std::size_t j = i + 1; j < comp_nodes.size(); ++j) {
+          if (rects_overlap_padded(ra, final_rects->at(comp_nodes[j]))) {
+            any_overlap = true;
+            break;
+          }
+        }
+      }
+      if (!any_overlap) {
+        break;
+      }
+      std::vector<std::pair<Id, Rect>> comp_placed;
+      comp_placed.reserve(comp_nodes.size());
+      for (Id bid : comp_nodes) {
+        comp_placed.emplace_back(bid, final_rects->at(bid));
+      }
+      electrical_detail::RemoveOverlapsVpsc2D(&comp_placed, hints, cfg,
+                                              pass == 0);
+      for (const auto& kv : comp_placed) {
+        (*final_rects)[kv.first] = kv.second;
+      }
+      for (Id bid : sub_comp_buses) {
+        const int qt = chosen_qts->count(bid) ? chosen_qts->at(bid)
+                                              : (bus_vertical[bid] ? 1 : 0);
+        Rect br = final_rects->at(bid);
+        std::vector<Pin> updated_pins;
+        SolveBusbarResizingAndPins(bid, qt, orig_blocks, hints, adj,
+                                   *final_rects, *working_blocks, cfg, &br,
+                                   &updated_pins,
+                                   /*allow_expand_override=*/false);
+        (*final_rects)[bid] = br;
+        (*working_blocks)[bid].pins = std::move(updated_pins);
+      }
+    }
+
+    Rect bbox = final_rects->at(comp_nodes.front());
+    for (Id bid : comp_nodes) {
+      const Rect& r = final_rects->at(bid);
+      bbox.l = std::min(bbox.l, r.l);
+      bbox.t = std::min(bbox.t, r.t);
+      bbox.r = std::max(bbox.r, r.r);
+      bbox.b = std::max(bbox.b, r.b);
+    }
+    *comp_bbox_out = bbox;
+    return true;
+  }
+
+  // Stage C0.1: Identify series chain nodes (degree 2 unique neighbors, non-busbar).
 
   auto is_series_chain_node = [&](Id u) -> bool {
     if (busbar_set.count(u)) return false;
@@ -1400,18 +2292,6 @@ bool LayoutSingleComponent(
     core_bus_qt[bid] = qt;
     bus_vertical[bid] = IsBusbarVerticalAtQt(orig_blk, h, qt);
   }
-
-  // Measure horizontal & vertical space required between grid columns and rows.
-  const double grid = (cfg.grid_snap > 0.0 && std::isfinite(cfg.grid_snap))
-                          ? cfg.grid_snap
-                          : 5.0;
-  const double corridor_end =
-      std::max(0.0, FiniteOr(cfg.corridor_end_clearance, 14.0));
-  const double obs_buf = std::max(0.0, FiniteOr(cfg.obstacle_buffer, 7.0));
-  const double stub_gap = std::max(36.0, corridor_end + 22.0);
-  const double item_gap = std::max(14.0, 2.0 * obs_buf);
-  const double pin_space = std::max(
-      24.0, FiniteOr(cfg.sld_busbar_pin_spacing, 24.0));
 
   // Pre-measure each radial tree's extent along its attachment axis and depth.
   struct MeasuredRadialTree {
