@@ -4465,6 +4465,11 @@ int main(int argc, char* argv[]) {
       }
 
       const localroute::Rect bus1_before = sc->router_view().block(1).rect;
+      const localroute::Rect bus2_before = sc->router_view().block(2).rect;
+      const unsigned cb11_dir_before =
+          sc->router_view().block(11).pins.front().dirs;
+      const unsigned load1_dir_before =
+          sc->router_view().block(41).pins.front().dirs;
       QElapsedTimer arrange_timer;
       arrange_timer.start();
       sc->ArrangeSystemAutomatically();
@@ -4520,28 +4525,94 @@ int main(int argc, char* argv[]) {
                     sroutes.at(base + 3).points.size() == 2,
                 "Substation 3/2 vertical bay spine segments must have 0 bends");
         require(sroutes.at(base + 4).points.size() <= 3 &&
-                    sroutes.at(base + 6).points.size() <= 3,
-                "Substation 3/2 T-tap feeders must connect cleanly with <= 1 bend");
+                    sroutes.at(base + 5).points.size() <= 3 &&
+                    sroutes.at(base + 6).points.size() <= 3 &&
+                    sroutes.at(base + 7).points.size() <= 3,
+                "Substation 3/2 T-tap and end feeder routes must have <= 1 bend");
+      }
+
+      // Full-diagram zero proper crossings across all 24 routes.
+      std::vector<localroute::Id> rids;
+      rids.reserve(sroutes.size());
+      for (const auto& rkv : sroutes) rids.push_back(rkv.first);
+      std::sort(rids.begin(), rids.end());
+      for (std::size_t i = 0; i < rids.size(); ++i) {
+        const auto& p1 = sroutes.at(rids[i]).points;
+        for (std::size_t j = i + 1; j < rids.size(); ++j) {
+          const auto& p2 = sroutes.at(rids[j]).points;
+          for (std::size_t a = 0; a + 1 < p1.size(); ++a) {
+            for (std::size_t b = 0; b + 1 < p2.size(); ++b) {
+              const auto& a0 = p1[a];
+              const auto& a1 = p1[a + 1];
+              const auto& b0 = p2[b];
+              const auto& b1 = p2[b + 1];
+              const bool a_h = std::abs(a0.y - a1.y) < 1e-6;
+              const bool b_h = std::abs(b0.y - b1.y) < 1e-6;
+              if (a_h == b_h) continue;
+              const auto& h0 = a_h ? a0 : b0;
+              const auto& h1 = a_h ? a1 : b1;
+              const auto& v0 = a_h ? b0 : a0;
+              const auto& v1 = a_h ? b1 : a1;
+              const double hx_min = std::min(h0.x, h1.x);
+              const double hx_max = std::max(h0.x, h1.x);
+              const double vy_min = std::min(v0.y, v1.y);
+              const double vy_max = std::max(v0.y, v1.y);
+              const bool proper_cross =
+                  (v0.x > hx_min + 1e-3 && v0.x < hx_max - 1e-3) &&
+                  (h0.y > vy_min + 1e-3 && h0.y < vy_max - 1e-3);
+              require(!proper_cross,
+                      "Substation 3/2 routes must have zero wire crossings");
+            }
+          }
+        }
+      }
+
+      // Unconditional FitAll + left palette clearance verification for CB11..CB13.
+      sc->FitAll();
+      QApplication::processEvents();
+      if (sc->editor_palette() && sc->editor_palette()->isVisible()) {
+        const double pal_right =
+            static_cast<double>(sc->editor_palette_geometry().right() + 1);
+        const double z = sc->zoom();
+        const double px = sc->pan_offset().x();
+        for (localroute::Id cb_id :
+             {localroute::Id{11}, localroute::Id{12}, localroute::Id{13}}) {
+          const double screen_left = sblocks.at(cb_id).rect.l * z + px;
+          require(screen_left >= pal_right + 4.0,
+                  "FitAll must keep CB11..CB13 clear of left editor_palette_");
+        }
       }
 
       if (!capture_dir.isEmpty()) {
-        sc->FitAll();
-        QApplication::processEvents();
         require(sc->grab().save(
                     capture_dir +
                     QStringLiteral("/substation32_after_arrange.png")),
                 "Failed to save substation32_after_arrange.png");
       }
 
+      const unsigned cb11_dir_after =
+          sc->router_view().block(11).pins.front().dirs;
+      const unsigned load1_dir_after =
+          sc->router_view().block(41).pins.front().dirs;
       require(sc->Undo(), "Undo Substation 3/2 Auto Arrange must succeed");
       const localroute::Rect bus1_undone = sc->router_view().block(1).rect;
+      const localroute::Rect bus2_undone = sc->router_view().block(2).rect;
       require(std::abs(bus1_undone.l - bus1_before.l) < 1e-6 &&
-                  std::abs(bus1_undone.r - bus1_before.r) < 1e-6,
-              "Undo must restore initial scrambled Bus_I geometry");
+                  std::abs(bus1_undone.r - bus1_before.r) < 1e-6 &&
+                  std::abs(bus2_undone.l - bus2_before.l) < 1e-6 &&
+                  std::abs(bus2_undone.r - bus2_before.r) < 1e-6,
+              "Undo must restore initial scrambled Bus_I and Bus_II geometry");
+      require(sc->router_view().block(11).pins.front().dirs == cb11_dir_before &&
+                  sc->router_view().block(41).pins.front().dirs == load1_dir_before,
+              "Undo must restore initial CB11 and Load_1 port orientations");
       require(sc->Redo(), "Redo Substation 3/2 Auto Arrange must succeed");
       const localroute::Rect bus1_redone = sc->router_view().block(1).rect;
-      require(std::abs((bus1_redone.r - bus1_redone.l) - (rt.r - rt.l)) < 1e-6,
-              "Redo must restore parallel Bus_I span");
+      const localroute::Rect bus2_redone = sc->router_view().block(2).rect;
+      require(std::abs((bus1_redone.r - bus1_redone.l) - (rt.r - rt.l)) < 1e-6 &&
+                  std::abs((bus2_redone.r - bus2_redone.l) - (rb.r - rb.l)) < 1e-6 &&
+                  sc->router_view().block(11).pins.front().dirs == cb11_dir_after &&
+                  sc->router_view().block(41).pins.front().dirs == load1_dir_after,
+              "Redo must restore Bus_I/Bus_II spans and rotated port orientations");
     }
 
     const std::string pass_msg =

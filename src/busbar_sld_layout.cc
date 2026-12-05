@@ -115,18 +115,13 @@ struct PinSlot {
 
 struct BayTapFeeder {
   Id anchor_block = 0;
-  Id anchor_pin = 0;
   Id first_feeder_block = 0;
   std::vector<Id> members;
   double tap_slot_pos = 0.0;
-  bool has_source = false;
-  bool has_load = false;
 };
 
 struct SubstationBay {
   std::vector<Id> series_blocks;  // ordered from bus_top -> bus_bot
-  Id top_bus_pin = 0;
-  Id bot_bus_pin = 0;
   std::vector<BayTapFeeder> tap_feeders;
   bool is_bus_coupler = false;
   int breaker_count = 0;
@@ -390,7 +385,8 @@ void SolveBusbarResizingAndPins(
     const LayoutConfig& cfg,
     Rect* bus_rect_inout,
     std::vector<Pin>* bus_pins_out,
-    bool allow_expand_override = true) {
+    bool allow_expand_override = true,
+    bool clamp_unaligned_face = true) {
   const auto bit = orig_blocks.find(bus_id);
   if (bit == orig_blocks.end()) return;
   const Block& orig_blk = bit->second;
@@ -493,7 +489,7 @@ void SolveBusbarResizingAndPins(
         const unsigned pdir = PrimaryDir(peer_dirs);
         const bool aligned_face = horz ? ((pdir & (kUp | kDown)) != 0)
                                        : ((pdir & (kLeft | kRight)) != 0);
-        if (!aligned_face) {
+        if (clamp_unaligned_face && !aligned_face) {
           const double b_axis = horz ? b_cx : b_cy;
           const double delta = target_t - b_axis;
           const double compact_off = std::min(std::abs(delta), spacing);
@@ -852,9 +848,19 @@ bool LayoutSingleComponent(
         }
         bay.series_blocks.push_back(cur);
         const auto hit = hints.find(cur);
-        if (hit != hints.end() &&
-            hit->second.electrical_role == ElectricalRole::kBreakerSwitch) {
-          ++bay.breaker_count;
+        if (hit != hints.end()) {
+          const ElectricalRole role = hit->second.electrical_role;
+          if (role == ElectricalRole::kTransmissionLine ||
+              role == ElectricalRole::kIsolationBarrier ||
+              role == ElectricalRole::kSource ||
+              role == ElectricalRole::kLoad ||
+              role == ElectricalRole::kGroundRef ||
+              role == ElectricalRole::kFaultBranch) {
+            return false;
+          }
+          if (role == ElectricalRole::kBreakerSwitch) {
+            ++bay.breaker_count;
+          }
         }
         const auto& bn = bcc_adj.at(cur);
         Id nxt = 0;
@@ -876,23 +882,6 @@ bool LayoutSingleComponent(
       used_bay_starts.insert(start_node);
       if (bay.breaker_count > 0) {
         ++bays_with_breaker;
-      }
-      // Record bus_a and bus_b connection pins for this bay.
-      if (const auto ait = adj.find(bus_a); ait != adj.end()) {
-        for (const IncEdge& ie : ait->second) {
-          if (ie.peer == bay.series_blocks.front()) {
-            bay.top_bus_pin = ie.my_pin;
-            break;
-          }
-        }
-      }
-      if (const auto bit = adj.find(bus_b); bit != adj.end()) {
-        for (const IncEdge& ie : bit->second) {
-          if (ie.peer == bay.series_blocks.back()) {
-            bay.bot_bus_pin = ie.my_pin;
-            break;
-          }
-        }
       }
       bays.push_back(std::move(bay));
     }
@@ -964,27 +953,16 @@ bool LayoutSingleComponent(
           if (bcc_verts.count(ie.peer) || claimed.count(ie.peer)) continue;
           BayTapFeeder tf;
           tf.anchor_block = sb;
-          tf.anchor_pin = ie.my_pin;
           tf.first_feeder_block = ie.peer;
-          if (ie.my_pin != 0 && ie.my_pin == pin_next && s_idx + 1 < L) {
+          if (ie.my_pin != 0 && ie.my_pin == pin_next) {
             tf.tap_slot_pos = static_cast<double>(s_idx) + 0.5;
-          } else if (ie.my_pin != 0 && ie.my_pin == pin_prev && s_idx > 0) {
+          } else if (ie.my_pin != 0 && ie.my_pin == pin_prev) {
             tf.tap_slot_pos = static_cast<double>(s_idx) - 0.5;
           } else {
             tf.tap_slot_pos = static_cast<double>(s_idx);
           }
           if (!collect_feeder_bfs(sb, ie.peer, &tf.members)) {
             return false;
-          }
-          for (Id m : tf.members) {
-            const auto mhit = hints.find(m);
-            if (mhit != hints.end()) {
-              if (mhit->second.electrical_role == ElectricalRole::kSource) {
-                tf.has_source = true;
-              } else if (mhit->second.electrical_role == ElectricalRole::kLoad) {
-                tf.has_load = true;
-              }
-            }
           }
           bay.tap_feeders.push_back(std::move(tf));
         }
@@ -1051,6 +1029,31 @@ bool LayoutSingleComponent(
         feeder_bays.push_back(std::move(b));
       }
     }
+    // Require either at least one feeder bay with T-taps, or strictly pure
+    // switch-only coupler bays (all members kBreakerSwitch, <= 3 per bay).
+    if (feeder_bays.empty()) {
+      for (const SubstationBay& cb : coupler_bays) {
+        if (cb.breaker_count != static_cast<int>(cb.series_blocks.size()) ||
+            cb.series_blocks.size() > 3) {
+          return false;
+        }
+      }
+    }
+
+    // Both main busbars must be allowed to orient horizontally; otherwise fall
+    // back to Mode 1 rather than forcing a vertical main rail across horizontal tracks.
+    auto rail_can_be_horizontal = [&](Id rail_id) -> bool {
+      const auto rhit = hints.find(rail_id);
+      const BlockLayoutHint rh =
+          (rhit != hints.end()) ? rhit->second : BlockLayoutHint{};
+      const int qt = ChooseBusbarQuarterTurn(
+          orig_blocks.at(rail_id), rh, /*prefer_vertical=*/false, cfg);
+      return !IsBusbarVerticalAtQt(orig_blocks.at(rail_id), rh, qt);
+    };
+    if (!rail_can_be_horizontal(bus_a) || !rail_can_be_horizontal(bus_b)) {
+      return false;
+    }
+
     auto bay_less = [](const SubstationBay& x, const SubstationBay& y) {
       if (x.series_blocks.front() != y.series_blocks.front()) {
         return x.series_blocks.front() < y.series_blocks.front();
@@ -1229,11 +1232,15 @@ bool LayoutSingleComponent(
           double cross_dim = along_y ? dwh.first : dwh.second;
           if (busbar_set.count(bid) != 0) {
             const auto bhit = hints.find(bid);
-            const double min_sp =
-                (bhit != hints.end())
-                    ? std::max(56.0, FiniteOr(bhit->second.min_busbar_span, 56.0))
-                    : 56.0;
-            cross_dim = std::min(cross_dim, min_sp);
+            const bool can_resize_sub =
+                (bhit == hints.end()) ? true : bhit->second.allow_busbar_resize;
+            if (can_resize_sub) {
+              const double min_sp =
+                  (bhit != hints.end())
+                      ? std::max(56.0, FiniteOr(bhit->second.min_busbar_span, 56.0))
+                      : 56.0;
+              cross_dim = std::min(cross_dim, min_sp);
+            }
           }
           const double along_dim = along_y ? dwh.second : dwh.first;
           item_dims.emplace_back(cross_dim, along_dim);
@@ -1322,6 +1329,7 @@ bool LayoutSingleComponent(
       }
 
       double max_tf_h = 0.0;
+      double sum_tf_h = 0.0;
       tap_measures[k].reserve(bay.tap_feeders.size());
       for (const BayTapFeeder& tf : bay.tap_feeders) {
         const MeasuredSubTree md =
@@ -1329,12 +1337,20 @@ bool LayoutSingleComponent(
                             0.0);
         feeder_depth[k] = std::max(feeder_depth[k], md.depth);
         max_tf_h = std::max(max_tf_h, md.cross_span);
+        sum_tf_h += md.cross_span;
         tap_measures[k].push_back(md);
       }
       const double step_k =
           std::max({max_sb_h + stub_gap, max_tf_h + item_gap + 16.0, 80.0});
-      rail_height =
-          std::max(rail_height, static_cast<double>(L + 1) * step_k);
+      const double multi_tap_req_h =
+          bay.tap_feeders.empty()
+              ? 0.0
+              : (sum_tf_h +
+                 static_cast<double>(bay.tap_feeders.size() + 1) * item_gap +
+                 2.0 * stub_gap);
+      const double bay_req_h =
+          std::max(static_cast<double>(L + 1) * step_k, multi_tap_req_h);
+      rail_height = std::max(rail_height, bay_req_h);
     }
     rail_height = SnapCoord(rail_height, grid);
 
@@ -1390,26 +1406,40 @@ bool LayoutSingleComponent(
                                 cy + 0.5 * dwh.second};
       }
 
-      // Compute raw tap Y targets, grouping coincident taps if needed.
+      // Compute raw tap Y targets (including bus-adjacent slots < 0 or > L-1),
+      // then enforce bounded spacing strictly between y_top and y_bot.
       std::vector<double> tap_ys(bay.tap_feeders.size(), 0.0);
       for (std::size_t ti = 0; ti < bay.tap_feeders.size(); ++ti) {
         const double slot_pos = bay.tap_feeders[ti].tap_slot_pos;
-        const std::size_t lo = static_cast<std::size_t>(
-            std::clamp(std::floor(slot_pos), 0.0, static_cast<double>(L - 1)));
-        const std::size_t hi = static_cast<std::size_t>(
-            std::clamp(std::ceil(slot_pos), 0.0, static_cast<double>(L - 1)));
-        const double frac =
-            std::clamp(slot_pos - static_cast<double>(lo), 0.0, 1.0);
-        const double raw_y =
-            y_series[lo] + frac * (y_series[hi] - y_series[lo]);
+        double raw_y = 0.5 * (y_top + y_bot);
+        if (slot_pos < 0.0) {
+          const double t = std::clamp(slot_pos + 1.0, 0.0, 1.0);
+          raw_y = y_top + t * (y_series[0] - y_top);
+        } else if (slot_pos > static_cast<double>(L - 1)) {
+          const double t =
+              std::clamp(slot_pos - static_cast<double>(L - 1), 0.0, 1.0);
+          raw_y = y_series[L - 1] + t * (y_bot - y_series[L - 1]);
+        } else {
+          const std::size_t lo = static_cast<std::size_t>(
+              std::clamp(std::floor(slot_pos), 0.0, static_cast<double>(L - 1)));
+          const std::size_t hi = static_cast<std::size_t>(
+              std::clamp(std::ceil(slot_pos), 0.0, static_cast<double>(L - 1)));
+          const double frac =
+              std::clamp(slot_pos - static_cast<double>(lo), 0.0, 1.0);
+          raw_y = y_series[lo] + frac * (y_series[hi] - y_series[lo]);
+        }
         tap_ys[ti] = SnapCoord(raw_y, grid);
       }
-      if (tap_ys.size() > 1) {
+      if (!tap_ys.empty()) {
+        double max_half_tf = 14.0;
         double min_sep = item_gap;
         for (const MeasuredSubTree& md : tap_measures[k]) {
+          max_half_tf = std::max(max_half_tf, 0.5 * md.cross_span);
           min_sep = std::max(min_sep, md.cross_span + item_gap);
         }
-        EnforceMinSpacing1D(&tap_ys, min_sep);
+        const double clearance = max_half_tf + std::max(item_gap, 16.0);
+        EnforceBoundedMinSpacing1D(&tap_ys, min_sep, y_top + clearance,
+                                   y_bot - clearance);
       }
 
       for (std::size_t ti = 0; ti < bay.tap_feeders.size(); ++ti) {
@@ -1456,13 +1486,8 @@ bool LayoutSingleComponent(
                      24.0);
       const double span = std::max(
           56.0, std::max(orig_r.r - orig_r.l, orig_r.b - orig_r.t));
-      const double right_extent =
-          (feeder_depth.back() > 0.0)
-              ? (col_x.back() + 0.5 * col_w.back() + feeder_depth.back())
-              : col_x.back();
-      const double cx = SnapCoord(0.5 * (col_x.front() + right_extent), grid);
-      (*final_rects)[rail_id] = {cx - 0.5 * span, rail_y - 0.5 * thick,
-                                 cx + 0.5 * span, rail_y + 0.5 * thick};
+      (*final_rects)[rail_id] = {mid_x - 0.5 * span, rail_y - 0.5 * thick,
+                                 mid_x + 0.5 * span, rail_y + 0.5 * thick};
     };
     init_rail_rect(sub_cluster.bus_top, y_top);
     init_rail_rect(sub_cluster.bus_bot, y_bot);
@@ -1480,15 +1505,18 @@ bool LayoutSingleComponent(
                                             : (bus_vertical[bid] ? 1 : 0);
       Rect br = final_rects->at(bid);
       std::vector<Pin> updated_pins;
+      const bool is_main_rail =
+          (bid == sub_cluster.bus_top || bid == sub_cluster.bus_bot);
       SolveBusbarResizingAndPins(bid, qt, orig_blocks, hints, adj, *final_rects,
                                  *working_blocks, cfg, &br, &updated_pins,
-                                 /*allow_expand_override=*/true);
+                                 /*allow_expand_override=*/true,
+                                 /*clamp_unaligned_face=*/!is_main_rail);
       (*final_rects)[bid] = br;
       (*working_blocks)[bid].pins = std::move(updated_pins);
     }
 
     // Enforce strictly parallel equal-length left/right bounds across the two
-    // horizontal main substation busbars while keeping pin world X unchanged.
+    // horizontal main substation busbars when both allow resizing & pin slide.
     auto equalize_parallel_main_rails = [&]() {
       const auto htop = hints.find(sub_cluster.bus_top);
       const auto hbot = hints.find(sub_cluster.bus_bot);
@@ -1496,7 +1524,11 @@ bool LayoutSingleComponent(
           (htop == hints.end()) ? true : htop->second.allow_busbar_resize;
       const bool resize_bot =
           (hbot == hints.end()) ? true : hbot->second.allow_busbar_resize;
-      if (!resize_top || !resize_bot ||
+      const bool slide_top =
+          (htop == hints.end()) ? true : htop->second.allow_busbar_pin_slide;
+      const bool slide_bot =
+          (hbot == hints.end()) ? true : hbot->second.allow_busbar_pin_slide;
+      if (!resize_top || !resize_bot || !slide_top || !slide_bot ||
           bus_vertical[sub_cluster.bus_top] ||
           bus_vertical[sub_cluster.bus_bot]) {
         return;
@@ -1525,24 +1557,26 @@ bool LayoutSingleComponent(
     };
     equalize_parallel_main_rails();
 
-    // Two-pass overlap safety guard.
+    // Two-pass overlap safety guard, re-converging bay collinearity & equal
+    // main-rail bounds when VPSC moves blocks without introducing new overlap.
     auto rects_overlap_padded = [&](const Rect& a, const Rect& b) -> bool {
       const double pad = std::max(4.0, obs_buf);
       return a.r + pad > b.l && a.l - pad < b.r &&
              a.b + pad > b.t && a.t - pad < b.b;
     };
-    for (int pass = 0; pass < 2; ++pass) {
-      bool any_overlap = false;
-      for (std::size_t i = 0; i < comp_nodes.size() && !any_overlap; ++i) {
+    auto has_any_comp_overlap = [&]() -> bool {
+      for (std::size_t i = 0; i < comp_nodes.size(); ++i) {
         const Rect& ra = final_rects->at(comp_nodes[i]);
         for (std::size_t j = i + 1; j < comp_nodes.size(); ++j) {
           if (rects_overlap_padded(ra, final_rects->at(comp_nodes[j]))) {
-            any_overlap = true;
-            break;
+            return true;
           }
         }
       }
-      if (!any_overlap) {
+      return false;
+    };
+    for (int pass = 0; pass < 2; ++pass) {
+      if (!has_any_comp_overlap()) {
         break;
       }
       std::vector<std::pair<Id, Rect>> comp_placed;
@@ -1555,17 +1589,56 @@ bool LayoutSingleComponent(
       for (const auto& kv : comp_placed) {
         (*final_rects)[kv.first] = kv.second;
       }
+      // Attempt to restore column X collinearity inside each bay if overlap-free.
+      for (const SubstationBay& bay : sub_cluster.bays) {
+        if (bay.series_blocks.size() <= 1) continue;
+        double sum_cx = 0.0;
+        for (Id sb : bay.series_blocks) {
+          const Rect& r = final_rects->at(sb);
+          sum_cx += 0.5 * (r.l + r.r);
+        }
+        const double target_cx = SnapCoord(
+            sum_cx / static_cast<double>(bay.series_blocks.size()), grid);
+        std::vector<std::pair<Id, Rect>> saved;
+        saved.reserve(bay.series_blocks.size());
+        for (Id sb : bay.series_blocks) {
+          Rect r = final_rects->at(sb);
+          saved.emplace_back(sb, r);
+          const double w = r.r - r.l;
+          (*final_rects)[sb] = {target_cx - 0.5 * w, r.t,
+                                target_cx + 0.5 * w, r.b};
+        }
+        if (has_any_comp_overlap()) {
+          for (const auto& kv : saved) {
+            (*final_rects)[kv.first] = kv.second;
+          }
+        }
+      }
       for (Id bid : sub_comp_buses) {
         const int qt = chosen_qts->count(bid) ? chosen_qts->at(bid)
                                               : (bus_vertical[bid] ? 1 : 0);
         Rect br = final_rects->at(bid);
         std::vector<Pin> updated_pins;
+        const bool is_main_rail =
+            (bid == sub_cluster.bus_top || bid == sub_cluster.bus_bot);
         SolveBusbarResizingAndPins(bid, qt, orig_blocks, hints, adj,
                                    *final_rects, *working_blocks, cfg, &br,
                                    &updated_pins,
-                                   /*allow_expand_override=*/false);
+                                   /*allow_expand_override=*/false,
+                                   /*clamp_unaligned_face=*/!is_main_rail);
         (*final_rects)[bid] = br;
         (*working_blocks)[bid].pins = std::move(updated_pins);
+      }
+      const Rect saved_rt = final_rects->at(sub_cluster.bus_top);
+      const Rect saved_rb = final_rects->at(sub_cluster.bus_bot);
+      const auto saved_pt = (*working_blocks)[sub_cluster.bus_top].pins;
+      const auto saved_pb = (*working_blocks)[sub_cluster.bus_bot].pins;
+      equalize_parallel_main_rails();
+      if (has_any_comp_overlap()) {
+        (*final_rects)[sub_cluster.bus_top] = saved_rt;
+        (*final_rects)[sub_cluster.bus_bot] = saved_rb;
+        (*working_blocks)[sub_cluster.bus_top].pins = saved_pt;
+        (*working_blocks)[sub_cluster.bus_bot].pins = saved_pb;
       }
     }
 

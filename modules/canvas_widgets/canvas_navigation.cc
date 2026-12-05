@@ -89,14 +89,24 @@ void CanvasWidget::FitAll() {
   const double pad = std::max(
       interaction_config_.fit_padding_min_px,
       std::min(width(), height()) * interaction_config_.fit_padding_fraction);
-  const double vw = std::max(1.0, static_cast<double>(width()) - 2.0 * pad);
+  double left_pad = pad;
+  if (editor_palette_ && editor_palette_->isVisible()) {
+    const double palette_right =
+        static_cast<double>(editor_palette_->geometry().right() + 1);
+    if (palette_right > 0.0 && palette_right < static_cast<double>(width()) * 0.5) {
+      left_pad = std::max(pad, palette_right + 12.0);
+    }
+  }
+  const double right_pad = pad;
+  const double vw =
+      std::max(1.0, static_cast<double>(width()) - left_pad - right_pad);
   const double vh = std::max(1.0, static_cast<double>(height()) - 2.0 * pad);
   const double target_zoom = std::clamp(std::min(vw / bw, vh / bh),
                                         interaction_config_.minimum_zoom,
                                         interaction_config_.maximum_zoom);
   const double cx = (world_bounds_.l + world_bounds_.r) * 0.5;
   const double cy = (world_bounds_.t + world_bounds_.b) * 0.5;
-  const QPointF target_pan(width() * 0.5 - cx * target_zoom,
+  const QPointF target_pan(left_pad + vw * 0.5 - cx * target_zoom,
                            height() * 0.5 - cy * target_zoom);
   AnimateCameraTo(target_zoom, target_pan);
 }

@@ -162,6 +162,8 @@ if(LOCALROUTE_BUILD_TESTS)
         BusbarSldHybridControlLoop
         BusbarSldSubstation32Bay
         BusbarSldDoubleBusbarWithCoupler
+        BusbarSldMode2NegativeGuards
+        BusbarSldMode2ContractsAndMultiTap
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()
