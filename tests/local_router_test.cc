@@ -9408,6 +9408,7 @@ void TestBusbarSldIeee9BusWithFault() {
 
   LayoutConfig cfg;
   cfg.enable_busbar_sld_layout = true;
+  cfg.auto_rotate_physical_components = true;
   const LayoutResult res =
       ComputeElectricalLayout(blocks, conns, hints, cfg, edge_hints);
 
@@ -9500,12 +9501,652 @@ void TestBusbarSldIeee9BusWithFault() {
     }
   }
   CHECK(straight_count >= 18);
+  // Key corner transitions and vertical Load_3 must have minimal bends:
+  // Line5_7->Bus7 (cid 17) <= 1 bend, Line6_9->Bus9 (cid 19) <= 1 bend,
+  // Bus8->Load_3 (cid 22) == 0 bends (2 points).
+  CHECK(pt_counts[17] <= 3);
+  CHECK(pt_counts[19] <= 3);
+  CHECK(pt_counts[22] == 2);
 
   // Verify disabling Track C bypasses cleanly without failure.
   cfg.enable_busbar_sld_layout = false;
   const LayoutResult off_res =
       ComputeElectricalLayout(blocks, conns, hints, cfg, edge_hints);
   CHECK(off_res.block_rects.size() == 29);
+}
+
+void TestBusbarSldAcyclicTreeNetwork() {
+  // Part A: Acyclic 4-busbar distribution tree (diameter Bus1-Bus2-Bus3 plus
+  // radial sub-busbar Bus4 hanging off Bus2).
+  std::unordered_map<Id, Block> blocks;
+  std::unordered_map<Id, Conn> conns;
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+
+  auto add_bus = [&](Id id, double cx, double cy, int n_pins) {
+    std::vector<Pin> pins;
+    for (int i = 0; i < n_pins; ++i) {
+      const double frac =
+          (n_pins == 1) ? 0.5 : (0.15 + 0.70 * i / (n_pins - 1));
+      const bool top_side = (i % 2 == 0);
+      pins.push_back({static_cast<Id>(1000 + i), frac, top_side ? 0.0 : 1.0,
+                      top_side ? kUp : kDown});
+    }
+    blocks[id] = {id, {cx - 60.0, cy - 3.0, cx + 60.0, cy + 3.0}, std::move(pins)};
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = ElectricalRole::kBusbar;
+    h.is_busbar = true;
+    h.allow_busbar_resize = true;
+    h.allow_busbar_pin_slide = true;
+    h.allowed_orientations_mask = 0x03;
+    hints[id] = h;
+  };
+  auto add_dev = [&](Id id, double cx, double cy, double w, double h_px,
+                     std::vector<Pin> pins, ElectricalRole role) {
+    blocks[id] = {id,
+                  {cx - 0.5 * w, cy - 0.5 * h_px, cx + 0.5 * w, cy + 0.5 * h_px},
+                  std::move(pins)};
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = role;
+    h.allowed_orientations_mask = 0x0F;
+    hints[id] = h;
+  };
+  auto add_wire = [&](Id cid, Id src, Id sp, Id dst, Id dp) {
+    conns[cid] = {cid, src, sp, dst, dp};
+    EdgeLayoutHint eh;
+    eh.is_physical = true;
+    eh.physical_domain = LayoutPhysicalDomain::kElectrical;
+    edge_hints[cid] = eh;
+  };
+
+  add_bus(1, 300.0, 220.0, 2);
+  add_bus(2, 120.0, 90.0, 3);
+  add_bus(3, 520.0, 140.0, 2);
+  add_bus(4, 240.0, 420.0, 3);
+
+  add_dev(10, 40.0, 40.0, 40.0, 40.0, {{200, 1.0, 0.5, kRight}},
+          ElectricalRole::kSource);
+  add_dev(11, 180.0, 340.0, 56.0, 14.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kTransmissionLine);
+  add_dev(12, 410.0, 280.0, 56.0, 14.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kTransmissionLine);
+  add_dev(13, 210.0, 250.0, 44.0, 44.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kIsolationBarrier);
+  add_dev(14, 590.0, 210.0, 32.0, 36.0, {{300, 0.5, 0.0, kUp}},
+          ElectricalRole::kLoad);
+  add_dev(15, 110.0, 480.0, 32.0, 36.0, {{300, 0.5, 0.0, kUp}},
+          ElectricalRole::kLoad);
+  add_dev(16, 360.0, 490.0, 32.0, 36.0, {{300, 0.5, 0.0, kUp}},
+          ElectricalRole::kLoad);
+
+  add_wire(1, 10, 200, 1, 1000);
+  add_wire(2, 1, 1001, 11, 100);
+  add_wire(3, 11, 200, 2, 1000);
+  add_wire(4, 2, 1001, 12, 100);
+  add_wire(5, 12, 200, 3, 1000);
+  add_wire(6, 3, 1001, 14, 300);
+  add_wire(7, 2, 1002, 13, 100);
+  add_wire(8, 13, 200, 4, 1000);
+  add_wire(9, 4, 1001, 15, 300);
+  add_wire(10, 4, 1002, 16, 300);
+
+  LayoutConfig cfg;
+  cfg.enable_busbar_sld_layout = true;
+  cfg.auto_rotate_physical_components = true;
+  const LayoutResult res =
+      ComputeElectricalLayout(blocks, conns, hints, cfg, edge_hints);
+  CHECK(res.elapsed_ms < 5.0);
+  CHECK(res.block_rects.size() == blocks.size());
+  CHECK(res.fallback_route_conns.empty());
+  CHECK(res.layered_routes.size() == conns.size());
+
+  std::unordered_map<Id, Rect> rect_by_id;
+  for (const auto& kv : res.block_rects) {
+    rect_by_id[kv.first] = kv.second;
+  }
+  for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
+    const Rect& a = res.block_rects[i].second;
+    for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
+      const Rect& b = res.block_rects[j].second;
+      CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) ||
+            (a.b <= b.t - 1.0) || (b.b <= a.t - 1.0));
+    }
+  }
+  auto cy = [&](Id id) {
+    const Rect& r = rect_by_id.at(id);
+    return 0.5 * (r.t + r.b);
+  };
+  auto cx = [&](Id id) {
+    const Rect& r = rect_by_id.at(id);
+    return 0.5 * (r.l + r.r);
+  };
+  CHECK(std::abs(cy(1) - cy(2)) < 1e-3);
+  CHECK(std::abs(cy(2) - cy(3)) < 1e-3);
+  CHECK(cy(4) > cy(2) + 40.0);
+  CHECK(cy(15) > cy(4) + 20.0);
+  CHECK(cy(16) > cy(4) + 20.0);
+
+  // Part B: Single locked vertical busbar must orient radial source/load along
+  // perpendicular horizontal normal {±1, 0} rather than {0, 1}.
+  std::unordered_map<Id, Block> s_blocks;
+  std::unordered_map<Id, Conn> s_conns;
+  std::unordered_map<Id, BlockLayoutHint> s_hints;
+  std::unordered_map<Id, EdgeLayoutHint> s_eh;
+  s_blocks[1] = {1, {197.0, 140.0, 203.0, 260.0},
+                 {{1000, 0.0, 0.3, kLeft}, {1001, 1.0, 0.7, kRight}}};
+  BlockLayoutHint sh1;
+  sh1.is_physical = true;
+  sh1.physical_domain = LayoutPhysicalDomain::kElectrical;
+  sh1.electrical_role = ElectricalRole::kBusbar;
+  sh1.is_busbar = true;
+  sh1.orientation_locked = true;
+  sh1.allowed_orientations_mask = 0x01;
+  s_hints[1] = sh1;
+  s_blocks[2] = {2, {40.0, 300.0, 80.0, 340.0}, {{200, 1.0, 0.5, kRight}}};
+  s_blocks[3] = {3, {40.0, 40.0, 72.0, 76.0}, {{300, 0.5, 0.0, kUp}}};
+  BlockLayoutHint sh2;
+  sh2.is_physical = true;
+  sh2.physical_domain = LayoutPhysicalDomain::kElectrical;
+  sh2.electrical_role = ElectricalRole::kSource;
+  sh2.allowed_orientations_mask = 0x0F;
+  s_hints[2] = sh2;
+  BlockLayoutHint sh3 = sh2;
+  sh3.electrical_role = ElectricalRole::kLoad;
+  s_hints[3] = sh3;
+  s_conns[1] = {1, 2, 200, 1, 1000};
+  s_conns[2] = {2, 1, 1001, 3, 300};
+  s_eh[1] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+  s_eh[2] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+  const LayoutResult sres =
+      ComputeElectricalLayout(s_blocks, s_conns, s_hints, cfg, s_eh);
+  CHECK(sres.block_rects.size() == 3);
+  CHECK(sres.fallback_route_conns.empty());
+  std::unordered_map<Id, Rect> sr;
+  for (const auto& kv : sres.block_rects) sr[kv.first] = kv.second;
+  CHECK((sr.at(1).b - sr.at(1).t) > (sr.at(1).r - sr.at(1).l) + 10.0);
+  CHECK(0.5 * (sr.at(2).l + sr.at(2).r) < 0.5 * (sr.at(1).l + sr.at(1).r));
+  CHECK(0.5 * (sr.at(3).l + sr.at(3).r) > 0.5 * (sr.at(1).l + sr.at(1).r));
+  (void)cx;
+}
+
+void TestBusbarSldFourNodeCycleAndDoubleCircuit() {
+  // Part A: Symmetric 4-bus rectangle + double-circuit between Bus1-Bus2 +
+  // self-loop feeder on Bus3.
+  std::unordered_map<Id, Block> blocks;
+  std::unordered_map<Id, Conn> conns;
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+
+  auto add_bus = [&](Id id, double cx, double cy, int n_pins) {
+    std::vector<Pin> pins;
+    for (int i = 0; i < n_pins; ++i) {
+      const double frac =
+          (n_pins == 1) ? 0.5 : (0.15 + 0.70 * i / (n_pins - 1));
+      const bool top_side = (i % 2 == 0);
+      pins.push_back({static_cast<Id>(1000 + i), frac, top_side ? 0.0 : 1.0,
+                      top_side ? kUp : kDown});
+    }
+    blocks[id] = {id, {cx - 60.0, cy - 3.0, cx + 60.0, cy + 3.0}, std::move(pins)};
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = ElectricalRole::kBusbar;
+    h.is_busbar = true;
+    h.allow_busbar_resize = true;
+    h.allow_busbar_pin_slide = true;
+    h.allowed_orientations_mask = 0x03;
+    hints[id] = h;
+  };
+  auto add_line = [&](Id id, double cx, double cy) {
+    blocks[id] = {id,
+                  {cx - 28.0, cy - 7.0, cx + 28.0, cy + 7.0},
+                  {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}}};
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = ElectricalRole::kTransmissionLine;
+    h.allowed_orientations_mask = 0x0F;
+    hints[id] = h;
+  };
+  auto add_wire = [&](Id cid, Id src, Id sp, Id dst, Id dp) {
+    conns[cid] = {cid, src, sp, dst, dp};
+    EdgeLayoutHint eh;
+    eh.is_physical = true;
+    eh.physical_domain = LayoutPhysicalDomain::kElectrical;
+    edge_hints[cid] = eh;
+  };
+
+  add_bus(1, 100.0, 80.0, 3);
+  add_bus(2, 400.0, 90.0, 3);
+  add_bus(3, 380.0, 310.0, 4);
+  add_bus(4, 120.0, 300.0, 2);
+
+  add_line(11, 200.0, 120.0);  // double circuit A: Bus1-Bus2
+  add_line(12, 230.0, 160.0);  // double circuit B: Bus1-Bus2
+  add_line(13, 390.0, 200.0);  // Bus2-Bus3
+  add_line(14, 250.0, 290.0);  // Bus3-Bus4
+  add_line(15, 90.0, 190.0);   // Bus4-Bus1
+  add_line(16, 480.0, 340.0);  // Self-loop member 1 on Bus3
+  add_line(17, 480.0, 390.0);  // Self-loop member 2 on Bus3
+
+  add_wire(1, 1, 1000, 11, 100);
+  add_wire(2, 11, 200, 2, 1000);
+  add_wire(3, 1, 1001, 12, 100);
+  add_wire(4, 12, 200, 2, 1001);
+  add_wire(5, 2, 1002, 13, 100);
+  add_wire(6, 13, 200, 3, 1000);
+  add_wire(7, 3, 1001, 14, 100);
+  add_wire(8, 14, 200, 4, 1000);
+  add_wire(9, 4, 1001, 15, 100);
+  add_wire(10, 15, 200, 1, 1002);
+  add_wire(11, 3, 1002, 16, 100);
+  add_wire(12, 16, 200, 17, 100);
+  add_wire(13, 17, 200, 3, 1003);
+
+  LayoutConfig cfg;
+  cfg.enable_busbar_sld_layout = true;
+  cfg.auto_rotate_physical_components = true;
+  const LayoutResult res =
+      ComputeElectricalLayout(blocks, conns, hints, cfg, edge_hints);
+  CHECK(res.block_rects.size() == blocks.size());
+  CHECK(res.layered_routes.size() == conns.size());
+  std::unordered_map<Id, Rect> rmap;
+  for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+  for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
+    const Rect& a = res.block_rects[i].second;
+    for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
+      const Rect& b = res.block_rects[j].second;
+      CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) ||
+            (a.b <= b.t - 1.0) || (b.b <= a.t - 1.0));
+    }
+  }
+  // Double-circuit lines 11 and 12 must occupy distinct parallel lanes.
+  const Rect& d1 = rmap.at(11);
+  const Rect& d2 = rmap.at(12);
+  const double dist_dc = std::hypot(
+      0.5 * (d1.l + d1.r) - 0.5 * (d2.l + d2.r),
+      0.5 * (d1.t + d1.b) - 0.5 * (d2.t + d2.b));
+  CHECK(dist_dc >= 20.0);
+
+  // Part B: Core BCC containing a degree-3 non-busbar hub + radial load off hub.
+  std::unordered_map<Id, Block> h_blocks;
+  std::unordered_map<Id, Conn> h_conns;
+  std::unordered_map<Id, BlockLayoutHint> h_hints;
+  std::unordered_map<Id, EdgeLayoutHint> h_eh;
+  auto h_bus = [&](Id id, double cx, double cy) {
+    h_blocks[id] = {id, {cx - 60.0, cy - 3.0, cx + 60.0, cy + 3.0},
+                    {{1000, 0.25, 0.0, kUp}, {1001, 0.75, 1.0, kDown}}};
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = ElectricalRole::kBusbar;
+    h.is_busbar = true;
+    h.allow_busbar_resize = true;
+    h.allow_busbar_pin_slide = true;
+    h.allowed_orientations_mask = 0x03;
+    h_hints[id] = h;
+  };
+  h_bus(1, 200.0, 200.0);
+  h_bus(2, 420.0, 220.0);
+  h_bus(3, 310.0, 380.0);
+  // Degree-3 non-busbar hub node (id=10, fixed 40x40).
+  h_blocks[10] = {10, {290.0, 140.0, 330.0, 180.0},
+                  {{100, 0.0, 0.5, kLeft},
+                   {200, 1.0, 0.5, kRight},
+                   {300, 0.5, 0.0, kUp}}};
+  BlockLayoutHint hub_h;
+  hub_h.is_physical = true;
+  hub_h.physical_domain = LayoutPhysicalDomain::kElectrical;
+  hub_h.allowed_orientations_mask = 0x0F;
+  h_hints[10] = hub_h;
+  h_blocks[11] = {11, {620.0, 520.0, 652.0, 556.0}, {{300, 0.5, 0.0, kUp}}};
+  BlockLayoutHint load_h = hub_h;
+  load_h.electrical_role = ElectricalRole::kLoad;
+  h_hints[11] = load_h;
+
+  auto h_wire = [&](Id cid, Id s, Id sp, Id d, Id dp) {
+    h_conns[cid] = {cid, s, sp, d, dp};
+    h_eh[cid] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+  };
+  h_wire(1, 1, 1000, 10, 100);
+  h_wire(2, 10, 200, 2, 1000);
+  h_wire(3, 2, 1001, 3, 1000);
+  h_wire(4, 3, 1001, 1, 1001);
+  h_wire(5, 10, 300, 11, 300);
+
+  const LayoutResult hres =
+      ComputeElectricalLayout(h_blocks, h_conns, h_hints, cfg, h_eh);
+  CHECK(hres.block_rects.size() == 5);
+  CHECK(hres.fallback_route_conns.empty());
+  std::unordered_map<Id, Rect> hr;
+  for (const auto& kv : hres.block_rects) hr[kv.first] = kv.second;
+  for (std::size_t i = 0; i < hres.block_rects.size(); ++i) {
+    const Rect& a = hres.block_rects[i].second;
+    for (std::size_t j = i + 1; j < hres.block_rects.size(); ++j) {
+      const Rect& b = hres.block_rects[j].second;
+      CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) ||
+            (a.b <= b.t - 1.0) || (b.b <= a.t - 1.0));
+    }
+  }
+  const Rect& hub_r = hr.at(10);
+  CHECK(std::abs((hub_r.r - hub_r.l) - 40.0) < 1e-3);
+  CHECK(std::abs((hub_r.b - hub_r.t) - 40.0) < 1e-3);
+  const Rect& l11_r = hr.at(11);
+  CHECK(std::hypot(0.5 * (l11_r.l + l11_r.r) - 0.5 * (hub_r.l + hub_r.r),
+                   0.5 * (l11_r.t + l11_r.b) - 0.5 * (hub_r.t + hub_r.b)) <
+        220.0);
+}
+
+void TestBusbarSldExceedsMaxBusesFallback() {
+  std::unordered_map<Id, Block> blocks;
+  std::unordered_map<Id, Conn> conns;
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+
+  for (Id id = 1; id <= 5; ++id) {
+    blocks[id] = {id,
+                  {100.0 * static_cast<double>(id), 100.0,
+                   100.0 * static_cast<double>(id) + 120.0, 106.0},
+                  {{1000, 0.25, 0.0, kUp}, {1001, 0.75, 1.0, kDown}}};
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = ElectricalRole::kBusbar;
+    h.is_busbar = true;
+    h.allowed_orientations_mask = 0x03;
+    hints[id] = h;
+  }
+  for (Id id = 1; id <= 5; ++id) {
+    const Id nxt = (id % 5) + 1;
+    conns[id] = {id, id, 1001, nxt, 1000};
+    edge_hints[id] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+  }
+
+  LayoutConfig cfg;
+  cfg.enable_busbar_sld_layout = true;
+  cfg.sld_exact_grid_max_buses = 3;
+  const LayoutResult res =
+      ComputeElectricalLayout(blocks, conns, hints, cfg, edge_hints);
+  CHECK(res.block_rects.size() == 5);
+  for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
+    const Rect& a = res.block_rects[i].second;
+    CHECK(std::isfinite(a.l) && std::isfinite(a.t) &&
+          std::isfinite(a.r) && std::isfinite(a.b));
+    for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
+      const Rect& b = res.block_rects[j].second;
+      CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) ||
+            (a.b <= b.t - 1.0) || (b.b <= a.t - 1.0));
+    }
+  }
+}
+
+void TestBusbarSldContractsResizeSlideLock() {
+  std::unordered_map<Id, Block> blocks;
+  std::unordered_map<Id, Conn> conns;
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+
+  // 4-bus cycle where:
+  // - Bus1 (1): allow_busbar_resize = false, rotated horizontal->vertical,
+  //   5 attached feeders + 1 unconnected idle pin 9999 at (0.25, 0.0, kUp).
+  // - Bus2 (2): allow_busbar_pin_slide = false, fixed pin normalized positions.
+  // - Bus3 (3): native vertical 6x120 with qt=0 and orientation_locked=true.
+  // - Bus4 (4): horizontal with allowed_orientations_mask = 0x01 (no rotate).
+  blocks[1] = {1,
+               {40.0, 40.0, 160.0, 46.0},
+               {{1000, 0.1, 0.0, kUp},
+                {1001, 0.3, 1.0, kDown},
+                {1002, 0.5, 0.0, kUp},
+                {1003, 0.7, 1.0, kDown},
+                {1004, 0.9, 0.0, kUp},
+                {9999, 0.25, 0.0, kUp}}};
+  {
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = ElectricalRole::kBusbar;
+    h.is_busbar = true;
+    h.allow_busbar_resize = false;
+    h.allow_busbar_pin_slide = true;
+    h.allowed_orientations_mask = 0x03;
+    hints[1] = h;
+  }
+  blocks[2] = {2,
+               {240.0, 40.0, 360.0, 46.0},
+               {{1000, 0.2, 0.0, kUp},
+                {1001, 0.8, 1.0, kDown},
+                {9998, 0.5, 0.0, kUp}}};
+  {
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = ElectricalRole::kBusbar;
+    h.is_busbar = true;
+    h.allow_busbar_resize = false;
+    h.allow_busbar_pin_slide = false;
+    h.allowed_orientations_mask = 0x03;
+    hints[2] = h;
+  }
+  blocks[3] = {3,
+               {397.0, 180.0, 403.0, 300.0},
+               {{1000, 0.0, 0.25, kLeft}, {1001, 1.0, 0.75, kRight}}};
+  {
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = ElectricalRole::kBusbar;
+    h.is_busbar = true;
+    h.orientation_locked = true;
+    h.allowed_orientations_mask = 0x01;
+    hints[3] = h;
+  }
+  blocks[4] = {4,
+               {100.0, 220.0, 220.0, 226.0},
+               {{1000, 0.25, 0.0, kUp}, {1001, 0.75, 1.0, kDown}}};
+  {
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = ElectricalRole::kBusbar;
+    h.is_busbar = true;
+    h.allowed_orientations_mask = 0x01;
+    hints[4] = h;
+  }
+  // Extra 3 radial loads off Bus1 so Bus1 gets rotated and has 5 connected feeders.
+  for (Id lid = 20; lid <= 22; ++lid) {
+    blocks[lid] = {lid, {20.0 * static_cast<double>(lid), 300.0,
+                         20.0 * static_cast<double>(lid) + 32.0, 336.0},
+                   {{300, 0.5, 0.0, kUp}}};
+    BlockLayoutHint lh;
+    lh.is_physical = true;
+    lh.physical_domain = LayoutPhysicalDomain::kElectrical;
+    lh.electrical_role = ElectricalRole::kLoad;
+    lh.allowed_orientations_mask = 0x0F;
+    hints[lid] = lh;
+  }
+  auto cw = [&](Id cid, Id s, Id sp, Id d, Id dp) {
+    conns[cid] = {cid, s, sp, d, dp};
+    edge_hints[cid] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+  };
+  cw(1, 1, 1000, 2, 1000);
+  cw(2, 2, 1001, 3, 1000);
+  cw(3, 3, 1001, 4, 1000);
+  cw(4, 4, 1001, 1, 1001);
+  cw(5, 1, 1002, 20, 300);
+  cw(6, 1, 1003, 21, 300);
+  cw(7, 1, 1004, 22, 300);
+
+  LayoutConfig cfg;
+  cfg.enable_busbar_sld_layout = true;
+  cfg.auto_rotate_physical_components = true;
+  const LayoutResult res =
+      ComputeElectricalLayout(blocks, conns, hints, cfg, edge_hints);
+  CHECK(res.block_rects.size() == blocks.size());
+
+  std::unordered_map<Id, Rect> rmap;
+  for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+  std::unordered_map<Id, std::vector<Pin>> pmap;
+  for (const auto& kv : res.block_updated_pins) pmap[kv.first] = kv.second;
+  std::unordered_map<Id, int> qmap;
+  for (const auto& kv : res.block_quarter_turns) qmap[kv.first] = kv.second;
+
+  // Contract 1 & 5: Bus1 fixed intrinsic length = 120px and thickness = 6px.
+  const Rect& b1r = rmap.at(1);
+  const double b1_long = std::max(b1r.r - b1r.l, b1r.b - b1r.t);
+  const double b1_thick = std::min(b1r.r - b1r.l, b1r.b - b1r.t);
+  CHECK(std::abs(b1_long - 120.0) < 1e-3);
+  CHECK(std::abs(b1_thick - 6.0) < 1e-3);
+  const auto& b1_pins = pmap.at(1);
+  // All Bus1 pins stay inside [0, 1] and unconnected pin 9999 matches qt pose.
+  const int b1_qt = qmap.count(1) ? qmap.at(1) : 0;
+  std::vector<Pin> posed_b1 = blocks.at(1).pins;
+  for (int t = 0; t < b1_qt; ++t) {
+    posed_b1 = TransformPhysicalBlockPins(posed_b1, true, false);
+  }
+  const Pin* idle_p = nullptr;
+  for (const Pin& p : b1_pins) {
+    CHECK(p.x >= -1e-6 && p.x <= 1.0 + 1e-6);
+    CHECK(p.y >= -1e-6 && p.y <= 1.0 + 1e-6);
+    if (p.id == 9999) idle_p = &p;
+  }
+  CHECK(idle_p != nullptr);
+  CHECK(std::abs(idle_p->x - posed_b1.back().x) < 1e-6);
+  CHECK(std::abs(idle_p->y - posed_b1.back().y) < 1e-6);
+  CHECK(idle_p->dirs == posed_b1.back().dirs);
+
+  // Contract 2: Bus2 allow_busbar_pin_slide=false keeps posed pin coordinates verbatim.
+  const int b2_qt = qmap.count(2) ? qmap.at(2) : 0;
+  std::vector<Pin> posed_b2 = blocks.at(2).pins;
+  for (int t = 0; t < b2_qt; ++t) {
+    posed_b2 = TransformPhysicalBlockPins(posed_b2, true, false);
+  }
+  const auto& b2_pins = pmap.at(2);
+  CHECK(b2_pins.size() == posed_b2.size());
+  for (std::size_t i = 0; i < b2_pins.size(); ++i) {
+    CHECK(std::abs(b2_pins[i].x - posed_b2[i].x) < 1e-6);
+    CHECK(std::abs(b2_pins[i].y - posed_b2[i].y) < 1e-6);
+    CHECK(b2_pins[i].dirs == posed_b2[i].dirs);
+  }
+
+  // Contract 3: Native vertical locked Bus3 stays vertical; masked Bus4 stays horizontal.
+  const Rect& b3r = rmap.at(3);
+  CHECK((b3r.b - b3r.t) > (b3r.r - b3r.l) + 10.0);
+  const Rect& b4r = rmap.at(4);
+  CHECK((b4r.r - b4r.l) > (b4r.b - b4r.t) + 10.0);
+  CHECK(qmap.count(3) == 0);
+  CHECK(qmap.count(4) == 0);
+
+  // Contract 4: auto_rotate_physical_components = false forbids all rotations.
+  LayoutConfig no_rot = cfg;
+  no_rot.auto_rotate_physical_components = false;
+  const LayoutResult nres =
+      ComputeElectricalLayout(blocks, conns, hints, no_rot, edge_hints);
+  CHECK(nres.block_quarter_turns.empty());
+}
+
+void TestBusbarSldHybridControlLoop() {
+  std::unordered_map<Id, Block> blocks;
+  std::unordered_map<Id, Conn> conns;
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+
+  auto add_bus = [&](Id id, double cx, double cy) {
+    blocks[id] = {id,
+                  {cx - 60.0, cy - 3.0, cx + 60.0, cy + 3.0},
+                  {{1000, 0.2, 0.0, kUp},
+                   {1001, 0.8, 1.0, kDown},
+                   {2001, 0.5, 0.0, kUp}}};
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = ElectricalRole::kBusbar;
+    h.is_busbar = true;
+    h.allow_busbar_resize = true;
+    h.allow_busbar_pin_slide = true;
+    h.allowed_orientations_mask = 0x03;
+    hints[id] = h;
+  };
+  add_bus(1, 100.0, 100.0);
+  add_bus(2, 320.0, 100.0);
+  add_bus(3, 210.0, 260.0);
+
+  // Control loop blocks reading Bus1:2001 and feeding back to Bus2:2001.
+  blocks[50] = {50,
+                {380.0, 420.0, 440.0, 460.0},
+                {{10, 0.0, 0.5, kLeft}, {20, 1.0, 0.5, kRight}}};
+  blocks[51] = {51,
+                {160.0, 420.0, 220.0, 460.0},
+                {{10, 0.0, 0.5, kLeft}, {20, 1.0, 0.5, kRight}}};
+  hints[50] = BlockLayoutHint{};
+  hints[51] = BlockLayoutHint{};
+
+  auto add_pw = [&](Id cid, Id s, Id sp, Id d, Id dp) {
+    conns[cid] = {cid, s, sp, d, dp};
+    edge_hints[cid] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+  };
+  add_pw(1, 1, 1001, 2, 1000);
+  add_pw(2, 2, 1001, 3, 1000);
+  add_pw(3, 3, 1001, 1, 1000);
+
+  conns[10] = {10, 1, 2001, 50, 10};
+  conns[11] = {11, 50, 20, 51, 10};
+  conns[12] = {12, 51, 20, 2, 2001};
+
+  LayoutConfig cfg;
+  cfg.enable_electrical_layout = true;
+  cfg.enable_busbar_sld_layout = true;
+  cfg.auto_rotate_physical_components = true;
+
+  const LayoutResult res =
+      ComputeAutoLayout(blocks, conns, hints, cfg, edge_hints, {});
+  CHECK(res.block_rects.size() == blocks.size());
+  CHECK(res.layered_routes.size() + res.fallback_route_conns.size() ==
+        conns.size());
+  CHECK(res.route_methods.size() == res.layered_routes.size());
+  for (const auto& kv : res.layered_routes) {
+    if (kv.first <= 3) {
+      CHECK(res.route_methods.at(kv.first) == RouteMethod::kElectrical);
+    } else {
+      CHECK(res.route_methods.at(kv.first) == RouteMethod::kLayered);
+    }
+  }
+
+  // Zero overlaps across physical and control blocks.
+  for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
+    const Rect& a = res.block_rects[i].second;
+    for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
+      const Rect& b = res.block_rects[j].second;
+      CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) ||
+            (a.b <= b.t - 1.0) || (b.b <= a.t - 1.0));
+    }
+  }
+  // Busbar cross-domain control pin 2001 must stay rotated consistently with qt.
+  std::unordered_map<Id, int> qmap;
+  for (const auto& kv : res.block_quarter_turns) qmap[kv.first] = kv.second;
+  std::unordered_map<Id, std::vector<Pin>> pmap;
+  for (const auto& kv : res.block_updated_pins) pmap[kv.first] = kv.second;
+  for (Id bid : {Id{1}, Id{2}, Id{3}}) {
+    const int qt = qmap.count(bid) ? qmap.at(bid) : 0;
+    std::vector<Pin> expected = blocks.at(bid).pins;
+    for (int t = 0; t < qt; ++t) {
+      expected = TransformPhysicalBlockPins(expected, true, false);
+    }
+    const Pin* ctrl_p = nullptr;
+    for (const Pin& p : pmap.at(bid)) {
+      if (p.id == 2001) ctrl_p = &p;
+    }
+    CHECK(ctrl_p != nullptr);
+    CHECK(std::abs(ctrl_p->x - expected.back().x) < 1e-6);
+    CHECK(std::abs(ctrl_p->y - expected.back().y) < 1e-6);
+    CHECK(ctrl_p->dirs == expected.back().dirs);
+  }
 }
 
 }  // namespace
@@ -9695,6 +10336,16 @@ int main(int argc, char** argv) {
        localroute::TestLayeredLayoutFeedbackChainStraightAlignment},
       {"BusbarSldIeee9BusWithFault",
        localroute::TestBusbarSldIeee9BusWithFault},
+      {"BusbarSldAcyclicTreeNetwork",
+       localroute::TestBusbarSldAcyclicTreeNetwork},
+      {"BusbarSldFourNodeCycleAndDoubleCircuit",
+       localroute::TestBusbarSldFourNodeCycleAndDoubleCircuit},
+      {"BusbarSldExceedsMaxBusesFallback",
+       localroute::TestBusbarSldExceedsMaxBusesFallback},
+      {"BusbarSldContractsResizeSlideLock",
+       localroute::TestBusbarSldContractsResizeSlideLock},
+      {"BusbarSldHybridControlLoop",
+       localroute::TestBusbarSldHybridControlLoop},
   };
   try {
     for (const auto& t : kCases) {

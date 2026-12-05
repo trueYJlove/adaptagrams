@@ -2182,6 +2182,25 @@ void RouteElectricalNetsAndValidate(
            (sd == kUp && dd == kDown && b.y < a.y))) {
         accepted = try_pts({a, b});
       }
+      // Prefer clean 1-bend L-shape when orthogonal pins face a forward quadrant.
+      if (!accepted && (sd & (kLeft | kRight)) && (dd & (kUp | kDown))) {
+        const bool dx_fwd = (sd == kRight && (b.x - a.x) >= stub_dist) ||
+                            (sd == kLeft && (a.x - b.x) >= stub_dist);
+        const bool dy_fwd = (dd == kUp && (b.y - a.y) >= stub_dist) ||
+                            (dd == kDown && (a.y - b.y) >= stub_dist);
+        if (dx_fwd && dy_fwd) {
+          accepted = try_pts({a, {b.x, a.y}, b});
+        }
+      }
+      if (!accepted && (sd & (kUp | kDown)) && (dd & (kLeft | kRight))) {
+        const bool dy_fwd = (sd == kDown && (b.y - a.y) >= stub_dist) ||
+                            (sd == kUp && (a.y - b.y) >= stub_dist);
+        const bool dx_fwd = (dd == kLeft && (b.x - a.x) >= stub_dist) ||
+                            (dd == kRight && (a.x - b.x) >= stub_dist);
+        if (dx_fwd && dy_fwd) {
+          accepted = try_pts({a, {a.x, b.y}, b});
+        }
+      }
       if (!accepted &&
           !IsSegmentExternallyBlocked(grid_index, ctx, obs_buf, a, a_exit) &&
           !IsSegmentExternallyBlocked(grid_index, ctx, obs_buf, b_exit, b)) {

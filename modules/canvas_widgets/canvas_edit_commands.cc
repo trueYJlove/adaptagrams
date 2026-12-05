@@ -477,6 +477,17 @@ void CanvasWidget::ArrangeSystemAutomatically() {
     hints.emplace(id, h);
   }
 
+  // Enable busbar/component orientation for explicit power-grid SLD graphs
+  // so busbars and feeders can align horizontally/vertically automatically.
+  if (cfg.enable_busbar_sld_layout) {
+    for (const auto& kv : hints) {
+      if (!kv.second.locked && kv.second.is_busbar) {
+        cfg.auto_rotate_physical_components = true;
+        break;
+      }
+    }
+  }
+
   // Tree-nested Area ownership (up to max_area_nesting_depth levels); partial
   // crossing overlaps still fall back flat in full-graph mode.
   std::unordered_set<localroute::Id> managed_area_ids;

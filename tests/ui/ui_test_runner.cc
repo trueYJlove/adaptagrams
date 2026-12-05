@@ -1,7 +1,9 @@
 #include <QApplication>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDir>
 #include <QDropEvent>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QKeyEvent>
@@ -4280,7 +4282,13 @@ int main(int argc, char* argv[]) {
       ieee_win.show();
       CanvasWidget* ic = ieee_win.canvas_widget();
       ic->SetHudVisible(false);
+      if (ic->hints_panel()) {
+        ic->hints_panel()->hide();
+      }
       ic->LoadPresetIeee9BusWithFault();
+      if (ic->hints_panel()) {
+        ic->hints_panel()->hide();
+      }
       QApplication::processEvents();
 
       require(ic->block_count() == 29 && ic->conn_count() == 31,
@@ -4294,13 +4302,20 @@ int main(int argc, char* argv[]) {
       if (!capture_dir.isEmpty()) {
         ic->FitAll();
         QApplication::processEvents();
-        ic->grab().save(
-            capture_dir + QStringLiteral("/ieee9bus_before_arrange.png"));
+        require(ic->grab().save(
+                    capture_dir +
+                    QStringLiteral("/ieee9bus_before_arrange.png")),
+                "Failed to save ieee9bus_before_arrange.png");
       }
 
       const localroute::Rect bus4_before = ic->router_view().block(4).rect;
+      QElapsedTimer arrange_timer;
+      arrange_timer.start();
       ic->ArrangeSystemAutomatically();
+      const qint64 arrange_ms = arrange_timer.elapsed();
       QApplication::processEvents();
+      require(arrange_ms < 500,
+              "IEEE 9-Bus Auto Arrange must finish within 500 ms");
 
       // 0 overlaps across all 29 blocks.
       const auto& blocks_after = ic->router_view().all_blocks();
@@ -4335,16 +4350,27 @@ int main(int argc, char* argv[]) {
       require((bus4_after.r - bus4_after.l) > 150.0,
               "Bus4 must dynamically expand to carry 6 feeders cleanly");
 
-      for (const auto& rkv : ic->router_view().all_routes()) {
+      const auto& routes_after = ic->router_view().all_routes();
+      require(routes_after.size() == 31,
+              "IEEE 9-Bus Auto Arrange must produce all 31 routes");
+      for (const auto& rkv : routes_after) {
         require(rkv.second.status == localroute::Status::kValid,
                 "All IEEE 9-Bus connections must route as kValid");
       }
+      require(routes_after.at(17).points.size() <= 3,
+              "Line5_7->Bus7 must avoid extra Z bends (<= 1 bend)");
+      require(routes_after.at(19).points.size() <= 3,
+              "Line6_9->Bus9 must avoid extra Z bends (<= 1 bend)");
+      require(routes_after.at(22).points.size() <= 3,
+              "Bus8->Load_3 must connect directly with <= 1 bend");
 
       if (!capture_dir.isEmpty()) {
         ic->FitAll();
         QApplication::processEvents();
-        ic->grab().save(
-            capture_dir + QStringLiteral("/ieee9bus_after_arrange.png"));
+        require(ic->grab().save(
+                    capture_dir +
+                    QStringLiteral("/ieee9bus_after_arrange.png")),
+                "Failed to save ieee9bus_after_arrange.png");
       }
 
       // Undo/Redo atomicity across Auto Arrange of busbar orientations + resized rects.
@@ -4353,11 +4379,49 @@ int main(int argc, char* argv[]) {
       require(std::abs(bus4_undone.l - bus4_before.l) < 1e-6 &&
                   std::abs(bus4_undone.r - bus4_before.r) < 1e-6,
               "Undo must restore initial scrambled Bus4 geometry");
+      for (localroute::Id bid : {7, 8, 9}) {
+        const localroute::Rect r = ic->router_view().block(bid).rect;
+        require((r.r - r.l) > (r.b - r.t) + 10.0,
+                "Undo must restore Bus7/8/9 to initial horizontal orientation");
+      }
       require(ic->Redo(), "Redo IEEE 9-Bus Auto Arrange must succeed");
       const localroute::Rect bus4_redone = ic->router_view().block(4).rect;
       require(std::abs((bus4_redone.r - bus4_redone.l) -
                        (bus4_after.r - bus4_after.l)) < 1e-6,
               "Redo must restore expanded Bus4 width");
+      for (localroute::Id bid : {7, 8, 9}) {
+        const localroute::Rect r = ic->router_view().block(bid).rect;
+        require((r.b - r.t) > (r.r - r.l) + 10.0,
+                "Redo must restore Bus7/8/9 vertical orientation");
+      }
+
+      // MainWindow combo dropdown (-7) integration check.
+      QComboBox* preset_combo = nullptr;
+      for (QComboBox* cb : ieee_win.findChildren<QComboBox*>()) {
+        if (cb->findData(-7) >= 0) {
+          preset_combo = cb;
+          break;
+        }
+      }
+      require(preset_combo != nullptr,
+              "MainWindow must expose IEEE 9-Bus preset (-7) in scale combo");
+      const int blank_idx = preset_combo->findData(0);
+      const int boost_idx = preset_combo->findData(-4);
+      const int ieee_idx = preset_combo->findData(-7);
+      require(blank_idx >= 0 && boost_idx >= 0 && ieee_idx >= 0,
+              "Scale combo must include blank (0), Boost (-4), and IEEE 9-Bus (-7)");
+      preset_combo->setCurrentIndex(boost_idx);
+      QApplication::processEvents();
+      require(ic->block_count() > 0 && ic->block_count() != 29,
+              "Switching away from initial index must load Boost preset");
+      preset_combo->setCurrentIndex(blank_idx);
+      QApplication::processEvents();
+      require(ic->block_count() == 0,
+              "Switching to blank entry (0) must clear canvas");
+      preset_combo->setCurrentIndex(ieee_idx);
+      QApplication::processEvents();
+      require(ic->block_count() == 29 && ic->conn_count() == 31,
+              "Selecting IEEE 9-Bus (-7) from MainWindow combo must load 29 blocks and 31 wires");
     }
 
     const std::string pass_msg =

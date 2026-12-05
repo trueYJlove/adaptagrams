@@ -155,6 +155,11 @@ if(LOCALROUTE_BUILD_TESTS)
         ElectricalBoostNoGndSymmetricShuntsAndLabelClearance
         LayeredLayoutFeedbackChainStraightAlignment
         BusbarSldIeee9BusWithFault
+        BusbarSldAcyclicTreeNetwork
+        BusbarSldFourNodeCycleAndDoubleCircuit
+        BusbarSldExceedsMaxBusesFallback
+        BusbarSldContractsResizeSlideLock
+        BusbarSldHybridControlLoop
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()
