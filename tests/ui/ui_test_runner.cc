@@ -31,6 +31,7 @@
 #include "canvas/render/block_symbol_painter.h"
 #include "library_widget.h"
 #include "localroute/electrical_layout.h"
+#include "localroute/spatial_grid_index.h"
 #include "main_window.h"
 #include "property_inspector_widget.h"
 #include "theme_tokens.h"
@@ -4615,6 +4616,313 @@ int main(int argc, char* argv[]) {
               "Redo must restore Bus_I/Bus_II spans and rotated port orientations");
     }
 
+    // Task 1: CreateSubsystemFromSelection preserves internal SignalType,
+    // physical domain, signal names, bus types, logging, routes & equipotential
+    // nets across 3/2 Substation, Boost Converter, and Control Systems.
+    {
+      MainWindow subsys_win(0);
+      subsys_win.resize(1360, 840);
+      subsys_win.show();
+      QApplication::processEvents();
+      CanvasWidget* cw = subsys_win.canvas_widget();
+      cw->SetHudVisible(false);
+      if (cw->hints_panel()) cw->hints_panel()->hide();
+
+      auto select_all_blocks = [&](CanvasWidget* target) {
+        std::vector<localroute::Id> all_ids;
+        all_ids.reserve(target->router_view().all_blocks().size());
+        for (const auto& kv : target->router_view().all_blocks()) {
+          all_ids.push_back(kv.first);
+        }
+        std::sort(all_ids.begin(), all_ids.end());
+        target->StepSmokeSelectBlocks(all_ids);
+      };
+      auto verify_zero_block_overlaps = [&](const std::unordered_map<localroute::Id, localroute::Block>& blks,
+                                            const char* err_msg) {
+        std::vector<localroute::Id> ids;
+        ids.reserve(blks.size());
+        for (const auto& kv : blks) ids.push_back(kv.first);
+        std::sort(ids.begin(), ids.end());
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+          const localroute::Rect& a = blks.at(ids[i]).rect;
+          require(std::isfinite(a.l) && std::isfinite(a.t) &&
+                      std::isfinite(a.r) && std::isfinite(a.b) &&
+                      a.l < a.r && a.t < a.b,
+                  err_msg);
+          for (std::size_t j = i + 1; j < ids.size(); ++j) {
+            const localroute::Rect& b = blks.at(ids[j]).rect;
+            const bool sep = (a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) ||
+                             (a.b <= b.t - 1.0) || (b.b <= a.t - 1.0);
+            require(sep, err_msg);
+          }
+        }
+      };
+
+      // (a) 500 kV 3/2 Substation: Arrange -> Select All -> Create Subsystem
+      // -> Enter Subsystem -> verify kPhysical/kElectrical -> Re-Arrange!
+      cw->SetRouteMode(CanvasWidget::RouteMode::kSync);
+      cw->LoadPresetSubstation32Bay();
+      cw->ArrangeSystemAutomatically();
+      select_all_blocks(cw);
+      cw->CreateSubsystemFromSelection();
+      require(cw->block_count() == 1,
+              "CreateSubsystemFromSelection on all 3/2 blocks must leave 1 subsystem block");
+      const localroute::Id sub32_id =
+          cw->router_view().all_blocks().begin()->first;
+      require(cw->EnterSubsystem(sub32_id),
+              "Must enter created 3/2 Substation subsystem");
+      require(cw->block_count() == 23 && cw->conn_count() == 24,
+              "Entered 3/2 subsystem must contain all 23 blocks and 24 wires");
+      for (const auto& kv : cw->router_view().all_conns()) {
+        const CanvasSignalState* sig = cw->canvas_model().FindSignal(kv.first);
+        require(sig &&
+                    sig->type == canvas::core::SignalType::kPhysical &&
+                    sig->domain == PhysicalDomain::kElectrical,
+                "All 3/2 subsystem wires must preserve kPhysical + kElectrical");
+      }
+      cw->ArrangeSystemAutomatically();
+      QApplication::processEvents();
+      const auto& sub_sblocks = cw->router_view().all_blocks();
+      verify_zero_block_overlaps(
+          sub_sblocks, "Re-arranging 3/2 subsystem must have zero overlaps");
+      {
+        const localroute::Rect& rt = sub_sblocks.at(1).rect;
+        const localroute::Rect& rb = sub_sblocks.at(2).rect;
+        require(std::abs((rt.b - rt.t) - 6.0) < 1e-6 &&
+                    std::abs((rb.b - rb.t) - 6.0) < 1e-6 &&
+                    std::abs(rt.l - rb.l) < 1e-6 &&
+                    std::abs(rt.r - rb.r) < 1e-6 && rt.b < rb.t,
+                "Bus_I and Bus_II inside subsystem must remain parallel and equal-length");
+        for (int b = 0; b < 3; ++b) {
+          const localroute::Rect& r1 =
+              sub_sblocks.at(static_cast<localroute::Id>(11 + 3 * b)).rect;
+          const localroute::Rect& r2 =
+              sub_sblocks.at(static_cast<localroute::Id>(12 + 3 * b)).rect;
+          const localroute::Rect& r3 =
+              sub_sblocks.at(static_cast<localroute::Id>(13 + 3 * b)).rect;
+          const double x1 = 0.5 * (r1.l + r1.r);
+          const double x2 = 0.5 * (r2.l + r2.r);
+          const double x3 = 0.5 * (r3.l + r3.r);
+          require(std::abs(x1 - x2) < 1e-6 && std::abs(x2 - x3) < 1e-6,
+                  "3/2 breakers inside subsystem must stay strictly collinear");
+        }
+        for (const auto& rkv : cw->router_view().all_routes()) {
+          require(rkv.second.status == localroute::Status::kValid,
+                  "All 3/2 subsystem wires must route as kValid after re-arrange");
+        }
+      }
+      cw->FitAll();
+      QApplication::processEvents();
+      if (!capture_dir.isEmpty()) {
+        require(
+            cw->grab().save(
+                capture_dir +
+                QStringLiteral("/substation32_subsystem_after_arrange.png")),
+            "Failed to save substation32_subsystem_after_arrange.png");
+      }
+
+      // (b) Boost Converter: Arrange -> Create Subsystem -> Enter -> Re-Arrange.
+      cw->LoadPresetBoostConverter();
+      const unsigned boost_blocks = cw->block_count();
+      const unsigned boost_conns = cw->conn_count();
+      std::unordered_map<
+          localroute::Id,
+          std::pair<canvas::core::SignalType, PhysicalDomain>>
+          expected_boost_signals;
+      for (const auto& kv : cw->router_view().all_conns()) {
+        const CanvasSignalState* sig = cw->canvas_model().FindSignal(kv.first);
+        require(sig != nullptr, "Boost source wire must have CanvasSignalState");
+        expected_boost_signals.emplace(
+            kv.first, std::make_pair(sig->type, sig->domain));
+      }
+      cw->ArrangeSystemAutomatically();
+      select_all_blocks(cw);
+      cw->CreateSubsystemFromSelection();
+      const localroute::Id boost_sub_id =
+          cw->router_view().all_blocks().begin()->first;
+      require(cw->EnterSubsystem(boost_sub_id),
+              "Must enter created Boost converter subsystem");
+      require(cw->block_count() == boost_blocks &&
+                  cw->conn_count() == boost_conns,
+              "Entered Boost subsystem must keep all blocks and wires");
+      int boost_physical_count = 0;
+      int boost_scalar_count = 0;
+      for (const auto& kv : cw->router_view().all_conns()) {
+        const CanvasSignalState* sig = cw->canvas_model().FindSignal(kv.first);
+        const auto it = expected_boost_signals.find(kv.first);
+        require(sig != nullptr && it != expected_boost_signals.end() &&
+                    sig->type == it->second.first &&
+                    sig->domain == it->second.second,
+                "All Boost subsystem wires must preserve signal type and domain");
+        if (sig->type == canvas::core::SignalType::kPhysical &&
+            sig->domain == PhysicalDomain::kElectrical) {
+          ++boost_physical_count;
+        } else if (sig->type == canvas::core::SignalType::kScalar) {
+          ++boost_scalar_count;
+        }
+      }
+      require(boost_physical_count == 14 && boost_scalar_count == 2,
+              "Boost subsystem must preserve 14 physical electrical wires and 2 gate control wires");
+      cw->ArrangeSystemAutomatically();
+      verify_zero_block_overlaps(
+          cw->router_view().all_blocks(),
+          "Re-arranging Boost subsystem must have zero overlaps");
+      {
+        auto find_sub_id = [&](const char* name) -> localroute::Id {
+          for (const auto& kv : cw->router_view().all_blocks()) {
+            const auto* st = cw->canvas_model().FindBlock(kv.first);
+            if (st && st->name == name) return kv.first;
+          }
+          return 0;
+        };
+        const localroute::Id b_a = find_sub_id("A");
+        const localroute::Id b_l = find_sub_id("L");
+        const localroute::Id b_rs = find_sub_id("R_s");
+        const localroute::Id b_d = find_sub_id("D");
+        require(b_a && b_l && b_rs && b_d,
+                "Boost spine components A/L/R_s/D must exist in subsystem");
+        const double xa = 0.5 * (cw->router_view().block(b_a).rect.l +
+                                 cw->router_view().block(b_a).rect.r);
+        const double xl = 0.5 * (cw->router_view().block(b_l).rect.l +
+                                 cw->router_view().block(b_l).rect.r);
+        const double xrs = 0.5 * (cw->router_view().block(b_rs).rect.l +
+                                  cw->router_view().block(b_rs).rect.r);
+        const double xd = 0.5 * (cw->router_view().block(b_d).rect.l +
+                                 cw->router_view().block(b_d).rect.r);
+        require(xa < xl && xl < xrs && xrs < xd,
+                "Re-arranged Boost subsystem must preserve left-to-right ladder spine");
+      }
+
+      // (c) Control system signals inside subsystem keep name, VirtualBus & logged flags.
+      cw->LoadPresetModelingShowcase();
+      require(cw->canvas_model().FindSignal(5) != nullptr &&
+                  cw->canvas_model().FindSignal(8) != nullptr,
+              "Showcase preset must expose signals 5 and 8");
+      select_all_blocks(cw);
+      cw->CreateSubsystemFromSelection();
+      const localroute::Id ctrl_sub_id =
+          cw->router_view().all_blocks().begin()->first;
+      require(cw->EnterSubsystem(ctrl_sub_id),
+              "Must enter control showcase subsystem");
+      const CanvasSignalState* sig5 = cw->canvas_model().FindSignal(5);
+      const CanvasSignalState* sig8 = cw->canvas_model().FindSignal(8);
+      const CanvasSignalState* sig12 = cw->canvas_model().FindSignal(12);
+      require(sig5 && sig5->name == "err_sig" && sig5->visible_name &&
+                  sig5->logged,
+              "Subsystem must preserve signal 5 name, visibility, and logged flag");
+      require(sig8 && sig8->name == "Bus.cmd" &&
+                  sig8->type == canvas::core::SignalType::kVirtualBus &&
+                  !sig8->bus_leaf_values.empty(),
+              "Subsystem must preserve signal 8 virtual bus type and leaf values");
+      require(sig12 && sig12->type == canvas::core::SignalType::kPhysical &&
+                  sig12->domain == PhysicalDomain::kElectrical,
+              "Subsystem must preserve signal 12 physical electrical domain");
+
+      // Task 2: MainWindow scale_combo_ presets (-9, -10, -11) load & Arrange.
+      QComboBox* combo = nullptr;
+      for (QComboBox* cb : subsys_win.findChildren<QComboBox*>()) {
+        if (cb->findData(-9) >= 0) {
+          combo = cb;
+          break;
+        }
+      }
+      require(combo != nullptr,
+              "MainWindow must expose presets -9/-10/-11 in scale combo");
+      const int idx9 = combo->findData(-9);
+      const int idx10 = combo->findData(-10);
+      const int idx11 = combo->findData(-11);
+      require(idx9 >= 0 && idx10 >= 0 && idx11 >= 0,
+              "Scale combo must contain presets -9, -10, and -11");
+
+      // Preset -9: Double Busbar + Coupler
+      cw->SetRouteMode(CanvasWidget::RouteMode::kSync);
+      combo->setCurrentIndex(idx9);
+      QApplication::processEvents();
+      require(cw->block_count() == 15 && cw->conn_count() == 16,
+              "Preset -9 must load 15 blocks and 16 wires");
+      cw->ArrangeSystemAutomatically();
+      verify_zero_block_overlaps(cw->router_view().all_blocks(),
+                                 "Preset -9 Auto Arrange must have zero overlaps");
+      {
+        const auto& bmap = cw->router_view().all_blocks();
+        const localroute::Rect& rt = bmap.at(1).rect;
+        const localroute::Rect& rb = bmap.at(2).rect;
+        require(std::abs(rt.l - rb.l) < 1e-6 &&
+                    std::abs(rt.r - rb.r) < 1e-6 && rt.b < rb.t,
+                "Preset -9 Bus_I/Bus_II must be parallel and equal-length");
+        for (const auto& rkv : cw->router_view().all_routes()) {
+          require(rkv.second.status == localroute::Status::kValid,
+                  "Preset -9 routes must all be kValid");
+        }
+      }
+
+      // Preset -10: Power Grid + Exciter/Governor/Protection Hybrid
+      combo->setCurrentIndex(idx10);
+      QApplication::processEvents();
+      require(cw->block_count() == 15 && cw->conn_count() == 17,
+              "Preset -10 must load 15 blocks and 17 wires");
+      cw->ArrangeSystemAutomatically();
+      verify_zero_block_overlaps(cw->router_view().all_blocks(),
+                                 "Preset -10 Auto Arrange must have zero overlaps");
+      {
+        const auto& bmap = cw->router_view().all_blocks();
+        localroute::Rect ring = bmap.at(1).rect;
+        for (localroute::Id pid :
+             {localroute::Id{1}, localroute::Id{2}, localroute::Id{3},
+              localroute::Id{4}, localroute::Id{10}, localroute::Id{11},
+              localroute::Id{12}}) {
+          const localroute::Rect& r = bmap.at(pid).rect;
+          ring.l = std::min(ring.l, r.l);
+          ring.t = std::min(ring.t, r.t);
+          ring.r = std::max(ring.r, r.r);
+          ring.b = std::max(ring.b, r.b);
+        }
+        for (localroute::Id cid :
+             {localroute::Id{100}, localroute::Id{101}, localroute::Id{102},
+              localroute::Id{103}, localroute::Id{104}, localroute::Id{110},
+              localroute::Id{111}}) {
+          require(bmap.at(cid).rect.t > ring.b + 4.0,
+                  "Preset -10 control loops must remain below busbar ring");
+        }
+      }
+
+      // Preset -11: 3,000-node Multi-Voltage Provincial Grid
+      combo->setCurrentIndex(idx11);
+      QApplication::processEvents();
+      require(cw->block_count() == 3000 && cw->conn_count() == 3837,
+              "Preset -11 must load 3,000 blocks and 3,837 wires");
+#ifndef NDEBUG
+      require(cw->route_mode() == CanvasWidget::RouteMode::kAsync,
+              "Debug builds must auto-switch >=1000 block provincial preset to kAsync");
+#endif
+      cw->ArrangeSystemAutomatically();
+      {
+        const auto& pblocks = cw->router_view().all_blocks();
+        require(pblocks.size() == 3000,
+                "Preset -11 Auto Arrange must retain all 3,000 blocks");
+        localroute::SpatialGridIndex idx(256.0);
+        for (const auto& kv : pblocks) {
+          const localroute::Rect& r = kv.second.rect;
+          require(std::isfinite(r.l) && std::isfinite(r.t) &&
+                      std::isfinite(r.r) && std::isfinite(r.b) &&
+                      r.l < r.r && r.t < r.b,
+                  "Preset -11 rects must be finite and valid");
+          idx.Insert(kv.first, r, /*allow_overflow=*/true);
+        }
+        for (const auto& kv : pblocks) {
+          const localroute::Rect& a = kv.second.rect;
+          for (localroute::Id peer : idx.Query(a.Pad(1.0))) {
+            if (peer <= kv.first) continue;
+            const localroute::Rect& b = pblocks.at(peer).rect;
+            const bool sep = (a.r <= b.l + 1e-6) || (b.r <= a.l + 1e-6) ||
+                             (a.b <= b.t + 1e-6) || (b.b <= a.t + 1e-6);
+            require(sep, "Preset -11 Auto Arrange must have zero block overlaps");
+          }
+        }
+      }
+      cw->SetRouteMode(CanvasWidget::RouteMode::kSync);
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "
@@ -4635,7 +4943,8 @@ int main(int argc, char* argv[]) {
         "phase_c_smooth_fit_browser_icons_overlay_layout=1 "
         "review30_regressions=1 phase_e2_hybrid_rtl=1 "
         "phase_s0_busbar_power_grid=1 phase_s1_ieee9bus_track_c=1 "
-        "phase_s2_substation_32_bay=1";
+        "phase_s2_substation_32_bay=1 "
+        "subsystem_signal_preservation=1 presets_minus9_10_11=1";
     std::cout << pass_msg << std::endl;
     if (!out_path.isEmpty()) {
       std::ofstream fout(out_path.toStdString());

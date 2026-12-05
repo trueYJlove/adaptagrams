@@ -213,6 +213,14 @@ if(LOCALROUTE_BUILD_TESTS)
         target_link_libraries(bench_canvas_smoke PRIVATE canvas_widgets)
     endif()
 
+    if(WIN32 AND (MSVC OR CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC"))
+        foreach(exe_target test_unit bench_large_scale test_canvas_core test_visual_golden test_canvas_interaction test_canvas_ui bench_canvas_smoke)
+            if(TARGET ${exe_target})
+                target_link_options(${exe_target} PRIVATE "LINKER:/STACK:8388608")
+            endif()
+        endforeach()
+    endif()
+
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_EXECUTABLE)
         add_test(NAME repo.redlines

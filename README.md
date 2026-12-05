@@ -61,3 +61,5 @@ out-Release\apps\canvas_app\canvas_app.exe
 # 使用 clang-format 检查 / 格式化代码
 clang-format --dry-run --Werror include/localroute/*.h src/*.cc modules/canvas_widgets/*.h modules/canvas_widgets/*.cc apps/canvas_app/*.cc tests/*.h tests/*.cc
 ```
+
+> **Windows 大场景调试提示**：若需带调试符号测试或排查 **1,000 模块以上（含 3,000–10,000 节点）** 规模拓扑，强烈建议使用 **`-DCMAKE_BUILD_TYPE=RelWithDebInfo`**（而非纯无优化 Debug 构建），兼顾断点调试与接近 Release 的路由/排版吞吐；工作台与测试目标已默认在 Windows 链接 8 MB 栈空间（`/STACK:8388608`），且 Debug 模式下加载 `>= 1,000` 模块场景会自动切换为 `kAsync` 异步路由以避免阻塞 UI 主线程。

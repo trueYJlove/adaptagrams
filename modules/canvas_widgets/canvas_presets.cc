@@ -69,6 +69,18 @@ void CanvasWidget::InstallInitialRouter(
   for (const auto& entry : initial.all_conns()) {
     canvas_model_.EnsureSignal(entry.first);
   }
+  {
+    const auto all_nets = canvas::core::BuildConnectionNetIds(
+        initial.all_conns(), &canvas_model_);
+    std::unordered_map<localroute::Id, std::uint64_t> phys_nets;
+    for (const auto& nkv : all_nets) {
+      const CanvasSignalState* sig = canvas_model_.FindSignal(nkv.first);
+      if (sig && sig->type == SignalType::kPhysical) {
+        phys_nets.emplace(nkv.first, nkv.second);
+      }
+    }
+    initial.SetEquipotentialNetIds(std::move(phys_nets));
+  }
 
   QElapsedTimer timer;
   timer.start();
@@ -154,6 +166,11 @@ void CanvasWidget::LoadTopology(unsigned block_count) {
   next_block_id_ = 1;
   next_conn_id_ = 1;
   localroute::ControlSystemTopology top;
+#ifndef NDEBUG
+  if (block_count >= 1000 && mode_ == RouteMode::kSync) {
+    mode_ = RouteMode::kAsync;
+  }
+#endif
   if (block_count > 0) {
     top = localroute::GenerateControlSystemTopology(block_count);
     for (const auto& b : top.blocks) {
@@ -994,6 +1011,469 @@ void CanvasWidget::LoadPresetSubstation32Bay() {
   ResetLocalView();
   update();
   emit HierarchyChanged();
+}
+
+void CanvasWidget::LoadPresetDoubleBusbarWithCoupler() {
+  ResetCanvasStateForLoad();
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::LocalOrthogonalRouter initial(cfg);
+  next_block_id_ = 1;
+  next_conn_id_ = 1;
+
+  // Scrambled initial layout for 220 kV Double-Busbar + Bus Coupler substation:
+  // two main busbars (Bus_I, Bus_II) + centered coupler bay + 2 feeder bays +
+  // direct top/bottom PTs on the main busbars.
+  const std::vector<PresetBlockSpec> specs = {
+      {1, "builtin.power.busbar", "Bus_I", "", 300.0, 120.0},
+      {2, "builtin.power.busbar", "Bus_II", "", 220.0, 380.0},
+      {11, "builtin.power.circuit_breaker", "Disc1a", "", 80.0, 180.0},
+      {12, "builtin.power.circuit_breaker", "CB1", "", 110.0, 250.0},
+      {13, "builtin.power.circuit_breaker", "Disc1b", "", 90.0, 320.0},
+      {31, "builtin.power.transmission_line", "Line_1", "", 180.0, 250.0},
+      {41, "builtin.power.load", "Load_1", "", 250.0, 250.0},
+      {21, "builtin.power.circuit_breaker", "CB_Coupler", "", 520.0, 240.0},
+      {14, "builtin.power.circuit_breaker", "Disc2a", "", 340.0, 170.0},
+      {15, "builtin.power.circuit_breaker", "CB2", "", 360.0, 260.0},
+      {16, "builtin.power.circuit_breaker", "Disc2b", "", 330.0, 330.0},
+      {32, "builtin.power.transmission_line", "Line_2", "", 430.0, 260.0},
+      {42, "builtin.power.load", "Load_2", "", 490.0, 260.0},
+      {51, "builtin.electrical.voltage_sensor", "PT_1", "PT", 160.0, 50.0},
+      {52, "builtin.electrical.voltage_sensor", "PT_2", "PT", 420.0, 440.0},
+  };
+
+  const std::vector<PresetWireSpec> wires = {
+      {1, 1, 1000, 11, 100, true, ""},
+      {2, 11, 200, 12, 100, true, ""},
+      {3, 12, 200, 13, 100, true, ""},
+      {4, 13, 200, 2, 1000, true, ""},
+      {5, 12, 300, 31, 100, true, ""},
+      {6, 31, 200, 41, 300, true, ""},
+      {7, 1, 1001, 21, 100, true, ""},
+      {8, 21, 200, 2, 1001, true, ""},
+      {9, 1, 1002, 14, 100, true, ""},
+      {10, 14, 200, 15, 100, true, ""},
+      {11, 15, 200, 16, 100, true, ""},
+      {12, 16, 200, 2, 1002, true, ""},
+      {13, 15, 300, 32, 100, true, ""},
+      {14, 32, 200, 42, 300, true, ""},
+      {15, 1, 1003, 51, 300, true, ""},
+      {16, 2, 1003, 52, 300, true, ""},
+  };
+
+  std::vector<std::pair<localroute::Id, CanvasBlockState>> visuals;
+  std::vector<std::pair<localroute::Id, CanvasSignalState>> sigs;
+  PopulatePresetGraph(specs, {}, &initial, &visuals, &sigs, &next_block_id_,
+                      &next_conn_id_);
+
+  for (localroute::Id bid : {localroute::Id{1}, localroute::Id{2}}) {
+    localroute::Block blk = initial.block(bid);
+    blk.pins.clear();
+    const bool is_top = (bid == 1);
+    for (int i = 0; i < 4; ++i) {
+      const double frac = 0.15 + 0.23 * static_cast<double>(i);
+      const bool outer_pt = (i == 3);
+      const double py = (is_top != outer_pt) ? 1.0 : 0.0;
+      const unsigned pdir =
+          (is_top != outer_pt) ? localroute::kDown : localroute::kUp;
+      blk.pins.push_back(
+          {static_cast<localroute::Id>(1000 + i), frac, py, pdir});
+    }
+    initial.UpdateBlockPins(bid, blk.rect, std::move(blk.pins));
+  }
+  for (localroute::Id tap_cb : {localroute::Id{12}, localroute::Id{15}}) {
+    localroute::Block blk = initial.block(tap_cb);
+    blk.pins.push_back({300, 0.5, 0.0, localroute::kUp});
+    initial.UpdateBlockPins(tap_cb, blk.rect, std::move(blk.pins));
+  }
+
+  for (const PresetWireSpec& w : wires) {
+    initial.AddConnector({w.id, w.src, w.sp, w.dst, w.dp});
+    next_conn_id_ = std::max(next_conn_id_, w.id + 1);
+    CanvasSignalState sig;
+    if (w.is_physical) {
+      sig.type = SignalType::kPhysical;
+      sig.domain = PhysicalDomain::kElectrical;
+      sig.sample_time = "Cont";
+    }
+    sigs.emplace_back(w.id, std::move(sig));
+  }
+  for (auto& kv : visuals) {
+    if (kv.first == 1 || kv.first == 2) {
+      kv.second.voltage_level_kv = 220.0;
+      kv.second.substation_group_id = 1;
+    } else {
+      kv.second.voltage_level_kv = 220.0;
+    }
+  }
+
+  InstallInitialRouter(std::move(initial));
+  for (auto& kv : visuals) {
+    canvas_model_.EnsureBlock(kv.first, kv.second.name) = std::move(kv.second);
+  }
+  for (auto& kv : sigs) {
+    canvas_model_.EnsureSignal(kv.first) = std::move(kv.second);
+  }
+  SyncRouterEquipotentialNets();
+  RefreshWorldBounds();
+  ResetLocalView();
+  update();
+  emit HierarchyChanged();
+}
+
+void CanvasWidget::LoadPresetPowerGridHybridControl() {
+  ResetCanvasStateForLoad();
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::LocalOrthogonalRouter initial(cfg);
+  next_block_id_ = 1;
+  next_conn_id_ = 1;
+
+  // Scrambled initial layout: 4-busbar 220 kV transmission ring with SG1/SG2,
+  // breaker CB1, multi-block Exciter AVR + Governor + Relay Protection closed
+  // loops, and an open-loop excitation reference V_Ref on SG2.
+  const std::vector<PresetBlockSpec> specs = {
+      {1, "builtin.power.busbar", "Bus1", "", 110.0, 110.0},
+      {2, "builtin.power.busbar", "Bus2", "", 360.0, 95.0},
+      {3, "builtin.power.busbar", "Bus3", "", 375.0, 260.0},
+      {4, "builtin.power.busbar", "Bus4", "", 115.0, 270.0},
+      {10, "builtin.power.sync_generator", "SG_1", "SG", 25.0, 60.0},
+      {11, "builtin.power.sync_generator", "SG_2", "SG", 460.0, 250.0},
+      {12, "builtin.power.circuit_breaker", "CB_1", "CB", 230.0, 130.0},
+      {100, "builtin.math.sum_circle", "AVR_Sum", "+-", 90.0, 420.0},
+      {101, "builtin.math.gain", "AVR_PID", "K_avr", 190.0, 425.0},
+      {102, "builtin.basic.block", "Field_Exc", "", 295.0, 420.0},
+      {103, "builtin.basic.block", "Gov_Filter", "", 95.0, 505.0},
+      {104, "builtin.math.gain", "Gov_Actuator", "K_gov", 205.0, 505.0},
+      {110, "builtin.basic.block", "OC_Relay", "", 330.0, 505.0},
+      {111, "builtin.discrete.unit_delay", "Trip_Logic", "", 440.0, 505.0},
+      {120, "builtin.sources.constant", "V_Ref", "1.0", 545.0, 260.0},
+  };
+
+  const std::vector<PresetWireSpec> wires = {
+      // Physical grid ring + generators.
+      {1, 1, 1001, 12, 100, true, ""},
+      {2, 12, 200, 2, 1000, true, ""},
+      {3, 2, 1001, 3, 1000, true, ""},
+      {4, 3, 1001, 4, 1000, true, ""},
+      {5, 4, 1001, 1, 1000, true, ""},
+      {6, 10, 200, 1, 1002, true, ""},
+      {7, 11, 200, 3, 1002, true, ""},
+      // Exciter AVR closed loop.
+      {8, 10, 2001, 100, 100, false, "Vt"},
+      {9, 100, 200, 101, 100, false, ""},
+      {10, 101, 200, 102, 100, false, ""},
+      {11, 102, 200, 10, 2002, false, "Vf"},
+      // Governor loop.
+      {12, 10, 2003, 103, 100, false, "w_err"},
+      {13, 103, 200, 104, 100, false, ""},
+      // Relay protection closed loop on CB_1.
+      {14, 12, 2002, 110, 100, false, "I_fault"},
+      {15, 110, 200, 111, 100, false, ""},
+      {16, 111, 200, 12, 2001, false, "Trip"},
+      // Open-loop excitation setpoint on SG_2.
+      {17, 120, 200, 11, 2001, false, "V_ref"},
+  };
+
+  std::vector<std::pair<localroute::Id, CanvasBlockState>> visuals;
+  std::vector<std::pair<localroute::Id, CanvasSignalState>> sigs;
+  PopulatePresetGraph(specs, {}, &initial, &visuals, &sigs, &next_block_id_,
+                      &next_conn_id_);
+
+  for (localroute::Id bid :
+       {localroute::Id{1}, localroute::Id{2}, localroute::Id{3},
+        localroute::Id{4}}) {
+    localroute::Block blk = initial.block(bid);
+    blk.pins = {
+        {1000, 0.2, 0.0, localroute::kUp},
+        {1001, 0.8, 1.0, localroute::kDown},
+        {1002, 0.5, 0.0, localroute::kUp},
+    };
+    initial.UpdateBlockPins(bid, blk.rect, std::move(blk.pins));
+  }
+  {
+    localroute::Block sg1 = initial.block(10);
+    sg1.pins = {{200, 0.5, 1.0, localroute::kDown},
+                {2001, 0.0, 0.3, localroute::kLeft},
+                {2002, 0.0, 0.7, localroute::kLeft},
+                {2003, 1.0, 0.5, localroute::kRight}};
+    initial.UpdateBlockPins(10, sg1.rect, std::move(sg1.pins));
+
+    localroute::Block sg2 = initial.block(11);
+    sg2.pins = {{200, 0.0, 0.5, localroute::kLeft},
+                {2001, 1.0, 0.5, localroute::kRight}};
+    initial.UpdateBlockPins(11, sg2.rect, std::move(sg2.pins));
+
+    localroute::Block cb1 = initial.block(12);
+    cb1.pins = {{100, 0.0, 0.5, localroute::kLeft},
+                {200, 1.0, 0.5, localroute::kRight},
+                {2001, 0.5, 1.0, localroute::kDown},
+                {2002, 0.5, 0.0, localroute::kUp}};
+    initial.UpdateBlockPins(12, cb1.rect, std::move(cb1.pins));
+  }
+
+  for (const PresetWireSpec& w : wires) {
+    initial.AddConnector({w.id, w.src, w.sp, w.dst, w.dp});
+    next_conn_id_ = std::max(next_conn_id_, w.id + 1);
+    CanvasSignalState sig;
+    if (w.is_physical) {
+      sig.type = SignalType::kPhysical;
+      sig.domain = PhysicalDomain::kElectrical;
+      sig.sample_time = "Cont";
+    } else {
+      sig.type = SignalType::kScalar;
+      sig.domain = PhysicalDomain::kNone;
+      sig.sample_time = "D1";
+    }
+    if (!w.signal_name.empty()) {
+      sig.name = w.signal_name;
+      sig.visible_name = true;
+    }
+    sigs.emplace_back(w.id, std::move(sig));
+  }
+
+  for (auto& kv : visuals) {
+    if (kv.first >= 1 && kv.first <= 4) {
+      kv.second.voltage_level_kv = 220.0;
+    } else if (kv.first == 10) {
+      kv.second.voltage_level_kv = 220.0;
+      kv.second.physical_signal_pins = {
+          {2001, true}, {2002, true}, {2003, true}};
+    } else if (kv.first == 11) {
+      kv.second.voltage_level_kv = 220.0;
+      kv.second.physical_signal_pins = {{2001, true}};
+    } else if (kv.first == 12) {
+      kv.second.voltage_level_kv = 220.0;
+      kv.second.physical_signal_pins = {{2001, true}, {2002, true}};
+    }
+  }
+
+  InstallInitialRouter(std::move(initial));
+  for (auto& kv : visuals) {
+    canvas_model_.EnsureBlock(kv.first, kv.second.name) = std::move(kv.second);
+  }
+  for (auto& kv : sigs) {
+    canvas_model_.EnsureSignal(kv.first) = std::move(kv.second);
+  }
+  SyncRouterEquipotentialNets();
+  RefreshWorldBounds();
+  ResetLocalView();
+  update();
+  emit HierarchyChanged();
+}
+
+void CanvasWidget::LoadPresetProvincialGrid3000() {
+  ResetCanvasStateForLoad();
+  constexpr unsigned kSubs = 150;
+  constexpr unsigned kBlocks = kSubs * 20u;
+#ifndef NDEBUG
+  if (mode_ == RouteMode::kSync) {
+    mode_ = RouteMode::kAsync;
+  }
+#endif
+
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::LocalOrthogonalRouter initial(cfg);
+  next_block_id_ = kBlocks + 1;
+  next_conn_id_ = 1;
+
+  std::vector<localroute::Id> bus_a_ids(kSubs);
+  std::vector<localroute::Id> bus_b_ids(kSubs);
+  std::vector<double> sub_kvs(kSubs, 110.0);
+  std::vector<localroute::Conn> all_conns;
+  all_conns.reserve(kBlocks * 2u);
+
+  localroute::Id next_cid = 1;
+  auto add_wire = [&](localroute::Id a, localroute::Id ap, localroute::Id b,
+                      localroute::Id bp) {
+    all_conns.push_back({next_cid++, a, ap, b, bp});
+  };
+  auto set_vis = [&](localroute::Id id, const std::string& type_id,
+                     const std::string& name, BlockKind kind, BlockShape shape,
+                     double kv, localroute::Id sub_group) {
+    CanvasBlockState& st = canvas_model_.EnsureBlock(id, name);
+    st.type_id = type_id;
+    st.name = name;
+    st.kind = kind;
+    st.shape = shape;
+    st.domain = PhysicalDomain::kElectrical;
+    st.voltage_level_kv = kv;
+    st.substation_group_id = sub_group;
+    st.busbar_auto_resize = (shape == BlockShape::kBusbar);
+    st.z_order = canvas_model_.NextZOrder();
+  };
+
+  for (unsigned s = 0; s < kSubs; ++s) {
+    const localroute::Id base = static_cast<localroute::Id>(s * 20u + 1u);
+    const unsigned tier_500 = kSubs / 5u;
+    const unsigned tier_220 = (kSubs * 3u) / 5u;
+    double kv = 110.0;
+    localroute::Id group_id = 0;
+    if (s < tier_500) {
+      kv = 500.0;
+      group_id = static_cast<localroute::Id>(500000u + s + 1u);
+    } else if (s < tier_220) {
+      kv = 220.0;
+      group_id = static_cast<localroute::Id>(220000u + s + 1u);
+    }
+    sub_kvs[s] = kv;
+
+    const double ox = static_cast<double>((s * 73u) % 2400);
+    const double oy = static_cast<double>((s * 41u) % 1800);
+
+    const localroute::Id b_a = base + 0;
+    const localroute::Id b_b = base + 1;
+    bus_a_ids[s] = b_a;
+    bus_b_ids[s] = b_b;
+
+    initial.AddBlock(
+        {b_a,
+         {ox, oy, ox + 140.0, oy + 6.0},
+         {{100, 0.15, 1.0, localroute::kDown},
+          {101, 0.35, 1.0, localroute::kDown},
+          {102, 0.55, 1.0, localroute::kDown},
+          {103, 0.75, 1.0, localroute::kDown},
+          {104, 0.10, 0.0, localroute::kUp},
+          {105, 0.22, 0.0, localroute::kUp},
+          {106, 0.34, 0.0, localroute::kUp},
+          {107, 0.46, 0.0, localroute::kUp},
+          {108, 0.58, 0.0, localroute::kUp},
+          {109, 0.70, 0.0, localroute::kUp},
+          {110, 0.82, 0.0, localroute::kUp},
+          {111, 0.92, 0.0, localroute::kUp}}});
+    set_vis(b_a, "builtin.power.busbar",
+            "Bus_" + std::to_string(s + 1) + "_A", BlockKind::kBusbar,
+            BlockShape::kBusbar, kv, group_id);
+
+    initial.AddBlock(
+        {b_b,
+         {ox + 15.0, oy + 12.0, ox + 155.0, oy + 18.0},
+         {{100, 0.15, 0.0, localroute::kUp},
+          {101, 0.35, 0.0, localroute::kUp},
+          {102, 0.55, 0.0, localroute::kUp},
+          {103, 0.75, 0.0, localroute::kUp},
+          {104, 0.10, 1.0, localroute::kDown},
+          {105, 0.22, 1.0, localroute::kDown},
+          {106, 0.34, 1.0, localroute::kDown},
+          {107, 0.46, 1.0, localroute::kDown},
+          {108, 0.58, 1.0, localroute::kDown},
+          {109, 0.70, 1.0, localroute::kDown},
+          {110, 0.82, 1.0, localroute::kDown},
+          {111, 0.92, 1.0, localroute::kDown}}});
+    set_vis(b_b, "builtin.power.busbar",
+            "Bus_" + std::to_string(s + 1) + "_B", BlockKind::kBusbar,
+            BlockShape::kBusbar, kv, group_id);
+
+    for (unsigned i = 2; i <= 9; ++i) {
+      const localroute::Id id = base + i;
+      initial.AddBlock(
+          {id,
+           {ox + 10.0 * i, oy + 5.0 * i, ox + 10.0 * i + 26.0,
+            oy + 5.0 * i + 26.0},
+           {{1, 0.5, 0.0, localroute::kUp},
+            {2, 0.5, 1.0, localroute::kDown}}});
+      const bool is_xfmr = (i % 4 == 3);
+      set_vis(id,
+              is_xfmr ? "builtin.power.two_winding_xfmr"
+                      : "builtin.power.circuit_breaker",
+              (is_xfmr ? "T_" : "CB_") + std::to_string(s + 1) + "_" +
+                  std::to_string(i),
+              BlockKind::kPhysicalComponent, BlockShape::kStandardRect, kv,
+              group_id);
+    }
+    add_wire(b_a, 100, base + 2, 1);
+    add_wire(base + 2, 2, base + 3, 1);
+    add_wire(base + 3, 2, b_b, 100);
+    add_wire(b_a, 101, base + 4, 1);
+    add_wire(base + 4, 2, base + 5, 1);
+    add_wire(base + 5, 2, b_b, 101);
+    add_wire(b_a, 102, base + 6, 1);
+    add_wire(base + 6, 2, base + 7, 1);
+    add_wire(base + 7, 2, b_b, 102);
+    add_wire(b_a, 103, base + 8, 1);
+    add_wire(base + 8, 2, base + 9, 1);
+    add_wire(base + 9, 2, b_b, 103);
+
+    for (unsigned i = 10; i <= 15; ++i) {
+      const localroute::Id id = base + i;
+      const bool on_top = (i < 13);
+      initial.AddBlock(
+          {id,
+           {ox + 8.0 * i, oy + 40.0, ox + 8.0 * i + 32.0, oy + 72.0},
+           {{1, 0.5, on_top ? 1.0 : 0.0,
+             on_top ? localroute::kDown : localroute::kUp}}});
+      const bool is_gen = (i == 10);
+      set_vis(id,
+              is_gen ? "builtin.power.sync_generator" : "builtin.power.load",
+              (is_gen ? "SG_" : "Load_") + std::to_string(s + 1) + "_" +
+                  std::to_string(i),
+              BlockKind::kPhysicalComponent,
+              is_gen ? BlockShape::kSumCircle : BlockShape::kStandardRect, kv,
+              group_id);
+      const localroute::Id pin_on_bus =
+          static_cast<localroute::Id>(104 + (on_top ? (i - 10) : (i - 13)));
+      add_wire(id, 1, on_top ? b_a : b_b, pin_on_bus);
+    }
+
+    for (unsigned i = 16; i <= 19; ++i) {
+      const localroute::Id id = base + i;
+      initial.AddBlock(
+          {id,
+           {ox + 4.0 * i, oy + 20.0, ox + 4.0 * i + 36.0, oy + 40.0},
+           {{1, 0.0, 0.5, localroute::kLeft},
+            {2, 1.0, 0.5, localroute::kRight}}});
+      const bool is_xfmr = (i == 18 && kv > 110.0);
+      set_vis(id,
+              is_xfmr ? "builtin.power.two_winding_xfmr"
+                      : "builtin.power.transmission_line",
+              (is_xfmr ? "Xfmr_" : "Line_") + std::to_string(s + 1) + "_" +
+                  std::to_string(i),
+              BlockKind::kPhysicalComponent, BlockShape::kStandardRect, kv,
+              group_id);
+    }
+    add_wire(b_a, 107, base + 16, 1);
+    add_wire(b_b, 107, base + 17, 1);
+    add_wire(b_a, 108, base + 18, 1);
+    add_wire(b_b, 108, base + 19, 1);
+  }
+
+  for (unsigned s = 0; s < kSubs; ++s) {
+    const localroute::Id base = static_cast<localroute::Id>(s * 20u + 1u);
+    const unsigned next_s = (s + 1u) % kSubs;
+    add_wire(base + 16, 2, bus_a_ids[next_s], 109);
+    if (s + 3u < kSubs) {
+      add_wire(base + 17, 2, bus_b_ids[s + 3u], 109);
+    }
+    if (sub_kvs[s] > 110.0) {
+      const unsigned down_s = (s * 2u + kSubs / 5u) % kSubs;
+      if (down_s != s) {
+        add_wire(base + 18, 2, bus_a_ids[down_s], 110);
+      }
+      const unsigned side_s = (s + 7u) % kSubs;
+      if (side_s != s) {
+        add_wire(base + 19, 2, bus_b_ids[side_s], 110);
+      }
+    } else {
+      const unsigned next_110 = (s + 2u) % kSubs;
+      if (next_110 != s) {
+        add_wire(base + 19, 2, bus_b_ids[next_110], 111);
+      }
+    }
+  }
+
+  for (const localroute::Conn& c : all_conns) {
+    initial.AddConnector(c);
+    CanvasSignalState& sig = canvas_model_.EnsureSignal(c.id);
+    sig.type = SignalType::kPhysical;
+    sig.domain = PhysicalDomain::kElectrical;
+    sig.sample_time = "Cont";
+  }
+  next_conn_id_ = next_cid;
+
+  InstallInitialRouter(std::move(initial));
+  RefreshWorldBounds();
+  FitAll();
+  update();
+  emit HierarchyChanged();
+  emit StatusChanged();
 }
 
 void CanvasWidget::SetRouteMode(RouteMode new_mode) {

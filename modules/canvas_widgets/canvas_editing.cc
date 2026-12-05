@@ -586,13 +586,48 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   std::vector<localroute::Conn> ext_in;
   std::vector<localroute::Conn> ext_out;
   std::vector<localroute::Conn> internal_conns;
+  std::vector<std::pair<localroute::Id, CanvasSignalState>> inner_signal_visuals;
+  std::vector<std::pair<localroute::Id, localroute::Route>> inner_routes;
+  const auto& all_routes = view.all_routes();
   for (const auto& kv : view.all_conns()) {
     const localroute::Conn& c = kv.second;
     const bool s_in = selected_blocks_.count(c.src) != 0;
     const bool d_in = selected_blocks_.count(c.dst) != 0;
-    if (s_in && d_in) internal_conns.push_back(c);
-    else if (!s_in && d_in) ext_in.push_back(c);
-    else if (s_in && !d_in) ext_out.push_back(c);
+    if (s_in && d_in) {
+      internal_conns.push_back(c);
+      if (const CanvasSignalState* sv = canvas_model_.FindSignal(c.id)) {
+        inner_signal_visuals.emplace_back(c.id, *sv);
+      }
+      const auto rit = all_routes.find(c.id);
+      if (rit != all_routes.end() &&
+          rit->second.status != localroute::Status::kPending &&
+          rit->second.points.size() >= 2) {
+        inner_routes.emplace_back(c.id, rit->second);
+      }
+    } else if (!s_in && d_in) {
+      ext_in.push_back(c);
+    } else if (s_in && !d_in) {
+      ext_out.push_back(c);
+    }
+  }
+
+  std::vector<CanvasAnnotation> inner_annotations;
+  const localroute::Rect ann_bounds = bounds.Pad(24.0);
+  for (const CanvasAnnotation& ann : canvas_model_.annotations()) {
+    const bool inside_bounds =
+        ann.rect.l >= ann_bounds.l - 1e-3 && ann.rect.r <= ann_bounds.r + 1e-3 &&
+        ann.rect.t >= ann_bounds.t - 1e-3 && ann.rect.b <= ann_bounds.b + 1e-3;
+    bool all_connectors_internal = !ann.connectors.empty();
+    for (const auto& ac : ann.connectors) {
+      if (ac.target_block_id == 0 ||
+          selected_blocks_.count(ac.target_block_id) == 0) {
+        all_connectors_internal = false;
+        break;
+      }
+    }
+    if (all_connectors_internal || (inside_bounds && ann.connectors.empty())) {
+      inner_annotations.push_back(ann);
+    }
   }
 
   // Group into a Subsystem block + saved child page inside undo macro.
@@ -634,7 +669,29 @@ void CanvasWidget::CreateSubsystemFromSelection() {
     snap->router->AddConnector(c);
     snap->model.EnsureSignal(c.id);
   }
+  for (const auto& sv : inner_signal_visuals) {
+    snap->model.EnsureSignal(sv.first) = sv.second;
+  }
+  snap->model.annotations() = std::move(inner_annotations);
+  {
+    const auto all_nets = canvas::core::BuildConnectionNetIds(
+        snap->router->all_conns(), &snap->model);
+    std::unordered_map<localroute::Id, std::uint64_t> phys_nets;
+    for (const auto& nkv : all_nets) {
+      const CanvasSignalState* sig = snap->model.FindSignal(nkv.first);
+      if (sig && sig->type == SignalType::kPhysical) {
+        phys_nets.emplace(nkv.first, nkv.second);
+      }
+    }
+    snap->router->SetEquipotentialNetIds(std::move(phys_nets));
+  }
   snap->router->RouteAllParallel();
+  for (const auto& rkv : inner_routes) {
+    if (rkv.second.status == localroute::Status::kValid ||
+        rkv.second.user_modified) {
+      (void)snap->router->RestoreRoute(rkv.first, rkv.second);
+    }
+  }
   snap->next_block_id = next_block_id_;
   snap->next_conn_id = next_conn_id_;
   snap->next_annotation_id = next_annotation_id_;

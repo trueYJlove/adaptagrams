@@ -625,6 +625,18 @@ void CanvasWidget::ActivatePage(const PageSnapshot& snapshot) {
       std::max(next_annotation_id_, snapshot.next_annotation_id);
   undo_stack_ = EnsurePageUndoStack(current_page_id_);
   localroute::LocalOrthogonalRouter router = snapshot.router->Clone();
+  {
+    const auto all_nets =
+        canvas::core::BuildConnectionNetIds(router.all_conns(), &canvas_model_);
+    std::unordered_map<localroute::Id, std::uint64_t> phys_nets;
+    for (const auto& nkv : all_nets) {
+      const CanvasSignalState* sig = canvas_model_.FindSignal(nkv.first);
+      if (sig && sig->type == SignalType::kPhysical) {
+        phys_nets.emplace(nkv.first, nkv.second);
+      }
+    }
+    router.SetEquipotentialNetIds(std::move(phys_nets));
+  }
   if (mode_ == RouteMode::kAsync) {
     async_router_ =
         std::make_unique<localroute::AsyncLocalRouter>(std::move(router));

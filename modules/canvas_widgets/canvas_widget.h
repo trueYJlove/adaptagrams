@@ -70,6 +70,9 @@ class CanvasWidget : public QWidget {
   void LoadPresetThreePhaseAndIsolation();
   void LoadPresetIeee9BusWithFault();
   void LoadPresetSubstation32Bay();
+  void LoadPresetDoubleBusbarWithCoupler();
+  void LoadPresetPowerGridHybridControl();
+  void LoadPresetProvincialGrid3000();
 
   // Settings & debug visual-state toggles (no solver fabrication)
   void SetRouteMode(RouteMode mode);
