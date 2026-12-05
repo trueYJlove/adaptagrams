@@ -20,6 +20,7 @@ add_library(local_router STATIC
     src/layered_placement.cc
     src/layered_channel_router.cc
     src/electrical_layout.cc
+    src/busbar_sld_layout.cc
     src/hybrid_layout_coordinator.cc
 )
 target_include_directories(local_router PUBLIC
@@ -153,6 +154,7 @@ if(LOCALROUTE_BUILD_TESTS)
         ChannelNudgerPhysicalEquipotentialNetSharedBus
         ElectricalBoostNoGndSymmetricShuntsAndLabelClearance
         LayeredLayoutFeedbackChainStraightAlignment
+        BusbarSldIeee9BusWithFault
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

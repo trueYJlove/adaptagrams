@@ -9257,6 +9257,257 @@ void TestLayeredLayoutFeedbackChainStraightAlignment() {
   }
 }
 
+void TestBusbarSldIeee9BusWithFault() {
+  std::unordered_map<Id, Block> blocks;
+  std::unordered_map<Id, Conn> conns;
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+
+  auto add_bus = [&](Id id, double cx, double cy, int n_pins, double kv) {
+    std::vector<Pin> pins;
+    for (int i = 0; i < n_pins; ++i) {
+      const double frac =
+          (n_pins == 1) ? 0.5 : (0.15 + 0.70 * i / (n_pins - 1));
+      const bool top_side = (i % 2 == 0);
+      pins.push_back({static_cast<Id>(1000 + i), frac, top_side ? 0.0 : 1.0,
+                      top_side ? kUp : kDown});
+    }
+    blocks[id] = {id, {cx - 60.0, cy - 3.0, cx + 60.0, cy + 3.0}, std::move(pins)};
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = ElectricalRole::kBusbar;
+    h.is_busbar = true;
+    h.allow_busbar_resize = true;
+    h.allow_busbar_pin_slide = true;
+    h.min_busbar_span = 56.0;
+    h.busbar_pin_spacing = 24.0;
+    h.voltage_level_kv = kv;
+    h.allowed_orientations_mask = 0x03;
+    hints[id] = h;
+  };
+  auto add_dev = [&](Id id, double cx, double cy, double w, double h_px,
+                     std::vector<Pin> pins, ElectricalRole role) {
+    blocks[id] = {id,
+                  {cx - 0.5 * w, cy - 0.5 * h_px, cx + 0.5 * w, cy + 0.5 * h_px},
+                  std::move(pins)};
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = role;
+    h.orientation_locked = (role == ElectricalRole::kGroundRef);
+    h.allowed_orientations_mask = h.orientation_locked ? 0x01 : 0x0F;
+    hints[id] = h;
+  };
+  auto add_wire = [&](Id cid, Id src, Id sp, Id dst, Id dp, int phase = -1) {
+    conns[cid] = {cid, src, sp, dst, dp};
+    EdgeLayoutHint eh;
+    eh.is_physical = true;
+    eh.physical_domain = LayoutPhysicalDomain::kElectrical;
+    eh.phase_index = phase;
+    edge_hints[cid] = eh;
+  };
+
+  // Buses 1..9 in scrambled positions.
+  add_bus(1, 480.0, 440.0, 2, 16.5);
+  add_bus(2, 90.0, 110.0, 2, 18.0);
+  add_bus(3, 690.0, 150.0, 2, 13.8);
+  add_bus(4, 370.0, 290.0, 6, 230.0);
+  add_bus(5, 150.0, 340.0, 3, 230.0);
+  add_bus(6, 600.0, 390.0, 3, 230.0);
+  add_bus(7, 220.0, 200.0, 3, 230.0);
+  add_bus(8, 440.0, 90.0, 3, 230.0);
+  add_bus(9, 560.0, 210.0, 3, 230.0);
+
+  // Generators SM_1..3, Transformers T1..3, Loads 1..3, Lines 4_5..8_9, Fault_A/B/C + R + GND.
+  add_dev(10, 610.0, 500.0, 40.0, 40.0, {{200, 1.0, 0.5, kRight}},
+          ElectricalRole::kSource);
+  add_dev(11, 50.0, 260.0, 40.0, 40.0, {{200, 1.0, 0.5, kRight}},
+          ElectricalRole::kSource);
+  add_dev(12, 760.0, 290.0, 40.0, 40.0, {{200, 1.0, 0.5, kRight}},
+          ElectricalRole::kSource);
+  add_dev(13, 420.0, 360.0, 44.0, 44.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kIsolationBarrier);
+  add_dev(14, 150.0, 170.0, 44.0, 44.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kIsolationBarrier);
+  add_dev(15, 620.0, 120.0, 44.0, 44.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kIsolationBarrier);
+  add_dev(16, 70.0, 440.0, 32.0, 36.0, {{300, 0.5, 0.0, kUp}},
+          ElectricalRole::kLoad);
+  add_dev(17, 710.0, 450.0, 32.0, 36.0, {{300, 0.5, 0.0, kUp}},
+          ElectricalRole::kLoad);
+  add_dev(18, 380.0, 160.0, 32.0, 36.0, {{300, 0.5, 0.0, kUp}},
+          ElectricalRole::kLoad);
+  add_dev(19, 260.0, 390.0, 56.0, 14.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kTransmissionLine);
+  add_dev(20, 510.0, 330.0, 56.0, 14.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kTransmissionLine);
+  add_dev(21, 120.0, 250.0, 56.0, 14.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kTransmissionLine);
+  add_dev(22, 650.0, 280.0, 56.0, 14.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kTransmissionLine);
+  add_dev(23, 310.0, 110.0, 56.0, 14.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kTransmissionLine);
+  add_dev(24, 500.0, 140.0, 56.0, 14.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kTransmissionLine);
+  add_dev(25, 240.0, 470.0, 28.0, 28.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kBreakerSwitch);
+  add_dev(26, 310.0, 500.0, 28.0, 28.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kBreakerSwitch);
+  add_dev(27, 380.0, 470.0, 28.0, 28.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kBreakerSwitch);
+  add_dev(28, 290.0, 560.0, 48.0, 56.0,
+          {{300, 0.5, 0.0, kUp}, {400, 0.5, 1.0, kDown}},
+          ElectricalRole::kLoad);
+  add_dev(29, 400.0, 580.0, 44.0, 36.0, {{300, 0.5, 0.0, kUp}},
+          ElectricalRole::kGroundRef);
+
+  add_wire(1, 10, 200, 1, 1000);
+  add_wire(2, 1, 1001, 13, 100);
+  add_wire(3, 13, 200, 4, 1000);
+  add_wire(4, 11, 200, 2, 1000);
+  add_wire(5, 2, 1001, 14, 100);
+  add_wire(6, 14, 200, 7, 1000);
+  add_wire(7, 12, 200, 3, 1000);
+  add_wire(8, 3, 1001, 15, 100);
+  add_wire(9, 15, 200, 9, 1000);
+  add_wire(10, 4, 1001, 19, 100);
+  add_wire(11, 19, 200, 5, 1000);
+  add_wire(12, 4, 1002, 20, 100);
+  add_wire(13, 20, 200, 6, 1000);
+  add_wire(14, 5, 1001, 16, 300);
+  add_wire(15, 6, 1001, 17, 300);
+  add_wire(16, 5, 1002, 21, 100);
+  add_wire(17, 21, 200, 7, 1001);
+  add_wire(18, 6, 1002, 22, 100);
+  add_wire(19, 22, 200, 9, 1001);
+  add_wire(20, 7, 1002, 23, 100);
+  add_wire(21, 23, 200, 8, 1000);
+  add_wire(22, 8, 1001, 18, 300);
+  add_wire(23, 8, 1002, 24, 100);
+  add_wire(24, 24, 200, 9, 1002);
+  add_wire(25, 4, 1003, 25, 100, 0);
+  add_wire(26, 4, 1004, 26, 100, 1);
+  add_wire(27, 4, 1005, 27, 100, 2);
+  add_wire(28, 25, 200, 28, 300, 0);
+  add_wire(29, 26, 200, 28, 300, 1);
+  add_wire(30, 27, 200, 28, 300, 2);
+  add_wire(31, 28, 400, 29, 300);
+
+  LayoutConfig cfg;
+  cfg.enable_busbar_sld_layout = true;
+  const LayoutResult res =
+      ComputeElectricalLayout(blocks, conns, hints, cfg, edge_hints);
+
+  std::cout << "  [IEEE 9-Bus Track C] elapsed_ms=" << res.elapsed_ms
+            << " placed=" << res.block_rects.size()
+            << " routes=" << res.layered_routes.size()
+            << " fallback=" << res.fallback_route_conns.size() << "\n";
+
+  CHECK(res.elapsed_ms < 5.0);
+  CHECK(res.block_rects.size() == 29);
+  CHECK(res.fallback_route_conns.empty());
+  CHECK(res.layered_routes.size() == 31);
+
+  std::unordered_map<Id, Rect> rect_by_id;
+  for (const auto& kv : res.block_rects) {
+    rect_by_id[kv.first] = kv.second;
+  }
+  // 1) Zero node overlaps.
+  for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
+    const Rect& a = res.block_rects[i].second;
+    for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
+      const Rect& b = res.block_rects[j].second;
+      const bool sep =
+          (a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) ||
+          (a.b <= b.t - 1.0) || (b.b <= a.t - 1.0);
+      CHECK(sep);
+    }
+  }
+
+  // 2) Busbar orientations: top trunk buses (7, 8, 9, plus wing 2, 3) vertical;
+  // lower ring buses (4, 5, 6, plus 1) horizontal.
+  auto dims = [&](Id id) {
+    const Rect& r = rect_by_id.at(id);
+    return std::make_pair(r.r - r.l, r.b - r.t);
+  };
+  for (Id bid : {Id{2}, Id{3}, Id{7}, Id{8}, Id{9}}) {
+    const auto wh = dims(bid);
+    CHECK(wh.second > wh.first + 10.0);
+  }
+  for (Id bid : {Id{1}, Id{4}, Id{5}, Id{6}}) {
+    const auto wh = dims(bid);
+    CHECK(wh.first > wh.second + 10.0);
+  }
+
+  // 3) Top trunk alignment (Bus7 & Bus9 symmetric, and Bus7/Bus8/Bus9 all
+  // straddle the horizontal top-trunk Y axis with straight trunk wires).
+  auto center_y = [&](Id id) {
+    const Rect& r = rect_by_id.at(id);
+    return 0.5 * (r.t + r.b);
+  };
+  CHECK(std::abs(center_y(7) - center_y(9)) < 1e-3);
+  std::unordered_map<Id, std::size_t> pt_counts;
+  const std::vector<Point>* trunk_ref = nullptr;
+  for (const auto& rkv : res.layered_routes) {
+    pt_counts[rkv.first] = rkv.second.size();
+    if (rkv.first == Id{20}) {
+      trunk_ref = &rkv.second;
+    }
+  }
+  CHECK(trunk_ref != nullptr && trunk_ref->size() == 2);
+  const double y_trunk = (*trunk_ref)[0].y;
+  CHECK(std::abs((*trunk_ref)[1].y - y_trunk) < 1e-3);
+  for (Id cid : {Id{20}, Id{21}, Id{23}, Id{24}}) {
+    for (const auto& rkv : res.layered_routes) {
+      if (rkv.first == cid) {
+        CHECK(rkv.second.size() == 2);
+        CHECK(std::abs(rkv.second[0].y - y_trunk) < 1e-3);
+        CHECK(std::abs(rkv.second[1].y - y_trunk) < 1e-3);
+      }
+    }
+  }
+  for (Id bid : {Id{7}, Id{8}, Id{9}}) {
+    const Rect& r = rect_by_id.at(bid);
+    CHECK(r.t <= y_trunk + 1e-3 && r.b >= y_trunk - 1e-3);
+  }
+
+  // 4) Bus4 dynamically expands beyond default 120px to carry 6 branches.
+  CHECK(dims(4).first > 150.0);
+  CHECK(res.block_updated_pins.size() >= 9);
+
+  // 5) Main direct feeders exit with 0 bends (2 points):
+  // T1/Line4_5/Line4_6/Fault_A/B/C/Load_1/Load_2/Line7_8/Line8_9/SM_1/2/3/T2/T3.
+  std::size_t straight_count = 0;
+  for (Id cid : {Id{1}, Id{2}, Id{3}, Id{4}, Id{5}, Id{6}, Id{7}, Id{8},
+                 Id{9}, Id{10}, Id{11}, Id{12}, Id{13}, Id{14}, Id{15},
+                 Id{20}, Id{21}, Id{23}, Id{24}, Id{25}, Id{26}, Id{27},
+                 Id{31}}) {
+    if (pt_counts[cid] == 2) {
+      ++straight_count;
+    }
+  }
+  CHECK(straight_count >= 18);
+
+  // Verify disabling Track C bypasses cleanly without failure.
+  cfg.enable_busbar_sld_layout = false;
+  const LayoutResult off_res =
+      ComputeElectricalLayout(blocks, conns, hints, cfg, edge_hints);
+  CHECK(off_res.block_rects.size() == 29);
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -9442,6 +9693,8 @@ int main(int argc, char** argv) {
        localroute::TestElectricalBoostNoGndSymmetricShuntsAndLabelClearance},
       {"LayeredLayoutFeedbackChainStraightAlignment",
        localroute::TestLayeredLayoutFeedbackChainStraightAlignment},
+      {"BusbarSldIeee9BusWithFault",
+       localroute::TestBusbarSldIeee9BusWithFault},
   };
   try {
     for (const auto& t : kCases) {

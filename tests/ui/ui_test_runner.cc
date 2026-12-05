@@ -4273,6 +4273,93 @@ int main(int argc, char* argv[]) {
       }
     }
 
+    // Phase S1: Track C ring SLD auto-arrange on IEEE 9-Bus + 3-phase fault preset.
+    {
+      MainWindow ieee_win(0);
+      ieee_win.resize(1360, 840);
+      ieee_win.show();
+      CanvasWidget* ic = ieee_win.canvas_widget();
+      ic->SetHudVisible(false);
+      ic->LoadPresetIeee9BusWithFault();
+      QApplication::processEvents();
+
+      require(ic->block_count() == 29 && ic->conn_count() == 31,
+              "IEEE 9-Bus + Fault preset must instantiate 29 blocks and 31 wires");
+      for (localroute::Id bid = 1; bid <= 9; ++bid) {
+        const localroute::Rect r = ic->router_view().block(bid).rect;
+        require(std::abs((r.b - r.t) - 6.0) < 1e-6,
+                "Initial IEEE 9-Bus busbar must keep 6px thickness");
+      }
+
+      if (!capture_dir.isEmpty()) {
+        ic->FitAll();
+        QApplication::processEvents();
+        ic->grab().save(
+            capture_dir + QStringLiteral("/ieee9bus_before_arrange.png"));
+      }
+
+      const localroute::Rect bus4_before = ic->router_view().block(4).rect;
+      ic->ArrangeSystemAutomatically();
+      QApplication::processEvents();
+
+      // 0 overlaps across all 29 blocks.
+      const auto& blocks_after = ic->router_view().all_blocks();
+      std::vector<localroute::Id> ids_after;
+      ids_after.reserve(blocks_after.size());
+      for (const auto& kv : blocks_after) ids_after.push_back(kv.first);
+      std::sort(ids_after.begin(), ids_after.end());
+      for (std::size_t i = 0; i < ids_after.size(); ++i) {
+        const localroute::Rect& a = blocks_after.at(ids_after[i]).rect;
+        for (std::size_t j = i + 1; j < ids_after.size(); ++j) {
+          const localroute::Rect& b = blocks_after.at(ids_after[j]).rect;
+          const bool sep = (a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) ||
+                           (a.b <= b.t - 1.0) || (b.b <= a.t - 1.0);
+          require(sep, "IEEE 9-Bus Auto Arrange must have zero block overlaps");
+        }
+      }
+
+      // Top trunk busbars (7, 8, 9) vertical; lower ring busbars (4, 5, 6) horizontal.
+      for (localroute::Id bid : {2, 3, 7, 8, 9}) {
+        const localroute::Rect& r = blocks_after.at(bid).rect;
+        require((r.b - r.t) > (r.r - r.l) + 10.0 &&
+                    std::abs((r.r - r.l) - 6.0) < 1e-6,
+                "IEEE 9-Bus top trunk busbars must orient vertically with 6px thickness");
+      }
+      for (localroute::Id bid : {1, 4, 5, 6}) {
+        const localroute::Rect& r = blocks_after.at(bid).rect;
+        require((r.r - r.l) > (r.b - r.t) + 10.0 &&
+                    std::abs((r.b - r.t) - 6.0) < 1e-6,
+                "IEEE 9-Bus lower ring busbars must orient horizontally with 6px thickness");
+      }
+      const localroute::Rect& bus4_after = blocks_after.at(4).rect;
+      require((bus4_after.r - bus4_after.l) > 150.0,
+              "Bus4 must dynamically expand to carry 6 feeders cleanly");
+
+      for (const auto& rkv : ic->router_view().all_routes()) {
+        require(rkv.second.status == localroute::Status::kValid,
+                "All IEEE 9-Bus connections must route as kValid");
+      }
+
+      if (!capture_dir.isEmpty()) {
+        ic->FitAll();
+        QApplication::processEvents();
+        ic->grab().save(
+            capture_dir + QStringLiteral("/ieee9bus_after_arrange.png"));
+      }
+
+      // Undo/Redo atomicity across Auto Arrange of busbar orientations + resized rects.
+      require(ic->Undo(), "Undo IEEE 9-Bus Auto Arrange must succeed");
+      const localroute::Rect bus4_undone = ic->router_view().block(4).rect;
+      require(std::abs(bus4_undone.l - bus4_before.l) < 1e-6 &&
+                  std::abs(bus4_undone.r - bus4_before.r) < 1e-6,
+              "Undo must restore initial scrambled Bus4 geometry");
+      require(ic->Redo(), "Redo IEEE 9-Bus Auto Arrange must succeed");
+      const localroute::Rect bus4_redone = ic->router_view().block(4).rect;
+      require(std::abs((bus4_redone.r - bus4_redone.l) -
+                       (bus4_after.r - bus4_after.l)) < 1e-6,
+              "Redo must restore expanded Bus4 width");
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "
@@ -4292,7 +4379,7 @@ int main(int argc, char* argv[]) {
         "phase_a_workbench_symbols_library_inspector=1 "
         "phase_c_smooth_fit_browser_icons_overlay_layout=1 "
         "review30_regressions=1 phase_e2_hybrid_rtl=1 "
-        "phase_s0_busbar_power_grid=1";
+        "phase_s0_busbar_power_grid=1 phase_s1_ieee9bus_track_c=1";
     std::cout << pass_msg << std::endl;
     if (!out_path.isEmpty()) {
       std::ofstream fout(out_path.toStdString());

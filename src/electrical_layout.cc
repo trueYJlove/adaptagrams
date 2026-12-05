@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "busbar_sld_layout.h"
 #include "geometry_utils.h"
 
 namespace localroute {
@@ -4856,7 +4857,36 @@ LayoutResult ComputeElectricalLayout(
       BuildEquipotentialNets(blocks, conns, hints, edge_hints, cfg);
 
   std::vector<std::pair<Id, Rect>> placed_blocks;
-  if (!movable_ids.empty()) {
+  std::unordered_map<Id, Rect> final_rects;
+  final_rects.reserve(blocks.size());
+  for (const auto& kv : blocks) {
+    final_rects.emplace(kv.first, kv.second.rect);
+  }
+  const std::unordered_map<Id, Block>* routing_blocks = &blocks;
+  std::unordered_map<Id, Block> working_blocks_storage;
+
+  bool used_track_c = false;
+  if (!movable_ids.empty() && cfg.enable_busbar_sld_layout) {
+    bool has_explicit_busbar = false;
+    for (Id bid : movable_ids) {
+      const BlockLayoutHint h = get_hint(bid);
+      if (h.is_busbar || h.electrical_role == ElectricalRole::kBusbar) {
+        has_explicit_busbar = true;
+        break;
+      }
+    }
+    if (has_explicit_busbar) {
+      used_track_c = sld_detail::TryPlaceBusbarSldTrackC(
+          movable_ids, blocks, conns, hints, edge_hints, nets, cfg,
+          locked_rects, orig_bbox, has_orig_bbox, &placed_blocks, &final_rects,
+          &working_blocks_storage, &result);
+      if (used_track_c) {
+        routing_blocks = &working_blocks_storage;
+      }
+    }
+  }
+
+  if (!used_track_c && !movable_ids.empty()) {
     const bool used_track_a = TryPlaceLadderTrackA(
         movable_ids, blocks, hints, nets, cfg, locked_rects, orig_bbox,
         has_orig_bbox, &placed_blocks);
@@ -4865,20 +4895,13 @@ LayoutResult ComputeElectricalLayout(
           movable_ids, blocks, conns, hints, edge_hints, nets, cfg,
           locked_rects, orig_bbox, has_orig_bbox, &placed_blocks);
     }
+    for (const auto& kv : placed_blocks) {
+      final_rects[kv.first] = kv.second;
+    }
   }
 
-  std::unordered_map<Id, Rect> final_rects;
-  final_rects.reserve(blocks.size());
-  for (const auto& kv : blocks) {
-    final_rects.emplace(kv.first, kv.second.rect);
-  }
-  for (const auto& kv : placed_blocks) {
-    final_rects[kv.first] = kv.second;
-  }
-
-  const std::unordered_map<Id, Block>* routing_blocks = &blocks;
-  std::unordered_map<Id, Block> working_blocks_storage;
-  if (cfg.auto_rotate_physical_components && !movable_ids.empty()) {
+  if (!used_track_c && cfg.auto_rotate_physical_components &&
+      !movable_ids.empty()) {
     working_blocks_storage = blocks;
     OptimizePhysicalOrientations(movable_ids, conns, hints, cfg, locked_rects,
                                  &working_blocks_storage, &final_rects,
@@ -4949,5 +4972,24 @@ LayoutResult ComputeAutoLayout(
   return ComputeHybridLayout(blocks, conns, hints, cfg, edge_hints,
                              area_parent_map);
 }
+
+namespace electrical_detail {
+
+std::vector<Pin> ApplyPhysicalPose(const std::vector<Pin>& pins,
+                                   bool orig_flipped, int orig_qt,
+                                   bool target_flipped, int target_qt) {
+  return localroute::ApplyPhysicalPose(pins, orig_flipped, orig_qt,
+                                         target_flipped, target_qt);
+}
+
+void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
+                          const std::unordered_map<Id, BlockLayoutHint>& hints,
+                          const LayoutConfig& cfg,
+                          bool preserve_unmoved_axes) {
+  localroute::RemoveOverlapsVpsc2D(placed_blocks, hints, cfg,
+                                   preserve_unmoved_axes);
+}
+
+}  // namespace electrical_detail
 
 }  // namespace localroute

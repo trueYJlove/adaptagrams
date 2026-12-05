@@ -68,6 +68,7 @@ class CanvasWidget : public QWidget {
   void LoadPresetBoostConverter();
   void LoadPresetBoostClosedLoop();
   void LoadPresetThreePhaseAndIsolation();
+  void LoadPresetIeee9BusWithFault();
 
   // Settings & debug visual-state toggles (no solver fabrication)
   void SetRouteMode(RouteMode mode);
