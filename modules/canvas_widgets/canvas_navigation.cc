@@ -638,9 +638,22 @@ void CanvasWidget::ActivatePage(const PageSnapshot& snapshot) {
     router.SetEquipotentialNetIds(std::move(phys_nets));
   }
   if (mode_ == RouteMode::kAsync) {
+    bool has_dirty = false;
+    const auto& routes = router.all_routes();
+    for (const auto& ckv : router.all_conns()) {
+      const auto rit = routes.find(ckv.first);
+      if (rit == routes.end() ||
+          rit->second.status == localroute::Status::kPending ||
+          rit->second.points.size() < 2) {
+        router.MarkConnector(ckv.first);
+        has_dirty = true;
+      }
+    }
     async_router_ =
         std::make_unique<localroute::AsyncLocalRouter>(std::move(router));
-    async_router_->StartAll();
+    if (has_dirty) {
+      async_router_->StartDirty();
+    }
   } else {
     sync_router_ =
         std::make_unique<localroute::LocalOrthogonalRouter>(std::move(router));
@@ -656,12 +669,9 @@ void CanvasWidget::ActivatePage(const PageSnapshot& snapshot) {
   RefreshWorldBounds();
   RebuildRouteCache();
   InvalidateMinimapCache(false);
-  if (mode_ == RouteMode::kAsync) {
-    SyncRouterEquipotentialNets();
+  if (mode_ == RouteMode::kAsync && async_router_->NeedsPoll()) {
     async_router_->Prioritize(WorldViewportRect(), {});
     EnsureAsyncTimerRunning();
-  } else {
-    SyncRouterEquipotentialNets();
   }
   SyncActionBarOverlay();
   update();
@@ -922,7 +932,7 @@ void CanvasWidget::InstallExternalPage(localroute::LocalOrthogonalRouter router,
   for (const HealingPair& hp : canvas_model_.healing_pairs()) {
     next_healing_id_ = std::max(next_healing_id_, hp.id + 1);
   }
-  InstallInitialRouter(std::move(router));
+  InstallInitialRouter(std::move(router), /*preserve_existing_routes=*/true);
   emit BreadcrumbChanged(BuildBreadcrumb());
 }
 

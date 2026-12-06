@@ -1362,8 +1362,18 @@ void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
       break;
     case EditPayload::Kind::kCreateSubsystem:
       if (cmd.subsystem_page_id != 0) {
+        auto& pages = canvas_model_.hierarchy();
         if (!is_redo) {
           saved_pages_.erase(cmd.subsystem_page_id);
+          if (cmd.subsystem_page_id != current_page_id_) {
+            page_undo_stacks_.erase(cmd.subsystem_page_id);
+          }
+          pages.erase(std::remove_if(pages.begin(), pages.end(),
+                                     [id = cmd.subsystem_page_id](
+                                         const HierarchyPage& item) {
+                                       return item.parent_subsystem_id == id;
+                                     }),
+                      pages.end());
         } else if (cmd.subsystem_snapshot && cmd.subsystem_snapshot->router) {
           auto snap = std::make_unique<PageSnapshot>();
           snap->router = std::make_unique<localroute::LocalOrthogonalRouter>(
@@ -1378,6 +1388,17 @@ void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
           snap->next_conn_id = cmd.subsystem_snapshot->next_conn_id;
           snap->next_annotation_id = cmd.subsystem_snapshot->next_annotation_id;
           saved_pages_[cmd.subsystem_page_id] = std::move(snap);
+          const bool has_page = std::any_of(
+              pages.begin(), pages.end(),
+              [id = cmd.subsystem_page_id](const HierarchyPage& item) {
+                return item.parent_subsystem_id == id;
+              });
+          if (!has_page) {
+            HierarchyPage entry;
+            entry.name = cmd.subsystem_snapshot->name;
+            entry.parent_subsystem_id = cmd.subsystem_page_id;
+            pages.push_back(std::move(entry));
+          }
         }
       }
       break;

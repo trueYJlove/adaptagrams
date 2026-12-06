@@ -26,7 +26,7 @@ using namespace canvas_geometry;
 using canvas_widget_detail::MakeDemoConfig;
 
 void CanvasWidget::InstallInitialRouter(
-    localroute::LocalOrthogonalRouter initial) {
+    localroute::LocalOrthogonalRouter initial, bool preserve_existing_routes) {
   const double min_sz = std::max(ThemeTokens::kMinimumBlockSizePx,
                                  interaction_config_.minimum_block_size_px);
   std::vector<std::pair<localroute::Id, localroute::Rect>> clamped_rects;
@@ -82,13 +82,38 @@ void CanvasWidget::InstallInitialRouter(
     initial.SetEquipotentialNetIds(std::move(phys_nets));
   }
 
+  std::vector<localroute::Id> missing_or_pending;
+  if (preserve_existing_routes) {
+    const auto& routes = initial.all_routes();
+    for (const auto& ckv : initial.all_conns()) {
+      const auto rit = routes.find(ckv.first);
+      if (rit == routes.end() ||
+          rit->second.status == localroute::Status::kPending ||
+          rit->second.points.size() < 2) {
+        missing_or_pending.push_back(ckv.first);
+      }
+    }
+    std::sort(missing_or_pending.begin(), missing_or_pending.end());
+  }
+
   QElapsedTimer timer;
   timer.start();
   if (mode_ == RouteMode::kSync) {
     sync_router_ =
         std::make_unique<localroute::LocalOrthogonalRouter>(std::move(initial));
-    sync_router_->RouteAllParallel();
+    if (preserve_existing_routes) {
+      if (!missing_or_pending.empty()) {
+        (void)sync_router_->AutoRouteConnectors(missing_or_pending);
+      }
+    } else {
+      sync_router_->RouteAllParallel();
+    }
   } else {
+    if (preserve_existing_routes) {
+      for (localroute::Id cid : missing_or_pending) {
+        initial.MarkConnector(cid);
+      }
+    }
     async_router_ =
         std::make_unique<localroute::AsyncLocalRouter>(std::move(initial));
   }
@@ -100,10 +125,18 @@ void CanvasWidget::InstallInitialRouter(
   if (mode_ == RouteMode::kAsync && async_router_) {
     QElapsedTimer start_timer;
     start_timer.start();
-    async_router_->Prioritize(WorldViewportRect(), {});
-    async_router_->StartAll();
+    if (!preserve_existing_routes) {
+      async_router_->Prioritize(WorldViewportRect(), {});
+      async_router_->StartAll();
+      EnsureAsyncTimerRunning();
+    } else if (!missing_or_pending.empty()) {
+      async_router_->Prioritize(WorldViewportRect(), {});
+      async_router_->StartDirty();
+      if (async_router_->NeedsPoll()) {
+        EnsureAsyncTimerRunning();
+      }
+    }
     setup_ms += static_cast<double>(start_timer.nsecsElapsed()) / 1e6;
-    EnsureAsyncTimerRunning();
   }
   RebuildRouteCache();
   if (compilation_visual_preview_enabled_) {
@@ -166,9 +199,11 @@ void CanvasWidget::LoadTopology(unsigned block_count) {
   next_block_id_ = 1;
   next_conn_id_ = 1;
   localroute::ControlSystemTopology top;
+  bool auto_switched_async = false;
 #ifndef NDEBUG
   if (block_count >= 1000 && mode_ == RouteMode::kSync) {
     mode_ = RouteMode::kAsync;
+    auto_switched_async = true;
   }
 #endif
   if (block_count > 0) {
@@ -238,6 +273,10 @@ void CanvasWidget::LoadTopology(unsigned block_count) {
       }
     }
     update();
+  }
+  if (auto_switched_async) {
+    emit StatusMessageRequested(QStringLiteral(
+        "Debug 构建大规模场景（>=1000 块）已自动切换为 Async 异步路由模式"));
   }
 }
 
@@ -1106,14 +1145,13 @@ void CanvasWidget::LoadPresetDoubleBusbarWithCoupler() {
     }
   }
 
-  InstallInitialRouter(std::move(initial));
   for (auto& kv : visuals) {
     canvas_model_.EnsureBlock(kv.first, kv.second.name) = std::move(kv.second);
   }
   for (auto& kv : sigs) {
     canvas_model_.EnsureSignal(kv.first) = std::move(kv.second);
   }
-  SyncRouterEquipotentialNets();
+  InstallInitialRouter(std::move(initial));
   RefreshWorldBounds();
   ResetLocalView();
   update();
@@ -1127,25 +1165,25 @@ void CanvasWidget::LoadPresetPowerGridHybridControl() {
   next_block_id_ = 1;
   next_conn_id_ = 1;
 
-  // Scrambled initial layout: 4-busbar 220 kV transmission ring with SG1/SG2,
-  // breaker CB1, multi-block Exciter AVR + Governor + Relay Protection closed
-  // loops, and an open-loop excitation reference V_Ref on SG2.
+  // Scrambled initial layout: interleave 4-busbar 220 kV transmission ring,
+  // SG1/SG2/CB1, multi-block Exciter AVR + Governor + Relay Protection closed
+  // loops, and open-loop V_Ref setpoint so Arrange performs non-trivial layering.
   const std::vector<PresetBlockSpec> specs = {
-      {1, "builtin.power.busbar", "Bus1", "", 110.0, 110.0},
-      {2, "builtin.power.busbar", "Bus2", "", 360.0, 95.0},
-      {3, "builtin.power.busbar", "Bus3", "", 375.0, 260.0},
-      {4, "builtin.power.busbar", "Bus4", "", 115.0, 270.0},
-      {10, "builtin.power.sync_generator", "SG_1", "SG", 25.0, 60.0},
-      {11, "builtin.power.sync_generator", "SG_2", "SG", 460.0, 250.0},
-      {12, "builtin.power.circuit_breaker", "CB_1", "CB", 230.0, 130.0},
-      {100, "builtin.math.sum_circle", "AVR_Sum", "+-", 90.0, 420.0},
-      {101, "builtin.math.gain", "AVR_PID", "K_avr", 190.0, 425.0},
-      {102, "builtin.basic.block", "Field_Exc", "", 295.0, 420.0},
-      {103, "builtin.basic.block", "Gov_Filter", "", 95.0, 505.0},
-      {104, "builtin.math.gain", "Gov_Actuator", "K_gov", 205.0, 505.0},
-      {110, "builtin.basic.block", "OC_Relay", "", 330.0, 505.0},
-      {111, "builtin.discrete.unit_delay", "Trip_Logic", "", 440.0, 505.0},
-      {120, "builtin.sources.constant", "V_Ref", "1.0", 545.0, 260.0},
+      {100, "builtin.math.sum_circle", "AVR_Sum", "+-", 80.0, 50.0},
+      {101, "builtin.math.gain", "AVR_PID", "K_avr", 230.0, 55.0},
+      {102, "builtin.basic.block", "Field_Exc", "", 370.0, 45.0},
+      {103, "builtin.basic.block", "Gov_Filter", "", 115.0, 145.0},
+      {104, "builtin.math.gain", "Gov_Actuator", "K_gov", 275.0, 140.0},
+      {110, "builtin.basic.block", "OC_Relay", "", 470.0, 115.0},
+      {111, "builtin.discrete.unit_delay", "Trip_Logic", "", 585.0, 130.0},
+      {1, "builtin.power.busbar", "Bus1", "", 130.0, 265.0},
+      {2, "builtin.power.busbar", "Bus2", "", 390.0, 240.0},
+      {3, "builtin.power.busbar", "Bus3", "", 395.0, 405.0},
+      {4, "builtin.power.busbar", "Bus4", "", 125.0, 415.0},
+      {10, "builtin.power.sync_generator", "SG_1", "SG", 25.0, 325.0},
+      {11, "builtin.power.sync_generator", "SG_2", "SG", 520.0, 395.0},
+      {12, "builtin.power.circuit_breaker", "CB_1", "CB", 265.0, 290.0},
+      {120, "builtin.sources.constant", "V_Ref", "1.0", 640.0, 315.0},
   };
 
   const std::vector<PresetWireSpec> wires = {
@@ -1162,9 +1200,10 @@ void CanvasWidget::LoadPresetPowerGridHybridControl() {
       {9, 100, 200, 101, 100, false, ""},
       {10, 101, 200, 102, 100, false, ""},
       {11, 102, 200, 10, 2002, false, "Vf"},
-      // Governor loop.
+      // Governor closed loop.
       {12, 10, 2003, 103, 100, false, "w_err"},
       {13, 103, 200, 104, 100, false, ""},
+      {18, 104, 200, 10, 2004, false, "P_m"},
       // Relay protection closed loop on CB_1.
       {14, 12, 2002, 110, 100, false, "I_fault"},
       {15, 110, 200, 111, 100, false, ""},
@@ -1194,7 +1233,8 @@ void CanvasWidget::LoadPresetPowerGridHybridControl() {
     sg1.pins = {{200, 0.5, 1.0, localroute::kDown},
                 {2001, 0.0, 0.3, localroute::kLeft},
                 {2002, 0.0, 0.7, localroute::kLeft},
-                {2003, 1.0, 0.5, localroute::kRight}};
+                {2003, 1.0, 0.25, localroute::kRight},
+                {2004, 1.0, 0.75, localroute::kRight}};
     initial.UpdateBlockPins(10, sg1.rect, std::move(sg1.pins));
 
     localroute::Block sg2 = initial.block(11);
@@ -1236,7 +1276,7 @@ void CanvasWidget::LoadPresetPowerGridHybridControl() {
     } else if (kv.first == 10) {
       kv.second.voltage_level_kv = 220.0;
       kv.second.physical_signal_pins = {
-          {2001, true}, {2002, true}, {2003, true}};
+          {2001, true}, {2002, true}, {2003, true}, {2004, true}};
     } else if (kv.first == 11) {
       kv.second.voltage_level_kv = 220.0;
       kv.second.physical_signal_pins = {{2001, true}};
@@ -1246,14 +1286,13 @@ void CanvasWidget::LoadPresetPowerGridHybridControl() {
     }
   }
 
-  InstallInitialRouter(std::move(initial));
   for (auto& kv : visuals) {
     canvas_model_.EnsureBlock(kv.first, kv.second.name) = std::move(kv.second);
   }
   for (auto& kv : sigs) {
     canvas_model_.EnsureSignal(kv.first) = std::move(kv.second);
   }
-  SyncRouterEquipotentialNets();
+  InstallInitialRouter(std::move(initial));
   RefreshWorldBounds();
   ResetLocalView();
   update();
@@ -1264,9 +1303,11 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
   ResetCanvasStateForLoad();
   constexpr unsigned kSubs = 150;
   constexpr unsigned kBlocks = kSubs * 20u;
+  bool auto_switched_async = false;
 #ifndef NDEBUG
   if (mode_ == RouteMode::kSync) {
     mode_ = RouteMode::kAsync;
+    auto_switched_async = true;
   }
 #endif
 
@@ -1435,27 +1476,30 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
     add_wire(b_b, 108, base + 19, 1);
   }
 
+  constexpr unsigned tier_500 = kSubs / 5u;
+  constexpr unsigned tier_220 = (kSubs * 3u) / 5u;
   for (unsigned s = 0; s < kSubs; ++s) {
     const localroute::Id base = static_cast<localroute::Id>(s * 20u + 1u);
-    const unsigned next_s = (s + 1u) % kSubs;
-    add_wire(base + 16, 2, bus_a_ids[next_s], 109);
-    if (s + 3u < kSubs) {
-      add_wire(base + 17, 2, bus_b_ids[s + 3u], 109);
+    unsigned t_begin = tier_220;
+    unsigned t_end = kSubs;
+    if (s < tier_500) {
+      t_begin = 0;
+      t_end = tier_500;
+    } else if (s < tier_220) {
+      t_begin = tier_500;
+      t_end = tier_220;
     }
-    if (sub_kvs[s] > 110.0) {
-      const unsigned down_s = (s * 2u + kSubs / 5u) % kSubs;
-      if (down_s != s) {
-        add_wire(base + 18, 2, bus_a_ids[down_s], 110);
-      }
-      const unsigned side_s = (s + 7u) % kSubs;
-      if (side_s != s) {
-        add_wire(base + 19, 2, bus_b_ids[side_s], 110);
-      }
+    const unsigned t_len = t_end - t_begin;
+    const unsigned idx = s - t_begin;
+    add_wire(base + 16, 2, bus_a_ids[t_begin + (idx + 1u) % t_len], 109);
+    add_wire(base + 17, 2, bus_b_ids[t_begin + (idx + 3u) % t_len], 109);
+    add_wire(base + 19, 2, bus_b_ids[t_begin + (idx + 7u) % t_len], 110);
+    if (s < tier_500) {
+      add_wire(base + 18, 2, bus_a_ids[tier_500 + 2u * s], 110);
+    } else if (s < tier_220) {
+      add_wire(base + 18, 2, bus_a_ids[tier_220 + (s - tier_500)], 110);
     } else {
-      const unsigned next_110 = (s + 2u) % kSubs;
-      if (next_110 != s) {
-        add_wire(base + 19, 2, bus_b_ids[next_110], 111);
-      }
+      add_wire(base + 18, 2, bus_a_ids[tier_220 + (idx + 5u) % t_len], 111);
     }
   }
 
@@ -1474,6 +1518,10 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
   update();
   emit HierarchyChanged();
   emit StatusChanged();
+  if (auto_switched_async) {
+    emit StatusMessageRequested(QStringLiteral(
+        "Debug 构建大规模场景（>=1000 块）已自动切换为 Async 异步路由模式"));
+  }
 }
 
 void CanvasWidget::SetRouteMode(RouteMode new_mode) {

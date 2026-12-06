@@ -232,7 +232,8 @@ class CanvasWidget : public QWidget {
                      int bottom);
   void ResetBlockPorts(localroute::Id block_id);
   localroute::Id AddWire(localroute::Id src_block, localroute::Id src_pin,
-                         localroute::Id dst_block, localroute::Id dst_pin);
+                         localroute::Id dst_block, localroute::Id dst_pin,
+                         const CanvasSignalState* initial_signal = nullptr);
   void DeleteSelection();
   void ClearBlockWires(localroute::Id block_id);
   void CopySelection();
@@ -455,8 +456,10 @@ class CanvasWidget : public QWidget {
   void ResetCanvasStateForLoad();
   void ClearTransientInteractionState();
   QUndoStack* EnsurePageUndoStack(localroute::Id page_id);
-  void DeleteSelectionInternal(bool generate_dangling_and_healing);
-  void InstallInitialRouter(localroute::LocalOrthogonalRouter initial);
+  void DeleteSelectionInternal(bool generate_dangling_and_healing,
+                               bool prune_busbar_pins = true);
+  void InstallInitialRouter(localroute::LocalOrthogonalRouter initial,
+                            bool preserve_existing_routes = false);
   bool SafePollAsync(std::size_t max_results,
                      std::vector<localroute::Id>* updated_ids,
                      std::size_t* polled_count = nullptr);

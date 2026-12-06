@@ -822,9 +822,9 @@ int main(int argc, char* argv[]) {
             "Ctrl+G CreateSubsystem must leave zero orphan dangling wires");
     const localroute::Id created_sub_id = canvas->reference_block_id();
     require(canvas->EnterSubsystem(created_sub_id) &&
-                canvas->block_count() == 2u && canvas->conn_count() == 1u &&
+                canvas->block_count() == 4u && canvas->conn_count() == 3u &&
                 canvas->NavigateToParent(),
-            "created subsystem must contain grouped blocks and internal wire");
+            "created subsystem must contain grouped blocks, boundary ports, and wires");
     require(canvas->Undo() && canvas->block_count() == 4u &&
                 canvas->conn_count() == 3u &&
                 !canvas->EnterSubsystem(created_sub_id),
@@ -832,7 +832,7 @@ int main(int argc, char* argv[]) {
     require(canvas->Redo() && canvas->block_count() == 3u &&
                 canvas->conn_count() == 2u &&
                 canvas->EnterSubsystem(created_sub_id) &&
-                canvas->block_count() == 2u && canvas->NavigateToParent(),
+                canvas->block_count() == 4u && canvas->NavigateToParent(),
             "Ctrl+G redo must restore subsystem and child page");
 
     // Batch 1 regression 4: Cross-page Undo isolation & click-connect safety.
@@ -4721,6 +4721,99 @@ int main(int argc, char* argv[]) {
             "Failed to save substation32_subsystem_after_arrange.png");
       }
 
+      // (a2) Partial selection adjacent to Bus_I/Bus_II -> Create Subsystem
+      // must not throw "unknown pin", preserves cross-boundary kPhysical signals,
+      // creates internal boundary ports, and Undo/Redo restores atomically.
+      cw->NavigateToParent();
+      QApplication::processEvents();
+      cw->SetRouteMode(CanvasWidget::RouteMode::kSync);
+      cw->LoadPresetSubstation32Bay();
+      cw->ArrangeSystemAutomatically();
+      const unsigned partial_orig_blocks = cw->block_count();
+      const unsigned partial_orig_conns = cw->conn_count();
+      cw->StepSmokeSelectBlocks({11, 12, 13, 31, 41, 32, 42});
+      cw->CreateSubsystemFromSelection();
+      const localroute::Id bay1_sub_id = cw->reference_block_id();
+      require(bay1_sub_id != 0 &&
+                  cw->block_count() == partial_orig_blocks - 7u + 1u &&
+                  cw->conn_count() == partial_orig_conns - 6u,
+              "Partial Bay1 CreateSubsystem must preserve parent counts without crashing");
+      {
+        int sub_ext_wires = 0;
+        for (const auto& ckv : cw->router_view().all_conns()) {
+          if (ckv.second.src == bay1_sub_id || ckv.second.dst == bay1_sub_id) {
+            ++sub_ext_wires;
+            const CanvasSignalState* sig =
+                cw->canvas_model().FindSignal(ckv.first);
+            require(sig &&
+                        sig->type == canvas::core::SignalType::kPhysical &&
+                        sig->domain == PhysicalDomain::kElectrical,
+                    "Cross-boundary wires to/from partial Bay1 subsystem must keep kPhysical + kElectrical");
+          }
+        }
+        require(sub_ext_wires == 2,
+                "Partial Bay1 subsystem must keep 2 external busbar tie wires");
+      }
+      require(cw->EnterSubsystem(bay1_sub_id),
+              "Must enter partial Bay1 subsystem");
+      require(cw->block_count() == 9u && cw->conn_count() == 8u,
+              "Partial Bay1 subsystem must contain 7 inner blocks + 2 physical boundary ports and 8 wires");
+      for (const auto& ckv : cw->router_view().all_conns()) {
+        const CanvasSignalState* sig = cw->canvas_model().FindSignal(ckv.first);
+        require(sig &&
+                    sig->type == canvas::core::SignalType::kPhysical &&
+                    sig->domain == PhysicalDomain::kElectrical,
+                "All internal + boundary-port wires in partial Bay1 subsystem must keep kPhysical + kElectrical");
+      }
+      require(cw->NavigateToParent(),
+              "Must return from partial Bay1 subsystem to parent");
+      require(cw->Undo() && cw->block_count() == partial_orig_blocks &&
+                  cw->conn_count() == partial_orig_conns &&
+                  !cw->EnterSubsystem(bay1_sub_id),
+              "Undo of partial Bay1 subsystem must atomically restore parent graph and remove child page");
+      for (const auto& ckv : cw->router_view().all_conns()) {
+        const CanvasSignalState* sig = cw->canvas_model().FindSignal(ckv.first);
+        require(sig &&
+                    sig->type == canvas::core::SignalType::kPhysical &&
+                    sig->domain == PhysicalDomain::kElectrical,
+                "Undo of partial Bay1 subsystem must restore all physical electrical signals");
+      }
+      require(cw->Redo() && cw->block_count() == partial_orig_blocks - 7u + 1u &&
+                  cw->EnterSubsystem(bay1_sub_id) && cw->NavigateToParent(),
+              "Redo of partial Bay1 subsystem must restore subsystem and child page");
+      // kAsync round-trip must preserve saved kValid routes without StartAll() clobbering.
+      cw->SetRouteMode(CanvasWidget::RouteMode::kAsync);
+      for (int wait_i = 0; wait_i < 120; ++wait_i) {
+        bool all_ready = true;
+        for (const auto& rkv : cw->router_view().all_routes()) {
+          if (rkv.second.status != localroute::Status::kValid ||
+              rkv.second.points.size() < 2) {
+            all_ready = false;
+            break;
+          }
+        }
+        if (all_ready) break;
+        QApplication::processEvents();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      std::unordered_map<localroute::Id, localroute::Route> async_saved_routes;
+      for (const auto& rkv : cw->router_view().all_routes()) {
+        require(rkv.second.status == localroute::Status::kValid &&
+                    rkv.second.points.size() >= 2,
+                "All parent routes must settle to kValid before async enter/exit");
+        async_saved_routes.emplace(rkv.first, rkv.second);
+      }
+      require(cw->EnterSubsystem(bay1_sub_id) && cw->NavigateToParent(),
+              "Must round-trip subsystem under kAsync mode");
+      for (const auto& rkv : async_saved_routes) {
+        const auto cur_it = cw->router_view().all_routes().find(rkv.first);
+        require(cur_it != cw->router_view().all_routes().end() &&
+                    cur_it->second.status == localroute::Status::kValid &&
+                    cur_it->second.points == rkv.second.points,
+                "kAsync ActivatePage must preserve saved kValid polylines without StartAll()");
+      }
+      cw->SetRouteMode(CanvasWidget::RouteMode::kSync);
+
       // (b) Boost Converter: Arrange -> Create Subsystem -> Enter -> Re-Arrange.
       cw->LoadPresetBoostConverter();
       const unsigned boost_blocks = cw->block_count();
@@ -4817,6 +4910,15 @@ int main(int argc, char* argv[]) {
       require(sig12 && sig12->type == canvas::core::SignalType::kPhysical &&
                   sig12->domain == PhysicalDomain::kElectrical,
               "Subsystem must preserve signal 12 physical electrical domain");
+      cw->ArrangeSystemAutomatically();
+      verify_zero_block_overlaps(
+          cw->router_view().all_blocks(),
+          "Re-arranging Showcase control subsystem must have zero overlaps");
+      for (const auto& rkv : cw->router_view().all_routes()) {
+        require(rkv.second.status == localroute::Status::kValid &&
+                    rkv.second.points.size() >= 2,
+                "All Showcase control subsystem routes must be kValid after re-arrange");
+      }
 
       // Task 2: MainWindow scale_combo_ presets (-9, -10, -11) load & Arrange.
       QComboBox* combo = nullptr;
@@ -4833,6 +4935,18 @@ int main(int argc, char* argv[]) {
       const int idx11 = combo->findData(-11);
       require(idx9 >= 0 && idx10 >= 0 && idx11 >= 0,
               "Scale combo must contain presets -9, -10, and -11");
+
+      QComboBox* mode_combo = nullptr;
+      for (QComboBox* cb : subsys_win.findChildren<QComboBox*>()) {
+        if (cb != combo && cb->count() == 2 &&
+            cb->findData(static_cast<int>(CanvasWidget::RouteMode::kSync)) >= 0 &&
+            cb->findData(static_cast<int>(CanvasWidget::RouteMode::kAsync)) >= 0) {
+          mode_combo = cb;
+          break;
+        }
+      }
+      require(mode_combo != nullptr,
+              "MainWindow must expose Sync/Async mode_combo_");
 
       // Preset -9: Double Busbar + Coupler
       cw->SetRouteMode(CanvasWidget::RouteMode::kSync);
@@ -4859,8 +4973,21 @@ int main(int argc, char* argv[]) {
       // Preset -10: Power Grid + Exciter/Governor/Protection Hybrid
       combo->setCurrentIndex(idx10);
       QApplication::processEvents();
-      require(cw->block_count() == 15 && cw->conn_count() == 17,
-              "Preset -10 must load 15 blocks and 17 wires");
+      require(cw->block_count() == 15 && cw->conn_count() == 18,
+              "Preset -10 must load 15 blocks and 18 closed-loop hybrid wires");
+      {
+        const auto& pre_bmap = cw->router_view().all_blocks();
+        localroute::Rect pre_ring = pre_bmap.at(1).rect;
+        for (localroute::Id pid :
+             {localroute::Id{1}, localroute::Id{2}, localroute::Id{3},
+              localroute::Id{4}, localroute::Id{10}, localroute::Id{11},
+              localroute::Id{12}}) {
+          const localroute::Rect& r = pre_bmap.at(pid).rect;
+          pre_ring.t = std::min(pre_ring.t, r.t);
+        }
+        require(pre_bmap.at(100).rect.b < pre_ring.t,
+                "Preset -10 initial control loop state must be scrambled before Auto Arrange");
+      }
       cw->ArrangeSystemAutomatically();
       verify_zero_block_overlaps(cw->router_view().all_blocks(),
                                  "Preset -10 Auto Arrange must have zero overlaps");
@@ -4884,17 +5011,35 @@ int main(int argc, char* argv[]) {
           require(bmap.at(cid).rect.t > ring.b + 4.0,
                   "Preset -10 control loops must remain below busbar ring");
         }
+        for (const auto& rkv : cw->router_view().all_routes()) {
+          require(rkv.second.status == localroute::Status::kValid &&
+                      rkv.second.points.size() >= 2,
+                  "Preset -10 Auto Arrange must produce all kValid routes");
+        }
       }
 
       // Preset -11: 3,000-node Multi-Voltage Provincial Grid
       combo->setCurrentIndex(idx11);
       QApplication::processEvents();
-      require(cw->block_count() == 3000 && cw->conn_count() == 3837,
-              "Preset -11 must load 3,000 blocks and 3,837 wires");
+      require(cw->block_count() == 3000 && cw->conn_count() == 3900,
+              "Preset -11 must load 3,000 blocks and 3,900 zero-dangling wires");
 #ifndef NDEBUG
       require(cw->route_mode() == CanvasWidget::RouteMode::kAsync,
               "Debug builds must auto-switch >=1000 block provincial preset to kAsync");
 #endif
+      require(mode_combo->currentData().toInt() ==
+                  static_cast<int>(cw->route_mode()),
+              "MainWindow mode_combo_ must stay synchronized with canvas route_mode()");
+      {
+        const auto& view11 = cw->router_view();
+        for (unsigned s = 0; s < 150u; ++s) {
+          const localroute::Id base = static_cast<localroute::Id>(s * 20u + 1u);
+          for (unsigned off = 16; off <= 19; ++off) {
+            require(view11.adjacent_conns(base + off).size() >= 2u,
+                    "Preset -11 line/xfmr interface blocks must have no dangling pins");
+          }
+        }
+      }
       cw->ArrangeSystemAutomatically();
       {
         const auto& pblocks = cw->router_view().all_blocks();
@@ -4914,13 +5059,18 @@ int main(int argc, char* argv[]) {
           for (localroute::Id peer : idx.Query(a.Pad(1.0))) {
             if (peer <= kv.first) continue;
             const localroute::Rect& b = pblocks.at(peer).rect;
-            const bool sep = (a.r <= b.l + 1e-6) || (b.r <= a.l + 1e-6) ||
-                             (a.b <= b.t + 1e-6) || (b.b <= a.t + 1e-6);
-            require(sep, "Preset -11 Auto Arrange must have zero block overlaps");
+            const bool sep = (a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) ||
+                             (a.b <= b.t - 1.0) || (b.b <= a.t - 1.0);
+            require(sep,
+                    "Preset -11 Auto Arrange must preserve >=1.0 px separation");
           }
         }
       }
       cw->SetRouteMode(CanvasWidget::RouteMode::kSync);
+      QApplication::processEvents();
+      require(mode_combo->currentData().toInt() ==
+                  static_cast<int>(CanvasWidget::RouteMode::kSync),
+              "MainWindow mode_combo_ must sync back after SetRouteMode(kSync)");
     }
 
     const std::string pass_msg =

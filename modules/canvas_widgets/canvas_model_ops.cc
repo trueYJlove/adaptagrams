@@ -571,7 +571,8 @@ void CanvasWidget::SetBlockPorts(localroute::Id block_id, int left, int right,
 localroute::Id CanvasWidget::AddWire(localroute::Id src_block,
                                      localroute::Id src_pin,
                                      localroute::Id dst_block,
-                                     localroute::Id dst_pin) {
+                                     localroute::Id dst_pin,
+                                     const CanvasSignalState* initial_signal) {
   const localroute::Id new_cid = next_conn_id_++;
   const localroute::Conn conn{new_cid, src_block, src_pin, dst_block, dst_pin};
   selected_blocks_.clear();
@@ -579,7 +580,9 @@ localroute::Id CanvasWidget::AddWire(localroute::Id src_block,
   selected_dangling_ids_.clear();
   highlighted_conns_.insert(new_cid);
 
-  {
+  if (initial_signal != nullptr) {
+    canvas_model_.EnsureSignal(new_cid) = *initial_signal;
+  } else {
     const PhysicalDomain da = EffectivePinDomain(src_block, src_pin);
     const PhysicalDomain db = EffectivePinDomain(dst_block, dst_pin);
     if (da != PhysicalDomain::kNone && da == db) {

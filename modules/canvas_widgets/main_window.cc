@@ -720,6 +720,13 @@ void MainWindow::UpdateStatusSummary() {
     last_can_auto_route_ = can_auto_route;
     auto_route_btn_->setEnabled(can_auto_route);
   }
+  if (mode_combo_) {
+    const int idx = mode_combo_->findData(static_cast<int>(c->route_mode()));
+    if (idx >= 0 && mode_combo_->currentIndex() != idx) {
+      const QSignalBlocker blocker(mode_combo_);
+      mode_combo_->setCurrentIndex(idx);
+    }
+  }
   auto sync_mode_act = [](QAction* act, bool val) {
     if (!act || act->isChecked() == val) return;
     const QSignalBlocker blocker(act);

@@ -46,29 +46,42 @@ int main(int argc, char* argv[]) {
     CanvasWidget* canvas = win.canvas_widget();
 
     QPixmap scratch(canvas->size());
-    if (canvas->route_mode() != CanvasWidget::RouteMode::kSync) {
-      throw std::runtime_error("default route mode must be Sync");
-    }
-    canvas->render(&scratch);
-    const double sync_cold_route_ms = canvas->last_route_ms();
-    const double sync_cold_paint_ms = canvas->last_paint_ms();
-
-    canvas->StepSmokeDrag({5000}, 12.0, 8.0);
-    canvas->render(&scratch);
-    const double sync_single_route_ms = canvas->last_route_ms();
-    const double sync_single_paint_ms = canvas->last_paint_ms();
-
     const localroute::Topology top = localroute::GenerateTopology(10000);
     std::vector<localroute::Id> box20;
     for (localroute::Id i = 0; i < 20; ++i) {
       box20.push_back((i / 10) * top.side + i % 10);
     }
+    double sync_cold_route_ms = 0.0;
+    double sync_cold_paint_ms = 0.0;
+    double sync_single_route_ms = 0.0;
+    double sync_single_paint_ms = 0.0;
+    double sync_box20_route_ms = 0.0;
+    double sync_box20_paint_ms = 0.0;
+#ifndef NDEBUG
+    if (canvas->route_mode() != CanvasWidget::RouteMode::kAsync) {
+      throw std::runtime_error(
+          "Debug builds must auto-switch >=1000 block scenes to Async");
+    }
+#else
+    if (canvas->route_mode() != CanvasWidget::RouteMode::kSync) {
+      throw std::runtime_error("default route mode must be Sync");
+    }
+    canvas->render(&scratch);
+    sync_cold_route_ms = canvas->last_route_ms();
+    sync_cold_paint_ms = canvas->last_paint_ms();
+
+    canvas->StepSmokeDrag({5000}, 12.0, 8.0);
+    canvas->render(&scratch);
+    sync_single_route_ms = canvas->last_route_ms();
+    sync_single_paint_ms = canvas->last_paint_ms();
+
     canvas->StepSmokeDrag(box20, 12.0, 8.0);
     canvas->render(&scratch);
-    const double sync_box20_route_ms = canvas->last_route_ms();
-    const double sync_box20_paint_ms = canvas->last_paint_ms();
+    sync_box20_route_ms = canvas->last_route_ms();
+    sync_box20_paint_ms = canvas->last_paint_ms();
 
     canvas->SetRouteMode(CanvasWidget::RouteMode::kAsync);
+#endif
     canvas->render(&scratch);
     const double async_cold_route_ms = canvas->last_route_ms();
     const double async_cold_paint_ms = canvas->last_paint_ms();
@@ -94,8 +107,8 @@ int main(int argc, char* argv[]) {
     const std::size_t fit_vis_conns = canvas->last_visible_conns();
 
     // Interactive modeling workflow check
-    canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
     canvas->LoadTopology(0);
+    canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
     const BlockTemplate basic{"Basic", 100.0, 60.0, 1, 1, 0, 0};
     const BlockTemplate obstacle{"Obstacle", 100.0, 120.0, 0, 0, 0, 0};
     const localroute::Id b1 =
@@ -241,12 +254,17 @@ int main(int argc, char* argv[]) {
     canvas->render(&scratch);
     const localroute::Rect orig_5000 = canvas->router_view().block(5000).rect;
     canvas->StepSmokeDrag({5000}, 15.0, 10.0);
+#ifndef NDEBUG
+    constexpr double kMaxUndoRedoMs = 50.0;
+#else
+    constexpr double kMaxUndoRedoMs = 5.0;
+#endif
     bool undo_ok = false;
     const double undo_ms = canvas->StepSmokeUndo(&undo_ok);
     if (!undo_ok ||
         std::abs(canvas->router_view().block(5000).rect.l - orig_5000.l) >
             1e-6 ||
-        undo_ms >= 5.0) {
+        undo_ms >= kMaxUndoRedoMs) {
       throw std::runtime_error("smoke 10k async undo failed or exceeded 5ms");
     }
     bool redo_ok = false;
@@ -254,7 +272,7 @@ int main(int argc, char* argv[]) {
     if (!redo_ok ||
         std::abs(canvas->router_view().block(5000).rect.l -
                  (orig_5000.l + 15.0)) > 1e-6 ||
-        redo_ms >= 5.0) {
+        redo_ms >= kMaxUndoRedoMs) {
       throw std::runtime_error("smoke 10k async redo failed or exceeded 5ms");
     }
     const QString svg_tmp =
@@ -286,8 +304,8 @@ int main(int argc, char* argv[]) {
     QFile::remove(svg_utf8_tmp);
 
     // Stage 1 FIX-01..09 checks
-    canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
     canvas->LoadTopology(0);
+    canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
     const localroute::Id g1 =
         canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
     const localroute::Id g2 =

@@ -29,7 +29,8 @@ void CanvasWidget::DeleteSelection() {
   DeleteSelectionInternal(/*generate_dangling_and_healing=*/true);
 }
 
-void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing) {
+void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
+                                           bool prune_busbar_pins) {
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
   if (selected_blocks_.empty() && highlighted_conns_.empty() &&
       selected_dangling_ids_.empty() && selected_area_id_ == 0 &&
@@ -172,18 +173,23 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing) {
   std::vector<std::pair<localroute::Id, localroute::Id>> busbar_pin_candidates;
   for (const localroute::Conn& c : cmd.conns) {
     cleanup_nets.emplace_back(c.src, c.sp);
-    if (deleted_blocks.count(c.src) == 0 && IsBusbarBlock(c.src)) {
-      busbar_pin_candidates.emplace_back(c.src, c.sp);
-    }
-    if (deleted_blocks.count(c.dst) == 0 && IsBusbarBlock(c.dst)) {
-      busbar_pin_candidates.emplace_back(c.dst, c.dp);
+    if (prune_busbar_pins) {
+      if (deleted_blocks.count(c.src) == 0 && IsBusbarBlock(c.src)) {
+        busbar_pin_candidates.emplace_back(c.src, c.sp);
+      }
+      if (deleted_blocks.count(c.dst) == 0 && IsBusbarBlock(c.dst)) {
+        busbar_pin_candidates.emplace_back(c.dst, c.dp);
+      }
     }
   }
-  for (const CanvasDanglingSignal& d : cmd.removed_dangling_signals) {
-    if (!d.is_branch_anchor &&
-        deleted_blocks.count(d.attached_block_id) == 0 &&
-        IsBusbarBlock(d.attached_block_id)) {
-      busbar_pin_candidates.emplace_back(d.attached_block_id, d.attached_pin_id);
+  if (prune_busbar_pins) {
+    for (const CanvasDanglingSignal& d : cmd.removed_dangling_signals) {
+      if (!d.is_branch_anchor &&
+          deleted_blocks.count(d.attached_block_id) == 0 &&
+          IsBusbarBlock(d.attached_block_id)) {
+        busbar_pin_candidates.emplace_back(d.attached_block_id,
+                                           d.attached_pin_id);
+      }
     }
   }
 
@@ -217,7 +223,7 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing) {
       !cmd.dangling_signals.empty() || !cmd.removed_dangling_signals.empty() ||
       !cmd.before_annotations.empty();
   if (has_delete_payload) {
-    if (!busbar_pin_candidates.empty()) {
+    if (prune_busbar_pins && !busbar_pin_candidates.empty()) {
       undo_stack_->beginMacro(QStringLiteral("Delete Selection"));
       PushEditPayload(std::move(cmd), QStringLiteral("Delete Selection"));
       PruneOrphanBusbarPins(busbar_pin_candidates, true);
@@ -225,7 +231,7 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing) {
     } else {
       PushEditPayload(std::move(cmd), QStringLiteral("Delete Selection"));
     }
-  } else if (!busbar_pin_candidates.empty()) {
+  } else if (prune_busbar_pins && !busbar_pin_candidates.empty()) {
     PruneOrphanBusbarPins(busbar_pin_candidates, false);
   }
   RefreshAfterIncrementalEdit();
