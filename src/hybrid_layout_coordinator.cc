@@ -16,33 +16,12 @@
 namespace localroute {
 namespace {
 
-constexpr double kGeomEps = 1e-6;
-
-bool OrderedDoubleLess(double a, double b) {
-  const bool fa = std::isfinite(a);
-  const bool fb = std::isfinite(b);
-  if (fa != fb) {
-    return fa;
-  }
-  if (!fa) {
-    return false;
-  }
-  return a < b;
-}
-
 double SanitizeNonNeg(double v, double fb = 0.0) {
   return std::isfinite(v) ? std::max(0.0, v) : fb;
 }
 
 double SanitizePos(double v, double fb) {
   return (std::isfinite(v) && v > 0.0) ? v : fb;
-}
-
-double SnapVal(double v, double grid) {
-  if (!std::isfinite(grid) || !(grid > 0.0) || !std::isfinite(v)) {
-    return v;
-  }
-  return std::round(v / grid) * grid;
 }
 
 double SnapOutward(double v, double grid, bool negative_dir) {
@@ -53,165 +32,19 @@ double SnapOutward(double v, double grid, bool negative_dir) {
                       : (std::ceil(v / grid - 1e-9) * grid);
 }
 
-bool FinitePt(Point p) {
-  return std::isfinite(p.x) && std::isfinite(p.y) &&
-         std::max(std::abs(p.x), std::abs(p.y)) <= 5e7;
-}
-
-bool FiniteRect(const Rect& r) {
-  return std::isfinite(r.l) && std::isfinite(r.t) && std::isfinite(r.r) &&
-         std::isfinite(r.b);
-}
-
-const Pin* FindPinPtr(const Block& b, Id pin_id) {
-  for (const Pin& p : b.pins) {
-    if (p.id == pin_id) {
-      return &p;
-    }
-  }
-  return nullptr;
-}
-
-unsigned PrimaryPinDir(unsigned dirs) {
-  if (dirs & kRight) {
-    return kRight;
-  }
-  if (dirs & kLeft) {
-    return kLeft;
-  }
-  if (dirs & kDown) {
-    return kDown;
-  }
-  return kUp;
-}
-
-Point StepFromPin(Point p, unsigned dir, double dist) {
-  switch (dir) {
-    case kRight:
-      return {p.x + dist, p.y};
-    case kLeft:
-      return {p.x - dist, p.y};
-    case kDown:
-      return {p.x, p.y + dist};
-    case kUp:
-      return {p.x, p.y - dist};
-    default:
-      return p;
-  }
-}
-
-bool CoaxialOrtho(unsigned d1, unsigned d2) {
-  if (d1 == 0 || d2 == 0) {
-    return false;
-  }
-  return ((d1 & (kLeft | kRight)) && (d2 & (kLeft | kRight))) ||
-         ((d1 & (kUp | kDown)) && (d2 & (kUp | kDown)));
-}
-
-void SimplifyOrthoPoints(std::vector<Point>* pts) {
-  auto& p = *pts;
-  std::size_t count = 0;
-  for (const Point v : p) {
-    if (count >= 1 && v == p[count - 1]) {
-      continue;
-    }
-    while (count >= 2 && CoaxialOrtho(OrthoDir(p[count - 2], p[count - 1]),
-                                      OrthoDir(p[count - 1], v))) {
-      --count;
-    }
-    if (count >= 1 && v == p[count - 1]) {
-      continue;
-    }
-    p[count++] = v;
-  }
-  p.resize(count);
-}
-
-bool OrthoSegmentsTouchOrOverlap(Point a0, Point a1, Point b0, Point b1,
-                                 double eps = kGeomEps) {
-  const bool a_h = std::abs(a0.y - a1.y) <= eps;
-  const bool a_v = std::abs(a0.x - a1.x) <= eps;
-  const bool b_h = std::abs(b0.y - b1.y) <= eps;
-  const bool b_v = std::abs(b0.x - b1.x) <= eps;
-
-  if (a_h && b_h) {
-    if (std::abs(a0.y - b0.y) > eps) {
-      return false;
-    }
-    return std::max(std::min(a0.x, a1.x), std::min(b0.x, b1.x)) <=
-           std::min(std::max(a0.x, a1.x), std::max(b0.x, b1.x)) + eps;
-  }
-  if (a_v && b_v) {
-    if (std::abs(a0.x - b0.x) > eps) {
-      return false;
-    }
-    return std::max(std::min(a0.y, a1.y), std::min(b0.y, b1.y)) <=
-           std::min(std::max(a0.y, a1.y), std::max(b0.y, b1.y)) + eps;
-  }
-  if (a_h && b_v) {
-    const double hx0 = std::min(a0.x, a1.x);
-    const double hx1 = std::max(a0.x, a1.x);
-    const double hy = 0.5 * (a0.y + a1.y);
-    const double vx = 0.5 * (b0.x + b1.x);
-    const double vy0 = std::min(b0.y, b1.y);
-    const double vy1 = std::max(b0.y, b1.y);
-    return vx >= hx0 - eps && vx <= hx1 + eps && hy >= vy0 - eps &&
-           hy <= vy1 + eps;
-  }
-  if (a_v && b_h) {
-    return OrthoSegmentsTouchOrOverlap(b0, b1, a0, a1, eps);
-  }
-  return false;
-}
-
-bool OrthoSegmentsCollinearOverlap(Point a0, Point a1, Point b0, Point b1,
-                                   double eps = kGeomEps) {
-  const bool a_h = std::abs(a0.y - a1.y) <= eps;
-  const bool a_v = std::abs(a0.x - a1.x) <= eps;
-  const bool b_h = std::abs(b0.y - b1.y) <= eps;
-  const bool b_v = std::abs(b0.x - b1.x) <= eps;
-  if (a_h && b_h) {
-    if (std::abs(a0.y - b0.y) > eps) {
-      return false;
-    }
-    const double lo = std::max(std::min(a0.x, a1.x), std::min(b0.x, b1.x));
-    const double hi = std::min(std::max(a0.x, a1.x), std::max(b0.x, b1.x));
-    return hi > lo + eps;
-  }
-  if (a_v && b_v) {
-    if (std::abs(a0.x - b0.x) > eps) {
-      return false;
-    }
-    const double lo = std::max(std::min(a0.y, a1.y), std::min(b0.y, b1.y));
-    const double hi = std::min(std::max(a0.y, a1.y), std::max(b0.y, b1.y));
-    return hi > lo + eps;
-  }
-  return false;
-}
-
-bool CanExitBlock(Point end, Point next, Rect own, Rect buffered) {
-  return !buffered.Inside(next) &&
-         (own.Inside(end) || !Crosses(end, next, own));
-}
-
 double ComputeTerminalBuf(const SpatialGridIndex& index,
                           const std::unordered_map<Id, Rect>& rects,
                           const Conn& c, Point pin_pt, double base_buffer) {
-  double buf = base_buffer;
-  for (Id id : index.Query(Box(pin_pt, pin_pt).Pad(2.0 * base_buffer))) {
-    if (id == c.src || id == c.dst) {
-      continue;
-    }
-    const Rect r = rects.at(id);
-    if (r.Inside(pin_pt)) {
-      continue;
-    }
-    const double g = RectPointGap(r, pin_pt);
-    if (g < 2.0 * base_buffer) {
-      buf = std::min(buf, PinchedBuffer(g, base_buffer));
-    }
-  }
-  return buf;
+  return ComputeTerminalBufGeneric(
+      [&](Rect box, auto&& fn) {
+        for (Id id : index.Query(box)) {
+          if (!fn(id, rects.at(id))) {
+            return false;
+          }
+        }
+        return true;
+      },
+      c.src, c.dst, pin_pt, base_buffer);
 }
 
 bool ValidateAndSimplifyHybridRoute(
@@ -243,60 +76,17 @@ bool ValidateAndSimplifyHybridRoute(
   const double dst_buf = ComputeTerminalBuf(index, rects, c, b, obs_buf);
   const Rect aa = src_rect.Pad(src_buf);
   const Rect bb = dst_rect.Pad(dst_buf);
-
-  auto& p = *points;
-  if (!std::all_of(p.begin(), p.end(), FinitePt)) {
-    return false;
-  }
-  SimplifyOrthoPoints(&p);
-
-  if (p.size() < 2 || !(p.front() == a && p.back() == b) ||
-      !(OrthoDir(a, p[1]) & sp->dirs) ||
-      !(OrthoDir(b, p[p.size() - 2]) & dp->dirs)) {
-    return false;
-  }
-
-  for (std::size_t j = 1; j < p.size(); ++j) {
-    const Point u = p[j - 1];
-    const Point v = p[j];
-    const unsigned dir = OrthoDir(u, v);
-    if (!dir) {
-      return false;
-    }
-    if (j + 1 < p.size()) {
-      const unsigned next_dir = OrthoDir(v, p[j + 1]);
-      if (!next_dir || CoaxialOrtho(dir, next_dir)) {
-        return false;
-      }
-    }
-    for (std::size_t k = j + 2; k < p.size(); ++k) {
-      if (OrthoSegmentsTouchOrOverlap(u, v, p[k - 1], p[k])) {
-        return false;
-      }
-    }
-    for (Id id : index.Query(Box(u, v).Pad(obs_buf))) {
-      const Rect raw = rects.at(id);
-      double buf = 0.0;
-      if (id == c.src) {
-        buf = src_buf;
-      } else if (id == c.dst) {
-        buf = dst_buf;
-      } else {
-        buf = EffectiveObstacleBuffer(raw, a, b, obs_buf);
-      }
-      const Rect rect = raw.Pad(buf);
-      if (!Crosses(u, v, rect)) {
-        continue;
-      }
-      if ((id == c.src && j == 1 && CanExitBlock(u, v, src_rect, aa)) ||
-          (id == c.dst && j + 1 == p.size() &&
-           CanExitBlock(v, u, dst_rect, bb))) {
-        continue;
-      }
-      return false;
-    }
-  }
-  return true;
+  return ValidateAndSimplifyOrthoRoute(
+      [&](Rect box, auto&& fn) {
+        for (Id id : index.Query(box)) {
+          if (!fn(id, rects.at(id))) {
+            return false;
+          }
+        }
+        return true;
+      },
+      c.src, c.dst, sp->dirs, dp->dirs, src_rect, dst_rect, a, b, src_buf,
+      dst_buf, aa, bb, base_buffer, points);
 }
 
 Rect MakePaddedBox(const Rect& r, const BlockLayoutHint& h, double buf) {

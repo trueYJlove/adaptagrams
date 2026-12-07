@@ -99,6 +99,19 @@ class AsyncLocalRouter {
   void ClearConnOverrideStateLocked(Id cid);
   void EnqueuePendingConnLocked(Id cid);
   void PushSetRouteOpLocked(Id cid, Route route, bool is_tight = false);
+  void ApplyPinAndMoveBatchToModel(
+      const std::vector<std::pair<Id, Rect>>& moves,
+      const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
+      std::vector<std::pair<Id, Rect>>* rect_after_pins_out,
+      std::vector<std::pair<Id, std::vector<Pin>>>* live_pin_updates_out,
+      std::vector<std::pair<Id, Rect>>* live_moves_out,
+      std::vector<Id>* removed_conns_out);
+  void CommitBatchOpsLocked(
+      std::vector<std::pair<Id, Rect>>& rect_after_pins,
+      std::vector<std::pair<Id, std::vector<Pin>>>& live_pin_updates,
+      std::vector<std::pair<Id, Rect>>& live_moves,
+      const std::vector<Id>& removed_conns,
+      const std::set<Id>& extra_dirty);
 
   LocalOrthogonalRouter model_;
   std::mutex mutex_;

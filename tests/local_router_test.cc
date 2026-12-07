@@ -16,6 +16,7 @@
 
 #include "../src/busbar_sld_layout.h"
 #include "../src/channel_nudger.h"
+#include "../src/electrical_placement_solvers.h"
 #include "localroute/async_local_router.h"
 #include "localroute/electrical_layout.h"
 #include "localroute/layered_layout.h"
@@ -12855,6 +12856,27 @@ void TestElectricalTrackBSubstationChainAndPinCollinearSnap() {
     CHECK(pins7.size() == 2);
     CHECK(pins7[0].dirs == pins7[1].dirs);
 
+    // 1b. 150x110 2-pin box 8 (allow_port_side_reassign=false) must keep its
+    // 150x110 size unrotated and remain a hub (not contracted/distorted).
+    const Rect& r8 = rmap.at(8);
+    CHECK(std::abs((r8.r - r8.l) - 150.0) < 1e-6);
+    CHECK(std::abs((r8.b - r8.t) - 110.0) < 1e-6);
+    for (const auto& kv : res.block_quarter_turns) {
+      CHECK(kv.first != 8);
+    }
+    for (const auto& kv : res.block_flipped_states) {
+      CHECK(kv.first != 8);
+    }
+    std::size_t edges_to_8 = 0;
+    for (const auto& rkv : res.layered_routes) {
+      const Conn& c = conns.at(rkv.first);
+      if (c.src == 8 || c.dst == 8) {
+        CHECK(rkv.second.size() >= 2);
+        ++edges_to_8;
+      }
+    }
+    CHECK(edges_to_8 == 2);
+
     // 2. Hub 6 (allow_port_side_reassign=true) must NOT be rotated by
     // OptimizePhysicalOrientations, and block_updated_pins has unique block IDs.
     for (const auto& kv : res.block_quarter_turns) {
@@ -12920,6 +12942,42 @@ void TestElectricalTrackBSubstationChainAndPinCollinearSnap() {
     for (const auto& kv : res.layered_routes) routes_by_id[kv.first] = kv.second;
     CHECK(routes_by_id.at(1).size() == 3);  // 1-bend L
     CHECK(routes_by_id.at(2).size() == 2);  // 0-bend straight
+  }
+
+  // Part C: Non-finite / oversized / inverted locked obstacle rects must be
+  // guarded safely without SpatialGrid exceptions.
+  {
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, EdgeLayoutHint> eh;
+    blocks[1] = {1, {0.0, 45.0, 150.0, 155.0}, {{100, 1.0, 0.5, kRight}}};
+    blocks[2] = {2, {400.0, 45.0, 550.0, 155.0}, {{100, 0.0, 0.5, kLeft}}};
+    blocks[3] = {3,
+                 {200.0, 130.0, 256.0, 146.0},
+                 {{100, 0.0, 0.5, kLeft}, {101, 1.0, 0.5, kRight}}};
+    // Locked block with huge coordinate (> 5e7) should be filtered safely.
+    blocks[4] = {4, {1e9, 1e9, 1e9 + 50.0, 1e9 + 50.0}, {}};
+    for (Id id = 1; id <= 4; ++id) {
+      BlockLayoutHint lh;
+      lh.is_physical = true;
+      lh.physical_domain = LayoutPhysicalDomain::kElectrical;
+      lh.locked = (id == 4);
+      lh.orientation_locked = true;
+      hints[id] = lh;
+    }
+    conns[1] = {1, 1, 100, 3, 100};
+    conns[2] = {2, 3, 101, 2, 100};
+    eh[1] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    eh[2] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+
+    LayoutConfig cfg;
+    cfg.enable_electrical_layout = true;
+    cfg.enable_busbar_sld_layout = false;
+    cfg.auto_rotate_physical_components = false;
+    const LayoutResult res =
+        ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
+    CHECK(res.fallback_route_conns.empty());
   }
 }
 
@@ -13015,6 +13073,35 @@ void TestElectricalTwoPinSameSideStaggerNoCollinearOverlap() {
               1e-3;
       CHECK(!collinear_overlap);
     }
+  }
+
+  // Positive check: two edges belonging to the SAME equipotential net (sharing
+  // terminal 20.100) are allowed to share collinear trunk segments without being
+  // rejected by AcceptedOrthoWireIndex.
+  {
+    std::unordered_map<Id, Block> net_blocks;
+    std::unordered_map<Id, Conn> net_conns;
+    std::unordered_map<Id, BlockLayoutHint> net_hints;
+    std::unordered_map<Id, EdgeLayoutHint> net_eh;
+    net_blocks[20] = {20, {0.0, 40.0, 120.0, 120.0}, {{100, 1.0, 0.5, kRight}}};
+    net_blocks[21] = {21, {240.0, 40.0, 360.0, 120.0}, {{100, 0.0, 0.5, kLeft}}};
+    net_blocks[22] = {22, {240.0, 180.0, 360.0, 260.0}, {{100, 0.0, 0.5, kLeft}}};
+    for (Id id : {Id{20}, Id{21}, Id{22}}) {
+      BlockLayoutHint lh;
+      lh.is_physical = true;
+      lh.physical_domain = LayoutPhysicalDomain::kElectrical;
+      lh.locked = true;
+      lh.orientation_locked = true;
+      net_hints[id] = lh;
+    }
+    net_conns[1] = {1, 20, 100, 21, 100};
+    net_conns[2] = {2, 20, 100, 22, 100};
+    net_eh[1] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    net_eh[2] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    const LayoutResult net_res =
+        ComputeElectricalLayout(net_blocks, net_conns, net_hints, cfg, net_eh);
+    CHECK(net_res.fallback_route_conns.empty());
+    CHECK(net_res.layered_routes.size() == 2);
   }
 }
 

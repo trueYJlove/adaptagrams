@@ -32,7 +32,7 @@ include/localroute/
 └── electrical_layout.h        # 电气无向图 / 混合域自动排版调度器（ComputeAutoLayout）、HVW-RSMT 与 TransformPhysicalBlockPins 接口
 
 src/
-├── geometry_utils.h             # 内部共享几何基元与窄缝缓冲工具（RectPointGap / FrontGap / PinchedBuffer / EffectiveObstacleBuffer / StubAwareObstacleBuffer / kMinStubObstacleClearance / PinPosition / OrthoDir / Crosses）
+├── geometry_utils.h             # 内部共享几何/引脚原语、窄缝缓冲与模板化路由校验工具（OrderedDoubleLess / FinitePt / FiniteRect / FindPinPtr / PrimaryPinDir / SnapVal / SimplifyOrthoPoints / RouteBounds / ComputeTerminalBufGeneric / ValidateAndSimplifyOrthoRoute 等）
 ├── lazy_hanan_a_star_solver.cc  # 默认求解器：非均匀正交网格 + 二维阻塞位图 + 三阶段正交 A*
 ├── local_orthogonal_router.cc   # 同步路由器实现、退化前置检查与 SVG 调试导出
 ├── channel_nudger.h / .cc       # 轻量局部通道分轨（按 NetKey 等距无交叉分轨）
@@ -42,7 +42,7 @@ src/
 ├── layered_layering.cc          # 延迟感知 FAS、保守反馈链自动翻转、Network Simplex / 右推分层与共享虚节点
 ├── layered_placement.cc         # 北南端口代理、超边去交叉、2020 勘误迭代 BK 对齐与两级固定障碍消重叠
 ├── layered_channel_router.cc    # O(E log E) 走廊超边分轨器、穿层水平直通轨与高扇出外围总线布线
-├── electrical_placement_solvers.h / .cc # 电气与 SLD 共享几何求解器（PAVA 1D-VPSC、统一扫描线最小重叠轴 2D-VPSC、去二次弓形 PivotMDS 与带约束 Stress Majorization）
+├── electrical_placement_solvers.h / .cc # 电气与 SLD 共享几何求解器（PAVA 1D-VPSC、统一扫描线最小重叠轴 2D-VPSC、标签扩展矩形/重居中/2D 货架装箱公共原语、去二次弓形 PivotMDS 与带约束 Stress Majorization）
 ├── electrical_layout_internal.h # 电气排版内部共享结构体、常量与净空布线子模块声明
 ├── electrical_layout.cc         # LayoutDispatcher、Track A 梯形骨架、Track B Sparse Pivot Stress（含抽离的二度链收缩-展开辅助函数与纵横比均衡）、多端口/大框变电站象限重分配、8 态朝向优化与后置局部引脚共线对齐（AlignLocalPinCorridors）
 ├── electrical_net_routing.cc    # 等势网并查集、Rail 识别剥离、HVW-RSMT、错位 3 路 T 节点、三相并行线束、2-pin 同侧阶梯错轨防共线重叠（RouteTwoPinPhysicalEdges）与 FlatRectGrid 校验回退

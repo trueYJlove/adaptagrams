@@ -48,10 +48,8 @@ std::vector<Point> Elbow(Point a, Point b, bool horizontal) {
 }
 
 const Pin& FindPin(const Block& b, Id id) {
-  for (const auto& p : b.pins) {
-    if (p.id == id) {
-      return p;
-    }
+  if (const Pin* p = FindPinPtr(b, id)) {
+    return *p;
   }
   throw std::invalid_argument("unknown pin");
 }
@@ -76,58 +74,8 @@ std::set<Id> ValidatePins(const std::vector<Pin>& pins) {
   return seen;
 }
 
-bool CanExit(Point end, Point next, Rect own, Rect buffered) {
-  return !buffered.Inside(next) &&
-         (own.Inside(end) || !Crosses(end, next, own));
-}
-
-bool FinitePoint(Point p) {
-  return std::isfinite(p.x) && std::isfinite(p.y) &&
-         std::max(std::abs(p.x), std::abs(p.y)) <= 5e7;
-}
-
-unsigned PrimaryDir(unsigned dirs) {
-  if (dirs & kRight) {
-    return kRight;
-  }
-  if (dirs & kLeft) {
-    return kLeft;
-  }
-  if (dirs & kDown) {
-    return kDown;
-  }
-  return kUp;
-}
-
-bool CoaxialOrthoDirs(unsigned d1, unsigned d2) {
-  if (d1 == 0 || d2 == 0) {
-    return false;
-  }
-  return ((d1 & (kLeft | kRight)) && (d2 & (kLeft | kRight))) ||
-         ((d1 & (kUp | kDown)) && (d2 & (kUp | kDown)));
-}
-
-void SimplifyCoaxialOrtho(std::vector<Point>* pts) {
-  auto& p = *pts;
-  size_t count = 0;
-  for (const Point v : p) {
-    if (count >= 1 && v == p[count - 1]) {
-      continue;
-    }
-    while (count >= 2 && CoaxialOrthoDirs(OrthoDir(p[count - 2], p[count - 1]),
-                                          OrthoDir(p[count - 1], v))) {
-      --count;
-    }
-    if (count >= 1 && v == p[count - 1]) {
-      continue;
-    }
-    p[count++] = v;
-  }
-  p.resize(count);
-}
-
 std::vector<Point> SimplifyOrtho(std::vector<Point> pts) {
-  SimplifyCoaxialOrtho(&pts);
+  SimplifyOrthoPoints(&pts);
   return pts;
 }
 
@@ -136,8 +84,8 @@ std::vector<Point> CompactFallback(Point a, Point b, const Pin& sp,
   if (a == b) {
     return {a, b};
   }
-  const unsigned sd = PrimaryDir(sp.dirs);
-  const unsigned dd = PrimaryDir(dp.dirs);
+  const unsigned sd = PrimaryPinDir(sp.dirs);
+  const unsigned dd = PrimaryPinDir(dp.dirs);
   if (a.x == b.x || a.y == b.y) {
     return {a, b};
   }
@@ -155,21 +103,16 @@ std::vector<Point> CompactFallback(Point a, Point b, const Pin& sp,
 double ComputeTerminalBufferFromIndex(
     const SpatialGridIndex& index, const std::unordered_map<Id, Block>& blocks,
     const Conn& c, Point pin_pt, double base_buffer) {
-  double buf = base_buffer;
-  for (Id id : index.Query(Box(pin_pt, pin_pt).Pad(2.0 * base_buffer))) {
-    if (id == c.src || id == c.dst) {
-      continue;
-    }
-    const Rect r = blocks.at(id).rect;
-    if (r.Inside(pin_pt)) {
-      continue;
-    }
-    const double g = RectPointGap(r, pin_pt);
-    if (g < 2.0 * base_buffer) {
-      buf = std::min(buf, PinchedBuffer(g, base_buffer));
-    }
-  }
-  return buf;
+  return ComputeTerminalBufGeneric(
+      [&](Rect box, auto&& fn) {
+        for (Id id : index.Query(box)) {
+          if (!fn(id, blocks.at(id).rect)) {
+            return false;
+          }
+        }
+        return true;
+      },
+      c.src, c.dst, pin_pt, base_buffer);
 }
 
 std::vector<Point> MakeOuterLoopFallback(Point a, Point b, const Block& src,
@@ -178,40 +121,26 @@ std::vector<Point> MakeOuterLoopFallback(Point a, Point b, const Block& src,
   if (a == b) {
     return {a, b};
   }
-  const unsigned sd = PrimaryDir(sp.dirs);
-  const unsigned dd = PrimaryDir(dp.dirs);
+  const unsigned sd = PrimaryPinDir(sp.dirs);
+  const unsigned dd = PrimaryPinDir(dp.dirs);
 
   // Close/flush forward-facing aligned terminals connect directly in 2 points
   // when strictly collinear; sub-millipixel offsets remain strictly orthogonal.
-  if (sd == kRight && dd == kLeft && std::abs(a.y - b.y) <= 1e-3 &&
-      b.x >= a.x - 1e-6) {
-    if (a.y == b.y) {
-      return {a, b};
-    }
+  const bool flush_h =
+      std::abs(a.y - b.y) <= 1e-3 &&
+      ((sd == kRight && dd == kLeft && b.x >= a.x - 1e-6) ||
+       (sd == kLeft && dd == kRight && b.x <= a.x + 1e-6));
+  if (flush_h) {
+    if (a.y == b.y) return {a, b};
     const double mid_x = 0.5 * (a.x + b.x);
     return {a, {mid_x, a.y}, {mid_x, b.y}, b};
   }
-  if (sd == kLeft && dd == kRight && std::abs(a.y - b.y) <= 1e-3 &&
-      b.x <= a.x + 1e-6) {
-    if (a.y == b.y) {
-      return {a, b};
-    }
-    const double mid_x = 0.5 * (a.x + b.x);
-    return {a, {mid_x, a.y}, {mid_x, b.y}, b};
-  }
-  if (sd == kDown && dd == kUp && std::abs(a.x - b.x) <= 1e-3 &&
-      b.y >= a.y - 1e-6) {
-    if (a.x == b.x) {
-      return {a, b};
-    }
-    const double mid_y = 0.5 * (a.y + b.y);
-    return {a, {a.x, mid_y}, {b.x, mid_y}, b};
-  }
-  if (sd == kUp && dd == kDown && std::abs(a.x - b.x) <= 1e-3 &&
-      b.y <= a.y + 1e-6) {
-    if (a.x == b.x) {
-      return {a, b};
-    }
+  const bool flush_v =
+      std::abs(a.x - b.x) <= 1e-3 &&
+      ((sd == kDown && dd == kUp && b.y >= a.y - 1e-6) ||
+       (sd == kUp && dd == kDown && b.y <= a.y + 1e-6));
+  if (flush_v) {
+    if (a.x == b.x) return {a, b};
     const double mid_y = 0.5 * (a.y + b.y);
     return {a, {a.x, mid_y}, {b.x, mid_y}, b};
   }
@@ -269,34 +198,13 @@ std::vector<Point> MakeOuterLoopFallback(Point a, Point b, const Block& src,
   return SimplifyOrtho({a, {a.x, y_out}, {x_in, y_out}, {x_in, b.y}, b});
 }
 
-bool SegmentsCollinearOverlap(Point a0, Point a1, Point b0, Point b1,
-                              double match_eps) {
-  if (std::abs(a0.y - a1.y) <= 1e-6 && std::abs(b0.y - b1.y) <= 1e-6) {
-    if (std::abs(a0.y - b0.y) > match_eps) {
-      return false;
-    }
-    const double ov0 = std::max(std::min(a0.x, a1.x), std::min(b0.x, b1.x));
-    const double ov1 = std::min(std::max(a0.x, a1.x), std::max(b0.x, b1.x));
-    return ov1 - ov0 > 1e-3;
-  }
-  if (std::abs(a0.x - a1.x) <= 1e-6 && std::abs(b0.x - b1.x) <= 1e-6) {
-    if (std::abs(a0.x - b0.x) > match_eps) {
-      return false;
-    }
-    const double ov0 = std::max(std::min(a0.y, a1.y), std::min(b0.y, b1.y));
-    const double ov1 = std::min(std::max(a0.y, a1.y), std::max(b0.y, b1.y));
-    return ov1 - ov0 > 1e-3;
-  }
-  return false;
-}
-
 bool RouteOverlapsOccupied(const std::vector<Point>& pts,
                            const std::vector<OccupiedSegment>& occupied,
                            double match_eps) {
   for (std::size_t j = 1; j < pts.size(); ++j) {
     for (const auto& occ : occupied) {
-      if (SegmentsCollinearOverlap(pts[j - 1], pts[j], occ.u, occ.v,
-                                   match_eps)) {
+      if (OrthoSegmentsCollinearOverlap(pts[j - 1], pts[j], occ.u, occ.v,
+                                        match_eps, 1e-3)) {
         return true;
       }
     }
@@ -689,10 +597,10 @@ bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
   const Rect bb = dst.rect.Pad(dst_buf);
 
   auto& p = *points;
-  if (!std::all_of(p.begin(), p.end(), FinitePoint)) {
+  if (!std::all_of(p.begin(), p.end(), FinitePt)) {
     return false;
   }
-  SimplifyCoaxialOrtho(&p);
+  SimplifyOrthoPoints(&p);
 
   if (p.size() < 2 || !(p.front() == a && p.back() == b) ||
       !(OrthoDir(a, p[1]) & sp.dirs) ||
@@ -727,8 +635,9 @@ bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
       if (!Crosses(u, v, rect)) {
         continue;
       }
-      if ((id == c.src && j == 1 && CanExit(u, v, src.rect, aa)) ||
-          (id == c.dst && j + 1 == p.size() && CanExit(v, u, dst.rect, bb))) {
+      if ((id == c.src && j == 1 && CanExitBlock(u, v, src.rect, aa)) ||
+          (id == c.dst && j + 1 == p.size() &&
+           CanExitBlock(v, u, dst.rect, bb))) {
         continue;
       }
       return false;
@@ -816,8 +725,9 @@ bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
       if (!Crosses(u, v, rect)) {
         continue;
       }
-      if ((id == c.src && j == 1 && CanExit(u, v, src.rect, aa)) ||
-          (id == c.dst && j + 1 == p.size() && CanExit(v, u, dst.rect, bb))) {
+      if ((id == c.src && j == 1 && CanExitBlock(u, v, src.rect, aa)) ||
+          (id == c.dst && j + 1 == p.size() &&
+           CanExitBlock(v, u, dst.rect, bb))) {
         continue;
       }
       return false;
@@ -937,13 +847,13 @@ Route LocalOrthogonalRouter::SolveOne(
       }
       return false;
     };
-    if (!std::all_of(p.begin(), p.end(), FinitePoint)) {
+    if (!std::all_of(p.begin(), p.end(), FinitePt)) {
       return invalid();
     }
     // Merge redundant collinear points and 180-degree fold-backs before
     // checking the terminal exits.
     if (method != RouteMethod::kNative) {
-      SimplifyCoaxialOrtho(&p);
+      SimplifyOrthoPoints(&p);
     } else {
       p.erase(std::unique(p.begin(), p.end()), p.end());
     }
@@ -978,8 +888,9 @@ Route LocalOrthogonalRouter::SolveOne(
         if (!Crosses(u, v, rect)) {
           continue;
         }
-        if ((id == c.src && j == 1 && CanExit(u, v, src.rect, aa)) ||
-            (id == c.dst && j + 1 == p.size() && CanExit(v, u, dst.rect, bb))) {
+        if ((id == c.src && j == 1 && CanExitBlock(u, v, src.rect, aa)) ||
+            (id == c.dst && j + 1 == p.size() &&
+             CanExitBlock(v, u, dst.rect, bb))) {
           continue;
         }
         if (method != RouteMethod::kNative) {

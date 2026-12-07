@@ -32,6 +32,42 @@ using layered_detail::SegEdge;
 using layered_detail::SubEdge;
 using layered_detail::SubNode;
 
+SubNode MakeBlockSubNode(Id bid, double width, double height,
+                         const BlockLayoutHint& h, bool has_self_loop) {
+  SubNode sn;
+  sn.orig_id = bid;
+  sn.width = width;
+  sn.height = height;
+  sn.pin_to_left_boundary = h.pin_to_left_boundary;
+  sn.pin_to_right_boundary = h.pin_to_right_boundary;
+  sn.is_flipped = h.is_flipped;
+  sn.has_self_loop = has_self_loop;
+  sn.is_state_or_delay = h.is_state_or_delay;
+  sn.allow_auto_flip = h.allow_auto_flip;
+  sn.is_supernode = false;
+  sn.has_orig_pos = h.has_orig_pos;
+  sn.orig_center_y = h.orig_center_y;
+  sn.min_content_width = h.min_content_width;
+  sn.label_top_pad = h.label_top_pad;
+  sn.label_bottom_pad = h.label_bottom_pad;
+  sn.label_left_pad = h.label_left_pad;
+  sn.label_right_pad = h.label_right_pad;
+  return sn;
+}
+
+SubNode MakeAreaSubNode(Id aid, double rel_w, double rel_h, bool has_orig_pos,
+                        double orig_center_y) {
+  SubNode sn;
+  sn.orig_id = aid;
+  sn.width = rel_w;
+  sn.height = rel_h;
+  sn.allow_auto_flip = false;
+  sn.is_supernode = true;
+  sn.has_orig_pos = has_orig_pos;
+  sn.orig_center_y = orig_center_y;
+  return sn;
+}
+
 struct SubLayoutOutput {
   bool skipped_due_to_budget = false;
   std::vector<Rect> node_rects;
@@ -49,13 +85,6 @@ struct SubLayoutOutput {
   double bbox_r = 0.0;
   double bbox_b = 0.0;
 };
-
-double SnapValue(double v, double step) {
-  if (!(step > 0.0 && std::isfinite(step))) {
-    return v;
-  }
-  return std::round(v / step) * step;
-}
 
 double ClampVal(double v, double lo, double hi) {
   return std::max(lo, std::min(v, hi));
@@ -359,7 +388,7 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
             max_label_w;
         gap = std::max(max_col_gap, compact_needed);
       }
-      col_x[l + 1] = SnapValue(col_x[l] + col_w[l] + gap, cfg.grid_snap);
+      col_x[l + 1] = SnapVal(col_x[l] + col_w[l] + gap, cfg.grid_snap);
     }
 
     for (std::size_t l = 0; l < num_layers; ++l) {
@@ -571,11 +600,11 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
       if (use_2d_pack && row_x > 0.0 &&
           row_x + bc.width > target_row_w * 1.12) {
         row_x = 0.0;
-        cursor_y = SnapValue(cursor_y + row_h + comp_gap, cfg.grid_snap);
+        cursor_y = SnapVal(cursor_y + row_h + comp_gap, cfg.grid_snap);
         row_h = 0.0;
       }
-      const double dx = use_2d_pack ? SnapValue(row_x, cfg.grid_snap) : 0.0;
-      const double dy = SnapValue(cursor_y, cfg.grid_snap);
+      const double dx = use_2d_pack ? SnapVal(row_x, cfg.grid_snap) : 0.0;
+      const double dy = SnapVal(cursor_y, cfg.grid_snap);
       for (const auto& lr : bc.local_rects) {
         out.node_rects[lr.first] = {lr.second.l + dx, lr.second.t + dy,
                                     lr.second.r + dx, lr.second.b + dy};
@@ -594,11 +623,11 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
         row_x = dx + bc.width + comp_gap;
         row_h = std::max(row_h, bc.height);
       } else {
-        cursor_y = SnapValue(dy + bc.height + comp_gap, cfg.grid_snap);
+        cursor_y = SnapVal(dy + bc.height + comp_gap, cfg.grid_snap);
       }
     }
     if (use_2d_pack && row_h > 0.0) {
-      cursor_y = SnapValue(cursor_y + row_h + comp_gap, cfg.grid_snap);
+      cursor_y = SnapVal(cursor_y + row_h + comp_gap, cfg.grid_snap);
     }
   }
 
@@ -613,7 +642,7 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
     for (std::size_t idx = 0; idx < k; ++idx) {
       if (idx > 0 && idx % cols == 0) {
         row_x = 0.0;
-        row_y = SnapValue(row_y + row_max_h + row_gap, cfg.grid_snap);
+        row_y = SnapVal(row_y + row_max_h + row_gap, cfg.grid_snap);
         row_max_h = 0.0;
       }
       const std::size_t sub_idx = isolated_nodes[idx];
@@ -1151,46 +1180,23 @@ LayoutResult ComputeLayeredLayout(
         for (Id bid : inner.direct_block_ids) {
           const std::size_t lidx = snodes.size();
           descendant_block_to_local.emplace(bid, lidx);
-          const Block& blk = blocks.at(bid);
           const BlockLayoutHint h = get_hint(bid);
-          const auto sz = effective_size(blk, h);
-          SubNode sn;
-          sn.orig_id = bid;
-          sn.width = sz.first;
-          sn.height = sz.second;
-          sn.pin_to_left_boundary = h.pin_to_left_boundary;
-          sn.pin_to_right_boundary = h.pin_to_right_boundary;
-          sn.is_flipped = h.is_flipped;
-          sn.has_self_loop = has_self_loop[bid];
-          sn.is_state_or_delay = h.is_state_or_delay;
-          sn.allow_auto_flip = h.allow_auto_flip;
-          sn.is_supernode = false;
-          sn.has_orig_pos = h.has_orig_pos;
-          sn.orig_center_y = h.orig_center_y;
-          sn.min_content_width = h.min_content_width;
-          sn.label_top_pad = h.label_top_pad;
-          sn.label_bottom_pad = h.label_bottom_pad;
-          sn.label_left_pad = h.label_left_pad;
-          sn.label_right_pad = h.label_right_pad;
+          const auto sz = effective_size(blocks.at(bid), h);
+          const SubNode sn =
+              MakeBlockSubNode(bid, sz.first, sz.second, h, has_self_loop[bid]);
           snodes.push_back(sn);
           is_child_area_node.push_back(false);
-          if (h.has_orig_pos) {
-            orig_y_sum += h.orig_center_y;
+          if (sn.has_orig_pos) {
+            orig_y_sum += sn.orig_center_y;
             ++orig_y_cnt;
           }
         }
         for (Id cid : inner.child_area_ids) {
           const std::size_t lidx = snodes.size();
           const InnerAreaLayout& ch = inner_layouts.at(cid);
-          SubNode sn;
-          sn.orig_id = cid;
-          sn.width = ch.rel_area_box.r;
-          sn.height = ch.rel_area_box.b;
-          sn.allow_auto_flip = false;
-          sn.is_supernode = true;
-          sn.has_orig_pos = ch.has_orig_pos;
-          sn.orig_center_y = ch.orig_center_y;
-          snodes.push_back(sn);
+          snodes.push_back(MakeAreaSubNode(cid, ch.rel_area_box.r,
+                                           ch.rel_area_box.b, ch.has_orig_pos,
+                                           ch.orig_center_y));
           is_child_area_node.push_back(true);
           if (ch.has_orig_pos) {
             orig_y_sum += ch.orig_center_y;
@@ -1226,7 +1232,7 @@ LayoutResult ComputeLayeredLayout(
             const auto& ch = inner_layouts.at(ch_aid);
             const Rect& r = ch.leaf_rel_rects.at(cc.src);
             const double py = r.t + sy * (r.b - r.t);
-            sy = ClampVal(py / std::max(1.0, ch.rel_area_box.b), 0.0, 1.0);
+            sy = std::clamp(py / std::max(1.0, ch.rel_area_box.b), 0.0, 1.0);
           }
           double dy = cc.dst_pin_y;
           if (is_child_area_node[dit->second]) {
@@ -1236,7 +1242,7 @@ LayoutResult ComputeLayeredLayout(
             const auto& ch = inner_layouts.at(ch_aid);
             const Rect& r = ch.leaf_rel_rects.at(cc.dst);
             const double py = r.t + dy * (r.b - r.t);
-            dy = ClampVal(py / std::max(1.0, ch.rel_area_box.b), 0.0, 1.0);
+            dy = std::clamp(py / std::max(1.0, ch.rel_area_box.b), 0.0, 1.0);
           }
           sedges.push_back({cc.id, sit->second, dit->second, cc.sp, cc.dp,
                             cc.src_pin_x, cc.dst_pin_x, sy, dy, cc.src_dirs,
@@ -1333,15 +1339,10 @@ LayoutResult ComputeLayeredLayout(
       const auto& inner = inner_layouts.at(aid);
       const std::size_t tidx = top_nodes.size();
       top_map.push_back({true, aid});
-      SubNode sn;
-      sn.orig_id = aid;
-      sn.width = inner.rel_area_box.r;
-      sn.height = inner.rel_area_box.b;
-      sn.allow_auto_flip = false;
-      sn.is_supernode = true;
-      sn.has_orig_pos = inner.has_orig_pos;
-      sn.orig_center_y = inner.orig_center_y;
-      top_nodes.push_back(sn);
+      top_nodes.push_back(MakeAreaSubNode(aid, inner.rel_area_box.r,
+                                          inner.rel_area_box.b,
+                                          inner.has_orig_pos,
+                                          inner.orig_center_y));
       for (const auto& lkv : inner.leaf_rel_rects) {
         block_to_top.emplace(lkv.first, tidx);
       }
@@ -1355,25 +1356,8 @@ LayoutResult ComputeLayeredLayout(
       top_map.push_back({false, bid});
       const Block& blk = blocks.at(bid);
       const auto sz = effective_size(blk, h);
-      SubNode sn;
-      sn.orig_id = bid;
-      sn.width = sz.first;
-      sn.height = sz.second;
-      sn.pin_to_left_boundary = h.pin_to_left_boundary;
-      sn.pin_to_right_boundary = h.pin_to_right_boundary;
-      sn.is_flipped = h.is_flipped;
-      sn.has_self_loop = has_self_loop[bid];
-      sn.is_state_or_delay = h.is_state_or_delay;
-      sn.allow_auto_flip = h.allow_auto_flip;
-      sn.is_supernode = false;
-      sn.has_orig_pos = h.has_orig_pos;
-      sn.orig_center_y = h.orig_center_y;
-      sn.min_content_width = h.min_content_width;
-      sn.label_top_pad = h.label_top_pad;
-      sn.label_bottom_pad = h.label_bottom_pad;
-      sn.label_left_pad = h.label_left_pad;
-      sn.label_right_pad = h.label_right_pad;
-      top_nodes.push_back(sn);
+      top_nodes.push_back(
+          MakeBlockSubNode(bid, sz.first, sz.second, h, has_self_loop[bid]));
       block_to_top.emplace(bid, tidx);
     }
 
@@ -1475,28 +1459,10 @@ LayoutResult ComputeLayeredLayout(
     for (std::size_t i = 0; i < movable_ids.size(); ++i) {
       const Id bid = movable_ids[i];
       id_to_idx.emplace(bid, i);
-      const Block& blk = blocks.at(bid);
       const BlockLayoutHint h = get_hint(bid);
-      const auto sz = effective_size(blk, h);
-      SubNode sn;
-      sn.orig_id = bid;
-      sn.width = sz.first;
-      sn.height = sz.second;
-      sn.pin_to_left_boundary = h.pin_to_left_boundary;
-      sn.pin_to_right_boundary = h.pin_to_right_boundary;
-      sn.is_flipped = h.is_flipped;
-      sn.has_self_loop = has_self_loop[bid];
-      sn.is_state_or_delay = h.is_state_or_delay;
-      sn.allow_auto_flip = h.allow_auto_flip;
-      sn.is_supernode = false;
-      sn.has_orig_pos = h.has_orig_pos;
-      sn.orig_center_y = h.orig_center_y;
-      sn.min_content_width = h.min_content_width;
-      sn.label_top_pad = h.label_top_pad;
-      sn.label_bottom_pad = h.label_bottom_pad;
-      sn.label_left_pad = h.label_left_pad;
-      sn.label_right_pad = h.label_right_pad;
-      snodes.push_back(sn);
+      const auto sz = effective_size(blocks.at(bid), h);
+      snodes.push_back(
+          MakeBlockSubNode(bid, sz.first, sz.second, h, has_self_loop[bid]));
     }
     std::vector<SubEdge> sedges;
     sedges.reserve(clean_conns.size());
@@ -1597,9 +1563,9 @@ LayoutResult ComputeLayeredLayout(
     for (auto& kv : placed_blocks) {
       const double w = kv.second.r - kv.second.l;
       const double h = kv.second.b - kv.second.t;
-      const double nl = SnapValue(kv.second.l, cfg.grid_snap);
+      const double nl = SnapVal(kv.second.l, cfg.grid_snap);
       const double nt =
-          preserve_exact_y ? kv.second.t : SnapValue(kv.second.t, cfg.grid_snap);
+          preserve_exact_y ? kv.second.t : SnapVal(kv.second.t, cfg.grid_snap);
       kv.second = {nl, nt, nl + w, nt + h};
     }
     recompute_placed_areas();
@@ -1626,8 +1592,8 @@ LayoutResult ComputeLayeredLayout(
     const double orig_cy = (orig_bbox.t + orig_bbox.b) * 0.5;
     const double new_cx = (new_bbox.l + new_bbox.r) * 0.5;
     const double new_cy = (new_bbox.t + new_bbox.b) * 0.5;
-    const double shift_x = SnapValue(orig_cx - new_cx, cfg.grid_snap);
-    const double shift_y = SnapValue(orig_cy - new_cy, cfg.grid_snap);
+    const double shift_x = SnapVal(orig_cx - new_cx, cfg.grid_snap);
+    const double shift_y = SnapVal(orig_cy - new_cy, cfg.grid_snap);
     total_shift_x += shift_x;
     total_shift_y += shift_y;
     for (auto& kv : placed_blocks) {

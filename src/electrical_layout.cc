@@ -954,35 +954,8 @@ bool TryPlaceLadderTrackA(
 
   RemoveOverlapsVpsc2D(&placed, hints, cfg, true);
 
-  Rect new_bbox{};
-  bool has_new_bbox = false;
-  for (const auto& kv : placed) {
-    if (!has_new_bbox) {
-      new_bbox = kv.second;
-      has_new_bbox = true;
-    } else {
-      new_bbox.l = std::min(new_bbox.l, kv.second.l);
-      new_bbox.t = std::min(new_bbox.t, kv.second.t);
-      new_bbox.r = std::max(new_bbox.r, kv.second.r);
-      new_bbox.b = std::max(new_bbox.b, kv.second.b);
-    }
-  }
-  if (has_orig_bbox && has_new_bbox) {
-    const double dx = SnapVal(
-        0.5 * (orig_bbox.l + orig_bbox.r) - 0.5 * (new_bbox.l + new_bbox.r),
-        cfg.grid_snap);
-    const double dy = SnapVal(
-        0.5 * (orig_bbox.t + orig_bbox.b) - 0.5 * (new_bbox.t + new_bbox.b),
-        cfg.grid_snap);
-    if (std::isfinite(dx) && std::isfinite(dy)) {
-      for (auto& kv : placed) {
-        kv.second.l += dx;
-        kv.second.r += dx;
-        kv.second.t += dy;
-        kv.second.b += dy;
-      }
-    }
-  }
+  electrical_detail::RecenterPlacedBlocks(&placed, orig_bbox, has_orig_bbox,
+                                          cfg.grid_snap);
 
   if (!locked_rects.empty()) {
     (void)ResolvePartialLayoutAgainstFixedObstacles(&placed, nullptr,
@@ -1844,13 +1817,8 @@ void PlaceSparsePivotStressTrackB(
   const double shelf_max_w =
       std::max(400.0, std::sqrt(std::max(1.0, total_area) * target_ratio));
 
-  double shelf_x = 0.0;
-  double shelf_y = 0.0;
-  double row_max_h = 0.0;
-  double main_max_w = 0.0;
   std::vector<std::pair<Id, Rect>> placed;
   placed.reserve(n);
-
   auto place_comp_at = [&](const CompBox& cb, double dst_x, double dst_y) {
     const double off_x = dst_x - cb.l;
     const double off_y = dst_y - cb.t;
@@ -1871,19 +1839,20 @@ void PlaceSparsePivotStressTrackB(
     }
   };
 
+  std::vector<electrical_detail::ShelfBox2D> main_shelf_boxes;
+  main_shelf_boxes.reserve(main_comps.size());
   for (std::size_t ci : main_comps) {
-    const CompBox& cb = cboxes[ci];
-    if (shelf_x > 0.0 && shelf_x + cb.w > shelf_max_w) {
-      shelf_x = 0.0;
-      shelf_y += row_max_h + comp_gap;
-      row_max_h = 0.0;
-    }
-    place_comp_at(cb, shelf_x, shelf_y);
-    shelf_x += cb.w + comp_gap;
-    main_max_w = std::max(main_max_w, shelf_x - comp_gap);
-    row_max_h = std::max(row_max_h, cb.h);
+    main_shelf_boxes.push_back({ci, cboxes[ci].w, cboxes[ci].h});
   }
-  const double main_bottom = (main_comps.empty()) ? 0.0 : (shelf_y + row_max_h);
+  std::vector<electrical_detail::ShelfPlacement2D> shelf_placements;
+  double main_max_w = 0.0;
+  double main_bottom = 0.0;
+  electrical_detail::PackComponentBoxes2DShelf(
+      main_shelf_boxes, shelf_max_w, comp_gap, /*grid_snap=*/0.0,
+      /*wrap_before_place=*/true, &shelf_placements, &main_max_w, &main_bottom);
+  for (const auto& sp : shelf_placements) {
+    place_comp_at(cboxes[sp.index], sp.x, sp.y);
+  }
 
   if (!top_rail_comps.empty()) {
     double row_w = 0.0;
@@ -1917,35 +1886,8 @@ void PlaceSparsePivotStressTrackB(
 
   RemoveOverlapsVpsc2D(&placed, hints, cfg);
 
-  Rect new_bbox{};
-  bool has_new_bbox = false;
-  for (const auto& kv : placed) {
-    if (!has_new_bbox) {
-      new_bbox = kv.second;
-      has_new_bbox = true;
-    } else {
-      new_bbox.l = std::min(new_bbox.l, kv.second.l);
-      new_bbox.t = std::min(new_bbox.t, kv.second.t);
-      new_bbox.r = std::max(new_bbox.r, kv.second.r);
-      new_bbox.b = std::max(new_bbox.b, kv.second.b);
-    }
-  }
-  if (has_orig_bbox && has_new_bbox) {
-    const double dx = SnapVal(
-        0.5 * (orig_bbox.l + orig_bbox.r) - 0.5 * (new_bbox.l + new_bbox.r),
-        cfg.grid_snap);
-    const double dy = SnapVal(
-        0.5 * (orig_bbox.t + orig_bbox.b) - 0.5 * (new_bbox.t + new_bbox.b),
-        cfg.grid_snap);
-    if (std::isfinite(dx) && std::isfinite(dy)) {
-      for (auto& kv : placed) {
-        kv.second.l += dx;
-        kv.second.r += dx;
-        kv.second.t += dy;
-        kv.second.b += dy;
-      }
-    }
-  }
+  electrical_detail::RecenterPlacedBlocks(&placed, orig_bbox, has_orig_bbox,
+                                          cfg.grid_snap);
 
   if (!locked_rects.empty()) {
     (void)ResolvePartialLayoutAgainstFixedObstacles(&placed, nullptr,
@@ -2173,50 +2115,84 @@ void AlignLocalPinCorridors(
   const double stub_dist =
       std::max({cfg.corridor_end_clearance, obs_buf + 4.0,
                 cfg.grid_snap > 0.0 ? cfg.grid_snap : 5.0});
-  const double grid_snap = cfg.grid_snap;
-  const double corr_end =
-      std::isfinite(cfg.corridor_end_clearance) ? cfg.corridor_end_clearance : 0.0;
-  const double pad_gap = std::max(
-      {2.0 * obs_buf + 4.0, corr_end + obs_buf + 4.0,
-       grid_snap > 0.0 ? 2.0 * grid_snap : 8.0, 12.0});
-  const double half_gap = 0.5 * pad_gap;
+  const double half_gap = 0.5 * electrical_detail::ComputeVpscPadGap(cfg);
 
   auto padded_rect = [&](Id bid, Rect r) -> Rect {
-    const BlockLayoutHint h = get_hint(bid);
-    const double lp =
-        std::isfinite(h.label_left_pad) ? std::max(0.0, h.label_left_pad) : 0.0;
-    const double rp =
-        std::isfinite(h.label_right_pad) ? std::max(0.0, h.label_right_pad) : 0.0;
-    const double tp =
-        std::isfinite(h.label_top_pad) ? std::max(0.0, h.label_top_pad) : 0.0;
-    const double bp =
-        std::isfinite(h.label_bottom_pad) ? std::max(0.0, h.label_bottom_pad) : 0.0;
-    return {r.l - lp - half_gap, r.t - tp - half_gap, r.r + rp + half_gap,
-            r.b + bp + half_gap};
+    return electrical_detail::MakeLabelPaddedRect(r, get_hint(bid), half_gap);
   };
 
   std::unordered_set<Id> movable_set(movable_ids.begin(), movable_ids.end());
   SpatialGridIndex grid(256.0);
+  std::unordered_map<Id, Rect> grid_boxes;
+  grid_boxes.reserve(final_rects->size() + locked_rects.size());
+  std::vector<Rect> existing_locked;
+  existing_locked.reserve(final_rects->size());
+  Id max_grid_id = 0;
   for (const auto& kv : *final_rects) {
-    grid.Insert(kv.first, padded_rect(kv.first, kv.second),
-                /*allow_overflow=*/true);
+    max_grid_id = std::max(max_grid_id, kv.first);
+    const Rect pr = padded_rect(kv.first, kv.second);
+    if (!FiniteRect(kv.second) || !FiniteRect(pr)) {
+      continue;
+    }
+    grid.Insert(kv.first, pr, /*allow_overflow=*/true);
+    grid_boxes.emplace(kv.first, pr);
+    if (!movable_set.count(kv.first)) {
+      existing_locked.push_back(kv.second);
+    }
+  }
+  if (!locked_rects.empty()) {
+    std::vector<Rect> extra_locked;
+    extra_locked.reserve(locked_rects.size());
+    for (const Rect& lr : locked_rects) {
+      if (FiniteRect(lr)) {
+        extra_locked.push_back(lr);
+      }
+    }
+    auto rect_less = [](const Rect& a, const Rect& b) {
+      if (a.l != b.l) return OrderedDoubleLess(a.l, b.l);
+      if (a.t != b.t) return OrderedDoubleLess(a.t, b.t);
+      if (a.r != b.r) return OrderedDoubleLess(a.r, b.r);
+      return OrderedDoubleLess(a.b, b.b);
+    };
+    std::sort(existing_locked.begin(), existing_locked.end(), rect_less);
+    std::sort(extra_locked.begin(), extra_locked.end(), rect_less);
+    Id next_sentinel_id = max_grid_id + 1u;
+    std::size_t j = 0;
+    for (const Rect& lr : extra_locked) {
+      while (j < existing_locked.size() && rect_less(existing_locked[j], lr)) {
+        ++j;
+      }
+      if (j < existing_locked.size() && existing_locked[j].l == lr.l &&
+          existing_locked[j].t == lr.t && existing_locked[j].r == lr.r &&
+          existing_locked[j].b == lr.b) {
+        ++j;
+        continue;
+      }
+      const Rect lpad = lr.Pad(half_gap);
+      if (!FiniteRect(lpad)) {
+        continue;
+      }
+      while (grid_boxes.count(next_sentinel_id)) {
+        ++next_sentinel_id;
+      }
+      const Id sid = next_sentinel_id++;
+      grid.Insert(sid, lpad, /*allow_overflow=*/true);
+      grid_boxes.emplace(sid, lpad);
+    }
   }
 
   auto is_cand_free = [&](Id bid, Rect cand_raw) -> bool {
-    if (!std::isfinite(cand_raw.l) || !std::isfinite(cand_raw.t) ||
-        !std::isfinite(cand_raw.r) || !std::isfinite(cand_raw.b) ||
-        !(cand_raw.l < cand_raw.r) || !(cand_raw.t < cand_raw.b)) {
+    if (!FiniteRect(cand_raw) || !(cand_raw.l < cand_raw.r) ||
+        !(cand_raw.t < cand_raw.b)) {
       return false;
     }
     const Rect cand_pad = padded_rect(bid, cand_raw);
-    for (const Rect& lr : locked_rects) {
-      if (cand_pad.Intersects(lr)) {
-        return false;
-      }
+    if (!FiniteRect(cand_pad)) {
+      return false;
     }
     for (Id peer : grid.Query(cand_pad)) {
       if (peer == bid) continue;
-      if (padded_rect(peer, final_rects->at(peer)).Intersects(cand_pad)) {
+      if (grid_boxes.at(peer).Intersects(cand_pad)) {
         return false;
       }
     }
@@ -2224,10 +2200,19 @@ void AlignLocalPinCorridors(
   };
 
   auto is_seg_clear = [&](Point a, Point b, Id ignore_u, Id ignore_v) -> bool {
+    if (!FinitePt(a) || !FinitePt(b)) {
+      return false;
+    }
     const Rect q = Box(a, b).Pad(obs_buf + 1.0);
+    if (!FiniteRect(q)) {
+      return false;
+    }
     for (Id peer : grid.Query(q)) {
       if (peer == ignore_u || peer == ignore_v) continue;
-      if (Crosses(a, b, final_rects->at(peer).Pad(obs_buf))) {
+      const auto rit = final_rects->find(peer);
+      const Rect obs = (rit != final_rects->end()) ? rit->second.Pad(obs_buf)
+                                                   : grid_boxes.at(peer);
+      if (Crosses(a, b, obs)) {
         return false;
       }
     }
@@ -2268,8 +2253,15 @@ void AlignLocalPinCorridors(
 
   auto commit_rect = [&](Id bid, Rect new_r) {
     (*final_rects)[bid] = new_r;
-    grid.Remove(bid);
-    grid.Insert(bid, padded_rect(bid, new_r), /*allow_overflow=*/true);
+    if (grid_boxes.count(bid)) {
+      grid.Remove(bid);
+      grid_boxes.erase(bid);
+    }
+    const Rect pr = padded_rect(bid, new_r);
+    if (FiniteRect(pr)) {
+      grid.Insert(bid, pr, /*allow_overflow=*/true);
+      grid_boxes.emplace(bid, pr);
+    }
   };
 
   // Record true total incident edge count across all connectors and simple
@@ -2439,14 +2431,11 @@ void AlignLocalPinCorridors(
           if (best_straight_clear == 2) break;
         }
       }
-      if (found && (best_straight_clear > 0 ||
-                    std::abs(chosen.l - orig_r.l) > 1e-6 ||
-                    std::abs(chosen.t - orig_r.t) > 1e-6)) {
-        if (std::abs(chosen.l - orig_r.l) > 1e-9 ||
-            std::abs(chosen.t - orig_r.t) > 1e-9) {
-          commit_rect(bid, chosen);
-          any_moved = true;
-        }
+      if (found && best_straight_clear > 0 &&
+          (std::abs(chosen.l - orig_r.l) > 1e-9 ||
+           std::abs(chosen.t - orig_r.t) > 1e-9)) {
+        commit_rect(bid, chosen);
+        any_moved = true;
       }
       continue;
     }
@@ -2514,8 +2503,9 @@ void AlignLocalPinCorridors(
           if (best_straight_clear == 2) break;
         }
       }
-      if (found && (std::abs(chosen.l - orig_r.l) > 1e-9 ||
-                    std::abs(chosen.t - orig_r.t) > 1e-9)) {
+      if (found && best_straight_clear > 0 &&
+          (std::abs(chosen.l - orig_r.l) > 1e-9 ||
+           std::abs(chosen.t - orig_r.t) > 1e-9)) {
         commit_rect(bid, chosen);
         any_moved = true;
       }
@@ -2958,20 +2948,6 @@ std::vector<Pin> ApplyPhysicalPose(const std::vector<Pin>& pins,
                                    bool target_flipped, int target_qt) {
   return localroute::ApplyPhysicalPose(pins, orig_flipped, orig_qt,
                                          target_flipped, target_qt);
-}
-
-void PlaceSparsePivotStressTrackB(
-    const std::vector<Id>& movable_ids,
-    const std::unordered_map<Id, Block>& blocks,
-    const std::unordered_map<Id, Conn>& conns,
-    const std::unordered_map<Id, BlockLayoutHint>& hints,
-    const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
-    const std::vector<EquipotentialNet>& nets, const LayoutConfig& cfg,
-    const std::vector<Rect>& locked_rects, Rect orig_bbox, bool has_orig_bbox,
-    std::vector<std::pair<Id, Rect>>* placed_blocks_out) {
-  localroute::PlaceSparsePivotStressTrackB(
-      movable_ids, blocks, conns, hints, edge_hints, nets, cfg, locked_rects,
-      orig_bbox, has_orig_bbox, placed_blocks_out);
 }
 
 }  // namespace electrical_detail

@@ -292,13 +292,13 @@ void AsyncLocalRouter::ApplyLayoutBatch(
   ApplyLayoutBatch(moves, {}, routes);
 }
 
-void AsyncLocalRouter::ApplyLayoutBatch(
+void AsyncLocalRouter::ApplyPinAndMoveBatchToModel(
     const std::vector<std::pair<Id, Rect>>& moves,
     const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
-    const std::vector<std::pair<Id, Route>>& routes) {
-  std::vector<std::pair<Id, Rect>> rect_after_pins;
-  std::vector<std::pair<Id, std::vector<Pin>>> live_pin_updates;
-  std::vector<Id> removed_conns;
+    std::vector<std::pair<Id, Rect>>* rect_after_pins_out,
+    std::vector<std::pair<Id, std::vector<Pin>>>* live_pin_updates_out,
+    std::vector<std::pair<Id, Rect>>* live_moves_out,
+    std::vector<Id>* removed_conns_out) {
   std::unordered_map<Id, Rect> move_map;
   move_map.reserve(moves.size());
   for (const auto& m : moves) {
@@ -318,23 +318,65 @@ void AsyncLocalRouter::ApplyLayoutBatch(
     (void)model_.UpdateBlockPins(pu.first, target_rect, std::move(pins_copy));
     for (Id cid : old_adj) {
       if (!model_.conns_.count(cid)) {
-        removed_conns.push_back(cid);
+        removed_conns_out->push_back(cid);
       }
     }
-    live_pin_updates.emplace_back(pu.first, pu.second);
-    rect_after_pins.emplace_back(pu.first, target_rect);
+    live_pin_updates_out->emplace_back(pu.first, pu.second);
+    rect_after_pins_out->emplace_back(pu.first, target_rect);
   }
 
-  std::vector<std::pair<Id, Rect>> live_moves;
-  live_moves.reserve(moves.size());
+  live_moves_out->reserve(moves.size());
   for (const auto& m : moves) {
     if (model_.blocks_.count(m.first)) {
-      live_moves.push_back(m);
+      live_moves_out->push_back(m);
     }
   }
-  if (!live_moves.empty()) {
-    model_.MoveBlocksBatch(live_moves);
+  if (!live_moves_out->empty()) {
+    model_.MoveBlocksBatch(*live_moves_out);
   }
+}
+
+void AsyncLocalRouter::CommitBatchOpsLocked(
+    std::vector<std::pair<Id, Rect>>& rect_after_pins,
+    std::vector<std::pair<Id, std::vector<Pin>>>& live_pin_updates,
+    std::vector<std::pair<Id, Rect>>& live_moves,
+    const std::vector<Id>& removed_conns,
+    const std::set<Id>& extra_dirty) {
+  FlushCoalescedEditsLocked();
+  for (std::size_t i = 0; i < live_pin_updates.size(); ++i) {
+    PendingOp op;
+    op.kind = PendingOp::Kind::kUpdateBlockPins;
+    op.id = live_pin_updates[i].first;
+    op.rect = rect_after_pins[i].second;
+    op.pins = std::move(live_pin_updates[i].second);
+    pending_ops_.push_back(std::move(op));
+  }
+  if (!live_moves.empty()) {
+    PendingOp op;
+    op.kind = PendingOp::Kind::kMoveBatch;
+    op.moves = std::move(live_moves);
+    pending_ops_.push_back(std::move(op));
+  }
+  for (Id cid : removed_conns) {
+    EraseConnStateLocked(cid);
+  }
+  for (Id cid : extra_dirty) {
+    if (model_.conns_.count(cid)) {
+      EnqueuePendingConnLocked(cid);
+    }
+  }
+}
+
+void AsyncLocalRouter::ApplyLayoutBatch(
+    const std::vector<std::pair<Id, Rect>>& moves,
+    const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
+    const std::vector<std::pair<Id, Route>>& routes) {
+  std::vector<std::pair<Id, Rect>> rect_after_pins;
+  std::vector<std::pair<Id, std::vector<Pin>>> live_pin_updates;
+  std::vector<std::pair<Id, Rect>> live_moves;
+  std::vector<Id> removed_conns;
+  ApplyPinAndMoveBatchToModel(moves, pin_updates, &rect_after_pins,
+                              &live_pin_updates, &live_moves, &removed_conns);
 
   std::vector<std::pair<Id, Route>> restored;
   restored.reserve(routes.size());
@@ -355,24 +397,8 @@ void AsyncLocalRouter::ApplyLayoutBatch(
   }
 
   std::lock_guard<std::mutex> lock(mutex_);
-  FlushCoalescedEditsLocked();
-  for (std::size_t i = 0; i < live_pin_updates.size(); ++i) {
-    PendingOp op;
-    op.kind = PendingOp::Kind::kUpdateBlockPins;
-    op.id = live_pin_updates[i].first;
-    op.rect = rect_after_pins[i].second;
-    op.pins = std::move(live_pin_updates[i].second);
-    pending_ops_.push_back(std::move(op));
-  }
-  if (!live_moves.empty()) {
-    PendingOp op;
-    op.kind = PendingOp::Kind::kMoveBatch;
-    op.moves = std::move(live_moves);
-    pending_ops_.push_back(std::move(op));
-  }
-  for (Id cid : removed_conns) {
-    EraseConnStateLocked(cid);
-  }
+  CommitBatchOpsLocked(rect_after_pins, live_pin_updates, live_moves,
+                       removed_conns, extra_dirty);
   for (auto& kv : restored) {
     const Id cid = kv.first;
     Route& copy = kv.second;
@@ -386,11 +412,6 @@ void AsyncLocalRouter::ApplyLayoutBatch(
     PushSetRouteOpLocked(cid, std::move(copy),
                          model_.tight_nudged_conns_.count(cid) > 0);
   }
-  for (Id cid : extra_dirty) {
-    if (model_.conns_.count(cid)) {
-      EnqueuePendingConnLocked(cid);
-    }
-  }
   ClearFullWaveIfIdleLocked();
   Refresh();
 }
@@ -403,43 +424,10 @@ std::vector<Id> AsyncLocalRouter::ApplyLayeredLayoutAndFallback(
     const std::unordered_map<Id, RouteMethod>* per_conn_methods) {
   std::vector<std::pair<Id, Rect>> rect_after_pins;
   std::vector<std::pair<Id, std::vector<Pin>>> live_pin_updates;
-  std::vector<Id> removed_conns;
-  std::unordered_map<Id, Rect> move_map;
-  move_map.reserve(moves.size());
-  for (const auto& m : moves) {
-    move_map[m.first] = m.second;
-  }
-
-  for (const auto& pu : pin_updates) {
-    const auto bit = model_.blocks_.find(pu.first);
-    if (bit == model_.blocks_.end()) {
-      continue;
-    }
-    const std::vector<Id> old_adj = model_.adjacent_conns(pu.first);
-    const auto mit = move_map.find(pu.first);
-    const Rect target_rect =
-        (mit != move_map.end()) ? mit->second : bit->second.rect;
-    std::vector<Pin> pins_copy = pu.second;
-    (void)model_.UpdateBlockPins(pu.first, target_rect, std::move(pins_copy));
-    for (Id cid : old_adj) {
-      if (!model_.conns_.count(cid)) {
-        removed_conns.push_back(cid);
-      }
-    }
-    live_pin_updates.emplace_back(pu.first, pu.second);
-    rect_after_pins.emplace_back(pu.first, target_rect);
-  }
-
   std::vector<std::pair<Id, Rect>> live_moves;
-  live_moves.reserve(moves.size());
-  for (const auto& m : moves) {
-    if (model_.blocks_.count(m.first)) {
-      live_moves.push_back(m);
-    }
-  }
-  if (!live_moves.empty()) {
-    model_.MoveBlocksBatch(live_moves);
-  }
+  std::vector<Id> removed_conns;
+  ApplyPinAndMoveBatchToModel(moves, pin_updates, &rect_after_pins,
+                              &live_pin_updates, &live_moves, &removed_conns);
 
   // 1. Validate & publish corridor routes directly on model_ (zero Clone()).
   const std::vector<Id> rejected = model_.ApplyLayeredRoutesBatch(
@@ -485,35 +473,14 @@ std::vector<Id> AsyncLocalRouter::ApplyLayeredLayoutAndFallback(
   std::sort(finalized_ids.begin(), finalized_ids.end());
 
   std::lock_guard<std::mutex> lock(mutex_);
-  FlushCoalescedEditsLocked();
-  for (std::size_t i = 0; i < live_pin_updates.size(); ++i) {
-    PendingOp op;
-    op.kind = PendingOp::Kind::kUpdateBlockPins;
-    op.id = live_pin_updates[i].first;
-    op.rect = rect_after_pins[i].second;
-    op.pins = std::move(live_pin_updates[i].second);
-    pending_ops_.push_back(std::move(op));
-  }
-  if (!live_moves.empty()) {
-    PendingOp op;
-    op.kind = PendingOp::Kind::kMoveBatch;
-    op.moves = std::move(live_moves);
-    pending_ops_.push_back(std::move(op));
-  }
-  for (Id cid : removed_conns) {
-    EraseConnStateLocked(cid);
-  }
+  CommitBatchOpsLocked(rect_after_pins, live_pin_updates, live_moves,
+                       removed_conns, extra_dirty);
   for (Id cid : finalized_ids) {
     ClearConnOverrideStateLocked(cid);
     const auto rit = model_.routes_.find(cid);
     if (rit != model_.routes_.end()) {
       PushSetRouteOpLocked(cid, rit->second,
                            model_.tight_nudged_conns_.count(cid) > 0);
-    }
-  }
-  for (Id cid : extra_dirty) {
-    if (model_.conns_.count(cid)) {
-      EnqueuePendingConnLocked(cid);
     }
   }
   ClearFullWaveIfIdleLocked();

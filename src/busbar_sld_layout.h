@@ -5,7 +5,6 @@
 #include <utility>
 #include <vector>
 
-#include "electrical_placement_solvers.h"
 #include "localroute/electrical_layout.h"
 
 namespace localroute {

@@ -30,6 +30,35 @@ std::vector<double> Solve1DVpsc(const std::vector<double>& target_x,
                                 const std::vector<double>& w,
                                 double gap);
 
+double ComputeVpscPadGap(const LayoutConfig& cfg);
+
+Rect MakeLabelPaddedRect(const Rect& r, const BlockLayoutHint& h,
+                         double half_gap);
+
+bool ComputeRectsBBox(const std::vector<std::pair<Id, Rect>>& rects, Rect* out);
+
+void RecenterPlacedBlocks(std::vector<std::pair<Id, Rect>>* placed,
+                          Rect orig_bbox, bool has_orig_bbox, double grid_snap,
+                          std::unordered_map<Id, Rect>* mirror_rects = nullptr);
+
+struct ShelfBox2D {
+  std::size_t index = 0;
+  double w = 0.0;
+  double h = 0.0;
+};
+
+struct ShelfPlacement2D {
+  std::size_t index = 0;
+  double x = 0.0;
+  double y = 0.0;
+};
+
+void PackComponentBoxes2DShelf(
+    const std::vector<ShelfBox2D>& boxes, double max_row_w, double comp_gap,
+    double grid_snap, bool wrap_before_place,
+    std::vector<ShelfPlacement2D>* placements_out, double* max_w_out = nullptr,
+    double* bottom_out = nullptr);
+
 // Fast O(N log N) scanline 2D overlap removal accounting for label pads,
 // obstacle clearance, and outward grid snapping.
 void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,

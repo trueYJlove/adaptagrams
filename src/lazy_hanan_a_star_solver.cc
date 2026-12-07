@@ -27,14 +27,7 @@ constexpr int kDirDy[4] = {-1, 1, 0, 0};
 constexpr unsigned kDirMask[4] = {kUp, kDown, kLeft, kRight};
 constexpr int kOppIdx[4] = {1, 0, 3, 2};
 
-const Pin* FindPin(const Block& b, Id id) {
-  for (const auto& p : b.pins) {
-    if (p.id == id) {
-      return &p;
-    }
-  }
-  return nullptr;
-}
+const Pin* FindPin(const Block& b, Id id) { return FindPinPtr(b, id); }
 
 void DedupPreservePins(std::vector<double>* v, double pin_a, double pin_b) {
   std::sort(v->begin(), v->end());
@@ -597,78 +590,70 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
     }
 
     if (check_wires) {
+      auto mark_wire_edges = [&](bool horiz, double fixed, double lo,
+                                 double hi) {
+        const auto& fixed_coords = horiz ? ys : xs;
+        const auto& span_coords = horiz ? xs : ys;
+        const int f_limit = horiz ? h : w;
+        const int s_limit = horiz ? (w - 1) : (h - 1);
+        const int f0 = std::max(
+            0, static_cast<int>(
+                   std::lower_bound(fixed_coords.begin(), fixed_coords.end(),
+                                    fixed - wire_match_eps) -
+                   fixed_coords.begin()));
+        const int f1 = std::min(
+            f_limit,
+            static_cast<int>(
+                std::upper_bound(fixed_coords.begin(), fixed_coords.end(),
+                                 fixed + wire_match_eps) -
+                fixed_coords.begin()));
+        if (f0 >= f1) return;
+        const int s0 = std::max(
+            0, static_cast<int>(
+                   std::lower_bound(span_coords.begin(), span_coords.end(), lo) -
+                   span_coords.begin()) -
+                   1);
+        const int s1 = std::min(
+            s_limit,
+            static_cast<int>(
+                std::upper_bound(span_coords.begin(), span_coords.end(), hi) -
+                span_coords.begin()));
+        if (horiz) {
+          for (int iy = f0; iy < f1; ++iy) {
+            std::uint8_t* row_ptr =
+                edge_h.data() +
+                static_cast<size_t>(iy) * static_cast<size_t>(w - 1);
+            for (int ix = s0; ix < s1; ++ix) {
+              if (xs[ix + 1] > lo + 1e-3 && xs[ix] < hi - 1e-3) {
+                row_ptr[ix] |= kEdgeWireOccupied;
+              }
+            }
+          }
+        } else {
+          for (int iy = s0; iy < s1; ++iy) {
+            if (!(ys[iy + 1] > lo + 1e-3 && ys[iy] < hi - 1e-3)) continue;
+            std::uint8_t* row_ptr =
+                edge_v.data() + static_cast<size_t>(iy) * static_cast<size_t>(w);
+            for (int ix = f0; ix < f1; ++ix) {
+              row_ptr[ix] |= kEdgeWireOccupied;
+            }
+          }
+        }
+      };
       for (const OccupiedSegment& occ : *q.occupied_wires) {
         if (occ.src_block == q.conn.src && occ.src_pin == q.conn.sp) {
           continue;
         }
         if (std::abs(occ.u.y - occ.v.y) <= 1e-6 &&
             std::abs(occ.u.x - occ.v.x) > 1e-6) {
-          const double wy = 0.5 * (occ.u.y + occ.v.y);
-          const double wx0 = std::min(occ.u.x, occ.v.x);
-          const double wx1 = std::max(occ.u.x, occ.v.x);
-          const int y0 = std::max(
-              0, static_cast<int>(std::lower_bound(ys.begin(), ys.end(),
-                                                   wy - wire_match_eps) -
-                                  ys.begin()));
-          const int y1 = std::min(
-              h, static_cast<int>(std::upper_bound(ys.begin(), ys.end(),
-                                                   wy + wire_match_eps) -
-                                  ys.begin()));
-          if (y0 >= y1) {
-            continue;
-          }
-          const int x0 = std::max(
-              0, static_cast<int>(std::lower_bound(xs.begin(), xs.end(), wx0) -
-                                  xs.begin()) -
-                     1);
-          const int x1 = std::min(
-              w - 1,
-              static_cast<int>(std::upper_bound(xs.begin(), xs.end(), wx1) -
-                               xs.begin()));
-          for (int iy = y0; iy < y1; ++iy) {
-            std::uint8_t* row_ptr =
-                edge_h.data() +
-                static_cast<size_t>(iy) * static_cast<size_t>(w - 1);
-            for (int ix = x0; ix < x1; ++ix) {
-              if (xs[ix + 1] > wx0 + 1e-3 && xs[ix] < wx1 - 1e-3) {
-                row_ptr[ix] |= kEdgeWireOccupied;
-              }
-            }
-          }
+          mark_wire_edges(true, 0.5 * (occ.u.y + occ.v.y),
+                          std::min(occ.u.x, occ.v.x),
+                          std::max(occ.u.x, occ.v.x));
         } else if (std::abs(occ.u.x - occ.v.x) <= 1e-6 &&
                    std::abs(occ.u.y - occ.v.y) > 1e-6) {
-          const double wx = 0.5 * (occ.u.x + occ.v.x);
-          const double wy0 = std::min(occ.u.y, occ.v.y);
-          const double wy1 = std::max(occ.u.y, occ.v.y);
-          const int x0 = std::max(
-              0, static_cast<int>(std::lower_bound(xs.begin(), xs.end(),
-                                                   wx - wire_match_eps) -
-                                  xs.begin()));
-          const int x1 = std::min(
-              w, static_cast<int>(std::upper_bound(xs.begin(), xs.end(),
-                                                   wx + wire_match_eps) -
-                                  xs.begin()));
-          if (x0 >= x1) {
-            continue;
-          }
-          const int y0 = std::max(
-              0, static_cast<int>(std::lower_bound(ys.begin(), ys.end(), wy0) -
-                                  ys.begin()) -
-                     1);
-          const int y1 = std::min(
-              h - 1,
-              static_cast<int>(std::upper_bound(ys.begin(), ys.end(), wy1) -
-                               ys.begin()));
-          for (int iy = y0; iy < y1; ++iy) {
-            if (!(ys[iy + 1] > wy0 + 1e-3 && ys[iy] < wy1 - 1e-3)) {
-              continue;
-            }
-            std::uint8_t* row_ptr = edge_v.data() + static_cast<size_t>(iy) *
-                                                        static_cast<size_t>(w);
-            for (int ix = x0; ix < x1; ++ix) {
-              row_ptr[ix] |= kEdgeWireOccupied;
-            }
-          }
+          mark_wire_edges(false, 0.5 * (occ.u.x + occ.v.x),
+                          std::min(occ.u.y, occ.v.y),
+                          std::max(occ.u.y, occ.v.y));
         }
       }
     }

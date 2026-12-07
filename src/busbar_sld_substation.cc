@@ -12,6 +12,7 @@
 
 #include "busbar_sld_layout.h"
 #include "electrical_layout_internal.h"
+#include "electrical_placement_solvers.h"
 #include "geometry_utils.h"
 
 namespace localroute {
@@ -37,40 +38,8 @@ void EnforceMinSpacing1D(std::vector<double>* pos, double spacing) {
       fallback = v;
     }
   }
-  const std::size_t n = pos->size();
-  struct Cluster {
-    double sum = 0.0;
-    double weight = 0.0;
-    std::size_t count = 0;
-    double start() const { return sum / weight; }
-  };
-  std::vector<Cluster> st;
-  st.reserve(n);
-  for (std::size_t i = 0; i < n; ++i) {
-    Cluster cur{(*pos)[i] / spacing, 1.0, 1};
-    while (!st.empty()) {
-      const Cluster& prev = st.back();
-      const double prev_last = prev.start() + static_cast<double>(prev.count - 1);
-      const double cur_first = cur.start();
-      if (prev_last + 1.0 <= cur_first + 1e-9) {
-        break;
-      }
-      const double shifted_cur_sum =
-          cur.sum - static_cast<double>(prev.count) * cur.weight;
-      cur.sum = prev.sum + shifted_cur_sum;
-      cur.weight += prev.weight;
-      cur.count += prev.count;
-      st.pop_back();
-    }
-    st.push_back(cur);
-  }
-  std::size_t idx = 0;
-  for (const Cluster& cl : st) {
-    const double s0 = cl.start();
-    for (std::size_t k = 0; k < cl.count; ++k) {
-      (*pos)[idx++] = (s0 + static_cast<double>(k)) * spacing;
-    }
-  }
+  *pos = electrical_detail::Solve1DVpsc(
+      *pos, std::vector<double>(pos->size(), 0.0), spacing);
 }
 
 void EnforceBoundedMinSpacing1D(std::vector<double>* pos, double spacing,
@@ -1963,24 +1932,89 @@ bool TryLayoutSubstationBayMode2(
   };
   equalize_parallel_main_rails();
 
-  auto rects_overlap_padded = [&](const Rect& a, const Rect& b) -> bool {
-    const double pad = std::max(4.0, obs_buf);
-    return a.r + pad > b.l && a.l - pad < b.r &&
-           a.b + pad > b.t && a.t - pad < b.b;
-  };
-  auto has_any_comp_overlap = [&]() -> bool {
-    for (std::size_t i = 0; i < comp_nodes.size(); ++i) {
-      const Rect& ra = final_rects->at(comp_nodes[i]);
-      for (std::size_t j = i + 1; j < comp_nodes.size(); ++j) {
-        if (rects_overlap_padded(ra, final_rects->at(comp_nodes[j]))) {
-          return true;
+  *comp_bbox_out = ResolveComponentOverlapsAndReprojectBuses(
+      comp_nodes, sub_comp_buses, orig_blocks, hints, adj, *chosen_qts,
+      bus_vertical, cfg, obs_buf, final_rects, working_blocks,
+      [&](Id bid) {
+        return !(bid == sub_cluster.bus_top || bid == sub_cluster.bus_bot);
+      },
+      [&]() {
+        for (const SubstationBay& bay : sub_cluster.bays) {
+          if (bay.series_blocks.size() <= 1) continue;
+          double sum_cx = 0.0;
+          for (Id sb : bay.series_blocks) {
+            const Rect& r = final_rects->at(sb);
+            sum_cx += 0.5 * (r.l + r.r);
+          }
+          const double target_cx = SnapCoord(
+              sum_cx / static_cast<double>(bay.series_blocks.size()), grid);
+          std::vector<std::pair<Id, Rect>> saved;
+          saved.reserve(bay.series_blocks.size());
+          for (Id sb : bay.series_blocks) {
+            Rect r = final_rects->at(sb);
+            saved.emplace_back(sb, r);
+            const double w = r.r - r.l;
+            (*final_rects)[sb] = {target_cx - 0.5 * w, r.t,
+                                  target_cx + 0.5 * w, r.b};
+          }
+          if (HasPaddedRectOverlap(comp_nodes, *final_rects,
+                                   std::max(4.0, obs_buf))) {
+            for (const auto& kv : saved) {
+              (*final_rects)[kv.first] = kv.second;
+            }
+          }
         }
+      },
+      [&]() {
+        const Rect saved_rt = final_rects->at(sub_cluster.bus_top);
+        const Rect saved_rb = final_rects->at(sub_cluster.bus_bot);
+        const auto saved_pt = (*working_blocks)[sub_cluster.bus_top].pins;
+        const auto saved_pb = (*working_blocks)[sub_cluster.bus_bot].pins;
+        equalize_parallel_main_rails();
+        if (HasPaddedRectOverlap(comp_nodes, *final_rects,
+                                 std::max(4.0, obs_buf))) {
+          (*final_rects)[sub_cluster.bus_top] = saved_rt;
+          (*final_rects)[sub_cluster.bus_bot] = saved_rb;
+          (*working_blocks)[sub_cluster.bus_top].pins = saved_pt;
+          (*working_blocks)[sub_cluster.bus_bot].pins = saved_pb;
+        }
+      });
+  return true;
+}
+
+bool HasPaddedRectOverlap(const std::vector<Id>& comp_nodes,
+                          const std::unordered_map<Id, Rect>& final_rects,
+                          double pad) {
+  for (std::size_t i = 0; i < comp_nodes.size(); ++i) {
+    const Rect& a = final_rects.at(comp_nodes[i]);
+    for (std::size_t j = i + 1; j < comp_nodes.size(); ++j) {
+      const Rect& b = final_rects.at(comp_nodes[j]);
+      if (a.r + pad > b.l && a.l - pad < b.r && a.b + pad > b.t &&
+          a.t - pad < b.b) {
+        return true;
       }
     }
-    return false;
-  };
+  }
+  return false;
+}
+
+Rect ResolveComponentOverlapsAndReprojectBuses(
+    const std::vector<Id>& comp_nodes,
+    const std::vector<Id>& comp_buses,
+    const std::unordered_map<Id, Block>& orig_blocks,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, std::vector<IncEdge>>& adj,
+    const std::unordered_map<Id, int>& chosen_qts,
+    const std::unordered_map<Id, bool>& bus_vertical,
+    const LayoutConfig& cfg, double obs_buf,
+    std::unordered_map<Id, Rect>* final_rects,
+    std::unordered_map<Id, Block>* working_blocks,
+    const std::function<bool(Id)>& clamp_face_fn,
+    const std::function<void()>& post_vpsc_fn,
+    const std::function<void()>& post_reproject_fn) {
+  const double pad = std::max(4.0, obs_buf);
   for (int pass = 0; pass < 2; ++pass) {
-    if (!has_any_comp_overlap()) {
+    if (!HasPaddedRectOverlap(comp_nodes, *final_rects, pad)) {
       break;
     }
     std::vector<std::pair<Id, Rect>> comp_placed;
@@ -1993,55 +2027,27 @@ bool TryLayoutSubstationBayMode2(
     for (const auto& kv : comp_placed) {
       (*final_rects)[kv.first] = kv.second;
     }
-    for (const SubstationBay& bay : sub_cluster.bays) {
-      if (bay.series_blocks.size() <= 1) continue;
-      double sum_cx = 0.0;
-      for (Id sb : bay.series_blocks) {
-        const Rect& r = final_rects->at(sb);
-        sum_cx += 0.5 * (r.l + r.r);
-      }
-      const double target_cx = SnapCoord(
-          sum_cx / static_cast<double>(bay.series_blocks.size()), grid);
-      std::vector<std::pair<Id, Rect>> saved;
-      saved.reserve(bay.series_blocks.size());
-      for (Id sb : bay.series_blocks) {
-        Rect r = final_rects->at(sb);
-        saved.emplace_back(sb, r);
-        const double w = r.r - r.l;
-        (*final_rects)[sb] = {target_cx - 0.5 * w, r.t,
-                              target_cx + 0.5 * w, r.b};
-      }
-      if (has_any_comp_overlap()) {
-        for (const auto& kv : saved) {
-          (*final_rects)[kv.first] = kv.second;
-        }
-      }
+    if (post_vpsc_fn) {
+      post_vpsc_fn();
     }
-    for (Id bid : sub_comp_buses) {
-      const int qt = chosen_qts->count(bid) ? chosen_qts->at(bid)
-                                            : (bus_vertical[bid] ? 1 : 0);
+    for (Id bid : comp_buses) {
+      const auto qit = chosen_qts.find(bid);
+      const auto vit = bus_vertical.find(bid);
+      const int qt = (qit != chosen_qts.end())
+                         ? qit->second
+                         : ((vit != bus_vertical.end() && vit->second) ? 1 : 0);
       Rect br = final_rects->at(bid);
       std::vector<Pin> updated_pins;
-      const bool is_main_rail =
-          (bid == sub_cluster.bus_top || bid == sub_cluster.bus_bot);
+      const bool clamp_face = clamp_face_fn ? clamp_face_fn(bid) : true;
       SolveBusbarResizingAndPins(bid, qt, orig_blocks, hints, adj,
                                  *final_rects, *working_blocks, cfg, &br,
                                  &updated_pins,
-                                 /*allow_expand_override=*/false,
-                                 /*clamp_unaligned_face=*/!is_main_rail);
+                                 /*allow_expand_override=*/false, clamp_face);
       (*final_rects)[bid] = br;
       (*working_blocks)[bid].pins = std::move(updated_pins);
     }
-    const Rect saved_rt = final_rects->at(sub_cluster.bus_top);
-    const Rect saved_rb = final_rects->at(sub_cluster.bus_bot);
-    const auto saved_pt = (*working_blocks)[sub_cluster.bus_top].pins;
-    const auto saved_pb = (*working_blocks)[sub_cluster.bus_bot].pins;
-    equalize_parallel_main_rails();
-    if (has_any_comp_overlap()) {
-      (*final_rects)[sub_cluster.bus_top] = saved_rt;
-      (*final_rects)[sub_cluster.bus_bot] = saved_rb;
-      (*working_blocks)[sub_cluster.bus_top].pins = saved_pt;
-      (*working_blocks)[sub_cluster.bus_bot].pins = saved_pb;
+    if (post_reproject_fn) {
+      post_reproject_fn();
     }
   }
 
@@ -2053,8 +2059,7 @@ bool TryLayoutSubstationBayMode2(
     bbox.r = std::max(bbox.r, r.r);
     bbox.b = std::max(bbox.b, r.b);
   }
-  *comp_bbox_out = bbox;
-  return true;
+  return bbox;
 }
 
 }  // namespace sld_detail

@@ -270,24 +270,13 @@ struct FlatRectGrid {
 
 double ComputeTerminalBuf(const FlatRectGrid& grid, const Conn& c,
                           Point pin_pt, double base_buffer) {
-  double buf = base_buffer;
-  grid.ForEachCandidate(Box(pin_pt, pin_pt).Pad(2.0 * base_buffer),
-                        [&](std::size_t oi) {
-                          const Id id = grid.ids[oi];
-                          if (id == c.src || id == c.dst) {
-                            return true;
-                          }
-                          const Rect& r = grid.rects[oi];
-                          if (r.Inside(pin_pt)) {
-                            return true;
-                          }
-                          const double g = RectPointGap(r, pin_pt);
-                          if (g < 2.0 * base_buffer) {
-                            buf = std::min(buf, PinchedBuffer(g, base_buffer));
-                          }
-                          return true;
-                        });
-  return buf;
+  return ComputeTerminalBufGeneric(
+      [&](Rect box, auto&& fn) {
+        return grid.ForEachCandidate(box, [&](std::size_t oi) {
+          return fn(grid.ids[oi], grid.rects[oi]);
+        });
+      },
+      c.src, c.dst, pin_pt, base_buffer);
 }
 
 struct PreparedRouteContext {
@@ -358,68 +347,18 @@ bool ValidateAndSimplifyPreparedRoute(const FlatRectGrid& grid,
                                       const PreparedRouteContext& ctx,
                                       double base_buffer,
                                       std::vector<Point>* points) {
-  if (!points || !ctx.valid) {
+  if (!ctx.valid) {
     return false;
   }
-  const double obs_buf = std::max(0.0, base_buffer);
-  auto& p = *points;
-  if (!std::all_of(p.begin(), p.end(), FinitePt)) {
-    return false;
-  }
-  SimplifyOrthoPoints(&p);
-
-  if (p.size() < 2 || !(p.front() == ctx.a && p.back() == ctx.b) ||
-      !(OrthoDir(ctx.a, p[1]) & ctx.src_dirs) ||
-      !(OrthoDir(ctx.b, p[p.size() - 2]) & ctx.dst_dirs)) {
-    return false;
-  }
-
-  for (std::size_t j = 1; j < p.size(); ++j) {
-    const Point u = p[j - 1];
-    const Point v = p[j];
-    const unsigned dir = OrthoDir(u, v);
-    if (!dir) {
-      return false;
-    }
-    if (j + 1 < p.size()) {
-      const unsigned next_dir = OrthoDir(v, p[j + 1]);
-      if (!next_dir || CoaxialOrtho(dir, next_dir)) {
-        return false;
-      }
-    }
-    for (std::size_t k = j + 2; k < p.size(); ++k) {
-      if (OrthoSegmentsTouchOrOverlap(u, v, p[k - 1], p[k])) {
-        return false;
-      }
-    }
-    const bool ok = grid.ForEachCandidate(Box(u, v).Pad(obs_buf), [&](std::size_t oi) {
-      const Id id = grid.ids[oi];
-      const Rect& raw = grid.rects[oi];
-      double buf = 0.0;
-      if (id == ctx.src_id) {
-        buf = ctx.src_buf;
-      } else if (id == ctx.dst_id) {
-        buf = ctx.dst_buf;
-      } else {
-        buf = EffectiveObstacleBuffer(raw, ctx.a, ctx.b, obs_buf);
-      }
-      const Rect rect = raw.Pad(buf);
-      if (!Crosses(u, v, rect)) {
-        return true;
-      }
-      if ((id == ctx.src_id && j == 1 &&
-           CanExitBlock(u, v, ctx.src_rect, ctx.aa)) ||
-          (id == ctx.dst_id && j + 1 == p.size() &&
-           CanExitBlock(v, u, ctx.dst_rect, ctx.bb))) {
-        return true;
-      }
-      return false;
-    });
-    if (!ok) {
-      return false;
-    }
-  }
-  return true;
+  return ValidateAndSimplifyOrthoRoute(
+      [&](Rect box, auto&& fn) {
+        return grid.ForEachCandidate(box, [&](std::size_t oi) {
+          return fn(grid.ids[oi], grid.rects[oi]);
+        });
+      },
+      ctx.src_id, ctx.dst_id, ctx.src_dirs, ctx.dst_dirs, ctx.src_rect,
+      ctx.dst_rect, ctx.a, ctx.b, ctx.src_buf, ctx.dst_buf, ctx.aa, ctx.bb,
+      base_buffer, points);
 }
 
 bool ValidateAndSimplifyElectricalRoute(
@@ -1514,6 +1453,7 @@ void RouteElectricalNetsAndValidate(
   if (any_phase_edge) {
     struct PhaseBundleEdge {
       Id cid = 0;
+      std::size_t net_idx = AcceptedOrthoWireIndex::kExternalNetIdx;
       int phase = 0;
       Id src_blk = 0;
       Id dst_blk = 0;
@@ -1533,7 +1473,8 @@ void RouteElectricalNetsAndValidate(
     std::unordered_map<std::pair<Id, Id>, std::vector<PhaseBundleEdge>,
                        PairHash>
         bundle_groups;
-    for (const EquipotentialNet& net : nets) {
+    for (std::size_t ni = 0; ni < nets.size(); ++ni) {
+      const EquipotentialNet& net = nets[ni];
       if (net.is_rail || net.terminals.size() != 2 ||
           net.domain != LayoutPhysicalDomain::kElectrical) {
         continue;
@@ -1570,6 +1511,7 @@ void RouteElectricalNetsAndValidate(
         const Point b = PinPosition(drit->second, *dp);
         PhaseBundleEdge item;
         item.cid = cid;
+        item.net_idx = ni;
         item.phase = ehit->second.phase_index;
         item.src_blk = u_id;
         item.dst_blk = v_id;
@@ -1705,111 +1647,85 @@ void RouteElectricalNetsAndValidate(
 
         const Point ae = StepFromPin(item.pa, item.sd, stub_dist);
         const Point be = StepFromPin(item.pb, item.dd, stub_dist);
-        const bool same_side_lr =
-            (item.sd == item.dd) && (item.sd == kLeft || item.sd == kRight);
-        const bool same_side_ud =
-            (item.sd == item.dd) && (item.sd == kUp || item.sd == kDown);
+        const bool horiz_pair = (item.sd & (kLeft | kRight)) != 0 &&
+                                (item.dd & (kLeft | kRight)) != 0;
+        const bool vert_pair = (item.sd & (kUp | kDown)) != 0 &&
+                               (item.dd & (kUp | kDown)) != 0;
         std::vector<Point> pts;
         if (all_horiz_straight || all_vert_straight) {
           pts = {item.pa, item.pb};
-        } else if (same_side_lr) {
-          const double out_dir = (item.sd == kRight) ? 1.0 : -1.0;
-          const double raw_outer_x = (item.sd == kRight)
-                                         ? std::max(max_ae_x, max_be_x)
-                                         : std::min(min_ae_x, min_be_x);
-          double outer_x = raw_outer_x;
-          if (cfg.grid_snap > 0.0 && std::isfinite(cfg.grid_snap)) {
-            outer_x =
-                (item.sd == kRight)
-                    ? (std::ceil(raw_outer_x / cfg.grid_snap - 1e-9) *
-                       cfg.grid_snap)
-                    : (std::floor(raw_outer_x / cfg.grid_snap + 1e-9) *
-                       cfg.grid_snap);
-          }
-          const std::size_t slot_k =
-              (dy_sum * y_order_sign >= 0.0) ? (m - 1 - k) : k;
-          const double mx =
-              outer_x + out_dir * static_cast<double>(slot_k) * bundle_step;
-          pts = {item.pa, ae, {mx, ae.y}, {mx, be.y}, be, item.pb};
-        } else if ((item.sd & (kLeft | kRight)) &&
-                   (item.dd & (kLeft | kRight))) {
-          const double travel_x = (dx_sum >= 0.0) ? 1.0 : -1.0;
-          const double step_offset =
-              ((travel_x * dy_sum * y_order_sign >= 0.0)
-                   ? (center_idx - static_cast<double>(k))
-                   : (static_cast<double>(k) - center_idx)) *
-              bundle_step;
-          const double mx = snapped_mid_x + step_offset;
-          pts = {item.pa, ae, {mx, ae.y}, {mx, be.y}, be, item.pb};
-        } else if (same_side_ud) {
-          const double out_dir = (item.sd == kDown) ? 1.0 : -1.0;
-          const double raw_outer_y = (item.sd == kDown)
-                                         ? std::max(max_ae_y, max_be_y)
-                                         : std::min(min_ae_y, min_be_y);
-          double outer_y = raw_outer_y;
-          if (cfg.grid_snap > 0.0 && std::isfinite(cfg.grid_snap)) {
-            outer_y =
-                (item.sd == kDown)
-                    ? (std::ceil(raw_outer_y / cfg.grid_snap - 1e-9) *
-                       cfg.grid_snap)
-                    : (std::floor(raw_outer_y / cfg.grid_snap + 1e-9) *
-                       cfg.grid_snap);
-          }
-          const std::size_t slot_k =
-              (dx_sum * x_order_sign >= 0.0) ? (m - 1 - k) : k;
-          const double my =
-              outer_y + out_dir * static_cast<double>(slot_k) * bundle_step;
-          pts = {item.pa, ae, {ae.x, my}, {be.x, my}, be, item.pb};
-        } else if ((item.sd & (kUp | kDown)) && (item.dd & (kUp | kDown))) {
-          const double travel_y = (dy_sum >= 0.0) ? 1.0 : -1.0;
-          const double step_offset =
-              ((travel_y * dx_sum * x_order_sign >= 0.0)
-                   ? (center_idx - static_cast<double>(k))
-                   : (static_cast<double>(k) - center_idx)) *
-              bundle_step;
-          const double my = snapped_mid_y + step_offset;
-          pts = {item.pa, ae, {ae.x, my}, {be.x, my}, be, item.pb};
-        } else if (item.sd & (kLeft | kRight)) {
-          const bool fwd_quad =
-              ((item.sd == kRight && item.pb.x > item.pa.x + stub_dist) ||
-               (item.sd == kLeft && item.pb.x < item.pa.x - stub_dist)) &&
-              ((item.dd == kUp && item.pa.y < item.pb.y - stub_dist) ||
-               (item.dd == kDown && item.pa.y > item.pb.y + stub_dist));
-          if (fwd_quad) {
-            pts = {item.pa, {item.pb.x, item.pa.y}, item.pb};
+        } else if (horiz_pair || vert_pair) {
+          const bool same_side = (item.sd == item.dd);
+          const double out_dir =
+              (item.sd == kRight || item.sd == kDown) ? 1.0 : -1.0;
+          const double d_prim = horiz_pair ? dx_sum : dy_sum;
+          const double d_cross = horiz_pair ? dy_sum : dx_sum;
+          const double cross_order = horiz_pair ? y_order_sign : x_order_sign;
+          double mid_prim = horiz_pair ? snapped_mid_x : snapped_mid_y;
+          if (same_side) {
+            const bool max_side = (item.sd == kRight || item.sd == kDown);
+            const double raw_outer =
+                horiz_pair ? (max_side ? std::max(max_ae_x, max_be_x)
+                                       : std::min(min_ae_x, min_be_x))
+                           : (max_side ? std::max(max_ae_y, max_be_y)
+                                       : std::min(min_ae_y, min_be_y));
+            double outer = raw_outer;
+            if (cfg.grid_snap > 0.0 && std::isfinite(cfg.grid_snap)) {
+              outer =
+                  (max_side ? std::ceil(raw_outer / cfg.grid_snap - 1e-9)
+                            : std::floor(raw_outer / cfg.grid_snap + 1e-9)) *
+                  cfg.grid_snap;
+            }
+            const std::size_t slot_k =
+                (d_cross * cross_order >= 0.0) ? (m - 1 - k) : k;
+            mid_prim =
+                outer + out_dir * static_cast<double>(slot_k) * bundle_step;
           } else {
-            const std::size_t idx_a =
-                (dy_sum * y_order_sign >= 0.0) ? (m - 1 - k) : k;
-            const std::size_t idx_b =
-                (dx_sum * x_dst_order_sign >= 0.0) ? k : (m - 1 - k);
-            const Point ae_k = StepFromPin(
-                item.pa, item.sd,
-                stub_dist + static_cast<double>(idx_a) * bundle_step);
-            const Point be_k = StepFromPin(
-                item.pb, item.dd,
-                stub_dist + static_cast<double>(idx_b) * bundle_step);
-            pts = {item.pa, ae_k, {ae_k.x, be_k.y}, be_k, item.pb};
+            const double travel = (d_prim >= 0.0) ? 1.0 : -1.0;
+            const double step_offset =
+                ((travel * d_cross * cross_order >= 0.0)
+                     ? (center_idx - static_cast<double>(k))
+                     : (static_cast<double>(k) - center_idx)) *
+                bundle_step;
+            mid_prim += step_offset;
+          }
+          if (horiz_pair) {
+            pts = {item.pa, ae, {mid_prim, ae.y}, {mid_prim, be.y}, be, item.pb};
+          } else {
+            pts = {item.pa, ae, {ae.x, mid_prim}, {be.x, mid_prim}, be, item.pb};
           }
         } else {
-          const bool fwd_quad =
-              ((item.sd == kDown && item.pb.y > item.pa.y + stub_dist) ||
-               (item.sd == kUp && item.pb.y < item.pa.y - stub_dist)) &&
-              ((item.dd == kLeft && item.pa.x < item.pb.x - stub_dist) ||
-               (item.dd == kRight && item.pa.x > item.pb.x + stub_dist));
-          if (fwd_quad) {
-            pts = {item.pa, {item.pa.x, item.pb.y}, item.pb};
+          const bool src_horiz = (item.sd & (kLeft | kRight)) != 0;
+          const bool fwd_x =
+              src_horiz ? ((item.sd == kRight && item.pb.x > item.pa.x + stub_dist) ||
+                           (item.sd == kLeft && item.pb.x < item.pa.x - stub_dist))
+                        : ((item.dd == kLeft && item.pa.x < item.pb.x - stub_dist) ||
+                           (item.dd == kRight && item.pa.x > item.pb.x + stub_dist));
+          const bool fwd_y =
+              src_horiz ? ((item.dd == kUp && item.pa.y < item.pb.y - stub_dist) ||
+                           (item.dd == kDown && item.pa.y > item.pb.y + stub_dist))
+                        : ((item.sd == kDown && item.pb.y > item.pa.y + stub_dist) ||
+                           (item.sd == kUp && item.pb.y < item.pa.y - stub_dist));
+          if (fwd_x && fwd_y) {
+            const Point elbow =
+                src_horiz ? Point{item.pb.x, item.pa.y} : Point{item.pa.x, item.pb.y};
+            pts = {item.pa, elbow, item.pb};
           } else {
-            const std::size_t idx_a =
-                (dx_sum * x_order_sign >= 0.0) ? (m - 1 - k) : k;
-            const std::size_t idx_b =
-                (dy_sum * y_dst_order_sign >= 0.0) ? k : (m - 1 - k);
+            const double d_a = src_horiz ? dy_sum : dx_sum;
+            const double d_b = src_horiz ? dx_sum : dy_sum;
+            const double ord_a = src_horiz ? y_order_sign : x_order_sign;
+            const double ord_b = src_horiz ? x_dst_order_sign : y_dst_order_sign;
+            const std::size_t idx_a = (d_a * ord_a >= 0.0) ? (m - 1 - k) : k;
+            const std::size_t idx_b = (d_b * ord_b >= 0.0) ? k : (m - 1 - k);
             const Point ae_k = StepFromPin(
                 item.pa, item.sd,
                 stub_dist + static_cast<double>(idx_a) * bundle_step);
             const Point be_k = StepFromPin(
                 item.pb, item.dd,
                 stub_dist + static_cast<double>(idx_b) * bundle_step);
-            pts = {item.pa, ae_k, {be_k.x, ae_k.y}, be_k, item.pb};
+            const Point corner =
+                src_horiz ? Point{ae_k.x, be_k.y} : Point{be_k.x, ae_k.y};
+            pts = {item.pa, ae_k, corner, be_k, item.pb};
           }
         }
 
@@ -1837,7 +1753,7 @@ void RouteElectricalNetsAndValidate(
         }
         if (clean) {
           accepted_bundle_wires.push_back(pts);
-          wire_index.AddRoute(pts, AcceptedOrthoWireIndex::kExternalNetIdx);
+          wire_index.AddRoute(pts, item.net_idx);
           routes_out->emplace_back(item.cid, std::move(pts));
         } else {
           fallback_set->insert(item.cid);
@@ -2142,127 +2058,77 @@ void RouteElectricalNetsAndValidate(
           }
         }
         if (valid_terms && !h_terms.empty() && !v_terms.empty()) {
-          const double y_trunk = h_terms.front().pt.y;
-          bool h_collinear = true;
-          for (const TapTerm& ht : h_terms) {
-            if (std::abs(ht.pt.y - y_trunk) > 1e-3) {
-              h_collinear = false;
-              break;
+          auto try_collinear_tap = [&](bool horiz_trunk) -> bool {
+            const auto& trunk_terms = horiz_trunk ? h_terms : v_terms;
+            const auto& tap_terms = horiz_trunk ? v_terms : h_terms;
+            const double trunk_c =
+                horiz_trunk ? trunk_terms.front().pt.y : trunk_terms.front().pt.x;
+            for (const TapTerm& tt : trunk_terms) {
+              const double c = horiz_trunk ? tt.pt.y : tt.pt.x;
+              if (std::abs(c - trunk_c) > 1e-3) {
+                return false;
+              }
             }
-          }
-          bool all_below_up = true;
-          bool all_above_down = true;
-          for (const TapTerm& vt : v_terms) {
-            if (!(vt.pt.y > y_trunk + 1e-3 && vt.dir == kUp)) {
-              all_below_up = false;
+            bool all_pos = true;
+            bool all_neg = true;
+            const unsigned dir_pos = horiz_trunk ? kUp : kLeft;
+            const unsigned dir_neg = horiz_trunk ? kDown : kRight;
+            for (const TapTerm& tp : tap_terms) {
+              const double c = horiz_trunk ? tp.pt.y : tp.pt.x;
+              if (!(c > trunk_c + 1e-3 && tp.dir == dir_pos)) {
+                all_pos = false;
+              }
+              if (!(c < trunk_c - 1e-3 && tp.dir == dir_neg)) {
+                all_neg = false;
+              }
             }
-            if (!(vt.pt.y < y_trunk - 1e-3 && vt.dir == kDown)) {
-              all_above_down = false;
+            if (!all_pos && !all_neg) {
+              return false;
             }
-          }
-          if (h_collinear && (all_below_up || all_above_down)) {
             std::vector<std::pair<Id, std::vector<Point>>> tap_routes;
             tap_routes.reserve(active_conns.size());
-            bool all_ok = true;
             for (Id cid : active_conns) {
               const Conn& c = conns.at(cid);
               const Pin* sp = FindPinPtr(blocks.at(c.src), c.sp);
               const Pin* dp = FindPinPtr(blocks.at(c.dst), c.dp);
               if (!sp || !dp) {
-                all_ok = false;
-                break;
+                return false;
               }
               const Point pa = PinPosition(final_rects.at(c.src), *sp);
               const Point pb = PinPosition(final_rects.at(c.dst), *dp);
               const unsigned sd = PrimaryPinDir(sp->dirs);
               const unsigned dd = PrimaryPinDir(dp->dirs);
-              const bool s_h = (sd == kLeft || sd == kRight);
-              const bool d_h = (dd == kLeft || dd == kRight);
+              const bool s_trunk = horiz_trunk ? (sd == kLeft || sd == kRight)
+                                               : (sd == kUp || sd == kDown);
+              const bool d_trunk = horiz_trunk ? (dd == kLeft || dd == kRight)
+                                               : (dd == kUp || dd == kDown);
+              auto make_trunk_pt = [&](Point pt) -> Point {
+                return horiz_trunk ? Point{pt.x, trunk_c} : Point{trunk_c, pt.y};
+              };
               std::vector<Point> pts;
-              if (s_h && d_h) {
+              if (s_trunk && d_trunk) {
                 pts = {pa, pb};
-              } else if (s_h && !d_h) {
-                pts = {pa, {pb.x, y_trunk}, pb};
-              } else if (!s_h && d_h) {
-                pts = {pa, {pa.x, y_trunk}, pb};
+              } else if (s_trunk && !d_trunk) {
+                pts = {pa, make_trunk_pt(pb), pb};
+              } else if (!s_trunk && d_trunk) {
+                pts = {pa, make_trunk_pt(pa), pb};
               } else {
-                pts = {pa, {pa.x, y_trunk}, {pb.x, y_trunk}, pb};
+                pts = {pa, make_trunk_pt(pa), make_trunk_pt(pb), pb};
               }
               if (!ValidateAndSimplifyElectricalRoute(grid_index, blocks, c,
                                                       obs_buf, &pts)) {
-                all_ok = false;
-                break;
+                return false;
               }
               tap_routes.emplace_back(cid, std::move(pts));
             }
-            if (all_ok) {
-              for (auto& tr_route : tap_routes) {
-                wire_index.AddRoute(tr_route.second, net_idx);
-                routes_out->push_back(std::move(tr_route));
-              }
-              continue;
+            for (auto& tr_route : tap_routes) {
+              wire_index.AddRoute(tr_route.second, net_idx);
+              routes_out->push_back(std::move(tr_route));
             }
-          }
-          const double x_trunk = v_terms.front().pt.x;
-          bool v_collinear = true;
-          for (const TapTerm& vt : v_terms) {
-            if (std::abs(vt.pt.x - x_trunk) > 1e-3) {
-              v_collinear = false;
-              break;
-            }
-          }
-          bool all_right_left = true;
-          bool all_left_right = true;
-          for (const TapTerm& ht : h_terms) {
-            if (!(ht.pt.x > x_trunk + 1e-3 && ht.dir == kLeft)) {
-              all_right_left = false;
-            }
-            if (!(ht.pt.x < x_trunk - 1e-3 && ht.dir == kRight)) {
-              all_left_right = false;
-            }
-          }
-          if (v_collinear && (all_right_left || all_left_right)) {
-            std::vector<std::pair<Id, std::vector<Point>>> tap_routes;
-            tap_routes.reserve(active_conns.size());
-            bool all_ok = true;
-            for (Id cid : active_conns) {
-              const Conn& c = conns.at(cid);
-              const Pin* sp = FindPinPtr(blocks.at(c.src), c.sp);
-              const Pin* dp = FindPinPtr(blocks.at(c.dst), c.dp);
-              if (!sp || !dp) {
-                all_ok = false;
-                break;
-              }
-              const Point pa = PinPosition(final_rects.at(c.src), *sp);
-              const Point pb = PinPosition(final_rects.at(c.dst), *dp);
-              const unsigned sd = PrimaryPinDir(sp->dirs);
-              const unsigned dd = PrimaryPinDir(dp->dirs);
-              const bool s_h = (sd == kLeft || sd == kRight);
-              const bool d_h = (dd == kLeft || dd == kRight);
-              std::vector<Point> pts;
-              if (!s_h && !d_h) {
-                pts = {pa, pb};
-              } else if (!s_h && d_h) {
-                pts = {pa, {x_trunk, pb.y}, pb};
-              } else if (s_h && !d_h) {
-                pts = {pa, {x_trunk, pa.y}, pb};
-              } else {
-                pts = {pa, {x_trunk, pa.y}, {x_trunk, pb.y}, pb};
-              }
-              if (!ValidateAndSimplifyElectricalRoute(grid_index, blocks, c,
-                                                      obs_buf, &pts)) {
-                all_ok = false;
-                break;
-              }
-              tap_routes.emplace_back(cid, std::move(pts));
-            }
-            if (all_ok) {
-              for (auto& tr_route : tap_routes) {
-                wire_index.AddRoute(tr_route.second, net_idx);
-                routes_out->push_back(std::move(tr_route));
-              }
-              continue;
-            }
+            return true;
+          };
+          if (try_collinear_tap(true) || try_collinear_tap(false)) {
+            continue;
           }
         }
       }

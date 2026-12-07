@@ -9,21 +9,11 @@
 #include <set>
 #include <vector>
 
+#include "geometry_utils.h"
+
 namespace localroute {
 namespace electrical_detail {
 namespace {
-
-bool OrderedDoubleLess(double a, double b) {
-  const bool fa = std::isfinite(a);
-  const bool fb = std::isfinite(b);
-  if (fa != fb) {
-    return fa;
-  }
-  if (!fa) {
-    return false;
-  }
-  return a < b;
-}
 
 double OrthogonalResidualFraction(const std::vector<double>& y,
                                   const std::vector<double>& b1,
@@ -119,14 +109,7 @@ std::vector<double> Solve1DVpsc(const std::vector<double>& target_x,
   return x;
 }
 
-void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
-                          const std::unordered_map<Id, BlockLayoutHint>& hints,
-                          const LayoutConfig& cfg,
-                          bool preserve_unmoved_axes) {
-  if (!placed_blocks || placed_blocks->size() <= 1) {
-    return;
-  }
-  const std::size_t n = placed_blocks->size();
+double ComputeVpscPadGap(const LayoutConfig& cfg) {
   const double obs_buf = std::isfinite(cfg.obstacle_buffer)
                              ? std::max(0.0, cfg.obstacle_buffer)
                              : 0.0;
@@ -136,11 +119,114 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
   const double grid_snap =
       (std::isfinite(cfg.grid_snap) && cfg.grid_snap > 0.0) ? cfg.grid_snap
                                                             : 0.0;
-  const double pad_gap = std::max({2.0 * obs_buf + 4.0,
-                                   corr_end + obs_buf + 4.0,
-                                   grid_snap > 0.0 ? 2.0 * grid_snap : 8.0,
-                                   12.0});
-  const double half_gap = 0.5 * pad_gap;
+  return std::max({2.0 * obs_buf + 4.0, corr_end + obs_buf + 4.0,
+                   grid_snap > 0.0 ? 2.0 * grid_snap : 8.0, 12.0});
+}
+
+Rect MakeLabelPaddedRect(const Rect& r, const BlockLayoutHint& h,
+                         double half_gap) {
+  const double lp =
+      std::isfinite(h.label_left_pad) ? std::max(0.0, h.label_left_pad) : 0.0;
+  const double rp =
+      std::isfinite(h.label_right_pad) ? std::max(0.0, h.label_right_pad) : 0.0;
+  const double tp =
+      std::isfinite(h.label_top_pad) ? std::max(0.0, h.label_top_pad) : 0.0;
+  const double bp = std::isfinite(h.label_bottom_pad)
+                        ? std::max(0.0, h.label_bottom_pad)
+                        : 0.0;
+  return {r.l - lp - half_gap, r.t - tp - half_gap, r.r + rp + half_gap,
+          r.b + bp + half_gap};
+}
+
+bool ComputeRectsBBox(const std::vector<std::pair<Id, Rect>>& rects, Rect* out) {
+  if (rects.empty() || !out) {
+    return false;
+  }
+  Rect bbox = rects.front().second;
+  for (const auto& kv : rects) {
+    bbox.l = std::min(bbox.l, kv.second.l);
+    bbox.t = std::min(bbox.t, kv.second.t);
+    bbox.r = std::max(bbox.r, kv.second.r);
+    bbox.b = std::max(bbox.b, kv.second.b);
+  }
+  *out = bbox;
+  return true;
+}
+
+void RecenterPlacedBlocks(std::vector<std::pair<Id, Rect>>* placed,
+                          Rect orig_bbox, bool has_orig_bbox, double grid_snap,
+                          std::unordered_map<Id, Rect>* mirror_rects) {
+  Rect new_bbox{};
+  if (!has_orig_bbox || !placed || !ComputeRectsBBox(*placed, &new_bbox)) {
+    return;
+  }
+  const double dx = SnapVal(
+      0.5 * (orig_bbox.l + orig_bbox.r) - 0.5 * (new_bbox.l + new_bbox.r),
+      grid_snap);
+  const double dy = SnapVal(
+      0.5 * (orig_bbox.t + orig_bbox.b) - 0.5 * (new_bbox.t + new_bbox.b),
+      grid_snap);
+  if (std::isfinite(dx) && std::isfinite(dy)) {
+    for (auto& kv : *placed) {
+      kv.second.l += dx;
+      kv.second.r += dx;
+      kv.second.t += dy;
+      kv.second.b += dy;
+      if (mirror_rects) {
+        (*mirror_rects)[kv.first] = kv.second;
+      }
+    }
+  }
+}
+
+void PackComponentBoxes2DShelf(
+    const std::vector<ShelfBox2D>& boxes, double max_row_w, double comp_gap,
+    double grid_snap, bool wrap_before_place,
+    std::vector<ShelfPlacement2D>* placements_out, double* max_w_out,
+    double* bottom_out) {
+  placements_out->clear();
+  placements_out->reserve(boxes.size());
+  double shelf_x = 0.0;
+  double shelf_y = 0.0;
+  double row_max_h = 0.0;
+  double max_w = 0.0;
+  auto maybe_snap = [&](double v) {
+    return (grid_snap > 0.0) ? SnapVal(v, grid_snap) : v;
+  };
+  for (const ShelfBox2D& b : boxes) {
+    if (wrap_before_place && shelf_x > 0.0 && shelf_x + b.w > max_row_w) {
+      shelf_x = 0.0;
+      shelf_y = maybe_snap(shelf_y + row_max_h + comp_gap);
+      row_max_h = 0.0;
+    }
+    placements_out->push_back({b.index, shelf_x, shelf_y});
+    shelf_x = maybe_snap(shelf_x + b.w + comp_gap);
+    max_w = std::max(max_w, shelf_x - comp_gap);
+    row_max_h = std::max(row_max_h, b.h);
+    if (!wrap_before_place && shelf_x > max_row_w) {
+      shelf_x = 0.0;
+      shelf_y = maybe_snap(shelf_y + row_max_h + comp_gap);
+      row_max_h = 0.0;
+    }
+  }
+  if (max_w_out) *max_w_out = max_w;
+  if (bottom_out) {
+    *bottom_out = boxes.empty() ? 0.0 : (shelf_y + row_max_h);
+  }
+}
+
+void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
+                          const std::unordered_map<Id, BlockLayoutHint>& hints,
+                          const LayoutConfig& cfg,
+                          bool preserve_unmoved_axes) {
+  if (!placed_blocks || placed_blocks->size() <= 1) {
+    return;
+  }
+  const std::size_t n = placed_blocks->size();
+  const double grid_snap =
+      (std::isfinite(cfg.grid_snap) && cfg.grid_snap > 0.0) ? cfg.grid_snap
+                                                            : 0.0;
+  const double half_gap = 0.5 * ComputeVpscPadGap(cfg);
 
   struct NodeBox {
     Id id = 0;

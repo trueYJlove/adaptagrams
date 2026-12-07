@@ -4,11 +4,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "geometry_utils.h"
 #include "localroute/electrical_layout.h"
 
 namespace localroute {
@@ -16,17 +18,7 @@ namespace sld_detail {
 
 constexpr std::size_t kTrackCExactGridMaxNodes = 400;
 
-inline bool OrderedDoubleLess(double a, double b) {
-  const bool fa = std::isfinite(a);
-  const bool fb = std::isfinite(b);
-  if (fa != fb) {
-    return fa;
-  }
-  if (!fa) {
-    return false;
-  }
-  return a < b;
-}
+using localroute::OrderedDoubleLess;
 
 inline double FiniteOr(double v, double fallback) {
   return std::isfinite(v) ? v : fallback;
@@ -41,20 +33,11 @@ inline Rect SanitizeRect(Rect r) {
 }
 
 inline double SnapCoord(double v, double grid) {
-  if (!std::isfinite(v)) {
-    return 0.0;
-  }
-  if (grid <= 0.0 || !std::isfinite(grid)) {
-    return v;
-  }
-  return std::round(v / grid) * grid;
+  return std::isfinite(v) ? localroute::SnapVal(v, grid) : 0.0;
 }
 
 inline unsigned PrimaryDir(unsigned dirs) {
-  if (dirs & kRight) return kRight;
-  if (dirs & kLeft) return kLeft;
-  if (dirs & kDown) return kDown;
-  return kUp;
+  return localroute::PrimaryPinDir(dirs);
 }
 
 inline std::pair<double, double> DirUnitVector(unsigned dir) {
@@ -161,6 +144,26 @@ void SolveBusbarResizingAndPins(
     std::vector<Pin>* bus_pins_out,
     bool allow_expand_override = true,
     bool clamp_unaligned_face = true);
+
+bool HasPaddedRectOverlap(
+    const std::vector<Id>& comp_nodes,
+    const std::unordered_map<Id, Rect>& final_rects, double pad);
+
+Rect ResolveComponentOverlapsAndReprojectBuses(
+    const std::vector<Id>& comp_nodes,
+    const std::vector<Id>& comp_buses,
+    const std::unordered_map<Id, Block>& orig_blocks,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, std::vector<IncEdge>>& adj,
+    const std::unordered_map<Id, int>& chosen_qts,
+    const std::unordered_map<Id, bool>& bus_vertical,
+    const LayoutConfig& cfg,
+    double obs_buf,
+    std::unordered_map<Id, Rect>* final_rects,
+    std::unordered_map<Id, Block>* working_blocks,
+    const std::function<bool(Id)>& clamp_face_fn = nullptr,
+    const std::function<void()>& post_vpsc_fn = nullptr,
+    const std::function<void()>& post_reproject_fn = nullptr);
 
 bool TryLayoutSubstationBayMode2(
     const std::vector<Id>& comp_nodes,

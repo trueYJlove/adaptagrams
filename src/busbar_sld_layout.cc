@@ -20,6 +20,38 @@ namespace localroute {
 namespace sld_detail {
 namespace {
 
+void FinalizeSldOutputs(
+    const std::vector<Id>& movable_ids,
+    const std::unordered_set<Id>& busbar_set,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, int>& chosen_qts,
+    std::vector<std::pair<Id, Rect>>& placed,
+    std::unordered_map<Id, Rect>& candidate_rects,
+    std::unordered_map<Id, Block>& candidate_blocks,
+    std::vector<std::pair<Id, Rect>>* placed_blocks_out,
+    std::unordered_map<Id, Rect>* final_rects_out,
+    std::unordered_map<Id, Block>* working_blocks_out,
+    LayoutResult* result_out) {
+  for (Id bid : movable_ids) {
+    const auto hit = hints.find(bid);
+    const int orig_qt =
+        (hit != hints.end()) ? (((hit->second.quarter_turns % 4) + 4) % 4) : 0;
+    const auto qit = chosen_qts.find(bid);
+    const int new_qt = (qit != chosen_qts.end()) ? qit->second : orig_qt;
+    const bool is_bus = (busbar_set.count(bid) != 0);
+    if (new_qt != orig_qt) {
+      result_out->block_quarter_turns.emplace_back(bid, new_qt);
+    }
+    if (is_bus || new_qt != orig_qt) {
+      result_out->block_updated_pins.emplace_back(
+          bid, candidate_blocks.at(bid).pins);
+    }
+  }
+  *placed_blocks_out = std::move(placed);
+  *final_rects_out = std::move(candidate_rects);
+  *working_blocks_out = std::move(candidate_blocks);
+}
+
 struct SuperEdge {
   std::size_t u = 0;
   std::size_t v = 0;
@@ -1879,21 +1911,13 @@ bool LayoutProvincialGridMode3(
     placed.emplace_back(bid, candidate_rects.at(bid));
   }
 
-  // Global O(N) overlap guard via SpatialGridIndex.
   const double half_guard_pad = 0.5 * std::max(1.0, obs_buf);
-  auto make_guard_box = [&](Id bid, const Rect& r) -> Rect {
-    const BlockLayoutHint h = get_hint(bid);
-    return {r.l - std::max(0.0, FiniteOr(h.label_left_pad, 0.0)) - half_guard_pad,
-            r.t - std::max(0.0, FiniteOr(h.label_top_pad, 0.0)) - half_guard_pad,
-            r.r + std::max(0.0, FiniteOr(h.label_right_pad, 0.0)) + half_guard_pad,
-            r.b + std::max(0.0, FiniteOr(h.label_bottom_pad, 0.0)) + half_guard_pad};
-  };
-
   std::unordered_map<Id, Rect> guard_boxes;
   guard_boxes.reserve(placed.size());
   SpatialGridIndex check_idx(256.0);
   for (const auto& kv : placed) {
-    const Rect gb = make_guard_box(kv.first, kv.second);
+    const Rect gb = electrical_detail::MakeLabelPaddedRect(
+        kv.second, get_hint(kv.first), half_guard_pad);
     guard_boxes.emplace(kv.first, gb);
     check_idx.Insert(kv.first, gb, /*allow_overflow=*/true);
   }
@@ -1931,29 +1955,9 @@ bool LayoutProvincialGridMode3(
     reproject_affected_busbars(moved_global, adj);
   }
 
-  if (has_orig_bbox && locked_rects.empty() && !placed.empty()) {
-    Rect new_bbox = placed.front().second;
-    for (const auto& kv : placed) {
-      new_bbox.l = std::min(new_bbox.l, kv.second.l);
-      new_bbox.t = std::min(new_bbox.t, kv.second.t);
-      new_bbox.r = std::max(new_bbox.r, kv.second.r);
-      new_bbox.b = std::max(new_bbox.b, kv.second.b);
-    }
-    const double dx = SnapCoord(
-        0.5 * (orig_bbox.l + orig_bbox.r) - 0.5 * (new_bbox.l + new_bbox.r),
-        grid);
-    const double dy = SnapCoord(
-        0.5 * (orig_bbox.t + orig_bbox.b) - 0.5 * (new_bbox.t + new_bbox.b),
-        grid);
-    if (std::isfinite(dx) && std::isfinite(dy)) {
-      for (auto& kv : placed) {
-        kv.second.l += dx;
-        kv.second.r += dx;
-        kv.second.t += dy;
-        kv.second.b += dy;
-        candidate_rects[kv.first] = kv.second;
-      }
-    }
+  if (has_orig_bbox && locked_rects.empty()) {
+    electrical_detail::RecenterPlacedBlocks(&placed, orig_bbox, has_orig_bbox,
+                                            grid, &candidate_rects);
   }
 
   if (!locked_rects.empty()) {
@@ -1991,24 +1995,9 @@ bool LayoutProvincialGridMode3(
     }
   }
 
-  for (Id bid : movable_ids) {
-    const BlockLayoutHint h = get_hint(bid);
-    const int orig_qt = ((h.quarter_turns % 4) + 4) % 4;
-    const auto qit = chosen_qts.find(bid);
-    const int new_qt = (qit != chosen_qts.end()) ? qit->second : orig_qt;
-    const bool is_bus = (busbar_set.count(bid) != 0);
-    if (new_qt != orig_qt) {
-      result_out->block_quarter_turns.emplace_back(bid, new_qt);
-    }
-    if (is_bus || new_qt != orig_qt) {
-      result_out->block_updated_pins.emplace_back(
-          bid, candidate_blocks.at(bid).pins);
-    }
-  }
-
-  *placed_blocks_out = std::move(placed);
-  *final_rects_out = std::move(candidate_rects);
-  *working_blocks_out = std::move(candidate_blocks);
+  FinalizeSldOutputs(movable_ids, busbar_set, hints, chosen_qts, placed,
+                     candidate_rects, candidate_blocks, placed_blocks_out,
+                     final_rects_out, working_blocks_out, result_out);
   return true;
 }
 
@@ -2106,75 +2095,55 @@ bool TryPlaceBusbarSldTrackC(
   std::unordered_map<Id, Block> candidate_blocks = blocks;
   std::unordered_map<Id, int> chosen_qts;
 
-  double cursor_x = 0.0;
-  double cursor_y = 0.0;
-  double row_max_h = 0.0;
   const double grid = (cfg.grid_snap > 0.0 && std::isfinite(cfg.grid_snap))
                           ? cfg.grid_snap
                           : 5.0;
   const double comp_gap = std::max(64.0, FiniteOr(cfg.component_gap, 64.0));
   const double wrap_w = 1600.0;
 
-  for (const auto& comp : components) {
-    bool has_comp_bus = false;
-    for (Id bid : comp) {
-      if (busbar_set.count(bid)) {
-        has_comp_bus = true;
-        break;
-      }
-    }
+  std::vector<Rect> comp_bboxes(components.size());
+  std::vector<electrical_detail::ShelfBox2D> shelf_boxes;
+  shelf_boxes.reserve(components.size());
+  for (std::size_t ci = 0; ci < components.size(); ++ci) {
+    const auto& comp = components[ci];
+    const bool has_comp_bus = std::any_of(
+        comp.begin(), comp.end(),
+        [&](Id bid) { return busbar_set.count(bid) != 0; });
     Rect c_bbox{};
     if (has_comp_bus) {
       if (!LayoutSingleComponent(comp, busbar_set, blocks, hints, adj, cfg,
-                                 cursor_x, cursor_y, &candidate_rects,
+                                 0.0, 0.0, &candidate_rects,
                                  &candidate_blocks, &chosen_qts, &c_bbox)) {
         return false;
       }
-      const double dx = SnapCoord(cursor_x - c_bbox.l, grid);
-      const double dy = SnapCoord(cursor_y - c_bbox.t, grid);
-      for (Id bid : comp) {
-        Rect& r = candidate_rects[bid];
-        r.l += dx;
-        r.r += dx;
-        r.t += dy;
-        r.b += dy;
-      }
-      const double cw = c_bbox.r - c_bbox.l;
-      const double ch = c_bbox.b - c_bbox.t;
-      cursor_x = SnapCoord(cursor_x + cw + comp_gap, grid);
-      row_max_h = std::max(row_max_h, ch);
-      if (cursor_x > wrap_w) {
-        cursor_x = 0.0;
-        cursor_y = SnapCoord(cursor_y + row_max_h + comp_gap, grid);
-        row_max_h = 0.0;
-      }
     } else {
-      Rect orig_c = candidate_rects[comp.front()];
+      c_bbox = candidate_rects[comp.front()];
       for (Id bid : comp) {
         const Rect& r = candidate_rects[bid];
-        orig_c.l = std::min(orig_c.l, r.l);
-        orig_c.t = std::min(orig_c.t, r.t);
-        orig_c.r = std::max(orig_c.r, r.r);
-        orig_c.b = std::max(orig_c.b, r.b);
+        c_bbox.l = std::min(c_bbox.l, r.l);
+        c_bbox.t = std::min(c_bbox.t, r.t);
+        c_bbox.r = std::max(c_bbox.r, r.r);
+        c_bbox.b = std::max(c_bbox.b, r.b);
       }
-      const double dx = SnapCoord(cursor_x - orig_c.l, grid);
-      const double dy = SnapCoord(cursor_y - orig_c.t, grid);
-      for (Id bid : comp) {
-        Rect& r = candidate_rects[bid];
-        r.l += dx;
-        r.r += dx;
-        r.t += dy;
-        r.b += dy;
-      }
-      const double cw = orig_c.r - orig_c.l;
-      const double ch = orig_c.b - orig_c.t;
-      cursor_x = SnapCoord(cursor_x + cw + comp_gap, grid);
-      row_max_h = std::max(row_max_h, ch);
-      if (cursor_x > wrap_w) {
-        cursor_x = 0.0;
-        cursor_y = SnapCoord(cursor_y + row_max_h + comp_gap, grid);
-        row_max_h = 0.0;
-      }
+    }
+    comp_bboxes[ci] = c_bbox;
+    shelf_boxes.push_back({ci, c_bbox.r - c_bbox.l, c_bbox.b - c_bbox.t});
+  }
+
+  std::vector<electrical_detail::ShelfPlacement2D> placements;
+  electrical_detail::PackComponentBoxes2DShelf(
+      shelf_boxes, wrap_w, comp_gap, grid, /*wrap_before_place=*/false,
+      &placements);
+  for (const auto& sp : placements) {
+    const Rect& orig_c = comp_bboxes[sp.index];
+    const double dx = SnapCoord(sp.x - orig_c.l, grid);
+    const double dy = SnapCoord(sp.y - orig_c.t, grid);
+    for (Id bid : components[sp.index]) {
+      Rect& r = candidate_rects[bid];
+      r.l += dx;
+      r.r += dx;
+      r.t += dy;
+      r.b += dy;
     }
   }
 
@@ -2182,30 +2151,8 @@ bool TryPlaceBusbarSldTrackC(
   placed.reserve(movable_ids.size());
   for (Id bid : movable_ids) placed.emplace_back(bid, candidate_rects.at(bid));
 
-  if (has_orig_bbox && !placed.empty()) {
-    Rect new_bbox = placed.front().second;
-    for (const auto& kv : placed) {
-      new_bbox.l = std::min(new_bbox.l, kv.second.l);
-      new_bbox.t = std::min(new_bbox.t, kv.second.t);
-      new_bbox.r = std::max(new_bbox.r, kv.second.r);
-      new_bbox.b = std::max(new_bbox.b, kv.second.b);
-    }
-    const double dx = SnapCoord(
-        0.5 * (orig_bbox.l + orig_bbox.r) - 0.5 * (new_bbox.l + new_bbox.r),
-        grid);
-    const double dy = SnapCoord(
-        0.5 * (orig_bbox.t + orig_bbox.b) - 0.5 * (new_bbox.t + new_bbox.b),
-        grid);
-    if (std::isfinite(dx) && std::isfinite(dy)) {
-      for (auto& kv : placed) {
-        kv.second.l += dx;
-        kv.second.r += dx;
-        kv.second.t += dy;
-        kv.second.b += dy;
-        candidate_rects[kv.first] = kv.second;
-      }
-    }
-  }
+  electrical_detail::RecenterPlacedBlocks(&placed, orig_bbox, has_orig_bbox,
+                                          grid, &candidate_rects);
 
   if (!locked_rects.empty()) {
     (void)ResolvePartialLayoutAgainstFixedObstacles(&placed, nullptr,
@@ -2213,23 +2160,9 @@ bool TryPlaceBusbarSldTrackC(
     for (const auto& kv : placed) candidate_rects[kv.first] = kv.second;
   }
 
-  for (Id bid : movable_ids) {
-    const auto hit = hints.find(bid);
-    const int orig_qt =
-        (hit != hints.end()) ? (((hit->second.quarter_turns % 4) + 4) % 4) : 0;
-    const auto qit = chosen_qts.find(bid);
-    const int new_qt = (qit != chosen_qts.end()) ? qit->second : orig_qt;
-    const bool is_bus = (busbar_set.count(bid) != 0);
-    if (new_qt != orig_qt) result_out->block_quarter_turns.emplace_back(bid, new_qt);
-    if (is_bus || new_qt != orig_qt) {
-      result_out->block_updated_pins.emplace_back(
-          bid, candidate_blocks.at(bid).pins);
-    }
-  }
-
-  *placed_blocks_out = std::move(placed);
-  *final_rects_out = std::move(candidate_rects);
-  *working_blocks_out = std::move(candidate_blocks);
+  FinalizeSldOutputs(movable_ids, busbar_set, hints, chosen_qts, placed,
+                     candidate_rects, candidate_blocks, placed_blocks_out,
+                     final_rects_out, working_blocks_out, result_out);
   return true;
 }
 

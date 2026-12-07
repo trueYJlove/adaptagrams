@@ -2,13 +2,109 @@
 #define LOCALROUTE_SRC_GEOMETRY_UTILS_H_
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <limits>
+#include <vector>
 
 #include "localroute/local_route_solver.h"
 
 namespace localroute {
 
 constexpr double kMinStubObstacleClearance = 2.0;
+constexpr double kGeomEps = 1e-6;
+
+inline bool OrderedDoubleLess(double a, double b) {
+  const bool fa = std::isfinite(a);
+  const bool fb = std::isfinite(b);
+  if (fa != fb) {
+    return fa;
+  }
+  if (!fa) {
+    return false;
+  }
+  return a < b;
+}
+
+inline bool FinitePt(Point p) {
+  return std::isfinite(p.x) && std::isfinite(p.y) &&
+         std::max(std::abs(p.x), std::abs(p.y)) <= 5e7;
+}
+
+inline bool FiniteRect(const Rect& r) {
+  return std::isfinite(r.l) && std::isfinite(r.t) && std::isfinite(r.r) &&
+         std::isfinite(r.b) && r.l <= r.r && r.t <= r.b &&
+         std::max({std::abs(r.l), std::abs(r.r), std::abs(r.t),
+                   std::abs(r.b)}) <= 5e7;
+}
+
+inline const Pin* FindPinPtr(const Block& b, Id pin_id) {
+  for (const Pin& p : b.pins) {
+    if (p.id == pin_id) {
+      return &p;
+    }
+  }
+  return nullptr;
+}
+
+inline unsigned PrimaryPinDir(unsigned dirs) {
+  if (dirs & kRight) return kRight;
+  if (dirs & kLeft) return kLeft;
+  if (dirs & kDown) return kDown;
+  return kUp;
+}
+
+inline double SnapVal(double v, double grid) {
+  if (!std::isfinite(grid) || !(grid > 0.0) || !std::isfinite(v)) {
+    return v;
+  }
+  return std::round(v / grid) * grid;
+}
+
+inline double SnapValOutward(double v, double grid, bool upward) {
+  if (!std::isfinite(grid) || !(grid > 0.0) || !std::isfinite(v)) {
+    return v;
+  }
+  return upward ? (std::floor(v / grid) * grid)
+                : (std::ceil(v / grid) * grid);
+}
+
+inline Point StepFromPin(Point p, unsigned dir, double dist) {
+  switch (dir) {
+    case kRight:
+      return {p.x + dist, p.y};
+    case kLeft:
+      return {p.x - dist, p.y};
+    case kDown:
+      return {p.x, p.y + dist};
+    case kUp:
+      return {p.x, p.y - dist};
+    default:
+      return p;
+  }
+}
+
+inline bool CoaxialOrtho(unsigned d1, unsigned d2) {
+  if (d1 == 0 || d2 == 0) {
+    return false;
+  }
+  return ((d1 & (kLeft | kRight)) && (d2 & (kLeft | kRight))) ||
+         ((d1 & (kUp | kDown)) && (d2 & (kUp | kDown)));
+}
+
+inline Rect RouteBounds(const std::vector<Point>& points) {
+  if (points.empty()) {
+    return {};
+  }
+  Rect bounds = Box(points.front(), points.front());
+  for (const Point& point : points) {
+    bounds.l = std::min(bounds.l, point.x);
+    bounds.t = std::min(bounds.t, point.y);
+    bounds.r = std::max(bounds.r, point.x);
+    bounds.b = std::max(bounds.b, point.y);
+  }
+  return bounds;
+}
 
 inline double RectPointGap(Rect r, Point p) {
   const double dx = std::max({r.l - p.x, p.x - r.r, 0.0});
@@ -86,6 +182,182 @@ inline unsigned OrthoDir(Point a, Point b) {
 inline bool Crosses(Point a, Point b, Rect r) {
   const Rect s = Box(a, b);
   return s.r > r.l && s.l < r.r && s.b > r.t && s.t < r.b;
+}
+
+inline void SimplifyOrthoPoints(std::vector<Point>* pts) {
+  auto& p = *pts;
+  std::size_t count = 0;
+  for (const Point v : p) {
+    if (count >= 1 && v == p[count - 1]) {
+      continue;
+    }
+    while (count >= 2 && CoaxialOrtho(OrthoDir(p[count - 2], p[count - 1]),
+                                      OrthoDir(p[count - 1], v))) {
+      --count;
+    }
+    if (count >= 1 && v == p[count - 1]) {
+      continue;
+    }
+    p[count++] = v;
+  }
+  p.resize(count);
+}
+
+inline bool OrthoSegmentsTouchOrOverlap(Point a0, Point a1, Point b0, Point b1,
+                                        double eps = kGeomEps) {
+  const bool a_h = std::abs(a0.y - a1.y) <= eps;
+  const bool a_v = std::abs(a0.x - a1.x) <= eps;
+  const bool b_h = std::abs(b0.y - b1.y) <= eps;
+  const bool b_v = std::abs(b0.x - b1.x) <= eps;
+
+  if (a_h && b_h) {
+    if (std::abs(a0.y - b0.y) > eps) {
+      return false;
+    }
+    return std::max(std::min(a0.x, a1.x), std::min(b0.x, b1.x)) <=
+           std::min(std::max(a0.x, a1.x), std::max(b0.x, b1.x)) + eps;
+  }
+  if (a_v && b_v) {
+    if (std::abs(a0.x - b0.x) > eps) {
+      return false;
+    }
+    return std::max(std::min(a0.y, a1.y), std::min(b0.y, b1.y)) <=
+           std::min(std::max(a0.y, a1.y), std::max(b0.y, b1.y)) + eps;
+  }
+  if (a_h && b_v) {
+    const double hx0 = std::min(a0.x, a1.x);
+    const double hx1 = std::max(a0.x, a1.x);
+    const double hy = 0.5 * (a0.y + a1.y);
+    const double vx = 0.5 * (b0.x + b1.x);
+    const double vy0 = std::min(b0.y, b1.y);
+    const double vy1 = std::max(b0.y, b1.y);
+    return vx >= hx0 - eps && vx <= hx1 + eps && hy >= vy0 - eps &&
+           hy <= vy1 + eps;
+  }
+  if (a_v && b_h) {
+    return OrthoSegmentsTouchOrOverlap(b0, b1, a0, a1, eps);
+  }
+  return false;
+}
+
+inline bool OrthoSegmentsCollinearOverlap(Point a0, Point a1, Point b0, Point b1,
+                                          double match_eps = kGeomEps,
+                                          double min_overlap = kGeomEps,
+                                          double axis_eps = kGeomEps) {
+  const bool a_h = std::abs(a0.y - a1.y) <= axis_eps;
+  const bool a_v = std::abs(a0.x - a1.x) <= axis_eps;
+  const bool b_h = std::abs(b0.y - b1.y) <= axis_eps;
+  const bool b_v = std::abs(b0.x - b1.x) <= axis_eps;
+  if (a_h && b_h) {
+    if (std::abs(a0.y - b0.y) > match_eps) {
+      return false;
+    }
+    const double lo = std::max(std::min(a0.x, a1.x), std::min(b0.x, b1.x));
+    const double hi = std::min(std::max(a0.x, a1.x), std::max(b0.x, b1.x));
+    return hi > lo + min_overlap;
+  }
+  if (a_v && b_v) {
+    if (std::abs(a0.x - b0.x) > match_eps) {
+      return false;
+    }
+    const double lo = std::max(std::min(a0.y, a1.y), std::min(b0.y, b1.y));
+    const double hi = std::min(std::max(a0.y, a1.y), std::max(b0.y, b1.y));
+    return hi > lo + min_overlap;
+  }
+  return false;
+}
+
+inline bool CanExitBlock(Point end, Point next, Rect own, Rect buffered) {
+  return !buffered.Inside(next) &&
+         (own.Inside(end) || !Crosses(end, next, own));
+}
+
+template <typename ForEachCandidateFn>
+inline double ComputeTerminalBufGeneric(ForEachCandidateFn&& for_each_candidate,
+                                        Id src_id, Id dst_id, Point pin_pt,
+                                        double base_buffer) {
+  double buf = base_buffer;
+  for_each_candidate(
+      Box(pin_pt, pin_pt).Pad(2.0 * base_buffer), [&](Id id, const Rect& r) {
+        if (id == src_id || id == dst_id || r.Inside(pin_pt)) {
+          return true;
+        }
+        const double g = RectPointGap(r, pin_pt);
+        if (g < 2.0 * base_buffer) {
+          buf = std::min(buf, PinchedBuffer(g, base_buffer));
+        }
+        return true;
+      });
+  return buf;
+}
+
+template <typename ForEachCandidateFn>
+inline bool ValidateAndSimplifyOrthoRoute(
+    ForEachCandidateFn&& for_each_candidate, Id src_id, Id dst_id,
+    unsigned src_dirs, unsigned dst_dirs, const Rect& src_rect,
+    const Rect& dst_rect, Point a, Point b, double src_buf, double dst_buf,
+    const Rect& aa, const Rect& bb, double base_buffer,
+    std::vector<Point>* points) {
+  if (!points) {
+    return false;
+  }
+  const double obs_buf = std::max(0.0, base_buffer);
+  auto& p = *points;
+  if (!std::all_of(p.begin(), p.end(), FinitePt)) {
+    return false;
+  }
+  SimplifyOrthoPoints(&p);
+
+  if (p.size() < 2 || !(p.front() == a && p.back() == b) ||
+      !(OrthoDir(a, p[1]) & src_dirs) ||
+      !(OrthoDir(b, p[p.size() - 2]) & dst_dirs)) {
+    return false;
+  }
+
+  for (std::size_t j = 1; j < p.size(); ++j) {
+    const Point u = p[j - 1];
+    const Point v = p[j];
+    const unsigned dir = OrthoDir(u, v);
+    if (!dir) {
+      return false;
+    }
+    if (j + 1 < p.size()) {
+      const unsigned next_dir = OrthoDir(v, p[j + 1]);
+      if (!next_dir || CoaxialOrtho(dir, next_dir)) {
+        return false;
+      }
+    }
+    for (std::size_t k = j + 2; k < p.size(); ++k) {
+      if (OrthoSegmentsTouchOrOverlap(u, v, p[k - 1], p[k])) {
+        return false;
+      }
+    }
+    const bool ok = for_each_candidate(
+        Box(u, v).Pad(obs_buf), [&](Id id, const Rect& raw) {
+          double buf = 0.0;
+          if (id == src_id) {
+            buf = src_buf;
+          } else if (id == dst_id) {
+            buf = dst_buf;
+          } else {
+            buf = EffectiveObstacleBuffer(raw, a, b, obs_buf);
+          }
+          const Rect rect = raw.Pad(buf);
+          if (!Crosses(u, v, rect)) {
+            return true;
+          }
+          if ((id == src_id && j == 1 && CanExitBlock(u, v, src_rect, aa)) ||
+              (id == dst_id && j + 1 == p.size() &&
+               CanExitBlock(v, u, dst_rect, bb))) {
+            return true;
+          }
+          return false;
+        });
+    if (!ok) {
+      return false;
+    }
+  }
+  return true;
 }
 
 }  // namespace localroute

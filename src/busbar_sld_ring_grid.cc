@@ -1364,51 +1364,9 @@ bool LayoutSingleComponent(
     (*working_blocks)[bid].pins = std::move(updated_pins);
   }
 
-  auto rects_overlap_padded = [&](const Rect& a, const Rect& b) -> bool {
-    const double pad = std::max(4.0, obs_buf);
-    return a.r + pad > b.l && a.l - pad < b.r &&
-           a.b + pad > b.t && a.t - pad < b.b;
-  };
-  for (int pass = 0; pass < 2; ++pass) {
-    bool any_overlap = false;
-    for (std::size_t i = 0; i < comp_nodes.size() && !any_overlap; ++i) {
-      const Rect& ra = final_rects->at(comp_nodes[i]);
-      for (std::size_t j = i + 1; j < comp_nodes.size(); ++j) {
-        if (rects_overlap_padded(ra, final_rects->at(comp_nodes[j]))) {
-          any_overlap = true;
-          break;
-        }
-      }
-    }
-    if (!any_overlap) break;
-    std::vector<std::pair<Id, Rect>> comp_placed;
-    comp_placed.reserve(comp_nodes.size());
-    for (Id bid : comp_nodes) comp_placed.emplace_back(bid, final_rects->at(bid));
-    electrical_detail::RemoveOverlapsVpsc2D(&comp_placed, hints, cfg,
-                                            /*preserve_unmoved_axes=*/pass == 0);
-    for (const auto& kv : comp_placed) (*final_rects)[kv.first] = kv.second;
-    for (Id bid : all_comp_buses) {
-      const int qt = chosen_qts->count(bid) ? chosen_qts->at(bid)
-                                            : (bus_vertical[bid] ? 1 : 0);
-      Rect br = final_rects->at(bid);
-      std::vector<Pin> updated_pins;
-      SolveBusbarResizingAndPins(bid, qt, orig_blocks, hints, adj, *final_rects,
-                                 *working_blocks, cfg, &br, &updated_pins,
-                                 /*allow_expand_override=*/false);
-      (*final_rects)[bid] = br;
-      (*working_blocks)[bid].pins = std::move(updated_pins);
-    }
-  }
-
-  Rect bbox = final_rects->at(comp_nodes.front());
-  for (Id bid : comp_nodes) {
-    const Rect& r = final_rects->at(bid);
-    bbox.l = std::min(bbox.l, r.l);
-    bbox.t = std::min(bbox.t, r.t);
-    bbox.r = std::max(bbox.r, r.r);
-    bbox.b = std::max(bbox.b, r.b);
-  }
-  *comp_bbox_out = bbox;
+  *comp_bbox_out = ResolveComponentOverlapsAndReprojectBuses(
+      comp_nodes, all_comp_buses, orig_blocks, hints, adj, *chosen_qts,
+      bus_vertical, cfg, obs_buf, final_rects, working_blocks);
   return true;
 }
 
