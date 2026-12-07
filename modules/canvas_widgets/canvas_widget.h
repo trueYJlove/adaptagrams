@@ -144,6 +144,7 @@ class CanvasWidget : public QWidget {
   std::vector<localroute::Id> AutoRouteSelection();
   void RouteAll();
   void ArrangeSystemAutomatically();
+  void UpdateDiagram();
   void FitAll();
   void FitSelection();
   void ZoomToBlock(localroute::Id block_id);
@@ -283,6 +284,15 @@ class CanvasWidget : public QWidget {
   }
   const std::unordered_set<localroute::Id>& selected_areas() const {
     return selected_area_ids_;
+  }
+  const std::unordered_set<localroute::Id>& selected_annotations() const {
+    return selected_annotations_;
+  }
+  std::size_t selected_annotation_count() const {
+    return selected_annotations_.size();
+  }
+  const std::unordered_set<localroute::Id>& highlighted_conns() const {
+    return highlighted_conns_;
   }
   bool HealSignalPair(localroute::Id healing_id);
 
@@ -448,6 +458,7 @@ class CanvasWidget : public QWidget {
   using PreconnectPreview = canvas_widget_detail::PreconnectPreview;
   using BranchTargetHit = canvas_widget_detail::BranchTargetHit;
   using BusbarAttachTarget = canvas_widget_detail::BusbarAttachTarget;
+  using DanglingTargetHit = canvas_widget_detail::DanglingTargetHit;
   using ContentPreviewEntry = canvas_widget_detail::ContentPreviewEntry;
 
   void HandleMousePressPrimaryCanvas(QMouseEvent* event);
@@ -583,6 +594,26 @@ class CanvasWidget : public QWidget {
                                     localroute::Id pin_id) const;
   bool ArePinsCompatible(const PinHit& a, const PinHit& b) const;
   std::vector<PinHit> CollectCompatiblePortTargets(const PinHit& source) const;
+  std::vector<DanglingTargetHit> CollectCompatibleDanglingTargets(
+      const PinHit& source) const;
+  localroute::Point DanglingAnchorWorldPos(
+      const CanvasDanglingSignal& d) const;
+  localroute::Point DanglingFreeEndWorldPos(
+      const CanvasDanglingSignal& d) const;
+  PinHit DanglingAttachedPinHit(const CanvasDanglingSignal& d) const;
+  bool ConnectDanglingToPin(localroute::Id dangling_id,
+                            const PinHit& target_pin);
+  bool ConnectDanglingToBusbar(localroute::Id dangling_id,
+                               const BusbarAttachTarget& busbar_target);
+  void StartDanglingClickConnect(localroute::Id dangling_id,
+                                 const PinHit& anchor_pin);
+  void UpdateDragDanglingEndpoint(const QPointF& screen_pos);
+  void FinishDragDanglingEndpoint(const QPointF& screen_pos);
+  std::vector<localroute::Id> CollectBranchSubtreeConns(
+      localroute::Id hit_cid, const QPointF& screen_pos,
+      localroute::Point* out_click_world = nullptr) const;
+  bool AreHighlightedConnsSingleNet(
+      localroute::Id* out_anchor_cid = nullptr) const;
   BranchTargetHit FindBranchWireTarget(const QPointF& screen_pos) const;
   localroute::Id CreateDynamicBusbarPin(const BusbarAttachTarget& target,
                                         bool push_undo_cmd);
@@ -641,6 +672,8 @@ class CanvasWidget : public QWidget {
   void ApplyFormatPainterToBlock(localroute::Id target_block_id);
   void ExitFormatPainter();
   void StartSignalTrace(localroute::Id conn_id, bool to_source);
+  void StartSignalTraceSelection(const std::vector<localroute::Id>& seed_conns,
+                                 localroute::Id anchor_conn, bool to_source);
   void StepSignalTrace(bool forward);
   void CycleTraceCandidate(int delta);
   void ClearSignalTrace();
@@ -815,6 +848,7 @@ class CanvasWidget : public QWidget {
   int hover_area_edge_ = -1;
   localroute::Id selected_area_id_ = 0;
   std::unordered_set<localroute::Id> selected_area_ids_;
+  std::unordered_set<localroute::Id> selected_annotations_;
   localroute::Id active_annotation_id_ = 0;
   localroute::Rect annotation_drag_initial_rect_{};
   std::vector<localroute::Id> area_drag_block_ids_;
@@ -826,7 +860,11 @@ class CanvasWidget : public QWidget {
   bool area_dup_spawned_ = false;
   std::vector<Viewmark> viewmarks_;
   std::unordered_set<localroute::Id> highlighted_conns_;
+  std::unordered_set<localroute::Id> last_trimmed_hi_conns_;
   std::unordered_set<localroute::Id> selected_dangling_ids_;
+  QPointF last_signal_click_world_;
+  bool has_last_signal_click_ = false;
+  localroute::Id last_signal_click_conn_id_ = 0;
   localroute::Id click_selected_candidate_block_ = 0;
   qint64 click_selected_time_ms_ = -10000;
   bool pressed_already_single_selected_block_ = false;
@@ -939,7 +977,12 @@ class CanvasWidget : public QWidget {
   PinHit wire_src_;
   PinHit click_connect_src_;
   bool click_connect_active_ = false;
+  localroute::Id click_connect_dangling_id_ = 0;
   std::vector<PinHit> compatible_port_targets_;
+  std::vector<DanglingTargetHit> compatible_dangling_targets_;
+  localroute::Id drag_dangling_id_ = 0;
+  QPointF drag_dangling_press_screen_;
+  std::vector<localroute::Point> drag_dangling_initial_points_;
   BranchTargetHit hover_branch_target_;
   BusbarAttachTarget hover_busbar_target_;
   localroute::Id dynamic_plus_block_id_ = 0;

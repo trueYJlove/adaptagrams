@@ -59,12 +59,15 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
   // physical ports on selection.
   std::vector<PinHit> active_compat_targets;
   PinHit active_compat_src;
+  localroute::Id sel_cid = 0;
   if (zoom_ >= 0.35 && click_connect_active_) {
     active_compat_targets = compatible_port_targets_;
     active_compat_src = click_connect_src_;
-  } else if (zoom_ >= 0.35 && highlighted_conns_.size() == 1 &&
-             drag_kind_ == DragKind::kNone) {
-    const localroute::Id sel_cid = *highlighted_conns_.begin();
+  } else if (zoom_ >= 0.35 && drag_kind_ == DragKind::kDragDanglingEndpoint) {
+    active_compat_targets = compatible_port_targets_;
+    active_compat_src = wire_src_;
+  } else if (zoom_ >= 0.35 && drag_kind_ == DragKind::kNone &&
+             AreHighlightedConnsSingleNet(&sel_cid)) {
     const CanvasSignalState* sel_sig = canvas_model_.FindSignal(sel_cid);
     const bool is_phys_sig =
         sel_sig && sel_sig->type == SignalType::kPhysical;
@@ -119,6 +122,18 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
       }
     }
   }
+  if (zoom_ >= 0.35 && click_connect_active_ &&
+      !compatible_dangling_targets_.empty()) {
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    QPen d_pen(TokenColor(theme_config_.reference), 2.2);
+    d_pen.setCosmetic(true);
+    painter->setPen(d_pen);
+    painter->setBrush(Qt::NoBrush);
+    const double dr = 5.5 * inv_zoom;
+    for (const DanglingTargetHit& d_hit : compatible_dangling_targets_) {
+      painter->drawEllipse(QPointF(d_hit.free_end.x, d_hit.free_end.y), dr, dr);
+    }
+  }
   if (click_connect_active_ && click_connect_src_.valid && hover_pin_.valid &&
       ArePinsCompatible(click_connect_src_, hover_pin_)) {
     painter->setRenderHint(QPainter::Antialiasing, true);
@@ -135,9 +150,10 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
     painter->drawLine(mid2, p1);
   }
 
-  // Interactive drag wiring / endpoint reattach preview.
+  // Interactive drag wiring / endpoint reattach / dangling endpoint reconnect preview.
   if (drag_kind_ == DragKind::kWiring ||
-      drag_kind_ == DragKind::kReattachEndpoint) {
+      drag_kind_ == DragKind::kReattachEndpoint ||
+      drag_kind_ == DragKind::kDragDanglingEndpoint) {
     painter->setRenderHint(QPainter::Antialiasing, true);
     const bool compat_ok =
         hover_busbar_target_.valid ||
@@ -427,11 +443,14 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
       }
       painter->setPen(QPen(TokenColor(theme_config_.reference), 2.0));
       painter->setBrush(Qt::white);
-      for (const localroute::Point point :
-           {route_it->second.points.front(), route_it->second.points.back()}) {
-        const QPointF screen = WorldToScreen(QPointF(point.x, point.y));
-        painter->drawEllipse(screen, r_ep, r_ep);
+      if (!last_trimmed_hi_conns_.count(id)) {
+        const localroute::Point front_pt = route_it->second.points.front();
+        painter->drawEllipse(WorldToScreen(QPointF(front_pt.x, front_pt.y)),
+                             r_ep, r_ep);
       }
+      const localroute::Point back_pt = route_it->second.points.back();
+      painter->drawEllipse(WorldToScreen(QPointF(back_pt.x, back_pt.y)), r_ep,
+                           r_ep);
     }
   }
 

@@ -428,7 +428,11 @@ void CanvasWidget::ClearTransientInteractionState() {
   wire_src_ = PinHit{};
   click_connect_active_ = false;
   click_connect_src_ = PinHit{};
+  click_connect_dangling_id_ = 0;
   compatible_port_targets_.clear();
+  compatible_dangling_targets_.clear();
+  drag_dangling_id_ = 0;
+  drag_dangling_initial_points_.clear();
   hover_branch_target_ = BranchTargetHit{};
   dynamic_plus_block_id_ = 0;
   active_guides_.clear();
@@ -453,6 +457,11 @@ void CanvasWidget::ClearTransientInteractionState() {
   drag_duplicate_ = false;
   selected_dangling_ids_.clear();
   selected_area_id_ = 0;
+  selected_area_ids_.clear();
+  selected_annotations_.clear();
+  last_trimmed_hi_conns_.clear();
+  has_last_signal_click_ = false;
+  last_signal_click_conn_id_ = 0;
   hover_area_id_ = 0;
   hover_area_edge_ = -1;
   active_annotation_id_ = 0;

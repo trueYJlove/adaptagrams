@@ -5323,6 +5323,430 @@ int main(int argc, char* argv[]) {
       }
     }
 
+    // UI Batch 1 (P0-1..P0-3, P1-1..P1-3)
+    {
+      auto world_to_screen = [&](QPointF w) -> QPointF {
+        const QPointF w0 = canvas->StepSmokeScreenToWorld(QPointF(0.0, 0.0));
+        const QPointF w1 = canvas->StepSmokeScreenToWorld(QPointF(100.0, 0.0));
+        const double z = 100.0 / (w1.x() - w0.x());
+        return QPointF((w.x() - w0.x()) * z, (w.y() - w0.y()) * z);
+      };
+
+      // P0-1: Mixed marquee, mixed delete without dangling, single-block delete preserves dangling, Ctrl+A
+      {
+        canvas->LoadTopology(0);
+        canvas->ResetLocalView();
+        const localroute::Id b1 =
+            canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+        const localroute::Id b2 =
+            canvas->AddBlockFromTemplate(basic, QPointF(220.0, 0.0));
+        const localroute::Id b3 =
+            canvas->AddBlockFromTemplate(basic, QPointF(440.0, 0.0));
+        (void)canvas->AddWire(b1, 200, b2, 100);
+        (void)canvas->AddWire(b2, 200, b3, 100);
+        CanvasAnnotation note;
+        note.id = 910;
+        note.kind = CanvasAnnotationKind::kNote;
+        note.rect = {175.0, -95.0, 265.0, -55.0};
+        note.text = "Batch1 Mixed Note";
+        canvas->mutable_canvas_model().annotations().push_back(note);
+
+        // Mixed marquee enclosing b2, note, and intersecting both w12 and w23
+        canvas->StepSmokeMousePress(QPointF(150.0, -110.0), Qt::LeftButton);
+        canvas->StepSmokeMouseMove(QPointF(300.0, 70.0));
+        canvas->StepSmokeMouseRelease(QPointF(300.0, 70.0), Qt::LeftButton);
+        require(canvas->selected_block_count() == 1u &&
+                    canvas->selected_conn_count() == 2u &&
+                    canvas->selected_annotation_count() == 1u,
+                "P0-1: Mixed marquee must select blocks, intersecting wires, and annotations together");
+
+        // Mixed delete must delete selected boundary wires directly without dangling stubs
+        canvas->DeleteSelection();
+        require(canvas->block_count() == 2u && canvas->conn_count() == 0u &&
+                    canvas->StepSmokeDanglingCount() == 0u &&
+                    canvas->canvas_model().annotations().empty(),
+                "P0-1: Deleting mixed selection must remove selected boundary wires without dangling stubs");
+
+        require(canvas->Undo() && canvas->block_count() == 3u &&
+                    canvas->conn_count() == 2u &&
+                    canvas->canvas_model().annotations().size() == 1u,
+                "P0-1: Undo after mixed delete must restore blocks, wires, and annotations");
+
+        // Single-block delete (boundary wires unselected) must preserve dangling stub creation
+        canvas->StepSmokeSelectBlocks({b2});
+        canvas->DeleteSelection();
+        require(canvas->block_count() == 2u && canvas->StepSmokeDanglingCount() >= 1u,
+                "P0-1: Deleting single block without selecting boundary wires must keep dangling behavior");
+
+        // Ctrl+A must select all blocks, remaining conns, dangling stubs, and annotations
+        canvas->StepSmokeKeyPress(Qt::Key_A, Qt::ControlModifier);
+        require(canvas->selected_block_count() == 2u &&
+                    canvas->selected_dangling_count() >= 1u &&
+                    canvas->selected_annotation_count() == 1u,
+                "P0-1: Ctrl+A must select all blocks, dangling stubs, and annotations");
+
+        require(canvas->Undo() && canvas->block_count() == 3u &&
+                    canvas->conn_count() == 2u,
+                "P0-1: Undo single-block delete must restore model");
+        canvas->StepSmokeKeyPress(Qt::Key_A, Qt::ControlModifier);
+        require(canvas->selected_block_count() == 3u &&
+                    canvas->selected_conn_count() == 2u &&
+                    canvas->selected_annotation_count() == 1u,
+                "P0-1: Ctrl+A must select all blocks, wires, and annotations together");
+      }
+
+      // P0-2: Dangling endpoint drag-move, drag-reconnect, and bidirectional click-connect
+      {
+        canvas->LoadTopology(0);
+        canvas->ResetLocalView();
+        const localroute::Id s1 =
+            canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+        const localroute::Id s2 =
+            canvas->AddBlockFromTemplate(basic, QPointF(220.0, 0.0));
+        const localroute::Id s3 =
+            canvas->AddBlockFromTemplate(basic, QPointF(440.0, 0.0));
+        (void)canvas->AddWire(s1, 200, s2, 100);
+        (void)canvas->AddWire(s2, 200, s3, 100);
+        canvas->StepSmokeSelectBlocks({s2});
+        canvas->DeleteSelection();
+
+        auto find_s1_stub = [&]() -> std::pair<bool, CanvasDanglingSignal> {
+          for (const CanvasDanglingSignal& d :
+               canvas->canvas_model().dangling_signals()) {
+            if (d.attached_block_id == s1 && d.points.size() >= 2) {
+              return {true, d};
+            }
+          }
+          return {false, CanvasDanglingSignal{}};
+        };
+        auto stub0 = find_s1_stub();
+        require(stub0.first, "P0-2: Expected dangling stub from s1 after deleting s2");
+        const std::size_t dg_before = canvas->StepSmokeDanglingCount();
+        const localroute::Point orig_end = stub0.second.points.back();
+
+        // 1) Drag dangling free end to empty canvas space & Undo
+        const QPointF drag_empty(orig_end.x + 25.0, orig_end.y + 75.0);
+        canvas->StepSmokeMousePress(QPointF(orig_end.x, orig_end.y), Qt::LeftButton);
+        canvas->StepSmokeMouseMove(drag_empty);
+        canvas->StepSmokeMouseRelease(drag_empty, Qt::LeftButton);
+        auto stub1 = find_s1_stub();
+        require(stub1.first && canvas->StepSmokeDanglingCount() == dg_before &&
+                    (std::abs(stub1.second.points.back().x - orig_end.x) > 5.0 ||
+                     std::abs(stub1.second.points.back().y - orig_end.y) > 5.0),
+                "P0-2: Dragging dangling free end to blank space must update its endpoint");
+        require(canvas->Undo(), "P0-2: Undo dangling endpoint move must succeed");
+        auto stub_undone = find_s1_stub();
+        require(stub_undone.first &&
+                    std::abs(stub_undone.second.points.back().x - orig_end.x) < 1e-3 &&
+                    std::abs(stub_undone.second.points.back().y - orig_end.y) < 1e-3,
+                "P0-2: Undo must restore original dangling endpoint position");
+
+        // 2) Drag dangling free end onto compatible input port s3:100 & single Undo
+        const localroute::Point s3_in =
+            canvas_geometry::PinPos(canvas->router_view().block(s3), 100);
+        canvas->StepSmokeMousePress(QPointF(orig_end.x, orig_end.y), Qt::LeftButton);
+        canvas->StepSmokeMouseMove(QPointF(s3_in.x, s3_in.y));
+        canvas->StepSmokeMouseRelease(QPointF(s3_in.x, s3_in.y), Qt::LeftButton);
+        require(canvas->StepSmokeDanglingCount() == dg_before - 1 &&
+                    canvas->conn_count() == 1u,
+                "P0-2: Dropping dangling free end onto compatible port must connect wire");
+        require(canvas->Undo() &&
+                    canvas->StepSmokeDanglingCount() == dg_before &&
+                    canvas->conn_count() == 0u,
+                "P0-2: Single Undo must revert dangling reconnect atomically");
+
+        // 3a) Click-connect: compatible port s3:100 -> dangling free end
+        canvas->ClearSelection();
+        canvas->StepSmokeMousePress(QPointF(s3_in.x, s3_in.y), Qt::LeftButton);
+        canvas->StepSmokeMouseRelease(QPointF(s3_in.x, s3_in.y), Qt::LeftButton);
+        canvas->StepSmokeMousePress(QPointF(orig_end.x, orig_end.y), Qt::LeftButton);
+        canvas->StepSmokeMouseRelease(QPointF(orig_end.x, orig_end.y), Qt::LeftButton);
+        require(canvas->StepSmokeDanglingCount() == dg_before - 1 &&
+                    canvas->conn_count() == 1u,
+                "P0-2: Click-connect (port -> dangling free end) must create wire");
+        require(canvas->Undo() &&
+                    canvas->StepSmokeDanglingCount() == dg_before &&
+                    canvas->conn_count() == 0u,
+                "P0-2: Undo after port->dangling click-connect must succeed");
+
+        // 3b) Click-connect: dangling free end -> compatible port s3:100
+        canvas->ClearSelection();
+        canvas->StepSmokeMousePress(QPointF(orig_end.x, orig_end.y), Qt::LeftButton);
+        canvas->StepSmokeMouseRelease(QPointF(orig_end.x, orig_end.y), Qt::LeftButton);
+        canvas->StepSmokeMousePress(QPointF(s3_in.x, s3_in.y), Qt::LeftButton);
+        canvas->StepSmokeMouseRelease(QPointF(s3_in.x, s3_in.y), Qt::LeftButton);
+        require(canvas->StepSmokeDanglingCount() == dg_before - 1 &&
+                    canvas->conn_count() == 1u,
+                "P0-2: Click-connect (dangling free end -> port) must create wire");
+      }
+
+      // P0-3 & P1-3: 2-level branch tree topology select, non-bleeding highlight,
+      // subtree delete, plus signal action bar multi-select & click anchoring
+      {
+        canvas->LoadTopology(0);
+        canvas->ResetLocalView();
+        const localroute::Id root =
+            canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+        const localroute::Id leaf0 =
+            canvas->AddBlockFromTemplate(basic, QPointF(420.0, -140.0));
+        const localroute::Id leaf1 =
+            canvas->AddBlockFromTemplate(basic, QPointF(420.0, 140.0));
+        const localroute::Id leaf2 =
+            canvas->AddBlockFromTemplate(basic, QPointF(420.0, 260.0));
+        const localroute::Id w0 = canvas->AddWire(root, 200, leaf0, 100);
+        const localroute::Id w1 = canvas->AddWire(root, 200, leaf1, 100);
+        const localroute::Id w2 = canvas->AddWire(root, 200, leaf2, 100);
+        QApplication::processEvents();
+
+        const auto& pts0 = canvas->router_view().all_routes().at(w0).points;
+        const auto& pts1 = canvas->router_view().all_routes().at(w1).points;
+        const auto& pts2 = canvas->router_view().all_routes().at(w2).points;
+
+        auto point_on_route = [](const std::vector<localroute::Point>& pts,
+                                 const localroute::Point& p) -> bool {
+          for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+            const double min_x = std::min(pts[i].x, pts[i + 1].x) - 0.5;
+            const double max_x = std::max(pts[i].x, pts[i + 1].x) + 0.5;
+            const double min_y = std::min(pts[i].y, pts[i + 1].y) - 0.5;
+            const double max_y = std::max(pts[i].y, pts[i + 1].y) + 0.5;
+            if (p.x >= min_x && p.x <= max_x && p.y >= min_y && p.y <= max_y) {
+              if (std::abs(pts[i].x - pts[i + 1].x) <= 0.5 ||
+                  std::abs(pts[i].y - pts[i + 1].y) <= 0.5) {
+                return true;
+              }
+            }
+          }
+          return false;
+        };
+
+        auto find_probe_point =
+            [&](const std::vector<localroute::Point>& owner, bool need_0,
+                bool need_1, bool need_2) -> std::pair<bool, QPointF> {
+          for (std::size_t i = 0; i + 1 < owner.size(); ++i) {
+            const double dx = owner[i + 1].x - owner[i].x;
+            const double dy = owner[i + 1].y - owner[i].y;
+            if (std::hypot(dx, dy) < 16.0) continue;
+            for (double t : {0.5, 0.25, 0.75}) {
+              const localroute::Point cand{owner[i].x + dx * t,
+                                           owner[i].y + dy * t};
+              if (point_on_route(pts0, cand) == need_0 &&
+                  point_on_route(pts1, cand) == need_1 &&
+                  point_on_route(pts2, cand) == need_2) {
+                return {true, QPointF(cand.x, cand.y)};
+              }
+            }
+          }
+          return {false, QPointF()};
+        };
+
+        const auto trunk_probe = find_probe_point(pts0, true, true, true);
+        const auto leaf2_probe = find_probe_point(pts2, false, false, true);
+        require(trunk_probe.first && leaf2_probe.first,
+                "P0-3: Branch tree must expose shared upstream trunk and unique leaf2 segment");
+
+        // Click upstream trunk -> selects full downstream tree (3 wires)
+        canvas->StepSmokeMousePress(trunk_probe.second, Qt::LeftButton);
+        canvas->StepSmokeMouseRelease(trunk_probe.second, Qt::LeftButton);
+        QApplication::processEvents();
+        require(canvas->selected_conn_count() == 3u,
+                "P0-3: Clicking upstream trunk must select entire downstream branch tree");
+
+        // P1-3: Signal action bar remains visible on branch-tree multi-select
+        require(canvas->action_bar() && canvas->action_bar()->isVisible(),
+                "P1-3: Signal action bar must remain visible when branch tree is selected");
+        const QPointF trunk_screen = world_to_screen(trunk_probe.second);
+        const QPoint trunk_bar_center = canvas->action_bar()->geometry().center();
+        require(std::abs(trunk_bar_center.x() - trunk_screen.x()) < 160.0 &&
+                    std::abs(trunk_bar_center.y() - trunk_screen.y()) < 140.0,
+                "P1-3: Signal action bar must anchor near clicked upstream trunk position");
+
+        // Optional mid sub-trunk if router shared a level-1 sub-trunk between w1 and w2
+        const auto sub_probe = find_probe_point(pts1, false, true, true);
+        if (sub_probe.first) {
+          canvas->StepSmokeMousePress(sub_probe.second, Qt::LeftButton);
+          canvas->StepSmokeMouseRelease(sub_probe.second, Qt::LeftButton);
+          require(canvas->selected_conn_count() == 2u &&
+                      canvas->highlighted_conns().count(w1) == 1u &&
+                      canvas->highlighted_conns().count(w2) == 1u,
+                  "P0-3: Clicking level-1 sub-trunk must select {w1, w2} subtree only");
+        }
+
+        // Click unique leaf segment of w2 -> selects w2 only, anchored near leaf2_probe
+        canvas->StepSmokeMousePress(leaf2_probe.second, Qt::LeftButton);
+        canvas->StepSmokeMouseRelease(leaf2_probe.second, Qt::LeftButton);
+        QApplication::processEvents();
+        require(canvas->selected_conn_count() == 1u &&
+                    canvas->highlighted_conns().count(w2) == 1u,
+                "P0-3: Clicking leaf2 segment must select only w2");
+        if (canvas->action_bar() && canvas->action_bar()->isVisible()) {
+          const QPoint leaf_bar_center = canvas->action_bar()->geometry().center();
+          const QPointF leaf_screen = world_to_screen(leaf2_probe.second);
+          require(std::abs(leaf_bar_center.x() - leaf_screen.x()) < 160.0 &&
+                      leaf_bar_center.x() > trunk_bar_center.x() + 40,
+                  "P1-3: Signal action bar must move to newly clicked downstream segment");
+        }
+
+        // Verify non-bleed highlight rendering: upstream trunk has NO selection-blue pixels
+        // while selected leaf2 segment DOES have selection-blue pixels.
+        const QImage rendered = canvas->grab().toImage();
+        auto has_selection_blue_near = [&](QPointF world_pt) -> bool {
+          const QPointF sp = world_to_screen(world_pt);
+          const int cx = static_cast<int>(std::lround(sp.x()));
+          const int cy = static_cast<int>(std::lround(sp.y()));
+          for (int dy = -6; dy <= 6; ++dy) {
+            for (int dx = -6; dx <= 6; ++dx) {
+              const int px = cx + dx;
+              const int py = cy + dy;
+              if (px < 0 || py < 0 || px >= rendered.width() ||
+                  py >= rendered.height()) {
+                continue;
+              }
+              const QColor c = rendered.pixelColor(px, py);
+              if (c.blue() > c.red() + 45 && c.blue() > 150) {
+                return true;
+              }
+            }
+          }
+          return false;
+        };
+        require(!has_selection_blue_near(trunk_probe.second),
+                "P0-3: Selecting leaf branch must NOT bleed blue highlight onto upstream trunk");
+        require(has_selection_blue_near(leaf2_probe.second),
+                "P0-3: Selected leaf branch segment must render blue highlight");
+
+        // Subtree delete removes only w2 and preserves w0, w1
+        canvas->DeleteSelection();
+        require(canvas->conn_count() == 2u &&
+                    canvas->router_view().all_conns().count(w0) == 1u &&
+                    canvas->router_view().all_conns().count(w1) == 1u &&
+                    canvas->router_view().all_conns().count(w2) == 0u,
+                "P0-3: Subtree delete must preserve unselected upstream trunk and sibling branches");
+        require(canvas->Undo() && canvas->conn_count() == 3u,
+                "P0-3: Undo after subtree delete must restore deleted branch");
+      }
+
+      // P1-1: Selecting crossing vertical/horizontal wire retains Tunnel & Hop gaps
+      {
+        canvas->LoadTopology(0);
+        const localroute::Id xh_l =
+            canvas->AddBlockFromTemplate(basic, QPointF(-160.0, 0.0));
+        const localroute::Id xh_r =
+            canvas->AddBlockFromTemplate(basic, QPointF(160.0, 0.0));
+        BlockTemplate v_blk = basic;
+        v_blk.left_pins = 0;
+        v_blk.right_pins = 0;
+        v_blk.top_pins = 1;
+        v_blk.bottom_pins = 1;
+        const localroute::Id xh_t =
+            canvas->AddBlockFromTemplate(v_blk, QPointF(0.0, -160.0));
+        const localroute::Id xh_b =
+            canvas->AddBlockFromTemplate(v_blk, QPointF(0.0, 160.0));
+        const localroute::Id wh = canvas->AddWire(xh_l, 200, xh_r, 100);
+        const localroute::Id wv = canvas->AddWire(xh_t, 400, xh_b, 300);
+        canvas->ResetLocalView();
+
+        canvas->StepSmokeSelectConns({wv});
+        canvas->SetCrossStyle(CrossStyle::kTunnel);
+        (void)canvas->grab();
+        require(canvas->StepSmokeCrossingFadeCount() > 0u,
+                "P1-1: Selecting vertical crossing wire must preserve Tunnel crossing gap");
+        canvas->SetCrossStyle(CrossStyle::kHop);
+        (void)canvas->grab();
+        require(canvas->StepSmokeHopCount() > 0u,
+                "P1-1: Selecting vertical crossing wire must preserve Hop jump arc");
+
+        canvas->StepSmokeSelectConns({wh});
+        canvas->SetCrossStyle(CrossStyle::kTunnel);
+        (void)canvas->grab();
+        require(canvas->StepSmokeCrossingFadeCount() > 0u,
+                "P1-1: Selecting horizontal crossing wire must preserve Tunnel crossing gap");
+        canvas->SetCrossStyle(CrossStyle::kHop);
+        (void)canvas->grab();
+        require(canvas->StepSmokeHopCount() > 0u,
+                "P1-1: Selecting horizontal crossing wire must preserve Hop jump arc");
+        canvas->SetCrossStyle(CrossStyle::kTunnel);
+      }
+
+      // P1-2: Zero cid%8 fabrication & real topology Ctrl+D UpdateDiagram
+      {
+        canvas->LoadTopology(0);
+        canvas->ResetLocalView();
+        BlockTemplate bus_tmpl = basic;
+        bus_tmpl.name = QStringLiteral("Bus Creator");
+        bus_tmpl.block_name = bus_tmpl.name;
+        bus_tmpl.kind = BlockKind::kBusCreator;
+        bus_tmpl.shape = BlockShape::kNarrowBar;
+        bus_tmpl.width = ThemeTokens::kMuxBarWorldWidthPx;
+        bus_tmpl.height = 60.0;
+        bus_tmpl.left_pins = 2;
+        bus_tmpl.right_pins = 1;
+        const localroute::Id bc =
+            canvas->AddBlockFromTemplate(bus_tmpl, QPointF(0.0, 0.0));
+        const localroute::Id scalar_src =
+            canvas->AddBlockFromTemplate(basic, QPointF(0.0, 140.0));
+        const localroute::Id dst1 =
+            canvas->AddBlockFromTemplate(basic, QPointF(240.0, 0.0));
+        const localroute::Id dst2 =
+            canvas->AddBlockFromTemplate(basic, QPointF(240.0, 140.0));
+        const localroute::Id bus_w = canvas->AddWire(bc, 200, dst1, 100);
+        const localroute::Id scalar_w =
+            canvas->AddWire(scalar_src, 200, dst2, 100);
+
+        const CanvasSignalState* bw_before =
+            canvas->canvas_model().FindSignal(bus_w);
+        const CanvasSignalState* sw_before =
+            canvas->canvas_model().FindSignal(scalar_w);
+        require((!bw_before || bw_before->type == SignalType::kScalar) &&
+                    (!sw_before ||
+                     (sw_before->type == SignalType::kScalar &&
+                      sw_before->breakpoint == BreakpointState::kNone)),
+                "P1-2: Newly created Bus Creator/scalar wires must start scalar without cid%8 fabrication");
+
+        // Toggle Logging on scalar_w only via action bar
+        canvas->StepSmokeSelectConns({scalar_w});
+        canvas->StepSmokeActionBarCommand(QStringLiteral("toggle_log"));
+        const CanvasSignalState* sw_logged =
+            canvas->canvas_model().FindSignal(scalar_w);
+        const CanvasSignalState* bw_unlogged =
+            canvas->canvas_model().FindSignal(bus_w);
+        require(sw_logged && sw_logged->logged &&
+                    (!bw_unlogged || !bw_unlogged->logged) &&
+                    !canvas->compilation_visual_preview_enabled(),
+                "P1-2: Signal Logging toggle must mark only selected wire without triggering global preview");
+
+        // Ctrl+D Update Diagram infers Bus Creator output as kVirtualBus while scalar stays kScalar
+        canvas->StepSmokeKeyPress(Qt::Key_D, Qt::ControlModifier);
+        const CanvasSignalState* bw_after =
+            canvas->canvas_model().FindSignal(bus_w);
+        const CanvasSignalState* sw_after =
+            canvas->canvas_model().FindSignal(scalar_w);
+        require(bw_after && bw_after->type == SignalType::kVirtualBus &&
+                    sw_after && sw_after->type == SignalType::kScalar &&
+                    sw_after->logged,
+                "P1-2: Ctrl+D Update Diagram must promote Bus Creator output to kVirtualBus and preserve scalar type");
+      }
+
+      // P1-3 Edge Flip: ActionBar near viewport top edge flips below target instead of clamping over it
+      {
+        canvas->LoadTopology(0);
+        canvas->ResetLocalView();
+        const QPointF top_world =
+            canvas->StepSmokeScreenToWorld(QPointF(500.0, 22.0));
+        const localroute::Id top_blk =
+            canvas->AddBlockFromTemplate(basic, top_world);
+        canvas->StepSmokeSelectBlocks({top_blk});
+        QApplication::processEvents();
+        require(canvas->action_bar() && canvas->action_bar()->isVisible(),
+                "P1-3: Top-edge selected block must show action bar");
+        const localroute::Rect br = canvas->router_view().block(top_blk).rect;
+        const QPointF blk_bottom_screen =
+            world_to_screen(QPointF(0.5 * (br.l + br.r), br.b));
+        require(canvas->action_bar()->geometry().top() >=
+                    static_cast<int>(std::floor(blk_bottom_screen.y())) - 4,
+                "P1-3: Action bar near viewport top edge must flip below target block");
+      }
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "
@@ -5344,7 +5768,8 @@ int main(int argc, char* argv[]) {
         "review30_regressions=1 phase_e2_hybrid_rtl=1 "
         "phase_s0_busbar_power_grid=1 phase_s1_ieee9bus_track_c=1 "
         "phase_s2_substation_32_bay=1 "
-        "subsystem_signal_preservation=1 presets_minus9_10_11=1";
+        "subsystem_signal_preservation=1 presets_minus9_10_11=1 "
+        "ui_batch1_p0_p1=1";
     std::cout << pass_msg << std::endl;
     if (!out_path.isEmpty()) {
       std::ofstream fout(out_path.toStdString());

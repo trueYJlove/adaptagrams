@@ -208,6 +208,12 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
       selected_blocks_.clear();
       selected_blocks_.insert(hit_blk);
       highlighted_conns_.clear();
+      selected_dangling_ids_.clear();
+      selected_annotations_.clear();
+      selected_area_ids_.clear();
+      selected_area_id_ = 0;
+      has_last_signal_click_ = false;
+      last_signal_click_conn_id_ = 0;
     }
     reference_block_id_ = hit_blk;
     UpdateViewportPriority();
@@ -416,9 +422,21 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
   localroute::Id hit_cid = 0;
   if (HitTestWire(event->pos(), &hit_cid)) {
     if (!highlighted_conns_.count(hit_cid)) {
+      localroute::Point click_world{world_pos.x(), world_pos.y()};
+      const std::vector<localroute::Id> subtree =
+          CollectBranchSubtreeConns(hit_cid, event->pos(), &click_world);
       selected_blocks_.clear();
       highlighted_conns_.clear();
-      highlighted_conns_.insert(hit_cid);
+      selected_dangling_ids_.clear();
+      selected_annotations_.clear();
+      selected_area_ids_.clear();
+      selected_area_id_ = 0;
+      for (localroute::Id cid : subtree) {
+        highlighted_conns_.insert(cid);
+      }
+      last_signal_click_world_ = QPointF(click_world.x, click_world.y);
+      has_last_signal_click_ = true;
+      last_signal_click_conn_id_ = hit_cid;
       UpdateViewportPriority();
       SyncActionBarOverlay();
       emit SelectionChanged();
@@ -458,7 +476,6 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
         cmd.added_signal_visuals.emplace_back(cid, s);
       }
       PushEditPayload(std::move(cmd), QStringLiteral("Toggle Signal Logging"));
-      compilation_visual_preview_enabled_ = true;
       update();
     } else if (chosen == tp_sig) {
       EditPayload cmd;
@@ -470,7 +487,6 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
         cmd.added_signal_visuals.emplace_back(cid, s);
       }
       PushEditPayload(std::move(cmd), QStringLiteral("Toggle Test Point"));
-      compilation_visual_preview_enabled_ = true;
       update();
     } else if (chosen == bp_en || chosen == bp_dis || chosen == bp_clr) {
       const BreakpointState st =
@@ -486,7 +502,6 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
         cmd.added_signal_visuals.emplace_back(cid, s);
       }
       PushEditPayload(std::move(cmd), QStringLiteral("Update Breakpoint"));
-      compilation_visual_preview_enabled_ = true;
       update();
     } else if (chosen == edit_name) {
       CanvasSignalState& s = canvas_model_.EnsureSignal(hit_cid);

@@ -169,10 +169,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   };
   draw_hops(0, valid_pen);
   draw_hops(1, display_pen);
-  draw_hops(2, hi_valid_pen);
-  draw_hops(3, hi_display_pen);
   draw_hops(4, warn_pen);
-  draw_hops(5, hi_warn_pen);
 
   // Compiled signal styles, physical domain wires, signal names & micro-badges.
   if (!st.low_detail) {
@@ -270,7 +267,13 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
             width = 1.6;
             break;
         }
-        QPen signal_pen(color, selected ? 2.2 : width, style);
+        const double draw_w =
+            (state.type == SignalType::kVirtualBus ||
+             state.type == SignalType::kNonvirtualBus ||
+             state.type == SignalType::kArrayBus)
+                ? (selected ? 1.3 : width)
+                : (selected ? 2.2 : width);
+        QPen signal_pen(color, draw_w, style);
         signal_pen.setCapStyle(Qt::FlatCap);
         signal_pen.setJoinStyle(Qt::MiterJoin);
         signal_pen.setCosmetic(true);
@@ -279,15 +282,21 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         painter->setPen(signal_pen);
 
         QVector<QLineF> signal_lines;
-        signal_lines.reserve(static_cast<int>(route_it->second.points.size()));
-        const auto& points = route_it->second.points;
+        const auto trim_it = selected ? st.trimmed_hi_routes.find(cid)
+                                      : st.trimmed_hi_routes.end();
+        const auto& points =
+            (selected && trim_it != st.trimmed_hi_routes.end() &&
+             trim_it->second.size() >= 2)
+                ? trim_it->second
+                : route_it->second.points;
+        signal_lines.reserve(static_cast<int>(points.size()));
         if (state.type == SignalType::kVirtualBus) {
           const double offset = theme_config_.virtual_bus_offset_px * inv_zoom;
           append_offset_route(&signal_lines, points, -offset);
           painter->drawLines(signal_lines);
           signal_lines.clear();
           append_offset_route(&signal_lines, points, 0.0);
-          QPen mid_dash(color, width, Qt::DashLine);
+          QPen mid_dash(color, draw_w, Qt::DashLine);
           mid_dash.setCosmetic(true);
           painter->setPen(mid_dash);
           painter->drawLines(signal_lines);
@@ -297,7 +306,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
           painter->drawLines(signal_lines);
         } else if (state.type == SignalType::kNonvirtualBus) {
           const double offset = 1.2 * inv_zoom;
-          QPen rail_pen(color, 1.3);
+          QPen rail_pen(color, selected ? 1.5 : 1.3);
           rail_pen.setCapStyle(Qt::FlatCap);
           rail_pen.setCosmetic(true);
           painter->setPen(rail_pen);
@@ -325,8 +334,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       const localroute::Point mid = RoutePointAtFraction(points, state.label_t);
       painter->setRenderHint(QPainter::Antialiasing, true);
 
-      if (compilation_visual_preview_enabled_ &&
-          log_testpoint_overlay_enabled_ && (state.logged || state.test_point)) {
+      if (log_testpoint_overlay_enabled_ && (state.logged || state.test_point)) {
         const QPointF sp_mid = WorldToScreen(QPointF(mid.x, mid.y));
         const double sz = 10.0;
         const QRectF badge_s(sp_mid.x() - sz * 0.5, sp_mid.y() - sz - 3.0, sz,
@@ -353,8 +361,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
              cid, badge_s});
       }
 
-      if (compilation_visual_preview_enabled_ &&
-          state.breakpoint != BreakpointState::kNone) {
+      if (state.breakpoint != BreakpointState::kNone) {
         const double r = 4.2 * inv_zoom;
         const localroute::Point bp_pt = RoutePointAtFraction(points, 0.32);
         if (bp_highlight_conn_id_ == cid) {
@@ -473,6 +480,9 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     painter->setPen(hi_warn_pen);
     painter->drawLines(render_hi_warn_segs_);
   }
+  draw_hops(2, hi_valid_pen);
+  draw_hops(3, hi_display_pen);
+  draw_hops(5, hi_warn_pen);
   draw_arrows_filtered(true);
   if (st.draw_solder && !st.hi_solder_joints.empty()) {
     painter->setRenderHint(QPainter::Antialiasing, true);

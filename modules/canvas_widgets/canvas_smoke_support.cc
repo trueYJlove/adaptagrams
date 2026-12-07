@@ -103,6 +103,11 @@ void CanvasWidget::StepSmokeSelectBlocks(
   selected_blocks_.clear();
   highlighted_conns_.clear();
   selected_dangling_ids_.clear();
+  selected_area_ids_.clear();
+  selected_area_id_ = 0;
+  selected_annotations_.clear();
+  has_last_signal_click_ = false;
+  last_signal_click_conn_id_ = 0;
   reference_block_id_ = 0;
   const auto& view = ActiveView();
   for (localroute::Id id : ids) {
@@ -122,6 +127,11 @@ void CanvasWidget::StepSmokeSelectConns(
   selected_blocks_.clear();
   highlighted_conns_.clear();
   selected_dangling_ids_.clear();
+  selected_area_ids_.clear();
+  selected_area_id_ = 0;
+  selected_annotations_.clear();
+  has_last_signal_click_ = false;
+  last_signal_click_conn_id_ = 0;
   reference_block_id_ = 0;
   const auto& view = ActiveView();
   for (localroute::Id id : ids) {

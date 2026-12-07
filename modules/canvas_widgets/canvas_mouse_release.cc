@@ -69,6 +69,12 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
     FinishReattachEndpointDrag(event->pos());
     return;
   }
+  if (drag_kind_ == DragKind::kDragDanglingEndpoint &&
+      event->button() == Qt::LeftButton) {
+    drag_button_ = Qt::NoButton;
+    FinishDragDanglingEndpoint(event->pos());
+    return;
+  }
   if (drag_kind_ == DragKind::kMoveVertex &&
       event->button() == Qt::LeftButton) {
     drag_button_ = Qt::NoButton;
@@ -346,6 +352,20 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
           std::max(drag_start_world_.x(), drag_current_world_.x()),
           std::max(drag_start_world_.y(), drag_current_world_.y())};
       const auto& view = ActiveView();
+      const auto& all_blocks = view.all_blocks();
+      const auto& all_conns = view.all_conns();
+      const auto& routes = view.all_routes();
+      if (!marquee_additive_) {
+        selected_blocks_.clear();
+        highlighted_conns_.clear();
+        selected_dangling_ids_.clear();
+        selected_annotations_.clear();
+        selected_area_ids_.clear();
+        selected_area_id_ = 0;
+      }
+      has_last_signal_click_ = false;
+      last_signal_click_conn_id_ = 0;
+
       std::vector<localroute::Id> hit_blocks;
       for (localroute::Id id : view.QueryBlocks(sel_box)) {
         const localroute::Rect& block = view.block(id).rect;
@@ -359,101 +379,45 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
         }
       }
       if (!hit_blocks.empty()) {
-        highlighted_conns_.clear();
-        if (!marquee_additive_) {
-          selected_blocks_.clear();
-          selected_dangling_ids_.clear();
-          selected_area_ids_.clear();
-          selected_area_id_ = 0;
-        }
         for (localroute::Id id : hit_blocks) selected_blocks_.insert(id);
         reference_block_id_ = hit_blocks.back();
-        for (const CanvasAnnotation& a : canvas_model_.annotations()) {
-          if (a.kind != CanvasAnnotationKind::kArea) continue;
-          if (a.rect.l >= sel_box.l && a.rect.t >= sel_box.t &&
-              a.rect.r <= sel_box.r && a.rect.b <= sel_box.b) {
-            selected_area_ids_.insert(a.id);
-            if (selected_area_id_ == 0) selected_area_id_ = a.id;
-          }
-        }
-      } else {
-        const auto& all_blocks = view.all_blocks();
-        const auto& all_conns = view.all_conns();
-        const auto& routes = view.all_routes();
-        bool any_wire_hit = false;
-        if (!marquee_additive_) selected_dangling_ids_.clear();
-        for (localroute::Id cid : route_spatial_index_.Query(sel_box)) {
-          const auto idx_it = route_cache_index_.find(cid);
-          if (idx_it == route_cache_index_.end()) continue;
-          const CachedRoute& entry = route_cache_[idx_it->second];
-          if (!entry.bounds.Intersects(sel_box)) continue;
-          bool hit_wire = false;
-          const auto rit = routes.find(entry.id);
-          if (entry.status == localroute::Status::kPending ||
-              rit == routes.end() || rit->second.points.size() < 2) {
-            const auto cit = all_conns.find(entry.id);
-            if (cit != all_conns.end()) {
-              const localroute::Point a =
-                  PinPos(all_blocks.at(cit->second.src), cit->second.sp);
-              const localroute::Point b =
-                  PinPos(all_blocks.at(cit->second.dst), cit->second.dp);
-              auto seg_hit = [&](localroute::Point p0, localroute::Point p1) {
-                return interaction_config_.wire_selection ==
-                               MarqueeSelectionPolicy::kContainment
-                           ? (p0.x >= sel_box.l && p0.x <= sel_box.r &&
-                              p0.y >= sel_box.t && p0.y <= sel_box.b &&
-                              p1.x >= sel_box.l && p1.x <= sel_box.r &&
-                              p1.y >= sel_box.t && p1.y <= sel_box.b)
-                           : SegmentIntersectsRect(p0, p1, sel_box);
-              };
-              if (a.x == b.x || a.y == b.y) hit_wire = seg_hit(a, b);
-              else {
-                const localroute::Point corner{b.x, a.y};
-                hit_wire = seg_hit(a, corner) || seg_hit(corner, b);
-              }
-            }
-          } else {
-            const auto& pts = rit->second.points;
-            for (std::size_t j = 1; j < pts.size(); ++j) {
-              const localroute::Point& p0 = pts[j - 1];
-              const localroute::Point& p1 = pts[j];
-              const bool contains = p0.x >= sel_box.l && p0.x <= sel_box.r &&
-                                    p0.y >= sel_box.t && p0.y <= sel_box.b &&
-                                    p1.x >= sel_box.l && p1.x <= sel_box.r &&
-                                    p1.y >= sel_box.t && p1.y <= sel_box.b;
-              if (interaction_config_.wire_selection ==
-                          MarqueeSelectionPolicy::kContainment
-                      ? contains
-                      : SegmentIntersectsRect(p0, p1, sel_box)) {
-                hit_wire = true;
-                break;
-              }
+      }
+
+      for (localroute::Id cid : route_spatial_index_.Query(sel_box)) {
+        const auto idx_it = route_cache_index_.find(cid);
+        if (idx_it == route_cache_index_.end()) continue;
+        const CachedRoute& entry = route_cache_[idx_it->second];
+        if (!entry.bounds.Intersects(sel_box)) continue;
+        bool hit_wire = false;
+        const auto rit = routes.find(entry.id);
+        if (entry.status == localroute::Status::kPending ||
+            rit == routes.end() || rit->second.points.size() < 2) {
+          const auto cit = all_conns.find(entry.id);
+          if (cit != all_conns.end()) {
+            const localroute::Point a =
+                PinPos(all_blocks.at(cit->second.src), cit->second.sp);
+            const localroute::Point b =
+                PinPos(all_blocks.at(cit->second.dst), cit->second.dp);
+            auto seg_hit = [&](localroute::Point p0, localroute::Point p1) {
+              return interaction_config_.wire_selection ==
+                             MarqueeSelectionPolicy::kContainment
+                         ? (p0.x >= sel_box.l && p0.x <= sel_box.r &&
+                            p0.y >= sel_box.t && p0.y <= sel_box.b &&
+                            p1.x >= sel_box.l && p1.x <= sel_box.r &&
+                            p1.y >= sel_box.t && p1.y <= sel_box.b)
+                         : SegmentIntersectsRect(p0, p1, sel_box);
+            };
+            if (a.x == b.x || a.y == b.y) hit_wire = seg_hit(a, b);
+            else {
+              const localroute::Point corner{b.x, a.y};
+              hit_wire = seg_hit(a, corner) || seg_hit(corner, b);
             }
           }
-          if (hit_wire) {
-            highlighted_conns_.insert(entry.id);
-            any_wire_hit = true;
-          }
-        }
-        bool any_dangling_hit = false;
-        for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
-          if (d.points.size() < 2) continue;
-          double dx_s = 0.0;
-          double dy_s = 0.0;
-          const auto bit = all_blocks.find(d.attached_block_id);
-          if (bit != all_blocks.end()) {
-            const localroute::Point pin = PinPos(bit->second, d.attached_pin_id);
-            const localroute::Point anchor =
-                d.attached_at_start ? d.points.front() : d.points.back();
-            dx_s = pin.x - anchor.x;
-            dy_s = pin.y - anchor.y;
-          }
-          bool hit_d = false;
-          for (std::size_t j = 1; j < d.points.size(); ++j) {
-            const localroute::Point p0{d.points[j - 1].x + dx_s,
-                                       d.points[j - 1].y + dy_s};
-            const localroute::Point p1{d.points[j].x + dx_s,
-                                       d.points[j].y + dy_s};
+        } else {
+          const auto& pts = rit->second.points;
+          for (std::size_t j = 1; j < pts.size(); ++j) {
+            const localroute::Point& p0 = pts[j - 1];
+            const localroute::Point& p1 = pts[j];
             const bool contains = p0.x >= sel_box.l && p0.x <= sel_box.r &&
                                   p0.y >= sel_box.t && p0.y <= sel_box.b &&
                                   p1.x >= sel_box.l && p1.x <= sel_box.r &&
@@ -462,38 +426,74 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
                         MarqueeSelectionPolicy::kContainment
                     ? contains
                     : SegmentIntersectsRect(p0, p1, sel_box)) {
-              hit_d = true;
+              hit_wire = true;
               break;
             }
           }
-          if (hit_d) {
-            selected_dangling_ids_.insert(d.id);
-            any_dangling_hit = true;
+        }
+        if (hit_wire) {
+          highlighted_conns_.insert(entry.id);
+        }
+      }
+
+      for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
+        if (d.points.size() < 2) continue;
+        double dx_s = 0.0;
+        double dy_s = 0.0;
+        if (!d.is_branch_anchor) {
+          const auto bit = all_blocks.find(d.attached_block_id);
+          if (bit != all_blocks.end()) {
+            const localroute::Point pin = PinPos(bit->second, d.attached_pin_id);
+            const localroute::Point anchor =
+                d.attached_at_start ? d.points.front() : d.points.back();
+            dx_s = pin.x - anchor.x;
+            dy_s = pin.y - anchor.y;
           }
         }
-        // Collect any Area completely contained inside sel_box (both for
-        // Area-only selection and combined Area + inner Block deletion).
-        selected_area_ids_.clear();
-        bool any_area_hit = false;
-        if (!any_wire_hit && !any_dangling_hit) {
-          for (const CanvasAnnotation& a : canvas_model_.annotations()) {
-            if (a.kind != CanvasAnnotationKind::kArea) continue;
-            if (a.rect.l >= sel_box.l && a.rect.t >= sel_box.t &&
-                a.rect.r <= sel_box.r && a.rect.b <= sel_box.b) {
-              selected_area_ids_.insert(a.id);
-              if (selected_area_id_ == 0) selected_area_id_ = a.id;
-              any_area_hit = true;
-            }
+        bool hit_d = false;
+        for (std::size_t j = 1; j < d.points.size(); ++j) {
+          const localroute::Point p0{d.points[j - 1].x + dx_s,
+                                     d.points[j - 1].y + dy_s};
+          const localroute::Point p1{d.points[j].x + dx_s,
+                                     d.points[j].y + dy_s};
+          const bool contains = p0.x >= sel_box.l && p0.x <= sel_box.r &&
+                                p0.y >= sel_box.t && p0.y <= sel_box.b &&
+                                p1.x >= sel_box.l && p1.x <= sel_box.r &&
+                                p1.y >= sel_box.t && p1.y <= sel_box.b;
+          if (interaction_config_.wire_selection ==
+                      MarqueeSelectionPolicy::kContainment
+                  ? contains
+                  : SegmentIntersectsRect(p0, p1, sel_box)) {
+            hit_d = true;
+            break;
           }
         }
-        if (any_wire_hit || any_dangling_hit) {
-          selected_blocks_.clear();
-          selected_area_ids_.clear();
-          selected_area_id_ = 0;
-        } else if (!any_area_hit && selected_blocks_.empty()) {
-          has_empty_box_cue_ = true;
-          empty_box_world_rect_ = sel_box;
+        if (hit_d) {
+          selected_dangling_ids_.insert(d.id);
         }
+      }
+
+      for (const CanvasAnnotation& a : canvas_model_.annotations()) {
+        const bool contains = a.rect.l >= sel_box.l && a.rect.t >= sel_box.t &&
+                              a.rect.r <= sel_box.r && a.rect.b <= sel_box.b;
+        if (a.kind == CanvasAnnotationKind::kArea) {
+          if (contains) {
+            selected_area_ids_.insert(a.id);
+            if (selected_area_id_ == 0) selected_area_id_ = a.id;
+          }
+        } else if (interaction_config_.block_selection ==
+                           MarqueeSelectionPolicy::kContainment
+                       ? contains
+                       : a.rect.Intersects(sel_box)) {
+          selected_annotations_.insert(a.id);
+        }
+      }
+
+      if (selected_blocks_.empty() && highlighted_conns_.empty() &&
+          selected_dangling_ids_.empty() && selected_area_ids_.empty() &&
+          selected_annotations_.empty()) {
+        has_empty_box_cue_ = true;
+        empty_box_world_rect_ = sel_box;
       }
     }
     drag_kind_ = DragKind::kNone;
@@ -579,6 +579,9 @@ void CanvasWidget::mouseDoubleClickEvent(QMouseEvent* event) {
   // 1) Dangling wire endpoint circle double-click -> contextual Quick Insert.
   localroute::Id dangling_id = 0;
   if (HitTestDanglingEndpoint(event->pos(), &dangling_id)) {
+    if (click_connect_active_) {
+      CancelPortClickConnect();
+    }
     BeginQuickInsert(event->pos(), dangling_id);
     event->accept();
     return;

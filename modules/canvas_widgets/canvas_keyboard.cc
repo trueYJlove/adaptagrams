@@ -155,6 +155,11 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
     CreateSubsystemFromSelection();
     return;
   }
+  if (resolved_shortcut == "update_diagram" ||
+      (ctrl && !shift && !alt && event->key() == Qt::Key_D)) {
+    UpdateDiagram();
+    return;
+  }
   if (resolved_shortcut == "look_under_mask" && selected_blocks_.size() == 1) {
     (void)LookUnderMask(*selected_blocks_.begin());
     return;

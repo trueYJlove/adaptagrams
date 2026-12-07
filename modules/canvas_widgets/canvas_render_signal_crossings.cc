@@ -36,9 +36,6 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
         return &render_hi_warn_segs_;
     }
   };
-  auto is_hi_bucket = [](int bucket) {
-    return bucket == 2 || bucket == 3 || bucket == 5;
-  };
 
   std::size_t total_gap_fades = 0;
   std::size_t total_hops = 0;
@@ -157,7 +154,6 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
           dst->append(QLineF(v.x, v.y0, v.x, v.y1));
           continue;
         }
-        const bool v_hi = is_hi_bucket(v.bucket);
         cross_ys_.clear();
         const auto it0 = std::upper_bound(
             h_list.begin(), h_list.end(), v.y0 + 1e-3,
@@ -166,7 +162,6 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
           const VisHSeg& h = vis_h_[*it];
           if (h.y >= v.y1 - 1e-3) break;
           if (h.net_key == v.net_key) continue;
-          if (v_hi && !is_hi_bucket(h.bucket)) continue;
           if (h.x0 + 1e-3 < v.x && v.x < h.x1 - 1e-3) {
             if ((h.y - v.y0) < corner_clear || (v.y1 - h.y) < corner_clear ||
                 (v.x - h.x0) < corner_clear || (h.x1 - v.x) < corner_clear ||
@@ -257,7 +252,6 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
           dst->append(QLineF(h.x0, h.y, h.x1, h.y));
           continue;
         }
-        const bool h_hi = is_hi_bucket(h.bucket);
         cross_ys_.clear();
         const auto it0 = std::upper_bound(
             v_list.begin(), v_list.end(), h.x0 + 1e-3,
@@ -266,7 +260,6 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
           const VisVSeg& v = vis_v_[*it];
           if (v.x >= h.x1 - 1e-3) break;
           if (h.net_key == v.net_key) continue;
-          if (h_hi && !is_hi_bucket(v.bucket)) continue;
           if (v.y0 + 1e-3 < h.y && h.y < v.y1 - 1e-3) {
             if (is_hop &&
                 ((v.x - h.x0) < corner_clear || (h.x1 - v.x) < corner_clear ||

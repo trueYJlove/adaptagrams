@@ -387,20 +387,21 @@ FloatingActionBarWidget::FloatingActionBarWidget(QWidget* parent)
       "QFrame#FloatingActionBar { background: rgba(255,255,255,250); border: "
       "1px solid #cbd5e1; border-radius: 7px; }"
       "QToolButton { border: 1px solid transparent; border-radius: 4px; "
-      "padding: 4px 8px; font-size: 11px; font-weight: 500; "
+      "padding: 3px 6px; font-size: 11px; font-weight: 500; "
       "font-family: \"Segoe UI\", \"Microsoft YaHei UI\", sans-serif; "
       "color: #1e293b; background: transparent; }"
       "QToolButton:hover { background: #eff6ff; border-color: #bfdbfe; "
       "color: #0072bd; }");
 
   auto* layout = new QHBoxLayout(this);
-  layout->setContentsMargins(4, 3, 4, 3);
+  layout->setContentsMargins(3, 2, 3, 2);
   layout->setSpacing(2);
 
   ellipsis_btn_ = new QToolButton(this);
   ellipsis_btn_->setIcon(
       canvas::ui::MakeUiIcon(canvas::ui::UiIcon::kActionEllipsis));
-  ellipsis_btn_->setIconSize(QSize(16, 16));
+  ellipsis_btn_->setIconSize(QSize(15, 15));
+  ellipsis_btn_->setFixedSize(26, 26);
   ellipsis_btn_->setToolButtonStyle(Qt::ToolButtonIconOnly);
   ellipsis_btn_->setToolTip(QStringLiteral("Actions"));
   layout->addWidget(ellipsis_btn_);
@@ -473,8 +474,14 @@ void FloatingActionBarWidget::Configure(TargetKind kind, bool expanded,
     auto* btn = new QToolButton(buttons_host_);
     btn->setIcon(canvas::ui::MakeUiIcon(icon));
     btn->setIconSize(QSize(15, 15));
-    btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    btn->setText(label);
+    if (kind == TargetKind::kEmptyMarquee) {
+      btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+      btn->setText(label);
+    } else {
+      btn->setToolButtonStyle(Qt::ToolButtonIconOnly);
+      btn->setFixedSize(26, 26);
+      btn->setAccessibleName(label);
+    }
     btn->setToolTip(tip);
     btn->setCursor(Qt::PointingHandCursor);
     connect(btn, &QToolButton::clicked, this, [this, btn, id]() {

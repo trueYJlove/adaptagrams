@@ -173,6 +173,56 @@ bool CanvasWidget::ComputeSelectionWorldBounds(
   return true;
 }
 
+bool CanvasWidget::AreHighlightedConnsSingleNet(
+    localroute::Id* out_anchor_cid) const {
+  if (highlighted_conns_.empty()) return false;
+  const auto& view = ActiveView();
+  const auto& all_conns = view.all_conns();
+  bool any_physical = false;
+  for (localroute::Id cid : highlighted_conns_) {
+    if (!all_conns.count(cid)) return false;
+    const CanvasSignalState* sig = canvas_model_.FindSignal(cid);
+    if (sig && sig->type == SignalType::kPhysical) {
+      any_physical = true;
+    }
+  }
+  std::unordered_map<localroute::Id, std::uint64_t> net_ids;
+  if (any_physical) {
+    net_ids = canvas::core::BuildConnectionNetIds(all_conns, &canvas_model_);
+  }
+  auto net_of = [&](localroute::Id cid) -> std::uint64_t {
+    if (any_physical) {
+      const auto nit = net_ids.find(cid);
+      if (nit != net_ids.end()) return nit->second;
+    }
+    const localroute::Conn& c = all_conns.at(cid);
+    return (static_cast<std::uint64_t>(c.src) << 32) |
+           static_cast<std::uint64_t>(c.sp);
+  };
+  bool have_first = false;
+  std::uint64_t first_net = 0;
+  localroute::Id min_cid = 0;
+  for (localroute::Id cid : highlighted_conns_) {
+    const std::uint64_t nk = net_of(cid);
+    if (!have_first) {
+      have_first = true;
+      first_net = nk;
+      min_cid = cid;
+    } else {
+      if (nk != first_net) return false;
+      min_cid = std::min(min_cid, cid);
+    }
+  }
+  if (out_anchor_cid) {
+    *out_anchor_cid =
+        (last_signal_click_conn_id_ != 0 &&
+         highlighted_conns_.count(last_signal_click_conn_id_) != 0)
+            ? last_signal_click_conn_id_
+            : min_cid;
+  }
+  return true;
+}
+
 void CanvasWidget::SyncActionBarOverlay() {
   if (!action_bar_) return;
   if (drag_kind_ != DragKind::kNone || selection_mode_) {
@@ -180,6 +230,59 @@ void CanvasWidget::SyncActionBarOverlay() {
     return;
   }
   const auto& view = ActiveView();
+
+  auto place_action_bar = [&](const QRectF& target_screen, bool right_align) {
+    const double bar_w = static_cast<double>(action_bar_->width());
+    const double bar_h = static_cast<double>(action_bar_->height());
+    const double max_x = std::max(8.0, static_cast<double>(width()) - bar_w - 8.0);
+    const double max_y = std::max(8.0, static_cast<double>(height()) - bar_h - 8.0);
+
+    QRectF top_pills_rect;
+    if (explorer_toggle_pill_ && explorer_toggle_pill_->isVisible()) {
+      top_pills_rect = top_pills_rect.united(
+          QRectF(explorer_toggle_pill_->geometry()));
+    }
+    if (browser_toggle_pill_ && browser_toggle_pill_->isVisible()) {
+      top_pills_rect = top_pills_rect.united(
+          QRectF(browser_toggle_pill_->geometry()));
+    }
+    if (!top_pills_rect.isEmpty()) {
+      top_pills_rect = top_pills_rect.adjusted(-4.0, -4.0, 6.0, 6.0);
+    }
+    QRectF palette_rect;
+    if (editor_palette_ && editor_palette_->isVisible()) {
+      palette_rect =
+          QRectF(editor_palette_->geometry()).adjusted(-4.0, -4.0, 6.0, 6.0);
+    }
+
+    const double preferred_x = right_align
+                                   ? (target_screen.right() - bar_w)
+                                   : (target_screen.center().x() - bar_w * 0.5);
+    double x = std::clamp(preferred_x, 8.0, max_x);
+    const double y_above =
+        target_screen.top() - bar_h - ThemeTokens::kActionBarOffsetPx;
+    const double y_below =
+        target_screen.bottom() + ThemeTokens::kActionBarOffsetPx;
+    bool flip_below = (y_above < 8.0);
+    if (!flip_below && !top_pills_rect.isEmpty() &&
+        QRectF(x, y_above, bar_w, bar_h).intersects(top_pills_rect)) {
+      flip_below = true;
+    }
+    double y = flip_below ? y_below : y_above;
+    if (!palette_rect.isEmpty() &&
+        QRectF(x, y, bar_w, bar_h).intersects(palette_rect)) {
+      x = std::clamp(palette_rect.right() + 2.0, 8.0, max_x);
+      if (!flip_below && !top_pills_rect.isEmpty() &&
+          QRectF(x, y, bar_w, bar_h).intersects(top_pills_rect)) {
+        y = y_below;
+      }
+    }
+    y = std::clamp(y, 8.0, max_y);
+    action_bar_->move(static_cast<int>(x), static_cast<int>(y));
+    action_bar_->show();
+    action_bar_->raise();
+  };
+
   if (!selected_blocks_.empty()) {
     localroute::Rect sel_world{};
     const bool multi = selected_blocks_.size() > 1;
@@ -208,34 +311,50 @@ void CanvasWidget::SyncActionBarOverlay() {
                              action_bar_->is_expanded(), false, false, false,
                              false, false);
     }
-    const double x = std::clamp(bounds.right() - action_bar_->width(), 8.0,
-                                std::max(8.0, static_cast<double>(width() - action_bar_->width() - 8)));
-    const double y = std::clamp(bounds.top() - action_bar_->height() - ThemeTokens::kActionBarOffsetPx,
-                                8.0, std::max(8.0, static_cast<double>(height() - action_bar_->height() - 8)));
-    action_bar_->move(static_cast<int>(x), static_cast<int>(y));
-    action_bar_->show();
-    action_bar_->raise();
+    place_action_bar(bounds, /*right_align=*/true);
     return;
   }
 
-  if (highlighted_conns_.size() == 1) {
-    const localroute::Id cid = *highlighted_conns_.begin();
-    const auto rit = view.all_routes().find(cid);
-    if (rit != view.all_routes().end() && rit->second.points.size() >= 2) {
-      const auto& pts = rit->second.points;
-      const localroute::Point mp = pts[pts.size() / 2];
-      const QPointF sp = WorldToScreen(QPointF(mp.x, mp.y));
-      const CanvasSignalState* sig = canvas_model_.FindSignal(cid);
+  localroute::Id anchor_cid = 0;
+  if (AreHighlightedConnsSingleNet(&anchor_cid)) {
+    QPointF anchor_world;
+    bool have_anchor = false;
+    if (has_last_signal_click_ &&
+        highlighted_conns_.count(last_signal_click_conn_id_) != 0 &&
+        view.all_conns().count(last_signal_click_conn_id_) != 0) {
+      anchor_world = last_signal_click_world_;
+      have_anchor = true;
+    } else {
+      const auto rit = view.all_routes().find(anchor_cid);
+      if (rit != view.all_routes().end() && rit->second.points.size() >= 2) {
+        const auto& pts = rit->second.points;
+        const localroute::Point mp = pts[pts.size() / 2];
+        anchor_world = QPointF(mp.x, mp.y);
+        have_anchor = true;
+      } else if (view.all_conns().count(anchor_cid)) {
+        const auto preview = view.Preview(anchor_cid);
+        if (preview.size() >= 2) {
+          const localroute::Point mp = preview[preview.size() / 2];
+          anchor_world = QPointF(mp.x, mp.y);
+          have_anchor = true;
+        }
+      }
+    }
+    if (have_anchor) {
+      const QPointF sp = WorldToScreen(anchor_world);
+      bool all_logged = !highlighted_conns_.empty();
+      for (localroute::Id cid : highlighted_conns_) {
+        const CanvasSignalState* sig = canvas_model_.FindSignal(cid);
+        if (!sig || !sig->logged) {
+          all_logged = false;
+          break;
+        }
+      }
       action_bar_->Configure(FloatingActionBarWidget::TargetKind::kSignalLine,
                              action_bar_->is_expanded(), false, false, false,
-                             false, sig && sig->logged);
-      const double x = std::clamp(sp.x() - action_bar_->width() * 0.5, 8.0,
-                                  std::max(8.0, static_cast<double>(width() - action_bar_->width() - 8)));
-      const double y = std::clamp(sp.y() - action_bar_->height() - 10.0, 8.0,
-                                  std::max(8.0, static_cast<double>(height() - action_bar_->height() - 8)));
-      action_bar_->move(static_cast<int>(x), static_cast<int>(y));
-      action_bar_->show();
-      action_bar_->raise();
+                             false, all_logged);
+      place_action_bar(QRectF(sp.x() - 1.0, sp.y() - 4.0, 2.0, 8.0),
+                       /*right_align=*/false);
       return;
     }
   }
@@ -440,6 +559,8 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
         BlockTemplate bus;
         bus.name = QStringLiteral("Bus Creator");
         bus.block_name = bus.name;
+        bus.type_id = QStringLiteral("builtin.routing.bus_creator");
+        bus.kind = BlockKind::kBusCreator;
         bus.shape = BlockShape::kNarrowBar;
         bus.width = ThemeTokens::kMuxBarWorldWidthPx;
         bus.height = std::max(48.0, cnt * 24.0);
@@ -477,26 +598,47 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
     else if (c == mw) MatchSizeSelection(true, false);
     else if (c == mh) MatchSizeSelection(false, true);
     else if (c == mb) MatchSizeSelection(true, true);
-  } else if (action_id == QStringLiteral("trace_source") &&
-             highlighted_conns_.size() == 1) {
-    StartSignalTrace(*highlighted_conns_.begin(), true);
-  } else if (action_id == QStringLiteral("trace_dest") &&
-             highlighted_conns_.size() == 1) {
-    StartSignalTrace(*highlighted_conns_.begin(), false);
-  } else if (action_id == QStringLiteral("convert_goto_from") &&
-             highlighted_conns_.size() == 1) {
-    ConvertWireToGotoFrom(*highlighted_conns_.begin());
+  } else if (action_id == QStringLiteral("trace_source")) {
+    localroute::Id anchor_cid = 0;
+    if (AreHighlightedConnsSingleNet(&anchor_cid)) {
+      std::vector<localroute::Id> seeds(highlighted_conns_.begin(),
+                                        highlighted_conns_.end());
+      std::sort(seeds.begin(), seeds.end());
+      StartSignalTraceSelection(seeds, anchor_cid, true);
+    }
+  } else if (action_id == QStringLiteral("trace_dest")) {
+    localroute::Id anchor_cid = 0;
+    if (AreHighlightedConnsSingleNet(&anchor_cid)) {
+      std::vector<localroute::Id> seeds(highlighted_conns_.begin(),
+                                        highlighted_conns_.end());
+      std::sort(seeds.begin(), seeds.end());
+      StartSignalTraceSelection(seeds, anchor_cid, false);
+    }
+  } else if (action_id == QStringLiteral("convert_goto_from")) {
+    localroute::Id anchor_cid = 0;
+    if (AreHighlightedConnsSingleNet(&anchor_cid)) {
+      ConvertWireToGotoFrom(anchor_cid);
+    }
   } else if (action_id == QStringLiteral("toggle_log") &&
-             highlighted_conns_.size() == 1) {
-    const localroute::Id cid = *highlighted_conns_.begin();
+             !highlighted_conns_.empty()) {
+    bool all_logged = true;
+    for (localroute::Id cid : highlighted_conns_) {
+      const CanvasSignalState* sig = canvas_model_.FindSignal(cid);
+      if (!sig || !sig->logged) {
+        all_logged = false;
+        break;
+      }
+    }
+    const bool next_logged = !all_logged;
     EditPayload cmd;
     cmd.kind = EditPayload::Kind::kModifyRoutes;
-    CanvasSignalState& s = canvas_model_.EnsureSignal(cid);
-    cmd.signal_visuals.emplace_back(cid, s);
-    s.logged = !s.logged;
-    cmd.added_signal_visuals.emplace_back(cid, s);
+    for (localroute::Id cid : highlighted_conns_) {
+      CanvasSignalState& s = canvas_model_.EnsureSignal(cid);
+      cmd.signal_visuals.emplace_back(cid, s);
+      s.logged = next_logged;
+      cmd.added_signal_visuals.emplace_back(cid, s);
+    }
     PushEditPayload(std::move(cmd), QStringLiteral("Toggle Signal Logging"));
-    if (s.logged) compilation_visual_preview_enabled_ = true;
     SyncActionBarOverlay();
     update();
   }
@@ -536,15 +678,29 @@ void CanvasWidget::ExitFormatPainter() {
 }
 
 void CanvasWidget::StartSignalTrace(localroute::Id conn_id, bool to_source) {
+  StartSignalTraceSelection({conn_id}, conn_id, to_source);
+}
+
+void CanvasWidget::StartSignalTraceSelection(
+    const std::vector<localroute::Id>& seed_conns, localroute::Id anchor_conn,
+    bool to_source) {
   const auto& view = ActiveView();
-  if (!view.all_conns().count(conn_id)) return;
+  if (seed_conns.empty() || !view.all_conns().count(anchor_conn)) return;
   trace_state_ = TraceState{};
   trace_state_.active = true;
   trace_state_.trace_to_source = to_source;
-  trace_state_.anchor_conn = conn_id;
+  trace_state_.anchor_conn = anchor_conn;
 
   std::queue<localroute::Id> q;
-  q.push(conn_id);
+  for (localroute::Id cid : seed_conns) {
+    if (view.all_conns().count(cid)) {
+      q.push(cid);
+    }
+  }
+  if (q.empty()) {
+    trace_state_ = TraceState{};
+    return;
+  }
   while (!q.empty()) {
     const localroute::Id cur = q.front();
     q.pop();

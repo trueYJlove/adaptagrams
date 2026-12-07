@@ -391,6 +391,35 @@ int main(int argc, char* argv[]) {
       Require(sel.selected_blocks().size() == 1 && sel.IsBlockSelected(30) &&
                   sel.reference_block_id() == 30 && sel.focused_block_id() == 30,
               "PruneRemovedIds must promote surviving reference block");
+
+      // Mixed selection: blocks + conns + dangling + areas + annotations can coexist.
+      sel.ToggleConn(77);
+      sel.ToggleDangling(88);
+      sel.ToggleAnnotation(99);
+      Require(sel.selected_blocks().size() == 1 && sel.IsBlockSelected(30) &&
+                  sel.selected_conns().count(77) == 1 &&
+                  sel.selected_dangling().count(88) == 1 &&
+                  sel.selected_annotations().count(99) == 1,
+              "Mixed selection toggles must not clear existing selections of other types");
+
+      sel.SetMixedSelection({1, 2}, {10, 11}, {20}, {30}, {40}, 2);
+      Require(sel.selected_blocks().size() == 2 && sel.reference_block_id() == 2 &&
+                  sel.selected_conns().size() == 2 &&
+                  sel.selected_dangling().size() == 1 &&
+                  sel.selected_areas().size() == 1 &&
+                  sel.selected_annotations().size() == 1,
+              "SetMixedSelection must populate all five selection sets together");
+
+      sel.PruneRemovedIds([](localroute::Id id) { return id == 1; },
+                          [](localroute::Id id) { return id == 10; },
+                          [](localroute::Id) { return false; },
+                          [](localroute::Id) { return false; },
+                          [](localroute::Id id) { return id == 40; });
+      Require(sel.selected_blocks().size() == 1 && sel.IsBlockSelected(1) &&
+                  sel.selected_conns().size() == 1 && sel.selected_conns().count(10) == 1 &&
+                  sel.selected_annotations().size() == 1 &&
+                  sel.selected_annotations().count(40) == 1,
+              "5-arg PruneRemovedIds must retain surviving blocks, conns, and annotations");
     }
 
     // 8) SpatialSceneIndex upsert/move/remove/clear + pure geometry core.

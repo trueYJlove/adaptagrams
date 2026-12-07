@@ -94,7 +94,8 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
   top_highlight.reserve(highlighted_conns_.size());
 
   std::unordered_map<localroute::Id, std::uint64_t> conn_net_ids;
-  if (!st->low_detail && (st->draw_crossings || st->draw_solder)) {
+  if (!st->low_detail &&
+      (st->draw_crossings || st->draw_solder || !highlighted_conns_.empty())) {
     conn_net_ids = canvas::core::BuildConnectionNetIds(all_conns, &canvas_model_);
   }
   auto net_key_of = [&](const localroute::Conn& c) -> std::uint64_t {
@@ -256,10 +257,15 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
   };
 
   auto process_routed_conn = [&](localroute::Id cid, int valid_bucket,
-                                 int warn_bucket, int fallback_bucket) {
+                                 int warn_bucket, int fallback_bucket,
+                                 const std::vector<localroute::Point>* override_pts =
+                                     nullptr) {
     const auto rit = routes.find(cid);
-    if (rit == routes.end() || rit->second.points.size() < 2) return;
-    const auto& pts = rit->second.points;
+    if (rit == routes.end()) return;
+    const auto& pts = (override_pts && override_pts->size() >= 2)
+                          ? *override_pts
+                          : rit->second.points;
+    if (pts.size() < 2) return;
     const int bucket =
         (rit->second.status == localroute::Status::kValid)
             ? valid_bucket
@@ -312,6 +318,9 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     }
     if (const CanvasSignalState* raw = canvas_model_.FindSignal(cid)) {
       if (raw->is_diagonal_manual || raw->type != SignalType::kScalar ||
+          raw->logged || raw->test_point ||
+          raw->breakpoint != BreakpointState::kNone ||
+          !raw->sample_time.empty() ||
           (raw->visible_name && !raw->name.empty())) {
         st->visible_overlay_conns.push_back(cid);
       }
@@ -363,6 +372,114 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     }
   }
 
+  last_trimmed_hi_conns_.clear();
+  st->trimmed_hi_routes.clear();
+  std::unordered_map<std::uint64_t,
+                     std::vector<const std::vector<localroute::Point>*>>
+      unselected_by_net;
+  if (!top_highlight.empty() && !st->low_detail) {
+    std::unordered_set<std::uint64_t> hi_net_keys;
+    for (localroute::Id cid : top_highlight) {
+      const auto cit = all_conns.find(cid);
+      if (cit != all_conns.end()) {
+        hi_net_keys.insert(net_key_of(cit->second));
+      }
+    }
+    for (const auto& ckv : all_conns) {
+      if (highlighted_conns_.count(ckv.first)) continue;
+      const std::uint64_t nk = net_key_of(ckv.second);
+      if (!hi_net_keys.count(nk)) continue;
+      const auto rit = routes.find(ckv.first);
+      if (rit != routes.end() && rit->second.points.size() >= 2 &&
+          rit->second.status != localroute::Status::kPending) {
+        unselected_by_net[nk].push_back(&rit->second.points);
+      }
+    }
+  }
+
+  auto trim_highlighted_route =
+      [](const std::vector<localroute::Point>& pts,
+         const std::vector<const std::vector<localroute::Point>*>& un_sibs,
+         std::vector<localroute::Point>* out_trimmed) -> bool {
+    if (pts.size() < 2 || un_sibs.empty()) return false;
+    std::vector<double> cum_len(pts.size(), 0.0);
+    for (std::size_t i = 1; i < pts.size(); ++i) {
+      cum_len[i] = cum_len[i - 1] +
+                   std::hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    }
+    const double total_len = cum_len.back();
+    if (total_len <= 1e-4) return false;
+    std::vector<std::pair<double, double>> intervals;
+    for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+      const localroute::Point& a = pts[i];
+      const localroute::Point& b = pts[i + 1];
+      const double seg_len = cum_len[i + 1] - cum_len[i];
+      if (seg_len <= 1e-6) continue;
+      const bool a_h = std::abs(a.y - b.y) <= 1e-3;
+      const bool a_v = std::abs(a.x - b.x) <= 1e-3;
+      if (!a_h && !a_v) continue;
+      for (const auto* sib_pts : un_sibs) {
+        for (std::size_t j = 0; j + 1 < sib_pts->size(); ++j) {
+          const localroute::Point& c = (*sib_pts)[j];
+          const localroute::Point& d = (*sib_pts)[j + 1];
+          if (a_h && std::abs(c.y - d.y) <= 1e-3 &&
+              std::abs(a.y - c.y) <= 1e-2) {
+            const double lo =
+                std::max(std::min(a.x, b.x), std::min(c.x, d.x));
+            const double hi =
+                std::min(std::max(a.x, b.x), std::max(c.x, d.x));
+            if (hi > lo + 1e-4) {
+              const double s0 = cum_len[i] + std::abs(lo - a.x);
+              const double s1 = cum_len[i] + std::abs(hi - a.x);
+              intervals.emplace_back(std::min(s0, s1), std::max(s0, s1));
+            }
+          } else if (a_v && std::abs(c.x - d.x) <= 1e-3 &&
+                     std::abs(a.x - c.x) <= 1e-2) {
+            const double lo =
+                std::max(std::min(a.y, b.y), std::min(c.y, d.y));
+            const double hi =
+                std::min(std::max(a.y, b.y), std::max(c.y, d.y));
+            if (hi > lo + 1e-4) {
+              const double s0 = cum_len[i] + std::abs(lo - a.y);
+              const double s1 = cum_len[i] + std::abs(hi - a.y);
+              intervals.emplace_back(std::min(s0, s1), std::max(s0, s1));
+            }
+          }
+        }
+      }
+    }
+    if (intervals.empty()) return false;
+    std::sort(intervals.begin(), intervals.end());
+    double s_cut = 0.0;
+    if (intervals.front().first <= 1e-2) {
+      s_cut = intervals.front().second;
+      for (std::size_t k = 1; k < intervals.size(); ++k) {
+        if (intervals[k].first <= s_cut + 1e-2) {
+          s_cut = std::max(s_cut, intervals[k].second);
+        } else {
+          break;
+        }
+      }
+    }
+    if (s_cut <= 1e-3 || s_cut >= total_len - 1e-3) return false;
+    out_trimmed->clear();
+    for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+      if (cum_len[i + 1] <= s_cut + 1e-6) continue;
+      if (out_trimmed->empty()) {
+        if (cum_len[i] < s_cut - 1e-6) {
+          const double seg_len = cum_len[i + 1] - cum_len[i];
+          const double t = (s_cut - cum_len[i]) / std::max(1e-9, seg_len);
+          out_trimmed->push_back({pts[i].x + (pts[i + 1].x - pts[i].x) * t,
+                                  pts[i].y + (pts[i + 1].y - pts[i].y) * t});
+        } else {
+          out_trimmed->push_back(pts[i]);
+        }
+      }
+      out_trimmed->push_back(pts[i + 1]);
+    }
+    return out_trimmed->size() >= 2;
+  };
+
   for (localroute::Id cid : top_highlight) {
     ++st->drawn_conns;
     const auto rit = routes.find(cid);
@@ -371,49 +488,79 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
         rit->second.points.empty()) {
       append_pending_wire(cid, 2, &render_hi_pending_segs_);
     } else {
-      process_routed_conn(cid, 2, 5, 3);
+      const std::vector<localroute::Point>* trimmed_ptr = nullptr;
+      const auto cit = all_conns.find(cid);
+      if (!unselected_by_net.empty() && cit != all_conns.end()) {
+        const auto uit = unselected_by_net.find(net_key_of(cit->second));
+        if (uit != unselected_by_net.end()) {
+          std::vector<localroute::Point> trimmed;
+          if (trim_highlighted_route(rit->second.points, uit->second,
+                                     &trimmed)) {
+            auto [ins_it, _] =
+                st->trimmed_hi_routes.emplace(cid, std::move(trimmed));
+            trimmed_ptr = &ins_it->second;
+            last_trimmed_hi_conns_.insert(cid);
+          }
+        }
+      }
+      process_routed_conn(cid, 2, 5, 3, trimmed_ptr);
       maybe_record_overlay(cid);
     }
   }
 
   if (st->draw_solder && !visible_conn_ids.empty()) {
-    std::vector<localroute::Id> normal_vis_conn_ids;
-    std::vector<localroute::Id> hi_vis_conn_ids;
+    std::vector<localroute::Point> all_joints =
+        view.ComputeSolderJoints(visible_conn_ids, &conn_net_ids);
     if (highlighted_conns_.empty()) {
-      normal_vis_conn_ids = std::move(visible_conn_ids);
+      st->normal_solder_joints = std::move(all_joints);
     } else {
-      std::unordered_set<std::uint64_t> hi_nets;
-      for (localroute::Id cid : visible_conn_ids) {
-        if (highlighted_conns_.count(cid)) {
-          const auto cit = all_conns.find(cid);
-          if (cit == all_conns.end()) continue;
-          hi_nets.insert(net_key_of(cit->second));
-        }
-      }
-      if (hi_nets.empty()) {
-        normal_vis_conn_ids = std::move(visible_conn_ids);
-      } else {
-        normal_vis_conn_ids.reserve(visible_conn_ids.size());
-        hi_vis_conn_ids.reserve(highlighted_conns_.size());
-        for (localroute::Id cid : visible_conn_ids) {
-          const auto cit = all_conns.find(cid);
-          if (cit == all_conns.end()) continue;
-          const std::uint64_t net_key = net_key_of(cit->second);
-          if (hi_nets.count(net_key)) {
-            hi_vis_conn_ids.push_back(cid);
+      auto joint_covered_upstream_by_highlight =
+          [&](const localroute::Point& jp) -> bool {
+        for (localroute::Id cid : top_highlight) {
+          const auto trim_it = st->trimmed_hi_routes.find(cid);
+          const std::vector<localroute::Point>* pts_ptr = nullptr;
+          if (trim_it != st->trimmed_hi_routes.end() &&
+              trim_it->second.size() >= 2) {
+            pts_ptr = &trim_it->second;
           } else {
-            normal_vis_conn_ids.push_back(cid);
+            const auto rit = routes.find(cid);
+            if (rit != routes.end() && rit->second.points.size() >= 2) {
+              pts_ptr = &rit->second.points;
+            }
+          }
+          if (!pts_ptr) continue;
+          const auto& pts = *pts_ptr;
+          double s = 0.0;
+          for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+            const localroute::Point& a = pts[i];
+            const localroute::Point& b = pts[i + 1];
+            const double seg_len = std::hypot(b.x - a.x, b.y - a.y);
+            if (seg_len <= 1e-6) continue;
+            if (std::abs(a.y - b.y) <= 1e-3 &&
+                std::abs(jp.y - a.y) <= 1e-2 &&
+                jp.x >= std::min(a.x, b.x) - 1e-2 &&
+                jp.x <= std::max(a.x, b.x) + 1e-2) {
+              if (s + std::abs(jp.x - a.x) > 1e-2) return true;
+            } else if (std::abs(a.x - b.x) <= 1e-3 &&
+                       std::abs(jp.x - a.x) <= 1e-2 &&
+                       jp.y >= std::min(a.y, b.y) - 1e-2 &&
+                       jp.y <= std::max(a.y, b.y) + 1e-2) {
+              if (s + std::abs(jp.y - a.y) > 1e-2) return true;
+            }
+            s += seg_len;
           }
         }
+        return false;
+      };
+      st->normal_solder_joints.reserve(all_joints.size());
+      st->hi_solder_joints.reserve(all_joints.size());
+      for (const localroute::Point& jp : all_joints) {
+        if (joint_covered_upstream_by_highlight(jp)) {
+          st->hi_solder_joints.push_back(jp);
+        } else {
+          st->normal_solder_joints.push_back(jp);
+        }
       }
-    }
-    if (!normal_vis_conn_ids.empty()) {
-      st->normal_solder_joints =
-          view.ComputeSolderJoints(normal_vis_conn_ids, &conn_net_ids);
-    }
-    if (!hi_vis_conn_ids.empty()) {
-      st->hi_solder_joints =
-          view.ComputeSolderJoints(hi_vis_conn_ids, &conn_net_ids);
     }
   }
 }

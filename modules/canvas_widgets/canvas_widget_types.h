@@ -123,6 +123,7 @@ enum class DragKind {
   kMoveSegment,
   kMoveVertex,
   kReattachEndpoint,
+  kDragDanglingEndpoint,
   kMinimapPan,
   kHudDrag,
   kResizeBlock,
@@ -133,6 +134,12 @@ enum class DragKind {
   kMoveSubsystemPort,
   kZoomBox,
   kCreateAreaBox,
+};
+
+struct DanglingTargetHit {
+  localroute::Id dangling_id = 0;
+  localroute::Point free_end{0.0, 0.0};
+  bool is_output_free_end = true;
 };
 
 struct SmartGuideLine {

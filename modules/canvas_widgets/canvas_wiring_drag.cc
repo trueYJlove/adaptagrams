@@ -1,3 +1,4 @@
+#include <QApplication>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -307,16 +308,314 @@ localroute::Id CanvasWidget::ConnectPinToBusbarDynamicPort(
 
 void CanvasWidget::StartPortClickConnect(const PinHit& pin) {
   click_connect_active_ = true;
+  click_connect_dangling_id_ = 0;
   click_connect_src_ = pin;
   wire_src_ = pin;
   compatible_port_targets_ = CollectCompatiblePortTargets(pin);
+  compatible_dangling_targets_ = CollectCompatibleDanglingTargets(pin);
   update();
 }
 
 void CanvasWidget::CancelPortClickConnect() {
   click_connect_active_ = false;
+  click_connect_dangling_id_ = 0;
   click_connect_src_ = PinHit{};
   compatible_port_targets_.clear();
+  compatible_dangling_targets_.clear();
+  update();
+}
+
+localroute::Point CanvasWidget::DanglingAnchorWorldPos(
+    const CanvasDanglingSignal& d) const {
+  if (d.points.empty()) return {0.0, 0.0};
+  const localroute::Point fallback =
+      d.attached_at_start ? d.points.front() : d.points.back();
+  if (d.is_branch_anchor) {
+    return fallback;
+  }
+  const auto& blocks = ActiveView().all_blocks();
+  const auto bit = blocks.find(d.attached_block_id);
+  if (bit != blocks.end()) {
+    return PinPos(bit->second, d.attached_pin_id);
+  }
+  return fallback;
+}
+
+localroute::Point CanvasWidget::DanglingFreeEndWorldPos(
+    const CanvasDanglingSignal& d) const {
+  if (d.points.empty()) return {0.0, 0.0};
+  localroute::Point free_end =
+      d.attached_at_start ? d.points.back() : d.points.front();
+  if (!d.is_branch_anchor) {
+    const auto& blocks = ActiveView().all_blocks();
+    const auto bit = blocks.find(d.attached_block_id);
+    if (bit != blocks.end()) {
+      const localroute::Point pin = PinPos(bit->second, d.attached_pin_id);
+      const localroute::Point anchor =
+          d.attached_at_start ? d.points.front() : d.points.back();
+      free_end.x += (pin.x - anchor.x);
+      free_end.y += (pin.y - anchor.y);
+    }
+  }
+  return free_end;
+}
+
+CanvasWidget::PinHit CanvasWidget::DanglingAttachedPinHit(
+    const CanvasDanglingSignal& d) const {
+  const auto& blocks = ActiveView().all_blocks();
+  const auto bit = blocks.find(d.attached_block_id);
+  if (bit == blocks.end()) return PinHit{};
+  for (const localroute::Pin& p : bit->second.pins) {
+    if (p.id == d.attached_pin_id) {
+      return PinHit{true, d.attached_block_id, d.attached_pin_id,
+                    DanglingAnchorWorldPos(d)};
+    }
+  }
+  return PinHit{};
+}
+
+std::vector<CanvasWidget::DanglingTargetHit>
+CanvasWidget::CollectCompatibleDanglingTargets(const PinHit& source) const {
+  std::vector<DanglingTargetHit> out;
+  if (!source.valid) return out;
+  for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
+    if (d.points.size() < 2) continue;
+    const PinHit anchor = DanglingAttachedPinHit(d);
+    if (!anchor.valid) continue;
+    if (ArePinsCompatible(anchor, source)) {
+      out.push_back(
+          {d.id, DanglingFreeEndWorldPos(d), d.is_output_free_end});
+    }
+  }
+  return out;
+}
+
+bool CanvasWidget::ConnectDanglingToPin(localroute::Id dangling_id,
+                                        const PinHit& target_pin) {
+  if (dangling_id == 0 || !target_pin.valid) return false;
+  CanvasDanglingSignal saved;
+  bool found = false;
+  for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
+    if (d.id == dangling_id) {
+      saved = d;
+      found = true;
+      break;
+    }
+  }
+  if (!found) return false;
+  const PinHit anchor = DanglingAttachedPinHit(saved);
+  if (!anchor.valid || !ArePinsCompatible(anchor, target_pin)) {
+    return false;
+  }
+
+  bool anchor_is_in = false;
+  const auto& blocks = ActiveView().all_blocks();
+  if (const auto bit = blocks.find(anchor.block_id); bit != blocks.end()) {
+    for (const localroute::Pin& p : bit->second.pins) {
+      if (p.id == anchor.pin_id) {
+        anchor_is_in = IsInputPinSide(ClassifyPinSide(p));
+        break;
+      }
+    }
+  }
+  const localroute::Id src_blk =
+      anchor_is_in ? target_pin.block_id : anchor.block_id;
+  const localroute::Id src_pin =
+      anchor_is_in ? target_pin.pin_id : anchor.pin_id;
+  const localroute::Id dst_blk =
+      anchor_is_in ? anchor.block_id : target_pin.block_id;
+  const localroute::Id dst_pin =
+      anchor_is_in ? anchor.pin_id : target_pin.pin_id;
+
+  CanvasSignalState sig_vis = saved.visual;
+  const PhysicalDomain da = EffectivePinDomain(src_blk, src_pin);
+  const PhysicalDomain db = EffectivePinDomain(dst_blk, dst_pin);
+  if (da != PhysicalDomain::kNone && da == db) {
+    sig_vis.type = SignalType::kPhysical;
+    sig_vis.domain = da;
+  }
+
+  undo_stack_->beginMacro(QStringLiteral("Reconnect Dangling Signal"));
+  canvas_model_.RemoveDanglingSignal(dangling_id);
+  selected_dangling_ids_.erase(dangling_id);
+  EditPayload del_cmd;
+  del_cmd.kind = EditPayload::Kind::kDeleteItems;
+  del_cmd.removed_dangling_signals.push_back(saved);
+  PushEditPayload(std::move(del_cmd),
+                  QStringLiteral("Remove Dangling Signal"));
+  (void)AddWire(src_blk, src_pin, dst_blk, dst_pin, &sig_vis);
+  undo_stack_->endMacro();
+  return true;
+}
+
+bool CanvasWidget::ConnectDanglingToBusbar(
+    localroute::Id dangling_id, const BusbarAttachTarget& busbar_target) {
+  if (dangling_id == 0 || !busbar_target.valid) return false;
+  CanvasDanglingSignal saved;
+  bool found = false;
+  for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
+    if (d.id == dangling_id) {
+      saved = d;
+      found = true;
+      break;
+    }
+  }
+  if (!found) return false;
+  const PinHit anchor = DanglingAttachedPinHit(saved);
+  if (!anchor.valid || anchor.block_id == busbar_target.block_id) return false;
+
+  undo_stack_->beginMacro(QStringLiteral("Reconnect Dangling Signal"));
+  canvas_model_.RemoveDanglingSignal(dangling_id);
+  selected_dangling_ids_.erase(dangling_id);
+  EditPayload del_cmd;
+  del_cmd.kind = EditPayload::Kind::kDeleteItems;
+  del_cmd.removed_dangling_signals.push_back(saved);
+  PushEditPayload(std::move(del_cmd),
+                  QStringLiteral("Remove Dangling Signal"));
+  (void)ConnectPinToBusbarDynamicPort(anchor.block_id, anchor.pin_id,
+                                      busbar_target);
+  undo_stack_->endMacro();
+  return true;
+}
+
+void CanvasWidget::StartDanglingClickConnect(localroute::Id dangling_id,
+                                             const PinHit& anchor_pin) {
+  click_connect_active_ = true;
+  click_connect_dangling_id_ = dangling_id;
+  click_connect_src_ = anchor_pin;
+  wire_src_ = anchor_pin;
+  compatible_port_targets_ = CollectCompatiblePortTargets(anchor_pin);
+  compatible_dangling_targets_.clear();
+  update();
+}
+
+void CanvasWidget::UpdateDragDanglingEndpoint(const QPointF& screen_pos) {
+  drag_current_world_ = ScreenToWorld(screen_pos);
+  hover_busbar_target_ = BusbarAttachTarget{};
+  PinHit target =
+      HitTestPin(screen_pos, interaction_config_.port_hit_radius_px);
+  if (ShouldSkipOppositeBusbarPin(wire_src_, target)) {
+    target = PinHit{};
+  }
+  if (target.valid && ArePinsCompatible(wire_src_, target)) {
+    hover_pin_ = target;
+    drag_current_world_ = QPointF(target.world_pos.x, target.world_pos.y);
+    setCursor(canvas_cursors::HollowCircleCursor());
+  } else {
+    hover_pin_ = PinHit{};
+    hover_busbar_target_ = HitTestBusbarAttachTarget(screen_pos, wire_src_);
+    if (hover_busbar_target_.valid) {
+      drag_current_world_ = QPointF(hover_busbar_target_.world_pos.x,
+                                    hover_busbar_target_.world_pos.y);
+      setCursor(canvas_cursors::ArrowPlusBoxCursor());
+    } else {
+      setCursor(canvas_cursors::HollowCircleCursor());
+    }
+  }
+  update();
+}
+
+void CanvasWidget::FinishDragDanglingEndpoint(const QPointF& screen_pos) {
+  const localroute::Id did = drag_dangling_id_;
+  const PinHit anchor = wire_src_;
+  const QPointF press_screen = drag_dangling_press_screen_;
+  PinHit target = hover_pin_;
+  BusbarAttachTarget busbar_target = hover_busbar_target_;
+
+  drag_kind_ = DragKind::kNone;
+  drag_dangling_id_ = 0;
+  drag_dangling_initial_points_.clear();
+  hover_pin_ = PinHit{};
+  hover_busbar_target_ = BusbarAttachTarget{};
+  wire_src_ = PinHit{};
+  compatible_port_targets_.clear();
+  setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+
+  if (!target.valid) {
+    target = HitTestPin(screen_pos, interaction_config_.port_hit_radius_px);
+  }
+  if (ShouldSkipOppositeBusbarPin(anchor, target)) {
+    target = PinHit{};
+    if (!busbar_target.valid) {
+      busbar_target = HitTestBusbarAttachTarget(screen_pos, anchor);
+    }
+  }
+
+  if (did != 0 && target.valid && ArePinsCompatible(anchor, target) &&
+      ConnectDanglingToPin(did, target)) {
+    return;
+  }
+  if (did != 0 && busbar_target.valid &&
+      ConnectDanglingToBusbar(did, busbar_target)) {
+    return;
+  }
+
+  const QPointF delta_px = screen_pos - press_screen;
+  const double threshold = QApplication::startDragDistance();
+  if (did != 0 && anchor.valid &&
+      delta_px.x() * delta_px.x() + delta_px.y() * delta_px.y() <
+          threshold * threshold) {
+    StartDanglingClickConnect(did, anchor);
+    return;
+  }
+
+  if (did != 0 && anchor.valid) {
+    for (CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
+      if (d.id != did) continue;
+      const CanvasDanglingSignal before = d;
+      const QPointF end_world = ScreenToWorld(screen_pos);
+      const localroute::Point free_end{end_world.x(), end_world.y()};
+      const localroute::Point start = DanglingAnchorWorldPos(d);
+      std::vector<localroute::Point> next_pts;
+      if (d.is_branch_anchor) {
+        next_pts = {start};
+        const localroute::Point bend{free_end.x, start.y};
+        if (std::abs(bend.x - start.x) > 1e-6 ||
+            std::abs(bend.y - start.y) > 1e-6) {
+          next_pts.push_back(bend);
+        }
+        if (std::abs(free_end.x - next_pts.back().x) > 1e-6 ||
+            std::abs(free_end.y - next_pts.back().y) > 1e-6) {
+          next_pts.push_back(free_end);
+        }
+      } else {
+        localroute::Point outward{1.0, 0.0};
+        const auto bit = ActiveView().all_blocks().find(d.attached_block_id);
+        if (bit != ActiveView().all_blocks().end()) {
+          for (const localroute::Pin& p : bit->second.pins) {
+            if (p.id == d.attached_pin_id) {
+              outward = PinOutwardNormal(ClassifyPinSide(p));
+              break;
+            }
+          }
+        }
+        const double lead = interaction_config_.minimum_lead_out_world_px;
+        const localroute::Point lead_end{start.x + outward.x * lead,
+                                         start.y + outward.y * lead};
+        const localroute::Point bend{free_end.x, lead_end.y};
+        next_pts = {start, lead_end};
+        if (std::abs(bend.x - next_pts.back().x) > 1e-6 ||
+            std::abs(bend.y - next_pts.back().y) > 1e-6) {
+          next_pts.push_back(bend);
+        }
+        if (std::abs(free_end.x - next_pts.back().x) > 1e-6 ||
+            std::abs(free_end.y - next_pts.back().y) > 1e-6) {
+          next_pts.push_back(free_end);
+        }
+      }
+      if (next_pts.size() >= 2) {
+        d.attached_at_start = true;
+        d.points = std::move(next_pts);
+        EditPayload cmd;
+        cmd.kind = EditPayload::Kind::kDeleteItems;
+        cmd.removed_dangling_signals.push_back(before);
+        cmd.dangling_signals.push_back(d);
+        PushEditPayload(std::move(cmd),
+                        QStringLiteral("Move Dangling Endpoint"));
+      }
+      break;
+    }
+  }
   update();
 }
 
@@ -630,6 +929,7 @@ void CanvasWidget::FinishSegmentDrag() {
     CanvasSignalState& s = canvas_model_.EnsureSignal(drag_seg_conn_id_);
     s.simulation_value_visible = !s.simulation_value_visible;
   }
+  SyncActionBarOverlay();
   update();
   emit StatusChanged();
 }
@@ -690,6 +990,7 @@ void CanvasWidget::FinishVertexDrag() {
   if (!cmd.after_routes.empty()) {
     PushEditPayload(std::move(cmd), QStringLiteral("Edit Diagonal Vertex"));
   }
+  SyncActionBarOverlay();
   update();
 }
 
@@ -911,5 +1212,126 @@ void CanvasWidget::FinishReattachEndpointDrag(const QPointF& screen_pos) {
   }
   wire_src_ = PinHit{};
   RefreshAfterIncrementalEdit();
+}
+
+std::vector<localroute::Id> CanvasWidget::CollectBranchSubtreeConns(
+    localroute::Id hit_cid, const QPointF& screen_pos,
+    localroute::Point* out_click_world) const {
+  const auto& view = ActiveView();
+  const auto& all_conns = view.all_conns();
+  const auto& routes = view.all_routes();
+  const auto cit = all_conns.find(hit_cid);
+  if (cit == all_conns.end()) return {};
+
+  auto get_pts = [&](localroute::Id cid) -> std::vector<localroute::Point> {
+    const auto rit = routes.find(cid);
+    if (rit != routes.end() &&
+        rit->second.status != localroute::Status::kPending &&
+        rit->second.points.size() >= 2) {
+      return rit->second.points;
+    }
+    return view.Preview(cid);
+  };
+
+  const std::vector<localroute::Point> hit_pts = get_pts(hit_cid);
+  const QPointF world_pos = ScreenToWorld(screen_pos);
+  if (hit_pts.size() < 2) {
+    if (out_click_world) {
+      *out_click_world = {world_pos.x(), world_pos.y()};
+    }
+    return {hit_cid};
+  }
+
+  std::size_t best_seg = 0;
+  double best_d2 = std::numeric_limits<double>::max();
+  for (std::size_t j = 0; j + 1 < hit_pts.size(); ++j) {
+    const QPointF a =
+        WorldToScreen(QPointF(hit_pts[j].x, hit_pts[j].y));
+    const QPointF b =
+        WorldToScreen(QPointF(hit_pts[j + 1].x, hit_pts[j + 1].y));
+    const double d2 = PointToSegDistSq(screen_pos, a, b);
+    if (d2 < best_d2) {
+      best_d2 = d2;
+      best_seg = j;
+    }
+  }
+  const localroute::Point& sp0 = hit_pts[best_seg];
+  const localroute::Point& sp1 = hit_pts[best_seg + 1];
+  const localroute::Point proj =
+      ProjectPointToSeg(world_pos, QPointF(sp0.x, sp0.y), QPointF(sp1.x, sp1.y));
+  if (out_click_world) {
+    *out_click_world = proj;
+  }
+
+  const bool click_horiz =
+      std::abs(sp0.y - sp1.y) <= 1e-4 && std::abs(sp0.x - sp1.x) > 1e-6;
+  const bool click_vert =
+      std::abs(sp0.x - sp1.x) <= 1e-4 && std::abs(sp0.y - sp1.y) > 1e-6;
+
+  std::vector<localroute::Id> candidates;
+  const CanvasSignalState* hit_sig = canvas_model_.FindSignal(hit_cid);
+  if (hit_sig && hit_sig->type == SignalType::kPhysical) {
+    const auto net_ids =
+        canvas::core::BuildConnectionNetIds(all_conns, &canvas_model_);
+    const auto nit = net_ids.find(hit_cid);
+    if (nit != net_ids.end()) {
+      for (const auto& kv : net_ids) {
+        if (kv.second == nit->second) {
+          candidates.push_back(kv.first);
+        }
+      }
+    }
+  } else {
+    const localroute::Conn& base = cit->second;
+    for (localroute::Id adj : view.adjacent_conns(base.src)) {
+      const auto acit = all_conns.find(adj);
+      if (acit != all_conns.end() && acit->second.src == base.src &&
+          acit->second.sp == base.sp) {
+        candidates.push_back(adj);
+      }
+    }
+  }
+
+  constexpr double kTolWorld = 0.75;
+  std::vector<localroute::Id> result{hit_cid};
+  for (localroute::Id cid : candidates) {
+    if (cid == hit_cid) continue;
+    const std::vector<localroute::Point> pts = get_pts(cid);
+    bool passes = false;
+    for (std::size_t j = 0; j + 1 < pts.size(); ++j) {
+      const localroute::Point& a = pts[j];
+      const localroute::Point& b = pts[j + 1];
+      if (click_horiz) {
+        if (std::abs(a.y - b.y) <= 1e-3 && std::abs(a.y - proj.y) <= kTolWorld &&
+            proj.x >= std::min(a.x, b.x) - kTolWorld &&
+            proj.x <= std::max(a.x, b.x) + kTolWorld) {
+          passes = true;
+          break;
+        }
+      } else if (click_vert) {
+        if (std::abs(a.x - b.x) <= 1e-3 && std::abs(a.x - proj.x) <= kTolWorld &&
+            proj.y >= std::min(a.y, b.y) - kTolWorld &&
+            proj.y <= std::max(a.y, b.y) + kTolWorld) {
+          passes = true;
+          break;
+        }
+      } else {
+        const localroute::Point q = ProjectPointToSeg(
+            QPointF(proj.x, proj.y), QPointF(a.x, a.y), QPointF(b.x, b.y));
+        const double dx = q.x - proj.x;
+        const double dy = q.y - proj.y;
+        if (dx * dx + dy * dy <= kTolWorld * kTolWorld) {
+          passes = true;
+          break;
+        }
+      }
+    }
+    if (passes) {
+      result.push_back(cid);
+    }
+  }
+  std::sort(result.begin(), result.end());
+  result.erase(std::unique(result.begin(), result.end()), result.end());
+  return result;
 }
 

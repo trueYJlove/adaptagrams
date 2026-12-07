@@ -222,27 +222,6 @@ CanvasSignalState ResolveRenderSignal(const CanvasModel& model,
     out = *s;
   }
   if (compilation_preview) {
-    constexpr std::array<PhysicalDomain, 4> kDomains = {
-        PhysicalDomain::kElectrical, PhysicalDomain::kMechanical,
-        PhysicalDomain::kThermal, PhysicalDomain::kTwoPhase};
-    constexpr std::array<const char*, 7> kSampleTimes = {
-        "Cont", "D1", "FiM", "Inf", "A1", "U#", "N/A"};
-    if (out.type == SignalType::kScalar &&
-        out.domain == PhysicalDomain::kNone && out.sample_time.empty() &&
-        !out.logged && !out.test_point &&
-        out.breakpoint == BreakpointState::kNone) {
-      out.type = static_cast<SignalType>(cid % 8);
-      if (out.type == SignalType::kPhysical) {
-        out.domain = kDomains[cid % kDomains.size()];
-      }
-      out.logged = (cid % 5 == 0);
-      out.test_point = (cid % 7 == 0);
-      out.breakpoint = (cid % 11 == 0)
-                           ? BreakpointState::kEnabled
-                           : ((cid % 11 == 1) ? BreakpointState::kDisabled
-                                              : BreakpointState::kNone);
-      out.sample_time = kSampleTimes[cid % kSampleTimes.size()];
-    }
     out.compiler_preview_state = true;
   }
   return out;
@@ -264,20 +243,12 @@ QColor SourceBlockFgColor(
 bool IsCompiledCustomWire(
     const CanvasModel& model,
     const std::unordered_map<localroute::Id, localroute::Conn>& all_conns,
-    localroute::Id cid, bool compilation_preview) {
+    localroute::Id cid, bool /*compilation_preview*/) {
   const CanvasSignalState* s = model.FindSignal(cid);
-  if (s && s->is_diagonal_manual) return true;
-  if (SourceBlockFgColor(model, all_conns, cid).isValid()) return true;
-  if (!compilation_preview) return false;
-  if (s) {
-    if (s->type != SignalType::kScalar) return true;
-    if (s->domain != PhysicalDomain::kNone || !s->sample_time.empty() ||
-        s->logged || s->test_point ||
-        s->breakpoint != BreakpointState::kNone) {
-      return false;
-    }
+  if (s && (s->is_diagonal_manual || s->type != SignalType::kScalar)) {
+    return true;
   }
-  return static_cast<SignalType>(cid % 8) != SignalType::kScalar;
+  return SourceBlockFgColor(model, all_conns, cid).isValid();
 }
 
 }  // namespace canvas_render_internal
@@ -571,6 +542,17 @@ void CanvasWidget::DrawLayer3Annotations(QPainter* painter,
       painter->drawRect(r);
       painter->setPen(QColor(100, 109, 120));
       painter->drawText(r, Qt::AlignCenter, display_text);
+    }
+    if (selected_annotations_.count(annotation->id) != 0) {
+      QPen sel_pen(TokenColor(theme_config_.selection), 2.0);
+      sel_pen.setCosmetic(true);
+      painter->setPen(sel_pen);
+      painter->setBrush(Qt::NoBrush);
+      if (annotation->kind == CanvasAnnotationKind::kMarkup) {
+        painter->drawRoundedRect(r, 3.0, 3.0);
+      } else {
+        painter->drawRect(r);
+      }
     }
     painter->restore();
   }

@@ -9,8 +9,9 @@
 
 namespace canvas::core {
 
-/// Manages mutually exclusive selection across blocks, signals, dangling
-/// stubs, and Areas, plus the active reference block and keyboard focus target.
+/// Manages selection across blocks, signals, dangling stubs, Areas, and
+/// annotations (supporting both single-item replacement and mixed multi-selection),
+/// plus the active reference block and keyboard focus target.
 class SelectionModel {
  public:
   using ChangeCallback = std::function<void()>;
@@ -20,25 +21,43 @@ class SelectionModel {
   void SelectSingleBlock(localroute::Id id);
   void ToggleBlock(localroute::Id id);
   void SetSelectedBlocks(std::unordered_set<localroute::Id> ids,
-                         localroute::Id preferred_reference = 0);
+                         localroute::Id preferred_reference = 0,
+                         bool clear_others = true);
 
   void SelectSingleConn(localroute::Id id);
   void ToggleConn(localroute::Id id);
-  void SetSelectedConns(std::unordered_set<localroute::Id> ids);
+  void SetSelectedConns(std::unordered_set<localroute::Id> ids,
+                        bool clear_others = true);
 
   void SelectSingleDangling(localroute::Id id);
   void ToggleDangling(localroute::Id id);
-  void SetSelectedDangling(std::unordered_set<localroute::Id> ids);
+  void SetSelectedDangling(std::unordered_set<localroute::Id> ids,
+                           bool clear_others = true);
 
   void SelectSingleArea(localroute::Id id);
   void ToggleArea(localroute::Id id);
-  void SetSelectedAreas(std::unordered_set<localroute::Id> ids);
+  void SetSelectedAreas(std::unordered_set<localroute::Id> ids,
+                        bool clear_others = true);
+
+  void SelectSingleAnnotation(localroute::Id id);
+  void ToggleAnnotation(localroute::Id id);
+  void SetSelectedAnnotations(std::unordered_set<localroute::Id> ids,
+                              bool clear_others = true);
+
+  void SetMixedSelection(std::unordered_set<localroute::Id> blocks,
+                         std::unordered_set<localroute::Id> conns,
+                         std::unordered_set<localroute::Id> dangling,
+                         std::unordered_set<localroute::Id> areas,
+                         std::unordered_set<localroute::Id> annotations,
+                         localroute::Id preferred_reference = 0);
 
   void SetFocusedBlock(localroute::Id id);
-  void PruneRemovedIds(const std::function<bool(localroute::Id)>& has_block,
-                       const std::function<bool(localroute::Id)>& has_conn,
-                       const std::function<bool(localroute::Id)>& has_dangling,
-                       const std::function<bool(localroute::Id)>& has_area);
+  void PruneRemovedIds(
+      const std::function<bool(localroute::Id)>& has_block,
+      const std::function<bool(localroute::Id)>& has_conn,
+      const std::function<bool(localroute::Id)>& has_dangling,
+      const std::function<bool(localroute::Id)>& has_area,
+      const std::function<bool(localroute::Id)>& has_annotation = {});
   void Clear();
 
   const std::unordered_set<localroute::Id>& selected_blocks() const {
@@ -52,6 +71,9 @@ class SelectionModel {
   }
   const std::unordered_set<localroute::Id>& selected_areas() const {
     return selected_areas_;
+  }
+  const std::unordered_set<localroute::Id>& selected_annotations() const {
+    return selected_annotations_;
   }
 
   localroute::Id reference_block_id() const { return reference_block_id_; }
@@ -69,6 +91,9 @@ class SelectionModel {
   bool IsAreaSelected(localroute::Id id) const {
     return selected_areas_.count(id) != 0;
   }
+  bool IsAnnotationSelected(localroute::Id id) const {
+    return selected_annotations_.count(id) != 0;
+  }
   bool HasAnySelection() const;
   std::size_t SelectionCount() const;
 
@@ -77,6 +102,7 @@ class SelectionModel {
   void ClearOthersForConns();
   void ClearOthersForDangling();
   void ClearOthersForAreas();
+  void ClearOthersForAnnotations();
   void EnsureValidReference(localroute::Id preferred = 0);
   void NotifyChanged();
 
@@ -84,6 +110,7 @@ class SelectionModel {
   std::unordered_set<localroute::Id> selected_conns_;
   std::unordered_set<localroute::Id> selected_dangling_;
   std::unordered_set<localroute::Id> selected_areas_;
+  std::unordered_set<localroute::Id> selected_annotations_;
   localroute::Id reference_block_id_ = 0;
   localroute::Id focused_block_id_ = 0;
   ChangeCallback on_changed_;

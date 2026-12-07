@@ -230,6 +230,11 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     } else if (!selected_blocks_.count(hit)) {
       selected_blocks_.clear();
       selected_blocks_.insert(hit);
+      highlighted_conns_.clear();
+      selected_dangling_ids_.clear();
+      selected_annotations_.clear();
+      selected_area_ids_.clear();
+      selected_area_id_ = 0;
     }
     pressed_already_single_selected_block_ = already_single;
     pressed_single_block_id_ = already_single ? hit : 0;
@@ -238,8 +243,6 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     reference_block_id_ = hit;
     drag_kind_ = DragKind::kMoveBlocks;
     drag_start_world_ = world_pos;
-    highlighted_conns_.clear();
-    selected_dangling_ids_.clear();
     for (localroute::Id id : selected_blocks_) {
       const auto bit = view.all_blocks().find(id);
       if (bit != view.all_blocks().end()) {
@@ -337,10 +340,23 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
         }
       }
     }
-    selected_blocks_.clear();
-    highlighted_conns_.clear();
-    selected_dangling_ids_.clear();
-    highlighted_conns_.insert(seg_cid);
+    localroute::Point click_world{world_pos.x(), world_pos.y()};
+    const std::vector<localroute::Id> subtree =
+        CollectBranchSubtreeConns(seg_cid, event->pos(), &click_world);
+    if (!shift_at_press_) {
+      selected_blocks_.clear();
+      highlighted_conns_.clear();
+      selected_dangling_ids_.clear();
+      selected_annotations_.clear();
+      selected_area_ids_.clear();
+      selected_area_id_ = 0;
+    }
+    for (localroute::Id cid : subtree) {
+      highlighted_conns_.insert(cid);
+    }
+    last_signal_click_world_ = QPointF(click_world.x, click_world.y);
+    has_last_signal_click_ = true;
+    last_signal_click_conn_id_ = seg_cid;
     drag_kind_ = DragKind::kMoveSegment;
     drag_seg_conn_id_ = seg_cid;
     drag_seg_index_ = seg_idx;
@@ -385,13 +401,41 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
   }
   if (!(event->modifiers() & Qt::ControlModifier) &&
       HitTestWire(event->pos(), &hit_cid)) {
-    selected_blocks_.clear();
-    highlighted_conns_.clear();
-    selected_dangling_ids_.clear();
-    highlighted_conns_.insert(hit_cid);
+    localroute::Point click_world{world_pos.x(), world_pos.y()};
+    const std::vector<localroute::Id> subtree =
+        CollectBranchSubtreeConns(hit_cid, event->pos(), &click_world);
+    if (shift_at_press_) {
+      bool all_selected = !subtree.empty();
+      for (localroute::Id cid : subtree) {
+        if (!highlighted_conns_.count(cid)) {
+          all_selected = false;
+          break;
+        }
+      }
+      if (all_selected) {
+        for (localroute::Id cid : subtree) highlighted_conns_.erase(cid);
+      } else {
+        for (localroute::Id cid : subtree) highlighted_conns_.insert(cid);
+      }
+    } else {
+      selected_blocks_.clear();
+      highlighted_conns_.clear();
+      selected_dangling_ids_.clear();
+      selected_annotations_.clear();
+      selected_area_ids_.clear();
+      selected_area_id_ = 0;
+      for (localroute::Id cid : subtree) {
+        highlighted_conns_.insert(cid);
+      }
+    }
+    last_signal_click_world_ = QPointF(click_world.x, click_world.y);
+    has_last_signal_click_ = !highlighted_conns_.empty();
+    last_signal_click_conn_id_ = hit_cid;
     if (simulation_visual_preview_enabled_) {
-      CanvasSignalState& s = canvas_model_.EnsureSignal(hit_cid);
-      s.simulation_value_visible = !s.simulation_value_visible;
+      for (localroute::Id cid : subtree) {
+        CanvasSignalState& s = canvas_model_.EnsureSignal(cid);
+        s.simulation_value_visible = !s.simulation_value_visible;
+      }
     }
     SyncActionBarOverlay();
     update();
@@ -401,9 +445,13 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
 
   localroute::Id hit_dangling = 0;
   if (HitTestDanglingSignal(event->pos(), &hit_dangling)) {
-    selected_blocks_.clear();
-    highlighted_conns_.clear();
-    selected_area_id_ = 0;
+    if (!shift_at_press_) {
+      selected_blocks_.clear();
+      highlighted_conns_.clear();
+      selected_annotations_.clear();
+      selected_area_ids_.clear();
+      selected_area_id_ = 0;
+    }
     if (shift_at_press_) {
       if (!selected_dangling_ids_.insert(hit_dangling).second) {
         selected_dangling_ids_.erase(hit_dangling);
@@ -438,10 +486,26 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
               a.link_url.data(), static_cast<int>(a.link_url.size()));
           emit AnnotationLinkClicked(last_clicked_annotation_link_);
         }
+        if (shift_at_press_) {
+          if (!selected_annotations_.insert(ann_id).second) {
+            selected_annotations_.erase(ann_id);
+          }
+        } else if (!selected_annotations_.count(ann_id)) {
+          selected_blocks_.clear();
+          highlighted_conns_.clear();
+          selected_dangling_ids_.clear();
+          selected_area_ids_.clear();
+          selected_area_id_ = 0;
+          selected_annotations_.clear();
+          selected_annotations_.insert(ann_id);
+        }
         active_annotation_id_ = ann_id;
         annotation_drag_initial_rect_ = a.rect;
         drag_start_world_ = world_pos;
         drag_kind_ = DragKind::kMoveAnnotation;
+        SyncActionBarOverlay();
+        update();
+        emit SelectionChanged();
         return;
       }
     }
@@ -515,6 +579,8 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     selected_blocks_.clear();
     highlighted_conns_.clear();
     selected_dangling_ids_.clear();
+    selected_annotations_.clear();
+    selected_area_ids_.clear();
     selected_area_id_ = 0;
   }
   marquee_additive_ =

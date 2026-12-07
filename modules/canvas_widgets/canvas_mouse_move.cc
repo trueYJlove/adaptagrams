@@ -166,6 +166,10 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     UpdateReattachEndpointDrag(pos);
     return;
   }
+  if (drag_kind_ == DragKind::kDragDanglingEndpoint) {
+    UpdateDragDanglingEndpoint(pos);
+    return;
+  }
   if (drag_kind_ == DragKind::kMoveVertex) {
     UpdateVertexDiagonalDrag(pos, event->modifiers());
     return;
@@ -780,6 +784,7 @@ void CanvasWidget::UpdateEdgeScrollTimer(const QPointF& screen_pos,
                                drag_kind_ == DragKind::kWiring ||
                                drag_kind_ == DragKind::kMoveSegment ||
                                drag_kind_ == DragKind::kReattachEndpoint ||
+                               drag_kind_ == DragKind::kDragDanglingEndpoint ||
                                drag_kind_ == DragKind::kResizeBlock ||
                                drag_kind_ == DragKind::kMoveArea ||
                                drag_kind_ == DragKind::kMoveAnnotation ||
@@ -804,6 +809,7 @@ void CanvasWidget::OnEdgeScrollTick() {
                                drag_kind_ == DragKind::kWiring ||
                                drag_kind_ == DragKind::kMoveSegment ||
                                drag_kind_ == DragKind::kReattachEndpoint ||
+                               drag_kind_ == DragKind::kDragDanglingEndpoint ||
                                drag_kind_ == DragKind::kResizeBlock ||
                                drag_kind_ == DragKind::kMoveArea ||
                                drag_kind_ == DragKind::kMoveAnnotation ||

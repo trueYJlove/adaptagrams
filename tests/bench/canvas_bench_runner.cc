@@ -773,9 +773,9 @@ int main(int argc, char* argv[]) {
       canvas->StepSmokeMouseMove(QPointF(220.0, 280.0));
       canvas->StepSmokeMouseRelease(QPointF(220.0, 280.0), Qt::LeftButton);
       if (canvas->selected_block_count() != 1u ||
-          canvas->selected_conn_count() != 0u) {
+          canvas->selected_conn_count() != 10u) {
         throw std::runtime_error(
-            "smoke block rubber-band unexpectedly highlighted wires");
+            "smoke mixed rubber-band did not select block and intersecting wires");
       }
 
       canvas->LoadPresetCascade();
@@ -787,17 +787,24 @@ int main(int argc, char* argv[]) {
       canvas->StepSmokeMouseMove(QPointF(250.0, 360.0), Qt::ControlModifier);
       canvas->StepSmokeMouseRelease(QPointF(250.0, 360.0), Qt::LeftButton,
                                     Qt::ControlModifier);
-      if (canvas->selected_block_count() != 0u ||
+      if (canvas->selected_block_count() != 1u ||
           canvas->selected_conn_count() != 4u) {
         throw std::runtime_error(
-            "smoke Ctrl+wire rubber-band leaked selected blocks");
+            "smoke Ctrl+wire rubber-band failed to keep mixed block+wire selection");
       }
       canvas->StepSmokeMousePress(b9_c, Qt::LeftButton, Qt::ControlModifier);
       canvas->StepSmokeMouseRelease(b9_c, Qt::LeftButton, Qt::ControlModifier);
+      if (canvas->selected_block_count() != 0u ||
+          canvas->selected_conn_count() != 4u) {
+        throw std::runtime_error(
+            "smoke Ctrl+click selected block failed to keep wire selection");
+      }
+      canvas->StepSmokeMousePress(b9_c, Qt::LeftButton);
+      canvas->StepSmokeMouseRelease(b9_c, Qt::LeftButton);
       if (canvas->selected_block_count() != 1u ||
           canvas->selected_conn_count() != 0u) {
         throw std::runtime_error(
-            "smoke Ctrl+click block leaked selected wires");
+            "smoke plain click block leaked previous selected wires");
       }
       const std::size_t conns_before_del = canvas->conn_count();
       canvas->StepSmokeKeyPress(Qt::Key_Delete);

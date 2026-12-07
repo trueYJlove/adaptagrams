@@ -17,6 +17,7 @@ void ShortcutRegistry::RegisterDefaults() {
   Register({"undo", Qt::Key_Z, kModControl, true});
   Register({"redo", Qt::Key_Y, kModControl, true});
   Register({"create_subsystem", Qt::Key_G, kModControl, true});
+  Register({"update_diagram", Qt::Key_D, kModControl, true});
   Register({"quick_insert", Qt::Key_Period, kModControl, true});
   Register({"shortcuts_help", Qt::Key_F1, kModNone, true});
   Register({"toggle_hints", Qt::Key_Question, kModNone, true});

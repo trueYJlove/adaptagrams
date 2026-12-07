@@ -97,6 +97,11 @@ void MainWindow::BuildMenuBar() {
   });
 
   QMenu* dbg_menu = menuBar()->addMenu(QStringLiteral("调试(&D)"));
+  dbg_menu->addAction(
+      QStringLiteral("更新模型 (Update Diagram)"),
+      [this]() { active_canvas()->UpdateDiagram(); },
+      QKeySequence(QStringLiteral("Ctrl+D")));
+  dbg_menu->addSeparator();
   dbg_menu->addAction(act_compile_);
   dbg_menu->addAction(act_sim_);
   dbg_menu->addAction(act_domains_);

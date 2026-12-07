@@ -250,7 +250,6 @@ void CanvasWidget::FinishBlockDrag() {
     preconnect_preview_ = PreconnectPreview{};
     drag_duplicate_ = false;
     dup_prev_selected_blocks_.clear();
-    highlighted_conns_.clear();
     if (ctrl_click_was_selected_) {
       selected_blocks_.erase(ctrl_click_block_);
     } else {

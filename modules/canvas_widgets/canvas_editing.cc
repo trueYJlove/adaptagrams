@@ -296,11 +296,27 @@ void CanvasWidget::SelectAll() {
   selected_blocks_.clear();
   highlighted_conns_.clear();
   selected_dangling_ids_.clear();
+  selected_area_ids_.clear();
+  selected_area_id_ = 0;
+  selected_annotations_.clear();
+  has_last_signal_click_ = false;
+  last_signal_click_conn_id_ = 0;
   for (const auto& kv : ActiveView().all_blocks()) {
     selected_blocks_.insert(kv.first);
   }
+  for (const auto& kv : ActiveView().all_conns()) {
+    highlighted_conns_.insert(kv.first);
+  }
   for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
     selected_dangling_ids_.insert(d.id);
+  }
+  for (const CanvasAnnotation& a : canvas_model_.annotations()) {
+    if (a.kind == CanvasAnnotationKind::kArea) {
+      selected_area_ids_.insert(a.id);
+      if (selected_area_id_ == 0) selected_area_id_ = a.id;
+    } else {
+      selected_annotations_.insert(a.id);
+    }
   }
   reference_block_id_ =
       selected_blocks_.empty() ? 0 : *selected_blocks_.begin();
@@ -314,6 +330,10 @@ void CanvasWidget::ClearSelection() {
   highlighted_conns_.clear();
   selected_dangling_ids_.clear();
   selected_area_id_ = 0;
+  selected_area_ids_.clear();
+  selected_annotations_.clear();
+  has_last_signal_click_ = false;
+  last_signal_click_conn_id_ = 0;
   reference_block_id_ = 0;
   SyncActionBarOverlay();
   update();
@@ -678,6 +698,7 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   selected_dangling_ids_.clear();
   selected_area_id_ = 0;
   selected_area_ids_.clear();
+  selected_annotations_.clear();
 
   undo_stack_->beginMacro(QStringLiteral("Create Subsystem"));
   DeleteSelectionInternal(/*generate_dangling_and_healing=*/false,

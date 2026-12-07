@@ -101,7 +101,7 @@
 | **`Ctrl + Home`** | — | 聚焦并选中画布左上角首个元素 |
 | **`Ctrl + Alt + A` / 点空白** | 清空全部选区 | 清空全部选区 |
 
-* **其他通用编辑与调试快捷键**：`Ctrl + A` 全选、`Ctrl + C / X / V` 复制剪切粘贴、`Ctrl + Z` 撤销、`Ctrl + Y` / `Ctrl + Shift + Z` 重做、`Ctrl + Shift + X` Comment Out、`Ctrl + Shift + Y` Comment Through、`F10 / F11` 单步仿真调试。
+* **其他通用编辑与调试快捷键**：`Ctrl + A` 全选（含全部模块、信号线、悬空线、Area 与文本注释）、`Ctrl + D` 更新模型（基于真实拓扑推导信号类型，如 `Bus Creator` 输出及 `Goto`/`From` 传播推导为 `SignalType::kVirtualBus`）、`Ctrl + C / X / V` 复制剪切粘贴、`Ctrl + Z` 撤销、`Ctrl + Y` / `Ctrl + Shift + Z` 重做、`Ctrl + Shift + X` Comment Out、`Ctrl + Shift + Y` Comment Through、`F10 / F11` 单步仿真调试。
 
 ### 4.2 修饰键“起手锁定语义、过程实时调制约束”消歧表
 
@@ -114,7 +114,7 @@
 | **模块体** | `Ctrl` 起手拖拽（位移 `>= 5 px`）或右键拖拽 | **复制并移动所选块及内部连线**（与右键单击弹出上下文菜单严格隔离；`< 5 px` 保留 `Ctrl+点击` 多选语义） |
 | **已连信号线** | `Ctrl + 左键拖拽` 或右键拖拽 | 从信号线拉出同源新分支（见第 5 节） |
 | **四角 Resize 手柄** | 仅单选或悬停显示（`resize_handle_px = 6.0`） | 裸拖自由缩放；拖中 `Shift` 保持宽高比；拖中 `Ctrl` 以块中心对称缩放 |
-| **多选 / 互斥原则** | `Ctrl + 点击` / 框选 | `selected_blocks_` 与 `highlighted_conns_` 严格互斥（防止“模块 + 连线”隐藏混合选区在 `Delete` 时误删无关连线） |
+| **多选 / 混合选区与分支语义** | `Ctrl + 点击` / 框选 / 单击线 | 解除 `selected_blocks_`、`highlighted_conns_`、`selected_dangling_`、`selected_annotations_` 互斥限制：混合框选同时选中相交模块、信号线、悬空线与注释，混合移动维持内部几何连线并重布外部线，混合 `Delete` 直接删除同被选中的边界线（不残余悬空红虚线；仅单选模块且未选中边界线时仍生成悬空线与 `Signal Line Healing`），`Ctrl + A` 全选全部图元；**信号线分支树语义**：单击同网公共上游干线选中全下游分支树，单击下游末端仅选该子分支，绘制蓝色高亮时从最后一个未选中兄弟分叉汇合点向下游裁剪（焊点圆点仅在选中子树覆盖该分支点上游时染蓝），严禁高亮倒灌至未选中上游干线 |
 
 ### 4.3 最小扰动拖拽原则与 4 级对齐吸附
 
@@ -147,7 +147,7 @@
 3. **动态增口、Bus Selector 与线路自愈**：
    * 拖线靠近多输入块左边缘（`dynamic_edge_band_px = 6.0`）高亮预览新端口号并自动加口；悬停出现带框 `+` 可拖出新口与悬空线；多输入口支持选中按 `Delete` 删口；
    * `Bus Selector` 右边界点击或连入触发 `BusElementPickerPopup`，支持层级点号（如 `bus.sub.sig`）搜索并回车自动创建带 `PortElementLabel` 的输出口（+Undo）；
-   * **悬空红虚线（`CanvasDanglingSignal`）**：可点击/框选删除并接入 Undo，绑定块移动/旋转/翻转时全折线刚性跟随；悬空末端（`dangling_endpoint_radius_px = 5.0`）双击弹出上下文预测 Quick Insert；
+   * **悬空红虚线（`CanvasDanglingSignal`）**：可点击/框选删除并接入 Undo，绑定块移动/旋转/翻转时全折线刚性跟随；悬空末端（`dangling_endpoint_radius_px = 5.0`，未选中时若与实体引脚重叠则让位引脚）支持拖拽更新自由端坐标或拖至兼容端口（展示正交预览与蓝色端口提示），松手在单条撤销宏内删除悬空线并 `AddWire` 建立正式连接，同时支持与 `click_connect_active_` 双向点击接通（端口→悬空端或悬空端→端口）；末端双击弹出上下文预测 Quick Insert；
    * **Signal Line Healing**：删除串联中间块后形成 `HealingPair` 断口提示，点击即刻重连上下游；
    * **引出段与焊点几何约定**：`minimum_lead_out_world_px = 12.0`、`preferred_pin_stub_world_px = 14.0`、`minimum_destination_stub_world_px = 10.0`（确保容纳 `8.0 px` 实心入线箭头不压边框）、共线合并阈值 `collinear_merge_tolerance_px = 5.0`，拓扑度数 `>= 3` 汇接点自动绘制实心焊点圆点。
 
@@ -158,7 +158,7 @@
 | 组件 | 触发方式与尺寸/延时 | 核心交互与当前实现约定 |
 | :--- | :--- | :--- |
 | **`QuickInsertPopup`** | 空白双击 / 悬空线末端双击 / `Ctrl+.`（单击开 Actions、双击切 Blocks） | `470 × 290` 左右分栏，右侧 `DetailsPane` 显示库路径、端口/直显徽标与功能描述；空白画布双击默认首选项为 `Create Annotation`（直接回车创建注释）；键入字符检索 `BlockRegistry::Search` 并支持上下面板提示。 |
-| **`FloatingActionBarWidget`** | 选区附近 `...` 浮标（`action_bar_expand_delay_ms = 220` 展开，`200 ms` 离场宽限） | 单块：`Name Toggle`、`Copy Formatting`（格式刷逐个点击目标模块复制填充色/前景色/字体/阴影等样式，点击空白或按 `Esc` 退出）、`Related`（高亮同名 `Goto`/`From` 或邻居并 `PanViewportCenterTo` 跳帧聚焦）；`Goto`/`From` 支持 `Ctrl+Shift+Drag` 撕离配对与右键生成配对块；信号线：`Auto-route`、`Highlight Source/Dest`、`Convert to Goto/From`；多选：`Create Subsystem`（`Ctrl+G`）、`Create Area`；**空白框选**：统一由 `kEmptyMarquee` 承载 `Create Area` / `Create Subsystem`（已移除旧版自绘 `EmptyBoxCue` 避免重叠）。 |
+| **`FloatingActionBarWidget`** | 选区附近 `...` 浮标（`action_bar_expand_delay_ms = 220` 展开，`200 ms` 离场宽限） | `kSingleBlock`/`kMultiSelect`/`kSignalLine` 采用紧凑图标条 + Tooltip（`kEmptyMarquee` 保留图文按钮）。单块：`Name Toggle`、`Copy Formatting`（格式刷逐个点击目标模块复制填充色/前景色/字体/阴影等样式，点击空白或按 `Esc` 退出）、`Related`（高亮同名 `Goto`/`From` 或邻居并 `PanViewportCenterTo` 跳帧聚焦）；`Goto`/`From` 支持 `Ctrl+Shift+Drag` 撕离配对与右键生成配对块；信号线：通过 `AreHighlightedConnsSingleNet` 兼容分支树同网多选，并将 `Auto-route` / `Log` / `Highlight Source/Dest` 作用于选中子树，点击选中锚定于 `last_signal_click_world_`（框选回退至中点）；多选：`Create Subsystem`（`Ctrl+G`）、`Create Area`；**空白框选**：统一由 `kEmptyMarquee` 承载 `Create Area` / `Create Subsystem`；**边缘防遮挡**：目标靠近画布顶部或碰撞左上角胶囊 / 左侧 `editor_palette_` 时自动翻转至目标下方并右移避让。 |
 | **`HintsPanelWidget`** | 随交互态自动切入 6 种模态 | 覆盖 Keyboard Selection（`M`）、Movement、Keyboard Movement、Signal Tracing、Pan & Zoom（长按 `Space`）与 Resize；按 **`?`** 切换折叠态并**分模式独立持久化**至 `QSettings("localroute", "block_canvas")`；按 `F1` / `Ctrl+Shift+?` 打开全Vector无Emoji快捷键帮助弹窗 `ShortcutsHelpDialog`。 |
 | **`ModelBrowserWidget`** | 左侧顶部常驻 Dock（与 `LibraryWidget` 垂直分栏，由 `HierarchyChanged()` 驱动刷新） | 显示 `ModelReference` 根与各级 `Subsystem`（`18×14 @2x` HiDPI 矢量图标）；支持 **单击**（当前标签页）、**`Ctrl+单击`**（新标签页）、**`Shift+单击`**（独立新窗口）打开对应层级页面。 |
 | **`LibraryWidget`** | 左侧底部常驻可搜索分类树 Dock | 顶部实时过滤框 + 分类折叠 `QTreeWidget`，全量加载 `BlockRegistry::Default()` 47 类语义块与 2x 矢量图标（含 `Electrical` 分类、`Electrical / Power Grid` 7 类 SLD 元件与混合端口图标），支持拖放与双击建块；混合电气块通过 `physical_signal_pins` 自动隔离物理守恒口与控制信号口连线。 |
@@ -217,11 +217,11 @@
 严禁在交叉点绘制白色矩形遮罩（会在彩色 Area 与图片注释上穿帮）。`CrossStyle::kTunnel` 沿下穿线段构建分段线性 Alpha 衰减函数：
 $$\alpha(p) = \min_{i=1..k} \alpha_i(p)$$
 其中每个严格非连通内点交叉 $p_i$ 具有完全透明半宽 $h = \text{tunnel\_half\_gap\_px}$（默认 `3.0 px`）与羽化长度 $f = \text{tunnel\_fade\_length\_px}$（默认 `7.0 px`）：在 $[p_i - h, p_i + h]$ 严格 $\alpha_i(p) = 0$，两侧线性恢复至 $1$。算法收集端点 $[0, L]$、所有 $p_i \pm h$ / $p_i \pm (h+f)$ 及重叠交点（$|p_{i+1}-p_i| < 2(h+f)$）斜坡交点，裁剪共线冗余停靠点后传入 `QLinearGradient(QGradient::LogicalMode)` 赋给 `QPen` 一次性绘制。
-* **平局方向开关与万级性能保护**：由 `crossing_vertical_under_horizontal` 控制默认下穿方向（`true` 竖穿横、`false` 横穿竖），X/Y 双向均启用 64 空间分桶与成员变量零堆分配缓存；当视口可见交点超过 `300` 时自动切换 `4` 档透明度 × `3` 档 `drawLines` 高速批绘回退；`hop_corner_clearance_px (8.0)` 仅作用于 `CrossStyle::kHop`。
+* **平局方向开关、选中态断口保真与万级性能保护**：由 `crossing_vertical_under_horizontal` 控制默认下穿方向（`true` 竖穿横、`false` 横穿竖），单选交叉竖线或横线时始终保留交叉点 Tunnel 渐变断口或 Hop 拱桥（不在交叉判定中跳过与已高亮线相交的底线），X/Y 双向均启用 64 空间分桶与成员变量零堆分配缓存；当视口可见交点超过 `300` 时自动切换 `4` 档透明度 × `3` 档 `drawLines` 高速批绘回退；`hop_corner_clearance_px (8.0)` 仅作用于 `CrossStyle::kHop`。
 
 ### 8.3 编译态线型、物理域与调试信息叠层
 
-* **编辑态 vs 编译态 8 种 `SignalType`**：编辑态统一细实线（未连线为红虚线+空心箭头）；开启 `Compilation Visual Preview`（非破坏性，关闭后完整还原原始 `domain`/`logged`/`sample_time`）后按类型分化为：标量 `kScalar`（`1px` 细实线）、`kWide`（`wide_wire_world_px = 2.5` 加粗实线，底限 `2.0 px`）、`kControl`（点画/虚线）、`kVariableSize`（加粗虚线）、`kVirtualBus`（三线束，`virtual_bus_offset_px = 2.0`）、`kNonvirtualBus`（`nonvirtual_bus_width_px = 2.6` 加粗复合样式）、`kArrayBus`（`array_bus_offset_px = 1.6` 复合阵列总线）与 `kPhysical`。
+* **编辑态、真实拓扑更新（`Ctrl+D`）与 8 种 `SignalType`**：新建常规与 `Bus Creator` 输出线在更新前默认保持 `1px` 细黑标量线，严禁按连接 ID 取模（如 `cid % 8`）伪造线型、物理域、采样率或断点；通过菜单或 `Ctrl + D` 执行 `UpdateDiagram()` 后依据真实源块拓扑推导 `SignalType::kVirtualBus`（`Bus Creator` 输出及其 `Goto`/`From` 传播链路，切换为紧密三线束 `virtual_bus_offset_px = 2.0`），保守物理连线保持 `SignalType::kPhysical`（蓝色无箭头），标量线保持 `kScalar` 细黑单线；开启 `Compilation Visual Preview`（非破坏性，关闭后完整还原）或基于真实信号属性渲染全部 8 种类型：标量 `kScalar`（`1px` 细实线）、`kWide`（`wide_wire_world_px = 2.5` 加粗实线，底限 `2.0 px`）、`kControl`（点画/虚线）、`kVariableSize`（加粗虚线）、`kVirtualBus`（三线束）、`kNonvirtualBus`（`nonvirtual_bus_width_px = 2.6` 加粗复合样式）、`kArrayBus`（`array_bus_offset_px = 1.6` 复合阵列总线）与 `kPhysical`；切换 `Signal Logging / Test Point / Breakpoint` 仅更新目标信号标记本身，不自动开启全局视觉预览。
 * **4 种 `PhysicalDomain` 多域物理连接与线状母线（`BlockShape::kBusbar` / Track C SLD）**：支持 `kElectrical`（`#FF0072BD`）、`kMechanical`（`#FF2E9E47`）、`kThermal`（`#FFE58B2A`）、`kTwoPhase`（`#FF69BFE8`）与 `secondary_domain` 双物理域左右双色描边；关闭物理域着色叠层后，物理连线与块框回落为黑线并露出圆形保守口 `o` 与三角形物理信号口 `▷`（由 `physical_signal_pins` 区分）。对显式线状母线（`BlockShape::kBusbar` / `BlockKind::kBusbar`），支持沿主轴网格吸附动态插入物理端口、选中母线主轴两端 2 手柄单轴缩放（保持母线厚度恒定且按世界坐标重归一化现有引脚，支持单步 `Undo/Redo`），以及在顶部下拉预设中提供 `IEEE 9-Bus Grid (SLD)`（`-7`）与 `Substation 3/2 Bay (SLD)`（`-8`）触发 Track C（Modes 1–3）电网一键自动精排。
 * **Sample Time 13 槽调色板与 Timing Legend（`Ctrl+J`）**：`SampleTimePalette` 覆盖 `continuous`、`fixed_minor`、`discrete_1..5`、`asynchronous`、`init_term_reset`、`constant`、`multirate`、`union_rate`、`triggered` 共 13 个语义槽位，内置 `classic` 与 Okabe-Ito `color_blind_accessible` 双预设，通过 `TimingLegendDialog`（`Ctrl+J` / `Debug -> Timing Legend...`）提供 `Period (s) / Freq (Hz)` 切换、按速率过滤变暗及点击定位源块。
 * **Port Value Labels（14 态 + 1 秒节流 + 总线过滤）**：支持全部 14 种语义态（`no data yet`、`ground`、`action`、`fcn-call`、`not a data signal`、`[m×n]`、`...`、`click to add signals`、空、`inaccessible`、`not used`、`removed`、`optimized`、`unavailable`）；启用 `port_value_refresh_interval_ms`（默认 `1000 ms`）合并节流定时器，支持仿真期单击信号线开关淡黄浮窗及 `PortValuePopover` 总线叶勾选与 `Show only selected` 过滤。

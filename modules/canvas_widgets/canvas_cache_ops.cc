@@ -34,13 +34,16 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
   if (selected_blocks_.empty() && highlighted_conns_.empty() &&
       selected_dangling_ids_.empty() && selected_area_id_ == 0 &&
-      selected_area_ids_.empty()) {
+      selected_area_ids_.empty() && selected_annotations_.empty()) {
     return;
   }
-  std::unordered_set<localroute::Id> areas_to_delete = selected_area_ids_;
-  if (selected_area_id_ != 0) areas_to_delete.insert(selected_area_id_);
+  std::unordered_set<localroute::Id> anns_to_delete = selected_area_ids_;
+  if (selected_area_id_ != 0) anns_to_delete.insert(selected_area_id_);
+  for (localroute::Id aid : selected_annotations_) {
+    anns_to_delete.insert(aid);
+  }
 
-  if (!areas_to_delete.empty() && selected_blocks_.empty() &&
+  if (!anns_to_delete.empty() && selected_blocks_.empty() &&
       highlighted_conns_.empty() && selected_dangling_ids_.empty()) {
     EditPayload cmd;
     cmd.kind = EditPayload::Kind::kModifyAnnotations;
@@ -48,14 +51,17 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
     auto& anns = canvas_model_.annotations();
     anns.erase(std::remove_if(anns.begin(), anns.end(),
                               [&](const CanvasAnnotation& a) {
-                                return areas_to_delete.count(a.id) != 0;
+                                return anns_to_delete.count(a.id) != 0;
                               }),
                anns.end());
     selected_area_id_ = 0;
     selected_area_ids_.clear();
+    selected_annotations_.clear();
     cmd.after_annotations = anns;
-    PushEditPayload(std::move(cmd), QStringLiteral("Delete Area"));
+    PushEditPayload(std::move(cmd), QStringLiteral("Delete Annotation"));
+    SyncActionBarOverlay();
     update();
+    emit SelectionChanged();
     return;
   }
 
@@ -127,6 +133,8 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
   selected_blocks_.clear();
   highlighted_conns_.clear();
   selected_dangling_ids_.clear();
+  has_last_signal_click_ = false;
+  last_signal_click_conn_id_ = 0;
 
   if (deleted_blocks.count(reference_block_id_)) reference_block_id_ = 0;
   if (deleted_blocks.count(focused_block_id_)) focused_block_id_ = 0;
@@ -135,7 +143,10 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
     hover_pin_ = PinHit{};
   }
   if (click_connect_active_ &&
-      deleted_blocks.count(click_connect_src_.block_id)) {
+      (deleted_blocks.count(click_connect_src_.block_id) ||
+       (click_connect_dangling_id_ != 0 &&
+        std::find(removed_dangling_ids.begin(), removed_dangling_ids.end(),
+                  click_connect_dangling_id_) != removed_dangling_ids.end()))) {
     CancelPortClickConnect();
   }
   if (seen_conns.count(bp_highlight_conn_id_)) {
@@ -202,16 +213,17 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
   for (const auto& net : cleanup_nets) {
     CleanupDegenerateSolderJoints(net.first, net.second);
   }
-  if (!areas_to_delete.empty()) {
+  if (!anns_to_delete.empty()) {
     cmd.before_annotations = canvas_model_.annotations();
     auto& anns = canvas_model_.annotations();
     anns.erase(std::remove_if(anns.begin(), anns.end(),
                               [&](const CanvasAnnotation& a) {
-                                return areas_to_delete.count(a.id) != 0;
+                                return anns_to_delete.count(a.id) != 0;
                               }),
                anns.end());
     selected_area_id_ = 0;
     selected_area_ids_.clear();
+    selected_annotations_.clear();
     cmd.after_annotations = anns;
   }
   RefreshViewmarksValidity();

@@ -441,12 +441,33 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
 
   // Click-to-connect or Branch Gesture #4 (selected wire -> click blue '>').
   if (click_connect_active_) {
+    if (click_connect_dangling_id_ == 0) {
+      localroute::Id target_did = 0;
+      if (HitTestDanglingEndpoint(event->pos(), &target_did) &&
+          ConnectDanglingToPin(target_did, click_connect_src_)) {
+        if (!(event->modifiers() & Qt::ShiftModifier)) {
+          CancelPortClickConnect();
+        } else {
+          compatible_port_targets_ =
+              CollectCompatiblePortTargets(click_connect_src_);
+          compatible_dangling_targets_ =
+              CollectCompatibleDanglingTargets(click_connect_src_);
+          update();
+        }
+        return;
+      }
+    }
     PinHit target =
         HitTestPin(event->pos(), interaction_config_.port_hit_radius_px);
     if (ShouldSkipOppositeBusbarPin(click_connect_src_, target)) {
       target = PinHit{};
     }
     if (target.valid && ArePinsCompatible(click_connect_src_, target)) {
+      if (click_connect_dangling_id_ != 0) {
+        (void)ConnectDanglingToPin(click_connect_dangling_id_, target);
+        CancelPortClickConnect();
+        return;
+      }
       const PinHit a = click_connect_src_;
       const PinHit b = target;
       const auto& blocks = ActiveView().all_blocks();
@@ -467,6 +488,8 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
       } else {
         compatible_port_targets_ =
             CollectCompatiblePortTargets(click_connect_src_);
+        compatible_dangling_targets_ =
+            CollectCompatibleDanglingTargets(click_connect_src_);
         update();
       }
       return;
@@ -474,6 +497,11 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     const BusbarAttachTarget busbar_target =
         HitTestBusbarAttachTarget(event->pos(), click_connect_src_);
     if (busbar_target.valid) {
+      if (click_connect_dangling_id_ != 0) {
+        (void)ConnectDanglingToBusbar(click_connect_dangling_id_, busbar_target);
+        CancelPortClickConnect();
+        return;
+      }
       (void)ConnectPinToBusbarDynamicPort(click_connect_src_.block_id,
                                           click_connect_src_.pin_id,
                                           busbar_target);
@@ -482,6 +510,8 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
       } else {
         compatible_port_targets_ =
             CollectCompatiblePortTargets(click_connect_src_);
+        compatible_dangling_targets_ =
+            CollectCompatibleDanglingTargets(click_connect_src_);
         update();
       }
       return;
@@ -548,11 +578,48 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     }
   }
 
+  // Layer 5 priority: Dangling signal free-end circle drag / click-connect.
+  // Yield to an overlapping real block pin unless the dangling signal is already selected.
+  localroute::Id hit_dangling_ep = 0;
+  if (HitTestDanglingEndpoint(event->pos(), &hit_dangling_ep) &&
+      (selected_dangling_ids_.count(hit_dangling_ep) != 0 ||
+       !HitTestPin(event->pos(), interaction_config_.port_hit_radius_px).valid)) {
+    for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
+      if (d.id != hit_dangling_ep) continue;
+      const PinHit anchor = DanglingAttachedPinHit(d);
+      if (anchor.valid) {
+        selected_blocks_.clear();
+        highlighted_conns_.clear();
+        selected_annotations_.clear();
+        selected_area_ids_.clear();
+        selected_area_id_ = 0;
+        selected_dangling_ids_.clear();
+        selected_dangling_ids_.insert(hit_dangling_ep);
+        drag_dangling_id_ = hit_dangling_ep;
+        drag_dangling_press_screen_ = event->pos();
+        drag_dangling_initial_points_ = d.points;
+        wire_src_ = anchor;
+        drag_start_world_ =
+            QPointF(anchor.world_pos.x, anchor.world_pos.y);
+        const localroute::Point free_end = DanglingFreeEndWorldPos(d);
+        drag_current_world_ = QPointF(free_end.x, free_end.y);
+        compatible_port_targets_ = CollectCompatiblePortTargets(anchor);
+        drag_kind_ = DragKind::kDragDanglingEndpoint;
+        setCursor(canvas_cursors::HollowCircleCursor());
+        SyncActionBarOverlay();
+        update();
+        emit SelectionChanged();
+        return;
+      }
+      break;
+    }
+  }
+
   // Branch Gesture #4: selected control wire -> click compatible unconnected blue '>'.
   // Physical wires require dragging from a port (or Ctrl+Click) so wiring
   // subsequent components onto a busbar is not hijacked by the previously selected wire.
-  if (highlighted_conns_.size() == 1) {
-    const localroute::Id sel_cid = *highlighted_conns_.begin();
+  localroute::Id sel_cid = 0;
+  if (AreHighlightedConnsSingleNet(&sel_cid)) {
     const CanvasSignalState* sel_sig = canvas_model_.FindSignal(sel_cid);
     const bool is_phys_sig =
         sel_sig && sel_sig->type == SignalType::kPhysical;
