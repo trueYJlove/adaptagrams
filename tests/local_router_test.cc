@@ -11448,32 +11448,75 @@ void TestVpscMinOverlapAxisAspectRatio() {
 }
 
 void TestSolveOneCappedWindowEarlyExitAndPass3() {
-  // Subcase A: Capped obstacle window (> cfg.budget=120) with a narrow corridor
-  // must succeed cleanly without 4x wasted retries.
+  // Subcase A: Capped obstacle window (> cfg.budget=120) with kSimple blocked,
+  // a >7000-state open obstacle field, and a heavily congested single entry
+  // corridor into dst so Pass 1 (w=1.0) & Pass 2 (w=1.35) exhaust their pop
+  // budgets before paying +50000 wire_overlap_penalty, requiring Pass 3
+  // (w=2.5, wire_penalty_scale=0.0) to recover Status::kValid via kNative.
   {
     Config cfg;
     cfg.budget = 120;
     cfg.retries = 3;
+    cfg.buffer = 3.0;
+    cfg.padding = 120.0;
+    cfg.wire_overlap_penalty = 50000.0;
+    cfg.profile = true;
     LocalOrthogonalRouter router(cfg);
     router.AddBlock({1, {0.0, 200.0, 40.0, 240.0}, {{1, 1.0, 0.5, kRight}}});
-    router.AddBlock(
-        {2, {1200.0, 200.0, 1240.0, 240.0}, {{1, 0.0, 0.5, kLeft}}});
+    router.AddBlock({2,
+                     {760.0, 200.0, 800.0, 240.0},
+                     {{1, 0.0, 0.5, kLeft}, {2, 0.0, 0.5, kLeft}}});
+
+    // Seal dst inside a 3-sided pocket whose sole entry corridor is y=220
+    // (top wall b=216 + buf 3 = 219; bottom wall t=224 - buf 3 = 221).
+    router.AddBlock({3, {650.0, 170.0, 830.0, 216.0}, {}});
+    router.AddBlock({4, {650.0, 224.0, 830.0, 270.0}, {}});
+    router.AddBlock({5, {812.0, 170.0, 830.0, 270.0}, {}});
+
+    // Existing valid wire occupying the sole entry corridor along y=220.
+    router.AddBlock({6, {610.0, 170.0, 634.0, 194.0}, {{1, 0.5, 1.0, kDown}}});
+    router.AddConnector({2, 6, 1, 2, 2});
+    Route occ_route;
+    occ_route.status = Status::kValid;
+    occ_route.method = RouteMethod::kNative;
+    occ_route.points = {{622.0, 194.0}, {622.0, 220.0}, {760.0, 220.0}};
+    router.RestoreRoute(2, occ_route);
+    CHECK(router.route(2).status == Status::kValid);
+
+    // 160 staggered obstacles inside Box(a, b).Pad(padding + buffer)
+    // (y in [97..343]) so ids.size() > cfg.budget (window_capped = true),
+    // kSimple is blocked, and the resulting Hanan grid has >7,000 free pops.
     Id obs_id = 10;
-    for (int col = 0; col < 15; ++col) {
+    for (int col = 0; col < 16; ++col) {
       for (int row = 0; row < 10; ++row) {
-        if (row == 5) {
-          continue;  // Leave a clear corridor along y=220..260.
-        }
-        const double x = 100.0 + static_cast<double>(col) * 70.0;
-        const double y = 20.0 + static_cast<double>(row) * 40.0;
-        router.AddBlock({obs_id++, {x, y, x + 36.0, y + 24.0}, {}});
+        const double x = 70.0 + static_cast<double>(col) * 33.0 +
+                         static_cast<double>(row) * 0.7;
+        const double y = 105.0 + static_cast<double>(row) * 23.0 +
+                         static_cast<double>(col) * 0.5;
+        router.AddBlock({obs_id++, {x, y, x + 8.0, y + 6.0}, {}});
       }
     }
+    // Explicitly block the straight y=220 line so kSimple fails immediately.
+    router.AddBlock({obs_id++, {300.0, 214.0, 316.0, 226.0}, {}});
+
     router.AddConnector({1, 1, 1, 2, 1});
     (void)router.AutoRouteConnectors({1});
     const Route& r = router.route(1);
     CHECK(r.status == Status::kValid);
-    CHECK(r.calls <= 2);
+    CHECK(r.method == RouteMethod::kNative);
+    CHECK(r.calls >= 1 && r.calls <= 2);
+    CHECK(r.profile.capped_attempts >= 1 && r.profile.capped_attempts <= r.calls);
+    bool entered_corridor = false;
+    for (std::size_t i = 0; i + 1 < r.points.size(); ++i) {
+      const Point& u = r.points[i];
+      const Point& v = r.points[i + 1];
+      if (std::abs(u.y - 220.0) <= 1.5 && std::abs(v.y - 220.0) <= 1.5 &&
+          std::min(u.x, v.x) <= 700.0 && std::max(u.x, v.x) >= 755.0) {
+        entered_corridor = true;
+        break;
+      }
+    }
+    CHECK(entered_corridor);
   }
 
   // Subcase B: Capped obstacle window where target is completely walled off
@@ -11482,6 +11525,7 @@ void TestSolveOneCappedWindowEarlyExitAndPass3() {
     Config cfg;
     cfg.budget = 120;
     cfg.retries = 3;
+    cfg.profile = true;
     LocalOrthogonalRouter router(cfg);
     router.AddBlock({1, {0.0, 200.0, 40.0, 240.0}, {{1, 1.0, 0.5, kRight}}});
     router.AddBlock(
@@ -11504,6 +11548,7 @@ void TestSolveOneCappedWindowEarlyExitAndPass3() {
     const Route& r = router.route(1);
     CHECK(r.status == Status::kDisplayOnly);
     CHECK(r.calls <= 2);
+    CHECK(r.profile.capped_attempts <= r.calls);
   }
 }
 
@@ -11534,6 +11579,45 @@ void TestAutoRouteConnectorsParallelDeterministic() {
     CHECK(a.status == Status::kValid);
     CHECK(a.points.size() >= 2);
     CHECK(a.points == b.points);
+  }
+
+  // Hot-state re-routing of >= 64 already-kValid connectors: stale old paths
+  // inside the batch must be cleared before parallel SolveOne so they do not
+  // act as phantom congestion obstacles, and output must stay deterministic.
+  LocalOrthogonalRouter r_hot1 = r1.Clone();
+  for (int i = 0; i < 96; ++i) {
+    const Id cid = cids[static_cast<std::size_t>(i)];
+    const double row_y = static_cast<double>(i) * 80.0;
+    Route stale;
+    stale.status = Status::kValid;
+    stale.method = RouteMethod::kNative;
+    stale.user_modified = true;
+    // Flip stale route to the opposite detour side relative to cold-start so
+    // any un-cleared batch wire would distort or repel parallel SolveOne.
+    const double cold_mid_y =
+        r1.route(cid).points.size() >= 3 ? r1.route(cid).points[2].y : row_y;
+    const double stale_y =
+        (cold_mid_y < row_y + 20.0) ? (row_y + 68.0) : (row_y - 28.0);
+    stale.points = {{40.0, row_y + 20.0},
+                    {80.0, row_y + 20.0},
+                    {80.0, stale_y},
+                    {210.0, stale_y},
+                    {210.0, row_y + 20.0},
+                    {260.0, row_y + 20.0}};
+    r_hot1.RestoreRoute(cid, std::move(stale));
+    CHECK(r_hot1.route(cid).status == Status::kValid);
+  }
+  LocalOrthogonalRouter r_hot2 = r_hot1.Clone();
+  const std::vector<Id> uh1 = r_hot1.AutoRouteConnectors(cids);
+  const std::vector<Id> uh2 = r_hot2.AutoRouteConnectors(cids);
+  CHECK(uh1.size() >= 96 && uh1 == uh2);
+  for (Id cid : cids) {
+    const Route& cold = r1.route(cid);
+    const Route& h1 = r_hot1.route(cid);
+    const Route& h2 = r_hot2.route(cid);
+    CHECK(h1.status == Status::kValid);
+    CHECK(h1.points == h2.points);
+    CHECK(h1.points == cold.points);
   }
 }
 
@@ -11615,6 +11699,74 @@ void TestBusbarSldMode2IsolationBarrierAndMode3VoltageTiering() {
     CHECK((ba.r - ba.l) > (ba.b - ba.t) + 20.0);
     CHECK((bb.r - bb.l) > (bb.b - bb.t) + 20.0);
     CHECK(std::abs((ba.r - ba.l) - (bb.r - bb.l)) < 1e-3);
+  }
+
+  // Subcase A2 (Negative Guard): Unlabeled voltage (kv == 0.0) and group (0)
+  // dual-circuit CB-XFMR-CB links containing kIsolationBarrier must NOT
+  // falsely enter Mode 2 horizontal equal-length double-busbar layout.
+  {
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, EdgeLayoutHint> eh;
+    auto add_bus = [&](Id id, double cx, double cy) {
+      blocks[id] = {id,
+                    {cx - 60.0, cy - 3.0, cx + 60.0, cy + 3.0},
+                    {{1000, 0.25, 0.0, kUp}, {1001, 0.75, 1.0, kDown}}};
+      BlockLayoutHint h;
+      h.is_physical = true;
+      h.physical_domain = LayoutPhysicalDomain::kElectrical;
+      h.electrical_role = ElectricalRole::kBusbar;
+      h.is_busbar = true;
+      h.voltage_level_kv = 0.0;
+      h.substation_group_id = 0u;
+      h.allowed_orientations_mask = 0x03;
+      hints[id] = h;
+    };
+    auto add_dev = [&](Id id, double cx, double cy, ElectricalRole role) {
+      blocks[id] = {id,
+                    {cx - 14.0, cy - 14.0, cx + 14.0, cy + 14.0},
+                    {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}}};
+      BlockLayoutHint h;
+      h.is_physical = true;
+      h.physical_domain = LayoutPhysicalDomain::kElectrical;
+      h.electrical_role = role;
+      h.allowed_orientations_mask = 0x0F;
+      hints[id] = h;
+    };
+    auto add_w = [&](Id cid, Id s, Id sp, Id d, Id dp) {
+      conns[cid] = {cid, s, sp, d, dp};
+      eh[cid] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    };
+    add_bus(1, 100.0, 120.0);
+    add_bus(2, 360.0, 140.0);
+    // Bay 1 & Bay 2: CB -- XFMR(kIsolationBarrier) -- CB
+    add_dev(11, 170.0, 80.0, ElectricalRole::kBreakerSwitch);
+    add_dev(12, 230.0, 80.0, ElectricalRole::kIsolationBarrier);
+    add_dev(13, 290.0, 80.0, ElectricalRole::kBreakerSwitch);
+    add_dev(21, 170.0, 200.0, ElectricalRole::kBreakerSwitch);
+    add_dev(22, 230.0, 200.0, ElectricalRole::kIsolationBarrier);
+    add_dev(23, 290.0, 200.0, ElectricalRole::kBreakerSwitch);
+    add_w(1, 1, 1000, 11, 100);
+    add_w(2, 11, 200, 12, 100);
+    add_w(3, 12, 200, 13, 100);
+    add_w(4, 13, 200, 2, 1000);
+    add_w(5, 1, 1001, 21, 100);
+    add_w(6, 21, 200, 22, 100);
+    add_w(7, 22, 200, 23, 100);
+    add_w(8, 23, 200, 2, 1001);
+
+    LayoutConfig cfg;
+    cfg.enable_electrical_layout = true;
+    cfg.enable_busbar_sld_layout = true;
+    cfg.auto_rotate_physical_components = true;
+    const LayoutResult res =
+        ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
+    CHECK(res.block_rects.size() == 8);
+    std::unordered_map<Id, Rect> rmap;
+    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+    CHECK((rmap.at(1).b - rmap.at(1).t) > (rmap.at(1).r - rmap.at(1).l) + 10.0);
+    CHECK((rmap.at(2).b - rmap.at(2).t) > (rmap.at(2).r - rmap.at(2).l) + 10.0);
   }
 
   // Subcase C: Mode 2 radial alignment & canonical kLoad orientation

@@ -179,7 +179,8 @@ struct EntryTarget {
   int iy = 0;
   int d_enter_idx = 0;
   int d_out_idx = 0;
-  double cost = 0.0;
+  double base_cost = 0.0;
+  double wire_penalty = 0.0;
 };
 
 struct SolverWorkspace {
@@ -724,14 +725,16 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       }
       int cx = gx;
       int cy = gy;
-      double cost = 0.0;
+      double base_cost = 0.0;
+      double wire_penalty = 0.0;
       int steps = 0;
       bool found_first = false;
       int first_cx = -1;
       int first_cy = -1;
       int last_cx = -1;
       int last_cy = -1;
-      double last_cost = 0.0;
+      double last_base_cost = 0.0;
+      double last_wire_penalty = 0.0;
       double last_dist = 0.0;
       for (;;) {
         const int nx = cx + kDirDx[d_out_idx];
@@ -759,8 +762,10 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
         } else if (f & dst_escape_blk) {
           break;
         }
-        cost += step_length(cx, cy, nx, ny) +
-                ((f & kEdgeWireOccupied) ? q.cfg.wire_overlap_penalty : 0.0);
+        base_cost += step_length(cx, cy, nx, ny);
+        if (f & kEdgeWireOccupied) {
+          wire_penalty += q.cfg.wire_overlap_penalty;
+        }
         cx = nx;
         cy = ny;
         ++steps;
@@ -771,7 +776,8 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
           }
           if (!found_first) {
             entries[num_entries++] = {cx, cy, kOppIdx[d_out_idx], d_out_idx,
-                                      cost + dst_short_stub_penalty(dist)};
+                                      base_cost + dst_short_stub_penalty(dist),
+                                      wire_penalty};
             if (dst_target <= q.cfg.buffer + 1e-6 ||
                 dist >= dst_target - 1e-6) {
               break;
@@ -781,12 +787,14 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
             first_cy = cy;
             last_cx = cx;
             last_cy = cy;
-            last_cost = cost;
+            last_base_cost = base_cost;
+            last_wire_penalty = wire_penalty;
             last_dist = dist;
           } else {
             last_cx = cx;
             last_cy = cy;
-            last_cost = cost;
+            last_base_cost = base_cost;
+            last_wire_penalty = wire_penalty;
             last_dist = dist;
             if (dist >= dst_target - 1e-6) {
               break;
@@ -797,7 +805,8 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       if (found_first && (last_cx != first_cx || last_cy != first_cy)) {
         entries[num_entries++] = {
             last_cx, last_cy, kOppIdx[d_out_idx], d_out_idx,
-            last_cost + dst_short_stub_penalty(last_dist)};
+            last_base_cost + dst_short_stub_penalty(last_dist),
+            last_wire_penalty};
       }
     }
     if (num_entries == 0) {
@@ -975,7 +984,8 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
             continue;
           }
           const double cand_g =
-              cur.g + e.cost + (cur_dir != e.d_enter_idx ? q.cfg.penalty : 0.0);
+              cur.g + e.base_cost + wire_penalty_scale * e.wire_penalty +
+              (cur_dir != e.d_enter_idx ? q.cfg.penalty : 0.0);
           if (cand_g < best_goal_cost) {
             best_goal_cost = cand_g;
             *best_goal_parent = cur.state;

@@ -1355,7 +1355,7 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
   for (unsigned r = 0; r < 4u; ++r) {
     for (unsigned c = 0; c < kCols; ++c) {
       const unsigned s = kTier500 + r * kCols + c;
-      if ((c % 3u) < 2u) {
+      if ((c % 3u) < 2u && (c + 1u < kCols)) {
         push_link(s, kTier500 + r * kCols + (c + 1u), false, false, false);
       } else if ((r == 0u || r == 2u) && (c + 1u < kCols)) {
         // Sparse inter-zone ties along regional boundaries.
@@ -1377,8 +1377,9 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
       if (r < 3u) {
         push_link(s, kTier220 + (r + 1u) * kCols + c, true, false, false);
       }
-      if (((r % 2u) == 0u && (c % 3u) == 0u) ||
-          ((r % 2u) == 1u && (c % 3u) == 1u)) {
+      if ((c + 1u < kCols) &&
+          (((r % 2u) == 0u && (c % 3u) == 0u) ||
+           ((r % 2u) == 1u && (c % 3u) == 1u))) {
         push_link(s, kTier220 + r * kCols + (c + 1u), false, false, false);
       }
     }

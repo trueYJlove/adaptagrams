@@ -10,21 +10,6 @@
 
 namespace localroute {
 
-namespace electrical_detail {
-std::vector<Pin> ApplyPhysicalPose(const std::vector<Pin>& pins,
-                                   bool orig_flipped, int orig_qt,
-                                   bool target_flipped, int target_qt);
-void PlaceSparsePivotStressTrackB(
-    const std::vector<Id>& movable_ids,
-    const std::unordered_map<Id, Block>& blocks,
-    const std::unordered_map<Id, Conn>& conns,
-    const std::unordered_map<Id, BlockLayoutHint>& hints,
-    const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
-    const std::vector<EquipotentialNet>& nets, const LayoutConfig& cfg,
-    const std::vector<Rect>& locked_rects, Rect orig_bbox, bool has_orig_bbox,
-    std::vector<std::pair<Id, Rect>>* placed_blocks_out);
-}  // namespace electrical_detail
-
 namespace sld_detail {
 
 // Runs Track C (busbar-centric power-grid SLD layout engine: Stages C0-C3,

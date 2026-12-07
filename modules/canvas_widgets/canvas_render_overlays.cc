@@ -118,20 +118,21 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
         painter->drawPolyline(chev, 3);
       }
     }
-    if (click_connect_active_ && hover_pin_.valid &&
-        ArePinsCompatible(active_compat_src, hover_pin_)) {
-      QPen prev_pen(TokenColor(theme_config_.port_preview), 2.0, Qt::SolidLine);
-      prev_pen.setCosmetic(true);
-      painter->setPen(prev_pen);
-      const QPointF p0(active_compat_src.world_pos.x,
-                       active_compat_src.world_pos.y);
-      const QPointF p1(hover_pin_.world_pos.x, hover_pin_.world_pos.y);
-      const QPointF mid((p0.x() + p1.x()) * 0.5, p0.y());
-      const QPointF mid2((p0.x() + p1.x()) * 0.5, p1.y());
-      painter->drawLine(p0, mid);
-      painter->drawLine(mid, mid2);
-      painter->drawLine(mid2, p1);
-    }
+  }
+  if (click_connect_active_ && click_connect_src_.valid && hover_pin_.valid &&
+      ArePinsCompatible(click_connect_src_, hover_pin_)) {
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    QPen prev_pen(TokenColor(theme_config_.port_preview), 2.0, Qt::SolidLine);
+    prev_pen.setCosmetic(true);
+    painter->setPen(prev_pen);
+    const QPointF p0(click_connect_src_.world_pos.x,
+                     click_connect_src_.world_pos.y);
+    const QPointF p1(hover_pin_.world_pos.x, hover_pin_.world_pos.y);
+    const QPointF mid((p0.x() + p1.x()) * 0.5, p0.y());
+    const QPointF mid2((p0.x() + p1.x()) * 0.5, p1.y());
+    painter->drawLine(p0, mid);
+    painter->drawLine(mid, mid2);
+    painter->drawLine(mid2, p1);
   }
 
   // Interactive drag wiring / endpoint reattach preview.

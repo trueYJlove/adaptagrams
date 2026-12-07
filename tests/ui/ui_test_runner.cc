@@ -4380,28 +4380,33 @@ int main(int argc, char* argv[]) {
       {
         ic->FitAll();
         QApplication::processEvents();
+        require(ic->zoom() >= 0.35,
+                "IEEE 9-Bus FitAll zoom must be >= 0.35 for port overlay check");
         const QImage base_img = ic->grab().toImage();
         ic->StepSmokeSelectBlocks({});
         ic->StepSmokeSelectConns({1});
         QApplication::processEvents();
         const QImage sel_img = ic->grab().toImage();
-        const auto& br_load3 = blocks_after.at(19).rect;  // Load_3 far from Bus1
-        const QPointF p_tl = ic->StepSmokeScreenToWorld(QPointF(0, 0));
-        (void)p_tl;
-        const int x0 = std::max(0, static_cast<int>(std::floor(
-                                       br_load3.l * ic->zoom() + ic->pan_offset().x())) -
-                                       6);
-        const int x1 = std::min(base_img.width() - 1,
-                                static_cast<int>(std::ceil(
-                                    br_load3.r * ic->zoom() + ic->pan_offset().x())) +
-                                    6);
-        const int y0 = std::max(0, static_cast<int>(std::floor(
-                                       br_load3.t * ic->zoom() + ic->pan_offset().y())) -
-                                       6);
-        const int y1 = std::min(base_img.height() - 1,
-                                static_cast<int>(std::ceil(
-                                    br_load3.b * ic->zoom() + ic->pan_offset().y())) +
-                                    6);
+        const auto& br_line45 = blocks_after.at(19).rect;  // Line4_5 far from Bus1
+        const double dpr = base_img.devicePixelRatio();
+        const int x0 = std::max(
+            0, static_cast<int>(std::floor(
+                   (br_line45.l * ic->zoom() + ic->pan_offset().x()) * dpr)) -
+                   6);
+        const int x1 = std::min(
+            base_img.width() - 1,
+            static_cast<int>(std::ceil(
+                (br_line45.r * ic->zoom() + ic->pan_offset().x()) * dpr)) +
+                6);
+        const int y0 = std::max(
+            0, static_cast<int>(std::floor(
+                   (br_line45.t * ic->zoom() + ic->pan_offset().y()) * dpr)) -
+                   6);
+        const int y1 = std::min(
+            base_img.height() - 1,
+            static_cast<int>(std::ceil(
+                (br_line45.b * ic->zoom() + ic->pan_offset().y()) * dpr)) +
+                6);
         int changed_px = 0;
         for (int py = y0; py <= y1; ++py) {
           for (int px = x0; px <= x1; ++px) {

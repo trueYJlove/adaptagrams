@@ -127,10 +127,18 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
     return;
   }
   const std::size_t n = placed_blocks->size();
-  const double obs_buf = std::max(0.0, cfg.obstacle_buffer);
+  const double obs_buf = std::isfinite(cfg.obstacle_buffer)
+                             ? std::max(0.0, cfg.obstacle_buffer)
+                             : 0.0;
+  const double corr_end = std::isfinite(cfg.corridor_end_clearance)
+                              ? std::max(0.0, cfg.corridor_end_clearance)
+                              : 0.0;
+  const double grid_snap =
+      (std::isfinite(cfg.grid_snap) && cfg.grid_snap > 0.0) ? cfg.grid_snap
+                                                            : 0.0;
   const double pad_gap = std::max({2.0 * obs_buf + 4.0,
-                                   cfg.corridor_end_clearance + obs_buf + 4.0,
-                                   cfg.grid_snap > 0.0 ? 2.0 * cfg.grid_snap : 8.0,
+                                   corr_end + obs_buf + 4.0,
+                                   grid_snap > 0.0 ? 2.0 * grid_snap : 8.0,
                                    12.0});
   const double half_gap = 0.5 * pad_gap;
 
@@ -169,8 +177,14 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
     const double raw_h = r.b - r.t;
     nb.w = std::max(1.0, std::isfinite(raw_w) ? raw_w : 1.0);
     nb.h = std::max(1.0, std::isfinite(raw_h) ? raw_h : 1.0);
-    nb.cx = std::isfinite(r.l) && std::isfinite(r.r) ? 0.5 * (r.l + r.r) : 0.0;
-    nb.cy = std::isfinite(r.t) && std::isfinite(r.b) ? 0.5 * (r.t + r.b) : 0.0;
+    nb.cx = (std::isfinite(r.l) && std::isfinite(r.r))
+                ? (std::isfinite(raw_w) ? (r.l + 0.5 * raw_w)
+                                        : (0.5 * r.l + 0.5 * r.r))
+                : 0.0;
+    nb.cy = (std::isfinite(r.t) && std::isfinite(r.b))
+                ? (std::isfinite(raw_h) ? (r.t + 0.5 * raw_h)
+                                        : (0.5 * r.t + 0.5 * r.b))
+                : 0.0;
     const double lp = std::isfinite(h_val.label_left_pad) ? h_val.label_left_pad : 0.0;
     const double rp = std::isfinite(h_val.label_right_pad) ? h_val.label_right_pad : 0.0;
     const double tp = std::isfinite(h_val.label_top_pad) ? h_val.label_top_pad : 0.0;
@@ -257,8 +271,16 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
         return idx > o.idx;
       }
     };
+    struct CrossKeyLess {
+      bool operator()(const std::pair<double, std::size_t>& a,
+                      const std::pair<double, std::size_t>& b) const {
+        if (OrderedDoubleLess(a.first, b.first)) return true;
+        if (OrderedDoubleLess(b.first, a.first)) return false;
+        return a.second < b.second;
+      }
+    };
     std::priority_queue<EndEv, std::vector<EndEv>, std::greater<EndEv>> expire;
-    std::set<std::pair<double, std::size_t>> active_by_cross;
+    std::set<std::pair<double, std::size_t>, CrossKeyLess> active_by_cross;
     std::vector<bool> is_active(n, false);
     const double max_cross_pad = y_axis ? max_box_pad_w : max_box_pad_h;
 
@@ -313,13 +335,13 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
               }
             }
             double next_p = vp1 + (guard_mode ? 1e-3 : 0.5);
-            if (guard_mode && cfg.grid_snap > 0.0) {
+            if (guard_mode && grid_snap > 0.0) {
               const double min_ext = y_axis ? boxes[u].t_ext : boxes[u].l_ext;
               const double req_coord = vp1 + min_ext;
               double snapped =
-                  std::ceil(req_coord / cfg.grid_snap - 1e-9) * cfg.grid_snap;
+                  std::ceil(req_coord / grid_snap - 1e-9) * grid_snap;
               if (snapped - min_ext < vp1 - 1e-6) {
-                snapped += cfg.grid_snap;
+                snapped += grid_snap;
               }
               next_p = snapped - min_ext;
             }

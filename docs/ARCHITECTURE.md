@@ -33,7 +33,7 @@ include/localroute/
 
 src/
 ├── geometry_utils.h             # 内部共享几何基元与窄缝缓冲工具（RectPointGap / FrontGap / PinchedBuffer / EffectiveObstacleBuffer / StubAwareObstacleBuffer / kMinStubObstacleClearance / PinPosition / OrthoDir / Crosses）
-├── lazy_hanan_a_star_solver.cc  # 默认求解器：非均匀正交网格 + 二维阻塞位图 + 两阶段正交 A*
+├── lazy_hanan_a_star_solver.cc  # 默认求解器：非均匀正交网格 + 二维阻塞位图 + 三阶段正交 A*
 ├── local_orthogonal_router.cc   # 同步路由器实现、退化前置检查与 SVG 调试导出
 ├── channel_nudger.h / .cc       # 轻量局部通道分轨（按 NetKey 等距无交叉分轨）
 ├── async_local_router.cc        # 异步双副本隔离与代际版本管理实现（含单锁零 Clone() 分层落盘）

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "busbar_sld_layout.h"
+#include "electrical_layout_internal.h"
 #include "geometry_utils.h"
 
 namespace localroute {
@@ -368,6 +369,7 @@ bool TryDetectSubstationBayCluster(
   std::vector<SubstationBay> bays;
   std::unordered_set<Id> used_bay_starts;
   int bays_with_breaker = 0;
+  bool any_bay_has_isolation = false;
   for (Id start_node : bcc_adj[bus_a]) {
     if (start_node == bus_b || used_bay_starts.count(start_node)) {
       return false;
@@ -422,11 +424,27 @@ bool TryDetectSubstationBayCluster(
     if (bay.breaker_count > 0) {
       ++bays_with_breaker;
     }
+    if (bay_has_isolation) {
+      any_bay_has_isolation = true;
+    }
     bays.push_back(std::move(bay));
   }
 
   if (bays.size() < 2 || bays_with_breaker < 2) {
     return false;
+  }
+  if (any_bay_has_isolation) {
+    const bool explicit_same_kv =
+        (kv_a > 0.0 && kv_b > 0.0 &&
+         std::abs(kv_a - kv_b) <= 1e-3 * std::max(kv_a, kv_b) + 1e-3);
+    const std::uint32_t grp_a =
+        (hait != hints.end()) ? hait->second.substation_group_id : 0u;
+    const std::uint32_t grp_b =
+        (hbit != hints.end()) ? hbit->second.substation_group_id : 0u;
+    const bool same_explicit_group = (grp_a != 0u && grp_a == grp_b);
+    if (!explicit_same_kv && !same_explicit_group) {
+      return false;
+    }
   }
 
   std::unordered_set<Id> claimed = bcc_verts;

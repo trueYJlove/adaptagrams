@@ -1225,9 +1225,6 @@ Route LocalOrthogonalRouter::SolveOne(
       ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
       if (ids.size() > cfg_.budget) {
         window_capped = true;
-        if (profile) {
-          ++profile->capped_attempts;
-        }
         const double vx = b.x - a.x;
         const double vy = b.y - a.y;
         const double den = vx * vx + vy * vy;
@@ -1254,6 +1251,9 @@ Route LocalOrthogonalRouter::SolveOne(
       }
       if (attempt > 0 && !last_was_collision && ids == prev_obs_ids) {
         break;
+      }
+      if (window_capped && profile) {
+        ++profile->capped_attempts;
       }
       obs.reserve(ids.size());
       for (Id id : ids) {
@@ -1765,7 +1765,10 @@ std::vector<Id> LocalOrthogonalRouter::AutoRouteConnectors(
     auto rit = routes_.find(cid);
     if (rit != routes_.end()) {
       rit->second.user_modified = false;
+      rit->second.status = Status::kPending;
+      rit->second.points.clear();
     }
+    tight_nudged_conns_.erase(cid);
   }
   const std::vector<Id> changed(targets.begin(), targets.end());
   if (changed.size() >= 64) {
