@@ -38,7 +38,6 @@ class MainWindow : public QMainWindow {
 
  private slots:
   void OnScaleChanged(int index);
-  void OnModeChanged(int index);
   void OnOpenProjectClicked();
   void OnSaveProjectClicked();
   void OnSaveProjectAsClicked();
@@ -80,7 +79,6 @@ class MainWindow : public QMainWindow {
   int last_status_zoom_pct_ = -1;
 
   QComboBox* scale_combo_ = nullptr;
-  QComboBox* mode_combo_ = nullptr;
   QLabel* zoom_label_ = nullptr;
   QToolButton* auto_route_btn_ = nullptr;
   QToolButton* undo_btn_ = nullptr;

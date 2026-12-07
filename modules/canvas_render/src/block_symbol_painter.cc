@@ -1193,7 +1193,21 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
     case core::BlockShape::kFrom:
       body_r = r.adjusted(0.0, 3.0, 0.0, -3.0);
       break;
-    case core::BlockShape::kGainTriangle:
+    case core::BlockShape::kGainTriangle: {
+      const double target_aspect =
+          (desc.default_width > 0.0 && desc.default_height > 0.0)
+              ? (desc.default_width / desc.default_height)
+              : (48.0 / 44.0);
+      double tri_h = r.height();
+      double tri_w = tri_h * target_aspect;
+      if (tri_w > r.width()) {
+        tri_w = r.width();
+        tri_h = tri_w / target_aspect;
+      }
+      body_r = QRectF(r.center().x() - tri_w * 0.5,
+                      r.center().y() - tri_h * 0.5, tri_w, tri_h);
+      break;
+    }
     case core::BlockShape::kSubsystem:
     case core::BlockShape::kModelReference:
     case core::BlockShape::kSumRect:
@@ -1386,8 +1400,8 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
   p.setFont(body_font);
   if (desc.shape == core::BlockShape::kGainTriangle) {
     p.setPen(fg);
-    p.drawText(QRectF(body_r.left() + 2.0, body_r.top(),
-                      body_r.width() * 0.58, body_r.height()),
+    p.drawText(QRectF(body_r.left() + body_r.width() * 0.08, body_r.top(),
+                      body_r.width() * 0.56, body_r.height()),
                Qt::AlignCenter, QStringLiteral("K"));
   } else if (desc.shape == core::BlockShape::kSumCircle &&
              desc.kind == core::BlockKind::kPhysicalComponent) {

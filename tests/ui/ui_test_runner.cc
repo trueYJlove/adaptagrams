@@ -17,6 +17,7 @@
 #include <QStyleFactory>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QToolBar>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -4977,17 +4978,34 @@ int main(int argc, char* argv[]) {
       require(idx9 >= 0 && idx10 >= 0 && idx11 >= 0,
               "Scale combo must contain presets -9, -10, and -11");
 
-      QComboBox* mode_combo = nullptr;
-      for (QComboBox* cb : subsys_win.findChildren<QComboBox*>()) {
-        if (cb != combo && cb->count() == 2 &&
-            cb->findData(static_cast<int>(CanvasWidget::RouteMode::kSync)) >= 0 &&
-            cb->findData(static_cast<int>(CanvasWidget::RouteMode::kAsync)) >= 0) {
-          mode_combo = cb;
-          break;
+      QComboBox* mode_combo =
+          subsys_win.property_inspector()->overview_route_mode_combo();
+      require(mode_combo != nullptr,
+              "PropertyInspectorWidget must expose Sync/Async route mode combo");
+      for (QToolBar* tb : subsys_win.findChildren<QToolBar*>()) {
+        for (QComboBox* cb : tb->findChildren<QComboBox*>()) {
+          require(cb == combo,
+                  "Top toolbar must not duplicate Sync/Async route mode combo");
         }
       }
-      require(mode_combo != nullptr,
-              "MainWindow must expose Sync/Async mode_combo_");
+      {
+        const int async_idx =
+            mode_combo->findData(static_cast<int>(CanvasWidget::RouteMode::kAsync));
+        const int sync_idx =
+            mode_combo->findData(static_cast<int>(CanvasWidget::RouteMode::kSync));
+        require(async_idx >= 0 && sync_idx >= 0 &&
+                    mode_combo->itemText(async_idx).contains("Async") &&
+                    mode_combo->itemText(sync_idx).contains("Sync"),
+                "PropertyInspector route mode combo must map Sync/Async enum data accurately");
+        mode_combo->setCurrentIndex(async_idx);
+        QApplication::processEvents();
+        require(cw->route_mode() == CanvasWidget::RouteMode::kAsync,
+                "Selecting Async in PropertyInspector must switch canvas to kAsync");
+        mode_combo->setCurrentIndex(sync_idx);
+        QApplication::processEvents();
+        require(cw->route_mode() == CanvasWidget::RouteMode::kSync,
+                "Selecting Sync in PropertyInspector must switch canvas to kSync");
+      }
 
       // Preset -9: Double Busbar + Coupler
       cw->SetRouteMode(CanvasWidget::RouteMode::kSync);

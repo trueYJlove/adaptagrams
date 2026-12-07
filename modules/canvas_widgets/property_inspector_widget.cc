@@ -109,8 +109,12 @@ void PropertyInspectorWidget::BuildOverviewPage(QWidget* page) {
   auto* opts = MakeInspectorGroup(QStringLiteral("引擎与视觉选项"), page);
   auto* of = new QFormLayout(opts);
   ov_route_mode_combo_ = new QComboBox(opts);
-  ov_route_mode_combo_->addItem(QStringLiteral("Sync (同步)"), 0);
-  ov_route_mode_combo_->addItem(QStringLiteral("Async (异步)"), 1);
+  ov_route_mode_combo_->addItem(
+      QStringLiteral("Sync (同步)"),
+      static_cast<int>(CanvasWidget::RouteMode::kSync));
+  ov_route_mode_combo_->addItem(
+      QStringLiteral("Async (异步)"),
+      static_cast<int>(CanvasWidget::RouteMode::kAsync));
   ov_nudging_check_ = new QCheckBox(QStringLiteral("通道防重叠分轨"), opts);
   ov_cross_style_combo_ = new QComboBox(opts);
   ov_cross_style_combo_->addItem(QStringLiteral("Tunnel 透明断口"),
@@ -605,6 +609,15 @@ void PropertyInspectorWidget::UpdateParamEvalBadge(const QString& text) {
       blk_eval_label_->setStyleSheet(err_style);
     }
     blk_eval_label_->setText(QString::fromStdString(res.error));
+  }
+}
+
+void PropertyInspectorWidget::SyncRouteMode(CanvasWidget::RouteMode mode) {
+  if (!ov_route_mode_combo_) return;
+  const int idx = ov_route_mode_combo_->findData(static_cast<int>(mode));
+  if (idx >= 0 && ov_route_mode_combo_->currentIndex() != idx) {
+    const QSignalBlocker blocker(ov_route_mode_combo_);
+    ov_route_mode_combo_->setCurrentIndex(idx);
   }
 }
 

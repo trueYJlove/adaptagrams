@@ -23,8 +23,10 @@ class PropertyInspectorWidget final : public QWidget {
   explicit PropertyInspectorWidget(QWidget* parent = nullptr);
 
   void SyncFromCanvas(CanvasWidget* canvas);
+  void SyncRouteMode(CanvasWidget::RouteMode mode);
 
   QStackedWidget* stacked_widget() const { return stack_; }
+  QComboBox* overview_route_mode_combo() const { return ov_route_mode_combo_; }
   QLineEdit* block_name_edit() const { return blk_name_edit_; }
   QLineEdit* block_param_edit() const { return blk_param_edit_; }
   QComboBox* block_domain_combo() const { return blk_domain_combo_; }

@@ -236,14 +236,6 @@ MainWindow::MainWindow(int initial_scale,
   toolbar->addSeparator();
 
   // Group 3: 模型调试与视觉覆盖
-  mode_combo_ = new QComboBox(toolbar);
-  mode_combo_->setMinimumWidth(74);
-  mode_combo_->setMaximumWidth(86);
-  mode_combo_->setToolTip(QStringLiteral("切换同步/异步路由引擎"));
-  mode_combo_->addItem("Sync",
-                       static_cast<int>(CanvasWidget::RouteMode::kSync));
-  mode_combo_->addItem("Async",
-                       static_cast<int>(CanvasWidget::RouteMode::kAsync));
   auto* compile_btn = make_text_btn(
       canvas::ui::UiIcon::kCompile, QStringLiteral("编译态"),
       QStringLiteral("切换编译视觉态预览（线型/域/采样/徽章）"));
@@ -303,7 +295,6 @@ MainWindow::MainWindow(int initial_scale,
       debug_menu->addAction("Timing Legend (Ctrl+J)...");
   debug_btn->setMenu(debug_menu);
 
-  toolbar->addWidget(mode_combo_);
   toolbar->addWidget(compile_btn);
   toolbar->addWidget(sim_btn);
   toolbar->addWidget(timing_btn);
@@ -347,8 +338,6 @@ MainWindow::MainWindow(int initial_scale,
           &MainWindow::OnOpenProjectClicked);
   connect(save_btn, &QToolButton::clicked, this,
           &MainWindow::OnSaveProjectClicked);
-  connect(mode_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
-          this, &MainWindow::OnModeChanged);
   connect(undo_btn_, &QToolButton::clicked, this,
           [this]() { active_canvas()->Undo(); });
   connect(redo_btn_, &QToolButton::clicked, this,
@@ -437,10 +426,8 @@ CanvasWidget* MainWindow::active_canvas() const {
 void MainWindow::SyncToolbarFromActiveCanvas() {
   CanvasWidget* c = active_canvas();
   if (!c) return;
-  if (mode_combo_) {
-    const QSignalBlocker blocker(mode_combo_);
-    const int idx = mode_combo_->findData(static_cast<int>(c->route_mode()));
-    if (idx >= 0) mode_combo_->setCurrentIndex(idx);
+  if (inspector_) {
+    inspector_->SyncRouteMode(c->route_mode());
   }
   auto sync_action = [](QAction* act, bool val) {
     if (!act) return;
@@ -617,19 +604,13 @@ void MainWindow::OnScaleChanged(int index) {
   else if (val == -11) active_canvas()->LoadPresetProvincialGrid3000();
   else active_canvas()->LoadTopology(static_cast<unsigned>(val));
   SyncToolbarFromActiveCanvas();
+  SyncInspectorFromSelection();
 }
 
 void MainWindow::OnClearCanvas() {
   const QSignalBlocker blocker(scale_combo_);
   scale_combo_->setCurrentIndex(0);
   active_canvas()->LoadTopology(0);
-}
-
-void MainWindow::OnModeChanged(int index) {
-  const auto m = static_cast<CanvasWidget::RouteMode>(
-      mode_combo_->itemData(index).toInt());
-  active_canvas()->SetRouteMode(m);
-  SyncInspectorFromSelection();
 }
 
 void MainWindow::OnOpenProjectClicked() {
@@ -720,12 +701,8 @@ void MainWindow::UpdateStatusSummary() {
     last_can_auto_route_ = can_auto_route;
     auto_route_btn_->setEnabled(can_auto_route);
   }
-  if (mode_combo_) {
-    const int idx = mode_combo_->findData(static_cast<int>(c->route_mode()));
-    if (idx >= 0 && mode_combo_->currentIndex() != idx) {
-      const QSignalBlocker blocker(mode_combo_);
-      mode_combo_->setCurrentIndex(idx);
-    }
+  if (inspector_) {
+    inspector_->SyncRouteMode(c->route_mode());
   }
   auto sync_mode_act = [](QAction* act, bool val) {
     if (!act || act->isChecked() == val) return;

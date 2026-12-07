@@ -162,7 +162,7 @@
 | **`HintsPanelWidget`** | 随交互态自动切入 6 种模态 | 覆盖 Keyboard Selection（`M`）、Movement、Keyboard Movement、Signal Tracing、Pan & Zoom（长按 `Space`）与 Resize；按 **`?`** 切换折叠态并**分模式独立持久化**至 `QSettings("localroute", "block_canvas")`；按 `F1` / `Ctrl+Shift+?` 打开全Vector无Emoji快捷键帮助弹窗 `ShortcutsHelpDialog`。 |
 | **`ModelBrowserWidget`** | 左侧顶部常驻 Dock（与 `LibraryWidget` 垂直分栏，由 `HierarchyChanged()` 驱动刷新） | 显示 `ModelReference` 根与各级 `Subsystem`（`18×14 @2x` HiDPI 矢量图标）；支持 **单击**（当前标签页）、**`Ctrl+单击`**（新标签页）、**`Shift+单击`**（独立新窗口）打开对应层级页面。 |
 | **`LibraryWidget`** | 左侧底部常驻可搜索分类树 Dock | 顶部实时过滤框 + 分类折叠 `QTreeWidget`，全量加载 `BlockRegistry::Default()` 47 类语义块与 2x 矢量图标（含 `Electrical` 分类、`Electrical / Power Grid` 7 类 SLD 元件与混合端口图标），支持拖放与双击建块；混合电气块通过 `physical_signal_pins` 自动隔离物理守恒口与控制信号口连线。 |
-| **`PropertyInspectorWidget`** | 右侧上下文敏感 4 页 Dock | 自动切换 **Overview / Block / Signal / Multi-Selection** 四视图：Overview 提供主题/覆盖开关与外部配置重加载；Block 编辑名称/主参数（含实时表达式求值）/颜色/方位/注释态/物理域/采样率/子系统端口标签；Signal 编辑名/Port Value/Logging/TestPoint/Breakpoint；Multi-Selection 提供 Align / Distribute / Match Size。 |
+| **`PropertyInspectorWidget`** | 右侧上下文敏感 4 页 Dock | 自动切换 **Overview / Block / Signal / Multi-Selection** 四视图：Overview 提供路由模式（`Sync / Async`）、交叉样式/分轨/现代浅色主题开关与调试弹窗入口；Block 编辑名称/主参数（含实时表达式求值）/颜色/方位/注释态/物理域/采样率/子系统端口标签；Signal 编辑名/Port Value/Logging/TestPoint/Breakpoint；Multi-Selection 提供 Align / Distribute / Match Size。 |
 | **桌面壳层与 SVG 图标** | `MainWindow`（`apps/canvas_app` + `modules/canvas_widgets`） | 采用 `Fusion` + `WorkbenchProxyStyle`（禁用 `SH_ComboBox_Popup` 修复上弹错位）、原生折叠自适应 `QToolBar`、39 枚 Lucide SVG 图标（`UiSvgIconEngine` 正确实现 `ScaledPixmapHook` 防 Qt 5.12 DPR 翻倍裁剪）、动态防碰撞 `LayoutOverlayWidgets()`（`640×480` 小视口零重叠）。 |
 
 ---

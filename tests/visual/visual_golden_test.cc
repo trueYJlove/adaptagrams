@@ -572,6 +572,51 @@ int main(int argc, char* argv[]) {
       }
       Require(sum_outer_left_clean,
               "Sum Circle icon '>' chevron must hug inscribed circle, not outer box");
+
+      // Gain Triangle icon (48x44 default) must preserve aspect ratio instead of stretching across r (38x26).
+      const auto* gain_desc = reg.FindByTypeId("builtin.math.gain");
+      Require(gain_desc != nullptr, "Missing Gain descriptor");
+      const QImage gain_icon =
+          canvas::render::RenderBlockDescriptorIconImage(*gain_desc, 56, 36, 2.0);
+      Require(gain_icon.width() == 112 && gain_icon.height() == 72,
+              "Gain icon physical dimensions mismatch");
+      bool gain_outer_left_clean = true;
+      for (int x = 18; x <= 24; ++x) {
+        if (gain_icon.pixelColor(x, 14).alpha() > 0) {
+          gain_outer_left_clean = false;
+          break;
+        }
+      }
+      Require(gain_outer_left_clean,
+              "Gain icon triangle must center proportionally without stretching to outer left box");
+      bool gain_left_edge_ink = false;
+      for (int x = 26; x <= 30; ++x) {
+        if (gain_icon.pixelColor(x, 14).alpha() > 80) {
+          gain_left_edge_ink = true;
+          break;
+        }
+      }
+      Require(gain_left_edge_ink,
+              "Gain icon proportional left base must draw visible border ink");
+      bool gain_apex_ink = false;
+      for (int x = 82; x <= 87; ++x) {
+        if (gain_icon.pixelColor(x, 36).alpha() > 80) {
+          gain_apex_ink = true;
+          break;
+        }
+      }
+      Require(gain_apex_ink,
+              "Gain icon proportional apex must appear near x~84");
+      bool gain_outer_right_clean = true;
+      for (int x = 90; x <= 95; ++x) {
+        if (gain_icon.pixelColor(x, 14).alpha() > 0 ||
+            gain_icon.pixelColor(x, 58).alpha() > 0) {
+          gain_outer_right_clean = false;
+          break;
+        }
+      }
+      Require(gain_outer_right_clean,
+              "Gain icon must leave outer right corners clean");
     }
 
     // 11) Default non-preview physical rendering contract:
