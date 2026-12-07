@@ -652,6 +652,9 @@ class CanvasWidget : public QWidget {
   void UpdateBlockResize(const QPointF& screen_pos,
                          Qt::KeyboardModifiers modifiers);
   void TransformSelectedBlock(bool clockwise, bool flip_horizontal);
+  void ClearAllSelectionSets();
+  void CaptureSelectedAnnotationsForDrag();
+  void PruneStaleSelectionAndClickConnect();
   void CaptureInternalDragRoutes();
   std::vector<localroute::Id> BoundaryDragConnectors() const;
   void RestoreInternalDragRoutes(double dx, double dy,
@@ -878,6 +881,9 @@ class CanvasWidget : public QWidget {
   std::unordered_map<localroute::Id, localroute::Rect> drag_initial_rects_;
   std::vector<std::pair<localroute::Id, localroute::Route>>
       drag_initial_routes_;
+  std::vector<std::pair<localroute::Id, localroute::Rect>>
+      drag_initial_annotations_;
+  std::vector<CanvasAnnotation> drag_before_annotations_snapshot_;
   SplitTargetPreview split_preview_;
   PreconnectPreview preconnect_preview_;
 

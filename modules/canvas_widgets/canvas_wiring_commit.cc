@@ -164,20 +164,38 @@ void CanvasWidget::CommitActiveDrag() {
       EditPayload cmd;
       cmd.kind = EditPayload::Kind::kModifyAnnotations;
       cmd.after_annotations = canvas_model_.annotations();
-      cmd.before_annotations = cmd.after_annotations;
       bool changed = false;
-      for (CanvasAnnotation& a : cmd.before_annotations) {
-        if (a.id == active_annotation_id_) {
-          changed = std::abs(a.rect.l - annotation_drag_initial_rect_.l) > 1e-6 ||
-                    std::abs(a.rect.t - annotation_drag_initial_rect_.t) > 1e-6;
-          a.rect = annotation_drag_initial_rect_;
-          break;
+      if (!drag_before_annotations_snapshot_.empty()) {
+        cmd.before_annotations = drag_before_annotations_snapshot_;
+        for (const auto& init : drag_initial_annotations_) {
+          for (const CanvasAnnotation& a : cmd.after_annotations) {
+            if (a.id == init.first &&
+                (std::abs(a.rect.l - init.second.l) > 1e-6 ||
+                 std::abs(a.rect.t - init.second.t) > 1e-6)) {
+              changed = true;
+              break;
+            }
+          }
+          if (changed) break;
+        }
+      } else {
+        cmd.before_annotations = cmd.after_annotations;
+        for (CanvasAnnotation& a : cmd.before_annotations) {
+          if (a.id == active_annotation_id_) {
+            changed = std::abs(a.rect.l - annotation_drag_initial_rect_.l) > 1e-6 ||
+                      std::abs(a.rect.t - annotation_drag_initial_rect_.t) > 1e-6;
+            a.rect = annotation_drag_initial_rect_;
+            break;
+          }
         }
       }
+      drag_initial_annotations_.clear();
+      drag_before_annotations_snapshot_.clear();
       if (changed) {
         PushEditPayload(std::move(cmd), QStringLiteral("Move Annotation"));
       }
       setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+      SyncActionBarOverlay();
       update();
       return;
     }
@@ -341,12 +359,19 @@ void CanvasWidget::CancelActiveDrag() {
       RefreshAfterIncrementalEdit();
       return;
     case DragKind::kMoveAnnotation:
-      for (CanvasAnnotation& a : canvas_model_.annotations()) {
-        if (a.id == active_annotation_id_) {
-          a.rect = annotation_drag_initial_rect_;
-          break;
+      if (!drag_before_annotations_snapshot_.empty()) {
+        canvas_model_.annotations() = drag_before_annotations_snapshot_;
+      } else {
+        for (CanvasAnnotation& a : canvas_model_.annotations()) {
+          if (a.id == active_annotation_id_) {
+            a.rect = annotation_drag_initial_rect_;
+            break;
+          }
         }
       }
+      drag_initial_annotations_.clear();
+      drag_before_annotations_snapshot_.clear();
+      SyncActionBarOverlay();
       update();
       return;
     case DragKind::kMoveLabel:
@@ -417,6 +442,8 @@ void CanvasWidget::CancelActiveDrag() {
         ctrl_dup_armed_ = false;
         drag_initial_rects_.clear();
         drag_initial_routes_.clear();
+        drag_initial_annotations_.clear();
+        drag_before_annotations_snapshot_.clear();
         drag_duplicate_ = false;
         dup_prev_selected_blocks_.clear();
         update();
@@ -435,6 +462,8 @@ void CanvasWidget::CancelActiveDrag() {
         pending_dup_cmd_ = EditPayload{};
         drag_initial_rects_.clear();
         drag_initial_routes_.clear();
+        drag_initial_annotations_.clear();
+        drag_before_annotations_snapshot_.clear();
         drag_duplicate_ = false;
         selected_blocks_ = std::move(dup_prev_selected_blocks_);
         dup_prev_selected_blocks_.clear();
@@ -442,6 +471,11 @@ void CanvasWidget::CancelActiveDrag() {
         RefreshAfterIncrementalEdit();
         return;
       }
+      if (!drag_before_annotations_snapshot_.empty()) {
+        canvas_model_.annotations() = drag_before_annotations_snapshot_;
+      }
+      drag_initial_annotations_.clear();
+      drag_before_annotations_snapshot_.clear();
       std::vector<std::pair<localroute::Id, localroute::Rect>> restore_moves;
       restore_moves.reserve(drag_initial_rects_.size());
       const auto& view = ActiveView();

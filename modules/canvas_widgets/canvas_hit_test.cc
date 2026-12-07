@@ -98,16 +98,18 @@ bool CanvasWidget::HitTestSelectedWireEndpoint(const QPointF& screen_pos,
     if (rit == routes.end() || rit->second.points.size() < 2) {
       continue;
     }
-    const QPointF p_start = WorldToScreen(
-        QPointF(rit->second.points.front().x, rit->second.points.front().y));
+    if (last_trimmed_hi_conns_.count(cid) == 0) {
+      const QPointF p_start = WorldToScreen(
+          QPointF(rit->second.points.front().x, rit->second.points.front().y));
+      const QPointF ds = p_start - screen_pos;
+      if (ds.x() * ds.x() + ds.y() * ds.y() <= r_sq) {
+        if (out_conn_id) *out_conn_id = cid;
+        if (out_is_start) *out_is_start = true;
+        return true;
+      }
+    }
     const QPointF p_end = WorldToScreen(
         QPointF(rit->second.points.back().x, rit->second.points.back().y));
-    const QPointF ds = p_start - screen_pos;
-    if (ds.x() * ds.x() + ds.y() * ds.y() <= r_sq) {
-      if (out_conn_id) *out_conn_id = cid;
-      if (out_is_start) *out_is_start = true;
-      return true;
-    }
     const QPointF de = p_end - screen_pos;
     if (de.x() * de.x() + de.y() * de.y() <= r_sq) {
       if (out_conn_id) *out_conn_id = cid;

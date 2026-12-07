@@ -178,6 +178,7 @@ if(LOCALROUTE_BUILD_TESTS)
         TrackBChainContractionAndHubPortReassign
         ElectricalTrackBSubstationChainAndPinCollinearSnap
         ElectricalTwoPinSameSideStaggerNoCollinearOverlap
+        ChannelNudgerSubClusterTightFallback
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

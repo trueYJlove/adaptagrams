@@ -534,7 +534,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
         resize_before_routes_.emplace_back(cid, route->second);
       }
     }
-    selected_blocks_.clear();
+    ClearAllSelectionSets();
     selected_blocks_.insert(resize_id);
     reference_block_id_ = resize_id;
     drag_kind_ = DragKind::kResizeBlock;

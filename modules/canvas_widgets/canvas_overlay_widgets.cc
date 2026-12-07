@@ -387,7 +387,7 @@ FloatingActionBarWidget::FloatingActionBarWidget(QWidget* parent)
       "QFrame#FloatingActionBar { background: rgba(255,255,255,250); border: "
       "1px solid #cbd5e1; border-radius: 7px; }"
       "QToolButton { border: 1px solid transparent; border-radius: 4px; "
-      "padding: 3px 6px; font-size: 11px; font-weight: 500; "
+      "padding: 2px; font-size: 11px; font-weight: 500; "
       "font-family: \"Segoe UI\", \"Microsoft YaHei UI\", sans-serif; "
       "color: #1e293b; background: transparent; }"
       "QToolButton:hover { background: #eff6ff; border-color: #bfdbfe; "
@@ -401,7 +401,7 @@ FloatingActionBarWidget::FloatingActionBarWidget(QWidget* parent)
   ellipsis_btn_->setIcon(
       canvas::ui::MakeUiIcon(canvas::ui::UiIcon::kActionEllipsis));
   ellipsis_btn_->setIconSize(QSize(15, 15));
-  ellipsis_btn_->setFixedSize(26, 26);
+  ellipsis_btn_->setFixedSize(28, 28);
   ellipsis_btn_->setToolButtonStyle(Qt::ToolButtonIconOnly);
   ellipsis_btn_->setToolTip(QStringLiteral("Actions"));
   layout->addWidget(ellipsis_btn_);
@@ -413,31 +413,43 @@ FloatingActionBarWidget::FloatingActionBarWidget(QWidget* parent)
   layout->addWidget(buttons_host_);
   buttons_host_->hide();
 
+  auto relayout_bar = [this]() {
+    if (buttons_host_ && buttons_host_->layout()) {
+      buttons_host_->layout()->activate();
+      buttons_host_->adjustSize();
+    }
+    if (this->layout()) {
+      this->layout()->activate();
+    }
+    adjustSize();
+    resize(sizeHint());
+  };
+
   expand_timer_ = new QTimer(this);
   expand_timer_->setSingleShot(true);
-  connect(expand_timer_, &QTimer::timeout, this, [this]() {
+  connect(expand_timer_, &QTimer::timeout, this, [this, relayout_bar]() {
     if (!expanded_) {
       expanded_ = true;
       buttons_host_->setVisible(true);
-      adjustSize();
+      relayout_bar();
       emit ExpandedChanged(true);
     }
   });
   exit_timer_ = new QTimer(this);
   exit_timer_->setSingleShot(true);
-  connect(exit_timer_, &QTimer::timeout, this, [this]() {
+  connect(exit_timer_, &QTimer::timeout, this, [this, relayout_bar]() {
     if (expanded_) {
       expanded_ = false;
       buttons_host_->setVisible(false);
-      adjustSize();
+      relayout_bar();
       emit ExpandedChanged(false);
     }
   });
-  connect(ellipsis_btn_, &QToolButton::clicked, this, [this]() {
+  connect(ellipsis_btn_, &QToolButton::clicked, this, [this, relayout_bar]() {
     CancelTimers();
     expanded_ = !expanded_;
     buttons_host_->setVisible(expanded_);
-    adjustSize();
+    relayout_bar();
     emit ExpandedChanged(expanded_);
   });
   hide();
@@ -476,10 +488,11 @@ void FloatingActionBarWidget::Configure(TargetKind kind, bool expanded,
     btn->setIconSize(QSize(15, 15));
     if (kind == TargetKind::kEmptyMarquee) {
       btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+      btn->setStyleSheet(QStringLiteral("QToolButton { padding: 3px 6px; }"));
       btn->setText(label);
     } else {
       btn->setToolButtonStyle(Qt::ToolButtonIconOnly);
-      btn->setFixedSize(26, 26);
+      btn->setFixedSize(28, 28);
       btn->setAccessibleName(label);
     }
     btn->setToolTip(tip);

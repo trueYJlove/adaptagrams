@@ -13135,6 +13135,51 @@ void TestElectricalTwoPinSameSideStaggerNoCollinearOverlap() {
   }
 }
 
+void TestChannelNudgerSubClusterTightFallback() {
+  Config cfg;
+  cfg.buffer = 10.0;
+  cfg.tight_clearance = 2.0;
+  cfg.nudge_distance = 12.0;
+  cfg.min_track_gap = 6.0;
+  LocalOrthogonalRouter r(cfg);
+  // Three parallel vertical segments in one cluster:
+  // wires 101 (x=121) & 102 (x=121.5) over Y=[20, 62] form close_count=2 < m=3,
+  // while wire 103 (x=128) spans Y=[20, 150].
+  r.AddBlock({1, {0, 0, 40, 40}, {{1, 1.0, 0.5, kRight}}});
+  r.AddBlock({2, {0, 2, 40, 42}, {{1, 1.0, 0.5, kRight}}});
+  r.AddBlock({3, {0, 0, 40, 40}, {{1, 1.0, 0.5, kRight}}});
+  r.AddBlock({4, {220, 40, 260, 80}, {{1, 0.0, 0.5, kLeft}}});
+  r.AddBlock({5, {220, 42, 260, 82}, {{1, 0.0, 0.5, kLeft}}});
+  r.AddBlock({6, {220, 130, 260, 170}, {{1, 0.0, 0.5, kLeft}}});
+  // Narrow corridor in Y=[0, 80]: X=[110, 132] -> buffer=10 gives [120, 122]
+  // (span 2.0 >= 0.5 yet < min_track_gap=6.0); tight=2 gives [112, 130] (span 18).
+  // Lower obstacle blk 12 at Y=[100, 160] leaves span<=6 for the full m=3 union
+  // even with tight=2, forcing the sub-cluster check on {101, 102}.
+  r.AddBlock({10, {80, 0, 110, 80}, {}});
+  r.AddBlock({12, {119, 100, 122, 160}, {}});
+  r.AddBlock({13, {132, 0, 162, 160}, {}});
+  r.AddConnector({101, 1, 1, 4, 1});
+  r.AddConnector({102, 2, 1, 5, 1});
+  r.AddConnector({103, 3, 1, 6, 1});
+  r.RouteAllParallel(1);
+
+  auto make_route = [](std::vector<Point> pts) {
+    Route rt;
+    rt.status = Status::kValid;
+    rt.points = std::move(pts);
+    return rt;
+  };
+  r.RestoreRoute(101, make_route({{40, 20}, {121, 20}, {121, 60}, {220, 60}}));
+  r.RestoreRoute(102, make_route({{40, 22}, {121.5, 22}, {121.5, 62}, {220, 62}}));
+  r.RestoreRoute(103, make_route({{40, 20}, {128, 20}, {128, 150}, {220, 150}}));
+
+  std::vector<std::vector<Id>> unseparable;
+  (void)ChannelNudger::Nudge(&r, {101, 102, 103}, false, &unseparable);
+  // With tight_clearance fallback on the sub-cluster, {101, 102} must NOT be
+  // emitted as an unseparable sub-cluster.
+  CHECK(unseparable.empty());
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -13360,6 +13405,8 @@ int main(int argc, char** argv) {
        localroute::TestElectricalTrackBSubstationChainAndPinCollinearSnap},
       {"ElectricalTwoPinSameSideStaggerNoCollinearOverlap",
        localroute::TestElectricalTwoPinSameSideStaggerNoCollinearOverlap},
+      {"ChannelNudgerSubClusterTightFallback",
+       localroute::TestChannelNudgerSubClusterTightFallback},
   };
   try {
     for (const auto& t : kCases) {

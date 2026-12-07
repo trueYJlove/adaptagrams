@@ -517,9 +517,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
   localroute::Id hit_dangling = 0;
   if (HitTestDanglingSignal(event->pos(), &hit_dangling)) {
     if (!selected_dangling_ids_.count(hit_dangling)) {
-      selected_blocks_.clear();
-      highlighted_conns_.clear();
-      selected_dangling_ids_.clear();
+      ClearAllSelectionSets();
       selected_dangling_ids_.insert(hit_dangling);
       SyncActionBarOverlay();
       emit SelectionChanged();

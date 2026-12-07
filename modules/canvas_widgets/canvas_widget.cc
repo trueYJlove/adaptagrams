@@ -446,6 +446,8 @@ void CanvasWidget::ClearTransientInteractionState() {
   pending_dup_cmd_ = EditPayload{};
   drag_initial_rects_.clear();
   drag_initial_routes_.clear();
+  drag_initial_annotations_.clear();
+  drag_before_annotations_snapshot_.clear();
   dup_prev_selected_blocks_.clear();
   seg_drag_before_routes_.clear();
   resize_before_routes_.clear();
@@ -802,6 +804,125 @@ void CanvasWidget::RemoveConnectorIncremental(localroute::Id cid) {
   }
   canvas_model_.RemoveSignal(cid);
   RemoveRouteCacheEntry(cid);
+}
+
+void CanvasWidget::ClearAllSelectionSets() {
+  selected_blocks_.clear();
+  highlighted_conns_.clear();
+  selected_dangling_ids_.clear();
+  selected_annotations_.clear();
+  selected_area_ids_.clear();
+  selected_area_id_ = 0;
+  reference_block_id_ = 0;
+  has_last_signal_click_ = false;
+  last_signal_click_conn_id_ = 0;
+}
+
+void CanvasWidget::CaptureSelectedAnnotationsForDrag() {
+  drag_initial_annotations_.clear();
+  drag_before_annotations_snapshot_.clear();
+  std::unordered_set<localroute::Id> ids = selected_annotations_;
+  ids.insert(selected_area_ids_.begin(), selected_area_ids_.end());
+  if (selected_area_id_ != 0) ids.insert(selected_area_id_);
+  if (ids.empty()) return;
+  drag_before_annotations_snapshot_ = canvas_model_.annotations();
+  for (const CanvasAnnotation& a : canvas_model_.annotations()) {
+    if (ids.count(a.id)) {
+      drag_initial_annotations_.emplace_back(a.id, a.rect);
+    }
+  }
+  if (drag_initial_annotations_.empty()) {
+    drag_before_annotations_snapshot_.clear();
+  }
+}
+
+void CanvasWidget::PruneStaleSelectionAndClickConnect() {
+  const auto& view = ActiveView();
+  const auto& live_blocks = view.all_blocks();
+  const auto& live_conns = view.all_conns();
+
+  for (auto it = selected_blocks_.begin(); it != selected_blocks_.end();) {
+    if (!live_blocks.count(*it)) {
+      it = selected_blocks_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  if (reference_block_id_ != 0 && !selected_blocks_.count(reference_block_id_)) {
+    reference_block_id_ =
+        selected_blocks_.empty() ? 0 : *selected_blocks_.begin();
+  }
+  if (focused_block_id_ != 0 && !live_blocks.count(focused_block_id_)) {
+    focused_block_id_ = reference_block_id_;
+  }
+
+  for (auto it = highlighted_conns_.begin(); it != highlighted_conns_.end();) {
+    if (!live_conns.count(*it)) {
+      it = highlighted_conns_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  if (last_signal_click_conn_id_ != 0 &&
+      !highlighted_conns_.count(last_signal_click_conn_id_)) {
+    has_last_signal_click_ = false;
+    last_signal_click_conn_id_ = 0;
+  }
+
+  std::unordered_set<localroute::Id> live_dangling;
+  for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
+    live_dangling.insert(d.id);
+  }
+  for (auto it = selected_dangling_ids_.begin();
+       it != selected_dangling_ids_.end();) {
+    if (!live_dangling.count(*it)) {
+      it = selected_dangling_ids_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+
+  std::unordered_set<localroute::Id> live_annotations;
+  for (const CanvasAnnotation& a : canvas_model_.annotations()) {
+    live_annotations.insert(a.id);
+  }
+  for (auto it = selected_annotations_.begin();
+       it != selected_annotations_.end();) {
+    if (!live_annotations.count(*it)) {
+      it = selected_annotations_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  for (auto it = selected_area_ids_.begin(); it != selected_area_ids_.end();) {
+    if (!live_annotations.count(*it)) {
+      it = selected_area_ids_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  if (selected_area_id_ != 0 && !live_annotations.count(selected_area_id_)) {
+    selected_area_id_ = 0;
+  }
+
+  if (click_connect_active_) {
+    const bool src_missing =
+        !click_connect_src_.valid ||
+        !live_blocks.count(click_connect_src_.block_id);
+    const bool dangling_missing =
+        click_connect_dangling_id_ != 0 &&
+        !live_dangling.count(click_connect_dangling_id_);
+    if (src_missing || dangling_missing) {
+      CancelPortClickConnect();
+    } else {
+      compatible_port_targets_ =
+          CollectCompatiblePortTargets(click_connect_src_);
+      if (click_connect_dangling_id_ == 0) {
+        compatible_dangling_targets_ =
+            CollectCompatibleDanglingTargets(click_connect_src_);
+      }
+    }
+  }
 }
 
 void CanvasWidget::RefreshAfterIncrementalEdit() {

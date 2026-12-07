@@ -760,20 +760,22 @@ bool ComputeTightAwareFreeBounds(const Config& cfg, const SpatialGridIndex& inde
                                  Axis axis, const TrackGroup& group,
                                  double search_span, bool allow_tight,
                                  double* free_min_out, double* free_max_out,
-                                 bool* bounded_both_out, bool* used_tight_out) {
+                                 bool* bounded_both_out, bool* used_tight_out,
+                                 double min_span = 0.5) {
   double fmin = 0.0;
   double fmax = 0.0;
   bool bboth = false;
   ComputeGroupFreeBounds(cfg, index, blocks, axis, group, search_span, &fmin,
                          &fmax, &bboth);
   bool used_tight = false;
-  if (fmax <= fmin + 0.5 && allow_tight && cfg.tight_clearance < cfg.buffer) {
+  if (fmax - fmin < min_span && allow_tight &&
+      cfg.tight_clearance < cfg.buffer) {
     double tmin = 0.0;
     double tmax = 0.0;
     bool tbboth = false;
     ComputeGroupFreeBounds(cfg, index, blocks, axis, group, search_span, &tmin,
                            &tmax, &tbboth, cfg.tight_clearance);
-    if (tmax > tmin + 0.5) {
+    if (tmax > tmin + 0.5 && tmax - tmin > fmax - fmin + 1e-6) {
       fmin = tmin;
       fmax = tmax;
       bboth = tbboth;
@@ -1100,13 +1102,14 @@ void PlanClusterTrackEdits(
             BuildUnionGroup(mutable_groups, &in_close_overlap);
         double sub_min = 0.0;
         double sub_max = 0.0;
+        const double sub_min_span = std::max(
+            0.5, static_cast<double>(close_count - 1) * cfg.min_track_gap -
+                     1e-6);
         const bool sub_has_space = ComputeTightAwareFreeBounds(
             cfg, index, blocks, axis, union_sub, search_span,
-            /*allow_tight=*/true, &sub_min, &sub_max, nullptr, nullptr);
-        const bool sub_fits =
-            sub_has_space &&
-            ((sub_max - sub_min) >=
-             static_cast<double>(close_count - 1) * cfg.min_track_gap - 1e-6);
+            /*allow_tight=*/true, &sub_min, &sub_max, nullptr, nullptr,
+            sub_min_span);
+        const bool sub_fits = sub_has_space && ((sub_max - sub_min) >= sub_min_span);
         if (!sub_fits) {
           EmitUnseparableCluster(sub_groups, unseparable_out);
           std::vector<TrackGroup> remaining;

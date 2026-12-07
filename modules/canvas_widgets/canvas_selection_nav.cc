@@ -112,7 +112,6 @@ void CanvasWidget::ToggleFocusedBlockSelection() {
   } else {
     selected_blocks_.insert(id);
     reference_block_id_ = id;
-    highlighted_conns_.clear();
   }
   SyncActionBarOverlay();
   update();
@@ -128,51 +127,74 @@ void CanvasWidget::MoveSelectionBy(double dx, double dy) {
       drag_initial_rects_.emplace(id, it->second.rect);
     }
   }
-  if (drag_initial_rects_.empty()) return;
+  std::unordered_set<localroute::Id> anns_to_move = selected_annotations_;
+  anns_to_move.insert(selected_area_ids_.begin(), selected_area_ids_.end());
+  if (selected_area_id_ != 0) anns_to_move.insert(selected_area_id_);
+  bool has_live_ann = false;
+  if (!anns_to_move.empty()) {
+    for (const CanvasAnnotation& a : canvas_model_.annotations()) {
+      if (anns_to_move.count(a.id)) {
+        has_live_ann = true;
+        break;
+      }
+    }
+  }
+  if (drag_initial_rects_.empty() && !has_live_ann) return;
   SetHintsMode(HintsMode::kKeyboardMovement);
-  CaptureInternalDragRoutes();
   EditPayload command;
   command.kind = EditPayload::Kind::kMoveBlocks;
   command.mergeable_nudge = true;
-  command.before_rects.reserve(drag_initial_rects_.size());
-  command.after_rects.reserve(drag_initial_rects_.size());
-  for (const auto& entry : drag_initial_rects_) {
-    const localroute::Rect& r = entry.second;
-    command.before_rects.push_back(entry);
-    command.after_rects.emplace_back(
-        entry.first, localroute::Rect{r.l + dx, r.t + dy, r.r + dx, r.b + dy});
-  }
-  command.before_routes = drag_initial_routes_;
-  const std::vector<localroute::Id> boundary = BoundaryDragConnectors();
   QElapsedTimer timer;
   timer.start();
-  if (mode_ == RouteMode::kSync && sync_router_) {
-    sync_router_->MoveBlocksBatch(command.after_rects);
-    const std::vector<localroute::Id> changed =
-        sync_router_->RerouteConnectors(boundary, true);
-    std::vector<localroute::Id> restored;
-    RestoreInternalDragRoutes(dx, dy, &restored);
-    std::vector<localroute::Id> all_changed = changed;
-    all_changed.insert(all_changed.end(), restored.begin(), restored.end());
-    UpdateRouteCacheForIds(all_changed);
-  } else if (mode_ == RouteMode::kAsync && async_router_) {
-    async_router_->Move(command.after_rects, boundary);
-    std::vector<localroute::Id> restored;
-    RestoreInternalDragRoutes(dx, dy, &restored);
-    async_router_->Settle();
-    SafePollAsync(128, &restored);
-    UpdateRouteCacheForIds(restored);
-    for (const auto& entry : command.after_rects) {
-      UpdateRouteBoundsFromBlock(entry.first);
+  if (!drag_initial_rects_.empty()) {
+    CaptureInternalDragRoutes();
+    command.before_rects.reserve(drag_initial_rects_.size());
+    command.after_rects.reserve(drag_initial_rects_.size());
+    for (const auto& entry : drag_initial_rects_) {
+      const localroute::Rect& r = entry.second;
+      command.before_rects.push_back(entry);
+      command.after_rects.emplace_back(
+          entry.first, localroute::Rect{r.l + dx, r.t + dy, r.r + dx, r.b + dy});
     }
-    EnsureAsyncTimerRunning();
+    command.before_routes = drag_initial_routes_;
+    const std::vector<localroute::Id> boundary = BoundaryDragConnectors();
+    if (mode_ == RouteMode::kSync && sync_router_) {
+      sync_router_->MoveBlocksBatch(command.after_rects);
+      const std::vector<localroute::Id> changed =
+          sync_router_->RerouteConnectors(boundary, true);
+      std::vector<localroute::Id> restored;
+      RestoreInternalDragRoutes(dx, dy, &restored);
+      std::vector<localroute::Id> all_changed = changed;
+      all_changed.insert(all_changed.end(), restored.begin(), restored.end());
+      UpdateRouteCacheForIds(all_changed);
+    } else if (mode_ == RouteMode::kAsync && async_router_) {
+      async_router_->Move(command.after_rects, boundary);
+      std::vector<localroute::Id> restored;
+      RestoreInternalDragRoutes(dx, dy, &restored);
+      async_router_->Settle();
+      SafePollAsync(128, &restored);
+      UpdateRouteCacheForIds(restored);
+      for (const auto& entry : command.after_rects) {
+        UpdateRouteBoundsFromBlock(entry.first);
+      }
+      EnsureAsyncTimerRunning();
+    }
+    SyncAttachedDanglingSignals();
+    for (const auto& route : command.before_routes) {
+      const auto it = ActiveView().all_routes().find(route.first);
+      if (it != ActiveView().all_routes().end()) {
+        command.after_routes.emplace_back(route.first, it->second);
+      }
+    }
   }
-  SyncAttachedDanglingSignals();
-  for (const auto& route : command.before_routes) {
-    const auto it = ActiveView().all_routes().find(route.first);
-    if (it != ActiveView().all_routes().end()) {
-      command.after_routes.emplace_back(route.first, it->second);
+  if (has_live_ann) {
+    command.before_annotations = canvas_model_.annotations();
+    for (CanvasAnnotation& a : canvas_model_.annotations()) {
+      if (anns_to_move.count(a.id)) {
+        a.rect = {a.rect.l + dx, a.rect.t + dy, a.rect.r + dx, a.rect.b + dy};
+      }
     }
+    command.after_annotations = canvas_model_.annotations();
   }
   drag_initial_rects_.clear();
   drag_initial_routes_.clear();

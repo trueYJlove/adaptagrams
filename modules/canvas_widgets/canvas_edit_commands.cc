@@ -312,7 +312,10 @@ std::vector<localroute::Id> CanvasWidget::AutoRouteSelection() {
   if (!cmd.before_routes.empty() && !cmd.after_routes.empty()) {
     PushEditPayload(std::move(cmd), QStringLiteral("Auto-route Lines"));
   }
+  has_last_signal_click_ = false;
+  last_signal_click_conn_id_ = 0;
   UpdateRouteCacheForIds(changed);
+  SyncActionBarOverlay();
   update();
   emit StatusChanged();
   return changed;
@@ -1139,6 +1142,10 @@ void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
       }
       if (mode_ == RouteMode::kAsync && async_router_) async_router_->Settle();
   SyncAttachedDanglingSignals();
+      if (!cmd.before_annotations.empty() || !cmd.after_annotations.empty()) {
+        canvas_model_.annotations() =
+            is_redo ? cmd.after_annotations : cmd.before_annotations;
+      }
       break;
     }
     case EditPayload::Kind::kAddItems: {
@@ -1505,6 +1512,7 @@ void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
   route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
   RecordRouteSample(route_time_ms_);
   InvalidateMinimapCache(false);
+  PruneStaleSelectionAndClickConnect();
   RefreshAfterIncrementalEdit();
   if (cmd.kind != EditPayload::Kind::kMoveBlocks &&
       cmd.kind != EditPayload::Kind::kModifyRoutes) {
@@ -1529,7 +1537,10 @@ void CanvasWidget::RouteAll() {
   }
   route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
   RecordRouteSample(route_time_ms_);
+  has_last_signal_click_ = false;
+  last_signal_click_conn_id_ = 0;
   RebuildRouteCache();
+  SyncActionBarOverlay();
   update();
   emit StatusChanged();
 }

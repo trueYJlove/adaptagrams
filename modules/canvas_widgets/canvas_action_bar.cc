@@ -284,8 +284,14 @@ void CanvasWidget::SyncActionBarOverlay() {
   };
 
   if (!selected_blocks_.empty()) {
+    const bool has_other_sel =
+        !highlighted_conns_.empty() || !selected_dangling_ids_.empty() ||
+        !selected_annotations_.empty() || !selected_area_ids_.empty() ||
+        selected_area_id_ != 0;
+    const bool is_single_block =
+        (selected_blocks_.size() == 1 && !has_other_sel);
     localroute::Rect sel_world{};
-    const bool multi = selected_blocks_.size() > 1;
+    const bool multi = !is_single_block;
     if (!ComputeSelectionWorldBounds(&sel_world, multi, multi)) {
       action_bar_->hide();
       return;
@@ -294,7 +300,7 @@ void CanvasWidget::SyncActionBarOverlay() {
         QRectF(WorldToScreen(QPointF(sel_world.l, sel_world.t)),
                WorldToScreen(QPointF(sel_world.r, sel_world.b)))
             .normalized();
-    if (selected_blocks_.size() == 1) {
+    if (is_single_block) {
       const localroute::Id bid = *selected_blocks_.begin();
       const CanvasBlockState* vis = canvas_model_.FindBlock(bid);
       const bool commented = vis && (vis->commented_out || vis->commented_through);
@@ -794,6 +800,7 @@ void CanvasWidget::ConvertWireToGotoFrom(localroute::Id conn_id) {
   BlockTemplate go;
   go.name = QStringLiteral("Goto");
   go.block_name = QStringLiteral("Goto");
+  go.kind = BlockKind::kGoto;
   go.shape = BlockShape::kGoto;
   go.width = 74.0;
   go.height = 34.0;
@@ -806,6 +813,7 @@ void CanvasWidget::ConvertWireToGotoFrom(localroute::Id conn_id) {
   BlockTemplate fr;
   fr.name = QStringLiteral("From");
   fr.block_name = QStringLiteral("From");
+  fr.kind = BlockKind::kFrom;
   fr.shape = BlockShape::kFrom;
   fr.width = 74.0;
   fr.height = 34.0;

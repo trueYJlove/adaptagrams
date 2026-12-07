@@ -497,10 +497,12 @@ void CanvasWidget::UpdateDragDanglingEndpoint(const QPointF& screen_pos) {
   if (ShouldSkipOppositeBusbarPin(wire_src_, target)) {
     target = PinHit{};
   }
-  if (target.valid && ArePinsCompatible(wire_src_, target)) {
+  if (target.valid) {
     hover_pin_ = target;
     drag_current_world_ = QPointF(target.world_pos.x, target.world_pos.y);
-    setCursor(canvas_cursors::HollowCircleCursor());
+    setCursor(ArePinsCompatible(wire_src_, target)
+                  ? canvas_cursors::HollowCircleCursor()
+                  : Qt::ForbiddenCursor);
   } else {
     hover_pin_ = PinHit{};
     hover_busbar_target_ = HitTestBusbarAttachTarget(screen_pos, wire_src_);
@@ -547,6 +549,12 @@ void CanvasWidget::FinishDragDanglingEndpoint(const QPointF& screen_pos) {
   }
   if (did != 0 && busbar_target.valid &&
       ConnectDanglingToBusbar(did, busbar_target)) {
+    return;
+  }
+  if (did != 0 && target.valid && !ArePinsCompatible(anchor, target)) {
+    emit StatusMessageRequested(
+        QStringLiteral("端口不兼容，已取消悬空端重连"));
+    update();
     return;
   }
 
@@ -923,6 +931,8 @@ void CanvasWidget::FinishSegmentDrag() {
   }
   seg_drag_before_routes_.clear();
   if (!cmd.after_routes.empty()) {
+    has_last_signal_click_ = false;
+    last_signal_click_conn_id_ = 0;
     PushEditPayload(std::move(cmd), QStringLiteral("Move Signal Segment"));
   } else if (simulation_visual_preview_enabled_ && drag_seg_conn_id_ != 0 &&
              ActiveView().all_conns().count(drag_seg_conn_id_)) {
@@ -988,6 +998,8 @@ void CanvasWidget::FinishVertexDrag() {
   }
   seg_drag_before_routes_.clear();
   if (!cmd.after_routes.empty()) {
+    has_last_signal_click_ = false;
+    last_signal_click_conn_id_ = 0;
     PushEditPayload(std::move(cmd), QStringLiteral("Edit Diagonal Vertex"));
   }
   SyncActionBarOverlay();
@@ -1268,9 +1280,11 @@ std::vector<localroute::Id> CanvasWidget::CollectBranchSubtreeConns(
   const bool click_vert =
       std::abs(sp0.x - sp1.x) <= 1e-4 && std::abs(sp0.y - sp1.y) > 1e-6;
 
-  std::vector<localroute::Id> candidates;
   const CanvasSignalState* hit_sig = canvas_model_.FindSignal(hit_cid);
-  if (hit_sig && hit_sig->type == SignalType::kPhysical) {
+  const bool is_physical_net =
+      (hit_sig && hit_sig->type == SignalType::kPhysical);
+  std::vector<localroute::Id> candidates;
+  if (is_physical_net) {
     const auto net_ids =
         canvas::core::BuildConnectionNetIds(all_conns, &canvas_model_);
     const auto nit = net_ids.find(hit_cid);
@@ -1292,42 +1306,135 @@ std::vector<localroute::Id> CanvasWidget::CollectBranchSubtreeConns(
     }
   }
 
-  constexpr double kTolWorld = 0.75;
+  constexpr double kTolWorld = 0.1;
   std::vector<localroute::Id> result{hit_cid};
-  for (localroute::Id cid : candidates) {
-    if (cid == hit_cid) continue;
-    const std::vector<localroute::Point> pts = get_pts(cid);
-    bool passes = false;
-    for (std::size_t j = 0; j + 1 < pts.size(); ++j) {
-      const localroute::Point& a = pts[j];
-      const localroute::Point& b = pts[j + 1];
-      if (click_horiz) {
-        if (std::abs(a.y - b.y) <= 1e-3 && std::abs(a.y - proj.y) <= kTolWorld &&
-            proj.x >= std::min(a.x, b.x) - kTolWorld &&
-            proj.x <= std::max(a.x, b.x) + kTolWorld) {
-          passes = true;
-          break;
+  if (is_physical_net) {
+    for (localroute::Id cid : candidates) {
+      if (cid == hit_cid) continue;
+      const std::vector<localroute::Point> pts = get_pts(cid);
+      bool passes = false;
+      for (std::size_t j = 0; j + 1 < pts.size(); ++j) {
+        const localroute::Point& a = pts[j];
+        const localroute::Point& b = pts[j + 1];
+        if (click_horiz) {
+          if (std::abs(a.y - b.y) <= 1e-2 &&
+              std::abs(a.y - proj.y) <= kTolWorld &&
+              proj.x >= std::min(a.x, b.x) - 0.05 &&
+              proj.x <= std::max(a.x, b.x) + 0.05) {
+            passes = true;
+            break;
+          }
+        } else if (click_vert) {
+          if (std::abs(a.x - b.x) <= 1e-2 &&
+              std::abs(a.x - proj.x) <= kTolWorld &&
+              proj.y >= std::min(a.y, b.y) - 0.05 &&
+              proj.y <= std::max(a.y, b.y) + 0.05) {
+            passes = true;
+            break;
+          }
+        } else {
+          const localroute::Point q = ProjectPointToSeg(
+              QPointF(proj.x, proj.y), QPointF(a.x, a.y), QPointF(b.x, b.y));
+          const double dx = q.x - proj.x;
+          const double dy = q.y - proj.y;
+          if (dx * dx + dy * dy <= kTolWorld * kTolWorld) {
+            passes = true;
+            break;
+          }
         }
-      } else if (click_vert) {
-        if (std::abs(a.x - b.x) <= 1e-3 && std::abs(a.x - proj.x) <= kTolWorld &&
-            proj.y >= std::min(a.y, b.y) - kTolWorld &&
-            proj.y <= std::max(a.y, b.y) + kTolWorld) {
-          passes = true;
-          break;
+      }
+      if (passes) result.push_back(cid);
+    }
+  } else {
+    // Non-physical signal network: verify each candidate follows hit_pts's
+    // continuous prefix from source up to the click projection point.
+    std::vector<localroute::Point> prefix_pts;
+    prefix_pts.reserve(best_seg + 2);
+    for (std::size_t i = 0; i <= best_seg; ++i) {
+      prefix_pts.push_back(hit_pts[i]);
+    }
+    if (std::hypot(proj.x - prefix_pts.back().x, proj.y - prefix_pts.back().y) >
+        1e-6) {
+      prefix_pts.push_back(proj);
+    }
+    std::vector<double> cum_len(prefix_pts.size(), 0.0);
+    for (std::size_t i = 1; i < prefix_pts.size(); ++i) {
+      cum_len[i] = cum_len[i - 1] +
+                   std::hypot(prefix_pts[i].x - prefix_pts[i - 1].x,
+                              prefix_pts[i].y - prefix_pts[i - 1].y);
+    }
+    const double prefix_len = cum_len.back();
+
+    for (localroute::Id cid : candidates) {
+      if (cid == hit_cid) continue;
+      const std::vector<localroute::Point> pts = get_pts(cid);
+      if (pts.size() < 2) continue;
+      if (prefix_len <= kTolWorld) {
+        if (std::hypot(pts.front().x - hit_pts.front().x,
+                       pts.front().y - hit_pts.front().y) <= kTolWorld) {
+          result.push_back(cid);
         }
-      } else {
-        const localroute::Point q = ProjectPointToSeg(
-            QPointF(proj.x, proj.y), QPointF(a.x, a.y), QPointF(b.x, b.y));
-        const double dx = q.x - proj.x;
-        const double dy = q.y - proj.y;
-        if (dx * dx + dy * dy <= kTolWorld * kTolWorld) {
-          passes = true;
+        continue;
+      }
+      std::vector<std::pair<double, double>> intervals;
+      for (std::size_t i = 0; i + 1 < prefix_pts.size(); ++i) {
+        const double seg_len = cum_len[i + 1] - cum_len[i];
+        if (seg_len <= 1e-6) continue;
+        const localroute::Point& pa = prefix_pts[i];
+        const localroute::Point& pb = prefix_pts[i + 1];
+        const bool pa_h = std::abs(pa.y - pb.y) <= 1e-2;
+        const bool pa_v = std::abs(pa.x - pb.x) <= 1e-2;
+        for (std::size_t j = 0; j + 1 < pts.size(); ++j) {
+          const localroute::Point& ca = pts[j];
+          const localroute::Point& cb = pts[j + 1];
+          if (pa_h && std::abs(ca.y - cb.y) <= 1e-2 &&
+              std::abs(pa.y - ca.y) <= kTolWorld) {
+            const double lo =
+                std::max(std::min(pa.x, pb.x), std::min(ca.x, cb.x));
+            const double hi =
+                std::min(std::max(pa.x, pb.x), std::max(ca.x, cb.x));
+            if (hi > lo + 1e-4) {
+              const double s0 = cum_len[i] + std::abs(lo - pa.x);
+              const double s1 = cum_len[i] + std::abs(hi - pa.x);
+              intervals.emplace_back(std::min(s0, s1), std::max(s0, s1));
+            }
+          } else if (pa_v && std::abs(ca.x - cb.x) <= 1e-2 &&
+                     std::abs(pa.x - ca.x) <= kTolWorld) {
+            const double lo =
+                std::max(std::min(pa.y, pb.y), std::min(ca.y, cb.y));
+            const double hi =
+                std::min(std::max(pa.y, pb.y), std::max(ca.y, cb.y));
+            if (hi > lo + 1e-4) {
+              const double s0 = cum_len[i] + std::abs(lo - pa.y);
+              const double s1 = cum_len[i] + std::abs(hi - pa.y);
+              intervals.emplace_back(std::min(s0, s1), std::max(s0, s1));
+            }
+          } else if (!pa_h && !pa_v) {
+            const localroute::Point qa = ProjectPointToSeg(
+                QPointF(pa.x, pa.y), QPointF(ca.x, ca.y), QPointF(cb.x, cb.y));
+            const localroute::Point qb = ProjectPointToSeg(
+                QPointF(pb.x, pb.y), QPointF(ca.x, ca.y), QPointF(cb.x, cb.y));
+            if (std::hypot(qa.x - pa.x, qa.y - pa.y) <= kTolWorld &&
+                std::hypot(qb.x - pb.x, qb.y - pb.y) <= kTolWorld) {
+              intervals.emplace_back(cum_len[i], cum_len[i + 1]);
+            }
+          }
+        }
+      }
+      if (intervals.empty()) continue;
+      std::sort(intervals.begin(), intervals.end());
+      if (intervals.front().first > kTolWorld) continue;
+      double cov_end = intervals.front().second;
+      for (std::size_t k = 1; k < intervals.size(); ++k) {
+        if (intervals[k].first <= cov_end + kTolWorld) {
+          cov_end = std::max(cov_end, intervals[k].second);
+        } else {
           break;
         }
       }
-    }
-    if (passes) {
-      result.push_back(cid);
+      if (cov_end >= prefix_len - kTolWorld) {
+        result.push_back(cid);
+      }
     }
   }
   std::sort(result.begin(), result.end());

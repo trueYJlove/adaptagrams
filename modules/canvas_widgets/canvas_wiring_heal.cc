@@ -250,6 +250,8 @@ void CanvasWidget::FinishBlockDrag() {
     preconnect_preview_ = PreconnectPreview{};
     drag_duplicate_ = false;
     dup_prev_selected_blocks_.clear();
+    drag_initial_annotations_.clear();
+    drag_before_annotations_snapshot_.clear();
     if (ctrl_click_was_selected_) {
       selected_blocks_.erase(ctrl_click_block_);
     } else {
@@ -338,6 +340,18 @@ void CanvasWidget::FinishBlockDrag() {
       move_cmd.before_rects.push_back(kv);
       move_cmd.after_rects.emplace_back(kv.first, after_r);
     }
+    if (!drag_initial_annotations_.empty()) {
+      for (const auto& init : drag_initial_annotations_) {
+        for (const CanvasAnnotation& cur : canvas_model_.annotations()) {
+          if (cur.id != init.first) continue;
+          if (std::abs(cur.rect.l - init.second.l) > 1e-6 ||
+              std::abs(cur.rect.t - init.second.t) > 1e-6) {
+            any_moved = true;
+          }
+          break;
+        }
+      }
+    }
     if (any_moved) {
       if (drag_initial_rects_.size() == 1) {
         const localroute::Id bid = drag_initial_rects_.begin()->first;
@@ -350,6 +364,10 @@ void CanvasWidget::FinishBlockDrag() {
             it->second.status != localroute::Status::kPending) {
           move_cmd.after_routes.emplace_back(route.first, it->second);
         }
+      }
+      if (!drag_before_annotations_snapshot_.empty()) {
+        move_cmd.before_annotations = drag_before_annotations_snapshot_;
+        move_cmd.after_annotations = canvas_model_.annotations();
       }
       PushEditPayload(std::move(move_cmd), QStringLiteral("Move Blocks"));
     } else if (open_single_click_param && !has_inline_editor()) {
@@ -370,6 +388,8 @@ void CanvasWidget::FinishBlockDrag() {
 
   drag_initial_rects_.clear();
   drag_initial_routes_.clear();
+  drag_initial_annotations_.clear();
+  drag_before_annotations_snapshot_.clear();
   split_preview_ = SplitTargetPreview{};
   preconnect_preview_ = PreconnectPreview{};
   shift_disconnected_conns_.clear();

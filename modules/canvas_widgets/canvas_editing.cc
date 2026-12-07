@@ -111,10 +111,9 @@ localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
                                     {{0.82, 0.46}, {0.95, 0.46}}};
   }
 
-  selected_blocks_.clear();
+  ClearAllSelectionSets();
   selected_blocks_.insert(new_id);
   reference_block_id_ = new_id;
-  highlighted_conns_.clear();
 
   QElapsedTimer timer;
   timer.start();
@@ -192,6 +191,25 @@ void CanvasWidget::CopySelection() {
 void CanvasWidget::CutSelection() {
   if (selected_blocks_.empty()) return;
   CopySelection();
+  // CopySelection() only copies selected blocks and internal connections
+  // whose endpoints both lie inside selected_blocks_. Clear uncopied items
+  // before DeleteSelection() so Cut never causes unrecoverable data loss.
+  selected_annotations_.clear();
+  selected_area_ids_.clear();
+  selected_area_id_ = 0;
+  selected_dangling_ids_.clear();
+  const auto& all_conns = ActiveView().all_conns();
+  for (auto it = highlighted_conns_.begin(); it != highlighted_conns_.end();) {
+    const auto cit = all_conns.find(*it);
+    const bool is_copied_internal =
+        (cit != all_conns.end() && selected_blocks_.count(cit->second.src) &&
+         selected_blocks_.count(cit->second.dst));
+    if (!is_copied_internal) {
+      it = highlighted_conns_.erase(it);
+    } else {
+      ++it;
+    }
+  }
   DeleteSelection();
 }
 
@@ -221,7 +239,7 @@ void CanvasWidget::PasteSelection() {
   for (const auto& entry : clipboard_command_.block_visuals) {
     visual_by_id.emplace(entry.first, entry.second);
   }
-  selected_blocks_.clear();
+  ClearAllSelectionSets();
   for (const localroute::Block& source : clipboard_command_.blocks) {
     localroute::Block copy = source;
     copy.id = next_block_id_++;
@@ -282,7 +300,6 @@ void CanvasWidget::PasteSelection() {
       command.after_routes.emplace_back(copy.id, route->second);
     }
   }
-  highlighted_conns_.clear();
   reference_block_id_ =
       selected_blocks_.empty()
           ? 0

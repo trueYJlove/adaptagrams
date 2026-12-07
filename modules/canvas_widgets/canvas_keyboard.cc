@@ -395,7 +395,6 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
       if (focused_block_id_ != 0) {
         selected_blocks_.insert(focused_block_id_);
         reference_block_id_ = focused_block_id_;
-        highlighted_conns_.clear();
         SyncActionBarOverlay();
         emit SelectionChanged();
       }
@@ -408,16 +407,15 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
       if (focused_block_id_ != 0) {
         selected_blocks_.insert(focused_block_id_);
         reference_block_id_ = focused_block_id_;
-        highlighted_conns_.clear();
         SyncActionBarOverlay();
         emit SelectionChanged();
       }
     } else {
       FocusNextBlock(dir);
       if (focused_block_id_ != 0) {
+        ClearAllSelectionSets();
         selected_blocks_ = {focused_block_id_};
         reference_block_id_ = focused_block_id_;
-        highlighted_conns_.clear();
         SyncActionBarOverlay();
         emit SelectionChanged();
       }
@@ -427,7 +425,8 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
   if (!selection_mode_ &&
       (event->key() == Qt::Key_Left || event->key() == Qt::Key_Right ||
        event->key() == Qt::Key_Up || event->key() == Qt::Key_Down) &&
-      !selected_blocks_.empty()) {
+      (!selected_blocks_.empty() || !selected_annotations_.empty() ||
+       !selected_area_ids_.empty() || selected_area_id_ != 0)) {
     const double step =
         interaction_config_.keyboard_nudge_world_px *
         (shift ? interaction_config_.keyboard_nudge_shift_multiplier : 1.0);

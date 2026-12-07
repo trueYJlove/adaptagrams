@@ -41,6 +41,8 @@ bool CanvasEditCommand::mergeWith(const QUndoCommand* other) {
       !payload_.added_conns.empty() || !next_cmd->payload_.added_conns.empty() ||
       !payload_.dangling_signals.empty() ||
       !next_cmd->payload_.dangling_signals.empty() ||
+      payload_.before_annotations.empty() !=
+          next_cmd->payload_.before_annotations.empty() ||
       payload_.pin_block_id != 0 || next_cmd->payload_.pin_block_id != 0 ||
       payload_.after_rects.size() != next_cmd->payload_.after_rects.size()) {
     return false;
@@ -54,6 +56,9 @@ bool CanvasEditCommand::mergeWith(const QUndoCommand* other) {
   payload_.after_rects = next_cmd->payload_.after_rects;
   if (!next_cmd->payload_.after_routes.empty()) {
     payload_.after_routes = next_cmd->payload_.after_routes;
+  }
+  if (!next_cmd->payload_.after_annotations.empty()) {
+    payload_.after_annotations = next_cmd->payload_.after_annotations;
   }
   return true;
 }

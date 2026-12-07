@@ -178,13 +178,25 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     const QPointF w = ScreenToWorld(pos);
     const double dx = w.x() - drag_start_world_.x();
     const double dy = w.y() - drag_start_world_.y();
-    for (CanvasAnnotation& a : canvas_model_.annotations()) {
-      if (a.id == active_annotation_id_) {
-        a.rect = {annotation_drag_initial_rect_.l + dx,
-                  annotation_drag_initial_rect_.t + dy,
-                  annotation_drag_initial_rect_.r + dx,
-                  annotation_drag_initial_rect_.b + dy};
-        break;
+    if (!drag_initial_annotations_.empty()) {
+      for (CanvasAnnotation& a : canvas_model_.annotations()) {
+        for (const auto& init : drag_initial_annotations_) {
+          if (a.id == init.first) {
+            a.rect = {init.second.l + dx, init.second.t + dy,
+                      init.second.r + dx, init.second.b + dy};
+            break;
+          }
+        }
+      }
+    } else {
+      for (CanvasAnnotation& a : canvas_model_.annotations()) {
+        if (a.id == active_annotation_id_) {
+          a.rect = {annotation_drag_initial_rect_.l + dx,
+                    annotation_drag_initial_rect_.t + dy,
+                    annotation_drag_initial_rect_.r + dx,
+                    annotation_drag_initial_rect_.b + dy};
+          break;
+        }
       }
     }
     update();
@@ -508,8 +520,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       EditPayload dup_cmd;
       dup_cmd.kind = EditPayload::Kind::kAddItems;
 
-      selected_blocks_.clear();
-      highlighted_conns_.clear();
+      ClearAllSelectionSets();
       for (const auto& kv : drag_initial_rects_) {
         if (!view.all_blocks().count(kv.first)) continue;
         localroute::Block copy = view.block(kv.first);
@@ -631,6 +642,17 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       if (poll_ok && !async_timer_.isActive()) async_timer_.start();
     }
     SyncAttachedDanglingSignals();
+    if (!drag_initial_annotations_.empty()) {
+      for (CanvasAnnotation& a : canvas_model_.annotations()) {
+        for (const auto& init : drag_initial_annotations_) {
+          if (a.id == init.first) {
+            a.rect = {init.second.l + dx, init.second.t + dy,
+                      init.second.r + dx, init.second.b + dy};
+            break;
+          }
+        }
+      }
+    }
     RecordRouteSample(route_time_ms_);
     InvalidateMinimapCache(true);
     SyncActionBarOverlay();

@@ -257,7 +257,11 @@ ViewmarksGalleryWidget* CanvasWidget::OpenViewmarksGallery() {
 }
 
 bool CanvasWidget::GetSingleSelectedBlockId(localroute::Id* out_id) const {
-  if (selected_blocks_.size() != 1) return false;
+  if (selected_blocks_.size() != 1 || !highlighted_conns_.empty() ||
+      !selected_dangling_ids_.empty() || !selected_annotations_.empty() ||
+      !selected_area_ids_.empty() || selected_area_id_ != 0) {
+    return false;
+  }
   const localroute::Id bid = *selected_blocks_.begin();
   if (!ActiveView().all_blocks().count(bid)) return false;
   if (out_id) *out_id = bid;
@@ -265,7 +269,11 @@ bool CanvasWidget::GetSingleSelectedBlockId(localroute::Id* out_id) const {
 }
 
 bool CanvasWidget::GetSingleSelectedConnId(localroute::Id* out_id) const {
-  if (highlighted_conns_.size() != 1) return false;
+  if (highlighted_conns_.size() != 1 || !selected_blocks_.empty() ||
+      !selected_dangling_ids_.empty() || !selected_annotations_.empty() ||
+      !selected_area_ids_.empty() || selected_area_id_ != 0) {
+    return false;
+  }
   const localroute::Id cid = *highlighted_conns_.begin();
   if (!ActiveView().all_conns().count(cid)) return false;
   if (out_id) *out_id = cid;
@@ -635,8 +643,26 @@ void CanvasWidget::UpdateDiagram() {
   derived_type.reserve(all_conns.size());
   derived_domain.reserve(all_conns.size());
 
+  auto is_goto = [](const CanvasBlockState* vis) {
+    return vis &&
+           (vis->kind == BlockKind::kGoto || vis->shape == BlockShape::kGoto);
+  };
+  auto is_from = [](const CanvasBlockState* vis) {
+    return vis &&
+           (vis->kind == BlockKind::kFrom || vis->shape == BlockShape::kFrom);
+  };
+  auto is_auto_derived_type = [](SignalType t) {
+    return t == SignalType::kScalar || t == SignalType::kVirtualBus ||
+           t == SignalType::kPhysical;
+  };
+
   for (const auto& kv : all_conns) {
     const localroute::Conn& c = kv.second;
+    const CanvasSignalState* existing = canvas_model_.FindSignal(kv.first);
+    const SignalType prev_type =
+        existing ? existing->type : SignalType::kScalar;
+    const PhysicalDomain prev_domain =
+        existing ? existing->domain : PhysicalDomain::kNone;
     const PhysicalDomain da = EffectivePinDomain(c.src, c.sp);
     const PhysicalDomain db = EffectivePinDomain(c.dst, c.dp);
     if (da != PhysicalDomain::kNone && da == db) {
@@ -647,10 +673,16 @@ void CanvasWidget::UpdateDiagram() {
     const CanvasBlockState* src_vis = canvas_model_.FindBlock(c.src);
     if (src_vis && src_vis->kind == BlockKind::kBusCreator) {
       derived_type[kv.first] = SignalType::kVirtualBus;
-    } else {
+      derived_domain[kv.first] = PhysicalDomain::kNone;
+    } else if (is_auto_derived_type(prev_type)) {
       derived_type[kv.first] = SignalType::kScalar;
+      derived_domain[kv.first] = PhysicalDomain::kNone;
+    } else {
+      // Preserve explicit manual/preset non-scalar types such as kWide,
+      // kControl, kVariableSize, kNonvirtualBus, and kArrayBus.
+      derived_type[kv.first] = prev_type;
+      derived_domain[kv.first] = prev_domain;
     }
-    derived_domain[kv.first] = PhysicalDomain::kNone;
   }
 
   // Propagate virtual bus signals across paired Goto -> From tags.
@@ -663,7 +695,7 @@ void CanvasWidget::UpdateDiagram() {
     for (const auto& kv : all_conns) {
       if (derived_type[kv.first] != SignalType::kVirtualBus) continue;
       const CanvasBlockState* dst_vis = canvas_model_.FindBlock(kv.second.dst);
-      if (dst_vis && dst_vis->kind == BlockKind::kGoto) {
+      if (is_goto(dst_vis)) {
         const std::string tag = block_tag(dst_vis);
         if (!tag.empty()) bus_tags.insert(tag);
       }
@@ -671,12 +703,11 @@ void CanvasWidget::UpdateDiagram() {
     if (bus_tags.empty()) break;
     bool changed = false;
     for (const auto& kv : all_conns) {
-      if (derived_type[kv.first] == SignalType::kVirtualBus ||
-          derived_type[kv.first] == SignalType::kPhysical) {
+      if (derived_type[kv.first] != SignalType::kScalar) {
         continue;
       }
       const CanvasBlockState* src_vis = canvas_model_.FindBlock(kv.second.src);
-      if (src_vis && src_vis->kind == BlockKind::kFrom) {
+      if (is_from(src_vis)) {
         const std::string tag = block_tag(src_vis);
         if (!tag.empty() && bus_tags.count(tag) != 0) {
           derived_type[kv.first] = SignalType::kVirtualBus;

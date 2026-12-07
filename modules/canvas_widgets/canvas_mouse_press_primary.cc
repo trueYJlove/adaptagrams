@@ -250,6 +250,7 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
       }
     }
     CaptureInternalDragRoutes();
+    CaptureSelectedAnnotationsForDrag();
     UpdateViewportPriority();
     SetHintsMode(HintsMode::kMovement);
     SyncActionBarOverlay();
@@ -269,6 +270,7 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
       }
     }
     CaptureInternalDragRoutes();
+    CaptureSelectedAnnotationsForDrag();
     return;
   }
 
@@ -284,11 +286,14 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
       drag_seg_conn_id_ = vtx_cid;
       drag_vertex_index_ = vtx_idx;
       drag_kind_ = DragKind::kMoveVertex;
-      const bool had_selected_blocks = !selected_blocks_.empty();
-      selected_blocks_.clear();
-      highlighted_conns_.clear();
+      const bool had_other_sel = !selected_blocks_.empty() ||
+                                 !selected_dangling_ids_.empty() ||
+                                 !selected_annotations_.empty() ||
+                                 !selected_area_ids_.empty() ||
+                                 selected_area_id_ != 0;
+      ClearAllSelectionSets();
       highlighted_conns_.insert(vtx_cid);
-      if (had_selected_blocks) {
+      if (had_other_sel) {
         InvalidateMinimapCache(false);
         emit SelectionChanged();
       }
@@ -491,16 +496,34 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
             selected_annotations_.erase(ann_id);
           }
         } else if (!selected_annotations_.count(ann_id)) {
-          selected_blocks_.clear();
-          highlighted_conns_.clear();
-          selected_dangling_ids_.clear();
-          selected_area_ids_.clear();
-          selected_area_id_ = 0;
-          selected_annotations_.clear();
+          ClearAllSelectionSets();
           selected_annotations_.insert(ann_id);
+        }
+        if (!selected_blocks_.empty() &&
+            selected_annotations_.count(ann_id) != 0) {
+          active_annotation_id_ = ann_id;
+          annotation_drag_initial_rect_ = a.rect;
+          drag_initial_rects_.clear();
+          for (localroute::Id id : selected_blocks_) {
+            const auto bit = view.all_blocks().find(id);
+            if (bit != view.all_blocks().end()) {
+              drag_initial_rects_.emplace(id, bit->second.rect);
+            }
+          }
+          CaptureInternalDragRoutes();
+          CaptureSelectedAnnotationsForDrag();
+          drag_start_world_ = world_pos;
+          drag_kind_ = DragKind::kMoveBlocks;
+          UpdateViewportPriority();
+          SetHintsMode(HintsMode::kMovement);
+          SyncActionBarOverlay();
+          update();
+          emit SelectionChanged();
+          return;
         }
         active_annotation_id_ = ann_id;
         annotation_drag_initial_rect_ = a.rect;
+        CaptureSelectedAnnotationsForDrag();
         drag_start_world_ = world_pos;
         drag_kind_ = DragKind::kMoveAnnotation;
         SyncActionBarOverlay();
@@ -557,9 +580,8 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
           }
         }
         if (!area_drag_duplicate_) {
-          selected_blocks_.clear();
-          highlighted_conns_.clear();
-          selected_dangling_ids_.clear();
+          ClearAllSelectionSets();
+          selected_area_id_ = area_id;
         }
         SyncActionBarOverlay();
         update();
