@@ -2172,7 +2172,8 @@ void AlignLocalPinCorridors(
       if (!FiniteRect(lpad)) {
         continue;
       }
-      while (grid_boxes.count(next_sentinel_id)) {
+      while (grid_boxes.count(next_sentinel_id) ||
+             final_rects->count(next_sentinel_id)) {
         ++next_sentinel_id;
       }
       const Id sid = next_sentinel_id++;

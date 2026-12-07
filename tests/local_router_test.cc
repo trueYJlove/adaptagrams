@@ -13102,6 +13102,36 @@ void TestElectricalTwoPinSameSideStaggerNoCollinearOverlap() {
         ComputeElectricalLayout(net_blocks, net_conns, net_hints, cfg, net_eh);
     CHECK(net_res.fallback_route_conns.empty());
     CHECK(net_res.layered_routes.size() == 2);
+    const auto& r0 = net_res.layered_routes[0].second;
+    const auto& r1 = net_res.layered_routes[1].second;
+    bool found_shared_collinear = false;
+    for (std::size_t i = 1; i < r0.size() && !found_shared_collinear; ++i) {
+      const bool h0 = std::abs(r0[i - 1].y - r0[i].y) <= 1e-6;
+      const bool v0 = std::abs(r0[i - 1].x - r0[i].x) <= 1e-6;
+      for (std::size_t j = 1; j < r1.size(); ++j) {
+        const bool h1 = std::abs(r1[j - 1].y - r1[j].y) <= 1e-6;
+        const bool v1 = std::abs(r1[j - 1].x - r1[j].x) <= 1e-6;
+        if (h0 && h1 && std::abs(r0[i - 1].y - r1[j - 1].y) <= 0.5 &&
+            std::min(std::max(r0[i - 1].x, r0[i].x),
+                     std::max(r1[j - 1].x, r1[j].x)) -
+                    std::max(std::min(r0[i - 1].x, r0[i].x),
+                             std::min(r1[j - 1].x, r1[j].x)) >
+                1e-3) {
+          found_shared_collinear = true;
+          break;
+        }
+        if (v0 && v1 && std::abs(r0[i - 1].x - r1[j - 1].x) <= 0.5 &&
+            std::min(std::max(r0[i - 1].y, r0[i].y),
+                     std::max(r1[j - 1].y, r1[j].y)) -
+                    std::max(std::min(r0[i - 1].y, r0[i].y),
+                             std::min(r1[j - 1].y, r1[j].y)) >
+                1e-3) {
+          found_shared_collinear = true;
+          break;
+        }
+      }
+    }
+    CHECK(found_shared_collinear);
   }
 }
 

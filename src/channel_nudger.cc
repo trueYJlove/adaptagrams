@@ -1201,12 +1201,9 @@ void PlanClusterTrackEdits(
 void ValidateAndResolveClusterRoutes(
     const Config& cfg, Axis axis,
     const std::unordered_map<Id, Conn>& conns,
-    const std::unordered_map<Id, std::uint64_t>& net_ids,
     const std::unordered_set<Id>& mutable_set,
     const std::vector<MiddleSegment>& band_segs, std::size_t c_start,
-    std::size_t c_end, std::size_t all_groups_count,
-    const std::vector<TrackAnchor>& cluster_fixed_anchors,
-    const std::vector<PlannedTrackEdit>& edits_src,
+    std::size_t c_end, std::vector<PlannedTrackEdit> sorted_edits,
     bool balanced_crossing_detected, const std::vector<Id>& stuck_conns,
     int attempt, int max_attempts, std::unordered_map<Id, Route>* routes,
     const std::function<bool(const Conn&, std::vector<Point>*, double)>&
@@ -1218,13 +1215,12 @@ void ValidateAndResolveClusterRoutes(
     std::unordered_set<Id>* rejected_conns,
     std::vector<PlannedTrackRoute>* final_accepted_out, bool* done_out) {
   *done_out = false;
-  if (edits_src.empty()) {
+  if (sorted_edits.empty()) {
     final_accepted_out->clear();
     *done_out = true;
     return;
   }
 
-  std::vector<PlannedTrackEdit> sorted_edits = edits_src;
   std::sort(sorted_edits.begin(), sorted_edits.end(),
             [](const PlannedTrackEdit& a, const PlannedTrackEdit& b) {
               return std::tie(a.seg->conn_id, a.seg->seg_idx) <
@@ -1364,9 +1360,6 @@ void ValidateAndResolveClusterRoutes(
     *final_accepted_out = std::move(round_accepted);
     *done_out = true;
   }
-  (void)all_groups_count;
-  (void)cluster_fixed_anchors;
-  (void)net_ids;
 }
 
 void NudgeAxis(const Config& cfg, const SpatialGridIndex& index,
@@ -1630,10 +1623,9 @@ void NudgeAxis(const Config& cfg, const SpatialGridIndex& index,
 
         bool done = false;
         ValidateAndResolveClusterRoutes(
-            cfg, axis, conns, net_ids, mutable_set, band_segs, c_start, c_end,
-            all_groups.size(), cluster_fixed_anchors, edits_src,
-            balanced_crossing_detected, stuck_conns, attempt,
-            kMaxClusterAttempts, routes, validate_fn, validate_seg_fn,
+            cfg, axis, conns, mutable_set, band_segs, c_start, c_end,
+            std::move(edits_src), balanced_crossing_detected, stuck_conns,
+            attempt, kMaxClusterAttempts, routes, validate_fn, validate_seg_fn,
             reject_new_crossings, &rejected_conns, &final_accepted, &done);
         if (done) {
           break;
