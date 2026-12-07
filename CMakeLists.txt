@@ -176,6 +176,8 @@ if(LOCALROUTE_BUILD_TESTS)
         BusbarSldMode2IsolationBarrierAndMode3VoltageTiering
         Mode3GeneralTopologiesDigCola
         TrackBChainContractionAndHubPortReassign
+        ElectricalTrackBSubstationChainAndPinCollinearSnap
+        ElectricalTwoPinSameSideStaggerNoCollinearOverlap
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

@@ -17,6 +17,7 @@
 #include "electrical_layout_internal.h"
 #include "electrical_placement_solvers.h"
 #include "geometry_utils.h"
+#include "localroute/spatial_grid_index.h"
 
 namespace localroute {
 namespace {
@@ -209,7 +210,7 @@ void ReassignHubPhysicalPorts(
     auto bit = working_blocks->find(bid);
     auto rit = final_rects.find(bid);
     if (bit == working_blocks->end() || rit == final_rects.end() ||
-        bit->second.pins.size() < 3) {
+        bit->second.pins.empty()) {
       continue;
     }
     const Rect& self_r = rit->second;
@@ -991,6 +992,316 @@ bool TryPlaceLadderTrackA(
   return true;
 }
 
+struct ContractedChain {
+  std::size_t hub_u = 0;
+  std::size_t hub_v = 0;
+  std::vector<std::size_t> nodes;  // ordered from hub_u -> hub_v
+};
+
+struct TrackBContractionState {
+  bool use_contraction = false;
+  std::vector<bool> is_chain_node;
+  std::vector<std::size_t> active_nodes;
+  std::vector<std::vector<std::size_t>> active_adj;
+  std::map<std::pair<std::size_t, std::size_t>, std::vector<ContractedChain>>
+      bundles;
+  std::vector<std::size_t> hub_wire_deg;
+  std::vector<double> max_incident_chain_span;
+  double ideal_len = 0.0;
+};
+
+TrackBContractionState BuildTrackBChainContraction(
+    std::size_t n, const std::vector<Id>& movable_ids,
+    const std::unordered_map<Id, Block>& blocks,
+    const std::unordered_map<Id, Conn>& conns,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, std::size_t>& id_to_idx,
+    const std::unordered_set<Id>& rail_conn_ids,
+    const std::vector<std::vector<std::size_t>>& adj,
+    const LayoutConfig& cfg) {
+  auto get_hint = [&](Id bid) -> BlockLayoutHint {
+    const auto it = hints.find(bid);
+    return (it != hints.end()) ? it->second : BlockLayoutHint{};
+  };
+
+  TrackBContractionState st;
+  std::vector<std::size_t> inc_conn_cnt(n, 0);
+  std::vector<bool> has_rail_conn(n, false);
+  for (const auto& kv : conns) {
+    const Conn& c = kv.second;
+    const bool is_rail = rail_conn_ids.count(kv.first) > 0;
+    const auto ita = id_to_idx.find(c.src);
+    if (ita != id_to_idx.end()) {
+      ++inc_conn_cnt[ita->second];
+      if (is_rail) has_rail_conn[ita->second] = true;
+    }
+    const auto itb = id_to_idx.find(c.dst);
+    if (itb != id_to_idx.end()) {
+      ++inc_conn_cnt[itb->second];
+      if (is_rail) has_rail_conn[itb->second] = true;
+    }
+  }
+
+  // Only allow compact/slender 2-port devices (not large substation boxes)
+  // to contract into branch chains so 2-pin substations remain hubs.
+  st.is_chain_node.assign(n, false);
+  for (std::size_t i = 0; i < n; ++i) {
+    const Id bid = movable_ids[i];
+    const BlockLayoutHint h = get_hint(bid);
+    const Rect& r = blocks.at(bid).rect;
+    const double rw =
+        std::max(1.0, std::isfinite(r.r - r.l) ? (r.r - r.l) : 1.0);
+    const double rh =
+        std::max(1.0, std::isfinite(r.b - r.t) ? (r.b - r.t) : 1.0);
+    const bool is_compact_two_port = (std::min(rw, rh) < 64.0);
+    if (adj[i].size() == 2 && inc_conn_cnt[i] <= 2 && !has_rail_conn[i] &&
+        blocks.at(bid).pins.size() <= 2 && is_compact_two_port && !h.locked &&
+        !h.is_busbar && !h.allow_port_side_reassign &&
+        h.electrical_role != ElectricalRole::kSource &&
+        h.electrical_role != ElectricalRole::kGroundRef &&
+        h.electrical_role != ElectricalRole::kPowerRail) {
+      st.is_chain_node[i] = true;
+    }
+  }
+
+  std::vector<ContractedChain> chains;
+  std::vector<bool> chain_visited(n, false);
+  for (std::size_t hu = 0; hu < n; ++hu) {
+    if (st.is_chain_node[hu]) continue;
+    for (std::size_t first_v : adj[hu]) {
+      if (!st.is_chain_node[first_v] || chain_visited[first_v]) continue;
+      std::vector<std::size_t> path;
+      std::size_t prev = hu;
+      std::size_t cur = first_v;
+      bool valid_chain = true;
+      while (cur < n && st.is_chain_node[cur]) {
+        if (chain_visited[cur]) {
+          valid_chain = false;
+          break;
+        }
+        chain_visited[cur] = true;
+        path.push_back(cur);
+        const auto& nb = adj[cur];
+        if (nb.size() != 2) {
+          valid_chain = false;
+          break;
+        }
+        const std::size_t nxt = (nb[0] == prev) ? nb[1] : nb[0];
+        prev = cur;
+        cur = nxt;
+      }
+      if (!valid_chain || cur == hu || st.is_chain_node[cur] || path.empty()) {
+        for (std::size_t cn : path) {
+          st.is_chain_node[cn] = false;
+        }
+        continue;
+      }
+      std::size_t a_hub = hu;
+      std::size_t b_hub = cur;
+      if (a_hub > b_hub) {
+        std::swap(a_hub, b_hub);
+        std::reverse(path.begin(), path.end());
+      }
+      chains.push_back({a_hub, b_hub, std::move(path)});
+    }
+  }
+  for (std::size_t i = 0; i < n; ++i) {
+    if (st.is_chain_node[i] && !chain_visited[i]) {
+      st.is_chain_node[i] = false;
+    }
+  }
+
+  std::size_t non_chain_cnt = 0;
+  for (std::size_t i = 0; i < n; ++i) {
+    if (!st.is_chain_node[i]) ++non_chain_cnt;
+  }
+  st.use_contraction = (non_chain_cnt >= 4 && chains.size() >= 8);
+  if (!st.use_contraction) {
+    std::fill(st.is_chain_node.begin(), st.is_chain_node.end(), false);
+    chains.clear();
+  }
+
+  st.active_nodes.reserve(st.use_contraction ? non_chain_cnt : n);
+  st.active_adj.resize(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    if (!st.is_chain_node[i]) {
+      st.active_nodes.push_back(i);
+      for (std::size_t v : adj[i]) {
+        if (!st.is_chain_node[v]) {
+          st.active_adj[i].push_back(v);
+        }
+      }
+    }
+  }
+
+  st.hub_wire_deg.assign(n, 0);
+  st.max_incident_chain_span.assign(n, 0.0);
+  double chain_span_sum = 0.0;
+  if (st.use_contraction) {
+    for (std::size_t u : st.active_nodes) {
+      st.hub_wire_deg[u] = inc_conn_cnt[u];
+    }
+    for (ContractedChain& ch : chains) {
+      st.active_adj[ch.hub_u].push_back(ch.hub_v);
+      st.active_adj[ch.hub_v].push_back(ch.hub_u);
+      double cspan = 0.0;
+      for (std::size_t cn : ch.nodes) {
+        const Rect& r = blocks.at(movable_ids[cn]).rect;
+        const double rw =
+            std::max(1.0, std::isfinite(r.r - r.l) ? (r.r - r.l) : 1.0);
+        const double rh =
+            std::max(1.0, std::isfinite(r.b - r.t) ? (r.b - r.t) : 1.0);
+        cspan += std::max(rw, rh);
+      }
+      chain_span_sum += cspan;
+      st.max_incident_chain_span[ch.hub_u] =
+          std::max(st.max_incident_chain_span[ch.hub_u], cspan);
+      st.max_incident_chain_span[ch.hub_v] =
+          std::max(st.max_incident_chain_span[ch.hub_v], cspan);
+      st.bundles[{ch.hub_u, ch.hub_v}].push_back(std::move(ch));
+    }
+    for (auto& bkv : st.bundles) {
+      std::sort(bkv.second.begin(), bkv.second.end(),
+                [](const ContractedChain& a, const ContractedChain& b) {
+                  return a.nodes.front() < b.nodes.front();
+                });
+    }
+  }
+  for (std::size_t u : st.active_nodes) {
+    std::sort(st.active_adj[u].begin(), st.active_adj[u].end());
+    st.active_adj[u].erase(
+        std::unique(st.active_adj[u].begin(), st.active_adj[u].end()),
+        st.active_adj[u].end());
+  }
+
+  double span_sum = 0.0;
+  for (std::size_t u : st.active_nodes) {
+    const Rect& r = blocks.at(movable_ids[u]).rect;
+    const double rw =
+        std::max(1.0, std::isfinite(r.r - r.l) ? (r.r - r.l) : 1.0);
+    const double rh =
+        std::max(1.0, std::isfinite(r.b - r.t) ? (r.b - r.t) : 1.0);
+    span_sum += std::max(rw, rh);
+  }
+  const double avg_span =
+      span_sum /
+      static_cast<double>(std::max<std::size_t>(1, st.active_nodes.size()));
+  const double obs_buf = std::max(0.0, cfg.obstacle_buffer);
+  st.ideal_len = avg_span + std::max(cfg.base_col_gap, 2.0 * obs_buf + 28.0);
+  if (st.use_contraction && !st.bundles.empty()) {
+    const double avg_chain_span =
+        chain_span_sum /
+        static_cast<double>(std::max<std::size_t>(1, chains.size()));
+    const double avg_mult =
+        static_cast<double>(chains.size()) /
+        static_cast<double>(std::max<std::size_t>(1, st.bundles.size()));
+    const double corridor_gap =
+        std::max(cfg.base_col_gap, 2.0 * obs_buf + 48.0);
+    st.ideal_len = avg_span + avg_chain_span + 2.0 * corridor_gap +
+                   16.0 * std::max(0.0, avg_mult - 1.0);
+  }
+  return st;
+}
+
+void ExpandTrackBContractedChains(
+    std::size_t n, const TrackBContractionState& st,
+    const std::vector<Id>& movable_ids,
+    const std::unordered_map<Id, Block>& blocks,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, std::size_t>& id_to_idx,
+    const LayoutConfig& cfg, std::vector<std::pair<Id, Rect>>* placed) {
+  if (!st.use_contraction || !placed) {
+    return;
+  }
+  auto get_hint = [&](Id bid) -> BlockLayoutHint {
+    const auto it = hints.find(bid);
+    return (it != hints.end()) ? it->second : BlockLayoutHint{};
+  };
+
+  std::unordered_map<Id, BlockLayoutHint> hub_hints;
+  hub_hints.reserve(st.active_nodes.size());
+  for (std::size_t u : st.active_nodes) {
+    const Id bid = movable_ids[u];
+    BlockLayoutHint hh = get_hint(bid);
+    const double c_pad =
+        std::clamp(26.0 + 3.0 * static_cast<double>(st.hub_wire_deg[u]) +
+                       0.35 * st.max_incident_chain_span[u],
+                   32.0, 115.0);
+    hh.label_left_pad = std::max(hh.label_left_pad, c_pad);
+    hh.label_right_pad = std::max(hh.label_right_pad, c_pad);
+    hh.label_top_pad = std::max(hh.label_top_pad, c_pad);
+    hh.label_bottom_pad = std::max(hh.label_bottom_pad, c_pad);
+    hub_hints.emplace(bid, std::move(hh));
+  }
+  RemoveOverlapsVpsc2D(placed, hub_hints, cfg);
+
+  std::vector<double> hub_cx(n, 0.0);
+  std::vector<double> hub_cy(n, 0.0);
+  for (const auto& kv : *placed) {
+    const auto it = id_to_idx.find(kv.first);
+    if (it != id_to_idx.end()) {
+      const Rect& r = kv.second;
+      hub_cx[it->second] = r.l + 0.5 * (r.r - r.l);
+      hub_cy[it->second] = r.t + 0.5 * (r.b - r.t);
+    }
+  }
+  for (const auto& bkv : st.bundles) {
+    const std::size_t hu = bkv.first.first;
+    const std::size_t hv = bkv.first.second;
+    const auto& bchains = bkv.second;
+    const double dx = hub_cx[hv] - hub_cx[hu];
+    const double dy = hub_cy[hv] - hub_cy[hu];
+    const double dist = std::hypot(dx, dy);
+    double tx = 1.0;
+    double ty = 0.0;
+    if (dist > 1e-6 && std::isfinite(dist)) {
+      tx = dx / dist;
+      ty = dy / dist;
+    }
+    const double nx = -ty;
+    const double ny = tx;
+    double max_cross_thick = 44.0;
+    for (const ContractedChain& ch : bchains) {
+      for (std::size_t cn : ch.nodes) {
+        const Rect& orig = blocks.at(movable_ids[cn]).rect;
+        const double rw =
+            std::max(1.0, std::isfinite(orig.r - orig.l) ? (orig.r - orig.l) : 1.0);
+        const double rh =
+            std::max(1.0, std::isfinite(orig.b - orig.t) ? (orig.b - orig.t) : 1.0);
+        max_cross_thick = std::max(max_cross_thick, std::min(rw, rh) + 26.0);
+      }
+    }
+    const std::size_t c_cnt = bchains.size();
+    for (std::size_t r = 0; r < c_cnt; ++r) {
+      const double lat =
+          (static_cast<double>(r) - 0.5 * static_cast<double>(c_cnt - 1)) *
+          max_cross_thick;
+      const auto& cnodes = bchains[r].nodes;
+      const std::size_t k_cnt = cnodes.size();
+      for (std::size_t j = 0; j < k_cnt; ++j) {
+        const std::size_t cn = cnodes[j];
+        const Id bid = movable_ids[cn];
+        const Rect& orig = blocks.at(bid).rect;
+        const double rw =
+            std::max(1.0, std::isfinite(orig.r - orig.l) ? (orig.r - orig.l) : 1.0);
+        const double rh =
+            std::max(1.0, std::isfinite(orig.b - orig.t) ? (orig.b - orig.t) : 1.0);
+        const double t =
+            static_cast<double>(j + 1u) / static_cast<double>(k_cnt + 1u);
+        const double cx_p = hub_cx[hu] + t * dx + lat * nx;
+        const double cy_p = hub_cy[hu] + t * dy + lat * ny;
+        const double nl = SnapVal(cx_p - 0.5 * rw, cfg.grid_snap);
+        const double nt = SnapVal(cy_p - 0.5 * rh, cfg.grid_snap);
+        if (std::isfinite(nl) && std::isfinite(nt)) {
+          placed->emplace_back(bid, Rect{nl, nt, nl + rw, nt + rh});
+        } else {
+          placed->emplace_back(bid, Rect{0.0, 0.0, rw, rh});
+        }
+      }
+    }
+  }
+}
+
 // Track B: Sparse Pivot Stress + Electrical-Only DC Potential Y Soft Anchoring
 // + 2D VPSC Overlap Removal.
 void PlaceSparsePivotStressTrackB(
@@ -1105,179 +1416,13 @@ void PlaceSparsePivotStressTrackB(
     }
   }
 
-  // Identify contractible degree-2 branch chains between distinct hub nodes
-  // (pure graph topology: e.g. transmission lines / transformers / series
-  // 2-port devices connecting substations or junctions).
-  struct ContractedChain {
-    std::size_t hub_u = 0;
-    std::size_t hub_v = 0;
-    std::vector<std::size_t> nodes;  // ordered from hub_u -> hub_v
-  };
-  std::vector<std::size_t> inc_conn_cnt(n, 0);
-  std::vector<bool> has_rail_conn(n, false);
-  for (const auto& kv : conns) {
-    const Conn& c = kv.second;
-    const bool is_rail = rail_conn_ids.count(kv.first) > 0;
-    const auto ita = id_to_idx.find(c.src);
-    if (ita != id_to_idx.end()) {
-      ++inc_conn_cnt[ita->second];
-      if (is_rail) has_rail_conn[ita->second] = true;
-    }
-    const auto itb = id_to_idx.find(c.dst);
-    if (itb != id_to_idx.end()) {
-      ++inc_conn_cnt[itb->second];
-      if (is_rail) has_rail_conn[itb->second] = true;
-    }
-  }
-
-  std::vector<bool> is_chain_node(n, false);
-  for (std::size_t i = 0; i < n; ++i) {
-    const BlockLayoutHint h = get_hint(movable_ids[i]);
-    if (adj[i].size() == 2 && inc_conn_cnt[i] <= 2 && !has_rail_conn[i] &&
-        blocks.at(movable_ids[i]).pins.size() <= 2 && !h.locked &&
-        !h.is_busbar && !h.allow_port_side_reassign &&
-        h.electrical_role != ElectricalRole::kSource &&
-        h.electrical_role != ElectricalRole::kGroundRef &&
-        h.electrical_role != ElectricalRole::kPowerRail) {
-      is_chain_node[i] = true;
-    }
-  }
-
-  std::vector<ContractedChain> chains;
-  std::vector<bool> chain_visited(n, false);
-  for (std::size_t hu = 0; hu < n; ++hu) {
-    if (is_chain_node[hu]) continue;
-    for (std::size_t first_v : adj[hu]) {
-      if (!is_chain_node[first_v] || chain_visited[first_v]) continue;
-      std::vector<std::size_t> path;
-      std::size_t prev = hu;
-      std::size_t cur = first_v;
-      bool valid_chain = true;
-      while (cur < n && is_chain_node[cur]) {
-        if (chain_visited[cur]) {
-          valid_chain = false;
-          break;
-        }
-        chain_visited[cur] = true;
-        path.push_back(cur);
-        const auto& nb = adj[cur];
-        if (nb.size() != 2) {
-          valid_chain = false;
-          break;
-        }
-        const std::size_t nxt = (nb[0] == prev) ? nb[1] : nb[0];
-        prev = cur;
-        cur = nxt;
-      }
-      if (!valid_chain || cur == hu || is_chain_node[cur] || path.empty()) {
-        for (std::size_t cn : path) {
-          is_chain_node[cn] = false;
-        }
-        continue;
-      }
-      std::size_t a_hub = hu;
-      std::size_t b_hub = cur;
-      if (a_hub > b_hub) {
-        std::swap(a_hub, b_hub);
-        std::reverse(path.begin(), path.end());
-      }
-      chains.push_back({a_hub, b_hub, std::move(path)});
-    }
-  }
-  for (std::size_t i = 0; i < n; ++i) {
-    if (is_chain_node[i] && !chain_visited[i]) {
-      is_chain_node[i] = false;  // Isolated pure cycle of chain nodes.
-    }
-  }
-
-  std::size_t non_chain_cnt = 0;
-  for (std::size_t i = 0; i < n; ++i) {
-    if (!is_chain_node[i]) ++non_chain_cnt;
-  }
-  const bool use_contraction = (non_chain_cnt >= 4 && chains.size() >= 8);
-  if (!use_contraction) {
-    std::fill(is_chain_node.begin(), is_chain_node.end(), false);
-    chains.clear();
-  }
-
-  std::vector<std::size_t> active_nodes;
-  active_nodes.reserve(use_contraction ? non_chain_cnt : n);
-  std::vector<std::vector<std::size_t>> active_adj(n);
-  for (std::size_t i = 0; i < n; ++i) {
-    if (!is_chain_node[i]) {
-      active_nodes.push_back(i);
-      for (std::size_t v : adj[i]) {
-        if (!is_chain_node[v]) {
-          active_adj[i].push_back(v);
-        }
-      }
-    }
-  }
-
-  using BundleKey = std::pair<std::size_t, std::size_t>;
-  std::map<BundleKey, std::vector<ContractedChain>> bundles;
-  std::vector<std::size_t> hub_wire_deg(n, 0);
-  std::vector<double> max_incident_chain_span(n, 0.0);
-  double chain_span_sum = 0.0;
-
-  if (use_contraction) {
-    for (std::size_t u : active_nodes) {
-      hub_wire_deg[u] = inc_conn_cnt[u];
-    }
-    for (ContractedChain& ch : chains) {
-      active_adj[ch.hub_u].push_back(ch.hub_v);
-      active_adj[ch.hub_v].push_back(ch.hub_u);
-      double cspan = 0.0;
-      for (std::size_t cn : ch.nodes) {
-        const Rect& r = blocks.at(movable_ids[cn]).rect;
-        const double rw = std::max(1.0, std::isfinite(r.r - r.l) ? (r.r - r.l) : 1.0);
-        const double rh = std::max(1.0, std::isfinite(r.b - r.t) ? (r.b - r.t) : 1.0);
-        cspan += std::max(rw, rh);
-      }
-      chain_span_sum += cspan;
-      max_incident_chain_span[ch.hub_u] =
-          std::max(max_incident_chain_span[ch.hub_u], cspan);
-      max_incident_chain_span[ch.hub_v] =
-          std::max(max_incident_chain_span[ch.hub_v], cspan);
-      bundles[{ch.hub_u, ch.hub_v}].push_back(std::move(ch));
-    }
-    for (auto& bkv : bundles) {
-      std::sort(bkv.second.begin(), bkv.second.end(),
-                [](const ContractedChain& a, const ContractedChain& b) {
-                  return a.nodes.front() < b.nodes.front();
-                });
-    }
-  }
-  for (std::size_t u : active_nodes) {
-    std::sort(active_adj[u].begin(), active_adj[u].end());
-    active_adj[u].erase(std::unique(active_adj[u].begin(), active_adj[u].end()),
-                        active_adj[u].end());
-  }
-
-  double span_sum = 0.0;
-  for (std::size_t u : active_nodes) {
-    const Rect& r = blocks.at(movable_ids[u]).rect;
-    const double rw = std::max(1.0, std::isfinite(r.r - r.l) ? (r.r - r.l) : 1.0);
-    const double rh = std::max(1.0, std::isfinite(r.b - r.t) ? (r.b - r.t) : 1.0);
-    span_sum += std::max(rw, rh);
-  }
-  const double avg_span =
-      span_sum / static_cast<double>(std::max<std::size_t>(1, active_nodes.size()));
-  const double obs_buf = std::max(0.0, cfg.obstacle_buffer);
-  double ideal_len =
-      avg_span + std::max(cfg.base_col_gap, 2.0 * obs_buf + 28.0);
-  if (use_contraction && !bundles.empty()) {
-    const double avg_chain_span =
-        chain_span_sum /
-        static_cast<double>(std::max<std::size_t>(1, chains.size()));
-    const double avg_mult =
-        static_cast<double>(chains.size()) /
-        static_cast<double>(std::max<std::size_t>(1, bundles.size()));
-    const double corridor_gap =
-        std::max(cfg.base_col_gap, 2.0 * obs_buf + 48.0);
-    ideal_len = avg_span + avg_chain_span + 2.0 * corridor_gap +
-                16.0 * std::max(0.0, avg_mult - 1.0);
-  }
+  const TrackBContractionState cstate =
+      BuildTrackBChainContraction(n, movable_ids, blocks, conns, hints,
+                                  id_to_idx, rail_conn_ids, adj, cfg);
+  const bool use_contraction = cstate.use_contraction;
+  const auto& active_nodes = cstate.active_nodes;
+  const auto& active_adj = cstate.active_adj;
+  const double ideal_len = cstate.ideal_len;
 
   std::vector<double> pos_x(n, 0.0);
   std::vector<double> pos_y(n, 0.0);
@@ -1767,90 +1912,8 @@ void PlaceSparsePivotStressTrackB(
     }
   }
 
-  if (use_contraction) {
-    // 4a. Separate hubs first with degree- and chain-aware corridor padding so
-    // parallel multi-circuit branches have ample breathing room.
-    std::unordered_map<Id, BlockLayoutHint> hub_hints;
-    hub_hints.reserve(active_nodes.size());
-    for (std::size_t u : active_nodes) {
-      const Id bid = movable_ids[u];
-      BlockLayoutHint hh = get_hint(bid);
-      const double c_pad = std::clamp(
-          26.0 + 3.0 * static_cast<double>(hub_wire_deg[u]) +
-              0.35 * max_incident_chain_span[u],
-          32.0, 115.0);
-      hh.label_left_pad = std::max(hh.label_left_pad, c_pad);
-      hh.label_right_pad = std::max(hh.label_right_pad, c_pad);
-      hh.label_top_pad = std::max(hh.label_top_pad, c_pad);
-      hh.label_bottom_pad = std::max(hh.label_bottom_pad, c_pad);
-      hub_hints.emplace(bid, std::move(hh));
-    }
-    RemoveOverlapsVpsc2D(&placed, hub_hints, cfg);
-
-    // 4b. Expand contracted degree-2 single & parallel multi-circuit chains
-    // evenly along each hub-to-hub corridor normal, then run final 2D VPSC.
-    std::vector<double> hub_cx(n, 0.0);
-    std::vector<double> hub_cy(n, 0.0);
-    for (const auto& kv : placed) {
-      const auto it = id_to_idx.find(kv.first);
-      if (it != id_to_idx.end()) {
-        const Rect& r = kv.second;
-        hub_cx[it->second] = r.l + 0.5 * (r.r - r.l);
-        hub_cy[it->second] = r.t + 0.5 * (r.b - r.t);
-      }
-    }
-    for (const auto& bkv : bundles) {
-      const std::size_t hu = bkv.first.first;
-      const std::size_t hv = bkv.first.second;
-      const auto& bchains = bkv.second;
-      const double dx = hub_cx[hv] - hub_cx[hu];
-      const double dy = hub_cy[hv] - hub_cy[hu];
-      const double dist = std::hypot(dx, dy);
-      double tx = 1.0;
-      double ty = 0.0;
-      if (dist > 1e-6 && std::isfinite(dist)) {
-        tx = dx / dist;
-        ty = dy / dist;
-      }
-      const double nx = -ty;
-      const double ny = tx;
-      double max_cross_thick = 44.0;
-      for (const ContractedChain& ch : bchains) {
-        for (std::size_t cn : ch.nodes) {
-          const Rect& orig = blocks.at(movable_ids[cn]).rect;
-          const double rw = std::max(1.0, std::isfinite(orig.r - orig.l) ? (orig.r - orig.l) : 1.0);
-          const double rh = std::max(1.0, std::isfinite(orig.b - orig.t) ? (orig.b - orig.t) : 1.0);
-          max_cross_thick = std::max(max_cross_thick, std::min(rw, rh) + 26.0);
-        }
-      }
-      const std::size_t c_cnt = bchains.size();
-      for (std::size_t r = 0; r < c_cnt; ++r) {
-        const double lat =
-            (static_cast<double>(r) - 0.5 * static_cast<double>(c_cnt - 1)) *
-            max_cross_thick;
-        const auto& cnodes = bchains[r].nodes;
-        const std::size_t k_cnt = cnodes.size();
-        for (std::size_t j = 0; j < k_cnt; ++j) {
-          const std::size_t cn = cnodes[j];
-          const Id bid = movable_ids[cn];
-          const Rect& orig = blocks.at(bid).rect;
-          const double rw = std::max(1.0, std::isfinite(orig.r - orig.l) ? (orig.r - orig.l) : 1.0);
-          const double rh = std::max(1.0, std::isfinite(orig.b - orig.t) ? (orig.b - orig.t) : 1.0);
-          const double t =
-              static_cast<double>(j + 1u) / static_cast<double>(k_cnt + 1u);
-          const double cx_p = hub_cx[hu] + t * dx + lat * nx;
-          const double cy_p = hub_cy[hu] + t * dy + lat * ny;
-          const double nl = SnapVal(cx_p - 0.5 * rw, cfg.grid_snap);
-          const double nt = SnapVal(cy_p - 0.5 * rh, cfg.grid_snap);
-          if (std::isfinite(nl) && std::isfinite(nt)) {
-            placed.emplace_back(bid, Rect{nl, nt, nl + rw, nt + rh});
-          } else {
-            placed.emplace_back(bid, Rect{0.0, 0.0, rw, rh});
-          }
-        }
-      }
-    }
-  }
+  ExpandTrackBContractedChains(n, cstate, movable_ids, blocks, hints, id_to_idx,
+                               cfg, &placed);
 
   RemoveOverlapsVpsc2D(&placed, hints, cfg);
 
@@ -1913,8 +1976,8 @@ void OptimizePhysicalOrientations(
   eligible.reserve(movable_ids.size());
   for (Id bid : movable_ids) {
     const BlockLayoutHint h = get_hint(bid);
-    if (!h.locked && !h.orientation_locked && h.is_physical &&
-        h.allowed_orientations_mask != 0) {
+    if (!h.locked && !h.orientation_locked && !h.allow_port_side_reassign &&
+        h.is_physical && h.allowed_orientations_mask != 0) {
       eligible.push_back(bid);
     }
   }
@@ -2062,7 +2125,8 @@ void OptimizePhysicalOrientations(
     }
   }
   if (any_aspect_changed) {
-    RemoveOverlapsVpsc2D(placed_blocks, hints, cfg);
+    RemoveOverlapsVpsc2D(placed_blocks, hints, cfg,
+                         /*preserve_unmoved_axes=*/true);
     if (!locked_rects.empty()) {
       (void)ResolvePartialLayoutAgainstFixedObstacles(placed_blocks, nullptr,
                                                       locked_rects, cfg);
@@ -2084,6 +2148,577 @@ void OptimizePhysicalOrientations(
       }
       result->block_updated_pins.emplace_back(bid, working_blocks->at(bid).pins);
     }
+  }
+}
+
+void AlignLocalPinCorridors(
+    const std::vector<Id>& movable_ids,
+    const std::unordered_map<Id, Block>& working_blocks,
+    const std::unordered_map<Id, Conn>& conns,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::vector<EquipotentialNet>& nets, const LayoutConfig& cfg,
+    const std::vector<Rect>& locked_rects,
+    std::unordered_map<Id, Rect>* final_rects,
+    std::vector<std::pair<Id, Rect>>* placed_blocks) {
+  if (!final_rects || !placed_blocks || movable_ids.empty()) {
+    return;
+  }
+
+  auto get_hint = [&](Id bid) -> BlockLayoutHint {
+    const auto it = hints.find(bid);
+    return (it != hints.end()) ? it->second : BlockLayoutHint{};
+  };
+
+  const double obs_buf = std::max(0.0, cfg.obstacle_buffer);
+  const double stub_dist =
+      std::max({cfg.corridor_end_clearance, obs_buf + 4.0,
+                cfg.grid_snap > 0.0 ? cfg.grid_snap : 5.0});
+  const double grid_snap = cfg.grid_snap;
+  const double corr_end =
+      std::isfinite(cfg.corridor_end_clearance) ? cfg.corridor_end_clearance : 0.0;
+  const double pad_gap = std::max(
+      {2.0 * obs_buf + 4.0, corr_end + obs_buf + 4.0,
+       grid_snap > 0.0 ? 2.0 * grid_snap : 8.0, 12.0});
+  const double half_gap = 0.5 * pad_gap;
+
+  auto padded_rect = [&](Id bid, Rect r) -> Rect {
+    const BlockLayoutHint h = get_hint(bid);
+    const double lp =
+        std::isfinite(h.label_left_pad) ? std::max(0.0, h.label_left_pad) : 0.0;
+    const double rp =
+        std::isfinite(h.label_right_pad) ? std::max(0.0, h.label_right_pad) : 0.0;
+    const double tp =
+        std::isfinite(h.label_top_pad) ? std::max(0.0, h.label_top_pad) : 0.0;
+    const double bp =
+        std::isfinite(h.label_bottom_pad) ? std::max(0.0, h.label_bottom_pad) : 0.0;
+    return {r.l - lp - half_gap, r.t - tp - half_gap, r.r + rp + half_gap,
+            r.b + bp + half_gap};
+  };
+
+  std::unordered_set<Id> movable_set(movable_ids.begin(), movable_ids.end());
+  SpatialGridIndex grid(256.0);
+  for (const auto& kv : *final_rects) {
+    grid.Insert(kv.first, padded_rect(kv.first, kv.second),
+                /*allow_overflow=*/true);
+  }
+
+  auto is_cand_free = [&](Id bid, Rect cand_raw) -> bool {
+    if (!std::isfinite(cand_raw.l) || !std::isfinite(cand_raw.t) ||
+        !std::isfinite(cand_raw.r) || !std::isfinite(cand_raw.b) ||
+        !(cand_raw.l < cand_raw.r) || !(cand_raw.t < cand_raw.b)) {
+      return false;
+    }
+    const Rect cand_pad = padded_rect(bid, cand_raw);
+    for (const Rect& lr : locked_rects) {
+      if (cand_pad.Intersects(lr)) {
+        return false;
+      }
+    }
+    for (Id peer : grid.Query(cand_pad)) {
+      if (peer == bid) continue;
+      if (padded_rect(peer, final_rects->at(peer)).Intersects(cand_pad)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  auto is_seg_clear = [&](Point a, Point b, Id ignore_u, Id ignore_v) -> bool {
+    const Rect q = Box(a, b).Pad(obs_buf + 1.0);
+    for (Id peer : grid.Query(q)) {
+      if (peer == ignore_u || peer == ignore_v) continue;
+      if (Crosses(a, b, final_rects->at(peer).Pad(obs_buf))) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  auto make_aligned_rect_y = [](Rect base, const Pin& p,
+                                double target_y) -> Rect {
+    const double bh = base.b - base.t;
+    const double py = PinPosition(base, p).y;
+    double nt = base.t + (target_y - py);
+    Rect cand{base.l, nt, base.r, nt + bh};
+    for (int iter = 0; iter < 2; ++iter) {
+      const double err = target_y - PinPosition(cand, p).y;
+      if (err == 0.0) break;
+      nt += err;
+      cand.t = nt;
+      cand.b = nt + bh;
+    }
+    return cand;
+  };
+
+  auto make_aligned_rect_x = [](Rect base, const Pin& p,
+                                double target_x) -> Rect {
+    const double bw = base.r - base.l;
+    const double px = PinPosition(base, p).x;
+    double nl = base.l + (target_x - px);
+    Rect cand{nl, base.t, nl + bw, base.b};
+    for (int iter = 0; iter < 2; ++iter) {
+      const double err = target_x - PinPosition(cand, p).x;
+      if (err == 0.0) break;
+      nl += err;
+      cand.l = nl;
+      cand.r = nl + bw;
+    }
+    return cand;
+  };
+
+  auto commit_rect = [&](Id bid, Rect new_r) {
+    (*final_rects)[bid] = new_r;
+    grid.Remove(bid);
+    grid.Insert(bid, padded_rect(bid, new_r), /*allow_overflow=*/true);
+  };
+
+  // Record true total incident edge count across all connectors and simple
+  // 2-terminal non-rail physical connections.
+  struct SimpleLink {
+    Id self_pin = 0;
+    Id peer_id = 0;
+    Id peer_pin = 0;
+  };
+  std::unordered_map<Id, std::size_t> total_inc_cnt;
+  for (const auto& kv : conns) {
+    const Conn& c = kv.second;
+    if (c.src == c.dst) continue;
+    ++total_inc_cnt[c.src];
+    ++total_inc_cnt[c.dst];
+  }
+
+  std::unordered_map<Id, std::vector<SimpleLink>> simple_links;
+  for (const EquipotentialNet& net : nets) {
+    if (net.is_rail || net.terminals.size() != 2 || net.conn_ids.size() != 1) {
+      continue;
+    }
+    const Conn& c = conns.at(net.conn_ids.front());
+    if (c.src == c.dst) continue;
+    if (!working_blocks.count(c.src) || !working_blocks.count(c.dst)) continue;
+    simple_links[c.src].push_back({c.sp, c.dst, c.dp});
+    simple_links[c.dst].push_back({c.dp, c.src, c.sp});
+  }
+
+  bool any_moved = false;
+
+  // Pass 1: 2-pin series line/component local corridor alignment.
+  for (Id bid : movable_ids) {
+    const BlockLayoutHint h = get_hint(bid);
+    if (h.locked || h.is_busbar || h.allow_port_side_reassign) {
+      continue;
+    }
+    const auto bit = working_blocks.find(bid);
+    const auto rit = final_rects->find(bid);
+    const auto lit = simple_links.find(bid);
+    const auto tit = total_inc_cnt.find(bid);
+    if (bit == working_blocks.end() || rit == final_rects->end() ||
+        lit == simple_links.end() || tit == total_inc_cnt.end()) {
+      continue;
+    }
+    const Block& self_blk = bit->second;
+    const Rect orig_r = rit->second;
+    const double w = orig_r.r - orig_r.l;
+    const double ht = orig_r.b - orig_r.t;
+    if (self_blk.pins.size() != 2 || std::min(w, ht) >= 64.0 ||
+        tit->second != 2 || lit->second.size() != 2) {
+      continue;
+    }
+
+    const SimpleLink& lk0 = lit->second[0];
+    const SimpleLink& lk1 = lit->second[1];
+    if (lk0.self_pin == lk1.self_pin || lk0.peer_id == lk1.peer_id) {
+      continue;
+    }
+    const Pin* sp0 = FindPinPtr(self_blk, lk0.self_pin);
+    const Pin* sp1 = FindPinPtr(self_blk, lk1.self_pin);
+    const auto u_blk_it = working_blocks.find(lk0.peer_id);
+    const auto v_blk_it = working_blocks.find(lk1.peer_id);
+    const auto u_rect_it = final_rects->find(lk0.peer_id);
+    const auto v_rect_it = final_rects->find(lk1.peer_id);
+    if (!sp0 || !sp1 || u_blk_it == working_blocks.end() ||
+        v_blk_it == working_blocks.end() || u_rect_it == final_rects->end() ||
+        v_rect_it == final_rects->end()) {
+      continue;
+    }
+    const Pin* up_pin = FindPinPtr(u_blk_it->second, lk0.peer_pin);
+    const Pin* vp_pin = FindPinPtr(v_blk_it->second, lk1.peer_pin);
+    if (!up_pin || !vp_pin) {
+      continue;
+    }
+
+    const unsigned sd0 = PrimaryPinDir(sp0->dirs);
+    const unsigned sd1 = PrimaryPinDir(sp1->dirs);
+    const unsigned du = PrimaryPinDir(up_pin->dirs);
+    const unsigned dv = PrimaryPinDir(vp_pin->dirs);
+    const Point pu = PinPosition(u_rect_it->second, *up_pin);
+    const Point pv = PinPosition(v_rect_it->second, *vp_pin);
+
+    const bool self_horiz =
+        ((sd0 == kLeft && sd1 == kRight) || (sd0 == kRight && sd1 == kLeft));
+    const bool self_vert =
+        ((sd0 == kUp && sd1 == kDown) || (sd0 == kDown && sd1 == kUp));
+    if (!self_horiz && !self_vert) {
+      continue;
+    }
+
+    const std::size_t deg_u =
+        total_inc_cnt.count(lk0.peer_id) ? total_inc_cnt.at(lk0.peer_id) : 0;
+    const std::size_t deg_v =
+        total_inc_cnt.count(lk1.peer_id) ? total_inc_cnt.at(lk1.peer_id) : 0;
+    const bool u_is_leaf = (deg_u == 1) && movable_set.count(lk0.peer_id) > 0;
+    const bool v_is_leaf = (deg_v == 1) && movable_set.count(lk1.peer_id) > 0;
+
+    // 1A. Straight-through horizontal (R <-> L) or vertical (D <-> U) corridor.
+    const bool lr_straight =
+        self_horiz && ((du == kRight && dv == kLeft && pv.x > pu.x + w) ||
+                       (du == kLeft && dv == kRight && pu.x > pv.x + w));
+    const bool ud_straight =
+        self_vert && ((du == kDown && dv == kUp && pv.y > pu.y + ht) ||
+                      (du == kUp && dv == kDown && pu.y > pv.y + ht));
+
+    if (lr_straight) {
+      const bool u_on_left = (du == kRight);
+      const Pin* left_self = u_on_left ? sp0 : sp1;
+      const Pin* right_self = u_on_left ? sp1 : sp0;
+      if (PrimaryPinDir(left_self->dirs) != kLeft ||
+          PrimaryPinDir(right_self->dirs) != kRight) {
+        continue;
+      }
+      const double left_pin_x = u_on_left ? pu.x : pv.x;
+      const double right_pin_x = u_on_left ? pv.x : pu.x;
+      double target_l = orig_r.l;
+      const double min_l = left_pin_x + stub_dist;
+      const double max_l = right_pin_x - w - stub_dist;
+      if (min_l <= max_l) {
+        target_l = std::clamp(orig_r.l, min_l, max_l);
+      }
+
+      std::vector<double> cand_ys;
+      if (std::abs(pu.y - pv.y) <= 1e-3) {
+        cand_ys.push_back(0.5 * (pu.y + pv.y));
+      } else if (u_is_leaf != v_is_leaf) {
+        const double hub_y = u_is_leaf ? pv.y : pu.y;
+        const double leaf_y = u_is_leaf ? pu.y : pv.y;
+        cand_ys = {hub_y, leaf_y, 0.5 * (pu.y + pv.y)};
+      } else {
+        const double dy_u = std::abs(PinPosition(orig_r, *sp0).y - pu.y);
+        const double dy_v = std::abs(PinPosition(orig_r, *sp1).y - pv.y);
+        if (dy_u <= dy_v) {
+          cand_ys = {pu.y, pv.y, 0.5 * (pu.y + pv.y)};
+        } else {
+          cand_ys = {pv.y, pu.y, 0.5 * (pu.y + pv.y)};
+        }
+      }
+
+      Rect base_x{target_l, orig_r.t, target_l + w, orig_r.b};
+      Rect chosen{};
+      bool found = false;
+      int best_straight_clear = -1;
+      for (double ty : cand_ys) {
+        const Rect cand = make_aligned_rect_y(base_x, *left_self, ty);
+        if (!is_cand_free(bid, cand)) continue;
+        const Point pl_new = PinPosition(cand, *left_self);
+        const Point pr_new = PinPosition(cand, *right_self);
+        const Id left_peer = u_on_left ? lk0.peer_id : lk1.peer_id;
+        const Id right_peer = u_on_left ? lk1.peer_id : lk0.peer_id;
+        const Point left_pu = u_on_left ? pu : pv;
+        const Point right_pv = u_on_left ? pv : pu;
+        int straight_clear = 0;
+        if (std::abs(pl_new.y - left_pu.y) <= 1e-6 &&
+            is_seg_clear(pl_new, left_pu, bid, left_peer)) {
+          ++straight_clear;
+        }
+        if (std::abs(pr_new.y - right_pv.y) <= 1e-6 &&
+            is_seg_clear(pr_new, right_pv, bid, right_peer)) {
+          ++straight_clear;
+        }
+        if (!found || straight_clear > best_straight_clear) {
+          chosen = cand;
+          found = true;
+          best_straight_clear = straight_clear;
+          if (best_straight_clear == 2) break;
+        }
+      }
+      if (found && (best_straight_clear > 0 ||
+                    std::abs(chosen.l - orig_r.l) > 1e-6 ||
+                    std::abs(chosen.t - orig_r.t) > 1e-6)) {
+        if (std::abs(chosen.l - orig_r.l) > 1e-9 ||
+            std::abs(chosen.t - orig_r.t) > 1e-9) {
+          commit_rect(bid, chosen);
+          any_moved = true;
+        }
+      }
+      continue;
+    }
+
+    if (ud_straight) {
+      const bool u_on_top = (du == kDown);
+      const Pin* top_self = u_on_top ? sp0 : sp1;
+      const Pin* bot_self = u_on_top ? sp1 : sp0;
+      if (PrimaryPinDir(top_self->dirs) != kUp ||
+          PrimaryPinDir(bot_self->dirs) != kDown) {
+        continue;
+      }
+      const double top_pin_y = u_on_top ? pu.y : pv.y;
+      const double bot_pin_y = u_on_top ? pv.y : pu.y;
+      double target_t = orig_r.t;
+      const double min_t = top_pin_y + stub_dist;
+      const double max_t = bot_pin_y - ht - stub_dist;
+      if (min_t <= max_t) {
+        target_t = std::clamp(orig_r.t, min_t, max_t);
+      }
+
+      std::vector<double> cand_xs;
+      if (std::abs(pu.x - pv.x) <= 1e-3) {
+        cand_xs.push_back(0.5 * (pu.x + pv.x));
+      } else if (u_is_leaf != v_is_leaf) {
+        const double hub_x = u_is_leaf ? pv.x : pu.x;
+        const double leaf_x = u_is_leaf ? pu.x : pv.x;
+        cand_xs = {hub_x, leaf_x, 0.5 * (pu.x + pv.x)};
+      } else {
+        const double dx_u = std::abs(PinPosition(orig_r, *sp0).x - pu.x);
+        const double dx_v = std::abs(PinPosition(orig_r, *sp1).x - pv.x);
+        if (dx_u <= dx_v) {
+          cand_xs = {pu.x, pv.x, 0.5 * (pu.x + pv.x)};
+        } else {
+          cand_xs = {pv.x, pu.x, 0.5 * (pu.x + pv.x)};
+        }
+      }
+
+      Rect base_y{orig_r.l, target_t, orig_r.r, target_t + ht};
+      Rect chosen{};
+      bool found = false;
+      int best_straight_clear = -1;
+      for (double tx : cand_xs) {
+        const Rect cand = make_aligned_rect_x(base_y, *top_self, tx);
+        if (!is_cand_free(bid, cand)) continue;
+        const Point pt_new = PinPosition(cand, *top_self);
+        const Point pb_new = PinPosition(cand, *bot_self);
+        const Id top_peer = u_on_top ? lk0.peer_id : lk1.peer_id;
+        const Id bot_peer = u_on_top ? lk1.peer_id : lk0.peer_id;
+        const Point top_pu = u_on_top ? pu : pv;
+        const Point bot_pv = u_on_top ? pv : pu;
+        int straight_clear = 0;
+        if (std::abs(pt_new.x - top_pu.x) <= 1e-6 &&
+            is_seg_clear(pt_new, top_pu, bid, top_peer)) {
+          ++straight_clear;
+        }
+        if (std::abs(pb_new.x - bot_pv.x) <= 1e-6 &&
+            is_seg_clear(pb_new, bot_pv, bid, bot_peer)) {
+          ++straight_clear;
+        }
+        if (!found || straight_clear > best_straight_clear) {
+          chosen = cand;
+          found = true;
+          best_straight_clear = straight_clear;
+          if (best_straight_clear == 2) break;
+        }
+      }
+      if (found && (std::abs(chosen.l - orig_r.l) > 1e-9 ||
+                    std::abs(chosen.t - orig_r.t) > 1e-9)) {
+        commit_rect(bid, chosen);
+        any_moved = true;
+      }
+      continue;
+    }
+
+    // 1B. Outward L-corner alignment (e.g. u.R -> vertical line -> v.U):
+    // align the line onto the target axis outside the source pin so the
+    // corridor converges from a 3-bend C-hook to a 1-bend L + 0-bend straight.
+    const bool hv_pair =
+        ((du & (kLeft | kRight)) != 0 && (dv & (kUp | kDown)) != 0);
+    const bool vh_pair =
+        ((dv & (kLeft | kRight)) != 0 && (du & (kUp | kDown)) != 0);
+    if (!hv_pair && !vh_pair) {
+      continue;
+    }
+    const bool u_is_h = hv_pair;
+    const unsigned h_dir = u_is_h ? du : dv;
+    const unsigned v_dir = u_is_h ? dv : du;
+    const Point ph = u_is_h ? pu : pv;
+    const Point pv_end = u_is_h ? pv : pu;
+    const Pin* self_to_h = u_is_h ? sp0 : sp1;
+    const Pin* self_to_v = u_is_h ? sp1 : sp0;
+    const Id h_peer_id = u_is_h ? lk0.peer_id : lk1.peer_id;
+    const Id v_peer_id = u_is_h ? lk1.peer_id : lk0.peer_id;
+
+    const bool h_outward =
+        (h_dir == kRight && pv_end.x >= ph.x + stub_dist) ||
+        (h_dir == kLeft && pv_end.x <= ph.x - stub_dist);
+    const bool v_outward =
+        (v_dir == kUp && pv_end.y >= ph.y + stub_dist) ||
+        (v_dir == kDown && pv_end.y <= ph.y - stub_dist);
+    if (!h_outward || !v_outward) {
+      continue;
+    }
+
+    if (self_vert) {
+      const unsigned expect_to_h = (v_dir == kUp) ? kUp : kDown;
+      const unsigned expect_to_v = (v_dir == kUp) ? kDown : kUp;
+      if (PrimaryPinDir(self_to_h->dirs) != expect_to_h ||
+          PrimaryPinDir(self_to_v->dirs) != expect_to_v) {
+        continue;
+      }
+      const double min_t = (v_dir == kUp) ? (ph.y + stub_dist)
+                                          : (pv_end.y + stub_dist);
+      const double max_t = (v_dir == kUp) ? (pv_end.y - ht - stub_dist)
+                                          : (ph.y - ht - stub_dist);
+      const double relaxed_min_t =
+          (v_dir == kUp) ? (ph.y + obs_buf + 2.0) : (pv_end.y + obs_buf + 2.0);
+      const double relaxed_max_t =
+          (v_dir == kUp) ? (pv_end.y - ht - obs_buf - 2.0)
+                         : (ph.y - ht - obs_buf - 2.0);
+      std::vector<double> cand_ts;
+      if (min_t <= max_t) {
+        cand_ts.push_back(std::clamp(orig_r.t, min_t, max_t));
+        cand_ts.push_back(0.5 * (min_t + max_t));
+      } else if (relaxed_min_t <= relaxed_max_t) {
+        cand_ts.push_back(std::clamp(orig_r.t, relaxed_min_t, relaxed_max_t));
+        cand_ts.push_back(0.5 * (relaxed_min_t + relaxed_max_t));
+      }
+      for (double ct : cand_ts) {
+        Rect cand = make_aligned_rect_x(
+            Rect{orig_r.l, ct, orig_r.r, ct + ht}, *self_to_v, pv_end.x);
+        if (!is_cand_free(bid, cand)) continue;
+        const Point p_self_v = PinPosition(cand, *self_to_v);
+        const Point p_self_h = PinPosition(cand, *self_to_h);
+        const Point corner{pv_end.x, ph.y};
+        if (is_seg_clear(p_self_v, pv_end, bid, v_peer_id) &&
+            is_seg_clear(ph, corner, bid, h_peer_id) &&
+            is_seg_clear(corner, p_self_h, bid, h_peer_id)) {
+          if (std::abs(cand.l - orig_r.l) > 1e-9 ||
+              std::abs(cand.t - orig_r.t) > 1e-9) {
+            commit_rect(bid, cand);
+            any_moved = true;
+          }
+          break;
+        }
+      }
+    } else if (self_horiz) {
+      const unsigned expect_to_v = (h_dir == kRight) ? kRight : kLeft;
+      const unsigned expect_to_h = (h_dir == kRight) ? kLeft : kRight;
+      if (PrimaryPinDir(self_to_h->dirs) != expect_to_h ||
+          PrimaryPinDir(self_to_v->dirs) != expect_to_v) {
+        continue;
+      }
+      const double min_l = (h_dir == kRight) ? (ph.x + stub_dist)
+                                             : (pv_end.x + stub_dist);
+      const double max_l = (h_dir == kRight) ? (pv_end.x - w - stub_dist)
+                                             : (ph.x - w - stub_dist);
+      const double relaxed_min_l =
+          (h_dir == kRight) ? (ph.x + obs_buf + 2.0)
+                            : (pv_end.x + obs_buf + 2.0);
+      const double relaxed_max_l =
+          (h_dir == kRight) ? (pv_end.x - w - obs_buf - 2.0)
+                            : (ph.x - w - obs_buf - 2.0);
+      std::vector<double> cand_ls;
+      if (min_l <= max_l) {
+        cand_ls.push_back(std::clamp(orig_r.l, min_l, max_l));
+        cand_ls.push_back(0.5 * (min_l + max_l));
+      } else if (relaxed_min_l <= relaxed_max_l) {
+        cand_ls.push_back(std::clamp(orig_r.l, relaxed_min_l, relaxed_max_l));
+        cand_ls.push_back(0.5 * (relaxed_min_l + relaxed_max_l));
+      }
+      for (double cl : cand_ls) {
+        Rect cand = make_aligned_rect_y(
+            Rect{cl, orig_r.t, cl + w, orig_r.b}, *self_to_h, ph.y);
+        if (!is_cand_free(bid, cand)) continue;
+        const Point p_self_h = PinPosition(cand, *self_to_h);
+        const Point p_self_v = PinPosition(cand, *self_to_v);
+        const Point corner{pv_end.x, ph.y};
+        if (is_seg_clear(p_self_h, ph, bid, h_peer_id) &&
+            is_seg_clear(p_self_v, corner, bid, v_peer_id) &&
+            is_seg_clear(corner, pv_end, bid, v_peer_id)) {
+          if (std::abs(cand.l - orig_r.l) > 1e-9 ||
+              std::abs(cand.t - orig_r.t) > 1e-9) {
+            commit_rect(bid, cand);
+            any_moved = true;
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  // Pass 2: Degree-1 leaf station single-axis snap to its neighbor's pin axis.
+  for (Id bid : movable_ids) {
+    const BlockLayoutHint h = get_hint(bid);
+    if (h.locked || h.is_busbar) {
+      continue;
+    }
+    const auto bit = working_blocks.find(bid);
+    const auto rit = final_rects->find(bid);
+    const auto lit = simple_links.find(bid);
+    const auto tit = total_inc_cnt.find(bid);
+    if (bit == working_blocks.end() || rit == final_rects->end() ||
+        lit == simple_links.end() || tit == total_inc_cnt.end()) {
+      continue;
+    }
+    if (tit->second != 1 || lit->second.size() != 1) {
+      continue;
+    }
+    const SimpleLink& lk = lit->second.front();
+    const Pin* self_pin = FindPinPtr(bit->second, lk.self_pin);
+    const auto pbit = working_blocks.find(lk.peer_id);
+    const auto prit = final_rects->find(lk.peer_id);
+    if (!self_pin || pbit == working_blocks.end() || prit == final_rects->end()) {
+      continue;
+    }
+    const Pin* peer_pin = FindPinPtr(pbit->second, lk.peer_pin);
+    if (!peer_pin) {
+      continue;
+    }
+
+    const Rect orig_r = rit->second;
+    const Point pa = PinPosition(orig_r, *self_pin);
+    const Point pb = PinPosition(prit->second, *peer_pin);
+    const unsigned sd = PrimaryPinDir(self_pin->dirs);
+    const unsigned pd = PrimaryPinDir(peer_pin->dirs);
+
+    const bool h_opposing =
+        (sd == kRight && pd == kLeft && pb.x > pa.x) ||
+        (sd == kLeft && pd == kRight && pb.x < pa.x);
+    const bool v_opposing =
+        (sd == kDown && pd == kUp && pb.y > pa.y) ||
+        (sd == kUp && pd == kDown && pb.y < pa.y);
+
+    if (h_opposing && std::abs(pa.y - pb.y) > 1e-9) {
+      const Rect cand = make_aligned_rect_y(orig_r, *self_pin, pb.y);
+      const Point pa_new = PinPosition(cand, *self_pin);
+      if (is_cand_free(bid, cand) &&
+          is_seg_clear(pa_new, pb, bid, lk.peer_id)) {
+        commit_rect(bid, cand);
+        any_moved = true;
+      }
+    } else if (v_opposing && std::abs(pa.x - pb.x) > 1e-9) {
+      const Rect cand = make_aligned_rect_x(orig_r, *self_pin, pb.x);
+      const Point pa_new = PinPosition(cand, *self_pin);
+      if (is_cand_free(bid, cand) &&
+          is_seg_clear(pa_new, pb, bid, lk.peer_id)) {
+        commit_rect(bid, cand);
+        any_moved = true;
+      }
+    }
+  }
+
+  if (!any_moved) {
+    return;
+  }
+
+  for (auto& kv : *placed_blocks) {
+    const auto rit = final_rects->find(kv.first);
+    if (rit != final_rects->end()) {
+      kv.second = rit->second;
+    }
+  }
+  RemoveOverlapsVpsc2D(placed_blocks, hints, cfg,
+                       /*preserve_unmoved_axes=*/true);
+  if (!locked_rects.empty()) {
+    (void)ResolvePartialLayoutAgainstFixedObstacles(placed_blocks, nullptr,
+                                                    locked_rects, cfg);
+  }
+  for (const auto& kv : *placed_blocks) {
+    (*final_rects)[kv.first] = kv.second;
   }
 }
 
@@ -2200,6 +2835,7 @@ LayoutResult ComputeElectricalLayout(
   std::unordered_map<Id, Block> working_blocks_storage;
 
   bool used_track_c = false;
+  bool used_track_a = false;
   if (!movable_ids.empty() && cfg.enable_busbar_sld_layout) {
     bool has_explicit_busbar = false;
     for (Id bid : movable_ids) {
@@ -2221,7 +2857,7 @@ LayoutResult ComputeElectricalLayout(
   }
 
   if (!used_track_c && !movable_ids.empty()) {
-    const bool used_track_a = TryPlaceLadderTrackA(
+    used_track_a = TryPlaceLadderTrackA(
         movable_ids, blocks, hints, nets, cfg, locked_rects, orig_bbox,
         has_orig_bbox, &placed_blocks);
     if (!used_track_a) {
@@ -2242,6 +2878,11 @@ LayoutResult ComputeElectricalLayout(
       OptimizePhysicalOrientations(movable_ids, conns, hints, cfg, locked_rects,
                                    &working_blocks_storage, &final_rects,
                                    &placed_blocks, &result);
+    }
+    if (!used_track_a) {
+      AlignLocalPinCorridors(movable_ids, working_blocks_storage, conns, hints,
+                             nets, cfg, locked_rects, &final_rects,
+                             &placed_blocks);
     }
     routing_blocks = &working_blocks_storage;
   }

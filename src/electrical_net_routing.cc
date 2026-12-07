@@ -1040,6 +1040,342 @@ bool TrySplitCrossJunction(const PlanarOrthoGraph& graph, std::size_t cross_v,
 
 namespace electrical_detail {
 
+struct AcceptedOrthoWireIndex {
+  static constexpr std::size_t kExternalNetIdx =
+      std::numeric_limits<std::size_t>::max();
+
+  struct Seg {
+    double fixed = 0.0;
+    double lo = 0.0;
+    double hi = 0.0;
+    std::size_t net_idx = kExternalNetIdx;
+  };
+
+  std::unordered_map<std::int64_t, std::vector<Seg>> horiz_buckets;
+  std::unordered_map<std::int64_t, std::vector<Seg>> vert_buckets;
+
+  static std::int64_t BucketOf(double coord) {
+    if (!std::isfinite(coord)) {
+      return 0;
+    }
+    const double clamped = std::clamp(coord, -1e12, 1e12);
+    return static_cast<std::int64_t>(std::llround(clamped));
+  }
+
+  bool HasNonEquipotentialCollinearOverlap(const std::vector<Point>& pts,
+                                          std::size_t net_idx) const {
+    for (std::size_t i = 1; i < pts.size(); ++i) {
+      const Point a = pts[i - 1];
+      const Point b = pts[i];
+      if (!FinitePt(a) || !FinitePt(b)) continue;
+      const double dx = std::abs(a.x - b.x);
+      const double dy = std::abs(a.y - b.y);
+      const bool horiz = (dy <= kGeomEps && dx > kMinStaggerSeg);
+      const bool vert = (dx <= kGeomEps && dy > kMinStaggerSeg);
+      if (!horiz && !vert) continue;
+
+      const double fixed = horiz ? 0.5 * (a.y + b.y) : 0.5 * (a.x + b.x);
+      const double lo = horiz ? std::min(a.x, b.x) : std::min(a.y, b.y);
+      const double hi = horiz ? std::max(a.x, b.x) : std::max(a.y, b.y);
+      const auto& map = horiz ? horiz_buckets : vert_buckets;
+      const std::int64_t bk = BucketOf(fixed);
+      for (std::int64_t d = -1; d <= 1; ++d) {
+        const auto bit = map.find(bk + d);
+        if (bit == map.end()) continue;
+        for (const Seg& s : bit->second) {
+          if (s.net_idx != kExternalNetIdx && s.net_idx == net_idx) {
+            continue;
+          }
+          if (std::abs(s.fixed - fixed) <= 0.5 &&
+              std::min(hi, s.hi) - std::max(lo, s.lo) > kMinStaggerSeg) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  void AddRoute(const std::vector<Point>& pts, std::size_t net_idx) {
+    for (std::size_t i = 1; i < pts.size(); ++i) {
+      const Point a = pts[i - 1];
+      const Point b = pts[i];
+      if (!FinitePt(a) || !FinitePt(b)) continue;
+      const double dx = std::abs(a.x - b.x);
+      const double dy = std::abs(a.y - b.y);
+      if (dy <= kGeomEps && dx > kMinStaggerSeg) {
+        const double fixed = 0.5 * (a.y + b.y);
+        horiz_buckets[BucketOf(fixed)].push_back(
+            {fixed, std::min(a.x, b.x), std::max(a.x, b.x), net_idx});
+      } else if (dx <= kGeomEps && dy > kMinStaggerSeg) {
+        const double fixed = 0.5 * (a.x + b.x);
+        vert_buckets[BucketOf(fixed)].push_back(
+            {fixed, std::min(a.y, b.y), std::max(a.y, b.y), net_idx});
+      }
+    }
+  }
+};
+
+struct TwoPinRouteJob {
+  Id cid = 0;
+  std::size_t net_idx = AcceptedOrthoWireIndex::kExternalNetIdx;
+};
+
+void RouteTwoPinPhysicalEdges(
+    const FlatRectGrid& grid_index,
+    const std::unordered_map<Id, Block>& blocks,
+    const std::unordered_map<Id, Conn>& conns,
+    const LayoutConfig& cfg, double obs_buf, double stub_dist,
+    std::vector<TwoPinRouteJob> jobs,
+    AcceptedOrthoWireIndex* wire_index,
+    std::vector<std::pair<Id, std::vector<Point>>>* routes_out,
+    std::unordered_set<Id>* fallback_set) {
+  if (jobs.empty()) {
+    return;
+  }
+  std::sort(jobs.begin(), jobs.end(),
+            [](const TwoPinRouteJob& a, const TwoPinRouteJob& b) {
+              return a.cid < b.cid;
+            });
+
+  const double two_pin_step =
+      std::max(8.0, cfg.grid_snap > 0.0 ? cfg.grid_snap * 2.0 : 8.0);
+  std::vector<Point> pts_buf;
+  pts_buf.reserve(6);
+
+  struct PreparedTwoPin {
+    TwoPinRouteJob job;
+    PreparedRouteContext ctx;
+    unsigned sd = 0;
+    unsigned dd = 0;
+    bool routed = false;
+  };
+
+  std::vector<PreparedTwoPin> preps;
+  preps.reserve(jobs.size());
+  for (const TwoPinRouteJob& job : jobs) {
+    const Conn& c = conns.at(job.cid);
+    PreparedRouteContext ctx = PrepareRouteContext(grid_index, blocks, c, obs_buf);
+    if (!ctx.valid) {
+      fallback_set->insert(job.cid);
+      continue;
+    }
+    const unsigned sd = PrimaryPinDir(ctx.src_dirs);
+    const unsigned dd = PrimaryPinDir(ctx.dst_dirs);
+    preps.push_back({job, std::move(ctx), sd, dd, false});
+  }
+
+  auto try_accept = [&](PreparedTwoPin& p,
+                        std::initializer_list<Point> list) -> bool {
+    pts_buf.assign(list);
+    if (!ValidateAndSimplifyPreparedRoute(grid_index, p.ctx, obs_buf,
+                                          &pts_buf)) {
+      return false;
+    }
+    if (wire_index->HasNonEquipotentialCollinearOverlap(pts_buf,
+                                                       p.job.net_idx)) {
+      return false;
+    }
+    wire_index->AddRoute(pts_buf, p.job.net_idx);
+    routes_out->emplace_back(p.job.cid, std::move(pts_buf));
+    p.routed = true;
+    return true;
+  };
+
+  // Pass 1: 0-bend straight-line connections.
+  for (PreparedTwoPin& p : preps) {
+    const Point a = p.ctx.a;
+    const Point b = p.ctx.b;
+    const unsigned sd = p.sd;
+    const unsigned dd = p.dd;
+    if (a.y == b.y && ((sd == kRight && dd == kLeft && b.x > a.x) ||
+                       (sd == kLeft && dd == kRight && b.x < a.x))) {
+      (void)try_accept(p, {a, b});
+    } else if (a.x == b.x && ((sd == kDown && dd == kUp && b.y > a.y) ||
+                              (sd == kUp && dd == kDown && b.y < a.y))) {
+      (void)try_accept(p, {a, b});
+    }
+  }
+
+  // Pass 2: 1-bend L-shape connections.
+  for (PreparedTwoPin& p : preps) {
+    if (p.routed) continue;
+    const Point a = p.ctx.a;
+    const Point b = p.ctx.b;
+    const unsigned sd = p.sd;
+    const unsigned dd = p.dd;
+    if ((sd & (kLeft | kRight)) && (dd & (kUp | kDown))) {
+      const bool dx_fwd = (sd == kRight && (b.x - a.x) >= stub_dist) ||
+                          (sd == kLeft && (a.x - b.x) >= stub_dist);
+      const bool dy_fwd = (dd == kUp && (b.y - a.y) >= stub_dist) ||
+                          (dd == kDown && (a.y - b.y) >= stub_dist);
+      if (dx_fwd && dy_fwd) {
+        (void)try_accept(p, {a, {b.x, a.y}, b});
+      }
+    } else if ((sd & (kUp | kDown)) && (dd & (kLeft | kRight))) {
+      const bool dy_fwd = (sd == kDown && (b.y - a.y) >= stub_dist) ||
+                          (sd == kUp && (a.y - b.y) >= stub_dist);
+      const bool dx_fwd = (dd == kLeft && (b.x - a.x) >= stub_dist) ||
+                          (dd == kRight && (a.x - b.x) >= stub_dist);
+      if (dx_fwd && dy_fwd) {
+        (void)try_accept(p, {a, {a.x, b.y}, b});
+      }
+    }
+  }
+
+  // Pass 3: Staggered multi-track routing for remaining 2-pin edges so
+  // same-block same-side departures never share collinear segments.
+  struct SideEndpoint {
+    std::size_t prep_idx = 0;
+    bool is_src = true;
+    Id cid = 0;
+    double along = 0.0;
+    double peer_cross = 0.0;
+  };
+  struct SideKey {
+    Id block_id = 0;
+    unsigned dir = 0;
+    bool operator<(const SideKey& o) const {
+      if (block_id != o.block_id) return block_id < o.block_id;
+      return dir < o.dir;
+    }
+  };
+  std::map<SideKey, std::vector<SideEndpoint>> side_groups;
+  for (std::size_t i = 0; i < preps.size(); ++i) {
+    if (preps[i].routed) continue;
+    const PreparedTwoPin& p = preps[i];
+    const bool s_lr = (p.sd & (kLeft | kRight)) != 0;
+    const bool d_lr = (p.dd & (kLeft | kRight)) != 0;
+    side_groups[{p.ctx.src_id, p.sd}].push_back(
+        {i, true, p.job.cid, s_lr ? p.ctx.a.y : p.ctx.a.x,
+         s_lr ? (p.ctx.b.y - p.ctx.a.y) : (p.ctx.b.x - p.ctx.a.x)});
+    side_groups[{p.ctx.dst_id, p.dd}].push_back(
+        {i, false, p.job.cid, d_lr ? p.ctx.b.y : p.ctx.b.x,
+         d_lr ? (p.ctx.a.y - p.ctx.b.y) : (p.ctx.a.x - p.ctx.b.x)});
+  }
+
+  std::vector<std::size_t> src_track(preps.size(), 0);
+  std::vector<std::size_t> dst_track(preps.size(), 0);
+  for (auto& gkv : side_groups) {
+    auto& grp = gkv.second;
+    if (grp.size() <= 1) continue;
+    std::sort(grp.begin(), grp.end(),
+              [](const SideEndpoint& a, const SideEndpoint& b) {
+                if (OrderedDoubleLess(a.along, b.along)) return true;
+                if (OrderedDoubleLess(b.along, a.along)) return false;
+                if (a.cid != b.cid) return a.cid < b.cid;
+                return a.is_src < b.is_src;
+              });
+    double flow_sum = 0.0;
+    for (const SideEndpoint& ep : grp) {
+      flow_sum += ep.peer_cross;
+    }
+    const bool reverse_tracks = (flow_sum > 0.0);
+    const std::size_t m = grp.size();
+    for (std::size_t r = 0; r < m; ++r) {
+      const std::size_t track = reverse_tracks ? (m - 1u - r) : r;
+      if (grp[r].is_src) {
+        src_track[grp[r].prep_idx] = track;
+      } else {
+        dst_track[grp[r].prep_idx] = track;
+      }
+    }
+  }
+
+  for (std::size_t i = 0; i < preps.size(); ++i) {
+    PreparedTwoPin& p = preps[i];
+    if (p.routed) continue;
+    const Point a = p.ctx.a;
+    const Point b = p.ctx.b;
+    const unsigned sd = p.sd;
+    const unsigned dd = p.dd;
+    const std::size_t base_ta = src_track[i];
+    const std::size_t base_tb = dst_track[i];
+
+    std::vector<std::size_t> track_deltas = {0, 1, 2, 3, 4};
+    const std::size_t max_base = std::max(base_ta, base_tb);
+    for (std::size_t low = 1; low <= max_base; ++low) {
+      track_deltas.push_back(low);
+    }
+
+    for (std::size_t d_idx = 0; d_idx < track_deltas.size() && !p.routed;
+         ++d_idx) {
+      const std::size_t shift = track_deltas[d_idx];
+      const std::size_t ta =
+          (d_idx <= 4) ? (base_ta + shift)
+                       : ((base_ta >= shift) ? (base_ta - shift) : 0);
+      const std::size_t tb =
+          (d_idx <= 4) ? (base_tb + shift)
+                       : ((base_tb >= shift) ? (base_tb - shift) : 0);
+      const Point a_exit = StepFromPin(
+          a, sd, stub_dist + static_cast<double>(ta) * two_pin_step);
+      const Point b_exit = StepFromPin(
+          b, dd, stub_dist + static_cast<double>(tb) * two_pin_step);
+      if (IsSegmentExternallyBlocked(grid_index, p.ctx, obs_buf, a, a_exit) ||
+          IsSegmentExternallyBlocked(grid_index, p.ctx, obs_buf, b_exit, b)) {
+        continue;
+      }
+
+      if (try_accept(p, {a, a_exit, {b_exit.x, a_exit.y}, b_exit, b})) {
+        break;
+      }
+      if (try_accept(p, {a, a_exit, {a_exit.x, b_exit.y}, b_exit, b})) {
+        break;
+      }
+      if ((sd & (kLeft | kRight)) && (dd & (kLeft | kRight))) {
+        if (sd == dd) {
+          const double outer_x =
+              (sd == kRight) ? std::max(a_exit.x, b_exit.x)
+                             : std::min(a_exit.x, b_exit.x);
+          if (try_accept(
+                  p, {a, a_exit, {outer_x, a_exit.y}, {outer_x, b_exit.y},
+                      b_exit, b})) {
+            break;
+          }
+        } else {
+          const double raw_mid_x = 0.5 * (a_exit.x + b_exit.x);
+          const double dir_sign = ((ta + tb) % 2 == 0) ? 1.0 : -1.0;
+          const double z_off =
+              dir_sign * static_cast<double>(std::max(ta, tb)) * two_pin_step;
+          for (double cand_mid_x : {raw_mid_x + z_off, raw_mid_x,
+                                    raw_mid_x - z_off}) {
+            if (try_accept(p, {a, a_exit, {cand_mid_x, a_exit.y},
+                               {cand_mid_x, b_exit.y}, b_exit, b})) {
+              break;
+            }
+          }
+        }
+      } else if ((sd & (kUp | kDown)) && (dd & (kUp | kDown))) {
+        if (sd == dd) {
+          const double outer_y =
+              (sd == kDown) ? std::max(a_exit.y, b_exit.y)
+                            : std::min(a_exit.y, b_exit.y);
+          if (try_accept(
+                  p, {a, a_exit, {a_exit.x, outer_y}, {b_exit.x, outer_y},
+                      b_exit, b})) {
+            break;
+          }
+        } else {
+          const double raw_mid_y = 0.5 * (a_exit.y + b_exit.y);
+          const double dir_sign = ((ta + tb) % 2 == 0) ? 1.0 : -1.0;
+          const double z_off =
+              dir_sign * static_cast<double>(std::max(ta, tb)) * two_pin_step;
+          for (double cand_mid_y : {raw_mid_y + z_off, raw_mid_y,
+                                    raw_mid_y - z_off}) {
+            if (try_accept(p, {a, a_exit, {a_exit.x, cand_mid_y},
+                               {b_exit.x, cand_mid_y}, b_exit, b})) {
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (!p.routed) {
+      fallback_set->insert(p.job.cid);
+    }
+  }
+}
+
 void RouteElectricalNetsAndValidate(
     const std::unordered_map<Id, Block>& blocks,
     const std::unordered_map<Id, Conn>& conns,
@@ -1158,8 +1494,9 @@ void RouteElectricalNetsAndValidate(
 
   routes_out->reserve(routes_out->size() + valid_conn_count);
   std::vector<Id> active_conns;
-  std::vector<Point> pts_buf;
-  pts_buf.reserve(6);
+  std::vector<TwoPinRouteJob> two_pin_jobs;
+  two_pin_jobs.reserve(valid_conn_count);
+  AcceptedOrthoWireIndex wire_index;
   std::size_t top_rail_idx = 0;
   std::size_t bot_rail_idx = 0;
 
@@ -1500,6 +1837,7 @@ void RouteElectricalNetsAndValidate(
         }
         if (clean) {
           accepted_bundle_wires.push_back(pts);
+          wire_index.AddRoute(pts, AcceptedOrthoWireIndex::kExternalNetIdx);
           routes_out->emplace_back(item.cid, std::move(pts));
         } else {
           fallback_set->insert(item.cid);
@@ -1508,7 +1846,8 @@ void RouteElectricalNetsAndValidate(
     }
   }
 
-  for (const EquipotentialNet& net : nets) {
+  for (std::size_t net_idx = 0; net_idx < nets.size(); ++net_idx) {
+    const EquipotentialNet& net = nets[net_idx];
     active_conns.clear();
     for (Id cid : net.conn_ids) {
       if (phase_handled.count(cid)) {
@@ -1756,6 +2095,7 @@ void RouteElectricalNetsAndValidate(
             a, a_exit, {a_exit.x, bus_y}, {b_exit.x, bus_y}, b_exit, b};
         if (ValidateAndSimplifyElectricalRoute(grid_index, blocks, c, obs_buf,
                                                &pts)) {
+          wire_index.AddRoute(pts, net_idx);
           routes_out->emplace_back(cid, std::move(pts));
         } else {
           fallback_set->insert(cid);
@@ -1857,6 +2197,7 @@ void RouteElectricalNetsAndValidate(
             }
             if (all_ok) {
               for (auto& tr_route : tap_routes) {
+                wire_index.AddRoute(tr_route.second, net_idx);
                 routes_out->push_back(std::move(tr_route));
               }
               continue;
@@ -1917,6 +2258,7 @@ void RouteElectricalNetsAndValidate(
             }
             if (all_ok) {
               for (auto& tr_route : tap_routes) {
+                wire_index.AddRoute(tr_route.second, net_idx);
                 routes_out->push_back(std::move(tr_route));
               }
               continue;
@@ -1989,6 +2331,7 @@ void RouteElectricalNetsAndValidate(
             StitchPinToSteinerSpine(pin_a, a_exit, spine, b_exit, pin_b);
         if (ValidateAndSimplifyElectricalRoute(grid_index, blocks, c, obs_buf,
                                                &pts)) {
+          wire_index.AddRoute(pts, net_idx);
           routes_out->emplace_back(cid, std::move(pts));
         } else {
           fallback_set->insert(cid);
@@ -1998,80 +2341,13 @@ void RouteElectricalNetsAndValidate(
     }
 
     for (Id cid : active_conns) {
-      const Conn& c = conns.at(cid);
-      const PreparedRouteContext ctx =
-          PrepareRouteContext(grid_index, blocks, c, obs_buf);
-      if (!ctx.valid) {
-        fallback_set->insert(cid);
-        continue;
-      }
-      const Point a = ctx.a;
-      const Point b = ctx.b;
-      const unsigned sd = PrimaryPinDir(ctx.src_dirs);
-      const unsigned dd = PrimaryPinDir(ctx.dst_dirs);
-      const Point a_exit = StepFromPin(a, sd, stub_dist);
-      const Point b_exit = StepFromPin(b, dd, stub_dist);
-
-      auto try_pts = [&](std::initializer_list<Point> list) -> bool {
-        pts_buf.assign(list);
-        if (ValidateAndSimplifyPreparedRoute(grid_index, ctx, obs_buf,
-                                             &pts_buf)) {
-          routes_out->emplace_back(cid, pts_buf);
-          return true;
-        }
-        return false;
-      };
-
-      bool accepted = false;
-      if (a.y == b.y && ((sd == kRight && dd == kLeft && b.x > a.x) ||
-                         (sd == kLeft && dd == kRight && b.x < a.x))) {
-        accepted = try_pts({a, b});
-      }
-      if (!accepted && a.x == b.x &&
-          ((sd == kDown && dd == kUp && b.y > a.y) ||
-           (sd == kUp && dd == kDown && b.y < a.y))) {
-        accepted = try_pts({a, b});
-      }
-      if (!accepted && (sd & (kLeft | kRight)) && (dd & (kUp | kDown))) {
-        const bool dx_fwd = (sd == kRight && (b.x - a.x) >= stub_dist) ||
-                            (sd == kLeft && (a.x - b.x) >= stub_dist);
-        const bool dy_fwd = (dd == kUp && (b.y - a.y) >= stub_dist) ||
-                            (dd == kDown && (a.y - b.y) >= stub_dist);
-        if (dx_fwd && dy_fwd) {
-          accepted = try_pts({a, {b.x, a.y}, b});
-        }
-      }
-      if (!accepted && (sd & (kUp | kDown)) && (dd & (kLeft | kRight))) {
-        const bool dy_fwd = (sd == kDown && (b.y - a.y) >= stub_dist) ||
-                            (sd == kUp && (a.y - b.y) >= stub_dist);
-        const bool dx_fwd = (dd == kLeft && (b.x - a.x) >= stub_dist) ||
-                            (dd == kRight && (a.x - b.x) >= stub_dist);
-        if (dx_fwd && dy_fwd) {
-          accepted = try_pts({a, {a.x, b.y}, b});
-        }
-      }
-      if (!accepted &&
-          !IsSegmentExternallyBlocked(grid_index, ctx, obs_buf, a, a_exit) &&
-          !IsSegmentExternallyBlocked(grid_index, ctx, obs_buf, b_exit, b)) {
-        accepted = try_pts({a, a_exit, {b_exit.x, a_exit.y}, b_exit, b});
-        if (!accepted) {
-          accepted = try_pts({a, a_exit, {a_exit.x, b_exit.y}, b_exit, b});
-        }
-        if (!accepted && (sd & (kLeft | kRight)) && (dd & (kLeft | kRight))) {
-          const double mid_x = 0.5 * (a_exit.x + b_exit.x);
-          accepted = try_pts(
-              {a, a_exit, {mid_x, a_exit.y}, {mid_x, b_exit.y}, b_exit, b});
-        } else if (!accepted && (sd & (kUp | kDown)) && (dd & (kUp | kDown))) {
-          const double mid_y = 0.5 * (a_exit.y + b_exit.y);
-          accepted = try_pts(
-              {a, a_exit, {a_exit.x, mid_y}, {b_exit.x, mid_y}, b_exit, b});
-        }
-      }
-      if (!accepted) {
-        fallback_set->insert(cid);
-      }
+      two_pin_jobs.push_back({cid, net_idx});
     }
   }
+
+  RouteTwoPinPhysicalEdges(grid_index, blocks, conns, cfg, obs_buf, stub_dist,
+                           std::move(two_pin_jobs), &wire_index, routes_out,
+                           fallback_set);
 
   for (std::size_t ti = 0; ti < sorted_ids.size(); ++ti) {
     if (!covered[ti]) {

@@ -446,8 +446,12 @@ void CanvasWidget::ArrangeSystemAutomatically() {
       h.busbar_pin_spacing = cfg.sld_busbar_pin_spacing;
       h.voltage_level_kv = vis->voltage_level_kv;
       h.substation_group_id = vis->substation_group_id;
+      const bool is_substation_box =
+          (vis->kind == BlockKind::kSubsystem &&
+           std::min(blk.rect.r - blk.rect.l, blk.rect.b - blk.rect.t) >= 64.0);
       h.orientation_locked =
           h.locked ||
+          is_substation_box ||
           (vis->kind == BlockKind::kSubsystem && blk.pins.size() > 2) ||
           (vis->domain != PhysicalDomain::kNone &&
            vis->secondary_domain != PhysicalDomain::kNone) ||
@@ -456,7 +460,7 @@ void CanvasWidget::ArrangeSystemAutomatically() {
       h.allow_port_side_reassign =
           (vis->kind == BlockKind::kSubsystem &&
            vis->domain != PhysicalDomain::kNone && !h.locked &&
-           !vis->opaque_mask && blk.pins.size() >= 3);
+           !vis->opaque_mask && (is_substation_box || blk.pins.size() >= 3));
       const std::uint8_t cur_pose_bit = static_cast<std::uint8_t>(
           1u << ((vis->flipped ? 4 : 0) + h.quarter_turns));
       h.allowed_orientations_mask =

@@ -12725,6 +12725,299 @@ void TestTrackBChainContractionAndHubPortReassign() {
   CHECK(aspect >= 0.45 && aspect <= 2.1);
 }
 
+void TestElectricalTrackBSubstationChainAndPinCollinearSnap() {
+  // Part A: Track B grid with >= 8 2-port line chains, >= 4 hubs, a 150x110
+  // 2-pin double-circuit terminal station (with allow_port_side_reassign),
+  // a 150x110 2-pin station without reassign (geometric guard), a degree-1
+  // leaf station, and a reassignable rotatable node (must not be re-rotated).
+  {
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, EdgeLayoutHint> eh;
+
+    auto add_sub = [&](Id id, double ox, double oy, unsigned pin_cnt,
+                       bool allow_reassign, bool orient_locked) {
+      std::vector<Pin> pins;
+      for (unsigned p = 0; p < pin_cnt; ++p) {
+        pins.push_back({static_cast<Id>(100u + p), 0.0,
+                        0.1 + 0.1 * static_cast<double>(p), kLeft});
+      }
+      blocks[id] = {id, {ox, oy, ox + 150.0, oy + 110.0}, std::move(pins)};
+      BlockLayoutHint lh;
+      lh.is_physical = true;
+      lh.physical_domain = LayoutPhysicalDomain::kElectrical;
+      lh.orientation_locked = orient_locked;
+      lh.allow_port_side_reassign = allow_reassign;
+      if (!orient_locked) {
+        lh.allowed_orientations_mask = 0x0Fu;
+      }
+      hints[id] = lh;
+    };
+
+    // Hubs 1..6 (multi-pin substations)
+    add_sub(1, 0.0, 0.0, 8, true, true);
+    add_sub(2, 360.0, 0.0, 8, true, true);
+    add_sub(3, 720.0, 0.0, 8, true, true);
+    add_sub(4, 0.0, 300.0, 8, true, true);
+    add_sub(5, 360.0, 300.0, 8, true, true);
+    // Hub 6 has allow_port_side_reassign=true AND orientation_locked=false to
+    // verify OptimizePhysicalOrientations skips it and does not duplicate pins.
+    add_sub(6, 720.0, 300.0, 8, true, false);
+
+    // 7: 150x110 2-pin double-circuit terminal station (substation box).
+    add_sub(7, 0.0, 600.0, 2, true, true);
+    // 8: 150x110 2-pin box with allow_port_side_reassign=false (must NOT be
+    // contracted as a chain node due to min(w,h) >= 64.0 geometric guard).
+    add_sub(8, 360.0, 600.0, 2, false, true);
+    // 9: 150x110 degree-1 leaf station (for Pass 2 single-axis collinear snap).
+    add_sub(9, 720.0, 600.0, 1, true, true);
+
+    std::unordered_map<Id, unsigned> next_pin;
+    for (Id id = 1; id <= 9; ++id) next_pin[id] = 100u;
+
+    Id next_bid = 200;
+    Id next_cid = 1;
+    auto link_via_line = [&](Id u, Id v) -> Id {
+      const Id br = next_bid++;
+      blocks[br] = {br,
+                    {0.0, 0.0, 56.0, 16.0},
+                    {{100, 0.0, 0.5, kLeft}, {101, 1.0, 0.5, kRight}}};
+      BlockLayoutHint bh;
+      bh.is_physical = true;
+      bh.physical_domain = LayoutPhysicalDomain::kElectrical;
+      bh.electrical_role = ElectricalRole::kTransmissionLine;
+      bh.allowed_orientations_mask = 0x0Fu;
+      hints[br] = bh;
+
+      const Id pu = next_pin[u]++;
+      const Id pv = next_pin[v]++;
+      const Id c1 = next_cid++;
+      const Id c2 = next_cid++;
+      conns[c1] = {c1, u, pu, br, 100};
+      conns[c2] = {c2, br, 101, v, pv};
+      eh[c1] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+      eh[c2] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+      return br;
+    };
+
+    // Hub mesh links (>= 8 chains)
+    link_via_line(1, 2);
+    link_via_line(2, 3);
+    link_via_line(4, 5);
+    link_via_line(5, 6);
+    link_via_line(1, 4);
+    link_via_line(2, 5);
+    link_via_line(3, 6);
+    link_via_line(1, 5);
+    link_via_line(2, 6);
+    // 2-pin substation box 8 bridging 4 <-> 5 (must remain a hub, not chain)
+    link_via_line(4, 8);
+    link_via_line(8, 5);
+    // Double-circuit lines between 5 and 2-pin terminal station 7
+    const Id dc_a = link_via_line(5, 7);
+    const Id dc_b = link_via_line(5, 7);
+    // Degree-1 leaf station 9 attached to hub 3
+    const Id leaf_line = link_via_line(3, 9);
+
+    LayoutConfig cfg;
+    cfg.enable_electrical_layout = true;
+    cfg.enable_busbar_sld_layout = true;
+    cfg.auto_rotate_physical_components = true;
+    const LayoutResult res =
+        ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
+
+    CHECK(res.block_rects.size() == blocks.size());
+    CHECK(res.fallback_route_conns.empty());
+    VerifyNoBlockOverlap(res.block_rects);
+
+    std::unordered_map<Id, Rect> rmap;
+    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+
+    // 1. 2-pin terminal station 7 must keep 150x110 size and parallel double
+    // circuits dc_a / dc_b must stay well-separated.
+    const Rect& r7 = rmap.at(7);
+    CHECK(std::abs((r7.r - r7.l) - 150.0) < 1e-6);
+    CHECK(std::abs((r7.b - r7.t) - 110.0) < 1e-6);
+    const Rect& ra = rmap.at(dc_a);
+    const Rect& rb = rmap.at(dc_b);
+    const double dc_sep = std::hypot(
+        0.5 * (ra.l + ra.r) - 0.5 * (rb.l + rb.r),
+        0.5 * (ra.t + ra.b) - 0.5 * (rb.t + rb.b));
+    CHECK(dc_sep >= 24.0);
+
+    // Both pins of terminal station 7 should be reassigned onto the same side
+    // facing hub 5.
+    std::vector<Pin> pins7;
+    for (const auto& kv : res.block_updated_pins) {
+      if (kv.first == 7) pins7 = kv.second;
+    }
+    CHECK(pins7.size() == 2);
+    CHECK(pins7[0].dirs == pins7[1].dirs);
+
+    // 2. Hub 6 (allow_port_side_reassign=true) must NOT be rotated by
+    // OptimizePhysicalOrientations, and block_updated_pins has unique block IDs.
+    for (const auto& kv : res.block_quarter_turns) {
+      CHECK(kv.first != 6);
+    }
+    for (const auto& kv : res.block_flipped_states) {
+      CHECK(kv.first != 6);
+    }
+    std::unordered_set<Id> seen_updated_ids;
+    for (const auto& kv : res.block_updated_pins) {
+      CHECK(seen_updated_ids.insert(kv.first).second);
+    }
+
+    // 3. Leaf station 9 <-> leaf_line <-> hub 3 corridor should converge to
+    // 0-bend straight segments via AlignLocalPinCorridors.
+    std::size_t straight_leaf_edges = 0;
+    for (const auto& rkv : res.layered_routes) {
+      const Conn& c = conns.at(rkv.first);
+      if (c.src == leaf_line || c.dst == leaf_line) {
+        CHECK(rkv.second.size() == 2);
+        ++straight_leaf_edges;
+      }
+    }
+    CHECK(straight_leaf_edges == 2);
+  }
+
+  // Part B: L-corner outward alignment (u.R -> vertical line -> v.U) must
+  // converge from a 3-bend C-hook to a 1-bend L + 0-bend straight line.
+  {
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, EdgeLayoutHint> eh;
+
+    // Locked source u on left (pin R at (150, 100)), locked sink v below-right
+    // (pin U at (380, 320)), and a misaligned vertical 2-pin line at x=240.
+    blocks[1] = {1, {0.0, 45.0, 150.0, 155.0}, {{100, 1.0, 0.5, kRight}}};
+    blocks[2] = {2, {305.0, 320.0, 455.0, 430.0}, {{100, 0.5, 0.0, kUp}}};
+    blocks[3] = {3,
+                 {240.0, 160.0, 272.0, 236.0},
+                 {{100, 0.5, 0.0, kUp}, {101, 0.5, 1.0, kDown}}};
+    for (Id id = 1; id <= 3; ++id) {
+      BlockLayoutHint lh;
+      lh.is_physical = true;
+      lh.physical_domain = LayoutPhysicalDomain::kElectrical;
+      lh.locked = (id != 3);
+      lh.orientation_locked = true;
+      hints[id] = lh;
+    }
+    conns[1] = {1, 1, 100, 3, 100};
+    conns[2] = {2, 3, 101, 2, 100};
+    eh[1] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    eh[2] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+
+    LayoutConfig cfg;
+    cfg.enable_electrical_layout = true;
+    cfg.enable_busbar_sld_layout = false;
+    cfg.auto_rotate_physical_components = false;
+    const LayoutResult res =
+        ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
+    CHECK(res.fallback_route_conns.empty());
+    std::unordered_map<Id, std::vector<Point>> routes_by_id;
+    for (const auto& kv : res.layered_routes) routes_by_id[kv.first] = kv.second;
+    CHECK(routes_by_id.at(1).size() == 3);  // 1-bend L
+    CHECK(routes_by_id.at(2).size() == 2);  // 0-bend straight
+  }
+}
+
+void TestElectricalTwoPinSameSideStaggerNoCollinearOverlap() {
+  std::unordered_map<Id, Block> blocks;
+  std::unordered_map<Id, Conn> conns;
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  std::unordered_map<Id, EdgeLayoutHint> eh;
+
+  // One top hub with 3 bottom-side pins (kDown) fanning out to 3 distinct
+  // target blocks (all locked) whose pins require horizontal jogs, plus 2
+  // parallel right-side departures from block 10 to block 11.
+  blocks[1] = {1,
+               {200.0, 40.0, 360.0, 150.0},
+               {{100, 0.25, 1.0, kDown},
+                {101, 0.50, 1.0, kDown},
+                {102, 0.75, 1.0, kDown}}};
+  blocks[2] = {2, {20.0, 260.0, 100.0, 300.0}, {{100, 0.5, 0.0, kUp}}};
+  blocks[3] = {3, {240.0, 290.0, 320.0, 330.0}, {{100, 0.5, 0.0, kUp}}};
+  blocks[4] = {4, {460.0, 260.0, 540.0, 300.0}, {{100, 0.5, 0.0, kUp}}};
+
+  blocks[10] = {10,
+                {640.0, 80.0, 780.0, 190.0},
+                {{100, 1.0, 0.3, kRight}, {101, 1.0, 0.7, kRight}}};
+  blocks[11] = {11,
+                {920.0, 110.0, 1060.0, 220.0},
+                {{100, 0.0, 0.3, kLeft}, {101, 0.0, 0.7, kLeft}}};
+
+  for (Id id : {Id{1}, Id{2}, Id{3}, Id{4}, Id{10}, Id{11}}) {
+    BlockLayoutHint lh;
+    lh.is_physical = true;
+    lh.physical_domain = LayoutPhysicalDomain::kElectrical;
+    lh.locked = true;
+    lh.orientation_locked = true;
+    hints[id] = lh;
+  }
+
+  conns[1] = {1, 1, 100, 2, 100};
+  conns[2] = {2, 1, 101, 3, 100};
+  conns[3] = {3, 1, 102, 4, 100};
+  conns[4] = {4, 10, 100, 11, 100};
+  conns[5] = {5, 10, 101, 11, 101};
+  for (Id cid = 1; cid <= 5; ++cid) {
+    eh[cid] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+  }
+
+  LayoutConfig cfg;
+  cfg.enable_electrical_layout = true;
+  cfg.enable_busbar_sld_layout = false;
+  cfg.auto_rotate_physical_components = false;
+  const LayoutResult res =
+      ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
+
+  CHECK(res.fallback_route_conns.empty());
+  CHECK(res.layered_routes.size() == 5);
+
+  struct Seg {
+    Id cid;
+    bool horiz;
+    double fixed;
+    double lo;
+    double hi;
+  };
+  std::vector<Seg> segs;
+  for (const auto& rkv : res.layered_routes) {
+    const auto& pts = rkv.second;
+    CHECK(pts.size() >= 2);
+    for (std::size_t i = 1; i < pts.size(); ++i) {
+      const double dx = std::abs(pts[i].x - pts[i - 1].x);
+      const double dy = std::abs(pts[i].y - pts[i - 1].y);
+      if (dy <= 1e-6 && dx > 1e-3) {
+        segs.push_back({rkv.first, true, 0.5 * (pts[i].y + pts[i - 1].y),
+                        std::min(pts[i].x, pts[i - 1].x),
+                        std::max(pts[i].x, pts[i - 1].x)});
+      } else if (dx <= 1e-6 && dy > 1e-3) {
+        segs.push_back({rkv.first, false, 0.5 * (pts[i].x + pts[i - 1].x),
+                        std::min(pts[i].y, pts[i - 1].y),
+                        std::max(pts[i].y, pts[i - 1].y)});
+      } else {
+        CHECK(false);
+      }
+    }
+  }
+
+  for (std::size_t i = 0; i < segs.size(); ++i) {
+    for (std::size_t j = i + 1; j < segs.size(); ++j) {
+      if (segs[i].cid == segs[j].cid || segs[i].horiz != segs[j].horiz) {
+        continue;
+      }
+      const bool collinear_overlap =
+          std::abs(segs[i].fixed - segs[j].fixed) <= 0.5 &&
+          std::min(segs[i].hi, segs[j].hi) - std::max(segs[i].lo, segs[j].lo) >
+              1e-3;
+      CHECK(!collinear_overlap);
+    }
+  }
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -12946,6 +13239,10 @@ int main(int argc, char** argv) {
        localroute::TestMode3GeneralTopologiesDigCola},
       {"TrackBChainContractionAndHubPortReassign",
        localroute::TestTrackBChainContractionAndHubPortReassign},
+      {"ElectricalTrackBSubstationChainAndPinCollinearSnap",
+       localroute::TestElectricalTrackBSubstationChainAndPinCollinearSnap},
+      {"ElectricalTwoPinSameSideStaggerNoCollinearOverlap",
+       localroute::TestElectricalTwoPinSameSideStaggerNoCollinearOverlap},
   };
   try {
     for (const auto& t : kCases) {

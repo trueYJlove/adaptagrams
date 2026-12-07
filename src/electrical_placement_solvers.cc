@@ -400,14 +400,25 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
         !preserve_unmoved_axes || std::abs(boxes[i].cx - orig_cx[i]) > 1e-6;
     const bool snap_y =
         !preserve_unmoved_axes || std::abs(boxes[i].cy - orig_cy[i]) > 1e-6;
-    const double raw_nl = boxes[i].cx - 0.5 * boxes[i].w;
-    const double raw_nt = boxes[i].cy - 0.5 * boxes[i].h;
-    double nl = (snap_x && cfg.grid_snap > 0.0 && std::isfinite(raw_nl))
-                    ? std::ceil(raw_nl / cfg.grid_snap - 1e-9) * cfg.grid_snap
-                    : raw_nl;
-    double nt = (snap_y && cfg.grid_snap > 0.0 && std::isfinite(raw_nt))
-                    ? std::ceil(raw_nt / cfg.grid_snap - 1e-9) * cfg.grid_snap
-                    : raw_nt;
+    const Rect& orig_r = (*placed_blocks)[i].second;
+    double nl = 0.0;
+    double nt = 0.0;
+    if (!snap_x && std::isfinite(orig_r.l) && std::isfinite(orig_r.r)) {
+      nl = orig_r.l;
+    } else {
+      const double raw_nl = boxes[i].cx - 0.5 * boxes[i].w;
+      nl = (snap_x && cfg.grid_snap > 0.0 && std::isfinite(raw_nl))
+               ? std::ceil(raw_nl / cfg.grid_snap - 1e-9) * cfg.grid_snap
+               : raw_nl;
+    }
+    if (!snap_y && std::isfinite(orig_r.t) && std::isfinite(orig_r.b)) {
+      nt = orig_r.t;
+    } else {
+      const double raw_nt = boxes[i].cy - 0.5 * boxes[i].h;
+      nt = (snap_y && cfg.grid_snap > 0.0 && std::isfinite(raw_nt))
+               ? std::ceil(raw_nt / cfg.grid_snap - 1e-9) * cfg.grid_snap
+               : raw_nt;
+    }
     if (!std::isfinite(nl)) nl = 0.0;
     if (!std::isfinite(nt)) nt = 0.0;
     (*placed_blocks)[i].second = {nl, nt, nl + boxes[i].w, nt + boxes[i].h};
