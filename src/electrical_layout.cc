@@ -1,10 +1,12 @@
 #include "localroute/electrical_layout.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <map>
 #include <queue>
 #include <unordered_map>
 #include <unordered_set>
@@ -50,6 +52,341 @@ std::vector<Pin> ApplyPhysicalPose(const std::vector<Pin>& pins,
     cur = TransformPhysicalBlockPins(cur, /*clockwise=*/true, false);
   }
   return cur;
+}
+
+void BalanceEmbeddingAspectRatio(
+    const std::vector<std::size_t>& comp, const std::vector<int>& local_idx,
+    const std::vector<std::vector<std::size_t>>& adj,
+    const electrical_detail::PivotMdsProblem& prob, double ideal_len,
+    double target_ar, std::vector<double>* cx, std::vector<double>* cy) {
+  const std::size_t m = comp.size();
+  if (m < 4 || !cx || !cy || cx->size() != m || cy->size() != m) {
+    return;
+  }
+  double mean_x = 0.0;
+  double mean_y = 0.0;
+  for (std::size_t i = 0; i < m; ++i) {
+    mean_x += (*cx)[i];
+    mean_y += (*cy)[i];
+  }
+  mean_x /= static_cast<double>(m);
+  mean_y /= static_cast<double>(m);
+
+  double cxx = 0.0;
+  double cyy = 0.0;
+  double cxy = 0.0;
+  for (std::size_t i = 0; i < m; ++i) {
+    const double dx = (*cx)[i] - mean_x;
+    const double dy = (*cy)[i] - mean_y;
+    cxx += dx * dx;
+    cyy += dy * dy;
+    cxy += dx * dy;
+  }
+  const double theta = 0.5 * std::atan2(2.0 * cxy, cxx - cyy);
+  const double ex = std::cos(theta);
+  const double ey = std::sin(theta);
+
+  std::vector<double> u(m, 0.0);
+  std::vector<double> v(m, 0.0);
+  double min_u = std::numeric_limits<double>::max();
+  double max_u = std::numeric_limits<double>::lowest();
+  double min_v = std::numeric_limits<double>::max();
+  double max_v = std::numeric_limits<double>::lowest();
+  for (std::size_t i = 0; i < m; ++i) {
+    const double dx = (*cx)[i] - mean_x;
+    const double dy = (*cy)[i] - mean_y;
+    u[i] = dx * ex + dy * ey;
+    v[i] = -dx * ey + dy * ex;
+    min_u = std::min(min_u, u[i]);
+    max_u = std::max(max_u, u[i]);
+    min_v = std::min(min_v, v[i]);
+    max_v = std::max(max_v, v[i]);
+  }
+  double span_u = max_u - min_u;
+  double span_v = max_v - min_v;
+  if (span_u < span_v) {
+    std::swap(u, v);
+    std::swap(span_u, span_v);
+  }
+  const double cur_ar = span_u / std::max(1.0, span_v);
+  const double safe_target = (target_ar > 0.2) ? target_ar : 1.6;
+  if (cur_ar <= safe_target * 1.15) {
+    for (std::size_t i = 0; i < m; ++i) {
+      (*cx)[i] = mean_x + u[i];
+      (*cy)[i] = mean_y + v[i];
+    }
+    return;
+  }
+
+  // Softly pull extreme major-axis outlier tails inward beyond the 90th
+  // percentile radius before applying bounded aspect-ratio scaling.
+  std::vector<double> abs_u(m);
+  for (std::size_t i = 0; i < m; ++i) {
+    abs_u[i] = std::abs(u[i]);
+  }
+  const std::size_t p90_idx = std::min(m - 1, (m * 9u) / 10u);
+  std::nth_element(abs_u.begin(), abs_u.begin() + p90_idx, abs_u.end());
+  const double r90 = std::max(1.0, abs_u[p90_idx]);
+  min_u = std::numeric_limits<double>::max();
+  max_u = std::numeric_limits<double>::lowest();
+  for (std::size_t i = 0; i < m; ++i) {
+    if (std::abs(u[i]) > r90) {
+      const double sign = (u[i] >= 0.0) ? 1.0 : -1.0;
+      u[i] = sign * (r90 + 0.55 * (std::abs(u[i]) - r90));
+    }
+    min_u = std::min(min_u, u[i]);
+    max_u = std::max(max_u, u[i]);
+  }
+  span_u = max_u - min_u;
+  const double ar2 = span_u / std::max(1.0, span_v);
+  if (ar2 > safe_target * 1.05) {
+    const double su = std::clamp(std::sqrt(safe_target / ar2), 0.65, 1.0);
+    const double sv = std::clamp(1.0 / su, 1.0, 1.45);
+    for (std::size_t i = 0; i < m; ++i) {
+      u[i] *= su;
+      v[i] *= sv;
+    }
+  }
+  for (std::size_t i = 0; i < m; ++i) {
+    (*cx)[i] = mean_x + u[i];
+    (*cy)[i] = mean_y + v[i];
+  }
+
+  // Brief local smoothing to preserve neighborhood spacing without re-stretching.
+  electrical_detail::RunPivotStressIterations(
+      comp, local_idx, adj, prob, ideal_len, 6, cx, cy, nullptr);
+  double min_x = std::numeric_limits<double>::max();
+  double max_x = std::numeric_limits<double>::lowest();
+  double min_y = std::numeric_limits<double>::max();
+  double max_y = std::numeric_limits<double>::lowest();
+  for (std::size_t i = 0; i < m; ++i) {
+    min_x = std::min(min_x, (*cx)[i]);
+    max_x = std::max(max_x, (*cx)[i]);
+    min_y = std::min(min_y, (*cy)[i]);
+    max_y = std::max(max_y, (*cy)[i]);
+  }
+  const double post_ar = (max_x - min_x) / std::max(1.0, max_y - min_y);
+  if (post_ar > safe_target * 1.15) {
+    const double mx = 0.5 * (min_x + max_x);
+    const double my = 0.5 * (min_y + max_y);
+    const double su = std::clamp(std::sqrt(safe_target / post_ar), 0.72, 1.0);
+    const double sv = std::clamp(1.0 / su, 1.0, 1.38);
+    for (std::size_t i = 0; i < m; ++i) {
+      (*cx)[i] = mx + ((*cx)[i] - mx) * su;
+      (*cy)[i] = my + ((*cy)[i] - my) * sv;
+    }
+  }
+}
+
+void ReassignHubPhysicalPorts(
+    const std::vector<Id>& movable_ids,
+    const std::unordered_map<Id, Conn>& conns,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, Rect>& final_rects,
+    std::unordered_map<Id, Block>* working_blocks,
+    LayoutResult* result) {
+  if (!working_blocks || !result || movable_ids.empty()) {
+    return;
+  }
+  auto get_hint = [&](Id bid) -> BlockLayoutHint {
+    const auto it = hints.find(bid);
+    return (it != hints.end()) ? it->second : BlockLayoutHint{};
+  };
+
+  std::unordered_map<Id, std::vector<const Conn*>> inc;
+  for (const auto& kv : conns) {
+    const Conn& c = kv.second;
+    if (c.src == c.dst) continue;
+    inc[c.src].push_back(&c);
+    inc[c.dst].push_back(&c);
+  }
+
+  for (Id bid : movable_ids) {
+    const BlockLayoutHint h = get_hint(bid);
+    if (h.locked || !h.allow_port_side_reassign) {
+      continue;
+    }
+    auto bit = working_blocks->find(bid);
+    auto rit = final_rects.find(bid);
+    if (bit == working_blocks->end() || rit == final_rects.end() ||
+        bit->second.pins.size() < 3) {
+      continue;
+    }
+    const Rect& self_r = rit->second;
+    const double self_cx = self_r.l + 0.5 * (self_r.r - self_r.l);
+    const double self_cy = self_r.t + 0.5 * (self_r.b - self_r.t);
+    const double self_w = std::max(1.0, self_r.r - self_r.l);
+    const double self_h = std::max(1.0, self_r.b - self_r.t);
+
+    std::unordered_map<Id, std::pair<double, double>> peer_sum;
+    std::unordered_map<Id, std::size_t> peer_cnt;
+    const auto cit = inc.find(bid);
+    if (cit != inc.end()) {
+      for (const Conn* c : cit->second) {
+        const bool is_src = (c->src == bid);
+        const Id pid = is_src ? c->sp : c->dp;
+        const Id peer_id = is_src ? c->dst : c->src;
+        const auto prit = final_rects.find(peer_id);
+        if (prit == final_rects.end()) continue;
+        const Rect& pr = prit->second;
+        const double pcx = pr.l + 0.5 * (pr.r - pr.l);
+        const double pcy = pr.t + 0.5 * (pr.b - pr.t);
+        auto& acc = peer_sum[pid];
+        acc.first += pcx;
+        acc.second += pcy;
+        ++peer_cnt[pid];
+      }
+    }
+
+    const std::size_t cap_lr = std::max<std::size_t>(
+        2u, static_cast<std::size_t>(std::floor(self_h / 18.0)));
+    const std::size_t cap_tb = std::max<std::size_t>(
+        2u, static_cast<std::size_t>(std::floor(self_w / 18.0)));
+    const std::array<std::size_t, 4> cap_by_side = {cap_lr, cap_lr, cap_tb,
+                                                    cap_tb};
+
+    struct SideEntry {
+      std::size_t pin_idx = 0;
+      double peer_along = 0.0;
+      Id pin_id = 0;
+    };
+    std::array<std::vector<SideEntry>, 4> by_side;
+    std::vector<Pin> next_pins = bit->second.pins;
+
+    // Order pins deterministically before greedy capacity-aware assignment.
+    std::vector<std::size_t> pin_order(next_pins.size());
+    for (std::size_t i = 0; i < next_pins.size(); ++i) {
+      pin_order[i] = i;
+    }
+    std::sort(pin_order.begin(), pin_order.end(),
+              [&](std::size_t a, std::size_t b) {
+                return next_pins[a].id < next_pins[b].id;
+              });
+
+    auto orig_side_of = [](const Pin& p) -> int {
+      if (p.dirs & kLeft) return 0;
+      if (p.dirs & kRight) return 1;
+      if (p.dirs & kUp) return 2;
+      if (p.dirs & kDown) return 3;
+      const double dl = p.x;
+      const double dr = 1.0 - p.x;
+      const double dt = p.y;
+      const double db = 1.0 - p.y;
+      const double m = std::min({dl, dr, dt, db});
+      if (m == dl) return 0;
+      if (m == dr) return 1;
+      return (m == dt) ? 2 : 3;
+    };
+
+    for (std::size_t pi : pin_order) {
+      const Pin& p = next_pins[pi];
+      const auto cnt_it = peer_cnt.find(p.id);
+      if (cnt_it == peer_cnt.end() || cnt_it->second == 0) {
+        const int s = orig_side_of(p);
+        const double along = (s < 2) ? (self_r.t + p.y * self_h)
+                                     : (self_r.l + p.x * self_w);
+        by_side[static_cast<std::size_t>(s)].push_back({pi, along, p.id});
+        continue;
+      }
+      const auto& acc = peer_sum.at(p.id);
+      const double px = acc.first / static_cast<double>(cnt_it->second);
+      const double py = acc.second / static_cast<double>(cnt_it->second);
+      const double dx = px - self_cx;
+      const double dy = py - self_cy;
+      const std::array<double, 4> side_score = {
+          -dx / self_w,  // 0: Left
+          dx / self_w,   // 1: Right
+          -dy / self_h,  // 2: Up
+          dy / self_h,   // 3: Down
+      };
+      std::array<int, 4> ranked = {0, 1, 2, 3};
+      std::sort(ranked.begin(), ranked.end(), [&](int sa, int sb) {
+        if (OrderedDoubleLess(side_score[static_cast<std::size_t>(sb)],
+                              side_score[static_cast<std::size_t>(sa)])) {
+          return true;
+        }
+        if (OrderedDoubleLess(side_score[static_cast<std::size_t>(sa)],
+                              side_score[static_cast<std::size_t>(sb)])) {
+          return false;
+        }
+        return sa < sb;
+      });
+      int chosen = ranked[0];
+      for (int cand : ranked) {
+        const std::size_t sc = static_cast<std::size_t>(cand);
+        if (by_side[sc].size() < cap_by_side[sc]) {
+          chosen = cand;
+          break;
+        }
+      }
+      const double along = (chosen < 2) ? py : px;
+      by_side[static_cast<std::size_t>(chosen)].push_back({pi, along, p.id});
+    }
+
+    for (int side = 0; side < 4; ++side) {
+      auto& vec = by_side[static_cast<std::size_t>(side)];
+      if (vec.empty()) continue;
+      std::sort(vec.begin(), vec.end(),
+                [](const SideEntry& a, const SideEntry& b) {
+                  if (OrderedDoubleLess(a.peer_along, b.peer_along)) return true;
+                  if (OrderedDoubleLess(b.peer_along, a.peer_along)) return false;
+                  return a.pin_id < b.pin_id;
+                });
+      const std::size_t m = vec.size();
+      const double edge_len = (side < 2) ? self_h : self_w;
+      for (std::size_t k = 0; k < m; ++k) {
+        double frac = 0.5;
+        if (m == 1) {
+          frac = 0.5;
+        } else if (m <= 4) {
+          frac = static_cast<double>(k + 1) / static_cast<double>(m + 1);
+        } else {
+          const double margin =
+              std::clamp(18.0 / std::max(edge_len, 1.0), 0.12, 0.20);
+          frac = margin + (1.0 - 2.0 * margin) * static_cast<double>(k) /
+                              static_cast<double>(m - 1);
+        }
+        Pin& np = next_pins[vec[k].pin_idx];
+        switch (side) {
+          case 0:
+            np.x = 0.0;
+            np.y = frac;
+            np.dirs = kLeft;
+            break;
+          case 1:
+            np.x = 1.0;
+            np.y = frac;
+            np.dirs = kRight;
+            break;
+          case 2:
+            np.x = frac;
+            np.y = 0.0;
+            np.dirs = kUp;
+            break;
+          default:
+            np.x = frac;
+            np.y = 1.0;
+            np.dirs = kDown;
+            break;
+        }
+      }
+    }
+
+    bool any_changed = false;
+    for (std::size_t i = 0; i < next_pins.size(); ++i) {
+      const Pin& op = bit->second.pins[i];
+      const Pin& np = next_pins[i];
+      if (op.dirs != np.dirs || std::abs(op.x - np.x) > 1e-6 ||
+          std::abs(op.y - np.y) > 1e-6) {
+        any_changed = true;
+        break;
+      }
+    }
+    if (any_changed) {
+      bit->second.pins = next_pins;
+      result->block_updated_pins.emplace_back(bid, std::move(next_pins));
+    }
+  }
 }
 
 // Track A: Power Electronics Ladder / Spine Alignment.
@@ -768,17 +1105,179 @@ void PlaceSparsePivotStressTrackB(
     }
   }
 
+  // Identify contractible degree-2 branch chains between distinct hub nodes
+  // (pure graph topology: e.g. transmission lines / transformers / series
+  // 2-port devices connecting substations or junctions).
+  struct ContractedChain {
+    std::size_t hub_u = 0;
+    std::size_t hub_v = 0;
+    std::vector<std::size_t> nodes;  // ordered from hub_u -> hub_v
+  };
+  std::vector<std::size_t> inc_conn_cnt(n, 0);
+  std::vector<bool> has_rail_conn(n, false);
+  for (const auto& kv : conns) {
+    const Conn& c = kv.second;
+    const bool is_rail = rail_conn_ids.count(kv.first) > 0;
+    const auto ita = id_to_idx.find(c.src);
+    if (ita != id_to_idx.end()) {
+      ++inc_conn_cnt[ita->second];
+      if (is_rail) has_rail_conn[ita->second] = true;
+    }
+    const auto itb = id_to_idx.find(c.dst);
+    if (itb != id_to_idx.end()) {
+      ++inc_conn_cnt[itb->second];
+      if (is_rail) has_rail_conn[itb->second] = true;
+    }
+  }
+
+  std::vector<bool> is_chain_node(n, false);
+  for (std::size_t i = 0; i < n; ++i) {
+    const BlockLayoutHint h = get_hint(movable_ids[i]);
+    if (adj[i].size() == 2 && inc_conn_cnt[i] <= 2 && !has_rail_conn[i] &&
+        blocks.at(movable_ids[i]).pins.size() <= 2 && !h.locked &&
+        !h.is_busbar && !h.allow_port_side_reassign &&
+        h.electrical_role != ElectricalRole::kSource &&
+        h.electrical_role != ElectricalRole::kGroundRef &&
+        h.electrical_role != ElectricalRole::kPowerRail) {
+      is_chain_node[i] = true;
+    }
+  }
+
+  std::vector<ContractedChain> chains;
+  std::vector<bool> chain_visited(n, false);
+  for (std::size_t hu = 0; hu < n; ++hu) {
+    if (is_chain_node[hu]) continue;
+    for (std::size_t first_v : adj[hu]) {
+      if (!is_chain_node[first_v] || chain_visited[first_v]) continue;
+      std::vector<std::size_t> path;
+      std::size_t prev = hu;
+      std::size_t cur = first_v;
+      bool valid_chain = true;
+      while (cur < n && is_chain_node[cur]) {
+        if (chain_visited[cur]) {
+          valid_chain = false;
+          break;
+        }
+        chain_visited[cur] = true;
+        path.push_back(cur);
+        const auto& nb = adj[cur];
+        if (nb.size() != 2) {
+          valid_chain = false;
+          break;
+        }
+        const std::size_t nxt = (nb[0] == prev) ? nb[1] : nb[0];
+        prev = cur;
+        cur = nxt;
+      }
+      if (!valid_chain || cur == hu || is_chain_node[cur] || path.empty()) {
+        for (std::size_t cn : path) {
+          is_chain_node[cn] = false;
+        }
+        continue;
+      }
+      std::size_t a_hub = hu;
+      std::size_t b_hub = cur;
+      if (a_hub > b_hub) {
+        std::swap(a_hub, b_hub);
+        std::reverse(path.begin(), path.end());
+      }
+      chains.push_back({a_hub, b_hub, std::move(path)});
+    }
+  }
+  for (std::size_t i = 0; i < n; ++i) {
+    if (is_chain_node[i] && !chain_visited[i]) {
+      is_chain_node[i] = false;  // Isolated pure cycle of chain nodes.
+    }
+  }
+
+  std::size_t non_chain_cnt = 0;
+  for (std::size_t i = 0; i < n; ++i) {
+    if (!is_chain_node[i]) ++non_chain_cnt;
+  }
+  const bool use_contraction = (non_chain_cnt >= 4 && chains.size() >= 8);
+  if (!use_contraction) {
+    std::fill(is_chain_node.begin(), is_chain_node.end(), false);
+    chains.clear();
+  }
+
+  std::vector<std::size_t> active_nodes;
+  active_nodes.reserve(use_contraction ? non_chain_cnt : n);
+  std::vector<std::vector<std::size_t>> active_adj(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    if (!is_chain_node[i]) {
+      active_nodes.push_back(i);
+      for (std::size_t v : adj[i]) {
+        if (!is_chain_node[v]) {
+          active_adj[i].push_back(v);
+        }
+      }
+    }
+  }
+
+  using BundleKey = std::pair<std::size_t, std::size_t>;
+  std::map<BundleKey, std::vector<ContractedChain>> bundles;
+  std::vector<std::size_t> hub_wire_deg(n, 0);
+  std::vector<double> max_incident_chain_span(n, 0.0);
+  double chain_span_sum = 0.0;
+
+  if (use_contraction) {
+    for (std::size_t u : active_nodes) {
+      hub_wire_deg[u] = inc_conn_cnt[u];
+    }
+    for (ContractedChain& ch : chains) {
+      active_adj[ch.hub_u].push_back(ch.hub_v);
+      active_adj[ch.hub_v].push_back(ch.hub_u);
+      double cspan = 0.0;
+      for (std::size_t cn : ch.nodes) {
+        const Rect& r = blocks.at(movable_ids[cn]).rect;
+        const double rw = std::max(1.0, std::isfinite(r.r - r.l) ? (r.r - r.l) : 1.0);
+        const double rh = std::max(1.0, std::isfinite(r.b - r.t) ? (r.b - r.t) : 1.0);
+        cspan += std::max(rw, rh);
+      }
+      chain_span_sum += cspan;
+      max_incident_chain_span[ch.hub_u] =
+          std::max(max_incident_chain_span[ch.hub_u], cspan);
+      max_incident_chain_span[ch.hub_v] =
+          std::max(max_incident_chain_span[ch.hub_v], cspan);
+      bundles[{ch.hub_u, ch.hub_v}].push_back(std::move(ch));
+    }
+    for (auto& bkv : bundles) {
+      std::sort(bkv.second.begin(), bkv.second.end(),
+                [](const ContractedChain& a, const ContractedChain& b) {
+                  return a.nodes.front() < b.nodes.front();
+                });
+    }
+  }
+  for (std::size_t u : active_nodes) {
+    std::sort(active_adj[u].begin(), active_adj[u].end());
+    active_adj[u].erase(std::unique(active_adj[u].begin(), active_adj[u].end()),
+                        active_adj[u].end());
+  }
+
   double span_sum = 0.0;
-  for (Id bid : movable_ids) {
-    const Rect& r = blocks.at(bid).rect;
+  for (std::size_t u : active_nodes) {
+    const Rect& r = blocks.at(movable_ids[u]).rect;
     const double rw = std::max(1.0, std::isfinite(r.r - r.l) ? (r.r - r.l) : 1.0);
     const double rh = std::max(1.0, std::isfinite(r.b - r.t) ? (r.b - r.t) : 1.0);
     span_sum += std::max(rw, rh);
   }
-  const double avg_span = span_sum / static_cast<double>(std::max<std::size_t>(1, n));
+  const double avg_span =
+      span_sum / static_cast<double>(std::max<std::size_t>(1, active_nodes.size()));
   const double obs_buf = std::max(0.0, cfg.obstacle_buffer);
-  const double ideal_len =
+  double ideal_len =
       avg_span + std::max(cfg.base_col_gap, 2.0 * obs_buf + 28.0);
+  if (use_contraction && !bundles.empty()) {
+    const double avg_chain_span =
+        chain_span_sum /
+        static_cast<double>(std::max<std::size_t>(1, chains.size()));
+    const double avg_mult =
+        static_cast<double>(chains.size()) /
+        static_cast<double>(std::max<std::size_t>(1, bundles.size()));
+    const double corridor_gap =
+        std::max(cfg.base_col_gap, 2.0 * obs_buf + 48.0);
+    ideal_len = avg_span + avg_chain_span + 2.0 * corridor_gap +
+                16.0 * std::max(0.0, avg_mult - 1.0);
+  }
 
   std::vector<double> pos_x(n, 0.0);
   std::vector<double> pos_y(n, 0.0);
@@ -786,7 +1285,7 @@ void PlaceSparsePivotStressTrackB(
   std::vector<int> local_idx(n, -1);
   std::vector<std::vector<std::size_t>> components;
 
-  for (std::size_t seed = 0; seed < n; ++seed) {
+  for (std::size_t seed : active_nodes) {
     if (vis[seed]) continue;
     std::vector<std::size_t> comp;
     std::queue<std::size_t> q;
@@ -796,7 +1295,7 @@ void PlaceSparsePivotStressTrackB(
       const std::size_t u = q.front();
       q.pop();
       comp.push_back(u);
-      for (std::size_t v : adj[u]) {
+      for (std::size_t v : active_adj[u]) {
         if (!vis[v]) {
           vis[v] = true;
           q.push(v);
@@ -818,28 +1317,33 @@ void PlaceSparsePivotStressTrackB(
       pos_x[comp[1]] = 0.5 * ideal_len;
       pos_y[comp[1]] = 0.0;
     } else {
-      const std::size_t max_pivots = (m > 1000) ? 16 : 50;
+      const std::size_t max_pivots =
+          (m > 1000) ? 16 : (use_contraction ? std::min<std::size_t>(m, 40) : 50);
       std::size_t first_piv = 0;
+      bool comp_has_reassign_hub = false;
       for (std::size_t i = 0; i < m; ++i) {
         const BlockLayoutHint h = get_hint(movable_ids[comp[i]]);
-        if (h.physical_domain == LayoutPhysicalDomain::kElectrical &&
+        if (h.allow_port_side_reassign) {
+          comp_has_reassign_hub = true;
+        }
+        if (first_piv == 0 &&
+            h.physical_domain == LayoutPhysicalDomain::kElectrical &&
             h.electrical_role == ElectricalRole::kSource) {
           first_piv = i;
-          break;
         }
       }
 
       electrical_detail::PivotMdsProblem prob;
       std::vector<double> cx, cy;
       electrical_detail::ComputePivotMdsInit(
-          comp, local_idx, adj, first_piv, max_pivots, ideal_len,
-          /*avoid_quadratic_bow=*/false, &prob, &cx, &cy);
+          comp, local_idx, active_adj, first_piv, max_pivots, ideal_len,
+          /*avoid_quadratic_bow=*/use_contraction, &prob, &cx, &cy);
 
       // Normalize PivotMDS embedding scale before Stress Majorization.
       double edge_len_sum = 0.0;
       std::size_t edge_cnt = 0;
       for (std::size_t i = 0; i < m; ++i) {
-        for (std::size_t gv : adj[comp[i]]) {
+        for (std::size_t gv : active_adj[comp[i]]) {
           const std::size_t j = static_cast<std::size_t>(local_idx[gv]);
           if (i < j) {
             const double d2 = (cx[i] - cx[j]) * (cx[i] - cx[j]) +
@@ -862,12 +1366,24 @@ void PlaceSparsePivotStressTrackB(
         }
       }
 
-      const int stress_iters = (m > 1000) ? 8 : 20;
+      const int stress_iters =
+          (m > 1000) ? 8 : (use_contraction ? 28 : 20);
       electrical_detail::RunPivotStressIterations(
-          comp, local_idx, adj, prob, ideal_len, stress_iters, &cx, &cy, nullptr);
+          comp, local_idx, active_adj, prob, ideal_len, stress_iters, &cx, &cy,
+          nullptr);
 
-      // Rigid 8-symmetry port-facing alignment on the component embedding.
-      {
+      if (use_contraction || comp_has_reassign_hub || m >= 16) {
+        const double target_ar =
+            (cfg.target_component_aspect_ratio > 0.0)
+                ? cfg.target_component_aspect_ratio
+                : 1.6;
+        BalanceEmbeddingAspectRatio(comp, local_idx, active_adj, prob,
+                                    ideal_len, target_ar, &cx, &cy);
+      }
+
+      // Rigid 8-symmetry port-facing alignment on the component embedding
+      // (skipped when multi-port hubs will reassign their ports directly).
+      if (!comp_has_reassign_hub) {
         double mean_x = 0.0, mean_y = 0.0;
         double orig_mx = 0.0, orig_my = 0.0;
         std::vector<double> ox(m, 0.0), oy(m, 0.0);
@@ -1248,6 +1764,91 @@ void PlaceSparsePivotStressTrackB(
     for (std::size_t ci : bot_rail_comps) {
       place_comp_at(cboxes[ci], rx, ry);
       rx += cboxes[ci].w + comp_gap;
+    }
+  }
+
+  if (use_contraction) {
+    // 4a. Separate hubs first with degree- and chain-aware corridor padding so
+    // parallel multi-circuit branches have ample breathing room.
+    std::unordered_map<Id, BlockLayoutHint> hub_hints;
+    hub_hints.reserve(active_nodes.size());
+    for (std::size_t u : active_nodes) {
+      const Id bid = movable_ids[u];
+      BlockLayoutHint hh = get_hint(bid);
+      const double c_pad = std::clamp(
+          26.0 + 3.0 * static_cast<double>(hub_wire_deg[u]) +
+              0.35 * max_incident_chain_span[u],
+          32.0, 115.0);
+      hh.label_left_pad = std::max(hh.label_left_pad, c_pad);
+      hh.label_right_pad = std::max(hh.label_right_pad, c_pad);
+      hh.label_top_pad = std::max(hh.label_top_pad, c_pad);
+      hh.label_bottom_pad = std::max(hh.label_bottom_pad, c_pad);
+      hub_hints.emplace(bid, std::move(hh));
+    }
+    RemoveOverlapsVpsc2D(&placed, hub_hints, cfg);
+
+    // 4b. Expand contracted degree-2 single & parallel multi-circuit chains
+    // evenly along each hub-to-hub corridor normal, then run final 2D VPSC.
+    std::vector<double> hub_cx(n, 0.0);
+    std::vector<double> hub_cy(n, 0.0);
+    for (const auto& kv : placed) {
+      const auto it = id_to_idx.find(kv.first);
+      if (it != id_to_idx.end()) {
+        const Rect& r = kv.second;
+        hub_cx[it->second] = r.l + 0.5 * (r.r - r.l);
+        hub_cy[it->second] = r.t + 0.5 * (r.b - r.t);
+      }
+    }
+    for (const auto& bkv : bundles) {
+      const std::size_t hu = bkv.first.first;
+      const std::size_t hv = bkv.first.second;
+      const auto& bchains = bkv.second;
+      const double dx = hub_cx[hv] - hub_cx[hu];
+      const double dy = hub_cy[hv] - hub_cy[hu];
+      const double dist = std::hypot(dx, dy);
+      double tx = 1.0;
+      double ty = 0.0;
+      if (dist > 1e-6 && std::isfinite(dist)) {
+        tx = dx / dist;
+        ty = dy / dist;
+      }
+      const double nx = -ty;
+      const double ny = tx;
+      double max_cross_thick = 44.0;
+      for (const ContractedChain& ch : bchains) {
+        for (std::size_t cn : ch.nodes) {
+          const Rect& orig = blocks.at(movable_ids[cn]).rect;
+          const double rw = std::max(1.0, std::isfinite(orig.r - orig.l) ? (orig.r - orig.l) : 1.0);
+          const double rh = std::max(1.0, std::isfinite(orig.b - orig.t) ? (orig.b - orig.t) : 1.0);
+          max_cross_thick = std::max(max_cross_thick, std::min(rw, rh) + 26.0);
+        }
+      }
+      const std::size_t c_cnt = bchains.size();
+      for (std::size_t r = 0; r < c_cnt; ++r) {
+        const double lat =
+            (static_cast<double>(r) - 0.5 * static_cast<double>(c_cnt - 1)) *
+            max_cross_thick;
+        const auto& cnodes = bchains[r].nodes;
+        const std::size_t k_cnt = cnodes.size();
+        for (std::size_t j = 0; j < k_cnt; ++j) {
+          const std::size_t cn = cnodes[j];
+          const Id bid = movable_ids[cn];
+          const Rect& orig = blocks.at(bid).rect;
+          const double rw = std::max(1.0, std::isfinite(orig.r - orig.l) ? (orig.r - orig.l) : 1.0);
+          const double rh = std::max(1.0, std::isfinite(orig.b - orig.t) ? (orig.b - orig.t) : 1.0);
+          const double t =
+              static_cast<double>(j + 1u) / static_cast<double>(k_cnt + 1u);
+          const double cx_p = hub_cx[hu] + t * dx + lat * nx;
+          const double cy_p = hub_cy[hu] + t * dy + lat * ny;
+          const double nl = SnapVal(cx_p - 0.5 * rw, cfg.grid_snap);
+          const double nt = SnapVal(cy_p - 0.5 * rh, cfg.grid_snap);
+          if (std::isfinite(nl) && std::isfinite(nt)) {
+            placed.emplace_back(bid, Rect{nl, nt, nl + rw, nt + rh});
+          } else {
+            placed.emplace_back(bid, Rect{0.0, 0.0, rw, rh});
+          }
+        }
+      }
     }
   }
 
@@ -1633,12 +2234,15 @@ LayoutResult ComputeElectricalLayout(
     }
   }
 
-  if (!used_track_c && cfg.auto_rotate_physical_components &&
-      !movable_ids.empty()) {
+  if (!used_track_c && !movable_ids.empty()) {
     working_blocks_storage = blocks;
-    OptimizePhysicalOrientations(movable_ids, conns, hints, cfg, locked_rects,
-                                 &working_blocks_storage, &final_rects,
-                                 &placed_blocks, &result);
+    ReassignHubPhysicalPorts(movable_ids, conns, hints, final_rects,
+                             &working_blocks_storage, &result);
+    if (cfg.auto_rotate_physical_components) {
+      OptimizePhysicalOrientations(movable_ids, conns, hints, cfg, locked_rects,
+                                   &working_blocks_storage, &final_rects,
+                                   &placed_blocks, &result);
+    }
     routing_blocks = &working_blocks_storage;
   }
 

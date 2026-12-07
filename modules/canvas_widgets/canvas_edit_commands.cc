@@ -372,6 +372,7 @@ void CanvasWidget::ArrangeSystemAutomatically() {
   const QFontMetricsF default_name_fm(default_name_font);
   auto compute_label_pads = [&](localroute::Id id,
                                 const CanvasBlockState* visual,
+                                double blk_w,
                                 localroute::BlockLayoutHint* hint) {
     if (!visual || visual->name.empty() ||
         !canvas_model_.BlockShouldShowName(id, false, false)) {
@@ -391,12 +392,19 @@ void CanvasWidget::ArrangeSystemAutomatically() {
     }
     const double tw = std::max(12.0, adv) + 8.0;
     const double th = std::max(12.0, fh) + 6.0;
+    const double max_unselected_w = std::max(blk_w + 28.0, 88.0);
+    const double disp_tw = std::min(tw, max_unselected_w + 8.0);
+    const double h_overhang = std::max(0.0, 0.5 * (disp_tw - blk_w));
     switch (visual->name_placement) {
       case NamePlacement::kAbove:
         hint->label_top_pad = th;
+        hint->label_left_pad = std::max(hint->label_left_pad, h_overhang);
+        hint->label_right_pad = std::max(hint->label_right_pad, h_overhang);
         break;
       case NamePlacement::kBelow:
         hint->label_bottom_pad = th;
+        hint->label_left_pad = std::max(hint->label_left_pad, h_overhang);
+        hint->label_right_pad = std::max(hint->label_right_pad, h_overhang);
         break;
       case NamePlacement::kLeft:
         hint->label_left_pad = tw + 4.0;
@@ -425,7 +433,9 @@ void CanvasWidget::ArrangeSystemAutomatically() {
       h.is_busbar = (vis->kind == BlockKind::kBusbar ||
                      vis->shape == BlockShape::kBusbar ||
                      h.electrical_role == localroute::ElectricalRole::kBusbar);
-      h.is_physical = (vis->kind == BlockKind::kPhysicalComponent || h.is_busbar);
+      h.is_physical = (vis->kind == BlockKind::kPhysicalComponent || h.is_busbar ||
+                       (vis->kind == BlockKind::kSubsystem &&
+                        vis->domain != PhysicalDomain::kNone));
       h.physical_domain = ToLayoutPhysicalDomain(vis->domain);
       h.secondary_physical_domain =
           ToLayoutPhysicalDomain(vis->secondary_domain);
@@ -438,10 +448,15 @@ void CanvasWidget::ArrangeSystemAutomatically() {
       h.substation_group_id = vis->substation_group_id;
       h.orientation_locked =
           h.locked ||
+          (vis->kind == BlockKind::kSubsystem && blk.pins.size() > 2) ||
           (vis->domain != PhysicalDomain::kNone &&
            vis->secondary_domain != PhysicalDomain::kNone) ||
           h.electrical_role == localroute::ElectricalRole::kGroundRef ||
           h.electrical_role == localroute::ElectricalRole::kPowerRail;
+      h.allow_port_side_reassign =
+          (vis->kind == BlockKind::kSubsystem &&
+           vis->domain != PhysicalDomain::kNone && !h.locked &&
+           !vis->opaque_mask && blk.pins.size() >= 3);
       const std::uint8_t cur_pose_bit = static_cast<std::uint8_t>(
           1u << ((vis->flipped ? 4 : 0) + h.quarter_turns));
       h.allowed_orientations_mask =
@@ -469,7 +484,7 @@ void CanvasWidget::ArrangeSystemAutomatically() {
         h.min_content_width =
             std::max(blk.rect.r - blk.rect.l, pw + 24.0);
       }
-      compute_label_pads(id, vis, &h);
+      compute_label_pads(id, vis, std::max(1.0, blk.rect.r - blk.rect.l), &h);
     } else if (blk.pins.empty()) {
       h.locked = true;
       h.allow_auto_flip = false;
@@ -477,14 +492,24 @@ void CanvasWidget::ArrangeSystemAutomatically() {
     hints.emplace(id, h);
   }
 
-  // Enable busbar/component orientation for explicit power-grid SLD graphs
-  // so busbars and feeders can align horizontally/vertically automatically.
-  if (cfg.enable_busbar_sld_layout) {
+  // Enable component orientation for busbar SLD graphs, reassignable physical
+  // hub networks, or large Track B physical graphs so 2-port branches align
+  // with their corridor direction.
+  {
+    std::size_t movable_physical_cnt = 0;
+    bool enable_phys_rot = false;
     for (const auto& kv : hints) {
-      if (!kv.second.locked && kv.second.is_busbar) {
-        cfg.auto_rotate_physical_components = true;
-        break;
+      if (kv.second.locked) continue;
+      if (kv.second.is_physical) {
+        ++movable_physical_cnt;
       }
+      if ((cfg.enable_busbar_sld_layout && kv.second.is_busbar) ||
+          kv.second.allow_port_side_reassign) {
+        enable_phys_rot = true;
+      }
+    }
+    if (enable_phys_rot || movable_physical_cnt > cfg.ladder_max_blocks) {
+      cfg.auto_rotate_physical_components = true;
     }
   }
 

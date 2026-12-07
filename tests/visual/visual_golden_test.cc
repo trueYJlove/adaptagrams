@@ -306,6 +306,15 @@ int main(int argc, char* argv[]) {
       const QImage deep_img = pipeline.RenderToImage(scene, 200, 140, 1.0);
       Require(visible_img != masked_img && masked_img == deep_img,
               "Content preview must render cleanly and suppress on mask or depth");
+
+      // Empty subsystems (no content_preview / content_preview_wires) must
+      // NOT draw fake '[ ]--[ ]' placeholders.
+      vis.content_preview.clear();
+      vis.content_preview_wires.clear();
+      scene.nesting_depth = 0;
+      const QImage empty_sub_img = pipeline.RenderToImage(scene, 200, 140, 1.0);
+      Require(empty_sub_img == deep_img,
+              "Empty subsystem must suppress fake placeholder content preview");
     }
 
     // 9) Multi-domain split borders, off-mode black wires + o/triangle ports,

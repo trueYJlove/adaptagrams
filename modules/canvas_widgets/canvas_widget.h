@@ -73,6 +73,7 @@ class CanvasWidget : public QWidget {
   void LoadPresetDoubleBusbarWithCoupler();
   void LoadPresetPowerGridHybridControl();
   void LoadPresetProvincialGrid3000();
+  void LoadPresetRealProvincialGrid1338();
 
   // Settings & debug visual-state toggles (no solver fabrication)
   void SetRouteMode(RouteMode mode);

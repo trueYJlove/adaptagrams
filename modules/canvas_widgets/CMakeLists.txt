@@ -10,6 +10,7 @@ add_library(canvas_widgets STATIC
     canvas_widget_types.h
     canvas_widget.cc
     canvas_presets.cc
+    canvas_preset_real_grid.cc
     canvas_edit_commands.cc
     canvas_editing.cc
     canvas_model_ops.cc

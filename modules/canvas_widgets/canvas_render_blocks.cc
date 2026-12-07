@@ -434,47 +434,6 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
             QFontMetricsF(body_font).elidedText(text, Qt::ElideRight,
                                                 text_rect.width());
         painter->drawText(text_rect, Qt::AlignCenter, elided);
-      } else if (shape == BlockShape::kSubsystem ||
-                 shape == BlockShape::kModelReference) {
-        // Inward port labels along all 4 sides with elision.
-        QFont pf = body_font;
-        pf.setPointSize(std::max(7, body_font.pointSize() - 1));
-        painter->setFont(pf);
-        const QFontMetricsF fm(pf);
-        for (const localroute::Pin& pin : block.pins) {
-          const localroute::Point point = PinPos(block, pin.id);
-          const PinSide side = ClassifyPinSide(pin);
-          QString label;
-          const auto label_it = std::find_if(
-              visual->port_labels.begin(), visual->port_labels.end(),
-              [&](const PortElementLabel& v) { return v.pin_id == pin.id; });
-          if (label_it != visual->port_labels.end() &&
-              !label_it->port_name.empty()) {
-            label = QString::fromUtf8(label_it->port_name.c_str());
-          } else {
-            label = side == PinSide::kLeft || side == PinSide::kTop
-                        ? QString("In%1").arg(pin.id % 100 + 1)
-                        : QString("Out%1").arg(pin.id % 100 + 1);
-          }
-          const QString elided =
-              fm.elidedText(label, Qt::ElideRight, std::max(14.0, rect.width() * 0.42));
-          if (side == PinSide::kLeft) {
-            painter->drawText(QRectF(point.x + 4.0, point.y - 7.0,
-                                     rect.width() * 0.44, 14.0),
-                              Qt::AlignLeft | Qt::AlignVCenter, elided);
-          } else if (side == PinSide::kRight) {
-            painter->drawText(QRectF(point.x - rect.width() * 0.44 - 4.0,
-                                     point.y - 7.0, rect.width() * 0.44, 14.0),
-                              Qt::AlignRight | Qt::AlignVCenter, elided);
-          } else if (side == PinSide::kTop) {
-            painter->drawText(QRectF(point.x - 18.0, point.y + 3.0, 36.0, 14.0),
-                              Qt::AlignHCenter | Qt::AlignTop, elided);
-          } else {
-            painter->drawText(QRectF(point.x - 18.0, point.y - 16.0, 36.0, 14.0),
-                              Qt::AlignHCenter | Qt::AlignBottom, elided);
-          }
-        }
-        painter->setFont(body_font);
       } else if (shape == BlockShape::kStandardRect) {
         canvas::render::DrawBlockVectorSymbol(*painter, *visual, rect, fg,
                                               body_font, is_obstacle,
@@ -553,6 +512,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
 
     // 5) Subsystem Content Preview (7 suppression rules + offscreen HiDPI QPixmap cache).
     if (visual &&
+        (!visual->content_preview.empty() ||
+         !visual->content_preview_wires.empty()) &&
         canvas::core::ShouldRenderContentPreview(
             *visual, rect.width(), rect.height(), zoom_,
             static_cast<int>(navigation_stack_.size()), modern_theme_enabled_,
@@ -581,8 +542,9 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       }
     }
 
-    // 5b) Subsystem 4-mode Port Labels inside block edges.
-    if (shape == BlockShape::kSubsystem &&
+    // 5b) Subsystem 4-mode Port Labels inside block edges (single-pass with elision).
+    if ((shape == BlockShape::kSubsystem ||
+         shape == BlockShape::kModelReference) &&
         (!visual || visual->port_label_mode != PortLabelMode::kNone) &&
         zoom_ >= 0.35) {
       const PortLabelMode pl_mode =
@@ -590,7 +552,17 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       QFont port_lbl_font = painter->font();
       port_lbl_font.setPointSize(8);
       painter->setFont(port_lbl_font);
+      const QFontMetricsF port_fm(port_lbl_font);
       painter->setPen(QColor(51, 65, 85));
+      int top_cnt = 0;
+      int bot_cnt = 0;
+      for (const localroute::Pin& p : block.pins) {
+        if (p.dirs & localroute::kUp) {
+          ++top_cnt;
+        } else if (p.dirs & localroute::kDown) {
+          ++bot_cnt;
+        }
+      }
       int in_ord = 0;
       int out_ord = 0;
       for (const localroute::Pin& p : block.pins) {
@@ -638,22 +610,51 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
           }
         }
         const localroute::Point pp = PinPos(block, p.id);
+        double clamped_ly = pp.y - 8.0;
+        if (rect.height() >= 48.0) {
+          const double min_y = rect.top() + (top_cnt > 0 ? 18.0 : 2.0);
+          const double max_y =
+              std::max(min_y, rect.bottom() - (bot_cnt > 0 ? 34.0 : 18.0));
+          clamped_ly = std::clamp(clamped_ly, min_y, max_y);
+        }
         if (p.dirs & localroute::kLeft) {
-          painter->drawText(QRectF(rect.left() + 4.0, pp.y - 8.0,
-                                   std::max(16.0, rect.width() * 0.45), 16.0),
-                            Qt::AlignLeft | Qt::AlignVCenter, pl_text);
+          const double max_w = std::max(16.0, rect.width() * 0.42);
+          const QString elided =
+              port_fm.elidedText(pl_text, Qt::ElideRight, max_w);
+          painter->drawText(
+              QRectF(rect.left() + 4.0, clamped_ly, max_w, 16.0),
+              Qt::AlignLeft | Qt::AlignVCenter, elided);
         } else if (p.dirs & localroute::kRight) {
+          const double max_w = std::max(16.0, rect.width() * 0.42);
+          const QString elided =
+              port_fm.elidedText(pl_text, Qt::ElideRight, max_w);
           painter->drawText(
-              QRectF(rect.right() - std::max(16.0, rect.width() * 0.45) - 4.0,
-                     pp.y - 8.0, std::max(16.0, rect.width() * 0.45), 16.0),
-              Qt::AlignRight | Qt::AlignVCenter, pl_text);
+              QRectF(rect.right() - max_w - 4.0, clamped_ly, max_w, 16.0),
+              Qt::AlignRight | Qt::AlignVCenter, elided);
         } else if (p.dirs & localroute::kUp) {
-          painter->drawText(QRectF(pp.x - 24.0, rect.top() + 3.0, 48.0, 14.0),
-                            Qt::AlignCenter, pl_text);
-        } else {
+          const double max_w = std::clamp(
+              rect.width() / static_cast<double>(std::max(1, top_cnt)) - 4.0,
+              14.0, 56.0);
+          const double min_x = rect.left() + 4.0;
+          const double max_x = std::max(min_x, rect.right() - max_w - 4.0);
+          const double lx = std::clamp(pp.x - max_w * 0.5, min_x, max_x);
+          const QString elided =
+              port_fm.elidedText(pl_text, Qt::ElideRight, max_w);
           painter->drawText(
-              QRectF(pp.x - 24.0, rect.bottom() - 17.0, 48.0, 14.0),
-              Qt::AlignCenter, pl_text);
+              QRectF(lx, rect.top() + 3.0, max_w, 14.0),
+              Qt::AlignCenter, elided);
+        } else {
+          const double max_w = std::clamp(
+              rect.width() / static_cast<double>(std::max(1, bot_cnt)) - 4.0,
+              14.0, 56.0);
+          const double min_x = rect.left() + 4.0;
+          const double max_x = std::max(min_x, rect.right() - max_w - 4.0);
+          const double lx = std::clamp(pp.x - max_w * 0.5, min_x, max_x);
+          const QString elided =
+              port_fm.elidedText(pl_text, Qt::ElideRight, max_w);
+          painter->drawText(
+              QRectF(lx, rect.bottom() - 17.0, max_w, 14.0),
+              Qt::AlignCenter, elided);
         }
       }
     }
@@ -689,12 +690,18 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       }
       painter->setPen(TokenColor(theme_config_.block_border));
       const QString name_text = QString::fromUtf8(visual->name.c_str());
-      const double adv =
-          custom_font ? QFontMetricsF(painter->font()).horizontalAdvance(name_text)
-                      : default_name_fm.horizontalAdvance(name_text);
-      const double fh =
-          custom_font ? QFontMetricsF(painter->font()).height()
-                      : default_name_fm.height();
+      const QFontMetricsF name_fm =
+          custom_font ? QFontMetricsF(painter->font()) : default_name_fm;
+      QString display_name = name_text;
+      if (!hovered && !selected &&
+          (visual->name_placement == NamePlacement::kBelow ||
+           visual->name_placement == NamePlacement::kAbove)) {
+        const double max_label_w = std::max(rect.width() + 28.0, 88.0);
+        display_name =
+            name_fm.elidedText(name_text, Qt::ElideMiddle, max_label_w);
+      }
+      const double adv = name_fm.horizontalAdvance(display_name);
+      const double fh = name_fm.height();
       const double tw = std::max(12.0, adv) + 8.0;
       const double th = std::max(12.0, fh) + 4.0;
       const double cx = rect.center().x();
@@ -717,7 +724,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
           align = Qt::AlignLeft | Qt::AlignVCenter;
           break;
       }
-      painter->drawText(name_rect, align, name_text);
+      painter->drawText(name_rect, align, display_name);
     }
 
     // 8) Block Sample Time / Edit-Time Diagnostics badges.

@@ -678,14 +678,13 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
 
   if (tid == "builtin.power.load") {
     const double cx = sym_rect.center().x();
-    const double pad_t = std::clamp(sh * 0.08, 1.5, 4.0);
     const double pad_b = std::clamp(sh * 0.10, 2.0, 5.0);
     const double tri_h = std::clamp(sh * 0.42, 7.0, 15.0);
     const double tri_half_w = std::clamp(sw * 0.34, 5.5, 11.5);
     const double base_y = sym_rect.bottom() - pad_b - tri_h;
     const double tip_y = sym_rect.bottom() - pad_b;
     painter.setPen(dom_pen);
-    painter.drawLine(QPointF(cx, sym_rect.top() + pad_t), QPointF(cx, base_y));
+    painter.drawLine(QPointF(cx, sym_rect.top()), QPointF(cx, base_y));
     painter.setBrush(QColor(255, 255, 255));
     painter.drawPolygon(QPolygonF({QPointF(cx - tri_half_w, base_y),
                                    QPointF(cx + tri_half_w, base_y),
@@ -696,10 +695,9 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
 
   if (tid == "builtin.power.transmission_line") {
     const double cy = sym_rect.center().y();
-    const double pad_x = std::clamp(sw * 0.04, 1.5, 4.0);
-    const double x0 = sym_rect.left() + pad_x;
-    const double x1 = sym_rect.right() - pad_x;
-    const double bw = std::max(10.0, (x1 - x0) * 0.72);
+    const double x0 = sym_rect.left();
+    const double x1 = sym_rect.right();
+    const double bw = std::max(10.0, (x1 - x0) * 0.66);
     const double bh = std::clamp(sh * 0.62, 5.0, 10.0);
     const double bx = sym_rect.center().x() - bw * 0.5;
     painter.setPen(dom_pen);
@@ -718,12 +716,11 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
     const double offset = rad * 0.58;
     const double cx1 = cx - offset;
     const double cx2 = cx + offset;
-    const double pad_x = std::clamp(sw * 0.04, 1.5, 4.0);
     painter.setPen(dom_pen);
-    painter.drawLine(QPointF(sym_rect.left() + pad_x, cy),
+    painter.drawLine(QPointF(sym_rect.left(), cy),
                      QPointF(cx1 - rad, cy));
     painter.drawLine(QPointF(cx2 + rad, cy),
-                     QPointF(sym_rect.right() - pad_x, cy));
+                     QPointF(sym_rect.right(), cy));
     painter.setBrush(QColor(255, 255, 255));
     painter.drawEllipse(QPointF(cx1, cy), rad, rad);
     painter.setBrush(Qt::NoBrush);
@@ -765,14 +762,13 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
   if (tid == "builtin.power.circuit_breaker") {
     const double cx = sym_rect.center().x();
     const double cy = sym_rect.center().y();
-    const double pad_x = std::clamp(sw * 0.06, 1.5, 4.0);
     const double box_half =
         std::clamp(std::min(sw, sh) * 0.28, 4.5, 9.5);
     painter.setPen(dom_pen);
-    painter.drawLine(QPointF(sym_rect.left() + pad_x, cy),
+    painter.drawLine(QPointF(sym_rect.left(), cy),
                      QPointF(cx - box_half, cy));
     painter.drawLine(QPointF(cx + box_half, cy),
-                     QPointF(sym_rect.right() - pad_x, cy));
+                     QPointF(sym_rect.right(), cy));
     const QRectF sq(cx - box_half, cy - box_half, box_half * 2.0,
                     box_half * 2.0);
     painter.setBrush(QColor(255, 255, 255));

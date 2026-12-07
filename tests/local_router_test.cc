@@ -1,3 +1,4 @@
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -12586,6 +12587,144 @@ void TestMode3GeneralTopologiesDigCola() {
   }
 }
 
+void TestTrackBChainContractionAndHubPortReassign() {
+  std::unordered_map<Id, Block> blocks;
+  std::unordered_map<Id, Conn> conns;
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  std::unordered_map<Id, EdgeLayoutHint> eh;
+
+  // 12 multi-port physical hubs with initially misplaced left-only pins,
+  // linked by single & double-circuit 2-port branches (>= 8 chains).
+  constexpr unsigned kHubs = 12;
+  for (unsigned h = 0; h < kHubs; ++h) {
+    const Id hid = static_cast<Id>(h + 1u);
+    const unsigned slot = (h * 5u + 3u) % kHubs;
+    const double ox = static_cast<double>(slot % 4u) * 320.0;
+    const double oy = static_cast<double>(slot / 4u) * 260.0;
+    std::vector<Pin> pins;
+    for (unsigned p = 0; p < 6u; ++p) {
+      pins.push_back({static_cast<Id>(100u + p), 0.0,
+                      0.10 + 0.16 * static_cast<double>(p), kLeft});
+    }
+    blocks[hid] = {hid, {ox, oy, ox + 140.0, oy + 100.0}, std::move(pins)};
+    BlockLayoutHint lh;
+    lh.is_physical = true;
+    lh.physical_domain = LayoutPhysicalDomain::kElectrical;
+    lh.orientation_locked = true;
+    lh.allow_port_side_reassign = true;
+    hints[hid] = lh;
+  }
+
+  std::vector<std::pair<unsigned, unsigned>> hub_links = {
+      {0, 1}, {0, 1}, {1, 2}, {2, 3}, {3, 7}, {7, 11}, {11, 10}, {10, 9},
+      {9, 8}, {8, 4}, {4, 0}, {4, 5}, {5, 6}, {6, 7},  {1, 5},   {5, 9},
+      {2, 6}, {6, 10},
+  };
+  std::vector<unsigned> used_pins(kHubs, 0);
+  Id next_bid = 100;
+  Id next_cid = 1;
+  std::vector<std::pair<Id, Id>> double_circuit_branches;
+  for (std::size_t li = 0; li < hub_links.size(); ++li) {
+    const unsigned a = hub_links[li].first;
+    const unsigned b = hub_links[li].second;
+    const Id br_id = next_bid++;
+    blocks[br_id] = {br_id,
+                     {0.0, 0.0, 68.0, 28.0},
+                     {{100, 0.0, 0.5, kLeft}, {101, 1.0, 0.5, kRight}}};
+    BlockLayoutHint bh;
+    bh.is_physical = true;
+    bh.physical_domain = LayoutPhysicalDomain::kElectrical;
+    bh.electrical_role = ElectricalRole::kTransmissionLine;
+    bh.allowed_orientations_mask = 0x0Fu;
+    hints[br_id] = bh;
+    if (li == 0) {
+      double_circuit_branches.emplace_back(br_id, static_cast<Id>(br_id + 1u));
+    }
+
+    const Id pa = static_cast<Id>(100u + used_pins[a]++);
+    const Id pb = static_cast<Id>(100u + used_pins[b]++);
+    conns[next_cid] = {next_cid, static_cast<Id>(a + 1u), pa, br_id, 100};
+    eh[next_cid] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    ++next_cid;
+    conns[next_cid] = {next_cid, br_id, 101, static_cast<Id>(b + 1u), pb};
+    eh[next_cid] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    ++next_cid;
+  }
+
+  LayoutConfig cfg;
+  cfg.enable_electrical_layout = true;
+  cfg.enable_busbar_sld_layout = true;
+  cfg.auto_rotate_physical_components = true;
+  const LayoutResult res =
+      ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
+  CHECK(res.block_rects.size() == blocks.size());
+  CHECK(res.fallback_route_conns.empty());
+  CHECK(!res.block_updated_pins.empty());
+
+  std::unordered_map<Id, Rect> rmap;
+  for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+  VerifyNoBlockOverlap(res.block_rects);
+
+  // Double-circuit parallel branches (0 <-> 1) must be separated in the
+  // corridor rather than collapsed on top of each other.
+  const Rect& br0 = rmap.at(double_circuit_branches[0].first);
+  const Rect& br1 = rmap.at(double_circuit_branches[0].second);
+  const double br_sep = std::hypot(
+      0.5 * (br0.l + br0.r) - 0.5 * (br1.l + br1.r),
+      0.5 * (br0.t + br0.b) - 0.5 * (br1.t + br1.b));
+  CHECK(br_sep >= 40.0);
+
+  // Hubs must reassign pins onto multiple sides rather than keeping all pins on Left.
+  std::size_t non_left_pins = 0;
+  for (const auto& kv : res.block_updated_pins) {
+    if (kv.first >= 1 && kv.first <= kHubs) {
+      std::array<std::vector<double>, 4> side_coords;
+      for (const Pin& p : kv.second) {
+        if ((p.dirs & kLeft) == 0) ++non_left_pins;
+        int side = 3;
+        double coord = p.x;
+        if (p.dirs & kLeft) {
+          side = 0;
+          coord = p.y;
+        } else if (p.dirs & kRight) {
+          side = 1;
+          coord = p.y;
+        } else if (p.dirs & kUp) {
+          side = 2;
+          coord = p.x;
+        }
+        CHECK(coord >= 0.12 - 1e-6 && coord <= 0.88 + 1e-6);
+        side_coords[static_cast<std::size_t>(side)].push_back(coord);
+      }
+      for (const auto& sc : side_coords) {
+        if (sc.size() == 2) {
+          for (double c : sc) {
+            CHECK(c >= 0.25 - 1e-6 && c <= 0.75 + 1e-6);
+          }
+        }
+      }
+    } else {
+      for (const Pin& p : kv.second) {
+        if ((p.dirs & kLeft) == 0) ++non_left_pins;
+      }
+    }
+  }
+  CHECK(non_left_pins >= 12);
+
+  double min_l = std::numeric_limits<double>::max();
+  double min_t = std::numeric_limits<double>::max();
+  double max_r = std::numeric_limits<double>::lowest();
+  double max_b = std::numeric_limits<double>::lowest();
+  for (const auto& kv : res.block_rects) {
+    min_l = std::min(min_l, kv.second.l);
+    min_t = std::min(min_t, kv.second.t);
+    max_r = std::max(max_r, kv.second.r);
+    max_b = std::max(max_b, kv.second.b);
+  }
+  const double aspect = (max_r - min_l) / std::max(1.0, max_b - min_t);
+  CHECK(aspect >= 0.45 && aspect <= 2.1);
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -12805,6 +12944,8 @@ int main(int argc, char** argv) {
        localroute::TestBusbarSldMode2IsolationBarrierAndMode3VoltageTiering},
       {"Mode3GeneralTopologiesDigCola",
        localroute::TestMode3GeneralTopologiesDigCola},
+      {"TrackBChainContractionAndHubPortReassign",
+       localroute::TestTrackBChainContractionAndHubPortReassign},
   };
   try {
     for (const auto& t : kCases) {

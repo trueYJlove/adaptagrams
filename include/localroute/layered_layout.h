@@ -62,6 +62,7 @@ struct BlockLayoutHint {
   std::uint8_t allowed_orientations_mask =
       0x01;  // bit[0..3]=0/90/180/270, bit[4..7]=flipped+0/90/180/270
   bool orientation_locked = false;
+  bool allow_port_side_reassign = false;
 
   // Busbar / Power-Grid SLD extensions (Phase S0-S3).
   bool is_busbar = false;

@@ -175,6 +175,7 @@ if(LOCALROUTE_BUILD_TESTS)
         AutoRouteConnectorsParallelDeterministic
         BusbarSldMode2IsolationBarrierAndMode3VoltageTiering
         Mode3GeneralTopologiesDigCola
+        TrackBChainContractionAndHubPortReassign
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

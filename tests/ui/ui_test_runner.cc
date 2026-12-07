@@ -5199,6 +5199,128 @@ int main(int argc, char* argv[]) {
         require(is_straight_vertical(base48 + 17u, base63 + 0u),
                 "Preset -11 upper Line drop to lower Bus_A must be straight vertical");
       }
+
+      // Preset -12: Real Provincial Grid (1,338 blocks / 1,825 wires from BPA10019287)
+      const int idx12 = combo->findData(-12);
+      require(idx12 >= 0, "Scale combo must contain preset -12");
+      combo->setCurrentIndex(idx12);
+      QApplication::processEvents();
+      require(cw->block_count() == 1338 && cw->conn_count() == 1825,
+              "Preset -12 must load exact 1,338 blocks and 1,825 wires");
+      auto median_wire_span = [&](const localroute::LocalOrthogonalRouter& v) {
+        std::vector<double> dists;
+        dists.reserve(v.all_conns().size());
+        const auto& bm = v.all_blocks();
+        for (const auto& ckv : v.all_conns()) {
+          const localroute::Rect& ra = bm.at(ckv.second.src).rect;
+          const localroute::Rect& rb = bm.at(ckv.second.dst).rect;
+          const double dx = 0.5 * (ra.l + ra.r) - 0.5 * (rb.l + rb.r);
+          const double dy = 0.5 * (ra.t + ra.b) - 0.5 * (rb.t + rb.b);
+          dists.push_back(std::hypot(dx, dy));
+        }
+        std::sort(dists.begin(), dists.end());
+        return dists.empty() ? 0.0 : dists[dists.size() / 2];
+      };
+      const double p50_before = median_wire_span(cw->router_view());
+      auto verify_borderless_center_pins = [&](const char* stage_msg) {
+        for (const auto& kv : cw->router_view().all_blocks()) {
+          const CanvasBlockState* vis = cw->canvas_model().FindBlock(kv.first);
+          if (!vis) continue;
+          if (vis->type_id == "builtin.power.transmission_line" ||
+              vis->type_id == "builtin.power.two_winding_xfmr") {
+            for (const localroute::Pin& p : kv.second.pins) {
+              const bool lr =
+                  (p.dirs & (localroute::kLeft | localroute::kRight)) != 0;
+              const double axis_pos = lr ? p.y : p.x;
+              require(std::abs(axis_pos - 0.5) < 1e-6, stage_msg);
+            }
+          }
+        }
+      };
+      verify_borderless_center_pins(
+          "Preset -12 line/xfmr pins must be centered on symbol axis before AutoArrange");
+      const std::vector<localroute::Pin> hub1_pins_before =
+          cw->router_view().block(427).pins;
+      QElapsedTimer arrange12_timer;
+      arrange12_timer.start();
+      cw->ArrangeSystemAutomatically();
+      const double arrange12_ms =
+          static_cast<double>(arrange12_timer.nsecsElapsed()) / 1e6;
+      verify_borderless_center_pins(
+          "Preset -12 line/xfmr pins must stay centered on symbol axis after AutoArrange");
+      {
+        const auto& pblocks = cw->router_view().all_blocks();
+        const auto& proutes = cw->router_view().all_routes();
+        require(pblocks.size() == 1338,
+                "Preset -12 Auto Arrange must retain all 1,338 blocks");
+        localroute::SpatialGridIndex idx(256.0);
+        double min_l = std::numeric_limits<double>::max();
+        double min_t = std::numeric_limits<double>::max();
+        double max_r = std::numeric_limits<double>::lowest();
+        double max_b = std::numeric_limits<double>::lowest();
+        for (const auto& kv : pblocks) {
+          const localroute::Rect& r = kv.second.rect;
+          require(std::isfinite(r.l) && std::isfinite(r.t) &&
+                      std::isfinite(r.r) && std::isfinite(r.b) &&
+                      r.l < r.r && r.t < r.b,
+                  "Preset -12 rects must be finite and valid");
+          min_l = std::min(min_l, r.l);
+          min_t = std::min(min_t, r.t);
+          max_r = std::max(max_r, r.r);
+          max_b = std::max(max_b, r.b);
+          idx.Insert(kv.first, r, /*allow_overflow=*/true);
+        }
+        for (const auto& kv : pblocks) {
+          const localroute::Rect& a = kv.second.rect;
+          for (localroute::Id peer : idx.Query(a.Pad(1.0))) {
+            if (peer <= kv.first) continue;
+            const localroute::Rect& b = pblocks.at(peer).rect;
+            const bool sep = (a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) ||
+                             (a.b <= b.t - 1.0) || (b.b <= a.t - 1.0);
+            require(sep,
+                    "Preset -12 Auto Arrange must preserve >=1.0 px separation");
+          }
+        }
+        std::size_t valid_cnt = 0;
+        std::size_t fallback_cnt = 0;
+        for (const auto& rkv : proutes) {
+          if (rkv.second.status == localroute::Status::kValid) {
+            ++valid_cnt;
+          } else {
+            ++fallback_cnt;
+          }
+        }
+        const double bbox_w = max_r - min_l;
+        const double bbox_h = max_b - min_t;
+        const double aspect = (bbox_h > 1e-6) ? (bbox_w / bbox_h) : 0.0;
+        const double p50_after = median_wire_span(cw->router_view());
+        std::cout << "[RealGrid1338 AutoArrange] elapsed_ms=" << arrange12_ms
+                  << " valid_routes=" << valid_cnt << "/" << proutes.size()
+                  << " fallback=" << fallback_cnt
+                  << " bbox=" << bbox_w << "x" << bbox_h
+                  << " aspect=" << aspect
+                  << " wire_len_p50_before=" << p50_before
+                  << " wire_len_p50_after=" << p50_after << std::endl;
+        require(aspect >= 0.45 && aspect <= 2.1,
+                "Preset -12 Auto Arrange must balance aspect ratio <= 2.1");
+        require(p50_after < p50_before * 0.6,
+                "Preset -12 Auto Arrange must substantially shorten median wire span");
+        require(cw->Undo(), "Preset -12 Auto Arrange Undo must succeed");
+        require(cw->block_count() == 1338 && cw->conn_count() == 1825,
+                "Preset -12 Undo must preserve 1,338 blocks and 1,825 wires");
+        const auto& hub1_pins_after_undo = cw->router_view().block(427).pins;
+        require(hub1_pins_after_undo.size() == hub1_pins_before.size() &&
+                    std::equal(hub1_pins_after_undo.begin(),
+                               hub1_pins_after_undo.end(),
+                               hub1_pins_before.begin(),
+                               [](const localroute::Pin& a,
+                                  const localroute::Pin& b) {
+                                 return a.id == b.id && a.dirs == b.dirs &&
+                                        std::abs(a.x - b.x) < 1e-6 &&
+                                        std::abs(a.y - b.y) < 1e-6;
+                               }),
+                "Preset -12 Undo must restore reassigned hub pins atomically");
+      }
     }
 
     const std::string pass_msg =

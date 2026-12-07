@@ -200,6 +200,7 @@ MainWindow::MainWindow(int initial_scale,
   scale_combo_->addItem("预设: 双母线 + 母联变电站 (凌乱初态)", -9);
   scale_combo_->addItem("预设: 电网 + 励磁/调速/继保混合域 (凌乱初态)", -10);
   scale_combo_->addItem("3,000 模块 (省网多电压等级电网)", -11);
+  scale_combo_->addItem("1,338 模块 (真实省网 426 站拓扑 · 凌乱初态)", -12);
   scale_combo_->addItem("1,000 模块 (控制系统)", 1000);
   scale_combo_->addItem("3,000 模块 (控制系统)", 3000);
   scale_combo_->addItem("5,000 模块 (控制系统)", 5000);
@@ -602,6 +603,7 @@ void MainWindow::OnScaleChanged(int index) {
   else if (val == -9) active_canvas()->LoadPresetDoubleBusbarWithCoupler();
   else if (val == -10) active_canvas()->LoadPresetPowerGridHybridControl();
   else if (val == -11) active_canvas()->LoadPresetProvincialGrid3000();
+  else if (val == -12) active_canvas()->LoadPresetRealProvincialGrid1338();
   else active_canvas()->LoadTopology(static_cast<unsigned>(val));
   SyncToolbarFromActiveCanvas();
   SyncInspectorFromSelection();

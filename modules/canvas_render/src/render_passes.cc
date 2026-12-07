@@ -719,6 +719,8 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
       }
 
       if (visual &&
+          (!visual->content_preview.empty() ||
+           !visual->content_preview_wires.empty()) &&
           core::ShouldRenderContentPreview(
               *visual, rect.width(), rect.height(), zoom, scene.nesting_depth,
               scene.theme.modern_theme_enabled, scene.theme)) {
