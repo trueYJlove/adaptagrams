@@ -138,11 +138,11 @@
    * **基础拖拽连线与跨类兼容防护**：从源输出口（`port_hit_radius_px = 8.0`、`narrow_block_hit_outset_px = 4.0`）拖至目标输入口；标量单输入端口阻止重复接入已有连线，物理守恒端口（`PhysicalDomain != kNone` 且未标入 `physical_signal_pins`）允许合法多线并联；拖拽连线、`TryAutoConnectBlocks`、`TryBranchToTargetBlock` 与反向拖线分支（Branch Gesture #3）统一通过 `EffectivePinDomain` + `ArePinsCompatible` 拦截物理口与控制口跨类误连；
    * **端口/线型/等势焊点与通道分轨一致渲染**：无论是否开启 `Compilation Visual Preview`，实时与离屏渲染器均对**未连线物理守恒端口**无条件绘制空心小方框 `□`（置于块体填充与边框之后防裁剪，连线后全部端口标记彻底隐藏），对 `SignalType::kPhysical` 物理连线（含待提交 `kPending` 物理线）**无条件不画终点实心箭头**；通过 `BuildConnectionNetIds` 按同物理域共享 `(block_id, pin_id)` 无向 Union-Find 构建等势网 ID，统一驱动 `ComputeSolderJoints(..., &conn_net_ids)` 等势 T 节点焊点（排除组内起终点、仅在同网组内出点，跨网十字交叉不画焊点）、同网高亮、交叉跳线过滤，并经 `SyncRouterEquipotentialNets()` / `SetEquipotentialNetIds(...)` 同步至 `LocalOrthogonalRouter` 与 `AsyncLocalRouter`，保证 `ChannelNudger` 在局部拖拽重布时保持同物理等势网多源共享母线不裂散；
    * **端口对齐预连接（Preconnect）**：移动块使输入/输出口对齐且间距落在 `preconnect_tolerance_px = 10.0` / 无遮挡范围时浮现淡蓝方向箭头预览，单击即连；
-   * **Blue Chevron 提示与连续连线**：单击输出口在兼容输入口旁显示蓝色尖括号提示，悬停 preview、单击固化，按住 `Shift` 连续连接多目标；
+   * **Blue Chevron 提示与连续连线**：在 `zoom >= 0.35`（高细节态）且可见兼容目标 `<= 256` 时，单击控制输出口在兼容未连输入口旁显示蓝色尖括号 `>` 提示，物理守恒端口则跳过已连线端口并在空闲同域端口上绘制无方向方形提示框，悬停 preview、单击固化，按住 `Shift` 连续连接多目标；
    * **多块批量连线**：选中多个源块后 `Ctrl + 点击` 目标块，按垂直序一一配对自动连线；
    * **线上直接插块（Splice）**：拖拽单输入单输出模块压到现有信号线上对齐时，切开原线并串接两端，整步纳入单条 Undo。
 2. **四入口分支与主干拖拽**：
-   * 四种合法分支入口：① 已有线 `Ctrl + 左键拖拽`；② 已有线右键拖拽；③ 从未连输入口拖到已有线上；④ 选中单条信号线后，点击兼容未连输入口（`>`）或 `Ctrl + 点击` 目标模块直接分叉连线（`TryBranchToTargetBlock`）；
+   * 四种合法分支入口：① 已有线 `Ctrl + 左键拖拽`；② 已有线右键拖拽；③ 从未连输入口拖到已有线上；④ 选中单条**控制**信号线后（`!is_physical`，高细节态 `zoom >= 0.35` 标示未连兼容输入口，物理线不点亮无关物理端口），点击兼容未连输入口（`>`）或 `Ctrl + 点击` 目标模块直接分叉连线（`TryBranchToTargetBlock`）；
    * 直接拖拽信号线段仅平移该段及共线共享主干（支持 `<= 5.0` 端口对齐吸附，`Alt` 取消），**松手不推动旁路非关联邻线**，且自动置 `user_modified = true`；`Shift + 拖拽` 线段拐点（`wire_vertex_hit_px = 6.0`）可拉出斜线段（`is_diagonal_manual = true`）。选线点击 **Auto-route** 恢复正交避障并清理手动锁。
 3. **动态增口、Bus Selector 与线路自愈**：
    * 拖线靠近多输入块左边缘（`dynamic_edge_band_px = 6.0`）高亮预览新端口号并自动加口；悬停出现带框 `+` 可拖出新口与悬空线；多输入口支持选中按 `Delete` 删口；

@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "../src/busbar_sld_layout.h"
 #include "../src/channel_nudger.h"
 #include "localroute/async_local_router.h"
 #include "localroute/electrical_layout.h"
@@ -11407,6 +11408,1032 @@ void TestBusbarSldHybridExciterGovernorProtection() {
   }
 }
 
+void TestVpscMinOverlapAxisAspectRatio() {
+  // 100 wide 240x180 boxes packed into an approximately 1:1 overlapping grid.
+  std::vector<std::pair<Id, Rect>> placed;
+  placed.reserve(100);
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  for (int r = 0; r < 10; ++r) {
+    for (int c = 0; c < 10; ++c) {
+      const Id id = static_cast<Id>(r * 10 + c + 1);
+      const double x = static_cast<double>(c) * 180.0;
+      const double y = static_cast<double>(r) * 140.0;
+      placed.emplace_back(id, Rect{x, y, x + 240.0, y + 180.0});
+    }
+  }
+  LayoutConfig cfg;
+  cfg.component_gap = 24.0;
+  cfg.grid_snap = 5.0;
+  electrical_detail::RemoveOverlapsVpsc2D(&placed, hints, cfg,
+                                          /*preserve_unmoved_axes=*/false);
+  double min_l = std::numeric_limits<double>::max();
+  double min_t = std::numeric_limits<double>::max();
+  double max_r = std::numeric_limits<double>::lowest();
+  double max_b = std::numeric_limits<double>::lowest();
+  for (std::size_t i = 0; i < placed.size(); ++i) {
+    const Rect& a = placed[i].second;
+    min_l = std::min(min_l, a.l);
+    min_t = std::min(min_t, a.t);
+    max_r = std::max(max_r, a.r);
+    max_b = std::max(max_b, a.b);
+    for (std::size_t j = i + 1; j < placed.size(); ++j) {
+      const Rect& b = placed[j].second;
+      const bool sep = (a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) ||
+                       (a.b <= b.t - 1.0) || (b.b <= a.t - 1.0);
+      CHECK(sep);
+    }
+  }
+  const double aspect = (max_r - min_l) / std::max(1.0, max_b - min_t);
+  CHECK(aspect >= 0.45 && aspect <= 2.2);
+}
+
+void TestSolveOneCappedWindowEarlyExitAndPass3() {
+  // Subcase A: Capped obstacle window (> cfg.budget=120) with a narrow corridor
+  // must succeed cleanly without 4x wasted retries.
+  {
+    Config cfg;
+    cfg.budget = 120;
+    cfg.retries = 3;
+    LocalOrthogonalRouter router(cfg);
+    router.AddBlock({1, {0.0, 200.0, 40.0, 240.0}, {{1, 1.0, 0.5, kRight}}});
+    router.AddBlock(
+        {2, {1200.0, 200.0, 1240.0, 240.0}, {{1, 0.0, 0.5, kLeft}}});
+    Id obs_id = 10;
+    for (int col = 0; col < 15; ++col) {
+      for (int row = 0; row < 10; ++row) {
+        if (row == 5) {
+          continue;  // Leave a clear corridor along y=220..260.
+        }
+        const double x = 100.0 + static_cast<double>(col) * 70.0;
+        const double y = 20.0 + static_cast<double>(row) * 40.0;
+        router.AddBlock({obs_id++, {x, y, x + 36.0, y + 24.0}, {}});
+      }
+    }
+    router.AddConnector({1, 1, 1, 2, 1});
+    (void)router.AutoRouteConnectors({1});
+    const Route& r = router.route(1);
+    CHECK(r.status == Status::kValid);
+    CHECK(r.calls <= 2);
+  }
+
+  // Subcase B: Capped obstacle window where target is completely walled off
+  // must early-break instead of doing 4x capped-window retries.
+  {
+    Config cfg;
+    cfg.budget = 120;
+    cfg.retries = 3;
+    LocalOrthogonalRouter router(cfg);
+    router.AddBlock({1, {0.0, 200.0, 40.0, 240.0}, {{1, 1.0, 0.5, kRight}}});
+    router.AddBlock(
+        {2, {1200.0, 200.0, 1240.0, 240.0}, {{1, 0.0, 0.5, kLeft}}});
+    // Solid wall surrounding block 2 (within buffer clearance) plus >135 blocks.
+    router.AddBlock({3, {1180.0, 170.0, 1260.0, 196.0}, {}});
+    router.AddBlock({4, {1180.0, 244.0, 1260.0, 270.0}, {}});
+    router.AddBlock({5, {1170.0, 170.0, 1196.0, 270.0}, {}});
+    router.AddBlock({6, {1244.0, 170.0, 1270.0, 270.0}, {}});
+    Id obs_id = 10;
+    for (int col = 0; col < 15; ++col) {
+      for (int row = 0; row < 10; ++row) {
+        const double x = 80.0 + static_cast<double>(col) * 70.0;
+        const double y = 20.0 + static_cast<double>(row) * 40.0;
+        router.AddBlock({obs_id++, {x, y, x + 32.0, y + 22.0}, {}});
+      }
+    }
+    router.AddConnector({1, 1, 1, 2, 1});
+    (void)router.AutoRouteConnectors({1});
+    const Route& r = router.route(1);
+    CHECK(r.status == Status::kDisplayOnly);
+    CHECK(r.calls <= 2);
+  }
+}
+
+void TestAutoRouteConnectorsParallelDeterministic() {
+  Config cfg;
+  LocalOrthogonalRouter r1(cfg);
+  std::vector<Id> cids;
+  cids.reserve(96);
+  for (int i = 0; i < 96; ++i) {
+    const double row_y = static_cast<double>(i) * 80.0;
+    const Id src = static_cast<Id>(i * 3 + 1);
+    const Id obs = static_cast<Id>(i * 3 + 2);
+    const Id dst = static_cast<Id>(i * 3 + 3);
+    r1.AddBlock({src, {0.0, row_y, 40.0, row_y + 40.0}, {{1, 1.0, 0.5, kRight}}});
+    r1.AddBlock({obs, {120.0, row_y - 10.0, 160.0, row_y + 50.0}, {}});
+    r1.AddBlock({dst, {260.0, row_y, 300.0, row_y + 40.0}, {{1, 0.0, 0.5, kLeft}}});
+    const Id cid = static_cast<Id>(i + 1);
+    r1.AddConnector({cid, src, 1, dst, 1});
+    cids.push_back(cid);
+  }
+  LocalOrthogonalRouter r2 = r1.Clone();
+  const std::vector<Id> u1 = r1.AutoRouteConnectors(cids);
+  const std::vector<Id> u2 = r2.AutoRouteConnectors(cids);
+  CHECK(u1.size() >= 96 && u1 == u2);
+  for (Id cid : cids) {
+    const Route& a = r1.route(cid);
+    const Route& b = r2.route(cid);
+    CHECK(a.status == Status::kValid);
+    CHECK(a.points.size() >= 2);
+    CHECK(a.points == b.points);
+  }
+}
+
+void TestBusbarSldMode2IsolationBarrierAndMode3VoltageTiering() {
+  // Subcase A: Same-voltage (220kV) double-busbar substation where bays mix
+  // kBreakerSwitch and kIsolationBarrier must enter Mode 2 cleanly.
+  {
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, EdgeLayoutHint> eh;
+    auto add_bus = [&](Id id, double oy) {
+      blocks[id] = {id,
+                    {0.0, oy, 140.0, oy + 6.0},
+                    {{100, 0.15, 1.0, kDown},
+                     {101, 0.35, 1.0, kDown},
+                     {102, 0.55, 1.0, kDown},
+                     {103, 0.75, 1.0, kDown}}};
+      BlockLayoutHint h;
+      h.is_physical = true;
+      h.physical_domain = LayoutPhysicalDomain::kElectrical;
+      h.electrical_role = ElectricalRole::kBusbar;
+      h.voltage_level_kv = 220.0;
+      h.is_busbar = true;
+      h.allow_busbar_resize = true;
+      h.allow_busbar_pin_slide = true;
+      h.allowed_orientations_mask = 0x03;
+      hints[id] = h;
+    };
+    add_bus(1, 0.0);
+    add_bus(2, 120.0);
+    blocks[2].pins = {{100, 0.15, 0.0, kUp},
+                      {101, 0.35, 0.0, kUp},
+                      {102, 0.55, 0.0, kUp},
+                      {103, 0.75, 0.0, kUp}};
+    Id cid = 1;
+    auto add_w = [&](Id a, Id ap, Id b, Id bp) {
+      conns[cid] = {cid, a, ap, b, bp};
+      eh[cid] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+      ++cid;
+    };
+    for (int bay = 0; bay < 4; ++bay) {
+      const Id cb = static_cast<Id>(10 + bay * 2);
+      const Id iso = static_cast<Id>(11 + bay * 2);
+      blocks[cb] = {cb,
+                    {20.0 * bay, 30.0, 20.0 * bay + 26.0, 56.0},
+                    {{1, 0.5, 0.0, kUp}, {2, 0.5, 1.0, kDown}}};
+      blocks[iso] = {iso,
+                     {20.0 * bay, 70.0, 20.0 * bay + 26.0, 96.0},
+                     {{1, 0.5, 0.0, kUp}, {2, 0.5, 1.0, kDown}}};
+      BlockLayoutHint hc;
+      hc.is_physical = true;
+      hc.physical_domain = LayoutPhysicalDomain::kElectrical;
+      hc.electrical_role = ElectricalRole::kBreakerSwitch;
+      hc.voltage_level_kv = 220.0;
+      hc.orientation_locked = true;
+      hints[cb] = hc;
+      BlockLayoutHint hi = hc;
+      hi.electrical_role =
+          (bay % 2 == 0) ? ElectricalRole::kIsolationBarrier
+                         : ElectricalRole::kBreakerSwitch;
+      hints[iso] = hi;
+      const Id bp = static_cast<Id>(100 + bay);
+      add_w(1, bp, cb, 1);
+      add_w(cb, 2, iso, 1);
+      add_w(iso, 2, 2, bp);
+    }
+    LayoutConfig cfg;
+    cfg.enable_electrical_layout = true;
+    cfg.enable_busbar_sld_layout = true;
+    cfg.auto_rotate_physical_components = true;
+    const LayoutResult res =
+        ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
+    CHECK(res.block_rects.size() == 10);
+    std::unordered_map<Id, Rect> rmap;
+    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+    const Rect& ba = rmap.at(1);
+    const Rect& bb = rmap.at(2);
+    CHECK((ba.r - ba.l) > (ba.b - ba.t) + 20.0);
+    CHECK((bb.r - bb.l) > (bb.b - bb.t) + 20.0);
+    CHECK(std::abs((ba.r - ba.l) - (bb.r - bb.l)) < 1e-3);
+  }
+
+  // Subcase C: Mode 2 radial alignment & canonical kLoad orientation
+  // (top loads rotate to qt == 2 pointing upward; bottom loads keep qt == 0;
+  // radials share exact X with bay columns so opposite-side busbar pins align).
+  {
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, EdgeLayoutHint> eh;
+    blocks[1] = {1,
+                 {0.0, 40.0, 200.0, 46.0},
+                 {{100, 0.15, 1.0, kDown},
+                  {101, 0.35, 1.0, kDown},
+                  {102, 0.55, 1.0, kDown},
+                  {103, 0.75, 1.0, kDown},
+                  {104, 0.25, 0.0, kUp},
+                  {105, 0.65, 0.0, kUp}}};
+    blocks[2] = {2,
+                 {0.0, 180.0, 200.0, 186.0},
+                 {{100, 0.15, 0.0, kUp},
+                  {101, 0.35, 0.0, kUp},
+                  {102, 0.55, 0.0, kUp},
+                  {103, 0.75, 0.0, kUp},
+                  {104, 0.25, 1.0, kDown},
+                  {105, 0.65, 1.0, kDown}}};
+    for (Id bid : {Id{1}, Id{2}}) {
+      BlockLayoutHint h;
+      h.is_physical = true;
+      h.physical_domain = LayoutPhysicalDomain::kElectrical;
+      h.electrical_role = ElectricalRole::kBusbar;
+      h.voltage_level_kv = 220.0;
+      h.is_busbar = true;
+      h.allow_busbar_resize = true;
+      h.allow_busbar_pin_slide = true;
+      h.allowed_orientations_mask = 0x03;
+      hints[bid] = h;
+    }
+    Id cid = 1;
+    auto add_w = [&](Id a, Id ap, Id b, Id bp) {
+      conns[cid] = {cid, a, ap, b, bp};
+      eh[cid] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+      ++cid;
+    };
+    for (int bay = 0; bay < 4; ++bay) {
+      const Id cb = static_cast<Id>(10 + bay);
+      blocks[cb] = {cb,
+                    {30.0 * bay, 100.0, 30.0 * bay + 26.0, 126.0},
+                    {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+      BlockLayoutHint hc;
+      hc.is_physical = true;
+      hc.physical_domain = LayoutPhysicalDomain::kElectrical;
+      hc.electrical_role = ElectricalRole::kBreakerSwitch;
+      hc.voltage_level_kv = 220.0;
+      hc.allowed_orientations_mask = 0x0Fu;
+      hints[cb] = hc;
+      const Id bp = static_cast<Id>(100 + bay);
+      add_w(1, bp, cb, 1);
+      add_w(cb, 2, 2, bp);
+    }
+    for (int i = 0; i < 4; ++i) {
+      const Id lid = static_cast<Id>(20 + i);
+      const bool on_top = (i < 2);
+      blocks[lid] = {lid,
+                     {40.0 * i, on_top ? 0.0 : 210.0, 40.0 * i + 32.0,
+                      on_top ? 36.0 : 246.0},
+                     {{1, 0.5, 0.0, kUp}}};
+      BlockLayoutHint lh;
+      lh.is_physical = true;
+      lh.physical_domain = LayoutPhysicalDomain::kElectrical;
+      lh.electrical_role = ElectricalRole::kLoad;
+      lh.voltage_level_kv = 220.0;
+      lh.allowed_orientations_mask = 0x0Fu;
+      hints[lid] = lh;
+      add_w(lid, 1, on_top ? Id{1} : Id{2},
+            static_cast<Id>(104 + (on_top ? i : (i - 2))));
+    }
+    LayoutConfig cfg;
+    cfg.enable_electrical_layout = true;
+    cfg.enable_busbar_sld_layout = true;
+    cfg.auto_rotate_physical_components = true;
+    const LayoutResult res =
+        ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
+    CHECK(res.block_rects.size() == 10);
+    std::unordered_map<Id, Rect> rmap;
+    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+    std::unordered_map<Id, int> qt_map;
+    for (const auto& kv : res.block_quarter_turns) qt_map[kv.first] = kv.second;
+    // Top loads rotate 180 deg (qt == 2) so stem faces bus_top below.
+    CHECK(qt_map[20] == 2);
+    CHECK(qt_map[21] == 2);
+    // Bottom loads keep canonical qt == 0 (missing from delta map).
+    CHECK(!qt_map.count(22) || qt_map[22] == 0);
+    CHECK(!qt_map.count(23) || qt_map[23] == 0);
+    // Radials align to exact bay column center Xs.
+    std::vector<double> bay_xs;
+    for (int bay = 0; bay < 4; ++bay) {
+      const Rect& r = rmap.at(static_cast<Id>(10 + bay));
+      bay_xs.push_back(0.5 * (r.l + r.r));
+    }
+    for (Id lid : {Id{20}, Id{21}, Id{22}, Id{23}}) {
+      const Rect& r = rmap.at(lid);
+      const double lx = 0.5 * (r.l + r.r);
+      bool matched_bay = false;
+      for (double bx : bay_xs) {
+        if (std::abs(lx - bx) < 1e-3) matched_bay = true;
+      }
+      CHECK(matched_bay);
+    }
+    // Busbar opposite-side pin Xs share exact bay coordinates.
+    for (const auto& kv : res.block_updated_pins) {
+      if (kv.first != 1 && kv.first != 2) continue;
+      const Rect& br = rmap.at(kv.first);
+      std::unordered_map<Id, double> pin_x;
+      for (const Pin& p : kv.second) {
+        pin_x[p.id] = br.l + p.x * (br.r - br.l);
+      }
+      CHECK(std::abs(pin_x.at(104) - pin_x.at(101)) < 1e-3);
+      CHECK(std::abs(pin_x.at(105) - pin_x.at(102)) < 1e-3);
+    }
+  }
+
+  // Subcase B: Multi-voltage Mode 3 grid (6x500kV, 12x220kV, 12x110kV = 30
+  // substations) places 500kV above 220kV above 110kV with balanced aspect.
+  {
+    constexpr unsigned kSubs = 30;
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, EdgeLayoutHint> eh;
+    Id cid = 1;
+    auto add_w = [&](Id a, Id ap, Id b, Id bp) {
+      conns[cid] = {cid, a, ap, b, bp};
+      eh[cid] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+      ++cid;
+    };
+    std::vector<Id> bus_a(kSubs);
+    for (unsigned s = 0; s < kSubs; ++s) {
+      const Id base = static_cast<Id>(s * 20u + 1u);
+      const double kv = (s < 6u) ? 500.0 : (s < 18u ? 220.0 : 110.0);
+      const Id gid = static_cast<Id>(
+          (kv == 500.0 ? 500000u : (kv == 220.0 ? 220000u : 110000u)) + s + 1u);
+      const double ox = static_cast<double>((s * 73u) % 900);
+      const double oy = static_cast<double>((s * 41u) % 700);
+      auto mk_hint = [&](ElectricalRole role, bool bus) {
+        BlockLayoutHint h;
+        h.is_physical = true;
+        h.physical_domain = LayoutPhysicalDomain::kElectrical;
+        h.electrical_role = role;
+        h.voltage_level_kv = kv;
+        h.substation_group_id = gid;
+        h.is_busbar = bus;
+        if (bus) {
+          h.allow_busbar_resize = true;
+          h.allow_busbar_pin_slide = true;
+          h.allowed_orientations_mask = 0x03;
+        } else {
+          h.orientation_locked = true;
+        }
+        return h;
+      };
+      bus_a[s] = base;
+      const Id bb = base + 1;
+      blocks[base] = {base,
+                      {ox, oy, ox + 140.0, oy + 6.0},
+                      {{100, 0.2, 1.0, kDown},
+                       {101, 0.5, 1.0, kDown},
+                       {102, 0.8, 1.0, kDown},
+                       {103, 0.3, 0.0, kUp},
+                       {104, 0.7, 0.0, kUp}}};
+      hints[base] = mk_hint(ElectricalRole::kBusbar, true);
+      blocks[bb] = {bb,
+                    {ox, oy + 40.0, ox + 140.0, oy + 46.0},
+                    {{100, 0.2, 0.0, kUp},
+                     {101, 0.5, 0.0, kUp},
+                     {102, 0.8, 0.0, kUp},
+                     {103, 0.5, 1.0, kDown}}};
+      hints[bb] = mk_hint(ElectricalRole::kBusbar, true);
+      for (unsigned i = 2; i <= 5; ++i) {
+        const Id id = base + i;
+        blocks[id] = {id,
+                      {ox + 20.0 * i, oy + 15.0, ox + 20.0 * i + 26.0, oy + 41.0},
+                      {{1, 0.5, 0.0, kUp}, {2, 0.5, 1.0, kDown}}};
+        hints[id] = mk_hint((i % 2 == 1) ? ElectricalRole::kIsolationBarrier
+                                         : ElectricalRole::kBreakerSwitch,
+                            false);
+      }
+      add_w(base, 100, base + 2, 1);
+      add_w(base + 2, 2, base + 3, 1);
+      add_w(base + 3, 2, bb, 100);
+      add_w(base, 101, base + 4, 1);
+      add_w(base + 4, 2, base + 5, 1);
+      add_w(base + 5, 2, bb, 101);
+      for (unsigned i = 6; i <= 19; ++i) {
+        const Id id = base + i;
+        blocks[id] = {id,
+                      {ox + 10.0 * i, oy + 60.0, ox + 10.0 * i + 28.0, oy + 88.0},
+                      {{1, 0.5, 0.0, kUp}}};
+        hints[id] = mk_hint(ElectricalRole::kLoad, false);
+        add_w(id, 1, bb, 103);
+      }
+    }
+    for (unsigned s = 0; s < 5; ++s) {
+      add_w(bus_a[s], 103, bus_a[s + 1], 104);
+    }
+    for (unsigned s = 0; s < 6; ++s) {
+      add_w(bus_a[s], 102, bus_a[6 + s * 2], 103);
+      add_w(bus_a[s], 104, bus_a[6 + s * 2 + 1], 103);
+    }
+    for (unsigned s = 0; s < 12; ++s) {
+      add_w(bus_a[6 + s], 102, bus_a[18 + s], 103);
+    }
+    LayoutConfig cfg;
+    cfg.enable_electrical_layout = true;
+    cfg.enable_busbar_sld_layout = true;
+    cfg.auto_rotate_physical_components = true;
+    const LayoutResult res =
+        ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
+    CHECK(res.block_rects.size() == kSubs * 20u);
+    double sum_y500 = 0.0, sum_y220 = 0.0, sum_y110 = 0.0;
+    std::size_t n500 = 0, n220 = 0, n110 = 0;
+    double min_l = std::numeric_limits<double>::max();
+    double min_t = std::numeric_limits<double>::max();
+    double max_r = std::numeric_limits<double>::lowest();
+    double max_b = std::numeric_limits<double>::lowest();
+    for (const auto& kv : res.block_rects) {
+      const Rect& r = kv.second;
+      min_l = std::min(min_l, r.l);
+      min_t = std::min(min_t, r.t);
+      max_r = std::max(max_r, r.r);
+      max_b = std::max(max_b, r.b);
+      const unsigned s = static_cast<unsigned>((kv.first - 1u) / 20u);
+      const double cy = 0.5 * (r.t + r.b);
+      if (s < 6u) {
+        sum_y500 += cy;
+        ++n500;
+      } else if (s < 18u) {
+        sum_y220 += cy;
+        ++n220;
+      } else {
+        sum_y110 += cy;
+        ++n110;
+      }
+    }
+    CHECK((sum_y500 / n500) < (sum_y220 / n220));
+    CHECK((sum_y220 / n220) < (sum_y110 / n110));
+    const double aspect = (max_r - min_l) / std::max(1.0, max_b - min_t);
+    CHECK(aspect <= 2.2);
+  }
+}
+
+void TestMode3GeneralTopologiesDigCola() {
+  auto build_station = [](unsigned s, double kv, Id gid,
+                          std::unordered_map<Id, Block>* blocks,
+                          std::unordered_map<Id, Conn>* conns,
+                          std::unordered_map<Id, BlockLayoutHint>* hints,
+                          std::unordered_map<Id, EdgeLayoutHint>* eh,
+                          Id* next_cid, std::vector<Id>* bus_a_out) {
+    const Id base = static_cast<Id>(s * 20u + 1u);
+    const double ox = static_cast<double>((s * 97u) % 1600);
+    const double oy = static_cast<double>((s * 53u) % 1200);
+    auto mk_hint = [&](ElectricalRole role, bool bus) {
+      BlockLayoutHint h;
+      h.is_physical = true;
+      h.physical_domain = LayoutPhysicalDomain::kElectrical;
+      h.electrical_role = role;
+      h.voltage_level_kv = kv;
+      h.substation_group_id = gid;
+      h.is_busbar = bus;
+      if (bus) {
+        h.allow_busbar_resize = true;
+        h.allow_busbar_pin_slide = true;
+        h.allowed_orientations_mask = 0x03;
+      } else {
+        h.orientation_locked = true;
+      }
+      return h;
+    };
+    auto add_w = [&](Id a, Id ap, Id b, Id bp) {
+      const Id cid = (*next_cid)++;
+      (*conns)[cid] = {cid, a, ap, b, bp};
+      (*eh)[cid] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    };
+    (*bus_a_out)[s] = base;
+    const Id bb = base + 1;
+    (*blocks)[base] = {base,
+                       {ox, oy, ox + 140.0, oy + 6.0},
+                       {{100, 0.2, 1.0, kDown},
+                        {101, 0.5, 1.0, kDown},
+                        {102, 0.25, 0.0, kUp},
+                        {103, 0.55, 0.0, kUp},
+                        {104, 0.85, 0.0, kUp}}};
+    (*hints)[base] = mk_hint(ElectricalRole::kBusbar, true);
+    (*blocks)[bb] = {bb,
+                     {ox, oy + 60.0, ox + 140.0, oy + 66.0},
+                     {{100, 0.2, 0.0, kUp},
+                      {101, 0.5, 0.0, kUp},
+                      {102, 0.5, 1.0, kDown}}};
+    (*hints)[bb] = mk_hint(ElectricalRole::kBusbar, true);
+    for (unsigned i = 2; i <= 5; ++i) {
+      const Id id = base + i;
+      (*blocks)[id] = {id,
+                       {ox + 20.0 * i, oy + 20.0, ox + 20.0 * i + 26.0, oy + 46.0},
+                       {{1, 0.5, 0.0, kUp}, {2, 0.5, 1.0, kDown}}};
+      (*hints)[id] = mk_hint((i % 2 == 1) ? ElectricalRole::kIsolationBarrier
+                                          : ElectricalRole::kBreakerSwitch,
+                             false);
+    }
+    add_w(base, 100, base + 2, 1);
+    add_w(base + 2, 2, base + 3, 1);
+    add_w(base + 3, 2, bb, 100);
+    add_w(base, 101, base + 4, 1);
+    add_w(base + 4, 2, base + 5, 1);
+    add_w(base + 5, 2, bb, 101);
+    for (unsigned i = 6; i <= 19; ++i) {
+      const Id id = base + i;
+      (*blocks)[id] = {id,
+                       {ox + 10.0 * i, oy + 80.0, ox + 10.0 * i + 28.0, oy + 108.0},
+                       {{1, 0.5, 0.0, kUp}}};
+      (*hints)[id] = mk_hint(ElectricalRole::kLoad, false);
+      add_w(id, 1, bb, 102);
+    }
+  };
+
+  auto check_layout_invariants = [](const LayoutResult& res, unsigned n_subs) {
+    CHECK(res.block_rects.size() == n_subs * 20u);
+    SpatialGridIndex idx(256.0);
+    double min_l = std::numeric_limits<double>::max();
+    double min_t = std::numeric_limits<double>::max();
+    double max_r = std::numeric_limits<double>::lowest();
+    double max_b = std::numeric_limits<double>::lowest();
+    std::vector<Rect> sub_boxes(
+        n_subs, {std::numeric_limits<double>::max(),
+                 std::numeric_limits<double>::max(),
+                 std::numeric_limits<double>::lowest(),
+                 std::numeric_limits<double>::lowest()});
+    for (const auto& kv : res.block_rects) {
+      const Rect& r = kv.second;
+      CHECK(std::isfinite(r.l) && std::isfinite(r.t) && std::isfinite(r.r) &&
+            std::isfinite(r.b) && r.l < r.r && r.t < r.b);
+      min_l = std::min(min_l, r.l);
+      min_t = std::min(min_t, r.t);
+      max_r = std::max(max_r, r.r);
+      max_b = std::max(max_b, r.b);
+      idx.Insert(kv.first, r, /*allow_overflow=*/true);
+      const unsigned s = static_cast<unsigned>((kv.first - 1u) / 20u);
+      if (s < n_subs) {
+        sub_boxes[s].l = std::min(sub_boxes[s].l, r.l);
+        sub_boxes[s].t = std::min(sub_boxes[s].t, r.t);
+        sub_boxes[s].r = std::max(sub_boxes[s].r, r.r);
+        sub_boxes[s].b = std::max(sub_boxes[s].b, r.b);
+      }
+    }
+    std::unordered_map<Id, Rect> rmap;
+    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+    for (const auto& kv : res.block_rects) {
+      const Rect& a = kv.second;
+      for (Id peer : idx.Query(a.Pad(1.0))) {
+        if (peer <= kv.first) continue;
+        const Rect& b = rmap.at(peer);
+        CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) ||
+              (a.b <= b.t - 1.0) || (b.b <= a.t - 1.0));
+      }
+    }
+    const double w = max_r - min_l;
+    const double h = max_b - min_t;
+    const double aspect = w / std::max(1.0, h);
+    CHECK(aspect >= 0.45 && aspect <= 2.2);
+    // Verify no giant horizontal split/hole within any single row.
+    std::sort(sub_boxes.begin(), sub_boxes.end(), [](const Rect& a, const Rect& b) {
+      const double ca = 0.5 * (a.t + a.b);
+      const double cb = 0.5 * (b.t + b.b);
+      if (std::abs(ca - cb) > 120.0) return ca < cb;
+      return a.l < b.l;
+    });
+    double max_row_gap = 0.0;
+    for (std::size_t i = 0; i + 1 < sub_boxes.size(); ++i) {
+      const double ca = 0.5 * (sub_boxes[i].t + sub_boxes[i].b);
+      const double cb = 0.5 * (sub_boxes[i + 1].t + sub_boxes[i + 1].b);
+      if (std::abs(ca - cb) <= 120.0) {
+        max_row_gap = std::max(max_row_gap, sub_boxes[i + 1].l - sub_boxes[i].r);
+      }
+    }
+    CHECK(max_row_gap < 0.35 * w);
+  };
+
+  // Topology 1: Scrambled 3-tier grid with symmetric dual-row 500kV backbone
+  // feeding two 220kV/110kV halves (tests butterfly-split immunity).
+  {
+    constexpr unsigned kSubs = 30;
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, EdgeLayoutHint> eh;
+    Id cid = 1;
+    std::vector<Id> bus_a(kSubs);
+    for (unsigned s = 0; s < kSubs; ++s) {
+      const double kv = (s < 6u) ? 500.0 : (s < 18u ? 220.0 : 110.0);
+      const Id gid = static_cast<Id>(s + 1001u);
+      build_station(s, kv, gid, &blocks, &conns, &hints, &eh, &cid, &bus_a);
+    }
+    auto link = [&](unsigned a, unsigned b) {
+      const Id c = cid++;
+      conns[c] = {c, bus_a[a], 103, bus_a[b], 104};
+      eh[c] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    };
+    // 500kV 2x3 backbone: row 0 feeds 220kV top half, row 1 feeds bottom half.
+    link(0, 1); link(1, 2); link(3, 4); link(4, 5);
+    link(0, 3); link(1, 4); link(2, 5);
+    for (unsigned c = 0; c < 3; ++c) {
+      link(c, 6 + c);
+      link(c, 9 + c);
+      link(3 + c, 12 + c);
+      link(3 + c, 15 + c);
+    }
+    for (unsigned i = 0; i < 12; ++i) {
+      link(6 + i, 18 + i);
+    }
+    LayoutConfig cfg;
+    cfg.enable_electrical_layout = true;
+    cfg.enable_busbar_sld_layout = true;
+    cfg.auto_rotate_physical_components = true;
+    const LayoutResult res =
+        ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
+    check_layout_invariants(res, kSubs);
+    double y500 = 0.0, y220 = 0.0, y110 = 0.0;
+    for (const auto& kv : res.block_rects) {
+      const unsigned s = static_cast<unsigned>((kv.first - 1u) / 20u);
+      const double cy = 0.5 * (kv.second.t + kv.second.b);
+      if (s < 6u) y500 += cy;
+      else if (s < 18u) y220 += cy;
+      else y110 += cy;
+    }
+    CHECK((y500 / 6.0) < (y220 / 12.0));
+    CHECK((y220 / 12.0) < (y110 / 12.0));
+  }
+
+  // Topology 2: Single-voltage 220kV 5x6 planar mesh (30 substations = 600 blocks).
+  {
+    constexpr unsigned kSubs = 30;
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, EdgeLayoutHint> eh;
+    Id cid = 1;
+    std::vector<Id> bus_a(kSubs);
+    for (unsigned s = 0; s < kSubs; ++s) {
+      build_station(s, 220.0, static_cast<Id>(s + 2001u), &blocks, &conns,
+                    &hints, &eh, &cid, &bus_a);
+    }
+    auto link = [&](unsigned a, unsigned b) {
+      const Id c = cid++;
+      conns[c] = {c, bus_a[a], 103, bus_a[b], 104};
+      eh[c] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    };
+    for (unsigned r = 0; r < 5; ++r) {
+      for (unsigned c = 0; c < 6; ++c) {
+        const unsigned s = r * 6 + c;
+        if (c + 1 < 6) link(s, s + 1);
+        if (r + 1 < 5) link(s, s + 6);
+      }
+    }
+    LayoutConfig cfg;
+    cfg.enable_electrical_layout = true;
+    cfg.enable_busbar_sld_layout = true;
+    cfg.auto_rotate_physical_components = true;
+    const LayoutResult res =
+        ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
+    check_layout_invariants(res, kSubs);
+  }
+
+  // Topology 3: Uneven multi-voltage hub-and-spoke tree (2x500kV -> 12x220kV -> 24x110kV).
+  {
+    constexpr unsigned kSubs = 38;
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, EdgeLayoutHint> eh;
+    Id cid = 1;
+    std::vector<Id> bus_a(kSubs);
+    for (unsigned s = 0; s < kSubs; ++s) {
+      const double kv = (s < 2u) ? 500.0 : (s < 14u ? 220.0 : 110.0);
+      build_station(s, kv, static_cast<Id>(s + 3001u), &blocks, &conns, &hints,
+                    &eh, &cid, &bus_a);
+    }
+    auto link = [&](unsigned a, unsigned b) {
+      const Id c = cid++;
+      conns[c] = {c, bus_a[a], 103, bus_a[b], 104};
+      eh[c] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    };
+    link(0, 1);
+    for (unsigned i = 0; i < 6; ++i) {
+      link(0, 2 + i);
+      link(1, 8 + i);
+    }
+    for (unsigned i = 0; i < 12; ++i) {
+      link(2 + i, 14 + 2 * i);
+      link(2 + i, 14 + 2 * i + 1);
+    }
+    LayoutConfig cfg;
+    cfg.enable_electrical_layout = true;
+    cfg.enable_busbar_sld_layout = true;
+    cfg.auto_rotate_physical_components = true;
+    const LayoutResult res =
+        ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
+    check_layout_invariants(res, kSubs);
+    double y500 = 0.0, y220 = 0.0, y110 = 0.0;
+    for (const auto& kv : res.block_rects) {
+      const unsigned s = static_cast<unsigned>((kv.first - 1u) / 20u);
+      const double cy = 0.5 * (kv.second.t + kv.second.b);
+      if (s < 2u) y500 += cy;
+      else if (s < 14u) y220 += cy;
+      else y110 += cy;
+    }
+    CHECK((y500 / 2.0) < (y220 / 12.0));
+    CHECK((y220 / 12.0) < (y110 / 24.0));
+  }
+
+  // Topology 4: Disconnected multi-island grid (2 separate 12-station islands).
+  {
+    constexpr unsigned kSubs = 24;
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, EdgeLayoutHint> eh;
+    Id cid = 1;
+    std::vector<Id> bus_a(kSubs);
+    for (unsigned s = 0; s < kSubs; ++s) {
+      const double kv = ((s % 12u) < 4u) ? 500.0 : 220.0;
+      build_station(s, kv, static_cast<Id>(s + 4001u), &blocks, &conns, &hints,
+                    &eh, &cid, &bus_a);
+    }
+    auto link = [&](unsigned a, unsigned b) {
+      const Id c = cid++;
+      conns[c] = {c, bus_a[a], 103, bus_a[b], 104};
+      eh[c] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    };
+    for (unsigned isl = 0; isl < 2; ++isl) {
+      const unsigned off = isl * 12u;
+      for (unsigned i = 0; i < 3; ++i) link(off + i, off + i + 1);
+      for (unsigned i = 0; i < 4; ++i) {
+        link(off + i, off + 4 + 2 * i);
+        link(off + i, off + 4 + 2 * i + 1);
+      }
+    }
+    LayoutConfig cfg;
+    cfg.enable_electrical_layout = true;
+    cfg.enable_busbar_sld_layout = true;
+    cfg.auto_rotate_physical_components = true;
+    const LayoutResult res =
+        ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
+    check_layout_invariants(res, kSubs);
+  }
+
+  // Topology 5: Rectangular multi-voltage planar grid (2x8 @ 500kV + 2x8 @ 220kV = 32 stations).
+  // Verifies straight vertical column alignment across rows and zero full-width wrap chords.
+  {
+    constexpr unsigned kRows500 = 2;
+    constexpr unsigned kRows220 = 2;
+    constexpr unsigned kCols = 8;
+    constexpr unsigned kSubs = (kRows500 + kRows220) * kCols;
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, EdgeLayoutHint> eh;
+    Id cid = 1;
+    std::vector<Id> bus_a(kSubs);
+    for (unsigned s = 0; s < kSubs; ++s) {
+      const double kv = (s < kRows500 * kCols) ? 500.0 : 220.0;
+      build_station(s, kv, static_cast<Id>(s + 5001u), &blocks, &conns, &hints,
+                    &eh, &cid, &bus_a);
+    }
+    auto link = [&](unsigned a, unsigned b) {
+      const Id c = cid++;
+      conns[c] = {c, bus_a[a], 103, bus_a[b], 104};
+      eh[c] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    };
+    for (unsigned r = 0; r < kRows500 + kRows220; ++r) {
+      for (unsigned c = 0; c < kCols; ++c) {
+        const unsigned s = r * kCols + c;
+        if (c + 1 < kCols) link(s, s + 1);
+        if (r + 1 < kRows500 + kRows220) link(s, s + kCols);
+      }
+    }
+    LayoutConfig cfg;
+    cfg.enable_electrical_layout = true;
+    cfg.enable_busbar_sld_layout = true;
+    cfg.auto_rotate_physical_components = true;
+    const LayoutResult res =
+        ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
+    check_layout_invariants(res, kSubs);
+
+    double min_l = std::numeric_limits<double>::max();
+    double max_r = std::numeric_limits<double>::lowest();
+    std::vector<Rect> sub_boxes(
+        kSubs, {std::numeric_limits<double>::max(),
+                std::numeric_limits<double>::max(),
+                std::numeric_limits<double>::lowest(),
+                std::numeric_limits<double>::lowest()});
+    for (const auto& kv : res.block_rects) {
+      const Rect& r = kv.second;
+      min_l = std::min(min_l, r.l);
+      max_r = std::max(max_r, r.r);
+      const unsigned s = static_cast<unsigned>((kv.first - 1u) / 20u);
+      if (s < kSubs) {
+        sub_boxes[s].l = std::min(sub_boxes[s].l, r.l);
+        sub_boxes[s].t = std::min(sub_boxes[s].t, r.t);
+        sub_boxes[s].r = std::max(sub_boxes[s].r, r.r);
+        sub_boxes[s].b = std::max(sub_boxes[s].b, r.b);
+      }
+    }
+    const double total_w = std::max(1.0, max_r - min_l);
+    struct StPos {
+      unsigned s = 0;
+      double cx = 0.0;
+      double cy = 0.0;
+    };
+    std::vector<StPos> pos;
+    pos.reserve(kSubs);
+    for (unsigned s = 0; s < kSubs; ++s) {
+      pos.push_back({s, 0.5 * (sub_boxes[s].l + sub_boxes[s].r),
+                     0.5 * (sub_boxes[s].t + sub_boxes[s].b)});
+    }
+    std::sort(pos.begin(), pos.end(), [](const StPos& a, const StPos& b) {
+      if (a.cy != b.cy) return a.cy < b.cy;
+      return a.s < b.s;
+    });
+    std::vector<std::vector<StPos>> rows(4);
+    for (unsigned r = 0; r < 4; ++r) {
+      rows[r].assign(pos.begin() + r * kCols, pos.begin() + (r + 1u) * kCols);
+      std::sort(rows[r].begin(), rows[r].end(),
+                [](const StPos& a, const StPos& b) {
+                  if (a.cx != b.cx) return a.cx < b.cx;
+                  return a.s < b.s;
+                });
+      if (r + 1 < 4) {
+        CHECK(rows[r].front().cy + 100.0 <
+              pos[(r + 1u) * kCols].cy);
+      }
+    }
+    for (unsigned r = 0; r + 1 < 4; ++r) {
+      for (unsigned c = 0; c < kCols; ++c) {
+        CHECK(std::abs(rows[r][c].cx - rows[r + 1][c].cx) <= 40.0);
+      }
+    }
+    for (unsigned r = 0; r < 4; ++r) {
+      for (unsigned c = 0; c + 1 < kCols; ++c) {
+        const unsigned a = r * kCols + c;
+        const unsigned b = a + 1u;
+        const double ax = 0.5 * (sub_boxes[a].l + sub_boxes[a].r);
+        const double bx = 0.5 * (sub_boxes[b].l + sub_boxes[b].r);
+        CHECK(std::abs(ax - bx) < 0.35 * total_w);
+      }
+    }
+  }
+
+  // Topology 6: Mode 2 main-busbar top/bottom polarity swap & target-X flank ordering.
+  {
+    constexpr unsigned kSubs = 5;
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, EdgeLayoutHint> eh;
+    Id cid = 1;
+    std::vector<Id> bus_a(kSubs);
+    for (unsigned s = 0; s < kSubs; ++s) {
+      const double kv = (s == 0u) ? 500.0 : ((s <= 2u) ? 220.0 : 110.0);
+      build_station(s, kv, static_cast<Id>(s + 6001u), &blocks, &conns, &hints,
+                    &eh, &cid, &bus_a);
+    }
+    // Unlock Station 0 intra-station components so rail polarity swap is legal.
+    for (Id bid = 3; bid <= 20; ++bid) {
+      hints[bid].orientation_locked = false;
+      hints[bid].allowed_orientations_mask = 0x0Fu;
+    }
+    // Position Stations 1,3 left and Stations 2,4 right initially to orient X stably.
+    for (Id bid = 21; bid <= 40; ++bid) {
+      blocks[bid].rect.l -= 400.0;
+      blocks[bid].rect.r -= 400.0;
+    }
+    for (Id bid = 61; bid <= 80; ++bid) {
+      blocks[bid].rect.l -= 400.0;
+      blocks[bid].rect.r -= 400.0;
+    }
+    for (Id bid = 41; bid <= 60; ++bid) {
+      blocks[bid].rect.l += 800.0;
+      blocks[bid].rect.r += 800.0;
+    }
+    for (Id bid = 81; bid <= 100; ++bid) {
+      blocks[bid].rect.l += 800.0;
+      blocks[bid].rect.r += 800.0;
+    }
+    // Add two external line radial blocks in Station 0 on bus_a (id=1) whose IDs
+    // intentionally invert peer X order (rad_right=1001 < rad_left=1002).
+    const Id rad_right = 1001;
+    const Id rad_left = 1002;
+    auto add_station0_rad = [&](Id rid) {
+      blocks[rid] = {rid,
+                     {40.0, 20.0, 64.0, 68.0},
+                     {{1, 0.5, 0.0, kUp}, {2, 0.5, 1.0, kDown}}};
+      BlockLayoutHint rh;
+      rh.is_physical = true;
+      rh.physical_domain = LayoutPhysicalDomain::kElectrical;
+      rh.electrical_role = ElectricalRole::kTransmissionLine;
+      rh.voltage_level_kv = 500.0;
+      rh.substation_group_id = 6001u;
+      rh.allowed_orientations_mask = 0x0Fu;
+      hints[rid] = rh;
+    };
+    add_station0_rad(rad_right);
+    add_station0_rad(rad_left);
+    auto add_w = [&](Id a, Id ap, Id b, Id bp) {
+      const Id c = cid++;
+      conns[c] = {c, a, ap, b, bp};
+      eh[c] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    };
+    add_w(bus_a[0], 103, rad_left, 1);
+    add_w(bus_a[0], 104, rad_right, 1);
+    add_w(rad_left, 2, bus_a[1], 103);
+    add_w(rad_right, 2, bus_a[2], 103);
+    add_w(bus_a[1], 104, bus_a[3], 103);
+    add_w(bus_a[2], 104, bus_a[4], 103);
+
+    LayoutConfig cfg;
+    cfg.enable_electrical_layout = true;
+    cfg.enable_busbar_sld_layout = true;
+    cfg.auto_rotate_physical_components = true;
+    cfg.sld_exact_grid_max_buses = 4;  // 10 busbars > 4 -> Track C Mode 3, while kMaxClusterBuses=4 keeps 2-bus stations intact.
+    const LayoutResult res =
+        ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
+    CHECK(res.block_rects.size() == blocks.size());
+
+    std::unordered_map<Id, Rect> rmap;
+    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+    for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
+      const Rect& a = res.block_rects[i].second;
+      for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
+        const Rect& b = res.block_rects[j].second;
+        CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) ||
+              (a.b <= b.t - 1.0) || (b.b <= a.t - 1.0));
+      }
+    }
+    // Bus_A (id=1) pulls downward to 220kV Stations 1 & 2, so it swaps below Bus_B (id=2).
+    CHECK(rmap.at(1).t > rmap.at(2).t);
+    auto cx_of = [&](Id id) {
+      const Rect& r = rmap.at(id);
+      return 0.5 * (r.l + r.r);
+    };
+    const double diff_rads = cx_of(rad_left) - cx_of(rad_right);
+    const double diff_peers = cx_of(bus_a[1]) - cx_of(bus_a[2]);
+    CHECK(diff_rads * diff_peers > 0.0);
+  }
+
+  // Topology 7: Channel-density (max_cut) adaptive inter-row corridor expansion.
+  {
+    constexpr unsigned kCols = 8;
+    constexpr unsigned kSubs = 3u * kCols;
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, Conn> conns;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, EdgeLayoutHint> eh;
+    Id cid = 1;
+    std::vector<Id> bus_a(kSubs);
+    for (unsigned s = 0; s < kSubs; ++s) {
+      const unsigned r = s / kCols;
+      const double kv = (r == 0u) ? 500.0 : ((r == 1u) ? 220.0 : 110.0);
+      build_station(s, kv, static_cast<Id>(s + 7001u), &blocks, &conns, &hints,
+                    &eh, &cid, &bus_a);
+    }
+    auto link = [&](unsigned a, unsigned b) {
+      const Id c = cid++;
+      conns[c] = {c, bus_a[a], 103, bus_a[b], 104};
+      eh[c] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+    };
+    for (unsigned r = 0; r < 3; ++r) {
+      for (unsigned c = 0; c + 1 < kCols; ++c) {
+        link(r * kCols + c, r * kCols + c + 1u);
+      }
+    }
+    for (unsigned c = 0; c < kCols; ++c) {
+      link(c, kCols + c);
+      link(kCols + c, 2u * kCols + c);
+    }
+    // Overlapping cross-column ties strictly between 500kV (row 0) and 220kV (row 1).
+    link(0, kCols + 7u);
+    link(1, kCols + 6u);
+    link(2, kCols + 5u);
+    link(3, kCols + 4u);
+    link(0, kCols + 5u);
+    link(2, kCols + 7u);
+
+    LayoutConfig cfg;
+    cfg.enable_electrical_layout = true;
+    cfg.enable_busbar_sld_layout = true;
+    cfg.auto_rotate_physical_components = true;
+    const LayoutResult res =
+        ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
+    check_layout_invariants(res, kSubs);
+
+    Rect tier_box[3];
+    for (int t = 0; t < 3; ++t) {
+      tier_box[t] = {std::numeric_limits<double>::max(),
+                     std::numeric_limits<double>::max(),
+                     std::numeric_limits<double>::lowest(),
+                     std::numeric_limits<double>::lowest()};
+    }
+    for (const auto& kv : res.block_rects) {
+      const unsigned r = static_cast<unsigned>((kv.first - 1u) / 20u) / kCols;
+      if (r < 3u) {
+        tier_box[r].t = std::min(tier_box[r].t, kv.second.t);
+        tier_box[r].b = std::max(tier_box[r].b, kv.second.b);
+      }
+    }
+    const double gap_01 = tier_box[1].t - tier_box[0].b;
+    const double gap_12 = tier_box[2].t - tier_box[1].b;
+    CHECK(gap_01 > gap_12 + 20.0);
+  }
+}
+
 }  // namespace
 }  // namespace localroute
 
@@ -11616,6 +12643,16 @@ int main(int argc, char** argv) {
        localroute::TestBusbarSldProvincialGrid3kAnd5kPerformance},
       {"BusbarSldHybridExciterGovernorProtection",
        localroute::TestBusbarSldHybridExciterGovernorProtection},
+      {"VpscMinOverlapAxisAspectRatio",
+       localroute::TestVpscMinOverlapAxisAspectRatio},
+      {"SolveOneCappedWindowEarlyExitAndPass3",
+       localroute::TestSolveOneCappedWindowEarlyExitAndPass3},
+      {"AutoRouteConnectorsParallelDeterministic",
+       localroute::TestAutoRouteConnectorsParallelDeterministic},
+      {"BusbarSldMode2IsolationBarrierAndMode3VoltageTiering",
+       localroute::TestBusbarSldMode2IsolationBarrierAndMode3VoltageTiering},
+      {"Mode3GeneralTopologiesDigCola",
+       localroute::TestMode3GeneralTopologiesDigCola},
   };
   try {
     for (const auto& t : kCases) {

@@ -1,0 +1,206 @@
+#ifndef LOCALROUTE_SRC_BUSBAR_SLD_INTERNAL_H_
+#define LOCALROUTE_SRC_BUSBAR_SLD_INTERNAL_H_
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include "localroute/electrical_layout.h"
+
+namespace localroute {
+namespace sld_detail {
+
+constexpr std::size_t kTrackCExactGridMaxNodes = 400;
+
+inline bool OrderedDoubleLess(double a, double b) {
+  const bool fa = std::isfinite(a);
+  const bool fb = std::isfinite(b);
+  if (fa != fb) {
+    return fa;
+  }
+  if (!fa) {
+    return false;
+  }
+  return a < b;
+}
+
+inline double FiniteOr(double v, double fallback) {
+  return std::isfinite(v) ? v : fallback;
+}
+
+inline Rect SanitizeRect(Rect r) {
+  const double l = FiniteOr(r.l, 0.0);
+  const double t = FiniteOr(r.t, 0.0);
+  const double w = std::max(1.0, FiniteOr(r.r - l, 1.0));
+  const double h = std::max(1.0, FiniteOr(r.b - t, 1.0));
+  return {l, t, l + w, t + h};
+}
+
+inline double SnapCoord(double v, double grid) {
+  if (!std::isfinite(v)) {
+    return 0.0;
+  }
+  if (grid <= 0.0 || !std::isfinite(grid)) {
+    return v;
+  }
+  return std::round(v / grid) * grid;
+}
+
+inline unsigned PrimaryDir(unsigned dirs) {
+  if (dirs & kRight) return kRight;
+  if (dirs & kLeft) return kLeft;
+  if (dirs & kDown) return kDown;
+  return kUp;
+}
+
+inline std::pair<double, double> DirUnitVector(unsigned dir) {
+  switch (dir) {
+    case kRight:
+      return {1.0, 0.0};
+    case kLeft:
+      return {-1.0, 0.0};
+    case kDown:
+      return {0.0, 1.0};
+    case kUp:
+    default:
+      return {0.0, -1.0};
+  }
+}
+
+struct IncEdge {
+  Id cid = 0;
+  Id peer = 0;
+  Id my_pin = 0;
+  Id peer_pin = 0;
+  int phase_index = -1;
+};
+
+struct PinSlot {
+  Id pin_id = 0;
+  double t_ideal = 0.0;
+  double t_final = 0.0;
+  bool side_pos = false;  // false: kUp/kLeft, true: kDown/kRight
+  bool is_local_aligned = false;
+  int phase = -1;
+  Id peer_block = 0;
+};
+
+struct BayTapFeeder {
+  Id anchor_block = 0;
+  Id first_feeder_block = 0;
+  std::vector<Id> members;
+  double tap_slot_pos = 0.0;
+};
+
+struct SubstationBay {
+  std::vector<Id> series_blocks;  // ordered from bus_top -> bus_bot
+  std::vector<BayTapFeeder> tap_feeders;
+  bool is_bus_coupler = false;
+  int breaker_count = 0;
+  int isolation_count = 0;
+};
+
+struct SubstationBusRadial {
+  Id first_node = 0;
+  std::vector<Id> members;
+};
+
+struct SubstationBayCluster {
+  Id bus_top = 0;
+  Id bus_bot = 0;
+  std::vector<SubstationBay> bays;
+  std::vector<SubstationBusRadial> top_bus_radials;
+  std::vector<SubstationBusRadial> bot_bus_radials;
+};
+
+bool IsQuarterTurnAllowed(const BlockLayoutHint& h, int cand_qt,
+                          const LayoutConfig& cfg);
+
+int ResolveAllowedQuarterTurn(const BlockLayoutHint& h, int target_qt,
+                              const LayoutConfig& cfg);
+
+bool IsBusbarVerticalAtQt(const Block& orig_blk, const BlockLayoutHint& h,
+                          int target_qt);
+
+int ChooseBusbarQuarterTurn(const Block& orig_blk, const BlockLayoutHint& h,
+                            bool prefer_vertical, const LayoutConfig& cfg);
+
+int ChooseBestQuarterTurns(
+    const Block& orig_blk, const BlockLayoutHint& hint,
+    const std::vector<std::pair<Id, std::pair<double, double>>>& pin_targets,
+    int fallback_qt, const LayoutConfig& cfg);
+
+void ApplyBlockOrientation(
+    Id bid, int target_qt,
+    const std::unordered_map<Id, Block>& orig_blocks,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const LayoutConfig& cfg,
+    std::unordered_map<Id, Block>* working_blocks,
+    std::unordered_map<Id, int>* chosen_qts);
+
+std::pair<double, double> OrientedDims(
+    Id bid, int target_qt,
+    const std::unordered_map<Id, Block>& orig_blocks,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const LayoutConfig& cfg);
+
+void SolveBusbarResizingAndPins(
+    Id bus_id,
+    int target_qt,
+    const std::unordered_map<Id, Block>& orig_blocks,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, std::vector<IncEdge>>& adj,
+    const std::unordered_map<Id, Rect>& final_rects,
+    const std::unordered_map<Id, Block>& working_blocks,
+    const LayoutConfig& cfg,
+    Rect* bus_rect_inout,
+    std::vector<Pin>* bus_pins_out,
+    bool allow_expand_override = true,
+    bool clamp_unaligned_face = true);
+
+bool TryLayoutSubstationBayMode2(
+    const std::vector<Id>& comp_nodes,
+    const std::vector<Id>& comp_buses,
+    const std::unordered_set<Id>& busbar_set,
+    const std::unordered_map<Id, std::vector<Id>>& uniq_nbrs,
+    const std::unordered_map<Id, Block>& orig_blocks,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, std::vector<IncEdge>>& adj,
+    const LayoutConfig& cfg,
+    double origin_x,
+    double origin_y,
+    std::unordered_map<Id, Rect>* final_rects,
+    std::unordered_map<Id, Block>* working_blocks,
+    std::unordered_map<Id, int>* chosen_qts,
+    Rect* comp_bbox_out,
+    const std::unordered_map<Id, std::size_t>* external_deg = nullptr,
+    const std::unordered_map<Id, std::pair<double, double>>* external_peer_dir =
+        nullptr,
+    std::unordered_set<Id>* mode2_main_rails_out = nullptr);
+
+bool LayoutSingleComponent(
+    const std::vector<Id>& comp_nodes,
+    const std::unordered_set<Id>& busbar_set,
+    const std::unordered_map<Id, Block>& orig_blocks,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, std::vector<IncEdge>>& adj,
+    const LayoutConfig& cfg,
+    double origin_x,
+    double origin_y,
+    std::unordered_map<Id, Rect>* final_rects,
+    std::unordered_map<Id, Block>* working_blocks,
+    std::unordered_map<Id, int>* chosen_qts,
+    Rect* comp_bbox_out,
+    const std::unordered_map<Id, std::size_t>* external_deg = nullptr,
+    std::unordered_set<Id>* mode2_main_rails_out = nullptr,
+    const std::unordered_map<Id, std::pair<double, double>>* external_peer_dir =
+        nullptr);
+
+}  // namespace sld_detail
+}  // namespace localroute
+
+#endif  // LOCALROUTE_SRC_BUSBAR_SLD_INTERNAL_H_

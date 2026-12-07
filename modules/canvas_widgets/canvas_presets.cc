@@ -1303,6 +1303,9 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
   ResetCanvasStateForLoad();
   constexpr unsigned kSubs = 150;
   constexpr unsigned kBlocks = kSubs * 20u;
+  constexpr unsigned kTier500 = kSubs / 5u;         // 30
+  constexpr unsigned kTier220 = (kSubs * 3u) / 5u;  // 90 (60 of 220kV)
+  constexpr unsigned kCols = 15;
   bool auto_switched_async = false;
 #ifndef NDEBUG
   if (mode_ == RouteMode::kSync) {
@@ -1316,9 +1319,73 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
   next_block_id_ = kBlocks + 1;
   next_conn_id_ = 1;
 
+  struct InterLink {
+    unsigned dst_sub = 0;
+    bool src_is_bus_b = false;
+    bool dst_is_bus_b = false;
+    bool is_xfmr = false;
+  };
+  std::vector<std::vector<InterLink>> out_links(kSubs);
+  auto push_link = [&](unsigned src_sub, unsigned dst_sub, bool src_is_bus_b,
+                       bool dst_is_bus_b, bool is_xfmr) {
+    if (src_sub < kSubs && dst_sub < kSubs && out_links[src_sub].size() < 4u) {
+      out_links[src_sub].push_back(
+          {dst_sub, src_is_bus_b, dst_is_bus_b, is_xfmr});
+    }
+  };
+
+  // 1) 500kV backbone (30 stations = 2x15): nearest-neighbor planar grid
+  // (horizontal ties Bus_A->Bus_A, vertical rungs Bus_B->Bus_A).
+  for (unsigned r = 0; r < 2u; ++r) {
+    for (unsigned c = 0; c < kCols; ++c) {
+      const unsigned s = r * kCols + c;
+      if (c + 1u < kCols) {
+        push_link(s, r * kCols + (c + 1u), false, false, false);
+      }
+      if (r == 0u) {
+        push_link(s, 1u * kCols + c, true, false, false);
+      } else {
+        // Adjacent-tier step-down: 500kV Row 1 (Bus_B) -> 220kV Row 0 (Bus_A).
+        push_link(s, kTier500 + c, true, false, true);
+      }
+    }
+  }
+
+  // 2) 220kV regional mesh (60 stations = 4x15, 5 regional 4x3 zones).
+  for (unsigned r = 0; r < 4u; ++r) {
+    for (unsigned c = 0; c < kCols; ++c) {
+      const unsigned s = kTier500 + r * kCols + c;
+      if ((c % 3u) < 2u) {
+        push_link(s, kTier500 + r * kCols + (c + 1u), false, false, false);
+      } else if ((r == 0u || r == 2u) && (c + 1u < kCols)) {
+        // Sparse inter-zone ties along regional boundaries.
+        push_link(s, kTier500 + r * kCols + (c + 1u), false, false, false);
+      }
+      if (r < 3u) {
+        push_link(s, kTier500 + (r + 1u) * kCols + c, true, false, false);
+      } else {
+        // Adjacent-tier step-down: 220kV Row 3 (Bus_B) -> 110kV Row 0 (Bus_A).
+        push_link(s, kTier220 + c, true, false, true);
+      }
+    }
+  }
+
+  // 3) 110kV radial / hand-in-hand ("手拉手") feeder layer (60 stations = 4x15).
+  for (unsigned r = 0; r < 4u; ++r) {
+    for (unsigned c = 0; c < kCols; ++c) {
+      const unsigned s = kTier220 + r * kCols + c;
+      if (r < 3u) {
+        push_link(s, kTier220 + (r + 1u) * kCols + c, true, false, false);
+      }
+      if (((r % 2u) == 0u && (c % 3u) == 0u) ||
+          ((r % 2u) == 1u && (c % 3u) == 1u)) {
+        push_link(s, kTier220 + r * kCols + (c + 1u), false, false, false);
+      }
+    }
+  }
+
   std::vector<localroute::Id> bus_a_ids(kSubs);
   std::vector<localroute::Id> bus_b_ids(kSubs);
-  std::vector<double> sub_kvs(kSubs, 110.0);
   std::vector<localroute::Conn> all_conns;
   all_conns.reserve(kBlocks * 2u);
 
@@ -1344,21 +1411,29 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
 
   for (unsigned s = 0; s < kSubs; ++s) {
     const localroute::Id base = static_cast<localroute::Id>(s * 20u + 1u);
-    const unsigned tier_500 = kSubs / 5u;
-    const unsigned tier_220 = (kSubs * 3u) / 5u;
     double kv = 110.0;
     localroute::Id group_id = 0;
-    if (s < tier_500) {
+    if (s < kTier500) {
       kv = 500.0;
       group_id = static_cast<localroute::Id>(500000u + s + 1u);
-    } else if (s < tier_220) {
+    } else if (s < kTier220) {
       kv = 220.0;
       group_id = static_cast<localroute::Id>(220000u + s + 1u);
+    } else {
+      kv = 110.0;
+      group_id = static_cast<localroute::Id>(110000u + s + 1u);
     }
-    sub_kvs[s] = kv;
-
-    const double ox = static_cast<double>((s * 73u) % 2400);
-    const double oy = static_cast<double>((s * 41u) % 1800);
+    // Bijectively scramble initial station slots (gcd(47, 150) == 1) with
+    // bounded cell jitter so initial state clearly highlights Auto Arrange.
+    const unsigned slot_s = (s * 47u + 19u) % kSubs;
+    const unsigned init_row = slot_s / kCols;
+    const unsigned init_col = slot_s % kCols;
+    const double jx =
+        static_cast<double>(static_cast<int>((s * 29u + 7u) % 37u)) - 18.0;
+    const double jy =
+        static_cast<double>(static_cast<int>((s * 31u + 11u) % 37u)) - 18.0;
+    const double ox = static_cast<double>(init_col) * 380.0 + jx;
+    const double oy = static_cast<double>(init_row) * 340.0 + jy;
 
     const localroute::Id b_a = base + 0;
     const localroute::Id b_b = base + 1;
@@ -1367,50 +1442,54 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
 
     initial.AddBlock(
         {b_a,
-         {ox, oy, ox + 140.0, oy + 6.0},
+         {ox + 20.0, oy + 66.0, ox + 220.0, oy + 72.0},
          {{100, 0.15, 1.0, localroute::kDown},
           {101, 0.35, 1.0, localroute::kDown},
           {102, 0.55, 1.0, localroute::kDown},
           {103, 0.75, 1.0, localroute::kDown},
-          {104, 0.10, 0.0, localroute::kUp},
-          {105, 0.22, 0.0, localroute::kUp},
-          {106, 0.34, 0.0, localroute::kUp},
-          {107, 0.46, 0.0, localroute::kUp},
-          {108, 0.58, 0.0, localroute::kUp},
-          {109, 0.70, 0.0, localroute::kUp},
-          {110, 0.82, 0.0, localroute::kUp},
-          {111, 0.92, 0.0, localroute::kUp}}});
+          {104, 0.12, 0.0, localroute::kUp},
+          {105, 0.28, 0.0, localroute::kUp},
+          {106, 0.44, 0.0, localroute::kUp},
+          {107, 0.60, 0.0, localroute::kUp},
+          {108, 0.74, 0.0, localroute::kUp},
+          {109, 0.84, 0.0, localroute::kUp},
+          {110, 0.91, 0.0, localroute::kUp},
+          {111, 0.97, 0.0, localroute::kUp}}});
     set_vis(b_a, "builtin.power.busbar",
             "Bus_" + std::to_string(s + 1) + "_A", BlockKind::kBusbar,
             BlockShape::kBusbar, kv, group_id);
 
     initial.AddBlock(
         {b_b,
-         {ox + 15.0, oy + 12.0, ox + 155.0, oy + 18.0},
+         {ox + 20.0, oy + 202.0, ox + 220.0, oy + 208.0},
          {{100, 0.15, 0.0, localroute::kUp},
           {101, 0.35, 0.0, localroute::kUp},
           {102, 0.55, 0.0, localroute::kUp},
           {103, 0.75, 0.0, localroute::kUp},
-          {104, 0.10, 1.0, localroute::kDown},
-          {105, 0.22, 1.0, localroute::kDown},
-          {106, 0.34, 1.0, localroute::kDown},
-          {107, 0.46, 1.0, localroute::kDown},
-          {108, 0.58, 1.0, localroute::kDown},
-          {109, 0.70, 1.0, localroute::kDown},
-          {110, 0.82, 1.0, localroute::kDown},
-          {111, 0.92, 1.0, localroute::kDown}}});
+          {104, 0.12, 1.0, localroute::kDown},
+          {105, 0.28, 1.0, localroute::kDown},
+          {106, 0.44, 1.0, localroute::kDown},
+          {107, 0.60, 1.0, localroute::kDown},
+          {108, 0.74, 1.0, localroute::kDown},
+          {109, 0.84, 1.0, localroute::kDown},
+          {110, 0.91, 1.0, localroute::kDown},
+          {111, 0.97, 1.0, localroute::kDown}}});
     set_vis(b_b, "builtin.power.busbar",
             "Bus_" + std::to_string(s + 1) + "_B", BlockKind::kBusbar,
             BlockShape::kBusbar, kv, group_id);
 
     for (unsigned i = 2; i <= 9; ++i) {
       const localroute::Id id = base + i;
+      const unsigned bay = (i - 2u) / 2u;
+      const unsigned tier = (i - 2u) % 2u;
+      const double bx = ox + 32.0 + static_cast<double>(bay) * 48.0;
+      const double by = oy + 98.0 + static_cast<double>(tier) * 52.0 +
+                        ((bay % 2u == 0u) ? -6.0 : 8.0);
       initial.AddBlock(
           {id,
-           {ox + 10.0 * i, oy + 5.0 * i, ox + 10.0 * i + 26.0,
-            oy + 5.0 * i + 26.0},
-           {{1, 0.5, 0.0, localroute::kUp},
-            {2, 0.5, 1.0, localroute::kDown}}});
+           {bx, by, bx + 26.0, by + 26.0},
+           {{1, 0.0, 0.5, localroute::kLeft},
+            {2, 1.0, 0.5, localroute::kRight}}});
       const bool is_xfmr = (i % 4 == 3);
       set_vis(id,
               is_xfmr ? "builtin.power.two_winding_xfmr"
@@ -1436,12 +1515,19 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
     for (unsigned i = 10; i <= 15; ++i) {
       const localroute::Id id = base + i;
       const bool on_top = (i < 13);
+      const unsigned slot = on_top ? (i - 10u) : (i - 13u);
+      const double fx = ox + 30.0 + static_cast<double>(slot) * 52.0 +
+                        ((slot % 2u == 0u) ? -4.0 : 6.0);
+      const double fy = (on_top ? (oy + 8.0) : (oy + 234.0)) +
+                        ((slot % 2u == 0u) ? 4.0 : -4.0);
+      const bool is_gen = (i == 10);
       initial.AddBlock(
           {id,
-           {ox + 8.0 * i, oy + 40.0, ox + 8.0 * i + 32.0, oy + 72.0},
-           {{1, 0.5, on_top ? 1.0 : 0.0,
-             on_top ? localroute::kDown : localroute::kUp}}});
-      const bool is_gen = (i == 10);
+           {fx, fy, fx + 32.0, fy + 32.0},
+           is_gen ? std::vector<localroute::Pin>{{1, 1.0, 0.5,
+                                                  localroute::kRight}}
+                  : std::vector<localroute::Pin>{{1, 0.5, 0.0,
+                                                  localroute::kUp}}});
       set_vis(id,
               is_gen ? "builtin.power.sync_generator" : "builtin.power.load",
               (is_gen ? "SG_" : "Load_") + std::to_string(s + 1) + "_" +
@@ -1454,52 +1540,87 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
       add_wire(id, 1, on_top ? b_a : b_b, pin_on_bus);
     }
 
-    for (unsigned i = 16; i <= 19; ++i) {
-      const localroute::Id id = base + i;
-      initial.AddBlock(
-          {id,
-           {ox + 4.0 * i, oy + 20.0, ox + 4.0 * i + 36.0, oy + 40.0},
-           {{1, 0.0, 0.5, localroute::kLeft},
-            {2, 1.0, 0.5, localroute::kRight}}});
-      const bool is_xfmr = (i == 18 && kv > 110.0);
-      set_vis(id,
-              is_xfmr ? "builtin.power.two_winding_xfmr"
-                      : "builtin.power.transmission_line",
-              (is_xfmr ? "Xfmr_" : "Line_") + std::to_string(s + 1) + "_" +
-                  std::to_string(i),
-              BlockKind::kPhysicalComponent, BlockShape::kStandardRect, kv,
-              group_id);
+    int slot_link_idx[4] = {-1, -1, -1, -1};
+    unsigned next_bus_a_slot = 0u;
+    unsigned next_bus_b_slot = 1u;
+    for (unsigned li = 0; li < out_links[s].size(); ++li) {
+      if (!out_links[s][li].src_is_bus_b && next_bus_a_slot <= 2u) {
+        slot_link_idx[next_bus_a_slot] = static_cast<int>(li);
+        next_bus_a_slot += 2u;
+      } else if (out_links[s][li].src_is_bus_b && next_bus_b_slot <= 3u) {
+        slot_link_idx[next_bus_b_slot] = static_cast<int>(li);
+        next_bus_b_slot += 2u;
+      }
     }
-    add_wire(b_a, 107, base + 16, 1);
-    add_wire(b_b, 107, base + 17, 1);
-    add_wire(b_a, 108, base + 18, 1);
-    add_wire(b_b, 108, base + 19, 1);
+    for (unsigned k = 0; k < 4u; ++k) {
+      const localroute::Id id = base + 16u + k;
+      const bool use_bus_a = (k % 2u == 0u);
+      const localroute::Id bus_id = use_bus_a ? b_a : b_b;
+      const localroute::Id bus_pin =
+          static_cast<localroute::Id>(k < 2u ? 107u : 108u);
+      const double ix = ox + 246.0 + static_cast<double>(k / 2u) * 56.0;
+      const double iy = oy + (use_bus_a ? 36.0 : 228.0);
+      if (slot_link_idx[k] >= 0) {
+        const InterLink& lk =
+            out_links[s][static_cast<std::size_t>(slot_link_idx[k])];
+        const bool is_xfmr = lk.is_xfmr;
+        initial.AddBlock(
+            {id,
+             {ix, iy, ix + 36.0, iy + 20.0},
+             {{1, 0.0, 0.5, localroute::kLeft},
+              {2, 1.0, 0.5, localroute::kRight}}});
+        set_vis(id,
+                is_xfmr ? "builtin.power.two_winding_xfmr"
+                        : "builtin.power.transmission_line",
+                (is_xfmr ? "Xfmr_" : "Line_") + std::to_string(s + 1) + "_" +
+                    std::to_string(16u + k),
+                BlockKind::kPhysicalComponent, BlockShape::kStandardRect, kv,
+                group_id);
+        add_wire(bus_id, bus_pin, id, 1);
+      } else {
+        // Unused interface slot becomes a local shunt load so every pin is wired.
+        initial.AddBlock(
+            {id,
+             {ix, iy, ix + 30.0, iy + 26.0},
+             {{1, 0.5, 0.0, localroute::kUp}}});
+        set_vis(id, "builtin.power.load",
+                "Shunt_" + std::to_string(s + 1) + "_" +
+                    std::to_string(16u + k),
+                BlockKind::kPhysicalComponent, BlockShape::kStandardRect, kv,
+                group_id);
+        add_wire(id, 1, bus_id, bus_pin);
+      }
+    }
   }
 
-  constexpr unsigned tier_500 = kSubs / 5u;
-  constexpr unsigned tier_220 = (kSubs * 3u) / 5u;
+  std::vector<unsigned> in_bus_a_cnt(kSubs, 0u);
+  std::vector<unsigned> in_bus_b_cnt(kSubs, 0u);
   for (unsigned s = 0; s < kSubs; ++s) {
     const localroute::Id base = static_cast<localroute::Id>(s * 20u + 1u);
-    unsigned t_begin = tier_220;
-    unsigned t_end = kSubs;
-    if (s < tier_500) {
-      t_begin = 0;
-      t_end = tier_500;
-    } else if (s < tier_220) {
-      t_begin = tier_500;
-      t_end = tier_220;
+    int slot_link_idx[4] = {-1, -1, -1, -1};
+    unsigned next_bus_a_slot = 0u;
+    unsigned next_bus_b_slot = 1u;
+    for (unsigned li = 0; li < out_links[s].size(); ++li) {
+      if (!out_links[s][li].src_is_bus_b && next_bus_a_slot <= 2u) {
+        slot_link_idx[next_bus_a_slot] = static_cast<int>(li);
+        next_bus_a_slot += 2u;
+      } else if (out_links[s][li].src_is_bus_b && next_bus_b_slot <= 3u) {
+        slot_link_idx[next_bus_b_slot] = static_cast<int>(li);
+        next_bus_b_slot += 2u;
+      }
     }
-    const unsigned t_len = t_end - t_begin;
-    const unsigned idx = s - t_begin;
-    add_wire(base + 16, 2, bus_a_ids[t_begin + (idx + 1u) % t_len], 109);
-    add_wire(base + 17, 2, bus_b_ids[t_begin + (idx + 3u) % t_len], 109);
-    add_wire(base + 19, 2, bus_b_ids[t_begin + (idx + 7u) % t_len], 110);
-    if (s < tier_500) {
-      add_wire(base + 18, 2, bus_a_ids[tier_500 + 2u * s], 110);
-    } else if (s < tier_220) {
-      add_wire(base + 18, 2, bus_a_ids[tier_220 + (s - tier_500)], 110);
-    } else {
-      add_wire(base + 18, 2, bus_a_ids[tier_220 + (idx + 5u) % t_len], 111);
+    for (unsigned k = 0; k < 4u; ++k) {
+      if (slot_link_idx[k] < 0) continue;
+      const InterLink& lk =
+          out_links[s][static_cast<std::size_t>(slot_link_idx[k])];
+      const localroute::Id dst_bus =
+          lk.dst_is_bus_b ? bus_b_ids[lk.dst_sub] : bus_a_ids[lk.dst_sub];
+      unsigned& cnt =
+          lk.dst_is_bus_b ? in_bus_b_cnt[lk.dst_sub] : in_bus_a_cnt[lk.dst_sub];
+      const localroute::Id dst_pin =
+          static_cast<localroute::Id>(109u + (cnt % 3u));
+      ++cnt;
+      add_wire(base + 16u + k, 2, dst_bus, dst_pin);
     }
   }
 

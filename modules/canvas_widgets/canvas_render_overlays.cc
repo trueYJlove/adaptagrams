@@ -53,24 +53,31 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
     }
   }
 
-  // Compatible port blue '>' indicators during click-to-connect OR when a
-  // single signal wire is selected (Branch Gesture #4).
+  // Compatible port indicators during click-to-connect OR when a single control
+  // signal wire is selected at high detail (Branch Gesture #4). Physical wires
+  // require dragging from a port (or Ctrl+Click) and never highlight unrelated
+  // physical ports on selection.
   std::vector<PinHit> active_compat_targets;
   PinHit active_compat_src;
-  if (click_connect_active_) {
+  if (zoom_ >= 0.35 && click_connect_active_) {
     active_compat_targets = compatible_port_targets_;
     active_compat_src = click_connect_src_;
-  } else if (highlighted_conns_.size() == 1 && drag_kind_ == DragKind::kNone) {
+  } else if (zoom_ >= 0.35 && highlighted_conns_.size() == 1 &&
+             drag_kind_ == DragKind::kNone) {
+    const localroute::Id sel_cid = *highlighted_conns_.begin();
+    const CanvasSignalState* sel_sig = canvas_model_.FindSignal(sel_cid);
+    const bool is_phys_sig =
+        sel_sig && sel_sig->type == SignalType::kPhysical;
     const auto& all_conns = ActiveView().all_conns();
-    const auto cit = all_conns.find(*highlighted_conns_.begin());
-    if (cit != all_conns.end() && all_blocks.count(cit->second.src)) {
+    const auto cit = all_conns.find(sel_cid);
+    if (!is_phys_sig && cit != all_conns.end() && all_blocks.count(cit->second.src)) {
       active_compat_src = {
           true, cit->second.src, cit->second.sp,
           PinPos(all_blocks.at(cit->second.src), cit->second.sp)};
       active_compat_targets = CollectCompatiblePortTargets(active_compat_src);
     }
   }
-  if (!active_compat_targets.empty()) {
+  if (!active_compat_targets.empty() && active_compat_targets.size() <= 256) {
     painter->setRenderHint(QPainter::Antialiasing, true);
     QPen compat_pen(TokenColor(theme_config_.reference), 2.2, Qt::SolidLine,
                     Qt::RoundCap, Qt::MiterJoin);
@@ -78,7 +85,14 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
     painter->setPen(compat_pen);
     painter->setBrush(Qt::NoBrush);
     const double cs = 6.0 * inv_zoom;
+    const double hs = 4.0 * inv_zoom;
     for (const PinHit& hit : active_compat_targets) {
+      if (EffectivePinDomain(hit.block_id, hit.pin_id) !=
+          PhysicalDomain::kNone) {
+        painter->drawRect(QRectF(hit.world_pos.x - hs, hit.world_pos.y - hs,
+                                 2.0 * hs, 2.0 * hs));
+        continue;
+      }
       const auto bit = all_blocks.find(hit.block_id);
       if (bit == all_blocks.end()) continue;
       for (const localroute::Pin& p : bit->second.pins) {

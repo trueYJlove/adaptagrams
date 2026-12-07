@@ -4374,6 +4374,47 @@ int main(int argc, char* argv[]) {
                 "Failed to save ieee9bus_after_arrange.png");
       }
 
+      // Selecting a single physical wire must highlight only the wire, not
+      // unrelated connected physical block ports across the canvas.
+      {
+        ic->FitAll();
+        QApplication::processEvents();
+        const QImage base_img = ic->grab().toImage();
+        ic->StepSmokeSelectBlocks({});
+        ic->StepSmokeSelectConns({1});
+        QApplication::processEvents();
+        const QImage sel_img = ic->grab().toImage();
+        const auto& br_load3 = blocks_after.at(19).rect;  // Load_3 far from Bus1
+        const QPointF p_tl = ic->StepSmokeScreenToWorld(QPointF(0, 0));
+        (void)p_tl;
+        const int x0 = std::max(0, static_cast<int>(std::floor(
+                                       br_load3.l * ic->zoom() + ic->pan_offset().x())) -
+                                       6);
+        const int x1 = std::min(base_img.width() - 1,
+                                static_cast<int>(std::ceil(
+                                    br_load3.r * ic->zoom() + ic->pan_offset().x())) +
+                                    6);
+        const int y0 = std::max(0, static_cast<int>(std::floor(
+                                       br_load3.t * ic->zoom() + ic->pan_offset().y())) -
+                                       6);
+        const int y1 = std::min(base_img.height() - 1,
+                                static_cast<int>(std::ceil(
+                                    br_load3.b * ic->zoom() + ic->pan_offset().y())) +
+                                    6);
+        int changed_px = 0;
+        for (int py = y0; py <= y1; ++py) {
+          for (int px = x0; px <= x1; ++px) {
+            if (base_img.pixel(px, py) != sel_img.pixel(px, py)) {
+              ++changed_px;
+            }
+          }
+        }
+        require(changed_px == 0,
+                "Selecting physical wire must not draw blue port chevrons on unrelated physical blocks");
+        ic->StepSmokeSelectConns({});
+        QApplication::processEvents();
+      }
+
       // Undo/Redo atomicity across Auto Arrange of busbar orientations + resized rects.
       require(ic->Undo(), "Undo IEEE 9-Bus Auto Arrange must succeed");
       const localroute::Rect bus4_undone = ic->router_view().block(4).rect;
@@ -5021,8 +5062,8 @@ int main(int argc, char* argv[]) {
       // Preset -11: 3,000-node Multi-Voltage Provincial Grid
       combo->setCurrentIndex(idx11);
       QApplication::processEvents();
-      require(cw->block_count() == 3000 && cw->conn_count() == 3900,
-              "Preset -11 must load 3,000 blocks and 3,900 zero-dangling wires");
+      require(cw->block_count() == 3000 && cw->conn_count() == 3531,
+              "Preset -11 must load 3,000 blocks and 3,531 zero-dangling wires");
 #ifndef NDEBUG
       require(cw->route_mode() == CanvasWidget::RouteMode::kAsync,
               "Debug builds must auto-switch >=1000 block provincial preset to kAsync");
@@ -5035,8 +5076,10 @@ int main(int argc, char* argv[]) {
         for (unsigned s = 0; s < 150u; ++s) {
           const localroute::Id base = static_cast<localroute::Id>(s * 20u + 1u);
           for (unsigned off = 16; off <= 19; ++off) {
-            require(view11.adjacent_conns(base + off).size() >= 2u,
-                    "Preset -11 line/xfmr interface blocks must have no dangling pins");
+            const localroute::Id bid = base + off;
+            require(view11.adjacent_conns(bid).size() >=
+                        view11.block(bid).pins.size(),
+                    "Preset -11 line/xfmr/shunt interface blocks must have no dangling pins");
           }
         }
       }
@@ -5046,14 +5089,27 @@ int main(int argc, char* argv[]) {
         require(pblocks.size() == 3000,
                 "Preset -11 Auto Arrange must retain all 3,000 blocks");
         localroute::SpatialGridIndex idx(256.0);
+        double min_l = std::numeric_limits<double>::max();
+        double min_t = std::numeric_limits<double>::max();
+        double max_r = std::numeric_limits<double>::lowest();
+        double max_b = std::numeric_limits<double>::lowest();
         for (const auto& kv : pblocks) {
           const localroute::Rect& r = kv.second.rect;
           require(std::isfinite(r.l) && std::isfinite(r.t) &&
                       std::isfinite(r.r) && std::isfinite(r.b) &&
                       r.l < r.r && r.t < r.b,
                   "Preset -11 rects must be finite and valid");
+          min_l = std::min(min_l, r.l);
+          min_t = std::min(min_t, r.t);
+          max_r = std::max(max_r, r.r);
+          max_b = std::max(max_b, r.b);
           idx.Insert(kv.first, r, /*allow_overflow=*/true);
         }
+        const double bbox_w = max_r - min_l;
+        const double bbox_h = max_b - min_t;
+        const double aspect = (bbox_h > 1e-6) ? (bbox_w / bbox_h) : 0.0;
+        require(aspect >= 0.45 && aspect <= 2.2,
+                "Preset -11 Auto Arrange must keep balanced aspect ratio <= 2.2");
         for (const auto& kv : pblocks) {
           const localroute::Rect& a = kv.second.rect;
           for (localroute::Id peer : idx.Query(a.Pad(1.0))) {
@@ -5071,6 +5127,55 @@ int main(int argc, char* argv[]) {
       require(mode_combo->currentData().toInt() ==
                   static_cast<int>(CanvasWidget::RouteMode::kSync),
               "MainWindow mode_combo_ must sync back after SetRouteMode(kSync)");
+      {
+        const auto& model = cw->canvas_model();
+        const auto& view = cw->router_view();
+        const auto& blocks = view.all_blocks();
+        const auto& routes = view.all_routes();
+        // Verify interior 220kV vertical pair (s=48 -> s=63):
+        // 1) Top loads rotated to qt==2, bottom loads keep qt==0.
+        const localroute::Id base63 = static_cast<localroute::Id>(63u * 20u + 1u);
+        for (unsigned k = 11u; k <= 12u; ++k) {
+          const CanvasBlockState* bs = model.FindBlock(base63 + k);
+          require(bs && (bs->quarter_turns % 4) == 2,
+                  "Preset -11 top-of-Bus_A Power Load must rotate to qt==2");
+        }
+        for (unsigned k = 13u; k <= 15u; ++k) {
+          const CanvasBlockState* bs = model.FindBlock(base63 + k);
+          require(bs && (bs->quarter_turns % 4) == 0,
+                  "Preset -11 bottom-of-Bus_B Power Load must keep qt==0");
+        }
+        // 2) SG center X aligns with Bay 0 column center X, and its lead is a
+        //    straight 0-bend vertical segment.
+        const localroute::Rect& sg_r = blocks.at(base63 + 10u).rect;
+        const localroute::Rect& cb0_r = blocks.at(base63 + 2u).rect;
+        require(std::abs(0.5 * (sg_r.l + sg_r.r) -
+                         0.5 * (cb0_r.l + cb0_r.r)) <= 1.0,
+                "Preset -11 SG must align collinearly with Bay 0 column");
+        auto is_straight_vertical = [&](localroute::Id blk_a,
+                                        localroute::Id blk_b) {
+          for (const auto& ckv : view.all_conns()) {
+            const localroute::Conn& c = ckv.second;
+            if ((c.src == blk_a && c.dst == blk_b) ||
+                (c.src == blk_b && c.dst == blk_a)) {
+              const auto rit = routes.find(c.id);
+              if (rit == routes.end() || rit->second.points.size() != 2u) {
+                return false;
+              }
+              return std::abs(rit->second.points.front().x -
+                              rit->second.points.back().x) <= 1.0;
+            }
+          }
+          return false;
+        };
+        require(is_straight_vertical(base63 + 10u, base63 + 0u),
+                "Preset -11 SG lead to Bus_A must be a straight vertical segment");
+        // 3) Upper station (s=48) Bus_B vertical Line (base48+17) drops
+        //    straight into lower station (s=63) Bus_A (base63+0) with no detour.
+        const localroute::Id base48 = static_cast<localroute::Id>(48u * 20u + 1u);
+        require(is_straight_vertical(base48 + 17u, base63 + 0u),
+                "Preset -11 upper Line drop to lower Bus_A must be straight vertical");
+      }
     }
 
     const std::string pass_msg =

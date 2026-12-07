@@ -19,7 +19,11 @@ add_library(local_router STATIC
     src/layered_layering.cc
     src/layered_placement.cc
     src/layered_channel_router.cc
+    src/electrical_placement_solvers.cc
+    src/electrical_net_routing.cc
     src/electrical_layout.cc
+    src/busbar_sld_substation.cc
+    src/busbar_sld_ring_grid.cc
     src/busbar_sld_layout.cc
     src/hybrid_layout_coordinator.cc
 )

@@ -1206,12 +1206,16 @@ Route LocalOrthogonalRouter::SolveOne(
   }
 
   const Rect bounds = Box(a, b);
+  std::vector<Id> prev_obs_ids;
+  bool last_was_collision = false;
   for (unsigned attempt = 0;
        attempt <= cfg_.retries && required.size() <= cfg_.budget; ++attempt) {
     std::vector<const Block*> obs;
+    std::vector<Id> ids;
+    bool window_capped = false;
     {
       Stopwatch clock(profile ? &profile->query_ms : nullptr);
-      auto ids = index_.Query(bounds.Pad(
+      ids = index_.Query(bounds.Pad(
           std::ldexp(cfg_.padding, attempt) +
           (any_pin_pinched
                ? std::max(2.0 * cfg_.buffer, cfg_.min_dst_stub + cfg_.buffer)
@@ -1220,6 +1224,7 @@ Route LocalOrthogonalRouter::SolveOne(
       std::sort(ids.begin(), ids.end());
       ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
       if (ids.size() > cfg_.budget) {
+        window_capped = true;
         if (profile) {
           ++profile->capped_attempts;
         }
@@ -1247,6 +1252,10 @@ Route LocalOrthogonalRouter::SolveOne(
         }
         std::sort(ids.begin(), ids.end());
       }
+      if (attempt > 0 && !last_was_collision && ids == prev_obs_ids) {
+        break;
+      }
+      obs.reserve(ids.size());
       for (Id id : ids) {
         obs.push_back(&blocks_.at(id));
       }
@@ -1284,9 +1293,14 @@ Route LocalOrthogonalRouter::SolveOne(
                RouteMethod::kNative)) {
       return out;
     }
-    if (occ_hard && (out.outcome != Outcome::kCollision || attempt >= 1)) {
+    last_was_collision = (out.outcome == Outcome::kCollision);
+    if (occ_hard && (!last_was_collision || attempt >= 1)) {
       break;
     }
+    if (!last_was_collision && window_capped && attempt >= 1) {
+      break;
+    }
+    prev_obs_ids = std::move(ids);
   }
   if (required.size() > cfg_.budget) {
     out.outcome = Outcome::kObstacleBudget;
@@ -1754,10 +1768,40 @@ std::vector<Id> LocalOrthogonalRouter::AutoRouteConnectors(
     }
   }
   const std::vector<Id> changed(targets.begin(), targets.end());
-  for (Id cid : changed) {
-    Publish(cid, SolveOne(conns_.at(cid), /*settled=*/true,
-                          /*force_auto_route=*/true,
-                          /*allow_congestion=*/true));
+  if (changed.size() >= 64) {
+    std::vector<Route> results(changed.size());
+    std::atomic<size_t> next{0};
+    auto work = [&] {
+      for (;;) {
+        const size_t i = next.fetch_add(1, std::memory_order_relaxed);
+        if (i >= changed.size()) {
+          return;
+        }
+        results[i] = SolveOne(std::as_const(conns_).at(changed[i]),
+                              /*settled=*/true, /*force_auto_route=*/true,
+                              /*allow_congestion=*/true);
+      }
+    };
+    const unsigned threads = std::max(1u, std::thread::hardware_concurrency());
+    const size_t worker_count = std::min<size_t>(threads, changed.size());
+    std::vector<std::future<void>> workers;
+    workers.reserve(worker_count > 1 ? worker_count - 1 : 0);
+    for (size_t i = 1; i < worker_count; ++i) {
+      workers.push_back(std::async(std::launch::async, work));
+    }
+    work();
+    for (auto& w : workers) {
+      w.get();
+    }
+    for (size_t i = 0; i < changed.size(); ++i) {
+      Publish(changed[i], std::move(results[i]));
+    }
+  } else {
+    for (Id cid : changed) {
+      Publish(cid, SolveOne(conns_.at(cid), /*settled=*/true,
+                            /*force_auto_route=*/true,
+                            /*allow_congestion=*/true));
+    }
   }
   if (cfg_.enable_channel_nudging) {
     const std::vector<Id> nudged = ApplyChannelNudging(changed, false, true);

@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include "electrical_placement_solvers.h"
 #include "localroute/electrical_layout.h"
 
 namespace localroute {
@@ -13,10 +14,6 @@ namespace electrical_detail {
 std::vector<Pin> ApplyPhysicalPose(const std::vector<Pin>& pins,
                                    bool orig_flipped, int orig_qt,
                                    bool target_flipped, int target_qt);
-void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
-                          const std::unordered_map<Id, BlockLayoutHint>& hints,
-                          const LayoutConfig& cfg,
-                          bool preserve_unmoved_axes = false);
 void PlaceSparsePivotStressTrackB(
     const std::vector<Id>& movable_ids,
     const std::unordered_map<Id, Block>& blocks,

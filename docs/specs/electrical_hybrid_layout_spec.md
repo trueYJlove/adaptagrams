@@ -29,7 +29,10 @@
 | `include/localroute/local_route_solver.h` | 在 `enum class RouteMethod` 追加 `kElectrical` | Phase E0 |
 | `include/localroute/layered_layout.h` | 为 `BlockLayoutHint`、`EdgeLayoutHint`、`LayoutConfig`、`LayoutResult` 追加带默认值的向后兼容扩展字段 | Phase E0–E2 |
 | `include/localroute/electrical_layout.h` | 声明 `LayoutDispatcher`、`ComputeElectricalLayout()`、`ComputeHybridLayout()` 及电气/混合配置项 | Phase E0 |
-| `src/electrical_layout.cc` | 实现等势网合并、Rail 剥离、梯形/骨架对齐、Sparse Pivot Stress、电势 Y 锚定、8 态朝向与 HVW-RSMT 走线 | Phase E0–E1 |
+| `src/electrical_placement_solvers.h / .cc` | 共享 PAVA 1D-VPSC（`Solve1DVpsc`）、统一扫描线最小重叠轴 2D-VPSC（`RemoveOverlapsVpsc2D`）、去二次弓形 `ComputePivotMdsInit` 与 `RunPivotStressIterations` | Phase E1–S3 |
+| `src/electrical_layout_internal.h` | 电气排版与净空布线内部共享数据结构、工具函数及子模块接口声明 | Phase E0–E2 |
+| `src/electrical_layout.cc` | 实现 `LayoutDispatcher`、轨道 A 梯形/骨架对齐、轨道 B Sparse Pivot Stress、电势 Y 锚定与 8 态朝向优化 | Phase E0–E1 |
+| `src/electrical_net_routing.cc` | 实现并查集等势网合并、Rail 识别剥离、HVW-RSMT、错位 3 路 T 节点、三相并行线束与 `FlatRectGrid` 避障校验回退 | Phase E0–E2 |
 | `src/hybrid_layout_coordinator.cc` | 实现数模分区、上下走廊布局、闭环 RTL 流向自适应与跨域走线协同 | Phase E2 |
 | `modules/canvas_core/`（控制器与文档层） | 透传 `canvas_model.h` 物理域字段、接入 `ApplyLayoutBatch` 旋转同步与 `EditPayload::Kind::kAutoArrange` Undo 快照 | Phase E0–E1 |
 
@@ -131,7 +134,7 @@ struct LayoutResult {
 | 轨道 | 适用拓扑 | 核心算法 | 视觉效果 |
 | :--- | :--- | :--- | :--- |
 | **轨道 A：梯形/SPQR 骨架对齐** | `blocks.size() <= ladder_max_blocks` 且具备明显电源→负载串联主干与并联支路（如 Boost/Buck/半桥/全桥/滤波梯形网） | 借鉴 [Template-Based SPQR-Tree](https://www.techrxiv.org/doi/pdf/10.36227/techrxiv.21769298) 与 [PowSyBl Single Line Diagrams](https://powsybl.readthedocs.io/projects/powsybl-diagram/latest/single_line_diagrams/layout/layout.html) 母线思想：优先从度 `<= 1` 的叶电源提取电源到负载的最长串联主干排成顶部水平行（左源右载），按 `nt = spine_axis_y - py_off` 精确对齐水平引脚 Y 轴并仅在 Track A 通过 `RemoveOverlapsVpsc2D(..., preserve_unmoved_axes=true)` 保留未移动轴不二次重吸附；跨接主干与底轨的并联器件按 `ElectricalRole`（源 → 传感器 `kSensor`/受控混合块 → 普通无源 → 负载 `kLoad`）有序垂直挂接在对应主干节点下方，底部回流母线 `bus_y` 按对称下垂量 `bottom_drop = max(top_drop, max_shunt_bottom_pad + stub_dist + obs_buf)` 居中包夹并联支路并清障底部标签（无显式 `GND` 亦可独立成立；若含显式 `kGroundRef` 则自动置于对称 `bus_y` 下方且顶部引脚 X 对齐最左非地回流端子，保证度数 `<= 3`） | 精准还原教科书级电力电子原理图（顶部水平串联引脚共线直连 + 垂直严格居中的并联支路 + 底部对称平直回流线与紧凑无 4 路十字交汇） |
-| **轨道 B：Sparse Pivot Stress + VPSC** | 一般无向网状图、非梯形复杂拓扑，或 `blocks.size() > ladder_max_blocks` 的中大规模电路 | 选取 $k \le 50$ 个最远点采样地标（Pivot），基于剥离 Rail 后的图测地距离迭代最小化加权 Stress 能量函数，再通过现有 2D VPSC（分离约束投影）消除节点重叠并对齐网格（参考 [OGDF](https://cs.brown.edu/people/rtamassi/gdhandbook/chapters/ogdf.pdf) 与 [Hegemann & Wolff (2023)](https://arxiv.org/html/2309.01671)） | $O(k \cdot (V + E))$ 线性近似复杂度，1k–10k 规模下布局舒展、无重叠 |
+| **轨道 B：Sparse Pivot Stress + VPSC** | 一般无向网状图、非梯形复杂拓扑，或 `blocks.size() > ladder_max_blocks` 的中大规模电路 | 选取 $k \le 50$ 个最远点采样地标（Pivot），基于剥离 Rail 后的图测地距离迭代最小化加权 Stress 能量函数，再通过 `RemoveOverlapsVpsc2D(..., preserve_unmoved_axes=false)`（在通用/超节点去重叠下按初始归一化中心距比优先沿最小穿透轴交替推开并在守卫阶段保持对称 X/Y 分离，防止将近似方形集群单轴横向拉扁；仅 `preserve_unmoved_axes=true` 保持 X 优先共线保护）消除节点重叠并对齐网格（参考 [OGDF](https://cs.brown.edu/people/rtamassi/gdhandbook/chapters/ogdf.pdf) 与 [Hegemann & Wolff (2023)](https://arxiv.org/html/2309.01671)） | $O(k \cdot (V + E))$ 线性近似复杂度，1k–10k 规模下布局舒展、无重叠且宽高比均衡 |
 
 ### 4.3 仅限电气域的直流电势 Y 轴软锚定（规避两类数学退化）
 

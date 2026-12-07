@@ -15,13 +15,13 @@
 
 ### 1.1 引擎分流设计（Track A / B / C 并行）
 
-在 `ComputeElectricalLayout`（`src/electrical_layout.cc`）入口新增 **Track C（母线中心分级排版引擎，独立实现于 `src/busbar_sld_layout.cc`）**，与现有双轨完全正交：
+在 `ComputeElectricalLayout`（`src/electrical_layout.cc`）入口新增 **Track C（母线中心分级排版引擎，拆分实现于 `src/busbar_sld_layout.cc`、`src/busbar_sld_substation.cc`、`src/busbar_sld_ring_grid.cc`，并复用 `src/electrical_placement_solvers.cc` 几何求解器）**，与现有双轨完全正交：
 
 ```text
 ComputeAutoLayout / ComputeHybridLayout
   └─ ComputeElectricalLayout (G_phys)
        ├─ has_explicit_busbar && config.enable_busbar_sld_layout
-       │    └─► [Track C] ComputeBusbarSldLayout (src/busbar_sld_layout.cc)
+       │    └─► [Track C] ComputeBusbarSldLayout (src/busbar_sld_*.cc)
        │          ├─ C0: 拓扑分解（主环 / 变电站双母线间隔 / 辐射子树）
        │          ├─ C1: 三态分级骨架布局（环网精排 / 变电站间隔 / 省网多级）
        │          ├─ C2: 母线横竖朝向全局决策 + 辐射子树外置
@@ -100,7 +100,7 @@ struct LayoutConfig {
 
 ---
 
-## 3. Track C 四阶段核心算法详设（`src/busbar_sld_layout.cc`）
+## 3. Track C 四阶段核心算法详设（`src/busbar_sld_*.cc`）
 
 所有容器排序均必须满足 C++17 **Strict Weak Ordering**（禁止在 `std::sort` 比较器中使用浮点 `epsilon` 容差），所有坐标计算须对 `NaN/Inf` 做防御性检查。
 
@@ -111,7 +111,7 @@ struct LayoutConfig {
    - **主环骨架（Core Biconnected Subgraph）**：所有位于环上的母线及其链边；
    - **辐射外挂子树（Radial Trees）**：仅通过单一割点/母线接入主环的子树（如 `Load_1/2/3`、`Bus4 -> T1 -> Bus1 -> SM_1`、`Bus4 -> B12 -> Fault_A/B/C -> R -> GND`）。
 3. **变电站主接线间隔识别（Substation Bay Detection）**：
-   - 检测共享同一对母线 `(B_top, B_bot)` 且之间存在 `>= 2` 条并行串联开关支路（含 `kBreakerSwitch` 或 2–5 个串联元件组成的 3/2 断路器串），或存在母联/分段开关连接同电压等级双母线的结构；
+   - 检测共享同一对同电压等级主母线 `(B_top, B_bot)` 且之间存在 `>= 2` 条并行串联开关支路（含 `kBreakerSwitch` 或 `2–7` 个串联元件组成的 3/2 断路器串；对于包含断路器的串联间隔及双母线联络间隔，允许串联 `kIsolationBarrier` 隔离/变压器元件，仍严格拒绝 `kTransmissionLine` / 源 / 负荷 / 接地 / 故障支路），或存在母联/分段开关连接同电压等级双母线的结构；
    - 将此类结构打包为 `SubstationBayCluster`，标记为变电站模式。
 
 ### Stage C1：三态分级骨架布局
@@ -121,14 +121,14 @@ struct LayoutConfig {
    - **共线主干对齐**：对于顶边/底边连续多段输电链（如 `Bus2 - T2 - Bus7 - Line7_8 - Bus8 - Line8_9 - Bus9 - T3 - Bus3`），强制锁定同一 `gy` 行，元件按水平间距均布；
    - **对称立柱对齐**：对主环左右两侧并行下降支路（如 `Bus7 - Line5_7 - Bus5 - Line4_5 - Bus4` 与 `Bus9 - Line6_9 - Bus6 - Line4_6 - Bus4`），锁定对应母线同列 `gx`、同层级 `gy` 对齐；
    - 将链边上的中间元件（输电线、变压器）沿两点连线等距展开，自动按连线方向设置水平（`qt = 0`）或垂直（`qt = 1`）朝向。
-2. **模式 2：变电站精细主接线模式**
+2. **模式 2：变电站精细主接线模式（`src/busbar_sld_substation.cc`）**
    - 锁定主母线对为水平平行轨（`qt = 0`），上下轨间距由最长断路器串联间隔高度 + 上下连线余量决定；
-   - 按间隔（Bay）顺序从左到右等距排布各串联断路器/刀闸列，每列内所有元件共享同一中心 `x` 坐标实现 0 折垂直串联；
-   - 3/2 接线中间 T 接出线统一向上/向下（交错或按外部连接方向）引出至主变/出线端子，母联/分段开关居中放置。
-3. **模式 3：省网超大规模多级布局（`N_bus > 80` 或总节点 `> 400`）**
+   - 按间隔（Bay）顺序从左到右等距排布各串联断路器/刀闸列（无侧向 T 接馈线时基础列距取 `90 px`），每列内所有串联元件与主母线上下直挂的本地径向元件（`SG`、负荷、并联支路）共同对齐至同一间隔列中心 `col_x`，使母线上下对侧端口坐标完全重合、视觉合并为单焊点并实现 0 折垂直串联；超出间隔数的本地径向元件外溢排布至母线空闲外翼，且为接收直接跨站来线的主母线预留来线侧翼宽度并在侧翼不对称度 `<= 2.5 * flank_step` 时做围绕间隔中线 `mid_x` 的对称等长均衡；
+   - 3/2 接线中间 T 接出线统一向上/向下（交错或按外部连接方向）引出至主变/出线端子，母联/分段开关居中放置；Mode 3 下存在跨站邻边的主母线直挂出线（`external_deg`）通过 `OrderRadialsAlongMainRail` 置于母线左右外翼并依据宏观 `external_peer_dir` 按目标水平方位排布（负 `dx` 在左、正 `dx` 在右，跨侧对向纵线放最外侧拐角，无水平偏移的纵向外联自动偏好与对侧主母线水平外联相反的空翼）；当全站非主母线器件允许 4 态自由旋转且外部跨站引力将原 `bus_a` 拉向下方时，L2 后精排自动翻转 `bus_top` / `bus_bot` 极性并逆序同步间隔与 T 接位置，同时在重投影时保留主母线外侧端口朝向（`clamp_unaligned_face = false`）。
+3. **模式 3：省网超大规模多级布局（`src/busbar_sld_layout.cc`，`N_bus > 80` 或总节点 `> 400`）**
    - **L1 宏观粗化**：优先按 `substation_group_id`、其次按 `voltage_level_kv` + 贪心模块度/标签传播将强连通母线簇聚合成超节点（每簇 5–40 个节点）；
-   - **L2 区域展开**：在超节点图上复用现有 `Sparse Pivot Stress` + `2D VPSC`（时间复杂度近线性，5k 节点级 `< 80 ms`）确定各厂站/区域中心与无重叠包围盒；
-   - **L3 区内精排**：对每个厂站内部独立运行模式 1/模式 2 的局部母线正交精排，并依据跨区连线方向旋转厂站出口朝向；
+   - **L2 区域展开（`PlaceSupernodesDigColaAndRows`）**：对每个连通分量执行**去二次 U 型弓形 PivotMDS**（将谱第 2 主轴正交化于 `{1, cx, cx^2}`）+ 通用 **Dig-CoLa 约束应力主化**（多电压等级在每轮 Stress 迭代内沿 Y 轴带区间投影，单电压/无标注图自然退化为无约束 2D PivotMDS + Stress）并归一化全分量 `X` 坐标系；随后在各电压带内对自由垂向坐标执行 `{1, cx, cx^2}` 线性/二次弓形去趋势并融合跨带边界净牵引与同源邻域平滑得到带内纵向序 `eta`，按 **列桶均分分排 + 全局 3 轮双向带内 2-opt 交换** 在 `[0.55, 2.05]` 均衡宽高比约束下按跨行/跨列超边代价最小化优选列数 `C`，再经 **离散列槽格点对齐 `col_center[0..C-1]`**（满员行直接 1:1 映射列槽、局部缺口行采用带步长限制的单调 DP 匹配最优空槽、单节点行 `k == 1` 取无碰撞居中重心，异构超大节点回退全行紧缩 `1D-VPSC`）对齐成纵列笔直、零行内空洞与左右悬挑且横向与纵向多行通道分别按区间扫描重叠深度 `max_cut` / `max_v_cut` 自适应递增加宽（带 `W/H >= 0.55` 护栏）的厂站网格，多孤岛再经 2D 货架装箱；
+   - **L3 区内精排**：先测得各厂站真实包围盒并在 L2 后回传跨区向量 `external_peer_dir` 触发 Mode 2 极性与侧翼方位微调，并依据真实跨区连线方向重投影厂站母线滑动端口（Mode 2 主母线保持外侧朝向）；
    - **全局 2D VPSC 终检**：保证全图 0 重叠，整体耗时控制在 `400 ms` 内。
 
 ### Stage C2：母线横/竖朝向全局决策与辐射子树外挂
@@ -144,7 +144,7 @@ struct LayoutConfig {
 ### Stage C3：母线自适应伸缩、滑动端口与正交直出
 
 1. **收集投影坐标**：对每根 `allow_busbar_resize == true` 的母线，收集全部相连支路对端端口在母线主轴上的坐标 `{t_k}`。
-2. **1D 最小间距约束**：对 `{t_k}` 按确定性序排序（`t_k` 升序，次键为对端 `(block_id, pin_id)`），对间距小于 `spacing` 的不同连接端口执行对称 1D 推开（或同侧并列、对侧共享同一点）；
+2. **1D 最小间距约束**：对 `{t_k}` 按确定性序排序（`t_k` 升序，次键为对端 `(block_id, pin_id)`），对间距小于 `spacing` 的不同连接端口执行对称 1D 推开（或同侧并列、对侧共享同一点）；在定长母线有界重投影（`!can_resize`）阶段，对单邻边直连、邻近母线侧面的本地 1 跳对齐引脚（`is_local_aligned`）优先保持原 `t_ideal` 锚定，仅将冲突的远端跨站引脚分配至最近可用空槽区间（容不下时回退全局 1D VPSC 推开），防止本地 `SG`/负荷被外线推挤产生 Z 形微折；
 3. **动态更新母线外框**：
    - `span_min = min(t_k) - end_margin`
    - `span_max = max(t_k) + end_margin`
@@ -187,7 +187,7 @@ struct LayoutConfig {
 
 1. **`LoadPresetIeee9BusWithFault()`**：完整复现 IEEE 9 节点单线图（`Bus1`–`Bus9`、`SM_1/2/3`、`T1/2/3`、`Load_1/2/3`、`Line4_5/4_6/5_7/6_9/7_8/8_9` 及 `Bus4` 下挂三相故障分支 `Fault_A/B/C + R + GND`），以凌乱初态加载，一键 Auto Arrange 验收。
 2. **`LoadPresetSubstation32Bay()`**：双平行主母线 + 3 个完整 3/2 串联断路器间隔 + 出线 T 接，验收变电站主接线模式。
-3. **`BenchmarkProvincialGrid`（`tests/bench_large_scale.cc` + L0 压测）**：程序化生成 3,000 / 5,000 节点多电压等级省网（含 300–500 根线状母线、多环主网与厂站辐射群），验收 `< 400 ms` 与 0 重叠。
+3. **`BenchmarkProvincialGrid` 与 `LoadPresetProvincialGrid3000()`（Preset `-11`）**：`bench_large_scale` 程序化生成 3,000 / 5,000 节点多电压等级省网（验收 `< 400 ms` 与 0 重叠）；画布预设 `-11` 采用邻接网格近平面三级电网拓扑（30×500kV + 60×220kV + 60×110kV 共 150 座变电站、3,000 模块、3,531 连线，150 座变电站均具独立 `substation_group_id`，纵向级联自然采用 `Bus_B -> Bus_A` 极性、同级联络采用 `Bus_A -> Bus_A` 且仅在相邻层级边界实施降压下送；初态按跨层级双射置换与站内错位初始化且所有符号统一使用与 `BlockRegistry` 一致的规范 `qt = 0` 引脚定义，使上母线负荷在自动排版后旋转为 `qt = 2` 朝上、下母线负荷保持 `qt = 0` 朝下），验证端到端自动排版 + 全量并行回退布线 `< 200 ms` 与均衡宽高比（`<= 2.2:1`）。
 
 ---
 

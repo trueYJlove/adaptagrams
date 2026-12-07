@@ -79,11 +79,17 @@ std::vector<CanvasWidget::PinHit> CanvasWidget::CollectCompatiblePortTargets(
     const PinHit& source) const {
   std::vector<PinHit> out;
   if (!source.valid) return out;
+  const PhysicalDomain src_dom =
+      EffectivePinDomain(source.block_id, source.pin_id);
   const localroute::Rect vp = WorldViewportRect();
   const auto& view = ActiveView();
   for (localroute::Id bid : view.QueryBlocks(vp)) {
     const localroute::Block& b = view.block(bid);
     for (const localroute::Pin& p : b.pins) {
+      // Never highlight thousands of already-wired physical conserving ports.
+      if (src_dom != PhysicalDomain::kNone && IsPinConnected(bid, p.id)) {
+        continue;
+      }
       PinHit cand{true, bid, p.id, PinPos(b, p.id)};
       if (ArePinsCompatible(source, cand)) {
         out.push_back(cand);

@@ -825,8 +825,10 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
 
     auto run_a_star = [&](double heuristic_weight, double corridor_weight,
                           unsigned max_pops, std::int32_t* best_goal_parent,
-                          bool* budget_exhausted) -> bool {
+                          bool* budget_exhausted,
+                          double wire_penalty_scale = 1.0) -> bool {
       *budget_exhausted = false;
+      const double wire_pen = q.cfg.wire_overlap_penalty * wire_penalty_scale;
       ws.PrepareStates(num_states);
       const std::uint32_t stamp = ws.run_stamp;
 
@@ -896,7 +898,7 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
             break;
           }
           cost += step_length(cx, cy, nx, ny) +
-                  ((f & kEdgeWireOccupied) ? q.cfg.wire_overlap_penalty : 0.0);
+                  ((f & kEdgeWireOccupied) ? wire_pen : 0.0);
           cx = nx;
           cy = ny;
           ++steps;
@@ -1006,7 +1008,7 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
               (d != cur_dir ? q.cfg.penalty : 0.0) +
               ((f & kEdgeBorder) ? 1e-4 : 0.0) +
               ((f & kEdgePinStub) ? 1e-5 : 0.0) +
-              ((f & kEdgeWireOccupied) ? q.cfg.wire_overlap_penalty : 0.0);
+              ((f & kEdgeWireOccupied) ? wire_pen : 0.0);
           if (ws.visited_stamp[ns] != stamp || ng < ws.g_cost[ns]) {
             ws.visited_stamp[ns] = stamp;
             ws.g_cost[ns] = ng;
@@ -1043,10 +1045,19 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
     bool goal_found = run_a_star(1.0, 0.0, pass1_cap, &best_goal_parent,
                                  &pass1_budget_exhausted);
     // Pass 2: gentle corridor-guided weighted A* fallback on same grid.
+    bool pass2_budget_exhausted = false;
     if (!goal_found && pass1_budget_exhausted && !q.occupied_hard) {
-      bool pass2_budget_exhausted = false;
-      goal_found = run_a_star(1.15, truncated_window ? 0.02 : 0.0, 20000u,
-                              &best_goal_parent, &pass2_budget_exhausted);
+      const double pass2_weight = truncated_window ? 1.35 : 1.15;
+      const double pass2_corridor = truncated_window ? 0.02 : 0.0;
+      const unsigned pass2_cap = truncated_window ? 7000u : 20000u;
+      goal_found = run_a_star(pass2_weight, pass2_corridor, pass2_cap,
+                              &best_goal_parent, &pass2_budget_exhausted, 1.0);
+    }
+    // Pass 3: fast strongly-greedy fallback relaxing soft wire-overlap penalty.
+    if (!goal_found && pass2_budget_exhausted && !q.occupied_hard) {
+      bool pass3_budget_exhausted = false;
+      goal_found = run_a_star(2.5, 0.05, 8000u, &best_goal_parent,
+                              &pass3_budget_exhausted, 0.0);
     }
 
     std::vector<Point> out;

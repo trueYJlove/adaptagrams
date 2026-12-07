@@ -20,15 +20,24 @@
 
 int main(int argc, char* argv[]) {
   bool hidpi_enabled = true;
+  bool bench_preset11 = false;
   QString smoke_out_path;
+  QString preset11_before_path;
+  QString preset11_closeup_path;
   for (int i = 1; i < argc; ++i) {
     const QString arg = QString::fromLocal8Bit(argv[i]);
     if (arg == QLatin1String("--hidpi=off")) {
       hidpi_enabled = false;
     } else if (arg == QLatin1String("--hidpi=on")) {
       hidpi_enabled = true;
+    } else if (arg == QLatin1String("--bench-preset11")) {
+      bench_preset11 = true;
     } else if (arg == QLatin1String("--smoke-out") && i + 1 < argc) {
       smoke_out_path = QString::fromLocal8Bit(argv[++i]);
+    } else if (arg == QLatin1String("--preset11-before") && i + 1 < argc) {
+      preset11_before_path = QString::fromLocal8Bit(argv[++i]);
+    } else if (arg == QLatin1String("--preset11-closeup") && i + 1 < argc) {
+      preset11_closeup_path = QString::fromLocal8Bit(argv[++i]);
     }
   }
 
@@ -38,6 +47,175 @@ int main(int argc, char* argv[]) {
   }
 
   QApplication app(argc, argv);
+
+  if (bench_preset11) {
+    MainWindow win(10000);
+    win.show();
+    QApplication::processEvents();
+    CanvasWidget* canvas = win.canvas_widget();
+    canvas->SetFitAnimationMs(0);
+    canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
+    canvas->LoadPresetProvincialGrid3000();
+    QApplication::processEvents();
+    if (!preset11_before_path.isEmpty()) {
+      win.resize(2200, 1600);
+      canvas->SetHudVisible(false);
+      if (canvas->hints_panel()) {
+        canvas->hints_panel()->hide();
+      }
+      canvas->FitAll();
+      QApplication::processEvents();
+      if (!canvas->grab().save(preset11_before_path)) {
+        std::cerr << "Failed to save preset11 before snapshot to "
+                  << preset11_before_path.toStdString() << std::endl;
+        return 1;
+      }
+    }
+    std::size_t init_valid = 0, init_display = 0;
+    for (const auto& rkv : canvas->router_view().all_routes()) {
+      if (rkv.second.status == localroute::Status::kValid) {
+        ++init_valid;
+      } else if (rkv.second.status == localroute::Status::kDisplayOnly) {
+        ++init_display;
+      }
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    canvas->ArrangeSystemAutomatically();
+    QApplication::processEvents();
+    const double elapsed_ms =
+        std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - t0)
+            .count();
+    const auto& blocks = canvas->router_view().all_blocks();
+    double min_l = std::numeric_limits<double>::max();
+    double min_t = std::numeric_limits<double>::max();
+    double max_r = std::numeric_limits<double>::lowest();
+    double max_b = std::numeric_limits<double>::lowest();
+    double sum_y500 = 0.0, sum_y220 = 0.0, sum_y110 = 0.0;
+    std::size_t n500 = 0, n220 = 0, n110 = 0;
+    std::vector<localroute::Rect> sub_boxes(
+        150, {std::numeric_limits<double>::max(),
+              std::numeric_limits<double>::max(),
+              std::numeric_limits<double>::lowest(),
+              std::numeric_limits<double>::lowest()});
+    for (const auto& kv : blocks) {
+      const localroute::Rect& r = kv.second.rect;
+      min_l = std::min(min_l, r.l);
+      min_t = std::min(min_t, r.t);
+      max_r = std::max(max_r, r.r);
+      max_b = std::max(max_b, r.b);
+      const double cy = 0.5 * (r.t + r.b);
+      const unsigned sub_idx = static_cast<unsigned>((kv.first - 1u) / 20u);
+      if (sub_idx < 150u) {
+        sub_boxes[sub_idx].l = std::min(sub_boxes[sub_idx].l, r.l);
+        sub_boxes[sub_idx].t = std::min(sub_boxes[sub_idx].t, r.t);
+        sub_boxes[sub_idx].r = std::max(sub_boxes[sub_idx].r, r.r);
+        sub_boxes[sub_idx].b = std::max(sub_boxes[sub_idx].b, r.b);
+      }
+      if (sub_idx < 30u) {
+        sum_y500 += cy;
+        ++n500;
+      } else if (sub_idx < 90u) {
+        sum_y220 += cy;
+        ++n220;
+      } else {
+        sum_y110 += cy;
+        ++n110;
+      }
+    }
+    const double w = max_r - min_l;
+    const double h = max_b - min_t;
+    const double aspect = (h > 1e-6) ? (w / h) : 0.0;
+    // Measure max horizontal gap between consecutive substations in the same row.
+    std::sort(sub_boxes.begin(), sub_boxes.end(),
+              [](const localroute::Rect& a, const localroute::Rect& b) {
+                const double ca = 0.5 * (a.t + a.b);
+                const double cb = 0.5 * (b.t + b.b);
+                if (std::abs(ca - cb) > 120.0) return ca < cb;
+                return a.l < b.l;
+              });
+    double max_row_gap = 0.0;
+    for (std::size_t i = 0; i + 1 < sub_boxes.size(); ++i) {
+      const double cy_a = 0.5 * (sub_boxes[i].t + sub_boxes[i].b);
+      const double cy_b = 0.5 * (sub_boxes[i + 1].t + sub_boxes[i + 1].b);
+      if (std::abs(cy_a - cy_b) <= 120.0) {
+        max_row_gap =
+            std::max(max_row_gap, sub_boxes[i + 1].l - sub_boxes[i].r);
+      }
+    }
+    std::size_t valid_cnt = 0, pending_cnt = 0, display_cnt = 0;
+    std::size_t out_buried = 0, out_invalid = 0, out_collision = 0,
+                out_budget = 0, out_other = 0;
+    for (const auto& rkv : canvas->router_view().all_routes()) {
+      if (rkv.second.status == localroute::Status::kValid) {
+        ++valid_cnt;
+      } else if (rkv.second.status == localroute::Status::kPending) {
+        ++pending_cnt;
+      } else {
+        ++display_cnt;
+        switch (rkv.second.outcome) {
+          case localroute::Outcome::kBuriedPin: ++out_buried; break;
+          case localroute::Outcome::kInvalidCandidate: ++out_invalid; break;
+          case localroute::Outcome::kCollision: ++out_collision; break;
+          case localroute::Outcome::kObstacleBudget: ++out_budget; break;
+          default: ++out_other; break;
+        }
+      }
+    }
+    std::cout << "PRESET11_BENCH init_valid=" << init_valid
+              << " init_display=" << init_display
+              << " blocks=" << blocks.size()
+              << " conns=" << canvas->conn_count() << " elapsed_ms=" << elapsed_ms
+              << " w=" << w << " h=" << h << " aspect=" << aspect
+              << " max_row_gap_ratio=" << (w > 1e-6 ? max_row_gap / w : 0.0)
+              << " valid=" << valid_cnt << " pending=" << pending_cnt
+              << " display=" << display_cnt
+              << " (buried=" << out_buried << ",invalid=" << out_invalid
+              << ",collision=" << out_collision << ",budget=" << out_budget
+              << ",other=" << out_other << ")"
+              << " mean_y500=" << (n500 ? sum_y500 / n500 : 0.0)
+              << " mean_y220=" << (n220 ? sum_y220 / n220 : 0.0)
+              << " mean_y110=" << (n110 ? sum_y110 / n110 : 0.0) << std::endl;
+    if (!smoke_out_path.isEmpty()) {
+      win.resize(2200, 1600);
+      canvas->SetHudVisible(false);
+      if (canvas->hints_panel()) {
+        canvas->hints_panel()->hide();
+      }
+      canvas->FitAll();
+      QApplication::processEvents();
+      if (!canvas->grab().save(smoke_out_path)) {
+        std::cerr << "Failed to save preset11 snapshot to "
+                  << smoke_out_path.toStdString() << std::endl;
+        return 1;
+      }
+    }
+    if (!preset11_closeup_path.isEmpty()) {
+      win.resize(1400, 1600);
+      canvas->SetHudVisible(false);
+      if (canvas->hints_panel()) {
+        canvas->hints_panel()->hide();
+      }
+      std::vector<localroute::Id> closeup_ids;
+      closeup_ids.reserve(40u);
+      for (unsigned s : {48u, 63u}) {
+        const localroute::Id base = static_cast<localroute::Id>(s * 20u + 1u);
+        for (unsigned k = 0; k < 20u; ++k) {
+          closeup_ids.push_back(base + k);
+        }
+      }
+      canvas->StepSmokeSelectBlocks(closeup_ids);
+      canvas->FitSelection();
+      canvas->StepSmokeSelectBlocks({});
+      QApplication::processEvents();
+      if (!canvas->grab().save(preset11_closeup_path)) {
+        std::cerr << "Failed to save preset11 closeup snapshot to "
+                  << preset11_closeup_path.toStdString() << std::endl;
+        return 1;
+      }
+    }
+    return 0;
+  }
 
   MainWindow win(10000);
   win.show();
