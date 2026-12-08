@@ -11408,6 +11408,194 @@ void TestBusbarSldHybridExciterGovernorProtection() {
       CHECK(p.dirs != 0);
     }
   }
+
+  auto route_manhattan_len = [](const std::vector<Point>& pts) -> double {
+    double sum = 0.0;
+    for (std::size_t i = 1; i < pts.size(); ++i) {
+      sum += std::abs(pts[i].x - pts[i - 1].x) +
+             std::abs(pts[i].y - pts[i - 1].y);
+    }
+    return sum;
+  };
+  auto count_all_crossings =
+      [](const std::vector<std::pair<Id, std::vector<Point>>>& routes)
+      -> std::size_t {
+    auto seg_cross = [](Point a0, Point a1, Point b0, Point b1) -> bool {
+      const double eps = 1e-6;
+      const bool ah = std::abs(a0.y - a1.y) <= eps;
+      const bool av = std::abs(a0.x - a1.x) <= eps;
+      const bool bh = std::abs(b0.y - b1.y) <= eps;
+      const bool bv = std::abs(b0.x - b1.x) <= eps;
+      if (ah && bv) {
+        const double hx0 = std::min(a0.x, a1.x);
+        const double hx1 = std::max(a0.x, a1.x);
+        const double hy = 0.5 * (a0.y + a1.y);
+        const double vx = 0.5 * (b0.x + b1.x);
+        const double vy0 = std::min(b0.y, b1.y);
+        const double vy1 = std::max(b0.y, b1.y);
+        return vx > hx0 + eps && vx < hx1 - eps &&
+               hy > vy0 + eps && hy < vy1 - eps;
+      }
+      if (av && bh) {
+        const double hx0 = std::min(b0.x, b1.x);
+        const double hx1 = std::max(b0.x, b1.x);
+        const double hy = 0.5 * (b0.y + b1.y);
+        const double vx = 0.5 * (a0.x + a1.x);
+        const double vy0 = std::min(a0.y, a1.y);
+        const double vy1 = std::max(a0.y, a1.y);
+        return vx > hx0 + eps && vx < hx1 - eps &&
+               hy > vy0 + eps && hy < vy1 - eps;
+      }
+      return false;
+    };
+    std::size_t cnt = 0;
+    for (std::size_t i = 0; i < routes.size(); ++i) {
+      for (std::size_t j = i + 1; j < routes.size(); ++j) {
+        const auto& pa = routes[i].second;
+        const auto& pb = routes[j].second;
+        for (std::size_t si = 1; si < pa.size(); ++si) {
+          for (std::size_t sj = 1; sj < pb.size(); ++sj) {
+            if (seg_cross(pa[si - 1], pa[si], pb[sj - 1], pb[sj])) {
+              ++cnt;
+            }
+          }
+        }
+      }
+    }
+    return cnt;
+  };
+
+  // Part 1 extra checks: 4 corner busbars orient vertically; open-loop V_Ref
+  // auto-flips to face SG2 directly with a 0-bend straight line.
+  for (Id bid : {Id{1}, Id{2}, Id{3}, Id{4}}) {
+    const Rect& br = fr.at(bid);
+    CHECK((br.b - br.t) > (br.r - br.l) + 10.0);
+  }
+  {
+    bool vref_flipped = false;
+    for (const auto& fs : res.block_flipped_states) {
+      if (fs.first == Id{120} && fs.second) {
+        vref_flipped = true;
+      }
+    }
+    CHECK(vref_flipped);
+    Id vref_cid = 0;
+    for (const auto& kv : conns) {
+      if (kv.second.src == Id{120} && kv.second.dst == Id{11}) {
+        vref_cid = kv.first;
+        break;
+      }
+    }
+    CHECK(vref_cid != 0);
+    std::unordered_map<Id, std::vector<Point>> rmap;
+    for (const auto& rkv : res.layered_routes) {
+      rmap[rkv.first] = rkv.second;
+    }
+    CHECK(rmap.at(vref_cid).size() == 2);
+    CHECK(route_manhattan_len(rmap.at(vref_cid)) < 120.0);
+  }
+
+  // Part 2: Full rotatable 15-block / 18-conn hybrid control model matching
+  // unlocked SG1/CB1 + closed-loop Governor return + AVR + Protection + V_Ref.
+  {
+    auto blocks2 = blocks;
+    auto conns2 = conns;
+    auto hints2 = hints;
+    auto eh2 = edge_hints;
+
+    blocks2[10].pins = {{1, 0.5, 1.0, kDown},
+                        {2001, 0.0, 0.3, kLeft},
+                        {2002, 0.0, 0.7, kLeft},
+                        {2003, 1.0, 0.25, kRight},
+                        {2004, 1.0, 0.75, kRight}};
+    hints2[10].orientation_locked = false;
+    hints2[10].allowed_orientations_mask = 0x0Fu;
+    hints2[11].orientation_locked = false;
+    hints2[11].allowed_orientations_mask = 0x0Fu;
+    hints2[12].orientation_locked = false;
+    hints2[12].allowed_orientations_mask = 0x0Fu;
+
+    const Id gov_ret_cid = 99;
+    conns2[gov_ret_cid] = {gov_ret_cid, 104, 2, 10, 2004};
+    eh2[gov_ret_cid] = {0.0, 0.0, false, LayoutPhysicalDomain::kNone, -1};
+
+    LayoutResult res2 =
+        ComputeAutoLayout(blocks2, conns2, hints2, cfg, eh2, {});
+    CHECK(res2.block_rects.size() == blocks2.size());
+    CHECK(res2.fallback_route_conns.empty());
+    VerifyNoBlockOverlap(res2.block_rects);
+    VerifyDisjointRoutesAndFallback(res2, conns2);
+
+    const auto fr2 = BuildFinalRectMap(blocks2, res2);
+    for (Id bid : {Id{1}, Id{2}, Id{3}, Id{4}}) {
+      const Rect& br = fr2.at(bid);
+      CHECK((br.b - br.t) > (br.r - br.l) + 10.0);
+    }
+
+    bool vref_flipped = false;
+    for (const auto& fs : res2.block_flipped_states) {
+      if (fs.first == Id{120} && fs.second) {
+        vref_flipped = true;
+      }
+    }
+    CHECK(vref_flipped);
+
+    std::unordered_map<Id, std::vector<Point>> rmap2;
+    for (const auto& rkv : res2.layered_routes) {
+      rmap2[rkv.first] = rkv.second;
+    }
+    for (const auto& kv : conns2) {
+      if (kv.first <= max_phys_cid) {
+        CHECK(rmap2.at(kv.first).size() == 2);
+      }
+      if (kv.second.src == Id{120} && kv.second.dst == Id{11}) {
+        CHECK(rmap2.at(kv.first).size() == 2);
+        CHECK(route_manhattan_len(rmap2.at(kv.first)) < 120.0);
+      }
+    }
+    CHECK(count_all_crossings(res2.layered_routes) <= 2);
+
+    LocalOrthogonalRouter router2;
+    for (const auto& kv : blocks2) {
+      router2.AddBlock(kv.second);
+    }
+    for (const auto& kv : conns2) {
+      router2.AddConnector(kv.second);
+    }
+    router2.MoveBlocksBatch(res2.block_rects);
+    for (const auto& pu : res2.block_updated_pins) {
+      (void)router2.UpdateBlockPins(pu.first, fr2.at(pu.first), pu.second);
+    }
+    const std::vector<Id> rejected2 = router2.ApplyLayeredRoutesBatch(
+        res2.layered_routes, res2.primary_route_method, &res2.route_methods);
+    CHECK(rejected2.empty());
+    for (const auto& kv : conns2) {
+      CHECK(router2.route(kv.first).status == Status::kValid);
+    }
+
+    // Part 3: With allow_auto_flip = false on V_Ref, route uses tight local
+    // wrap-around instead of dropping into lower control corridor.
+    hints2[120].allow_auto_flip = false;
+    const LayoutResult res3 =
+        ComputeAutoLayout(blocks2, conns2, hints2, cfg, eh2, {});
+    VerifyNoBlockOverlap(res3.block_rects);
+    VerifyDisjointRoutesAndFallback(res3, conns2);
+    for (const auto& fs : res3.block_flipped_states) {
+      CHECK(fs.first != Id{120});
+    }
+    const auto fr3 = BuildFinalRectMap(blocks2, res3);
+    for (const auto& rkv : res3.layered_routes) {
+      const Conn& c = conns2.at(rkv.first);
+      if (c.src == Id{120} && c.dst == Id{11}) {
+        double max_y = std::numeric_limits<double>::lowest();
+        for (const Point& pt : rkv.second) {
+          max_y = std::max(max_y, pt.y);
+        }
+        CHECK(route_manhattan_len(rkv.second) < 240.0);
+        CHECK(max_y < fr3.at(11).b + 80.0);
+      }
+    }
+  }
 }
 
 void TestVpscMinOverlapAxisAspectRatio() {

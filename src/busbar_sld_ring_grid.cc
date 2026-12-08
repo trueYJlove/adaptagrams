@@ -727,8 +727,10 @@ bool LayoutSingleComponent(
       if (nit == bus_grid.end()) continue;
       const double dgx = std::abs(nit->second.gx - gc.gx);
       const double dgy = std::abs(nit->second.gy - gc.gy);
-      const double weight =
-          (gc.is_top_row && nit->second.is_top_row) ? 1.5 : 1.0;
+      const bool same_row_horiz =
+          (!is_tree_spine && std::abs(gc.gy - nit->second.gy) < 0.25 &&
+           dgx > dgy);
+      const double weight = same_row_horiz ? 1.5 : 1.0;
       if (dgx > dgy) wh += weight;
       else wv += weight;
     }
