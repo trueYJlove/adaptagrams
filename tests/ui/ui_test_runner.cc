@@ -6731,6 +6731,631 @@ int main(int argc, char* argv[]) {
       }
     }
 
+    // UI Batch 3: Continuous zoom up to 1000%, cosmetic line widths & soft shadows,
+    // two-pass signal/arrow highlighting, live marquee, outside outlines, & font quality.
+    {
+      MainWindow b3_win(0);
+      b3_win.resize(1280, 800);
+      b3_win.show();
+      QApplication::processEvents();
+      CanvasWidget* b3c = b3_win.canvas_widget();
+      require(b3c != nullptr, "Batch 3: canvas widget must exist");
+      b3c->SetHudVisible(false);
+      InteractionConfig b3_ic = b3c->interaction_config();
+      b3_ic.minimap_mode = canvas::core::MinimapMode::kOff;
+      b3c->ApplyInteractionConfig(b3_ic);
+      require(std::abs(b3c->interaction_config().maximum_zoom - 10.0) < 1e-9,
+              "Batch 3: maximum_zoom default must be 10.0 (1000%)");
+
+      BlockTemplate u_tmpl;
+      u_tmpl.name = QStringLiteral("GainNode");
+      u_tmpl.block_name = QStringLiteral("GainNode");
+      u_tmpl.shape = BlockShape::kStandardRect;
+      u_tmpl.left_pins = 1;
+      u_tmpl.right_pins = 1;
+      u_tmpl.width = 64.0;
+      u_tmpl.height = 48.0;
+
+      // 3.1: Continuous zoom levels & cosmetic width + screen-constant soft shadow
+      b3c->LoadTopology(0);
+      const localroute::Id zb1 =
+          b3c->AddBlockFromTemplate(u_tmpl, QPointF(0.0, 0.0));
+      b3c->ClearSelection();
+      b3c->ResetLocalView();
+      QApplication::processEvents();
+
+      auto pixel_at_screen = [](const QImage& img, double sx, double sy) {
+        const qreal dpr = img.devicePixelRatio();
+        const int px = std::clamp(static_cast<int>(std::floor(sx * dpr)), 0,
+                                  img.width() - 1);
+        const int py = std::clamp(static_cast<int>(std::floor(sy * dpr)), 0,
+                                  img.height() - 1);
+        return img.pixelColor(px, py);
+      };
+      auto measure_dark_vertical_px = [&](const QImage& img, double sx,
+                                          double sy_center) -> double {
+        const qreal dpr = img.devicePixelRatio();
+        const int px = std::clamp(static_cast<int>(std::lround(sx * dpr)), 0,
+                                  img.width() - 1);
+        const int half_scan = static_cast<int>(std::ceil(8.0 * dpr));
+        const int cy = static_cast<int>(std::lround(sy_center * dpr));
+        int dark_px = 0;
+        for (int dy = -half_scan; dy <= half_scan; ++dy) {
+          const int py = std::clamp(cy + dy, 0, img.height() - 1);
+          const QColor c = img.pixelColor(px, py);
+          if (c.red() < 100 && c.green() < 100 && c.blue() < 100) {
+            ++dark_px;
+          }
+        }
+        return static_cast<double>(dark_px) / dpr;
+      };
+
+      const double zoom_samples[] = {0.73, 1.0, 2.65, 4.0, 10.0};
+      for (double z : zoom_samples) {
+        b3c->StepSmokeSetZoomKeepingCenter(z);
+        QApplication::processEvents();
+        require(std::abs(b3c->zoom() - z) < 1e-6,
+                "Batch 3: Continuous zoom up to 10.0 must apply without clamp or jump");
+      }
+
+      const localroute::Rect zb1_rect = b3c->router_view().block(zb1).rect;
+      for (double z : {1.0, 2.65, 10.0}) {
+        b3c->StepSmokeSetZoomKeepingCenter(z);
+        QApplication::processEvents();
+        const QImage zimg = b3c->grab().toImage();
+        const QPointF top_edge = b3c->StepSmokeWorldToScreen(
+            QPointF((zb1_rect.l + zb1_rect.r) * 0.5, zb1_rect.t));
+        const double border_px =
+            measure_dark_vertical_px(zimg, top_edge.x(), top_edge.y());
+        require(border_px >= 0.5 && border_px <= 3.0,
+                "Batch 3: Cosmetic block border must stay within [0.5, 3.0] logical px at any zoom");
+
+        const QPointF right_shadow_probe = b3c->StepSmokeWorldToScreen(QPointF(
+            zb1_rect.r, zb1_rect.t + (zb1_rect.b - zb1_rect.t) * 0.8));
+        const QColor near_shadow = pixel_at_screen(
+            zimg, right_shadow_probe.x() + 3.0, right_shadow_probe.y());
+        const QColor far_bg_a = pixel_at_screen(
+            zimg, right_shadow_probe.x() + 14.0, right_shadow_probe.y());
+        const QColor far_bg_b = pixel_at_screen(
+            zimg, right_shadow_probe.x() + 15.0, right_shadow_probe.y() + 1.0);
+        const bool far_clean =
+            (far_bg_a.red() >= 253 && far_bg_a.green() >= 253 &&
+             far_bg_a.blue() >= 253) ||
+            (far_bg_b.red() >= 253 && far_bg_b.green() >= 253 &&
+             far_bg_b.blue() >= 253);
+        require(near_shadow.red() < 252 && far_clean,
+                "Batch 3: Soft shadow must remain screen-constant right of block and never diverge at 1000% zoom");
+      }
+
+      // 3.2: Scalar wire thickness at 10x + selected block outside outline + font quality
+      b3c->LoadTopology(0);
+      const localroute::Id wb1 =
+          b3c->AddBlockFromTemplate(u_tmpl, QPointF(-68.0, 0.0));
+      const localroute::Id wb2 =
+          b3c->AddBlockFromTemplate(u_tmpl, QPointF(68.0, 0.0));
+      const localroute::Id ww1 = b3c->AddWire(wb1, 200, wb2, 100);
+      b3c->ClearSelection();
+      b3c->ResetLocalView();
+      b3c->StepSmokeSetZoomKeepingCenter(10.0);
+      QApplication::processEvents();
+      {
+        const QImage wimg_10x = b3c->grab().toImage();
+        const QPointF w_mid = b3c->StepSmokeWorldToScreen(QPointF(0.0, 0.0));
+        const double wire_px_10x =
+            measure_dark_vertical_px(wimg_10x, w_mid.x(), w_mid.y());
+        require(wire_px_10x >= 0.5 && wire_px_10x <= 2.5,
+                "Batch 3: Scalar signal wire must stay crisp cosmetic ~1px at 1000% zoom");
+      }
+
+      // Verify selected block outer blue outline does not cover black border
+      b3c->ResetLocalView();
+      b3c->StepSmokeSelectBlocks({wb1});
+      b3c->StepSmokeSetZoomKeepingCenter(2.0);
+      QApplication::processEvents();
+      {
+        const QImage simg = b3c->grab().toImage();
+        const localroute::Rect wb1_r = b3c->router_view().block(wb1).rect;
+        const QPointF top_mid = b3c->StepSmokeWorldToScreen(
+            QPointF((wb1_r.l + wb1_r.r) * 0.5, wb1_r.t));
+        const QColor black_edge = pixel_at_screen(simg, top_mid.x(), top_mid.y());
+        const QColor outer_blue =
+            pixel_at_screen(simg, top_mid.x(), top_mid.y() - 2.4);
+        require(black_edge.red() < 110 && black_edge.green() < 110 &&
+                    black_edge.blue() < 110 &&
+                    outer_blue.blue() > outer_blue.red() + 60,
+                "Batch 3: Block selection outline must hug outside black border without covering it");
+      }
+
+      // Verify two-pass selected wire (pure rgb(0,0,0) core inside pure non-gradient
+      // [5, 9] px blue halo), black-core blue-bordered arrow, and no static endpoint circles
+      b3c->ResetLocalView();
+      b3c->StepSmokeSelectConns({ww1});
+      b3c->StepSmokeSetZoomKeepingCenter(2.0);
+      b3c->StepSmokeMouseMove(QPointF(0.0, -120.0));
+      QApplication::processEvents();
+      require(b3c->reference_kind() ==
+                      CanvasWidget::ReferenceSelectionKind::kConn &&
+                  b3c->reference_conn_id() == ww1 &&
+                  !b3c->IsReferenceConnEnhancedForTest(ww1) &&
+                  !b3c->ShouldDrawReferenceBlockBracketsForTest(),
+              "Batch 3: Single selected wire must set kConn ref without multi-select enhancement");
+      const auto count_blue_halo_span = [&](const QImage& img, double sx,
+                                            double sy_center) -> double {
+        const qreal dpr = img.devicePixelRatio();
+        const int px = std::clamp(static_cast<int>(std::lround(sx * dpr)), 0,
+                                  img.width() - 1);
+        const int cy = static_cast<int>(std::lround(sy_center * dpr));
+        const int scan = static_cast<int>(std::ceil(12.0 * dpr));
+        int blue_cnt = 0;
+        for (int dy = -scan; dy <= scan; ++dy) {
+          const int py = std::clamp(cy + dy, 0, img.height() - 1);
+          const QColor c = img.pixelColor(px, py);
+          if (c.blue() > c.red() + 50 && c.blue() > 140) {
+            ++blue_cnt;
+          }
+        }
+        return static_cast<double>(blue_cnt) / dpr;
+      };
+      const auto check_crisp_selected_wire =
+          [&](const QImage& img, double sx, double sy_center,
+              int expected_side_px, const char* err_msg) {
+        const qreal dpr = img.devicePixelRatio();
+        const int idpr = std::max(1, static_cast<int>(std::lround(dpr)));
+        const int px = std::clamp(static_cast<int>(std::lround(sx * dpr)), 0,
+                                  img.width() - 1);
+        const int cy = static_cast<int>(std::lround(sy_center * dpr));
+        const int scan = 10 * idpr;
+        int black_cnt = 0;
+        int first_black = scan + 1;
+        int last_black = -scan - 1;
+        int gradient_cnt = 0;
+        std::vector<int> blue_rows;
+        for (int dy = -scan; dy <= scan; ++dy) {
+          const int py = std::clamp(cy + dy, 0, img.height() - 1);
+          const QColor c = img.pixelColor(px, py);
+          if (c.red() == 0 && c.green() == 0 && c.blue() == 0) {
+            ++black_cnt;
+            first_black = std::min(first_black, dy);
+            last_black = std::max(last_black, dy);
+          } else if (c.red() == 51 && c.green() == 153 && c.blue() == 255) {
+            blue_rows.push_back(dy);
+          } else if (c.red() == 255 && c.green() == 255 && c.blue() == 255) {
+            // Pure white background
+          } else {
+            ++gradient_cnt;
+          }
+        }
+        int blue_above = 0;
+        int blue_below = 0;
+        for (int dy : blue_rows) {
+          if (dy < first_black) ++blue_above;
+          if (dy > last_black) ++blue_below;
+        }
+        const int total_halo_logical =
+            1 + (blue_above + blue_below) / idpr;
+        require(gradient_cnt == 0 && black_cnt == idpr &&
+                    blue_above == expected_side_px * idpr &&
+                    blue_below == expected_side_px * idpr &&
+                    total_halo_logical >= 5 && total_halo_logical <= 9,
+                err_msg);
+      };
+
+      double single_wire_blue_span = 0.0;
+      {
+        const QImage wsel_img = b3c->grab().toImage();
+        const QPointF w_mid = b3c->StepSmokeWorldToScreen(QPointF(0.0, 0.0));
+        check_crisp_selected_wire(
+            wsel_img, w_mid.x(), w_mid.y(), 2,
+            "Batch 3: Selected wire at 2x must have 1px rgb(0,0,0) core and non-gradient 5px halo");
+        single_wire_blue_span =
+            count_blue_halo_span(wsel_img, w_mid.x(), w_mid.y());
+
+        // Check static endpoint circles are NOT drawn on selected wire when unhovered
+        const localroute::Rect wb1_r = b3c->router_view().block(wb1).rect;
+        const localroute::Rect wb2_r = b3c->router_view().block(wb2).rect;
+        const QPointF src_pt =
+            b3c->StepSmokeWorldToScreen(QPointF(wb1_r.r, 0.0));
+        const QPointF dst_pt =
+            b3c->StepSmokeWorldToScreen(QPointF(wb2_r.l, 0.0));
+        auto has_black_core_near = [&](const QImage& img, double sx,
+                                       double sy) -> bool {
+          const qreal dpr = img.devicePixelRatio();
+          const int px = std::clamp(static_cast<int>(std::lround(sx * dpr)), 0,
+                                    img.width() - 1);
+          const int cy = static_cast<int>(std::lround(sy * dpr));
+          const int span = std::max(1, static_cast<int>(std::lround(dpr)));
+          for (int dy = -span; dy <= span; ++dy) {
+            const QColor c =
+                img.pixelColor(px, std::clamp(cy + dy, 0, img.height() - 1));
+            if (c.red() == 0 && c.green() == 0 && c.blue() == 0) return true;
+          }
+          return false;
+        };
+        auto has_dark_ink_near = [&](const QImage& img, double sx,
+                                     double sy) -> bool {
+          const qreal dpr = img.devicePixelRatio();
+          const int px = std::clamp(static_cast<int>(std::lround(sx * dpr)), 0,
+                                    img.width() - 1);
+          const int cy = static_cast<int>(std::lround(sy * dpr));
+          const int span = std::max(1, static_cast<int>(std::lround(dpr)));
+          for (int dy = -span; dy <= span; ++dy) {
+            const QColor c =
+                img.pixelColor(px, std::clamp(cy + dy, 0, img.height() - 1));
+            if (c.red() < 60 && c.green() < 60 && c.blue() < 60) return true;
+          }
+          return false;
+        };
+        const QColor src_outer =
+            pixel_at_screen(wsel_img, src_pt.x() + 3.0, src_pt.y() - 4.0);
+        const bool src_outer_has_ref_ring =
+            (src_outer.blue() > src_outer.red() + 40 &&
+             src_outer.green() < 140 && src_outer.red() < 100);
+        require(has_black_core_near(wsel_img, src_pt.x() + 2.0, src_pt.y()) &&
+                    !src_outer_has_ref_ring &&
+                    has_dark_ink_near(wsel_img, dst_pt.x() - 2.0, dst_pt.y()),
+                "Batch 3: Unhovered selected wire must not draw static endpoint circles");
+
+        // Hovering connected source pin must reveal endpoint reattach circle
+        b3c->StepSmokeMouseMove(QPointF(wb1_r.r, 0.0));
+        QApplication::processEvents();
+        const QImage whov_img = b3c->grab().toImage();
+        const QColor hov_center =
+            pixel_at_screen(whov_img, src_pt.x() + 1.0, src_pt.y());
+        bool found_hov_ring = false;
+        const qreal hdpr = whov_img.devicePixelRatio();
+        const int hcx = static_cast<int>(std::lround(src_pt.x() * hdpr));
+        const int hcy = static_cast<int>(std::lround(src_pt.y() * hdpr));
+        for (int dx = 0; dx <= static_cast<int>(7 * hdpr); ++dx) {
+          for (int dy = -static_cast<int>(6 * hdpr);
+               dy <= -static_cast<int>(2 * hdpr); ++dy) {
+            const QColor rc = whov_img.pixelColor(
+                std::clamp(hcx + dx, 0, whov_img.width() - 1),
+                std::clamp(hcy + dy, 0, whov_img.height() - 1));
+            if (rc.blue() > rc.red() + 60 && rc.red() < 120) {
+              found_hov_ring = true;
+              break;
+            }
+          }
+          if (found_hov_ring) break;
+        }
+        require(hov_center.red() > 220 && hov_center.green() > 220 &&
+                    hov_center.blue() > 220 && found_hov_ring,
+                "Batch 3: Hovering connected pin on selected wire must show endpoint circle");
+        b3c->StepSmokeMouseMove(QPointF(0.0, -120.0));
+        QApplication::processEvents();
+
+        // Check crisp non-gradient solid halo at 100%, 400%, and 1000% integer zooms
+        for (const std::pair<double, int> z_side :
+             {std::make_pair(1.0, 2), std::make_pair(4.0, 3),
+              std::make_pair(10.0, 3)}) {
+          b3c->StepSmokeSetZoomKeepingCenter(z_side.first);
+          QApplication::processEvents();
+          const QImage zsel_img = b3c->grab().toImage();
+          const QPointF zw_mid = b3c->StepSmokeWorldToScreen(QPointF(0.0, 0.0));
+          check_crisp_selected_wire(
+              zsel_img, zw_mid.x(), zw_mid.y(), z_side.second,
+              "Batch 3: Selected wire across integer zooms [1x..10x] must stay pure black core + solid 5..7px halo");
+        }
+        b3c->StepSmokeSetZoomKeepingCenter(2.0);
+        QApplication::processEvents();
+
+        // Check arrow at right pin of ww1 (world x = 36.0, y = 0.0 -> body 8px wide at 2x = 16px)
+        const double pin_x = wb2_r.l;
+        const QPointF arr_center =
+            b3c->StepSmokeWorldToScreen(QPointF(pin_x - 3.5, 0.0));
+        const QColor arr_core =
+            pixel_at_screen(wsel_img, arr_center.x(), arr_center.y());
+        bool found_arrow_blue_edge = false;
+        const qreal dpr = wsel_img.devicePixelRatio();
+        const int apx = std::clamp(
+            static_cast<int>(std::lround(arr_center.x() * dpr)), 0,
+            wsel_img.width() - 1);
+        const int apy = static_cast<int>(std::lround(arr_center.y() * dpr));
+        for (int dy = -static_cast<int>(10 * dpr);
+             dy <= static_cast<int>(10 * dpr); ++dy) {
+          const int py = std::clamp(apy + dy, 0, wsel_img.height() - 1);
+          const QColor c = wsel_img.pixelColor(apx, py);
+          if (c.blue() > c.red() + 50 && c.blue() > 140) {
+            found_arrow_blue_edge = true;
+            break;
+          }
+        }
+        require(arr_core.red() < 90 && arr_core.green() < 90 &&
+                    arr_core.blue() < 90 && found_arrow_blue_edge,
+                "Batch 3: Selected wire arrowhead must keep solid black core with outer blue outline");
+
+        // 3.2b: SumCircle curved-boundary gap test: zoom-responsive arrow halo,
+        // zero flat wire-halo protrusion past arrow tip, and unbroken black core.
+        b3c->LoadTopology(0);
+        BlockTemplate sum_tmpl = u_tmpl;
+        sum_tmpl.name = QStringLiteral("Sum");
+        sum_tmpl.block_name = QStringLiteral("Sum");
+        sum_tmpl.kind = BlockKind::kSum;
+        sum_tmpl.shape = BlockShape::kSumCircle;
+        sum_tmpl.main_parameter = QStringLiteral("++");
+        sum_tmpl.left_pins = 2;
+        sum_tmpl.right_pins = 1;
+        sum_tmpl.width = 96.0;
+        sum_tmpl.height = 96.0;
+        const localroute::Id sum_src =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(-80.0, -24.0));
+        const localroute::Id sum_dst =
+            b3c->AddBlockFromTemplate(sum_tmpl, QPointF(100.0, 0.0));
+        const localroute::Id sum_w = b3c->AddWire(sum_src, 200, sum_dst, 100);
+        b3c->ResetLocalView();
+        b3c->StepSmokeSelectConns({sum_w});
+        b3c->StepSmokeMouseMove(QPointF(0.0, -180.0));
+
+        const localroute::Rect sum_dst_r = b3c->router_view().block(sum_dst).rect;
+        const double sum_tip_x = sum_dst_r.l;
+        const double sum_tip_y =
+            sum_dst_r.t + 0.25 * (sum_dst_r.b - sum_dst_r.t);
+
+        auto measure_arrow_wrap_side = [&](const QImage& img, double sx,
+                                           double sy) -> double {
+          const qreal img_dpr = img.devicePixelRatio();
+          const int px = std::clamp(static_cast<int>(std::lround(sx * img_dpr)),
+                                    0, img.width() - 1);
+          const int cy = static_cast<int>(std::lround(sy * img_dpr));
+          const int scan = static_cast<int>(std::ceil(28.0 * img_dpr));
+          int blue_above = 0;
+          for (int dy = 1; dy <= scan; ++dy) {
+            const int py = std::clamp(cy - dy, 0, img.height() - 1);
+            const QColor c = img.pixelColor(px, py);
+            if (c.blue() > c.red() + 50 && c.blue() > 140) ++blue_above;
+          }
+          return static_cast<double>(blue_above) / img_dpr;
+        };
+
+        b3c->StepSmokeSetZoomKeepingCenter(1.0);
+        QApplication::processEvents();
+        const QImage sum_img_1x = b3c->grab().toImage();
+        const QPointF arr_mid_1x =
+            b3c->StepSmokeWorldToScreen(QPointF(sum_tip_x - 4.0, sum_tip_y));
+        const double wrap_1x =
+            measure_arrow_wrap_side(sum_img_1x, arr_mid_1x.x(), arr_mid_1x.y());
+
+        b3c->StepSmokeSetZoomKeepingCenter(4.0);
+        QApplication::processEvents();
+        const QImage sum_img_4x = b3c->grab().toImage();
+        const QPointF arr_mid_4x =
+            b3c->StepSmokeWorldToScreen(QPointF(sum_tip_x - 4.0, sum_tip_y));
+        const double wrap_4x =
+            measure_arrow_wrap_side(sum_img_4x, arr_mid_4x.x(), arr_mid_4x.y());
+        require(wrap_1x >= 1.5 && wrap_4x >= 3.5 && wrap_4x > wrap_1x + 1.0,
+                "Batch 3: Selected arrow outer blue halo must scale up with zoom (4x > 1x)");
+
+        // White gap in front of SumCircle top-left pin (world x=52.0 .. 58.43, y=-24.0):
+        // Verify no flat blue wire halo protrudes past tip and tip miter tapers cleanly.
+        const QPointF sum_tip_4x =
+            b3c->StepSmokeWorldToScreen(QPointF(sum_tip_x, sum_tip_y));
+        const double span_front_1 = count_blue_halo_span(
+            sum_img_4x, sum_tip_4x.x() + 1.0, sum_tip_4x.y());
+        const double span_front_4 = count_blue_halo_span(
+            sum_img_4x, sum_tip_4x.x() + 4.0, sum_tip_4x.y());
+        const double span_front_10 = count_blue_halo_span(
+            sum_img_4x, sum_tip_4x.x() + 10.0, sum_tip_4x.y());
+        require(span_front_1 > span_front_4 && span_front_4 > span_front_10 &&
+                    span_front_10 <= 0.5,
+                "Batch 3: Wire highlight must not protrude as a flat bar past arrowhead into SumCircle gap");
+
+        // Verify 1px black wire core stays continuous across arrowhead base (world x=sum_tip_x-8.0).
+        for (double wx = sum_tip_x - 9.5; wx <= sum_tip_x - 6.5; wx += 0.5) {
+          const QPointF bp =
+              b3c->StepSmokeWorldToScreen(QPointF(wx, sum_tip_y));
+          require(has_dark_ink_near(sum_img_4x, bp.x(), bp.y()),
+                  "Batch 3: Selected wire black core must cross arrowhead base cleanly without blue seam");
+        }
+      }
+
+      // 3.3 & 3.4: Real-time marquee live enter/exit, Esc rollback, and ref priority
+      b3c->LoadTopology(0);
+      const localroute::Id m_pre =
+          b3c->AddBlockFromTemplate(u_tmpl, QPointF(-240.0, -140.0));
+      const localroute::Id m_blk1 =
+          b3c->AddBlockFromTemplate(u_tmpl, QPointF(-70.0, 0.0));
+      const localroute::Id m_blk2 =
+          b3c->AddBlockFromTemplate(u_tmpl, QPointF(120.0, 0.0));
+      const localroute::Id m_wire = b3c->AddWire(m_blk1, 200, m_blk2, 100);
+      b3c->ResetLocalView();
+      b3c->SetZoom100Percent();
+      b3c->StepSmokeSelectBlocks({m_pre});
+      QApplication::processEvents();
+
+      // Marquee enters m_wire first -> then m_blk1 -> shrink back -> Esc restores m_pre
+      b3c->StepSmokeMousePress(QPointF(25.0, -40.0), Qt::LeftButton);
+      require(b3c->action_bar() && b3c->action_bar()->isHidden(),
+              "Batch 3: Action bar must stay hidden while dragging marquee");
+      b3c->StepSmokeMouseMove(QPointF(55.0, 10.0));
+      require(b3c->selected_conn_count() == 1u &&
+                  b3c->highlighted_conns().count(m_wire) == 1u &&
+                  b3c->selected_block_count() == 0u &&
+                  b3c->reference_kind() ==
+                      CanvasWidget::ReferenceSelectionKind::kConn &&
+                  b3c->reference_conn_id() == m_wire &&
+                  !b3c->IsReferenceConnEnhancedForTest(m_wire),
+              "Batch 3: Marquee must select wire immediately on move before release");
+
+      b3c->StepSmokeMouseMove(QPointF(-50.0, 30.0));
+      require(b3c->selected_conn_count() == 1u &&
+                  b3c->selected_block_count() == 1u &&
+                  b3c->reference_kind() ==
+                      CanvasWidget::ReferenceSelectionKind::kConn &&
+                  b3c->reference_conn_id() == m_wire &&
+                  b3c->IsReferenceConnEnhancedForTest(m_wire) &&
+                  !b3c->ShouldDrawReferenceBlockBracketsForTest(),
+              "Batch 3: Extending marquee from wire to block must keep wire as enhanced multi-select ref");
+
+      // Shrink out block, then wire
+      b3c->StepSmokeMouseMove(QPointF(55.0, 10.0));
+      require(b3c->selected_block_count() == 0u &&
+                  b3c->selected_conn_count() == 1u &&
+                  !b3c->IsReferenceConnEnhancedForTest(m_wire),
+              "Batch 3: Shrinking marquee off block must deselect block live");
+      b3c->StepSmokeMouseMove(QPointF(35.0, -20.0));
+      require(b3c->selected_block_count() == 0u &&
+                  b3c->selected_conn_count() == 0u &&
+                  b3c->reference_kind() ==
+                      CanvasWidget::ReferenceSelectionKind::kNone,
+              "Batch 3: Shrinking marquee off wire must deselect wire live");
+
+      // Move back over m_blk1 + m_wire then hit Esc to restore m_pre
+      b3c->StepSmokeMouseMove(QPointF(-50.0, 30.0));
+      b3c->StepSmokeKeyPress(Qt::Key_Escape);
+      require(b3c->selected_block_count() == 1u &&
+                  b3c->selected_blocks().count(m_pre) == 1u &&
+                  b3c->selected_conn_count() == 0u &&
+                  b3c->reference_kind() ==
+                      CanvasWidget::ReferenceSelectionKind::kBlock &&
+                  b3c->reference_block_id() == m_pre,
+              "Batch 3: Esc during marquee must restore pre-marquee selection");
+
+      // Commit wire-first multi-selection and verify enhanced reference wire halo width > single-wire halo
+      b3c->StepSmokeMousePress(QPointF(25.0, -40.0), Qt::LeftButton);
+      b3c->StepSmokeMouseMove(QPointF(55.0, 10.0));
+      b3c->StepSmokeMouseMove(QPointF(-50.0, 30.0));
+      b3c->StepSmokeMouseRelease(QPointF(-50.0, 30.0), Qt::LeftButton);
+      require(b3c->reference_kind() ==
+                      CanvasWidget::ReferenceSelectionKind::kConn &&
+                  b3c->IsReferenceConnEnhancedForTest(m_wire),
+              "Batch 3: Released wire-first multi-select must retain enhanced wire ref");
+      b3c->StepSmokeSetZoomKeepingCenter(2.0);
+      QApplication::processEvents();
+      {
+        const QImage ref_img = b3c->grab().toImage();
+        const QPointF m_mid = b3c->StepSmokeWorldToScreen(QPointF(25.0, 0.0));
+        const double ref_blue_span =
+            count_blue_halo_span(ref_img, m_mid.x(), m_mid.y());
+        check_crisp_selected_wire(
+            ref_img, m_mid.x(), m_mid.y(), 4,
+            "Batch 3: Multi-select reference conn must have 1px rgb(0,0,0) core and non-gradient 9px halo");
+        require(ref_blue_span > single_wire_blue_span + 1.5,
+                "Batch 3: Multi-select reference conn halo must be wider than single-wire halo");
+      }
+
+      // Now block-first marquee: enters m_blk1 first, then m_wire
+      b3c->SetZoom100Percent();
+      b3c->ClearSelection();
+      b3c->StepSmokeMousePress(QPointF(-80.0, -40.0), Qt::LeftButton);
+      b3c->StepSmokeMouseMove(QPointF(-55.0, 15.0));
+      require(b3c->selected_block_count() == 1u &&
+                  b3c->reference_kind() ==
+                      CanvasWidget::ReferenceSelectionKind::kBlock &&
+                  b3c->reference_block_id() == m_blk1 &&
+                  !b3c->ShouldDrawReferenceBlockBracketsForTest(),
+              "Batch 3: Single selected block during marquee must not draw multi-select L-brackets");
+      b3c->StepSmokeMouseMove(QPointF(40.0, 15.0));
+      b3c->StepSmokeMouseRelease(QPointF(40.0, 15.0), Qt::LeftButton);
+      require(b3c->selected_block_count() == 1u &&
+                  b3c->selected_conn_count() == 1u &&
+                  b3c->reference_kind() ==
+                      CanvasWidget::ReferenceSelectionKind::kBlock &&
+                  b3c->reference_block_id() == m_blk1 &&
+                  b3c->ShouldDrawReferenceBlockBracketsForTest() &&
+                  !b3c->IsReferenceConnEnhancedForTest(m_wire),
+              "Batch 3: Block-first multi-select must draw 4-corner L-brackets and keep wire un-enhanced");
+
+      // 3.4b: Y-branch parent trunk vs child branch selection highlighting
+      {
+        b3c->LoadTopology(0);
+        const localroute::Id y_src =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(-140.0, 0.0));
+        const localroute::Id y_up =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(120.0, -80.0));
+        const localroute::Id y_dn =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(120.0, 80.0));
+        const localroute::Id c_up = b3c->AddWire(y_src, 200, y_up, 100);
+        const localroute::Id c_dn = b3c->AddWire(y_src, 200, y_dn, 100);
+        b3c->ResetLocalView();
+        b3c->StepSmokeSetZoomKeepingCenter(2.0);
+        QApplication::processEvents();
+
+        const auto& yr_up = b3c->router_view().route(c_up);
+        const auto& yr_dn = b3c->router_view().route(c_dn);
+        const double s_split =
+            canvas::core::ComputeCommonPrefixLength(yr_up.points, yr_dn.points);
+        require(s_split >= 10.0,
+                "Batch 3: Y-branch routes must share a positive parent trunk prefix");
+        const localroute::Rect ys_r = b3c->router_view().block(y_src).rect;
+        const localroute::Rect yu_r = b3c->router_view().block(y_up).rect;
+        const localroute::Rect yd_r = b3c->router_view().block(y_dn).rect;
+        const QPointF trunk_mid(ys_r.r + std::min(s_split * 0.5, 8.0), 0.0);
+        const QPointF up_mid(yu_r.l - 12.0, -80.0);
+        const QPointF dn_mid(yd_r.l - 12.0, 80.0);
+
+        // Subtest A: clicking parent trunk selects both branches; ONLY parent trunk
+        // is thickened (9 px = 4 px each side), both child branches stay 5 px (2 px each side)
+        b3c->ClearSelection();
+        b3c->StepSmokeMousePress(trunk_mid, Qt::LeftButton);
+        b3c->StepSmokeMouseRelease(trunk_mid, Qt::LeftButton);
+        b3c->StepSmokeMouseMove(QPointF(0.0, -180.0));
+        QApplication::processEvents();
+        require(b3c->highlighted_conns().count(c_up) == 1u &&
+                    b3c->highlighted_conns().count(c_dn) == 1u &&
+                    b3c->selected_conn_count() == 2u,
+                "Batch 3: Clicking Y-branch parent trunk must select parent + all downstream child branches");
+        {
+          const QImage y_parent_img = b3c->grab().toImage();
+          const QPointF t_scr = b3c->StepSmokeWorldToScreen(trunk_mid);
+          const QPointF u_scr = b3c->StepSmokeWorldToScreen(up_mid);
+          const QPointF d_scr = b3c->StepSmokeWorldToScreen(dn_mid);
+          check_crisp_selected_wire(
+              y_parent_img, t_scr.x(), t_scr.y(), 4,
+              "Batch 3: Selected branch parent trunk must highlight thick 9px (4px each side)");
+          check_crisp_selected_wire(
+              y_parent_img, u_scr.x(), u_scr.y(), 2,
+              "Batch 3: Upper child branch under selected parent must stay normal 5px (2px each side)");
+          check_crisp_selected_wire(
+              y_parent_img, d_scr.x(), d_scr.y(), 2,
+              "Batch 3: Lower child branch under selected parent must stay normal 5px (2px each side)");
+        }
+
+        // Subtest B: clicking child branch highlights ONLY that child branch (5 px),
+        // leaving parent trunk and sibling branch completely unhighlighted
+        b3c->StepSmokeMousePress(up_mid, Qt::LeftButton);
+        b3c->StepSmokeMouseRelease(up_mid, Qt::LeftButton);
+        b3c->StepSmokeMouseMove(QPointF(0.0, -180.0));
+        QApplication::processEvents();
+        require(b3c->selected_conn_count() == 1u &&
+                    b3c->highlighted_conns().count(c_up) == 1u &&
+                    b3c->highlighted_conns().count(c_dn) == 0u,
+                "Batch 3: Clicking child branch must select only that child branch");
+        {
+          const QImage y_child_img = b3c->grab().toImage();
+          const QPointF t_scr = b3c->StepSmokeWorldToScreen(trunk_mid);
+          const QPointF u_scr = b3c->StepSmokeWorldToScreen(up_mid);
+          const QPointF d_scr = b3c->StepSmokeWorldToScreen(dn_mid);
+          require(count_blue_halo_span(y_child_img, t_scr.x(), t_scr.y()) == 0.0 &&
+                      count_blue_halo_span(y_child_img, d_scr.x(), d_scr.y()) == 0.0,
+                  "Batch 3: Selecting child branch must NOT highlight parent trunk or sibling");
+          check_crisp_selected_wire(
+              y_child_img, u_scr.x(), u_scr.y(), 2,
+              "Batch 3: Selected child branch must highlight at normal 5px width");
+        }
+      }
+
+      // 3.5: Zoom-invariant non-hinted proportional sans-serif font check
+      const QFont bfont_1x = CanvasWidget::BlockNameFontForZoom(1.0);
+      const QFont bfont = CanvasWidget::BlockNameFontForZoom(2.65);
+      const QFont bfont_10x = CanvasWidget::BlockNameFontForZoom(10.0);
+      const QFontMetricsF bfm_1x(bfont_1x);
+      const QFontMetricsF bfm(bfont);
+      const bool sans_family =
+          bfont.family() == QStringLiteral("Arial") ||
+          bfont.family() == QStringLiteral("Helvetica") ||
+          bfont.family() == QStringLiteral("Segoe UI");
+      require(bfont.hintingPreference() == QFont::PreferNoHinting &&
+                  bfont.kerning() &&
+                  (bfont.styleStrategy() & QFont::PreferAntialias) != 0 &&
+                  bfont.styleHint() == QFont::SansSerif && sans_family &&
+                  std::abs(bfont_1x.pointSizeF() - 9.0) < 1e-6 &&
+                  std::abs(bfont.pointSizeF() - 23.85) < 1e-6 &&
+                  std::abs(bfont_10x.pointSizeF() - 90.0) < 1e-6 &&
+                  bfm.horizontalAdvance(QStringLiteral("GainNode")) >
+                      bfm_1x.horizontalAdvance(QStringLiteral("GainNode")) * 2.0,
+              "Batch 3: Canvas block font must use PreferNoHinting, kerning, PreferAntialias sans-serif and scale linearly with zoom");
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "
@@ -6753,7 +7378,7 @@ int main(int argc, char* argv[]) {
         "phase_s0_busbar_power_grid=1 phase_s1_ieee9bus_track_c=1 "
         "phase_s2_substation_32_bay=1 "
         "subsystem_signal_preservation=1 presets_minus9_10_11=1 "
-        "ui_batch1_p0_p1=1 ui_batch1_review_fixes=1 ui_batch2=1 ui_batch2_review_fixes=1";
+        "ui_batch1_p0_p1=1 ui_batch1_review_fixes=1 ui_batch2=1 ui_batch2_review_fixes=1 ui_batch3=1";
     std::cout << pass_msg << std::endl;
     if (!out_path.isEmpty()) {
       std::ofstream fout(out_path.toStdString());

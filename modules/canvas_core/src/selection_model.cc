@@ -18,6 +18,9 @@ void SelectionModel::SelectSingleBlock(localroute::Id id) {
     selected_blocks_.insert(id);
   }
   reference_block_id_ = id;
+  reference_conn_id_ = 0;
+  reference_kind_ =
+      id != 0 ? ReferenceSelectionKind::kBlock : ReferenceSelectionKind::kNone;
   NotifyChanged();
 }
 
@@ -57,6 +60,11 @@ void SelectionModel::SelectSingleConn(localroute::Id id) {
   selected_conns_.clear();
   if (id != 0) {
     selected_conns_.insert(id);
+    reference_conn_id_ = id;
+    reference_kind_ = ReferenceSelectionKind::kConn;
+  } else {
+    reference_conn_id_ = 0;
+    reference_kind_ = ReferenceSelectionKind::kNone;
   }
   NotifyChanged();
 }
@@ -67,6 +75,15 @@ void SelectionModel::ToggleConn(localroute::Id id) {
   }
   if (!selected_conns_.erase(id)) {
     selected_conns_.insert(id);
+    if (reference_kind_ == ReferenceSelectionKind::kNone) {
+      reference_conn_id_ = id;
+      reference_kind_ = ReferenceSelectionKind::kConn;
+    }
+  } else if (reference_kind_ == ReferenceSelectionKind::kConn &&
+             reference_conn_id_ == id) {
+    reference_conn_id_ =
+        selected_conns_.empty() ? 0 : *selected_conns_.begin();
+    EnsureValidReference();
   }
   NotifyChanged();
 }
@@ -78,6 +95,17 @@ void SelectionModel::SetSelectedConns(std::unordered_set<localroute::Id> ids,
     ClearOthersForConns();
   }
   selected_conns_ = std::move(ids);
+  if (selected_conns_.empty()) {
+    if (reference_kind_ == ReferenceSelectionKind::kConn) {
+      reference_conn_id_ = 0;
+      reference_kind_ = ReferenceSelectionKind::kNone;
+    }
+  } else if (reference_kind_ == ReferenceSelectionKind::kNone ||
+             (reference_kind_ == ReferenceSelectionKind::kConn &&
+              !selected_conns_.count(reference_conn_id_))) {
+    reference_conn_id_ = *selected_conns_.begin();
+    reference_kind_ = ReferenceSelectionKind::kConn;
+  }
   NotifyChanged();
 }
 
@@ -229,8 +257,19 @@ void SelectionModel::PruneRemovedIds(
     reference_block_id_ = 0;
     changed = true;
   }
+  if (reference_kind_ == ReferenceSelectionKind::kConn &&
+      selected_conns_.count(reference_conn_id_) == 0) {
+    reference_conn_id_ = 0;
+    reference_kind_ = ReferenceSelectionKind::kNone;
+    changed = true;
+  }
   if (!selected_blocks_.empty() && reference_block_id_ == 0) {
     EnsureValidReference();
+    changed = true;
+  } else if (reference_kind_ == ReferenceSelectionKind::kNone &&
+             !selected_conns_.empty()) {
+    reference_conn_id_ = *selected_conns_.begin();
+    reference_kind_ = ReferenceSelectionKind::kConn;
     changed = true;
   }
   if (focused_block_id_ != 0 && has_block && !has_block(focused_block_id_)) {
@@ -252,7 +291,9 @@ void SelectionModel::Clear() {
   selected_dangling_.clear();
   selected_areas_.clear();
   selected_annotations_.clear();
+  reference_kind_ = ReferenceSelectionKind::kNone;
   reference_block_id_ = 0;
+  reference_conn_id_ = 0;
   focused_block_id_ = 0;
   NotifyChanged();
 }
@@ -282,6 +323,8 @@ void SelectionModel::ClearOthersForConns() {
   selected_areas_.clear();
   selected_annotations_.clear();
   reference_block_id_ = 0;
+  reference_conn_id_ = 0;
+  reference_kind_ = ReferenceSelectionKind::kNone;
 }
 
 void SelectionModel::ClearOthersForDangling() {
@@ -290,6 +333,8 @@ void SelectionModel::ClearOthersForDangling() {
   selected_areas_.clear();
   selected_annotations_.clear();
   reference_block_id_ = 0;
+  reference_conn_id_ = 0;
+  reference_kind_ = ReferenceSelectionKind::kNone;
 }
 
 void SelectionModel::ClearOthersForAreas() {
@@ -298,6 +343,8 @@ void SelectionModel::ClearOthersForAreas() {
   selected_dangling_.clear();
   selected_annotations_.clear();
   reference_block_id_ = 0;
+  reference_conn_id_ = 0;
+  reference_kind_ = ReferenceSelectionKind::kNone;
 }
 
 void SelectionModel::ClearOthersForAnnotations() {
@@ -306,23 +353,45 @@ void SelectionModel::ClearOthersForAnnotations() {
   selected_dangling_.clear();
   selected_areas_.clear();
   reference_block_id_ = 0;
+  reference_conn_id_ = 0;
+  reference_kind_ = ReferenceSelectionKind::kNone;
 }
 
 void SelectionModel::EnsureValidReference(localroute::Id preferred) {
   if (selected_blocks_.empty()) {
     reference_block_id_ = 0;
+    if (selected_conns_.empty()) {
+      reference_conn_id_ = 0;
+      reference_kind_ = ReferenceSelectionKind::kNone;
+    } else {
+      if (reference_conn_id_ == 0 ||
+          selected_conns_.count(reference_conn_id_) == 0) {
+        reference_conn_id_ = *selected_conns_.begin();
+      }
+      reference_kind_ = ReferenceSelectionKind::kConn;
+    }
     return;
   }
   if (preferred != 0 && selected_blocks_.count(preferred) != 0) {
     reference_block_id_ = preferred;
+    reference_conn_id_ = 0;
+    reference_kind_ = ReferenceSelectionKind::kBlock;
+    return;
+  }
+  if (reference_kind_ == ReferenceSelectionKind::kConn &&
+      reference_conn_id_ != 0 &&
+      selected_conns_.count(reference_conn_id_) != 0) {
     return;
   }
   if (reference_block_id_ != 0 &&
       selected_blocks_.count(reference_block_id_) != 0) {
+    reference_kind_ = ReferenceSelectionKind::kBlock;
     return;
   }
   reference_block_id_ =
       *std::min_element(selected_blocks_.begin(), selected_blocks_.end());
+  reference_conn_id_ = 0;
+  reference_kind_ = ReferenceSelectionKind::kBlock;
 }
 
 void SelectionModel::NotifyChanged() {

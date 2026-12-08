@@ -551,7 +551,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     }
     ClearAllSelectionSets();
     selected_blocks_.insert(resize_id);
-    reference_block_id_ = resize_id;
+    SetReferenceBlock(resize_id);
     drag_kind_ = DragKind::kResizeBlock;
     SetHintsMode(HintsMode::kResize);
     if (resize_corner == 4 || resize_corner == 5) {

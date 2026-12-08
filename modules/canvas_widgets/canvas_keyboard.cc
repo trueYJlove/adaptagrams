@@ -379,7 +379,7 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
     if (focused_block_id_ != 0) {
       ClearAllSelectionSets();
       selected_blocks_.insert(focused_block_id_);
-      reference_block_id_ = focused_block_id_;
+      SetReferenceBlock(focused_block_id_);
       SyncActionBarOverlay();
       emit SelectionChanged();
     }
@@ -394,7 +394,9 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
       FocusFarthestBlock(dir);
       if (focused_block_id_ != 0) {
         selected_blocks_.insert(focused_block_id_);
-        reference_block_id_ = focused_block_id_;
+        if (reference_kind_ == ReferenceSelectionKind::kNone) {
+          SetReferenceBlock(focused_block_id_);
+        }
         SyncActionBarOverlay();
         emit SelectionChanged();
       }
@@ -406,7 +408,9 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
       FocusNextBlock(dir);
       if (focused_block_id_ != 0) {
         selected_blocks_.insert(focused_block_id_);
-        reference_block_id_ = focused_block_id_;
+        if (reference_kind_ == ReferenceSelectionKind::kNone) {
+          SetReferenceBlock(focused_block_id_);
+        }
         SyncActionBarOverlay();
         emit SelectionChanged();
       }
@@ -415,7 +419,7 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
       if (focused_block_id_ != 0) {
         ClearAllSelectionSets();
         selected_blocks_ = {focused_block_id_};
-        reference_block_id_ = focused_block_id_;
+        SetReferenceBlock(focused_block_id_);
         SyncActionBarOverlay();
         emit SelectionChanged();
       }

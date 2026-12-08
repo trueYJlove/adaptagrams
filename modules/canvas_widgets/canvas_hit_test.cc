@@ -3,6 +3,7 @@
 #include <cmath>
 #include <limits>
 
+#include "canvas/render/render_passes.h"
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
 
@@ -694,9 +695,92 @@ localroute::Id CanvasWidget::HitTestAnnotation(const QPointF& world_pos,
   return items.empty() ? 0 : items.front()->id;
 }
 
+QFont CanvasWidget::BlockNameFontForZoom(double zoom, const QString& family) {
+  return canvas::render::MakeCanvasFont(
+      family, std::max(1.0, 9.0 * std::max(zoom, 0.05)));
+}
+
+QRectF CanvasWidget::ComputeBlockNameScreenRect(localroute::Id block_id,
+                                                bool hovered, bool selected,
+                                                QString* out_display_name,
+                                                int* out_align) const {
+  const auto& view = ActiveView();
+  const auto bit = view.all_blocks().find(block_id);
+  if (bit == view.all_blocks().end()) {
+    return QRectF();
+  }
+  const CanvasBlockState* visual = canvas_model_.FindBlock(block_id);
+  if (!visual) {
+    return QRectF();
+  }
+  const QString family =
+      visual->font_family.empty()
+          ? QString()
+          : QString::fromUtf8(visual->font_family.c_str());
+  const QFont sf = BlockNameFontForZoom(zoom_, family);
+  const QFontMetricsF fm(sf);
+  const localroute::Rect& wr = bit->second.rect;
+  const QRectF br = QRectF(WorldToScreen(QPointF(wr.l, wr.t)),
+                           WorldToScreen(QPointF(wr.r, wr.b)))
+                        .normalized();
+  const QString name_text = QString::fromUtf8(visual->name.c_str());
+  QString display_name = name_text;
+  if (!hovered && !selected &&
+      (visual->name_placement == NamePlacement::kBelow ||
+       visual->name_placement == NamePlacement::kAbove)) {
+    const double max_label_w =
+        std::max(br.width() + 28.0 * zoom_, 88.0 * zoom_);
+    display_name = fm.elidedText(name_text, Qt::ElideMiddle, max_label_w);
+  }
+  const double adv = fm.horizontalAdvance(display_name);
+  const double fh = fm.height();
+  const double pad_w = 8.0 * std::clamp(zoom_, 0.5, 4.0);
+  const double pad_h = 4.0 * std::clamp(zoom_, 0.5, 4.0);
+  const double tw = std::max(12.0 * zoom_, adv) + pad_w;
+  const double th = std::max(12.0 * zoom_, fh) + pad_h;
+  const double gap_v = std::max(3.5, 2.0 * zoom_);
+  const double gap_h = std::max(5.0, 4.0 * zoom_);
+  const double cx = br.center().x();
+  const double cy = br.center().y();
+  QRectF name_rect;
+  int align = Qt::AlignCenter;
+  switch (visual->name_placement) {
+    case NamePlacement::kAbove:
+      name_rect = QRectF(cx - tw * 0.5, br.top() - th - gap_v, tw, th);
+      break;
+    case NamePlacement::kBelow:
+      name_rect = QRectF(cx - tw * 0.5, br.bottom() + gap_v, tw, th);
+      break;
+    case NamePlacement::kLeft:
+      name_rect = QRectF(br.left() - tw - gap_h, cy - th * 0.5, tw, th);
+      align = Qt::AlignRight | Qt::AlignVCenter;
+      break;
+    case NamePlacement::kRight:
+      name_rect = QRectF(br.right() + gap_h, cy - th * 0.5, tw, th);
+      align = Qt::AlignLeft | Qt::AlignVCenter;
+      break;
+  }
+  if (out_display_name) *out_display_name = display_name;
+  if (out_align) *out_align = align;
+  return name_rect;
+}
+
+localroute::Rect CanvasWidget::ComputeBlockNameWorldRect(localroute::Id block_id,
+                                                         bool hovered,
+                                                         bool selected) const {
+  const QRectF sr = ComputeBlockNameScreenRect(block_id, hovered, selected);
+  if (sr.isEmpty()) {
+    return localroute::Rect{};
+  }
+  const QPointF tl = ScreenToWorld(sr.topLeft());
+  const QPointF br = ScreenToWorld(sr.bottomRight());
+  return localroute::Rect{std::min(tl.x(), br.x()), std::min(tl.y(), br.y()),
+                          std::max(tl.x(), br.x()), std::max(tl.y(), br.y())};
+}
+
 bool CanvasWidget::HitTestBlockNameLabel(const QPointF& screen_pos,
                                          localroute::Id* out_block_id) const {
-  if (zoom_ * 11.0 < ThemeTokens::kTextLodScreenPx) {
+  if (zoom_ * 9.0 < theme_config_.text_lod_screen_px) {
     return false;
   }
   const QPointF world = ScreenToWorld(screen_pos);
@@ -706,45 +790,15 @@ bool CanvasWidget::HitTestBlockNameLabel(const QPointF& screen_pos,
                                world.x() + 120.0 * inv_z,
                                world.y() + 40.0 * inv_z};
   const auto& view = ActiveView();
-  QFont name_font(QStringLiteral("Arial"), 9);
-  const QFontMetricsF fm(name_font);
   for (localroute::Id id : view.QueryBlocks(probe)) {
     const bool selected = selected_blocks_.count(id) != 0;
-    const bool hovered = hover_block_id_ == id;
+    const bool hovered = (id == hover_name_revealed_block_id_);
     if (!canvas_model_.BlockShouldShowName(id, hovered, selected)) {
       continue;
     }
-    const CanvasBlockState* visual = canvas_model_.FindBlock(id);
-    if (!visual) continue;
-    const localroute::Rect& r = view.block(id).rect;
-    const QString name_text = QString::fromUtf8(visual->name.c_str());
-    const double tw = std::max(12.0, fm.horizontalAdvance(name_text));
-    const double th = std::max(12.0, fm.height());
-    const double cx = (r.l + r.r) * 0.5;
-    const double cy = (r.t + r.b) * 0.5;
-    QRectF world_label;
-    switch (visual->name_placement) {
-      case NamePlacement::kAbove:
-        world_label = QRectF(cx - tw * 0.5 - 4.0, r.t - 2.0 - th - 2.0,
-                             tw + 8.0, th + 4.0);
-        break;
-      case NamePlacement::kBelow:
-        world_label =
-            QRectF(cx - tw * 0.5 - 4.0, r.b + 2.0, tw + 8.0, th + 4.0);
-        break;
-      case NamePlacement::kLeft:
-        world_label = QRectF(r.l - 4.0 - tw - 8.0, cy - th * 0.5 - 2.0,
-                             tw + 8.0, th + 4.0);
-        break;
-      case NamePlacement::kRight:
-        world_label =
-            QRectF(r.r + 4.0, cy - th * 0.5 - 2.0, tw + 8.0, th + 4.0);
-        break;
-    }
-    const QRectF screen_label = QRectF(WorldToScreen(world_label.topLeft()),
-                                       WorldToScreen(world_label.bottomRight()))
-                                    .normalized()
-                                    .adjusted(-3.0, -3.0, 3.0, 3.0);
+    const QRectF screen_label =
+        ComputeBlockNameScreenRect(id, hovered, selected)
+            .adjusted(-3.0, -3.0, 3.0, 3.0);
     if (screen_label.contains(screen_pos)) {
       if (out_block_id) *out_block_id = id;
       return true;

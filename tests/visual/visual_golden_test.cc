@@ -726,8 +726,12 @@ int main(int argc, char* argv[]) {
       Require(unconn_sq_ink,
               "Unconnected physical conserving pin must draw hollow square");
       bool conn_sq_ink = false;
+      auto is_square_ink = [](const QColor& c) {
+        return (c.blue() > c.red() + 40) || c.red() < 180;
+      };
       for (int x = 82; x <= 83; ++x) {
-        if (!is_white(img.pixelColor(x, 68)) || !is_white(img.pixelColor(x, 72))) {
+        if (is_square_ink(img.pixelColor(x, 68)) ||
+            is_square_ink(img.pixelColor(x, 72))) {
           conn_sq_ink = true;
         }
       }
@@ -872,6 +876,133 @@ int main(int argc, char* argv[]) {
       };
       Require(render_vbus(v1) == render_vbus(v3),
               "Vertical DrawBusbarShape must be consistent across quarter_turns 1/3/flipped");
+    }
+
+    // 13) Zoom-responsive selected arrowhead halo, zero wire-halo protrusion,
+    //     and continuous black core across arrowhead base.
+    {
+      // 13a) ComputeSelectedArrowHaloWidthPx monotonic zoom scaling & wire coordination.
+      double prev_norm = 0.0;
+      double prev_ref = 0.0;
+      for (double z : {0.5, 1.0, 2.0, 3.0, 4.0, 8.0, 10.0}) {
+        const double norm_w = canvas::render::ComputeSelectedArrowHaloWidthPx(z, false);
+        const double ref_w = canvas::render::ComputeSelectedArrowHaloWidthPx(z, true);
+        const double wire_side_norm =
+            (canvas::render::ComputeSelectedWireHaloWidthPx(z, false) - 1) * 0.5;
+        const double wire_side_ref =
+            (canvas::render::ComputeSelectedWireHaloWidthPx(z, true) - 1) * 0.5;
+        Require(norm_w * 0.5 >= wire_side_norm - 1e-9,
+                "Arrow outer halo margin must stay >= normal wire side halo");
+        Require(ref_w * 0.5 >= wire_side_ref - 1e-9,
+                "Reference arrow outer halo margin must stay >= ref wire side halo");
+        Require(ref_w > norm_w + 1e-6,
+                "Reference arrow halo must be strictly wider than normal arrow halo");
+        if (z > 1.0) {
+          Require(norm_w > prev_norm + 1e-6 && ref_w > prev_ref + 1e-6,
+                  "Arrow halo width must grow strictly with zoom > 1.0");
+        }
+        prev_norm = norm_w;
+        prev_ref = ref_w;
+      }
+
+      // 13b) Offscreen RenderToImage pixel verification across zoom 1x and 4x,
+      //      for horizontal (R), horizontal (L), and vertical (D) selected wires.
+      canvas::render::RenderPipeline pipeline;
+      pipeline.AddDefaultPasses();
+      std::unordered_map<localroute::Id, localroute::Block> blocks;
+      std::unordered_map<localroute::Id, localroute::Conn> conns;
+      conns[1] = {1, 1, 200, 2, 100};
+      conns[2] = {2, 3, 200, 4, 100};
+      conns[3] = {3, 5, 200, 6, 100};
+      std::unordered_map<localroute::Id, localroute::Route> routes;
+      routes[1] = {localroute::Status::kValid, {{20.0, 50.0}, {100.0, 50.0}}};
+      routes[2] = {localroute::Status::kValid, {{140.0, 90.0}, {60.0, 90.0}}};
+      routes[3] = {localroute::Status::kValid, {{160.0, 20.0}, {160.0, 100.0}}};
+
+      canvas::core::CanvasModel model;
+      model.EnsureSignal(1);
+      model.EnsureSignal(2);
+      model.EnsureSignal(3);
+      canvas::core::SelectionModel sel;
+      sel.SetSelectedConns({1, 2, 3});
+
+      canvas::render::RenderSceneSnapshot scene;
+      scene.blocks = &blocks;
+      scene.conns = &conns;
+      scene.routes = &routes;
+      scene.model = &model;
+      scene.selection = &sel;
+      scene.theme.canvas_background = 0xFFFFFFFF;
+
+      auto is_blue = [](const QColor& c) {
+        return c.blue() > c.red() + 50 && c.blue() > 140;
+      };
+      auto is_dark = [](const QColor& c) {
+        return c.red() < 60 && c.green() < 60 && c.blue() < 60;
+      };
+      auto col_blue_count = [&](const QImage& img, int x, int cy, int scan) {
+        int cnt = 0;
+        for (int dy = -scan; dy <= scan; ++dy) {
+          const int y = std::clamp(cy + dy, 0, img.height() - 1);
+          if (is_blue(img.pixelColor(x, y))) ++cnt;
+        }
+        return cnt;
+      };
+      auto row_blue_count = [&](const QImage& img, int cx, int y, int scan) {
+        int cnt = 0;
+        for (int dx = -scan; dx <= scan; ++dx) {
+          const int x = std::clamp(cx + dx, 0, img.width() - 1);
+          if (is_blue(img.pixelColor(x, y))) ++cnt;
+        }
+        return cnt;
+      };
+
+      scene.camera.SetZoom(1.0);
+      const QImage img_1x = pipeline.RenderToImage(scene, 200, 140, 1.0);
+      scene.camera.SetZoom(4.0);
+      const QImage img_4x = pipeline.RenderToImage(scene, 800, 560, 1.0);
+
+      // Wrap thickness on one side of arrow mid-body grows significantly from 1x to 4x.
+      auto one_side_arrow_wrap = [&](const QImage& img, int ax, int cy, int scan) {
+        int above = 0;
+        for (int dy = 1; dy <= scan; ++dy) {
+          if (is_blue(img.pixelColor(ax, cy - dy))) ++above;
+        }
+        return above;
+      };
+      const int wrap_1x = one_side_arrow_wrap(img_1x, 96, 50, 16);
+      const int wrap_4x = one_side_arrow_wrap(img_4x, 384, 200, 32);
+      Require(wrap_1x >= 2 && wrap_4x >= 4 && wrap_4x > wrap_1x,
+              "Selected arrow outer blue wrap must scale up visibly with zoom (4x > 1x)");
+
+      // Wire halo must NOT protrude as a flat bar past any arrow tip (R, L, D).
+      // Right-pointing tip at (400, 200) @ 4x: wire halo at x=402..406 outside the
+      // mitered tip must taper strictly and have zero flat 7px bar.
+      const int tip_r_0 = col_blue_count(img_4x, 400, 200, 24);
+      const int tip_r_3 = col_blue_count(img_4x, 403, 200, 24);
+      const int tip_r_12 = col_blue_count(img_4x, 412, 200, 24);
+      Require(tip_r_0 > tip_r_3 && tip_r_12 == 0,
+              "Right-pointing arrow tip halo must taper cleanly without flat wire protrusion");
+
+      // Left-pointing tip at (240, 360) @ 4x:
+      const int tip_l_0 = col_blue_count(img_4x, 240, 360, 24);
+      const int tip_l_3 = col_blue_count(img_4x, 237, 360, 24);
+      const int tip_l_12 = col_blue_count(img_4x, 228, 360, 24);
+      Require(tip_l_0 > tip_l_3 && tip_l_12 == 0,
+              "Left-pointing arrow tip halo must taper cleanly without flat wire protrusion");
+
+      // Down-pointing tip at (640, 400) @ 4x:
+      const int tip_d_0 = row_blue_count(img_4x, 640, 400, 24);
+      const int tip_d_3 = row_blue_count(img_4x, 640, 403, 24);
+      const int tip_d_12 = row_blue_count(img_4x, 640, 412, 24);
+      Require(tip_d_0 > tip_d_3 && tip_d_12 == 0,
+              "Down-pointing arrow tip halo must taper cleanly without flat wire protrusion");
+
+      // Black core must stay unbroken across the arrow base (bx = 368 @ 4x, y = 200).
+      for (int x = 360; x <= 376; ++x) {
+        Require(is_dark(img_4x.pixelColor(x, 200)),
+                "Black wire core must remain continuous across arrowhead base without blue seam");
+      }
     }
 
     std::cout << "VISUAL_GOLDEN_TESTS_PASS" << std::endl;

@@ -32,6 +32,277 @@
 
 using namespace canvas_geometry;
 
+void CanvasWidget::UpdateRubberBandLiveSelection() {
+  const bool is_drag =
+      (std::abs(drag_current_world_.x() - drag_start_world_.x()) * zoom_ >=
+           3.0 ||
+       std::abs(drag_current_world_.y() - drag_start_world_.y()) * zoom_ >=
+           3.0);
+  if (!is_drag) {
+    marquee_enter_order_.clear();
+    if (marquee_additive_) {
+      selected_blocks_ = marquee_base_blocks_;
+      highlighted_conns_ = marquee_base_conns_;
+      selected_dangling_ids_ = marquee_base_dangling_;
+      selected_annotations_ = marquee_base_annotations_;
+      selected_area_ids_ = marquee_base_areas_;
+      selected_area_id_ = marquee_base_area_id_;
+      reference_kind_ = marquee_base_ref_kind_;
+      reference_block_id_ = marquee_base_ref_block_id_;
+      reference_conn_id_ = marquee_base_ref_conn_id_;
+      has_last_signal_click_ = marquee_base_has_last_sig_click_;
+      last_signal_click_world_ = marquee_base_last_sig_click_world_;
+      last_signal_click_conn_id_ = marquee_base_last_sig_click_conn_id_;
+    } else {
+      ClearAllSelectionSets();
+    }
+    return;
+  }
+
+  const localroute::Rect sel_box{
+      std::min(drag_start_world_.x(), drag_current_world_.x()),
+      std::min(drag_start_world_.y(), drag_current_world_.y()),
+      std::max(drag_start_world_.x(), drag_current_world_.x()),
+      std::max(drag_start_world_.y(), drag_current_world_.y())};
+  const auto& view = ActiveView();
+  const auto& all_blocks = view.all_blocks();
+  const auto& all_conns = view.all_conns();
+  const auto& routes = view.all_routes();
+
+  std::unordered_set<localroute::Id> cur_blocks;
+  std::vector<std::pair<double, localroute::Id>> hit_block_dists;
+  for (localroute::Id id : view.QueryBlocks(sel_box)) {
+    const localroute::Rect& block = view.block(id).rect;
+    const bool contains = block.l >= sel_box.l && block.t >= sel_box.t &&
+                          block.r <= sel_box.r && block.b <= sel_box.b;
+    if (interaction_config_.block_selection ==
+                MarqueeSelectionPolicy::kContainment
+            ? contains
+            : block.Intersects(sel_box)) {
+      cur_blocks.insert(id);
+      const double dx = std::max(
+          {block.l - drag_start_world_.x(), drag_start_world_.x() - block.r,
+           0.0});
+      const double dy = std::max(
+          {block.t - drag_start_world_.y(), drag_start_world_.y() - block.b,
+           0.0});
+      hit_block_dists.emplace_back(dx * dx + dy * dy, id);
+    }
+  }
+
+  std::unordered_set<localroute::Id> cur_conns;
+  std::vector<std::pair<double, localroute::Id>> hit_conn_dists;
+  for (localroute::Id cid : route_spatial_index_.Query(sel_box)) {
+    const auto idx_it = route_cache_index_.find(cid);
+    if (idx_it == route_cache_index_.end()) continue;
+    const CachedRoute& entry = route_cache_[idx_it->second];
+    if (!entry.bounds.Intersects(sel_box)) continue;
+    bool hit_wire = false;
+    double best_d2 = std::numeric_limits<double>::max();
+    const auto rit = routes.find(entry.id);
+    if (entry.status == localroute::Status::kPending ||
+        rit == routes.end() || rit->second.points.size() < 2) {
+      const auto cit = all_conns.find(entry.id);
+      if (cit != all_conns.end()) {
+        const localroute::Point a =
+            PinPos(all_blocks.at(cit->second.src), cit->second.sp);
+        const localroute::Point b =
+            PinPos(all_blocks.at(cit->second.dst), cit->second.dp);
+        auto seg_hit = [&](localroute::Point p0, localroute::Point p1) {
+          const bool ok =
+              interaction_config_.wire_selection ==
+                      MarqueeSelectionPolicy::kContainment
+                  ? (p0.x >= sel_box.l && p0.x <= sel_box.r &&
+                     p0.y >= sel_box.t && p0.y <= sel_box.b &&
+                     p1.x >= sel_box.l && p1.x <= sel_box.r &&
+                     p1.y >= sel_box.t && p1.y <= sel_box.b)
+                  : SegmentIntersectsRect(p0, p1, sel_box);
+          if (ok) {
+            best_d2 = std::min(
+                best_d2, PointToSegDistSq(drag_start_world_, QPointF(p0.x, p0.y),
+                                          QPointF(p1.x, p1.y)));
+          }
+          return ok;
+        };
+        if (a.x == b.x || a.y == b.y) {
+          hit_wire = seg_hit(a, b);
+        } else {
+          const localroute::Point corner{b.x, a.y};
+          hit_wire = seg_hit(a, corner) || seg_hit(corner, b);
+        }
+      }
+    } else {
+      const auto& pts = rit->second.points;
+      for (std::size_t j = 1; j < pts.size(); ++j) {
+        const localroute::Point& p0 = pts[j - 1];
+        const localroute::Point& p1 = pts[j];
+        const bool contains = p0.x >= sel_box.l && p0.x <= sel_box.r &&
+                              p0.y >= sel_box.t && p0.y <= sel_box.b &&
+                              p1.x >= sel_box.l && p1.x <= sel_box.r &&
+                              p1.y >= sel_box.t && p1.y <= sel_box.b;
+        if (interaction_config_.wire_selection ==
+                    MarqueeSelectionPolicy::kContainment
+                ? contains
+                : SegmentIntersectsRect(p0, p1, sel_box)) {
+          hit_wire = true;
+          best_d2 = std::min(
+              best_d2, PointToSegDistSq(drag_start_world_, QPointF(p0.x, p0.y),
+                                        QPointF(p1.x, p1.y)));
+        }
+      }
+    }
+    if (hit_wire) {
+      cur_conns.insert(entry.id);
+      hit_conn_dists.emplace_back(best_d2, entry.id);
+    }
+  }
+
+  std::unordered_set<localroute::Id> cur_dangling;
+  for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
+    if (d.points.size() < 2) continue;
+    double dx_s = 0.0;
+    double dy_s = 0.0;
+    if (!d.is_branch_anchor) {
+      const auto bit = all_blocks.find(d.attached_block_id);
+      if (bit != all_blocks.end()) {
+        const localroute::Point pin = PinPos(bit->second, d.attached_pin_id);
+        const localroute::Point anchor =
+            d.attached_at_start ? d.points.front() : d.points.back();
+        dx_s = pin.x - anchor.x;
+        dy_s = pin.y - anchor.y;
+      }
+    }
+    bool hit_d = false;
+    for (std::size_t j = 1; j < d.points.size(); ++j) {
+      const localroute::Point p0{d.points[j - 1].x + dx_s,
+                                 d.points[j - 1].y + dy_s};
+      const localroute::Point p1{d.points[j].x + dx_s, d.points[j].y + dy_s};
+      const bool contains = p0.x >= sel_box.l && p0.x <= sel_box.r &&
+                            p0.y >= sel_box.t && p0.y <= sel_box.b &&
+                            p1.x >= sel_box.l && p1.x <= sel_box.r &&
+                            p1.y >= sel_box.t && p1.y <= sel_box.b;
+      if (interaction_config_.wire_selection ==
+                  MarqueeSelectionPolicy::kContainment
+              ? contains
+              : SegmentIntersectsRect(p0, p1, sel_box)) {
+        hit_d = true;
+        break;
+      }
+    }
+    if (hit_d) cur_dangling.insert(d.id);
+  }
+
+  std::unordered_set<localroute::Id> cur_annotations;
+  std::unordered_set<localroute::Id> cur_areas;
+  localroute::Id cur_first_area = 0;
+  for (const CanvasAnnotation& a : canvas_model_.annotations()) {
+    const bool contains = a.rect.l >= sel_box.l && a.rect.t >= sel_box.t &&
+                          a.rect.r <= sel_box.r && a.rect.b <= sel_box.b;
+    if (a.kind == CanvasAnnotationKind::kArea) {
+      if (contains) {
+        cur_areas.insert(a.id);
+        if (cur_first_area == 0) cur_first_area = a.id;
+      }
+    } else if (interaction_config_.block_selection ==
+                       MarqueeSelectionPolicy::kContainment
+                   ? contains
+                   : a.rect.Intersects(sel_box)) {
+      cur_annotations.insert(a.id);
+    }
+  }
+
+  // Prune exited entries from marquee_enter_order_.
+  marquee_enter_order_.erase(
+      std::remove_if(marquee_enter_order_.begin(), marquee_enter_order_.end(),
+                     [&](const MarqueeEntry& e) {
+                       return e.kind == MarqueeEntry::Kind::kBlock
+                                  ? cur_blocks.count(e.id) == 0
+                                  : cur_conns.count(e.id) == 0;
+                     }),
+      marquee_enter_order_.end());
+
+  // Append newly entered blocks/conns ordered by distance from marquee origin.
+  struct NewEntry {
+    double dist_sq = 0.0;
+    MarqueeEntry entry;
+  };
+  std::vector<NewEntry> new_entries;
+  auto already_tracked = [&](MarqueeEntry::Kind k, localroute::Id id) {
+    for (const MarqueeEntry& e : marquee_enter_order_) {
+      if (e.kind == k && e.id == id) return true;
+    }
+    return false;
+  };
+  for (const auto& bd : hit_block_dists) {
+    if (!already_tracked(MarqueeEntry::Kind::kBlock, bd.second)) {
+      new_entries.push_back(
+          {bd.first, {MarqueeEntry::Kind::kBlock, bd.second}});
+    }
+  }
+  for (const auto& cd : hit_conn_dists) {
+    if (!already_tracked(MarqueeEntry::Kind::kConn, cd.second)) {
+      new_entries.push_back({cd.first, {MarqueeEntry::Kind::kConn, cd.second}});
+    }
+  }
+  std::sort(new_entries.begin(), new_entries.end(),
+            [](const NewEntry& a, const NewEntry& b) {
+              if (std::abs(a.dist_sq - b.dist_sq) > 1e-6) {
+                return a.dist_sq < b.dist_sq;
+              }
+              if (a.entry.kind != b.entry.kind) {
+                return static_cast<int>(a.entry.kind) <
+                       static_cast<int>(b.entry.kind);
+              }
+              return a.entry.id < b.entry.id;
+            });
+  for (const NewEntry& ne : new_entries) {
+    marquee_enter_order_.push_back(ne.entry);
+  }
+
+  // Combine base selection (for Shift/Ctrl additive) + live marquee hits.
+  if (marquee_additive_) {
+    selected_blocks_ = marquee_base_blocks_;
+    highlighted_conns_ = marquee_base_conns_;
+    selected_dangling_ids_ = marquee_base_dangling_;
+    selected_annotations_ = marquee_base_annotations_;
+    selected_area_ids_ = marquee_base_areas_;
+    selected_area_id_ = marquee_base_area_id_;
+  } else {
+    selected_blocks_.clear();
+    highlighted_conns_.clear();
+    selected_dangling_ids_.clear();
+    selected_annotations_.clear();
+    selected_area_ids_.clear();
+    selected_area_id_ = 0;
+  }
+  selected_blocks_.insert(cur_blocks.begin(), cur_blocks.end());
+  highlighted_conns_.insert(cur_conns.begin(), cur_conns.end());
+  selected_dangling_ids_.insert(cur_dangling.begin(), cur_dangling.end());
+  selected_annotations_.insert(cur_annotations.begin(), cur_annotations.end());
+  selected_area_ids_.insert(cur_areas.begin(), cur_areas.end());
+  if (selected_area_id_ == 0) selected_area_id_ = cur_first_area;
+  has_last_signal_click_ = false;
+  last_signal_click_conn_id_ = 0;
+
+  if (marquee_additive_ &&
+      marquee_base_ref_kind_ != ReferenceSelectionKind::kNone) {
+    reference_kind_ = marquee_base_ref_kind_;
+    reference_block_id_ = marquee_base_ref_block_id_;
+    reference_conn_id_ = marquee_base_ref_conn_id_;
+    ReconcileReferenceSelection();
+  } else if (!marquee_enter_order_.empty()) {
+    const MarqueeEntry& first = marquee_enter_order_.front();
+    if (first.kind == MarqueeEntry::Kind::kBlock) {
+      SetReferenceBlock(first.id);
+    } else {
+      SetReferenceConn(first.id);
+    }
+  } else {
+    ClearReferenceSelection();
+    ReconcileReferenceSelection();
+  }
+}
+
 void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
   edge_scroll_timer_.stop();
   if (event->button() == Qt::RightButton &&
@@ -339,163 +610,34 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
   }
 
   if (drag_kind_ == DragKind::kRubberBand) {
+    UpdateRubberBandLiveSelection();
     const bool is_drag =
         (std::abs(drag_current_world_.x() - drag_start_world_.x()) * zoom_ >=
              3.0 ||
          std::abs(drag_current_world_.y() - drag_start_world_.y()) * zoom_ >=
              3.0);
-    if (is_drag) {
-      has_empty_box_cue_ = false;
-      const localroute::Rect sel_box{
+    if (is_drag && selected_blocks_.empty() && highlighted_conns_.empty() &&
+        selected_dangling_ids_.empty() && selected_area_ids_.empty() &&
+        selected_annotations_.empty()) {
+      has_empty_box_cue_ = true;
+      empty_box_world_rect_ = {
           std::min(drag_start_world_.x(), drag_current_world_.x()),
           std::min(drag_start_world_.y(), drag_current_world_.y()),
           std::max(drag_start_world_.x(), drag_current_world_.x()),
           std::max(drag_start_world_.y(), drag_current_world_.y())};
-      const auto& view = ActiveView();
-      const auto& all_blocks = view.all_blocks();
-      const auto& all_conns = view.all_conns();
-      const auto& routes = view.all_routes();
-      if (!marquee_additive_) {
-        selected_blocks_.clear();
-        highlighted_conns_.clear();
-        selected_dangling_ids_.clear();
-        selected_annotations_.clear();
-        selected_area_ids_.clear();
-        selected_area_id_ = 0;
-      }
-      has_last_signal_click_ = false;
-      last_signal_click_conn_id_ = 0;
-
-      std::vector<localroute::Id> hit_blocks;
-      for (localroute::Id id : view.QueryBlocks(sel_box)) {
-        const localroute::Rect& block = view.block(id).rect;
-        const bool contains = block.l >= sel_box.l && block.t >= sel_box.t &&
-                              block.r <= sel_box.r && block.b <= sel_box.b;
-        if (interaction_config_.block_selection ==
-                    MarqueeSelectionPolicy::kContainment
-                ? contains
-                : block.Intersects(sel_box)) {
-          hit_blocks.push_back(id);
-        }
-      }
-      if (!hit_blocks.empty()) {
-        for (localroute::Id id : hit_blocks) selected_blocks_.insert(id);
-        reference_block_id_ = hit_blocks.back();
-      }
-
-      for (localroute::Id cid : route_spatial_index_.Query(sel_box)) {
-        const auto idx_it = route_cache_index_.find(cid);
-        if (idx_it == route_cache_index_.end()) continue;
-        const CachedRoute& entry = route_cache_[idx_it->second];
-        if (!entry.bounds.Intersects(sel_box)) continue;
-        bool hit_wire = false;
-        const auto rit = routes.find(entry.id);
-        if (entry.status == localroute::Status::kPending ||
-            rit == routes.end() || rit->second.points.size() < 2) {
-          const auto cit = all_conns.find(entry.id);
-          if (cit != all_conns.end()) {
-            const localroute::Point a =
-                PinPos(all_blocks.at(cit->second.src), cit->second.sp);
-            const localroute::Point b =
-                PinPos(all_blocks.at(cit->second.dst), cit->second.dp);
-            auto seg_hit = [&](localroute::Point p0, localroute::Point p1) {
-              return interaction_config_.wire_selection ==
-                             MarqueeSelectionPolicy::kContainment
-                         ? (p0.x >= sel_box.l && p0.x <= sel_box.r &&
-                            p0.y >= sel_box.t && p0.y <= sel_box.b &&
-                            p1.x >= sel_box.l && p1.x <= sel_box.r &&
-                            p1.y >= sel_box.t && p1.y <= sel_box.b)
-                         : SegmentIntersectsRect(p0, p1, sel_box);
-            };
-            if (a.x == b.x || a.y == b.y) hit_wire = seg_hit(a, b);
-            else {
-              const localroute::Point corner{b.x, a.y};
-              hit_wire = seg_hit(a, corner) || seg_hit(corner, b);
-            }
-          }
-        } else {
-          const auto& pts = rit->second.points;
-          for (std::size_t j = 1; j < pts.size(); ++j) {
-            const localroute::Point& p0 = pts[j - 1];
-            const localroute::Point& p1 = pts[j];
-            const bool contains = p0.x >= sel_box.l && p0.x <= sel_box.r &&
-                                  p0.y >= sel_box.t && p0.y <= sel_box.b &&
-                                  p1.x >= sel_box.l && p1.x <= sel_box.r &&
-                                  p1.y >= sel_box.t && p1.y <= sel_box.b;
-            if (interaction_config_.wire_selection ==
-                        MarqueeSelectionPolicy::kContainment
-                    ? contains
-                    : SegmentIntersectsRect(p0, p1, sel_box)) {
-              hit_wire = true;
-              break;
-            }
-          }
-        }
-        if (hit_wire) {
-          highlighted_conns_.insert(entry.id);
-        }
-      }
-
-      for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
-        if (d.points.size() < 2) continue;
-        double dx_s = 0.0;
-        double dy_s = 0.0;
-        if (!d.is_branch_anchor) {
-          const auto bit = all_blocks.find(d.attached_block_id);
-          if (bit != all_blocks.end()) {
-            const localroute::Point pin = PinPos(bit->second, d.attached_pin_id);
-            const localroute::Point anchor =
-                d.attached_at_start ? d.points.front() : d.points.back();
-            dx_s = pin.x - anchor.x;
-            dy_s = pin.y - anchor.y;
-          }
-        }
-        bool hit_d = false;
-        for (std::size_t j = 1; j < d.points.size(); ++j) {
-          const localroute::Point p0{d.points[j - 1].x + dx_s,
-                                     d.points[j - 1].y + dy_s};
-          const localroute::Point p1{d.points[j].x + dx_s,
-                                     d.points[j].y + dy_s};
-          const bool contains = p0.x >= sel_box.l && p0.x <= sel_box.r &&
-                                p0.y >= sel_box.t && p0.y <= sel_box.b &&
-                                p1.x >= sel_box.l && p1.x <= sel_box.r &&
-                                p1.y >= sel_box.t && p1.y <= sel_box.b;
-          if (interaction_config_.wire_selection ==
-                      MarqueeSelectionPolicy::kContainment
-                  ? contains
-                  : SegmentIntersectsRect(p0, p1, sel_box)) {
-            hit_d = true;
-            break;
-          }
-        }
-        if (hit_d) {
-          selected_dangling_ids_.insert(d.id);
-        }
-      }
-
-      for (const CanvasAnnotation& a : canvas_model_.annotations()) {
-        const bool contains = a.rect.l >= sel_box.l && a.rect.t >= sel_box.t &&
-                              a.rect.r <= sel_box.r && a.rect.b <= sel_box.b;
-        if (a.kind == CanvasAnnotationKind::kArea) {
-          if (contains) {
-            selected_area_ids_.insert(a.id);
-            if (selected_area_id_ == 0) selected_area_id_ = a.id;
-          }
-        } else if (interaction_config_.block_selection ==
-                           MarqueeSelectionPolicy::kContainment
-                       ? contains
-                       : a.rect.Intersects(sel_box)) {
-          selected_annotations_.insert(a.id);
-        }
-      }
-
-      if (selected_blocks_.empty() && highlighted_conns_.empty() &&
-          selected_dangling_ids_.empty() && selected_area_ids_.empty() &&
-          selected_annotations_.empty()) {
-        has_empty_box_cue_ = true;
-        empty_box_world_rect_ = sel_box;
-      }
+    } else {
+      has_empty_box_cue_ = false;
     }
+    marquee_enter_order_.clear();
+    marquee_base_blocks_.clear();
+    marquee_base_conns_.clear();
+    marquee_base_dangling_.clear();
+    marquee_base_annotations_.clear();
+    marquee_base_areas_.clear();
+    marquee_base_area_id_ = 0;
+    marquee_base_ref_kind_ = ReferenceSelectionKind::kNone;
+    marquee_base_ref_block_id_ = 0;
+    marquee_base_ref_conn_id_ = 0;
     drag_kind_ = DragKind::kNone;
     UpdateViewportPriority();
     SyncActionBarOverlay();
@@ -542,9 +684,7 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
       if (!moved_any && selected_blocks_.count(toggle_id) &&
           selected_blocks_.size() > 1) {
         selected_blocks_.erase(toggle_id);
-        if (reference_block_id_ == toggle_id) {
-          reference_block_id_ = *selected_blocks_.begin();
-        }
+        ReconcileReferenceSelection();
         emit SelectionChanged();
       }
     }

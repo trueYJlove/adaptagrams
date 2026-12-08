@@ -27,7 +27,7 @@
   "wheel_zoom_step": 1.15,
   "wheel_pan_step_px": 40.0,
   "minimum_zoom": 0.10,
-  "maximum_zoom": 8.0,
+  "maximum_zoom": 10.0,
   "fit_padding_fraction": 0.05,
   "fit_padding_min_px": 24.0,
   "minimap_delay_ms": 250,

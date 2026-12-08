@@ -57,6 +57,7 @@ class CanvasWidget : public QWidget {
 
   enum class RouteMode { kAsync, kSync };
   enum class SimulationRunState { kStopped, kRunning, kPaused };
+  enum class ReferenceSelectionKind { kNone, kBlock, kConn };
 
   explicit CanvasWidget(QWidget* parent = nullptr);
   ~CanvasWidget() override;
@@ -243,7 +244,20 @@ class CanvasWidget : public QWidget {
   bool hints_panel_collapsed() const {
     return hints_panel_ && hints_panel_->is_collapsed();
   }
+  ReferenceSelectionKind reference_kind() const { return reference_kind_; }
   localroute::Id reference_block_id() const { return reference_block_id_; }
+  localroute::Id reference_conn_id() const { return reference_conn_id_; }
+  bool ShouldDrawReferenceBlockBracketsForTest() const {
+    return ShouldDrawReferenceBlockBrackets();
+  }
+  bool IsReferenceConnEnhancedForTest(localroute::Id cid) const {
+    return IsReferenceConnEnhanced(cid);
+  }
+  QPointF StepSmokeWorldToScreen(QPointF world_pos) const {
+    return WorldToScreen(world_pos);
+  }
+  void StepSmokeSetZoomKeepingCenter(double target_zoom);
+  static QFont BlockNameFontForZoom(double zoom, const QString& family = QString());
   const CanvasModel& canvas_model() const { return canvas_model_; }
   CanvasModel& mutable_canvas_model() { return canvas_model_; }
 
@@ -607,6 +621,13 @@ class CanvasWidget : public QWidget {
                                    bool include_areas = false) const;
   bool HitTestBlockNameLabel(const QPointF& screen_pos,
                              localroute::Id* out_block_id) const;
+  QRectF ComputeBlockNameScreenRect(localroute::Id block_id, bool hovered,
+                                     bool selected,
+                                     QString* out_display_name = nullptr,
+                                     int* out_align = nullptr) const;
+  localroute::Rect ComputeBlockNameWorldRect(localroute::Id block_id,
+                                             bool hovered,
+                                             bool selected) const;
   bool HitTestSignalLabel(const QPointF& screen_pos,
                           localroute::Id* out_conn_id) const;
   bool HitTestBadge(const QPointF& screen_pos, BadgeHitRect* out_hit) const;
@@ -683,6 +704,15 @@ class CanvasWidget : public QWidget {
                          Qt::KeyboardModifiers modifiers);
   void TransformSelectedBlock(bool clockwise, bool flip_horizontal);
   void ClearAllSelectionSets();
+  std::size_t TotalSelectedItemCount() const;
+  bool IsMultiSelectionActive() const;
+  bool IsReferenceConnEnhanced(localroute::Id cid) const;
+  bool ShouldDrawReferenceBlockBrackets() const;
+  void SetReferenceBlock(localroute::Id id);
+  void SetReferenceConn(localroute::Id id);
+  void ClearReferenceSelection();
+  void ReconcileReferenceSelection();
+  void UpdateRubberBandLiveSelection();
   void CaptureSelectedAnnotationsForDrag();
   void PruneStaleSelectionAndClickConnect();
   void CaptureInternalDragRoutes();
@@ -820,6 +850,11 @@ class CanvasWidget : public QWidget {
   QVector<QLineF> render_hi_pending_segs_;
   QVector<QLineF> render_hi_display_segs_;
   QVector<QLineF> render_hi_warn_segs_;
+  QVector<QLineF> render_ref_hi_valid_segs_;
+  QVector<QLineF> render_ref_hi_pending_segs_;
+  QVector<QLineF> render_ref_hi_display_segs_;
+  QVector<QLineF> render_ref_hi_warn_segs_;
+  std::array<std::vector<std::uint8_t>, 9> render_seg_flat_caps_;
   QImage minimap_cache_;
   bool minimap_cache_dirty_ = true;
   QSize minimap_cache_logical_size_;
@@ -829,7 +864,7 @@ class CanvasWidget : public QWidget {
   std::size_t minimap_cache_rebuild_count_ = 0;
   std::vector<VisHSeg> vis_h_;
   std::vector<VisVSeg> vis_v_;
-  std::array<std::vector<GapFadeCap>, 6> gap_fades_;
+  std::array<std::vector<GapFadeCap>, 9> gap_fades_;
   std::vector<double> cross_ys_;
   std::array<std::array<std::vector<QLineF>, 3>, 4> gap_tiers_;
   std::vector<ArrowHead> arrows_;
@@ -875,8 +910,31 @@ class CanvasWidget : public QWidget {
   QPointF drag_current_world_;
 
   // Selection & hover
+  struct MarqueeEntry {
+    enum class Kind { kBlock, kConn } kind = Kind::kBlock;
+    localroute::Id id = 0;
+    bool operator==(const MarqueeEntry& other) const {
+      return kind == other.kind && id == other.id;
+    }
+  };
   std::unordered_set<localroute::Id> selected_blocks_;
+  ReferenceSelectionKind reference_kind_ = ReferenceSelectionKind::kNone;
   localroute::Id reference_block_id_ = 0;
+  localroute::Id reference_conn_id_ = 0;
+  std::vector<MarqueeEntry> marquee_enter_order_;
+  std::unordered_set<localroute::Id> marquee_base_blocks_;
+  std::unordered_set<localroute::Id> marquee_base_conns_;
+  std::unordered_set<localroute::Id> marquee_base_dangling_;
+  std::unordered_set<localroute::Id> marquee_base_annotations_;
+  std::unordered_set<localroute::Id> marquee_base_areas_;
+  localroute::Id marquee_base_area_id_ = 0;
+  ReferenceSelectionKind marquee_base_ref_kind_ =
+      ReferenceSelectionKind::kNone;
+  localroute::Id marquee_base_ref_block_id_ = 0;
+  localroute::Id marquee_base_ref_conn_id_ = 0;
+  bool marquee_base_has_last_sig_click_ = false;
+  QPointF marquee_base_last_sig_click_world_;
+  localroute::Id marquee_base_last_sig_click_conn_id_ = 0;
   localroute::Id hover_block_id_ = 0;
   localroute::Id hover_name_revealed_block_id_ = 0;
   localroute::Id hover_area_id_ = 0;

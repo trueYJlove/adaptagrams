@@ -12,7 +12,7 @@ namespace canvas::render {
 class ViewportCamera {
  public:
   void SetViewport(double width_px, double height_px, double dpr = 1.0);
-  void SetZoom(double zoom, double min_zoom = 0.05, double max_zoom = 4.0);
+  void SetZoom(double zoom, double min_zoom = 0.05, double max_zoom = 10.0);
   void SetPan(double pan_x, double pan_y);
 
   QPointF WorldToScreen(localroute::Point world) const;
@@ -22,10 +22,10 @@ class ViewportCamera {
   localroute::Rect VisibleWorldRect() const;
 
   void SetZoomAtAnchor(double new_zoom, const QPointF& screen_anchor,
-                       double min_zoom = 0.05, double max_zoom = 4.0);
+                       double min_zoom = 0.05, double max_zoom = 10.0);
   void FitRect(const localroute::Rect& bounds, double padding_fraction,
                double min_padding_px, double min_zoom = 0.05,
-               double max_zoom = 4.0);
+               double max_zoom = 10.0);
   void Reset100KeepingCenter();
   void PanByScreenDelta(double dx_px, double dy_px);
 

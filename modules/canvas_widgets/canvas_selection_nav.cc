@@ -105,13 +105,12 @@ void CanvasWidget::ToggleFocusedBlockSelection() {
   if (id == 0 || !ActiveView().all_blocks().count(id)) return;
   if (selected_blocks_.count(id)) {
     selected_blocks_.erase(id);
-    if (reference_block_id_ == id) {
-      reference_block_id_ =
-          selected_blocks_.empty() ? 0 : *selected_blocks_.begin();
-    }
+    ReconcileReferenceSelection();
   } else {
     selected_blocks_.insert(id);
-    reference_block_id_ = id;
+    if (reference_kind_ == ReferenceSelectionKind::kNone) {
+      SetReferenceBlock(id);
+    }
   }
   SyncActionBarOverlay();
   update();

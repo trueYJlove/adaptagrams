@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <vector>
 
+#include "canvas/render/render_passes.h"
 #include "canvas_geometry.h"
 #include "canvas_render_helpers.h"
 #include "canvas_widget.h"
@@ -47,16 +48,117 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   warn_pen.setCapStyle(Qt::FlatCap);
   warn_pen.setJoinStyle(Qt::MiterJoin);
   warn_pen.setCosmetic(true);
-  QPen hi_valid_pen(TokenColor(theme_config_.reference), 2.2);
+  const QColor sel_color = TokenColor(theme_config_.selection);
+  const int hi_halo_w =
+      canvas::render::ComputeSelectedWireHaloWidthPx(zoom_, false);
+  const int ref_hi_halo_w =
+      canvas::render::ComputeSelectedWireHaloWidthPx(zoom_, true);
+  QPen hi_valid_pen(sel_color, static_cast<double>(hi_halo_w), Qt::SolidLine,
+                    Qt::SquareCap, Qt::MiterJoin);
   hi_valid_pen.setCosmetic(true);
-  QPen hi_pending_pen(TokenColor(theme_config_.reference), 1.8, Qt::DashLine);
+  QPen hi_pending_pen(sel_color, static_cast<double>(hi_halo_w), Qt::DashLine,
+                      Qt::FlatCap, Qt::MiterJoin);
   hi_pending_pen.setCosmetic(true);
   QPen hi_display_pen =
-      highlight_fallback_ ? QPen(QColor(230, 126, 34), 2.2) : hi_valid_pen;
+      highlight_fallback_
+          ? QPen(QColor(230, 126, 34), static_cast<double>(hi_halo_w),
+                 Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin)
+          : hi_valid_pen;
   hi_display_pen.setCosmetic(true);
-  QPen hi_warn_pen(TokenColor(theme_config_.dangling_signal), 2.4,
-                   Qt::DashLine);
+  QPen hi_warn_pen(sel_color, static_cast<double>(hi_halo_w), Qt::DashLine,
+                   Qt::FlatCap, Qt::MiterJoin);
   hi_warn_pen.setCosmetic(true);
+
+  QPen ref_hi_valid_pen(sel_color, static_cast<double>(ref_hi_halo_w),
+                        Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
+  ref_hi_valid_pen.setCosmetic(true);
+  QPen ref_hi_pending_pen(sel_color, static_cast<double>(ref_hi_halo_w),
+                          Qt::DashLine, Qt::FlatCap, Qt::MiterJoin);
+  ref_hi_pending_pen.setCosmetic(true);
+  QPen ref_hi_display_pen =
+      highlight_fallback_
+          ? QPen(QColor(230, 126, 34), static_cast<double>(ref_hi_halo_w),
+                 Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin)
+          : ref_hi_valid_pen;
+  ref_hi_display_pen.setCosmetic(true);
+  QPen ref_hi_warn_pen(sel_color, static_cast<double>(ref_hi_halo_w),
+                       Qt::DashLine, Qt::FlatCap, Qt::MiterJoin);
+  ref_hi_warn_pen.setCosmetic(true);
+
+  auto draw_crisp_ortho_segs =
+      [&](const QVector<QLineF>& segs, const QColor& col, int width_px,
+          bool extend_caps,
+          const std::vector<std::uint8_t>* flat_caps = nullptr) {
+    if (segs.isEmpty()) return;
+    const int half = std::max(0, (width_px - 1) / 2);
+    const bool has_fc =
+        flat_caps && static_cast<int>(flat_caps->size()) == segs.size();
+    painter->save();
+    painter->resetTransform();
+    painter->setRenderHint(QPainter::Antialiasing, false);
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(col);
+    QVector<QLineF> diag_round_lines;
+    QVector<QLineF> diag_flat_lines;
+    for (int i = 0; i < segs.size(); ++i) {
+      const QLineF& seg = segs[i];
+      const std::uint8_t fc =
+          has_fc ? (*flat_caps)[static_cast<std::size_t>(i)] : 0;
+      const int cap_min = (extend_caps && !(fc & 1)) ? half : 0;
+      const int cap_max = (extend_caps && !(fc & 2)) ? half : 0;
+      const QPointF p0 = WorldToScreen(seg.p1());
+      const QPointF p1 = WorldToScreen(seg.p2());
+      if (std::abs(p0.y() - p1.y()) <= 0.5) {
+        const int iy = static_cast<int>(std::lround((p0.y() + p1.y()) * 0.5));
+        const int x0 = static_cast<int>(std::lround(std::min(p0.x(), p1.x())));
+        const int x1 = static_cast<int>(std::lround(std::max(p0.x(), p1.x())));
+        painter->fillRect(QRect(x0 - cap_min, iy - half,
+                                (x1 - x0) + 1 + cap_min + cap_max, width_px),
+                          col);
+      } else if (std::abs(p0.x() - p1.x()) <= 0.5) {
+        const int ix = static_cast<int>(std::lround((p0.x() + p1.x()) * 0.5));
+        const int y0 = static_cast<int>(std::lround(std::min(p0.y(), p1.y())));
+        const int y1 = static_cast<int>(std::lround(std::max(p0.y(), p1.y())));
+        painter->fillRect(QRect(ix - half, y0 - cap_min, width_px,
+                                (y1 - y0) + 1 + cap_min + cap_max),
+                          col);
+      } else if (extend_caps && fc != 0) {
+        const double dx = p1.x() - p0.x();
+        const double dy = p1.y() - p0.y();
+        const double len = std::hypot(dx, dy);
+        if (len > 1e-6) {
+          const double ux = dx / len;
+          const double uy = dy / len;
+          const QPointF q0 =
+              (fc & 1) ? p0 : QPointF(p0.x() - ux * half, p0.y() - uy * half);
+          const QPointF q1 =
+              (fc & 2) ? p1 : QPointF(p1.x() + ux * half, p1.y() + uy * half);
+          diag_flat_lines.append(QLineF(q0, q1));
+        }
+      } else if (extend_caps) {
+        diag_round_lines.append(QLineF(p0, p1));
+      } else {
+        diag_flat_lines.append(QLineF(p0, p1));
+      }
+    }
+    if (!diag_round_lines.isEmpty()) {
+      painter->setRenderHint(QPainter::Antialiasing, true);
+      QPen dp(col, static_cast<double>(width_px), Qt::SolidLine,
+              Qt::RoundCap, Qt::MiterJoin);
+      painter->setPen(dp);
+      painter->setBrush(Qt::NoBrush);
+      painter->drawLines(diag_round_lines);
+    }
+    if (!diag_flat_lines.isEmpty()) {
+      painter->setRenderHint(QPainter::Antialiasing, true);
+      QPen dp(col, static_cast<double>(width_px), Qt::SolidLine,
+              Qt::FlatCap, Qt::MiterJoin);
+      painter->setPen(dp);
+      painter->setBrush(Qt::NoBrush);
+      painter->drawLines(diag_flat_lines);
+    }
+    painter->restore();
+  };
 
   DrawLayer2SignalsWires(painter, vp, &st);
   ResolveLayer2CrossingsAndGapFades(vp, &st);
@@ -67,11 +169,14 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   const auto& all_conns = view.all_conns();
   const double inv_zoom = st.inv_zoom;
   auto is_hi_bucket = [](int bucket) {
-    return bucket == 2 || bucket == 3 || bucket == 5;
+    return bucket == 2 || bucket == 3 || bucket == 5 || bucket == 6 ||
+           bucket == 7 || bucket == 8;
   };
 
-  auto draw_arrows_filtered = [&](bool highlighted_only) {
+  enum class ArrowPass { kNormalFill, kHighlightHalo, kHighlightCore };
+  auto draw_arrows_phase = [&](ArrowPass phase) {
     if (!st.draw_arrows || arrows_.empty()) return;
+    const bool highlighted_only = (phase != ArrowPass::kNormalFill);
     bool has_any = false;
     for (const ArrowHead& ah : arrows_) {
       const CanvasSignalState* signal = canvas_model_.FindSignal(ah.conn_id);
@@ -82,40 +187,65 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       }
     }
     if (!has_any) return;
-    painter->setRenderHint(QPainter::Antialiasing, true);
-    painter->setPen(Qt::NoPen);
     const double a_half_w = theme_config_.input_arrow_width_px * 0.5;
     const double tip_inset =
         highlighted_only
             ? 0.0
             : std::min(theme_config_.arrow_tip_inset_px * inv_zoom, 1.2);
+    auto resolve_core_color = [&](const ArrowHead& ah) -> QColor {
+      switch (ah.bucket) {
+        case 0:
+        case 2:
+        case 6: {
+          const QColor src_fg =
+              SourceBlockFgColor(canvas_model_, all_conns, ah.conn_id);
+          return src_fg.isValid() ? src_fg : TokenColor(theme_config_.block_border);
+        }
+        case 1:
+        case 3:
+        case 7:
+          return highlight_fallback_ ? QColor(230, 126, 34)
+                                     : TokenColor(theme_config_.block_border);
+        case 9:
+          return QColor(115, 134, 158);
+        default:
+          return TokenColor(theme_config_.dangling_signal);
+      }
+    };
+
+    if (phase == ArrowPass::kHighlightCore) {
+      for (const ArrowHead& ah : arrows_) {
+        if (!is_hi_bucket(ah.bucket)) continue;
+        const CanvasSignalState* signal = canvas_model_.FindSignal(ah.conn_id);
+        if (signal && signal->type == SignalType::kPhysical) continue;
+        if (ah.stub_len <= st.arrow_len * 0.5 + 1e-6) continue;
+        const double bridge_back = std::min(st.arrow_len, ah.stub_len);
+        const QPointF b0(ah.x - ah.dx * bridge_back,
+                         ah.y - ah.dy * bridge_back);
+        const QPointF b1(ah.x - ah.dx * (st.arrow_len * 0.5),
+                         ah.y - ah.dy * (st.arrow_len * 0.5));
+        const QColor core_col = resolve_core_color(ah);
+        if (std::abs(ah.dx) <= 1e-6 || std::abs(ah.dy) <= 1e-6) {
+          QVector<QLineF> bridge_seg;
+          bridge_seg.append(QLineF(b0, b1));
+          draw_crisp_ortho_segs(bridge_seg, core_col, 1, false);
+        } else {
+          painter->setRenderHint(QPainter::Antialiasing, true);
+          QPen bridge_pen(core_col, 1.0, Qt::SolidLine, Qt::FlatCap,
+                          Qt::MiterJoin);
+          bridge_pen.setCosmetic(true);
+          painter->setPen(bridge_pen);
+          painter->drawLine(b0, b1);
+        }
+      }
+    }
+
+    painter->setRenderHint(QPainter::Antialiasing, true);
     for (const ArrowHead& ah : arrows_) {
       if (is_hi_bucket(ah.bucket) != highlighted_only) continue;
       const CanvasSignalState* signal = canvas_model_.FindSignal(ah.conn_id);
       if (signal && signal->type == SignalType::kPhysical) {
         continue;
-      }
-      switch (ah.bucket) {
-        case 0: {
-          const QColor src_fg =
-              SourceBlockFgColor(canvas_model_, all_conns, ah.conn_id);
-          painter->setBrush(src_fg.isValid() ? src_fg : QColor(0, 0, 0));
-          break;
-        }
-        case 1:
-          painter->setBrush(highlight_fallback_ ? QColor(230, 126, 34)
-                                                : QColor(0, 0, 0));
-          break;
-        case 2:
-        case 3:
-          painter->setBrush(TokenColor(theme_config_.reference));
-          break;
-        case 6:
-          painter->setBrush(QColor(115, 134, 158));
-          break;
-        default:
-          painter->setBrush(TokenColor(theme_config_.dangling_signal));
-          break;
       }
       const double tx = ah.x - ah.dx * tip_inset;
       const double ty = ah.y - ah.dy * tip_inset;
@@ -128,6 +258,19 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
           QPointF(bx + px, by + py),
           QPointF(bx - px, by - py),
       };
+      if (phase == ArrowPass::kHighlightHalo) {
+        const double halo_w = canvas::render::ComputeSelectedArrowHaloWidthPx(
+            zoom_, ah.is_reference);
+        QPen halo_pen(sel_color, halo_w, Qt::SolidLine, Qt::SquareCap,
+                      Qt::MiterJoin);
+        halo_pen.setMiterLimit(6.0);
+        halo_pen.setCosmetic(true);
+        painter->setPen(halo_pen);
+        painter->setBrush(Qt::NoBrush);
+      } else {
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(resolve_core_color(ah));
+      }
       painter->drawPolygon(tri, 3);
     }
   };
@@ -171,18 +314,97 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   draw_hops(1, display_pen);
   draw_hops(4, warn_pen);
 
-  // Compiled signal styles, physical domain wires, signal names & micro-badges.
-  if (!st.low_detail) {
+  struct DeferredCustomWire {
+    localroute::Id cid = 0;
+    std::vector<localroute::Point> points;
+    bool is_ref_trunk = false;
+    bool has_arrow = false;
+    CanvasSignalState state;
+    QColor orig_col;
+  };
+  std::vector<DeferredCustomWire> deferred_selected_custom;
+
+  auto draw_custom_wire_pass =
+      [&](const std::vector<localroute::Point>& points, bool selected,
+          bool is_ref_trunk, bool has_arrow, const CanvasSignalState& state,
+          const QColor& orig_col, bool halo_pass_only, bool core_pass_only) {
+    QColor color = orig_col;
+    Qt::PenStyle style = Qt::SolidLine;
+    double width = theme_config_.scalar_wire_world_px;
+    switch (state.type) {
+      case SignalType::kScalar:
+        break;
+      case SignalType::kWide:
+        width = wide_lines_preview_enabled_
+                    ? std::clamp(theme_config_.wide_wire_world_px *
+                                     std::sqrt(std::max(zoom_, 0.25)),
+                                 theme_config_.wide_wire_floor_px, 5.0)
+                    : theme_config_.scalar_wire_world_px;
+        break;
+      case SignalType::kControl:
+        style = Qt::DashDotLine;
+        width = theme_config_.control_wire_world_px;
+        break;
+      case SignalType::kVariableSize:
+        style = Qt::DashLine;
+        width = theme_config_.wide_wire_world_px;
+        break;
+      case SignalType::kVirtualBus:
+      case SignalType::kNonvirtualBus:
+      case SignalType::kArrayBus:
+        break;
+      case SignalType::kPhysical:
+        color = DomainColor(state.domain, physical_domains_color_enabled_,
+                            theme_config_);
+        width = 1.6;
+        break;
+    }
     auto snap_ortho_pt = [&](localroute::Point p) {
       if (!st.crisp_1px) return p;
       return localroute::Point{CrispCoord(p.x), CrispCoord(p.y)};
     };
     auto append_offset_route = [&](QVector<QLineF>* lines,
-                                   const std::vector<localroute::Point>& points,
-                                   double offset) {
-      for (std::size_t i = 1; i < points.size(); ++i) {
-        localroute::Point a = snap_ortho_pt(points[i - 1]);
-        localroute::Point b = snap_ortho_pt(points[i]);
+                                   const std::vector<localroute::Point>& pts,
+                                   double offset,
+                                   std::vector<std::uint8_t>* out_fc = nullptr,
+                                   bool trim_end = false) {
+      std::size_t last_j = pts.size();
+      double last_len = 0.0;
+      double last_ux = 1.0;
+      double last_uy = 0.0;
+      if (trim_end && pts.size() >= 2) {
+        for (std::size_t k = pts.size() - 1; k > 0; --k) {
+          const double dx = pts.back().x - pts[k - 1].x;
+          const double dy = pts.back().y - pts[k - 1].y;
+          const double len = std::hypot(dx, dy);
+          if (len > 1e-6) {
+            last_j = k;
+            last_len = len;
+            last_ux = dx / len;
+            last_uy = dy / len;
+            break;
+          }
+        }
+      }
+      const bool do_trim = trim_end && last_j < pts.size();
+      for (std::size_t i = 1; i < pts.size(); ++i) {
+        if (do_trim && i > last_j) break;
+        localroute::Point a = snap_ortho_pt(pts[i - 1]);
+        localroute::Point b_raw = pts[i];
+        std::uint8_t seg_fc = 0;
+        if (do_trim && i == last_j) {
+          if (last_len <= st.arrow_len + 1e-6) continue;
+          b_raw = {pts.back().x - last_ux * st.arrow_len,
+                   pts.back().y - last_uy * st.arrow_len};
+          if (std::abs(a.y - b_raw.y) <= 1e-6) {
+            seg_fc = (last_ux > 0.0) ? 2 : 1;
+          } else if (std::abs(a.x - b_raw.x) <= 1e-6) {
+            seg_fc = (last_uy > 0.0) ? 2 : 1;
+          } else {
+            seg_fc = 2;
+          }
+        }
+        localroute::Point b = snap_ortho_pt(b_raw);
         if (std::abs(a.y - b.y) <= 1e-6) {
           a.y += offset;
           b.y += offset;
@@ -192,19 +414,192 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         }
         if (std::abs(a.x - b.x) <= 1e-6) {
           if (a.x < vp.l || a.x > vp.r) continue;
-          const double y0 = std::clamp(std::min(a.y, b.y), vp.t, vp.b);
-          const double y1 = std::clamp(std::max(a.y, b.y), vp.t, vp.b);
-          if (y0 < y1) lines->append(QLineF(a.x, y0, a.x, y1));
+          const double min_y = std::min(a.y, b.y);
+          const double max_y = std::max(a.y, b.y);
+          const double y0 = std::clamp(min_y, vp.t, vp.b);
+          const double y1 = std::clamp(max_y, vp.t, vp.b);
+          if (y0 < y1) {
+            lines->append(QLineF(a.x, y0, a.x, y1));
+            if (out_fc) {
+              std::uint8_t fc = 0;
+              if ((seg_fc & 1) && std::abs(y0 - min_y) <= 1e-6) fc |= 1;
+              if ((seg_fc & 2) && std::abs(y1 - max_y) <= 1e-6) fc |= 2;
+              out_fc->push_back(fc);
+            }
+          }
         } else if (std::abs(a.y - b.y) <= 1e-6) {
           if (a.y < vp.t || a.y > vp.b) continue;
-          const double x0 = std::clamp(std::min(a.x, b.x), vp.l, vp.r);
-          const double x1 = std::clamp(std::max(a.x, b.x), vp.l, vp.r);
-          if (x0 < x1) lines->append(QLineF(x0, a.y, x1, a.y));
+          const double min_x = std::min(a.x, b.x);
+          const double max_x = std::max(a.x, b.x);
+          const double x0 = std::clamp(min_x, vp.l, vp.r);
+          const double x1 = std::clamp(max_x, vp.l, vp.r);
+          if (x0 < x1) {
+            lines->append(QLineF(x0, a.y, x1, a.y));
+            if (out_fc) {
+              std::uint8_t fc = 0;
+              if ((seg_fc & 1) && std::abs(x0 - min_x) <= 1e-6) fc |= 1;
+              if ((seg_fc & 2) && std::abs(x1 - max_x) <= 1e-6) fc |= 2;
+              out_fc->push_back(fc);
+            }
+          }
         } else if (localroute::Box(a, b).Intersects(vp)) {
           lines->append(QLineF(a.x, a.y, b.x, b.y));
+          if (out_fc) out_fc->push_back(seg_fc);
         }
       }
     };
+    auto draw_custom_geometry = [&](const QPen& base_pen, bool halo_override) {
+      QVector<QLineF> signal_lines;
+      signal_lines.reserve(static_cast<int>(points.size()));
+      if (halo_override) {
+        if (has_arrow && points.size() >= 2) {
+          std::vector<localroute::Point> trimmed_pts = points;
+          std::size_t last_j = trimmed_pts.size();
+          double last_len = 0.0;
+          double last_ux = 1.0;
+          double last_uy = 0.0;
+          for (std::size_t k = trimmed_pts.size() - 1; k > 0; --k) {
+            const double dx = trimmed_pts.back().x - trimmed_pts[k - 1].x;
+            const double dy = trimmed_pts.back().y - trimmed_pts[k - 1].y;
+            const double len = std::hypot(dx, dy);
+            if (len > 1e-6) {
+              last_j = k;
+              last_len = len;
+              last_ux = dx / len;
+              last_uy = dy / len;
+              break;
+            }
+          }
+          if (last_j < trimmed_pts.size()) {
+            if (last_len <= st.arrow_len + 1e-6) {
+              trimmed_pts.resize(last_j);
+            } else {
+              trimmed_pts.resize(last_j + 1);
+              trimmed_pts.back() = {
+                  points.back().x - last_ux * st.arrow_len,
+                  points.back().y - last_uy * st.arrow_len};
+            }
+          }
+          if (trimmed_pts.size() >= 2) {
+            QPainterPath hp;
+            hp.moveTo(trimmed_pts.front().x, trimmed_pts.front().y);
+            for (std::size_t i = 1; i < trimmed_pts.size(); ++i) {
+              hp.lineTo(trimmed_pts[i].x, trimmed_pts[i].y);
+            }
+            QPen path_pen = base_pen;
+            path_pen.setCapStyle(Qt::FlatCap);
+            painter->setPen(path_pen);
+            painter->setBrush(Qt::NoBrush);
+            painter->drawPath(hp);
+          }
+          return;
+        }
+        painter->setPen(base_pen);
+        append_offset_route(&signal_lines, points, 0.0);
+        painter->drawLines(signal_lines);
+        return;
+      }
+      if (state.type == SignalType::kVirtualBus) {
+        const double offset = theme_config_.virtual_bus_offset_px * inv_zoom;
+        append_offset_route(&signal_lines, points, -offset);
+        painter->setPen(base_pen);
+        painter->drawLines(signal_lines);
+        signal_lines.clear();
+        append_offset_route(&signal_lines, points, 0.0);
+        QPen mid_dash(color, width, Qt::DashLine);
+        mid_dash.setCosmetic(true);
+        painter->setPen(mid_dash);
+        painter->drawLines(signal_lines);
+        signal_lines.clear();
+        append_offset_route(&signal_lines, points, offset);
+        painter->setPen(base_pen);
+        painter->drawLines(signal_lines);
+      } else if (state.type == SignalType::kNonvirtualBus) {
+        const double offset = 1.2 * inv_zoom;
+        QPen rail_pen(color, 1.3);
+        rail_pen.setCapStyle(Qt::FlatCap);
+        rail_pen.setCosmetic(true);
+        painter->setPen(rail_pen);
+        append_offset_route(&signal_lines, points, -offset);
+        painter->drawLines(signal_lines);
+        signal_lines.clear();
+        append_offset_route(&signal_lines, points, offset);
+        painter->drawLines(signal_lines);
+      } else if (state.type == SignalType::kArrayBus) {
+        const double offset = theme_config_.array_bus_offset_px * inv_zoom;
+        painter->setPen(base_pen);
+        append_offset_route(&signal_lines, points, -offset);
+        painter->drawLines(signal_lines);
+        signal_lines.clear();
+        append_offset_route(&signal_lines, points, offset);
+        painter->drawLines(signal_lines);
+      } else {
+        painter->setPen(base_pen);
+        append_offset_route(&signal_lines, points, 0.0);
+        painter->drawLines(signal_lines);
+      }
+    };
+    const int cust_halo_w =
+        canvas::render::ComputeSelectedWireHaloWidthPx(zoom_, is_ref_trunk);
+    if (selected && state.type == SignalType::kScalar &&
+        !state.is_diagonal_manual && style == Qt::SolidLine) {
+      QVector<QLineF> signal_lines;
+      signal_lines.reserve(static_cast<int>(points.size()));
+      std::vector<std::uint8_t> seg_fc;
+      seg_fc.reserve(points.size());
+      append_offset_route(&signal_lines, points, 0.0, &seg_fc, has_arrow);
+      if (halo_pass_only) {
+        draw_crisp_ortho_segs(signal_lines, sel_color, cust_halo_w, true,
+                              &seg_fc);
+      }
+      if (core_pass_only) {
+        draw_crisp_ortho_segs(signal_lines, color, 1, false);
+      }
+    } else {
+      if (selected && halo_pass_only) {
+        QPen halo_pen(sel_color, static_cast<double>(cust_halo_w),
+                      Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
+        halo_pen.setCosmetic(true);
+        painter->setRenderHint(QPainter::Antialiasing,
+                               state.is_diagonal_manual);
+        draw_custom_geometry(halo_pen, true);
+      }
+      if (core_pass_only) {
+        QPen core_pen(color, width, style);
+        core_pen.setCapStyle(Qt::FlatCap);
+        core_pen.setJoinStyle(Qt::MiterJoin);
+        core_pen.setCosmetic(true);
+        painter->setRenderHint(QPainter::Antialiasing,
+                               state.is_diagonal_manual);
+        draw_custom_geometry(core_pen, false);
+      }
+    }
+  };
+
+  // Compiled signal styles, physical domain wires, signal names & micro-badges.
+  if (!st.low_detail) {
+    for (const auto& trunk_entry : st.branch_parent_overlay_trunks) {
+      const localroute::Id cid = trunk_entry.first;
+      const auto& trunk_pts = trunk_entry.second;
+      if (trunk_pts.size() < 2) continue;
+      const auto route_it = routes.find(cid);
+      if (route_it == routes.end() ||
+          route_it->second.status != localroute::Status::kValid) {
+        continue;
+      }
+      const QColor src_fg = SourceBlockFgColor(canvas_model_, all_conns, cid);
+      const QColor default_col =
+          src_fg.isValid() ? src_fg : TokenColor(theme_config_.block_border);
+      const QColor orig_col =
+          bp_highlight_conn_id_ == cid
+              ? TokenColor(theme_config_.associated_element)
+              : default_col;
+      const CanvasSignalState state = ResolveRenderSignal(
+          canvas_model_, cid, compilation_visual_preview_enabled_);
+      deferred_selected_custom.push_back(
+          {cid, trunk_pts, /*is_ref_trunk=*/true, /*has_arrow=*/false, state,
+           orig_col});
+    }
 
     for (localroute::Id cid : st.visible_overlay_conns) {
       const auto route_it = routes.find(cid);
@@ -227,104 +622,38 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
           compilation_visual_preview_enabled_);
       const QColor default_col =
           src_fg.isValid() ? src_fg : TokenColor(theme_config_.block_border);
-      const QColor base_col =
-          selected ? TokenColor(theme_config_.reference)
-                   : (bp_highlight_conn_id_ == cid
-                          ? TokenColor(theme_config_.associated_element)
-                          : default_col);
+      const QColor orig_col =
+          bp_highlight_conn_id_ == cid
+              ? TokenColor(theme_config_.associated_element)
+              : default_col;
+      const QColor label_col = selected ? sel_color : orig_col;
 
       if (custom_style && route_it->second.status == localroute::Status::kValid) {
-        QColor color = base_col;
-        Qt::PenStyle style = Qt::SolidLine;
-        double width = theme_config_.scalar_wire_world_px;
-        switch (state.type) {
-          case SignalType::kScalar:
-            break;
-          case SignalType::kWide:
-            width = wide_lines_preview_enabled_
-                        ? std::max(theme_config_.wide_wire_floor_px,
-                                   theme_config_.wide_wire_world_px * zoom_)
-                        : theme_config_.scalar_wire_world_px;
-            break;
-          case SignalType::kControl:
-            style = Qt::DashDotLine;
-            width = theme_config_.control_wire_world_px;
-            break;
-          case SignalType::kVariableSize:
-            style = Qt::DashLine;
-            width = theme_config_.wide_wire_world_px;
-            break;
-          case SignalType::kVirtualBus:
-          case SignalType::kNonvirtualBus:
-          case SignalType::kArrayBus:
-            break;
-          case SignalType::kPhysical:
-            color = selected
-                        ? TokenColor(theme_config_.reference)
-                        : DomainColor(state.domain,
-                                      physical_domains_color_enabled_,
-                                      theme_config_);
-            width = 1.6;
-            break;
-        }
-        const double draw_w =
-            (state.type == SignalType::kVirtualBus ||
-             state.type == SignalType::kNonvirtualBus ||
-             state.type == SignalType::kArrayBus)
-                ? (selected ? 1.3 : width)
-                : (selected ? 2.2 : width);
-        QPen signal_pen(color, draw_w, style);
-        signal_pen.setCapStyle(Qt::FlatCap);
-        signal_pen.setJoinStyle(Qt::MiterJoin);
-        signal_pen.setCosmetic(true);
-        painter->setRenderHint(QPainter::Antialiasing,
-                               state.is_diagonal_manual);
-        painter->setPen(signal_pen);
-
-        QVector<QLineF> signal_lines;
+        const auto tail_it = selected
+                                 ? st.branch_tail_overlay_routes.find(cid)
+                                 : st.branch_tail_overlay_routes.end();
         const auto trim_it = selected ? st.trimmed_hi_routes.find(cid)
                                       : st.trimmed_hi_routes.end();
+        const bool is_split_tail =
+            selected && tail_it != st.branch_tail_overlay_routes.end() &&
+            tail_it->second.size() >= 2;
         const auto& points =
-            (selected && trim_it != st.trimmed_hi_routes.end() &&
-             trim_it->second.size() >= 2)
-                ? trim_it->second
-                : route_it->second.points;
-        signal_lines.reserve(static_cast<int>(points.size()));
-        if (state.type == SignalType::kVirtualBus) {
-          const double offset = theme_config_.virtual_bus_offset_px * inv_zoom;
-          append_offset_route(&signal_lines, points, -offset);
-          painter->drawLines(signal_lines);
-          signal_lines.clear();
-          append_offset_route(&signal_lines, points, 0.0);
-          QPen mid_dash(color, draw_w, Qt::DashLine);
-          mid_dash.setCosmetic(true);
-          painter->setPen(mid_dash);
-          painter->drawLines(signal_lines);
-          signal_lines.clear();
-          append_offset_route(&signal_lines, points, offset);
-          painter->setPen(signal_pen);
-          painter->drawLines(signal_lines);
-        } else if (state.type == SignalType::kNonvirtualBus) {
-          const double offset = 1.2 * inv_zoom;
-          QPen rail_pen(color, selected ? 1.5 : 1.3);
-          rail_pen.setCapStyle(Qt::FlatCap);
-          rail_pen.setCosmetic(true);
-          painter->setPen(rail_pen);
-          append_offset_route(&signal_lines, points, -offset);
-          painter->drawLines(signal_lines);
-          signal_lines.clear();
-          append_offset_route(&signal_lines, points, offset);
-          painter->drawLines(signal_lines);
-        } else if (state.type == SignalType::kArrayBus) {
-          const double offset = theme_config_.array_bus_offset_px * inv_zoom;
-          append_offset_route(&signal_lines, points, -offset);
-          painter->drawLines(signal_lines);
-          signal_lines.clear();
-          append_offset_route(&signal_lines, points, offset);
-          painter->drawLines(signal_lines);
+            is_split_tail
+                ? tail_it->second
+                : ((selected && trim_it != st.trimmed_hi_routes.end() &&
+                    trim_it->second.size() >= 2)
+                       ? trim_it->second
+                       : route_it->second.points);
+        const bool is_ref_trunk =
+            is_split_tail ? false : IsReferenceConnEnhanced(cid);
+        const bool has_arrow =
+            st.draw_arrows && state.type != SignalType::kPhysical;
+        if (selected) {
+          deferred_selected_custom.push_back(
+              {cid, points, is_ref_trunk, has_arrow, state, orig_col});
         } else {
-          append_offset_route(&signal_lines, points, 0.0);
-          painter->drawLines(signal_lines);
+          draw_custom_wire_pass(points, /*selected=*/false, is_ref_trunk,
+                                has_arrow, state, orig_col, false, true);
         }
       }
 
@@ -429,7 +758,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
           zoom_ * 10.0 >= theme_config_.text_lod_screen_px) {
         QFont lf(QStringLiteral("Arial"), 9);
         painter->setFont(lf);
-        painter->setPen(base_col);
+        painter->setPen(label_col);
         const QPointF lbl_pos(mid.x + state.label_dx * inv_zoom,
                               mid.y + state.label_dy * inv_zoom);
         painter->drawText(lbl_pos, QString::fromUtf8(state.name.c_str()));
@@ -476,7 +805,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     }
   }
 
-  draw_arrows_filtered(false);
+  draw_arrows_phase(ArrowPass::kNormalFill);
   if (st.draw_solder && !st.normal_solder_joints.empty()) {
     painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setPen(Qt::NoPen);
@@ -488,26 +817,31 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     }
   }
 
-  painter->setRenderHint(QPainter::Antialiasing, st.high_detail);
+  // Two-pass highlighted signal rendering:
+  // Pass 1: ALL outer blue halos (wires + custom wires + arrowheads + solder).
+  // Pass 2: ALL inner cores & arrowhead fills on top so cores enter cleanly.
+  painter->setRenderHint(QPainter::Antialiasing, false);
   if (st.draw_crossings &&
       (!gap_fades_[2].empty() || !gap_fades_[3].empty() ||
-       !gap_fades_[5].empty())) {
+       !gap_fades_[5].empty() || !gap_fades_[6].empty() ||
+       !gap_fades_[7].empty() || !gap_fades_[8].empty())) {
     DrawBucketGapFades(painter, 2, hi_valid_pen, st.total_gap_fades);
     DrawBucketGapFades(painter, 3, hi_display_pen, st.total_gap_fades);
     DrawBucketGapFades(painter, 5, hi_warn_pen, st.total_gap_fades);
+    DrawBucketGapFades(painter, 6, ref_hi_valid_pen, st.total_gap_fades);
+    DrawBucketGapFades(painter, 7, ref_hi_display_pen, st.total_gap_fades);
+    DrawBucketGapFades(painter, 8, ref_hi_warn_pen, st.total_gap_fades);
   }
-  if (!render_hi_valid_segs_.isEmpty()) {
-    painter->setPen(hi_valid_pen);
-    painter->drawLines(render_hi_valid_segs_);
-  }
+  draw_crisp_ortho_segs(render_hi_valid_segs_, sel_color, hi_halo_w, true,
+                        &render_seg_flat_caps_[2]);
   if (!render_hi_pending_segs_.isEmpty()) {
     painter->setPen(hi_pending_pen);
     painter->drawLines(render_hi_pending_segs_);
   }
-  if (!render_hi_display_segs_.isEmpty()) {
-    painter->setPen(hi_display_pen);
-    painter->drawLines(render_hi_display_segs_);
-  }
+  draw_crisp_ortho_segs(
+      render_hi_display_segs_,
+      highlight_fallback_ ? QColor(230, 126, 34) : sel_color, hi_halo_w, true,
+      &render_seg_flat_caps_[3]);
   if (!render_hi_warn_segs_.isEmpty()) {
     painter->setPen(hi_warn_pen);
     painter->drawLines(render_hi_warn_segs_);
@@ -515,15 +849,102 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   draw_hops(2, hi_valid_pen);
   draw_hops(3, hi_display_pen);
   draw_hops(5, hi_warn_pen);
-  draw_arrows_filtered(true);
+
+  draw_crisp_ortho_segs(render_ref_hi_valid_segs_, sel_color, ref_hi_halo_w,
+                        true, &render_seg_flat_caps_[6]);
+  if (!render_ref_hi_pending_segs_.isEmpty()) {
+    painter->setPen(ref_hi_pending_pen);
+    painter->drawLines(render_ref_hi_pending_segs_);
+  }
+  draw_crisp_ortho_segs(
+      render_ref_hi_display_segs_,
+      highlight_fallback_ ? QColor(230, 126, 34) : sel_color, ref_hi_halo_w,
+      true, &render_seg_flat_caps_[7]);
+  if (!render_ref_hi_warn_segs_.isEmpty()) {
+    painter->setPen(ref_hi_warn_pen);
+    painter->drawLines(render_ref_hi_warn_segs_);
+  }
+  draw_hops(6, ref_hi_valid_pen);
+  draw_hops(7, ref_hi_display_pen);
+  draw_hops(8, ref_hi_warn_pen);
+
+  for (const DeferredCustomWire& cw : deferred_selected_custom) {
+    draw_custom_wire_pass(cw.points, /*selected=*/true, cw.is_ref_trunk,
+                          cw.has_arrow, cw.state, cw.orig_col, true, false);
+  }
+  draw_arrows_phase(ArrowPass::kHighlightHalo);
+
+  const double hi_dot_r =
+      zoom_ < 0.5 ? 2.0 * inv_zoom : 3.0 / std::clamp(zoom_, 0.4, 1.5);
+  const double hi_halo_r = hi_dot_r + 1.5 * inv_zoom;
   if (st.draw_solder && !st.hi_solder_joints.empty()) {
     painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setPen(Qt::NoPen);
-    painter->setBrush(TokenColor(theme_config_.reference));
-    const double dot_r =
-        zoom_ < 0.5 ? 2.0 * inv_zoom : 3.2 / std::clamp(zoom_, 0.4, 1.5);
+    painter->setBrush(sel_color);
     for (const localroute::Point pt : st.hi_solder_joints) {
-      painter->drawEllipse(QPointF(pt.x, pt.y), dot_r, dot_r);
+      painter->drawEllipse(QPointF(pt.x, pt.y), hi_halo_r, hi_halo_r);
+    }
+  }
+
+  // Pass 2: pixel-aligned pure 1.0px cores centered inside all highlighted halos.
+  painter->setRenderHint(QPainter::Antialiasing, false);
+  if (st.draw_crossings &&
+      (!gap_fades_[2].empty() || !gap_fades_[3].empty() ||
+       !gap_fades_[5].empty() || !gap_fades_[6].empty() ||
+       !gap_fades_[7].empty() || !gap_fades_[8].empty())) {
+    DrawBucketGapFades(painter, 2, valid_pen, st.total_gap_fades);
+    DrawBucketGapFades(painter, 3, display_pen, st.total_gap_fades);
+    DrawBucketGapFades(painter, 5, warn_pen, st.total_gap_fades);
+    DrawBucketGapFades(painter, 6, valid_pen, st.total_gap_fades);
+    DrawBucketGapFades(painter, 7, display_pen, st.total_gap_fades);
+    DrawBucketGapFades(painter, 8, warn_pen, st.total_gap_fades);
+  }
+  const QColor core_black = TokenColor(theme_config_.block_border);
+  draw_crisp_ortho_segs(render_hi_valid_segs_, core_black, 1, false);
+  if (!render_hi_pending_segs_.isEmpty()) {
+    painter->setPen(pending_pen);
+    painter->drawLines(render_hi_pending_segs_);
+  }
+  draw_crisp_ortho_segs(
+      render_hi_display_segs_,
+      highlight_fallback_ ? QColor(230, 126, 34) : core_black,
+      highlight_fallback_ ? 2 : 1, false);
+  if (!render_hi_warn_segs_.isEmpty()) {
+    painter->setPen(warn_pen);
+    painter->drawLines(render_hi_warn_segs_);
+  }
+  draw_crisp_ortho_segs(render_ref_hi_valid_segs_, core_black, 1, false);
+  if (!render_ref_hi_pending_segs_.isEmpty()) {
+    painter->setPen(pending_pen);
+    painter->drawLines(render_ref_hi_pending_segs_);
+  }
+  draw_crisp_ortho_segs(
+      render_ref_hi_display_segs_,
+      highlight_fallback_ ? QColor(230, 126, 34) : core_black,
+      highlight_fallback_ ? 2 : 1, false);
+  if (!render_ref_hi_warn_segs_.isEmpty()) {
+    painter->setPen(warn_pen);
+    painter->drawLines(render_ref_hi_warn_segs_);
+  }
+  draw_hops(2, valid_pen);
+  draw_hops(3, display_pen);
+  draw_hops(5, warn_pen);
+  draw_hops(6, valid_pen);
+  draw_hops(7, display_pen);
+  draw_hops(8, warn_pen);
+
+  for (const DeferredCustomWire& cw : deferred_selected_custom) {
+    draw_custom_wire_pass(cw.points, /*selected=*/true, cw.is_ref_trunk,
+                          cw.has_arrow, cw.state, cw.orig_col, false, true);
+  }
+  draw_arrows_phase(ArrowPass::kHighlightCore);
+
+  if (st.draw_solder && !st.hi_solder_joints.empty()) {
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(TokenColor(theme_config_.block_border));
+    for (const localroute::Point pt : st.hi_solder_joints) {
+      painter->drawEllipse(QPointF(pt.x, pt.y), hi_dot_r, hi_dot_r);
     }
   }
   visible_conn_count_ = st.drawn_conns;

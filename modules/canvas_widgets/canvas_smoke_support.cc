@@ -100,20 +100,14 @@ double CanvasWidget::StepSmokeRedo(bool* ok_out) {
 
 void CanvasWidget::StepSmokeSelectBlocks(
     const std::vector<localroute::Id>& ids) {
-  selected_blocks_.clear();
-  highlighted_conns_.clear();
-  selected_dangling_ids_.clear();
-  selected_area_ids_.clear();
-  selected_area_id_ = 0;
-  selected_annotations_.clear();
-  has_last_signal_click_ = false;
-  last_signal_click_conn_id_ = 0;
-  reference_block_id_ = 0;
+  ClearAllSelectionSets();
   const auto& view = ActiveView();
   for (localroute::Id id : ids) {
     if (view.all_blocks().count(id)) {
       selected_blocks_.insert(id);
-      if (reference_block_id_ == 0) reference_block_id_ = id;
+      if (reference_kind_ == ReferenceSelectionKind::kNone) {
+        SetReferenceBlock(id);
+      }
     }
   }
   UpdateViewportPriority();
@@ -124,25 +118,31 @@ void CanvasWidget::StepSmokeSelectBlocks(
 
 void CanvasWidget::StepSmokeSelectConns(
     const std::vector<localroute::Id>& ids) {
-  selected_blocks_.clear();
-  highlighted_conns_.clear();
-  selected_dangling_ids_.clear();
-  selected_area_ids_.clear();
-  selected_area_id_ = 0;
-  selected_annotations_.clear();
-  has_last_signal_click_ = false;
-  last_signal_click_conn_id_ = 0;
-  reference_block_id_ = 0;
+  ClearAllSelectionSets();
   const auto& view = ActiveView();
   for (localroute::Id id : ids) {
     if (view.all_conns().count(id)) {
       highlighted_conns_.insert(id);
+      if (reference_kind_ == ReferenceSelectionKind::kNone) {
+        SetReferenceConn(id);
+      }
     }
   }
   UpdateViewportPriority();
   SyncActionBarOverlay();
   update();
   emit SelectionChanged();
+}
+
+void CanvasWidget::StepSmokeSetZoomKeepingCenter(double target_zoom) {
+  pending_initial_center_ = false;
+  CancelCameraAnimation();
+  const double clamped = std::clamp(target_zoom,
+                                    interaction_config_.minimum_zoom,
+                                    interaction_config_.maximum_zoom);
+  const QPointF anchor(width() * 0.5, height() * 0.5);
+  const double safe_cur = std::max(zoom_, 1e-6);
+  ZoomAt(anchor, clamped / safe_cur);
 }
 
 void CanvasWidget::StepSmokeMousePress(QPointF world_pos,

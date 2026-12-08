@@ -3,6 +3,7 @@
 
 #include <QFont>
 #include <QString>
+#include <array>
 #include <functional>
 #include <utility>
 
@@ -10,6 +11,40 @@
 #include "canvas/render/render_pass.h"
 
 namespace canvas::render {
+
+/// Creates a proportional sans-serif canvas font with Qt::PreferNoHinting
+/// and kerning enabled for uniform glyph advance across continuous zooms.
+QFont MakeCanvasFont(const QString& family, double point_size_f,
+                     int weight = QFont::Normal);
+
+/// Computes smooth continuous cosmetic border width in screen px across all
+/// zoom factors (clamped to [1.0, 2.0] px, never jumping discretely).
+double ComputeBlockBorderScreenWidthPx(double zoom, double base_px = 1.0);
+
+/// Computes odd-integer screen-space highlight halo width in [5, 9] px for
+/// selected signal wires so a 1 px pure-black core always stays centered.
+int ComputeSelectedWireHaloWidthPx(double zoom, bool is_reference);
+
+/// Computes zoom-responsive cosmetic screen-space pen width for the outer
+/// selection halo stroked around a selected arrowhead polygon (visible outer
+/// margin is half the returned pen width, always >= wire side halo and
+/// scaling smoothly with zoom so zoomed-in arrowheads stay well-wrapped).
+double ComputeSelectedArrowHaloWidthPx(double zoom, bool is_reference);
+
+struct SoftShadowLayer {
+  double spread_px = 0.0;
+  int normal_alpha = 0;
+  int accent_alpha = 0;
+};
+
+/// 5 concentric screen-constant soft shadow spread rings around dx=2.0, dy=2.5 px.
+inline constexpr std::array<SoftShadowLayer, 5> kSoftShadowLayers = {{
+    {4.5, 4, 8},
+    {3.5, 6, 12},
+    {2.5, 8, 16},
+    {1.5, 10, 20},
+    {0.5, 12, 24},
+}};
 
 /// Formats block face main_parameter text, degrading to overflow_placeholder
 /// (such as "-K-" or "-C-") when available width is exceeded.

@@ -484,7 +484,13 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     return;
   }
 
-  if (drag_kind_ == DragKind::kRubberBand || drag_kind_ == DragKind::kZoomBox ||
+  if (drag_kind_ == DragKind::kRubberBand) {
+    drag_current_world_ = ScreenToWorld(pos);
+    UpdateRubberBandLiveSelection();
+    update();
+    return;
+  }
+  if (drag_kind_ == DragKind::kZoomBox ||
       drag_kind_ == DragKind::kCreateAreaBox) {
     drag_current_world_ = ScreenToWorld(pos);
     update();
@@ -523,6 +529,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       dup_cmd.kind = EditPayload::Kind::kAddItems;
 
       ClearAllSelectionSets();
+      localroute::Id first_dup_blk = 0;
       for (const auto& kv : drag_initial_rects_) {
         if (!view.all_blocks().count(kv.first)) continue;
         localroute::Block copy = view.block(kv.first);
@@ -530,6 +537,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         old_to_new.emplace(kv.first, copy.id);
         new_initial.emplace(copy.id, copy.rect);
         selected_blocks_.insert(copy.id);
+        if (first_dup_blk == 0) first_dup_blk = copy.id;
         dup_cmd.blocks.push_back(copy);
         if (const CanvasBlockState* old_visual =
                 canvas_model_.FindBlock(kv.first)) {
@@ -541,6 +549,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         }
         AddBlockIncremental(std::move(copy));
       }
+      if (first_dup_blk != 0) SetReferenceBlock(first_dup_blk);
       std::unordered_set<localroute::Id> seen_dup_conns;
       const auto& all_conns = view.all_conns();
       for (const auto& kv : drag_initial_rects_) {

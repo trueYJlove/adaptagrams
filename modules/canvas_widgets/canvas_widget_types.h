@@ -63,6 +63,7 @@ struct VisHSeg {
   localroute::Id sp = 0;
   std::uint64_t net_key = 0;
   int bucket = 0;
+  std::uint8_t flat_caps = 0;
 };
 
 struct VisVSeg {
@@ -73,6 +74,7 @@ struct VisVSeg {
   localroute::Id sp = 0;
   std::uint64_t net_key = 0;
   int bucket = 0;
+  std::uint8_t flat_caps = 0;
 };
 
 struct GapFadeCap {
@@ -91,6 +93,8 @@ struct ArrowHead {
   double dx = 0.0;
   double dy = 0.0;
   int bucket = 0;
+  bool is_reference = false;
+  double stub_len = 0.0;
 };
 
 struct PinHit {

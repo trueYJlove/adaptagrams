@@ -21,7 +21,7 @@ namespace canvas_render_internal {
 
 void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
                     const CanvasBlockState* visual, const ThemeConfig& theme,
-                    bool halo_stroke_only) {
+                    bool halo_stroke_only, bool shadow_only) {
   switch (shape) {
     case BlockShape::kPill: {
       const double rad = std::min(rect.height(), rect.width()) * 0.5;
@@ -81,15 +81,18 @@ void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
       break;
     case BlockShape::kModelReference: {
       painter->drawRect(rect);
-      const QRectF inner = rect.adjusted(3.0, 3.0, -3.0, -3.0);
-      if (inner.width() > 6.0 && inner.height() > 6.0) {
-        painter->save();
-        QPen inner_pen(painter->pen().color(),
-                       std::max(0.7, painter->pen().widthF() * 0.75));
-        painter->setPen(inner_pen);
-        painter->setBrush(Qt::NoBrush);
-        painter->drawRect(inner);
-        painter->restore();
+      if (!shadow_only) {
+        const QRectF inner = rect.adjusted(3.0, 3.0, -3.0, -3.0);
+        if (inner.width() > 6.0 && inner.height() > 6.0) {
+          painter->save();
+          QPen inner_pen(painter->pen().color(),
+                         std::max(0.7, painter->pen().widthF() * 0.75));
+          inner_pen.setCosmetic(painter->pen().isCosmetic());
+          painter->setPen(inner_pen);
+          painter->setBrush(Qt::NoBrush);
+          painter->drawRect(inner);
+          painter->restore();
+        }
       }
       break;
     }
@@ -97,18 +100,20 @@ void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
     case BlockShape::kOutBusElement: {
       const double rad = visual && visual->bus_compact_notation ? 6.0 : 2.0;
       painter->drawRoundedRect(rect, rad, rad);
-      const QColor tab_color = visual ? TokenColor(visual->bus_port_color)
-                                      : TokenColor(theme.reference);
-      const double tab_w = 6.0;
-      const QRectF tab =
-          shape == BlockShape::kInBusElement
-              ? QRectF(rect.left(), rect.top(), tab_w, rect.height())
-              : QRectF(rect.right() - tab_w, rect.top(), tab_w, rect.height());
-      painter->save();
-      painter->setPen(Qt::NoPen);
-      painter->setBrush(tab_color);
-      painter->drawRect(tab);
-      painter->restore();
+      if (!shadow_only) {
+        const QColor tab_color = visual ? TokenColor(visual->bus_port_color)
+                                        : TokenColor(theme.reference);
+        const double tab_w = 6.0;
+        const QRectF tab =
+            shape == BlockShape::kInBusElement
+                ? QRectF(rect.left(), rect.top(), tab_w, rect.height())
+                : QRectF(rect.right() - tab_w, rect.top(), tab_w, rect.height());
+        painter->save();
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(tab_color);
+        painter->drawRect(tab);
+        painter->restore();
+      }
       break;
     }
     case BlockShape::kSubsystem:
@@ -124,21 +129,23 @@ void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
 void DrawOrientedBlockShape(QPainter* painter, BlockShape shape,
                             const QRectF& rect, const CanvasBlockState* visual,
                             bool crisp_1px, const ThemeConfig& theme,
-                            bool halo_stroke_only) {
+                            bool halo_stroke_only, bool shadow_only) {
   if (shape == BlockShape::kBusbar) {
-    DrawBlockShape(painter, shape, rect, visual, theme, halo_stroke_only);
+    DrawBlockShape(painter, shape, rect, visual, theme, halo_stroke_only,
+                   shadow_only);
     return;
   }
   const int turns = visual ? (visual->quarter_turns % 4 + 4) % 4 : 0;
   const bool flipped = visual && visual->flipped;
   if (turns == 0 && !flipped) {
     const QRectF target =
-        (crisp_1px && shape != BlockShape::kGainTriangle &&
+        (!shadow_only && crisp_1px && shape != BlockShape::kGainTriangle &&
          shape != BlockShape::kSumCircle && shape != BlockShape::kPill &&
          shape != BlockShape::kNarrowBar && shape != BlockShape::kBusbar)
             ? CrispRect(rect)
             : rect;
-    DrawBlockShape(painter, shape, target, visual, theme, halo_stroke_only);
+    DrawBlockShape(painter, shape, target, visual, theme, halo_stroke_only,
+                   shadow_only);
     return;
   }
   painter->save();
@@ -152,7 +159,7 @@ void DrawOrientedBlockShape(QPainter* painter, BlockShape shape,
   const double local_h = odd_turn ? rect.width() : rect.height();
   DrawBlockShape(painter, shape,
                  QRectF(-local_w * 0.5, -local_h * 0.5, local_w, local_h),
-                 visual, theme, halo_stroke_only);
+                 visual, theme, halo_stroke_only, shadow_only);
   painter->restore();
 }
 
@@ -384,7 +391,8 @@ void CanvasWidget::DrawTraceModeOverlay(QPainter* painter,
   if (!trace_state_.traced_blocks.empty()) {
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing, true);
-    const double bw = std::max(theme_config_.block_border_world_px, inv_zoom);
+    const double bw = canvas::render::ComputeBlockBorderScreenWidthPx(
+        zoom_, theme_config_.block_border_world_px);
     for (localroute::Id bid : trace_state_.traced_blocks) {
       const auto bit = blocks.find(bid);
       if (bit == blocks.end() || !bit->second.rect.Intersects(vp)) continue;
@@ -416,7 +424,10 @@ void CanvasWidget::DrawTraceModeOverlay(QPainter* painter,
         DrawOrientedBlockShape(painter, shape,
                                r.adjusted(-2.0, -2.0, 2.0, 2.0), visual, false,
                                theme_config_, true);
-        painter->setPen(QPen(TokenColor(theme_config_.block_border), bw));
+        QPen tr_border_pen(TokenColor(theme_config_.block_border), bw);
+        tr_border_pen.setCosmetic(true);
+        tr_border_pen.setJoinStyle(Qt::MiterJoin);
+        painter->setPen(tr_border_pen);
         painter->setBrush(visual && visual->fill_color != 0
                               ? QBrush(TokenColor(visual->fill_color))
                               : QBrush(TokenColor(theme_config_.block_fill)));
@@ -600,10 +611,12 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
   scene.simulation_visual_preview_enabled = simulation_visual_preview_enabled_;
 
   QPainter painter(this);
-  const bool use_backdrop = (drag_kind_ == DragKind::kRubberBand ||
-                             drag_kind_ == DragKind::kZoomBox ||
-                             drag_kind_ == DragKind::kCreateAreaBox) &&
-                            !async_timer_.isActive();
+  const bool use_backdrop =
+      (drag_kind_ == DragKind::kZoomBox ||
+       drag_kind_ == DragKind::kCreateAreaBox ||
+       (drag_kind_ == DragKind::kRubberBand &&
+        (visible_block_count_ + visible_conn_count_ > 512))) &&
+      !async_timer_.isActive();
   if (!use_backdrop) {
     if (backdrop_valid_) {
       rubber_band_backdrop_ = QPixmap();
@@ -641,6 +654,158 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
     painter.save();
     painter.translate(scene.camera.pan_x(), scene.camera.pan_y());
     painter.scale(scene.camera.zoom(), scene.camera.zoom());
+    if (drag_kind_ == DragKind::kRubberBand) {
+      // Live hit highlight overlay on large (>512) graphs without rebuilding the
+      // full backdrop each frame.
+      if (!highlighted_conns_.empty()) {
+        const auto& routes = view.all_routes();
+        const auto& all_conns = view.all_conns();
+        const QColor sel_col = canvas_render_internal::TokenColor(theme_config_.selection);
+        const QColor core_col =
+            canvas_render_internal::TokenColor(theme_config_.block_border);
+        const int hi_w =
+            canvas::render::ComputeSelectedWireHaloWidthPx(zoom_, false);
+        const int ref_hi_w =
+            canvas::render::ComputeSelectedWireHaloWidthPx(zoom_, true);
+        QPen halo_pen(sel_col, static_cast<double>(hi_w), Qt::SolidLine,
+                      Qt::FlatCap, Qt::MiterJoin);
+        halo_pen.setCosmetic(true);
+        QPen ref_halo_pen(sel_col, static_cast<double>(ref_hi_w), Qt::SolidLine,
+                          Qt::FlatCap, Qt::MiterJoin);
+        ref_halo_pen.setCosmetic(true);
+        QPen core_pen(core_col, theme_config_.scalar_wire_world_px,
+                      Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin);
+        core_pen.setCosmetic(true);
+
+        const bool draw_rb_arrows = zoom_ >= 0.35;
+        const double rb_arrow_len = std::max(
+            2.0, std::min(theme_config_.input_arrow_length_px,
+                          interaction_config_.minimum_destination_stub_world_px -
+                              2.0));
+        const double rb_arrow_hw = theme_config_.input_arrow_width_px * 0.5;
+        struct RbArrow {
+          QPolygonF tri;
+          QColor core_color;
+          bool is_ref = false;
+        };
+        std::vector<RbArrow> rb_arrows;
+
+        painter.setRenderHint(QPainter::Antialiasing, false);
+        for (localroute::Id cid : highlighted_conns_) {
+          const auto rit = routes.find(cid);
+          if (rit == routes.end() || rit->second.points.size() < 2) continue;
+          const auto& pts = rit->second.points;
+          const bool is_ref = IsReferenceConnEnhanced(cid);
+          const CanvasSignalState sig = canvas_render_internal::ResolveRenderSignal(
+              canvas_model_, cid, compilation_visual_preview_enabled_);
+          const bool has_arrow =
+              draw_rb_arrows && sig.type != SignalType::kPhysical;
+          std::vector<localroute::Point> halo_pts = pts;
+          if (has_arrow) {
+            std::size_t last_j = pts.size();
+            double last_len = 0.0;
+            double ux = 1.0;
+            double uy = 0.0;
+            for (std::size_t k = pts.size() - 1; k > 0; --k) {
+              const double dx = pts.back().x - pts[k - 1].x;
+              const double dy = pts.back().y - pts[k - 1].y;
+              const double len = std::hypot(dx, dy);
+              if (len > 1e-6) {
+                last_j = k;
+                last_len = len;
+                ux = dx / len;
+                uy = dy / len;
+                break;
+              }
+            }
+            if (last_j < pts.size()) {
+              const double nx = -uy;
+              const double ny = ux;
+              const QPointF tip(pts.back().x, pts.back().y);
+              const QPointF base(tip.x() - ux * rb_arrow_len,
+                                 tip.y() - uy * rb_arrow_len);
+              const QColor src_fg =
+                  canvas_render_internal::SourceBlockFgColor(
+                      canvas_model_, all_conns, cid);
+              rb_arrows.push_back(
+                  {QPolygonF({tip,
+                              QPointF(base.x() + nx * rb_arrow_hw,
+                                      base.y() + ny * rb_arrow_hw),
+                              QPointF(base.x() - nx * rb_arrow_hw,
+                                      base.y() - ny * rb_arrow_hw)}),
+                   src_fg.isValid() ? src_fg : core_col, is_ref});
+              if (last_len <= rb_arrow_len + 1e-6) {
+                halo_pts.resize(last_j);
+              } else {
+                halo_pts.resize(last_j + 1);
+                halo_pts.back() = {base.x(), base.y()};
+              }
+            }
+          }
+          if (halo_pts.size() >= 2) {
+            QPainterPath hp;
+            hp.moveTo(halo_pts.front().x, halo_pts.front().y);
+            for (std::size_t i = 1; i < halo_pts.size(); ++i) {
+              hp.lineTo(halo_pts[i].x, halo_pts[i].y);
+            }
+            painter.setPen(is_ref ? ref_halo_pen : halo_pen);
+            painter.setBrush(Qt::NoBrush);
+            painter.drawPath(hp);
+          }
+        }
+        if (!rb_arrows.empty()) {
+          painter.setRenderHint(QPainter::Antialiasing, true);
+          painter.setBrush(Qt::NoBrush);
+          for (const RbArrow& ah : rb_arrows) {
+            const double ah_w =
+                canvas::render::ComputeSelectedArrowHaloWidthPx(zoom_,
+                                                                ah.is_ref);
+            QPen ah_pen(sel_col, ah_w, Qt::SolidLine, Qt::SquareCap,
+                        Qt::MiterJoin);
+            ah_pen.setMiterLimit(6.0);
+            ah_pen.setCosmetic(true);
+            painter.setPen(ah_pen);
+            painter.drawPolygon(ah.tri);
+          }
+          painter.setRenderHint(QPainter::Antialiasing, false);
+        }
+        for (localroute::Id cid : highlighted_conns_) {
+          const auto rit = routes.find(cid);
+          if (rit == routes.end() || rit->second.points.size() < 2) continue;
+          QPolygonF poly;
+          poly.reserve(static_cast<int>(rit->second.points.size()));
+          for (const auto& pt : rit->second.points) {
+            poly << QPointF(pt.x, pt.y);
+          }
+          painter.setPen(core_pen);
+          painter.drawPolyline(poly);
+        }
+        if (!rb_arrows.empty()) {
+          painter.setRenderHint(QPainter::Antialiasing, true);
+          painter.setPen(Qt::NoPen);
+          for (const RbArrow& ah : rb_arrows) {
+            painter.setBrush(ah.core_color);
+            painter.drawPolygon(ah.tri);
+          }
+        }
+      }
+      if (!selected_annotations_.empty()) {
+        QPen ann_pen(canvas_render_internal::TokenColor(theme_config_.selection), 2.0);
+        ann_pen.setCosmetic(true);
+        painter.setPen(ann_pen);
+        painter.setBrush(Qt::NoBrush);
+        for (const CanvasAnnotation& a : canvas_model_.annotations()) {
+          if (selected_annotations_.count(a.id) == 0) continue;
+          const QRectF ar(a.rect.l, a.rect.t, a.rect.r - a.rect.l,
+                          a.rect.b - a.rect.t);
+          if (a.kind == CanvasAnnotationKind::kMarkup) {
+            painter.drawRoundedRect(ar, 3.0, 3.0);
+          } else {
+            painter.drawRect(ar);
+          }
+        }
+      }
+    }
     DrawLayer4Previews(&painter);
     painter.restore();
     DrawLayer5ScreenOverlays(&painter);

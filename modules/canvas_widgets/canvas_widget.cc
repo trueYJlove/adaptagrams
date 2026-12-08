@@ -470,7 +470,7 @@ void CanvasWidget::ClearTransientInteractionState() {
   hover_area_id_ = 0;
   hover_area_edge_ = -1;
   active_annotation_id_ = 0;
-  reference_block_id_ = 0;
+  ClearReferenceSelection();
   focused_block_id_ = 0;
   hover_block_id_ = 0;
   bp_highlight_conn_id_ = 0;
@@ -816,9 +816,92 @@ void CanvasWidget::ClearAllSelectionSets() {
   selected_annotations_.clear();
   selected_area_ids_.clear();
   selected_area_id_ = 0;
-  reference_block_id_ = 0;
+  ClearReferenceSelection();
   has_last_signal_click_ = false;
   last_signal_click_conn_id_ = 0;
+}
+
+std::size_t CanvasWidget::TotalSelectedItemCount() const {
+  std::size_t area_cnt = selected_area_ids_.size();
+  if (selected_area_id_ != 0 && selected_area_ids_.count(selected_area_id_) == 0) {
+    ++area_cnt;
+  }
+  return selected_blocks_.size() + highlighted_conns_.size() +
+         selected_dangling_ids_.size() + selected_annotations_.size() + area_cnt;
+}
+
+bool CanvasWidget::IsMultiSelectionActive() const {
+  return TotalSelectedItemCount() >= 2;
+}
+
+bool CanvasWidget::IsReferenceConnEnhanced(localroute::Id cid) const {
+  if (reference_kind_ != ReferenceSelectionKind::kConn ||
+      reference_conn_id_ == 0 || reference_conn_id_ != cid ||
+      highlighted_conns_.count(cid) == 0) {
+    return false;
+  }
+  const bool no_other_sel =
+      selected_blocks_.empty() && selected_dangling_ids_.empty() &&
+      selected_annotations_.empty() && selected_area_ids_.empty() &&
+      selected_area_id_ == 0;
+  if (no_other_sel && AreHighlightedConnsSingleNet()) {
+    return false;
+  }
+  return IsMultiSelectionActive();
+}
+
+bool CanvasWidget::ShouldDrawReferenceBlockBrackets() const {
+  return IsMultiSelectionActive() &&
+         reference_kind_ == ReferenceSelectionKind::kBlock &&
+         reference_block_id_ != 0 &&
+         selected_blocks_.count(reference_block_id_) != 0 &&
+         !IsBusbarBlock(reference_block_id_);
+}
+
+void CanvasWidget::SetReferenceBlock(localroute::Id id) {
+  if (id == 0) {
+    ClearReferenceSelection();
+    return;
+  }
+  reference_kind_ = ReferenceSelectionKind::kBlock;
+  reference_block_id_ = id;
+  reference_conn_id_ = 0;
+}
+
+void CanvasWidget::SetReferenceConn(localroute::Id id) {
+  if (id == 0) {
+    ClearReferenceSelection();
+    return;
+  }
+  reference_kind_ = ReferenceSelectionKind::kConn;
+  reference_conn_id_ = id;
+  reference_block_id_ = 0;
+}
+
+void CanvasWidget::ClearReferenceSelection() {
+  reference_kind_ = ReferenceSelectionKind::kNone;
+  reference_block_id_ = 0;
+  reference_conn_id_ = 0;
+}
+
+void CanvasWidget::ReconcileReferenceSelection() {
+  if (reference_kind_ == ReferenceSelectionKind::kBlock &&
+      reference_block_id_ != 0 &&
+      selected_blocks_.count(reference_block_id_) != 0) {
+    return;
+  }
+  if (reference_kind_ == ReferenceSelectionKind::kConn &&
+      reference_conn_id_ != 0 &&
+      highlighted_conns_.count(reference_conn_id_) != 0) {
+    return;
+  }
+  if (!selected_blocks_.empty()) {
+    SetReferenceBlock(*selected_blocks_.begin());
+  } else if (!highlighted_conns_.empty()) {
+    SetReferenceConn(*highlighted_conns_.begin());
+  } else {
+    ClearReferenceSelection();
+  }
 }
 
 void CanvasWidget::CaptureSelectedAnnotationsForDrag() {
@@ -851,20 +934,16 @@ void CanvasWidget::PruneStaleSelectionAndClickConnect() {
       ++it;
     }
   }
-  if (reference_block_id_ != 0 && !selected_blocks_.count(reference_block_id_)) {
-    reference_block_id_ =
-        selected_blocks_.empty() ? 0 : *selected_blocks_.begin();
-  }
-  if (focused_block_id_ != 0 && !live_blocks.count(focused_block_id_)) {
-    focused_block_id_ = reference_block_id_;
-  }
-
   for (auto it = highlighted_conns_.begin(); it != highlighted_conns_.end();) {
     if (!live_conns.count(*it)) {
       it = highlighted_conns_.erase(it);
     } else {
       ++it;
     }
+  }
+  ReconcileReferenceSelection();
+  if (focused_block_id_ != 0 && !live_blocks.count(focused_block_id_)) {
+    focused_block_id_ = reference_block_id_;
   }
   if (last_signal_click_conn_id_ != 0 &&
       !highlighted_conns_.count(last_signal_click_conn_id_)) {

@@ -298,6 +298,33 @@ void CanvasWidget::CancelActiveDrag() {
       update();
       return;
     case DragKind::kRubberBand:
+      selected_blocks_ = std::move(marquee_base_blocks_);
+      highlighted_conns_ = std::move(marquee_base_conns_);
+      selected_dangling_ids_ = std::move(marquee_base_dangling_);
+      selected_annotations_ = std::move(marquee_base_annotations_);
+      selected_area_ids_ = std::move(marquee_base_areas_);
+      selected_area_id_ = marquee_base_area_id_;
+      reference_kind_ = marquee_base_ref_kind_;
+      reference_block_id_ = marquee_base_ref_block_id_;
+      reference_conn_id_ = marquee_base_ref_conn_id_;
+      has_last_signal_click_ = marquee_base_has_last_sig_click_;
+      last_signal_click_world_ = marquee_base_last_sig_click_world_;
+      last_signal_click_conn_id_ = marquee_base_last_sig_click_conn_id_;
+      marquee_enter_order_.clear();
+      marquee_base_blocks_.clear();
+      marquee_base_conns_.clear();
+      marquee_base_dangling_.clear();
+      marquee_base_annotations_.clear();
+      marquee_base_areas_.clear();
+      marquee_base_area_id_ = 0;
+      marquee_base_ref_kind_ = ReferenceSelectionKind::kNone;
+      marquee_base_ref_block_id_ = 0;
+      marquee_base_ref_conn_id_ = 0;
+      ReconcileReferenceSelection();
+      SyncActionBarOverlay();
+      update();
+      emit SelectionChanged();
+      return;
     case DragKind::kZoomBox:
     case DragKind::kCreateAreaBox:
       update();

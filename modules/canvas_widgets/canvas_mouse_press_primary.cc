@@ -154,12 +154,17 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
       if (shift_at_press_) {
         if (!selected_blocks_.insert(hit).second && selected_blocks_.size() > 1) {
           selected_blocks_.erase(hit);
+          ReconcileReferenceSelection();
+        } else if (reference_kind_ == ReferenceSelectionKind::kNone) {
+          SetReferenceBlock(hit);
         }
       } else if (!selected_blocks_.count(hit)) {
         ClearAllSelectionSets();
         selected_blocks_.insert(hit);
+        SetReferenceBlock(hit);
+      } else if (reference_kind_ == ReferenceSelectionKind::kNone) {
+        SetReferenceBlock(hit);
       }
-      reference_block_id_ = hit;
       SyncActionBarOverlay();
       update();
       emit SelectionChanged();
@@ -205,7 +210,10 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
           (Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier)) &&
         !space_pressed_ && selected_blocks_.size() == 1 &&
         selected_blocks_.count(hit) == 1;
-    reference_block_id_ = hit;
+    if (already_single || !shift_at_press_ ||
+        reference_kind_ == ReferenceSelectionKind::kNone) {
+      SetReferenceBlock(hit);
+    }
     active_guides_.clear();
     drag_initial_rects_.clear();
 
@@ -238,6 +246,9 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     if (shift_at_press_) {
       if (!selected_blocks_.count(hit)) {
         selected_blocks_.insert(hit);
+        if (reference_kind_ == ReferenceSelectionKind::kNone) {
+          SetReferenceBlock(hit);
+        }
       } else if (selected_blocks_.size() > 1) {
         // Defer Shift-deselect until release without drag so Shift+drag
         // moves and disconnects the full multi-selection.
@@ -245,19 +256,16 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
         shift_click_block_ = hit;
       }
     } else if (!selected_blocks_.count(hit)) {
-      selected_blocks_.clear();
+      ClearAllSelectionSets();
       selected_blocks_.insert(hit);
-      highlighted_conns_.clear();
-      selected_dangling_ids_.clear();
-      selected_annotations_.clear();
-      selected_area_ids_.clear();
-      selected_area_id_ = 0;
+      SetReferenceBlock(hit);
+    } else if (reference_kind_ == ReferenceSelectionKind::kNone) {
+      SetReferenceBlock(hit);
     }
     pressed_already_single_selected_block_ = already_single;
     pressed_single_block_id_ = already_single ? hit : 0;
     click_selected_candidate_block_ = hit;
     click_selected_time_ms_ = fps_clock_.elapsed();
-    reference_block_id_ = hit;
     drag_kind_ = DragKind::kMoveBlocks;
     drag_start_world_ = world_pos;
     for (localroute::Id id : selected_blocks_) {
@@ -385,6 +393,9 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     for (localroute::Id cid : subtree) {
       highlighted_conns_.insert(cid);
     }
+    if (!shift_at_press_ || reference_kind_ == ReferenceSelectionKind::kNone) {
+      SetReferenceConn(seg_cid);
+    }
     last_signal_click_world_ = QPointF(click_world.x, click_world.y);
     has_last_signal_click_ = true;
     last_signal_click_conn_id_ = seg_cid;
@@ -447,19 +458,19 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
       }
       if (all_selected) {
         for (localroute::Id cid : subtree) highlighted_conns_.erase(cid);
+        ReconcileReferenceSelection();
       } else {
         for (localroute::Id cid : subtree) highlighted_conns_.insert(cid);
+        if (reference_kind_ == ReferenceSelectionKind::kNone) {
+          SetReferenceConn(hit_cid);
+        }
       }
     } else {
-      selected_blocks_.clear();
-      highlighted_conns_.clear();
-      selected_dangling_ids_.clear();
-      selected_annotations_.clear();
-      selected_area_ids_.clear();
-      selected_area_id_ = 0;
+      ClearAllSelectionSets();
       for (localroute::Id cid : subtree) {
         highlighted_conns_.insert(cid);
       }
+      SetReferenceConn(hit_cid);
     }
     last_signal_click_world_ = QPointF(click_world.x, click_world.y);
     has_last_signal_click_ = !highlighted_conns_.empty();
@@ -478,19 +489,13 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
 
   localroute::Id hit_dangling = 0;
   if (HitTestDanglingSignal(event->pos(), &hit_dangling)) {
-    if (!shift_at_press_) {
-      selected_blocks_.clear();
-      highlighted_conns_.clear();
-      selected_annotations_.clear();
-      selected_area_ids_.clear();
-      selected_area_id_ = 0;
-    }
     if (shift_at_press_) {
       if (!selected_dangling_ids_.insert(hit_dangling).second) {
         selected_dangling_ids_.erase(hit_dangling);
       }
+      ReconcileReferenceSelection();
     } else {
-      selected_dangling_ids_.clear();
+      ClearAllSelectionSets();
       selected_dangling_ids_.insert(hit_dangling);
     }
     SyncActionBarOverlay();
@@ -643,22 +648,30 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     update();
     return;
   }
-  if (!(event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier))) {
-    selected_blocks_.clear();
-    highlighted_conns_.clear();
-    selected_dangling_ids_.clear();
-    selected_annotations_.clear();
-    selected_area_ids_.clear();
-    selected_area_id_ = 0;
-  }
+  marquee_base_blocks_ = selected_blocks_;
+  marquee_base_conns_ = highlighted_conns_;
+  marquee_base_dangling_ = selected_dangling_ids_;
+  marquee_base_annotations_ = selected_annotations_;
+  marquee_base_areas_ = selected_area_ids_;
+  marquee_base_area_id_ = selected_area_id_;
+  marquee_base_ref_kind_ = reference_kind_;
+  marquee_base_ref_block_id_ = reference_block_id_;
+  marquee_base_ref_conn_id_ = reference_conn_id_;
+  marquee_base_has_last_sig_click_ = has_last_signal_click_;
+  marquee_base_last_sig_click_world_ = last_signal_click_world_;
+  marquee_base_last_sig_click_conn_id_ = last_signal_click_conn_id_;
+  marquee_enter_order_.clear();
+
   marquee_additive_ =
       (event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier)) != 0;
+  if (!marquee_additive_) {
+    ClearAllSelectionSets();
+  }
   has_empty_box_cue_ = false;
   drag_kind_ = DragKind::kRubberBand;
   drag_start_world_ = world_pos;
   drag_current_world_ = world_pos;
   SyncActionBarOverlay();
   update();
-  emit SelectionChanged();
 }
 

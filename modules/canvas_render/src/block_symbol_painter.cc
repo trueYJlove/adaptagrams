@@ -29,6 +29,42 @@ QColor SymbolDomainColor(core::PhysicalDomain domain,
   return fallback;
 }
 
+QPen MakeCosmeticPen(const QColor& col, double width,
+                       Qt::PenStyle style = Qt::SolidLine,
+                       Qt::PenCapStyle cap = Qt::RoundCap,
+                       Qt::PenJoinStyle join = Qt::RoundJoin) {
+  QPen pen(col, width, style, cap, join);
+  pen.setMiterLimit(4.0);
+  pen.setCosmetic(true);
+  return pen;
+}
+
+void DrawCrispFaceText(QPainter& painter, const QRectF& world_rect, int flags,
+                       const QString& text, const QFont& base_font) {
+  const QTransform& xf = painter.worldTransform();
+  const bool pure_uniform_scale =
+      std::abs(xf.m12()) <= 1e-6 && std::abs(xf.m21()) <= 1e-6 &&
+      xf.m11() > 1e-3 && xf.m22() > 1e-3;
+  const double base_pt =
+      base_font.pointSizeF() > 0.0 ? base_font.pointSizeF() : 9.0;
+  if (!pure_uniform_scale) {
+    painter.save();
+    painter.setRenderHint(QPainter::TextAntialiasing, true);
+    painter.setFont(MakeCanvasFont(base_font.family(), base_pt, base_font.weight()));
+    painter.drawText(world_rect, flags, text);
+    painter.restore();
+    return;
+  }
+  const QRectF scr = xf.mapRect(world_rect);
+  painter.save();
+  painter.resetTransform();
+  painter.setRenderHint(QPainter::TextAntialiasing, true);
+  painter.setFont(MakeCanvasFont(base_font.family(), std::max(1.0, base_pt * xf.m11()),
+                                 base_font.weight()));
+  painter.drawText(scr, flags, text);
+  painter.restore();
+}
+
 void DrawScopeWaveform(QPainter& painter, const QRectF& rect) {
   if (rect.width() < 20.0 || rect.height() < 16.0) return;
   const double pad_x = std::clamp(rect.width() * 0.14, 4.0, 9.0);
@@ -37,12 +73,14 @@ void DrawScopeWaveform(QPainter& painter, const QRectF& rect) {
   if (scr.width() < 8.0 || scr.height() < 6.0) return;
 
   painter.save();
-  painter.setPen(QPen(QColor(51, 65, 85), 1.0));
+  painter.setPen(MakeCosmeticPen(QColor(51, 65, 85), 1.0, Qt::SolidLine,
+                                 Qt::SquareCap, Qt::MiterJoin));
   painter.setBrush(QColor(15, 23, 42));
   painter.drawRoundedRect(scr, 2.5, 2.5);
 
   painter.setClipRect(scr.adjusted(1.0, 1.0, -1.0, -1.0));
-  painter.setPen(QPen(QColor(30, 41, 59), 0.7));
+  painter.setPen(MakeCosmeticPen(QColor(30, 41, 59), 1.0, Qt::SolidLine,
+                                 Qt::FlatCap, Qt::MiterJoin));
   painter.drawLine(QPointF(scr.left(), scr.center().y()),
                    QPointF(scr.right(), scr.center().y()));
   painter.drawLine(QPointF(scr.center().x(), scr.top()),
@@ -61,8 +99,7 @@ void DrawScopeWaveform(QPainter& painter, const QRectF& rect) {
       wave.lineTo(x, y);
     }
   }
-  painter.setPen(QPen(QColor(56, 189, 248), 1.4, Qt::SolidLine, Qt::RoundCap,
-                      Qt::RoundJoin));
+  painter.setPen(MakeCosmeticPen(QColor(56, 189, 248), 1.0));
   painter.setBrush(Qt::NoBrush);
   painter.drawPath(wave);
   painter.restore();
@@ -74,32 +111,38 @@ void DrawUnitDelayFraction(QPainter& painter, const QRectF& rect,
   if (!visual.main_parameter.empty() && visual.main_parameter != "1/z" &&
       visual.main_parameter != "1 / z") {
     const QString text = FormatBlockFaceParameter(
-        visual, body_font, std::max(0.0, rect.width() - 8.0));
+        visual, MakeCanvasFont(body_font.family(), body_font.pointSizeF()),
+        std::max(0.0, rect.width() - 8.0));
     painter.setPen(fg);
-    painter.drawText(rect.adjusted(4.0, 2.0, -4.0, -2.0), Qt::AlignCenter,
-                     text);
+    DrawCrispFaceText(painter, rect.adjusted(4.0, 2.0, -4.0, -2.0),
+                      Qt::AlignCenter, text, body_font);
     return;
   }
   if (rect.width() < 18.0 || rect.height() < 20.0) {
     painter.setPen(fg);
-    painter.drawText(rect, Qt::AlignCenter, QStringLiteral("1/z"));
+    DrawCrispFaceText(painter, rect, Qt::AlignCenter, QStringLiteral("1/z"),
+                      body_font);
     return;
   }
   painter.save();
-  QFont f = body_font;
-  f.setPointSizeF(std::max(6.5, std::min(9.5, body_font.pointSizeF() * 0.9)));
-  painter.setFont(f);
-  painter.setPen(fg);
+  QFont f = MakeCanvasFont(
+      body_font.family(),
+      std::max(6.5, std::min(9.5, body_font.pointSizeF() * 0.9)));
+  painter.setPen(MakeCosmeticPen(fg, 1.0, Qt::SolidLine, Qt::FlatCap,
+                                 Qt::MiterJoin));
   const double cy = rect.center().y();
   const double half_bar = std::clamp(rect.width() * 0.16, 5.0, 11.0);
   painter.drawLine(QPointF(rect.center().x() - half_bar, cy),
                    QPointF(rect.center().x() + half_bar, cy));
-  painter.drawText(
+  painter.setPen(fg);
+  DrawCrispFaceText(
+      painter,
       QRectF(rect.left(), rect.top(), rect.width(), cy - rect.top()),
-      Qt::AlignHCenter | Qt::AlignBottom, QStringLiteral("1"));
-  painter.drawText(
+      Qt::AlignHCenter | Qt::AlignBottom, QStringLiteral("1"), f);
+  DrawCrispFaceText(
+      painter,
       QRectF(rect.left(), cy, rect.width(), rect.bottom() - cy),
-      Qt::AlignHCenter | Qt::AlignTop, QStringLiteral("z"));
+      Qt::AlignHCenter | Qt::AlignTop, QStringLiteral("z"), f);
   painter.restore();
 }
 
@@ -110,7 +153,8 @@ void DrawStepSymbol(QPainter& painter, const QRectF& rect, const QColor& fg) {
   const QRectF b = rect.adjusted(px, py, -px, -py);
   if (b.width() < 6.0 || b.height() < 5.0) return;
   painter.save();
-  painter.setPen(QPen(QColor(148, 163, 184), 0.8));
+  painter.setPen(MakeCosmeticPen(QColor(148, 163, 184), 1.0, Qt::SolidLine,
+                                 Qt::FlatCap, Qt::MiterJoin));
   painter.drawLine(QPointF(b.left(), b.bottom()), QPointF(b.right(), b.bottom()));
   const double mx = b.center().x();
   QPainterPath path;
@@ -118,7 +162,7 @@ void DrawStepSymbol(QPainter& painter, const QRectF& rect, const QColor& fg) {
   path.lineTo(mx, b.bottom() - 1.0);
   path.lineTo(mx, b.top() + 1.0);
   path.lineTo(b.right(), b.top() + 1.0);
-  painter.setPen(QPen(fg, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  painter.setPen(MakeCosmeticPen(fg, 1.0));
   painter.setBrush(Qt::NoBrush);
   painter.drawPath(path);
   painter.restore();
@@ -145,14 +189,14 @@ void DrawPulseSymbol(QPainter& painter, const QRectF& rect, const QColor& fg) {
   path.lineTo(b.left() + w * 0.88, y_hi);
   path.lineTo(b.left() + w * 0.88, y_lo);
   path.lineTo(b.right(), y_lo);
-  painter.setPen(QPen(fg, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  painter.setPen(MakeCosmeticPen(fg, 1.0));
   painter.setBrush(Qt::NoBrush);
   painter.drawPath(path);
   painter.restore();
 }
 
 void DrawSineWaveInBox(QPainter& painter, const QRectF& box, const QColor& col,
-                       double stroke_w = 1.2) {
+                       double stroke_w = 1.0) {
   if (box.width() < 6.0 || box.height() < 4.0) return;
   QPainterPath wave;
   const int steps = 16;
@@ -164,21 +208,21 @@ void DrawSineWaveInBox(QPainter& painter, const QRectF& box, const QColor& col,
     if (i == 0) wave.moveTo(x, y);
     else wave.lineTo(x, y);
   }
-  painter.setPen(QPen(col, stroke_w, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  painter.setPen(MakeCosmeticPen(col, std::min(stroke_w, 1.2)));
   painter.setBrush(Qt::NoBrush);
   painter.drawPath(wave);
 }
 
 void DrawPolarityPlus(QPainter& painter, QPointF c, double half,
                       const QColor& col) {
-  painter.setPen(QPen(col, 1.1, Qt::SolidLine, Qt::RoundCap));
+  painter.setPen(MakeCosmeticPen(col, 1.0));
   painter.drawLine(QPointF(c.x() - half, c.y()), QPointF(c.x() + half, c.y()));
   painter.drawLine(QPointF(c.x(), c.y() - half), QPointF(c.x(), c.y() + half));
 }
 
 void DrawPolarityMinus(QPainter& painter, QPointF c, double half,
                        const QColor& col) {
-  painter.setPen(QPen(col, 1.1, Qt::SolidLine, Qt::RoundCap));
+  painter.setPen(MakeCosmeticPen(col, 1.0));
   painter.drawLine(QPointF(c.x() - half, c.y()), QPointF(c.x() + half, c.y()));
 }
 
@@ -195,7 +239,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
           ? QColor::fromRgba(static_cast<QRgb>(visual.foreground_color))
           : SymbolDomainColor(visual.domain, theme, fg);
   const QColor sig_blue(0, 114, 189);
-  const QPen dom_pen(dom_col, 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+  const QPen dom_pen = MakeCosmeticPen(dom_col, 1.4);
   const std::string& tid = visual.type_id;
   const int qt = ((visual.quarter_turns % 4) + 4) % 4;
   const bool swapped_axis = (qt % 2) != 0;
@@ -255,9 +299,9 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
   const double sw = sym_rect.width();
   const double sh = sym_rect.height();
   auto draw_upright_text = [&](const QRectF& box, int flags,
-                               const QString& text) {
+                               const QString& text, const QFont& base_f) {
     if (qt == 0 && !visual.flipped) {
-      painter.drawText(box, flags, text);
+      DrawCrispFaceText(painter, box, flags, text, base_f);
       return;
     }
     painter.save();
@@ -270,7 +314,8 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
     }
     const double uw = swapped_axis ? box.height() : box.width();
     const double uh = swapped_axis ? box.width() : box.height();
-    painter.drawText(QRectF(-uw * 0.5, -uh * 0.5, uw, uh), flags, text);
+    DrawCrispFaceText(painter, QRectF(-uw * 0.5, -uh * 0.5, uw, uh), flags,
+                      text, base_f);
     painter.restore();
   };
 
@@ -366,7 +411,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
                      QPointF(cx, cy - gap * 0.5));
     painter.drawLine(QPointF(cx, cy + gap * 0.5),
                      QPointF(cx, sym_rect.bottom() - pad));
-    QPen plate_pen(dom_col, 1.8, Qt::SolidLine, Qt::RoundCap);
+    QPen plate_pen = MakeCosmeticPen(dom_col, 1.8);
     painter.setPen(plate_pen);
     painter.drawLine(QPointF(cx - plate_w * 0.5, cy - gap * 0.5),
                      QPointF(cx + plate_w * 0.5, cy - gap * 0.5));
@@ -424,11 +469,11 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
     painter.drawLine(QPointF(cx, cy + d), QPointF(cx, sym_rect.bottom() - pad));
     painter.drawPolygon(QPolygonF({QPointF(cx, cy - d), QPointF(cx + d, cy),
                                    QPointF(cx, cy + d), QPointF(cx - d, cy)}));
-    painter.setPen(QPen(sig_blue, 1.2, Qt::SolidLine, Qt::RoundCap));
+    painter.setPen(MakeCosmeticPen(sig_blue, 1.2));
     painter.drawLine(QPointF(sym_rect.left() + 2.5, cy), QPointF(cx - d, cy));
     DrawSineWaveInBox(painter,
                       QRectF(cx - d * 0.55, cy - d * 0.32, d * 1.1, d * 0.64),
-                      dom_col, 1.2);
+                      dom_col, 1.0);
     DrawPolarityPlus(
         painter,
         QPointF(cx + d * 0.58, std::max(sym_rect.top() + 5.0, cy - d * 0.65)),
@@ -449,16 +494,14 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
     painter.drawLine(QPointF(cx + rad, cy),
                      QPointF(sym_rect.right() - pad_x, cy));
     painter.drawEllipse(QPointF(cx, cy), rad, rad);
-    painter.setPen(QPen(sig_blue, 1.2, Qt::SolidLine, Qt::RoundCap));
+    painter.setPen(MakeCosmeticPen(sig_blue, 1.2));
     painter.drawLine(QPointF(cx, cy + rad),
                      QPointF(cx, sym_rect.bottom() - 2.5));
-    QFont lf = body_font;
-    lf.setBold(true);
-    lf.setPointSizeF(std::clamp(rad * 0.85, 6.0, 10.5));
-    painter.setFont(lf);
+    QFont lf = MakeCanvasFont(body_font.family(), std::clamp(rad * 0.85, 6.0, 10.5),
+                              QFont::Bold);
     painter.setPen(sig_blue);
     draw_upright_text(QRectF(cx - rad, cy - rad, rad * 2.0, rad * 2.0),
-                      Qt::AlignCenter, QStringLiteral("A"));
+                      Qt::AlignCenter, QStringLiteral("A"), lf);
     if (sw >= 34.0) {
       const double mh = std::clamp(rad * 0.22, 1.5, 2.6);
       DrawPolarityPlus(painter, QPointF(cx - rad - 4.5, cy - 5.5), mh, dom_col);
@@ -480,16 +523,14 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
     painter.drawLine(QPointF(cx, cy + rad),
                      QPointF(cx, sym_rect.bottom() - pad_y));
     painter.drawEllipse(QPointF(cx, cy), rad, rad);
-    painter.setPen(QPen(sig_blue, 1.2, Qt::SolidLine, Qt::RoundCap));
+    painter.setPen(MakeCosmeticPen(sig_blue, 1.2));
     painter.drawLine(QPointF(cx + rad, cy),
                      QPointF(sym_rect.right() - 2.5, cy));
-    QFont lf = body_font;
-    lf.setBold(true);
-    lf.setPointSizeF(std::clamp(rad * 0.85, 6.0, 10.5));
-    painter.setFont(lf);
+    QFont lf = MakeCanvasFont(body_font.family(), std::clamp(rad * 0.85, 6.0, 10.5),
+                              QFont::Bold);
     painter.setPen(sig_blue);
     draw_upright_text(QRectF(cx - rad, cy - rad, rad * 2.0, rad * 2.0),
-                      Qt::AlignCenter, QStringLiteral("V"));
+                      Qt::AlignCenter, QStringLiteral("V"), lf);
     if (sh >= 34.0) {
       const double mh = std::clamp(rad * 0.22, 1.5, 2.6);
       DrawPolarityPlus(painter, QPointF(cx - 5.5, cy - rad - 4.5), mh, dom_col);
@@ -507,7 +548,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
     const double gate_x = cx - std::clamp(sw * 0.16, 4.0, 9.0);
     const double chan_x = gate_x + std::clamp(sw * 0.08, 2.5, 4.5);
     const double term_x = cx + std::clamp(sw * 0.14, 4.0, 8.0);
-    painter.setPen(QPen(sig_blue, 1.2, Qt::SolidLine, Qt::RoundCap));
+    painter.setPen(MakeCosmeticPen(sig_blue, 1.2));
     painter.drawLine(QPointF(sym_rect.left() + 2.5, cy), QPointF(gate_x, cy));
     painter.setPen(dom_pen);
     painter.drawLine(QPointF(gate_x, cy - plate_h * 0.38),
@@ -587,12 +628,10 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
     } else {
       painter.drawRect(QRectF(sym_cx - rad, cy - rad, rad * 2.0, rad * 2.0));
     }
-    QFont pf = body_font;
-    pf.setPointSizeF(std::clamp(rad * 0.72, 5.5, 9.0));
-    pf.setBold(true);
-    painter.setFont(pf);
+    QFont pf = MakeCanvasFont(body_font.family(), std::clamp(rad * 0.72, 5.5, 9.0),
+                              QFont::Bold);
     draw_upright_text(QRectF(sym_cx - rad, cy - rad, rad * 2.0, rad * 2.0),
-                      Qt::AlignCenter, QStringLiteral("3~"));
+                      Qt::AlignCenter, QStringLiteral("3~"), pf);
 
     const char* labels[3] = {"A", "B", "C"};
     for (int i = 0; i < 3; ++i) {
@@ -605,7 +644,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
           painter.setPen(fg);
           draw_upright_text(
               QRectF(sym_rect.right() - pad_x - 14.0, py - 7.0, 12.0, 14.0),
-              Qt::AlignCenter, QString::fromLatin1(labels[i]));
+              Qt::AlignCenter, QString::fromLatin1(labels[i]), body_font);
         }
       } else {
         painter.drawLine(QPointF(sym_rect.left() + pad_x, py),
@@ -614,7 +653,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
           painter.setPen(fg);
           draw_upright_text(
               QRectF(sym_rect.left() + pad_x + 2.0, py - 7.0, 12.0, 14.0),
-              Qt::AlignCenter, QString::fromLatin1(labels[i]));
+              Qt::AlignCenter, QString::fromLatin1(labels[i]), body_font);
         }
       }
     }
@@ -662,15 +701,14 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
       sg_path.lineTo(gx1, y1);
       sg_path.lineTo(gx1, ym);
       sg_path.lineTo(gx0 + gw * 0.52, ym);
-      painter.setPen(QPen(dom_col, std::clamp(rad * 0.11, 1.05, 1.45),
-                          Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      painter.setPen(MakeCosmeticPen(dom_col, 1.1));
       painter.setBrush(Qt::NoBrush);
       painter.drawPath(sg_path);
       DrawSineWaveInBox(
           painter,
           QRectF(cc.x() - rad * 0.42, cc.y() + rad * 0.12, rad * 0.84,
                  std::max(4.4, rad * 0.38)),
-          dom_col, std::clamp(rad * 0.11, 1.15, 1.45));
+          dom_col, 1.0);
     });
     painter.restore();
     return;
@@ -726,8 +764,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
     painter.setBrush(Qt::NoBrush);
     painter.drawEllipse(QPointF(cx2, cy), rad, rad);
     if (rad >= 6.0) {
-      const QPen wpen(dom_col, std::clamp(rad * 0.14, 1.0, 1.4), Qt::SolidLine,
-                      Qt::RoundCap, Qt::RoundJoin);
+      const QPen wpen = MakeCosmeticPen(dom_col, 1.1);
       const double yx = cx1 - rad * 0.18;
       const double yr = rad * 0.34;
       draw_upright(QPointF(yx, cy), [&]() {
@@ -792,7 +829,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
       const double px = sym_rect.left() + (2.0 * i + 1.0) / 6.0 * sw;
       painter.drawLine(QPointF(px, sym_rect.top() + 2.0), QPointF(px, bar_y));
     }
-    painter.setPen(QPen(dom_col, 1.8, Qt::SolidLine, Qt::RoundCap));
+    painter.setPen(MakeCosmeticPen(dom_col, 1.8));
     painter.drawLine(QPointF(bar_l, bar_y), QPointF(bar_r, bar_y));
 
     const QColor fault_red(220, 38, 38);
@@ -804,8 +841,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
     bolt.lineTo(cx - jx, mid_y);
     bolt.lineTo(cx + jx * 0.75, mid_y);
     bolt.lineTo(cx, tip_y);
-    painter.setPen(
-        QPen(fault_red, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setPen(MakeCosmeticPen(fault_red, 1.5));
     painter.setBrush(Qt::NoBrush);
     painter.drawPath(bolt);
 
@@ -849,8 +885,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
         p3.addEllipse(QPointF(phi_cx, phi_cy), r_p, r_p * 1.05);
         p3.moveTo(phi_cx + r_p * 0.45, y_top);
         p3.lineTo(phi_cx - r_p * 0.45, y_bot + fh * 0.08);
-        painter.setPen(QPen(fault_red, std::clamp(fh * 0.16, 1.05, 1.35),
-                            Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setPen(MakeCosmeticPen(fault_red, 1.1));
         painter.setBrush(Qt::NoBrush);
         painter.drawPath(p3);
       });
@@ -891,31 +926,28 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
     if (left_col != right_col) {
       painter.save();
       painter.setClipRect(QRectF(rect.left(), rect.top(), w * 0.5, h));
-      painter.setPen(QPen(left_col, 1.5, Qt::SolidLine, Qt::RoundCap,
-                          Qt::RoundJoin));
+      painter.setPen(MakeCosmeticPen(left_col, 1.4));
       painter.drawPath(path);
       painter.restore();
       painter.save();
       painter.setClipRect(QRectF(rect.center().x(), rect.top(), w * 0.5, h));
-      painter.setPen(QPen(right_col, 1.5, Qt::SolidLine, Qt::RoundCap,
-                          Qt::RoundJoin));
+      painter.setPen(MakeCosmeticPen(right_col, 1.4));
       painter.drawPath(path);
       painter.restore();
     } else {
-      painter.setPen(QPen(left_col, 1.5, Qt::SolidLine, Qt::RoundCap,
-                          Qt::RoundJoin));
+      painter.setPen(MakeCosmeticPen(left_col, 1.4));
       painter.drawPath(path);
     }
   }
   if (show_param) {
-    QFont pf = body_font;
-    pf.setPointSizeF(std::max(6.5, body_font.pointSizeF() - 1.5));
-    painter.setFont(pf);
+    QFont pf = MakeCanvasFont(body_font.family(),
+                              std::max(6.5, body_font.pointSizeF() - 1.5));
     painter.setPen(fg);
     const QString text = FormatBlockFaceParameter(visual, pf, std::max(0.0, w - 8.0));
-    painter.drawText(QRectF(rect.left() + 3.0, rect.top() + h * 0.55,
-                            w - 6.0, h * 0.40),
-                     Qt::AlignCenter, text);
+    DrawCrispFaceText(painter,
+                      QRectF(rect.left() + 3.0, rect.top() + h * 0.55,
+                             w - 6.0, h * 0.40),
+                      Qt::AlignCenter, text, pf);
   }
   painter.restore();
 }
@@ -930,7 +962,8 @@ void DrawDataStoreSymbol(QPainter& painter,
   painter.fillRect(
       QRectF(rect.left() + 1.5, rect.top() + 1.5, rect.width() - 3.0, bar_h),
       tint);
-  painter.setPen(QPen(QColor(100, 116, 139), 0.9));
+  painter.setPen(MakeCosmeticPen(QColor(100, 116, 139), 1.0, Qt::SolidLine,
+                                 Qt::FlatCap, Qt::MiterJoin));
   painter.drawLine(QPointF(rect.left() + 1.5, rect.top() + 1.5 + bar_h),
                    QPointF(rect.right() - 1.5, rect.top() + 1.5 + bar_h));
   const QString param =
@@ -940,10 +973,9 @@ void DrawDataStoreSymbol(QPainter& painter,
                         : QStringLiteral("DS Write"))
           : FormatBlockFaceParameter(visual, body_font,
                                      std::max(0.0, rect.width() - 8.0));
-  painter.setFont(body_font);
   painter.setPen(fg);
-  painter.drawText(rect.adjusted(4.0, bar_h + 1.0, -4.0, -2.0),
-                   Qt::AlignCenter, param);
+  DrawCrispFaceText(painter, rect.adjusted(4.0, bar_h + 1.0, -4.0, -2.0),
+                    Qt::AlignCenter, param, body_font);
   painter.restore();
 }
 
@@ -1095,8 +1127,8 @@ void DrawBlockVectorSymbol(QPainter& painter,
     const QString text = FormatBlockFaceParameter(
         visual, body_font, std::max(0.0, rect.width() - 8.0));
     painter.setPen(fg);
-    painter.drawText(rect.adjusted(4.0, 2.0, -4.0, -2.0), Qt::AlignCenter,
-                     text);
+    DrawCrispFaceText(painter, rect.adjusted(4.0, 2.0, -4.0, -2.0),
+                      Qt::AlignCenter, text, body_font);
   }
 }
 

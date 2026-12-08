@@ -238,17 +238,13 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
   // 1) Block Context Menu (Single vs Multi-select).
   if (hit_blk != std::numeric_limits<localroute::Id>::max()) {
     if (!selected_blocks_.count(hit_blk)) {
-      selected_blocks_.clear();
+      ClearAllSelectionSets();
       selected_blocks_.insert(hit_blk);
-      highlighted_conns_.clear();
-      selected_dangling_ids_.clear();
-      selected_annotations_.clear();
-      selected_area_ids_.clear();
-      selected_area_id_ = 0;
-      has_last_signal_click_ = false;
-      last_signal_click_conn_id_ = 0;
     }
-    reference_block_id_ = hit_blk;
+    if (reference_kind_ == ReferenceSelectionKind::kNone ||
+        !selected_blocks_.count(reference_block_id_)) {
+      SetReferenceBlock(hit_blk);
+    }
     UpdateViewportPriority();
     SyncActionBarOverlay();
     emit SelectionChanged();
@@ -292,7 +288,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
       QAction* chosen = menu.exec(event->globalPos());
       if (chosen == create_sub) CreateSubsystemFromSelection();
       else if (chosen == create_area) CreateAreaFromSelection();
-      else if (chosen == set_ref) { reference_block_id_ = hit_blk; update(); }
+      else if (chosen == set_ref) { SetReferenceBlock(hit_blk); update(); }
       else if (chosen == al) AlignSelection(0);
       else if (chosen == ac) AlignSelection(1);
       else if (chosen == ar) AlignSelection(2);
@@ -498,15 +494,11 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
       localroute::Point click_world{world_pos.x(), world_pos.y()};
       const std::vector<localroute::Id> subtree =
           CollectBranchSubtreeConns(hit_cid, event->pos(), &click_world);
-      selected_blocks_.clear();
-      highlighted_conns_.clear();
-      selected_dangling_ids_.clear();
-      selected_annotations_.clear();
-      selected_area_ids_.clear();
-      selected_area_id_ = 0;
+      ClearAllSelectionSets();
       for (localroute::Id cid : subtree) {
         highlighted_conns_.insert(cid);
       }
+      SetReferenceConn(hit_cid);
       last_signal_click_world_ = QPointF(click_world.x, click_world.y);
       has_last_signal_click_ = true;
       last_signal_click_conn_id_ = hit_cid;

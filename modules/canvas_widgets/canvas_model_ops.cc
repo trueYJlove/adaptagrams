@@ -365,16 +365,11 @@ bool CanvasWidget::FocusBlocksBySampleTime(const QString& rate_code) {
     }
   }
   if (matched.empty()) return false;
-  selected_blocks_.clear();
-  highlighted_conns_.clear();
-  selected_dangling_ids_.clear();
-  selected_annotations_.clear();
-  selected_area_ids_.clear();
-  selected_area_id_ = 0;
+  ClearAllSelectionSets();
   for (localroute::Id id : matched) {
     selected_blocks_.insert(id);
   }
-  reference_block_id_ = matched.front();
+  SetReferenceBlock(matched.front());
   if (have_first) {
     PanViewportCenterTo(QPointF((first_rect.l + first_rect.r) * 0.5,
                                 (first_rect.t + first_rect.b) * 0.5));

@@ -210,6 +210,120 @@ inline void SimplifyPolyline(std::vector<localroute::Point>* pts,
   *pts = std::move(out);
 }
 
+inline double ComputeCommonPrefixLength(const std::vector<localroute::Point>& a,
+                                        const std::vector<localroute::Point>& b,
+                                        double tol = 1e-2) {
+  if (a.size() < 2 || b.size() < 2) {
+    return 0.0;
+  }
+  if (std::hypot(a.front().x - b.front().x, a.front().y - b.front().y) > tol) {
+    return 0.0;
+  }
+  std::size_t ia = 0;
+  std::size_t ib = 0;
+  double oa = 0.0;
+  double ob = 0.0;
+  double common = 0.0;
+  auto advance_valid = [](const std::vector<localroute::Point>& pts,
+                          std::size_t* idx, double* off, double* seg_len,
+                          double* ux, double* uy) -> bool {
+    while (*idx + 1 < pts.size()) {
+      const double dx = pts[*idx + 1].x - pts[*idx].x;
+      const double dy = pts[*idx + 1].y - pts[*idx].y;
+      const double len = std::hypot(dx, dy);
+      if (len <= 1e-6 || *off >= len - 1e-6) {
+        ++(*idx);
+        *off = 0.0;
+        continue;
+      }
+      *seg_len = len;
+      *ux = dx / len;
+      *uy = dy / len;
+      return true;
+    }
+    return false;
+  };
+  while (true) {
+    double la = 0.0, uxa = 0.0, uya = 0.0;
+    double lb = 0.0, uxb = 0.0, uyb = 0.0;
+    if (!advance_valid(a, &ia, &oa, &la, &uxa, &uya) ||
+        !advance_valid(b, &ib, &ob, &lb, &uxb, &uyb)) {
+      break;
+    }
+    if (uxa * uxb + uya * uyb < 1.0 - 1e-3) {
+      break;
+    }
+    const localroute::Point cur_a{a[ia].x + oa * uxa, a[ia].y + oa * uya};
+    const localroute::Point cur_b{b[ib].x + ob * uxb, b[ib].y + ob * uyb};
+    if (std::hypot(cur_a.x - cur_b.x, cur_a.y - cur_b.y) > tol) {
+      break;
+    }
+    const double ra = la - oa;
+    const double rb = lb - ob;
+    const double step = std::min(ra, rb);
+    common += step;
+    oa += step;
+    ob += step;
+    if (oa >= la - 1e-6) {
+      ++ia;
+      oa = 0.0;
+    }
+    if (ob >= lb - 1e-6) {
+      ++ib;
+      ob = 0.0;
+    }
+  }
+  return common;
+}
+
+inline void SplitPolylineAtArcLength(const std::vector<localroute::Point>& pts,
+                                     double s_cut,
+                                     std::vector<localroute::Point>* out_prefix,
+                                     std::vector<localroute::Point>* out_suffix) {
+  if (out_prefix) out_prefix->clear();
+  if (out_suffix) out_suffix->clear();
+  if (pts.size() < 2) {
+    return;
+  }
+  auto push_unique = [](std::vector<localroute::Point>* dst,
+                        const localroute::Point& p) {
+    if (!dst) return;
+    if (dst->empty() || std::hypot(dst->back().x - p.x, dst->back().y - p.y) > 1e-6) {
+      dst->push_back(p);
+    }
+  };
+  double s_acc = 0.0;
+  bool split_done = false;
+  if (s_cut <= 1e-6) {
+    split_done = true;
+    for (const localroute::Point& p : pts) {
+      push_unique(out_suffix, p);
+    }
+    return;
+  }
+  push_unique(out_prefix, pts.front());
+  for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+    const localroute::Point& p0 = pts[i];
+    const localroute::Point& p1 = pts[i + 1];
+    const double seg_len = std::hypot(p1.x - p0.x, p1.y - p0.y);
+    if (seg_len <= 1e-6) continue;
+    if (!split_done && s_acc + seg_len >= s_cut - 1e-6) {
+      const double t = std::clamp((s_cut - s_acc) / seg_len, 0.0, 1.0);
+      const localroute::Point split_pt{p0.x + (p1.x - p0.x) * t,
+                                       p0.y + (p1.y - p0.y) * t};
+      push_unique(out_prefix, split_pt);
+      push_unique(out_suffix, split_pt);
+      push_unique(out_suffix, p1);
+      split_done = true;
+    } else if (!split_done) {
+      push_unique(out_prefix, p1);
+    } else {
+      push_unique(out_suffix, p1);
+    }
+    s_acc += seg_len;
+  }
+}
+
 enum class PortRotationMode {
   kDefault = 0,   // Renumbers / orders ports cleanly per side (L->R, T->B).
   kPhysical = 1,  // Rigidly rotates physical pin coordinates without reorder.

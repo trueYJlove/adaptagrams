@@ -804,9 +804,9 @@ bool CanvasWidget::NavigateToParent() {
     }
   }
   if (ActiveView().all_blocks().count(exited_page)) {
-    selected_blocks_.clear();
+    ClearAllSelectionSets();
     selected_blocks_.insert(exited_page);
-    reference_block_id_ = exited_page;
+    SetReferenceBlock(exited_page);
     focused_block_id_ = exited_page;
     exited_subsystem_id_ = exited_page;
     SyncActionBarOverlay();

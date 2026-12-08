@@ -51,12 +51,13 @@ inline QColor SampleTimeBadgeColor(const std::string& sample_time,
 
 void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
                     const CanvasBlockState* visual, const ThemeConfig& theme,
-                    bool halo_stroke_only = false);
+                    bool halo_stroke_only = false, bool shadow_only = false);
 
 void DrawOrientedBlockShape(QPainter* painter, BlockShape shape,
                             const QRectF& rect, const CanvasBlockState* visual,
                             bool crisp_1px, const ThemeConfig& theme,
-                            bool halo_stroke_only = false);
+                            bool halo_stroke_only = false,
+                            bool shadow_only = false);
 
 QPixmap BuildContentPreviewPixmap(const CanvasBlockState& state, double dpr,
                                   const ThemeConfig& theme);
@@ -91,12 +92,16 @@ struct Layer2RenderState {
   double arrow_len = 6.0;
   std::size_t drawn_conns = 0;
   std::size_t total_gap_fades = 0;
-  std::array<std::vector<QPainterPath>, 6> hop_paths;
+  std::array<std::vector<QPainterPath>, 9> hop_paths;
   std::vector<localroute::Point> normal_solder_joints;
   std::vector<localroute::Point> hi_solder_joints;
   std::vector<localroute::Id> visible_overlay_conns;
   std::unordered_map<localroute::Id, std::vector<localroute::Point>>
       trimmed_hi_routes;
+  std::vector<std::pair<localroute::Id, std::vector<localroute::Point>>>
+      branch_parent_overlay_trunks;
+  std::unordered_map<localroute::Id, std::vector<localroute::Point>>
+      branch_tail_overlay_routes;
 };
 
 #endif  // LOCALROUTE_QT_DEMO_CANVAS_RENDER_HELPERS_H_

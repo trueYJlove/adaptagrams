@@ -114,7 +114,7 @@ localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
 
   ClearAllSelectionSets();
   selected_blocks_.insert(new_id);
-  reference_block_id_ = new_id;
+  SetReferenceBlock(new_id);
 
   QElapsedTimer timer;
   timer.start();
@@ -304,10 +304,12 @@ void CanvasWidget::PasteSelection() {
       command.after_routes.emplace_back(copy.id, route->second);
     }
   }
-  reference_block_id_ =
-      selected_blocks_.empty()
-          ? 0
-          : *std::max_element(selected_blocks_.begin(), selected_blocks_.end());
+  if (selected_blocks_.empty()) {
+    ClearReferenceSelection();
+  } else {
+    SetReferenceBlock(
+        *std::max_element(selected_blocks_.begin(), selected_blocks_.end()));
+  }
   PushEditPayload(std::move(command), QStringLiteral("Paste"));
   RefreshAfterIncrementalEdit();
   emit HierarchyChanged();
@@ -339,23 +341,20 @@ void CanvasWidget::SelectAll() {
       selected_annotations_.insert(a.id);
     }
   }
-  reference_block_id_ =
-      selected_blocks_.empty() ? 0 : *selected_blocks_.begin();
+  if (!selected_blocks_.empty()) {
+    SetReferenceBlock(*selected_blocks_.begin());
+  } else if (!highlighted_conns_.empty()) {
+    SetReferenceConn(*highlighted_conns_.begin());
+  } else {
+    ClearReferenceSelection();
+  }
   SyncActionBarOverlay();
   update();
   emit SelectionChanged();
 }
 
 void CanvasWidget::ClearSelection() {
-  selected_blocks_.clear();
-  highlighted_conns_.clear();
-  selected_dangling_ids_.clear();
-  selected_area_id_ = 0;
-  selected_area_ids_.clear();
-  selected_annotations_.clear();
-  has_last_signal_click_ = false;
-  last_signal_click_conn_id_ = 0;
-  reference_block_id_ = 0;
+  ClearAllSelectionSets();
   SyncActionBarOverlay();
   update();
   emit SelectionChanged();
@@ -961,7 +960,7 @@ void CanvasWidget::CreateSubsystemFromSelection() {
 
   ClearAllSelectionSets();
   selected_blocks_.insert(sub_id);
-  reference_block_id_ = sub_id;
+  SetReferenceBlock(sub_id);
   undo_stack_->endMacro();
   RefreshAfterIncrementalEdit();
   emit HierarchyChanged();

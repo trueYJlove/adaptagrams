@@ -14,16 +14,18 @@ struct ThemeTokens {
   static constexpr std::uint32_t kSelection = 0xFF3399FF;
   static constexpr std::uint32_t kReference = 0xFF0072BD;
   static constexpr std::uint32_t kSelectionGlow = 0x383399FF;
-  static constexpr double kSelectionOutlinePx = 2.0;
+  static constexpr double kSelectionOutlinePx = 2.5;
   static constexpr double kSelectionGlowPx = 5.0;
-  static constexpr double kReferenceArmPx = 6.0;
-  static constexpr double kReferenceOutsetPx = 4.0;
+  static constexpr double kReferenceArmPx = 4.8;
+  static constexpr double kReferenceOutsetPx = 7.5;
   static constexpr double kFocusOutlinePx = 1.5;
   static constexpr double kResizeHandlePx = 6.0;
   static constexpr double kMultiBoxOutsetPx = 4.0;
 
   // Calibration #2: marquee selection rectangle color, fill & outline width.
-  static constexpr std::uint32_t kMarqueeFill = 0x1A3399FF;
+  static constexpr std::uint32_t kMarqueeFill = 0x333399FF;
+  static constexpr std::uint32_t kMarqueeBorder = 0xFF66A3FF;
+  static constexpr std::uint32_t kSelectedBlockName = 0xFF1E88E5;
   static constexpr double kMarqueeOutlinePx = 1.0;
 
   // Calibration #3: clamped world-space border and signal line widths.
@@ -79,7 +81,7 @@ struct ThemeTokens {
   static constexpr double kWheelPanStepPx = 40.0;
   static constexpr int kFitAnimationMs = 0;
   static constexpr double kMinimumZoom = 0.10;
-  static constexpr double kMaximumZoom = 8.0;
+  static constexpr double kMaximumZoom = 10.0;
   static constexpr double kMinimapWidthPx = 220.0;
   static constexpr double kMinimapHeightPx = 150.0;
   static constexpr double kKeyboardPanStepPx = 32.0;
@@ -223,6 +225,8 @@ struct ThemeConfig {
   std::uint32_t reference = ThemeTokens::kReference;
   std::uint32_t selection_glow = ThemeTokens::kSelectionGlow;
   std::uint32_t marquee_fill = ThemeTokens::kMarqueeFill;
+  std::uint32_t marquee_border = ThemeTokens::kMarqueeBorder;
+  std::uint32_t selected_block_name = ThemeTokens::kSelectedBlockName;
   std::uint32_t smart_guide = ThemeTokens::kSmartGuide;
   std::uint32_t comment_veil = ThemeTokens::kCommentVeil;
   std::uint32_t comment_through_line = ThemeTokens::kCommentThroughLine;

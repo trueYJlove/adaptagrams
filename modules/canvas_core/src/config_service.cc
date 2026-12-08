@@ -126,6 +126,10 @@ QJsonObject ThemeToJson(const ThemeConfig& cfg) {
                 ConfigService::FormatColorHex(cfg.selection_glow));
   colors.insert(QStringLiteral("marquee_fill"),
                 ConfigService::FormatColorHex(cfg.marquee_fill));
+  colors.insert(QStringLiteral("marquee_border"),
+                ConfigService::FormatColorHex(cfg.marquee_border));
+  colors.insert(QStringLiteral("selected_block_name"),
+                ConfigService::FormatColorHex(cfg.selected_block_name));
   colors.insert(QStringLiteral("smart_guide"),
                 ConfigService::FormatColorHex(cfg.smart_guide));
   colors.insert(QStringLiteral("comment_veil"),
@@ -305,6 +309,8 @@ bool ThemeFromJson(const QJsonObject& root, ThemeConfig* out_cfg) {
   ReadColor(colors, "reference", &cfg.reference);
   ReadColor(colors, "selection_glow", &cfg.selection_glow);
   ReadColor(colors, "marquee_fill", &cfg.marquee_fill);
+  ReadColor(colors, "marquee_border", &cfg.marquee_border);
+  ReadColor(colors, "selected_block_name", &cfg.selected_block_name);
   ReadColor(colors, "smart_guide", &cfg.smart_guide);
   ReadColor(colors, "comment_veil", &cfg.comment_veil);
   ReadColor(colors, "comment_through_line", &cfg.comment_through_line);

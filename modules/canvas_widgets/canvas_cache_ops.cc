@@ -137,7 +137,7 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
   has_last_signal_click_ = false;
   last_signal_click_conn_id_ = 0;
 
-  if (deleted_blocks.count(reference_block_id_)) reference_block_id_ = 0;
+  ReconcileReferenceSelection();
   if (deleted_blocks.count(focused_block_id_)) focused_block_id_ = 0;
   if (deleted_blocks.count(hover_block_id_)) hover_block_id_ = 0;
   if (hover_pin_.valid && deleted_blocks.count(hover_pin_.block_id)) {

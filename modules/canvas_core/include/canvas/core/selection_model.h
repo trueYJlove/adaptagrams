@@ -9,6 +9,8 @@
 
 namespace canvas::core {
 
+enum class ReferenceSelectionKind { kNone, kBlock, kConn };
+
 /// Manages selection across blocks, signals, dangling stubs, Areas, and
 /// annotations (supporting both single-item replacement and mixed multi-selection),
 /// plus the active reference block and keyboard focus target.
@@ -76,7 +78,9 @@ class SelectionModel {
     return selected_annotations_;
   }
 
+  ReferenceSelectionKind reference_kind() const { return reference_kind_; }
   localroute::Id reference_block_id() const { return reference_block_id_; }
+  localroute::Id reference_conn_id() const { return reference_conn_id_; }
   localroute::Id focused_block_id() const { return focused_block_id_; }
 
   bool IsBlockSelected(localroute::Id id) const {
@@ -111,7 +115,9 @@ class SelectionModel {
   std::unordered_set<localroute::Id> selected_dangling_;
   std::unordered_set<localroute::Id> selected_areas_;
   std::unordered_set<localroute::Id> selected_annotations_;
+  ReferenceSelectionKind reference_kind_ = ReferenceSelectionKind::kNone;
   localroute::Id reference_block_id_ = 0;
+  localroute::Id reference_conn_id_ = 0;
   localroute::Id focused_block_id_ = 0;
   ChangeCallback on_changed_;
 };

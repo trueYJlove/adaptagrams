@@ -1,5 +1,6 @@
 #include "canvas/render/render_passes.h"
 
+#include <QFontDatabase>
 #include <QFontMetricsF>
 #include <QLinearGradient>
 #include <QPainterPath>
@@ -55,6 +56,9 @@ struct OrthoSeg {
   double end = 0.0;
   QColor color;
   double width = 1.0;
+  bool selected = false;
+  bool is_ref = false;
+  std::uint8_t flat_caps = 0;
 };
 
 void DrawBlockShapeOutline(QPainter& painter, core::BlockShape shape,
@@ -100,6 +104,59 @@ void DrawBlockShapeOutline(QPainter& painter, core::BlockShape shape,
 }
 
 }  // namespace
+
+QFont MakeCanvasFont(const QString& family, double point_size_f, int weight) {
+  QString chosen = family.trimmed();
+  if (chosen.isEmpty()) {
+    static const QString kPreferredSans = []() {
+      const QFontDatabase db;
+      const QStringList candidates = {
+          QStringLiteral("Arial"),
+          QStringLiteral("Helvetica"),
+          QStringLiteral("Segoe UI"),
+      };
+      for (const QString& cand : candidates) {
+        if (db.hasFamily(cand)) {
+          return cand;
+        }
+      }
+      return QStringLiteral("Arial");
+    }();
+    chosen = kPreferredSans;
+  }
+  QFont font(chosen);
+  font.setStyleHint(QFont::SansSerif, QFont::PreferAntialias);
+  font.setPointSizeF(std::max(1.0, point_size_f));
+  font.setWeight(weight);
+  font.setHintingPreference(QFont::PreferNoHinting);
+  font.setKerning(true);
+  font.setStyleStrategy(QFont::PreferAntialias);
+  return font;
+}
+
+double ComputeBlockBorderScreenWidthPx(double zoom, double base_px) {
+  const double z = std::max(zoom, 0.05);
+  const double factor = std::clamp(0.85 + 0.65 * std::sqrt(z), 1.0, 2.0);
+  const double scaled = (base_px > 0.0 ? base_px : 1.0) * factor;
+  return std::clamp(scaled, 1.0, 2.0);
+}
+
+int ComputeSelectedWireHaloWidthPx(double zoom, bool is_reference) {
+  if (is_reference) return 9;
+  return (zoom < 3.0) ? 5 : 7;
+}
+
+double ComputeSelectedArrowHaloWidthPx(double zoom, bool is_reference) {
+  const double z = std::max(zoom, 0.35);
+  const double wire_side_px =
+      static_cast<double>(ComputeSelectedWireHaloWidthPx(z, is_reference) - 1) *
+      0.5;
+  const double zoom_scaled_outer_px =
+      is_reference ? std::clamp(2.2 + 1.8 * std::sqrt(z), 4.0, 9.5)
+                   : std::clamp(0.4 + 1.8 * std::sqrt(z), 2.0, 8.0);
+  const double outer_px = std::max(wire_side_px, zoom_scaled_outer_px);
+  return 2.0 * outer_px;
+}
 
 QString FormatBlockFaceParameter(const core::CanvasBlockState& visual,
                                  const QFont& font, double available_width) {
@@ -183,20 +240,143 @@ void SignalAndCrossingPass::Render(QPainter& painter,
   const std::unordered_map<localroute::Id, std::uint64_t> conn_net_ids =
       core::BuildConnectionNetIds(*scene.conns, scene.model);
 
+  struct DiagSeg {
+    QPointF a;
+    QPointF b;
+    QColor color;
+    double width = 1.0;
+    bool selected = false;
+    bool is_ref = false;
+    bool flat_end = false;
+  };
+  struct SelectedArrow {
+    localroute::Point tip;
+    double ux = 1.0;
+    double uy = 0.0;
+    double stub_len = 0.0;
+    QColor core_col;
+    bool is_ref = false;
+  };
   std::vector<OrthoSeg> h_segs;
   std::vector<OrthoSeg> v_segs;
+  std::vector<DiagSeg> diag_segs;
+  std::vector<SelectedArrow> selected_arrows;
   h_segs.reserve(scene.routes->size() * 2);
   v_segs.reserve(scene.routes->size() * 2);
 
-  for (const auto& kv : *scene.routes) {
-    const localroute::Id cid = kv.first;
-    const localroute::Route& route = kv.second;
-    if (route.points.size() < 2) {
-      continue;
+  const bool no_other_sel =
+      !scene.selection ||
+      (scene.selection->selected_blocks().empty() &&
+       scene.selection->selected_dangling().empty() &&
+       scene.selection->selected_areas().empty() &&
+       scene.selection->selected_annotations().empty());
+  bool all_selected_single_net = false;
+  if (scene.selection && !scene.selection->selected_conns().empty()) {
+    all_selected_single_net = true;
+    bool has_net0 = false;
+    std::uint64_t net0 = 0;
+    for (localroute::Id scid : scene.selection->selected_conns()) {
+      const auto nit = conn_net_ids.find(scid);
+      const auto cit = scene.conns->find(scid);
+      const std::uint64_t net =
+          nit != conn_net_ids.end()
+              ? nit->second
+              : (cit != scene.conns->end()
+                     ? ((static_cast<std::uint64_t>(cit->second.src) << 32) |
+                        cit->second.sp)
+                     : scid);
+      if (!has_net0) {
+        net0 = net;
+        has_net0 = true;
+      } else if (net != net0) {
+        all_selected_single_net = false;
+        break;
+      }
     }
+  }
+  const bool multi_ref_conn =
+      scene.selection && scene.selection->SelectionCount() >= 2 &&
+      scene.selection->reference_kind() == core::ReferenceSelectionKind::kConn &&
+      !(no_other_sel && all_selected_single_net);
+  const localroute::Id ref_cid =
+      multi_ref_conn ? scene.selection->reference_conn_id() : 0;
+
+  const double arrow_len = scene.theme.input_arrow_length_px;
+  const double arrow_hw = scene.theme.input_arrow_width_px * 0.5;
+  const bool draw_arrows_in_pass = scene.camera.zoom() >= 0.35;
+
+  auto emit_route_segs = [&](localroute::Id cid, std::uint64_t net,
+                             const std::vector<localroute::Point>& pts,
+                             const QColor& core_color, double core_width,
+                             bool selected, bool is_ref, bool has_arrow) {
+    std::size_t last_j = pts.size();
+    double last_len = 0.0;
+    double last_ux = 1.0;
+    double last_uy = 0.0;
+    if (selected && has_arrow && draw_arrows_in_pass && pts.size() >= 2) {
+      for (std::size_t k = pts.size() - 1; k > 0; --k) {
+        const double dx = pts.back().x - pts[k - 1].x;
+        const double dy = pts.back().y - pts[k - 1].y;
+        const double len = std::hypot(dx, dy);
+        if (len > 1e-6) {
+          last_j = k;
+          last_len = len;
+          last_ux = dx / len;
+          last_uy = dy / len;
+          break;
+        }
+      }
+      if (last_j < pts.size() && last_len >= arrow_len * 0.5) {
+        selected_arrows.push_back(
+            {pts.back(), last_ux, last_uy, last_len, core_color, is_ref});
+      }
+    }
+    const bool trim_last =
+        selected && has_arrow && draw_arrows_in_pass && last_j < pts.size() &&
+        last_len >= arrow_len * 0.5;
+    for (std::size_t i = 1; i < pts.size(); ++i) {
+      if (trim_last && i > last_j) {
+        break;
+      }
+      const localroute::Point& a = pts[i - 1];
+      localroute::Point b = pts[i];
+      std::uint8_t flat_caps = 0;
+      bool flat_end = false;
+      if (trim_last && i == last_j) {
+        if (last_len <= arrow_len + 1e-6) {
+          continue;
+        }
+        b = localroute::Point{pts.back().x - last_ux * arrow_len,
+                              pts.back().y - last_uy * arrow_len};
+        if (std::abs(a.y - b.y) <= 1e-6) {
+          flat_caps = (last_ux > 0.0) ? 2 : 1;
+        } else if (std::abs(a.x - b.x) <= 1e-6) {
+          flat_caps = (last_uy > 0.0) ? 2 : 1;
+        } else {
+          flat_end = true;
+        }
+      }
+      if (std::abs(a.y - b.y) <= 1e-6) {
+        h_segs.push_back({cid, net, a.y, std::min(a.x, b.x),
+                          std::max(a.x, b.x), core_color, core_width,
+                          selected, is_ref, flat_caps});
+      } else if (std::abs(a.x - b.x) <= 1e-6) {
+        v_segs.push_back({cid, net, a.x, std::min(a.y, b.y),
+                          std::max(a.y, b.y), core_color, core_width,
+                          selected, is_ref, flat_caps});
+      } else {
+        diag_segs.push_back({QPointF(a.x, a.y), QPointF(b.x, b.y), core_color,
+                             core_width, selected, is_ref, flat_end});
+      }
+    }
+  };
+
+  auto resolve_conn_style = [&](localroute::Id cid, std::uint64_t* out_net,
+                                QColor* out_color, double* out_width,
+                                bool* out_has_arrow = nullptr) {
     const auto cit = scene.conns->find(cid);
     const auto nit = conn_net_ids.find(cid);
-    const std::uint64_t net =
+    *out_net =
         nit != conn_net_ids.end()
             ? nit->second
             : (cit != scene.conns->end()
@@ -205,41 +385,94 @@ void SignalAndCrossingPass::Render(QPainter& painter,
                    : cid);
     const core::CanvasSignalState* sig =
         scene.model ? scene.model->FindSignal(cid) : nullptr;
-    const bool selected =
-        scene.selection && scene.selection->IsConnSelected(cid);
-
-    QColor color = selected ? Rgba(scene.theme.reference)
-                            : Rgba(scene.theme.block_border);
-    double width = 1.0;
-    if (!selected && sig && sig->type == core::SignalType::kPhysical) {
-      color = DomainColor(sig->domain, scene.physical_domains_color_enabled,
-                          scene.theme);
-      width = 1.6;
-    } else if (!selected && cit != scene.conns->end() && scene.model) {
+    if (out_has_arrow) {
+      *out_has_arrow = !(sig && sig->type == core::SignalType::kPhysical);
+    }
+    *out_color = Rgba(scene.theme.block_border);
+    *out_width = 1.0;
+    if (sig && sig->type == core::SignalType::kPhysical) {
+      *out_color = DomainColor(sig->domain, scene.physical_domains_color_enabled,
+                               scene.theme);
+      *out_width = 1.6;
+    } else if (cit != scene.conns->end() && scene.model) {
       if (const core::CanvasBlockState* src_vis =
               scene.model->FindBlock(cit->second.src)) {
         if (src_vis->foreground_color != 0) {
-          color = Rgba(src_vis->foreground_color);
+          *out_color = Rgba(src_vis->foreground_color);
         }
       }
     }
+  };
 
-    for (std::size_t i = 1; i < route.points.size(); ++i) {
-      const localroute::Point& a = route.points[i - 1];
-      const localroute::Point& b = route.points[i];
-      if (std::abs(a.y - b.y) <= 1e-6) {
-        h_segs.push_back({cid, net, a.y, std::min(a.x, b.x),
-                          std::max(a.x, b.x), color, width});
-      } else if (std::abs(a.x - b.x) <= 1e-6) {
-        v_segs.push_back({cid, net, a.x, std::min(a.y, b.y),
-                          std::max(a.y, b.y), color, width});
-      } else {
-        QPen pen(color, width);
-        pen.setCosmetic(true);
-        pen.setCapStyle(Qt::FlatCap);
-        painter.setPen(pen);
-        painter.drawLine(QPointF(a.x, a.y), QPointF(b.x, b.y));
+  std::unordered_map<std::uint64_t, std::vector<localroute::Id>> sel_by_net;
+  for (const auto& kv : *scene.routes) {
+    const localroute::Id cid = kv.first;
+    const localroute::Route& route = kv.second;
+    if (route.points.size() < 2) {
+      continue;
+    }
+    std::uint64_t net = 0;
+    QColor core_color;
+    double core_width = 1.0;
+    resolve_conn_style(cid, &net, &core_color, &core_width);
+    const bool selected =
+        scene.selection && scene.selection->IsConnSelected(cid);
+    if (selected) {
+      sel_by_net[net].push_back(cid);
+      continue;
+    }
+    emit_route_segs(cid, net, route.points, core_color, core_width, false,
+                    false, false);
+  }
+
+  for (auto& net_entry : sel_by_net) {
+    auto& cids = net_entry.second;
+    std::sort(cids.begin(), cids.end());
+    if (cids.size() >= 2) {
+      const auto& pts0 = scene.routes->at(cids.front()).points;
+      double s_split = std::numeric_limits<double>::max();
+      for (std::size_t idx = 1; idx < cids.size(); ++idx) {
+        s_split = std::min(
+            s_split, core::ComputeCommonPrefixLength(
+                         pts0, scene.routes->at(cids[idx]).points));
+        if (s_split <= 1e-2) break;
       }
+      if (s_split > 1e-2 && s_split < std::numeric_limits<double>::max()) {
+        std::vector<localroute::Point> trunk_prefix;
+        core::SplitPolylineAtArcLength(pts0, s_split, &trunk_prefix, nullptr);
+        if (trunk_prefix.size() >= 2) {
+          std::uint64_t t_net = 0;
+          QColor t_col;
+          double t_w = 1.0;
+          resolve_conn_style(cids.front(), &t_net, &t_col, &t_w);
+          emit_route_segs(cids.front(), t_net, trunk_prefix, t_col, t_w, true,
+                          true, false);
+        }
+        for (localroute::Id cid : cids) {
+          std::vector<localroute::Point> tail_suffix;
+          core::SplitPolylineAtArcLength(scene.routes->at(cid).points, s_split,
+                                         nullptr, &tail_suffix);
+          if (tail_suffix.size() >= 2) {
+            std::uint64_t c_net = 0;
+            QColor c_col;
+            double c_w = 1.0;
+            bool c_has_arrow = true;
+            resolve_conn_style(cid, &c_net, &c_col, &c_w, &c_has_arrow);
+            emit_route_segs(cid, c_net, tail_suffix, c_col, c_w, true, false,
+                            c_has_arrow);
+          }
+        }
+        continue;
+      }
+    }
+    for (localroute::Id cid : cids) {
+      std::uint64_t c_net = 0;
+      QColor c_col;
+      double c_w = 1.0;
+      bool c_has_arrow = true;
+      resolve_conn_style(cid, &c_net, &c_col, &c_w, &c_has_arrow);
+      emit_route_segs(cid, c_net, scene.routes->at(cid).points, c_col, c_w,
+                      true, cid == ref_cid, c_has_arrow);
     }
   }
 
@@ -250,26 +483,49 @@ void SignalAndCrossingPass::Render(QPainter& painter,
   const double inv_zoom = 1.0 / std::max(scene.camera.zoom(), 0.2);
   const double half_gap = scene.interaction.tunnel_half_gap_px * inv_zoom;
   const double fade_len = scene.interaction.tunnel_fade_length_px * inv_zoom;
+  const QColor sel_col = Rgba(scene.theme.selection);
 
-  auto draw_uncut = [&](const std::vector<OrthoSeg>& segs, bool is_horiz) {
+  const double world_inv_zoom =
+      1.0 / std::max(scene.camera.zoom(), 0.05);
+  auto draw_uncut = [&](const std::vector<OrthoSeg>& segs, bool is_horiz,
+                        bool draw_selected, bool halo_pass, bool ref_only) {
     for (const OrthoSeg& s : segs) {
-      QPen pen(s.color, s.width);
+      if (s.selected != draw_selected) continue;
+      if (draw_selected && s.is_ref != ref_only) continue;
+      const QColor col = halo_pass ? sel_col : s.color;
+      const double w =
+          halo_pass ? static_cast<double>(ComputeSelectedWireHaloWidthPx(
+                          scene.camera.zoom(), s.is_ref))
+                    : s.width;
+      QPen pen(col, w);
       pen.setCosmetic(true);
-      pen.setCapStyle(Qt::FlatCap);
+      const bool use_selective_flat = halo_pass && s.flat_caps != 0;
+      pen.setCapStyle((halo_pass && !use_selective_flat) ? Qt::SquareCap
+                                                         : Qt::FlatCap);
       pen.setJoinStyle(Qt::MiterJoin);
       painter.setPen(pen);
+      double p_start = s.start;
+      double p_end = s.end;
+      if (use_selective_flat) {
+        const double ext = 0.5 * w * world_inv_zoom;
+        if (!(s.flat_caps & 1)) p_start -= ext;
+        if (!(s.flat_caps & 2)) p_end += ext;
+      }
       if (is_horiz) {
-        painter.drawLine(QPointF(s.start, s.fixed), QPointF(s.end, s.fixed));
+        painter.drawLine(QPointF(p_start, s.fixed), QPointF(p_end, s.fixed));
       } else {
-        painter.drawLine(QPointF(s.fixed, s.start), QPointF(s.fixed, s.end));
+        painter.drawLine(QPointF(s.fixed, p_start), QPointF(s.fixed, p_end));
       }
     }
   };
 
   auto draw_cut = [&](const std::vector<OrthoSeg>& cut_segs,
                       const std::vector<OrthoSeg>& cross_segs,
-                      bool cut_is_vertical) {
+                      bool cut_is_vertical, bool draw_selected,
+                      bool halo_pass, bool ref_only) {
     for (const OrthoSeg& seg : cut_segs) {
+      if (seg.selected != draw_selected) continue;
+      if (draw_selected && seg.is_ref != ref_only) continue;
       scratch.crossing_coords.clear();
       if (use_tunnel) {
         for (const OrthoSeg& cross : cross_segs) {
@@ -287,18 +543,34 @@ void SignalAndCrossingPass::Render(QPainter& painter,
       const TunnelDecomposition decomp = ComputeTunnelCrossings(
           seg.start, seg.end, scratch.crossing_coords, half_gap, fade_len);
 
-      QPen solid_pen(seg.color, seg.width);
+      const QColor col = halo_pass ? sel_col : seg.color;
+      const double w =
+          halo_pass ? static_cast<double>(ComputeSelectedWireHaloWidthPx(
+                          scene.camera.zoom(), seg.is_ref))
+                    : seg.width;
+      QPen solid_pen(col, w);
       solid_pen.setCosmetic(true);
-      solid_pen.setCapStyle(Qt::FlatCap);
+      const bool use_selective_flat = halo_pass && seg.flat_caps != 0;
+      solid_pen.setCapStyle((halo_pass && !use_selective_flat) ? Qt::SquareCap
+                                                               : Qt::FlatCap);
       solid_pen.setJoinStyle(Qt::MiterJoin);
       painter.setPen(solid_pen);
+      const double ext = use_selective_flat ? 0.5 * w * world_inv_zoom : 0.0;
       for (const auto& sp : decomp.solid_spans) {
+        double s0 = sp.first;
+        double s1 = sp.second;
+        if (use_selective_flat) {
+          const bool flat_min =
+              (seg.flat_caps & 1) && std::abs(s0 - seg.start) <= 1e-6;
+          const bool flat_max =
+              (seg.flat_caps & 2) && std::abs(s1 - seg.end) <= 1e-6;
+          if (!flat_min) s0 -= ext;
+          if (!flat_max) s1 += ext;
+        }
         if (cut_is_vertical) {
-          painter.drawLine(QPointF(seg.fixed, sp.first),
-                           QPointF(seg.fixed, sp.second));
+          painter.drawLine(QPointF(seg.fixed, s0), QPointF(seg.fixed, s1));
         } else {
-          painter.drawLine(QPointF(sp.first, seg.fixed),
-                           QPointF(sp.second, seg.fixed));
+          painter.drawLine(QPointF(s0, seg.fixed), QPointF(s1, seg.fixed));
         }
       }
 
@@ -307,14 +579,14 @@ void SignalAndCrossingPass::Render(QPainter& painter,
                                            : QPointF(f.start, seg.fixed);
         const QPointF p1 = cut_is_vertical ? QPointF(seg.fixed, f.end)
                                            : QPointF(f.end, seg.fixed);
-        QColor c0 = seg.color;
+        QColor c0 = col;
         c0.setAlpha(f.alpha_start);
-        QColor c1 = seg.color;
+        QColor c1 = col;
         c1.setAlpha(f.alpha_end);
         QLinearGradient grad(p0, p1);
         grad.setColorAt(0.0, c0);
         grad.setColorAt(1.0, c1);
-        QPen fade_pen(QBrush(grad), seg.width);
+        QPen fade_pen(QBrush(grad), w);
         fade_pen.setCosmetic(true);
         fade_pen.setCapStyle(Qt::FlatCap);
         painter.setPen(fade_pen);
@@ -323,12 +595,176 @@ void SignalAndCrossingPass::Render(QPainter& painter,
     }
   };
 
+  auto draw_diags = [&](bool draw_selected, bool halo_pass, bool ref_only) {
+    for (const DiagSeg& d : diag_segs) {
+      if (d.selected != draw_selected) continue;
+      if (draw_selected && d.is_ref != ref_only) continue;
+      const double w =
+          halo_pass ? static_cast<double>(ComputeSelectedWireHaloWidthPx(
+                          scene.camera.zoom(), d.is_ref))
+                    : d.width;
+      QPen pen(halo_pass ? sel_col : d.color, w);
+      pen.setCosmetic(true);
+      pen.setCapStyle((halo_pass && !d.flat_end) ? Qt::RoundCap : Qt::FlatCap);
+      pen.setJoinStyle(Qt::MiterJoin);
+      painter.setPen(pen);
+      QPointF pa = d.a;
+      if (halo_pass && d.flat_end) {
+        const double dx = d.b.x() - d.a.x();
+        const double dy = d.b.y() - d.a.y();
+        const double len = std::hypot(dx, dy);
+        if (len > 1e-6) {
+          const double ext = 0.5 * w * world_inv_zoom;
+          pa = QPointF(d.a.x() - (dx / len) * ext, d.a.y() - (dy / len) * ext);
+        }
+      }
+      painter.drawLine(pa, d.b);
+    }
+  };
+
+  auto make_arrow_poly = [&](localroute::Point tip, double ux, double uy) {
+    const double nx = -uy;
+    const double ny = ux;
+    return QPolygonF({
+        QPointF(tip.x, tip.y),
+        QPointF(tip.x - ux * arrow_len + nx * arrow_hw,
+                tip.y - uy * arrow_len + ny * arrow_hw),
+        QPointF(tip.x - ux * arrow_len - nx * arrow_hw,
+                tip.y - uy * arrow_len - ny * arrow_hw),
+    });
+  };
+
   if (cut_vertical) {
-    draw_uncut(h_segs, /*is_horiz=*/true);
-    draw_cut(v_segs, h_segs, /*cut_is_vertical=*/true);
+    draw_uncut(h_segs, /*is_horiz=*/true, false, false, false);
+    draw_cut(v_segs, h_segs, /*cut_is_vertical=*/true, false, false, false);
+    draw_diags(false, false, false);
   } else {
-    draw_uncut(v_segs, /*is_horiz=*/false);
-    draw_cut(h_segs, v_segs, /*cut_is_vertical=*/false);
+    draw_uncut(v_segs, /*is_horiz=*/false, false, false, false);
+    draw_cut(h_segs, v_segs, /*cut_is_vertical=*/false, false, false, false);
+    draw_diags(false, false, false);
+  }
+
+  // Unselected arrowheads before Selected Pass 1 so selected halos stay cleanly on top.
+  if (draw_arrows_in_pass) {
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    for (const auto& kv : *scene.routes) {
+      if (scene.selection && scene.selection->IsConnSelected(kv.first)) {
+        continue;
+      }
+      const core::CanvasSignalState* sig =
+          scene.model ? scene.model->FindSignal(kv.first) : nullptr;
+      if (sig && sig->type == core::SignalType::kPhysical) {
+        continue;
+      }
+      const auto& pts = kv.second.points;
+      if (pts.size() < 2) {
+        continue;
+      }
+      const localroute::Point tip = pts.back();
+      const localroute::Point prev = pts[pts.size() - 2];
+      const double dx = tip.x - prev.x;
+      const double dy = tip.y - prev.y;
+      const double len = std::hypot(dx, dy);
+      if (len < arrow_len * 0.5) {
+        continue;
+      }
+      QColor core_col = Rgba(scene.theme.block_border);
+      if (scene.conns && scene.model) {
+        const auto cit = scene.conns->find(kv.first);
+        if (cit != scene.conns->end()) {
+          if (const core::CanvasBlockState* src_vis =
+                  scene.model->FindBlock(cit->second.src)) {
+            if (src_vis->foreground_color != 0) {
+              core_col = Rgba(src_vis->foreground_color);
+            }
+          }
+        }
+      }
+      painter.setPen(Qt::NoPen);
+      painter.setBrush(core_col);
+      painter.drawPolygon(make_arrow_poly(tip, dx / len, dy / len));
+    }
+    painter.setRenderHint(QPainter::Antialiasing, false);
+  }
+
+  // Selected Pass 1: all wire halos + all zoom-responsive arrowhead halos.
+  if (cut_vertical) {
+    painter.setRenderHint(QPainter::Antialiasing, false);
+    for (bool ref_only : {false, true}) {
+      draw_uncut(h_segs, true, true, true, ref_only);
+      draw_cut(v_segs, h_segs, true, true, true, ref_only);
+      painter.setRenderHint(QPainter::Antialiasing, true);
+      draw_diags(true, true, ref_only);
+      painter.setRenderHint(QPainter::Antialiasing, false);
+    }
+  } else {
+    painter.setRenderHint(QPainter::Antialiasing, false);
+    for (bool ref_only : {false, true}) {
+      draw_uncut(v_segs, false, true, true, ref_only);
+      draw_cut(h_segs, v_segs, false, true, true, ref_only);
+      painter.setRenderHint(QPainter::Antialiasing, true);
+      draw_diags(true, true, ref_only);
+      painter.setRenderHint(QPainter::Antialiasing, false);
+    }
+  }
+  if (draw_arrows_in_pass && !selected_arrows.empty()) {
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setBrush(Qt::NoBrush);
+    for (const SelectedArrow& ah : selected_arrows) {
+      const double halo_w =
+          ComputeSelectedArrowHaloWidthPx(scene.camera.zoom(), ah.is_ref);
+      QPen halo_pen(sel_col, halo_w, Qt::SolidLine, Qt::SquareCap,
+                    Qt::MiterJoin);
+      halo_pen.setMiterLimit(6.0);
+      halo_pen.setCosmetic(true);
+      painter.setPen(halo_pen);
+      painter.drawPolygon(make_arrow_poly(ah.tip, ah.ux, ah.uy));
+    }
+    painter.setRenderHint(QPainter::Antialiasing, false);
+  }
+
+  // Selected Pass 2: all wire cores + arrowhead core bridges & solid fills.
+  if (cut_vertical) {
+    for (bool ref_only : {false, true}) {
+      draw_uncut(h_segs, true, true, false, ref_only);
+      draw_cut(v_segs, h_segs, true, true, false, ref_only);
+      painter.setRenderHint(QPainter::Antialiasing, true);
+      draw_diags(true, false, ref_only);
+      painter.setRenderHint(QPainter::Antialiasing, false);
+    }
+  } else {
+    for (bool ref_only : {false, true}) {
+      draw_uncut(v_segs, false, true, false, ref_only);
+      draw_cut(h_segs, v_segs, false, true, false, ref_only);
+      painter.setRenderHint(QPainter::Antialiasing, true);
+      draw_diags(true, false, ref_only);
+      painter.setRenderHint(QPainter::Antialiasing, false);
+    }
+  }
+  if (draw_arrows_in_pass && !selected_arrows.empty()) {
+    for (const SelectedArrow& ah : selected_arrows) {
+      if (ah.stub_len > arrow_len * 0.5 + 1e-6) {
+        const double bridge_back = std::min(arrow_len, ah.stub_len);
+        const QPointF b0(ah.tip.x - ah.ux * bridge_back,
+                         ah.tip.y - ah.uy * bridge_back);
+        const QPointF b1(ah.tip.x - ah.ux * (arrow_len * 0.5),
+                         ah.tip.y - ah.uy * (arrow_len * 0.5));
+        const bool is_ortho =
+            std::abs(ah.ux) <= 1e-6 || std::abs(ah.uy) <= 1e-6;
+        painter.setRenderHint(QPainter::Antialiasing, !is_ortho);
+        QPen bridge_pen(ah.core_col, 1.0, Qt::SolidLine, Qt::FlatCap,
+                        Qt::MiterJoin);
+        bridge_pen.setCosmetic(true);
+        painter.setPen(bridge_pen);
+        painter.drawLine(b0, b1);
+      }
+    }
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setPen(Qt::NoPen);
+    for (const SelectedArrow& ah : selected_arrows) {
+      painter.setBrush(ah.core_col);
+      painter.drawPolygon(make_arrow_poly(ah.tip, ah.ux, ah.uy));
+    }
   }
 
   // Solder joints at shared equipotential/source branches and 8.0 x 8.8 input arrows.
@@ -534,40 +970,6 @@ void SignalAndCrossingPass::Render(QPainter& painter,
       painter.drawEllipse(QPointF(pt.x, pt.y), joint_r, joint_r);
     }
 
-    const double arrow_len = scene.theme.input_arrow_length_px * inv_zoom;
-    const double arrow_hw = scene.theme.input_arrow_width_px * 0.5 * inv_zoom;
-    for (const auto& kv : *scene.routes) {
-      const core::CanvasSignalState* sig =
-          scene.model ? scene.model->FindSignal(kv.first) : nullptr;
-      if (sig && sig->type == core::SignalType::kPhysical) {
-        continue;
-      }
-      const auto& pts = kv.second.points;
-      if (pts.size() < 2) {
-        continue;
-      }
-      const localroute::Point tip = pts.back();
-      const localroute::Point prev = pts[pts.size() - 2];
-      const double dx = tip.x - prev.x;
-      const double dy = tip.y - prev.y;
-      const double len = std::hypot(dx, dy);
-      if (len < arrow_len * 0.5) {
-        continue;
-      }
-      const double ux = dx / len;
-      const double uy = dy / len;
-      const double nx = -uy;
-      const double ny = ux;
-      const QPolygonF tri({
-          QPointF(tip.x, tip.y),
-          QPointF(tip.x - ux * arrow_len + nx * arrow_hw,
-                  tip.y - uy * arrow_len + ny * arrow_hw),
-          QPointF(tip.x - ux * arrow_len - nx * arrow_hw,
-                  tip.y - uy * arrow_len - ny * arrow_hw),
-      });
-      painter.drawPolygon(tri);
-    }
-
     if (scene.model && scene.model->show_signal_dimensions() &&
         scene.camera.zoom() * 9.0 >= scene.theme.text_lod_screen_px) {
       QFont df(QStringLiteral("Arial"));
@@ -642,7 +1044,7 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
                         block.rect.r - block.rect.l,
                         block.rect.b - block.rect.t);
 
-      // Modern vs Classic drop shadow + zoom LOD gate (matches CanvasRenderer 2-pass spread).
+      // Screen-constant soft drop shadow (5-layer spread, LOD & theme gated).
       const bool is_busbar =
           shape == core::BlockShape::kBusbar ||
           (visual && visual->kind == core::BlockKind::kBusbar);
@@ -654,18 +1056,33 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
           (!visual || visual->shadow_enabled);
       if (draw_shadow && shape != core::BlockShape::kNarrowBar && !is_busbar &&
           !borderless_power) {
+        const double inv_zoom = 1.0 / std::max(zoom, 0.05);
+        const double dx = 2.0 * inv_zoom;
+        const double dy = 2.5 * inv_zoom;
+        const bool accent = visual && visual->show_shadow_accent;
+        const QColor custom_base =
+            (visual && visual->shadow_color != 0)
+                ? Rgba(visual->shadow_color)
+                : QColor(0, 0, 0, accent ? 24 : 12);
+        painter.save();
+        painter.setRenderHint(QPainter::Antialiasing, true);
         painter.setPen(Qt::NoPen);
-        if (visual && visual->shadow_color != 0) {
-          painter.setBrush(Rgba(visual->shadow_color));
-          DrawBlockShapeOutline(painter, shape, rect.translated(2.0, 3.0));
-        } else {
-          const int base_alpha =
-              (visual && visual->show_shadow_accent) ? 36 : 16;
-          painter.setBrush(QColor(0, 0, 0, base_alpha));
-          DrawBlockShapeOutline(painter, shape, rect.translated(2.0, 3.0));
-          painter.setBrush(QColor(0, 0, 0, base_alpha + 10));
-          DrawBlockShapeOutline(painter, shape, rect.translated(1.0, 1.5));
+        for (std::size_t li = 0; li < kSoftShadowLayers.size(); ++li) {
+          const SoftShadowLayer& layer = kSoftShadowLayers[li];
+          const double sp = layer.spread_px * inv_zoom;
+          QColor layer_col = custom_base;
+          if (!(visual && visual->shadow_color != 0)) {
+            layer_col.setAlpha(accent ? layer.accent_alpha : layer.normal_alpha);
+          } else {
+            const double scale =
+                static_cast<double>(li + 1) / static_cast<double>(kSoftShadowLayers.size());
+            layer_col.setAlpha(std::max(2, static_cast<int>(std::lround(custom_base.alpha() * 0.45 * scale))));
+          }
+          painter.setBrush(layer_col);
+          DrawBlockShapeOutline(
+              painter, shape, rect.translated(dx, dy).adjusted(-sp, -sp, sp, sp));
         }
+        painter.restore();
       }
 
       const QColor fill =
@@ -685,6 +1102,8 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
         border = DomainColor(visual->domain,
                              scene.physical_domains_color_enabled, scene.theme);
       }
+      const double border_w = ComputeBlockBorderScreenWidthPx(
+          zoom, scene.theme.block_border_world_px);
       const bool multi_domain =
           is_phys && scene.physical_domains_color_enabled &&
           (!visual || visual->foreground_color == 0) &&
@@ -700,7 +1119,10 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
         painter.setClipRect(QRectF(rect.left() - 2.0, rect.top() - 2.0,
                                    mid_x - rect.left() + 2.0,
                                    rect.height() + 4.0));
-        painter.setPen(QPen(DomainColor(visual->domain, true, scene.theme), 1.4));
+        QPen left_pen(DomainColor(visual->domain, true, scene.theme), border_w);
+        left_pen.setCosmetic(true);
+        left_pen.setJoinStyle(Qt::MiterJoin);
+        painter.setPen(left_pen);
         painter.setBrush(Qt::NoBrush);
         DrawBlockShapeOutline(painter, shape, rect);
         painter.restore();
@@ -709,8 +1131,11 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
         painter.setClipRect(QRectF(mid_x, rect.top() - 2.0,
                                    rect.right() - mid_x + 2.0,
                                    rect.height() + 4.0));
-        painter.setPen(QPen(
-            DomainColor(visual->secondary_domain, true, scene.theme), 1.4));
+        QPen right_pen(
+            DomainColor(visual->secondary_domain, true, scene.theme), border_w);
+        right_pen.setCosmetic(true);
+        right_pen.setJoinStyle(Qt::MiterJoin);
+        painter.setPen(right_pen);
         painter.setBrush(Qt::NoBrush);
         DrawBlockShapeOutline(painter, shape, rect);
         painter.restore();
@@ -735,11 +1160,15 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
           const QColor bar_fill = (visual && visual->fill_color != 0)
                                       ? Rgba(visual->fill_color)
                                       : QColor(239, 246, 255);
-          painter.setPen(QPen(bar_accent, 1.5, Qt::SolidLine, Qt::SquareCap,
-                              Qt::MiterJoin));
+          QPen bus_pen(bar_accent, 1.5, Qt::SolidLine, Qt::SquareCap,
+                       Qt::MiterJoin);
+          bus_pen.setCosmetic(true);
+          painter.setPen(bus_pen);
           painter.setBrush(bar_fill);
           painter.drawRect(bar);
-          painter.setPen(QPen(bar_accent, 1.0, Qt::SolidLine, Qt::FlatCap));
+          QPen spine_pen(bar_accent, 1.0, Qt::SolidLine, Qt::FlatCap);
+          spine_pen.setCosmetic(true);
+          painter.setPen(spine_pen);
           painter.drawLine(QPointF(bar.center().x(), bar.top() + 2.5),
                            QPointF(bar.center().x(), bar.bottom() - 2.5));
         } else {
@@ -751,7 +1180,10 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
           painter.drawRect(bar);
         }
       } else {
-        painter.setPen(QPen(border, 1.0));
+        QPen border_pen(border, border_w);
+        border_pen.setCosmetic(true);
+        border_pen.setJoinStyle(Qt::MiterJoin);
+        painter.setPen(border_pen);
         painter.setBrush(QBrush(fill));
         DrawBlockShapeOutline(painter, shape, rect);
       }
@@ -769,8 +1201,13 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
 
       if (visual && zoom >= 0.25 && shape != core::BlockShape::kNarrowBar &&
           !is_busbar) {
-        QFont face_font = painter.font();
-        face_font.setPointSize(std::max(6, visual->font_size));
+        const QString font_family =
+            visual->font_family.empty()
+                ? QString()
+                : QString::fromUtf8(visual->font_family.c_str());
+        const double base_pt =
+            visual->font_size > 0 ? static_cast<double>(visual->font_size) : 10.0;
+        const QFont face_font = MakeCanvasFont(font_family, base_pt);
         painter.setFont(face_font);
         const bool is_obstacle = block.pins.empty() && !is_busbar;
         const bool special_vector =
@@ -786,12 +1223,22 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
         if (special_vector) {
           DrawBlockVectorSymbol(painter, *visual, rect, border, face_font,
                                 is_obstacle, scene.theme);
-        } else if (!visual->main_parameter.empty()) {
+        } else if (!visual->main_parameter.empty() &&
+                   zoom * base_pt >= scene.theme.text_lod_screen_px) {
+          const QFont screen_font =
+              MakeCanvasFont(font_family, std::max(1.0, base_pt * zoom));
           const QString text = FormatBlockFaceParameter(
-              *visual, face_font, std::max(0.0, rect.width() - 8.0));
+              *visual, screen_font, std::max(0.0, (rect.width() - 8.0) * zoom));
+          const QRectF scr_text_r = scene.camera.WorldToScreen(
+              localroute::Rect{rect.left() + 2.0, rect.top() + 1.0,
+                               rect.right() - 2.0, rect.bottom() - 1.0});
+          painter.save();
+          painter.resetTransform();
+          painter.setRenderHint(QPainter::TextAntialiasing, true);
+          painter.setFont(screen_font);
           painter.setPen(Rgba(scene.theme.block_border));
-          painter.drawText(rect.adjusted(2.0, 1.0, -2.0, -1.0),
-                           Qt::AlignCenter, text);
+          painter.drawText(scr_text_r, Qt::AlignCenter, text);
+          painter.restore();
         }
       }
 
@@ -863,18 +1310,57 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
         }
       }
 
+      const bool is_selected =
+          scene.selection && scene.selection->IsBlockSelected(block.id);
+      const bool is_hovered = (block.id == scene.hovered_block_id);
       if (scene.model && visual &&
-          scene.model->BlockShouldShowName(
-              block.id, block.id == scene.hovered_block_id,
-              scene.selection && scene.selection->IsBlockSelected(block.id)) &&
-          zoom >= 0.35) {
-        const QRectF name_rect(rect.left() - 24.0, rect.bottom() + 4.0,
-                               rect.width() + 48.0, 18.0);
-        painter.setPen(Rgba(scene.theme.block_border));
-        painter.drawText(
-            name_rect, Qt::AlignHCenter | Qt::AlignTop,
-            QString::fromUtf8(visual->name.data(),
-                              static_cast<int>(visual->name.size())));
+          scene.model->BlockShouldShowName(block.id, is_hovered, is_selected) &&
+          zoom * 9.0 >= scene.theme.text_lod_screen_px) {
+        const QString name_family =
+            visual->font_family.empty()
+                ? QString()
+                : QString::fromUtf8(visual->font_family.c_str());
+        const QFont screen_font =
+            MakeCanvasFont(name_family, std::max(1.0, 9.0 * zoom));
+        const QFontMetricsF nfm(screen_font);
+        const QString name_str = QString::fromUtf8(
+            visual->name.data(), static_cast<int>(visual->name.size()));
+        const QRectF scr_blk = scene.camera.WorldToScreen(block.rect);
+        const double tw = std::max(12.0 * zoom, nfm.horizontalAdvance(name_str)) +
+                          8.0 * std::clamp(zoom, 0.5, 2.5);
+        const double th = std::max(12.0 * zoom, nfm.height()) +
+                          4.0 * std::clamp(zoom, 0.5, 2.5);
+        QRectF scr_name;
+        int align = Qt::AlignCenter;
+        switch (visual->name_placement) {
+          case core::NamePlacement::kAbove:
+            scr_name = QRectF(scr_blk.center().x() - tw * 0.5,
+                              scr_blk.top() - th - 2.0 * zoom, tw, th);
+            break;
+          case core::NamePlacement::kBelow:
+            scr_name = QRectF(scr_blk.center().x() - tw * 0.5,
+                              scr_blk.bottom() + 2.0 * zoom, tw, th);
+            break;
+          case core::NamePlacement::kLeft:
+            scr_name = QRectF(scr_blk.left() - tw - 4.0 * zoom,
+                              scr_blk.center().y() - th * 0.5, tw, th);
+            align = Qt::AlignRight | Qt::AlignVCenter;
+            break;
+          case core::NamePlacement::kRight:
+            scr_name = QRectF(scr_blk.right() + 4.0 * zoom,
+                              scr_blk.center().y() - th * 0.5, tw, th);
+            align = Qt::AlignLeft | Qt::AlignVCenter;
+            break;
+        }
+        painter.save();
+        painter.resetTransform();
+        painter.setRenderHint(QPainter::TextAntialiasing, true);
+        painter.setFont(screen_font);
+        painter.setPen((is_selected || is_hovered)
+                           ? Rgba(scene.theme.selected_block_name)
+                           : Rgba(scene.theme.block_border));
+        painter.drawText(scr_name, align, name_str);
+        painter.restore();
       }
     }
   }
@@ -960,20 +1446,41 @@ void ScreenOverlayPass::Render(QPainter& painter,
       scene.selection->selected_blocks().empty()) {
     return;
   }
+  const bool draw_ref_brackets =
+      scene.selection->SelectionCount() >= 2 &&
+      scene.selection->reference_kind() == core::ReferenceSelectionKind::kBlock;
   for (localroute::Id id : scene.selection->selected_blocks()) {
     const auto bit = scene.blocks->find(id);
     if (bit == scene.blocks->end()) {
       continue;
     }
     const QRectF sr = scene.camera.WorldToScreen(bit->second.rect);
-    const bool is_ref = (id == scene.selection->reference_block_id());
-    const QColor col = is_ref ? Rgba(scene.theme.reference)
-                              : Rgba(scene.theme.selection);
-    QPen pen(col, is_ref ? 2.0 : 1.5);
+    QPen pen(Rgba(scene.theme.selection), scene.theme.selection_outline_px,
+             Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
     pen.setCosmetic(true);
     painter.setPen(pen);
     painter.setBrush(Qt::NoBrush);
-    painter.drawRect(sr.adjusted(-3.0, -3.0, 3.0, 3.0));
+    painter.drawRect(sr.adjusted(-2.2, -2.2, 2.2, 2.2));
+
+    if (draw_ref_brackets && id == scene.selection->reference_block_id()) {
+      const QRectF rr = sr.adjusted(-scene.theme.reference_outset_px,
+                                    -scene.theme.reference_outset_px,
+                                    scene.theme.reference_outset_px,
+                                    scene.theme.reference_outset_px);
+      const double arm = scene.theme.reference_arm_px;
+      QPen ref_pen(Rgba(scene.theme.selection), 1.5, Qt::SolidLine,
+                   Qt::SquareCap);
+      ref_pen.setCosmetic(true);
+      painter.setPen(ref_pen);
+      painter.drawLine(rr.topLeft(), rr.topLeft() + QPointF(arm, 0.0));
+      painter.drawLine(rr.topLeft(), rr.topLeft() + QPointF(0.0, arm));
+      painter.drawLine(rr.topRight(), rr.topRight() + QPointF(-arm, 0.0));
+      painter.drawLine(rr.topRight(), rr.topRight() + QPointF(0.0, arm));
+      painter.drawLine(rr.bottomLeft(), rr.bottomLeft() + QPointF(arm, 0.0));
+      painter.drawLine(rr.bottomLeft(), rr.bottomLeft() + QPointF(0.0, -arm));
+      painter.drawLine(rr.bottomRight(), rr.bottomRight() + QPointF(-arm, 0.0));
+      painter.drawLine(rr.bottomRight(), rr.bottomRight() + QPointF(0.0, -arm));
+    }
   }
 }
 

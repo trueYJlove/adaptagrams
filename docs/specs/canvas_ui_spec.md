@@ -49,7 +49,7 @@
 
 | 输入操作 | `scroll_wheel_controls_zoom = true`（默认） | `scroll_wheel_controls_zoom = false` | 行为细节与配置项 |
 | :--- | :--- | :--- | :--- |
-| **裸 `Wheel`** | 光标锚定缩放 | 垂直平移 | 缩放步进 `wheel_zoom_step = 1.15`，范围 `[minimum_zoom = 0.10, maximum_zoom = 8.0]` |
+| **裸 `Wheel`** | 光标锚定缩放 | 垂直平移 | 缩放步进 `wheel_zoom_step = 1.15`，范围 `[minimum_zoom = 0.10, maximum_zoom = 10.0]`（支持至 1000% 任意连续缩放） |
 | **`Ctrl + Wheel`** | 垂直平移 | 光标锚定缩放 | `wheel_pan_step_px = 40.0`，两者严格互斥 |
 | **`Shift + Wheel`** | 水平平移 | 水平平移 | `wheel_pan_step_px = 40.0` |
 | **触控板双指缩放** | 触发 `ZoomNativeGesture` | 触发 `ZoomNativeGesture` | 以手势中心为世界坐标锚点 |
@@ -85,9 +85,10 @@
 按 **`M`** 键在 **Movement Mode（默认，移动模式）** 与 **Selection Mode（选择模式）** 之间切换（由 [ShortcutRegistry](../../modules/canvas_interaction/src/shortcut_registry.cc) 结合 `Inline Editing Guard` 解析，进入内联编辑时自动屏蔽画布单键热键）：
 
 * **三态蓝色高亮体系**：
-  1. 所有选中元素：绘制 `selection_outline_px = 2.0` 蓝色实线框（`#FF3399FF`）+ 柔和外发光 `selection_glow_px = 5.0`；
-  2. 多选参考基准块（最近选中块，用于 Align/Match Size 基准）：额外绘制蓝色角括号（`reference_arm_px = 6.0`、`reference_outset_px = 4.0`、`#FF0072BD`）；只要选中（块数 + 非 Area 注释数 + Area 数）`>= 2`，即由 `HasMultiSelectionBox()` 触发绘制多选蓝色包围框（`multi_box_outset_px = 4.0`），与 `FloatingActionBarWidget` 统一调用 `ComputeSelectionWorldBounds`，将块矩形、可见标签留白、选中注释/Area 及两端均在选区内的 `Status::kValid` 内部连线极值（`±4.0 px`）一并纳入，并支持通过 `±6 px` 外框边带 `HitTestMultiSelectionBoxEdge`（悬停 `Qt::SizeAllCursor`）整体拖拽平移全选区与单步 Undo；
-  3. Selection Mode 键盘焦点元素：绘制 `focus_outline_px = 1.5` 蓝色虚线焦点框。
+  1. 所有选中模块：在原有清晰黑框**外侧紧贴一圈**（`adjusted(-2.2, -2.2, 2.2, 2.2)`）绘制 `selection_outline_px = 2.5` 蓝色实线框（`#FF3399FF`）+ 柔和外发光 `selection_glow_px = 5.0`（不遮盖黑框）；选中态与悬停态块名同步染亮蓝（`selected_block_name = #FF1E88E5`），非选中显式名称保持黑色；
+  2. **多选参考基准（`ReferenceSelectionKind`: `kNone / kBlock / kConn`）**：实时框选（按 `marquee_enter_order_` 维护进入序，缩回移出立即取消并顺延）与 `Ctrl/Shift` 加选均准确记录首个选中对象。仅当总选中图元数 `>= 2` 时生效：① 若首选参考对象为非母线模块，在模块蓝框外围绘制 4 角 L 形基准标记（`reference_outset_px = 7.5`、`reference_arm_px = 4.8`、线宽 `1.5 px`、`#FF3399FF`）；② 若首选参考对象为连线且属于跨多元素组合选区（而非单网分支子树），仅该首选连线升级为加粗纯色蓝晕（`9 px`，两边各 `4 px`，箭头蓝边 `4.0 px`）且仍保留中心 `1 px` `rgb(0,0,0)` 纯黑线芯与实心黑芯（单选连线或首选为块时不加粗、模块不画角标）；③ 当选中单网分支父线（含共享前缀公共干线与多条下游子线）时，按 `ComputeCommonPrefixLength` 切分公共干线与下游子线——仅共享父干线加粗为 `9 px` 蓝晕，所有下游子线与入线箭头均保持普通 `5/7 px` 高亮；若仅选中下游子线，则通过 `trimmed_hi_routes` 裁剪共享父干线使父线保持未选中原状，仅子线自身正常高亮；只要选中（块数 + 非 Area 注释数 + Area 数）`>= 2`，即由 `HasMultiSelectionBox()` 触发绘制多选蓝色包围框（`multi_box_outset_px = 4.0`），与 `FloatingActionBarWidget` 统一调用 `ComputeSelectionWorldBounds`，将块矩形、可见标签留白、选中注释/Area 及两端均在选区内的 `Status::kValid` 内部连线极值（`±4.0 px`）一并纳入，并支持通过 `±6 px` 外框边带 `HitTestMultiSelectionBoxEdge`（悬停 `Qt::SizeAllCursor`）整体拖拽平移全选区与单步 Undo；
+  3. **实时框选与回滚**：拖动 `kRubberBand` 矩形（填充 `marquee_fill = #333399FF`、描边 `marquee_border = #FF66A3FF`）期间，每帧通过 `UpdateRubberBandLiveSelection()` 实时更新命中高亮且保持 `action_bar_` 隐藏（不在拖中逐帧广播 `SelectionChanged()`）；可见图元数 `<= 512` 时实时重绘、`> 512` 时于静态 backdrop 叠画命中层；按 `Esc` 通过 `CancelActiveDrag()` 无损恢复框选前选区与参考对象；
+  4. Selection Mode 键盘焦点元素：绘制 `focus_outline_px = 1.5` 蓝色虚线焦点框。
 * **双模态键盘行为对照**：
 
 | 快捷键 | Movement Mode（默认） | Selection Mode（按 `M` 进入） |
@@ -205,10 +206,10 @@
 | :--- | :--- | :--- |
 | **Layer 0** | `GridBackgroundPass` | 浅色画布背景、对齐网点、Watermark、`trace_dim_veil` |
 | **Layer 1** | `AreaPass` | 视口裁剪后绘制全部 Area 底框、半透明标题与边缘灰条 |
-| **Layer 2** | `SignalsAndCrossingsPass` | 固定 `1px` Cosmetic 信号线、编译态线型、块前景色→输出线继承、无白底 Tunnel / Hop 交叉、度数 `>= 3` 实心焊点、悬空红虚线、已连入线 `8.0 × 8.8` 实心三角箭头 `▶`（微退 `min(0.6/zoom, 1.2)` 防边框磨钝，确保常规箭头不压盖模块） |
-| **Layer 3** | `BlocksAndAnnotationsPass` | Modern Theme 且 `zoom >= shadow_lod_min_zoom (0.35)` 下绘制柔和阴影；未连线端口 `>` 先于块填充绘制由边框自然裁齐内侧（`kSumCircle` 按内切正圆圆弧投影定位并强制正方形尺寸、`Bus Creator`/`Bus Selector` 采用 `7.0px` `#eff6ff` 浅蓝底 + `#0072bd` 蓝框双层竖条以区别于 `5.0px` 深色实心 `Mux`/`Demux`）；BlockSymbolPainter 矢量符号；版本戳 + DPR 感知 `ContentPreview` 缓存；独立裁剪非 Area 注释与 Connector；`text_lod_screen_px (4.5)` 字体剔除 |
+| **Layer 2** | `SignalsAndCrossingsPass` | 固定 `1px` Cosmetic 标量信号线、编译态线型、块前景色→输出线继承、无白底 Tunnel / Hop 交叉、度数 `>= 3` 实心焊点、悬空红虚线、随世界坐标按比例连续缩放的已连入线 `8.0 × 8.8` 实心三角箭头 `▶`；选中连线全路径（含常规/Tunnel/Hop/自定义/总线/物理路径）执行**严格两遍绘制**：Pass 1 绘制底层 `#FF3399FF` 屏幕像素对齐无渐变纯色蓝晕（总宽由 `ComputeSelectedWireHaloWidthPx` 锁定为 `[5, 9] px` 奇数整数，普通线 `zoom < 3.0` 为 `5 px`、`zoom >= 3.0` 为 `7 px`，多选参考线 `9 px`，去除中心线后两侧各 `2..4 px`；带箭头末端裁剪至箭头底边且抑制前向端帽延伸，杜绝线高亮穿出箭头）与随缩放同步增长的箭头外包裹蓝边（由 `ComputeSelectedArrowHaloWidthPx(zoom, is_reference)` 计算 Cosmetic 线宽并以 `Qt::MiterJoin` / `miterLimit = 6.0` 尖角斜接描边，外露包裹厚度始终不小于线单侧高亮）；Pass 2 在全部蓝晕之上绘制顶层 `1 px` 严格 `rgb(0,0,0)` 纯黑正交像素对齐线芯、箭头底边 `1 px` 桥接芯线及实心原色箭头填充，确保黑芯无断口无缝贯入箭头 |
+| **Layer 3** | `BlocksAndAnnotationsPass` | Modern Theme 且 `zoom >= shadow_lod_min_zoom (0.35)` 下绘制按 `inv_zoom` 换算的 **5 层屏幕空间恒定柔边阴影**（偏移 `dx = 2.0 px, dy = 2.5 px`，扩散 `0.5..4.5 px`，紧贴 `DrawOrientedBlockShape` 真实轮廓）；模块边框采用平滑连续钳制的 `[1.0, 2.0] px` Cosmetic 笔；未连线端口 `>` 先于块填充绘制由边框自然裁齐内侧且屏幕描边钳制上限；`BlockSymbolPainter` 细线（如正弦波、坐标轴）统一使用 `1.0 px` Cosmetic 笔；块名及块内文本统一由 `MakeCanvasFont`（比例无衬线 + `QFont::PreferNoHinting` + `Kerning` + `TextAntialiasing`）按屏幕空间真实浮点字号绘制；独立裁剪非 Area 注释与 Connector；`text_lod_screen_px (4.5)` 字体剔除 |
 | **Layer 4** | `InteractionPreviewPass` | 当前工具预览：Smart Guides、端口对齐预连接、线上插块实心化、`kPending` 虚线预览、新建虚线框、Healing 提示 |
-| **Layer 5** | `ScreenOverlayPass` | 三态选中框与多选参考角括号（`>256` 块省略外发光并按 `QVector<QRectF>` 批量 `drawRects`）、Resize 手柄、Port Value 气泡 / Sample Time 徽章 / Edit-Time 徽章、默认开启的现代浅色卡片式性能诊断 HUD（`#ffffff`/`#f8fafc` 浅底 + `#cbd5e1` 边框 + 标题栏拖拽定位与 `×` 关闭按钮 + 全卡片鼠标/滚轮事件屏蔽以防边缘自动滚屏穿透，并与 `调试` 菜单同步）；拉框期间 `Layers 0–3` 缓存为 DPR 感知 `rubber_band_backdrop_` `QPixmap` |
+| **Layer 5** | `ScreenOverlayPass` | 三态选中框与多选参考角括号（`>256` 块省略外发光并按 `QVector<QRectF>` 批量 `drawRects`）、Resize 手柄、已连端口悬停重接/拖离圆圈提示（选中连线未悬停时不绘制静态两端圆圈）、Port Value 气泡 / Sample Time 徽章 / Edit-Time 徽章、默认开启的现代浅色卡片式性能诊断 HUD（`#ffffff`/`#f8fafc` 浅底 + `#cbd5e1` 边框 + 标题栏拖拽定位与 `×` 关闭按钮 + 全卡片鼠标/滚轮事件屏蔽以防边缘自动滚屏穿透，并与 `调试` 菜单同步）；拉框期间 `Layers 0–3` 缓存为 DPR 感知 `rubber_band_backdrop_` `QPixmap` |
 
 * **Qt 5.12.11 渲染保真约束**：100% 缩放 `0.5px` 像素对齐 + `Qt::MiterJoin`；自定义光标与离屏缓存按屏幕 `dpr` 构造并调用 `setDevicePixelRatio(dpr)`；`CanvasWidget` 监听顶层 `QWindow::screenChanged` 与 `moveEvent` 自动失效缓存；禁止使用 `QGraphicsDropShadowEffect`、`QGradient::ObjectMode` 与 `QOpenGLWidget`。
 
@@ -235,8 +236,8 @@ $$\alpha(p) = \min_{i=1..k} \alpha_i(p)$$
 
 | 校准编号 | 校准目标 | 对应配置字段与文件 |
 | :--- | :--- | :--- |
-| **`Calibration #1`** | 选区蓝框/发光、参考角括号、焦点框、Resize 手柄像素 | `ThemeConfig`: `selection`, `reference`, `selection_glow`, `selection_outline_px`, `selection_glow_px`, `reference_arm_px`, `reference_outset_px`, `focus_outline_px`, `multi_box_outset_px` (`CanvasThemeConfig.json`) |
-| **`Calibration #2`** | 框选矩形填充/描边与相交/全包含判定策略 | `ThemeConfig`: `marquee_fill`, `marquee_outline_px`；`InteractionConfig`: `block_selection`, `wire_selection` (`intersection` / `containment`) |
+| **`Calibration #1`** | 选区蓝框/发光、块名选中色、参考角括号、焦点框、Resize 手柄像素 | `ThemeConfig`: `selection`, `reference`, `selection_glow`, `selected_block_name`, `selection_outline_px`, `selection_glow_px`, `reference_arm_px`, `reference_outset_px`, `focus_outline_px`, `multi_box_outset_px` (`CanvasThemeConfig.json`) |
+| **`Calibration #2`** | 框选矩形填充/描边与相交/全包含判定策略 | `ThemeConfig`: `marquee_fill`, `marquee_border`, `marquee_outline_px`；`InteractionConfig`: `block_selection`, `wire_selection` (`intersection` / `containment`) |
 | **`Calibration #3`** | 块边框、标量/宽线/控制线世界线宽与屏幕保底宽度 | `ThemeConfig`: `block_border_world_px`, `scalar_wire_world_px`, `wide_wire_world_px`, `wide_wire_floor_px`, `control_wire_world_px` |
 | **`Calibration #4`** | 阴影与字号/图标 LOD 阈值、Content Preview 尺寸与深度 | `ThemeConfig`: `modern_theme_enabled`, `shadow_lod_min_zoom`, `text_lod_screen_px`, `icon_lod_zoom`, `content_preview_max_depth`, `content_preview_min_*` |
 | **`Calibration #5`** | 端口/线/拐点命中热区、引出段长、预连接与入线箭头几何 | `InteractionConfig`: `port_hit_radius_px`, `narrow_block_hit_outset_px`, `resize_handle_px`, `minimum_block_size_px`, `minimum_lead_out_world_px`, `preferred_pin_stub_world_px`, `minimum_destination_stub_world_px`, `dangling_endpoint_radius_px`, `preconnect_tolerance_px`, `dynamic_edge_band_px`, `wire_segment_hit_px`, `wire_vertex_hit_px`, `line_endpoint_handle_radius_px`；`ThemeConfig`: `input_arrow_*`, `mux_bar_world_width_px`, `arrow_tip_inset_px` |

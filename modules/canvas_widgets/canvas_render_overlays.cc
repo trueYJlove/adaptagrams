@@ -328,19 +328,24 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     painter->setBrush(Qt::NoBrush);
     if (outline_rects.size() <= 256) {
       glow_rects.reserve(outline_rects.size());
-      for (const QRectF& r : outline_rects) {
-        glow_rects.append(r.adjusted(-1.0, -1.0, 1.0, 1.0));
+      for (QRectF& r : outline_rects) {
+        r = r.adjusted(-2.2, -2.2, 2.2, 2.2);
+        glow_rects.append(r.adjusted(-1.2, -1.2, 1.2, 1.2));
       }
       painter->setPen(QPen(TokenColor(theme_config_.selection_glow),
-                           theme_config_.selection_glow_px));
+                           std::max(2.5, theme_config_.selection_glow_px * 0.65),
+                           Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
       painter->drawRects(glow_rects);
-      painter->setPen(
-          QPen(selection_color, theme_config_.selection_outline_px));
+      painter->setPen(QPen(selection_color, theme_config_.selection_outline_px,
+                           Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
       painter->drawRects(outline_rects);
     } else {
+      for (QRectF& r : outline_rects) {
+        r = r.adjusted(-2.2, -2.2, 2.2, 2.2);
+      }
       painter->setRenderHint(QPainter::Antialiasing, false);
-      painter->setPen(
-          QPen(selection_color, theme_config_.selection_outline_px));
+      painter->setPen(QPen(selection_color, theme_config_.selection_outline_px,
+                           Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
       painter->drawRects(outline_rects);
       painter->setRenderHint(QPainter::Antialiasing, true);
     }
@@ -360,25 +365,26 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
         theme_config_.multi_box_outset_px, theme_config_.multi_box_outset_px));
   }
 
-  // 4) Reference Object blue corner brackets (omitted for thin linear busbars).
-  const QRectF reference_rect = screen_rect_for_block(reference_block_id_);
-  if (!reference_rect.isEmpty() &&
-      selected_blocks_.count(reference_block_id_) != 0 &&
-      !IsBusbarBlock(reference_block_id_)) {
-    const QRectF r = reference_rect.adjusted(
-        -theme_config_.reference_outset_px, -theme_config_.reference_outset_px,
-        theme_config_.reference_outset_px, theme_config_.reference_outset_px);
-    const double arm = theme_config_.reference_arm_px;
-    painter->setPen(QPen(TokenColor(theme_config_.reference), 2.0,
-                         Qt::SolidLine, Qt::SquareCap));
-    painter->drawLine(r.topLeft(), r.topLeft() + QPointF(arm, 0.0));
-    painter->drawLine(r.topLeft(), r.topLeft() + QPointF(0.0, arm));
-    painter->drawLine(r.topRight(), r.topRight() + QPointF(-arm, 0.0));
-    painter->drawLine(r.topRight(), r.topRight() + QPointF(0.0, arm));
-    painter->drawLine(r.bottomLeft(), r.bottomLeft() + QPointF(arm, 0.0));
-    painter->drawLine(r.bottomLeft(), r.bottomLeft() + QPointF(0.0, -arm));
-    painter->drawLine(r.bottomRight(), r.bottomRight() + QPointF(-arm, 0.0));
-    painter->drawLine(r.bottomRight(), r.bottomRight() + QPointF(0.0, -arm));
+  // 4) Reference Object outer 4-corner L-brackets (multi-selection only,
+  //    when reference object is a non-busbar block).
+  if (ShouldDrawReferenceBlockBrackets()) {
+    const QRectF reference_rect = screen_rect_for_block(reference_block_id_);
+    if (!reference_rect.isEmpty()) {
+      const QRectF r = reference_rect.adjusted(
+          -theme_config_.reference_outset_px, -theme_config_.reference_outset_px,
+          theme_config_.reference_outset_px, theme_config_.reference_outset_px);
+      const double arm = theme_config_.reference_arm_px;
+      painter->setPen(
+          QPen(selection_color, 1.5, Qt::SolidLine, Qt::SquareCap));
+      painter->drawLine(r.topLeft(), r.topLeft() + QPointF(arm, 0.0));
+      painter->drawLine(r.topLeft(), r.topLeft() + QPointF(0.0, arm));
+      painter->drawLine(r.topRight(), r.topRight() + QPointF(-arm, 0.0));
+      painter->drawLine(r.topRight(), r.topRight() + QPointF(0.0, arm));
+      painter->drawLine(r.bottomLeft(), r.bottomLeft() + QPointF(arm, 0.0));
+      painter->drawLine(r.bottomLeft(), r.bottomLeft() + QPointF(0.0, -arm));
+      painter->drawLine(r.bottomRight(), r.bottomRight() + QPointF(-arm, 0.0));
+      painter->drawLine(r.bottomRight(), r.bottomRight() + QPointF(0.0, -arm));
+    }
   }
 
   // 5) Keyboard Selection Mode ('M') blue dashed focus rectangle.
@@ -426,24 +432,38 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     }
   }
 
-  // 7) Selected wire endpoint blue reattach handles.
-  if (zoom_ >= theme_config_.icon_lod_zoom) {
+  // 7) Connected-port hover reattach circle (only while pointer hovers the connected pin).
+  if (zoom_ >= theme_config_.icon_lod_zoom && pointer_in_canvas_ &&
+      drag_kind_ == DragKind::kNone && hover_pin_.valid) {
+    const auto& all_conns = view.all_conns();
     const double r_ep = interaction_config_.line_endpoint_handle_radius_px;
     for (localroute::Id id : highlighted_conns_) {
       const auto route_it = routes.find(id);
-      if (route_it == routes.end() || route_it->second.points.size() < 2) {
+      const auto conn_it = all_conns.find(id);
+      if (route_it == routes.end() || conn_it == all_conns.end() ||
+          route_it->second.points.size() < 2) {
         continue;
       }
+      const bool hover_src =
+          !last_trimmed_hi_conns_.count(id) &&
+          conn_it->second.src == hover_pin_.block_id &&
+          conn_it->second.sp == hover_pin_.pin_id;
+      const bool hover_dst =
+          conn_it->second.dst == hover_pin_.block_id &&
+          conn_it->second.dp == hover_pin_.pin_id;
+      if (!hover_src && !hover_dst) continue;
       painter->setPen(QPen(TokenColor(theme_config_.reference), 2.0));
       painter->setBrush(Qt::white);
-      if (!last_trimmed_hi_conns_.count(id)) {
+      if (hover_src) {
         const localroute::Point front_pt = route_it->second.points.front();
         painter->drawEllipse(WorldToScreen(QPointF(front_pt.x, front_pt.y)),
                              r_ep, r_ep);
       }
-      const localroute::Point back_pt = route_it->second.points.back();
-      painter->drawEllipse(WorldToScreen(QPointF(back_pt.x, back_pt.y)), r_ep,
-                           r_ep);
+      if (hover_dst) {
+        const localroute::Point back_pt = route_it->second.points.back();
+        painter->drawEllipse(WorldToScreen(QPointF(back_pt.x, back_pt.y)), r_ep,
+                             r_ep);
+      }
     }
   }
 
@@ -456,7 +476,7 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     const QRectF rb = QRectF(p0, p1).normalized();
     const QColor border = drag_kind_ == DragKind::kCreateAreaBox
                               ? TokenColor(theme_config_.area_grip)
-                              : TokenColor(theme_config_.selection);
+                              : TokenColor(theme_config_.marquee_border);
     painter->setPen(QPen(border, theme_config_.marquee_outline_px));
     painter->setBrush(TokenColor(theme_config_.marquee_fill));
     painter->drawRect(rb);

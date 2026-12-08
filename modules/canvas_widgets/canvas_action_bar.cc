@@ -135,19 +135,12 @@ bool CanvasWidget::ComputeSelectionWorldBounds(
     max_b = std::max(max_b, wr.b);
     if (include_visible_labels &&
         canvas_model_.BlockShouldShowName(id, false, true)) {
-      const CanvasBlockState* vis = canvas_model_.FindBlock(id);
-      if (vis && !vis->name.empty()) {
-        switch (vis->name_placement) {
-          case NamePlacement::kAbove:
-            min_t = std::min(min_t, wr.t - 16.0);
-            break;
-          case NamePlacement::kBelow:
-            max_b = std::max(max_b, wr.b + 16.0);
-            break;
-          case NamePlacement::kLeft:
-          case NamePlacement::kRight:
-            break;
-        }
+      const localroute::Rect nr = ComputeBlockNameWorldRect(id, false, true);
+      if (nr.r > nr.l && nr.b > nr.t) {
+        min_l = std::min(min_l, nr.l);
+        min_t = std::min(min_t, nr.t);
+        max_r = std::max(max_r, nr.r);
+        max_b = std::max(max_b, nr.b);
       }
     }
     ok = true;
