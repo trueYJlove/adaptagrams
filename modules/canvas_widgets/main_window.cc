@@ -15,7 +15,6 @@
 #include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QStatusBar>
-#include <QStyle>
 #include <QTabBar>
 #include <QToolBar>
 #include <QToolButton>
@@ -268,7 +267,7 @@ MainWindow::MainWindow(int initial_scale,
   act_wide_->setChecked(true);
   act_domains_ = debug_menu->addAction("物理域配色 (Physical Domains)");
   act_domains_->setCheckable(true);
-  act_domains_->setChecked(true);
+  act_domains_->setChecked(false);
   act_sample_txt_ = debug_menu->addAction("Sample Time 文本角标");
   act_sample_txt_->setCheckable(true);
   act_sample_txt_->setChecked(true);
@@ -306,34 +305,17 @@ MainWindow::MainWindow(int initial_scale,
       debug_menu->addAction("Timing Legend (Ctrl+J)...");
   debug_btn->setMenu(debug_menu);
 
-  act_sim_run_ = new QAction(style()->standardIcon(QStyle::SP_MediaPlay),
-                             QStringLiteral("Run"), this);
-  act_sim_run_->setCheckable(true);
-  act_sim_pause_ = new QAction(style()->standardIcon(QStyle::SP_MediaPause),
-                               QStringLiteral("Pause"), this);
-  act_sim_pause_->setCheckable(true);
-  act_sim_stop_ = new QAction(style()->standardIcon(QStyle::SP_MediaStop),
-                              QStringLiteral("Stop"), this);
-  act_sim_stop_->setCheckable(true);
-  act_sim_stop_->setChecked(true);
-  auto* sim_run_btn = new QToolButton(toolbar);
-  sim_run_btn->setDefaultAction(act_sim_run_);
-  sim_run_btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-  auto* sim_pause_btn = new QToolButton(toolbar);
-  sim_pause_btn->setDefaultAction(act_sim_pause_);
-  sim_pause_btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-  auto* sim_stop_btn = new QToolButton(toolbar);
-  sim_stop_btn->setDefaultAction(act_sim_stop_);
-  sim_stop_btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  act_canvas_lock_ = new QAction(
+      canvas::ui::MakeUiIcon(canvas::ui::UiIcon::kLockOpen),
+      QStringLiteral("锁定画布"), this);
+  act_canvas_lock_->setCheckable(true);
+  act_canvas_lock_->setToolTip(
+      QStringLiteral("锁定画布（只读浏览，禁止修改）"));
 
   toolbar->addWidget(compile_btn);
   toolbar->addWidget(sim_btn);
   toolbar->addWidget(timing_btn);
   toolbar->addWidget(debug_btn);
-  toolbar->addSeparator();
-  toolbar->addWidget(sim_run_btn);
-  toolbar->addWidget(sim_pause_btn);
-  toolbar->addWidget(sim_stop_btn);
 
   auto* toolbar_spacer = new QWidget(toolbar);
   toolbar_spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -426,22 +408,9 @@ MainWindow::MainWindow(int initial_scale,
     active_canvas()->SetHideAutomaticBlockNames(on);
     SyncInspectorFromSelection();
   });
-  connect(act_sim_run_, &QAction::triggered, this, [this]() {
-    active_canvas()->SetSimulationRunState(
-        CanvasWidget::SimulationRunState::kRunning);
-    SyncToolbarFromActiveCanvas();
-    SyncInspectorFromSelection();
-  });
-  connect(act_sim_pause_, &QAction::triggered, this, [this]() {
-    active_canvas()->SetSimulationRunState(
-        CanvasWidget::SimulationRunState::kPaused);
-    SyncToolbarFromActiveCanvas();
-    SyncInspectorFromSelection();
-  });
-  connect(act_sim_stop_, &QAction::triggered, this, [this]() {
-    active_canvas()->SetSimulationRunState(
-        CanvasWidget::SimulationRunState::kStopped);
-    SyncToolbarFromActiveCanvas();
+  connect(act_canvas_lock_, &QAction::toggled, this, [this](bool locked) {
+    active_canvas()->SetCanvasLocked(locked);
+    SyncCanvasLockAction(locked, true);
     SyncInspectorFromSelection();
   });
   connect(act_marquee_, &QAction::toggled, this, [this](bool on) {
@@ -518,12 +487,23 @@ void MainWindow::SyncToolbarFromActiveCanvas() {
               c->minimap_mode() == canvas::core::MinimapMode::kOff);
   sync_action(act_sig_dims_, c->show_signal_dimensions());
   sync_action(act_hide_auto_names_, c->hide_automatic_block_names());
-  sync_action(act_sim_run_, c->simulation_run_state() ==
-                                CanvasWidget::SimulationRunState::kRunning);
-  sync_action(act_sim_pause_, c->simulation_run_state() ==
-                                  CanvasWidget::SimulationRunState::kPaused);
-  sync_action(act_sim_stop_, c->simulation_run_state() ==
-                                 CanvasWidget::SimulationRunState::kStopped);
+  SyncCanvasLockAction(c->is_canvas_locked(), true);
+}
+
+void MainWindow::SyncCanvasLockAction(bool locked, bool force) {
+  if (!act_canvas_lock_) return;
+  if (!force && locked == last_canvas_locked_ &&
+      act_canvas_lock_->isChecked() == locked) {
+    return;
+  }
+  last_canvas_locked_ = locked;
+  const QSignalBlocker blocker(act_canvas_lock_);
+  act_canvas_lock_->setChecked(locked);
+  act_canvas_lock_->setIcon(canvas::ui::MakeUiIcon(
+      locked ? canvas::ui::UiIcon::kLock : canvas::ui::UiIcon::kLockOpen));
+  act_canvas_lock_->setToolTip(
+      locked ? QStringLiteral("画布已锁定（点击解锁恢复编辑）")
+             : QStringLiteral("锁定画布（只读浏览，禁止修改）"));
 }
 
 void MainWindow::ConnectCanvasSignals(CanvasWidget* c) {
@@ -855,12 +835,7 @@ void MainWindow::UpdateStatusSummary() {
   sync_mode_act(act_hud_, c->hud_visible());
   sync_mode_act(act_sig_dims_, c->show_signal_dimensions());
   sync_mode_act(act_hide_auto_names_, c->hide_automatic_block_names());
-  sync_mode_act(act_sim_run_, c->simulation_run_state() ==
-                                  CanvasWidget::SimulationRunState::kRunning);
-  sync_mode_act(act_sim_pause_, c->simulation_run_state() ==
-                                    CanvasWidget::SimulationRunState::kPaused);
-  sync_mode_act(act_sim_stop_, c->simulation_run_state() ==
-                                   CanvasWidget::SimulationRunState::kStopped);
+  SyncCanvasLockAction(c->is_canvas_locked(), false);
   const int zoom_pct = static_cast<int>(std::lround(c->zoom() * 100.0));
   if (zoom_label_ && zoom_pct != last_zoom_pct_) {
     last_zoom_pct_ = zoom_pct;

@@ -31,7 +31,7 @@ void CanvasWidget::DeleteSelection() {
 
 void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
                                            bool prune_busbar_pins) {
-  if (GuardSimulationEditLocked()) return;
+  if (GuardCanvasLocked()) return;
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
   if (selected_blocks_.empty() && highlighted_conns_.empty() &&
       selected_dangling_ids_.empty() && selected_area_id_ == 0 &&
@@ -254,7 +254,7 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
 }
 
 void CanvasWidget::ClearBlockWires(localroute::Id block_id) {
-  if (GuardSimulationEditLocked()) return;
+  if (GuardCanvasLocked()) return;
   const auto& view = ActiveView();
   if (!view.all_blocks().count(block_id)) return;
   const std::vector<localroute::Id> conns = view.adjacent_conns(block_id);

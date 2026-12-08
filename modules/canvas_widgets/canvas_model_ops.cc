@@ -282,7 +282,7 @@ bool CanvasWidget::GetSingleSelectedConnId(localroute::Id* out_id) const {
 
 void CanvasWidget::UpdateBlockVisualFromInspector(
     localroute::Id block_id, const CanvasBlockState& updated) {
-  if (GuardSimulationEditLocked()) return;
+  if (GuardCanvasLocked()) return;
   if (!ActiveView().all_blocks().count(block_id)) return;
   CanvasBlockState& cur = canvas_model_.EnsureBlock(block_id, updated.name);
   cur = updated;
@@ -296,7 +296,7 @@ void CanvasWidget::UpdateBlockVisualFromInspector(
 
 void CanvasWidget::UpdateSignalVisualFromInspector(
     localroute::Id conn_id, const CanvasSignalState& updated) {
-  if (GuardSimulationEditLocked()) return;
+  if (GuardCanvasLocked()) return;
   if (!ActiveView().all_conns().count(conn_id)) return;
   CanvasSignalState& cur = canvas_model_.EnsureSignal(conn_id);
   cur = updated;
@@ -493,7 +493,7 @@ void CanvasWidget::ResetBlockPorts(localroute::Id block_id) {
 
 void CanvasWidget::SetBlockPorts(localroute::Id block_id, int left, int right,
                                  int top, int bottom) {
-  if (GuardSimulationEditLocked()) return;
+  if (GuardCanvasLocked()) return;
   const auto& view = ActiveView();
   if (!view.all_blocks().count(block_id)) return;
   const localroute::Block old_blk = view.block(block_id);
@@ -583,7 +583,7 @@ localroute::Id CanvasWidget::AddWire(localroute::Id src_block,
                                      localroute::Id dst_block,
                                      localroute::Id dst_pin,
                                      const CanvasSignalState* initial_signal) {
-  if (GuardSimulationEditLocked()) return 0;
+  if (GuardCanvasLocked()) return 0;
   const localroute::Id new_cid = next_conn_id_++;
   const localroute::Conn conn{new_cid, src_block, src_pin, dst_block, dst_pin};
   selected_blocks_.clear();
@@ -905,7 +905,7 @@ void CanvasWidget::SetHideAutomaticBlockNames(bool enabled) {
 
 void CanvasWidget::SetBlockNameVisibilityMode(localroute::Id block_id,
                                               int mode) {
-  if (GuardSimulationEditLocked()) return;
+  if (GuardCanvasLocked()) return;
   if (!ActiveView().all_blocks().count(block_id)) return;
   CanvasBlockState before_vis =
       canvas_model_.EnsureBlock(block_id, "Block");
@@ -936,10 +936,10 @@ void CanvasWidget::SetBlockNameVisibilityMode(localroute::Id block_id,
   emit SelectionChanged();
 }
 
-void CanvasWidget::SetSimulationRunState(SimulationRunState state) {
-  if (simulation_run_state_ == state) return;
-  simulation_run_state_ = state;
-  if (IsSimulationEditLocked()) {
+void CanvasWidget::SetCanvasLocked(bool locked) {
+  if (canvas_locked_ == locked) return;
+  canvas_locked_ = locked;
+  if (canvas_locked_) {
     CancelInlineEdit();
     if (drag_kind_ != DragKind::kNone && drag_kind_ != DragKind::kPan) {
       CancelActiveDrag();
@@ -952,16 +952,18 @@ void CanvasWidget::SetSimulationRunState(SimulationRunState state) {
     if (edit_time_popup_) edit_time_popup_->hide();
     has_drop_ghost_ = false;
   }
+  if (editor_palette_) editor_palette_->SetCanvasLocked(canvas_locked_);
   backdrop_valid_ = false;
   SyncActionBarOverlay();
   update();
   emit StatusChanged();
+  emit SelectionChanged();
 }
 
-bool CanvasWidget::GuardSimulationEditLocked() {
-  if (!IsSimulationEditLocked()) return false;
+bool CanvasWidget::GuardCanvasLocked() {
+  if (!canvas_locked_) return false;
   emit StatusMessageRequested(
-      QStringLiteral("仿真运行中（只读锁定）：请先暂停或停止仿真后再编辑"));
+      QStringLiteral("画布已锁定（只读）：请先解锁后再编辑"));
   return true;
 }
 

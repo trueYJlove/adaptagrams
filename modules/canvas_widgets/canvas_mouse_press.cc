@@ -135,7 +135,7 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
     setCursor(Qt::CrossCursor);
     return;
   }
-  if (IsSimulationEditLocked()) {
+  if (is_canvas_locked()) {
     setCursor(Qt::ArrowCursor);
     return;
   }
@@ -338,14 +338,14 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
       return;
     }
     if (palette_tool_ == PaletteTool::kArea) {
-      if (GuardSimulationEditLocked()) return;
+      if (GuardCanvasLocked()) return;
       drag_kind_ = DragKind::kCreateAreaBox;
       drag_start_world_ = ScreenToWorld(event->pos());
       drag_current_world_ = drag_start_world_;
       return;
     }
     if (palette_tool_ == PaletteTool::kAnnotation) {
-      if (GuardSimulationEditLocked()) return;
+      if (GuardCanvasLocked()) return;
       const QPointF wp = ScreenToWorld(event->pos());
       CanvasAnnotation a;
       a.id = next_annotation_id_++;
@@ -372,7 +372,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   // Layer 5 priority: Signal Line Healing clickable pill.
   if (event->button() == Qt::LeftButton && active_healing_id_ != 0 &&
       healing_prompt_screen_rect_.contains(event->pos())) {
-    if (GuardSimulationEditLocked()) return;
+    if (GuardCanvasLocked()) return;
     (void)HealSignalPair(active_healing_id_);
     return;
   }
@@ -455,7 +455,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   }
 
   // Click-to-connect or Branch Gesture #4 (selected wire -> click blue '>').
-  if (!IsSimulationEditLocked() && click_connect_active_) {
+  if (!is_canvas_locked() && click_connect_active_) {
     if (click_connect_dangling_id_ == 0) {
       localroute::Id target_did = 0;
       if (HitTestDanglingEndpoint(event->pos(), &target_did) &&
@@ -572,7 +572,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   // Layer 5 priority: Selected wire endpoint blue reattach handles.
   localroute::Id reattach_cid = 0;
   bool reattach_start = false;
-  if (!IsSimulationEditLocked() &&
+  if (!is_canvas_locked() &&
       HitTestSelectedWireEndpoint(event->pos(), &reattach_cid,
                                   &reattach_start)) {
     const auto& view = ActiveView();
@@ -598,7 +598,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   // Layer 5 priority: Dangling signal free-end circle drag / click-connect.
   // Yield to an overlapping real block pin unless the dangling signal is already selected.
   localroute::Id hit_dangling_ep = 0;
-  if (!IsSimulationEditLocked() &&
+  if (!is_canvas_locked() &&
       HitTestDanglingEndpoint(event->pos(), &hit_dangling_ep) &&
       (selected_dangling_ids_.count(hit_dangling_ep) != 0 ||
        !HitTestPin(event->pos(), interaction_config_.port_hit_radius_px).valid)) {
@@ -637,7 +637,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   // Physical wires require dragging from a port (or Ctrl+Click) so wiring
   // subsequent components onto a busbar is not hijacked by the previously selected wire.
   localroute::Id sel_cid = 0;
-  if (!IsSimulationEditLocked() && AreHighlightedConnsSingleNet(&sel_cid)) {
+  if (!is_canvas_locked() && AreHighlightedConnsSingleNet(&sel_cid)) {
     const CanvasSignalState* sel_sig = canvas_model_.FindSignal(sel_cid);
     const bool is_phys_sig =
         sel_sig && sel_sig->type == SignalType::kPhysical;

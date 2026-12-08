@@ -1811,7 +1811,6 @@ int main(int argc, char* argv[]) {
       canvas->render(&pm);
       canvas->SetPhysicalDomainsColorEnabled(false);
       canvas->render(&pm);
-      canvas->SetPhysicalDomainsColorEnabled(true);
       canvas->SetCompilationVisualPreviewEnabled(false);
     }
 
@@ -2009,6 +2008,8 @@ int main(int argc, char* argv[]) {
                canvas::ui::UiIcon::kOpen,
                canvas::ui::UiIcon::kAutoRoute,
                canvas::ui::UiIcon::kAutoArrange,
+               canvas::ui::UiIcon::kLock,
+               canvas::ui::UiIcon::kLockOpen,
                canvas::ui::UiIcon::kToolPointer,
                canvas::ui::UiIcon::kToolZoom,
                canvas::ui::UiIcon::kActionArea,
@@ -6366,7 +6367,7 @@ int main(int argc, char* argv[]) {
                 "B2-3: Single Undo must restore all items moved via multi-selection box edge");
       }
 
-      // B2-4: Simulation Running edit lock + light-gray backdrop + Stop restore
+      // B2-4: Canvas padlock lock + light-gray backdrop + unlock restore
       {
         canvas->LoadTopology(0);
         canvas->ResetLocalView();
@@ -6384,18 +6385,25 @@ int main(int argc, char* argv[]) {
         const localroute::Id cid = canvas->AddWire(b1, 200, b2, 100);
         canvas->ClearSelection();
         QApplication::processEvents();
-        const QImage img_stopped = canvas->grab().toImage();
+        const QImage img_unlocked = canvas->grab().toImage();
         const localroute::Rect b1_orig = canvas->router_view().block(b1).rect;
 
-        win.sim_run_action()->trigger();
+        require(!canvas->is_canvas_locked() &&
+                    win.canvas_lock_action() != nullptr &&
+                    !win.canvas_lock_action()->isChecked() &&
+                    canvas->editor_palette() != nullptr &&
+                    canvas->editor_palette()->lock_button() != nullptr &&
+                    !canvas->editor_palette()->lock_button()->isChecked(),
+                "B2-4: Canvas lock button and action must start unlocked");
+        canvas->editor_palette()->lock_button()->click();
         QApplication::processEvents();
-        require(canvas->IsSimulationEditLocked() &&
-                    canvas->simulation_run_state() ==
-                        CanvasWidget::SimulationRunState::kRunning,
-                "B2-4: Run action must put canvas into kRunning edit-locked state");
-        const QImage img_running = canvas->grab().toImage();
-        require(img_running != img_stopped,
-                "B2-4: Running state must apply subtle light-gray canvas backdrop tint");
+        require(canvas->is_canvas_locked() &&
+                    win.canvas_lock_action()->isChecked() &&
+                    canvas->editor_palette()->lock_button()->isChecked(),
+                "B2-4: Left palette padlock click must put canvas into read-only locked state and sync menu");
+        const QImage img_locked = canvas->grab().toImage();
+        require(img_locked != img_unlocked,
+                "B2-4: Locked state must apply subtle light-gray canvas backdrop tint");
 
         // Click to inspect selection must still work
         canvas->StepSmokeMousePress(QPointF(100.0, 100.0), Qt::LeftButton);
@@ -6403,7 +6411,7 @@ int main(int argc, char* argv[]) {
         require(canvas->selected_block_count() == 1u &&
                     canvas->selected_blocks().count(b1) == 1u &&
                     !canvas->AreResizeHandlesVisibleForBlock(b1),
-                "B2-4: Selecting block during Run must still inspect selection without resize handles");
+                "B2-4: Selecting block while canvas locked must inspect selection without resize handles");
 
         // Attempt drag, delete, arrange, inline edit — all must be blocked
         canvas->StepSmokeMousePress(QPointF(100.0, 100.0), Qt::LeftButton);
@@ -6415,24 +6423,35 @@ int main(int argc, char* argv[]) {
         require(canvas->block_count() == 2u && canvas->conn_count() == 1u &&
                     std::abs(canvas->router_view().block(b1).rect.l - b1_orig.l) < 1e-6 &&
                     !canvas->has_inline_editor(),
-                "B2-4: Running state must block drag, delete, arrange, and inline editing");
+                "B2-4: Locked canvas state must block drag, delete, arrange, and inline editing");
         (void)cid;
 
         // Wheel zoom must still work
         const double z0 = canvas->zoom();
         canvas->StepSmokeWheel(QPointF(100.0, 100.0), 120);
         require(canvas->zoom() > z0,
-                "B2-4: Zoom/pan must remain responsive while simulation is running");
+                "B2-4: Zoom/pan must remain responsive while canvas is locked");
 
-        win.sim_stop_action()->trigger();
+        canvas->editor_palette()->lock_button()->click();
         QApplication::processEvents();
-        require(!canvas->IsSimulationEditLocked(),
-                "B2-4: Stop action must unlock canvas editing");
+        require(!canvas->is_canvas_locked() &&
+                    !win.canvas_lock_action()->isChecked() &&
+                    !canvas->editor_palette()->lock_button()->isChecked(),
+                "B2-4: Toggling left palette padlock off must unlock canvas editing and sync menu");
+        win.canvas_lock_action()->trigger();
+        QApplication::processEvents();
+        require(canvas->is_canvas_locked() &&
+                    canvas->editor_palette()->lock_button()->isChecked(),
+                "B2-4: Triggering menu lock action must sync left palette padlock button");
+        win.canvas_lock_action()->trigger();
+        QApplication::processEvents();
+        require(!canvas->is_canvas_locked(),
+                "B2-4: Second menu trigger must unlock canvas editing");
         canvas->StepSmokeMousePress(QPointF(100.0, 100.0), Qt::LeftButton);
         canvas->StepSmokeMouseMove(QPointF(150.0, 100.0));
         canvas->StepSmokeMouseRelease(QPointF(150.0, 100.0), Qt::LeftButton);
         require(canvas->router_view().block(b1).rect.l > b1_orig.l + 10.0,
-                "B2-4: Dragging must work again after stopping simulation");
+                "B2-4: Dragging must work again after unlocking canvas");
       }
 
       // B2-5: Read-only project file save protection & make-writable helper
@@ -6507,7 +6526,7 @@ int main(int argc, char* argv[]) {
                            pasted_center.y() - vp_center.y()) < 60.0,
                 "Review P0-1: Paste after leaveEvent must land at viewport center, never -1e9");
 
-        // Review P0-2 & P1-2 & P1-3: All kRunning write bypasses, mid-drag rollback, & inspector lock
+        // Review P0-2 & P1-2 & P1-3: All canvas-locked write bypasses, mid-drag rollback, & inspector lock
         canvas->LoadTopology(0);
         canvas->ResetLocalView();
         const localroute::Id rb1 =
@@ -6521,11 +6540,11 @@ int main(int argc, char* argv[]) {
         QApplication::processEvents();
         const std::size_t undo_before_lock = canvas->undo_count();
 
-        win.sim_run_action()->trigger();
+        win.canvas_lock_action()->setChecked(true);
         QApplication::processEvents();
-        require(canvas->IsSimulationEditLocked() &&
+        require(canvas->is_canvas_locked() &&
                     !win.property_inspector()->block_name_edit()->isEnabled(),
-                "Review P1-3: Inspector Block page write controls must disable during kRunning");
+                "Review P1-3: Inspector Block page write controls must disable when canvas locked");
         canvas->AutoRouteSelection();
         canvas->ClearBlockWires(rb1);
         canvas->FitSelectedBlocksToContent();
@@ -6547,23 +6566,23 @@ int main(int argc, char* argv[]) {
                     canvas->router_view().all_routes().at(rw).points.size() == rw_pts0.size() &&
                     rb1_vis && !rb1_vis->commented_out &&
                     rb1_vis->name_placement == NamePlacement::kBelow,
-                "Review P0-2: kRunning must block AutoRoute, ClearWires, Fit, ActionBar, and Area tool");
+                "Review P0-2: Canvas lock must block AutoRoute, ClearWires, Fit, ActionBar, and Area tool");
 
-        // Mid-drag switch to kRunning must atomically roll back position and avoid undo push
-        win.sim_stop_action()->trigger();
+        // Mid-drag lock must atomically roll back position and avoid undo push
+        win.canvas_lock_action()->setChecked(false);
         QApplication::processEvents();
         canvas->StepSmokeMousePress(QPointF(60.0, 80.0), Qt::LeftButton);
         canvas->StepSmokeMouseMove(QPointF(120.0, 130.0));
         require(canvas->router_view().block(rb1).rect.l > rb1_r0.l + 10.0,
-                "Review P1-2: Precondition active drag moved block before run switch");
-        win.sim_run_action()->trigger();
+                "Review P1-2: Precondition active drag moved block before locking");
+        win.canvas_lock_action()->setChecked(true);
         QApplication::processEvents();
         canvas->StepSmokeMouseRelease(QPointF(120.0, 130.0), Qt::LeftButton);
         require(std::abs(canvas->router_view().block(rb1).rect.l - rb1_r0.l) < 1e-6 &&
                     std::abs(canvas->router_view().block(rb1).rect.t - rb1_r0.t) < 1e-6 &&
                     canvas->undo_count() == undo_before_lock,
-                "Review P1-2: Switching to kRunning mid-drag must call CancelActiveDrag and roll back cleanly");
-        win.sim_stop_action()->trigger();
+                "Review P1-2: Locking canvas mid-drag must call CancelActiveDrag and roll back cleanly");
+        win.canvas_lock_action()->setChecked(false);
         QApplication::processEvents();
 
         // Review P1-1: Multi-selection of annotations ONLY (0 blocks) drags via outer box edge
@@ -6611,8 +6630,8 @@ int main(int argc, char* argv[]) {
         localroute::Rect mix_bounds{};
         require(canvas->HasMultiSelectionBoxForTest() &&
                     canvas->StepSmokeSelectionWorldBounds(&mix_bounds),
-                "Review P0-2: Mixed multi-selection box must exist before kRunning drag test");
-        win.sim_run_action()->trigger();
+                "Review P0-2: Mixed multi-selection box must exist before canvas-lock drag test");
+        win.canvas_lock_action()->setChecked(true);
         QApplication::processEvents();
         const QPointF mix_edge(
             (mix_bounds.l + mix_bounds.r) * 0.5, mix_bounds.t - 4.0);
@@ -6624,8 +6643,8 @@ int main(int argc, char* argv[]) {
                     std::abs(canvas->router_view().block(lock_blk).rect.t - lock_blk_r0.t) < 1e-6 &&
                     std::abs(canvas->canvas_model().annotations()[0].rect.l - 20.0) < 1e-6 &&
                     std::abs(canvas->canvas_model().annotations()[1].rect.l - 160.0) < 1e-6,
-                "Review P0-2: kRunning must block multi-selection outer box edge drag");
-        win.sim_stop_action()->trigger();
+                "Review P0-2: Canvas lock must block multi-selection outer box edge drag");
+        win.canvas_lock_action()->setChecked(false);
         QApplication::processEvents();
 
         // Review P1-4 & P1-5: BusCreator feedback loop safety, cascade, & Goto->From downgrade
@@ -7126,17 +7145,17 @@ int main(int argc, char* argv[]) {
                 "Batch 3: Selected arrow outer blue halo must scale up with zoom (4x > 1x)");
 
         // White gap in front of SumCircle top-left pin (world x=52.0 .. 58.43, y=-24.0):
-        // Verify no flat blue wire halo protrudes past tip and tip miter tapers cleanly.
+        // With Qt::RoundJoin, outer arrow margin is 4px @ 4x; verify clean taper to 0 by +6px.
         const QPointF sum_tip_4x =
             b3c->StepSmokeWorldToScreen(QPointF(sum_tip_x, sum_tip_y));
         const double span_front_1 = count_blue_halo_span(
             sum_img_4x, sum_tip_4x.x() + 1.0, sum_tip_4x.y());
-        const double span_front_4 = count_blue_halo_span(
-            sum_img_4x, sum_tip_4x.x() + 4.0, sum_tip_4x.y());
-        const double span_front_10 = count_blue_halo_span(
-            sum_img_4x, sum_tip_4x.x() + 10.0, sum_tip_4x.y());
-        require(span_front_1 > span_front_4 && span_front_4 > span_front_10 &&
-                    span_front_10 <= 0.5,
+        const double span_front_3 = count_blue_halo_span(
+            sum_img_4x, sum_tip_4x.x() + 3.0, sum_tip_4x.y());
+        const double span_front_6 = count_blue_halo_span(
+            sum_img_4x, sum_tip_4x.x() + 6.0, sum_tip_4x.y());
+        require(span_front_1 > span_front_3 && span_front_3 > span_front_6 &&
+                    span_front_6 <= 0.5,
                 "Batch 3: Wire highlight must not protrude as a flat bar past arrowhead into SumCircle gap");
 
         // Verify 1px black wire core stays continuous across arrowhead base (world x=sum_tip_x-8.0).
@@ -7145,6 +7164,416 @@ int main(int argc, char* argv[]) {
               b3c->StepSmokeWorldToScreen(QPointF(wx, sum_tip_y));
           require(has_dark_ink_near(sum_img_4x, bp.x(), bp.y()),
                   "Batch 3: Selected wire black core must cross arrowhead base cleanly without blue seam");
+        }
+
+        // 3.2c: Regression checks for the 5 signal/arrow fidelity fixes:
+        // (1) Arrowhead exact mirror symmetry wrt 1px wire axis at 100% and 175%
+        // (2) Zero 1px corner gap on orthogonal bends at 175%
+        // (3) Physical wires default to pure black 1px and uniform H/V width at 135%/175%
+        // (4) Rounded highlight pens (Qt::RoundCap + Qt::RoundJoin) & rounded outer corner
+        require(!b3c->physical_domains_color_enabled(),
+                "Batch 3: physical_domains_color_enabled default must be false");
+        {
+          const QPen w_pen = canvas::render::MakeSelectedWireHaloPen(
+              QColor(51, 153, 255), 2.0, false);
+          const QPen a_pen = canvas::render::MakeSelectedArrowHaloPen(
+              QColor(51, 153, 255), 2.0, false);
+          require(w_pen.capStyle() == Qt::RoundCap &&
+                      w_pen.joinStyle() == Qt::RoundJoin &&
+                      a_pen.capStyle() == Qt::RoundCap &&
+                      a_pen.joinStyle() == Qt::RoundJoin,
+                  "Batch 3: Highlight wire & arrow pens must use Qt::RoundCap + Qt::RoundJoin");
+        }
+
+        // (1) Unselected horizontal arrowhead mirror symmetry at 100% and 175%
+        b3c->LoadTopology(0);
+        const localroute::Id sym_l =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(-80.0, 0.0));
+        const localroute::Id sym_r =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(80.0, 0.0));
+        b3c->AddWire(sym_l, 200, sym_r, 100);
+        b3c->ClearSelection();
+        b3c->ResetLocalView();
+        const double sym_tip_x = b3c->router_view().block(sym_r).rect.l;
+        for (double z : {1.0, 1.75}) {
+          b3c->StepSmokeSetZoomKeepingCenter(z);
+          QApplication::processEvents();
+          const QImage sym_img = b3c->grab().toImage();
+          const qreal sdpr = sym_img.devicePixelRatio();
+          const int sidpr = std::max(1, static_cast<int>(std::lround(sdpr)));
+          for (double back : {3.0, 5.5}) {
+            const QPointF sp =
+                b3c->StepSmokeWorldToScreen(QPointF(sym_tip_x - back, 0.0));
+            const int px = std::clamp(static_cast<int>(std::lround(sp.x() * sdpr)),
+                                      0, sym_img.width() - 1);
+            const int iy = static_cast<int>(std::lround(sp.y()));
+            int dark_top = 0;
+            int dark_bot = 0;
+            for (int d = 1; d <= 12 * sidpr; ++d) {
+              const int py_top = std::clamp(iy * sidpr - d, 0, sym_img.height() - 1);
+              const int py_bot = std::clamp(iy * sidpr + sidpr - 1 + d, 0,
+                                            sym_img.height() - 1);
+              const QColor ct = sym_img.pixelColor(px, py_top);
+              const QColor cb = sym_img.pixelColor(px, py_bot);
+              require(std::abs(ct.red() - cb.red()) <= 2 &&
+                          std::abs(ct.green() - cb.green()) <= 2 &&
+                          std::abs(ct.blue() - cb.blue()) <= 2,
+                      "Batch 3: Orthogonal arrowhead must be mirror-symmetric across 1px wire axis at 100%/175%");
+              if (ct.red() < 120) ++dark_top;
+              if (cb.red() < 120) ++dark_bot;
+            }
+            const int min_wing = (back >= 5.0 ? 2 : 1) * sidpr;
+            require(dark_top >= min_wing && dark_top == dark_bot,
+                    "Batch 3: Symmetric arrow wings must contain equal dark pixel counts");
+          }
+        }
+
+        // (2) Control/scalar orthogonal Z/L-bend wire at 135% and 175%:
+        //     fixed 1px pure black with zero 1px corner gap.
+        b3c->LoadTopology(0);
+        const localroute::Id c_src =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(-100.0, -40.0));
+        const localroute::Id c_dst =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(100.0, 40.0));
+        const localroute::Id c_cid = b3c->AddWire(c_src, 200, c_dst, 100);
+        const auto& c_pts = b3c->router_view().route(c_cid).points;
+        require(c_pts.size() >= 3,
+                "Batch 3: Offset control blocks must produce multi-segment orthogonal bend");
+        localroute::Point corner_pt{};
+        localroute::Point h_mid{};
+        localroute::Point v_mid{};
+        bool found_hv_corner = false;
+        for (std::size_t i = 1; i + 1 < c_pts.size(); ++i) {
+          const localroute::Point& a = c_pts[i - 1];
+          const localroute::Point& b = c_pts[i];
+          const localroute::Point& c = c_pts[i + 1];
+          const bool ab_h = std::abs(a.y - b.y) <= 1e-3 && std::abs(a.x - b.x) > 10.0;
+          const bool bc_v = std::abs(b.x - c.x) <= 1e-3 && std::abs(b.y - c.y) > 10.0;
+          const bool ab_v = std::abs(a.x - b.x) <= 1e-3 && std::abs(a.y - b.y) > 10.0;
+          const bool bc_h = std::abs(b.y - c.y) <= 1e-3 && std::abs(b.x - c.x) > 10.0;
+          if (ab_h && bc_v) {
+            corner_pt = b;
+            h_mid = {(a.x + b.x) * 0.5, a.y};
+            v_mid = {b.x, (b.y + c.y) * 0.5};
+            found_hv_corner = true;
+            break;
+          }
+          if (ab_v && bc_h) {
+            corner_pt = b;
+            v_mid = {a.x, (a.y + b.y) * 0.5};
+            h_mid = {(b.x + c.x) * 0.5, b.y};
+            found_hv_corner = true;
+            break;
+          }
+        }
+        require(found_hv_corner,
+                "Batch 3: Control route must expose an orthogonal H/V corner");
+
+        b3c->ClearSelection();
+        b3c->ResetLocalView();
+        for (double z : {1.35, 1.75}) {
+          b3c->StepSmokeSetZoomKeepingCenter(z);
+          QApplication::processEvents();
+          const QImage pimg = b3c->grab().toImage();
+          const qreal pdpr = pimg.devicePixelRatio();
+          const int pidpr = std::max(1, static_cast<int>(std::lround(pdpr)));
+          const QPointF c_scr =
+              b3c->StepSmokeWorldToScreen(QPointF(corner_pt.x, corner_pt.y));
+          const int cix = static_cast<int>(std::lround(c_scr.x()));
+          const int ciy = static_cast<int>(std::lround(c_scr.y()));
+          const QColor c_px = pimg.pixelColor(
+              std::clamp(cix * pidpr, 0, pimg.width() - 1),
+              std::clamp(ciy * pidpr, 0, pimg.height() - 1));
+          require(c_px == QColor(0, 0, 0),
+                  "Batch 3: Control orthogonal corner at 135%/175% must have zero 1px gap and pure black");
+
+          const QPointF hm_scr =
+              b3c->StepSmokeWorldToScreen(QPointF(h_mid.x, h_mid.y));
+          const int hpx = std::clamp(static_cast<int>(std::lround(hm_scr.x() * pdpr)),
+                                     0, pimg.width() - 1);
+          const int hiy = static_cast<int>(std::lround(hm_scr.y()));
+          int h_black = 0;
+          for (int dy = -4 * pidpr; dy <= 4 * pidpr; ++dy) {
+            const QColor c = pimg.pixelColor(
+                hpx, std::clamp(hiy * pidpr + dy, 0, pimg.height() - 1));
+            if (c == QColor(0, 0, 0)) ++h_black;
+          }
+          const QPointF vm_scr =
+              b3c->StepSmokeWorldToScreen(QPointF(v_mid.x, v_mid.y));
+          const int vix = static_cast<int>(std::lround(vm_scr.x()));
+          const int vpy = std::clamp(static_cast<int>(std::lround(vm_scr.y() * pdpr)),
+                                     0, pimg.height() - 1);
+          int v_black = 0;
+          for (int dx = -4 * pidpr; dx <= 4 * pidpr; ++dx) {
+            const QColor c = pimg.pixelColor(
+                std::clamp(vix * pidpr + dx, 0, pimg.width() - 1), vpy);
+            if (c == QColor(0, 0, 0)) ++v_black;
+          }
+          require(h_black == pidpr && v_black == pidpr,
+                  "Batch 3: Control wire H and V segments at 135%/175% must both be strictly 1px wide");
+        }
+
+        // (3) Electrical/physical wire zoom sync, equal H/V thickness, default pure black,
+        //     domain color toggle, and seamless collinear alignment with borderless symbol leads.
+        b3c->LoadTopology(0);
+        const auto& b3_reg = canvas::core::BlockRegistry::Default();
+        const auto* d_tx = b3_reg.FindByTypeId("builtin.power.transmission_line");
+        const auto* d_res = b3_reg.FindByTypeId("builtin.physical.resistor");
+        require(d_tx && d_res,
+                "Batch 3: Missing transmission_line or resistor descriptor");
+        BlockTemplate tx_tmpl = MakeTemplateFromDescriptor(*d_tx);
+        BlockTemplate r_tmpl = MakeTemplateFromDescriptor(*d_res);
+        const localroute::Id p_src =
+            b3c->AddBlockFromTemplate(r_tmpl, QPointF(-100.0, -40.0));
+        const localroute::Id p_dst =
+            b3c->AddBlockFromTemplate(tx_tmpl, QPointF(80.0, 20.0));
+        const localroute::Id p_cid = b3c->AddWire(p_src, 200, p_dst, 100);
+        const auto& p_pts = b3c->router_view().route(p_cid).points;
+        require(p_pts.size() >= 3,
+                "Batch 3: Offset physical blocks must produce multi-segment orthogonal bend");
+        localroute::Point p_corner{};
+        localroute::Point p_h_mid{};
+        localroute::Point p_v_mid{};
+        bool p_found_corner = false;
+        for (std::size_t i = 1; i + 1 < p_pts.size(); ++i) {
+          const localroute::Point& a = p_pts[i - 1];
+          const localroute::Point& b = p_pts[i];
+          const localroute::Point& c = p_pts[i + 1];
+          const bool ab_h = std::abs(a.y - b.y) <= 1e-3 && std::abs(a.x - b.x) > 10.0;
+          const bool bc_v = std::abs(b.x - c.x) <= 1e-3 && std::abs(b.y - c.y) > 10.0;
+          const bool ab_v = std::abs(a.x - b.x) <= 1e-3 && std::abs(a.y - b.y) > 10.0;
+          const bool bc_h = std::abs(b.y - c.y) <= 1e-3 && std::abs(b.x - c.x) > 10.0;
+          if (ab_h && bc_v) {
+            p_corner = b;
+            p_h_mid = {(a.x + b.x) * 0.5, a.y};
+            p_v_mid = {b.x, (b.y + c.y) * 0.5};
+            p_found_corner = true;
+            break;
+          }
+          if (ab_v && bc_h) {
+            p_corner = b;
+            p_v_mid = {a.x, (a.y + b.y) * 0.5};
+            p_h_mid = {(b.x + c.x) * 0.5, b.y};
+            p_found_corner = true;
+            break;
+          }
+        }
+        require(p_found_corner,
+                "Batch 3: Physical route must expose an orthogonal H/V corner");
+        const localroute::Rect tx_rect = b3c->router_view().block(p_dst).rect;
+        const double tx_cy = 0.5 * (tx_rect.t + tx_rect.b);
+
+        auto measure_ink_profile = [&](const QImage& img, QPointF wpt,
+                                       bool vertical_scan, double* out_center,
+                                       double* out_width, QColor* out_mid) {
+          const qreal dpr = img.devicePixelRatio();
+          const int rad = static_cast<int>(std::ceil(18.0 * dpr));
+          const QPointF sp = b3c->StepSmokeWorldToScreen(wpt);
+          const int ix = std::clamp(static_cast<int>(std::floor(sp.x() * dpr)),
+                                    0, img.width() - 1);
+          const int iy = std::clamp(static_cast<int>(std::floor(sp.y() * dpr)),
+                                    0, img.height() - 1);
+          if (out_mid) *out_mid = img.pixelColor(ix, iy);
+          double sum_w = 0.0;
+          double sum_wc = 0.0;
+          for (int k = -rad; k <= rad; ++k) {
+            const int px = vertical_scan ? ix : std::clamp(ix + k, 0, img.width() - 1);
+            const int py = vertical_scan ? std::clamp(iy + k, 0, img.height() - 1) : iy;
+            const QColor c = img.pixelColor(px, py);
+            const double d = static_cast<double>(255 - c.red()) / 255.0;
+            if (d > 0.02) {
+              sum_w += d;
+              sum_wc += d * static_cast<double>(vertical_scan ? py : px);
+            }
+          }
+          *out_width = sum_w / dpr;
+          *out_center = (sum_w > 1e-6 ? sum_wc / sum_w : 0.0) / dpr;
+        };
+
+        b3c->ClearSelection();
+        b3c->ResetLocalView();
+        double pw_100 = 0.0;
+        double pw_175 = 0.0;
+        double pw_400 = 0.0;
+        for (double z : {1.0, 1.35, 1.75, 4.0}) {
+          b3c->StepSmokeSetZoomKeepingCenter(z);
+          QApplication::processEvents();
+          const QImage eimg = b3c->grab().toImage();
+          const qreal edpr = eimg.devicePixelRatio();
+          const QPointF pc_scr =
+              b3c->StepSmokeWorldToScreen(QPointF(p_corner.x, p_corner.y));
+          const QColor pc_px = eimg.pixelColor(
+              std::clamp(static_cast<int>(std::floor(pc_scr.x() * edpr)), 0,
+                         eimg.width() - 1),
+              std::clamp(static_cast<int>(std::floor(pc_scr.y() * edpr)), 0,
+                         eimg.height() - 1));
+          const int max_ink_ch = (z >= 1.7) ? 25 : 110;
+          require(pc_px.red() < max_ink_ch &&
+                      std::abs(pc_px.red() - pc_px.green()) <= 2 &&
+                      std::abs(pc_px.green() - pc_px.blue()) <= 2,
+                  "Batch 3: Physical orthogonal corner must have zero gap and default pure black");
+
+          double h_c = 0.0, h_w = 0.0, v_c = 0.0, v_w = 0.0;
+          double w_c = 0.0, w_w = 0.0, l_c = 0.0, l_w = 0.0;
+          QColor h_mid_col;
+          measure_ink_profile(eimg, QPointF(p_h_mid.x, p_h_mid.y), true, &h_c,
+                              &h_w, &h_mid_col);
+          measure_ink_profile(eimg, QPointF(p_v_mid.x, p_v_mid.y), false, &v_c,
+                              &v_w, nullptr);
+          require(h_mid_col.red() < max_ink_ch &&
+                      std::abs(h_mid_col.red() - h_mid_col.green()) <= 2 &&
+                      std::abs(h_mid_col.green() - h_mid_col.blue()) <= 2,
+                  "Batch 3: Default physical wire core must be pure black");
+          require(std::abs(h_w - v_w) < 0.25,
+                  "Batch 3: Physical wire H and V widths must match across all zooms");
+
+          measure_ink_profile(eimg, QPointF(tx_rect.l - 5.0, tx_cy), true, &w_c,
+                              &w_w, nullptr);
+          measure_ink_profile(eimg, QPointF(tx_rect.l + 4.0, tx_cy), true, &l_c,
+                              &l_w, nullptr);
+          require(std::abs(w_c - l_c) < 0.25 && std::abs(w_w - l_w) < 0.25,
+                  "Batch 3: Electrical wire must be collinear and width-matched with symbol lead across zooms");
+          if (std::abs(z - 1.0) < 1e-6) pw_100 = w_w;
+          else if (std::abs(z - 1.75) < 1e-6) pw_175 = w_w;
+          else if (std::abs(z - 4.0) < 1e-6) pw_400 = w_w;
+        }
+        require(pw_400 > pw_175 + 1.5 && pw_175 > pw_100 + 0.5,
+                "Batch 3: Physical wire width must scale monotonically with zoom (400% > 175% > 100%)");
+
+        // Selected physical wire at 400% shows visible blue halo on both sides
+        b3c->StepSmokeSelectConns({p_cid});
+        b3c->StepSmokeSetZoomKeepingCenter(4.0);
+        QApplication::processEvents();
+        {
+          const QImage psel_img = b3c->grab().toImage();
+          const qreal sdpr = psel_img.devicePixelRatio();
+          const QPointF sp =
+              b3c->StepSmokeWorldToScreen(QPointF(p_h_mid.x, p_h_mid.y));
+          const int px = std::clamp(static_cast<int>(std::lround(sp.x() * sdpr)),
+                                    0, psel_img.width() - 1);
+          const int cy = static_cast<int>(std::lround(sp.y() * sdpr));
+          int above_blue = 0;
+          int below_blue = 0;
+          for (int d = 3; d <= 12 * static_cast<int>(std::lround(sdpr)); ++d) {
+            const QColor ca = psel_img.pixelColor(
+                px, std::clamp(cy - d, 0, psel_img.height() - 1));
+            const QColor cb = psel_img.pixelColor(
+                px, std::clamp(cy + d, 0, psel_img.height() - 1));
+            if (ca.blue() > ca.red() + 50 && ca.blue() > 140) ++above_blue;
+            if (cb.blue() > cb.red() + 50 && cb.blue() > 140) ++below_blue;
+          }
+          require(above_blue >= 2 && below_blue >= 2,
+                  "Batch 3: Selected physical wire at 400% must show balanced blue halo");
+        }
+        b3c->ClearSelection();
+
+        // Toggle PhysicalDomainsColorEnabled(true) -> electrical blue, then restore false
+        b3c->SetPhysicalDomainsColorEnabled(true);
+        QApplication::processEvents();
+        {
+          const QImage dom_img = b3c->grab().toImage();
+          const qreal ddpr = dom_img.devicePixelRatio();
+          const QPointF hm_scr =
+              b3c->StepSmokeWorldToScreen(QPointF(p_h_mid.x, p_h_mid.y));
+          const int hpx = std::clamp(static_cast<int>(std::lround(hm_scr.x() * ddpr)),
+                                     0, dom_img.width() - 1);
+          const int hpy = std::clamp(static_cast<int>(std::lround(hm_scr.y() * ddpr)),
+                                     0, dom_img.height() - 1);
+          const QColor dc = dom_img.pixelColor(hpx, hpy);
+          require(dc.blue() > dc.red() + 40,
+                  "Batch 3: Enabling physical domain colors must tint electrical wire blue");
+        }
+        b3c->SetPhysicalDomainsColorEnabled(false);
+
+        // (4) Selected control wire orthogonal corner outer diagonal pixel must be rounded
+        b3c->LoadTopology(0);
+        const localroute::Id rc_src =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(-100.0, -40.0));
+        const localroute::Id rc_dst =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(100.0, 40.0));
+        const localroute::Id rc_cid = b3c->AddWire(rc_src, 200, rc_dst, 100);
+        b3c->ResetLocalView();
+        b3c->StepSmokeSelectConns({rc_cid});
+        b3c->StepSmokeSetZoomKeepingCenter(2.0);
+        QApplication::processEvents();
+        {
+          const QImage rc_img = b3c->grab().toImage();
+          const qreal rdpr = rc_img.devicePixelRatio();
+          const int ridpr = std::max(1, static_cast<int>(std::lround(rdpr)));
+          const QPointF c_scr =
+              b3c->StepSmokeWorldToScreen(QPointF(corner_pt.x, corner_pt.y));
+          const int cix = static_cast<int>(std::lround(c_scr.x()));
+          const int ciy = static_cast<int>(std::lround(c_scr.y()));
+          const double sx_dir = (h_mid.x < corner_pt.x || v_mid.x < corner_pt.x) ? 1.0 : -1.0;
+          const double sy_dir = (h_mid.y < corner_pt.y || v_mid.y < corner_pt.y) ? 1.0 : -1.0;
+          const int ox = std::clamp(
+              cix * ridpr + (sx_dir > 0 ? (2 * ridpr + ridpr - 1) : (-2 * ridpr)),
+              0, rc_img.width() - 1);
+          const int oy = std::clamp(
+              ciy * ridpr + (sy_dir > 0 ? (2 * ridpr + ridpr - 1) : (-2 * ridpr)),
+              0, rc_img.height() - 1);
+          const QColor oc = rc_img.pixelColor(ox, oy);
+          require(!(oc.red() == 51 && oc.green() == 153 && oc.blue() == 255) &&
+                      oc.red() > 140 && ridpr >= 1,
+                  "Batch 3: Selected orthogonal wire corner must be rounded rather than sharp square");
+        }
+
+        // (5) Tunnel crossing fade-cap pixels at 1.34x stay strictly collinear with vertical core
+        b3c->LoadTopology(0);
+        b3c->SetCrossStyle(CrossStyle::kTunnel);
+        const localroute::Id xh_l =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(-120.0, 0.0));
+        const localroute::Id xh_r =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(120.0, 0.0));
+        const localroute::Id xv_t =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(0.5, -100.0));
+        b3c->StepSmokeSelectBlocks({xv_t});
+        b3c->StepSmokeKeyPress(Qt::Key_R, Qt::ControlModifier);
+        const localroute::Id xv_b =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(0.5, 100.0));
+        b3c->StepSmokeSelectBlocks({xv_b});
+        b3c->StepSmokeKeyPress(Qt::Key_R, Qt::ControlModifier);
+        const localroute::Id x_cid_h = b3c->AddWire(xh_l, 200, xh_r, 100);
+        const localroute::Id x_cid_v = b3c->AddWire(xv_t, 200, xv_b, 100);
+        (void)x_cid_h;
+        const auto& xv_pts = b3c->router_view().route(x_cid_v).points;
+        require(xv_pts.size() >= 2,
+                "Batch 3: Vertical crossing wire must have valid route");
+        const double cross_wx = xv_pts.front().x;
+        b3c->ClearSelection();
+        b3c->ResetLocalView();
+        b3c->StepSmokeSetZoomKeepingCenter(1.34);
+        QApplication::processEvents();
+        {
+          const QImage x_img = b3c->grab().toImage();
+          const qreal xdpr = x_img.devicePixelRatio();
+          const int xidpr = std::max(1, static_cast<int>(std::lround(xdpr)));
+          const QPointF cross_scr =
+              b3c->StepSmokeWorldToScreen(QPointF(cross_wx, 0.0));
+          const int x_ix = static_cast<int>(std::lround(cross_scr.x()));
+          const int x_cy = static_cast<int>(std::lround(cross_scr.y()));
+          int fade_cols = 0;
+          for (int dy = -20; dy <= 20; ++dy) {
+            if (std::abs(dy) <= 1) continue;
+            const int py = std::clamp((x_cy + dy) * xidpr, 0, x_img.height() - 1);
+            const QColor col_mid = x_img.pixelColor(
+                std::clamp(x_ix * xidpr, 0, x_img.width() - 1), py);
+            if (col_mid.red() > 20 && col_mid.red() < 245) ++fade_cols;
+            if (x_ix - 1 >= 0) {
+              const QColor col_l = x_img.pixelColor(
+                  std::clamp((x_ix - 1) * xidpr, 0, x_img.width() - 1), py);
+              require(col_l == QColor(255, 255, 255),
+                      "Batch 3: Tunnel fade cap at 1.34x must not shift 1px left");
+            }
+            if (x_ix + 1 < b3c->width()) {
+              const QColor col_r = x_img.pixelColor(
+                  std::clamp((x_ix + 1) * xidpr, 0, x_img.width() - 1), py);
+              require(col_r == QColor(255, 255, 255),
+                      "Batch 3: Tunnel fade cap at 1.34x must not shift 1px right");
+            }
+          }
+          require(fade_cols >= 2,
+                  "Batch 3: 1.34x crossing must render aligned Tunnel gradient fade caps");
         }
       }
 

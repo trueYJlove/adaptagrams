@@ -127,11 +127,14 @@ class EditorPaletteWidget final : public QFrame {
 
   void SetActiveTool(PaletteTool tool);
   PaletteTool active_tool() const { return active_tool_; }
+  void SetCanvasLocked(bool locked);
+  QToolButton* lock_button() const { return lock_btn_; }
 
  signals:
   void ToolSelected(PaletteTool tool);
   void CreateImageRequested();
   void ViewmarksMenuRequested(const QPoint& global_pos);
+  void CanvasLockToggled(bool locked);
 
  protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
@@ -144,6 +147,7 @@ class EditorPaletteWidget final : public QFrame {
   QToolButton* image_btn_ = nullptr;
   QToolButton* area_btn_ = nullptr;
   QToolButton* viewmark_btn_ = nullptr;
+  QToolButton* lock_btn_ = nullptr;
   bool zoom_drag_armed_ = false;
   QPoint zoom_drag_press_pos_;
 };

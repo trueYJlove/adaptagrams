@@ -9,6 +9,8 @@
     <file>icons/waypoints.svg</file>
     <file>icons/network.svg</file>
     <file>icons/layers.svg</file>
+    <file>icons/lock.svg</file>
+    <file>icons/lock-open.svg</file>
     <file>icons/play.svg</file>
     <file>icons/clock.svg</file>
     <file>icons/sliders-horizontal.svg</file>

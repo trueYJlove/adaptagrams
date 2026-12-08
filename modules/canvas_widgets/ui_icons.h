@@ -25,6 +25,8 @@ enum class UiIcon {
   kSim,
   kTiming,
   kDebug,
+  kLock,
+  kLockOpen,
   kFit,
   kReset100,
   kExportSvg,

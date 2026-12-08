@@ -56,7 +56,6 @@ class CanvasWidget : public QWidget {
   friend class CanvasEditCommand;
 
   enum class RouteMode { kAsync, kSync };
-  enum class SimulationRunState { kStopped, kRunning, kPaused };
   enum class ReferenceSelectionKind { kNone, kBlock, kConn };
 
   explicit CanvasWidget(QWidget* parent = nullptr);
@@ -118,13 +117,8 @@ class CanvasWidget : public QWidget {
     return canvas_model_.hide_automatic_block_names();
   }
   void SetBlockNameVisibilityMode(localroute::Id block_id, int mode);
-  void SetSimulationRunState(SimulationRunState state);
-  SimulationRunState simulation_run_state() const {
-    return simulation_run_state_;
-  }
-  bool IsSimulationEditLocked() const {
-    return simulation_run_state_ == SimulationRunState::kRunning;
-  }
+  void SetCanvasLocked(bool locked);
+  bool is_canvas_locked() const { return canvas_locked_; }
   bool AreResizeHandlesVisibleForBlock(localroute::Id block_id) const {
     return ActiveResizeHandleBlock() == block_id;
   }
@@ -597,7 +591,7 @@ class CanvasWidget : public QWidget {
   localroute::Id ActiveResizeHandleBlock() const;
   bool IsPointInResizeHandleZone(const QPointF& screen_pos,
                                  localroute::Id block_id) const;
-  bool GuardSimulationEditLocked();
+  bool GuardCanvasLocked();
   bool HitTestMultiSelectBorder(const QPointF& screen_pos) const;
   bool HitTestDanglingEndpoint(const QPointF& screen_pos,
                                localroute::Id* out_dangling_id) const;
@@ -793,7 +787,7 @@ class CanvasWidget : public QWidget {
 
   // Router & visual mode state
   RouteMode mode_ = RouteMode::kSync;
-  SimulationRunState simulation_run_state_ = SimulationRunState::kStopped;
+  bool canvas_locked_ = false;
   ThemeConfig theme_config_;
   InteractionConfig interaction_config_;
   QPointer<canvas::core::ConfigService> config_service_;
@@ -809,7 +803,7 @@ class CanvasWidget : public QWidget {
   bool sample_time_text_preview_enabled_ = true;
   bool log_testpoint_overlay_enabled_ = true;
   bool edit_time_diagnostics_enabled_ = true;
-  bool physical_domains_color_enabled_ = true;
+  bool physical_domains_color_enabled_ = false;
   bool modern_theme_enabled_ = true;
   bool hud_visible_ = true;
   bool hud_close_hovered_ = false;

@@ -53,36 +53,32 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       canvas::render::ComputeSelectedWireHaloWidthPx(zoom_, false);
   const int ref_hi_halo_w =
       canvas::render::ComputeSelectedWireHaloWidthPx(zoom_, true);
-  QPen hi_valid_pen(sel_color, static_cast<double>(hi_halo_w), Qt::SolidLine,
-                    Qt::SquareCap, Qt::MiterJoin);
-  hi_valid_pen.setCosmetic(true);
+  QPen hi_valid_pen =
+      canvas::render::MakeSelectedWireHaloPen(sel_color, zoom_, false);
   QPen hi_pending_pen(sel_color, static_cast<double>(hi_halo_w), Qt::DashLine,
-                      Qt::FlatCap, Qt::MiterJoin);
+                      Qt::FlatCap, Qt::RoundJoin);
   hi_pending_pen.setCosmetic(true);
   QPen hi_display_pen =
       highlight_fallback_
-          ? QPen(QColor(230, 126, 34), static_cast<double>(hi_halo_w),
-                 Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin)
+          ? canvas::render::MakeSelectedWireHaloPen(QColor(230, 126, 34), zoom_,
+                                                    false)
           : hi_valid_pen;
-  hi_display_pen.setCosmetic(true);
   QPen hi_warn_pen(sel_color, static_cast<double>(hi_halo_w), Qt::DashLine,
-                   Qt::FlatCap, Qt::MiterJoin);
+                   Qt::FlatCap, Qt::RoundJoin);
   hi_warn_pen.setCosmetic(true);
 
-  QPen ref_hi_valid_pen(sel_color, static_cast<double>(ref_hi_halo_w),
-                        Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
-  ref_hi_valid_pen.setCosmetic(true);
+  QPen ref_hi_valid_pen =
+      canvas::render::MakeSelectedWireHaloPen(sel_color, zoom_, true);
   QPen ref_hi_pending_pen(sel_color, static_cast<double>(ref_hi_halo_w),
-                          Qt::DashLine, Qt::FlatCap, Qt::MiterJoin);
+                          Qt::DashLine, Qt::FlatCap, Qt::RoundJoin);
   ref_hi_pending_pen.setCosmetic(true);
   QPen ref_hi_display_pen =
       highlight_fallback_
-          ? QPen(QColor(230, 126, 34), static_cast<double>(ref_hi_halo_w),
-                 Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin)
+          ? canvas::render::MakeSelectedWireHaloPen(QColor(230, 126, 34), zoom_,
+                                                    true)
           : ref_hi_valid_pen;
-  ref_hi_display_pen.setCosmetic(true);
   QPen ref_hi_warn_pen(sel_color, static_cast<double>(ref_hi_halo_w),
-                       Qt::DashLine, Qt::FlatCap, Qt::MiterJoin);
+                       Qt::DashLine, Qt::FlatCap, Qt::RoundJoin);
   ref_hi_warn_pen.setCosmetic(true);
 
   auto draw_crisp_ortho_segs =
@@ -135,7 +131,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
               (fc & 2) ? p1 : QPointF(p1.x() + ux * half, p1.y() + uy * half);
           diag_flat_lines.append(QLineF(q0, q1));
         }
-      } else if (extend_caps) {
+      } else if (fc == 0) {
         diag_round_lines.append(QLineF(p0, p1));
       } else {
         diag_flat_lines.append(QLineF(p0, p1));
@@ -144,7 +140,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     if (!diag_round_lines.isEmpty()) {
       painter->setRenderHint(QPainter::Antialiasing, true);
       QPen dp(col, static_cast<double>(width_px), Qt::SolidLine,
-              Qt::RoundCap, Qt::MiterJoin);
+              Qt::RoundCap, Qt::RoundJoin);
       painter->setPen(dp);
       painter->setBrush(Qt::NoBrush);
       painter->drawLines(diag_round_lines);
@@ -152,10 +148,85 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     if (!diag_flat_lines.isEmpty()) {
       painter->setRenderHint(QPainter::Antialiasing, true);
       QPen dp(col, static_cast<double>(width_px), Qt::SolidLine,
-              Qt::FlatCap, Qt::MiterJoin);
+              Qt::FlatCap, Qt::RoundJoin);
       painter->setPen(dp);
       painter->setBrush(Qt::NoBrush);
       painter->drawLines(diag_flat_lines);
+    }
+    painter->restore();
+  };
+
+  auto draw_round_halo_segs =
+      [&](const QVector<QLineF>& segs, const QColor& col, int width_px,
+          const std::vector<std::uint8_t>* flat_caps = nullptr) {
+    if (segs.isEmpty()) return;
+    const bool has_fc =
+        flat_caps && static_cast<int>(flat_caps->size()) == segs.size();
+    const double wf = static_cast<double>(width_px);
+    const double r = wf * 0.5;
+    QVector<QLineF> round_lines;
+    round_lines.reserve(segs.size());
+    QVector<QLineF> flat_lines;
+    QVector<QPointF> cap_centers;
+    for (int i = 0; i < segs.size(); ++i) {
+      const QLineF& seg = segs[i];
+      const std::uint8_t fc =
+          has_fc ? (*flat_caps)[static_cast<std::size_t>(i)] : 0;
+      const QPointF p0 = WorldToScreen(seg.p1());
+      const QPointF p1 = WorldToScreen(seg.p2());
+      QPointF q0;
+      QPointF q1;
+      if (std::abs(p0.y() - p1.y()) <= 0.5) {
+        const double cy =
+            static_cast<double>(std::lround((p0.y() + p1.y()) * 0.5)) + 0.5;
+        const double x0 =
+            static_cast<double>(std::lround(std::min(p0.x(), p1.x()))) + 0.5;
+        const double x1 =
+            static_cast<double>(std::lround(std::max(p0.x(), p1.x()))) + 0.5;
+        q0 = QPointF(x0, cy);
+        q1 = QPointF(x1, cy);
+      } else if (std::abs(p0.x() - p1.x()) <= 0.5) {
+        const double cx =
+            static_cast<double>(std::lround((p0.x() + p1.x()) * 0.5)) + 0.5;
+        const double y0 =
+            static_cast<double>(std::lround(std::min(p0.y(), p1.y()))) + 0.5;
+        const double y1 =
+            static_cast<double>(std::lround(std::max(p0.y(), p1.y()))) + 0.5;
+        q0 = QPointF(cx, y0);
+        q1 = QPointF(cx, y1);
+      } else {
+        q0 = p0;
+        q1 = p1;
+      }
+      if (fc == 0) {
+        round_lines.append(QLineF(q0, q1));
+      } else {
+        flat_lines.append(QLineF(q0, q1));
+        if (!(fc & 1)) cap_centers.append(q0);
+        if (!(fc & 2)) cap_centers.append(q1);
+      }
+    }
+    painter->save();
+    painter->resetTransform();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    if (!round_lines.isEmpty()) {
+      QPen rp(col, wf, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+      painter->setPen(rp);
+      painter->setBrush(Qt::NoBrush);
+      painter->drawLines(round_lines);
+    }
+    if (!flat_lines.isEmpty()) {
+      QPen fp(col, wf, Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin);
+      painter->setPen(fp);
+      painter->setBrush(Qt::NoBrush);
+      painter->drawLines(flat_lines);
+    }
+    if (!cap_centers.isEmpty()) {
+      painter->setPen(Qt::NoPen);
+      painter->setBrush(col);
+      for (const QPointF& c : cap_centers) {
+        painter->drawEllipse(c, r, r);
+      }
     }
     painter->restore();
   };
@@ -188,6 +259,12 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     }
     if (!has_any) return;
     const double a_half_w = theme_config_.input_arrow_width_px * 0.5;
+    const double tip_inset_px =
+        highlighted_only
+            ? 0.0
+            : std::min(theme_config_.arrow_tip_inset_px, 1.2 * zoom_);
+    const double len_s = st.arrow_len * zoom_;
+    const double half_w_s = a_half_w * zoom_;
     const double tip_inset =
         highlighted_only
             ? 0.0
@@ -231,8 +308,8 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
           draw_crisp_ortho_segs(bridge_seg, core_col, 1, false);
         } else {
           painter->setRenderHint(QPainter::Antialiasing, true);
-          QPen bridge_pen(core_col, 1.0, Qt::SolidLine, Qt::FlatCap,
-                          Qt::MiterJoin);
+          QPen bridge_pen(core_col, 1.0, Qt::SolidLine, Qt::RoundCap,
+                          Qt::RoundJoin);
           bridge_pen.setCosmetic(true);
           painter->setPen(bridge_pen);
           painter->drawLine(b0, b1);
@@ -247,6 +324,43 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       if (signal && signal->type == SignalType::kPhysical) {
         continue;
       }
+      const bool is_ortho =
+          std::abs(ah.dy) <= 1e-6 || std::abs(ah.dx) <= 1e-6;
+      if (is_ortho) {
+        const QPointF screen_tip = WorldToScreen(QPointF(ah.x, ah.y));
+        QPointF tri_s[3];
+        if (std::abs(ah.dy) <= 1e-6) {
+          const double cy =
+              static_cast<double>(std::lround(screen_tip.y())) + 0.5;
+          const double tx = screen_tip.x() - ah.dx * tip_inset_px;
+          const double bx = tx - ah.dx * len_s;
+          tri_s[0] = QPointF(tx, cy);
+          tri_s[1] = QPointF(bx, cy + half_w_s);
+          tri_s[2] = QPointF(bx, cy - half_w_s);
+        } else {
+          const double cx =
+              static_cast<double>(std::lround(screen_tip.x())) + 0.5;
+          const double ty = screen_tip.y() - ah.dy * tip_inset_px;
+          const double by = ty - ah.dy * len_s;
+          tri_s[0] = QPointF(cx, ty);
+          tri_s[1] = QPointF(cx + half_w_s, by);
+          tri_s[2] = QPointF(cx - half_w_s, by);
+        }
+        painter->save();
+        painter->resetTransform();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        if (phase == ArrowPass::kHighlightHalo) {
+          painter->setPen(canvas::render::MakeSelectedArrowHaloPen(
+              sel_color, zoom_, ah.is_reference));
+          painter->setBrush(Qt::NoBrush);
+        } else {
+          painter->setPen(Qt::NoPen);
+          painter->setBrush(resolve_core_color(ah));
+        }
+        painter->drawPolygon(tri_s, 3);
+        painter->restore();
+        continue;
+      }
       const double tx = ah.x - ah.dx * tip_inset;
       const double ty = ah.y - ah.dy * tip_inset;
       const double bx = tx - ah.dx * st.arrow_len;
@@ -259,13 +373,8 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
           QPointF(bx - px, by - py),
       };
       if (phase == ArrowPass::kHighlightHalo) {
-        const double halo_w = canvas::render::ComputeSelectedArrowHaloWidthPx(
-            zoom_, ah.is_reference);
-        QPen halo_pen(sel_color, halo_w, Qt::SolidLine, Qt::SquareCap,
-                      Qt::MiterJoin);
-        halo_pen.setMiterLimit(6.0);
-        halo_pen.setCosmetic(true);
-        painter->setPen(halo_pen);
+        painter->setPen(canvas::render::MakeSelectedArrowHaloPen(
+            sel_color, zoom_, ah.is_reference));
         painter->setBrush(Qt::NoBrush);
       } else {
         painter->setPen(Qt::NoPen);
@@ -283,16 +392,21 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     DrawBucketGapFades(painter, 4, warn_pen, st.total_gap_fades);
   }
   if (!render_valid_segs_.isEmpty()) {
-    painter->setPen(valid_pen);
-    painter->drawLines(render_valid_segs_);
+    draw_crisp_ortho_segs(render_valid_segs_,
+                          TokenColor(theme_config_.block_border), 1, false);
   }
   if (!render_pending_segs_.isEmpty()) {
     painter->setPen(pending_pen);
     painter->drawLines(render_pending_segs_);
   }
   if (!render_display_segs_.isEmpty()) {
-    painter->setPen(display_pen);
-    painter->drawLines(render_display_segs_);
+    if (highlight_fallback_) {
+      painter->setPen(display_pen);
+      painter->drawLines(render_display_segs_);
+    } else {
+      draw_crisp_ortho_segs(render_display_segs_,
+                            TokenColor(theme_config_.block_border), 1, false);
+    }
   }
   if (!render_warn_segs_.isEmpty()) {
     painter->setPen(warn_pen);
@@ -356,13 +470,10 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       case SignalType::kPhysical:
         color = DomainColor(state.domain, physical_domains_color_enabled_,
                             theme_config_);
-        width = 1.6;
+        width = canvas::render::ComputePhysicalWireScreenWidthPx(zoom_);
         break;
     }
-    auto snap_ortho_pt = [&](localroute::Point p) {
-      if (!st.crisp_1px) return p;
-      return localroute::Point{CrispCoord(p.x), CrispCoord(p.y)};
-    };
+    auto snap_ortho_pt = [&](localroute::Point p) { return p; };
     auto append_offset_route = [&](QVector<QLineF>* lines,
                                    const std::vector<localroute::Point>& pts,
                                    double offset,
@@ -481,22 +592,39 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
             }
           }
           if (trimmed_pts.size() >= 2) {
+            auto screen_center = [&](localroute::Point pt) {
+              const QPointF sp = WorldToScreen(QPointF(pt.x, pt.y));
+              return QPointF(static_cast<double>(std::lround(sp.x())) + 0.5,
+                             static_cast<double>(std::lround(sp.y())) + 0.5);
+            };
             QPainterPath hp;
-            hp.moveTo(trimmed_pts.front().x, trimmed_pts.front().y);
+            const QPointF s0 = screen_center(trimmed_pts.front());
+            hp.moveTo(s0);
             for (std::size_t i = 1; i < trimmed_pts.size(); ++i) {
-              hp.lineTo(trimmed_pts[i].x, trimmed_pts[i].y);
+              hp.lineTo(screen_center(trimmed_pts[i]));
             }
+            painter->save();
+            painter->resetTransform();
+            painter->setRenderHint(QPainter::Antialiasing, true);
             QPen path_pen = base_pen;
             path_pen.setCapStyle(Qt::FlatCap);
+            path_pen.setJoinStyle(Qt::RoundJoin);
             painter->setPen(path_pen);
             painter->setBrush(Qt::NoBrush);
             painter->drawPath(hp);
+            const double r = base_pen.widthF() * 0.5;
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(base_pen.color());
+            painter->drawEllipse(s0, r, r);
+            painter->restore();
           }
           return;
         }
-        painter->setPen(base_pen);
-        append_offset_route(&signal_lines, points, 0.0);
-        painter->drawLines(signal_lines);
+        QVector<QLineF> halo_lines;
+        halo_lines.reserve(static_cast<int>(points.size()));
+        append_offset_route(&halo_lines, points, 0.0);
+        draw_round_halo_segs(halo_lines, base_pen.color(),
+                             static_cast<int>(std::lround(base_pen.widthF())));
         return;
       }
       if (state.type == SignalType::kVirtualBus) {
@@ -541,33 +669,61 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     };
     const int cust_halo_w =
         canvas::render::ComputeSelectedWireHaloWidthPx(zoom_, is_ref_trunk);
-    if (selected && state.type == SignalType::kScalar &&
-        !state.is_diagonal_manual && style == Qt::SolidLine) {
+    const bool use_crisp_1px_ortho =
+        state.type == SignalType::kScalar &&
+        !state.is_diagonal_manual && style == Qt::SolidLine;
+    if (state.type == SignalType::kPhysical) {
+      if (points.size() >= 2) {
+        QPainterPath path;
+        path.moveTo(points.front().x, points.front().y);
+        for (std::size_t i = 1; i < points.size(); ++i) {
+          path.lineTo(points[i].x, points[i].y);
+        }
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        painter->setBrush(Qt::NoBrush);
+        if (selected && halo_pass_only) {
+          const double phys_halo_w =
+              canvas::render::ComputeSelectedPhysicalWireHaloWidthPx(
+                  zoom_, is_ref_trunk);
+          QPen phys_halo_pen(sel_color, phys_halo_w, Qt::SolidLine,
+                             Qt::RoundCap, Qt::RoundJoin);
+          phys_halo_pen.setCosmetic(true);
+          painter->setPen(phys_halo_pen);
+          painter->drawPath(path);
+        }
+        if (core_pass_only) {
+          QPen phys_core_pen(color, width, style, Qt::RoundCap, Qt::RoundJoin);
+          phys_core_pen.setCosmetic(true);
+          painter->setPen(phys_core_pen);
+          painter->drawPath(path);
+        }
+        painter->restore();
+      }
+    } else if (use_crisp_1px_ortho) {
       QVector<QLineF> signal_lines;
       signal_lines.reserve(static_cast<int>(points.size()));
       std::vector<std::uint8_t> seg_fc;
       seg_fc.reserve(points.size());
-      append_offset_route(&signal_lines, points, 0.0, &seg_fc, has_arrow);
-      if (halo_pass_only) {
-        draw_crisp_ortho_segs(signal_lines, sel_color, cust_halo_w, true,
-                              &seg_fc);
+      append_offset_route(&signal_lines, points, 0.0, &seg_fc,
+                          selected && has_arrow);
+      if (selected && halo_pass_only) {
+        draw_round_halo_segs(signal_lines, sel_color, cust_halo_w, &seg_fc);
       }
       if (core_pass_only) {
         draw_crisp_ortho_segs(signal_lines, color, 1, false);
       }
     } else {
       if (selected && halo_pass_only) {
-        QPen halo_pen(sel_color, static_cast<double>(cust_halo_w),
-                      Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
-        halo_pen.setCosmetic(true);
-        painter->setRenderHint(QPainter::Antialiasing,
-                               state.is_diagonal_manual);
+        QPen halo_pen = canvas::render::MakeSelectedWireHaloPen(
+            sel_color, zoom_, is_ref_trunk);
+        painter->setRenderHint(QPainter::Antialiasing, true);
         draw_custom_geometry(halo_pen, true);
       }
       if (core_pass_only) {
         QPen core_pen(color, width, style);
         core_pen.setCapStyle(Qt::FlatCap);
-        core_pen.setJoinStyle(Qt::MiterJoin);
+        core_pen.setJoinStyle(Qt::RoundJoin);
         core_pen.setCosmetic(true);
         painter->setRenderHint(QPainter::Antialiasing,
                                state.is_diagonal_manual);
@@ -832,15 +988,15 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     DrawBucketGapFades(painter, 7, ref_hi_display_pen, st.total_gap_fades);
     DrawBucketGapFades(painter, 8, ref_hi_warn_pen, st.total_gap_fades);
   }
-  draw_crisp_ortho_segs(render_hi_valid_segs_, sel_color, hi_halo_w, true,
-                        &render_seg_flat_caps_[2]);
+  draw_round_halo_segs(render_hi_valid_segs_, sel_color, hi_halo_w,
+                       &render_seg_flat_caps_[2]);
   if (!render_hi_pending_segs_.isEmpty()) {
     painter->setPen(hi_pending_pen);
     painter->drawLines(render_hi_pending_segs_);
   }
-  draw_crisp_ortho_segs(
+  draw_round_halo_segs(
       render_hi_display_segs_,
-      highlight_fallback_ ? QColor(230, 126, 34) : sel_color, hi_halo_w, true,
+      highlight_fallback_ ? QColor(230, 126, 34) : sel_color, hi_halo_w,
       &render_seg_flat_caps_[3]);
   if (!render_hi_warn_segs_.isEmpty()) {
     painter->setPen(hi_warn_pen);
@@ -850,16 +1006,16 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   draw_hops(3, hi_display_pen);
   draw_hops(5, hi_warn_pen);
 
-  draw_crisp_ortho_segs(render_ref_hi_valid_segs_, sel_color, ref_hi_halo_w,
-                        true, &render_seg_flat_caps_[6]);
+  draw_round_halo_segs(render_ref_hi_valid_segs_, sel_color, ref_hi_halo_w,
+                       &render_seg_flat_caps_[6]);
   if (!render_ref_hi_pending_segs_.isEmpty()) {
     painter->setPen(ref_hi_pending_pen);
     painter->drawLines(render_ref_hi_pending_segs_);
   }
-  draw_crisp_ortho_segs(
+  draw_round_halo_segs(
       render_ref_hi_display_segs_,
       highlight_fallback_ ? QColor(230, 126, 34) : sel_color, ref_hi_halo_w,
-      true, &render_seg_flat_caps_[7]);
+      &render_seg_flat_caps_[7]);
   if (!render_ref_hi_warn_segs_.isEmpty()) {
     painter->setPen(ref_hi_warn_pen);
     painter->drawLines(render_ref_hi_warn_segs_);

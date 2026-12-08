@@ -244,7 +244,7 @@ bool CanvasWidget::AreHighlightedConnsSingleNet(
 void CanvasWidget::SyncActionBarOverlay() {
   if (!action_bar_) return;
   if (drag_kind_ != DragKind::kNone || selection_mode_ ||
-      IsSimulationEditLocked()) {
+      is_canvas_locked()) {
     action_bar_->hide();
     return;
   }
@@ -493,7 +493,7 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
     return;
   }
 
-  if (GuardSimulationEditLocked()) return;
+  if (GuardCanvasLocked()) return;
 
   if (action_id == QStringLiteral("comment_out")) {
     ToggleCommentOutSelection();
@@ -682,7 +682,7 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
 }
 
 void CanvasWidget::StartFormatPainter(localroute::Id source_block_id) {
-  if (GuardSimulationEditLocked()) return;
+  if (GuardCanvasLocked()) return;
   const CanvasBlockState* src = canvas_model_.FindBlock(source_block_id);
   if (!src) return;
   format_painter_active_ = true;
@@ -692,7 +692,7 @@ void CanvasWidget::StartFormatPainter(localroute::Id source_block_id) {
 }
 
 void CanvasWidget::ApplyFormatPainterToBlock(localroute::Id target_block_id) {
-  if (GuardSimulationEditLocked()) return;
+  if (GuardCanvasLocked()) return;
   CanvasBlockState* dst = canvas_model_.FindBlock(target_block_id);
   if (!dst) return;
   EditPayload cmd;
@@ -816,7 +816,7 @@ void CanvasWidget::ClearSignalTrace() {
 }
 
 void CanvasWidget::ConvertWireToGotoFrom(localroute::Id conn_id) {
-  if (GuardSimulationEditLocked()) return;
+  if (GuardCanvasLocked()) return;
   const auto& view = ActiveView();
   const auto cit = view.all_conns().find(conn_id);
   if (cit == view.all_conns().end()) return;

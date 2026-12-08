@@ -354,7 +354,7 @@ void PropertyInspectorWidget::BuildBlockPage(QWidget* page) {
   for (QSpinBox* sp : {left_spin_, right_spin_, top_spin_, bottom_spin_}) {
     connect(sp, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
       if (!syncing_ && canvas_ && current_block_id_ != 0) {
-        if (canvas_->IsSimulationEditLocked()) {
+        if (canvas_->is_canvas_locked()) {
           SyncFromCanvas(canvas_);
           return;
         }
@@ -365,7 +365,7 @@ void PropertyInspectorWidget::BuildBlockPage(QWidget* page) {
   }
   connect(obs_btn, &QPushButton::clicked, this, [this]() {
     if (canvas_) {
-      if (canvas_->IsSimulationEditLocked()) {
+      if (canvas_->is_canvas_locked()) {
         SyncFromCanvas(canvas_);
         return;
       }
@@ -653,7 +653,7 @@ void PropertyInspectorWidget::SyncFromCanvas(CanvasWidget* canvas) {
   if (!canvas_ || !stack_) return;
   const QSignalBlocker b_guard(this);
   syncing_ = true;
-  const bool locked = canvas_->IsSimulationEditLocked();
+  const bool locked = canvas_->is_canvas_locked();
   for (int idx = 1; idx <= 3; ++idx) {
     if (QWidget* w = stack_->widget(idx)) {
       w->setEnabled(!locked);
@@ -810,7 +810,7 @@ void PropertyInspectorWidget::SyncFromCanvas(CanvasWidget* canvas) {
 
 void PropertyInspectorWidget::CommitBlockEdits() {
   if (syncing_ || !canvas_ || current_block_id_ == 0) return;
-  if (canvas_->IsSimulationEditLocked()) {
+  if (canvas_->is_canvas_locked()) {
     SyncFromCanvas(canvas_);
     return;
   }
@@ -847,7 +847,7 @@ void PropertyInspectorWidget::CommitBlockEdits() {
 
 void PropertyInspectorWidget::CommitSignalEdits() {
   if (syncing_ || !canvas_ || current_conn_id_ == 0) return;
-  if (canvas_->IsSimulationEditLocked()) {
+  if (canvas_->is_canvas_locked()) {
     SyncFromCanvas(canvas_);
     return;
   }

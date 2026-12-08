@@ -198,6 +198,8 @@ void DrawPulseSymbol(QPainter& painter, const QRectF& rect, const QColor& fg) {
 void DrawSineWaveInBox(QPainter& painter, const QRectF& box, const QColor& col,
                        double stroke_w = 1.0) {
   if (box.width() < 6.0 || box.height() < 4.0) return;
+  const QTransform& xf = painter.worldTransform();
+  const double sym_zoom = std::max(std::hypot(xf.m11(), xf.m12()), 0.05);
   QPainterPath wave;
   const int steps = 16;
   for (int i = 0; i <= steps; ++i) {
@@ -208,21 +210,28 @@ void DrawSineWaveInBox(QPainter& painter, const QRectF& box, const QColor& col,
     if (i == 0) wave.moveTo(x, y);
     else wave.lineTo(x, y);
   }
-  painter.setPen(MakeCosmeticPen(col, std::min(stroke_w, 1.2)));
+  painter.setPen(MakeCosmeticPen(
+      col, ComputePhysicalWireScreenWidthPx(sym_zoom, std::min(stroke_w, 1.2))));
   painter.setBrush(Qt::NoBrush);
   painter.drawPath(wave);
 }
 
 void DrawPolarityPlus(QPainter& painter, QPointF c, double half,
                       const QColor& col) {
-  painter.setPen(MakeCosmeticPen(col, 1.0));
+  const QTransform& xf = painter.worldTransform();
+  const double sym_zoom = std::max(std::hypot(xf.m11(), xf.m12()), 0.05);
+  painter.setPen(
+      MakeCosmeticPen(col, ComputePhysicalWireScreenWidthPx(sym_zoom, 1.0)));
   painter.drawLine(QPointF(c.x() - half, c.y()), QPointF(c.x() + half, c.y()));
   painter.drawLine(QPointF(c.x(), c.y() - half), QPointF(c.x(), c.y() + half));
 }
 
 void DrawPolarityMinus(QPainter& painter, QPointF c, double half,
                        const QColor& col) {
-  painter.setPen(MakeCosmeticPen(col, 1.0));
+  const QTransform& xf = painter.worldTransform();
+  const double sym_zoom = std::max(std::hypot(xf.m11(), xf.m12()), 0.05);
+  painter.setPen(
+      MakeCosmeticPen(col, ComputePhysicalWireScreenWidthPx(sym_zoom, 1.0)));
   painter.drawLine(QPointF(c.x() - half, c.y()), QPointF(c.x() + half, c.y()));
 }
 
@@ -232,6 +241,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
                                  const QFont& body_font,
                                  const core::ThemeConfig& theme) {
   painter.save();
+  painter.setRenderHint(QPainter::Antialiasing, true);
   const double w = rect.width();
   const double h = rect.height();
   const QColor dom_col =
@@ -239,7 +249,17 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
           ? QColor::fromRgba(static_cast<QRgb>(visual.foreground_color))
           : SymbolDomainColor(visual.domain, theme, fg);
   const QColor sig_blue(0, 114, 189);
-  const QPen dom_pen = MakeCosmeticPen(dom_col, 1.4);
+  const QTransform& xf = painter.worldTransform();
+  const double sym_zoom = std::max(std::hypot(xf.m11(), xf.m12()), 0.05);
+  auto make_phys_pen = [&](const QColor& col, double base_world_px,
+                           Qt::PenStyle style = Qt::SolidLine,
+                           Qt::PenCapStyle cap = Qt::RoundCap,
+                           Qt::PenJoinStyle join = Qt::RoundJoin) {
+    return MakeCosmeticPen(
+        col, ComputePhysicalWireScreenWidthPx(sym_zoom, base_world_px), style,
+        cap, join);
+  };
+  const QPen dom_pen = make_phys_pen(dom_col, 1.4);
   const std::string& tid = visual.type_id;
   const int qt = ((visual.quarter_turns % 4) + 4) % 4;
   const bool swapped_axis = (qt % 2) != 0;
@@ -411,7 +431,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
                      QPointF(cx, cy - gap * 0.5));
     painter.drawLine(QPointF(cx, cy + gap * 0.5),
                      QPointF(cx, sym_rect.bottom() - pad));
-    QPen plate_pen = MakeCosmeticPen(dom_col, 1.8);
+    QPen plate_pen = make_phys_pen(dom_col, 1.8);
     painter.setPen(plate_pen);
     painter.drawLine(QPointF(cx - plate_w * 0.5, cy - gap * 0.5),
                      QPointF(cx + plate_w * 0.5, cy - gap * 0.5));
@@ -469,7 +489,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
     painter.drawLine(QPointF(cx, cy + d), QPointF(cx, sym_rect.bottom() - pad));
     painter.drawPolygon(QPolygonF({QPointF(cx, cy - d), QPointF(cx + d, cy),
                                    QPointF(cx, cy + d), QPointF(cx - d, cy)}));
-    painter.setPen(MakeCosmeticPen(sig_blue, 1.2));
+    painter.setPen(make_phys_pen(sig_blue, 1.2));
     painter.drawLine(QPointF(sym_rect.left() + 2.5, cy), QPointF(cx - d, cy));
     DrawSineWaveInBox(painter,
                       QRectF(cx - d * 0.55, cy - d * 0.32, d * 1.1, d * 0.64),
@@ -494,7 +514,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
     painter.drawLine(QPointF(cx + rad, cy),
                      QPointF(sym_rect.right() - pad_x, cy));
     painter.drawEllipse(QPointF(cx, cy), rad, rad);
-    painter.setPen(MakeCosmeticPen(sig_blue, 1.2));
+    painter.setPen(make_phys_pen(sig_blue, 1.2));
     painter.drawLine(QPointF(cx, cy + rad),
                      QPointF(cx, sym_rect.bottom() - 2.5));
     QFont lf = MakeCanvasFont(body_font.family(), std::clamp(rad * 0.85, 6.0, 10.5),
@@ -523,7 +543,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
     painter.drawLine(QPointF(cx, cy + rad),
                      QPointF(cx, sym_rect.bottom() - pad_y));
     painter.drawEllipse(QPointF(cx, cy), rad, rad);
-    painter.setPen(MakeCosmeticPen(sig_blue, 1.2));
+    painter.setPen(make_phys_pen(sig_blue, 1.2));
     painter.drawLine(QPointF(cx + rad, cy),
                      QPointF(sym_rect.right() - 2.5, cy));
     QFont lf = MakeCanvasFont(body_font.family(), std::clamp(rad * 0.85, 6.0, 10.5),
@@ -548,7 +568,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
     const double gate_x = cx - std::clamp(sw * 0.16, 4.0, 9.0);
     const double chan_x = gate_x + std::clamp(sw * 0.08, 2.5, 4.5);
     const double term_x = cx + std::clamp(sw * 0.14, 4.0, 8.0);
-    painter.setPen(MakeCosmeticPen(sig_blue, 1.2));
+    painter.setPen(make_phys_pen(sig_blue, 1.2));
     painter.drawLine(QPointF(sym_rect.left() + 2.5, cy), QPointF(gate_x, cy));
     painter.setPen(dom_pen);
     painter.drawLine(QPointF(gate_x, cy - plate_h * 0.38),
@@ -701,7 +721,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
       sg_path.lineTo(gx1, y1);
       sg_path.lineTo(gx1, ym);
       sg_path.lineTo(gx0 + gw * 0.52, ym);
-      painter.setPen(MakeCosmeticPen(dom_col, 1.1));
+      painter.setPen(make_phys_pen(dom_col, 1.1));
       painter.setBrush(Qt::NoBrush);
       painter.drawPath(sg_path);
       DrawSineWaveInBox(
@@ -764,7 +784,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
     painter.setBrush(Qt::NoBrush);
     painter.drawEllipse(QPointF(cx2, cy), rad, rad);
     if (rad >= 6.0) {
-      const QPen wpen = MakeCosmeticPen(dom_col, 1.1);
+      const QPen wpen = make_phys_pen(dom_col, 1.1);
       const double yx = cx1 - rad * 0.18;
       const double yr = rad * 0.34;
       draw_upright(QPointF(yx, cy), [&]() {
@@ -829,7 +849,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
       const double px = sym_rect.left() + (2.0 * i + 1.0) / 6.0 * sw;
       painter.drawLine(QPointF(px, sym_rect.top() + 2.0), QPointF(px, bar_y));
     }
-    painter.setPen(MakeCosmeticPen(dom_col, 1.8));
+    painter.setPen(make_phys_pen(dom_col, 1.8));
     painter.drawLine(QPointF(bar_l, bar_y), QPointF(bar_r, bar_y));
 
     const QColor fault_red(220, 38, 38);
@@ -841,7 +861,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
     bolt.lineTo(cx - jx, mid_y);
     bolt.lineTo(cx + jx * 0.75, mid_y);
     bolt.lineTo(cx, tip_y);
-    painter.setPen(MakeCosmeticPen(fault_red, 1.5));
+    painter.setPen(make_phys_pen(fault_red, 1.5));
     painter.setBrush(Qt::NoBrush);
     painter.drawPath(bolt);
 
@@ -885,7 +905,7 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
         p3.addEllipse(QPointF(phi_cx, phi_cy), r_p, r_p * 1.05);
         p3.moveTo(phi_cx + r_p * 0.45, y_top);
         p3.lineTo(phi_cx - r_p * 0.45, y_bot + fh * 0.08);
-        painter.setPen(MakeCosmeticPen(fault_red, 1.1));
+        painter.setPen(make_phys_pen(fault_red, 1.1));
         painter.setBrush(Qt::NoBrush);
         painter.drawPath(p3);
       });
@@ -926,16 +946,16 @@ void DrawPhysicalComponentSymbol(QPainter& painter,
     if (left_col != right_col) {
       painter.save();
       painter.setClipRect(QRectF(rect.left(), rect.top(), w * 0.5, h));
-      painter.setPen(MakeCosmeticPen(left_col, 1.4));
+      painter.setPen(make_phys_pen(left_col, 1.4));
       painter.drawPath(path);
       painter.restore();
       painter.save();
       painter.setClipRect(QRectF(rect.center().x(), rect.top(), w * 0.5, h));
-      painter.setPen(MakeCosmeticPen(right_col, 1.4));
+      painter.setPen(make_phys_pen(right_col, 1.4));
       painter.drawPath(path);
       painter.restore();
     } else {
-      painter.setPen(MakeCosmeticPen(left_col, 1.4));
+      painter.setPen(make_phys_pen(left_col, 1.4));
       painter.drawPath(path);
     }
   }

@@ -274,7 +274,7 @@ void CanvasWidget::InitRenderPipeline() {
       "CanvasAreaPass", 1,
       [this, apply_world](QPainter& p,
                           const canvas::render::RenderSceneSnapshot& scene) {
-        if (simulation_run_state_ == SimulationRunState::kRunning) {
+        if (canvas_locked_) {
           p.save();
           p.fillRect(rect(), QColor(148, 163, 184, 38));
           p.restore();
@@ -668,13 +668,13 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
         const int ref_hi_w =
             canvas::render::ComputeSelectedWireHaloWidthPx(zoom_, true);
         QPen halo_pen(sel_col, static_cast<double>(hi_w), Qt::SolidLine,
-                      Qt::FlatCap, Qt::MiterJoin);
+                      Qt::FlatCap, Qt::RoundJoin);
         halo_pen.setCosmetic(true);
         QPen ref_halo_pen(sel_col, static_cast<double>(ref_hi_w), Qt::SolidLine,
-                          Qt::FlatCap, Qt::MiterJoin);
+                          Qt::FlatCap, Qt::RoundJoin);
         ref_halo_pen.setCosmetic(true);
         QPen core_pen(core_col, theme_config_.scalar_wire_world_px,
-                      Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin);
+                      Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin);
         core_pen.setCosmetic(true);
 
         const bool draw_rb_arrows = zoom_ >= 0.35;
@@ -684,13 +684,15 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
                               2.0));
         const double rb_arrow_hw = theme_config_.input_arrow_width_px * 0.5;
         struct RbArrow {
-          QPolygonF tri;
+          localroute::Point tip;
+          double ux = 1.0;
+          double uy = 0.0;
           QColor core_color;
           bool is_ref = false;
         };
         std::vector<RbArrow> rb_arrows;
 
-        painter.setRenderHint(QPainter::Antialiasing, false);
+        painter.setRenderHint(QPainter::Antialiasing, true);
         for (localroute::Id cid : highlighted_conns_) {
           const auto rit = routes.find(cid);
           if (rit == routes.end() || rit->second.points.size() < 2) continue;
@@ -719,8 +721,6 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
               }
             }
             if (last_j < pts.size()) {
-              const double nx = -uy;
-              const double ny = ux;
               const QPointF tip(pts.back().x, pts.back().y);
               const QPointF base(tip.x() - ux * rb_arrow_len,
                                  tip.y() - uy * rb_arrow_len);
@@ -728,11 +728,7 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
                   canvas_render_internal::SourceBlockFgColor(
                       canvas_model_, all_conns, cid);
               rb_arrows.push_back(
-                  {QPolygonF({tip,
-                              QPointF(base.x() + nx * rb_arrow_hw,
-                                      base.y() + ny * rb_arrow_hw),
-                              QPointF(base.x() - nx * rb_arrow_hw,
-                                      base.y() - ny * rb_arrow_hw)}),
+                  {pts.back(), ux, uy,
                    src_fg.isValid() ? src_fg : core_col, is_ref});
               if (last_len <= rb_arrow_len + 1e-6) {
                 halo_pts.resize(last_j);
@@ -748,30 +744,105 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
             for (std::size_t i = 1; i < halo_pts.size(); ++i) {
               hp.lineTo(halo_pts[i].x, halo_pts[i].y);
             }
-            painter.setPen(is_ref ? ref_halo_pen : halo_pen);
+            QPen p_halo = canvas::render::MakeSelectedWireHaloPen(
+                sel_col, zoom_, is_ref);
+            if (sig.type == SignalType::kPhysical) {
+              p_halo.setWidthF(
+                  canvas::render::ComputeSelectedPhysicalWireHaloWidthPx(
+                      zoom_, is_ref));
+            }
+            if (has_arrow) p_halo.setCapStyle(Qt::FlatCap);
+            painter.setPen(p_halo);
             painter.setBrush(Qt::NoBrush);
             painter.drawPath(hp);
           }
         }
-        if (!rb_arrows.empty()) {
-          painter.setRenderHint(QPainter::Antialiasing, true);
-          painter.setBrush(Qt::NoBrush);
-          for (const RbArrow& ah : rb_arrows) {
-            const double ah_w =
-                canvas::render::ComputeSelectedArrowHaloWidthPx(zoom_,
-                                                                ah.is_ref);
-            QPen ah_pen(sel_col, ah_w, Qt::SolidLine, Qt::SquareCap,
-                        Qt::MiterJoin);
-            ah_pen.setMiterLimit(6.0);
-            ah_pen.setCosmetic(true);
-            painter.setPen(ah_pen);
-            painter.drawPolygon(ah.tri);
+        auto draw_rb_arrow = [&](const RbArrow& ah, bool is_halo) {
+          if (std::abs(ah.uy) <= 1e-6 || std::abs(ah.ux) <= 1e-6) {
+            const QPointF st = WorldToScreen(QPointF(ah.tip.x, ah.tip.y));
+            const double len_s = rb_arrow_len * zoom_;
+            const double hw_s = rb_arrow_hw * zoom_;
+            QPolygonF tri_s;
+            if (std::abs(ah.uy) <= 1e-6) {
+              const double cy = static_cast<double>(std::lround(st.y())) + 0.5;
+              const double bx = st.x() - ah.ux * len_s;
+              tri_s << QPointF(st.x(), cy) << QPointF(bx, cy + hw_s)
+                    << QPointF(bx, cy - hw_s);
+            } else {
+              const double cx = static_cast<double>(std::lround(st.x())) + 0.5;
+              const double by = st.y() - ah.uy * len_s;
+              tri_s << QPointF(cx, st.y()) << QPointF(cx + hw_s, by)
+                    << QPointF(cx - hw_s, by);
+            }
+            painter.save();
+            painter.resetTransform();
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            if (is_halo) {
+              painter.setPen(canvas::render::MakeSelectedArrowHaloPen(
+                  sel_col, zoom_, ah.is_ref));
+              painter.setBrush(Qt::NoBrush);
+            } else {
+              painter.setPen(Qt::NoPen);
+              painter.setBrush(ah.core_color);
+            }
+            painter.drawPolygon(tri_s);
+            painter.restore();
+            return;
           }
-          painter.setRenderHint(QPainter::Antialiasing, false);
+          const double nx = -ah.uy;
+          const double ny = ah.ux;
+          const QPolygonF tri({
+              QPointF(ah.tip.x, ah.tip.y),
+              QPointF(ah.tip.x - ah.ux * rb_arrow_len + nx * rb_arrow_hw,
+                      ah.tip.y - ah.uy * rb_arrow_len + ny * rb_arrow_hw),
+              QPointF(ah.tip.x - ah.ux * rb_arrow_len - nx * rb_arrow_hw,
+                      ah.tip.y - ah.uy * rb_arrow_len - ny * rb_arrow_hw),
+          });
+          painter.setRenderHint(QPainter::Antialiasing, true);
+          if (is_halo) {
+            painter.setPen(canvas::render::MakeSelectedArrowHaloPen(
+                sel_col, zoom_, ah.is_ref));
+            painter.setBrush(Qt::NoBrush);
+          } else {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(ah.core_color);
+          }
+          painter.drawPolygon(tri);
+        };
+        if (!rb_arrows.empty()) {
+          for (const RbArrow& ah : rb_arrows) {
+            draw_rb_arrow(ah, true);
+          }
         }
+        painter.setRenderHint(QPainter::Antialiasing, false);
         for (localroute::Id cid : highlighted_conns_) {
           const auto rit = routes.find(cid);
           if (rit == routes.end() || rit->second.points.size() < 2) continue;
+          const CanvasSignalState sig =
+              canvas_render_internal::ResolveRenderSignal(
+                  canvas_model_, cid, compilation_visual_preview_enabled_);
+          if (sig.type == SignalType::kPhysical) {
+            QPainterPath phys_path;
+            phys_path.moveTo(rit->second.points.front().x,
+                             rit->second.points.front().y);
+            for (std::size_t i = 1; i < rit->second.points.size(); ++i) {
+              phys_path.lineTo(rit->second.points[i].x,
+                               rit->second.points[i].y);
+            }
+            const QColor p_col = canvas_render_internal::DomainColor(
+                sig.domain, physical_domains_color_enabled_, theme_config_);
+            QPen phys_core_pen(
+                p_col, canvas::render::ComputePhysicalWireScreenWidthPx(zoom_),
+                Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+            phys_core_pen.setCosmetic(true);
+            painter.save();
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            painter.setPen(phys_core_pen);
+            painter.setBrush(Qt::NoBrush);
+            painter.drawPath(phys_path);
+            painter.restore();
+            continue;
+          }
           QPolygonF poly;
           poly.reserve(static_cast<int>(rit->second.points.size()));
           for (const auto& pt : rit->second.points) {
@@ -781,11 +852,8 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
           painter.drawPolyline(poly);
         }
         if (!rb_arrows.empty()) {
-          painter.setRenderHint(QPainter::Antialiasing, true);
-          painter.setPen(Qt::NoPen);
           for (const RbArrow& ah : rb_arrows) {
-            painter.setBrush(ah.core_color);
-            painter.drawPolygon(ah.tri);
+            draw_rb_arrow(ah, false);
           }
         }
       }

@@ -517,7 +517,10 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
                          : QPointF(point.x, rect.center().y());
             const QColor bus_col =
                 canvas::render::ResolveBusbarColor(visual, theme_config_);
-            QPen stem_pen(bus_col, 1.5, Qt::SolidLine, Qt::FlatCap);
+            QPen stem_pen(
+                bus_col,
+                canvas::render::ComputePhysicalWireScreenWidthPx(zoom_, 1.4),
+                Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
             stem_pen.setCosmetic(true);
             painter->setPen(stem_pen);
             painter->drawLine(QPointF(point.x, point.y), center_pt);

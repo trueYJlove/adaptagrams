@@ -50,10 +50,17 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
         flat_caps);
   };
   auto sub_flat_caps = [](std::uint8_t orig_fc, double orig0, double orig1,
-                          double s0, double s1) -> std::uint8_t {
+                          double s0, double s1,
+                          bool flat_interior = false) -> std::uint8_t {
     std::uint8_t fc = 0;
-    if ((orig_fc & 1) && std::abs(s0 - orig0) <= 1e-6) fc |= 1;
-    if ((orig_fc & 2) && std::abs(s1 - orig1) <= 1e-6) fc |= 2;
+    if (((orig_fc & 1) && std::abs(s0 - orig0) <= 1e-6) ||
+        (flat_interior && s0 > orig0 + 1e-6)) {
+      fc |= 1;
+    }
+    if (((orig_fc & 2) && std::abs(s1 - orig1) <= 1e-6) ||
+        (flat_interior && s1 < orig1 - 1e-6)) {
+      fc |= 2;
+    }
     return fc;
   };
   std::size_t total_gap_fades = 0;
@@ -244,7 +251,8 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
           for (const auto& sp : decomp.solid_spans) {
             append_bucket_seg(
                 v.bucket, QLineF(v.x, sp.first, v.x, sp.second),
-                sub_flat_caps(v.flat_caps, v.y0, v.y1, sp.first, sp.second));
+                sub_flat_caps(v.flat_caps, v.y0, v.y1, sp.first, sp.second,
+                              true));
           }
           for (const canvas::render::TunnelFadeSpan& f : decomp.fade_spans) {
             gap_fades_[v.bucket].push_back(
@@ -348,7 +356,8 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
           for (const auto& sp : decomp.solid_spans) {
             append_bucket_seg(
                 h.bucket, QLineF(sp.first, h.y, sp.second, h.y),
-                sub_flat_caps(h.flat_caps, h.x0, h.x1, sp.first, sp.second));
+                sub_flat_caps(h.flat_caps, h.x0, h.x1, sp.first, sp.second,
+                              true));
           }
           for (const canvas::render::TunnelFadeSpan& f : decomp.fade_spans) {
             gap_fades_[h.bucket].push_back(
@@ -379,21 +388,111 @@ void CanvasWidget::DrawBucketGapFades(QPainter* painter, int bucket,
   const auto& caps = gap_fades_[bucket];
   if (caps.empty()) return;
   const QColor base_color = line_pen.color();
-  QPen fade_pen(line_pen);
-  fade_pen.setStyle(Qt::SolidLine);
-  fade_pen.setCapStyle(Qt::FlatCap);
+  const double pen_w = line_pen.widthF();
+  const bool crisp_1px = (pen_w <= 1.05);
+  painter->save();
+  painter->resetTransform();
+
+  auto draw_screen_fade_seg = [&](QPointF w0, QPointF w1, const QColor& c0,
+                                  const QColor& c1, bool use_grad) {
+    const QPointF p0 = WorldToScreen(w0);
+    const QPointF p1 = WorldToScreen(w1);
+    if (std::abs(p0.x() - p1.x()) <= 0.5) {
+      const int ix = static_cast<int>(std::lround((p0.x() + p1.x()) * 0.5));
+      const int y0 = static_cast<int>(std::lround(p0.y()));
+      const int y1 = static_cast<int>(std::lround(p1.y()));
+      const int ya = std::min(y0, y1);
+      const int yb = std::max(y0, y1);
+      if (crisp_1px) {
+        painter->setRenderHint(QPainter::Antialiasing, false);
+        if (use_grad) {
+          QLinearGradient grad(
+              static_cast<double>(ix) + 0.5, static_cast<double>(y0) + 0.5,
+              static_cast<double>(ix) + 0.5, static_cast<double>(y1) + 0.5);
+          grad.setColorAt(0.0, c0);
+          grad.setColorAt(1.0, c1);
+          painter->fillRect(QRect(ix, ya, 1, (yb - ya) + 1), QBrush(grad));
+        } else {
+          painter->fillRect(QRect(ix, ya, 1, (yb - ya) + 1), c0);
+        }
+      } else {
+        const double cx = static_cast<double>(ix) + 0.5;
+        const double sy0 = static_cast<double>(y0) + 0.5;
+        const double sy1 = static_cast<double>(y1) + 0.5;
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        if (use_grad) {
+          QLinearGradient grad(cx, sy0, cx, sy1);
+          grad.setColorAt(0.0, c0);
+          grad.setColorAt(1.0, c1);
+          QPen sp(QBrush(grad), pen_w, Qt::SolidLine, Qt::FlatCap,
+                  Qt::RoundJoin);
+          painter->setPen(sp);
+        } else {
+          QPen sp(c0, pen_w, Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin);
+          painter->setPen(sp);
+        }
+        painter->drawLine(QPointF(cx, sy0), QPointF(cx, sy1));
+      }
+    } else if (std::abs(p0.y() - p1.y()) <= 0.5) {
+      const int iy = static_cast<int>(std::lround((p0.y() + p1.y()) * 0.5));
+      const int x0 = static_cast<int>(std::lround(p0.x()));
+      const int x1 = static_cast<int>(std::lround(p1.x()));
+      const int xa = std::min(x0, x1);
+      const int xb = std::max(x0, x1);
+      if (crisp_1px) {
+        painter->setRenderHint(QPainter::Antialiasing, false);
+        if (use_grad) {
+          QLinearGradient grad(
+              static_cast<double>(x0) + 0.5, static_cast<double>(iy) + 0.5,
+              static_cast<double>(x1) + 0.5, static_cast<double>(iy) + 0.5);
+          grad.setColorAt(0.0, c0);
+          grad.setColorAt(1.0, c1);
+          painter->fillRect(QRect(xa, iy, (xb - xa) + 1, 1), QBrush(grad));
+        } else {
+          painter->fillRect(QRect(xa, iy, (xb - xa) + 1, 1), c0);
+        }
+      } else {
+        const double cy = static_cast<double>(iy) + 0.5;
+        const double sx0 = static_cast<double>(x0) + 0.5;
+        const double sx1 = static_cast<double>(x1) + 0.5;
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        if (use_grad) {
+          QLinearGradient grad(sx0, cy, sx1, cy);
+          grad.setColorAt(0.0, c0);
+          grad.setColorAt(1.0, c1);
+          QPen sp(QBrush(grad), pen_w, Qt::SolidLine, Qt::FlatCap,
+                  Qt::RoundJoin);
+          painter->setPen(sp);
+        } else {
+          QPen sp(c0, pen_w, Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin);
+          painter->setPen(sp);
+        }
+        painter->drawLine(QPointF(sx0, cy), QPointF(sx1, cy));
+      }
+    } else {
+      painter->setRenderHint(QPainter::Antialiasing, true);
+      if (use_grad) {
+        QLinearGradient grad(p0, p1);
+        grad.setColorAt(0.0, c0);
+        grad.setColorAt(1.0, c1);
+        QPen sp(QBrush(grad), pen_w, Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin);
+        painter->setPen(sp);
+      } else {
+        QPen sp(c0, pen_w, Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin);
+        painter->setPen(sp);
+      }
+      painter->drawLine(p0, p1);
+    }
+  };
+
   if (total_gap_fades <= 300) {
     QColor c_start = base_color;
     QColor c_end = base_color;
     for (const GapFadeCap& cap : caps) {
       c_start.setAlpha(cap.start_alpha);
       c_end.setAlpha(cap.end_alpha);
-      QLinearGradient grad(cap.x0, cap.y0, cap.x1, cap.y1);
-      grad.setColorAt(0.0, c_start);
-      grad.setColorAt(1.0, c_end);
-      fade_pen.setBrush(grad);
-      painter->setPen(fade_pen);
-      painter->drawLine(QLineF(cap.x0, cap.y0, cap.x1, cap.y1));
+      draw_screen_fade_seg(QPointF(cap.x0, cap.y0), QPointF(cap.x1, cap.y1),
+                           c_start, c_end, true);
     }
   } else {
     constexpr std::array<qreal, 3> kTierFracs = {0.75, 0.42, 0.14};
@@ -422,11 +521,11 @@ void CanvasWidget::DrawBucketGapFades(QPainter* painter, int bucket,
         if (gap_tiers_[g][i].empty()) continue;
         QColor c = base_color;
         c.setAlphaF((kAlphaReps[g] / 255.0) * kTierFracs[i]);
-        fade_pen.setColor(c);
-        painter->setPen(fade_pen);
-        painter->drawLines(gap_tiers_[g][i].data(),
-                           static_cast<int>(gap_tiers_[g][i].size()));
+        for (const QLineF& l : gap_tiers_[g][i]) {
+          draw_screen_fade_seg(l.p1(), l.p2(), c, c, false);
+        }
       }
     }
   }
+  painter->restore();
 }

@@ -114,10 +114,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
            static_cast<std::uint64_t>(c.sp);
   };
 
-  auto snap_ortho_pt = [&](localroute::Point p) {
-    if (!st->crisp_1px) return p;
-    return localroute::Point{CrispCoord(p.x), CrispCoord(p.y)};
-  };
+  auto snap_ortho_pt = [&](localroute::Point p) { return p; };
 
   auto record_arrow = [&](int bucket, localroute::Id conn_id,
                           const std::vector<localroute::Point>& pts) {

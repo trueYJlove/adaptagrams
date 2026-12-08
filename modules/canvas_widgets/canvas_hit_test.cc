@@ -74,7 +74,7 @@ bool CanvasWidget::IsPointInResizeHandleZone(const QPointF& screen_pos,
 
 localroute::Id CanvasWidget::ActiveResizeHandleBlock() const {
   if (selection_mode_ || zoom_ < theme_config_.icon_lod_zoom ||
-      IsSimulationEditLocked()) {
+      is_canvas_locked()) {
     return 0;
   }
   const auto& all_blocks = ActiveView().all_blocks();
@@ -605,7 +605,7 @@ localroute::Id CanvasWidget::HitTestBlock(const QPointF& world_pos) const {
 
 bool CanvasWidget::HitTestMultiSelectionBoxEdge(
     const QPointF& screen_pos) const {
-  if (!HasMultiSelectionBox() || IsSimulationEditLocked()) {
+  if (!HasMultiSelectionBox() || is_canvas_locked()) {
     return false;
   }
   localroute::Rect multi_world{};

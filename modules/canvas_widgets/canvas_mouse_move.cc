@@ -86,7 +86,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     return;
   }
   if (drag_kind_ == DragKind::kRightPress) {
-    if (IsSimulationEditLocked()) return;
+    if (is_canvas_locked()) return;
     const QPointF delta = pos - right_press_screen_;
     const double threshold = QApplication::startDragDistance();
     if (delta.x() * delta.x() + delta.y() * delta.y() < threshold * threshold) {

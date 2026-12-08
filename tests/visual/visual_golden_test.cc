@@ -225,12 +225,22 @@ int main(int argc, char* argv[]) {
 
       scene.physical_domains_color_enabled = true;
       const QImage phys_on = pipeline.RenderToImage(scene, 160, 100, 1.0);
-      Require(SameRgb(phys_on.pixelColor(60, 50), QColor(0, 114, 189), 4),
+      const QColor c_on = phys_on.pixelColor(60, 50);
+      const double a_on = (255.0 - static_cast<double>(c_on.red())) / 255.0;
+      const int exp_g =
+          static_cast<int>(std::lround(255.0 - a_on * (255.0 - 114.0)));
+      const int exp_b =
+          static_cast<int>(std::lround(255.0 - a_on * (255.0 - 189.0)));
+      Require(a_on >= 0.55 && std::abs(c_on.green() - exp_g) <= 3 &&
+                  std::abs(c_on.blue() - exp_b) <= 3,
               "Physical wire must render domain color when enabled");
 
       scene.physical_domains_color_enabled = false;
       const QImage phys_off = pipeline.RenderToImage(scene, 160, 100, 1.0);
-      Require(SameRgb(phys_off.pixelColor(60, 50), QColor(0, 0, 0), 4),
+      const QColor c_off = phys_off.pixelColor(60, 50);
+      Require(c_off.red() < 110 &&
+                  std::abs(c_off.red() - c_off.green()) <= 2 &&
+                  std::abs(c_off.green() - c_off.blue()) <= 2,
               "Physical wire must fall back to black when domain colors disabled");
     }
 
@@ -372,8 +382,10 @@ int main(int argc, char* argv[]) {
       scene.physical_domains_color_enabled = false;
       const QImage multi_off = pipeline.RenderToImage(scene, 300, 140, 1.0);
       const QColor wire_off = multi_off.pixelColor(150, 70);
-      Require(wire_off.red() < 40 && wire_off.green() < 40 &&
-                  wire_off.blue() < 40 && multi_on != multi_off,
+      Require(wire_off.red() < 110 &&
+                  std::abs(wire_off.red() - wire_off.green()) <= 2 &&
+                  std::abs(wire_off.green() - wire_off.blue()) <= 2 &&
+                  multi_on != multi_off,
               "Disabled physical domain overlay must fall back to black wires");
     }
 
@@ -881,12 +893,22 @@ int main(int argc, char* argv[]) {
     // 13) Zoom-responsive selected arrowhead halo, zero wire-halo protrusion,
     //     and continuous black core across arrowhead base.
     {
-      // 13a) ComputeSelectedArrowHaloWidthPx monotonic zoom scaling & wire coordination.
+      // 13a) ComputeSelectedArrowHaloWidthPx monotonic zoom scaling & round halo pens.
       double prev_norm = 0.0;
       double prev_ref = 0.0;
       for (double z : {0.5, 1.0, 2.0, 3.0, 4.0, 8.0, 10.0}) {
         const double norm_w = canvas::render::ComputeSelectedArrowHaloWidthPx(z, false);
         const double ref_w = canvas::render::ComputeSelectedArrowHaloWidthPx(z, true);
+        const QPen wire_pen =
+            canvas::render::MakeSelectedWireHaloPen(QColor(51, 153, 255), z, false);
+        const QPen arrow_pen =
+            canvas::render::MakeSelectedArrowHaloPen(QColor(51, 153, 255), z, false);
+        Require(wire_pen.isCosmetic() && wire_pen.capStyle() == Qt::RoundCap &&
+                    wire_pen.joinStyle() == Qt::RoundJoin,
+                "Selected wire halo pen must use Qt::RoundCap + Qt::RoundJoin");
+        Require(arrow_pen.isCosmetic() && arrow_pen.capStyle() == Qt::RoundCap &&
+                    arrow_pen.joinStyle() == Qt::RoundJoin,
+                "Selected arrow halo pen must use Qt::RoundCap + Qt::RoundJoin");
         const double wire_side_norm =
             (canvas::render::ComputeSelectedWireHaloWidthPx(z, false) - 1) * 0.5;
         const double wire_side_ref =
@@ -976,26 +998,25 @@ int main(int argc, char* argv[]) {
               "Selected arrow outer blue wrap must scale up visibly with zoom (4x > 1x)");
 
       // Wire halo must NOT protrude as a flat bar past any arrow tip (R, L, D).
-      // Right-pointing tip at (400, 200) @ 4x: wire halo at x=402..406 outside the
-      // mitered tip must taper strictly and have zero flat 7px bar.
+      // With Qt::RoundJoin, outer margin at 4x is 4.0px, tapering to 0 by +6px.
       const int tip_r_0 = col_blue_count(img_4x, 400, 200, 24);
       const int tip_r_3 = col_blue_count(img_4x, 403, 200, 24);
-      const int tip_r_12 = col_blue_count(img_4x, 412, 200, 24);
-      Require(tip_r_0 > tip_r_3 && tip_r_12 == 0,
+      const int tip_r_6 = col_blue_count(img_4x, 406, 200, 24);
+      Require(tip_r_0 > tip_r_3 && tip_r_6 == 0,
               "Right-pointing arrow tip halo must taper cleanly without flat wire protrusion");
 
       // Left-pointing tip at (240, 360) @ 4x:
       const int tip_l_0 = col_blue_count(img_4x, 240, 360, 24);
       const int tip_l_3 = col_blue_count(img_4x, 237, 360, 24);
-      const int tip_l_12 = col_blue_count(img_4x, 228, 360, 24);
-      Require(tip_l_0 > tip_l_3 && tip_l_12 == 0,
+      const int tip_l_6 = col_blue_count(img_4x, 234, 360, 24);
+      Require(tip_l_0 > tip_l_3 && tip_l_6 == 0,
               "Left-pointing arrow tip halo must taper cleanly without flat wire protrusion");
 
       // Down-pointing tip at (640, 400) @ 4x:
       const int tip_d_0 = row_blue_count(img_4x, 640, 400, 24);
       const int tip_d_3 = row_blue_count(img_4x, 640, 403, 24);
-      const int tip_d_12 = row_blue_count(img_4x, 640, 412, 24);
-      Require(tip_d_0 > tip_d_3 && tip_d_12 == 0,
+      const int tip_d_6 = row_blue_count(img_4x, 640, 406, 24);
+      Require(tip_d_0 > tip_d_3 && tip_d_6 == 0,
               "Down-pointing arrow tip halo must taper cleanly without flat wire protrusion");
 
       // Black core must stay unbroken across the arrow base (bx = 368 @ 4x, y = 200).
@@ -1003,6 +1024,231 @@ int main(int argc, char* argv[]) {
         Require(is_dark(img_4x.pixelColor(x, 200)),
                 "Black wire core must remain continuous across arrowhead base without blue seam");
       }
+
+      // 13c) Scalar/control L-bend wire at 1.75x renders pure black, closed
+      //      corner, and strict 1px H/V width.
+      canvas::render::RenderSceneSnapshot ctrl_scene;
+      Require(!ctrl_scene.physical_domains_color_enabled,
+              "RenderSceneSnapshot default physical_domains_color_enabled must be false");
+      std::unordered_map<localroute::Id, localroute::Conn> c_conns;
+      c_conns[1] = {1, 1, 200, 2, 100};
+      std::unordered_map<localroute::Id, localroute::Route> c_routes;
+      c_routes[1] = {localroute::Status::kValid,
+                     {{20.0, 20.0}, {80.0, 20.0}, {80.0, 80.0}}};
+      canvas::core::CanvasModel c_model;
+      auto& csig = c_model.EnsureSignal(1);
+      csig.type = canvas::core::SignalType::kScalar;
+      ctrl_scene.blocks = &blocks;
+      ctrl_scene.conns = &c_conns;
+      ctrl_scene.routes = &c_routes;
+      ctrl_scene.model = &c_model;
+      ctrl_scene.theme.canvas_background = 0xFFFFFFFF;
+      ctrl_scene.camera.SetZoom(1.75);
+      const QImage img_175 = pipeline.RenderToImage(ctrl_scene, 240, 200, 1.0);
+      const QPointF c_scr =
+          ctrl_scene.camera.WorldToScreen(localroute::Point{80.0, 20.0});
+      const int c_ix = static_cast<int>(std::lround(c_scr.x()));
+      const int c_iy = static_cast<int>(std::lround(c_scr.y()));
+      Require(img_175.pixelColor(c_ix, c_iy) == QColor(0, 0, 0),
+              "Control L-bend corner at 1.75x must be solid pure black with zero 1px gap");
+      int h_ink = 0;
+      for (int dy = -3; dy <= 3; ++dy) {
+        if (img_175.pixelColor(80, c_iy + dy) == QColor(0, 0, 0)) ++h_ink;
+      }
+      int v_ink = 0;
+      for (int dx = -3; dx <= 3; ++dx) {
+        if (img_175.pixelColor(c_ix + dx, 80) == QColor(0, 0, 0)) ++v_ink;
+      }
+      Require(h_ink == 1 && v_ink == 1,
+              "Control wire H and V segments at 1.75x must both be strictly 1px black");
+
+      // 13d) Electrical/physical wire zoom-synchronized width + borderless
+      //      transmission_line symbol lead collinearity & width parity.
+      double prev_phys_w = 0.0;
+      for (double z : {0.5, 1.0, 1.35, 1.75, 2.0, 4.0, 8.0}) {
+        const double pw = canvas::render::ComputePhysicalWireScreenWidthPx(z);
+        const double hw_norm =
+            canvas::render::ComputeSelectedPhysicalWireHaloWidthPx(z, false);
+        const double hw_ref =
+            canvas::render::ComputeSelectedPhysicalWireHaloWidthPx(z, true);
+        if (z < 1.0) {
+          Require(pw >= 1.0 - 1e-9,
+                  "Physical wire width must respect 1.0px visibility floor");
+        } else if (z == 1.0) {
+          Require(std::abs(pw - 1.4) < 1e-6,
+                  "Physical wire width at 1.0x must equal 1.4px");
+        } else {
+          Require(pw > prev_phys_w + 1e-6,
+                  "Physical wire width must scale strictly with zoom >= 1.0");
+        }
+        Require(hw_norm - pw >= 4.0 - 1e-6 && hw_ref > hw_norm + 1e-6,
+                "Selected physical wire halo must preserve >= 2px outer blue margin per side");
+        prev_phys_w = pw;
+      }
+
+      std::unordered_map<localroute::Id, localroute::Block> e_blocks;
+      localroute::Block tx_line;
+      tx_line.id = 10;
+      tx_line.rect = {70.0, 50.0, 126.0, 64.0};  // height=14, cy=57.0
+      tx_line.pins.push_back({100, 0.0, 0.5});
+      tx_line.pins.push_back({200, 1.0, 0.5});
+      e_blocks[10] = tx_line;
+
+      std::unordered_map<localroute::Id, localroute::Conn> e_conns;
+      e_conns[1] = {1, 1, 200, 10, 100};
+      std::unordered_map<localroute::Id, localroute::Route> e_routes;
+      // L-bend (40, 20) -> (40, 57) -> (70, 57) terminating at tx_line left pin
+      e_routes[1] = {localroute::Status::kValid,
+                     {{40.0, 20.0}, {40.0, 57.0}, {70.0, 57.0}}};
+
+      canvas::core::CanvasModel e_model;
+      auto& tx_vis = e_model.EnsureBlock(10, "Line1");
+      tx_vis.type_id = "builtin.power.transmission_line";
+      tx_vis.kind = canvas::core::BlockKind::kPhysicalComponent;
+      tx_vis.domain = canvas::core::PhysicalDomain::kElectrical;
+      tx_vis.shape = canvas::core::BlockShape::kStandardRect;
+      auto& esig = e_model.EnsureSignal(1);
+      esig.type = canvas::core::SignalType::kPhysical;
+      esig.domain = canvas::core::PhysicalDomain::kElectrical;
+
+      canvas::render::RenderSceneSnapshot e_scene;
+      e_scene.blocks = &e_blocks;
+      e_scene.conns = &e_conns;
+      e_scene.routes = &e_routes;
+      e_scene.model = &e_model;
+      e_scene.theme.canvas_background = 0xFFFFFFFF;
+      Require(!e_scene.physical_domains_color_enabled,
+              "Physical scene default domain color must be false");
+
+      auto scan_v_ink = [&](const QImage& img, double wx, double cy_w,
+                            double* out_cy, double* out_w, QColor* out_mid) {
+        const QPointF p = e_scene.camera.WorldToScreen(localroute::Point{wx, cy_w});
+        const int ix = std::clamp(static_cast<int>(std::floor(p.x())), 0,
+                                  img.width() - 1);
+        const int cy = static_cast<int>(std::floor(p.y()));
+        const int rad = 16;
+        if (out_mid) *out_mid = img.pixelColor(ix, std::clamp(cy, 0, img.height() - 1));
+        double sum_w = 0.0;
+        double sum_wy = 0.0;
+        for (int dy = -rad; dy <= rad; ++dy) {
+          const int py = std::clamp(cy + dy, 0, img.height() - 1);
+          const QColor c = img.pixelColor(ix, py);
+          const double d = static_cast<double>(255 - c.red()) / 255.0;
+          if (d > 0.02) {
+            sum_w += d;
+            sum_wy += d * static_cast<double>(py);
+          }
+        }
+        *out_cy = sum_w > 1e-6 ? sum_wy / sum_w : 0.0;
+        *out_w = sum_w;
+      };
+      auto scan_h_ink = [&](const QImage& img, double cx_w, double wy,
+                            double* out_w) {
+        const QPointF p = e_scene.camera.WorldToScreen(localroute::Point{cx_w, wy});
+        const int iy = std::clamp(static_cast<int>(std::lround(p.y())), 0,
+                                  img.height() - 1);
+        const int cx = static_cast<int>(std::lround(p.x()));
+        const int rad = 16;
+        double sum_w = 0.0;
+        for (int dx = -rad; dx <= rad; ++dx) {
+          const int px = std::clamp(cx + dx, 0, img.width() - 1);
+          const QColor c = img.pixelColor(px, iy);
+          const double d = static_cast<double>(255 - c.red()) / 255.0;
+          if (d > 0.02) sum_w += d;
+        }
+        *out_w = sum_w;
+      };
+
+      double w_1x = 0.0;
+      double w_175x = 0.0;
+      double w_4x = 0.0;
+      for (double z : {1.0, 1.75, 4.0}) {
+        e_scene.camera.SetZoom(z);
+        const int iw = static_cast<int>(std::ceil(160.0 * z));
+        const int ih = static_cast<int>(std::ceil(100.0 * z));
+        const QImage eimg = pipeline.RenderToImage(e_scene, iw, ih, 1.0);
+        double wire_cy = 0.0, wire_w = 0.0, lead_cy = 0.0, lead_w = 0.0, v_w = 0.0;
+        QColor wire_mid;
+        scan_v_ink(eimg, 60.0, 57.0, &wire_cy, &wire_w, &wire_mid);
+        scan_v_ink(eimg, 74.0, 57.0, &lead_cy, &lead_w, nullptr);
+        scan_h_ink(eimg, 40.0, 38.0, &v_w);
+        const int max_ink_ch = (z >= 1.7) ? 20 : 110;
+        Require(wire_mid.red() < max_ink_ch &&
+                    std::abs(wire_mid.red() - wire_mid.green()) <= 2 &&
+                    std::abs(wire_mid.green() - wire_mid.blue()) <= 2,
+                "Default electrical wire core must be pure black");
+        const QPointF ec_scr =
+            e_scene.camera.WorldToScreen(localroute::Point{40.0, 57.0});
+        const QColor ec = eimg.pixelColor(
+            std::clamp(static_cast<int>(std::floor(ec_scr.x())), 0, iw - 1),
+            std::clamp(static_cast<int>(std::floor(ec_scr.y())), 0, ih - 1));
+        Require(ec.red() < max_ink_ch &&
+                    std::abs(ec.red() - ec.green()) <= 2 &&
+                    std::abs(ec.green() - ec.blue()) <= 2,
+                "Physical wire L-bend corner must be solidly covered with zero gap");
+        Require(std::abs(wire_w - v_w) < 0.25,
+                "Physical wire H and V segments must have equal width across all zooms");
+        Require(std::abs(wire_cy - lead_cy) < 0.20 &&
+                    std::abs(wire_w - lead_w) < 0.20,
+                "Electrical wire and borderless symbol lead must be collinear and match width");
+        if (std::abs(z - 1.0) < 1e-6) w_1x = wire_w;
+        else if (std::abs(z - 1.75) < 1e-6) w_175x = wire_w;
+        else w_4x = wire_w;
+      }
+      Require(w_4x > w_175x + 1.5 && w_175x > w_1x + 0.5,
+              "Physical wire width must scale proportionally with zoom (4x > 1.75x > 1x)");
+
+      // Selected physical wire at 4x must have symmetrical blue halo outside its 5.6px core.
+      canvas::core::SelectionModel e_sel;
+      e_sel.SetSelectedConns({1});
+      e_scene.selection = &e_sel;
+      e_scene.camera.SetZoom(4.0);
+      const QImage e_sel_4x = pipeline.RenderToImage(e_scene, 640, 400, 1.0);
+      const QPointF p4 = e_scene.camera.WorldToScreen(localroute::Point{55.0, 57.0});
+      const int ix4 = static_cast<int>(std::lround(p4.x()));
+      const int cy4 = static_cast<int>(std::lround(p4.y()));
+      int blue_above = 0;
+      int blue_below = 0;
+      for (int d = 3; d <= 10; ++d) {
+        if (is_blue(e_sel_4x.pixelColor(ix4, cy4 - d))) ++blue_above;
+        if (is_blue(e_sel_4x.pixelColor(ix4, cy4 + d))) ++blue_below;
+      }
+      Require(blue_above >= 2 && blue_below >= 2 && std::abs(blue_above - blue_below) <= 1,
+              "Selected physical wire at 4x must show balanced blue halo around scaled core");
+
+      // 13e) Tunnel fade caps at non-integer zoom 1.34x align to exact lround column.
+      canvas::render::RenderSceneSnapshot cross_scene;
+      std::unordered_map<localroute::Id, localroute::Conn> x_conns;
+      x_conns[1] = {1, 1, 200, 2, 100};
+      x_conns[2] = {2, 3, 200, 4, 100};
+      std::unordered_map<localroute::Id, localroute::Route> x_routes;
+      x_routes[1] = {localroute::Status::kValid, {{10.0, 60.0}, {110.0, 60.0}}};
+      x_routes[2] = {localroute::Status::kValid, {{50.5, 10.0}, {50.5, 110.0}}};
+      canvas::core::CanvasModel x_model;
+      x_model.EnsureSignal(1).type = canvas::core::SignalType::kScalar;
+      x_model.EnsureSignal(2).type = canvas::core::SignalType::kScalar;
+      cross_scene.blocks = &blocks;
+      cross_scene.conns = &x_conns;
+      cross_scene.routes = &x_routes;
+      cross_scene.model = &x_model;
+      cross_scene.theme.canvas_background = 0xFFFFFFFF;
+      cross_scene.interaction.cross_style = canvas::core::CrossStyle::kTunnel;
+      cross_scene.interaction.crossing_vertical_under_horizontal = true;
+      cross_scene.camera.SetZoom(1.34);
+      const QImage ximg = pipeline.RenderToImage(cross_scene, 200, 200, 1.0);
+      const int x_ix = static_cast<int>(std::lround(50.5 * 1.34));  // 68 (floor=67)
+      const int x_cy = static_cast<int>(std::lround(60.0 * 1.34));
+      int fade_pixels = 0;
+      for (int y = x_cy - 18; y <= x_cy + 18; ++y) {
+        if (y >= x_cy - 1 && y <= x_cy + 1) continue;
+        const QColor c_col = ximg.pixelColor(x_ix, y);
+        if (c_col.red() > 20 && c_col.red() < 245) ++fade_pixels;
+        Require(ximg.pixelColor(x_ix - 1, y) == QColor(255, 255, 255) &&
+                    ximg.pixelColor(x_ix + 1, y) == QColor(255, 255, 255),
+                "Tunnel vertical fade caps at 1.34x must stay aligned in column ix without 1px shift");
+      }
+      Require(fade_pixels >= 2,
+              "Tunnel crossing at 1.34x must emit visible gradient fade pixels");
     }
 
     std::cout << "VISUAL_GOLDEN_TESTS_PASS" << std::endl;

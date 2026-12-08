@@ -42,6 +42,8 @@ void MainWindow::BuildMenuBar() {
   edit_menu->addAction(
       QStringLiteral("删除选中"),
       [this]() { active_canvas()->DeleteSelection(); }, QKeySequence::Delete);
+  edit_menu->addSeparator();
+  edit_menu->addAction(act_canvas_lock_);
 
   QMenu* model_menu = menuBar()->addMenu(QStringLiteral("建模(&M)"));
   model_menu->addAction(QStringLiteral("创建子系统 (Ctrl+G)"), [this]() {
@@ -109,10 +111,6 @@ void MainWindow::BuildMenuBar() {
   dbg_menu->addAction(act_sig_dims_);
   dbg_menu->addAction(act_hide_auto_names_);
   dbg_menu->addAction(act_hud_);
-  dbg_menu->addSeparator();
-  dbg_menu->addAction(act_sim_run_);
-  dbg_menu->addAction(act_sim_pause_);
-  dbg_menu->addAction(act_sim_stop_);
   dbg_menu->addSeparator();
   dbg_menu->addAction(QStringLiteral("Timing Legend (Ctrl+J)..."), [this]() {
     active_canvas()->OpenTimingLegendDialog();

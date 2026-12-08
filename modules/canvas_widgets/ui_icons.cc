@@ -52,6 +52,10 @@ IconSpec ResolveSpec(UiIcon icon) {
       return {":/icons/clock.svg", QColor(51, 65, 85)};
     case UiIcon::kDebug:
       return {":/icons/sliders-horizontal.svg", QColor(51, 65, 85)};
+    case UiIcon::kLock:
+      return {":/icons/lock.svg", QColor(217, 119, 6)};
+    case UiIcon::kLockOpen:
+      return {":/icons/lock-open.svg", QColor(51, 65, 85)};
     case UiIcon::kFit:
       return {":/icons/maximize.svg", QColor(51, 65, 85)};
     case UiIcon::kReset100:

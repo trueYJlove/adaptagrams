@@ -213,7 +213,8 @@ EditorPaletteWidget::EditorPaletteWidget(QWidget* parent) : QFrame(parent) {
       "QToolButton { border: 1px solid transparent; border-radius: 5px; "
       "background: transparent; padding: 3px; }"
       "QToolButton:hover { background: #f1f5f9; border-color: #cbd5e1; }"
-      "QToolButton:checked { background: #dbeafe; border-color: #60a5fa; }");
+      "QToolButton:checked { background: #dbeafe; border-color: #60a5fa; }"
+      "QToolButton#lockBtn:checked { background: #fef3c7; border-color: #f59e0b; }");
 
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(4, 5, 4, 5);
@@ -245,6 +246,15 @@ EditorPaletteWidget::EditorPaletteWidget(QWidget* parent) : QFrame(parent) {
   viewmark_btn_ = make_btn(canvas::ui::UiIcon::kToolViewmark,
                            QStringLiteral("Viewmarks (Personal / Model)"), false);
 
+  auto* divider = new QFrame(this);
+  divider->setFixedHeight(1);
+  divider->setStyleSheet(QStringLiteral("background: #e2e8f0; margin: 1px 3px;"));
+  layout->addWidget(divider);
+
+  lock_btn_ = make_btn(canvas::ui::UiIcon::kLockOpen,
+                       QStringLiteral("锁定画布（只读浏览，禁止修改）"), true);
+  lock_btn_->setObjectName(QStringLiteral("lockBtn"));
+
   ptr_btn_->setChecked(true);
   zoom_btn_->installEventFilter(this);
 
@@ -270,7 +280,22 @@ EditorPaletteWidget::EditorPaletteWidget(QWidget* parent) : QFrame(parent) {
     emit ViewmarksMenuRequested(
         viewmark_btn_->mapToGlobal(QPoint(viewmark_btn_->width() + 4, 0)));
   });
+  connect(lock_btn_, &QToolButton::toggled, this, [this](bool locked) {
+    SetCanvasLocked(locked);
+    emit CanvasLockToggled(locked);
+  });
   adjustSize();
+}
+
+void EditorPaletteWidget::SetCanvasLocked(bool locked) {
+  if (!lock_btn_) return;
+  const QSignalBlocker blocker(lock_btn_);
+  lock_btn_->setChecked(locked);
+  lock_btn_->setIcon(canvas::ui::MakeUiIcon(
+      locked ? canvas::ui::UiIcon::kLock : canvas::ui::UiIcon::kLockOpen));
+  lock_btn_->setToolTip(
+      locked ? QStringLiteral("画布已锁定（点击解锁恢复编辑）")
+             : QStringLiteral("锁定画布（只读浏览，禁止修改）"));
 }
 
 void EditorPaletteWidget::SetActiveTool(PaletteTool tool) {

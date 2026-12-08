@@ -1,7 +1,9 @@
 #ifndef LOCALROUTE_CANVAS_RENDER_RENDER_PASSES_H_
 #define LOCALROUTE_CANVAS_RENDER_RENDER_PASSES_H_
 
+#include <QColor>
 #include <QFont>
+#include <QPen>
 #include <QString>
 #include <array>
 #include <functional>
@@ -30,6 +32,29 @@ int ComputeSelectedWireHaloWidthPx(double zoom, bool is_reference);
 /// margin is half the returned pen width, always >= wire side halo and
 /// scaling smoothly with zoom so zoomed-in arrowheads stay well-wrapped).
 double ComputeSelectedArrowHaloWidthPx(double zoom, bool is_reference);
+
+/// Computes zoom-synchronized screen-space stroke width (px) for physical
+/// conserving wires, electrical symbol internal leads, and busbar stems so
+/// wires and component leads share identical thickness and scale proportionally
+/// together across all zoom levels (with a 1.0 px visibility floor).
+double ComputePhysicalWireScreenWidthPx(double zoom,
+                                        double base_world_px = 1.4);
+
+/// Computes zoom-synchronized screen-space selection halo width (px) for a
+/// physical wire so its blue outer wrap stays balanced and is never swallowed
+/// by the scaled physical wire core at high zoom.
+double ComputeSelectedPhysicalWireHaloWidthPx(double zoom, bool is_reference,
+                                              double base_world_px = 1.4);
+
+/// Builds a cosmetic screen-space QPen for selected wire halos using
+/// Qt::RoundCap and Qt::RoundJoin for smooth rounded bends.
+QPen MakeSelectedWireHaloPen(const QColor& color, double zoom,
+                             bool is_reference);
+
+/// Builds a cosmetic screen-space QPen for selected arrowhead outer halos
+/// using Qt::RoundCap and Qt::RoundJoin for rounded vertex wrapping.
+QPen MakeSelectedArrowHaloPen(const QColor& color, double zoom,
+                              bool is_reference);
 
 struct SoftShadowLayer {
   double spread_px = 0.0;

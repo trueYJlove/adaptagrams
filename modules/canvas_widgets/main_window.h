@@ -39,9 +39,7 @@ class MainWindow : public QMainWindow {
   QAction* hide_automatic_names_action() const {
     return act_hide_auto_names_;
   }
-  QAction* sim_run_action() const { return act_sim_run_; }
-  QAction* sim_pause_action() const { return act_sim_pause_; }
-  QAction* sim_stop_action() const { return act_sim_stop_; }
+  QAction* canvas_lock_action() const { return act_canvas_lock_; }
   void SetCurrentProjectPathForTest(const QString& path) {
     current_project_path_ = path;
   }
@@ -70,6 +68,7 @@ class MainWindow : public QMainWindow {
   void RefreshModelBrowser();
   void BuildMenuBar();
   void BuildDocks();
+  void SyncCanvasLockAction(bool locked, bool force = false);
   void SaveProjectWithReadOnlyGuard(const QString& path,
                                     bool update_current_path);
 
@@ -117,9 +116,8 @@ class MainWindow : public QMainWindow {
   QAction* act_minimap_off_ = nullptr;
   QAction* act_sig_dims_ = nullptr;
   QAction* act_hide_auto_names_ = nullptr;
-  QAction* act_sim_run_ = nullptr;
-  QAction* act_sim_pause_ = nullptr;
-  QAction* act_sim_stop_ = nullptr;
+  QAction* act_canvas_lock_ = nullptr;
+  bool last_canvas_locked_ = false;
   canvas::core::ConfigService* config_service_ = nullptr;
 };
 
