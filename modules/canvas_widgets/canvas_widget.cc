@@ -222,6 +222,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
           });
   connect(editor_palette_, &EditorPaletteWidget::CreateImageRequested, this,
           [this]() {
+            if (GuardSimulationEditLocked()) return;
             const QPointF center = ScreenToWorld(QPointF(width() * 0.5, height() * 0.5));
             CanvasAnnotation img;
             img.id = next_annotation_id_++;
@@ -275,6 +276,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   edit_time_popup_ = new EditTimeCardPopup(this);
   connect(edit_time_popup_, &EditTimeCardPopup::FixRequested, this,
           [this](localroute::Id bid) {
+            if (GuardSimulationEditLocked()) return;
             if (CanvasBlockState* b = canvas_model_.FindBlock(bid)) {
               b->edit_time_error = false;
               b->edit_time_warning = false;
@@ -284,6 +286,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
           });
   connect(edit_time_popup_, &EditTimeCardPopup::SuppressRequested, this,
           [this](localroute::Id bid) {
+            if (GuardSimulationEditLocked()) return;
             if (CanvasBlockState* b = canvas_model_.FindBlock(bid)) {
               b->edit_time_suppressed = true;
               update();

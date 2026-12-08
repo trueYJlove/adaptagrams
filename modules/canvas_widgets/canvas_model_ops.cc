@@ -953,6 +953,9 @@ void CanvasWidget::SetSimulationRunState(SimulationRunState state) {
       CancelPortClickConnect();
     }
     ExitFormatPainter();
+    if (bus_element_picker_) bus_element_picker_->hide();
+    if (edit_time_popup_) edit_time_popup_->hide();
+    has_drop_ghost_ = false;
   }
   backdrop_valid_ = false;
   SyncActionBarOverlay();

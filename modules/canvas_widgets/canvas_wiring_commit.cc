@@ -369,6 +369,8 @@ void CanvasWidget::CancelActiveDrag() {
           }
         }
       }
+      alt_ann_connector_active_ = false;
+      alt_ann_connector_id_ = 0;
       drag_initial_annotations_.clear();
       drag_before_annotations_snapshot_.clear();
       SyncActionBarOverlay();
@@ -438,6 +440,8 @@ void CanvasWidget::CancelActiveDrag() {
       return;
     }
     case DragKind::kMoveBlocks: {
+      goto_tear_off_active_ = false;
+      goto_tear_off_source_id_ = 0;
       if (ctrl_dup_armed_) {
         ctrl_dup_armed_ = false;
         drag_initial_rects_.clear();
@@ -576,6 +580,7 @@ void CanvasWidget::OpenBusElementPicker(localroute::Id block_id,
 
 void CanvasWidget::AddBusSelectorOutputPin(localroute::Id block_id,
                                            const QString& signal_name) {
+  if (GuardSimulationEditLocked()) return;
   const QString trimmed = signal_name.trimmed();
   if (trimmed.isEmpty()) return;
   const auto& view = ActiveView();

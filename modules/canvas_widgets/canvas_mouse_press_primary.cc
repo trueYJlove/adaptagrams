@@ -277,7 +277,7 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
   }
 
   // Multi-selection group bounding box edge drags all selected items.
-  if (HitTestMultiSelectionBoxEdge(event->pos())) {
+  if (!sim_locked && HitTestMultiSelectionBoxEdge(event->pos())) {
     if (selected_blocks_.empty()) {
       alt_ann_connector_active_ = false;
       active_annotation_id_ = 0;

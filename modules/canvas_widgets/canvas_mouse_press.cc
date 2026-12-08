@@ -131,14 +131,17 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
     setCursor(Qt::OpenHandCursor);
     return;
   }
-  if (palette_tool_ == PaletteTool::kZoom ||
-      palette_tool_ == PaletteTool::kAnnotation ||
-      palette_tool_ == PaletteTool::kArea) {
+  if (palette_tool_ == PaletteTool::kZoom) {
     setCursor(Qt::CrossCursor);
     return;
   }
   if (IsSimulationEditLocked()) {
     setCursor(Qt::ArrowCursor);
+    return;
+  }
+  if (palette_tool_ == PaletteTool::kAnnotation ||
+      palette_tool_ == PaletteTool::kArea) {
+    setCursor(Qt::CrossCursor);
     return;
   }
 

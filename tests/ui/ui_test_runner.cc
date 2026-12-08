@@ -6532,15 +6532,13 @@ int main(int argc, char* argv[]) {
         canvas->StepSmokeActionBarCommand(QStringLiteral("comment_out"));
         canvas->StepSmokeActionBarCommand(QStringLiteral("flip_name"));
         canvas->StepSmokeActionBarCommand(QStringLiteral("toggle_bus_notation"));
-        if (canvas->editor_palette()) {
-          canvas->editor_palette()->SetActiveTool(PaletteTool::kArea);
-        }
+        require(canvas->editor_palette() != nullptr,
+                "Review P0-2: editor_palette must exist");
+        canvas->editor_palette()->SetActiveTool(PaletteTool::kArea);
         canvas->StepSmokeMousePress(QPointF(10.0, 10.0), Qt::LeftButton);
         canvas->StepSmokeMouseMove(QPointF(90.0, 70.0));
         canvas->StepSmokeMouseRelease(QPointF(90.0, 70.0), Qt::LeftButton);
-        if (canvas->editor_palette()) {
-          canvas->editor_palette()->SetActiveTool(PaletteTool::kPointer);
-        }
+        canvas->editor_palette()->SetActiveTool(PaletteTool::kPointer);
         const auto* rb1_vis = canvas->canvas_model().FindBlock(rb1);
         require(canvas->conn_count() == 1u &&
                     canvas->StepSmokeAreaCount() == 0u &&
@@ -6605,6 +6603,30 @@ int main(int argc, char* argv[]) {
                     std::abs(canvas->canvas_model().annotations()[0].rect.l - 20.0) < 1e-6 &&
                     std::abs(canvas->canvas_model().annotations()[1].rect.l - 160.0) < 1e-6,
                 "Review P1-1: Single Undo must restore annotation-only multi-box drag");
+        const localroute::Id lock_blk =
+            canvas->AddBlockFromTemplate(u_tmpl, QPointF(80.0, 120.0));
+        const localroute::Rect lock_blk_r0 =
+            canvas->router_view().block(lock_blk).rect;
+        canvas->StepSmokeKeyPress(Qt::Key_A, Qt::ControlModifier);
+        localroute::Rect mix_bounds{};
+        require(canvas->HasMultiSelectionBoxForTest() &&
+                    canvas->StepSmokeSelectionWorldBounds(&mix_bounds),
+                "Review P0-2: Mixed multi-selection box must exist before kRunning drag test");
+        win.sim_run_action()->trigger();
+        QApplication::processEvents();
+        const QPointF mix_edge(
+            (mix_bounds.l + mix_bounds.r) * 0.5, mix_bounds.t - 4.0);
+        canvas->StepSmokeMousePress(mix_edge, Qt::LeftButton);
+        canvas->StepSmokeMouseMove(mix_edge + QPointF(35.0, 25.0));
+        canvas->StepSmokeMouseRelease(mix_edge + QPointF(35.0, 25.0),
+                                      Qt::LeftButton);
+        require(std::abs(canvas->router_view().block(lock_blk).rect.l - lock_blk_r0.l) < 1e-6 &&
+                    std::abs(canvas->router_view().block(lock_blk).rect.t - lock_blk_r0.t) < 1e-6 &&
+                    std::abs(canvas->canvas_model().annotations()[0].rect.l - 20.0) < 1e-6 &&
+                    std::abs(canvas->canvas_model().annotations()[1].rect.l - 160.0) < 1e-6,
+                "Review P0-2: kRunning must block multi-selection outer box edge drag");
+        win.sim_stop_action()->trigger();
+        QApplication::processEvents();
 
         // Review P1-4 & P1-5: BusCreator feedback loop safety, cascade, & Goto->From downgrade
         canvas->LoadTopology(0);
