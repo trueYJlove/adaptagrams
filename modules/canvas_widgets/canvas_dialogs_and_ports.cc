@@ -34,6 +34,7 @@ using namespace canvas_geometry;
 
 void CanvasWidget::AddSubsystemEdgePort(localroute::Id block_id, PinSide side,
                                         double fraction) {
+  if (GuardSimulationEditLocked()) return;
   const CanvasBlockState* bv = canvas_model_.FindBlock(block_id);
   if (!bv || bv->has_mask || bv->protected_or_unloaded_model) return;
   const auto& view = ActiveView();

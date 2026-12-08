@@ -518,6 +518,7 @@ void CanvasWidget::CancelActiveDrag() {
 
 void CanvasWidget::OpenBusElementPicker(localroute::Id block_id,
                                         const QPoint& screen_pos) {
+  if (GuardSimulationEditLocked()) return;
   if (!bus_element_picker_) return;
   const auto& view = ActiveView();
   if (!view.all_blocks().count(block_id)) return;
@@ -673,6 +674,7 @@ void CanvasWidget::AddBusSelectorOutputPin(localroute::Id block_id,
 
 localroute::Id CanvasWidget::CreatePairedFromForGoto(
     localroute::Id source_block_id, QPointF world_center) {
+  if (GuardSimulationEditLocked()) return 0;
   const CanvasBlockState* src = canvas_model_.FindBlock(source_block_id);
   if (!src || (src->shape != BlockShape::kGoto &&
                src->shape != BlockShape::kFrom)) {

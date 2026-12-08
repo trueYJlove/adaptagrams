@@ -6471,6 +6471,242 @@ int main(int argc, char* argv[]) {
                     !canvas->is_project_dirty(),
                 "B2-5: MakeWritableAndSaveProject must clear read-only, save, and clear dirty flag");
       }
+
+      // Batch 2 Review Fixes (P0-1, P0-2, P1-1..P1-5)
+      {
+        // Review P0-1: leaveEvent must not poison PasteSelection to -1e9
+        canvas->LoadTopology(0);
+        canvas->ResetLocalView();
+        BlockTemplate u_tmpl;
+        u_tmpl.name = QStringLiteral("Unit");
+        u_tmpl.shape = BlockShape::kStandardRect;
+        u_tmpl.left_pins = 1;
+        u_tmpl.right_pins = 1;
+        u_tmpl.width = 60.0;
+        u_tmpl.height = 40.0;
+        const localroute::Id orig =
+            canvas->AddBlockFromTemplate(u_tmpl, QPointF(50.0, 50.0));
+        canvas->StepSmokeMousePress(QPointF(50.0, 50.0), Qt::LeftButton);
+        canvas->StepSmokeMouseRelease(QPointF(50.0, 50.0), Qt::LeftButton);
+        require(canvas->AreResizeHandlesVisibleForBlock(orig),
+                "Review P0-1: Handle should be visible while pointer is inside canvas on block");
+        canvas->CopySelection();
+        QEvent leave_ev(QEvent::Leave);
+        QApplication::sendEvent(canvas, &leave_ev);
+        require(!canvas->AreResizeHandlesVisibleForBlock(orig),
+                "Review P0-1: leaveEvent must hide resize handle via pointer_in_canvas_");
+        canvas->PasteSelection();
+        require(canvas->block_count() == 2u && canvas->selected_block_count() == 1u,
+                "Review P0-1: Paste after leaveEvent must duplicate block");
+        const localroute::Id pasted = *canvas->selected_blocks().begin();
+        const localroute::Rect pr = canvas->router_view().block(pasted).rect;
+        const QPointF pasted_center((pr.l + pr.r) * 0.5, (pr.t + pr.b) * 0.5);
+        const QPointF vp_center = canvas->StepSmokeScreenToWorld(
+            QPointF(canvas->width() * 0.5, canvas->height() * 0.5));
+        require(std::hypot(pasted_center.x() - vp_center.x(),
+                           pasted_center.y() - vp_center.y()) < 60.0,
+                "Review P0-1: Paste after leaveEvent must land at viewport center, never -1e9");
+
+        // Review P0-2 & P1-2 & P1-3: All kRunning write bypasses, mid-drag rollback, & inspector lock
+        canvas->LoadTopology(0);
+        canvas->ResetLocalView();
+        const localroute::Id rb1 =
+            canvas->AddBlockFromTemplate(u_tmpl, QPointF(60.0, 80.0));
+        const localroute::Id rb2 =
+            canvas->AddBlockFromTemplate(u_tmpl, QPointF(240.0, 80.0));
+        const localroute::Id rw = canvas->AddWire(rb1, 200, rb2, 100);
+        const localroute::Rect rb1_r0 = canvas->router_view().block(rb1).rect;
+        const auto rw_pts0 = canvas->router_view().all_routes().at(rw).points;
+        canvas->StepSmokeSelectBlocks({rb1});
+        QApplication::processEvents();
+        const std::size_t undo_before_lock = canvas->undo_count();
+
+        win.sim_run_action()->trigger();
+        QApplication::processEvents();
+        require(canvas->IsSimulationEditLocked() &&
+                    !win.property_inspector()->block_name_edit()->isEnabled(),
+                "Review P1-3: Inspector Block page write controls must disable during kRunning");
+        canvas->AutoRouteSelection();
+        canvas->ClearBlockWires(rb1);
+        canvas->FitSelectedBlocksToContent();
+        canvas->StepSmokeActionBarCommand(QStringLiteral("comment_out"));
+        canvas->StepSmokeActionBarCommand(QStringLiteral("flip_name"));
+        canvas->StepSmokeActionBarCommand(QStringLiteral("toggle_bus_notation"));
+        if (canvas->editor_palette()) {
+          canvas->editor_palette()->SetActiveTool(PaletteTool::kArea);
+        }
+        canvas->StepSmokeMousePress(QPointF(10.0, 10.0), Qt::LeftButton);
+        canvas->StepSmokeMouseMove(QPointF(90.0, 70.0));
+        canvas->StepSmokeMouseRelease(QPointF(90.0, 70.0), Qt::LeftButton);
+        if (canvas->editor_palette()) {
+          canvas->editor_palette()->SetActiveTool(PaletteTool::kPointer);
+        }
+        const auto* rb1_vis = canvas->canvas_model().FindBlock(rb1);
+        require(canvas->conn_count() == 1u &&
+                    canvas->StepSmokeAreaCount() == 0u &&
+                    canvas->undo_count() == undo_before_lock &&
+                    std::abs(canvas->router_view().block(rb1).rect.l - rb1_r0.l) < 1e-6 &&
+                    canvas->router_view().all_routes().at(rw).points.size() == rw_pts0.size() &&
+                    rb1_vis && !rb1_vis->commented_out &&
+                    rb1_vis->name_placement == NamePlacement::kBelow,
+                "Review P0-2: kRunning must block AutoRoute, ClearWires, Fit, ActionBar, and Area tool");
+
+        // Mid-drag switch to kRunning must atomically roll back position and avoid undo push
+        win.sim_stop_action()->trigger();
+        QApplication::processEvents();
+        canvas->StepSmokeMousePress(QPointF(60.0, 80.0), Qt::LeftButton);
+        canvas->StepSmokeMouseMove(QPointF(120.0, 130.0));
+        require(canvas->router_view().block(rb1).rect.l > rb1_r0.l + 10.0,
+                "Review P1-2: Precondition active drag moved block before run switch");
+        win.sim_run_action()->trigger();
+        QApplication::processEvents();
+        canvas->StepSmokeMouseRelease(QPointF(120.0, 130.0), Qt::LeftButton);
+        require(std::abs(canvas->router_view().block(rb1).rect.l - rb1_r0.l) < 1e-6 &&
+                    std::abs(canvas->router_view().block(rb1).rect.t - rb1_r0.t) < 1e-6 &&
+                    canvas->undo_count() == undo_before_lock,
+                "Review P1-2: Switching to kRunning mid-drag must call CancelActiveDrag and roll back cleanly");
+        win.sim_stop_action()->trigger();
+        QApplication::processEvents();
+
+        // Review P1-1: Multi-selection of annotations ONLY (0 blocks) drags via outer box edge
+        canvas->LoadTopology(0);
+        canvas->ResetLocalView();
+        CanvasAnnotation n1;
+        n1.id = 991u;
+        n1.kind = CanvasAnnotationKind::kNote;
+        n1.rect = {20.0, 20.0, 100.0, 60.0};
+        n1.text = "NoteA";
+        CanvasAnnotation n2;
+        n2.id = 992u;
+        n2.kind = CanvasAnnotationKind::kNote;
+        n2.rect = {160.0, 40.0, 240.0, 80.0};
+        n2.text = "NoteB";
+        canvas->mutable_canvas_model().annotations().push_back(n1);
+        canvas->mutable_canvas_model().annotations().push_back(n2);
+        canvas->StepSmokeKeyPress(Qt::Key_A, Qt::ControlModifier);
+        require(canvas->selected_block_count() == 0u &&
+                    canvas->selected_annotation_count() == 2u &&
+                    canvas->HasMultiSelectionBoxForTest(),
+                "Review P1-1: Selecting 2 annotations without blocks must form multi-selection box");
+        localroute::Rect ann_bounds{};
+        require(canvas->StepSmokeSelectionWorldBounds(&ann_bounds),
+                "Review P1-1: Must compute world bounds for annotation-only multi-selection");
+        const QPointF ann_edge(
+            (ann_bounds.l + ann_bounds.r) * 0.5, ann_bounds.t - 4.0);
+        canvas->StepSmokeMousePress(ann_edge, Qt::LeftButton);
+        canvas->StepSmokeMouseMove(ann_edge + QPointF(30.0, 20.0));
+        canvas->StepSmokeMouseRelease(ann_edge + QPointF(30.0, 20.0),
+                                      Qt::LeftButton);
+        require(std::abs(canvas->canvas_model().annotations()[0].rect.l - 50.0) < 6.0 &&
+                    std::abs(canvas->canvas_model().annotations()[1].rect.l - 190.0) < 6.0 &&
+                    std::abs(canvas->canvas_model().annotations()[0].rect.t - 40.0) < 6.0,
+                "Review P1-1: Outer box edge drag on 2 annotations (0 blocks) must move both");
+        require(canvas->Undo() &&
+                    std::abs(canvas->canvas_model().annotations()[0].rect.l - 20.0) < 1e-6 &&
+                    std::abs(canvas->canvas_model().annotations()[1].rect.l - 160.0) < 1e-6,
+                "Review P1-1: Single Undo must restore annotation-only multi-box drag");
+
+        // Review P1-4 & P1-5: BusCreator feedback loop safety, cascade, & Goto->From downgrade
+        canvas->LoadTopology(0);
+        canvas->ResetLocalView();
+        BlockTemplate src_tmpl;
+        src_tmpl.name = QStringLiteral("Constant");
+        src_tmpl.shape = BlockShape::kStandardRect;
+        src_tmpl.left_pins = 0;
+        src_tmpl.right_pins = 1;
+        BlockTemplate bus_tmpl;
+        bus_tmpl.name = QStringLiteral("Bus Creator");
+        bus_tmpl.kind = BlockKind::kBusCreator;
+        bus_tmpl.shape = BlockShape::kNarrowBar;
+        bus_tmpl.left_pins = 2;
+        bus_tmpl.right_pins = 1;
+        bus_tmpl.width = 10.0;
+        bus_tmpl.height = 60.0;
+        BlockTemplate go_tmpl;
+        go_tmpl.name = QStringLiteral("Goto");
+        go_tmpl.kind = BlockKind::kGoto;
+        go_tmpl.shape = BlockShape::kGoto;
+        go_tmpl.left_pins = 1;
+        go_tmpl.right_pins = 0;
+        go_tmpl.main_parameter = QStringLiteral("fb_tag");
+        BlockTemplate fr_tmpl = go_tmpl;
+        fr_tmpl.name = QStringLiteral("From");
+        fr_tmpl.kind = BlockKind::kFrom;
+        fr_tmpl.shape = BlockShape::kFrom;
+        fr_tmpl.left_pins = 0;
+        fr_tmpl.right_pins = 1;
+        BlockTemplate gain_tmpl;
+        gain_tmpl.name = QStringLiteral("Gain");
+        gain_tmpl.shape = BlockShape::kGainTriangle;
+        gain_tmpl.left_pins = 1;
+        gain_tmpl.right_pins = 1;
+
+        // 1) Feedback cycle: c1 + fr_fb -> bc_fb -> go_fb -> fr_fb -> bc_fb
+        const localroute::Id c1 = canvas->AddBlockFromTemplate(src_tmpl, QPointF(0.0, 0.0));
+        const localroute::Id bc_fb = canvas->AddBlockFromTemplate(bus_tmpl, QPointF(140.0, 0.0));
+        const localroute::Id go_fb = canvas->AddBlockFromTemplate(go_tmpl, QPointF(260.0, 0.0));
+        const localroute::Id fr_fb = canvas->AddBlockFromTemplate(fr_tmpl, QPointF(260.0, 90.0));
+        (void)canvas->AddWire(c1, 200, bc_fb, 100);
+        const localroute::Id loop_cid = canvas->AddWire(fr_fb, 200, bc_fb, 101);
+        const localroute::Id fb_out_cid = canvas->AddWire(bc_fb, 200, go_fb, 100);
+
+        // 2) Cascade: (c2, c3) -> bcA (dim=2) + c4 -> bcB (dim=3)
+        const localroute::Id c2 = canvas->AddBlockFromTemplate(src_tmpl, QPointF(0.0, 200.0));
+        const localroute::Id c3 = canvas->AddBlockFromTemplate(src_tmpl, QPointF(0.0, 260.0));
+        const localroute::Id bcA = canvas->AddBlockFromTemplate(bus_tmpl, QPointF(140.0, 230.0));
+        const localroute::Id c4 = canvas->AddBlockFromTemplate(src_tmpl, QPointF(140.0, 320.0));
+        const localroute::Id bcB = canvas->AddBlockFromTemplate(bus_tmpl, QPointF(280.0, 270.0));
+        const localroute::Id sk_cas = canvas->AddBlockFromTemplate(gain_tmpl, QPointF(420.0, 270.0));
+        (void)canvas->AddWire(c2, 200, bcA, 100);
+        (void)canvas->AddWire(c3, 200, bcA, 101);
+        const localroute::Id bcA_out = canvas->AddWire(bcA, 200, bcB, 100);
+        (void)canvas->AddWire(c4, 200, bcB, 101);
+        const localroute::Id bcB_out = canvas->AddWire(bcB, 200, sk_cas, 100);
+
+        // 3) Goto->From downgrade + isolated From explicit dimension preservation
+        BlockTemplate go_d_tmpl = go_tmpl;
+        go_d_tmpl.main_parameter = QStringLiteral("down_tag");
+        BlockTemplate fr_d_tmpl = fr_tmpl;
+        fr_d_tmpl.main_parameter = QStringLiteral("down_tag");
+        const localroute::Id go_d = canvas->AddBlockFromTemplate(go_d_tmpl, QPointF(420.0, 120.0));
+        const localroute::Id fr_d = canvas->AddBlockFromTemplate(fr_d_tmpl, QPointF(540.0, 120.0));
+        const localroute::Id sk_d = canvas->AddBlockFromTemplate(gain_tmpl, QPointF(680.0, 120.0));
+        const localroute::Id go_d_in = canvas->AddWire(bcA, 200, go_d, 100);
+        const localroute::Id fr_d_out = canvas->AddWire(fr_d, 200, sk_d, 100);
+
+        BlockTemplate fr_iso_tmpl = fr_tmpl;
+        fr_iso_tmpl.main_parameter = QStringLiteral("iso_unmatched");
+        const localroute::Id fr_iso = canvas->AddBlockFromTemplate(fr_iso_tmpl, QPointF(540.0, 220.0));
+        const localroute::Id sk_iso = canvas->AddBlockFromTemplate(gain_tmpl, QPointF(680.0, 220.0));
+        const localroute::Id iso_out = canvas->AddWire(fr_iso, 200, sk_iso, 100);
+        canvas->mutable_canvas_model().EnsureSignal(iso_out).signal_dimension = 5;
+
+        canvas->UpdateDiagram();
+        const auto* fb_s = canvas->canvas_model().FindSignal(fb_out_cid);
+        const auto* loop_s = canvas->canvas_model().FindSignal(loop_cid);
+        const auto* bca_s = canvas->canvas_model().FindSignal(bcA_out);
+        const auto* bcb_s = canvas->canvas_model().FindSignal(bcB_out);
+        const auto* frd_s = canvas->canvas_model().FindSignal(fr_d_out);
+        const auto* iso_s = canvas->canvas_model().FindSignal(iso_out);
+        require(fb_s && fb_s->signal_dimension == 2 &&
+                    loop_s && loop_s->signal_dimension == 2 &&
+                    bca_s && bca_s->signal_dimension == 2 &&
+                    bcb_s && bcb_s->signal_dimension == 3 &&
+                    frd_s && frd_s->signal_dimension == 2 &&
+                    iso_s && iso_s->signal_dimension == 5,
+                "Review P1-4/P1-5: Cycle must stay bounded at dim=2, cascade derive dim=3, and iso retain dim=5");
+
+        // Now rewire Goto go_d from bus bcA_out to scalar c4 and verify From fr_d downgrades back to 1
+        canvas->StepSmokeSelectConns({go_d_in});
+        canvas->DeleteSelection();
+        (void)canvas->AddWire(c4, 200, go_d, 100);
+        canvas->UpdateDiagram();
+        require(canvas->canvas_model().FindSignal(fr_d_out) &&
+                    canvas->canvas_model().FindSignal(fr_d_out)->signal_dimension == 1 &&
+                    canvas->canvas_model().FindSignal(iso_out) &&
+                    canvas->canvas_model().FindSignal(iso_out)->signal_dimension == 5,
+                "Review P1-5: Downgrading Goto to scalar must reset From dim to 1 while orphan From stays 5");
+      }
     }
 
     const std::string pass_msg =
@@ -6495,7 +6731,7 @@ int main(int argc, char* argv[]) {
         "phase_s0_busbar_power_grid=1 phase_s1_ieee9bus_track_c=1 "
         "phase_s2_substation_32_bay=1 "
         "subsystem_signal_preservation=1 presets_minus9_10_11=1 "
-        "ui_batch1_p0_p1=1 ui_batch1_review_fixes=1 ui_batch2=1";
+        "ui_batch1_p0_p1=1 ui_batch1_review_fixes=1 ui_batch2=1 ui_batch2_review_fixes=1";
     std::cout << pass_msg << std::endl;
     if (!out_path.isEmpty()) {
       std::ofstream fout(out_path.toStdString());

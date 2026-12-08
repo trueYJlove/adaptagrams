@@ -88,7 +88,8 @@ localroute::Id CanvasWidget::ActiveResizeHandleBlock() const {
   }
   if (selected_blocks_.size() == 1) {
     const localroute::Id bid = *selected_blocks_.begin();
-    if (all_blocks.count(bid) && IsPointInResizeHandleZone(last_mouse_pos_, bid)) {
+    if (pointer_in_canvas_ && all_blocks.count(bid) &&
+        IsPointInResizeHandleZone(last_mouse_pos_, bid)) {
       return bid;
     }
   }

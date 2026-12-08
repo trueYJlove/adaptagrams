@@ -254,6 +254,7 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
 }
 
 void CanvasWidget::ClearBlockWires(localroute::Id block_id) {
+  if (GuardSimulationEditLocked()) return;
   const auto& view = ActiveView();
   if (!view.all_blocks().count(block_id)) return;
   const std::vector<localroute::Id> conns = view.adjacent_conns(block_id);

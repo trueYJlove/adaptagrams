@@ -219,8 +219,9 @@ void CanvasWidget::PasteSelection() {
   if (GuardSimulationEditLocked()) return;
   if (!has_clipboard_payload_ || clipboard_command_.blocks.empty()) return;
   const QPointF paste_screen =
-      last_mouse_pos_.isNull() ? QPointF(width() * 0.5, height() * 0.5)
-                               : last_mouse_pos_;
+      (!pointer_in_canvas_ || !rect().contains(last_mouse_pos_.toPoint()))
+          ? QPointF(width() * 0.5, height() * 0.5)
+          : last_mouse_pos_;
   if (std::hypot(paste_screen.x() - last_paste_cursor_pos_.x(),
                  paste_screen.y() - last_paste_cursor_pos_.y()) > 4.0) {
     clipboard_paste_count_ = 0;
@@ -994,6 +995,7 @@ bool CanvasWidget::GetSelectedBlockPorts(localroute::Id* block_id, int* left,
 void CanvasWidget::AddAnnotationConnector(localroute::Id ann_id,
                                           localroute::Id target_block_id,
                                           localroute::Id target_area_id) {
+  if (GuardSimulationEditLocked()) return;
   if (ann_id == 0 || (target_block_id == 0 && target_area_id == 0)) return;
   EditPayload cmd;
   cmd.kind = EditPayload::Kind::kModifyAnnotations;

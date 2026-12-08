@@ -67,7 +67,7 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
   localroute::Id sub_edge_bid = 0;
   PinSide sub_edge_side = PinSide::kLeft;
   double sub_edge_frac = 0.5;
-  if ((event->modifiers() & Qt::AltModifier) &&
+  if (!sim_locked && (event->modifiers() & Qt::AltModifier) &&
       HitTestSubsystemEdge(event->pos(), &sub_edge_bid, &sub_edge_side,
                            &sub_edge_frac)) {
     AddSubsystemEdgePort(sub_edge_bid, sub_edge_side, sub_edge_frac);
@@ -278,16 +278,25 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
 
   // Multi-selection group bounding box edge drags all selected items.
   if (HitTestMultiSelectionBoxEdge(event->pos())) {
-    drag_kind_ = DragKind::kMoveBlocks;
-    drag_start_world_ = world_pos;
-    drag_initial_rects_.clear();
-    for (localroute::Id id : selected_blocks_) {
-      if (view.all_blocks().count(id)) {
-        drag_initial_rects_.emplace(id, view.block(id).rect);
+    if (selected_blocks_.empty()) {
+      alt_ann_connector_active_ = false;
+      active_annotation_id_ = 0;
+      annotation_drag_initial_rect_ = {};
+      drag_kind_ = DragKind::kMoveAnnotation;
+      drag_start_world_ = world_pos;
+      CaptureSelectedAnnotationsForDrag();
+    } else {
+      drag_kind_ = DragKind::kMoveBlocks;
+      drag_start_world_ = world_pos;
+      drag_initial_rects_.clear();
+      for (localroute::Id id : selected_blocks_) {
+        if (view.all_blocks().count(id)) {
+          drag_initial_rects_.emplace(id, view.block(id).rect);
+        }
       }
+      CaptureInternalDragRoutes();
+      CaptureSelectedAnnotationsForDrag();
     }
-    CaptureInternalDragRoutes();
-    CaptureSelectedAnnotationsForDrag();
     setCursor(Qt::SizeAllCursor);
     UpdateViewportPriority();
     SetHintsMode(HintsMode::kMovement);

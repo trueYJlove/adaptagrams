@@ -198,6 +198,7 @@ void CanvasWidget::CreateHealingPairsForDeletedBlock(
 }
 
 bool CanvasWidget::HealSignalPair(localroute::Id healing_id) {
+  if (GuardSimulationEditLocked()) return false;
   auto& pairs = canvas_model_.healing_pairs();
   const auto it = std::find_if(pairs.begin(), pairs.end(),
                                [&](const HealingPair& p) {

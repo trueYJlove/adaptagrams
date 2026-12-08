@@ -1110,6 +1110,22 @@ int main(int argc, char* argv[]) {
                   old_loaded.pages[0].model.FindSignal(10) &&
                   old_loaded.pages[0].model.FindSignal(10)->signal_dimension == 1,
               "Legacy JSON without Batch 2 keys must load with safe defaults");
+
+      const QByteArray bad_dim_json =
+          "{\"schema_version\":1,\"pages\":[{\"page_id\":0,\"name\":\"M\","
+          "\"blocks\":[{\"id\":1,\"rect\":{\"l\":0,\"t\":0,\"r\":60,\"b\":40},\"pins\":[]},"
+          "{\"id\":2,\"rect\":{\"l\":120,\"t\":0,\"r\":180,\"b\":40},\"pins\":[]}],"
+          "\"conns\":[{\"id\":10,\"src\":1,\"sp\":200,\"dst\":2,\"dp\":100,\"visual\":{\"signal_dimension\":0}},"
+          "{\"id\":11,\"src\":1,\"sp\":200,\"dst\":2,\"dp\":101,\"visual\":{\"signal_dimension\":-3}}],"
+          "\"routes\":[],\"annotations\":[],\"dangling_signals\":[]}]}";
+      canvas::core::SerializedProject bad_dim_loaded;
+      Require(canvas::core::ModelSerializer::DeserializeFromBytes(
+                  bad_dim_json, &bad_dim_loaded, &b2_err) &&
+                  bad_dim_loaded.pages[0].model.FindSignal(10) &&
+                  bad_dim_loaded.pages[0].model.FindSignal(10)->signal_dimension == 1 &&
+                  bad_dim_loaded.pages[0].model.FindSignal(11) &&
+                  bad_dim_loaded.pages[0].model.FindSignal(11)->signal_dimension == 1,
+              "Non-positive signal_dimension (0 or -3) in JSON must clamp to 1");
     }
 
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;

@@ -575,6 +575,7 @@ void CanvasWidget::ApplyTextEdit(const EditPayload& command,
 }
 
 void CanvasWidget::FitSelectedBlocksToContent() {
+  if (GuardSimulationEditLocked()) return;
   if (selected_blocks_.empty()) return;
   const auto& blocks = ActiveView().all_blocks();
   QFont text_font = font();
@@ -654,6 +655,7 @@ void CanvasWidget::FitSelectedBlocksToContent() {
 
 void CanvasWidget::BeginSubsystemPortLabelEdit(localroute::Id block_id,
                                                int pin_index) {
+  if (GuardSimulationEditLocked()) return;
   const auto& view = ActiveView();
   const auto bit = view.all_blocks().find(block_id);
   if (bit == view.all_blocks().end() || bit->second.pins.empty()) return;

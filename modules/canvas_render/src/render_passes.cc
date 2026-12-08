@@ -584,12 +584,15 @@ void SignalAndCrossingPass::Render(QPainter& painter,
         const double pw =
             std::max(12.0, static_cast<double>(dim_text.size()) * 6.5 + 5.0);
         constexpr double kPh = 12.0;
-        for (const localroute::Point& dp :
-             core::ComputeSignalDimensionLabelPoints(kv.second.points,
-                                                     inv_zoom)) {
-          const QPointF sp = scene.camera.WorldToScreen(dp);
-          const QRectF badge_s(sp.x() - pw * 0.5, sp.y() - kPh * 0.5 - 2.0, pw,
-                               kPh);
+        for (const core::SignalDimensionAnchor& dp :
+             core::ComputeSignalDimensionAnchors(kv.second.points, inv_zoom)) {
+          const QPointF sp = scene.camera.WorldToScreen(dp.point);
+          const double bx = dp.is_vertical ? (sp.x() + 4.0) : (sp.x() - pw * 0.5);
+          const double by = dp.is_vertical
+                                ? (sp.y() - kPh * 0.5)
+                                : (dp.is_target_end ? (sp.y() - kPh - 5.0)
+                                                    : (sp.y() - kPh * 0.5 - 2.0));
+          const QRectF badge_s(bx, by, pw, kPh);
           painter.save();
           painter.resetTransform();
           painter.setPen(QPen(QColor(148, 163, 184, 190), 0.9));

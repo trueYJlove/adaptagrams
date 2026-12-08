@@ -272,6 +272,7 @@ int InferPhaseIndex(const std::string& raw_name) {
 }  // namespace
 
 std::vector<localroute::Id> CanvasWidget::AutoRouteSelection() {
+  if (GuardSimulationEditLocked()) return {};
   std::vector<localroute::Id> targets;
   const auto& view = ActiveView();
   for (localroute::Id cid : highlighted_conns_) {

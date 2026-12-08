@@ -354,6 +354,10 @@ void PropertyInspectorWidget::BuildBlockPage(QWidget* page) {
   for (QSpinBox* sp : {left_spin_, right_spin_, top_spin_, bottom_spin_}) {
     connect(sp, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
       if (!syncing_ && canvas_ && current_block_id_ != 0) {
+        if (canvas_->IsSimulationEditLocked()) {
+          SyncFromCanvas(canvas_);
+          return;
+        }
         canvas_->SetSelectedBlockPorts(left_spin_->value(), right_spin_->value(),
                                        top_spin_->value(), bottom_spin_->value());
       }
@@ -361,6 +365,10 @@ void PropertyInspectorWidget::BuildBlockPage(QWidget* page) {
   }
   connect(obs_btn, &QPushButton::clicked, this, [this]() {
     if (canvas_) {
+      if (canvas_->IsSimulationEditLocked()) {
+        SyncFromCanvas(canvas_);
+        return;
+      }
       canvas_->SetSelectedBlockPorts(0, 0, 0, 0);
       SyncFromCanvas(canvas_);
     }
@@ -645,6 +653,12 @@ void PropertyInspectorWidget::SyncFromCanvas(CanvasWidget* canvas) {
   if (!canvas_ || !stack_) return;
   const QSignalBlocker b_guard(this);
   syncing_ = true;
+  const bool locked = canvas_->IsSimulationEditLocked();
+  for (int idx = 1; idx <= 3; ++idx) {
+    if (QWidget* w = stack_->widget(idx)) {
+      w->setEnabled(!locked);
+    }
+  }
 
   localroute::Id bid = 0;
   localroute::Id cid = 0;
@@ -700,8 +714,8 @@ void PropertyInspectorWidget::SyncFromCanvas(CanvasWidget* canvas) {
                                         : PortLabelMode::kFromPortIcon));
     const bool is_sub = vis && (vis->shape == BlockShape::kSubsystem ||
                                 vis->shape == BlockShape::kModelReference);
-    blk_port_label_mode_combo_->setEnabled(is_sub);
-    blk_preview_check_->setEnabled(is_sub);
+    blk_port_label_mode_combo_->setEnabled(!locked && is_sub);
+    blk_preview_check_->setEnabled(!locked && is_sub);
 
     int l = 0, r = 0, t = 0, b = 0;
     canvas_->GetSelectedBlockPorts(&bid, &l, &r, &t, &b);
@@ -796,6 +810,10 @@ void PropertyInspectorWidget::SyncFromCanvas(CanvasWidget* canvas) {
 
 void PropertyInspectorWidget::CommitBlockEdits() {
   if (syncing_ || !canvas_ || current_block_id_ == 0) return;
+  if (canvas_->IsSimulationEditLocked()) {
+    SyncFromCanvas(canvas_);
+    return;
+  }
   const CanvasBlockState* existing =
       canvas_->canvas_model().FindBlock(current_block_id_);
   CanvasBlockState updated =
@@ -829,6 +847,10 @@ void PropertyInspectorWidget::CommitBlockEdits() {
 
 void PropertyInspectorWidget::CommitSignalEdits() {
   if (syncing_ || !canvas_ || current_conn_id_ == 0) return;
+  if (canvas_->IsSimulationEditLocked()) {
+    SyncFromCanvas(canvas_);
+    return;
+  }
   const CanvasSignalState* existing =
       canvas_->canvas_model().FindSignal(current_conn_id_);
   CanvasSignalState updated =

@@ -390,8 +390,8 @@ class CanvasWidget : public QWidget {
                             localroute::Id* out_conn_id) const;
   localroute::Rect StepSmokeCachedRouteBounds(localroute::Id conn_id) const;
   bool StepSmokeSelectionWorldBounds(localroute::Rect* out_bounds) const {
-    return ComputeSelectionWorldBounds(
-        out_bounds, selected_blocks_.size() > 1, selected_blocks_.size() > 1);
+    const bool multi = HasMultiSelectionBox();
+    return ComputeSelectionWorldBounds(out_bounds, multi, multi);
   }
   localroute::Rect StepSmokeWorldBounds() const { return world_bounds_; }
   std::size_t StepSmokeDanglingCount() const {
@@ -868,6 +868,7 @@ class CanvasWidget : public QWidget {
   localroute::Id active_healing_id_ = 0;
   QRectF healing_prompt_screen_rect_;
   localroute::Id focused_block_id_ = 0;
+  bool pointer_in_canvas_ = false;
   QPointF last_mouse_pos_;
   QPointF last_paste_cursor_pos_{-1e9, -1e9};
   QPointF drag_start_world_;

@@ -55,8 +55,8 @@ void CanvasWidget::leaveEvent(QEvent* event) {
     hover_name_timer_.stop();
     need_update = true;
   }
-  if (!std::isnan(last_mouse_pos_.x()) && last_mouse_pos_.x() > -1e8) {
-    last_mouse_pos_ = QPointF(-1e9, -1e9);
+  if (pointer_in_canvas_) {
+    pointer_in_canvas_ = false;
     need_update = true;
   }
   if (minimap_close_hovered_) {
@@ -99,6 +99,12 @@ void CanvasWidget::dragEnterEvent(QDragEnterEvent* event) {
     return;
   }
   if (event->mimeData()->hasFormat(kBlockTemplateMime)) {
+    if (IsSimulationEditLocked()) {
+      has_drop_ghost_ = false;
+      update();
+      event->ignore();
+      return;
+    }
     BlockTemplate tmpl;
     if (DecodeBlockTemplate(event->mimeData()->data(kBlockTemplateMime),
                             &tmpl)) {
@@ -120,6 +126,12 @@ void CanvasWidget::dragMoveEvent(QDragMoveEvent* event) {
     return;
   }
   if (event->mimeData()->hasFormat(kBlockTemplateMime)) {
+    if (IsSimulationEditLocked()) {
+      has_drop_ghost_ = false;
+      update();
+      event->ignore();
+      return;
+    }
     drop_ghost_world_ = ScreenToWorld(event->pos());
     has_drop_ghost_ = true;
     event->acceptProposedAction();
@@ -165,6 +177,12 @@ void CanvasWidget::dropEvent(QDropEvent* event) {
     return;
   }
   if (event->mimeData()->hasFormat(kBlockTemplateMime)) {
+    if (IsSimulationEditLocked()) {
+      has_drop_ghost_ = false;
+      update();
+      event->ignore();
+      return;
+    }
     BlockTemplate tmpl;
     if (DecodeBlockTemplate(event->mimeData()->data(kBlockTemplateMime),
                             &tmpl)) {
@@ -263,6 +281,13 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
       QAction* comm_thru = menu.addAction("Comment Through (Ctrl+Shift+Y)");
       menu.addSeparator();
       QAction* del = menu.addAction("Delete Selection (Del)");
+      if (IsSimulationEditLocked()) {
+        for (QAction* act : {create_sub, create_area, fit_c, auto_rt,
+                             comm_out, comm_thru, del}) {
+          act->setEnabled(false);
+        }
+        align_menu->setEnabled(false);
+      }
 
       QAction* chosen = menu.exec(event->globalPos());
       if (chosen == create_sub) CreateSubsystemFromSelection();
@@ -292,6 +317,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
 
     QAction* enter_sub = nullptr;
     QAction* under_mask = nullptr;
+    QMenu* pl_menu = nullptr;
     QAction* pl_icon = nullptr;
     QAction* pl_blk = nullptr;
     QAction* pl_sig = nullptr;
@@ -302,7 +328,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
                         block_state->shape == BlockShape::kModelReference)) {
       enter_sub = menu.addAction("Open Subsystem");
       under_mask = menu.addAction("Look Under Mask (Ctrl+U)");
-      QMenu* pl_menu = menu.addMenu("Show Port Labels");
+      pl_menu = menu.addMenu("Show Port Labels");
       pl_icon = pl_menu->addAction("FromPortIcon");
       pl_blk = pl_menu->addAction("FromPortBlockName");
       pl_sig = pl_menu->addAction("SignalName");
@@ -370,6 +396,9 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
                            comm_thru}) {
         act->setEnabled(false);
       }
+      if (pl_menu) pl_menu->setEnabled(false);
+      if (bus_pick) bus_pick->setEnabled(false);
+      if (tear_paired) tear_paired->setEnabled(false);
       rot_menu->setEnabled(false);
       fmt_menu->setEnabled(false);
       sig_menu->setEnabled(false);
@@ -381,6 +410,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     else if (chosen == under_mask) (void)LookUnderMask(hit_blk);
     else if (chosen == pl_icon || chosen == pl_blk || chosen == pl_sig ||
              chosen == pl_none) {
+      if (GuardSimulationEditLocked()) return;
       if (CanvasBlockState* bs = canvas_model_.FindBlock(hit_blk)) {
         EditPayload cmd;
         cmd.kind = EditPayload::Kind::kFormatBlocks;
@@ -413,6 +443,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     else if (chosen == rot_ccw) TransformSelectedBlock(false, false);
     else if (chosen == flip_h) TransformSelectedBlock(false, true);
     else if (chosen == fmt_fg || chosen == fmt_bg) {
+      if (GuardSimulationEditLocked()) return;
       const QColor c = QColorDialog::getColor(Qt::black, this);
       if (c.isValid()) {
         if (CanvasBlockState* bs = canvas_model_.FindBlock(hit_blk)) {
@@ -427,6 +458,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
         }
       }
     } else if (chosen == fmt_sh) {
+      if (GuardSimulationEditLocked()) return;
       if (CanvasBlockState* bs = canvas_model_.FindBlock(hit_blk)) {
         bs->show_shadow_accent = !bs->show_shadow_accent;
         update();
@@ -501,6 +533,13 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     menu.addSeparator();
     QAction* edit_name = menu.addAction("Create / Edit Signal Name");
     QAction* to_goto = menu.addAction("Convert to Goto & From");
+    if (IsSimulationEditLocked()) {
+      for (QAction* act :
+           {del_wire, auto_rt, log_sig, tp_sig, edit_name, to_goto}) {
+        act->setEnabled(false);
+      }
+      bp_menu->setEnabled(false);
+    }
     QAction* chosen = menu.exec(event->globalPos());
     if (!chosen) return;
     if (chosen == del_wire) DeleteSelection();
@@ -508,6 +547,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     else if (chosen == trace_src) StartSignalTrace(hit_cid, true);
     else if (chosen == trace_dst) StartSignalTrace(hit_cid, false);
     else if (chosen == log_sig) {
+      if (GuardSimulationEditLocked()) return;
       EditPayload cmd;
       cmd.kind = EditPayload::Kind::kModifyRoutes;
       for (localroute::Id cid : highlighted_conns_) {
@@ -519,6 +559,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
       PushEditPayload(std::move(cmd), QStringLiteral("Toggle Signal Logging"));
       update();
     } else if (chosen == tp_sig) {
+      if (GuardSimulationEditLocked()) return;
       EditPayload cmd;
       cmd.kind = EditPayload::Kind::kModifyRoutes;
       for (localroute::Id cid : highlighted_conns_) {
@@ -530,6 +571,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
       PushEditPayload(std::move(cmd), QStringLiteral("Toggle Test Point"));
       update();
     } else if (chosen == bp_en || chosen == bp_dis || chosen == bp_clr) {
+      if (GuardSimulationEditLocked()) return;
       const BreakpointState st =
           chosen == bp_en ? BreakpointState::kEnabled
                           : (chosen == bp_dis ? BreakpointState::kDisabled
@@ -566,6 +608,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     }
     QMenu menu(this);
     QAction* del_dang = menu.addAction("Delete Dangling Signal (Del)");
+    del_dang->setEnabled(!IsSimulationEditLocked());
     QAction* chosen = menu.exec(event->globalPos());
     if (chosen == del_dang) DeleteSelection();
     return;
@@ -579,6 +622,11 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     QAction* color_area = menu.addAction("Format Area Color...");
     QAction* fit_area = menu.addAction("Fit Area to Contents");
     QAction* del_area = menu.addAction("Delete Area Only");
+    if (IsSimulationEditLocked()) {
+      for (QAction* act : {rename_area, color_area, fit_area, del_area}) {
+        act->setEnabled(false);
+      }
+    }
     QAction* chosen = menu.exec(event->globalPos());
     if (!chosen) return;
     if (chosen == rename_area) {
@@ -590,6 +638,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
         }
       }
     } else if (chosen == color_area) {
+      if (GuardSimulationEditLocked()) return;
       const QColor c = QColorDialog::getColor(
           QColor::fromRgba(ThemeTokens::kAreaFill), this);
       if (c.isValid()) {
@@ -604,6 +653,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
         update();
       }
     } else if (chosen == fit_area) {
+      if (GuardSimulationEditLocked()) return;
       EditPayload cmd;
       cmd.kind = EditPayload::Kind::kModifyAnnotations;
       cmd.before_annotations = canvas_model_.annotations();
@@ -645,8 +695,13 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     QMenu menu(this);
     QAction* edit_note = menu.addAction("Edit Annotation...");
     QAction* connect_blk = menu.addAction("Connect to Selected Block");
-    connect_blk->setEnabled(!selected_blocks_.empty());
+    connect_blk->setEnabled(!selected_blocks_.empty() &&
+                            !IsSimulationEditLocked());
     QAction* del_note = menu.addAction("Delete Annotation");
+    if (IsSimulationEditLocked()) {
+      edit_note->setEnabled(false);
+      del_note->setEnabled(false);
+    }
     QAction* chosen = menu.exec(event->globalPos());
     if (!chosen) return;
     if (chosen == edit_note) {
@@ -661,6 +716,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     } else if (chosen == connect_blk && !selected_blocks_.empty()) {
       AddAnnotationConnector(hit_note_id, *selected_blocks_.begin(), 0);
     } else if (chosen == del_note) {
+      if (GuardSimulationEditLocked()) return;
       EditPayload cmd;
       cmd.kind = EditPayload::Kind::kModifyAnnotations;
       cmd.before_annotations = canvas_model_.annotations();
@@ -680,7 +736,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
   // 4) Empty Canvas Context Menu.
   QMenu menu(this);
   QAction* paste_act = menu.addAction("Paste (Ctrl+V)");
-  paste_act->setEnabled(has_clipboard_payload_);
+  paste_act->setEnabled(has_clipboard_payload_ && !IsSimulationEditLocked());
   QAction* sel_all = menu.addAction("Select All (Ctrl+A)");
   QAction* arrange = menu.addAction("Re-route All Lines (Ctrl+Shift+A)");
   QAction* fit = menu.addAction("Fit to View (Space)");
@@ -690,6 +746,12 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
   QAction* add_note = menu.addAction("Add Annotation");
   QAction* add_markup = menu.addAction("Add Markup Annotation");
   QAction* add_area = menu.addAction("Add Area");
+  if (IsSimulationEditLocked()) {
+    for (QAction* act :
+         {arrange, quick_insert, add_note, add_markup, add_area}) {
+      act->setEnabled(false);
+    }
+  }
   QAction* chosen = menu.exec(event->globalPos());
   if (!chosen) return;
   if (chosen == paste_act) PasteSelection();
@@ -699,6 +761,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
   else if (chosen == clr_hi) ClearSignalTrace();
   else if (chosen == quick_insert) BeginQuickInsert(event->pos());
   else if (chosen == add_note || chosen == add_markup || chosen == add_area) {
+    if (GuardSimulationEditLocked()) return;
     CanvasAnnotation a;
     a.id = next_annotation_id_++;
     a.kind = chosen == add_note

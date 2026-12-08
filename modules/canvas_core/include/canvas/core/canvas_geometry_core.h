@@ -291,9 +291,15 @@ inline std::vector<localroute::Pin> TransformBlockPins(
   return transformed;
 }
 
-inline std::vector<localroute::Point> ComputeSignalDimensionLabelPoints(
+struct SignalDimensionAnchor {
+  localroute::Point point;
+  bool is_vertical = false;
+  bool is_target_end = false;
+};
+
+inline std::vector<SignalDimensionAnchor> ComputeSignalDimensionAnchors(
     const std::vector<localroute::Point>& points, double inv_zoom) {
-  std::vector<localroute::Point> anchors;
+  std::vector<SignalDimensionAnchor> anchors;
   if (points.size() < 2) {
     return anchors;
   }
@@ -322,22 +328,33 @@ inline std::vector<localroute::Point> ComputeSignalDimensionLabelPoints(
         const double t = std::clamp(rem / seg_len, 0.0, 1.0);
         const double px = points[i].x + dx * t;
         const double py = points[i].y + dy * t;
-        const bool mostly_horiz = std::abs(dx) >= std::abs(dy);
-        return localroute::Point{
-            px + (mostly_horiz ? 0.0 : 5.0 * inv_zoom),
-            py + (mostly_horiz ? -6.0 * inv_zoom : 0.0)};
+        const bool is_vertical = std::abs(dx) < std::abs(dy);
+        return SignalDimensionAnchor{
+            localroute::Point{px, py + (is_vertical ? 0.0 : -6.0 * inv_zoom)},
+            is_vertical, from_end};
       }
       rem -= seg_len;
     }
-    return points.front();
+    return SignalDimensionAnchor{points.front(), false, from_end};
   };
 
-  const double inset = std::min(16.0 * inv_zoom, total_len * 0.28);
-  anchors.push_back(point_at_distance(inset, false));
+  const double src_inset = std::min(16.0 * inv_zoom, total_len * 0.28);
+  anchors.push_back(point_at_distance(src_inset, false));
   if (total_len >= 48.0 * inv_zoom) {
-    anchors.push_back(point_at_distance(inset, true));
+    const double dst_inset = std::min(22.0 * inv_zoom, total_len * 0.30);
+    anchors.push_back(point_at_distance(dst_inset, true));
   }
   return anchors;
+}
+
+inline std::vector<localroute::Point> ComputeSignalDimensionLabelPoints(
+    const std::vector<localroute::Point>& points, double inv_zoom) {
+  std::vector<localroute::Point> pts;
+  for (const SignalDimensionAnchor& a :
+       ComputeSignalDimensionAnchors(points, inv_zoom)) {
+    pts.push_back(a.point);
+  }
+  return pts;
 }
 
 }  // namespace canvas::core

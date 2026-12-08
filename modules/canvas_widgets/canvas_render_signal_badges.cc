@@ -445,7 +445,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       if (canvas_model_.show_signal_dimensions() && state.signal_dimension > 1 &&
           zoom_ * 9.0 >= theme_config_.text_lod_screen_px) {
         const auto dim_pts =
-            canvas::core::ComputeSignalDimensionLabelPoints(points, inv_zoom);
+            canvas::core::ComputeSignalDimensionAnchors(points, inv_zoom);
         if (!dim_pts.empty()) {
           const QString dim_text = QString::number(state.signal_dimension);
           const double pw =
@@ -453,10 +453,14 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
           constexpr double kPh = 12.0;
           QFont df(QStringLiteral("Arial"));
           df.setPixelSize(9);
-          for (const localroute::Point& dp : dim_pts) {
-            const QPointF sp = WorldToScreen(QPointF(dp.x, dp.y));
-            const QRectF badge_s(sp.x() - pw * 0.5, sp.y() - kPh * 0.5 - 2.0,
-                                 pw, kPh);
+          for (const canvas::core::SignalDimensionAnchor& dp : dim_pts) {
+            const QPointF sp = WorldToScreen(QPointF(dp.point.x, dp.point.y));
+            const double bx = dp.is_vertical ? (sp.x() + 4.0) : (sp.x() - pw * 0.5);
+            const double by = dp.is_vertical
+                                  ? (sp.y() - kPh * 0.5)
+                                  : (dp.is_target_end ? (sp.y() - kPh - 5.0)
+                                                      : (sp.y() - kPh * 0.5 - 2.0));
+            const QRectF badge_s(bx, by, pw, kPh);
             painter->save();
             painter->resetTransform();
             painter->setPen(QPen(QColor(148, 163, 184, 190), 0.9));

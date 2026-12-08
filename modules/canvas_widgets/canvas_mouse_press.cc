@@ -221,6 +221,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     port_value_popover_->hide();
   }
   last_mouse_pos_ = event->pos();
+  pointer_in_canvas_ = true;
   drag_button_ = event->button();
   right_drag_exceeded_ = false;
   shift_at_press_ = event->modifiers() & Qt::ShiftModifier;
@@ -334,12 +335,14 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
       return;
     }
     if (palette_tool_ == PaletteTool::kArea) {
+      if (GuardSimulationEditLocked()) return;
       drag_kind_ = DragKind::kCreateAreaBox;
       drag_start_world_ = ScreenToWorld(event->pos());
       drag_current_world_ = drag_start_world_;
       return;
     }
     if (palette_tool_ == PaletteTool::kAnnotation) {
+      if (GuardSimulationEditLocked()) return;
       const QPointF wp = ScreenToWorld(event->pos());
       CanvasAnnotation a;
       a.id = next_annotation_id_++;
@@ -366,6 +369,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   // Layer 5 priority: Signal Line Healing clickable pill.
   if (event->button() == Qt::LeftButton && active_healing_id_ != 0 &&
       healing_prompt_screen_rect_.contains(event->pos())) {
+    if (GuardSimulationEditLocked()) return;
     (void)HealSignalPair(active_healing_id_);
     return;
   }

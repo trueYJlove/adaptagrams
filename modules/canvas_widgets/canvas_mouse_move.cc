@@ -34,6 +34,7 @@ using namespace canvas_geometry;
 
 void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
   const QPointF pos = event->pos();
+  pointer_in_canvas_ = true;
   UpdateEdgeScrollTimer(pos, event->modifiers(), event->buttons());
 
   if (drag_kind_ == DragKind::kPan) {

@@ -430,16 +430,19 @@ MainWindow::MainWindow(int initial_scale,
     active_canvas()->SetSimulationRunState(
         CanvasWidget::SimulationRunState::kRunning);
     SyncToolbarFromActiveCanvas();
+    SyncInspectorFromSelection();
   });
   connect(act_sim_pause_, &QAction::triggered, this, [this]() {
     active_canvas()->SetSimulationRunState(
         CanvasWidget::SimulationRunState::kPaused);
     SyncToolbarFromActiveCanvas();
+    SyncInspectorFromSelection();
   });
   connect(act_sim_stop_, &QAction::triggered, this, [this]() {
     active_canvas()->SetSimulationRunState(
         CanvasWidget::SimulationRunState::kStopped);
     SyncToolbarFromActiveCanvas();
+    SyncInspectorFromSelection();
   });
   connect(act_marquee_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetMarqueeSelectionPolicy(
@@ -670,14 +673,20 @@ void MainWindow::OnScaleChanged(int index) {
   else if (val == -11) active_canvas()->LoadPresetProvincialGrid3000();
   else if (val == -12) active_canvas()->LoadPresetRealProvincialGrid1338();
   else active_canvas()->LoadTopology(static_cast<unsigned>(val));
+  current_project_path_.clear();
   SyncToolbarFromActiveCanvas();
   SyncInspectorFromSelection();
+  UpdateStatusSummary();
 }
 
 void MainWindow::OnClearCanvas() {
   const QSignalBlocker blocker(scale_combo_);
   scale_combo_->setCurrentIndex(0);
+  current_project_path_.clear();
   active_canvas()->LoadTopology(0);
+  SyncToolbarFromActiveCanvas();
+  SyncInspectorFromSelection();
+  UpdateStatusSummary();
 }
 
 void MainWindow::OnOpenProjectClicked() {
@@ -710,27 +719,32 @@ bool MainWindow::MakeWritableAndSaveProject(CanvasWidget* canvas,
     return false;
   }
   QFile f(path);
-  if (f.exists() &&
-      !f.setPermissions(f.permissions() | QFileDevice::WriteOwner |
+  const bool existed = f.exists();
+  const QFileDevice::Permissions orig_perms =
+      existed ? f.permissions() : QFileDevice::Permissions();
+  if (existed &&
+      !f.setPermissions(orig_perms | QFileDevice::WriteOwner |
                         QFileDevice::WriteUser)) {
     if (error) *error = "failed to clear read-only permission";
     return false;
   }
-  return canvas->SaveProjectFile(path, error);
+  const bool ok = canvas->SaveProjectFile(path, error);
+  if (!ok && existed) {
+    f.setPermissions(orig_perms);
+  }
+  return ok;
 }
 
-void MainWindow::OnSaveProjectClicked() {
-  if (current_project_path_.isEmpty()) {
-    OnSaveProjectAsClicked();
-    return;
-  }
+void MainWindow::SaveProjectWithReadOnlyGuard(const QString& path,
+                                              bool update_current_path) {
+  if (path.isEmpty()) return;
   std::string err;
-  if (IsProjectFileReadOnly(current_project_path_)) {
+  if (IsProjectFileReadOnly(path)) {
     QMessageBox box(this);
     box.setIcon(QMessageBox::Warning);
     box.setWindowTitle(QStringLiteral("文件为只读"));
     box.setText(QStringLiteral("工程文件处于只读保护状态，无法直接覆盖保存:\n%1")
-                    .arg(current_project_path_));
+                    .arg(path));
     QPushButton* make_writable_btn = box.addButton(
         QStringLiteral("设为可写并保存"), QMessageBox::AcceptRole);
     QPushButton* save_as_btn =
@@ -740,8 +754,8 @@ void MainWindow::OnSaveProjectClicked() {
     box.setDefaultButton(make_writable_btn);
     box.exec();
     if (box.clickedButton() == make_writable_btn) {
-      if (MakeWritableAndSaveProject(active_canvas(), current_project_path_,
-                                     &err)) {
+      if (MakeWritableAndSaveProject(active_canvas(), path, &err)) {
+        if (update_current_path) current_project_path_ = path;
         UpdateStatusSummary();
       } else {
         QMessageBox::warning(this, "保存失败", QString::fromStdString(err));
@@ -753,11 +767,20 @@ void MainWindow::OnSaveProjectClicked() {
     }
     return;
   }
-  if (active_canvas()->SaveProjectFile(current_project_path_, &err)) {
+  if (active_canvas()->SaveProjectFile(path, &err)) {
+    if (update_current_path) current_project_path_ = path;
     UpdateStatusSummary();
   } else {
     QMessageBox::warning(this, "保存失败", QString::fromStdString(err));
   }
+}
+
+void MainWindow::OnSaveProjectClicked() {
+  if (current_project_path_.isEmpty()) {
+    OnSaveProjectAsClicked();
+    return;
+  }
+  SaveProjectWithReadOnlyGuard(current_project_path_, false);
 }
 
 void MainWindow::OnSaveProjectAsClicked() {
@@ -767,13 +790,7 @@ void MainWindow::OnSaveProjectAsClicked() {
                                       : current_project_path_,
       "Canvas Project (*.json)");
   if (path.isEmpty()) return;
-  std::string err;
-  if (active_canvas()->SaveProjectFile(path, &err)) {
-    current_project_path_ = path;
-    UpdateStatusSummary();
-  } else {
-    QMessageBox::warning(this, "保存失败", QString::fromStdString(err));
-  }
+  SaveProjectWithReadOnlyGuard(path, true);
 }
 
 void MainWindow::OnExportSvgClicked() {
@@ -836,6 +853,14 @@ void MainWindow::UpdateStatusSummary() {
   sync_mode_act(act_minimap_off_,
                 c->minimap_mode() == canvas::core::MinimapMode::kOff);
   sync_mode_act(act_hud_, c->hud_visible());
+  sync_mode_act(act_sig_dims_, c->show_signal_dimensions());
+  sync_mode_act(act_hide_auto_names_, c->hide_automatic_block_names());
+  sync_mode_act(act_sim_run_, c->simulation_run_state() ==
+                                  CanvasWidget::SimulationRunState::kRunning);
+  sync_mode_act(act_sim_pause_, c->simulation_run_state() ==
+                                    CanvasWidget::SimulationRunState::kPaused);
+  sync_mode_act(act_sim_stop_, c->simulation_run_state() ==
+                                   CanvasWidget::SimulationRunState::kStopped);
   const int zoom_pct = static_cast<int>(std::lround(c->zoom() * 100.0));
   if (zoom_label_ && zoom_pct != last_zoom_pct_) {
     last_zoom_pct_ = zoom_pct;

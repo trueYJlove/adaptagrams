@@ -70,6 +70,8 @@ class MainWindow : public QMainWindow {
   void RefreshModelBrowser();
   void BuildMenuBar();
   void BuildDocks();
+  void SaveProjectWithReadOnlyGuard(const QString& path,
+                                    bool update_current_path);
 
   QTabWidget* tabs_ = nullptr;
   CanvasWidget* root_canvas_ = nullptr;

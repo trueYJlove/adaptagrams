@@ -42,6 +42,8 @@ bool CanvasEditCommand::mergeWith(const QUndoCommand* other) {
       !payload_.dangling_signals.empty() ||
       !next_cmd->payload_.dangling_signals.empty() ||
       payload_.before_annotations.size() !=
+          payload_.after_annotations.size() ||
+      payload_.before_annotations.size() !=
           next_cmd->payload_.before_annotations.size() ||
       payload_.after_annotations.size() !=
           next_cmd->payload_.after_annotations.size() ||

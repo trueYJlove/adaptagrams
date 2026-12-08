@@ -695,25 +695,145 @@ void CanvasWidget::UpdateDiagram() {
     }
   }
 
+  constexpr int kMaxSignalDimension = 65536;
+
   // Propagate virtual bus types and signal dimensions across Bus Creators and
-  // paired Goto -> From tags.
+  // paired Goto -> From tags with SCC cycle isolation (feedback edges contribute
+  // constant 1 rather than re-accumulating unbounded dimensions).
   auto block_tag = [](const CanvasBlockState* vis) -> std::string {
     if (!vis) return {};
     return !vis->tag.empty() ? vis->tag : vis->main_parameter;
   };
-  for (std::size_t pass = 0; pass < all_conns.size() + 1; ++pass) {
+
+  std::unordered_map<localroute::Id, std::size_t> conn_idx;
+  conn_idx.reserve(all_conns.size());
+  for (const auto& kv : all_conns) {
+    const std::size_t idx = conn_idx.size();
+    conn_idx.emplace(kv.first, idx);
+  }
+  std::unordered_map<localroute::Id, std::size_t> block_node;
+  std::size_t next_node = conn_idx.size();
+  auto ensure_block_node = [&](localroute::Id bid) -> std::size_t {
+    const auto it = block_node.find(bid);
+    if (it != block_node.end()) return it->second;
+    const std::size_t idx = next_node++;
+    block_node.emplace(bid, idx);
+    return idx;
+  };
+  std::unordered_map<std::string, std::size_t> tag_node;
+  auto ensure_tag_node = [&](const std::string& tag) -> std::size_t {
+    const auto it = tag_node.find(tag);
+    if (it != tag_node.end()) return it->second;
+    const std::size_t idx = next_node++;
+    tag_node.emplace(tag, idx);
+    return idx;
+  };
+  for (const auto& kv : all_conns) {
+    (void)ensure_block_node(kv.second.src);
+    (void)ensure_block_node(kv.second.dst);
+    const CanvasBlockState* dst_vis = canvas_model_.FindBlock(kv.second.dst);
+    if (is_goto(dst_vis)) {
+      const std::string t = block_tag(dst_vis);
+      if (!t.empty()) (void)ensure_tag_node(t);
+    }
+    const CanvasBlockState* src_vis = canvas_model_.FindBlock(kv.second.src);
+    if (is_from(src_vis)) {
+      const std::string t = block_tag(src_vis);
+      if (!t.empty()) (void)ensure_tag_node(t);
+    }
+  }
+  std::vector<std::vector<std::size_t>> dep_adj(next_node);
+  for (const auto& kv : all_conns) {
+    const std::size_t ci = conn_idx[kv.first];
+    dep_adj[ensure_block_node(kv.second.src)].push_back(ci);
+    dep_adj[ci].push_back(ensure_block_node(kv.second.dst));
+    const CanvasBlockState* dst_vis = canvas_model_.FindBlock(kv.second.dst);
+    if (is_goto(dst_vis)) {
+      const std::string t = block_tag(dst_vis);
+      if (!t.empty()) dep_adj[ci].push_back(ensure_tag_node(t));
+    }
+    const CanvasBlockState* src_vis = canvas_model_.FindBlock(kv.second.src);
+    if (is_from(src_vis)) {
+      const std::string t = block_tag(src_vis);
+      if (!t.empty()) dep_adj[ensure_tag_node(t)].push_back(ci);
+    }
+  }
+
+  std::vector<int> scc_id(next_node, -1);
+  {
+    std::vector<int> dfn(next_node, -1);
+    std::vector<int> low(next_node, -1);
+    std::vector<bool> on_stack(next_node, false);
+    std::vector<std::size_t> tarjan_stack;
+    struct Frame {
+      std::size_t u = 0;
+      std::size_t ei = 0;
+    };
+    std::vector<Frame> dfs;
+    int timer = 0;
+    int next_scc = 0;
+    for (std::size_t start = 0; start < next_node; ++start) {
+      if (dfn[start] != -1) continue;
+      dfn[start] = low[start] = timer++;
+      on_stack[start] = true;
+      tarjan_stack.push_back(start);
+      dfs.push_back({start, 0});
+      while (!dfs.empty()) {
+        Frame& fr = dfs.back();
+        const std::size_t u = fr.u;
+        if (fr.ei < dep_adj[u].size()) {
+          const std::size_t v = dep_adj[u][fr.ei++];
+          if (dfn[v] == -1) {
+            dfn[v] = low[v] = timer++;
+            on_stack[v] = true;
+            tarjan_stack.push_back(v);
+            dfs.push_back({v, 0});
+          } else if (on_stack[v]) {
+            low[u] = std::min(low[u], dfn[v]);
+          }
+        } else {
+          if (low[u] == dfn[u]) {
+            while (!tarjan_stack.empty()) {
+              const std::size_t w = tarjan_stack.back();
+              tarjan_stack.pop_back();
+              on_stack[w] = false;
+              scc_id[w] = next_scc;
+              if (w == u) break;
+            }
+            ++next_scc;
+          }
+          dfs.pop_back();
+          if (!dfs.empty()) {
+            const std::size_t p = dfs.back().u;
+            low[p] = std::min(low[p], low[u]);
+          }
+        }
+      }
+    }
+  }
+
+  const std::size_t max_passes = std::min<std::size_t>(all_conns.size() + 1, 64);
+  for (std::size_t pass = 0; pass < max_passes; ++pass) {
     bool changed = false;
     for (const auto& kv : all_conns) {
       const CanvasBlockState* src_vis = canvas_model_.FindBlock(kv.second.src);
       if (!src_vis || src_vis->kind != BlockKind::kBusCreator) continue;
       const auto in_it = incoming_conns.find(kv.second.src);
       if (in_it == incoming_conns.end() || in_it->second.empty()) continue;
-      int sum_dim = 0;
+      const int bc_scc = scc_id[block_node[kv.second.src]];
+      long long sum_dim = 0;
       for (localroute::Id in_cid : in_it->second) {
-        sum_dim += std::max(1, derived_dim[in_cid]);
+        const int in_scc = scc_id[conn_idx[in_cid]];
+        const int term =
+            (in_scc == bc_scc)
+                ? 1
+                : std::clamp(derived_dim[in_cid], 1, kMaxSignalDimension);
+        sum_dim = std::min<long long>(kMaxSignalDimension, sum_dim + term);
       }
-      const int target_dim =
-          std::max(sum_dim, static_cast<int>(in_it->second.size()));
+      const int target_dim = static_cast<int>(std::clamp<long long>(
+          std::max<long long>(sum_dim,
+                              static_cast<long long>(in_it->second.size())),
+          1, kMaxSignalDimension));
       if (derived_dim[kv.first] != target_dim) {
         derived_dim[kv.first] = target_dim;
         changed = true;
@@ -730,7 +850,7 @@ void CanvasWidget::UpdateDiagram() {
       if (derived_type[kv.first] == SignalType::kVirtualBus) {
         bus_tags.insert(tag);
       }
-      const int d = std::max(1, derived_dim[kv.first]);
+      const int d = std::clamp(derived_dim[kv.first], 1, kMaxSignalDimension);
       auto it = tag_dim.find(tag);
       if (it == tag_dim.end() || d > it->second) {
         tag_dim[tag] = d;
@@ -748,8 +868,7 @@ void CanvasWidget::UpdateDiagram() {
           changed = true;
         }
         const auto td_it = tag_dim.find(tag);
-        if (td_it != tag_dim.end() && td_it->second > 1 &&
-            derived_dim[kv.first] != td_it->second) {
+        if (td_it != tag_dim.end() && derived_dim[kv.first] != td_it->second) {
           derived_dim[kv.first] = td_it->second;
           changed = true;
         }
@@ -762,7 +881,8 @@ void CanvasWidget::UpdateDiagram() {
     CanvasSignalState& sig = canvas_model_.EnsureSignal(kv.first);
     sig.type = derived_type[kv.first];
     sig.domain = derived_domain[kv.first];
-    sig.signal_dimension = std::max(1, derived_dim[kv.first]);
+    sig.signal_dimension =
+        std::clamp(derived_dim[kv.first], 1, kMaxSignalDimension);
   }
 
   SyncRouterEquipotentialNets();
@@ -827,12 +947,12 @@ void CanvasWidget::SetSimulationRunState(SimulationRunState state) {
   if (IsSimulationEditLocked()) {
     CancelInlineEdit();
     if (drag_kind_ != DragKind::kNone && drag_kind_ != DragKind::kPan) {
-      drag_kind_ = DragKind::kNone;
+      CancelActiveDrag();
     }
     if (click_connect_active_) {
       CancelPortClickConnect();
     }
-    format_painter_active_ = false;
+    ExitFormatPainter();
   }
   backdrop_valid_ = false;
   SyncActionBarOverlay();

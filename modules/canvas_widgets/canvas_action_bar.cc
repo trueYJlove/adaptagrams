@@ -433,6 +433,75 @@ void CanvasWidget::SyncActionBarOverlay() {
 
 void CanvasWidget::HandleActionBarCommand(const QString& action_id,
                                           const QPoint& global_pos) {
+  if (action_id == QStringLiteral("related_blocks")) {
+    if (selected_blocks_.size() != 1) return;
+    const localroute::Id bid = *selected_blocks_.begin();
+    const CanvasBlockState* vis = canvas_model_.FindBlock(bid);
+    std::vector<localroute::Id> peers;
+    if (vis && !vis->tag.empty()) {
+      for (const auto& kv : canvas_model_.blocks()) {
+        if (kv.second.tag == vis->tag) {
+          selected_blocks_.insert(kv.first);
+          if (kv.first != bid) peers.push_back(kv.first);
+        }
+      }
+    } else {
+      const auto& view = ActiveView();
+      for (localroute::Id cid : view.adjacent_conns(bid)) {
+        const auto cit = view.all_conns().find(cid);
+        if (cit == view.all_conns().end()) continue;
+        const localroute::Id other =
+            cit->second.src == bid ? cit->second.dst : cit->second.src;
+        if (other != bid && view.all_blocks().count(other)) {
+          selected_blocks_.insert(other);
+          peers.push_back(other);
+        }
+      }
+    }
+    if (!peers.empty()) {
+      std::sort(peers.begin(), peers.end());
+      peers.erase(std::unique(peers.begin(), peers.end()), peers.end());
+      if (related_anchor_block_id_ != bid) {
+        related_anchor_block_id_ = bid;
+        related_jump_index_ = 0;
+      }
+      const localroute::Id target =
+          peers[static_cast<std::size_t>(related_jump_index_) % peers.size()];
+      ++related_jump_index_;
+      const auto& blocks = ActiveView().all_blocks();
+      if (const auto bit = blocks.find(target); bit != blocks.end()) {
+        const localroute::Rect& r = bit->second.rect;
+        PanViewportCenterTo(QPointF((r.l + r.r) * 0.5, (r.t + r.b) * 0.5));
+      }
+    }
+    SyncActionBarOverlay();
+    update();
+    emit SelectionChanged();
+    return;
+  }
+  if (action_id == QStringLiteral("trace_source")) {
+    localroute::Id anchor_cid = 0;
+    if (AreHighlightedConnsSingleNet(&anchor_cid)) {
+      std::vector<localroute::Id> seeds(highlighted_conns_.begin(),
+                                        highlighted_conns_.end());
+      std::sort(seeds.begin(), seeds.end());
+      StartSignalTraceSelection(seeds, anchor_cid, true);
+    }
+    return;
+  }
+  if (action_id == QStringLiteral("trace_dest")) {
+    localroute::Id anchor_cid = 0;
+    if (AreHighlightedConnsSingleNet(&anchor_cid)) {
+      std::vector<localroute::Id> seeds(highlighted_conns_.begin(),
+                                        highlighted_conns_.end());
+      std::sort(seeds.begin(), seeds.end());
+      StartSignalTraceSelection(seeds, anchor_cid, false);
+    }
+    return;
+  }
+
+  if (GuardSimulationEditLocked()) return;
+
   if (action_id == QStringLiteral("comment_out")) {
     ToggleCommentOutSelection();
   } else if (action_id == QStringLiteral("auto_route")) {
@@ -482,50 +551,6 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
   } else if (action_id == QStringLiteral("copy_format") &&
              selected_blocks_.size() == 1) {
     StartFormatPainter(*selected_blocks_.begin());
-  } else if (action_id == QStringLiteral("related_blocks") &&
-             selected_blocks_.size() == 1) {
-    const localroute::Id bid = *selected_blocks_.begin();
-    const CanvasBlockState* vis = canvas_model_.FindBlock(bid);
-    std::vector<localroute::Id> peers;
-    if (vis && !vis->tag.empty()) {
-      for (const auto& kv : canvas_model_.blocks()) {
-        if (kv.second.tag == vis->tag) {
-          selected_blocks_.insert(kv.first);
-          if (kv.first != bid) peers.push_back(kv.first);
-        }
-      }
-    } else {
-      const auto& view = ActiveView();
-      for (localroute::Id cid : view.adjacent_conns(bid)) {
-        const auto cit = view.all_conns().find(cid);
-        if (cit == view.all_conns().end()) continue;
-        const localroute::Id other =
-            cit->second.src == bid ? cit->second.dst : cit->second.src;
-        if (other != bid && view.all_blocks().count(other)) {
-          selected_blocks_.insert(other);
-          peers.push_back(other);
-        }
-      }
-    }
-    if (!peers.empty()) {
-      std::sort(peers.begin(), peers.end());
-      peers.erase(std::unique(peers.begin(), peers.end()), peers.end());
-      if (related_anchor_block_id_ != bid) {
-        related_anchor_block_id_ = bid;
-        related_jump_index_ = 0;
-      }
-      const localroute::Id target =
-          peers[static_cast<std::size_t>(related_jump_index_) % peers.size()];
-      ++related_jump_index_;
-      const auto& blocks = ActiveView().all_blocks();
-      if (const auto bit = blocks.find(target); bit != blocks.end()) {
-        const localroute::Rect& r = bit->second.rect;
-        PanViewportCenterTo(QPointF((r.l + r.r) * 0.5, (r.t + r.b) * 0.5));
-      }
-    }
-    SyncActionBarOverlay();
-    update();
-    emit SelectionChanged();
   } else if (action_id == QStringLiteral("create_area_from_marquee") &&
              has_empty_box_cue_) {
     CanvasAnnotation area;
@@ -633,22 +658,6 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
     else if (c == mw) MatchSizeSelection(true, false);
     else if (c == mh) MatchSizeSelection(false, true);
     else if (c == mb) MatchSizeSelection(true, true);
-  } else if (action_id == QStringLiteral("trace_source")) {
-    localroute::Id anchor_cid = 0;
-    if (AreHighlightedConnsSingleNet(&anchor_cid)) {
-      std::vector<localroute::Id> seeds(highlighted_conns_.begin(),
-                                        highlighted_conns_.end());
-      std::sort(seeds.begin(), seeds.end());
-      StartSignalTraceSelection(seeds, anchor_cid, true);
-    }
-  } else if (action_id == QStringLiteral("trace_dest")) {
-    localroute::Id anchor_cid = 0;
-    if (AreHighlightedConnsSingleNet(&anchor_cid)) {
-      std::vector<localroute::Id> seeds(highlighted_conns_.begin(),
-                                        highlighted_conns_.end());
-      std::sort(seeds.begin(), seeds.end());
-      StartSignalTraceSelection(seeds, anchor_cid, false);
-    }
   } else if (action_id == QStringLiteral("convert_goto_from")) {
     localroute::Id anchor_cid = 0;
     if (AreHighlightedConnsSingleNet(&anchor_cid)) {
@@ -680,6 +689,7 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
 }
 
 void CanvasWidget::StartFormatPainter(localroute::Id source_block_id) {
+  if (GuardSimulationEditLocked()) return;
   const CanvasBlockState* src = canvas_model_.FindBlock(source_block_id);
   if (!src) return;
   format_painter_active_ = true;
@@ -689,6 +699,7 @@ void CanvasWidget::StartFormatPainter(localroute::Id source_block_id) {
 }
 
 void CanvasWidget::ApplyFormatPainterToBlock(localroute::Id target_block_id) {
+  if (GuardSimulationEditLocked()) return;
   CanvasBlockState* dst = canvas_model_.FindBlock(target_block_id);
   if (!dst) return;
   EditPayload cmd;
@@ -812,6 +823,7 @@ void CanvasWidget::ClearSignalTrace() {
 }
 
 void CanvasWidget::ConvertWireToGotoFrom(localroute::Id conn_id) {
+  if (GuardSimulationEditLocked()) return;
   const auto& view = ActiveView();
   const auto cit = view.all_conns().find(conn_id);
   if (cit == view.all_conns().end()) return;
