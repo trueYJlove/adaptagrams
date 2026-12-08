@@ -2,16 +2,20 @@
 
 #include <QAbstractItemView>
 #include <QAction>
+#include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QScreen>
 #include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QStatusBar>
+#include <QStyle>
 #include <QTabBar>
 #include <QToolBar>
 #include <QToolButton>
@@ -291,15 +295,45 @@ MainWindow::MainWindow(int initial_scale,
   act_hud_ = debug_menu->addAction("显示性能诊断 HUD");
   act_hud_->setCheckable(true);
   act_hud_->setChecked(root_canvas_->hud_visible());
+  act_sig_dims_ = debug_menu->addAction("Signal Dimensions (信号维度叠层)");
+  act_sig_dims_->setCheckable(true);
+  act_sig_dims_->setChecked(root_canvas_->show_signal_dimensions());
+  act_hide_auto_names_ = debug_menu->addAction("Hide Automatic Block Names");
+  act_hide_auto_names_->setCheckable(true);
+  act_hide_auto_names_->setChecked(root_canvas_->hide_automatic_block_names());
   debug_menu->addSeparator();
   QAction* act_timing_legend =
       debug_menu->addAction("Timing Legend (Ctrl+J)...");
   debug_btn->setMenu(debug_menu);
 
+  act_sim_run_ = new QAction(style()->standardIcon(QStyle::SP_MediaPlay),
+                             QStringLiteral("Run"), this);
+  act_sim_run_->setCheckable(true);
+  act_sim_pause_ = new QAction(style()->standardIcon(QStyle::SP_MediaPause),
+                               QStringLiteral("Pause"), this);
+  act_sim_pause_->setCheckable(true);
+  act_sim_stop_ = new QAction(style()->standardIcon(QStyle::SP_MediaStop),
+                              QStringLiteral("Stop"), this);
+  act_sim_stop_->setCheckable(true);
+  act_sim_stop_->setChecked(true);
+  auto* sim_run_btn = new QToolButton(toolbar);
+  sim_run_btn->setDefaultAction(act_sim_run_);
+  sim_run_btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  auto* sim_pause_btn = new QToolButton(toolbar);
+  sim_pause_btn->setDefaultAction(act_sim_pause_);
+  sim_pause_btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  auto* sim_stop_btn = new QToolButton(toolbar);
+  sim_stop_btn->setDefaultAction(act_sim_stop_);
+  sim_stop_btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+
   toolbar->addWidget(compile_btn);
   toolbar->addWidget(sim_btn);
   toolbar->addWidget(timing_btn);
   toolbar->addWidget(debug_btn);
+  toolbar->addSeparator();
+  toolbar->addWidget(sim_run_btn);
+  toolbar->addWidget(sim_pause_btn);
+  toolbar->addWidget(sim_stop_btn);
 
   auto* toolbar_spacer = new QWidget(toolbar);
   toolbar_spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -384,6 +418,29 @@ MainWindow::MainWindow(int initial_scale,
   connect(act_edit_diag_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetEditTimeDiagnosticsEnabled(on);
   });
+  connect(act_sig_dims_, &QAction::toggled, this, [this](bool on) {
+    active_canvas()->SetShowSignalDimensions(on);
+    SyncInspectorFromSelection();
+  });
+  connect(act_hide_auto_names_, &QAction::toggled, this, [this](bool on) {
+    active_canvas()->SetHideAutomaticBlockNames(on);
+    SyncInspectorFromSelection();
+  });
+  connect(act_sim_run_, &QAction::triggered, this, [this]() {
+    active_canvas()->SetSimulationRunState(
+        CanvasWidget::SimulationRunState::kRunning);
+    SyncToolbarFromActiveCanvas();
+  });
+  connect(act_sim_pause_, &QAction::triggered, this, [this]() {
+    active_canvas()->SetSimulationRunState(
+        CanvasWidget::SimulationRunState::kPaused);
+    SyncToolbarFromActiveCanvas();
+  });
+  connect(act_sim_stop_, &QAction::triggered, this, [this]() {
+    active_canvas()->SetSimulationRunState(
+        CanvasWidget::SimulationRunState::kStopped);
+    SyncToolbarFromActiveCanvas();
+  });
   connect(act_marquee_, &QAction::toggled, this, [this](bool on) {
     active_canvas()->SetMarqueeSelectionPolicy(
         on ? MarqueeSelectionPolicy::kContainment
@@ -456,6 +513,14 @@ void MainWindow::SyncToolbarFromActiveCanvas() {
               c->minimap_mode() == canvas::core::MinimapMode::kAlways);
   sync_action(act_minimap_off_,
               c->minimap_mode() == canvas::core::MinimapMode::kOff);
+  sync_action(act_sig_dims_, c->show_signal_dimensions());
+  sync_action(act_hide_auto_names_, c->hide_automatic_block_names());
+  sync_action(act_sim_run_, c->simulation_run_state() ==
+                                CanvasWidget::SimulationRunState::kRunning);
+  sync_action(act_sim_pause_, c->simulation_run_state() ==
+                                  CanvasWidget::SimulationRunState::kPaused);
+  sync_action(act_sim_stop_, c->simulation_run_state() ==
+                                 CanvasWidget::SimulationRunState::kStopped);
 }
 
 void MainWindow::ConnectCanvasSignals(CanvasWidget* c) {
@@ -622,11 +687,36 @@ void MainWindow::OnOpenProjectClicked() {
   std::string err;
   if (active_canvas()->LoadProjectFile(path, &err)) {
     current_project_path_ = path;
+    SyncToolbarFromActiveCanvas();
+    SyncInspectorFromSelection();
     UpdateStatusSummary();
     RefreshModelBrowser();
   } else {
     QMessageBox::warning(this, "打开失败", QString::fromStdString(err));
   }
+}
+
+bool MainWindow::IsProjectFileReadOnly(const QString& path) {
+  if (path.isEmpty()) return false;
+  const QFileInfo info(path);
+  return info.exists() && !info.isWritable();
+}
+
+bool MainWindow::MakeWritableAndSaveProject(CanvasWidget* canvas,
+                                            const QString& path,
+                                            std::string* error) {
+  if (!canvas || path.isEmpty()) {
+    if (error) *error = "invalid project save target";
+    return false;
+  }
+  QFile f(path);
+  if (f.exists() &&
+      !f.setPermissions(f.permissions() | QFileDevice::WriteOwner |
+                        QFileDevice::WriteUser)) {
+    if (error) *error = "failed to clear read-only permission";
+    return false;
+  }
+  return canvas->SaveProjectFile(path, error);
 }
 
 void MainWindow::OnSaveProjectClicked() {
@@ -635,6 +725,34 @@ void MainWindow::OnSaveProjectClicked() {
     return;
   }
   std::string err;
+  if (IsProjectFileReadOnly(current_project_path_)) {
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(QStringLiteral("文件为只读"));
+    box.setText(QStringLiteral("工程文件处于只读保护状态，无法直接覆盖保存:\n%1")
+                    .arg(current_project_path_));
+    QPushButton* make_writable_btn = box.addButton(
+        QStringLiteral("设为可写并保存"), QMessageBox::AcceptRole);
+    QPushButton* save_as_btn =
+        box.addButton(QStringLiteral("另存为..."), QMessageBox::ActionRole);
+    QPushButton* cancel_btn =
+        box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+    box.setDefaultButton(make_writable_btn);
+    box.exec();
+    if (box.clickedButton() == make_writable_btn) {
+      if (MakeWritableAndSaveProject(active_canvas(), current_project_path_,
+                                     &err)) {
+        UpdateStatusSummary();
+      } else {
+        QMessageBox::warning(this, "保存失败", QString::fromStdString(err));
+      }
+    } else if (box.clickedButton() == save_as_btn) {
+      OnSaveProjectAsClicked();
+    } else {
+      (void)cancel_btn;
+    }
+    return;
+  }
   if (active_canvas()->SaveProjectFile(current_project_path_, &err)) {
     UpdateStatusSummary();
   } else {

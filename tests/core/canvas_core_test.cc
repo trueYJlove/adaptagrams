@@ -1048,6 +1048,70 @@ int main(int argc, char* argv[]) {
               "Phase S0 LayoutConfig fields must round-trip through JSON");
     }
 
+    // 10) UI Batch 2 core model & serializer invariants.
+    {
+      canvas::core::CanvasModel b2_model;
+      Require(!b2_model.show_signal_dimensions() &&
+                  b2_model.hide_automatic_block_names(),
+              "Batch 2 CanvasModel defaults must be dimensions off and hide auto names on");
+      auto& auto_blk = b2_model.EnsureBlock(1, "Gain");
+      auto_blk.generated_name = true;
+      Require(!b2_model.BlockShouldShowName(1, false, false),
+              "Generated block name must stay hidden when hide_automatic_block_names=true");
+      b2_model.set_hide_automatic_block_names(false);
+      Require(b2_model.BlockShouldShowName(1, false, false),
+              "Generated block name must display when hide_automatic_block_names=false");
+      auto_blk.force_hide_name = true;
+      Require(!b2_model.BlockShouldShowName(1, false, true),
+              "force_hide_name must still hide selected name even when hide_automatic_block_names=false");
+      Require(b2_model.BlockShouldShowName(1, true, false),
+              "Hover must still override force_hide_name when hide_automatic_block_names=false");
+
+      canvas::core::SerializedProject b2_proj;
+      canvas::core::SerializedPage pg;
+      pg.page_id = 0;
+      pg.name = "Model";
+      pg.model.set_show_signal_dimensions(true);
+      pg.model.set_hide_automatic_block_names(false);
+      pg.blocks.push_back(localroute::Block{
+          1, {0, 0, 60, 40}, canvas::core::BuildPinsForCounts(1, 1, 0, 0)});
+      pg.blocks.push_back(localroute::Block{
+          2, {120, 0, 180, 40}, canvas::core::BuildPinsForCounts(1, 1, 0, 0)});
+      pg.conns.push_back(localroute::Conn{10, 1, 200, 2, 100});
+      pg.model.EnsureSignal(10).signal_dimension = 3;
+      b2_proj.pages.push_back(std::move(pg));
+
+      const QByteArray bytes =
+          canvas::core::ModelSerializer::SerializeToBytes(b2_proj);
+      canvas::core::SerializedProject b2_loaded;
+      std::string b2_err;
+      Require(canvas::core::ModelSerializer::DeserializeFromBytes(
+                  bytes, &b2_loaded, &b2_err) &&
+                  b2_loaded.pages.size() == 1,
+              "Batch 2 project JSON round-trip must succeed");
+      const auto& loaded_m = b2_loaded.pages[0].model;
+      Require(loaded_m.show_signal_dimensions() &&
+                  !loaded_m.hide_automatic_block_names() &&
+                  loaded_m.FindSignal(10) &&
+                  loaded_m.FindSignal(10)->signal_dimension == 3,
+              "Batch 2 model overlay flags and signal_dimension must round-trip cleanly");
+
+      const QByteArray old_json =
+          "{\"schema_version\":1,\"pages\":[{\"page_id\":0,\"name\":\"M\","
+          "\"blocks\":[{\"id\":1,\"rect\":{\"l\":0,\"t\":0,\"r\":60,\"b\":40},\"pins\":[]},"
+          "{\"id\":2,\"rect\":{\"l\":120,\"t\":0,\"r\":180,\"b\":40},\"pins\":[]}],"
+          "\"conns\":[{\"id\":10,\"src\":1,\"sp\":200,\"dst\":2,\"dp\":100,\"visual\":{\"name\":\"s\"}}],"
+          "\"routes\":[],\"annotations\":[],\"dangling_signals\":[]}]}";
+      canvas::core::SerializedProject old_loaded;
+      Require(canvas::core::ModelSerializer::DeserializeFromBytes(
+                  old_json, &old_loaded, &b2_err) &&
+                  !old_loaded.pages[0].model.show_signal_dimensions() &&
+                  old_loaded.pages[0].model.hide_automatic_block_names() &&
+                  old_loaded.pages[0].model.FindSignal(10) &&
+                  old_loaded.pages[0].model.FindSignal(10)->signal_dimension == 1,
+              "Legacy JSON without Batch 2 keys must load with safe defaults");
+    }
+
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;
     return 0;
   } catch (const std::exception& e) {

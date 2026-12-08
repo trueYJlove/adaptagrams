@@ -291,6 +291,55 @@ inline std::vector<localroute::Pin> TransformBlockPins(
   return transformed;
 }
 
+inline std::vector<localroute::Point> ComputeSignalDimensionLabelPoints(
+    const std::vector<localroute::Point>& points, double inv_zoom) {
+  std::vector<localroute::Point> anchors;
+  if (points.size() < 2) {
+    return anchors;
+  }
+  double total_len = 0.0;
+  for (std::size_t i = 0; i + 1 < points.size(); ++i) {
+    total_len += std::hypot(points[i + 1].x - points[i].x,
+                            points[i + 1].y - points[i].y);
+  }
+  if (total_len < 1e-3) {
+    return anchors;
+  }
+
+  auto point_at_distance = [&](double target_dist, bool from_end) {
+    double rem = target_dist;
+    const std::size_t n = points.size();
+    for (std::size_t step = 0; step + 1 < n; ++step) {
+      const std::size_t i = from_end ? (n - 1 - step) : step;
+      const std::size_t j = from_end ? (n - 2 - step) : (step + 1);
+      const double dx = points[j].x - points[i].x;
+      const double dy = points[j].y - points[i].y;
+      const double seg_len = std::hypot(dx, dy);
+      if (seg_len < 1e-6) {
+        continue;
+      }
+      if (rem <= seg_len || step + 2 == n) {
+        const double t = std::clamp(rem / seg_len, 0.0, 1.0);
+        const double px = points[i].x + dx * t;
+        const double py = points[i].y + dy * t;
+        const bool mostly_horiz = std::abs(dx) >= std::abs(dy);
+        return localroute::Point{
+            px + (mostly_horiz ? 0.0 : 5.0 * inv_zoom),
+            py + (mostly_horiz ? -6.0 * inv_zoom : 0.0)};
+      }
+      rem -= seg_len;
+    }
+    return points.front();
+  };
+
+  const double inset = std::min(16.0 * inv_zoom, total_len * 0.28);
+  anchors.push_back(point_at_distance(inset, false));
+  if (total_len >= 48.0 * inv_zoom) {
+    anchors.push_back(point_at_distance(inset, true));
+  }
+  return anchors;
+}
+
 }  // namespace canvas::core
 
 #endif  // LOCALROUTE_CANVAS_CORE_CANVAS_GEOMETRY_CORE_H_

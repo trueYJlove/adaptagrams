@@ -56,6 +56,7 @@ class CanvasWidget : public QWidget {
   friend class CanvasEditCommand;
 
   enum class RouteMode { kAsync, kSync };
+  enum class SimulationRunState { kStopped, kRunning, kPaused };
 
   explicit CanvasWidget(QWidget* parent = nullptr);
   ~CanvasWidget() override;
@@ -107,6 +108,29 @@ class CanvasWidget : public QWidget {
   bool physical_domains_color_enabled() const {
     return physical_domains_color_enabled_;
   }
+  void SetShowSignalDimensions(bool enabled);
+  bool show_signal_dimensions() const {
+    return canvas_model_.show_signal_dimensions();
+  }
+  void SetHideAutomaticBlockNames(bool enabled);
+  bool hide_automatic_block_names() const {
+    return canvas_model_.hide_automatic_block_names();
+  }
+  void SetBlockNameVisibilityMode(localroute::Id block_id, int mode);
+  void SetSimulationRunState(SimulationRunState state);
+  SimulationRunState simulation_run_state() const {
+    return simulation_run_state_;
+  }
+  bool IsSimulationEditLocked() const {
+    return simulation_run_state_ == SimulationRunState::kRunning;
+  }
+  bool AreResizeHandlesVisibleForBlock(localroute::Id block_id) const {
+    return ActiveResizeHandleBlock() == block_id;
+  }
+  localroute::Id active_resize_handle_block() const {
+    return ActiveResizeHandleBlock();
+  }
+  bool HasMultiSelectionBoxForTest() const { return HasMultiSelectionBox(); }
   void SetHudVisible(bool visible);
   bool hud_visible() const { return hud_visible_; }
   QRectF hud_rect() const { return HudRect(); }
@@ -554,6 +578,12 @@ class CanvasWidget : public QWidget {
                                    bool* out_is_start) const;
   bool HitTestResizeHandle(const QPointF& screen_pos, localroute::Id* block_id,
                            int* corner) const;
+  bool HasMultiSelectionBox() const;
+  bool HitTestMultiSelectionBoxEdge(const QPointF& screen_pos) const;
+  localroute::Id ActiveResizeHandleBlock() const;
+  bool IsPointInResizeHandleZone(const QPointF& screen_pos,
+                                 localroute::Id block_id) const;
+  bool GuardSimulationEditLocked();
   bool HitTestMultiSelectBorder(const QPointF& screen_pos) const;
   bool HitTestDanglingEndpoint(const QPointF& screen_pos,
                                localroute::Id* out_dangling_id) const;
@@ -733,6 +763,7 @@ class CanvasWidget : public QWidget {
 
   // Router & visual mode state
   RouteMode mode_ = RouteMode::kSync;
+  SimulationRunState simulation_run_state_ = SimulationRunState::kStopped;
   ThemeConfig theme_config_;
   InteractionConfig interaction_config_;
   QPointer<canvas::core::ConfigService> config_service_;

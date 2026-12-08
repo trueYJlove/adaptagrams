@@ -658,8 +658,7 @@ void CanvasWidget::ActivatePage(const PageSnapshot& snapshot) {
     sync_router_ =
         std::make_unique<localroute::LocalOrthogonalRouter>(std::move(router));
   }
-  selected_blocks_.clear();
-  highlighted_conns_.clear();
+  ClearAllSelectionSets();
   route_cache_.clear();
   route_cache_index_.clear();
   connected_pins_by_block_.clear();

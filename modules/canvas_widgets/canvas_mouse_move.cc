@@ -85,6 +85,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     return;
   }
   if (drag_kind_ == DragKind::kRightPress) {
+    if (IsSimulationEditLocked()) return;
     const QPointF delta = pos - right_press_screen_;
     const double threshold = QApplication::startDragDistance();
     if (delta.x() * delta.x() + delta.y() * delta.y() < threshold * threshold) {
@@ -663,6 +664,8 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
 
   // Idle hover detection (HUD short-circuit, Minimap short-circuit, then block, pin, Area edge, cursor).
   if (drag_kind_ == DragKind::kNone) {
+    const localroute::Id prev_handle_block = ActiveResizeHandleBlock();
+    last_mouse_pos_ = pos;
     if (hud_visible_) {
       const QRectF hud_rect = HudRect();
       if (hud_rect.contains(pos)) {
@@ -764,6 +767,8 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         hover_name_timer_.start(interaction_config_.block_name_hover_delay_ms);
       }
       if (selection_mode_ && clean_hover != 0) focused_block_id_ = clean_hover;
+      update();
+    } else if (ActiveResizeHandleBlock() != prev_handle_block) {
       update();
     }
     localroute::Id dyn_plus = 0;

@@ -377,9 +377,9 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
   if (selection_mode_ && ctrl && event->key() == Qt::Key_Home) {
     FocusTopLeftBlock();
     if (focused_block_id_ != 0) {
-      selected_blocks_ = {focused_block_id_};
+      ClearAllSelectionSets();
+      selected_blocks_.insert(focused_block_id_);
       reference_block_id_ = focused_block_id_;
-      highlighted_conns_.clear();
       SyncActionBarOverlay();
       emit SelectionChanged();
     }

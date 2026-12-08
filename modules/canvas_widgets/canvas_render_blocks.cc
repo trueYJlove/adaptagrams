@@ -740,11 +740,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       painter->drawText(badge, Qt::AlignCenter,
                         QString::fromUtf8(visual->sample_time.c_str()));
     }
-    const bool preview_warning =
-        compilation_visual_preview_enabled_ && (id % 13 == 0);
     const bool has_diag_err = visual && visual->edit_time_error;
-    const bool has_diag_warn =
-        (visual && visual->edit_time_warning) || preview_warning;
+    const bool has_diag_warn = visual && visual->edit_time_warning;
     if (edit_time_diagnostics_enabled_ &&
         !(visual && visual->edit_time_suppressed) &&
         (has_diag_err || has_diag_warn)) {

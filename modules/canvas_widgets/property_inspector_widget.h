@@ -27,6 +27,12 @@ class PropertyInspectorWidget final : public QWidget {
 
   QStackedWidget* stacked_widget() const { return stack_; }
   QComboBox* overview_route_mode_combo() const { return ov_route_mode_combo_; }
+  QCheckBox* overview_signal_dimensions_check() const {
+    return ov_sig_dims_check_;
+  }
+  QCheckBox* overview_hide_automatic_names_check() const {
+    return ov_hide_auto_names_check_;
+  }
   QLineEdit* block_name_edit() const { return blk_name_edit_; }
   QLineEdit* block_param_edit() const { return blk_param_edit_; }
   QComboBox* block_domain_combo() const { return blk_domain_combo_; }
@@ -43,6 +49,8 @@ class PropertyInspectorWidget final : public QWidget {
   void ChannelNudgingToggled(bool enabled);
   void CrossStyleRequested(int style_value);
   void ModernThemeToggled(bool enabled);
+  void SignalDimensionsToggled(bool enabled);
+  void HideAutomaticBlockNamesToggled(bool enabled);
   void OpenTimingLegendRequested();
   void OpenViewmarksGalleryRequested();
 
@@ -74,6 +82,8 @@ class PropertyInspectorWidget final : public QWidget {
   QCheckBox* ov_nudging_check_ = nullptr;
   QComboBox* ov_cross_style_combo_ = nullptr;
   QCheckBox* ov_modern_theme_check_ = nullptr;
+  QCheckBox* ov_sig_dims_check_ = nullptr;
+  QCheckBox* ov_hide_auto_names_check_ = nullptr;
 
   // Page 1: Single Block
   QLabel* blk_header_label_ = nullptr;

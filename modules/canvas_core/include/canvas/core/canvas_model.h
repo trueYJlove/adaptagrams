@@ -221,6 +221,7 @@ struct CanvasSignalState {
   bool compiler_preview_state = false;
   bool simulation_preview_state = false;
   bool is_diagonal_manual = false;
+  int signal_dimension = 1;
 };
 
 struct CanvasDanglingSignal {
@@ -370,6 +371,15 @@ class CanvasModel {
   void ClearHealingPrompts();
   std::uint64_t NextZOrder() { return next_z_order_++; }
 
+  bool show_signal_dimensions() const { return show_signal_dimensions_; }
+  void set_show_signal_dimensions(bool show) { show_signal_dimensions_ = show; }
+  bool hide_automatic_block_names() const {
+    return hide_automatic_block_names_;
+  }
+  void set_hide_automatic_block_names(bool hide) {
+    hide_automatic_block_names_ = hide;
+  }
+
  private:
   std::unordered_map<localroute::Id, CanvasBlockState> blocks_;
   std::unordered_map<localroute::Id, CanvasSignalState> signals_;
@@ -378,6 +388,8 @@ class CanvasModel {
   std::vector<CanvasDanglingSignal> dangling_signals_;
   std::vector<HealingPair> healing_pairs_;
   std::vector<Viewmark> viewmarks_;
+  bool show_signal_dimensions_ = false;
+  bool hide_automatic_block_names_ = true;
   std::uint64_t next_z_order_ = 1;
 };
 

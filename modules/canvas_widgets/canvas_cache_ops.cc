@@ -31,6 +31,7 @@ void CanvasWidget::DeleteSelection() {
 
 void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
                                            bool prune_busbar_pins) {
+  if (GuardSimulationEditLocked()) return;
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
   if (selected_blocks_.empty() && highlighted_conns_.empty() &&
       selected_dangling_ids_.empty() && selected_area_id_ == 0 &&

@@ -267,6 +267,11 @@ void CanvasWidget::InitRenderPipeline() {
       "CanvasAreaPass", 1,
       [this, apply_world](QPainter& p,
                           const canvas::render::RenderSceneSnapshot& scene) {
+        if (simulation_run_state_ == SimulationRunState::kRunning) {
+          p.save();
+          p.fillRect(rect(), QColor(148, 163, 184, 38));
+          p.restore();
+        }
         apply_world(p, scene);
         DrawLayer1Areas(&p, scene.camera.VisibleWorldRect());
       }));

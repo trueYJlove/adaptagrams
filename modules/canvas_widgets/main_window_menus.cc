@@ -106,7 +106,13 @@ void MainWindow::BuildMenuBar() {
   dbg_menu->addAction(act_sim_);
   dbg_menu->addAction(act_domains_);
   dbg_menu->addAction(act_sample_txt_);
+  dbg_menu->addAction(act_sig_dims_);
+  dbg_menu->addAction(act_hide_auto_names_);
   dbg_menu->addAction(act_hud_);
+  dbg_menu->addSeparator();
+  dbg_menu->addAction(act_sim_run_);
+  dbg_menu->addAction(act_sim_pause_);
+  dbg_menu->addAction(act_sim_stop_);
   dbg_menu->addSeparator();
   dbg_menu->addAction(QStringLiteral("Timing Legend (Ctrl+J)..."), [this]() {
     active_canvas()->OpenTimingLegendDialog();
@@ -195,6 +201,10 @@ void MainWindow::BuildDocks() {
             active_canvas()->SetModernThemeEnabled(on);
             SyncToolbarFromActiveCanvas();
           });
+  connect(inspector_, &PropertyInspectorWidget::SignalDimensionsToggled, this,
+          [this](bool) { SyncToolbarFromActiveCanvas(); });
+  connect(inspector_, &PropertyInspectorWidget::HideAutomaticBlockNamesToggled,
+          this, [this](bool) { SyncToolbarFromActiveCanvas(); });
   connect(inspector_, &PropertyInspectorWidget::OpenTimingLegendRequested, this,
           [this]() { active_canvas()->OpenTimingLegendDialog(); });
   connect(inspector_, &PropertyInspectorWidget::OpenViewmarksGalleryRequested,

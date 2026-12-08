@@ -567,6 +567,41 @@ void SignalAndCrossingPass::Render(QPainter& painter,
       });
       painter.drawPolygon(tri);
     }
+
+    if (scene.model && scene.model->show_signal_dimensions() &&
+        scene.camera.zoom() * 9.0 >= scene.theme.text_lod_screen_px) {
+      QFont df(QStringLiteral("Arial"));
+      df.setPixelSize(9);
+      for (const auto& kv : *scene.routes) {
+        if (kv.second.points.size() < 2) {
+          continue;
+        }
+        const core::CanvasSignalState* sig = scene.model->FindSignal(kv.first);
+        if (!sig || sig->signal_dimension <= 1) {
+          continue;
+        }
+        const QString dim_text = QString::number(sig->signal_dimension);
+        const double pw =
+            std::max(12.0, static_cast<double>(dim_text.size()) * 6.5 + 5.0);
+        constexpr double kPh = 12.0;
+        for (const localroute::Point& dp :
+             core::ComputeSignalDimensionLabelPoints(kv.second.points,
+                                                     inv_zoom)) {
+          const QPointF sp = scene.camera.WorldToScreen(dp);
+          const QRectF badge_s(sp.x() - pw * 0.5, sp.y() - kPh * 0.5 - 2.0, pw,
+                               kPh);
+          painter.save();
+          painter.resetTransform();
+          painter.setPen(QPen(QColor(148, 163, 184, 190), 0.9));
+          painter.setBrush(QColor(248, 250, 252, 232));
+          painter.drawRoundedRect(badge_s, 2.5, 2.5);
+          painter.setFont(df);
+          painter.setPen(Rgba(scene.theme.block_border));
+          painter.drawText(badge_s, Qt::AlignCenter, dim_text);
+          painter.restore();
+        }
+      }
+    }
   }
 }
 

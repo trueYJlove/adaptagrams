@@ -27,6 +27,7 @@ using canvas_widget_detail::MakeDemoConfig;
 
 localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
                                                   QPointF world_center) {
+  if (GuardSimulationEditLocked()) return 0;
   const localroute::Id new_id = next_block_id_++;
   const QString default_name =
       tmpl.block_name.isEmpty() ? tmpl.name : tmpl.block_name;
@@ -189,6 +190,7 @@ void CanvasWidget::CopySelection() {
 }
 
 void CanvasWidget::CutSelection() {
+  if (GuardSimulationEditLocked()) return;
   if (selected_blocks_.empty()) return;
   CopySelection();
   // CopySelection() only copies selected blocks and internal connections
@@ -214,6 +216,7 @@ void CanvasWidget::CutSelection() {
 }
 
 void CanvasWidget::PasteSelection() {
+  if (GuardSimulationEditLocked()) return;
   if (!has_clipboard_payload_ || clipboard_command_.blocks.empty()) return;
   const QPointF paste_screen =
       last_mouse_pos_.isNull() ? QPointF(width() * 0.5, height() * 0.5)
@@ -358,6 +361,7 @@ void CanvasWidget::ClearSelection() {
 }
 
 void CanvasWidget::AlignSelection(int alignment) {
+  if (GuardSimulationEditLocked()) return;
   if (selected_blocks_.size() < 2) return;
   const auto& blocks = ActiveView().all_blocks();
   localroute::Id reference =
@@ -413,6 +417,7 @@ void CanvasWidget::AlignSelection(int alignment) {
 }
 
 void CanvasWidget::MatchSizeSelection(bool match_width, bool match_height) {
+  if (GuardSimulationEditLocked()) return;
   if (selected_blocks_.size() < 2 || (!match_width && !match_height)) return;
   const auto& blocks = ActiveView().all_blocks();
   const localroute::Id reference =
@@ -459,6 +464,7 @@ void CanvasWidget::MatchSizeSelection(bool match_width, bool match_height) {
 }
 
 void CanvasWidget::DistributeSelection(bool horizontal) {
+  if (GuardSimulationEditLocked()) return;
   if (selected_blocks_.size() < 3) return;
   const auto& blocks = ActiveView().all_blocks();
   std::vector<localroute::Id> ids;
@@ -514,6 +520,7 @@ void CanvasWidget::DistributeSelection(bool horizontal) {
 }
 
 void CanvasWidget::ToggleCommentOutSelection() {
+  if (GuardSimulationEditLocked()) return;
   if (selected_blocks_.empty()) return;
   EditPayload cmd;
   cmd.kind = EditPayload::Kind::kFormatBlocks;
@@ -532,6 +539,7 @@ void CanvasWidget::ToggleCommentOutSelection() {
 }
 
 void CanvasWidget::ToggleCommentThroughSelection() {
+  if (GuardSimulationEditLocked()) return;
   if (selected_blocks_.empty()) return;
   const auto& blocks = ActiveView().all_blocks();
   EditPayload cmd;
@@ -561,6 +569,7 @@ void CanvasWidget::ToggleCommentThroughSelection() {
 }
 
 void CanvasWidget::CreateAreaFromSelection() {
+  if (GuardSimulationEditLocked()) return;
   if (selected_blocks_.empty()) return;
   const auto& blocks = ActiveView().all_blocks();
   localroute::Rect bounds{std::numeric_limits<double>::max(),
@@ -595,6 +604,7 @@ void CanvasWidget::CreateAreaFromSelection() {
 }
 
 void CanvasWidget::CreateSubsystemFromSelection() {
+  if (GuardSimulationEditLocked()) return;
   if (selected_blocks_.empty()) return;
   const auto& view = ActiveView();
   const auto& blocks = view.all_blocks();
@@ -948,8 +958,7 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   sub_cmd.subsystem_snapshot = std::move(undo_snap);
   PushEditPayload(std::move(sub_cmd), QStringLiteral("Save Subsystem Page"));
 
-  selected_blocks_.clear();
-  highlighted_conns_.clear();
+  ClearAllSelectionSets();
   selected_blocks_.insert(sub_id);
   reference_block_id_ = sub_id;
   undo_stack_->endMacro();

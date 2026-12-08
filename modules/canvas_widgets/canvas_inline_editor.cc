@@ -69,6 +69,7 @@ void CanvasWidget::BeginInlineEdit(EditPayload::TextTarget target,
                                    const QPointF& screen_position,
                                    const std::string& current_text,
                                    bool multiline) {
+  if (GuardSimulationEditLocked()) return;
   CancelInlineEdit();
   inline_edit_target_ = target;
   inline_edit_object_id_ = object_id;
@@ -247,6 +248,7 @@ void CanvasWidget::BeginQuickInsert(const QPointF& screen_position,
                                     localroute::Id dangling_id,
                                     int initial_tab,
                                     bool prefer_annotation_first) {
+  if (GuardSimulationEditLocked()) return;
   CancelInlineEdit();
   quick_insert_screen_position_ = screen_position;
   quick_insert_dangling_id_ = dangling_id;

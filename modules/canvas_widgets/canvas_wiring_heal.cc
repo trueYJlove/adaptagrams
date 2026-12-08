@@ -673,6 +673,7 @@ void CanvasWidget::FinishBlockResize() {
 
 void CanvasWidget::TransformSelectedBlock(bool clockwise,
                                           bool flip_horizontal) {
+  if (GuardSimulationEditLocked()) return;
   if (selected_blocks_.size() != 1) return;
   const localroute::Id block_id = *selected_blocks_.begin();
   const auto& view = ActiveView();

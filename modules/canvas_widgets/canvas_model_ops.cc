@@ -282,6 +282,7 @@ bool CanvasWidget::GetSingleSelectedConnId(localroute::Id* out_id) const {
 
 void CanvasWidget::UpdateBlockVisualFromInspector(
     localroute::Id block_id, const CanvasBlockState& updated) {
+  if (GuardSimulationEditLocked()) return;
   if (!ActiveView().all_blocks().count(block_id)) return;
   CanvasBlockState& cur = canvas_model_.EnsureBlock(block_id, updated.name);
   cur = updated;
@@ -295,6 +296,7 @@ void CanvasWidget::UpdateBlockVisualFromInspector(
 
 void CanvasWidget::UpdateSignalVisualFromInspector(
     localroute::Id conn_id, const CanvasSignalState& updated) {
+  if (GuardSimulationEditLocked()) return;
   if (!ActiveView().all_conns().count(conn_id)) return;
   CanvasSignalState& cur = canvas_model_.EnsureSignal(conn_id);
   cur = updated;
@@ -496,6 +498,7 @@ void CanvasWidget::ResetBlockPorts(localroute::Id block_id) {
 
 void CanvasWidget::SetBlockPorts(localroute::Id block_id, int left, int right,
                                  int top, int bottom) {
+  if (GuardSimulationEditLocked()) return;
   const auto& view = ActiveView();
   if (!view.all_blocks().count(block_id)) return;
   const localroute::Block old_blk = view.block(block_id);
@@ -585,6 +588,7 @@ localroute::Id CanvasWidget::AddWire(localroute::Id src_block,
                                      localroute::Id dst_block,
                                      localroute::Id dst_pin,
                                      const CanvasSignalState* initial_signal) {
+  if (GuardSimulationEditLocked()) return 0;
   const localroute::Id new_cid = next_conn_id_++;
   const localroute::Conn conn{new_cid, src_block, src_pin, dst_block, dst_pin};
   selected_blocks_.clear();
@@ -640,8 +644,11 @@ void CanvasWidget::UpdateDiagram() {
 
   std::unordered_map<localroute::Id, SignalType> derived_type;
   std::unordered_map<localroute::Id, PhysicalDomain> derived_domain;
+  std::unordered_map<localroute::Id, int> derived_dim;
+  std::unordered_map<localroute::Id, std::vector<localroute::Id>> incoming_conns;
   derived_type.reserve(all_conns.size());
   derived_domain.reserve(all_conns.size());
+  derived_dim.reserve(all_conns.size());
 
   auto is_goto = [](const CanvasBlockState* vis) {
     return vis &&
@@ -658,11 +665,14 @@ void CanvasWidget::UpdateDiagram() {
 
   for (const auto& kv : all_conns) {
     const localroute::Conn& c = kv.second;
+    incoming_conns[c.dst].push_back(kv.first);
     const CanvasSignalState* existing = canvas_model_.FindSignal(kv.first);
     const SignalType prev_type =
         existing ? existing->type : SignalType::kScalar;
     const PhysicalDomain prev_domain =
         existing ? existing->domain : PhysicalDomain::kNone;
+    derived_dim[kv.first] =
+        existing ? std::max(1, existing->signal_dimension) : 1;
     const PhysicalDomain da = EffectivePinDomain(c.src, c.sp);
     const PhysicalDomain db = EffectivePinDomain(c.dst, c.dp);
     if (da != PhysicalDomain::kNone && da == db) {
@@ -685,32 +695,62 @@ void CanvasWidget::UpdateDiagram() {
     }
   }
 
-  // Propagate virtual bus signals across paired Goto -> From tags.
+  // Propagate virtual bus types and signal dimensions across Bus Creators and
+  // paired Goto -> From tags.
   auto block_tag = [](const CanvasBlockState* vis) -> std::string {
     if (!vis) return {};
     return !vis->tag.empty() ? vis->tag : vis->main_parameter;
   };
   for (std::size_t pass = 0; pass < all_conns.size() + 1; ++pass) {
-    std::unordered_set<std::string> bus_tags;
-    for (const auto& kv : all_conns) {
-      if (derived_type[kv.first] != SignalType::kVirtualBus) continue;
-      const CanvasBlockState* dst_vis = canvas_model_.FindBlock(kv.second.dst);
-      if (is_goto(dst_vis)) {
-        const std::string tag = block_tag(dst_vis);
-        if (!tag.empty()) bus_tags.insert(tag);
-      }
-    }
-    if (bus_tags.empty()) break;
     bool changed = false;
     for (const auto& kv : all_conns) {
-      if (derived_type[kv.first] != SignalType::kScalar) {
-        continue;
-      }
       const CanvasBlockState* src_vis = canvas_model_.FindBlock(kv.second.src);
-      if (is_from(src_vis)) {
+      if (!src_vis || src_vis->kind != BlockKind::kBusCreator) continue;
+      const auto in_it = incoming_conns.find(kv.second.src);
+      if (in_it == incoming_conns.end() || in_it->second.empty()) continue;
+      int sum_dim = 0;
+      for (localroute::Id in_cid : in_it->second) {
+        sum_dim += std::max(1, derived_dim[in_cid]);
+      }
+      const int target_dim =
+          std::max(sum_dim, static_cast<int>(in_it->second.size()));
+      if (derived_dim[kv.first] != target_dim) {
+        derived_dim[kv.first] = target_dim;
+        changed = true;
+      }
+    }
+
+    std::unordered_set<std::string> bus_tags;
+    std::unordered_map<std::string, int> tag_dim;
+    for (const auto& kv : all_conns) {
+      const CanvasBlockState* dst_vis = canvas_model_.FindBlock(kv.second.dst);
+      if (!is_goto(dst_vis)) continue;
+      const std::string tag = block_tag(dst_vis);
+      if (tag.empty()) continue;
+      if (derived_type[kv.first] == SignalType::kVirtualBus) {
+        bus_tags.insert(tag);
+      }
+      const int d = std::max(1, derived_dim[kv.first]);
+      auto it = tag_dim.find(tag);
+      if (it == tag_dim.end() || d > it->second) {
+        tag_dim[tag] = d;
+      }
+    }
+    if (!bus_tags.empty() || !tag_dim.empty()) {
+      for (const auto& kv : all_conns) {
+        const CanvasBlockState* src_vis = canvas_model_.FindBlock(kv.second.src);
+        if (!is_from(src_vis)) continue;
         const std::string tag = block_tag(src_vis);
-        if (!tag.empty() && bus_tags.count(tag) != 0) {
+        if (tag.empty()) continue;
+        if (derived_type[kv.first] == SignalType::kScalar &&
+            bus_tags.count(tag) != 0) {
           derived_type[kv.first] = SignalType::kVirtualBus;
+          changed = true;
+        }
+        const auto td_it = tag_dim.find(tag);
+        if (td_it != tag_dim.end() && td_it->second > 1 &&
+            derived_dim[kv.first] != td_it->second) {
+          derived_dim[kv.first] = td_it->second;
           changed = true;
         }
       }
@@ -722,6 +762,7 @@ void CanvasWidget::UpdateDiagram() {
     CanvasSignalState& sig = canvas_model_.EnsureSignal(kv.first);
     sig.type = derived_type[kv.first];
     sig.domain = derived_domain[kv.first];
+    sig.signal_dimension = std::max(1, derived_dim[kv.first]);
   }
 
   SyncRouterEquipotentialNets();
@@ -729,5 +770,80 @@ void CanvasWidget::UpdateDiagram() {
   update();
   emit StatusChanged();
   emit StatusMessageRequested(QStringLiteral("模型已更新 (Ctrl+D)"));
+}
+
+void CanvasWidget::SetShowSignalDimensions(bool enabled) {
+  if (canvas_model_.show_signal_dimensions() == enabled) return;
+  canvas_model_.set_show_signal_dimensions(enabled);
+  backdrop_valid_ = false;
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::SetHideAutomaticBlockNames(bool enabled) {
+  if (canvas_model_.hide_automatic_block_names() == enabled) return;
+  canvas_model_.set_hide_automatic_block_names(enabled);
+  backdrop_valid_ = false;
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::SetBlockNameVisibilityMode(localroute::Id block_id,
+                                              int mode) {
+  if (GuardSimulationEditLocked()) return;
+  if (!ActiveView().all_blocks().count(block_id)) return;
+  CanvasBlockState before_vis =
+      canvas_model_.EnsureBlock(block_id, "Block");
+  CanvasBlockState after_vis = before_vis;
+  if (mode == 1) {
+    after_vis.force_show_name = true;
+    after_vis.force_hide_name = false;
+  } else if (mode == 2) {
+    after_vis.force_show_name = false;
+    after_vis.force_hide_name = true;
+  } else {
+    after_vis.force_show_name = false;
+    after_vis.force_hide_name = false;
+  }
+  if (before_vis.force_show_name == after_vis.force_show_name &&
+      before_vis.force_hide_name == after_vis.force_hide_name) {
+    return;
+  }
+  canvas_model_.EnsureBlock(block_id, after_vis.name) = after_vis;
+  EditPayload cmd;
+  cmd.kind = EditPayload::Kind::kFormatBlocks;
+  cmd.block_visuals.emplace_back(block_id, before_vis);
+  cmd.after_block_visuals.emplace_back(block_id, after_vis);
+  PushEditPayload(std::move(cmd), QStringLiteral("Change Block Name Visibility"));
+  backdrop_valid_ = false;
+  update();
+  emit StatusChanged();
+  emit SelectionChanged();
+}
+
+void CanvasWidget::SetSimulationRunState(SimulationRunState state) {
+  if (simulation_run_state_ == state) return;
+  simulation_run_state_ = state;
+  if (IsSimulationEditLocked()) {
+    CancelInlineEdit();
+    if (drag_kind_ != DragKind::kNone && drag_kind_ != DragKind::kPan) {
+      drag_kind_ = DragKind::kNone;
+    }
+    if (click_connect_active_) {
+      CancelPortClickConnect();
+    }
+    format_painter_active_ = false;
+  }
+  backdrop_valid_ = false;
+  SyncActionBarOverlay();
+  update();
+  emit StatusChanged();
+}
+
+bool CanvasWidget::GuardSimulationEditLocked() {
+  if (!IsSimulationEditLocked()) return false;
+  emit StatusMessageRequested(
+      QStringLiteral("仿真运行中（只读锁定）：请先暂停或停止仿真后再编辑"));
+  return true;
 }
 

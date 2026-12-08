@@ -441,6 +441,34 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
               QString::fromUtf8(extra.first.c_str()));
         }
       }
+
+      if (canvas_model_.show_signal_dimensions() && state.signal_dimension > 1 &&
+          zoom_ * 9.0 >= theme_config_.text_lod_screen_px) {
+        const auto dim_pts =
+            canvas::core::ComputeSignalDimensionLabelPoints(points, inv_zoom);
+        if (!dim_pts.empty()) {
+          const QString dim_text = QString::number(state.signal_dimension);
+          const double pw =
+              std::max(12.0, static_cast<double>(dim_text.size()) * 6.5 + 5.0);
+          constexpr double kPh = 12.0;
+          QFont df(QStringLiteral("Arial"));
+          df.setPixelSize(9);
+          for (const localroute::Point& dp : dim_pts) {
+            const QPointF sp = WorldToScreen(QPointF(dp.x, dp.y));
+            const QRectF badge_s(sp.x() - pw * 0.5, sp.y() - kPh * 0.5 - 2.0,
+                                 pw, kPh);
+            painter->save();
+            painter->resetTransform();
+            painter->setPen(QPen(QColor(148, 163, 184, 190), 0.9));
+            painter->setBrush(QColor(248, 250, 252, 232));
+            painter->drawRoundedRect(badge_s, 2.5, 2.5);
+            painter->setFont(df);
+            painter->setPen(TokenColor(theme_config_.block_border));
+            painter->drawText(badge_s, Qt::AlignCenter, dim_text);
+            painter->restore();
+          }
+        }
+      }
     }
   }
 

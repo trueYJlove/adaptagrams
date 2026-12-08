@@ -321,6 +321,8 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
           raw->logged || raw->test_point ||
           raw->breakpoint != BreakpointState::kNone ||
           !raw->sample_time.empty() ||
+          (canvas_model_.show_signal_dimensions() &&
+           raw->signal_dimension > 1) ||
           (raw->visible_name && !raw->name.empty())) {
         st->visible_overlay_conns.push_back(cid);
       }

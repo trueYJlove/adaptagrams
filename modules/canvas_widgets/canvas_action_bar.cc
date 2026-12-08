@@ -102,10 +102,20 @@ void CanvasWidget::SetHintsMode(HintsMode mode) {
   }
 }
 
+bool CanvasWidget::HasMultiSelectionBox() const {
+  std::size_t count = selected_blocks_.size() + selected_annotations_.size() +
+                      selected_area_ids_.size();
+  if (selected_area_id_ != 0 &&
+      selected_area_ids_.count(selected_area_id_) == 0) {
+    ++count;
+  }
+  return count >= 2;
+}
+
 bool CanvasWidget::ComputeSelectionWorldBounds(
     localroute::Rect* out_bounds, bool include_internal_wires,
     bool include_visible_labels) const {
-  if (!out_bounds || selected_blocks_.empty()) {
+  if (!out_bounds) {
     return false;
   }
   const auto& view = ActiveView();
@@ -142,10 +152,25 @@ bool CanvasWidget::ComputeSelectionWorldBounds(
     }
     ok = true;
   }
+  if (include_internal_wires || selected_blocks_.empty()) {
+    for (const CanvasAnnotation& ann : canvas_model_.annotations()) {
+      const bool sel =
+          (ann.kind == CanvasAnnotationKind::kArea)
+              ? (selected_area_ids_.count(ann.id) != 0 ||
+                 selected_area_id_ == ann.id)
+              : (selected_annotations_.count(ann.id) != 0);
+      if (!sel) continue;
+      min_l = std::min(min_l, ann.rect.l);
+      min_t = std::min(min_t, ann.rect.t);
+      max_r = std::max(max_r, ann.rect.r);
+      max_b = std::max(max_b, ann.rect.b);
+      ok = true;
+    }
+  }
   if (!ok) {
     return false;
   }
-  if (include_internal_wires) {
+  if (include_internal_wires && !selected_blocks_.empty()) {
     constexpr double kWirePad = 4.0;
     const auto& routes = view.all_routes();
     for (const auto& ckv : view.all_conns()) {
@@ -225,7 +250,8 @@ bool CanvasWidget::AreHighlightedConnsSingleNet(
 
 void CanvasWidget::SyncActionBarOverlay() {
   if (!action_bar_) return;
-  if (drag_kind_ != DragKind::kNone || selection_mode_) {
+  if (drag_kind_ != DragKind::kNone || selection_mode_ ||
+      IsSimulationEditLocked()) {
     action_bar_->hide();
     return;
   }
@@ -795,7 +821,7 @@ void CanvasWidget::ConvertWireToGotoFrom(localroute::Id conn_id) {
   const std::string tag = "tag_" + std::to_string(conn_id);
 
   undo_stack_->beginMacro(QStringLiteral("Convert to Goto & From"));
-  highlighted_conns_.clear();
+  ClearAllSelectionSets();
   highlighted_conns_.insert(conn_id);
   DeleteSelection();
   canvas_model_.ClearHealingPrompts();

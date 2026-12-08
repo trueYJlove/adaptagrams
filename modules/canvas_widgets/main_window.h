@@ -35,6 +35,20 @@ class MainWindow : public QMainWindow {
   QDockWidget* library_dock() const { return lib_dock_; }
   PropertyInspectorWidget* property_inspector() const { return inspector_; }
   QTabWidget* tab_widget() const { return tabs_; }
+  QAction* signal_dimensions_action() const { return act_sig_dims_; }
+  QAction* hide_automatic_names_action() const {
+    return act_hide_auto_names_;
+  }
+  QAction* sim_run_action() const { return act_sim_run_; }
+  QAction* sim_pause_action() const { return act_sim_pause_; }
+  QAction* sim_stop_action() const { return act_sim_stop_; }
+  void SetCurrentProjectPathForTest(const QString& path) {
+    current_project_path_ = path;
+  }
+  static bool IsProjectFileReadOnly(const QString& path);
+  static bool MakeWritableAndSaveProject(CanvasWidget* canvas,
+                                         const QString& path,
+                                         std::string* error = nullptr);
 
  private slots:
   void OnScaleChanged(int index);
@@ -99,6 +113,11 @@ class MainWindow : public QMainWindow {
   QAction* act_minimap_auto_ = nullptr;
   QAction* act_minimap_always_ = nullptr;
   QAction* act_minimap_off_ = nullptr;
+  QAction* act_sig_dims_ = nullptr;
+  QAction* act_hide_auto_names_ = nullptr;
+  QAction* act_sim_run_ = nullptr;
+  QAction* act_sim_pause_ = nullptr;
+  QAction* act_sim_stop_ = nullptr;
   canvas::core::ConfigService* config_service_ = nullptr;
 };
 

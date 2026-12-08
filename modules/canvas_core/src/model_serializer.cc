@@ -82,6 +82,7 @@ QJsonObject SignalVisualToJson(const CanvasSignalState& s) {
   o.insert(QStringLiteral("simulation_value_visible"),
            s.simulation_value_visible);
   o.insert(QStringLiteral("is_diagonal_manual"), s.is_diagonal_manual);
+  o.insert(QStringLiteral("signal_dimension"), s.signal_dimension);
   if (!s.bus_leaf_values.empty()) {
     QJsonArray leaves;
     for (const auto& kv : s.bus_leaf_values) {
@@ -131,6 +132,8 @@ CanvasSignalState SignalVisualFromJson(const QJsonObject& o) {
       o.value(QStringLiteral("simulation_value_visible")).toBool(false);
   s.is_diagonal_manual =
       o.value(QStringLiteral("is_diagonal_manual")).toBool(false);
+  s.signal_dimension =
+      std::max(1, o.value(QStringLiteral("signal_dimension")).toInt(1));
   const QJsonArray leaves =
       o.value(QStringLiteral("bus_leaf_values")).toArray();
   for (const auto& lv : leaves) {
@@ -234,6 +237,10 @@ QJsonObject ModelSerializer::ToJson(const SerializedProject& project) {
     po.insert(QStringLiteral("zoom"), page.zoom);
     po.insert(QStringLiteral("pan_x"), page.pan_x);
     po.insert(QStringLiteral("pan_y"), page.pan_y);
+    po.insert(QStringLiteral("show_signal_dimensions"),
+              page.model.show_signal_dimensions());
+    po.insert(QStringLiteral("hide_automatic_block_names"),
+              page.model.hide_automatic_block_names());
 
     QJsonArray blocks_arr;
     for (const localroute::Block& b : page.blocks) {
@@ -473,6 +480,10 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
                            4.0);
     page.pan_x = po.value(QStringLiteral("pan_x")).toDouble(0.0);
     page.pan_y = po.value(QStringLiteral("pan_y")).toDouble(0.0);
+    page.model.set_show_signal_dimensions(
+        po.value(QStringLiteral("show_signal_dimensions")).toBool(false));
+    page.model.set_hide_automatic_block_names(
+        po.value(QStringLiteral("hide_automatic_block_names")).toBool(true));
 
     std::unordered_set<localroute::Id> block_ids;
     for (const auto& bv : po.value(QStringLiteral("blocks")).toArray()) {

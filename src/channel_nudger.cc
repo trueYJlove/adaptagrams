@@ -768,7 +768,7 @@ bool ComputeTightAwareFreeBounds(const Config& cfg, const SpatialGridIndex& inde
   ComputeGroupFreeBounds(cfg, index, blocks, axis, group, search_span, &fmin,
                          &fmax, &bboth);
   bool used_tight = false;
-  if (fmax - fmin < min_span && allow_tight &&
+  if (fmax - fmin <= min_span && allow_tight &&
       cfg.tight_clearance < cfg.buffer) {
     double tmin = 0.0;
     double tmax = 0.0;

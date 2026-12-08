@@ -119,6 +119,7 @@ void CanvasWidget::ToggleFocusedBlockSelection() {
 }
 
 void CanvasWidget::MoveSelectionBy(double dx, double dy) {
+  if (GuardSimulationEditLocked()) return;
   const auto& blocks = ActiveView().all_blocks();
   drag_initial_rects_.clear();
   for (localroute::Id id : selected_blocks_) {

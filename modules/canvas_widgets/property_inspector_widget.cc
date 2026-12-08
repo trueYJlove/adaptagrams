@@ -125,10 +125,17 @@ void PropertyInspectorWidget::BuildOverviewPage(QWidget* page) {
                                   static_cast<int>(CrossStyle::kNone));
   ov_modern_theme_check_ =
       new QCheckBox(QStringLiteral("现代浅色主题 (含阴影 LOD)"), opts);
+  ov_sig_dims_check_ =
+      new QCheckBox(QStringLiteral("Signal Dimensions (显示信号维度)"), opts);
+  ov_hide_auto_names_check_ =
+      new QCheckBox(QStringLiteral("Hide Automatic Block Names"), opts);
+  ov_hide_auto_names_check_->setChecked(true);
   of->addRow(QStringLiteral("路由模式:"), ov_route_mode_combo_);
   of->addRow(QStringLiteral("交叉样式:"), ov_cross_style_combo_);
   of->addRow(ov_nudging_check_);
   of->addRow(ov_modern_theme_check_);
+  of->addRow(ov_sig_dims_check_);
+  of->addRow(ov_hide_auto_names_check_);
   v->addWidget(opts);
 
   auto* tools = MakeInspectorGroup(QStringLiteral("快捷调试工具"), page);
@@ -159,6 +166,18 @@ void PropertyInspectorWidget::BuildOverviewPage(QWidget* page) {
           });
   connect(ov_modern_theme_check_, &QCheckBox::toggled, this, [this](bool on) {
     if (!syncing_) emit ModernThemeToggled(on);
+  });
+  connect(ov_sig_dims_check_, &QCheckBox::toggled, this, [this](bool on) {
+    if (!syncing_) {
+      if (canvas_) canvas_->SetShowSignalDimensions(on);
+      emit SignalDimensionsToggled(on);
+    }
+  });
+  connect(ov_hide_auto_names_check_, &QCheckBox::toggled, this, [this](bool on) {
+    if (!syncing_) {
+      if (canvas_) canvas_->SetHideAutomaticBlockNames(on);
+      emit HideAutomaticBlockNamesToggled(on);
+    }
   });
   connect(legend_btn, &QPushButton::clicked, this,
           &PropertyInspectorWidget::OpenTimingLegendRequested);
@@ -765,6 +784,11 @@ void PropertyInspectorWidget::SyncFromCanvas(CanvasWidget* canvas) {
           static_cast<int>(canvas_->cross_style())));
       const QSignalBlocker b5(ov_modern_theme_check_);
       ov_modern_theme_check_->setChecked(canvas_->modern_theme_enabled());
+      const QSignalBlocker b6(ov_sig_dims_check_);
+      ov_sig_dims_check_->setChecked(canvas_->show_signal_dimensions());
+      const QSignalBlocker b7(ov_hide_auto_names_check_);
+      ov_hide_auto_names_check_->setChecked(
+          canvas_->hide_automatic_block_names());
     }
   }
   syncing_ = false;

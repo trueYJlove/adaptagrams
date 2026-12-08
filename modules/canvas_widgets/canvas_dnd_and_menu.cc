@@ -49,6 +49,16 @@ void CanvasWidget::focusOutEvent(QFocusEvent* event) {
 
 void CanvasWidget::leaveEvent(QEvent* event) {
   bool need_update = false;
+  if (hover_block_id_ != 0 || hover_name_revealed_block_id_ != 0) {
+    hover_block_id_ = 0;
+    hover_name_revealed_block_id_ = 0;
+    hover_name_timer_.stop();
+    need_update = true;
+  }
+  if (!std::isnan(last_mouse_pos_.x()) && last_mouse_pos_.x() > -1e8) {
+    last_mouse_pos_ = QPointF(-1e9, -1e9);
+    need_update = true;
+  }
   if (minimap_close_hovered_) {
     minimap_close_hovered_ = false;
     need_update = true;
@@ -126,6 +136,11 @@ void CanvasWidget::dragLeaveEvent(QDragLeaveEvent* /*event*/) {
 
 void CanvasWidget::dropEvent(QDropEvent* event) {
   has_drop_ghost_ = false;
+  if (event->mimeData()->hasFormat(kBlockTemplateMime) &&
+      GuardSimulationEditLocked()) {
+    event->ignore();
+    return;
+  }
   if (event->mimeData()->hasFormat(
           QStringLiteral("application/x-localroute-zoom-tool"))) {
     const QPointF drop_world = ScreenToWorld(event->pos());
@@ -318,7 +333,20 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     QAction* fmt_fg = fmt_menu->addAction("Foreground Color...");
     QAction* fmt_bg = fmt_menu->addAction("Background Color...");
     QAction* fmt_sh = fmt_menu->addAction("Toggle Deep Shadow");
-    QAction* fmt_name = fmt_menu->addAction("Show/Hide Block Name");
+    QMenu* name_menu = fmt_menu->addMenu(QStringLiteral("Block Name"));
+    QAction* name_auto = name_menu->addAction(QStringLiteral("Auto"));
+    QAction* name_on = name_menu->addAction(QStringLiteral("Name On"));
+    QAction* name_off = name_menu->addAction(QStringLiteral("Name Off"));
+    for (QAction* na : {name_auto, name_on, name_off}) {
+      na->setCheckable(true);
+    }
+    if (block_state && block_state->force_show_name) {
+      name_on->setChecked(true);
+    } else if (block_state && block_state->force_hide_name) {
+      name_off->setChecked(true);
+    } else {
+      name_auto->setChecked(true);
+    }
     QAction* fmt_flip_name = fmt_menu->addAction("Flip Name Position");
     QAction* fmt_copy = fmt_menu->addAction("Copy Formatting (Paintbrush)");
     QAction* comm_out = menu.addAction("Comment Out (Ctrl+Shift+X)");
@@ -337,6 +365,15 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     QAction* auto_rt = sig_menu->addAction("Auto-route Connected Lines");
     QAction* make_obs = sig_menu->addAction("Convert to 0-Port Obstacle");
     QAction* clear_wires = sig_menu->addAction("Clear Connected Wires");
+    if (IsSimulationEditLocked()) {
+      for (QAction* act : {cut_act, del_blk, edit_param, fit_c, comm_out,
+                           comm_thru}) {
+        act->setEnabled(false);
+      }
+      rot_menu->setEnabled(false);
+      fmt_menu->setEnabled(false);
+      sig_menu->setEnabled(false);
+    }
 
     QAction* chosen = menu.exec(event->globalPos());
     if (!chosen) return;
@@ -394,8 +431,12 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
         bs->show_shadow_accent = !bs->show_shadow_accent;
         update();
       }
-    } else if (chosen == fmt_name) {
-      HandleActionBarCommand(QStringLiteral("toggle_name"), event->globalPos());
+    } else if (chosen == name_auto) {
+      SetBlockNameVisibilityMode(hit_blk, 0);
+    } else if (chosen == name_on) {
+      SetBlockNameVisibilityMode(hit_blk, 1);
+    } else if (chosen == name_off) {
+      SetBlockNameVisibilityMode(hit_blk, 2);
     } else if (chosen == fmt_flip_name) {
       HandleActionBarCommand(QStringLiteral("flip_name"), event->globalPos());
     } else if (chosen == fmt_copy) {

@@ -81,6 +81,8 @@ void CanvasModel::Clear() {
   dangling_signals_.clear();
   healing_pairs_.clear();
   viewmarks_.clear();
+  show_signal_dimensions_ = false;
+  hide_automatic_block_names_ = true;
   next_z_order_ = 1;
 }
 
@@ -125,7 +127,8 @@ bool CanvasModel::BlockShouldShowName(localroute::Id id, bool hovered,
     return false;
   }
   if (visual->force_show_name || visual->manually_renamed ||
-      !visual->generated_name || IsSemanticShowNameShape(visual->shape)) {
+      !visual->generated_name || IsSemanticShowNameShape(visual->shape) ||
+      !hide_automatic_block_names_) {
     return true;
   }
   return selected;

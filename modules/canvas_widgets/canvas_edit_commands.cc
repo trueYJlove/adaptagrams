@@ -322,6 +322,7 @@ std::vector<localroute::Id> CanvasWidget::AutoRouteSelection() {
 }
 
 void CanvasWidget::ArrangeSystemAutomatically() {
+  if (GuardSimulationEditLocked()) return;
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
   const auto& view = ActiveView();
   const auto& all_blocks = view.all_blocks();
@@ -1028,6 +1029,7 @@ bool CanvasWidget::ExportViewportSvg(const QString& path) const {
 }
 
 bool CanvasWidget::Undo() {
+  if (GuardSimulationEditLocked()) return false;
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
   if (!undo_stack_ || !undo_stack_->canUndo()) return false;
   undo_stack_->undo();
@@ -1035,6 +1037,7 @@ bool CanvasWidget::Undo() {
 }
 
 bool CanvasWidget::Redo() {
+  if (GuardSimulationEditLocked()) return false;
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
   if (!undo_stack_ || !undo_stack_->canRedo()) return false;
   undo_stack_->redo();

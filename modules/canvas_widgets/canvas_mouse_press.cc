@@ -137,6 +137,10 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
     setCursor(Qt::CrossCursor);
     return;
   }
+  if (IsSimulationEditLocked()) {
+    setCursor(Qt::ArrowCursor);
+    return;
+  }
 
   localroute::Id dummy_id = 0;
   bool dummy_bool = false;
@@ -192,6 +196,10 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
           ? (pre_hover_block == 0)
           : (HitTestBlock(ScreenToWorld(pos)) ==
              std::numeric_limits<localroute::Id>::max());
+  if (no_block_hit && HitTestMultiSelectionBoxEdge(pos)) {
+    setCursor(Qt::SizeAllCursor);
+    return;
+  }
   if (zoom_ >= 0.25 && no_block_hit) {
     std::size_t seg_idx = 0;
     bool seg_vert = false;
@@ -440,7 +448,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   }
 
   // Click-to-connect or Branch Gesture #4 (selected wire -> click blue '>').
-  if (click_connect_active_) {
+  if (!IsSimulationEditLocked() && click_connect_active_) {
     if (click_connect_dangling_id_ == 0) {
       localroute::Id target_did = 0;
       if (HitTestDanglingEndpoint(event->pos(), &target_did) &&
@@ -557,7 +565,9 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   // Layer 5 priority: Selected wire endpoint blue reattach handles.
   localroute::Id reattach_cid = 0;
   bool reattach_start = false;
-  if (HitTestSelectedWireEndpoint(event->pos(), &reattach_cid, &reattach_start)) {
+  if (!IsSimulationEditLocked() &&
+      HitTestSelectedWireEndpoint(event->pos(), &reattach_cid,
+                                  &reattach_start)) {
     const auto& view = ActiveView();
     const auto cit = view.all_conns().find(reattach_cid);
     if (cit != view.all_conns().end()) {
@@ -581,7 +591,8 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   // Layer 5 priority: Dangling signal free-end circle drag / click-connect.
   // Yield to an overlapping real block pin unless the dangling signal is already selected.
   localroute::Id hit_dangling_ep = 0;
-  if (HitTestDanglingEndpoint(event->pos(), &hit_dangling_ep) &&
+  if (!IsSimulationEditLocked() &&
+      HitTestDanglingEndpoint(event->pos(), &hit_dangling_ep) &&
       (selected_dangling_ids_.count(hit_dangling_ep) != 0 ||
        !HitTestPin(event->pos(), interaction_config_.port_hit_radius_px).valid)) {
     for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
@@ -619,7 +630,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   // Physical wires require dragging from a port (or Ctrl+Click) so wiring
   // subsequent components onto a busbar is not hijacked by the previously selected wire.
   localroute::Id sel_cid = 0;
-  if (AreHighlightedConnsSingleNet(&sel_cid)) {
+  if (!IsSimulationEditLocked() && AreHighlightedConnsSingleNet(&sel_cid)) {
     const CanvasSignalState* sel_sig = canvas_model_.FindSignal(sel_cid);
     const bool is_phys_sig =
         sel_sig && sel_sig->type == SignalType::kPhysical;

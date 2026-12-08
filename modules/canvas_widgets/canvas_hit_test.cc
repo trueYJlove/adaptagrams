@@ -21,23 +21,84 @@ bool CanvasWidget::HitTestBadge(const QPointF& screen_pos,
   return false;
 }
 
+bool CanvasWidget::IsPointInResizeHandleZone(const QPointF& screen_pos,
+                                             localroute::Id block_id) const {
+  if (!std::isfinite(screen_pos.x()) || !std::isfinite(screen_pos.y())) {
+    return false;
+  }
+  const auto& all_blocks = ActiveView().all_blocks();
+  const auto bit = all_blocks.find(block_id);
+  if (bit == all_blocks.end()) {
+    return false;
+  }
+  const localroute::Rect& rect = bit->second.rect;
+  const QRectF scr = QRectF(WorldToScreen(QPointF(rect.l, rect.t)),
+                            WorldToScreen(QPointF(rect.r, rect.b)))
+                         .normalized();
+  if (scr.adjusted(-2.0, -2.0, 2.0, 2.0).contains(screen_pos)) {
+    return true;
+  }
+  const double radius = interaction_config_.resize_handle_px + 2.0;
+  const double radius_sq = radius * radius;
+  if (IsBusbarBlock(block_id)) {
+    const bool horiz = (rect.r - rect.l) >= (rect.b - rect.t);
+    const QPointF endpoints[2] = {
+        horiz ? WorldToScreen(QPointF(rect.l, (rect.t + rect.b) * 0.5))
+              : WorldToScreen(QPointF((rect.l + rect.r) * 0.5, rect.t)),
+        horiz ? WorldToScreen(QPointF(rect.r, (rect.t + rect.b) * 0.5))
+              : WorldToScreen(QPointF((rect.l + rect.r) * 0.5, rect.b)),
+    };
+    for (const QPointF& ep : endpoints) {
+      const QPointF delta = ep - screen_pos;
+      if (delta.x() * delta.x() + delta.y() * delta.y() <= radius_sq) {
+        return true;
+      }
+    }
+    return false;
+  }
+  const QPointF points[4] = {
+      WorldToScreen(QPointF(rect.l, rect.t)),
+      WorldToScreen(QPointF(rect.r, rect.t)),
+      WorldToScreen(QPointF(rect.l, rect.b)),
+      WorldToScreen(QPointF(rect.r, rect.b)),
+  };
+  for (const QPointF& corner : points) {
+    const QPointF delta = corner - screen_pos;
+    if (delta.x() * delta.x() + delta.y() * delta.y() <= radius_sq) {
+      return true;
+    }
+  }
+  return false;
+}
+
+localroute::Id CanvasWidget::ActiveResizeHandleBlock() const {
+  if (selection_mode_ || zoom_ < theme_config_.icon_lod_zoom ||
+      IsSimulationEditLocked()) {
+    return 0;
+  }
+  const auto& all_blocks = ActiveView().all_blocks();
+  if (drag_kind_ == DragKind::kResizeBlock && resize_block_id_ != 0 &&
+      all_blocks.count(resize_block_id_)) {
+    return resize_block_id_;
+  }
+  if (hover_block_id_ != 0 &&
+      hover_block_id_ != std::numeric_limits<localroute::Id>::max() &&
+      all_blocks.count(hover_block_id_)) {
+    return hover_block_id_;
+  }
+  if (selected_blocks_.size() == 1) {
+    const localroute::Id bid = *selected_blocks_.begin();
+    if (all_blocks.count(bid) && IsPointInResizeHandleZone(last_mouse_pos_, bid)) {
+      return bid;
+    }
+  }
+  return 0;
+}
+
 bool CanvasWidget::HitTestResizeHandle(const QPointF& screen_pos,
                                        localroute::Id* block_id,
                                        int* corner) const {
-  if (selection_mode_ || zoom_ < ThemeTokens::kIconLodZoom) {
-    return false;
-  }
-  // Spec §3.1/§4.3: corner handles appear on hovered block (or single selected
-  // block), never simultaneously on every block in a multi-selection.
-  localroute::Id target_id = 0;
-  if (hover_block_id_ != 0 &&
-      hover_block_id_ != std::numeric_limits<localroute::Id>::max() &&
-      ActiveView().all_blocks().count(hover_block_id_)) {
-    target_id = hover_block_id_;
-  } else if (selected_blocks_.size() == 1 &&
-             ActiveView().all_blocks().count(*selected_blocks_.begin())) {
-    target_id = *selected_blocks_.begin();
-  }
+  const localroute::Id target_id = ActiveResizeHandleBlock();
   if (target_id == 0) {
     return false;
   }
@@ -540,44 +601,32 @@ localroute::Id CanvasWidget::HitTestBlock(const QPointF& world_pos) const {
   return std::numeric_limits<localroute::Id>::max();
 }
 
+bool CanvasWidget::HitTestMultiSelectionBoxEdge(
+    const QPointF& screen_pos) const {
+  if (!HasMultiSelectionBox() || IsSimulationEditLocked()) {
+    return false;
+  }
+  localroute::Rect multi_world{};
+  if (!ComputeSelectionWorldBounds(&multi_world, true, true)) {
+    return false;
+  }
+  const QRectF bounds =
+      QRectF(WorldToScreen(QPointF(multi_world.l, multi_world.t)),
+             WorldToScreen(QPointF(multi_world.r, multi_world.b)))
+          .normalized();
+  const double outset = theme_config_.multi_box_outset_px;
+  constexpr double kBandPx = 6.0;
+  const QRectF box = bounds.adjusted(-outset, -outset, outset, outset);
+  const QRectF outer = box.adjusted(-kBandPx, -kBandPx, kBandPx, kBandPx);
+  if (!outer.contains(screen_pos)) {
+    return false;
+  }
+  const QRectF inner = box.adjusted(kBandPx, kBandPx, -kBandPx, -kBandPx);
+  return !inner.isValid() || !inner.contains(screen_pos);
+}
+
 bool CanvasWidget::HitTestMultiSelectBorder(const QPointF& screen_pos) const {
-  if (selected_blocks_.size() < 2) {
-    return false;
-  }
-  const auto& blocks = ActiveView().all_blocks();
-  double min_l = std::numeric_limits<double>::max();
-  double min_t = std::numeric_limits<double>::max();
-  double max_r = std::numeric_limits<double>::lowest();
-  double max_b = std::numeric_limits<double>::lowest();
-  bool initialized = false;
-  for (localroute::Id id : selected_blocks_) {
-    const auto it = blocks.find(id);
-    if (it == blocks.end()) {
-      continue;
-    }
-    min_l = std::min(min_l, it->second.rect.l);
-    min_t = std::min(min_t, it->second.rect.t);
-    max_r = std::max(max_r, it->second.rect.r);
-    max_b = std::max(max_b, it->second.rect.b);
-    initialized = true;
-  }
-  if (!initialized) {
-    return false;
-  }
-  const QRectF bounds = QRectF(WorldToScreen(QPointF(min_l, min_t)),
-                               WorldToScreen(QPointF(max_r, max_b)))
-                            .normalized();
-  const QRectF outer =
-      bounds.adjusted(-ThemeTokens::kMultiBoxOutsetPx - 4.0,
-                      -ThemeTokens::kMultiBoxOutsetPx - 4.0,
-                      ThemeTokens::kMultiBoxOutsetPx + 4.0,
-                      ThemeTokens::kMultiBoxOutsetPx + 4.0);
-  const QRectF inner =
-      bounds.adjusted(-ThemeTokens::kMultiBoxOutsetPx + 4.0,
-                      -ThemeTokens::kMultiBoxOutsetPx + 4.0,
-                      ThemeTokens::kMultiBoxOutsetPx - 4.0,
-                      ThemeTokens::kMultiBoxOutsetPx - 4.0);
-  return outer.contains(screen_pos) && !inner.contains(screen_pos);
+  return HitTestMultiSelectionBoxEdge(screen_pos);
 }
 
 localroute::Id CanvasWidget::HitTestAreaGrip(const QPointF& screen_pos,

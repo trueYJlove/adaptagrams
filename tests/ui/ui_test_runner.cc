@@ -30,6 +30,7 @@
 
 #include "canvas/core/config_service.h"
 #include "canvas/render/block_symbol_painter.h"
+#include "canvas/render/render_passes.h"
 #include "canvas_render_helpers.h"
 #include "library_widget.h"
 #include "localroute/electrical_layout.h"
@@ -6101,6 +6102,377 @@ int main(int argc, char* argv[]) {
       }
     }
 
+    // UI Batch 2 (B2-1..B2-5)
+    {
+      canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
+      // B2-1: Topological signal dimension derivation, overlay rendering & save/load
+      {
+        canvas->LoadTopology(0);
+        canvas->ResetLocalView();
+        BlockTemplate src_tmpl;
+        src_tmpl.name = QStringLiteral("Constant");
+        src_tmpl.shape = BlockShape::kStandardRect;
+        src_tmpl.left_pins = 0;
+        src_tmpl.right_pins = 1;
+        src_tmpl.width = 60.0;
+        src_tmpl.height = 40.0;
+        BlockTemplate bus_tmpl;
+        bus_tmpl.name = QStringLiteral("Bus Creator");
+        bus_tmpl.kind = BlockKind::kBusCreator;
+        bus_tmpl.shape = BlockShape::kNarrowBar;
+        bus_tmpl.left_pins = 2;
+        bus_tmpl.right_pins = 1;
+        bus_tmpl.width = 10.0;
+        bus_tmpl.height = 60.0;
+        BlockTemplate goto_tmpl;
+        goto_tmpl.name = QStringLiteral("Goto");
+        goto_tmpl.kind = BlockKind::kGoto;
+        goto_tmpl.shape = BlockShape::kGoto;
+        goto_tmpl.left_pins = 1;
+        goto_tmpl.right_pins = 0;
+        goto_tmpl.width = 74.0;
+        goto_tmpl.height = 34.0;
+        goto_tmpl.main_parameter = QStringLiteral("dim_tag");
+        BlockTemplate from_tmpl = goto_tmpl;
+        from_tmpl.name = QStringLiteral("From");
+        from_tmpl.kind = BlockKind::kFrom;
+        from_tmpl.shape = BlockShape::kFrom;
+        from_tmpl.left_pins = 0;
+        from_tmpl.right_pins = 1;
+        BlockTemplate sink_tmpl;
+        sink_tmpl.name = QStringLiteral("Gain");
+        sink_tmpl.shape = BlockShape::kGainTriangle;
+        sink_tmpl.left_pins = 1;
+        sink_tmpl.right_pins = 1;
+        sink_tmpl.width = 60.0;
+        sink_tmpl.height = 40.0;
+
+        const localroute::Id c1 =
+            canvas->AddBlockFromTemplate(src_tmpl, QPointF(0.0, 0.0));
+        const localroute::Id c2 =
+            canvas->AddBlockFromTemplate(src_tmpl, QPointF(0.0, 90.0));
+        const localroute::Id bc =
+            canvas->AddBlockFromTemplate(bus_tmpl, QPointF(160.0, 45.0));
+        const localroute::Id go =
+            canvas->AddBlockFromTemplate(goto_tmpl, QPointF(300.0, 45.0));
+        const localroute::Id fr =
+            canvas->AddBlockFromTemplate(from_tmpl, QPointF(440.0, 45.0));
+        const localroute::Id sk =
+            canvas->AddBlockFromTemplate(sink_tmpl, QPointF(600.0, 45.0));
+        const localroute::Id c3 =
+            canvas->AddBlockFromTemplate(src_tmpl, QPointF(0.0, 200.0));
+        const localroute::Id sk2 =
+            canvas->AddBlockFromTemplate(sink_tmpl, QPointF(180.0, 200.0));
+        const localroute::Id c4 =
+            canvas->AddBlockFromTemplate(src_tmpl, QPointF(300.0, 200.0));
+        const localroute::Id sk3 =
+            canvas->AddBlockFromTemplate(sink_tmpl, QPointF(480.0, 200.0));
+
+        (void)canvas->AddWire(c1, 200, bc, 100);
+        (void)canvas->AddWire(c2, 200, bc, 101);
+        const localroute::Id bus_out_cid = canvas->AddWire(bc, 200, go, 100);
+        const localroute::Id from_out_cid = canvas->AddWire(fr, 200, sk, 100);
+        const localroute::Id explicit_cid = canvas->AddWire(c3, 200, sk2, 100);
+        const localroute::Id scalar_cid = canvas->AddWire(c4, 200, sk3, 100);
+        canvas->mutable_canvas_model().EnsureSignal(explicit_cid).signal_dimension = 4;
+
+        canvas->UpdateDiagram();
+        const auto* bus_s = canvas->canvas_model().FindSignal(bus_out_cid);
+        const auto* from_s = canvas->canvas_model().FindSignal(from_out_cid);
+        const auto* exp_s = canvas->canvas_model().FindSignal(explicit_cid);
+        const auto* sca_s = canvas->canvas_model().FindSignal(scalar_cid);
+        require(bus_s && bus_s->signal_dimension == 2 &&
+                    from_s && from_s->signal_dimension == 2 &&
+                    exp_s && exp_s->signal_dimension == 4 &&
+                    sca_s && sca_s->signal_dimension == 1,
+                "B2-1: UpdateDiagram must derive BusCreator->Goto->From dim=2, preserve explicit dim=4, and keep scalar dim=1");
+
+        canvas->ClearSelection();
+        canvas->FitAll();
+        QApplication::processEvents();
+        const QImage img_dim_off = canvas->grab().toImage();
+        win.property_inspector()->overview_signal_dimensions_check()->setChecked(true);
+        QApplication::processEvents();
+        require(canvas->show_signal_dimensions() &&
+                    win.signal_dimensions_action()->isChecked(),
+                "B2-1: Overview Signal Dimensions checkbox must sync canvas and menu action");
+        const QImage img_dim_on = canvas->grab().toImage();
+        require(img_dim_on != img_dim_off,
+                "B2-1: Enabling Signal Dimensions overlay must change rendered pixels on nonscalar wires");
+
+        // Offscreen RenderPipeline SignalAndCrossingPass must also draw dimensions.
+        {
+          canvas::render::RenderPipeline off_pipe;
+          off_pipe.AddPass(
+              std::make_unique<canvas::render::GridBackgroundPass>());
+          off_pipe.AddPass(
+              std::make_unique<canvas::render::SignalAndCrossingPass>());
+          canvas::render::RenderSceneSnapshot snap;
+          snap.blocks = &canvas->router_view().all_blocks();
+          snap.conns = &canvas->router_view().all_conns();
+          snap.routes = &canvas->router_view().all_routes();
+          snap.camera.SetZoom(1.0);
+          snap.camera.SetPan(100.0, 80.0);
+          snap.camera.SetViewport(800.0, 320.0, 1.0);
+          canvas::core::CanvasModel off_model = canvas->canvas_model();
+          snap.model = &off_model;
+          off_model.set_show_signal_dimensions(false);
+          const QImage off_0 = off_pipe.RenderToImage(snap, 800, 320, 1.0);
+          off_model.set_show_signal_dimensions(true);
+          const QImage off_1 = off_pipe.RenderToImage(snap, 800, 320, 1.0);
+          require(off_1 != off_0,
+                  "B2-1: Offscreen SignalAndCrossingPass must render signal dimensions when enabled");
+        }
+
+        QTemporaryDir dir;
+        require(dir.isValid(), "B2-1: QTemporaryDir failed");
+        const QString proj_path = dir.filePath(QStringLiteral("b2_dims.json"));
+        std::string io_err;
+        require(canvas->SaveProjectFile(proj_path, &io_err),
+                "B2-1: SaveProjectFile failed");
+        canvas->SetShowSignalDimensions(false);
+        require(canvas->LoadProjectFile(proj_path, &io_err) &&
+                    canvas->show_signal_dimensions() &&
+                    canvas->canvas_model().FindSignal(bus_out_cid) &&
+                    canvas->canvas_model().FindSignal(bus_out_cid)->signal_dimension == 2,
+                "B2-1: Project reload must preserve show_signal_dimensions and signal_dimension");
+      }
+
+      // B2-2: Hide Automatic Block Names global toggle + 3-state Name On/Off/Auto + Undo
+      {
+        canvas->LoadTopology(0);
+        canvas->ResetLocalView();
+        BlockTemplate blk_t;
+        blk_t.name = QStringLiteral("Gain");
+        blk_t.shape = BlockShape::kGainTriangle;
+        blk_t.left_pins = 1;
+        blk_t.right_pins = 1;
+        blk_t.width = 60.0;
+        blk_t.height = 40.0;
+        const localroute::Id bid =
+            canvas->AddBlockFromTemplate(blk_t, QPointF(100.0, 100.0));
+        canvas->ClearSelection();
+        QApplication::processEvents();
+
+        require(canvas->hide_automatic_block_names() &&
+                    !canvas->canvas_model().BlockShouldShowName(bid, false, false),
+                "B2-2: Default hide_automatic_block_names=true must hide auto name when unselected");
+        win.property_inspector()
+            ->overview_hide_automatic_names_check()
+            ->setChecked(false);
+        QApplication::processEvents();
+        require(!canvas->hide_automatic_block_names() &&
+                    !win.hide_automatic_names_action()->isChecked() &&
+                    canvas->canvas_model().BlockShouldShowName(bid, false, false),
+                "B2-2: Unchecking Hide Automatic Block Names must reveal auto names and sync menu");
+        win.hide_automatic_names_action()->setChecked(true);
+        QApplication::processEvents();
+        require(canvas->hide_automatic_block_names() &&
+                    !canvas->canvas_model().BlockShouldShowName(bid, false, false),
+                "B2-2: Re-checking Hide Automatic Block Names must hide unselected auto names again");
+
+        canvas->SetBlockNameVisibilityMode(bid, 1);  // Name On
+        require(canvas->canvas_model().BlockShouldShowName(bid, false, false),
+                "B2-2: Block Name On must show name when unselected");
+        require(canvas->Undo() &&
+                    !canvas->canvas_model().BlockShouldShowName(bid, false, false),
+                "B2-2: Undo of Block Name On must restore hidden state");
+        require(canvas->Redo() &&
+                    canvas->canvas_model().BlockShouldShowName(bid, false, false),
+                "B2-2: Redo of Block Name On must restore visible state");
+
+        canvas->SetBlockNameVisibilityMode(bid, 2);  // Name Off
+        canvas->StepSmokeSelectBlocks({bid});
+        require(!canvas->canvas_model().BlockShouldShowName(bid, false, true) &&
+                    canvas->canvas_model().BlockShouldShowName(bid, true, false),
+                "B2-2: Block Name Off must hide selected name while hover still reveals it");
+        canvas->SetBlockNameVisibilityMode(bid, 0);  // Auto
+        require(canvas->canvas_model().BlockShouldShowName(bid, false, true) &&
+                    !canvas->canvas_model().BlockShouldShowName(bid, false, false),
+                "B2-2: Block Name Auto must follow selected state");
+      }
+
+      // B2-3: Multi-selection outer box edge drag & single-selection handle hover decoupling
+      {
+        canvas->LoadTopology(0);
+        canvas->ResetLocalView();
+        BlockTemplate blk_t;
+        blk_t.name = QStringLiteral("Unit");
+        blk_t.shape = BlockShape::kStandardRect;
+        blk_t.left_pins = 1;
+        blk_t.right_pins = 1;
+        blk_t.width = 60.0;
+        blk_t.height = 40.0;
+        const localroute::Id b1 =
+            canvas->AddBlockFromTemplate(blk_t, QPointF(100.0, 100.0));
+        const localroute::Id b2 =
+            canvas->AddBlockFromTemplate(blk_t, QPointF(260.0, 100.0));
+        (void)canvas->AddWire(b1, 200, b2, 100);
+        CanvasAnnotation note;
+        note.id = 980u;
+        note.kind = CanvasAnnotationKind::kNote;
+        note.rect = {150.0, 180.0, 220.0, 210.0};
+        note.text = "MultiNote";
+        canvas->mutable_canvas_model().annotations().push_back(note);
+
+        // First test single-selection handle hover decoupling on b1
+        canvas->StepSmokeMousePress(QPointF(100.0, 100.0), Qt::LeftButton);
+        canvas->StepSmokeMouseRelease(QPointF(100.0, 100.0), Qt::LeftButton);
+        require(canvas->selected_block_count() == 1u &&
+                    canvas->AreResizeHandlesVisibleForBlock(b1),
+                "B2-3: Clicking b1 must show corner handles while pointer is over b1");
+        canvas->StepSmokeMouseMove(QPointF(700.0, 700.0));
+        require(canvas->selected_block_count() == 1u &&
+                    canvas->selected_blocks().count(b1) == 1u &&
+                    !canvas->AreResizeHandlesVisibleForBlock(b1),
+                "B2-3: Moving pointer away must hide corner handles while keeping b1 selected");
+        canvas->StepSmokeMouseMove(QPointF(100.0, 100.0));
+        require(canvas->AreResizeHandlesVisibleForBlock(b1),
+                "B2-3: Moving pointer back over b1 must show corner handles again");
+
+        // Now test mixed multi-selection outer box edge drag ({b1, b2, note})
+        canvas->StepSmokeKeyPress(Qt::Key_A, Qt::ControlModifier);
+        require(canvas->HasMultiSelectionBoxForTest() &&
+                    canvas->selected_block_count() == 2u &&
+                    canvas->selected_annotation_count() == 1u,
+                "B2-3: Ctrl+A must create mixed multi-selection box");
+        localroute::Rect sel_bounds{};
+        require(canvas->StepSmokeSelectionWorldBounds(&sel_bounds),
+                "B2-3: Expected valid selection bounds");
+        const QPointF edge_press_world(
+            (sel_bounds.l + sel_bounds.r) * 0.5, sel_bounds.t - 4.0);
+        const localroute::Rect b1_r0 = canvas->router_view().block(b1).rect;
+        const localroute::Rect b2_r0 = canvas->router_view().block(b2).rect;
+        const localroute::Rect note_r0 =
+            canvas->canvas_model().annotations().front().rect;
+
+        canvas->StepSmokeMousePress(edge_press_world, Qt::LeftButton);
+        canvas->StepSmokeMouseMove(edge_press_world + QPointF(40.0, 25.0));
+        canvas->StepSmokeMouseRelease(edge_press_world + QPointF(40.0, 25.0),
+                                      Qt::LeftButton);
+        const localroute::Rect b1_r1 = canvas->router_view().block(b1).rect;
+        const localroute::Rect b2_r1 = canvas->router_view().block(b2).rect;
+        const localroute::Rect note_r1 =
+            canvas->canvas_model().annotations().front().rect;
+        require(std::abs((b1_r1.l - b1_r0.l) - 40.0) < 6.0 &&
+                    std::abs((b2_r1.l - b2_r0.l) - 40.0) < 6.0 &&
+                    std::abs((note_r1.l - note_r0.l) - 40.0) < 6.0 &&
+                    std::abs((b1_r1.t - b1_r0.t) - 25.0) < 6.0,
+                "B2-3: Dragging multi-selection outer box edge must move blocks and annotations together");
+        require(canvas->Undo() &&
+                    std::abs(canvas->router_view().block(b1).rect.l - b1_r0.l) < 1e-6 &&
+                    std::abs(canvas->canvas_model().annotations().front().rect.l -
+                             note_r0.l) < 1e-6,
+                "B2-3: Single Undo must restore all items moved via multi-selection box edge");
+      }
+
+      // B2-4: Simulation Running edit lock + light-gray backdrop + Stop restore
+      {
+        canvas->LoadTopology(0);
+        canvas->ResetLocalView();
+        BlockTemplate blk_t;
+        blk_t.name = QStringLiteral("Gain");
+        blk_t.shape = BlockShape::kGainTriangle;
+        blk_t.left_pins = 1;
+        blk_t.right_pins = 1;
+        blk_t.width = 60.0;
+        blk_t.height = 40.0;
+        const localroute::Id b1 =
+            canvas->AddBlockFromTemplate(blk_t, QPointF(100.0, 100.0));
+        const localroute::Id b2 =
+            canvas->AddBlockFromTemplate(blk_t, QPointF(260.0, 100.0));
+        const localroute::Id cid = canvas->AddWire(b1, 200, b2, 100);
+        canvas->ClearSelection();
+        QApplication::processEvents();
+        const QImage img_stopped = canvas->grab().toImage();
+        const localroute::Rect b1_orig = canvas->router_view().block(b1).rect;
+
+        win.sim_run_action()->trigger();
+        QApplication::processEvents();
+        require(canvas->IsSimulationEditLocked() &&
+                    canvas->simulation_run_state() ==
+                        CanvasWidget::SimulationRunState::kRunning,
+                "B2-4: Run action must put canvas into kRunning edit-locked state");
+        const QImage img_running = canvas->grab().toImage();
+        require(img_running != img_stopped,
+                "B2-4: Running state must apply subtle light-gray canvas backdrop tint");
+
+        // Click to inspect selection must still work
+        canvas->StepSmokeMousePress(QPointF(100.0, 100.0), Qt::LeftButton);
+        canvas->StepSmokeMouseRelease(QPointF(100.0, 100.0), Qt::LeftButton);
+        require(canvas->selected_block_count() == 1u &&
+                    canvas->selected_blocks().count(b1) == 1u &&
+                    !canvas->AreResizeHandlesVisibleForBlock(b1),
+                "B2-4: Selecting block during Run must still inspect selection without resize handles");
+
+        // Attempt drag, delete, arrange, inline edit — all must be blocked
+        canvas->StepSmokeMousePress(QPointF(100.0, 100.0), Qt::LeftButton);
+        canvas->StepSmokeMouseMove(QPointF(180.0, 160.0));
+        canvas->StepSmokeMouseRelease(QPointF(180.0, 160.0), Qt::LeftButton);
+        canvas->DeleteSelection();
+        canvas->ArrangeSystemAutomatically();
+        canvas->StepSmokeKeyPress(Qt::Key_F2);
+        require(canvas->block_count() == 2u && canvas->conn_count() == 1u &&
+                    std::abs(canvas->router_view().block(b1).rect.l - b1_orig.l) < 1e-6 &&
+                    !canvas->has_inline_editor(),
+                "B2-4: Running state must block drag, delete, arrange, and inline editing");
+        (void)cid;
+
+        // Wheel zoom must still work
+        const double z0 = canvas->zoom();
+        canvas->StepSmokeWheel(QPointF(100.0, 100.0), 120);
+        require(canvas->zoom() > z0,
+                "B2-4: Zoom/pan must remain responsive while simulation is running");
+
+        win.sim_stop_action()->trigger();
+        QApplication::processEvents();
+        require(!canvas->IsSimulationEditLocked(),
+                "B2-4: Stop action must unlock canvas editing");
+        canvas->StepSmokeMousePress(QPointF(100.0, 100.0), Qt::LeftButton);
+        canvas->StepSmokeMouseMove(QPointF(150.0, 100.0));
+        canvas->StepSmokeMouseRelease(QPointF(150.0, 100.0), Qt::LeftButton);
+        require(canvas->router_view().block(b1).rect.l > b1_orig.l + 10.0,
+                "B2-4: Dragging must work again after stopping simulation");
+      }
+
+      // B2-5: Read-only project file save protection & make-writable helper
+      {
+        canvas->LoadTopology(0);
+        canvas->ResetLocalView();
+        BlockTemplate blk_t;
+        blk_t.name = QStringLiteral("Unit");
+        blk_t.shape = BlockShape::kStandardRect;
+        blk_t.left_pins = 1;
+        blk_t.right_pins = 1;
+        const localroute::Id bid =
+            canvas->AddBlockFromTemplate(blk_t, QPointF(0.0, 0.0));
+        require(bid != 0, "B2-5: Expected block");
+        QTemporaryDir ro_dir;
+        require(ro_dir.isValid(), "B2-5: QTemporaryDir failed");
+        const QString ro_path =
+            ro_dir.filePath(QStringLiteral("readonly_project.json"));
+        std::string ro_err;
+        require(canvas->SaveProjectFile(ro_path, &ro_err),
+                "B2-5: Initial SaveProjectFile failed");
+        QFile ro_file(ro_path);
+        require(ro_file.setPermissions(QFileDevice::ReadOwner |
+                                       QFileDevice::ReadUser),
+                "B2-5: Failed to mark project file read-only");
+        require(MainWindow::IsProjectFileReadOnly(ro_path),
+                "B2-5: IsProjectFileReadOnly must return true on read-only .json");
+
+        // In-memory edit marks dirty state even when target file is read-only
+        (void)canvas->AddBlockFromTemplate(blk_t, QPointF(120.0, 0.0));
+        require(canvas->is_project_dirty() && canvas->block_count() == 2u,
+                "B2-5: In-memory edit on read-only project must succeed and set dirty flag");
+
+        require(MainWindow::MakeWritableAndSaveProject(canvas, ro_path, &ro_err) &&
+                    !MainWindow::IsProjectFileReadOnly(ro_path) &&
+                    !canvas->is_project_dirty(),
+                "B2-5: MakeWritableAndSaveProject must clear read-only, save, and clear dirty flag");
+      }
+    }
+
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "
         "minimap_hold=1 space_pan=1 rotation_undo=1 "
@@ -6123,7 +6495,7 @@ int main(int argc, char* argv[]) {
         "phase_s0_busbar_power_grid=1 phase_s1_ieee9bus_track_c=1 "
         "phase_s2_substation_32_bay=1 "
         "subsystem_signal_preservation=1 presets_minus9_10_11=1 "
-        "ui_batch1_p0_p1=1 ui_batch1_review_fixes=1";
+        "ui_batch1_p0_p1=1 ui_batch1_review_fixes=1 ui_batch2=1";
     std::cout << pass_msg << std::endl;
     if (!out_path.isEmpty()) {
       std::ofstream fout(out_path.toStdString());

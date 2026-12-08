@@ -33,10 +33,12 @@
 using namespace canvas_geometry;
 
 void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
+  const bool sim_locked = IsSimulationEditLocked();
   // Layer 3 priority: Port magnetic zone (8px/zoom) -> PortWiring / Subsystem
   // port drag.
   const PinHit pin_hit =
-      HitTestPin(event->pos(), interaction_config_.port_hit_radius_px);
+      sim_locked ? PinHit{}
+                 : HitTestPin(event->pos(), interaction_config_.port_hit_radius_px);
   if (pin_hit.valid) {
     const CanvasBlockState* bv = canvas_model_.FindBlock(pin_hit.block_id);
     if ((event->modifiers() & Qt::AltModifier) && bv &&
@@ -74,7 +76,7 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
 
   // Multi-input left edge '+' hover drag-out to add new input port and wire.
   localroute::Id dyn_plus_bid = 0;
-  if (HitTestMultiInputDynamicEdge(event->pos(), &dyn_plus_bid)) {
+  if (!sim_locked && HitTestMultiInputDynamicEdge(event->pos(), &dyn_plus_bid)) {
     const auto bit = ActiveView().all_blocks().find(dyn_plus_bid);
     if (bit != ActiveView().all_blocks().end()) {
       const QPointF w = ScreenToWorld(event->pos());
@@ -94,7 +96,7 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
 
   // Signal label or Block name label drag / slow-second-click inline rename.
   localroute::Id lbl_cid = 0;
-  if (HitTestSignalLabel(event->pos(), &lbl_cid)) {
+  if (!sim_locked && HitTestSignalLabel(event->pos(), &lbl_cid)) {
     drag_seg_conn_id_ = lbl_cid;
     move_label_block_id_ = 0;
     drag_duplicate_ = (event->modifiers() & Qt::ControlModifier) != 0;
@@ -107,7 +109,7 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     return;
   }
   localroute::Id name_bid = 0;
-  if (HitTestBlockNameLabel(event->pos(), &name_bid)) {
+  if (!sim_locked && HitTestBlockNameLabel(event->pos(), &name_bid)) {
     const qint64 now = fps_clock_.elapsed();
     if (selected_blocks_.count(name_bid) &&
         click_selected_candidate_block_ == name_bid &&
@@ -146,6 +148,21 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     focused_block_id_ = hit;
     if (selection_mode_) {
       update();
+      return;
+    }
+    if (sim_locked) {
+      if (shift_at_press_) {
+        if (!selected_blocks_.insert(hit).second && selected_blocks_.size() > 1) {
+          selected_blocks_.erase(hit);
+        }
+      } else if (!selected_blocks_.count(hit)) {
+        ClearAllSelectionSets();
+        selected_blocks_.insert(hit);
+      }
+      reference_block_id_ = hit;
+      SyncActionBarOverlay();
+      update();
+      emit SelectionChanged();
       return;
     }
     const CanvasBlockState* hit_vis = canvas_model_.FindBlock(hit);
@@ -259,8 +276,8 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     return;
   }
 
-  // Multi-selection group bounding box border drags all selected blocks.
-  if (HitTestMultiSelectBorder(event->pos())) {
+  // Multi-selection group bounding box edge drags all selected items.
+  if (HitTestMultiSelectionBoxEdge(event->pos())) {
     drag_kind_ = DragKind::kMoveBlocks;
     drag_start_world_ = world_pos;
     drag_initial_rects_.clear();
@@ -271,13 +288,18 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     }
     CaptureInternalDragRoutes();
     CaptureSelectedAnnotationsForDrag();
+    setCursor(Qt::SizeAllCursor);
+    UpdateViewportPriority();
+    SetHintsMode(HintsMode::kMovement);
+    SyncActionBarOverlay();
+    update();
     return;
   }
 
   // Layer 2: Wire vertex Shift+Drag diagonal edit (VertexDragging).
   localroute::Id vtx_cid = 0;
   std::size_t vtx_idx = 0;
-  if ((event->modifiers() & Qt::ShiftModifier) &&
+  if (!sim_locked && (event->modifiers() & Qt::ShiftModifier) &&
       HitTestWireVertex(event->pos(), &vtx_cid, &vtx_idx)) {
     const auto rit = view.all_routes().find(vtx_cid);
     if (rit != view.all_routes().end()) {
@@ -308,7 +330,7 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
   if (HitTestWireSegment(event->pos(), &seg_cid, &seg_idx, &seg_vert)) {
     const auto cit = view.all_conns().find(seg_cid);
     const auto rit = view.all_routes().find(seg_cid);
-    if ((event->modifiers() & Qt::ControlModifier) &&
+    if (!sim_locked && (event->modifiers() & Qt::ControlModifier) &&
         cit != view.all_conns().end() && rit != view.all_routes().end() &&
         seg_idx + 1 < rit->second.points.size()) {
       const localroute::Conn& base = cit->second;
@@ -349,12 +371,7 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     const std::vector<localroute::Id> subtree =
         CollectBranchSubtreeConns(seg_cid, event->pos(), &click_world);
     if (!shift_at_press_) {
-      selected_blocks_.clear();
-      highlighted_conns_.clear();
-      selected_dangling_ids_.clear();
-      selected_annotations_.clear();
-      selected_area_ids_.clear();
-      selected_area_id_ = 0;
+      ClearAllSelectionSets();
     }
     for (localroute::Id cid : subtree) {
       highlighted_conns_.insert(cid);
@@ -362,11 +379,13 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     last_signal_click_world_ = QPointF(click_world.x, click_world.y);
     has_last_signal_click_ = true;
     last_signal_click_conn_id_ = seg_cid;
-    drag_kind_ = DragKind::kMoveSegment;
-    drag_seg_conn_id_ = seg_cid;
-    drag_seg_index_ = seg_idx;
-    drag_seg_is_vertical_ = seg_vert;
-    setCursor(seg_vert ? Qt::SizeHorCursor : Qt::SizeVerCursor);
+    if (!sim_locked) {
+      drag_kind_ = DragKind::kMoveSegment;
+      drag_seg_conn_id_ = seg_cid;
+      drag_seg_index_ = seg_idx;
+      drag_seg_is_vertical_ = seg_vert;
+      setCursor(seg_vert ? Qt::SizeHorCursor : Qt::SizeVerCursor);
+    }
     SyncActionBarOverlay();
     update();
     emit SelectionChanged();
@@ -374,7 +393,7 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
   }
 
   localroute::Id hit_cid = 0;
-  if ((event->modifiers() & Qt::ControlModifier) &&
+  if (!sim_locked && (event->modifiers() & Qt::ControlModifier) &&
       HitTestWire(event->pos(), &hit_cid)) {
     const auto cit = view.all_conns().find(hit_cid);
     const auto rit = view.all_routes().find(hit_cid);
@@ -476,7 +495,7 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
   if (ann_id != 0) {
     for (const CanvasAnnotation& a : canvas_model_.annotations()) {
       if (a.id == ann_id) {
-        if ((event->modifiers() & Qt::AltModifier) &&
+        if (!sim_locked && (event->modifiers() & Qt::AltModifier) &&
             event->button() == Qt::LeftButton) {
           alt_ann_connector_active_ = true;
           alt_ann_connector_id_ = ann_id;
@@ -494,10 +513,20 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
         if (shift_at_press_) {
           if (!selected_annotations_.insert(ann_id).second) {
             selected_annotations_.erase(ann_id);
+            SyncActionBarOverlay();
+            update();
+            emit SelectionChanged();
+            return;
           }
         } else if (!selected_annotations_.count(ann_id)) {
           ClearAllSelectionSets();
           selected_annotations_.insert(ann_id);
+        }
+        if (sim_locked) {
+          SyncActionBarOverlay();
+          update();
+          emit SelectionChanged();
+          return;
         }
         if (!selected_blocks_.empty() &&
             selected_annotations_.count(ann_id) != 0) {
@@ -538,6 +567,14 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
   int area_edge = -1;
   const localroute::Id area_id = HitTestAreaGrip(event->pos(), &area_edge);
   if (area_id != 0) {
+    if (sim_locked) {
+      ClearAllSelectionSets();
+      selected_area_id_ = area_id;
+      SyncActionBarOverlay();
+      update();
+      emit SelectionChanged();
+      return;
+    }
     for (const CanvasAnnotation& a : canvas_model_.annotations()) {
       if (a.id == area_id) {
         selected_area_id_ = area_id;

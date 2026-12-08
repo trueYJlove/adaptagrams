@@ -347,7 +347,7 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
   }
 
   localroute::Rect multi_world{};
-  if (selected_blocks_.size() > 1 &&
+  if (HasMultiSelectionBox() &&
       ComputeSelectionWorldBounds(&multi_world, true, true)) {
     const QRectF selection_bounds =
         QRectF(WorldToScreen(QPointF(multi_world.l, multi_world.t)),
@@ -393,42 +393,35 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     painter->drawRect(focus);
   }
 
-  // 6) Corner Resize Handles (ONLY on hovered block or single selection).
-  if (!selection_mode_ && zoom_ >= theme_config_.icon_lod_zoom) {
-    localroute::Id handle_block = 0;
-    if (hover_block_id_ != 0 && all_blocks.count(hover_block_id_)) {
-      handle_block = hover_block_id_;
-    } else if (selected_blocks_.size() == 1 &&
-               all_blocks.count(*selected_blocks_.begin())) {
-      handle_block = *selected_blocks_.begin();
-    }
-    if (handle_block != 0) {
-      const QRectF r = screen_rect_for_block(handle_block);
-      const double handle = interaction_config_.resize_handle_px;
-      painter->setPen(QPen(TokenColor(theme_config_.reference), 1.2));
-      painter->setBrush(Qt::white);
-      if (IsBusbarBlock(handle_block)) {
-        const auto bit = all_blocks.find(handle_block);
-        const bool horiz =
-            bit == all_blocks.end() ||
-            (bit->second.rect.r - bit->second.rect.l) >=
-                (bit->second.rect.b - bit->second.rect.t);
-        const QPointF end_a =
-            horiz ? QPointF(r.left(), r.center().y())
-                  : QPointF(r.center().x(), r.top());
-        const QPointF end_b =
-            horiz ? QPointF(r.right(), r.center().y())
-                  : QPointF(r.center().x(), r.bottom());
-        for (const QPointF& ep : {end_a, end_b}) {
-          painter->drawRect(QRectF(ep.x() - handle * 0.5,
-                                   ep.y() - handle * 0.5, handle, handle));
-        }
-      } else {
-        for (const QPointF& corner :
-             {r.topLeft(), r.topRight(), r.bottomLeft(), r.bottomRight()}) {
-          painter->drawRect(QRectF(corner.x() - handle * 0.5,
-                                   corner.y() - handle * 0.5, handle, handle));
-        }
+  // 6) Corner Resize Handles (hovered block or single selection while pointer
+  // remains within the block/handle hover zone).
+  const localroute::Id handle_block = ActiveResizeHandleBlock();
+  if (handle_block != 0) {
+    const QRectF r = screen_rect_for_block(handle_block);
+    const double handle = interaction_config_.resize_handle_px;
+    painter->setPen(QPen(TokenColor(theme_config_.reference), 1.2));
+    painter->setBrush(Qt::white);
+    if (IsBusbarBlock(handle_block)) {
+      const auto bit = all_blocks.find(handle_block);
+      const bool horiz =
+          bit == all_blocks.end() ||
+          (bit->second.rect.r - bit->second.rect.l) >=
+              (bit->second.rect.b - bit->second.rect.t);
+      const QPointF end_a =
+          horiz ? QPointF(r.left(), r.center().y())
+                : QPointF(r.center().x(), r.top());
+      const QPointF end_b =
+          horiz ? QPointF(r.right(), r.center().y())
+                : QPointF(r.center().x(), r.bottom());
+      for (const QPointF& ep : {end_a, end_b}) {
+        painter->drawRect(QRectF(ep.x() - handle * 0.5,
+                                 ep.y() - handle * 0.5, handle, handle));
+      }
+    } else {
+      for (const QPointF& corner :
+           {r.topLeft(), r.topRight(), r.bottomLeft(), r.bottomRight()}) {
+        painter->drawRect(QRectF(corner.x() - handle * 0.5,
+                                 corner.y() - handle * 0.5, handle, handle));
       }
     }
   }
