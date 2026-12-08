@@ -30,6 +30,7 @@
 
 #include "canvas/core/config_service.h"
 #include "canvas/render/block_symbol_painter.h"
+#include "canvas_render_helpers.h"
 #include "library_widget.h"
 #include "localroute/electrical_layout.h"
 #include "localroute/spatial_grid_index.h"
@@ -5760,10 +5761,50 @@ int main(int argc, char* argv[]) {
         require(virtual_bus_count == 2,
                 "Review P0-2: UpdateDiagram after ConvertWireToGotoFrom must propagate kVirtualBus across Goto->From");
         canvas->SetCompilationVisualPreviewEnabled(true);
-        const CanvasSignalState* sw_prev =
-            canvas->canvas_model().FindSignal(scalar_w);
-        require(sw_prev && sw_prev->type == SignalType::kScalar,
-                "Review P1-10: Compilation Visual Preview must keep scalar wires as kScalar without cid%8 fabrication");
+        (void)canvas->grab();
+        const auto& model_const = canvas->canvas_model();
+        const auto& conns_const = canvas->router_view().all_conns();
+        const CanvasSignalState rendered_scalar =
+            canvas_render_internal::ResolveRenderSignal(
+                model_const, scalar_w,
+                canvas->compilation_visual_preview_enabled());
+        const CanvasSignalState rendered_wide =
+            canvas_render_internal::ResolveRenderSignal(
+                model_const, w_wide,
+                canvas->compilation_visual_preview_enabled());
+        require(rendered_scalar.type == SignalType::kScalar &&
+                    rendered_scalar.domain == PhysicalDomain::kNone &&
+                    rendered_scalar.breakpoint == BreakpointState::kNone &&
+                    rendered_scalar.sample_time.empty() &&
+                    !canvas_render_internal::IsCompiledCustomWire(
+                        model_const, conns_const, scalar_w,
+                        canvas->compilation_visual_preview_enabled()),
+                "Review P1-10: Compilation Visual Preview render path must keep scalar wires as kScalar without cid%8 fabrication");
+        require(rendered_wide.type == SignalType::kWide &&
+                    canvas_render_internal::IsCompiledCustomWire(
+                        model_const, conns_const, w_wide,
+                        canvas->compilation_visual_preview_enabled()),
+                "Review P1-10: Compilation Visual Preview render path must preserve explicit kWide custom wire state");
+        int rendered_virtual_bus = 0;
+        for (const auto& ckv : conns_const) {
+          if (ckv.second.src == bc ||
+              (model_const.FindBlock(ckv.second.src) &&
+               model_const.FindBlock(ckv.second.src)->shape ==
+                   BlockShape::kFrom)) {
+            const CanvasSignalState rsig =
+                canvas_render_internal::ResolveRenderSignal(
+                    model_const, ckv.first,
+                    canvas->compilation_visual_preview_enabled());
+            if (rsig.type == SignalType::kVirtualBus &&
+                canvas_render_internal::IsCompiledCustomWire(
+                    model_const, conns_const, ckv.first,
+                    canvas->compilation_visual_preview_enabled())) {
+              ++rendered_virtual_bus;
+            }
+          }
+        }
+        require(rendered_virtual_bus == 2,
+                "Review P1-10: Compilation Visual Preview render path must reflect Goto->From kVirtualBus topology");
         canvas->SetCompilationVisualPreviewEnabled(false);
       }
 
@@ -5787,8 +5828,7 @@ int main(int argc, char* argv[]) {
                 "P1-3: Action bar near viewport top edge must flip below target block");
       }
 
-      // Review P0-1 & P1-2 & P1-4: CutSelection preserves uncopied annotations, Paste clears stale selection,
-      // mixed drag & nudge moves annotations together with Undo, and mixed selection is never misclassified as single.
+      // Review P0-1 & P1-2 & P1-4 & Area/Signal ActionBar isolation:
       {
         canvas->LoadTopology(0);
         canvas->ResetLocalView();
@@ -5803,14 +5843,32 @@ int main(int argc, char* argv[]) {
         note.rect = {-40.0, -90.0, 40.0, -55.0};
         note.text = "Keep On Cut";
         canvas->mutable_canvas_model().annotations().push_back(note);
+        CanvasAnnotation area;
+        area.id = 926;
+        area.kind = CanvasAnnotationKind::kArea;
+        area.rect = {-55.0, -125.0, 60.0, 42.0};
+        area.text = "Keep Area On Cut";
+        canvas->mutable_canvas_model().annotations().push_back(area);
 
-        // Select mixed {b1, note} via marquee enclosing both
-        canvas->StepSmokeMousePress(QPointF(-55.0, -100.0), Qt::LeftButton);
-        canvas->StepSmokeMouseMove(QPointF(60.0, 45.0));
-        canvas->StepSmokeMouseRelease(QPointF(60.0, 45.0), Qt::LeftButton);
+        auto find_ann_rect = [&](localroute::Id id,
+                                 localroute::Rect* out) -> bool {
+          for (const CanvasAnnotation& a : canvas->canvas_model().annotations()) {
+            if (a.id == id) {
+              if (out) *out = a.rect;
+              return true;
+            }
+          }
+          return false;
+        };
+
+        // Select mixed {b1, note(925), area(926)} via marquee enclosing all three
+        canvas->StepSmokeMousePress(QPointF(-65.0, -135.0), Qt::LeftButton);
+        canvas->StepSmokeMouseMove(QPointF(70.0, 52.0));
+        canvas->StepSmokeMouseRelease(QPointF(70.0, 52.0), Qt::LeftButton);
         require(canvas->selected_block_count() == 1u &&
-                    canvas->selected_annotation_count() == 1u,
-                "Review P1-2: Mixed marquee must select block and annotation together");
+                    canvas->selected_annotation_count() == 1u &&
+                    canvas->selected_areas().count(926u) == 1u,
+                "Review P1-2: Mixed marquee must select block, kNote, and kArea together");
 
         // P1-4: Mixed selection must NOT report single-block or single-conn
         localroute::Id dummy_id = 0;
@@ -5818,55 +5876,94 @@ int main(int argc, char* argv[]) {
                     !canvas->GetSingleSelectedConnId(&dummy_id),
                 "Review P1-4: Mixed selection must not report single-block/conn selection");
 
-        // P1-2: Dragging selected annotation moves BOTH block and annotation, and Undo restores both
+        // P1-2: Dragging selected note moves block, kNote, AND kArea together, and Undo restores all three
         const double b1_l0 = canvas->router_view().block(b1).rect.l;
-        const double ann_l0 =
-            canvas->canvas_model().annotations().front().rect.l;
+        localroute::Rect note_r0{};
+        localroute::Rect area_r0{};
+        require(find_ann_rect(925u, &note_r0) && find_ann_rect(926u, &area_r0),
+                "Expected note 925 and area 926 before mixed drag");
         canvas->StepSmokeMousePress(QPointF(0.0, -72.0), Qt::LeftButton);
         canvas->StepSmokeMouseMove(QPointF(40.0, -72.0));
         canvas->StepSmokeMouseRelease(QPointF(40.0, -72.0), Qt::LeftButton);
-        require(std::abs((canvas->router_view().block(b1).rect.l - b1_l0) -
-                         40.0) < 6.0 &&
-                    std::abs((canvas->canvas_model().annotations().front().rect.l -
-                              ann_l0) -
-                             40.0) < 6.0,
-                "Review P1-2: Dragging selected annotation in mixed selection must move block and annotation together");
+        localroute::Rect note_after_drag{};
+        localroute::Rect area_after_drag{};
+        require(find_ann_rect(925u, &note_after_drag) &&
+                    find_ann_rect(926u, &area_after_drag) &&
+                    std::abs((canvas->router_view().block(b1).rect.l - b1_l0) -
+                             40.0) < 6.0 &&
+                    std::abs((note_after_drag.l - note_r0.l) - 40.0) < 6.0 &&
+                    std::abs((area_after_drag.l - area_r0.l) - 40.0) < 6.0,
+                "Review P1-2: Dragging in mixed selection must move block, kNote, and kArea together");
         require(canvas->Undo() &&
+                    find_ann_rect(925u, &note_after_drag) &&
+                    find_ann_rect(926u, &area_after_drag) &&
                     std::abs(canvas->router_view().block(b1).rect.l - b1_l0) <
                         1e-6 &&
-                    std::abs(
-                        canvas->canvas_model().annotations().front().rect.l -
-                        ann_l0) < 1e-6,
-                "Review P1-2: Undo of mixed drag must restore block and annotation together");
+                    std::abs(note_after_drag.l - note_r0.l) < 1e-6 &&
+                    std::abs(area_after_drag.l - area_r0.l) < 1e-6,
+                "Review P1-2: Undo of mixed drag must restore block, kNote, and kArea together");
 
-        // P1-2: Keyboard nudge moves BOTH block and annotation, and Undo restores both
+        // P1-2: Keyboard nudge moves block, kNote, AND kArea, and Undo restores all three
         canvas->StepSmokeKeyPress(Qt::Key_Right);
-        require(canvas->router_view().block(b1).rect.l > b1_l0 + 0.5 &&
-                    canvas->canvas_model().annotations().front().rect.l >
-                        ann_l0 + 0.5,
-                "Review P1-2: Arrow nudge in mixed selection must translate annotation with block");
+        require(find_ann_rect(925u, &note_after_drag) &&
+                    find_ann_rect(926u, &area_after_drag) &&
+                    canvas->router_view().block(b1).rect.l > b1_l0 + 0.5 &&
+                    note_after_drag.l > note_r0.l + 0.5 &&
+                    area_after_drag.l > area_r0.l + 0.5,
+                "Review P1-2: Arrow nudge in mixed selection must translate kNote and kArea with block");
         require(canvas->Undo() &&
-                    std::abs(
-                        canvas->canvas_model().annotations().front().rect.l -
-                        ann_l0) < 1e-6,
-                "Review P1-2: Undo after mixed nudge must restore annotation");
+                    find_ann_rect(925u, &note_after_drag) &&
+                    find_ann_rect(926u, &area_after_drag) &&
+                    std::abs(note_after_drag.l - note_r0.l) < 1e-6 &&
+                    std::abs(area_after_drag.l - area_r0.l) < 1e-6,
+                "Review P1-2: Undo after mixed nudge must restore kNote and kArea");
 
-        // P0-1: CutSelection + Paste must preserve uncopied annotation and leave clean selection
+        // P0-1: CutSelection + Paste must preserve uncopied kNote AND kArea and leave clean selection
         canvas->StepSmokeKeyPress(Qt::Key_A, Qt::ControlModifier);
         canvas->CutSelection();
         require(canvas->block_count() == 0u &&
-                    canvas->canvas_model().annotations().size() == 1u &&
-                    canvas->canvas_model().annotations().front().text ==
-                        "Keep On Cut",
-                "Review P0-1: CutSelection must preserve uncopied annotation without data loss");
-        (void)w12;
+                    canvas->canvas_model().annotations().size() == 2u &&
+                    find_ann_rect(925u, &note_after_drag) &&
+                    find_ann_rect(926u, &area_after_drag),
+                "Review P0-1: CutSelection must preserve uncopied kNote and kArea without data loss");
         canvas->PasteSelection();
         require(canvas->block_count() == 2u &&
                     canvas->selected_block_count() == 2u &&
                     canvas->selected_annotation_count() == 0u &&
+                    canvas->selected_areas().empty() &&
                     canvas->selected_conn_count() == 0u &&
                     canvas->selected_dangling_count() == 0u,
-                "Review P0-1: PasteSelection must clear stale annotation/conn/dangling selection");
+                "Review P0-1: PasteSelection must clear stale annotation/area/conn/dangling selection");
+
+        // Signal + Annotation ActionBar isolation: 1 signal alone shows bar; + Shift+Click kNote hides kSignalLine bar
+        require(canvas->Undo() && canvas->Undo(),
+                "Expected Undo of Paste and Cut to restore b1, b2, w12, note, and area");
+        canvas->StepSmokeSelectConns({w12});
+        QApplication::processEvents();
+        require(canvas->action_bar() && canvas->action_bar()->isVisible(),
+                "Single selected wire w12 must display kSignalLine action bar");
+        canvas->StepSmokeMousePress(QPointF(0.0, -72.0), Qt::LeftButton,
+                                    Qt::ShiftModifier);
+        canvas->StepSmokeMouseRelease(QPointF(0.0, -72.0), Qt::LeftButton,
+                                      Qt::ShiftModifier);
+        QApplication::processEvents();
+        require(canvas->selected_conn_count() == 1u &&
+                    canvas->selected_annotation_count() == 1u &&
+                    canvas->action_bar() && !canvas->action_bar()->isVisible(),
+                "Signal + kNote mixed selection must keep kSignalLine action bar hidden");
+
+        // Single-Area delete must not delete another selected kNote
+        canvas->StepSmokeMousePress(QPointF(0.0, -72.0), Qt::LeftButton);
+        canvas->StepSmokeMouseRelease(QPointF(0.0, -72.0), Qt::LeftButton);
+        require(canvas->selected_annotation_count() == 1u,
+                "Clicking kNote 925 must select it");
+        canvas->StepSmokeMousePress(QPointF(-20.0, -118.0), Qt::LeftButton);
+        canvas->StepSmokeMouseRelease(QPointF(-20.0, -118.0), Qt::LeftButton);
+        canvas->DeleteSelection();
+        require(!find_ann_rect(926u, &area_after_drag) &&
+                    find_ann_rect(925u, &note_after_drag) &&
+                    canvas->canvas_model().annotations().size() == 1u,
+                "Deleting single Area must remove Area 926 while preserving kNote 925");
       }
 
       // Review P1-5, P1-6, P1-7, P1-8:

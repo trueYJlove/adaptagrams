@@ -591,9 +591,8 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
       PushEditPayload(std::move(cmd), QStringLiteral("Fit Area"));
       update();
     } else if (chosen == del_area) {
+      ClearAllSelectionSets();
       selected_area_id_ = area_id;
-      selected_blocks_.clear();
-      highlighted_conns_.clear();
       DeleteSelection();
     }
     return;

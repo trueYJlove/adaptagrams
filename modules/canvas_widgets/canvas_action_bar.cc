@@ -321,8 +321,11 @@ void CanvasWidget::SyncActionBarOverlay() {
     return;
   }
 
+  const bool no_non_conn_selection =
+      selected_dangling_ids_.empty() && selected_annotations_.empty() &&
+      selected_area_ids_.empty() && selected_area_id_ == 0;
   localroute::Id anchor_cid = 0;
-  if (AreHighlightedConnsSingleNet(&anchor_cid)) {
+  if (no_non_conn_selection && AreHighlightedConnsSingleNet(&anchor_cid)) {
     QPointF anchor_world;
     bool have_anchor = false;
     if (has_last_signal_click_ &&
@@ -365,7 +368,7 @@ void CanvasWidget::SyncActionBarOverlay() {
     }
   }
   if (has_empty_box_cue_ && selected_blocks_.empty() &&
-      highlighted_conns_.empty()) {
+      highlighted_conns_.empty() && no_non_conn_selection) {
     action_bar_->Configure(FloatingActionBarWidget::TargetKind::kEmptyMarquee,
                            true, false, false, false, false, false);
     const QPointF tl = WorldToScreen(
