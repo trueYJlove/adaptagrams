@@ -1470,6 +1470,230 @@ int main(int argc, char* argv[]) {
               "Selected control wire core at 0.5x must remain crisp dark without fading");
     }
 
+    // 17) Offscreen RenderPipeline shadow parity: kSubsystem no double shadow,
+    //     and rotated kGainTriangle rotates its shadow with quarter_turns.
+    {
+      canvas::render::RenderPipeline pipeline;
+      pipeline.AddDefaultPasses();
+      canvas::core::CanvasModel m1;
+      auto& vs1 = m1.EnsureBlock(1, "B1");
+      vs1.shape = canvas::core::BlockShape::kStandardRect;
+      vs1.shadow_enabled = true;
+      std::unordered_map<localroute::Id, localroute::Block> blks1;
+      blks1[1] = {1, {40.0, 40.0, 120.0, 90.0}, {}};
+      canvas::render::RenderSceneSnapshot s1;
+      s1.blocks = &blks1;
+      s1.model = &m1;
+      s1.theme.canvas_background = 0xFFFFFFFF;
+      s1.theme.block_border = 0xFF000000;
+      s1.theme.block_fill = 0xFFFFFFFF;
+      s1.theme.modern_theme_enabled = true;
+      const QImage img_rect = pipeline.RenderToImage(s1, 200, 160, 1.0);
+
+      canvas::core::CanvasModel m2;
+      auto& vs2 = m2.EnsureBlock(1, "Sub");
+      vs2.shape = canvas::core::BlockShape::kSubsystem;
+      vs2.shadow_enabled = true;
+      canvas::render::RenderSceneSnapshot s2 = s1;
+      s2.model = &m2;
+      const QImage img_sub = pipeline.RenderToImage(s2, 200, 160, 1.0);
+
+      // Compare shadow darkness just outside bottom-right corner (121, 91).
+      const int r_shadow = img_rect.pixelColor(121, 91).red();
+      const int s_shadow = img_sub.pixelColor(121, 91).red();
+      Require(r_shadow < 245 && std::abs(r_shadow - s_shadow) <= 2,
+              "kSubsystem offscreen shadow must match kStandardRect (no double shadow)");
+
+      // Rotated kGainTriangle (quarter_turns = 1, apex pointing down): shadow
+      // appears outside top-right base corner (118, 45) while unrotated does not.
+      canvas::core::CanvasModel m_tri0;
+      auto& vt0 = m_tri0.EnsureBlock(1, "G0");
+      vt0.shape = canvas::core::BlockShape::kGainTriangle;
+      vt0.shadow_enabled = true;
+      vt0.quarter_turns = 0;
+      std::unordered_map<localroute::Id, localroute::Block> blks_tri;
+      blks_tri[1] = {1, {40.0, 40.0, 120.0, 100.0}, {}};
+      canvas::render::RenderSceneSnapshot s_tri = s1;
+      s_tri.blocks = &blks_tri;
+      s_tri.model = &m_tri0;
+      const QImage img_tri0 = pipeline.RenderToImage(s_tri, 200, 160, 1.0);
+
+      canvas::core::CanvasModel m_tri1;
+      auto& vt1 = m_tri1.EnsureBlock(1, "G1");
+      vt1.shape = canvas::core::BlockShape::kGainTriangle;
+      vt1.shadow_enabled = true;
+      vt1.quarter_turns = 1;
+      s_tri.model = &m_tri1;
+      const QImage img_tri1 = pipeline.RenderToImage(s_tri, 200, 160, 1.0);
+      Require(img_tri0.pixelColor(118, 45).red() == 255 &&
+                  img_tri1.pixelColor(118, 45).red() < 248,
+              "Rotated kGainTriangle offscreen shadow must rotate with quarter_turns");
+    }
+
+    // 18) Partial branch-child selection trims upstream shared parent trunk
+    //     in offscreen RenderPipeline.
+    {
+      canvas::render::RenderPipeline pipeline;
+      pipeline.AddDefaultPasses();
+      std::unordered_map<localroute::Id, localroute::Block> blocks;
+      blocks[1] = {1, {10.0, 40.0, 40.0, 80.0}, {{1, 1.0, 0.5, localroute::kRight}}};
+      blocks[2] = {2, {160.0, 15.0, 200.0, 45.0}, {{1, 0.0, 0.5, localroute::kLeft}}};
+      blocks[3] = {3, {160.0, 75.0, 200.0, 105.0}, {{1, 0.0, 0.5, localroute::kLeft}}};
+      std::unordered_map<localroute::Id, localroute::Conn> conns;
+      conns[1] = {1, 1, 1, 2, 1};
+      conns[2] = {2, 1, 1, 3, 1};
+      std::unordered_map<localroute::Id, localroute::Route> routes;
+      routes[1].points = {
+          {40.0, 60.0}, {100.0, 60.0}, {100.0, 30.0}, {160.0, 30.0}};
+      routes[1].status = localroute::Status::kValid;
+      routes[2].points = {
+          {40.0, 60.0}, {100.0, 60.0}, {100.0, 90.0}, {160.0, 90.0}};
+      routes[2].status = localroute::Status::kValid;
+      canvas::core::SelectionModel sel;
+      sel.SetSelectedConns({1});
+
+      canvas::render::RenderSceneSnapshot scene;
+      scene.blocks = &blocks;
+      scene.conns = &conns;
+      scene.routes = &routes;
+      scene.selection = &sel;
+      scene.theme.canvas_background = 0xFFFFFFFF;
+      const QImage img = pipeline.RenderToImage(scene, 240, 130, 1.0);
+
+      // Shared parent trunk at (70, 58) must have zero blue glow.
+      int max_parent_blue_excess = 0;
+      for (int dy = -3; dy <= 3; ++dy) {
+        const QColor c = img.pixelColor(70, 60 + dy);
+        max_parent_blue_excess =
+            std::max(max_parent_blue_excess, c.blue() - c.red());
+      }
+      // Selected child 1 branch at (130, 28) must carry blue selection glow.
+      int max_child_blue_excess = 0;
+      for (int dy = -3; dy <= 3; ++dy) {
+        const QColor c = img.pixelColor(130, 30 + dy);
+        max_child_blue_excess =
+            std::max(max_child_blue_excess, c.blue() - c.red());
+      }
+      Require(max_parent_blue_excess < 10 && max_child_blue_excess > 80,
+              "Pipeline partial branch selection must trim shared upstream trunk");
+    }
+
+    // 19) Narrow-gap degenerate terminal stub (stub_len = 6.0): unselected arrow
+    //     does not cross 90-degree bend; selected stub keeps final blue halo.
+    {
+      canvas::render::RenderPipeline pipeline;
+      pipeline.AddDefaultPasses();
+      std::unordered_map<localroute::Id, localroute::Block> blocks;
+      blocks[1] = {1, {10.0, 20.0, 40.0, 60.0}, {{1, 1.0, 0.5, localroute::kRight}}};
+      blocks[2] = {2, {86.0, 60.0, 146.0, 100.0}, {{1, 0.0, 0.5, localroute::kLeft}}};
+      std::unordered_map<localroute::Id, localroute::Conn> conns;
+      conns[1] = {1, 1, 1, 2, 1};
+      std::unordered_map<localroute::Id, localroute::Route> routes;
+      // Vertical segment at x = 80.0, final stub len = 6.0 into block at x = 86.0.
+      routes[1].points = {
+          {40.0, 40.0}, {80.0, 40.0}, {80.0, 80.0}, {86.0, 80.0}};
+      routes[1].status = localroute::Status::kValid;
+      canvas::render::RenderSceneSnapshot scene;
+      scene.blocks = &blocks;
+      scene.conns = &conns;
+      scene.routes = &routes;
+      scene.theme.canvas_background = 0xFFFFFFFF;
+      const QImage img_unsel = pipeline.RenderToImage(scene, 180, 130, 1.0);
+      // Left of the 90-deg corner (x = 78, y = 80) must stay clean white.
+      Require(img_unsel.pixelColor(78, 80) == QColor(255, 255, 255) &&
+                  img_unsel.pixelColor(78, 77) == QColor(255, 255, 255),
+              "Narrow-gap unselected arrowhead must shrink to stay clear of 90-deg corner");
+
+      canvas::core::SelectionModel sel;
+      sel.SetSelectedConns({1});
+      scene.selection = &sel;
+      const QImage img_sel = pipeline.RenderToImage(scene, 180, 130, 1.0);
+      int stub_blue_excess = 0;
+      for (int x = 81; x <= 84; ++x) {
+        const QColor c = img_sel.pixelColor(x, 77);
+        stub_blue_excess = std::max(stub_blue_excess, c.blue() - c.red());
+      }
+      Require(stub_blue_excess > 60,
+              "Narrow-gap selected wire must keep final stub highlight halo");
+    }
+
+    // 20) Wide / Virtual Bus wire with arrow: rails stay inside triangle slant
+    //     and do not poke past beveled edges at zoom = 0.5 and 1.0.
+    {
+      canvas::render::RenderPipeline pipeline;
+      pipeline.AddDefaultPasses();
+      canvas::core::CanvasModel model;
+      auto& sig = model.EnsureSignal(1);
+      sig.type = canvas::core::SignalType::kVirtualBus;
+      std::unordered_map<localroute::Id, localroute::Block> blocks;
+      blocks[1] = {1, {10.0, 50.0, 40.0, 90.0}, {{1, 1.0, 0.5, localroute::kRight}}};
+      blocks[2] = {2, {120.0, 40.0, 180.0, 100.0}, {{1, 0.0, 0.5, localroute::kLeft}}};
+      std::unordered_map<localroute::Id, localroute::Conn> conns;
+      conns[1] = {1, 1, 1, 2, 1};
+      std::unordered_map<localroute::Id, localroute::Route> routes;
+      routes[1].points = {{40.0, 70.0}, {120.0, 70.0}};
+      routes[1].status = localroute::Status::kValid;
+      canvas::render::RenderSceneSnapshot scene;
+      scene.blocks = &blocks;
+      scene.conns = &conns;
+      scene.routes = &routes;
+      scene.model = &model;
+      scene.theme.canvas_background = 0xFFFFFFFF;
+      for (double z : {0.5, 1.0}) {
+        scene.camera.SetZoom(z);
+        const QImage img = pipeline.RenderToImage(scene, 200, 140, 1.0);
+        // Check 3 screen px left of tip, +/- 3 screen px off centerline (outside triangle slant).
+        const QPointF tip_s = scene.camera.WorldToScreen(localroute::Point{120.0, 70.0});
+        const int sx = static_cast<int>(std::lround(tip_s.x())) - 3;
+        const int sy = static_cast<int>(std::lround(tip_s.y()));
+        Require(img.pixelColor(sx, sy - 3).red() > 240 &&
+                    img.pixelColor(sx, sy + 3).red() > 240,
+                "Virtual bus rails must trim cleanly behind arrow slant without poking out");
+      }
+    }
+
+    // 21) Non-integer zooms (1.34x, 1.75x, 2.65x): pure black rect border and
+    //     zero white gap against blue selection frame.
+    {
+      canvas::render::RenderPipeline pipeline;
+      pipeline.AddDefaultPasses();
+      std::unordered_map<localroute::Id, localroute::Block> blocks;
+      blocks[1] = {1, {40.0, 40.0, 120.0, 90.0}, {}};
+      canvas::core::SelectionModel sel;
+      sel.SetSelectedBlocks({1});
+      canvas::render::RenderSceneSnapshot scene;
+      scene.blocks = &blocks;
+      scene.selection = &sel;
+      scene.theme.canvas_background = 0xFFFFFFFF;
+      scene.theme.block_border = 0xFF000000;
+      scene.theme.block_fill = 0xFFFFFFFF;
+      for (double z : {1.34, 1.75, 2.65}) {
+        scene.camera.SetZoom(z);
+        const QImage img = pipeline.RenderToImage(scene, 400, 320, 1.0);
+        const QPointF mid_top =
+            scene.camera.WorldToScreen(localroute::Point{80.0, 40.0});
+        const int sx = static_cast<int>(std::lround(mid_top.x()));
+        const int cy = static_cast<int>(std::lround(mid_top.y()));
+        bool saw_blue = false;
+        bool saw_black = false;
+        bool white_gap_after_blue = false;
+        for (int y = std::max(0, cy - 20); y <= std::min(img.height() - 1, cy + 12);
+             ++y) {
+          const QColor c = img.pixelColor(sx, y);
+          if (c.blue() > 200 && c.red() < 120) {
+            saw_blue = true;
+          } else if (c == QColor(0, 0, 0)) {
+            saw_black = true;
+            break;
+          } else if (saw_blue && c == QColor(255, 255, 255)) {
+            white_gap_after_blue = true;
+          }
+        }
+        Require(saw_blue && saw_black && !white_gap_after_blue,
+                "Non-integer zoom must preserve pure black border with zero white gap against selection outline");
+      }
+    }
+
     std::cout << "VISUAL_GOLDEN_TESTS_PASS" << std::endl;
     return 0;
   } catch (const std::exception& e) {

@@ -387,13 +387,17 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     localroute::Point click_world{world_pos.x(), world_pos.y()};
     const std::vector<localroute::Id> subtree =
         CollectBranchSubtreeConns(seg_cid, event->pos(), &click_world);
+    const bool had_prior_selection =
+        shift_at_press_ && TotalSelectedItemCount() > 0;
     if (!shift_at_press_) {
       ClearAllSelectionSets();
     }
     for (localroute::Id cid : subtree) {
       highlighted_conns_.insert(cid);
     }
-    if (!shift_at_press_ || reference_kind_ == ReferenceSelectionKind::kNone) {
+    if (!shift_at_press_ ||
+        (!had_prior_selection &&
+         reference_kind_ == ReferenceSelectionKind::kNone)) {
       SetReferenceConn(seg_cid);
     }
     last_signal_click_world_ = QPointF(click_world.x, click_world.y);
@@ -460,8 +464,10 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
         for (localroute::Id cid : subtree) highlighted_conns_.erase(cid);
         ReconcileReferenceSelection();
       } else {
+        const bool had_prior_selection = TotalSelectedItemCount() > 0;
         for (localroute::Id cid : subtree) highlighted_conns_.insert(cid);
-        if (reference_kind_ == ReferenceSelectionKind::kNone) {
+        if (!had_prior_selection &&
+            reference_kind_ == ReferenceSelectionKind::kNone) {
           SetReferenceConn(hit_cid);
         }
       }

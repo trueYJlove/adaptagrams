@@ -75,7 +75,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
   const double chev_half_w = 5.5 * chev_scale;
 
   QPen port_chev_pen(
-      TokenColor(theme_config_.block_border),
+      canvas::render::ApplyBlockBorderZoomFade(
+          TokenColor(theme_config_.block_border), zoom_),
       std::max(1.3, 2.2 * zoom_),
       Qt::SolidLine, Qt::RoundCap, Qt::MiterJoin);
   port_chev_pen.setMiterLimit(4.0);
@@ -193,7 +194,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         painter->setPen(border_pen);
         painter->setBrush(fill_brush);
         DrawOrientedBlockShape(painter, shape, rect, visual, false,
-                               theme_config_);
+                               theme_config_, false, false, zoom_);
       }
       painter->restore();
       continue;
@@ -279,22 +280,38 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
 
     // 2) Screen-constant/zoom-scaled soft drop shadow (7-layer spread, LOD & theme gated).
     if (modern_theme_enabled_ && zoom_ >= theme_config_.shadow_lod_min_zoom &&
-        visual && visual->shadow_enabled && shape != BlockShape::kNarrowBar &&
+        (!visual || visual->shadow_enabled) && shape != BlockShape::kNarrowBar &&
         !is_busbar && !borderless_power) {
       const double sh_scale = canvas::render::ComputeSoftShadowScale(zoom_);
       const double dx =
           canvas::render::kSoftShadowOffsetXPx * sh_scale * inv_zoom;
       const double dy =
           canvas::render::kSoftShadowOffsetYPx * sh_scale * inv_zoom;
+      const bool accent = visual && visual->show_shadow_accent;
+      const QColor custom_base =
+          (visual && visual->shadow_color != 0)
+              ? TokenColor(visual->shadow_color)
+              : QColor(0, 0, 0, accent ? 24 : 12);
       painter->save();
       painter->setRenderHint(QPainter::Antialiasing, true);
       painter->setPen(Qt::NoPen);
-      for (const canvas::render::SoftShadowLayer& layer :
-           canvas::render::kSoftShadowLayers) {
+      for (std::size_t li = 0; li < canvas::render::kSoftShadowLayers.size();
+           ++li) {
+        const canvas::render::SoftShadowLayer& layer =
+            canvas::render::kSoftShadowLayers[li];
         const double sp = layer.spread_px * sh_scale * inv_zoom;
-        painter->setBrush(QColor(0, 0, 0,
-                                 visual->show_shadow_accent ? layer.accent_alpha
-                                                            : layer.normal_alpha));
+        QColor layer_col = custom_base;
+        if (!(visual && visual->shadow_color != 0)) {
+          layer_col.setAlpha(accent ? layer.accent_alpha : layer.normal_alpha);
+        } else {
+          const double scale =
+              static_cast<double>(li + 1) /
+              static_cast<double>(canvas::render::kSoftShadowLayers.size());
+          layer_col.setAlpha(std::max(
+              2, static_cast<int>(
+                     std::lround(custom_base.alpha() * 0.45 * scale))));
+        }
+        painter->setBrush(layer_col);
         DrawOrientedBlockShape(
             painter, shape, rect.translated(dx, dy).adjusted(-sp, -sp, sp, sp),
             visual, false, theme_config_, false, true);
@@ -395,7 +412,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       painter->setPen(border_pen);
       painter->setBrush(fill_brush);
       DrawOrientedBlockShape(painter, shape, rect, visual, rect_crisp,
-                             theme_config_);
+                             theme_config_, false, false, zoom_);
     }
 
     // 4) Shape-specific inner graphics & labels (LOD guarded).

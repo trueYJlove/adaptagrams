@@ -63,6 +63,7 @@ class LocalOrthogonalRouter {
   LocalOrthogonalRouter Clone() const { return *this; }
   std::vector<Point> Preview(Id id) const;
   void set_enable_channel_nudging(bool enabled);
+  void set_stub_lengths(double pin_stub, double min_dst_stub);
   void SetEquipotentialNetIds(std::unordered_map<Id, std::uint64_t> net_ids);
   const std::unordered_map<Id, std::uint64_t>& equipotential_net_ids() const {
     return equipotential_net_ids_;

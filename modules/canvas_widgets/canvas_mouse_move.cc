@@ -782,7 +782,8 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       update();
     }
     localroute::Id dyn_plus = 0;
-    const PinHit p = HitTestPin(pos, interaction_config_.port_hit_radius_px);
+    const PinHit p = HitTestPin(pos, interaction_config_.port_hit_radius_px,
+                                click_connect_active_);
     if (!p.valid) {
       (void)HitTestMultiInputDynamicEdge(pos, &dyn_plus);
     }

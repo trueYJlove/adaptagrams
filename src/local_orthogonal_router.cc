@@ -1,6 +1,7 @@
 #include "localroute/local_orthogonal_router.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -133,7 +134,7 @@ std::vector<Point> MakeOuterLoopFallback(Point a, Point b, const Block& src,
   if (flush_h) {
     if (a.y == b.y) return {a, b};
     const double mid_x = 0.5 * (a.x + b.x);
-    return {a, {mid_x, a.y}, {mid_x, b.y}, b};
+    return SimplifyOrtho({a, {mid_x, a.y}, {mid_x, b.y}, b});
   }
   const bool flush_v =
       std::abs(a.x - b.x) <= 1e-3 &&
@@ -142,7 +143,7 @@ std::vector<Point> MakeOuterLoopFallback(Point a, Point b, const Block& src,
   if (flush_v) {
     if (a.x == b.x) return {a, b};
     const double mid_y = 0.5 * (a.y + b.y);
-    return {a, {a.x, mid_y}, {b.x, mid_y}, b};
+    return SimplifyOrtho({a, {a.x, mid_y}, {b.x, mid_y}, b});
   }
 
   // Only emit the 5-segment outer loop when src and dst actually overlap or
@@ -391,6 +392,17 @@ void LocalOrthogonalRouter::set_enable_channel_nudging(bool enabled) {
   cfg_.enable_channel_nudging = enabled;
 }
 
+void LocalOrthogonalRouter::set_stub_lengths(double pin_stub,
+                                             double min_dst_stub) {
+  if (!std::isfinite(pin_stub) || pin_stub < 0.0 ||
+      !std::isfinite(min_dst_stub) || min_dst_stub < 0.0) {
+    throw std::invalid_argument(
+        "pin_stub and min_dst_stub must be finite and >= 0");
+  }
+  cfg_.pin_stub = pin_stub;
+  cfg_.min_dst_stub = min_dst_stub;
+}
+
 void LocalOrthogonalRouter::SetEquipotentialNetIds(
     std::unordered_map<Id, std::uint64_t> net_ids) {
   equipotential_net_ids_ = std::move(net_ids);
@@ -589,21 +601,16 @@ bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
   const Pin dp = FindPin(dst, c.dp);
   const Point a = PinPosition(src.rect, sp);
   const Point b = PinPosition(dst.rect, dp);
-  const double facing_gap =
-      (c.src != c.dst) ? FacingBlockGap(src.rect, sp.dirs, dst.rect, dp.dirs)
-                       : std::numeric_limits<double>::infinity();
-  double src_buf =
+  const double base_src_buf =
       ComputeTerminalBufferFromIndex(index_, blocks_, c, a, cfg_.buffer);
-  double dst_buf =
+  const double base_dst_buf =
       ComputeTerminalBufferFromIndex(index_, blocks_, c, b, cfg_.buffer);
-  if (cfg_.min_dst_stub > 0.0 && std::isfinite(facing_gap) &&
-      facing_gap >= 10.0 && facing_gap < 2.0 * cfg_.buffer) {
-    const double pinched = PinchedBuffer(facing_gap, cfg_.buffer);
-    src_buf = std::min(src_buf, pinched);
-    dst_buf = std::min(dst_buf, pinched);
-  }
-  const double eff_min_dst_stub =
-      EffectiveMinDstStub(cfg_.min_dst_stub, facing_gap, src_buf);
+  const FacingTerminalTuning tuning = ComputeFacingTerminalTuning(
+      cfg_, c.src, src.rect, sp.dirs, c.dst, dst.rect, dp.dirs, base_src_buf,
+      base_dst_buf);
+  const double src_buf = tuning.src_buf;
+  const double dst_buf = tuning.dst_buf;
+  const double eff_min_dst_stub = tuning.eff_min_dst_stub;
   const Rect aa = src.rect.Pad(src_buf);
   const Rect bb = dst.rect.Pad(dst_buf);
 
@@ -676,22 +683,7 @@ bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
   if (seg_index == 1 && !(OrthoDir(a, p[1]) & sp.dirs)) {
     return false;
   }
-  const double facing_gap =
-      (c.src != c.dst) ? FacingBlockGap(src.rect, sp.dirs, dst.rect, dp.dirs)
-                       : std::numeric_limits<double>::infinity();
-  if (seg_index + 2 == p.size() - 1 &&
-      (!(OrthoDir(b, p[p.size() - 2]) & dp.dirs) ||
-       !DstStubOk(
-           p, EffectiveMinDstStub(
-                  cfg_.min_dst_stub, facing_gap,
-                  (std::isfinite(facing_gap) && facing_gap > 0.0 &&
-                   facing_gap < 2.0 * cfg_.buffer)
-                      ? std::min(ComputeTerminalBufferFromIndex(index_, blocks_,
-                                                                c, a,
-                                                                cfg_.buffer),
-                                 PinchedBuffer(facing_gap, cfg_.buffer))
-                      : ComputeTerminalBufferFromIndex(index_, blocks_, c, a,
-                                                       cfg_.buffer))))) {
+  if (seg_index + 2 == p.size() - 1 && !(OrthoDir(b, p[p.size() - 2]) & dp.dirs)) {
     return false;
   }
   for (std::size_t j = seg_index; j <= seg_index + 2; ++j) {
@@ -707,9 +699,11 @@ bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
     if (!has_src_buf) {
       src_buf =
           ComputeTerminalBufferFromIndex(index_, blocks_, c, a, cfg_.buffer);
-      if (cfg_.min_dst_stub > 0.0 && std::isfinite(facing_gap) &&
-          facing_gap >= 10.0 && facing_gap < 2.0 * cfg_.buffer) {
-        src_buf = std::min(src_buf, PinchedBuffer(facing_gap, cfg_.buffer));
+      if (cfg_.min_dst_stub > 0.0) {
+        src_buf = ComputeFacingTerminalTuning(cfg_, c.src, src.rect, sp.dirs,
+                                              c.dst, dst.rect, dp.dirs, src_buf,
+                                              cfg_.buffer)
+                      .src_buf;
       }
       aa = src.rect.Pad(src_buf);
       has_src_buf = true;
@@ -723,9 +717,11 @@ bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
     if (!has_dst_buf) {
       dst_buf =
           ComputeTerminalBufferFromIndex(index_, blocks_, c, b, cfg_.buffer);
-      if (cfg_.min_dst_stub > 0.0 && std::isfinite(facing_gap) &&
-          facing_gap >= 10.0 && facing_gap < 2.0 * cfg_.buffer) {
-        dst_buf = std::min(dst_buf, PinchedBuffer(facing_gap, cfg_.buffer));
+      if (cfg_.min_dst_stub > 0.0) {
+        dst_buf = ComputeFacingTerminalTuning(cfg_, c.src, src.rect, sp.dirs,
+                                              c.dst, dst.rect, dp.dirs,
+                                              cfg_.buffer, dst_buf)
+                      .dst_buf;
       }
       bb = dst.rect.Pad(dst_buf);
       has_dst_buf = true;
@@ -734,7 +730,15 @@ bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
   };
 
   const double eff_min_dst_stub =
-      EffectiveMinDstStub(cfg_.min_dst_stub, facing_gap, get_src_buf());
+      cfg_.min_dst_stub > 0.0
+          ? ComputeFacingTerminalTuning(cfg_, c.src, src.rect, sp.dirs, c.dst,
+                                        dst.rect, dp.dirs, get_src_buf(),
+                                        get_dst_buf())
+                .eff_min_dst_stub
+          : 0.0;
+  if (seg_index + 2 == p.size() - 1 && !DstStubOk(p, eff_min_dst_stub)) {
+    return false;
+  }
   const double query_pad =
       eff_min_dst_stub > 0.0
           ? std::max(cfg_.buffer, kMinStubObstacleClearance)
@@ -821,7 +825,11 @@ Route LocalOrthogonalRouter::SolveOne(
   double src_buf = cfg_.buffer;
   double dst_buf = cfg_.buffer;
   bool any_pin_pinched = false;
-  unsigned blocked_dst_dirs = 0;
+  std::array<double, 4> min_dst_front_gap{
+      std::numeric_limits<double>::infinity(),
+      std::numeric_limits<double>::infinity(),
+      std::numeric_limits<double>::infinity(),
+      std::numeric_limits<double>::infinity()};
   // Only a terminal buried inside another block's solid body has no legal exit;
   // narrow buffer gaps are handled dynamically via shrunk obstacle buffers.
   auto inspect_terminal = [&](Point pt, Id own_id, double* out_buf,
@@ -844,14 +852,11 @@ Route LocalOrthogonalRouter::SolveOne(
           *out_buf = std::min(*out_buf, PinchedBuffer(g, cfg_.buffer));
         }
         if (is_dst && cfg_.min_dst_stub > 0.0) {
-          if (FrontGap(r, pt, dp.dirs) < cfg_.min_dst_stub + cfg_.buffer) {
-            any_pin_pinched = true;
-          }
-          for (unsigned d : {kUp, kDown, kLeft, kRight}) {
-            if ((dp.dirs & d) &&
-                FrontGap(r, pt, d) <
-                    cfg_.min_dst_stub + kMinStubObstacleClearance) {
-              blocked_dst_dirs |= d;
+          constexpr std::array<unsigned, 4> kDirs{kUp, kDown, kLeft, kRight};
+          for (std::size_t di = 0; di < 4; ++di) {
+            if (dp.dirs & kDirs[di]) {
+              min_dst_front_gap[di] =
+                  std::min(min_dst_front_gap[di], FrontGap(r, pt, kDirs[di]));
             }
           }
         }
@@ -864,19 +869,31 @@ Route LocalOrthogonalRouter::SolveOne(
     out.outcome = Outcome::kBuriedPin;
     return out;
   }
-  const double facing_gap =
-      (c.src != c.dst) ? FacingBlockGap(src.rect, sp.dirs, dst.rect, dp.dirs)
-                       : std::numeric_limits<double>::infinity();
-  if (cfg_.min_dst_stub > 0.0 && std::isfinite(facing_gap) &&
-      facing_gap >= 10.0 && facing_gap < 2.0 * cfg_.buffer) {
-    const double pinched = PinchedBuffer(facing_gap, cfg_.buffer);
-    src_buf = std::min(src_buf, pinched);
-    dst_buf = std::min(dst_buf, pinched);
+  const FacingTerminalTuning tuning = ComputeFacingTerminalTuning(
+      cfg_, c.src, src.rect, sp.dirs, c.dst, dst.rect, dp.dirs, src_buf,
+      dst_buf);
+  src_buf = tuning.src_buf;
+  dst_buf = tuning.dst_buf;
+  const double eff_min_dst_stub = tuning.eff_min_dst_stub;
+  if (tuning.pinched) {
     any_pin_pinched = true;
   }
-  const double eff_min_dst_stub =
-      EffectiveMinDstStub(cfg_.min_dst_stub, facing_gap, src_buf);
-  const bool dst_front_blocked = cfg_.min_dst_stub > 0.0 && dp.dirs != 0 &&
+  unsigned blocked_dst_dirs = 0;
+  if (eff_min_dst_stub > 0.0) {
+    constexpr std::array<unsigned, 4> kDirs{kUp, kDown, kLeft, kRight};
+    for (std::size_t di = 0; di < 4; ++di) {
+      if ((dp.dirs & kDirs[di]) && std::isfinite(min_dst_front_gap[di])) {
+        if (min_dst_front_gap[di] < eff_min_dst_stub + cfg_.buffer) {
+          any_pin_pinched = true;
+        }
+        if (min_dst_front_gap[di] <
+            eff_min_dst_stub + kMinStubObstacleClearance) {
+          blocked_dst_dirs |= kDirs[di];
+        }
+      }
+    }
+  }
+  const bool dst_front_blocked = eff_min_dst_stub > 0.0 && dp.dirs != 0 &&
                                  (blocked_dst_dirs & dp.dirs) == dp.dirs;
   const Rect aa = src.rect.Pad(src_buf);
   const Rect bb = dst.rect.Pad(dst_buf);

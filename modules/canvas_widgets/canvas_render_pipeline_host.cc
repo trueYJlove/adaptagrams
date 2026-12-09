@@ -21,7 +21,7 @@ namespace canvas_render_internal {
 
 void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
                     const CanvasBlockState* visual, const ThemeConfig& theme,
-                    bool halo_stroke_only, bool shadow_only) {
+                    bool halo_stroke_only, bool shadow_only, double zoom) {
   switch (shape) {
     case BlockShape::kPill: {
       const double rad = std::min(rect.height(), rect.width()) * 0.5;
@@ -46,11 +46,15 @@ void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
       const bool is_bus_bar =
           visual && (visual->kind == BlockKind::kBusCreator ||
                      visual->kind == BlockKind::kBusSelector);
-      const QColor bar_accent =
+      const QColor base_bar_accent =
           (visual && visual->foreground_color != 0)
               ? TokenColor(visual->foreground_color)
               : (is_bus_bar ? TokenColor(theme.reference)
                             : TokenColor(theme.block_border));
+      const QColor bar_accent =
+          is_bus_bar
+              ? base_bar_accent
+              : canvas::render::ApplyBlockBorderZoomFade(base_bar_accent, zoom);
       if (is_bus_bar) {
         const QRectF bar = rect;
         const QColor bar_fill = (visual && visual->fill_color != 0)
@@ -129,10 +133,11 @@ void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
 void DrawOrientedBlockShape(QPainter* painter, BlockShape shape,
                             const QRectF& rect, const CanvasBlockState* visual,
                             bool crisp_1px, const ThemeConfig& theme,
-                            bool halo_stroke_only, bool shadow_only) {
+                            bool halo_stroke_only, bool shadow_only,
+                            double zoom) {
   if (shape == BlockShape::kBusbar) {
     DrawBlockShape(painter, shape, rect, visual, theme, halo_stroke_only,
-                   shadow_only);
+                   shadow_only, zoom);
     return;
   }
   const int turns = visual ? (visual->quarter_turns % 4 + 4) % 4 : 0;
@@ -145,7 +150,7 @@ void DrawOrientedBlockShape(QPainter* painter, BlockShape shape,
             ? CrispRect(rect)
             : rect;
     DrawBlockShape(painter, shape, target, visual, theme, halo_stroke_only,
-                   shadow_only);
+                   shadow_only, zoom);
     return;
   }
   painter->save();
@@ -159,7 +164,7 @@ void DrawOrientedBlockShape(QPainter* painter, BlockShape shape,
   const double local_h = odd_turn ? rect.width() : rect.height();
   DrawBlockShape(painter, shape,
                  QRectF(-local_w * 0.5, -local_h * 0.5, local_w, local_h),
-                 visual, theme, halo_stroke_only, shadow_only);
+                 visual, theme, halo_stroke_only, shadow_only, zoom);
   painter->restore();
 }
 
@@ -687,21 +692,69 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
           localroute::Point tip;
           double ux = 1.0;
           double uy = 0.0;
+          double eff_len = 8.0;
+          double eff_hw = 4.4;
           QColor core_color;
           bool is_ref = false;
         };
         std::vector<RbArrow> rb_arrows;
 
+        const std::unordered_map<localroute::Id, std::uint64_t> conn_net_ids =
+            canvas::core::BuildConnectionNetIds(all_conns, &canvas_model_);
+        std::vector<localroute::Id> rb_routed_cids;
+        rb_routed_cids.reserve(highlighted_conns_.size());
+        for (localroute::Id cid : highlighted_conns_) {
+          const auto rit = routes.find(cid);
+          if (rit != routes.end() &&
+              rit->second.status != localroute::Status::kPending &&
+              rit->second.points.size() >= 2) {
+            rb_routed_cids.push_back(cid);
+          }
+        }
+        const bool rb_no_other_sel =
+            selected_blocks_.empty() && selected_dangling_ids_.empty() &&
+            selected_annotations_.empty() && selected_area_ids_.empty() &&
+            selected_area_id_ == 0;
+        const localroute::Id rb_ref_cid =
+            (reference_kind_ == ReferenceSelectionKind::kConn)
+                ? reference_conn_id_
+                : 0;
+        const canvas::render::HighlightedBranchPlan rb_plan =
+            canvas::render::BuildHighlightedBranchPlan(
+                rb_routed_cids, all_conns, routes, conn_net_ids,
+                rb_no_other_sel, AreHighlightedConnsSingleNet(),
+                IsMultiSelectionActive(), rb_ref_cid);
+
         painter.setRenderHint(QPainter::Antialiasing, true);
         for (localroute::Id cid : highlighted_conns_) {
           const auto rit = routes.find(cid);
-          if (rit == routes.end() || rit->second.points.size() < 2) continue;
-          const auto& pts = rit->second.points;
+          if (rit == routes.end() ||
+              rit->second.status != localroute::Status::kPending ||
+              rit->second.points.size() < 2) {
+            continue;
+          }
           const bool is_ref = IsReferenceConnEnhanced(cid);
+          QPainterPath hp;
+          hp.moveTo(rit->second.points.front().x,
+                    rit->second.points.front().y);
+          for (std::size_t i = 1; i < rit->second.points.size(); ++i) {
+            hp.lineTo(rit->second.points[i].x, rit->second.points[i].y);
+          }
+          painter.setPen(canvas::render::MakeSelectedWireHaloPen(
+              sel_col, zoom_, is_ref));
+          painter.setBrush(Qt::NoBrush);
+          painter.drawPath(hp);
+        }
+
+        for (const canvas::render::HighlightedBranchEntry& entry :
+             rb_plan.entries) {
+          const auto& pts = entry.points;
+          if (pts.size() < 2) continue;
+          const bool is_ref = entry.is_ref_emphasized;
           const CanvasSignalState sig = canvas_render_internal::ResolveRenderSignal(
-              canvas_model_, cid, compilation_visual_preview_enabled_);
-          const bool has_arrow =
-              draw_rb_arrows && sig.type != SignalType::kPhysical;
+              canvas_model_, entry.conn_id, compilation_visual_preview_enabled_);
+          const bool has_arrow = draw_rb_arrows && entry.emit_arrow &&
+                                 sig.type != SignalType::kPhysical;
           std::vector<localroute::Point> halo_pts = pts;
           if (has_arrow) {
             std::size_t last_j = pts.size();
@@ -721,16 +774,19 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
               }
             }
             if (last_j < pts.size()) {
+              const canvas::render::AdaptiveArrowGeometry ag =
+                  canvas::render::ComputeAdaptiveArrowGeometry(
+                      rb_arrow_len, rb_arrow_hw, 0.0, zoom_, last_len, true);
               const QPointF tip(pts.back().x, pts.back().y);
-              const QPointF base(tip.x() - ux * rb_arrow_len,
-                                 tip.y() - uy * rb_arrow_len);
+              const QPointF base(tip.x() - ux * ag.wire_trim,
+                                 tip.y() - uy * ag.wire_trim);
               const QColor src_fg =
                   canvas_render_internal::SourceBlockFgColor(
-                      canvas_model_, all_conns, cid);
+                      canvas_model_, all_conns, entry.conn_id);
               rb_arrows.push_back(
-                  {pts.back(), ux, uy,
+                  {pts.back(), ux, uy, ag.eff_len, ag.eff_half_w,
                    src_fg.isValid() ? src_fg : core_col, is_ref});
-              if (last_len <= rb_arrow_len + 1e-6) {
+              if (last_len <= ag.wire_trim + 1e-6) {
                 halo_pts.resize(last_j);
               } else {
                 halo_pts.resize(last_j + 1);
@@ -760,8 +816,8 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
         auto draw_rb_arrow = [&](const RbArrow& ah, bool is_halo) {
           if (std::abs(ah.uy) <= 1e-6 || std::abs(ah.ux) <= 1e-6) {
             const QPointF st = WorldToScreen(QPointF(ah.tip.x, ah.tip.y));
-            const double len_s = rb_arrow_len * zoom_;
-            const double hw_s = rb_arrow_hw * zoom_;
+            const double len_s = ah.eff_len * zoom_;
+            const double hw_s = ah.eff_hw * zoom_;
             QPolygonF tri_s;
             if (std::abs(ah.uy) <= 1e-6) {
               const double cy = static_cast<double>(std::lround(st.y())) + 0.5;
@@ -793,10 +849,10 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
           const double ny = ah.ux;
           const QPolygonF tri({
               QPointF(ah.tip.x, ah.tip.y),
-              QPointF(ah.tip.x - ah.ux * rb_arrow_len + nx * rb_arrow_hw,
-                      ah.tip.y - ah.uy * rb_arrow_len + ny * rb_arrow_hw),
-              QPointF(ah.tip.x - ah.ux * rb_arrow_len - nx * rb_arrow_hw,
-                      ah.tip.y - ah.uy * rb_arrow_len - ny * rb_arrow_hw),
+              QPointF(ah.tip.x - ah.ux * ah.eff_len + nx * ah.eff_hw,
+                      ah.tip.y - ah.uy * ah.eff_len + ny * ah.eff_hw),
+              QPointF(ah.tip.x - ah.ux * ah.eff_len - nx * ah.eff_hw,
+                      ah.tip.y - ah.uy * ah.eff_len - ny * ah.eff_hw),
           });
           painter.setRenderHint(QPainter::Antialiasing, true);
           if (is_halo) {
@@ -815,19 +871,18 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
           }
         }
         painter.setRenderHint(QPainter::Antialiasing, false);
-        for (localroute::Id cid : highlighted_conns_) {
-          const auto rit = routes.find(cid);
-          if (rit == routes.end() || rit->second.points.size() < 2) continue;
+        for (const canvas::render::HighlightedBranchEntry& entry :
+             rb_plan.entries) {
+          if (entry.points.size() < 2) continue;
           const CanvasSignalState sig =
               canvas_render_internal::ResolveRenderSignal(
-                  canvas_model_, cid, compilation_visual_preview_enabled_);
+                  canvas_model_, entry.conn_id,
+                  compilation_visual_preview_enabled_);
           if (sig.type == SignalType::kPhysical) {
             QPainterPath phys_path;
-            phys_path.moveTo(rit->second.points.front().x,
-                             rit->second.points.front().y);
-            for (std::size_t i = 1; i < rit->second.points.size(); ++i) {
-              phys_path.lineTo(rit->second.points[i].x,
-                               rit->second.points[i].y);
+            phys_path.moveTo(entry.points.front().x, entry.points.front().y);
+            for (std::size_t i = 1; i < entry.points.size(); ++i) {
+              phys_path.lineTo(entry.points[i].x, entry.points[i].y);
             }
             const QColor p_col = canvas_render_internal::DomainColor(
                 sig.domain, physical_domains_color_enabled_, theme_config_);
@@ -843,9 +898,9 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
             painter.restore();
             continue;
           }
-          std::vector<localroute::Point> core_pts = rit->second.points;
-          if (draw_rb_arrows && sig.type != SignalType::kPhysical &&
-              core_pts.size() >= 2) {
+          std::vector<localroute::Point> core_pts = entry.points;
+          if (draw_rb_arrows && entry.emit_arrow &&
+              sig.type != SignalType::kPhysical && core_pts.size() >= 2) {
             std::size_t last_j = core_pts.size();
             double last_len = 0.0;
             double ux = 1.0;
@@ -862,7 +917,11 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
                 break;
               }
             }
-            const double core_trim = 0.5 * rb_arrow_len;
+            const canvas::render::AdaptiveArrowGeometry ag =
+                canvas::render::ComputeAdaptiveArrowGeometry(
+                    rb_arrow_len, rb_arrow_hw, 0.0, zoom_, last_len, true);
+            const double core_trim = std::min(
+                std::max(0.0, last_len - 0.5), 0.5 * ag.eff_len);
             if (last_j < core_pts.size()) {
               if (last_len <= core_trim + 1e-6) {
                 core_pts.resize(last_j);

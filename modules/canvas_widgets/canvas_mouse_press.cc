@@ -168,7 +168,9 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
   const bool pin_valid =
       has_precomputed_hover && pre_pin
           ? pre_pin->valid
-          : HitTestPin(pos, interaction_config_.port_hit_radius_px).valid;
+          : HitTestPin(pos, interaction_config_.port_hit_radius_px,
+                       click_connect_active_)
+                .valid;
   if (pin_valid) {
     setCursor(Qt::CrossCursor);
     return;
@@ -641,8 +643,8 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     const CanvasSignalState* sel_sig = canvas_model_.FindSignal(sel_cid);
     const bool is_phys_sig =
         sel_sig && sel_sig->type == SignalType::kPhysical;
-    const PinHit target =
-        HitTestPin(event->pos(), interaction_config_.port_hit_radius_px, true);
+    const PinHit target = HitTestPin(
+        event->pos(), interaction_config_.port_hit_radius_px, false);
     const auto cit = ActiveView().all_conns().find(sel_cid);
     if (!is_phys_sig && target.valid && cit != ActiveView().all_conns().end()) {
       const PinHit wire_origin{

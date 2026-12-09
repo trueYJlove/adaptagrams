@@ -194,7 +194,7 @@ void CanvasWidget::ResetCanvasStateForLoad() {
 
 void CanvasWidget::LoadTopology(unsigned block_count) {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = 1;
   next_conn_id_ = 1;
@@ -282,7 +282,7 @@ void CanvasWidget::LoadTopology(unsigned block_count) {
 
 void CanvasWidget::LoadPresetParallelBundle() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   std::vector<localroute::Pin> b1_pins;
   std::vector<localroute::Pin> b2_pins;
@@ -307,7 +307,7 @@ void CanvasWidget::LoadPresetParallelBundle() {
 
 void CanvasWidget::LoadPresetCascade() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   initial.AddBlock(
       {9, {0.0, 0.0, 90.0, 50.0}, {{200, 1.0, 0.5, localroute::kRight}}});
@@ -359,7 +359,7 @@ void CanvasWidget::LoadPresetCascade() {
 
 void CanvasWidget::LoadPresetModelingShowcase() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
 
   // Full commercial workbench showcase:
@@ -666,7 +666,7 @@ std::vector<PresetWireSpec> BoostPowerStageWires() {
 
 void CanvasWidget::LoadPresetBoostConverter() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = 1;
   next_conn_id_ = 1;
@@ -700,7 +700,7 @@ void CanvasWidget::LoadPresetBoostConverter() {
 
 void CanvasWidget::LoadPresetBoostClosedLoop() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = 1;
   next_conn_id_ = 1;
@@ -741,7 +741,7 @@ void CanvasWidget::LoadPresetBoostClosedLoop() {
 
 void CanvasWidget::LoadPresetThreePhaseAndIsolation() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = 1;
   next_conn_id_ = 1;
@@ -799,7 +799,7 @@ void CanvasWidget::LoadPresetThreePhaseAndIsolation() {
 
 void CanvasWidget::LoadPresetIeee9BusWithFault() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = 1;
   next_conn_id_ = 1;
@@ -938,7 +938,7 @@ void CanvasWidget::LoadPresetIeee9BusWithFault() {
 
 void CanvasWidget::LoadPresetSubstation32Bay() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = 1;
   next_conn_id_ = 1;
@@ -1054,7 +1054,7 @@ void CanvasWidget::LoadPresetSubstation32Bay() {
 
 void CanvasWidget::LoadPresetDoubleBusbarWithCoupler() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = 1;
   next_conn_id_ = 1;
@@ -1160,7 +1160,7 @@ void CanvasWidget::LoadPresetDoubleBusbarWithCoupler() {
 
 void CanvasWidget::LoadPresetPowerGridHybridControl() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = 1;
   next_conn_id_ = 1;
@@ -1314,7 +1314,7 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
   }
 #endif
 
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_);
+  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = kBlocks + 1;
   next_conn_id_ = 1;
@@ -1853,6 +1853,21 @@ void CanvasWidget::ApplyInteractionConfig(const InteractionConfig& cfg) {
   interaction_config_ = cfg;
   interaction_config_.minimum_block_size_px =
       std::max(ThemeTokens::kMinimumBlockSizePx, cfg.minimum_block_size_px);
+  const double pin_stub =
+      std::max(0.0, interaction_config_.preferred_pin_stub_world_px);
+  const double min_dst_stub =
+      std::max(0.0, interaction_config_.minimum_destination_stub_world_px);
+  if (sync_router_) {
+    sync_router_->set_stub_lengths(pin_stub, min_dst_stub);
+  }
+  if (async_router_) {
+    async_router_->set_stub_lengths(pin_stub, min_dst_stub);
+  }
+  for (auto& page : saved_pages_) {
+    if (page.second && page.second->router) {
+      page.second->router->set_stub_lengths(pin_stub, min_dst_stub);
+    }
+  }
   edge_scroll_timer_.setInterval(interaction_config_.edge_scroll_interval_ms);
   space_hold_timer_.setInterval(interaction_config_.minimap_delay_ms);
   hover_name_timer_.setInterval(

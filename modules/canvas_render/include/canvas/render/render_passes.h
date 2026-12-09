@@ -7,7 +7,9 @@
 #include <QString>
 #include <array>
 #include <functional>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "canvas/core/canvas_model.h"
 #include "canvas/render/render_pass.h"
@@ -41,6 +43,62 @@ double ComputeBlockSelectionGlowWidthPx(double zoom);
 /// Computes selection outline outset in screen px so the highlight hugs flush
 /// outside the scaled black block border with zero gap and zero overlap.
 double ComputeBlockSelectionOutsetPx(double zoom, double border_base_px = 1.0);
+
+/// Computes multi-selection group bounding box outset in screen px, scaling
+/// monotonically with block selection outline + glow so it never cuts across
+/// enlarged single-block outlines.
+double ComputeMultiBoxOutsetPx(double zoom, double base_outset_px,
+                               double border_base_px = 1.0);
+
+struct AdaptiveArrowGeometry {
+  double eff_len = 8.0;
+  double eff_half_w = 4.4;
+  double tip_inset_px = 0.0;
+  double tip_inset_world = 0.0;
+  double wire_trim = 0.0;
+};
+
+/// Computes adaptive arrowhead geometry and wire end trim length so degenerate
+/// short narrow-gap final segments shrink cleanly without crossing 90-deg bends
+/// or dropping highlighted terminal segments.
+AdaptiveArrowGeometry ComputeAdaptiveArrowGeometry(double base_arrow_len,
+                                                   double base_arrow_half_w,
+                                                   double tip_inset_px,
+                                                   double zoom, double stub_len,
+                                                   bool is_highlighted);
+
+/// Trims an upstream shared parent prefix from a selected child route when an
+/// unselected sibling shares that prefix. Returns true if out_trimmed changed.
+bool TrimHighlightedRouteAgainstUnselected(
+    const std::vector<localroute::Point>& pts,
+    const std::vector<const std::vector<localroute::Point>*>& unselected_sibs,
+    std::vector<localroute::Point>* out_trimmed);
+
+struct HighlightedBranchEntry {
+  localroute::Id conn_id = 0;
+  std::vector<localroute::Point> points;
+  bool is_ref_emphasized = false;
+  bool is_parent_trunk = false;
+  bool emit_arrow = true;
+  bool is_trimmed = false;
+};
+
+struct HighlightedBranchPlan {
+  std::vector<HighlightedBranchEntry> entries;
+  std::unordered_map<localroute::Id, std::vector<localroute::Point>>
+      trimmed_routes;
+};
+
+/// Shared single-truth planner for highlighted signal branch splitting, upstream
+/// parent trunk trimming on partial child selection, and reference-trunk
+/// emphasis across both live canvas and offscreen/rubber-band pipelines.
+HighlightedBranchPlan BuildHighlightedBranchPlan(
+    const std::vector<localroute::Id>& routed_hi_cids,
+    const std::unordered_map<localroute::Id, localroute::Conn>& all_conns,
+    const std::unordered_map<localroute::Id, localroute::Route>& routes,
+    const std::unordered_map<localroute::Id, std::uint64_t>& conn_net_ids,
+    bool no_other_sel, bool all_selected_single_net, bool is_multi_selection,
+    localroute::Id reference_conn_id);
 
 /// Computes smooth continuous screen-space scale factor for block soft drop
 /// shadows (1.0 at 100%, growing smoothly to 2.5 at 1000%, and gently

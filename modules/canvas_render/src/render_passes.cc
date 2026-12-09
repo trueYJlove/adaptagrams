@@ -63,45 +63,70 @@ struct OrthoSeg {
 };
 
 void DrawBlockShapeOutline(QPainter& painter, core::BlockShape shape,
-                           const QRectF& r) {
-  switch (shape) {
-    case core::BlockShape::kPill: {
-      const double rad = std::min(r.width(), r.height()) * 0.48;
-      painter.drawRoundedRect(r, rad, rad);
-      break;
-    }
-    case core::BlockShape::kGainTriangle: {
-      const QPolygonF tri({QPointF(r.left(), r.top()),
-                           QPointF(r.right(), r.center().y()),
-                           QPointF(r.left(), r.bottom())});
-      painter.drawPolygon(tri);
-      break;
-    }
-    case core::BlockShape::kSumCircle: {
-      const double d = std::min(r.width(), r.height());
-      painter.drawEllipse(
-          QRectF(r.center().x() - d * 0.5, r.center().y() - d * 0.5, d, d));
-      break;
-    }
-    case core::BlockShape::kSubsystem:
-    case core::BlockShape::kModelReference: {
-      painter.drawRect(r);
-      if (r.width() > 14.0 && r.height() > 14.0) {
-        painter.drawRect(r.adjusted(4.0, 4.0, -4.0, -4.0));
+                           const QRectF& r,
+                           const core::CanvasBlockState* visual = nullptr,
+                           bool shadow_only = false) {
+  auto draw_unrotated = [&](const QRectF& lr) {
+    switch (shape) {
+      case core::BlockShape::kPill: {
+        const double rad = std::min(lr.width(), lr.height()) * 0.48;
+        painter.drawRoundedRect(lr, rad, rad);
+        break;
       }
-      break;
+      case core::BlockShape::kGainTriangle: {
+        const QPolygonF tri({QPointF(lr.left(), lr.top()),
+                             QPointF(lr.right(), lr.center().y()),
+                             QPointF(lr.left(), lr.bottom())});
+        painter.drawPolygon(tri);
+        break;
+      }
+      case core::BlockShape::kSumCircle: {
+        const double d = std::min(lr.width(), lr.height());
+        painter.drawEllipse(QRectF(lr.center().x() - d * 0.5,
+                                   lr.center().y() - d * 0.5, d, d));
+        break;
+      }
+      case core::BlockShape::kSubsystem:
+      case core::BlockShape::kModelReference: {
+        painter.drawRect(lr);
+        if (!shadow_only && lr.width() > 14.0 && lr.height() > 14.0) {
+          painter.drawRect(lr.adjusted(4.0, 4.0, -4.0, -4.0));
+        }
+        break;
+      }
+      case core::BlockShape::kInBusElement:
+      case core::BlockShape::kOutBusElement:
+      case core::BlockShape::kGoto:
+      case core::BlockShape::kFrom:
+      case core::BlockShape::kNarrowBar:
+      case core::BlockShape::kBusbar:
+      case core::BlockShape::kSumRect:
+      case core::BlockShape::kStandardRect:
+        painter.drawRect(lr);
+        break;
     }
-    case core::BlockShape::kInBusElement:
-    case core::BlockShape::kOutBusElement:
-    case core::BlockShape::kGoto:
-    case core::BlockShape::kFrom:
-    case core::BlockShape::kNarrowBar:
-    case core::BlockShape::kBusbar:
-    case core::BlockShape::kSumRect:
-    case core::BlockShape::kStandardRect:
-      painter.drawRect(r);
-      break;
+  };
+  if (shape == core::BlockShape::kBusbar || !visual) {
+    draw_unrotated(r);
+    return;
   }
+  const int turns = (visual->quarter_turns % 4 + 4) % 4;
+  const bool flipped = visual->flipped;
+  if (turns == 0 && !flipped) {
+    draw_unrotated(r);
+    return;
+  }
+  painter.save();
+  painter.translate(r.center());
+  painter.rotate(turns * 90.0);
+  if (flipped) {
+    painter.scale(-1.0, 1.0);
+  }
+  const bool odd_turn = (turns % 2) != 0;
+  const double local_w = odd_turn ? r.height() : r.width();
+  const double local_h = odd_turn ? r.width() : r.height();
+  draw_unrotated(QRectF(-local_w * 0.5, -local_h * 0.5, local_w, local_h));
+  painter.restore();
 }
 
 }  // namespace
@@ -176,6 +201,278 @@ double ComputeBlockSelectionOutsetPx(double zoom, double border_base_px) {
   const double border_w = ComputeBlockBorderScreenWidthPx(zoom, border_base_px);
   const double outline_w = ComputeBlockSelectionOutlineWidthPx(zoom);
   return 0.5 * border_w + 0.5 * outline_w;
+}
+
+double ComputeMultiBoxOutsetPx(double zoom, double base_outset_px,
+                               double border_base_px) {
+  const double sel_outset = ComputeBlockSelectionOutsetPx(zoom, border_base_px);
+  const double sel_outline_w = ComputeBlockSelectionOutlineWidthPx(zoom);
+  return std::max(base_outset_px, sel_outset + 0.5 * sel_outline_w + 4.0);
+}
+
+AdaptiveArrowGeometry ComputeAdaptiveArrowGeometry(double base_arrow_len,
+                                                   double base_arrow_half_w,
+                                                   double tip_inset_px,
+                                                   double zoom, double stub_len,
+                                                   bool is_highlighted) {
+  AdaptiveArrowGeometry g;
+  const double safe_zoom = std::max(zoom, 0.05);
+  const double inv_zoom = 1.0 / safe_zoom;
+  const double eff_tip_px =
+      is_highlighted ? 0.0 : std::min(tip_inset_px, 1.2 * safe_zoom);
+  g.tip_inset_px = eff_tip_px;
+  g.tip_inset_world = eff_tip_px * inv_zoom;
+  if (stub_len < base_arrow_len + g.tip_inset_world) {
+    const double min_floor =
+        std::min(4.0, std::max(0.5, stub_len - g.tip_inset_world - 0.5));
+    g.eff_len = std::min(
+        base_arrow_len,
+        std::max(min_floor, stub_len - g.tip_inset_world - 1.0));
+  } else {
+    g.eff_len = base_arrow_len;
+  }
+  const double scale =
+      base_arrow_len > 1e-6 ? (g.eff_len / base_arrow_len) : 1.0;
+  g.eff_half_w = base_arrow_half_w * scale;
+  g.wire_trim =
+      is_highlighted ? g.eff_len : (g.tip_inset_world + 0.5 * g.eff_len);
+  if (stub_len > 1e-6) {
+    g.wire_trim = std::min(g.wire_trim, std::max(0.0, stub_len - 0.5));
+  }
+  return g;
+}
+
+bool TrimHighlightedRouteAgainstUnselected(
+    const std::vector<localroute::Point>& pts,
+    const std::vector<const std::vector<localroute::Point>*>& unselected_sibs,
+    std::vector<localroute::Point>* out_trimmed) {
+  if (!out_trimmed || pts.size() < 2 || unselected_sibs.empty()) {
+    return false;
+  }
+  std::vector<double> cum_len(pts.size(), 0.0);
+  for (std::size_t i = 1; i < pts.size(); ++i) {
+    cum_len[i] = cum_len[i - 1] +
+                 std::hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  }
+  const double total_len = cum_len.back();
+  if (total_len <= 1e-4) {
+    return false;
+  }
+  std::vector<std::pair<double, double>> intervals;
+  for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+    const localroute::Point& a = pts[i];
+    const localroute::Point& b = pts[i + 1];
+    const double seg_len = cum_len[i + 1] - cum_len[i];
+    if (seg_len <= 1e-6) continue;
+    const bool a_h = std::abs(a.y - b.y) <= 1e-3;
+    const bool a_v = std::abs(a.x - b.x) <= 1e-3;
+    if (!a_h && !a_v) continue;
+    for (const auto* sib_pts : unselected_sibs) {
+      for (std::size_t j = 0; j + 1 < sib_pts->size(); ++j) {
+        const localroute::Point& c = (*sib_pts)[j];
+        const localroute::Point& d = (*sib_pts)[j + 1];
+        if (a_h && std::abs(c.y - d.y) <= 1e-3 && std::abs(a.y - c.y) <= 1e-2) {
+          const double lo = std::max(std::min(a.x, b.x), std::min(c.x, d.x));
+          const double hi = std::min(std::max(a.x, b.x), std::max(c.x, d.x));
+          if (hi > lo + 1e-4) {
+            const double s0 = cum_len[i] + std::abs(lo - a.x);
+            const double s1 = cum_len[i] + std::abs(hi - a.x);
+            intervals.emplace_back(std::min(s0, s1), std::max(s0, s1));
+          }
+        } else if (a_v && std::abs(c.x - d.x) <= 1e-3 &&
+                   std::abs(a.x - c.x) <= 1e-2) {
+          const double lo = std::max(std::min(a.y, b.y), std::min(c.y, d.y));
+          const double hi = std::min(std::max(a.y, b.y), std::max(c.y, d.y));
+          if (hi > lo + 1e-4) {
+            const double s0 = cum_len[i] + std::abs(lo - a.y);
+            const double s1 = cum_len[i] + std::abs(hi - a.y);
+            intervals.emplace_back(std::min(s0, s1), std::max(s0, s1));
+          }
+        }
+      }
+    }
+  }
+  if (intervals.empty()) {
+    return false;
+  }
+  std::sort(intervals.begin(), intervals.end());
+  double s_cut = 0.0;
+  if (intervals.front().first <= 1e-2) {
+    s_cut = intervals.front().second;
+    for (std::size_t k = 1; k < intervals.size(); ++k) {
+      if (intervals[k].first <= s_cut + 1e-2) {
+        s_cut = std::max(s_cut, intervals[k].second);
+      } else {
+        break;
+      }
+    }
+  }
+  if (s_cut <= 1e-3 || s_cut >= total_len - 1e-3) {
+    return false;
+  }
+  out_trimmed->clear();
+  for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+    if (cum_len[i + 1] <= s_cut + 1e-6) continue;
+    if (out_trimmed->empty()) {
+      if (cum_len[i] < s_cut - 1e-6) {
+        const double seg_len = cum_len[i + 1] - cum_len[i];
+        const double t = (s_cut - cum_len[i]) / std::max(1e-9, seg_len);
+        out_trimmed->push_back({pts[i].x + (pts[i + 1].x - pts[i].x) * t,
+                                pts[i].y + (pts[i + 1].y - pts[i].y) * t});
+      } else {
+        out_trimmed->push_back(pts[i]);
+      }
+    }
+    out_trimmed->push_back(pts[i + 1]);
+  }
+  return out_trimmed->size() >= 2;
+}
+
+HighlightedBranchPlan BuildHighlightedBranchPlan(
+    const std::vector<localroute::Id>& routed_hi_cids,
+    const std::unordered_map<localroute::Id, localroute::Conn>& all_conns,
+    const std::unordered_map<localroute::Id, localroute::Route>& routes,
+    const std::unordered_map<localroute::Id, std::uint64_t>& conn_net_ids,
+    bool no_other_sel, bool all_selected_single_net, bool is_multi_selection,
+    localroute::Id reference_conn_id) {
+  HighlightedBranchPlan plan;
+  if (routed_hi_cids.empty()) {
+    return plan;
+  }
+  auto net_key_of_id = [&](localroute::Id cid) -> std::uint64_t {
+    const auto nit = conn_net_ids.find(cid);
+    if (nit != conn_net_ids.end()) {
+      return nit->second;
+    }
+    const auto cit = all_conns.find(cid);
+    if (cit != all_conns.end()) {
+      return (static_cast<std::uint64_t>(cit->second.src) << 32) |
+             static_cast<std::uint64_t>(cit->second.sp);
+    }
+    return static_cast<std::uint64_t>(cid);
+  };
+
+  std::unordered_set<localroute::Id> hi_set(routed_hi_cids.begin(),
+                                            routed_hi_cids.end());
+  std::unordered_set<std::uint64_t> hi_net_keys;
+  for (localroute::Id cid : routed_hi_cids) {
+    hi_net_keys.insert(net_key_of_id(cid));
+  }
+
+  std::unordered_map<std::uint64_t,
+                     std::vector<const std::vector<localroute::Point>*>>
+      unselected_by_net;
+  for (const auto& ckv : all_conns) {
+    if (hi_set.count(ckv.first)) continue;
+    const std::uint64_t nk = net_key_of_id(ckv.first);
+    if (!hi_net_keys.count(nk)) continue;
+    const auto rit = routes.find(ckv.first);
+    if (rit != routes.end() && rit->second.points.size() >= 2 &&
+        rit->second.status != localroute::Status::kPending) {
+      unselected_by_net[nk].push_back(&rit->second.points);
+    }
+  }
+
+  std::vector<std::pair<std::uint64_t, std::vector<localroute::Id>>>
+      hi_routed_by_net;
+  std::unordered_map<std::uint64_t, std::size_t> hi_net_slot;
+  for (localroute::Id cid : routed_hi_cids) {
+    const auto rit = routes.find(cid);
+    if (rit == routes.end() || rit->second.points.size() < 2) continue;
+    const std::uint64_t nk = net_key_of_id(cid);
+    if (!unselected_by_net.empty()) {
+      const auto uit = unselected_by_net.find(nk);
+      if (uit != unselected_by_net.end()) {
+        std::vector<localroute::Point> trimmed;
+        if (TrimHighlightedRouteAgainstUnselected(rit->second.points,
+                                                  uit->second, &trimmed)) {
+          plan.trimmed_routes.emplace(cid, std::move(trimmed));
+        }
+      }
+    }
+    const auto sit = hi_net_slot.find(nk);
+    if (sit == hi_net_slot.end()) {
+      hi_net_slot.emplace(nk, hi_routed_by_net.size());
+      hi_routed_by_net.push_back({nk, {cid}});
+    } else {
+      hi_routed_by_net[sit->second].second.push_back(cid);
+    }
+  }
+
+  auto effective_hi_pts =
+      [&](localroute::Id cid) -> const std::vector<localroute::Point>* {
+    const auto tit = plan.trimmed_routes.find(cid);
+    if (tit != plan.trimmed_routes.end() && tit->second.size() >= 2) {
+      return &tit->second;
+    }
+    const auto rit = routes.find(cid);
+    if (rit != routes.end() && rit->second.points.size() >= 2) {
+      return &rit->second.points;
+    }
+    return nullptr;
+  };
+
+  const bool has_ref_conn = (reference_conn_id != 0);
+  const std::uint64_t ref_net =
+      has_ref_conn ? net_key_of_id(reference_conn_id) : 0;
+  const bool only_this_branch_net = no_other_sel && all_selected_single_net;
+
+  for (auto& net_group : hi_routed_by_net) {
+    auto& net_cids = net_group.second;
+    std::sort(net_cids.begin(), net_cids.end());
+    if (net_cids.size() >= 2) {
+      const auto* pts0 = effective_hi_pts(net_cids.front());
+      double s_split = pts0 ? std::numeric_limits<double>::max() : 0.0;
+      if (pts0) {
+        for (std::size_t idx = 1; idx < net_cids.size(); ++idx) {
+          const auto* ptsi = effective_hi_pts(net_cids[idx]);
+          if (!ptsi) {
+            s_split = 0.0;
+            break;
+          }
+          s_split = std::min(
+              s_split, core::ComputeCommonPrefixLength(*pts0, *ptsi));
+          if (s_split <= 1e-2) break;
+        }
+      }
+      if (pts0 && s_split > 1e-2 &&
+          s_split < std::numeric_limits<double>::max()) {
+        std::vector<localroute::Point> parent_prefix;
+        core::SplitPolylineAtArcLength(*pts0, s_split, &parent_prefix,
+                                       nullptr);
+        if (parent_prefix.size() >= 2) {
+          const bool ref_in_this_net =
+              has_ref_conn && ref_net == net_group.first;
+          const bool emphasize_parent_trunk =
+              only_this_branch_net || ref_in_this_net;
+          plan.entries.push_back({net_cids.front(), std::move(parent_prefix),
+                                  emphasize_parent_trunk, true, false, false});
+        }
+        for (localroute::Id cid : net_cids) {
+          const auto* eff = effective_hi_pts(cid);
+          if (!eff) continue;
+          std::vector<localroute::Point> child_suffix;
+          core::SplitPolylineAtArcLength(*eff, s_split, nullptr, &child_suffix);
+          if (child_suffix.size() >= 2) {
+            plan.entries.push_back(
+                {cid, std::move(child_suffix), false, false, true,
+                 plan.trimmed_routes.count(cid) != 0});
+          }
+        }
+        continue;
+      }
+    }
+    for (localroute::Id cid : net_cids) {
+      const auto* eff = effective_hi_pts(cid);
+      if (!eff) continue;
+      const bool is_ref = is_multi_selection && has_ref_conn &&
+                          reference_conn_id == cid &&
+                          !(no_other_sel && all_selected_single_net);
+      plan.entries.push_back({cid, *eff, is_ref, false, true,
+                              plan.trimmed_routes.count(cid) != 0});
+    }
+  }
+  return plan;
 }
 
 double ComputeSoftShadowScale(double zoom) {
@@ -440,6 +737,8 @@ void SignalAndCrossingPass::Render(QPainter& painter,
     double ux = 1.0;
     double uy = 0.0;
     double stub_len = 0.0;
+    double eff_len = 8.0;
+    double eff_hw = 4.4;
     QColor core_col;
     bool is_ref = false;
   };
@@ -513,15 +812,19 @@ void SignalAndCrossingPass::Render(QPainter& painter,
           break;
         }
       }
-      if (selected && last_j < pts.size() && last_len >= arrow_len * 0.5) {
-        selected_arrows.push_back(
-            {pts.back(), last_ux, last_uy, last_len, core_color, is_ref});
-      }
     }
     const bool trim_last =
         has_arrow && draw_arrows_in_pass && last_j < pts.size() &&
-        last_len >= arrow_len * 0.5;
-    const double trim_len = selected ? arrow_len : (0.5 * arrow_len);
+        last_len > 1e-6;
+    const AdaptiveArrowGeometry ag = ComputeAdaptiveArrowGeometry(
+        arrow_len, arrow_hw, scene.theme.arrow_tip_inset_px,
+        scene.camera.zoom(), last_len, selected);
+    if (selected && trim_last) {
+      selected_arrows.push_back({pts.back(), last_ux, last_uy, last_len,
+                                 ag.eff_len, ag.eff_half_w, core_color,
+                                 is_ref});
+    }
+    const double trim_len = trim_last ? ag.wire_trim : 0.0;
     for (std::size_t i = 1; i < pts.size(); ++i) {
       if (trim_last && i > last_j) {
         break;
@@ -598,7 +901,7 @@ void SignalAndCrossingPass::Render(QPainter& painter,
     }
   };
 
-  std::unordered_map<std::uint64_t, std::vector<localroute::Id>> sel_by_net;
+  std::vector<localroute::Id> sel_routed_cids;
   for (const auto& kv : *scene.routes) {
     const localroute::Id cid = kv.first;
     const localroute::Route& route = kv.second;
@@ -613,7 +916,7 @@ void SignalAndCrossingPass::Render(QPainter& painter,
     const bool selected =
         scene.selection && scene.selection->IsConnSelected(cid);
     if (selected) {
-      sel_by_net[net].push_back(cid);
+      sel_routed_cids.push_back(cid);
       continue;
     }
     emit_route_segs(cid, net, route.points,
@@ -621,69 +924,27 @@ void SignalAndCrossingPass::Render(QPainter& painter,
                     core_width, false, false, !is_phys, is_phys);
   }
 
-  for (auto& net_entry : sel_by_net) {
-    auto& cids = net_entry.second;
-    std::sort(cids.begin(), cids.end());
-    if (cids.size() >= 2) {
-      const auto& pts0 = scene.routes->at(cids.front()).points;
-      double s_split = std::numeric_limits<double>::max();
-      for (std::size_t idx = 1; idx < cids.size(); ++idx) {
-        s_split = std::min(
-            s_split, core::ComputeCommonPrefixLength(
-                         pts0, scene.routes->at(cids[idx]).points));
-        if (s_split <= 1e-2) break;
-      }
-      if (s_split > 1e-2 && s_split < std::numeric_limits<double>::max()) {
-        std::vector<localroute::Point> trunk_prefix;
-        core::SplitPolylineAtArcLength(pts0, s_split, &trunk_prefix, nullptr);
-        if (trunk_prefix.size() >= 2) {
-          const bool only_this_branch_net =
-              no_other_sel && sel_by_net.size() == 1 &&
-              (!scene.selection ||
-               cids.size() == scene.selection->selected_conns().size());
-          const bool ref_in_this_net =
-              (ref_cid != 0 &&
-               std::find(cids.begin(), cids.end(), ref_cid) != cids.end());
-          const bool emphasize_parent_trunk =
-              only_this_branch_net || ref_in_this_net;
-          std::uint64_t t_net = 0;
-          QColor t_col;
-          double t_w = 1.0;
-          bool t_phys = false;
-          resolve_conn_style(cids.front(), &t_net, &t_col, &t_w, nullptr,
-                             &t_phys);
-          emit_route_segs(cids.front(), t_net, trunk_prefix, t_col, t_w, true,
-                          emphasize_parent_trunk, false, t_phys);
-        }
-        for (localroute::Id cid : cids) {
-          std::vector<localroute::Point> tail_suffix;
-          core::SplitPolylineAtArcLength(scene.routes->at(cid).points, s_split,
-                                         nullptr, &tail_suffix);
-          if (tail_suffix.size() >= 2) {
-            std::uint64_t c_net = 0;
-            QColor c_col;
-            double c_w = 1.0;
-            bool c_has_arrow = true;
-            bool c_phys = false;
-            resolve_conn_style(cid, &c_net, &c_col, &c_w, &c_has_arrow,
-                               &c_phys);
-            emit_route_segs(cid, c_net, tail_suffix, c_col, c_w, true, false,
-                            c_has_arrow, c_phys);
-          }
-        }
-        continue;
-      }
-    }
-    for (localroute::Id cid : cids) {
-      std::uint64_t c_net = 0;
-      QColor c_col;
-      double c_w = 1.0;
-      bool c_has_arrow = true;
-      bool c_phys = false;
-      resolve_conn_style(cid, &c_net, &c_col, &c_w, &c_has_arrow, &c_phys);
-      emit_route_segs(cid, c_net, scene.routes->at(cid).points, c_col, c_w,
-                      true, cid == ref_cid, c_has_arrow, c_phys);
-    }
+  const localroute::Id sel_ref_cid =
+      (scene.selection &&
+       scene.selection->reference_kind() == core::ReferenceSelectionKind::kConn)
+          ? scene.selection->reference_conn_id()
+          : 0;
+  const std::size_t total_sel_count =
+      scene.selection ? scene.selection->SelectionCount() : 0;
+  const HighlightedBranchPlan branch_plan = BuildHighlightedBranchPlan(
+      sel_routed_cids, *scene.conns, *scene.routes, conn_net_ids, no_other_sel,
+      all_selected_single_net, total_sel_count >= 2, sel_ref_cid);
+  for (const HighlightedBranchEntry& entry : branch_plan.entries) {
+    std::uint64_t c_net = 0;
+    QColor c_col;
+    double c_w = 1.0;
+    bool c_has_arrow = true;
+    bool c_phys = false;
+    resolve_conn_style(entry.conn_id, &c_net, &c_col, &c_w, &c_has_arrow,
+                       &c_phys);
+    emit_route_segs(entry.conn_id, c_net, entry.points, c_col, c_w, true,
+                    entry.is_ref_emphasized, entry.emit_arrow && !c_phys,
+                    c_phys);
   }
 
   const bool cut_vertical = scene.interaction.crossing_vertical_under_horizontal;
@@ -1024,13 +1285,14 @@ void SignalAndCrossingPass::Render(QPainter& painter,
   };
 
   auto draw_arrow_poly = [&](localroute::Point tip, double ux, double uy,
-                             bool is_halo, const QColor& col, bool is_ref) {
+                             double len_w, double hw_w, bool is_halo,
+                             const QColor& col, bool is_ref) {
     if (std::abs(uy) <= 1e-6 || std::abs(ux) <= 1e-6) {
       const double zoom = scene.camera.zoom();
       const QPointF screen_tip =
           scene.camera.WorldToScreen(localroute::Point{tip.x, tip.y});
-      const double len_s = arrow_len * zoom;
-      const double half_w_s = arrow_hw * zoom;
+      const double len_s = len_w * zoom;
+      const double half_w_s = hw_w * zoom;
       QPolygonF tri_s;
       if (std::abs(uy) <= 1e-6) {
         const double cy =
@@ -1066,10 +1328,10 @@ void SignalAndCrossingPass::Render(QPainter& painter,
     const double ny = ux;
     const QPolygonF tri({
         QPointF(tip.x, tip.y),
-        QPointF(tip.x - ux * arrow_len + nx * arrow_hw,
-                tip.y - uy * arrow_len + ny * arrow_hw),
-        QPointF(tip.x - ux * arrow_len - nx * arrow_hw,
-                tip.y - uy * arrow_len - ny * arrow_hw),
+        QPointF(tip.x - ux * len_w + nx * hw_w,
+                tip.y - uy * len_w + ny * hw_w),
+        QPointF(tip.x - ux * len_w - nx * hw_w,
+                tip.y - uy * len_w - ny * hw_w),
     });
     painter.setRenderHint(QPainter::Antialiasing, true);
     if (is_halo) {
@@ -1108,12 +1370,21 @@ void SignalAndCrossingPass::Render(QPainter& painter,
       if (pts.size() < 2) {
         continue;
       }
-      const localroute::Point tip = pts.back();
-      const localroute::Point prev = pts[pts.size() - 2];
-      const double dx = tip.x - prev.x;
-      const double dy = tip.y - prev.y;
-      const double len = std::hypot(dx, dy);
-      if (len < arrow_len * 0.5) {
+      double len = 0.0;
+      double ux = 1.0;
+      double uy = 0.0;
+      for (std::size_t k = pts.size() - 1; k > 0; --k) {
+        const double dx = pts.back().x - pts[k - 1].x;
+        const double dy = pts.back().y - pts[k - 1].y;
+        const double d = std::hypot(dx, dy);
+        if (d > 1e-6) {
+          len = d;
+          ux = dx / d;
+          uy = dy / d;
+          break;
+        }
+      }
+      if (len <= 1e-6) {
         continue;
       }
       QColor core_col = Rgba(scene.theme.block_border);
@@ -1129,7 +1400,14 @@ void SignalAndCrossingPass::Render(QPainter& painter,
         }
       }
       core_col = ApplyBlockBorderZoomFade(core_col, scene.camera.zoom());
-      draw_arrow_poly(tip, dx / len, dy / len, false, core_col, false);
+      const AdaptiveArrowGeometry ag = ComputeAdaptiveArrowGeometry(
+          arrow_len, arrow_hw, scene.theme.arrow_tip_inset_px,
+          scene.camera.zoom(), len, false);
+      const localroute::Point retracted_tip{
+          pts.back().x - ux * ag.tip_inset_world,
+          pts.back().y - uy * ag.tip_inset_world};
+      draw_arrow_poly(retracted_tip, ux, uy, ag.eff_len, ag.eff_half_w, false,
+                      core_col, false);
     }
     painter.setRenderHint(QPainter::Antialiasing, false);
   }
@@ -1156,7 +1434,8 @@ void SignalAndCrossingPass::Render(QPainter& painter,
   }
   if (draw_arrows_in_pass && !selected_arrows.empty()) {
     for (const SelectedArrow& ah : selected_arrows) {
-      draw_arrow_poly(ah.tip, ah.ux, ah.uy, true, sel_col, ah.is_ref);
+      draw_arrow_poly(ah.tip, ah.ux, ah.uy, ah.eff_len, ah.eff_hw, true,
+                      sel_col, ah.is_ref);
     }
     painter.setRenderHint(QPainter::Antialiasing, false);
   }
@@ -1181,12 +1460,12 @@ void SignalAndCrossingPass::Render(QPainter& painter,
   }
   if (draw_arrows_in_pass && !selected_arrows.empty()) {
     for (const SelectedArrow& ah : selected_arrows) {
-      if (ah.stub_len > arrow_len * 0.5 + 1e-6) {
-        const double bridge_back = std::min(arrow_len, ah.stub_len);
+      if (ah.stub_len > ah.eff_len * 0.5 + 1e-6) {
+        const double bridge_back = std::min(ah.eff_len, ah.stub_len);
         const QPointF b0(ah.tip.x - ah.ux * bridge_back,
                          ah.tip.y - ah.uy * bridge_back);
-        const QPointF b1(ah.tip.x - ah.ux * (arrow_len * 0.5),
-                         ah.tip.y - ah.uy * (arrow_len * 0.5));
+        const QPointF b1(ah.tip.x - ah.ux * (ah.eff_len * 0.5),
+                         ah.tip.y - ah.uy * (ah.eff_len * 0.5));
         const bool is_ortho =
             std::abs(ah.ux) <= 1e-6 || std::abs(ah.uy) <= 1e-6;
         if (is_ortho) {
@@ -1202,7 +1481,8 @@ void SignalAndCrossingPass::Render(QPainter& painter,
       }
     }
     for (const SelectedArrow& ah : selected_arrows) {
-      draw_arrow_poly(ah.tip, ah.ux, ah.uy, false, ah.core_col, ah.is_ref);
+      draw_arrow_poly(ah.tip, ah.ux, ah.uy, ah.eff_len, ah.eff_hw, false,
+                      ah.core_col, ah.is_ref);
     }
   }
 
@@ -1521,7 +1801,8 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
           }
           painter.setBrush(layer_col);
           DrawBlockShapeOutline(
-              painter, shape, rect.translated(dx, dy).adjusted(-sp, -sp, sp, sp));
+              painter, shape,
+              rect.translated(dx, dy).adjusted(-sp, -sp, sp, sp), visual, true);
         }
         painter.restore();
       }
@@ -1603,7 +1884,7 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
       } else if (multi_domain) {
         painter.setPen(Qt::NoPen);
         painter.setBrush(fill);
-        DrawBlockShapeOutline(painter, shape, rect);
+        DrawBlockShapeOutline(painter, shape, rect, visual, false);
         const double mid_x = rect.center().x();
         painter.save();
         painter.setClipRect(QRectF(rect.left() - 2.0, rect.top() - 2.0,
@@ -1614,7 +1895,7 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
         left_pen.setJoinStyle(Qt::MiterJoin);
         painter.setPen(left_pen);
         painter.setBrush(Qt::NoBrush);
-        DrawBlockShapeOutline(painter, shape, rect);
+        DrawBlockShapeOutline(painter, shape, rect, visual, false);
         painter.restore();
 
         painter.save();
@@ -1627,7 +1908,7 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
         right_pen.setJoinStyle(Qt::MiterJoin);
         painter.setPen(right_pen);
         painter.setBrush(Qt::NoBrush);
-        DrawBlockShapeOutline(painter, shape, rect);
+        DrawBlockShapeOutline(painter, shape, rect, visual, false);
         painter.restore();
       } else if (is_busbar) {
         painter.save();
@@ -1636,10 +1917,13 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
       } else if (borderless_power) {
         // Borderless IEEE/IEC power-grid symbols paint their own stroke/fill.
       } else if (shape == core::BlockShape::kNarrowBar) {
-        const QColor bar_accent =
+        const QColor base_bar_accent =
             (visual && visual->foreground_color != 0)
                 ? Rgba(visual->foreground_color)
                 : (is_bus_bar ? Rgba(scene.theme.reference) : border);
+        const QColor bar_accent =
+            is_bus_bar ? base_bar_accent
+                       : ApplyBlockBorderZoomFade(base_bar_accent, zoom);
         if (is_bus_bar) {
           const QRectF bar = rect;
           const QColor bar_fill = (visual && visual->fill_color != 0)
@@ -1669,7 +1953,7 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
         border_pen.setJoinStyle(Qt::MiterJoin);
         painter.setPen(border_pen);
         painter.setBrush(QBrush(fill));
-        DrawBlockShapeOutline(painter, shape, rect);
+        DrawBlockShapeOutline(painter, shape, rect, visual, false);
       }
 
       if (visual &&
@@ -1941,12 +2225,8 @@ void ScreenOverlayPass::Render(QPainter& painter,
       scene.selection->reference_kind() == core::ReferenceSelectionKind::kBlock;
   const double zoom = scene.camera.zoom();
   const double sel_outline_w = ComputeBlockSelectionOutlineWidthPx(zoom);
-  const double sel_glow_w = ComputeBlockSelectionGlowWidthPx(zoom);
-  const double sel_outset = ComputeBlockSelectionOutsetPx(
-      zoom, scene.theme.block_border_world_px);
-  const double ref_outset = std::max(
-      scene.theme.reference_outset_px,
-      sel_outset + 0.5 * sel_outline_w + 3.0);
+  const double ref_outset =
+      std::max(scene.theme.reference_outset_px, sel_outline_w + 4.0);
   for (localroute::Id id : scene.selection->selected_blocks()) {
     const auto bit = scene.blocks->find(id);
     if (bit == scene.blocks->end()) {
@@ -1959,8 +2239,11 @@ void ScreenOverlayPass::Render(QPainter& painter,
                             Rgba(scene.theme.selection_glow), true);
 
     if (draw_ref_brackets && id == scene.selection->reference_block_id()) {
+      const QRectF outer =
+          ComputeSnappedBlockFrame(sr, zoom, scene.theme.block_border_world_px)
+              .border_outer;
       const QRectF rr =
-          sr.adjusted(-ref_outset, -ref_outset, ref_outset, ref_outset);
+          outer.adjusted(-ref_outset, -ref_outset, ref_outset, ref_outset);
       const double arm = scene.theme.reference_arm_px;
       QPen ref_pen(Rgba(scene.theme.selection), 1.5, Qt::SolidLine,
                    Qt::SquareCap);

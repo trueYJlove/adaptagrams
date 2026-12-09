@@ -602,6 +602,15 @@ void AsyncLocalRouter::set_enable_channel_nudging(bool enabled) {
   Refresh();
 }
 
+void AsyncLocalRouter::set_stub_lengths(double pin_stub, double min_dst_stub) {
+  model_.set_stub_lengths(pin_stub, min_dst_stub);
+  std::lock_guard<std::mutex> lock(mutex_);
+  has_stub_update_ = true;
+  pending_pin_stub_ = pin_stub;
+  pending_min_dst_stub_ = min_dst_stub;
+  Refresh();
+}
+
 void AsyncLocalRouter::SetEquipotentialNetIds(
     std::unordered_map<Id, std::uint64_t> net_ids) {
   model_.SetEquipotentialNetIds(net_ids);
@@ -757,6 +766,9 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
       std::vector<Id> revert_ids;
       bool apply_nudging = false;
       bool target_nudging = true;
+      bool apply_stubs = false;
+      double target_pin_stub = 0.0;
+      double target_min_dst_stub = 0.0;
       bool apply_net_ids = false;
       std::unordered_map<Id, std::uint64_t> target_net_ids;
       {
@@ -780,6 +792,12 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
           apply_nudging = true;
           target_nudging = pending_enable_channel_nudging_;
           has_nudging_update_ = false;
+        }
+        if (has_stub_update_) {
+          apply_stubs = true;
+          target_pin_stub = pending_pin_stub_;
+          target_min_dst_stub = pending_min_dst_stub_;
+          has_stub_update_ = false;
         }
         if (has_net_ids_update_) {
           apply_net_ids = true;
@@ -808,6 +826,9 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
       prior_routes.clear();
       if (apply_nudging) {
         snapshot.set_enable_channel_nudging(target_nudging);
+      }
+      if (apply_stubs) {
+        snapshot.set_stub_lengths(target_pin_stub, target_min_dst_stub);
       }
       if (apply_net_ids) {
         snapshot.SetEquipotentialNetIds(std::move(target_net_ids));

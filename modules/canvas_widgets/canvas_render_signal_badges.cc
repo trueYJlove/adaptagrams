@@ -279,13 +279,8 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     }
     if (!has_any) return;
     const double a_half_w = theme_config_.input_arrow_width_px * 0.5;
-    const double tip_inset_px =
-        highlighted_only
-            ? 0.0
-            : std::min(theme_config_.arrow_tip_inset_px, 1.2 * zoom_);
-    const double len_s = st.arrow_len * zoom_;
-    const double half_w_s = a_half_w * zoom_;
-    const double tip_inset_world = tip_inset_px * inv_zoom;
+    const double base_tip_inset_px =
+        highlighted_only ? 0.0 : theme_config_.arrow_tip_inset_px;
     auto resolve_core_color = [&](const ArrowHead& ah) -> QColor {
       QColor col;
       switch (ah.bucket) {
@@ -319,12 +314,16 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         if (!is_hi_bucket(ah.bucket)) continue;
         const CanvasSignalState* signal = canvas_model_.FindSignal(ah.conn_id);
         if (signal && signal->type == SignalType::kPhysical) continue;
-        if (ah.stub_len <= st.arrow_len * 0.5 + 1e-6) continue;
-        const double bridge_back = std::min(st.arrow_len, ah.stub_len);
+        const canvas::render::AdaptiveArrowGeometry ag =
+            canvas::render::ComputeAdaptiveArrowGeometry(
+                st.arrow_len, a_half_w, base_tip_inset_px, zoom_, ah.stub_len,
+                true);
+        if (ah.stub_len <= ag.eff_len * 0.5 + 1e-6) continue;
+        const double bridge_back = std::min(ag.eff_len, ah.stub_len);
         const QPointF b0(ah.x - ah.dx * bridge_back,
                          ah.y - ah.dy * bridge_back);
-        const QPointF b1(ah.x - ah.dx * (st.arrow_len * 0.5),
-                         ah.y - ah.dy * (st.arrow_len * 0.5));
+        const QPointF b1(ah.x - ah.dx * (ag.eff_len * 0.5),
+                         ah.y - ah.dy * (ag.eff_len * 0.5));
         const QColor core_col = resolve_core_color(ah);
         if (std::abs(ah.dx) <= 1e-6 || std::abs(ah.dy) <= 1e-6) {
           QVector<QLineF> bridge_seg;
@@ -348,6 +347,12 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       if (signal && signal->type == SignalType::kPhysical) {
         continue;
       }
+      const canvas::render::AdaptiveArrowGeometry ag =
+          canvas::render::ComputeAdaptiveArrowGeometry(
+              st.arrow_len, a_half_w, base_tip_inset_px, zoom_, ah.stub_len,
+              highlighted_only);
+      const double len_s = ag.eff_len * zoom_;
+      const double half_w_s = ag.eff_half_w * zoom_;
       const bool is_ortho =
           std::abs(ah.dy) <= 1e-6 || std::abs(ah.dx) <= 1e-6;
       if (is_ortho) {
@@ -356,7 +361,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         if (std::abs(ah.dy) <= 1e-6) {
           const double cy =
               static_cast<double>(std::lround(screen_tip.y())) + 0.5;
-          const double tx = screen_tip.x() - ah.dx * tip_inset_px;
+          const double tx = screen_tip.x() - ah.dx * ag.tip_inset_px;
           const double bx = tx - ah.dx * len_s;
           tri_s[0] = QPointF(tx, cy);
           tri_s[1] = QPointF(bx, cy + half_w_s);
@@ -364,7 +369,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         } else {
           const double cx =
               static_cast<double>(std::lround(screen_tip.x())) + 0.5;
-          const double ty = screen_tip.y() - ah.dy * tip_inset_px;
+          const double ty = screen_tip.y() - ah.dy * ag.tip_inset_px;
           const double by = ty - ah.dy * len_s;
           tri_s[0] = QPointF(cx, ty);
           tri_s[1] = QPointF(cx + half_w_s, by);
@@ -385,12 +390,12 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         painter->restore();
         continue;
       }
-      const double tx = ah.x - ah.dx * tip_inset_world;
-      const double ty = ah.y - ah.dy * tip_inset_world;
-      const double bx = tx - ah.dx * st.arrow_len;
-      const double by = ty - ah.dy * st.arrow_len;
-      const double px = -ah.dy * a_half_w;
-      const double py = ah.dx * a_half_w;
+      const double tx = ah.x - ah.dx * ag.tip_inset_world;
+      const double ty = ah.y - ah.dy * ag.tip_inset_world;
+      const double bx = tx - ah.dx * ag.eff_len;
+      const double by = ty - ah.dy * ag.eff_len;
+      const double px = -ah.dy * ag.eff_half_w;
+      const double py = ah.dx * ag.eff_half_w;
       const QPointF tri[3] = {
           QPointF(tx, ty),
           QPointF(bx + px, by + py),
@@ -460,10 +465,6 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   };
   std::vector<DeferredCustomWire> deferred_selected_custom;
 
-  const double unselected_arrow_trim =
-      std::min(theme_config_.arrow_tip_inset_px, 1.2 * zoom_) * inv_zoom +
-      0.5 * st.arrow_len;
-
   auto draw_custom_wire_pass =
       [&](const std::vector<localroute::Point>& points, bool selected,
           bool is_ref_trunk, bool has_arrow, const CanvasSignalState& state,
@@ -502,6 +503,34 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     if (!selected) {
       color = canvas::render::ApplyBlockBorderZoomFade(color, zoom_);
     }
+    double points_last_len = 0.0;
+    if (has_arrow && points.size() >= 2) {
+      for (std::size_t k = points.size() - 1; k > 0; --k) {
+        const double d = std::hypot(points.back().x - points[k - 1].x,
+                                    points.back().y - points[k - 1].y);
+        if (d > 1e-6) {
+          points_last_len = d;
+          break;
+        }
+      }
+    }
+    const canvas::render::AdaptiveArrowGeometry custom_ag =
+        canvas::render::ComputeAdaptiveArrowGeometry(
+            st.arrow_len, theme_config_.input_arrow_width_px * 0.5,
+            theme_config_.arrow_tip_inset_px, zoom_, points_last_len, selected);
+    const double selected_halo_trim = custom_ag.wire_trim;
+    const double selected_core_arrow_trim =
+        std::min(std::max(0.0, points_last_len - 0.5), 0.5 * custom_ag.eff_len);
+    const double unselected_arrow_trim = custom_ag.wire_trim;
+    const bool wide_or_multi_rail =
+        state.type == SignalType::kWide ||
+        state.type == SignalType::kVirtualBus ||
+        state.type == SignalType::kNonvirtualBus ||
+        state.type == SignalType::kArrayBus;
+    const double multi_rail_arrow_trim = std::min(
+        std::max(0.0, points_last_len - 0.5),
+        selected ? (0.85 * custom_ag.eff_len)
+                 : (custom_ag.tip_inset_world + 0.85 * custom_ag.eff_len));
     auto snap_ortho_pt = [&](localroute::Point p) { return p; };
     auto append_offset_route = [&](QVector<QLineF>* lines,
                                    const std::vector<localroute::Point>& pts,
@@ -611,13 +640,13 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
             }
           }
           if (last_j < trimmed_pts.size()) {
-            if (last_len <= st.arrow_len + 1e-6) {
+            if (last_len <= selected_halo_trim + 1e-6) {
               trimmed_pts.resize(last_j);
             } else {
               trimmed_pts.resize(last_j + 1);
               trimmed_pts.back() = {
-                  points.back().x - last_ux * st.arrow_len,
-                  points.back().y - last_uy * st.arrow_len};
+                  points.back().x - last_ux * selected_halo_trim,
+                  points.back().y - last_uy * selected_halo_trim};
             }
           }
           if (trimmed_pts.size() >= 2) {
@@ -657,8 +686,12 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         return;
       }
       const double core_trim =
-          has_arrow ? (selected ? 0.5 * st.arrow_len : unselected_arrow_trim)
-                    : 0.0;
+          has_arrow
+              ? (wide_or_multi_rail
+                     ? multi_rail_arrow_trim
+                     : (selected ? selected_core_arrow_trim
+                                 : unselected_arrow_trim))
+              : 0.0;
       if (state.type == SignalType::kVirtualBus) {
         const double offset = theme_config_.virtual_bus_offset_px * inv_zoom;
         append_offset_route(&signal_lines, points, -offset, nullptr, core_trim);
@@ -738,7 +771,8 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       std::vector<std::uint8_t> seg_fc;
       seg_fc.reserve(points.size());
       const double crisp_trim =
-          has_arrow ? (selected ? st.arrow_len : unselected_arrow_trim) : 0.0;
+          has_arrow ? (selected ? selected_halo_trim : unselected_arrow_trim)
+                    : 0.0;
       append_offset_route(&signal_lines, points, 0.0, &seg_fc, crisp_trim);
       if (selected && halo_pass_only) {
         draw_round_halo_segs(signal_lines, sel_color, cust_halo_w, &seg_fc);

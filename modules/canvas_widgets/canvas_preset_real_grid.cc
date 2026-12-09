@@ -2765,7 +2765,8 @@ void CanvasWidget::LoadPresetRealProvincialGrid1338() {
   }
 #endif
 
-  localroute::Config cfg = canvas_widget_detail::MakeDemoConfig(channel_nudging_);
+  localroute::Config cfg =
+      canvas_widget_detail::MakeDemoConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = kBlocks + 1;
   next_conn_id_ = kEdges + 1;

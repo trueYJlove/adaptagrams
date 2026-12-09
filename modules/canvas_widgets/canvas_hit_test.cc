@@ -287,7 +287,8 @@ CanvasWidget::PinHit CanvasWidget::HitTestPin(const QPointF& screen_pos,
         const double outward_proj =
             (screen_pos.x() - sp.x()) * out.x +
             (screen_pos.y() - sp.y()) * out.y;
-        if (outward_proj <= 1.5) {
+        const double min_outward_px = std::min(1.5, chev_mid * zoom_ * 0.5);
+        if (outward_proj <= min_outward_px) {
           continue;
         }
       }
@@ -644,7 +645,9 @@ bool CanvasWidget::HitTestMultiSelectionBoxEdge(
       QRectF(WorldToScreen(QPointF(multi_world.l, multi_world.t)),
              WorldToScreen(QPointF(multi_world.r, multi_world.b)))
           .normalized();
-  const double outset = theme_config_.multi_box_outset_px;
+  const double outset = canvas::render::ComputeMultiBoxOutsetPx(
+      zoom_, theme_config_.multi_box_outset_px,
+      theme_config_.block_border_world_px);
   constexpr double kBandPx = 6.0;
   const QRectF box = bounds.adjusted(-outset, -outset, outset, outset);
   const QRectF outer = box.adjusted(-kBandPx, -kBandPx, kBandPx, kBandPx);

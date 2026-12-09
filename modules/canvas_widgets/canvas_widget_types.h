@@ -29,13 +29,18 @@ struct CanvasPageSnapshot {
 
 namespace canvas_widget_detail {
 
-inline localroute::Config MakeDemoConfig(bool nudging) {
-  const InteractionConfig interaction;
+inline localroute::Config MakeDemoConfig(
+    bool nudging, const InteractionConfig& interaction) {
   localroute::Config cfg;
   cfg.enable_channel_nudging = nudging;
-  cfg.pin_stub = interaction.preferred_pin_stub_world_px;
-  cfg.min_dst_stub = interaction.minimum_destination_stub_world_px;
+  cfg.pin_stub = std::max(0.0, interaction.preferred_pin_stub_world_px);
+  cfg.min_dst_stub =
+      std::max(0.0, interaction.minimum_destination_stub_world_px);
   return cfg;
+}
+
+inline localroute::Config MakeDemoConfig(bool nudging) {
+  return MakeDemoConfig(nudging, InteractionConfig{});
 }
 
 struct CachedRoute {

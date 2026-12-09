@@ -62,6 +62,7 @@ class AsyncLocalRouter {
                         std::vector<Id>* changed_out = nullptr);
   std::vector<Id> AutoRouteConnectors(const std::vector<Id>& conn_ids);
   void set_enable_channel_nudging(bool enabled);
+  void set_stub_lengths(double pin_stub, double min_dst_stub);
   void SetEquipotentialNetIds(std::unordered_map<Id, std::uint64_t> net_ids);
   std::size_t Poll(std::size_t max_results = 64,
                    std::vector<Id>* updated_ids = nullptr);
@@ -128,6 +129,9 @@ class AsyncLocalRouter {
   bool stopped_ = false;
   bool has_nudging_update_ = false;
   bool pending_enable_channel_nudging_ = true;
+  bool has_stub_update_ = false;
+  double pending_pin_stub_ = 0.0;
+  double pending_min_dst_stub_ = 0.0;
   bool has_net_ids_update_ = false;
   std::unordered_map<Id, std::uint64_t> pending_equipotential_net_ids_;
   bool full_wave_pending_ = false;

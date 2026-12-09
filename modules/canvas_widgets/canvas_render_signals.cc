@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "canvas/render/render_passes.h"
 #include "canvas_geometry.h"
 #include "canvas_render_helpers.h"
 #include "canvas_widget.h"
@@ -396,7 +397,6 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
             .type == SignalType::kPhysical;
     const bool trim_arrow_end =
         emit_arrow && st->draw_arrows && !st->low_detail && !is_phys;
-    const double trim_len = is_hi ? st->arrow_len : unselected_arrow_trim;
     std::size_t last_j = pts.size();
     double last_len = 0.0;
     double last_ux = 1.0;
@@ -415,7 +415,15 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
         }
       }
     }
-    const bool do_trim = trim_arrow_end && last_j < pts.size();
+    const double trim_len =
+        trim_arrow_end
+            ? canvas::render::ComputeAdaptiveArrowGeometry(
+                  st->arrow_len, theme_config_.input_arrow_width_px * 0.5,
+                  theme_config_.arrow_tip_inset_px, zoom_, last_len, is_hi)
+                  .wire_trim
+            : 0.0;
+    const bool do_trim = trim_arrow_end && last_j < pts.size() &&
+                         trim_len > 1e-6;
     auto& bucket_fc = render_seg_flat_caps_[static_cast<std::size_t>(bucket)];
     for (std::size_t j = 1; j < pts.size(); ++j) {
       if (do_trim && j > last_j) break;
@@ -512,240 +520,67 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
 
   last_trimmed_hi_conns_.clear();
   st->trimmed_hi_routes.clear();
-  std::unordered_map<std::uint64_t,
-                     std::vector<const std::vector<localroute::Point>*>>
-      unselected_by_net;
-  if (!top_highlight.empty() && !st->low_detail) {
-    std::unordered_set<std::uint64_t> hi_net_keys;
-    for (localroute::Id cid : top_highlight) {
-      const auto cit = all_conns.find(cid);
-      if (cit != all_conns.end()) {
-        hi_net_keys.insert(net_key_of(cit->second));
-      }
-    }
-    for (const auto& ckv : all_conns) {
-      if (highlighted_conns_.count(ckv.first)) continue;
-      const std::uint64_t nk = net_key_of(ckv.second);
-      if (!hi_net_keys.count(nk)) continue;
-      const auto rit = routes.find(ckv.first);
-      if (rit != routes.end() && rit->second.points.size() >= 2 &&
-          rit->second.status != localroute::Status::kPending) {
-        unselected_by_net[nk].push_back(&rit->second.points);
-      }
-    }
-  }
-
-  auto trim_highlighted_route =
-      [](const std::vector<localroute::Point>& pts,
-         const std::vector<const std::vector<localroute::Point>*>& un_sibs,
-         std::vector<localroute::Point>* out_trimmed) -> bool {
-    if (pts.size() < 2 || un_sibs.empty()) return false;
-    std::vector<double> cum_len(pts.size(), 0.0);
-    for (std::size_t i = 1; i < pts.size(); ++i) {
-      cum_len[i] = cum_len[i - 1] +
-                   std::hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
-    }
-    const double total_len = cum_len.back();
-    if (total_len <= 1e-4) return false;
-    std::vector<std::pair<double, double>> intervals;
-    for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
-      const localroute::Point& a = pts[i];
-      const localroute::Point& b = pts[i + 1];
-      const double seg_len = cum_len[i + 1] - cum_len[i];
-      if (seg_len <= 1e-6) continue;
-      const bool a_h = std::abs(a.y - b.y) <= 1e-3;
-      const bool a_v = std::abs(a.x - b.x) <= 1e-3;
-      if (!a_h && !a_v) continue;
-      for (const auto* sib_pts : un_sibs) {
-        for (std::size_t j = 0; j + 1 < sib_pts->size(); ++j) {
-          const localroute::Point& c = (*sib_pts)[j];
-          const localroute::Point& d = (*sib_pts)[j + 1];
-          if (a_h && std::abs(c.y - d.y) <= 1e-3 &&
-              std::abs(a.y - c.y) <= 1e-2) {
-            const double lo =
-                std::max(std::min(a.x, b.x), std::min(c.x, d.x));
-            const double hi =
-                std::min(std::max(a.x, b.x), std::max(c.x, d.x));
-            if (hi > lo + 1e-4) {
-              const double s0 = cum_len[i] + std::abs(lo - a.x);
-              const double s1 = cum_len[i] + std::abs(hi - a.x);
-              intervals.emplace_back(std::min(s0, s1), std::max(s0, s1));
-            }
-          } else if (a_v && std::abs(c.x - d.x) <= 1e-3 &&
-                     std::abs(a.x - c.x) <= 1e-2) {
-            const double lo =
-                std::max(std::min(a.y, b.y), std::min(c.y, d.y));
-            const double hi =
-                std::min(std::max(a.y, b.y), std::max(c.y, d.y));
-            if (hi > lo + 1e-4) {
-              const double s0 = cum_len[i] + std::abs(lo - a.y);
-              const double s1 = cum_len[i] + std::abs(hi - a.y);
-              intervals.emplace_back(std::min(s0, s1), std::max(s0, s1));
-            }
-          }
-        }
-      }
-    }
-    if (intervals.empty()) return false;
-    std::sort(intervals.begin(), intervals.end());
-    double s_cut = 0.0;
-    if (intervals.front().first <= 1e-2) {
-      s_cut = intervals.front().second;
-      for (std::size_t k = 1; k < intervals.size(); ++k) {
-        if (intervals[k].first <= s_cut + 1e-2) {
-          s_cut = std::max(s_cut, intervals[k].second);
-        } else {
-          break;
-        }
-      }
-    }
-    if (s_cut <= 1e-3 || s_cut >= total_len - 1e-3) return false;
-    out_trimmed->clear();
-    for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
-      if (cum_len[i + 1] <= s_cut + 1e-6) continue;
-      if (out_trimmed->empty()) {
-        if (cum_len[i] < s_cut - 1e-6) {
-          const double seg_len = cum_len[i + 1] - cum_len[i];
-          const double t = (s_cut - cum_len[i]) / std::max(1e-9, seg_len);
-          out_trimmed->push_back({pts[i].x + (pts[i + 1].x - pts[i].x) * t,
-                                  pts[i].y + (pts[i + 1].y - pts[i].y) * t});
-        } else {
-          out_trimmed->push_back(pts[i]);
-        }
-      }
-      out_trimmed->push_back(pts[i + 1]);
-    }
-    return out_trimmed->size() >= 2;
-  };
-
-  std::vector<std::pair<std::uint64_t, std::vector<localroute::Id>>>
-      hi_routed_by_net;
-  std::unordered_map<std::uint64_t, std::size_t> hi_net_slot;
+  std::vector<localroute::Id> hi_routed_cids;
+  hi_routed_cids.reserve(top_highlight.size());
   for (localroute::Id cid : top_highlight) {
     ++st->drawn_conns;
     const bool is_ref = IsReferenceConnEnhanced(cid);
     const auto rit = routes.find(cid);
     if (rit == routes.end() ||
         rit->second.status == localroute::Status::kPending ||
-        rit->second.points.empty()) {
+        rit->second.points.size() < 2) {
       append_pending_wire(
           cid, is_ref ? 6 : 2,
           is_ref ? &render_ref_hi_pending_segs_ : &render_hi_pending_segs_,
           is_ref);
       continue;
     }
-    const auto cit = all_conns.find(cid);
-    if (!unselected_by_net.empty() && cit != all_conns.end()) {
-      const auto uit = unselected_by_net.find(net_key_of(cit->second));
-      if (uit != unselected_by_net.end()) {
-        std::vector<localroute::Point> trimmed;
-        if (trim_highlighted_route(rit->second.points, uit->second,
-                                   &trimmed)) {
-          st->trimmed_hi_routes.emplace(cid, std::move(trimmed));
-          last_trimmed_hi_conns_.insert(cid);
-        }
-      }
-    }
-    const std::uint64_t nk =
-        cit != all_conns.end() ? net_key_of(cit->second)
-                               : static_cast<std::uint64_t>(cid);
-    const auto sit = hi_net_slot.find(nk);
-    if (sit == hi_net_slot.end()) {
-      hi_net_slot.emplace(nk, hi_routed_by_net.size());
-      hi_routed_by_net.push_back({nk, {cid}});
-    } else {
-      hi_routed_by_net[sit->second].second.push_back(cid);
-    }
+    hi_routed_cids.push_back(cid);
   }
 
-  auto effective_hi_pts = [&](localroute::Id cid)
-      -> const std::vector<localroute::Point>* {
-    const auto tit = st->trimmed_hi_routes.find(cid);
-    if (tit != st->trimmed_hi_routes.end() && tit->second.size() >= 2) {
-      return &tit->second;
-    }
-    const auto rit = routes.find(cid);
-    if (rit != routes.end() && rit->second.points.size() >= 2) {
-      return &rit->second.points;
-    }
-    return nullptr;
-  };
-
-  for (const auto& net_group : hi_routed_by_net) {
-    const auto& net_cids = net_group.second;
-    if (net_cids.size() >= 2) {
-      const auto* pts0 = effective_hi_pts(net_cids.front());
-      double s_split = pts0 ? std::numeric_limits<double>::max() : 0.0;
-      if (pts0) {
-        for (std::size_t idx = 1; idx < net_cids.size(); ++idx) {
-          const auto* ptsi = effective_hi_pts(net_cids[idx]);
-          if (!ptsi) {
-            s_split = 0.0;
-            break;
-          }
-          s_split = std::min(
-              s_split, canvas::core::ComputeCommonPrefixLength(*pts0, *ptsi));
-          if (s_split <= 1e-2) break;
-        }
+  const bool no_other_sel =
+      selected_blocks_.empty() && selected_dangling_ids_.empty() &&
+      selected_annotations_.empty() && selected_area_ids_.empty() &&
+      selected_area_id_ == 0;
+  const localroute::Id sel_ref_cid =
+      (reference_kind_ == ReferenceSelectionKind::kConn) ? reference_conn_id_
+                                                         : 0;
+  canvas::render::HighlightedBranchPlan branch_plan =
+      canvas::render::BuildHighlightedBranchPlan(
+          hi_routed_cids, all_conns, routes, conn_net_ids, no_other_sel,
+          AreHighlightedConnsSingleNet(), IsMultiSelectionActive(), sel_ref_cid);
+  st->trimmed_hi_routes = std::move(branch_plan.trimmed_routes);
+  for (const auto& kv : st->trimmed_hi_routes) {
+    last_trimmed_hi_conns_.insert(kv.first);
+  }
+  for (canvas::render::HighlightedBranchEntry& entry : branch_plan.entries) {
+    if (entry.is_parent_trunk) {
+      if (entry.is_ref_emphasized) {
+        process_routed_conn(entry.conn_id, 6, 8, 7, &entry.points, false);
+      } else {
+        process_routed_conn(entry.conn_id, 2, 5, 3, &entry.points, false);
       }
-      if (pts0 && s_split > 1e-2 &&
-          s_split < std::numeric_limits<double>::max()) {
-        std::vector<localroute::Point> parent_prefix;
-        canvas::core::SplitPolylineAtArcLength(*pts0, s_split, &parent_prefix,
-                                               nullptr);
-        if (parent_prefix.size() >= 2) {
-          const bool only_this_branch_net =
-              selected_blocks_.empty() && selected_dangling_ids_.empty() &&
-              selected_annotations_.empty() && selected_area_ids_.empty() &&
-              selected_area_id_ == 0 && hi_routed_by_net.size() == 1 &&
-              net_cids.size() == highlighted_conns_.size();
-          const bool ref_in_this_net =
-              (reference_kind_ == ReferenceSelectionKind::kConn &&
-               reference_conn_id_ != 0 &&
-               std::find(net_cids.begin(), net_cids.end(),
-                         reference_conn_id_) != net_cids.end());
-          const bool emphasize_parent_trunk =
-              only_this_branch_net || ref_in_this_net;
-          if (emphasize_parent_trunk) {
-            process_routed_conn(net_cids.front(), 6, 8, 7, &parent_prefix,
-                                false);
-          } else {
-            process_routed_conn(net_cids.front(), 2, 5, 3, &parent_prefix,
-                                false);
-          }
-          if (IsCompiledCustomWire(canvas_model_, all_conns, net_cids.front(),
-                                   compilation_visual_preview_enabled_)) {
-            st->branch_parent_overlay_trunks.push_back(
-                {net_cids.front(), std::move(parent_prefix),
-                 emphasize_parent_trunk});
-          }
-        }
-        for (localroute::Id cid : net_cids) {
-          const auto* eff = effective_hi_pts(cid);
-          if (!eff) continue;
-          std::vector<localroute::Point> child_suffix;
-          canvas::core::SplitPolylineAtArcLength(*eff, s_split, nullptr,
-                                                 &child_suffix);
-          if (child_suffix.size() >= 2) {
-            process_routed_conn(cid, 2, 5, 3, &child_suffix, true);
-            st->branch_tail_overlay_routes.emplace(cid,
-                                                   std::move(child_suffix));
-            maybe_record_overlay(cid);
-          }
-        }
-        continue;
+      if (IsCompiledCustomWire(canvas_model_, all_conns, entry.conn_id,
+                               compilation_visual_preview_enabled_)) {
+        st->branch_parent_overlay_trunks.push_back(
+            {entry.conn_id, std::move(entry.points), entry.is_ref_emphasized});
       }
-    }
-    for (localroute::Id cid : net_cids) {
-      const bool is_ref = IsReferenceConnEnhanced(cid);
-      const auto tit = st->trimmed_hi_routes.find(cid);
+    } else if (entry.emit_arrow && !entry.is_trimmed &&
+               entry.points.size() < routes.at(entry.conn_id).points.size()) {
+      process_routed_conn(entry.conn_id, 2, 5, 3, &entry.points, true);
+      st->branch_tail_overlay_routes.emplace(entry.conn_id,
+                                             std::move(entry.points));
+      maybe_record_overlay(entry.conn_id);
+    } else {
+      const bool is_ref = entry.is_ref_emphasized;
+      const auto tit = st->trimmed_hi_routes.find(entry.conn_id);
       const std::vector<localroute::Point>* trimmed_ptr =
           (tit != st->trimmed_hi_routes.end() && tit->second.size() >= 2)
               ? &tit->second
-              : nullptr;
-      process_routed_conn(cid, is_ref ? 6 : 2, is_ref ? 8 : 5, is_ref ? 7 : 3,
-                          trimmed_ptr, true);
-      maybe_record_overlay(cid);
+              : (entry.is_trimmed ? &entry.points : nullptr);
+      process_routed_conn(entry.conn_id, is_ref ? 6 : 2, is_ref ? 8 : 5,
+                          is_ref ? 7 : 3, trimmed_ptr, true);
+      maybe_record_overlay(entry.conn_id);
     }
   }
 

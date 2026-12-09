@@ -258,18 +258,12 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
         }
       }
     }
-    const double facing_gap =
-        (q.conn.src != q.conn.dst)
-            ? FacingBlockGap(src->rect, sp->dirs, dst->rect, dp->dirs)
-            : std::numeric_limits<double>::infinity();
-    if (q.cfg.min_dst_stub > 0.0 && std::isfinite(facing_gap) &&
-        facing_gap >= 10.0 && facing_gap < 2.0 * q.cfg.buffer) {
-      const double pinched = PinchedBuffer(facing_gap, q.cfg.buffer);
-      src_buf = std::min(src_buf, pinched);
-      dst_buf = std::min(dst_buf, pinched);
-    }
-    const double eff_min_dst_stub =
-        EffectiveMinDstStub(q.cfg.min_dst_stub, facing_gap, src_buf);
+    const FacingTerminalTuning tuning = ComputeFacingTerminalTuning(
+        q.cfg, q.conn.src, src->rect, sp->dirs, q.conn.dst, dst->rect,
+        dp->dirs, src_buf, dst_buf);
+    src_buf = tuning.src_buf;
+    dst_buf = tuning.dst_buf;
+    const double eff_min_dst_stub = tuning.eff_min_dst_stub;
     const Rect aa = src->rect.Pad(src_buf);
     const Rect bb = dst->rect.Pad(dst_buf);
 

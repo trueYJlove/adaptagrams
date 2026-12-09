@@ -17,6 +17,7 @@
 #include "../src/busbar_sld_layout.h"
 #include "../src/channel_nudger.h"
 #include "../src/electrical_placement_solvers.h"
+#include "../src/geometry_utils.h"
 #include "localroute/async_local_router.h"
 #include "localroute/electrical_layout.h"
 #include "localroute/layered_layout.h"
@@ -3028,6 +3029,114 @@ void TestMinDstStubArrowClearance() {
       }
     }
   }
+
+  // Stacked left-column third-party block + facing right multi-pin block
+  // (facing_gap = 14.0 < min_dst_stub + 2.0): SolveOne must compute
+  // eff_min_dst_stub BEFORE evaluating dst_front_blocked, avoiding false kBuriedPin.
+  {
+    Config cfg;
+    cfg.buffer = 8.0;
+    cfg.pin_stub = 20.0;
+    cfg.min_dst_stub = 16.0;
+    LocalOrthogonalRouter r(cfg);
+    r.AddBlock({1, {0.0, 0.0, 80.0, 50.0}, {{200, 1.0, 0.5, kRight}}});
+    r.AddBlock({3, {0.0, 60.0, 80.0, 110.0}, {}});
+    r.AddBlock({2,
+                {94.0, 10.0, 174.0, 110.0},
+                {{100, 0.0, 0.15, kLeft}, {101, 0.0, 0.75, kLeft}}});
+    r.AddConnector({1, 1, 200, 2, 101});
+    r.RouteAllParallel(1);
+    const Route& rt = r.route(1);
+    CHECK(rt.status == Status::kValid);
+    CHECK(rt.outcome != Outcome::kBuriedPin);
+    CHECK(rt.points.size() == 4);
+    for (const Point& pt : rt.points) {
+      CHECK(pt.x >= 80.0 - 1e-6 && pt.x <= 94.0 + 1e-6);
+    }
+  }
+
+  // Orthogonally offset blocks (dx = 12, dy = 150): FacingBlockGap returns 0.0
+  // (no ortho overlap), so full buffer = 8.0 and min_dst_stub = 16.0 are kept.
+  {
+    Config cfg;
+    cfg.buffer = 8.0;
+    cfg.pin_stub = 20.0;
+    cfg.min_dst_stub = 16.0;
+    const Rect src_rect{0.0, 0.0, 80.0, 50.0};
+    const Rect dst_rect{92.0, 150.0, 172.0, 200.0};
+    CHECK(FacingBlockGap(src_rect, kRight, dst_rect, kLeft, cfg.buffer) == 0.0);
+
+    LocalOrthogonalRouter r(cfg);
+    r.AddBlock({1, src_rect, {{200, 1.0, 0.5, kRight}}});
+    r.AddBlock({2, dst_rect, {{100, 0.0, 0.5, kLeft}}});
+    r.AddConnector({1, 1, 200, 2, 100});
+    r.RouteAllParallel(1);
+    const Route& rt = r.route(1);
+    CHECK(rt.status == Status::kValid);
+    CHECK(rt.points.size() >= 4);
+    const std::size_t n = rt.points.size();
+    const double dst_stub = std::abs(rt.points[n - 1].x - rt.points[n - 2].x);
+    CHECK(dst_stub >= 16.0 - 1e-6);
+    // Route keeps full buffer = 8.0 clearance when entering around src/dst.
+    const double src_stub = std::abs(rt.points[1].x - rt.points[0].x);
+    CHECK(src_stub >= cfg.buffer - 1e-6);
+  }
+
+  // Smooth pinching continuity across facing_gap = 9.5 vs 10.0: neither jumps
+  // to an outer loop detour and both stay cleanly inside [80, 80 + gap].
+  for (double gap : {9.5, 10.0}) {
+    Config cfg;
+    cfg.buffer = 8.0;
+    cfg.pin_stub = 20.0;
+    cfg.min_dst_stub = 16.0;
+    LocalOrthogonalRouter r(cfg);
+    r.AddBlock({1, {0.0, 0.0, 80.0, 50.0}, {{200, 1.0, 0.5, kRight}}});
+    r.AddBlock(
+        {2, {80.0 + gap, 25.0, 160.0 + gap, 75.0}, {{100, 0.0, 0.5, kLeft}}});
+    r.AddConnector({1, 1, 200, 2, 100});
+    r.RouteAllParallel(1);
+    const Route& rt = r.route(1);
+    CHECK(rt.status == Status::kValid);
+    CHECK(rt.points.size() == 4);
+    for (const Point& pt : rt.points) {
+      CHECK(pt.x >= 80.0 - 1e-6 && pt.x <= 80.0 + gap + 1e-6);
+    }
+  }
+
+  // Runtime set_stub_lengths on LocalOrthogonalRouter & AsyncLocalRouter.
+  {
+    Config cfg;
+    cfg.buffer = 8.0;
+    LocalOrthogonalRouter sync_r(cfg);
+    CHECK(sync_r.config().pin_stub == 0.0);
+    CHECK(sync_r.config().min_dst_stub == 0.0);
+    sync_r.set_stub_lengths(20.0, 16.0);
+    CHECK(sync_r.config().pin_stub == 20.0);
+    CHECK(sync_r.config().min_dst_stub == 16.0);
+    bool threw_invalid_stub = false;
+    try {
+      sync_r.set_stub_lengths(-5.0, -2.0);
+    } catch (const std::invalid_argument&) {
+      threw_invalid_stub = true;
+    }
+    CHECK(threw_invalid_stub);
+    CHECK(sync_r.config().pin_stub == 20.0);
+    CHECK(sync_r.config().min_dst_stub == 16.0);
+
+    AsyncLocalRouter async_r{LocalOrthogonalRouter{cfg}};
+    async_r.set_stub_lengths(20.0, 16.0);
+    async_r.AddBlock({1, {0.0, 0.0, 80.0, 50.0}, {{200, 1.0, 0.5, kRight}}});
+    async_r.AddBlock({2, {200.0, 80.0, 280.0, 130.0}, {{100, 0.0, 0.5, kLeft}}});
+    async_r.AddConnector({1, 1, 200, 2, 100});
+    async_r.StartAll();
+    while (async_r.NeedsPoll()) {
+      async_r.Poll(64);
+    }
+    const Route& rt = async_r.view().route(1);
+    CHECK(rt.status == Status::kValid);
+    const std::size_t n = rt.points.size();
+    CHECK(std::abs(rt.points[n - 1].x - rt.points[n - 2].x) >= 16.0 - 1e-6);
+  }
 }
 
 void TestTightCorridorNudgeAndDetour() {
@@ -3189,6 +3298,42 @@ void TestTightCorridorNudgeAndDetour() {
     r.RerouteAffected({3, 10, 11});
     CHECK(r.route(2).status == Status::kValid);
     CHECK(r.route(2).user_modified);
+  }
+
+  // (e) Multiple distinct-net parallel wires genuinely overlapping in Y inside
+  //     narrow corridors (gap = 18 / 22) with min_dst_stub = 16.0 and
+  //     pin_stub = 20.0 must remain valid, separate, and free of reverse hooks.
+  for (double gap : {18.0, 22.0}) {
+    Config wide_stub_cfg;
+    wide_stub_cfg.buffer = 8.0;
+    wide_stub_cfg.pin_stub = 20.0;
+    wide_stub_cfg.min_dst_stub = 16.0;
+    LocalOrthogonalRouter r(wide_stub_cfg);
+    // Both wires cross y in [65, 90] vertically inside [80, 80 + gap], while
+    // src1/src2 both overlap dst in Y so FacingBlockGap evaluates symmetrically.
+    r.AddBlock({1, {0.0, 0.0, 80.0, 40.0}, {{200, 1.0, 0.5, kRight}}});
+    r.AddBlock({2, {0.0, 45.0, 80.0, 85.0}, {{200, 1.0, 0.5, kRight}}});
+    r.AddBlock({3,
+                {80.0 + gap, 10.0, 160.0 + gap, 130.0},
+                {{100, 0.0, 2.0 / 3.0, kLeft}, {101, 0.0, 0.875, kLeft}}});
+    r.AddConnector({1, 1, 200, 3, 100});
+    r.AddConnector({2, 2, 200, 3, 101});
+    r.RouteAllParallel(1);
+    check_no_overlap_and_min_gap(
+        gap < 20.0 ? "narrow_2wire_18" : "narrow_2wire_22", r.route(1), r.route(2),
+        gap >= 20.0 ? 4.0 : 0.5);
+    for (Id cid : {Id{1}, Id{2}}) {
+      const Route& rt = r.route(cid);
+      CHECK(rt.status == Status::kValid);
+      for (std::size_t k = 0; k < rt.points.size(); ++k) {
+        CHECK(rt.points[k].x >= 80.0 - 1e-6 &&
+              rt.points[k].x <= 80.0 + gap + 1e-6);
+        if (k > 0) {
+          // Every horizontal step moves forward from src -> dst (no reverse hook).
+          CHECK(rt.points[k].x >= rt.points[k - 1].x - 1e-6);
+        }
+      }
+    }
   }
 }
 

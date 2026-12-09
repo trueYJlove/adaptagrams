@@ -553,7 +553,27 @@ void ComputeGroupFreeBounds(const Config& cfg, const SpatialGridIndex& index,
     for (const MiddleSegment* s : group.segs) {
       if (s->next_is_pin) {
         const double existing_stub = std::abs(s->next_prim - s->coord);
-        const double stub_floor = std::min(cfg.min_dst_stub, existing_stub);
+        double eff_stub = cfg.min_dst_stub;
+        if (s->src_block != s->dst_block) {
+          const auto src_it = blocks.find(s->src_block);
+          const auto dst_it = blocks.find(s->dst_block);
+          if (src_it != blocks.end() && dst_it != blocks.end()) {
+            const unsigned src_d =
+                (axis == Axis::kVertical)
+                    ? ((s->next_prim > s->coord) ? kRight : kLeft)
+                    : ((s->next_prim > s->coord) ? kDown : kUp);
+            const unsigned dst_d =
+                (axis == Axis::kVertical)
+                    ? ((s->next_prim > s->coord) ? kLeft : kRight)
+                    : ((s->next_prim > s->coord) ? kUp : kDown);
+            const double fg = FacingBlockGap(
+                src_it->second.rect, src_d, dst_it->second.rect, dst_d,
+                cfg.buffer);
+            eff_stub = EffectiveMinDstStub(cfg.min_dst_stub, fg, cfg.buffer,
+                                           cfg.buffer);
+          }
+        }
+        const double stub_floor = std::min(eff_stub, existing_stub);
         if (s->next_prim > s->coord + 1e-3) {
           free_max = std::min(free_max, s->next_prim - stub_floor);
           has_max_bound = true;

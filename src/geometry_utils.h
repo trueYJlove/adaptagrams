@@ -144,33 +144,77 @@ inline double EffectiveObstacleBuffer(Rect obs_rect, Point a, Point b,
 }
 
 inline double EffectiveMinDstStub(double base_min_dst_stub, double facing_gap,
-                                  double src_buf) {
+                                  double src_buf, double dst_buf) {
   if (base_min_dst_stub <= 0.0) {
     return 0.0;
   }
   if (std::isfinite(facing_gap) && facing_gap > 0.0 &&
       facing_gap < base_min_dst_stub + src_buf) {
-    return std::max(0.0, std::min(base_min_dst_stub, facing_gap - src_buf));
+    const double avail_stub = std::max(0.0, facing_gap - src_buf);
+    return std::min(base_min_dst_stub, std::min(avail_stub, dst_buf));
   }
   return base_min_dst_stub;
 }
 
 inline double FacingBlockGap(Rect src_rect, unsigned src_dirs, Rect dst_rect,
-                             unsigned dst_dirs) {
+                             unsigned dst_dirs, double ortho_pad) {
   double best = std::numeric_limits<double>::infinity();
-  if ((src_dirs & kRight) && (dst_dirs & kLeft) && dst_rect.l > src_rect.r) {
-    best = std::min(best, dst_rect.l - src_rect.r);
+  const bool y_overlap = src_rect.t - ortho_pad < dst_rect.b &&
+                         dst_rect.t - ortho_pad < src_rect.b;
+  if (y_overlap) {
+    if ((src_dirs & kRight) && (dst_dirs & kLeft) && dst_rect.l > src_rect.r) {
+      best = std::min(best, dst_rect.l - src_rect.r);
+    }
+    if ((src_dirs & kLeft) && (dst_dirs & kRight) && src_rect.l > dst_rect.r) {
+      best = std::min(best, src_rect.l - dst_rect.r);
+    }
   }
-  if ((src_dirs & kLeft) && (dst_dirs & kRight) && src_rect.l > dst_rect.r) {
-    best = std::min(best, src_rect.l - dst_rect.r);
+  const bool x_overlap = src_rect.l - ortho_pad < dst_rect.r &&
+                         dst_rect.l - ortho_pad < src_rect.r;
+  if (x_overlap) {
+    if ((src_dirs & kDown) && (dst_dirs & kUp) && dst_rect.t > src_rect.b) {
+      best = std::min(best, dst_rect.t - src_rect.b);
+    }
+    if ((src_dirs & kUp) && (dst_dirs & kDown) && src_rect.t > dst_rect.b) {
+      best = std::min(best, src_rect.t - dst_rect.b);
+    }
   }
-  if ((src_dirs & kDown) && (dst_dirs & kUp) && dst_rect.t > src_rect.b) {
-    best = std::min(best, dst_rect.t - src_rect.b);
+  return std::isfinite(best) ? best : 0.0;
+}
+
+inline constexpr double kMinPinchedBuf = 2.0;
+
+struct FacingTerminalTuning {
+  double facing_gap = 0.0;
+  double src_buf = 0.0;
+  double dst_buf = 0.0;
+  double eff_min_dst_stub = 0.0;
+  bool pinched = false;
+};
+
+inline FacingTerminalTuning ComputeFacingTerminalTuning(
+    const Config& cfg, Id src_id, Rect src_rect, unsigned sp_dirs, Id dst_id,
+    Rect dst_rect, unsigned dp_dirs, double base_src_buf, double base_dst_buf) {
+  FacingTerminalTuning res;
+  res.src_buf = base_src_buf;
+  res.dst_buf = base_dst_buf;
+  if (src_id != dst_id) {
+    res.facing_gap =
+        FacingBlockGap(src_rect, sp_dirs, dst_rect, dp_dirs, cfg.buffer);
   }
-  if ((src_dirs & kUp) && (dst_dirs & kDown) && src_rect.t > dst_rect.b) {
-    best = std::min(best, src_rect.t - dst_rect.b);
+  const double min_pinch_gap = std::min(2.0 * kMinPinchedBuf, cfg.buffer);
+  if (cfg.min_dst_stub > 0.0 && res.facing_gap > min_pinch_gap &&
+      res.facing_gap < 2.0 * cfg.buffer) {
+    const double p = PinchedBuffer(res.facing_gap, cfg.buffer);
+    if (p < res.src_buf || p < res.dst_buf) {
+      res.src_buf = std::min(res.src_buf, p);
+      res.dst_buf = std::min(res.dst_buf, p);
+      res.pinched = true;
+    }
   }
-  return best;
+  res.eff_min_dst_stub = EffectiveMinDstStub(cfg.min_dst_stub, res.facing_gap,
+                                             res.src_buf, res.dst_buf);
+  return res;
 }
 
 inline double StubAwareObstacleBuffer(Rect r, Point a, Point b,

@@ -284,12 +284,20 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
   has_last_signal_click_ = false;
   last_signal_click_conn_id_ = 0;
 
-  if (marquee_additive_ &&
-      marquee_base_ref_kind_ != ReferenceSelectionKind::kNone) {
-    reference_kind_ = marquee_base_ref_kind_;
-    reference_block_id_ = marquee_base_ref_block_id_;
-    reference_conn_id_ = marquee_base_ref_conn_id_;
-    ReconcileReferenceSelection();
+  const bool marquee_had_base_selection =
+      marquee_additive_ &&
+      (!marquee_base_blocks_.empty() || !marquee_base_conns_.empty() ||
+       !marquee_base_dangling_.empty() || !marquee_base_annotations_.empty() ||
+       !marquee_base_areas_.empty());
+  if (marquee_had_base_selection) {
+    if (marquee_base_ref_kind_ != ReferenceSelectionKind::kNone) {
+      reference_kind_ = marquee_base_ref_kind_;
+      reference_block_id_ = marquee_base_ref_block_id_;
+      reference_conn_id_ = marquee_base_ref_conn_id_;
+      ReconcileReferenceSelection();
+    } else {
+      ClearReferenceSelection();
+    }
   } else if (!marquee_enter_order_.empty()) {
     const MarqueeEntry& first = marquee_enter_order_.front();
     if (first.kind == MarqueeEntry::Kind::kBlock) {
