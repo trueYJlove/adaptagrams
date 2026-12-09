@@ -182,6 +182,9 @@ if(LOCALROUTE_BUILD_TESTS)
         AsyncMoveUnknownConnDoesNotLivelock
         RtlLayeredLayoutSwapsBoundaryPinFlags
         GenerateTopologySmallNNoDivideByZero
+        SpatialGridUpdateOverflowBucket
+        AutoRouteConnectorsSnapshotConsistencyAcrossThreshold
+        ExportRegionToSvgDeterministicOrder
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

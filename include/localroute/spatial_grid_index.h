@@ -57,7 +57,23 @@ class SpatialGrid {
     boxes_.erase(id);
   }
 
-  void Update(Item id, Rect a) {
+  void Update(Item id, Rect a, bool allow_overflow = false) {
+    const auto oit = overflow_.find(id);
+    if (oit != overflow_.end()) {
+      if (allow_overflow && GetRange(a).Count() > 1024) {
+        oit->second = a;
+        return;
+      }
+      Check(a);
+      overflow_.erase(oit);
+      Insert(id, a, allow_overflow);
+      return;
+    }
+    if (allow_overflow && GetRange(a).Count() > 1024) {
+      Remove(id);
+      Insert(id, a, true);
+      return;
+    }
     Check(a);
     const Range old_range = GetRange(boxes_.at(id));
     const Range new_range = GetRange(a);
@@ -67,7 +83,7 @@ class SpatialGrid {
       return;
     }
     Remove(id);
-    Insert(id, a);
+    Insert(id, a, allow_overflow);
   }
 
   std::vector<Item> Query(Rect a) const {

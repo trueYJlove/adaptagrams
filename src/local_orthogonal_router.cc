@@ -1776,10 +1776,15 @@ std::vector<Id> LocalOrthogonalRouter::AutoRouteConnectors(
       Publish(changed[i], std::move(results[i]));
     }
   } else {
+    std::vector<Route> results;
+    results.reserve(changed.size());
     for (Id cid : changed) {
-      Publish(cid, SolveOne(conns_.at(cid), /*settled=*/true,
-                            /*force_auto_route=*/true,
-                            /*allow_congestion=*/true));
+      results.push_back(SolveOne(conns_.at(cid), /*settled=*/true,
+                                 /*force_auto_route=*/true,
+                                 /*allow_congestion=*/true));
+    }
+    for (size_t i = 0; i < changed.size(); ++i) {
+      Publish(changed[i], std::move(results[i]));
     }
   }
   if (cfg_.enable_channel_nudging) {
@@ -2203,7 +2208,14 @@ void LocalOrthogonalRouter::ExportRegionToSvg(
     }
   }
   const std::set<Id> hi(highlight.begin(), highlight.end());
+  std::vector<Id> route_ids;
+  route_ids.reserve(routes_.size());
   for (const auto& entry : routes_) {
+    route_ids.push_back(entry.first);
+  }
+  std::sort(route_ids.begin(), route_ids.end());
+  for (Id rid : route_ids) {
+    const auto& entry = *routes_.find(rid);
     const auto p = entry.second.status == Status::kPending
                        ? Preview(entry.first)
                        : entry.second.points;

@@ -236,7 +236,9 @@ LayoutResult ComputeHybridLayout(
   // also steers clear of any locked control blocks sitting in the upper region.
   std::vector<Rect> locked_ctrl_padded;
   std::vector<Rect> locked_ctrl_raw;
-  for (Id cid : ctrl_block_set) {
+  std::vector<Id> sorted_ctrl_ids(ctrl_block_set.begin(), ctrl_block_set.end());
+  std::sort(sorted_ctrl_ids.begin(), sorted_ctrl_ids.end());
+  for (Id cid : sorted_ctrl_ids) {
     const BlockLayoutHint h = get_hint(cid);
     if (h.locked) {
       const Rect& cr = blocks.at(cid).rect;
@@ -301,7 +303,10 @@ LayoutResult ComputeHybridLayout(
     }
     if (phys_hits_locked_ctrl && !padded_phys.empty()) {
       std::vector<Rect> phys_fixed = locked_ctrl_padded;
-      for (Id pid : phys_block_set) {
+      std::vector<Id> sorted_phys_ids(phys_block_set.begin(),
+                                      phys_block_set.end());
+      std::sort(sorted_phys_ids.begin(), sorted_phys_ids.end());
+      for (Id pid : sorted_phys_ids) {
         if (get_hint(pid).locked) {
           const Rect lpp =
               MakePaddedBox(final_rects.at(pid), get_hint(pid), obs_buf);

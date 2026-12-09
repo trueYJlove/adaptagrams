@@ -201,6 +201,10 @@ void ReassignHubPhysicalPorts(
     inc[c.src].push_back(&c);
     inc[c.dst].push_back(&c);
   }
+  for (auto& kv : inc) {
+    std::sort(kv.second.begin(), kv.second.end(),
+              [](const Conn* a, const Conn* b) { return a->id < b->id; });
+  }
 
   for (Id bid : movable_ids) {
     const BlockLayoutHint h = get_hint(bid);
@@ -1364,9 +1368,17 @@ void PlaceSparsePivotStressTrackB(
       default: *ux = 0.0; *uy = 0.0; break;
     }
   };
+  std::vector<const Conn*> sorted_conns;
+  sorted_conns.reserve(conns.size());
   for (const auto& kv : conns) {
-    if (rail_conn_ids.count(kv.first)) continue;
-    const Conn& c = kv.second;
+    if (!rail_conn_ids.count(kv.first)) {
+      sorted_conns.push_back(&kv.second);
+    }
+  }
+  std::sort(sorted_conns.begin(), sorted_conns.end(),
+            [](const Conn* a, const Conn* b) { return a->id < b->id; });
+  for (const Conn* c_ptr : sorted_conns) {
+    const Conn& c = *c_ptr;
     if (c.src == c.dst) continue;
     const auto ita = id_to_idx.find(c.src);
     const auto itb = id_to_idx.find(c.dst);

@@ -155,7 +155,7 @@ tests/
 ### 3.1 二维空间网格索引（`SpatialGrid<Item>`）
 
 * **网格映射**：按 `Config::cell`（默认 `256.0`）使用 `std::floor(x / cell_)` 将二维坐标映射到整数格坐标，将 `(int32_t x, int32_t y)` 打包为 `uint64_t` 键，正确支持负坐标。
-* **增量更新**：`Update(id, new_rect)` 始终刷新精确包围盒 `boxes_[id]`；当新旧矩形覆盖的网格区间不变时，直接跳过网格桶搬移。
+* **增量更新**：`Update(id, new_rect, allow_overflow = false)` 始终刷新精确包围盒；当新旧矩形覆盖的网格区间不变时直接原地刷新并跳过网格桶搬移，并完整支持普通网格桶与 `overflow_` 超大块桶（`GetRange(a).Count() > 1024`）之间的双向迁移。
 * **内部单元免哈希优化与联合窄条查询**：`Query(area)` 遍历查询矩形覆盖的网格时，仅对边界格元素执行精确相交判断 `boxes_.at(id).Intersects(area)`；完全落入查询框内部的网格直接批量拷贝，最后排序去重。补充 `QueryUnion(areas)` 对多窄条矩形跨格键做单次去重合并，供分轨阶段规避长线二维外包框膨胀。
 * **并发只读安全**：`Query()` 与 `QueryUnion()` 均为严格无副作用的 `const` 方法（不在实例内维护可变 `queryStamp`），支持 `RouteAllParallel()` 多线程并发只读查询。
 
@@ -177,7 +177,7 @@ tests/
    * 初始窗口取起止点包围盒外扩 `padding + buffer`，随后每轮重试按 `padding * 2^attempt` 扩张（最多 `retries` 轮）。
    * 若窗口内障碍数超过 `budget`（默认 `120`），优先保留 `required` 集合（起止模块 + 前序轮次实际碰撞到的第三方模块），其余按到起止线段垂直距离用 `std::nth_element` 截断保留最近的障碍物。
    * 求解器返回候选折线后，`accept()` 逐段回查**完整全局 `SpatialGridIndex`**；若发生碰撞，将命中的实际障碍物写入 `required` 并进入下一轮重试。当某轮失败且 `out.outcome != Outcome::kCollision`（如截断窗口 A* 步数耗尽），若本轮截断后障碍集 `ids` 与上一轮完全一致（`attempt > 0`），或满足 `window_capped && attempt >= 1`，立即早停退出，消除截断窗口下的无效倍增重试。
-   * 批量整理入口 `AutoRouteConnectors()` 在待布线数量 `>= 64` 时自动启用多线程并发求解（`std::atomic<size_t>` + `std::async` 仅对只读图与 `SolveOne` 并发计算），等待全部任务完成后在主线程按有序 `changed` 列表确定性执行 `Publish()` 与 `ApplyChannelNudging()`。
+   * 批量整理入口 `AutoRouteConnectors()` 在 `< 64` 串行与 `>= 64` 并发（`std::atomic<size_t>` + `std::async` 仅对只读图与 `SolveOne` 并发计算）下采用统一的快照两段式语义：均先基于同一清空快照完成全部 `SolveOne` 求解，再在主线程按有序 `changed` 列表统一执行 `Publish()` 与 `ApplyChannelNudging()`，确保跨 `64` 阈值无拥塞语义跳变。
 4. **确定性外环兜底降级（`MakeOuterLoopFallback`）**：
    * 若出现引脚埋入（`Outcome::kBuriedPin`）、重试耗尽或超出障碍预算（`Outcome::kObstacleBudget` / `Outcome::kCollision`），保留 `Status::kDisplayOnly` 语义（绝不伪装为 `Status::kValid`），并按模块是否重叠严格分支：
      * **贴边顺向对齐**：`a == b` 或起止方向相对且顺向对齐（如 `Right -> Left` 且 `a.y == b.y && b.x >= a.x`）时直接返回 2 点短连线 `{a, b}`，无多余绕线；

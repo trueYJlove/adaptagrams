@@ -13656,6 +13656,85 @@ void TestGenerateTopologySmallNNoDivideByZero() {
   }
 }
 
+
+void TestSpatialGridUpdateOverflowBucket() {
+  SpatialGrid<Id> grid(10.0);
+  // 500x500 with cell_size=10 spans 51x51 = 2601 > 1024 cells -> overflow_.
+  grid.Insert(1, {0.0, 0.0, 500.0, 500.0}, /*allow_overflow=*/true);
+  CHECK(grid.Query({10.0, 10.0, 20.0, 20.0}) == std::vector<Id>{1});
+
+  // Update while staying in overflow_.
+  grid.Update(1, {100.0, 100.0, 600.0, 600.0}, /*allow_overflow=*/true);
+  CHECK(grid.Query({10.0, 10.0, 20.0, 20.0}).empty());
+  CHECK(grid.Query({550.0, 550.0, 560.0, 560.0}) == std::vector<Id>{1});
+
+  // Shrink back from overflow_ into regular grid cells.
+  grid.Update(1, {200.0, 200.0, 240.0, 240.0}, /*allow_overflow=*/true);
+  CHECK(grid.Query({550.0, 550.0, 560.0, 560.0}).empty());
+  CHECK(grid.Query({210.0, 210.0, 220.0, 220.0}) == std::vector<Id>{1});
+
+  // Grow from regular grid cells back into overflow_.
+  grid.Update(1, {0.0, 0.0, 500.0, 500.0}, /*allow_overflow=*/true);
+  CHECK(grid.Query({480.0, 480.0, 490.0, 490.0}) == std::vector<Id>{1});
+}
+
+void TestAutoRouteConnectorsSnapshotConsistencyAcrossThreshold() {
+  // Build 64 identical independent rows; compare AutoRouteConnectors on the
+  // first 2 rows (< 64 serial path) vs all 64 rows (>= 64 parallel path).
+  Config cfg;
+  LocalOrthogonalRouter r_small(cfg);
+  std::vector<Id> all_cids;
+  all_cids.reserve(64);
+  for (int i = 0; i < 64; ++i) {
+    const double y = static_cast<double>(i) * 100.0;
+    const Id src = static_cast<Id>(i * 3 + 1);
+    const Id obs = static_cast<Id>(i * 3 + 2);
+    const Id dst = static_cast<Id>(i * 3 + 3);
+    r_small.AddBlock({src, {0.0, y, 40.0, y + 40.0}, {{1, 1.0, 0.3, kRight}, {2, 1.0, 0.7, kRight}}});
+    r_small.AddBlock({obs, {120.0, y - 10.0, 160.0, y + 50.0}, {}});
+    r_small.AddBlock({dst, {260.0, y, 300.0, y + 40.0}, {{1, 0.0, 0.3, kLeft}, {2, 0.0, 0.7, kLeft}}});
+    const Id cid = static_cast<Id>(i + 1);
+    r_small.AddConnector({cid, src, (i % 2 == 0) ? 1u : 2u, dst, (i % 2 == 0) ? 1u : 2u});
+    all_cids.push_back(cid);
+  }
+  LocalOrthogonalRouter r_large = r_small.Clone();
+  std::vector<Id> small_cids(all_cids.begin(), all_cids.begin() + 10);
+  r_small.AutoRouteConnectors(small_cids);
+  r_large.AutoRouteConnectors(all_cids);
+  for (Id cid : small_cids) {
+    CHECK(r_small.route(cid).status == Status::kValid);
+    CHECK(r_large.route(cid).status == Status::kValid);
+    CHECK(r_small.route(cid).points == r_large.route(cid).points);
+  }
+}
+
+void TestExportRegionToSvgDeterministicOrder() {
+  Config cfg;
+  LocalOrthogonalRouter r(cfg);
+  r.AddBlock({1, {0.0, 0.0, 40.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
+  r.AddBlock({2, {200.0, 0.0, 240.0, 40.0}, {{1, 0.0, 0.5, kLeft}}});
+  for (Id cid : {30u, 10u, 20u}) {
+    r.AddConnector({cid, 1, 1, 2, 1});
+  }
+  r.AutoRouteConnectors({30u, 10u, 20u});
+  const auto svg_path =
+      std::filesystem::temp_directory_path() / "localroute_svg_det_test.svg";
+  r.ExportRegionToSvg(svg_path.u8string(), {-50.0, -50.0, 300.0, 100.0}, {});
+  std::string content;
+  {
+    std::ifstream ifs(svg_path);
+    content.assign((std::istreambuf_iterator<char>(ifs)),
+                   std::istreambuf_iterator<char>());
+  }
+  std::filesystem::remove(svg_path);
+  const std::size_t p10 = content.find("data-id='10'");
+  const std::size_t p20 = content.find("data-id='20'");
+  const std::size_t p30 = content.find("data-id='30'");
+  CHECK(p10 != std::string::npos && p20 != std::string::npos &&
+        p30 != std::string::npos);
+  CHECK(p10 < p20 && p20 < p30);
+}
+
 }  // namespace localroute
 
 int main(int argc, char** argv) {
@@ -13888,6 +13967,12 @@ int main(int argc, char** argv) {
        localroute::TestRtlLayeredLayoutSwapsBoundaryPinFlags},
       {"GenerateTopologySmallNNoDivideByZero",
        localroute::TestGenerateTopologySmallNNoDivideByZero},
+      {"SpatialGridUpdateOverflowBucket",
+       localroute::TestSpatialGridUpdateOverflowBucket},
+      {"AutoRouteConnectorsSnapshotConsistencyAcrossThreshold",
+       localroute::TestAutoRouteConnectorsSnapshotConsistencyAcrossThreshold},
+      {"ExportRegionToSvgDeterministicOrder",
+       localroute::TestExportRegionToSvgDeterministicOrder},
   };
   try {
     for (const auto& t : kCases) {

@@ -1323,6 +1323,14 @@ bool ResolvePartialLayoutAgainstFixedObstacles(
   cands.push_back({dx_right, dy_up, 6});
   cands.push_back({dx_left, dy_up, 7});
 
+  // Sort hitting obstacles deterministically before capping at 16 candidates.
+  std::sort(hit_obs.begin(), hit_obs.end(), [](const Rect& a, const Rect& b) {
+    if (a.l != b.l) return a.l < b.l;
+    if (a.t != b.t) return a.t < b.t;
+    if (a.r != b.r) return a.r < b.r;
+    return a.b < b.b;
+  });
+
   // Individual hitting obstacle jump shifts (covers thin walls / single hits).
   const std::size_t max_hit_cands = std::min<std::size_t>(hit_obs.size(), 16);
   for (std::size_t hi = 0; hi < max_hit_cands; ++hi) {
