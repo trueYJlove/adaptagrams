@@ -41,6 +41,8 @@ add_library(local_router STATIC
     src/busbar_sld_ring_grid.cc
     src/busbar_sld_layout.cc
     src/hybrid_layout_coordinator.cc
+    src/hybrid_layout_control_zone.cc
+    src/hybrid_layout_corridor.cc
 )
 target_include_directories(local_router PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

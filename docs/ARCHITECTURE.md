@@ -52,7 +52,10 @@ src/
 ├── busbar_sld_substation.cc     # Stage C3 母线伸缩/滑动端口 + Mode 2 变电站双母线平行双轨、主轨上下极性翻转与侧翼目标 X 排序
 ├── busbar_sld_ring_grid.cc      # Mode 1 Tarjan BCC 主环正交网格对齐、共线链展开与辐射子树外挂
 ├── busbar_sld_layout.cc         # Track C 总调度 + Mode 3 省网多级粗化、去弓形 Dig-CoLa 跨行对齐、均宽列槽 VPSC 与通道密度自适应走廊
-└── hybrid_layout_coordinator.cc # Phase E2/S3 混合域闭环协同编排器（G_phys 上方/G_ctrl 下方切分、闭环 RTL 自适应、开环外侧贴靠、母线外围逃逸走廊布线）
+├── hybrid_layout_internal.h     # 混合域闭环协同内部共享上下文（HybridLayoutContext）与阶段契约声明
+├── hybrid_layout_coordinator.cc # Phase E2/S3 混合域闭环总编排器与 Stage 1–3（G_phys 上方切分、闭环 RTL 检测与开环外侧贴靠）
+├── hybrid_layout_control_zone.cc # 混合域 Stage 4 控制区排布（WCC 切分、双层流向选型与固定障碍 2-tier 消解）
+└── hybrid_layout_corridor.cc    # 混合域 Stage 5 跨域走廊布线（域内复验、候选取舍打分、外围逃逸轨与结果确定性合并）
 
 modules/canvas_core/               # L1 无 GUI 领域与配置内核（C++17 + Qt5::Core）
 ├── include/canvas/core/
