@@ -203,6 +203,7 @@ if(LOCALROUTE_BUILD_TESTS)
         AutoRouteConnectorsSnapshotConsistencyAcrossThreshold
         ExportRegionToSvgDeterministicOrder
         AsyncWorkerExceptionConsumedAndRecovers
+        AsyncParallelColdStartValidAndDeterministic
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

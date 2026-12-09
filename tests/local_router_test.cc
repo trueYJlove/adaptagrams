@@ -13792,6 +13792,38 @@ void TestAsyncWorkerExceptionConsumedAndRecovers() {
   CHECK(router.view().route(10).status == Status::kValid);
 }
 
+
+void TestAsyncParallelColdStartValidAndDeterministic() {
+  Topology top = GenerateTopology(60);  // 120 conns -> exercises chunked parallel path
+  Config cfg;
+  cfg.enable_channel_nudging = false;
+  auto run_once = [&]() {
+    LocalOrthogonalRouter base(cfg);
+    for (const auto& b : top.blocks) base.AddBlock(b);
+    for (const auto& c : top.conns) base.AddConnector(c);
+    AsyncLocalRouter ar(std::move(base));
+    ar.StartAll();
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (ar.NeedsPoll() && std::chrono::steady_clock::now() < deadline) {
+      ar.Poll(128);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(!ar.NeedsPoll());
+    std::vector<std::pair<Id, std::vector<Point>>> out;
+    out.reserve(top.conns.size());
+    for (const auto& c : top.conns) {
+      const Route& r = ar.view().route(c.id);
+      CHECK(r.status == Status::kValid);
+      out.emplace_back(c.id, r.points);
+    }
+    return out;
+  };
+  const auto run1 = run_once();
+  const auto run2 = run_once();
+  CHECK(run1 == run2);
+}
+
 }  // namespace localroute
 
 int main(int argc, char** argv) {
@@ -14032,6 +14064,8 @@ int main(int argc, char** argv) {
        localroute::TestExportRegionToSvgDeterministicOrder},
       {"AsyncWorkerExceptionConsumedAndRecovers",
        localroute::TestAsyncWorkerExceptionConsumedAndRecovers},
+      {"AsyncParallelColdStartValidAndDeterministic",
+       localroute::TestAsyncParallelColdStartValidAndDeterministic},
   };
   try {
     for (const auto& t : kCases) {

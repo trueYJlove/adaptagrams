@@ -1,6 +1,9 @@
 #include "localroute/async_local_router.h"
 
 #include <algorithm>
+#include <atomic>
+#include <future>
+#include <thread>
 #include <unordered_set>
 #include <utility>
 
@@ -897,35 +900,132 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
             break;
         }
       }
-      for (const auto& item : ids) {
-        {
-          std::unique_lock<std::mutex> lock(mutex_);
-          wake_.wait(lock, [&] {
-            return stopped_ || version != generation_ || ready_.size() < 128;
-          });
-          if (stopped_ || version != generation_) {
+      constexpr std::size_t kChunkSize = 64;
+      const std::size_t max_workers = std::min<std::size_t>(
+          8u, std::max<std::size_t>(1u, std::thread::hardware_concurrency()));
+      if (ids.size() >= kChunkSize && max_workers > 1) {
+        for (std::size_t chunk_start = 0; chunk_start < ids.size();) {
+          {
+            std::unique_lock<std::mutex> lock(mutex_);
+            wake_.wait(lock, [&] {
+              return stopped_ || version != generation_ || ready_.size() < 128;
+            });
+            if (stopped_ || version != generation_) {
+              break;
+            }
+          }
+          std::vector<std::pair<Id, bool>> chunk;
+          chunk.reserve(std::min(kChunkSize, ids.size() - chunk_start));
+          while (chunk_start < ids.size() && chunk.size() < kChunkSize) {
+            const auto& item = ids[chunk_start++];
+            if (!snapshot.conns_.count(item.first)) {
+              continue;
+            }
+            if (!prior_routes.count(item.first)) {
+              const auto rit = snapshot.routes_.find(item.first);
+              if (rit != snapshot.routes_.end()) {
+                prior_routes.emplace(item.first, rit->second);
+              } else {
+                prior_routes.emplace(item.first, Route{});
+              }
+            }
+            chunk.push_back(item);
+          }
+          if (chunk.empty()) {
+            continue;
+          }
+          std::vector<Route> solved(chunk.size());
+          const std::size_t worker_count = std::min(max_workers, chunk.size());
+          if (worker_count > 1) {
+            std::atomic<std::size_t> next_idx{0};
+            const LocalOrthogonalRouter& const_snap = snapshot;
+            auto work = [&] {
+              for (;;) {
+                const std::size_t idx =
+                    next_idx.fetch_add(1, std::memory_order_relaxed);
+                if (idx >= chunk.size()) {
+                  return;
+                }
+                const auto& entry = chunk[idx];
+                solved[idx] = const_snap.SolveOne(
+                    const_snap.conns_.at(entry.first), entry.second);
+              }
+            };
+            std::vector<std::future<void>> workers;
+            workers.reserve(worker_count - 1);
+            for (std::size_t w = 1; w < worker_count; ++w) {
+              workers.push_back(std::async(std::launch::async, work));
+            }
+            std::exception_ptr first_exc;
+            try {
+              work();
+            } catch (...) {
+              first_exc = std::current_exception();
+            }
+            for (auto& wf : workers) {
+              try {
+                wf.get();
+              } catch (...) {
+                if (!first_exc) {
+                  first_exc = std::current_exception();
+                }
+              }
+            }
+            if (first_exc) {
+              std::rethrow_exception(first_exc);
+            }
+          } else {
+            for (std::size_t i = 0; i < chunk.size(); ++i) {
+              solved[i] = snapshot.SolveOne(snapshot.conns_.at(chunk[i].first),
+                                            chunk[i].second);
+            }
+          }
+          for (std::size_t i = 0; i < chunk.size(); ++i) {
+            snapshot.Publish(chunk[i].first, solved[i]);
+          }
+          std::lock_guard<std::mutex> lock(mutex_);
+          if (version == generation_) {
+            for (std::size_t i = 0; i < chunk.size(); ++i) {
+              ready_.emplace_back(chunk[i].first, std::move(solved[i]));
+            }
+          } else {
+            for (std::size_t i = 0; i < chunk.size(); ++i) {
+              discarded_ids.insert(chunk[i].first);
+            }
             break;
           }
         }
-        const Id id = item.first;
-        if (!snapshot.conns_.count(id)) {
-          continue;
-        }
-        if (!prior_routes.count(id)) {
-          const auto rit = snapshot.routes_.find(id);
-          if (rit != snapshot.routes_.end()) {
-            prior_routes.emplace(id, rit->second);
-          } else {
-            prior_routes.emplace(id, Route{});
+      } else {
+        for (const auto& item : ids) {
+          {
+            std::unique_lock<std::mutex> lock(mutex_);
+            wake_.wait(lock, [&] {
+              return stopped_ || version != generation_ || ready_.size() < 128;
+            });
+            if (stopped_ || version != generation_) {
+              break;
+            }
           }
-        }
-        Route route = snapshot.SolveOne(snapshot.conns_.at(id), item.second);
-        snapshot.Publish(id, route);
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (version == generation_) {
-          ready_.emplace_back(id, std::move(route));
-        } else {
-          discarded_ids.insert(id);
+          const Id id = item.first;
+          if (!snapshot.conns_.count(id)) {
+            continue;
+          }
+          if (!prior_routes.count(id)) {
+            const auto rit = snapshot.routes_.find(id);
+            if (rit != snapshot.routes_.end()) {
+              prior_routes.emplace(id, rit->second);
+            } else {
+              prior_routes.emplace(id, Route{});
+            }
+          }
+          Route route = snapshot.SolveOne(snapshot.conns_.at(id), item.second);
+          snapshot.Publish(id, route);
+          std::lock_guard<std::mutex> lock(mutex_);
+          if (version == generation_) {
+            ready_.emplace_back(id, std::move(route));
+          } else {
+            discarded_ids.insert(id);
+          }
         }
       }
       } catch (...) {
