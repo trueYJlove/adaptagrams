@@ -1,0 +1,1949 @@
+#include "ui_test_common.h"
+
+namespace ui_tests {
+
+void RunUiTestsInteractions(const UiTestContext& ctx) {
+  MainWindow& win = ctx.win;
+  CanvasWidget* canvas = ctx.canvas;
+  const BlockTemplate& basic = ctx.basic;
+  const QString& capture_dir = ctx.capture_dir;
+
+    canvas->LoadTopology(0);
+    const localroute::Id wheel_block =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    (void)wheel_block;
+    canvas->ResetLocalView();
+    const QPointF anchor(canvas->width() / 2, canvas->height() / 2);
+    const QPointF world_before = canvas->StepSmokeScreenToWorld(anchor);
+    const double zoom_before = canvas->zoom();
+    canvas->StepSmokeWheel(anchor, 120);
+    const QPointF world_after = canvas->StepSmokeScreenToWorld(anchor);
+    require(
+        canvas->zoom() > zoom_before &&
+            std::hypot(world_before.x() - world_after.x(),
+                       world_before.y() - world_after.y()) < 0.1,
+        (std::string("wheel zoom must preserve the cursor's world anchor: ") +
+         std::to_string(zoom_before) + " -> " + std::to_string(canvas->zoom()) +
+         " world " + std::to_string(world_before.x()) + "," +
+         std::to_string(world_before.y()) + " -> " +
+         std::to_string(world_after.x()) + "," + std::to_string(world_after.y()))
+            .c_str());
+    canvas->SetScrollWheelControlsZoom(false);
+    const double pan_before = canvas->pan_offset().y();
+    const double zoom_pan_before = canvas->zoom();
+    canvas->StepSmokeWheel(anchor, 120);
+    require(std::abs(canvas->pan_offset().y() - pan_before) > 0.1 &&
+                std::abs(canvas->zoom() - zoom_pan_before) < 1e-9,
+            "wheel pan mode must not zoom without Ctrl");
+    canvas->StepSmokeWheel(anchor, 120, Qt::ControlModifier);
+    require(canvas->zoom() > zoom_pan_before,
+            "wheel pan mode must zoom with Ctrl");
+    canvas->SetScrollWheelControlsZoom(true);
+
+    canvas->LoadTopology(0);
+    const localroute::Id select_block =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    const localroute::Id select_right =
+        canvas->AddBlockFromTemplate(basic, QPointF(240.0, 0.0));
+    (void)select_block;
+    (void)select_right;
+    canvas->ResetLocalView();
+    canvas->StepSmokeSelectBlocks({});
+    canvas->StepSmokeMouseMove(QPointF(0.0, 0.0));
+    canvas->StepSmokeKeyPress(Qt::Key_M);
+    const double selection_space_zoom = canvas->zoom();
+    canvas->StepSmokeKeyPress(Qt::Key_Space, Qt::ControlModifier);
+    require(canvas->selected_block_count() == 1u &&
+                canvas->zoom() == selection_space_zoom,
+            (std::string("Selection Mode Ctrl+Space must toggle selection without "
+                         "fitting: count=") +
+             std::to_string(canvas->selected_block_count()) +
+             " zoom=" + std::to_string(selection_space_zoom) + " -> " +
+             std::to_string(canvas->zoom()))
+                .c_str());
+    // Ctrl+Arrow moves focus to right block without changing selection.
+    canvas->StepSmokeKeyPress(Qt::Key_Right, Qt::ControlModifier);
+    require(canvas->selected_block_count() == 1u &&
+                canvas->selected_blocks().count(select_right) == 0,
+            "Ctrl+Arrow in Selection Mode must only move focus");
+    // Shift+Arrow adds next block cleanly.
+    canvas->StepSmokeKeyPress(Qt::Key_Right, Qt::ShiftModifier);
+    require(canvas->selected_block_count() == 2u &&
+                canvas->selected_blocks().count(select_right) == 1u,
+            "Shift+Arrow in Selection Mode must add focused block to selection");
+    // Ctrl+Home moves focus to top-leftmost block and selects it.
+    canvas->StepSmokeKeyPress(Qt::Key_Home, Qt::ControlModifier);
+    require(canvas->selected_block_count() == 1u &&
+                canvas->selected_blocks().count(select_block) == 1u,
+            "Ctrl+Home in Selection Mode must select top-left block");
+    canvas->StepSmokeKeyPress(Qt::Key_M);
+    canvas->StepSmokeWheel(anchor, 120);
+    const double before_space_fit = canvas->zoom();
+    canvas->StepSmokeKeyPress(Qt::Key_Space);
+    canvas->StepSmokeKeyRelease(Qt::Key_Space);
+    require(std::abs(canvas->zoom() - before_space_fit) > 1e-6,
+            "short Space press must fit the canvas");
+
+    canvas->LoadTopology(0);
+    (void)canvas->AddBlockFromTemplate(basic, QPointF(-3000.0, 0.0));
+    (void)canvas->AddBlockFromTemplate(basic, QPointF(3000.0, 0.0));
+    canvas->ResetLocalView();
+    for (int i = 0; i < 6; ++i) {
+      canvas->StepSmokeWheel(anchor, 120);
+    }
+    canvas->StepSmokeKeyPress(Qt::Key_Space);
+    QEventLoop hold_loop;
+    QTimer::singleShot(320, &hold_loop, &QEventLoop::quit);
+    hold_loop.exec();
+    require(canvas->minimap_visible(),
+            "holding Space with overflowing content must show the minimap");
+    canvas->StepSmokeKeyRelease(Qt::Key_Space);
+    require(!canvas->minimap_visible(),
+            "releasing Space must dismiss the minimap");
+    const QPointF pan_before_space_drag = canvas->pan_offset();
+    canvas->StepSmokeKeyPress(Qt::Key_Space);
+    canvas->StepSmokeMousePress(QPointF(0.0, 0.0), Qt::LeftButton);
+    canvas->StepSmokeMouseMove(QPointF(20.0, 10.0));
+    canvas->StepSmokeMouseRelease(QPointF(20.0, 10.0), Qt::LeftButton);
+    canvas->StepSmokeKeyRelease(Qt::Key_Space);
+    require(std::abs(canvas->pan_offset().x() - pan_before_space_drag.x()) >
+                    0.1 ||
+                std::abs(canvas->pan_offset().y() - pan_before_space_drag.y()) >
+                    0.1,
+            "Space+left-drag must pan the viewport");
+
+    canvas->LoadTopology(0);
+    const localroute::Id edge_scroll_block =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    canvas->ResetLocalView();
+    const localroute::Rect edge_scroll_before =
+        canvas->router_view().block(edge_scroll_block).rect;
+    const QPointF edge_screen(canvas->width() - 2.0, canvas->height() * 0.5);
+    const QPointF edge_world = canvas->StepSmokeScreenToWorld(edge_screen);
+    const double edge_pan_before = canvas->pan_offset().x();
+    canvas->StepSmokeMousePress(QPointF(0.0, 0.0), Qt::LeftButton);
+    canvas->StepSmokeMouseMove(edge_world);
+    canvas->StepSmokeEdgeScrollTick();
+    require(canvas->pan_offset().x() < edge_pan_before &&
+                canvas->router_view().block(edge_scroll_block).rect.l >
+                    edge_scroll_before.l,
+            "dragging at the viewport edge must scroll and continue moving");
+    canvas->StepSmokeMouseRelease(edge_world, Qt::LeftButton);
+
+    canvas->LoadTopology(0);
+    const localroute::Id clone_source =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    const unsigned before_clone = canvas->block_count();
+    canvas->StepSmokeMousePress(QPointF(0.0, 0.0), Qt::RightButton);
+    canvas->StepSmokeMouseMove(QPointF(30.0, 30.0));
+    canvas->StepSmokeMouseRelease(QPointF(30.0, 30.0), Qt::RightButton);
+    require(canvas->block_count() == before_clone + 1 &&
+                canvas->router_view().all_blocks().count(clone_source) == 1,
+            "right-drag must clone the pressed block");
+
+    canvas->LoadTopology(0);
+    const localroute::Id rotated_block =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    const localroute::Rect before_rotate =
+        canvas->router_view().block(rotated_block).rect;
+    canvas->StepSmokeKeyPress(Qt::Key_R, Qt::ControlModifier);
+    const localroute::Rect after_rotate =
+        canvas->router_view().block(rotated_block).rect;
+    require(std::abs((after_rotate.r - after_rotate.l) -
+                     (before_rotate.b - before_rotate.t)) < 1e-6 &&
+                std::abs((after_rotate.b - after_rotate.t) -
+                         (before_rotate.r - before_rotate.l)) < 1e-6,
+            "Ctrl+R must rotate the selected block and its port layout");
+    require(canvas->Undo() &&
+                std::abs(canvas->router_view().block(rotated_block).rect.l -
+                         before_rotate.l) < 1e-6,
+            "block rotation must be undoable");
+
+    canvas->LoadTopology(0);
+    const localroute::Id shift_source =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    const localroute::Id shift_target =
+        canvas->AddBlockFromTemplate(basic, QPointF(240.0, 0.0));
+    (void)canvas->AddWire(shift_source, 200, shift_target, 100);
+    const localroute::Rect shift_before =
+        canvas->router_view().block(shift_source).rect;
+    canvas->StepSmokeMousePress(QPointF(0.0, 0.0), Qt::LeftButton,
+                                Qt::ShiftModifier);
+    canvas->StepSmokeMouseMove(QPointF(30.0, 20.0));
+    canvas->StepSmokeMouseRelease(QPointF(30.0, 20.0), Qt::LeftButton);
+    require(
+        canvas->conn_count() == 0u &&
+            std::abs(canvas->router_view().block(shift_source).rect.t -
+                     (shift_before.t + 20.0)) < 1e-6,
+        "Shift held at press must detach boundary wires and allow free move");
+    require(canvas->Undo() && canvas->conn_count() == 1u,
+            "undo must restore Shift-detached boundary wiring");
+
+    canvas->LoadTopology(0);
+    const localroute::Id axis_block =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    const localroute::Rect axis_before =
+        canvas->router_view().block(axis_block).rect;
+    canvas->StepSmokeMousePress(QPointF(0.0, 0.0), Qt::LeftButton);
+    canvas->StepSmokeMouseMove(QPointF(40.0, 20.0), Qt::ShiftModifier);
+    canvas->StepSmokeMouseRelease(QPointF(40.0, 20.0), Qt::LeftButton,
+                                  Qt::ShiftModifier);
+    const localroute::Rect axis_after =
+        canvas->router_view().block(axis_block).rect;
+    require(std::abs(axis_after.t - axis_before.t) < 1e-6 &&
+                std::abs((axis_after.l - axis_before.l) - 40.0) < 1e-6,
+            "Shift pressed after drag start must lock movement to one axis");
+
+    canvas->LoadTopology(0);
+    const localroute::Id edited_block =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    canvas->ResetLocalView();
+    canvas->StepSmokeDoubleClick(QPointF(0.0, 0.0));
+    QLineEdit* editor = canvas->findChild<QLineEdit*>(
+        QStringLiteral("InlineLineEditor"));
+    require(editor != nullptr && canvas->has_inline_editor(),
+            "double-click must open the inline block editor");
+    QKeyEvent delete_key(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+    QCoreApplication::sendEvent(editor, &delete_key);
+    QKeyEvent escape_key(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QCoreApplication::sendEvent(editor, &escape_key);
+    QApplication::processEvents();
+    require(canvas->router_view().all_blocks().count(edited_block) == 1 &&
+                !canvas->has_inline_editor(),
+            "inline editor keys must not delete canvas objects");
+
+    canvas->LoadTopology(0);
+    BlockTemplate subsystem;
+    subsystem.name = QStringLiteral("Subsystem");
+    subsystem.block_name = subsystem.name;
+    subsystem.shape = BlockShape::kSubsystem;
+    subsystem.width = 96.0;
+    subsystem.height = 60.0;
+    subsystem.left_pins = 1;
+    subsystem.right_pins = 1;
+    const localroute::Id subsystem_id =
+        canvas->AddBlockFromTemplate(subsystem, QPointF(0.0, 0.0));
+    require(canvas->EnterSubsystem(subsystem_id) &&
+                canvas->hierarchy_breadcrumb().contains(
+                    QStringLiteral("Subsystem")),
+            "entering a subsystem must update the hierarchy breadcrumb");
+    const localroute::Id child_block =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    require(canvas->NavigateToParent() && canvas->block_count() == 1u &&
+                canvas->reference_block_id() == subsystem_id,
+            "Esc navigation must restore and highlight the parent block");
+    require(canvas->EnterSubsystem(subsystem_id) &&
+                canvas->router_view().all_blocks().count(child_block) == 1,
+            "re-entering a subsystem must restore its page contents");
+
+    canvas->LoadTopology(0);
+    const localroute::Id copy_src =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    const localroute::Id copy_dst =
+        canvas->AddBlockFromTemplate(basic, QPointF(240.0, 0.0));
+    (void)canvas->AddWire(copy_src, 200, copy_dst, 100);
+    canvas->StepSmokeSelectBlocks({copy_src, copy_dst});
+    canvas->StepSmokeKeyPress(Qt::Key_C, Qt::ControlModifier);
+    canvas->StepSmokeMouseMove(QPointF(600.0, 200.0));
+    canvas->StepSmokeKeyPress(Qt::Key_V, Qt::ControlModifier);
+    require(canvas->block_count() == 4u && canvas->conn_count() == 2u &&
+                canvas->selected_block_count() == 2u,
+            "paste must clone the selected blocks and their internal wire");
+    require(canvas->Undo() && canvas->block_count() == 2u &&
+                canvas->conn_count() == 1u && canvas->Redo() &&
+                canvas->block_count() == 4u && canvas->conn_count() == 2u,
+            "paste must undo and redo as one atomic edit");
+
+    canvas->LoadTopology(0);
+    const localroute::Id align_a =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    const localroute::Id align_b =
+        canvas->AddBlockFromTemplate(basic, QPointF(120.0, 40.0));
+    const localroute::Id align_c =
+        canvas->AddBlockFromTemplate(basic, QPointF(240.0, 80.0));
+    const localroute::Rect align_a_before =
+        canvas->router_view().block(align_a).rect;
+    canvas->StepSmokeSelectBlocks({align_a, align_b, align_c});
+    canvas->AlignSelection(0);
+    require(std::abs(canvas->router_view().block(align_b).rect.l -
+                     align_a_before.l) < 1e-6 &&
+                std::abs(canvas->router_view().block(align_c).rect.l -
+                         align_a_before.l) < 1e-6 &&
+                canvas->Undo(),
+            "multi-selection alignment must share a reference edge and undo");
+    canvas->DistributeSelection(true);
+    const localroute::Rect gap_a = canvas->router_view().block(align_a).rect;
+    const localroute::Rect gap_b = canvas->router_view().block(align_b).rect;
+    const localroute::Rect gap_c = canvas->router_view().block(align_c).rect;
+    require(std::abs((gap_b.l - gap_a.r) - (gap_c.l - gap_b.r)) < 1e-6,
+            "horizontal distribute must make even gaps");
+
+    canvas->LoadTopology(0);
+    const localroute::Id size_reference =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    BlockTemplate large = basic;
+    large.width = 100.0;
+    large.height = 80.0;
+    const localroute::Id size_target =
+        canvas->AddBlockFromTemplate(large, QPointF(160.0, 40.0));
+    const localroute::Rect size_target_before =
+        canvas->router_view().block(size_target).rect;
+    canvas->StepSmokeSelectBlocks({size_reference, size_target});
+    canvas->MatchSizeSelection(true, true);
+    const localroute::Rect size_target_after =
+        canvas->router_view().block(size_target).rect;
+    require(
+        std::abs((size_target_after.r - size_target_after.l) -
+                 (canvas->router_view().block(size_reference).rect.r -
+                  canvas->router_view().block(size_reference).rect.l)) < 1e-6 &&
+            std::abs((size_target_after.b - size_target_after.t) -
+                     (canvas->router_view().block(size_reference).rect.b -
+                      canvas->router_view().block(size_reference).rect.t)) <
+                1e-6 &&
+            canvas->Undo() &&
+            std::abs(canvas->router_view().block(size_target).rect.r -
+                     size_target_before.r) < 1e-6,
+        "match size must use the reference object and undo atomically");
+
+    // Right-click (no drag) vs Right-drag clone vs Right-drag wire branch
+    canvas->SetSuppressContextMenuPopupForTest(true);
+    canvas->LoadTopology(0);
+    const localroute::Id rc_src =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    const localroute::Id rc_dst =
+        canvas->AddBlockFromTemplate(basic, QPointF(240.0, 0.0));
+    const localroute::Id rc_target =
+        canvas->AddBlockFromTemplate(basic, QPointF(240.0, 140.0));
+    const localroute::Id rc_wire = canvas->AddWire(rc_src, 200, rc_dst, 100);
+    canvas->ResetLocalView();
+    const int ctx_before = canvas->context_menu_trigger_count();
+    canvas->StepSmokeMousePress(QPointF(0.0, 0.0), Qt::RightButton);
+    canvas->StepSmokeMouseRelease(QPointF(0.0, 0.0), Qt::RightButton);
+    require(canvas->block_count() == 3u &&
+                canvas->context_menu_trigger_count() == ctx_before + 1,
+            "right click without drag must trigger context menu without cloning");
+    canvas->StepSmokeMousePress(QPointF(0.0, 0.0), Qt::RightButton);
+    canvas->StepSmokeMouseMove(QPointF(0.0, -140.0));
+    canvas->StepSmokeMouseRelease(QPointF(0.0, -140.0), Qt::RightButton);
+    require(canvas->block_count() == 4u &&
+                canvas->context_menu_trigger_count() == ctx_before + 1 &&
+                canvas->Undo() && canvas->block_count() == 3u,
+            "right-drag on block must clone without context menu and undo");
+    const auto& rc_pts = canvas->router_view().all_routes().at(rc_wire).points;
+    require(rc_pts.size() >= 2, "wire must have route points");
+    const QPointF wire_mid(0.5 * (rc_pts.front().x + rc_pts.back().x),
+                           rc_pts.front().y);
+    const localroute::Point target_in_pt =
+        canvas_geometry::PinPos(canvas->router_view().block(rc_target), 100);
+    canvas->StepSmokeMousePress(wire_mid, Qt::RightButton);
+    canvas->StepSmokeMouseMove(QPointF(target_in_pt.x, target_in_pt.y));
+    canvas->StepSmokeMouseRelease(QPointF(target_in_pt.x, target_in_pt.y),
+                                  Qt::RightButton);
+    require(canvas->conn_count() == 2u,
+            "right-drag from wire to compatible input port must branch");
+
+    // Ctrl+LeftDrag branch, Reverse drag, Selected-wire Ctrl+Click branch
+    canvas->LoadTopology(0);
+    const localroute::Id br_src =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    const localroute::Id br_dst =
+        canvas->AddBlockFromTemplate(basic, QPointF(240.0, 0.0));
+    const localroute::Id br_t1 =
+        canvas->AddBlockFromTemplate(basic, QPointF(240.0, 120.0));
+    const localroute::Id br_t2 =
+        canvas->AddBlockFromTemplate(basic, QPointF(240.0, 240.0));
+    const localroute::Id br_t3 =
+        canvas->AddBlockFromTemplate(basic, QPointF(240.0, 360.0));
+    const localroute::Id br_wire = canvas->AddWire(br_src, 200, br_dst, 100);
+    canvas->ResetLocalView();
+    const auto& br_pts = canvas->router_view().all_routes().at(br_wire).points;
+    const QPointF br_mid(0.5 * (br_pts.front().x + br_pts.back().x),
+                         br_pts.front().y);
+    const localroute::Point t1_in =
+        canvas_geometry::PinPos(canvas->router_view().block(br_t1), 100);
+    canvas->StepSmokeMousePress(br_mid, Qt::LeftButton, Qt::ControlModifier);
+    canvas->StepSmokeMouseMove(QPointF(t1_in.x, t1_in.y), Qt::ControlModifier);
+    canvas->StepSmokeMouseRelease(QPointF(t1_in.x, t1_in.y), Qt::LeftButton,
+                                  Qt::ControlModifier);
+    require(canvas->conn_count() == 2u,
+            "Ctrl+LeftDrag from wire to input port must branch");
+
+    const localroute::Point t2_in =
+        canvas_geometry::PinPos(canvas->router_view().block(br_t2), 100);
+    canvas->StepSmokeMousePress(QPointF(t2_in.x, t2_in.y), Qt::LeftButton);
+    canvas->StepSmokeMouseMove(br_mid);
+    canvas->StepSmokeMouseRelease(br_mid, Qt::LeftButton);
+    require(canvas->conn_count() == 3u,
+            "reverse drag from input port onto existing wire must branch");
+
+    canvas->StepSmokeSelectConns({br_wire});
+    canvas->StepSmokeMousePress(QPointF(240.0, 360.0), Qt::LeftButton,
+                                Qt::ControlModifier);
+    canvas->StepSmokeMouseRelease(QPointF(240.0, 360.0), Qt::LeftButton,
+                                  Qt::ControlModifier);
+    require(canvas->conn_count() == 4u,
+            "Ctrl+Click target block with selected wire must branch");
+
+    // Solder joint cleanup & endpoint reattach / detach
+    const std::size_t before_del_conns = canvas->conn_count();
+    for (const auto& kv : canvas->router_view().all_conns()) {
+      if (kv.second.dst == br_t3) {
+        canvas->StepSmokeSelectConns({kv.first});
+        break;
+      }
+    }
+    canvas->DeleteSelection();
+    require(canvas->conn_count() + 1u == before_del_conns,
+            "deleting branch wire must reduce connection count");
+
+    canvas->LoadTopology(0);
+    const localroute::Id re_src =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    const localroute::Id re_d1 =
+        canvas->AddBlockFromTemplate(basic, QPointF(240.0, 0.0));
+    const localroute::Id re_d2 =
+        canvas->AddBlockFromTemplate(basic, QPointF(240.0, 140.0));
+    const localroute::Id re_wire = canvas->AddWire(re_src, 200, re_d1, 100);
+    canvas->ResetLocalView();
+    canvas->StepSmokeSelectConns({re_wire});
+    const localroute::Point re_end =
+        canvas->router_view().all_routes().at(re_wire).points.back();
+    const localroute::Point re_d2_in =
+        canvas_geometry::PinPos(canvas->router_view().block(re_d2), 100);
+    canvas->StepSmokeMousePress(QPointF(re_end.x, re_end.y), Qt::LeftButton);
+    canvas->StepSmokeMouseMove(QPointF(re_d2_in.x, re_d2_in.y));
+    canvas->StepSmokeMouseRelease(QPointF(re_d2_in.x, re_d2_in.y),
+                                  Qt::LeftButton);
+    bool moved_to_d2 = false;
+    for (const auto& kv : canvas->router_view().all_conns()) {
+      if (kv.second.src == re_src && kv.second.dst == re_d2) {
+        moved_to_d2 = true;
+        canvas->StepSmokeSelectConns({kv.first});
+        const localroute::Point end2 =
+            canvas->router_view().all_routes().at(kv.first).points.back();
+        canvas->StepSmokeMousePress(QPointF(end2.x, end2.y), Qt::LeftButton);
+        canvas->StepSmokeMouseMove(QPointF(420.0, 140.0));
+        canvas->StepSmokeMouseRelease(QPointF(420.0, 140.0), Qt::LeftButton);
+        break;
+      }
+    }
+    require(moved_to_d2 && canvas->StepSmokeDanglingCount() >= 1u,
+            "endpoint reattach must update target and drop to blank must create red stub");
+
+    // Mid-line delete + Signal Line Healing + Undo
+    canvas->LoadTopology(0);
+    const localroute::Id hl_a =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    const localroute::Id hl_b =
+        canvas->AddBlockFromTemplate(basic, QPointF(180.0, 0.0));
+    const localroute::Id hl_c =
+        canvas->AddBlockFromTemplate(basic, QPointF(360.0, 0.0));
+    (void)canvas->AddWire(hl_a, 200, hl_b, 100);
+    (void)canvas->AddWire(hl_b, 200, hl_c, 100);
+    canvas->StepSmokeSelectBlocks({hl_b});
+    canvas->DeleteSelection();
+    require(canvas->StepSmokeDanglingCount() == 2u &&
+                canvas->StepSmokeHealingCount() == 1u,
+            "deleting middle block must keep 2 red stubs and offer 1 Signal Line Healing pair");
+    require(canvas->StepSmokeHealFirst() &&
+                canvas->StepSmokeDanglingCount() == 0u &&
+                canvas->StepSmokeHealingCount() == 0u &&
+                canvas->conn_count() == 1u,
+            "clicking Signal Line Healing must reconnect upstream->downstream");
+    require(canvas->Undo() && canvas->Undo() && canvas->block_count() == 3u &&
+                canvas->conn_count() == 2u,
+            "undo after Signal Line Healing must restore deleted block and wires");
+
+    // Minimal-disturbance single-block drag: moving >=3-port hub moves ONLY the hub
+    canvas->LoadTopology(0);
+    BlockTemplate hub_tmpl = basic;
+    hub_tmpl.left_pins = 3;
+    hub_tmpl.right_pins = 1;
+    hub_tmpl.height = 90.0;
+    const localroute::Id pa_hub =
+        canvas->AddBlockFromTemplate(hub_tmpl, QPointF(0.0, 0.0));
+    BlockTemplate peer_tmpl = basic;
+    peer_tmpl.left_pins = 1;
+    peer_tmpl.right_pins = 0;
+    const localroute::Id pa_peer =
+        canvas->AddBlockFromTemplate(peer_tmpl, QPointF(180.0, 0.0));
+    (void)canvas->AddWire(pa_hub, 200, pa_peer, 100);
+    canvas->ResetLocalView();
+    const double hub_y_before = canvas->router_view().block(pa_hub).rect.t;
+    const double peer_y_before = canvas->router_view().block(pa_peer).rect.t;
+    canvas->StepSmokeMousePress(QPointF(0.0, 0.0), Qt::LeftButton);
+    canvas->StepSmokeMouseMove(QPointF(0.0, 30.0));
+    canvas->StepSmokeMouseRelease(QPointF(0.0, 30.0), Qt::LeftButton);
+    require(std::abs((canvas->router_view().block(pa_hub).rect.t - hub_y_before) -
+                     30.0) < 1e-6 &&
+                std::abs(canvas->router_view().block(pa_peer).rect.t -
+                         peer_y_before) < 1e-6 &&
+                canvas->Undo() &&
+                std::abs(canvas->router_view().block(pa_hub).rect.t -
+                         hub_y_before) < 1e-6 &&
+                std::abs(canvas->router_view().block(pa_peer).rect.t -
+                         peer_y_before) < 1e-6,
+            "Minimal-disturbance drag must move only dragged hub and undo cleanly");
+
+    // Tunnel (grad_pin) & Hop crossing styles
+    canvas->LoadTopology(0);
+    const localroute::Id xh_l =
+        canvas->AddBlockFromTemplate(basic, QPointF(-160.0, 0.0));
+    const localroute::Id xh_r =
+        canvas->AddBlockFromTemplate(basic, QPointF(160.0, 0.0));
+    BlockTemplate v_blk = basic;
+    v_blk.left_pins = 0;
+    v_blk.right_pins = 0;
+    v_blk.top_pins = 1;
+    v_blk.bottom_pins = 1;
+    const localroute::Id xh_t =
+        canvas->AddBlockFromTemplate(v_blk, QPointF(0.0, -160.0));
+    const localroute::Id xh_b =
+        canvas->AddBlockFromTemplate(v_blk, QPointF(0.0, 160.0));
+    (void)canvas->AddWire(xh_l, 200, xh_r, 100);
+    (void)canvas->AddWire(xh_t, 400, xh_b, 300);
+    canvas->ClearSelection();
+    canvas->ResetLocalView();
+    canvas->SetCrossStyle(CrossStyle::kTunnel);
+    (void)canvas->grab();
+    require(canvas->StepSmokeCrossingFadeCount() > 0u,
+            "Tunnel crossing must emit geometric clipped grad_pin fades");
+    canvas->SetCrossStyle(CrossStyle::kHop);
+    (void)canvas->grab();
+    require(canvas->StepSmokeHopCount() > 0u,
+            "Hop crossing must emit jump arcs on crossing wires");
+    canvas->SetCrossStyle(CrossStyle::kTunnel);
+
+    // Area containment-only marquee rule & inner block click-through
+    canvas->LoadTopology(0);
+    const localroute::Id area_inner =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    canvas->StepSmokeSelectBlocks({area_inner});
+    canvas->CreateAreaFromSelection();
+    require(canvas->StepSmokeAreaCount() == 1u,
+            "CreateAreaFromSelection must create an Area annotation");
+    canvas->ResetLocalView();
+    canvas->ClearSelection();
+    canvas->StepSmokeMousePress(QPointF(-80.0, -80.0), Qt::LeftButton);
+    canvas->StepSmokeMouseMove(QPointF(-40.0, 0.0));
+    canvas->StepSmokeMouseRelease(QPointF(-40.0, 0.0), Qt::LeftButton);
+    canvas->DeleteSelection();
+    require(canvas->StepSmokeAreaCount() == 1u,
+            "partial marquee over Area must NOT select or delete the Area");
+    canvas->StepSmokeMousePress(QPointF(0.0, 0.0), Qt::LeftButton);
+    canvas->StepSmokeMouseRelease(QPointF(0.0, 0.0), Qt::LeftButton);
+    require(canvas->selected_block_count() == 1u &&
+                canvas->reference_block_id() == area_inner,
+            "clicking inside Area must select inner block");
+    canvas->DeleteSelection();
+    require(canvas->StepSmokeAreaCount() == 1u && canvas->block_count() == 0u,
+            "deleting inner block must preserve enclosing Area");
+    canvas->ClearSelection();
+    canvas->StepSmokeMousePress(QPointF(-80.0, -80.0), Qt::LeftButton);
+    canvas->StepSmokeMouseMove(QPointF(80.0, 80.0));
+    canvas->StepSmokeMouseRelease(QPointF(80.0, 80.0), Qt::LeftButton);
+    canvas->DeleteSelection();
+    require(canvas->StepSmokeAreaCount() == 0u && canvas->Undo() &&
+                canvas->StepSmokeAreaCount() == 1u,
+            "fully-contained marquee must select/delete Area and undo");
+
+    // Format Painter vs Trace Mode
+    canvas->LoadTopology(0);
+    const localroute::Id fmt_src =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    const localroute::Id fmt_dst =
+        canvas->AddBlockFromTemplate(basic, QPointF(200.0, 0.0));
+    const localroute::Id fmt_wire = canvas->AddWire(fmt_src, 200, fmt_dst, 100);
+    canvas->ResetLocalView();
+    canvas->mutable_canvas_model().EnsureBlock(fmt_src, "Src").fill_color =
+        0xFFDCEEFFu;
+    canvas->StepSmokeStartFormatPainter(fmt_src);
+    require(canvas->format_painter_active(), "Format Painter must become active");
+    canvas->StepSmokeMousePress(QPointF(200.0, 0.0), Qt::LeftButton);
+    canvas->StepSmokeMouseRelease(QPointF(200.0, 0.0), Qt::LeftButton);
+    require(canvas->canvas_model().FindBlock(fmt_dst)->fill_color == 0xFFDCEEFFu,
+            "Format Painter click must copy source visual styling");
+    canvas->StepSmokeKeyPress(Qt::Key_Escape);
+    require(!canvas->format_painter_active(), "Esc must exit Format Painter");
+
+    canvas->StepSmokeStartTrace(fmt_wire, true);
+    require(canvas->trace_mode_active(), "Trace mode must activate");
+    canvas->StepSmokeKeyPress(Qt::Key_Escape);
+    require(canvas->trace_mode_active(),
+            "Esc must NOT clear active Signal Trace highlight");
+    canvas->StepSmokeKeyPress(Qt::Key_H,
+                              Qt::ControlModifier | Qt::ShiftModifier);
+    require(!canvas->trace_mode_active(),
+            "Ctrl+Shift+H must clear Signal Trace highlight");
+
+    // LookUnderMask (Ctrl+U) & Ctrl+[/] view history navigation
+    canvas->LoadTopology(0);
+    const localroute::Id mask_sub =
+        canvas->AddBlockFromTemplate(subsystem, QPointF(0.0, 0.0));
+    canvas->mutable_canvas_model().EnsureBlock(mask_sub, "Sub").has_mask = true;
+    require(!canvas->EnterSubsystem(mask_sub, false),
+            "normal enter on masked subsystem must not bypass mask");
+    require(canvas->LookUnderMask(mask_sub) &&
+                canvas->hierarchy_breadcrumb().contains(QStringLiteral("Sub")),
+            "LookUnderMask must enter masked subsystem");
+    require(canvas->NavigateHistoryBack() &&
+                !canvas->hierarchy_breadcrumb().contains(QStringLiteral("Sub")),
+            "Ctrl+[ history back must return to parent page");
+    require(canvas->NavigateHistoryForward() &&
+                canvas->hierarchy_breadcrumb().contains(QStringLiteral("Sub")),
+            "Ctrl+] history forward must return to subsystem page");
+
+    // NarrowBar 5px geometry + HideAutomaticName behavior
+    canvas->LoadTopology(0);
+    BlockTemplate mux_tmpl = basic;
+    mux_tmpl.name = QStringLiteral("Mux");
+    mux_tmpl.block_name = mux_tmpl.name;
+    mux_tmpl.shape = BlockShape::kNarrowBar;
+    mux_tmpl.width = 5.0;
+    mux_tmpl.height = 60.0;
+    mux_tmpl.left_pins = 2;
+    mux_tmpl.right_pins = 1;
+    const localroute::Id mux_id =
+        canvas->AddBlockFromTemplate(mux_tmpl, QPointF(0.0, 0.0));
+    const localroute::Rect mux_rect = canvas->router_view().block(mux_id).rect;
+    const localroute::Id std_id =
+        canvas->AddBlockFromTemplate(basic, QPointF(160.0, 0.0));
+    const localroute::Id goto_id = [&]() {
+      BlockTemplate gt = basic;
+      gt.name = QStringLiteral("Goto");
+      gt.block_name = gt.name;
+      gt.shape = BlockShape::kGoto;
+      return canvas->AddBlockFromTemplate(gt, QPointF(300.0, 0.0));
+    }();
+    require(std::abs((mux_rect.r - mux_rect.l) -
+                     ThemeTokens::kMuxBarWorldWidthPx) < 1e-6,
+            "kNarrowBar Mux must preserve 5px narrow world width");
+    require(!canvas->canvas_model().BlockShouldShowName(std_id, false, false) &&
+                canvas->canvas_model().BlockShouldShowName(std_id, true, false) &&
+                canvas->canvas_model().BlockShouldShowName(goto_id, false, false),
+            "HideAutomaticName must hide auto name until hover/select except semantic shapes");
+
+    // Dangling red dashed signal: rigid orthogonal follow + select/delete/undo
+    canvas->LoadTopology(0);
+    const localroute::Id dg_blk =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    canvas->ResetLocalView();
+    const localroute::Point dg_pin =
+        canvas_geometry::PinPos(canvas->router_view().block(dg_blk), 200);
+    canvas->StepSmokeMousePress(QPointF(dg_pin.x, dg_pin.y), Qt::LeftButton);
+    canvas->StepSmokeMouseMove(QPointF(dg_pin.x + 140.0, dg_pin.y + 80.0));
+    canvas->StepSmokeMouseRelease(QPointF(dg_pin.x + 140.0, dg_pin.y + 80.0),
+                                  Qt::LeftButton);
+    require(canvas->StepSmokeDanglingCount() == 1u,
+            "dragging from output port to blank space must create dangling signal");
+    canvas->StepSmokeDrag({dg_blk}, -50.0, 70.0);
+    const auto& dg_moved_pts =
+        canvas->canvas_model().dangling_signals().front().points;
+    const localroute::Point dg_pin_after =
+        canvas_geometry::PinPos(canvas->router_view().block(dg_blk), 200);
+    require(std::abs(dg_moved_pts.front().x - dg_pin_after.x) < 1e-6 &&
+                std::abs(dg_moved_pts.front().y - dg_pin_after.y) < 1e-6,
+            "moved block must carry attached dangling signal anchor");
+    for (std::size_t j = 1; j < dg_moved_pts.size(); ++j) {
+      require(std::abs(dg_moved_pts[j].x - dg_moved_pts[j - 1].x) < 1e-6 ||
+                  std::abs(dg_moved_pts[j].y - dg_moved_pts[j - 1].y) < 1e-6,
+              "moving block must keep all dangling segments strictly orthogonal");
+    }
+    const std::size_t seg_idx = dg_moved_pts.size() >= 3 ? 2u : 1u;
+    const QPointF dg_click(
+        0.5 * (dg_moved_pts[seg_idx - 1].x + dg_moved_pts[seg_idx].x),
+        0.5 * (dg_moved_pts[seg_idx - 1].y + dg_moved_pts[seg_idx].y));
+    canvas->StepSmokeMousePress(dg_click, Qt::LeftButton);
+    canvas->StepSmokeMouseRelease(dg_click, Qt::LeftButton);
+    require(canvas->selected_dangling_count() == 1u,
+            "clicking dangling dashed signal must select it");
+    canvas->DeleteSelection();
+    require(canvas->StepSmokeDanglingCount() == 0u &&
+                canvas->selected_dangling_count() == 0u && canvas->Undo() &&
+                canvas->StepSmokeDanglingCount() == 1u,
+            "deleting selected dangling signal must remove it and undo");
+    canvas->StepSmokeSelectBlocks({dg_blk});
+    canvas->DeleteSelection();
+    require(canvas->StepSmokeDanglingCount() == 0u && canvas->Undo() &&
+                canvas->StepSmokeDanglingCount() == 1u,
+            "deleting attached block must remove attached dangling signal and undo");
+
+    // Batch 1 regression 1: Drop-on-Wire Undo + Redo symmetry.
+    canvas->LoadTopology(0);
+    const localroute::Id sp_a =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    const localroute::Id sp_b =
+        canvas->AddBlockFromTemplate(basic, QPointF(300.0, 0.0));
+    const localroute::Id sp_orig = canvas->AddWire(sp_a, 200, sp_b, 100);
+    const localroute::Id sp_mid =
+        canvas->AddBlockFromTemplate(basic, QPointF(150.0, 120.0));
+    canvas->ResetLocalView();
+    canvas->StepSmokeMousePress(QPointF(150.0, 120.0), Qt::LeftButton);
+    canvas->StepSmokeMouseMove(QPointF(150.0, 0.0));
+    canvas->StepSmokeMouseRelease(QPointF(150.0, 0.0), Qt::LeftButton);
+    require(canvas->conn_count() == 2u &&
+                canvas->router_view().all_conns().count(sp_orig) == 0u,
+            "drop-on-wire must split original wire into two");
+    require(canvas->Undo() && canvas->conn_count() == 1u &&
+                canvas->router_view().all_conns().count(sp_orig) == 1u,
+            "drop-on-wire undo must restore original single wire");
+    require(canvas->Redo() && canvas->conn_count() == 2u &&
+                canvas->router_view().all_conns().count(sp_orig) == 0u,
+            "drop-on-wire redo must restore split wires");
+    (void)sp_mid;
+
+    // Batch 1 regression 2: Preconnect Undo + Redo symmetry.
+    canvas->LoadTopology(0);
+    const localroute::Id pc_a =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    const localroute::Id pc_b =
+        canvas->AddBlockFromTemplate(basic, QPointF(240.0, 120.0));
+    canvas->ResetLocalView();
+    const localroute::Point pc_a_out =
+        canvas_geometry::PinPos(canvas->router_view().block(pc_a), 200);
+    const double pc_b_half_w =
+        (canvas->router_view().block(pc_b).rect.r -
+         canvas->router_view().block(pc_b).rect.l) *
+        0.5;
+    canvas->StepSmokeMousePress(QPointF(240.0, 120.0), Qt::LeftButton);
+    canvas->StepSmokeMouseMove(
+        QPointF(pc_a_out.x + pc_b_half_w + 4.0, pc_a_out.y));
+    canvas->StepSmokeMouseRelease(
+        QPointF(pc_a_out.x + pc_b_half_w + 4.0, pc_a_out.y), Qt::LeftButton);
+    require(canvas->conn_count() == 1u,
+            "preconnect release near compatible pin must connect wire");
+    require(canvas->Undo() && canvas->conn_count() == 0u,
+            "preconnect undo must remove added wire");
+    require(canvas->Redo() && canvas->conn_count() == 1u,
+            "preconnect redo must restore added wire");
+
+    // Batch 1 regression 3: Ctrl+G CreateSubsystem no orphan dangling wires.
+    canvas->LoadTopology(0);
+    const localroute::Id sg_ext_in =
+        canvas->AddBlockFromTemplate(basic, QPointF(-220.0, 0.0));
+    const localroute::Id sg_in1 =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    const localroute::Id sg_in2 =
+        canvas->AddBlockFromTemplate(basic, QPointF(140.0, 0.0));
+    const localroute::Id sg_ext_out =
+        canvas->AddBlockFromTemplate(basic, QPointF(360.0, 0.0));
+    (void)canvas->AddWire(sg_ext_in, 200, sg_in1, 100);
+    (void)canvas->AddWire(sg_in1, 200, sg_in2, 100);
+    (void)canvas->AddWire(sg_in2, 200, sg_ext_out, 100);
+    canvas->StepSmokeSelectBlocks({sg_in1, sg_in2});
+    canvas->CreateSubsystemFromSelection();
+    require(canvas->block_count() == 3u && canvas->conn_count() == 2u &&
+                canvas->StepSmokeDanglingCount() == 0u &&
+                canvas->StepSmokeHealingCount() == 0u,
+            "Ctrl+G CreateSubsystem must leave zero orphan dangling wires");
+    const localroute::Id created_sub_id = canvas->reference_block_id();
+    require(canvas->EnterSubsystem(created_sub_id) &&
+                canvas->block_count() == 4u && canvas->conn_count() == 3u &&
+                canvas->NavigateToParent(),
+            "created subsystem must contain grouped blocks, boundary ports, and wires");
+    require(canvas->Undo() && canvas->block_count() == 4u &&
+                canvas->conn_count() == 3u &&
+                !canvas->EnterSubsystem(created_sub_id),
+            "Ctrl+G undo must restore inner blocks and remove child page");
+    require(canvas->Redo() && canvas->block_count() == 3u &&
+                canvas->conn_count() == 2u &&
+                canvas->EnterSubsystem(created_sub_id) &&
+                canvas->block_count() == 4u && canvas->NavigateToParent(),
+            "Ctrl+G redo must restore subsystem and child page");
+
+    // Batch 1 regression 4: Cross-page Undo isolation & click-connect safety.
+    canvas->LoadTopology(0);
+    const localroute::Id iso_sub =
+        canvas->AddBlockFromTemplate(subsystem, QPointF(0.0, 0.0));
+    const std::size_t parent_undo_before = canvas->undo_count();
+    canvas->ResetLocalView();
+    const localroute::Point iso_out =
+        canvas_geometry::PinPos(canvas->router_view().block(iso_sub), 200);
+    canvas->StepSmokeMousePress(QPointF(iso_out.x, iso_out.y), Qt::LeftButton);
+    canvas->StepSmokeMouseRelease(QPointF(iso_out.x, iso_out.y), Qt::LeftButton);
+    require(canvas->EnterSubsystem(iso_sub), "must enter subsystem");
+    require(canvas->undo_count() == 0u && !canvas->Undo(),
+            "child page undo stack must be isolated from parent page");
+    const localroute::Id iso_child =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    const localroute::Point child_in =
+        canvas_geometry::PinPos(canvas->router_view().block(iso_child), 100);
+    canvas->StepSmokeMousePress(QPointF(child_in.x, child_in.y), Qt::LeftButton);
+    canvas->StepSmokeMouseRelease(QPointF(child_in.x, child_in.y),
+                                  Qt::LeftButton);
+    require(canvas->NavigateToParent() &&
+                canvas->undo_count() == parent_undo_before,
+            "returning to parent must keep parent undo stack intact");
+
+    // Batch 1 regression 5: Space pressed/released mid-drag never shows minimap or FitAll.
+    canvas->LoadTopology(0);
+    (void)canvas->AddBlockFromTemplate(basic, QPointF(-3000.0, 0.0));
+    (void)canvas->AddBlockFromTemplate(basic, QPointF(3000.0, 0.0));
+    const localroute::Id drag_sp_blk =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    canvas->ResetLocalView();
+    for (int i = 0; i < 4; ++i) {
+      canvas->StepSmokeWheel(anchor, 120);
+    }
+    const double zoom_during_drag = canvas->zoom();
+    canvas->StepSmokeMousePress(QPointF(0.0, 0.0), Qt::LeftButton);
+    canvas->StepSmokeMouseMove(QPointF(20.0, 10.0));
+    canvas->StepSmokeKeyPress(Qt::Key_Space);
+    QEventLoop drag_space_loop;
+    QTimer::singleShot(300, &drag_space_loop, &QEventLoop::quit);
+    drag_space_loop.exec();
+    require(!canvas->minimap_visible(),
+            "holding Space mid-drag must NOT show minimap");
+    canvas->StepSmokeKeyRelease(Qt::Key_Space);
+    require(std::abs(canvas->zoom() - zoom_during_drag) < 1e-6,
+            "releasing Space mid-drag must NOT trigger FitAll()");
+    canvas->StepSmokeMouseRelease(QPointF(20.0, 10.0), Qt::LeftButton);
+    (void)drag_sp_blk;
+
+    // Batch 2 & 3 regression 1: Area move (+Undo/Redo), Alt+drag, Ctrl+drag.
+    canvas->LoadTopology(0);
+    const localroute::Id area_blk =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    canvas->StepSmokeSelectBlocks({area_blk});
+    canvas->CreateAreaFromSelection();
+    require(canvas->StepSmokeAreaCount() == 1u &&
+                !canvas->canvas_model().annotations().empty(),
+            "CreateAreaFromSelection must add one Area annotation");
+    canvas->ResetLocalView();
+    const localroute::Rect area_r0 =
+        canvas->canvas_model().annotations().front().rect;
+    const localroute::Rect blk_r0 = canvas->router_view().block(area_blk).rect;
+    const QPointF grip0(area_r0.l + 10.0, area_r0.t + 10.0);
+    canvas->StepSmokeMousePress(grip0, Qt::LeftButton);
+    canvas->StepSmokeMouseMove(grip0 + QPointF(50.0, 30.0));
+    canvas->StepSmokeMouseRelease(grip0 + QPointF(50.0, 30.0), Qt::LeftButton);
+    const localroute::Rect area_r1 =
+        canvas->canvas_model().annotations().front().rect;
+    const localroute::Rect blk_r1 = canvas->router_view().block(area_blk).rect;
+    require(std::abs((area_r1.l - area_r0.l) - 50.0) < 1e-6 &&
+                std::abs((blk_r1.l - blk_r0.l) - 50.0) < 1e-6 &&
+                std::abs((blk_r1.t - blk_r0.t) - 30.0) < 1e-6,
+            "Area drag must move both Area and contained block");
+    require(canvas->Undo() &&
+                std::abs(canvas->canvas_model().annotations().front().rect.l -
+                         area_r0.l) < 1e-6 &&
+                std::abs(canvas->router_view().block(area_blk).rect.l -
+                         blk_r0.l) < 1e-6,
+            "Area drag Undo must restore Area and contained block");
+    require(canvas->Redo() &&
+                std::abs(canvas->canvas_model().annotations().front().rect.l -
+                         area_r1.l) < 1e-6 &&
+                std::abs(canvas->router_view().block(area_blk).rect.l -
+                         blk_r1.l) < 1e-6,
+            "Area drag Redo must move Area and contained block");
+
+    const QPointF grip1(area_r1.l + 10.0, area_r1.t + 10.0);
+    canvas->StepSmokeMousePress(grip1, Qt::LeftButton, Qt::AltModifier);
+    canvas->StepSmokeMouseMove(grip1 + QPointF(40.0, 20.0), Qt::AltModifier);
+    canvas->StepSmokeMouseRelease(grip1 + QPointF(40.0, 20.0), Qt::LeftButton,
+                                  Qt::AltModifier);
+    const localroute::Rect area_alt =
+        canvas->canvas_model().annotations().front().rect;
+    const localroute::Rect blk_alt = canvas->router_view().block(area_blk).rect;
+    require(std::abs((area_alt.l - area_r1.l) - 40.0) < 1e-6 &&
+                std::abs(blk_alt.l - blk_r1.l) < 1e-6,
+            "Alt+drag Area must move Area without moving contained block");
+    require(canvas->Undo(), "Alt+drag Area Undo must succeed");
+
+    canvas->StepSmokeMousePress(grip1, Qt::LeftButton, Qt::ControlModifier);
+    canvas->StepSmokeMouseMove(grip1 + QPointF(60.0, 40.0),
+                               Qt::ControlModifier);
+    canvas->StepSmokeMouseRelease(grip1 + QPointF(60.0, 40.0), Qt::LeftButton,
+                                  Qt::ControlModifier);
+    require(canvas->StepSmokeAreaCount() == 2u && canvas->block_count() == 2u,
+            "Ctrl+drag Area must duplicate Area and contained block");
+    require(canvas->Undo() && canvas->StepSmokeAreaCount() == 1u &&
+                canvas->block_count() == 1u,
+            "Ctrl+drag Area Undo must restore original counts");
+
+    // Batch 2 & 3 regression 2: Single-input wire guard vs physical multi-conn.
+    canvas->LoadTopology(0);
+    const localroute::Id w_a =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    const localroute::Id w_b =
+        canvas->AddBlockFromTemplate(basic, QPointF(240.0, 0.0));
+    const localroute::Id w_c =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 140.0));
+    canvas->ResetLocalView();
+    auto pin_world = [&](localroute::Id bid, localroute::Id pid) {
+      const localroute::Point pt =
+          canvas_geometry::PinPos(canvas->router_view().block(bid), pid);
+      return QPointF(pt.x, pt.y);
+    };
+    canvas->StepSmokeMousePress(pin_world(w_a, 200), Qt::LeftButton);
+    canvas->StepSmokeMouseMove(pin_world(w_b, 100));
+    canvas->StepSmokeMouseRelease(pin_world(w_b, 100), Qt::LeftButton);
+    require(canvas->conn_count() == 1u, "first signal wire must succeed");
+    canvas->StepSmokeMousePress(pin_world(w_c, 200), Qt::LeftButton);
+    canvas->StepSmokeMouseMove(pin_world(w_b, 100));
+    canvas->StepSmokeMouseRelease(pin_world(w_b, 100), Qt::LeftButton);
+    require(canvas->conn_count() == 1u,
+            "duplicate connection into occupied scalar input pin must be blocked");
+
+    BlockTemplate elec_tmpl = basic;
+    elec_tmpl.domain = PhysicalDomain::kElectrical;
+    const localroute::Id e1 =
+        canvas->AddBlockFromTemplate(elec_tmpl, QPointF(0.0, 280.0));
+    const localroute::Id e2 =
+        canvas->AddBlockFromTemplate(elec_tmpl, QPointF(240.0, 280.0));
+    const localroute::Id e3 =
+        canvas->AddBlockFromTemplate(elec_tmpl, QPointF(0.0, 420.0));
+    canvas->StepSmokeMousePress(pin_world(e1, 200), Qt::LeftButton);
+    canvas->StepSmokeMouseMove(pin_world(e2, 100));
+    canvas->StepSmokeMouseRelease(pin_world(e2, 100), Qt::LeftButton);
+    canvas->StepSmokeMousePress(pin_world(e3, 200), Qt::LeftButton);
+    canvas->StepSmokeMouseMove(pin_world(e2, 100));
+    canvas->StepSmokeMouseRelease(pin_world(e2, 100), Qt::LeftButton);
+    require(canvas->conn_count() == 3u,
+            "physical conserving port must allow multiple conserving connections");
+
+    // Batch 2 & 3 regression 3: Non-destructive compilation visual preview.
+    CanvasSignalState* test_sig = canvas->mutable_canvas_model().FindSignal(1);
+    require(test_sig != nullptr, "signal 1 must exist for preview test");
+    test_sig->domain = PhysicalDomain::kMechanical;
+    test_sig->logged = true;
+    test_sig->sample_time = "0.05";
+    canvas->SetCompilationVisualPreviewEnabled(true);
+    canvas->SetCompilationVisualPreviewEnabled(false);
+    require(test_sig->domain == PhysicalDomain::kMechanical &&
+                test_sig->logged && test_sig->sample_time == "0.05" &&
+                !test_sig->compiler_preview_state,
+            "compilation preview off must restore user signal fields intact");
+
+    // Batch 2 & 3 regression 4: Shortcuts ('?', 'Ctrl+.', 'Space+0').
+    const bool collapsed_before = canvas->hints_panel_collapsed();
+    canvas->StepSmokeKeyPress(Qt::Key_Question);
+    require(canvas->hints_panel_collapsed() != collapsed_before,
+            "'?' must toggle Hints Panel collapsed state");
+    canvas->StepSmokeKeyPress(Qt::Key_Question);
+    require(canvas->hints_panel_collapsed() == collapsed_before,
+            "second '?' must restore Hints Panel collapsed state");
+
+    canvas->StepSmokeKeyPress(Qt::Key_Period, Qt::ControlModifier);
+    QApplication::processEvents();
+    require(canvas->has_inline_editor(),
+            "single Ctrl+. must open Quick Insert");
+    QWidget* focus_w = QApplication::focusWidget();
+    QKeyEvent esc_ev(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(focus_w ? focus_w : canvas, &esc_ev);
+    QApplication::processEvents();
+    require(!canvas->has_inline_editor(),
+            "Escape must close Quick Insert opened by Ctrl+.");
+
+    canvas->ResetLocalView();
+    for (int i = 0; i < 3; ++i) {
+      canvas->StepSmokeWheel(anchor, 120);
+    }
+    require(canvas->zoom() > 1.05, "wheel zoom-in precondition must raise zoom");
+    const QPointF vp_center_px(canvas->width() * 0.5, canvas->height() * 0.5);
+    const QPointF center_before_0 =
+        canvas->StepSmokeScreenToWorld(vp_center_px);
+    canvas->StepSmokeKeyPress(Qt::Key_Space);
+    canvas->StepSmokeKeyPress(Qt::Key_0);
+    canvas->StepSmokeKeyRelease(Qt::Key_Space);
+    const QPointF center_after_0 = canvas->StepSmokeScreenToWorld(vp_center_px);
+    require(std::abs(canvas->zoom() - 1.0) < 1e-6 &&
+                std::abs(center_after_0.x() - center_before_0.x()) < 1e-3 &&
+                std::abs(center_after_0.y() - center_before_0.y()) < 1e-3,
+            "Space+0 must reset zoom to 100% while preserving viewport center");
+
+    // Batch 2 & 3 regression 5: NamePlacement flip_name + arrow nudge mergeWith().
+    canvas->LoadTopology(0);
+    const localroute::Id nb =
+        canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+    canvas->ResetLocalView();
+    canvas->StepSmokeSelectBlocks({nb});
+    const CanvasBlockState* nb_state = canvas->canvas_model().FindBlock(nb);
+    require(nb_state && nb_state->name_placement == NamePlacement::kBelow,
+            "default block name_placement must be kBelow");
+    canvas->StepSmokeActionBarCommand(QStringLiteral("flip_name"));
+    require(canvas->canvas_model().FindBlock(nb)->name_placement ==
+                NamePlacement::kAbove,
+            "flip_name must toggle kBelow -> kAbove");
+    require(canvas->Undo() &&
+                canvas->canvas_model().FindBlock(nb)->name_placement ==
+                    NamePlacement::kBelow,
+            "flip_name Undo must restore kBelow");
+    require(canvas->Redo() &&
+                canvas->canvas_model().FindBlock(nb)->name_placement ==
+                    NamePlacement::kAbove,
+            "flip_name Redo must reapply kAbove");
+    canvas->mutable_canvas_model().FindBlock(nb)->name_placement =
+        NamePlacement::kLeft;
+    canvas->StepSmokeActionBarCommand(QStringLiteral("flip_name"));
+    require(canvas->canvas_model().FindBlock(nb)->name_placement ==
+                NamePlacement::kRight,
+            "flip_name must toggle kLeft -> kRight");
+
+    const double nudge_x0 = canvas->router_view().block(nb).rect.l;
+    const std::size_t undo_before_nudge = canvas->undo_count();
+    canvas->StepSmokeKeyPress(Qt::Key_Right);
+    canvas->StepSmokeKeyPress(Qt::Key_Right);
+    require(canvas->router_view().block(nb).rect.l > nudge_x0 + 1.0,
+            "arrow nudge must move selected block");
+    require(canvas->undo_count() == undo_before_nudge + 1u,
+            "consecutive arrow nudges must merge via QUndoCommand::mergeWith");
+    require(canvas->Undo() &&
+                std::abs(canvas->router_view().block(nb).rect.l - nudge_x0) <
+                    1e-6,
+            "single Undo of merged nudges must restore original X");
+
+    canvas->LoadTopology(0);
+    for (int i = 0; i < 105; ++i) {
+      (void)canvas->AddBlockFromTemplate(
+          basic, QPointF(static_cast<double>(i * 90), 0.0));
+    }
+    require(canvas->undo_count() == 101u,
+            "undo history must cap at 101 commands");
+
+    // Stage 0 P0 regression 1: Hover block name priority & dwell timer.
+    {
+      canvas->LoadTopology(0);
+      const localroute::Id h_blk =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      CanvasBlockState* h_vis = canvas->mutable_canvas_model().FindBlock(h_blk);
+      require(h_vis != nullptr, "hover regression block missing");
+      h_vis->force_hide_name = true;
+      require(!canvas->canvas_model().BlockShouldShowName(h_blk, false, false),
+              "force_hide_name must hide non-hovered block name");
+      require(canvas->canvas_model().BlockShouldShowName(h_blk, true, false),
+              "hovered must override force_hide_name");
+      require(
+          !canvas->canvas_model().BlockShouldShowName(h_blk, false, true),
+          "selected without hover must stay hidden when force_hide_name=true");
+
+      canvas->ResetLocalView();
+      InteractionConfig ic = canvas->interaction_config();
+      ic.block_name_hover_delay_ms = 200;
+      canvas->ApplyInteractionConfig(ic);
+      canvas->StepSmokeMouseMove(QPointF(0.0, 0.0));
+      require(canvas->hover_name_revealed_block_id() == 0,
+              "hover name must wait for dwell timer before revealing");
+      canvas->StepSmokeTriggerHoverNameTimeout();
+      require(canvas->hover_name_revealed_block_id() == h_blk,
+              "hover name dwell timeout must reveal hovered block id");
+      QPixmap hover_pm(canvas->size());
+      canvas->render(&hover_pm);
+    }
+
+    // Stage 0 P0 regression 2: 5x5 hard block size clamp across all paths.
+    {
+      canvas->LoadTopology(0);
+      BlockTemplate tiny = basic;
+      tiny.width = 1.0;
+      tiny.height = 2.0;
+      tiny.left_pins = 0;
+      tiny.right_pins = 0;
+      const localroute::Id tiny_id =
+          canvas->AddBlockFromTemplate(tiny, QPointF(0.0, 0.0));
+      const localroute::Rect tiny_r = canvas->router_view().block(tiny_id).rect;
+      require((tiny_r.r - tiny_r.l) >= 5.0 - 1e-9 &&
+                  (tiny_r.b - tiny_r.t) >= 5.0 - 1e-9,
+              "AddBlockFromTemplate must enforce >= 5x5 px floor");
+
+      canvas->ResetLocalView();
+      // Resize handle on bottom-right corner toward center (zero size attempt).
+      const QPointF br(tiny_r.r, tiny_r.b);
+      canvas->StepSmokeMousePress(br, Qt::LeftButton);
+      canvas->StepSmokeMouseMove(QPointF(-50.0, -50.0));
+      canvas->StepSmokeMouseRelease(QPointF(-50.0, -50.0), Qt::LeftButton);
+      const localroute::Rect resized_r =
+          canvas->router_view().block(tiny_id).rect;
+      require((resized_r.r - resized_r.l) >= 5.0 - 1e-9 &&
+                  (resized_r.b - resized_r.t) >= 5.0 - 1e-9,
+              "UpdateBlockResize must never shrink block below 5x5 px");
+    }
+
+    // Stage 0 P0 regression 3: Classic theme shadow guard & low-zoom shadow LOD.
+    {
+      canvas->LoadTopology(0);
+      (void)canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      canvas->ResetLocalView();
+      QPixmap pm(canvas->size());
+      canvas->SetModernThemeEnabled(false);
+      require(!canvas->modern_theme_enabled(),
+              "SetModernThemeEnabled(false) must disable modern theme");
+      canvas->render(&pm);
+      canvas->SetModernThemeEnabled(true);
+      require(canvas->modern_theme_enabled(),
+              "SetModernThemeEnabled(true) must re-enable modern theme");
+      for (int i = 0; i < 12; ++i) {
+        canvas->StepSmokeWheel(anchor, -120);
+      }
+      require(canvas->zoom() < canvas->theme_config().shadow_lod_min_zoom,
+              "zoom out precondition must fall below shadow_lod_min_zoom");
+      canvas->render(&pm);
+      const std::uint64_t ver_before = canvas->content_preview_version();
+      canvas->InvalidateOffscreenCaches();
+      require(canvas->content_preview_version() == ver_before + 1,
+              "InvalidateOffscreenCaches must increment content_preview_version");
+    }
+
+    // Stage 0 P0 regression 4: Live JSON hot-reload binds to CanvasWidget.
+    {
+      QTemporaryDir cfg_dir;
+      require(cfg_dir.isValid(), "QTemporaryDir for UI hot-reload must be valid");
+      canvas::core::ConfigService svc;
+      require(svc.SaveThemeFile(
+                  cfg_dir.filePath(QStringLiteral("CanvasThemeConfig.json"))),
+              "initial UI theme JSON write failed");
+      require(svc.SaveInteractionFile(
+                  cfg_dir.filePath(QStringLiteral("InteractionConfig.json"))),
+              "initial UI interaction JSON write failed");
+      require(svc.LoadFromDirectory(cfg_dir.path()),
+              "UI LoadFromDirectory failed");
+      svc.EnableHotReload(true);
+      canvas->BindConfigService(&svc);
+
+      const QString theme_json_path =
+          cfg_dir.filePath(QStringLiteral("CanvasThemeConfig.json"));
+      const QByteArray updated_theme_json =
+          "{\n"
+          "  \"modern_theme_enabled\": false,\n"
+          "  \"colors\": {\n"
+          "    \"canvas_background\": \"#FFF0F4F8\",\n"
+          "    \"selection\": \"#FF112233\"\n"
+          "  }\n"
+          "}\n";
+      bool committed = false;
+      for (int attempt = 0; attempt < 5 && !committed; ++attempt) {
+        if (attempt > 0) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        }
+        QSaveFile sf(theme_json_path);
+        require(sf.open(QIODevice::WriteOnly), "UI QSaveFile open failed");
+        sf.write(updated_theme_json);
+        committed = sf.commit();
+      }
+      require(committed, "UI QSaveFile commit failed");
+
+      const auto deadline =
+          std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+      while (canvas->theme_config().canvas_background != 0xFFF0F4F8 &&
+             std::chrono::steady_clock::now() < deadline) {
+        QApplication::processEvents();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+      require(canvas->theme_config().canvas_background == 0xFFF0F4F8 &&
+                  canvas->theme_config().selection == 0xFF112233 &&
+                  !canvas->modern_theme_enabled(),
+              "CanvasWidget must reflect live JSON hot-reload updates");
+      canvas->BindConfigService(nullptr);
+      ThemeConfig reset_theme;
+      canvas->ApplyThemeConfig(reset_theme);
+    }
+
+    // Stage 0 P0 regression 5: edit_key_parameter_on_add toggle on Quick Insert.
+    {
+      canvas->LoadTopology(0);
+      canvas->ResetLocalView();
+      QuickInsertPopup* qi =
+          canvas->findChild<QuickInsertPopup*>();
+      require(qi != nullptr, "QuickInsertPopup child missing");
+
+      BlockTemplate param_tmpl = basic;
+      param_tmpl.name = QStringLiteral("Gain");
+      param_tmpl.block_name = QStringLiteral("Gain");
+      param_tmpl.shape = BlockShape::kGainTriangle;
+      param_tmpl.main_parameter = QStringLiteral("2.5");
+
+      InteractionConfig no_edit = canvas->interaction_config();
+      no_edit.edit_key_parameter_on_add = false;
+      canvas->ApplyInteractionConfig(no_edit);
+      emit qi->BlockChosen(param_tmpl);
+      QApplication::processEvents();
+      require(!canvas->has_inline_editor(),
+              "edit_key_parameter_on_add=false must suppress add inline editor");
+
+      InteractionConfig auto_edit = no_edit;
+      auto_edit.edit_key_parameter_on_add = true;
+      canvas->ApplyInteractionConfig(auto_edit);
+      emit qi->BlockChosen(param_tmpl);
+      QApplication::processEvents();
+      require(canvas->has_inline_editor(),
+              "edit_key_parameter_on_add=true must open inline parameter editor");
+      canvas->StepSmokeKeyPress(Qt::Key_Escape);
+    }
+
+    // Stage 2A regression 6: Minimal-disturbance drag isolation,
+    // Ctrl+Shift+R rotation, Space+Arrow, and arrow nudge isolation.
+    {
+      canvas->LoadTopology(0);
+      BlockTemplate pa3 = basic;
+      pa3.left_pins = 2;
+      pa3.right_pins = 1;
+      pa3.width = 90.0;
+      pa3.height = 60.0;
+      const localroute::Id p0 =
+          canvas->AddBlockFromTemplate(pa3, QPointF(0.0, 0.0));
+      const localroute::Id p1 =
+          canvas->AddBlockFromTemplate(basic, QPointF(200.0, 0.0));
+      const localroute::Id p2 =
+          canvas->AddBlockFromTemplate(basic, QPointF(400.0, 0.0));
+      canvas->AddWire(p0, 200, p1, 100);
+      canvas->AddWire(p1, 200, p2, 100);
+      canvas->FitAll();
+      canvas->repaint();
+      QApplication::processEvents();
+
+      const double p0_y0 = canvas->router_view().block(p0).rect.t;
+      const double p1_y0 = canvas->router_view().block(p1).rect.t;
+      const double p2_y0 = canvas->router_view().block(p2).rect.t;
+      const localroute::Rect p0_r = canvas->router_view().block(p0).rect;
+      const QPointF p0_center((p0_r.l + p0_r.r) * 0.5, (p0_r.t + p0_r.b) * 0.5);
+      canvas->StepSmokeSelectBlocks({p0});
+      canvas->StepSmokeMousePress(p0_center, Qt::LeftButton);
+      canvas->StepSmokeMouseMove(QPointF(p0_center.x(), p0_center.y() + 35.0));
+      canvas->StepSmokeMouseRelease(QPointF(p0_center.x(), p0_center.y() + 35.0),
+                                    Qt::LeftButton);
+      const double p0_y1 = canvas->router_view().block(p0).rect.t;
+      const double p1_y1 = canvas->router_view().block(p1).rect.t;
+      const double p2_y1 = canvas->router_view().block(p2).rect.t;
+      require(std::abs((p0_y1 - p0_y0) - 35.0) < 2.5 &&
+                  std::abs(p1_y1 - p1_y0) < 1e-6 &&
+                  std::abs(p2_y1 - p2_y0) < 1e-6,
+              "Minimal-disturbance drag must move only p0 without shifting p1 or p2");
+
+      // Arrow nudge moves ONLY selected p0.
+      canvas->StepSmokeKeyPress(Qt::Key_Down);
+      require(std::abs(canvas->router_view().block(p1).rect.t - p1_y1) < 1e-6 &&
+                  std::abs(canvas->router_view().block(p2).rect.t - p2_y1) < 1e-6,
+              "Arrow nudge must not move downstream peers");
+
+      // Space+Arrow pans viewport without zooming.
+      const QPointF pan0 = canvas->pan_offset();
+      canvas->StepSmokeKeyPress(Qt::Key_Space);
+      canvas->StepSmokeKeyPress(Qt::Key_Right);
+      canvas->StepSmokeKeyRelease(Qt::Key_Space);
+      require(std::abs(canvas->pan_offset().x() - pan0.x()) > 1.0,
+              "Space+Arrow must pan viewport");
+
+      // Ctrl+Shift+R rotates CCW + Undo restores.
+      const localroute::Rect r_before = canvas->router_view().block(p0).rect;
+      canvas->StepSmokeKeyPress(Qt::Key_R,
+                                Qt::ControlModifier | Qt::ShiftModifier);
+      require(std::abs((canvas->router_view().block(p0).rect.r -
+                        canvas->router_view().block(p0).rect.l) -
+                       (r_before.b - r_before.t)) < 1e-6 &&
+                  canvas->Undo() &&
+                  std::abs((canvas->router_view().block(p0).rect.r -
+                            canvas->router_view().block(p0).rect.l) -
+                           (r_before.r - r_before.l)) < 1e-6,
+              "Ctrl+Shift+R must rotate CCW with Undo support");
+    }
+
+    // Stage 2B regressions:
+    // 1) Inline parameter editing (#fffbe6 uncommitted tint, '= 12' preview,
+    //    single-click already-selected face edit, FitSelectedBlocksToContent).
+    {
+      canvas->LoadTopology(0);
+      BlockTemplate gain = basic;
+      gain.name = QStringLiteral("Gain");
+      gain.block_name = gain.name;
+      gain.type_id = QStringLiteral("builtin.math.gain");
+      gain.shape = BlockShape::kGainTriangle;
+      gain.kind = BlockKind::kGain;
+      gain.main_parameter = "2";
+      gain.width = 48.0;
+      gain.height = 44.0;
+      const localroute::Id gid =
+          canvas->AddBlockFromTemplate(gain, QPointF(0.0, 0.0));
+      canvas->SetWorkspaceVariable("K_p", 4.0);
+      canvas->FitAll();
+      canvas->StepSmokeSelectBlocks({gid});
+      require(!canvas->has_inline_editor(),
+              "Programmatic selection must not auto-open inline editor");
+
+      // Single-click already single-selected Gain opens face inline editor.
+      canvas->StepSmokeMousePress(QPointF(0.0, 0.0), Qt::LeftButton);
+      canvas->StepSmokeMouseRelease(QPointF(0.0, 0.0), Qt::LeftButton);
+      require(canvas->has_inline_editor() && canvas->inline_line_edit() != nullptr,
+              "Single click on already-selected inline block must open editor");
+
+      canvas->inline_line_edit()->setText(QStringLiteral("K_p * 3"));
+      QApplication::processEvents();
+      require(canvas->inline_line_edit()->styleSheet().contains(
+                  QStringLiteral("#fffbe6")) &&
+                  canvas->inline_eval_preview() != nullptr &&
+                  canvas->inline_eval_preview()->isVisible() &&
+                  canvas->inline_eval_preview()->text() ==
+                      QStringLiteral("= 12"),
+              "Inline editor must tint #fffbe6 and evaluate '= 12'");
+
+      QKeyEvent commit_key(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+      QApplication::sendEvent(canvas->inline_line_edit(), &commit_key);
+      QApplication::processEvents();
+      const CanvasBlockState* gvis = canvas->canvas_model().FindBlock(gid);
+      require(gvis && gvis->main_parameter == "K_p * 3",
+              "Enter must commit inline expression parameter");
+
+      // FitSelectedBlocksToContent expands narrow block to fit long value.
+      canvas->inline_line_edit();
+      canvas->mutable_canvas_model().EnsureBlock(gid, "Gain").main_parameter =
+          "1234567890 * 9876543210";
+      const localroute::Rect before_fit = canvas->router_view().block(gid).rect;
+      canvas->StepSmokeSelectBlocks({gid});
+      canvas->FitSelectedBlocksToContent();
+      const localroute::Rect after_fit = canvas->router_view().block(gid).rect;
+      require((after_fit.r - after_fit.l) > (before_fit.r - before_fit.l) + 5.0 &&
+                  canvas->Undo() &&
+                  std::abs((canvas->router_view().block(gid).rect.r -
+                            canvas->router_view().block(gid).rect.l) -
+                           (before_fit.r - before_fit.l)) < 1e-6,
+              "FitSelectedBlocksToContent must widen block with Undo support");
+    }
+
+    // 2) Empty canvas double-click Quick Insert puts Create Annotation first
+    //    and populates side-by-side details pane.
+    {
+      canvas->LoadTopology(0);
+      canvas->ResetLocalView();
+      const std::size_t ann_before = canvas->canvas_model().annotations().size();
+      canvas->StepSmokeDoubleClick(QPointF(120.0, 80.0));
+      QApplication::processEvents();
+      QuickInsertPopup* qi = canvas->quick_insert_popup();
+      require(qi && qi->isVisible() && qi->list_widget()->count() > 0 &&
+                  qi->list_widget()->item(0)->text() ==
+                      QStringLiteral("Create Annotation") &&
+                  !qi->details_title_label()->text().isEmpty() &&
+                  !qi->details_path_label()->text().isEmpty() &&
+                  !qi->details_body_label()->text().isEmpty(),
+              "Empty double-click Quick Insert must preselect Create Annotation and show details pane");
+      QKeyEvent ret_ev(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+      QApplication::sendEvent(qi->search_edit(), &ret_ev);
+      QApplication::processEvents();
+      require(canvas->canvas_model().annotations().size() == ann_before + 1,
+              "Pressing Enter on empty double-click Quick Insert must create Annotation");
+      canvas->StepSmokeKeyPress(Qt::Key_Escape);
+    }
+
+    // 3) Empty marquee action bar (kEmptyMarquee) creates Area with Undo.
+    {
+      canvas->LoadTopology(0);
+      canvas->ResetLocalView();
+      const std::size_t area_before = canvas->StepSmokeAreaCount();
+      canvas->StepSmokeMousePress(QPointF(-80.0, -60.0), Qt::LeftButton);
+      canvas->StepSmokeMouseMove(QPointF(80.0, 60.0));
+      canvas->StepSmokeMouseRelease(QPointF(80.0, 60.0), Qt::LeftButton);
+      QApplication::processEvents();
+      require(canvas->action_bar() && canvas->action_bar()->isVisible(),
+              "Empty marquee must display kEmptyMarquee FloatingActionBar");
+      canvas->StepSmokeActionBarCommand(
+          QStringLiteral("create_area_from_marquee"));
+      require(canvas->StepSmokeAreaCount() == area_before + 1 &&
+                  canvas->Undo() &&
+                  canvas->StepSmokeAreaCount() == area_before,
+              "kEmptyMarquee Area creation must be undoable");
+    }
+
+    // 4) Goto -> From tear-off + Related viewport jump.
+    {
+      canvas->LoadTopology(0);
+      BlockTemplate goto_tmpl = basic;
+      goto_tmpl.name = QStringLiteral("Goto");
+      goto_tmpl.block_name = goto_tmpl.name;
+      goto_tmpl.type_id = QStringLiteral("builtin.routing.goto");
+      goto_tmpl.shape = BlockShape::kGoto;
+      goto_tmpl.kind = BlockKind::kGoto;
+      goto_tmpl.left_pins = 1;
+      goto_tmpl.right_pins = 0;
+      goto_tmpl.main_parameter = "sig_bus";
+      const localroute::Id goto_id =
+          canvas->AddBlockFromTemplate(goto_tmpl, QPointF(0.0, 0.0));
+      const localroute::Id from_id =
+          canvas->CreatePairedFromForGoto(goto_id, QPointF(1800.0, 0.0));
+      require(from_id != 0 && canvas->canvas_model().FindBlock(from_id) &&
+                  canvas->canvas_model().FindBlock(from_id)->shape ==
+                      BlockShape::kFrom &&
+                  canvas->canvas_model().FindBlock(from_id)->tag == "sig_bus",
+              "CreatePairedFromForGoto must create matching From block");
+
+      canvas->StepSmokeSelectBlocks({goto_id});
+      canvas->ResetLocalView();
+      const QPointF pan_before_rel = canvas->pan_offset();
+      canvas->StepSmokeActionBarCommand(QStringLiteral("related_blocks"));
+      const QPointF world_center_after = canvas->StepSmokeScreenToWorld(
+          QPointF(canvas->width() * 0.5, canvas->height() * 0.5));
+      require(std::abs(canvas->pan_offset().x() - pan_before_rel.x()) > 100.0 &&
+                  std::abs(world_center_after.x() - 1800.0) < 25.0 &&
+                  canvas->selected_blocks().count(from_id) == 1u,
+              "Related action must select matching From and jump viewport");
+    }
+
+    // 5) Bus Selector picker adds labeled right pin with Undo/Redo.
+    {
+      canvas->LoadTopology(0);
+      BlockTemplate bsel = basic;
+      bsel.name = QStringLiteral("Bus Selector");
+      bsel.block_name = bsel.name;
+      bsel.shape = BlockShape::kNarrowBar;
+      bsel.kind = BlockKind::kBusSelector;
+      bsel.left_pins = 1;
+      bsel.right_pins = 1;
+      bsel.width = 16.0;
+      bsel.height = 48.0;
+      const localroute::Id bsid =
+          canvas->AddBlockFromTemplate(bsel, QPointF(0.0, 0.0));
+      canvas->AddBusSelectorOutputPin(bsid, QStringLiteral("velocity"));
+      const std::size_t pins_after_add =
+          canvas->router_view().block(bsid).pins.size();
+      const CanvasBlockState* bs_vis = canvas->canvas_model().FindBlock(bsid);
+      require(pins_after_add == 3 && bs_vis && bs_vis->port_labels.size() == 1 &&
+                  bs_vis->port_labels[0].element_name == "velocity" &&
+                  canvas->Undo() &&
+                  canvas->router_view().block(bsid).pins.size() == 2 &&
+                  canvas->Redo() &&
+                  canvas->router_view().block(bsid).pins.size() == 3,
+              "AddBusSelectorOutputPin must append labeled output pin with Undo/Redo");
+    }
+
+    // 6) Palette drag-zoom onto target block frames the block.
+    {
+      canvas->LoadTopology(0);
+      const localroute::Id target_id =
+          canvas->AddBlockFromTemplate(basic, QPointF(600.0, -300.0));
+      canvas->ResetLocalView();
+      QMimeData zoom_mime;
+      zoom_mime.setData(QByteArrayLiteral("application/x-localroute-zoom-tool"),
+                        QByteArrayLiteral("zoom"));
+      const localroute::Rect tr = canvas->router_view().block(target_id).rect;
+      const QPointF tcenter((tr.l + tr.r) * 0.5, (tr.t + tr.b) * 0.5);
+      const bool drop_ok = canvas->StepSmokeDropMime(tcenter, &zoom_mime);
+      const QPointF framed_center = canvas->StepSmokeScreenToWorld(
+          QPointF(canvas->width() * 0.5, canvas->height() * 0.5));
+      require(
+          drop_ok &&
+              std::hypot(framed_center.x() - 600.0,
+                         framed_center.y() + 300.0) < 3.0 &&
+              canvas->zoom() > 1.5,
+          (std::string("Palette zoom drop on block failed: accepted=") +
+           std::to_string(drop_ok ? 1 : 0) +
+           " zoom=" + std::to_string(canvas->zoom()) +
+           " center=(" + std::to_string(framed_center.x()) + "," +
+           std::to_string(framed_center.y()) + ")")
+              .c_str());
+    }
+
+    // Stage 3 regressions:
+    // 1) Real ModelBrowserWidget distinct from LibraryWidget, ToggleModelBrowserRequested
+    //    toggles ModelBrowserDock, tree opens current/tab/window.
+    {
+      canvas->LoadTopology(0);
+      BlockTemplate sub_tmpl = basic;
+      sub_tmpl.name = QStringLiteral("Subsystem");
+      sub_tmpl.block_name = QStringLiteral("ControllerSub");
+      sub_tmpl.shape = BlockShape::kSubsystem;
+      sub_tmpl.kind = BlockKind::kSubsystem;
+      sub_tmpl.width = 120.0;
+      sub_tmpl.height = 72.0;
+      const localroute::Id sid =
+          canvas->AddBlockFromTemplate(sub_tmpl, QPointF(0.0, 0.0));
+      QApplication::processEvents();
+      require(win.model_browser() != nullptr &&
+                  win.model_browser_dock() != win.library_dock() &&
+                  win.model_browser()->tree_widget()->topLevelItemCount() == 1 &&
+                  win.model_browser()
+                          ->tree_widget()
+                          ->topLevelItem(0)
+                          ->childCount() >= 1,
+              "ModelBrowserWidget must stay distinct and list subsystem hierarchy");
+
+      const bool vis_before = win.model_browser_dock()->isVisible();
+      emit canvas->ToggleModelBrowserRequested();
+      QApplication::processEvents();
+      require(win.model_browser_dock()->isVisible() != vis_before,
+              "ToggleModelBrowserRequested must toggle model_browser_dock");
+      emit canvas->ToggleModelBrowserRequested();
+
+      const int tabs_before = win.tab_widget()->count();
+      emit win.model_browser()->NavigateRequested(sid, 0, Qt::ControlModifier);
+      QApplication::processEvents();
+      require(win.tab_widget()->count() == tabs_before + 1,
+              "Ctrl+Click in ModelBrowser must open subsystem in new tab");
+      win.tab_widget()->setCurrentIndex(0);
+      QApplication::processEvents();
+    }
+
+    // 2) Subsystem PortLabelMode + F2/Up/Down sequential port label edit + masked guard.
+    {
+      canvas->LoadTopology(0);
+      BlockTemplate sub_tmpl = basic;
+      sub_tmpl.name = QStringLiteral("Subsystem");
+      sub_tmpl.block_name = QStringLiteral("PortSub");
+      sub_tmpl.shape = BlockShape::kSubsystem;
+      sub_tmpl.kind = BlockKind::kSubsystem;
+      sub_tmpl.left_pins = 1;
+      sub_tmpl.right_pins = 1;
+      const localroute::Id sid =
+          canvas->AddBlockFromTemplate(sub_tmpl, QPointF(0.0, 0.0));
+      canvas->StepSmokeSelectBlocks({sid});
+      canvas->StepSmokeKeyPress(Qt::Key_F2);
+      require(canvas->has_inline_editor() && canvas->inline_line_edit() != nullptr,
+              "F2 on single subsystem must open port label inline editor");
+      canvas->inline_line_edit()->setText(QStringLiteral("cmd_in"));
+      QKeyEvent down_ev(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
+      QApplication::sendEvent(canvas->inline_line_edit(), &down_ev);
+      QApplication::processEvents();
+      require(canvas->has_inline_editor() && canvas->inline_line_edit() != nullptr,
+              "Down arrow must commit first port label and advance to next pin");
+      canvas->inline_line_edit()->setText(QStringLiteral("resp_out"));
+      QKeyEvent ret_ev(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+      QApplication::sendEvent(canvas->inline_line_edit(), &ret_ev);
+      QApplication::processEvents();
+      const CanvasBlockState* svis = canvas->canvas_model().FindBlock(sid);
+      require(svis && svis->port_labels.size() >= 2 &&
+                  svis->port_labels[0].element_name == "cmd_in" &&
+                  svis->port_labels[1].element_name == "resp_out",
+              "Sequential port label editing must persist both port labels");
+
+      // Masked subsystem blocks adding edge ports.
+      canvas->mutable_canvas_model().EnsureBlock(sid, "PortSub").has_mask = true;
+      const std::size_t pins_before = canvas->router_view().block(sid).pins.size();
+      const localroute::Rect sr = canvas->router_view().block(sid).rect;
+      canvas->StepSmokeMousePress(QPointF(sr.r, sr.t + 12.0), Qt::LeftButton,
+                                  Qt::AltModifier);
+      canvas->StepSmokeMouseRelease(QPointF(sr.r, sr.t + 12.0), Qt::LeftButton,
+                                    Qt::AltModifier);
+      require(canvas->router_view().block(sid).pins.size() == pins_before,
+              "Masked subsystem must guard against Alt edge port creation");
+    }
+
+    // 3) Marquee covering Area + inner Block + Delete removes BOTH in 1 Undo step.
+    {
+      canvas->LoadTopology(0);
+      canvas->StepSmokeMousePress(QPointF(-100.0, -80.0), Qt::LeftButton);
+      canvas->StepSmokeMouseMove(QPointF(100.0, 80.0));
+      canvas->StepSmokeMouseRelease(QPointF(100.0, 80.0), Qt::LeftButton);
+      canvas->StepSmokeActionBarCommand(
+          QStringLiteral("create_area_from_marquee"));
+      const localroute::Id inner_b =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      Q_UNUSED(inner_b);
+      require(canvas->StepSmokeAreaCount() == 1 && canvas->block_count() == 1,
+              "Setup Area + inner Block failed");
+
+      // Marquee encompassing both Area and inner Block.
+      canvas->StepSmokeMousePress(QPointF(-140.0, -120.0), Qt::LeftButton);
+      canvas->StepSmokeMouseMove(QPointF(140.0, 120.0));
+      canvas->StepSmokeMouseRelease(QPointF(140.0, 120.0), Qt::LeftButton);
+      canvas->StepSmokeKeyPress(Qt::Key_Delete);
+      require(canvas->block_count() == 0 && canvas->StepSmokeAreaCount() == 0,
+              "Marquee Delete covering Area + Block must delete both");
+      require(canvas->Undo() && canvas->block_count() == 1 &&
+                  canvas->StepSmokeAreaCount() == 1,
+              "Single Undo must restore both Block and Area");
+    }
+
+    // 4) Annotation connectors + Viewmarks Gallery dimming + Save/Load round-trip.
+    {
+      canvas->LoadTopology(0);
+      BlockTemplate sub_tmpl = basic;
+      sub_tmpl.name = QStringLiteral("Subsystem");
+      sub_tmpl.block_name = QStringLiteral("SavedSub");
+      sub_tmpl.shape = BlockShape::kSubsystem;
+      sub_tmpl.kind = BlockKind::kSubsystem;
+      const localroute::Id sid =
+          canvas->AddBlockFromTemplate(sub_tmpl, QPointF(120.0, 0.0));
+      const localroute::Id b1 =
+          canvas->AddBlockFromTemplate(basic, QPointF(-80.0, 0.0));
+      canvas->EnterSubsystem(sid);
+      (void)canvas->AddBlockFromTemplate(basic, QPointF(10.0, 10.0));
+      canvas->AddCurrentViewmark(true, QStringLiteral("SubView"));
+      canvas->NavigateToParent();
+
+      CanvasAnnotation note;
+      note.id = 900;
+      note.kind = CanvasAnnotationKind::kNote;
+      note.rect = {-120.0, -100.0, 0.0, -50.0};
+      note.text = "Check \\alpha";
+      note.tex_enabled = true;
+      canvas->mutable_canvas_model().annotations().push_back(note);
+      canvas->AddAnnotationConnector(900, b1, 0);
+      require(canvas->canvas_model().annotations().back().connectors.size() == 1,
+              "AddAnnotationConnector must attach connector to annotation");
+
+      QTemporaryDir save_dir;
+      require(save_dir.isValid(), "QTemporaryDir for Stage 3 save/load failed");
+      const QString proj_path =
+          save_dir.filePath(QStringLiteral("model_stage3.json"));
+      std::string err;
+      require(canvas->SaveProjectFile(proj_path, &err) &&
+                  canvas->LoadProjectFile(proj_path, &err) &&
+                  canvas->block_count() == 2 &&
+                  canvas->model_viewmarks().size() == 1 &&
+                  !canvas->model_viewmarks()[0].dimmed,
+              "SaveProjectFile -> LoadProjectFile must preserve multi-page project & viewmark");
+
+      // Deleting target subsystem must dim its Viewmark cleanly.
+      canvas->StepSmokeSelectBlocks({sid});
+      canvas->StepSmokeKeyPress(Qt::Key_Delete);
+      ViewmarksGalleryWidget* gallery = canvas->OpenViewmarksGallery();
+      QApplication::processEvents();
+      require(canvas->model_viewmarks().size() == 1 &&
+                  canvas->model_viewmarks()[0].dimmed &&
+                  gallery && gallery->model_list()->count() == 1 &&
+                  gallery->model_list()->item(0)->data(Qt::UserRole + 2).toBool(),
+              "Deleting referenced subsystem must mark its Viewmark dimmed in Gallery");
+      gallery->hide();
+    }
+
+    // Stage 4 regressions:
+    // 1) 14-state PortValue + 1s throttled refresh + click wire toggle +
+    //    PortValuePopover bus leaf filter writeback.
+    {
+      canvas->LoadTopology(0);
+      const localroute::Id a =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      const localroute::Id b =
+          canvas->AddBlockFromTemplate(basic, QPointF(240.0, 0.0));
+      const localroute::Id cid = canvas->AddWire(a, 200, b, 100);
+      canvas->ResetLocalView();
+      canvas->SetSimulationVisualPreviewEnabled(true);
+      auto& sig = canvas->mutable_canvas_model().EnsureSignal(cid);
+      sig.type = SignalType::kVirtualBus;
+      sig.bus_leaf_values = {{"pos", "1.5"}, {"vel", "2.8"}};
+      sig.simulation_value_visible = false;
+
+      // Click midpoint of wire toggles simulation_value_visible during sim preview.
+      const auto& pts = canvas->router_view().all_routes().at(cid).points;
+      require(pts.size() >= 2, "Stage 4 wire route must have >= 2 points");
+      const localroute::Point mid{
+          (pts.front().x + pts.back().x) * 0.5,
+          (pts.front().y + pts.back().y) * 0.5};
+      canvas->StepSmokeMousePress(QPointF(mid.x, mid.y), Qt::LeftButton);
+      canvas->StepSmokeMouseRelease(QPointF(mid.x, mid.y), Qt::LeftButton);
+      require(canvas->canvas_model().FindSignal(cid) != nullptr &&
+                  canvas->canvas_model().FindSignal(cid)->simulation_value_visible,
+              "Clicking wire in simulation preview must toggle Port Value visibility");
+
+      // Burst of live value updates coalesces into throttled timer tick.
+      auto ic = canvas->interaction_config();
+      ic.port_value_refresh_interval_ms = 60;
+      canvas->ApplyInteractionConfig(ic);
+      const int cnt0 = canvas->port_value_refresh_count();
+      canvas->SetSignalPortValue(cid, PortValueState::kInaccessible, "");
+      canvas->SetSignalPortValue(cid, PortValueState::kNotUsed, "");
+      canvas->SetSignalPortValue(cid, PortValueState::kAction, "");
+      require(canvas->port_value_refresh_count() == cnt0,
+              "Port value refresh burst must defer to throttle interval");
+      const auto deadline =
+          std::chrono::steady_clock::now() + std::chrono::milliseconds(600);
+      while (canvas->port_value_refresh_count() == cnt0 &&
+             std::chrono::steady_clock::now() < deadline) {
+        QApplication::processEvents();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+      require(canvas->port_value_refresh_count() == cnt0 + 1,
+              "Throttled port value burst must coalesce to single refresh");
+
+      // Paint + open PortValuePopover and toggle leaf filter checkbox.
+      QPixmap pm(canvas->size());
+      canvas->render(&pm);
+      const QPointF sp_mid(
+          mid.x * canvas->zoom() + canvas->pan_offset().x(),
+          mid.y * canvas->zoom() + canvas->pan_offset().y());
+      const QPoint badge_pos(static_cast<int>(sp_mid.x() + 18),
+                             static_cast<int>(sp_mid.y() + 14));
+      QMouseEvent press_badge(QEvent::MouseButtonPress, badge_pos,
+                              Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+      QApplication::sendEvent(canvas, &press_badge);
+      QMouseEvent rel_badge(QEvent::MouseButtonRelease, badge_pos,
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+      QApplication::sendEvent(canvas, &rel_badge);
+      QApplication::processEvents();
+      auto* pop = canvas->port_value_popover();
+      require(pop && pop->isVisible() && pop->list_widget()->count() == 2,
+              "Clicking bus Port Value badge must open checkable PortValuePopover");
+      pop->list_widget()->item(1)->setCheckState(Qt::Checked);
+      pop->only_selected_checkbox()->setChecked(true);
+      QApplication::processEvents();
+      const auto* updated_sig = canvas->canvas_model().FindSignal(cid);
+      require(updated_sig && updated_sig->show_only_selected_leaves &&
+                  updated_sig->selected_bus_leaves.count("vel") == 1 &&
+                  updated_sig->selected_bus_leaves.count("pos") == 0,
+              "PortValuePopover checkboxes must write filtered bus leaves to CanvasSignalState");
+      pop->hide();
+    }
+
+    // 2) Ctrl+J TimingLegendDialog preset switch, rate filtering & block focus.
+    {
+      canvas->LoadTopology(0);
+      const localroute::Id b_d1 =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      const localroute::Id b_d2 =
+          canvas->AddBlockFromTemplate(basic, QPointF(260.0, 0.0));
+      canvas->mutable_canvas_model().EnsureBlock(b_d1, "Fast").sample_time =
+          "D1";
+      canvas->mutable_canvas_model().EnsureBlock(b_d2, "Slow").sample_time =
+          "D2";
+      canvas->StepSmokeKeyPress(Qt::Key_J, Qt::ControlModifier);
+      QApplication::processEvents();
+      TimingLegendDialog* dlg = canvas->OpenTimingLegendDialog();
+      require(dlg && dlg->isVisible() && dlg->rate_list()->count() >= 13,
+              "Ctrl+J must open 13-slot TimingLegendDialog");
+      dlg->preset_combo()->setCurrentIndex(1);  // Color-Blind Accessible
+      QApplication::processEvents();
+      require(canvas->theme_config().sample_time_preset ==
+                  "color_blind_accessible",
+              "TimingLegendDialog preset selector must update ThemeConfig");
+      // Uncheck D2 and click D1 row to focus Fast block.
+      QListWidget* rl = dlg->rate_list();
+      for (int i = 0; i < rl->count(); ++i) {
+        if (rl->item(i)->data(Qt::UserRole).toString() == "D2") {
+          rl->item(i)->setCheckState(Qt::Unchecked);
+        }
+        if (rl->item(i)->data(Qt::UserRole).toString() == "D1") {
+          emit rl->itemClicked(rl->item(i));
+        }
+      }
+      QApplication::processEvents();
+      require(canvas->sample_time_filter().count("D2") == 0 &&
+                  canvas->selected_blocks().count(b_d1) == 1,
+              "TimingLegendDialog rate filter and click-to-focus failed");
+      dlg->hide();
+    }
+
+    // 3) Multi-domain physical block renders in both colored and off-mode shapes.
+    {
+      canvas->LoadTopology(0);
+      const localroute::Id p1 =
+          canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
+      auto& pvis = canvas->mutable_canvas_model().EnsureBlock(p1, "EM");
+      pvis.kind = BlockKind::kPhysicalComponent;
+      pvis.domain = PhysicalDomain::kElectrical;
+      pvis.secondary_domain = PhysicalDomain::kMechanical;
+      pvis.physical_signal_pins[200] = true;
+      canvas->SetCompilationVisualPreviewEnabled(true);
+      QPixmap pm(canvas->size());
+      canvas->SetPhysicalDomainsColorEnabled(true);
+      canvas->render(&pm);
+      canvas->SetPhysicalDomainsColorEnabled(false);
+      canvas->render(&pm);
+      canvas->SetCompilationVisualPreviewEnabled(false);
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase A regression suite:
+    // 1) LibraryWidget search filters categorized templates; visible docks exist
+    // 2) PropertyInspectorWidget 4-page context sync & live block/signal edit
+    // 3) Enriched LoadPresetModelingShowcase populates multi-area showcase
+    // -------------------------------------------------------------------------
+    {
+      if (!win.library_dock() || !win.model_browser_dock() ||
+          !win.property_inspector() || !win.library_widget()) {
+        throw std::runtime_error(
+            "MainWindow must expose library, model browser, and property inspector");
+      }
+      auto* lib = win.library_widget();
+      const int all_count = lib->VisibleTemplateCount();
+      if (all_count < 20) {
+        throw std::runtime_error(
+            "Categorized LibraryWidget must populate >= 20 built-in blocks");
+      }
+      lib->search_edit()->setText(QStringLiteral("Gain"));
+      QApplication::processEvents();
+      const int gain_count = lib->VisibleTemplateCount();
+      if (gain_count < 1 || gain_count >= all_count) {
+        throw std::runtime_error(
+            "LibraryWidget search filter must narrow visible block count");
+      }
+      lib->search_edit()->clear();
+      QApplication::processEvents();
+      if (lib->VisibleTemplateCount() != all_count) {
+        throw std::runtime_error(
+            "Clearing LibraryWidget search must restore all blocks");
+      }
+
+      // Context-sensitive PropertyInspectorWidget sync & live edits
+      canvas->LoadPresetModelingShowcase();
+      QApplication::processEvents();
+      if (canvas->block_count() < 13 || canvas->conn_count() < 10) {
+        throw std::runtime_error(
+            "Rich LoadPresetModelingShowcase must spawn full workbench model");
+      }
+      QPixmap showcase_pm(canvas->size());
+      canvas->render(&showcase_pm);
+
+      auto* insp = win.property_inspector();
+      canvas->ClearSelection();
+      QApplication::processEvents();
+      if (insp->stacked_widget()->currentIndex() != 0) {
+        throw std::runtime_error(
+            "Empty selection must show PropertyInspector Overview page (0)");
+      }
+
+      // Select first block in showcase and edit parameter
+      const auto& sh_blocks = canvas->canvas_model().blocks();
+      if (sh_blocks.empty()) {
+        throw std::runtime_error("Showcase must contain blocks");
+      }
+      const localroute::Id first_bid = sh_blocks.begin()->first;
+      canvas->StepSmokeSelectBlocks({first_bid});
+      QApplication::processEvents();
+      if (insp->stacked_widget()->currentIndex() != 1) {
+        throw std::runtime_error(
+            "Single block selection must switch PropertyInspector to page 1");
+      }
+      insp->block_param_edit()->setText(QStringLiteral("9.5"));
+      emit insp->block_param_edit()->editingFinished();
+      QApplication::processEvents();
+      if (canvas->canvas_model().FindBlock(first_bid)->main_parameter != "9.5") {
+        throw std::runtime_error(
+            "Editing PropertyInspector parameter must update CanvasBlockState");
+      }
+
+      // Select first signal connection and edit signal name
+      const auto& cs = canvas->canvas_model().signal_states();
+      if (!cs.empty()) {
+        const localroute::Id cid = cs.begin()->first;
+        canvas->ClearSelection();
+        canvas->StepSmokeSelectConns({cid});
+        QApplication::processEvents();
+        if (insp->stacked_widget()->currentIndex() != 2) {
+          throw std::runtime_error(
+              "Single signal selection must switch PropertyInspector to page 2");
+        }
+        insp->signal_name_edit()->setText(QStringLiteral("torque_cmd"));
+        emit insp->signal_name_edit()->editingFinished();
+        QApplication::processEvents();
+        if (canvas->canvas_model().FindSignal(cid)->name != "torque_cmd") {
+          throw std::runtime_error(
+              "Editing PropertyInspector signal name must update CanvasSignalState");
+        }
+      }
+      canvas->ClearSelection();
+      QApplication::processEvents();
+
+      // Phase C checks: HiDPI ModelBrowser icons, compact overlay non-overlap,
+      // smooth Fit animation vs instant snap.
+      auto* mb = win.model_browser();
+      if (!mb || !mb->tree_widget() || mb->tree_widget()->topLevelItemCount() < 1 ||
+          mb->tree_widget()->topLevelItem(0)->icon(0).isNull()) {
+        throw std::runtime_error(
+            "ModelBrowserWidget root item must have HiDPI block icon");
+      }
+
+      const QSize prev_sz = canvas->size();
+      canvas->resize(640, 480);
+      canvas->LayoutOverlayWidgetsForTest();
+      QApplication::processEvents();
+      if (canvas->hints_panel() && canvas->hints_panel()->isVisible() &&
+          canvas->perspectives_pill() && canvas->perspectives_pill()->isVisible()) {
+        if (canvas->hints_panel()->geometry().intersects(
+                canvas->perspectives_pill()->geometry())) {
+          throw std::runtime_error(
+              "HintsPanelWidget must not overlap perspectives pill on compact viewport");
+        }
+      }
+      if (canvas->hints_panel() && canvas->hints_panel()->isVisible() &&
+          canvas->editor_palette() && canvas->editor_palette()->isVisible()) {
+        if (canvas->hints_panel()->geometry().intersects(
+                canvas->editor_palette()->geometry())) {
+          throw std::runtime_error(
+              "HintsPanelWidget must not overlap EditorPaletteWidget on compact viewport");
+        }
+      }
+      canvas->resize(prev_sz);
+      canvas->LayoutOverlayWidgetsForTest();
+
+      canvas->SetFitAnimationMs(120);
+      canvas->SetZoom100Percent();
+      canvas->FitAll();
+      QApplication::processEvents();
+      canvas->SetFitAnimationMs(0);
+      canvas->FitAll();
+      QApplication::processEvents();
+      if (canvas->fit_animation_ms() != 0) {
+        throw std::runtime_error("Resetting fit_animation_ms to 0 must succeed");
+      }
+    }
+
+    // Startup 100% zoom + centered topology + unified empty-marquee action bar + vector icons
+    {
+      MainWindow startup_win(-3);
+      if (!capture_dir.isEmpty()) {
+        startup_win.resize(1280, 760);
+      }
+      startup_win.show();
+      QApplication::processEvents();
+      CanvasWidget* startup_canvas = startup_win.canvas_widget();
+      require(startup_canvas != nullptr, "Startup MainWindow must have CanvasWidget");
+      require(startup_win.property_inspector() &&
+                  startup_win.property_inspector()->isVisible() &&
+                  startup_canvas->width() >= 400,
+              "Inspector dock and canvas must both fit comfortably inside MainWindow");
+      require(std::abs(startup_canvas->zoom() - 1.0) < 1e-6,
+              ("Startup showcase zoom must default to 100% (1.0), got " +
+               std::to_string(startup_canvas->zoom()))
+                  .c_str());
+      const localroute::Rect wb = startup_canvas->StepSmokeWorldBounds();
+      const QPointF world_center((wb.l + wb.r) * 0.5, (wb.t + wb.b) * 0.5);
+      const QPointF screen_center(
+          world_center.x() * startup_canvas->zoom() + startup_canvas->pan_offset().x(),
+          world_center.y() * startup_canvas->zoom() + startup_canvas->pan_offset().y());
+      require(std::abs(screen_center.x() - startup_canvas->width() * 0.5) <= 4.0 &&
+                  std::abs(screen_center.y() - startup_canvas->height() * 0.5) <= 4.0,
+              "Startup showcase topology must be centered in the canvas viewport");
+      if (!capture_dir.isEmpty()) {
+        startup_win.grab().save(capture_dir + QStringLiteral("/startup.png"));
+      }
+
+      startup_canvas->LoadTopology(0);
+      startup_canvas->ResetLocalView();
+      QApplication::processEvents();
+      startup_canvas->StepSmokeMousePress(QPointF(-80.0, -60.0), Qt::LeftButton);
+      startup_canvas->StepSmokeMouseMove(QPointF(80.0, 60.0));
+      startup_canvas->StepSmokeMouseRelease(QPointF(80.0, 60.0), Qt::LeftButton);
+      QApplication::processEvents();
+      require(startup_canvas->action_bar() &&
+                  startup_canvas->action_bar()->isVisible() &&
+                  startup_canvas->action_bar()->width() >= 140 &&
+                  startup_canvas->rect().contains(
+                      startup_canvas->action_bar()->geometry()),
+              "Empty marquee FloatingActionBar must be visible, sized, and inside canvas");
+      if (!capture_dir.isEmpty()) {
+        startup_canvas->grab().save(
+            capture_dir + QStringLiteral("/empty_marquee.png"));
+      }
+      startup_canvas->StepSmokeMousePress(QPointF(-240.0, -200.0), Qt::LeftButton);
+      startup_canvas->StepSmokeMouseRelease(QPointF(-240.0, -200.0), Qt::LeftButton);
+      QApplication::processEvents();
+      require(!startup_canvas->action_bar()->isVisible(),
+              "Clicking empty canvas must dismiss empty marquee FloatingActionBar");
+
+      for (const canvas::ui::UiIcon icon : {
+               canvas::ui::UiIcon::kAppLogo,
+               canvas::ui::UiIcon::kOpen,
+               canvas::ui::UiIcon::kAutoRoute,
+               canvas::ui::UiIcon::kAutoArrange,
+               canvas::ui::UiIcon::kLock,
+               canvas::ui::UiIcon::kLockOpen,
+               canvas::ui::UiIcon::kToolPointer,
+               canvas::ui::UiIcon::kToolZoom,
+               canvas::ui::UiIcon::kActionArea,
+               canvas::ui::UiIcon::kActionSubsystem,
+               canvas::ui::UiIcon::kPillLibrary,
+           }) {
+        const QIcon qi = canvas::ui::MakeUiIcon(icon);
+        const QPixmap qpm = qi.pixmap(QSize(16, 16));
+        const double qdpr = std::max(1.0, qpm.devicePixelRatio());
+        require(qi.actualSize(QSize(16, 16)) == QSize(16, 16) &&
+                    !qpm.isNull() &&
+                    std::lround(qpm.width() / qdpr) == 16 &&
+                    std::lround(qpm.height() / qdpr) == 16,
+                "QIcon logical size must stay 16x16 under HiDPI without 2x blow-up");
+        const QPixmap pm1 = canvas::ui::RenderUiIconPixmap(icon, QSize(16, 16), 1.0);
+        const QPixmap pm2 = canvas::ui::RenderUiIconPixmap(icon, QSize(16, 16), 2.0);
+        require(!pm1.isNull() && pm1.width() == 16 && pm1.height() == 16 &&
+                    !pm2.isNull() && pm2.width() == 32 && pm2.height() == 32,
+                "Vector UiIcon engine must rasterize 1x and 2x HiDPI pixmaps");
+      }
+    }
+}
+
+}  // namespace ui_tests

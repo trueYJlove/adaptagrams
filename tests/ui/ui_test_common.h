@@ -1,0 +1,65 @@
+#pragma once
+
+#include <QApplication>
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QDir>
+#include <QDropEvent>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QFile>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMimeData>
+#include <QFont>
+#include <QPalette>
+#include <QPixmap>
+#include <QSaveFile>
+#include <QStyleFactory>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QToolBar>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "canvas/core/config_service.h"
+#include "canvas/render/block_symbol_painter.h"
+#include "canvas/render/render_passes.h"
+#include "canvas_render_helpers.h"
+#include "library_widget.h"
+#include "localroute/electrical_layout.h"
+#include "localroute/spatial_grid_index.h"
+#include "main_window.h"
+#include "property_inspector_widget.h"
+#include "theme_tokens.h"
+#include "ui_icons.h"
+
+namespace ui_tests {
+
+struct UiTestContext {
+  MainWindow& win;
+  CanvasWidget* canvas;
+  const BlockTemplate& basic;
+  const QString& capture_dir;
+};
+
+inline void require(bool condition, const char* message) {
+  if (!condition) {
+    throw std::runtime_error(message);
+  }
+}
+
+void RunUiTestsInteractions(const UiTestContext& ctx);
+void RunUiTestsLayoutAndPower(const UiTestContext& ctx);
+void RunUiTestsBatches12(const UiTestContext& ctx);
+void RunUiTestsBatch3(const UiTestContext& ctx);
+
+}  // namespace ui_tests

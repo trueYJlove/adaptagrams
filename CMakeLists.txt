@@ -248,7 +248,13 @@ if(LOCALROUTE_BUILD_TESTS)
     endif()
 
     if(TARGET canvas_widgets)
-        add_executable(test_canvas_ui tests/ui/ui_test_runner.cc)
+        add_executable(test_canvas_ui
+            tests/ui/ui_test_runner.cc
+            tests/ui/ui_test_interactions.cc
+            tests/ui/ui_test_layout_and_power.cc
+            tests/ui/ui_test_batches12.cc
+            tests/ui/ui_test_batch3.cc
+        )
         target_link_libraries(test_canvas_ui PRIVATE canvas_widgets)
         localroute_enable_warnings(test_canvas_ui)
         add_test(NAME qt.ui_interactions COMMAND test_canvas_ui)

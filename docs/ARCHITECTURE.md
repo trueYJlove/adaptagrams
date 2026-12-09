@@ -152,8 +152,14 @@ tests/
 ├── core/canvas_core_test.cc     # L1 canvas_core 无头单元测试（test_canvas_core）
 ├── visual/visual_golden_test.cc # L2 canvas_render 无 QWidget 像素级离屏黄金测试（test_visual_golden）
 ├── interaction/canvas_interaction_test.cc # L2 canvas_interaction 无 QWidget 12 工具端到端测试（test_canvas_interaction）
-├── ui/ui_test_runner.cc         # L3 UI 离屏交互回归测试（test_canvas_ui，含 HiDPI 对照）
-└── bench/canvas_bench_runner.cc # UI 10k 综合冒烟基准（bench_canvas_smoke）
+├── ui/
+│   ├── ui_test_common.h             # L3 UI 回归共享上下文、断言与分组入口声明
+│   ├── ui_test_runner.cc            # L3 UI 离屏交互回归主入口（test_canvas_ui，含 HiDPI 对照）
+│   ├── ui_test_interactions.cc      # 基础交互、Stage 0–4 与 Phase A 回归
+│   ├── ui_test_layout_and_power.cc  # Auto Arrange V3、Phase E1/E2 与 Phase S0/S1/S2 电力系统回归
+│   ├── ui_test_batches12.cc         # 子系统信号保留与 UI Batch 1 / Batch 2 回归
+│   └── ui_test_batch3.cc            # UI Batch 3 / Batch 4 与渲染裁剪/着色回归
+└── bench/canvas_bench_runner.cc     # UI 10k 综合冒烟基准（bench_canvas_smoke）
 ```
 
 ## 3. 核心算法与机制详解
