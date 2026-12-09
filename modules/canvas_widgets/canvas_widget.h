@@ -534,6 +534,9 @@ class CanvasWidget : public QWidget {
   void AddRouteCacheEntry(localroute::Id conn_id);
   void RemoveRouteCacheEntry(localroute::Id conn_id);
   void UpdateRouteCacheForIds(const std::vector<localroute::Id>& ids);
+  void InvalidateConnectionNetCache();
+  const std::unordered_map<localroute::Id, std::uint64_t>&
+  CachedConnectionNetIds() const;
   void UpdateRouteBoundsFromBlock(localroute::Id block_id);
   void RecordRouteSample(double ms);
   void UpdateViewportPriority();
@@ -836,6 +839,11 @@ class CanvasWidget : public QWidget {
   std::unordered_map<localroute::Id, std::vector<localroute::Id>>
       connected_pins_by_block_;
   std::array<std::size_t, 4> status_counts_{};
+
+  mutable std::unordered_map<localroute::Id, std::uint64_t> conn_net_ids_cache_;
+  mutable std::size_t conn_net_ids_conn_count_ = 0;
+  mutable std::size_t conn_net_ids_signal_count_ = 0;
+  mutable bool conn_net_ids_dirty_ = true;
 
   // Reusable per-frame render scratch buffers
   QVector<QLineF> render_valid_segs_;

@@ -204,10 +204,9 @@ bool CanvasWidget::AreHighlightedConnsSingleNet(
       any_physical = true;
     }
   }
-  std::unordered_map<localroute::Id, std::uint64_t> net_ids;
-  if (any_physical) {
-    net_ids = canvas::core::BuildConnectionNetIds(all_conns, &canvas_model_);
-  }
+  static const std::unordered_map<localroute::Id, std::uint64_t> kEmptyNetIds;
+  const auto& net_ids =
+      any_physical ? CachedConnectionNetIds() : kEmptyNetIds;
   auto net_of = [&](localroute::Id cid) -> std::uint64_t {
     if (any_physical) {
       const auto nit = net_ids.find(cid);

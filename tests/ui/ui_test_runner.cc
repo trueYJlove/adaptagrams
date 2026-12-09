@@ -8920,6 +8920,154 @@ int main(int argc, char* argv[]) {
           b3c->SetCompilationVisualPreviewEnabled(saved_comp_preview);
         }
       }
+
+      // Phase 2 Track A Batch 2:
+      // (a) Large topology (>256 wires) zoom & Space+drag pan spatial culling check.
+      {
+        b3c->SetRouteMode(CanvasWidget::RouteMode::kSync);
+        b3c->LoadTopology(0);
+        BlockTemplate multi_pin_tmpl;
+        multi_pin_tmpl.name = QStringLiteral("MultiPin");
+        multi_pin_tmpl.width = 60.0;
+        multi_pin_tmpl.height = 240.0;
+        multi_pin_tmpl.left_pins = 20;
+        multi_pin_tmpl.right_pins = 20;
+        for (int pair = 0; pair < 14; ++pair) {
+          const double y = static_cast<double>(pair) * 280.0;
+          const localroute::Id lhs =
+              b3c->AddBlockFromTemplate(multi_pin_tmpl, QPointF(0.0, y));
+          const localroute::Id rhs =
+              b3c->AddBlockFromTemplate(multi_pin_tmpl, QPointF(260.0, y));
+          for (int p = 0; p < 20; ++p) {
+            b3c->AddWire(lhs, static_cast<localroute::Id>(200 + p), rhs,
+                         static_cast<localroute::Id>(100 + p));
+          }
+        }
+        require(b3c->conn_count() == 280u,
+                "Track A Batch 2: Must construct 280 wires (>256 threshold)");
+        b3c->FitAll();
+        QApplication::processEvents();
+        b3c->StepSmokeSetZoomKeepingCenter(2.5);
+        QApplication::processEvents();
+        const QPointF p_center = b3c->StepSmokeScreenToWorld(
+            QPointF(b3c->width() * 0.5, b3c->height() * 0.5));
+        b3c->StepSmokeKeyPress(Qt::Key_Space);
+        b3c->StepSmokeMousePress(p_center, Qt::LeftButton);
+        b3c->StepSmokeMouseMove(QPointF(p_center.x() + 60.0, p_center.y() + 40.0));
+        b3c->StepSmokeMouseRelease(QPointF(p_center.x() + 60.0, p_center.y() + 40.0),
+                                   Qt::LeftButton);
+        b3c->StepSmokeKeyRelease(Qt::Key_Space);
+        QApplication::processEvents();
+        b3c->StepSmokeSetZoomKeepingCenter(0.5);
+        QApplication::processEvents();
+        b3c->StepSmokeSetZoomKeepingCenter(1.2);
+        QApplication::processEvents();
+        const QImage culled_img = b3c->grab().toImage();
+        int non_white_px = 0;
+        for (int y = 0; y < culled_img.height(); y += 8) {
+          for (int x = 0; x < culled_img.width(); x += 8) {
+            const QColor px = culled_img.pixelColor(x, y);
+            if (px.red() < 245 || px.green() < 245 || px.blue() < 245) {
+              ++non_white_px;
+            }
+          }
+        }
+        require(non_white_px >= 20,
+                "Track A Batch 2: >256-wire zoomed/panned viewport must still render visible blocks and wires");
+      }
+
+      // (b) Inspector signal-type toggle (kScalar <-> kPhysical) must immediately
+      //     invalidate CachedConnectionNetIds() and update wire coloring & solder joint.
+      {
+        b3c->LoadTopology(0);
+        b3c->SetModernThemeEnabled(false);
+        b3c->SetPhysicalDomainsColorEnabled(true);
+        const BlockTemplate pt_tmpl = [&]() {
+          BlockTemplate t;
+          t.name = QStringLiteral("ProbeBlock");
+          t.width = 60.0;
+          t.height = 40.0;
+          t.left_pins = 1;
+          t.right_pins = 1;
+          return t;
+        }();
+        const localroute::Id ps1 =
+            b3c->AddBlockFromTemplate(pt_tmpl, QPointF(-200.0, 0.0));
+        const localroute::Id ps2 =
+            b3c->AddBlockFromTemplate(pt_tmpl, QPointF(-200.0, 120.0));
+        const localroute::Id pd =
+            b3c->AddBlockFromTemplate(pt_tmpl, QPointF(160.0, 0.0));
+        const localroute::Id pw1 = b3c->AddWire(ps1, 200, pd, 100);
+        const localroute::Id pw2 = b3c->AddWire(ps2, 200, pd, 100);
+        require(pw1 != 0 && pw2 != 0,
+                "Track A Batch 2: Failed to create shared-target wires for live signal-type test");
+        b3c->ClearSelection();
+        b3c->ResetLocalView();
+        b3c->StepSmokeSetZoomKeepingCenter(1.0);
+        b3c->StepSmokeMouseMove(QPointF(0.0, -260.0));
+        QApplication::processEvents();
+
+        auto sample_mid_color = [&](localroute::Id cid) -> QColor {
+          const auto& pts = b3c->router_view().route(cid).points;
+          require(pts.size() >= 2, "Track A Batch 2: Wire must have >= 2 points");
+          const QPointF mid_w((pts[0].x + pts[1].x) * 0.5,
+                              (pts[0].y + pts[1].y) * 0.5);
+          const QImage img = b3c->grab().toImage();
+          const qreal dpr = img.devicePixelRatio();
+          const QPointF sp = b3c->StepSmokeWorldToScreen(mid_w);
+          const int cx = std::clamp(
+              static_cast<int>(std::lround(sp.x() * dpr)), 0, img.width() - 1);
+          const int cy = std::clamp(
+              static_cast<int>(std::lround(sp.y() * dpr)), 0, img.height() - 1);
+          QColor best = Qt::white;
+          int min_lum = 255 * 3;
+          for (int dy = -4; dy <= 4; ++dy) {
+            for (int dx = -4; dx <= 4; ++dx) {
+              const QColor c = img.pixelColor(
+                  std::clamp(cx + dx, 0, img.width() - 1),
+                  std::clamp(cy + dy, 0, img.height() - 1));
+              const int lum = c.red() + c.green() + c.blue();
+              if (lum < min_lum) {
+                min_lum = lum;
+                best = c;
+              }
+            }
+          }
+          return best;
+        };
+
+        // Initially scalar control wires: pure dark/black ink (blue - red near 0).
+        const QColor c_before = sample_mid_color(pw2);
+        require(c_before.red() < 40 && std::abs(c_before.blue() - c_before.red()) < 20,
+                "Track A Batch 2: Initial kScalar wire must render black");
+
+        // Switch both wires to kPhysical + kElectrical via inspector update path.
+        canvas::core::CanvasSignalState phys_st;
+        phys_st.type = canvas::core::SignalType::kPhysical;
+        phys_st.domain = canvas::core::PhysicalDomain::kElectrical;
+        b3c->UpdateSignalVisualFromInspector(pw1, phys_st);
+        b3c->UpdateSignalVisualFromInspector(pw2, phys_st);
+        QApplication::processEvents();
+        const QColor c_phys = sample_mid_color(pw2);
+        require(c_phys.blue() > c_phys.red() + 40,
+                "Track A Batch 2: Toggling to kPhysical/kElectrical must immediately recolor wire blue");
+        const auto joints = b3c->router_view().ComputeSolderJoints(
+            {pw1, pw2}, &b3c->router_view().equipotential_net_ids());
+        require(!joints.empty(),
+                "Track A Batch 2: Shared physical wires must synchronize router equipotential net and yield solder joint");
+
+        // Switch pw2 back to kScalar: wire must immediately revert to black.
+        canvas::core::CanvasSignalState ctrl_st;
+        ctrl_st.type = canvas::core::SignalType::kScalar;
+        ctrl_st.domain = canvas::core::PhysicalDomain::kNone;
+        b3c->UpdateSignalVisualFromInspector(pw2, ctrl_st);
+        QApplication::processEvents();
+        const QColor c_reverted = sample_mid_color(pw2);
+        require(c_reverted.red() < 40 &&
+                    std::abs(c_reverted.blue() - c_reverted.red()) < 20,
+                "Track A Batch 2: Reverting to kScalar must immediately restore black wire coloring");
+        b3c->SetPhysicalDomainsColorEnabled(false);
+      }
     }
 
     const std::string pass_msg =

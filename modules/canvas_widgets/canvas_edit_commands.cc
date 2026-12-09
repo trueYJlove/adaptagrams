@@ -1360,6 +1360,9 @@ void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
       for (const auto& v : visuals) {
         canvas_model_.EnsureSignal(v.first) = v.second;
       }
+      if (!visuals.empty()) {
+        InvalidateConnectionNetCache();
+      }
       RestoreRoutesBatch(is_redo ? cmd.after_routes : cmd.before_routes);
       break;
     }

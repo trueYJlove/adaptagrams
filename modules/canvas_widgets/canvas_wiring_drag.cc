@@ -1285,8 +1285,7 @@ std::vector<localroute::Id> CanvasWidget::CollectBranchSubtreeConns(
       (hit_sig && hit_sig->type == SignalType::kPhysical);
   std::vector<localroute::Id> candidates;
   if (is_physical_net) {
-    const auto net_ids =
-        canvas::core::BuildConnectionNetIds(all_conns, &canvas_model_);
+    const auto& net_ids = CachedConnectionNetIds();
     const auto nit = net_ids.find(hit_cid);
     if (nit != net_ids.end()) {
       for (const auto& kv : net_ids) {

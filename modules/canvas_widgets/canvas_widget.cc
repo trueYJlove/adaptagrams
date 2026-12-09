@@ -746,6 +746,7 @@ void CanvasWidget::RemoveBlockIncremental(localroute::Id bid) {
 }
 
 void CanvasWidget::SyncRouterEquipotentialNets() {
+  InvalidateConnectionNetCache();
   if (!sync_router_ && !async_router_) {
     return;
   }
@@ -760,8 +761,7 @@ void CanvasWidget::SyncRouterEquipotentialNets() {
   const auto& existing = ActiveView().equipotential_net_ids();
   std::unordered_map<localroute::Id, std::uint64_t> phys_nets;
   if (any_physical) {
-    const auto all_nets = canvas::core::BuildConnectionNetIds(
-        ActiveView().all_conns(), &canvas_model_);
+    const auto& all_nets = CachedConnectionNetIds();
     for (const auto& kv : all_nets) {
       const CanvasSignalState* sig = canvas_model_.FindSignal(kv.first);
       if (sig && sig->type == SignalType::kPhysical) {

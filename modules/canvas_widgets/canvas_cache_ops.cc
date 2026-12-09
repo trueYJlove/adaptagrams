@@ -330,6 +330,7 @@ void CanvasWidget::RemovePinConnectionRef(localroute::Id block_id,
 }
 
 void CanvasWidget::AddRouteCacheEntry(localroute::Id conn_id) {
+  InvalidateConnectionNetCache();
   if (route_cache_index_.count(conn_id)) {
     UpdateRouteCacheForIds({conn_id});
     return;
@@ -354,6 +355,7 @@ void CanvasWidget::AddRouteCacheEntry(localroute::Id conn_id) {
 }
 
 void CanvasWidget::RemoveRouteCacheEntry(localroute::Id conn_id) {
+  InvalidateConnectionNetCache();
   const auto it = route_cache_index_.find(conn_id);
   if (it == route_cache_index_.end()) return;
   const std::size_t idx = it->second;
@@ -371,7 +373,29 @@ void CanvasWidget::RemoveRouteCacheEntry(localroute::Id conn_id) {
   route_cache_index_.erase(it);
 }
 
+void CanvasWidget::InvalidateConnectionNetCache() {
+  conn_net_ids_dirty_ = true;
+}
+
+const std::unordered_map<localroute::Id, std::uint64_t>&
+CanvasWidget::CachedConnectionNetIds() const {
+  const auto& all_conns = ActiveView().all_conns();
+  const std::size_t conn_count = all_conns.size();
+  const std::size_t signal_count = canvas_model_.signal_states().size();
+  if (conn_net_ids_dirty_ ||
+      conn_count != conn_net_ids_conn_count_ ||
+      signal_count != conn_net_ids_signal_count_) {
+    conn_net_ids_cache_ =
+        canvas::core::BuildConnectionNetIds(all_conns, &canvas_model_);
+    conn_net_ids_conn_count_ = conn_count;
+    conn_net_ids_signal_count_ = signal_count;
+    conn_net_ids_dirty_ = false;
+  }
+  return conn_net_ids_cache_;
+}
+
 void CanvasWidget::RebuildRouteCache() {
+  InvalidateConnectionNetCache();
   const auto& view = ActiveView();
   const auto& conns = view.all_conns();
   const auto& routes = view.all_routes();

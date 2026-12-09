@@ -699,8 +699,8 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
         };
         std::vector<RbArrow> rb_arrows;
 
-        const std::unordered_map<localroute::Id, std::uint64_t> conn_net_ids =
-            canvas::core::BuildConnectionNetIds(all_conns, &canvas_model_);
+        const std::unordered_map<localroute::Id, std::uint64_t>& conn_net_ids =
+            CachedConnectionNetIds();
         std::vector<localroute::Id> rb_routed_cids;
         rb_routed_cids.reserve(highlighted_conns_.size());
         for (localroute::Id cid : highlighted_conns_) {

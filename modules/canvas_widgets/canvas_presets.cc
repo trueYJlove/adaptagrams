@@ -1900,6 +1900,7 @@ void CanvasWidget::SetModernThemeEnabled(bool enabled) {
 }
 
 void CanvasWidget::InvalidateOffscreenCaches() {
+  InvalidateConnectionNetCache();
   ++content_preview_version_;
   content_preview_cache_.clear();
   minimap_cache_ = QImage();

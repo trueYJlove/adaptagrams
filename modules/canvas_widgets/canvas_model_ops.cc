@@ -299,6 +299,7 @@ void CanvasWidget::UpdateSignalVisualFromInspector(
   if (!ActiveView().all_conns().count(conn_id)) return;
   CanvasSignalState& cur = canvas_model_.EnsureSignal(conn_id);
   cur = updated;
+  SyncRouterEquipotentialNets();
   SyncActionBarOverlay();
   update();
   emit StatusChanged();

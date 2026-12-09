@@ -103,11 +103,12 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
   std::vector<localroute::Id> top_highlight;
   top_highlight.reserve(highlighted_conns_.size());
 
-  std::unordered_map<localroute::Id, std::uint64_t> conn_net_ids;
-  if (!st->low_detail &&
-      (st->draw_crossings || st->draw_solder || !highlighted_conns_.empty())) {
-    conn_net_ids = canvas::core::BuildConnectionNetIds(all_conns, &canvas_model_);
-  }
+  static const std::unordered_map<localroute::Id, std::uint64_t> kEmptyNetIds;
+  const bool need_net_ids =
+      !st->low_detail &&
+      (st->draw_crossings || st->draw_solder || !highlighted_conns_.empty());
+  const std::unordered_map<localroute::Id, std::uint64_t>& conn_net_ids =
+      need_net_ids ? CachedConnectionNetIds() : kEmptyNetIds;
   auto net_key_of = [&](const localroute::Conn& c) -> std::uint64_t {
     const auto nit = conn_net_ids.find(c.id);
     if (nit != conn_net_ids.end()) return nit->second;
@@ -489,7 +490,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     }
   };
 
-  if (route_cache_.size() > 1024 && zoom_ >= 0.20) {
+  if (route_cache_.size() > 256 && zoom_ >= 0.20) {
     const std::vector<localroute::Id> spatial_cids = route_spatial_index_.Query(vp);
     for (localroute::Id cid : spatial_cids) {
       if (highlighted_conns_.count(cid)) continue;
