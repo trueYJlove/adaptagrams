@@ -71,7 +71,13 @@ endif()
 
 if(LOCALROUTE_BUILD_TESTS)
     enable_testing()
-    add_executable(test_unit tests/local_router_test.cc)
+    add_executable(test_unit
+        tests/local_router_test.cc
+        tests/local_router_routing_test.cc
+        tests/local_router_layered_test.cc
+        tests/local_router_electrical_test.cc
+        tests/local_router_busbar_test.cc
+    )
     target_link_libraries(test_unit PRIVATE local_router)
     localroute_enable_warnings(test_unit)
     foreach(t

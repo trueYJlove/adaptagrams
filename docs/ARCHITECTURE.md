@@ -141,7 +141,12 @@ apps/canvas_app/
 └── main.cc                      # 商业化块图工作台唯一桌面主入口（canvas_app，支持 --hidpi=on|off、--config-dir、--scale）
 
 tests/
-├── local_router_test.cc         # L0 路由与排版引擎 112 项单元测试（test_unit）
+├── local_router_test_helpers.h  # L0 单元测试共享 CHECK 宏、辅助函数与 Test*() 前置声明
+├── local_router_test.cc         # L0 路由与排版引擎 129 项单元测试调度入口（test_unit）
+├── local_router_routing_test.cc # 核心布线、空间网格、通道分轨、拖线与异步并发测试（57 项）
+├── local_router_layered_test.cc # 分层自动排版 V3、走廊布线、Simplex 与嵌套区域测试（26 项）
+├── local_router_electrical_test.cc # 电气/混合排版、等势网与多物理域测试（32 项）
+├── local_router_busbar_test.cc  # 母线单线图 Mode 1/2/3、32 间隔变电站与省级电网测试（14 项）
 ├── bench_large_scale.cc         # L0 10k 节点路由与 3k/5k 省网 SLD 排版性能基准（bench_large_scale）
 ├── core/canvas_core_test.cc     # L1 canvas_core 无头单元测试（test_canvas_core）
 ├── visual/visual_golden_test.cc # L2 canvas_render 无 QWidget 像素级离屏黄金测试（test_visual_golden）
