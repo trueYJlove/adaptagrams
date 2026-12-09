@@ -5,6 +5,7 @@
 #include <QComboBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSpinBox>
@@ -66,7 +67,7 @@ class PropertyInspectorWidget final : public QWidget {
                           const QString& empty_label);
   void UpdateParamEvalBadge(const QString& text);
 
-  CanvasWidget* canvas_ = nullptr;
+  QPointer<CanvasWidget> canvas_;
   bool syncing_ = false;
   localroute::Id current_block_id_ = 0;
   localroute::Id current_conn_id_ = 0;

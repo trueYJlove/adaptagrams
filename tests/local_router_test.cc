@@ -2702,14 +2702,14 @@ void TestAsyncRemovePinAndException() {
         ar.Poll();
       } catch (const std::runtime_error& e) {
         CHECK(std::string(e.what()) == "simulated solver boom");
-        CHECK(ar.NeedsPoll());
+        CHECK(!ar.NeedsPoll());
         caught = true;
         break;
       }
       std::this_thread::sleep_for(1ms);
     }
     CHECK(caught);
-    CHECK(ar.NeedsPoll());
+    CHECK(!ar.NeedsPoll());
   }
 }
 
@@ -13735,6 +13735,63 @@ void TestExportRegionToSvgDeterministicOrder() {
   CHECK(p10 < p20 && p20 < p30);
 }
 
+
+void TestAsyncWorkerExceptionConsumedAndRecovers() {
+  struct FlakySolver final : public LocalRouteSolver {
+    const char* name() const override { return "flaky"; }
+    std::vector<Point> Solve(const Request& r) const override {
+      if (calls_.fetch_add(1) == 0) {
+        throw std::runtime_error("transient solver failure");
+      }
+      return inner_->Solve(r);
+    }
+    mutable std::atomic<int> calls_{0};
+    std::shared_ptr<const LocalRouteSolver> inner_ =
+        LazyHananAStarSolver();
+  };
+
+  Config cfg;
+  cfg.fast_paths = false;
+  auto solver = std::make_shared<FlakySolver>();
+  LocalOrthogonalRouter base(cfg, solver);
+  base.AddBlock({1, {0.0, 0.0, 40.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
+  base.AddBlock({2, {200.0, 0.0, 240.0, 40.0}, {{1, 0.0, 0.5, kLeft}}});
+  base.AddConnector({10, 1, 1, 2, 1});
+  AsyncLocalRouter router(std::move(base));
+
+  // Trigger a wave that throws once inside the worker.
+  router.Move({{2, {220.0, 0.0, 260.0, 40.0}}});
+  bool caught = false;
+  const auto deadline1 =
+      std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (std::chrono::steady_clock::now() < deadline1) {
+    try {
+      router.Poll(64);
+    } catch (const std::runtime_error& e) {
+      CHECK(std::string(e.what()) == "transient solver failure");
+      caught = true;
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  CHECK(caught);
+
+  // Exception must be consumed on first Poll: second Poll must not rethrow.
+  router.Poll(64);
+  CHECK(!router.NeedsPoll());
+
+  // Worker must still be alive and handle a subsequent Move cleanly.
+  router.Move({{2, {240.0, 0.0, 280.0, 40.0}}});
+  const auto deadline2 =
+      std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (router.NeedsPoll() && std::chrono::steady_clock::now() < deadline2) {
+    router.Poll(64);
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  CHECK(!router.NeedsPoll());
+  CHECK(router.view().route(10).status == Status::kValid);
+}
+
 }  // namespace localroute
 
 int main(int argc, char** argv) {
@@ -13973,6 +14030,8 @@ int main(int argc, char** argv) {
        localroute::TestAutoRouteConnectorsSnapshotConsistencyAcrossThreshold},
       {"ExportRegionToSvgDeterministicOrder",
        localroute::TestExportRegionToSvgDeterministicOrder},
+      {"AsyncWorkerExceptionConsumedAndRecovers",
+       localroute::TestAsyncWorkerExceptionConsumedAndRecovers},
   };
   try {
     for (const auto& t : kCases) {

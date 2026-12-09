@@ -483,8 +483,18 @@ void CanvasWidget::ClearTransientInteractionState() {
 }
 
 const localroute::LocalOrthogonalRouter& CanvasWidget::ActiveView() const {
-  return (mode_ == RouteMode::kAsync && async_router_) ? async_router_->view()
-                                                       : *sync_router_;
+  if (mode_ == RouteMode::kAsync && async_router_) {
+    return async_router_->view();
+  }
+  if (sync_router_) {
+    return *sync_router_;
+  }
+  if (async_router_) {
+    return async_router_->view();
+  }
+  static const localroute::LocalOrthogonalRouter kEmptyView{
+      localroute::Config{}};
+  return kEmptyView;
 }
 
 void CanvasWidget::RefreshWorldBounds() {

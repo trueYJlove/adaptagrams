@@ -228,6 +228,7 @@ tests/
 * **严格 FIFO 增量拓扑与拖动合并（`pending_ops_`）**：高频拖动调用 `Move()` 时，同模块位移合并覆盖到 `edits_`；当调用 `AddBlock`、`RemoveBlock`、`AddConnector`、`RemoveConnector`、`UpdateBlockPins`、`RestoreRoute`、`MoveRouteSegment` 或 `AutoRouteConnectors` 时，先经 `FlushCoalescedEditsLocked()` 将此前合并的 `edits_` 刷入有序队列 `pending_ops_` 末尾，再入队本次操作并递增 `generation_` 丢弃过期后台结果，确保双副本重放严格保序、零悬空 ID 竞态。
 * **过期 `ready_` 回滚防污染与统一轮询判据（`NeedsPoll()`）**：后台工作线程在每批次开始计算前记录受影响连线当时的旧路径快照（`prior_routes`，新加连线对应 `Route{}`）；若计算完成后发生换代或有已入 `ready_` 却尚未被主线程 `Poll()` 消费的旧代结果（以及 `discarded_ids`），在重放新 `ops` 前将这些未消费/被丢弃路线全部回滚为 `prior_routes`，杜绝从 Worker `snapshot` 泄漏任何 UI 从未接受的降级/过期形状（保护最新已接受的 `user_modified` 手调路线）。外部 GUI 定时器与等待循环统一以 `NeedsPoll()`（同时覆盖 `failure_`、`pending_`、`ready_`、`ready_generation_ != generation_`、`pending_ops_`、`edits_` 及开启分轨时的 `dirty_for_nudge_` / `dirty_priority_for_nudge_`）作为启停判据，避免 `Poll()` 返回 `0` 条新路线但触发尾部分轨时漏停、漏刷缓存或遗漏异常重抛。
 * **消除无意义换代与残留集合**：无 `settle_nudge` 且无需要补交的状态时 `Settle()` 不触发冗余 `Refresh()`；`Prioritize(viewport, selection)` 在切换视口时与新列表求交清理旧 `dirty_priority_for_nudge_`，且仅当在途待算连线优先级实际改变时重排；关闭 `enable_channel_nudging` 时跳过记录 `dirty_*_for_nudge_`；`StartAll()` 清空残留的 `nudged_` 与分轨脏集；`Poll()` 合并局部优先分轨与收口分轨改动回写的 `updated_ids` 并按首次出现顺序去重。
+* **单波次异常隔离消费与工作线程自愈**：`Run()` 内单波次求解包裹在独立 `try/catch` 中，捕获异常后记录 `failure_` 并仅清空当前失败波次（`pending_` / `ready_` / `nudged_` / `full_wave_pending_`）而保持 Worker 线程存活继续等待后续波次；Owner 侧 `Poll()` 通过 `std::exchange(failure_, nullptr)` 一次性消费异常并清空 `dirty_for_nudge_` / `dirty_priority_for_nudge_`，重抛后 `NeedsPoll()` 即恢复为 `false`，会话可继续处理后续编辑。
 
 ### 3.6 局部焊点检测、无损端口更新与手动调线
 

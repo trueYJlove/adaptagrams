@@ -634,7 +634,10 @@ std::size_t AsyncLocalRouter::Poll(std::size_t max_results,
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (failure_) {
-      std::rethrow_exception(failure_);
+      std::exception_ptr ex = std::exchange(failure_, nullptr);
+      dirty_for_nudge_.clear();
+      dirty_priority_for_nudge_.clear();
+      std::rethrow_exception(ex);
     }
     if (ready_generation_ != generation_) {
       return 0;
@@ -821,6 +824,7 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
         ready_.clear();
         ready_generation_ = version;
       }
+      try {
       for (Id id : revert_ids) {
         const auto pit = prior_routes.find(id);
         if (pit != prior_routes.end() && snapshot.conns_.count(id)) {
@@ -922,6 +926,16 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
           ready_.emplace_back(id, std::move(route));
         } else {
           discarded_ids.insert(id);
+        }
+      }
+      } catch (...) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        failure_ = std::current_exception();
+        if (version == generation_) {
+          pending_.clear();
+          ready_.clear();
+          nudged_.clear();
+          full_wave_pending_ = false;
         }
       }
     }

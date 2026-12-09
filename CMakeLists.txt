@@ -185,6 +185,7 @@ if(LOCALROUTE_BUILD_TESTS)
         SpatialGridUpdateOverflowBucket
         AutoRouteConnectorsSnapshotConsistencyAcrossThreshold
         ExportRegionToSvgDeterministicOrder
+        AsyncWorkerExceptionConsumedAndRecovers
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

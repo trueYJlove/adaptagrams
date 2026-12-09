@@ -355,85 +355,95 @@ MainWindow::MainWindow(int initial_scale,
           &MainWindow::OnOpenProjectClicked);
   connect(save_btn, &QToolButton::clicked, this,
           &MainWindow::OnSaveProjectClicked);
-  connect(undo_btn_, &QToolButton::clicked, this,
-          [this]() { active_canvas()->Undo(); });
-  connect(redo_btn_, &QToolButton::clicked, this,
-          [this]() { active_canvas()->Redo(); });
-  connect(fit_btn, &QToolButton::clicked, this,
-          [this]() { active_canvas()->FitAll(); });
-  connect(reset_btn, &QToolButton::clicked, this,
-          [this]() { active_canvas()->SetZoom100Percent(); });
-  connect(route_all_btn, &QToolButton::clicked, this,
-          [this]() { active_canvas()->RouteAll(); });
-  connect(arrange_btn, &QToolButton::clicked, this,
-          [this]() { active_canvas()->ArrangeSystemAutomatically(); });
-  connect(auto_route_btn_, &QToolButton::clicked, this,
-          [this]() { active_canvas()->AutoRouteSelection(); });
-  connect(timing_btn, &QToolButton::clicked, this,
-          [this]() { active_canvas()->OpenTimingLegendDialog(); });
-  connect(act_timing_legend, &QAction::triggered, this,
-          [this]() { active_canvas()->OpenTimingLegendDialog(); });
+  connect(undo_btn_, &QToolButton::clicked, this, [this]() {
+    if (auto* c = active_canvas()) c->Undo();
+  });
+  connect(redo_btn_, &QToolButton::clicked, this, [this]() {
+    if (auto* c = active_canvas()) c->Redo();
+  });
+  connect(fit_btn, &QToolButton::clicked, this, [this]() {
+    if (auto* c = active_canvas()) c->FitAll();
+  });
+  connect(reset_btn, &QToolButton::clicked, this, [this]() {
+    if (auto* c = active_canvas()) c->SetZoom100Percent();
+  });
+  connect(route_all_btn, &QToolButton::clicked, this, [this]() {
+    if (auto* c = active_canvas()) c->RouteAll();
+  });
+  connect(arrange_btn, &QToolButton::clicked, this, [this]() {
+    if (auto* c = active_canvas()) c->ArrangeSystemAutomatically();
+  });
+  connect(auto_route_btn_, &QToolButton::clicked, this, [this]() {
+    if (auto* c = active_canvas()) c->AutoRouteSelection();
+  });
+  connect(timing_btn, &QToolButton::clicked, this, [this]() {
+    if (auto* c = active_canvas()) c->OpenTimingLegendDialog();
+  });
+  connect(act_timing_legend, &QAction::triggered, this, [this]() {
+    if (auto* c = active_canvas()) c->OpenTimingLegendDialog();
+  });
 
   connect(compile_btn, &QToolButton::toggled, act_compile_, &QAction::setChecked);
   connect(act_compile_, &QAction::toggled, compile_btn, &QToolButton::setChecked);
   connect(act_compile_, &QAction::toggled, this, [this](bool on) {
-    active_canvas()->SetCompilationVisualPreviewEnabled(on);
+    if (auto* c = active_canvas()) c->SetCompilationVisualPreviewEnabled(on);
   });
   connect(sim_btn, &QToolButton::toggled, act_sim_, &QAction::setChecked);
   connect(act_sim_, &QAction::toggled, sim_btn, &QToolButton::setChecked);
   connect(act_sim_, &QAction::toggled, this, [this](bool on) {
-    active_canvas()->SetSimulationVisualPreviewEnabled(on);
+    if (auto* c = active_canvas()) c->SetSimulationVisualPreviewEnabled(on);
   });
 
   connect(act_wide_, &QAction::toggled, this, [this](bool on) {
-    active_canvas()->SetWideLinesPreviewEnabled(on);
+    if (auto* c = active_canvas()) c->SetWideLinesPreviewEnabled(on);
   });
   connect(act_domains_, &QAction::toggled, this, [this](bool on) {
-    active_canvas()->SetPhysicalDomainsColorEnabled(on);
+    if (auto* c = active_canvas()) c->SetPhysicalDomainsColorEnabled(on);
   });
   connect(act_sample_txt_, &QAction::toggled, this, [this](bool on) {
-    active_canvas()->SetSampleTimeTextPreviewEnabled(on);
+    if (auto* c = active_canvas()) c->SetSampleTimeTextPreviewEnabled(on);
   });
   connect(act_log_tp_, &QAction::toggled, this, [this](bool on) {
-    active_canvas()->SetLogAndTestpointOverlayEnabled(on);
+    if (auto* c = active_canvas()) c->SetLogAndTestpointOverlayEnabled(on);
   });
   connect(act_edit_diag_, &QAction::toggled, this, [this](bool on) {
-    active_canvas()->SetEditTimeDiagnosticsEnabled(on);
+    if (auto* c = active_canvas()) c->SetEditTimeDiagnosticsEnabled(on);
   });
   connect(act_sig_dims_, &QAction::toggled, this, [this](bool on) {
-    active_canvas()->SetShowSignalDimensions(on);
+    if (auto* c = active_canvas()) c->SetShowSignalDimensions(on);
     SyncInspectorFromSelection();
   });
   connect(act_hide_auto_names_, &QAction::toggled, this, [this](bool on) {
-    active_canvas()->SetHideAutomaticBlockNames(on);
+    if (auto* c = active_canvas()) c->SetHideAutomaticBlockNames(on);
     SyncInspectorFromSelection();
   });
   connect(act_canvas_lock_, &QAction::toggled, this, [this](bool locked) {
-    active_canvas()->SetCanvasLocked(locked);
+    if (auto* c = active_canvas()) c->SetCanvasLocked(locked);
     SyncCanvasLockAction(locked, true);
     SyncInspectorFromSelection();
   });
   connect(act_marquee_, &QAction::toggled, this, [this](bool on) {
-    active_canvas()->SetMarqueeSelectionPolicy(
-        on ? MarqueeSelectionPolicy::kContainment
-           : MarqueeSelectionPolicy::kIntersection);
+    if (auto* c = active_canvas()) {
+      c->SetMarqueeSelectionPolicy(on ? MarqueeSelectionPolicy::kContainment
+                                      : MarqueeSelectionPolicy::kIntersection);
+    }
   });
   connect(act_nudging_, &QAction::toggled, this, [this](bool on) {
-    active_canvas()->SetEnableChannelNudging(on);
+    if (auto* c = active_canvas()) c->SetEnableChannelNudging(on);
     SyncInspectorFromSelection();
   });
   connect(act_fallback_, &QAction::toggled, this, [this](bool on) {
-    active_canvas()->SetHighlightFallback(on);
+    if (auto* c = active_canvas()) c->SetHighlightFallback(on);
   });
   connect(act_wheel_zoom_, &QAction::toggled, this, [this](bool on) {
-    active_canvas()->SetScrollWheelControlsZoom(on);
+    if (auto* c = active_canvas()) c->SetScrollWheelControlsZoom(on);
   });
   connect(act_modern_theme_, &QAction::toggled, this, [this](bool on) {
-    active_canvas()->SetModernThemeEnabled(on);
+    if (auto* c = active_canvas()) c->SetModernThemeEnabled(on);
     SyncInspectorFromSelection();
   });
   connect(act_hud_, &QAction::toggled, this, [this](bool on) {
-    active_canvas()->SetHudVisible(on);
+    if (auto* c = active_canvas()) c->SetHudVisible(on);
   });
   connect(export_svg_btn, &QToolButton::clicked, this,
           &MainWindow::OnExportSvgClicked);
@@ -588,7 +598,7 @@ void MainWindow::RebuildBreadcrumbBar() {
     }
     btn->adjustSize();
     connect(btn, &QPushButton::clicked, this, [this, i]() {
-      active_canvas()->NavigateToPageIndex(i);
+      if (auto* c = active_canvas()) c->NavigateToPageIndex(i);
     });
     breadcrumb_layout_->addWidget(btn);
   }
@@ -603,10 +613,11 @@ void MainWindow::OnOpenSubsystemInNewTab(localroute::Id block_id) {
       return;
     }
   }
+  CanvasWidget* cur = active_canvas();
+  if (!cur) return;
   CanvasModel child_model;
   QString name;
-  auto router =
-      active_canvas()->CloneSubsystemPage(block_id, &child_model, &name);
+  auto router = cur->CloneSubsystemPage(block_id, &child_model, &name);
   if (!router) return;
   auto* tab_canvas = new CanvasWidget(tabs_);
   tab_canvas->BindConfigService(config_service_);
@@ -624,10 +635,11 @@ void MainWindow::OnOpenSubsystemInNewWindow(localroute::Id block_id) {
       return;
     }
   }
+  CanvasWidget* cur = active_canvas();
+  if (!cur) return;
   CanvasModel child_model;
   QString name;
-  auto router =
-      active_canvas()->CloneSubsystemPage(block_id, &child_model, &name);
+  auto router = cur->CloneSubsystemPage(block_id, &child_model, &name);
   if (!router) return;
   auto* win = new MainWindow(0, config_service_);
   win->setAttribute(Qt::WA_DeleteOnClose);
@@ -638,21 +650,22 @@ void MainWindow::OnOpenSubsystemInNewWindow(localroute::Id block_id) {
 }
 
 void MainWindow::OnScaleChanged(int index) {
-  if (!scale_combo_ || index < 0) return;
+  CanvasWidget* c = active_canvas();
+  if (!c || !scale_combo_ || index < 0) return;
   const int val = scale_combo_->itemData(index).toInt();
-  if (val == -1) active_canvas()->LoadPresetParallelBundle();
-  else if (val == -2) active_canvas()->LoadPresetCascade();
-  else if (val == -3) active_canvas()->LoadPresetModelingShowcase();
-  else if (val == -4) active_canvas()->LoadPresetBoostConverter();
-  else if (val == -5) active_canvas()->LoadPresetBoostClosedLoop();
-  else if (val == -6) active_canvas()->LoadPresetThreePhaseAndIsolation();
-  else if (val == -7) active_canvas()->LoadPresetIeee9BusWithFault();
-  else if (val == -8) active_canvas()->LoadPresetSubstation32Bay();
-  else if (val == -9) active_canvas()->LoadPresetDoubleBusbarWithCoupler();
-  else if (val == -10) active_canvas()->LoadPresetPowerGridHybridControl();
-  else if (val == -11) active_canvas()->LoadPresetProvincialGrid3000();
-  else if (val == -12) active_canvas()->LoadPresetRealProvincialGrid1338();
-  else active_canvas()->LoadTopology(static_cast<unsigned>(val));
+  if (val == -1) c->LoadPresetParallelBundle();
+  else if (val == -2) c->LoadPresetCascade();
+  else if (val == -3) c->LoadPresetModelingShowcase();
+  else if (val == -4) c->LoadPresetBoostConverter();
+  else if (val == -5) c->LoadPresetBoostClosedLoop();
+  else if (val == -6) c->LoadPresetThreePhaseAndIsolation();
+  else if (val == -7) c->LoadPresetIeee9BusWithFault();
+  else if (val == -8) c->LoadPresetSubstation32Bay();
+  else if (val == -9) c->LoadPresetDoubleBusbarWithCoupler();
+  else if (val == -10) c->LoadPresetPowerGridHybridControl();
+  else if (val == -11) c->LoadPresetProvincialGrid3000();
+  else if (val == -12) c->LoadPresetRealProvincialGrid1338();
+  else c->LoadTopology(static_cast<unsigned>(val));
   current_project_path_.clear();
   SyncToolbarFromActiveCanvas();
   SyncInspectorFromSelection();
@@ -660,10 +673,12 @@ void MainWindow::OnScaleChanged(int index) {
 }
 
 void MainWindow::OnClearCanvas() {
+  CanvasWidget* c = active_canvas();
+  if (!c) return;
   const QSignalBlocker blocker(scale_combo_);
   scale_combo_->setCurrentIndex(0);
   current_project_path_.clear();
-  active_canvas()->LoadTopology(0);
+  c->LoadTopology(0);
   SyncToolbarFromActiveCanvas();
   SyncInspectorFromSelection();
   UpdateStatusSummary();
@@ -673,8 +688,10 @@ void MainWindow::OnOpenProjectClicked() {
   const QString path = QFileDialog::getOpenFileName(
       this, "打开模型工程", current_project_path_, "Canvas Project (*.json)");
   if (path.isEmpty()) return;
+  CanvasWidget* c = active_canvas();
+  if (!c) return;
   std::string err;
-  if (active_canvas()->LoadProjectFile(path, &err)) {
+  if (c->LoadProjectFile(path, &err)) {
     current_project_path_ = path;
     SyncToolbarFromActiveCanvas();
     SyncInspectorFromSelection();
@@ -734,7 +751,8 @@ void MainWindow::SaveProjectWithReadOnlyGuard(const QString& path,
     box.setDefaultButton(make_writable_btn);
     box.exec();
     if (box.clickedButton() == make_writable_btn) {
-      if (MakeWritableAndSaveProject(active_canvas(), path, &err)) {
+      CanvasWidget* c = active_canvas();
+      if (c && MakeWritableAndSaveProject(c, path, &err)) {
         if (update_current_path) current_project_path_ = path;
         UpdateStatusSummary();
       } else {
@@ -747,7 +765,9 @@ void MainWindow::SaveProjectWithReadOnlyGuard(const QString& path,
     }
     return;
   }
-  if (active_canvas()->SaveProjectFile(path, &err)) {
+  CanvasWidget* c = active_canvas();
+  if (!c) return;
+  if (c->SaveProjectFile(path, &err)) {
     if (update_current_path) current_project_path_ = path;
     UpdateStatusSummary();
   } else {
@@ -777,7 +797,9 @@ void MainWindow::OnExportSvgClicked() {
   const QString path = QFileDialog::getSaveFileName(
       this, "导出当前视口 SVG", "viewport_routes.svg", "SVG Files (*.svg)");
   if (path.isEmpty()) return;
-  if (!active_canvas()->ExportViewportSvg(path)) {
+  CanvasWidget* c = active_canvas();
+  if (!c) return;
+  if (!c->ExportViewportSvg(path)) {
     QMessageBox::warning(this, "导出失败", "无法写入 SVG 文件到所选路径。");
   }
 }
