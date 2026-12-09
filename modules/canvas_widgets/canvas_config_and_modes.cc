@@ -1,0 +1,305 @@
+#include "canvas_widget.h"
+
+#include <QApplication>
+#include <QBuffer>
+#include <QClipboard>
+#include <QDateTime>
+#include <QDebug>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QScreen>
+#include <QtGlobal>
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <limits>
+#include <utility>
+
+#include "canvas_geometry.h"
+#include "interaction_config.h"
+#include "localroute/topology_generator.h"
+
+using namespace canvas_geometry;
+
+using canvas_widget_detail::MakeDemoConfig;
+
+void CanvasWidget::SetRouteMode(RouteMode new_mode) {
+  if (mode_ == new_mode) return;
+  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
+  if (undo_stack_) undo_stack_->clear();
+  async_timer_.stop();
+  localroute::LocalOrthogonalRouter model = ActiveView().Clone();
+  model.set_enable_channel_nudging(channel_nudging_);
+  async_router_.reset();
+  sync_router_.reset();
+  mode_ = new_mode;
+
+  QElapsedTimer timer;
+  timer.start();
+  if (mode_ == RouteMode::kSync) {
+    sync_router_ =
+        std::make_unique<localroute::LocalOrthogonalRouter>(std::move(model));
+    sync_router_->RouteAllParallel();
+  } else {
+    async_router_ =
+        std::make_unique<localroute::AsyncLocalRouter>(std::move(model));
+    async_router_->Prioritize(WorldViewportRect(),
+                              std::vector<localroute::Id>(
+                                  selected_blocks_.begin(),
+                                  selected_blocks_.end()));
+    async_router_->StartAll();
+    EnsureAsyncTimerRunning();
+  }
+  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(route_time_ms_);
+  SyncRouterEquipotentialNets();
+  RebuildRouteCache();
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::SetEnableChannelNudging(bool enabled) {
+  if (channel_nudging_ == enabled) return;
+  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
+  channel_nudging_ = enabled;
+  if (undo_stack_) undo_stack_->clear();
+  if (!enabled) {
+    async_timer_.stop();
+    const auto& cur = ActiveView();
+    std::vector<std::pair<localroute::Id, localroute::Route>> user_routes;
+    for (const auto& kv : cur.all_routes()) {
+      if (kv.second.user_modified &&
+          kv.second.status != localroute::Status::kPending &&
+          kv.second.points.size() >= 2) {
+        user_routes.emplace_back(kv.first, kv.second);
+      }
+    }
+    localroute::Config cfg = cur.config();
+    cfg.enable_channel_nudging = false;
+    localroute::LocalOrthogonalRouter fresh(cfg);
+    for (const auto& kv : cur.all_blocks()) fresh.AddBlock(kv.second);
+    for (const auto& kv : cur.all_conns()) fresh.AddConnector(kv.second);
+    async_router_.reset();
+    sync_router_.reset();
+    QElapsedTimer timer;
+    timer.start();
+    if (mode_ == RouteMode::kSync) {
+      sync_router_ =
+          std::make_unique<localroute::LocalOrthogonalRouter>(std::move(fresh));
+      sync_router_->RouteAllParallel();
+      for (const auto& kv : user_routes) {
+        sync_router_->RestoreRoute(kv.first, kv.second);
+      }
+    } else {
+      async_router_ =
+          std::make_unique<localroute::AsyncLocalRouter>(std::move(fresh));
+      async_router_->Prioritize(WorldViewportRect(),
+                                std::vector<localroute::Id>(
+                                    selected_blocks_.begin(),
+                                    selected_blocks_.end()));
+      async_router_->StartAll();
+      for (const auto& kv : user_routes) {
+        async_router_->RestoreRoute(kv.first, kv.second);
+      }
+      EnsureAsyncTimerRunning();
+    }
+    route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+    RecordRouteSample(route_time_ms_);
+    SyncRouterEquipotentialNets();
+    RebuildRouteCache();
+    update();
+    emit StatusChanged();
+    return;
+  }
+  if (mode_ == RouteMode::kSync && sync_router_) {
+    sync_router_->set_enable_channel_nudging(true);
+  } else if (mode_ == RouteMode::kAsync && async_router_) {
+    async_router_->set_enable_channel_nudging(true);
+  }
+  RouteAll();
+}
+
+void CanvasWidget::SetHighlightFallback(bool enabled) {
+  if (highlight_fallback_ == enabled) return;
+  highlight_fallback_ = enabled;
+  update();
+}
+
+void CanvasWidget::SetCompilationVisualPreviewEnabled(bool enabled) {
+  compilation_visual_preview_enabled_ = enabled;
+  update();
+}
+
+void CanvasWidget::SetSimulationVisualPreviewEnabled(bool enabled) {
+  simulation_visual_preview_enabled_ = enabled;
+  const auto& view = ActiveView();
+  std::vector<localroute::Id> ids;
+  ids.reserve(view.all_conns().size());
+  for (const auto& entry : view.all_conns()) ids.push_back(entry.first);
+  std::sort(ids.begin(), ids.end());
+  for (std::size_t i = 0; i < ids.size(); ++i) {
+    CanvasSignalState& state = canvas_model_.EnsureSignal(ids[i]);
+    state.simulation_preview_state = enabled;
+    state.simulation_value_visible = enabled && (i % 3 == 0);
+    state.value_state =
+        enabled ? PortValueState::kNoData : PortValueState::kNone;
+    state.value_text = enabled ? "no data yet" : std::string{};
+    if (enabled && state.type == SignalType::kVirtualBus) {
+      state.bus_leaf_values = {{"vel", "1.25"}, {"pos", "0.42"}, {"ok", "true"}};
+    } else if (!enabled) {
+      state.bus_leaf_values.clear();
+    }
+  }
+  update();
+}
+
+void CanvasWidget::SetWideLinesPreviewEnabled(bool enabled) {
+  wide_lines_preview_enabled_ = enabled;
+  update();
+}
+void CanvasWidget::SetSampleTimeTextPreviewEnabled(bool enabled) {
+  sample_time_text_preview_enabled_ = enabled;
+  update();
+}
+void CanvasWidget::SetLogAndTestpointOverlayEnabled(bool enabled) {
+  log_testpoint_overlay_enabled_ = enabled;
+  update();
+}
+void CanvasWidget::SetEditTimeDiagnosticsEnabled(bool enabled) {
+  edit_time_diagnostics_enabled_ = enabled;
+  update();
+}
+void CanvasWidget::SetPhysicalDomainsColorEnabled(bool enabled) {
+  physical_domains_color_enabled_ = enabled;
+  update();
+}
+void CanvasWidget::SetHudVisible(bool visible) {
+  if (hud_visible_ == visible) {
+    return;
+  }
+  hud_visible_ = visible;
+  if (!hud_visible_) {
+    hud_close_hovered_ = false;
+  }
+  update();
+  emit StatusChanged();
+}
+void CanvasWidget::SetScrollWheelControlsZoom(bool enabled) {
+  interaction_config_.scroll_wheel_controls_zoom = enabled;
+}
+void CanvasWidget::SetMarqueeSelectionPolicy(MarqueeSelectionPolicy policy) {
+  interaction_config_.block_selection = policy;
+  interaction_config_.wire_selection = policy;
+}
+void CanvasWidget::SetCrossStyle(CrossStyle style) {
+  interaction_config_.cross_style = style;
+  update();
+}
+
+void CanvasWidget::BindConfigService(canvas::core::ConfigService* service) {
+  if (config_service_ == service) return;
+  if (config_service_) {
+    disconnect(config_service_, nullptr, this, nullptr);
+  }
+  config_service_ = service;
+  if (!config_service_) return;
+  ApplyThemeConfig(config_service_->theme());
+  ApplyInteractionConfig(config_service_->interaction());
+  connect(config_service_, &canvas::core::ConfigService::ThemeConfigChanged,
+          this, [this]() {
+            if (config_service_) ApplyThemeConfig(config_service_->theme());
+          });
+  connect(config_service_,
+          &canvas::core::ConfigService::InteractionConfigChanged, this,
+          [this]() {
+            if (config_service_) {
+              ApplyInteractionConfig(config_service_->interaction());
+            }
+          });
+}
+
+void CanvasWidget::ApplyThemeConfig(const ThemeConfig& cfg) {
+  theme_config_ = cfg;
+  modern_theme_enabled_ = cfg.modern_theme_enabled;
+  InvalidateOffscreenCaches();
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::ApplyInteractionConfig(const InteractionConfig& cfg) {
+  interaction_config_ = cfg;
+  interaction_config_.minimum_block_size_px =
+      std::max(ThemeTokens::kMinimumBlockSizePx, cfg.minimum_block_size_px);
+  const double pin_stub =
+      std::max(0.0, interaction_config_.preferred_pin_stub_world_px);
+  const double min_dst_stub =
+      std::max(0.0, interaction_config_.minimum_destination_stub_world_px);
+  if (sync_router_) {
+    sync_router_->set_stub_lengths(pin_stub, min_dst_stub);
+  }
+  if (async_router_) {
+    async_router_->set_stub_lengths(pin_stub, min_dst_stub);
+  }
+  for (auto& page : saved_pages_) {
+    if (page.second && page.second->router) {
+      page.second->router->set_stub_lengths(pin_stub, min_dst_stub);
+    }
+  }
+  edge_scroll_timer_.setInterval(interaction_config_.edge_scroll_interval_ms);
+  space_hold_timer_.setInterval(interaction_config_.minimap_delay_ms);
+  hover_name_timer_.setInterval(
+      std::max(0, interaction_config_.block_name_hover_delay_ms));
+  const std::size_t max_undo_limit = std::max<std::size_t>(
+      1, interaction_config_.auto_layout_max_undo_snapshots);
+  while (large_auto_arrange_cmds_.size() > max_undo_limit) {
+    CanvasEditCommand* oldest = large_auto_arrange_cmds_.front();
+    large_auto_arrange_cmds_.pop_front();
+    if (oldest) {
+      oldest->PruneRoutes();
+    }
+  }
+  InvalidateMinimapCache(false);
+  SyncMinimapTogglePill();
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::SetModernThemeEnabled(bool enabled) {
+  if (modern_theme_enabled_ == enabled &&
+      theme_config_.modern_theme_enabled == enabled) {
+    return;
+  }
+  modern_theme_enabled_ = enabled;
+  theme_config_.modern_theme_enabled = enabled;
+  InvalidateOffscreenCaches();
+  update();
+  emit StatusChanged();
+}
+
+void CanvasWidget::InvalidateOffscreenCaches() {
+  InvalidateConnectionNetCache();
+  ++content_preview_version_;
+  content_preview_cache_.clear();
+  minimap_cache_ = QImage();
+  InvalidateMinimapCache(false);
+  update();
+}
+
+void CanvasWidget::SyncObservedWindowAndDpr() {
+  QWindow* win = window() ? window()->windowHandle() : nullptr;
+  if (win && win != observed_window_) {
+    if (observed_window_) {
+      disconnect(observed_window_, &QWindow::screenChanged, this, nullptr);
+    }
+    observed_window_ = win;
+    connect(observed_window_, &QWindow::screenChanged, this,
+            [this](QScreen*) { InvalidateOffscreenCaches(); });
+  }
+  const double dpr = std::max(1.0, devicePixelRatioF());
+  if (std::abs(dpr - last_dpr_) > 1e-3) {
+    last_dpr_ = dpr;
+    InvalidateOffscreenCaches();
+  }
+}

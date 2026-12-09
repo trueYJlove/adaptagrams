@@ -122,7 +122,8 @@ scripts/
 modules/canvas_widgets/            # L3 Qt5::Widgets 商业工作台控件库（静态库 canvas_widgets）
 ├── canvas_widget.h / .cc        # 画布生命周期、ConfigService 绑定、DPR 缓存失效、5x5 钳制与路由同步
 ├── canvas_widget_types.h / canvas_render_helpers.h # 内部共享交互/渲染数据结构与轻量配置工具
-├── canvas_presets.cc / canvas_edit_commands.cc / canvas_editing.cc / canvas_model_ops.cc / canvas_cache_ops.cc # 预设场景、Undo 命令回放、选区对齐与增量缓存维护
+├── canvas_presets.cc / canvas_presets_electrical.cc / canvas_config_and_modes.cc / canvas_preset_real_grid.cc / canvas_preset_real_grid_data.h/.cc # 控制/电气预设场景、模式与配置绑定、真实省网拓扑数据表
+├── canvas_edit_commands.cc / canvas_editing.cc / canvas_model_ops.cc / canvas_cache_ops.cc # Undo 命令回放、选区对齐、模型读写与增量缓存维护
 ├── canvas_render_pipeline_host.cc / canvas_render_signals.cc / canvas_render_signal_crossings.cc / canvas_render_signal_badges.cc / canvas_render_blocks.cc / canvas_render_overlays.cc # 接入 RenderPipeline 的六层宿主渲染实现
 ├── canvas_action_bar.cc / canvas_dialogs_and_ports.cc / canvas_mouse_press.cc / canvas_mouse_press_primary.cc / canvas_mouse_move.cc / canvas_mouse_release.cc / canvas_keyboard.cc / canvas_dnd_and_menu.cc # 鼠标状态机、ShortcutRegistry 快捷键与上下文菜单
 ├── canvas_wiring_drag.cc / canvas_wiring_heal.cc / canvas_wiring_commit.cc # 4 种分支手势、自愈、Corner 缩放与提交
