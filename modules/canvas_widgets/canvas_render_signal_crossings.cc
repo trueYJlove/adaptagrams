@@ -488,9 +488,10 @@ void CanvasWidget::DrawBucketGapFades(QPainter* painter, int bucket,
   if (total_gap_fades <= 300) {
     QColor c_start = base_color;
     QColor c_end = base_color;
+    const int base_a = base_color.alpha();
     for (const GapFadeCap& cap : caps) {
-      c_start.setAlpha(cap.start_alpha);
-      c_end.setAlpha(cap.end_alpha);
+      c_start.setAlpha((base_a * cap.start_alpha + 127) / 255);
+      c_end.setAlpha((base_a * cap.end_alpha + 127) / 255);
       draw_screen_fade_seg(QPointF(cap.x0, cap.y0), QPointF(cap.x1, cap.y1),
                            c_start, c_end, true);
     }
@@ -520,7 +521,7 @@ void CanvasWidget::DrawBucketGapFades(QPainter* painter, int bucket,
       for (std::size_t i = 0; i < 3; ++i) {
         if (gap_tiers_[g][i].empty()) continue;
         QColor c = base_color;
-        c.setAlphaF((kAlphaReps[g] / 255.0) * kTierFracs[i]);
+        c.setAlphaF(base_color.alphaF() * (kAlphaReps[g] / 255.0) * kTierFracs[i]);
         for (const QLineF& l : gap_tiers_[g][i]) {
           draw_screen_fade_seg(l.p1(), l.p2(), c, c, false);
         }

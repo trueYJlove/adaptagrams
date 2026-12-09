@@ -493,7 +493,7 @@ void CanvasWidget::UpdateDragDanglingEndpoint(const QPointF& screen_pos) {
   drag_current_world_ = ScreenToWorld(screen_pos);
   hover_busbar_target_ = BusbarAttachTarget{};
   PinHit target =
-      HitTestPin(screen_pos, interaction_config_.port_hit_radius_px);
+      HitTestPin(screen_pos, interaction_config_.port_hit_radius_px, true);
   if (ShouldSkipOppositeBusbarPin(wire_src_, target)) {
     target = PinHit{};
   }
@@ -534,7 +534,7 @@ void CanvasWidget::FinishDragDanglingEndpoint(const QPointF& screen_pos) {
   setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
 
   if (!target.valid) {
-    target = HitTestPin(screen_pos, interaction_config_.port_hit_radius_px);
+    target = HitTestPin(screen_pos, interaction_config_.port_hit_radius_px, true);
   }
   if (ShouldSkipOppositeBusbarPin(anchor, target)) {
     target = PinHit{};
@@ -1010,7 +1010,7 @@ void CanvasWidget::UpdateReattachEndpointDrag(const QPointF& screen_pos) {
   drag_current_world_ = ScreenToWorld(screen_pos);
   hover_busbar_target_ = BusbarAttachTarget{};
   PinHit target =
-      HitTestPin(screen_pos, interaction_config_.port_hit_radius_px);
+      HitTestPin(screen_pos, interaction_config_.port_hit_radius_px, true);
   if (ShouldSkipOppositeBusbarPin(wire_src_, target)) {
     target = PinHit{};
   }

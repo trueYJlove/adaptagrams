@@ -739,7 +739,7 @@ int main(int argc, char* argv[]) {
               "Unconnected physical conserving pin must draw hollow square");
       bool conn_sq_ink = false;
       auto is_square_ink = [](const QColor& c) {
-        return (c.blue() > c.red() + 40) || c.red() < 180;
+        return (c.blue() > c.red() + 40) || c.red() < 100;
       };
       for (int x = 82; x <= 83; ++x) {
         if (is_square_ink(img.pixelColor(x, 68)) ||
@@ -1249,6 +1249,225 @@ int main(int argc, char* argv[]) {
       }
       Require(fade_pixels >= 2,
               "Tunnel crossing at 1.34x must emit visible gradient fade pixels");
+    }
+
+    // 14) Batch 4: Block border & selection outline continuous zoom scaling and
+    //     pure rgb(0, 0, 0) border fidelity at zoom >= 1.0.
+    {
+      Require(
+          std::abs(canvas::render::ComputeBlockBorderScreenWidthPx(1.0) - 1.0) <
+                  1e-6 &&
+              std::abs(canvas::render::ComputeBlockBorderScreenWidthPx(4.0) -
+                       2.0) < 1e-6 &&
+              std::abs(canvas::render::ComputeBlockBorderScreenWidthPx(7.0) -
+                       3.0) < 1e-6 &&
+              std::abs(canvas::render::ComputeBlockBorderScreenWidthPx(10.0) -
+                       4.0) < 1e-6,
+          "Block border width must scale 1.0->2.0->3.0->4.0 across 100%..1000%");
+
+      Require(
+          std::abs(canvas::render::ComputeSoftShadowScale(1.0) - 1.0) < 1e-6 &&
+              std::abs(canvas::render::ComputeSoftShadowScale(4.0) - 1.5) <
+                  1e-6 &&
+              std::abs(canvas::render::ComputeSoftShadowScale(10.0) - 2.5) <
+                  1e-6,
+          "Soft shadow scale must be 1.0 at 100%, 1.5 at 400%, and 2.5 at 1000%");
+
+      double prev_bw = 0.0;
+      double prev_ow = 0.0;
+      double prev_gw = 0.0;
+      double prev_out = 0.0;
+      double prev_sh = 0.0;
+      for (int zi = 10; zi <= 100; zi += 5) {
+        const double z = static_cast<double>(zi) * 0.1;
+        const double bw = canvas::render::ComputeBlockBorderScreenWidthPx(z);
+        const double ow = canvas::render::ComputeBlockSelectionOutlineWidthPx(z);
+        const double gw = canvas::render::ComputeBlockSelectionGlowWidthPx(z);
+        const double out = canvas::render::ComputeBlockSelectionOutsetPx(z);
+        const double sh = canvas::render::ComputeSoftShadowScale(z);
+        Require(bw > prev_bw && ow > prev_ow && gw > prev_gw && out > prev_out &&
+                    sh > prev_sh,
+                "Border, selection outline, glow, outset, and shadow scale must grow strictly monotonically");
+        Require(std::abs((out - 0.5 * ow) - 0.5 * bw) < 1e-9,
+                "Selection outline inner edge must sit flush against black border with zero gap");
+        prev_bw = bw;
+        prev_ow = ow;
+        prev_gw = gw;
+        prev_out = out;
+        prev_sh = sh;
+      }
+
+      canvas::render::RenderPipeline pipeline;
+      pipeline.AddDefaultPasses();
+      std::unordered_map<localroute::Id, localroute::Block> bmap;
+      bmap[1] = {1, {20.0, 20.0, 70.0, 50.0}, {}};
+      canvas::core::CanvasModel bmodel;
+      bmodel.EnsureBlock(1, "B");
+      canvas::core::SelectionModel bsel;
+      bsel.SetSelectedBlocks({1});
+      canvas::render::RenderSceneSnapshot bscene;
+      bscene.blocks = &bmap;
+      bscene.model = &bmodel;
+      bscene.theme.block_border = 0xFF000000;
+      bscene.theme.modern_theme_enabled = false;
+      for (double z : {1.0, 4.0, 10.0}) {
+        bscene.selection = nullptr;
+        bscene.camera.SetZoom(z);
+        const int w = static_cast<int>(std::ceil(100.0 * z));
+        const int h = static_cast<int>(std::ceil(80.0 * z));
+        const QImage img = pipeline.RenderToImage(bscene, w, h, 1.0);
+        const QPointF top_mid = bscene.camera.WorldToScreen(localroute::Point{45.0, 20.0});
+        const int px = static_cast<int>(std::lround(top_mid.x()));
+        const int cy = static_cast<int>(std::lround(top_mid.y()));
+        bool found_pure_black = false;
+        for (int dy = -4; dy <= 4; ++dy) {
+          const int py = std::clamp(cy + dy, 0, img.height() - 1);
+          if (img.pixelColor(px, py) == QColor(0, 0, 0)) {
+            found_pure_black = true;
+            break;
+          }
+        }
+        Require(found_pure_black,
+                "Rectangular control block border must render pure rgb(0,0,0) at 1x/4x/10x");
+
+        bscene.selection = &bsel;
+        const QImage simg = pipeline.RenderToImage(bscene, w, h, 1.0);
+        int black_top = -1;
+        for (int dy = 4; dy >= -8; --dy) {
+          const int py = std::clamp(cy + dy, 0, simg.height() - 1);
+          if (simg.pixelColor(px, py) == QColor(0, 0, 0)) {
+            black_top = py;
+          } else if (black_top != -1) {
+            const QColor adj = simg.pixelColor(px, py);
+            Require(adj.blue() > adj.red() + 60 && adj.blue() > 140,
+                    "Selected block top edge must transition directly from pure black border to blue highlight with zero white gap");
+            break;
+          }
+        }
+        Require(black_top != -1,
+                "Selected block top edge must preserve pure black border");
+      }
+
+      // 15) Zoomed-out control block border fading + full-rect stretched kNarrowBar fill:
+      Require(std::abs(canvas::render::ComputeBlockBorderOpacityFactor(1.0) - 1.0) < 1e-6 &&
+                  std::abs(canvas::render::ComputeBlockBorderOpacityFactor(4.0) - 1.0) < 1e-6 &&
+                  std::abs(canvas::render::ComputeBlockBorderOpacityFactor(10.0) - 1.0) < 1e-6 &&
+                  std::abs(canvas::render::ComputeBlockBorderOpacityFactor(0.25) - (0.15 + 0.85 * 0.25)) < 1e-6 &&
+                  std::abs(canvas::render::ComputeBlockBorderOpacityFactor(0.5) - (0.15 + 0.85 * 0.5)) < 1e-6,
+              "Block border opacity factor must stay 1.0 for zoom >= 1.0 and taper smoothly below 1.0");
+      double prev_op = 0.0;
+      for (double z : {0.15, 0.25, 0.5, 0.75, 1.0}) {
+        const double op = canvas::render::ComputeBlockBorderOpacityFactor(z);
+        Require(op > prev_op, "Block border opacity factor must grow monotonically up to 1.0");
+        prev_op = op;
+      }
+
+      auto sample_min_red = [&](double z) -> int {
+        bscene.selection = nullptr;
+        bscene.camera.SetZoom(z);
+        const QImage img = pipeline.RenderToImage(bscene, 120, 90, 1.0);
+        const QPointF top_mid = bscene.camera.WorldToScreen(localroute::Point{45.0, 20.0});
+        const int px = static_cast<int>(std::lround(top_mid.x()));
+        const int cy = static_cast<int>(std::lround(top_mid.y()));
+        int min_r = 255;
+        for (int dy = -4; dy <= 4; ++dy) {
+          const int py = std::clamp(cy + dy, 0, img.height() - 1);
+          min_r = std::min(min_r, img.pixelColor(px, py).red());
+        }
+        return min_r;
+      };
+      const int min_r_1x = sample_min_red(1.0);
+      const int min_r_05x = sample_min_red(0.5);
+      const int min_r_025x = sample_min_red(0.25);
+      Require(min_r_1x == 0 && min_r_05x > 50 && min_r_025x > min_r_05x + 25,
+              "Control block border must stay pure black at 1x and progressively fade at 0.5x and 0.25x");
+
+      std::unordered_map<localroute::Id, localroute::Block> nm_map;
+      nm_map[1] = {1, {20.0, 20.0, 80.0, 100.0}, {}};
+      canvas::core::CanvasModel nm_model;
+      auto& nm_vis = nm_model.EnsureBlock(1, "Mux");
+      nm_vis.kind = canvas::core::BlockKind::kMux;
+      nm_vis.shape = canvas::core::BlockShape::kNarrowBar;
+      canvas::render::RenderSceneSnapshot nm_scene;
+      nm_scene.blocks = &nm_map;
+      nm_scene.model = &nm_model;
+      nm_scene.theme.block_border = 0xFF000000;
+      nm_scene.theme.modern_theme_enabled = false;
+      nm_scene.camera.SetZoom(1.0);
+      const QImage nm_img = pipeline.RenderToImage(nm_scene, 120, 120, 1.0);
+      Require(nm_img.pixelColor(26, 60) == QColor(0, 0, 0) &&
+                  nm_img.pixelColor(50, 60) == QColor(0, 0, 0) &&
+                  nm_img.pixelColor(74, 60) == QColor(0, 0, 0),
+              "Stretched kNarrowBar Mux must fill its full horizontal rect solid black");
+
+      // 16) Zoomed-out control and electrical wire fading (zoom < 1.0):
+      std::unordered_map<localroute::Id, localroute::Block> wf_blocks;
+      std::unordered_map<localroute::Id, localroute::Conn> wf_conns;
+      wf_conns[1] = {1, 1, 200, 2, 100};
+      wf_conns[2] = {2, 3, 200, 4, 100};
+      std::unordered_map<localroute::Id, localroute::Route> wf_routes;
+      wf_routes[1] = {localroute::Status::kValid, {{10.0, 30.0}, {110.0, 30.0}}};
+      wf_routes[2] = {localroute::Status::kValid, {{10.0, 60.0}, {110.0, 60.0}}};
+      canvas::core::CanvasModel wf_model;
+      wf_model.EnsureSignal(1).type = canvas::core::SignalType::kScalar;
+      auto& wf_phys_sig = wf_model.EnsureSignal(2);
+      wf_phys_sig.type = canvas::core::SignalType::kPhysical;
+      wf_phys_sig.domain = canvas::core::PhysicalDomain::kElectrical;
+      canvas::render::RenderSceneSnapshot wf_scene;
+      wf_scene.blocks = &wf_blocks;
+      wf_scene.conns = &wf_conns;
+      wf_scene.routes = &wf_routes;
+      wf_scene.model = &wf_model;
+      wf_scene.theme.canvas_background = 0xFFFFFFFF;
+      wf_scene.theme.block_border = 0xFF000000;
+      wf_scene.theme.modern_theme_enabled = false;
+
+      auto sample_wf_min_red = [&](double wx, double wy, double z,
+                                   bool domains_col,
+                                   const canvas::core::SelectionModel* sel) {
+        wf_scene.physical_domains_color_enabled = domains_col;
+        wf_scene.selection = sel;
+        wf_scene.camera.SetZoom(z);
+        const QImage img = pipeline.RenderToImage(wf_scene, 140, 100, 1.0);
+        const QPointF sp = wf_scene.camera.WorldToScreen(localroute::Point{wx, wy});
+        const int sx = std::clamp(static_cast<int>(std::lround(sp.x())), 0,
+                                  img.width() - 1);
+        const int cy = static_cast<int>(std::lround(sp.y()));
+        int min_r = 255;
+        for (int dy = -3; dy <= 3; ++dy) {
+          min_r = std::min(
+              min_r,
+              img.pixelColor(sx, std::clamp(cy + dy, 0, img.height() - 1)).red());
+        }
+        return min_r;
+      };
+      const int wf_ctrl_1x = sample_wf_min_red(60.0, 30.0, 1.0, false, nullptr);
+      const int wf_ctrl_05x = sample_wf_min_red(60.0, 30.0, 0.5, false, nullptr);
+      const int wf_ctrl_025x =
+          sample_wf_min_red(60.0, 30.0, 0.25, false, nullptr);
+      Require(wf_ctrl_1x == 0 && wf_ctrl_05x > 50 &&
+                  wf_ctrl_025x > wf_ctrl_05x + 25,
+              "Pipeline control wire must stay pure black at 1x and fade progressively at 0.5x/0.25x");
+
+      const int wf_blk_1x = sample_wf_min_red(60.0, 60.0, 1.0, false, nullptr);
+      const int wf_blk_05x = sample_wf_min_red(60.0, 60.0, 0.5, false, nullptr);
+      const int wf_blk_025x =
+          sample_wf_min_red(60.0, 60.0, 0.25, false, nullptr);
+      Require(wf_blk_1x < 90 && wf_blk_05x > wf_blk_1x + 30 &&
+                  wf_blk_025x > wf_blk_05x + 20,
+              "Pipeline electrical wire (black mode) must stay dark at 1x and fade progressively at 0.5x/0.25x");
+
+      const int wf_dom_1x = sample_wf_min_red(60.0, 60.0, 1.0, true, nullptr);
+      const int wf_dom_05x = sample_wf_min_red(60.0, 60.0, 0.5, true, nullptr);
+      const int wf_dom_025x = sample_wf_min_red(60.0, 60.0, 0.25, true, nullptr);
+      Require(wf_dom_05x > wf_dom_1x + 30 && wf_dom_025x > wf_dom_05x + 20,
+              "Pipeline electrical wire (domain color mode) must fade progressively at 0.5x/0.25x");
+
+      canvas::core::SelectionModel wf_sel;
+      wf_sel.SetSelectedConns({1});
+      const int wf_sel_05x = sample_wf_min_red(60.0, 30.0, 0.5, false, &wf_sel);
+      Require(wf_sel_05x < 25,
+              "Selected control wire core at 0.5x must remain crisp dark without fading");
     }
 
     std::cout << "VISUAL_GOLDEN_TESTS_PASS" << std::endl;

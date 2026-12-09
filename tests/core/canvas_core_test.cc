@@ -1128,6 +1128,33 @@ int main(int argc, char* argv[]) {
               "Non-positive signal_dimension (0 or -3) in JSON must clamp to 1");
     }
 
+    // Batch 4: destination/pin stub & corridor_end_clearance defaults & JSON round-trip.
+    {
+      const canvas::core::InteractionConfig defaults;
+      Require(std::abs(defaults.minimum_destination_stub_world_px - 16.0) < 1e-9 &&
+                  std::abs(defaults.preferred_pin_stub_world_px - 20.0) < 1e-9 &&
+                  std::abs(defaults.auto_layout.corridor_end_clearance - 16.0) <
+                      1e-9,
+              "Batch 4: InteractionConfig stub and corridor defaults must be 16/20/16");
+
+      QTemporaryDir cfg_dir;
+      Require(cfg_dir.isValid(), "Batch 4 ConfigService dir failed");
+      canvas::core::ConfigService svc;
+      const QString ic_path =
+          cfg_dir.filePath(QStringLiteral("InteractionConfig.json"));
+      Require(svc.SaveInteractionFile(ic_path),
+              "Batch 4 SaveInteractionFile failed");
+      canvas::core::ConfigService svc2;
+      Require(svc2.LoadFromDirectory(cfg_dir.path()) &&
+                  std::abs(svc2.interaction().minimum_destination_stub_world_px -
+                           16.0) < 1e-9 &&
+                  std::abs(svc2.interaction().preferred_pin_stub_world_px -
+                           20.0) < 1e-9 &&
+                  std::abs(svc2.interaction().auto_layout.corridor_end_clearance -
+                           16.0) < 1e-9,
+              "Batch 4: stub and corridor defaults must round-trip cleanly");
+    }
+
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;
     return 0;
   } catch (const std::exception& e) {

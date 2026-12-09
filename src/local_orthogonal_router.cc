@@ -589,10 +589,21 @@ bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
   const Pin dp = FindPin(dst, c.dp);
   const Point a = PinPosition(src.rect, sp);
   const Point b = PinPosition(dst.rect, dp);
-  const double src_buf =
+  const double facing_gap =
+      (c.src != c.dst) ? FacingBlockGap(src.rect, sp.dirs, dst.rect, dp.dirs)
+                       : std::numeric_limits<double>::infinity();
+  double src_buf =
       ComputeTerminalBufferFromIndex(index_, blocks_, c, a, cfg_.buffer);
-  const double dst_buf =
+  double dst_buf =
       ComputeTerminalBufferFromIndex(index_, blocks_, c, b, cfg_.buffer);
+  if (cfg_.min_dst_stub > 0.0 && std::isfinite(facing_gap) &&
+      facing_gap >= 10.0 && facing_gap < 2.0 * cfg_.buffer) {
+    const double pinched = PinchedBuffer(facing_gap, cfg_.buffer);
+    src_buf = std::min(src_buf, pinched);
+    dst_buf = std::min(dst_buf, pinched);
+  }
+  const double eff_min_dst_stub =
+      EffectiveMinDstStub(cfg_.min_dst_stub, facing_gap, src_buf);
   const Rect aa = src.rect.Pad(src_buf);
   const Rect bb = dst.rect.Pad(dst_buf);
 
@@ -605,12 +616,13 @@ bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
   if (p.size() < 2 || !(p.front() == a && p.back() == b) ||
       !(OrthoDir(a, p[1]) & sp.dirs) ||
       !(OrthoDir(b, p[p.size() - 2]) & dp.dirs) ||
-      !DstStubOk(p, cfg_.min_dst_stub)) {
+      !DstStubOk(p, eff_min_dst_stub)) {
     return false;
   }
   const double query_pad =
-      cfg_.min_dst_stub > 0.0 ? std::max(cfg_.buffer, kMinStubObstacleClearance)
-                              : cfg_.buffer;
+      eff_min_dst_stub > 0.0
+          ? std::max(cfg_.buffer, kMinStubObstacleClearance)
+          : cfg_.buffer;
   for (size_t j = 1; j < p.size(); ++j) {
     const Point u = p[j - 1];
     const Point v = p[j];
@@ -626,7 +638,7 @@ bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
         buf = dst_buf;
       } else {
         buf = StubAwareObstacleBuffer(raw, a, b, dp.dirs, cfg_.buffer,
-                                      cfg_.min_dst_stub);
+                                      eff_min_dst_stub);
         if (third_party_clearance >= 0.0) {
           buf = std::min(buf, third_party_clearance);
         }
@@ -664,9 +676,22 @@ bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
   if (seg_index == 1 && !(OrthoDir(a, p[1]) & sp.dirs)) {
     return false;
   }
+  const double facing_gap =
+      (c.src != c.dst) ? FacingBlockGap(src.rect, sp.dirs, dst.rect, dp.dirs)
+                       : std::numeric_limits<double>::infinity();
   if (seg_index + 2 == p.size() - 1 &&
       (!(OrthoDir(b, p[p.size() - 2]) & dp.dirs) ||
-       !DstStubOk(p, cfg_.min_dst_stub))) {
+       !DstStubOk(
+           p, EffectiveMinDstStub(
+                  cfg_.min_dst_stub, facing_gap,
+                  (std::isfinite(facing_gap) && facing_gap > 0.0 &&
+                   facing_gap < 2.0 * cfg_.buffer)
+                      ? std::min(ComputeTerminalBufferFromIndex(index_, blocks_,
+                                                                c, a,
+                                                                cfg_.buffer),
+                                 PinchedBuffer(facing_gap, cfg_.buffer))
+                      : ComputeTerminalBufferFromIndex(index_, blocks_, c, a,
+                                                       cfg_.buffer))))) {
     return false;
   }
   for (std::size_t j = seg_index; j <= seg_index + 2; ++j) {
@@ -682,6 +707,10 @@ bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
     if (!has_src_buf) {
       src_buf =
           ComputeTerminalBufferFromIndex(index_, blocks_, c, a, cfg_.buffer);
+      if (cfg_.min_dst_stub > 0.0 && std::isfinite(facing_gap) &&
+          facing_gap >= 10.0 && facing_gap < 2.0 * cfg_.buffer) {
+        src_buf = std::min(src_buf, PinchedBuffer(facing_gap, cfg_.buffer));
+      }
       aa = src.rect.Pad(src_buf);
       has_src_buf = true;
     }
@@ -694,15 +723,22 @@ bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
     if (!has_dst_buf) {
       dst_buf =
           ComputeTerminalBufferFromIndex(index_, blocks_, c, b, cfg_.buffer);
+      if (cfg_.min_dst_stub > 0.0 && std::isfinite(facing_gap) &&
+          facing_gap >= 10.0 && facing_gap < 2.0 * cfg_.buffer) {
+        dst_buf = std::min(dst_buf, PinchedBuffer(facing_gap, cfg_.buffer));
+      }
       bb = dst.rect.Pad(dst_buf);
       has_dst_buf = true;
     }
     return dst_buf;
   };
 
+  const double eff_min_dst_stub =
+      EffectiveMinDstStub(cfg_.min_dst_stub, facing_gap, get_src_buf());
   const double query_pad =
-      cfg_.min_dst_stub > 0.0 ? std::max(cfg_.buffer, kMinStubObstacleClearance)
-                              : cfg_.buffer;
+      eff_min_dst_stub > 0.0
+          ? std::max(cfg_.buffer, kMinStubObstacleClearance)
+          : cfg_.buffer;
   for (std::size_t j = seg_index; j <= seg_index + 2; ++j) {
     const Point u = p[j - 1];
     const Point v = p[j];
@@ -716,7 +752,7 @@ bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
         buf = get_dst_buf();
       } else {
         buf = StubAwareObstacleBuffer(raw, a, b, dp.dirs, cfg_.buffer,
-                                      cfg_.min_dst_stub);
+                                      eff_min_dst_stub);
         if (third_party_clearance >= 0.0) {
           buf = std::min(buf, third_party_clearance);
         }
@@ -828,6 +864,18 @@ Route LocalOrthogonalRouter::SolveOne(
     out.outcome = Outcome::kBuriedPin;
     return out;
   }
+  const double facing_gap =
+      (c.src != c.dst) ? FacingBlockGap(src.rect, sp.dirs, dst.rect, dp.dirs)
+                       : std::numeric_limits<double>::infinity();
+  if (cfg_.min_dst_stub > 0.0 && std::isfinite(facing_gap) &&
+      facing_gap >= 10.0 && facing_gap < 2.0 * cfg_.buffer) {
+    const double pinched = PinchedBuffer(facing_gap, cfg_.buffer);
+    src_buf = std::min(src_buf, pinched);
+    dst_buf = std::min(dst_buf, pinched);
+    any_pin_pinched = true;
+  }
+  const double eff_min_dst_stub =
+      EffectiveMinDstStub(cfg_.min_dst_stub, facing_gap, src_buf);
   const bool dst_front_blocked = cfg_.min_dst_stub > 0.0 && dp.dirs != 0 &&
                                  (blocked_dst_dirs & dp.dirs) == dp.dirs;
   const Rect aa = src.rect.Pad(src_buf);
@@ -835,8 +883,8 @@ Route LocalOrthogonalRouter::SolveOne(
 
   std::set<Id> required{c.src, c.dst};
   const double query_pad =
-      cfg_.min_dst_stub > 0.0 ? std::max(cfg_.buffer, kMinStubObstacleClearance)
-                              : cfg_.buffer;
+      eff_min_dst_stub > 0.0 ? std::max(cfg_.buffer, kMinStubObstacleClearance)
+                             : cfg_.buffer;
   auto accept = [&](std::vector<Point> p, RouteMethod method,
                     double reuse_clearance = -1.0) {
     Stopwatch clock(profile ? &profile->validation_ms : nullptr);
@@ -860,7 +908,7 @@ Route LocalOrthogonalRouter::SolveOne(
     if (p.size() < 2 || !(p.front() == a && p.back() == b) ||
         !(OrthoDir(a, p[1]) & sp.dirs) ||
         !(OrthoDir(b, p[p.size() - 2]) & dp.dirs) ||
-        !DstStubOk(p, cfg_.min_dst_stub)) {
+        !DstStubOk(p, eff_min_dst_stub)) {
       return invalid();
     }
     bool ok = true;
@@ -879,7 +927,7 @@ Route LocalOrthogonalRouter::SolveOne(
                     : (id == c.dst ? dst_buf
                                    : StubAwareObstacleBuffer(
                                          raw, a, b, dp.dirs, cfg_.buffer,
-                                         cfg_.min_dst_stub));
+                                         eff_min_dst_stub));
         }
         if (id != c.src && id != c.dst && reuse_clearance >= 0.0) {
           buf = std::min(buf, reuse_clearance);
@@ -1056,9 +1104,9 @@ Route LocalOrthogonalRouter::SolveOne(
         use_pin_stub ? src.rect.Pad(std::max(src_buf, cfg_.pin_stub)) : Rect{};
     const Rect bb_stub =
         use_pin_stub ? dst.rect.Pad(std::max(dst_buf, cfg_.pin_stub)) : Rect{};
-    const bool use_dst_stub = cfg_.min_dst_stub > 0.0;
+    const bool use_dst_stub = eff_min_dst_stub > 0.0;
     const Rect bb_dst_stub =
-        use_dst_stub ? dst.rect.Pad(std::max(dst_buf, cfg_.min_dst_stub))
+        use_dst_stub ? dst.rect.Pad(std::max(dst_buf, eff_min_dst_stub))
                      : Rect{};
     auto try_simple_z = [&](double mid, double aa_lo, double aa_hi,
                             double bb_lo, double bb_hi, double aa_stub_lo,

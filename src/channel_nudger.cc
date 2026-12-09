@@ -552,11 +552,13 @@ void ComputeGroupFreeBounds(const Config& cfg, const SpatialGridIndex& index,
   if (cfg.min_dst_stub > 0.0) {
     for (const MiddleSegment* s : group.segs) {
       if (s->next_is_pin) {
+        const double existing_stub = std::abs(s->next_prim - s->coord);
+        const double stub_floor = std::min(cfg.min_dst_stub, existing_stub);
         if (s->next_prim > s->coord + 1e-3) {
-          free_max = std::min(free_max, s->next_prim - cfg.min_dst_stub);
+          free_max = std::min(free_max, s->next_prim - stub_floor);
           has_max_bound = true;
         } else if (s->next_prim < s->coord - 1e-3) {
-          free_min = std::max(free_min, s->next_prim + cfg.min_dst_stub);
+          free_min = std::max(free_min, s->next_prim + stub_floor);
           has_min_bound = true;
         }
       }

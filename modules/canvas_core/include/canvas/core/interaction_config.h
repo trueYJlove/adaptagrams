@@ -26,8 +26,8 @@ struct InteractionConfig {
   double resize_handle_px = ThemeTokens::kResizeHandlePx;
   double minimum_block_size_px = ThemeTokens::kMinimumBlockSizePx;
   double minimum_lead_out_world_px = ThemeTokens::kLeadOutWorldPx;
-  double preferred_pin_stub_world_px = 14.0;
-  double minimum_destination_stub_world_px = 10.0;
+  double preferred_pin_stub_world_px = 20.0;
+  double minimum_destination_stub_world_px = 16.0;
   double dangling_endpoint_radius_px = ThemeTokens::kDanglingEndpointRadiusPx;
   double preconnect_tolerance_px = ThemeTokens::kPreconnectTolerancePx;
   double dynamic_edge_band_px = ThemeTokens::kDynamicEdgeBandPx;
@@ -94,8 +94,14 @@ struct InteractionConfig {
   std::size_t auto_layout_max_undo_snapshots = 3;
   std::size_t auto_layout_async_threshold = 0;
 
+  static localroute::LayoutConfig DefaultAutoLayoutConfig() {
+    localroute::LayoutConfig cfg;
+    cfg.corridor_end_clearance = 16.0;
+    return cfg;
+  }
+
   // Layered auto-arrange configuration.
-  localroute::LayoutConfig auto_layout;
+  localroute::LayoutConfig auto_layout = DefaultAutoLayoutConfig();
 };
 
 }  // namespace canvas::core

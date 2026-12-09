@@ -572,7 +572,8 @@ class CanvasWidget : public QWidget {
 
   // Hit testing (canvas_hit_test.cc)
   localroute::Id HitTestBlock(const QPointF& world_pos) const;
-  PinHit HitTestPin(const QPointF& screen_pos, double max_px = 8.0) const;
+  PinHit HitTestPin(const QPointF& screen_pos, double max_px = 8.0,
+                    bool allow_narrow_interior = false) const;
   bool HitTestWire(const QPointF& screen_pos,
                    localroute::Id* out_conn_id) const;
   bool HitTestWireSegment(const QPointF& screen_pos,
@@ -603,7 +604,8 @@ class CanvasWidget : public QWidget {
                             canvas_geometry::PinSide* out_side,
                             double* out_fraction) const;
   bool HitTestMultiInputDynamicEdge(const QPointF& screen_pos,
-                                    localroute::Id* out_block_id) const;
+                                    localroute::Id* out_block_id,
+                                    bool wiring_target_mode = false) const;
   bool IsBusbarBlock(localroute::Id block_id) const;
   bool ShouldSkipOppositeBusbarPin(const PinHit& wire_src,
                                    const PinHit& target) const;

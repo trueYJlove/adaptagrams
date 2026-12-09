@@ -232,7 +232,7 @@ inline ControlSystemTopology GenerateControlSystemTopology(unsigned n) {
     add_block(base + 16, ox + 685.0, oy + 16.0, 52.0, 34.0,
               {left_pin(100, 0.5), right_pin(200, 0.5)},
               ControlBlockRole::kGain, "Mon_" + idx, "0.1");
-    add_block(base + 17, ox + 975.0, oy + 12.0, 24.0, 54.0,
+    add_block(base + 17, ox + 985.0, oy + 12.0, 5.0, 54.0,
               {left_pin(100, 0.2), left_pin(101, 0.5), left_pin(102, 0.8),
                right_pin(200, 0.5)},
               ControlBlockRole::kMux, "Mux_" + idx, "");

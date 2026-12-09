@@ -81,6 +81,12 @@ bool IsCompiledCustomWire(
 
 }  // namespace canvas_render_internal
 
+struct BranchParentOverlayTrunk {
+  localroute::Id conn_id = 0;
+  std::vector<localroute::Point> points;
+  bool is_ref_trunk = false;
+};
+
 struct Layer2RenderState {
   bool high_detail = false;
   bool low_detail = false;
@@ -98,8 +104,7 @@ struct Layer2RenderState {
   std::vector<localroute::Id> visible_overlay_conns;
   std::unordered_map<localroute::Id, std::vector<localroute::Point>>
       trimmed_hi_routes;
-  std::vector<std::pair<localroute::Id, std::vector<localroute::Point>>>
-      branch_parent_overlay_trunks;
+  std::vector<BranchParentOverlayTrunk> branch_parent_overlay_trunks;
   std::unordered_map<localroute::Id, std::vector<localroute::Point>>
       branch_tail_overlay_routes;
 };

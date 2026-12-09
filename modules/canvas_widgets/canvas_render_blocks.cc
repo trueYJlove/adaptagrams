@@ -76,13 +76,13 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
 
   QPen port_chev_pen(
       TokenColor(theme_config_.block_border),
-      std::clamp(1.25 + 0.55 * std::sqrt(std::max(zoom_, 0.05)), 1.3, 2.6),
+      std::max(1.3, 2.2 * zoom_),
       Qt::SolidLine, Qt::RoundCap, Qt::MiterJoin);
   port_chev_pen.setMiterLimit(4.0);
   port_chev_pen.setCosmetic(true);
   QPen hot_chev_pen(
       QColor(0, 158, 96),
-      std::clamp(1.75 + 0.65 * std::sqrt(std::max(zoom_, 0.05)), 1.8, 3.2),
+      std::max(1.8, 2.8 * zoom_),
       Qt::SolidLine, Qt::RoundCap, Qt::MiterJoin);
   hot_chev_pen.setMiterLimit(4.0);
   hot_chev_pen.setCosmetic(true);
@@ -155,6 +155,9 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     const bool selected = selected_blocks_.count(id) != 0;
     const bool hovered = (id == hover_name_revealed_block_id_);
     const bool is_obstacle = block.pins.empty() && !is_busbar;
+    const bool is_phys_block =
+        visual && (visual->domain != PhysicalDomain::kNone ||
+                   visual->kind == BlockKind::kPhysicalComponent || is_busbar);
     const QRectF rect(block.rect.l, block.rect.t, block.rect.r - block.rect.l,
                       block.rect.b - block.rect.t);
 
@@ -167,7 +170,11 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     } else if (is_obstacle) {
       fg = QColor(180, 95, 40);
     }
-    QPen border_pen(fg, border_width);
+    const QColor border_color =
+        (!is_phys_block && !is_obstacle)
+            ? canvas::render::ApplyBlockBorderZoomFade(fg, zoom_)
+            : fg;
+    QPen border_pen(border_color, border_width);
     border_pen.setCosmetic(true);
     border_pen.setJoinStyle(Qt::MiterJoin);
     const QBrush fill_brush =
@@ -199,9 +206,6 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         connected_it == connected_pins_by_block_.end()
             ? nullptr
             : &connected_it->second;
-    const bool is_phys_block =
-        visual && (visual->domain != PhysicalDomain::kNone ||
-                   visual->kind == BlockKind::kPhysicalComponent || is_busbar);
     const bool multi_domain =
         is_phys_block && physical_domains_color_enabled_ &&
         !(visual && visual->foreground_color != 0) &&
@@ -273,18 +277,21 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       painter->drawPolyline(chevron, 3);
     }
 
-    // 2) Screen-constant soft drop shadow (5-layer spread, LOD & theme gated).
+    // 2) Screen-constant/zoom-scaled soft drop shadow (7-layer spread, LOD & theme gated).
     if (modern_theme_enabled_ && zoom_ >= theme_config_.shadow_lod_min_zoom &&
         visual && visual->shadow_enabled && shape != BlockShape::kNarrowBar &&
         !is_busbar && !borderless_power) {
-      const double dx = 2.0 * inv_zoom;
-      const double dy = 2.5 * inv_zoom;
+      const double sh_scale = canvas::render::ComputeSoftShadowScale(zoom_);
+      const double dx =
+          canvas::render::kSoftShadowOffsetXPx * sh_scale * inv_zoom;
+      const double dy =
+          canvas::render::kSoftShadowOffsetYPx * sh_scale * inv_zoom;
       painter->save();
       painter->setRenderHint(QPainter::Antialiasing, true);
       painter->setPen(Qt::NoPen);
       for (const canvas::render::SoftShadowLayer& layer :
            canvas::render::kSoftShadowLayers) {
-        const double sp = layer.spread_px * inv_zoom;
+        const double sp = layer.spread_px * sh_scale * inv_zoom;
         painter->setBrush(QColor(0, 0, 0,
                                  visual->show_shadow_accent ? layer.accent_alpha
                                                             : layer.normal_alpha));
@@ -299,11 +306,58 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     const bool round_shape =
         shape == BlockShape::kPill || shape == BlockShape::kGainTriangle ||
         shape == BlockShape::kSumCircle ||
-        (visual && (visual->quarter_turns % 4) != 0);
+        shape == BlockShape::kInBusElement ||
+        shape == BlockShape::kOutBusElement;
     const bool rect_crisp = crisp_1px && border_width <= 1.05;
     painter->setRenderHint(QPainter::Antialiasing,
-                           round_shape || !rect_crisp);
-    if (multi_domain) {
+                           round_shape || zoom_ < 1.0);
+    const bool is_bus_bar =
+        shape == BlockShape::kNarrowBar && visual &&
+        (visual->kind == BlockKind::kBusCreator ||
+         visual->kind == BlockKind::kBusSelector);
+    const bool is_solid_narrow_bar =
+        shape == BlockShape::kNarrowBar && !is_bus_bar;
+    const bool use_snapped_rect =
+        zoom_ >= 1.0 && !borderless_power &&
+        (canvas::render::IsAxisAlignedRectBlockShape(shape) ||
+         is_solid_narrow_bar);
+    if (use_snapped_rect) {
+      const QRectF screen_rect =
+          QRectF(WorldToScreen(rect.topLeft()),
+                 WorldToScreen(rect.bottomRight()))
+              .normalized();
+      if (is_solid_narrow_bar) {
+        const QColor bar_accent =
+            (visual && visual->foreground_color != 0)
+                ? TokenColor(visual->foreground_color)
+                : TokenColor(theme_config_.block_border);
+        canvas::render::DrawSnappedRectBlockBorder(
+            *painter, screen_rect, zoom_, theme_config_.block_border_world_px,
+            QBrush(bar_accent), bar_accent, bar_accent);
+      } else {
+        const QColor left_col =
+            multi_domain ? DomainColor(visual->domain, true, theme_config_) : fg;
+        const QColor right_col =
+            multi_domain
+                ? DomainColor(visual->secondary_domain, true, theme_config_)
+                : fg;
+        canvas::render::DrawSnappedRectBlockBorder(
+            *painter, screen_rect, zoom_, theme_config_.block_border_world_px,
+            fill_brush, left_col, right_col);
+        if (shape == BlockShape::kModelReference) {
+          const QRectF inner = rect.adjusted(3.0, 3.0, -3.0, -3.0);
+          if (inner.width() > 6.0 && inner.height() > 6.0) {
+            painter->save();
+            QPen inner_pen(fg, std::max(0.7, border_width * 0.75));
+            inner_pen.setCosmetic(true);
+            painter->setPen(inner_pen);
+            painter->setBrush(Qt::NoBrush);
+            painter->drawRect(inner);
+            painter->restore();
+          }
+        }
+      }
+    } else if (multi_domain) {
       painter->setPen(Qt::NoPen);
       painter->setBrush(fill_brush);
       DrawOrientedBlockShape(painter, shape, rect, visual, rect_crisp,
@@ -517,15 +571,17 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
                          : QPointF(point.x, rect.center().y());
             const QColor bus_col =
                 canvas::render::ResolveBusbarColor(visual, theme_config_);
+            const QColor stem_col =
+                canvas::render::ApplyBlockBorderZoomFade(bus_col, zoom_);
             QPen stem_pen(
-                bus_col,
+                stem_col,
                 canvas::render::ComputePhysicalWireScreenWidthPx(zoom_, 1.4),
                 Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
             stem_pen.setCosmetic(true);
             painter->setPen(stem_pen);
             painter->drawLine(QPointF(point.x, point.y), center_pt);
             painter->setPen(Qt::NoPen);
-            painter->setBrush(bus_col);
+            painter->setBrush(stem_col);
             painter->drawEllipse(center_pt, 3.0, 3.0);
           } else if (hot) {
             painter->setPen(hot_chev_pen);

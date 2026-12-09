@@ -6826,24 +6826,28 @@ int main(int argc, char* argv[]) {
             QPointF((zb1_rect.l + zb1_rect.r) * 0.5, zb1_rect.t));
         const double border_px =
             measure_dark_vertical_px(zimg, top_edge.x(), top_edge.y());
-        require(border_px >= 0.5 && border_px <= 3.0,
-                "Batch 3: Cosmetic block border must stay within [0.5, 3.0] logical px at any zoom");
+        require(border_px >= 0.5 && border_px <= 5.0,
+                "Batch 3: Cosmetic block border must stay within [0.5, 5.0] logical px at any zoom");
 
         const QPointF right_shadow_probe = b3c->StepSmokeWorldToScreen(QPointF(
             zb1_rect.r, zb1_rect.t + (zb1_rect.b - zb1_rect.t) * 0.8));
+        const double sh_scale = canvas::render::ComputeSoftShadowScale(z);
         const QColor near_shadow = pixel_at_screen(
-            zimg, right_shadow_probe.x() + 3.0, right_shadow_probe.y());
+            zimg, right_shadow_probe.x() + 2.5 * sh_scale,
+            right_shadow_probe.y());
         const QColor far_bg_a = pixel_at_screen(
-            zimg, right_shadow_probe.x() + 14.0, right_shadow_probe.y());
+            zimg, right_shadow_probe.x() + 14.0 * sh_scale,
+            right_shadow_probe.y());
         const QColor far_bg_b = pixel_at_screen(
-            zimg, right_shadow_probe.x() + 15.0, right_shadow_probe.y() + 1.0);
+            zimg, right_shadow_probe.x() + 15.0 * sh_scale,
+            right_shadow_probe.y() + 1.0);
         const bool far_clean =
             (far_bg_a.red() >= 253 && far_bg_a.green() >= 253 &&
              far_bg_a.blue() >= 253) ||
             (far_bg_b.red() >= 253 && far_bg_b.green() >= 253 &&
              far_bg_b.blue() >= 253);
         require(near_shadow.red() < 252 && far_clean,
-                "Batch 3: Soft shadow must remain screen-constant right of block and never diverge at 1000% zoom");
+                "Batch 3: Soft shadow must scale smoothly with zoom and never diverge at 1000% zoom");
       }
 
       // 3.2: Scalar wire thickness at 10x + selected block outside outline + font quality
@@ -7783,6 +7787,585 @@ int main(int argc, char* argv[]) {
                   bfm.horizontalAdvance(QStringLiteral("GainNode")) >
                       bfm_1x.horizontalAdvance(QStringLiteral("GainNode")) * 2.0,
               "Batch 3: Canvas block font must use PreferNoHinting, kerning, PreferAntialias sans-serif and scale linearly with zoom");
+
+      // =========================================================================
+      // UI Batch 4 Verification:
+      // 1) Branch parent trunk thick highlight rules (only single-net or conn ref)
+      // 2) Unselected control wire never protrudes past SumCircle arrowhead tip
+      // 3) Destination stub >= 16.0px & narrow gap (< 20px) smooth degradation
+      // 4) Soft shadow visibility, block border pure black & selection scaling
+      // =========================================================================
+      {
+        auto has_dark_ink_near_b4 = [&](const QImage& img, double sx,
+                                        double sy) -> bool {
+          const qreal dpr = img.devicePixelRatio();
+          const int px = std::clamp(static_cast<int>(std::lround(sx * dpr)), 0,
+                                    img.width() - 1);
+          const int cy = static_cast<int>(std::lround(sy * dpr));
+          const int span = std::max(1, static_cast<int>(std::lround(dpr)));
+          for (int dy = -span; dy <= span; ++dy) {
+            const QColor c =
+                img.pixelColor(px, std::clamp(cy + dy, 0, img.height() - 1));
+            if (c.red() < 60 && c.green() < 60 && c.blue() < 60) return true;
+          }
+          return false;
+        };
+
+        // 4.1: Branch parent trunk thick highlight rules
+        b3c->LoadTopology(0);
+        const localroute::Id b4_src =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(-140.0, 0.0));
+        const localroute::Id b4_up =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(120.0, -80.0));
+        const localroute::Id b4_dn =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(120.0, 80.0));
+        const localroute::Id b4_c_up = b3c->AddWire(b4_src, 200, b4_up, 100);
+        const localroute::Id b4_c_dn = b3c->AddWire(b4_src, 200, b4_dn, 100);
+        b3c->ResetLocalView();
+        b3c->StepSmokeSetZoomKeepingCenter(2.0);
+        QApplication::processEvents();
+
+        const auto& b4_rup = b3c->router_view().route(b4_c_up);
+        const auto& b4_rdn = b3c->router_view().route(b4_c_dn);
+        const double b4_split = canvas::core::ComputeCommonPrefixLength(
+            b4_rup.points, b4_rdn.points);
+        require(b4_split >= 10.0,
+                "Batch 4: Y-branch must share a positive parent trunk prefix");
+        const localroute::Rect b4_sr = b3c->router_view().block(b4_src).rect;
+        const QPointF trunk_probe(b4_sr.r + std::min(b4_split * 0.5, 8.0), 0.0);
+
+        // 4.1a: Marquee selecting block + branch wires (block is reference) ->
+        //       parent trunk MUST NOT be thickened (stays normal 5px / 2px per side)
+        b3c->ClearSelection();
+        b3c->StepSmokeMousePress(QPointF(-160.0, -100.0), Qt::LeftButton);
+        b3c->StepSmokeMouseMove(QPointF(160.0, 120.0));
+        b3c->StepSmokeMouseRelease(QPointF(160.0, 120.0), Qt::LeftButton);
+        b3c->StepSmokeMouseMove(QPointF(0.0, -200.0));
+        QApplication::processEvents();
+        require(b3c->selected_block_count() >= 1u &&
+                    b3c->selected_conn_count() == 2u &&
+                    b3c->reference_kind() ==
+                        CanvasWidget::ReferenceSelectionKind::kBlock &&
+                    !b3c->IsReferenceConnEnhancedForTest(b4_c_up) &&
+                    !b3c->IsReferenceConnEnhancedForTest(b4_c_dn),
+                "Batch 4: Block-first marquee over blocks + branch net must keep kBlock reference");
+        {
+          const QImage img_41a = b3c->grab().toImage();
+          const QPointF tp_scr = b3c->StepSmokeWorldToScreen(trunk_probe);
+          check_crisp_selected_wire(
+              img_41a, tp_scr.x(), tp_scr.y(), 2,
+              "Batch 4: Parent trunk must NOT thicken when marquee reference is a block");
+        }
+
+        // 4.1b: Wire-first marquee over branch wire + block ->
+        //       kConn reference in branch net -> parent trunk thickens (9px / 4px per side)
+        b3c->ClearSelection();
+        b3c->StepSmokeMousePress(
+            QPointF(trunk_probe.x() - 2.0, -30.0), Qt::LeftButton);
+        b3c->StepSmokeMouseMove(QPointF(trunk_probe.x() + 4.0, 10.0));
+        b3c->StepSmokeMouseMove(QPointF(150.0, 110.0));
+        b3c->StepSmokeMouseRelease(QPointF(150.0, 110.0), Qt::LeftButton);
+        b3c->StepSmokeMouseMove(QPointF(0.0, -200.0));
+        QApplication::processEvents();
+        require(b3c->selected_block_count() >= 1u &&
+                    b3c->highlighted_conns().count(b4_c_up) == 1u &&
+                    b3c->highlighted_conns().count(b4_c_dn) == 1u &&
+                    b3c->reference_kind() ==
+                        CanvasWidget::ReferenceSelectionKind::kConn &&
+                    (b3c->reference_conn_id() == b4_c_up ||
+                     b3c->reference_conn_id() == b4_c_dn),
+                "Batch 4: Wire-first marquee over branch + blocks must keep branch kConn reference");
+        {
+          const QImage img_41b = b3c->grab().toImage();
+          const QPointF tp_scr = b3c->StepSmokeWorldToScreen(trunk_probe);
+          check_crisp_selected_wire(
+              img_41b, tp_scr.x(), tp_scr.y(), 4,
+              "Batch 4: Parent trunk must thicken when multi-select reference is in this branch net");
+        }
+
+        // 4.1c: Single branch net selected alone (no blocks/annotations/areas) ->
+        //       parent trunk thickens (9px / 4px per side)
+        b3c->ClearSelection();
+        b3c->StepSmokeMousePress(trunk_probe, Qt::LeftButton);
+        b3c->StepSmokeMouseRelease(trunk_probe, Qt::LeftButton);
+        b3c->StepSmokeMouseMove(QPointF(0.0, -200.0));
+        QApplication::processEvents();
+        require(b3c->selected_block_count() == 0u &&
+                    b3c->selected_conn_count() == 2u,
+                "Batch 4: Clicking parent trunk alone must select only the single branch net");
+        {
+          const QImage img_41c = b3c->grab().toImage();
+          const QPointF tp_scr = b3c->StepSmokeWorldToScreen(trunk_probe);
+          check_crisp_selected_wire(
+              img_41c, tp_scr.x(), tp_scr.y(), 4,
+              "Batch 4: Standalone selected branch parent trunk must thicken to 9px");
+        }
+
+        // 4.2: Unselected control wire must never protrude past SumCircle arrowhead tip
+        b3c->LoadTopology(0);
+        BlockTemplate b4_sum_tmpl = u_tmpl;
+        b4_sum_tmpl.name = QStringLiteral("Sum");
+        b4_sum_tmpl.block_name = QStringLiteral("Sum");
+        b4_sum_tmpl.kind = BlockKind::kSum;
+        b4_sum_tmpl.shape = BlockShape::kSumCircle;
+        b4_sum_tmpl.main_parameter = QStringLiteral("++");
+        b4_sum_tmpl.left_pins = 2;
+        b4_sum_tmpl.right_pins = 1;
+        b4_sum_tmpl.width = 96.0;
+        b4_sum_tmpl.height = 96.0;
+        const localroute::Id b4_s_src =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(-80.0, -24.0));
+        const localroute::Id b4_s_dst =
+            b3c->AddBlockFromTemplate(b4_sum_tmpl, QPointF(100.0, 0.0));
+        const localroute::Id b4_s_w =
+            b3c->AddWire(b4_s_src, 200, b4_s_dst, 100);
+        (void)b4_s_w;
+        b3c->ClearSelection();
+        b3c->ResetLocalView();
+        b3c->StepSmokeMouseMove(QPointF(0.0, -200.0));
+        const localroute::Rect b4_sd_r = b3c->router_view().block(b4_s_dst).rect;
+        const double s_tip_x = b4_sd_r.l;
+        const double s_tip_y = b4_sd_r.t + 0.25 * (b4_sd_r.b - b4_sd_r.t);
+        for (double z : {1.0, 1.75, 4.0, 10.0}) {
+          b3c->StepSmokeSetZoomKeepingCenter(z);
+          QApplication::processEvents();
+          const QImage sum_unsel_img = b3c->grab().toImage();
+          const QPointF tip_scr =
+              b3c->StepSmokeWorldToScreen(QPointF(s_tip_x, s_tip_y));
+          // Sample ahead of arrowhead tip in the gap before the circular boundary:
+          for (double dx_px : {1.0, 2.0}) {
+            if (dx_px < 6.0 * z - 1.0) {
+              const QColor ahead = pixel_at_screen(
+                  sum_unsel_img, tip_scr.x() + dx_px, tip_scr.y());
+              require(ahead.red() > 200 && ahead.green() > 200 &&
+                          ahead.blue() > 200,
+                      "Batch 4: Unselected wire must not protrude ahead of SumCircle arrowhead tip");
+            }
+          }
+          // Verify continuous black core enters the arrowhead base cleanly:
+          const QPointF base_scr =
+              b3c->StepSmokeWorldToScreen(QPointF(s_tip_x - 8.0, s_tip_y));
+          require(has_dark_ink_near_b4(sum_unsel_img, base_scr.x(),
+                                       base_scr.y()),
+                  "Batch 4: Unselected wire core must enter arrowhead base without gap");
+        }
+
+        // 4.3: Default destination stub >= 16.0px and narrow gap (< 20px) non-detouring
+        b3c->LoadTopology(0);
+        const localroute::Id b4_st1 =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(-80.0, -30.0));
+        const localroute::Id b4_st2 =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(80.0, 30.0));
+        const localroute::Id b4_st_w =
+            b3c->AddWire(b4_st1, 200, b4_st2, 100);
+        QApplication::processEvents();
+        const auto& st_pts = b3c->router_view().route(b4_st_w).points;
+        require(st_pts.size() >= 3,
+                "Batch 4: Offset wire should have a bends-to-stub route");
+        const double dst_stub_len =
+            std::abs(st_pts.back().x - st_pts[st_pts.size() - 2].x) +
+            std::abs(st_pts.back().y - st_pts[st_pts.size() - 2].y);
+        require(dst_stub_len >= 16.0 - 1e-6,
+                "Batch 4: Default minimum destination stub must be >= 16.0 world px");
+
+        // Narrow horizontal gap (< 20px, e.g. 14px) must still route cleanly inside gap
+        b3c->LoadTopology(0);
+        const localroute::Id ng1 =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(0.0, 0.0));
+        const localroute::Id ng2 =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(78.0, 30.0));
+        const localroute::Id ng_w = b3c->AddWire(ng1, 200, ng2, 100);
+        QApplication::processEvents();
+        const auto& ng_rt = b3c->router_view().route(ng_w);
+        const localroute::Rect ng1_r = b3c->router_view().block(ng1).rect;
+        const localroute::Rect ng2_r = b3c->router_view().block(ng2).rect;
+        require(ng_rt.status == localroute::Status::kValid &&
+                    ng_rt.points.size() == 4,
+                "Batch 4: Narrow horizontal gap (<20px) must remain valid 3-segment route");
+        for (const localroute::Point& pt : ng_rt.points) {
+          require(pt.x >= ng1_r.r - 1e-6 && pt.x <= ng2_r.l + 1e-6,
+                  "Batch 4: Narrow gap route must stay within corridor without backward detour");
+        }
+
+        // 4.4: Border pure black fidelity, soft shadow visibility & selection scaling
+        require(
+            std::abs(canvas::render::ComputeBlockBorderScreenWidthPx(1.0) -
+                     1.0) < 1e-6 &&
+                std::abs(canvas::render::ComputeBlockBorderScreenWidthPx(4.0) -
+                         2.0) < 1e-6 &&
+                std::abs(canvas::render::ComputeBlockBorderScreenWidthPx(10.0) -
+                         4.0) < 1e-6,
+            "Batch 4: Border width must scale 1px@100%, 2px@400%, 4px@1000%");
+        double prev_bw = 0.0;
+        double prev_ow = 0.0;
+        double prev_out = 0.0;
+        double prev_sh = 0.0;
+        for (double z : {1.0, 1.75, 2.65, 4.0, 7.0, 10.0}) {
+          const double bw =
+              canvas::render::ComputeBlockBorderScreenWidthPx(z);
+          const double ow =
+              canvas::render::ComputeBlockSelectionOutlineWidthPx(z);
+          const double out =
+              canvas::render::ComputeBlockSelectionOutsetPx(z);
+          const double sh = canvas::render::ComputeSoftShadowScale(z);
+          require(bw > prev_bw && ow > prev_ow && out > prev_out &&
+                      sh > prev_sh &&
+                      std::abs((out - 0.5 * ow) - 0.5 * bw) < 1e-9,
+                  "Batch 4: Border, selection outline/outset, and shadow scale must grow monotonically with zero border gap");
+          prev_bw = bw;
+          prev_ow = ow;
+          prev_out = out;
+          prev_sh = sh;
+        }
+
+        b3c->LoadTopology(0);
+        const localroute::Id b4_blk =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(0.0, 0.0));
+        const localroute::Rect b4_br = b3c->router_view().block(b4_blk).rect;
+        b3c->ClearSelection();
+        b3c->ResetLocalView();
+        b3c->StepSmokeMouseMove(QPointF(0.0, -200.0));
+        double shadow_span_1x = 0.0;
+        double shadow_span_10x = 0.0;
+        double chev_px_1x = 0.0;
+        double chev_px_10x = 0.0;
+        for (double z : {1.0, 4.0, 10.0}) {
+          b3c->StepSmokeSetZoomKeepingCenter(z);
+          QApplication::processEvents();
+          const QImage bimg = b3c->grab().toImage();
+          const QPointF top_mid = b3c->StepSmokeWorldToScreen(
+              QPointF((b4_br.l + b4_br.r) * 0.5, b4_br.t));
+          const qreal dpr = bimg.devicePixelRatio();
+          const int px = std::clamp(
+              static_cast<int>(std::lround(top_mid.x() * dpr)), 0,
+              bimg.width() - 1);
+          const int cy = static_cast<int>(std::lround(top_mid.y() * dpr));
+          bool has_pure_black_px = false;
+          for (int dy = -6; dy <= 6; ++dy) {
+            const QColor c = bimg.pixelColor(
+                px, std::clamp(cy + dy, 0, bimg.height() - 1));
+            if (c == QColor(0, 0, 0)) {
+              has_pure_black_px = true;
+              break;
+            }
+          }
+          require(has_pure_black_px,
+                  "Batch 4: Rectangular control block border must have pure (0,0,0) pixels at 1x/4x/10x");
+
+          // Soft shadow on right side (25% height, clear of 50% port chevron and
+          // bottom-right HintsPanel) scales smoothly with zoom while staying bounded.
+          const double sh_scale = canvas::render::ComputeSoftShadowScale(z);
+          const QPointF right_sh_scr = b3c->StepSmokeWorldToScreen(
+              QPointF(b4_br.r, b4_br.t + (b4_br.b - b4_br.t) * 0.25));
+          const QColor sh_near = pixel_at_screen(
+              bimg, right_sh_scr.x() + 2.5 * sh_scale, right_sh_scr.y());
+          const QColor sh_far = pixel_at_screen(
+              bimg, right_sh_scr.x() + 14.0 * sh_scale, right_sh_scr.y());
+          require(sh_near.red() < 195 && sh_far.red() >= 253,
+                  "Batch 4: 7-layer soft shadow must be visibly darkened near right edge and clean outside spread");
+
+          const int rx = static_cast<int>(std::lround(right_sh_scr.x() * dpr));
+          const int ry = static_cast<int>(std::lround(right_sh_scr.y() * dpr));
+          int last_shadow_px = 0;
+          const int max_probe_px = static_cast<int>(std::ceil(36.0 * dpr));
+          for (int dx = 1; dx <= max_probe_px; ++dx) {
+            const QColor c = bimg.pixelColor(
+                std::clamp(rx + dx, 0, bimg.width() - 1), ry);
+            if (c.red() >= 10 && c.red() <= 248) {
+              last_shadow_px = dx;
+            }
+          }
+          const double span_logical = static_cast<double>(last_shadow_px) / dpr;
+          if (std::abs(z - 1.0) < 1e-6) shadow_span_1x = span_logical;
+          if (std::abs(z - 10.0) < 1e-6) shadow_span_10x = span_logical;
+
+          // Unconnected output port '>' chevron upper diagonal arm stroke width
+          // must scale proportionally with zoom instead of clamping flat.
+          const QPointF chev_arm_scr = b3c->StepSmokeWorldToScreen(QPointF(
+              b4_br.r + 2.75, 0.5 * (b4_br.t + b4_br.b) - 2.75));
+          const int cx = std::clamp(
+              static_cast<int>(std::lround(chev_arm_scr.x() * dpr)), 0,
+              bimg.width() - 1);
+          const int arm_y =
+              static_cast<int>(std::lround(chev_arm_scr.y() * dpr));
+          const int arm_half_span =
+              static_cast<int>(std::ceil(std::max(3.5, 2.0 * z) * dpr));
+          int dark_chev_px = 0;
+          for (int dy = -arm_half_span; dy <= arm_half_span; ++dy) {
+            const QColor c = bimg.pixelColor(
+                cx, std::clamp(arm_y + dy, 0, bimg.height() - 1));
+            if (c.red() < 80 && c.green() < 80 && c.blue() < 80) {
+              ++dark_chev_px;
+            }
+          }
+          const double chev_logical_px = static_cast<double>(dark_chev_px) / dpr;
+          if (std::abs(z - 1.0) < 1e-6) chev_px_1x = chev_logical_px;
+          if (std::abs(z - 10.0) < 1e-6) chev_px_10x = chev_logical_px;
+        }
+        require(shadow_span_1x >= 4.0 && shadow_span_10x > shadow_span_1x * 1.8 &&
+                    shadow_span_10x < 24.0,
+                "Batch 4: Soft shadow span at 1000% must scale up visibly over 100% without diverging");
+        require(chev_px_1x >= 1.5 && chev_px_1x <= 5.0 &&
+                    chev_px_10x > chev_px_1x * 4.0,
+                "Batch 4: Unconnected port '>' chevron stroke thickness must scale proportionally from 100% to 1000%");
+
+        // Selected block at 1x/4x/10x: zero white background gap between pure
+        // black border and outer blue highlight on all 4 sides.
+        b3c->StepSmokeSelectBlocks({b4_blk});
+        for (double z : {1.0, 4.0, 10.0}) {
+          b3c->StepSmokeSetZoomKeepingCenter(z);
+          QApplication::processEvents();
+          const QImage sel_img = b3c->grab().toImage();
+          const qreal dpr = sel_img.devicePixelRatio();
+          auto check_edge_zero_gap = [&](double wx, double wy, int step_x,
+                                         int step_y, const char* msg) {
+            const QPointF sp = b3c->StepSmokeWorldToScreen(QPointF(wx, wy));
+            const int sx =
+                std::clamp(static_cast<int>(std::lround(sp.x() * dpr)), 0,
+                           sel_img.width() - 1);
+            const int sy =
+                std::clamp(static_cast<int>(std::lround(sp.y() * dpr)), 0,
+                           sel_img.height() - 1);
+            const int back = static_cast<int>(std::ceil(5.0 * dpr));
+            const int fwd = static_cast<int>(std::ceil(18.0 * dpr));
+            int last_black_k = -999;
+            for (int k = -back; k <= fwd; ++k) {
+              const int px =
+                  std::clamp(sx + step_x * k, 0, sel_img.width() - 1);
+              const int py =
+                  std::clamp(sy + step_y * k, 0, sel_img.height() - 1);
+              const QColor c = sel_img.pixelColor(px, py);
+              if (c == QColor(0, 0, 0)) {
+                last_black_k = k;
+              } else if (last_black_k != -999 && k == last_black_k + 1) {
+                require(c.blue() > c.red() + 60 && c.blue() > 140, msg);
+                return;
+              }
+            }
+            require(false, msg);
+          };
+          const double qx = b4_br.l + (b4_br.r - b4_br.l) * 0.25;
+          const double qy = b4_br.t + (b4_br.b - b4_br.t) * 0.25;
+          check_edge_zero_gap(
+              qx, b4_br.t, 0, -1,
+              "Batch 4: Top edge must have zero white gap between black border and blue highlight");
+          check_edge_zero_gap(
+              qx, b4_br.b, 0, 1,
+              "Batch 4: Bottom edge must have zero white gap between black border and blue highlight");
+          check_edge_zero_gap(
+              b4_br.l, qy, -1, 0,
+              "Batch 4: Left edge must have zero white gap between black border and blue highlight");
+          check_edge_zero_gap(
+              b4_br.r, qy, 1, 0,
+              "Batch 4: Right edge must have zero white gap between black border and blue highlight");
+        }
+
+        // 4.5: Zoomed-out control block border fading, preset Mux width,
+        //      Mux body selection/drag vs exterior port wiring, and stretched fill.
+        b3c->ClearSelection();
+        b3c->ResetLocalView();
+        b3c->StepSmokeMouseMove(QPointF(0.0, -200.0));
+        auto sample_top_border_min_red = [&](double z) -> int {
+          b3c->StepSmokeSetZoomKeepingCenter(z);
+          QApplication::processEvents();
+          const QImage zimg = b3c->grab().toImage();
+          const qreal zdpr = zimg.devicePixelRatio();
+          const QPointF top_mid = b3c->StepSmokeWorldToScreen(
+              QPointF((b4_br.l + b4_br.r) * 0.5, b4_br.t));
+          const int sx = std::clamp(
+              static_cast<int>(std::lround(top_mid.x() * zdpr)), 0,
+              zimg.width() - 1);
+          const int cy = static_cast<int>(std::lround(top_mid.y() * zdpr));
+          const int span = static_cast<int>(std::ceil(4.0 * zdpr));
+          int min_r = 255;
+          for (int dy = -span; dy <= span; ++dy) {
+            min_r = std::min(
+                min_r, zimg.pixelColor(
+                           sx, std::clamp(cy + dy, 0, zimg.height() - 1))
+                           .red());
+          }
+          return min_r;
+        };
+        const int border_min_1x = sample_top_border_min_red(1.0);
+        const int border_min_05x = sample_top_border_min_red(0.5);
+        const int border_min_025x = sample_top_border_min_red(0.25);
+        require(border_min_1x == 0 && border_min_05x >= 50 &&
+                    border_min_025x > border_min_05x + 20,
+                "Batch 4: Control block border must fade progressively when zoomed out (0.5x/0.25x) while staying pure black at 1x");
+
+        b3c->LoadTopology(20);
+        localroute::Id preset_mux_id = 0;
+        for (const auto& kv : b3c->router_view().all_blocks()) {
+          const CanvasBlockState* vis = b3c->canvas_model().FindBlock(kv.first);
+          if (vis && vis->kind == BlockKind::kMux) {
+            preset_mux_id = kv.first;
+            break;
+          }
+        }
+        require(preset_mux_id != 0,
+                "Batch 4: Control-loop preset topology must include a Mux block");
+        const localroute::Rect preset_mr =
+            b3c->router_view().block(preset_mux_id).rect;
+        require(std::abs((preset_mr.r - preset_mr.l) -
+                         ThemeTokens::kMuxBarWorldWidthPx) < 1e-6,
+                "Batch 4: Preset Mux must keep 5px narrow bar world width");
+
+        b3c->LoadTopology(0);
+        const auto* mux_desc =
+            canvas::core::BlockRegistry::Default().FindByTypeId(
+                "builtin.routing.mux");
+        require(mux_desc != nullptr, "Batch 4: Missing builtin Mux descriptor");
+        const localroute::Id id_mux = b3c->AddBlockFromTemplate(
+            MakeTemplateFromDescriptor(*mux_desc), QPointF(0.0, 0.0));
+        b3c->ClearSelection();
+        b3c->ResetLocalView();
+        QApplication::processEvents();
+        const localroute::Rect mr0 = b3c->router_view().block(id_mux).rect;
+        const QPointF mux_c0((mr0.l + mr0.r) * 0.5, (mr0.t + mr0.b) * 0.5);
+        b3c->StepSmokeMouseMove(mux_c0);
+        b3c->StepSmokeMousePress(mux_c0, Qt::LeftButton);
+        b3c->StepSmokeMouseMove(QPointF(mux_c0.x() + 60.0, mux_c0.y() + 20.0));
+        b3c->StepSmokeMouseRelease(
+            QPointF(mux_c0.x() + 60.0, mux_c0.y() + 20.0), Qt::LeftButton);
+        QApplication::processEvents();
+        const localroute::Rect mr1 = b3c->router_view().block(id_mux).rect;
+        const QPointF mux_c1((mr1.l + mr1.r) * 0.5, (mr1.t + mr1.b) * 0.5);
+        require(b3c->selected_blocks().count(id_mux) == 1u &&
+                    mux_c1.x() - mux_c0.x() >= 50.0 &&
+                    mux_c1.y() - mux_c0.y() >= 15.0 &&
+                    b3c->StepSmokeDanglingCount() == 0u,
+                "Batch 4: Clicking/dragging default 5px Mux interior must select and move the block rather than wiring a port");
+
+        // Exterior right output chevron (> 1.5px outside bar) still starts wire drag.
+        b3c->StepSmokeMouseMove(QPointF(mr1.r + 3.0, mux_c1.y()));
+        b3c->StepSmokeMousePress(QPointF(mr1.r + 3.0, mux_c1.y()),
+                                 Qt::LeftButton);
+        b3c->StepSmokeMouseMove(QPointF(mr1.r + 90.0, mux_c1.y()));
+        b3c->StepSmokeMouseRelease(QPointF(mr1.r + 90.0, mux_c1.y()),
+                                   Qt::LeftButton);
+        QApplication::processEvents();
+        require(b3c->StepSmokeDanglingCount() == 1u,
+                "Batch 4: Dragging from exterior right chevron of Mux must still start port wiring");
+
+        // Stretching Mux via bottom-right corner handle widens solid black fill + selection highlight.
+        b3c->StepSmokeSelectBlocks({id_mux});
+        QApplication::processEvents();
+        const QPointF br_corner(mr1.r, mr1.b);
+        b3c->StepSmokeMouseMove(br_corner);
+        b3c->StepSmokeMousePress(br_corner, Qt::LeftButton);
+        b3c->StepSmokeMouseMove(QPointF(mr1.r + 45.0, mr1.b + 20.0));
+        b3c->StepSmokeMouseRelease(QPointF(mr1.r + 45.0, mr1.b + 20.0),
+                                   Qt::LeftButton);
+        QApplication::processEvents();
+        const localroute::Rect mr2 = b3c->router_view().block(id_mux).rect;
+        require((mr2.r - mr2.l) >= 30.0,
+                "Batch 4: Dragging Mux corner handle must stretch Mux width");
+        const QImage mux_img = b3c->grab().toImage();
+        const qreal mux_dpr = mux_img.devicePixelRatio();
+        const double mux_cy = (mr2.t + mr2.b) * 0.5;
+        auto sample_world_rgb = [&](double wx, double wy) -> QColor {
+          const QPointF sp = b3c->StepSmokeWorldToScreen(QPointF(wx, wy));
+          return mux_img.pixelColor(
+              std::clamp(static_cast<int>(std::lround(sp.x() * mux_dpr)), 0,
+                         mux_img.width() - 1),
+              std::clamp(static_cast<int>(std::lround(sp.y() * mux_dpr)), 0,
+                         mux_img.height() - 1));
+        };
+        require(sample_world_rgb(mr2.l + 6.0, mux_cy) == QColor(0, 0, 0) &&
+                    sample_world_rgb((mr2.l + mr2.r) * 0.5, mux_cy) ==
+                        QColor(0, 0, 0) &&
+                    sample_world_rgb(mr2.r - 6.0, mux_cy) == QColor(0, 0, 0),
+                "Batch 4: Stretched Mux must render solid pure black across its full resized rect");
+        {
+          const QPointF top_sp = b3c->StepSmokeWorldToScreen(
+              QPointF((mr2.l + mr2.r) * 0.5, mr2.t));
+          const int tx = std::clamp(
+              static_cast<int>(std::lround(top_sp.x() * mux_dpr)), 0,
+              mux_img.width() - 1);
+          const int ty = std::clamp(
+              static_cast<int>(std::lround(top_sp.y() * mux_dpr)), 0,
+              mux_img.height() - 1);
+          bool found_flush_blue = false;
+          int last_blk = -999;
+          const int fwd = static_cast<int>(std::ceil(10.0 * mux_dpr));
+          for (int k = -4; k <= fwd; ++k) {
+            const QColor c = mux_img.pixelColor(
+                tx, std::clamp(ty - k, 0, mux_img.height() - 1));
+            if (c == QColor(0, 0, 0)) {
+              last_blk = k;
+            } else if (last_blk != -999 && k == last_blk + 1) {
+              found_flush_blue = (c.blue() > c.red() + 60 && c.blue() > 140);
+              break;
+            }
+          }
+          require(found_flush_blue,
+                  "Batch 4: Selected stretched Mux must transition directly from black body to blue highlight without white gap");
+        }
+
+        // 4.6: Zoomed-out control and physical/electrical wire fading (zoom < 1.0).
+        b3c->LoadTopology(0);
+        const localroute::Id w_ctrl_a =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(-120.0, -60.0));
+        const localroute::Id w_ctrl_b =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(120.0, -60.0));
+        (void)b3c->AddWire(w_ctrl_a, 200, w_ctrl_b, 100);
+        const localroute::Id w_phys_a =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(-120.0, 60.0));
+        const localroute::Id w_phys_b =
+            b3c->AddBlockFromTemplate(u_tmpl, QPointF(120.0, 60.0));
+        const localroute::Id w_phys_cid =
+            b3c->AddWire(w_phys_a, 200, w_phys_b, 100);
+        auto& w_phys_sig = b3c->mutable_canvas_model().EnsureSignal(w_phys_cid);
+        w_phys_sig.type = SignalType::kPhysical;
+        w_phys_sig.domain = PhysicalDomain::kElectrical;
+        b3c->ClearSelection();
+        b3c->SetPhysicalDomainsColorEnabled(false);
+        b3c->ResetLocalView();
+        b3c->StepSmokeMouseMove(QPointF(0.0, -200.0));
+
+        auto sample_wire_mid_min_red = [&](double wx, double wy, double z) -> int {
+          b3c->StepSmokeSetZoomKeepingCenter(z);
+          QApplication::processEvents();
+          const QImage wimg = b3c->grab().toImage();
+          const qreal wdpr = wimg.devicePixelRatio();
+          const QPointF sp = b3c->StepSmokeWorldToScreen(QPointF(wx, wy));
+          const int sx = std::clamp(
+              static_cast<int>(std::lround(sp.x() * wdpr)), 0,
+              wimg.width() - 1);
+          const int cy = static_cast<int>(std::lround(sp.y() * wdpr));
+          const int span = static_cast<int>(std::ceil(4.0 * wdpr));
+          int min_r = 255;
+          for (int dy = -span; dy <= span; ++dy) {
+            min_r = std::min(
+                min_r, wimg.pixelColor(
+                           sx, std::clamp(cy + dy, 0, wimg.height() - 1))
+                           .red());
+          }
+          return min_r;
+        };
+        const int ctrl_w_1x = sample_wire_mid_min_red(0.0, -60.0, 1.0);
+        const int ctrl_w_05x = sample_wire_mid_min_red(0.0, -60.0, 0.5);
+        const int ctrl_w_025x = sample_wire_mid_min_red(0.0, -60.0, 0.25);
+        require(ctrl_w_1x == 0 && ctrl_w_05x >= 50 &&
+                    ctrl_w_025x > ctrl_w_05x + 20,
+                "Batch 4: Control wire must fade smoothly at 0.5x/0.25x while staying pure black at 1x");
+
+        const int phys_blk_1x = sample_wire_mid_min_red(0.0, 60.0, 1.0);
+        const int phys_blk_05x = sample_wire_mid_min_red(0.0, 60.0, 0.5);
+        const int phys_blk_025x = sample_wire_mid_min_red(0.0, 60.0, 0.25);
+        require(phys_blk_1x == 0 && phys_blk_05x >= 50 &&
+                    phys_blk_025x > phys_blk_05x + 20,
+                "Batch 4: Electrical wire (default black mode) must fade smoothly at 0.5x/0.25x while staying pure black at 1x");
+
+        b3c->SetPhysicalDomainsColorEnabled(true);
+        const int phys_dom_1x = sample_wire_mid_min_red(0.0, 60.0, 1.0);
+        const int phys_dom_05x = sample_wire_mid_min_red(0.0, 60.0, 0.5);
+        const int phys_dom_025x = sample_wire_mid_min_red(0.0, 60.0, 0.25);
+        b3c->SetPhysicalDomainsColorEnabled(false);
+        require(phys_dom_1x <= 20 && phys_dom_05x > phys_dom_1x + 30 &&
+                    phys_dom_025x > phys_dom_05x + 20,
+                "Batch 4: Electrical wire (domain-colored mode) must fade smoothly at 0.5x/0.25x");
+      }
     }
 
     const std::string pass_msg =
@@ -7807,7 +8390,7 @@ int main(int argc, char* argv[]) {
         "phase_s0_busbar_power_grid=1 phase_s1_ieee9bus_track_c=1 "
         "phase_s2_substation_32_bay=1 "
         "subsystem_signal_preservation=1 presets_minus9_10_11=1 "
-        "ui_batch1_p0_p1=1 ui_batch1_review_fixes=1 ui_batch2=1 ui_batch2_review_fixes=1 ui_batch3=1";
+        "ui_batch1_p0_p1=1 ui_batch1_review_fixes=1 ui_batch2=1 ui_batch2_review_fixes=1 ui_batch3=1 ui_batch4=1";
     std::cout << pass_msg << std::endl;
     if (!out_path.isEmpty()) {
       std::ofstream fout(out_path.toStdString());

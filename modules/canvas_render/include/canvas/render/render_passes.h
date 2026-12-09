@@ -20,8 +20,64 @@ QFont MakeCanvasFont(const QString& family, double point_size_f,
                      int weight = QFont::Normal);
 
 /// Computes smooth continuous cosmetic border width in screen px across all
-/// zoom factors (clamped to [1.0, 2.0] px, never jumping discretely).
+/// zoom factors (clamped to [1.0, 4.0] px, never jumping discretely).
 double ComputeBlockBorderScreenWidthPx(double zoom, double base_px = 1.0);
+
+/// Computes smooth continuous opacity factor in [0.15, 1.0] for zoomed-out
+/// views (1.0 at zoom >= 1.0, tapering continuously as zoom < 1.0) shared by
+/// control block borders and unselected control/physical wires.
+double ComputeBlockBorderOpacityFactor(double zoom);
+
+/// Applies ComputeBlockBorderOpacityFactor(zoom) to a block border or wire color.
+QColor ApplyBlockBorderZoomFade(const QColor& border_color, double zoom);
+
+/// Computes smooth continuous selection outline width in screen px across all
+/// zoom factors (2.0 px at 100% up to 6.5 px at 1000%).
+double ComputeBlockSelectionOutlineWidthPx(double zoom);
+
+/// Computes smooth continuous selection outer glow width in screen px.
+double ComputeBlockSelectionGlowWidthPx(double zoom);
+
+/// Computes selection outline outset in screen px so the highlight hugs flush
+/// outside the scaled black block border with zero gap and zero overlap.
+double ComputeBlockSelectionOutsetPx(double zoom, double border_base_px = 1.0);
+
+/// Computes smooth continuous screen-space scale factor for block soft drop
+/// shadows (1.0 at 100%, growing smoothly to 2.5 at 1000%, and gently
+/// tapering below 100% so shadows remain visible and proportional at all zooms).
+double ComputeSoftShadowScale(double zoom);
+
+struct SnappedBlockFrame {
+  QRectF snapped_rect;
+  QRectF border_outer;
+  QRectF border_inner;
+};
+
+/// Returns whether the block shape uses an axis-aligned rectangular outline.
+bool IsAxisAlignedRectBlockShape(core::BlockShape shape);
+
+/// Computes integer-snapped screen-space frame and exact outer/inner border
+/// rects shared by Layer 3 block borders and Layer 5 selection outlines.
+SnappedBlockFrame ComputeSnappedBlockFrame(const QRectF& screen_rect,
+                                           double zoom,
+                                           double border_base_px = 1.0);
+
+/// Draws an axis-aligned rectangular block fill and pure solid border in
+/// screen coordinates with Antialiasing disabled (supports single-color or
+/// left/right split multi-domain border).
+void DrawSnappedRectBlockBorder(QPainter& painter, const QRectF& screen_rect,
+                                double zoom, double border_base_px,
+                                const QBrush& fill_brush,
+                                const QColor& left_border_color,
+                                const QColor& right_border_color);
+
+/// Draws the per-block selection blue outline (and optional outer glow) as
+/// 4 exact screen-space strips flush against border_outer with zero gap and
+/// zero overlap onto the pure black border.
+void DrawBlockSelectionFrame(QPainter& painter, const QRectF& screen_rect,
+                             double zoom, double border_base_px,
+                             const QColor& outline_color,
+                             const QColor& glow_color, bool draw_glow);
 
 /// Computes odd-integer screen-space highlight halo width in [5, 9] px for
 /// selected signal wires so a 1 px pure-black core always stays centered.
@@ -62,13 +118,19 @@ struct SoftShadowLayer {
   int accent_alpha = 0;
 };
 
-/// 5 concentric screen-constant soft shadow spread rings around dx=2.0, dy=2.5 px.
-inline constexpr std::array<SoftShadowLayer, 5> kSoftShadowLayers = {{
-    {4.5, 4, 8},
-    {3.5, 6, 12},
-    {2.5, 8, 16},
-    {1.5, 10, 20},
-    {0.5, 12, 24},
+inline constexpr double kSoftShadowOffsetXPx = 3.0;
+inline constexpr double kSoftShadowOffsetYPx = 3.5;
+
+/// 7 concentric screen-constant soft shadow spread rings around
+/// (kSoftShadowOffsetXPx, kSoftShadowOffsetYPx).
+inline constexpr std::array<SoftShadowLayer, 7> kSoftShadowLayers = {{
+    {4.5, 5, 8},
+    {3.6, 8, 12},
+    {2.8, 12, 18},
+    {2.0, 17, 24},
+    {1.3, 22, 30},
+    {0.6, 28, 38},
+    {0.0, 34, 46},
 }};
 
 /// Formats block face main_parameter text, degrading to overflow_placeholder

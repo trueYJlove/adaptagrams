@@ -473,7 +473,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
       }
     }
     PinHit target =
-        HitTestPin(event->pos(), interaction_config_.port_hit_radius_px);
+        HitTestPin(event->pos(), interaction_config_.port_hit_radius_px, true);
     if (ShouldSkipOppositeBusbarPin(click_connect_src_, target)) {
       target = PinHit{};
     }
@@ -642,7 +642,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     const bool is_phys_sig =
         sel_sig && sel_sig->type == SignalType::kPhysical;
     const PinHit target =
-        HitTestPin(event->pos(), interaction_config_.port_hit_radius_px);
+        HitTestPin(event->pos(), interaction_config_.port_hit_radius_px, true);
     const auto cit = ActiveView().all_conns().find(sel_cid);
     if (!is_phys_sig && target.valid && cit != ActiveView().all_conns().end()) {
       const PinHit wire_origin{

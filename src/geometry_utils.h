@@ -143,6 +143,36 @@ inline double EffectiveObstacleBuffer(Rect obs_rect, Point a, Point b,
   return PinchedBuffer(g, base_buffer);
 }
 
+inline double EffectiveMinDstStub(double base_min_dst_stub, double facing_gap,
+                                  double src_buf) {
+  if (base_min_dst_stub <= 0.0) {
+    return 0.0;
+  }
+  if (std::isfinite(facing_gap) && facing_gap > 0.0 &&
+      facing_gap < base_min_dst_stub + src_buf) {
+    return std::max(0.0, std::min(base_min_dst_stub, facing_gap - src_buf));
+  }
+  return base_min_dst_stub;
+}
+
+inline double FacingBlockGap(Rect src_rect, unsigned src_dirs, Rect dst_rect,
+                             unsigned dst_dirs) {
+  double best = std::numeric_limits<double>::infinity();
+  if ((src_dirs & kRight) && (dst_dirs & kLeft) && dst_rect.l > src_rect.r) {
+    best = std::min(best, dst_rect.l - src_rect.r);
+  }
+  if ((src_dirs & kLeft) && (dst_dirs & kRight) && src_rect.l > dst_rect.r) {
+    best = std::min(best, src_rect.l - dst_rect.r);
+  }
+  if ((src_dirs & kDown) && (dst_dirs & kUp) && dst_rect.t > src_rect.b) {
+    best = std::min(best, dst_rect.t - src_rect.b);
+  }
+  if ((src_dirs & kUp) && (dst_dirs & kDown) && src_rect.t > dst_rect.b) {
+    best = std::min(best, src_rect.t - dst_rect.b);
+  }
+  return best;
+}
+
 inline double StubAwareObstacleBuffer(Rect r, Point a, Point b,
                                       unsigned dst_dirs, double base,
                                       double min_stub) {

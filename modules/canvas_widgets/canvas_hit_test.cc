@@ -132,17 +132,26 @@ bool CanvasWidget::HitTestResizeHandle(const QPointF& screen_pos,
       WorldToScreen(QPointF(rect.l, rect.b)),
       WorldToScreen(QPointF(rect.r, rect.b)),
   };
+  const double scr_h = std::abs(points[2].y() - points[0].y());
+  const double eff_r = std::min(radius, std::max(3.5, scr_h * 0.3));
+  double best_dist_sq = eff_r * eff_r;
+  int best_corner = -1;
   for (int i = 0; i < 4; ++i) {
     const QPointF delta = points[i] - screen_pos;
-    if (delta.x() * delta.x() + delta.y() * delta.y() <= radius_sq) {
-      if (block_id) {
-        *block_id = target_id;
-      }
-      if (corner) {
-        *corner = i;
-      }
-      return true;
+    const double d2 = delta.x() * delta.x() + delta.y() * delta.y();
+    if (d2 <= best_dist_sq) {
+      best_dist_sq = d2;
+      best_corner = i;
     }
+  }
+  if (best_corner >= 0) {
+    if (block_id) {
+      *block_id = target_id;
+    }
+    if (corner) {
+      *corner = best_corner;
+    }
+    return true;
   }
   return false;
 }
@@ -252,7 +261,8 @@ bool CanvasWidget::HitTestDanglingSignal(
 }
 
 CanvasWidget::PinHit CanvasWidget::HitTestPin(const QPointF& screen_pos,
-                                              double max_px) const {
+                                              double max_px,
+                                              bool allow_narrow_interior) const {
   if (zoom_ < ThemeTokens::kIconLodZoom) {
     return PinHit{};
   }
@@ -267,10 +277,20 @@ CanvasWidget::PinHit CanvasWidget::HitTestPin(const QPointF& screen_pos,
   double best_dist_sq = max_px * max_px;
   for (localroute::Id bid : view.QueryBlocks(probe)) {
     const auto& b = view.block(bid);
+    const CanvasBlockState* visual = canvas_model_.FindBlock(bid);
+    const bool is_narrow = visual && visual->shape == BlockShape::kNarrowBar;
     for (const auto& p : b.pins) {
       const localroute::Point wp = PinPos(b, p.id);
       const localroute::Point out = PinOutwardNormal(ClassifyPinSide(p));
       const QPointF sp = WorldToScreen(QPointF(wp.x, wp.y));
+      if (is_narrow && !allow_narrow_interior) {
+        const double outward_proj =
+            (screen_pos.x() - sp.x()) * out.x +
+            (screen_pos.y() - sp.y()) * out.y;
+        if (outward_proj <= 1.5) {
+          continue;
+        }
+      }
       const QPointF chev_sp = WorldToScreen(
           QPointF(wp.x + out.x * chev_mid, wp.y + out.y * chev_mid));
       const double dx0 = sp.x() - screen_pos.x();
@@ -367,7 +387,8 @@ bool CanvasWidget::HitTestSubsystemEdge(const QPointF& screen_pos,
 }
 
 bool CanvasWidget::HitTestMultiInputDynamicEdge(
-    const QPointF& screen_pos, localroute::Id* out_block_id) const {
+    const QPointF& screen_pos, localroute::Id* out_block_id,
+    bool wiring_target_mode) const {
   if (zoom_ < ThemeTokens::kIconLodZoom) {
     return false;
   }
@@ -405,7 +426,13 @@ bool CanvasWidget::HitTestMultiInputDynamicEdge(
     const QPointF br = WorldToScreen(QPointF(b.rect.r, b.rect.b));
     const QRectF sr(tl, br);
     const double band = interaction_config_.dynamic_edge_band_px + 4.0;
-    if (std::abs(screen_pos.x() - sr.left()) <= band &&
+    const bool is_narrow = visual->shape == BlockShape::kNarrowBar;
+    const bool in_band =
+        (is_narrow && !wiring_target_mode)
+            ? (screen_pos.x() < sr.left() - 1.5 &&
+               screen_pos.x() >= sr.left() - band)
+            : (std::abs(screen_pos.x() - sr.left()) <= band);
+    if (in_band &&
         screen_pos.y() >= sr.top() - 4.0 &&
         screen_pos.y() <= sr.bottom() + 4.0) {
       if (out_block_id) *out_block_id = id;
@@ -588,7 +615,8 @@ localroute::Id CanvasWidget::HitTestBlock(const QPointF& world_pos) const {
     localroute::Rect hit_rect = rect;
     if (state && state->shape == BlockShape::kNarrowBar) {
       const double center_x = (rect.l + rect.r) * 0.5;
-      const double bar_half = ThemeTokens::kMuxBarWorldWidthPx * 0.5;
+      const double bar_half = std::max(
+          (rect.r - rect.l) * 0.5, ThemeTokens::kMuxBarWorldWidthPx * 0.5);
       hit_rect = {center_x - bar_half - pad, rect.t - pad,
                   center_x + bar_half + pad, rect.b + pad};
     } else if (state && (state->shape == BlockShape::kBusbar ||

@@ -144,7 +144,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         wire_src_ = {true, conn->second.src, conn->second.sp, branch};
         drag_start_world_ = QPointF(branch.x, branch.y);
         drag_current_world_ = world;
-        hover_pin_ = HitTestPin(pos, interaction_config_.port_hit_radius_px);
+        hover_pin_ = HitTestPin(pos, interaction_config_.port_hit_radius_px, true);
         drag_kind_ = DragKind::kWiring;
         setCursor(Qt::CrossCursor);
         update();
@@ -428,7 +428,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     dynamic_plus_block_id_ = 0;
 
     PinHit target =
-        HitTestPin(pos, interaction_config_.port_hit_radius_px);
+        HitTestPin(pos, interaction_config_.port_hit_radius_px, true);
     if (ShouldSkipOppositeBusbarPin(wire_src_, target)) {
       target = PinHit{};
     }
@@ -471,7 +471,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       } else {
         // Multi-input dynamic '+' left edge cursor & highlight.
         localroute::Id dyn_bid = 0;
-        if (HitTestMultiInputDynamicEdge(pos, &dyn_bid) &&
+        if (HitTestMultiInputDynamicEdge(pos, &dyn_bid, true) &&
             dyn_bid != wire_src_.block_id) {
           dynamic_plus_block_id_ = dyn_bid;
           setCursor(canvas_cursors::ArrowPlusBoxCursor());

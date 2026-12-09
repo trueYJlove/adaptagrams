@@ -38,6 +38,10 @@ void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
       break;
     }
     case BlockShape::kNarrowBar: {
+      if (halo_stroke_only) {
+        painter->drawRect(rect);
+        break;
+      }
       painter->save();
       const bool is_bus_bar =
           visual && (visual->kind == BlockKind::kBusCreator ||
@@ -48,9 +52,7 @@ void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
               : (is_bus_bar ? TokenColor(theme.reference)
                             : TokenColor(theme.block_border));
       if (is_bus_bar) {
-        const double bar_w = theme.mux_bar_world_width_px + 2.0;
-        const QRectF bar(rect.center().x() - bar_w * 0.5, rect.top(), bar_w,
-                         rect.height());
+        const QRectF bar = rect;
         const QColor bar_fill = (visual && visual->fill_color != 0)
                                     ? TokenColor(visual->fill_color)
                                     : QColor(239, 246, 255);
@@ -68,9 +70,7 @@ void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
       } else {
         painter->setPen(Qt::NoPen);
         painter->setBrush(bar_accent);
-        painter->drawRect(
-            QRectF(rect.center().x() - theme.mux_bar_world_width_px * 0.5,
-                   rect.top(), theme.mux_bar_world_width_px, rect.height()));
+        painter->drawRect(rect);
       }
       painter->restore();
       break;
@@ -843,13 +843,45 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
             painter.restore();
             continue;
           }
-          QPolygonF poly;
-          poly.reserve(static_cast<int>(rit->second.points.size()));
-          for (const auto& pt : rit->second.points) {
-            poly << QPointF(pt.x, pt.y);
+          std::vector<localroute::Point> core_pts = rit->second.points;
+          if (draw_rb_arrows && sig.type != SignalType::kPhysical &&
+              core_pts.size() >= 2) {
+            std::size_t last_j = core_pts.size();
+            double last_len = 0.0;
+            double ux = 1.0;
+            double uy = 0.0;
+            for (std::size_t k = core_pts.size() - 1; k > 0; --k) {
+              const double dx = core_pts.back().x - core_pts[k - 1].x;
+              const double dy = core_pts.back().y - core_pts[k - 1].y;
+              const double len = std::hypot(dx, dy);
+              if (len > 1e-6) {
+                last_j = k;
+                last_len = len;
+                ux = dx / len;
+                uy = dy / len;
+                break;
+              }
+            }
+            const double core_trim = 0.5 * rb_arrow_len;
+            if (last_j < core_pts.size()) {
+              if (last_len <= core_trim + 1e-6) {
+                core_pts.resize(last_j);
+              } else {
+                core_pts.resize(last_j + 1);
+                core_pts.back() = {core_pts.back().x - ux * core_trim,
+                                   core_pts.back().y - uy * core_trim};
+              }
+            }
           }
-          painter.setPen(core_pen);
-          painter.drawPolyline(poly);
+          if (core_pts.size() >= 2) {
+            QPolygonF poly;
+            poly.reserve(static_cast<int>(core_pts.size()));
+            for (const auto& pt : core_pts) {
+              poly << QPointF(pt.x, pt.y);
+            }
+            painter.setPen(core_pen);
+            painter.drawPolyline(poly);
+          }
         }
         if (!rb_arrows.empty()) {
           for (const RbArrow& ah : rb_arrows) {

@@ -325,29 +325,12 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
   }
 
   if (!outline_rects.isEmpty()) {
-    painter->setBrush(Qt::NoBrush);
-    if (outline_rects.size() <= 256) {
-      glow_rects.reserve(outline_rects.size());
-      for (QRectF& r : outline_rects) {
-        r = r.adjusted(-2.2, -2.2, 2.2, 2.2);
-        glow_rects.append(r.adjusted(-1.2, -1.2, 1.2, 1.2));
-      }
-      painter->setPen(QPen(TokenColor(theme_config_.selection_glow),
-                           std::max(2.5, theme_config_.selection_glow_px * 0.65),
-                           Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-      painter->drawRects(glow_rects);
-      painter->setPen(QPen(selection_color, theme_config_.selection_outline_px,
-                           Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-      painter->drawRects(outline_rects);
-    } else {
-      for (QRectF& r : outline_rects) {
-        r = r.adjusted(-2.2, -2.2, 2.2, 2.2);
-      }
-      painter->setRenderHint(QPainter::Antialiasing, false);
-      painter->setPen(QPen(selection_color, theme_config_.selection_outline_px,
-                           Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-      painter->drawRects(outline_rects);
-      painter->setRenderHint(QPainter::Antialiasing, true);
+    const bool draw_glow = outline_rects.size() <= 256;
+    const QColor glow_color = TokenColor(theme_config_.selection_glow);
+    for (const QRectF& r : outline_rects) {
+      canvas::render::DrawBlockSelectionFrame(
+          *painter, r, zoom_, theme_config_.block_border_world_px,
+          selection_color, glow_color, draw_glow);
     }
   }
 
@@ -370,9 +353,15 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
   if (ShouldDrawReferenceBlockBrackets()) {
     const QRectF reference_rect = screen_rect_for_block(reference_block_id_);
     if (!reference_rect.isEmpty()) {
-      const QRectF r = reference_rect.adjusted(
-          -theme_config_.reference_outset_px, -theme_config_.reference_outset_px,
-          theme_config_.reference_outset_px, theme_config_.reference_outset_px);
+      const double sel_outline_w =
+          canvas::render::ComputeBlockSelectionOutlineWidthPx(zoom_);
+      const double sel_outset = canvas::render::ComputeBlockSelectionOutsetPx(
+          zoom_, theme_config_.block_border_world_px);
+      const double ref_outset = std::max(
+          theme_config_.reference_outset_px,
+          sel_outset + 0.5 * sel_outline_w + 3.0);
+      const QRectF r = reference_rect.adjusted(-ref_outset, -ref_outset,
+                                               ref_outset, ref_outset);
       const double arm = theme_config_.reference_arm_px;
       painter->setPen(
           QPen(selection_color, 1.5, Qt::SolidLine, Qt::SquareCap));

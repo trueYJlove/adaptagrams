@@ -280,6 +280,11 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     }
   };
 
+  const double unselected_tip_inset_px =
+      std::min(theme_config_.arrow_tip_inset_px, 1.2 * zoom_);
+  const double unselected_arrow_trim =
+      unselected_tip_inset_px * inv_zoom + 0.5 * st->arrow_len;
+
   auto append_pending_wire = [&](localroute::Id cid, int arrow_bucket,
                                  QVector<QLineF>* dst, bool is_ref) {
     const auto cit = all_conns.find(cid);
@@ -310,21 +315,22 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
       arrows_.push_back({cid, b.x, b.y, in_dir.x, in_dir.y, arrow_bucket,
                          is_ref, last_len});
     }
-    const bool trim_pending =
-        has_pending_arrow && (arrow_bucket == 2 || arrow_bucket == 6);
+    const bool is_pending_hi = (arrow_bucket == 2 || arrow_bucket == 6);
+    const double pending_trim_len =
+        is_pending_hi ? st->arrow_len : unselected_arrow_trim;
     auto trimmed_end = [&](localroute::Point p0, localroute::Point p1,
                            bool* emit_seg) -> localroute::Point {
       *emit_seg = true;
-      if (!trim_pending) return p1;
+      if (!has_pending_arrow) return p1;
       const double dx = p1.x - p0.x;
       const double dy = p1.y - p0.y;
       const double seg_len = std::hypot(dx, dy);
-      if (seg_len <= st->arrow_len + 1e-6) {
+      if (seg_len <= pending_trim_len + 1e-6) {
         *emit_seg = false;
         return p1;
       }
-      return {p1.x - (dx / seg_len) * st->arrow_len,
-              p1.y - (dy / seg_len) * st->arrow_len};
+      return {p1.x - (dx / seg_len) * pending_trim_len,
+              p1.y - (dy / seg_len) * pending_trim_len};
     };
     if (a.x == b.x || a.y == b.y) {
       bool emit_seg = true;
@@ -389,7 +395,8 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
                             compilation_visual_preview_enabled_)
             .type == SignalType::kPhysical;
     const bool trim_arrow_end =
-        emit_arrow && st->draw_arrows && !st->low_detail && is_hi && !is_phys;
+        emit_arrow && st->draw_arrows && !st->low_detail && !is_phys;
+    const double trim_len = is_hi ? st->arrow_len : unselected_arrow_trim;
     std::size_t last_j = pts.size();
     double last_len = 0.0;
     double last_ux = 1.0;
@@ -416,9 +423,9 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
       localroute::Point p1 = pts[j];
       std::uint8_t seg_fc = 0;
       if (do_trim && j == last_j) {
-        if (last_len <= st->arrow_len + 1e-6) continue;
-        p1 = {pts.back().x - last_ux * st->arrow_len,
-              pts.back().y - last_uy * st->arrow_len};
+        if (last_len <= trim_len + 1e-6) continue;
+        p1 = {pts.back().x - last_ux * trim_len,
+              pts.back().y - last_uy * trim_len};
         if (std::abs(p0.y - p1.y) <= 1e-6) {
           seg_fc = (last_ux > 0.0) ? 2 : 1;
         } else if (std::abs(p0.x - p1.x) <= 1e-6) {
@@ -687,11 +694,30 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
         canvas::core::SplitPolylineAtArcLength(*pts0, s_split, &parent_prefix,
                                                nullptr);
         if (parent_prefix.size() >= 2) {
-          process_routed_conn(net_cids.front(), 6, 8, 7, &parent_prefix, false);
+          const bool only_this_branch_net =
+              selected_blocks_.empty() && selected_dangling_ids_.empty() &&
+              selected_annotations_.empty() && selected_area_ids_.empty() &&
+              selected_area_id_ == 0 && hi_routed_by_net.size() == 1 &&
+              net_cids.size() == highlighted_conns_.size();
+          const bool ref_in_this_net =
+              (reference_kind_ == ReferenceSelectionKind::kConn &&
+               reference_conn_id_ != 0 &&
+               std::find(net_cids.begin(), net_cids.end(),
+                         reference_conn_id_) != net_cids.end());
+          const bool emphasize_parent_trunk =
+              only_this_branch_net || ref_in_this_net;
+          if (emphasize_parent_trunk) {
+            process_routed_conn(net_cids.front(), 6, 8, 7, &parent_prefix,
+                                false);
+          } else {
+            process_routed_conn(net_cids.front(), 2, 5, 3, &parent_prefix,
+                                false);
+          }
           if (IsCompiledCustomWire(canvas_model_, all_conns, net_cids.front(),
                                    compilation_visual_preview_enabled_)) {
-            st->branch_parent_overlay_trunks.emplace_back(
-                net_cids.front(), std::move(parent_prefix));
+            st->branch_parent_overlay_trunks.push_back(
+                {net_cids.front(), std::move(parent_prefix),
+                 emphasize_parent_trunk});
           }
         }
         for (localroute::Id cid : net_cids) {

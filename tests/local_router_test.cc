@@ -2992,6 +2992,42 @@ void TestMinDstStubArrowClearance() {
     CHECK(rt.status == Status::kValid);
     CHECK(rt.points.size() == 2);
   }
+
+  // 7. Batch 4 stub lengths (min_dst_stub = 16.0, pin_stub = 20.0):
+  //    normal gap produces >= 16.0 destination stub, and narrow facing gaps
+  //    (< 20.0) degrade smoothly within the available corridor without detouring.
+  {
+    Config cfg;
+    cfg.pin_stub = 20.0;
+    cfg.min_dst_stub = 16.0;
+    {
+      LocalOrthogonalRouter r(cfg);
+      r.AddBlock({1, {0.0, 0.0, 80.0, 50.0}, {{200, 1.0, 0.5, kRight}}});
+      r.AddBlock({2, {120.0, 30.0, 200.0, 80.0}, {{100, 0.0, 0.5, kLeft}}});
+      r.AddConnector({1, 1, 200, 2, 100});
+      r.RouteAllParallel(1);
+      const Route& rt = r.route(1);
+      CHECK(rt.status == Status::kValid);
+      CHECK(rt.points.size() >= 3);
+      const Point& u = rt.points[rt.points.size() - 2];
+      const Point& v = rt.points.back();
+      CHECK(std::abs(v.x - u.x) + std::abs(v.y - u.y) >= 16.0 - 1e-6);
+    }
+    for (double gap : {18.0, 14.0, 10.0}) {
+      LocalOrthogonalRouter r(cfg);
+      r.AddBlock({1, {0.0, 0.0, 80.0, 50.0}, {{200, 1.0, 0.5, kRight}}});
+      r.AddBlock(
+          {2, {80.0 + gap, 25.0, 160.0 + gap, 75.0}, {{100, 0.0, 0.5, kLeft}}});
+      r.AddConnector({1, 1, 200, 2, 100});
+      r.RouteAllParallel(1);
+      const Route& rt = r.route(1);
+      CHECK(rt.status == Status::kValid);
+      CHECK(rt.points.size() == 4);
+      for (const Point& pt : rt.points) {
+        CHECK(pt.x >= 80.0 - 1e-6 && pt.x <= 80.0 + gap + 1e-6);
+      }
+    }
+  }
 }
 
 void TestTightCorridorNudgeAndDetour() {

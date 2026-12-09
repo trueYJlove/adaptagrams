@@ -258,6 +258,18 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
         }
       }
     }
+    const double facing_gap =
+        (q.conn.src != q.conn.dst)
+            ? FacingBlockGap(src->rect, sp->dirs, dst->rect, dp->dirs)
+            : std::numeric_limits<double>::infinity();
+    if (q.cfg.min_dst_stub > 0.0 && std::isfinite(facing_gap) &&
+        facing_gap >= 10.0 && facing_gap < 2.0 * q.cfg.buffer) {
+      const double pinched = PinchedBuffer(facing_gap, q.cfg.buffer);
+      src_buf = std::min(src_buf, pinched);
+      dst_buf = std::min(dst_buf, pinched);
+    }
+    const double eff_min_dst_stub =
+        EffectiveMinDstStub(q.cfg.min_dst_stub, facing_gap, src_buf);
     const Rect aa = src->rect.Pad(src_buf);
     const Rect bb = dst->rect.Pad(dst_buf);
 
@@ -269,7 +281,7 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
         return bb;
       }
       return b_obs->rect.Pad(StubAwareObstacleBuffer(
-          b_obs->rect, a, b, dp->dirs, q.cfg.buffer, q.cfg.min_dst_stub));
+          b_obs->rect, a, b, dp->dirs, q.cfg.buffer, eff_min_dst_stub));
     };
 
     const bool check_wires =
@@ -388,24 +400,24 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       push_pin_stubs(a, sp->dirs);
       push_pin_stubs(b, dp->dirs);
     }
-    if (q.cfg.min_dst_stub > 0.0) {
+    if (eff_min_dst_stub > 0.0) {
       if (dp->dirs & kLeft) {
-        const double vx = b.x - q.cfg.min_dst_stub;
+        const double vx = b.x - eff_min_dst_stub;
         xs.push_back(vx);
         min_x = std::min(min_x, vx);
       }
       if (dp->dirs & kRight) {
-        const double vx = b.x + q.cfg.min_dst_stub;
+        const double vx = b.x + eff_min_dst_stub;
         xs.push_back(vx);
         max_x = std::max(max_x, vx);
       }
       if (dp->dirs & kUp) {
-        const double vy = b.y - q.cfg.min_dst_stub;
+        const double vy = b.y - eff_min_dst_stub;
         ys.push_back(vy);
         min_y = std::min(min_y, vy);
       }
       if (dp->dirs & kDown) {
-        const double vy = b.y + q.cfg.min_dst_stub;
+        const double vy = b.y + eff_min_dst_stub;
         ys.push_back(vy);
         max_y = std::max(max_y, vy);
       }
@@ -693,7 +705,7 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       return (shortfall > 1e-6) ? (2.5 * shortfall + 8.0) : 0.0;
     };
 
-    const double dst_target = std::max(target_stub, q.cfg.min_dst_stub);
+    const double dst_target = std::max(target_stub, eff_min_dst_stub);
     auto dst_short_stub_penalty = [&](double dist) -> double {
       if (dst_target <= q.cfg.buffer + 1e-6) {
         return 0.0;
@@ -756,7 +768,7 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
         ++steps;
         if (!bb.Inside({xs[cx], ys[cy]})) {
           const double dist = std::abs(xs[cx] - b.x) + std::abs(ys[cy] - b.y);
-          if (dist < q.cfg.min_dst_stub - 1e-6) {
+          if (dist < eff_min_dst_stub - 1e-6) {
             continue;
           }
           if (!found_first) {

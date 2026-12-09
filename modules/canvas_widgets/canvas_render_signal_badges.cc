@@ -32,11 +32,17 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
                     interaction_config_.minimum_destination_stub_world_px - 2.0));
 
   painter->setRenderHint(QPainter::Antialiasing, false);
-  QPen valid_pen(TokenColor(theme_config_.block_border),
-                 theme_config_.scalar_wire_world_px);
+  const QColor wire_base_color = TokenColor(theme_config_.block_border);
+  const QColor faded_wire_color =
+      canvas::render::ApplyBlockBorderZoomFade(wire_base_color, zoom_);
+  QPen valid_pen(wire_base_color, theme_config_.scalar_wire_world_px);
   valid_pen.setCapStyle(Qt::FlatCap);
   valid_pen.setJoinStyle(Qt::MiterJoin);
   valid_pen.setCosmetic(true);
+  QPen faded_valid_pen(faded_wire_color, theme_config_.scalar_wire_world_px);
+  faded_valid_pen.setCapStyle(Qt::FlatCap);
+  faded_valid_pen.setJoinStyle(Qt::MiterJoin);
+  faded_valid_pen.setCosmetic(true);
   QPen pending_pen(
       st.low_detail ? QColor(115, 134, 158, 140) : QColor(115, 134, 158), 1.2,
       st.low_detail ? Qt::SolidLine : Qt::DashLine);
@@ -44,10 +50,24 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   QPen display_pen =
       highlight_fallback_ ? QPen(QColor(230, 126, 34), 1.5) : valid_pen;
   display_pen.setCosmetic(true);
+  QPen faded_display_pen =
+      highlight_fallback_
+          ? QPen(canvas::render::ApplyBlockBorderZoomFade(QColor(230, 126, 34),
+                                                          zoom_),
+                 1.5)
+          : faded_valid_pen;
+  faded_display_pen.setCosmetic(true);
   QPen warn_pen(TokenColor(theme_config_.dangling_signal), 1.8, Qt::DashLine);
   warn_pen.setCapStyle(Qt::FlatCap);
   warn_pen.setJoinStyle(Qt::MiterJoin);
   warn_pen.setCosmetic(true);
+  QPen faded_warn_pen(
+      canvas::render::ApplyBlockBorderZoomFade(
+          TokenColor(theme_config_.dangling_signal), zoom_),
+      1.8, Qt::DashLine);
+  faded_warn_pen.setCapStyle(Qt::FlatCap);
+  faded_warn_pen.setJoinStyle(Qt::MiterJoin);
+  faded_warn_pen.setCosmetic(true);
   const QColor sel_color = TokenColor(theme_config_.selection);
   const int hi_halo_w =
       canvas::render::ComputeSelectedWireHaloWidthPx(zoom_, false);
@@ -265,29 +285,33 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
             : std::min(theme_config_.arrow_tip_inset_px, 1.2 * zoom_);
     const double len_s = st.arrow_len * zoom_;
     const double half_w_s = a_half_w * zoom_;
-    const double tip_inset =
-        highlighted_only
-            ? 0.0
-            : std::min(theme_config_.arrow_tip_inset_px * inv_zoom, 1.2);
+    const double tip_inset_world = tip_inset_px * inv_zoom;
     auto resolve_core_color = [&](const ArrowHead& ah) -> QColor {
+      QColor col;
       switch (ah.bucket) {
         case 0:
         case 2:
         case 6: {
           const QColor src_fg =
               SourceBlockFgColor(canvas_model_, all_conns, ah.conn_id);
-          return src_fg.isValid() ? src_fg : TokenColor(theme_config_.block_border);
+          col = src_fg.isValid() ? src_fg : wire_base_color;
+          break;
         }
         case 1:
         case 3:
         case 7:
-          return highlight_fallback_ ? QColor(230, 126, 34)
-                                     : TokenColor(theme_config_.block_border);
+          col = highlight_fallback_ ? QColor(230, 126, 34) : wire_base_color;
+          break;
         case 9:
-          return QColor(115, 134, 158);
+          col = QColor(115, 134, 158);
+          break;
         default:
-          return TokenColor(theme_config_.dangling_signal);
+          col = TokenColor(theme_config_.dangling_signal);
+          break;
       }
+      return highlighted_only
+                 ? col
+                 : canvas::render::ApplyBlockBorderZoomFade(col, zoom_);
     };
 
     if (phase == ArrowPass::kHighlightCore) {
@@ -361,8 +385,8 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         painter->restore();
         continue;
       }
-      const double tx = ah.x - ah.dx * tip_inset;
-      const double ty = ah.y - ah.dy * tip_inset;
+      const double tx = ah.x - ah.dx * tip_inset_world;
+      const double ty = ah.y - ah.dy * tip_inset_world;
       const double bx = tx - ah.dx * st.arrow_len;
       const double by = ty - ah.dy * st.arrow_len;
       const double px = -ah.dy * a_half_w;
@@ -387,13 +411,12 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   if (st.draw_crossings &&
       (!gap_fades_[0].empty() || !gap_fades_[1].empty() ||
        !gap_fades_[4].empty())) {
-    DrawBucketGapFades(painter, 0, valid_pen, st.total_gap_fades);
-    DrawBucketGapFades(painter, 1, display_pen, st.total_gap_fades);
-    DrawBucketGapFades(painter, 4, warn_pen, st.total_gap_fades);
+    DrawBucketGapFades(painter, 0, faded_valid_pen, st.total_gap_fades);
+    DrawBucketGapFades(painter, 1, faded_display_pen, st.total_gap_fades);
+    DrawBucketGapFades(painter, 4, faded_warn_pen, st.total_gap_fades);
   }
   if (!render_valid_segs_.isEmpty()) {
-    draw_crisp_ortho_segs(render_valid_segs_,
-                          TokenColor(theme_config_.block_border), 1, false);
+    draw_crisp_ortho_segs(render_valid_segs_, faded_wire_color, 1, false);
   }
   if (!render_pending_segs_.isEmpty()) {
     painter->setPen(pending_pen);
@@ -401,15 +424,14 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   }
   if (!render_display_segs_.isEmpty()) {
     if (highlight_fallback_) {
-      painter->setPen(display_pen);
+      painter->setPen(faded_display_pen);
       painter->drawLines(render_display_segs_);
     } else {
-      draw_crisp_ortho_segs(render_display_segs_,
-                            TokenColor(theme_config_.block_border), 1, false);
+      draw_crisp_ortho_segs(render_display_segs_, faded_wire_color, 1, false);
     }
   }
   if (!render_warn_segs_.isEmpty()) {
-    painter->setPen(warn_pen);
+    painter->setPen(faded_warn_pen);
     painter->drawLines(render_warn_segs_);
   }
 
@@ -424,9 +446,9 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     }
     painter->setRenderHint(QPainter::Antialiasing, false);
   };
-  draw_hops(0, valid_pen);
-  draw_hops(1, display_pen);
-  draw_hops(4, warn_pen);
+  draw_hops(0, faded_valid_pen);
+  draw_hops(1, faded_display_pen);
+  draw_hops(4, faded_warn_pen);
 
   struct DeferredCustomWire {
     localroute::Id cid = 0;
@@ -437,6 +459,10 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     QColor orig_col;
   };
   std::vector<DeferredCustomWire> deferred_selected_custom;
+
+  const double unselected_arrow_trim =
+      std::min(theme_config_.arrow_tip_inset_px, 1.2 * zoom_) * inv_zoom +
+      0.5 * st.arrow_len;
 
   auto draw_custom_wire_pass =
       [&](const std::vector<localroute::Point>& points, bool selected,
@@ -473,17 +499,20 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         width = canvas::render::ComputePhysicalWireScreenWidthPx(zoom_);
         break;
     }
+    if (!selected) {
+      color = canvas::render::ApplyBlockBorderZoomFade(color, zoom_);
+    }
     auto snap_ortho_pt = [&](localroute::Point p) { return p; };
     auto append_offset_route = [&](QVector<QLineF>* lines,
                                    const std::vector<localroute::Point>& pts,
                                    double offset,
                                    std::vector<std::uint8_t>* out_fc = nullptr,
-                                   bool trim_end = false) {
+                                   double trim_len = 0.0) {
       std::size_t last_j = pts.size();
       double last_len = 0.0;
       double last_ux = 1.0;
       double last_uy = 0.0;
-      if (trim_end && pts.size() >= 2) {
+      if (trim_len > 1e-6 && pts.size() >= 2) {
         for (std::size_t k = pts.size() - 1; k > 0; --k) {
           const double dx = pts.back().x - pts[k - 1].x;
           const double dy = pts.back().y - pts[k - 1].y;
@@ -497,16 +526,16 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
           }
         }
       }
-      const bool do_trim = trim_end && last_j < pts.size();
+      const bool do_trim = (trim_len > 1e-6) && last_j < pts.size();
       for (std::size_t i = 1; i < pts.size(); ++i) {
         if (do_trim && i > last_j) break;
         localroute::Point a = snap_ortho_pt(pts[i - 1]);
         localroute::Point b_raw = pts[i];
         std::uint8_t seg_fc = 0;
         if (do_trim && i == last_j) {
-          if (last_len <= st.arrow_len + 1e-6) continue;
-          b_raw = {pts.back().x - last_ux * st.arrow_len,
-                   pts.back().y - last_uy * st.arrow_len};
+          if (last_len <= trim_len + 1e-6) continue;
+          b_raw = {pts.back().x - last_ux * trim_len,
+                   pts.back().y - last_uy * trim_len};
           if (std::abs(a.y - b_raw.y) <= 1e-6) {
             seg_fc = (last_ux > 0.0) ? 2 : 1;
           } else if (std::abs(a.x - b_raw.x) <= 1e-6) {
@@ -627,19 +656,22 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
                              static_cast<int>(std::lround(base_pen.widthF())));
         return;
       }
+      const double core_trim =
+          has_arrow ? (selected ? 0.5 * st.arrow_len : unselected_arrow_trim)
+                    : 0.0;
       if (state.type == SignalType::kVirtualBus) {
         const double offset = theme_config_.virtual_bus_offset_px * inv_zoom;
-        append_offset_route(&signal_lines, points, -offset);
+        append_offset_route(&signal_lines, points, -offset, nullptr, core_trim);
         painter->setPen(base_pen);
         painter->drawLines(signal_lines);
         signal_lines.clear();
-        append_offset_route(&signal_lines, points, 0.0);
+        append_offset_route(&signal_lines, points, 0.0, nullptr, core_trim);
         QPen mid_dash(color, width, Qt::DashLine);
         mid_dash.setCosmetic(true);
         painter->setPen(mid_dash);
         painter->drawLines(signal_lines);
         signal_lines.clear();
-        append_offset_route(&signal_lines, points, offset);
+        append_offset_route(&signal_lines, points, offset, nullptr, core_trim);
         painter->setPen(base_pen);
         painter->drawLines(signal_lines);
       } else if (state.type == SignalType::kNonvirtualBus) {
@@ -648,22 +680,22 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         rail_pen.setCapStyle(Qt::FlatCap);
         rail_pen.setCosmetic(true);
         painter->setPen(rail_pen);
-        append_offset_route(&signal_lines, points, -offset);
+        append_offset_route(&signal_lines, points, -offset, nullptr, core_trim);
         painter->drawLines(signal_lines);
         signal_lines.clear();
-        append_offset_route(&signal_lines, points, offset);
+        append_offset_route(&signal_lines, points, offset, nullptr, core_trim);
         painter->drawLines(signal_lines);
       } else if (state.type == SignalType::kArrayBus) {
         const double offset = theme_config_.array_bus_offset_px * inv_zoom;
         painter->setPen(base_pen);
-        append_offset_route(&signal_lines, points, -offset);
+        append_offset_route(&signal_lines, points, -offset, nullptr, core_trim);
         painter->drawLines(signal_lines);
         signal_lines.clear();
-        append_offset_route(&signal_lines, points, offset);
+        append_offset_route(&signal_lines, points, offset, nullptr, core_trim);
         painter->drawLines(signal_lines);
       } else {
         painter->setPen(base_pen);
-        append_offset_route(&signal_lines, points, 0.0);
+        append_offset_route(&signal_lines, points, 0.0, nullptr, core_trim);
         painter->drawLines(signal_lines);
       }
     };
@@ -705,8 +737,9 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       signal_lines.reserve(static_cast<int>(points.size()));
       std::vector<std::uint8_t> seg_fc;
       seg_fc.reserve(points.size());
-      append_offset_route(&signal_lines, points, 0.0, &seg_fc,
-                          selected && has_arrow);
+      const double crisp_trim =
+          has_arrow ? (selected ? st.arrow_len : unselected_arrow_trim) : 0.0;
+      append_offset_route(&signal_lines, points, 0.0, &seg_fc, crisp_trim);
       if (selected && halo_pass_only) {
         draw_round_halo_segs(signal_lines, sel_color, cust_halo_w, &seg_fc);
       }
@@ -735,8 +768,8 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   // Compiled signal styles, physical domain wires, signal names & micro-badges.
   if (!st.low_detail) {
     for (const auto& trunk_entry : st.branch_parent_overlay_trunks) {
-      const localroute::Id cid = trunk_entry.first;
-      const auto& trunk_pts = trunk_entry.second;
+      const localroute::Id cid = trunk_entry.conn_id;
+      const auto& trunk_pts = trunk_entry.points;
       if (trunk_pts.size() < 2) continue;
       const auto route_it = routes.find(cid);
       if (route_it == routes.end() ||
@@ -753,7 +786,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       const CanvasSignalState state = ResolveRenderSignal(
           canvas_model_, cid, compilation_visual_preview_enabled_);
       deferred_selected_custom.push_back(
-          {cid, trunk_pts, /*is_ref_trunk=*/true, /*has_arrow=*/false, state,
+          {cid, trunk_pts, trunk_entry.is_ref_trunk, /*has_arrow=*/false, state,
            orig_col});
     }
 
@@ -965,7 +998,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   if (st.draw_solder && !st.normal_solder_joints.empty()) {
     painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setPen(Qt::NoPen);
-    painter->setBrush(TokenColor(theme_config_.block_border));
+    painter->setBrush(faded_wire_color);
     const double dot_r =
         zoom_ < 0.5 ? 2.0 * inv_zoom : 3.0 / std::clamp(zoom_, 0.4, 1.5);
     for (const localroute::Point pt : st.normal_solder_joints) {
@@ -1131,9 +1164,12 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     QPolygonF path;
     path.reserve(static_cast<int>(points.size()));
     for (const localroute::Point& pt : points) path << QPointF(pt.x, pt.y);
-    QPen dangling_pen(
+    const QColor dang_col =
         selected ? TokenColor(theme_config_.reference)
-                 : TokenColor(theme_config_.dangling_signal),
+                 : canvas::render::ApplyBlockBorderZoomFade(
+                       TokenColor(theme_config_.dangling_signal), zoom_);
+    QPen dangling_pen(
+        dang_col,
         selected ? 2.0 : theme_config_.scalar_wire_world_px, Qt::DashLine,
         Qt::FlatCap, Qt::MiterJoin);
     dangling_pen.setCosmetic(true);
@@ -1165,9 +1201,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         QPointF(free_end.x - dx * cs - tx * cs, free_end.y - dy * cs - ty * cs),
     };
     painter->setRenderHint(QPainter::Antialiasing, true);
-    QPen chev_pen(selected ? TokenColor(theme_config_.reference)
-                           : TokenColor(theme_config_.dangling_signal),
-                  selected ? 2.0 : 1.4, Qt::SolidLine, Qt::RoundCap,
+    QPen chev_pen(dang_col, selected ? 2.0 : 1.4, Qt::SolidLine, Qt::RoundCap,
                   Qt::MiterJoin);
     chev_pen.setCosmetic(true);
     painter->setPen(chev_pen);
