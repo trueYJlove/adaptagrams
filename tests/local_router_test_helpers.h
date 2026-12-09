@@ -381,5 +381,7 @@ void TestAutoRouteConnectorsSnapshotConsistencyAcrossThreshold();
 void TestExportRegionToSvgDeterministicOrder();
 void TestAsyncWorkerExceptionConsumedAndRecovers();
 void TestAsyncParallelColdStartValidAndDeterministic();
+void TestAsyncParallelChurnStressNoDeadlockOrCorrupt();
+void TestAsyncParallelCancelAndRestartCleanRecovery();
 
 }  // namespace localroute

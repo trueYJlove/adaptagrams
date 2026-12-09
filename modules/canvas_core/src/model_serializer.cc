@@ -28,6 +28,16 @@ std::string FromQStr(const QString& s) {
 
 constexpr double kMaxSafeJsonInt = 9007199254740991.0;
 constexpr qint64 kMaxProjectFileBytes = 64 * 1024 * 1024;
+constexpr double kMaxFiniteCoord = 1e7;
+
+double ReadFiniteDouble(const QJsonValue& v, double fallback,
+                        double min_v = -kMaxFiniteCoord,
+                        double max_v = kMaxFiniteCoord) {
+  if (!v.isDouble()) return fallback;
+  const double d = v.toDouble();
+  if (!std::isfinite(d)) return fallback;
+  return std::clamp(d, min_v, max_v);
+}
 
 template <typename UInt>
 bool ReadBoundedUnsigned(const QJsonValue& v, UInt fallback, UInt* out) {
@@ -75,10 +85,12 @@ QJsonObject RectToJson(const localroute::Rect& r) {
 }
 
 localroute::Rect RectFromJson(const QJsonObject& obj) {
-  return localroute::Rect{obj.value(QStringLiteral("l")).toDouble(0.0),
-                          obj.value(QStringLiteral("t")).toDouble(0.0),
-                          obj.value(QStringLiteral("r")).toDouble(60.0),
-                          obj.value(QStringLiteral("b")).toDouble(40.0)};
+  const double l = ReadFiniteDouble(obj.value(QStringLiteral("l")), 0.0);
+  const double t = ReadFiniteDouble(obj.value(QStringLiteral("t")), 0.0);
+  const double r = ReadFiniteDouble(obj.value(QStringLiteral("r")), l + 60.0);
+  const double b = ReadFiniteDouble(obj.value(QStringLiteral("b")), t + 40.0);
+  return localroute::Rect{std::min(l, r), std::min(t, b), std::max(l, r),
+                          std::max(t, b)};
 }
 
 QJsonArray PointsToJson(const std::vector<localroute::Point>& pts) {
@@ -96,9 +108,16 @@ std::vector<localroute::Point> PointsFromJson(const QJsonArray& arr) {
   std::vector<localroute::Point> pts;
   pts.reserve(static_cast<std::size_t>(arr.size()));
   for (const auto& v : arr) {
+    if (!v.isObject()) continue;
     const QJsonObject o = v.toObject();
-    pts.push_back({o.value(QStringLiteral("x")).toDouble(),
-                   o.value(QStringLiteral("y")).toDouble()});
+    const QJsonValue xv = o.value(QStringLiteral("x"));
+    const QJsonValue yv = o.value(QStringLiteral("y"));
+    if (!xv.isDouble() || !yv.isDouble()) continue;
+    const double x = xv.toDouble();
+    const double y = yv.toDouble();
+    if (!std::isfinite(x) || !std::isfinite(y)) continue;
+    pts.push_back({std::clamp(x, -kMaxFiniteCoord, kMaxFiniteCoord),
+                   std::clamp(y, -kMaxFiniteCoord, kMaxFiniteCoord)});
   }
   return pts;
 }
@@ -537,10 +556,10 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
       return false;
     }
     page.name = FromQStr(po.value(QStringLiteral("name")).toString("Model"));
-    page.zoom = std::clamp(po.value(QStringLiteral("zoom")).toDouble(1.0), 0.05,
-                           4.0);
-    page.pan_x = po.value(QStringLiteral("pan_x")).toDouble(0.0);
-    page.pan_y = po.value(QStringLiteral("pan_y")).toDouble(0.0);
+    page.zoom = ReadFiniteDouble(po.value(QStringLiteral("zoom")), 1.0, 0.05,
+                                 4.0);
+    page.pan_x = ReadFiniteDouble(po.value(QStringLiteral("pan_x")), 0.0);
+    page.pan_y = ReadFiniteDouble(po.value(QStringLiteral("pan_y")), 0.0);
     page.model.set_show_signal_dimensions(
         po.value(QStringLiteral("show_signal_dimensions")).toBool(false));
     page.model.set_hide_automatic_block_names(
@@ -548,6 +567,10 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
 
     std::unordered_set<localroute::Id> block_ids;
     for (const auto& bv : po.value(QStringLiteral("blocks")).toArray()) {
+      if (!bv.isObject()) {
+        if (error) *error = "invalid block entry";
+        return false;
+      }
       const QJsonObject bo = bv.toObject();
       localroute::Block blk;
       if (!ReadBoundedUnsigned<localroute::Id>(bo.value(QStringLiteral("id")), 0,
@@ -564,16 +587,22 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
       ClampBlockDimensions(&bw, &bh, ThemeTokens::kMinimumBlockSizePx);
       blk.rect = {cx - bw * 0.5, cy - bh * 0.5, cx + bw * 0.5, cy + bh * 0.5};
 
+      std::unordered_set<localroute::Id> pin_ids;
       for (const auto& pinv : bo.value(QStringLiteral("pins")).toArray()) {
+        if (!pinv.isObject()) {
+          if (error) *error = "invalid pin entry";
+          return false;
+        }
         const QJsonObject pino = pinv.toObject();
         localroute::Pin p;
         if (!ReadBoundedUnsigned<localroute::Id>(pino.value(QStringLiteral("id")),
-                                                 0, &p.id)) {
-          if (error) *error = "invalid pin id";
+                                                 0, &p.id) ||
+            !pin_ids.insert(p.id).second) {
+          if (error) *error = "invalid or duplicate pin id";
           return false;
         }
-        p.x = pino.value(QStringLiteral("x")).toDouble();
-        p.y = pino.value(QStringLiteral("y")).toDouble();
+        p.x = ReadFiniteDouble(pino.value(QStringLiteral("x")), 0.0, 0.0, 1.0);
+        p.y = ReadFiniteDouble(pino.value(QStringLiteral("y")), 0.0, 0.0, 1.0);
         p.dirs = ReadUnsignedOrDefault<unsigned>(
             pino.value(QStringLiteral("dirs")), 0);
         blk.pins.push_back(p);
@@ -690,6 +719,10 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
 
     std::unordered_set<localroute::Id> conn_ids;
     for (const auto& cv : po.value(QStringLiteral("conns")).toArray()) {
+      if (!cv.isObject()) {
+        if (error) *error = "invalid conn entry";
+        return false;
+      }
       const QJsonObject co = cv.toObject();
       localroute::Conn c;
       if (!ReadBoundedUnsigned<localroute::Id>(co.value(QStringLiteral("id")), 0,
@@ -714,6 +747,10 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
     }
 
     for (const auto& rv : po.value(QStringLiteral("routes")).toArray()) {
+      if (!rv.isObject()) {
+        if (error) *error = "invalid route entry";
+        return false;
+      }
       const QJsonObject ro = rv.toObject();
       localroute::Id cid = 0;
       if (!ReadBoundedUnsigned<localroute::Id>(ro.value(QStringLiteral("id")), 0,
@@ -731,6 +768,10 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
     }
 
     for (const auto& av : po.value(QStringLiteral("annotations")).toArray()) {
+      if (!av.isObject()) {
+        if (error) *error = "invalid annotation entry";
+        return false;
+      }
       const QJsonObject ao = av.toObject();
       CanvasAnnotation ann;
       if (!ReadBoundedUnsigned<localroute::Id>(ao.value(QStringLiteral("id")), 0,

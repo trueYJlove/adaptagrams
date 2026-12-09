@@ -3727,4 +3727,145 @@ void TestAsyncParallelColdStartValidAndDeterministic() {
   CHECK(run1 == run2);
 }
 
+void TestAsyncParallelChurnStressNoDeadlockOrCorrupt() {
+  Config cfg;
+  cfg.enable_channel_nudging = true;
+
+  LocalOrthogonalRouter initial(cfg);
+  Id next_cid = 1;
+  for (Id b = 1; b <= 160; ++b) {
+    const double col = static_cast<double>((b - 1) % 16);
+    const double row = static_cast<double>((b - 1) / 16);
+    const double x = col * 140.0;
+    const double y = row * 90.0;
+    initial.AddBlock(
+        {b,
+         {x, y, x + 50.0, y + 40.0},
+         {{1, 1.0, 0.3, kRight},
+          {2, 1.0, 0.7, kRight},
+          {3, 0.0, 0.3, kLeft},
+          {4, 0.0, 0.7, kLeft}}});
+  }
+  for (Id b = 1; b < 160; ++b) {
+    if (b % 16 == 0) continue;
+    initial.AddConnector({next_cid++, b, 1, b + 1, 3});
+    initial.AddConnector({next_cid++, b, 2, b + 1, 4});
+  }
+  const Id initial_max_cid = next_cid - 1;
+  CHECK(initial.all_conns().size() >= 256u);
+
+  AsyncLocalRouter async(std::move(initial));
+  async.StartAll();
+
+  // Interleave 25 rapid mutations with continuous polling while >=64 parallel wave runs.
+  for (int step = 0; step < 25; ++step) {
+    const Id move_bid = static_cast<Id>((step * 7) % 160 + 1);
+    const Rect cur = async.view().all_blocks().at(move_bid).rect;
+    const double dy = (step % 2 == 0) ? 12.0 : -12.0;
+    async.Move({{move_bid, {cur.l, cur.t + dy, cur.r, cur.b + dy}}});
+
+    if (step % 5 == 0) {
+      async.Prioritize({0.0, 0.0, 900.0, 500.0}, {move_bid});
+    }
+    if (step % 4 == 1 && initial_max_cid > static_cast<Id>(step)) {
+      const Id rm_cid = static_cast<Id>(step + 1);
+      if (async.view().all_conns().count(rm_cid)) {
+        async.RemoveConnector(rm_cid);
+      }
+    }
+    if (step % 4 == 2) {
+      const Id src_b = static_cast<Id>((step % 14) + 1);
+      async.AddConnector({next_cid++, src_b, 1, src_b + 16, 3});
+    }
+    if (step == 12) {
+      async.set_enable_channel_nudging(false);
+    } else if (step == 18) {
+      async.set_enable_channel_nudging(true);
+    }
+    async.Poll(32);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  async.Settle();
+
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(15);
+  while (async.NeedsPoll()) {
+    async.Poll(64);
+    CHECK(std::chrono::steady_clock::now() < deadline);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+
+  const auto& conns = async.view().all_conns();
+  const auto& routes = async.view().all_routes();
+  CHECK(!conns.empty());
+  CHECK(routes.size() == conns.size());
+  for (const auto& kv : conns) {
+    const auto rit = routes.find(kv.first);
+    CHECK(rit != routes.end());
+    CHECK(rit->second.status != Status::kPending);
+    CheckRouteStrictOrthoAndNoFoldBack(rit->second);
+  }
+}
+
+void TestAsyncParallelCancelAndRestartCleanRecovery() {
+  Config cfg;
+  cfg.enable_channel_nudging = false;
+
+  LocalOrthogonalRouter initial(cfg);
+  Id next_cid = 1;
+  for (Id b = 1; b <= 120; ++b) {
+    const double col = static_cast<double>((b - 1) % 12);
+    const double row = static_cast<double>((b - 1) / 12);
+    const double x = col * 140.0;
+    const double y = row * 90.0;
+    initial.AddBlock(
+        {b,
+         {x, y, x + 50.0, y + 40.0},
+         {{1, 1.0, 0.3, kRight},
+          {2, 1.0, 0.7, kRight},
+          {3, 0.0, 0.3, kLeft},
+          {4, 0.0, 0.7, kLeft}}});
+  }
+  for (Id b = 1; b < 120; ++b) {
+    if (b % 12 == 0) continue;
+    initial.AddConnector({next_cid++, b, 1, b + 1, 3});
+    initial.AddConnector({next_cid++, b, 2, b + 1, 4});
+  }
+  CHECK(initial.all_conns().size() >= 200u);
+
+  AsyncLocalRouter async(std::move(initial));
+  for (int storm = 0; storm < 5; ++storm) {
+    async.StartAll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    const Id rm_bid = static_cast<Id>(120 - storm);
+    if (async.view().all_blocks().count(rm_bid)) {
+      async.RemoveBlock(rm_bid);
+    }
+    const Id mv_bid = static_cast<Id>(1 + storm);
+    const Rect r = async.view().all_blocks().at(mv_bid).rect;
+    async.Move({{mv_bid, {r.l + 10.0, r.t + 10.0, r.r + 10.0, r.b + 10.0}}});
+    async.Poll(16);
+  }
+  async.StartAll();
+  async.Settle();
+
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(15);
+  while (async.NeedsPoll()) {
+    async.Poll(64);
+    CHECK(std::chrono::steady_clock::now() < deadline);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+
+  const auto& conns = async.view().all_conns();
+  const auto& routes = async.view().all_routes();
+  CHECK(!conns.empty());
+  CHECK(routes.size() == conns.size());
+  for (const auto& rkv : routes) {
+    CHECK(conns.count(rkv.first) == 1u);
+    CHECK(rkv.second.status != Status::kPending);
+    CheckRouteStrictOrthoAndNoFoldBack(rkv.second);
+  }
+}
+
 }  // namespace localroute

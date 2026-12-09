@@ -2,6 +2,8 @@
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QSaveFile>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -1247,6 +1249,105 @@ int main(int argc, char* argv[]) {
                       zoom_svc.interaction().maximum_zoom &&
                   zoom_svc.interaction().maximum_zoom <= 100.0,
               "P0-08: SetInteraction must normalize NaN/out-of-range zoom bounds");
+    }
+
+    // Phase 2 Track C: ModelSerializer non-finite/inverted/malformed input defense.
+    {
+      const double qnan = std::numeric_limits<double>::quiet_NaN();
+      const double pinf = std::numeric_limits<double>::infinity();
+
+      QJsonObject bad_rect;
+      bad_rect.insert(QStringLiteral("l"), 200.0);
+      bad_rect.insert(QStringLiteral("t"), 150.0);
+      bad_rect.insert(QStringLiteral("r"), 100.0);  // inverted l > r
+      bad_rect.insert(QStringLiteral("b"), 90.0);   // inverted t > b
+
+      QJsonObject bad_pin;
+      bad_pin.insert(QStringLiteral("id"), 100);
+      bad_pin.insert(QStringLiteral("x"), qnan);
+      bad_pin.insert(QStringLiteral("y"), 5.5);  // out-of-range [0, 1]
+      bad_pin.insert(QStringLiteral("dirs"), 1);
+
+      QJsonObject bad_blk;
+      bad_blk.insert(QStringLiteral("id"), 1);
+      bad_blk.insert(QStringLiteral("rect"), bad_rect);
+      bad_blk.insert(QStringLiteral("pins"), QJsonArray{bad_pin});
+
+      QJsonObject good_pt;
+      good_pt.insert(QStringLiteral("x"), 10.0);
+      good_pt.insert(QStringLiteral("y"), 20.0);
+      QJsonObject nan_pt;
+      nan_pt.insert(QStringLiteral("x"), qnan);
+      nan_pt.insert(QStringLiteral("y"), pinf);
+
+      QJsonObject bad_route;
+      bad_route.insert(QStringLiteral("id"), 1);
+      bad_route.insert(QStringLiteral("status"), 0);
+      bad_route.insert(QStringLiteral("points"),
+                       QJsonArray{good_pt, nan_pt, QJsonValue(42)});
+
+      QJsonObject bad_page;
+      bad_page.insert(QStringLiteral("page_id"), 0);
+      bad_page.insert(QStringLiteral("name"), QStringLiteral("Sanitized"));
+      bad_page.insert(QStringLiteral("zoom"), qnan);
+      bad_page.insert(QStringLiteral("pan_x"), pinf);
+      bad_page.insert(QStringLiteral("pan_y"), -pinf);
+      bad_page.insert(QStringLiteral("blocks"), QJsonArray{bad_blk});
+      bad_page.insert(QStringLiteral("conns"), QJsonArray{});
+      bad_page.insert(QStringLiteral("routes"), QJsonArray{bad_route});
+      bad_page.insert(QStringLiteral("annotations"), QJsonArray{});
+
+      QJsonObject root;
+      root.insert(QStringLiteral("schema_version"), 1);
+      root.insert(QStringLiteral("pages"), QJsonArray{bad_page});
+
+      canvas::core::SerializedProject sanitized;
+      std::string err;
+      Require(canvas::core::ModelSerializer::FromJson(root, &sanitized, &err) &&
+                  sanitized.pages.size() == 1,
+              "Track C: FromJson must sanitize non-finite/inverted fields");
+      const auto& sp = sanitized.pages[0];
+      Require(std::isfinite(sp.zoom) && sp.zoom >= 0.05 && sp.zoom <= 4.0 &&
+                  std::isfinite(sp.pan_x) && std::isfinite(sp.pan_y),
+              "Track C: NaN/Inf page viewport must normalize to finite values");
+      Require(sp.blocks.size() == 1 &&
+                  sp.blocks[0].rect.l < sp.blocks[0].rect.r &&
+                  sp.blocks[0].rect.t < sp.blocks[0].rect.b &&
+                  sp.blocks[0].pins.size() == 1 &&
+                  std::isfinite(sp.blocks[0].pins[0].x) &&
+                  sp.blocks[0].pins[0].x >= 0.0 &&
+                  sp.blocks[0].pins[0].x <= 1.0 &&
+                  sp.blocks[0].pins[0].y >= 0.0 &&
+                  sp.blocks[0].pins[0].y <= 1.0,
+              "Track C: inverted rect & bad pin coords must normalize safely");
+      Require(sp.routes.size() == 1 && sp.routes[0].second.points.size() == 1 &&
+                  std::isfinite(sp.routes[0].second.points[0].x) &&
+                  std::isfinite(sp.routes[0].second.points[0].y),
+              "Track C: non-finite/non-object route points must be dropped");
+
+      // Duplicate pin id on same block must be rejected.
+      const QByteArray dup_pin_json =
+          R"({"schema_version":1,"pages":[{"page_id":0,"name":"M",)"
+          R"("blocks":[{"id":1,"rect":{"l":0,"t":0,"r":60,"b":40},)"
+          R"("pins":[{"id":100,"x":0,"y":0.5,"dirs":1},)"
+          R"({"id":100,"x":1,"y":0.5,"dirs":2}]}],)"
+          R"("conns":[],"routes":[],"annotations":[]}]})";
+      canvas::core::SerializedProject rej_proj;
+      err.clear();
+      Require(!canvas::core::ModelSerializer::DeserializeFromBytes(
+                  dup_pin_json, &rej_proj, &err) &&
+                  !err.empty(),
+              "Track C: duplicate pin id on block must be rejected");
+
+      // Non-object block / route entries must be rejected.
+      const QByteArray bad_entry_json =
+          R"({"schema_version":1,"pages":[{"page_id":0,"name":"M",)"
+          R"("blocks":[123],"conns":[],"routes":[],"annotations":[]}]})";
+      err.clear();
+      Require(!canvas::core::ModelSerializer::DeserializeFromBytes(
+                  bad_entry_json, &rej_proj, &err) &&
+                  !err.empty(),
+              "Track C: non-object block entry must be rejected");
     }
 
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;

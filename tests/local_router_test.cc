@@ -240,6 +240,10 @@ int main(int argc, char** argv) {
        localroute::TestAsyncWorkerExceptionConsumedAndRecovers},
       {"AsyncParallelColdStartValidAndDeterministic",
        localroute::TestAsyncParallelColdStartValidAndDeterministic},
+      {"AsyncParallelChurnStressNoDeadlockOrCorrupt",
+       localroute::TestAsyncParallelChurnStressNoDeadlockOrCorrupt},
+      {"AsyncParallelCancelAndRestartCleanRecovery",
+       localroute::TestAsyncParallelCancelAndRestartCleanRecovery},
   };
   try {
     for (const auto& t : kCases) {

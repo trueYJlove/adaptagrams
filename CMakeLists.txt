@@ -210,6 +210,8 @@ if(LOCALROUTE_BUILD_TESTS)
         ExportRegionToSvgDeterministicOrder
         AsyncWorkerExceptionConsumedAndRecovers
         AsyncParallelColdStartValidAndDeterministic
+        AsyncParallelChurnStressNoDeadlockOrCorrupt
+        AsyncParallelCancelAndRestartCleanRecovery
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()
