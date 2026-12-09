@@ -1004,6 +1004,7 @@ class CanvasWidget : public QWidget {
   bool inline_annot_rich_ = false;
   bool inline_annot_tex_ = false;
   QString inline_annot_link_;
+  bool inline_link_dialog_open_ = false;
   localroute::Id inline_port_label_block_id_ = 0;
   int inline_port_label_pin_index_ = -1;
   std::shared_ptr<canvas::core::ISymbolEvaluator> symbol_evaluator_;

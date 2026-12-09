@@ -377,13 +377,14 @@ bool CanvasWidget::LoadProjectFile(const QString& path, std::string* error) {
   saved_pages_ = std::move(loaded);
   page_undo_stacks_.clear();
   navigation_stack_ = project.navigation_stack;
-  current_page_id_ =
-      saved_pages_.count(project.active_page_id) ? project.active_page_id : 0;
+  current_page_id_ = saved_pages_.count(project.active_page_id)
+                         ? project.active_page_id
+                         : project.pages.front().page_id;
   viewmarks_ = std::move(project.model_viewmarks);
   next_block_id_ = std::max(next_block_id_, max_bid);
   next_conn_id_ = std::max(next_conn_id_, max_cid);
   next_annotation_id_ = std::max(next_annotation_id_, max_aid);
-  ActivatePage(*saved_pages_[current_page_id_]);
+  ActivatePage(*saved_pages_.at(current_page_id_));
   RefreshViewmarksValidity();
   if (undo_stack_) {
     undo_stack_->setClean();

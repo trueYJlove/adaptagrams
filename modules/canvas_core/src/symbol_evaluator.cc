@@ -22,6 +22,7 @@ class ExprParser {
   EvalResult Parse() {
     EvalResult res;
     pos_ = 0;
+    depth_ = 0;
     error_.clear();
     SkipWs();
     if (pos_ >= src_.size()) {
@@ -56,7 +57,21 @@ class ExprParser {
     }
   }
 
+  struct DepthGuard {
+    explicit DepthGuard(ExprParser* p) : parser(p) {
+      ++parser->depth_;
+      if (parser->depth_ > kMaxRecursionDepth && parser->error_.empty()) {
+        parser->error_ = "max recursion depth exceeded";
+      }
+    }
+    ~DepthGuard() { --parser->depth_; }
+    bool ok() const { return parser->error_.empty(); }
+    ExprParser* parser;
+  };
+
   double ParseExpr() {
+    DepthGuard guard(this);
+    if (!guard.ok()) return 0.0;
     double lhs = ParseTerm();
     while (error_.empty()) {
       SkipWs();
@@ -97,6 +112,8 @@ class ExprParser {
   }
 
   double ParsePower() {
+    DepthGuard guard(this);
+    if (!guard.ok()) return 0.0;
     const double base = ParseUnary();
     if (!error_.empty()) return 0.0;
     SkipWs();
@@ -110,6 +127,8 @@ class ExprParser {
   }
 
   double ParseUnary() {
+    DepthGuard guard(this);
+    if (!guard.ok()) return 0.0;
     SkipWs();
     if (pos_ < src_.size() && (src_[pos_] == '+' || src_[pos_] == '-')) {
       const char op = src_[pos_++];
@@ -175,9 +194,12 @@ class ExprParser {
     return 0.0;
   }
 
+  static constexpr int kMaxRecursionDepth = 128;
+
   const std::string& src_;
   const std::unordered_map<std::string, double>& vars_;
   std::size_t pos_ = 0;
+  int depth_ = 0;
   std::string error_;
 };
 

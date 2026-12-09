@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <thread>
 #include <unordered_set>
 
@@ -23,6 +24,45 @@ QString ToQStr(const std::string& s) {
 std::string FromQStr(const QString& s) {
   const QByteArray u8 = s.toUtf8();
   return std::string(u8.constData(), static_cast<std::size_t>(u8.size()));
+}
+
+constexpr double kMaxSafeJsonInt = 9007199254740991.0;
+constexpr qint64 kMaxProjectFileBytes = 64 * 1024 * 1024;
+
+template <typename UInt>
+bool ReadBoundedUnsigned(const QJsonValue& v, UInt fallback, UInt* out) {
+  if (v.isUndefined() || v.isNull()) {
+    *out = fallback;
+    return true;
+  }
+  if (!v.isDouble()) {
+    return false;
+  }
+  const double d = v.toDouble();
+  const double max_allowed =
+      std::min(kMaxSafeJsonInt,
+               static_cast<double>(std::numeric_limits<UInt>::max()));
+  if (!std::isfinite(d) || d < 0.0 || d > max_allowed || std::floor(d) != d) {
+    return false;
+  }
+  *out = static_cast<UInt>(d);
+  return true;
+}
+
+template <typename UInt>
+UInt ReadUnsignedOrDefault(const QJsonValue& v, UInt fallback) {
+  UInt out = fallback;
+  return ReadBoundedUnsigned<UInt>(v, fallback, &out) ? out : fallback;
+}
+
+template <typename EnumT>
+EnumT ReadBoundedEnum(const QJsonValue& v, EnumT fallback, EnumT min_v,
+                      EnumT max_v) {
+  const int raw = v.toInt(static_cast<int>(fallback));
+  if (raw < static_cast<int>(min_v) || raw > static_cast<int>(max_v)) {
+    return fallback;
+  }
+  return static_cast<EnumT>(raw);
 }
 
 QJsonObject RectToJson(const localroute::Rect& r) {
@@ -109,15 +149,20 @@ QJsonObject SignalVisualToJson(const CanvasSignalState& s) {
 
 CanvasSignalState SignalVisualFromJson(const QJsonObject& o) {
   CanvasSignalState s;
-  s.z_order = static_cast<std::uint64_t>(
-      o.value(QStringLiteral("z_order")).toDouble(1.0));
-  s.type = static_cast<SignalType>(o.value(QStringLiteral("type")).toInt(0));
-  s.domain =
-      static_cast<PhysicalDomain>(o.value(QStringLiteral("domain")).toInt(0));
-  s.breakpoint = static_cast<BreakpointState>(
-      o.value(QStringLiteral("breakpoint")).toInt(0));
-  s.value_state = static_cast<PortValueState>(
-      o.value(QStringLiteral("value_state")).toInt(0));
+  s.z_order = ReadUnsignedOrDefault<std::uint64_t>(
+      o.value(QStringLiteral("z_order")), 1);
+  s.type = ReadBoundedEnum<SignalType>(o.value(QStringLiteral("type")),
+                                       SignalType::kScalar, SignalType::kScalar,
+                                       SignalType::kPhysical);
+  s.domain = ReadBoundedEnum<PhysicalDomain>(
+      o.value(QStringLiteral("domain")), PhysicalDomain::kNone,
+      PhysicalDomain::kNone, PhysicalDomain::kTwoPhase);
+  s.breakpoint = ReadBoundedEnum<BreakpointState>(
+      o.value(QStringLiteral("breakpoint")), BreakpointState::kNone,
+      BreakpointState::kNone, BreakpointState::kInvalid);
+  s.value_state = ReadBoundedEnum<PortValueState>(
+      o.value(QStringLiteral("value_state")), PortValueState::kNone,
+      PortValueState::kNone, PortValueState::kUnavailable);
   s.name = FromQStr(o.value(QStringLiteral("name")).toString());
   s.sample_time = FromQStr(o.value(QStringLiteral("sample_time")).toString());
   s.value_text = FromQStr(o.value(QStringLiteral("value_text")).toString());
@@ -180,10 +225,13 @@ Viewmark ViewmarkFromJson(const QJsonObject& o) {
   vm.name = FromQStr(o.value(QStringLiteral("name")).toString());
   vm.is_model = o.value(QStringLiteral("is_model")).toBool(false);
   vm.dimmed = o.value(QStringLiteral("dimmed")).toBool(false);
-  vm.page_id = static_cast<localroute::Id>(
-      o.value(QStringLiteral("page_id")).toDouble(0.0));
+  vm.page_id =
+      ReadUnsignedOrDefault<localroute::Id>(o.value(QStringLiteral("page_id")), 0);
   for (const auto& sv : o.value(QStringLiteral("navigation_stack")).toArray()) {
-    vm.navigation_stack.push_back(static_cast<localroute::Id>(sv.toDouble()));
+    localroute::Id pid = 0;
+    if (ReadBoundedUnsigned<localroute::Id>(sv, 0, &pid)) {
+      vm.navigation_stack.push_back(pid);
+    }
   }
   vm.zoom = o.value(QStringLiteral("zoom")).toDouble(1.0);
   vm.pan_x = o.value(QStringLiteral("pan_x")).toDouble(0.0);
@@ -455,11 +503,20 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
   proj.schema_version = root.value(QStringLiteral("schema_version")).toInt(1);
   proj.app_version =
       FromQStr(root.value(QStringLiteral("app_version")).toString("1.0.0"));
-  proj.active_page_id = static_cast<localroute::Id>(
-      root.value(QStringLiteral("active_page_id")).toDouble(0.0));
+  if (!ReadBoundedUnsigned<localroute::Id>(
+          root.value(QStringLiteral("active_page_id")), 0,
+          &proj.active_page_id)) {
+    if (error) *error = "invalid active_page_id";
+    return false;
+  }
   for (const auto& nv :
        root.value(QStringLiteral("navigation_stack")).toArray()) {
-    proj.navigation_stack.push_back(static_cast<localroute::Id>(nv.toDouble()));
+    localroute::Id nav_id = 0;
+    if (!ReadBoundedUnsigned<localroute::Id>(nv, 0, &nav_id)) {
+      if (error) *error = "invalid navigation_stack id";
+      return false;
+    }
+    proj.navigation_stack.push_back(nav_id);
   }
 
   std::unordered_set<localroute::Id> page_ids;
@@ -470,8 +527,11 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
     }
     const QJsonObject po = pv.toObject();
     SerializedPage page;
-    page.page_id = static_cast<localroute::Id>(
-        po.value(QStringLiteral("page_id")).toDouble(0.0));
+    if (!ReadBoundedUnsigned<localroute::Id>(po.value(QStringLiteral("page_id")),
+                                             0, &page.page_id)) {
+      if (error) *error = "invalid page_id";
+      return false;
+    }
     if (!page_ids.insert(page.page_id).second) {
       if (error) *error = "duplicate page_id";
       return false;
@@ -490,9 +550,9 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
     for (const auto& bv : po.value(QStringLiteral("blocks")).toArray()) {
       const QJsonObject bo = bv.toObject();
       localroute::Block blk;
-      blk.id = static_cast<localroute::Id>(
-          bo.value(QStringLiteral("id")).toDouble(0.0));
-      if (blk.id == 0 || !block_ids.insert(blk.id).second) {
+      if (!ReadBoundedUnsigned<localroute::Id>(bo.value(QStringLiteral("id")), 0,
+                                               &blk.id) ||
+          blk.id == 0 || !block_ids.insert(blk.id).second) {
         if (error) *error = "invalid or duplicate block id";
         return false;
       }
@@ -507,11 +567,15 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
       for (const auto& pinv : bo.value(QStringLiteral("pins")).toArray()) {
         const QJsonObject pino = pinv.toObject();
         localroute::Pin p;
-        p.id = static_cast<localroute::Id>(
-            pino.value(QStringLiteral("id")).toDouble(0.0));
+        if (!ReadBoundedUnsigned<localroute::Id>(pino.value(QStringLiteral("id")),
+                                                 0, &p.id)) {
+          if (error) *error = "invalid pin id";
+          return false;
+        }
         p.x = pino.value(QStringLiteral("x")).toDouble();
         p.y = pino.value(QStringLiteral("y")).toDouble();
-        p.dirs = static_cast<unsigned>(pino.value(QStringLiteral("dirs")).toInt());
+        p.dirs = ReadUnsignedOrDefault<unsigned>(
+            pino.value(QStringLiteral("dirs")), 0);
         blk.pins.push_back(p);
       }
       page.blocks.push_back(blk);
@@ -521,10 +585,12 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
         CanvasBlockState& vis = page.model.EnsureBlock(
             blk.id, FromQStr(vo.value(QStringLiteral("name")).toString()));
         vis.type_id = FromQStr(vo.value(QStringLiteral("type_id")).toString());
-        vis.kind =
-            static_cast<BlockKind>(vo.value(QStringLiteral("kind")).toInt(0));
-        vis.shape =
-            static_cast<BlockShape>(vo.value(QStringLiteral("shape")).toInt(0));
+        vis.kind = ReadBoundedEnum<BlockKind>(
+            vo.value(QStringLiteral("kind")), BlockKind::kGeneric,
+            BlockKind::kGeneric, BlockKind::kBusbar);
+        vis.shape = ReadBoundedEnum<BlockShape>(
+            vo.value(QStringLiteral("shape")), BlockShape::kStandardRect,
+            BlockShape::kStandardRect, BlockShape::kBusbar);
         vis.main_parameter =
             FromQStr(vo.value(QStringLiteral("main_parameter")).toString());
         vis.key_parameter_name =
@@ -537,27 +603,34 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
         vis.font_family =
             FromQStr(vo.value(QStringLiteral("font_family")).toString());
         vis.font_size = vo.value(QStringLiteral("font_size")).toInt(10);
-        vis.z_order = static_cast<std::uint64_t>(
-            vo.value(QStringLiteral("z_order")).toDouble(1.0));
-        vis.foreground_color = static_cast<std::uint32_t>(
-            vo.value(QStringLiteral("foreground_color")).toDouble(0.0));
-        vis.fill_color = static_cast<std::uint32_t>(
-            vo.value(QStringLiteral("fill_color")).toDouble(0.0));
-        vis.shadow_color = static_cast<std::uint32_t>(
-            vo.value(QStringLiteral("shadow_color")).toDouble(0.0));
-        vis.domain = static_cast<PhysicalDomain>(
-            vo.value(QStringLiteral("domain")).toInt(0));
-        vis.secondary_domain = static_cast<PhysicalDomain>(
-            vo.value(QStringLiteral("secondary_domain")).toInt(0));
+        vis.z_order = ReadUnsignedOrDefault<std::uint64_t>(
+            vo.value(QStringLiteral("z_order")), 1);
+        vis.foreground_color = ReadUnsignedOrDefault<std::uint32_t>(
+            vo.value(QStringLiteral("foreground_color")), 0);
+        vis.fill_color = ReadUnsignedOrDefault<std::uint32_t>(
+            vo.value(QStringLiteral("fill_color")), 0);
+        vis.shadow_color = ReadUnsignedOrDefault<std::uint32_t>(
+            vo.value(QStringLiteral("shadow_color")), 0);
+        vis.domain = ReadBoundedEnum<PhysicalDomain>(
+            vo.value(QStringLiteral("domain")), PhysicalDomain::kNone,
+            PhysicalDomain::kNone, PhysicalDomain::kTwoPhase);
+        vis.secondary_domain = ReadBoundedEnum<PhysicalDomain>(
+            vo.value(QStringLiteral("secondary_domain")), PhysicalDomain::kNone,
+            PhysicalDomain::kNone, PhysicalDomain::kTwoPhase);
         for (const auto& psv :
              vo.value(QStringLiteral("physical_signal_pins")).toArray()) {
-          vis.physical_signal_pins[static_cast<localroute::Id>(psv.toDouble())] =
-              true;
+          localroute::Id ps_pin = 0;
+          if (ReadBoundedUnsigned<localroute::Id>(psv, 0, &ps_pin)) {
+            vis.physical_signal_pins[ps_pin] = true;
+          }
         }
-        vis.name_placement = static_cast<NamePlacement>(
-            vo.value(QStringLiteral("name_placement")).toInt(1));
-        vis.port_label_mode = static_cast<PortLabelMode>(
-            vo.value(QStringLiteral("port_label_mode")).toInt(0));
+        vis.name_placement = ReadBoundedEnum<NamePlacement>(
+            vo.value(QStringLiteral("name_placement")), NamePlacement::kBelow,
+            NamePlacement::kAbove, NamePlacement::kRight);
+        vis.port_label_mode = ReadBoundedEnum<PortLabelMode>(
+            vo.value(QStringLiteral("port_label_mode")),
+            PortLabelMode::kFromPortIcon, PortLabelMode::kFromPortIcon,
+            PortLabelMode::kNone);
         vis.quarter_turns = vo.value(QStringLiteral("quarter_turns")).toInt(0);
         vis.flipped = vo.value(QStringLiteral("flipped")).toBool(false);
         vis.generated_name =
@@ -595,21 +668,16 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
             vo.value(QStringLiteral("voltage_level_kv")).toDouble(0.0);
         vis.voltage_level_kv =
             (std::isfinite(v_kv) && v_kv >= 0.0) ? v_kv : 0.0;
-        constexpr double kMaxSafeJsonInt = 9007199254740991.0;
-        const double sg =
-            vo.value(QStringLiteral("substation_group_id")).toDouble(0.0);
-        vis.substation_group_id =
-            (std::isfinite(sg) && sg >= 0.0 && sg <= kMaxSafeJsonInt)
-                ? static_cast<localroute::Id>(sg)
-                : 0;
+        vis.substation_group_id = ReadUnsignedOrDefault<localroute::Id>(
+            vo.value(QStringLiteral("substation_group_id")), 0);
         vis.busbar_auto_resize =
             vo.value(QStringLiteral("busbar_auto_resize")).toBool(true);
         for (const auto& plv :
              vo.value(QStringLiteral("port_labels")).toArray()) {
           const QJsonObject plo = plv.toObject();
           PortElementLabel pl;
-          pl.pin_id = static_cast<localroute::Id>(
-              plo.value(QStringLiteral("pin_id")).toDouble(0.0));
+          pl.pin_id = ReadUnsignedOrDefault<localroute::Id>(
+              plo.value(QStringLiteral("pin_id")), 0);
           pl.port_name =
               FromQStr(plo.value(QStringLiteral("port_name")).toString());
           pl.element_name =
@@ -624,17 +692,17 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
     for (const auto& cv : po.value(QStringLiteral("conns")).toArray()) {
       const QJsonObject co = cv.toObject();
       localroute::Conn c;
-      c.id = static_cast<localroute::Id>(
-          co.value(QStringLiteral("id")).toDouble(0.0));
-      c.src = static_cast<localroute::Id>(
-          co.value(QStringLiteral("src")).toDouble(0.0));
-      c.sp = static_cast<localroute::Id>(
-          co.value(QStringLiteral("sp")).toDouble(0.0));
-      c.dst = static_cast<localroute::Id>(
-          co.value(QStringLiteral("dst")).toDouble(0.0));
-      c.dp = static_cast<localroute::Id>(
-          co.value(QStringLiteral("dp")).toDouble(0.0));
-      if (c.id == 0 || !conn_ids.insert(c.id).second) {
+      if (!ReadBoundedUnsigned<localroute::Id>(co.value(QStringLiteral("id")), 0,
+                                               &c.id) ||
+          !ReadBoundedUnsigned<localroute::Id>(co.value(QStringLiteral("src")), 0,
+                                               &c.src) ||
+          !ReadBoundedUnsigned<localroute::Id>(co.value(QStringLiteral("sp")), 0,
+                                               &c.sp) ||
+          !ReadBoundedUnsigned<localroute::Id>(co.value(QStringLiteral("dst")), 0,
+                                               &c.dst) ||
+          !ReadBoundedUnsigned<localroute::Id>(co.value(QStringLiteral("dp")), 0,
+                                               &c.dp) ||
+          c.id == 0 || !conn_ids.insert(c.id).second) {
         if (error) *error = "invalid or duplicate conn id";
         return false;
       }
@@ -647,11 +715,16 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
 
     for (const auto& rv : po.value(QStringLiteral("routes")).toArray()) {
       const QJsonObject ro = rv.toObject();
-      const localroute::Id cid = static_cast<localroute::Id>(
-          ro.value(QStringLiteral("id")).toDouble(0.0));
+      localroute::Id cid = 0;
+      if (!ReadBoundedUnsigned<localroute::Id>(ro.value(QStringLiteral("id")), 0,
+                                               &cid)) {
+        if (error) *error = "invalid route id";
+        return false;
+      }
       localroute::Route rt;
-      rt.status = static_cast<localroute::Status>(
-          ro.value(QStringLiteral("status")).toInt(0));
+      rt.status = ReadBoundedEnum<localroute::Status>(
+          ro.value(QStringLiteral("status")), localroute::Status::kValid,
+          localroute::Status::kValid, localroute::Status::kPending);
       rt.user_modified = ro.value(QStringLiteral("user_modified")).toBool(false);
       rt.points = PointsFromJson(ro.value(QStringLiteral("points")).toArray());
       page.routes.emplace_back(cid, std::move(rt));
@@ -660,16 +733,20 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
     for (const auto& av : po.value(QStringLiteral("annotations")).toArray()) {
       const QJsonObject ao = av.toObject();
       CanvasAnnotation ann;
-      ann.id = static_cast<localroute::Id>(
-          ao.value(QStringLiteral("id")).toDouble(0.0));
-      ann.kind = static_cast<CanvasAnnotationKind>(
-          ao.value(QStringLiteral("kind")).toInt(1));
+      if (!ReadBoundedUnsigned<localroute::Id>(ao.value(QStringLiteral("id")), 0,
+                                               &ann.id)) {
+        if (error) *error = "invalid annotation id";
+        return false;
+      }
+      ann.kind = ReadBoundedEnum<CanvasAnnotationKind>(
+          ao.value(QStringLiteral("kind")), CanvasAnnotationKind::kMarkup,
+          CanvasAnnotationKind::kArea, CanvasAnnotationKind::kImage);
       ann.rect = RectFromJson(ao.value(QStringLiteral("rect")).toObject());
       ann.text = FromQStr(ao.value(QStringLiteral("text")).toString());
-      ann.color = static_cast<std::uint32_t>(
-          ao.value(QStringLiteral("color")).toDouble(0.0));
-      ann.z_order = static_cast<std::uint64_t>(
-          ao.value(QStringLiteral("z_order")).toDouble(1.0));
+      ann.color = ReadUnsignedOrDefault<std::uint32_t>(
+          ao.value(QStringLiteral("color")), 0);
+      ann.z_order = ReadUnsignedOrDefault<std::uint64_t>(
+          ao.value(QStringLiteral("z_order")), 1);
       ann.font_family =
           FromQStr(ao.value(QStringLiteral("font_family")).toString());
       ann.font_size = ao.value(QStringLiteral("font_size")).toInt(10);
@@ -681,12 +758,12 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
            ao.value(QStringLiteral("connectors")).toArray()) {
         const QJsonObject aco = acv.toObject();
         AnnotationConnector ac;
-        ac.id = static_cast<localroute::Id>(
-            aco.value(QStringLiteral("id")).toDouble(0.0));
-        ac.target_block_id = static_cast<localroute::Id>(
-            aco.value(QStringLiteral("target_block_id")).toDouble(0.0));
-        ac.target_area_id = static_cast<localroute::Id>(
-            aco.value(QStringLiteral("target_area_id")).toDouble(0.0));
+        ac.id = ReadUnsignedOrDefault<localroute::Id>(
+            aco.value(QStringLiteral("id")), 0);
+        ac.target_block_id = ReadUnsignedOrDefault<localroute::Id>(
+            aco.value(QStringLiteral("target_block_id")), 0);
+        ac.target_area_id = ReadUnsignedOrDefault<localroute::Id>(
+            aco.value(QStringLiteral("target_area_id")), 0);
         ac.fallback_point = {aco.value(QStringLiteral("fx")).toDouble(),
                              aco.value(QStringLiteral("fy")).toDouble()};
         ann.connectors.push_back(ac);
@@ -698,14 +775,17 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
          po.value(QStringLiteral("dangling_signals")).toArray()) {
       const QJsonObject d_o = dv.toObject();
       CanvasDanglingSignal d;
-      d.id = static_cast<localroute::Id>(
-          d_o.value(QStringLiteral("id")).toDouble(0.0));
-      d.attached_block_id = static_cast<localroute::Id>(
-          d_o.value(QStringLiteral("attached_block_id")).toDouble(0.0));
-      d.attached_pin_id = static_cast<localroute::Id>(
-          d_o.value(QStringLiteral("attached_pin_id")).toDouble(0.0));
-      d.z_order = static_cast<std::uint64_t>(
-          d_o.value(QStringLiteral("z_order")).toDouble(1.0));
+      if (!ReadBoundedUnsigned<localroute::Id>(d_o.value(QStringLiteral("id")),
+                                               0, &d.id)) {
+        if (error) *error = "invalid dangling signal id";
+        return false;
+      }
+      d.attached_block_id = ReadUnsignedOrDefault<localroute::Id>(
+          d_o.value(QStringLiteral("attached_block_id")), 0);
+      d.attached_pin_id = ReadUnsignedOrDefault<localroute::Id>(
+          d_o.value(QStringLiteral("attached_pin_id")), 0);
+      d.z_order = ReadUnsignedOrDefault<std::uint64_t>(
+          d_o.value(QStringLiteral("z_order")), 1);
       d.attached_at_start =
           d_o.value(QStringLiteral("attached_at_start")).toBool(true);
       d.is_output_free_end =
@@ -785,6 +865,10 @@ bool ModelSerializer::LoadFromFile(const QString& path, SerializedProject* out,
   QFile f(path);
   if (!f.open(QIODevice::ReadOnly)) {
     if (error) *error = "failed to open file";
+    return false;
+  }
+  if (f.size() > kMaxProjectFileBytes) {
+    if (error) *error = "project file exceeds 64MB limit";
     return false;
   }
   return DeserializeFromBytes(f.readAll(), out, error);

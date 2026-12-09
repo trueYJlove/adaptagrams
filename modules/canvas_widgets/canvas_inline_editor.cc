@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QToolButton>
 #include <QWidget>
 #include <algorithm>
@@ -146,17 +147,30 @@ void CanvasWidget::BeginInlineEdit(EditPayload::TextTarget target,
       });
       connect(tex_btn, &QToolButton::toggled, this,
               [this](bool on) { inline_annot_tex_ = on; });
-      connect(link_btn, &QToolButton::clicked, this, [this, link_btn]() {
-        bool ok = false;
-        const QString url = QInputDialog::getText(
-            this, QStringLiteral("Annotation Link"), QStringLiteral("Target URL:"),
-            QLineEdit::Normal, inline_annot_link_, &ok);
-        if (ok) {
-          inline_annot_link_ = url.trimmed();
-        }
-        link_btn->setChecked(!inline_annot_link_.isEmpty());
-        if (inline_text_edit_) inline_text_edit_->setFocus(Qt::OtherFocusReason);
-      });
+      QPointer<QToolButton> safe_link_btn(link_btn);
+      QPointer<CanvasWidget> safe_self(this);
+      connect(link_btn, &QToolButton::clicked, this,
+              [this, safe_self, safe_link_btn]() {
+                inline_link_dialog_open_ = true;
+                bool ok = false;
+                const QString url = QInputDialog::getText(
+                    this, QStringLiteral("Annotation Link"),
+                    QStringLiteral("Target URL:"), QLineEdit::Normal,
+                    inline_annot_link_, &ok);
+                if (!safe_self) {
+                  return;
+                }
+                inline_link_dialog_open_ = false;
+                if (ok) {
+                  inline_annot_link_ = url.trimmed();
+                }
+                if (safe_link_btn) {
+                  safe_link_btn->setChecked(!inline_annot_link_.isEmpty());
+                }
+                if (inline_text_edit_) {
+                  inline_text_edit_->setFocus(Qt::OtherFocusReason);
+                }
+              });
       inline_annot_toolbar_->adjustSize();
       inline_annot_toolbar_->move(
           x, std::max(8, y - inline_annot_toolbar_->height() - 4));
@@ -320,6 +334,9 @@ bool CanvasWidget::eventFilter(QObject* watched, QEvent* event) {
       return false;
     }
     if (event->type() == QEvent::FocusOut) {
+      if (inline_link_dialog_open_) {
+        return false;
+      }
       const auto* fe = static_cast<const QFocusEvent*>(event);
       if (fe && fe->reason() == Qt::PopupFocusReason) {
         return false;

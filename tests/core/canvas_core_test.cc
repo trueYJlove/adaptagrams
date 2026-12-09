@@ -8,7 +8,9 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -1153,6 +1155,98 @@ int main(int argc, char* argv[]) {
                   std::abs(svc2.interaction().auto_layout.corridor_end_clearance -
                            16.0) < 1e-9,
               "Batch 4: stub and corridor defaults must round-trip cleanly");
+    }
+
+    // Phase-0 P0 regression checks (P0-06 / P0-07 / P0-08).
+    {
+      // P0-06: SymbolEvaluator must reject deeply nested expressions cleanly.
+      canvas::core::DefaultSymbolEvaluator eval;
+      const std::string deep_parens =
+          std::string(500, '(') + "1" + std::string(500, ')');
+      const auto res_parens = eval.Evaluate(deep_parens);
+      Require(!res_parens.ok && !res_parens.error.empty(),
+              "P0-06: deep nested parentheses must fail without stack overflow");
+
+      const std::string deep_unary = std::string(500, '-') + "1";
+      const auto res_unary = eval.Evaluate(deep_unary);
+      Require(!res_unary.ok && !res_unary.error.empty(),
+              "P0-06: deep unary operators must fail without stack overflow");
+
+      const auto res_ok = eval.Evaluate("(2 + 3) * 4");
+      Require(res_ok.ok && std::abs(res_ok.numeric_value - 20.0) < 1e-9,
+              "P0-06: normal expression evaluation must still succeed");
+
+      // P0-07: ModelSerializer must reject negative/overflow IDs and clamp bad enums.
+      canvas::core::SerializedProject tmp_proj;
+      std::string err;
+      const QByteArray neg_page_json =
+          "{\"schema_version\":1,\"active_page_id\":-1,\"pages\":[]}";
+      Require(!canvas::core::ModelSerializer::DeserializeFromBytes(
+                  neg_page_json, &tmp_proj, &err),
+              "P0-07: negative active_page_id must be rejected");
+
+      const QByteArray neg_blk_json =
+          "{\"schema_version\":1,\"pages\":[{\"page_id\":0,\"name\":\"M\","
+          "\"blocks\":[{\"id\":-5,\"rect\":{\"l\":0,\"t\":0,\"r\":60,\"b\":40},\"pins\":[]}],"
+          "\"conns\":[],\"routes\":[],\"annotations\":[],\"dangling_signals\":[]}]}";
+      Require(!canvas::core::ModelSerializer::DeserializeFromBytes(
+                  neg_blk_json, &tmp_proj, &err),
+              "P0-07: negative block id must be rejected");
+
+      const QByteArray overflow_conn_json =
+          "{\"schema_version\":1,\"pages\":[{\"page_id\":0,\"name\":\"M\","
+          "\"blocks\":[{\"id\":1,\"rect\":{\"l\":0,\"t\":0,\"r\":60,\"b\":40},\"pins\":[]},"
+          "{\"id\":2,\"rect\":{\"l\":120,\"t\":0,\"r\":180,\"b\":40},\"pins\":[]}],"
+          "\"conns\":[{\"id\":4294967296,\"src\":1,\"sp\":200,\"dst\":2,\"dp\":100}],"
+          "\"routes\":[],\"annotations\":[],\"dangling_signals\":[]}]}";
+      Require(!canvas::core::ModelSerializer::DeserializeFromBytes(
+                  overflow_conn_json, &tmp_proj, &err),
+              "P0-07: > UINT32_MAX conn id must be rejected");
+
+      const QByteArray bad_enum_json =
+          "{\"schema_version\":1,\"pages\":[{\"page_id\":0,\"name\":\"M\","
+          "\"blocks\":[{\"id\":1,\"rect\":{\"l\":0,\"t\":0,\"r\":60,\"b\":40},\"pins\":[],"
+          "\"visual\":{\"kind\":999,\"shape\":-5,\"domain\":999}}],"
+          "\"conns\":[],\"routes\":[],\"annotations\":[],\"dangling_signals\":[]}]}";
+      canvas::core::SerializedProject enum_proj;
+      Require(canvas::core::ModelSerializer::DeserializeFromBytes(
+                  bad_enum_json, &enum_proj, &err) &&
+                  enum_proj.pages.size() == 1,
+              "P0-07: out-of-range block enums must fallback safely");
+      const auto* enum_blk = enum_proj.pages[0].model.FindBlock(1);
+      Require(enum_blk &&
+                  enum_blk->kind == canvas::core::BlockKind::kGeneric &&
+                  enum_blk->shape == canvas::core::BlockShape::kStandardRect &&
+                  enum_blk->domain == canvas::core::PhysicalDomain::kNone,
+              "P0-07: out-of-range block enums must reset to defaults");
+
+      // P0-08: ConfigService must enforce 0.01 <= minimum_zoom <= maximum_zoom <= 100.0.
+      QTemporaryDir zoom_dir;
+      Require(zoom_dir.isValid(), "P0-08 QTemporaryDir failed");
+      const QString zoom_ic =
+          zoom_dir.filePath(QStringLiteral("InteractionConfig.json"));
+      {
+        QFile zf(zoom_ic);
+        Require(zf.open(QIODevice::WriteOnly), "P0-08 write json failed");
+        zf.write("{\"minimum_zoom\": 8.0, \"maximum_zoom\": 2.0}");
+      }
+      canvas::core::ConfigService zoom_svc;
+      Require(zoom_svc.LoadInteractionFile(zoom_ic) &&
+                  std::abs(zoom_svc.interaction().minimum_zoom - 2.0) < 1e-9 &&
+                  std::abs(zoom_svc.interaction().maximum_zoom - 8.0) < 1e-9,
+              "P0-08: inverted zoom bounds in JSON must be swapped cleanly");
+
+      canvas::core::InteractionConfig bad_ic;
+      bad_ic.minimum_zoom = std::numeric_limits<double>::quiet_NaN();
+      bad_ic.maximum_zoom = 500.0;
+      zoom_svc.SetInteraction(bad_ic);
+      Require(std::isfinite(zoom_svc.interaction().minimum_zoom) &&
+                  std::isfinite(zoom_svc.interaction().maximum_zoom) &&
+                  zoom_svc.interaction().minimum_zoom >= 0.01 &&
+                  zoom_svc.interaction().minimum_zoom <=
+                      zoom_svc.interaction().maximum_zoom &&
+                  zoom_svc.interaction().maximum_zoom <= 100.0,
+              "P0-08: SetInteraction must normalize NaN/out-of-range zoom bounds");
     }
 
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;

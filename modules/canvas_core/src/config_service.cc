@@ -16,6 +16,24 @@ namespace {
 constexpr char kThemeFileName[] = "CanvasThemeConfig.json";
 constexpr char kInteractionFileName[] = "InteractionConfig.json";
 constexpr int kHotReloadDebounceMs = 100;
+constexpr qint64 kMaxConfigFileBytes = 4 * 1024 * 1024;
+
+void NormalizeZoomBounds(InteractionConfig* cfg) {
+  if (!cfg) return;
+  if (!std::isfinite(cfg->minimum_zoom) || cfg->minimum_zoom < 0.01) {
+    cfg->minimum_zoom = 0.01;
+  } else if (cfg->minimum_zoom > 100.0) {
+    cfg->minimum_zoom = 100.0;
+  }
+  if (!std::isfinite(cfg->maximum_zoom) || cfg->maximum_zoom < 0.5) {
+    cfg->maximum_zoom = 0.5;
+  } else if (cfg->maximum_zoom > 100.0) {
+    cfg->maximum_zoom = 100.0;
+  }
+  if (cfg->minimum_zoom > cfg->maximum_zoom) {
+    std::swap(cfg->minimum_zoom, cfg->maximum_zoom);
+  }
+}
 
 void ReadColor(const QJsonObject& obj, const char* key, std::uint32_t* target) {
   if (!target || !obj.contains(QLatin1String(key))) return;
@@ -626,6 +644,7 @@ bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
   ReadDouble(root, "wheel_pan_step_px", &cfg.wheel_pan_step_px, 1.0);
   ReadDouble(root, "minimum_zoom", &cfg.minimum_zoom, 0.01);
   ReadDouble(root, "maximum_zoom", &cfg.maximum_zoom, 0.5);
+  NormalizeZoomBounds(&cfg);
   ReadDouble(root, "fit_padding_fraction", &cfg.fit_padding_fraction, 0.0);
   ReadDouble(root, "fit_padding_min_px", &cfg.fit_padding_min_px, 0.0);
   ReadInt(root, "minimap_delay_ms", &cfg.minimap_delay_ms, 0);
@@ -857,6 +876,7 @@ bool ConfigService::LoadFromDirectory(const QString& config_dir) {
 bool ConfigService::LoadThemeFile(const QString& file_path) {
   QFile f(file_path);
   if (!f.open(QIODevice::ReadOnly)) return false;
+  if (f.size() > kMaxConfigFileBytes) return false;
   const QByteArray bytes = f.readAll();
   QJsonParseError err{};
   const QJsonDocument doc = QJsonDocument::fromJson(bytes, &err);
@@ -881,6 +901,7 @@ bool ConfigService::SaveThemeFile(const QString& file_path) const {
 bool ConfigService::LoadInteractionFile(const QString& file_path) {
   QFile f(file_path);
   if (!f.open(QIODevice::ReadOnly)) return false;
+  if (f.size() > kMaxConfigFileBytes) return false;
   const QByteArray bytes = f.readAll();
   QJsonParseError err{};
   const QJsonDocument doc = QJsonDocument::fromJson(bytes, &err);
@@ -924,6 +945,7 @@ void ConfigService::SetInteraction(const InteractionConfig& cfg) {
   interaction_ = cfg;
   interaction_.minimum_block_size_px =
       std::max(ThemeTokens::kMinimumBlockSizePx, cfg.minimum_block_size_px);
+  NormalizeZoomBounds(&interaction_);
   emit InteractionConfigChanged();
 }
 
@@ -973,6 +995,7 @@ bool ConfigService::ReloadThemeIfModified() {
   }
   QFile f(theme_file_path_);
   if (!f.open(QIODevice::ReadOnly)) return false;
+  if (f.size() > kMaxConfigFileBytes) return false;
   const QByteArray bytes = f.readAll();
   if (bytes == last_theme_bytes_) return false;
   QJsonParseError err{};
@@ -994,6 +1017,7 @@ bool ConfigService::ReloadInteractionIfModified() {
   }
   QFile f(interaction_file_path_);
   if (!f.open(QIODevice::ReadOnly)) return false;
+  if (f.size() > kMaxConfigFileBytes) return false;
   const QByteArray bytes = f.readAll();
   if (bytes == last_interaction_bytes_) return false;
   QJsonParseError err{};
