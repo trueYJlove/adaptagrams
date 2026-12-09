@@ -64,7 +64,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
 
       const double zoom_samples[] = {0.73, 1.0, 2.65, 4.0, 10.0};
       for (double z : zoom_samples) {
-        b3c->StepSmokeSetZoomKeepingCenter(z);
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z);
         QApplication::processEvents();
         require(std::abs(b3c->zoom() - z) < 1e-6,
                 "Batch 3: Continuous zoom up to 10.0 must apply without clamp or jump");
@@ -72,17 +72,16 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
 
       const localroute::Rect zb1_rect = b3c->router_view().block(zb1).rect;
       for (double z : {1.0, 2.65, 10.0}) {
-        b3c->StepSmokeSetZoomKeepingCenter(z);
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z);
         QApplication::processEvents();
         const QImage zimg = b3c->grab().toImage();
-        const QPointF top_edge = b3c->StepSmokeWorldToScreen(
-            QPointF((zb1_rect.l + zb1_rect.r) * 0.5, zb1_rect.t));
+        const QPointF top_edge = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF((zb1_rect.l + zb1_rect.r) * 0.5, zb1_rect.t));
         const double border_px =
             measure_dark_vertical_px(zimg, top_edge.x(), top_edge.y());
         require(border_px >= 0.5 && border_px <= 5.0,
                 "Batch 3: Cosmetic block border must stay within [0.5, 5.0] logical px at any zoom");
 
-        const QPointF right_shadow_probe = b3c->StepSmokeWorldToScreen(QPointF(
+        const QPointF right_shadow_probe = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(
             zb1_rect.r, zb1_rect.t + (zb1_rect.b - zb1_rect.t) * 0.8));
         const double sh_scale = canvas::render::ComputeSoftShadowScale(z);
         const QColor near_shadow = pixel_at_screen(
@@ -112,11 +111,11 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
       const localroute::Id ww1 = b3c->AddWire(wb1, 200, wb2, 100);
       b3c->ClearSelection();
       b3c->ResetLocalView();
-      b3c->StepSmokeSetZoomKeepingCenter(10.0);
+      CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 10.0);
       QApplication::processEvents();
       {
         const QImage wimg_10x = b3c->grab().toImage();
-        const QPointF w_mid = b3c->StepSmokeWorldToScreen(QPointF(0.0, 0.0));
+        const QPointF w_mid = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(0.0, 0.0));
         const double wire_px_10x =
             measure_dark_vertical_px(wimg_10x, w_mid.x(), w_mid.y());
         require(wire_px_10x >= 0.5 && wire_px_10x <= 2.5,
@@ -125,14 +124,13 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
 
       // Verify selected block outer blue outline does not cover black border
       b3c->ResetLocalView();
-      b3c->StepSmokeSelectBlocks({wb1});
-      b3c->StepSmokeSetZoomKeepingCenter(2.0);
+      CanvasTestPeer::StepSmokeSelectBlocks(b3c, {wb1});
+      CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 2.0);
       QApplication::processEvents();
       {
         const QImage simg = b3c->grab().toImage();
         const localroute::Rect wb1_r = b3c->router_view().block(wb1).rect;
-        const QPointF top_mid = b3c->StepSmokeWorldToScreen(
-            QPointF((wb1_r.l + wb1_r.r) * 0.5, wb1_r.t));
+        const QPointF top_mid = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF((wb1_r.l + wb1_r.r) * 0.5, wb1_r.t));
         const QColor black_edge = pixel_at_screen(simg, top_mid.x(), top_mid.y());
         const QColor outer_blue =
             pixel_at_screen(simg, top_mid.x(), top_mid.y() - 2.4);
@@ -145,15 +143,15 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
       // Verify two-pass selected wire (pure rgb(0,0,0) core inside pure non-gradient
       // [5, 9] px blue halo), black-core blue-bordered arrow, and no static endpoint circles
       b3c->ResetLocalView();
-      b3c->StepSmokeSelectConns({ww1});
-      b3c->StepSmokeSetZoomKeepingCenter(2.0);
-      b3c->StepSmokeMouseMove(QPointF(0.0, -120.0));
+      CanvasTestPeer::StepSmokeSelectConns(b3c, {ww1});
+      CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 2.0);
+      CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -120.0));
       QApplication::processEvents();
       require(b3c->reference_kind() ==
                       CanvasWidget::ReferenceSelectionKind::kConn &&
                   b3c->reference_conn_id() == ww1 &&
-                  !b3c->IsReferenceConnEnhancedForTest(ww1) &&
-                  !b3c->ShouldDrawReferenceBlockBracketsForTest(),
+                  !CanvasTestPeer::IsReferenceConnEnhancedForTest(b3c, ww1) &&
+                  !CanvasTestPeer::ShouldDrawReferenceBlockBracketsForTest(b3c),
               "Batch 3: Single selected wire must set kConn ref without multi-select enhancement");
       const auto count_blue_halo_span = [&](const QImage& img, double sx,
                                             double sy_center) -> double {
@@ -219,7 +217,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
       double single_wire_blue_span = 0.0;
       {
         const QImage wsel_img = b3c->grab().toImage();
-        const QPointF w_mid = b3c->StepSmokeWorldToScreen(QPointF(0.0, 0.0));
+        const QPointF w_mid = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(0.0, 0.0));
         check_crisp_selected_wire(
             wsel_img, w_mid.x(), w_mid.y(), 2,
             "Batch 3: Selected wire at 2x must have 1px rgb(0,0,0) core and non-gradient 5px halo");
@@ -230,9 +228,9 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         const localroute::Rect wb1_r = b3c->router_view().block(wb1).rect;
         const localroute::Rect wb2_r = b3c->router_view().block(wb2).rect;
         const QPointF src_pt =
-            b3c->StepSmokeWorldToScreen(QPointF(wb1_r.r, 0.0));
+            CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(wb1_r.r, 0.0));
         const QPointF dst_pt =
-            b3c->StepSmokeWorldToScreen(QPointF(wb2_r.l, 0.0));
+            CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(wb2_r.l, 0.0));
         auto has_black_core_near = [&](const QImage& img, double sx,
                                        double sy) -> bool {
           const qreal dpr = img.devicePixelRatio();
@@ -272,7 +270,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
                 "Batch 3: Unhovered selected wire must not draw static endpoint circles");
 
         // Hovering connected source pin must reveal endpoint reattach circle
-        b3c->StepSmokeMouseMove(QPointF(wb1_r.r, 0.0));
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(wb1_r.r, 0.0));
         QApplication::processEvents();
         const QImage whov_img = b3c->grab().toImage();
         const QColor hov_center =
@@ -297,28 +295,28 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         require(hov_center.red() > 220 && hov_center.green() > 220 &&
                     hov_center.blue() > 220 && found_hov_ring,
                 "Batch 3: Hovering connected pin on selected wire must show endpoint circle");
-        b3c->StepSmokeMouseMove(QPointF(0.0, -120.0));
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -120.0));
         QApplication::processEvents();
 
         // Check crisp non-gradient solid halo at 100%, 400%, and 1000% integer zooms
         for (const std::pair<double, int> z_side :
              {std::make_pair(1.0, 2), std::make_pair(4.0, 3),
               std::make_pair(10.0, 3)}) {
-          b3c->StepSmokeSetZoomKeepingCenter(z_side.first);
+          CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z_side.first);
           QApplication::processEvents();
           const QImage zsel_img = b3c->grab().toImage();
-          const QPointF zw_mid = b3c->StepSmokeWorldToScreen(QPointF(0.0, 0.0));
+          const QPointF zw_mid = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(0.0, 0.0));
           check_crisp_selected_wire(
               zsel_img, zw_mid.x(), zw_mid.y(), z_side.second,
               "Batch 3: Selected wire across integer zooms [1x..10x] must stay pure black core + solid 5..7px halo");
         }
-        b3c->StepSmokeSetZoomKeepingCenter(2.0);
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 2.0);
         QApplication::processEvents();
 
         // Check arrow at right pin of ww1 (world x = 36.0, y = 0.0 -> body 8px wide at 2x = 16px)
         const double pin_x = wb2_r.l;
         const QPointF arr_center =
-            b3c->StepSmokeWorldToScreen(QPointF(pin_x - 3.5, 0.0));
+            CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(pin_x - 3.5, 0.0));
         const QColor arr_core =
             pixel_at_screen(wsel_img, arr_center.x(), arr_center.y());
         bool found_arrow_blue_edge = false;
@@ -359,8 +357,8 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
             b3c->AddBlockFromTemplate(sum_tmpl, QPointF(100.0, 0.0));
         const localroute::Id sum_w = b3c->AddWire(sum_src, 200, sum_dst, 100);
         b3c->ResetLocalView();
-        b3c->StepSmokeSelectConns({sum_w});
-        b3c->StepSmokeMouseMove(QPointF(0.0, -180.0));
+        CanvasTestPeer::StepSmokeSelectConns(b3c, {sum_w});
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -180.0));
 
         const localroute::Rect sum_dst_r = b3c->router_view().block(sum_dst).rect;
         const double sum_tip_x = sum_dst_r.l;
@@ -383,19 +381,19 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
           return static_cast<double>(blue_above) / img_dpr;
         };
 
-        b3c->StepSmokeSetZoomKeepingCenter(1.0);
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 1.0);
         QApplication::processEvents();
         const QImage sum_img_1x = b3c->grab().toImage();
         const QPointF arr_mid_1x =
-            b3c->StepSmokeWorldToScreen(QPointF(sum_tip_x - 4.0, sum_tip_y));
+            CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(sum_tip_x - 4.0, sum_tip_y));
         const double wrap_1x =
             measure_arrow_wrap_side(sum_img_1x, arr_mid_1x.x(), arr_mid_1x.y());
 
-        b3c->StepSmokeSetZoomKeepingCenter(4.0);
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 4.0);
         QApplication::processEvents();
         const QImage sum_img_4x = b3c->grab().toImage();
         const QPointF arr_mid_4x =
-            b3c->StepSmokeWorldToScreen(QPointF(sum_tip_x - 4.0, sum_tip_y));
+            CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(sum_tip_x - 4.0, sum_tip_y));
         const double wrap_4x =
             measure_arrow_wrap_side(sum_img_4x, arr_mid_4x.x(), arr_mid_4x.y());
         require(wrap_1x >= 1.5 && wrap_4x >= 3.5 && wrap_4x > wrap_1x + 1.0,
@@ -404,7 +402,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         // White gap in front of SumCircle top-left pin (world x=52.0 .. 58.43, y=-24.0):
         // With Qt::RoundJoin, outer arrow margin is 4px @ 4x; verify clean taper to 0 by +6px.
         const QPointF sum_tip_4x =
-            b3c->StepSmokeWorldToScreen(QPointF(sum_tip_x, sum_tip_y));
+            CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(sum_tip_x, sum_tip_y));
         const double span_front_1 = count_blue_halo_span(
             sum_img_4x, sum_tip_4x.x() + 1.0, sum_tip_4x.y());
         const double span_front_3 = count_blue_halo_span(
@@ -418,7 +416,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         // Verify 1px black wire core stays continuous across arrowhead base (world x=sum_tip_x-8.0).
         for (double wx = sum_tip_x - 9.5; wx <= sum_tip_x - 6.5; wx += 0.5) {
           const QPointF bp =
-              b3c->StepSmokeWorldToScreen(QPointF(wx, sum_tip_y));
+              CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(wx, sum_tip_y));
           require(has_dark_ink_near(sum_img_4x, bp.x(), bp.y()),
                   "Batch 3: Selected wire black core must cross arrowhead base cleanly without blue seam");
         }
@@ -453,14 +451,14 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         b3c->ResetLocalView();
         const double sym_tip_x = b3c->router_view().block(sym_r).rect.l;
         for (double z : {1.0, 1.75}) {
-          b3c->StepSmokeSetZoomKeepingCenter(z);
+          CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z);
           QApplication::processEvents();
           const QImage sym_img = b3c->grab().toImage();
           const qreal sdpr = sym_img.devicePixelRatio();
           const int sidpr = std::max(1, static_cast<int>(std::lround(sdpr)));
           for (double back : {3.0, 5.5}) {
             const QPointF sp =
-                b3c->StepSmokeWorldToScreen(QPointF(sym_tip_x - back, 0.0));
+                CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(sym_tip_x - back, 0.0));
             const int px = std::clamp(static_cast<int>(std::lround(sp.x() * sdpr)),
                                       0, sym_img.width() - 1);
             const int iy = static_cast<int>(std::lround(sp.y()));
@@ -529,13 +527,13 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         b3c->ClearSelection();
         b3c->ResetLocalView();
         for (double z : {1.35, 1.75}) {
-          b3c->StepSmokeSetZoomKeepingCenter(z);
+          CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z);
           QApplication::processEvents();
           const QImage pimg = b3c->grab().toImage();
           const qreal pdpr = pimg.devicePixelRatio();
           const int pidpr = std::max(1, static_cast<int>(std::lround(pdpr)));
           const QPointF c_scr =
-              b3c->StepSmokeWorldToScreen(QPointF(corner_pt.x, corner_pt.y));
+              CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(corner_pt.x, corner_pt.y));
           const int cix = static_cast<int>(std::lround(c_scr.x()));
           const int ciy = static_cast<int>(std::lround(c_scr.y()));
           const QColor c_px = pimg.pixelColor(
@@ -545,7 +543,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
                   "Batch 3: Control orthogonal corner at 135%/175% must have zero 1px gap and pure black");
 
           const QPointF hm_scr =
-              b3c->StepSmokeWorldToScreen(QPointF(h_mid.x, h_mid.y));
+              CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(h_mid.x, h_mid.y));
           const int hpx = std::clamp(static_cast<int>(std::lround(hm_scr.x() * pdpr)),
                                      0, pimg.width() - 1);
           const int hiy = static_cast<int>(std::lround(hm_scr.y()));
@@ -556,7 +554,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
             if (c == QColor(0, 0, 0)) ++h_black;
           }
           const QPointF vm_scr =
-              b3c->StepSmokeWorldToScreen(QPointF(v_mid.x, v_mid.y));
+              CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(v_mid.x, v_mid.y));
           const int vix = static_cast<int>(std::lround(vm_scr.x()));
           const int vpy = std::clamp(static_cast<int>(std::lround(vm_scr.y() * pdpr)),
                                      0, pimg.height() - 1);
@@ -625,7 +623,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
                                        double* out_width, QColor* out_mid) {
           const qreal dpr = img.devicePixelRatio();
           const int rad = static_cast<int>(std::ceil(18.0 * dpr));
-          const QPointF sp = b3c->StepSmokeWorldToScreen(wpt);
+          const QPointF sp = CanvasTestPeer::StepSmokeWorldToScreen(b3c, wpt);
           const int ix = std::clamp(static_cast<int>(std::floor(sp.x() * dpr)),
                                     0, img.width() - 1);
           const int iy = std::clamp(static_cast<int>(std::floor(sp.y() * dpr)),
@@ -653,12 +651,12 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         double pw_175 = 0.0;
         double pw_400 = 0.0;
         for (double z : {1.0, 1.35, 1.75, 4.0}) {
-          b3c->StepSmokeSetZoomKeepingCenter(z);
+          CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z);
           QApplication::processEvents();
           const QImage eimg = b3c->grab().toImage();
           const qreal edpr = eimg.devicePixelRatio();
           const QPointF pc_scr =
-              b3c->StepSmokeWorldToScreen(QPointF(p_corner.x, p_corner.y));
+              CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(p_corner.x, p_corner.y));
           const QColor pc_px = eimg.pixelColor(
               std::clamp(static_cast<int>(std::floor(pc_scr.x() * edpr)), 0,
                          eimg.width() - 1),
@@ -698,14 +696,14 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
                 "Batch 3: Physical wire width must scale monotonically with zoom (400% > 175% > 100%)");
 
         // Selected physical wire at 400% shows visible blue halo on both sides
-        b3c->StepSmokeSelectConns({p_cid});
-        b3c->StepSmokeSetZoomKeepingCenter(4.0);
+        CanvasTestPeer::StepSmokeSelectConns(b3c, {p_cid});
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 4.0);
         QApplication::processEvents();
         {
           const QImage psel_img = b3c->grab().toImage();
           const qreal sdpr = psel_img.devicePixelRatio();
           const QPointF sp =
-              b3c->StepSmokeWorldToScreen(QPointF(p_h_mid.x, p_h_mid.y));
+              CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(p_h_mid.x, p_h_mid.y));
           const int px = std::clamp(static_cast<int>(std::lround(sp.x() * sdpr)),
                                     0, psel_img.width() - 1);
           const int cy = static_cast<int>(std::lround(sp.y() * sdpr));
@@ -731,7 +729,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
           const QImage dom_img = b3c->grab().toImage();
           const qreal ddpr = dom_img.devicePixelRatio();
           const QPointF hm_scr =
-              b3c->StepSmokeWorldToScreen(QPointF(p_h_mid.x, p_h_mid.y));
+              CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(p_h_mid.x, p_h_mid.y));
           const int hpx = std::clamp(static_cast<int>(std::lround(hm_scr.x() * ddpr)),
                                      0, dom_img.width() - 1);
           const int hpy = std::clamp(static_cast<int>(std::lround(hm_scr.y() * ddpr)),
@@ -750,15 +748,15 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
             b3c->AddBlockFromTemplate(u_tmpl, QPointF(100.0, 40.0));
         const localroute::Id rc_cid = b3c->AddWire(rc_src, 200, rc_dst, 100);
         b3c->ResetLocalView();
-        b3c->StepSmokeSelectConns({rc_cid});
-        b3c->StepSmokeSetZoomKeepingCenter(2.0);
+        CanvasTestPeer::StepSmokeSelectConns(b3c, {rc_cid});
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 2.0);
         QApplication::processEvents();
         {
           const QImage rc_img = b3c->grab().toImage();
           const qreal rdpr = rc_img.devicePixelRatio();
           const int ridpr = std::max(1, static_cast<int>(std::lround(rdpr)));
           const QPointF c_scr =
-              b3c->StepSmokeWorldToScreen(QPointF(corner_pt.x, corner_pt.y));
+              CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(corner_pt.x, corner_pt.y));
           const int cix = static_cast<int>(std::lround(c_scr.x()));
           const int ciy = static_cast<int>(std::lround(c_scr.y()));
           const double sx_dir = (h_mid.x < corner_pt.x || v_mid.x < corner_pt.x) ? 1.0 : -1.0;
@@ -784,12 +782,12 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
             b3c->AddBlockFromTemplate(u_tmpl, QPointF(120.0, 0.0));
         const localroute::Id xv_t =
             b3c->AddBlockFromTemplate(u_tmpl, QPointF(0.5, -100.0));
-        b3c->StepSmokeSelectBlocks({xv_t});
-        b3c->StepSmokeKeyPress(Qt::Key_R, Qt::ControlModifier);
+        CanvasTestPeer::StepSmokeSelectBlocks(b3c, {xv_t});
+        CanvasTestPeer::StepSmokeKeyPress(b3c, Qt::Key_R, Qt::ControlModifier);
         const localroute::Id xv_b =
             b3c->AddBlockFromTemplate(u_tmpl, QPointF(0.5, 100.0));
-        b3c->StepSmokeSelectBlocks({xv_b});
-        b3c->StepSmokeKeyPress(Qt::Key_R, Qt::ControlModifier);
+        CanvasTestPeer::StepSmokeSelectBlocks(b3c, {xv_b});
+        CanvasTestPeer::StepSmokeKeyPress(b3c, Qt::Key_R, Qt::ControlModifier);
         const localroute::Id x_cid_h = b3c->AddWire(xh_l, 200, xh_r, 100);
         const localroute::Id x_cid_v = b3c->AddWire(xv_t, 200, xv_b, 100);
         (void)x_cid_h;
@@ -799,14 +797,14 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         const double cross_wx = xv_pts.front().x;
         b3c->ClearSelection();
         b3c->ResetLocalView();
-        b3c->StepSmokeSetZoomKeepingCenter(1.34);
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 1.34);
         QApplication::processEvents();
         {
           const QImage x_img = b3c->grab().toImage();
           const qreal xdpr = x_img.devicePixelRatio();
           const int xidpr = std::max(1, static_cast<int>(std::lround(xdpr)));
           const QPointF cross_scr =
-              b3c->StepSmokeWorldToScreen(QPointF(cross_wx, 0.0));
+              CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(cross_wx, 0.0));
           const int x_ix = static_cast<int>(std::lround(cross_scr.x()));
           const int x_cy = static_cast<int>(std::lround(cross_scr.y()));
           int fade_cols = 0;
@@ -845,40 +843,40 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
       const localroute::Id m_wire = b3c->AddWire(m_blk1, 200, m_blk2, 100);
       b3c->ResetLocalView();
       b3c->SetZoom100Percent();
-      b3c->StepSmokeSelectBlocks({m_pre});
+      CanvasTestPeer::StepSmokeSelectBlocks(b3c, {m_pre});
       QApplication::processEvents();
 
       // Marquee enters m_wire first -> then m_blk1 -> shrink back -> Esc restores m_pre
-      b3c->StepSmokeMousePress(QPointF(25.0, -40.0), Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(25.0, -40.0), Qt::LeftButton);
       require(b3c->action_bar() && b3c->action_bar()->isHidden(),
               "Batch 3: Action bar must stay hidden while dragging marquee");
-      b3c->StepSmokeMouseMove(QPointF(55.0, 10.0));
+      CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(55.0, 10.0));
       require(b3c->selected_conn_count() == 1u &&
                   b3c->highlighted_conns().count(m_wire) == 1u &&
                   b3c->selected_block_count() == 0u &&
                   b3c->reference_kind() ==
                       CanvasWidget::ReferenceSelectionKind::kConn &&
                   b3c->reference_conn_id() == m_wire &&
-                  !b3c->IsReferenceConnEnhancedForTest(m_wire),
+                  !CanvasTestPeer::IsReferenceConnEnhancedForTest(b3c, m_wire),
               "Batch 3: Marquee must select wire immediately on move before release");
 
-      b3c->StepSmokeMouseMove(QPointF(-50.0, 30.0));
+      CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(-50.0, 30.0));
       require(b3c->selected_conn_count() == 1u &&
                   b3c->selected_block_count() == 1u &&
                   b3c->reference_kind() ==
                       CanvasWidget::ReferenceSelectionKind::kConn &&
                   b3c->reference_conn_id() == m_wire &&
-                  b3c->IsReferenceConnEnhancedForTest(m_wire) &&
-                  !b3c->ShouldDrawReferenceBlockBracketsForTest(),
+                  CanvasTestPeer::IsReferenceConnEnhancedForTest(b3c, m_wire) &&
+                  !CanvasTestPeer::ShouldDrawReferenceBlockBracketsForTest(b3c),
               "Batch 3: Extending marquee from wire to block must keep wire as enhanced multi-select ref");
 
       // Shrink out block, then wire
-      b3c->StepSmokeMouseMove(QPointF(55.0, 10.0));
+      CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(55.0, 10.0));
       require(b3c->selected_block_count() == 0u &&
                   b3c->selected_conn_count() == 1u &&
-                  !b3c->IsReferenceConnEnhancedForTest(m_wire),
+                  !CanvasTestPeer::IsReferenceConnEnhancedForTest(b3c, m_wire),
               "Batch 3: Shrinking marquee off block must deselect block live");
-      b3c->StepSmokeMouseMove(QPointF(35.0, -20.0));
+      CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(35.0, -20.0));
       require(b3c->selected_block_count() == 0u &&
                   b3c->selected_conn_count() == 0u &&
                   b3c->reference_kind() ==
@@ -886,8 +884,8 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
               "Batch 3: Shrinking marquee off wire must deselect wire live");
 
       // Move back over m_blk1 + m_wire then hit Esc to restore m_pre
-      b3c->StepSmokeMouseMove(QPointF(-50.0, 30.0));
-      b3c->StepSmokeKeyPress(Qt::Key_Escape);
+      CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(-50.0, 30.0));
+      CanvasTestPeer::StepSmokeKeyPress(b3c, Qt::Key_Escape);
       require(b3c->selected_block_count() == 1u &&
                   b3c->selected_blocks().count(m_pre) == 1u &&
                   b3c->selected_conn_count() == 0u &&
@@ -897,19 +895,19 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
               "Batch 3: Esc during marquee must restore pre-marquee selection");
 
       // Commit wire-first multi-selection and verify enhanced reference wire halo width > single-wire halo
-      b3c->StepSmokeMousePress(QPointF(25.0, -40.0), Qt::LeftButton);
-      b3c->StepSmokeMouseMove(QPointF(55.0, 10.0));
-      b3c->StepSmokeMouseMove(QPointF(-50.0, 30.0));
-      b3c->StepSmokeMouseRelease(QPointF(-50.0, 30.0), Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(25.0, -40.0), Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(55.0, 10.0));
+      CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(-50.0, 30.0));
+      CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(-50.0, 30.0), Qt::LeftButton);
       require(b3c->reference_kind() ==
                       CanvasWidget::ReferenceSelectionKind::kConn &&
-                  b3c->IsReferenceConnEnhancedForTest(m_wire),
+                  CanvasTestPeer::IsReferenceConnEnhancedForTest(b3c, m_wire),
               "Batch 3: Released wire-first multi-select must retain enhanced wire ref");
-      b3c->StepSmokeSetZoomKeepingCenter(2.0);
+      CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 2.0);
       QApplication::processEvents();
       {
         const QImage ref_img = b3c->grab().toImage();
-        const QPointF m_mid = b3c->StepSmokeWorldToScreen(QPointF(25.0, 0.0));
+        const QPointF m_mid = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(25.0, 0.0));
         const double ref_blue_span =
             count_blue_halo_span(ref_img, m_mid.x(), m_mid.y());
         check_crisp_selected_wire(
@@ -922,23 +920,23 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
       // Now block-first marquee: enters m_blk1 first, then m_wire
       b3c->SetZoom100Percent();
       b3c->ClearSelection();
-      b3c->StepSmokeMousePress(QPointF(-80.0, -40.0), Qt::LeftButton);
-      b3c->StepSmokeMouseMove(QPointF(-55.0, 15.0));
+      CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(-80.0, -40.0), Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(-55.0, 15.0));
       require(b3c->selected_block_count() == 1u &&
                   b3c->reference_kind() ==
                       CanvasWidget::ReferenceSelectionKind::kBlock &&
                   b3c->reference_block_id() == m_blk1 &&
-                  !b3c->ShouldDrawReferenceBlockBracketsForTest(),
+                  !CanvasTestPeer::ShouldDrawReferenceBlockBracketsForTest(b3c),
               "Batch 3: Single selected block during marquee must not draw multi-select L-brackets");
-      b3c->StepSmokeMouseMove(QPointF(40.0, 15.0));
-      b3c->StepSmokeMouseRelease(QPointF(40.0, 15.0), Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(40.0, 15.0));
+      CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(40.0, 15.0), Qt::LeftButton);
       require(b3c->selected_block_count() == 1u &&
                   b3c->selected_conn_count() == 1u &&
                   b3c->reference_kind() ==
                       CanvasWidget::ReferenceSelectionKind::kBlock &&
                   b3c->reference_block_id() == m_blk1 &&
-                  b3c->ShouldDrawReferenceBlockBracketsForTest() &&
-                  !b3c->IsReferenceConnEnhancedForTest(m_wire),
+                  CanvasTestPeer::ShouldDrawReferenceBlockBracketsForTest(b3c) &&
+                  !CanvasTestPeer::IsReferenceConnEnhancedForTest(b3c, m_wire),
               "Batch 3: Block-first multi-select must draw 4-corner L-brackets and keep wire un-enhanced");
 
       // 3.4b: Y-branch parent trunk vs child branch selection highlighting
@@ -953,7 +951,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         const localroute::Id c_up = b3c->AddWire(y_src, 200, y_up, 100);
         const localroute::Id c_dn = b3c->AddWire(y_src, 200, y_dn, 100);
         b3c->ResetLocalView();
-        b3c->StepSmokeSetZoomKeepingCenter(2.0);
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 2.0);
         QApplication::processEvents();
 
         const auto& yr_up = b3c->router_view().route(c_up);
@@ -972,9 +970,9 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         // Subtest A: clicking parent trunk selects both branches; ONLY parent trunk
         // is thickened (9 px = 4 px each side), both child branches stay 5 px (2 px each side)
         b3c->ClearSelection();
-        b3c->StepSmokeMousePress(trunk_mid, Qt::LeftButton);
-        b3c->StepSmokeMouseRelease(trunk_mid, Qt::LeftButton);
-        b3c->StepSmokeMouseMove(QPointF(0.0, -180.0));
+        CanvasTestPeer::StepSmokeMousePress(b3c, trunk_mid, Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, trunk_mid, Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -180.0));
         QApplication::processEvents();
         require(b3c->highlighted_conns().count(c_up) == 1u &&
                     b3c->highlighted_conns().count(c_dn) == 1u &&
@@ -982,9 +980,9 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
                 "Batch 3: Clicking Y-branch parent trunk must select parent + all downstream child branches");
         {
           const QImage y_parent_img = b3c->grab().toImage();
-          const QPointF t_scr = b3c->StepSmokeWorldToScreen(trunk_mid);
-          const QPointF u_scr = b3c->StepSmokeWorldToScreen(up_mid);
-          const QPointF d_scr = b3c->StepSmokeWorldToScreen(dn_mid);
+          const QPointF t_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, trunk_mid);
+          const QPointF u_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, up_mid);
+          const QPointF d_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, dn_mid);
           check_crisp_selected_wire(
               y_parent_img, t_scr.x(), t_scr.y(), 4,
               "Batch 3: Selected branch parent trunk must highlight thick 9px (4px each side)");
@@ -998,9 +996,9 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
 
         // Subtest B: clicking child branch highlights ONLY that child branch (5 px),
         // leaving parent trunk and sibling branch completely unhighlighted
-        b3c->StepSmokeMousePress(up_mid, Qt::LeftButton);
-        b3c->StepSmokeMouseRelease(up_mid, Qt::LeftButton);
-        b3c->StepSmokeMouseMove(QPointF(0.0, -180.0));
+        CanvasTestPeer::StepSmokeMousePress(b3c, up_mid, Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, up_mid, Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -180.0));
         QApplication::processEvents();
         require(b3c->selected_conn_count() == 1u &&
                     b3c->highlighted_conns().count(c_up) == 1u &&
@@ -1008,9 +1006,9 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
                 "Batch 3: Clicking child branch must select only that child branch");
         {
           const QImage y_child_img = b3c->grab().toImage();
-          const QPointF t_scr = b3c->StepSmokeWorldToScreen(trunk_mid);
-          const QPointF u_scr = b3c->StepSmokeWorldToScreen(up_mid);
-          const QPointF d_scr = b3c->StepSmokeWorldToScreen(dn_mid);
+          const QPointF t_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, trunk_mid);
+          const QPointF u_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, up_mid);
+          const QPointF d_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, dn_mid);
           require(count_blue_halo_span(y_child_img, t_scr.x(), t_scr.y()) == 0.0 &&
                       count_blue_halo_span(y_child_img, d_scr.x(), d_scr.y()) == 0.0,
                   "Batch 3: Selecting child branch must NOT highlight parent trunk or sibling");
@@ -1075,7 +1073,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         const localroute::Id b4_c_up = b3c->AddWire(b4_src, 200, b4_up, 100);
         const localroute::Id b4_c_dn = b3c->AddWire(b4_src, 200, b4_dn, 100);
         b3c->ResetLocalView();
-        b3c->StepSmokeSetZoomKeepingCenter(2.0);
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 2.0);
         QApplication::processEvents();
 
         const auto& b4_rup = b3c->router_view().route(b4_c_up);
@@ -1090,21 +1088,21 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         // 4.1a: Marquee selecting block + branch wires (block is reference) ->
         //       parent trunk MUST NOT be thickened (stays normal 5px / 2px per side)
         b3c->ClearSelection();
-        b3c->StepSmokeMousePress(QPointF(-160.0, -100.0), Qt::LeftButton);
-        b3c->StepSmokeMouseMove(QPointF(160.0, 120.0));
-        b3c->StepSmokeMouseRelease(QPointF(160.0, 120.0), Qt::LeftButton);
-        b3c->StepSmokeMouseMove(QPointF(0.0, -200.0));
+        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(-160.0, -100.0), Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(160.0, 120.0));
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(160.0, 120.0), Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -200.0));
         QApplication::processEvents();
         require(b3c->selected_block_count() >= 1u &&
                     b3c->selected_conn_count() == 2u &&
                     b3c->reference_kind() ==
                         CanvasWidget::ReferenceSelectionKind::kBlock &&
-                    !b3c->IsReferenceConnEnhancedForTest(b4_c_up) &&
-                    !b3c->IsReferenceConnEnhancedForTest(b4_c_dn),
+                    !CanvasTestPeer::IsReferenceConnEnhancedForTest(b3c, b4_c_up) &&
+                    !CanvasTestPeer::IsReferenceConnEnhancedForTest(b3c, b4_c_dn),
                 "Batch 4: Block-first marquee over blocks + branch net must keep kBlock reference");
         {
           const QImage img_41a = b3c->grab().toImage();
-          const QPointF tp_scr = b3c->StepSmokeWorldToScreen(trunk_probe);
+          const QPointF tp_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, trunk_probe);
           check_crisp_selected_wire(
               img_41a, tp_scr.x(), tp_scr.y(), 2,
               "Batch 4: Parent trunk must NOT thicken when marquee reference is a block");
@@ -1113,12 +1111,11 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         // 4.1b: Wire-first marquee over branch wire + block ->
         //       kConn reference in branch net -> parent trunk thickens (9px / 4px per side)
         b3c->ClearSelection();
-        b3c->StepSmokeMousePress(
-            QPointF(trunk_probe.x() - 2.0, -30.0), Qt::LeftButton);
-        b3c->StepSmokeMouseMove(QPointF(trunk_probe.x() + 4.0, 10.0));
-        b3c->StepSmokeMouseMove(QPointF(150.0, 110.0));
-        b3c->StepSmokeMouseRelease(QPointF(150.0, 110.0), Qt::LeftButton);
-        b3c->StepSmokeMouseMove(QPointF(0.0, -200.0));
+        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(trunk_probe.x() - 2.0, -30.0), Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(trunk_probe.x() + 4.0, 10.0));
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(150.0, 110.0));
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(150.0, 110.0), Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -200.0));
         QApplication::processEvents();
         require(b3c->selected_block_count() >= 1u &&
                     b3c->highlighted_conns().count(b4_c_up) == 1u &&
@@ -1130,7 +1127,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
                 "Batch 4: Wire-first marquee over branch + blocks must keep branch kConn reference");
         {
           const QImage img_41b = b3c->grab().toImage();
-          const QPointF tp_scr = b3c->StepSmokeWorldToScreen(trunk_probe);
+          const QPointF tp_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, trunk_probe);
           check_crisp_selected_wire(
               img_41b, tp_scr.x(), tp_scr.y(), 4,
               "Batch 4: Parent trunk must thicken when multi-select reference is in this branch net");
@@ -1139,16 +1136,16 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         // 4.1c: Single branch net selected alone (no blocks/annotations/areas) ->
         //       parent trunk thickens (9px / 4px per side)
         b3c->ClearSelection();
-        b3c->StepSmokeMousePress(trunk_probe, Qt::LeftButton);
-        b3c->StepSmokeMouseRelease(trunk_probe, Qt::LeftButton);
-        b3c->StepSmokeMouseMove(QPointF(0.0, -200.0));
+        CanvasTestPeer::StepSmokeMousePress(b3c, trunk_probe, Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, trunk_probe, Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -200.0));
         QApplication::processEvents();
         require(b3c->selected_block_count() == 0u &&
                     b3c->selected_conn_count() == 2u,
                 "Batch 4: Clicking parent trunk alone must select only the single branch net");
         {
           const QImage img_41c = b3c->grab().toImage();
-          const QPointF tp_scr = b3c->StepSmokeWorldToScreen(trunk_probe);
+          const QPointF tp_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, trunk_probe);
           check_crisp_selected_wire(
               img_41c, tp_scr.x(), tp_scr.y(), 4,
               "Batch 4: Standalone selected branch parent trunk must thicken to 9px");
@@ -1175,16 +1172,16 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         (void)b4_s_w;
         b3c->ClearSelection();
         b3c->ResetLocalView();
-        b3c->StepSmokeMouseMove(QPointF(0.0, -200.0));
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -200.0));
         const localroute::Rect b4_sd_r = b3c->router_view().block(b4_s_dst).rect;
         const double s_tip_x = b4_sd_r.l;
         const double s_tip_y = b4_sd_r.t + 0.25 * (b4_sd_r.b - b4_sd_r.t);
         for (double z : {1.0, 1.75, 4.0, 10.0}) {
-          b3c->StepSmokeSetZoomKeepingCenter(z);
+          CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z);
           QApplication::processEvents();
           const QImage sum_unsel_img = b3c->grab().toImage();
           const QPointF tip_scr =
-              b3c->StepSmokeWorldToScreen(QPointF(s_tip_x, s_tip_y));
+              CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(s_tip_x, s_tip_y));
           // Sample ahead of arrowhead tip in the gap before the circular boundary:
           for (double dx_px : {1.0, 2.0}) {
             if (dx_px < 6.0 * z - 1.0) {
@@ -1197,7 +1194,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
           }
           // Verify continuous black core enters the arrowhead base cleanly:
           const QPointF base_scr =
-              b3c->StepSmokeWorldToScreen(QPointF(s_tip_x - 8.0, s_tip_y));
+              CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(s_tip_x - 8.0, s_tip_y));
           require(has_dark_ink_near_b4(sum_unsel_img, base_scr.x(),
                                        base_scr.y()),
                   "Batch 4: Unselected wire core must enter arrowhead base without gap");
@@ -1277,17 +1274,16 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         const localroute::Rect b4_br = b3c->router_view().block(b4_blk).rect;
         b3c->ClearSelection();
         b3c->ResetLocalView();
-        b3c->StepSmokeMouseMove(QPointF(0.0, -200.0));
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -200.0));
         double shadow_span_1x = 0.0;
         double shadow_span_10x = 0.0;
         double chev_px_1x = 0.0;
         double chev_px_10x = 0.0;
         for (double z : {1.0, 4.0, 10.0}) {
-          b3c->StepSmokeSetZoomKeepingCenter(z);
+          CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z);
           QApplication::processEvents();
           const QImage bimg = b3c->grab().toImage();
-          const QPointF top_mid = b3c->StepSmokeWorldToScreen(
-              QPointF((b4_br.l + b4_br.r) * 0.5, b4_br.t));
+          const QPointF top_mid = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF((b4_br.l + b4_br.r) * 0.5, b4_br.t));
           const qreal dpr = bimg.devicePixelRatio();
           const int px = std::clamp(
               static_cast<int>(std::lround(top_mid.x() * dpr)), 0,
@@ -1308,8 +1304,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
           // Soft shadow on right side (25% height, clear of 50% port chevron and
           // bottom-right HintsPanel) scales smoothly with zoom while staying bounded.
           const double sh_scale = canvas::render::ComputeSoftShadowScale(z);
-          const QPointF right_sh_scr = b3c->StepSmokeWorldToScreen(
-              QPointF(b4_br.r, b4_br.t + (b4_br.b - b4_br.t) * 0.25));
+          const QPointF right_sh_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(b4_br.r, b4_br.t + (b4_br.b - b4_br.t) * 0.25));
           const QColor sh_near = pixel_at_screen(
               bimg, right_sh_scr.x() + 2.5 * sh_scale, right_sh_scr.y());
           const QColor sh_far = pixel_at_screen(
@@ -1334,7 +1329,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
 
           // Unconnected output port '>' chevron upper diagonal arm stroke width
           // must scale proportionally with zoom instead of clamping flat.
-          const QPointF chev_arm_scr = b3c->StepSmokeWorldToScreen(QPointF(
+          const QPointF chev_arm_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(
               b4_br.r + 2.75, 0.5 * (b4_br.t + b4_br.b) - 2.75));
           const int cx = std::clamp(
               static_cast<int>(std::lround(chev_arm_scr.x() * dpr)), 0,
@@ -1364,15 +1359,15 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
 
         // Selected block at 1x/4x/10x: zero white background gap between pure
         // black border and outer blue highlight on all 4 sides.
-        b3c->StepSmokeSelectBlocks({b4_blk});
+        CanvasTestPeer::StepSmokeSelectBlocks(b3c, {b4_blk});
         for (double z : {1.0, 4.0, 10.0}) {
-          b3c->StepSmokeSetZoomKeepingCenter(z);
+          CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z);
           QApplication::processEvents();
           const QImage sel_img = b3c->grab().toImage();
           const qreal dpr = sel_img.devicePixelRatio();
           auto check_edge_zero_gap = [&](double wx, double wy, int step_x,
                                          int step_y, const char* msg) {
-            const QPointF sp = b3c->StepSmokeWorldToScreen(QPointF(wx, wy));
+            const QPointF sp = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(wx, wy));
             const int sx =
                 std::clamp(static_cast<int>(std::lround(sp.x() * dpr)), 0,
                            sel_img.width() - 1);
@@ -1417,14 +1412,13 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         //      Mux body selection/drag vs exterior port wiring, and stretched fill.
         b3c->ClearSelection();
         b3c->ResetLocalView();
-        b3c->StepSmokeMouseMove(QPointF(0.0, -200.0));
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -200.0));
         auto sample_top_border_min_red = [&](double z) -> int {
-          b3c->StepSmokeSetZoomKeepingCenter(z);
+          CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z);
           QApplication::processEvents();
           const QImage zimg = b3c->grab().toImage();
           const qreal zdpr = zimg.devicePixelRatio();
-          const QPointF top_mid = b3c->StepSmokeWorldToScreen(
-              QPointF((b4_br.l + b4_br.r) * 0.5, b4_br.t));
+          const QPointF top_mid = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF((b4_br.l + b4_br.r) * 0.5, b4_br.t));
           const int sx = std::clamp(
               static_cast<int>(std::lround(top_mid.x() * zdpr)), 0,
               zimg.width() - 1);
@@ -1475,39 +1469,38 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         QApplication::processEvents();
         const localroute::Rect mr0 = b3c->router_view().block(id_mux).rect;
         const QPointF mux_c0((mr0.l + mr0.r) * 0.5, (mr0.t + mr0.b) * 0.5);
-        b3c->StepSmokeMouseMove(mux_c0);
-        b3c->StepSmokeMousePress(mux_c0, Qt::LeftButton);
-        b3c->StepSmokeMouseMove(QPointF(mux_c0.x() + 60.0, mux_c0.y() + 20.0));
-        b3c->StepSmokeMouseRelease(
-            QPointF(mux_c0.x() + 60.0, mux_c0.y() + 20.0), Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseMove(b3c, mux_c0);
+        CanvasTestPeer::StepSmokeMousePress(b3c, mux_c0, Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(mux_c0.x() + 60.0, mux_c0.y() + 20.0));
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(mux_c0.x() + 60.0, mux_c0.y() + 20.0), Qt::LeftButton);
         QApplication::processEvents();
         const localroute::Rect mr1 = b3c->router_view().block(id_mux).rect;
         const QPointF mux_c1((mr1.l + mr1.r) * 0.5, (mr1.t + mr1.b) * 0.5);
         require(b3c->selected_blocks().count(id_mux) == 1u &&
                     mux_c1.x() - mux_c0.x() >= 50.0 &&
                     mux_c1.y() - mux_c0.y() >= 15.0 &&
-                    b3c->StepSmokeDanglingCount() == 0u,
+                    CanvasTestPeer::StepSmokeDanglingCount(b3c) == 0u,
                 "Batch 4: Clicking/dragging default 5px Mux interior must select and move the block rather than wiring a port");
 
         // Exterior right output chevron (> 1.5px outside bar) still starts wire drag.
-        b3c->StepSmokeMouseMove(QPointF(mr1.r + 3.0, mux_c1.y()));
-        b3c->StepSmokeMousePress(QPointF(mr1.r + 3.0, mux_c1.y()),
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(mr1.r + 3.0, mux_c1.y()));
+        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(mr1.r + 3.0, mux_c1.y()),
                                  Qt::LeftButton);
-        b3c->StepSmokeMouseMove(QPointF(mr1.r + 90.0, mux_c1.y()));
-        b3c->StepSmokeMouseRelease(QPointF(mr1.r + 90.0, mux_c1.y()),
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(mr1.r + 90.0, mux_c1.y()));
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(mr1.r + 90.0, mux_c1.y()),
                                    Qt::LeftButton);
         QApplication::processEvents();
-        require(b3c->StepSmokeDanglingCount() == 1u,
+        require(CanvasTestPeer::StepSmokeDanglingCount(b3c) == 1u,
                 "Batch 4: Dragging from exterior right chevron of Mux must still start port wiring");
 
         // Stretching Mux via bottom-right corner handle widens solid black fill + selection highlight.
-        b3c->StepSmokeSelectBlocks({id_mux});
+        CanvasTestPeer::StepSmokeSelectBlocks(b3c, {id_mux});
         QApplication::processEvents();
         const QPointF br_corner(mr1.r, mr1.b);
-        b3c->StepSmokeMouseMove(br_corner);
-        b3c->StepSmokeMousePress(br_corner, Qt::LeftButton);
-        b3c->StepSmokeMouseMove(QPointF(mr1.r + 45.0, mr1.b + 20.0));
-        b3c->StepSmokeMouseRelease(QPointF(mr1.r + 45.0, mr1.b + 20.0),
+        CanvasTestPeer::StepSmokeMouseMove(b3c, br_corner);
+        CanvasTestPeer::StepSmokeMousePress(b3c, br_corner, Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(mr1.r + 45.0, mr1.b + 20.0));
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(mr1.r + 45.0, mr1.b + 20.0),
                                    Qt::LeftButton);
         QApplication::processEvents();
         const localroute::Rect mr2 = b3c->router_view().block(id_mux).rect;
@@ -1517,7 +1510,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         const qreal mux_dpr = mux_img.devicePixelRatio();
         const double mux_cy = (mr2.t + mr2.b) * 0.5;
         auto sample_world_rgb = [&](double wx, double wy) -> QColor {
-          const QPointF sp = b3c->StepSmokeWorldToScreen(QPointF(wx, wy));
+          const QPointF sp = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(wx, wy));
           return mux_img.pixelColor(
               std::clamp(static_cast<int>(std::lround(sp.x() * mux_dpr)), 0,
                          mux_img.width() - 1),
@@ -1530,8 +1523,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
                     sample_world_rgb(mr2.r - 6.0, mux_cy) == QColor(0, 0, 0),
                 "Batch 4: Stretched Mux must render solid pure black across its full resized rect");
         {
-          const QPointF top_sp = b3c->StepSmokeWorldToScreen(
-              QPointF((mr2.l + mr2.r) * 0.5, mr2.t));
+          const QPointF top_sp = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF((mr2.l + mr2.r) * 0.5, mr2.t));
           const int tx = std::clamp(
               static_cast<int>(std::lround(top_sp.x() * mux_dpr)), 0,
               mux_img.width() - 1);
@@ -1574,14 +1566,14 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         b3c->ClearSelection();
         b3c->SetPhysicalDomainsColorEnabled(false);
         b3c->ResetLocalView();
-        b3c->StepSmokeMouseMove(QPointF(0.0, -200.0));
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -200.0));
 
         auto sample_wire_mid_min_red = [&](double wx, double wy, double z) -> int {
-          b3c->StepSmokeSetZoomKeepingCenter(z);
+          CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z);
           QApplication::processEvents();
           const QImage wimg = b3c->grab().toImage();
           const qreal wdpr = wimg.devicePixelRatio();
-          const QPointF sp = b3c->StepSmokeWorldToScreen(QPointF(wx, wy));
+          const QPointF sp = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(wx, wy));
           const int sx = std::clamp(
               static_cast<int>(std::lround(sp.x() * wdpr)), 0,
               wimg.width() - 1);
@@ -1642,17 +1634,17 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         const localroute::Id m_src_d =
             b3c->AddBlockFromTemplate(u_tmpl, QPointF(-160.0, 160.0));
         b3c->ResetLocalView();
-        b3c->StepSmokeSetZoomKeepingCenter(1.0);
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 1.0);
         QApplication::processEvents();
 
-        b3c->StepSmokeSelectConns({m_w0});
+        CanvasTestPeer::StepSmokeSelectConns(b3c, {m_w0});
         QApplication::processEvents();
         const localroute::Rect mux_r = b3c->router_view().block(m_mux).rect;
         const QPointF mux_center((mux_r.l + mux_r.r) * 0.5,
                                  (mux_r.t + mux_r.b) * 0.5);
-        b3c->StepSmokeMouseMove(mux_center);
-        b3c->StepSmokeMousePress(mux_center, Qt::LeftButton);
-        b3c->StepSmokeMouseRelease(mux_center, Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseMove(b3c, mux_center);
+        CanvasTestPeer::StepSmokeMousePress(b3c, mux_center, Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, mux_center, Qt::LeftButton);
         QApplication::processEvents();
         require(b3c->conn_count() == 1u &&
                     b3c->selected_blocks().count(m_mux) == 1u,
@@ -1675,11 +1667,11 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         const QPointF sb_out = find_pin_world(sb_blk, 200);
         const QPointF mux_in0 = find_pin_world(mux_blk, 100);
         const QPointF mux_in1 = find_pin_world(mux_blk, 101);
-        b3c->StepSmokeMouseMove(QPointF(sb_out.x() + 2.5, sb_out.y()));
-        b3c->StepSmokeMousePress(QPointF(sb_out.x() + 2.5, sb_out.y()),
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(sb_out.x() + 2.5, sb_out.y()));
+        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(sb_out.x() + 2.5, sb_out.y()),
                                  Qt::LeftButton);
-        b3c->StepSmokeMouseMove(QPointF(mux_in0.x() - 2.0, mux_in0.y()));
-        b3c->StepSmokeMouseRelease(QPointF(mux_in0.x() - 2.0, mux_in0.y()),
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(mux_in0.x() - 2.0, mux_in0.y()));
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(mux_in0.x() - 2.0, mux_in0.y()),
                                    Qt::LeftButton);
         QApplication::processEvents();
         require(b3c->conn_count() == 2u,
@@ -1688,15 +1680,15 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         // click_connect_active_: click m_src_c output chevron, then click Mux in1
         const localroute::Block sc_blk = b3c->router_view().block(m_src_c);
         const QPointF sc_out = find_pin_world(sc_blk, 200);
-        b3c->StepSmokeMousePress(QPointF(sc_out.x() + 2.5, sc_out.y()),
+        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(sc_out.x() + 2.5, sc_out.y()),
                                  Qt::LeftButton);
-        b3c->StepSmokeMouseRelease(QPointF(sc_out.x() + 2.5, sc_out.y()),
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(sc_out.x() + 2.5, sc_out.y()),
                                    Qt::LeftButton);
         QApplication::processEvents();
-        b3c->StepSmokeMouseMove(QPointF(mux_in1.x() - 2.0, mux_in1.y()));
-        b3c->StepSmokeMousePress(QPointF(mux_in1.x() - 2.0, mux_in1.y()),
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(mux_in1.x() - 2.0, mux_in1.y()));
+        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(mux_in1.x() - 2.0, mux_in1.y()),
                                  Qt::LeftButton);
-        b3c->StepSmokeMouseRelease(QPointF(mux_in1.x() - 2.0, mux_in1.y()),
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(mux_in1.x() - 2.0, mux_in1.y()),
                                    Qt::LeftButton);
         QApplication::processEvents();
         require(b3c->conn_count() == 3u,
@@ -1704,21 +1696,21 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
 
         // Drag from m_src_d onto Mux left dynamic '+' edge (mid-gap on left edge at 2x
         // so existing connected input pins stay outside port_hit_radius_px)
-        b3c->StepSmokeSetZoomKeepingCenter(2.0);
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 2.0);
         QApplication::processEvents();
         const localroute::Block sd_blk = b3c->router_view().block(m_src_d);
         const QPointF sd_out = find_pin_world(sd_blk, 200);
         const QPointF mux_dyn_edge(mux_blk.rect.l - 2.0, mux_center.y());
-        b3c->StepSmokeMouseMove(QPointF(sd_out.x() + 2.5, sd_out.y()));
-        b3c->StepSmokeMousePress(QPointF(sd_out.x() + 2.5, sd_out.y()),
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(sd_out.x() + 2.5, sd_out.y()));
+        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(sd_out.x() + 2.5, sd_out.y()),
                                  Qt::LeftButton);
-        b3c->StepSmokeMouseMove(mux_dyn_edge);
-        b3c->StepSmokeMouseRelease(mux_dyn_edge, Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseMove(b3c, mux_dyn_edge);
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, mux_dyn_edge, Qt::LeftButton);
         QApplication::processEvents();
         require(b3c->conn_count() == 4u &&
                     b3c->router_view().block(m_mux).pins.size() >= 4u,
                 "Batch 4.7: Dragging onto Mux left dynamic edge must add a port and connect wire");
-        b3c->StepSmokeSetZoomKeepingCenter(1.0);
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 1.0);
 
         // (b) Branch highlight full matrix:
         //   - Single child selected -> parent trunk zero blue halo
@@ -1748,7 +1740,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         b3c->mutable_canvas_model().annotations().push_back(bh_note);
 
         b3c->ResetLocalView();
-        b3c->StepSmokeSetZoomKeepingCenter(2.0);
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 2.0);
         QApplication::processEvents();
         const localroute::Rect bh_sr = b3c->router_view().block(bh_src).rect;
         const QPointF bh_trunk_probe(bh_sr.r + 8.0, 0.0);
@@ -1756,13 +1748,13 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         const QPointF bh_child_probe(bh_ur.l - 16.0, -80.0);
 
         // Single downstream child selected -> shared parent trunk has zero blue halo.
-        b3c->StepSmokeSelectConns({bh_c_up});
-        b3c->StepSmokeMouseMove(QPointF(0.0, -260.0));
+        CanvasTestPeer::StepSmokeSelectConns(b3c, {bh_c_up});
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -260.0));
         QApplication::processEvents();
         {
           const QImage img_child = b3c->grab().toImage();
-          const QPointF tp_scr = b3c->StepSmokeWorldToScreen(bh_trunk_probe);
-          const QPointF cp_scr = b3c->StepSmokeWorldToScreen(bh_child_probe);
+          const QPointF tp_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, bh_trunk_probe);
+          const QPointF cp_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, bh_child_probe);
           const qreal dpr = img_child.devicePixelRatio();
           int trunk_blue = 0;
           int child_blue = 0;
@@ -1786,12 +1778,12 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
 
         // Another net wire selected first, then Shift+Click branch trunk -> branch parent NOT thickened
         b3c->ClearSelection();
-        b3c->StepSmokeMousePress(QPointF(0.0, -160.0), Qt::LeftButton);
-        b3c->StepSmokeMouseRelease(QPointF(0.0, -160.0), Qt::LeftButton);
-        b3c->StepSmokeMousePress(bh_trunk_probe, Qt::LeftButton, Qt::ShiftModifier);
-        b3c->StepSmokeMouseRelease(bh_trunk_probe, Qt::LeftButton,
+        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(0.0, -160.0), Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(0.0, -160.0), Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMousePress(b3c, bh_trunk_probe, Qt::LeftButton, Qt::ShiftModifier);
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, bh_trunk_probe, Qt::LeftButton,
                                    Qt::ShiftModifier);
-        b3c->StepSmokeMouseMove(QPointF(0.0, -260.0));
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -260.0));
         QApplication::processEvents();
         require(b3c->reference_conn_id() == bh_other_cid &&
                     b3c->highlighted_conns().count(bh_c_up) == 1u &&
@@ -1799,7 +1791,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
                 "Batch 4.7: Other wire + Shift-added branch net must keep other wire as reference");
         {
           const QImage img_other_ref = b3c->grab().toImage();
-          const QPointF tp_scr = b3c->StepSmokeWorldToScreen(bh_trunk_probe);
+          const QPointF tp_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, bh_trunk_probe);
           check_crisp_selected_wire(
               img_other_ref, tp_scr.x(), tp_scr.y(), 2,
               "Batch 4.7: Branch parent trunk must NOT thicken when another net's wire is reference");
@@ -1807,13 +1799,13 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
 
         // Annotation selected first + Shift-added branch net -> branch parent NOT thickened
         b3c->ClearSelection();
-        b3c->StepSmokeMousePress(QPointF(0.0, 140.0), Qt::LeftButton);
-        b3c->StepSmokeMouseRelease(QPointF(0.0, 140.0), Qt::LeftButton);
-        b3c->StepSmokeMousePress(bh_trunk_probe, Qt::LeftButton,
+        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(0.0, 140.0), Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(0.0, 140.0), Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMousePress(b3c, bh_trunk_probe, Qt::LeftButton,
                                  Qt::ShiftModifier);
-        b3c->StepSmokeMouseRelease(bh_trunk_probe, Qt::LeftButton,
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, bh_trunk_probe, Qt::LeftButton,
                                    Qt::ShiftModifier);
-        b3c->StepSmokeMouseMove(QPointF(0.0, -260.0));
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -260.0));
         QApplication::processEvents();
         require(b3c->selected_annotation_count() == 1u &&
                     b3c->highlighted_conns().count(bh_c_up) == 1u &&
@@ -1822,7 +1814,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
                 "Batch 4.7: Annotation first + Shift-added branch net must not set kConn reference");
         {
           const QImage img_note_mix = b3c->grab().toImage();
-          const QPointF tp_scr = b3c->StepSmokeWorldToScreen(bh_trunk_probe);
+          const QPointF tp_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, bh_trunk_probe);
           check_crisp_selected_wire(
               img_note_mix, tp_scr.x(), tp_scr.y(), 2,
               "Batch 4.7: Branch parent trunk must NOT thicken when combined with annotation");
@@ -1852,24 +1844,24 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
           return cnt;
         };
         b3c->ClearSelection();
-        b3c->StepSmokeMousePress(bh_trunk_probe, Qt::LeftButton);
-        b3c->StepSmokeMouseRelease(bh_trunk_probe, Qt::LeftButton);
-        b3c->StepSmokeMouseMove(QPointF(0.0, -260.0));
+        CanvasTestPeer::StepSmokeMousePress(b3c, bh_trunk_probe, Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, bh_trunk_probe, Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -260.0));
         QApplication::processEvents();
         const int wide_standalone_blue = measure_trunk_blue_px(
-            b3c->grab().toImage(), b3c->StepSmokeWorldToScreen(bh_trunk_probe));
+            b3c->grab().toImage(), CanvasTestPeer::StepSmokeWorldToScreen(b3c, bh_trunk_probe));
 
         b3c->ClearSelection();
-        b3c->StepSmokeMousePress(QPointF(-160.0, -100.0), Qt::LeftButton);
-        b3c->StepSmokeMouseMove(QPointF(160.0, 100.0));
-        b3c->StepSmokeMouseRelease(QPointF(160.0, 100.0), Qt::LeftButton);
-        b3c->StepSmokeMouseMove(QPointF(0.0, -260.0));
+        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(-160.0, -100.0), Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(160.0, 100.0));
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(160.0, 100.0), Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -260.0));
         QApplication::processEvents();
         require(b3c->reference_kind() ==
                     CanvasWidget::ReferenceSelectionKind::kBlock,
                 "Batch 4.7: Marquee over blocks + wide branch must take kBlock reference");
         const int wide_blockref_blue = measure_trunk_blue_px(
-            b3c->grab().toImage(), b3c->StepSmokeWorldToScreen(bh_trunk_probe));
+            b3c->grab().toImage(), CanvasTestPeer::StepSmokeWorldToScreen(b3c, bh_trunk_probe));
         require(wide_standalone_blue > wide_blockref_blue,
                 "Batch 4.7: Wide branch parent trunk standalone highlight must be thicker than block-reference marquee");
 
@@ -1890,7 +1882,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
           const localroute::Id tb_c_b1 = b3c->AddWire(tb_src, 200, tb_b1, 100);
           const localroute::Id tb_c_b2 = b3c->AddWire(tb_src, 200, tb_b2, 100);
           b3c->ResetLocalView();
-          b3c->StepSmokeSetZoomKeepingCenter(2.0);
+          CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 2.0);
           QApplication::processEvents();
 
           const auto& r_top = b3c->router_view().route(tb_c_top).points;
@@ -1927,12 +1919,12 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
           const QPointF tail_probe(b1_rect.l - 20.0,
                                    0.5 * (b1_rect.t + b1_rect.b));
 
-          b3c->StepSmokeSelectConns({tb_c_b1, tb_c_b2});
-          b3c->StepSmokeMouseMove(QPointF(0.0, -260.0));
+          CanvasTestPeer::StepSmokeSelectConns(b3c, {tb_c_b1, tb_c_b2});
+          CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -260.0));
           QApplication::processEvents();
           const QImage img_3way = b3c->grab().toImage();
           const qreal dpr = img_3way.devicePixelRatio();
-          const QPointF prim_scr = b3c->StepSmokeWorldToScreen(prim_probe);
+          const QPointF prim_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, prim_probe);
           int prim_blue = 0;
           for (int dy = -6; dy <= 6; ++dy) {
             const QColor c = img_3way.pixelColor(
@@ -1944,11 +1936,11 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
           }
           require(prim_blue < 10,
                   "Batch 4.7: 3-way partial selection must keep primary upstream trunk unhighlighted");
-          const QPointF sec_scr = b3c->StepSmokeWorldToScreen(sec_probe);
+          const QPointF sec_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, sec_probe);
           check_crisp_selected_wire(
               img_3way, sec_scr.x(), sec_scr.y(), 4,
               "Batch 4.7: 3-way partial selection secondary shared trunk must thicken to 9px");
-          const QPointF tail_scr = b3c->StepSmokeWorldToScreen(tail_probe);
+          const QPointF tail_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, tail_probe);
           check_crisp_selected_wire(
               img_3way, tail_scr.x(), tail_scr.y(), 2,
               "Batch 4.7: 3-way partial selection downstream tail must stay normal 5px highlight");
@@ -1960,16 +1952,15 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         const localroute::Id fz_blk =
             b3c->AddBlockFromTemplate(u_tmpl, QPointF(0.0, 0.0));
         const localroute::Rect fz_r = b3c->router_view().block(fz_blk).rect;
-        b3c->StepSmokeSelectBlocks({fz_blk});
+        CanvasTestPeer::StepSmokeSelectBlocks(b3c, {fz_blk});
         b3c->ResetLocalView();
-        b3c->StepSmokeMouseMove(QPointF(0.0, -200.0));
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -200.0));
         for (double z : {1.34, 1.75, 2.65}) {
-          b3c->StepSmokeSetZoomKeepingCenter(z);
+          CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z);
           QApplication::processEvents();
           const QImage zimg = b3c->grab().toImage();
           const qreal zdpr = zimg.devicePixelRatio();
-          const QPointF mid_top = b3c->StepSmokeWorldToScreen(
-              QPointF((fz_r.l + fz_r.r) * 0.5, fz_r.t));
+          const QPointF mid_top = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF((fz_r.l + fz_r.r) * 0.5, fz_r.t));
           const int sx = std::clamp(
               static_cast<int>(std::lround(mid_top.x() * zdpr)), 0,
               zimg.width() - 1);
@@ -2001,11 +1992,11 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
             b3c->AddBlockFromTemplate(u_tmpl, QPointF(0.0, -35.0));
         const localroute::Id mb_b =
             b3c->AddBlockFromTemplate(u_tmpl, QPointF(0.0, 35.0));
-        b3c->StepSmokeSelectBlocks({mb_a, mb_b});
+        CanvasTestPeer::StepSmokeSelectBlocks(b3c, {mb_a, mb_b});
         b3c->ResetLocalView();
-        b3c->StepSmokeMouseMove(QPointF(0.0, -250.0));
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -250.0));
         localroute::Rect mb_world{};
-        require(b3c->StepSmokeSelectionWorldBounds(&mb_world),
+        require(CanvasTestPeer::StepSmokeSelectionWorldBounds(b3c, &mb_world),
                 "Batch 4.7: Must compute multi-selection world bounds");
         for (double z : {4.0, 10.0}) {
           const double single_out =
@@ -2016,13 +2007,12 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
               z, canvas::core::ThemeConfig{}.multi_box_outset_px);
           require(mb_out >= single_out + 2.0 - 1e-9,
                   "Batch 4.7: ComputeMultiBoxOutsetPx must exceed single-block outline + glow outer edge");
-          b3c->StepSmokeSetZoomKeepingCenter(z);
+          CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z);
           QApplication::processEvents();
-          const QPointF mb_top_scr = b3c->StepSmokeWorldToScreen(
-              QPointF((mb_world.l + mb_world.r) * 0.5, mb_world.t));
+          const QPointF mb_top_scr = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF((mb_world.l + mb_world.r) * 0.5, mb_world.t));
           const QPointF mb_edge_scr(mb_top_scr.x(), mb_top_scr.y() - mb_out);
-          const QPointF edge_world = b3c->StepSmokeScreenToWorld(mb_edge_scr);
-          b3c->StepSmokeMouseMove(edge_world);
+          const QPointF edge_world = CanvasTestPeer::StepSmokeScreenToWorld(b3c, mb_edge_scr);
+          CanvasTestPeer::StepSmokeMouseMove(b3c, edge_world);
           QApplication::processEvents();
           require(b3c->cursor().shape() == Qt::SizeAllCursor,
                   "Batch 4.7: Hovering scaled multi-selection box border at high zoom must show SizeAllCursor");
@@ -2047,14 +2037,13 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
                 "Batch 4.7: gap=12 wire must form short degenerate terminal stub");
         b3c->ClearSelection();
         b3c->ResetLocalView();
-        b3c->StepSmokeSetZoomKeepingCenter(1.0);
-        b3c->StepSmokeMouseMove(QPointF(0.0, -250.0));
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 1.0);
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -250.0));
         QApplication::processEvents();
         {
           const QImage img_ngw_u = b3c->grab().toImage();
           const qreal dpr = img_ngw_u.devicePixelRatio();
-          const QPointF left_of_bend = b3c->StepSmokeWorldToScreen(
-              QPointF(ngw_bend.x - 2.0, ngw_tip.y));
+          const QPointF left_of_bend = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(ngw_bend.x - 2.0, ngw_tip.y));
           const int lx = std::clamp(
               static_cast<int>(std::lround(left_of_bend.x() * dpr)), 0,
               img_ngw_u.width() - 1);
@@ -2064,14 +2053,13 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
           require(img_ngw_u.pixelColor(lx, ly) == QColor(255, 255, 255),
                   "Batch 4.7: Narrow-gap unselected arrowhead must stay clear of 90-deg corner");
         }
-        b3c->StepSmokeSelectConns({ngw_cid});
-        b3c->StepSmokeMouseMove(QPointF(0.0, -250.0));
+        CanvasTestPeer::StepSmokeSelectConns(b3c, {ngw_cid});
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -250.0));
         QApplication::processEvents();
         {
           const QImage img_ngw_s = b3c->grab().toImage();
           const qreal dpr = img_ngw_s.devicePixelRatio();
-          const QPointF mid_stub = b3c->StepSmokeWorldToScreen(
-              QPointF((ngw_bend.x + ngw_tip.x) * 0.5, ngw_tip.y - 2.5));
+          const QPointF mid_stub = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF((ngw_bend.x + ngw_tip.x) * 0.5, ngw_tip.y - 2.5));
           const int mx = std::clamp(
               static_cast<int>(std::lround(mid_stub.x() * dpr)), 0,
               img_ngw_s.width() - 1);
@@ -2119,13 +2107,13 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
           b3c->SetCompilationVisualPreviewEnabled(true);
           b3c->ClearSelection();
           b3c->ResetLocalView();
-          b3c->StepSmokeMouseMove(QPointF(0.0, -250.0));
+          CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -250.0));
           for (double z : {0.5, 1.0}) {
-            b3c->StepSmokeSetZoomKeepingCenter(z);
+            CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z);
             QApplication::processEvents();
             const QImage vimg = b3c->grab().toImage();
             const qreal dpr = vimg.devicePixelRatio();
-            const QPointF mid_s = b3c->StepSmokeWorldToScreen(QPointF(0.0, 0.0));
+            const QPointF mid_s = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(0.0, 0.0));
             const int mid_x = std::clamp(
                 static_cast<int>(std::lround(mid_s.x() * dpr)), 0,
                 vimg.width() - 1);
@@ -2156,7 +2144,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
             const localroute::Point tip_w =
                 b3c->router_view().route(vb_cid).points.back();
             const QPointF tip_s =
-                b3c->StepSmokeWorldToScreen(QPointF(tip_w.x, tip_w.y));
+                CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(tip_w.x, tip_w.y));
             const int near_x = std::clamp(
                 static_cast<int>(std::lround((tip_s.x() - 2.5) * dpr)), 0,
                 vimg.width() - 1);
@@ -2200,20 +2188,19 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
                 "Track A Batch 2: Must construct 280 wires (>256 threshold)");
         b3c->FitAll();
         QApplication::processEvents();
-        b3c->StepSmokeSetZoomKeepingCenter(2.5);
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 2.5);
         QApplication::processEvents();
-        const QPointF p_center = b3c->StepSmokeScreenToWorld(
-            QPointF(b3c->width() * 0.5, b3c->height() * 0.5));
-        b3c->StepSmokeKeyPress(Qt::Key_Space);
-        b3c->StepSmokeMousePress(p_center, Qt::LeftButton);
-        b3c->StepSmokeMouseMove(QPointF(p_center.x() + 60.0, p_center.y() + 40.0));
-        b3c->StepSmokeMouseRelease(QPointF(p_center.x() + 60.0, p_center.y() + 40.0),
+        const QPointF p_center = CanvasTestPeer::StepSmokeScreenToWorld(b3c, QPointF(b3c->width() * 0.5, b3c->height() * 0.5));
+        CanvasTestPeer::StepSmokeKeyPress(b3c, Qt::Key_Space);
+        CanvasTestPeer::StepSmokeMousePress(b3c, p_center, Qt::LeftButton);
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(p_center.x() + 60.0, p_center.y() + 40.0));
+        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(p_center.x() + 60.0, p_center.y() + 40.0),
                                    Qt::LeftButton);
-        b3c->StepSmokeKeyRelease(Qt::Key_Space);
+        CanvasTestPeer::StepSmokeKeyRelease(b3c, Qt::Key_Space);
         QApplication::processEvents();
-        b3c->StepSmokeSetZoomKeepingCenter(0.5);
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 0.5);
         QApplication::processEvents();
-        b3c->StepSmokeSetZoomKeepingCenter(1.2);
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 1.2);
         QApplication::processEvents();
         const QImage culled_img = b3c->grab().toImage();
         int non_white_px = 0;
@@ -2256,8 +2243,8 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
                 "Track A Batch 2: Failed to create shared-target wires for live signal-type test");
         b3c->ClearSelection();
         b3c->ResetLocalView();
-        b3c->StepSmokeSetZoomKeepingCenter(1.0);
-        b3c->StepSmokeMouseMove(QPointF(0.0, -260.0));
+        CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 1.0);
+        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -260.0));
         QApplication::processEvents();
 
         auto sample_mid_color = [&](localroute::Id cid) -> QColor {
@@ -2267,7 +2254,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
                               (pts[0].y + pts[1].y) * 0.5);
           const QImage img = b3c->grab().toImage();
           const qreal dpr = img.devicePixelRatio();
-          const QPointF sp = b3c->StepSmokeWorldToScreen(mid_w);
+          const QPointF sp = CanvasTestPeer::StepSmokeWorldToScreen(b3c, mid_w);
           const int cx = std::clamp(
               static_cast<int>(std::lround(sp.x() * dpr)), 0, img.width() - 1);
           const int cy = std::clamp(

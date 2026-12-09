@@ -49,8 +49,11 @@ class QMouseEvent;
 class QPlainTextEdit;
 struct Layer2RenderState;
 
+struct CanvasTestPeer;
+
 class CanvasWidget : public QWidget {
   Q_OBJECT
+  friend struct CanvasTestPeer;
 
  public:
   friend class CanvasEditCommand;
@@ -125,7 +128,6 @@ class CanvasWidget : public QWidget {
   localroute::Id active_resize_handle_block() const {
     return ActiveResizeHandleBlock();
   }
-  bool HasMultiSelectionBoxForTest() const { return HasMultiSelectionBox(); }
   void SetHudVisible(bool visible);
   bool hud_visible() const { return hud_visible_; }
   QRectF hud_rect() const { return HudRect(); }
@@ -157,7 +159,6 @@ class CanvasWidget : public QWidget {
   localroute::Id hover_name_revealed_block_id() const {
     return hover_name_revealed_block_id_;
   }
-  void StepSmokeTriggerHoverNameTimeout();
 
   // Actions
   std::vector<localroute::Id> AutoRouteSelection();
@@ -241,16 +242,6 @@ class CanvasWidget : public QWidget {
   ReferenceSelectionKind reference_kind() const { return reference_kind_; }
   localroute::Id reference_block_id() const { return reference_block_id_; }
   localroute::Id reference_conn_id() const { return reference_conn_id_; }
-  bool ShouldDrawReferenceBlockBracketsForTest() const {
-    return ShouldDrawReferenceBlockBrackets();
-  }
-  bool IsReferenceConnEnhancedForTest(localroute::Id cid) const {
-    return IsReferenceConnEnhanced(cid);
-  }
-  QPointF StepSmokeWorldToScreen(QPointF world_pos) const {
-    return WorldToScreen(world_pos);
-  }
-  void StepSmokeSetZoomKeepingCenter(double target_zoom);
   static QFont BlockNameFontForZoom(double zoom, const QString& family = QString());
   const CanvasModel& canvas_model() const { return canvas_model_; }
   CanvasModel& mutable_canvas_model() { return canvas_model_; }
@@ -365,68 +356,12 @@ class CanvasWidget : public QWidget {
   std::size_t last_visible_blocks() const { return visible_block_count_; }
   std::size_t last_visible_conns() const { return visible_conn_count_; }
 
-  // Smoke & UI test hooks
-  void StepSmokeDrag(const std::vector<localroute::Id>& ids, double dx,
-                     double dy);
-  bool StepSmokeSegmentDrag(localroute::Id conn_id, std::size_t seg_index,
-                            double new_coord);
-  std::vector<localroute::Id> StepSmokeAutoRoute(
-      const std::vector<localroute::Id>& conn_ids);
-  double StepSmokeUndo(bool* ok_out = nullptr);
-  double StepSmokeRedo(bool* ok_out = nullptr);
-  void StepSmokeSelectBlocks(const std::vector<localroute::Id>& ids);
-  void StepSmokeSelectConns(const std::vector<localroute::Id>& ids);
-  void StepSmokeMousePress(QPointF world_pos, Qt::MouseButton button,
-                           Qt::KeyboardModifiers mods = Qt::NoModifier);
-  void StepSmokeMouseMove(QPointF world_pos,
-                          Qt::KeyboardModifiers mods = Qt::NoModifier);
-  void StepSmokeMouseRelease(QPointF world_pos, Qt::MouseButton button,
-                             Qt::KeyboardModifiers mods = Qt::NoModifier);
-  void StepSmokeKeyPress(int key, Qt::KeyboardModifiers mods = Qt::NoModifier);
-  void StepSmokeKeyRelease(int key,
-                           Qt::KeyboardModifiers mods = Qt::NoModifier);
-  void StepSmokeWheel(QPointF screen_pos, int vertical_delta,
-                      Qt::KeyboardModifiers mods = Qt::NoModifier);
-  void StepSmokeEdgeScrollTick();
-  void StepSmokeDoubleClick(QPointF world_pos,
-                            Qt::KeyboardModifiers mods = Qt::NoModifier);
-  bool StepSmokeDropMime(QPointF world_pos, const QMimeData* mime);
-  QPointF StepSmokeScreenToWorld(QPointF screen_pos) const;
-  void StepSmokeFocusOut();
-  void StepSmokeContextMenu(QPointF world_pos);
-  bool StepSmokeHitTestWire(QPointF world_pos,
-                            localroute::Id* out_conn_id) const;
-  localroute::Rect StepSmokeCachedRouteBounds(localroute::Id conn_id) const;
-  bool StepSmokeSelectionWorldBounds(localroute::Rect* out_bounds) const {
-    const bool multi = HasMultiSelectionBox();
-    return ComputeSelectionWorldBounds(out_bounds, multi, multi);
-  }
-  localroute::Rect StepSmokeWorldBounds() const { return world_bounds_; }
-  std::size_t StepSmokeDanglingCount() const {
-    return canvas_model_.dangling_signals().size();
-  }
-  std::size_t StepSmokeHealingCount() const {
-    return canvas_model_.healing_pairs().size();
-  }
-  bool StepSmokeHealFirst();
-  void StepSmokeStartFormatPainter(localroute::Id source_block_id);
-  void StepSmokeStartTrace(localroute::Id conn_id, bool to_source);
-  std::size_t StepSmokeAreaCount() const;
-  std::size_t StepSmokeCrossingFadeCount() const {
-    return last_total_gap_fades_;
-  }
-  std::size_t StepSmokeHopCount() const { return last_hop_count_; }
-  void SetSuppressContextMenuPopupForTest(bool suppress) {
-    suppress_context_menu_popup_for_test_ = suppress;
-  }
   int context_menu_trigger_count() const { return context_menu_trigger_count_; }
-  void StepSmokeActionBarCommand(const QString& action_id);
   QuickInsertPopup* quick_insert_popup() const { return quick_insert_popup_; }
   FloatingActionBarWidget* action_bar() const { return action_bar_; }
   HintsPanelWidget* hints_panel() const { return hints_panel_; }
   EditorPaletteWidget* editor_palette() const { return editor_palette_; }
   QPushButton* perspectives_pill() const { return perspectives_pill_; }
-  void LayoutOverlayWidgetsForTest() { LayoutOverlayWidgets(); }
   void SetFitAnimationMs(int ms);
   int fit_animation_ms() const { return interaction_config_.fit_animation_ms; }
   PortValuePopover* port_value_popover() const { return port_value_popover_; }

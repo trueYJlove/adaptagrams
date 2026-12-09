@@ -1,0 +1,115 @@
+#pragma once
+
+#include <QPointF>
+#include <QString>
+#include <Qt>
+#include <cstddef>
+#include <vector>
+
+#include "canvas_widget.h"
+#include "main_window.h"
+
+class QMimeData;
+
+// Dedicated test-only friend peer for CanvasWidget and MainWindow.
+// Keeps production widget headers free of test/smoke hooks (P0-12 gate = 0).
+struct CanvasTestPeer {
+  static bool HasMultiSelectionBoxForTest(const CanvasWidget* w) {
+    return w->HasMultiSelectionBox();
+  }
+  static bool ShouldDrawReferenceBlockBracketsForTest(const CanvasWidget* w) {
+    return w->ShouldDrawReferenceBlockBrackets();
+  }
+  static bool IsReferenceConnEnhancedForTest(const CanvasWidget* w,
+                                             localroute::Id cid) {
+    return w->IsReferenceConnEnhanced(cid);
+  }
+  static QPointF StepSmokeWorldToScreen(const CanvasWidget* w,
+                                        QPointF world_pos) {
+    return w->WorldToScreen(world_pos);
+  }
+  static bool StepSmokeSelectionWorldBounds(const CanvasWidget* w,
+                                            localroute::Rect* out_bounds) {
+    const bool multi = w->HasMultiSelectionBox();
+    return w->ComputeSelectionWorldBounds(out_bounds, multi, multi);
+  }
+  static localroute::Rect StepSmokeWorldBounds(const CanvasWidget* w) {
+    return w->world_bounds_;
+  }
+  static std::size_t StepSmokeDanglingCount(const CanvasWidget* w) {
+    return w->canvas_model_.dangling_signals().size();
+  }
+  static std::size_t StepSmokeHealingCount(const CanvasWidget* w) {
+    return w->canvas_model_.healing_pairs().size();
+  }
+  static std::size_t StepSmokeCrossingFadeCount(const CanvasWidget* w) {
+    return w->last_total_gap_fades_;
+  }
+  static std::size_t StepSmokeHopCount(const CanvasWidget* w) {
+    return w->last_hop_count_;
+  }
+  static void SetSuppressContextMenuPopupForTest(CanvasWidget* w,
+                                                 bool suppress) {
+    w->suppress_context_menu_popup_for_test_ = suppress;
+  }
+  static void LayoutOverlayWidgetsForTest(CanvasWidget* w) {
+    w->LayoutOverlayWidgets();
+  }
+  static void SetCurrentProjectPathForTest(MainWindow* win,
+                                           const QString& path) {
+    win->current_project_path_ = path;
+  }
+
+  static void StepSmokeTriggerHoverNameTimeout(CanvasWidget* w);
+  static void StepSmokeSetZoomKeepingCenter(CanvasWidget* w,
+                                            double target_zoom);
+  static void StepSmokeDrag(CanvasWidget* w,
+                            const std::vector<localroute::Id>& ids, double dx,
+                            double dy);
+  static bool StepSmokeSegmentDrag(CanvasWidget* w, localroute::Id conn_id,
+                                   std::size_t seg_index, double new_coord);
+  static std::vector<localroute::Id> StepSmokeAutoRoute(
+      CanvasWidget* w, const std::vector<localroute::Id>& conn_ids);
+  static double StepSmokeUndo(CanvasWidget* w, bool* ok_out = nullptr);
+  static double StepSmokeRedo(CanvasWidget* w, bool* ok_out = nullptr);
+  static void StepSmokeSelectBlocks(CanvasWidget* w,
+                                    const std::vector<localroute::Id>& ids);
+  static void StepSmokeSelectConns(CanvasWidget* w,
+                                   const std::vector<localroute::Id>& ids);
+  static void StepSmokeMousePress(CanvasWidget* w, QPointF world_pos,
+                                  Qt::MouseButton button,
+                                  Qt::KeyboardModifiers mods = Qt::NoModifier);
+  static void StepSmokeMouseMove(CanvasWidget* w, QPointF world_pos,
+                                 Qt::KeyboardModifiers mods = Qt::NoModifier);
+  static void StepSmokeMouseRelease(
+      CanvasWidget* w, QPointF world_pos, Qt::MouseButton button,
+      Qt::KeyboardModifiers mods = Qt::NoModifier);
+  static void StepSmokeKeyPress(CanvasWidget* w, int key,
+                                Qt::KeyboardModifiers mods = Qt::NoModifier);
+  static void StepSmokeKeyRelease(CanvasWidget* w, int key,
+                                  Qt::KeyboardModifiers mods = Qt::NoModifier);
+  static void StepSmokeWheel(CanvasWidget* w, QPointF screen_pos,
+                             int vertical_delta,
+                             Qt::KeyboardModifiers mods = Qt::NoModifier);
+  static void StepSmokeEdgeScrollTick(CanvasWidget* w);
+  static void StepSmokeDoubleClick(CanvasWidget* w, QPointF world_pos,
+                                   Qt::KeyboardModifiers mods = Qt::NoModifier);
+  static bool StepSmokeDropMime(CanvasWidget* w, QPointF world_pos,
+                                const QMimeData* mime);
+  static QPointF StepSmokeScreenToWorld(const CanvasWidget* w,
+                                        QPointF screen_pos);
+  static void StepSmokeFocusOut(CanvasWidget* w);
+  static void StepSmokeContextMenu(CanvasWidget* w, QPointF world_pos);
+  static bool StepSmokeHitTestWire(const CanvasWidget* w, QPointF world_pos,
+                                   localroute::Id* out_conn_id);
+  static localroute::Rect StepSmokeCachedRouteBounds(const CanvasWidget* w,
+                                                     localroute::Id conn_id);
+  static bool StepSmokeHealFirst(CanvasWidget* w);
+  static void StepSmokeStartFormatPainter(CanvasWidget* w,
+                                          localroute::Id source_block_id);
+  static void StepSmokeStartTrace(CanvasWidget* w, localroute::Id conn_id,
+                                  bool to_source);
+  static std::size_t StepSmokeAreaCount(const CanvasWidget* w);
+  static void StepSmokeActionBarCommand(CanvasWidget* w,
+                                        const QString& action_id);
+};

@@ -249,6 +249,7 @@ if(LOCALROUTE_BUILD_TESTS)
 
     if(TARGET canvas_widgets)
         add_executable(test_canvas_ui
+            tests/ui/canvas_test_peer.cc
             tests/ui/ui_test_runner.cc
             tests/ui/ui_test_interactions.cc
             tests/ui/ui_test_layout_and_power.cc
@@ -266,7 +267,10 @@ if(LOCALROUTE_BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         )
 
-        add_executable(bench_canvas_smoke tests/bench/canvas_bench_runner.cc)
+        add_executable(bench_canvas_smoke
+            tests/bench/canvas_bench_runner.cc
+            tests/ui/canvas_test_peer.cc
+        )
         target_link_libraries(bench_canvas_smoke PRIVATE canvas_widgets)
         localroute_enable_warnings(bench_canvas_smoke)
     endif()

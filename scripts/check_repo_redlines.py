@@ -130,10 +130,10 @@ def main() -> int:
           violations.append(
               f"{cm_rel}:{lineno}: production CMakeLists.txt must not include tests/")
 
-  # Phase-0 P0-12 freeze gate: test-only hooks in production widget headers
-  # are frozen at baseline (41) until progressive removal in Phase 2.
+  # Phase-3 P0-12 zero-hook gate: production widget headers must contain
+  # zero test-only StepSmoke*/*ForTest hooks (migrated to CanvasTestPeer).
   hook_re = re.compile(r"\b(?:StepSmoke\w*|\w+ForTest)\s*\(")
-  hook_baseline = 41
+  hook_baseline = 0
   hook_total = 0
   for hrel in ("modules/canvas_widgets/canvas_widget.h",
                "modules/canvas_widgets/main_window.h"):

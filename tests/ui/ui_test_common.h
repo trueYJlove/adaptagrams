@@ -41,6 +41,7 @@
 #include "property_inspector_widget.h"
 #include "theme_tokens.h"
 #include "ui_icons.h"
+#include "canvas_test_peer.h"
 
 namespace ui_tests {
 

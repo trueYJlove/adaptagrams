@@ -128,7 +128,7 @@ modules/canvas_widgets/            # L3 Qt5::Widgets 商业工作台控件库（
 ├── canvas_action_bar.cc / canvas_dialogs_and_ports.cc / canvas_mouse_press.cc / canvas_mouse_press_primary.cc / canvas_mouse_move.cc / canvas_mouse_release.cc / canvas_keyboard.cc / canvas_dnd_and_menu.cc # 鼠标状态机、ShortcutRegistry 快捷键与上下文菜单
 ├── canvas_wiring_drag.cc / canvas_wiring_heal.cc / canvas_wiring_commit.cc # 4 种分支手势、自愈、Corner 缩放与提交
 ├── canvas_navigation.cc / canvas_selection_nav.cc # ViewportCamera 委托、平滑拟合动画与层级历史导航
-├── canvas_hit_test.cc / canvas_snapping.cc / canvas_inline_editor.cc / canvas_commands.h/.cc / canvas_cursors.h/.cc / canvas_smoke_support.cc
+├── canvas_hit_test.cc / canvas_snapping.cc / canvas_inline_editor.cc / canvas_commands.h/.cc / canvas_cursors.h/.cc
 ├── canvas_overlays.h / canvas_overlay_bars.cc / canvas_overlay_widgets.cc / canvas_overlay_dialogs.cc
 ├── resources/                     # Lucide 开源 SVG 图标库（ISC 协议）与 workbench_icons.qrc
 ├── ui_icons.h / .cc               # 基于 Qt5::Svg + QIconEngine::ScaledPixmapHook 的 HiDPI 矢量图标引擎（工具栏 / 左浮板 / 悬浮操作栏 / 角落胶囊）
@@ -153,6 +153,7 @@ tests/
 ├── visual/visual_golden_test.cc # L2 canvas_render 无 QWidget 像素级离屏黄金测试（test_visual_golden）
 ├── interaction/canvas_interaction_test.cc # L2 canvas_interaction 无 QWidget 12 工具端到端测试（test_canvas_interaction）
 ├── ui/
+│   ├── canvas_test_peer.h / .cc     # 测试专用 CanvasTestPeer 友元驱动（仅编入 test_canvas_ui 与 bench_canvas_smoke）
 │   ├── ui_test_common.h             # L3 UI 回归共享上下文、断言与分组入口声明
 │   ├── ui_test_runner.cc            # L3 UI 离屏交互回归主入口（test_canvas_ui，含 HiDPI 对照）
 │   ├── ui_test_interactions.cc      # 基础交互、Stage 0–4 与 Phase A 回归

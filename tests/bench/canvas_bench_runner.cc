@@ -17,6 +17,7 @@
 #include "canvas_geometry.h"
 #include "localroute/topology_generator.h"
 #include "main_window.h"
+#include "../ui/canvas_test_peer.h"
 
 int main(int argc, char* argv[]) {
   bool hidpi_enabled = true;
@@ -220,9 +221,9 @@ int main(int argc, char* argv[]) {
           closeup_ids.push_back(base + k);
         }
       }
-      canvas->StepSmokeSelectBlocks(closeup_ids);
+      CanvasTestPeer::StepSmokeSelectBlocks(canvas, closeup_ids);
       canvas->FitSelection();
-      canvas->StepSmokeSelectBlocks({});
+      CanvasTestPeer::StepSmokeSelectBlocks(canvas, {});
       QApplication::processEvents();
       if (!canvas->grab().save(preset11_closeup_path)) {
         std::cerr << "Failed to save preset11 closeup snapshot to "
@@ -264,12 +265,12 @@ int main(int argc, char* argv[]) {
     sync_cold_route_ms = canvas->last_route_ms();
     sync_cold_paint_ms = canvas->last_paint_ms();
 
-    canvas->StepSmokeDrag({5000}, 12.0, 8.0);
+    CanvasTestPeer::StepSmokeDrag(canvas, {5000}, 12.0, 8.0);
     canvas->render(&scratch);
     sync_single_route_ms = canvas->last_route_ms();
     sync_single_paint_ms = canvas->last_paint_ms();
 
-    canvas->StepSmokeDrag(box20, 12.0, 8.0);
+    CanvasTestPeer::StepSmokeDrag(canvas, box20, 12.0, 8.0);
     canvas->render(&scratch);
     sync_box20_route_ms = canvas->last_route_ms();
     sync_box20_paint_ms = canvas->last_paint_ms();
@@ -282,12 +283,12 @@ int main(int argc, char* argv[]) {
     const std::size_t async_vis_blocks = canvas->last_visible_blocks();
     const std::size_t async_vis_conns = canvas->last_visible_conns();
 
-    canvas->StepSmokeDrag({5000}, 12.0, 8.0);
+    CanvasTestPeer::StepSmokeDrag(canvas, {5000}, 12.0, 8.0);
     canvas->render(&scratch);
     const double async_single_route_ms = canvas->last_route_ms();
     const double async_single_paint_ms = canvas->last_paint_ms();
 
-    canvas->StepSmokeDrag(box20, 12.0, 8.0);
+    CanvasTestPeer::StepSmokeDrag(canvas, box20, 12.0, 8.0);
     canvas->render(&scratch);
     const double async_box20_route_ms = canvas->last_route_ms();
     const double async_box20_paint_ms = canvas->last_paint_ms();
@@ -390,7 +391,7 @@ int main(int argc, char* argv[]) {
 
     const std::vector<localroute::Point> frozen_b9_qt =
         canvas->router_view().route(1).points;
-    canvas->StepSmokeDrag({3}, 80.0, 0.0);
+    CanvasTestPeer::StepSmokeDrag(canvas, {3}, 80.0, 0.0);
     canvas->render(&scratch);
     if (!(canvas->router_view().route(1).points == frozen_b9_qt) ||
         canvas->router_view().route(2).status != localroute::Status::kValid) {
@@ -407,7 +408,7 @@ int main(int argc, char* argv[]) {
         canvas->router_view().route(1).points;
     const std::vector<localroute::Point> frozen_2 =
         canvas->router_view().route(2).points;
-    if (!canvas->StepSmokeSegmentDrag(3, 1, 210.0)) {
+    if (!CanvasTestPeer::StepSmokeSegmentDrag(canvas, 3, 1, 210.0)) {
       throw std::runtime_error("smoke shared-trunk segment drag failed");
     }
     canvas->render(&scratch);
@@ -433,7 +434,7 @@ int main(int argc, char* argv[]) {
     }
     canvas->SetEnableChannelNudging(true);
     canvas->render(&scratch);
-    if (!canvas->StepSmokeSegmentDrag(3, 1, 290.0)) {
+    if (!CanvasTestPeer::StepSmokeSegmentDrag(canvas, 3, 1, 290.0)) {
       throw std::runtime_error("smoke collision segment drag failed");
     }
     if (!canvas->router_view().route(3).user_modified ||
@@ -442,7 +443,7 @@ int main(int argc, char* argv[]) {
       throw std::runtime_error(
           "smoke obstacle-collision segment drag did not mark DisplayOnly");
     }
-    const auto auto_routed = canvas->StepSmokeAutoRoute({3, 4});
+    const auto auto_routed = CanvasTestPeer::StepSmokeAutoRoute(canvas, {3, 4});
     canvas->render(&scratch);
     if (auto_routed.size() < 2 ||
         canvas->router_view().route(3).user_modified ||
@@ -456,14 +457,14 @@ int main(int argc, char* argv[]) {
     canvas->LoadTopology(10000);
     canvas->render(&scratch);
     const localroute::Rect orig_5000 = canvas->router_view().block(5000).rect;
-    canvas->StepSmokeDrag({5000}, 15.0, 10.0);
+    CanvasTestPeer::StepSmokeDrag(canvas, {5000}, 15.0, 10.0);
 #ifndef NDEBUG
     constexpr double kMaxUndoRedoMs = 50.0;
 #else
     constexpr double kMaxUndoRedoMs = 5.0;
 #endif
     bool undo_ok = false;
-    const double undo_ms = canvas->StepSmokeUndo(&undo_ok);
+    const double undo_ms = CanvasTestPeer::StepSmokeUndo(canvas, &undo_ok);
     if (!undo_ok ||
         std::abs(canvas->router_view().block(5000).rect.l - orig_5000.l) >
             1e-6 ||
@@ -471,7 +472,7 @@ int main(int argc, char* argv[]) {
       throw std::runtime_error("smoke 10k async undo failed or exceeded 5ms");
     }
     bool redo_ok = false;
-    const double redo_ms = canvas->StepSmokeRedo(&redo_ok);
+    const double redo_ms = CanvasTestPeer::StepSmokeRedo(canvas, &redo_ok);
     if (!redo_ok ||
         std::abs(canvas->router_view().block(5000).rect.l -
                  (orig_5000.l + 15.0)) > 1e-6 ||
@@ -524,16 +525,16 @@ int main(int argc, char* argv[]) {
       return QPointF((r.l + r.r) * 0.5, (r.t + r.b) * 0.5);
     };
 
-    canvas->StepSmokeSelectBlocks({g1, g2});
+    CanvasTestPeer::StepSmokeSelectBlocks(canvas, {g1, g2});
     for (unsigned step = 0; step < 8; ++step) {
       localroute::Id drag_id = 0;
       for (const auto& kv : canvas->router_view().all_blocks()) {
         drag_id = std::max(drag_id, kv.first);
       }
       const QPointF p0 = block_center(drag_id);
-      canvas->StepSmokeMousePress(p0, Qt::LeftButton, Qt::ControlModifier);
-      canvas->StepSmokeMouseMove(p0 + QPointF(0.0, 80.0), Qt::ControlModifier);
-      canvas->StepSmokeMouseRelease(p0 + QPointF(0.0, 80.0), Qt::LeftButton,
+      CanvasTestPeer::StepSmokeMousePress(canvas, p0, Qt::LeftButton, Qt::ControlModifier);
+      CanvasTestPeer::StepSmokeMouseMove(canvas, p0 + QPointF(0.0, 80.0), Qt::ControlModifier);
+      CanvasTestPeer::StepSmokeMouseRelease(canvas, p0 + QPointF(0.0, 80.0), Qt::LeftButton,
                                     Qt::ControlModifier);
       if (canvas->block_count() != 2u + 2u * (step + 1) ||
           canvas->conn_count() != 3u + 3u * (step + 1)) {
@@ -542,7 +543,7 @@ int main(int argc, char* argv[]) {
     }
     for (unsigned step = 0; step < 8; ++step) {
       bool ok = false;
-      (void)canvas->StepSmokeUndo(&ok);
+      (void)CanvasTestPeer::StepSmokeUndo(canvas, &ok);
       if (!ok) throw std::runtime_error("smoke FIX-01 undo failed");
     }
     if (canvas->block_count() != 2u || canvas->conn_count() != 3u) {
@@ -550,7 +551,7 @@ int main(int argc, char* argv[]) {
     }
     for (unsigned step = 0; step < 8; ++step) {
       bool ok = false;
-      (void)canvas->StepSmokeRedo(&ok);
+      (void)CanvasTestPeer::StepSmokeRedo(canvas, &ok);
       if (!ok) throw std::runtime_error("smoke FIX-01 redo failed");
     }
     if (canvas->block_count() != 18u || canvas->conn_count() != 27u) {
@@ -558,57 +559,57 @@ int main(int argc, char* argv[]) {
     }
     for (unsigned step = 0; step < 8; ++step) {
       bool ok = false;
-      (void)canvas->StepSmokeUndo(&ok);
+      (void)CanvasTestPeer::StepSmokeUndo(canvas, &ok);
       if (!ok) throw std::runtime_error("smoke FIX-01 cleanup undo failed");
     }
 
     const localroute::Rect g1_orig = canvas->router_view().block(g1).rect;
     const QPointF c1 = block_center(g1);
-    canvas->StepSmokeMousePress(c1, Qt::LeftButton);
-    canvas->StepSmokeMouseMove(c1 + QPointF(30.0, 20.0));
-    canvas->StepSmokeKeyPress(Qt::Key_Delete);
+    CanvasTestPeer::StepSmokeMousePress(canvas, c1, Qt::LeftButton);
+    CanvasTestPeer::StepSmokeMouseMove(canvas, c1 + QPointF(30.0, 20.0));
+    CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_Delete);
     if (canvas->block_count() != 1u || canvas->conn_count() != 0u) {
       throw std::runtime_error("smoke FIX-02 mid-drag delete failed");
     }
     const std::size_t undo_after_del = canvas->undo_count();
-    canvas->StepSmokeMouseRelease(c1 + QPointF(30.0, 20.0), Qt::LeftButton);
+    CanvasTestPeer::StepSmokeMouseRelease(canvas, c1 + QPointF(30.0, 20.0), Qt::LeftButton);
     if (canvas->undo_count() != undo_after_del) {
       throw std::runtime_error("smoke FIX-02 late release pushed command");
     }
     bool del_undo_ok = false;
-    (void)canvas->StepSmokeUndo(&del_undo_ok);
+    (void)CanvasTestPeer::StepSmokeUndo(canvas, &del_undo_ok);
     if (!del_undo_ok || canvas->block_count() != 2u ||
         canvas->conn_count() != 3u ||
         std::abs(canvas->router_view().block(g1).rect.l - (g1_orig.l + 30.0)) >
             1e-6) {
       throw std::runtime_error("smoke FIX-02 undo after mid-drag delete failed");
     }
-    (void)canvas->StepSmokeUndo();
+    (void)CanvasTestPeer::StepSmokeUndo(canvas);
 
-    canvas->StepSmokeDrag({g2}, 10.0, 0.0);
+    CanvasTestPeer::StepSmokeDrag(canvas, {g2}, 10.0, 0.0);
     const std::size_t base_undo = canvas->undo_count();
     const unsigned base_blocks = canvas->block_count();
     const unsigned base_conns = canvas->conn_count();
-    canvas->StepSmokeSelectBlocks({g1, g2});
+    CanvasTestPeer::StepSmokeSelectBlocks(canvas, {g1, g2});
     const QPointF c1b = block_center(g1);
-    canvas->StepSmokeMousePress(c1b, Qt::LeftButton, Qt::ControlModifier);
-    canvas->StepSmokeMouseMove(c1b + QPointF(0.0, 60.0), Qt::ControlModifier);
+    CanvasTestPeer::StepSmokeMousePress(canvas, c1b, Qt::LeftButton, Qt::ControlModifier);
+    CanvasTestPeer::StepSmokeMouseMove(canvas, c1b + QPointF(0.0, 60.0), Qt::ControlModifier);
     if (canvas->block_count() != base_blocks + 2u ||
         canvas->conn_count() != base_conns + 3u) {
       throw std::runtime_error("smoke FIX-02 ctrl-dup pre-undo did not spawn");
     }
-    canvas->StepSmokeKeyPress(Qt::Key_Z, Qt::ControlModifier);
+    CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_Z, Qt::ControlModifier);
     if (canvas->block_count() != base_blocks ||
         canvas->conn_count() != base_conns ||
         canvas->undo_count() != base_undo) {
       throw std::runtime_error("smoke FIX-02 mid-dup Ctrl+Z failed");
     }
-    canvas->StepSmokeMouseRelease(c1b + QPointF(0.0, 60.0), Qt::LeftButton);
+    CanvasTestPeer::StepSmokeMouseRelease(canvas, c1b + QPointF(0.0, 60.0), Qt::LeftButton);
     if (canvas->undo_count() != base_undo) {
       throw std::runtime_error("smoke FIX-02 late release after Ctrl+Z pushed");
     }
     bool prior_undo_ok = false;
-    (void)canvas->StepSmokeUndo(&prior_undo_ok);
+    (void)CanvasTestPeer::StepSmokeUndo(canvas, &prior_undo_ok);
     if (!prior_undo_ok || canvas->undo_count() != base_undo - 1u) {
       throw std::runtime_error("smoke FIX-02 prior command undo broken");
     }
@@ -616,9 +617,9 @@ int main(int argc, char* argv[]) {
     const localroute::Rect g1_before_esc = canvas->router_view().block(g1).rect;
     const std::size_t undo_before_esc = canvas->undo_count();
     const QPointF c1c = block_center(g1);
-    canvas->StepSmokeMousePress(c1c, Qt::LeftButton);
-    canvas->StepSmokeMouseMove(c1c + QPointF(25.0, 25.0));
-    canvas->StepSmokeKeyPress(Qt::Key_Escape);
+    CanvasTestPeer::StepSmokeMousePress(canvas, c1c, Qt::LeftButton);
+    CanvasTestPeer::StepSmokeMouseMove(canvas, c1c + QPointF(25.0, 25.0));
+    CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_Escape);
     if (std::abs(canvas->router_view().block(g1).rect.l - g1_before_esc.l) >
             1e-6 ||
         std::abs(canvas->router_view().block(g1).rect.t - g1_before_esc.t) >
@@ -626,10 +627,10 @@ int main(int argc, char* argv[]) {
         canvas->undo_count() != undo_before_esc) {
       throw std::runtime_error("smoke FIX-02 Esc normal drag rollback failed");
     }
-    canvas->StepSmokeSelectBlocks({g1, g2});
-    canvas->StepSmokeMousePress(c1c, Qt::LeftButton, Qt::ControlModifier);
-    canvas->StepSmokeMouseMove(c1c + QPointF(0.0, 60.0), Qt::ControlModifier);
-    canvas->StepSmokeKeyPress(Qt::Key_Escape);
+    CanvasTestPeer::StepSmokeSelectBlocks(canvas, {g1, g2});
+    CanvasTestPeer::StepSmokeMousePress(canvas, c1c, Qt::LeftButton, Qt::ControlModifier);
+    CanvasTestPeer::StepSmokeMouseMove(canvas, c1c + QPointF(0.0, 60.0), Qt::ControlModifier);
+    CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_Escape);
     if (canvas->block_count() != base_blocks ||
         canvas->conn_count() != base_conns ||
         canvas->selected_block_count() != 2u ||
@@ -637,15 +638,15 @@ int main(int argc, char* argv[]) {
       throw std::runtime_error("smoke FIX-02 Esc ctrl-dup rollback failed");
     }
 
-    canvas->StepSmokeKeyPress(Qt::Key_Space);
-    canvas->StepSmokeFocusOut();
+    CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_Space);
+    CanvasTestPeer::StepSmokeFocusOut(canvas);
     const QPointF pan_before_focus = canvas->pan_offset();
     const localroute::Rect g1_before_focus =
         canvas->router_view().block(g1).rect;
     const QPointF c1d = block_center(g1);
-    canvas->StepSmokeMousePress(c1d, Qt::LeftButton);
-    canvas->StepSmokeMouseMove(c1d + QPointF(20.0, 10.0));
-    canvas->StepSmokeMouseRelease(c1d + QPointF(20.0, 10.0), Qt::LeftButton);
+    CanvasTestPeer::StepSmokeMousePress(canvas, c1d, Qt::LeftButton);
+    CanvasTestPeer::StepSmokeMouseMove(canvas, c1d + QPointF(20.0, 10.0));
+    CanvasTestPeer::StepSmokeMouseRelease(canvas, c1d + QPointF(20.0, 10.0), Qt::LeftButton);
     if (std::abs(canvas->pan_offset().x() - pan_before_focus.x()) > 1e-6 ||
         std::abs(canvas->pan_offset().y() - pan_before_focus.y()) > 1e-6 ||
         std::abs(canvas->router_view().block(g1).rect.l -
@@ -655,8 +656,8 @@ int main(int argc, char* argv[]) {
 
     const double zoom_before_mod = canvas->zoom();
     const QPointF pan_before_mod = canvas->pan_offset();
-    canvas->StepSmokeKeyPress(Qt::Key_R, Qt::ControlModifier);
-    canvas->StepSmokeKeyPress(Qt::Key_F, Qt::AltModifier);
+    CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_R, Qt::ControlModifier);
+    CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_F, Qt::AltModifier);
     if (std::abs(canvas->zoom() - zoom_before_mod) > 1e-9 ||
         std::abs(canvas->pan_offset().x() - pan_before_mod.x()) > 1e-9 ||
         std::abs(canvas->pan_offset().y() - pan_before_mod.y()) > 1e-9) {
@@ -666,13 +667,13 @@ int main(int argc, char* argv[]) {
     {
       const localroute::Rect g1_start = canvas->router_view().block(g1).rect;
       const QPointF p0 = block_center(g1);
-      canvas->StepSmokeMousePress(p0, Qt::LeftButton);
-      canvas->StepSmokeMouseMove(p0 + QPointF(15.0, 0.0));
-      canvas->StepSmokeFocusOut();
+      CanvasTestPeer::StepSmokeMousePress(canvas, p0, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseMove(canvas, p0 + QPointF(15.0, 0.0));
+      CanvasTestPeer::StepSmokeFocusOut(canvas);
       const QPointF p1 = block_center(g1);
-      canvas->StepSmokeMousePress(p1, Qt::LeftButton);
-      canvas->StepSmokeMouseMove(p1 + QPointF(10.0, 0.0));
-      canvas->StepSmokeMouseRelease(p1 + QPointF(10.0, 0.0), Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMousePress(canvas, p1, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseMove(canvas, p1 + QPointF(10.0, 0.0));
+      CanvasTestPeer::StepSmokeMouseRelease(canvas, p1 + QPointF(10.0, 0.0), Qt::LeftButton);
       if (std::abs(canvas->router_view().block(g1).rect.l -
                    (g1_start.l + 25.0)) > 1e-6) {
         throw std::runtime_error(
@@ -681,19 +682,19 @@ int main(int argc, char* argv[]) {
 
       const QPointF p2 = block_center(g1);
       const int ctx_before = canvas->context_menu_trigger_count();
-      canvas->SetSuppressContextMenuPopupForTest(true);
-      canvas->StepSmokeMousePress(p2, Qt::LeftButton);
-      canvas->StepSmokeMouseMove(p2 + QPointF(15.0, 0.0));
-      canvas->StepSmokeContextMenu(QPointF(-800.0, -800.0));
-      canvas->SetSuppressContextMenuPopupForTest(false);
+      CanvasTestPeer::SetSuppressContextMenuPopupForTest(canvas, true);
+      CanvasTestPeer::StepSmokeMousePress(canvas, p2, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseMove(canvas, p2 + QPointF(15.0, 0.0));
+      CanvasTestPeer::StepSmokeContextMenu(canvas, QPointF(-800.0, -800.0));
+      CanvasTestPeer::SetSuppressContextMenuPopupForTest(canvas, false);
       if (canvas->context_menu_trigger_count() != ctx_before + 1) {
         throw std::runtime_error(
             "smoke closing contextMenu did not dispatch contextMenuEvent");
       }
       const QPointF p3 = block_center(g1);
-      canvas->StepSmokeMousePress(p3, Qt::LeftButton);
-      canvas->StepSmokeMouseMove(p3 + QPointF(10.0, 0.0));
-      canvas->StepSmokeMouseRelease(p3 + QPointF(10.0, 0.0), Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMousePress(canvas, p3, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseMove(canvas, p3 + QPointF(10.0, 0.0));
+      CanvasTestPeer::StepSmokeMouseRelease(canvas, p3 + QPointF(10.0, 0.0), Qt::LeftButton);
       if (std::abs(canvas->router_view().block(g1).rect.l -
                    (g1_start.l + 50.0)) > 1e-6) {
         throw std::runtime_error(
@@ -702,10 +703,10 @@ int main(int argc, char* argv[]) {
     }
 
     {
-      canvas->StepSmokeSelectBlocks({g1});
+      CanvasTestPeer::StepSmokeSelectBlocks(canvas, {g1});
       const QPointF c2 = block_center(g2);
-      canvas->StepSmokeMousePress(c2, Qt::LeftButton, Qt::ControlModifier);
-      canvas->StepSmokeKeyPress(Qt::Key_Z, Qt::ControlModifier);
+      CanvasTestPeer::StepSmokeMousePress(canvas, c2, Qt::LeftButton, Qt::ControlModifier);
+      CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_Z, Qt::ControlModifier);
       if (canvas->selected_block_count() != 1u) {
         throw std::runtime_error(
             "smoke closing ctrl_dup_armed Undo toggled selection");
@@ -723,40 +724,40 @@ int main(int argc, char* argv[]) {
                           0.5 * (w_pts[0].y + w_pts[1].y));
 
       (void)canvas->AddBlockFromTemplate(basic, QPointF(0.0, 260.0));
-      canvas->StepSmokeKeyPress(Qt::Key_Delete);
-      (void)canvas->StepSmokeUndo();
-      canvas->StepSmokeMousePress(w_mid, Qt::LeftButton);
-      canvas->StepSmokeMouseRelease(w_mid, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_Delete);
+      (void)CanvasTestPeer::StepSmokeUndo(canvas);
+      CanvasTestPeer::StepSmokeMousePress(canvas, w_mid, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseRelease(canvas, w_mid, Qt::LeftButton);
       if (!canvas->has_selected_conn()) {
         throw std::runtime_error("smoke closing failed to select single wire");
       }
       const QPointF c1_sel = block_center(g1);
-      canvas->StepSmokeMousePress(c1_sel, Qt::LeftButton);
-      canvas->StepSmokeMouseRelease(c1_sel, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMousePress(canvas, c1_sel, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseRelease(canvas, c1_sel, Qt::LeftButton);
       if (canvas->has_selected_conn()) {
         throw std::runtime_error(
             "smoke closing clicking block did not clear wire selection");
       }
-      (void)canvas->StepSmokeRedo();
+      (void)CanvasTestPeer::StepSmokeRedo(canvas);
       if (canvas->has_selected_conn()) {
         throw std::runtime_error(
             "smoke closing Redo kDeleteItems falsely flipped has_selected_conn");
       }
 
       (void)canvas->AddBlockFromTemplate(basic, QPointF(0.0, 260.0));
-      canvas->StepSmokeMousePress(w_mid, Qt::LeftButton);
-      canvas->StepSmokeMouseRelease(w_mid, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMousePress(canvas, w_mid, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseRelease(canvas, w_mid, Qt::LeftButton);
       if (!canvas->has_selected_conn()) {
         throw std::runtime_error(
             "smoke closing failed to reselect single wire");
       }
-      canvas->StepSmokeMousePress(c1_sel, Qt::LeftButton);
-      canvas->StepSmokeMouseRelease(c1_sel, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMousePress(canvas, c1_sel, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseRelease(canvas, c1_sel, Qt::LeftButton);
       if (canvas->has_selected_conn()) {
         throw std::runtime_error(
             "smoke closing block click failed to clear wire selection");
       }
-      (void)canvas->StepSmokeUndo();
+      (void)CanvasTestPeer::StepSmokeUndo(canvas);
       if (canvas->has_selected_conn()) {
         throw std::runtime_error(
             "smoke closing Undo kAddItems falsely flipped has_selected_conn");
@@ -768,35 +769,35 @@ int main(int argc, char* argv[]) {
       canvas->LoadPresetParallelBundle();
       const auto& r_b1 = canvas->router_view().block(1).rect;
       const QPointF b1_c(0.5 * (r_b1.l + r_b1.r), 0.5 * (r_b1.t + r_b1.b));
-      canvas->StepSmokeMousePress(b1_c, Qt::LeftButton);
-      canvas->StepSmokeMouseRelease(b1_c, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMousePress(canvas, b1_c, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseRelease(canvas, b1_c, Qt::LeftButton);
       if (canvas->selected_block_count() != 1u ||
           canvas->selected_conn_count() != 0u) {
         throw std::runtime_error(
             "smoke block click unexpectedly highlighted wires");
       }
 
-      canvas->StepSmokeMousePress(QPointF(160.0, -10.0), Qt::LeftButton);
-      canvas->StepSmokeMouseMove(QPointF(260.0, 340.0));
-      canvas->StepSmokeMouseRelease(QPointF(260.0, 340.0), Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(160.0, -10.0), Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseMove(canvas, QPointF(260.0, 340.0));
+      CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(260.0, 340.0), Qt::LeftButton);
       if (canvas->selected_block_count() != 0u ||
           canvas->selected_conn_count() != 10u) {
         throw std::runtime_error(
             "smoke wire rubber-band did not select all 10 wires");
       }
-      canvas->StepSmokeKeyPress(Qt::Key_Delete);
+      CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_Delete);
       if (canvas->conn_count() != 0u) {
         throw std::runtime_error(
             "smoke batch delete of rubber-banded wires failed");
       }
-      (void)canvas->StepSmokeUndo();
+      (void)CanvasTestPeer::StepSmokeUndo(canvas);
       if (canvas->conn_count() != 10u) {
         throw std::runtime_error("smoke undo of batch-deleted wires failed");
       }
 
-      canvas->StepSmokeMousePress(QPointF(-20.0, -20.0), Qt::LeftButton);
-      canvas->StepSmokeMouseMove(QPointF(220.0, 280.0));
-      canvas->StepSmokeMouseRelease(QPointF(220.0, 280.0), Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(-20.0, -20.0), Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseMove(canvas, QPointF(220.0, 280.0));
+      CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(220.0, 280.0), Qt::LeftButton);
       if (canvas->selected_block_count() != 1u ||
           canvas->selected_conn_count() != 10u) {
         throw std::runtime_error(
@@ -806,38 +807,38 @@ int main(int argc, char* argv[]) {
       canvas->LoadPresetCascade();
       const auto& r_b9 = canvas->router_view().block(9).rect;
       const QPointF b9_c(0.5 * (r_b9.l + r_b9.r), 0.5 * (r_b9.t + r_b9.b));
-      canvas->StepSmokeSelectBlocks({9});
-      canvas->StepSmokeMousePress(QPointF(120.0, -10.0), Qt::LeftButton,
+      CanvasTestPeer::StepSmokeSelectBlocks(canvas, {9});
+      CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(120.0, -10.0), Qt::LeftButton,
                                   Qt::ControlModifier);
-      canvas->StepSmokeMouseMove(QPointF(250.0, 360.0), Qt::ControlModifier);
-      canvas->StepSmokeMouseRelease(QPointF(250.0, 360.0), Qt::LeftButton,
+      CanvasTestPeer::StepSmokeMouseMove(canvas, QPointF(250.0, 360.0), Qt::ControlModifier);
+      CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(250.0, 360.0), Qt::LeftButton,
                                     Qt::ControlModifier);
       if (canvas->selected_block_count() != 1u ||
           canvas->selected_conn_count() != 4u) {
         throw std::runtime_error(
             "smoke Ctrl+wire rubber-band failed to keep mixed block+wire selection");
       }
-      canvas->StepSmokeMousePress(b9_c, Qt::LeftButton, Qt::ControlModifier);
-      canvas->StepSmokeMouseRelease(b9_c, Qt::LeftButton, Qt::ControlModifier);
+      CanvasTestPeer::StepSmokeMousePress(canvas, b9_c, Qt::LeftButton, Qt::ControlModifier);
+      CanvasTestPeer::StepSmokeMouseRelease(canvas, b9_c, Qt::LeftButton, Qt::ControlModifier);
       if (canvas->selected_block_count() != 0u ||
           canvas->selected_conn_count() != 4u) {
         throw std::runtime_error(
             "smoke Ctrl+click selected block failed to keep wire selection");
       }
-      canvas->StepSmokeMousePress(b9_c, Qt::LeftButton);
-      canvas->StepSmokeMouseRelease(b9_c, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMousePress(canvas, b9_c, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseRelease(canvas, b9_c, Qt::LeftButton);
       if (canvas->selected_block_count() != 1u ||
           canvas->selected_conn_count() != 0u) {
         throw std::runtime_error(
             "smoke plain click block leaked previous selected wires");
       }
       const std::size_t conns_before_del = canvas->conn_count();
-      canvas->StepSmokeKeyPress(Qt::Key_Delete);
+      CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_Delete);
       if (canvas->conn_count() != conns_before_del - 1u) {
         throw std::runtime_error(
             "smoke Del after Ctrl+click block deleted extra hidden wires");
       }
-      (void)canvas->StepSmokeUndo();
+      (void)CanvasTestPeer::StepSmokeUndo(canvas);
     }
 
     // FIX-08: Async tail-nudge updates route_cache_ bounds and hit-testing.
@@ -880,15 +881,15 @@ int main(int argc, char* argv[]) {
                          0.5 * (rtB.points[1].y + rtB.points[2].y));
       localroute::Id hitA = 0;
       localroute::Id hitB = 0;
-      const localroute::Rect bA = canvas->StepSmokeCachedRouteBounds(wA);
-      const localroute::Rect bB = canvas->StepSmokeCachedRouteBounds(wB);
+      const localroute::Rect bA = CanvasTestPeer::StepSmokeCachedRouteBounds(canvas, wA);
+      const localroute::Rect bB = CanvasTestPeer::StepSmokeCachedRouteBounds(canvas, wB);
       auto rect_covers = [](const localroute::Rect& r, const QPointF& p) {
         return r.l - 1e-6 <= p.x() && p.x() <= r.r + 1e-6 &&
                r.t - 1e-6 <= p.y() && p.y() <= r.b + 1e-6;
       };
       if (!rect_covers(bA, midA) || !rect_covers(bB, midB) ||
-          !canvas->StepSmokeHitTestWire(midA, &hitA) || hitA != wA ||
-          !canvas->StepSmokeHitTestWire(midB, &hitB) || hitB != wB) {
+          !CanvasTestPeer::StepSmokeHitTestWire(canvas, midA, &hitA) || hitA != wA ||
+          !CanvasTestPeer::StepSmokeHitTestWire(canvas, midB, &hitB) || hitB != wB) {
         throw std::runtime_error(
             "smoke FIX-08 route_cache_ hit-test stale after async tail-nudge");
       }
@@ -922,14 +923,14 @@ int main(int argc, char* argv[]) {
       const localroute::Rect r5000 = canvas->router_view().block(5000).rect;
       const QPointF start_w((r5000.l + r5000.r) * 0.5,
                             (r5000.t + r5000.b) * 0.5);
-      canvas->StepSmokeMousePress(start_w, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMousePress(canvas, start_w, Qt::LeftButton);
       constexpr int kSteps = 20;
       double sum_move_ms = 0.0;
       double sum_paint_ms = 0.0;
       for (int s = 1; s <= kSteps; ++s) {
         const QPointF p(start_w.x() + s * 4.0, start_w.y() + s * 2.5);
         const auto m0 = std::chrono::steady_clock::now();
-        canvas->StepSmokeMouseMove(p);
+        CanvasTestPeer::StepSmokeMouseMove(canvas, p);
         const double m_ms =
             std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - m0)
@@ -943,8 +944,7 @@ int main(int argc, char* argv[]) {
         sum_move_ms += m_ms;
         sum_paint_ms += p_ms;
       }
-      canvas->StepSmokeMouseRelease(
-          QPointF(start_w.x() + kSteps * 4.0, start_w.y() + kSteps * 2.5),
+      CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(start_w.x() + kSteps * 4.0, start_w.y() + kSteps * 2.5),
           Qt::LeftButton);
       QApplication::processEvents();
       drag10k_avg_move_ms = sum_move_ms / kSteps;
@@ -960,9 +960,8 @@ int main(int argc, char* argv[]) {
           canvas->router_view().block(35 * top.side + 35).rect;
       const QPointF box_a(r_tl.l - 25.0, r_tl.t - 25.0);
       const QPointF box_b(r_br.r + 25.0, r_br.b + 25.0);
-      canvas->StepSmokeMousePress(box_a, Qt::LeftButton);
-      canvas->StepSmokeMouseMove(
-          QPointF((box_a.x() + box_b.x()) * 0.5, (box_a.y() + box_b.y()) * 0.5));
+      CanvasTestPeer::StepSmokeMousePress(canvas, box_a, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseMove(canvas, QPointF((box_a.x() + box_b.x()) * 0.5, (box_a.y() + box_b.y()) * 0.5));
       canvas->render(&scratch);  // Warm static backdrop cache on first frame.
       double sum_rb_paint_ms = 0.0;
       constexpr int kRbSteps = 10;
@@ -970,7 +969,7 @@ int main(int argc, char* argv[]) {
         const double t = 0.5 + 0.5 * (static_cast<double>(s) / kRbSteps);
         const QPointF cur(box_a.x() + (box_b.x() - box_a.x()) * t,
                           box_a.y() + (box_b.y() - box_a.y()) * t);
-        canvas->StepSmokeMouseMove(cur);
+        CanvasTestPeer::StepSmokeMouseMove(canvas, cur);
         const auto rp0 = std::chrono::steady_clock::now();
         canvas->render(&scratch);
         sum_rb_paint_ms +=
@@ -981,7 +980,7 @@ int main(int argc, char* argv[]) {
       marquee10k_drag_paint_ms = sum_rb_paint_ms / kRbSteps;
 
       const auto rel0 = std::chrono::steady_clock::now();
-      canvas->StepSmokeMouseRelease(box_b, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseRelease(canvas, box_b, Qt::LeftButton);
       marquee10k_release_ms =
           std::chrono::duration<double, std::milli>(
               std::chrono::steady_clock::now() - rel0)

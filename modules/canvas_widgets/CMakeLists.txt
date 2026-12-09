@@ -50,7 +50,6 @@ add_library(canvas_widgets STATIC
     canvas_keyboard.cc
     canvas_dnd_and_menu.cc
     canvas_inline_editor.cc
-    canvas_smoke_support.cc
     canvas_model.h
     interaction_config.h
     theme_tokens.h

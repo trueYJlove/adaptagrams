@@ -21,8 +21,11 @@
 #include "model_browser_widget.h"
 #include "property_inspector_widget.h"
 
+struct CanvasTestPeer;
+
 class MainWindow : public QMainWindow {
   Q_OBJECT
+  friend struct CanvasTestPeer;
 
  public:
   explicit MainWindow(int initial_scale = -3,
@@ -40,9 +43,6 @@ class MainWindow : public QMainWindow {
     return act_hide_auto_names_;
   }
   QAction* canvas_lock_action() const { return act_canvas_lock_; }
-  void SetCurrentProjectPathForTest(const QString& path) {
-    current_project_path_ = path;
-  }
   static bool IsProjectFileReadOnly(const QString& path);
   static bool MakeWritableAndSaveProject(CanvasWidget* canvas,
                                          const QString& path,
