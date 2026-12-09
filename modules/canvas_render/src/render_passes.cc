@@ -8,6 +8,7 @@
 #include <QPolygonF>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -446,7 +447,8 @@ HighlightedBranchPlan BuildHighlightedBranchPlan(
           const bool emphasize_parent_trunk =
               only_this_branch_net || ref_in_this_net;
           plan.entries.push_back({net_cids.front(), std::move(parent_prefix),
-                                  emphasize_parent_trunk, true, false, false});
+                                  emphasize_parent_trunk, true, false, false,
+                                  false});
         }
         for (localroute::Id cid : net_cids) {
           const auto* eff = effective_hi_pts(cid);
@@ -456,7 +458,7 @@ HighlightedBranchPlan BuildHighlightedBranchPlan(
           if (child_suffix.size() >= 2) {
             plan.entries.push_back(
                 {cid, std::move(child_suffix), false, false, true,
-                 plan.trimmed_routes.count(cid) != 0});
+                 plan.trimmed_routes.count(cid) != 0, true});
           }
         }
         continue;
@@ -469,7 +471,7 @@ HighlightedBranchPlan BuildHighlightedBranchPlan(
                           reference_conn_id == cid &&
                           !(no_other_sel && all_selected_single_net);
       plan.entries.push_back({cid, *eff, is_ref, false, true,
-                              plan.trimmed_routes.count(cid) != 0});
+                              plan.trimmed_routes.count(cid) != 0, false});
     }
   }
   return plan;
@@ -779,13 +781,6 @@ void SignalAndCrossingPass::Render(QPainter& painter,
       }
     }
   }
-  const bool multi_ref_conn =
-      scene.selection && scene.selection->SelectionCount() >= 2 &&
-      scene.selection->reference_kind() == core::ReferenceSelectionKind::kConn &&
-      !(no_other_sel && all_selected_single_net);
-  const localroute::Id ref_cid =
-      multi_ref_conn ? scene.selection->reference_conn_id() : 0;
-
   const double arrow_len = scene.theme.input_arrow_length_px;
   const double arrow_hw = scene.theme.input_arrow_width_px * 0.5;
   const bool draw_arrows_in_pass = scene.camera.zoom() >= 0.35;

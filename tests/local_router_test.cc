@@ -3124,18 +3124,60 @@ void TestMinDstStubArrowClearance() {
     CHECK(sync_r.config().min_dst_stub == 16.0);
 
     AsyncLocalRouter async_r{LocalOrthogonalRouter{cfg}};
-    async_r.set_stub_lengths(20.0, 16.0);
     async_r.AddBlock({1, {0.0, 0.0, 80.0, 50.0}, {{200, 1.0, 0.5, kRight}}});
-    async_r.AddBlock({2, {200.0, 80.0, 280.0, 130.0}, {{100, 0.0, 0.5, kLeft}}});
+    async_r.AddBlock({2, {106.0, 80.0, 186.0, 130.0}, {{100, 0.0, 0.5, kLeft}}});
     async_r.AddConnector({1, 1, 200, 2, 100});
     async_r.StartAll();
+    while (async_r.NeedsPoll()) {
+      async_r.Poll(64);
+    }
+    const Route rt0 = async_r.view().route(1);
+    CHECK(rt0.status == Status::kValid);
+    const std::size_t n0 = rt0.points.size();
+    CHECK(n0 >= 3 && std::abs(rt0.points[n0 - 1].x - rt0.points[n0 - 2].x) < 15.0);
+
+    async_r.set_stub_lengths(20.0, 16.0);
+    async_r.RemoveConnector(1);
+    async_r.AddConnector({1, 1, 200, 2, 100});
     while (async_r.NeedsPoll()) {
       async_r.Poll(64);
     }
     const Route& rt = async_r.view().route(1);
     CHECK(rt.status == Status::kValid);
     const std::size_t n = rt.points.size();
-    CHECK(std::abs(rt.points[n - 1].x - rt.points[n - 2].x) >= 16.0 - 1e-6);
+    CHECK(n >= 3 &&
+          std::abs(rt.points[n - 1].x - rt.points[n - 2].x) >= 16.0 - 1e-6);
+  }
+
+  // MakeOuterLoopFallback flush_h / flush_v near-collinear sub-millipixel guard:
+  // must simplify to a clean 2-point non-coincident segment (zero duplicate vertices).
+  {
+    Config cfg;
+    cfg.buffer = 8.0;
+    {
+      LocalOrthogonalRouter r(cfg);
+      r.AddBlock({1, {0.0, 0.0, 60.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
+      r.AddBlock({2, {60.0, 0.0005, 120.0, 40.0005}, {{1, 0.0, 0.5, kLeft}}});
+      r.AddConnector({1, 1, 1, 2, 1});
+      r.RouteAllParallel(1);
+      const Route& rt = r.route(1);
+      CHECK(rt.status == Status::kDisplayOnly);
+      CHECK(rt.points.size() == 2);
+      CHECK(std::hypot(rt.points[1].x - rt.points[0].x,
+                       rt.points[1].y - rt.points[0].y) > 1e-4);
+    }
+    {
+      LocalOrthogonalRouter r(cfg);
+      r.AddBlock({1, {0.0, 0.0, 60.0, 40.0}, {{1, 0.5, 1.0, kDown}}});
+      r.AddBlock({2, {0.0005, 40.0, 60.0005, 80.0}, {{1, 0.5, 0.0, kUp}}});
+      r.AddConnector({1, 1, 1, 2, 1});
+      r.RouteAllParallel(1);
+      const Route& rt = r.route(1);
+      CHECK(rt.status == Status::kDisplayOnly);
+      CHECK(rt.points.size() == 2);
+      CHECK(std::hypot(rt.points[1].x - rt.points[0].x,
+                       rt.points[1].y - rt.points[0].y) > 1e-4);
+    }
   }
 }
 

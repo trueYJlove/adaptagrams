@@ -81,6 +81,7 @@ struct HighlightedBranchEntry {
   bool is_parent_trunk = false;
   bool emit_arrow = true;
   bool is_trimmed = false;
+  bool is_branch_tail = false;
 };
 
 struct HighlightedBranchPlan {

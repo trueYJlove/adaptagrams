@@ -8620,6 +8620,87 @@ int main(int argc, char* argv[]) {
         require(wide_standalone_blue > wide_blockref_blue,
                 "Batch 4.7: Wide branch parent trunk standalone highlight must be thicker than block-reference marquee");
 
+        // 3-way branch: select only 2 downstream children (leave 1st child unselected) ->
+        //   primary shared trunk has zero blue halo, secondary sub-trunk is thickened (4px),
+        //   and downstream tails keep normal highlight (2px via entry.is_branch_tail).
+        {
+          b3c->LoadTopology(0);
+          const localroute::Id tb_src =
+              b3c->AddBlockFromTemplate(u_tmpl, QPointF(-160.0, 0.0));
+          const localroute::Id tb_top =
+              b3c->AddBlockFromTemplate(u_tmpl, QPointF(20.0, -100.0));
+          const localroute::Id tb_b1 =
+              b3c->AddBlockFromTemplate(u_tmpl, QPointF(180.0, 40.0));
+          const localroute::Id tb_b2 =
+              b3c->AddBlockFromTemplate(u_tmpl, QPointF(180.0, 120.0));
+          const localroute::Id tb_c_top = b3c->AddWire(tb_src, 200, tb_top, 100);
+          const localroute::Id tb_c_b1 = b3c->AddWire(tb_src, 200, tb_b1, 100);
+          const localroute::Id tb_c_b2 = b3c->AddWire(tb_src, 200, tb_b2, 100);
+          b3c->ResetLocalView();
+          b3c->StepSmokeSetZoomKeepingCenter(2.0);
+          QApplication::processEvents();
+
+          const auto& r_top = b3c->router_view().route(tb_c_top).points;
+          const auto& r_b1 = b3c->router_view().route(tb_c_b1).points;
+          const auto& r_b2 = b3c->router_view().route(tb_c_b2).points;
+          const double split_all = std::min(
+              canvas::core::ComputeCommonPrefixLength(r_top, r_b1),
+              canvas::core::ComputeCommonPrefixLength(r_top, r_b2));
+          const double split_bots =
+              canvas::core::ComputeCommonPrefixLength(r_b1, r_b2);
+          require(split_all >= 10.0 && split_bots > split_all + 12.0,
+                  "Batch 4.7: 3-way branch must form distinct primary and secondary shared trunks");
+
+          auto point_at_arc = [](const std::vector<localroute::Point>& pts,
+                                 double s) -> QPointF {
+            double acc = 0.0;
+            for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+              const double seg = std::hypot(pts[i + 1].x - pts[i].x,
+                                            pts[i + 1].y - pts[i].y);
+              if (acc + seg >= s || i + 2 == pts.size()) {
+                const double t =
+                    seg > 1e-9 ? std::clamp((s - acc) / seg, 0.0, 1.0) : 0.0;
+                return QPointF(pts[i].x + (pts[i + 1].x - pts[i].x) * t,
+                               pts[i].y + (pts[i + 1].y - pts[i].y) * t);
+              }
+              acc += seg;
+            }
+            return QPointF();
+          };
+          const QPointF prim_probe = point_at_arc(r_b1, split_all * 0.5);
+          const QPointF sec_probe =
+              point_at_arc(r_b1, 0.5 * (split_all + split_bots));
+          const localroute::Rect b1_rect = b3c->router_view().block(tb_b1).rect;
+          const QPointF tail_probe(b1_rect.l - 20.0,
+                                   0.5 * (b1_rect.t + b1_rect.b));
+
+          b3c->StepSmokeSelectConns({tb_c_b1, tb_c_b2});
+          b3c->StepSmokeMouseMove(QPointF(0.0, -260.0));
+          QApplication::processEvents();
+          const QImage img_3way = b3c->grab().toImage();
+          const qreal dpr = img_3way.devicePixelRatio();
+          const QPointF prim_scr = b3c->StepSmokeWorldToScreen(prim_probe);
+          int prim_blue = 0;
+          for (int dy = -6; dy <= 6; ++dy) {
+            const QColor c = img_3way.pixelColor(
+                std::clamp(static_cast<int>(std::lround(prim_scr.x() * dpr)), 0,
+                           img_3way.width() - 1),
+                std::clamp(static_cast<int>(std::lround(prim_scr.y() * dpr)) + dy,
+                           0, img_3way.height() - 1));
+            prim_blue = std::max(prim_blue, c.blue() - c.red());
+          }
+          require(prim_blue < 10,
+                  "Batch 4.7: 3-way partial selection must keep primary upstream trunk unhighlighted");
+          const QPointF sec_scr = b3c->StepSmokeWorldToScreen(sec_probe);
+          check_crisp_selected_wire(
+              img_3way, sec_scr.x(), sec_scr.y(), 4,
+              "Batch 4.7: 3-way partial selection secondary shared trunk must thicken to 9px");
+          const QPointF tail_scr = b3c->StepSmokeWorldToScreen(tail_probe);
+          check_crisp_selected_wire(
+              img_3way, tail_scr.x(), tail_scr.y(), 2,
+              "Batch 4.7: 3-way partial selection downstream tail must stay normal 5px highlight");
+        }
+
         // (c) Non-integer zooms (1.34x, 1.75x, 2.65x) on CanvasWidget:
         //     pure black border and zero white gap to blue selection frame.
         b3c->LoadTopology(0);
@@ -8768,6 +8849,75 @@ int main(int argc, char* argv[]) {
                       1e-6,
               "Batch 4.7: ApplyInteractionConfig must propagate updated stub lengths to router");
           b3c->ApplyInteractionConfig(saved_icfg);
+        }
+
+        // (g) kVirtualBus multi-rail rendering & arrow slant bevel trim on CanvasWidget
+        {
+          b3c->LoadTopology(0);
+          const localroute::Id vb_a =
+              b3c->AddBlockFromTemplate(u_tmpl, QPointF(-100.0, 0.0));
+          const localroute::Id vb_b =
+              b3c->AddBlockFromTemplate(u_tmpl, QPointF(100.0, 0.0));
+          const localroute::Id vb_cid = b3c->AddWire(vb_a, 200, vb_b, 100);
+          b3c->mutable_canvas_model().EnsureSignal(vb_cid).type =
+              SignalType::kVirtualBus;
+          const bool saved_comp_preview =
+              b3c->compilation_visual_preview_enabled();
+          b3c->SetCompilationVisualPreviewEnabled(true);
+          b3c->ClearSelection();
+          b3c->ResetLocalView();
+          b3c->StepSmokeMouseMove(QPointF(0.0, -250.0));
+          for (double z : {0.5, 1.0}) {
+            b3c->StepSmokeSetZoomKeepingCenter(z);
+            QApplication::processEvents();
+            const QImage vimg = b3c->grab().toImage();
+            const qreal dpr = vimg.devicePixelRatio();
+            const QPointF mid_s = b3c->StepSmokeWorldToScreen(QPointF(0.0, 0.0));
+            const int mid_x = std::clamp(
+                static_cast<int>(std::lround(mid_s.x() * dpr)), 0,
+                vimg.width() - 1);
+            int top_rail_r = 255;
+            int bot_rail_r = 255;
+            for (int off : {1, 2, 3}) {
+              top_rail_r = std::min(
+                  top_rail_r,
+                  vimg.pixelColor(
+                          mid_x,
+                          std::clamp(
+                              static_cast<int>(std::lround((mid_s.y() - off) * dpr)),
+                              0, vimg.height() - 1))
+                      .red());
+              bot_rail_r = std::min(
+                  bot_rail_r,
+                  vimg.pixelColor(
+                          mid_x,
+                          std::clamp(
+                              static_cast<int>(std::lround((mid_s.y() + off) * dpr)),
+                              0, vimg.height() - 1))
+                      .red());
+            }
+            const int rail_thresh = (z < 0.75) ? 200 : 80;
+            require(top_rail_r < rail_thresh && bot_rail_r < rail_thresh,
+                    "Batch 4.7: kVirtualBus mid-wire must render dark outer rails when compilation preview is enabled");
+
+            const localroute::Point tip_w =
+                b3c->router_view().route(vb_cid).points.back();
+            const QPointF tip_s =
+                b3c->StepSmokeWorldToScreen(QPointF(tip_w.x, tip_w.y));
+            const int near_x = std::clamp(
+                static_cast<int>(std::lround((tip_s.x() - 2.5) * dpr)), 0,
+                vimg.width() - 1);
+            const int slant_top_y = std::clamp(
+                static_cast<int>(std::lround((tip_s.y() - 3.0) * dpr)), 0,
+                vimg.height() - 1);
+            const int slant_bot_y = std::clamp(
+                static_cast<int>(std::lround((tip_s.y() + 3.0) * dpr)), 0,
+                vimg.height() - 1);
+            require(vimg.pixelColor(near_x, slant_top_y).red() > 240 &&
+                        vimg.pixelColor(near_x, slant_bot_y).red() > 240,
+                    "Batch 4.7: kVirtualBus rails must trim cleanly behind arrow slant without poking out");
+          }
+          b3c->SetCompilationVisualPreviewEnabled(saved_comp_preview);
         }
       }
     }

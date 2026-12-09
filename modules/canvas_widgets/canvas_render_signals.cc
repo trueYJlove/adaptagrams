@@ -565,8 +565,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
         st->branch_parent_overlay_trunks.push_back(
             {entry.conn_id, std::move(entry.points), entry.is_ref_emphasized});
       }
-    } else if (entry.emit_arrow && !entry.is_trimmed &&
-               entry.points.size() < routes.at(entry.conn_id).points.size()) {
+    } else if (entry.is_branch_tail) {
       process_routed_conn(entry.conn_id, 2, 5, 3, &entry.points, true);
       st->branch_tail_overlay_routes.emplace(entry.conn_id,
                                              std::move(entry.points));

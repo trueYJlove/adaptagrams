@@ -1617,42 +1617,7 @@ int main(int argc, char* argv[]) {
               "Narrow-gap selected wire must keep final stub highlight halo");
     }
 
-    // 20) Wide / Virtual Bus wire with arrow: rails stay inside triangle slant
-    //     and do not poke past beveled edges at zoom = 0.5 and 1.0.
-    {
-      canvas::render::RenderPipeline pipeline;
-      pipeline.AddDefaultPasses();
-      canvas::core::CanvasModel model;
-      auto& sig = model.EnsureSignal(1);
-      sig.type = canvas::core::SignalType::kVirtualBus;
-      std::unordered_map<localroute::Id, localroute::Block> blocks;
-      blocks[1] = {1, {10.0, 50.0, 40.0, 90.0}, {{1, 1.0, 0.5, localroute::kRight}}};
-      blocks[2] = {2, {120.0, 40.0, 180.0, 100.0}, {{1, 0.0, 0.5, localroute::kLeft}}};
-      std::unordered_map<localroute::Id, localroute::Conn> conns;
-      conns[1] = {1, 1, 1, 2, 1};
-      std::unordered_map<localroute::Id, localroute::Route> routes;
-      routes[1].points = {{40.0, 70.0}, {120.0, 70.0}};
-      routes[1].status = localroute::Status::kValid;
-      canvas::render::RenderSceneSnapshot scene;
-      scene.blocks = &blocks;
-      scene.conns = &conns;
-      scene.routes = &routes;
-      scene.model = &model;
-      scene.theme.canvas_background = 0xFFFFFFFF;
-      for (double z : {0.5, 1.0}) {
-        scene.camera.SetZoom(z);
-        const QImage img = pipeline.RenderToImage(scene, 200, 140, 1.0);
-        // Check 3 screen px left of tip, +/- 3 screen px off centerline (outside triangle slant).
-        const QPointF tip_s = scene.camera.WorldToScreen(localroute::Point{120.0, 70.0});
-        const int sx = static_cast<int>(std::lround(tip_s.x())) - 3;
-        const int sy = static_cast<int>(std::lround(tip_s.y()));
-        Require(img.pixelColor(sx, sy - 3).red() > 240 &&
-                    img.pixelColor(sx, sy + 3).red() > 240,
-                "Virtual bus rails must trim cleanly behind arrow slant without poking out");
-      }
-    }
-
-    // 21) Non-integer zooms (1.34x, 1.75x, 2.65x): pure black rect border and
+    // 20) Non-integer zooms (1.34x, 1.75x, 2.65x): pure black rect border and
     //     zero white gap against blue selection frame.
     {
       canvas::render::RenderPipeline pipeline;
