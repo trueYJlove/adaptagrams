@@ -26,7 +26,6 @@
 #include "interaction_config.h"
 #include "localroute/electrical_layout.h"
 #include "localroute/layered_layout.h"
-#include "topology_generator.h"
 
 using namespace canvas_geometry;
 

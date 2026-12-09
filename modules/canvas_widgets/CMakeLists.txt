@@ -73,5 +73,4 @@ target_link_libraries(canvas_widgets PUBLIC
 
 target_include_directories(canvas_widgets PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${PROJECT_SOURCE_DIR}/tests
 )

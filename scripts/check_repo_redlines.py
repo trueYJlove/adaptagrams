@@ -116,6 +116,35 @@ def main() -> int:
             violations.append(
                 f"{rel_posix}:{lineno}: L2 module cannot include QtWidgets")
 
+
+  # Phase-0 DAG redline: production CMake targets must never include tests/.
+  for cmake_rel in ("modules", "apps"):
+    cmake_base = ROOT / cmake_rel
+    if not cmake_base.exists():
+      continue
+    for cmake_path in sorted(cmake_base.rglob("CMakeLists.txt")):
+      cm_rel = cmake_path.relative_to(ROOT).as_posix()
+      for lineno, line in enumerate(
+          cmake_path.read_text(encoding="utf-8").splitlines(), 1):
+        if "PROJECT_SOURCE_DIR}/tests" in line or "CMAKE_SOURCE_DIR}/tests" in line:
+          violations.append(
+              f"{cm_rel}:{lineno}: production CMakeLists.txt must not include tests/")
+
+  # Phase-0 P0-12 freeze gate: test-only hooks in production widget headers
+  # are frozen at baseline (41) until progressive removal in Phase 2.
+  hook_re = re.compile(r"\b(?:StepSmoke\w*|\w+ForTest)\s*\(")
+  hook_baseline = 41
+  hook_total = 0
+  for hrel in ("modules/canvas_widgets/canvas_widget.h",
+               "modules/canvas_widgets/main_window.h"):
+    hp = ROOT / hrel
+    if hp.exists():
+      hook_total += len(hook_re.findall(hp.read_text(encoding="utf-8")))
+  if hook_total > hook_baseline:
+    violations.append(
+        f"P0-12 freeze gate: production test hooks grew to {hook_total} "
+        f"(baseline limit={hook_baseline})")
+
   if violations:
     for v in violations:
       print(f"REDLINE_FAIL: {v}", file=sys.stderr)

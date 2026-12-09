@@ -19,7 +19,7 @@
 
 #include "canvas_geometry.h"
 #include "interaction_config.h"
-#include "topology_generator.h"
+#include "localroute/topology_generator.h"
 
 using namespace canvas_geometry;
 

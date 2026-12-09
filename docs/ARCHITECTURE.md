@@ -29,7 +29,8 @@ include/localroute/
 ├── local_orthogonal_router.h  # 同步模型管理、指定连线重路由、局部窗口调度、全局复验与并发冷启动
 ├── async_local_router.h       # 异步后台工作线程会话、视口优先调度与过期结果丢弃
 ├── layered_layout.h           # 控制/数据流框图分层自动排版接口（LayoutConfig / BlockLayoutHint / LayoutResult）
-└── electrical_layout.h        # 电气无向图 / 混合域自动排版调度器（ComputeAutoLayout）、HVW-RSMT 与 TransformPhysicalBlockPins 接口
+├── electrical_layout.h        # 电气无向图 / 混合域自动排版调度器（ComputeAutoLayout）、HVW-RSMT 与 TransformPhysicalBlockPins 接口
+└── topology_generator.h       # 纯 C++17 共享拓扑与控制系统预设生成器（供 canvas_widgets 预设与 L0 单测/基准共用，消除生产库反向依赖 tests/）
 
 src/
 ├── geometry_utils.h             # 内部共享几何/引脚原语、窄缝缓冲与模板化路由校验工具（OrderedDoubleLess / FinitePt / FiniteRect / FindPinPtr / PrimaryPinDir / SnapVal / SimplifyOrthoPoints / RouteBounds / ComputeTerminalBufGeneric / ValidateAndSimplifyOrthoRoute 等）

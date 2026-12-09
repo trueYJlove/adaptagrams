@@ -15,8 +15,8 @@
 #include <vector>
 
 #include "canvas_geometry.h"
+#include "localroute/topology_generator.h"
 #include "main_window.h"
-#include "topology_generator.h"
 
 int main(int argc, char* argv[]) {
   bool hidpi_enabled = true;
