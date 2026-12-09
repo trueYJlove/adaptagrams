@@ -303,8 +303,17 @@ int main(int argc, char* argv[]) {
     // Interactive modeling workflow check
     canvas->LoadTopology(0);
     canvas->SetRouteMode(CanvasWidget::RouteMode::kSync);
-    const BlockTemplate basic{"Basic", 100.0, 60.0, 1, 1, 0, 0};
-    const BlockTemplate obstacle{"Obstacle", 100.0, 120.0, 0, 0, 0, 0};
+    auto make_tmpl = [](const char* name, double w, double h, int l, int r) {
+      BlockTemplate t;
+      t.name = QString::fromLatin1(name);
+      t.width = w;
+      t.height = h;
+      t.left_pins = l;
+      t.right_pins = r;
+      return t;
+    };
+    const BlockTemplate basic = make_tmpl("Basic", 100.0, 60.0, 1, 1);
+    const BlockTemplate obstacle = make_tmpl("Obstacle", 100.0, 120.0, 0, 0);
     const localroute::Id b1 =
         canvas->AddBlockFromTemplate(basic, QPointF(-200.0, 0.0));
     const localroute::Id b2 =

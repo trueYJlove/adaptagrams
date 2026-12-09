@@ -23,3 +23,4 @@ target_link_libraries(canvas_interaction PUBLIC
     canvas_render
     Qt5::Gui
 )
+localroute_enable_warnings(canvas_interaction)

@@ -74,3 +74,4 @@ target_link_libraries(canvas_widgets PUBLIC
 target_include_directories(canvas_widgets PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
+localroute_enable_warnings(canvas_widgets)

@@ -136,7 +136,7 @@ struct InteractionContext {
   localroute::Id pending_resize_block_id = 0;
   ResizeCorner pending_resize_corner = ResizeCorner::kNone;
   localroute::Id pending_area_id = 0;
-  PinHitResult pending_wire_pin;
+  PinHitResult pending_wire_pin{};
   localroute::Id pending_wire_edit_conn_id = 0;
   std::size_t pending_wire_edit_seg_index = 0;
   bool pending_wire_edit_vertical = false;
@@ -146,7 +146,7 @@ struct InteractionContext {
 
   std::function<ToolResult(const std::string& tool_name,
                            const PointerEvent* start_event)>
-      request_transition;
+      request_transition{};
 };
 
 /// Base interface for pluggable interaction state-machine tools.

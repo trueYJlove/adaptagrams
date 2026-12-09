@@ -30,6 +30,13 @@ bool SameRgb(const QColor& a, const QColor& b, int tol = 2) {
          std::abs(a.blue() - b.blue()) <= tol;
 }
 
+localroute::Route MakeValidRoute(std::vector<localroute::Point> points) {
+  localroute::Route r;
+  r.status = localroute::Status::kValid;
+  r.points = std::move(points);
+  return r;
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -343,9 +350,7 @@ int main(int argc, char* argv[]) {
       std::unordered_map<localroute::Id, localroute::Conn> conns;
       conns[1] = {1, 1, 200, 2, 100};
       std::unordered_map<localroute::Id, localroute::Route> routes;
-      routes[1] = {localroute::Status::kValid,
-                   {{120.0, 70.0}, {180.0, 70.0}},
-                   false};
+      routes[1] = MakeValidRoute({{120.0, 70.0}, {180.0, 70.0}});
 
       canvas::core::CanvasModel model;
       auto& b1 = model.EnsureBlock(1, "Conv");
@@ -670,10 +675,9 @@ int main(int argc, char* argv[]) {
       conns[3] = {3, 4, 200, 5, 100};
 
       std::unordered_map<localroute::Id, localroute::Route> routes;
-      routes[1] = {localroute::Status::kValid, {{80.0, 70.0}, {180.0, 70.0}}};
-      routes[2] = {localroute::Status::kValid,
-                   {{80.0, 70.0}, {150.0, 70.0}, {150.0, 160.0}}};
-      routes[3] = {localroute::Status::kValid, {{80.0, 130.0}, {220.0, 130.0}}};
+      routes[1] = MakeValidRoute({{80.0, 70.0}, {180.0, 70.0}});
+      routes[2] = MakeValidRoute({{80.0, 70.0}, {150.0, 70.0}, {150.0, 160.0}});
+      routes[3] = MakeValidRoute({{80.0, 130.0}, {220.0, 130.0}});
 
       canvas::core::CanvasModel model;
       for (localroute::Id pid : {1, 2, 3}) {
@@ -937,9 +941,9 @@ int main(int argc, char* argv[]) {
       conns[2] = {2, 3, 200, 4, 100};
       conns[3] = {3, 5, 200, 6, 100};
       std::unordered_map<localroute::Id, localroute::Route> routes;
-      routes[1] = {localroute::Status::kValid, {{20.0, 50.0}, {100.0, 50.0}}};
-      routes[2] = {localroute::Status::kValid, {{140.0, 90.0}, {60.0, 90.0}}};
-      routes[3] = {localroute::Status::kValid, {{160.0, 20.0}, {160.0, 100.0}}};
+      routes[1] = MakeValidRoute({{20.0, 50.0}, {100.0, 50.0}});
+      routes[2] = MakeValidRoute({{140.0, 90.0}, {60.0, 90.0}});
+      routes[3] = MakeValidRoute({{160.0, 20.0}, {160.0, 100.0}});
 
       canvas::core::CanvasModel model;
       model.EnsureSignal(1);
@@ -1033,8 +1037,7 @@ int main(int argc, char* argv[]) {
       std::unordered_map<localroute::Id, localroute::Conn> c_conns;
       c_conns[1] = {1, 1, 200, 2, 100};
       std::unordered_map<localroute::Id, localroute::Route> c_routes;
-      c_routes[1] = {localroute::Status::kValid,
-                     {{20.0, 20.0}, {80.0, 20.0}, {80.0, 80.0}}};
+      c_routes[1] = MakeValidRoute({{20.0, 20.0}, {80.0, 20.0}, {80.0, 80.0}});
       canvas::core::CanvasModel c_model;
       auto& csig = c_model.EnsureSignal(1);
       csig.type = canvas::core::SignalType::kScalar;
@@ -1098,8 +1101,7 @@ int main(int argc, char* argv[]) {
       e_conns[1] = {1, 1, 200, 10, 100};
       std::unordered_map<localroute::Id, localroute::Route> e_routes;
       // L-bend (40, 20) -> (40, 57) -> (70, 57) terminating at tx_line left pin
-      e_routes[1] = {localroute::Status::kValid,
-                     {{40.0, 20.0}, {40.0, 57.0}, {70.0, 57.0}}};
+      e_routes[1] = MakeValidRoute({{40.0, 20.0}, {40.0, 57.0}, {70.0, 57.0}});
 
       canvas::core::CanvasModel e_model;
       auto& tx_vis = e_model.EnsureBlock(10, "Line1");
@@ -1222,8 +1224,8 @@ int main(int argc, char* argv[]) {
       x_conns[1] = {1, 1, 200, 2, 100};
       x_conns[2] = {2, 3, 200, 4, 100};
       std::unordered_map<localroute::Id, localroute::Route> x_routes;
-      x_routes[1] = {localroute::Status::kValid, {{10.0, 60.0}, {110.0, 60.0}}};
-      x_routes[2] = {localroute::Status::kValid, {{50.5, 10.0}, {50.5, 110.0}}};
+      x_routes[1] = MakeValidRoute({{10.0, 60.0}, {110.0, 60.0}});
+      x_routes[2] = MakeValidRoute({{50.5, 10.0}, {50.5, 110.0}});
       canvas::core::CanvasModel x_model;
       x_model.EnsureSignal(1).type = canvas::core::SignalType::kScalar;
       x_model.EnsureSignal(2).type = canvas::core::SignalType::kScalar;
@@ -1406,8 +1408,8 @@ int main(int argc, char* argv[]) {
       wf_conns[1] = {1, 1, 200, 2, 100};
       wf_conns[2] = {2, 3, 200, 4, 100};
       std::unordered_map<localroute::Id, localroute::Route> wf_routes;
-      wf_routes[1] = {localroute::Status::kValid, {{10.0, 30.0}, {110.0, 30.0}}};
-      wf_routes[2] = {localroute::Status::kValid, {{10.0, 60.0}, {110.0, 60.0}}};
+      wf_routes[1] = MakeValidRoute({{10.0, 30.0}, {110.0, 30.0}});
+      wf_routes[2] = MakeValidRoute({{10.0, 60.0}, {110.0, 60.0}});
       canvas::core::CanvasModel wf_model;
       wf_model.EnsureSignal(1).type = canvas::core::SignalType::kScalar;
       auto& wf_phys_sig = wf_model.EnsureSignal(2);

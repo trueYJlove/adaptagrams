@@ -35,3 +35,4 @@ target_link_libraries(canvas_core PUBLIC
     local_router
     Qt5::Core
 )
+localroute_enable_warnings(canvas_core)

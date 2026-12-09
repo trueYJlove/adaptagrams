@@ -7,6 +7,21 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(LOCALROUTE_BUILD_TESTS "Build unit tests and benchmarks" ON)
 option(LOCALROUTE_BUILD_CANVAS_APP "Build Qt interactive canvas workbench application" ON)
+option(LOCALROUTE_WERROR "Treat first-party compiler warnings as errors" OFF)
+
+function(localroute_enable_warnings target_name)
+    if(MSVC AND NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "GNU")
+        target_compile_options(${target_name} PRIVATE /W4)
+        if(LOCALROUTE_WERROR)
+            target_compile_options(${target_name} PRIVATE /WX)
+        endif()
+    else()
+        target_compile_options(${target_name} PRIVATE -Wall -Wextra)
+        if(LOCALROUTE_WERROR)
+            target_compile_options(${target_name} PRIVATE -Werror)
+        endif()
+    endif()
+endfunction()
 
 find_package(Threads REQUIRED)
 
@@ -32,6 +47,7 @@ target_include_directories(local_router PUBLIC
     $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(local_router PUBLIC Threads::Threads)
+localroute_enable_warnings(local_router)
 
 if(LOCALROUTE_BUILD_CANVAS_APP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/modules/canvas_core/CMakeLists.txt")
     add_subdirectory(modules/canvas_core)
@@ -57,6 +73,7 @@ if(LOCALROUTE_BUILD_TESTS)
     enable_testing()
     add_executable(test_unit tests/local_router_test.cc)
     target_link_libraries(test_unit PRIVATE local_router)
+    localroute_enable_warnings(test_unit)
     foreach(t
         SpatialGridBasic
         DirtyOnlyNoRerouteOnOverlap
@@ -192,16 +209,19 @@ if(LOCALROUTE_BUILD_TESTS)
 
     add_executable(bench_large_scale tests/bench_large_scale.cc)
     target_link_libraries(bench_large_scale PRIVATE local_router)
+    localroute_enable_warnings(bench_large_scale)
 
     if(TARGET canvas_core)
         add_executable(test_canvas_core tests/core/canvas_core_test.cc)
         target_link_libraries(test_canvas_core PRIVATE canvas_core)
+        localroute_enable_warnings(test_canvas_core)
         add_test(NAME canvas.core COMMAND test_canvas_core)
     endif()
 
     if(TARGET canvas_render)
         add_executable(test_visual_golden tests/visual/visual_golden_test.cc)
         target_link_libraries(test_visual_golden PRIVATE canvas_render)
+        localroute_enable_warnings(test_visual_golden)
         add_test(NAME canvas.visual_golden COMMAND test_visual_golden)
         set_tests_properties(canvas.visual_golden PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
@@ -211,6 +231,7 @@ if(LOCALROUTE_BUILD_TESTS)
     if(TARGET canvas_interaction)
         add_executable(test_canvas_interaction tests/interaction/canvas_interaction_test.cc)
         target_link_libraries(test_canvas_interaction PRIVATE canvas_interaction)
+        localroute_enable_warnings(test_canvas_interaction)
         add_test(NAME canvas.interaction COMMAND test_canvas_interaction)
         set_tests_properties(canvas.interaction PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
@@ -220,6 +241,7 @@ if(LOCALROUTE_BUILD_TESTS)
     if(TARGET canvas_widgets)
         add_executable(test_canvas_ui tests/ui/ui_test_runner.cc)
         target_link_libraries(test_canvas_ui PRIVATE canvas_widgets)
+        localroute_enable_warnings(test_canvas_ui)
         add_test(NAME qt.ui_interactions COMMAND test_canvas_ui)
         set_tests_properties(qt.ui_interactions PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
@@ -231,6 +253,7 @@ if(LOCALROUTE_BUILD_TESTS)
 
         add_executable(bench_canvas_smoke tests/bench/canvas_bench_runner.cc)
         target_link_libraries(bench_canvas_smoke PRIVATE canvas_widgets)
+        localroute_enable_warnings(bench_canvas_smoke)
     endif()
 
     if(WIN32 AND (MSVC OR CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC"))
