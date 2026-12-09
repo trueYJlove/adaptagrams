@@ -766,6 +766,7 @@ LayoutResult ComputeLayeredLayout(
       mh.is_flipped = false;
       mh.allow_auto_flip = can_rtl_flip;
       std::swap(mh.label_left_pad, mh.label_right_pad);
+      std::swap(mh.pin_to_left_boundary, mh.pin_to_right_boundary);
 
       m_blocks.emplace(id, std::move(mb));
       m_hints.emplace(id, std::move(mh));

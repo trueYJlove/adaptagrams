@@ -179,6 +179,9 @@ if(LOCALROUTE_BUILD_TESTS)
         ElectricalTrackBSubstationChainAndPinCollinearSnap
         ElectricalTwoPinSameSideStaggerNoCollinearOverlap
         ChannelNudgerSubClusterTightFallback
+        AsyncMoveUnknownConnDoesNotLivelock
+        RtlLayeredLayoutSwapsBoundaryPinFlags
+        GenerateTopologySmallNNoDivideByZero
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

@@ -9,6 +9,7 @@
 #include <QPolygon>
 #include <QScreen>
 #include <algorithm>
+#include <cmath>
 
 #include "theme_tokens.h"
 

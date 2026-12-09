@@ -13592,6 +13592,70 @@ void TestChannelNudgerSubClusterTightFallback() {
 }
 
 }  // namespace
+
+void TestAsyncMoveUnknownConnDoesNotLivelock() {
+  Config cfg;
+  LocalOrthogonalRouter base(cfg);
+  base.AddBlock({1, {0, 0, 80, 40}, {{1, 1.0, 0.5, kRight}}});
+  base.AddBlock({2, {200, 0, 280, 40}, {{2, 0.0, 0.5, kLeft}}});
+  base.AddConnector({10, 1, 1, 2, 2});
+  AsyncLocalRouter router(std::move(base));
+  router.Settle();
+
+  // Pass a nonexistent connector id alongside a valid block move.
+  router.Move({{2, {220, 0, 300, 40}}}, {999999});
+  router.Settle();
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (router.NeedsPoll() && std::chrono::steady_clock::now() < deadline) {
+    router.Poll(64);
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  CHECK(!router.NeedsPoll());
+  CHECK(router.PendingCount() == 0);
+}
+
+void TestRtlLayeredLayoutSwapsBoundaryPinFlags() {
+  std::unordered_map<Id, Block> blocks;
+  blocks[1] = {1, {0, 0, 80, 40}, {{1, 1.0, 0.5, kRight}}};
+  blocks[2] = {2, {120, 0, 200, 40}, {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+  blocks[3] = {3, {240, 0, 320, 40}, {{1, 0.0, 0.5, kLeft}}};
+  std::unordered_map<Id, Conn> conns;
+  conns[1] = {1, 1, 1, 2, 1};
+  conns[2] = {2, 2, 2, 3, 1};
+
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  hints[1].pin_to_right_boundary = true;
+  hints[3].pin_to_left_boundary = true;
+
+  LayoutConfig cfg;
+  cfg.flow_right_to_left = true;
+  const LayoutResult res = ComputeLayeredLayout(blocks, conns, hints, cfg);
+  CHECK(!res.skipped_due_to_budget && !res.skipped_by_quality_gate);
+  Rect r1{}, r3{};
+  bool found1 = false, found3 = false;
+  for (const auto& kv : res.block_rects) {
+    if (kv.first == 1) { r1 = kv.second; found1 = true; }
+    if (kv.first == 3) { r3 = kv.second; found3 = true; }
+  }
+  CHECK(found1 && found3);
+  CHECK(r1.l > r3.r);
+}
+
+void TestGenerateTopologySmallNNoDivideByZero() {
+  for (unsigned n = 0; n <= 5; ++n) {
+    const Topology t = GenerateTopology(n);
+    CHECK(t.blocks.size() == n);
+    if (n < 2) {
+      CHECK(t.conns.empty());
+    } else {
+      for (const Conn& c : t.conns) {
+        CHECK(c.src < n && c.dst < n && c.src != c.dst);
+      }
+    }
+  }
+}
+
 }  // namespace localroute
 
 int main(int argc, char** argv) {
@@ -13818,6 +13882,12 @@ int main(int argc, char** argv) {
        localroute::TestElectricalTwoPinSameSideStaggerNoCollinearOverlap},
       {"ChannelNudgerSubClusterTightFallback",
        localroute::TestChannelNudgerSubClusterTightFallback},
+      {"AsyncMoveUnknownConnDoesNotLivelock",
+       localroute::TestAsyncMoveUnknownConnDoesNotLivelock},
+      {"RtlLayeredLayoutSwapsBoundaryPinFlags",
+       localroute::TestRtlLayeredLayoutSwapsBoundaryPinFlags},
+      {"GenerateTopologySmallNNoDivideByZero",
+       localroute::TestGenerateTopologySmallNNoDivideByZero},
   };
   try {
     for (const auto& t : kCases) {

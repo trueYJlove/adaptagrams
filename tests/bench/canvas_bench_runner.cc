@@ -131,9 +131,25 @@ int main(int argc, char* argv[]) {
               [](const localroute::Rect& a, const localroute::Rect& b) {
                 const double ca = 0.5 * (a.t + a.b);
                 const double cb = 0.5 * (b.t + b.b);
-                if (std::abs(ca - cb) > 120.0) return ca < cb;
+                if (ca != cb) return ca < cb;
                 return a.l < b.l;
               });
+    for (std::size_t row_start = 0; row_start < sub_boxes.size();) {
+      const double base_cy =
+          0.5 * (sub_boxes[row_start].t + sub_boxes[row_start].b);
+      std::size_t row_end = row_start + 1;
+      while (row_end < sub_boxes.size() &&
+             std::abs(0.5 * (sub_boxes[row_end].t + sub_boxes[row_end].b) -
+                      base_cy) <= 120.0) {
+        ++row_end;
+      }
+      std::sort(sub_boxes.begin() + static_cast<std::ptrdiff_t>(row_start),
+                sub_boxes.begin() + static_cast<std::ptrdiff_t>(row_end),
+                [](const localroute::Rect& a, const localroute::Rect& b) {
+                  return a.l < b.l;
+                });
+      row_start = row_end;
+    }
     double max_row_gap = 0.0;
     for (std::size_t i = 0; i + 1 < sub_boxes.size(); ++i) {
       const double cy_a = 0.5 * (sub_boxes[i].t + sub_boxes[i].b);

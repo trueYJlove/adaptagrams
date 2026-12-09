@@ -65,10 +65,13 @@ inline Topology GenerateTopology(unsigned n) {
           {3, 1.0, 0.7, kRight},
           {4, 0.0, 0.7, kLeft}}});
   }
+  if (n < 2) {
+    return t;
+  }
   for (Id i = 0; i < n; ++i) {
     for (unsigned e = 0; e < 2; ++e) {
       Id dst = 0;
-      if ((2 * i + e) % 20 < 3) {
+      if (n >= 3 && (2 * i + e) % 20 < 3) {
         dst = (i + n / 3 + rng() % (n / 3)) % n;
       } else {
         dst = i + 1 + rng() % 4;
@@ -76,7 +79,7 @@ inline Topology GenerateTopology(unsigned n) {
           dst = i + s;
         }
         if (dst >= n) {
-          dst = i - 1;
+          dst = (i > 0) ? (i - 1) : (n - 1);
         }
       }
       if (dst == i) {

@@ -269,8 +269,12 @@ void AsyncLocalRouter::Move(const std::vector<std::pair<Id, Rect>>& moves,
   }
   model_.MoveBlocksBatch(moves);
   model_.dirty_.clear();
-  std::set<Id> affected(connectors_to_reroute.begin(),
-                        connectors_to_reroute.end());
+  std::set<Id> affected;
+  for (Id cid : connectors_to_reroute) {
+    if (model_.conns_.count(cid) != 0) {
+      affected.insert(cid);
+    }
+  }
   std::lock_guard<std::mutex> lock(mutex_);
   for (const auto& m : moves) {
     edits_[m.first] = m.second;
