@@ -1612,7 +1612,6 @@ LayoutResult ComputeLayeredLayout(
   }
 
   // Push movable layout clear of locked blocks via 2-tier fixed-obstacle solver.
-  bool tier2_rearranged = false;
   if (!locked_rects.empty()) {
     const Rect prev_first = placed_blocks.front().second;
     const bool tier1_ok = ResolvePartialLayoutAgainstFixedObstacles(
@@ -1629,7 +1628,6 @@ LayoutResult ComputeLayeredLayout(
         kv.second.b += lock_dy;
       }
     } else {
-      tier2_rearranged = true;
       all_route_plans.clear();
       for (const CleanConn& cc : clean_conns) {
         non_layered_conns.push_back(cc.id);
@@ -1731,7 +1729,6 @@ LayoutResult ComputeLayeredLayout(
         std::abs((sr.l + sr.r) * 0.5 - (dr.l + dr.r) * 0.5) +
         std::abs((sr.t + sr.b) * 0.5 - (dr.t + dr.b) * 0.5);
   }
-  (void)tier2_rearranged;
 
   if (cfg.enable_quality_gate &&
       result.quality_before.overlapping_block_pairs == 0 &&

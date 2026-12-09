@@ -17,17 +17,9 @@
 namespace canvas::render {
 
 struct RenderFrameScratch {
-  QVector<QLineF> solid_lines;
-  QVector<QLineF> dashed_lines;
-  QVector<QLineF> dashed_dot_lines;
   std::vector<double> crossing_coords;
 
-  void Clear() {
-    solid_lines.clear();
-    dashed_lines.clear();
-    dashed_dot_lines.clear();
-    crossing_coords.clear();
-  }
+  void Clear() { crossing_coords.clear(); }
 };
 
 /// Offscreen image cache for subsystem/model content previews, keyed by

@@ -100,13 +100,11 @@ modules/canvas_render/             # L2 无 QWidget 六层渲染引擎（Qt5::Gu
 modules/canvas_interaction/        # L2 无 QWidget 工具状态机与纯事件宿（Qt5::Gui + canvas_render + canvas_core）
 ├── include/canvas/interaction/
 │   ├── builtin_tools.h          # RegisterDefaultInteractionTools 12 工具装配入口
-│   ├── canvas_test_driver.h     # 无头事件驱动测试宿主 CanvasTestDriver（IInteractionHost）
 │   ├── input_events.h           # 轻量值类型 PointerEvent / WheelEvent / KeyEvent / KeyMod
 │   ├── interaction_controller.h # InteractionController 工具状态切换、快捷键调度与叠层绘制
 │   ├── interaction_tool.h       # IInteractionTool 接口、IInteractionHost 契约与 CanvasMode
 │   └── shortcut_registry.h      # ShortcutRegistry 与 Inline Editing Guard 编辑态快捷键隔离
 └── src/
-    ├── canvas_test_driver.cc    # 合成鼠标/键盘/滚轮与离屏渲染驱动实现
     ├── editing_tools.cc         # Wiring / WireEdit / ResizeBlock(5x5) / AreaEdit / Annotation / SubsystemPort / FormatPainter
     ├── interaction_controller.cc # 工具切换、跨阈值鼠标跟随转发与 Esc/Undo/Mode 分发
     ├── selection_nav_tools.cc   # IdleSelect / MoveBlocks(SnapEngine) / Marquee(含 kEmptyMarquee) / PanSpace(Fit/Minimap/Space+0) / ZoomBox
@@ -151,7 +149,9 @@ tests/
 ├── bench_large_scale.cc         # L0 10k 节点路由与 3k/5k 省网 SLD 排版性能基准（bench_large_scale）
 ├── core/canvas_core_test.cc     # L1 canvas_core 无头单元测试（test_canvas_core）
 ├── visual/visual_golden_test.cc # L2 canvas_render 无 QWidget 像素级离屏黄金测试（test_visual_golden）
-├── interaction/canvas_interaction_test.cc # L2 canvas_interaction 无 QWidget 12 工具端到端测试（test_canvas_interaction）
+├── interaction/
+│   ├── canvas_test_driver.h / .cc   # 无头事件驱动测试宿主 CanvasTestDriver（仅编入 test_canvas_interaction）
+│   └── canvas_interaction_test.cc   # L2 canvas_interaction 无 QWidget 12 工具端到端测试（test_canvas_interaction）
 ├── ui/
 │   ├── canvas_test_peer.h / .cc     # 测试专用 CanvasTestPeer 友元驱动（仅编入 test_canvas_ui 与 bench_canvas_smoke）
 │   ├── ui_test_common.h             # L3 UI 回归共享上下文、断言与分组入口声明

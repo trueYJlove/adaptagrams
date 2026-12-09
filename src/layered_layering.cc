@@ -1172,11 +1172,7 @@ ComponentLayeringResult RunComponentLayering(
         l_src += shift;
         span = l_src - l_dst;
       }
-      if (k <= (span > 0 ? span - 1 : 0)) {
-        for (std::size_t ci = 0; ci < k; ++ci) {
-          res.layer[chain_nodes[ci]] = l_src - 1 - ci;
-        }
-      } else if (k == span) {
+      if (k <= span) {
         for (std::size_t ci = 0; ci < k; ++ci) {
           res.layer[chain_nodes[ci]] = l_src - 1 - ci;
         }

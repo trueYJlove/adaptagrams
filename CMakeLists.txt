@@ -238,7 +238,11 @@ if(LOCALROUTE_BUILD_TESTS)
     endif()
 
     if(TARGET canvas_interaction)
-        add_executable(test_canvas_interaction tests/interaction/canvas_interaction_test.cc)
+        add_executable(test_canvas_interaction
+            tests/interaction/canvas_test_driver.h
+            tests/interaction/canvas_test_driver.cc
+            tests/interaction/canvas_interaction_test.cc
+        )
         target_link_libraries(test_canvas_interaction PRIVATE canvas_interaction)
         localroute_enable_warnings(test_canvas_interaction)
         add_test(NAME canvas.interaction COMMAND test_canvas_interaction)

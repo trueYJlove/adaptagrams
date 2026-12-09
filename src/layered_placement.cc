@@ -523,12 +523,6 @@ void RunComponentOrderingAndPlacement(
     if (l >= layer_edges.size() || layer_edges[l].size() < 2) {
       return 0;
     }
-    struct NetPortGroup {
-      std::size_t l_ord = 0;
-      double l_port = 0.5;
-      std::uint64_t net_key = 0;
-      std::vector<std::pair<std::size_t, double>> rights;
-    };
     std::vector<std::tuple<std::size_t, double, std::uint64_t, std::size_t,
                            double>>
         raw;

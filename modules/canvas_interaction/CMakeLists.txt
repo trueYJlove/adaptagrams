@@ -2,12 +2,10 @@ find_package(Qt5 COMPONENTS Gui REQUIRED)
 
 add_library(canvas_interaction STATIC
     include/canvas/interaction/builtin_tools.h
-    include/canvas/interaction/canvas_test_driver.h
     include/canvas/interaction/input_events.h
     include/canvas/interaction/interaction_controller.h
     include/canvas/interaction/interaction_tool.h
     include/canvas/interaction/shortcut_registry.h
-    src/canvas_test_driver.cc
     src/editing_tools.cc
     src/interaction_controller.cc
     src/selection_nav_tools.cc

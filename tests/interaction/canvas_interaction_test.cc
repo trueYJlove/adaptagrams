@@ -5,7 +5,7 @@
 #include <iostream>
 #include <stdexcept>
 
-#include "canvas/interaction/canvas_test_driver.h"
+#include "canvas_test_driver.h"
 
 namespace {
 
