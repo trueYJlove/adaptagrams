@@ -91,6 +91,10 @@ struct SubstationBayCluster {
   std::vector<SubstationBusRadial> bot_bus_radials;
 };
 
+void EnforceMinSpacing1D(std::vector<double>* pos, double spacing);
+void EnforceBoundedMinSpacing1D(std::vector<double>* pos, double spacing,
+                                double lo, double hi);
+
 bool IsQuarterTurnAllowed(const BlockLayoutHint& h, int cand_qt,
                           const LayoutConfig& cfg);
 
@@ -108,87 +112,70 @@ int ChooseBestQuarterTurns(
     const std::vector<std::pair<Id, std::pair<double, double>>>& pin_targets,
     int fallback_qt, const LayoutConfig& cfg);
 
-void ApplyBlockOrientation(
-    Id bid, int target_qt,
-    const std::unordered_map<Id, Block>& orig_blocks,
-    const std::unordered_map<Id, BlockLayoutHint>& hints,
-    const LayoutConfig& cfg,
-    std::unordered_map<Id, Block>* working_blocks,
-    std::unordered_map<Id, int>* chosen_qts);
+void ApplyBlockOrientation(Id bid, int target_qt,
+                           const std::unordered_map<Id, Block>& orig_blocks,
+                           const std::unordered_map<Id, BlockLayoutHint>& hints,
+                           const LayoutConfig& cfg,
+                           std::unordered_map<Id, Block>* working_blocks,
+                           std::unordered_map<Id, int>* chosen_qts);
 
 std::pair<double, double> OrientedDims(
-    Id bid, int target_qt,
-    const std::unordered_map<Id, Block>& orig_blocks,
+    Id bid, int target_qt, const std::unordered_map<Id, Block>& orig_blocks,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const LayoutConfig& cfg);
 
 void SolveBusbarResizingAndPins(
-    Id bus_id,
-    int target_qt,
-    const std::unordered_map<Id, Block>& orig_blocks,
+    Id bus_id, int target_qt, const std::unordered_map<Id, Block>& orig_blocks,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const std::unordered_map<Id, std::vector<IncidentEdge>>& adj,
     const std::unordered_map<Id, Rect>& final_rects,
     const std::unordered_map<Id, Block>& working_blocks,
-    const LayoutConfig& cfg,
-    Rect* bus_rect_inout,
-    std::vector<Pin>* bus_pins_out,
-    bool allow_expand_override = true,
+    const LayoutConfig& cfg, Rect* bus_rect_inout,
+    std::vector<Pin>* bus_pins_out, bool allow_expand_override = true,
     bool clamp_unaligned_face = true);
 
-bool HasPaddedRectOverlap(
-    const std::vector<Id>& comp_nodes,
-    const std::unordered_map<Id, Rect>& final_rects, double pad);
+bool HasPaddedRectOverlap(const std::vector<Id>& comp_nodes,
+                          const std::unordered_map<Id, Rect>& final_rects,
+                          double pad);
 
 Rect ResolveComponentOverlapsAndReprojectBuses(
-    const std::vector<Id>& comp_nodes,
-    const std::vector<Id>& comp_buses,
+    const std::vector<Id>& comp_nodes, const std::vector<Id>& comp_buses,
     const std::unordered_map<Id, Block>& orig_blocks,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const std::unordered_map<Id, std::vector<IncidentEdge>>& adj,
     const std::unordered_map<Id, int>& chosen_qts,
-    const std::unordered_map<Id, bool>& bus_vertical,
-    const LayoutConfig& cfg,
-    double obs_buf,
-    std::unordered_map<Id, Rect>* final_rects,
+    const std::unordered_map<Id, bool>& bus_vertical, const LayoutConfig& cfg,
+    double obs_buf, std::unordered_map<Id, Rect>* final_rects,
     std::unordered_map<Id, Block>* working_blocks,
     const std::function<bool(Id)>& clamp_face_fn = nullptr,
     const std::function<void()>& post_vpsc_fn = nullptr,
     const std::function<void()>& post_reproject_fn = nullptr);
 
 bool TryLayoutSubstationBayMode2(
-    const std::vector<Id>& comp_nodes,
-    const std::vector<Id>& comp_buses,
+    const std::vector<Id>& comp_nodes, const std::vector<Id>& comp_buses,
     const std::unordered_set<Id>& busbar_set,
     const std::unordered_map<Id, std::vector<Id>>& uniq_nbrs,
     const std::unordered_map<Id, Block>& orig_blocks,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const std::unordered_map<Id, std::vector<IncidentEdge>>& adj,
-    const LayoutConfig& cfg,
-    double origin_x,
-    double origin_y,
+    const LayoutConfig& cfg, double origin_x, double origin_y,
     std::unordered_map<Id, Rect>* final_rects,
     std::unordered_map<Id, Block>* working_blocks,
-    std::unordered_map<Id, int>* chosen_qts,
-    Rect* comp_bbox_out,
+    std::unordered_map<Id, int>* chosen_qts, Rect* comp_bbox_out,
     const std::unordered_map<Id, std::size_t>* external_deg = nullptr,
     const std::unordered_map<Id, std::pair<double, double>>* external_peer_dir =
         nullptr,
     std::unordered_set<Id>* mode2_main_rails_out = nullptr);
 
 bool LayoutSingleComponent(
-    const std::vector<Id>& comp_nodes,
-    const std::unordered_set<Id>& busbar_set,
+    const std::vector<Id>& comp_nodes, const std::unordered_set<Id>& busbar_set,
     const std::unordered_map<Id, Block>& orig_blocks,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const std::unordered_map<Id, std::vector<IncidentEdge>>& adj,
-    const LayoutConfig& cfg,
-    double origin_x,
-    double origin_y,
+    const LayoutConfig& cfg, double origin_x, double origin_y,
     std::unordered_map<Id, Rect>* final_rects,
     std::unordered_map<Id, Block>* working_blocks,
-    std::unordered_map<Id, int>* chosen_qts,
-    Rect* comp_bbox_out,
+    std::unordered_map<Id, int>* chosen_qts, Rect* comp_bbox_out,
     const std::unordered_map<Id, std::size_t>* external_deg = nullptr,
     std::unordered_set<Id>* mode2_main_rails_out = nullptr,
     const std::unordered_map<Id, std::pair<double, double>>* external_peer_dir =

@@ -28,6 +28,9 @@ find_package(Threads REQUIRED)
 add_library(local_router STATIC
     src/lazy_hanan_a_star_solver.cc
     src/local_orthogonal_router.cc
+    src/route_segment_editor.cc
+    src/solder_joints.cc
+    src/svg_exporter.cc
     src/channel_nudger.cc
     src/async_local_router.cc
     src/layered_layout.cc
@@ -42,6 +45,7 @@ add_library(local_router STATIC
     src/electrical_post_placement.cc
     src/electrical_layout.cc
     src/busbar_sld_substation.cc
+    src/busbar_sld_pins.cc
     src/busbar_sld_ring_grid.cc
     src/busbar_sld_layout.cc
     src/hybrid_layout_coordinator.cc

@@ -38,7 +38,10 @@ src/
 ├── geometry_utils.h             # 内部共享几何/引脚原语、集中常量（kMaxWorldCoord / kMaxWireMatchEps / kWireMatchNudgeRatio / kDefaultSpatialGridCellSize）、窄缝缓冲与模板化路由校验工具（OrderedDoubleLess / FinitePt / FiniteRect / FindPinPtr / PrimaryPinDir / SnapVal / SimplifyOrthoPoints / RouteBounds / ComputeTerminalBufGeneric / ValidateAndSimplifyOrthoRoute 等）
 ├── topology_generator.cc        # 共享拓扑与控制系统预设生成器实现（注册进 local_router 静态库）
 ├── lazy_hanan_a_star_solver.cc  # 默认求解器：非均匀正交网格 + 二维阻塞位图 + 三阶段正交 A*
-├── local_orthogonal_router.cc   # 同步路由器实现、退化前置检查与 SVG 调试导出
+├── local_orthogonal_router.cc   # 同步路由器核心实现、局部窗口调度、快速复用与全局碰撞复验
+├── route_segment_editor.cc      # MoveRouteSegment 手动线段拖拽编辑与正交补丁修复
+├── solder_joints.cc             # ComputeSolderJoints 同源分叉焊点检测
+├── svg_exporter.cc              # ExportRegionToSvg SVG 区域调试导出
 ├── channel_nudger.h / .cc       # 轻量局部通道分轨（按 NetKey 等距无交叉分轨）
 ├── async_local_router.cc        # 异步双副本隔离与代际版本管理实现（含单锁零 Clone() 分层落盘）
 ├── layered_layout_internal.h    # 分层排版内部共享结构体与子模块契约声明
@@ -56,7 +59,8 @@ src/
 ├── electrical_net_routing.cc    # FlatRectGrid 空间索引、路径校验/简化、2-Pin 物理边与多网路由验证（RouteElectricalNetsAndValidate）
 ├── busbar_sld_layout.h          # Track C 电网 SLD 引擎外部边界入口（复用 shared placement solvers）
 ├── busbar_sld_internal.h        # Track C 内部子模块共享契约（模式 1/2/3 与 Stage C3 共用声明）
-├── busbar_sld_substation.cc     # Stage C3 母线伸缩/滑动端口 + Mode 2 变电站双母线平行双轨、主轨上下极性翻转与侧翼目标 X 排序
+├── busbar_sld_substation.cc     # Mode 2 变电站双母线平行双轨、主轨上下极性翻转与侧翼目标 X 排序
+├── busbar_sld_pins.cc           # Stage C3 朝向选择、母线尺寸伸缩与引脚滑动分配
 ├── busbar_sld_ring_grid.cc      # Mode 1 Tarjan BCC 主环正交网格对齐、共线链展开与辐射子树外挂
 ├── busbar_sld_layout.cc         # Track C 总调度 + Mode 3 省网多级粗化、去弓形 Dig-CoLa 跨行对齐、均宽列槽 VPSC 与通道密度自适应走廊
 ├── hybrid_layout_internal.h     # 混合域闭环协同内部共享上下文（HybridLayoutContext）与阶段契约声明

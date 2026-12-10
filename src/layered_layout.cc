@@ -247,9 +247,8 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
   const double wire_step = std::max(0.0, cfg.wire_channel_step);
   const double self_loop_pad = std::max(0.0, cfg.self_loop_headroom);
   const double comp_gap = std::max(8.0, cfg.component_gap);
-  const double end_clear =
-      std::max(0.0, cfg.corridor_end_clearance) +
-      (cfg.grid_snap > 0.0 ? cfg.grid_snap : 0.0);
+  const double end_clear = std::max(0.0, cfg.corridor_end_clearance) +
+                           (cfg.grid_snap > 0.0 ? cfg.grid_snap : 0.0);
 
   std::size_t used_budget_nodes = n;
   if (used_budget_nodes > budget_limit) {
@@ -350,10 +349,12 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
         max_label_w = std::max(max_label_w, se.label_width);
         const LayeredNode& ln_u = lnodes[se.left_lnode];
         const LayeredNode& ln_v = lnodes[se.right_lnode];
-        const double uy = ln_u.is_dummy ? (ln_u.occ_t + ln_u.occ_h * 0.5)
-                                        : (ln_u.y + se.left_pin_y * ln_u.height);
-        const double vy = ln_v.is_dummy ? (ln_v.occ_t + ln_v.occ_h * 0.5)
-                                        : (ln_v.y + se.right_pin_y * ln_v.height);
+        const double uy = ln_u.is_dummy
+                              ? (ln_u.occ_t + ln_u.occ_h * 0.5)
+                              : (ln_u.y + se.left_pin_y * ln_u.height);
+        const double vy = ln_v.is_dummy
+                              ? (ln_v.occ_t + ln_v.occ_h * 0.5)
+                              : (ln_v.y + se.right_pin_y * ln_v.height);
         const double lo = std::min(uy, vy);
         const double hi = std::max(uy, vy);
         if (hi - lo < 0.5) {
@@ -375,8 +376,7 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
       const std::size_t t_max = SweepMaxConcurrentTracks(intervals);
       const double track_space =
           static_cast<double>(std::max<std::size_t>(1, t_max)) * wire_step;
-      const double clear_needed =
-          2.0 * end_clear + track_space + max_label_w;
+      const double clear_needed = 2.0 * end_clear + track_space + max_label_w;
       const double step_ref =
           base_col_gap +
           static_cast<double>(t_max > 0 ? t_max - 1 : 0) * wire_step +
@@ -458,7 +458,8 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
       const std::size_t sub_idx = comp.node_indices[ln.local_node_idx];
       const double l = ln.x + norm_dx;
       const double t = ln.y + norm_dy;
-      bc.local_rects.emplace_back(sub_idx, Rect{l, t, l + ln.width, t + ln.height});
+      bc.local_rects.emplace_back(sub_idx,
+                                  Rect{l, t, l + ln.width, t + ln.height});
     }
 
     if (emit_route_plans) {
@@ -590,9 +591,8 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
 
     const double target_row_w =
         use_2d_pack
-            ? std::max(max_comp_w,
-                       std::sqrt(total_cell_area *
-                                 cfg.target_component_aspect_ratio))
+            ? std::max(max_comp_w, std::sqrt(total_cell_area *
+                                             cfg.target_component_aspect_ratio))
             : 0.0;
 
     double row_x = 0.0;
@@ -636,7 +636,8 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
   if (!isolated_nodes.empty()) {
     const std::size_t k = isolated_nodes.size();
     const std::size_t cols = std::max<std::size_t>(
-        1, static_cast<std::size_t>(std::ceil(std::sqrt(static_cast<double>(k)))));
+        1,
+        static_cast<std::size_t>(std::ceil(std::sqrt(static_cast<double>(k)))));
     double row_x = 0.0;
     double row_y = cursor_y;
     double row_max_h = 0.0;
@@ -714,6 +715,199 @@ bool SegmentsProperlyCross2D(Point a, Point b, Point c, Point d) {
          ((o3 > 1e-6 && o4 < -1e-6) || (o3 < -1e-6 && o4 > 1e-6));
 }
 
+LayoutResult ComputeLayeredLayoutRtl(
+    const std::unordered_map<Id, Block>& blocks,
+    const std::unordered_map<Id, Conn>& conns,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const LayoutConfig& cfg,
+    const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
+    const std::unordered_map<Id, Id>& area_parent_map) {
+  auto norm_zero = [](double v) -> double { return (v == 0.0) ? 0.0 : v; };
+  auto mirror_rect = [&](const Rect& r) -> Rect {
+    if (!std::isfinite(r.l) || !std::isfinite(r.r)) {
+      return r;
+    }
+    return Rect{norm_zero(-r.r), r.t, norm_zero(-r.l), r.b};
+  };
+
+  std::unordered_map<Id, Block> m_blocks;
+  std::unordered_map<Id, BlockLayoutHint> m_hints;
+  std::unordered_map<Id, bool> want_flip_for_rtl;
+  std::unordered_map<Id, BlockLayoutHint> orig_hints;
+  m_blocks.reserve(blocks.size());
+  m_hints.reserve(blocks.size());
+  want_flip_for_rtl.reserve(blocks.size());
+  orig_hints.reserve(blocks.size());
+
+  for (const auto& entry : blocks) {
+    const Id id = entry.first;
+    const Block& b = entry.second;
+    const auto hit = hints.find(id);
+    const BlockLayoutHint h =
+        (hit != hints.end()) ? hit->second : BlockLayoutHint{};
+    orig_hints.emplace(id, h);
+
+    const int norm_qt = NormalizeQuarterTurns(h.quarter_turns);
+    const bool can_rtl_flip = !h.locked && h.allow_auto_flip &&
+                              !h.is_physical && !h.pin_to_left_boundary &&
+                              !h.pin_to_right_boundary && (norm_qt == 0);
+    const bool want_flip = can_rtl_flip && !h.is_flipped;
+    want_flip_for_rtl.emplace(id, want_flip);
+
+    Block mb = b;
+    mb.rect = mirror_rect(b.rect);
+    if (!want_flip) {
+      mb.pins = FlipBlockPinsHorizontal(b.pins);
+    }
+
+    BlockLayoutHint mh = h;
+    mh.is_flipped = false;
+    mh.allow_auto_flip = can_rtl_flip;
+    std::swap(mh.label_left_pad, mh.label_right_pad);
+    std::swap(mh.pin_to_left_boundary, mh.pin_to_right_boundary);
+
+    m_blocks.emplace(id, std::move(mb));
+    m_hints.emplace(id, std::move(mh));
+  }
+
+  LayoutConfig m_cfg = cfg;
+  m_cfg.flow_right_to_left = false;
+  LayoutResult res = ComputeLayeredLayout(m_blocks, conns, m_hints, m_cfg,
+                                          edge_hints, area_parent_map);
+  if (res.skipped_due_to_budget || res.skipped_by_quality_gate) {
+    return res;
+  }
+
+  for (auto& kv : res.block_rects) {
+    kv.second = mirror_rect(kv.second);
+  }
+  for (auto& akv : res.area_rects) {
+    akv.second = mirror_rect(akv.second);
+  }
+  for (auto& rkv : res.layered_routes) {
+    for (Point& pt : rkv.second) {
+      if (std::isfinite(pt.x)) {
+        pt.x = norm_zero(-pt.x);
+      }
+    }
+  }
+
+  std::unordered_set<Id> inner_flipped;
+  inner_flipped.reserve(res.block_flipped_states.size());
+  for (const auto& fs : res.block_flipped_states) {
+    if (fs.second) {
+      inner_flipped.insert(fs.first);
+    }
+  }
+  res.block_flipped_states.clear();
+  res.block_updated_pins.clear();
+
+  std::vector<Id> sorted_ids;
+  sorted_ids.reserve(blocks.size());
+  for (const auto& entry : blocks) {
+    sorted_ids.push_back(entry.first);
+  }
+  std::sort(sorted_ids.begin(), sorted_ids.end());
+
+  for (Id id : sorted_ids) {
+    const bool want_f = want_flip_for_rtl.at(id);
+    const bool inner_f = inner_flipped.count(id) > 0;
+    if (want_f != inner_f) {
+      const BlockLayoutHint& oh = orig_hints.at(id);
+      res.block_flipped_states.emplace_back(id, !oh.is_flipped);
+      res.block_updated_pins.emplace_back(
+          id, FlipBlockPinsHorizontal(blocks.at(id).pins));
+    }
+  }
+  return res;
+}
+
+bool EvaluatePostLayoutQualityAndGate(
+    const std::unordered_set<Id>& clean_conn_set,
+    const std::unordered_map<Id, Conn>& conns,
+    const std::vector<std::pair<Id, Rect>>& placed_blocks,
+    const std::vector<Rect>& locked_rects,
+    const std::unordered_map<Id, Rect>& final_rect_map, const LayoutConfig& cfg,
+    bool has_before_crossings, std::chrono::steady_clock::time_point t_start,
+    LayoutResult* result_ptr) {
+  LayoutResult& result = *result_ptr;
+  result.quality_after.overlapping_block_pairs =
+      CountOverlappingBlockPairsSweep(placed_blocks);
+  for (const auto& mkv : placed_blocks) {
+    for (const Rect& lr : locked_rects) {
+      if (mkv.second.Intersects(lr)) {
+        ++result.quality_after.overlapping_block_pairs;
+      }
+    }
+  }
+  result.quality_after.estimated_crossings = result.crossings_after;
+  for (const auto& rkv : result.layered_routes) {
+    if (!clean_conn_set.count(rkv.first)) {
+      continue;
+    }
+    const auto& pts = rkv.second;
+    if (pts.size() > 2) {
+      result.quality_after.estimated_bends += (pts.size() - 2);
+    }
+    for (std::size_t pi = 1; pi < pts.size(); ++pi) {
+      result.quality_after.total_wire_length +=
+          std::abs(pts[pi].x - pts[pi - 1].x) +
+          std::abs(pts[pi].y - pts[pi - 1].y);
+    }
+  }
+  for (Id fcid : result.fallback_route_conns) {
+    if (!clean_conn_set.count(fcid)) {
+      continue;
+    }
+    const auto cit = conns.find(fcid);
+    if (cit == conns.end()) {
+      continue;
+    }
+    const auto rit_s = final_rect_map.find(cit->second.src);
+    const auto rit_d = final_rect_map.find(cit->second.dst);
+    if (rit_s == final_rect_map.end() || rit_d == final_rect_map.end()) {
+      continue;
+    }
+    const Rect& sr = rit_s->second;
+    const Rect& dr = rit_d->second;
+    result.quality_after.estimated_bends += 2;
+    result.quality_after.total_wire_length +=
+        std::abs((sr.l + sr.r) * 0.5 - (dr.l + dr.r) * 0.5) +
+        std::abs((sr.t + sr.b) * 0.5 - (dr.t + dr.b) * 0.5);
+  }
+
+  if (cfg.enable_quality_gate &&
+      result.quality_before.overlapping_block_pairs == 0 &&
+      result.quality_after.overlapping_block_pairs == 0) {
+    auto quality_score =
+        [has_before_crossings](const LayoutQualityMetrics& m) -> double {
+      const double cross_term =
+          has_before_crossings
+              ? static_cast<double>(m.estimated_crossings) * 200.0
+              : 0.0;
+      return static_cast<double>(m.overlapping_block_pairs) * 10000.0 +
+             cross_term + static_cast<double>(m.estimated_bends) * 30.0 +
+             m.total_wire_length * 0.1;
+    };
+    const double s_before = quality_score(result.quality_before);
+    const double s_after = quality_score(result.quality_after);
+    if (s_after >= s_before * 0.95) {
+      result.skipped_by_quality_gate = true;
+      result.block_rects.clear();
+      result.area_rects.clear();
+      result.layered_routes.clear();
+      result.fallback_route_conns.clear();
+      result.block_flipped_states.clear();
+      result.block_updated_pins.clear();
+      result.elapsed_ms = std::chrono::duration<double, std::milli>(
+                              std::chrono::steady_clock::now() - t_start)
+                              .count();
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 LayoutResult ComputeLayeredLayout(
@@ -724,105 +918,8 @@ LayoutResult ComputeLayeredLayout(
     const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
     const std::unordered_map<Id, Id>& area_parent_map) {
   if (cfg.flow_right_to_left) {
-    auto norm_zero = [](double v) -> double { return (v == 0.0) ? 0.0 : v; };
-    auto mirror_rect = [&](const Rect& r) -> Rect {
-      if (!std::isfinite(r.l) || !std::isfinite(r.r)) {
-        return r;
-      }
-      return Rect{norm_zero(-r.r), r.t, norm_zero(-r.l), r.b};
-    };
-
-    std::unordered_map<Id, Block> m_blocks;
-    std::unordered_map<Id, BlockLayoutHint> m_hints;
-    std::unordered_map<Id, bool> want_flip_for_rtl;
-    std::unordered_map<Id, BlockLayoutHint> orig_hints;
-    m_blocks.reserve(blocks.size());
-    m_hints.reserve(blocks.size());
-    want_flip_for_rtl.reserve(blocks.size());
-    orig_hints.reserve(blocks.size());
-
-    for (const auto& entry : blocks) {
-      const Id id = entry.first;
-      const Block& b = entry.second;
-      const auto hit = hints.find(id);
-      const BlockLayoutHint h =
-          (hit != hints.end()) ? hit->second : BlockLayoutHint{};
-      orig_hints.emplace(id, h);
-
-      const int norm_qt = NormalizeQuarterTurns(h.quarter_turns);
-      const bool can_rtl_flip =
-          !h.locked && h.allow_auto_flip && !h.is_physical &&
-          !h.pin_to_left_boundary && !h.pin_to_right_boundary &&
-          (norm_qt == 0);
-      const bool want_flip = can_rtl_flip && !h.is_flipped;
-      want_flip_for_rtl.emplace(id, want_flip);
-
-      Block mb = b;
-      mb.rect = mirror_rect(b.rect);
-      if (!want_flip) {
-        mb.pins = FlipBlockPinsHorizontal(b.pins);
-      }
-
-      BlockLayoutHint mh = h;
-      mh.is_flipped = false;
-      mh.allow_auto_flip = can_rtl_flip;
-      std::swap(mh.label_left_pad, mh.label_right_pad);
-      std::swap(mh.pin_to_left_boundary, mh.pin_to_right_boundary);
-
-      m_blocks.emplace(id, std::move(mb));
-      m_hints.emplace(id, std::move(mh));
-    }
-
-    LayoutConfig m_cfg = cfg;
-    m_cfg.flow_right_to_left = false;
-    LayoutResult res = ComputeLayeredLayout(m_blocks, conns, m_hints, m_cfg,
-                                            edge_hints, area_parent_map);
-    if (res.skipped_due_to_budget || res.skipped_by_quality_gate) {
-      return res;
-    }
-
-    for (auto& kv : res.block_rects) {
-      kv.second = mirror_rect(kv.second);
-    }
-    for (auto& akv : res.area_rects) {
-      akv.second = mirror_rect(akv.second);
-    }
-    for (auto& rkv : res.layered_routes) {
-      for (Point& pt : rkv.second) {
-        if (std::isfinite(pt.x)) {
-          pt.x = norm_zero(-pt.x);
-        }
-      }
-    }
-
-    std::unordered_set<Id> inner_flipped;
-    inner_flipped.reserve(res.block_flipped_states.size());
-    for (const auto& fs : res.block_flipped_states) {
-      if (fs.second) {
-        inner_flipped.insert(fs.first);
-      }
-    }
-    res.block_flipped_states.clear();
-    res.block_updated_pins.clear();
-
-    std::vector<Id> sorted_ids;
-    sorted_ids.reserve(blocks.size());
-    for (const auto& entry : blocks) {
-      sorted_ids.push_back(entry.first);
-    }
-    std::sort(sorted_ids.begin(), sorted_ids.end());
-
-    for (Id id : sorted_ids) {
-      const bool want_f = want_flip_for_rtl.at(id);
-      const bool inner_f = inner_flipped.count(id) > 0;
-      if (want_f != inner_f) {
-        const BlockLayoutHint& oh = orig_hints.at(id);
-        res.block_flipped_states.emplace_back(id, !oh.is_flipped);
-        res.block_updated_pins.emplace_back(
-            id, FlipBlockPinsHorizontal(blocks.at(id).pins));
-      }
-    }
-    return res;
+    return ComputeLayeredLayoutRtl(blocks, conns, hints, cfg, edge_hints,
+                                   area_parent_map);
   }
 
   const auto t_start = std::chrono::steady_clock::now();
@@ -973,14 +1070,16 @@ LayoutResult ComputeLayeredLayout(
     for (const CleanConn& cc : clean_conns) {
       const Block& sb = blocks.at(cc.src);
       const Block& db = blocks.at(cc.dst);
-      Point a{(sb.rect.l + sb.rect.r) * 0.5, sb.rect.t + cc.src_pin_y * (sb.rect.b - sb.rect.t)};
+      Point a{(sb.rect.l + sb.rect.r) * 0.5,
+              sb.rect.t + cc.src_pin_y * (sb.rect.b - sb.rect.t)};
       for (const Pin& p : sb.pins) {
         if (p.id == cc.sp) {
           a = PinPosition(sb.rect, p);
           break;
         }
       }
-      Point b{(db.rect.l + db.rect.r) * 0.5, db.rect.t + cc.dst_pin_y * (db.rect.b - db.rect.t)};
+      Point b{(db.rect.l + db.rect.r) * 0.5,
+              db.rect.t + cc.dst_pin_y * (db.rect.b - db.rect.t)};
       for (const Pin& p : db.pins) {
         if (p.id == cc.dp) {
           b = PinPosition(db.rect, p);
@@ -1074,7 +1173,8 @@ LayoutResult ComputeLayeredLayout(
         const auto pit = orig_area_parent.find(cur);
         cur = (pit != orig_area_parent.end()) ? pit->second : 0;
       }
-      // Enforce max_nesting_depth levels (root at depth 0..max_nesting_depth-1).
+      // Enforce max_nesting_depth levels (root at depth
+      // 0..max_nesting_depth-1).
       if (static_cast<int>(chain.size()) > max_nesting_depth) {
         const Id keep_aid =
             chain[chain.size() - static_cast<std::size_t>(max_nesting_depth)];
@@ -1142,7 +1242,8 @@ LayoutResult ComputeLayeredLayout(
       Rect rel_area_box{};
       bool has_orig_pos = false;
       double orig_center_y = 0.0;
-      // Relative rect of every leaf descendant block inside this Area's (0,0) box.
+      // Relative rect of every leaf descendant block inside this Area's (0,0)
+      // box.
       std::unordered_map<Id, Rect> leaf_rel_rects;
       double inner_offset_x = 0.0;
       double inner_offset_y = 0.0;
@@ -1310,11 +1411,11 @@ LayoutResult ComputeLayeredLayout(
         const double aw = (sub_out.bbox_r - sub_out.bbox_l) + 2.0 * area_pad;
         const double ah = (sub_out.bbox_b - sub_out.bbox_t) + 2.0 * area_pad +
                           kAreaTitleHeight;
-        inner.rel_area_box = {0.0, 0.0, std::max(40.0, aw),
-                              std::max(40.0, ah)};
+        inner.rel_area_box = {0.0, 0.0, std::max(40.0, aw), std::max(40.0, ah)};
 
         // Keep only direct leaf-to-leaf route plans inside this Area; supernode
-        // plans were already routed to sub_out.unrouted_conn_ids in LayoutSubgraph.
+        // plans were already routed to sub_out.unrouted_conn_ids in
+        // LayoutSubgraph.
         for (ComponentRoutePlan& cplan : sub_out.comp_plans) {
           if (!cplan.edges.empty()) {
             inner.comp_plans.push_back(std::move(cplan));
@@ -1341,10 +1442,9 @@ LayoutResult ComputeLayeredLayout(
       const auto& inner = inner_layouts.at(aid);
       const std::size_t tidx = top_nodes.size();
       top_map.push_back({true, aid});
-      top_nodes.push_back(MakeAreaSubNode(aid, inner.rel_area_box.r,
-                                          inner.rel_area_box.b,
-                                          inner.has_orig_pos,
-                                          inner.orig_center_y));
+      top_nodes.push_back(
+          MakeAreaSubNode(aid, inner.rel_area_box.r, inner.rel_area_box.b,
+                          inner.has_orig_pos, inner.orig_center_y));
       for (const auto& lkv : inner.leaf_rel_rects) {
         block_to_top.emplace(lkv.first, tidx);
       }
@@ -1416,10 +1516,10 @@ LayoutResult ComputeLayeredLayout(
     // Propagate final world origins top-down across nested Areas.
     auto emit_area_tree = [&](auto& self, Id aid, Point world_origin) -> void {
       auto& inner = inner_layouts.at(aid);
-      placed_areas.emplace_back(
-          aid, Rect{world_origin.x, world_origin.y,
-                    world_origin.x + inner.rel_area_box.r,
-                    world_origin.y + inner.rel_area_box.b});
+      placed_areas.emplace_back(aid,
+                                Rect{world_origin.x, world_origin.y,
+                                     world_origin.x + inner.rel_area_box.r,
+                                     world_origin.y + inner.rel_area_box.b});
       for (std::size_t j = 0; j < inner.direct_block_ids.size(); ++j) {
         const Rect& rr = inner.direct_block_rel_rects[j];
         placed_blocks.emplace_back(
@@ -1524,9 +1624,9 @@ LayoutResult ComputeLayeredLayout(
             const Rect& br = box_by_block.at(bid);
             const BlockLayoutHint bh = get_hint(bid);
             const double top_ext =
-                bh.label_top_pad +
-                (has_self_loop[bid] ? std::max(0.0, cfg.self_loop_headroom)
-                                    : 0.0);
+                bh.label_top_pad + (has_self_loop[bid]
+                                        ? std::max(0.0, cfg.self_loop_headroom)
+                                        : 0.0);
             al = std::min(al, br.l - bh.label_left_pad);
             ar = std::max(ar, br.r + bh.label_right_pad);
             at = std::min(at, br.t - top_ext);
@@ -1612,7 +1712,8 @@ LayoutResult ComputeLayeredLayout(
     }
   }
 
-  // Push movable layout clear of locked blocks via 2-tier fixed-obstacle solver.
+  // Push movable layout clear of locked blocks via 2-tier fixed-obstacle
+  // solver.
   if (!locked_rects.empty()) {
     const Rect prev_first = placed_blocks.front().second;
     const bool tier1_ok = ResolvePartialLayoutAgainstFixedObstacles(
@@ -1680,85 +1781,15 @@ LayoutResult ComputeLayeredLayout(
                         hints, all_route_plans, non_layered_conns, cfg,
                         &result.layered_routes, &result.fallback_route_conns);
 
-  // Build post-layout quality metrics & apply optional quality regression gate.
   std::unordered_set<Id> clean_conn_set;
   clean_conn_set.reserve(clean_conns.size());
   for (const CleanConn& cc : clean_conns) {
     clean_conn_set.insert(cc.id);
   }
-  result.quality_after.overlapping_block_pairs =
-      CountOverlappingBlockPairsSweep(placed_blocks);
-  for (const auto& mkv : placed_blocks) {
-    for (const Rect& lr : locked_rects) {
-      if (mkv.second.Intersects(lr)) {
-        ++result.quality_after.overlapping_block_pairs;
-      }
-    }
-  }
-  result.quality_after.estimated_crossings = result.crossings_after;
-  for (const auto& rkv : result.layered_routes) {
-    if (!clean_conn_set.count(rkv.first)) {
-      continue;
-    }
-    const auto& pts = rkv.second;
-    if (pts.size() > 2) {
-      result.quality_after.estimated_bends += (pts.size() - 2);
-    }
-    for (std::size_t pi = 1; pi < pts.size(); ++pi) {
-      result.quality_after.total_wire_length +=
-          std::abs(pts[pi].x - pts[pi - 1].x) +
-          std::abs(pts[pi].y - pts[pi - 1].y);
-    }
-  }
-  for (Id fcid : result.fallback_route_conns) {
-    if (!clean_conn_set.count(fcid)) {
-      continue;
-    }
-    const auto cit = conns.find(fcid);
-    if (cit == conns.end()) {
-      continue;
-    }
-    const auto rit_s = final_rect_map.find(cit->second.src);
-    const auto rit_d = final_rect_map.find(cit->second.dst);
-    if (rit_s == final_rect_map.end() || rit_d == final_rect_map.end()) {
-      continue;
-    }
-    const Rect& sr = rit_s->second;
-    const Rect& dr = rit_d->second;
-    result.quality_after.estimated_bends += 2;
-    result.quality_after.total_wire_length +=
-        std::abs((sr.l + sr.r) * 0.5 - (dr.l + dr.r) * 0.5) +
-        std::abs((sr.t + sr.b) * 0.5 - (dr.t + dr.b) * 0.5);
-  }
-
-  if (cfg.enable_quality_gate &&
-      result.quality_before.overlapping_block_pairs == 0 &&
-      result.quality_after.overlapping_block_pairs == 0) {
-    auto quality_score = [has_before_crossings](const LayoutQualityMetrics& m)
-        -> double {
-      const double cross_term =
-          has_before_crossings ? static_cast<double>(m.estimated_crossings) * 200.0
-                               : 0.0;
-      return static_cast<double>(m.overlapping_block_pairs) * 10000.0 +
-             cross_term +
-             static_cast<double>(m.estimated_bends) * 30.0 +
-             m.total_wire_length * 0.1;
-    };
-    const double s_before = quality_score(result.quality_before);
-    const double s_after = quality_score(result.quality_after);
-    if (s_after >= s_before * 0.95) {
-      result.skipped_by_quality_gate = true;
-      result.block_rects.clear();
-      result.area_rects.clear();
-      result.layered_routes.clear();
-      result.fallback_route_conns.clear();
-      result.block_flipped_states.clear();
-      result.block_updated_pins.clear();
-      result.elapsed_ms = std::chrono::duration<double, std::milli>(
-                              std::chrono::steady_clock::now() - t_start)
-                              .count();
-      return result;
-    }
+  if (EvaluatePostLayoutQualityAndGate(
+          clean_conn_set, conns, placed_blocks, locked_rects, final_rect_map,
+          cfg, has_before_crossings, t_start, &result)) {
+    return result;
   }
 
   std::sort(placed_blocks.begin(), placed_blocks.end(),
