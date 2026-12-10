@@ -149,9 +149,9 @@ flowchart TD
 
 这是让母线呈现“自动伸缩 + 0 折垂直出线”的核心函数：
 
-1. **投影收集与端头识别**：遍历母线上每个已连接引脚的对端位置，将其投影到母线主轴上得到理想坐标 `t_ideal`，同时记录对端位于母线的哪一侧（`side0_slots` 为上/左侧，`side1_slots` 为下/右侧）。
+1. **投影收集与长边分配**：遍历母线上每个已连接引脚的对端位置，将其投影到母线主轴上得到理想坐标 `t_ideal`，同时记录对端位于母线的哪一侧（`side0_slots` 为上/左侧，`side1_slots` 为下/右侧）。
    - 若开启 `clamp_unaligned_face`，对侧向共线邻近节点限制偏置不超过 `spacing`，防止母线被同行远邻无限制拉长；
-   - 对同轴上下叠放且单端相连的竖向母线对，自动将对接引脚分配到上下端头（`ExitFace::kEndMin` / `kEndMax`），实现 0 折直连。
+   - 严格遵循电力单线图规范：**所有引脚仅允许挂接在母线两条长边（水平母线 `kUp/kDown`，竖向母线 `kLeft/kRight`），禁止轴向端头直插**；同轴共线邻居自动分配到引脚较少的一侧长边，并对称居中展开。
 2. **1D 最小间距约束（分可伸缩 vs 定长两种模式）**：
    - **可伸缩母线（`can_resize == true`）**：两侧分别按 `OrderedDoubleLess(t_ideal)` + 相序 `phase` + `peer_block` + `pin_id` 确定性排序，调用 `EnforceMinSpacing1D()`（内部直接复用 `Solve1DVpsc()`）对称推开间距小于 `spacing`（默认 `24.0 px`）的相邻引脚；随后按 `[min_t - end_margin, max_t + end_margin]`（且不低于 `min_busbar_span`，默认 `56.0 px`）更新母线矩形长度，保持母线厚度恒定。
    - **定长母线有界重投影（`can_resize == false`）**：在 `[inner_lo, inner_hi]` 范围内优先把单邻边直连、邻近母线侧面的本地 1 跳对齐引脚（`is_local_aligned`）锚定在原 `t_ideal` 不动，把其他跨站弹性引脚（`flex`）塞入锚点之间的可用空槽并用 `EnforceBoundedMinSpacing1D()` 推开；仅当空槽容量不足时才退回全侧有界 1D-VPSC，防止本地发电机/负荷被远端跨站线挤歪产生 Z 形微折。

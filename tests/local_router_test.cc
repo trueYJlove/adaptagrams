@@ -258,6 +258,7 @@ int main(int argc, char** argv) {
        localroute::TestElectricalTrackBParallelTwinHorizontalSpread},
       {"ElectricalIsolatedConverterSegmentedLadder",
        localroute::TestElectricalIsolatedConverterSegmentedLadder},
+      {"BusbarSldLongEdgePinsOnly", localroute::TestBusbarSldLongEdgePinsOnly},
   };
   try {
     for (const auto& t : kCases) {

@@ -4,7 +4,7 @@
 
 读完这一章，你会彻底搞明白这个仓库的测试体系是如何与 L0–L3 分层架构严丝合缝地咬合在一起的：
 
-- **5 层测试金字塔与 141 个 CTest 用例**：为什么我们把测试拆成纯 C++17 引擎（L0）、无头领域内核（L1）、无 QWidget 像素渲染与交互状态机（L2）、离屏 Qt 商业工作台（L3）以及静态红线门禁（`repo.redlines`）五层？
+- **5 层测试金字塔与 142 个 CTest 用例**：为什么我们把测试拆成纯 C++17 引擎（L0）、无头领域内核（L1）、无 QWidget 像素渲染与交互状态机（L2）、离屏 Qt 商业工作台（L3）以及静态红线门禁（`repo.redlines`）五层？
 - **26 个测试与拓扑生成源码文件的职责**：从 `tests/test_assert.h` / `tests/test_constants.h` 到 `CanvasTestDriver` 与 `CanvasTestPeer` 的“零测试钩子泄漏”设计。
 - **如何优雅地新增一个测试**：无论你改的是布线算法、排版器、渲染管线还是 UI 交互，都能立刻找到最合适的落脚点。
 - **如何看懂 `bench_large_scale` 与 `tests/run_benchmark.py`**：逐项拆解 `D_cold`、`D_drag`、`A`、`B20`、`B50`、`C`、`async_full` 与 `provincial_grid` 指标，以及如何判断一次改动有没有触发性能回退。
@@ -22,7 +22,7 @@ flowchart TB
     L2I["L2 无头交互状态机: test_canvas_interaction - 依赖 canvas_interaction + CanvasTestDriver (零 QWidget)"]
     L2V["L2 无头像素黄金测试: test_visual_golden - 依赖 canvas_render (QImage 像素级校验, 零 QWidget)"]
     L1["L1 无头领域内核: test_canvas_core - 依赖 canvas_core (纯 Qt5::Core, 零 GUI)"]
-    L0["L0 纯 C++17 引擎: test_unit (135 项分域单测) & bench_large_scale - 仅依赖 local_router (零 Qt, 毫秒级运行)"]
+    L0["L0 纯 C++17 引擎: test_unit (136 项分域单测) & bench_large_scale - 仅依赖 local_router (零 Qt, 毫秒级运行)"]
 
     L4 --> L3
     L3 --> L2I
@@ -32,7 +32,7 @@ flowchart TB
     L1 --> L0
 ```
 
-> 注：在根目录 `CMakeLists.txt` 中，`ctest` 共注册了 **141 个** 测试项：`135` 个 `local.*` + `canvas.core` + `canvas.visual_golden` + `canvas.interaction` + `qt.ui_interactions` + `qt.ui_interactions_hidpi` + `repo.redlines`。所有依赖 Qt 图形平台的 L2/L3 测试均在 `CMakeLists.txt` 中自动注入了环境变量 `QT_QPA_PLATFORM=offscreen`，无需真实显示器即可在 CI 或无头终端下稳定运行。
+> 注：在根目录 `CMakeLists.txt` 中，`ctest` 共注册了 **142 个** 测试项：`136` 个 `local.*` + `canvas.core` + `canvas.visual_golden` + `canvas.interaction` + `qt.ui_interactions` + `qt.ui_interactions_hidpi` + `repo.redlines`。所有依赖 Qt 图形平台的 L2/L3 测试均在 `CMakeLists.txt` 中自动注入了环境变量 `QT_QPA_PLATFORM=offscreen`，无需真实显示器即可在 CI 或无头终端下稳定运行。
 
 ---
 
@@ -47,7 +47,7 @@ flowchart TB
 | 共享拓扑 | `tests/topology_generator.h` | 轻量兼容转发头，仅 `#include "localroute/topology_generator.h"`，保持历史测试与基准代码引用路径不变 |
 | L0 公共底座 | `tests/test_assert.h` | 统一轻量断言宏 `CHECK(x)`，失败时抛出携带行号的 `std::runtime_error` |
 | L0 公共底座 | `tests/test_constants.h` | 集中定义 L0 测试默认常量（`localroute::test_constants`：`kDefaultRightPinId`、`kDefaultLeftPinId`、`kDefaultBlockWidth`、`kDefaultBlockHeight`、`kDefaultPairSecondBlockX`、`kDefaultOrthoTolerance`） |
-| L0 公共底座 | `tests/local_router_test_helpers.h` | 汇总引入断言与常量头，提供通用几何/排版校验工具（`MakeBlock()`、`AddPair()`、`SegmentsProperlyCross()`、`CheckRouteStrictOrthoAndNoFoldBack()`、`VerifyNoBlockOverlap()`、`VerifyDisjointRoutesAndFallback()`、`VerifyElectricalRouteGeometry()`）以及全部 135 个 `Test*()` 前置声明 |
+| L0 公共底座 | `tests/local_router_test_helpers.h` | 汇总引入断言与常量头，提供通用几何/排版校验工具（`MakeBlock()`、`AddPair()`、`SegmentsProperlyCross()`、`CheckRouteStrictOrthoAndNoFoldBack()`、`VerifyNoBlockOverlap()`、`VerifyDisjointRoutesAndFallback()`、`VerifyElectricalRouteGeometry()`）以及全部 136 个 `Test*()` 前置声明 |
 | L0 调度入口 | `tests/local_router_test.cc` | `test_unit` 的 `main()` 入口，维护 `kCases[]` 名称→函数指针映射表，支持无参跑全量或传单个测试名精准运行 |
 | L0 路由域 | `tests/local_router_routing_test.cc` | 60 项核心测试：空间网格、脏集增量重算、窄缝避障、通道分轨、焊点、手调线段、`AutoRouteConnectors`、`AsyncLocalRouter` 并发/异常恢复与防死锁压测 |
 | L0 分层排版域 | `tests/local_router_layered_test.cc` | 26 项 V3 分层自动排版测试：反馈翻转、Network Simplex、Brandes-Kopf、N/S 端口、嵌套 Area、10k 走廊速度与零 `Clone()` 异步批量提交 |
@@ -208,7 +208,7 @@ python3 tests/run_benchmark.py \
 
 ## 本章小结
 
-1. 仓库的测试体系与 L0–L3 分层架构严格对齐，由 `test_unit`（135 项）、`test_canvas_core`、`test_visual_golden`、`test_canvas_interaction`、`test_canvas_ui`（普通 + HiDPI）及 `repo.redlines` 构成 141 项 CTest 防线。
+1. 仓库的测试体系与 L0–L3 分层架构严格对齐，由 `test_unit`（136 项）、`test_canvas_core`、`test_visual_golden`、`test_canvas_interaction`、`test_canvas_ui`（普通 + HiDPI）及 `repo.redlines` 构成 142 项 CTest 防线。
 2. L2 交互测试使用无头 `CanvasTestDriver` 隔离 `QWidget`；L3 UI 测试使用友元类 `CanvasTestPeer` 隔离生产头文件，配合 `check_repo_redlines.py` 实现“零测试钩子泄漏”。
 3. `bench_large_scale` 不仅测耗时（`D_cold`/`A`/`B20`/`B50`/`C`/`provincial_grid`），更通过 `unexpected_frames` 强守“零无关线扰动”契约；结合 `tests/run_benchmark.py` 与 `bench_canvas_smoke` 可完成从纯算法到桌面渲染的闭环性能回归。
 
@@ -219,7 +219,7 @@ python3 tests/run_benchmark.py \
 在你的构建目录（例如 `build-release`）中依次执行以下命令，亲手走一遍完整验证闭环：
 
 ```bash
-# 1. 运行全量 141 项 CTest（含静态红线门禁与 HiDPI 离屏回归）
+# 1. 运行全量 142 项 CTest（含静态红线门禁与 HiDPI 离屏回归）
 ctest --test-dir out-Release --output-on-failure
 
 # 2. 单独运行一条 L0 单测，体验毫秒级反馈

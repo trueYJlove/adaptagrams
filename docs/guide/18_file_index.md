@@ -84,7 +84,7 @@
 | `src/busbar_sld_internal.h` | [第 10 章](10_busbar_sld_layout.md) | Track C 内部子模块（Mode 1/2/3 与 Stage C3）共享数据结构与函数契约声明 |
 | `src/busbar_sld_ring_grid.cc` | [第 10 章](10_busbar_sld_layout.md) | Mode 1 Tarjan BCC 主环正交网格展开、共线串联链对齐、双回线分轨与辐射子树外挂 |
 | `src/busbar_sld_substation.cc` | [第 10 章](10_busbar_sld_layout.md) | Mode 2 变电站双母线与 3/2 间隔识别、平行双轨对齐、主轨极性翻转与侧翼目标排序 |
-| `src/busbar_sld_pins.cc` | [第 10 章](10_busbar_sld_layout.md) | Stage C3 母线朝向选择、单轴尺寸伸缩、1D 最小间距滑动引脚投影与端头直连 |
+| `src/busbar_sld_pins.cc` | [第 10 章](10_busbar_sld_layout.md) | Stage C3 母线朝向选择、单轴尺寸伸缩与严格长边 1D 最小间距滑动引脚投影 |
 | `src/busbar_sld_layout.cc` | [第 10 章](10_busbar_sld_layout.md) | Track C 总调度与 Mode 3 省网多级粗化、Dig-CoLa 跨行对齐、离散列槽格点与自适应走廊 |
 
 ### 共享拓扑生成器（对应第 15 章）
@@ -244,8 +244,8 @@
 | `tests/topology_generator.h` | [第 15 章](15_testing_and_benchmarks.md) | 兼容转发头，仅 `#include "localroute/topology_generator.h"` |
 | `tests/test_assert.h` | [第 15 章](15_testing_and_benchmarks.md) | L0 单元测试统一轻量断言宏 `CHECK(x)` 定义 |
 | `tests/test_constants.h` | [第 15 章](15_testing_and_benchmarks.md) | L0 单元测试共享默认引脚 ID、模块尺寸与正交容差常量 |
-| `tests/local_router_test_helpers.h` | [第 15 章](15_testing_and_benchmarks.md) | L0 测试几何/重叠/路线校验辅助函数与全部 135 个 `Test*()` 前置声明 |
-| `tests/local_router_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | `test_unit` 主入口与 `kCases[]` 135 项分域单测调度表 |
+| `tests/local_router_test_helpers.h` | [第 15 章](15_testing_and_benchmarks.md) | L0 测试几何/重叠/路线校验辅助函数与全部 136 个 `Test*()` 前置声明 |
+| `tests/local_router_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | `test_unit` 主入口与 `kCases[]` 136 项分域单测调度表 |
 | `tests/local_router_routing_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 路由域 60 项单测：空间网格、窄缝避障、通道分轨、手调线、焊点与异步并发压测 |
 | `tests/local_router_layered_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 分层排版域 26 项单测：反馈翻转、Network Simplex、BK 对齐、嵌套 Area 与 10k 走廊速度 |
 | `tests/local_router_electrical_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 电气混合域 32 项单测：等势网、HVW-RSMT、Track A/B、8 态朝向、混合 RTL 与三相线束 |

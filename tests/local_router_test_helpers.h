@@ -393,6 +393,7 @@ void TestValidateRouteRejectsSelfIntersection();
 void TestElectricalEdgeLabelWidthSpacing();
 void TestElectricalTrackBParallelTwinHorizontalSpread();
 void TestElectricalIsolatedConverterSegmentedLadder();
+void TestBusbarSldLongEdgePinsOnly();
 
 }  // namespace localroute
 

@@ -732,16 +732,13 @@ bool LayoutSingleComponent(
       if (nit == bus_grid.end()) continue;
       const double dgx = std::abs(nit->second.gx - gc.gx);
       const double dgy = std::abs(nit->second.gy - gc.gy);
-      const bool same_row_horiz =
-          (!is_tree_spine && std::abs(gc.gy - nit->second.gy) < 0.25 &&
-           dgx > dgy);
-      const double weight = same_row_horiz ? 1.5 : 1.0;
+      const double weight = 1.0;
       if (dgx > dgy)
         wh += weight;
       else
         wv += weight;
     }
-    if (!is_tree_spine && gc.is_top_row && !gc.is_bottom_hub) {
+    if (!is_tree_spine && max_gx >= 1.5 && gc.is_top_row && !gc.is_bottom_hub) {
       if (const auto rit = bus_radial_trees.find(bid);
           rit != bus_radial_trees.end()) {
         for (std::size_t ridx : rit->second) {
@@ -898,9 +895,17 @@ bool LayoutSingleComponent(
     }
 
     double max_cross_span = 0.0;
-    const bool parallel_to_parent = (busbar_set.count(rt.root_bus) != 0) &&
-                                    (along_y == bus_vertical[rt.root_bus]);
-    double cur_dist = stub_gap + (parallel_to_parent ? 44.0 : 4.0);
+    const bool root_is_bus = (busbar_set.count(rt.root_bus) != 0);
+    const bool parallel_to_parent =
+        root_is_bus && (along_y == bus_vertical[rt.root_bus]);
+    double parent_half = 4.0;
+    if (!root_is_bus) {
+      const Rect pr = SanitizeRect(orig_blocks.at(rt.root_bus).rect);
+      parent_half = 0.5 * std::max(pr.r - pr.l, pr.b - pr.t) + 4.0;
+    } else if (parallel_to_parent) {
+      parent_half = 44.0;
+    }
+    double cur_dist = stub_gap + parent_half;
     std::unordered_map<Id, std::pair<double, double>> local_center;
 
     for (int d = 1; d <= max_d; ++d) {
@@ -1070,7 +1075,11 @@ bool LayoutSingleComponent(
     if (ga == bus_grid.end() || gb == bus_grid.end()) continue;
     if (std::abs(ga->second.gx - gb->second.gx) < 0.25 &&
         std::abs(ga->second.gy - gb->second.gy) > 0.5) {
-      const double req = chain_span_along(cs, false) + stub_gap + 56.0;
+      double extra_vert_end = 0.0;
+      if (busbar_set.count(cs.a) && bus_vertical[cs.a]) extra_vert_end += 36.0;
+      if (busbar_set.count(cs.b) && bus_vertical[cs.b]) extra_vert_end += 36.0;
+      const double req =
+          chain_span_along(cs, false) + stub_gap + 56.0 + extra_vert_end;
       if (std::min(ga->second.gy, gb->second.gy) < 0.5) {
         row_step_top_mid = std::max(row_step_top_mid, req);
       } else {
@@ -1162,6 +1171,17 @@ bool LayoutSingleComponent(
               nit != bus_center.end()) {
             pin_t.emplace_back(ie.my_pin, std::make_pair(nit->second.x - c.x,
                                                          nit->second.y - c.y));
+          } else if (const auto rtit = bus_radial_trees.find(bid);
+                     rtit != bus_radial_trees.end()) {
+            for (std::size_t ridx : rtit->second) {
+              const auto& mems = radial_trees[ridx].members;
+              if (std::find(mems.begin(), mems.end(), ie.peer) != mems.end()) {
+                pin_t.emplace_back(
+                    ie.my_pin, std::make_pair(radial_dims[ridx].ox * 100.0,
+                                              radial_dims[ridx].oy * 100.0));
+                break;
+              }
+            }
           }
         }
       }

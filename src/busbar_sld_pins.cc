@@ -276,16 +276,15 @@ void SolveBusbarResizingAndPins(
     }
   }
 
-  enum class ExitFace { kSide0, kSide1, kEndMin, kEndMax };
+  enum class ExitFace { kSide0, kSide1 };
   struct ResolvedSlot {
     PinSlot slot;
     ExitFace face = ExitFace::kSide0;
   };
   std::vector<PinSlot> side0_slots;
   std::vector<PinSlot> side1_slots;
+  std::vector<PinSlot> collinear_slots;
   std::unordered_map<Id, ResolvedSlot> resolved_by_pin;
-  bool has_end_min = false;
-  bool has_end_max = false;
 
   const double spacing =
       std::max(8.0, std::max(FiniteOr(h.busbar_pin_spacing, 24.0),
@@ -298,14 +297,10 @@ void SolveBusbarResizingAndPins(
     }
     double sum_t = 0.0;
     double sum_perp = 0.0;
-    double sum_peer_y = 0.0;
     int valid_peers = 0;
     int min_phase = -1;
     Id first_peer = 0;
     unsigned single_peer_dirs = 0;
-    double single_peer_cx = 0.0;
-    double single_peer_cy = 0.0;
-    bool single_peer_is_vert_bus = false;
     for (const IncidentEdge* ie : pe_it->second) {
       const auto rpit = final_rects.find(ie->peer);
       const auto wpit = working_blocks.find(ie->peer);
@@ -341,20 +336,7 @@ void SolveBusbarResizingAndPins(
       }
       sum_t += target_t;
       sum_perp += horz ? peer_pt.y : peer_pt.x;
-      sum_peer_y += peer_pt.y;
       single_peer_dirs = peer_dirs;
-      single_peer_cx = 0.5 * (rpit->second.l + rpit->second.r);
-      single_peer_cy = 0.5 * (rpit->second.t + rpit->second.b);
-      {
-        const auto phit = hints.find(ie->peer);
-        const bool peer_bus =
-            (phit != hints.end() &&
-             (phit->second.is_busbar ||
-              phit->second.electrical_role == ElectricalRole::kBusbar));
-        const bool peer_tall = (rpit->second.b - rpit->second.t) >
-                               (rpit->second.r - rpit->second.l) + 1.0;
-        single_peer_is_vert_bus = peer_bus && peer_tall;
-      }
       if (first_peer == 0 || ie->peer < first_peer) {
         first_peer = ie->peer;
       }
@@ -374,7 +356,6 @@ void SolveBusbarResizingAndPins(
     slot.phase = min_phase;
     slot.peer_block = first_peer;
     const double avg_perp = sum_perp / static_cast<double>(valid_peers);
-    const double avg_peer_y = sum_peer_y / static_cast<double>(valid_peers);
     const double b_perp = horz ? b_cy : b_cx;
     const unsigned pdir = PrimaryDir(single_peer_dirs);
     const bool perp_face =
@@ -383,37 +364,19 @@ void SolveBusbarResizingAndPins(
         (valid_peers == 1 && perp_face &&
          std::abs(avg_perp - b_perp) <= std::max(120.0, 2.5 * spacing));
 
-    if (!horz && valid_peers == 1) {
-      const bool aligned_perp = (std::abs(avg_perp - b_cx) <= 1e-3);
-      const bool stacked_vert_bus =
-          single_peer_is_vert_bus && (std::abs(single_peer_cx - b_cx) <= 1e-3);
-      if (aligned_perp) {
-        if (avg_peer_y < b_cy && (single_peer_dirs & kDown) && !has_end_min) {
-          has_end_min = true;
-          resolved_by_pin[p.id] = {slot, ExitFace::kEndMin};
-          continue;
-        }
-        if (avg_peer_y > b_cy && (single_peer_dirs & kUp) && !has_end_max) {
-          has_end_max = true;
-          resolved_by_pin[p.id] = {slot, ExitFace::kEndMax};
-          continue;
-        }
-      }
-      if (stacked_vert_bus) {
-        if (single_peer_cy < b_cy && !has_end_min) {
-          has_end_min = true;
-          resolved_by_pin[p.id] = {slot, ExitFace::kEndMin};
-          continue;
-        }
-        if (single_peer_cy > b_cy && !has_end_max) {
-          has_end_max = true;
-          resolved_by_pin[p.id] = {slot, ExitFace::kEndMax};
-          continue;
-        }
+    if (std::abs(avg_perp - b_perp) <= 1e-3) {
+      collinear_slots.push_back(slot);
+    } else {
+      slot.is_positive_side = (avg_perp > b_perp);
+      if (slot.is_positive_side) {
+        side1_slots.push_back(slot);
+      } else {
+        side0_slots.push_back(slot);
       }
     }
-
-    slot.is_positive_side = horz ? (avg_perp > b_cy) : (avg_perp > b_cx);
+  }
+  for (PinSlot& slot : collinear_slots) {
+    slot.is_positive_side = (side1_slots.size() < side0_slots.size());
     if (slot.is_positive_side) {
       side1_slots.push_back(slot);
     } else {
@@ -596,12 +559,25 @@ void SolveBusbarResizingAndPins(
   }
 
   if (can_resize && has_slots) {
+    const double b_axis = horz ? b_cx : b_cy;
     span_min = min_t - end_margin;
     span_max = max_t + end_margin;
-    if (span_max - span_min < min_span) {
-      const double mid = 0.5 * (span_min + span_max);
-      span_min = mid - 0.5 * min_span;
-      span_max = mid + 0.5 * min_span;
+    if (!collinear_slots.empty()) {
+      const double half = std::max(
+          0.5 * min_span, std::max(b_axis - span_min, span_max - b_axis));
+      span_min = b_axis - half;
+      span_max = b_axis + half;
+    } else if (span_max - span_min < min_span) {
+      const double c_lo = b_axis - 0.5 * min_span;
+      const double c_hi = b_axis + 0.5 * min_span;
+      if (c_lo <= span_min + 1e-6 && c_hi >= span_max - 1e-6) {
+        span_min = c_lo;
+        span_max = c_hi;
+      } else {
+        const double mid = 0.5 * (span_min + span_max);
+        span_min = mid - 0.5 * min_span;
+        span_max = mid + 0.5 * min_span;
+      }
     }
   }
   const double span = std::max(1.0, span_max - span_min);
@@ -619,18 +595,6 @@ void SolveBusbarResizingAndPins(
       continue;
     }
     const ResolvedSlot& rsl = sit->second;
-    if (rsl.face == ExitFace::kEndMin) {
-      p.x = 0.5;
-      p.y = 0.0;
-      p.dirs = kUp;
-      continue;
-    }
-    if (rsl.face == ExitFace::kEndMax) {
-      p.x = 0.5;
-      p.y = 1.0;
-      p.dirs = kDown;
-      continue;
-    }
     const double norm_t =
         std::clamp((rsl.slot.t_final - span_min) / span, 0.0, 1.0);
     if (horz) {

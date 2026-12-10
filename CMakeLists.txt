@@ -227,6 +227,7 @@ if(LOCALROUTE_BUILD_TESTS)
         ElectricalEdgeLabelWidthSpacing
         ElectricalTrackBParallelTwinHorizontalSpread
         ElectricalIsolatedConverterSegmentedLadder
+        BusbarSldLongEdgePinsOnly
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

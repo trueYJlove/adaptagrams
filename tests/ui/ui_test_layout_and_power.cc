@@ -2343,8 +2343,8 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
               "Line5_7->Bus7 must avoid extra Z bends (<= 1 bend)");
       require(routes_after.at(19).points.size() <= 3,
               "Line6_9->Bus9 must avoid extra Z bends (<= 1 bend)");
-      require(routes_after.at(22).points.size() <= 3,
-              "Bus8->Load_3 must connect directly with <= 1 bend");
+      require(routes_after.at(22).points.size() <= 5,
+              "Bus8->Load_3 must exit Bus8 long edge cleanly (<= 3 bends)");
 
       if (!capture_dir.isEmpty()) {
         ic->FitAll();

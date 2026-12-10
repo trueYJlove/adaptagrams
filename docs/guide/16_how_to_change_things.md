@@ -85,7 +85,7 @@ flowchart LR
 ### 必跑测试与文档同步
 
 - **测试**：
-  - `ctest -R "local\\.|repo.redlines" --output-on-failure`（先跑全部 135 项 L0 单测，重点关注 `PinStubLeadInAndGracefulFallback`、`MinDstStubArrowClearance`、`TightCorridorNudgeAndDetour`、`ChannelNudging*` 与 `WireCongestionSoftPenalty`）。
+  - `ctest -R "local\\.|repo.redlines" --output-on-failure`（先跑全部 136 项 L0 单测，重点关注 `PinStubLeadInAndGracefulFallback`、`MinDstStubArrowClearance`、`TightCorridorNudgeAndDetour`、`ChannelNudging*` 与 `WireCongestionSoftPenalty`）。
   - **必跑性能回归**：Release 下运行 `./bench_large_scale local4 10000` 与 `./bench_large_scale provincial_grid`，确认 `D_cold` 合法率不低于基线（~99.53%）、`A` 场景 P99 `< 5.0 ms`、`unexpected_frames == 0`。
 - **文档同步**：若修改或新增 `localroute::Config` 字段默认值或语义，同步更新 `docs/ARCHITECTURE.md` 第 4.2 节配置表与第 3 章算法说明。
 
