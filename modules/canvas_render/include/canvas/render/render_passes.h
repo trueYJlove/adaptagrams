@@ -12,9 +12,20 @@
 #include <vector>
 
 #include "canvas/core/canvas_model.h"
+#include "canvas/core/theme_config.h"
 #include "canvas/render/render_pass.h"
 
 namespace canvas::render {
+
+/// Resolves the stroke/accent color for a physical domain, returning `fallback`
+/// when `enabled` is false or `domain` is `PhysicalDomain::kNone`.
+QColor ResolveDomainColor(core::PhysicalDomain domain, bool enabled,
+                          const core::ThemeConfig& theme,
+                          const QColor& fallback);
+
+/// Overload using `theme.block_border` as the fallback color.
+QColor ResolveDomainColor(core::PhysicalDomain domain, bool enabled,
+                          const core::ThemeConfig& theme);
 
 /// Creates a proportional sans-serif canvas font with Qt::PreferNoHinting
 /// and kerning enabled for uniform glyph advance across continuous zooms.
@@ -30,7 +41,8 @@ double ComputeBlockBorderScreenWidthPx(double zoom, double base_px = 1.0);
 /// control block borders and unselected control/physical wires.
 double ComputeBlockBorderOpacityFactor(double zoom);
 
-/// Applies ComputeBlockBorderOpacityFactor(zoom) to a block border or wire color.
+/// Applies ComputeBlockBorderOpacityFactor(zoom) to a block border or wire
+/// color.
 QColor ApplyBlockBorderZoomFade(const QColor& border_color, double zoom);
 
 /// Computes smooth continuous selection outline width in screen px across all
@@ -90,9 +102,10 @@ struct HighlightedBranchPlan {
       trimmed_routes;
 };
 
-/// Shared single-truth planner for highlighted signal branch splitting, upstream
-/// parent trunk trimming on partial child selection, and reference-trunk
-/// emphasis across both live canvas and offscreen/rubber-band pipelines.
+/// Shared single-truth planner for highlighted signal branch splitting,
+/// upstream parent trunk trimming on partial child selection, and
+/// reference-trunk emphasis across both live canvas and offscreen/rubber-band
+/// pipelines.
 HighlightedBranchPlan BuildHighlightedBranchPlan(
     const std::vector<localroute::Id>& routed_hi_cids,
     const std::unordered_map<localroute::Id, localroute::Conn>& all_conns,
@@ -103,7 +116,8 @@ HighlightedBranchPlan BuildHighlightedBranchPlan(
 
 /// Computes smooth continuous screen-space scale factor for block soft drop
 /// shadows (1.0 at 100%, growing smoothly to 2.5 at 1000%, and gently
-/// tapering below 100% so shadows remain visible and proportional at all zooms).
+/// tapering below 100% so shadows remain visible and proportional at all
+/// zooms).
 double ComputeSoftShadowScale(double zoom);
 
 struct SnappedBlockFrame {

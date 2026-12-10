@@ -81,6 +81,14 @@ inline bool IsInputPinSide(PinSide side) {
   return side == PinSide::kLeft || side == PinSide::kTop;
 }
 
+inline constexpr int kLeftPinIdBase = 100;
+inline constexpr int kRightPinIdBase = 200;
+inline constexpr int kTopPinIdBase = 300;
+inline constexpr int kBottomPinIdBase = 400;
+inline constexpr int kStandardPinIdCapacity = 100;
+inline constexpr int kOverflowPinIdBase = 10000;
+inline constexpr int kOverflowPinSideStride = 1000;
+
 inline std::vector<localroute::Pin> BuildPinsForCounts(int left, int right,
                                                        int top, int bottom) {
   left = std::max(0, left);
@@ -88,27 +96,33 @@ inline std::vector<localroute::Pin> BuildPinsForCounts(int left, int right,
   top = std::max(0, top);
   bottom = std::max(0, bottom);
   auto make_pin_id = [](int side_idx, int base, int i) -> localroute::Id {
-    return i < 100 ? static_cast<localroute::Id>(base + i)
-                   : static_cast<localroute::Id>(10000 + side_idx * 1000 + i);
+    return i < kStandardPinIdCapacity
+               ? static_cast<localroute::Id>(base + i)
+               : static_cast<localroute::Id>(kOverflowPinIdBase +
+                                             side_idx * kOverflowPinSideStride +
+                                             i);
   };
   std::vector<localroute::Pin> pins;
   pins.reserve(static_cast<std::size_t>(left + right + top + bottom));
   for (int i = 0; i < left; ++i) {
     const double fraction = (2.0 * i + 1.0) / (2.0 * left);
-    pins.push_back({make_pin_id(0, 100, i), 0.0, fraction, localroute::kLeft});
+    pins.push_back(
+        {make_pin_id(0, kLeftPinIdBase, i), 0.0, fraction, localroute::kLeft});
   }
   for (int i = 0; i < right; ++i) {
     const double fraction = (2.0 * i + 1.0) / (2.0 * right);
-    pins.push_back(
-        {make_pin_id(1, 200, i), 1.0, fraction, localroute::kRight});
+    pins.push_back({make_pin_id(1, kRightPinIdBase, i), 1.0, fraction,
+                    localroute::kRight});
   }
   for (int i = 0; i < top; ++i) {
     const double fraction = (2.0 * i + 1.0) / (2.0 * top);
-    pins.push_back({make_pin_id(2, 300, i), fraction, 0.0, localroute::kUp});
+    pins.push_back(
+        {make_pin_id(2, kTopPinIdBase, i), fraction, 0.0, localroute::kUp});
   }
   for (int i = 0; i < bottom; ++i) {
     const double fraction = (2.0 * i + 1.0) / (2.0 * bottom);
-    pins.push_back({make_pin_id(3, 400, i), fraction, 1.0, localroute::kDown});
+    pins.push_back({make_pin_id(3, kBottomPinIdBase, i), fraction, 1.0,
+                    localroute::kDown});
   }
   return pins;
 }
@@ -197,10 +211,8 @@ inline void SimplifyPolyline(std::vector<localroute::Point>* pts,
     const localroute::Point& a = out.back();
     const localroute::Point& b = dedup[i];
     const localroute::Point& c = dedup[i + 1];
-    const bool col_x =
-        std::abs(a.x - b.x) <= tol && std::abs(b.x - c.x) <= tol;
-    const bool col_y =
-        std::abs(a.y - b.y) <= tol && std::abs(b.y - c.y) <= tol;
+    const bool col_x = std::abs(a.x - b.x) <= tol && std::abs(b.x - c.x) <= tol;
+    const bool col_y = std::abs(a.y - b.y) <= tol && std::abs(b.y - c.y) <= tol;
     if (col_x || col_y) {
       continue;
     }
@@ -276,10 +288,10 @@ inline double ComputeCommonPrefixLength(const std::vector<localroute::Point>& a,
   return common;
 }
 
-inline void SplitPolylineAtArcLength(const std::vector<localroute::Point>& pts,
-                                     double s_cut,
-                                     std::vector<localroute::Point>* out_prefix,
-                                     std::vector<localroute::Point>* out_suffix) {
+inline void SplitPolylineAtArcLength(
+    const std::vector<localroute::Point>& pts, double s_cut,
+    std::vector<localroute::Point>* out_prefix,
+    std::vector<localroute::Point>* out_suffix) {
   if (out_prefix) out_prefix->clear();
   if (out_suffix) out_suffix->clear();
   if (pts.size() < 2) {
@@ -288,7 +300,8 @@ inline void SplitPolylineAtArcLength(const std::vector<localroute::Point>& pts,
   auto push_unique = [](std::vector<localroute::Point>* dst,
                         const localroute::Point& p) {
     if (!dst) return;
-    if (dst->empty() || std::hypot(dst->back().x - p.x, dst->back().y - p.y) > 1e-6) {
+    if (dst->empty() ||
+        std::hypot(dst->back().x - p.x, dst->back().y - p.y) > 1e-6) {
       dst->push_back(p);
     }
   };
@@ -375,7 +388,8 @@ inline std::vector<localroute::Pin> TransformBlockPins(
   }
 
   // Default Port Rotation re-orders pins per resulting edge in canonical
-  // increasing ID order (top-to-bottom on Left/Right, left-to-right on Top/Bottom).
+  // increasing ID order (top-to-bottom on Left/Right, left-to-right on
+  // Top/Bottom).
   std::vector<std::size_t> side_indices[4];
   for (std::size_t i = 0; i < transformed.size(); ++i) {
     const PinSide side = ClassifyPinSide(transformed[i]);

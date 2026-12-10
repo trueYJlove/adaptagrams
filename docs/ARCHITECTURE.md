@@ -72,7 +72,7 @@ modules/canvas_core/               # L1 无 GUI 领域与配置内核（C++17 + 
 ├── include/canvas/core/
 │   ├── block_registry.h         # 统一语义块目录 BlockRegistry、BlockDescriptor 与 8 类数值直显元数据
 │   ├── canvas_document.h        # 多页隔离文档 CanvasDocument（PageSession、面包屑与 NavHistory）
-│   ├── canvas_geometry_core.h   # 纯 C++17 共享正交几何、端口分布/分类与 PortRotationMode 端口随转算法
+│   ├── canvas_geometry_core.h   # 纯 C++17 共享正交几何、引脚基址常量（kLeftPinIdBase / kOverflowPinIdBase 等）、端口分布/分类与 PortRotationMode 端口随转算法
 │   ├── canvas_model.h           # 领域模型 CanvasModel、BlockKind、PhysicalDomain 与视觉/层级数据结构
 │   ├── command_engine.h         # 纯 C++17 ICanvasCommand、CommandStack（限 101 步/合并/宏）与 ScopedTransaction
 │   ├── config_service.h         # 外部 JSON 热配置服务与统一 QSettings("localroute", "block_canvas") 工厂
@@ -100,13 +100,19 @@ modules/canvas_render/             # L2 无 QWidget 六层渲染引擎（Qt5::Gu
 │   ├── block_symbol_painter.h   # Scope / UnitDelay / PhysicalComponent 等纯 Qt5::Gui 矢量图元与 2x 图标生成器
 │   ├── render_cache_manager.h   # HiDPI ContentPreview 离屏 QImage LRU 缓存与帧暂存缓冲
 │   ├── render_pass.h            # IRenderPass 抽象、RenderSceneSnapshot 与 RenderPipeline
-│   ├── render_passes.h          # 6 层具体 RenderPass、CallbackRenderPass 与 FormatBlockFaceParameter
+│   ├── render_passes.h          # 6 层具体 RenderPass、CallbackRenderPass、FormatBlockFaceParameter 与统一物理域着色 ResolveDomainColor
 │   ├── tunnel_crossing_math.h   # 精确分段线性 Tunnel 交叉透明间隙数学求解器
 │   └── viewport_camera.h        # 锚点缩放、FitRect、Reset100KeepingCenter 与视口投影相机
 └── src/
-    ├── block_symbol_painter.cc  # 模块内容矢量符号与描述符预览位图渲染实现
+    ├── block_symbol_painter_internal.h # 矢量符号绘制内部共享辅助（MakeCosmeticPen / DrawCrispFaceText / DrawPhysicalComponentSymbol）
+    ├── block_symbol_painter.cc  # 控制/信号源/母线矢量符号与描述符预览位图渲染实现
+    ├── physical_symbol_painter.cc # 20 类电气/电力物理符号矢量绘制实现
     ├── render_cache_manager.cc  # DPR 感知缓存失效与 ContentPreview 离屏位图合成实现
-    ├── render_passes.cc         # Layer 0-5（Grid/Area/Signal+Tunnel/Block+Shadow LOD/Preview/Overlay）
+    ├── render_passes_internal.h # 渲染通道内部共享声明（缩放淡出 / 选区边框 / 高亮分支 / DrawBlockShapeOutline 等）
+    ├── render_passes.cc         # 渲染通道共享工具、FormatBlockFaceParameter 与单源 ResolveDomainColor 实现
+    ├── signal_crossing_pass.cc  # Layer 2 SignalAndCrossingPass 连线、Tunnel 交叉与焊点绘制
+    ├── block_annotation_pass.cc # Layer 3/4 BlockAndAnnotationPass 模块外框、阴影 LOD 与文本标注绘制
+    ├── overlay_passes.cc        # Layer 0/1/5 GridBackgroundPass / AreaPass / InteractionPreviewPass / ScreenOverlayPass 绘制
     ├── render_pipeline.cc       # 多层按序绘制与离屏 QImage::RenderToImage 入口实现
     ├── tunnel_crossing_math.cc  # 零白底净空（alpha=0）与重叠交叉斜坡截断拆分实现
     └── viewport_camera.cc       # 相机坐标变换与适配边界计算实现
