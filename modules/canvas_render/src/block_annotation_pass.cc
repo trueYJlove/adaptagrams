@@ -472,7 +472,10 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
                           4.0 * std::clamp(zoom, 0.5, 2.5);
         QRectF scr_name;
         int align = Qt::AlignCenter;
-        switch (visual->name_placement) {
+        const core::NamePlacement eff_placement =
+            core::ResolveEffectiveNamePlacement(visual->name_placement,
+                                                block.pins);
+        switch (eff_placement) {
           case core::NamePlacement::kAbove:
             scr_name = QRectF(scr_blk.center().x() - tw * 0.5,
                               scr_blk.top() - th - 2.0 * zoom, tw, th);

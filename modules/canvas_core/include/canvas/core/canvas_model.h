@@ -84,6 +84,40 @@ inline bool IsSemanticShowNameShape(BlockShape shape) {
 
 enum class NamePlacement { kAbove, kBelow, kLeft, kRight };
 
+// Resolves the effective display side for a block's name label without mutating
+// stored user preferences. When the default kBelow placement collides with a
+// downward-exiting pin (kDown), relocates to a pin-free side (preferring kAbove
+// when top is clear, then kRight, then kLeft).
+inline NamePlacement ResolveEffectiveNamePlacement(
+    NamePlacement stored, const std::vector<localroute::Pin>& pins) {
+  if (stored != NamePlacement::kBelow || pins.empty()) {
+    return stored;
+  }
+  bool has_up = false;
+  bool has_down = false;
+  bool has_left = false;
+  bool has_right = false;
+  for (const localroute::Pin& pin : pins) {
+    if ((pin.dirs & localroute::kUp) != 0) has_up = true;
+    if ((pin.dirs & localroute::kDown) != 0) has_down = true;
+    if ((pin.dirs & localroute::kLeft) != 0) has_left = true;
+    if ((pin.dirs & localroute::kRight) != 0) has_right = true;
+  }
+  if (!has_down) {
+    return stored;
+  }
+  if (!has_up) {
+    return NamePlacement::kAbove;
+  }
+  if (!has_right) {
+    return NamePlacement::kRight;
+  }
+  if (!has_left) {
+    return NamePlacement::kLeft;
+  }
+  return stored;
+}
+
 enum class SignalType {
   kScalar,
   kWide,

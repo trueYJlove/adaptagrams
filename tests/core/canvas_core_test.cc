@@ -119,14 +119,13 @@ int main(int argc, char* argv[]) {
                   reader.theme().selection == 0xFF1155CC &&
                   reader.theme().sample_time_preset == "color_blind_accessible",
               "Loaded ThemeConfig mismatch");
-      Require(!reader.interaction().edit_key_parameter_on_add &&
-                  reader.interaction().block_name_hover_delay_ms == 180 &&
-                  std::abs(reader.interaction().tunnel_half_gap_px - 4.5) <
-                      1e-9 &&
-                  !reader.interaction().crossing_vertical_under_horizontal &&
-                  std::abs(reader.interaction().minimum_block_size_px - 5.0) <
-                      1e-9,
-              "Loaded InteractionConfig mismatch");
+      Require(
+          !reader.interaction().edit_key_parameter_on_add &&
+              reader.interaction().block_name_hover_delay_ms == 180 &&
+              std::abs(reader.interaction().tunnel_half_gap_px - 4.5) < 1e-9 &&
+              !reader.interaction().crossing_vertical_under_horizontal &&
+              std::abs(reader.interaction().minimum_block_size_px - 5.0) < 1e-9,
+          "Loaded InteractionConfig mismatch");
 
       // Invalid JSON must fail safely without corrupting valid loaded state.
       const QString bad_path =
@@ -172,8 +171,7 @@ int main(int argc, char* argv[]) {
             std::this_thread::sleep_for(std::chrono::milliseconds(15));
           }
           QSaveFile sf(theme_path);
-          Require(sf.open(QIODevice::WriteOnly),
-                  "QSaveFile theme open failed");
+          Require(sf.open(QIODevice::WriteOnly), "QSaveFile theme open failed");
           sf.write(
               "{\n"
               "  \"colors\": { \"canvas_background\": \"#FFF4F6FA\", "
@@ -227,10 +225,14 @@ int main(int argc, char* argv[]) {
               "BlockRegistry::Default must contain all built-in blocks");
 
       constexpr std::array<const char*, 8> kInlineTypeIds = {
-          "builtin.sources.constant",      "builtin.strings.constant",
-          "builtin.math.gain",             "builtin.routing.goto",
-          "builtin.routing.from",          "builtin.routing.data_store_read",
-          "builtin.routing.data_store_write", "builtin.strings.scan",
+          "builtin.sources.constant",
+          "builtin.strings.constant",
+          "builtin.math.gain",
+          "builtin.routing.goto",
+          "builtin.routing.from",
+          "builtin.routing.data_store_read",
+          "builtin.routing.data_store_write",
+          "builtin.strings.scan",
       };
       for (const char* id : kInlineTypeIds) {
         const auto* d = reg.FindByTypeId(id);
@@ -251,11 +253,11 @@ int main(int argc, char* argv[]) {
       Require(sub_d && sub_d->supports_content_preview,
               "Subsystem must advertise content preview");
       const auto* res_d = reg.FindByTypeId("builtin.physical.resistor");
-      Require(res_d &&
-                  res_d->category == "Electrical" &&
+      Require(res_d && res_d->category == "Electrical" &&
                   res_d->default_domain ==
                       canvas::core::PhysicalDomain::kElectrical,
-              "Resistor must belong to Electrical with PhysicalDomain::kElectrical");
+              "Resistor must belong to Electrical with "
+              "PhysicalDomain::kElectrical");
 
       constexpr std::array<const char*, 2> kExtraSources = {
           "builtin.sources.step",
@@ -296,21 +298,21 @@ int main(int argc, char* argv[]) {
       }};
       for (const ElecExpect& ex : kElectricalBlocks) {
         const auto* ed = reg.FindByTypeId(ex.id);
-        Require(ed && ed->category == "Electrical" &&
-                    ed->kind == canvas::core::BlockKind::kPhysicalComponent &&
-                    ed->default_domain ==
-                        canvas::core::PhysicalDomain::kElectrical &&
-                    ed->default_left_pins == ex.lp &&
-                    ed->default_right_pins == ex.rp &&
-                    ed->default_top_pins == ex.tp &&
-                    ed->default_bottom_pins == ex.bp &&
-                    ed->default_physical_signal_pin_ids.size() ==
-                        ex.sig_pin_cnt,
-                "Electrical block descriptor metadata mismatch");
+        Require(
+            ed && ed->category == "Electrical" &&
+                ed->kind == canvas::core::BlockKind::kPhysicalComponent &&
+                ed->default_domain ==
+                    canvas::core::PhysicalDomain::kElectrical &&
+                ed->default_left_pins == ex.lp &&
+                ed->default_right_pins == ex.rp &&
+                ed->default_top_pins == ex.tp &&
+                ed->default_bottom_pins == ex.bp &&
+                ed->default_physical_signal_pin_ids.size() == ex.sig_pin_cnt,
+            "Electrical block descriptor metadata mismatch");
         if (ex.sig_pin_cnt > 0) {
-          Require(ed->default_physical_signal_pin_ids.front() ==
-                      ex.first_sig_pin,
-                  "Electrical hybrid control pin id mismatch");
+          Require(
+              ed->default_physical_signal_pin_ids.front() == ex.first_sig_pin,
+              "Electrical hybrid control pin id mismatch");
         }
       }
 
@@ -373,13 +375,13 @@ int main(int argc, char* argv[]) {
               "SelectSingleBlock must select block and set reference");
 
       sel.ToggleBlock(20);
-      Require(sel.selected_blocks().size() == 2 &&
-                  sel.reference_block_id() == 10,
-              "ToggleBlock add must preserve existing reference");
+      Require(
+          sel.selected_blocks().size() == 2 && sel.reference_block_id() == 10,
+          "ToggleBlock add must preserve existing reference");
       sel.ToggleBlock(10);
-      Require(sel.selected_blocks().size() == 1 &&
-                  sel.reference_block_id() == 20,
-              "ToggleBlock remove must promote remaining block to reference");
+      Require(
+          sel.selected_blocks().size() == 1 && sel.reference_block_id() == 20,
+          "ToggleBlock remove must promote remaining block to reference");
 
       sel.SelectSingleConn(50);
       Require(sel.selected_blocks().empty() && sel.reference_block_id() == 0 &&
@@ -397,10 +399,12 @@ int main(int argc, char* argv[]) {
                           [](localroute::Id) { return false; },
                           [](localroute::Id) { return false; });
       Require(sel.selected_blocks().size() == 1 && sel.IsBlockSelected(30) &&
-                  sel.reference_block_id() == 30 && sel.focused_block_id() == 30,
+                  sel.reference_block_id() == 30 &&
+                  sel.focused_block_id() == 30,
               "PruneRemovedIds must promote surviving reference block");
 
-      // Mixed selection: blocks + conns + dangling + areas + annotations can coexist.
+      // Mixed selection: blocks + conns + dangling + areas + annotations can
+      // coexist.
       sel.ToggleConn(77);
       sel.ToggleDangling(88);
       sel.ToggleAnnotation(99);
@@ -408,15 +412,17 @@ int main(int argc, char* argv[]) {
                   sel.selected_conns().count(77) == 1 &&
                   sel.selected_dangling().count(88) == 1 &&
                   sel.selected_annotations().count(99) == 1,
-              "Mixed selection toggles must not clear existing selections of other types");
+              "Mixed selection toggles must not clear existing selections of "
+              "other types");
 
       sel.SetMixedSelection({1, 2}, {10, 11}, {20}, {30}, {40}, 2);
-      Require(sel.selected_blocks().size() == 2 && sel.reference_block_id() == 2 &&
-                  sel.selected_conns().size() == 2 &&
-                  sel.selected_dangling().size() == 1 &&
-                  sel.selected_areas().size() == 1 &&
-                  sel.selected_annotations().size() == 1,
-              "SetMixedSelection must populate all five selection sets together");
+      Require(
+          sel.selected_blocks().size() == 2 && sel.reference_block_id() == 2 &&
+              sel.selected_conns().size() == 2 &&
+              sel.selected_dangling().size() == 1 &&
+              sel.selected_areas().size() == 1 &&
+              sel.selected_annotations().size() == 1,
+          "SetMixedSelection must populate all five selection sets together");
 
       sel.PruneRemovedIds([](localroute::Id id) { return id == 1; },
                           [](localroute::Id id) { return id == 10; },
@@ -424,10 +430,12 @@ int main(int argc, char* argv[]) {
                           [](localroute::Id) { return false; },
                           [](localroute::Id id) { return id == 40; });
       Require(sel.selected_blocks().size() == 1 && sel.IsBlockSelected(1) &&
-                  sel.selected_conns().size() == 1 && sel.selected_conns().count(10) == 1 &&
+                  sel.selected_conns().size() == 1 &&
+                  sel.selected_conns().count(10) == 1 &&
                   sel.selected_annotations().size() == 1 &&
                   sel.selected_annotations().count(40) == 1,
-              "5-arg PruneRemovedIds must retain surviving blocks, conns, and annotations");
+              "5-arg PruneRemovedIds must retain surviving blocks, conns, and "
+              "annotations");
     }
 
     // 8) SpatialSceneIndex upsert/move/remove/clear + pure geometry core.
@@ -451,10 +459,10 @@ int main(int argc, char* argv[]) {
       Require(idx.size() == 0, "Clear must empty SpatialSceneIndex");
 
       const auto pins = canvas::core::BuildPinsForCounts(2, 1, 0, 0);
-      Require(pins.size() == 3 &&
-                  canvas::core::IsInputPinSide(
-                      canvas::core::ClassifyPinSide(pins.front())),
-              "canvas_geometry_core pin builder & classifier failed");
+      Require(
+          pins.size() == 3 && canvas::core::IsInputPinSide(
+                                  canvas::core::ClassifyPinSide(pins.front())),
+          "canvas_geometry_core pin builder & classifier failed");
     }
 
     // 9) SnapEngine 4-tier priority & hysteresis lock.
@@ -469,13 +477,13 @@ int main(int argc, char* argv[]) {
       // Block 2 (peer): taller block (top=-8, bottom=64 -> center y = 28.0)
       // with left pin at y = 30.0 (`y = (30 - (-8))/72 = 38/72`).
       // Moving block has raw dy = +1.0 -> pin at 31.0 (1px from peer pin at
-      // 30.0 -> kPort!), center at 31.0 (3px from peer center 28.0 -> kCenter!).
+      // 30.0 -> kPort!), center at 31.0 (3px from peer center 28.0 ->
+      // kCenter!).
       localroute::Block moving{
-          1, {0.0, 0.0, 80.0, 60.0},
-          {{200, 1.0, 0.5, localroute::kRight}}};
-      localroute::Block peer{
-          2, {200.0, -8.0, 300.0, 64.0},
-          {{100, 0.0, 38.0 / 72.0, localroute::kLeft}}};
+          1, {0.0, 0.0, 80.0, 60.0}, {{200, 1.0, 0.5, localroute::kRight}}};
+      localroute::Block peer{2,
+                             {200.0, -8.0, 300.0, 64.0},
+                             {{100, 0.0, 38.0 / 72.0, localroute::kLeft}}};
       std::vector<localroute::Block> peers{peer};
 
       canvas::core::SnapState state;
@@ -485,20 +493,22 @@ int main(int argc, char* argv[]) {
                   std::abs(res1.dy - 0.0) < 1e-6 && state.y_lock.locked,
               "kPort must beat kCenter and snap pin y back to 30.0 (dy=0)");
 
-      // Pull raw_dy to +7.5 (> 6.0 acquire_tol, <= 9.0 release_tol): lock holds.
-      const auto res_hold = snapper.ComputeSnap(moving, 0.0, 7.5, peers, 1.0,
-                                                cfg, &state, {{1, 1, 200, 2, 100}});
+      // Pull raw_dy to +7.5 (> 6.0 acquire_tol, <= 9.0 release_tol): lock
+      // holds.
+      const auto res_hold = snapper.ComputeSnap(
+          moving, 0.0, 7.5, peers, 1.0, cfg, &state, {{1, 1, 200, 2, 100}});
       Require(state.y_lock.locked && std::abs(res_hold.dy - 0.0) < 1e-6,
               "Hysteresis must hold axis lock inside release band");
 
       // Pull raw_dy to +12.0 (> 9.0 release_tol): lock releases.
-      const auto res_rel = snapper.ComputeSnap(moving, 0.0, 12.0, peers, 1.0,
-                                               cfg, &state, {{1, 1, 200, 2, 100}});
+      const auto res_rel = snapper.ComputeSnap(
+          moving, 0.0, 12.0, peers, 1.0, cfg, &state, {{1, 1, 200, 2, 100}});
       Require(!state.y_lock.locked && std::abs(res_rel.dy - 12.0) < 1e-6,
               "Snap must release past hysteresis threshold");
     }
 
-    // 10) CommandStack: limit 101, MergeId coalescing, ScopedTransaction rollback.
+    // 10) CommandStack: limit 101, MergeId coalescing, ScopedTransaction
+    // rollback.
     {
       struct NudgeCmd final : public canvas::core::ICanvasCommand {
         int* value;
@@ -531,15 +541,17 @@ int main(int argc, char* argv[]) {
 
       {
         canvas::core::ScopedTransaction tx(stack, "Failed Tx");
-        stack.Push(std::make_unique<canvas::core::LambdaCommand>(
-                       "Step1", [&]() { counter -= 10; },
-                       [&]() { counter += 10; }),
-                   /*already_applied=*/false);
-        Require(counter == 15, "Applied step inside transaction must take effect");
+        stack.Push(
+            std::make_unique<canvas::core::LambdaCommand>(
+                "Step1", [&]() { counter -= 10; }, [&]() { counter += 10; }),
+            /*already_applied=*/false);
+        Require(counter == 15,
+                "Applied step inside transaction must take effect");
         tx.Rollback();
       }
       Require(counter == 5 && stack.UndoCount() == 1,
-              "Rolled-back ScopedTransaction must undo steps cleanly without pushing");
+              "Rolled-back ScopedTransaction must undo steps cleanly without "
+              "pushing");
 
       stack.Clear();
       stack.MarkClean();
@@ -591,15 +603,18 @@ int main(int argc, char* argv[]) {
       const auto phy_pins = canvas::core::TransformBlockPins(
           base_pins, /*clockwise=*/true, /*flip_horizontal=*/false,
           canvas::core::PortRotationMode::kPhysical);
-      Require(def_pins[0].id == 100 && std::abs(def_pins[0].x - 0.25) < 1e-6 &&
-                  std::abs(def_pins[1].x - 0.75) < 1e-6,
-              "Default PortRotationMode must order pins L->R by ID on Top edge");
-      Require(phy_pins[0].id == 100 && std::abs(phy_pins[0].x - 0.75) < 1e-6 &&
-                  std::abs(phy_pins[1].x - 0.25) < 1e-6,
-              "Physical PortRotationMode must preserve rigid rotated coordinates");
+      Require(
+          def_pins[0].id == 100 && std::abs(def_pins[0].x - 0.25) < 1e-6 &&
+              std::abs(def_pins[1].x - 0.75) < 1e-6,
+          "Default PortRotationMode must order pins L->R by ID on Top edge");
+      Require(
+          phy_pins[0].id == 100 && std::abs(phy_pins[0].x - 0.75) < 1e-6 &&
+              std::abs(phy_pins[1].x - 0.25) < 1e-6,
+          "Physical PortRotationMode must preserve rigid rotated coordinates");
     }
 
-    // 14) DefaultSymbolEvaluator arithmetic, workspace symbols, constants & errors.
+    // 14) DefaultSymbolEvaluator arithmetic, workspace symbols, constants &
+    // errors.
     {
       canvas::core::DefaultSymbolEvaluator eval;
       const auto r1 = eval.Evaluate("2 + 3 * 4");
@@ -682,7 +697,8 @@ int main(int argc, char* argv[]) {
               "ExpandTeXSymbols must substitute Greek and math symbols");
     }
 
-    // 16) Versioned ModelSerializer + SchemaMigrator round-trip, clamp & Viewmark dimming.
+    // 16) Versioned ModelSerializer + SchemaMigrator round-trip, clamp &
+    // Viewmark dimming.
     {
       canvas::core::SerializedProject proj;
       proj.active_page_id = 0;
@@ -737,27 +753,28 @@ int main(int argc, char* argv[]) {
               "ModelSerializer::SaveToFile failed");
 
       canvas::core::SerializedProject loaded;
-      Require(canvas::core::ModelSerializer::LoadFromFile(json_path, &loaded,
-                                                          &err),
-              "ModelSerializer::LoadFromFile failed");
-      Require(loaded.schema_version == 1 && loaded.pages.size() == 1 &&
-                  loaded.pages[0].blocks[0].rect.r -
-                          loaded.pages[0].blocks[0].rect.l >=
-                      5.0 &&
-                  loaded.pages[0].routes[0].second.user_modified &&
-                  loaded.pages[0].model.annotations().size() == 1 &&
-                  loaded.pages[0].model.annotations()[0].connectors.size() == 1 &&
-                  loaded.model_viewmarks.size() == 2 &&
-                  !loaded.model_viewmarks[0].dimmed &&
-                  loaded.model_viewmarks[1].dimmed,
-              "ModelSerializer round-trip, 5x5 clamp or Viewmark dimming failed");
+      Require(
+          canvas::core::ModelSerializer::LoadFromFile(json_path, &loaded, &err),
+          "ModelSerializer::LoadFromFile failed");
+      Require(
+          loaded.schema_version == 1 && loaded.pages.size() == 1 &&
+              loaded.pages[0].blocks[0].rect.r -
+                      loaded.pages[0].blocks[0].rect.l >=
+                  5.0 &&
+              loaded.pages[0].routes[0].second.user_modified &&
+              loaded.pages[0].model.annotations().size() == 1 &&
+              loaded.pages[0].model.annotations()[0].connectors.size() == 1 &&
+              loaded.model_viewmarks.size() == 2 &&
+              !loaded.model_viewmarks[0].dimmed &&
+              loaded.model_viewmarks[1].dimmed,
+          "ModelSerializer round-trip, 5x5 clamp or Viewmark dimming failed");
 
       canvas::core::SerializedProject bad;
       Require(!canvas::core::ModelSerializer::DeserializeFromBytes(
                   "{\"schema_version\": 99, \"pages\": []}", &bad, &err),
               "SchemaMigrator must reject future schema versions");
-      Require(!canvas::core::ModelSerializer::DeserializeFromBytes(
-                  "{broken", &bad, &err),
+      Require(!canvas::core::ModelSerializer::DeserializeFromBytes("{broken",
+                                                                   &bad, &err),
               "ModelSerializer must reject corrupt JSON");
     }
 
@@ -766,10 +783,20 @@ int main(int argc, char* argv[]) {
     {
       using PVS = canvas::core::PortValueState;
       const std::array<PVS, 14> all_states = {{
-          PVS::kNoData, PVS::kGround, PVS::kAction, PVS::kFunctionCall,
-          PVS::kNotADataSignal, PVS::kMatrix, PVS::kEllipsis,
-          PVS::kClickToAddSignals, PVS::kEmpty, PVS::kInaccessible,
-          PVS::kNotUsed, PVS::kRemoved, PVS::kOptimized, PVS::kUnavailable,
+          PVS::kNoData,
+          PVS::kGround,
+          PVS::kAction,
+          PVS::kFunctionCall,
+          PVS::kNotADataSignal,
+          PVS::kMatrix,
+          PVS::kEllipsis,
+          PVS::kClickToAddSignals,
+          PVS::kEmpty,
+          PVS::kInaccessible,
+          PVS::kNotUsed,
+          PVS::kRemoved,
+          PVS::kOptimized,
+          PVS::kUnavailable,
       }};
       for (PVS st : all_states) {
         const std::string txt =
@@ -782,12 +809,12 @@ int main(int argc, char* argv[]) {
         }
       }
       Require(canvas::core::PortValueStateDisplayText(PVS::kAction, "") ==
-                  "action" &&
-              canvas::core::PortValueStateDisplayText(
-                  PVS::kClickToAddSignals, "") == "click to add signals" &&
-              canvas::core::PortValueStateIsMuted(PVS::kInaccessible) &&
-              canvas::core::PortValueStateIsMuted(PVS::kOptimized) &&
-              !canvas::core::PortValueStateIsMuted(PVS::kAction),
+                      "action" &&
+                  canvas::core::PortValueStateDisplayText(
+                      PVS::kClickToAddSignals, "") == "click to add signals" &&
+                  canvas::core::PortValueStateIsMuted(PVS::kInaccessible) &&
+                  canvas::core::PortValueStateIsMuted(PVS::kOptimized) &&
+                  !canvas::core::PortValueStateIsMuted(PVS::kAction),
               "14-state PortValueStateDisplayText / IsMuted mismatch");
 
       const auto classic =
@@ -799,8 +826,19 @@ int main(int argc, char* argv[]) {
                   classic.triggered != cb.triggered,
               "Color-blind accessible preset must override sample time slots");
       const std::array<const char*, 13> codes = {{
-          "Cont", "FiM", "D1", "D2", "D3", "D4", "D5", "A1", "IE", "Inf", "M1",
-          "U1", "Trig",
+          "Cont",
+          "FiM",
+          "D1",
+          "D2",
+          "D3",
+          "D4",
+          "D5",
+          "A1",
+          "IE",
+          "Inf",
+          "M1",
+          "U1",
+          "Trig",
       }};
       for (const char* code : codes) {
         Require(canvas::core::ResolveSampleTimeColor(code, cb) != 0,
@@ -831,60 +869,63 @@ int main(int argc, char* argv[]) {
       Require(svc.SaveInteractionFile(ic_path),
               "SaveInteractionFile for Stage 4 failed");
       canvas::core::ConfigService svc2;
-      Require(svc2.LoadFromDirectory(cfg_dir.path()) &&
-                  svc2.interaction().minimap_mode ==
-                      canvas::core::MinimapMode::kAlways &&
-                  svc2.interaction().minimap_wire_limit == 1234 &&
-                  svc2.interaction().port_value_refresh_interval_ms == 750 &&
-                  svc2.interaction().auto_layout_max_undo_snapshots == 5 &&
-                  svc2.interaction().auto_layout.base_col_gap == 72.0 &&
-                  svc2.interaction().auto_layout.row_gap == 40.0 &&
-                  svc2.interaction().auto_layout.max_crossing_sweeps == 8 &&
-                  !svc2.interaction().auto_layout.pull_sources_right &&
-                  svc2.interaction().auto_layout.align_sinks_right &&
-                  svc2.interaction().auto_layout.corridor_end_clearance ==
-                      18.0 &&
-                  svc2.interaction().auto_layout.global_net_fanout_threshold ==
-                      24 &&
-                  !svc2.interaction().auto_layout.enable_shared_net_dummies &&
-                  !svc2.interaction()
-                       .auto_layout.enable_layered_channel_routing &&
-                  std::abs(svc2.interaction()
-                               .auto_layout.target_component_aspect_ratio -
-                           2.25) < 1e-6,
-              "minimap_mode, minimap_wire_limit, port_value_refresh_interval_ms "
-              "and auto_layout must round-trip through JSON");
+      Require(
+          svc2.LoadFromDirectory(cfg_dir.path()) &&
+              svc2.interaction().minimap_mode ==
+                  canvas::core::MinimapMode::kAlways &&
+              svc2.interaction().minimap_wire_limit == 1234 &&
+              svc2.interaction().port_value_refresh_interval_ms == 750 &&
+              svc2.interaction().auto_layout_max_undo_snapshots == 5 &&
+              svc2.interaction().auto_layout.base_col_gap == 72.0 &&
+              svc2.interaction().auto_layout.row_gap == 40.0 &&
+              svc2.interaction().auto_layout.max_crossing_sweeps == 8 &&
+              !svc2.interaction().auto_layout.pull_sources_right &&
+              svc2.interaction().auto_layout.align_sinks_right &&
+              svc2.interaction().auto_layout.corridor_end_clearance == 18.0 &&
+              svc2.interaction().auto_layout.global_net_fanout_threshold ==
+                  24 &&
+              !svc2.interaction().auto_layout.enable_shared_net_dummies &&
+              !svc2.interaction().auto_layout.enable_layered_channel_routing &&
+              std::abs(
+                  svc2.interaction().auto_layout.target_component_aspect_ratio -
+                  2.25) < 1e-6,
+          "minimap_mode, minimap_wire_limit, port_value_refresh_interval_ms "
+          "and auto_layout must round-trip through JSON");
 
-      // Invalid negative auto_layout values, base_col_gap > default max_col_gap,
-      // and minimap_height_px < 60.0 must be safely clamped/rejected.
+      // Invalid negative auto_layout values, base_col_gap > default
+      // max_col_gap, and minimap_height_px < 60.0 must be safely
+      // clamped/rejected.
       {
         QFile bad(ic_path);
-        Require(bad.open(QIODevice::WriteOnly), "Open bad InteractionConfig failed");
+        Require(bad.open(QIODevice::WriteOnly),
+                "Open bad InteractionConfig failed");
         bad.write(
             "{\"minimap_height_px\":35.0,"
             "\"auto_layout\":{\"base_col_gap\":420.0,\"row_gap\":-10.0,"
             "\"max_crossing_sweeps\":0,\"max_total_nodes_budget\":10}}");
         bad.close();
         canvas::core::ConfigService svc_bad;
-        Require(svc_bad.LoadFromDirectory(cfg_dir.path()) &&
-                    svc_bad.interaction().minimap_height_px >= 60.0 &&
-                    svc_bad.interaction().auto_layout.base_col_gap >= 420.0 &&
-                    svc_bad.interaction().auto_layout.max_col_gap >=
-                        svc_bad.interaction().auto_layout.base_col_gap &&
-                    svc_bad.interaction().auto_layout.row_gap >= 4.0 &&
-                    svc_bad.interaction().auto_layout.max_crossing_sweeps >= 1 &&
-                    svc_bad.interaction().auto_layout.max_total_nodes_budget >=
-                        64,
-                "Invalid auto_layout and minimap config values must clamp cleanly");
+        Require(
+            svc_bad.LoadFromDirectory(cfg_dir.path()) &&
+                svc_bad.interaction().minimap_height_px >= 60.0 &&
+                svc_bad.interaction().auto_layout.base_col_gap >= 420.0 &&
+                svc_bad.interaction().auto_layout.max_col_gap >=
+                    svc_bad.interaction().auto_layout.base_col_gap &&
+                svc_bad.interaction().auto_layout.row_gap >= 4.0 &&
+                svc_bad.interaction().auto_layout.max_crossing_sweeps >= 1 &&
+                svc_bad.interaction().auto_layout.max_total_nodes_budget >= 64,
+            "Invalid auto_layout and minimap config values must clamp cleanly");
       }
 
       canvas::core::SerializedProject s4_proj;
       canvas::core::SerializedPage pg;
       pg.page_id = 0;
-      localroute::Block pb{1, {0.0, 0.0, 80.0, 50.0}, {
-                                  {100, 0.0, 0.5, localroute::kLeft},
-                                  {200, 1.0, 0.5, localroute::kRight},
-                              }};
+      localroute::Block pb{1,
+                           {0.0, 0.0, 80.0, 50.0},
+                           {
+                               {100, 0.0, 0.5, localroute::kLeft},
+                               {200, 1.0, 0.5, localroute::kRight},
+                           }};
       pg.blocks.push_back(pb);
       auto& pvis = pg.model.EnsureBlock(1, "MultiDom");
       pvis.domain = canvas::core::PhysicalDomain::kElectrical;
@@ -909,13 +950,14 @@ int main(int argc, char* argv[]) {
       Require(l_blk &&
                   l_blk->secondary_domain ==
                       canvas::core::PhysicalDomain::kMechanical &&
-                  l_blk->physical_signal_pins.at(200) &&
-                  l_sig && l_sig->show_only_selected_leaves &&
+                  l_blk->physical_signal_pins.at(200) && l_sig &&
+                  l_sig->show_only_selected_leaves &&
                   l_sig->selected_bus_leaves.count("vel") == 1,
               "Stage 4 ModelSerializer fields failed round-trip");
     }
 
-    // 16) Phase S0: Electrical / Power Grid catalog, Busbar model & JSON round-trip.
+    // 16) Phase S0: Electrical / Power Grid catalog, Busbar model & JSON
+    // round-trip.
     {
       const auto& reg = canvas::core::BlockRegistry::Default();
       struct PowerGridExpect {
@@ -991,7 +1033,8 @@ int main(int argc, char* argv[]) {
       Require(l_bus && l_bus->kind == canvas::core::BlockKind::kBusbar &&
                   l_bus->shape == canvas::core::BlockShape::kBusbar &&
                   std::abs(l_bus->voltage_level_kv - 220.0) < 1e-6 &&
-                  l_bus->substation_group_id == 42 && !l_bus->busbar_auto_resize,
+                  l_bus->substation_group_id == 42 &&
+                  !l_bus->busbar_auto_resize,
               "Phase S0 busbar fields failed JSON round-trip");
       const auto& lb_rect = s0_loaded.pages[0].blocks[0].rect;
       Require(std::abs((lb_rect.r - lb_rect.l) - 120.0) < 1e-6 &&
@@ -1002,9 +1045,12 @@ int main(int argc, char* argv[]) {
       const QByteArray invalid_s0_json =
           "{\"schema_version\":1,\"pages\":[{\"page_id\":0,\"name\":\"M\","
           "\"blocks\":[{\"id\":11,\"rect\":{\"l\":0,\"t\":0,\"r\":120,\"b\":6},"
-          "\"pins\":[],\"visual\":{\"name\":\"BadBus\",\"kind\":15,\"shape\":11,"
-          "\"voltage_level_kv\":-110.0,\"substation_group_id\":9007199254740992.0}}],"
-          "\"conns\":[],\"routes\":[],\"annotations\":[],\"dangling_signals\":[]}]}";
+          "\"pins\":[],\"visual\":{\"name\":\"BadBus\",\"kind\":15,\"shape\":"
+          "11,"
+          "\"voltage_level_kv\":-110.0,\"substation_group_id\":"
+          "9007199254740992.0}}],"
+          "\"conns\":[],\"routes\":[],\"annotations\":[],\"dangling_signals\":["
+          "]}]}";
       canvas::core::SerializedProject invalid_loaded;
       Require(canvas::core::ModelSerializer::DeserializeFromBytes(
                   invalid_s0_json, &invalid_loaded, &err),
@@ -1012,14 +1058,17 @@ int main(int argc, char* argv[]) {
       const auto* l_bad = invalid_loaded.pages[0].model.FindBlock(11);
       Require(l_bad && l_bad->voltage_level_kv == 0.0 &&
                   l_bad->substation_group_id == 0,
-              "Negative kV and out-of-range substation_group_id must fallback to 0");
+              "Negative kV and out-of-range substation_group_id must fallback "
+              "to 0");
 
       // Legacy JSON without Phase S0 keys must load with safe defaults.
       const QByteArray legacy_json =
           "{\"schema_version\":1,\"pages\":[{\"page_id\":0,\"name\":\"M\","
           "\"blocks\":[{\"id\":9,\"rect\":{\"l\":0,\"t\":0,\"r\":60,\"b\":40},"
-          "\"pins\":[],\"visual\":{\"name\":\"Legacy\",\"kind\":0,\"shape\":0}}],"
-          "\"conns\":[],\"routes\":[],\"annotations\":[],\"dangling_signals\":[]}]}";
+          "\"pins\":[],\"visual\":{\"name\":\"Legacy\",\"kind\":0,\"shape\":0}}"
+          "],"
+          "\"conns\":[],\"routes\":[],\"annotations\":[],\"dangling_signals\":["
+          "]}]}";
       canvas::core::SerializedProject legacy_loaded;
       Require(canvas::core::ModelSerializer::DeserializeFromBytes(
                   legacy_json, &legacy_loaded, &err),
@@ -1043,17 +1092,17 @@ int main(int argc, char* argv[]) {
       Require(s0_svc.SaveInteractionFile(s0_ic_path),
               "SaveInteractionFile for Phase S0 failed");
       canvas::core::ConfigService s0_svc2;
-      Require(s0_svc2.LoadFromDirectory(s0_cfg_dir.path()) &&
-                  !s0_svc2.interaction().auto_layout.enable_busbar_sld_layout &&
-                  s0_svc2.interaction().auto_layout.sld_exact_grid_max_buses ==
-                      64 &&
-                  std::abs(s0_svc2.interaction()
-                               .auto_layout.sld_busbar_end_margin -
-                           20.0) < 1e-6 &&
-                  std::abs(s0_svc2.interaction()
-                               .auto_layout.sld_busbar_pin_spacing -
-                           28.0) < 1e-6,
-              "Phase S0 LayoutConfig fields must round-trip through JSON");
+      Require(
+          s0_svc2.LoadFromDirectory(s0_cfg_dir.path()) &&
+              !s0_svc2.interaction().auto_layout.enable_busbar_sld_layout &&
+              s0_svc2.interaction().auto_layout.sld_exact_grid_max_buses ==
+                  64 &&
+              std::abs(s0_svc2.interaction().auto_layout.sld_busbar_end_margin -
+                       20.0) < 1e-6 &&
+              std::abs(
+                  s0_svc2.interaction().auto_layout.sld_busbar_pin_spacing -
+                  28.0) < 1e-6,
+          "Phase S0 LayoutConfig fields must round-trip through JSON");
     }
 
     // 10) UI Batch 2 core model & serializer invariants.
@@ -1061,19 +1110,24 @@ int main(int argc, char* argv[]) {
       canvas::core::CanvasModel b2_model;
       Require(!b2_model.show_signal_dimensions() &&
                   b2_model.hide_automatic_block_names(),
-              "Batch 2 CanvasModel defaults must be dimensions off and hide auto names on");
+              "Batch 2 CanvasModel defaults must be dimensions off and hide "
+              "auto names on");
       auto& auto_blk = b2_model.EnsureBlock(1, "Gain");
       auto_blk.generated_name = true;
       Require(!b2_model.BlockShouldShowName(1, false, false),
-              "Generated block name must stay hidden when hide_automatic_block_names=true");
+              "Generated block name must stay hidden when "
+              "hide_automatic_block_names=true");
       b2_model.set_hide_automatic_block_names(false);
       Require(b2_model.BlockShouldShowName(1, false, false),
-              "Generated block name must display when hide_automatic_block_names=false");
+              "Generated block name must display when "
+              "hide_automatic_block_names=false");
       auto_blk.force_hide_name = true;
       Require(!b2_model.BlockShouldShowName(1, false, true),
-              "force_hide_name must still hide selected name even when hide_automatic_block_names=false");
+              "force_hide_name must still hide selected name even when "
+              "hide_automatic_block_names=false");
       Require(b2_model.BlockShouldShowName(1, true, false),
-              "Hover must still override force_hide_name when hide_automatic_block_names=false");
+              "Hover must still override force_hide_name when "
+              "hide_automatic_block_names=false");
 
       canvas::core::SerializedProject b2_proj;
       canvas::core::SerializedPage pg;
@@ -1102,48 +1156,63 @@ int main(int argc, char* argv[]) {
                   !loaded_m.hide_automatic_block_names() &&
                   loaded_m.FindSignal(10) &&
                   loaded_m.FindSignal(10)->signal_dimension == 3,
-              "Batch 2 model overlay flags and signal_dimension must round-trip cleanly");
+              "Batch 2 model overlay flags and signal_dimension must "
+              "round-trip cleanly");
 
       const QByteArray old_json =
           "{\"schema_version\":1,\"pages\":[{\"page_id\":0,\"name\":\"M\","
-          "\"blocks\":[{\"id\":1,\"rect\":{\"l\":0,\"t\":0,\"r\":60,\"b\":40},\"pins\":[]},"
-          "{\"id\":2,\"rect\":{\"l\":120,\"t\":0,\"r\":180,\"b\":40},\"pins\":[]}],"
-          "\"conns\":[{\"id\":10,\"src\":1,\"sp\":200,\"dst\":2,\"dp\":100,\"visual\":{\"name\":\"s\"}}],"
+          "\"blocks\":[{\"id\":1,\"rect\":{\"l\":0,\"t\":0,\"r\":60,\"b\":40},"
+          "\"pins\":[]},"
+          "{\"id\":2,\"rect\":{\"l\":120,\"t\":0,\"r\":180,\"b\":40},\"pins\":["
+          "]}],"
+          "\"conns\":[{\"id\":10,\"src\":1,\"sp\":200,\"dst\":2,\"dp\":100,"
+          "\"visual\":{\"name\":\"s\"}}],"
           "\"routes\":[],\"annotations\":[],\"dangling_signals\":[]}]}";
       canvas::core::SerializedProject old_loaded;
-      Require(canvas::core::ModelSerializer::DeserializeFromBytes(
-                  old_json, &old_loaded, &b2_err) &&
-                  !old_loaded.pages[0].model.show_signal_dimensions() &&
-                  old_loaded.pages[0].model.hide_automatic_block_names() &&
-                  old_loaded.pages[0].model.FindSignal(10) &&
-                  old_loaded.pages[0].model.FindSignal(10)->signal_dimension == 1,
-              "Legacy JSON without Batch 2 keys must load with safe defaults");
+      Require(
+          canvas::core::ModelSerializer::DeserializeFromBytes(
+              old_json, &old_loaded, &b2_err) &&
+              !old_loaded.pages[0].model.show_signal_dimensions() &&
+              old_loaded.pages[0].model.hide_automatic_block_names() &&
+              old_loaded.pages[0].model.FindSignal(10) &&
+              old_loaded.pages[0].model.FindSignal(10)->signal_dimension == 1,
+          "Legacy JSON without Batch 2 keys must load with safe defaults");
 
       const QByteArray bad_dim_json =
           "{\"schema_version\":1,\"pages\":[{\"page_id\":0,\"name\":\"M\","
-          "\"blocks\":[{\"id\":1,\"rect\":{\"l\":0,\"t\":0,\"r\":60,\"b\":40},\"pins\":[]},"
-          "{\"id\":2,\"rect\":{\"l\":120,\"t\":0,\"r\":180,\"b\":40},\"pins\":[]}],"
-          "\"conns\":[{\"id\":10,\"src\":1,\"sp\":200,\"dst\":2,\"dp\":100,\"visual\":{\"signal_dimension\":0}},"
-          "{\"id\":11,\"src\":1,\"sp\":200,\"dst\":2,\"dp\":101,\"visual\":{\"signal_dimension\":-3}}],"
+          "\"blocks\":[{\"id\":1,\"rect\":{\"l\":0,\"t\":0,\"r\":60,\"b\":40},"
+          "\"pins\":[]},"
+          "{\"id\":2,\"rect\":{\"l\":120,\"t\":0,\"r\":180,\"b\":40},\"pins\":["
+          "]}],"
+          "\"conns\":[{\"id\":10,\"src\":1,\"sp\":200,\"dst\":2,\"dp\":100,"
+          "\"visual\":{\"signal_dimension\":0}},"
+          "{\"id\":11,\"src\":1,\"sp\":200,\"dst\":2,\"dp\":101,\"visual\":{"
+          "\"signal_dimension\":-3}}],"
           "\"routes\":[],\"annotations\":[],\"dangling_signals\":[]}]}";
       canvas::core::SerializedProject bad_dim_loaded;
-      Require(canvas::core::ModelSerializer::DeserializeFromBytes(
-                  bad_dim_json, &bad_dim_loaded, &b2_err) &&
-                  bad_dim_loaded.pages[0].model.FindSignal(10) &&
-                  bad_dim_loaded.pages[0].model.FindSignal(10)->signal_dimension == 1 &&
-                  bad_dim_loaded.pages[0].model.FindSignal(11) &&
-                  bad_dim_loaded.pages[0].model.FindSignal(11)->signal_dimension == 1,
-              "Non-positive signal_dimension (0 or -3) in JSON must clamp to 1");
+      Require(
+          canvas::core::ModelSerializer::DeserializeFromBytes(
+              bad_dim_json, &bad_dim_loaded, &b2_err) &&
+              bad_dim_loaded.pages[0].model.FindSignal(10) &&
+              bad_dim_loaded.pages[0].model.FindSignal(10)->signal_dimension ==
+                  1 &&
+              bad_dim_loaded.pages[0].model.FindSignal(11) &&
+              bad_dim_loaded.pages[0].model.FindSignal(11)->signal_dimension ==
+                  1,
+          "Non-positive signal_dimension (0 or -3) in JSON must clamp to 1");
     }
 
-    // Batch 4: destination/pin stub & corridor_end_clearance defaults & JSON round-trip.
+    // Batch 4: destination/pin stub & corridor_end_clearance defaults & JSON
+    // round-trip.
     {
       const canvas::core::InteractionConfig defaults;
-      Require(std::abs(defaults.minimum_destination_stub_world_px - 16.0) < 1e-9 &&
-                  std::abs(defaults.preferred_pin_stub_world_px - 20.0) < 1e-9 &&
-                  std::abs(defaults.auto_layout.corridor_end_clearance - 16.0) <
-                      1e-9,
-              "Batch 4: InteractionConfig stub and corridor defaults must be 16/20/16");
+      Require(
+          std::abs(defaults.minimum_destination_stub_world_px - 16.0) < 1e-9 &&
+              std::abs(defaults.preferred_pin_stub_world_px - 20.0) < 1e-9 &&
+              std::abs(defaults.auto_layout.corridor_end_clearance - 16.0) <
+                  1e-9,
+          "Batch 4: InteractionConfig stub and corridor defaults must be "
+          "16/20/16");
 
       QTemporaryDir cfg_dir;
       Require(cfg_dir.isValid(), "Batch 4 ConfigService dir failed");
@@ -1153,14 +1222,15 @@ int main(int argc, char* argv[]) {
       Require(svc.SaveInteractionFile(ic_path),
               "Batch 4 SaveInteractionFile failed");
       canvas::core::ConfigService svc2;
-      Require(svc2.LoadFromDirectory(cfg_dir.path()) &&
-                  std::abs(svc2.interaction().minimum_destination_stub_world_px -
-                           16.0) < 1e-9 &&
-                  std::abs(svc2.interaction().preferred_pin_stub_world_px -
-                           20.0) < 1e-9 &&
-                  std::abs(svc2.interaction().auto_layout.corridor_end_clearance -
-                           16.0) < 1e-9,
-              "Batch 4: stub and corridor defaults must round-trip cleanly");
+      Require(
+          svc2.LoadFromDirectory(cfg_dir.path()) &&
+              std::abs(svc2.interaction().minimum_destination_stub_world_px -
+                       16.0) < 1e-9 &&
+              std::abs(svc2.interaction().preferred_pin_stub_world_px - 20.0) <
+                  1e-9 &&
+              std::abs(svc2.interaction().auto_layout.corridor_end_clearance -
+                       16.0) < 1e-9,
+          "Batch 4: stub and corridor defaults must round-trip cleanly");
     }
 
     // Phase-0 P0 regression checks (P0-06 / P0-07 / P0-08).
@@ -1170,8 +1240,9 @@ int main(int argc, char* argv[]) {
       const std::string deep_parens =
           std::string(500, '(') + "1" + std::string(500, ')');
       const auto res_parens = eval.Evaluate(deep_parens);
-      Require(!res_parens.ok && !res_parens.error.empty(),
-              "P0-06: deep nested parentheses must fail without stack overflow");
+      Require(
+          !res_parens.ok && !res_parens.error.empty(),
+          "P0-06: deep nested parentheses must fail without stack overflow");
 
       const std::string deep_unary = std::string(500, '-') + "1";
       const auto res_unary = eval.Evaluate(deep_unary);
@@ -1182,7 +1253,8 @@ int main(int argc, char* argv[]) {
       Require(res_ok.ok && std::abs(res_ok.numeric_value - 20.0) < 1e-9,
               "P0-06: normal expression evaluation must still succeed");
 
-      // P0-07: ModelSerializer must reject negative/overflow IDs and clamp bad enums.
+      // P0-07: ModelSerializer must reject negative/overflow IDs and clamp bad
+      // enums.
       canvas::core::SerializedProject tmp_proj;
       std::string err;
       const QByteArray neg_page_json =
@@ -1193,17 +1265,22 @@ int main(int argc, char* argv[]) {
 
       const QByteArray neg_blk_json =
           "{\"schema_version\":1,\"pages\":[{\"page_id\":0,\"name\":\"M\","
-          "\"blocks\":[{\"id\":-5,\"rect\":{\"l\":0,\"t\":0,\"r\":60,\"b\":40},\"pins\":[]}],"
-          "\"conns\":[],\"routes\":[],\"annotations\":[],\"dangling_signals\":[]}]}";
+          "\"blocks\":[{\"id\":-5,\"rect\":{\"l\":0,\"t\":0,\"r\":60,\"b\":40},"
+          "\"pins\":[]}],"
+          "\"conns\":[],\"routes\":[],\"annotations\":[],\"dangling_signals\":["
+          "]}]}";
       Require(!canvas::core::ModelSerializer::DeserializeFromBytes(
                   neg_blk_json, &tmp_proj, &err),
               "P0-07: negative block id must be rejected");
 
       const QByteArray overflow_conn_json =
           "{\"schema_version\":1,\"pages\":[{\"page_id\":0,\"name\":\"M\","
-          "\"blocks\":[{\"id\":1,\"rect\":{\"l\":0,\"t\":0,\"r\":60,\"b\":40},\"pins\":[]},"
-          "{\"id\":2,\"rect\":{\"l\":120,\"t\":0,\"r\":180,\"b\":40},\"pins\":[]}],"
-          "\"conns\":[{\"id\":4294967296,\"src\":1,\"sp\":200,\"dst\":2,\"dp\":100}],"
+          "\"blocks\":[{\"id\":1,\"rect\":{\"l\":0,\"t\":0,\"r\":60,\"b\":40},"
+          "\"pins\":[]},"
+          "{\"id\":2,\"rect\":{\"l\":120,\"t\":0,\"r\":180,\"b\":40},\"pins\":["
+          "]}],"
+          "\"conns\":[{\"id\":4294967296,\"src\":1,\"sp\":200,\"dst\":2,\"dp\":"
+          "100}],"
           "\"routes\":[],\"annotations\":[],\"dangling_signals\":[]}]}";
       Require(!canvas::core::ModelSerializer::DeserializeFromBytes(
                   overflow_conn_json, &tmp_proj, &err),
@@ -1211,22 +1288,24 @@ int main(int argc, char* argv[]) {
 
       const QByteArray bad_enum_json =
           "{\"schema_version\":1,\"pages\":[{\"page_id\":0,\"name\":\"M\","
-          "\"blocks\":[{\"id\":1,\"rect\":{\"l\":0,\"t\":0,\"r\":60,\"b\":40},\"pins\":[],"
+          "\"blocks\":[{\"id\":1,\"rect\":{\"l\":0,\"t\":0,\"r\":60,\"b\":40},"
+          "\"pins\":[],"
           "\"visual\":{\"kind\":999,\"shape\":-5,\"domain\":999}}],"
-          "\"conns\":[],\"routes\":[],\"annotations\":[],\"dangling_signals\":[]}]}";
+          "\"conns\":[],\"routes\":[],\"annotations\":[],\"dangling_signals\":["
+          "]}]}";
       canvas::core::SerializedProject enum_proj;
       Require(canvas::core::ModelSerializer::DeserializeFromBytes(
                   bad_enum_json, &enum_proj, &err) &&
                   enum_proj.pages.size() == 1,
               "P0-07: out-of-range block enums must fallback safely");
       const auto* enum_blk = enum_proj.pages[0].model.FindBlock(1);
-      Require(enum_blk &&
-                  enum_blk->kind == canvas::core::BlockKind::kGeneric &&
+      Require(enum_blk && enum_blk->kind == canvas::core::BlockKind::kGeneric &&
                   enum_blk->shape == canvas::core::BlockShape::kStandardRect &&
                   enum_blk->domain == canvas::core::PhysicalDomain::kNone,
               "P0-07: out-of-range block enums must reset to defaults");
 
-      // P0-08: ConfigService must enforce 0.01 <= minimum_zoom <= maximum_zoom <= 100.0.
+      // P0-08: ConfigService must enforce 0.01 <= minimum_zoom <= maximum_zoom
+      // <= 100.0.
       QTemporaryDir zoom_dir;
       Require(zoom_dir.isValid(), "P0-08 QTemporaryDir failed");
       const QString zoom_ic =
@@ -1246,16 +1325,18 @@ int main(int argc, char* argv[]) {
       bad_ic.minimum_zoom = std::numeric_limits<double>::quiet_NaN();
       bad_ic.maximum_zoom = 500.0;
       zoom_svc.SetInteraction(bad_ic);
-      Require(std::isfinite(zoom_svc.interaction().minimum_zoom) &&
-                  std::isfinite(zoom_svc.interaction().maximum_zoom) &&
-                  zoom_svc.interaction().minimum_zoom >= 0.01 &&
-                  zoom_svc.interaction().minimum_zoom <=
-                      zoom_svc.interaction().maximum_zoom &&
-                  zoom_svc.interaction().maximum_zoom <= 100.0,
-              "P0-08: SetInteraction must normalize NaN/out-of-range zoom bounds");
+      Require(
+          std::isfinite(zoom_svc.interaction().minimum_zoom) &&
+              std::isfinite(zoom_svc.interaction().maximum_zoom) &&
+              zoom_svc.interaction().minimum_zoom >= 0.01 &&
+              zoom_svc.interaction().minimum_zoom <=
+                  zoom_svc.interaction().maximum_zoom &&
+              zoom_svc.interaction().maximum_zoom <= 100.0,
+          "P0-08: SetInteraction must normalize NaN/out-of-range zoom bounds");
     }
 
-    // Phase 2 Track C: ModelSerializer non-finite/inverted/malformed input defense.
+    // Phase 2 Track C: ModelSerializer non-finite/inverted/malformed input
+    // defense.
     {
       const double qnan = std::numeric_limits<double>::quiet_NaN();
       const double pinf = std::numeric_limits<double>::infinity();
@@ -1314,16 +1395,14 @@ int main(int argc, char* argv[]) {
       Require(std::isfinite(sp.zoom) && sp.zoom >= 0.05 && sp.zoom <= 4.0 &&
                   std::isfinite(sp.pan_x) && std::isfinite(sp.pan_y),
               "Track C: NaN/Inf page viewport must normalize to finite values");
-      Require(sp.blocks.size() == 1 &&
-                  sp.blocks[0].rect.l < sp.blocks[0].rect.r &&
-                  sp.blocks[0].rect.t < sp.blocks[0].rect.b &&
-                  sp.blocks[0].pins.size() == 1 &&
-                  std::isfinite(sp.blocks[0].pins[0].x) &&
-                  sp.blocks[0].pins[0].x >= 0.0 &&
-                  sp.blocks[0].pins[0].x <= 1.0 &&
-                  sp.blocks[0].pins[0].y >= 0.0 &&
-                  sp.blocks[0].pins[0].y <= 1.0,
-              "Track C: inverted rect & bad pin coords must normalize safely");
+      Require(
+          sp.blocks.size() == 1 && sp.blocks[0].rect.l < sp.blocks[0].rect.r &&
+              sp.blocks[0].rect.t < sp.blocks[0].rect.b &&
+              sp.blocks[0].pins.size() == 1 &&
+              std::isfinite(sp.blocks[0].pins[0].x) &&
+              sp.blocks[0].pins[0].x >= 0.0 && sp.blocks[0].pins[0].x <= 1.0 &&
+              sp.blocks[0].pins[0].y >= 0.0 && sp.blocks[0].pins[0].y <= 1.0,
+          "Track C: inverted rect & bad pin coords must normalize safely");
       Require(sp.routes.size() == 1 && sp.routes[0].second.points.size() == 1 &&
                   std::isfinite(sp.routes[0].second.points[0].x) &&
                   std::isfinite(sp.routes[0].second.points[0].y),
@@ -1352,6 +1431,75 @@ int main(int argc, char* argv[]) {
                   bad_entry_json, &rej_proj, &err) &&
                   !err.empty(),
               "Track C: non-object block entry must be rejected");
+    }
+
+    // Pin-aware default kBelow name placement avoidance.
+    {
+      using canvas::core::NamePlacement;
+      using canvas::core::ResolveEffectiveNamePlacement;
+      const std::vector<localroute::Pin> horiz_pins = {
+          {100, 0.0, 0.5, localroute::kLeft},
+          {200, 1.0, 0.5, localroute::kRight},
+      };
+      const std::vector<localroute::Pin> gnd_pins = {
+          {300, 0.5, 0.0, localroute::kUp},
+      };
+      const std::vector<localroute::Pin> vert_pins = {
+          {300, 0.5, 0.0, localroute::kUp},
+          {400, 0.5, 1.0, localroute::kDown},
+      };
+      const std::vector<localroute::Pin> mosfet_left_gate = {
+          {100, 0.0, 0.5, localroute::kLeft},
+          {300, 0.5, 0.0, localroute::kUp},
+          {400, 0.5, 1.0, localroute::kDown},
+      };
+      const std::vector<localroute::Pin> mosfet_right_gate = {
+          {200, 1.0, 0.5, localroute::kRight},
+          {300, 0.5, 0.0, localroute::kUp},
+          {400, 0.5, 1.0, localroute::kDown},
+      };
+      const std::vector<localroute::Pin> sum_bottom_pins = {
+          {100, 0.0, 0.5, localroute::kLeft},
+          {200, 1.0, 0.5, localroute::kRight},
+          {400, 0.5, 1.0, localroute::kDown},
+      };
+      const std::vector<localroute::Pin> four_side_pins = {
+          {100, 0.0, 0.5, localroute::kLeft},
+          {200, 1.0, 0.5, localroute::kRight},
+          {300, 0.5, 0.0, localroute::kUp},
+          {400, 0.5, 1.0, localroute::kDown},
+      };
+      Require(ResolveEffectiveNamePlacement(
+                  NamePlacement::kBelow, horiz_pins) == NamePlacement::kBelow,
+              "Horizontal block must keep kBelow");
+      Require(ResolveEffectiveNamePlacement(NamePlacement::kBelow, gnd_pins) ==
+                  NamePlacement::kBelow,
+              "Ground block with only kUp pin must keep kBelow");
+      Require(ResolveEffectiveNamePlacement(NamePlacement::kBelow, vert_pins) ==
+                  NamePlacement::kRight,
+              "Vertical 2-pin block must relocate default kBelow to kRight");
+      Require(
+          ResolveEffectiveNamePlacement(
+              NamePlacement::kBelow, mosfet_left_gate) == NamePlacement::kRight,
+          "Left-gate vertical switch must relocate kBelow to kRight");
+      Require(
+          ResolveEffectiveNamePlacement(
+              NamePlacement::kBelow, mosfet_right_gate) == NamePlacement::kLeft,
+          "Right-gate vertical switch must relocate kBelow to kLeft");
+      Require(
+          ResolveEffectiveNamePlacement(
+              NamePlacement::kBelow, sum_bottom_pins) == NamePlacement::kAbove,
+          "Bottom-pin block with free top must relocate kBelow to kAbove");
+      Require(
+          ResolveEffectiveNamePlacement(
+              NamePlacement::kBelow, four_side_pins) == NamePlacement::kBelow,
+          "4-sided block must fall back to kBelow");
+      Require(
+          ResolveEffectiveNamePlacement(NamePlacement::kLeft, vert_pins) ==
+                  NamePlacement::kLeft &&
+              ResolveEffectiveNamePlacement(NamePlacement::kAbove, vert_pins) ==
+                  NamePlacement::kAbove,
+          "Explicit non-default name placements must be preserved");
     }
 
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;

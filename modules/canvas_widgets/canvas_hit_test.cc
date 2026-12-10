@@ -16,7 +16,8 @@ using namespace canvas_geometry;
 
 bool CanvasWidget::HitTestBadge(const QPointF& screen_pos,
                                 BadgeHitRect* out_hit) const {
-  for (auto it = badge_hit_rects_.rbegin(); it != badge_hit_rects_.rend(); ++it) {
+  for (auto it = badge_hit_rects_.rbegin(); it != badge_hit_rects_.rend();
+       ++it) {
     if (it->screen_rect.contains(screen_pos)) {
       if (out_hit) {
         *out_hit = *it;
@@ -265,9 +266,9 @@ bool CanvasWidget::HitTestDanglingSignal(
   return false;
 }
 
-CanvasWidget::PinHit CanvasWidget::HitTestPin(const QPointF& screen_pos,
-                                              double max_px,
-                                              bool allow_narrow_interior) const {
+CanvasWidget::PinHit CanvasWidget::HitTestPin(
+    const QPointF& screen_pos, double max_px,
+    bool allow_narrow_interior) const {
   if (zoom_ < ThemeTokens::kIconLodZoom) {
     return PinHit{};
   }
@@ -289,9 +290,8 @@ CanvasWidget::PinHit CanvasWidget::HitTestPin(const QPointF& screen_pos,
       const localroute::Point out = PinOutwardNormal(ClassifyPinSide(p));
       const QPointF sp = WorldToScreen(QPointF(wp.x, wp.y));
       if (is_narrow && !allow_narrow_interior) {
-        const double outward_proj =
-            (screen_pos.x() - sp.x()) * out.x +
-            (screen_pos.y() - sp.y()) * out.y;
+        const double outward_proj = (screen_pos.x() - sp.x()) * out.x +
+                                    (screen_pos.y() - sp.y()) * out.y;
         const double min_outward_px = std::min(1.5, chev_mid * zoom_ * 0.5);
         if (outward_proj <= min_outward_px) {
           continue;
@@ -357,29 +357,29 @@ bool CanvasWidget::HitTestSubsystemEdge(const QPointF& screen_pos,
         screen_pos.y() >= sr.top() + corner_guard &&
         screen_pos.y() <= sr.bottom() - corner_guard) {
       side = PinSide::kLeft;
-      frac = std::clamp((screen_pos.y() - sr.top()) / std::max(1.0, sr.height()),
-                        0.1, 0.9);
+      frac = std::clamp(
+          (screen_pos.y() - sr.top()) / std::max(1.0, sr.height()), 0.1, 0.9);
       hit = true;
     } else if (std::abs(screen_pos.x() - sr.right()) <= band &&
                screen_pos.y() >= sr.top() + corner_guard &&
                screen_pos.y() <= sr.bottom() - corner_guard) {
       side = PinSide::kRight;
-      frac = std::clamp((screen_pos.y() - sr.top()) / std::max(1.0, sr.height()),
-                        0.1, 0.9);
+      frac = std::clamp(
+          (screen_pos.y() - sr.top()) / std::max(1.0, sr.height()), 0.1, 0.9);
       hit = true;
     } else if (std::abs(screen_pos.y() - sr.top()) <= band &&
                screen_pos.x() >= sr.left() + corner_guard &&
                screen_pos.x() <= sr.right() - corner_guard) {
       side = PinSide::kTop;
-      frac = std::clamp((screen_pos.x() - sr.left()) / std::max(1.0, sr.width()),
-                        0.1, 0.9);
+      frac = std::clamp(
+          (screen_pos.x() - sr.left()) / std::max(1.0, sr.width()), 0.1, 0.9);
       hit = true;
     } else if (std::abs(screen_pos.y() - sr.bottom()) <= band &&
                screen_pos.x() >= sr.left() + corner_guard &&
                screen_pos.x() <= sr.right() - corner_guard) {
       side = PinSide::kBottom;
-      frac = std::clamp((screen_pos.x() - sr.left()) / std::max(1.0, sr.width()),
-                        0.1, 0.9);
+      frac = std::clamp(
+          (screen_pos.x() - sr.left()) / std::max(1.0, sr.width()), 0.1, 0.9);
       hit = true;
     }
     if (hit) {
@@ -392,9 +392,9 @@ bool CanvasWidget::HitTestSubsystemEdge(const QPointF& screen_pos,
   return false;
 }
 
-bool CanvasWidget::HitTestMultiInputDynamicEdge(
-    const QPointF& screen_pos, localroute::Id* out_block_id,
-    bool wiring_target_mode) const {
+bool CanvasWidget::HitTestMultiInputDynamicEdge(const QPointF& screen_pos,
+                                                localroute::Id* out_block_id,
+                                                bool wiring_target_mode) const {
   if (zoom_ < ThemeTokens::kIconLodZoom) {
     return false;
   }
@@ -433,13 +433,11 @@ bool CanvasWidget::HitTestMultiInputDynamicEdge(
     const QRectF sr(tl, br);
     const double band = interaction_config_.dynamic_edge_band_px + 4.0;
     const bool is_narrow = visual->shape == BlockShape::kNarrowBar;
-    const bool in_band =
-        (is_narrow && !wiring_target_mode)
-            ? (screen_pos.x() < sr.left() - 1.5 &&
-               screen_pos.x() >= sr.left() - band)
-            : (std::abs(screen_pos.x() - sr.left()) <= band);
-    if (in_band &&
-        screen_pos.y() >= sr.top() - 4.0 &&
+    const bool in_band = (is_narrow && !wiring_target_mode)
+                             ? (screen_pos.x() < sr.left() - 1.5 &&
+                                screen_pos.x() >= sr.left() - band)
+                             : (std::abs(screen_pos.x() - sr.left()) <= band);
+    if (in_band && screen_pos.y() >= sr.top() - 4.0 &&
         screen_pos.y() <= sr.bottom() + 4.0) {
       if (out_block_id) *out_block_id = id;
       return true;
@@ -621,8 +619,8 @@ localroute::Id CanvasWidget::HitTestBlock(const QPointF& world_pos) const {
     localroute::Rect hit_rect = rect;
     if (state && state->shape == BlockShape::kNarrowBar) {
       const double center_x = (rect.l + rect.r) * 0.5;
-      const double bar_half = std::max(
-          (rect.r - rect.l) * 0.5, ThemeTokens::kMuxBarWorldWidthPx * 0.5);
+      const double bar_half = std::max((rect.r - rect.l) * 0.5,
+                                       ThemeTokens::kMuxBarWorldWidthPx * 0.5);
       hit_rect = {center_x - bar_half - pad, rect.t - pad,
                   center_x + bar_half + pad, rect.b + pad};
     } else if (state && (state->shape == BlockShape::kBusbar ||
@@ -749,10 +747,9 @@ QRectF CanvasWidget::ComputeBlockNameScreenRect(localroute::Id block_id,
   if (!visual) {
     return QRectF();
   }
-  const QString family =
-      visual->font_family.empty()
-          ? QString()
-          : QString::fromUtf8(visual->font_family.c_str());
+  const QString family = visual->font_family.empty()
+                             ? QString()
+                             : QString::fromUtf8(visual->font_family.c_str());
   const QFont sf = BlockNameFontForZoom(zoom_, family);
   const QFontMetricsF fm(sf);
   const localroute::Rect& wr = bit->second.rect;
@@ -760,10 +757,12 @@ QRectF CanvasWidget::ComputeBlockNameScreenRect(localroute::Id block_id,
                            WorldToScreen(QPointF(wr.r, wr.b)))
                         .normalized();
   const QString name_text = QString::fromUtf8(visual->name.c_str());
+  const NamePlacement eff_placement =
+      ResolveEffectiveNamePlacement(visual->name_placement, bit->second.pins);
   QString display_name = name_text;
   if (!hovered && !selected &&
-      (visual->name_placement == NamePlacement::kBelow ||
-       visual->name_placement == NamePlacement::kAbove)) {
+      (eff_placement == NamePlacement::kBelow ||
+       eff_placement == NamePlacement::kAbove)) {
     const double max_label_w =
         std::max(br.width() + 28.0 * zoom_, 88.0 * zoom_);
     display_name = fm.elidedText(name_text, Qt::ElideMiddle, max_label_w);
@@ -780,7 +779,7 @@ QRectF CanvasWidget::ComputeBlockNameScreenRect(localroute::Id block_id,
   const double cy = br.center().y();
   QRectF name_rect;
   int align = Qt::AlignCenter;
-  switch (visual->name_placement) {
+  switch (eff_placement) {
     case NamePlacement::kAbove:
       name_rect = QRectF(cx - tw * 0.5, br.top() - th - gap_v, tw, th);
       break;
@@ -801,9 +800,8 @@ QRectF CanvasWidget::ComputeBlockNameScreenRect(localroute::Id block_id,
   return name_rect;
 }
 
-localroute::Rect CanvasWidget::ComputeBlockNameWorldRect(localroute::Id block_id,
-                                                         bool hovered,
-                                                         bool selected) const {
+localroute::Rect CanvasWidget::ComputeBlockNameWorldRect(
+    localroute::Id block_id, bool hovered, bool selected) const {
   const QRectF sr = ComputeBlockNameScreenRect(block_id, hovered, selected);
   if (sr.isEmpty()) {
     return localroute::Rect{};
@@ -821,10 +819,9 @@ bool CanvasWidget::HitTestBlockNameLabel(const QPointF& screen_pos,
   }
   const QPointF world = ScreenToWorld(screen_pos);
   const double inv_z = 1.0 / std::max(zoom_, 0.2);
-  const localroute::Rect probe{world.x() - 120.0 * inv_z,
-                               world.y() - 40.0 * inv_z,
-                               world.x() + 120.0 * inv_z,
-                               world.y() + 40.0 * inv_z};
+  const localroute::Rect probe{
+      world.x() - 120.0 * inv_z, world.y() - 40.0 * inv_z,
+      world.x() + 120.0 * inv_z, world.y() + 40.0 * inv_z};
   const auto& view = ActiveView();
   for (localroute::Id id : view.QueryBlocks(probe)) {
     const bool selected = selected_blocks_.count(id) != 0;
@@ -850,10 +847,9 @@ bool CanvasWidget::HitTestSignalLabel(const QPointF& screen_pos,
   }
   const QPointF world = ScreenToWorld(screen_pos);
   const double inv_z = 1.0 / std::max(zoom_, 0.2);
-  const localroute::Rect probe{world.x() - 80.0 * inv_z,
-                               world.y() - 40.0 * inv_z,
-                               world.x() + 80.0 * inv_z,
-                               world.y() + 40.0 * inv_z};
+  const localroute::Rect probe{
+      world.x() - 80.0 * inv_z, world.y() - 40.0 * inv_z,
+      world.x() + 80.0 * inv_z, world.y() + 40.0 * inv_z};
   const auto& routes = ActiveView().all_routes();
   for (localroute::Id cid : route_spatial_index_.Query(probe)) {
     const CanvasSignalState* sig = canvas_model_.FindSignal(cid);
@@ -884,7 +880,8 @@ bool CanvasWidget::HitTestSignalLabel(const QPointF& screen_pos,
     }
     const QPointF sp = WorldToScreen(QPointF(anchor.x, anchor.y)) +
                        QPointF(sig->label_dx, sig->label_dy);
-    const double w = std::max(36.0, static_cast<double>(sig->name.size()) * 7.5);
+    const double w =
+        std::max(36.0, static_cast<double>(sig->name.size()) * 7.5);
     const QRectF box(sp.x() - w * 0.5, sp.y() - 10.0, w, 18.0);
     if (box.contains(screen_pos)) {
       if (out_conn_id) *out_conn_id = cid;
@@ -896,8 +893,8 @@ bool CanvasWidget::HitTestSignalLabel(const QPointF& screen_pos,
 
 bool CanvasWidget::IsBusbarBlock(localroute::Id block_id) const {
   const CanvasBlockState* vis = canvas_model_.FindBlock(block_id);
-  return vis && (vis->shape == BlockShape::kBusbar ||
-                 vis->kind == BlockKind::kBusbar);
+  return vis &&
+         (vis->shape == BlockShape::kBusbar || vis->kind == BlockKind::kBusbar);
 }
 
 bool CanvasWidget::ShouldSkipOppositeBusbarPin(const PinHit& wire_src,
@@ -955,10 +952,9 @@ CanvasWidget::BusbarAttachTarget CanvasWidget::HitTestBusbarAttachTarget(
   const double tol_world =
       std::max(interaction_config_.port_hit_radius_px, 10.0) /
       std::max(zoom_, 0.05);
-  const localroute::Rect probe{world_pos.x() - tol_world,
-                               world_pos.y() - tol_world,
-                               world_pos.x() + tol_world,
-                               world_pos.y() + tol_world};
+  const localroute::Rect probe{
+      world_pos.x() - tol_world, world_pos.y() - tol_world,
+      world_pos.x() + tol_world, world_pos.y() + tol_world};
   const auto& view = ActiveView();
   std::vector<localroute::Id> ids = view.QueryBlocks(probe);
   std::sort(ids.begin(), ids.end(), [&](localroute::Id a, localroute::Id b) {
