@@ -160,7 +160,9 @@ apps/canvas_app/
 └── main.cc                      # 商业化块图工作台唯一桌面主入口（canvas_app，支持 --hidpi=on|off、--config-dir、--scale）
 
 tests/
-├── local_router_test_helpers.h  # L0 单元测试共享 CHECK 宏、辅助函数与 Test*() 前置声明
+├── test_assert.h                # L0 单元测试统一 CHECK 断言宏
+├── test_constants.h             # L0 单元测试共享块尺寸、间距与引脚 ID 默认常量
+├── local_router_test_helpers.h  # L0 单元测试辅助函数与 Test*() 前置声明（汇总引入 test_assert.h 与 test_constants.h）
 ├── local_router_test.cc         # L0 路由与排版引擎 132 项单元测试调度入口（test_unit）
 ├── local_router_routing_test.cc # 核心布线、空间网格、通道分轨、拖线与异步并发测试（60 项）
 ├── local_router_layered_test.cc # 分层自动排版 V3、走廊布线、Simplex 与嵌套区域测试（26 项）

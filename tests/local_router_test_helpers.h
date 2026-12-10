@@ -1,4 +1,5 @@
-#pragma once
+#ifndef LOCALROUTE_TESTS_LOCAL_ROUTER_TEST_HELPERS_H_
+#define LOCALROUTE_TESTS_LOCAL_ROUTER_TEST_HELPERS_H_
 
 #include <array>
 #include <chrono>
@@ -23,27 +24,28 @@
 #include "localroute/async_local_router.h"
 #include "localroute/electrical_layout.h"
 #include "localroute/layered_layout.h"
+#include "test_assert.h"
+#include "test_constants.h"
 #include "topology_generator.h"
-
-#ifndef CHECK
-#define CHECK(x)                                                           \
-  do {                                                                     \
-    if (!(x)) {                                                            \
-      throw std::runtime_error(#x " at line " + std::to_string(__LINE__)); \
-    }                                                                      \
-  } while (0)
-#endif
 
 namespace localroute {
 
 inline Block MakeBlock(Id id, Rect r) {
-  return {id, r, {{1, 1.0, 0.5, kRight}, {2, 0.0, 0.5, kLeft}}};
+  return {id,
+          r,
+          {{test_constants::kDefaultRightPinId, 1.0, 0.5, kRight},
+           {test_constants::kDefaultLeftPinId, 0.0, 0.5, kLeft}}};
 }
 
 inline void AddPair(LocalOrthogonalRouter* r) {
-  r->AddBlock(MakeBlock(1, {0, 0, 40, 40}));
-  r->AddBlock(MakeBlock(2, {200, 0, 240, 40}));
-  r->AddConnector({1, 1, 1, 2, 2});
+  r->AddBlock(MakeBlock(1, {0, 0, test_constants::kDefaultBlockWidth,
+                            test_constants::kDefaultBlockHeight}));
+  r->AddBlock(MakeBlock(2, {test_constants::kDefaultPairSecondBlockX, 0,
+                            test_constants::kDefaultPairSecondBlockX +
+                                test_constants::kDefaultBlockWidth,
+                            test_constants::kDefaultBlockHeight}));
+  r->AddConnector({1, 1, test_constants::kDefaultRightPinId, 2,
+                   test_constants::kDefaultLeftPinId});
 }
 
 inline bool SegmentsProperlyCross(Point a0, Point a1, Point b0, Point b1) {
@@ -80,7 +82,8 @@ inline void CheckRouteStrictOrthoAndNoFoldBack(const Route& rt) {
   }
 }
 
-inline void VerifyNoBlockOverlap(const std::vector<std::pair<Id, Rect>>& rects) {
+inline void VerifyNoBlockOverlap(
+    const std::vector<std::pair<Id, Rect>>& rects) {
   for (std::size_t i = 0; i < rects.size(); ++i) {
     const Rect& a = rects[i].second;
     CHECK(a.l < a.r && a.t < a.b);
@@ -103,8 +106,7 @@ inline std::unordered_map<Id, Rect> ToRectMap(
 }
 
 inline std::unordered_map<Id, Rect> BuildFinalRectMap(
-    const std::unordered_map<Id, Block>& blocks,
-    const LayoutResult& res) {
+    const std::unordered_map<Id, Block>& blocks, const LayoutResult& res) {
   std::unordered_map<Id, Rect> final_rects;
   final_rects.reserve(blocks.size());
   for (const auto& kv : blocks) {
@@ -252,15 +254,15 @@ inline void VerifyElectricalRouteGeometry(
   }
 }
 
-void TestGrid();
-void TestDirty();
-void TestAvoid();
-void TestExpansion();
-void TestOverlap();
-void TestParallel();
+void TestSpatialGridBasic();
+void TestDirtyOnlyNoRerouteOnOverlap();
+void TestLocalObstacleAvoidance();
+void TestAdaptiveWindowExpansion();
+void TestOverlappingBlocksFallback();
+void TestParallelColdStartDeterminism();
 void TestFastReuseAndNoThirdPartyReroute();
-void TestAsyncRouting();
-void TestBoundaryCases();
+void TestAsyncDiscardsStaleResults();
+void TestLazyHananAStarBoundaryCases();
 void TestChannelNudgingParallelBundle();
 void TestChannelNudgingCascadeAndNoHook();
 void TestNarrowGapAvoidance();
@@ -386,3 +388,5 @@ void TestAsyncParallelCancelAndRestartCleanRecovery();
 void TestValidateRouteRejectsSelfIntersection();
 
 }  // namespace localroute
+
+#endif  // LOCALROUTE_TESTS_LOCAL_ROUTER_TEST_HELPERS_H_

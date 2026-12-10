@@ -21,7 +21,7 @@ class SpySolver final : public LocalRouteSolver {
   mutable bool nudge_ = false;
 };
 
-void TestGrid() {
+void TestSpatialGridBasic() {
   SpatialGridIndex g(100);
   g.Insert(99999, {-30, -30, -20, -20});
   g.Update(99999, {-15, -15, -10, -10});
@@ -57,7 +57,7 @@ void TestGrid() {
   }
 }
 
-void TestDirty() {
+void TestDirtyOnlyNoRerouteOnOverlap() {
   auto s = std::make_shared<SpySolver>();
   Config cfg;
   cfg.settle_nudge = true;
@@ -85,7 +85,7 @@ void TestDirty() {
   CHECK(r.RerouteAffected({4}).empty());
 }
 
-void TestAvoid() {
+void TestLocalObstacleAvoidance() {
   Config cfg;
   cfg.fast_paths = false;
   LocalOrthogonalRouter r(cfg);
@@ -122,7 +122,7 @@ class WallSolver final : public LocalRouteSolver {
   }
 };
 
-void TestExpansion() {
+void TestAdaptiveWindowExpansion() {
   Config cfg;
   cfg.buffer = 4;
   cfg.padding = 10;
@@ -145,7 +145,7 @@ void TestExpansion() {
   CHECK(limited.route(1).status == Status::kDisplayOnly);
 }
 
-void TestOverlap() {
+void TestOverlappingBlocksFallback() {
   LocalOrthogonalRouter r;
   AddPair(&r);
   r.MoveBlocksBatch({{2, {0, 0, 40, 40}}});
@@ -217,7 +217,7 @@ void TestOverlap() {
   }
 }
 
-void TestParallel() {
+void TestParallelColdStartDeterminism() {
   LocalOrthogonalRouter r;
   for (Id i = 0; i < 500; ++i) {
     const double x = (i % 25) * 160.0;
@@ -302,7 +302,7 @@ class PausedSolver final : public LocalRouteSolver {
   mutable unsigned calls_ = 0;
 };
 
-void TestAsyncRouting() {
+void TestAsyncDiscardsStaleResults() {
   using namespace std::chrono_literals;
   std::promise<void> release;
   auto s = std::make_shared<PausedSolver>(release.get_future().share());
@@ -333,7 +333,7 @@ void TestAsyncRouting() {
         (out.points.front() == Point{40, 36}));
 }
 
-void TestBoundaryCases() {
+void TestLazyHananAStarBoundaryCases() {
   Config cfg;
   cfg.fast_paths = false;
   cfg.buffer = 8;
@@ -2921,7 +2921,8 @@ void TestMinDstStubArrowClearance() {
 
   // 7. Batch 4 stub lengths (min_dst_stub = 16.0, pin_stub = 20.0):
   //    normal gap produces >= 16.0 destination stub, and narrow facing gaps
-  //    (< 20.0) degrade smoothly within the available corridor without detouring.
+  //    (< 20.0) degrade smoothly within the available corridor without
+  //    detouring.
   {
     Config cfg;
     cfg.pin_stub = 20.0;
@@ -2957,7 +2958,8 @@ void TestMinDstStubArrowClearance() {
 
   // Stacked left-column third-party block + facing right multi-pin block
   // (facing_gap = 14.0 < min_dst_stub + 2.0): SolveOne must compute
-  // eff_min_dst_stub BEFORE evaluating dst_front_blocked, avoiding false kBuriedPin.
+  // eff_min_dst_stub BEFORE evaluating dst_front_blocked, avoiding false
+  // kBuriedPin.
   {
     Config cfg;
     cfg.buffer = 8.0;
@@ -3050,7 +3052,8 @@ void TestMinDstStubArrowClearance() {
 
     AsyncLocalRouter async_r{LocalOrthogonalRouter{cfg}};
     async_r.AddBlock({1, {0.0, 0.0, 80.0, 50.0}, {{200, 1.0, 0.5, kRight}}});
-    async_r.AddBlock({2, {106.0, 80.0, 186.0, 130.0}, {{100, 0.0, 0.5, kLeft}}});
+    async_r.AddBlock(
+        {2, {106.0, 80.0, 186.0, 130.0}, {{100, 0.0, 0.5, kLeft}}});
     async_r.AddConnector({1, 1, 200, 2, 100});
     async_r.StartAll();
     while (async_r.NeedsPoll()) {
@@ -3059,7 +3062,8 @@ void TestMinDstStubArrowClearance() {
     const Route rt0 = async_r.view().route(1);
     CHECK(rt0.status == Status::kValid);
     const std::size_t n0 = rt0.points.size();
-    CHECK(n0 >= 3 && std::abs(rt0.points[n0 - 1].x - rt0.points[n0 - 2].x) < 15.0);
+    CHECK(n0 >= 3 &&
+          std::abs(rt0.points[n0 - 1].x - rt0.points[n0 - 2].x) < 15.0);
 
     async_r.set_stub_lengths(20.0, 16.0);
     async_r.RemoveConnector(1);
@@ -3074,8 +3078,9 @@ void TestMinDstStubArrowClearance() {
           std::abs(rt.points[n - 1].x - rt.points[n - 2].x) >= 16.0 - 1e-6);
   }
 
-  // MakeOuterLoopFallback flush_h / flush_v near-collinear sub-millipixel guard:
-  // must simplify to a clean 2-point non-coincident segment (zero duplicate vertices).
+  // MakeOuterLoopFallback flush_h / flush_v near-collinear sub-millipixel
+  // guard: must simplify to a clean 2-point non-coincident segment (zero
+  // duplicate vertices).
   {
     Config cfg;
     cfg.buffer = 8.0;
@@ -3277,7 +3282,8 @@ void TestTightCorridorNudgeAndDetour() {
     wide_stub_cfg.min_dst_stub = 16.0;
     LocalOrthogonalRouter r(wide_stub_cfg);
     // Both wires cross y in [65, 90] vertically inside [80, 80 + gap], while
-    // src1/src2 both overlap dst in Y so FacingBlockGap evaluates symmetrically.
+    // src1/src2 both overlap dst in Y so FacingBlockGap evaluates
+    // symmetrically.
     r.AddBlock({1, {0.0, 0.0, 80.0, 40.0}, {{200, 1.0, 0.5, kRight}}});
     r.AddBlock({2, {0.0, 45.0, 80.0, 85.0}, {{200, 1.0, 0.5, kRight}}});
     r.AddBlock({3,
@@ -3287,8 +3293,8 @@ void TestTightCorridorNudgeAndDetour() {
     r.AddConnector({2, 2, 200, 3, 101});
     r.RouteAllParallel(1);
     check_no_overlap_and_min_gap(
-        gap < 20.0 ? "narrow_2wire_18" : "narrow_2wire_22", r.route(1), r.route(2),
-        gap >= 20.0 ? 4.0 : 0.5);
+        gap < 20.0 ? "narrow_2wire_18" : "narrow_2wire_22", r.route(1),
+        r.route(2), gap >= 20.0 ? 4.0 : 0.5);
     for (Id cid : {Id{1}, Id{2}}) {
       const Route& rt = r.route(cid);
       CHECK(rt.status == Status::kValid);
@@ -3296,7 +3302,8 @@ void TestTightCorridorNudgeAndDetour() {
         CHECK(rt.points[k].x >= 80.0 - 1e-6 &&
               rt.points[k].x <= 80.0 + gap + 1e-6);
         if (k > 0) {
-          // Every horizontal step moves forward from src -> dst (no reverse hook).
+          // Every horizontal step moves forward from src -> dst (no reverse
+          // hook).
           CHECK(rt.points[k].x >= rt.points[k - 1].x - 1e-6);
         }
       }
@@ -3362,7 +3369,8 @@ void TestSolveOneCappedWindowEarlyExitAndPass3() {
     CHECK(r.status == Status::kValid);
     CHECK(r.method == RouteMethod::kNative);
     CHECK(r.calls >= 1 && r.calls <= 2);
-    CHECK(r.profile.capped_attempts >= 1 && r.profile.capped_attempts <= r.calls);
+    CHECK(r.profile.capped_attempts >= 1 &&
+          r.profile.capped_attempts <= r.calls);
     bool entered_corridor = false;
     for (std::size_t i = 0; i + 1 < r.points.size(); ++i) {
       const Point& u = r.points[i];
@@ -3387,7 +3395,8 @@ void TestSolveOneCappedWindowEarlyExitAndPass3() {
     router.AddBlock({1, {0.0, 200.0, 40.0, 240.0}, {{1, 1.0, 0.5, kRight}}});
     router.AddBlock(
         {2, {1200.0, 200.0, 1240.0, 240.0}, {{1, 0.0, 0.5, kLeft}}});
-    // Solid wall surrounding block 2 (within buffer clearance) plus >135 blocks.
+    // Solid wall surrounding block 2 (within buffer clearance) plus >135
+    // blocks.
     router.AddBlock({3, {1180.0, 170.0, 1260.0, 196.0}, {}});
     router.AddBlock({4, {1180.0, 244.0, 1260.0, 270.0}, {}});
     router.AddBlock({5, {1170.0, 170.0, 1196.0, 270.0}, {}});
@@ -3419,9 +3428,11 @@ void TestAutoRouteConnectorsParallelDeterministic() {
     const Id src = static_cast<Id>(i * 3 + 1);
     const Id obs = static_cast<Id>(i * 3 + 2);
     const Id dst = static_cast<Id>(i * 3 + 3);
-    r1.AddBlock({src, {0.0, row_y, 40.0, row_y + 40.0}, {{1, 1.0, 0.5, kRight}}});
+    r1.AddBlock(
+        {src, {0.0, row_y, 40.0, row_y + 40.0}, {{1, 1.0, 0.5, kRight}}});
     r1.AddBlock({obs, {120.0, row_y - 10.0, 160.0, row_y + 50.0}, {}});
-    r1.AddBlock({dst, {260.0, row_y, 300.0, row_y + 40.0}, {{1, 0.0, 0.5, kLeft}}});
+    r1.AddBlock(
+        {dst, {260.0, row_y, 300.0, row_y + 40.0}, {{1, 0.0, 0.5, kLeft}}});
     const Id cid = static_cast<Id>(i + 1);
     r1.AddConnector({cid, src, 1, dst, 1});
     cids.push_back(cid);
@@ -3455,12 +3466,9 @@ void TestAutoRouteConnectorsParallelDeterministic() {
         r1.route(cid).points.size() >= 3 ? r1.route(cid).points[2].y : row_y;
     const double stale_y =
         (cold_mid_y < row_y + 20.0) ? (row_y + 68.0) : (row_y - 28.0);
-    stale.points = {{40.0, row_y + 20.0},
-                    {80.0, row_y + 20.0},
-                    {80.0, stale_y},
-                    {210.0, stale_y},
-                    {210.0, row_y + 20.0},
-                    {260.0, row_y + 20.0}};
+    stale.points = {{40.0, row_y + 20.0},  {80.0, row_y + 20.0},
+                    {80.0, stale_y},       {210.0, stale_y},
+                    {210.0, row_y + 20.0}, {260.0, row_y + 20.0}};
     r_hot1.RestoreRoute(cid, std::move(stale));
     CHECK(r_hot1.route(cid).status == Status::kValid);
   }
@@ -3495,9 +3503,9 @@ void TestChannelNudgerSubClusterTightFallback() {
   r.AddBlock({5, {220, 42, 260, 82}, {{1, 0.0, 0.5, kLeft}}});
   r.AddBlock({6, {220, 130, 260, 170}, {{1, 0.0, 0.5, kLeft}}});
   // Narrow corridor in Y=[0, 80]: X=[110, 132] -> buffer=10 gives [120, 122]
-  // (span 2.0 >= 0.5 yet < min_track_gap=6.0); tight=2 gives [112, 130] (span 18).
-  // Lower obstacle blk 12 at Y=[100, 160] leaves span<=6 for the full m=3 union
-  // even with tight=2, forcing the sub-cluster check on {101, 102}.
+  // (span 2.0 >= 0.5 yet < min_track_gap=6.0); tight=2 gives [112, 130] (span
+  // 18). Lower obstacle blk 12 at Y=[100, 160] leaves span<=6 for the full m=3
+  // union even with tight=2, forcing the sub-cluster check on {101, 102}.
   r.AddBlock({10, {80, 0, 110, 80}, {}});
   r.AddBlock({12, {119, 100, 122, 160}, {}});
   r.AddBlock({13, {132, 0, 162, 160}, {}});
@@ -3513,8 +3521,10 @@ void TestChannelNudgerSubClusterTightFallback() {
     return rt;
   };
   r.RestoreRoute(101, make_route({{40, 20}, {121, 20}, {121, 60}, {220, 60}}));
-  r.RestoreRoute(102, make_route({{40, 22}, {121.5, 22}, {121.5, 62}, {220, 62}}));
-  r.RestoreRoute(103, make_route({{40, 20}, {128, 20}, {128, 150}, {220, 150}}));
+  r.RestoreRoute(102,
+                 make_route({{40, 22}, {121.5, 22}, {121.5, 62}, {220, 62}}));
+  r.RestoreRoute(103,
+                 make_route({{40, 20}, {128, 20}, {128, 150}, {220, 150}}));
 
   std::vector<std::vector<Id>> unseparable;
   (void)ChannelNudger::Nudge(&r, {101, 102, 103}, false, &unseparable);
@@ -3559,7 +3569,6 @@ void TestGenerateTopologySmallNNoDivideByZero() {
   }
 }
 
-
 void TestSpatialGridUpdateOverflowBucket() {
   SpatialGrid<Id> grid(10.0);
   // 500x500 with cell_size=10 spans 51x51 = 2601 > 1024 cells -> overflow_.
@@ -3593,11 +3602,16 @@ void TestAutoRouteConnectorsSnapshotConsistencyAcrossThreshold() {
     const Id src = static_cast<Id>(i * 3 + 1);
     const Id obs = static_cast<Id>(i * 3 + 2);
     const Id dst = static_cast<Id>(i * 3 + 3);
-    r_small.AddBlock({src, {0.0, y, 40.0, y + 40.0}, {{1, 1.0, 0.3, kRight}, {2, 1.0, 0.7, kRight}}});
+    r_small.AddBlock({src,
+                      {0.0, y, 40.0, y + 40.0},
+                      {{1, 1.0, 0.3, kRight}, {2, 1.0, 0.7, kRight}}});
     r_small.AddBlock({obs, {120.0, y - 10.0, 160.0, y + 50.0}, {}});
-    r_small.AddBlock({dst, {260.0, y, 300.0, y + 40.0}, {{1, 0.0, 0.3, kLeft}, {2, 0.0, 0.7, kLeft}}});
+    r_small.AddBlock({dst,
+                      {260.0, y, 300.0, y + 40.0},
+                      {{1, 0.0, 0.3, kLeft}, {2, 0.0, 0.7, kLeft}}});
     const Id cid = static_cast<Id>(i + 1);
-    r_small.AddConnector({cid, src, (i % 2 == 0) ? 1u : 2u, dst, (i % 2 == 0) ? 1u : 2u});
+    r_small.AddConnector(
+        {cid, src, (i % 2 == 0) ? 1u : 2u, dst, (i % 2 == 0) ? 1u : 2u});
     all_cids.push_back(cid);
   }
   LocalOrthogonalRouter r_large = r_small.Clone();
@@ -3638,7 +3652,6 @@ void TestExportRegionToSvgDeterministicOrder() {
   CHECK(p10 < p20 && p20 < p30);
 }
 
-
 void TestAsyncWorkerExceptionConsumedAndRecovers() {
   struct FlakySolver final : public LocalRouteSolver {
     const char* name() const override { return "flaky"; }
@@ -3649,8 +3662,7 @@ void TestAsyncWorkerExceptionConsumedAndRecovers() {
       return inner_->Solve(r);
     }
     mutable std::atomic<int> calls_{0};
-    std::shared_ptr<const LocalRouteSolver> inner_ =
-        LazyHananAStarSolver();
+    std::shared_ptr<const LocalRouteSolver> inner_ = LazyHananAStarSolver();
   };
 
   Config cfg;
@@ -3695,9 +3707,9 @@ void TestAsyncWorkerExceptionConsumedAndRecovers() {
   CHECK(router.view().route(10).status == Status::kValid);
 }
 
-
 void TestAsyncParallelColdStartValidAndDeterministic() {
-  Topology top = GenerateTopology(60);  // 120 conns -> exercises chunked parallel path
+  Topology top =
+      GenerateTopology(60);  // 120 conns -> exercises chunked parallel path
   Config cfg;
   cfg.enable_channel_nudging = false;
   auto run_once = [&]() {
@@ -3738,13 +3750,12 @@ void TestAsyncParallelChurnStressNoDeadlockOrCorrupt() {
     const double row = static_cast<double>((b - 1) / 16);
     const double x = col * 140.0;
     const double y = row * 90.0;
-    initial.AddBlock(
-        {b,
-         {x, y, x + 50.0, y + 40.0},
-         {{1, 1.0, 0.3, kRight},
-          {2, 1.0, 0.7, kRight},
-          {3, 0.0, 0.3, kLeft},
-          {4, 0.0, 0.7, kLeft}}});
+    initial.AddBlock({b,
+                      {x, y, x + 50.0, y + 40.0},
+                      {{1, 1.0, 0.3, kRight},
+                       {2, 1.0, 0.7, kRight},
+                       {3, 0.0, 0.3, kLeft},
+                       {4, 0.0, 0.7, kLeft}}});
   }
   for (Id b = 1; b < 160; ++b) {
     if (b % 16 == 0) continue;
@@ -3757,7 +3768,8 @@ void TestAsyncParallelChurnStressNoDeadlockOrCorrupt() {
   AsyncLocalRouter async(std::move(initial));
   async.StartAll();
 
-  // Interleave 25 rapid mutations with continuous polling while >=64 parallel wave runs.
+  // Interleave 25 rapid mutations with continuous polling while >=64 parallel
+  // wave runs.
   for (int step = 0; step < 25; ++step) {
     const Id move_bid = static_cast<Id>((step * 7) % 160 + 1);
     const Rect cur = async.view().all_blocks().at(move_bid).rect;
@@ -3818,13 +3830,12 @@ void TestAsyncParallelCancelAndRestartCleanRecovery() {
     const double row = static_cast<double>((b - 1) / 12);
     const double x = col * 140.0;
     const double y = row * 90.0;
-    initial.AddBlock(
-        {b,
-         {x, y, x + 50.0, y + 40.0},
-         {{1, 1.0, 0.3, kRight},
-          {2, 1.0, 0.7, kRight},
-          {3, 0.0, 0.3, kLeft},
-          {4, 0.0, 0.7, kLeft}}});
+    initial.AddBlock({b,
+                      {x, y, x + 50.0, y + 40.0},
+                      {{1, 1.0, 0.3, kRight},
+                       {2, 1.0, 0.7, kRight},
+                       {3, 0.0, 0.3, kLeft},
+                       {4, 0.0, 0.7, kLeft}}});
   }
   for (Id b = 1; b < 120; ++b) {
     if (b % 12 == 0) continue;
@@ -3881,14 +3892,8 @@ void TestValidateRouteRejectsSelfIntersection() {
   // entering from left. Construct an orthogonal figure-8 / loop that crosses
   // itself at (150, 20) without hitting any obstacle.
   const std::vector<Point> self_crossing = {
-      {60.0, 20.0},
-      {180.0, 20.0},
-      {180.0, -40.0},
-      {120.0, -40.0},
-      {120.0, 60.0},
-      {220.0, 60.0},
-      {220.0, 20.0},
-      {260.0, 20.0},
+      {60.0, 20.0},  {180.0, 20.0}, {180.0, -40.0}, {120.0, -40.0},
+      {120.0, 60.0}, {220.0, 60.0}, {220.0, 20.0},  {260.0, 20.0},
   };
   const std::vector<Id> rejected_loop =
       router.ApplyLayeredRoutesBatch({{c1, self_crossing}});
@@ -3896,12 +3901,8 @@ void TestValidateRouteRejectsSelfIntersection() {
 
   // A clean non-self-intersecting orthogonal route must still be accepted.
   const std::vector<Point> clean_route = {
-      {60.0, 20.0},
-      {160.0, 20.0},
-      {160.0, -30.0},
-      {220.0, -30.0},
-      {220.0, 20.0},
-      {260.0, 20.0},
+      {60.0, 20.0},   {160.0, 20.0}, {160.0, -30.0},
+      {220.0, -30.0}, {220.0, 20.0}, {260.0, 20.0},
   };
   const std::vector<Id> rejected_clean =
       router.ApplyLayeredRoutesBatch({{c1, clean_route}});
