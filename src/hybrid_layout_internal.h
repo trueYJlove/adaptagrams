@@ -16,12 +16,12 @@
 namespace localroute {
 namespace hybrid_detail {
 
-inline double SanitizeNonNeg(double v, double fb = 0.0) {
-  return std::isfinite(v) ? std::max(0.0, v) : fb;
+inline double SanitizeNonNeg(double v, double fallback = 0.0) {
+  return std::isfinite(v) ? std::max(0.0, v) : fallback;
 }
 
-inline double SanitizePos(double v, double fb) {
-  return (std::isfinite(v) && v > 0.0) ? v : fb;
+inline double SanitizePos(double v, double fallback) {
+  return (std::isfinite(v) && v > 0.0) ? v : fallback;
 }
 
 inline double SnapOutward(double v, double grid, bool negative_dir) {
@@ -53,18 +53,19 @@ inline Rect UnwrapPaddedRect(const Rect& padded, const BlockLayoutHint& h,
 }
 
 inline bool PaddedBoxesOverlap(const Rect& a, const Rect& b) {
-  return a.l < b.r - 1e-6 && a.r > b.l + 1e-6 &&
-         a.t < b.b - 1e-6 && a.b > b.t + 1e-6;
+  return a.l < b.r - 1e-6 && a.r > b.l + 1e-6 && a.t < b.b - 1e-6 &&
+         a.b > b.t + 1e-6;
 }
 
 double ComputeTerminalBuf(const SpatialGridIndex& index,
                           const std::unordered_map<Id, Rect>& rects,
                           const Conn& c, Point pin_pt, double base_buffer);
 
-bool ValidateAndSimplifyHybridRoute(
-    const SpatialGridIndex& index, const std::unordered_map<Id, Block>& blocks,
-    const std::unordered_map<Id, Rect>& rects, const Conn& c,
-    double base_buffer, std::vector<Point>* points);
+bool ValidateAndSimplifyHybridRoute(const SpatialGridIndex& index,
+                                    const std::unordered_map<Id, Block>& blocks,
+                                    const std::unordered_map<Id, Rect>& rects,
+                                    const Conn& c, double base_buffer,
+                                    std::vector<Point>* points);
 
 std::size_t ComputePeakIntervalTracks(
     std::vector<std::pair<double, double>>* intervals, double track_step);

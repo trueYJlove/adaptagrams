@@ -270,8 +270,8 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       }
     }
     const FacingTerminalTuning tuning = ComputeFacingTerminalTuning(
-        q.cfg, q.conn.src, src->rect, sp->dirs, q.conn.dst, dst->rect,
-        dp->dirs, src_buf, dst_buf);
+        q.cfg, q.conn.src, src->rect, sp->dirs, q.conn.dst, dst->rect, dp->dirs,
+        src_buf, dst_buf);
     src_buf = tuning.src_buf;
     dst_buf = tuning.dst_buf;
     const double eff_min_dst_stub = tuning.eff_min_dst_stub;
@@ -292,7 +292,8 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
     const bool check_wires =
         q.occupied_wires && !q.occupied_wires->empty() &&
         (q.cfg.wire_overlap_penalty > 0.0 || q.occupied_hard);
-    const double wire_match_eps = std::min(1.5, q.cfg.nudge_distance * 0.25);
+    const double wire_match_eps =
+        std::min(kMaxWireMatchEps, q.cfg.nudge_distance * kWireMatchNudgeRatio);
 
     if (a.x == b.x || a.y == b.y) {
       const unsigned d = OrthoDir(a, b);
@@ -614,27 +615,25 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
         const int f_limit = horiz ? h : w;
         const int s_limit = horiz ? (w - 1) : (h - 1);
         const int f0 = std::max(
-            0, static_cast<int>(
-                   std::lower_bound(fixed_coords.begin(), fixed_coords.end(),
-                                    fixed - wire_match_eps) -
-                   fixed_coords.begin()));
+            0, static_cast<int>(std::lower_bound(fixed_coords.begin(),
+                                                 fixed_coords.end(),
+                                                 fixed - wire_match_eps) -
+                                fixed_coords.begin()));
         const int f1 = std::min(
-            f_limit,
-            static_cast<int>(
-                std::upper_bound(fixed_coords.begin(), fixed_coords.end(),
-                                 fixed + wire_match_eps) -
-                fixed_coords.begin()));
+            f_limit, static_cast<int>(std::upper_bound(fixed_coords.begin(),
+                                                       fixed_coords.end(),
+                                                       fixed + wire_match_eps) -
+                                      fixed_coords.begin()));
         if (f0 >= f1) return;
         const int s0 = std::max(
-            0, static_cast<int>(
-                   std::lower_bound(span_coords.begin(), span_coords.end(), lo) -
-                   span_coords.begin()) -
+            0, static_cast<int>(std::lower_bound(span_coords.begin(),
+                                                 span_coords.end(), lo) -
+                                span_coords.begin()) -
                    1);
         const int s1 = std::min(
-            s_limit,
-            static_cast<int>(
-                std::upper_bound(span_coords.begin(), span_coords.end(), hi) -
-                span_coords.begin()));
+            s_limit, static_cast<int>(std::upper_bound(span_coords.begin(),
+                                                       span_coords.end(), hi) -
+                                      span_coords.begin()));
         if (horiz) {
           for (int iy = f0; iy < f1; ++iy) {
             std::uint8_t* row_ptr =
@@ -649,8 +648,8 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
         } else {
           for (int iy = s0; iy < s1; ++iy) {
             if (!(ys[iy + 1] > lo + 1e-3 && ys[iy] < hi - 1e-3)) continue;
-            std::uint8_t* row_ptr =
-                edge_v.data() + static_cast<size_t>(iy) * static_cast<size_t>(w);
+            std::uint8_t* row_ptr = edge_v.data() + static_cast<size_t>(iy) *
+                                                        static_cast<size_t>(w);
             for (int ix = f0; ix < f1; ++ix) {
               row_ptr[ix] |= kEdgeWireOccupied;
             }
@@ -777,7 +776,10 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
             continue;
           }
           if (!found_first) {
-            entries[num_entries++] = {cx, cy, kOppIdx[d_out_idx], d_out_idx,
+            entries[num_entries++] = {cx,
+                                      cy,
+                                      kOppIdx[d_out_idx],
+                                      d_out_idx,
                                       base_cost + dst_short_stub_penalty(dist),
                                       wire_penalty};
             if (dst_target <= q.cfg.buffer + 1e-6 ||
@@ -806,7 +808,10 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       }
       if (found_first && (last_cx != first_cx || last_cy != first_cy)) {
         entries[num_entries++] = {
-            last_cx, last_cy, kOppIdx[d_out_idx], d_out_idx,
+            last_cx,
+            last_cy,
+            kOppIdx[d_out_idx],
+            d_out_idx,
             last_base_cost + dst_short_stub_penalty(last_dist),
             last_wire_penalty};
       }
@@ -1015,12 +1020,11 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
             continue;
           }
 
-          const double ng =
-              cur.g + step_length(ix, iy, nx, ny) +
-              (d != cur_dir ? q.cfg.penalty : 0.0) +
-              ((f & kEdgeBorder) ? 1e-4 : 0.0) +
-              ((f & kEdgePinStub) ? 1e-5 : 0.0) +
-              ((f & kEdgeWireOccupied) ? wire_pen : 0.0);
+          const double ng = cur.g + step_length(ix, iy, nx, ny) +
+                            (d != cur_dir ? q.cfg.penalty : 0.0) +
+                            ((f & kEdgeBorder) ? 1e-4 : 0.0) +
+                            ((f & kEdgePinStub) ? 1e-5 : 0.0) +
+                            ((f & kEdgeWireOccupied) ? wire_pen : 0.0);
           if (ws.visited_stamp[ns] != stamp || ng < ws.g_cost[ns]) {
             ws.visited_stamp[ns] = stamp;
             ws.g_cost[ns] = ng;

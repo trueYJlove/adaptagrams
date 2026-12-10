@@ -10,6 +10,7 @@
 
 #include "busbar_sld_layout.h"
 #include "electrical_layout_internal.h"
+#include "layout_common_internal.h"
 
 namespace localroute {
 namespace {
@@ -17,8 +18,8 @@ namespace {
 std::vector<Pin> ApplyPhysicalPose(const std::vector<Pin>& pins,
                                    bool orig_flipped, int orig_qt,
                                    bool target_flipped, int target_qt) {
-  const int norm_orig = ((orig_qt % 4) + 4) % 4;
-  const int norm_target = ((target_qt % 4) + 4) % 4;
+  const int norm_orig = NormalizeQuarterTurns(orig_qt);
+  const int norm_target = NormalizeQuarterTurns(target_qt);
   if (orig_flipped == target_flipped && norm_orig == norm_target) {
     return pins;
   }
@@ -189,17 +190,18 @@ LayoutResult ComputeElectricalLayout(
 
   if (!used_track_c && !movable_ids.empty()) {
     working_blocks_storage = blocks;
-    electrical_detail::ReassignHubPhysicalPorts(movable_ids, conns, hints, final_rects,
-                             &working_blocks_storage, &result);
+    electrical_detail::ReassignHubPhysicalPorts(
+        movable_ids, conns, hints, final_rects, &working_blocks_storage,
+        &result);
     if (cfg.auto_rotate_physical_components) {
-      electrical_detail::OptimizePhysicalOrientations(movable_ids, conns, hints, cfg, locked_rects,
-                                   &working_blocks_storage, &final_rects,
-                                   &placed_blocks, &result);
+      electrical_detail::OptimizePhysicalOrientations(
+          movable_ids, conns, hints, cfg, locked_rects, &working_blocks_storage,
+          &final_rects, &placed_blocks, &result);
     }
     if (!used_track_a) {
-      electrical_detail::AlignLocalPinCorridors(movable_ids, working_blocks_storage, conns, hints,
-                             nets, cfg, locked_rects, &final_rects,
-                             &placed_blocks);
+      electrical_detail::AlignLocalPinCorridors(
+          movable_ids, working_blocks_storage, conns, hints, nets, cfg,
+          locked_rects, &final_rects, &placed_blocks);
     }
     routing_blocks = &working_blocks_storage;
   }
@@ -254,8 +256,9 @@ LayoutResult ComputeAutoLayout(
     }
   }
 
-  const double r_phys = static_cast<double>(phys_edges) /
-                        static_cast<double>(std::max<std::size_t>(1, total_edges));
+  const double r_phys =
+      static_cast<double>(phys_edges) /
+      static_cast<double>(std::max<std::size_t>(1, total_edges));
   if (r_phys == 0.0) {
     return ComputeLayeredLayout(blocks, conns, hints, cfg, edge_hints,
                                 area_parent_map);
@@ -274,7 +277,7 @@ std::vector<Pin> ApplyPhysicalPose(const std::vector<Pin>& pins,
                                    bool orig_flipped, int orig_qt,
                                    bool target_flipped, int target_qt) {
   return localroute::ApplyPhysicalPose(pins, orig_flipped, orig_qt,
-                                         target_flipped, target_qt);
+                                       target_flipped, target_qt);
 }
 
 }  // namespace electrical_detail

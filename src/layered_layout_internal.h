@@ -21,7 +21,8 @@ inline int ClassifyNorthSouthSide(unsigned dirs, double pin_y) {
     return 0;
   }
   if (!has_ew) {
-    return ((dirs & kUp) != 0 && ((dirs & kDown) == 0 || pin_y <= 0.5)) ? -1 : 1;
+    return ((dirs & kUp) != 0 && ((dirs & kDown) == 0 || pin_y <= 0.5)) ? -1
+                                                                        : 1;
   }
   if ((dirs & kUp) != 0 && pin_y <= 0.05) {
     return -1;
@@ -32,7 +33,7 @@ inline int ClassifyNorthSouthSide(unsigned dirs, double pin_y) {
   return 0;
 }
 
-struct NsClearanceParams {
+struct NorthSouthClearanceParams {
   double obs_clear = 0.0;
   double min_stub = 8.0;
   double pref_stub = 16.0;
@@ -41,11 +42,11 @@ struct NsClearanceParams {
 
 // Shared vertical clearance thresholds ensuring layering N/S padding >=
 // post-BK lead-out stub requirements >= router turn-range viability.
-inline NsClearanceParams ComputeNsClearanceParams(const LayoutConfig& cfg) {
-  NsClearanceParams p;
+inline NorthSouthClearanceParams ComputeNorthSouthClearanceParams(
+    const LayoutConfig& cfg) {
+  NorthSouthClearanceParams p;
   p.obs_clear = std::max(0.0, cfg.obstacle_buffer);
-  p.pref_stub =
-      std::max({16.0, cfg.corridor_end_clearance, p.obs_clear + 8.0});
+  p.pref_stub = std::max({16.0, cfg.corridor_end_clearance, p.obs_clear + 8.0});
   p.min_stub = std::max(
       8.0, std::min(p.pref_stub, p.obs_clear > 0.0 ? p.obs_clear : 8.0));
   p.ns_port_pad = std::max(p.pref_stub, p.min_stub + p.obs_clear);
@@ -221,26 +222,21 @@ std::vector<Pin> FlipBlockPinsHorizontal(const std::vector<Pin>& pins);
 // topological right-push (N > 2000) layering, global bus detection, and shared
 // NetKey dummy insertion for a single connected component.
 ComponentLayeringResult RunComponentLayering(
-    const std::vector<SubNode>& nodes,
-    const std::vector<SubEdge>& edges,
+    const std::vector<SubNode>& nodes, const std::vector<SubEdge>& edges,
     const std::vector<std::size_t>& comp_node_indices,
-    const std::vector<std::size_t>& comp_edge_indices,
-    const LayoutConfig& cfg,
-    std::size_t used_budget_nodes,
-    std::size_t budget_limit,
+    const std::vector<std::size_t>& comp_edge_indices, const LayoutConfig& cfg,
+    std::size_t used_budget_nodes, std::size_t budget_limit,
     bool emit_route_plans);
 
 // Runs North/South port proxy preprocessing, hyperedge-span crossing reduction
 // with orig_center_y tie-breaking, and 2020 errata size- & port-aware
 // Brandes-Kopf 4-way vertical coordinate assignment for a layered component.
-void RunComponentOrderingAndPlacement(
-    const LayoutConfig& cfg,
-    std::size_t real_node_count,
-    int max_sweeps,
-    double row_gap,
-    ComponentLayeringResult* layered,
-    std::size_t* crossings_before_out,
-    std::size_t* crossings_after_out);
+void RunComponentOrderingAndPlacement(const LayoutConfig& cfg,
+                                      std::size_t real_node_count,
+                                      int max_sweeps, double row_gap,
+                                      ComponentLayeringResult* layered,
+                                      std::size_t* crossings_before_out,
+                                      std::size_t* crossings_after_out);
 
 // Routes all eligible standard DAG edges inside finalized post-snap columns
 // using O(E log E) interval graph coloring per corridor net_key, plus
@@ -252,8 +248,7 @@ void RouteLayeredCorridors(
     const std::unordered_map<Id, Rect>& final_area_rects,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const std::vector<ComponentRoutePlan>& plans,
-    const std::vector<Id>& non_layered_conn_ids,
-    const LayoutConfig& cfg,
+    const std::vector<Id>& non_layered_conn_ids, const LayoutConfig& cfg,
     std::vector<std::pair<Id, std::vector<Point>>>* layered_routes_out,
     std::vector<Id>* fallback_out);
 

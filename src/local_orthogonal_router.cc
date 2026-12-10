@@ -17,6 +17,7 @@
 
 #include "channel_nudger.h"
 #include "geometry_utils.h"
+#include "parallel_for.h"
 
 namespace localroute {
 namespace {
@@ -1094,7 +1095,8 @@ Route LocalOrthogonalRouter::SolveOne(
     }
   }
 
-  const double wire_match_eps = std::min(1.5, cfg_.nudge_distance * 0.25);
+  const double wire_match_eps =
+      std::min(kMaxWireMatchEps, cfg_.nudge_distance * kWireMatchNudgeRatio);
   std::vector<OccupiedSegment> precollected_occupied;
   if (force_auto_route && cfg_.wire_overlap_penalty > 0.0) {
     const std::vector<Id> nearby_blocks =
@@ -1421,7 +1423,7 @@ void LocalOrthogonalRouter::RestoreRoute(Id conn_id, Route route) {
 bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
                                              double new_coord,
                                              std::vector<Id>* changed_out) {
-  if (!std::isfinite(new_coord) || std::abs(new_coord) > 5e7) {
+  if (!std::isfinite(new_coord) || std::abs(new_coord) > kMaxWorldCoord) {
     return false;
   }
   const auto cit = conns_.find(conn_id);
@@ -1767,29 +1769,11 @@ std::vector<Id> LocalOrthogonalRouter::AutoRouteConnectors(
   const std::vector<Id> changed(targets.begin(), targets.end());
   if (changed.size() >= 64) {
     std::vector<Route> results(changed.size());
-    std::atomic<size_t> next{0};
-    auto work = [&] {
-      for (;;) {
-        const size_t i = next.fetch_add(1, std::memory_order_relaxed);
-        if (i >= changed.size()) {
-          return;
-        }
-        results[i] = SolveOne(std::as_const(conns_).at(changed[i]),
-                              /*settled=*/true, /*force_auto_route=*/true,
-                              /*allow_congestion=*/true);
-      }
-    };
-    const unsigned threads = std::max(1u, std::thread::hardware_concurrency());
-    const size_t worker_count = std::min<size_t>(threads, changed.size());
-    std::vector<std::future<void>> workers;
-    workers.reserve(worker_count > 1 ? worker_count - 1 : 0);
-    for (size_t i = 1; i < worker_count; ++i) {
-      workers.push_back(std::async(std::launch::async, work));
-    }
-    work();
-    for (auto& w : workers) {
-      w.get();
-    }
+    ParallelForIndex(changed.size(), /*max_threads=*/0, [&](std::size_t i) {
+      results[i] = SolveOne(std::as_const(conns_).at(changed[i]),
+                            /*settled=*/true, /*force_auto_route=*/true,
+                            /*allow_congestion=*/true);
+    });
     for (size_t i = 0; i < changed.size(); ++i) {
       Publish(changed[i], std::move(results[i]));
     }
@@ -2175,27 +2159,9 @@ void LocalOrthogonalRouter::RouteAllParallel(unsigned threads,
   }
   std::sort(ids.begin(), ids.end());
   std::vector<Route> result(ids.size());
-  std::atomic<size_t> next{0};
-  auto work = [&] {
-    for (;;) {
-      const size_t i = next.fetch_add(1, std::memory_order_relaxed);
-      if (i >= ids.size()) {
-        return;
-      }
-      result[i] = SolveOne(std::as_const(conns_).at(ids[i]), false);
-    }
-  };
-  if (!threads) {
-    threads = std::max(1u, std::thread::hardware_concurrency());
-  }
-  std::vector<std::future<void>> workers;
-  for (size_t i = 1; i < std::min<size_t>(threads, ids.size()); ++i) {
-    workers.push_back(std::async(std::launch::async, work));
-  }
-  work();
-  for (auto& w : workers) {
-    w.get();
-  }
+  ParallelForIndex(ids.size(), threads, [&](std::size_t i) {
+    result[i] = SolveOne(std::as_const(conns_).at(ids[i]), false);
+  });
   for (size_t i = 0; i < ids.size(); ++i) {
     Publish(ids[i], std::move(result[i]));
   }

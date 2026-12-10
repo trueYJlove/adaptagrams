@@ -566,9 +566,9 @@ void ComputeGroupFreeBounds(const Config& cfg, const SpatialGridIndex& index,
                 (axis == Axis::kVertical)
                     ? ((s->next_prim > s->coord) ? kLeft : kRight)
                     : ((s->next_prim > s->coord) ? kUp : kDown);
-            const double fg = FacingBlockGap(
-                src_it->second.rect, src_d, dst_it->second.rect, dst_d,
-                cfg.buffer);
+            const double fg =
+                FacingBlockGap(src_it->second.rect, src_d, dst_it->second.rect,
+                               dst_d, cfg.buffer);
             eff_stub = EffectiveMinDstStub(cfg.min_dst_stub, fg, cfg.buffer,
                                            cfg.buffer);
           }
@@ -777,7 +777,8 @@ TrackGroup BuildUnionGroup(const std::vector<TrackGroup>& groups,
   return u;
 }
 
-bool ComputeTightAwareFreeBounds(const Config& cfg, const SpatialGridIndex& index,
+bool ComputeTightAwareFreeBounds(const Config& cfg,
+                                 const SpatialGridIndex& index,
                                  const std::unordered_map<Id, Block>& blocks,
                                  Axis axis, const TrackGroup& group,
                                  double search_span, bool allow_tight,
@@ -895,8 +896,8 @@ void PlanClusterTrackEdits(
     const std::unordered_map<Id, Block>& blocks, Axis axis, double band_gap,
     bool full_graph, const std::unordered_map<Id, Route>* routes,
     const std::vector<TrackAnchor>& cluster_fixed_anchors,
-    std::vector<TrackGroup>* mutable_groups_ptr,
-    std::size_t all_groups_count, std::vector<PlannedTrackEdit>* edits_src_out,
+    std::vector<TrackGroup>* mutable_groups_ptr, std::size_t all_groups_count,
+    std::vector<PlannedTrackEdit>* edits_src_out,
     bool* balanced_crossing_detected_out, std::vector<Id>* stuck_conns_out,
     std::vector<std::vector<Id>>* unseparable_out,
     std::size_t max_unseparable) {
@@ -910,10 +911,9 @@ void PlanClusterTrackEdits(
                      std::tie(b.shape_class, b.order_key, b.net);
             });
 
-  const double search_span =
-      std::max(static_cast<double>(all_groups_count) *
-                   cfg.max_nudge_distance * 1.1,
-               120.0);
+  const double search_span = std::max(
+      static_cast<double>(all_groups_count) * cfg.max_nudge_distance * 1.1,
+      120.0);
 
   bool can_use_balanced = (mutable_groups.size() >= 2);
   if (can_use_balanced && !full_graph) {
@@ -952,10 +952,9 @@ void PlanClusterTrackEdits(
 
     if (free_max > free_min + 0.5 && avail >= min_span) {
       const double step =
-          bounded_both
-              ? std::clamp((avail * 0.5) / static_cast<double>(m),
-                           cfg.nudge_distance, cfg.max_nudge_distance)
-              : cfg.nudge_distance;
+          bounded_both ? std::clamp((avail * 0.5) / static_cast<double>(m),
+                                    cfg.nudge_distance, cfg.max_nudge_distance)
+                       : cfg.nudge_distance;
       const double spread = static_cast<double>(m - 1) * step;
       const double start = std::clamp(union_mut.coord0 - 0.5 * spread, free_min,
                                       free_max - spread);
@@ -1011,8 +1010,7 @@ void PlanClusterTrackEdits(
             min_max_k = std::min(min_max_k, mutable_groups[i].max_k);
             max_max_k = std::max(max_max_k, mutable_groups[i].max_k);
           }
-          if (max_min_k - min_min_k <= 1e-3 &&
-              max_max_k - min_max_k <= 1e-3) {
+          if (max_min_k - min_min_k <= 1e-3 && max_max_k - min_max_k <= 1e-3) {
             mutable_groups.clear();
           }
         }
@@ -1026,10 +1024,9 @@ void PlanClusterTrackEdits(
                                  cfg.tight_clearance);
           const double tavail = tmax - tmin;
           if (tmax > tmin + 0.5 &&
-              tavail >=
-                  static_cast<double>(m - 1) * cfg.min_track_gap - 1e-6) {
-            const double step = std::min(
-                cfg.nudge_distance, tavail / static_cast<double>(m - 1));
+              tavail >= static_cast<double>(m - 1) * cfg.min_track_gap - 1e-6) {
+            const double step = std::min(cfg.nudge_distance,
+                                         tavail / static_cast<double>(m - 1));
             const double spread = static_cast<double>(m - 1) * step;
             const double start = std::clamp(union_mut.coord0 - 0.5 * spread,
                                             tmin, tmax - spread);
@@ -1106,8 +1103,7 @@ void PlanClusterTrackEdits(
         }
         mutable_groups.clear();
       }
-    } else if (unseparable_out &&
-               unseparable_out->size() < max_unseparable &&
+    } else if (unseparable_out && unseparable_out->size() < max_unseparable &&
                close_count >= 2) {
       if (close_count == m) {
         EmitUnseparableCluster(mutable_groups, unseparable_out);
@@ -1125,13 +1121,14 @@ void PlanClusterTrackEdits(
         double sub_min = 0.0;
         double sub_max = 0.0;
         const double sub_min_span = std::max(
-            0.5, static_cast<double>(close_count - 1) * cfg.min_track_gap -
-                     1e-6);
+            0.5,
+            static_cast<double>(close_count - 1) * cfg.min_track_gap - 1e-6);
         const bool sub_has_space = ComputeTightAwareFreeBounds(
             cfg, index, blocks, axis, union_sub, search_span,
             /*allow_tight=*/true, &sub_min, &sub_max, nullptr, nullptr,
             sub_min_span);
-        const bool sub_fits = sub_has_space && ((sub_max - sub_min) >= sub_min_span);
+        const bool sub_fits =
+            sub_has_space && ((sub_max - sub_min) >= sub_min_span);
         if (!sub_fits) {
           EmitUnseparableCluster(sub_groups, unseparable_out);
           std::vector<TrackGroup> remaining;
@@ -1224,8 +1221,7 @@ void PlanClusterTrackEdits(
 }
 
 void ValidateAndResolveClusterRoutes(
-    const Config& cfg, Axis axis,
-    const std::unordered_map<Id, Conn>& conns,
+    const Config& cfg, Axis axis, const std::unordered_map<Id, Conn>& conns,
     const std::unordered_set<Id>& mutable_set,
     const std::vector<MiddleSegment>& band_segs, std::size_t c_start,
     std::size_t c_end, std::vector<PlannedTrackEdit> sorted_edits,
@@ -1300,13 +1296,14 @@ void ValidateAndResolveClusterRoutes(
           if (valid_edits.size() == 1) {
             const std::size_t seg_idx = valid_edits.front().seg->seg_idx;
             const double new_coord = valid_edits.front().target;
-            if (std::isfinite(new_coord) && std::abs(new_coord) <= 5e7 &&
-                seg_idx >= 1 && seg_idx + 2 < candidate.size() &&
+            if (std::isfinite(new_coord) &&
+                std::abs(new_coord) <= kMaxWorldCoord && seg_idx >= 1 &&
+                seg_idx + 2 < candidate.size() &&
                 !(candidate[seg_idx - 1] == candidate[seg_idx]) &&
                 !(candidate[seg_idx] == candidate[seg_idx + 1]) &&
                 !(candidate[seg_idx + 1] == candidate[seg_idx + 2])) {
-              ok = validate_seg_fn(conns.at(cid), candidate, seg_idx,
-                                   clearance);
+              ok =
+                  validate_seg_fn(conns.at(cid), candidate, seg_idx, clearance);
             } else {
               ok = validate_fn(conns.at(cid), &candidate, clearance);
             }
@@ -1640,11 +1637,11 @@ void NudgeAxis(const Config& cfg, const SpatialGridIndex& index,
           }
         }
 
-        PlanClusterTrackEdits(
-            cfg, index, blocks, axis, band_gap, full_graph, routes,
-            cluster_fixed_anchors, &mutable_groups, all_groups.size(),
-            &edits_src, &balanced_crossing_detected, &stuck_conns,
-            unseparable_out, max_unseparable);
+        PlanClusterTrackEdits(cfg, index, blocks, axis, band_gap, full_graph,
+                              routes, cluster_fixed_anchors, &mutable_groups,
+                              all_groups.size(), &edits_src,
+                              &balanced_crossing_detected, &stuck_conns,
+                              unseparable_out, max_unseparable);
 
         bool done = false;
         ValidateAndResolveClusterRoutes(
@@ -1669,10 +1666,9 @@ void NudgeAxis(const Config& cfg, const SpatialGridIndex& index,
                                        /*allow_overflow=*/true);
           }
           if (tight_committed_out &&
-              std::any_of(pr.edits.begin(), pr.edits.end(),
-                          [](const PlannedTrackEdit& ed) {
-                            return ed.is_tight;
-                          })) {
+              std::any_of(
+                  pr.edits.begin(), pr.edits.end(),
+                  [](const PlannedTrackEdit& ed) { return ed.is_tight; })) {
             tight_committed_out->insert(pr.cid);
           }
           changed_out->insert(pr.cid);

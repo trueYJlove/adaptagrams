@@ -1,4 +1,5 @@
 #include "electrical_layout_internal.h"
+#include "layout_common_internal.h"
 
 #include <algorithm>
 #include <array>
@@ -857,15 +858,8 @@ void RouteElectricalNetsAndValidate(
       unsigned sd = 0;
       unsigned dd = 0;
     };
-    struct PairHash {
-      std::size_t operator()(const std::pair<Id, Id>& p) const {
-        return std::hash<std::uint64_t>{}(
-            (static_cast<std::uint64_t>(p.first) << 32) |
-            static_cast<std::uint64_t>(p.second));
-      }
-    };
     std::unordered_map<std::pair<Id, Id>, std::vector<PhaseBundleEdge>,
-                       PairHash>
+                       IdPairHash>
         bundle_groups;
     for (std::size_t ni = 0; ni < nets.size(); ++ni) {
       const EquipotentialNet& net = nets[ni];

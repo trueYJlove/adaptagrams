@@ -1,5 +1,3 @@
-#include "layered_layout_internal.h"
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -9,6 +7,8 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#include "layered_layout_internal.h"
 
 namespace localroute {
 namespace layered_detail {
@@ -144,11 +144,9 @@ struct PureFeedbackChain {
 // acyclic; any coupled multi-loop SCC where removing C still leaves another
 // cycle conservatively yields zero accepted chains.
 void DetectPureFeedbackChains(
-    std::size_t cn,
-    const std::vector<SubNode>& nodes,
+    std::size_t cn, const std::vector<SubNode>& nodes,
     const std::vector<std::size_t>& comp_node_indices,
-    const std::vector<int>& orig_in_deg,
-    const std::vector<int>& orig_out_deg,
+    const std::vector<int>& orig_in_deg, const std::vector<int>& orig_out_deg,
     std::vector<LocalEdge>* cedges,
     std::vector<bool>* is_feedback_chain_node_out,
     std::vector<bool>* is_feedback_node_out,
@@ -212,8 +210,7 @@ void DetectPureFeedbackChains(
     std::vector<PureFeedbackChain> candidates;
     std::unordered_set<std::size_t> visited_chain_nodes;
     for (std::size_t start : members) {
-      if (!is_simple_chain_member(start) ||
-          visited_chain_nodes.count(start)) {
+      if (!is_simple_chain_member(start) || visited_chain_nodes.count(start)) {
         continue;
       }
       const LocalEdge& in_e = (*cedges)[in_edge_ids[start][0]];
@@ -387,7 +384,7 @@ void DetectPureFeedbackChains(
   }
 }
 
-struct NsEdge {
+struct NetworkSimplexEdge {
   std::size_t u = 0;
   std::size_t v = 0;
   std::int64_t weight = 1;
@@ -398,11 +395,9 @@ struct NsEdge {
 // Gansner et al. (1993) Network Simplex minimum-edge-length layering on the
 // forward DAG. Returns feasible 0-based layer indices for [0..dag_n-1].
 void ComputeNetworkSimplexLayers(
-    std::size_t dag_n,
-    const std::vector<std::vector<std::size_t>>& dag_out,
+    std::size_t dag_n, const std::vector<std::vector<std::size_t>>& dag_out,
     const std::vector<std::vector<std::size_t>>& dag_in,
-    const std::vector<bool>& left_pinned,
-    bool pull_sources_right,
+    const std::vector<bool>& left_pinned, bool pull_sources_right,
     std::vector<std::size_t>* dag_layer_out) {
   dag_layer_out->assign(dag_n, 0);
   if (dag_n <= 1) {
@@ -412,7 +407,7 @@ void ComputeNetworkSimplexLayers(
   // Collapse parallel DAG edges cleanly and anchor sources via super-source.
   const std::size_t anchor = dag_n;
   const std::size_t total_n = dag_n + 1;
-  std::vector<NsEdge> edges;
+  std::vector<NetworkSimplexEdge> edges;
   edges.reserve(dag_n * 2);
 
   std::unordered_map<std::uint64_t, std::size_t> edge_idx;
@@ -446,7 +441,7 @@ void ComputeNetworkSimplexLayers(
 
   // Initial feasible rank by topological longest path from anchor.
   std::vector<int> indeg(total_n, 0);
-  for (const NsEdge& e : edges) {
+  for (const NetworkSimplexEdge& e : edges) {
     ++indeg[e.v];
   }
   std::vector<std::int64_t> rank(total_n, 1);
@@ -514,7 +509,7 @@ void ComputeNetworkSimplexLayers(
     bool found = false;
     bool best_leaves_tree = false;
     std::int64_t best_slack = std::numeric_limits<std::int64_t>::max();
-    for (const NsEdge& e : edges) {
+    for (const NetworkSimplexEdge& e : edges) {
       const bool u_in = in_tree_node[e.u];
       const bool v_in = in_tree_node[e.v];
       if (u_in == v_in) {
@@ -543,7 +538,7 @@ void ComputeNetworkSimplexLayers(
 
   // Compute net node weight: w_out - w_in.
   std::vector<std::int64_t> net_out(total_n, 0);
-  for (const NsEdge& e : edges) {
+  for (const NetworkSimplexEdge& e : edges) {
     net_out[e.u] += e.weight;
     net_out[e.v] -= e.weight;
   }
@@ -566,17 +561,17 @@ void ComputeNetworkSimplexLayers(
       adj.clear();
     }
     for (std::size_t ei : tree_edge_list) {
-      const NsEdge& e = edges[ei];
+      const NetworkSimplexEdge& e = edges[ei];
       tree_adj[e.u].emplace_back(e.v, ei);
       tree_adj[e.v].emplace_back(e.u, ei);
     }
 
     // Iterative post-order traversal from anchor to assign low/lim & cut vals.
-    struct DfsFrame {
+    struct SimplexSubtreeDfsFrame {
       std::size_t node = 0;
       std::size_t pos = 0;
     };
-    std::vector<DfsFrame> stack;
+    std::vector<SimplexSubtreeDfsFrame> stack;
     stack.reserve(total_n);
     std::fill(parent.begin(), parent.end(), total_n);
     std::fill(parent_edge.begin(), parent_edge.end(), edges.size());
@@ -585,7 +580,7 @@ void ComputeNetworkSimplexLayers(
     stack.push_back({anchor, 0});
 
     while (!stack.empty()) {
-      DfsFrame& top = stack.back();
+      SimplexSubtreeDfsFrame& top = stack.back();
       const std::size_t u = top.node;
       if (top.pos < tree_adj[u].size()) {
         const std::size_t v = tree_adj[u][top.pos].first;
@@ -634,7 +629,7 @@ void ComputeNetworkSimplexLayers(
       break;
     }
 
-    const NsEdge& le = edges[leave_idx];
+    const NetworkSimplexEdge& le = edges[leave_idx];
     leave_child = (parent[le.u] == le.v) ? le.u : le.v;
     const std::size_t sub_lo = low[leave_child];
     const std::size_t sub_hi = lim[leave_child];
@@ -651,14 +646,14 @@ void ComputeNetworkSimplexLayers(
     std::size_t enter_idx = edges.size();
     std::int64_t min_delta = std::numeric_limits<std::int64_t>::max();
     for (std::size_t ei = 0; ei < edges.size(); ++ei) {
-      const NsEdge& e = edges[ei];
+      const NetworkSimplexEdge& e = edges[ei];
       if (e.in_tree) {
         continue;
       }
       const bool u_in = in_subtree(e.u);
       const bool v_in = in_subtree(e.v);
-      const bool valid_cross = shift_subtree_plus ? (u_in && !v_in)
-                                                  : (!u_in && v_in);
+      const bool valid_cross =
+          shift_subtree_plus ? (u_in && !v_in) : (!u_in && v_in);
       if (!valid_cross) {
         continue;
       }
@@ -725,13 +720,10 @@ std::vector<Pin> FlipBlockPinsHorizontal(const std::vector<Pin>& pins) {
 }
 
 ComponentLayeringResult RunComponentLayering(
-    const std::vector<SubNode>& nodes,
-    const std::vector<SubEdge>& edges,
+    const std::vector<SubNode>& nodes, const std::vector<SubEdge>& edges,
     const std::vector<std::size_t>& comp_node_indices,
-    const std::vector<std::size_t>& comp_edge_indices,
-    const LayoutConfig& cfg,
-    std::size_t used_budget_nodes,
-    std::size_t budget_limit,
+    const std::vector<std::size_t>& comp_edge_indices, const LayoutConfig& cfg,
+    std::size_t used_budget_nodes, std::size_t budget_limit,
     bool emit_route_plans) {
   ComponentLayeringResult res;
   const std::size_t cn = comp_node_indices.size();
@@ -929,11 +921,11 @@ ComponentLayeringResult RunComponentLayering(
               });
 
     std::vector<int> color(cn, 0);
-    struct DfsFrame {
+    struct FasCycleDfsFrame {
       std::size_t u = 0;
       std::size_t pos = 0;
     };
-    std::vector<DfsFrame> stack;
+    std::vector<FasCycleDfsFrame> stack;
     stack.reserve(cn);
     for (std::size_t seed : dfs_seeds) {
       if (color[seed] != 0) {
@@ -942,7 +934,7 @@ ComponentLayeringResult RunComponentLayering(
       color[seed] = 1;
       stack.push_back({seed, 0});
       while (!stack.empty()) {
-        DfsFrame& top = stack.back();
+        FasCycleDfsFrame& top = stack.back();
         const std::size_t u = top.u;
         if (top.pos < out_edge_ids[u].size()) {
           const std::size_t ei = out_edge_ids[u][top.pos++];
@@ -986,7 +978,8 @@ ComponentLayeringResult RunComponentLayering(
   // Step 2: Forward DAG Layering (Network Simplex for N <= 2000; longest-path
   // + reverse-topological multi-pass right-push for N > 2000).
   std::vector<std::size_t> active_nodes;
-  std::vector<std::size_t> local_to_dag(cn, std::numeric_limits<std::size_t>::max());
+  std::vector<std::size_t> local_to_dag(
+      cn, std::numeric_limits<std::size_t>::max());
   active_nodes.reserve(cn);
   for (std::size_t i = 0; i < cn; ++i) {
     if (!res.is_feedback_chain_node[i]) {
@@ -1140,8 +1133,7 @@ ComponentLayeringResult RunComponentLayering(
       std::vector<std::size_t> chain_nodes;
       std::unordered_set<std::size_t> in_cur_chain;
       std::size_t cur = i;
-      while (cur != cn && !fb_placed[cur] &&
-             in_cur_chain.insert(cur).second) {
+      while (cur != cn && !fb_placed[cur] && in_cur_chain.insert(cur).second) {
         chain_nodes.push_back(cur);
         const auto nit = chain_next_edge.find(cur);
         if (nit == chain_next_edge.end()) {
@@ -1178,8 +1170,7 @@ ComponentLayeringResult RunComponentLayering(
         }
       } else {
         for (std::size_t ci = 0; ci < k; ++ci) {
-          res.layer[chain_nodes[ci]] =
-              (l_src >= ci) ? (l_src - ci) : 0;
+          res.layer[chain_nodes[ci]] = (l_src >= ci) ? (l_src - ci) : 0;
         }
       }
       for (std::size_t cni : chain_nodes) {
@@ -1333,7 +1324,7 @@ ComponentLayeringResult RunComponentLayering(
       has_south_pin[e.v] = true;
     }
   }
-  const double ns_port_pad = ComputeNsClearanceParams(cfg).ns_port_pad;
+  const double ns_port_pad = ComputeNorthSouthClearanceParams(cfg).ns_port_pad;
 
   res.lnodes.reserve(cn + comp_dummies);
   res.layers.resize(res.num_layers);
@@ -1375,11 +1366,11 @@ ComponentLayeringResult RunComponentLayering(
       const SharedNetSpan& sp = shared_nets.at(nk);
       for (std::size_t ei : sp.direct_edge_indices) {
         const LocalEdge& e = res.cedges[ei];
-        res.seg_edges.push_back(
-            {e.u, e.v, e.u_pin_x, e.v_pin_x, e.u_pin_y, e.v_pin_y,
-             ClassifyNorthSouthSide(e.u_dirs, e.u_pin_y),
-             ClassifyNorthSouthSide(e.v_dirs, e.v_pin_y), false, e.net_key,
-             e.label_width});
+        res.seg_edges.push_back({e.u, e.v, e.u_pin_x, e.v_pin_x, e.u_pin_y,
+                                 e.v_pin_y,
+                                 ClassifyNorthSouthSide(e.u_dirs, e.u_pin_y),
+                                 ClassifyNorthSouthSide(e.v_dirs, e.v_pin_y),
+                                 false, e.net_key, e.label_width});
       }
       if (sp.long_edge_indices.empty() ||
           sp.max_dst_layer <= sp.src_layer + 1) {
@@ -1418,10 +1409,9 @@ ComponentLayeringResult RunComponentLayering(
         res.edge_dummy_lnodes[ei].assign(chain_dummies.begin(),
                                          chain_dummies.begin() + count);
         const std::size_t last_d = chain_dummies[count - 1];
-        res.seg_edges.push_back(
-            {last_d, e.v, 0.5, e.v_pin_x, 0.5, e.v_pin_y, 0,
-             ClassifyNorthSouthSide(e.v_dirs, e.v_pin_y), false, e.net_key,
-             e.label_width});
+        res.seg_edges.push_back({last_d, e.v, 0.5, e.v_pin_x, 0.5, e.v_pin_y, 0,
+                                 ClassifyNorthSouthSide(e.v_dirs, e.v_pin_y),
+                                 false, e.net_key, e.label_width});
       }
     }
     for (std::size_t ei = 0; ei < res.cedges.size(); ++ei) {
@@ -1432,11 +1422,11 @@ ComponentLayeringResult RunComponentLayering(
       }
       if (e.is_feedback_chain_internal) {
         if (res.layer[e.u] == res.layer[e.v] + 1) {
-          res.seg_edges.push_back(
-              {e.v, e.u, e.v_pin_x, e.u_pin_x, e.v_pin_y, e.u_pin_y,
-               ClassifyNorthSouthSide(e.v_dirs, e.v_pin_y),
-               ClassifyNorthSouthSide(e.u_dirs, e.u_pin_y), true, e.net_key,
-               e.label_width});
+          res.seg_edges.push_back({e.v, e.u, e.v_pin_x, e.u_pin_x, e.v_pin_y,
+                                   e.u_pin_y,
+                                   ClassifyNorthSouthSide(e.v_dirs, e.v_pin_y),
+                                   ClassifyNorthSouthSide(e.u_dirs, e.u_pin_y),
+                                   true, e.net_key, e.label_width});
         }
         continue;
       }
@@ -1445,11 +1435,11 @@ ComponentLayeringResult RunComponentLayering(
       const std::size_t l0 = res.layer[left_node];
       const std::size_t l1 = res.layer[right_node];
       if (l1 <= l0 + 1) {
-        res.seg_edges.push_back(
-            {left_node, right_node, e.v_pin_x, e.u_pin_x, e.v_pin_y, e.u_pin_y,
-             ClassifyNorthSouthSide(e.v_dirs, e.v_pin_y),
-             ClassifyNorthSouthSide(e.u_dirs, e.u_pin_y), true, e.net_key,
-             e.label_width});
+        res.seg_edges.push_back({left_node, right_node, e.v_pin_x, e.u_pin_x,
+                                 e.v_pin_y, e.u_pin_y,
+                                 ClassifyNorthSouthSide(e.v_dirs, e.v_pin_y),
+                                 ClassifyNorthSouthSide(e.u_dirs, e.u_pin_y),
+                                 true, e.net_key, e.label_width});
       } else {
         std::size_t prev_lnode = left_node;
         double prev_pin_x = e.v_pin_x;
@@ -1474,10 +1464,10 @@ ComponentLayeringResult RunComponentLayering(
           prev_pin_y = 0.5;
           prev_ns = 0;
         }
-        res.seg_edges.push_back(
-            {prev_lnode, right_node, 0.5, e.u_pin_x, 0.5, e.u_pin_y, 0,
-             ClassifyNorthSouthSide(e.u_dirs, e.u_pin_y), true, e.net_key,
-             e.label_width});
+        res.seg_edges.push_back({prev_lnode, right_node, 0.5, e.u_pin_x, 0.5,
+                                 e.u_pin_y, 0,
+                                 ClassifyNorthSouthSide(e.u_dirs, e.u_pin_y),
+                                 true, e.net_key, e.label_width});
       }
     }
   } else {
@@ -1488,11 +1478,11 @@ ComponentLayeringResult RunComponentLayering(
       }
       if (e.is_feedback_chain_internal) {
         if (res.layer[e.u] == res.layer[e.v] + 1) {
-          res.seg_edges.push_back(
-              {e.v, e.u, e.v_pin_x, e.u_pin_x, e.v_pin_y, e.u_pin_y,
-               ClassifyNorthSouthSide(e.v_dirs, e.v_pin_y),
-               ClassifyNorthSouthSide(e.u_dirs, e.u_pin_y), true, e.net_key,
-               e.label_width});
+          res.seg_edges.push_back({e.v, e.u, e.v_pin_x, e.u_pin_x, e.v_pin_y,
+                                   e.u_pin_y,
+                                   ClassifyNorthSouthSide(e.v_dirs, e.v_pin_y),
+                                   ClassifyNorthSouthSide(e.u_dirs, e.u_pin_y),
+                                   true, e.net_key, e.label_width});
         }
         continue;
       }
@@ -1502,10 +1492,10 @@ ComponentLayeringResult RunComponentLayering(
       const double right_pin_x = e.reversed ? e.u_pin_x : e.v_pin_x;
       const double left_pin_y = e.reversed ? e.v_pin_y : e.u_pin_y;
       const double right_pin_y = e.reversed ? e.u_pin_y : e.v_pin_y;
-      const int left_ns = ClassifyNorthSouthSide(
-          e.reversed ? e.v_dirs : e.u_dirs, left_pin_y);
-      const int right_ns = ClassifyNorthSouthSide(
-          e.reversed ? e.u_dirs : e.v_dirs, right_pin_y);
+      const int left_ns =
+          ClassifyNorthSouthSide(e.reversed ? e.v_dirs : e.u_dirs, left_pin_y);
+      const int right_ns =
+          ClassifyNorthSouthSide(e.reversed ? e.u_dirs : e.v_dirs, right_pin_y);
       const std::size_t l0 = res.layer[left_node];
       const std::size_t l1 = res.layer[right_node];
       if (l1 <= l0 + 1) {

@@ -1,5 +1,3 @@
-#include "layered_layout_internal.h"
-
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -11,6 +9,7 @@
 #include <vector>
 
 #include "geometry_utils.h"
+#include "layered_layout_internal.h"
 
 namespace localroute {
 namespace layered_detail {
@@ -122,9 +121,8 @@ std::unordered_map<std::uint64_t, double> AssignCorridorTrackX(
         for (double v : item.right_ys) {
           r_sum += v;
         }
-        dir_score +=
-            (r_sum / static_cast<double>(item.right_ys.size())) -
-            (l_sum / static_cast<double>(item.left_ys.size()));
+        dir_score += (r_sum / static_cast<double>(item.right_ys.size())) -
+                     (l_sum / static_cast<double>(item.left_ys.size()));
       }
     }
 
@@ -135,17 +133,18 @@ std::unordered_map<std::uint64_t, double> AssignCorridorTrackX(
       for (std::size_t i = 0; i < c; ++i) {
         order[i] = i;
       }
-      std::sort(order.begin(), order.end(), [&](std::size_t ia, std::size_t ib) {
-        const NetSpanItem& a = items[start + ia];
-        const NetSpanItem& b = items[start + ib];
-        if (a.y_max != b.y_max) {
-          return a.y_max > b.y_max;
-        }
-        if (a.y_min != b.y_min) {
-          return a.y_min > b.y_min;
-        }
-        return a.net_key < b.net_key;
-      });
+      std::sort(order.begin(), order.end(),
+                [&](std::size_t ia, std::size_t ib) {
+                  const NetSpanItem& a = items[start + ia];
+                  const NetSpanItem& b = items[start + ib];
+                  if (a.y_max != b.y_max) {
+                    return a.y_max > b.y_max;
+                  }
+                  if (a.y_min != b.y_min) {
+                    return a.y_min > b.y_min;
+                  }
+                  return a.net_key < b.net_key;
+                });
       using MaxActive = std::pair<double, std::size_t>;
       std::priority_queue<MaxActive> active;
       std::priority_queue<std::size_t, std::vector<std::size_t>,
@@ -153,8 +152,7 @@ std::unordered_map<std::uint64_t, double> AssignCorridorTrackX(
           free_tracks;
       for (std::size_t u : order) {
         const NetSpanItem& item = items[start + u];
-        while (!active.empty() &&
-               active.top().first - kTrackEps > item.y_max) {
+        while (!active.empty() && active.top().first - kTrackEps > item.y_max) {
           free_tracks.push(active.top().second);
           active.pop();
         }
@@ -178,8 +176,7 @@ std::unordered_map<std::uint64_t, double> AssignCorridorTrackX(
           free_tracks;
       for (std::size_t u = 0; u < c; ++u) {
         const NetSpanItem& item = items[start + u];
-        while (!active.empty() &&
-               active.top().first + kTrackEps < item.y_min) {
+        while (!active.empty() && active.top().first + kTrackEps < item.y_min) {
           free_tracks.push(active.top().second);
           active.pop();
         }
@@ -279,9 +276,8 @@ std::unordered_map<std::uint64_t, double> AssignCorridorTrackX(
             if (placed[u]) {
               continue;
             }
-            const long long score =
-                static_cast<long long>(out_weight[u]) -
-                static_cast<long long>(in_weight[u]);
+            const long long score = static_cast<long long>(out_weight[u]) -
+                                    static_cast<long long>(in_weight[u]);
             if (best == c || score > best_score) {
               best = u;
               best_score = score;
@@ -344,9 +340,11 @@ std::unordered_map<std::uint64_t, double> AssignCorridorTrackX(
       }
 
       std::size_t num_tracks = track_spans.size();
-      const double usable_w = (corridor_r - end_clear) - (corridor_l + end_clear);
+      const double usable_w =
+          (corridor_r - end_clear) - (corridor_l + end_clear);
       if (num_tracks > 2 && usable_w > 0.0 &&
-          usable_w / static_cast<double>(num_tracks + 1) < kMinHcgTrackSpacing) {
+          usable_w / static_cast<double>(num_tracks + 1) <
+              kMinHcgTrackSpacing) {
         std::vector<std::size_t> compact_tracks;
         const std::size_t compact_num =
             run_directional_interval_coloring(start, end, &compact_tracks);
@@ -408,8 +406,7 @@ void RouteLayeredCorridors(
     const std::unordered_map<Id, Rect>& final_area_rects,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const std::vector<ComponentRoutePlan>& plans,
-    const std::vector<Id>& non_layered_conn_ids,
-    const LayoutConfig& cfg,
+    const std::vector<Id>& non_layered_conn_ids, const LayoutConfig& cfg,
     std::vector<std::pair<Id, std::vector<Point>>>* layered_routes_out,
     std::vector<Id>* fallback_out) {
   layered_routes_out->clear();
@@ -430,8 +427,7 @@ void RouteLayeredCorridors(
   }
 
   const double obs_buf = std::max(0.0, cfg.obstacle_buffer);
-  const double end_clear =
-      std::max({4.0, cfg.corridor_end_clearance, obs_buf});
+  const double end_clear = std::max({4.0, cfg.corridor_end_clearance, obs_buf});
   constexpr double kStraightEps = 0.5;
 
   for (const ComponentRoutePlan& plan : plans) {
@@ -442,7 +438,8 @@ void RouteLayeredCorridors(
 
     // 1. Compute finalized column bounds from actual post-snap real blocks.
     std::vector<double> col_l(num_layers, std::numeric_limits<double>::max());
-    std::vector<double> col_r(num_layers, std::numeric_limits<double>::lowest());
+    std::vector<double> col_r(num_layers,
+                              std::numeric_limits<double>::lowest());
     std::vector<bool> col_has_real(num_layers, false);
     // Keep Y intervals of real blocks per column to verify dummy pass-through
     // tracks stay clear of real blocks by obstacle_buffer.
@@ -477,10 +474,9 @@ void RouteLayeredCorridors(
           col_bands[l].push_back({r.t, r.b});
         }
       }
-      std::sort(col_bands[l].begin(), col_bands[l].end(),
-                [](const BlockYBand& a, const BlockYBand& b) {
-                  return a.t < b.t;
-                });
+      std::sort(
+          col_bands[l].begin(), col_bands[l].end(),
+          [](const BlockYBand& a, const BlockYBand& b) { return a.t < b.t; });
     }
 
     // 2. Finalize dummy pass-through track Y coordinates and validate vertical
@@ -507,12 +503,12 @@ void RouteLayeredCorridors(
       double best_cand = desired_y;
       double best_dist = std::numeric_limits<double>::infinity();
       for (std::size_t bi = 0; bi <= bands.size(); ++bi) {
-        const double gap_top =
-            (bi == 0) ? -std::numeric_limits<double>::infinity()
-                      : (bands[bi - 1].b + obs_buf);
-        const double gap_bot =
-            (bi == bands.size()) ? std::numeric_limits<double>::infinity()
-                                 : (bands[bi].t - obs_buf);
+        const double gap_top = (bi == 0)
+                                   ? -std::numeric_limits<double>::infinity()
+                                   : (bands[bi - 1].b + obs_buf);
+        const double gap_bot = (bi == bands.size())
+                                   ? std::numeric_limits<double>::infinity()
+                                   : (bands[bi].t - obs_buf);
         if (gap_top <= gap_bot) {
           if (desired_y >= gap_top && desired_y <= gap_bot) {
             safe_y = desired_y;
@@ -605,12 +601,12 @@ void RouteLayeredCorridors(
       }
     };
 
-    const NsClearanceParams ns_params = ComputeNsClearanceParams(cfg);
-    auto compute_ns_turn_range = [&](std::size_t col_idx,
-                                     const Rect& block_rect, int ns_side,
-                                     double* y_lo_out, double* y_hi_out,
-                                     double* pref_y_out,
-                                     int* gap_slot_out) -> bool {
+    const NorthSouthClearanceParams ns_params =
+        ComputeNorthSouthClearanceParams(cfg);
+    auto compute_ns_turn_range =
+        [&](std::size_t col_idx, const Rect& block_rect, int ns_side,
+            double* y_lo_out, double* y_hi_out, double* pref_y_out,
+            int* gap_slot_out) -> bool {
       if (col_idx >= num_layers) {
         return false;
       }
@@ -858,9 +854,9 @@ void RouteLayeredCorridors(
                           0, 0, 0, 0.0, false, false, false});
     }
 
-    // Separate horizontal turn Ys when multiple distinct net_keys share the same
-    // vertical inter-block gap in a column (e.g. dual N/S pins on one block or
-    // facing S and N ports across adjacent blocks in the same column).
+    // Separate horizontal turn Ys when multiple distinct net_keys share the
+    // same vertical inter-block gap in a column (e.g. dual N/S pins on one
+    // block or facing S and N ports across adjacent blocks in the same column).
     {
       struct GapNetGroup {
         std::uint64_t net_key = 0;
@@ -901,8 +897,14 @@ void RouteLayeredCorridors(
           if (it == net_to_idx.end()) {
             const std::size_t idx = groups.size();
             net_to_idx.emplace(pe.plan->net_key, idx);
-            groups.push_back({pe.plan->net_key, pe.ns_side, pe.mode, pe.ns_pin_x,
-                              pe.ns_y_lo, pe.ns_y_hi, pe.ns_turn_y, {pi}});
+            groups.push_back({pe.plan->net_key,
+                              pe.ns_side,
+                              pe.mode,
+                              pe.ns_pin_x,
+                              pe.ns_y_lo,
+                              pe.ns_y_hi,
+                              pe.ns_turn_y,
+                              {pi}});
           } else {
             GapNetGroup& g = groups[it->second];
             g.y_lo = std::max(g.y_lo, pe.ns_y_lo);
@@ -930,8 +932,8 @@ void RouteLayeredCorridors(
             PreparedEdge& pe = prepared[pi];
             pe.dropped = true;
             fallback_set.insert(pe.plan->conn_id);
-            auto cnt_it =
-                corridor_net_edge_count[pe.plan->src_layer].find(pe.plan->net_key);
+            auto cnt_it = corridor_net_edge_count[pe.plan->src_layer].find(
+                pe.plan->net_key);
             if (cnt_it != corridor_net_edge_count[pe.plan->src_layer].end() &&
                 cnt_it->second > 0) {
               --cnt_it->second;
@@ -941,30 +943,28 @@ void RouteLayeredCorridors(
         }
 
         // Order distinct nets top-to-bottom to avoid stem crossings:
-        // upper block's South ports (+1) sit above lower block's North ports (-1);
-        // within the same side, E->N and S->W sort descending by pin_x, while
-        // N->W and E->S sort ascending by pin_x.
-        std::sort(groups.begin(), groups.end(),
-                  [](const GapNetGroup& a, const GapNetGroup& b) {
-                    if (a.ns_side != b.ns_side) {
-                      return a.ns_side > b.ns_side;
-                    }
-                    if (a.mode != b.mode) {
-                      return static_cast<int>(a.mode) <
-                             static_cast<int>(b.mode);
-                    }
-                    const bool desc_x =
-                        (a.mode == EdgeMode::kAdjacentEastToNs &&
-                         a.ns_side < 0) ||
-                        (a.mode == EdgeMode::kAdjacentNsToWest &&
-                         a.ns_side > 0);
-                    const long long qa = std::llround(a.pin_x * 1e3);
-                    const long long qb = std::llround(b.pin_x * 1e3);
-                    if (qa != qb) {
-                      return desc_x ? (qa > qb) : (qa < qb);
-                    }
-                    return a.net_key < b.net_key;
-                  });
+        // upper block's South ports (+1) sit above lower block's North ports
+        // (-1); within the same side, E->N and S->W sort descending by pin_x,
+        // while N->W and E->S sort ascending by pin_x.
+        std::sort(
+            groups.begin(), groups.end(),
+            [](const GapNetGroup& a, const GapNetGroup& b) {
+              if (a.ns_side != b.ns_side) {
+                return a.ns_side > b.ns_side;
+              }
+              if (a.mode != b.mode) {
+                return static_cast<int>(a.mode) < static_cast<int>(b.mode);
+              }
+              const bool desc_x =
+                  (a.mode == EdgeMode::kAdjacentEastToNs && a.ns_side < 0) ||
+                  (a.mode == EdgeMode::kAdjacentNsToWest && a.ns_side > 0);
+              const long long qa = std::llround(a.pin_x * 1e3);
+              const long long qb = std::llround(b.pin_x * 1e3);
+              if (qa != qb) {
+                return desc_x ? (qa > qb) : (qa < qb);
+              }
+              return a.net_key < b.net_key;
+            });
 
         bool has_south = false;
         bool has_north = false;
@@ -996,15 +996,13 @@ void RouteLayeredCorridors(
           }
         } else if (!lo_bounded) {
           const double anchor =
-              has_north ? max_north_pref
-                        : std::min(min_south_pref, gap_y_hi);
+              has_north ? max_north_pref : std::min(min_south_pref, gap_y_hi);
           const double top_limit =
               hi_bounded ? std::min(anchor, gap_y_hi) : anchor;
           start_y = top_limit - step * static_cast<double>(g_cnt - 1);
         } else {
           const double anchor =
-              has_south ? min_south_pref
-                        : std::max(max_north_pref, gap_y_lo);
+              has_south ? min_south_pref : std::max(max_north_pref, gap_y_lo);
           start_y = std::max(anchor, gap_y_lo);
         }
 
@@ -1029,7 +1027,8 @@ void RouteLayeredCorridors(
           record_span(c_idx, ep.net_key, pe.b.y, pe.a.y);
         }
       } else if (pe.mode == EdgeMode::kAdjacentEastToNs) {
-        const std::size_t net_cnt = corridor_net_edge_count[ep.src_layer][ep.net_key];
+        const std::size_t net_cnt =
+            corridor_net_edge_count[ep.src_layer][ep.net_key];
         if (!pe.ns_shared_gap && net_cnt <= 1 && pe.a.y >= pe.ns_y_lo &&
             pe.a.y <= pe.ns_y_hi) {
           pe.ns_direct_l = true;
@@ -1037,7 +1036,8 @@ void RouteLayeredCorridors(
           record_span(ep.src_layer, ep.net_key, pe.a.y, pe.ns_turn_y);
         }
       } else if (pe.mode == EdgeMode::kAdjacentNsToWest) {
-        const std::size_t net_cnt = corridor_net_edge_count[ep.src_layer][ep.net_key];
+        const std::size_t net_cnt =
+            corridor_net_edge_count[ep.src_layer][ep.net_key];
         if (!pe.ns_shared_gap && net_cnt <= 1 && pe.b.y >= pe.ns_y_lo &&
             pe.b.y <= pe.ns_y_hi) {
           pe.ns_direct_l = true;
@@ -1180,8 +1180,7 @@ void RouteLayeredCorridors(
         }
       } else if (ep.is_global_bus) {
         const auto it_src = corridor_track_x[ep.src_layer].find(ep.net_key);
-        const auto it_dst =
-            corridor_track_x[ep.dst_layer - 1].find(ep.net_key);
+        const auto it_dst = corridor_track_x[ep.dst_layer - 1].find(ep.net_key);
         if (it_src == corridor_track_x[ep.src_layer].end() ||
             it_dst == corridor_track_x[ep.dst_layer - 1].end()) {
           fallback_set.insert(ep.conn_id);

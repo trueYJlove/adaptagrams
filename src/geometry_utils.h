@@ -13,6 +13,10 @@ namespace localroute {
 
 constexpr double kMinStubObstacleClearance = 2.0;
 constexpr double kGeomEps = 1e-6;
+constexpr double kMaxWorldCoord = 5e7;
+constexpr double kMaxWireMatchEps = 1.5;
+constexpr double kWireMatchNudgeRatio = 0.25;
+constexpr double kDefaultSpatialGridCellSize = 256.0;
 
 inline bool OrderedDoubleLess(double a, double b) {
   const bool fa = std::isfinite(a);
@@ -28,14 +32,14 @@ inline bool OrderedDoubleLess(double a, double b) {
 
 inline bool FinitePt(Point p) {
   return std::isfinite(p.x) && std::isfinite(p.y) &&
-         std::max(std::abs(p.x), std::abs(p.y)) <= 5e7;
+         std::max(std::abs(p.x), std::abs(p.y)) <= kMaxWorldCoord;
 }
 
 inline bool FiniteRect(const Rect& r) {
   return std::isfinite(r.l) && std::isfinite(r.t) && std::isfinite(r.r) &&
          std::isfinite(r.b) && r.l <= r.r && r.t <= r.b &&
          std::max({std::abs(r.l), std::abs(r.r), std::abs(r.t),
-                   std::abs(r.b)}) <= 5e7;
+                   std::abs(r.b)}) <= kMaxWorldCoord;
 }
 
 inline const Pin* FindPinPtr(const Block& b, Id pin_id) {
@@ -65,8 +69,7 @@ inline double SnapValOutward(double v, double grid, bool upward) {
   if (!std::isfinite(grid) || !(grid > 0.0) || !std::isfinite(v)) {
     return v;
   }
-  return upward ? (std::floor(v / grid) * grid)
-                : (std::ceil(v / grid) * grid);
+  return upward ? (std::floor(v / grid) * grid) : (std::ceil(v / grid) * grid);
 }
 
 inline Point StepFromPin(Point p, unsigned dir, double dist) {
@@ -314,8 +317,8 @@ inline bool OrthoSegmentsTouchOrOverlap(Point a0, Point a1, Point b0, Point b1,
   return false;
 }
 
-inline bool OrthoSegmentsCollinearOverlap(Point a0, Point a1, Point b0, Point b1,
-                                          double match_eps = kGeomEps,
+inline bool OrthoSegmentsCollinearOverlap(Point a0, Point a1, Point b0,
+                                          Point b1, double match_eps = kGeomEps,
                                           double min_overlap = kGeomEps,
                                           double axis_eps = kGeomEps) {
   const bool a_h = std::abs(a0.y - a1.y) <= axis_eps;
@@ -351,17 +354,17 @@ inline double ComputeTerminalBufGeneric(ForEachCandidateFn&& for_each_candidate,
                                         Id src_id, Id dst_id, Point pin_pt,
                                         double base_buffer) {
   double buf = base_buffer;
-  for_each_candidate(
-      Box(pin_pt, pin_pt).Pad(2.0 * base_buffer), [&](Id id, const Rect& r) {
-        if (id == src_id || id == dst_id || r.Inside(pin_pt)) {
-          return true;
-        }
-        const double g = RectPointGap(r, pin_pt);
-        if (g < 2.0 * base_buffer) {
-          buf = std::min(buf, PinchedBuffer(g, base_buffer));
-        }
-        return true;
-      });
+  for_each_candidate(Box(pin_pt, pin_pt).Pad(2.0 * base_buffer),
+                     [&](Id id, const Rect& r) {
+                       if (id == src_id || id == dst_id || r.Inside(pin_pt)) {
+                         return true;
+                       }
+                       const double g = RectPointGap(r, pin_pt);
+                       if (g < 2.0 * base_buffer) {
+                         buf = std::min(buf, PinchedBuffer(g, base_buffer));
+                       }
+                       return true;
+                     });
   return buf;
 }
 
@@ -406,8 +409,8 @@ inline bool ValidateAndSimplifyOrthoRoute(
         return false;
       }
     }
-    const bool ok = for_each_candidate(
-        Box(u, v).Pad(obs_buf), [&](Id id, const Rect& raw) {
+    const bool ok =
+        for_each_candidate(Box(u, v).Pad(obs_buf), [&](Id id, const Rect& raw) {
           double buf = 0.0;
           if (id == src_id) {
             buf = src_buf;

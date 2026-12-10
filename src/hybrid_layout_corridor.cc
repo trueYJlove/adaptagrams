@@ -1,5 +1,3 @@
-#include "hybrid_layout_internal.h"
-
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -7,6 +5,8 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#include "hybrid_layout_internal.h"
 
 namespace localroute {
 namespace hybrid_detail {
@@ -56,8 +56,8 @@ bool OrthoSegProperlyCrosses(Point a0, Point a1, Point b0, Point b1) {
     const double vx = 0.5 * (b0.x + b1.x);
     const double vy0 = std::min(b0.y, b1.y);
     const double vy1 = std::max(b0.y, b1.y);
-    return vx > hx0 + kGeomEps && vx < hx1 - kGeomEps &&
-           hy > vy0 + kGeomEps && hy < vy1 - kGeomEps;
+    return vx > hx0 + kGeomEps && vx < hx1 - kGeomEps && hy > vy0 + kGeomEps &&
+           hy < vy1 - kGeomEps;
   }
   if (a_v && b_h) {
     const double hx0 = std::min(b0.x, b1.x);
@@ -66,8 +66,8 @@ bool OrthoSegProperlyCrosses(Point a0, Point a1, Point b0, Point b1) {
     const double vx = 0.5 * (a0.x + a1.x);
     const double vy0 = std::min(a0.y, a1.y);
     const double vy1 = std::max(a0.y, a1.y);
-    return vx > hx0 + kGeomEps && vx < hx1 - kGeomEps &&
-           hy > vy0 + kGeomEps && hy < vy1 - kGeomEps;
+    return vx > hx0 + kGeomEps && vx < hx1 - kGeomEps && hy > vy0 + kGeomEps &&
+           hy < vy1 - kGeomEps;
   }
   return false;
 }
@@ -77,8 +77,8 @@ bool ConflictsWithExistingWires(const CorridorRoutingState& st,
   auto hits_wire_segs = [&](const std::vector<Point>& other) -> bool {
     for (std::size_t i = 1; i < pts.size(); ++i) {
       for (std::size_t j = 1; j < other.size(); ++j) {
-        if (OrthoSegmentsCollinearOverlap(pts[i - 1], pts[i],
-                                          other[j - 1], other[j])) {
+        if (OrthoSegmentsCollinearOverlap(pts[i - 1], pts[i], other[j - 1],
+                                          other[j])) {
           return true;
         }
       }
@@ -381,7 +381,8 @@ void RouteSingleCrossDomainEdge(
     return;
   }
 
-  // 2) Allocated corridor tracks strictly inside [corridor_lo_y, corridor_hi_y].
+  // 2) Allocated corridor tracks strictly inside [corridor_lo_y,
+  // corridor_hi_y].
   if (!has_best || best_crossings > 0) {
     for (std::size_t t_idx = 0; t_idx <= st->track_ends.size(); ++t_idx) {
       const double track_y =
@@ -396,8 +397,8 @@ void RouteSingleCrossDomainEdge(
         continue;
       }
       CandRoute cand;
-      cand.pts = {a, a_exit, {a_exit.x, track_y}, {b_exit.x, track_y}, b_exit,
-                  b};
+      cand.pts = {a,      a_exit, {a_exit.x, track_y}, {b_exit.x, track_y},
+                  b_exit, b};
       cand.uses_track = true;
       cand.track_idx = t_idx;
       cand.track_hi_x = item.hi_x;
@@ -436,28 +437,28 @@ void RouteSingleCrossDomainEdge(
         band_r = std::max(band_r, pbox.r);
       }
     }
-    const double glob_base_l = std::min(
-        {ctx.has_upper_escape_bbox ? ctx.upper_escape_bbox.l : band_l,
-         st->has_lower_all ? st->lower_all_l : band_l, band_l});
-    const double glob_base_r = std::max(
-        {ctx.has_upper_escape_bbox ? ctx.upper_escape_bbox.r : band_r,
-         st->has_lower_all ? st->lower_all_r : band_r, band_r});
-    const double flank_l_band = SnapOutward(
-        band_l - stub_dist -
-            static_cast<double>(st->left_perim_idx) * track_pitch,
-        safe_grid_snap, true);
-    const double flank_l_glob = SnapOutward(
-        glob_base_l - stub_dist -
-            static_cast<double>(st->left_perim_idx) * track_pitch,
-        safe_grid_snap, true);
-    const double flank_r_band = SnapOutward(
-        band_r + stub_dist +
-            static_cast<double>(st->right_perim_idx) * track_pitch,
-        safe_grid_snap, false);
-    const double flank_r_glob = SnapOutward(
-        glob_base_r + stub_dist +
-            static_cast<double>(st->right_perim_idx) * track_pitch,
-        safe_grid_snap, false);
+    const double glob_base_l =
+        std::min({ctx.has_upper_escape_bbox ? ctx.upper_escape_bbox.l : band_l,
+                  st->has_lower_all ? st->lower_all_l : band_l, band_l});
+    const double glob_base_r =
+        std::max({ctx.has_upper_escape_bbox ? ctx.upper_escape_bbox.r : band_r,
+                  st->has_lower_all ? st->lower_all_r : band_r, band_r});
+    const double flank_l_band =
+        SnapOutward(band_l - stub_dist -
+                        static_cast<double>(st->left_perim_idx) * track_pitch,
+                    safe_grid_snap, true);
+    const double flank_l_glob =
+        SnapOutward(glob_base_l - stub_dist -
+                        static_cast<double>(st->left_perim_idx) * track_pitch,
+                    safe_grid_snap, true);
+    const double flank_r_band =
+        SnapOutward(band_r + stub_dist +
+                        static_cast<double>(st->right_perim_idx) * track_pitch,
+                    safe_grid_snap, false);
+    const double flank_r_glob =
+        SnapOutward(glob_base_r + stub_dist +
+                        static_cast<double>(st->right_perim_idx) * track_pitch,
+                    safe_grid_snap, false);
 
     for (double fx : {flank_l_band, flank_l_glob}) {
       CandRoute cand;
@@ -473,10 +474,10 @@ void RouteSingleCrossDomainEdge(
     }
 
     if (ctx.has_upper_escape_bbox) {
-      const double perim_top_y = SnapOutward(
-          ctx.upper_escape_bbox.t - stub_dist -
-              static_cast<double>(st->top_perim_idx) * track_pitch,
-          safe_grid_snap, true);
+      const double perim_top_y =
+          SnapOutward(ctx.upper_escape_bbox.t - stub_dist -
+                          static_cast<double>(st->top_perim_idx) * track_pitch,
+                      safe_grid_snap, true);
       for (int side = 0; side < 2; ++side) {
         const bool is_left = (side == 0);
         const double fx = is_left ? flank_l_glob : flank_r_glob;
@@ -498,16 +499,17 @@ void RouteSingleCrossDomainEdge(
       }
     }
 
-    // Fallback: corridor-coupled perimeter escape when all tighter routes failed.
+    // Fallback: corridor-coupled perimeter escape when all tighter routes
+    // failed.
     if (!has_best && ctx.has_phys_busbar && ctx.has_upper_escape_bbox &&
         ctx.corridor_hi_y >= ctx.corridor_lo_y - kGeomEps) {
       const bool prefer_left = (phys_pt.x - ctx.upper_escape_bbox.l) <=
                                (ctx.upper_escape_bbox.r - phys_pt.x);
       const double perim_x = prefer_left ? flank_l_glob : flank_r_glob;
-      const double perim_top_y = SnapOutward(
-          ctx.upper_escape_bbox.t - stub_dist -
-              static_cast<double>(st->top_perim_idx) * track_pitch,
-          safe_grid_snap, true);
+      const double perim_top_y =
+          SnapOutward(ctx.upper_escape_bbox.t - stub_dist -
+                          static_cast<double>(st->top_perim_idx) * track_pitch,
+                      safe_grid_snap, true);
 
       for (std::size_t ti = 0; ti <= st->track_ends.size() && !has_best; ++ti) {
         const double ty =
@@ -530,12 +532,8 @@ void RouteSingleCrossDomainEdge(
           pcands.push_back(std::move(c0));
         } else {
           CandRoute c0;
-          c0.pts = {phys_pt,
-                    phys_exit,
-                    {perim_x, phys_exit.y},
-                    {perim_x, ty},
-                    {ctrl_exit.x, ty},
-                    ctrl_exit,
+          c0.pts = {phys_pt,       phys_exit,         {perim_x, phys_exit.y},
+                    {perim_x, ty}, {ctrl_exit.x, ty}, ctrl_exit,
                     ctrl_pt};
           pcands.push_back(std::move(c0));
           CandRoute c1;
@@ -655,10 +653,9 @@ void MergeAndSortHybridResult(
             [](const auto& a, const auto& b) { return a.first < b.first; });
 
   result->block_quarter_turns = ctx->phys_res.block_quarter_turns;
-  result->block_quarter_turns.insert(
-      result->block_quarter_turns.end(),
-      ctx->ctrl_res.block_quarter_turns.begin(),
-      ctx->ctrl_res.block_quarter_turns.end());
+  result->block_quarter_turns.insert(result->block_quarter_turns.end(),
+                                     ctx->ctrl_res.block_quarter_turns.begin(),
+                                     ctx->ctrl_res.block_quarter_turns.end());
   std::sort(result->block_quarter_turns.begin(),
             result->block_quarter_turns.end(),
             [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -700,7 +697,7 @@ void MergeAndSortHybridResult(
 
 void RouteHybridCorridorAndFinalize(HybridLayoutContext* ctx,
                                     LayoutResult* result) {
-  SpatialGridIndex grid_index(256.0);
+  SpatialGridIndex grid_index(kDefaultSpatialGridCellSize);
   for (const auto& kv : ctx->final_rects) {
     grid_index.Insert(kv.first, kv.second);
   }

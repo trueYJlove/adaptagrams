@@ -30,10 +30,13 @@ include/localroute/
 ├── async_local_router.h       # 异步后台工作线程会话、视口优先调度与过期结果丢弃
 ├── layered_layout.h           # 控制/数据流框图分层自动排版接口（LayoutConfig / BlockLayoutHint / LayoutResult）
 ├── electrical_layout.h        # 电气无向图 / 混合域自动排版调度器（ComputeAutoLayout）、HVW-RSMT 与 TransformPhysicalBlockPins 接口
-└── topology_generator.h       # 纯 C++17 共享拓扑与控制系统预设生成器（供 canvas_widgets 预设与 L0 单测/基准共用，消除生产库反向依赖 tests/）
+└── topology_generator.h       # 纯 C++17 共享拓扑与控制系统预设生成器接口（供 canvas_widgets 预设与 L0 单测/基准共用，实现已下沉至 src/topology_generator.cc）
 
 src/
-├── geometry_utils.h             # 内部共享几何/引脚原语、窄缝缓冲与模板化路由校验工具（OrderedDoubleLess / FinitePt / FiniteRect / FindPinPtr / PrimaryPinDir / SnapVal / SimplifyOrthoPoints / RouteBounds / ComputeTerminalBufGeneric / ValidateAndSimplifyOrthoRoute 等）
+├── parallel_for.h               # L0 并发索引循环工具 ParallelForIndex（供局部重路由与异步批处理共用）
+├── layout_common_internal.h     # 排版内部共用工具（NormalizeQuarterTurns / DirUnitVector / IdPairHash）
+├── geometry_utils.h             # 内部共享几何/引脚原语、集中常量（kMaxWorldCoord / kMaxWireMatchEps / kWireMatchNudgeRatio / kDefaultSpatialGridCellSize）、窄缝缓冲与模板化路由校验工具（OrderedDoubleLess / FinitePt / FiniteRect / FindPinPtr / PrimaryPinDir / SnapVal / SimplifyOrthoPoints / RouteBounds / ComputeTerminalBufGeneric / ValidateAndSimplifyOrthoRoute 等）
+├── topology_generator.cc        # 共享拓扑与控制系统预设生成器实现（注册进 local_router 静态库）
 ├── lazy_hanan_a_star_solver.cc  # 默认求解器：非均匀正交网格 + 二维阻塞位图 + 三阶段正交 A*
 ├── local_orthogonal_router.cc   # 同步路由器实现、退化前置检查与 SVG 调试导出
 ├── channel_nudger.h / .cc       # 轻量局部通道分轨（按 NetKey 等距无交叉分轨）

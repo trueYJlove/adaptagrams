@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "geometry_utils.h"
+#include "layout_common_internal.h"
 #include "localroute/electrical_layout.h"
 
 namespace localroute {
@@ -40,21 +41,11 @@ inline unsigned PrimaryDir(unsigned dirs) {
   return localroute::PrimaryPinDir(dirs);
 }
 
-inline std::pair<double, double> DirUnitVector(unsigned dir) {
-  switch (dir) {
-    case kRight:
-      return {1.0, 0.0};
-    case kLeft:
-      return {-1.0, 0.0};
-    case kDown:
-      return {0.0, 1.0};
-    case kUp:
-    default:
-      return {0.0, -1.0};
-  }
-}
+using localroute::DirUnitVector;
+using localroute::IdPairHash;
+using localroute::NormalizeQuarterTurns;
 
-struct IncEdge {
+struct IncidentEdge {
   Id cid = 0;
   Id peer = 0;
   Id my_pin = 0;
@@ -66,7 +57,7 @@ struct PinSlot {
   Id pin_id = 0;
   double t_ideal = 0.0;
   double t_final = 0.0;
-  bool side_pos = false;  // false: kUp/kLeft, true: kDown/kRight
+  bool is_positive_side = false;  // false: kUp/kLeft, true: kDown/kRight
   bool is_local_aligned = false;
   int phase = -1;
   Id peer_block = 0;
@@ -136,7 +127,7 @@ void SolveBusbarResizingAndPins(
     int target_qt,
     const std::unordered_map<Id, Block>& orig_blocks,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
-    const std::unordered_map<Id, std::vector<IncEdge>>& adj,
+    const std::unordered_map<Id, std::vector<IncidentEdge>>& adj,
     const std::unordered_map<Id, Rect>& final_rects,
     const std::unordered_map<Id, Block>& working_blocks,
     const LayoutConfig& cfg,
@@ -154,7 +145,7 @@ Rect ResolveComponentOverlapsAndReprojectBuses(
     const std::vector<Id>& comp_buses,
     const std::unordered_map<Id, Block>& orig_blocks,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
-    const std::unordered_map<Id, std::vector<IncEdge>>& adj,
+    const std::unordered_map<Id, std::vector<IncidentEdge>>& adj,
     const std::unordered_map<Id, int>& chosen_qts,
     const std::unordered_map<Id, bool>& bus_vertical,
     const LayoutConfig& cfg,
@@ -172,7 +163,7 @@ bool TryLayoutSubstationBayMode2(
     const std::unordered_map<Id, std::vector<Id>>& uniq_nbrs,
     const std::unordered_map<Id, Block>& orig_blocks,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
-    const std::unordered_map<Id, std::vector<IncEdge>>& adj,
+    const std::unordered_map<Id, std::vector<IncidentEdge>>& adj,
     const LayoutConfig& cfg,
     double origin_x,
     double origin_y,
@@ -190,7 +181,7 @@ bool LayoutSingleComponent(
     const std::unordered_set<Id>& busbar_set,
     const std::unordered_map<Id, Block>& orig_blocks,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
-    const std::unordered_map<Id, std::vector<IncEdge>>& adj,
+    const std::unordered_map<Id, std::vector<IncidentEdge>>& adj,
     const LayoutConfig& cfg,
     double origin_x,
     double origin_y,

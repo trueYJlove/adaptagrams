@@ -7,6 +7,8 @@
 #include <unordered_set>
 #include <utility>
 
+#include "parallel_for.h"
+
 namespace localroute {
 
 AsyncLocalRouter::AsyncLocalRouter(LocalOrthogonalRouter initial)
@@ -347,8 +349,7 @@ void AsyncLocalRouter::CommitBatchOpsLocked(
     std::vector<std::pair<Id, Rect>>& rect_after_pins,
     std::vector<std::pair<Id, std::vector<Pin>>>& live_pin_updates,
     std::vector<std::pair<Id, Rect>>& live_moves,
-    const std::vector<Id>& removed_conns,
-    const std::set<Id>& extra_dirty) {
+    const std::vector<Id>& removed_conns, const std::set<Id>& extra_dirty) {
   FlushCoalescedEditsLocked();
   for (std::size_t i = 0; i < live_pin_updates.size(); ++i) {
     PendingOp op;
@@ -828,206 +829,170 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
         ready_generation_ = version;
       }
       try {
-      for (Id id : revert_ids) {
-        const auto pit = prior_routes.find(id);
-        if (pit != prior_routes.end() && snapshot.conns_.count(id)) {
-          snapshot.Publish(id, std::move(pit->second));
-        }
-      }
-      prior_routes.clear();
-      if (apply_nudging) {
-        snapshot.set_enable_channel_nudging(target_nudging);
-      }
-      if (apply_stubs) {
-        snapshot.set_stub_lengths(target_pin_stub, target_min_dst_stub);
-      }
-      if (apply_net_ids) {
-        snapshot.SetEquipotentialNetIds(std::move(target_net_ids));
-      }
-      for (auto& op : ops) {
-        switch (op.kind) {
-          case PendingOp::Kind::kMoveBatch: {
-            std::vector<std::pair<Id, Rect>> live_moves;
-            live_moves.reserve(op.moves.size());
-            for (const auto& m : op.moves) {
-              if (snapshot.blocks_.count(m.first)) {
-                live_moves.push_back(m);
-              }
-            }
-            if (!live_moves.empty()) {
-              snapshot.MoveBlocksBatch(live_moves);
-              snapshot.dirty_.clear();
-            }
-            break;
+        for (Id id : revert_ids) {
+          const auto pit = prior_routes.find(id);
+          if (pit != prior_routes.end() && snapshot.conns_.count(id)) {
+            snapshot.Publish(id, std::move(pit->second));
           }
-          case PendingOp::Kind::kAddBlock:
-            snapshot.AddBlock(std::move(op.block));
-            snapshot.dirty_.clear();
-            break;
-          case PendingOp::Kind::kRemoveBlock:
-            if (snapshot.blocks_.count(op.id)) {
-              snapshot.RemoveBlock(op.id);
-            }
-            break;
-          case PendingOp::Kind::kAddConnector:
-            if (snapshot.blocks_.count(op.conn.src) &&
-                snapshot.blocks_.count(op.conn.dst) &&
-                !snapshot.conns_.count(op.conn.id)) {
-              snapshot.AddConnector(op.conn);
-            }
-            break;
-          case PendingOp::Kind::kRemoveConnector:
-            if (snapshot.conns_.count(op.id)) {
-              snapshot.RemoveConnector(op.id);
-            }
-            break;
-          case PendingOp::Kind::kUpdateBlockPins:
-            if (snapshot.blocks_.count(op.id)) {
-              snapshot.UpdateBlockPins(op.id, op.rect, std::move(op.pins));
-              snapshot.dirty_.clear();
-            }
-            break;
-          case PendingOp::Kind::kSetRoute:
-            if (snapshot.conns_.count(op.id)) {
-              snapshot.Publish(op.id, std::move(op.route),
-                               /*keep_tight=*/op.is_tight);
-              if (op.is_tight) {
-                snapshot.tight_nudged_conns_.insert(op.id);
-              } else {
-                snapshot.tight_nudged_conns_.erase(op.id);
-              }
-            }
-            break;
         }
-      }
-      constexpr std::size_t kChunkSize = 64;
-      const std::size_t max_workers = std::min<std::size_t>(
-          8u, std::max<std::size_t>(1u, std::thread::hardware_concurrency()));
-      if (ids.size() >= kChunkSize && max_workers > 1) {
-        for (std::size_t chunk_start = 0; chunk_start < ids.size();) {
-          {
-            std::unique_lock<std::mutex> lock(mutex_);
-            wake_.wait(lock, [&] {
-              return stopped_ || version != generation_ || ready_.size() < 128;
-            });
-            if (stopped_ || version != generation_) {
+        prior_routes.clear();
+        if (apply_nudging) {
+          snapshot.set_enable_channel_nudging(target_nudging);
+        }
+        if (apply_stubs) {
+          snapshot.set_stub_lengths(target_pin_stub, target_min_dst_stub);
+        }
+        if (apply_net_ids) {
+          snapshot.SetEquipotentialNetIds(std::move(target_net_ids));
+        }
+        for (auto& op : ops) {
+          switch (op.kind) {
+            case PendingOp::Kind::kMoveBatch: {
+              std::vector<std::pair<Id, Rect>> live_moves;
+              live_moves.reserve(op.moves.size());
+              for (const auto& m : op.moves) {
+                if (snapshot.blocks_.count(m.first)) {
+                  live_moves.push_back(m);
+                }
+              }
+              if (!live_moves.empty()) {
+                snapshot.MoveBlocksBatch(live_moves);
+                snapshot.dirty_.clear();
+              }
               break;
             }
+            case PendingOp::Kind::kAddBlock:
+              snapshot.AddBlock(std::move(op.block));
+              snapshot.dirty_.clear();
+              break;
+            case PendingOp::Kind::kRemoveBlock:
+              if (snapshot.blocks_.count(op.id)) {
+                snapshot.RemoveBlock(op.id);
+              }
+              break;
+            case PendingOp::Kind::kAddConnector:
+              if (snapshot.blocks_.count(op.conn.src) &&
+                  snapshot.blocks_.count(op.conn.dst) &&
+                  !snapshot.conns_.count(op.conn.id)) {
+                snapshot.AddConnector(op.conn);
+              }
+              break;
+            case PendingOp::Kind::kRemoveConnector:
+              if (snapshot.conns_.count(op.id)) {
+                snapshot.RemoveConnector(op.id);
+              }
+              break;
+            case PendingOp::Kind::kUpdateBlockPins:
+              if (snapshot.blocks_.count(op.id)) {
+                snapshot.UpdateBlockPins(op.id, op.rect, std::move(op.pins));
+                snapshot.dirty_.clear();
+              }
+              break;
+            case PendingOp::Kind::kSetRoute:
+              if (snapshot.conns_.count(op.id)) {
+                snapshot.Publish(op.id, std::move(op.route),
+                                 /*keep_tight=*/op.is_tight);
+                if (op.is_tight) {
+                  snapshot.tight_nudged_conns_.insert(op.id);
+                } else {
+                  snapshot.tight_nudged_conns_.erase(op.id);
+                }
+              }
+              break;
           }
-          std::vector<std::pair<Id, bool>> chunk;
-          chunk.reserve(std::min(kChunkSize, ids.size() - chunk_start));
-          while (chunk_start < ids.size() && chunk.size() < kChunkSize) {
-            const auto& item = ids[chunk_start++];
-            if (!snapshot.conns_.count(item.first)) {
+        }
+        constexpr std::size_t kChunkSize = 64;
+        const std::size_t max_workers = std::min<std::size_t>(
+            8u, std::max<std::size_t>(1u, std::thread::hardware_concurrency()));
+        if (ids.size() >= kChunkSize && max_workers > 1) {
+          for (std::size_t chunk_start = 0; chunk_start < ids.size();) {
+            {
+              std::unique_lock<std::mutex> lock(mutex_);
+              wake_.wait(lock, [&] {
+                return stopped_ || version != generation_ ||
+                       ready_.size() < 128;
+              });
+              if (stopped_ || version != generation_) {
+                break;
+              }
+            }
+            std::vector<std::pair<Id, bool>> chunk;
+            chunk.reserve(std::min(kChunkSize, ids.size() - chunk_start));
+            while (chunk_start < ids.size() && chunk.size() < kChunkSize) {
+              const auto& item = ids[chunk_start++];
+              if (!snapshot.conns_.count(item.first)) {
+                continue;
+              }
+              if (!prior_routes.count(item.first)) {
+                const auto rit = snapshot.routes_.find(item.first);
+                if (rit != snapshot.routes_.end()) {
+                  prior_routes.emplace(item.first, rit->second);
+                } else {
+                  prior_routes.emplace(item.first, Route{});
+                }
+              }
+              chunk.push_back(item);
+            }
+            if (chunk.empty()) {
               continue;
             }
-            if (!prior_routes.count(item.first)) {
-              const auto rit = snapshot.routes_.find(item.first);
-              if (rit != snapshot.routes_.end()) {
-                prior_routes.emplace(item.first, rit->second);
-              } else {
-                prior_routes.emplace(item.first, Route{});
-              }
-            }
-            chunk.push_back(item);
-          }
-          if (chunk.empty()) {
-            continue;
-          }
-          std::vector<Route> solved(chunk.size());
-          const std::size_t worker_count = std::min(max_workers, chunk.size());
-          if (worker_count > 1) {
-            std::atomic<std::size_t> next_idx{0};
+            std::vector<Route> solved(chunk.size());
             const LocalOrthogonalRouter& const_snap = snapshot;
-            auto work = [&] {
-              for (;;) {
-                const std::size_t idx =
-                    next_idx.fetch_add(1, std::memory_order_relaxed);
-                if (idx >= chunk.size()) {
-                  return;
-                }
-                const auto& entry = chunk[idx];
-                solved[idx] = const_snap.SolveOne(
-                    const_snap.conns_.at(entry.first), entry.second);
-              }
-            };
-            std::vector<std::future<void>> workers;
-            workers.reserve(worker_count - 1);
-            for (std::size_t w = 1; w < worker_count; ++w) {
-              workers.push_back(std::async(std::launch::async, work));
-            }
-            std::exception_ptr first_exc;
-            try {
-              work();
-            } catch (...) {
-              first_exc = std::current_exception();
-            }
-            for (auto& wf : workers) {
-              try {
-                wf.get();
-              } catch (...) {
-                if (!first_exc) {
-                  first_exc = std::current_exception();
-                }
-              }
-            }
-            if (first_exc) {
-              std::rethrow_exception(first_exc);
-            }
-          } else {
-            for (std::size_t i = 0; i < chunk.size(); ++i) {
-              solved[i] = snapshot.SolveOne(snapshot.conns_.at(chunk[i].first),
-                                            chunk[i].second);
-            }
-          }
-          for (std::size_t i = 0; i < chunk.size(); ++i) {
-            snapshot.Publish(chunk[i].first, solved[i]);
-          }
-          std::lock_guard<std::mutex> lock(mutex_);
-          if (version == generation_) {
-            for (std::size_t i = 0; i < chunk.size(); ++i) {
-              ready_.emplace_back(chunk[i].first, std::move(solved[i]));
-            }
-          } else {
-            for (std::size_t i = 0; i < chunk.size(); ++i) {
-              discarded_ids.insert(chunk[i].first);
-            }
-            break;
-          }
-        }
-      } else {
-        for (const auto& item : ids) {
-          {
-            std::unique_lock<std::mutex> lock(mutex_);
-            wake_.wait(lock, [&] {
-              return stopped_ || version != generation_ || ready_.size() < 128;
+            ParallelForIndex(chunk.size(), max_workers, [&](std::size_t idx) {
+              const auto& entry = chunk[idx];
+              solved[idx] = const_snap.SolveOne(
+                  const_snap.conns_.at(entry.first), entry.second);
             });
-            if (stopped_ || version != generation_) {
+            for (std::size_t i = 0; i < chunk.size(); ++i) {
+              snapshot.Publish(chunk[i].first, solved[i]);
+            }
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (version == generation_) {
+              for (std::size_t i = 0; i < chunk.size(); ++i) {
+                ready_.emplace_back(chunk[i].first, std::move(solved[i]));
+              }
+            } else {
+              for (std::size_t i = 0; i < chunk.size(); ++i) {
+                discarded_ids.insert(chunk[i].first);
+              }
               break;
             }
           }
-          const Id id = item.first;
-          if (!snapshot.conns_.count(id)) {
-            continue;
-          }
-          if (!prior_routes.count(id)) {
-            const auto rit = snapshot.routes_.find(id);
-            if (rit != snapshot.routes_.end()) {
-              prior_routes.emplace(id, rit->second);
+        } else {
+          for (const auto& item : ids) {
+            {
+              std::unique_lock<std::mutex> lock(mutex_);
+              wake_.wait(lock, [&] {
+                return stopped_ || version != generation_ ||
+                       ready_.size() < 128;
+              });
+              if (stopped_ || version != generation_) {
+                break;
+              }
+            }
+            const Id id = item.first;
+            if (!snapshot.conns_.count(id)) {
+              continue;
+            }
+            if (!prior_routes.count(id)) {
+              const auto rit = snapshot.routes_.find(id);
+              if (rit != snapshot.routes_.end()) {
+                prior_routes.emplace(id, rit->second);
+              } else {
+                prior_routes.emplace(id, Route{});
+              }
+            }
+            Route route =
+                snapshot.SolveOne(snapshot.conns_.at(id), item.second);
+            snapshot.Publish(id, route);
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (version == generation_) {
+              ready_.emplace_back(id, std::move(route));
             } else {
-              prior_routes.emplace(id, Route{});
+              discarded_ids.insert(id);
             }
           }
-          Route route = snapshot.SolveOne(snapshot.conns_.at(id), item.second);
-          snapshot.Publish(id, route);
-          std::lock_guard<std::mutex> lock(mutex_);
-          if (version == generation_) {
-            ready_.emplace_back(id, std::move(route));
-          } else {
-            discarded_ids.insert(id);
-          }
         }
-      }
       } catch (...) {
         std::lock_guard<std::mutex> lock(mutex_);
         failure_ = std::current_exception();

@@ -226,7 +226,7 @@ bool TryDetectSubstationBayCluster(
     const std::unordered_map<Id, std::vector<Id>>& uniq_nbrs,
     const std::unordered_map<Id, Block>& orig_blocks,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
-    const std::unordered_map<Id, std::vector<IncEdge>>& adj,
+    const std::unordered_map<Id, std::vector<IncidentEdge>>& adj,
     const LayoutConfig& cfg,
     const std::unordered_map<Id, std::size_t>* external_deg,
     const std::unordered_map<Id, std::pair<double, double>>* external_peer_dir,
@@ -430,13 +430,13 @@ bool TryDetectSubstationBayCluster(
       q.pop();
       const auto ait = adj.find(u);
       if (ait == adj.end()) continue;
-      std::vector<IncEdge> inc = ait->second;
+      std::vector<IncidentEdge> inc = ait->second;
       std::sort(inc.begin(), inc.end(),
-                [](const IncEdge& x, const IncEdge& y) {
+                [](const IncidentEdge& x, const IncidentEdge& y) {
                   if (x.peer != y.peer) return x.peer < y.peer;
                   return x.cid < y.cid;
                 });
-      for (const IncEdge& ie : inc) {
+      for (const IncidentEdge& ie : inc) {
         if (ie.peer == root_anchor) continue;
         if (bcc_verts.count(ie.peer)) {
           return false;
@@ -462,17 +462,17 @@ bool TryDetectSubstationBayCluster(
       Id pin_next = 0;
       const auto ait = adj.find(sb);
       if (ait == adj.end()) continue;
-      for (const IncEdge& ie : ait->second) {
+      for (const IncidentEdge& ie : ait->second) {
         if (ie.peer == prev_in_bay) pin_prev = ie.my_pin;
         if (ie.peer == next_in_bay) pin_next = ie.my_pin;
       }
-      std::vector<IncEdge> inc = ait->second;
+      std::vector<IncidentEdge> inc = ait->second;
       std::sort(inc.begin(), inc.end(),
-                [](const IncEdge& x, const IncEdge& y) {
+                [](const IncidentEdge& x, const IncidentEdge& y) {
                   if (x.peer != y.peer) return x.peer < y.peer;
                   return x.cid < y.cid;
                 });
-      for (const IncEdge& ie : inc) {
+      for (const IncidentEdge& ie : inc) {
         if (bcc_verts.count(ie.peer) || claimed.count(ie.peer)) continue;
         BayTapFeeder tf;
         tf.anchor_block = sb;
@@ -505,13 +505,13 @@ bool TryDetectSubstationBayCluster(
       [&](Id bus_id, std::vector<SubstationBusRadial>* rad_out) -> bool {
     const auto ait = adj.find(bus_id);
     if (ait == adj.end()) return true;
-    std::vector<IncEdge> inc = ait->second;
+    std::vector<IncidentEdge> inc = ait->second;
     std::sort(inc.begin(), inc.end(),
-              [](const IncEdge& x, const IncEdge& y) {
+              [](const IncidentEdge& x, const IncidentEdge& y) {
                 if (x.peer != y.peer) return x.peer < y.peer;
                 return x.cid < y.cid;
               });
-    for (const IncEdge& ie : inc) {
+    for (const IncidentEdge& ie : inc) {
       if (bcc_verts.count(ie.peer) || claimed.count(ie.peer)) continue;
       SubstationBusRadial br;
       br.first_node = ie.peer;
@@ -685,8 +685,8 @@ bool TryDetectSubstationBayCluster(
 
 bool IsQuarterTurnAllowed(const BlockLayoutHint& h, int cand_qt,
                           const LayoutConfig& cfg) {
-  const int orig_qt = ((h.quarter_turns % 4) + 4) % 4;
-  const int norm_cand = ((cand_qt % 4) + 4) % 4;
+  const int orig_qt = NormalizeQuarterTurns(h.quarter_turns);
+  const int norm_cand = NormalizeQuarterTurns(cand_qt);
   if (norm_cand == orig_qt) {
     return true;
   }
@@ -700,8 +700,8 @@ bool IsQuarterTurnAllowed(const BlockLayoutHint& h, int cand_qt,
 
 int ResolveAllowedQuarterTurn(const BlockLayoutHint& h, int target_qt,
                               const LayoutConfig& cfg) {
-  const int orig_qt = ((h.quarter_turns % 4) + 4) % 4;
-  const int norm_qt = ((target_qt % 4) + 4) % 4;
+  const int orig_qt = NormalizeQuarterTurns(h.quarter_turns);
+  const int norm_qt = NormalizeQuarterTurns(target_qt);
   return IsQuarterTurnAllowed(h, norm_qt, cfg) ? norm_qt : orig_qt;
 }
 
@@ -709,15 +709,15 @@ bool IsBusbarVerticalAtQt(const Block& orig_blk, const BlockLayoutHint& h,
                           int target_qt) {
   const Rect orig_r = SanitizeRect(orig_blk.rect);
   const bool orig_rect_vert = (orig_r.b - orig_r.t) > (orig_r.r - orig_r.l);
-  const int orig_qt = ((h.quarter_turns % 4) + 4) % 4;
-  const int norm_qt = ((target_qt % 4) + 4) % 4;
+  const int orig_qt = NormalizeQuarterTurns(h.quarter_turns);
+  const int norm_qt = NormalizeQuarterTurns(target_qt);
   const bool swap_wh = (((norm_qt ^ orig_qt) & 1) != 0);
   return swap_wh ? !orig_rect_vert : orig_rect_vert;
 }
 
 int ChooseBusbarQuarterTurn(const Block& orig_blk, const BlockLayoutHint& h,
                             bool prefer_vertical, const LayoutConfig& cfg) {
-  const int orig_qt = ((h.quarter_turns % 4) + 4) % 4;
+  const int orig_qt = NormalizeQuarterTurns(h.quarter_turns);
   if (IsBusbarVerticalAtQt(orig_blk, h, orig_qt) == prefer_vertical) {
     return orig_qt;
   }
@@ -737,7 +737,7 @@ int ChooseBestQuarterTurns(
     const Block& orig_blk, const BlockLayoutHint& hint,
     const std::vector<std::pair<Id, std::pair<double, double>>>& pin_targets,
     int fallback_qt, const LayoutConfig& cfg) {
-  const int orig_qt = ((hint.quarter_turns % 4) + 4) % 4;
+  const int orig_qt = NormalizeQuarterTurns(hint.quarter_turns);
   if (!cfg.auto_rotate_physical_components || hint.orientation_locked) {
     return orig_qt;
   }
@@ -790,7 +790,7 @@ void ApplyBlockOrientation(
   if (bit == orig_blocks.end()) return;
   const auto hit = hints.find(bid);
   const BlockLayoutHint h = (hit != hints.end()) ? hit->second : BlockLayoutHint{};
-  const int orig_qt = ((h.quarter_turns % 4) + 4) % 4;
+  const int orig_qt = NormalizeQuarterTurns(h.quarter_turns);
   const int norm_qt = ResolveAllowedQuarterTurn(h, target_qt, cfg);
   (*chosen_qts)[bid] = norm_qt;
   (*working_blocks)[bid].pins = electrical_detail::ApplyPhysicalPose(
@@ -807,7 +807,7 @@ std::pair<double, double> OrientedDims(
   const double rh = r.b - r.t;
   const auto hit = hints.find(bid);
   const BlockLayoutHint h = (hit != hints.end()) ? hit->second : BlockLayoutHint{};
-  const int orig_qt = ((h.quarter_turns % 4) + 4) % 4;
+  const int orig_qt = NormalizeQuarterTurns(h.quarter_turns);
   const int norm_qt = ResolveAllowedQuarterTurn(h, target_qt, cfg);
   const bool swap_wh = (((norm_qt ^ orig_qt) & 1) != 0);
   return swap_wh ? std::make_pair(rh, rw) : std::make_pair(rw, rh);
@@ -818,7 +818,7 @@ void SolveBusbarResizingAndPins(
     int target_qt,
     const std::unordered_map<Id, Block>& orig_blocks,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
-    const std::unordered_map<Id, std::vector<IncEdge>>& adj,
+    const std::unordered_map<Id, std::vector<IncidentEdge>>& adj,
     const std::unordered_map<Id, Rect>& final_rects,
     const std::unordered_map<Id, Block>& working_blocks,
     const LayoutConfig& cfg,
@@ -831,7 +831,7 @@ void SolveBusbarResizingAndPins(
   const Block& orig_blk = bit->second;
   const auto hit = hints.find(bus_id);
   const BlockLayoutHint h = (hit != hints.end()) ? hit->second : BlockLayoutHint{};
-  const int orig_qt = ((h.quarter_turns % 4) + 4) % 4;
+  const int orig_qt = NormalizeQuarterTurns(h.quarter_turns);
   const int norm_qt = ResolveAllowedQuarterTurn(h, target_qt, cfg);
   const bool vert = IsBusbarVerticalAtQt(orig_blk, h, norm_qt);
   const bool horz = !vert;
@@ -870,9 +870,9 @@ void SolveBusbarResizingAndPins(
     return;
   }
 
-  std::unordered_map<Id, std::vector<const IncEdge*>> pin_edges;
+  std::unordered_map<Id, std::vector<const IncidentEdge*>> pin_edges;
   if (const auto ait = adj.find(bus_id); ait != adj.end()) {
-    for (const IncEdge& ie : ait->second) {
+    for (const IncidentEdge& ie : ait->second) {
       if (ie.my_pin != 0) {
         pin_edges[ie.my_pin].push_back(&ie);
       }
@@ -909,7 +909,7 @@ void SolveBusbarResizingAndPins(
     double single_peer_cx = 0.0;
     double single_peer_cy = 0.0;
     bool single_peer_is_vert_bus = false;
-    for (const IncEdge* ie : pe_it->second) {
+    for (const IncidentEdge* ie : pe_it->second) {
       const auto rpit = final_rects.find(ie->peer);
       const auto wpit = working_blocks.find(ie->peer);
       if (rpit == final_rects.end() || wpit == working_blocks.end()) {
@@ -1016,8 +1016,8 @@ void SolveBusbarResizingAndPins(
       }
     }
 
-    slot.side_pos = horz ? (avg_perp > b_cy) : (avg_perp > b_cx);
-    if (slot.side_pos) {
+    slot.is_positive_side = horz ? (avg_perp > b_cy) : (avg_perp > b_cx);
+    if (slot.is_positive_side) {
       side1_slots.push_back(slot);
     } else {
       side0_slots.push_back(slot);
@@ -1238,12 +1238,12 @@ void SolveBusbarResizingAndPins(
         std::clamp((rsl.slot.t_final - span_min) / span, 0.0, 1.0);
     if (horz) {
       p.x = norm_t;
-      p.y = rsl.slot.side_pos ? 1.0 : 0.0;
-      p.dirs = rsl.slot.side_pos ? kDown : kUp;
+      p.y = rsl.slot.is_positive_side ? 1.0 : 0.0;
+      p.dirs = rsl.slot.is_positive_side ? kDown : kUp;
     } else {
       p.y = norm_t;
-      p.x = rsl.slot.side_pos ? 1.0 : 0.0;
-      p.dirs = rsl.slot.side_pos ? kRight : kLeft;
+      p.x = rsl.slot.is_positive_side ? 1.0 : 0.0;
+      p.dirs = rsl.slot.is_positive_side ? kRight : kLeft;
     }
   }
 }
@@ -1255,7 +1255,7 @@ bool TryLayoutSubstationBayMode2(
     const std::unordered_map<Id, std::vector<Id>>& uniq_nbrs,
     const std::unordered_map<Id, Block>& orig_blocks,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
-    const std::unordered_map<Id, std::vector<IncEdge>>& adj,
+    const std::unordered_map<Id, std::vector<IncidentEdge>>& adj,
     const LayoutConfig& cfg,
     double origin_x,
     double origin_y,
@@ -1293,7 +1293,7 @@ bool TryLayoutSubstationBayMode2(
         (hit != hints.end()) ? hit->second : BlockLayoutHint{};
     bus_vertical[bid] =
         IsBusbarVerticalAtQt(orig_blocks.at(bid), h,
-                             ((h.quarter_turns % 4) + 4) % 4);
+                             NormalizeQuarterTurns(h.quarter_turns));
   }
   auto orient_main_rail = [&](Id rail_id) {
     const auto hit = hints.find(rail_id);
@@ -1337,9 +1337,9 @@ bool TryLayoutSubstationBayMode2(
       q.pop();
       const auto ait = adj.find(u);
       if (ait == adj.end()) continue;
-      std::vector<IncEdge> inc = ait->second;
+      std::vector<IncidentEdge> inc = ait->second;
       std::sort(inc.begin(), inc.end(),
-                [](const IncEdge& x, const IncEdge& y) {
+                [](const IncidentEdge& x, const IncidentEdge& y) {
                   const int kx = (x.phase_index < 0)
                                      ? std::numeric_limits<int>::max()
                                      : x.phase_index;
@@ -1350,7 +1350,7 @@ bool TryLayoutSubstationBayMode2(
                   if (x.peer != y.peer) return x.peer < y.peer;
                   return x.cid < y.cid;
                 });
-      for (const IncEdge& ie : inc) {
+      for (const IncidentEdge& ie : inc) {
         if (!member_set.count(ie.peer)) continue;
         if (!depth_of.count(ie.peer)) {
           depth_of[ie.peer] = depth_of[u] + 1;
@@ -1387,7 +1387,7 @@ bool TryLayoutSubstationBayMode2(
           role == ElectricalRole::kFaultBranch) {
         std::vector<std::pair<Id, std::pair<double, double>>> pin_t;
         if (const auto ait = adj.find(bid); ait != adj.end()) {
-          for (const IncEdge& ie : ait->second) {
+          for (const IncidentEdge& ie : ait->second) {
             pin_t.emplace_back(ie.my_pin, std::make_pair(-ox, -oy));
           }
         }
@@ -1397,7 +1397,7 @@ bool TryLayoutSubstationBayMode2(
         std::vector<std::pair<Id, std::pair<double, double>>> pin_t;
         const int my_d = depth_of[bid];
         if (const auto ait = adj.find(bid); ait != adj.end()) {
-          for (const IncEdge& ie : ait->second) {
+          for (const IncidentEdge& ie : ait->second) {
             const int pd =
                 depth_of.count(ie.peer) ? depth_of[ie.peer] : (my_d - 1);
             const double sgn = (pd < my_d) ? -1.0 : 1.0;
@@ -1499,7 +1499,7 @@ bool TryLayoutSubstationBayMode2(
           (i + 1 == L) ? sub_cluster.bus_bot : bay.series_blocks[i + 1];
       std::vector<std::pair<Id, std::pair<double, double>>> pin_t;
       if (const auto ait = adj.find(mbid); ait != adj.end()) {
-        for (const IncEdge& ie : ait->second) {
+        for (const IncidentEdge& ie : ait->second) {
           if (ie.peer == prev_b) {
             pin_t.emplace_back(ie.my_pin, std::make_pair(0.0, -1.0));
           } else if (ie.peer == next_b) {
@@ -2040,7 +2040,7 @@ Rect ResolveComponentOverlapsAndReprojectBuses(
     const std::vector<Id>& comp_buses,
     const std::unordered_map<Id, Block>& orig_blocks,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
-    const std::unordered_map<Id, std::vector<IncEdge>>& adj,
+    const std::unordered_map<Id, std::vector<IncidentEdge>>& adj,
     const std::unordered_map<Id, int>& chosen_qts,
     const std::unordered_map<Id, bool>& bus_vertical,
     const LayoutConfig& cfg, double obs_buf,

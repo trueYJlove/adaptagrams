@@ -1,5 +1,3 @@
-#include "layered_layout_internal.h"
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -12,6 +10,8 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#include "layered_layout_internal.h"
 
 namespace localroute {
 namespace layered_detail {
@@ -76,19 +76,16 @@ double ComputePortLocalSortKey(int ns_side, double pin_x, double pin_y,
   return std::clamp(pin_y, 0.0, 1.0);
 }
 
-// Computes Brandes-Walter-Zink (2020 errata Alg. 3a + Alg. 3b) + Ruegg (GD 2015)
-// port-aware horizontal/vertical alignment for one of the 4 passes.
+// Computes Brandes-Walter-Zink (2020 errata Alg. 3a + Alg. 3b) + Ruegg (GD
+// 2015) port-aware horizontal/vertical alignment for one of the 4 passes.
 std::vector<double> RunBrandesKopfPass(
     const std::vector<LayeredNode>& lnodes,
     const std::vector<std::vector<std::size_t>>& layers,
     const std::vector<SegEdge>& seg_edges,
     const std::vector<std::vector<std::size_t>>& in_segs,
     const std::vector<std::vector<std::size_t>>& out_segs,
-    const std::vector<bool>& type1_conflict,
-    double row_gap,
-    bool align_from_left,
-    bool dir_down,
-    bool prefer_top_bias) {
+    const std::vector<bool>& type1_conflict, double row_gap,
+    bool align_from_left, bool dir_down, bool prefer_top_bias) {
   const std::size_t n = lnodes.size();
   const std::size_t num_layers = layers.size();
   std::vector<double> occ_t_out(n, 0.0);
@@ -103,8 +100,7 @@ std::vector<double> RunBrandesKopfPass(
     const auto& src = layers[l];
     pass_layers[l].resize(src.size());
     for (std::size_t i = 0; i < src.size(); ++i) {
-      const std::size_t nid =
-          dir_down ? src[i] : src[src.size() - 1 - i];
+      const std::size_t nid = dir_down ? src[i] : src[src.size() - 1 - i];
       pass_layers[l][i] = nid;
       pass_order[nid] = i;
     }
@@ -148,7 +144,8 @@ std::vector<double> RunBrandesKopfPass(
       int r_prev = -1;
       for (std::size_t idx = 0; idx < pass_layers[l].size(); ++idx) {
         const std::size_t v = pass_layers[l][idx];
-        std::vector<std::pair<std::size_t, std::size_t>> cands;  // (nbr_ord, si)
+        std::vector<std::pair<std::size_t, std::size_t>>
+            cands;  // (nbr_ord, si)
         for (std::size_t si : in_segs[v]) {
           if (is_alignable_edge(si)) {
             cands.emplace_back(pass_order[seg_edges[si].left_lnode], si);
@@ -191,9 +188,8 @@ std::vector<double> RunBrandesKopfPass(
             align[u] = v;
             root[v] = root[u];
             align[v] = root[v];
-            inner_shift[v] =
-                inner_shift[u] + pass_port_off(u, se.left_pin_y) -
-                pass_port_off(v, se.right_pin_y);
+            inner_shift[v] = inner_shift[u] + pass_port_off(u, se.left_pin_y) -
+                             pass_port_off(v, se.right_pin_y);
             r_prev = u_ord;
           }
         }
@@ -214,22 +210,20 @@ std::vector<double> RunBrandesKopfPass(
         if (cands.empty()) {
           continue;
         }
-        std::sort(cands.begin(), cands.end(),
-                  [&](const auto& a, const auto& b) {
-                    if (a.first != b.first) {
-                      return a.first < b.first;
-                    }
-                    const SegEdge& sa = seg_edges[a.second];
-                    const SegEdge& sb = seg_edges[b.second];
-                    const double ya =
-                        dir_down ? sa.right_pin_y : -sa.right_pin_y;
-                    const double yb =
-                        dir_down ? sb.right_pin_y : -sb.right_pin_y;
-                    if (ya != yb) {
-                      return ya < yb;
-                    }
-                    return a.second < b.second;
-                  });
+        std::sort(
+            cands.begin(), cands.end(), [&](const auto& a, const auto& b) {
+              if (a.first != b.first) {
+                return a.first < b.first;
+              }
+              const SegEdge& sa = seg_edges[a.second];
+              const SegEdge& sb = seg_edges[b.second];
+              const double ya = dir_down ? sa.right_pin_y : -sa.right_pin_y;
+              const double yb = dir_down ? sb.right_pin_y : -sb.right_pin_y;
+              if (ya != yb) {
+                return ya < yb;
+              }
+              return a.second < b.second;
+            });
         const std::size_t d = cands.size();
         std::vector<std::size_t> order_picks;
         // Multi-fanout highest-target bias avoids 4-way cross branches and
@@ -262,9 +256,8 @@ std::vector<double> RunBrandesKopfPass(
             align[v] = u;
             root[u] = root[v];
             align[u] = root[u];
-            inner_shift[u] =
-                inner_shift[v] + pass_port_off(v, se.right_pin_y) -
-                pass_port_off(u, se.left_pin_y);
+            inner_shift[u] = inner_shift[v] + pass_port_off(v, se.right_pin_y) -
+                             pass_port_off(u, se.left_pin_y);
             r_prev = v_ord;
           }
         }
@@ -360,9 +353,9 @@ std::vector<double> RunBrandesKopfPass(
       const std::size_t c_u = sink[u];
       const std::size_t c_v = sink[v];
       if (c_u != c_v) {
-        const double cap = (y_root[v] + inner_shift[w]) -
-                           (y_root[u] + inner_shift[p] + lnodes[p].occ_h +
-                            row_gap);
+        const double cap =
+            (y_root[v] + inner_shift[w]) -
+            (y_root[u] + inner_shift[p] + lnodes[p].occ_h + row_gap);
         class_edges.push_back({c_u, c_v, cap});
       }
     }
@@ -449,14 +442,12 @@ std::vector<double> RunBrandesKopfPass(
 
 }  // namespace
 
-void RunComponentOrderingAndPlacement(
-    const LayoutConfig& cfg,
-    std::size_t real_node_count,
-    int max_sweeps,
-    double row_gap,
-    ComponentLayeringResult* layered,
-    std::size_t* crossings_before_out,
-    std::size_t* crossings_after_out) {
+void RunComponentOrderingAndPlacement(const LayoutConfig& cfg,
+                                      std::size_t real_node_count,
+                                      int max_sweeps, double row_gap,
+                                      ComponentLayeringResult* layered,
+                                      std::size_t* crossings_before_out,
+                                      std::size_t* crossings_after_out) {
   auto& lnodes = layered->lnodes;
   auto& layers = layered->layers;
   const auto& seg_edges = layered->seg_edges;
@@ -523,17 +514,16 @@ void RunComponentOrderingAndPlacement(
     if (l >= layer_edges.size() || layer_edges[l].size() < 2) {
       return 0;
     }
-    std::vector<std::tuple<std::size_t, double, std::uint64_t, std::size_t,
-                           double>>
+    std::vector<
+        std::tuple<std::size_t, double, std::uint64_t, std::size_t, double>>
         raw;
     raw.reserve(layer_edges[l].size());
     for (std::size_t si : layer_edges[l]) {
       const SegEdge& se = seg_edges[si];
       const double lp = ComputePortLocalSortKey(se.left_ns_side, se.left_pin_x,
                                                 se.left_pin_y, true);
-      const double rp = ComputePortLocalSortKey(se.right_ns_side,
-                                                se.right_pin_x, se.right_pin_y,
-                                                false);
+      const double rp = ComputePortLocalSortKey(
+          se.right_ns_side, se.right_pin_x, se.right_pin_y, false);
       raw.emplace_back(lnodes[se.left_lnode].order, lp, se.net_key,
                        lnodes[se.right_lnode].order, rp);
     }
@@ -640,18 +630,17 @@ void RunComponentOrderingAndPlacement(
           }
           keys.emplace_back(QuantizeSortKey(val, 1e6), lid);
         }
-        std::sort(keys.begin(), keys.end(),
-                  [&](const auto& a, const auto& b) {
-                    const LayeredNode& na = lnodes[a.second];
-                    const LayeredNode& nb = lnodes[b.second];
-                    if (na.is_feedback != nb.is_feedback) {
-                      return !na.is_feedback;
-                    }
-                    if (a.first != b.first) {
-                      return a.first < b.first;
-                    }
-                    return tie_break_less(a.second, b.second);
-                  });
+        std::sort(keys.begin(), keys.end(), [&](const auto& a, const auto& b) {
+          const LayeredNode& na = lnodes[a.second];
+          const LayeredNode& nb = lnodes[b.second];
+          if (na.is_feedback != nb.is_feedback) {
+            return !na.is_feedback;
+          }
+          if (a.first != b.first) {
+            return a.first < b.first;
+          }
+          return tie_break_less(a.second, b.second);
+        });
         for (std::size_t i = 0; i < keys.size(); ++i) {
           layers[l][i] = keys[i].second;
         }
@@ -677,18 +666,17 @@ void RunComponentOrderingAndPlacement(
           }
           keys.emplace_back(QuantizeSortKey(val, 1e6), lid);
         }
-        std::sort(keys.begin(), keys.end(),
-                  [&](const auto& a, const auto& b) {
-                    const LayeredNode& na = lnodes[a.second];
-                    const LayeredNode& nb = lnodes[b.second];
-                    if (na.is_feedback != nb.is_feedback) {
-                      return !na.is_feedback;
-                    }
-                    if (a.first != b.first) {
-                      return a.first < b.first;
-                    }
-                    return tie_break_less(a.second, b.second);
-                  });
+        std::sort(keys.begin(), keys.end(), [&](const auto& a, const auto& b) {
+          const LayeredNode& na = lnodes[a.second];
+          const LayeredNode& nb = lnodes[b.second];
+          if (na.is_feedback != nb.is_feedback) {
+            return !na.is_feedback;
+          }
+          if (a.first != b.first) {
+            return a.first < b.first;
+          }
+          return tie_break_less(a.second, b.second);
+        });
         for (std::size_t i = 0; i < keys.size(); ++i) {
           layers[l][i] = keys[i].second;
         }
@@ -881,7 +869,7 @@ void RunComponentOrderingAndPlacement(
     // When a non-dummy block fed via an N/S adjacent edge has no E->W
     // incoming edge anchoring its Y, ensure at least `ns_stub` vertical
     // lead-out room and propagate layer non-overlap constraints.
-    const double ns_stub = ComputeNsClearanceParams(cfg).pref_stub;
+    const double ns_stub = ComputeNorthSouthClearanceParams(cfg).pref_stub;
     for (std::size_t l = 0; l < num_layers; ++l) {
       double min_occ_t = 0.0;
       for (std::size_t idx = 0; idx < layers[l].size(); ++idx) {
@@ -927,7 +915,8 @@ void RunComponentOrderingAndPlacement(
                 const double dst_y = ln.y + ln.height * se.right_pin_y;
                 if (!has_ew_out ||
                     (dst_y > src_top - ns_stub && dst_y < src_bot + ns_stub)) {
-                  shift_down = std::max(shift_down, (src_bot + ns_stub) - dst_y);
+                  shift_down =
+                      std::max(shift_down, (src_bot + ns_stub) - dst_y);
                 }
               } else if (se.left_ns_side < 0 && se.right_ns_side == 0) {
                 const double src_top = src.y;
@@ -940,7 +929,8 @@ void RunComponentOrderingAndPlacement(
                 const double src_y = src.y + src.height * se.left_pin_y;
                 const double dst_top = ln.y;
                 if (dst_top > src_y - ns_stub && dst_top < src_y + ns_stub) {
-                  shift_down = std::max(shift_down, (src_y + ns_stub) - dst_top);
+                  shift_down =
+                      std::max(shift_down, (src_y + ns_stub) - dst_top);
                 }
               } else if (se.left_ns_side == 0 && se.right_ns_side > 0) {
                 const double src_y = src.y + src.height * se.left_pin_y;
@@ -951,7 +941,8 @@ void RunComponentOrderingAndPlacement(
               }
             }
             if (shift_down > 0.0 && shift_up > 0.0) {
-              // Bidirectional N/S pull conflicts: leave Y unchanged for corridor routing.
+              // Bidirectional N/S pull conflicts: leave Y unchanged for
+              // corridor routing.
             } else if (shift_down > 0.0) {
               ln.occ_t += shift_down;
             } else if (shift_up > 0.0) {
@@ -1006,12 +997,12 @@ void RunComponentOrderingAndPlacement(
             const double my_rel_y =
                 use_incoming ? se.right_pin_y : se.left_pin_y;
             const LayeredNode& nbr = lnodes[nbr_id];
-            const double nbr_world_y =
-                nbr.is_dummy ? (nbr.occ_t + nbr.occ_h * 0.5)
-                             : (nbr.y + nbr_rel_y * nbr.height);
-            const double my_offset =
-                ln.is_dummy ? (ln.occ_h * 0.5)
-                            : (ln.top_ext + my_rel_y * ln.height);
+            const double nbr_world_y = nbr.is_dummy
+                                           ? (nbr.occ_t + nbr.occ_h * 0.5)
+                                           : (nbr.y + nbr_rel_y * nbr.height);
+            const double my_offset = ln.is_dummy
+                                         ? (ln.occ_h * 0.5)
+                                         : (ln.top_ext + my_rel_y * ln.height);
             cands.push_back(nbr_world_y - my_offset);
           }
           if (cands.empty()) {
@@ -1052,9 +1043,10 @@ void RunComponentOrderingAndPlacement(
     }
   }
 
-  // Align connected pure feedback-chain nodes (all nodes is_feedback, horizontal
-  // E->W feedback edges across distinct layers) onto a shared pin Y axis without
-  // re-snapping block tops or introducing overlaps with forward/area blocks.
+  // Align connected pure feedback-chain nodes (all nodes is_feedback,
+  // horizontal E->W feedback edges across distinct layers) onto a shared pin Y
+  // axis without re-snapping block tops or introducing overlaps with
+  // forward/area blocks.
   if (cfg.align_ports_straight && lnodes.size() >= 2) {
     const std::size_t n_nodes = lnodes.size();
     std::vector<std::size_t> pos_in_layer(n_nodes, 0);
@@ -1227,8 +1219,7 @@ void RunComponentOrderingAndPlacement(
 bool ResolvePartialLayoutAgainstFixedObstacles(
     std::vector<std::pair<Id, Rect>>* block_rects,
     std::vector<std::pair<Id, std::vector<Point>>>* layered_routes,
-    const std::vector<Rect>& fixed_obstacles,
-    const LayoutConfig& cfg) {
+    const std::vector<Rect>& fixed_obstacles, const LayoutConfig& cfg) {
   if (!block_rects || block_rects->empty() || fixed_obstacles.empty()) {
     return true;
   }
@@ -1242,8 +1233,8 @@ bool ResolvePartialLayoutAgainstFixedObstacles(
 
   auto overlaps_fixed = [&](double dx, double dy) -> bool {
     for (const auto& kv : *block_rects) {
-      const Rect shifted{kv.second.l + dx, kv.second.t + dy,
-                         kv.second.r + dx, kv.second.b + dy};
+      const Rect shifted{kv.second.l + dx, kv.second.t + dy, kv.second.r + dx,
+                         kv.second.b + dy};
       for (const Rect& obs : fixed_obstacles) {
         if (shifted.Intersects(obs)) {
           return true;
@@ -1351,21 +1342,21 @@ bool ResolvePartialLayoutAgainstFixedObstacles(
     cands.push_back({-rx, -ry, 19});
   }
 
-  std::sort(cands.begin(), cands.end(), [](const ShiftCand& a, const ShiftCand& b) {
-    const double da =
-        layered_detail::QuantizeSortKey(std::hypot(a.dx, a.dy), 1e3);
-    const double db =
-        layered_detail::QuantizeSortKey(std::hypot(b.dx, b.dy), 1e3);
-    if (da != db) {
-      return da < db;
-    }
-    return a.prio < b.prio;
-  });
+  std::sort(cands.begin(), cands.end(),
+            [](const ShiftCand& a, const ShiftCand& b) {
+              const double da =
+                  layered_detail::QuantizeSortKey(std::hypot(a.dx, a.dy), 1e3);
+              const double db =
+                  layered_detail::QuantizeSortKey(std::hypot(b.dx, b.dy), 1e3);
+              if (da != db) {
+                return da < db;
+              }
+              return a.prio < b.prio;
+            });
 
   // Bound Tier 1 to local reach so dense surrounding cages escalate to Tier 2.
-  const double max_local_dist =
-      std::max({320.0, group_w * 1.35 + h_pad + 80.0,
-                group_h * 1.35 + v_pad + 80.0});
+  const double max_local_dist = std::max(
+      {320.0, group_w * 1.35 + h_pad + 80.0, group_h * 1.35 + v_pad + 80.0});
   const double max_local_dist_sq = max_local_dist * max_local_dist;
 
   for (const ShiftCand& c : cands) {
@@ -1460,10 +1451,10 @@ bool ResolvePartialLayoutAgainstFixedObstacles(
       const double snt = snap_v(nt);
       const double dx = snl - cur.l;
       const double dy = snt - cur.t;
-      pcands.push_back({snl, snt,
-                        layered_detail::QuantizeSortKey(std::hypot(dx, dy), 1e3),
-                        layered_detail::QuantizeSortKey(snt, 1e3),
-                        layered_detail::QuantizeSortKey(snl, 1e3)});
+      pcands.push_back(
+          {snl, snt, layered_detail::QuantizeSortKey(std::hypot(dx, dy), 1e3),
+           layered_detail::QuantizeSortKey(snt, 1e3),
+           layered_detail::QuantizeSortKey(snl, 1e3)});
     };
 
     const double gap_pad = std::max(8.0, cfg.obstacle_buffer);
@@ -1497,11 +1488,10 @@ bool ResolvePartialLayoutAgainstFixedObstacles(
       }
     }
 
-    std::sort(pcands.begin(), pcands.end(),
-              [](const PosCand& a, const PosCand& b) {
-                return std::tie(a.qdist, a.qt, a.ql) <
-                       std::tie(b.qdist, b.qt, b.ql);
-              });
+    std::sort(
+        pcands.begin(), pcands.end(), [](const PosCand& a, const PosCand& b) {
+          return std::tie(a.qdist, a.qt, a.ql) < std::tie(b.qdist, b.qt, b.ql);
+        });
 
     bool placed = false;
     for (const double margin : {4.0, 0.0}) {

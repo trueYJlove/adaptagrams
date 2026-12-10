@@ -1,5 +1,3 @@
-#include "electrical_layout_internal.h"
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -10,7 +8,9 @@
 #include <utility>
 #include <vector>
 
+#include "electrical_layout_internal.h"
 #include "electrical_placement_solvers.h"
+#include "layout_common_internal.h"
 #include "localroute/spatial_grid_index.h"
 
 namespace localroute {
@@ -21,8 +21,7 @@ void ReassignHubPhysicalPorts(
     const std::unordered_map<Id, Conn>& conns,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const std::unordered_map<Id, Rect>& final_rects,
-    std::unordered_map<Id, Block>* working_blocks,
-    LayoutResult* result) {
+    std::unordered_map<Id, Block>* working_blocks, LayoutResult* result) {
   if (!working_blocks || !result || movable_ids.empty()) {
     return;
   }
@@ -125,8 +124,8 @@ void ReassignHubPhysicalPorts(
       const auto cnt_it = peer_cnt.find(p.id);
       if (cnt_it == peer_cnt.end() || cnt_it->second == 0) {
         const int s = orig_side_of(p);
-        const double along = (s < 2) ? (self_r.t + p.y * self_h)
-                                     : (self_r.l + p.x * self_w);
+        const double along =
+            (s < 2) ? (self_r.t + p.y * self_h) : (self_r.l + p.x * self_w);
         by_side[static_cast<std::size_t>(s)].push_back({pi, along, p.id});
         continue;
       }
@@ -170,8 +169,10 @@ void ReassignHubPhysicalPorts(
       if (vec.empty()) continue;
       std::sort(vec.begin(), vec.end(),
                 [](const SideEntry& a, const SideEntry& b) {
-                  if (OrderedDoubleLess(a.peer_along, b.peer_along)) return true;
-                  if (OrderedDoubleLess(b.peer_along, a.peer_along)) return false;
+                  if (OrderedDoubleLess(a.peer_along, b.peer_along))
+                    return true;
+                  if (OrderedDoubleLess(b.peer_along, a.peer_along))
+                    return false;
                   return a.pin_id < b.pin_id;
                 });
       const std::size_t m = vec.size();
@@ -274,8 +275,8 @@ void OptimizePhysicalOrientations(
     const BlockLayoutHint h = get_hint(bid);
     const Block& blk = working_blocks->at(bid);
     orig_poses.emplace(
-        bid, OrigPose{h.is_flipped, ((h.quarter_turns % 4) + 4) % 4, blk.pins,
-                      final_rects->at(bid)});
+        bid, OrigPose{h.is_flipped, NormalizeQuarterTurns(h.quarter_turns),
+                      blk.pins, final_rects->at(bid)});
   }
 
   std::unordered_map<Id, std::vector<const Conn*>> inc_conns;
@@ -355,8 +356,8 @@ void OptimizePhysicalOrientations(
       Rect best_rect = base_r;
 
       for (int s = 0; s < 8; ++s) {
-        if ((h.allowed_orientations_mask & static_cast<std::uint8_t>(1u << s)) ==
-            0) {
+        if ((h.allowed_orientations_mask &
+             static_cast<std::uint8_t>(1u << s)) == 0) {
           continue;
         }
         const bool cand_flipped = (s >= 4);
@@ -368,8 +369,8 @@ void OptimizePhysicalOrientations(
                              cy + 0.5 * ch};
         const std::vector<Pin> cand_pins = ApplyPhysicalPose(
             op.pins, op.flipped, op.qt, cand_flipped, cand_qt);
-        const double cost = evaluate_cost(bid, cand_pins, cand_rect,
-                                          cand_flipped, cand_qt, op);
+        const double cost =
+            evaluate_cost(bid, cand_pins, cand_rect, cand_flipped, cand_qt, op);
         if (cost + 1e-6 < best_cost) {
           best_cost = cost;
           best_qt = cand_qt;
@@ -423,7 +424,8 @@ void OptimizePhysicalOrientations(
       if (final_flipped != op.flipped) {
         result->block_flipped_states.emplace_back(bid, final_flipped);
       }
-      result->block_updated_pins.emplace_back(bid, working_blocks->at(bid).pins);
+      result->block_updated_pins.emplace_back(bid,
+                                              working_blocks->at(bid).pins);
     }
   }
 }
@@ -457,7 +459,7 @@ void AlignLocalPinCorridors(
   };
 
   std::unordered_set<Id> movable_set(movable_ids.begin(), movable_ids.end());
-  SpatialGridIndex grid(256.0);
+  SpatialGridIndex grid(kDefaultSpatialGridCellSize);
   std::unordered_map<Id, Rect> grid_boxes;
   grid_boxes.reserve(final_rects->size() + locked_rects.size());
   std::vector<Rect> existing_locked;
@@ -868,12 +870,10 @@ void AlignLocalPinCorridors(
     const Id h_peer_id = u_is_h ? lk0.peer_id : lk1.peer_id;
     const Id v_peer_id = u_is_h ? lk1.peer_id : lk0.peer_id;
 
-    const bool h_outward =
-        (h_dir == kRight && pv_end.x >= ph.x + stub_dist) ||
-        (h_dir == kLeft && pv_end.x <= ph.x - stub_dist);
-    const bool v_outward =
-        (v_dir == kUp && pv_end.y >= ph.y + stub_dist) ||
-        (v_dir == kDown && pv_end.y <= ph.y - stub_dist);
+    const bool h_outward = (h_dir == kRight && pv_end.x >= ph.x + stub_dist) ||
+                           (h_dir == kLeft && pv_end.x <= ph.x - stub_dist);
+    const bool v_outward = (v_dir == kUp && pv_end.y >= ph.y + stub_dist) ||
+                           (v_dir == kDown && pv_end.y <= ph.y - stub_dist);
     if (!h_outward || !v_outward) {
       continue;
     }
@@ -885,15 +885,15 @@ void AlignLocalPinCorridors(
           PrimaryPinDir(self_to_v->dirs) != expect_to_v) {
         continue;
       }
-      const double min_t = (v_dir == kUp) ? (ph.y + stub_dist)
-                                          : (pv_end.y + stub_dist);
+      const double min_t =
+          (v_dir == kUp) ? (ph.y + stub_dist) : (pv_end.y + stub_dist);
       const double max_t = (v_dir == kUp) ? (pv_end.y - ht - stub_dist)
                                           : (ph.y - ht - stub_dist);
       const double relaxed_min_t =
           (v_dir == kUp) ? (ph.y + obs_buf + 2.0) : (pv_end.y + obs_buf + 2.0);
-      const double relaxed_max_t =
-          (v_dir == kUp) ? (pv_end.y - ht - obs_buf - 2.0)
-                         : (ph.y - ht - obs_buf - 2.0);
+      const double relaxed_max_t = (v_dir == kUp)
+                                       ? (pv_end.y - ht - obs_buf - 2.0)
+                                       : (ph.y - ht - obs_buf - 2.0);
       std::vector<double> cand_ts;
       if (min_t <= max_t) {
         cand_ts.push_back(std::clamp(orig_r.t, min_t, max_t));
@@ -903,8 +903,8 @@ void AlignLocalPinCorridors(
         cand_ts.push_back(0.5 * (relaxed_min_t + relaxed_max_t));
       }
       for (double ct : cand_ts) {
-        Rect cand = make_aligned_rect_x(
-            Rect{orig_r.l, ct, orig_r.r, ct + ht}, *self_to_v, pv_end.x);
+        Rect cand = make_aligned_rect_x(Rect{orig_r.l, ct, orig_r.r, ct + ht},
+                                        *self_to_v, pv_end.x);
         if (!is_cand_free(bid, cand)) continue;
         const Point p_self_v = PinPosition(cand, *self_to_v);
         const Point p_self_h = PinPosition(cand, *self_to_h);
@@ -927,16 +927,16 @@ void AlignLocalPinCorridors(
           PrimaryPinDir(self_to_v->dirs) != expect_to_v) {
         continue;
       }
-      const double min_l = (h_dir == kRight) ? (ph.x + stub_dist)
-                                             : (pv_end.x + stub_dist);
+      const double min_l =
+          (h_dir == kRight) ? (ph.x + stub_dist) : (pv_end.x + stub_dist);
       const double max_l = (h_dir == kRight) ? (pv_end.x - w - stub_dist)
                                              : (ph.x - w - stub_dist);
-      const double relaxed_min_l =
-          (h_dir == kRight) ? (ph.x + obs_buf + 2.0)
-                            : (pv_end.x + obs_buf + 2.0);
-      const double relaxed_max_l =
-          (h_dir == kRight) ? (pv_end.x - w - obs_buf - 2.0)
-                            : (ph.x - w - obs_buf - 2.0);
+      const double relaxed_min_l = (h_dir == kRight)
+                                       ? (ph.x + obs_buf + 2.0)
+                                       : (pv_end.x + obs_buf + 2.0);
+      const double relaxed_max_l = (h_dir == kRight)
+                                       ? (pv_end.x - w - obs_buf - 2.0)
+                                       : (ph.x - w - obs_buf - 2.0);
       std::vector<double> cand_ls;
       if (min_l <= max_l) {
         cand_ls.push_back(std::clamp(orig_r.l, min_l, max_l));
@@ -946,8 +946,8 @@ void AlignLocalPinCorridors(
         cand_ls.push_back(0.5 * (relaxed_min_l + relaxed_max_l));
       }
       for (double cl : cand_ls) {
-        Rect cand = make_aligned_rect_y(
-            Rect{cl, orig_r.t, cl + w, orig_r.b}, *self_to_h, ph.y);
+        Rect cand = make_aligned_rect_y(Rect{cl, orig_r.t, cl + w, orig_r.b},
+                                        *self_to_h, ph.y);
         if (!is_cand_free(bid, cand)) continue;
         const Point p_self_h = PinPosition(cand, *self_to_h);
         const Point p_self_v = PinPosition(cand, *self_to_v);
@@ -987,7 +987,8 @@ void AlignLocalPinCorridors(
     const Pin* self_pin = FindPinPtr(bit->second, lk.self_pin);
     const auto pbit = working_blocks.find(lk.peer_id);
     const auto prit = final_rects->find(lk.peer_id);
-    if (!self_pin || pbit == working_blocks.end() || prit == final_rects->end()) {
+    if (!self_pin || pbit == working_blocks.end() ||
+        prit == final_rects->end()) {
       continue;
     }
     const Pin* peer_pin = FindPinPtr(pbit->second, lk.peer_pin);
@@ -1001,12 +1002,10 @@ void AlignLocalPinCorridors(
     const unsigned sd = PrimaryPinDir(self_pin->dirs);
     const unsigned pd = PrimaryPinDir(peer_pin->dirs);
 
-    const bool h_opposing =
-        (sd == kRight && pd == kLeft && pb.x > pa.x) ||
-        (sd == kLeft && pd == kRight && pb.x < pa.x);
-    const bool v_opposing =
-        (sd == kDown && pd == kUp && pb.y > pa.y) ||
-        (sd == kUp && pd == kDown && pb.y < pa.y);
+    const bool h_opposing = (sd == kRight && pd == kLeft && pb.x > pa.x) ||
+                            (sd == kLeft && pd == kRight && pb.x < pa.x);
+    const bool v_opposing = (sd == kDown && pd == kUp && pb.y > pa.y) ||
+                            (sd == kUp && pd == kDown && pb.y < pa.y);
 
     if (h_opposing && std::abs(pa.y - pb.y) > 1e-9) {
       const Rect cand = make_aligned_rect_y(orig_r, *self_pin, pb.y);

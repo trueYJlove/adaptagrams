@@ -13,6 +13,7 @@
 
 #include "geometry_utils.h"
 #include "layered_layout_internal.h"
+#include "layout_common_internal.h"
 
 namespace localroute {
 namespace {
@@ -748,7 +749,7 @@ LayoutResult ComputeLayeredLayout(
           (hit != hints.end()) ? hit->second : BlockLayoutHint{};
       orig_hints.emplace(id, h);
 
-      const int norm_qt = ((h.quarter_turns % 4) + 4) % 4;
+      const int norm_qt = NormalizeQuarterTurns(h.quarter_turns);
       const bool can_rtl_flip =
           !h.locked && h.allow_auto_flip && !h.is_physical &&
           !h.pin_to_left_boundary && !h.pin_to_right_boundary &&
