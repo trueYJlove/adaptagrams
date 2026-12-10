@@ -481,8 +481,15 @@ void BlockAndAnnotationPass::Render(QPainter& painter,
                               scr_blk.top() - th - 2.0 * zoom, tw, th);
             break;
           case core::NamePlacement::kBelow:
-            scr_name = QRectF(scr_blk.center().x() - tw * 0.5,
-                              scr_blk.bottom() + 2.0 * zoom, tw, th);
+            if (core::ShouldOffsetBelowLabelFromDownPin(visual->name_placement,
+                                                        block.pins)) {
+              scr_name = QRectF(scr_blk.center().x() + 6.0 * zoom,
+                                scr_blk.bottom() + 2.0 * zoom, tw, th);
+              align = Qt::AlignLeft | Qt::AlignVCenter;
+            } else {
+              scr_name = QRectF(scr_blk.center().x() - tw * 0.5,
+                                scr_blk.bottom() + 2.0 * zoom, tw, th);
+            }
             break;
           case core::NamePlacement::kLeft:
             scr_name = QRectF(scr_blk.left() - tw - 4.0 * zoom,

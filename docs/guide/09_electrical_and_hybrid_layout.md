@@ -185,7 +185,7 @@ flowchart LR
 1. **Stage 1（图切分）**：`PartitionHybridSubgraphs()` 将所有 `is_physical == true` 的块（含双域混合块，如受控源、传感器、开关管）划入 $G_{\text{phys}}$，其余划入 $G_{\text{ctrl}}$；`PartitionHybridEdges()` 将连线拆为 `phys_conns`、`ctrl_conns` 和跨域边 `cross_conn_ids`。
 2. **Stage 2（上方物理区与闭环分析）**：`ArrangePhysicalUpperZone()` 调用 `ComputeElectricalLayout()` 排布 $G_{\text{phys}}$；随后 `AnalyzeCrossDomainAnchorsAndLoop()` 在控制子图上做 BFS 找出所有从物理采样点可达的闭环驱动节点 `loop_drive_nodes`，统计采样端口平均 X 与驱动端口平均 X。
 3. **Stage 3（开环贴靠与 RTL 判定）**：
-   - `DockOpenLoopExcitations()` 识别仅直接驱动物理端口、无内部控制连线的独立开环激励源（如 `Step`、`Pulse`）。在避开已落位物理块和 `phys_res.layered_routes`（含 `obs_buf` 净空）的前提下，直接贴靠在目标物理端口旁；如果该块允许翻转且与目标引脚背靠背，自动水平镜像实现 0 折直连。
+   - `DockOpenLoopExcitations()` 识别仅直接驱动物理端口、无内部控制连线的独立开环激励源（如 `Step`、`Pulse`）。在避开已落位物理块和 `phys_res.layered_routes`（含 `obs_buf` 净空）的前提下，直接贴靠在目标物理端口旁；水平停靠净距自动计入 `EdgeLayoutHint::label_width` 防止线标签压框；当目标引脚朝上/下而水平信号块不可垂直旋转时采用无绕线 L 形角点停靠，并在允许翻转且背靠背时自动水平镜像。
    - `ResolveClosedLoopRtlAndUpperBounds()` 对比采样与驱动锚点均值：一旦 `mean_sense > mean_drive + 20.0`（右侧采样、左侧驱动），自动置 `ctx->ctrl_cfg.flow_right_to_left = true`，并汇总上方物理区、物理走线与贴靠块的联合包围盒 `upper_escape_bbox` 与底边界 `upper_pad_b`。
 
 ### 6.2 Stage 4：下方控制区多分量协同（`src/hybrid_layout_control_zone.cc`）

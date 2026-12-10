@@ -790,8 +790,10 @@ bool LayoutSingleComponent(
       return {0.0, 1.0};
     }
     if (gc.is_top_row && !gc.is_bottom_hub) {
-      if (gc.is_left_col && !gc.is_right_col) return {-1.0, 0.0};
-      if (gc.is_right_col && !gc.is_left_col) return {1.0, 0.0};
+      if (vert) {
+        if (gc.is_left_col && !gc.is_right_col) return {-1.0, 0.0};
+        if (gc.is_right_col && !gc.is_left_col) return {1.0, 0.0};
+      }
       return {0.0, -1.0};
     }
     if (gc.is_bottom_hub) return {0.0, 1.0};

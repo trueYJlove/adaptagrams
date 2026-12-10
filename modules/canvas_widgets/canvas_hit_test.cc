@@ -784,7 +784,13 @@ QRectF CanvasWidget::ComputeBlockNameScreenRect(localroute::Id block_id,
       name_rect = QRectF(cx - tw * 0.5, br.top() - th - gap_v, tw, th);
       break;
     case NamePlacement::kBelow:
-      name_rect = QRectF(cx - tw * 0.5, br.bottom() + gap_v, tw, th);
+      if (ShouldOffsetBelowLabelFromDownPin(visual->name_placement,
+                                            bit->second.pins)) {
+        name_rect = QRectF(cx + 6.0 * zoom_, br.bottom() + gap_v, tw, th);
+        align = Qt::AlignLeft | Qt::AlignVCenter;
+      } else {
+        name_rect = QRectF(cx - tw * 0.5, br.bottom() + gap_v, tw, th);
+      }
       break;
     case NamePlacement::kLeft:
       name_rect = QRectF(br.left() - tw - gap_h, cy - th * 0.5, tw, th);

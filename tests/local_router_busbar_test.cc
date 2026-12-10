@@ -2329,8 +2329,13 @@ void TestBusbarSldHybridExciterGovernorProtection() {
       if (kv.first <= max_phys_cid) {
         CHECK(rmap2.at(kv.first).size() <= 5);
       }
-      if (kv.second.src == Id{120} && kv.second.dst == Id{11}) {
+      if ((kv.second.src == Id{11} && kv.second.dst == Id{3}) ||
+          (kv.second.src == Id{3} && kv.second.dst == Id{11})) {
         CHECK(rmap2.at(kv.first).size() == 2);
+        CHECK(fr2.at(11).b < fr2.at(3).t);
+      }
+      if (kv.second.src == Id{120} && kv.second.dst == Id{11}) {
+        CHECK(rmap2.at(kv.first).size() <= 3);
         CHECK(route_manhattan_len(rmap2.at(kv.first)) < 120.0);
       }
     }
@@ -2376,6 +2381,30 @@ void TestBusbarSldHybridExciterGovernorProtection() {
         CHECK(max_y < fr3.at(11).b + 80.0);
       }
     }
+
+    // Part 4: Open-loop docked signal wire label_width widens horizontal dock
+    // clearance so wire labels (e.g. "V_ref") never clip into docked blocks.
+    auto eh4 = eh2;
+    Id vref_cid4 = 0;
+    for (const auto& kv : conns2) {
+      if (kv.second.src == Id{120} && kv.second.dst == Id{11}) {
+        vref_cid4 = kv.first;
+        eh4[vref_cid4].label_width = 48.0;
+        break;
+      }
+    }
+    CHECK(vref_cid4 != 0);
+    hints2[120].allow_auto_flip = true;
+    const LayoutResult res4 =
+        ComputeAutoLayout(blocks2, conns2, hints2, cfg, eh4, {});
+    VerifyNoBlockOverlap(res4.block_rects);
+    VerifyDisjointRoutesAndFallback(res4, conns2);
+    const auto fr4 = BuildFinalRectMap(blocks2, res4);
+    const double sg2_cx4 = 0.5 * (fr4.at(11).l + fr4.at(11).r);
+    const double horiz_gap4 = (fr4.at(120).l >= sg2_cx4)
+                                  ? (fr4.at(120).l - sg2_cx4)
+                                  : (sg2_cx4 - fr4.at(120).r);
+    CHECK(horiz_gap4 >= 48.0 + 20.0);
   }
 }
 

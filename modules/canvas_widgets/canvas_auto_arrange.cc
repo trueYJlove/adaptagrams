@@ -375,52 +375,58 @@ void CanvasWidget::ArrangeSystemAutomatically() {
 
   const QFont default_name_font(QStringLiteral("Arial"), 9);
   const QFontMetricsF default_name_fm(default_name_font);
-  auto compute_label_pads =
-      [&](localroute::Id id, const CanvasBlockState* visual,
-          const std::vector<localroute::Pin>& pins, double blk_w,
-          localroute::BlockLayoutHint* hint) {
-        if (!visual || visual->name.empty() ||
-            !canvas_model_.BlockShouldShowName(id, false, false)) {
-          return;
-        }
-        const QString name_text = QString::fromUtf8(visual->name.c_str());
-        double adv = 0.0;
-        double fh = 0.0;
-        if (!visual->font_family.empty()) {
-          QFont custom_font(QString::fromUtf8(visual->font_family.c_str()), 9);
-          QFontMetricsF fm(custom_font);
-          adv = fm.horizontalAdvance(name_text);
-          fh = fm.height();
+  auto compute_label_pads = [&](localroute::Id id,
+                                const CanvasBlockState* visual,
+                                const std::vector<localroute::Pin>& pins,
+                                double blk_w,
+                                localroute::BlockLayoutHint* hint) {
+    if (!visual || visual->name.empty() ||
+        !canvas_model_.BlockShouldShowName(id, false, false)) {
+      return;
+    }
+    const QString name_text = QString::fromUtf8(visual->name.c_str());
+    double adv = 0.0;
+    double fh = 0.0;
+    if (!visual->font_family.empty()) {
+      QFont custom_font(QString::fromUtf8(visual->font_family.c_str()), 9);
+      QFontMetricsF fm(custom_font);
+      adv = fm.horizontalAdvance(name_text);
+      fh = fm.height();
+    } else {
+      adv = default_name_fm.horizontalAdvance(name_text);
+      fh = default_name_fm.height();
+    }
+    const double tw = std::max(12.0, adv) + 8.0;
+    const double th = std::max(12.0, fh) + 6.0;
+    const double max_unselected_w = std::max(blk_w + 28.0, 88.0);
+    const double disp_tw = std::min(tw, max_unselected_w + 8.0);
+    const double h_overhang = std::max(0.0, 0.5 * (disp_tw - blk_w));
+    const NamePlacement eff_placement =
+        ResolveEffectiveNamePlacement(visual->name_placement, pins);
+    switch (eff_placement) {
+      case NamePlacement::kAbove:
+        hint->label_top_pad = th;
+        hint->label_left_pad = std::max(hint->label_left_pad, h_overhang);
+        hint->label_right_pad = std::max(hint->label_right_pad, h_overhang);
+        break;
+      case NamePlacement::kBelow:
+        hint->label_bottom_pad = th;
+        if (ShouldOffsetBelowLabelFromDownPin(visual->name_placement, pins)) {
+          const double r_ext = std::max(0.0, 6.0 + disp_tw - 0.5 * blk_w);
+          hint->label_right_pad = std::max(hint->label_right_pad, r_ext);
         } else {
-          adv = default_name_fm.horizontalAdvance(name_text);
-          fh = default_name_fm.height();
+          hint->label_left_pad = std::max(hint->label_left_pad, h_overhang);
+          hint->label_right_pad = std::max(hint->label_right_pad, h_overhang);
         }
-        const double tw = std::max(12.0, adv) + 8.0;
-        const double th = std::max(12.0, fh) + 6.0;
-        const double max_unselected_w = std::max(blk_w + 28.0, 88.0);
-        const double disp_tw = std::min(tw, max_unselected_w + 8.0);
-        const double h_overhang = std::max(0.0, 0.5 * (disp_tw - blk_w));
-        const NamePlacement eff_placement =
-            ResolveEffectiveNamePlacement(visual->name_placement, pins);
-        switch (eff_placement) {
-          case NamePlacement::kAbove:
-            hint->label_top_pad = th;
-            hint->label_left_pad = std::max(hint->label_left_pad, h_overhang);
-            hint->label_right_pad = std::max(hint->label_right_pad, h_overhang);
-            break;
-          case NamePlacement::kBelow:
-            hint->label_bottom_pad = th;
-            hint->label_left_pad = std::max(hint->label_left_pad, h_overhang);
-            hint->label_right_pad = std::max(hint->label_right_pad, h_overhang);
-            break;
-          case NamePlacement::kLeft:
-            hint->label_left_pad = tw + 4.0;
-            break;
-          case NamePlacement::kRight:
-            hint->label_right_pad = tw + 4.0;
-            break;
-        }
-      };
+        break;
+      case NamePlacement::kLeft:
+        hint->label_left_pad = tw + 4.0;
+        break;
+      case NamePlacement::kRight:
+        hint->label_right_pad = tw + 4.0;
+        break;
+    }
+  };
 
   for (localroute::Id id : target_ids) {
     const localroute::Block& blk = all_blocks.at(id);

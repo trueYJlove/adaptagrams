@@ -545,15 +545,26 @@ void DockOpenLoopExcitations(HybridLayoutContext* ctx) {
     const double rpad_d = SanitizeNonNeg(dh.label_right_pad);
     const double tpad_d = SanitizeNonNeg(dh.label_top_pad);
     const double bpad_d = SanitizeNonNeg(dh.label_bottom_pad);
+    double edge_lbl_w = 0.0;
+    if (const auto ehit = ctx->edge_hints.find(c0.id);
+        ehit != ctx->edge_hints.end() &&
+        std::isfinite(ehit->second.label_width) &&
+        ehit->second.label_width > 0.0) {
+      edge_lbl_w = ehit->second.label_width;
+    }
+    const double dock_gap_x_local =
+        std::max(dock_gap_x, edge_lbl_w + std::max(28.0, 2.0 * obs_buf + 12.0));
     const double dock_gap_local =
         std::max({2.0 * obs_buf + 12.0, stub_dist + obs_buf + 8.0, 28.0});
     const Pin* sp = FindPinPtr(ctx->blocks.at(dc.bid), c0.sp);
+    const unsigned src_dir = sp ? PrimaryPinDir(sp->dirs) : kRight;
+    const bool src_is_horiz = (src_dir == kLeft || src_dir == kRight);
     const double src_pin_y_off =
         (sp && std::isfinite(sp->y)) ? (sp->y * ht) : (0.5 * ht);
 
     auto make_left = [&]() -> Rect {
-      const double nl = SnapOutward(dr.l - lpad_d - dock_gap_x - rpad_b - w,
-                                    safe_grid_snap, true);
+      const double nl = SnapOutward(
+          dr.l - lpad_d - dock_gap_x_local - rpad_b - w, safe_grid_snap, true);
       const double nt = dc.anchor_y - src_pin_y_off;
       return {nl, nt, nl + w, nt + ht};
     };
@@ -570,23 +581,47 @@ void DockOpenLoopExcitations(HybridLayoutContext* ctx) {
       return {nl, nt, nl + w, nt + ht};
     };
     auto make_right = [&]() -> Rect {
-      const double nl = SnapOutward(dr.r + rpad_d + dock_gap_x + lpad_b,
+      const double nl = SnapOutward(dr.r + rpad_d + dock_gap_x_local + lpad_b,
                                     safe_grid_snap, false);
       const double nt = dc.anchor_y - src_pin_y_off;
       return {nl, nt, nl + w, nt + ht};
     };
+    auto make_l_dock = [&](bool place_right, bool place_above) -> Rect {
+      const double side_clr = obs_buf + 8.0;
+      const double nl =
+          place_right ? SnapOutward(std::max(dc.anchor_x + dock_gap_x_local,
+                                             dr.r + rpad_d + side_clr) +
+                                        lpad_b,
+                                    safe_grid_snap, false)
+                      : SnapOutward(std::min(dc.anchor_x - dock_gap_x_local,
+                                             dr.l - lpad_d - side_clr) -
+                                        rpad_b - w,
+                                    safe_grid_snap, true);
+      const double nt =
+          place_above
+              ? SnapOutward(dr.t - tpad_d - dock_gap_local - src_pin_y_off,
+                            safe_grid_snap, true)
+              : SnapOutward(dr.b + bpad_d + dock_gap_local - src_pin_y_off,
+                            safe_grid_snap, false);
+      return {nl, nt, nl + w, nt + ht};
+    };
 
     std::vector<Rect> local_cands;
-    local_cands.reserve(4);
+    local_cands.reserve(6);
     if (ctx->has_phys_busbar && ctx->has_phys_bbox) {
       const double dx_out = dc.anchor_x - ctx->phys_center.x;
       const double dy_out = dc.anchor_y - ctx->phys_center.y;
       const Rect horiz_c = (dx_out >= 0.0) ? make_right() : make_left();
       const Rect vert_c = (dy_out >= 0.0) ? make_below() : make_above();
-      if (target_dir == kUp) {
-        local_cands.push_back(make_above());
-      } else if (target_dir == kDown) {
-        local_cands.push_back(make_below());
+      if (target_dir == kUp || target_dir == kDown) {
+        const bool above = (target_dir == kUp);
+        if (src_is_horiz) {
+          const bool prefer_right =
+              bh.allow_auto_flip ? (dx_out >= 0.0) : (src_dir == kLeft);
+          local_cands.push_back(make_l_dock(prefer_right, above));
+          local_cands.push_back(make_l_dock(!prefer_right, above));
+        }
+        local_cands.push_back(above ? make_above() : make_below());
       } else if (target_dir == kRight) {
         local_cands.push_back(make_right());
       } else {
@@ -601,10 +636,14 @@ void DockOpenLoopExcitations(HybridLayoutContext* ctx) {
       }
       local_cands.push_back(make_below());
     } else {
-      if (target_dir == kDown) {
-        local_cands.push_back(make_below());
-      } else if (target_dir == kUp) {
-        local_cands.push_back(make_above());
+      if (target_dir == kDown || target_dir == kUp) {
+        const bool above = (target_dir == kUp);
+        if (src_is_horiz) {
+          const bool prefer_right = (src_dir == kLeft);
+          local_cands.push_back(make_l_dock(prefer_right, above));
+          local_cands.push_back(make_l_dock(!prefer_right, above));
+        }
+        local_cands.push_back(above ? make_above() : make_below());
       } else if (target_dir == kRight) {
         local_cands.push_back(make_right());
       } else {

@@ -1500,6 +1500,28 @@ int main(int argc, char* argv[]) {
               ResolveEffectiveNamePlacement(NamePlacement::kAbove, vert_pins) ==
                   NamePlacement::kAbove,
           "Explicit non-default name placements must be preserved");
+
+      using canvas::core::ShouldOffsetBelowLabelFromDownPin;
+      const std::vector<localroute::Pin> four_side_offcenter_down = {
+          {100, 0.0, 0.5, localroute::kLeft},
+          {200, 1.0, 0.5, localroute::kRight},
+          {300, 0.5, 0.0, localroute::kUp},
+          {400, 0.15, 1.0, localroute::kDown},
+      };
+      Require(ShouldOffsetBelowLabelFromDownPin(NamePlacement::kBelow,
+                                                four_side_pins),
+              "4-sided block with centered kDown pin must offset kBelow label");
+      Require(!ShouldOffsetBelowLabelFromDownPin(NamePlacement::kBelow,
+                                                 four_side_offcenter_down),
+              "4-sided block with off-center kDown pin must not offset label");
+      Require(!ShouldOffsetBelowLabelFromDownPin(NamePlacement::kAbove,
+                                                 four_side_pins),
+              "Explicit kAbove placement must not trigger kBelow pin offset");
+      Require(!ShouldOffsetBelowLabelFromDownPin(NamePlacement::kBelow,
+                                                 horiz_pins) &&
+                  !ShouldOffsetBelowLabelFromDownPin(NamePlacement::kBelow,
+                                                     vert_pins),
+              "Non-4-sided blocks must not trigger kBelow pin offset");
     }
 
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;

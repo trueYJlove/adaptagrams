@@ -5,6 +5,7 @@
 #ifndef LOCALROUTE_CANVAS_CORE_CANVAS_MODEL_H_
 #define LOCALROUTE_CANVAS_CORE_CANVAS_MODEL_H_
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -116,6 +117,24 @@ inline NamePlacement ResolveEffectiveNamePlacement(
     return NamePlacement::kLeft;
   }
   return stored;
+}
+
+// Returns true when default kBelow fell back to kBelow on a 4-sided block with
+// a centered bottom kDown pin, so renderers shift the label right of the pin.
+inline bool ShouldOffsetBelowLabelFromDownPin(
+    NamePlacement stored, const std::vector<localroute::Pin>& pins) {
+  if (stored != NamePlacement::kBelow || pins.empty()) {
+    return false;
+  }
+  if (ResolveEffectiveNamePlacement(stored, pins) != NamePlacement::kBelow) {
+    return false;
+  }
+  for (const localroute::Pin& pin : pins) {
+    if ((pin.dirs & localroute::kDown) != 0 && std::abs(pin.x - 0.5) <= 0.2) {
+      return true;
+    }
+  }
+  return false;
 }
 
 enum class SignalType {
