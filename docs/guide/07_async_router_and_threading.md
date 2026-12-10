@@ -147,17 +147,17 @@ sequenceDiagram
 运行覆盖 `AsyncLocalRouter` 全部并发、换代、优先调度与异常恢复契约的 L0 单元测试：
 
 ```bash
-./build/test_unit AsyncDiscardsStaleResults
-./build/test_unit AsyncIncrementalTopoFifoOrder
-./build/test_unit AsyncSelectiveMoveKeepsInternalRouteRigid
-./build/test_unit AsyncViewportPriorityNudge
-./build/test_unit AsyncStaleReadyKeepsManualRoute
-./build/test_unit AsyncTailNudgeNoStall
-./build/test_unit AsyncLayeredLayoutZeroCloneAndUndo
-./build/test_unit AsyncWorkerExceptionConsumedAndRecovers
-./build/test_unit AsyncParallelColdStartValidAndDeterministic
-./build/test_unit AsyncParallelChurnStressNoDeadlockOrCorrupt
-./build/test_unit AsyncParallelCancelAndRestartCleanRecovery
+./out-Release/test_unit AsyncDiscardsStaleResults
+./out-Release/test_unit AsyncIncrementalTopoFifoOrder
+./out-Release/test_unit AsyncSelectiveMoveKeepsInternalRouteRigid
+./out-Release/test_unit AsyncViewportPriorityNudge
+./out-Release/test_unit AsyncStaleReadyKeepsManualRoute
+./out-Release/test_unit AsyncTailNudgeNoStall
+./out-Release/test_unit AsyncLayeredLayoutZeroCloneAndUndo
+./out-Release/test_unit AsyncWorkerExceptionConsumedAndRecovers
+./out-Release/test_unit AsyncParallelColdStartValidAndDeterministic
+./out-Release/test_unit AsyncParallelChurnStressNoDeadlockOrCorrupt
+./out-Release/test_unit AsyncParallelCancelAndRestartCleanRecovery
 ```
 
 ---

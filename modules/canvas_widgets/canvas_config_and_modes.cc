@@ -26,8 +26,6 @@
 
 using namespace canvas_geometry;
 
-using canvas_widget_detail::BuildRouterConfig;
-
 void CanvasWidget::SetRouteMode(RouteMode new_mode) {
   if (mode_ == new_mode) return;
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();

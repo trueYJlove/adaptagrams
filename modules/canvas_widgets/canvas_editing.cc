@@ -25,8 +25,6 @@
 
 using namespace canvas_geometry;
 
-using canvas_widget_detail::BuildRouterConfig;
-
 localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
                                                   QPointF world_center) {
   if (GuardCanvasLocked()) return 0;

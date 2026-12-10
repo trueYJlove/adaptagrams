@@ -220,7 +220,7 @@ python3 tests/run_benchmark.py \
 
 ```bash
 # 1. 运行全量 138 项 CTest（含静态红线门禁与 HiDPI 离屏回归）
-ctest --test-dir build-release --output-on-failure
+ctest --test-dir out-Release --output-on-failure
 
 # 2. 单独运行一条 L0 单测，体验毫秒级反馈
 ./build-release/test_unit ChannelNudgingParallelBundle

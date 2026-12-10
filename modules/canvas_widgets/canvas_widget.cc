@@ -27,8 +27,6 @@
 
 using namespace canvas_geometry;
 
-using canvas_widget_detail::BuildRouterConfig;
-
 CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   setFocusPolicy(Qt::StrongFocus);
   setMouseTracking(true);

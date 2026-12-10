@@ -25,7 +25,7 @@
 
 ```mermaid
 flowchart TD
-    Q["Qt 鼠标事件 (mousePress / mouseMove / mouseRelease)"] --> W["L4 canvas_widgets: CanvasWidget 状态机"]
+    Q["Qt 鼠标事件 (mousePress / mouseMove / mouseRelease)"] --> W["L3 canvas_widgets: CanvasWidget 状态机"]
     W -->|"坐标换算与吸附"| S["ComputeBlockDragSnapping / SnapEngine (L1 canvas_core)"]
     W -->|"RouteMode::kSync"| RS["L0 LocalOrthogonalRouter::MoveBlocksBatch + RerouteConnectors"]
     W -->|"RouteMode::kAsync"| RA["L0 AsyncLocalRouter::Move / Settle / Poll"]

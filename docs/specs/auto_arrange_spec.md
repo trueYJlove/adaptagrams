@@ -38,7 +38,7 @@
 
 ### 2.3 端口代理、超边去交叉与 2020 勘误版 Brandes–Köpf 对齐（`layered_placement.cc`）
 
-1. **北/南端口代理与活动 N/S 引脚占位**：由共享辅助函数 `ClassifyNorthSouthSide()` 与 `ComputeNsClearanceParams(cfg)` 统一约束三阶段 N/S 间距参数（`obs_clear`、`pref_stub >= 16.0`、`min_stub >= 8.0`、`ns_port_pad >= max(pref_stub, min_stub + obs_clear)`）；在 `layered_layering.cc` 中扫描实际连线端点为活动北/南连线模块在 `top_ext`/`bot_ext` 预留 `ns_port_pad`；排布前按 `Pin::dirs` 与位置映射北/南口为互相分离的虚拟纵序偏置键（如多北口按 `pin.x` 严格保序），消除多北/南口交叉键碰撞，并将其排除在东西向水平拉直对齐之外。
+1. **北/南端口代理与活动 N/S 引脚占位**：由共享辅助函数 `ClassifyNorthSouthSide()` 与 `ComputeNorthSouthClearanceParams(cfg)` 统一约束三阶段 N/S 间距参数（`obs_clear`、`pref_stub >= 16.0`、`min_stub >= 8.0`、`ns_port_pad >= max(pref_stub, min_stub + obs_clear)`）；在 `layered_layering.cc` 中扫描实际连线端点为活动北/南连线模块在 `top_ext`/`bot_ext` 预留 `ns_port_pad`；排布前按 `Pin::dirs` 与位置映射北/南口为互相分离的虚拟纵序偏置键（如多北口按 `pin.x` 严格保序），消除多北/南口交叉键碰撞，并将其排除在东西向水平拉直对齐之外。
 2. **超边跨度交叉优化**：树状数组（Fenwick Tree）按唯一 `(left_lnode, left_port_key, net_key)` 中位数跨度执行 $O(E \log E)$ 交叉计数；$N > 2000$ 时扫描轮数封顶 $\le 4$ 轮并跳过邻接交换。启用 `preserve_mental_map_ties` 时，同层平局优先按原始中心 `orig_center_y` 升序决胜以保护空间记忆。
 3. **2020 勘误版尺寸与端口感知 Brandes–Köpf**：按 Brandes–Walter–Zink（2020）Alg. 3a + Alg. 3b 编码（显式迭代栈实现以彻底免疫万级图栈溢出，分离块内基线计算与类别 DAG 拓扑 `shift` 传播以消除跨类别嵌套重叠），叠加 Rüegg（GD 2015）`inner_shift` 使互连端口精确对齐至同一 Y 坐标；四向（UL/UR/DL/DR）平衡取中值，并对多扇出非虚节点优先偏向最高目标端口以减少四叉分支十字分线。
 4. **Post-BK N/S 垂直引出空间补足（$O(V + E)$）**：在 BK 平衡与同层非重叠扫描完成后，对存在邻层 N/S 入边且无 `E->W` 入边锚定 Y 的非虚节点执行单遍扫描，基于统一 `pref_stub` 并带对称近邻窗口守卫（对 `E->N/S` 与受 `E->W` 出边锚定的 `N/S->W` 仅微调近邻窗口内节点，对双向引出冲突弃置单边强推）与同列向下非重叠传递，在不拉歪远距水平锚定块的前提下补足垂直引出净空。

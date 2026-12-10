@@ -25,8 +25,6 @@
 
 using namespace canvas_geometry;
 
-using canvas_widget_detail::BuildRouterConfig;
-
 void CanvasWidget::FillCachedRouteEntry(
     const localroute::Conn& c,
     const std::unordered_map<localroute::Id, localroute::Block>& blocks,

@@ -25,10 +25,10 @@
 graph TD
   L0["L0: local_router (纯 C++17 几何与布线)"] --> L1["L1: canvas_core (C++17 + Qt5::Core)"]
   L1 --> L2["L2: canvas_render (纯 Qt5::Gui 六层渲染)"]
-  L1 --> L3["L2/L3: canvas_interaction (无 QWidget 工具状态机)"]
-  L2 --> L4["L3/L4: canvas_widgets (Qt5::Widgets 工作台视图)"]
-  L3 --> L4
-  L4 --> L5["L5: canvas_app (桌面可执行入口)"]
+  L1 --> L2I["L2: canvas_interaction (无 QWidget 工具状态机)"]
+  L2 --> L3["L3: canvas_widgets (Qt5::Widgets 工作台视图)"]
+  L2I --> L3
+  L3 --> L4["L4: canvas_app (桌面可执行入口)"]
 ```
 
 > **设计动机（ADR-0002）**：把 `canvas_core` 锁定在 `Qt5::Core`，使得 `test_canvas_core` 能在纯无头环境下亚秒级跑完所有序列化、吸附、求值与选区回归，同时也杜绝了底层数据模型反过来依赖 `QPainter` 或 `QWidget` 的架构腐化。
@@ -152,7 +152,7 @@ flowchart LR
 
 1. **运行 L1 无头单元测试**（验证序列化容错、4 级吸附、表达式求值、多页导航与混合选区）：
    ```bash
-   ctest --test-dir build -R canvas.core --output-on-failure
+   ctest --test-dir out-Release -R canvas.core --output-on-failure
    ```
 2. **运行仓库静态红线门禁**（验证 `modules/canvas_core/` 零 `QtGui`/`QtWidgets` 违规包含）：
    ```bash

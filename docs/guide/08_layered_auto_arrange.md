@@ -253,7 +253,7 @@ Auto Arrange V3 用四个高度内聚的纯 C++17 模块把经典的 Sugiyama �
 # 编译并运行 L0 单元测试（含 tests/local_router_layered_test.cc 中的 26 项分层排版回归）
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target test_unit bench_large_scale -j
-./build/test_unit
+./out-Release/test_unit
 ```
 
 你也可以直接阅读 `tests/local_router_layered_test.cc` 中的用例，观察纯反馈链自动翻转、Network Simplex 最小边长、嵌套 Area、RTL 镜像以及质量回归门禁的输入构造与断言口径。

@@ -80,7 +80,7 @@ flowchart LR
    - 窄缝收缩与快路径门控：`src/local_orthogonal_router.cc`（`SolveOne()`）与 `src/geometry_utils.h`（`PinchedBuffer()`、`ComputeFacingTerminalTuning()`）。
    - 通道分轨间距与不可分簇绕行：`src/channel_nudger.cc`（`NudgeAxis()`、`PickNearestFreeTrack()`）与 `src/local_orthogonal_router.cc`（`ApplyChannelNudging()`）。
 3. **如希望画布工作台透传该参数**
-   - 文件：`modules/canvas_widgets/canvas_render_helpers.h`（`canvas_widget_detail::BuildRouterConfig()`）与 `modules/canvas_widgets/canvas_config_and_modes.cc`（`ApplyInteractionConfig()`）。
+   - 文件：`modules/canvas_widgets/canvas_widget_types.h`（`canvas_widget_detail::BuildRouterConfig()`）与 `modules/canvas_widgets/canvas_config_and_modes.cc`（`ApplyInteractionConfig()`）。
 
 ### 必跑测试与文档同步
 

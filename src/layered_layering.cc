@@ -260,9 +260,8 @@ void DetectPureFeedbackChains(
       }
 
       // Conservative Unambiguity Gate: removing C must make S \ C strictly
-      // Strict acyclicity gate: only accept C when S \ C has zero remaining
-      // cycles so coupled multi-loop SCCs never get split into unstable bands.
-      // acyclic AND u_dst must reach u_src in S \ C.
+      // acyclic (zero remaining cycles, so coupled multi-loop SCCs never get
+      // split into unstable bands) AND u_dst must reach u_src in S \ C.
       std::unordered_set<std::size_t> c_set(cand.chain_nodes.begin(),
                                             cand.chain_nodes.end());
       std::unordered_map<std::size_t, std::size_t> rem_idx;

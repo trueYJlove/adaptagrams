@@ -26,10 +26,13 @@
 │   ├── local_orthogonal_router.h      # 同步局部正交路由器
 │   └── async_local_router.h           # 异步增量会话与优先级调度
 ├── src/
-│   ├── lazy_hanan_a_star_solver.cc    # 零堆链表、阻塞位图 + 两阶段正交 A* 求解器
+│   ├── lazy_hanan_a_star_solver.cc    # 零堆链表、阻塞位图 + 三阶段正交 A* 求解器
 │   ├── local_orthogonal_router.cc     # 局部窗口查询、快速复用与全局碰撞复验
 │   ├── channel_nudger.h / .cc         # 局部通道防重叠等距分轨
-│   └── async_local_router.cc          # 后台工作线程与版本丢弃
+│   ├── async_local_router.cc          # 后台工作线程与版本丢弃
+│   ├── layered_*.cc                   # 控制流分层排版 V3（破环、分层、BK 对齐与走廊分轨）
+│   ├── electrical_*.cc / hybrid_*.cc  # 电气无向图 Track A/B 与混合域闭环协同排版
+│   └── busbar_sld_*.cc                # 电力母线单线图（SLD）Mode 1/2/3 与滑动引脚
 ├── modules/
 │   ├── canvas_core/                   # 领域模型、BlockRegistry、序列化、对齐求解器（零 GUI 依赖）
 │   ├── canvas_render/                 # 纯 Qt5::Gui 六层渲染管线、ViewportCamera 与矢量符号绘制
@@ -39,7 +42,7 @@
 │   └── canvas_app/                    # 桌面建模工作台主程序入口
 ├── config/                            # 运行时热加载主题与交互 JSON 配置
 └── tests/
-    ├── topology_generator.h
+    ├── topology_generator.h           # 转发头（实现位于 include/localroute/ 与 src/topology_generator.cc）
     ├── local_router_test_helpers.h    # L0 单元测试共享断言、辅助函数与前置声明
     ├── local_router_test.cc           # L0 核心单元测试入口（132 项，test_unit）
     ├── local_router_routing_test.cc   # L0 核心布线、空间网格与通道分轨单测（60 项）

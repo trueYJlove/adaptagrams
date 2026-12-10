@@ -124,7 +124,7 @@ flowchart TB
 
 1. **运行 L2 无 QWidget 像素级离屏黄金测试**：
    ```bash
-   ctest --test-dir build -R canvas.visual_golden --output-on-failure
+   ctest --test-dir out-Release -R canvas.visual_golden --output-on-failure
    ```
 2. **检查 L2 模块依赖纯净度**：
    ```bash

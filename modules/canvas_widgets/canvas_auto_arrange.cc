@@ -32,8 +32,6 @@
 
 using namespace canvas_geometry;
 
-using canvas_widget_detail::BuildRouterConfig;
-
 namespace {
 
 localroute::LayoutPhysicalDomain ToLayoutPhysicalDomain(

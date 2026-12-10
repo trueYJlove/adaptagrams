@@ -2,7 +2,7 @@
 
 ## 本章你将弄懂什么
 
-经过第 11–13 章对无头内核（L1）、纯渲染引擎（L2）和交互状态机（L2/L3）的铺垫，我们终于来到最贴近终端用户的 **工作台视图层（`modules/canvas_widgets/`，60 个文件）** 与 **桌面应用入口（`apps/canvas_app/main.cc`，1 个文件）**。
+经过第 11–13 章对无头内核（L1）、纯渲染引擎（L2）和无头交互状态机（L2）的铺垫，我们终于来到最贴近终端用户的 **工作台视图层（`modules/canvas_widgets/`，60 个文件）** 与 **桌面应用入口（`apps/canvas_app/main.cc`，1 个文件）**。
 
 面对 61 个源文件，硬着头皮按字母序通读会瞬间迷失在细节里。本章把这 61 个文件按工程职责划分为 **6 个高内聚集群**，带你掌握：
 1. **桌面应用启动与工作台壳层**：`main.cc` 如何配置 Qt 5.12.11 兼容 HiDPI 与 `WorkbenchProxyStyle`，`MainWindow` 如何组织多标签页、面包屑、左侧双栏（模型浏览器 + 元件库）与右侧 4 页属性检查器，以及 `UiSvgIconEngine` 如何解决 Qt 5.12 DPR 矢量图标裁切问题。
@@ -67,7 +67,7 @@ flowchart TB
 | `modules/canvas_widgets/canvas_widget_types.h` | 内部共享数据结构：`CanvasPageSnapshot`（单页隔离快照）、`CachedRoute`（带包围盒的连线缓存）、`NavHistoryEntry`（导航历史）、可见线段分桶结构 `VisHSeg`/`VisVSeg`/`GapFadeCap`/`ArrowHead` 与 `PinHit`。 |
 | `modules/canvas_widgets/canvas_config_and_modes.cc` | 运行时模式与配置开关绑定：`SetRouteMode()`（Sync/Async 切换）、`SetEnableChannelNudging()`、`SetHighlightFallback()`、编译/仿真/宽线/采样率/日志调试视觉叠层开关（`SetCompilationVisualPreviewEnabled()` 等）及 `ConfigService` 热重载回调落地。 |
 | `modules/canvas_widgets/canvas_cache_ops.cc` | 高频交互性能底座：维护引脚连接引用表（`AddPinConnectionRef()`/`RemovePinConnectionRef()`）、连线缓存增删改（`FillCachedRouteEntry()`、`AddRouteCacheEntry()`、`RemoveRouteCacheEntry()`、`RebuildRouteCache()`、`UpdateRouteCacheForIds()`）与等势网表缓存失效（`InvalidateConnectionNetCache()`），确保万级拖拽仅局部刷新变动连线。 |
-| `modules/canvas_widgets/canvas_model.h`、`modules/canvas_widgets/canvas_geometry.h`、`modules/canvas_widgets/interaction_config.h`、`modules/canvas_widgets/theme_tokens.h` | **4 个 Strangler-Fig 过渡转发头**：将 `canvas::core::*` 中的领域模型、几何函数、交互配置与主题常量 `using` 进工作台命名空间（`canvas_geometry.h` 额外提供 Qt 侧便捷辅助 `CrispRect()`、`GainTrianglePolygon()`、`PointToSegDistSq()`），让 L4 代码平滑对接 L1 而零重复定义。 |
+| `modules/canvas_widgets/canvas_model.h`、`modules/canvas_widgets/canvas_geometry.h`、`modules/canvas_widgets/interaction_config.h`、`modules/canvas_widgets/theme_tokens.h` | **4 个 Strangler-Fig 过渡转发头**：将 `canvas::core::*` 中的领域模型、几何函数、交互配置与主题常量 `using` 进工作台命名空间（`canvas_geometry.h` 额外提供 Qt 侧便捷辅助 `CrispRect()`、`GainTrianglePolygon()`、`PointToSegDistSq()`），让 L3 工作台代码平滑对接 L1 而零重复定义。 |
 | `modules/canvas_widgets/canvas_render_helpers.h` & `modules/canvas_widgets/canvas_render_pipeline_host.cc` | 宿主渲染管线桥接：`Layer2RenderState` 与 `BranchParentOverlayTrunk` 共享状态；`InitRenderPipeline()` 通过 `CallbackRenderPass` 把 6 个宿主绘制函数注册进 L2 `RenderPipeline`，同时提供 `DrawLayer1Areas()`、`DrawLayer3Annotations()`、`DrawTraceModeOverlay()` 及拉框静帧缓存复用。 |
 | `modules/canvas_widgets/canvas_render_signals.cc`、`modules/canvas_widgets/canvas_render_signal_crossings.cc`、`modules/canvas_widgets/canvas_render_signal_badges.cc` | Layer 2 宿主信号线三件套：`DrawLayer2Signals()` 总控入口、`DrawLayer2SignalsWires()`（区分 1px 像素对齐控制线与随缩放抗锯齿物理线、两遍蓝晕+纯黑线芯、延迟自定义线 `DeferredCustomWire` 与 `ArrowPass` 箭头渲染），以及 `ResolveLayer2CrossingsAndGapFades()` / `DrawBucketGapFades()`（X/Y 64 空间分桶求交、>300 交点高速批绘降级与屏幕格点对齐渐变断口）。 |
 | `modules/canvas_widgets/canvas_render_blocks.cc` | Layer 3 宿主模块绘制 `DrawLayer3BlocksAndAnnotations()`：复用 L2 的 7 层软阴影、连续缩放边框、`DrawSnappedRectBlockBorder()`、矢量符号与未连线端口标记。 |
@@ -97,7 +97,7 @@ flowchart TB
 | `modules/canvas_widgets/canvas_mouse_press.cc` & `modules/canvas_widgets/canvas_mouse_press_primary.cc` | 鼠标按下总入口与主画布分发：优先短路拦截 Minimap、HUD、画布锁与 Palette 工具，随后在 `HandleMousePressPrimaryCanvas()` 中快照 `shiftAtPress`/`ctrlAtPress`，按精确优先级启动拖拽、连线、分支、缩放或框选；并维护空闲态光标反馈 `UpdateIdleCursor()`。 |
 | `modules/canvas_widgets/canvas_mouse_move.cc` | 鼠标移动状态机：处理块拖拽吸附、线段平移、`Shift` 斜线拉点、实时框选更新、悬停名称延时与画布边缘自动滚屏（`UpdateEdgeScrollTimer()`、`OnEdgeScrollTick()`）。 |
 | `modules/canvas_widgets/canvas_mouse_release.cc` | 鼠标释放收口与实时框选引擎：`UpdateRubberBandLiveSelection()`（按进入序维护多选参考对象 `marquee_enter_order_`，并在松手时依据命中结果决定提交编辑、触发 `kEmptyMarquee` 动作栏或恢复空闲态）。 |
-| `modules/canvas_widgets/canvas_keyboard.cc` | 键盘事件处理：接入 L2/L3 `ShortcutRegistry` 与 Inline Editing Guard，实现 `M` 双模态切换、`Space` 四态导航 FSM、方向键微调/焦点跳转、旋转翻转（`Ctrl+R`/`Ctrl+I`）、全选/复制粘贴/删除与 `F10`/`F11` 单步调试。 |
+| `modules/canvas_widgets/canvas_keyboard.cc` | 键盘事件处理：接入 L2 `ShortcutRegistry` 与 Inline Editing Guard，实现 `M` 双模态切换、`Space` 四态导航 FSM、方向键微调/焦点跳转、旋转翻转（`Ctrl+R`/`Ctrl+I`）、全选/复制粘贴/删除与 `F10`/`F11` 单步调试。 |
 | `modules/canvas_widgets/canvas_dnd_and_menu.cc` | 拖拽放置（接收元件库块模板与 `Zm` 缩放工具 MIME 数据）与上下文右键菜单（区分空白、单块、多选、信号线、Area 与 `Goto`/`From` 配对生成，支持 `Format -> Block Name` 三态与 `Create Subsystem`）。 |
 | `modules/canvas_widgets/canvas_cursors.h` & `modules/canvas_widgets/canvas_cursors.cc` | 按当前 DPR 离屏绘制并缓存的自定义矢量光标工厂：`PaintbrushCursor()`（格式刷）、`HollowCircleCursor()`（悬空/端口）与 `ArrowPlusBoxCursor()`（动态加口），通过内部 `CursorCache` 避免重复构图。 |
 
@@ -155,7 +155,7 @@ flowchart TB
 
 ## 本章小结
 
-`modules/canvas_widgets/` 与 `apps/canvas_app/main.cc` 是整个系统的集大成者：通过 6 个清晰的功能集群，它把 L0 的万级正交布线/自动排版、L1 的无头领域模型/热配置/序列化、L2 的六层高保真渲染与 L2/L3 的快捷键守卫组装成了一套完整、流畅、品牌中性的商业级 MBD 框图桌面工作台。理解了这 6 个集群的边界后，无论你想加一个新元件、调一种新交互手势、还是修一个浮层避让细节，都能在 10 秒内精准定位到唯一的目标 `.cc` 文件。
+`modules/canvas_widgets/` 与 `apps/canvas_app/main.cc` 是整个系统的集大成者：通过 6 个清晰的功能集群，它把 L0 的万级正交布线/自动排版、L1 的无头领域模型/热配置/序列化、L2 的六层高保真渲染与快捷键守卫组装成了一套完整、流畅、品牌中性的商业级 MBD 框图桌面工作台。理解了这 6 个集群的边界后，无论你想加一个新元件、调一种新交互手势、还是修一个浮层避让细节，都能在 10 秒内精准定位到唯一的目标 `.cc` 文件。
 
 ---
 
@@ -163,11 +163,11 @@ flowchart TB
 
 1. **运行 L3/L4 UI 全量离屏交互与渲染回归测试**（覆盖交互状态机、Auto Arrange、电力系统预设与 Batch 1–4 渲染）：
    ```bash
-   ctest --test-dir build -R qt.ui_interactions --output-on-failure
+   ctest --test-dir out-Release -R qt.ui_interactions --output-on-failure
    ```
 2. **启动桌面工作台体验真实省级电网预设**：
    ```bash
-   ./build/apps/canvas_app/canvas_app --hidpi=on
+   ./out-Release/apps/canvas_app/canvas_app --hidpi=on
    ```
    在菜单中切换到 `Real Provincial Grid (1338)` 预设，测试缩放平移、左下角鸟瞰窗（Minimap）、画布锁定与 `Ctrl+Shift+L` 自动排版。
 3. **验证红线门禁零违规**：

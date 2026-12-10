@@ -198,14 +198,14 @@ flowchart TD
 运行本章核心机制对应的 L0 单元测试：
 
 ```bash
-./build/test_unit LocalObstacleAvoidance
-./build/test_unit AdaptiveWindowExpansion
-./build/test_unit LazyHananAStarBoundaryCases
-./build/test_unit SolveOneCappedWindowEarlyExitAndPass3
-./build/test_unit FastReuseAndNoThirdPartyReroute
-./build/test_unit ManualSegmentDragAndPreserve
-./build/test_unit SolderJointDetection
-./build/test_unit ExportRegionToSvgDeterministicOrder
+./out-Release/test_unit LocalObstacleAvoidance
+./out-Release/test_unit AdaptiveWindowExpansion
+./out-Release/test_unit LazyHananAStarBoundaryCases
+./out-Release/test_unit SolveOneCappedWindowEarlyExitAndPass3
+./out-Release/test_unit FastReuseAndNoThirdPartyReroute
+./out-Release/test_unit ManualSegmentDragAndPreserve
+./out-Release/test_unit SolderJointDetection
+./out-Release/test_unit ExportRegionToSvgDeterministicOrder
 ```
 
 如果想直观看到布线结果，可以在 `TestExportRegionToSvgUtf8Path` 中查看 `ExportRegionToSvg` 生成的 SVG 文件结构，用浏览器直接打开即可观察模块、引脚与折线。

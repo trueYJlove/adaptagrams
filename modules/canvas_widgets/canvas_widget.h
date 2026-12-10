@@ -437,7 +437,9 @@ class CanvasWidget : public QWidget {
 
   void HandleMousePressPrimaryCanvas(QMouseEvent* event);
 
-  // Core lifecycle & cache helpers (canvas_widget.cc)
+  // Core lifecycle, cache, preset & mode helpers
+  // (canvas_widget.cc, canvas_cache_ops.cc, canvas_presets.cc,
+  //  canvas_editing.cc, canvas_config_and_modes.cc)
   const localroute::LocalOrthogonalRouter& ActiveView() const;
   void ResetCanvasStateForLoad();
   void ClearTransientInteractionState();
@@ -483,7 +485,9 @@ class CanvasWidget : public QWidget {
   void RecordRouteSample(double ms);
   void UpdateViewportPriority();
 
-  // Navigation (canvas_navigation.cc)
+  // Navigation, minimap cache & keyboard focus
+  // (canvas_navigation.cc, canvas_render_overlays.cc,
+  //  canvas_selection_nav.cc)
   void AnimateCameraTo(double target_zoom, const QPointF& target_pan);
   void CancelCameraAnimation();
   void StepCameraAnimation();
@@ -577,7 +581,9 @@ class CanvasWidget : public QWidget {
   bool CommitSplitOnWireIfActive(localroute::Id block_id, EditPayload* cmd);
   bool CommitPreconnectIfActive(localroute::Id block_id, EditPayload* cmd);
 
-  // Wiring, 4 Branch Gestures, Segment/Vertex Edit & Healing (canvas_wiring.cc)
+  // Wiring, branch gestures, segment edit, healing & drag commit
+  // (canvas_wiring_drag.cc, canvas_wiring_heal.cc,
+  //  canvas_wiring_commit.cc, canvas_action_bar.cc)
   void SyncRouterEquipotentialNets();
   bool IsPinConnected(localroute::Id block_id, localroute::Id pin_id) const;
   PhysicalDomain EffectivePinDomain(localroute::Id block_id,
@@ -660,7 +666,9 @@ class CanvasWidget : public QWidget {
   void CommitActiveDrag();
   void CancelActiveDrag();
 
-  // Overlays, Trace, Format Painter & Context Menus (canvas_events.cc)
+  // Overlays, trace, format painter, dialogs & context menus
+  // (canvas_action_bar.cc, canvas_dialogs_and_ports.cc,
+  //  canvas_mouse_press.cc, canvas_mouse_move.cc)
   void LayoutOverlayWidgets();
   bool ComputeSelectionWorldBounds(localroute::Rect* out_bounds,
                                    bool include_internal_wires,

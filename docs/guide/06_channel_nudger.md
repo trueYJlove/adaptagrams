@@ -153,15 +153,15 @@ flowchart TD
 运行覆盖 `ChannelNudger` 全部核心特性的 L0 单元测试：
 
 ```bash
-./build/test_unit ChannelNudgingParallelBundle
-./build/test_unit ChannelNudgingElasticSpacing
-./build/test_unit ChannelNudgingCascadeAndNoHook
-./build/test_unit ChannelNudgingRollbackSafety
-./build/test_unit ChannelNudgingBalancedCrossingSafety
-./build/test_unit ChannelNudgingLargeBatchAndBandBoundary
-./build/test_unit ChannelNudgerPhysicalEquipotentialNetSharedBus
-./build/test_unit TightCorridorNudgeAndDetour
-./build/test_unit ChannelNudgerSubClusterTightFallback
+./out-Release/test_unit ChannelNudgingParallelBundle
+./out-Release/test_unit ChannelNudgingElasticSpacing
+./out-Release/test_unit ChannelNudgingCascadeAndNoHook
+./out-Release/test_unit ChannelNudgingRollbackSafety
+./out-Release/test_unit ChannelNudgingBalancedCrossingSafety
+./out-Release/test_unit ChannelNudgingLargeBatchAndBandBoundary
+./out-Release/test_unit ChannelNudgerPhysicalEquipotentialNetSharedBus
+./out-Release/test_unit TightCorridorNudgeAndDetour
+./out-Release/test_unit ChannelNudgerSubClusterTightFallback
 ```
 
 ---

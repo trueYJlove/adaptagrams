@@ -226,7 +226,7 @@ flowchart LR
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target test_unit -j
-./build/test_unit
+./out-Release/test_unit
 ```
 
 你可以重点查看 `tests/local_router_electrical_test.cc` 中的以下验证点：

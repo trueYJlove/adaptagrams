@@ -32,8 +32,6 @@
 
 using namespace canvas_geometry;
 
-using canvas_widget_detail::BuildRouterConfig;
-
 bool CanvasWidget::ExportViewportSvg(const QString& path) const {
   if (path.isEmpty()) return false;
   try {

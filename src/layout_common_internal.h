@@ -1,5 +1,5 @@
-// Shared 2D pose and quarter-turn/mirroring coordinate transform helpers
-// used across the L0 layered, electrical, hybrid, and busbar layout engines.
+// Shared quarter-turn normalization, cardinal direction unit vectors, and
+// Id-pair hashing helpers used across L0 layered/electrical/SLD engines.
 // See docs/guide/08_layered_auto_arrange.md
 
 #ifndef LOCALROUTE_SRC_LAYOUT_COMMON_INTERNAL_H_

@@ -25,8 +25,6 @@
 
 using namespace canvas_geometry;
 
-using canvas_widget_detail::BuildRouterConfig;
-
 QPixmap CanvasWidget::CaptureViewportThumbnail(QSize size) {
   QPixmap pm(size);
   pm.fill(Qt::white);

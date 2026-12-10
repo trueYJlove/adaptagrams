@@ -119,7 +119,7 @@ stateDiagram-v2
 
 1. **运行 L2/L3 无头 12 工具端到端交互测试**（由 `tests/interaction/canvas_test_driver.cc` 驱动）：
    ```bash
-   ctest --test-dir build -R canvas.interaction --output-on-failure
+   ctest --test-dir out-Release -R canvas.interaction --output-on-failure
    ```
 2. **验证零 `QtWidgets` 静态门禁**：
    ```bash

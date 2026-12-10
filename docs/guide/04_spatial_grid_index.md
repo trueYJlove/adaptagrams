@@ -146,9 +146,9 @@ flowchart TD
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target test_unit -j
-./build/test_unit SpatialGridBasic
-./build/test_unit SpatialGridCrossRegionDuplicateCheck
-./build/test_unit SpatialGridUpdateOverflowBucket
+./out-Release/test_unit SpatialGridBasic
+./out-Release/test_unit SpatialGridCrossRegionDuplicateCheck
+./out-Release/test_unit SpatialGridUpdateOverflowBucket
 ```
 
 你应该看到三行 `PASS` 输出。可以进一步阅读 `tests/local_router_routing_test.cc` 中的 `TestSpatialGridUpdateOverflowBucket()`，观察超大矩形在 `boxes_` 与 `overflow_` 间反复缩放迁移的断言。
