@@ -1,3 +1,7 @@
+// HierarchyTreeNode struct and ModelBrowserWidget dock declaration.
+// Supports navigating root and nested subsystem pages from the sidebar.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #ifndef LOCALROUTE_CANVAS_WIDGETS_MODEL_BROWSER_WIDGET_H_
 #define LOCALROUTE_CANVAS_WIDGETS_MODEL_BROWSER_WIDGET_H_
 

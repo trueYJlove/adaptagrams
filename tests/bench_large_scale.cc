@@ -1,3 +1,7 @@
+// Large-scale L0 routing benchmark harness (sync, async, and provincial grid).
+// Reports p50/p95/p99 latency, fallback counts, and optional SVG diagnostics.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -467,6 +471,8 @@ int RunProvincialGridBench(unsigned target_nodes) {
 }  // namespace
 }  // namespace localroute
 
+// CLI contract: bench_large_scale [N] [mode] [svg_out_dir].
+// Exercises single-block drag (A), batch drag (B20/B50), and dense drag (C).
 int main(int argc, char** argv) {
   using namespace localroute;
   if (argc >= 2 && std::string(argv[1]) == "provincial_grid") {

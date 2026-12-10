@@ -1,3 +1,7 @@
+// QUndoCommand implementation for reversible canvas edits.
+// Supports command merging, route pruning, and undo/redo payload application.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include "canvas_commands.h"
 
 #include <utility>

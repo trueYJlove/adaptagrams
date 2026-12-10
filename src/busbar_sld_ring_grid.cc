@@ -1,3 +1,7 @@
+// Mode 1 busbar SLD engine: Tarjan BCC ring/mesh core extraction,
+// orthogonal grid embedding, radial feeder placement, and busbar sizing.
+// See docs/guide/10_busbar_sld_layout.md
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -193,6 +197,8 @@ bool LayoutSingleComponent(
     }
   }
 
+  // Mode 1 (Ring Grid): extract biconnected components with >= 2 busbars as
+  // the orthogonal mesh/ring core, leaving single-bus branches as radials.
   // Stage C0.2: Tarjan Biconnected Components on graph_nodes.
   std::unordered_map<Id, int> dfn, low;
   int timer = 0;

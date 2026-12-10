@@ -1,3 +1,7 @@
+// Implements built-in block catalog registration and ranked fuzzy lookup.
+// Layer: L1 canvas_core (Qt5::Core only; zero QtGui/QtWidgets dependencies).
+// See docs/guide/11_canvas_core.md
+
 #include "canvas/core/block_registry.h"
 
 #include <algorithm>

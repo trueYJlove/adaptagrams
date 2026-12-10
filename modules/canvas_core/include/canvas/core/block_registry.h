@@ -1,3 +1,7 @@
+// Declares BlockDescriptor and BlockRegistry for semantic block catalog lookup.
+// Layer: L1 canvas_core (Qt5::Core only; zero QtGui/QtWidgets dependencies).
+// See docs/guide/11_canvas_core.md
+
 #ifndef LOCALROUTE_CANVAS_CORE_BLOCK_REGISTRY_H_
 #define LOCALROUTE_CANVAS_CORE_BLOCK_REGISTRY_H_
 
@@ -39,6 +43,8 @@ struct BlockDescriptor {
 };
 
 /// Single-source-of-truth registry of built-in and extension block descriptors.
+// Process-wide catalog mapping type_id to default geometry, pins, and domain
+// so palette creation, rendering, and serialization share one source of truth.
 class BlockRegistry {
  public:
   static const BlockRegistry& Default();

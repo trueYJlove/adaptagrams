@@ -1,3 +1,7 @@
+// Cross-domain corridor routing and finalization for hybrid diagrams:
+// sense/drive routing between zones and intra-domain wire reverification.
+// See docs/guide/09_electrical_and_hybrid_layout.md
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>

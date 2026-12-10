@@ -1,3 +1,7 @@
+// Implements 4-tier smart-guide alignment and hysteresis axis locking.
+// Layer: L1 canvas_core (Qt5::Core only; zero QtGui/QtWidgets dependencies).
+// See docs/guide/11_canvas_core.md
+
 #include "canvas/core/snap_engine.h"
 
 #include <algorithm>

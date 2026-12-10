@@ -1,3 +1,7 @@
+// POD record definitions for the embedded 1338-node real-grid preset.
+// Declares RealGridBlockSpec, RealGridPinSpec, and RealGridEdgeSpec.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #pragma once
 
 #include <cstddef>

@@ -1,3 +1,7 @@
+// Shared context and stage interfaces for the hybrid dual-zone layout
+// coordinator (upper physical plant + lower signal control + corridor).
+// See docs/guide/09_electrical_and_hybrid_layout.md
+
 #ifndef LOCALROUTE_HYBRID_LAYOUT_INTERNAL_H_
 #define LOCALROUTE_HYBRID_LAYOUT_INTERNAL_H_
 

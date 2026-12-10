@@ -1,3 +1,7 @@
+// Layer 3 block body, port, icon, and inline label rendering on CanvasWidget.
+// Draws block shapes, selection brackets, resize handles, and annotations.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QFontMetricsF>
 #include <QPainter>
 #include <QPainterPath>

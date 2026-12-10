@@ -1,3 +1,8 @@
+// Test-only friend peer for CanvasWidget and MainWindow (P0-12 isolation).
+// Contract: uses `friend struct CanvasTestPeer;` so production headers stay
+// clean.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #pragma once
 
 #include <QPointF>

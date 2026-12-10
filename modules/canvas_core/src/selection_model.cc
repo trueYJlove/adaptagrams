@@ -1,3 +1,7 @@
+// Implements SelectionModel set mutations, reference selection, and queries.
+// Layer: L1 canvas_core (Qt5::Core only; zero QtGui/QtWidgets dependencies).
+// See docs/guide/11_canvas_core.md
+
 #include "canvas/core/selection_model.h"
 
 #include <algorithm>

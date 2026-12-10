@@ -1,3 +1,7 @@
+// Friend-peer helper implementations for driving CanvasWidget in UI tests.
+// Translates smoke-test actions into synthetic mouse, key, and zoom operations.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #include "canvas_test_peer.h"
 
 #include <QContextMenuEvent>

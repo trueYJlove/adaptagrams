@@ -1,3 +1,7 @@
+// Class inventory: QuickInsertPopup (searchable block quick-insert popup).
+// Note: overlay bars/palettes/hints live in canvas_overlay_widgets.cc.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include "canvas_overlays.h"
 
 #include <QAction>

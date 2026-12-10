@@ -1,3 +1,7 @@
+// CanvasWidget constructor, destructor, async router polling, and undo hooks.
+// Initializes overlay children, timers, and per-page QUndoStack management.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include "canvas_widget.h"
 
 #include <QApplication>

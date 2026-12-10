@@ -1,3 +1,7 @@
+// AsyncLocalRouter worker loop, coalesced FIFO edit flushing, generation-based
+// stale-result discarding, and chunked parallel route solving.
+// See docs/guide/07_async_router_and_threading.md
+
 #include "localroute/async_local_router.h"
 
 #include <algorithm>
@@ -11,6 +15,9 @@
 
 namespace localroute {
 
+// Dual-copy isolation: |model_| is mutated and read exclusively on the owner
+// thread, while the background worker owns a cloned |snapshot| updated only
+// via ordered |pending_ops_| deltas.
 AsyncLocalRouter::AsyncLocalRouter(LocalOrthogonalRouter initial)
     : model_(std::move(initial)) {
   LocalOrthogonalRouter snapshot = model_.Clone();
@@ -33,6 +40,8 @@ void AsyncLocalRouter::Refresh() {
   wake_.notify_one();
 }
 
+// Flushes coalesced block-move |edits_| into |pending_ops_| before any
+// structural/route mutation so the worker replays deltas in strict FIFO order.
 void AsyncLocalRouter::FlushCoalescedEditsLocked() {
   if (edits_.empty()) {
     return;
@@ -643,6 +652,9 @@ std::size_t AsyncLocalRouter::Poll(std::size_t max_results,
       dirty_priority_for_nudge_.clear();
       std::rethrow_exception(ex);
     }
+    // Discard results computed for an older |generation_|; the worker will
+    // revert unpublished routes on its snapshot and restart for the latest
+    // wave.
     if (ready_generation_ != generation_) {
       return 0;
     }
@@ -901,6 +913,10 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
               break;
           }
         }
+        // Solve large waves in 64-connector parallel chunks so the worker can
+        // apply backpressure (ready_.size() < 128), publish incremental
+        // progress,
+        // and abort promptly if |generation_| advances mid-wave.
         constexpr std::size_t kChunkSize = 64;
         const std::size_t max_workers = std::min<std::size_t>(
             8u, std::max<std::size_t>(1u, std::thread::hardware_concurrency()));

@@ -1,3 +1,7 @@
+// Shared 2D pose and quarter-turn/mirroring coordinate transform helpers
+// used across the L0 layered, electrical, hybrid, and busbar layout engines.
+// See docs/guide/08_layered_auto_arrange.md
+
 #ifndef LOCALROUTE_SRC_LAYOUT_COMMON_INTERNAL_H_
 #define LOCALROUTE_SRC_LAYOUT_COMMON_INTERNAL_H_
 

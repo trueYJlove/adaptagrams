@@ -1,3 +1,7 @@
+// Entrypoint declaration for Track C: the busbar-centric power-grid
+// single-line diagram (SLD) layout engine (Modes 1, 2, and 3).
+// See docs/guide/10_busbar_sld_layout.md
+
 #ifndef LOCALROUTE_SRC_BUSBAR_SLD_LAYOUT_H_
 #define LOCALROUTE_SRC_BUSBAR_SLD_LAYOUT_H_
 

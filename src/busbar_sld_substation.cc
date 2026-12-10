@@ -1,3 +1,7 @@
+// Mode 2 busbar SLD engine: double-busbar and 3/2-breaker substation bay
+// detection, coupler/feeder bay ordering, and symmetric dual-rail layout.
+// See docs/guide/10_busbar_sld_layout.md
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -152,6 +156,8 @@ void OrderRadialsAlongMainRail(
   *rad_out = std::move(reordered);
 }
 
+// Mode 2 (Substation Dual-Bus / 3/2 Bay): detects a single 2-busbar BCC
+// bridged by parallel breaker/feeder bays and optional bus-coupler bays.
 bool TryDetectSubstationBayCluster(
     const std::vector<Id>& comp_nodes, const std::vector<Id>& comp_buses,
     const std::unordered_set<Id>& busbar_set,

@@ -1,3 +1,7 @@
+// Primary-button press handler for blocks, pins, wires, and resize handles.
+// Initiates DragKind transitions, selection toggles, and click-connect flows.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QApplication>
 #include <QColorDialog>
 #include <QContextMenuEvent>

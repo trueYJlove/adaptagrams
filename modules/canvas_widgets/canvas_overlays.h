@@ -1,3 +1,7 @@
+// Declarations for floating canvas overlay widgets, popups, and dialogs.
+// Includes quick-insert, hints, palette, trace bar, action bar, and popovers.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #ifndef LOCALROUTE_CANVAS_WIDGETS_CANVAS_OVERLAYS_H_
 #define LOCALROUTE_CANVAS_WIDGETS_CANVAS_OVERLAYS_H_
 

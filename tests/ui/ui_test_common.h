@@ -1,3 +1,7 @@
+// Shared UiTestContext, require() helper, and UI test batch declarations.
+// Coordinates offscreen MainWindow/CanvasWidget setup across UI test TUs.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #pragma once
 
 #include <QApplication>

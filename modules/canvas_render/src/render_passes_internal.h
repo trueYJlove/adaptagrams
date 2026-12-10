@@ -1,3 +1,7 @@
+// Internal color conversion and geometry helpers shared across render passes.
+// Layer: L2 canvas_render (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/12_canvas_render.md
+
 #ifndef LOCALROUTE_CANVAS_RENDER_SRC_RENDER_PASSES_INTERNAL_H_
 #define LOCALROUTE_CANVAS_RENDER_SRC_RENDER_PASSES_INTERNAL_H_
 

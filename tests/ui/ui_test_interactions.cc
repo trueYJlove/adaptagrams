@@ -1,3 +1,8 @@
+// UI integration tests for pointer drags, wheel zoom, shortcuts, and edge
+// scroll.
+// Exercises CanvasWidget::DragKind flows end-to-end via CanvasTestPeer.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #include "ui_test_common.h"
 
 namespace ui_tests {

@@ -1,3 +1,7 @@
+// Uniform spatial hash grid for 2D axis-aligned bounding-box queries with an
+// optional overflow bucket for finite oversized rectangles.
+// See docs/guide/04_spatial_grid_index.md
+
 #ifndef LOCALROUTE_INCLUDE_LOCALROUTE_SPATIAL_GRID_INDEX_H_
 #define LOCALROUTE_INCLUDE_LOCALROUTE_SPATIAL_GRID_INDEX_H_
 
@@ -28,6 +32,10 @@ class SpatialGrid {
     }
   }
 
+  // Inserts |id| with finite non-inverted box |a|. When |allow_overflow| is
+  // true and GetRange(a).Count() > 1024, |id| is placed in |overflow_| instead
+  // of rasterizing into grid cells. Non-finite or |coord| > 1e9 throws
+  // std::out_of_range; inverted boxes throw std::invalid_argument.
   void Insert(Item id, Rect a, bool allow_overflow = false) {
     if (allow_overflow && GetRange(a).Count() > 1024) {
       if (boxes_.count(id) || !overflow_.emplace(id, a).second) {
@@ -216,6 +224,9 @@ class SpatialGrid {
            static_cast<std::uint32_t>(y);
   }
 
+  // Maps world coordinate |x| to an integer cell index. Non-finite values or
+  // |floor(x / cell_)| > 1e9 throw std::out_of_range (never routed to
+  // |overflow_|).
   int Coord(double x) const {
     const double c = std::floor(x / cell_);
     if (!std::isfinite(c) || std::abs(c) > 1000000000.0) {
@@ -224,6 +235,8 @@ class SpatialGrid {
     return static_cast<int>(c);
   }
 
+  // Converts |a| to inclusive cell bounds. Throws std::invalid_argument on
+  // inverted boxes and std::out_of_range via Coord() on non-finite/huge coords.
   Range GetRange(Rect a) const {
     if (!(a.l <= a.r && a.t <= a.b)) {
       throw std::invalid_argument("box");
@@ -242,6 +255,8 @@ class SpatialGrid {
 
   std::unordered_map<Key, std::vector<Item>> cells_;
   std::unordered_map<Item, Rect> boxes_;
+  // Strictly holds finite oversized boxes (Count() > 1024) inserted with
+  // allow_overflow == true; never receives NaN/Inf or out-of-range coordinates.
   std::unordered_map<Item, Rect> overflow_;
   double cell_ = 256.0;
 };

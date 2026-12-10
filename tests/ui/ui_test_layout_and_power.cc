@@ -1,3 +1,9 @@
+// UI integration tests for auto-arrange, power presets, context menu, and
+// tools.
+// Validates electrical/grid presets and format painter flows via
+// CanvasTestPeer.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #include "ui_test_common.h"
 
 namespace ui_tests {

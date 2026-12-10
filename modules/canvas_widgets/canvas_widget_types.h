@@ -1,3 +1,7 @@
+// Internal value types, hit-test structs, and DragKind enum for CanvasWidget.
+// Defines CanvasPageSnapshot, CachedRoute, NavHistoryEntry, and hit results.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #ifndef LOCALROUTE_CANVAS_WIDGETS_CANVAS_WIDGET_TYPES_H_
 #define LOCALROUTE_CANVAS_WIDGETS_CANVAS_WIDGET_TYPES_H_
 

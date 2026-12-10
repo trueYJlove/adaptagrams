@@ -1,3 +1,7 @@
+// Implements InteractionController tool lifecycle, input, and shortcut routing.
+// Layer: L2 canvas_interaction (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/13_canvas_interaction.md
+
 #include "canvas/interaction/interaction_controller.h"
 
 #include <Qt>

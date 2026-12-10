@@ -1,3 +1,7 @@
+// Block creation, clipboard copy/cut/paste, selection, and alignment ops.
+// Implements template spawning, multi-block alignment, and deletion flows.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>

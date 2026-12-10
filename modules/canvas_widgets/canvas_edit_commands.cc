@@ -1,3 +1,7 @@
+// Undo/redo execution, EditPayload application, RouteAll, and SVG export.
+// Bridges CanvasEditCommand state snapshots with CanvasWidget and router.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>

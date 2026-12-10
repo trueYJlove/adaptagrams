@@ -1,3 +1,7 @@
+// Implements default keyboard shortcut bindings and mode/inline-edit filtering.
+// Layer: L2 canvas_interaction (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/13_canvas_interaction.md
+
 #include "canvas/interaction/shortcut_registry.h"
 
 #include <Qt>

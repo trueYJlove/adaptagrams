@@ -1,3 +1,8 @@
+// Declares IInteractionTool, IInteractionHost, and InteractionContext
+// contracts.
+// Layer: L2 canvas_interaction (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/13_canvas_interaction.md
+
 #ifndef LOCALROUTE_CANVAS_INTERACTION_INTERACTION_TOOL_H_
 #define LOCALROUTE_CANVAS_INTERACTION_INTERACTION_TOOL_H_
 

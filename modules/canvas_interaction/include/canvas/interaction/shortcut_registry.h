@@ -1,3 +1,7 @@
+// Declares ShortcutBinding and ShortcutRegistry for mode-aware key dispatch.
+// Layer: L2 canvas_interaction (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/13_canvas_interaction.md
+
 #ifndef LOCALROUTE_CANVAS_INTERACTION_SHORTCUT_REGISTRY_H_
 #define LOCALROUTE_CANVAS_INTERACTION_SHORTCUT_REGISTRY_H_
 

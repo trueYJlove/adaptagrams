@@ -1,3 +1,7 @@
+// Keyboard event dispatch for CanvasWidget shortcuts and navigation.
+// Routes key presses through ShortcutRegistry and handles space-pan state.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QApplication>
 #include <QColorDialog>
 #include <QContextMenuEvent>

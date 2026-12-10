@@ -1,3 +1,7 @@
+// Unit test suite for L1 canvas_core document, geometry, snapping, and presets.
+// Runs headless under QCoreApplication without QtWidgets dependencies.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QEventLoop>

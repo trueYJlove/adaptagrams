@@ -1,3 +1,7 @@
+// Forwarding header exposing canvas_core model types in canvas_widgets.
+// Re-exports CanvasModel, block/signal states, and annotation enums.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #ifndef LOCALROUTE_CANVAS_WIDGETS_CANVAS_MODEL_H_
 #define LOCALROUTE_CANVAS_WIDGETS_CANVAS_MODEL_H_
 

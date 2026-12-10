@@ -1,3 +1,7 @@
+// Planar orthogonal Rectilinear Steiner Minimum Tree (RSMT) builder with
+// staggered T-junctions and pin-to-spine stitching for multi-pin nets.
+// See docs/guide/09_electrical_and_hybrid_layout.md
+
 #include "electrical_layout_internal.h"
 
 #include <algorithm>
@@ -810,6 +814,8 @@ SteinerTreeResult BuildHvwRsmtWithStaggeredT(
       pts.push_back(qp);
     }
   }
+  // Guard against super-linear Steiner construction on giant nets (> 64 pins);
+  // callers fall back to direct rail/trunk routing when empty.
   if (pts.size() <= 1 || pts.size() > kMaxSteinerTerminals) {
     return result;
   }

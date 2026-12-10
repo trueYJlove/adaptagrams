@@ -1,3 +1,7 @@
+// Implementations of 1D/2D VPSC overlap removal, 2D component shelf packing,
+// PivotMDS spectral initialization, and sparse pivot stress optimization.
+// See docs/guide/09_electrical_and_hybrid_layout.md
+
 #include "electrical_placement_solvers.h"
 
 #include <algorithm>
@@ -215,6 +219,8 @@ void PackComponentBoxes2DShelf(
   }
 }
 
+// Alternating X/Y 1D VPSC passes remove all box overlaps while preserving
+// relative ordering and respecting padded corridor clearance.
 void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
                           const std::unordered_map<Id, BlockLayoutHint>& hints,
                           const LayoutConfig& cfg,

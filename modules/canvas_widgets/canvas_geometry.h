@@ -1,3 +1,7 @@
+// Qt geometry wrappers over canvas_core geometric primitives.
+// Re-exports core pin/polyline helpers and adds CrispRect and GainTriangle.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #ifndef LOCALROUTE_CANVAS_WIDGETS_CANVAS_GEOMETRY_H_
 #define LOCALROUTE_CANVAS_WIDGETS_CANVAS_GEOMETRY_H_
 

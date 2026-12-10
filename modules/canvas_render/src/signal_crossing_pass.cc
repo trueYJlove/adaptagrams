@@ -1,3 +1,7 @@
+// Implements SignalAndCrossingPass for wires, junctions, arrows, and tunnels.
+// Layer: L2 canvas_render (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/12_canvas_render.md
+
 #include <QBrush>
 #include <QColor>
 #include <QFont>
@@ -440,6 +444,9 @@ void SignalAndCrossingPass::Render(QPainter& painter,
         }
       }
 
+      // Split under-passing segments at non-equipotential crossings into solid
+      // spans plus linear alpha-fade ramps so orthogonal crossings read
+      // cleanly.
       const TunnelDecomposition decomp = ComputeTunnelCrossings(
           seg.start, seg.end, scratch.crossing_coords, half_gap, fade_len);
 

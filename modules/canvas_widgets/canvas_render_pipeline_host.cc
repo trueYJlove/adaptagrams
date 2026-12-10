@@ -1,3 +1,7 @@
+// CanvasWidget paintEvent entry point and RenderPipeline host wiring.
+// Coordinates layered rendering passes, trace overlays, and annotations.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QFontMetricsF>
 #include <QPainter>
 #include <QPainterPath>

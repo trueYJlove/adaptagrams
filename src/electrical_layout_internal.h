@@ -1,3 +1,7 @@
+// Internal contracts and constants shared across electrical placement
+// tracks, post-placement refinement, Steiner trees, and net routing.
+// See docs/guide/09_electrical_and_hybrid_layout.md
+
 #ifndef LOCALROUTE_SRC_ELECTRICAL_LAYOUT_INTERNAL_H_
 #define LOCALROUTE_SRC_ELECTRICAL_LAYOUT_INTERNAL_H_
 

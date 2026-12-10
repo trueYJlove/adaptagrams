@@ -1,3 +1,7 @@
+// Pure geometry helpers for pin IDs, port rotation, hit math, and wire anchors.
+// Layer: L1 canvas_core (Qt5::Core only; zero QtGui/QtWidgets dependencies).
+// See docs/guide/11_canvas_core.md
+
 #ifndef LOCALROUTE_CANVAS_CORE_CANVAS_GEOMETRY_CORE_H_
 #define LOCALROUTE_CANVAS_CORE_CANVAS_GEOMETRY_CORE_H_
 
@@ -81,6 +85,9 @@ inline bool IsInputPinSide(PinSide side) {
   return side == PinSide::kLeft || side == PinSide::kTop;
 }
 
+// Stable side-encoded pin ID bases (100/200/300/400) for up to 100 pins per
+// side; indices >= kStandardPinIdCapacity spill into kOverflowPinIdBase with
+// kOverflowPinSideStride spacing to keep IDs deterministic across saves.
 inline constexpr int kLeftPinIdBase = 100;
 inline constexpr int kRightPinIdBase = 200;
 inline constexpr int kTopPinIdBase = 300;

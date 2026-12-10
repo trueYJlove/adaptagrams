@@ -1,3 +1,7 @@
+// Layer 2 signal crossing resolution, hop arcs, and gap-fade rendering.
+// Computes segment intersections and paints bucketed gap-fade end caps.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>

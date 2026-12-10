@@ -1,3 +1,7 @@
+// Subsystem edge port editing, breakpoints dialog, viewmarks, and bus picker.
+// Handles port-edge dragging, debug stepping, and bus selector output pins.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QApplication>
 #include <QColorDialog>
 #include <QContextMenuEvent>

@@ -1,3 +1,7 @@
+// Implements wiring, wire-edit, resize, area, annotation, and port tools.
+// Layer: L2 canvas_interaction (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/13_canvas_interaction.md
+
 #include <Qt>
 #include <algorithm>
 #include <cmath>

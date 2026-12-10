@@ -1,3 +1,8 @@
+// Implements multi-domain physical schematic glyphs (electrical, thermal,
+// etc.).
+// Layer: L2 canvas_render (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/12_canvas_render.md
+
 #include <QColor>
 #include <QFont>
 #include <QPainter>
@@ -62,6 +67,9 @@ void DrawPolarityMinus(QPainter& painter, QPointF c, double half,
 
 }  // namespace
 
+// Renders multi-domain schematic symbols (electrical, mechanical, thermal,
+// etc.)
+// using ResolveDomainColor and zoom-compensated cosmetic strokes.
 void DrawPhysicalComponentSymbol(QPainter& painter,
                                  const core::CanvasBlockState& visual,
                                  const QRectF& rect, const QColor& fg,

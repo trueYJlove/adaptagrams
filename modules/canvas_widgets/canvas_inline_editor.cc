@@ -1,3 +1,7 @@
+// Inline text/parameter editing, symbol evaluation, and quick-insert trigger.
+// Manages editor focus filtering and commit/cancel transitions on CanvasWidget.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QApplication>
 #include <QFocusEvent>
 #include <QFontMetricsF>

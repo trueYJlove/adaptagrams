@@ -1,3 +1,7 @@
+// MainWindow workbench shell: tab/window management, toolbars, and breadcrumbs.
+// Coordinates active CanvasWidget signals, model browser, and inspector sync.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include "main_window.h"
 
 #include <QAbstractItemView>

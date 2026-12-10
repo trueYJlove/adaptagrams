@@ -1,3 +1,7 @@
+// Route cache maintenance, pin-connection indexing, and latency sampling.
+// Keeps cached polylines, net lookups, and P99 routing metrics synchronized.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>

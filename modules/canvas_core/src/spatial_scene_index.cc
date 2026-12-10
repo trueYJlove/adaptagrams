@@ -1,3 +1,7 @@
+// Implements SpatialSceneIndex bounding-box upsert, removal, and rect queries.
+// Layer: L1 canvas_core (Qt5::Core only; zero QtGui/QtWidgets dependencies).
+// See docs/guide/11_canvas_core.md
+
 #include "canvas/core/spatial_scene_index.h"
 
 #include <algorithm>

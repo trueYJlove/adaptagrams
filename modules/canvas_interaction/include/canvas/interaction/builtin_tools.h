@@ -1,3 +1,7 @@
+// Declares RegisterBuiltinTools wiring the 12 headless IInteractionTool states.
+// Layer: L2 canvas_interaction (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/13_canvas_interaction.md
+
 #ifndef LOCALROUTE_CANVAS_INTERACTION_BUILTIN_TOOLS_H_
 #define LOCALROUTE_CANVAS_INTERACTION_BUILTIN_TOOLS_H_
 

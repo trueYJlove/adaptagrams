@@ -1,3 +1,7 @@
+// Declares ThemeTokens, SampleTimePalette, and ThemeConfig color palettes.
+// Layer: L1 canvas_core (Qt5::Core only; zero QtGui/QtWidgets dependencies).
+// See docs/guide/11_canvas_core.md
+
 #ifndef LOCALROUTE_MODULES_CANVAS_CORE_INCLUDE_CANVAS_CORE_THEME_CONFIG_H_
 #define LOCALROUTE_MODULES_CANVAS_CORE_INCLUDE_CANVAS_CORE_THEME_CONFIG_H_
 

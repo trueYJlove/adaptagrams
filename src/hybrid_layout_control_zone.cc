@@ -1,3 +1,7 @@
+// Lower-zone signal control layout for hybrid diagrams: per-component
+// anchor alignment, RTL flow selection, row packing, and obstacle clearance.
+// See docs/guide/09_electrical_and_hybrid_layout.md
+
 #include "hybrid_layout_internal.h"
 
 #include <algorithm>
@@ -214,6 +218,8 @@ bool LayoutSingleControlComponent(HybridLayoutContext* ctx,
       const double msy = comp_sense_y / static_cast<double>(comp_sense_cnt);
       const double mdx = comp_drive_x / static_cast<double>(comp_drive_cnt);
       const double mdy = comp_drive_y / static_cast<double>(comp_drive_cnt);
+      // Apply the same 20px hysteresis per control component so localized
+      // closed loops mirror to RTL without jittering nearly aligned anchors.
       if (std::abs(msx - mdx) > 20.0) {
         comp_cfg.flow_right_to_left = (msx > mdx + 20.0);
       } else if (all_left) {

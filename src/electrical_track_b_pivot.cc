@@ -1,3 +1,7 @@
+// Track B electrical placer: series chain contraction, sparse PivotMDS
+// stress embedding, DC potential Y anchoring, and 2D VPSC overlap removal.
+// See docs/guide/09_electrical_and_hybrid_layout.md
+
 #include "electrical_layout_internal.h"
 
 #include <algorithm>
@@ -159,6 +163,8 @@ struct TrackBContractionState {
   double ideal_len = 0.0;
 };
 
+// Contracts degree-2 series chains between hubs into virtual edges before
+// PivotMDS so long branches do not collapse or distort hub stress distances.
 TrackBContractionState BuildTrackBChainContraction(
     std::size_t n, const std::vector<Id>& movable_ids,
     const std::unordered_map<Id, Block>& blocks,
@@ -1067,6 +1073,8 @@ void PlaceSparsePivotStressTrackB(
     }
   }
 
+  // Re-expand contracted series chains along hub-to-hub segments and finish
+  // with 2D VPSC overlap removal to enforce obstacle clearance.
   ExpandTrackBContractedChains(n, cstate, movable_ids, blocks, hints, id_to_idx,
                                cfg, &placed);
 

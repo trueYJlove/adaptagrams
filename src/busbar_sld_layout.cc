@@ -1,3 +1,7 @@
+// Top-level Track C SLD dispatcher and Mode 3 provincial-grid hierarchical
+// placer for large power networks exceeding exact-grid scale limits.
+// See docs/guide/10_busbar_sld_layout.md
+
 #include "busbar_sld_layout.h"
 
 #include <algorithm>
@@ -1230,6 +1234,8 @@ std::vector<std::pair<Id, Rect>> PlaceSupernodesDigColaAndRows(
   return super_placed;
 }
 
+// Mode 3 (Provincial Grid): partitions large busbar networks into substation
+// clusters, embeds the inter-cluster super-graph, then runs local SLD layout.
 bool LayoutProvincialGridMode3(
     const std::vector<Id>& movable_ids,
     const std::unordered_set<Id>& busbar_set,
@@ -2040,6 +2046,9 @@ bool TryPlaceBusbarSldTrackC(
     return false;
   }
 
+  // Scale gate: networks with N_bus > 80 (default sld_exact_grid_max_buses)
+  // or movable > 400 (kTrackCExactGridMaxNodes) bypass exact grid layout and
+  // dispatch to Mode 3 hierarchical provincial-grid placement.
   const bool use_mode3 = (busbar_set.size() > cfg.sld_exact_grid_max_buses) ||
                          (movable_ids.size() > kTrackCExactGridMaxNodes);
 

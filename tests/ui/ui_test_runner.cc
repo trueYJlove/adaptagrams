@@ -1,3 +1,7 @@
+// Offscreen Qt UI test runner executing all UI integration test batches.
+// Invokes interactions, layout/power, batches 1-2, and batch 3 sequentially.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #include "ui_test_common.h"
 
 int main(int argc, char* argv[]) {

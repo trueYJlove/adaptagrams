@@ -1,3 +1,7 @@
+// Core L0 geometry primitives, connector/block/route data types, routing
+// configuration, and the abstract LocalRouteSolver interface.
+// See docs/guide/05_routing_astar_solver.md
+
 #ifndef LOCALROUTE_INCLUDE_LOCALROUTE_LOCAL_ROUTE_SOLVER_H_
 #define LOCALROUTE_INCLUDE_LOCALROUTE_LOCAL_ROUTE_SOLVER_H_
 

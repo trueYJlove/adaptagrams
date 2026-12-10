@@ -1,3 +1,7 @@
+// Implements control-block vector symbols and library thumbnail rendering.
+// Layer: L2 canvas_render (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/12_canvas_render.md
+
 #include "canvas/render/block_symbol_painter.h"
 
 #include <QFontMetricsF>
@@ -257,6 +261,9 @@ bool IsBorderlessPowerGridSymbol(const std::string& type_id) {
          type_id == "builtin.power.circuit_breaker";
 }
 
+// Dispatches vector block-face glyphs by BlockKind, delegating physical blocks
+// to physical_symbol_painter while using cosmetic pens for zoom-invariant
+// lines.
 void DrawBlockVectorSymbol(QPainter& painter,
                            const core::CanvasBlockState& visual,
                            const QRectF& rect, const QColor& fg,

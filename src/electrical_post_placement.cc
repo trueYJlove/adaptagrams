@@ -1,3 +1,7 @@
+// Post-placement physical refinement: hub port reassignment, 4-way
+// component orientation optimization, and local pin corridor alignment.
+// See docs/guide/09_electrical_and_hybrid_layout.md
+
 #include <algorithm>
 #include <array>
 #include <cmath>

@@ -1,3 +1,7 @@
+// Lazy Hanan-grid A* orthogonal route solver with thread-local workspace reuse,
+// stub/pin clearance handling, and multi-pass search fallback.
+// See docs/guide/05_routing_astar_solver.md
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -1053,6 +1057,14 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       t_start = t_mid;
     }
 
+    // Three-pass search schedule:
+    // 1) Admissible A* (weight 1.0) with a tight expansion cap for optimal
+    // bends.
+    // 2) Weighted A* (1.15-1.35) with optional corridor bias if Pass 1 hits
+    // cap.
+    // 3) Strongly greedy fallback (weight 2.5, soft wire-overlap penalty 0.0).
+    // When q.occupied_hard is true, Pass 1 uses an 800-node cap and Passes 2/3
+    // are skipped to fail fast rather than burning budget on blocked corridors.
     std::int32_t best_goal_parent = -1;
     bool pass1_budget_exhausted = false;
     // Pass 1: exact admissible A* with tight cap (preserves channel centering).

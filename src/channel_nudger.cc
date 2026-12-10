@@ -1,3 +1,7 @@
+// ChannelNudger implementation: net-key grouping, corridor free-bound probing,
+// tight-clearance fallback, and non-overlapping track assignment.
+// See docs/guide/06_channel_nudger.md
+
 #include "channel_nudger.h"
 
 #include <algorithm>
@@ -43,6 +47,10 @@ struct NetKey {
   }
 };
 
+// Resolves the logical net identity for connector |cid|. Connectors sharing an
+// equipotential_net_ids_ entry (or the same (src, sp) pin when unmapped) map to
+// the same NetKey so they intentionally share trunks, while distinct NetKeys
+// are separated into parallel channel tracks.
 NetKey ResolveNetKey(Id cid, const Conn& conn,
                      const std::unordered_map<Id, std::uint64_t>& net_ids) {
   if (!net_ids.empty()) {
@@ -777,6 +785,9 @@ TrackGroup BuildUnionGroup(const std::vector<TrackGroup>& groups,
   return u;
 }
 
+// Computes corridor free bounds at nominal cfg.buffer first; if the available
+// span is too narrow (<= min_span) and allow_tight is set, falls back to
+// cfg.tight_clearance so congested corridors can still separate tracks cleanly.
 bool ComputeTightAwareFreeBounds(const Config& cfg,
                                  const SpatialGridIndex& index,
                                  const std::unordered_map<Id, Block>& blocks,

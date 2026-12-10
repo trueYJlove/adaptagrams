@@ -1,3 +1,7 @@
+// Internal data structures and stage contracts shared across layered
+// layering, crossing reduction/placement, and orthogonal corridor routing.
+// See docs/guide/08_layered_auto_arrange.md
+
 #ifndef LOCALROUTE_SRC_LAYERED_LAYOUT_INTERNAL_H_
 #define LOCALROUTE_SRC_LAYERED_LAYOUT_INTERNAL_H_
 

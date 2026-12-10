@@ -1,3 +1,8 @@
+// Offscreen Qt canvas benchmark runner measuring UI interaction latency.
+// Drives CanvasWidget via CanvasTestPeer for drag, pan, zoom, and route
+// timings.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDir>

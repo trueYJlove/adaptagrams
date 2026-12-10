@@ -1,3 +1,7 @@
+// Minimal standalone test assertion macro for L0 test binaries.
+// Contract: CHECK(x) throws std::runtime_error with expression and line number.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #ifndef LOCALROUTE_TESTS_TEST_ASSERT_H_
 #define LOCALROUTE_TESTS_TEST_ASSERT_H_
 

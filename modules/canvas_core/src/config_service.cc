@@ -1,3 +1,7 @@
+// Implements JSON parsing, preset palettes, and persistence for ConfigService.
+// Layer: L1 canvas_core (Qt5::Core only; zero QtGui/QtWidgets dependencies).
+// See docs/guide/11_canvas_core.md
+
 #include "canvas/core/config_service.h"
 
 #include <QDir>

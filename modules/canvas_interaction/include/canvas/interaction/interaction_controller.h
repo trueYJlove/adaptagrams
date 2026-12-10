@@ -1,3 +1,7 @@
+// Declares InteractionController managing active tool states and shortcuts.
+// Layer: L2 canvas_interaction (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/13_canvas_interaction.md
+
 #ifndef LOCALROUTE_CANVAS_INTERACTION_INTERACTION_CONTROLLER_H_
 #define LOCALROUTE_CANVAS_INTERACTION_INTERACTION_CONTROLLER_H_
 
@@ -16,6 +20,12 @@ namespace canvas::interaction {
 
 /// Coordinates active IInteractionTool transitions, shortcut resolution, and
 /// input dispatching for a single canvas host.
+// Architecture note: Desktop CanvasWidget currently reuses ShortcutRegistry
+// directly while keeping pointer drags in CanvasWidget::DragKind. In contrast,
+// InteractionController and the 12 IInteractionTool implementations define the
+// headless interaction contract verified by test_canvas_interaction.
+// See docs/guide/03_end_to_end_drag_journey.md
+// See docs/guide/13_canvas_interaction.md
 class InteractionController {
  public:
   explicit InteractionController(IInteractionHost& host);

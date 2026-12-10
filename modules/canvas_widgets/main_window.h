@@ -1,3 +1,7 @@
+// Top-level MainWindow shell declaration for the desktop canvas workbench.
+// Manages tabbed CanvasWidget views, docks, menus, and friend CanvasTestPeer.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #ifndef LOCALROUTE_CANVAS_WIDGETS_MAIN_WINDOW_H_
 #define LOCALROUTE_CANVAS_WIDGETS_MAIN_WINDOW_H_
 

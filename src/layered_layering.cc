@@ -1,3 +1,7 @@
+// Stage 1-2 of the layered layout pipeline: delay-aware FAS, conservative
+// pure-feedback chain detection, and Network Simplex / heuristic layering.
+// See docs/guide/08_layered_auto_arrange.md
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -256,6 +260,8 @@ void DetectPureFeedbackChains(
       }
 
       // Conservative Unambiguity Gate: removing C must make S \ C strictly
+      // Strict acyclicity gate: only accept C when S \ C has zero remaining
+      // cycles so coupled multi-loop SCCs never get split into unstable bands.
       // acyclic AND u_dst must reach u_src in S \ C.
       std::unordered_set<std::size_t> c_set(cand.chain_nodes.begin(),
                                             cand.chain_nodes.end());
@@ -1014,6 +1020,9 @@ ComponentLayeringResult RunComponentLayering(
         nodes[comp_node_indices[active_nodes[d]]].pin_to_left_boundary;
   }
 
+  // Cap exact Network Simplex at N <= 2000 active DAG nodes; larger graphs
+  // fall back to O(V + E) longest-path + reverse-topological right-push to
+  // keep interactive auto-arrange latency bounded.
   if (cfg.enable_network_simplex_layering && dag_n <= 2000 && dag_n > 1) {
     ComputeNetworkSimplexLayers(dag_n, dag_out, dag_in, left_pinned,
                                 cfg.pull_sources_right, &dag_layer);

@@ -1,3 +1,7 @@
+// Shared test fixture builders, geometry verifiers, and L0 test declarations.
+// Provides orthogonality, overlap, and electrical-route validation helpers.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #ifndef LOCALROUTE_TESTS_LOCAL_ROUTER_TEST_HELPERS_H_
 #define LOCALROUTE_TESTS_LOCAL_ROUTER_TEST_HELPERS_H_
 

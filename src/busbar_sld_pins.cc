@@ -1,3 +1,7 @@
+// Stage C3 busbar orientation, dynamic span resizing, and 1D pin slot
+// distribution with local-aligned anchor preservation for straight drop-ins.
+// See docs/guide/10_busbar_sld_layout.md
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -207,6 +211,8 @@ std::pair<double, double> OrientedDims(
   return swap_wh ? std::make_pair(rh, rw) : std::make_pair(rw, rh);
 }
 
+// Stage C3: computes dynamic busbar length and distributes pins along both
+// faces while preserving local-aligned anchors for straight orthogonal drops.
 void SolveBusbarResizingAndPins(
     Id bus_id, int target_qt, const std::unordered_map<Id, Block>& orig_blocks,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
@@ -457,6 +463,9 @@ void SolveBusbarResizingAndPins(
           flex.push_back(i);
         }
       }
+      // Local-aligned anchor preservation: keep pins already aligned with peer
+      // blocks fixed at t_ideal when valid, and pack non-aligned flex pins into
+      // the remaining inter-anchor gaps to avoid unnecessary jogs.
       if (!anchors.empty() && !flex.empty()) {
         bool anchors_valid = true;
         for (std::size_t m = 0; m < anchors.size(); ++m) {

@@ -1,3 +1,8 @@
+// Implements RenderPipeline pass registration, sorting, and offscreen
+// rendering.
+// Layer: L2 canvas_render (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/12_canvas_render.md
+
 #include "canvas/render/render_pass.h"
 
 #include <algorithm>
@@ -8,6 +13,9 @@
 
 namespace canvas::render {
 
+// Registers the 6 canonical canvas layers in deterministic back-to-front order:
+// GridBackground -> Area -> SignalAndCrossing -> BlockAndAnnotation ->
+// InteractionPreview -> ScreenOverlay.
 void RenderPipeline::AddDefaultPasses() {
   ClearPasses();
   AddPass(std::make_unique<GridBackgroundPass>());

@@ -1,3 +1,7 @@
+// Track A electrical placer: power-electronics ladder and return-rail spine
+// alignment for compact physical topologies with a dominant ground/return net.
+// See docs/guide/09_electrical_and_hybrid_layout.md
+
 #include "electrical_layout_internal.h"
 
 #include <algorithm>
@@ -22,6 +26,8 @@ bool TryPlaceLadderTrackA(
     const std::vector<EquipotentialNet>& nets, const LayoutConfig& cfg,
     const std::vector<Rect>& locked_rects, Rect orig_bbox, bool has_orig_bbox,
     std::vector<std::pair<Id, Rect>>* placed_blocks_out) {
+  // Track A targets compact power-electronics ladders; tiny or oversized
+  // subgraphs fall through to Track B sparse PivotMDS + VPSC2D.
   if (movable_ids.size() < 3 || movable_ids.size() > cfg.ladder_max_blocks) {
     return false;
   }

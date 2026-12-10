@@ -1,3 +1,7 @@
+// Layer 4 interactive previews, Layer 5 screen overlays, minimap, and HUD.
+// Draws snap guides, rubber-band marquee, minimap cache, and metrics HUD.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QCursor>
 #include <QFontMetricsF>
 #include <QPainter>

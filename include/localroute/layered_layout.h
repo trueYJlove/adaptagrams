@@ -1,3 +1,7 @@
+// Public API, configuration, and result types for the L0 Sugiyama layered
+// auto-arrange engine (pure-signal flow graphs and partial-layout resolution).
+// See docs/guide/08_layered_auto_arrange.md
+
 #ifndef LOCALROUTE_INCLUDE_LOCALROUTE_LAYERED_LAYOUT_H_
 #define LOCALROUTE_INCLUDE_LOCALROUTE_LAYERED_LAYOUT_H_
 
@@ -161,6 +165,9 @@ struct LayoutResult {
   std::unordered_map<Id, RouteMethod> route_methods;
 };
 
+// Runs the full L0 Sugiyama pipeline (FAS -> layering -> crossing reduction
+// -> Brandes-Kopf Y placement -> corridor routing). Mirrors coordinates when
+// cfg.flow_right_to_left is set so RTL reuses the exact LTR solver.
 LayoutResult ComputeLayeredLayout(
     const std::unordered_map<Id, Block>& blocks,
     const std::unordered_map<Id, Conn>& conns,

@@ -1,3 +1,7 @@
+// Shared types, scale thresholds, and stage declarations for Track C
+// busbar SLD layout (ring grid, substation bay, provincial grid, and pins).
+// See docs/guide/10_busbar_sld_layout.md
+
 #ifndef LOCALROUTE_SRC_BUSBAR_SLD_INTERNAL_H_
 #define LOCALROUTE_SRC_BUSBAR_SLD_INTERNAL_H_
 

@@ -1,3 +1,7 @@
+// Offscreen visual golden regression tests for L2 canvas_render output.
+// Compares rendered QImage pixels against reference color and geometry checks.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #include <QColor>
 #include <QFont>
 #include <QGuiApplication>

@@ -1,3 +1,7 @@
+// Core topology loading and built-in control-system preset loaders.
+// Resets canvas state and builds parallel bundle, cascade, and showcase scenes.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>

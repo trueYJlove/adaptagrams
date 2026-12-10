@@ -1,3 +1,7 @@
+// Diagnostic SVG viewport exporter for blocks, pins, routes, and highlighted
+// connectors using locale-independent formatting.
+// See docs/guide/05_routing_astar_solver.md
+
 #include <algorithm>
 #include <cmath>
 #include <filesystem>

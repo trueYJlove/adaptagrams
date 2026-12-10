@@ -1,3 +1,7 @@
+// Implements GridBackgroundPass, AreaPass, InteractionPreview, ScreenOverlay.
+// Layer: L2 canvas_render (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/12_canvas_render.md
+
 #include <QColor>
 #include <QFont>
 #include <QFontMetricsF>

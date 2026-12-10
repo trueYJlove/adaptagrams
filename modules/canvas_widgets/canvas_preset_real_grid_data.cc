@@ -1,3 +1,7 @@
+// Static dataset tables for the 1338-node provincial power-grid preset.
+// Defines block, pin, and edge arrays referenced by canvas_preset_real_grid.cc.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include "canvas_preset_real_grid_data.h"
 
 namespace canvas_widget_detail {

@@ -1,3 +1,7 @@
+// Headless L2 IInteractionHost driver with deterministic virtual clock.
+// Lets interaction tests drive InteractionController via StepTime() and events.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #ifndef LOCALROUTE_CANVAS_INTERACTION_CANVAS_TEST_DRIVER_H_
 #define LOCALROUTE_CANVAS_INTERACTION_CANVAS_TEST_DRIVER_H_
 
@@ -56,6 +60,8 @@ class CanvasTestDriver final : public IInteractionHost {
                       std::int64_t timestamp_ms = 0, bool auto_repeat = false);
   ToolResult KeyRelease(int key, std::uint32_t mods = kModNone,
                         std::int64_t timestamp_ms = 0);
+  // Advances the deterministic virtual clock (ms) for debounce/timer tests
+  // without sleeping or depending on wall-clock QTimer ticks.
   void StepTime(std::int64_t now_ms);
 
   QImage RenderImage();

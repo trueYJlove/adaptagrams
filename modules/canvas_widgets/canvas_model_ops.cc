@@ -1,3 +1,7 @@
+// Viewmarks, inspector visual sync, port value refresh, and hierarchy ops.
+// Captures viewport thumbnails and propagates inspector edits to the model.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>

@@ -1,3 +1,7 @@
+// Hybrid dual-zone layout coordinator: physical/control partitioning, upper
+// plant placement, excitation docking, and closed-loop RTL resolution.
+// See docs/guide/09_electrical_and_hybrid_layout.md
+
 #include "hybrid_layout_internal.h"
 
 #include <algorithm>
@@ -739,6 +743,9 @@ void ResolveClosedLoopRtlAndUpperBounds(HybridLayoutContext* ctx) {
         ctx->sense_x_sum / static_cast<double>(ctx->sense_cnt);
     const double mean_drive =
         eff_drive_sum / static_cast<double>(eff_drive_cnt);
+    // Closed-loop RTL trigger: when physical sense taps sit > 20px right of
+    // drive inputs, flip G_ctrl right-to-left so feedback flows naturally
+    // without crossing back across the upper physical plant.
     if (std::isfinite(mean_sense) && std::isfinite(mean_drive) &&
         mean_sense > mean_drive + 20.0) {
       ctx->ctrl_cfg.flow_right_to_left = true;

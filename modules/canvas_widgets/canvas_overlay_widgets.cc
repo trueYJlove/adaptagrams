@@ -1,3 +1,7 @@
+// Class inventory: HintsPanelWidget, EditorPaletteWidget, TraceNavBarWidget,
+// FloatingActionBarWidget, and EditTimeCardPopup.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include "canvas_overlays.h"
 
 #include <QAction>

@@ -1,3 +1,7 @@
+// Internal cosmetic pen, text, and physical-symbol helpers for symbol painters.
+// Layer: L2 canvas_render (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/12_canvas_render.md
+
 #ifndef LOCALROUTE_CANVAS_RENDER_SRC_BLOCK_SYMBOL_PAINTER_INTERNAL_H_
 #define LOCALROUTE_CANVAS_RENDER_SRC_BLOCK_SYMBOL_PAINTER_INTERNAL_H_
 

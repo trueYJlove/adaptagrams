@@ -1,3 +1,8 @@
+// Spatial hit-testing for badges, resize handles, pins, and wire vertices.
+// Resolves pointer coordinates against blocks, dangling ends, and dynamic
+// edges.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QFontMetricsF>
 #include <algorithm>
 #include <cmath>

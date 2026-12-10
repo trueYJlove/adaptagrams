@@ -1,3 +1,8 @@
+// Overlay dialogs and popovers: ShortcutsHelpDialog, BreakpointsListDialog,
+// PortValuePopover, ViewmarksGalleryWidget, BusElementPickerPopup,
+// TimingLegend.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include "canvas_overlays.h"
 
 #include <QAction>

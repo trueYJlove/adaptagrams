@@ -1,3 +1,7 @@
+// Desktop application entry point (L4 canvas_app).
+// Configures Fusion proxy style, light palette, ConfigService, and MainWindow.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QApplication>
 #include <QCoreApplication>
 #include <QFont>

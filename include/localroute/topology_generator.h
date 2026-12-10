@@ -1,3 +1,7 @@
+// Synthetic grid and control-system topology generator declarations.
+// Produces deterministic test/benchmark graphs for L0 routing and layout.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #ifndef LOCALROUTE_TOPOLOGY_GENERATOR_H_
 #define LOCALROUTE_TOPOLOGY_GENERATOR_H_
 

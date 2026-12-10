@@ -1,3 +1,7 @@
+// Custom cursor pixmap rendering and thread-local cursor cache.
+// Builds Paintbrush, HollowCircle, and ArrowPlusBox cursors on demand.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include "canvas_cursors.h"
 
 #include <QCoreApplication>

@@ -1,3 +1,7 @@
+// Layer 2 orthogonal signal wire path construction and stroke painting.
+// Batches standard signal polylines by style and physical domain color.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QPainter>
 #include <QPainterPath>
 #include <QPolygonF>

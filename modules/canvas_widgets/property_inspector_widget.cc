@@ -1,3 +1,8 @@
+// Contextual property inspector dock for overview, block, signal, and
+// multi-edit.
+// Syncs selection attributes from CanvasWidget and commits edited properties.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include "property_inspector_widget.h"
 
 #include <QColorDialog>

@@ -1,3 +1,8 @@
+// Implements ResolveDomainColor, zoom-adaptive metrics, and branch
+// highlighters.
+// Layer: L2 canvas_render (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/12_canvas_render.md
+
 #include "canvas/render/render_passes.h"
 
 #include <QFontDatabase>

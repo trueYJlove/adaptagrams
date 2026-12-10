@@ -1,3 +1,7 @@
+// Declares RenderSceneSnapshot, IRenderPass, and the 6-layer RenderPipeline.
+// Layer: L2 canvas_render (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/12_canvas_render.md
+
 #ifndef LOCALROUTE_CANVAS_RENDER_RENDER_PASS_H_
 #define LOCALROUTE_CANVAS_RENDER_RENDER_PASS_H_
 
@@ -51,6 +55,8 @@ class IRenderPass {
 };
 
 /// Modular 6-layer headless/windowed QPainter pipeline (Qt5::Gui only).
+// Executes ordered IRenderPass stages with painter save/restore isolation,
+// supporting both live viewport painting and headless RenderToImage snapshots.
 class RenderPipeline {
  public:
   void AddDefaultPasses();

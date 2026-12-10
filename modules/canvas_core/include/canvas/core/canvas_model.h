@@ -1,3 +1,7 @@
+// Declares semantic block, signal, annotation, and net-grouping model types.
+// Layer: L1 canvas_core (Qt5::Core only; zero QtGui/QtWidgets dependencies).
+// See docs/guide/11_canvas_core.md
+
 #ifndef LOCALROUTE_CANVAS_CORE_CANVAS_MODEL_H_
 #define LOCALROUTE_CANVAS_CORE_CANVAS_MODEL_H_
 
@@ -325,6 +329,8 @@ struct HierarchyPage {
   double pan_y = 0.0;
 };
 
+// Owns semantic block, signal, annotation, and hierarchy metadata separately
+// from L0 router geometry so styling/labels evolve without perturbing routing.
 class CanvasModel {
  public:
   CanvasBlockState& EnsureBlock(localroute::Id id, std::string default_name);

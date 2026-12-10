@@ -1,3 +1,7 @@
+// Block library dock widget implementation with drag-and-drop MIME encoding.
+// Populates categorized block templates and handles filtered tree display.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include "library_widget.h"
 
 #include <QDataStream>

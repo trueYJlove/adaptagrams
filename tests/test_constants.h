@@ -1,3 +1,8 @@
+// Shared pin IDs, default block dimensions, and tolerances for L0 tests.
+// Keeps test fixtures consistent across routing, layered, and electrical
+// suites.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #ifndef LOCALROUTE_TESTS_TEST_CONSTANTS_H_
 #define LOCALROUTE_TESTS_TEST_CONSTANTS_H_
 

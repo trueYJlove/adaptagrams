@@ -1,3 +1,7 @@
+// Post-routing channel nudger interface for separating overlapping orthogonal
+// middle segments belonging to distinct nets.
+// See docs/guide/06_channel_nudger.md
+
 #ifndef LOCALROUTE_SRC_CHANNEL_NUDGER_H_
 #define LOCALROUTE_SRC_CHANNEL_NUDGER_H_
 

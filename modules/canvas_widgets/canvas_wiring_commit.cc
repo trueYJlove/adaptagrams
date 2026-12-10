@@ -1,3 +1,7 @@
+// Active drag commit and cancel transitions for wiring and block drags.
+// Dispatches CommitActiveDrag() and CancelActiveDrag() across DragKind modes.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <algorithm>
 #include <cmath>
 #include <limits>

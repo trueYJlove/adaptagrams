@@ -1,3 +1,7 @@
+// Public API for L0 electrical schematic layout, hybrid dual-zone layout,
+// Steiner tree routing, and the top-level r_phys ComputeAutoLayout router.
+// See docs/guide/09_electrical_and_hybrid_layout.md
+
 #ifndef LOCALROUTE_INCLUDE_LOCALROUTE_ELECTRICAL_LAYOUT_H_
 #define LOCALROUTE_INCLUDE_LOCALROUTE_ELECTRICAL_LAYOUT_H_
 

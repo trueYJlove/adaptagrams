@@ -1,3 +1,7 @@
+// Camera animation, fit/zoom commands, and viewport coordinate sync.
+// Implements FitAll, FitSelection, ZoomToBlock, and smooth camera stepping.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QStringList>
 #include <algorithm>
 #include <cmath>

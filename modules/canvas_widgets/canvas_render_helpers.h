@@ -1,3 +1,7 @@
+// Shared render state structs and color/painter helpers for canvas painting.
+// Declares BranchParentOverlayTrunk and Layer2RenderState.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #ifndef LOCALROUTE_CANVAS_WIDGETS_CANVAS_RENDER_HELPERS_H_
 #define LOCALROUTE_CANVAS_WIDGETS_CANVAS_RENDER_HELPERS_H_
 

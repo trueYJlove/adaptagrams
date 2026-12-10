@@ -1,3 +1,7 @@
+// Primary desktop interactive canvas widget declaration (L3 canvas_widgets).
+// Owns model state, async router bridge, DragKind state machine, and overlays.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #ifndef LOCALROUTE_CANVAS_WIDGETS_CANVAS_WIDGET_H_
 #define LOCALROUTE_CANVAS_WIDGETS_CANVAS_WIDGET_H_
 
@@ -816,6 +820,11 @@ class CanvasWidget : public QWidget {
   bool pending_initial_center_ = false;
   canvas::render::ViewportCamera camera_;
   canvas::render::RenderPipeline render_pipeline_;
+  // Architecture note (Item #1): desktop pointer drags run directly on
+  // CanvasWidget::DragKind while sharing canvas::interaction::ShortcutRegistry.
+  // InteractionController and MoveBlocksTool instead serve the headless L2
+  // contract tested by test_canvas_interaction.
+  // See docs/guide/03_end_to_end_drag_journey.md
   canvas::interaction::ShortcutRegistry shortcut_registry_;
 
   DragKind drag_kind_ = DragKind::kNone;

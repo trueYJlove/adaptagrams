@@ -1,3 +1,7 @@
+// Block drag alignment snapping, split-on-wire, and preconnect previews.
+// Computes snap guides during drag and commits split/preconnect wire edits.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <algorithm>
 #include <cmath>
 #include <limits>

@@ -1,3 +1,7 @@
+// T-junction and branch solder-joint detection across same-net or
+// equipotential orthogonal routes.
+// See docs/guide/05_routing_astar_solver.md
+
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>

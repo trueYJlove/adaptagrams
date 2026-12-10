@@ -1,3 +1,7 @@
+// Shared orthogonal geometry predicates, buffer/stub helpers, polyline
+// simplification, and generic route validation templates.
+// See docs/guide/05_routing_astar_solver.md
+
 #ifndef LOCALROUTE_SRC_GEOMETRY_UTILS_H_
 #define LOCALROUTE_SRC_GEOMETRY_UTILS_H_
 
@@ -368,6 +372,11 @@ inline double ComputeTerminalBufGeneric(ForEachCandidateFn&& for_each_candidate,
   return buf;
 }
 
+// Generic stateless orthogonal polyline validator and simplifier parameterized
+// by a candidate-obstacle enumerator. Unlike
+// LocalOrthogonalRouter::ValidateAndSimplifyRoute(), this template does not
+// enforce eff_min_dst_stub, StubAwareObstacleBuffer, or third_party_clearance,
+// and does not perform ValidateNudgedMiddleSegment() single-segment checks.
 template <typename ForEachCandidateFn>
 inline bool ValidateAndSimplifyOrthoRoute(
     ForEachCandidateFn&& for_each_candidate, Id src_id, Id dst_id,

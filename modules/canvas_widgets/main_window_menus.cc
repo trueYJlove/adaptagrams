@@ -1,3 +1,7 @@
+// Menu bar and dock widget construction for MainWindow.
+// Wires File, Edit, View, Layout, Presets, and Debug actions to active canvas.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include "main_window.h"
 
 #include <QAction>

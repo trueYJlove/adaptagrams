@@ -1,3 +1,8 @@
+// L0 layered control-system layout and corridor routing test suite.
+// Verifies crossing reduction, feedback arcs, area grouping, and 10k-node
+// speed.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #include "local_router_test_helpers.h"
 
 namespace localroute {

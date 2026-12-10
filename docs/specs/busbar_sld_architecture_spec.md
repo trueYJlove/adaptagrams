@@ -15,7 +15,7 @@
 
 ### 1.1 引擎分流设计（Track A / B / C 并行）
 
-在 `ComputeElectricalLayout`（`src/electrical_layout.cc`）入口新增 **Track C（母线中心分级排版引擎，拆分实现于 `src/busbar_sld_layout.cc`、`src/busbar_sld_substation.cc`、`src/busbar_sld_ring_grid.cc`，并复用 `src/electrical_placement_solvers.cc` 几何求解器）**，与现有双轨完全正交：
+在 `ComputeElectricalLayout`（`src/electrical_layout.cc`）入口新增 **Track C（母线中心分级排版引擎，拆分实现于 `src/busbar_sld_layout.cc`、`src/busbar_sld_substation.cc`、`src/busbar_sld_ring_grid.cc`、`src/busbar_sld_pins.cc`，并复用 `src/electrical_placement_solvers.cc` 几何求解器）**，与现有双轨完全正交：
 
 ```text
 ComputeAutoLayout / ComputeHybridLayout

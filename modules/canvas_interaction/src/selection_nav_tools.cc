@@ -1,3 +1,7 @@
+// Implements idle select, move blocks, marquee, space-pan, and zoom-box tools.
+// Layer: L2 canvas_interaction (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/13_canvas_interaction.md
+
 #include <Qt>
 #include <algorithm>
 #include <cmath>
@@ -169,6 +173,13 @@ class IdleSelectTool final : public IInteractionTool {
   localroute::Id pressed_area_id_ = 0;
 };
 
+// Architecture note: Desktop CanvasWidget currently reuses ShortcutRegistry
+// directly while handling pointer drags via CanvasWidget::DragKind, whereas
+// InteractionController and the 12 IInteractionTool implementations (including
+// MoveBlocksTool) form the headless interaction contract verified by
+// test_canvas_interaction.
+// See docs/guide/03_end_to_end_drag_journey.md
+// See docs/guide/13_canvas_interaction.md
 class MoveBlocksTool final : public IInteractionTool {
  public:
   const char* Name() const override { return "move_blocks"; }

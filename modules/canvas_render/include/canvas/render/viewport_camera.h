@@ -1,3 +1,7 @@
+// Declares ViewportCamera mapping world coordinates to logical screen pixels.
+// Layer: L2 canvas_render (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/12_canvas_render.md
+
 #ifndef LOCALROUTE_CANVAS_RENDER_VIEWPORT_CAMERA_H_
 #define LOCALROUTE_CANVAS_RENDER_VIEWPORT_CAMERA_H_
 
@@ -9,6 +13,8 @@
 namespace canvas::render {
 
 /// Viewport transform mapping world coordinates <-> logical screen pixels.
+// Maps world coordinates to logical screen px (screen = world * zoom + pan)
+// while keeping HiDPI DPR decoupled and preserving anchor points during zoom.
 class ViewportCamera {
  public:
   void SetViewport(double width_px, double height_px, double dpr = 1.0);

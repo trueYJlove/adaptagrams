@@ -1,3 +1,7 @@
+// UiIcon enum and factory declarations for crisp vector toolbar/menu icons.
+// Declares MakeUiIcon() and RenderUiIconPixmap() helpers.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #ifndef LOCALROUTE_MODULES_CANVAS_WIDGETS_UI_ICONS_H_
 #define LOCALROUTE_MODULES_CANVAS_WIDGETS_UI_ICONS_H_
 

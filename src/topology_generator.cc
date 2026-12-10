@@ -1,3 +1,7 @@
+// Synthetic topology generator implementation for tests and benchmarks.
+// Builds deterministic N-block grid and multi-role control-system networks.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #include "localroute/topology_generator.h"
 
 #include <algorithm>

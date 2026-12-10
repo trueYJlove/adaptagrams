@@ -1,3 +1,7 @@
+// Internal declarations for reusable electrical placement solvers: 1D/2D
+// VPSC overlap removal, shelf packing, PivotMDS init, and stress iterations.
+// See docs/guide/09_electrical_and_hybrid_layout.md
+
 #ifndef LOCALROUTE_SRC_ELECTRICAL_PLACEMENT_SOLVERS_H_
 #define LOCALROUTE_SRC_ELECTRICAL_PLACEMENT_SOLVERS_H_
 

@@ -1,3 +1,7 @@
+// Declares SpatialSceneIndex for fast axis-aligned block viewport/hit queries.
+// Layer: L1 canvas_core (Qt5::Core only; zero QtGui/QtWidgets dependencies).
+// See docs/guide/11_canvas_core.md
+
 #ifndef LOCALROUTE_CANVAS_CORE_SPATIAL_SCENE_INDEX_H_
 #define LOCALROUTE_CANVAS_CORE_SPATIAL_SCENE_INDEX_H_
 

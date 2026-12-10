@@ -1,3 +1,7 @@
+// UI integration tests (batch 3): overlays, reference styling, and viewports.
+// Drives MainWindow and CanvasWidget via CanvasTestPeer under offscreen Qt.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #include "ui_test_common.h"
 
 namespace ui_tests {

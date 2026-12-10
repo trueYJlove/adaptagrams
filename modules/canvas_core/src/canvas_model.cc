@@ -1,3 +1,7 @@
+// Implements CanvasModel state mutations, TeX expansion, and net-ID grouping.
+// Layer: L1 canvas_core (Qt5::Core only; zero QtGui/QtWidgets dependencies).
+// See docs/guide/11_canvas_core.md
+
 #include "canvas/core/canvas_model.h"
 
 #include <algorithm>
@@ -268,6 +272,9 @@ bool PortValueStateIsMuted(PortValueState state) {
          state == PortValueState::kUnavailable;
 }
 
+// Groups control signals by directed (src_block, src_pin) and physical wires
+// via undirected Union-Find over shared (block, pin, domain) terminals so
+// equipotential nets share junction dots without shorting across components.
 std::unordered_map<localroute::Id, std::uint64_t> BuildConnectionNetIds(
     const std::unordered_map<localroute::Id, localroute::Conn>& conns,
     const CanvasModel* model) {

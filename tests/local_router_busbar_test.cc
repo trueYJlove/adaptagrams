@@ -1,3 +1,7 @@
+// L0 busbar single-line diagram (SLD) and substation layout test suite.
+// Verifies IEEE 9-bus, 32-bay substation, double-busbar, and 3k/5k grid cases.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #include "local_router_test_helpers.h"
 
 namespace localroute {

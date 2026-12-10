@@ -1,3 +1,7 @@
+// Wheel zoom, idle cursor updates, and top-level mousePressEvent dispatch.
+// Routes pointer presses to panning, overlays, or primary canvas hit-testing.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QApplication>
 #include <QColorDialog>
 #include <QContextMenuEvent>

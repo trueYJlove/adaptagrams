@@ -1,3 +1,7 @@
+// BlockTemplate descriptor, MIME serialization helpers, and LibraryWidget.
+// Provides the dockable block palette for spawning blocks onto CanvasWidget.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #ifndef LOCALROUTE_CANVAS_WIDGETS_LIBRARY_WIDGET_H_
 #define LOCALROUTE_CANVAS_WIDGETS_LIBRARY_WIDGET_H_
 

@@ -1,3 +1,7 @@
+// Floating action bar overlay sync, command dispatch, and format painter.
+// Manages overlay layout, hints mode, and multi-selection bounds helpers.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QApplication>
 #include <QColorDialog>
 #include <QContextMenuEvent>

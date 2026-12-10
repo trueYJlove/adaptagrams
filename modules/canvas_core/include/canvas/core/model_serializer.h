@@ -1,3 +1,7 @@
+// Declares SerializedProject, SchemaMigrator, and ModelSerializer JSON I/O.
+// Layer: L1 canvas_core (Qt5::Core only; zero QtGui/QtWidgets dependencies).
+// See docs/guide/11_canvas_core.md
+
 #ifndef LOCALROUTE_MODULES_CANVAS_CORE_MODEL_SERIALIZER_H_
 #define LOCALROUTE_MODULES_CANVAS_CORE_MODEL_SERIALIZER_H_
 
@@ -34,11 +38,15 @@ struct SerializedProject {
   std::vector<Viewmark> model_viewmarks;
 };
 
+// Upgrades older JSON project payloads in-place to kCurrentSchemaVersion
+// before deserialization so persisted schematics stay backward-compatible.
 class SchemaMigrator {
  public:
   static bool MigrateToLatest(QJsonObject* root, std::string* error = nullptr);
 };
 
+// Round-trips multi-page SerializedProject state (blocks, routes, CanvasModel,
+// and camera viewports) between memory, JSON bytes, and disk files.
 class ModelSerializer {
  public:
   static QJsonObject ToJson(const SerializedProject& project);

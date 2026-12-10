@@ -1,3 +1,7 @@
+// Stateful orthogonal routing model managing blocks, connectors, spatial index,
+// synchronous/parallel routing, validation, and segment editing.
+// See docs/guide/05_routing_astar_solver.md
+
 #ifndef LOCALROUTE_INCLUDE_LOCALROUTE_LOCAL_ORTHOGONAL_ROUTER_H_
 #define LOCALROUTE_INCLUDE_LOCALROUTE_LOCAL_ORTHOGONAL_ROUTER_H_
 

@@ -1,3 +1,7 @@
+// Loader for the 1338-node provincial power-grid preset on CanvasWidget.
+// Materializes embedded real-grid block, pin, and edge specs into the model.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <cstdint>
 #include <vector>
 

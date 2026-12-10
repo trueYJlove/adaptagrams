@@ -1,3 +1,8 @@
+// L0 electrical auto-layout, HVW-RSMT, and multi-physics domain test suite.
+// Covers rail detection, staggered T-junctions, VPSC overlap removal, and
+// scale.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #include "local_router_test_helpers.h"
 
 namespace localroute {

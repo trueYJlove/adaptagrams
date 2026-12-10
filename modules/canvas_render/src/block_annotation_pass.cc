@@ -1,3 +1,7 @@
+// Implements BlockAndAnnotationPass for blocks, ports, badges, and notes.
+// Layer: L2 canvas_render (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/12_canvas_render.md
+
 #include <QBrush>
 #include <QColor>
 #include <QFont>

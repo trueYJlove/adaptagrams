@@ -1,3 +1,7 @@
+// Embedded SVG icon engine and themed QIcon/QPixmap rendering.
+// Rasterizes vector UI icons with crisp DPI scaling and theme tinting.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include "ui_icons.h"
 
 #include <QByteArray>

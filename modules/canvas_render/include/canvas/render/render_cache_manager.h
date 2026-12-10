@@ -1,3 +1,8 @@
+// Declares RenderFrameScratch and DPR-aware RenderCacheManager glyph/tile
+// cache.
+// Layer: L2 canvas_render (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/12_canvas_render.md
+
 #ifndef LOCALROUTE_CANVAS_RENDER_RENDER_CACHE_MANAGER_H_
 #define LOCALROUTE_CANVAS_RENDER_RENDER_CACHE_MANAGER_H_
 

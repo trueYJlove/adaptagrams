@@ -1,3 +1,7 @@
+// Top-level orchestrator for the L0 layered auto-arrange engine: component
+// decomposition, RTL mirroring, hierarchical areas, and quality gating.
+// See docs/guide/08_layered_auto_arrange.md
+
 #include "localroute/layered_layout.h"
 
 #include <algorithm>
@@ -910,6 +914,8 @@ bool EvaluatePostLayoutQualityAndGate(
 
 }  // namespace
 
+// Entrypoint for L0 pure-signal layered layout. Handles RTL mirroring,
+// hierarchical area recursion, component shelf packing, and quality gating.
 LayoutResult ComputeLayeredLayout(
     const std::unordered_map<Id, Block>& blocks,
     const std::unordered_map<Id, Conn>& conns,

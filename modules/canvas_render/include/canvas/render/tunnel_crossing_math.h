@@ -1,3 +1,7 @@
+// Declares TunnelDecomposition and math for tunnel wire-crossing fade spans.
+// Layer: L2 canvas_render (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/12_canvas_render.md
+
 #ifndef LOCALROUTE_CANVAS_RENDER_TUNNEL_CROSSING_MATH_H_
 #define LOCALROUTE_CANVAS_RENDER_TUNNEL_CROSSING_MATH_H_
 

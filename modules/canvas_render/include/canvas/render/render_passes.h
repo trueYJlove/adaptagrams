@@ -1,3 +1,7 @@
+// Declares concrete render passes, zoom-adaptive metrics, and domain colors.
+// Layer: L2 canvas_render (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/12_canvas_render.md
+
 #ifndef LOCALROUTE_CANVAS_RENDER_RENDER_PASSES_H_
 #define LOCALROUTE_CANVAS_RENDER_RENDER_PASSES_H_
 
@@ -17,6 +21,8 @@
 
 namespace canvas::render {
 
+// Single source of truth for physical-domain accent colors shared across
+// wires, terminals, and block symbols so domain palettes never diverge.
 /// Resolves the stroke/accent color for a physical domain, returning `fallback`
 /// when `enabled` is false or `domain` is `PhysicalDomain::kNone`.
 QColor ResolveDomainColor(core::PhysicalDomain domain, bool enabled,

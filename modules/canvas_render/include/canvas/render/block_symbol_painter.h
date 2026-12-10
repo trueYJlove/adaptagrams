@@ -1,3 +1,7 @@
+// Declares vector block-face symbol painting and thumbnail rendering helpers.
+// Layer: L2 canvas_render (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/12_canvas_render.md
+
 #ifndef LOCALROUTE_CANVAS_RENDER_BLOCK_SYMBOL_PAINTER_H_
 #define LOCALROUTE_CANVAS_RENDER_BLOCK_SYMBOL_PAINTER_H_
 

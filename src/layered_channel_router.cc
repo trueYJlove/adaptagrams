@@ -1,3 +1,7 @@
+// Stage 5 of the layered layout pipeline: inter-column corridor track
+// assignment (HCG vs interval coloring) and orthogonal channel routing.
+// See docs/guide/08_layered_auto_arrange.md
+
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -213,6 +217,9 @@ std::unordered_map<std::uint64_t, double> AssignCorridorTrackX(
       continue;
     }
 
+    // Use exact pairwise Horizontal Constraint Graph (HCG) + Kahn ordering for
+    // small/medium overlap clusters (C <= 128); larger clusters skip O(C^2) HCG
+    // construction and fall back to O(C log C) directional interval coloring.
     if (c <= kMaxHcgClusterSize) {
       struct HcgEdge {
         std::size_t node = 0;

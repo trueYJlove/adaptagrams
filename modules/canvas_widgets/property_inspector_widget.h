@@ -1,3 +1,7 @@
+// PropertyInspectorWidget dock declaration for inspecting canvas selections.
+// Hosts stacked inspector pages for overview, single block, signal, and multi.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #ifndef LOCALROUTE_CANVAS_WIDGETS_PROPERTY_INSPECTOR_WIDGET_H_
 #define LOCALROUTE_CANVAS_WIDGETS_PROPERTY_INSPECTOR_WIDGET_H_
 

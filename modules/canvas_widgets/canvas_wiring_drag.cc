@@ -1,3 +1,7 @@
+// Port compatibility checks, dynamic busbar pins, and interactive wire drags.
+// Handles click-connect, branch-wire targeting, and orphan busbar pin pruning.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QApplication>
 #include <algorithm>
 #include <cmath>

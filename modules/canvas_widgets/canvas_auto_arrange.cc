@@ -1,3 +1,7 @@
+// Auto-arrange and auto-route actions on CanvasWidget.
+// Dispatches layered/electrical/busbar layout and records undoable pose deltas.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>

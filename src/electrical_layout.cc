@@ -1,3 +1,7 @@
+// Top-level electrical layout pipeline (Track C -> Track A -> Track B) and
+// ComputeAutoLayout 3-way dispatch across layered, electrical, and hybrid.
+// See docs/guide/09_electrical_and_hybrid_layout.md
+
 #include "localroute/electrical_layout.h"
 
 #include <algorithm>
@@ -175,6 +179,9 @@ LayoutResult ComputeElectricalLayout(
   }
 
   if (!used_track_c && !movable_ids.empty()) {
+    // Placement track priority: Track C (busbar SLD) > Track A (compact power
+    // electronics ladder) > Track B (general chain contraction +
+    // PivotMDS/VPSC).
     used_track_a = electrical_detail::TryPlaceLadderTrackA(
         movable_ids, blocks, hints, nets, cfg, locked_rects, orig_bbox,
         has_orig_bbox, &placed_blocks);
@@ -256,6 +263,9 @@ LayoutResult ComputeAutoLayout(
     }
   }
 
+  // 3-way dispatch by physical edge ratio r_phys: 0 -> pure-signal layered
+  // layout (zero regression), 1 -> pure-physical electrical layout, and
+  // (0, 1) -> hybrid dual-zone coordinator.
   const double r_phys =
       static_cast<double>(phys_edges) /
       static_cast<double>(std::max<std::size_t>(1, total_edges));

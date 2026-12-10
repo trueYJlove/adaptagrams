@@ -1,3 +1,7 @@
+// Asynchronous double-buffered wrapper around LocalOrthogonalRouter with a
+// FIFO delta queue, viewport prioritization, and non-blocking result polling.
+// See docs/guide/07_async_router_and_threading.md
+
 #ifndef LOCALROUTE_INCLUDE_LOCALROUTE_ASYNC_LOCAL_ROUTER_H_
 #define LOCALROUTE_INCLUDE_LOCALROUTE_ASYNC_LOCAL_ROUTER_H_
 

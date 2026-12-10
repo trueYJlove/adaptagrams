@@ -1,3 +1,7 @@
+// Mouse release, double-click, and live rubber-band marquee selection.
+// Finalizes drags via FinishBlockDrag/CommitActiveDrag and opens inline edits.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QApplication>
 #include <QColorDialog>
 #include <QContextMenuEvent>

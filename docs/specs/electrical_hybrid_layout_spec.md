@@ -31,9 +31,9 @@
 | `include/localroute/electrical_layout.h` | 声明 `LayoutDispatcher`、`ComputeElectricalLayout()`、`ComputeHybridLayout()` 及电气/混合配置项 | Phase E0 |
 | `src/electrical_placement_solvers.h / .cc` | 共享 PAVA 1D-VPSC（`Solve1DVpsc`）、统一扫描线最小重叠轴 2D-VPSC（`RemoveOverlapsVpsc2D`）、去二次弓形 `ComputePivotMdsInit` 与 `RunPivotStressIterations` | Phase E1–S3 |
 | `src/electrical_layout_internal.h` | 电气排版与净空布线内部共享数据结构、工具函数及子模块接口声明 | Phase E0–E2 |
-| `src/electrical_layout.cc` | 实现 `LayoutDispatcher`、轨道 A 梯形/骨架对齐、轨道 B Sparse Pivot Stress、电势 Y 锚定与 8 态朝向优化 | Phase E0–E1 |
-| `src/electrical_net_routing.cc` | 实现并查集等势网合并、Rail 识别剥离、HVW-RSMT、错位 3 路 T 节点、三相并行线束与 `FlatRectGrid` 避障校验回退 | Phase E0–E2 |
-| `src/hybrid_layout_coordinator.cc` | 实现数模分区、上下走廊布局、闭环 RTL 流向自适应与跨域走线协同 | Phase E2 |
+| `src/electrical_layout.cc`（拆分：`electrical_track_a_ladder.cc`、`electrical_track_b_pivot.cc`、`electrical_post_placement.cc`） | 实现 `LayoutDispatcher`、轨道 A 梯形/骨架对齐、轨道 B Sparse Pivot Stress、电势 Y 锚定与 8 态朝向优化 | Phase E0–E1 |
+| `src/electrical_net_routing.cc`（拆分：`electrical_steiner_net.cc`） | 实现并查集等势网合并、Rail 识别剥离、HVW-RSMT、错位 3 路 T 节点、三相并行线束与 `FlatRectGrid` 避障校验回退 | Phase E0–E2 |
+| `src/hybrid_layout_coordinator.cc`（拆分：`hybrid_layout_internal.h`、`hybrid_layout_control_zone.cc`、`hybrid_layout_corridor.cc`） | 实现数模分区、上下走廊布局、闭环 RTL 流向自适应与跨域走线协同 | Phase E2 |
 | `modules/canvas_core/`（控制器与文档层） | 透传 `canvas_model.h` 物理域字段、接入 `ApplyLayoutBatch` 旋转同步与 `EditPayload::Kind::kAutoArrange` Undo 快照 | Phase E0–E1 |
 
 ## 3. 数据契约与 L0/L1/L3 接口对齐

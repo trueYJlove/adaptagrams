@@ -1,3 +1,7 @@
+// Keyboard focus traversal, selection nudging, hierarchy tree, and file I/O.
+// Handles directional block focus, hierarchy navigation, and project save/load.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QStringList>
 #include <algorithm>
 #include <cmath>

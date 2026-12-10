@@ -1,3 +1,7 @@
+// Implements RenderCacheManager DPR invalidation and cached pixmap lookup.
+// Layer: L2 canvas_render (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/12_canvas_render.md
+
 #include "canvas/render/render_cache_manager.h"
 
 #include <QPainter>

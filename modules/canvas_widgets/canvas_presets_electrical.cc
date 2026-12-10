@@ -1,3 +1,8 @@
+// Built-in electrical, power-electronics, and power-grid preset loaders.
+// Constructs boost converter, IEEE 9-bus, substation, and 3000-node grid
+// scenes.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>

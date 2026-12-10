@@ -1,3 +1,7 @@
+// Implements CommandStack undo/redo execution and nested macro transactions.
+// Layer: L1 canvas_core (Qt5::Core only; zero QtGui/QtWidgets dependencies).
+// See docs/guide/11_canvas_core.md
+
 #include "canvas/core/command_engine.h"
 
 #include <algorithm>

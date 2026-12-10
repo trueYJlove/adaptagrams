@@ -1,3 +1,7 @@
+// Implements recursive-descent arithmetic parser for DefaultSymbolEvaluator.
+// Layer: L1 canvas_core (Qt5::Core only; zero QtGui/QtWidgets dependencies).
+// See docs/guide/11_canvas_core.md
+
 #include "canvas/core/symbol_evaluator.h"
 
 #include <cctype>

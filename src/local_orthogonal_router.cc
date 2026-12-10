@@ -1,3 +1,7 @@
+// Implementation of LocalOrthogonalRouter: mutation tracking, A* dispatch,
+// channel nudging integration, and stub/clearance-aware route validation.
+// See docs/guide/05_routing_astar_solver.md
+
 #include "localroute/local_orthogonal_router.h"
 
 #include <algorithm>
@@ -581,6 +585,11 @@ std::vector<Id> LocalOrthogonalRouter::ApplyChannelNudging(
   return changed;
 }
 
+// Full router-aware polyline validation and simplification. Extends the generic
+// ValidateAndSimplifyOrthoRoute() template in geometry_utils.h with facing-pin
+// eff_min_dst_stub checks, StubAwareObstacleBuffer(), and optional
+// third_party_clearance relaxation (used when committing tight-corridor
+// nudges).
 bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
     const Conn& c, std::vector<Point>* points,
     double third_party_clearance) const {
@@ -674,6 +683,9 @@ bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
   return true;
 }
 
+// Lightweight O(1)-segment validator for ChannelNudger middle-segment shifts.
+// Checks only the moved middle segment and its two incident legs against
+// obstacles and self-overlaps, avoiding full-polyline re-validation overhead.
 bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
     const Conn& c, const std::vector<Point>& p, std::size_t seg_index,
     double third_party_clearance) const {

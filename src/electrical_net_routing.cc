@@ -1,3 +1,7 @@
+// Physical net routing and validation: two-pin links, 3-phase bundles,
+// power/ground rails, and multi-pin Steiner nets with obstacle avoidance.
+// See docs/guide/09_electrical_and_hybrid_layout.md
+
 #include <algorithm>
 #include <array>
 #include <cmath>

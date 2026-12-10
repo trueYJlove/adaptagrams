@@ -1,3 +1,7 @@
+// L0 local orthogonal routing, spatial grid, channel nudger, and async tests.
+// Covers obstacle avoidance, adaptive windows, nudging, and async churn safety.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #include "local_router_test_helpers.h"
 
 namespace localroute {

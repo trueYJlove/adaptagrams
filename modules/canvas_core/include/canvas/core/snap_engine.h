@@ -1,3 +1,7 @@
+// Declares SnapEngine, SnapState, and 4-tier smart-guide alignment types.
+// Layer: L1 canvas_core (Qt5::Core only; zero QtGui/QtWidgets dependencies).
+// See docs/guide/11_canvas_core.md
+
 #ifndef LOCALROUTE_CANVAS_CORE_SNAP_ENGINE_H_
 #define LOCALROUTE_CANVAS_CORE_SNAP_ENGINE_H_
 
@@ -52,6 +56,8 @@ struct SnapResult {
 
 /// 4-tier priority smart guide & port alignment solver with zoom-adaptive
 /// tolerances and axis hysteresis locking.
+// Resolves drag deltas under strict priority (kPort > kCenter > kEdge > kGrid)
+// using zoom-scaled tolerances and per-axis hysteresis locks to avoid jitter.
 class SnapEngine {
  public:
   SnapResult ComputeSnap(

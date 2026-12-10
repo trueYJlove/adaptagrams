@@ -1,3 +1,7 @@
+// Standalone L0 router test runner aggregating routing and layout suites.
+// Contract: optional argv[1] runs one named case; exits 0=pass, 1=fail, 2=miss.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #include "local_router_test_helpers.h"
 
 int main(int argc, char** argv) {

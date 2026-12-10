@@ -1,3 +1,7 @@
+// Hierarchical model tree dock widget implementation.
+// Displays subsystem/page hierarchy nodes and emits navigation requests.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include "model_browser_widget.h"
 
 #include <QApplication>

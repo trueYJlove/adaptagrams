@@ -1,3 +1,7 @@
+// Declares widget-free PointerEvent, WheelEvent, KeyEvent, and CursorShape.
+// Layer: L2 canvas_interaction (Qt5::Gui only; zero QtWidgets dependencies).
+// See docs/guide/13_canvas_interaction.md
+
 #ifndef LOCALROUTE_CANVAS_INTERACTION_INPUT_EVENTS_H_
 #define LOCALROUTE_CANVAS_INTERACTION_INPUT_EVENTS_H_
 

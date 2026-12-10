@@ -1,3 +1,7 @@
+// Routing mode, visual preview toggles, and HUD visibility setters.
+// Applies runtime configuration flags and triggers canvas repaints.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>

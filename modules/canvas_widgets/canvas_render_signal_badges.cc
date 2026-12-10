@@ -1,3 +1,7 @@
+// Layer 2 signal rendering: arrows, badges, labels, and deferred custom wires.
+// Paints signal metadata overlays, breakpoints, and port-value indicators.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>

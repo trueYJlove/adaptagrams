@@ -1,3 +1,7 @@
+// Stage 3-4 of the layered layout pipeline: barycenter crossing reduction,
+// iterative Brandes-Kopf Y placement, and fixed-obstacle overlap resolution.
+// See docs/guide/08_layered_auto_arrange.md
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -286,6 +290,9 @@ std::vector<double> RunBrandesKopfPass(
     std::size_t v = 0;
     std::size_t cur_w = 0;
   };
+  // Explicit iterative DFS stack avoids call-stack overflow on deep 10k+ node
+  // chains that would exhaust the default OS thread stack if written
+  // recursively.
   std::vector<PlaceFrame> place_stack;
   place_stack.reserve(1024);
 
@@ -684,6 +691,8 @@ void RunComponentOrderingAndPlacement(const LayoutConfig& cfg,
       }
     }
 
+    // Restrict pairwise adjacent-swap refinement to N <= 2000 real nodes to
+    // prevent quadratic sweep overhead on large-scale diagrams.
     if (real_node_count <= 2000) {
       for (std::size_t l = 0; l < num_layers; ++l) {
         if (layers[l].size() < 2 || layers[l].size() > 128) {

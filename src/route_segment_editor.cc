@@ -1,3 +1,7 @@
+// Interactive orthogonal route segment dragging (MoveRouteSegment) with
+// endpoint-leg preservation, obstacle validation, and shared-trunk sync.
+// See docs/guide/05_routing_astar_solver.md
+
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>

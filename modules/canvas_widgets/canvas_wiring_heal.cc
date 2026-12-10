@@ -1,3 +1,10 @@
+// Dangling signal creation, wire-pair healing, block resize, and
+// FinishBlockDrag.
+// Co-locates FinishBlockDrag() with post-drag split/preconnect healing and
+// Undo.
+// See docs/guide/03_end_to_end_drag_journey.md
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -239,6 +246,11 @@ bool CanvasWidget::HealSignalPair(localroute::Id healing_id) {
   return true;
 }
 
+// Resides in canvas_wiring_heal.cc to stay co-located with post-drag
+// split-on-wire / preconnect healing and Undo commit logic. Invoked both on
+// normal mouse release (canvas_mouse_release.cc) and via CommitActiveDrag()
+// in canvas_wiring_commit.cc.
+// See docs/guide/03_end_to_end_drag_journey.md
 void CanvasWidget::FinishBlockDrag() {
   drag_kind_ = DragKind::kNone;
   active_guides_.clear();

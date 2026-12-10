@@ -1,3 +1,7 @@
+// Lightweight index-based parallel-for utility using an atomic work counter
+// and std::async workers with first-exception propagation.
+// See docs/guide/05_routing_astar_solver.md
+
 #ifndef LOCALROUTE_SRC_PARALLEL_FOR_H_
 #define LOCALROUTE_SRC_PARALLEL_FOR_H_
 

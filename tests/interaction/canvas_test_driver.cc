@@ -1,3 +1,7 @@
+// Headless IInteractionHost implementation for L2 interaction tests.
+// Simulates pointer, wheel, keyboard, and virtual-clock events without QWidget.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #include "canvas_test_driver.h"
 
 #include <algorithm>

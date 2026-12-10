@@ -1,3 +1,8 @@
+// Forwarding header importing canvas_core InteractionConfig into
+// canvas_widgets.
+// Re-exports CrossStyle, InteractionConfig, and MarqueeSelectionPolicy.
+// See docs/guide/14_canvas_widgets_and_app.md
+
 #ifndef LOCALROUTE_CANVAS_WIDGETS_INTERACTION_CONFIG_H_
 #define LOCALROUTE_CANVAS_WIDGETS_INTERACTION_CONFIG_H_
 

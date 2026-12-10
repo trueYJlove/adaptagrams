@@ -1,3 +1,7 @@
+// UI integration tests (batches 1-2): wiring, healing, dangling, and undo.
+// Verifies interactive signal editing and regression invariants via TestPeer.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #include "ui_test_common.h"
 
 namespace ui_tests {

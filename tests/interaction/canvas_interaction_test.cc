@@ -1,3 +1,7 @@
+// Headless L2 interaction contract test suite (test_canvas_interaction).
+// Exercises InteractionController and tools through CanvasTestDriver.
+// See docs/guide/15_testing_and_benchmarks.md
+
 #include <QGuiApplication>
 #include <QImage>
 #include <Qt>
