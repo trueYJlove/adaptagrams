@@ -1,5 +1,5 @@
-#ifndef LOCALROUTE_QT_DEMO_CANVAS_COMMANDS_H_
-#define LOCALROUTE_QT_DEMO_CANVAS_COMMANDS_H_
+#ifndef LOCALROUTE_CANVAS_WIDGETS_CANVAS_COMMANDS_H_
+#define LOCALROUTE_CANVAS_WIDGETS_CANVAS_COMMANDS_H_
 
 #include <QPointer>
 #include <QString>
@@ -48,7 +48,8 @@ struct EditPayload {
   std::vector<std::pair<localroute::Id, CanvasSignalState>> signal_visuals;
   std::vector<std::pair<localroute::Id, CanvasSignalState>>
       after_signal_visuals;
-  std::vector<std::pair<localroute::Id, CanvasSignalState>> added_signal_visuals;
+  std::vector<std::pair<localroute::Id, CanvasSignalState>>
+      added_signal_visuals;
   bool has_block_visual = false;
   CanvasBlockState old_block_visual;
   CanvasBlockState new_block_visual;
@@ -98,4 +99,4 @@ class CanvasEditCommand final : public QUndoCommand {
   bool skip_first_redo_ = true;
 };
 
-#endif  // LOCALROUTE_QT_DEMO_CANVAS_COMMANDS_H_
+#endif  // LOCALROUTE_CANVAS_WIDGETS_CANVAS_COMMANDS_H_

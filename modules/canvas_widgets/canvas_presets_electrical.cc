@@ -1,5 +1,3 @@
-#include "canvas_widget.h"
-
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>
@@ -18,12 +16,13 @@
 #include <utility>
 
 #include "canvas_geometry.h"
+#include "canvas_widget.h"
 #include "interaction_config.h"
 #include "localroute/topology_generator.h"
 
 using namespace canvas_geometry;
 
-using canvas_widget_detail::MakeDemoConfig;
+using canvas_widget_detail::BuildRouterConfig;
 
 namespace {
 
@@ -77,9 +76,9 @@ void PopulatePresetGraph(
       vis.kind = desc->kind;
       vis.shape = desc->shape;
       vis.domain = desc->default_domain;
-      vis.main_parameter =
-          s.param_override.empty() ? desc->default_main_parameter
-                                   : s.param_override;
+      vis.main_parameter = s.param_override.empty()
+                               ? desc->default_main_parameter
+                               : s.param_override;
       vis.key_parameter_name = desc->key_parameter_name;
       vis.overflow_placeholder = desc->overflow_placeholder;
       vis.supports_inline_value = desc->supports_inline_value;
@@ -114,8 +113,8 @@ std::vector<PresetBlockSpec> BoostPowerStageScrambledSpecs() {
       {2, "builtin.electrical.inductor", "L", "L", 140.0, 220.0},
       {3, "builtin.physical.resistor", "R_s", "R_s", 560.0, 120.0},
       {4, "builtin.electrical.diode", "D", "D", 240.0, 60.0},
-      {5, "builtin.electrical.controlled_voltage_source", "V_in_src", "",
-       590.0, 340.0},
+      {5, "builtin.electrical.controlled_voltage_source", "V_in_src", "", 590.0,
+       340.0},
       {6, "builtin.electrical.voltage_sensor", "V_in", "V", 80.0, 410.0},
       {7, "builtin.electrical.igbt_switch", "IGBT", "", 330.0, 170.0},
       {8, "builtin.electrical.voltage_sensor", "V_out", "V", 640.0, 440.0},
@@ -127,20 +126,13 @@ std::vector<PresetBlockSpec> BoostPowerStageScrambledSpecs() {
 
 std::vector<PresetWireSpec> BoostPowerStageWires() {
   return {
-      {1, 5, 300, 1, 100, true, ""},
-      {2, 6, 300, 1, 100, true, ""},
-      {3, 1, 200, 2, 100, true, ""},
-      {4, 2, 200, 3, 100, true, ""},
-      {5, 3, 200, 4, 100, true, ""},
-      {6, 3, 200, 7, 300, true, ""},
-      {7, 4, 200, 8, 300, true, ""},
-      {8, 4, 200, 9, 300, true, ""},
-      {9, 4, 200, 10, 300, true, ""},
-      {10, 5, 400, 6, 400, true, ""},
-      {11, 6, 400, 7, 400, true, ""},
-      {12, 7, 400, 8, 400, true, ""},
-      {13, 8, 400, 9, 400, true, ""},
-      {14, 9, 400, 10, 400, true, ""},
+      {1, 5, 300, 1, 100, true, ""},  {2, 6, 300, 1, 100, true, ""},
+      {3, 1, 200, 2, 100, true, ""},  {4, 2, 200, 3, 100, true, ""},
+      {5, 3, 200, 4, 100, true, ""},  {6, 3, 200, 7, 300, true, ""},
+      {7, 4, 200, 8, 300, true, ""},  {8, 4, 200, 9, 300, true, ""},
+      {9, 4, 200, 10, 300, true, ""}, {10, 5, 400, 6, 400, true, ""},
+      {11, 6, 400, 7, 400, true, ""}, {12, 7, 400, 8, 400, true, ""},
+      {13, 8, 400, 9, 400, true, ""}, {14, 9, 400, 10, 400, true, ""},
   };
 }
 
@@ -148,7 +140,8 @@ std::vector<PresetWireSpec> BoostPowerStageWires() {
 
 void CanvasWidget::LoadPresetBoostConverter() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
+  localroute::Config cfg =
+      BuildRouterConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = 1;
   next_conn_id_ = 1;
@@ -182,14 +175,16 @@ void CanvasWidget::LoadPresetBoostConverter() {
 
 void CanvasWidget::LoadPresetBoostClosedLoop() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
+  localroute::Config cfg =
+      BuildRouterConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = 1;
   next_conn_id_ = 1;
 
   std::vector<PresetBlockSpec> specs = BoostPowerStageScrambledSpecs();
   specs.push_back({12, "builtin.sources.step", "Step", "", 30.0, 120.0});
-  specs.push_back({13, "builtin.sources.constant", "V_ref", "24", 110.0, 520.0});
+  specs.push_back(
+      {13, "builtin.sources.constant", "V_ref", "24", 110.0, 520.0});
   specs.push_back({14, "builtin.math.sum_circle", "Sum", "+-", 600.0, 500.0});
   specs.push_back({15, "builtin.math.gain", "PI", "K_pi", 260.0, 560.0});
   specs.push_back({16, "builtin.basic.block", "PWM", "PWM", 430.0, 490.0});
@@ -223,7 +218,8 @@ void CanvasWidget::LoadPresetBoostClosedLoop() {
 
 void CanvasWidget::LoadPresetThreePhaseAndIsolation() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
+  localroute::Config cfg =
+      BuildRouterConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = 1;
   next_conn_id_ = 1;
@@ -281,7 +277,8 @@ void CanvasWidget::LoadPresetThreePhaseAndIsolation() {
 
 void CanvasWidget::LoadPresetIeee9BusWithFault() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
+  localroute::Config cfg =
+      BuildRouterConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = 1;
   next_conn_id_ = 1;
@@ -420,7 +417,8 @@ void CanvasWidget::LoadPresetIeee9BusWithFault() {
 
 void CanvasWidget::LoadPresetSubstation32Bay() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
+  localroute::Config cfg =
+      BuildRouterConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = 1;
   next_conn_id_ = 1;
@@ -455,30 +453,18 @@ void CanvasWidget::LoadPresetSubstation32Bay() {
   };
 
   const std::vector<PresetWireSpec> wires = {
-      {1, 1, 1000, 11, 100, true, ""},
-      {2, 11, 200, 12, 100, true, ""},
-      {3, 12, 200, 13, 100, true, ""},
-      {4, 13, 200, 2, 1000, true, ""},
-      {5, 11, 200, 31, 100, true, ""},
-      {6, 31, 200, 41, 300, true, ""},
-      {7, 12, 200, 32, 100, true, ""},
-      {8, 32, 200, 42, 200, true, ""},
-      {9, 1, 1001, 14, 100, true, ""},
-      {10, 14, 200, 15, 100, true, ""},
-      {11, 15, 200, 16, 100, true, ""},
-      {12, 16, 200, 2, 1001, true, ""},
-      {13, 14, 200, 33, 100, true, ""},
-      {14, 33, 200, 43, 300, true, ""},
-      {15, 15, 200, 34, 100, true, ""},
-      {16, 34, 200, 44, 200, true, ""},
-      {17, 1, 1002, 17, 100, true, ""},
-      {18, 17, 200, 18, 100, true, ""},
-      {19, 18, 200, 19, 100, true, ""},
-      {20, 19, 200, 2, 1002, true, ""},
-      {21, 17, 200, 35, 100, true, ""},
-      {22, 35, 200, 45, 300, true, ""},
-      {23, 18, 200, 36, 100, true, ""},
-      {24, 36, 200, 46, 200, true, ""},
+      {1, 1, 1000, 11, 100, true, ""},  {2, 11, 200, 12, 100, true, ""},
+      {3, 12, 200, 13, 100, true, ""},  {4, 13, 200, 2, 1000, true, ""},
+      {5, 11, 200, 31, 100, true, ""},  {6, 31, 200, 41, 300, true, ""},
+      {7, 12, 200, 32, 100, true, ""},  {8, 32, 200, 42, 200, true, ""},
+      {9, 1, 1001, 14, 100, true, ""},  {10, 14, 200, 15, 100, true, ""},
+      {11, 15, 200, 16, 100, true, ""}, {12, 16, 200, 2, 1001, true, ""},
+      {13, 14, 200, 33, 100, true, ""}, {14, 33, 200, 43, 300, true, ""},
+      {15, 15, 200, 34, 100, true, ""}, {16, 34, 200, 44, 200, true, ""},
+      {17, 1, 1002, 17, 100, true, ""}, {18, 17, 200, 18, 100, true, ""},
+      {19, 18, 200, 19, 100, true, ""}, {20, 19, 200, 2, 1002, true, ""},
+      {21, 17, 200, 35, 100, true, ""}, {22, 35, 200, 45, 300, true, ""},
+      {23, 18, 200, 36, 100, true, ""}, {24, 36, 200, 46, 200, true, ""},
   };
 
   std::vector<std::pair<localroute::Id, CanvasBlockState>> visuals;
@@ -536,7 +522,8 @@ void CanvasWidget::LoadPresetSubstation32Bay() {
 
 void CanvasWidget::LoadPresetDoubleBusbarWithCoupler() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
+  localroute::Config cfg =
+      BuildRouterConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = 1;
   next_conn_id_ = 1;
@@ -563,22 +550,14 @@ void CanvasWidget::LoadPresetDoubleBusbarWithCoupler() {
   };
 
   const std::vector<PresetWireSpec> wires = {
-      {1, 1, 1000, 11, 100, true, ""},
-      {2, 11, 200, 12, 100, true, ""},
-      {3, 12, 200, 13, 100, true, ""},
-      {4, 13, 200, 2, 1000, true, ""},
-      {5, 12, 300, 31, 100, true, ""},
-      {6, 31, 200, 41, 300, true, ""},
-      {7, 1, 1001, 21, 100, true, ""},
-      {8, 21, 200, 2, 1001, true, ""},
-      {9, 1, 1002, 14, 100, true, ""},
-      {10, 14, 200, 15, 100, true, ""},
-      {11, 15, 200, 16, 100, true, ""},
-      {12, 16, 200, 2, 1002, true, ""},
-      {13, 15, 300, 32, 100, true, ""},
-      {14, 32, 200, 42, 300, true, ""},
-      {15, 1, 1003, 51, 300, true, ""},
-      {16, 2, 1003, 52, 300, true, ""},
+      {1, 1, 1000, 11, 100, true, ""},  {2, 11, 200, 12, 100, true, ""},
+      {3, 12, 200, 13, 100, true, ""},  {4, 13, 200, 2, 1000, true, ""},
+      {5, 12, 300, 31, 100, true, ""},  {6, 31, 200, 41, 300, true, ""},
+      {7, 1, 1001, 21, 100, true, ""},  {8, 21, 200, 2, 1001, true, ""},
+      {9, 1, 1002, 14, 100, true, ""},  {10, 14, 200, 15, 100, true, ""},
+      {11, 15, 200, 16, 100, true, ""}, {12, 16, 200, 2, 1002, true, ""},
+      {13, 15, 300, 32, 100, true, ""}, {14, 32, 200, 42, 300, true, ""},
+      {15, 1, 1003, 51, 300, true, ""}, {16, 2, 1003, 52, 300, true, ""},
   };
 
   std::vector<std::pair<localroute::Id, CanvasBlockState>> visuals;
@@ -642,14 +621,16 @@ void CanvasWidget::LoadPresetDoubleBusbarWithCoupler() {
 
 void CanvasWidget::LoadPresetPowerGridHybridControl() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
+  localroute::Config cfg =
+      BuildRouterConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = 1;
   next_conn_id_ = 1;
 
   // Scrambled initial layout: interleave 4-busbar 220 kV transmission ring,
   // SG1/SG2/CB1, multi-block Exciter AVR + Governor + Relay Protection closed
-  // loops, and open-loop V_Ref setpoint so Arrange performs non-trivial layering.
+  // loops, and open-loop V_Ref setpoint so Arrange performs non-trivial
+  // layering.
   const std::vector<PresetBlockSpec> specs = {
       {100, "builtin.math.sum_circle", "AVR_Sum", "+-", 80.0, 50.0},
       {101, "builtin.math.gain", "AVR_PID", "K_avr", 230.0, 55.0},
@@ -699,9 +680,8 @@ void CanvasWidget::LoadPresetPowerGridHybridControl() {
   PopulatePresetGraph(specs, {}, &initial, &visuals, &sigs, &next_block_id_,
                       &next_conn_id_);
 
-  for (localroute::Id bid :
-       {localroute::Id{1}, localroute::Id{2}, localroute::Id{3},
-        localroute::Id{4}}) {
+  for (localroute::Id bid : {localroute::Id{1}, localroute::Id{2},
+                             localroute::Id{3}, localroute::Id{4}}) {
     localroute::Block blk = initial.block(bid);
     blk.pins = {
         {1000, 0.2, 0.0, localroute::kUp},
@@ -796,7 +776,8 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
   }
 #endif
 
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
+  localroute::Config cfg =
+      BuildRouterConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = kBlocks + 1;
   next_conn_id_ = 1;
@@ -852,16 +833,16 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
     }
   }
 
-  // 3) 110kV radial / hand-in-hand ("手拉手") feeder layer (60 stations = 4x15).
+  // 3) 110kV radial / hand-in-hand ("手拉手") feeder layer (60 stations =
+  // 4x15).
   for (unsigned r = 0; r < 4u; ++r) {
     for (unsigned c = 0; c < kCols; ++c) {
       const unsigned s = kTier220 + r * kCols + c;
       if (r < 3u) {
         push_link(s, kTier220 + (r + 1u) * kCols + c, true, false, false);
       }
-      if ((c + 1u < kCols) &&
-          (((r % 2u) == 0u && (c % 3u) == 0u) ||
-           ((r % 2u) == 1u && (c % 3u) == 1u))) {
+      if ((c + 1u < kCols) && (((r % 2u) == 0u && (c % 3u) == 0u) ||
+                               ((r % 2u) == 1u && (c % 3u) == 1u))) {
         push_link(s, kTier220 + r * kCols + (c + 1u), false, false, false);
       }
     }
@@ -923,43 +904,39 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
     bus_a_ids[s] = b_a;
     bus_b_ids[s] = b_b;
 
-    initial.AddBlock(
-        {b_a,
-         {ox + 20.0, oy + 66.0, ox + 220.0, oy + 72.0},
-         {{100, 0.15, 1.0, localroute::kDown},
-          {101, 0.35, 1.0, localroute::kDown},
-          {102, 0.55, 1.0, localroute::kDown},
-          {103, 0.75, 1.0, localroute::kDown},
-          {104, 0.12, 0.0, localroute::kUp},
-          {105, 0.28, 0.0, localroute::kUp},
-          {106, 0.44, 0.0, localroute::kUp},
-          {107, 0.60, 0.0, localroute::kUp},
-          {108, 0.74, 0.0, localroute::kUp},
-          {109, 0.84, 0.0, localroute::kUp},
-          {110, 0.91, 0.0, localroute::kUp},
-          {111, 0.97, 0.0, localroute::kUp}}});
-    set_vis(b_a, "builtin.power.busbar",
-            "Bus_" + std::to_string(s + 1) + "_A", BlockKind::kBusbar,
-            BlockShape::kBusbar, kv, group_id);
+    initial.AddBlock({b_a,
+                      {ox + 20.0, oy + 66.0, ox + 220.0, oy + 72.0},
+                      {{100, 0.15, 1.0, localroute::kDown},
+                       {101, 0.35, 1.0, localroute::kDown},
+                       {102, 0.55, 1.0, localroute::kDown},
+                       {103, 0.75, 1.0, localroute::kDown},
+                       {104, 0.12, 0.0, localroute::kUp},
+                       {105, 0.28, 0.0, localroute::kUp},
+                       {106, 0.44, 0.0, localroute::kUp},
+                       {107, 0.60, 0.0, localroute::kUp},
+                       {108, 0.74, 0.0, localroute::kUp},
+                       {109, 0.84, 0.0, localroute::kUp},
+                       {110, 0.91, 0.0, localroute::kUp},
+                       {111, 0.97, 0.0, localroute::kUp}}});
+    set_vis(b_a, "builtin.power.busbar", "Bus_" + std::to_string(s + 1) + "_A",
+            BlockKind::kBusbar, BlockShape::kBusbar, kv, group_id);
 
-    initial.AddBlock(
-        {b_b,
-         {ox + 20.0, oy + 202.0, ox + 220.0, oy + 208.0},
-         {{100, 0.15, 0.0, localroute::kUp},
-          {101, 0.35, 0.0, localroute::kUp},
-          {102, 0.55, 0.0, localroute::kUp},
-          {103, 0.75, 0.0, localroute::kUp},
-          {104, 0.12, 1.0, localroute::kDown},
-          {105, 0.28, 1.0, localroute::kDown},
-          {106, 0.44, 1.0, localroute::kDown},
-          {107, 0.60, 1.0, localroute::kDown},
-          {108, 0.74, 1.0, localroute::kDown},
-          {109, 0.84, 1.0, localroute::kDown},
-          {110, 0.91, 1.0, localroute::kDown},
-          {111, 0.97, 1.0, localroute::kDown}}});
-    set_vis(b_b, "builtin.power.busbar",
-            "Bus_" + std::to_string(s + 1) + "_B", BlockKind::kBusbar,
-            BlockShape::kBusbar, kv, group_id);
+    initial.AddBlock({b_b,
+                      {ox + 20.0, oy + 202.0, ox + 220.0, oy + 208.0},
+                      {{100, 0.15, 0.0, localroute::kUp},
+                       {101, 0.35, 0.0, localroute::kUp},
+                       {102, 0.55, 0.0, localroute::kUp},
+                       {103, 0.75, 0.0, localroute::kUp},
+                       {104, 0.12, 1.0, localroute::kDown},
+                       {105, 0.28, 1.0, localroute::kDown},
+                       {106, 0.44, 1.0, localroute::kDown},
+                       {107, 0.60, 1.0, localroute::kDown},
+                       {108, 0.74, 1.0, localroute::kDown},
+                       {109, 0.84, 1.0, localroute::kDown},
+                       {110, 0.91, 1.0, localroute::kDown},
+                       {111, 0.97, 1.0, localroute::kDown}}});
+    set_vis(b_b, "builtin.power.busbar", "Bus_" + std::to_string(s + 1) + "_B",
+            BlockKind::kBusbar, BlockShape::kBusbar, kv, group_id);
 
     for (unsigned i = 2; i <= 9; ++i) {
       const localroute::Id id = base + i;
@@ -968,11 +945,10 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
       const double bx = ox + 32.0 + static_cast<double>(bay) * 48.0;
       const double by = oy + 98.0 + static_cast<double>(tier) * 52.0 +
                         ((bay % 2u == 0u) ? -6.0 : 8.0);
-      initial.AddBlock(
-          {id,
-           {bx, by, bx + 26.0, by + 26.0},
-           {{1, 0.0, 0.5, localroute::kLeft},
-            {2, 1.0, 0.5, localroute::kRight}}});
+      initial.AddBlock({id,
+                        {bx, by, bx + 26.0, by + 26.0},
+                        {{1, 0.0, 0.5, localroute::kLeft},
+                         {2, 1.0, 0.5, localroute::kRight}}});
       const bool is_xfmr = (i % 4 == 3);
       set_vis(id,
               is_xfmr ? "builtin.power.two_winding_xfmr"
@@ -1007,10 +983,9 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
       initial.AddBlock(
           {id,
            {fx, fy, fx + 32.0, fy + 32.0},
-           is_gen ? std::vector<localroute::Pin>{{1, 1.0, 0.5,
-                                                  localroute::kRight}}
-                  : std::vector<localroute::Pin>{{1, 0.5, 0.0,
-                                                  localroute::kUp}}});
+           is_gen
+               ? std::vector<localroute::Pin>{{1, 1.0, 0.5, localroute::kRight}}
+               : std::vector<localroute::Pin>{{1, 0.5, 0.0, localroute::kUp}}});
       set_vis(id,
               is_gen ? "builtin.power.sync_generator" : "builtin.power.load",
               (is_gen ? "SG_" : "Load_") + std::to_string(s + 1) + "_" +
@@ -1047,11 +1022,10 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
         const InterLink& lk =
             out_links[s][static_cast<std::size_t>(slot_link_idx[k])];
         const bool is_xfmr = lk.is_xfmr;
-        initial.AddBlock(
-            {id,
-             {ix, iy, ix + 36.0, iy + 20.0},
-             {{1, 0.0, 0.5, localroute::kLeft},
-              {2, 1.0, 0.5, localroute::kRight}}});
+        initial.AddBlock({id,
+                          {ix, iy, ix + 36.0, iy + 20.0},
+                          {{1, 0.0, 0.5, localroute::kLeft},
+                           {2, 1.0, 0.5, localroute::kRight}}});
         set_vis(id,
                 is_xfmr ? "builtin.power.two_winding_xfmr"
                         : "builtin.power.transmission_line",
@@ -1061,16 +1035,16 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
                 group_id);
         add_wire(bus_id, bus_pin, id, 1);
       } else {
-        // Unused interface slot becomes a local shunt load so every pin is wired.
-        initial.AddBlock(
-            {id,
-             {ix, iy, ix + 30.0, iy + 26.0},
-             {{1, 0.5, 0.0, localroute::kUp}}});
-        set_vis(id, "builtin.power.load",
-                "Shunt_" + std::to_string(s + 1) + "_" +
-                    std::to_string(16u + k),
-                BlockKind::kPhysicalComponent, BlockShape::kStandardRect, kv,
-                group_id);
+        // Unused interface slot becomes a local shunt load so every pin is
+        // wired.
+        initial.AddBlock({id,
+                          {ix, iy, ix + 30.0, iy + 26.0},
+                          {{1, 0.5, 0.0, localroute::kUp}}});
+        set_vis(
+            id, "builtin.power.load",
+            "Shunt_" + std::to_string(s + 1) + "_" + std::to_string(16u + k),
+            BlockKind::kPhysicalComponent, BlockShape::kStandardRect, kv,
+            group_id);
         add_wire(id, 1, bus_id, bus_pin);
       }
     }

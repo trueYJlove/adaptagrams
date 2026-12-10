@@ -23,7 +23,7 @@
 
 using namespace canvas_geometry;
 
-using canvas_widget_detail::MakeDemoConfig;
+using canvas_widget_detail::BuildRouterConfig;
 
 CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   setFocusPolicy(Qt::StrongFocus);
@@ -87,77 +87,78 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   // Initialize crisp canvas overlay widgets.
   symbol_evaluator_ = std::make_shared<canvas::core::DefaultSymbolEvaluator>();
   quick_insert_popup_ = new QuickInsertPopup(this);
-  connect(quick_insert_popup_, &QuickInsertPopup::BlockChosen, this,
-          [this](const BlockTemplate& tmpl) {
-            const localroute::Id dangling_id = quick_insert_dangling_id_;
-            quick_insert_dangling_id_ = 0;
-            const QPointF world_pt = ScreenToWorld(quick_insert_screen_position_);
-            CanvasDanglingSignal saved;
-            bool has_dangling = false;
-            if (dangling_id != 0) {
-              for (const CanvasDanglingSignal& d :
-                   canvas_model_.dangling_signals()) {
-                if (d.id == dangling_id) {
-                  saved = d;
-                  has_dangling = true;
-                  break;
-                }
-              }
+  connect(
+      quick_insert_popup_, &QuickInsertPopup::BlockChosen, this,
+      [this](const BlockTemplate& tmpl) {
+        const localroute::Id dangling_id = quick_insert_dangling_id_;
+        quick_insert_dangling_id_ = 0;
+        const QPointF world_pt = ScreenToWorld(quick_insert_screen_position_);
+        CanvasDanglingSignal saved;
+        bool has_dangling = false;
+        if (dangling_id != 0) {
+          for (const CanvasDanglingSignal& d :
+               canvas_model_.dangling_signals()) {
+            if (d.id == dangling_id) {
+              saved = d;
+              has_dangling = true;
+              break;
             }
-            const bool use_macro = has_dangling && undo_stack_ != nullptr;
-            if (use_macro) {
-              undo_stack_->beginMacro(
-                  QStringLiteral("Insert and Connect Block"));
+          }
+        }
+        const bool use_macro = has_dangling && undo_stack_ != nullptr;
+        if (use_macro) {
+          undo_stack_->beginMacro(QStringLiteral("Insert and Connect Block"));
+        }
+        const localroute::Id id = AddBlockFromTemplate(tmpl, world_pt);
+        if (has_dangling && ActiveView().all_blocks().count(id)) {
+          const auto& blk = ActiveView().block(id);
+          localroute::Id target_pin = 0;
+          for (const localroute::Pin& p : blk.pins) {
+            const bool is_in = IsInputPinSide(ClassifyPinSide(p));
+            if ((saved.is_output_free_end && is_in) ||
+                (!saved.is_output_free_end && !is_in)) {
+              target_pin = p.id;
+              break;
             }
-            const localroute::Id id = AddBlockFromTemplate(tmpl, world_pt);
-            if (has_dangling && ActiveView().all_blocks().count(id)) {
-              const auto& blk = ActiveView().block(id);
-              localroute::Id target_pin = 0;
-              for (const localroute::Pin& p : blk.pins) {
-                const bool is_in = IsInputPinSide(ClassifyPinSide(p));
-                if ((saved.is_output_free_end && is_in) ||
-                    (!saved.is_output_free_end && !is_in)) {
-                  target_pin = p.id;
-                  break;
-                }
-              }
-              if (target_pin != 0) {
-                canvas_model_.RemoveDanglingSignal(dangling_id);
-                selected_dangling_ids_.erase(dangling_id);
-                EditPayload del_dang;
-                del_dang.kind = EditPayload::Kind::kDeleteItems;
-                del_dang.removed_dangling_signals.push_back(saved);
-                PushEditPayload(std::move(del_dang),
-                                QStringLiteral("Consume Dangling Signal"));
-                if (saved.is_output_free_end) {
-                  AddWire(saved.attached_block_id, saved.attached_pin_id, id,
-                          target_pin);
-                } else {
-                  AddWire(id, target_pin, saved.attached_block_id,
-                          saved.attached_pin_id);
-                }
-              }
+          }
+          if (target_pin != 0) {
+            canvas_model_.RemoveDanglingSignal(dangling_id);
+            selected_dangling_ids_.erase(dangling_id);
+            EditPayload del_dang;
+            del_dang.kind = EditPayload::Kind::kDeleteItems;
+            del_dang.removed_dangling_signals.push_back(saved);
+            PushEditPayload(std::move(del_dang),
+                            QStringLiteral("Consume Dangling Signal"));
+            if (saved.is_output_free_end) {
+              AddWire(saved.attached_block_id, saved.attached_pin_id, id,
+                      target_pin);
+            } else {
+              AddWire(id, target_pin, saved.attached_block_id,
+                      saved.attached_pin_id);
             }
-            if (use_macro) {
-              undo_stack_->endMacro();
-            }
-            const CanvasBlockState* visual = canvas_model_.FindBlock(id);
-            if (interaction_config_.edit_key_parameter_on_add && visual &&
-                !visual->key_parameter_name.empty()) {
-              const auto bit = ActiveView().all_blocks().find(id);
-              if (bit != ActiveView().all_blocks().end()) {
-                const auto& r = bit->second.rect;
-                BeginInlineEdit(
-                    EditPayload::TextTarget::kBlockParameter, id,
-                    WorldToScreen(QPointF((r.l + r.r) * 0.5, r.b + 6.0)),
-                    visual->main_parameter);
-              }
-            }
-          });
+          }
+        }
+        if (use_macro) {
+          undo_stack_->endMacro();
+        }
+        const CanvasBlockState* visual = canvas_model_.FindBlock(id);
+        if (interaction_config_.edit_key_parameter_on_add && visual &&
+            !visual->key_parameter_name.empty()) {
+          const auto bit = ActiveView().all_blocks().find(id);
+          if (bit != ActiveView().all_blocks().end()) {
+            const auto& r = bit->second.rect;
+            BeginInlineEdit(
+                EditPayload::TextTarget::kBlockParameter, id,
+                WorldToScreen(QPointF((r.l + r.r) * 0.5, r.b + 6.0)),
+                visual->main_parameter);
+          }
+        }
+      });
   connect(quick_insert_popup_, &QuickInsertPopup::ActionChosen, this,
           [this](const QString& action_id) {
             quick_insert_dangling_id_ = 0;
-            const QPointF world_pt = ScreenToWorld(quick_insert_screen_position_);
+            const QPointF world_pt =
+                ScreenToWorld(quick_insert_screen_position_);
             if (action_id == QStringLiteral("create_annotation") ||
                 action_id == QStringLiteral("create_markup")) {
               CanvasAnnotation a;
@@ -217,17 +218,19 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   connect(editor_palette_, &EditorPaletteWidget::ToolSelected, this,
           [this](PaletteTool tool) {
             palette_tool_ = tool;
-            UpdateIdleCursor(last_mouse_pos_, QApplication::keyboardModifiers());
+            UpdateIdleCursor(last_mouse_pos_,
+                             QApplication::keyboardModifiers());
           });
   connect(editor_palette_, &EditorPaletteWidget::CreateImageRequested, this,
           [this]() {
             if (GuardCanvasLocked()) return;
-            const QPointF center = ScreenToWorld(QPointF(width() * 0.5, height() * 0.5));
+            const QPointF center =
+                ScreenToWorld(QPointF(width() * 0.5, height() * 0.5));
             CanvasAnnotation img;
             img.id = next_annotation_id_++;
             img.kind = CanvasAnnotationKind::kImage;
-            img.rect = {center.x() - 70.0, center.y() - 45.0,
-                        center.x() + 70.0, center.y() + 45.0};
+            img.rect = {center.x() - 70.0, center.y() - 45.0, center.x() + 70.0,
+                        center.y() + 45.0};
             img.text = "Image";
             img.z_order = canvas_model_.NextZOrder();
             EditPayload cmd;
@@ -319,7 +322,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
           &CanvasWidget::AddBusSelectorOutputPin);
 
   auto make_corner_pill = [&](canvas::ui::UiIcon icon, const QString& label,
-                            const QString& tip) {
+                              const QString& tip) {
     auto* btn = new QPushButton(canvas::ui::MakeUiIcon(icon), label, this);
     btn->setIconSize(QSize(13, 13));
     btn->setToolTip(tip);
@@ -340,15 +343,15 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   browser_toggle_pill_ = make_corner_pill(
       canvas::ui::UiIcon::kPillLibrary, QStringLiteral("Library"),
       QStringLiteral("Toggle Model Browser / Library"));
-  data_badge_pill_ = make_corner_pill(
-      canvas::ui::UiIcon::kPillData, QStringLiteral("Data"),
-      QStringLiteral("Model Data & Signals"));
+  data_badge_pill_ =
+      make_corner_pill(canvas::ui::UiIcon::kPillData, QStringLiteral("Data"),
+                       QStringLiteral("Model Data & Signals"));
   minimap_toggle_pill_ = make_corner_pill(
       canvas::ui::UiIcon::kFit, QStringLiteral("Map: Auto"),
       QStringLiteral("鸟瞰预览模式 (点击切换 Auto / Always / Off)"));
-  perspectives_pill_ = make_corner_pill(
-      canvas::ui::UiIcon::kPillPerspectives, QStringLiteral("Perspectives"),
-      QStringLiteral("Canvas Perspectives"));
+  perspectives_pill_ = make_corner_pill(canvas::ui::UiIcon::kPillPerspectives,
+                                        QStringLiteral("Perspectives"),
+                                        QStringLiteral("Canvas Perspectives"));
   connect(explorer_toggle_pill_, &QPushButton::clicked, this,
           &CanvasWidget::ToggleExplorerBarRequested);
   connect(browser_toggle_pill_, &QPushButton::clicked, this,
@@ -358,9 +361,8 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   });
   connect(minimap_toggle_pill_, &QPushButton::clicked, this,
           &CanvasWidget::CycleMinimapMode);
-  connect(perspectives_pill_, &QPushButton::clicked, this, [this]() {
-    ShowBreakpointsDialog();
-  });
+  connect(perspectives_pill_, &QPushButton::clicked, this,
+          [this]() { ShowBreakpointsDialog(); });
 
   sync_router_ = std::make_unique<localroute::LocalOrthogonalRouter>();
   SyncMinimapTogglePill();
@@ -555,8 +557,8 @@ void CanvasWidget::PushEditPayload(EditPayload payload, const QString& text,
   undo_stack_->push(cmd);
   if (track_large) {
     large_auto_arrange_cmds_.push_back(cmd);
-    const std::size_t limit =
-        std::max<std::size_t>(1, interaction_config_.auto_layout_max_undo_snapshots);
+    const std::size_t limit = std::max<std::size_t>(
+        1, interaction_config_.auto_layout_max_undo_snapshots);
     while (large_auto_arrange_cmds_.size() > limit) {
       CanvasEditCommand* oldest = large_auto_arrange_cmds_.front();
       large_auto_arrange_cmds_.pop_front();
@@ -834,11 +836,13 @@ void CanvasWidget::ClearAllSelectionSets() {
 
 std::size_t CanvasWidget::TotalSelectedItemCount() const {
   std::size_t area_cnt = selected_area_ids_.size();
-  if (selected_area_id_ != 0 && selected_area_ids_.count(selected_area_id_) == 0) {
+  if (selected_area_id_ != 0 &&
+      selected_area_ids_.count(selected_area_id_) == 0) {
     ++area_cnt;
   }
   return selected_blocks_.size() + highlighted_conns_.size() +
-         selected_dangling_ids_.size() + selected_annotations_.size() + area_cnt;
+         selected_dangling_ids_.size() + selected_annotations_.size() +
+         area_cnt;
 }
 
 bool CanvasWidget::IsMultiSelectionActive() const {
@@ -999,9 +1003,8 @@ void CanvasWidget::PruneStaleSelectionAndClickConnect() {
   }
 
   if (click_connect_active_) {
-    const bool src_missing =
-        !click_connect_src_.valid ||
-        !live_blocks.count(click_connect_src_.block_id);
+    const bool src_missing = !click_connect_src_.valid ||
+                             !live_blocks.count(click_connect_src_.block_id);
     const bool dangling_missing =
         click_connect_dangling_id_ != 0 &&
         !live_dangling.count(click_connect_dangling_id_);
@@ -1030,4 +1033,3 @@ void CanvasWidget::RefreshAfterIncrementalEdit() {
   emit StatusChanged();
   emit SelectionChanged();
 }
-

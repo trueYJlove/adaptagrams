@@ -1,5 +1,3 @@
-#include "canvas_widget.h"
-
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>
@@ -18,12 +16,13 @@
 #include <utility>
 
 #include "canvas_geometry.h"
+#include "canvas_widget.h"
 #include "interaction_config.h"
 #include "localroute/topology_generator.h"
 
 using namespace canvas_geometry;
 
-using canvas_widget_detail::MakeDemoConfig;
+using canvas_widget_detail::BuildRouterConfig;
 
 void CanvasWidget::InstallInitialRouter(
     localroute::LocalOrthogonalRouter initial, bool preserve_existing_routes) {
@@ -45,9 +44,9 @@ void CanvasWidget::InstallInitialRouter(
       const double cx = (r.l + r.r) * 0.5;
       const double cy = (r.t + r.b) * 0.5;
       ClampBlockDimensions(&w, &h, min_sz);
-      clamped_rects.emplace_back(
-          entry.first,
-          localroute::Rect{cx - w * 0.5, cy - h * 0.5, cx + w * 0.5, cy + h * 0.5});
+      clamped_rects.emplace_back(entry.first,
+                                 localroute::Rect{cx - w * 0.5, cy - h * 0.5,
+                                                  cx + w * 0.5, cy + h * 0.5});
     }
   }
   if (!clamped_rects.empty()) {
@@ -194,7 +193,8 @@ void CanvasWidget::ResetCanvasStateForLoad() {
 
 void CanvasWidget::LoadTopology(unsigned block_count) {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
+  localroute::Config cfg =
+      BuildRouterConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = 1;
   next_conn_id_ = 1;
@@ -282,7 +282,8 @@ void CanvasWidget::LoadTopology(unsigned block_count) {
 
 void CanvasWidget::LoadPresetParallelBundle() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
+  localroute::Config cfg =
+      BuildRouterConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   std::vector<localroute::Pin> b1_pins;
   std::vector<localroute::Pin> b2_pins;
@@ -307,7 +308,8 @@ void CanvasWidget::LoadPresetParallelBundle() {
 
 void CanvasWidget::LoadPresetCascade() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
+  localroute::Config cfg =
+      BuildRouterConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   initial.AddBlock(
       {9, {0.0, 0.0, 90.0, 50.0}, {{200, 1.0, 0.5, localroute::kRight}}});
@@ -359,7 +361,8 @@ void CanvasWidget::LoadPresetCascade() {
 
 void CanvasWidget::LoadPresetModelingShowcase() {
   ResetCanvasStateForLoad();
-  localroute::Config cfg = MakeDemoConfig(channel_nudging_, interaction_config_);
+  localroute::Config cfg =
+      BuildRouterConfig(channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
 
   // Full commercial workbench showcase:
@@ -429,8 +432,8 @@ void CanvasWidget::LoadPresetModelingShowcase() {
   InstallInitialRouter(std::move(initial));
 
   auto set_b = [&](localroute::Id id, BlockKind kind, BlockShape sh,
-                   const char* name, const char* param,
-                   bool show_name = false, const char* st = "") {
+                   const char* name, const char* param, bool show_name = false,
+                   const char* st = "") {
     CanvasBlockState& b = canvas_model_.EnsureBlock(id, name);
     b.kind = kind;
     b.shape = sh;
@@ -445,7 +448,8 @@ void CanvasWidget::LoadPresetModelingShowcase() {
   };
   set_b(1, BlockKind::kInport, BlockShape::kPill, "r_cmd", "1", true, "D1");
   set_b(2, BlockKind::kInport, BlockShape::kPill, "y_meas", "2", true, "D2");
-  set_b(3, BlockKind::kGain, BlockShape::kGainTriangle, "Gain", "2.5", false, "D1");
+  set_b(3, BlockKind::kGain, BlockShape::kGainTriangle, "Gain", "2.5", false,
+        "D1");
   set_b(4, BlockKind::kSum, BlockShape::kSumCircle, "Sum", "+-", false, "D1");
   set_b(5, BlockKind::kSubsystem, BlockShape::kSubsystem, "PID Controller", "",
         true, "D1");
@@ -456,9 +460,8 @@ void CanvasWidget::LoadPresetModelingShowcase() {
     sub->content_preview_wires = {{{0.05, 0.42}, {0.15, 0.42}},
                                   {{0.39, 0.42}, {0.58, 0.42}},
                                   {{0.82, 0.42}, {0.95, 0.42}}};
-    sub->port_labels = {{100, "err", "", true},
-                        {101, "ref", "", true},
-                        {200, "cmd", "", true}};
+    sub->port_labels = {
+        {100, "err", "", true}, {101, "ref", "", true}, {200, "cmd", "", true}};
   }
   set_b(6, BlockKind::kMux, BlockShape::kNarrowBar, "Mux", "", false, "D1");
   set_b(7, BlockKind::kOutBusElement, BlockShape::kOutBusElement, "Out Bus",
@@ -510,7 +513,9 @@ void CanvasWidget::LoadPresetModelingShowcase() {
   note.id = next_annotation_id_++;
   note.kind = CanvasAnnotationKind::kNote;
   note.rect = {438, 308, 690, 388};
-  note.text = "Closed-loop gain \\alpha = 2.5, \\omega_n = 10 rad/s\nDouble-click Controller or press Ctrl+J";
+  note.text =
+      "Closed-loop gain \\alpha = 2.5, \\omega_n = 10 rad/s\nDouble-click "
+      "Controller or press Ctrl+J";
   note.tex_enabled = true;
   note.z_order = canvas_model_.NextZOrder();
   note.connectors.push_back({1, 5, 0, {456.0, 174.0}});

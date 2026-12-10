@@ -15,6 +15,7 @@ add_library(canvas_widgets STATIC
     canvas_preset_real_grid.cc
     canvas_preset_real_grid_data.h
     canvas_preset_real_grid_data.cc
+    canvas_auto_arrange.cc
     canvas_edit_commands.cc
     canvas_editing.cc
     canvas_model_ops.cc

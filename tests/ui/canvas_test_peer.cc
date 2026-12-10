@@ -141,9 +141,9 @@ void CanvasTestPeer::StepSmokeSetZoomKeepingCenter(CanvasWidget* w,
                                                    double target_zoom) {
   w->pending_initial_center_ = false;
   w->CancelCameraAnimation();
-  const double clamped = std::clamp(target_zoom,
-                                    w->interaction_config_.minimum_zoom,
-                                    w->interaction_config_.maximum_zoom);
+  const double clamped =
+      std::clamp(target_zoom, w->interaction_config_.minimum_zoom,
+                 w->interaction_config_.maximum_zoom);
   const QPointF anchor(w->width() * 0.5, w->height() * 0.5);
   const double safe_cur = std::max(w->zoom_, 1e-6);
   w->ZoomAt(anchor, clamped / safe_cur);
@@ -153,9 +153,9 @@ void CanvasTestPeer::StepSmokeMousePress(CanvasWidget* w, QPointF world_pos,
                                          Qt::MouseButton button,
                                          Qt::KeyboardModifiers mods) {
   const QPointF screen_pos = w->WorldToScreen(world_pos);
-  w->smoke_pressed_buttons_ |= button;
+  w->tracked_mouse_buttons_ |= button;
   QMouseEvent ev(QEvent::MouseButtonPress, screen_pos, button,
-                 w->smoke_pressed_buttons_, mods);
+                 w->tracked_mouse_buttons_, mods);
   w->mousePressEvent(&ev);
 }
 
@@ -163,7 +163,7 @@ void CanvasTestPeer::StepSmokeMouseMove(CanvasWidget* w, QPointF world_pos,
                                         Qt::KeyboardModifiers mods) {
   const QPointF screen_pos = w->WorldToScreen(world_pos);
   QMouseEvent ev(QEvent::MouseMove, screen_pos, Qt::NoButton,
-                 w->smoke_pressed_buttons_, mods);
+                 w->tracked_mouse_buttons_, mods);
   w->mouseMoveEvent(&ev);
 }
 
@@ -171,9 +171,9 @@ void CanvasTestPeer::StepSmokeMouseRelease(CanvasWidget* w, QPointF world_pos,
                                            Qt::MouseButton button,
                                            Qt::KeyboardModifiers mods) {
   const QPointF screen_pos = w->WorldToScreen(world_pos);
-  w->smoke_pressed_buttons_ &= ~button;
+  w->tracked_mouse_buttons_ &= ~button;
   QMouseEvent ev(QEvent::MouseButtonRelease, screen_pos, button,
-                 w->smoke_pressed_buttons_, mods);
+                 w->tracked_mouse_buttons_, mods);
   w->mouseReleaseEvent(&ev);
 }
 
@@ -233,7 +233,7 @@ QPointF CanvasTestPeer::StepSmokeScreenToWorld(const CanvasWidget* w,
 void CanvasTestPeer::StepSmokeFocusOut(CanvasWidget* w) {
   QFocusEvent ev(QEvent::FocusOut);
   w->focusOutEvent(&ev);
-  w->smoke_pressed_buttons_ = Qt::NoButton;
+  w->tracked_mouse_buttons_ = Qt::NoButton;
 }
 
 void CanvasTestPeer::StepSmokeContextMenu(CanvasWidget* w, QPointF world_pos) {
@@ -242,7 +242,7 @@ void CanvasTestPeer::StepSmokeContextMenu(CanvasWidget* w, QPointF world_pos) {
                        w->mapToGlobal(screen_pt));
   w->contextMenuEvent(&ev);
   if (w->drag_kind_ == CanvasWidget::DragKind::kNone) {
-    w->smoke_pressed_buttons_ = Qt::NoButton;
+    w->tracked_mouse_buttons_ = Qt::NoButton;
   }
 }
 

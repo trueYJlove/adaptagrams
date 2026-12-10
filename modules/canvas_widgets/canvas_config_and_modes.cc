@@ -1,5 +1,3 @@
-#include "canvas_widget.h"
-
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>
@@ -18,12 +16,13 @@
 #include <utility>
 
 #include "canvas_geometry.h"
+#include "canvas_widget.h"
 #include "interaction_config.h"
 #include "localroute/topology_generator.h"
 
 using namespace canvas_geometry;
 
-using canvas_widget_detail::MakeDemoConfig;
+using canvas_widget_detail::BuildRouterConfig;
 
 void CanvasWidget::SetRouteMode(RouteMode new_mode) {
   if (mode_ == new_mode) return;
@@ -45,10 +44,9 @@ void CanvasWidget::SetRouteMode(RouteMode new_mode) {
   } else {
     async_router_ =
         std::make_unique<localroute::AsyncLocalRouter>(std::move(model));
-    async_router_->Prioritize(WorldViewportRect(),
-                              std::vector<localroute::Id>(
-                                  selected_blocks_.begin(),
-                                  selected_blocks_.end()));
+    async_router_->Prioritize(WorldViewportRect(), std::vector<localroute::Id>(
+                                                       selected_blocks_.begin(),
+                                                       selected_blocks_.end()));
     async_router_->StartAll();
     EnsureAsyncTimerRunning();
   }
@@ -95,10 +93,10 @@ void CanvasWidget::SetEnableChannelNudging(bool enabled) {
     } else {
       async_router_ =
           std::make_unique<localroute::AsyncLocalRouter>(std::move(fresh));
-      async_router_->Prioritize(WorldViewportRect(),
-                                std::vector<localroute::Id>(
-                                    selected_blocks_.begin(),
-                                    selected_blocks_.end()));
+      async_router_->Prioritize(
+          WorldViewportRect(),
+          std::vector<localroute::Id>(selected_blocks_.begin(),
+                                      selected_blocks_.end()));
       async_router_->StartAll();
       for (const auto& kv : user_routes) {
         async_router_->RestoreRoute(kv.first, kv.second);
@@ -147,7 +145,8 @@ void CanvasWidget::SetSimulationVisualPreviewEnabled(bool enabled) {
         enabled ? PortValueState::kNoData : PortValueState::kNone;
     state.value_text = enabled ? "no data yet" : std::string{};
     if (enabled && state.type == SignalType::kVirtualBus) {
-      state.bus_leaf_values = {{"vel", "1.25"}, {"pos", "0.42"}, {"ok", "true"}};
+      state.bus_leaf_values = {
+          {"vel", "1.25"}, {"pos", "0.42"}, {"ok", "true"}};
     } else if (!enabled) {
       state.bus_leaf_values.clear();
     }

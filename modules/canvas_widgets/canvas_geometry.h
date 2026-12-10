@@ -1,5 +1,5 @@
-#ifndef LOCALROUTE_QT_DEMO_CANVAS_GEOMETRY_H_
-#define LOCALROUTE_QT_DEMO_CANVAS_GEOMETRY_H_
+#ifndef LOCALROUTE_CANVAS_WIDGETS_CANVAS_GEOMETRY_H_
+#define LOCALROUTE_CANVAS_WIDGETS_CANVAS_GEOMETRY_H_
 
 #include <QPointF>
 #include <QPolygonF>
@@ -50,4 +50,4 @@ inline localroute::Point ProjectPointToSeg(QPointF point, QPointF a,
 
 }  // namespace canvas_geometry
 
-#endif  // LOCALROUTE_QT_DEMO_CANVAS_GEOMETRY_H_
+#endif  // LOCALROUTE_CANVAS_WIDGETS_CANVAS_GEOMETRY_H_

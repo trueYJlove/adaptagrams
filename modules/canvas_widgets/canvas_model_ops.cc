@@ -1,5 +1,3 @@
-#include "canvas_widget.h"
-
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>
@@ -18,11 +16,12 @@
 #include <utility>
 
 #include "canvas_geometry.h"
+#include "canvas_widget.h"
 #include "interaction_config.h"
 
 using namespace canvas_geometry;
 
-using canvas_widget_detail::MakeDemoConfig;
+using canvas_widget_detail::BuildRouterConfig;
 
 QPixmap CanvasWidget::CaptureViewportThumbnail(QSize size) {
   QPixmap pm(size);
@@ -82,17 +81,20 @@ void CanvasWidget::AddCurrentViewmark(bool is_model, const QString& name) {
     viewmarks_.push_back(std::move(vm));
   } else {
     auto settings = canvas::core::ConfigService::CreateSettings();
-    const int n = settings->beginReadArray(QStringLiteral("personal_viewmarks"));
+    const int n =
+        settings->beginReadArray(QStringLiteral("personal_viewmarks"));
     std::vector<Viewmark> personal;
     for (int i = 0; i < n; ++i) {
       settings->setArrayIndex(i);
       Viewmark pv;
       pv.id = settings->value(QStringLiteral("id")).toString().toStdString();
-      pv.name = settings->value(QStringLiteral("name")).toString().toStdString();
+      pv.name =
+          settings->value(QStringLiteral("name")).toString().toStdString();
       pv.is_model = false;
       pv.page_id = static_cast<localroute::Id>(
           settings->value(QStringLiteral("page_id")).toULongLong());
-      for (const QVariant& v : settings->value(QStringLiteral("stack")).toList()) {
+      for (const QVariant& v :
+           settings->value(QStringLiteral("stack")).toList()) {
         pv.navigation_stack.push_back(
             static_cast<localroute::Id>(v.toULongLong()));
       }
@@ -111,7 +113,8 @@ void CanvasWidget::AddCurrentViewmark(bool is_model, const QString& name) {
       const Viewmark& item = personal[static_cast<std::size_t>(i)];
       settings->setArrayIndex(i);
       settings->setValue(QStringLiteral("id"), QString::fromStdString(item.id));
-      settings->setValue(QStringLiteral("name"), QString::fromStdString(item.name));
+      settings->setValue(QStringLiteral("name"),
+                         QString::fromStdString(item.name));
       settings->setValue(QStringLiteral("page_id"),
                          static_cast<qulonglong>(item.page_id));
       QVariantList st;
@@ -174,19 +177,17 @@ ViewmarksGalleryWidget* CanvasWidget::OpenViewmarksGallery() {
             this, [this](const QString& id, bool is_model) {
               (void)JumpToViewmarkById(id, is_model);
             });
-    connect(viewmarks_gallery_,
-            &ViewmarksGalleryWidget::DeleteViewmarkRequested, this,
-            [this](const QString& id, bool is_model) {
-              if (!is_model) return;
-              const std::string sid = id.toStdString();
-              viewmarks_.erase(std::remove_if(viewmarks_.begin(),
-                                              viewmarks_.end(),
-                                              [&](const Viewmark& vm) {
-                                                return vm.id == sid;
-                                              }),
-                               viewmarks_.end());
-              OpenViewmarksGallery();
-            });
+    connect(
+        viewmarks_gallery_, &ViewmarksGalleryWidget::DeleteViewmarkRequested,
+        this, [this](const QString& id, bool is_model) {
+          if (!is_model) return;
+          const std::string sid = id.toStdString();
+          viewmarks_.erase(
+              std::remove_if(viewmarks_.begin(), viewmarks_.end(),
+                             [&](const Viewmark& vm) { return vm.id == sid; }),
+              viewmarks_.end());
+          OpenViewmarksGallery();
+        });
     connect(viewmarks_gallery_,
             &ViewmarksGalleryWidget::RenameViewmarkRequested, this,
             [this](const QString& id, bool is_model, const QString& new_name) {
@@ -227,16 +228,19 @@ ViewmarksGalleryWidget* CanvasWidget::OpenViewmarksGallery() {
   std::vector<Viewmark> personal_vms;
   {
     auto settings = canvas::core::ConfigService::CreateSettings();
-    const int n = settings->beginReadArray(QStringLiteral("personal_viewmarks"));
+    const int n =
+        settings->beginReadArray(QStringLiteral("personal_viewmarks"));
     for (int i = 0; i < n; ++i) {
       settings->setArrayIndex(i);
       Viewmark pv;
       pv.id = settings->value(QStringLiteral("id")).toString().toStdString();
-      pv.name = settings->value(QStringLiteral("name")).toString().toStdString();
+      pv.name =
+          settings->value(QStringLiteral("name")).toString().toStdString();
       pv.is_model = false;
       pv.page_id = static_cast<localroute::Id>(
           settings->value(QStringLiteral("page_id")).toULongLong());
-      for (const QVariant& v : settings->value(QStringLiteral("stack")).toList()) {
+      for (const QVariant& v :
+           settings->value(QStringLiteral("stack")).toList()) {
         pv.navigation_stack.push_back(
             static_cast<localroute::Id>(v.toULongLong()));
       }
@@ -452,8 +456,8 @@ TimingLegendDialog* CanvasWidget::OpenTimingLegendDialog() {
     e.code = QString::fromStdString(code);
     e.description = desc;
     e.period_sec = period;
-    e.color = QColor::fromRgba(static_cast<QRgb>(
-        canvas::core::ResolveSampleTimeColor(
+    e.color =
+        QColor::fromRgba(static_cast<QRgb>(canvas::core::ResolveSampleTimeColor(
             code, theme_config_.sample_time_palette)));
     e.block_count = counts.count(code) ? counts[code] : 0;
     e.checked = sample_time_filter_.empty() || sample_time_filter_.count(code);
@@ -483,8 +487,10 @@ void CanvasWidget::ResetBlockPorts(localroute::Id block_id) {
   if (!ActiveView().all_blocks().count(block_id)) return;
   const auto& pins = ActiveView().block(block_id).pins;
   for (const auto& p : pins) {
-    if (IsInputPinSide(ClassifyPinSide(p))) ++l;
-    else ++r;
+    if (IsInputPinSide(ClassifyPinSide(p)))
+      ++l;
+    else
+      ++r;
   }
   (void)t;
   (void)b;
@@ -640,7 +646,8 @@ void CanvasWidget::UpdateDiagram() {
   std::unordered_map<localroute::Id, SignalType> derived_type;
   std::unordered_map<localroute::Id, PhysicalDomain> derived_domain;
   std::unordered_map<localroute::Id, int> derived_dim;
-  std::unordered_map<localroute::Id, std::vector<localroute::Id>> incoming_conns;
+  std::unordered_map<localroute::Id, std::vector<localroute::Id>>
+      incoming_conns;
   derived_type.reserve(all_conns.size());
   derived_domain.reserve(all_conns.size());
   derived_dim.reserve(all_conns.size());
@@ -693,8 +700,8 @@ void CanvasWidget::UpdateDiagram() {
   constexpr int kMaxSignalDimension = 65536;
 
   // Propagate virtual bus types and signal dimensions across Bus Creators and
-  // paired Goto -> From tags with SCC cycle isolation (feedback edges contribute
-  // constant 1 rather than re-accumulating unbounded dimensions).
+  // paired Goto -> From tags with SCC cycle isolation (feedback edges
+  // contribute constant 1 rather than re-accumulating unbounded dimensions).
   auto block_tag = [](const CanvasBlockState* vis) -> std::string {
     if (!vis) return {};
     return !vis->tag.empty() ? vis->tag : vis->main_parameter;
@@ -807,7 +814,8 @@ void CanvasWidget::UpdateDiagram() {
     }
   }
 
-  const std::size_t max_passes = std::min<std::size_t>(all_conns.size() + 1, 64);
+  const std::size_t max_passes =
+      std::min<std::size_t>(all_conns.size() + 1, 64);
   for (std::size_t pass = 0; pass < max_passes; ++pass) {
     bool changed = false;
     for (const auto& kv : all_conns) {
@@ -819,10 +827,9 @@ void CanvasWidget::UpdateDiagram() {
       long long sum_dim = 0;
       for (localroute::Id in_cid : in_it->second) {
         const int in_scc = scc_id[conn_idx[in_cid]];
-        const int term =
-            (in_scc == bc_scc)
-                ? 1
-                : std::clamp(derived_dim[in_cid], 1, kMaxSignalDimension);
+        const int term = (in_scc == bc_scc) ? 1
+                                            : std::clamp(derived_dim[in_cid], 1,
+                                                         kMaxSignalDimension);
         sum_dim = std::min<long long>(kMaxSignalDimension, sum_dim + term);
       }
       const int target_dim = static_cast<int>(std::clamp<long long>(
@@ -853,7 +860,8 @@ void CanvasWidget::UpdateDiagram() {
     }
     if (!bus_tags.empty() || !tag_dim.empty()) {
       for (const auto& kv : all_conns) {
-        const CanvasBlockState* src_vis = canvas_model_.FindBlock(kv.second.src);
+        const CanvasBlockState* src_vis =
+            canvas_model_.FindBlock(kv.second.src);
         if (!is_from(src_vis)) continue;
         const std::string tag = block_tag(src_vis);
         if (tag.empty()) continue;
@@ -907,8 +915,7 @@ void CanvasWidget::SetBlockNameVisibilityMode(localroute::Id block_id,
                                               int mode) {
   if (GuardCanvasLocked()) return;
   if (!ActiveView().all_blocks().count(block_id)) return;
-  CanvasBlockState before_vis =
-      canvas_model_.EnsureBlock(block_id, "Block");
+  CanvasBlockState before_vis = canvas_model_.EnsureBlock(block_id, "Block");
   CanvasBlockState after_vis = before_vis;
   if (mode == 1) {
     after_vis.force_show_name = true;
@@ -929,7 +936,8 @@ void CanvasWidget::SetBlockNameVisibilityMode(localroute::Id block_id,
   cmd.kind = EditPayload::Kind::kFormatBlocks;
   cmd.block_visuals.emplace_back(block_id, before_vis);
   cmd.after_block_visuals.emplace_back(block_id, after_vis);
-  PushEditPayload(std::move(cmd), QStringLiteral("Change Block Name Visibility"));
+  PushEditPayload(std::move(cmd),
+                  QStringLiteral("Change Block Name Visibility"));
   backdrop_valid_ = false;
   update();
   emit StatusChanged();
@@ -966,4 +974,3 @@ bool CanvasWidget::GuardCanvasLocked() {
       QStringLiteral("画布已锁定（只读）：请先解锁后再编辑"));
   return true;
 }
-

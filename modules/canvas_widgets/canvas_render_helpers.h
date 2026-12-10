@@ -1,5 +1,5 @@
-#ifndef LOCALROUTE_QT_DEMO_CANVAS_RENDER_HELPERS_H_
-#define LOCALROUTE_QT_DEMO_CANVAS_RENDER_HELPERS_H_
+#ifndef LOCALROUTE_CANVAS_WIDGETS_CANVAS_RENDER_HELPERS_H_
+#define LOCALROUTE_CANVAS_WIDGETS_CANVAS_RENDER_HELPERS_H_
 
 #include <QColor>
 #include <QPainter>
@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "canvas/render/render_passes.h"
 #include "canvas_model.h"
 #include "interaction_config.h"
 #include "localroute/local_orthogonal_router.h"
@@ -25,22 +26,8 @@ inline QColor TokenColor(std::uint32_t rgba) {
 
 inline QColor DomainColor(PhysicalDomain domain, bool domain_colors_enabled,
                           const ThemeConfig& theme) {
-  if (!domain_colors_enabled) {
-    return TokenColor(theme.block_border);
-  }
-  switch (domain) {
-    case PhysicalDomain::kElectrical:
-      return TokenColor(theme.domain_electrical);
-    case PhysicalDomain::kMechanical:
-      return TokenColor(theme.domain_mechanical);
-    case PhysicalDomain::kThermal:
-      return TokenColor(theme.domain_thermal);
-    case PhysicalDomain::kTwoPhase:
-      return TokenColor(theme.domain_two_phase);
-    case PhysicalDomain::kNone:
-      return TokenColor(theme.block_border);
-  }
-  return TokenColor(theme.block_border);
+  return canvas::render::ResolveDomainColor(domain, domain_colors_enabled,
+                                            theme);
 }
 
 inline QColor SampleTimeBadgeColor(const std::string& sample_time,
@@ -110,4 +97,4 @@ struct Layer2RenderState {
       branch_tail_overlay_routes;
 };
 
-#endif  // LOCALROUTE_QT_DEMO_CANVAS_RENDER_HELPERS_H_
+#endif  // LOCALROUTE_CANVAS_WIDGETS_CANVAS_RENDER_HELPERS_H_

@@ -1,5 +1,5 @@
-#ifndef LOCALROUTE_QT_DEMO_LIBRARY_WIDGET_H_
-#define LOCALROUTE_QT_DEMO_LIBRARY_WIDGET_H_
+#ifndef LOCALROUTE_CANVAS_WIDGETS_LIBRARY_WIDGET_H_
+#define LOCALROUTE_CANVAS_WIDGETS_LIBRARY_WIDGET_H_
 
 #include <QByteArray>
 #include <QLineEdit>
@@ -54,4 +54,4 @@ class LibraryWidget : public QWidget {
   QTreeWidget* tree_ = nullptr;
 };
 
-#endif  // LOCALROUTE_QT_DEMO_LIBRARY_WIDGET_H_
+#endif  // LOCALROUTE_CANVAS_WIDGETS_LIBRARY_WIDGET_H_

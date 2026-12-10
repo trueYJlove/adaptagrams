@@ -1,5 +1,5 @@
-#ifndef LOCALROUTE_QT_DEMO_CANVAS_MODEL_H_
-#define LOCALROUTE_QT_DEMO_CANVAS_MODEL_H_
+#ifndef LOCALROUTE_CANVAS_WIDGETS_CANVAS_MODEL_H_
+#define LOCALROUTE_CANVAS_WIDGETS_CANVAS_MODEL_H_
 
 // Transitional Strangler-Fig forwarding header into canvas_core.
 #include "canvas/core/canvas_model.h"
@@ -27,4 +27,4 @@ using canvas::core::SignalType;
 using canvas::core::TraceState;
 using canvas::core::Viewmark;
 
-#endif  // LOCALROUTE_QT_DEMO_CANVAS_MODEL_H_
+#endif  // LOCALROUTE_CANVAS_WIDGETS_CANVAS_MODEL_H_

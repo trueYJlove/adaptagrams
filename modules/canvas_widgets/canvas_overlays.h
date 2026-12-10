@@ -1,5 +1,5 @@
-#ifndef LOCALROUTE_QT_DEMO_CANVAS_OVERLAYS_H_
-#define LOCALROUTE_QT_DEMO_CANVAS_OVERLAYS_H_
+#ifndef LOCALROUTE_CANVAS_WIDGETS_CANVAS_OVERLAYS_H_
+#define LOCALROUTE_CANVAS_WIDGETS_CANVAS_OVERLAYS_H_
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -278,12 +278,12 @@ class PortValuePopover final : public QFrame {
 
  public:
   explicit PortValuePopover(QWidget* parent = nullptr);
-  void ShowSignal(localroute::Id conn_id, const QString& title,
-                  const QString& value_text,
-                  const std::vector<std::pair<std::string, std::string>>& leaves,
-                  const QPoint& pos, const QRect& host_bounds,
-                  const std::unordered_set<std::string>& selected_leaves = {},
-                  bool only_selected = false);
+  void ShowSignal(
+      localroute::Id conn_id, const QString& title, const QString& value_text,
+      const std::vector<std::pair<std::string, std::string>>& leaves,
+      const QPoint& pos, const QRect& host_bounds,
+      const std::unordered_set<std::string>& selected_leaves = {},
+      bool only_selected = false);
   QListWidget* list_widget() const { return list_; }
   QCheckBox* only_selected_checkbox() const { return only_selected_check_; }
 
@@ -394,4 +394,4 @@ class ViewmarksGalleryWidget final : public QDialog {
   QPushButton* delete_btn_ = nullptr;
 };
 
-#endif  // LOCALROUTE_QT_DEMO_CANVAS_OVERLAYS_H_
+#endif  // LOCALROUTE_CANVAS_WIDGETS_CANVAS_OVERLAYS_H_

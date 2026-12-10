@@ -23,8 +23,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
   const auto& view = ActiveView();
   const bool mid_detail = zoom_ >= 0.15 && zoom_ < 0.35;
   const bool low_detail = zoom_ < 0.15;
-  const bool crisp_1px = std::abs(zoom_ - 1.0) < 1e-4 &&
-                         devicePixelRatioF() <= 1.01;
+  const bool crisp_1px =
+      std::abs(zoom_ - 1.0) < 1e-4 && devicePixelRatioF() <= 1.01;
   const double inv_zoom = 1.0 / std::max(zoom_, 0.05);
 
   const std::vector<localroute::Id> raw_vis_ids = view.QueryBlocks(vp);
@@ -68,23 +68,20 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       canvas::render::MakeCanvasFont(QString(), 7.0);
   const QFont diag_badge_font =
       canvas::render::MakeCanvasFont(QString(), 7.0, QFont::Bold);
-  const QFont comment_badge_font =
-      canvas::render::MakeCanvasFont(QStringLiteral("Consolas"), 8.0, QFont::Bold);
+  const QFont comment_badge_font = canvas::render::MakeCanvasFont(
+      QStringLiteral("Consolas"), 8.0, QFont::Bold);
   const double chev_scale = 1.0 / std::clamp(zoom_, 0.65, 1.0);
   const double chev_len = 5.5 * chev_scale;
   const double chev_half_w = 5.5 * chev_scale;
 
-  QPen port_chev_pen(
-      canvas::render::ApplyBlockBorderZoomFade(
-          TokenColor(theme_config_.block_border), zoom_),
-      std::max(1.3, 2.2 * zoom_),
-      Qt::SolidLine, Qt::RoundCap, Qt::MiterJoin);
+  QPen port_chev_pen(canvas::render::ApplyBlockBorderZoomFade(
+                         TokenColor(theme_config_.block_border), zoom_),
+                     std::max(1.3, 2.2 * zoom_), Qt::SolidLine, Qt::RoundCap,
+                     Qt::MiterJoin);
   port_chev_pen.setMiterLimit(4.0);
   port_chev_pen.setCosmetic(true);
-  QPen hot_chev_pen(
-      QColor(0, 158, 96),
-      std::max(1.8, 2.8 * zoom_),
-      Qt::SolidLine, Qt::RoundCap, Qt::MiterJoin);
+  QPen hot_chev_pen(QColor(0, 158, 96), std::max(1.8, 2.8 * zoom_),
+                    Qt::SolidLine, Qt::RoundCap, Qt::MiterJoin);
   hot_chev_pen.setMiterLimit(4.0);
   hot_chev_pen.setCosmetic(true);
 
@@ -146,11 +143,9 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         sample_time_filter_.count(visual->sample_time) == 0) {
       painter->setOpacity(0.28);
     }
-    const BlockShape shape =
-        visual ? visual->shape : BlockShape::kStandardRect;
-    const bool is_busbar =
-        shape == BlockShape::kBusbar ||
-        (visual && visual->kind == BlockKind::kBusbar);
+    const BlockShape shape = visual ? visual->shape : BlockShape::kStandardRect;
+    const bool is_busbar = shape == BlockShape::kBusbar ||
+                           (visual && visual->kind == BlockKind::kBusbar);
     const bool borderless_power =
         visual && canvas::render::IsBorderlessPowerGridSymbol(visual->type_id);
     const bool selected = selected_blocks_.count(id) != 0;
@@ -178,18 +173,16 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     QPen border_pen(border_color, border_width);
     border_pen.setCosmetic(true);
     border_pen.setJoinStyle(Qt::MiterJoin);
-    const QBrush fill_brush =
-        visual && visual->fill_color != 0
-            ? QBrush(TokenColor(visual->fill_color))
-            : (is_obstacle ? obs_brush : block_brush);
+    const QBrush fill_brush = visual && visual->fill_color != 0
+                                  ? QBrush(TokenColor(visual->fill_color))
+                                  : (is_obstacle ? obs_brush : block_brush);
 
     if (mid_detail) {
       painter->setRenderHint(QPainter::Antialiasing, borderless_power);
       if (borderless_power) {
         const QFont mid_font = canvas::render::MakeCanvasFont(QString(), 8.0);
-        canvas::render::DrawBlockVectorSymbol(*painter, *visual, rect, fg,
-                                              mid_font, is_obstacle,
-                                              theme_config_);
+        canvas::render::DrawBlockVectorSymbol(
+            *painter, *visual, rect, fg, mid_font, is_obstacle, theme_config_);
       } else {
         painter->setPen(border_pen);
         painter->setBrush(fill_brush);
@@ -204,9 +197,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     //    fill cleanly clips the inward half.
     const auto connected_it = connected_pins_by_block_.find(id);
     const std::vector<localroute::Id>* connected_pins =
-        connected_it == connected_pins_by_block_.end()
-            ? nullptr
-            : &connected_it->second;
+        connected_it == connected_pins_by_block_.end() ? nullptr
+                                                       : &connected_it->second;
     const bool multi_domain =
         is_phys_block && physical_domains_color_enabled_ &&
         !(visual && visual->foreground_color != 0) &&
@@ -226,10 +218,12 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       const auto ps_it =
           visual ? visual->physical_signal_pins.find(pin.id)
                  : std::unordered_map<localroute::Id, bool>::const_iterator{};
-      const bool is_phys_sig =
-          visual && ps_it != visual->physical_signal_pins.end() && ps_it->second;
+      const bool is_phys_sig = visual &&
+                               ps_it != visual->physical_signal_pins.end() &&
+                               ps_it->second;
       if (is_phys_block && !is_phys_sig) {
-        continue;  // Unconnected physical conserving boxes draw after block body.
+        continue;  // Unconnected physical conserving boxes draw after block
+                   // body.
       }
       localroute::Point point = PinPos(block, pin.id);
       const PinSide side = ClassifyPinSide(pin);
@@ -258,13 +252,11 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       const bool is_input = IsInputPinSide(side);
       QPointF chevron[3];
       if (is_input) {
-        chevron[0] =
-            QPointF(point.x + outward.x * chev_len + tx * chev_half_w,
-                    point.y + outward.y * chev_len + ty * chev_half_w);
+        chevron[0] = QPointF(point.x + outward.x * chev_len + tx * chev_half_w,
+                             point.y + outward.y * chev_len + ty * chev_half_w);
         chevron[1] = QPointF(point.x, point.y);
-        chevron[2] =
-            QPointF(point.x + outward.x * chev_len - tx * chev_half_w,
-                    point.y + outward.y * chev_len - ty * chev_half_w);
+        chevron[2] = QPointF(point.x + outward.x * chev_len - tx * chev_half_w,
+                             point.y + outward.y * chev_len - ty * chev_half_w);
       } else {
         chevron[0] =
             QPointF(point.x + tx * chev_half_w, point.y + ty * chev_half_w);
@@ -278,20 +270,20 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       painter->drawPolyline(chevron, 3);
     }
 
-    // 2) Screen-constant/zoom-scaled soft drop shadow (7-layer spread, LOD & theme gated).
+    // 2) Screen-constant/zoom-scaled soft drop shadow (7-layer spread, LOD &
+    // theme gated).
     if (modern_theme_enabled_ && zoom_ >= theme_config_.shadow_lod_min_zoom &&
-        (!visual || visual->shadow_enabled) && shape != BlockShape::kNarrowBar &&
-        !is_busbar && !borderless_power) {
+        (!visual || visual->shadow_enabled) &&
+        shape != BlockShape::kNarrowBar && !is_busbar && !borderless_power) {
       const double sh_scale = canvas::render::ComputeSoftShadowScale(zoom_);
       const double dx =
           canvas::render::kSoftShadowOffsetXPx * sh_scale * inv_zoom;
       const double dy =
           canvas::render::kSoftShadowOffsetYPx * sh_scale * inv_zoom;
       const bool accent = visual && visual->show_shadow_accent;
-      const QColor custom_base =
-          (visual && visual->shadow_color != 0)
-              ? TokenColor(visual->shadow_color)
-              : QColor(0, 0, 0, accent ? 24 : 12);
+      const QColor custom_base = (visual && visual->shadow_color != 0)
+                                     ? TokenColor(visual->shadow_color)
+                                     : QColor(0, 0, 0, accent ? 24 : 12);
       painter->save();
       painter->setRenderHint(QPainter::Antialiasing, true);
       painter->setPen(Qt::NoPen);
@@ -322,38 +314,34 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     // 3) Block body & border (cosmetic continuous width, sharp corners).
     const bool round_shape =
         shape == BlockShape::kPill || shape == BlockShape::kGainTriangle ||
-        shape == BlockShape::kSumCircle ||
-        shape == BlockShape::kInBusElement ||
+        shape == BlockShape::kSumCircle || shape == BlockShape::kInBusElement ||
         shape == BlockShape::kOutBusElement;
     const bool rect_crisp = crisp_1px && border_width <= 1.05;
-    painter->setRenderHint(QPainter::Antialiasing,
-                           round_shape || zoom_ < 1.0);
-    const bool is_bus_bar =
-        shape == BlockShape::kNarrowBar && visual &&
-        (visual->kind == BlockKind::kBusCreator ||
-         visual->kind == BlockKind::kBusSelector);
+    painter->setRenderHint(QPainter::Antialiasing, round_shape || zoom_ < 1.0);
+    const bool is_signal_bus_bar = shape == BlockShape::kNarrowBar && visual &&
+                                   (visual->kind == BlockKind::kBusCreator ||
+                                    visual->kind == BlockKind::kBusSelector);
     const bool is_solid_narrow_bar =
-        shape == BlockShape::kNarrowBar && !is_bus_bar;
+        shape == BlockShape::kNarrowBar && !is_signal_bus_bar;
     const bool use_snapped_rect =
         zoom_ >= 1.0 && !borderless_power &&
         (canvas::render::IsAxisAlignedRectBlockShape(shape) ||
          is_solid_narrow_bar);
     if (use_snapped_rect) {
-      const QRectF screen_rect =
-          QRectF(WorldToScreen(rect.topLeft()),
-                 WorldToScreen(rect.bottomRight()))
-              .normalized();
+      const QRectF screen_rect = QRectF(WorldToScreen(rect.topLeft()),
+                                        WorldToScreen(rect.bottomRight()))
+                                     .normalized();
       if (is_solid_narrow_bar) {
-        const QColor bar_accent =
-            (visual && visual->foreground_color != 0)
-                ? TokenColor(visual->foreground_color)
-                : TokenColor(theme_config_.block_border);
+        const QColor bar_accent = (visual && visual->foreground_color != 0)
+                                      ? TokenColor(visual->foreground_color)
+                                      : TokenColor(theme_config_.block_border);
         canvas::render::DrawSnappedRectBlockBorder(
             *painter, screen_rect, zoom_, theme_config_.block_border_world_px,
             QBrush(bar_accent), bar_accent, bar_accent);
       } else {
         const QColor left_col =
-            multi_domain ? DomainColor(visual->domain, true, theme_config_) : fg;
+            multi_domain ? DomainColor(visual->domain, true, theme_config_)
+                         : fg;
         const QColor right_col =
             multi_domain
                 ? DomainColor(visual->secondary_domain, true, theme_config_)
@@ -398,9 +386,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       painter->setClipRect(QRectF(mid_x, rect.top() - 2.0,
                                   rect.right() - mid_x + 2.0,
                                   rect.height() + 4.0));
-      QPen right_pen(
-          DomainColor(visual->secondary_domain, true, theme_config_),
-          border_width);
+      QPen right_pen(DomainColor(visual->secondary_domain, true, theme_config_),
+                     border_width);
       right_pen.setCosmetic(true);
       right_pen.setJoinStyle(Qt::MiterJoin);
       painter->setPen(right_pen);
@@ -421,10 +408,9 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         visual && !visual->font_family.empty()
             ? QString::fromUtf8(visual->font_family.c_str())
             : QString();
-    const double face_pt =
-        visual && visual->font_size > 0
-            ? static_cast<double>(visual->font_size)
-            : 10.0;
+    const double face_pt = visual && visual->font_size > 0
+                               ? static_cast<double>(visual->font_size)
+                               : 10.0;
     const QFont body_font =
         canvas::render::MakeCanvasFont(face_family, face_pt);
     painter->setFont(body_font);
@@ -465,10 +451,10 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         draw_screen_text(text_rect, Qt::AlignCenter, param, body_font, fg);
       } else if (shape == BlockShape::kSumCircle &&
                  visual->kind == BlockKind::kPhysicalComponent) {
-        canvas::render::DrawBlockVectorSymbol(*painter, *visual, rect, fg,
-                                              body_font, is_obstacle,
-                                              theme_config_);
-      } else if (shape == BlockShape::kSumCircle || shape == BlockShape::kSumRect) {
+        canvas::render::DrawBlockVectorSymbol(
+            *painter, *visual, rect, fg, body_font, is_obstacle, theme_config_);
+      } else if (shape == BlockShape::kSumCircle ||
+                 shape == BlockShape::kSumRect) {
         std::string signs = visual->main_parameter;
         std::string filtered;
         for (char ch : signs) {
@@ -515,9 +501,9 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         const QString drawn_tag =
             (sfm.horizontalAdvance(bracketed) > avail_w &&
              !visual->overflow_placeholder.empty())
-                ? QString::fromUtf8(visual->overflow_placeholder.data(),
-                                    static_cast<int>(
-                                        visual->overflow_placeholder.size()))
+                ? QString::fromUtf8(
+                      visual->overflow_placeholder.data(),
+                      static_cast<int>(visual->overflow_placeholder.size()))
                 : bracketed;
         draw_screen_text(rect.adjusted(4, 2, -4, -2), Qt::AlignCenter,
                          drawn_tag, body_font, fg);
@@ -526,9 +512,10 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         QString port_part = QStringLiteral("Bus");
         QString elem_part = QStringLiteral("sig");
         if (!visual->port_labels.empty()) {
-          port_part = QString::fromUtf8(visual->port_labels.front().port_name.c_str());
-          elem_part =
-              QString::fromUtf8(visual->port_labels.front().element_name.c_str());
+          port_part =
+              QString::fromUtf8(visual->port_labels.front().port_name.c_str());
+          elem_part = QString::fromUtf8(
+              visual->port_labels.front().element_name.c_str());
         } else if (!visual->main_parameter.empty()) {
           const QString full =
               QString::fromUtf8(visual->main_parameter.c_str());
@@ -543,33 +530,30 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         const QString text = visual->bus_compact_notation
                                  ? elem_part
                                  : QString("%1.%2").arg(port_part, elem_part);
-        const QRectF text_rect =
-            shape == BlockShape::kInBusElement
-                ? rect.adjusted(9.0, 2.0, -4.0, -2.0)
-                : rect.adjusted(4.0, 2.0, -9.0, -2.0);
+        const QRectF text_rect = shape == BlockShape::kInBusElement
+                                     ? rect.adjusted(9.0, 2.0, -4.0, -2.0)
+                                     : rect.adjusted(4.0, 2.0, -9.0, -2.0);
         const QFont sf = canvas::render::MakeCanvasFont(
             face_family, std::max(1.0, face_pt * zoom_));
-        const QString elided =
-            QFontMetricsF(sf).elidedText(text, Qt::ElideRight,
-                                         std::max(0.0, text_rect.width() * zoom_));
+        const QString elided = QFontMetricsF(sf).elidedText(
+            text, Qt::ElideRight, std::max(0.0, text_rect.width() * zoom_));
         draw_screen_text(text_rect, Qt::AlignCenter, elided, body_font, fg);
       } else if (shape == BlockShape::kStandardRect) {
-        canvas::render::DrawBlockVectorSymbol(*painter, *visual, rect, fg,
-                                              body_font, is_obstacle,
-                                              theme_config_);
+        canvas::render::DrawBlockVectorSymbol(
+            *painter, *visual, rect, fg, body_font, is_obstacle, theme_config_);
       }
     }
 
     // 4b) Physical conserving ports & busbar solder dots (after internal vector
-    //     symbols so terminal stubs never draw over unconnected hollow squares).
+    //     symbols so terminal stubs never draw over unconnected hollow
+    //     squares).
     if (is_phys_block) {
       painter->setRenderHint(QPainter::Antialiasing, is_busbar);
       const double half = 3.0 * chev_scale;
       const int bus_turns = visual ? ((visual->quarter_turns % 4) + 4) % 4 : 0;
-      const bool vert_bus =
-          (rect.height() > rect.width() + 1e-6) ||
-          (std::abs(rect.height() - rect.width()) <= 1e-6 &&
-           (bus_turns % 2) != 0);
+      const bool vert_bus = (rect.height() > rect.width() + 1e-6) ||
+                            (std::abs(rect.height() - rect.width()) <= 1e-6 &&
+                             (bus_turns % 2) != 0);
       for (const localroute::Pin& pin : block.pins) {
         const bool connected =
             connected_pins &&
@@ -583,9 +567,9 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
              wire_src_.block_id == id && wire_src_.pin_id == pin.id);
         if (is_busbar) {
           if (connected) {
-            const QPointF center_pt =
-                vert_bus ? QPointF(rect.center().x(), point.y)
-                         : QPointF(point.x, rect.center().y());
+            const QPointF center_pt = vert_bus
+                                          ? QPointF(rect.center().x(), point.y)
+                                          : QPointF(point.x, rect.center().y());
             const QColor bus_col =
                 canvas::render::ResolveBusbarColor(visual, theme_config_);
             const QColor stem_col =
@@ -617,17 +601,17 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         if (is_phys_sig) {
           continue;
         }
-        const PhysicalDomain pin_dom =
-            (multi_domain && pin.x > 0.5) ? visual->secondary_domain
-                                          : visual->domain;
+        const PhysicalDomain pin_dom = (multi_domain && pin.x > 0.5)
+                                           ? visual->secondary_domain
+                                           : visual->domain;
         const QColor pin_col =
             (visual && visual->foreground_color != 0)
                 ? TokenColor(visual->foreground_color)
                 : DomainColor(pin_dom, physical_domains_color_enabled_,
                               theme_config_);
         QPen physical_pen(
-            pin_col,
-            std::clamp(1.2 + 0.35 * std::sqrt(std::max(zoom_, 0.05)), 1.2, 2.4));
+            pin_col, std::clamp(1.2 + 0.35 * std::sqrt(std::max(zoom_, 0.05)),
+                                1.2, 2.4));
         physical_pen.setCosmetic(true);
         painter->setPen(hot ? hot_chev_pen : physical_pen);
         painter->setBrush(fill_brush);
@@ -636,7 +620,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       }
     }
 
-    // 5) Subsystem Content Preview (7 suppression rules + offscreen HiDPI QPixmap cache).
+    // 5) Subsystem Content Preview (7 suppression rules + offscreen HiDPI
+    // QPixmap cache).
     if (visual &&
         (!visual->content_preview.empty() ||
          !visual->content_preview_wires.empty()) &&
@@ -656,8 +641,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
             content_preview_cache_.insert_or_assign(id, std::move(entry)).first;
       }
       const double inset = theme_config_.content_preview_inset_px;
-      const QRectF preview_rect =
-          rect.adjusted(inset + 14.0, inset + 4.0, -(inset + 14.0), -inset - 4.0);
+      const QRectF preview_rect = rect.adjusted(inset + 14.0, inset + 4.0,
+                                                -(inset + 14.0), -inset - 4.0);
       if (preview_rect.width() > 6.0 && preview_rect.height() > 6.0) {
         painter->save();
         painter->setClipRect(preview_rect);
@@ -668,7 +653,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       }
     }
 
-    // 5b) Subsystem 4-mode Port Labels inside block edges (single-pass with elision).
+    // 5b) Subsystem 4-mode Port Labels inside block edges (single-pass with
+    // elision).
     if ((shape == BlockShape::kSubsystem ||
          shape == BlockShape::kModelReference) &&
         (!visual || visual->port_label_mode != PortLabelMode::kNone) &&
@@ -747,9 +733,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
           const double max_w = std::max(16.0, rect.width() * 0.42);
           const QString elided =
               port_fm.elidedText(pl_text, Qt::ElideRight, max_w);
-          painter->drawText(
-              QRectF(rect.left() + 4.0, clamped_ly, max_w, 16.0),
-              Qt::AlignLeft | Qt::AlignVCenter, elided);
+          painter->drawText(QRectF(rect.left() + 4.0, clamped_ly, max_w, 16.0),
+                            Qt::AlignLeft | Qt::AlignVCenter, elided);
         } else if (p.dirs & localroute::kRight) {
           const double max_w = std::max(16.0, rect.width() * 0.42);
           const QString elided =
@@ -766,9 +751,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
           const double lx = std::clamp(pp.x - max_w * 0.5, min_x, max_x);
           const QString elided =
               port_fm.elidedText(pl_text, Qt::ElideRight, max_w);
-          painter->drawText(
-              QRectF(lx, rect.top() + 3.0, max_w, 14.0),
-              Qt::AlignCenter, elided);
+          painter->drawText(QRectF(lx, rect.top() + 3.0, max_w, 14.0),
+                            Qt::AlignCenter, elided);
         } else {
           const double max_w = std::clamp(
               rect.width() / static_cast<double>(std::max(1, bot_cnt)) - 4.0,
@@ -778,9 +762,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
           const double lx = std::clamp(pp.x - max_w * 0.5, min_x, max_x);
           const QString elided =
               port_fm.elidedText(pl_text, Qt::ElideRight, max_w);
-          painter->drawText(
-              QRectF(lx, rect.bottom() - 17.0, max_w, 14.0),
-              Qt::AlignCenter, elided);
+          painter->drawText(QRectF(lx, rect.bottom() - 17.0, max_w, 14.0),
+                            Qt::AlignCenter, elided);
         }
       }
     }
@@ -797,10 +780,10 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       }
       painter->setFont(comment_badge_font);
       painter->setPen(QColor(51, 65, 85));
-      painter->drawText(
-          QRectF(rect.left() + 2.0, rect.top() + 1.0, 28.0,
-                 theme_config_.comment_badge_px),
-          Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("/* */"));
+      painter->drawText(QRectF(rect.left() + 2.0, rect.top() + 1.0, 28.0,
+                               theme_config_.comment_badge_px),
+                        Qt::AlignLeft | Qt::AlignVCenter,
+                        QStringLiteral("/* */"));
     }
 
     // 7) Auto-Hide Block Name (screen-space float point size, PreferNoHinting).
@@ -861,20 +844,18 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       if (has_diag_err) {
         painter->drawEllipse(icon_r);
       } else {
-        const QPointF tri[] = {
-            QPointF(icon_r.center().x(), icon_r.top()),
-            QPointF(icon_r.right(), icon_r.bottom()),
-            QPointF(icon_r.left(), icon_r.bottom())};
+        const QPointF tri[] = {QPointF(icon_r.center().x(), icon_r.top()),
+                               QPointF(icon_r.right(), icon_r.bottom()),
+                               QPointF(icon_r.left(), icon_r.bottom())};
         painter->drawPolygon(tri, 3);
       }
       painter->setPen(Qt::white);
       painter->setFont(diag_badge_font);
       painter->drawText(icon_r, Qt::AlignCenter, QStringLiteral("!"));
-      badge_hit_rects_.push_back(
-          {BadgeHitRect::Kind::kEditTime, id,
-           QRectF(WorldToScreen(icon_r.topLeft()),
-                  WorldToScreen(icon_r.bottomRight()))
-               .normalized()});
+      badge_hit_rects_.push_back({BadgeHitRect::Kind::kEditTime, id,
+                                  QRectF(WorldToScreen(icon_r.topLeft()),
+                                         WorldToScreen(icon_r.bottomRight()))
+                                      .normalized()});
     }
 
     // 9) Hot connected pin dot on hover / active wiring.

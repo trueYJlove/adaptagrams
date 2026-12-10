@@ -1,5 +1,5 @@
-#ifndef LOCALROUTE_QT_DEMO_MAIN_WINDOW_H_
-#define LOCALROUTE_QT_DEMO_MAIN_WINDOW_H_
+#ifndef LOCALROUTE_CANVAS_WIDGETS_MAIN_WINDOW_H_
+#define LOCALROUTE_CANVAS_WIDGETS_MAIN_WINDOW_H_
 
 #include <QAction>
 #include <QActionGroup>
@@ -39,9 +39,7 @@ class MainWindow : public QMainWindow {
   PropertyInspectorWidget* property_inspector() const { return inspector_; }
   QTabWidget* tab_widget() const { return tabs_; }
   QAction* signal_dimensions_action() const { return act_sig_dims_; }
-  QAction* hide_automatic_names_action() const {
-    return act_hide_auto_names_;
-  }
+  QAction* hide_automatic_names_action() const { return act_hide_auto_names_; }
   QAction* canvas_lock_action() const { return act_canvas_lock_; }
   static bool IsProjectFileReadOnly(const QString& path);
   static bool MakeWritableAndSaveProject(CanvasWidget* canvas,
@@ -125,4 +123,4 @@ class MainWindow : public QMainWindow {
   canvas::core::ConfigService* config_service_ = nullptr;
 };
 
-#endif  // LOCALROUTE_QT_DEMO_MAIN_WINDOW_H_
+#endif  // LOCALROUTE_CANVAS_WIDGETS_MAIN_WINDOW_H_

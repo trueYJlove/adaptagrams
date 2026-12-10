@@ -69,11 +69,11 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
   } else if (zoom_ >= 0.35 && drag_kind_ == DragKind::kNone &&
              AreHighlightedConnsSingleNet(&sel_cid)) {
     const CanvasSignalState* sel_sig = canvas_model_.FindSignal(sel_cid);
-    const bool is_phys_sig =
-        sel_sig && sel_sig->type == SignalType::kPhysical;
+    const bool is_phys_sig = sel_sig && sel_sig->type == SignalType::kPhysical;
     const auto& all_conns = ActiveView().all_conns();
     const auto cit = all_conns.find(sel_cid);
-    if (!is_phys_sig && cit != all_conns.end() && all_blocks.count(cit->second.src)) {
+    if (!is_phys_sig && cit != all_conns.end() &&
+        all_blocks.count(cit->second.src)) {
       active_compat_src = {
           true, cit->second.src, cit->second.sp,
           PinPos(all_blocks.at(cit->second.src), cit->second.sp)};
@@ -113,10 +113,12 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
           chev[2] = QPointF(hit.world_pos.x + out.x * cs - tx * cs,
                             hit.world_pos.y + out.y * cs - ty * cs);
         } else {
-          chev[0] = QPointF(hit.world_pos.x + tx * cs, hit.world_pos.y + ty * cs);
+          chev[0] =
+              QPointF(hit.world_pos.x + tx * cs, hit.world_pos.y + ty * cs);
           chev[1] = QPointF(hit.world_pos.x + out.x * cs,
                             hit.world_pos.y + out.y * cs);
-          chev[2] = QPointF(hit.world_pos.x - tx * cs, hit.world_pos.y - ty * cs);
+          chev[2] =
+              QPointF(hit.world_pos.x - tx * cs, hit.world_pos.y - ty * cs);
         }
         painter->drawPolyline(chev, 3);
       }
@@ -150,20 +152,19 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
     painter->drawLine(mid2, p1);
   }
 
-  // Interactive drag wiring / endpoint reattach / dangling endpoint reconnect preview.
+  // Interactive drag wiring / endpoint reattach / dangling endpoint reconnect
+  // preview.
   if (drag_kind_ == DragKind::kWiring ||
       drag_kind_ == DragKind::kReattachEndpoint ||
       drag_kind_ == DragKind::kDragDanglingEndpoint) {
     painter->setRenderHint(QPainter::Antialiasing, true);
-    const bool compat_ok =
-        hover_busbar_target_.valid ||
-        !hover_pin_.valid || ArePinsCompatible(wire_src_, hover_pin_);
+    const bool compat_ok = hover_busbar_target_.valid || !hover_pin_.valid ||
+                           ArePinsCompatible(wire_src_, hover_pin_);
     QColor col = (hover_pin_.valid || hover_busbar_target_.valid)
                      ? (compat_ok ? QColor(0, 168, 107)
                                   : TokenColor(theme_config_.dangling_signal))
                      : TokenColor(theme_config_.port_preview);
-    QPen wire_pen(col, 2.0,
-                  compat_ok ? Qt::SolidLine : Qt::DashLine);
+    QPen wire_pen(col, 2.0, compat_ok ? Qt::SolidLine : Qt::DashLine);
     wire_pen.setCosmetic(true);
     painter->setPen(wire_pen);
     const QPointF mid((drag_start_world_.x() + drag_current_world_.x()) * 0.5,
@@ -177,9 +178,9 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
     if (hover_branch_target_.valid) {
       painter->setPen(QPen(Qt::white, 1.5 * inv_zoom));
       painter->setBrush(TokenColor(theme_config_.reference));
-      painter->drawEllipse(QPointF(hover_branch_target_.point.x,
-                                   hover_branch_target_.point.y),
-                           4.5 * inv_zoom, 4.5 * inv_zoom);
+      painter->drawEllipse(
+          QPointF(hover_branch_target_.point.x, hover_branch_target_.point.y),
+          4.5 * inv_zoom, 4.5 * inv_zoom);
     }
     if (hover_busbar_target_.valid) {
       painter->setPen(QPen(Qt::white, 1.5 * inv_zoom));
@@ -213,7 +214,7 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
 
   // Drag-and-drop ghost preview.
   if (has_drop_ghost_) {
-    const bool is_bus_bar =
+    const bool is_signal_bus_bar =
         drop_ghost_tmpl_.shape == BlockShape::kNarrowBar &&
         (drop_ghost_tmpl_.kind == BlockKind::kBusCreator ||
          drop_ghost_tmpl_.kind == BlockKind::kBusSelector);
@@ -221,25 +222,23 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
         drop_ghost_tmpl_.shape == BlockShape::kBusbar ||
         drop_ghost_tmpl_.kind == BlockKind::kBusbar ||
         drop_ghost_tmpl_.type_id.startsWith(QStringLiteral("builtin.power."));
-    double gw =
-        drop_ghost_tmpl_.shape == BlockShape::kNarrowBar
-            ? (theme_config_.mux_bar_world_width_px + (is_bus_bar ? 2.0 : 0.0))
-            : (preserve_exact
-                   ? drop_ghost_tmpl_.width
-                   : std::max(drop_ghost_tmpl_.width,
-                              std::max(drop_ghost_tmpl_.top_pins,
-                                       drop_ghost_tmpl_.bottom_pins) *
-                                      24.0 +
-                                  20.0));
-    double gh =
-        preserve_exact
-            ? drop_ghost_tmpl_.height
-            : std::max(
-                  drop_ghost_tmpl_.height,
-                  std::max(drop_ghost_tmpl_.left_pins,
-                           drop_ghost_tmpl_.right_pins) *
-                          20.0 +
-                      16.0);
+    double gw = drop_ghost_tmpl_.shape == BlockShape::kNarrowBar
+                    ? (theme_config_.mux_bar_world_width_px +
+                       (is_signal_bus_bar ? 2.0 : 0.0))
+                    : (preserve_exact
+                           ? drop_ghost_tmpl_.width
+                           : std::max(drop_ghost_tmpl_.width,
+                                      std::max(drop_ghost_tmpl_.top_pins,
+                                               drop_ghost_tmpl_.bottom_pins) *
+                                              24.0 +
+                                          20.0));
+    double gh = preserve_exact
+                    ? drop_ghost_tmpl_.height
+                    : std::max(drop_ghost_tmpl_.height,
+                               std::max(drop_ghost_tmpl_.left_pins,
+                                        drop_ghost_tmpl_.right_pins) *
+                                       20.0 +
+                                   16.0);
     if (drop_ghost_tmpl_.shape == BlockShape::kSumCircle && !preserve_exact) {
       const double side = std::max(gw, gh);
       gw = side;
@@ -271,8 +270,10 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
   auto screen_rect_for_block = [&](localroute::Id id) {
     const auto it = all_blocks.find(id);
     if (it == all_blocks.end()) return QRectF{};
-    const QPointF tl = WorldToScreen(QPointF(it->second.rect.l, it->second.rect.t));
-    const QPointF br = WorldToScreen(QPointF(it->second.rect.r, it->second.rect.b));
+    const QPointF tl =
+        WorldToScreen(QPointF(it->second.rect.l, it->second.rect.t));
+    const QPointF br =
+        WorldToScreen(QPointF(it->second.rect.r, it->second.rect.b));
     return QRectF(tl, br).normalized();
   };
 
@@ -292,7 +293,8 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
         painter->setPen(QPen(TokenColor(theme_config_.associated_glow), 6.0));
         painter->setBrush(Qt::NoBrush);
         painter->drawRect(sr);
-        painter->setPen(QPen(TokenColor(theme_config_.associated_element), 2.0));
+        painter->setPen(
+            QPen(TokenColor(theme_config_.associated_element), 2.0));
         painter->drawRect(sr);
       }
     }
@@ -390,11 +392,10 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
               .border_outer;
       const double ref_outset =
           std::max(theme_config_.reference_outset_px, sel_outline_w + 4.0);
-      const QRectF r = outer.adjusted(-ref_outset, -ref_outset, ref_outset,
-                                      ref_outset);
+      const QRectF r =
+          outer.adjusted(-ref_outset, -ref_outset, ref_outset, ref_outset);
       const double arm = theme_config_.reference_arm_px;
-      painter->setPen(
-          QPen(selection_color, 1.5, Qt::SolidLine, Qt::SquareCap));
+      painter->setPen(QPen(selection_color, 1.5, Qt::SolidLine, Qt::SquareCap));
       painter->drawLine(r.topLeft(), r.topLeft() + QPointF(arm, 0.0));
       painter->drawLine(r.topLeft(), r.topLeft() + QPointF(0.0, arm));
       painter->drawLine(r.topRight(), r.topRight() + QPointF(-arm, 0.0));
@@ -428,19 +429,16 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     painter->setBrush(Qt::white);
     if (IsBusbarBlock(handle_block)) {
       const auto bit = all_blocks.find(handle_block);
-      const bool horiz =
-          bit == all_blocks.end() ||
-          (bit->second.rect.r - bit->second.rect.l) >=
-              (bit->second.rect.b - bit->second.rect.t);
-      const QPointF end_a =
-          horiz ? QPointF(r.left(), r.center().y())
-                : QPointF(r.center().x(), r.top());
-      const QPointF end_b =
-          horiz ? QPointF(r.right(), r.center().y())
-                : QPointF(r.center().x(), r.bottom());
+      const bool horiz = bit == all_blocks.end() ||
+                         (bit->second.rect.r - bit->second.rect.l) >=
+                             (bit->second.rect.b - bit->second.rect.t);
+      const QPointF end_a = horiz ? QPointF(r.left(), r.center().y())
+                                  : QPointF(r.center().x(), r.top());
+      const QPointF end_b = horiz ? QPointF(r.right(), r.center().y())
+                                  : QPointF(r.center().x(), r.bottom());
       for (const QPointF& ep : {end_a, end_b}) {
-        painter->drawRect(QRectF(ep.x() - handle * 0.5,
-                                 ep.y() - handle * 0.5, handle, handle));
+        painter->drawRect(QRectF(ep.x() - handle * 0.5, ep.y() - handle * 0.5,
+                                 handle, handle));
       }
     } else {
       for (const QPointF& corner :
@@ -451,7 +449,8 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     }
   }
 
-  // 7) Connected-port hover reattach circle (only while pointer hovers the connected pin).
+  // 7) Connected-port hover reattach circle (only while pointer hovers the
+  // connected pin).
   if (zoom_ >= theme_config_.icon_lod_zoom && pointer_in_canvas_ &&
       drag_kind_ == DragKind::kNone && hover_pin_.valid) {
     const auto& all_conns = view.all_conns();
@@ -463,13 +462,11 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
           route_it->second.points.size() < 2) {
         continue;
       }
-      const bool hover_src =
-          !last_trimmed_hi_conns_.count(id) &&
-          conn_it->second.src == hover_pin_.block_id &&
-          conn_it->second.sp == hover_pin_.pin_id;
-      const bool hover_dst =
-          conn_it->second.dst == hover_pin_.block_id &&
-          conn_it->second.dp == hover_pin_.pin_id;
+      const bool hover_src = !last_trimmed_hi_conns_.count(id) &&
+                             conn_it->second.src == hover_pin_.block_id &&
+                             conn_it->second.sp == hover_pin_.pin_id;
+      const bool hover_dst = conn_it->second.dst == hover_pin_.block_id &&
+                             conn_it->second.dp == hover_pin_.pin_id;
       if (!hover_src && !hover_dst) continue;
       painter->setPen(QPen(TokenColor(theme_config_.reference), 2.0));
       painter->setBrush(Qt::white);
@@ -487,8 +484,7 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
   }
 
   // 8) Marquee / ZoomBox / CreateArea rubber-band (Pure Screen Crispness).
-  if (drag_kind_ == DragKind::kRubberBand ||
-      drag_kind_ == DragKind::kZoomBox ||
+  if (drag_kind_ == DragKind::kRubberBand || drag_kind_ == DragKind::kZoomBox ||
       drag_kind_ == DragKind::kCreateAreaBox) {
     const QPointF p0 = WorldToScreen(drag_start_world_);
     const QPointF p1 = WorldToScreen(drag_current_world_);
@@ -508,8 +504,8 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
         canvas_model_.healing_pairs().end(),
         [&](const HealingPair& hp) { return hp.id == active_healing_id_; });
     if (it != canvas_model_.healing_pairs().end()) {
-      const QPointF sp = WorldToScreen(
-          QPointF(it->gap_center.x, it->gap_center.y));
+      const QPointF sp =
+          WorldToScreen(QPointF(it->gap_center.x, it->gap_center.y));
       const double x =
           std::clamp(sp.x() - 78.0, 8.0, std::max(8.0, width() - 166.0));
       const double y =
@@ -520,16 +516,16 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
       painter->drawRoundedRect(healing_prompt_screen_rect_, 5.0, 5.0);
       painter->setPen(QColor(146, 64, 14));
       painter->setFont(QFont(QStringLiteral("Arial"), 9, QFont::DemiBold));
-      painter->drawText(healing_prompt_screen_rect_.adjusted(16.0, 0.0, 0.0, 0.0),
-                        Qt::AlignCenter,
-                        QStringLiteral("Signal Line Healing"));
+      painter->drawText(
+          healing_prompt_screen_rect_.adjusted(16.0, 0.0, 0.0, 0.0),
+          Qt::AlignCenter, QStringLiteral("Signal Line Healing"));
       const QPointF p0(x + 12.0, y + 7.0);
       const QPointF p1(x + 8.0, y + 14.0);
       const QPointF p2(x + 13.0, y + 14.0);
       const QPointF p3(x + 9.0, y + 21.0);
       const QPointF bolt[4] = {p0, p1, p2, p3};
-      painter->setPen(QPen(QColor(217, 119, 6), 1.6, Qt::SolidLine, Qt::RoundCap,
-                           Qt::RoundJoin));
+      painter->setPen(QPen(QColor(217, 119, 6), 1.6, Qt::SolidLine,
+                           Qt::RoundCap, Qt::RoundJoin));
       painter->drawPolyline(bolt, 4);
     }
   } else {
@@ -545,7 +541,8 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
       if (!sig || !sig->simulation_value_visible) continue;
       const auto rit = routes.find(cached.id);
       if (rit == routes.end() || rit->second.points.size() < 2) continue;
-      const localroute::Point wp = RoutePointAtFraction(rit->second.points, 0.5);
+      const localroute::Point wp =
+          RoutePointAtFraction(rit->second.points, 0.5);
       const QPointF sp = WorldToScreen(QPointF(wp.x, wp.y));
       if (!rect().adjusted(-80, -40, 80, 40).contains(sp.toPoint())) continue;
 
@@ -569,8 +566,9 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
 
       QString bus_line1;
       QString bus_line2;
-      double w = std::max(sig->value_state == PortValueState::kEmpty ? 28.0 : 64.0,
-                          vfm.horizontalAdvance(text) + 16.0);
+      double w =
+          std::max(sig->value_state == PortValueState::kEmpty ? 28.0 : 64.0,
+                   vfm.horizontalAdvance(text) + 16.0);
       bool show_bus_rows = false;
       if (!sig->bus_leaf_values.empty()) {
         if (shown_leaves.empty() && sig->show_only_selected_leaves) {
@@ -581,11 +579,10 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
           bus_line1 = QString::fromUtf8(shown_leaves.front().first.c_str()) +
                       ": " +
                       QString::fromUtf8(shown_leaves.front().second.c_str());
-          bus_line2 =
-              shown_leaves.size() > 1
-                  ? QString("+%1 more bus elements")
-                        .arg(shown_leaves.size() - 1)
-                  : QStringLiteral("1 bus element");
+          bus_line2 = shown_leaves.size() > 1
+                          ? QString("+%1 more bus elements")
+                                .arg(shown_leaves.size() - 1)
+                          : QStringLiteral("1 bus element");
           w = std::max({72.0, vfm.horizontalAdvance(bus_line1) + 16.0,
                         vfm.horizontalAdvance(bus_line2) + 16.0});
         }
@@ -599,13 +596,13 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
       QFont row_font = vf;
       row_font.setItalic(muted);
       painter->setFont(row_font);
-      painter->setPen(muted ? QColor(100, 116, 139)
-                            : (blue_pill ? QColor(29, 78, 216)
-                                         : QColor(30, 41, 59)));
+      painter->setPen(
+          muted ? QColor(100, 116, 139)
+                : (blue_pill ? QColor(29, 78, 216) : QColor(30, 41, 59)));
       if (!show_bus_rows) {
-        painter->drawText(
-            bubble.adjusted(6, 0, -6, 0), Qt::AlignVCenter | Qt::AlignLeft,
-            bus_line1.isEmpty() ? text : bus_line1);
+        painter->drawText(bubble.adjusted(6, 0, -6, 0),
+                          Qt::AlignVCenter | Qt::AlignLeft,
+                          bus_line1.isEmpty() ? text : bus_line1);
       } else {
         painter->drawText(bubble.adjusted(6, 3, -6, -18),
                           Qt::AlignVCenter | Qt::AlignLeft, bus_line1);
@@ -618,7 +615,8 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     }
   }
 
-  // 12) Bottom-left Bird's-Eye Minimap (Auto on overflow / Always / Off + Space).
+  // 12) Bottom-left Bird's-Eye Minimap (Auto on overflow / Always / Off +
+  // Space).
   if (ShouldShowMinimap()) {
     const QRectF map_rect = MinimapRect();
     minimap_screen_rect_ = map_rect;
@@ -637,8 +635,7 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
         std::abs(minimap_cache_bounds_.b - cur_bounds.b) > 1e-3;
     if (minimap_cache_.isNull() ||
         ((minimap_cache_dirty_ || cache_geom_changed) &&
-         drag_kind_ == DragKind::kNone &&
-         !minimap_refresh_timer_.isActive())) {
+         drag_kind_ == DragKind::kNone && !minimap_refresh_timer_.isActive())) {
       RebuildMinimapCache(map_rect);
     }
 
@@ -665,8 +662,8 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
       painter->setBrush(QColor(226, 232, 240, 220));
       painter->drawRoundedRect(close_r, 3.0, 3.0);
     }
-    painter->setPen(QPen(QColor(100, 116, 139), 1.4, Qt::SolidLine,
-                         Qt::RoundCap));
+    painter->setPen(
+        QPen(QColor(100, 116, 139), 1.4, Qt::SolidLine, Qt::RoundCap));
     const QRectF xr = close_r.adjusted(5.0, 4.0, -5.0, -4.0);
     painter->drawLine(xr.topLeft(), xr.bottomRight());
     painter->drawLine(xr.topRight(), xr.bottomLeft());
@@ -884,10 +881,10 @@ void CanvasWidget::DrawHud(QPainter* painter) {
   ui_font.setWeight(QFont::DemiBold);
   painter->setFont(ui_font);
   painter->setPen(QColor(30, 41, 59));
-  painter->drawText(
-      QRectF(hud_rect.left() + 21.0, hud_rect.top(), hud_rect.width() - 102.0,
-             header_h),
-      Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("调试诊断 (HUD)"));
+  painter->drawText(QRectF(hud_rect.left() + 21.0, hud_rect.top(),
+                           hud_rect.width() - 102.0, header_h),
+                    Qt::AlignLeft | Qt::AlignVCenter,
+                    QStringLiteral("调试诊断 (HUD)"));
 
   // Header route-mode pill badge.
   const QString mode_str = (mode_ == RouteMode::kAsync)

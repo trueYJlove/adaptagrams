@@ -1,5 +1,5 @@
-#ifndef LOCALROUTE_QT_DEMO_CANVAS_WIDGET_TYPES_H_
-#define LOCALROUTE_QT_DEMO_CANVAS_WIDGET_TYPES_H_
+#ifndef LOCALROUTE_CANVAS_WIDGETS_CANVAS_WIDGET_TYPES_H_
+#define LOCALROUTE_CANVAS_WIDGETS_CANVAS_WIDGET_TYPES_H_
 
 #include <QPixmap>
 #include <QPointF>
@@ -29,7 +29,7 @@ struct CanvasPageSnapshot {
 
 namespace canvas_widget_detail {
 
-inline localroute::Config MakeDemoConfig(
+inline localroute::Config BuildRouterConfig(
     bool nudging, const InteractionConfig& interaction) {
   localroute::Config cfg;
   cfg.enable_channel_nudging = nudging;
@@ -39,8 +39,8 @@ inline localroute::Config MakeDemoConfig(
   return cfg;
 }
 
-inline localroute::Config MakeDemoConfig(bool nudging) {
-  return MakeDemoConfig(nudging, InteractionConfig{});
+inline localroute::Config BuildRouterConfig(bool nudging) {
+  return BuildRouterConfig(nudging, InteractionConfig{});
 }
 
 struct CachedRoute {
@@ -202,4 +202,4 @@ struct ContentPreviewEntry {
 
 }  // namespace canvas_widget_detail
 
-#endif  // LOCALROUTE_QT_DEMO_CANVAS_WIDGET_TYPES_H_
+#endif  // LOCALROUTE_CANVAS_WIDGETS_CANVAS_WIDGET_TYPES_H_

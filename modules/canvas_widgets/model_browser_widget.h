@@ -1,5 +1,5 @@
-#ifndef LOCALROUTE_QT_DEMO_MODEL_BROWSER_WIDGET_H_
-#define LOCALROUTE_QT_DEMO_MODEL_BROWSER_WIDGET_H_
+#ifndef LOCALROUTE_CANVAS_WIDGETS_MODEL_BROWSER_WIDGET_H_
+#define LOCALROUTE_CANVAS_WIDGETS_MODEL_BROWSER_WIDGET_H_
 
 #include <QIcon>
 #include <QString>
@@ -47,4 +47,4 @@ class ModelBrowserWidget final : public QWidget {
       std::numeric_limits<localroute::Id>::max();
 };
 
-#endif  // LOCALROUTE_QT_DEMO_MODEL_BROWSER_WIDGET_H_
+#endif  // LOCALROUTE_CANVAS_WIDGETS_MODEL_BROWSER_WIDGET_H_

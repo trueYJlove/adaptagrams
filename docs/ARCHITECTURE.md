@@ -108,7 +108,7 @@ modules/canvas_render/             # L2 无 QWidget 六层渲染引擎（Qt5::Gu
     ├── block_symbol_painter.cc  # 控制/信号源/母线矢量符号与描述符预览位图渲染实现
     ├── physical_symbol_painter.cc # 20 类电气/电力物理符号矢量绘制实现
     ├── render_cache_manager.cc  # DPR 感知缓存失效与 ContentPreview 离屏位图合成实现
-    ├── render_passes_internal.h # 渲染通道内部共享声明（缩放淡出 / 选区边框 / 高亮分支 / DrawBlockShapeOutline 等）
+    ├── render_passes_internal.h # 渲染通道内部共享辅助（Rgba / DomainColor / ApplyCameraTransform）
     ├── render_passes.cc         # 渲染通道共享工具、FormatBlockFaceParameter 与单源 ResolveDomainColor 实现
     ├── signal_crossing_pass.cc  # Layer 2 SignalAndCrossingPass 连线、Tunnel 交叉与焊点绘制
     ├── block_annotation_pass.cc # Layer 3/4 BlockAndAnnotationPass 模块外框、阴影 LOD 与文本标注绘制
@@ -141,7 +141,7 @@ modules/canvas_widgets/            # L3 Qt5::Widgets 商业工作台控件库（
 ├── canvas_widget.h / .cc        # 画布生命周期、ConfigService 绑定、DPR 缓存失效、5x5 钳制与路由同步
 ├── canvas_widget_types.h / canvas_render_helpers.h # 内部共享交互/渲染数据结构与轻量配置工具
 ├── canvas_presets.cc / canvas_presets_electrical.cc / canvas_config_and_modes.cc / canvas_preset_real_grid.cc / canvas_preset_real_grid_data.h/.cc # 控制/电气预设场景、模式与配置绑定、真实省网拓扑数据表
-├── canvas_edit_commands.cc / canvas_editing.cc / canvas_model_ops.cc / canvas_cache_ops.cc # Undo 命令回放、选区对齐、模型读写与增量缓存维护
+├── canvas_edit_commands.cc / canvas_auto_arrange.cc / canvas_editing.cc / canvas_model_ops.cc / canvas_cache_ops.cc # Undo 命令回放、自动排版/自动布线、选区删除与对齐、模型读写与增量缓存维护
 ├── canvas_render_pipeline_host.cc / canvas_render_signals.cc / canvas_render_signal_crossings.cc / canvas_render_signal_badges.cc / canvas_render_blocks.cc / canvas_render_overlays.cc # 接入 RenderPipeline 的六层宿主渲染实现
 ├── canvas_action_bar.cc / canvas_dialogs_and_ports.cc / canvas_mouse_press.cc / canvas_mouse_press_primary.cc / canvas_mouse_move.cc / canvas_mouse_release.cc / canvas_keyboard.cc / canvas_dnd_and_menu.cc # 鼠标状态机、ShortcutRegistry 快捷键与上下文菜单
 ├── canvas_wiring_drag.cc / canvas_wiring_heal.cc / canvas_wiring_commit.cc # 4 种分支手势、自愈、Corner 缩放与提交

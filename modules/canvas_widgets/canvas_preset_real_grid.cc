@@ -1,9 +1,8 @@
-#include "canvas_widget.h"
-
 #include <cstdint>
 #include <vector>
 
 #include "canvas_preset_real_grid_data.h"
+#include "canvas_widget.h"
 
 using canvas_widget_detail::kRealGridBlocks;
 using canvas_widget_detail::kRealGridEdges;
@@ -27,8 +26,8 @@ void CanvasWidget::LoadPresetRealProvincialGrid1338() {
   }
 #endif
 
-  localroute::Config cfg =
-      canvas_widget_detail::MakeDemoConfig(channel_nudging_, interaction_config_);
+  localroute::Config cfg = canvas_widget_detail::BuildRouterConfig(
+      channel_nudging_, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   next_block_id_ = kBlocks + 1;
   next_conn_id_ = kEdges + 1;
@@ -37,7 +36,8 @@ void CanvasWidget::LoadPresetRealProvincialGrid1338() {
     const RealGridBlockSpec& spec = kRealGridBlocks[idx];
     const localroute::Id bid = static_cast<localroute::Id>(idx + 1u);
     // Bijectively scramble slots (gcd(257, 1338) == 1) on a non-overlapping
-    // grid so Auto Arrange (Ctrl+Shift+A) demonstrates full topological untangling.
+    // grid so Auto Arrange (Ctrl+Shift+A) demonstrates full topological
+    // untangling.
     const unsigned slot = (idx * 257u + 73u) % kBlocks;
     const unsigned row = slot / kCols;
     const unsigned col = slot % kCols;
@@ -114,9 +114,11 @@ void CanvasWidget::LoadPresetRealProvincialGrid1338() {
     const RealGridEdgeSpec& es = kRealGridEdges[e];
     const localroute::Id cid = static_cast<localroute::Id>(e + 1u);
     const localroute::Id src_b = static_cast<localroute::Id>(es.src_idx + 1u);
-    const localroute::Id src_p = static_cast<localroute::Id>(100u + es.src_pin_idx);
+    const localroute::Id src_p =
+        static_cast<localroute::Id>(100u + es.src_pin_idx);
     const localroute::Id dst_b = static_cast<localroute::Id>(es.dst_idx + 1u);
-    const localroute::Id dst_p = static_cast<localroute::Id>(100u + es.dst_pin_idx);
+    const localroute::Id dst_p =
+        static_cast<localroute::Id>(100u + es.dst_pin_idx);
     initial.AddConnector({cid, src_b, src_p, dst_b, dst_p});
     CanvasSignalState& sig = canvas_model_.EnsureSignal(cid);
     sig.type = SignalType::kPhysical;
