@@ -22,3 +22,7 @@
    * 独立测试层（`tests/`）通过 `CanvasTestDriver` 驱动交互，禁止向生产头文件写入测试专用 `StepSmoke*` 钩子。
 2. **确立 Qt 5.12.11 API 禁用红线**（含 `QWheelEvent::position()`、`QMouseEvent::position()`、`enterEvent(QEnterEvent*)`、`Qt::SkipEmptyParts`、`Qt::endl`、`setHighDpiScaleFactorRoundingPolicy`、`QGraphicsDropShadowEffect`、`QGradient::ObjectMode`、`QOpenGLWidget`、`QFontMetrics::width()`、`QWidget::screen()`），强制使用 `posF()`/`localPos()`/`enterEvent(QEvent*)`/`QString::SkipEmptyParts`/`horizontalAdvance()` 等兼容写法，并在 HiDPI 环境下显式开启 `AA_EnableHighDpiScaling` / `AA_UseHighDpiPixmaps` 及跨屏 `screenChanged` 缓存失效。
 3. **全仓品牌中性化与单一浅色主题基线**：除被 `.gitignore` 隔离的本地参考目录 `research/` 外，全仓代码、命名空间（`canvas::*` / `localroute::*`）、配置、`QSettings("localroute", "block_canvas")` 及正式文档严格使用中性 MBD 术语，并由 [check_repo_redlines.py](../../scripts/check_repo_redlines.py)（CTest `repo.redlines`）在每次构建自动拦截。
+
+## 演进注记（2026-12）
+
+后续工程实现进一步彻底剥离了 `modules/canvas_interaction/` 对 `Qt5::Widgets` 的依赖（仅链接 `canvas_core`、`canvas_render` 与 `Qt5::Gui`）。因此现行 [docs/ARCHITECTURE.md](../ARCHITECTURE.md) 与 [scripts/check_repo_redlines.py](../../scripts/check_repo_redlines.py) 已将 `canvas_interaction` 与 `canvas_render` 并列归入**零 `QWidget` 的 L2 层**，顺延为 `L3 canvas_widgets` 与 `L4 canvas_app`；同时当前保持桌面端 `CanvasWidget`（复用 `ShortcutRegistry` 并承载完整商业手势）与无头 `InteractionController`（12 工具契约测试底座）的分工不变。

@@ -7,9 +7,10 @@
    - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 为系统架构、模块依赖 DAG、核心路由/排版算法原理、线程模型、公开 C++ API、配置总览与性能基线的**唯一权威文档**。
    - [docs/specs/](docs/specs/) 为品牌中性、与真实源码 1:1 对齐的**功能行为规格**目录（如 `canvas_ui_spec.md`），记录交互状态机、快捷键真值表、渲染/算法契约及外置校准映射，作为各子系统的长期设计依据。
    - [docs/adr/](docs/adr/) 为轻量级**架构决策记录（ADR）**目录（如 `0001-*.md`），记录关键技术选型、被否决替代路线及重大行为调整，防止后续反复推翻已拍板决策。
+   - [docs/guide/](docs/guide/) 为面向新人工程师的**中文渐进式上手指南**目录（入口为 [docs/guide/00_index.md](docs/guide/00_index.md)），侧重问题动机、端到端数据流、核心不变式、动手验证与 100% 源码文件索引，与权威规格互补而不重复抄写参数字典。
 
 2. **架构与规格文档同步更新规则**
-   - 凡修改 `include/localroute/` 公开接口、`localroute::Config` 配置字段、核心布线/排版算法（`src/`），或画布分层模块（`modules/canvas_*`、`apps/canvas_app/`）的核心交互与渲染能力，**必须在所有测试与验收通过后同步更新 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 及对应的 `docs/specs/<feature>_spec.md`**；涉及重大架构选型或行为口径变更时，须补充或更新 `docs/adr/`，再执行最终 Git 提交。
+   - 凡修改 `include/localroute/` 公开接口、`localroute::Config` 配置字段、核心布线/排版算法（`src/`），或画布分层模块（`modules/canvas_*`、`apps/canvas_app/`）的核心交互与渲染能力，**必须在所有测试与验收通过后同步更新 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 及对应的 `docs/specs/<feature>_spec.md`**；涉及重大架构选型或行为口径变更时，须补充或更新 `docs/adr/`；若新增/删除/重命名源码文件或改动核心数据流与扩展入口，须同步更新 [docs/guide/](docs/guide/) 对应章节与 `docs/guide/18_file_index.md`，再执行最终 Git 提交。
 
 3. **原始调研资料与一次性过程文档隔离**
    - 外部竞品调研原稿、原始截图与多 Agent 草稿归属主干外部参考（可放于本地 `.gitignore` 忽略的 `research/` 目录），**严禁直接提交进 `docs/`**，须经品牌中性化与源码核验后提炼入 `docs/specs/` 与 `docs/adr/`。

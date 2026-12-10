@@ -1,6 +1,6 @@
 # Local Orthogonal Router (Large-Scale C++17 Routing Engine)
 
-> 权威架构、算法与 API 说明请参阅 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**；协作与工程规范请参阅 **[AGENTS.md](AGENTS.md)**。
+> 新人上手导读请参阅 **[docs/guide/00_index.md](docs/guide/00_index.md)**；权威架构、算法与 API 说明请参阅 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**；协作与工程规范请参阅 **[AGENTS.md](AGENTS.md)**。
 
 零外部依赖的纯 C++17 万级局部正交布线引擎，支持 10,000 模块 / 20,000 连线规模下的亚毫秒级同步局部重算、异步非阻塞增量更新与商业化 Qt 块图建模工作台。代码命名、文件命名与格式规范遵循 **Google C++ Style Guide**（仓库根目录已配置 `.clang-format`）。
 
@@ -16,7 +16,10 @@
 ├── CMakeLists.txt
 ├── README.md
 ├── docs/
-│   └── ARCHITECTURE.md                # 唯一权威文档：架构设计、算法与 API 接入说明
+│   ├── ARCHITECTURE.md                # 唯一权威文档：架构设计、算法与 API 接入说明
+│   ├── guide/                         # 新人中文上手指南（00_index.md ~ 18_file_index.md）
+│   ├── specs/                         # 品牌中性子系统功能行为规格
+│   └── adr/                           # 架构决策记录（ADR）
 ├── include/localroute/
 │   ├── local_route_solver.h           # 求解器抽象 LocalRouteSolver 与配置/几何类型
 │   ├── spatial_grid_index.h           # 2D 空间网格索引
