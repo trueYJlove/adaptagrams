@@ -44,9 +44,13 @@ src/
 ├── layered_placement.cc         # 北南端口代理、超边去交叉、2020 勘误迭代 BK 对齐与两级固定障碍消重叠
 ├── layered_channel_router.cc    # O(E log E) 走廊超边分轨器、穿层水平直通轨与高扇出外围总线布线
 ├── electrical_placement_solvers.h / .cc # 电气与 SLD 共享几何求解器（PAVA 1D-VPSC、统一扫描线最小重叠轴 2D-VPSC、标签扩展矩形/重居中/2D 货架装箱公共原语、去二次弓形 PivotMDS 与带约束 Stress Majorization）
-├── electrical_layout_internal.h # 电气排版内部共享结构体、常量与净空布线子模块声明
-├── electrical_layout.cc         # LayoutDispatcher、Track A 梯形骨架、Track B Sparse Pivot Stress（含抽离的二度链收缩-展开辅助函数与纵横比均衡）、多端口/大框变电站象限重分配、8 态朝向优化与后置局部引脚共线对齐（AlignLocalPinCorridors）
-├── electrical_net_routing.cc    # 等势网并查集、Rail 识别剥离、HVW-RSMT、错位 3 路 T 节点、三相并行线束、2-pin 同侧阶梯错轨防共线重叠（RouteTwoPinPhysicalEdges）与 FlatRectGrid 校验回退
+├── electrical_layout_internal.h # 电气排版内部共享结构体、常量与阶段子模块契约声明
+├── electrical_track_a_ladder.cc # Track A 电力电子阶梯/主干拓扑排版（TryPlaceLadderTrackA）
+├── electrical_track_b_pivot.cc  # Track B 链收缩-展开、Sparse Pivot Stress 与纵横比平衡
+├── electrical_post_placement.cc # 落位后 Hub 端口重分配、8 态朝向优化与局部引脚走廊对齐（AlignLocalPinCorridors）
+├── electrical_layout.cc         # ApplyPhysicalPose 与 ComputeElectricalLayout / ComputeAutoLayout 总调度入口
+├── electrical_steiner_net.cc    # 等电位网并查集、HVW-RSMT、正交平面化（PlanarizeSegments）与 Steiner 主干缝合
+├── electrical_net_routing.cc    # FlatRectGrid 空间索引、路径校验/简化、2-Pin 物理边与多网路由验证（RouteElectricalNetsAndValidate）
 ├── busbar_sld_layout.h          # Track C 电网 SLD 引擎外部边界入口（复用 shared placement solvers）
 ├── busbar_sld_internal.h        # Track C 内部子模块共享契约（模式 1/2/3 与 Stage C3 共用声明）
 ├── busbar_sld_substation.cc     # Stage C3 母线伸缩/滑动端口 + Mode 2 变电站双母线平行双轨、主轨上下极性翻转与侧翼目标 X 排序

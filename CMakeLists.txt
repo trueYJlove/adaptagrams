@@ -35,7 +35,11 @@ add_library(local_router STATIC
     src/layered_placement.cc
     src/layered_channel_router.cc
     src/electrical_placement_solvers.cc
+    src/electrical_steiner_net.cc
     src/electrical_net_routing.cc
+    src/electrical_track_a_ladder.cc
+    src/electrical_track_b_pivot.cc
+    src/electrical_post_placement.cc
     src/electrical_layout.cc
     src/busbar_sld_substation.cc
     src/busbar_sld_ring_grid.cc

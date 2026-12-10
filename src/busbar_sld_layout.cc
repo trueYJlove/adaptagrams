@@ -1208,25 +1208,26 @@ std::vector<std::pair<Id, Rect>> PlaceSupernodesDigColaAndRows(
   }
   const double shelf_max_w = std::max(
       400.0, std::sqrt(std::max(1.0, total_comp_area) * target_ratio));
-  double sx = 0.0, sy = 0.0, row_max_h = 0.0;
-  for (const auto& cb : laid_comps) {
-    const double cw = cb.bbox.r - cb.bbox.l;
-    const double ch = cb.bbox.b - cb.bbox.t;
-    if (sx > 0.0 && sx + cw > shelf_max_w) {
-      sx = 0.0;
-      sy = SnapCoord(sy + row_max_h + tier_gap, grid);
-      row_max_h = 0.0;
-    }
-    const double dx = SnapCoord(sx - cb.bbox.l, grid);
-    const double dy = SnapCoord(sy - cb.bbox.t, grid);
+  std::vector<electrical_detail::ShelfBox2D> shelf_boxes;
+  shelf_boxes.reserve(laid_comps.size());
+  for (std::size_t ci = 0; ci < laid_comps.size(); ++ci) {
+    const Rect& b = laid_comps[ci].bbox;
+    shelf_boxes.push_back({ci, b.r - b.l, b.b - b.t});
+  }
+  std::vector<electrical_detail::ShelfPlacement2D> shelf_placements;
+  electrical_detail::PackComponentBoxes2DShelf(
+      shelf_boxes, shelf_max_w, tier_gap, grid, /*wrap_before_place=*/true,
+      &shelf_placements);
+  for (const auto& sp : shelf_placements) {
+    const auto& cb = laid_comps[sp.index];
+    const double dx = SnapCoord(sp.x - cb.bbox.l, grid);
+    const double dy = SnapCoord(sp.y - cb.bbox.t, grid);
     for (std::size_t i = 0; i < cb.members.size(); ++i) {
       const std::size_t g = cb.members[i];
       const Rect& r = cb.rects[i];
       super_placed[g] = {static_cast<Id>(g + 1),
                          {r.l + dx, r.t + dy, r.r + dx, r.b + dy}};
     }
-    sx = SnapCoord(sx + cw + tier_gap, grid);
-    row_max_h = std::max(row_max_h, ch);
   }
   return super_placed;
 }

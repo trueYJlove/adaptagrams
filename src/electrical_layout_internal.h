@@ -51,9 +51,81 @@ inline bool IsNonElectricalPhysicalDomain(LayoutPhysicalDomain domain) {
          domain == LayoutPhysicalDomain::kTwoPhase;
 }
 
+struct RawSegment {
+  Point a;
+  Point b;
+};
+
+struct PlanarOrthoGraph {
+  std::vector<Point> vertices;
+  std::vector<std::pair<std::size_t, std::size_t>> edges;
+  std::vector<std::vector<std::size_t>> adj;
+};
+
 std::vector<Pin> ApplyPhysicalPose(const std::vector<Pin>& pins,
                                    bool orig_flipped, int orig_qt,
                                    bool target_flipped, int target_qt);
+
+// Track A ladder/spine placement (electrical_track_a_ladder.cc).
+bool TryPlaceLadderTrackA(
+    const std::vector<Id>& movable_ids,
+    const std::unordered_map<Id, Block>& blocks,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::vector<EquipotentialNet>& nets, const LayoutConfig& cfg,
+    const std::vector<Rect>& locked_rects, Rect orig_bbox, bool has_orig_bbox,
+    std::vector<std::pair<Id, Rect>>* placed_blocks_out);
+
+// Track B sparse pivot stress + DC potential anchoring (electrical_track_b_pivot.cc).
+void PlaceSparsePivotStressTrackB(
+    const std::vector<Id>& movable_ids,
+    const std::unordered_map<Id, Block>& blocks,
+    const std::unordered_map<Id, Conn>& conns,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
+    const std::vector<EquipotentialNet>& nets, const LayoutConfig& cfg,
+    const std::vector<Rect>& locked_rects, Rect orig_bbox, bool has_orig_bbox,
+    std::vector<std::pair<Id, Rect>>* placed_blocks_out);
+
+// Post-placement hub port reassignment, 8-state orientation & pin corridor alignment
+// (electrical_post_placement.cc).
+void ReassignHubPhysicalPorts(
+    const std::vector<Id>& movable_ids,
+    const std::unordered_map<Id, Conn>& conns,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, Rect>& final_rects,
+    std::unordered_map<Id, Block>* working_blocks,
+    LayoutResult* result);
+
+void OptimizePhysicalOrientations(
+    const std::vector<Id>& movable_ids,
+    const std::unordered_map<Id, Conn>& conns,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const LayoutConfig& cfg, const std::vector<Rect>& locked_rects,
+    std::unordered_map<Id, Block>* working_blocks,
+    std::unordered_map<Id, Rect>* final_rects,
+    std::vector<std::pair<Id, Rect>>* placed_blocks, LayoutResult* result);
+
+void AlignLocalPinCorridors(
+    const std::vector<Id>& movable_ids,
+    const std::unordered_map<Id, Block>& working_blocks,
+    const std::unordered_map<Id, Conn>& conns,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::vector<EquipotentialNet>& nets, const LayoutConfig& cfg,
+    const std::vector<Rect>& locked_rects,
+    std::unordered_map<Id, Rect>* final_rects,
+    std::vector<std::pair<Id, Rect>>* placed_blocks);
+
+// Planar orthogonal Steiner graph helpers (electrical_steiner_net.cc).
+PlanarOrthoGraph PlanarizeSegments(
+    const std::vector<RawSegment>& raw,
+    const std::vector<Point>& required_vertices = {});
+
+std::vector<Point> FindShortestSteinerPath(const PlanarOrthoGraph& g,
+                                           Point start, Point goal);
+
+std::vector<Point> StitchPinToSteinerSpine(Point pin_a, Point a_exit,
+                                           const std::vector<Point>& spine,
+                                           Point b_exit, Point pin_b);
 
 void RouteElectricalNetsAndValidate(
     const std::unordered_map<Id, Block>& blocks,
