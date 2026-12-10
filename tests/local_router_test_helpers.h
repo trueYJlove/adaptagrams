@@ -390,6 +390,9 @@ void TestAsyncParallelColdStartValidAndDeterministic();
 void TestAsyncParallelChurnStressNoDeadlockOrCorrupt();
 void TestAsyncParallelCancelAndRestartCleanRecovery();
 void TestValidateRouteRejectsSelfIntersection();
+void TestElectricalEdgeLabelWidthSpacing();
+void TestElectricalTrackBParallelTwinHorizontalSpread();
+void TestElectricalIsolatedConverterSegmentedLadder();
 
 }  // namespace localroute
 

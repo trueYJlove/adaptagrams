@@ -224,6 +224,9 @@ if(LOCALROUTE_BUILD_TESTS)
         AsyncParallelChurnStressNoDeadlockOrCorrupt
         AsyncParallelCancelAndRestartCleanRecovery
         ValidateRouteRejectsSelfIntersection
+        ElectricalEdgeLabelWidthSpacing
+        ElectricalTrackBParallelTwinHorizontalSpread
+        ElectricalIsolatedConverterSegmentedLadder
     )
         add_test(NAME local.${t} COMMAND test_unit ${t})
     endforeach()

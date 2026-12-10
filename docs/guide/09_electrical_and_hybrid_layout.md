@@ -128,6 +128,10 @@ flowchart TD
 1. **紧凑二端链收缩（`BuildTrackBChainContraction()`）**：把两个枢纽（Hub）之间串联的若干紧凑二端元件（`min(rw, rh) < 64.0`、度为 2、非电源/地/母线）临时收缩成一条带跨度权重的“超边”（`ContractedChain`），大幅降低图规模并防止长串联支路在力导引中被揉成麻花。
 2. **稀疏地标应力 + 纵横比平衡**：对收缩后的枢纽图调用 `ComputePivotMdsInit()` 与 `RunPivotStressIterations()`，随后通过 `BalanceEmbeddingAspectRatio()` 用主轴 PCA 旋转对齐、90 分位尾端软拉回与有界缩放，把过细过长的嵌入收拢至目标宽高比（默认 `1.6`）。
 3. **仅限电气域的直流电势 Y 轴软锚定**：对 `LayoutPhysicalDomain::kElectrical` 节点施加温和的高电势偏上、低电势偏下 Y 轴软引力；并在 `ElectricalRole::kIsolationBarrier`（变压器/光耦）原副边之间注入极小虚拟电导，防止隔离孤岛导致拉普拉斯矩阵奇异产生 `NaN`，且绝不拿电势去推 X 坐标（避免对称 H 桥水平塌缩）。
+4. **分段隔离阶梯、并联垂向展平与边标签净距**：
+   - 当连通分量含 `kIsolationBarrier` 将原/副边划分为清晰隔离域时，`TryPlaceIsolatedLadderComponent()` 直接采用分段水平阶梯摆位（原边 → 隔离器 → 副边），让串联主干与隔离器上引脚共线，避免直流电势软锚定拉出斜向阶梯。
+   - 对一般图里跨接相同上下等势网（包括被剥离的回流母线）的 2 引脚垂向并联器件（`kUp + kDown`），`SpreadParallelVerticalTwins()` 会按角色有序水平并排展开，杜绝 VPSC 纵向堆叠；各隔离域的 `kGroundRef` 则按各自回流网的非地节点 X 质心自然落在对应域正下方。
+   - Track A 主干间距与 Track B 水平边（含 2 节点三相线束）均消费 `EdgeLayoutHint::label_width`，为带文字标签的连线动态留足水平净距。
 4. **链展开与 2D-VPSC 收口**：调用 `ExpandTrackBContractedChains()` 将收缩的串联元件沿两枢纽连线均匀展开回真实坐标，最后经 `RemoveOverlapsVpsc2D()` 与 `PackComponentBoxes2DShelf()` 完成全图无重叠落位。
 
 ### 4.4 落位后三步精修（`src/electrical_post_placement.cc`）

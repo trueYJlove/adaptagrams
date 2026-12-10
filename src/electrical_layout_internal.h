@@ -74,12 +74,15 @@ std::vector<Pin> ApplyPhysicalPose(const std::vector<Pin>& pins,
 bool TryPlaceLadderTrackA(
     const std::vector<Id>& movable_ids,
     const std::unordered_map<Id, Block>& blocks,
+    const std::unordered_map<Id, Conn>& conns,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
     const std::vector<EquipotentialNet>& nets, const LayoutConfig& cfg,
     const std::vector<Rect>& locked_rects, Rect orig_bbox, bool has_orig_bbox,
     std::vector<std::pair<Id, Rect>>* placed_blocks_out);
 
-// Track B sparse pivot stress + DC potential anchoring (electrical_track_b_pivot.cc).
+// Track B sparse pivot stress + DC potential anchoring
+// (electrical_track_b_pivot.cc).
 void PlaceSparsePivotStressTrackB(
     const std::vector<Id>& movable_ids,
     const std::unordered_map<Id, Block>& blocks,
@@ -90,15 +93,14 @@ void PlaceSparsePivotStressTrackB(
     const std::vector<Rect>& locked_rects, Rect orig_bbox, bool has_orig_bbox,
     std::vector<std::pair<Id, Rect>>* placed_blocks_out);
 
-// Post-placement hub port reassignment, 8-state orientation & pin corridor alignment
-// (electrical_post_placement.cc).
+// Post-placement hub port reassignment, 8-state orientation & pin corridor
+// alignment (electrical_post_placement.cc).
 void ReassignHubPhysicalPorts(
     const std::vector<Id>& movable_ids,
     const std::unordered_map<Id, Conn>& conns,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const std::unordered_map<Id, Rect>& final_rects,
-    std::unordered_map<Id, Block>* working_blocks,
-    LayoutResult* result);
+    std::unordered_map<Id, Block>* working_blocks, LayoutResult* result);
 
 void OptimizePhysicalOrientations(
     const std::vector<Id>& movable_ids,
@@ -137,8 +139,7 @@ void RouteElectricalNetsAndValidate(
     const std::unordered_map<Id, Rect>& final_rects,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
-    const std::vector<Id>& target_conn_ids,
-    const LayoutConfig& cfg,
+    const std::vector<Id>& target_conn_ids, const LayoutConfig& cfg,
     const std::vector<EquipotentialNet>* precomputed_nets,
     std::vector<std::pair<Id, std::vector<Point>>>* routes_out,
     std::unordered_set<Id>* fallback_set);

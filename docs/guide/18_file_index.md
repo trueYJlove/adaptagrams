@@ -244,8 +244,8 @@
 | `tests/topology_generator.h` | [第 15 章](15_testing_and_benchmarks.md) | 兼容转发头，仅 `#include "localroute/topology_generator.h"` |
 | `tests/test_assert.h` | [第 15 章](15_testing_and_benchmarks.md) | L0 单元测试统一轻量断言宏 `CHECK(x)` 定义 |
 | `tests/test_constants.h` | [第 15 章](15_testing_and_benchmarks.md) | L0 单元测试共享默认引脚 ID、模块尺寸与正交容差常量 |
-| `tests/local_router_test_helpers.h` | [第 15 章](15_testing_and_benchmarks.md) | L0 测试几何/重叠/路线校验辅助函数与全部 132 个 `Test*()` 前置声明 |
-| `tests/local_router_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | `test_unit` 主入口与 `kCases[]` 132 项分域单测调度表 |
+| `tests/local_router_test_helpers.h` | [第 15 章](15_testing_and_benchmarks.md) | L0 测试几何/重叠/路线校验辅助函数与全部 135 个 `Test*()` 前置声明 |
+| `tests/local_router_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | `test_unit` 主入口与 `kCases[]` 135 项分域单测调度表 |
 | `tests/local_router_routing_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 路由域 60 项单测：空间网格、窄缝避障、通道分轨、手调线、焊点与异步并发压测 |
 | `tests/local_router_layered_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 分层排版域 26 项单测：反馈翻转、Network Simplex、BK 对齐、嵌套 Area 与 10k 走廊速度 |
 | `tests/local_router_electrical_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 电气混合域 32 项单测：等势网、HVW-RSMT、Track A/B、8 态朝向、混合 RTL 与三相线束 |

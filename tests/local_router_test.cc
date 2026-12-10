@@ -252,6 +252,12 @@ int main(int argc, char** argv) {
        localroute::TestAsyncParallelCancelAndRestartCleanRecovery},
       {"ValidateRouteRejectsSelfIntersection",
        localroute::TestValidateRouteRejectsSelfIntersection},
+      {"ElectricalEdgeLabelWidthSpacing",
+       localroute::TestElectricalEdgeLabelWidthSpacing},
+      {"ElectricalTrackBParallelTwinHorizontalSpread",
+       localroute::TestElectricalTrackBParallelTwinHorizontalSpread},
+      {"ElectricalIsolatedConverterSegmentedLadder",
+       localroute::TestElectricalIsolatedConverterSegmentedLadder},
   };
   try {
     for (const auto& t : kCases) {

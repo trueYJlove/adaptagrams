@@ -183,8 +183,8 @@ LayoutResult ComputeElectricalLayout(
     // electronics ladder) > Track B (general chain contraction +
     // PivotMDS/VPSC).
     used_track_a = electrical_detail::TryPlaceLadderTrackA(
-        movable_ids, blocks, hints, nets, cfg, locked_rects, orig_bbox,
-        has_orig_bbox, &placed_blocks);
+        movable_ids, blocks, conns, hints, edge_hints, nets, cfg, locked_rects,
+        orig_bbox, has_orig_bbox, &placed_blocks);
     if (!used_track_a) {
       electrical_detail::PlaceSparsePivotStressTrackB(
           movable_ids, blocks, conns, hints, edge_hints, nets, cfg,

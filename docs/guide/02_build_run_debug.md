@@ -65,7 +65,7 @@ cmake --build out-Release -j $(nproc)
 
 ### 3.1 运行全量与定向 `ctest`
 
-`CMakeLists.txt` 注册了完整的测试套件：132 个独立的 `local.*` L0 用例、`canvas.core`、`canvas.visual_golden`、`canvas.interaction`、`qt.ui_interactions`、`qt.ui_interactions_hidpi`（离屏 `QT_QPA_PLATFORM=offscreen` 自动注入）以及 `repo.redlines`。
+`CMakeLists.txt` 注册了完整的测试套件：135 个独立的 `local.*` L0 用例、`canvas.core`、`canvas.visual_golden`、`canvas.interaction`、`qt.ui_interactions`、`qt.ui_interactions_hidpi`（离屏 `QT_QPA_PLATFORM=offscreen` 自动注入）以及 `repo.redlines`。
 
 ```bash
 # 运行全量测试，仅在失败时打印详细输出
@@ -78,7 +78,7 @@ ctest --test-dir out-Release -R "^qt\.ui" --output-on-failure
 
 ### 3.2 直接运行 `test_unit`（毫秒级精准定位）
 
-在 `tests/local_router_test.cc` 的 `main()` 中，`test_unit` 支持不带参数跑全量 132 项，或传入单个用例名精准运行：
+在 `tests/local_router_test.cc` 的 `main()` 中，`test_unit` 支持不带参数跑全量 135 项，或传入单个用例名精准运行：
 
 ```bash
 # 运行单个 L0 用例

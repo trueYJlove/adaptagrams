@@ -2,8 +2,6 @@
 // alignment for compact physical topologies with a dominant ground/return net.
 // See docs/guide/09_electrical_and_hybrid_layout.md
 
-#include "electrical_layout_internal.h"
-
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -13,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "electrical_layout_internal.h"
 #include "electrical_placement_solvers.h"
 
 namespace localroute {
@@ -22,7 +21,9 @@ namespace electrical_detail {
 bool TryPlaceLadderTrackA(
     const std::vector<Id>& movable_ids,
     const std::unordered_map<Id, Block>& blocks,
+    const std::unordered_map<Id, Conn>& conns,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
     const std::vector<EquipotentialNet>& nets, const LayoutConfig& cfg,
     const std::vector<Rect>& locked_rects, Rect orig_bbox, bool has_orig_bbox,
     std::vector<std::pair<Id, Rect>>* placed_blocks_out) {
@@ -54,8 +55,7 @@ bool TryPlaceLadderTrackA(
       return_rail_idx = ni;
       break;
     }
-    if (!nets[ni].is_power_rail &&
-        nets[ni].terminals.size() > best_rail_size) {
+    if (!nets[ni].is_power_rail && nets[ni].terminals.size() > best_rail_size) {
       best_rail_size = nets[ni].terminals.size();
       return_rail_idx = ni;
     }
@@ -380,8 +380,7 @@ bool TryPlaceLadderTrackA(
     return 2;
   };
   auto sort_shunt_list = [&](std::vector<std::size_t>& sl) {
-    std::sort(sl.begin(), sl.end(),
-              [&](std::size_t a, std::size_t b) -> bool {
+    std::sort(sl.begin(), sl.end(), [&](std::size_t a, std::size_t b) -> bool {
       const int ra_rank = shunt_role_rank(a);
       const int rb_rank = shunt_role_rank(b);
       if (ra_rank != rb_rank) {
@@ -405,12 +404,12 @@ bool TryPlaceLadderTrackA(
   const double series_gap =
       std::max(std::min(cfg.base_col_gap, 36.0), 2.0 * obs_buf + 20.0);
   const double spine_shunt_gap = std::max(2.0 * obs_buf + 12.0, 24.0);
-  const double shunt_gap = std::max(cfg.wire_channel_step + 16.0,
-                                    2.0 * obs_buf + 20.0);
+  const double shunt_gap =
+      std::max(cfg.wire_channel_step + 16.0, 2.0 * obs_buf + 20.0);
   const double row_gap = std::max(cfg.row_gap, 2.0 * obs_buf + 32.0);
-  const double stub_dist = std::max(
-      {cfg.corridor_end_clearance, obs_buf + 4.0,
-       cfg.grid_snap > 0.0 ? cfg.grid_snap : 5.0});
+  const double stub_dist =
+      std::max({cfg.corridor_end_clearance, obs_buf + 4.0,
+                cfg.grid_snap > 0.0 ? cfg.grid_snap : 5.0});
   const double track_step = std::max(8.0, cfg.wire_channel_step);
 
   auto spine_pin_y_offset = [&](Id bid, double ht) -> double {
@@ -455,9 +454,9 @@ bool TryPlaceLadderTrackA(
           std::max(max_shunt_top_pad, get_hint(movable_ids[su]).label_top_pad);
     }
   }
-  const double shunt_row_top = SnapVal(
-      spine_axis_y + max_spine_below + row_gap + max_shunt_top_pad,
-      cfg.grid_snap);
+  const double shunt_row_top =
+      SnapVal(spine_axis_y + max_spine_below + row_gap + max_shunt_top_pad,
+              cfg.grid_snap);
 
   std::vector<std::pair<Id, Rect>> placed;
   placed.reserve(n);
@@ -501,8 +500,7 @@ bool TryPlaceLadderTrackA(
       const double raw_sw = sorig.r - sorig.l;
       const double raw_sht = sorig.b - sorig.t;
       const double sw = std::max(1.0, std::isfinite(raw_sw) ? raw_sw : 1.0);
-      const double sht =
-          std::max(1.0, std::isfinite(raw_sht) ? raw_sht : 1.0);
+      const double sht = std::max(1.0, std::isfinite(raw_sht) ? raw_sht : 1.0);
       const double snl = SnapVal(sx + sh.label_left_pad, cfg.grid_snap);
       const double snt = shunt_row_top;
       const Rect srect{snl, snt, snl + sw, snt + sht};
@@ -512,7 +510,8 @@ bool TryPlaceLadderTrackA(
       max_shunt_bottom =
           std::max(max_shunt_bottom, snt + sht + sh.label_bottom_pad);
       max_shunt_raw_bottom = std::max(max_shunt_raw_bottom, snt + sht);
-      max_shunt_bottom_pad = std::max(max_shunt_bottom_pad, sh.label_bottom_pad);
+      max_shunt_bottom_pad =
+          std::max(max_shunt_bottom_pad, sh.label_bottom_pad);
       sx = snl + sw + sh.label_right_pad + shunt_gap;
     }
     cursor_x = sx - shunt_gap + trail_gap;
@@ -536,12 +535,28 @@ bool TryPlaceLadderTrackA(
     placed.emplace_back(bid, spine_rect);
     is_placed[u] = true;
     record_return_pin_x(u, spine_rect);
-    const double next_gap =
-        slot_shunts[i].empty() ? series_gap : spine_shunt_gap;
+    double edge_label_gap = 0.0;
+    if (i + 1 < m) {
+      const Id next_bid = movable_ids[best_spine[i + 1]];
+      for (const auto& ckv : conns) {
+        const Conn& c = ckv.second;
+        if ((c.src == bid && c.dst == next_bid) ||
+            (c.src == next_bid && c.dst == bid)) {
+          const auto ehit = edge_hints.find(c.id);
+          if (ehit != edge_hints.end() &&
+              std::isfinite(ehit->second.label_width) &&
+              ehit->second.label_width > 0.0) {
+            edge_label_gap =
+                std::max(edge_label_gap, ehit->second.label_width + 32.0);
+          }
+        }
+      }
+    }
+    const double next_gap = std::max(
+        slot_shunts[i].empty() ? series_gap : spine_shunt_gap, edge_label_gap);
     cursor_x = nl + w + h.label_right_pad + next_gap;
 
-    const double trail_gap =
-        (i + 1 < m) ? spine_shunt_gap : series_gap;
+    const double trail_gap = (i + 1 < m) ? spine_shunt_gap : series_gap;
     place_shunt_group(slot_shunts[i], trail_gap);
   }
 
@@ -551,8 +566,9 @@ bool TryPlaceLadderTrackA(
       std::max(top_drop, max_shunt_bottom_pad + stub_dist + obs_buf);
   const double sym_bus_y =
       SnapValOutward(max_shunt_raw_bottom + bottom_drop, cfg.grid_snap, false);
-  const double extra_top = std::max(max_shunt_bottom + 2.0 * stub_dist + track_step,
-                                    sym_bus_y + stub_dist + obs_buf);
+  const double extra_top =
+      std::max(max_shunt_bottom + 2.0 * stub_dist + track_step,
+               sym_bus_y + stub_dist + obs_buf);
   for (std::size_t i = 0; i < n; ++i) {
     if (is_placed[i]) {
       continue;
