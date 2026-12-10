@@ -38,8 +38,8 @@
 └── tests/
     ├── topology_generator.h
     ├── local_router_test_helpers.h    # L0 单元测试共享断言、辅助函数与前置声明
-    ├── local_router_test.cc           # L0 核心单元测试入口（131 项，test_unit）
-    ├── local_router_routing_test.cc   # L0 核心布线、空间网格与通道分轨单测（59 项）
+    ├── local_router_test.cc           # L0 核心单元测试入口（132 项，test_unit）
+    ├── local_router_routing_test.cc   # L0 核心布线、空间网格与通道分轨单测（60 项）
     ├── local_router_layered_test.cc   # L0 分层排版与嵌套区域单测（26 项）
     ├── local_router_electrical_test.cc # L0 电气/混合排版与物理域单测（32 项）
     ├── local_router_busbar_test.cc    # L0 母线单线图 Mode 1/2/3 与省级电网单测（14 项）

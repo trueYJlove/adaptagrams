@@ -148,8 +148,8 @@ apps/canvas_app/
 
 tests/
 ├── local_router_test_helpers.h  # L0 单元测试共享 CHECK 宏、辅助函数与 Test*() 前置声明
-├── local_router_test.cc         # L0 路由与排版引擎 131 项单元测试调度入口（test_unit）
-├── local_router_routing_test.cc # 核心布线、空间网格、通道分轨、拖线与异步并发测试（59 项）
+├── local_router_test.cc         # L0 路由与排版引擎 132 项单元测试调度入口（test_unit）
+├── local_router_routing_test.cc # 核心布线、空间网格、通道分轨、拖线与异步并发测试（60 项）
 ├── local_router_layered_test.cc # 分层自动排版 V3、走廊布线、Simplex 与嵌套区域测试（26 项）
 ├── local_router_electrical_test.cc # 电气/混合排版、等势网与多物理域测试（32 项）
 ├── local_router_busbar_test.cc  # 母线单线图 Mode 1/2/3、32 间隔变电站与省级电网测试（14 项）

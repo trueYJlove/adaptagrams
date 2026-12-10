@@ -11,3 +11,11 @@ else()
     target_link_libraries(canvas_app PRIVATE canvas_widgets)
 endif()
 localroute_enable_warnings(canvas_app)
+
+add_custom_command(
+    TARGET canvas_app POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_SOURCE_DIR}/config"
+            "$<TARGET_FILE_DIR:canvas_app>/config"
+    COMMENT "Syncing runtime config directory next to canvas_app"
+)

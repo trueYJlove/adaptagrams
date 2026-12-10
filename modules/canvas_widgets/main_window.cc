@@ -2,6 +2,7 @@
 
 #include <QAbstractItemView>
 #include <QAction>
+#include <QCloseEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -892,5 +893,59 @@ void MainWindow::UpdateStatusSummary() {
             .arg(c->last_route_ms(), 0, 'f', 3)
             .arg(c->RouteP99Ms(), 0, 'f', 3)
             .arg(c->last_paint_ms(), 0, 'f', 3));
+  }
+}
+
+bool MainWindow::HasUnsavedChanges() const {
+  if (root_canvas_ && root_canvas_->is_project_dirty()) {
+    return true;
+  }
+  if (!tabs_) {
+    return false;
+  }
+  for (int i = 0; i < tabs_->count(); ++i) {
+    if (auto* c = qobject_cast<CanvasWidget*>(tabs_->widget(i));
+        c && c->is_project_dirty()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+  if (!event) {
+    return;
+  }
+  const bool headless =
+      QGuiApplication::platformName() == QLatin1String("offscreen") ||
+      qEnvironmentVariable("QT_QPA_PLATFORM") == QLatin1String("offscreen");
+  if (headless || !HasUnsavedChanges()) {
+    QMainWindow::closeEvent(event);
+    return;
+  }
+  QMessageBox box(this);
+  box.setIcon(QMessageBox::Warning);
+  box.setWindowTitle(QStringLiteral("未保存的更改"));
+  box.setText(QStringLiteral("当前工程存在未保存的修改，关闭前是否保存？"));
+  QPushButton* save_btn =
+      box.addButton(QStringLiteral("保存并关闭"), QMessageBox::AcceptRole);
+  QPushButton* discard_btn =
+      box.addButton(QStringLiteral("不保存直接关闭"), QMessageBox::DestructiveRole);
+  QPushButton* cancel_btn =
+      box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+  box.setDefaultButton(save_btn);
+  box.exec();
+  if (box.clickedButton() == save_btn) {
+    OnSaveProjectClicked();
+    if (HasUnsavedChanges()) {
+      event->ignore();
+      return;
+    }
+    QMainWindow::closeEvent(event);
+  } else if (box.clickedButton() == discard_btn) {
+    QMainWindow::closeEvent(event);
+  } else {
+    (void)cancel_btn;
+    event->ignore();
   }
 }

@@ -383,5 +383,6 @@ void TestAsyncWorkerExceptionConsumedAndRecovers();
 void TestAsyncParallelColdStartValidAndDeterministic();
 void TestAsyncParallelChurnStressNoDeadlockOrCorrupt();
 void TestAsyncParallelCancelAndRestartCleanRecovery();
+void TestValidateRouteRejectsSelfIntersection();
 
 }  // namespace localroute

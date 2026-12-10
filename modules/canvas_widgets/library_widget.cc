@@ -8,6 +8,8 @@
 #include <QPixmap>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
+#include <cmath>
+#include <cstdint>
 #include <unordered_map>
 #include <vector>
 
@@ -96,6 +98,42 @@ bool IsValidPhysicalDomainValue(quint32 raw) {
   return false;
 }
 
+bool IsValidBlockKindValue(quint32 raw) {
+  using canvas::core::BlockKind;
+  switch (static_cast<BlockKind>(raw)) {
+    case BlockKind::kGeneric:
+    case BlockKind::kConstant:
+    case BlockKind::kStringConstant:
+    case BlockKind::kGain:
+    case BlockKind::kSum:
+    case BlockKind::kInport:
+    case BlockKind::kOutport:
+    case BlockKind::kGoto:
+    case BlockKind::kFrom:
+    case BlockKind::kDataStoreRead:
+    case BlockKind::kDataStoreWrite:
+    case BlockKind::kScanString:
+    case BlockKind::kSubsystem:
+    case BlockKind::kModelReference:
+    case BlockKind::kBusCreator:
+    case BlockKind::kBusSelector:
+    case BlockKind::kInBusElement:
+    case BlockKind::kOutBusElement:
+    case BlockKind::kMux:
+    case BlockKind::kDemux:
+    case BlockKind::kUnitDelay:
+    case BlockKind::kScope:
+    case BlockKind::kPhysicalComponent:
+    case BlockKind::kObstacle:
+    case BlockKind::kBusbar:
+      return true;
+  }
+  return false;
+}
+
+constexpr double kMaxTemplateDimension = 1e5;
+constexpr std::int64_t kMaxTemplatePins = 256;
+
 }  // namespace
 
 BlockTemplate MakeTemplateFromDescriptor(
@@ -150,6 +188,24 @@ bool DecodeBlockTemplate(const QByteArray& data, BlockTemplate* out) {
       !IsValidPhysicalDomainValue(domain)) {
     return false;
   }
+  if (!std::isfinite(out->width) || !std::isfinite(out->height) ||
+      out->width <= 0.0 || out->height <= 0.0 ||
+      out->width > kMaxTemplateDimension ||
+      out->height > kMaxTemplateDimension) {
+    return false;
+  }
+  if (out->left_pins < 0 || out->right_pins < 0 || out->top_pins < 0 ||
+      out->bottom_pins < 0) {
+    return false;
+  }
+  const std::int64_t total_pins =
+      static_cast<std::int64_t>(out->left_pins) +
+      static_cast<std::int64_t>(out->right_pins) +
+      static_cast<std::int64_t>(out->top_pins) +
+      static_cast<std::int64_t>(out->bottom_pins);
+  if (total_pins > kMaxTemplatePins) {
+    return false;
+  }
   out->shape = static_cast<BlockShape>(shape);
   out->domain = static_cast<PhysicalDomain>(domain);
   out->type_id.clear();
@@ -157,7 +213,7 @@ bool DecodeBlockTemplate(const QByteArray& data, BlockTemplate* out) {
   if (!in.atEnd()) {
     quint32 kind = 0;
     in >> out->type_id >> kind;
-    if (in.status() != QDataStream::Ok) {
+    if (in.status() != QDataStream::Ok || !IsValidBlockKindValue(kind)) {
       return false;
     }
     out->kind = static_cast<canvas::core::BlockKind>(kind);

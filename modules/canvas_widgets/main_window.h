@@ -48,6 +48,9 @@ class MainWindow : public QMainWindow {
                                          const QString& path,
                                          std::string* error = nullptr);
 
+ protected:
+  void closeEvent(QCloseEvent* event) override;
+
  private slots:
   void OnScaleChanged(int index);
   void OnOpenProjectClicked();
@@ -71,6 +74,7 @@ class MainWindow : public QMainWindow {
   void SyncCanvasLockAction(bool locked, bool force = false);
   void SaveProjectWithReadOnlyGuard(const QString& path,
                                     bool update_current_path);
+  bool HasUnsavedChanges() const;
 
   QTabWidget* tabs_ = nullptr;
   CanvasWidget* root_canvas_ = nullptr;

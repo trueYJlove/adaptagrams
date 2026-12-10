@@ -244,6 +244,8 @@ int main(int argc, char** argv) {
        localroute::TestAsyncParallelChurnStressNoDeadlockOrCorrupt},
       {"AsyncParallelCancelAndRestartCleanRecovery",
        localroute::TestAsyncParallelCancelAndRestartCleanRecovery},
+      {"ValidateRouteRejectsSelfIntersection",
+       localroute::TestValidateRouteRejectsSelfIntersection},
   };
   try {
     for (const auto& t : kCases) {

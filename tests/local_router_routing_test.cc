@@ -3868,4 +3868,47 @@ void TestAsyncParallelCancelAndRestartCleanRecovery() {
   }
 }
 
+void TestValidateRouteRejectsSelfIntersection() {
+  Config cfg;
+  cfg.buffer = 8.0;
+  LocalOrthogonalRouter router(cfg);
+  router.AddBlock(MakeBlock(1, {0.0, 0.0, 60.0, 40.0}));
+  router.AddBlock(MakeBlock(2, {260.0, 0.0, 320.0, 40.0}));
+  const Id c1 = 1;
+  router.AddConnector({c1, 1, 1, 2, 2});
+
+  // Pin positions: b1 pin 1 at (60, 20) exiting right, b2 pin 2 at (260, 20)
+  // entering from left. Construct an orthogonal figure-8 / loop that crosses
+  // itself at (150, 20) without hitting any obstacle.
+  const std::vector<Point> self_crossing = {
+      {60.0, 20.0},
+      {180.0, 20.0},
+      {180.0, -40.0},
+      {120.0, -40.0},
+      {120.0, 60.0},
+      {220.0, 60.0},
+      {220.0, 20.0},
+      {260.0, 20.0},
+  };
+  const std::vector<Id> rejected_loop =
+      router.ApplyLayeredRoutesBatch({{c1, self_crossing}});
+  CHECK(rejected_loop.size() == 1u && rejected_loop[0] == c1);
+
+  // A clean non-self-intersecting orthogonal route must still be accepted.
+  const std::vector<Point> clean_route = {
+      {60.0, 20.0},
+      {160.0, 20.0},
+      {160.0, -30.0},
+      {220.0, -30.0},
+      {220.0, 20.0},
+      {260.0, 20.0},
+  };
+  const std::vector<Id> rejected_clean =
+      router.ApplyLayeredRoutesBatch({{c1, clean_route}});
+  CHECK(rejected_clean.empty());
+  const auto& r = router.all_routes().at(c1);
+  CHECK(r.status == Status::kValid);
+  CheckRouteStrictOrthoAndNoFoldBack(r);
+}
+
 }  // namespace localroute

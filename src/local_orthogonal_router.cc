@@ -633,8 +633,26 @@ bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
   for (size_t j = 1; j < p.size(); ++j) {
     const Point u = p[j - 1];
     const Point v = p[j];
-    if (!OrthoDir(u, v)) {
+    const unsigned dir = OrthoDir(u, v);
+    if (!dir) {
       return false;
+    }
+    if (j + 1 < p.size()) {
+      const unsigned next_dir = OrthoDir(v, p[j + 1]);
+      if (!next_dir || CoaxialOrtho(dir, next_dir)) {
+        return false;
+      }
+    }
+    for (size_t k = j + 2; k < p.size(); ++k) {
+      if (j == 1 && k + 1 == p.size() && a == b) {
+        if (OrthoSegmentsCollinearOverlap(u, v, p[k - 1], p[k])) {
+          return false;
+        }
+        continue;
+      }
+      if (OrthoSegmentsTouchOrOverlap(u, v, p[k - 1], p[k], 0.0)) {
+        return false;
+      }
     }
     for (Id id : index_.Query(Box(u, v).Pad(query_pad))) {
       const Rect raw = blocks_.at(id).rect;

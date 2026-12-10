@@ -29,12 +29,14 @@ constexpr int kOppIdx[4] = {1, 0, 3, 2};
 
 const Pin* FindPin(const Block& b, Id id) { return FindPinPtr(b, id); }
 
+constexpr double kCoordDedupEps = 1e-9;
+
 void DedupPreservePins(std::vector<double>* v, double pin_a, double pin_b) {
   std::sort(v->begin(), v->end());
   if (v->empty()) {
     return;
   }
-  constexpr double kEps = 1e-9;
+  constexpr double kEps = kCoordDedupEps;
   size_t write = 0;
   for (size_t i = 0; i < v->size(); ++i) {
     const double x = (*v)[i];
@@ -94,10 +96,19 @@ int FindCoordIndex(const std::vector<double>& v, double target) {
   if (it != v.end() && *it == target) {
     return static_cast<int>(it - v.begin());
   }
-  if (it != v.begin() && std::abs(*(it - 1) - target) <= 1e-12) {
+  const bool prev_ok =
+      (it != v.begin() && std::abs(*(it - 1) - target) <= kCoordDedupEps);
+  const bool curr_ok =
+      (it != v.end() && std::abs(*it - target) <= kCoordDedupEps);
+  if (prev_ok && curr_ok) {
+    return std::abs(*(it - 1) - target) <= std::abs(*it - target)
+               ? static_cast<int>((it - 1) - v.begin())
+               : static_cast<int>(it - v.begin());
+  }
+  if (prev_ok) {
     return static_cast<int>((it - 1) - v.begin());
   }
-  if (it != v.end() && std::abs(*it - target) <= 1e-12) {
+  if (curr_ok) {
     return static_cast<int>(it - v.begin());
   }
   return -1;

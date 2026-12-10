@@ -85,6 +85,10 @@
     "enable_quality_gate": false,
     "resize_to_fit_content": false,
     "max_area_nesting_depth": 3,
-    "target_component_aspect_ratio": 1.6
+    "target_component_aspect_ratio": 1.6,
+    "enable_busbar_sld_layout": true,
+    "sld_exact_grid_max_buses": 80,
+    "sld_busbar_end_margin": 16.0,
+    "sld_busbar_pin_spacing": 24.0
   }
 }

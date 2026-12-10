@@ -303,8 +303,14 @@ void CanvasWidget::FillCachedRouteEntry(
       rit->second.status == localroute::Status::kPending ||
       rit->second.points.empty()) {
     entry->status = localroute::Status::kPending;
-    entry->bounds = localroute::Box(PinPos(blocks.at(c.src), c.sp),
-                                    PinPos(blocks.at(c.dst), c.dp));
+    const auto src_it = blocks.find(c.src);
+    const auto dst_it = blocks.find(c.dst);
+    if (src_it != blocks.end() && dst_it != blocks.end()) {
+      entry->bounds = localroute::Box(PinPos(src_it->second, c.sp),
+                                      PinPos(dst_it->second, c.dp));
+    } else {
+      entry->bounds = localroute::Rect{0.0, 0.0, 0.0, 0.0};
+    }
   } else {
     entry->status = rit->second.status;
     entry->bounds = PointsBounds(rit->second.points);
@@ -439,9 +445,11 @@ void CanvasWidget::UpdateRouteCacheForIds(
   for (localroute::Id id : ids) {
     const auto idx_it = route_cache_index_.find(id);
     if (idx_it == route_cache_index_.end()) continue;
+    const auto cit = conns.find(id);
+    if (cit == conns.end()) continue;
     CachedRoute& entry = route_cache_[idx_it->second];
     --status_counts_[static_cast<std::size_t>(entry.status)];
-    FillCachedRouteEntry(conns.at(id), blocks, routes, &entry);
+    FillCachedRouteEntry(cit->second, blocks, routes, &entry);
     ++status_counts_[static_cast<std::size_t>(entry.status)];
     route_spatial_index_.Upsert(id, entry.bounds);
   }
@@ -455,9 +463,11 @@ void CanvasWidget::UpdateRouteBoundsFromBlock(localroute::Id block_id) {
   for (localroute::Id cid : view.adjacent_conns(block_id)) {
     const auto idx_it = route_cache_index_.find(cid);
     if (idx_it == route_cache_index_.end()) continue;
+    const auto cit = conns.find(cid);
+    if (cit == conns.end()) continue;
     CachedRoute& entry = route_cache_[idx_it->second];
     --status_counts_[static_cast<std::size_t>(entry.status)];
-    FillCachedRouteEntry(conns.at(cid), blocks, routes, &entry);
+    FillCachedRouteEntry(cit->second, blocks, routes, &entry);
     ++status_counts_[static_cast<std::size_t>(entry.status)];
     route_spatial_index_.Upsert(cid, entry.bounds);
   }
