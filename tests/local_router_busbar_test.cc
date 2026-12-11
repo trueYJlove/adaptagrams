@@ -2405,6 +2405,66 @@ void TestBusbarSldHybridExciterGovernorProtection() {
                                   ? (fr4.at(120).l - sg2_cx4)
                                   : (sg2_cx4 - fr4.at(120).r);
     CHECK(horiz_gap4 >= 48.0 + 20.0);
+
+    // Part 5: Explicit series lines on all 4 ring edges (Line_23/Line_34/
+    // Line_14 + CB_1) place Line_34 at CB_1's Y level; Trip return must use
+    // an obstacle-avoiding outer-flank Y-jog outside Field_Exc rather than
+    // piercing through the control zone and physical ring interior.
+    auto blocks5 = blocks2;
+    auto conns5 = conns2;
+    auto hints5 = hints2;
+    auto eh5 = eh2;
+    for (Id lid : {Id{13}, Id{14}, Id{15}}) {
+      blocks5[lid] = {lid,
+                      {250.0, 250.0, 298.0, 274.0},
+                      {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+      BlockLayoutHint lh;
+      lh.is_physical = true;
+      lh.physical_domain = LayoutPhysicalDomain::kElectrical;
+      lh.orientation_locked = false;
+      lh.allowed_orientations_mask = 0x0Fu;
+      hints5[lid] = lh;
+    }
+    Id next_cid5 = 200;
+    auto replace_bus_link = [&](Id ba, Id bb, Id line_id) {
+      for (auto it = conns5.begin(); it != conns5.end(); ++it) {
+        if ((it->second.src == ba && it->second.dst == bb) ||
+            (it->second.src == bb && it->second.dst == ba)) {
+          const Id old_id = it->first;
+          const Id spa = (it->second.src == ba) ? it->second.sp : it->second.dp;
+          const Id spb = (it->second.src == ba) ? it->second.dp : it->second.sp;
+          conns5.erase(it);
+          eh5.erase(old_id);
+          const Id c1 = next_cid5++;
+          const Id c2 = next_cid5++;
+          conns5[c1] = {c1, ba, spa, line_id, 1};
+          conns5[c2] = {c2, line_id, 2, bb, spb};
+          eh5[c1] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+          eh5[c2] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+          break;
+        }
+      }
+    };
+    replace_bus_link(2, 3, 13);
+    replace_bus_link(3, 4, 14);
+    replace_bus_link(4, 1, 15);
+    const LayoutResult res5 =
+        ComputeAutoLayout(blocks5, conns5, hints5, cfg, eh5, {});
+    CHECK(res5.fallback_route_conns.empty());
+    VerifyNoBlockOverlap(res5.block_rects);
+    VerifyDisjointRoutesAndFallback(res5, conns5);
+    const auto fr5 = BuildFinalRectMap(blocks5, res5);
+    double trip_max_x = std::numeric_limits<double>::lowest();
+    for (const auto& rkv : res5.layered_routes) {
+      const Conn& c = conns5.at(rkv.first);
+      if (c.src == Id{111} && c.dst == Id{12}) {
+        for (const Point& pt : rkv.second) {
+          trip_max_x = std::max(trip_max_x, pt.x);
+        }
+      }
+    }
+    CHECK(trip_max_x > fr5.at(102).r);
+    CHECK(count_all_crossings(res5.layered_routes) <= 2);
   }
 }
 

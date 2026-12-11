@@ -986,8 +986,10 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         QFont lf(QStringLiteral("Arial"), 9);
         painter->setFont(lf);
         painter->setPen(label_col);
-        const QPointF lbl_pos(mid.x + state.label_dx * inv_zoom,
-                              mid.y + state.label_dy * inv_zoom);
+        const auto eff_off =
+            canvas::core::ResolveEffectiveSignalLabelOffset(state, points);
+        const QPointF lbl_pos(mid.x + eff_off.first * inv_zoom,
+                              mid.y + eff_off.second * inv_zoom);
         painter->drawText(lbl_pos, QString::fromUtf8(state.name.c_str()));
         for (const auto& extra : state.extra_labels) {
           const localroute::Point ep =

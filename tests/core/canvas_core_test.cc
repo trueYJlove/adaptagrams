@@ -1546,6 +1546,31 @@ int main(int argc, char* argv[]) {
           "Busbar-to-equipment link must be permitted");
     }
 
+    // Orientation-aware signal wire label offset (vertical vs horizontal).
+    {
+      canvas::core::CanvasSignalState sig;
+      const std::vector<localroute::Point> hwire = {{0.0, 50.0}, {100.0, 50.0}};
+      const std::vector<localroute::Point> vwire = {{50.0, 0.0}, {50.0, 100.0}};
+      const auto hoff =
+          canvas::core::ResolveEffectiveSignalLabelOffset(sig, hwire);
+      const auto voff =
+          canvas::core::ResolveEffectiveSignalLabelOffset(sig, vwire);
+      Require(std::abs(hoff.first - 0.0) < 1e-9 &&
+                  std::abs(hoff.second - (-10.0)) < 1e-9,
+              "Horizontal wire must keep default above-line label offset");
+      Require(std::abs(voff.first - 6.0) < 1e-9 &&
+                  std::abs(voff.second - 4.0) < 1e-9,
+              "Vertical wire must shift default label right of the line");
+      sig.label_offset_custom = true;
+      sig.label_dx = -14.0;
+      sig.label_dy = 12.0;
+      const auto coff =
+          canvas::core::ResolveEffectiveSignalLabelOffset(sig, vwire);
+      Require(std::abs(coff.first - (-14.0)) < 1e-9 &&
+                  std::abs(coff.second - 12.0) < 1e-9,
+              "Custom signal label offset must be preserved on vertical wire");
+    }
+
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;
     return 0;
   } catch (const std::exception& e) {

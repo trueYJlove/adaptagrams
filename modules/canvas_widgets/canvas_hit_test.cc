@@ -884,11 +884,13 @@ bool CanvasWidget::HitTestSignalLabel(const QPointF& screen_pos,
       }
       target -= len;
     }
+    const auto eff_off =
+        canvas::core::ResolveEffectiveSignalLabelOffset(*sig, pts);
     const QPointF sp = WorldToScreen(QPointF(anchor.x, anchor.y)) +
-                       QPointF(sig->label_dx, sig->label_dy);
+                       QPointF(eff_off.first, eff_off.second);
     const double w =
         std::max(36.0, static_cast<double>(sig->name.size()) * 7.5);
-    const QRectF box(sp.x() - w * 0.5, sp.y() - 10.0, w, 18.0);
+    const QRectF box(sp.x() - 4.0, sp.y() - 12.0, w + 8.0, 18.0);
     if (box.contains(screen_pos)) {
       if (out_conn_id) *out_conn_id = cid;
       return true;

@@ -464,17 +464,59 @@ void RouteSingleCrossDomainEdge(
                         static_cast<double>(st->right_perim_idx) * track_pitch,
                     safe_grid_snap, false);
 
+    auto try_flank = [&](double fx, bool is_left) {
+      auto run_cand = [&](std::vector<Point> pts) {
+        CandRoute cand;
+        cand.pts = std::move(pts);
+        cand.uses_left_perim = is_left;
+        cand.uses_right_perim = !is_left;
+        eval_cand(std::move(cand));
+      };
+      run_cand({a, a_exit, {fx, a_exit.y}, {fx, b_exit.y}, b_exit, b});
+
+      auto collect_y_jogs = [&](const Point& ep) {
+        std::vector<double> jogs;
+        const double x_lo = std::min(fx, ep.x);
+        const double x_hi = std::max(fx, ep.x);
+        double occ_t = std::numeric_limits<double>::infinity();
+        double occ_b = -std::numeric_limits<double>::infinity();
+        for (const auto& rkv : ctx.final_rects) {
+          if (rkv.first == c.src || rkv.first == c.dst) {
+            continue;
+          }
+          const Rect pbox =
+              MakePaddedBox(rkv.second, ctx.GetHint(rkv.first), obs_buf);
+          if (!FiniteRect(pbox)) {
+            continue;
+          }
+          if (pbox.t <= ep.y + 1.0 && pbox.b >= ep.y - 1.0 &&
+              pbox.r >= x_lo - 1.0 && pbox.l <= x_hi + 1.0) {
+            occ_t = std::min(occ_t, pbox.t);
+            occ_b = std::max(occ_b, pbox.b);
+          }
+        }
+        if (std::isfinite(occ_t) && std::isfinite(occ_b)) {
+          jogs.push_back(SnapOutward(occ_t - 6.0, safe_grid_snap, true));
+          jogs.push_back(SnapOutward(occ_b + 6.0, safe_grid_snap, false));
+          jogs.push_back(SnapOutward(occ_t - stub_dist, safe_grid_snap, true));
+          jogs.push_back(SnapOutward(occ_b + stub_dist, safe_grid_snap, false));
+        }
+        return jogs;
+      };
+      for (double yj : collect_y_jogs(b_exit)) {
+        run_cand(
+            {a, a_exit, {fx, a_exit.y}, {fx, yj}, {b_exit.x, yj}, b_exit, b});
+      }
+      for (double yj : collect_y_jogs(a_exit)) {
+        run_cand(
+            {a, a_exit, {a_exit.x, yj}, {fx, yj}, {fx, b_exit.y}, b_exit, b});
+      }
+    };
     for (double fx : {flank_l_band, flank_l_glob}) {
-      CandRoute cand;
-      cand.pts = {a, a_exit, {fx, a_exit.y}, {fx, b_exit.y}, b_exit, b};
-      cand.uses_left_perim = true;
-      eval_cand(std::move(cand));
+      try_flank(fx, true);
     }
     for (double fx : {flank_r_band, flank_r_glob}) {
-      CandRoute cand;
-      cand.pts = {a, a_exit, {fx, a_exit.y}, {fx, b_exit.y}, b_exit, b};
-      cand.uses_right_perim = true;
-      eval_cand(std::move(cand));
+      try_flank(fx, false);
     }
 
     if (ctx.has_upper_escape_bbox) {

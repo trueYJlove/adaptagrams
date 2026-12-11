@@ -293,6 +293,44 @@ struct CanvasSignalState {
   int signal_dimension = 1;
 };
 
+// Computes effective screen-space (dx, dy) offset for a signal wire's name
+// label. When the user has not customized the offset and the anchor sits on a
+// vertical segment, shifts the label right (+6 px) and centers its baseline
+// (+4 px) so the vertical wire never slices through the text.
+inline std::pair<double, double> ResolveEffectiveSignalLabelOffset(
+    const CanvasSignalState& sig,
+    const std::vector<localroute::Point>& points) {
+  if (sig.label_offset_custom || points.size() < 2) {
+    return {sig.label_dx, sig.label_dy};
+  }
+  double total = 0.0;
+  for (std::size_t i = 1; i < points.size(); ++i) {
+    total += std::hypot(points[i].x - points[i - 1].x,
+                        points[i].y - points[i - 1].y);
+  }
+  if (total <= 1e-6) {
+    return {sig.label_dx, sig.label_dy};
+  }
+  const double clamped_t =
+      (sig.label_t < 0.05) ? 0.05 : ((sig.label_t > 0.95) ? 0.95 : sig.label_t);
+  double rem = total * clamped_t;
+  bool on_vertical = false;
+  for (std::size_t i = 1; i < points.size(); ++i) {
+    const double dx = points[i].x - points[i - 1].x;
+    const double dy = points[i].y - points[i - 1].y;
+    const double len = std::hypot(dx, dy);
+    if (rem <= len + 1e-6 && len > 1e-6) {
+      on_vertical = std::abs(dy) > std::abs(dx);
+      break;
+    }
+    rem -= len;
+  }
+  if (on_vertical) {
+    return {6.0, 4.0};
+  }
+  return {sig.label_dx, sig.label_dy};
+}
+
 struct CanvasDanglingSignal {
   localroute::Id id = 0;
   localroute::Id attached_block_id = 0;
