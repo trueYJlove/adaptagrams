@@ -1,11 +1,11 @@
-# 第 18 章：全仓 178 个源码文件完整索引
+# 第 18 章：全仓 177 个源码文件完整索引
 
 ## 使用指南
 
-本章收录了仓库中**全部 178 个 C/C++ 头文件与源文件**（涵盖 `include/`、`src/`、`modules/`、`apps/`、`tests/`），按架构层级与对应导读章节分组排列。
+本章收录了仓库中**全部 177 个 C/C++ 头文件与源文件**（涵盖 `include/`、`src/`、`modules/`、`apps/`、`tests/`），按架构层级与对应导读章节分组排列。
 
 - 当你在代码评审、Bug 定位或重构中遇到某个陌生文件时，直接按 `Ctrl+F` 搜索文件名，即可 3 秒看清它的**一句话职责**以及**应该翻开哪一章深入阅读**。
-- 本索引与仓库源码保持 100% 完整覆盖（178 / 178，零遗漏）。
+- 本索引与仓库源码保持 100% 完整覆盖（177 / 177，零遗漏）。
 
 ---
 
@@ -167,7 +167,7 @@
 
 ---
 
-## 五、L3/L4 Qt5 商业工作台与桌面入口（`modules/canvas_widgets/` & `apps/canvas_app/`，61 个文件，对应第 14 章）
+## 五、L3/L4 Qt5 商业工作台与桌面入口（`modules/canvas_widgets/` & `apps/canvas_app/`，59 个文件，对应第 14 章）
 
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
@@ -217,9 +217,7 @@
 | `modules/canvas_widgets/canvas_overlay_dialogs.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `ShortcutsHelpDialog`、`TimingLegendDialog`、`PortValuePopover`、`BusElementPicker` 与 Viewmarks 画廊 |
 | `modules/canvas_widgets/canvas_presets.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 路由器安装 `InstallInitialRouter()`、状态重置与控制/工业示范预设（Modeling Showcase 等） |
 | `modules/canvas_widgets/canvas_presets_electrical.cc` | [第 14 章](14_canvas_widgets_and_app.md) | Boost 变换器、闭环控制、三相隔离、IEEE 9-Bus、32 间隔变电站与 3000 节点省网预设 |
-| `modules/canvas_widgets/canvas_preset_real_grid_data.h` | [第 14 章](14_canvas_widgets_and_app.md) | 真实 426 站省级电网（Preset `-12`）静态数据表结构体声明 |
-| `modules/canvas_widgets/canvas_preset_real_grid_data.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 真实 426 站 1,338 节点省级电网拓扑静态数据定义 |
-| `modules/canvas_widgets/canvas_preset_real_grid.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `LoadPresetRealProvincialGrid1338()` 加载真实省网数据并构建物理与母线拓扑 |
+| `modules/canvas_widgets/canvas_preset_real_grid.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `LoadPresetRealProvincialGrid1338()` 从 Qt 资源 `:/presets/real_grid_1338.tsv` 按需解析并构建 426 站 1,338 节点真实省网拓扑 |
 | `modules/canvas_widgets/ui_icons.h` | [第 14 章](14_canvas_widgets_and_app.md) | 工作台 SVG 图标枚举与 `Qt5::Svg` 图标加载工厂接口声明 |
 | `modules/canvas_widgets/ui_icons.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 基于 `QIconEngine::ScaledPixmapHook` 的 HiDPI 状态着色矢量图标引擎 `UiSvgIconEngine` 实现 |
 | `modules/canvas_widgets/library_widget.h` | [第 14 章](14_canvas_widgets_and_app.md) | `BlockTemplate` 与分类可搜索元件库面板 `LibraryWidget` 声明 |
@@ -235,9 +233,9 @@
 
 ---
 
-## 六、测试套件与性能基准（`tests/`，24 个 C/C++ 文件，对应第 15 章）
+## 六、测试套件与性能基准（`tests/`，25 个 C/C++ 文件，对应第 15 章）
 
-> 加上前面 L0 表格中归属第 15 章的 `include/localroute/topology_generator.h` 与 `src/topology_generator.cc`，第 15 章共涵盖 26 个 C/C++ 文件。
+> 加上前面 L0 表格中归属第 15 章的 `include/localroute/topology_generator.h` 与 `src/topology_generator.cc`，第 15 章共涵盖 27 个 C/C++ 文件。
 
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
@@ -250,6 +248,7 @@
 | `tests/local_router_layered_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 分层排版域 26 项单测：反馈翻转、Network Simplex、BK 对齐、嵌套 Area 与 10k 走廊速度 |
 | `tests/local_router_electrical_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 电气混合域 32 项单测：等势网、HVW-RSMT、Track A/B、8 态朝向、混合 RTL 与三相线束 |
 | `tests/local_router_busbar_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 母线 SLD 域 14 项单测：IEEE 9-Bus、32 间隔 3/2 变电站、双母线与 3k/5k 省网 Mode 3 |
+| `tests/provincial_grid_fixture.h` | [第 15 章](15_testing_and_benchmarks.md) | 合成省级电网拓扑共享生成器，供 `bench_large_scale.cc` 与 `local_router_busbar_test.cc` 复用 |
 | `tests/bench_large_scale.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 性能基准 `bench_large_scale`：1k–10k 路由场景（`D_cold`/`D_drag`/`A`/`B20`/`B50`/`C`/`async`）与 3k/5k 省网基准 |
 | `tests/core/canvas_core_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L1 `test_canvas_core` 无头单测：配置热重载、块目录、模型、选区、吸附、撤销栈、求值器与序列化 |
 | `tests/visual/visual_golden_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L2 `test_visual_golden` 无 QWidget 离屏像素黄金测试：Tunnel 缺口、阴影 LOD、缩放淡化与矢量符号 |
@@ -270,5 +269,5 @@
 
 ## 自查核对
 
-- **覆盖统计**：L0（43）+ L1（23）+ L2 Render（18）+ L2 Interaction（9）+ L3/L4 Widgets & App（61）+ Tests（24）= **178 / 178 个文件**。
+- **覆盖统计**：L0（43）+ L1（23）+ L2 Render（18）+ L2 Interaction（9）+ L3/L4 Widgets & App（59）+ Tests（25）= **177 / 177 个文件**。
 - 新增源码文件时，请同步在对应架构章节与本章索引表中补充条目，保持导读与仓库 1:1 对齐。

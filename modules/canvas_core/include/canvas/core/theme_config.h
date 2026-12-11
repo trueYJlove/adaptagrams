@@ -234,20 +234,10 @@ struct ThemeConfig {
   std::uint32_t smart_guide = ThemeTokens::kSmartGuide;
   std::uint32_t comment_veil = ThemeTokens::kCommentVeil;
   std::uint32_t comment_through_line = ThemeTokens::kCommentThroughLine;
-  std::uint32_t virtual_bus = ThemeTokens::kVirtualBus;
-  std::uint32_t nonvirtual_bus = ThemeTokens::kNonvirtualBus;
-  std::uint32_t array_bus = ThemeTokens::kArrayBus;
   std::uint32_t domain_electrical = ThemeTokens::kDomainElectrical;
   std::uint32_t domain_mechanical = ThemeTokens::kDomainMechanical;
   std::uint32_t domain_thermal = ThemeTokens::kDomainThermal;
   std::uint32_t domain_two_phase = ThemeTokens::kDomainTwoPhase;
-  std::uint32_t sample_continuous = ThemeTokens::kSampleContinuous;
-  std::uint32_t sample_fixed_minor = ThemeTokens::kSampleFixedMinor;
-  std::uint32_t sample_asynchronous = ThemeTokens::kSampleAsynchronous;
-  std::uint32_t sample_init_term_reset = ThemeTokens::kSampleInitTermReset;
-  std::uint32_t sample_constant = ThemeTokens::kSampleConstant;
-  std::uint32_t sample_multirate = ThemeTokens::kSampleMultirate;
-  std::uint32_t sample_union = ThemeTokens::kSampleUnion;
   std::uint32_t canvas_background = ThemeTokens::kCanvasBackground;
   std::uint32_t trace_dim_veil = ThemeTokens::kTraceDimVeil;
   std::uint32_t block_fill = ThemeTokens::kBlockFill;
@@ -267,8 +257,6 @@ struct ThemeConfig {
   std::uint32_t edit_time_warning = ThemeTokens::kEditTimeWarning;
 
   // Dimensions & LOD
-  double selection_outline_px = ThemeTokens::kSelectionOutlinePx;
-  double selection_glow_px = ThemeTokens::kSelectionGlowPx;
   double reference_arm_px = ThemeTokens::kReferenceArmPx;
   double reference_outset_px = ThemeTokens::kReferenceOutsetPx;
   double focus_outline_px = ThemeTokens::kFocusOutlinePx;
@@ -295,7 +283,6 @@ struct ThemeConfig {
   double smart_guide_width_px = ThemeTokens::kSmartGuideWidthPx;
   double comment_badge_px = ThemeTokens::kCommentBadgePx;
   double virtual_bus_offset_px = ThemeTokens::kVirtualBusOffsetPx;
-  double nonvirtual_bus_width_px = ThemeTokens::kNonvirtualBusWidthPx;
   double array_bus_offset_px = ThemeTokens::kArrayBusOffsetPx;
 
   std::string sample_time_preset = "classic";

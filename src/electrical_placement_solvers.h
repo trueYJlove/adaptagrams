@@ -70,6 +70,21 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
                           const LayoutConfig& cfg,
                           bool preserve_unmoved_axes = false);
 
+// Orthonormalizes {1, xs, xs^2} via Gram-Schmidt into linear (`b1_out`) and
+// quadratic (`b2_out`) unit basis vectors. Returns {has_b1, has_b2}.
+std::pair<bool, bool> BuildQuadraticOrthonormalBasis(
+    const std::vector<double>& xs,
+    std::vector<double>* b1_out,
+    std::vector<double>* b2_out);
+
+// Removes mean and projects out `b1`/`b2` from `y`, returning residual energy
+// fraction (res_var / tot_var) and writing the residual to `res_out`.
+double OrthogonalResidualFraction(const std::vector<double>& y,
+                                  const std::vector<double>& b1,
+                                  const std::vector<double>& b2,
+                                  bool has_b1, bool has_b2,
+                                  std::vector<double>* res_out);
+
 // Farthest-point pivot BFS + double-centered PivotMDS spectral initialization.
 // When `avoid_quadratic_bow` is true, tests e1 vs e2 orthogonalized against
 // {1, cx, cx^2} so wide rectangular grids do not fold into a U-shaped bow.

@@ -158,12 +158,6 @@ QJsonObject ThemeToJson(const ThemeConfig& cfg) {
                 ConfigService::FormatColorHex(cfg.comment_veil));
   colors.insert(QStringLiteral("comment_through_line"),
                 ConfigService::FormatColorHex(cfg.comment_through_line));
-  colors.insert(QStringLiteral("virtual_bus"),
-                ConfigService::FormatColorHex(cfg.virtual_bus));
-  colors.insert(QStringLiteral("nonvirtual_bus"),
-                ConfigService::FormatColorHex(cfg.nonvirtual_bus));
-  colors.insert(QStringLiteral("array_bus"),
-                ConfigService::FormatColorHex(cfg.array_bus));
   colors.insert(QStringLiteral("domain_electrical"),
                 ConfigService::FormatColorHex(cfg.domain_electrical));
   colors.insert(QStringLiteral("domain_mechanical"),
@@ -172,20 +166,6 @@ QJsonObject ThemeToJson(const ThemeConfig& cfg) {
                 ConfigService::FormatColorHex(cfg.domain_thermal));
   colors.insert(QStringLiteral("domain_two_phase"),
                 ConfigService::FormatColorHex(cfg.domain_two_phase));
-  colors.insert(QStringLiteral("sample_continuous"),
-                ConfigService::FormatColorHex(cfg.sample_continuous));
-  colors.insert(QStringLiteral("sample_fixed_minor"),
-                ConfigService::FormatColorHex(cfg.sample_fixed_minor));
-  colors.insert(QStringLiteral("sample_asynchronous"),
-                ConfigService::FormatColorHex(cfg.sample_asynchronous));
-  colors.insert(QStringLiteral("sample_init_term_reset"),
-                ConfigService::FormatColorHex(cfg.sample_init_term_reset));
-  colors.insert(QStringLiteral("sample_constant"),
-                ConfigService::FormatColorHex(cfg.sample_constant));
-  colors.insert(QStringLiteral("sample_multirate"),
-                ConfigService::FormatColorHex(cfg.sample_multirate));
-  colors.insert(QStringLiteral("sample_union"),
-                ConfigService::FormatColorHex(cfg.sample_union));
   colors.insert(QStringLiteral("canvas_background"),
                 ConfigService::FormatColorHex(cfg.canvas_background));
   colors.insert(QStringLiteral("trace_dim_veil"),
@@ -222,8 +202,6 @@ QJsonObject ThemeToJson(const ThemeConfig& cfg) {
                 ConfigService::FormatColorHex(cfg.edit_time_warning));
 
   QJsonObject dims;
-  dims.insert(QStringLiteral("selection_outline_px"), cfg.selection_outline_px);
-  dims.insert(QStringLiteral("selection_glow_px"), cfg.selection_glow_px);
   dims.insert(QStringLiteral("reference_arm_px"), cfg.reference_arm_px);
   dims.insert(QStringLiteral("reference_outset_px"), cfg.reference_outset_px);
   dims.insert(QStringLiteral("focus_outline_px"), cfg.focus_outline_px);
@@ -257,8 +235,6 @@ QJsonObject ThemeToJson(const ThemeConfig& cfg) {
   dims.insert(QStringLiteral("comment_badge_px"), cfg.comment_badge_px);
   dims.insert(QStringLiteral("virtual_bus_offset_px"),
               cfg.virtual_bus_offset_px);
-  dims.insert(QStringLiteral("nonvirtual_bus_width_px"),
-              cfg.nonvirtual_bus_width_px);
   dims.insert(QStringLiteral("array_bus_offset_px"), cfg.array_bus_offset_px);
 
   QJsonObject palette;
@@ -336,20 +312,10 @@ bool ThemeFromJson(const QJsonObject& root, ThemeConfig* out_cfg) {
   ReadColor(colors, "smart_guide", &cfg.smart_guide);
   ReadColor(colors, "comment_veil", &cfg.comment_veil);
   ReadColor(colors, "comment_through_line", &cfg.comment_through_line);
-  ReadColor(colors, "virtual_bus", &cfg.virtual_bus);
-  ReadColor(colors, "nonvirtual_bus", &cfg.nonvirtual_bus);
-  ReadColor(colors, "array_bus", &cfg.array_bus);
   ReadColor(colors, "domain_electrical", &cfg.domain_electrical);
   ReadColor(colors, "domain_mechanical", &cfg.domain_mechanical);
   ReadColor(colors, "domain_thermal", &cfg.domain_thermal);
   ReadColor(colors, "domain_two_phase", &cfg.domain_two_phase);
-  ReadColor(colors, "sample_continuous", &cfg.sample_continuous);
-  ReadColor(colors, "sample_fixed_minor", &cfg.sample_fixed_minor);
-  ReadColor(colors, "sample_asynchronous", &cfg.sample_asynchronous);
-  ReadColor(colors, "sample_init_term_reset", &cfg.sample_init_term_reset);
-  ReadColor(colors, "sample_constant", &cfg.sample_constant);
-  ReadColor(colors, "sample_multirate", &cfg.sample_multirate);
-  ReadColor(colors, "sample_union", &cfg.sample_union);
   ReadColor(colors, "canvas_background", &cfg.canvas_background);
   ReadColor(colors, "trace_dim_veil", &cfg.trace_dim_veil);
   ReadColor(colors, "block_fill", &cfg.block_fill);
@@ -372,8 +338,6 @@ bool ThemeFromJson(const QJsonObject& root, ThemeConfig* out_cfg) {
       root.value(QStringLiteral("dimensions")).isObject()
           ? root.value(QStringLiteral("dimensions")).toObject()
           : root;
-  ReadDouble(dims, "selection_outline_px", &cfg.selection_outline_px, 0.5);
-  ReadDouble(dims, "selection_glow_px", &cfg.selection_glow_px, 0.0);
   ReadDouble(dims, "reference_arm_px", &cfg.reference_arm_px, 1.0);
   ReadDouble(dims, "reference_outset_px", &cfg.reference_outset_px, 0.0);
   ReadDouble(dims, "focus_outline_px", &cfg.focus_outline_px, 0.5);
@@ -402,8 +366,6 @@ bool ThemeFromJson(const QJsonObject& root, ThemeConfig* out_cfg) {
   ReadDouble(dims, "smart_guide_width_px", &cfg.smart_guide_width_px, 0.5);
   ReadDouble(dims, "comment_badge_px", &cfg.comment_badge_px, 6.0);
   ReadDouble(dims, "virtual_bus_offset_px", &cfg.virtual_bus_offset_px, 0.5);
-  ReadDouble(dims, "nonvirtual_bus_width_px", &cfg.nonvirtual_bus_width_px,
-             0.5);
   ReadDouble(dims, "array_bus_offset_px", &cfg.array_bus_offset_px, 0.5);
 
   if (root.value(QStringLiteral("sample_time_palette")).isObject()) {
@@ -473,10 +435,6 @@ QJsonObject InteractionToJson(const InteractionConfig& cfg) {
   root.insert(QStringLiteral("implicit_grid_world_px"),
               cfg.implicit_grid_world_px);
   root.insert(QStringLiteral("snap_hysteresis_px"), cfg.snap_hysteresis_px);
-  root.insert(QStringLiteral("action_bar_expand_delay_ms"),
-              cfg.action_bar_expand_delay_ms);
-  root.insert(QStringLiteral("action_bar_exit_grace_ms"),
-              cfg.action_bar_exit_grace_ms);
   root.insert(QStringLiteral("scroll_wheel_controls_zoom"),
               cfg.scroll_wheel_controls_zoom);
   root.insert(QStringLiteral("wheel_zoom_step"), cfg.wheel_zoom_step);
@@ -529,8 +487,6 @@ QJsonObject InteractionToJson(const InteractionConfig& cfg) {
               cfg.port_value_refresh_interval_ms);
   root.insert(QStringLiteral("auto_layout_max_undo_snapshots"),
               static_cast<qint64>(cfg.auto_layout_max_undo_snapshots));
-  root.insert(QStringLiteral("auto_layout_async_threshold"),
-              static_cast<qint64>(cfg.auto_layout_async_threshold));
   QJsonObject auto_layout;
   auto_layout.insert(QStringLiteral("base_col_gap"),
                      cfg.auto_layout.base_col_gap);
@@ -639,9 +595,6 @@ bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
              &cfg.collinear_merge_tolerance_px, 0.5);
   ReadDouble(root, "implicit_grid_world_px", &cfg.implicit_grid_world_px, 1.0);
   ReadDouble(root, "snap_hysteresis_px", &cfg.snap_hysteresis_px, 0.0);
-  ReadInt(root, "action_bar_expand_delay_ms", &cfg.action_bar_expand_delay_ms,
-          0);
-  ReadInt(root, "action_bar_exit_grace_ms", &cfg.action_bar_exit_grace_ms, 0);
   ReadBool(root, "scroll_wheel_controls_zoom",
            &cfg.scroll_wheel_controls_zoom);
   ReadDouble(root, "wheel_zoom_step", &cfg.wheel_zoom_step, 1.01);
@@ -693,9 +646,6 @@ bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
   int max_undo = static_cast<int>(cfg.auto_layout_max_undo_snapshots);
   ReadInt(root, "auto_layout_max_undo_snapshots", &max_undo, 1);
   cfg.auto_layout_max_undo_snapshots = static_cast<std::size_t>(max_undo);
-  int async_thresh = static_cast<int>(cfg.auto_layout_async_threshold);
-  ReadInt(root, "auto_layout_async_threshold", &async_thresh, 0);
-  cfg.auto_layout_async_threshold = static_cast<std::size_t>(async_thresh);
   const QJsonValue al_val = root.value(QStringLiteral("auto_layout"));
   if (al_val.isObject()) {
     const QJsonObject al = al_val.toObject();

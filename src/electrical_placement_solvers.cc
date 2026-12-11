@@ -17,7 +17,58 @@
 
 namespace localroute {
 namespace electrical_detail {
-namespace {
+std::pair<bool, bool> BuildQuadraticOrthonormalBasis(
+    const std::vector<double>& xs,
+    std::vector<double>* b1_out,
+    std::vector<double>* b2_out) {
+  const std::size_t m = xs.size();
+  b1_out->assign(m, 0.0);
+  b2_out->assign(m, 0.0);
+  if (m <= 1) {
+    return {false, false};
+  }
+  const double inv_m = 1.0 / static_cast<double>(m);
+  double mean_x = 0.0;
+  for (double x : xs) mean_x += x;
+  mean_x *= inv_m;
+
+  double n1 = 0.0;
+  for (std::size_t i = 0; i < m; ++i) {
+    (*b1_out)[i] = xs[i] - mean_x;
+    n1 += (*b1_out)[i] * (*b1_out)[i];
+  }
+  n1 = std::sqrt(n1);
+  const bool has_b1 = (n1 > 1e-9 && std::isfinite(n1));
+  if (has_b1) {
+    for (double& v : *b1_out) v /= n1;
+  }
+
+  bool has_b2 = false;
+  if (has_b1) {
+    double mean_b2 = 0.0;
+    for (std::size_t i = 0; i < m; ++i) {
+      (*b2_out)[i] = (*b1_out)[i] * (*b1_out)[i];
+      mean_b2 += (*b2_out)[i];
+    }
+    mean_b2 *= inv_m;
+    double dot_12 = 0.0;
+    for (std::size_t i = 0; i < m; ++i) {
+      (*b2_out)[i] -= mean_b2;
+      dot_12 += (*b2_out)[i] * (*b1_out)[i];
+    }
+    double n2 = 0.0;
+    for (std::size_t i = 0; i < m; ++i) {
+      (*b2_out)[i] -= dot_12 * (*b1_out)[i];
+      n2 += (*b2_out)[i] * (*b2_out)[i];
+    }
+    n2 = std::sqrt(n2);
+    if (n2 > 1e-9 && std::isfinite(n2)) {
+      for (double& v : *b2_out) v /= n2;
+      has_b2 = true;
+    }
+  }
+  return {has_b1, has_b2};
+}
 
 double OrthogonalResidualFraction(const std::vector<double>& y,
                                   const std::vector<double>& b1,
@@ -63,8 +114,6 @@ double OrthogonalResidualFraction(const std::vector<double>& y,
   }
   return res_var / tot_var;
 }
-
-}  // namespace
 
 std::vector<double> Solve1DVpsc(const std::vector<double>& target_x,
                                 const std::vector<double>& w,
@@ -709,46 +758,9 @@ void ComputePivotMdsInit(
     project_axis(e2, &cand2);
 
     // Orthonormalize {1, cx, cx^2} over the m nodes and discard quadratic U-bow.
-    double mean_x = 0.0;
-    for (double x : *cx_out) mean_x += x;
-    mean_x /= static_cast<double>(m);
-    std::vector<double> b1(m, 0.0);
-    double n1 = 0.0;
-    for (std::size_t i = 0; i < m; ++i) {
-      b1[i] = (*cx_out)[i] - mean_x;
-      n1 += b1[i] * b1[i];
-    }
-    n1 = std::sqrt(n1);
-    const bool has_b1 = (n1 > 1e-9 && std::isfinite(n1));
-    if (has_b1) {
-      for (double& v : b1) v /= n1;
-    }
-
-    std::vector<double> b2(m, 0.0);
-    bool has_b2 = false;
-    if (has_b1) {
-      double mean_b2 = 0.0;
-      for (std::size_t i = 0; i < m; ++i) {
-        b2[i] = b1[i] * b1[i];
-        mean_b2 += b2[i];
-      }
-      mean_b2 /= static_cast<double>(m);
-      double dot_12 = 0.0;
-      for (std::size_t i = 0; i < m; ++i) {
-        b2[i] -= mean_b2;
-        dot_12 += b2[i] * b1[i];
-      }
-      double n2 = 0.0;
-      for (std::size_t i = 0; i < m; ++i) {
-        b2[i] -= dot_12 * b1[i];
-        n2 += b2[i] * b2[i];
-      }
-      n2 = std::sqrt(n2);
-      if (n2 > 1e-9 && std::isfinite(n2)) {
-        for (double& v : b2) v /= n2;
-        has_b2 = true;
-      }
-    }
+    std::vector<double> b1, b2;
+    const auto [has_b1, has_b2] =
+        BuildQuadraticOrthonormalBasis(*cx_out, &b1, &b2);
 
     std::vector<double> res1, res2;
     const double frac1 =

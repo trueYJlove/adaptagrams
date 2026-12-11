@@ -91,145 +91,18 @@ if(LOCALROUTE_BUILD_TESTS)
     )
     target_link_libraries(test_unit PRIVATE local_router)
     localroute_enable_warnings(test_unit)
-    foreach(t
-        SpatialGridBasic
-        DirtyOnlyNoRerouteOnOverlap
-        LocalObstacleAvoidance
-        AdaptiveWindowExpansion
-        OverlappingBlocksFallback
-        ParallelColdStartDeterminism
-        FastReuseAndNoThirdPartyReroute
-        AsyncDiscardsStaleResults
-        LazyHananAStarBoundaryCases
-        ChannelNudgingParallelBundle
-        ChannelNudgingCascadeAndNoHook
-        NarrowGapObstacleAvoidance
-        SolderJointDetection
-        ManualSegmentDragAndPreserve
-        AutoRouteSelectedLines
-        WireCongestionSoftPenalty
-        UpdateBlockPinsPreservesValidWires
-        AsyncIncrementalTopoFifoOrder
-        AsyncSelectiveMoveKeepsInternalRouteRigid
-        AsyncViewportPriorityNudge
-        SharedTrunkSegmentDragNoNeighborPush
-        ChannelNudgingElasticSpacing
-        RouteStateMachineAndNudgeShrink
-        AsyncRestorePendingRouteConverges
-        AsyncLargeBatchZeroDisturbance
-        AsyncNudgeSyncBackAndPriorityRace
-        SameBlockSelfLoopWithBuffer
-        ExportRegionToSvgUtf8Path
-        RestoreRouteEndpointValidation
-        SpatialGridCrossRegionDuplicateCheck
-        NarrowGapThirdPartyMonotonic
-        ManualLPatchNoFoldBack
-        MoveSegmentRejectsPending
-        ManualDragEdgeCases
-        GeometryDefenseCases
-        ChannelNudgingHorizontalAxis
-        ChannelNudgingMultiClusterSimplify
-        ChannelNudgingRollbackSafety
-        ChannelNudgingBalancedCrossingSafety
-        ChannelNudgingLargeBatchAndBandBoundary
-        AsyncStaleReadyKeepsManualRoute
-        AsyncTailNudgeNoStall
-        AsyncRemovePinAndException
-        AutoRouteKeepsNeighborsUntouched
-        PinStubLeadInAndGracefulFallback
-        MinDstStubArrowClearance
-        TightCorridorNudgeAndDetour
-        LayeredLayoutFeedbackAndFlipped
-        LayeredLayoutSourcePullAndLeftPin
-        LayeredLayoutSelfLoopAndLocked
-        LayeredLayoutUniqueNetKeyCorridor
-        LayeredLayoutPortCrossingReduction
-        LayeredLayoutAreaGroupingAndFallback
-        LayeredLayoutDeterminismAndBudget
-        RouteAllResetAndAsyncLayoutBatch
-        LayeredLayoutSharedNetDummiesAndGlobalBus
-        LayeredLayoutCorridorRoutingZeroCollision
-        LayeredLayoutScale10kCorridorSpeed
-        AsyncLayeredLayoutZeroCloneAndUndo
-        LayeredLayoutNetworkSimplexAuxChains
-        LayeredLayoutBrandesKopfStraightTrunk
-        LayeredLayoutFeedbackFlipAndCoupledGuard
-        LayeredLayoutNorthSouthPortsAndMentalMap
-        LayeredLayoutFixedObstacleTwoTier
-        LayeredLayoutNestedAreasAndEdgeLabels
-        LayeredLayoutQualityGate
-        ControlSystemTopologyWiringAndAutoArrange
-        LayeredLayoutDeepNestedAreaFlatten
-        LayeredLayoutStrictWeakOrderingAndIdCollision
-        LayeredLayoutSerialFeedbackAndEdgeCases
-        AsyncLayoutBatchContracts
-        LayeredLayoutCorridorHcgAndNsPorts
-        ElectricalAutoLayoutPureControlZeroRegression
-        ElectricalEquipotentialNetUnionFindAndRailDetection
-        ElectricalHvwRsmtStaggeredThreeWayTJunctions
-        ElectricalObstacleFallbackAndRouteMethodCommit
-        ElectricalMultiPhysicsDomainGuardrail
-        ElectricalHybridLayoutPerEdgeRouteMethodAndNoPhysicalFlip
-        ElectricalShortArmStaggeredTAndSelfIntersectionReject
-        ElectricalAllLockedSelfLoopAndLargeFanoutFallback
-        ElectricalThermalAndTwoPhaseDomainIsolation
-        ElectricalPhaseE1BoostConverterLadder
-        ElectricalPhaseE1IsolationIslandAndHBridge
-        ElectricalPhaseE1Scale5kPivotStressPerformance
-        ElectricalPhaseE1OrientationOptimization8State
-        ElectricalPhaseE1NonElectricalTrackBIsolation
-        ElectricalPhaseE1PaddedOverlapAndLargeCoords
-        LayeredLayoutRtlMirrorAndLtrZeroRegression
-        HybridLayoutClosedLoopRtlAndCorridor
-        HybridLayoutOpenLoopBoostExcitationDocking
-        ElectricalThreePhaseBundleOrderPreserving
-        AutoLayoutEndToEndNetlistInvariance
-        HybridLayoutNestedAreaAndLockedBlocksAvoidance
-        HybridLayoutDenseCrossDomainCorridorNoCollinearOverlap
-        ElectricalBoostVerticalShuntSourceAndHybridDocking
-        ElectricalEquipotentialSolderJoints
-        HybridDockingAvoidsPhysicalBusAndBfsReachableRtl
-        ChannelNudgerPhysicalEquipotentialNetSharedBus
-        ElectricalBoostNoGndSymmetricShuntsAndLabelClearance
-        LayeredLayoutFeedbackChainStraightAlignment
-        BusbarSldIeee9BusWithFault
-        BusbarSldAcyclicTreeNetwork
-        BusbarSldFourNodeCycleAndDoubleCircuit
-        BusbarSldExceedsMaxBusesFallback
-        BusbarSldContractsResizeSlideLock
-        BusbarSldHybridControlLoop
-        BusbarSldSubstation32Bay
-        BusbarSldDoubleBusbarWithCoupler
-        BusbarSldMode2NegativeGuards
-        BusbarSldMode2ContractsAndMultiTap
-        BusbarSldProvincialGrid3kAnd5kPerformance
-        BusbarSldHybridExciterGovernorProtection
-        VpscMinOverlapAxisAspectRatio
-        SolveOneCappedWindowEarlyExitAndPass3
-        AutoRouteConnectorsParallelDeterministic
-        BusbarSldMode2IsolationBarrierAndMode3VoltageTiering
-        Mode3GeneralTopologiesDigCola
-        TrackBChainContractionAndHubPortReassign
-        ElectricalTrackBSubstationChainAndPinCollinearSnap
-        ElectricalTwoPinSameSideStaggerNoCollinearOverlap
-        ChannelNudgerSubClusterTightFallback
-        AsyncMoveUnknownConnDoesNotLivelock
-        RtlLayeredLayoutSwapsBoundaryPinFlags
-        GenerateTopologySmallNNoDivideByZero
-        SpatialGridUpdateOverflowBucket
-        AutoRouteConnectorsSnapshotConsistencyAcrossThreshold
-        ExportRegionToSvgDeterministicOrder
-        AsyncWorkerExceptionConsumedAndRecovers
-        AsyncParallelColdStartValidAndDeterministic
-        AsyncParallelChurnStressNoDeadlockOrCorrupt
-        AsyncParallelCancelAndRestartCleanRecovery
-        ValidateRouteRejectsSelfIntersection
-        ElectricalEdgeLabelWidthSpacing
-        ElectricalTrackBParallelTwinHorizontalSpread
-        ElectricalIsolatedConverterSegmentedLadder
-        BusbarSldLongEdgePinsOnly
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/local_router_test.cc"
     )
-        add_test(NAME local.${t} COMMAND test_unit ${t})
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/tests/local_router_test.cc"
+        _local_router_test_lines
+        REGEX "^[ \t]*\\{\"[A-Za-z0-9_]+\","
+    )
+    foreach(_line IN LISTS _local_router_test_lines)
+        if(_line MATCHES "^[ \t]*\\{\"([A-Za-z0-9_]+)\",")
+            set(_t "${CMAKE_MATCH_1}")
+            add_test(NAME local.${_t} COMMAND test_unit ${_t})
+        endif()
     endforeach()
 
     add_executable(bench_large_scale tests/bench_large_scale.cc)

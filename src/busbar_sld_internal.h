@@ -82,6 +82,38 @@ struct SubstationBay {
   int isolation_count = 0;
 };
 
+struct MeasuredRadialTree {
+  double width_along_parent = 0.0;
+  double depth = 0.0;
+  double ox = 0.0;
+  double oy = 1.0;
+  std::vector<double> entry_branch_offsets;
+};
+
+struct RadialSubtreeOptions {
+  double stub_gap = 16.0;
+  double item_gap = 16.0;
+  double pin_space = 0.0;
+  double min_span_floor = 32.0;
+  double grid = 0.0;
+  bool compute_parent_half = false;
+  bool enforce_d1_pin_space = false;
+  bool respect_allow_busbar_resize = false;
+  bool snap_coords = false;
+};
+
+MeasuredRadialTree LayoutRadialSubtree(
+    Id root_anchor, const std::vector<Id>& members, double ox, double oy,
+    bool place_only, double ax, double ay, const RadialSubtreeOptions& opts,
+    const std::unordered_set<Id>& busbar_set,
+    const std::unordered_map<Id, Block>& orig_blocks,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, std::vector<IncidentEdge>>& adj,
+    const LayoutConfig& cfg, std::unordered_map<Id, bool>* bus_vertical,
+    std::unordered_map<Id, Rect>* final_rects,
+    std::unordered_map<Id, Block>* working_blocks,
+    std::unordered_map<Id, int>* chosen_qts);
+
 struct SubstationBusRadial {
   Id first_node = 0;
   std::vector<Id> members;

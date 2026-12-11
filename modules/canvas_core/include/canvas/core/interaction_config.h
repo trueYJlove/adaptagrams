@@ -49,8 +49,6 @@ struct InteractionConfig {
   double snap_hysteresis_px = ThemeTokens::kSnapHysteresisPx;
 
   // Calibration #7: Action Bar hover expand/exit timing.
-  int action_bar_expand_delay_ms = ThemeTokens::kActionBarExpandDelayMs;
-  int action_bar_exit_grace_ms = ThemeTokens::kActionBarExitGraceMs;
 
   // Calibration #8: mutually exclusive wheel mode & Space navigation.
   bool scroll_wheel_controls_zoom = true;
@@ -96,7 +94,6 @@ struct InteractionConfig {
   int block_name_hover_delay_ms = 250;
   int port_value_refresh_interval_ms = 1000;
   std::size_t auto_layout_max_undo_snapshots = 3;
-  std::size_t auto_layout_async_threshold = 0;
 
   static localroute::LayoutConfig DefaultAutoLayoutConfig() {
     localroute::LayoutConfig cfg;

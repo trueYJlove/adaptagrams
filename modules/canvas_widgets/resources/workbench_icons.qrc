@@ -41,5 +41,6 @@
     <file>icons/database.svg</file>
     <file>icons/panels-top-left.svg</file>
     <file>icons/box.svg</file>
+    <file>presets/real_grid_1338.tsv</file>
   </qresource>
 </RCC>

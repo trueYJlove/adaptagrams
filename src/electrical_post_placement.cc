@@ -710,132 +710,72 @@ void AlignLocalPinCorridors(
         self_vert && ((du == kDown && dv == kUp && pv.y > pu.y + ht) ||
                       (du == kUp && dv == kDown && pu.y > pv.y + ht));
 
-    if (lr_straight) {
-      const bool u_on_left = (du == kRight);
-      const Pin* left_self = u_on_left ? sp0 : sp1;
-      const Pin* right_self = u_on_left ? sp1 : sp0;
-      if (PrimaryPinDir(left_self->dirs) != kLeft ||
-          PrimaryPinDir(right_self->dirs) != kRight) {
+    if (lr_straight || ud_straight) {
+      const bool is_lr = lr_straight;
+      const bool u_is_first = is_lr ? (du == kRight) : (du == kDown);
+      const Pin* first_self = u_is_first ? sp0 : sp1;
+      const Pin* second_self = u_is_first ? sp1 : sp0;
+      const unsigned expect_first = is_lr ? kLeft : kUp;
+      const unsigned expect_second = is_lr ? kRight : kDown;
+      if (PrimaryPinDir(first_self->dirs) != expect_first ||
+          PrimaryPinDir(second_self->dirs) != expect_second) {
         continue;
       }
-      const double left_pin_x = u_on_left ? pu.x : pv.x;
-      const double right_pin_x = u_on_left ? pv.x : pu.x;
-      double target_l = orig_r.l;
-      const double min_l = left_pin_x + stub_dist;
-      const double max_l = right_pin_x - w - stub_dist;
-      if (min_l <= max_l) {
-        target_l = std::clamp(orig_r.l, min_l, max_l);
+      auto along_c = [is_lr](const Point& p) { return is_lr ? p.x : p.y; };
+      auto cross_c = [is_lr](const Point& p) { return is_lr ? p.y : p.x; };
+      const double first_along = along_c(u_is_first ? pu : pv);
+      const double second_along = along_c(u_is_first ? pv : pu);
+      const double orig_along = is_lr ? orig_r.l : orig_r.t;
+      const double span_along = is_lr ? w : ht;
+      double target_along = orig_along;
+      const double min_along = first_along + stub_dist;
+      const double max_along = second_along - span_along - stub_dist;
+      if (min_along <= max_along) {
+        target_along = std::clamp(orig_along, min_along, max_along);
       }
 
-      std::vector<double> cand_ys;
-      if (std::abs(pu.y - pv.y) <= 1e-3) {
-        cand_ys.push_back(0.5 * (pu.y + pv.y));
+      const double u_cross = cross_c(pu);
+      const double v_cross = cross_c(pv);
+      std::vector<double> cands;
+      if (std::abs(u_cross - v_cross) <= 1e-3) {
+        cands.push_back(0.5 * (u_cross + v_cross));
       } else if (u_is_leaf != v_is_leaf) {
-        const double hub_y = u_is_leaf ? pv.y : pu.y;
-        const double leaf_y = u_is_leaf ? pu.y : pv.y;
-        cand_ys = {hub_y, leaf_y, 0.5 * (pu.y + pv.y)};
+        const double hub_c = u_is_leaf ? v_cross : u_cross;
+        const double leaf_c = u_is_leaf ? u_cross : v_cross;
+        cands = {hub_c, leaf_c, 0.5 * (u_cross + v_cross)};
       } else {
-        const double dy_u = std::abs(PinPosition(orig_r, *sp0).y - pu.y);
-        const double dy_v = std::abs(PinPosition(orig_r, *sp1).y - pv.y);
-        if (dy_u <= dy_v) {
-          cand_ys = {pu.y, pv.y, 0.5 * (pu.y + pv.y)};
+        const double d_u = std::abs(cross_c(PinPosition(orig_r, *sp0)) - u_cross);
+        const double d_v = std::abs(cross_c(PinPosition(orig_r, *sp1)) - v_cross);
+        if (d_u <= d_v) {
+          cands = {u_cross, v_cross, 0.5 * (u_cross + v_cross)};
         } else {
-          cand_ys = {pv.y, pu.y, 0.5 * (pu.y + pv.y)};
+          cands = {v_cross, u_cross, 0.5 * (u_cross + v_cross)};
         }
       }
 
-      Rect base_x{target_l, orig_r.t, target_l + w, orig_r.b};
+      const Rect base_rect =
+          is_lr ? Rect{target_along, orig_r.t, target_along + w, orig_r.b}
+                : Rect{orig_r.l, target_along, orig_r.r, target_along + ht};
+      const Id first_peer = u_is_first ? lk0.peer_id : lk1.peer_id;
+      const Id second_peer = u_is_first ? lk1.peer_id : lk0.peer_id;
+      const Point first_p = u_is_first ? pu : pv;
+      const Point second_p = u_is_first ? pv : pu;
       Rect chosen{};
       bool found = false;
       int best_straight_clear = -1;
-      for (double ty : cand_ys) {
-        const Rect cand = make_aligned_rect_y(base_x, *left_self, ty);
+      for (double tc : cands) {
+        const Rect cand = is_lr ? make_aligned_rect_y(base_rect, *first_self, tc)
+                                : make_aligned_rect_x(base_rect, *first_self, tc);
         if (!is_cand_free(bid, cand)) continue;
-        const Point pl_new = PinPosition(cand, *left_self);
-        const Point pr_new = PinPosition(cand, *right_self);
-        const Id left_peer = u_on_left ? lk0.peer_id : lk1.peer_id;
-        const Id right_peer = u_on_left ? lk1.peer_id : lk0.peer_id;
-        const Point left_pu = u_on_left ? pu : pv;
-        const Point right_pv = u_on_left ? pv : pu;
+        const Point p1_new = PinPosition(cand, *first_self);
+        const Point p2_new = PinPosition(cand, *second_self);
         int straight_clear = 0;
-        if (std::abs(pl_new.y - left_pu.y) <= 1e-6 &&
-            is_seg_clear(pl_new, left_pu, bid, left_peer)) {
+        if (std::abs(cross_c(p1_new) - cross_c(first_p)) <= 1e-6 &&
+            is_seg_clear(p1_new, first_p, bid, first_peer)) {
           ++straight_clear;
         }
-        if (std::abs(pr_new.y - right_pv.y) <= 1e-6 &&
-            is_seg_clear(pr_new, right_pv, bid, right_peer)) {
-          ++straight_clear;
-        }
-        if (!found || straight_clear > best_straight_clear) {
-          chosen = cand;
-          found = true;
-          best_straight_clear = straight_clear;
-          if (best_straight_clear == 2) break;
-        }
-      }
-      if (found && best_straight_clear > 0 &&
-          (std::abs(chosen.l - orig_r.l) > 1e-9 ||
-           std::abs(chosen.t - orig_r.t) > 1e-9)) {
-        commit_rect(bid, chosen);
-        any_moved = true;
-      }
-      continue;
-    }
-
-    if (ud_straight) {
-      const bool u_on_top = (du == kDown);
-      const Pin* top_self = u_on_top ? sp0 : sp1;
-      const Pin* bot_self = u_on_top ? sp1 : sp0;
-      if (PrimaryPinDir(top_self->dirs) != kUp ||
-          PrimaryPinDir(bot_self->dirs) != kDown) {
-        continue;
-      }
-      const double top_pin_y = u_on_top ? pu.y : pv.y;
-      const double bot_pin_y = u_on_top ? pv.y : pu.y;
-      double target_t = orig_r.t;
-      const double min_t = top_pin_y + stub_dist;
-      const double max_t = bot_pin_y - ht - stub_dist;
-      if (min_t <= max_t) {
-        target_t = std::clamp(orig_r.t, min_t, max_t);
-      }
-
-      std::vector<double> cand_xs;
-      if (std::abs(pu.x - pv.x) <= 1e-3) {
-        cand_xs.push_back(0.5 * (pu.x + pv.x));
-      } else if (u_is_leaf != v_is_leaf) {
-        const double hub_x = u_is_leaf ? pv.x : pu.x;
-        const double leaf_x = u_is_leaf ? pu.x : pv.x;
-        cand_xs = {hub_x, leaf_x, 0.5 * (pu.x + pv.x)};
-      } else {
-        const double dx_u = std::abs(PinPosition(orig_r, *sp0).x - pu.x);
-        const double dx_v = std::abs(PinPosition(orig_r, *sp1).x - pv.x);
-        if (dx_u <= dx_v) {
-          cand_xs = {pu.x, pv.x, 0.5 * (pu.x + pv.x)};
-        } else {
-          cand_xs = {pv.x, pu.x, 0.5 * (pu.x + pv.x)};
-        }
-      }
-
-      Rect base_y{orig_r.l, target_t, orig_r.r, target_t + ht};
-      Rect chosen{};
-      bool found = false;
-      int best_straight_clear = -1;
-      for (double tx : cand_xs) {
-        const Rect cand = make_aligned_rect_x(base_y, *top_self, tx);
-        if (!is_cand_free(bid, cand)) continue;
-        const Point pt_new = PinPosition(cand, *top_self);
-        const Point pb_new = PinPosition(cand, *bot_self);
-        const Id top_peer = u_on_top ? lk0.peer_id : lk1.peer_id;
-        const Id bot_peer = u_on_top ? lk1.peer_id : lk0.peer_id;
-        const Point top_pu = u_on_top ? pu : pv;
-        const Point bot_pv = u_on_top ? pv : pu;
-        int straight_clear = 0;
-        if (std::abs(pt_new.x - top_pu.x) <= 1e-6 &&
-            is_seg_clear(pt_new, top_pu, bid, top_peer)) {
-          ++straight_clear;
-        }
-        if (std::abs(pb_new.x - bot_pv.x) <= 1e-6 &&
-            is_seg_clear(pb_new, bot_pv, bid, bot_peer)) {
+        if (std::abs(cross_c(p2_new) - cross_c(second_p)) <= 1e-6 &&
+            is_seg_clear(p2_new, second_p, bid, second_peer)) {
           ++straight_clear;
         }
         if (!found || straight_clear > best_straight_clear) {

@@ -192,7 +192,7 @@ flowchart LR
 
 1. **实现预设构建方法（L3）**
    - 控制类预设：放在 `modules/canvas_widgets/canvas_presets.cc`。
-   - 电气/电力类预设：放在 `modules/canvas_widgets/canvas_presets_electrical.cc`（若包含海量静态拓扑数据表，仿照 `canvas_preset_real_grid.cc` + `canvas_preset_real_grid_data.h` / `canvas_preset_real_grid_data.cc` 独立拆分数据文件，避免单文件超长）。
+   - 电气/电力类预设：放在 `modules/canvas_widgets/canvas_presets_electrical.cc`（若包含海量静态拓扑数据表，仿照 `canvas_preset_real_grid.cc` + `resources/presets/real_grid_1338.tsv` 将数据外置为 Qt 资源文件并按需解析缓存，避免 C++ 源码膨胀）。
    - 在 `modules/canvas_widgets/canvas_widget.h` 声明 `void LoadPresetYourScene();`。
    - 实现标准骨架：
      1. 调用 `ResetCanvasStateForLoad()` 清空旧模型、旧撤销栈与旧缓存；

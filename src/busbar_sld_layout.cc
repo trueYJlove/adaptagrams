@@ -387,79 +387,25 @@ std::vector<std::pair<Id, Rect>> PlaceSupernodesDigColaAndRows(
             if (bn == 1) (*vec)[b_nodes[0]] = 0.0;
             return;
           }
+          std::vector<double> xs(bn), ys(bn);
           double mean_v = 0.0;
-          double mean_x = 0.0;
-          for (std::size_t u : b_nodes) {
-            mean_v += (*vec)[u];
-            mean_x += cx[u];
-          }
-          const double inv_bn = 1.0 / static_cast<double>(bn);
-          mean_v *= inv_bn;
-          mean_x *= inv_bn;
-
-          std::vector<double> vc(bn), b1(bn), b2(bn);
-          double orig_sq = 0.0;
-          double n1 = 0.0;
           for (std::size_t k_idx = 0; k_idx < bn; ++k_idx) {
             const std::size_t u = b_nodes[k_idx];
-            vc[k_idx] = (*vec)[u] - mean_v;
-            orig_sq += vc[k_idx] * vc[k_idx];
-            b1[k_idx] = cx[u] - mean_x;
-            n1 += b1[k_idx] * b1[k_idx];
+            xs[k_idx] = cx[u];
+            ys[k_idx] = (*vec)[u];
+            mean_v += ys[k_idx];
           }
-          n1 = std::sqrt(n1);
-          const bool has_b1 = (n1 > 1e-9 && std::isfinite(n1));
-          if (has_b1) {
-            for (double& v : b1) v /= n1;
+          mean_v /= static_cast<double>(bn);
+          std::vector<double> b1, b2, res;
+          const auto [has_b1, has_b2] =
+              electrical_detail::BuildQuadraticOrthonormalBasis(xs, &b1, &b2);
+          const double frac = electrical_detail::OrthogonalResidualFraction(
+              ys, b1, b2, has_b1, has_b2, &res);
+          std::vector<double> vc(bn);
+          for (std::size_t k_idx = 0; k_idx < bn; ++k_idx) {
+            vc[k_idx] = ys[k_idx] - mean_v;
           }
-          bool has_b2 = false;
-          if (has_b1) {
-            double mean_b2 = 0.0;
-            for (std::size_t k_idx = 0; k_idx < bn; ++k_idx) {
-              b2[k_idx] = b1[k_idx] * b1[k_idx];
-              mean_b2 += b2[k_idx];
-            }
-            mean_b2 *= inv_bn;
-            double dot_12 = 0.0;
-            for (std::size_t k_idx = 0; k_idx < bn; ++k_idx) {
-              b2[k_idx] -= mean_b2;
-              dot_12 += b2[k_idx] * b1[k_idx];
-            }
-            double n2 = 0.0;
-            for (std::size_t k_idx = 0; k_idx < bn; ++k_idx) {
-              b2[k_idx] -= dot_12 * b1[k_idx];
-              n2 += b2[k_idx] * b2[k_idx];
-            }
-            n2 = std::sqrt(n2);
-            if (n2 > 1e-9 && std::isfinite(n2)) {
-              for (double& v : b2) v /= n2;
-              has_b2 = true;
-            }
-          }
-
-          std::vector<double> res = vc;
-          if (has_b1) {
-            double p1 = 0.0;
-            for (std::size_t k_idx = 0; k_idx < bn; ++k_idx) {
-              p1 += res[k_idx] * b1[k_idx];
-            }
-            for (std::size_t k_idx = 0; k_idx < bn; ++k_idx) {
-              res[k_idx] -= p1 * b1[k_idx];
-            }
-          }
-          if (has_b2) {
-            double p2 = 0.0;
-            for (std::size_t k_idx = 0; k_idx < bn; ++k_idx) {
-              p2 += res[k_idx] * b2[k_idx];
-            }
-            for (std::size_t k_idx = 0; k_idx < bn; ++k_idx) {
-              res[k_idx] -= p2 * b2[k_idx];
-            }
-          }
-          double res_sq = 0.0;
-          for (double v : res) res_sq += v * v;
-          const std::vector<double>& chosen =
-              (res_sq > 1e-6 * orig_sq) ? res : vc;
+          const std::vector<double>& chosen = (frac > 1e-6) ? res : vc;
           double max_abs = 0.0;
           for (double v : chosen) max_abs = std::max(max_abs, std::abs(v));
           const double inv_max = (max_abs > 1e-9) ? (1.0 / max_abs) : 0.0;
@@ -2177,6 +2123,237 @@ bool TryPlaceBusbarSldTrackC(
                      candidate_rects, candidate_blocks, placed_blocks_out,
                      final_rects_out, working_blocks_out, result_out);
   return true;
+}
+
+MeasuredRadialTree LayoutRadialSubtree(
+    Id root_anchor, const std::vector<Id>& members, double ox, double oy,
+    bool place_only, double ax, double ay, const RadialSubtreeOptions& opts,
+    const std::unordered_set<Id>& busbar_set,
+    const std::unordered_map<Id, Block>& orig_blocks,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, std::vector<IncidentEdge>>& adj,
+    const LayoutConfig& cfg, std::unordered_map<Id, bool>* bus_vertical,
+    std::unordered_map<Id, Rect>* final_rects,
+    std::unordered_map<Id, Block>* working_blocks,
+    std::unordered_map<Id, int>* chosen_qts) {
+  MeasuredRadialTree m_out;
+  m_out.ox = ox;
+  m_out.oy = oy;
+  const bool along_y = (std::abs(oy) > std::abs(ox));
+  const double dir_sign = along_y ? oy : ox;
+  const int axis_qt = along_y ? 1 : 0;
+
+  std::unordered_set<Id> member_set(members.begin(), members.end());
+  std::unordered_map<Id, int> depth_of;
+  depth_of[root_anchor] = 0;
+  std::queue<Id> bq;
+  bq.push(root_anchor);
+  std::vector<Id> bfs_nodes;
+  while (!bq.empty()) {
+    const Id u = bq.front();
+    bq.pop();
+    const auto ait = adj.find(u);
+    if (ait == adj.end()) continue;
+    std::vector<IncidentEdge> inc = ait->second;
+    std::sort(inc.begin(), inc.end(),
+              [](const IncidentEdge& x, const IncidentEdge& y) {
+                const int kx = (x.phase_index < 0)
+                                   ? std::numeric_limits<int>::max()
+                                   : x.phase_index;
+                const int ky = (y.phase_index < 0)
+                                   ? std::numeric_limits<int>::max()
+                                   : y.phase_index;
+                if (kx != ky) return kx < ky;
+                if (x.peer != y.peer) return x.peer < y.peer;
+                return x.cid < y.cid;
+              });
+    for (const IncidentEdge& ie : inc) {
+      if (!member_set.count(ie.peer)) continue;
+      if (!depth_of.count(ie.peer)) {
+        depth_of[ie.peer] = depth_of[u] + 1;
+        bfs_nodes.push_back(ie.peer);
+        bq.push(ie.peer);
+      }
+    }
+  }
+
+  int max_d = 0;
+  for (Id bid : bfs_nodes) max_d = std::max(max_d, depth_of[bid]);
+  std::vector<std::vector<Id>> layers(static_cast<std::size_t>(max_d + 1));
+  for (Id bid : bfs_nodes) {
+    layers[static_cast<std::size_t>(depth_of[bid])].push_back(bid);
+  }
+
+  std::unordered_map<Id, int> node_qt;
+  for (Id bid : bfs_nodes) {
+    const auto hit = hints.find(bid);
+    const BlockLayoutHint h =
+        (hit != hints.end()) ? hit->second : BlockLayoutHint{};
+    if (busbar_set.count(bid)) {
+      const int qt =
+          ChooseBusbarQuarterTurn(orig_blocks.at(bid), h, !along_y, cfg);
+      node_qt[bid] = qt;
+      (*bus_vertical)[bid] = IsBusbarVerticalAtQt(orig_blocks.at(bid), h, qt);
+      continue;
+    }
+    const ElectricalRole role = h.electrical_role;
+    if (role == ElectricalRole::kSource || role == ElectricalRole::kLoad ||
+        role == ElectricalRole::kGroundRef ||
+        role == ElectricalRole::kFaultBranch) {
+      std::vector<std::pair<Id, std::pair<double, double>>> pin_t;
+      if (const auto ait = adj.find(bid); ait != adj.end()) {
+        for (const IncidentEdge& ie : ait->second) {
+          pin_t.emplace_back(ie.my_pin, std::make_pair(-ox, -oy));
+        }
+      }
+      node_qt[bid] =
+          ChooseBestQuarterTurns(orig_blocks.at(bid), h, pin_t, 0, cfg);
+    } else {
+      std::vector<std::pair<Id, std::pair<double, double>>> pin_t;
+      const int my_d = depth_of[bid];
+      if (const auto ait = adj.find(bid); ait != adj.end()) {
+        for (const IncidentEdge& ie : ait->second) {
+          const int pd =
+              depth_of.count(ie.peer) ? depth_of[ie.peer] : (my_d - 1);
+          const double sgn = (pd < my_d) ? -1.0 : 1.0;
+          pin_t.emplace_back(ie.my_pin, std::make_pair(sgn * ox, sgn * oy));
+        }
+      }
+      node_qt[bid] =
+          ChooseBestQuarterTurns(orig_blocks.at(bid), h, pin_t, axis_qt, cfg);
+    }
+  }
+
+  double max_cross_span = 0.0;
+  double cur_dist = opts.stub_gap;
+  if (opts.compute_parent_half) {
+    const bool root_is_bus = (busbar_set.count(root_anchor) != 0);
+    const bool parallel_to_parent =
+        root_is_bus && (along_y == (*bus_vertical)[root_anchor]);
+    double parent_half = 4.0;
+    if (!root_is_bus) {
+      const Rect pr = SanitizeRect(orig_blocks.at(root_anchor).rect);
+      parent_half = 0.5 * std::max(pr.r - pr.l, pr.b - pr.t) + 4.0;
+    } else if (parallel_to_parent) {
+      parent_half = 44.0;
+    }
+    cur_dist += parent_half;
+  }
+
+  std::unordered_map<Id, std::pair<double, double>> local_center;
+  const double step_gap = std::max(opts.item_gap, 16.0);
+  for (int d = 1; d <= max_d; ++d) {
+    const auto& row = layers[static_cast<std::size_t>(d)];
+    if (row.empty()) continue;
+    double total_cross = 0.0;
+    double max_along = 0.0;
+    std::vector<std::pair<double, double>> item_dims;
+    item_dims.reserve(row.size());
+    for (Id bid : row) {
+      const auto dwh = OrientedDims(bid, node_qt[bid], orig_blocks, hints, cfg);
+      double cross_dim = along_y ? dwh.first : dwh.second;
+      if (busbar_set.count(bid) != 0) {
+        const auto hit = hints.find(bid);
+        const bool can_resize =
+            !opts.respect_allow_busbar_resize || (hit == hints.end()) ||
+            hit->second.allow_busbar_resize;
+        if (can_resize) {
+          const double min_span =
+              (hit != hints.end())
+                  ? std::max(56.0, FiniteOr(hit->second.min_busbar_span, 56.0))
+                  : 56.0;
+          cross_dim = std::min(cross_dim, min_span);
+        }
+      }
+      const double along_dim = along_y ? dwh.second : dwh.first;
+      item_dims.emplace_back(cross_dim, along_dim);
+      max_along = std::max(max_along, along_dim);
+    }
+    for (std::size_t i = 0; i < row.size(); ++i) {
+      total_cross += item_dims[i].first;
+      if (i + 1 < row.size()) total_cross += step_gap;
+    }
+    if (opts.enforce_d1_pin_space && d == 1 && row.size() > 1) {
+      double needed = 0.0;
+      for (std::size_t i = 1; i < row.size(); ++i) {
+        needed += std::max(
+            opts.pin_space,
+            0.5 * (item_dims[i - 1].first + item_dims[i].first) + step_gap);
+      }
+      total_cross = std::max(
+          total_cross,
+          needed + 0.5 * (item_dims.front().first + item_dims.back().first));
+    }
+    max_cross_span = std::max(max_cross_span, total_cross);
+
+    const double c_along = cur_dist + 0.5 * max_along;
+    double c_cursor = -0.5 * total_cross;
+    for (std::size_t i = 0; i < row.size(); ++i) {
+      const Id bid = row[i];
+      const double cw = item_dims[i].first;
+      double cross_center = c_cursor + 0.5 * cw;
+      if (row.size() == 1) {
+        cross_center = 0.0;
+      } else if (opts.enforce_d1_pin_space && d == 1 && i > 0) {
+        const double prev_c =
+            local_center[row[i - 1]].first * (along_y ? 1.0 : 0.0) +
+            local_center[row[i - 1]].second * (along_y ? 0.0 : 1.0);
+        const double min_c =
+            prev_c +
+            std::max(opts.pin_space,
+                     0.5 * (item_dims[i - 1].first + cw) + step_gap);
+        cross_center = std::max(cross_center, min_c);
+      }
+      if (opts.enforce_d1_pin_space && d == 1) {
+        m_out.entry_branch_offsets.push_back(cross_center);
+      }
+      const double lx = along_y ? cross_center : (dir_sign * c_along);
+      const double ly = along_y ? (dir_sign * c_along) : cross_center;
+      local_center[bid] = {lx, ly};
+      c_cursor = cross_center + 0.5 * cw + step_gap;
+    }
+    if (opts.enforce_d1_pin_space && d == 1 && row.size() > 1) {
+      const double min_c = along_y ? local_center[row.front()].first
+                                   : local_center[row.front()].second;
+      const double max_c = along_y ? local_center[row.back()].first
+                                   : local_center[row.back()].second;
+      const double shift = -0.5 * (min_c + max_c);
+      for (std::size_t i = 0; i < row.size(); ++i) {
+        if (along_y)
+          local_center[row[i]].first += shift;
+        else
+          local_center[row[i]].second += shift;
+        m_out.entry_branch_offsets[i] += shift;
+      }
+      max_cross_span = std::max(
+          max_cross_span, (max_c - min_c) + 0.5 * (item_dims.front().first +
+                                                   item_dims.back().first));
+    }
+
+    cur_dist += max_along + opts.stub_gap;
+  }
+
+  m_out.width_along_parent = std::max(opts.min_span_floor, max_cross_span);
+  m_out.depth = cur_dist;
+
+  if (place_only) {
+    for (Id bid : bfs_nodes) {
+      const int qt = node_qt[bid];
+      ApplyBlockOrientation(bid, qt, orig_blocks, hints, cfg, working_blocks,
+                            chosen_qts);
+      const auto dwh = OrientedDims(bid, qt, orig_blocks, hints, cfg);
+      const auto lc = local_center[bid];
+      const double cx =
+          opts.snap_coords ? SnapCoord(ax + lc.first, opts.grid)
+                           : (ax + lc.first);
+      const double cy =
+          opts.snap_coords ? SnapCoord(ay + lc.second, opts.grid)
+                           : (ay + lc.second);
+      (*final_rects)[bid] = {cx - 0.5 * dwh.first, cy - 0.5 * dwh.second,
+                             cx + 0.5 * dwh.first, cy + 0.5 * dwh.second};
+    }
+  }
+  return m_out;
 }
 
 }  // namespace sld_detail

@@ -107,7 +107,7 @@ flowchart TB
 | :--- | :--- |
 | `modules/canvas_widgets/canvas_presets.cc` | 通用场景装载底座与控制流预设：`InstallInitialRouter()`（建图前统一执行 5×5 尺寸钳制并同步等势网）、`ResetCanvasStateForLoad()`、`LoadTopology()`（对接 L0 `topology_generator`），以及 `LoadPresetParallelBundle()`、`LoadPresetCascade()`、`LoadPresetModelingShowcase()`。 |
 | `modules/canvas_widgets/canvas_presets_electrical.cc` | 电力电子与电力系统预设套件（基于轻量表驱动 `PresetBlockSpec`/`PresetWireSpec`）：涵盖 `LoadPresetBoostConverter()`、`LoadPresetBoostClosedLoop()`（混合域闭环）、`LoadPresetThreePhaseAndIsolation()`、`LoadPresetIeee9BusWithFault()`（IEEE 9 节点故障）、`LoadPresetSubstation32Bay()`（32 间隔变电站）与 `LoadPresetDoubleBusbarWithCoupler()`（双母线分段/母联）。 |
-| `modules/canvas_widgets/canvas_preset_real_grid.cc`、`modules/canvas_widgets/canvas_preset_real_grid_data.h`、`modules/canvas_widgets/canvas_preset_real_grid_data.cc` | 真实省级电网压测预设：`LoadPresetRealProvincialGrid1338()` 从 `canvas_widget_detail` 静态只读表（`RealGridBlockSpec`、`RealGridPinSpec`、`RealGridEdgeSpec` 与 `kRealGridBlocks` / `kRealGridPins` / `kRealGridEdges`）1:1 装配 **1,338 个功能块、3,650 个引脚、1,825 条物理线**，专门用于验证 Track C Mode 3 省级电网单线图排版与万级渲染交互。 |
+| `modules/canvas_widgets/canvas_preset_real_grid.cc`、`modules/canvas_widgets/resources/presets/real_grid_1338.tsv` | 真实省级电网压测预设：`LoadPresetRealProvincialGrid1338()` 从随 `workbench_icons.qrc` 内嵌的 Qt 资源 `:/presets/real_grid_1338.tsv` 按需解析并缓存 `RealGridDataset`（`RealGridBlockSpec`、`RealGridPinSpec`、`RealGridEdgeSpec`），1:1 装配 **1,338 个功能块、3,650 个引脚、1,825 条物理线**，专门用于验证 Track C Mode 3 省级电网单线图排版与万级渲染交互。 |
 
 ### 集群 6：悬浮叠层套件、动作栏、内联改参与专项弹窗（7 文件）
 
