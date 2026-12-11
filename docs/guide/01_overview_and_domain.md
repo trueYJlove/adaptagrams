@@ -18,7 +18,7 @@
 
 这就是 `local_orthogonal_router` 诞生的全部原因。它由两大部分组成：
 - **底层纯 C++17 核心静态库 `local_router`**：零第三方依赖，提供万级规模下的亚毫秒级局部正交布线、通道防重叠分轨、非阻塞异步增量求解，以及面向控制框图、电气电路和电力电网的三大自动排版引擎。
-- **上层 Qt 5.12.11 桌面工作台 `canvas_app`**：基于模块化分层架构（`canvas_core` / `canvas_render` / `canvas_interaction` / `canvas_widgets`）构建的商业级块图编辑器，直接验证并承载底层引擎的所有交互能力。
+- **上层 Qt 5.12.11 桌面工作台 `canvas_app`**：基于模块化分层架构（`canvas_core` / `canvas_render` / `canvas_widgets`）构建的商业级块图编辑器，直接验证并承载底层引擎的所有交互能力。
 
 完整的四大核心原则与底层工程契约，可随时对照 [../ARCHITECTURE.md](../ARCHITECTURE.md) 第 1 节。
 
@@ -70,23 +70,19 @@
 flowchart TD
     L4["L4 apps/canvas_app (桌面可执行入口)"]
     L3["L3 modules/canvas_widgets (Qt5::Widgets 工作台与画布视图)"]
-    L2I["L2 modules/canvas_interaction (无 QWidget 工具状态机与快捷键)"]
-    L2R["L2 modules/canvas_render (Qt5::Gui 六层渲染管线与矢量符号)"]
-    L1["L1 modules/canvas_core (Qt5::Core 无 GUI 领域模型与配置)"]
+    L2R["L2 modules/canvas_render (Qt5::Gui 渲染管线、Tunnel 与矢量符号)"]
+    L1["L1 modules/canvas_core (Qt5::Core 无 GUI 领域模型、快捷键与配置)"]
     L0["L0 include/localroute + src/ (纯 C++17 零 Qt 路由与排版引擎)"]
 
     L4 --> L3
-    L3 --> L2I
     L3 --> L2R
     L3 --> L1
     L3 --> L0
-    L2I --> L2R
-    L2I --> L1
     L2R --> L1
     L1 --> L0
 ```
 
-> **关于层级编号的一个小细节**：你可能注意到 `docs/adr/0002-qt512-redlines-brand-neutrality-and-layered-dag.md` 早期曾按 `L0–L5` 编号将 `canvas_interaction` 记为 `L3`、`canvas_widgets` 记为 `L4`、`canvas_app` 记为 `L5`；随着 `canvas_interaction` 彻底剥离 `Qt5::Widgets`，`docs/ARCHITECTURE.md` 与 `scripts/check_repo_redlines.py` 已统一将其与 `canvas_render` 并列为 `L2`，`canvas_widgets` 为 `L3`，`canvas_app` 为 `L4`（`modules/canvas_interaction/CMakeLists.txt` 实际仅链接 `canvas_core`、`canvas_render` 与 `Qt5::Gui`）。记住实际代码红线即可：**`local_router` 零 Qt，`canvas_core` 零 Gui/Widgets，`canvas_render` 与 `canvas_interaction` 零 Widgets**。
+> **关于层级编号的演进**：早期 `docs/adr/0002-qt512-redlines-brand-neutrality-and-layered-dag.md` 曾规划过独立的 `canvas_interaction` 层；随着精简重构将快捷键注册表（`ShortcutRegistry`）直接下沉到 L1 `canvas_core`、退役未接入生产画布的并行交互原型后，当前仓库稳定在清爽的四层架构（L0 `local_router` → L1 `canvas_core` → L2 `canvas_render` → L3 `canvas_widgets` + `canvas_app`）。记住实际代码红线即可：**`local_router` 零 Qt，`canvas_core` 零 Gui/Widgets，`canvas_render` 零 Widgets**。
 
 我们用一个具体例子来感受这种分层的好处：
 - 假如你要测试一个复杂的正交避障用例，只需编入 `L0 local_router` 跑 `test_unit`，连 Qt 都不需要初始化，毫秒级出结果。
@@ -136,7 +132,7 @@ timeline
 ## 动手验证
 
 1. 打开 `scripts/check_repo_redlines.py`，找到 `CORE_FORBIDDEN_INC`、`RENDER_FORBIDDEN_INC` 和 `ROUTER_FORBIDDEN_INC` 三个正则表达式，核对它们与本章 L0–L5 DAG 图的对应关系。
-2. 查看 `modules/canvas_core/CMakeLists.txt`、`modules/canvas_render/CMakeLists.txt`、`modules/canvas_interaction/CMakeLists.txt` 与 `modules/canvas_widgets/CMakeLists.txt` 中的 `target_link_libraries`，亲眼确认各层的真实链接依赖。
+2. 查看 `modules/canvas_core/CMakeLists.txt`、`modules/canvas_render/CMakeLists.txt` 与 `modules/canvas_widgets/CMakeLists.txt` 中的 `target_link_libraries`，亲眼确认各层的真实链接依赖。
 
 ## 自测问题
 

@@ -28,7 +28,7 @@ flowchart LR
     C --> D["4. 文档与源码 1:1 同步 - ARCHITECTURE.md + specs/ + adr/"]
 ```
 
-- **绝对不要破坏分层**：不要在 `canvas_core` 里 `#include <QPainter>`，也不要在 `canvas_render`/`canvas_interaction` 里 `#include <QWidget>`。
+- **绝对不要破坏分层**：不要在 `canvas_core` 里 `#include <QPainter>`，也不要在 `canvas_render` 里 `#include <QWidget>`。
 - **核心算法改动必跑基准**：改了 `src/` 路由或排版逻辑，务必在 Release 下跑 `bench_large_scale` 确认无耗时/合法率回退。
 - **文档同步**：凡修改 `include/localroute/` 公开 API、`localroute::Config`、核心算法或画布核心交互/渲染，必须在验收通过后同步更新 `docs/ARCHITECTURE.md` 与对应 `docs/specs/<feature>_spec.md`（重大决策同步记入 `docs/adr/`）。
 
@@ -91,39 +91,36 @@ flowchart LR
 
 ---
 
-## 16.3 配方 C：新增一个键盘快捷键或交互工具
+## 16.3 配方 C：新增一个键盘快捷键或交互手势
 
-本仓库的交互系统分为两层：L2 无头状态机（`modules/canvas_interaction`）和 L3 Qt 宿主（`modules/canvas_widgets`）。
+快捷键注册表位于 L1（`modules/canvas_core/`），鼠标与键盘交互状态机位于 L3（`modules/canvas_widgets/`）。
 
 ### 情景 1：新增一个键盘快捷键
 
-1. **在 `ShortcutRegistry` 中注册默认绑定（L2）**
-   - 文件：`modules/canvas_interaction/src/shortcut_registry.cc`
+1. **在 `ShortcutRegistry` 中注册默认绑定（L1）**
+   - 文件：`modules/canvas_core/src/shortcut_registry.cc`
    - 符号：`ShortcutRegistry::RegisterDefaults()`
-   - 做法：调用 `Register(ShortcutBinding{"your_action_id", Qt::Key_X, kModCtrl, /*block_during_inline_edit=*/true})`。
+   - 做法：调用 `Register(ShortcutBinding{"your_action_id", Qt::Key_X, kModControl, /*block_during_inline_edit=*/true})`。
    - **关键点**：`block_during_inline_edit` 默认必须为 `true`（仅 `Escape` 等少数键为 `false`），确保用户在行内编辑模块名或参数表达式时，单字母热键不会被误吞。
-2. **在 L2 控制器或 L3 键盘入口分发该 `action_id`**
-   - L2 无头路由：`modules/canvas_interaction/src/interaction_controller.cc`（处理 `ShortcutRegistry::Resolve()` 返回的 `action_id`）。
+2. **在 L3 键盘入口分发该 `action_id`**
    - L3 工作台路由：`modules/canvas_widgets/canvas_keyboard.cc`（`CanvasWidget::keyPressEvent()`）。同时检查 `modules/canvas_widgets/main_window_menus.cc` 是否需要在顶部菜单或 `ShortcutsHelpDialog`（`modules/canvas_widgets/canvas_overlay_dialogs.cc`）中同步展示该快捷键。
 
-### 情景 2：新增一个交互工具（`IInteractionTool`）
+### 情景 2：新增一个画布鼠标手势或工具栏模式（L3）
 
-1. **实现 `IInteractionTool` 接口（L2）**
-   - 参考 `modules/canvas_interaction/include/canvas/interaction/interaction_tool.h`。
-   - 将选择/导航类工具放在 `modules/canvas_interaction/src/selection_nav_tools.cc`，编辑类工具放在 `modules/canvas_interaction/src/editing_tools.cc`。
-   - 工具内部仅通过 `IInteractionHost` 与轻量 `PointerEvent`/`KeyEvent` 交互，严禁依赖 `QWidget`。
-2. **注册进默认工具集**
-   - 文件：`modules/canvas_interaction/src/editing_tools.cc` 或 `selection_nav_tools.cc` 中的 `RegisterDefaultInteractionTools()`（声明于 `modules/canvas_interaction/include/canvas/interaction/builtin_tools.h`）。
-3. **如需要新光标或工具栏入口（L3）**
+1. **在 `CanvasWidget` 鼠标状态机中添加分支**
+   - 按下分发：`modules/canvas_widgets/canvas_mouse_press_primary.cc`
+   - 拖动预览：`modules/canvas_widgets/canvas_mouse_move.cc`
+   - 提交/取消：`modules/canvas_widgets/canvas_mouse_release.cc` 与 `modules/canvas_widgets/canvas_wiring_commit.cc`（确保支持 `Esc` 原子回滚）。
+2. **如需要新光标或工具栏图标**
    - 光标：`modules/canvas_widgets/canvas_cursors.h` / `modules/canvas_widgets/canvas_cursors.cc`
    - 图标（如需要新 SVG）：放入 `modules/canvas_widgets/resources/` 并登记到 `workbench_icons.qrc` 与 `modules/canvas_widgets/ui_icons.h` / `modules/canvas_widgets/ui_icons.cc`。
 
 ### 必跑测试与文档同步
 
 - **测试**：
-  - `ctest -R "canvas.interaction|qt.ui_interactions|repo.redlines" --output-on-failure`
-  - 注意：`tests/interaction/canvas_interaction_test.cc` 显式断言了 `driver.controller().ToolCount() == 12`，新增内建工具后请同步更新该计数并补充新工具的端到端测试（含 `Esc` 回滚与 `Inline Editing Guard` 验证）。
-- **文档同步**：同步更新 `docs/specs/canvas_ui_spec.md` 的快捷键真值表与交互状态机，以及 `docs/ARCHITECTURE.md` 中的工具数量说明。
+  - `ctest -R "canvas.core|qt.ui_interactions|repo.redlines" --output-on-failure`
+  - 在 `tests/core/canvas_core_test.cc` 补充 `ShortcutRegistry` 守卫单测，并在 `tests/ui/ui_test_interactions.cc` 补充端到端交互回归。
+- **文档同步**：同步更新 `docs/specs/canvas_ui_spec.md` 的快捷键真值表与交互状态机。
 
 ---
 
@@ -136,7 +133,7 @@ flowchart LR
 1. **实现通道类（L2 无 QWidget 管线）**
    - 接口定义：`modules/canvas_render/include/canvas/render/render_pass.h`（`IRenderPass`、`RenderSceneSnapshot`）。
    - 如果需要传递新的开关或只读状态，给 `RenderSceneSnapshot` 追加带默认值的字段。
-   - 在 `modules/canvas_render/include/canvas/render/render_passes.h` 声明新 Pass（或复用 `CallbackRenderPass`），并在 `modules/canvas_render/src/overlay_passes.cc`（或新建对应 `.cc` 文件并登记到 `modules/canvas_render/CMakeLists.txt`）实现 `Name()`、`LayerIndex()` 与 `Render()`。
+   - 在 `modules/canvas_render/include/canvas/render/render_passes.h` 声明新 Pass（或直接复用 `CallbackRenderPass`），并在对应 `.cc` 文件（登记到 `modules/canvas_render/CMakeLists.txt`）实现 `Name()`、`LayerIndex()` 与 `Render()`。
    - 在 `modules/canvas_render/src/render_pipeline.cc` 的 `RenderPipeline::AddDefaultPasses()` 中按正确 `LayerIndex()` 注册（`RenderPipeline` 会按图层顺序执行）。
 2. **接入实时工作台宿主（L3）**
    - 文件：`modules/canvas_widgets/canvas_render_pipeline_host.cc`
@@ -217,7 +214,7 @@ flowchart LR
 
 无论需求怎么变，在这个仓库里做改动都可以遵循一套高度确定性的路径：
 
-1. **先定层级**：纯算法去 `src/`（L0），语义/配置/模型去 `canvas_core`（L1），绘制与无头工具去 `canvas_render`/`canvas_interaction`（L2），Qt 壳层与预设去 `canvas_widgets`（L3）。
+1. **先定层级**：纯算法去 `src/`（L0），语义/配置/模型/快捷键去 `canvas_core`（L1），通用绘制公式与矢量符号去 `canvas_render`（L2），Qt 壳层与预设去 `canvas_widgets`（L3）。
 2. **单一真相源优先**：加元件改 `BlockRegistry`，加配置改 `ConfigService`，加快捷键改 `ShortcutRegistry`，避免在多处复制粘贴硬编码。
 3. **测试与文档闭环**：按影响面跑对应层级 CTest + 全量 `repo.redlines`（算法改动补跑 `bench_large_scale`），最后同步更新 `docs/ARCHITECTURE.md` 与 `docs/specs/`。
 

@@ -67,11 +67,11 @@ flowchart LR
 - **场景 3**：提交前 `ctest` 中的 `repo.redlines` 报错，提示触发了 Qt 5.12.11 禁用 API 或跨层包含。
   - 查看 `02_build_run_debug.md` 了解门禁运行方式，查阅 `../adr/0002-qt512-redlines-brand-neutrality-and-layered-dag.md` 和 `15_testing_and_benchmarks.md` 定位替代写法。
 
-## 全书 19 章导航总表
+## 全书 18 章导航总表
 
 | 编号 | 章节文件 | 所属层级 | 核心内容概要 |
 | :---: | :--- | :---: | :--- |
-| 00 | [00_index.md](00_index.md) | 总览 | 导读、阅读路线图与全书 19 章索引 |
+| 00 | [00_index.md](00_index.md) | 总览 | 导读、阅读路线图与全书 18 章索引 |
 | 01 | [01_overview_and_domain.md](01_overview_and_domain.md) | 总览 | 项目定位、正交布线/排版/SLD 领域入门、L0–L5 DAG 与架构演进史 |
 | 02 | [02_build_run_debug.md](02_build_run_debug.md) | 工程 | CMake + Ninja + Qt 5.12.11 构建、`ctest`/压测/红线检查、调试断点与最小复现 |
 | 03 | [03_end_to_end_drag_journey.md](03_end_to_end_drag_journey.md) | 全链路 | 主线贯穿：3 块 2 线场景下拖动 1 个模块从鼠标事件到 6 层重绘的完整旅程 |
@@ -82,14 +82,13 @@ flowchart LR
 | 08 | [08_layered_auto_arrange.md](08_layered_auto_arrange.md) | L0 | Auto Arrange V3 控制流分层排版：破环、分层、去交叉、BK 对齐与走廊分轨 |
 | 09 | [09_electrical_and_hybrid_layout.md](09_electrical_and_hybrid_layout.md) | L0 | 电气无向图 Track A/B 排版、HVW-RSMT 平面化与混合域闭环协同 |
 | 10 | [10_busbar_sld_layout.md](10_busbar_sld_layout.md) | L0 | 电力母线单线图（SLD）Mode 1/2/3、母线伸缩与动态滑动引脚 |
-| 11 | [11_canvas_core.md](11_canvas_core.md) | L1 | `canvas_core` 领域模型、47 类元件注册表、Undo 命令栈、吸附引擎与序列化 |
-| 12 | [12_canvas_render.md](12_canvas_render.md) | L2 | `canvas_render` 六层 `RenderPipeline`、相机变换、Tunnel 交叉渐隐与矢量符号绘制 |
-| 13 | [13_canvas_interaction.md](13_canvas_interaction.md) | L2 | `canvas_interaction` 无头 12 工具状态机、`IInteractionHost` 与快捷键注册表 |
+| 11 | [11_canvas_core.md](11_canvas_core.md) | L1 | `canvas_core` 领域模型、47 类元件注册表、快捷键注册表、表达式求值与序列化 |
+| 12 | [12_canvas_render.md](12_canvas_render.md) | L2 | `canvas_render` 渲染管线框架、相机变换、单源视觉公式、Tunnel 交叉与矢量符号 |
 | 14 | [14_canvas_widgets_and_app.md](14_canvas_widgets_and_app.md) | L3–L4 | `canvas_widgets` 桌面工作台控件、鼠标状态机、浮层检查器与 `canvas_app` 主入口 |
-| 15 | [15_testing_and_benchmarks.md](15_testing_and_benchmarks.md) | 测试 | L0–L3 测试金字塔、`CanvasTestDriver`/`CanvasTestPeer`、离屏黄金图与万级压测 |
+| 15 | [15_testing_and_benchmarks.md](15_testing_and_benchmarks.md) | 测试 | L0–L3 测试金字塔、`CanvasTestPeer`、离屏像素黄金测试与万级压测 |
 | 16 | [16_how_to_change_things.md](16_how_to_change_things.md) | 实战 | 6 大高频改动配方：新增内建块、调优布线代价、新增交互/快捷键、渲染通道、热配置与预设 |
 | 17 | [17_glossary.md](17_glossary.md) | 参考 | 43 条领域核心术语中英对照表、对应代码符号与首次出现章节 |
-| 18 | [18_file_index.md](18_file_index.md) | 索引 | 全仓 178 个 C/C++ 源文件与头文件完整索引（零遗漏映射到各章节） |
+| 18 | [18_file_index.md](18_file_index.md) | 索引 | 全仓 153 个 C/C++ 源文件与头文件完整索引（零遗漏映射到各章节） |
 
 ## 本章小结
 

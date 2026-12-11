@@ -5,7 +5,7 @@
 读完这一章，你会彻底搞明白这个仓库的测试体系是如何与 L0–L3 分层架构严丝合缝地咬合在一起的：
 
 - **5 层测试金字塔与 142 个 CTest 用例**：为什么我们把测试拆成纯 C++17 引擎（L0）、无头领域内核（L1）、无 QWidget 像素渲染与交互状态机（L2）、离屏 Qt 商业工作台（L3）以及静态红线门禁（`repo.redlines`）五层？
-- **26 个测试与拓扑生成源码文件的职责**：从 `tests/test_assert.h` / `tests/test_constants.h` 到 `CanvasTestDriver` 与 `CanvasTestPeer` 的“零测试钩子泄漏”设计。
+- **24 个测试与拓扑生成源码文件的职责**：从 `tests/test_assert.h` / `tests/test_constants.h` 到 `CanvasTestPeer` 的“零测试钩子泄漏”设计。
 - **如何优雅地新增一个测试**：无论你改的是布线算法、排版器、渲染管线还是 UI 交互，都能立刻找到最合适的落脚点。
 - **如何看懂 `bench_large_scale` 与 `tests/run_benchmark.py`**：逐项拆解 `D_cold`、`D_drag`、`A`、`B20`、`B50`、`C`、`async_full` 与 `provincial_grid` 指标，以及如何判断一次改动有没有触发性能回退。
 
@@ -19,26 +19,23 @@
 flowchart TB
     L4["静态门禁层: repo.redlines (scripts/check_repo_redlines.py) - Qt 5.12.11 API / 品牌中性化 / DAG / 零测试钩子"]
     L3["L3 工作台离屏回归: test_canvas_ui (普通 + HiDPI) & bench_canvas_smoke - 依赖 canvas_widgets + CanvasTestPeer"]
-    L2I["L2 无头交互状态机: test_canvas_interaction - 依赖 canvas_interaction + CanvasTestDriver (零 QWidget)"]
     L2V["L2 无头像素黄金测试: test_visual_golden - 依赖 canvas_render (QImage 像素级校验, 零 QWidget)"]
     L1["L1 无头领域内核: test_canvas_core - 依赖 canvas_core (纯 Qt5::Core, 零 GUI)"]
     L0["L0 纯 C++17 引擎: test_unit (136 项分域单测) & bench_large_scale - 仅依赖 local_router (零 Qt, 毫秒级运行)"]
 
     L4 --> L3
-    L3 --> L2I
     L3 --> L2V
-    L2I --> L1
     L2V --> L1
     L1 --> L0
 ```
 
-> 注：在根目录 `CMakeLists.txt` 中，`ctest` 共注册了 **142 个** 测试项：`136` 个 `local.*` + `canvas.core` + `canvas.visual_golden` + `canvas.interaction` + `qt.ui_interactions` + `qt.ui_interactions_hidpi` + `repo.redlines`。所有依赖 Qt 图形平台的 L2/L3 测试均在 `CMakeLists.txt` 中自动注入了环境变量 `QT_QPA_PLATFORM=offscreen`，无需真实显示器即可在 CI 或无头终端下稳定运行。
+> 注：在根目录 `CMakeLists.txt` 中，`ctest` 共注册了 **141 个** 测试项：`136` 个 `local.*` + `canvas.core` + `canvas.visual_golden` + `qt.ui_interactions` + `qt.ui_interactions_hidpi` + `repo.redlines`。所有依赖 Qt 图形平台的 L2/L3 测试均在 `CMakeLists.txt` 中自动注入了环境变量 `QT_QPA_PLATFORM=offscreen`，无需真实显示器即可在 CI 或无头终端下稳定运行。
 
 ---
 
-## 15.2 本章涵盖的 26 个 C/C++ 文件全景
+## 15.2 本章涵盖的 24 个 C/C++ 文件全景
 
-为了方便你随时对照定位，下表汇总了本章涉及的全部 26 个 C/C++ 文件（以及配套基准脚本 `tests/run_benchmark.py`）：
+为了方便你随时对照定位，下表汇总了本章涉及的全部 24 个 C/C++ 文件（以及配套基准脚本 `tests/run_benchmark.py`）：
 
 | 层级 | 文件路径 | 核心职责与关键符号 |
 | :--- | :--- | :--- |
@@ -54,10 +51,8 @@ flowchart TB
 | L0 电气混合域 | `tests/local_router_electrical_test.cc` | 35 项电气/混合域测试：等势网并查集、HVW-RSMT、Track A 梯形/Track B 收缩展开与 5k Pivot Stress、8 态朝向、RTL 闭环/开环贴靠与三相保序线束 |
 | L0 母线 SLD 域 | `tests/local_router_busbar_test.cc` | 14 项 Track C 电网单线图测试：IEEE 9-Bus、32 间隔 3/2 接线、双母线+母联、3k/5k 省网 Mode 3 性能与 Dig-CoLa 通用拓扑 |
 | L0 性能基准 | `tests/bench_large_scale.cc` | `bench_large_scale` 可执行程序：测量 1k–10k 路由基准（`D_cold`、`D_drag`、`A`、`B20`、`B50`、`C`、`async`）与 `provincial_grid` 3k/5k 省网排版基准 |
-| L1 领域单测 | `tests/core/canvas_core_test.cc` | `test_canvas_core`：无 GUI 验证 `ClampBlockDimensions()`、`ConfigService` 热重载、`BlockRegistry`、`CanvasModel`、`SelectionModel`、`SpatialSceneIndex`、`SnapEngine`、`CommandStack`、`CanvasDocument`、`DefaultSymbolEvaluator` 与 `ModelSerializer` |
-| L2 像素黄金 | `tests/visual/visual_golden_test.cc` | `test_visual_golden`：纯 `Qt5::Gui` 离屏 `RenderPipeline::RenderToImage()` 像素级校验（Tunnel 透明断口、LOD 阴影、缩放边框/线宽淡化、箭头蓝晕、矢量符号与非整数缩放对齐） |
-| L2 交互宿 | `tests/interaction/canvas_test_driver.h`、`tests/interaction/canvas_test_driver.cc` | 无头 `IInteractionHost` 测试宿 `CanvasTestDriver`，仅编入 `test_canvas_interaction`；支持程序化注入 `MousePress`/`Drag`/`Wheel`/`KeyPress`/`StepTime` 与 `RenderImage()` |
-| L2 交互单测 | `tests/interaction/canvas_interaction_test.cc` | `test_canvas_interaction`：端到端验证 12 个内建 `IInteractionTool`（移动吸附、5×5 缩放、框选策略、Space 多义手势、Inline Editing Guard、拉线、格式刷与框选缩放） |
+| L1 领域单测 | `tests/core/canvas_core_test.cc` | `test_canvas_core`：无 GUI 验证 `ClampBlockDimensions()`、`ConfigService` 热重载、`BlockRegistry`、`CanvasModel`、`SpatialSceneIndex`、`ShortcutRegistry`、`DefaultSymbolEvaluator` 与 `ModelSerializer` |
+| L2 像素黄金 | `tests/visual/visual_golden_test.cc` | `test_visual_golden`：纯 `Qt5::Gui` 离屏像素与数学单测（Tunnel 透明断口数学、缩放边框/线宽淡化、箭头蓝晕、单源像素对齐外框、矢量符号与 `ViewportCamera` 变换） |
 | L3 友元驱动 | `tests/ui/canvas_test_peer.h`、`tests/ui/canvas_test_peer.cc` | 测试专用友元类 `CanvasTestPeer`，集中承载全部 `StepSmoke*` / `*ForTest` 驱动方法，使生产头文件 `canvas_widget.h` / `main_window.h` 保持零测试钩子 |
 | L3 UI 公共头 | `tests/ui/ui_test_common.h` | 定义 `ui_tests::UiTestContext`、`ui_tests::require()` 及 4 个 UI 测试分组函数声明 |
 | L3 UI 入口 | `tests/ui/ui_test_runner.cc` | `test_canvas_ui` 的 `main()`，解析 `--hidpi=on|off`、`--smoke-out`、`--capture-ui`，按序调度 4 组 UI 回归 |
@@ -97,7 +92,6 @@ flowchart TB
 
 - **`test_canvas_core`（`tests/core/canvas_core_test.cc`）**：仅链接 `canvas_core`（`Qt5::Core`）。它能覆盖诸如“Windows 下 `QSaveFile` 原子替换是否会导致 `QFileSystemWatcher` 丢失监听”这类棘手问题——因为 `ConfigService` 监听的是目录而非单个文件，测试直接用临时目录写入 JSON 并等待 `ConfigService` 的防抖信号来验证。
 - **`test_visual_golden`（`tests/visual/visual_golden_test.cc`）**：仅链接 `canvas_render`（`Qt5::Gui`）。它构造 `RenderSceneSnapshot`，直接调用 `RenderPipeline::RenderToImage()` 输出 `QImage`，再用 `SameRgb()` 对特定坐标像素采样校验。比如：Tunnel 交叉缺口处是否真的露出了底层 `Area` 的底色（而非偷懒画了一块白色矩形盖住）；`zoom = 1.34x / 1.75x / 2.65x` 非整数缩放下矩形边框是否保持纯黑无灰边。
-- **`test_canvas_interaction`（`tests/interaction/canvas_interaction_test.cc`）与 `CanvasTestDriver`**：`CanvasTestDriver`（`tests/interaction/canvas_test_driver.h` / `tests/interaction/canvas_test_driver.cc`）实现了 `IInteractionHost` 接口，把 12 个内建 `IInteractionTool` 接入一个纯内存无头宿。你可以用 `driver.Drag({140, 130}, {180, 132})` 精确测试 4 级吸附、用 `driver.StepTime(1300)` 精确推进虚拟时钟测试长按 `Space` 250 ms 呼出 Minimap——**零 `QWidget`、零真实系统定时器抖动**。
 
 ### 15.3.3 L3：`CanvasTestPeer` 零测试钩子泄漏设计
 
@@ -149,7 +143,6 @@ flowchart LR
 
 - **L1 领域逻辑**（模型、配置、撤销栈、序列化、求值器）：直接在 `tests/core/canvas_core_test.cc` 的 `main()` 中追加独立 `{ ... }` 作用域块，使用 `Require(...)` 断言。
 - **L2 像素级渲染**（新符号、新交叉/淡化规则、新阴影/LOD）：在 `tests/visual/visual_golden_test.cc` 中构造最小 `RenderSceneSnapshot`，调用 `RenderPipeline::RenderToImage()` 后用像素坐标采样断言。
-- **L2 交互工具状态机**（新工具、快捷键隔离、吸附/框选策略）：在 `tests/interaction/canvas_interaction_test.cc` 中通过 `CanvasTestDriver` 驱动事件并断言状态。
 - **L3 完整工作台回归**（菜单、属性面板、多标签页、预设场景）：根据主题追加到 `tests/ui/ui_test_interactions.cc`、`ui_test_layout_and_power.cc`、`ui_test_batches12.cc` 或 `ui_test_batch3.cc`；如果必须访问 `CanvasWidget`/`MainWindow` 私有状态，**请将辅助方法加到 `tests/ui/canvas_test_peer.h` / `tests/ui/canvas_test_peer.cc`**，严禁往生产头文件里塞 `*ForTest` 方法。
 
 ---
@@ -208,8 +201,8 @@ python3 tests/run_benchmark.py \
 
 ## 本章小结
 
-1. 仓库的测试体系与 L0–L3 分层架构严格对齐，由 `test_unit`（136 项）、`test_canvas_core`、`test_visual_golden`、`test_canvas_interaction`、`test_canvas_ui`（普通 + HiDPI）及 `repo.redlines` 构成 142 项 CTest 防线。
-2. L2 交互测试使用无头 `CanvasTestDriver` 隔离 `QWidget`；L3 UI 测试使用友元类 `CanvasTestPeer` 隔离生产头文件，配合 `check_repo_redlines.py` 实现“零测试钩子泄漏”。
+1. 仓库的测试体系与 L0–L3 分层架构严格对齐，由 `test_unit`（136 项）、`test_canvas_core`、`test_visual_golden`、`test_canvas_ui`（普通 + HiDPI）及 `repo.redlines` 构成 141 项 CTest 防线。
+2. L3 UI 测试使用友元类 `CanvasTestPeer` 隔离生产头文件，配合 `check_repo_redlines.py` 实现“零测试钩子泄漏”。
 3. `bench_large_scale` 不仅测耗时（`D_cold`/`A`/`B20`/`B50`/`C`/`provincial_grid`），更通过 `unexpected_frames` 强守“零无关线扰动”契约；结合 `tests/run_benchmark.py` 与 `bench_canvas_smoke` 可完成从纯算法到桌面渲染的闭环性能回归。
 
 ---

@@ -3,9 +3,8 @@
 ## 本章你将弄懂什么
 
 - 以一个具体的 **3 模块、2 连线** 场景为例，从鼠标按下、拖动、松手到屏幕重绘，端到端贯通整条调用链。
-- 清楚识别 `canvas_widgets`、`canvas_interaction`、`canvas_core`、`localroute`（同步/异步双轨）与 `canvas_render` 在一次拖拽中各自扮演什么角色。
+- 清楚识别 `canvas_widgets`、`canvas_core`、`localroute`（同步/异步双轨）与 `canvas_render` 在一次拖拽中各自扮演什么角色。
 - 带着具体坐标数字走完一遍：吸附如何修正 `(dx, dy)`、同步/异步路由器如何更新空间网格并算出 Z 字新折线、6 层渲染管线如何把新画面画到屏幕上。
-- 避开一个新人最容易踩的“断点陷阱”：分清桌面端 `CanvasWidget` 的 `DragKind::kMoveBlocks` 与无头模块 `canvas_interaction` 中 `MoveBlocksTool` 的关系。
 
 ## 1. 先搭建我们的具体实验场景（3 块 2 线）
 
@@ -26,12 +25,12 @@
 ```mermaid
 flowchart TD
     Q["Qt 鼠标事件 (mousePress / mouseMove / mouseRelease)"] --> W["L3 canvas_widgets: CanvasWidget 状态机"]
-    W -->|"坐标换算与吸附"| S["ComputeBlockDragSnapping / SnapEngine (L1 canvas_core)"]
+    W -->|"坐标换算与吸附"| S["ComputeBlockDragSnapping (canvas_snapping.cc)"]
     W -->|"RouteMode::kSync"| RS["L0 LocalOrthogonalRouter::MoveBlocksBatch + RerouteConnectors"]
     W -->|"RouteMode::kAsync"| RA["L0 AsyncLocalRouter::Move / Settle / Poll"]
     RS -->|"SolveOne + ChannelNudger"| C["更新 route_cache_ 与空间索引"]
     RA -->|"后台 Worker Run() -> Poll() 取回"| C
-    W -->|"松手 FinishBlockDrag"| U["PushEditPayload 压入 Undo 栈 (CommandStack)"]
+    W -->|"松手 FinishBlockDrag"| U["PushEditPayload 压入 Undo 栈 (canvas_undo.cc)"]
     C --> P["update() -> paintEvent() -> L2 RenderPipeline::RenderFrame()"]
     P --> L6["按序绘制 Layer 0..5 六层画面"]
 ```
@@ -42,7 +41,7 @@ flowchart TD
 sequenceDiagram
     actor User as "用户"
     participant CW as "CanvasWidget (canvas_widgets)"
-    participant Snap as "吸附引擎 (canvas_snapping / SnapEngine)"
+    participant Snap as "吸附计算 (canvas_snapping)"
     participant Router as "L0 路由器 (Sync / Async)"
     participant Pipe as "RenderPipeline (canvas_render)"
 
@@ -89,12 +88,6 @@ sequenceDiagram
    - 把选中块的初始矩形存入 `drag_initial_rects_`：`{2 -> {200, 80, 280, 140}}`。
    - 调用 `CaptureInternalDragRoutes()`：如果框选了多个块，会把块组**内部**连线的旧折线记下来，拖拽时只做刚性平移而不重算（最小扰动原则）；本例只选了 1 个块，内部连线为空，连线 10 和 11 都属于外部边界线。
    - 最后调用 `UpdateViewportPriority()`、`SyncActionBarOverlay()` 和 `update()`，触发一次重绘显示蓝色选中框。
-
-> **重要架构提示：桌面端 `CanvasWidget` 与 `modules/canvas_interaction` 的分工**
-> 你可能会问：我在 `modules/canvas_interaction/src/selection_nav_tools.cc` 里也看到了 `IdleSelectTool` 和 `MoveBlocksTool`，它们和上面这段代码是什么关系？
-> - `modules/canvas_interaction` 是一套**完全不依赖 `QtWidgets` 的无头交互状态机**（通过 `IInteractionHost` 解耦，由 `tests/interaction/canvas_test_driver.cc` 在 `test_canvas_interaction` 中全量验证），其中 `MoveBlocksTool::OnMouseMove()` 直接调用 `canvas::core::SnapEngine::ComputeSnap()`。
-> - 在桌面程序 `canvas_app` 中，`CanvasWidget` 已经集成了 `canvas::interaction::ShortcutRegistry`（`shortcut_registry_`）做快捷键与内联编辑态隔离，但指针拖拽主循环目前仍运行在 `CanvasWidget` 自身的 `DragKind::kMoveBlocks` 状态机中（`canvas_mouse_*.cc` + `canvas_snapping.cc`）。
-> - 因此，**调试桌面 `canvas_app` 拖拽时，断点请打在 `CanvasWidget::mouseMoveEvent()`；调试无头交互回归测试时，断点请打在 `MoveBlocksTool::OnMouseMove()`**。
 
 ## 4. 第二拍：鼠标拖动（Move）——吸附、坐标更新与同步/异步双轨路由
 
@@ -175,7 +168,7 @@ sequenceDiagram
 
 | 层级 | Pass 名称（宿主装配） | 坐标系 | 本例中具体画了什么 |
 | :---: | :--- | :---: | :--- |
-| **Layer 0** | `GridBackgroundPass` | 屏幕/世界 | 浅色画布底色与缩放自适应背景点阵/网格 |
+| **Layer 0** | `GridBackground`（`RenderPipeline` 默认背景 Pass） | 屏幕/世界 | 浅色画布底色与缩放自适应背景点阵/网格 |
 | **Layer 1** | `CanvasAreaPass` (`DrawLayer1Areas`) | 世界坐标 | Area 分区框（若画布锁定则叠加半透明灰罩） |
 | **Layer 2** | `CanvasSignalPass` (`DrawLayer2Signals`) | 世界坐标 | 刚刚算出的两条 Z 字折线（连线 10 和 11）、终点实心箭头、Tunnel 交叉间隙与同源焊点 |
 | **Layer 3** | `CanvasBlockPass` (`DrawLayer3BlocksAndAnnotations`) | 世界坐标 | 模块 1、新位置的模块 2（带蓝色选中外框与 8 个手柄）和模块 3 的本体与矢量符号 |
@@ -188,7 +181,7 @@ sequenceDiagram
 
 - **四拍节奏**：Press（命中+快照）→ Move（吸附+局部增量路由+刷新缓存）→ Release（`settled=true` 收口+Undo 入栈）→ Paint（`RenderSceneSnapshot` 驱动 6 层 `RenderPipeline`）。
 - **两大性能秘密**：一是只重算 `BoundaryDragConnectors()` 边界线（框选内部线靠 `RestoreInternalDragRoutes()` 刚性平移，无关线绝对静止）；二是实时拖拽帧（`settled=false`）保持轻量，把重型分轨绕行留到松手收口，大场景更通过 `AsyncLocalRouter` 将计算彻底剥离出 UI 主线程。
-- **调试不迷路**：桌面程序 `canvas_app` 的拖拽断点打在 `CanvasWidget::mouseMoveEvent()`，无头单测 `test_canvas_interaction` 的拖拽断点打在 `MoveBlocksTool::OnMouseMove()`。
+- **调试不迷路**：桌面程序 `canvas_app` 的拖拽断点直接打在 `CanvasWidget::mouseMoveEvent()`（`modules/canvas_widgets/canvas_mouse_move.cc`），键盘快捷键路由则统一经 L1 `canvas::core::ShortcutRegistry` 分发至 `canvas_keyboard.cc`。
 
 ## 动手验证
 

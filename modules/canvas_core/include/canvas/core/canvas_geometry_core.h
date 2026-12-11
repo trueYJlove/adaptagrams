@@ -482,16 +482,6 @@ inline std::vector<SignalDimensionAnchor> ComputeSignalDimensionAnchors(
   return anchors;
 }
 
-inline std::vector<localroute::Point> ComputeSignalDimensionLabelPoints(
-    const std::vector<localroute::Point>& points, double inv_zoom) {
-  std::vector<localroute::Point> pts;
-  for (const SignalDimensionAnchor& a :
-       ComputeSignalDimensionAnchors(points, inv_zoom)) {
-    pts.push_back(a.point);
-  }
-  return pts;
-}
-
 }  // namespace canvas::core
 
 #endif  // LOCALROUTE_CANVAS_CORE_CANVAS_GEOMETRY_CORE_H_

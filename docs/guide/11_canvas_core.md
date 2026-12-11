@@ -6,9 +6,9 @@
 
 读完本章，你将彻底掌握：
 1. **领域模型与物理等势网**：`CanvasModel`、`BlockKind`、`PhysicalDomain` 如何承载控制流与多物理域语义，以及 `BuildConnectionNetIds()` 如何用并查集区分有向控制网与无向物理等势网。
-2. **多页层级与统一元件目录**：`CanvasDocument` 如何管理多页隔离会话与导航历史，`BlockRegistry` 如何统一注册 47 类内建语义块与 8 类块面直显数值块。
+2. **统一元件目录**：`BlockRegistry` 如何统一注册 47 类内建语义块与 8 类块面直显数值块。
 3. **几何基元与端口随转**：`canvas_geometry_core.h` 中的引脚 ID 基址与溢出编码规则，以及 `TransformBlockPins()` 在 `kDefault` 与 `kPhysical` 两种旋转策略下的本质差异。
-4. **核心引擎集群**：`CommandStack`/`ScopedTransaction` 事务栈、`SelectionModel` 混合选区与参考对象、`SnapEngine` 四级滞后吸附、`SpatialSceneIndex` 安全封装、`DefaultSymbolEvaluator` 表达式求值、`ModelSerializer` 版本迁移与 Windows 原子存盘、`ConfigService` 目录级防抖热重载。
+4. **无头核心服务**：`ShortcutRegistry` 快捷键表与行内编辑守卫、`SpatialSceneIndex` 安全封装、`DefaultSymbolEvaluator` 表达式求值、`ModelSerializer` 版本迁移与 Windows 原子存盘、`ConfigService` 目录级防抖热重载。
 
 ---
 
@@ -16,7 +16,7 @@
 
 初学者做 Qt 图形编辑器时，最容易把业务状态（块名、物理域、选区、撤销栈、JSON 读写）全部塞进一个庞大的 `QWidget` 子类里。结果很快就会遇到三个工程灾难：
 - **无法无头单测**：测一次“删除块并撤销”或“四级吸附容差”必须启动 `QApplication` 和图形环境，CI 既慢又脆；
-- **渲染与逻辑互锁**：离屏黄金测试（`test_visual_golden`）和交互状态机测试（`test_canvas_interaction`）无法独立复用模型和选区；
+- **渲染与逻辑互锁**：离屏黄金测试（`test_visual_golden`）与 L2 符号绘制器无法独立复用模型、配置与几何公式；
 - **配置与序列化散落**：像素容差、颜色常量写死在 `.cc` 各处，改一个默认色值要翻十几个文件。
 
 因此，`modules/canvas_core/` 把“**画布上有什么、能怎么改、怎么存、怎么吸**”彻底抽离到 L1：
@@ -24,10 +24,8 @@
 ```mermaid
 graph TD
   L0["L0: local_router (纯 C++17 几何与布线)"] --> L1["L1: canvas_core (C++17 + Qt5::Core)"]
-  L1 --> L2["L2: canvas_render (纯 Qt5::Gui 六层渲染)"]
-  L1 --> L2I["L2: canvas_interaction (无 QWidget 工具状态机)"]
+  L1 --> L2["L2: canvas_render (纯 Qt5::Gui 渲染管线与符号)"]
   L2 --> L3["L3: canvas_widgets (Qt5::Widgets 工作台视图)"]
-  L2I --> L3
   L3 --> L4["L4: canvas_app (桌面可执行入口)"]
 ```
 
@@ -35,27 +33,25 @@ graph TD
 
 ---
 
-## 二、实战推演：一次“旋转物理模块 + 拖动吸附 + 原子存盘”在 L1 的完整流转
+## 二、实战推演：一次“旋转物理模块 + 快捷键解析 + 原子存盘”在 L1 的完整流转
 
 假设用户在画布上选中了一个直流电气元件（`PhysicalDomain::kElectrical`），执行了三步操作：
 1. **顺时针旋转 90°**：上层调用 `TransformBlockPins(pins, true, false, PortRotationMode::kPhysical)`。因为是物理域守恒端口，不能像控制流块那样按引脚 ID 重新排序（否则正负极会互换！），函数只做刚性坐标变换 $(x, y) \mapsto (1 - y, x)$ 并同步旋转 `dirs` 掩码，保持物理端子的相对拓扑顺序不变。
-2. **向右拖动模块并靠近邻块**：每帧调用 `SnapEngine::ComputeSnap()`。引擎先将像素容差换算到世界坐标（随 `zoom` 自适应），按 **`kPort > kCenter > kEdge > kGrid`** 优先级打分；一旦某轴锁定（`SnapState::x_lock`），就附带 `snap_hysteresis_px` 迟滞窗口，避免鼠标在临界像素附近抖动跳变。
+2. **行内编辑时按下 `F` 或 `Esc`**：键盘事件先经 `ShortcutRegistry::Resolve(key, mods, /*inline_editing_active=*/true)` 过滤。单字母热键 `F`（Fit）因 `block_during_inline_edit = true` 被自动屏蔽，避免打断参数输入；唯独 `Esc` 显式放行，用于退出编辑态。
 3. **保存工程文件**：`ModelSerializer::SaveToFile()` 将 `SerializedProject` 序列化为带 `schema_version = 1` 的 JSON，并采用 `QSaveFile` 原子写入（在 Windows 上配合最多 5 次重试以对抗杀软或索引器短暂占锁），确保断电或冲突时不会写坏原有 `.json` 工程文件。
 
 ---
 
-## 三、全量文件漫游（23 个文件逐一拆解）
+## 三、全量文件漫游（17 个文件逐一拆解）
 
-为了避免清单式堆砌，我们按 **5 大职责子域** 将 `modules/canvas_core/` 的全部 23 个文件串联起来。
+为了避免清单式堆砌，我们按 **5 大职责子域** 将 `modules/canvas_core/` 的全部 17 个文件串联起来。
 
-### 子域 A：领域模型、多页文档与元件目录（6 文件）
+### 子域 A：领域模型与统一元件目录（4 文件）
 
 | 文件路径 | 核心职责与关键符号 |
 | :--- | :--- |
 | `modules/canvas_core/include/canvas/core/canvas_model.h` | 定义核心枚举 `BlockShape`、`BlockKind`、`PortLabelMode`、`NamePlacement`、`SignalType`、`PhysicalDomain`、`BreakpointState`、`PortValueState`、`CanvasAnnotationKind`，核心状态结构体 `CanvasBlockState`、`CanvasSignalState`、`CanvasDanglingSignal`、`HealingPair`、`AnnotationConnector`、`CanvasAnnotation`、`Viewmark`、`TraceState`、`HierarchyPage`，以及容器类 `CanvasModel` 与自由函数 `IsInlineValueBlockKind()`、`IsSemanticShowNameShape()`、`ResolveEffectiveNamePlacement()`、`ShouldOffsetBelowLabelFromDownPin()`、`IsBusbarVisual()`、`IsDirectBusbarToBusbarConnection()`、`ResolveEffectiveSignalLabelOffset()`、`ShouldRenderContentPreview()`、`ExpandTeXSymbols()`、`BuildConnectionNetIds()`。 |
 | `modules/canvas_core/src/canvas_model.cc` | 实现 `CanvasModel::EnsureBlock()`、`EnsureSignal()`、`FindBlock()`、`FindSignal()`、`RemoveBlock()`、`RemoveSignal()`、`UniqueCopyName()`、`BlockShouldShowName()`、`AddDanglingSignal()`、`RemoveDanglingSignal()`、`ClearHealingPrompts()`、`Clear()`，以及 `ShouldRenderContentPreview()` 的 7 条抑制规则、`ExpandTeXSymbols()`（23 组希腊字母/数学符号替换）、`PortValueStateDisplayText()`/`PortValueStateIsMuted()` 与 `BuildConnectionNetIds()`。 |
-| `modules/canvas_core/include/canvas/core/canvas_document.h` | 定义多页隔离会话 `PageSession`（每页独立持有路由块/线/模型/选区/视口状态）与文档管理器 `CanvasDocument`（`ActivePage()`、`EnsureSubPage()`、`FindPage()`、`RemovePage()`、`NavigateToPage()`、`NavigateBack()`、`NavigateForward()`、`BreadcrumbTrail()`、`PruneMissingHistoryEntries()`）。 |
-| `modules/canvas_core/src/canvas_document.cc` | 实现多页文档的会话创建、父子层级面包屑溯源（防止循环父引用）、前进/后退历史栈维护（新跳转截断 forward 历史）及删除页面后的历史清理。 |
 | `modules/canvas_core/include/canvas/core/block_registry.h` | 定义元数据描述符 `BlockDescriptor`（含 `type_id`、分类路径、默认宽高、端口计数、混合物理/信号引脚表 `default_physical_signal_pin_ids`、`key_parameter_name`、`overflow_placeholder` 等）与单例目录 `BlockRegistry`（`Default()`、`RegisterBuiltinBlocks()`、`RegisterDescriptor()`、`FindByTypeId()`、`FindBestMatch()`、`Search()`、`All()`）。 |
 | `modules/canvas_core/src/block_registry.cc` | 注册 47 类内建语义块（覆盖控制流、Sources 激励源、Electrical 电气图元与 Electrical / Power Grid 单线图元件），并实现大小写不敏感前缀/子串加权排序检索 `BlockRegistry::Search()`（借助内部 `ToLowerAscii()`、`ContainsAscii()`、`RankedMatch`）。 |
 
@@ -76,33 +72,19 @@ graph TD
 
 | 文件路径 | 核心职责与关键符号 |
 | :--- | :--- |
-| `modules/canvas_core/include/canvas/core/canvas_geometry_core.h` | 纯头文件（header-only）几何库：像素半格对齐 `CrispCoord()`；引脚定位 `PinPos()`、`PinPosInRect()`；方向分类 `ClassifyPinSide()`、`PinOutwardNormal()`、`IsInputPinSide()`；引脚 ID 基址常量 `kLeftPinIdBase = 100`、`kRightPinIdBase = 200`、`kTopPinIdBase = 300`、`kBottomPinIdBase = 400`、`kStandardPinIdCapacity = 100`、`kOverflowPinIdBase = 10000`、`kOverflowPinSideStride = 1000` 及生成器 `BuildPinsForCounts()`；折线工具 `PointsBounds()`、`PointToSegmentDistSq()`、`ProjectPointToSegment()`、`SegmentIntersectsRect()`、`SimplifyPolyline()`、`ComputeCommonPrefixLength()`、`SplitPolylineAtArcLength()`；端口随转 `PortRotationMode` 与 `TransformBlockPins()`；信号维度锚点 `SignalDimensionAnchor`、`ComputeSignalDimensionAnchors()`、`ComputeSignalDimensionLabelPoints()`。 |
+| `modules/canvas_core/include/canvas/core/canvas_geometry_core.h` | 纯头文件（header-only）几何库：像素半格对齐 `CrispCoord()`；引脚定位 `PinPos()`、`PinPosInRect()`；方向分类 `ClassifyPinSide()`、`PinOutwardNormal()`、`IsInputPinSide()`；引脚 ID 基址常量 `kLeftPinIdBase = 100`、`kRightPinIdBase = 200`、`kTopPinIdBase = 300`、`kBottomPinIdBase = 400`、`kStandardPinIdCapacity = 100`、`kOverflowPinIdBase = 10000`、`kOverflowPinSideStride = 1000` 及生成器 `BuildPinsForCounts()`；折线工具 `PointsBounds()`、`PointToSegmentDistSq()`、`ProjectPointToSegment()`、`SegmentIntersectsRect()`、`SimplifyPolyline()`、`ComputeCommonPrefixLength()`、`SplitPolylineAtArcLength()`；端口随转 `PortRotationMode` 与 `TransformBlockPins()`；信号维度锚点 `SignalDimensionAnchor`、`ComputeSignalDimensionAnchors()`。 |
 | `modules/canvas_core/include/canvas/core/spatial_scene_index.h` | 声明 `SpatialSceneIndex`，封装 L0 的 `localroute::SpatialGrid<localroute::Id>`，提供 `Clear()`、`Reserve()`、`Upsert()`、`Remove()`、`Contains()`、`Query()`。 |
 | `modules/canvas_core/src/spatial_scene_index.cc` | 实现 `SpatialSceneIndex`：每次 `Upsert()` 先检查 `active_ids_` 集合，若 ID 已存在则先 `grid_.Remove(id)` 再 `grid_.Insert(id, NormalizeRect(bounds), true)`，彻底杜绝重复插入和旧格残影。 |
 
 **为什么 `BuildPinsForCounts()` 要设计两套引脚 ID 编码？**
 常规块每条边引脚数远小于 100，按边分配 `100..199`（左）、`200..299`（右）、`300..399`（上）、`400..499`（下），光看 `pin.id` 就能直观判断端口初始方位；但大型电网母线或高扇出 Bus 块单边可能超过 100 个引脚，若继续线性递增会撞进下一条边的号段！因此 `i >= kStandardPinIdCapacity (100)` 时自动切入溢出段 `kOverflowPinIdBase (10000) + side_idx * kOverflowPinSideStride (1000) + i`，保证永不碰撞。
 
-### 子域 C：命令事务、混合选区与对齐吸附（6 文件）
+### 子域 C：无头快捷键注册表与行内编辑守卫（2 文件）
 
 | 文件路径 | 核心职责与关键符号 |
 | :--- | :--- |
-| `modules/canvas_core/include/canvas/core/command_engine.h` | 定义纯 C++17 命令抽象 `ICanvasCommand`（`Undo()`、`Redo()`、`Label()`、`MergeId()`、`TryMergeWith()`）、便捷闭包命令 `LambdaCommand`、栈管理器 `CommandStack`（默认上限 101 步，支持 `BeginMacro()`/`EndMacro()`/`CancelMacro()` 与 `MarkClean()`/`IsClean()`）以及 RAII 事务守卫 `ScopedTransaction`（`Commit()`、`Rollback()`）。 |
-| `modules/canvas_core/src/command_engine.cc` | 实现内部复合命令 `MacroCommand`、`CommandStack` 推栈合并（连续相同 `MergeId()` 如键盘微调自动合并为单步 Undo）、超上限淘汰 `EnforceUndoLimit()` 及 `ScopedTransaction` 生命周期。 |
-| `modules/canvas_core/include/canvas/core/selection_model.h` | 定义多选参考基准类型 `ReferenceSelectionKind`（`kNone`/`kBlock`/`kConn`）与混合选区类 `SelectionModel`（统一管理块、信号线、悬空线、Area、注释五类集合，维护参考基准对象与键盘焦点块 `SetFocusedBlock()`，并提供 `SetMixedSelection()` 与 `PruneRemovedIds()`）。 |
-| `modules/canvas_core/src/selection_model.cc` | 实现单选/切换/批量设置/混合设置五类选区逻辑、参考对象失效自动递补 `EnsureValidReference()`，以及变更回调通知 `NotifyChanged()`。 |
-| `modules/canvas_core/include/canvas/core/snap_engine.h` | 定义四级优先级 `SnapPriority`（`kNone < kGrid < kEdge < kCenter < kPort`）、参考线 `SnapGuideLine`、轴向滞后锁 `SnapAxisLock`、`SnapState`、`SnapResult` 与求解器 `SnapEngine::ComputeSnap()`。 |
-| `modules/canvas_core/src/snap_engine.cc` | 实现缩放自适应容差换算、端口/中心/边缘/网格四级候选评估（`AxisCandidate`、`IsBetterAxisCandidate()`、`FindPin()`）及 X/Y 双轴独立滞后锁存与解锁逻辑。 |
-
-```mermaid
-flowchart LR
-  Input["拖拽位移 (raw_dx, raw_dy) + zoom"] --> Scale["像素容差 / zoom 转世界容差"]
-  Scale --> LockCheck{"轴向 SnapAxisLock 已锁定?"}
-  LockCheck -- "偏移 <= acquire_tol + hysteresis" --> KeepLock["保持原吸附锁 (防抖)"]
-  LockCheck -- "超出滞后阈值或未锁定" --> Eval["扫描候选集按优先级打分"]
-  Eval --> Tier["kPort(4) > kCenter(3) > kEdge(2) > kGrid(1)"]
-  Tier --> Out["输出修正位移 (dx, dy) + SnapGuideLine 列表"]
-```
+| `modules/canvas_core/include/canvas/core/shortcut_registry.h` | 定义修饰键位掩码 `KeyMod`（`kModNone`/`kModShift`/`kModControl`/`kModAlt`）、快捷键绑定 `ShortcutBinding`（`action_id`、`key`、`modifiers`、`block_during_inline_edit`）与注册表 `ShortcutRegistry`（`RegisterDefaults()`、`Register()`、`Resolve()`、`bindings()`）。 |
+| `modules/canvas_core/src/shortcut_registry.cc` | 注册 19 组默认快捷键（含 `M` 切模态、`Space` 导航、`F` Fit、`R` 100% 缩放、`Delete`/`Backspace`、`Ctrl+Z/Y`、`Ctrl+G`、`Ctrl+D`、`Ctrl+.`、`F1`/`?`、`Ctrl+[/]`、`Ctrl+U`、`Ctrl+Space`/`Ctrl+Home`，以及唯一 `block_during_inline_edit = false` 的 `Esc`），供 `CanvasWidget` 与单元测试无 GUI 共享。 |
 
 ### 子域 D：外置热配置与主题常量（4 文件）
 
@@ -129,28 +111,25 @@ flowchart LR
 
 ## 四、常见踩坑与排错指南
 
-1. **误以为 `ScopedTransaction` 析构时会自动回滚**
-   - 陷阱：很多开发者习惯数据库事务的“不 Commit 就 Rollback”，但在 `modules/canvas_core/src/command_engine.cc` 中，`ScopedTransaction::~ScopedTransaction()` 在 `active_ == true` 时调用的是 **`Commit()`**（即 `stack_.EndMacro()`）！
-   - 正确做法：如果中途出错或用户按 `Esc` 取消，必须**显式调用 `tx.Rollback()`**，否则半成品命令会被提交进撤销栈。
-2. **在 `modules/canvas_core/` 中随手 `#include <QColor>` 或 `#include <QPointF>`**
+1. **在 `modules/canvas_core/` 中随手 `#include <QColor>` 或 `#include <QPointF>`**
    - 陷阱：`QColor` 属于 `Qt5::Gui`，一旦引入就会立刻触发 `scripts/check_repo_redlines.py` 的 L1 DAG 红线报错。
    - 正确做法：颜色在 L1 统一用 `std::uint32_t`（`0xAARRGGBB` 格式，配套 `ConfigService::FormatColorHex()`/`ParseColorHex()`），坐标统一用 `localroute::Point` / `localroute::Rect`。
-3. **直接修改 `SpatialGrid` 而绕过 `SpatialSceneIndex::Upsert()`**
+2. **直接修改 `SpatialGrid` 而绕过 `SpatialSceneIndex::Upsert()`**
    - 陷阱：重复对同一个 ID 调用底层 `Insert()` 而不先 `Remove()`，会导致旧坐标格子里残留“幽灵 ID”，进而引发幽灵命中或框选漏选。始终通过 `SpatialSceneIndex::Upsert()` 和 `Remove()` 维护场景索引。
-4. **物理块旋转误传 `PortRotationMode::kDefault`**
+3. **物理块旋转误传 `PortRotationMode::kDefault`**
    - 陷阱：`PortRotationMode::kDefault` 会在旋转后按 `pin.id` 重新排列同边端口坐标，这对控制块（`In1` 在上、`In2` 在下）是加分项，但对电阻/电容/电源等物理块会破坏端子对应关系。务必对 `PhysicalDomain != kNone` 的块使用 `PortRotationMode::kPhysical`。
 
 ---
 
 ## 本章小结
 
-`modules/canvas_core/` 以纯 C++17 + `Qt5::Core` 构筑了整个画布工作台的单一事实来源（Single Source of Truth）：用 `CanvasModel` + `CanvasDocument` + `BlockRegistry` 统一表达多层级控制与多物理域语义，用 `canvas_geometry_core.h` + `SpatialSceneIndex` + `SnapEngine` 沉淀所有无 GUI 几何计算，用 `CommandStack` + `SelectionModel` + `DefaultSymbolEvaluator` 承载编辑事务与求值，再用 `ConfigService` + `ModelSerializer` 打通热配置与高可靠持久化。正因为 L1 足够纯净，L2 渲染层与 L3 交互层才能彻底无头化测试并保持架构长期清爽。
+`modules/canvas_core/` 以纯 C++17 + `Qt5::Core` 构筑了整个画布工作台的单一事实来源（Single Source of Truth）：用 `CanvasModel` + `BlockRegistry` 统一表达多层级控制与多物理域语义，用 `canvas_geometry_core.h` + `SpatialSceneIndex` 沉淀所有无 GUI 几何计算，用 `ShortcutRegistry` + `DefaultSymbolEvaluator` 承载快捷键守卫与表达式求值，再用 `ConfigService` + `ModelSerializer` 打通热配置与高可靠持久化。正因为 L1 足够纯净，L2 渲染层才能彻底无头化测试并保持架构长期清爽。
 
 ---
 
 ## 动手验证
 
-1. **运行 L1 无头单元测试**（验证序列化容错、4 级吸附、表达式求值、多页导航与混合选区）：
+1. **运行 L1 无头单元测试**（验证序列化容错、快捷键守卫、表达式求值、块目录与配置热重载）：
    ```bash
    ctest --test-dir out-Release -R canvas.core --output-on-failure
    ```

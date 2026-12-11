@@ -45,15 +45,10 @@
 | Tarjan 双连通分量 | Tarjan BCC | `src/busbar_sld_ring_grid.cc` | 识别电网主环骨架与外挂辐射子树，以及变电站双母线平行间隔簇的核心图论算法 | 第 10 章 |
 | 有向约束布局 | Dig-CoLa | `PlaceSupernodesDigColaAndRows()` | 在应力主化迭代中叠加电压等级 Y 轴区间投影，实现 500/220/110 kV 省网分层展开 | 第 10 章 |
 | 统一语义块目录 | Block Registry | `BlockRegistry::Default()` | 全仓唯一的内建语义块元数据真相源，驱动元件库、快速插入与混合端口校验 | 第 11 章 |
-| 四级滞后对齐引擎 | 4-Tier Snap Engine | `SnapEngine` | 按 `Port > Center > Edge > Grid` 优先级与双向滞后锁存计算拖拽对齐辅助线 | 第 11 章 |
-| 增量事务撤销栈 | Scoped Command Stack | `CommandStack` / `ScopedTransaction` | 上限 101 步、支持 `MergeId` 连续微调合并与异常回滚的无头命令引擎 | 第 11 章 |
+| 行内编辑快捷键守卫 | Inline Editing Guard | `ShortcutRegistry::Resolve()` | 当用户正在编辑模块名或参数表达式时自动屏蔽单字母画布热键，防止误触发 | 第 11 章 |
 | 零白底透明渐隐交叉 | Tunnel Crossing | `TunnelCrossingMath` | 两条不同源正交线相交时，下层线在交叉点两端渐隐至 `alpha=0`，透出真实底层背景或 Area 色彩 | 第 12 章 |
 | 跨线跳线弧 | Line Hop | `CrossStyle::kHop` | 两条不同源正交线相交时，在交叉点处绘制半圆拱桥以标识“跨过不连通” | 第 12 章 |
 | 像素级装饰线宽 | Cosmetic Pen | `MakeCosmeticPen()` | 无论画布如何缩放始终保持固定物理像素宽度（如 1px）的 Qt 画笔模式 | 第 12 章 |
-| 离屏内容预览缓存 | Content Preview Cache | `RenderCacheManager` | 按设备像素比（DPR）与模型版本号缓存子系统缩略图的离屏 LRU 位图池 | 第 12 章 |
-| 交互工具状态机 | Interaction Tool FSM | `InteractionController` / `IInteractionTool` | 将选择、拖拽、拉线、框选、缩放、格式刷等 12 种手势解耦为无 QWidget 可测状态机 | 第 13 章 |
-| 行内编辑快捷键守卫 | Inline Editing Guard | `ShortcutRegistry::Resolve()` | 当用户正在编辑模块名或参数表达式时自动屏蔽单字母画布热键，防止误触发 | 第 13 章 |
-| 无头交互测试宿 | Headless Test Driver | `CanvasTestDriver` | 在 `tests/interaction/` 中实现 `IInteractionHost`，零 `QWidget` 驱动完整工具交互测试 | 第 15 章 |
 | 友元测试对等体 | Friend Test Peer | `CanvasTestPeer` | 仅编译进 L3 测试目标的友元类，集中承载全部 UI 探测与模拟钩子，保证生产头文件零泄漏 | 第 15 章 |
 
 ---
@@ -77,9 +72,8 @@
 </details>
 
 <details>
-<summary>3. <code>CanvasTestDriver</code> 和 <code>CanvasTestPeer</code> 分别服务于哪一层测试？</summary>
+<summary>3. 为什么 L3 UI 测试要专门引入 <code>CanvasTestPeer</code> 友元类？</summary>
 
-- `CanvasTestDriver` 服务于 **L2（`test_canvas_interaction`）**，通过实现 `IInteractionHost` 在零 `QWidget` 环境下测试 12 个无头交互工具；
-- `CanvasTestPeer` 服务于 **L3（`test_canvas_ui` 与 `bench_canvas_smoke`）**，通过 `friend` 声明访问 `CanvasWidget` 与 `MainWindow` 私有状态，在不污染生产头文件的前提下驱动真实 Qt 工作台回归测试。
+`CanvasTestPeer` 仅编入 L3 测试目标（`test_canvas_ui` 与 `bench_canvas_smoke`），通过 `friend` 声明访问 `CanvasWidget` 与 `MainWindow` 私有状态，在不污染生产头文件、不向生产二进制泄漏任何 `*ForTest` 钩子的前提下驱动真实 Qt 工作台回归测试。
 
 </details>

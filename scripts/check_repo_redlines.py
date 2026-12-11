@@ -110,11 +110,10 @@ def main() -> int:
           if CORE_FORBIDDEN_INC.search(line):
             violations.append(
                 f"{rel_posix}:{lineno}: L1 canvas_core cannot include QtGui/QtWidgets")
-        elif rel_posix.startswith("modules/canvas_render/") or rel_posix.startswith(
-            "modules/canvas_interaction/"):
+        elif rel_posix.startswith("modules/canvas_render/"):
           if RENDER_FORBIDDEN_INC.search(line):
             violations.append(
-                f"{rel_posix}:{lineno}: L2 module cannot include QtWidgets")
+                f"{rel_posix}:{lineno}: L2 canvas_render cannot include QtWidgets")
 
 
   # Phase-0 DAG redline: production CMake targets must never include tests/.

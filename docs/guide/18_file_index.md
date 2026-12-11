@@ -1,11 +1,11 @@
-# 第 18 章：全仓 177 个源码文件完整索引
+# 第 18 章：全仓 153 个源码文件完整索引
 
 ## 使用指南
 
-本章收录了仓库中**全部 177 个 C/C++ 头文件与源文件**（涵盖 `include/`、`src/`、`modules/`、`apps/`、`tests/`），按架构层级与对应导读章节分组排列。
+本章收录了仓库中**全部 153 个 C/C++ 头文件与源文件**（涵盖 `include/`、`src/`、`modules/`、`apps/`、`tests/`），按架构层级与对应导读章节分组排列。
 
 - 当你在代码评审、Bug 定位或重构中遇到某个陌生文件时，直接按 `Ctrl+F` 搜索文件名，即可 3 秒看清它的**一句话职责**以及**应该翻开哪一章深入阅读**。
-- 本索引与仓库源码保持 100% 完整覆盖（177 / 177，零遗漏）。
+- 本索引与仓库源码保持 100% 完整覆盖（153 / 153，零遗漏）。
 
 ---
 
@@ -96,78 +96,50 @@
 
 ---
 
-## 二、L1 无 GUI 领域与配置内核（`modules/canvas_core/`，23 个文件，对应第 11 章）
+## 二、L1 无 GUI 领域与配置内核（`modules/canvas_core/`，17 个文件，对应第 11 章）
 
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
 | `modules/canvas_core/include/canvas/core/block_registry.h` | [第 11 章](11_canvas_core.md) | 统一语义块目录 `BlockRegistry`、`BlockDescriptor` 与数值直显能力元数据声明 |
-| `modules/canvas_core/include/canvas/core/canvas_document.h` | [第 11 章](11_canvas_core.md) | 多页隔离文档 `CanvasDocument`、`PageSession`、面包屑与层级导航历史声明 |
 | `modules/canvas_core/include/canvas/core/canvas_geometry_core.h` | [第 11 章](11_canvas_core.md) | 纯 C++17 共享正交几何、引脚基址常量与 `PortRotationMode` 端口随转算法 |
 | `modules/canvas_core/include/canvas/core/canvas_model.h` | [第 11 章](11_canvas_core.md) | 领域模型 `CanvasModel`、`BlockKind`、`PhysicalDomain`、14 态 `PortValueState` 与视觉数据结构 |
-| `modules/canvas_core/include/canvas/core/command_engine.h` | [第 11 章](11_canvas_core.md) | 纯 C++17 `ICanvasCommand`、`CommandStack`（101 步上限/合并/宏）与 `ScopedTransaction` 声明 |
 | `modules/canvas_core/include/canvas/core/config_service.h` | [第 11 章](11_canvas_core.md) | 外置 JSON 热配置服务 `ConfigService` 与统一 `QSettings` 工厂声明 |
 | `modules/canvas_core/include/canvas/core/interaction_config.h` | [第 11 章](11_canvas_core.md) | 框选策略、缩放边界、吸附容差、交叉样式、Minimap、悬停延时与 V3 自动排版配置结构 |
 | `modules/canvas_core/include/canvas/core/model_serializer.h` | [第 11 章](11_canvas_core.md) | 版本化（`schema_version=1`）多层级工程 `.json` 序列化器 `ModelSerializer` 与 `SchemaMigrator` |
-| `modules/canvas_core/include/canvas/core/selection_model.h` | [第 11 章](11_canvas_core.md) | 混合选区 `SelectionModel`（块/线/悬空线/Area/注释、参考基准对象与焦点管理）声明 |
-| `modules/canvas_core/include/canvas/core/snap_engine.h` | [第 11 章](11_canvas_core.md) | 四级优先级（`Port > Center > Edge > Grid`）与滞后锁存对齐引擎 `SnapEngine` 声明 |
+| `modules/canvas_core/include/canvas/core/shortcut_registry.h` | [第 11 章](11_canvas_core.md) | 无头快捷键注册表 `ShortcutRegistry`、`KeyMod` 与行内编辑守卫声明 |
 | `modules/canvas_core/include/canvas/core/spatial_scene_index.h` | [第 11 章](11_canvas_core.md) | 安全 AABB 空间索引 `SpatialSceneIndex` 封装声明（防止重复插入与陈旧格残影） |
 | `modules/canvas_core/include/canvas/core/symbol_evaluator.h` | [第 11 章](11_canvas_core.md) | 纯 C++17 `ISymbolEvaluator` 表达式求值契约与 `DefaultSymbolEvaluator` 声明 |
 | `modules/canvas_core/include/canvas/core/theme_config.h` | [第 11 章](11_canvas_core.md) | `ThemeTokens` 出厂常量、`ThemeConfig`、`SampleTimePalette`（13 槽双预设）与 `ClampBlockDimensions` |
 | `modules/canvas_core/src/block_registry.cc` | [第 11 章](11_canvas_core.md) | 47 类内建语义块（含控制、激励源、电气与电力 SLD 元件）注册、混合端口真值与排序搜索实现 |
-| `modules/canvas_core/src/canvas_document.cc` | [第 11 章](11_canvas_core.md) | 多页会话创建、父子层级切换、面包屑生成与导航历史截断实现 |
 | `modules/canvas_core/src/canvas_model.cc` | [第 11 章](11_canvas_core.md) | `CanvasModel`、`BuildConnectionNetIds()`（无向等势网并查集）、7 条预览裁决与 `ExpandTeXSymbols()` |
-| `modules/canvas_core/src/command_engine.cc` | [第 11 章](11_canvas_core.md) | `CommandStack` 上限淘汰、`MergeId` 连续合并与 `ScopedTransaction` 事务提交/回滚实现 |
 | `modules/canvas_core/src/config_service.cc` | [第 11 章](11_canvas_core.md) | 目录级 `QFileSystemWatcher` + 100 ms 防抖热重载、JSON 安全解析校验与 `QSaveFile` 原子写回 |
 | `modules/canvas_core/src/model_serializer.cc` | [第 11 章](11_canvas_core.md) | Windows 原子 `QSaveFile` 5 次重试存盘、加载期 `5×5` 尺寸钳制、畸形 JSON 防御与失效 Viewmark 标灰 |
-| `modules/canvas_core/src/selection_model.cc` | [第 11 章](11_canvas_core.md) | `SelectionModel` 混合选区维护、参考对象自动递补与删除后生命周期裁剪实现 |
-| `modules/canvas_core/src/snap_engine.cc` | [第 11 章](11_canvas_core.md) | 缩放自适应吸附容差计算与双向滞后锁存对齐逻辑实现 |
+| `modules/canvas_core/src/shortcut_registry.cc` | [第 11 章](11_canvas_core.md) | 19 组默认快捷键注册与编辑态按键隔离解析（`Resolve`）实现 |
 | `modules/canvas_core/src/spatial_scene_index.cc` | [第 11 章](11_canvas_core.md) | 基于 `SpatialGrid` 的安全 `Upsert`/`Remove`/`Query`/`Clear` 场景空间索引实现 |
 | `modules/canvas_core/src/symbol_evaluator.cc` | [第 11 章](11_canvas_core.md) | 递归下降算术/乘方、`pi`/`e` 常量与工作区变量表求值实现 |
 
 ---
 
-## 三、L2 无 QWidget 六层渲染引擎（`modules/canvas_render/`，18 个文件，对应第 12 章）
+## 三、L2 无 QWidget 渲染管线与矢量符号引擎（`modules/canvas_render/`，12 个文件，对应第 12 章）
 
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
 | `modules/canvas_render/include/canvas/render/block_symbol_painter.h` | [第 12 章](12_canvas_render.md) | 纯 `Qt5::Gui` 矢量图元绘制 `DrawBlockVectorSymbol()` 与 2x 图标生成器 `RenderBlockDescriptorIconImage()` |
-| `modules/canvas_render/include/canvas/render/render_cache_manager.h` | [第 12 章](12_canvas_render.md) | HiDPI `ContentPreview` 离屏 `QImage` LRU 缓存与单帧暂存缓冲 `RenderFrameScratch` 声明 |
 | `modules/canvas_render/include/canvas/render/render_pass.h` | [第 12 章](12_canvas_render.md) | `IRenderPass` 抽象接口、只读场景快照 `RenderSceneSnapshot` 与 `RenderPipeline` 声明 |
-| `modules/canvas_render/include/canvas/render/render_passes.h` | [第 12 章](12_canvas_render.md) | 6 层内置 `RenderPass`、`CallbackRenderPass`、`FormatBlockFaceParameter()` 与 `ResolveDomainColor()` |
+| `modules/canvas_render/include/canvas/render/render_passes.h` | [第 12 章](12_canvas_render.md) | `CallbackRenderPass`、单源缩放/选框/线宽公式、`FormatBlockFaceParameter()` 与 `ResolveDomainColor()` |
 | `modules/canvas_render/include/canvas/render/tunnel_crossing_math.h` | [第 12 章](12_canvas_render.md) | 精确分段线性 Tunnel 交叉零白底透明间隙数学求解器声明 |
 | `modules/canvas_render/include/canvas/render/viewport_camera.h` | [第 12 章](12_canvas_render.md) | 视口投影相机 `ViewportCamera`（锚点缩放、`FitRect`、`Reset100KeepingCenter` 与世界/屏幕变换） |
 | `modules/canvas_render/src/block_symbol_painter_internal.h` | [第 12 章](12_canvas_render.md) | 矢量符号绘制内部辅助声明（`MakeCosmeticPen`、`DrawCrispFaceText`、`DrawPhysicalComponentSymbol`） |
 | `modules/canvas_render/src/block_symbol_painter.cc` | [第 12 章](12_canvas_render.md) | 控制模块、信号源、母线矢量符号及描述符 2x 预览位图渲染实现 |
 | `modules/canvas_render/src/physical_symbol_painter.cc` | [第 12 章](12_canvas_render.md) | 20 类电气与电力系统物理元件原理图矢量符号绘制实现 |
-| `modules/canvas_render/src/render_cache_manager.cc` | [第 12 章](12_canvas_render.md) | DPR/版本号感知缓存失效策略与子系统 `ContentPreview` 离屏合成实现 |
-| `modules/canvas_render/src/render_passes_internal.h` | [第 12 章](12_canvas_render.md) | 渲染通道内部共享工具声明（颜色转换、物理域配色与相机矩阵应用） |
 | `modules/canvas_render/src/render_passes.cc` | [第 12 章](12_canvas_render.md) | 渲染通道公共辅助、参数面板格式化与单源 `ResolveDomainColor()` 实现 |
-| `modules/canvas_render/src/signal_crossing_pass.cc` | [第 12 章](12_canvas_render.md) | Layer 2 `SignalAndCrossingPass`：控制/物理连线、两遍法蓝晕、Tunnel/Hop 交叉与焊点绘制 |
-| `modules/canvas_render/src/block_annotation_pass.cc` | [第 12 章](12_canvas_render.md) | Layer 3/4 `BlockAndAnnotationPass`：模块边框、软阴影 LOD、端口折角/方框与富文本注释绘制 |
-| `modules/canvas_render/src/overlay_passes.cc` | [第 12 章](12_canvas_render.md) | Layer 0/1/4/5 `GridBackgroundPass`、`AreaPass`、`InteractionPreviewPass` 与 `ScreenOverlayPass` 实现 |
 | `modules/canvas_render/src/render_pipeline.cc` | [第 12 章](12_canvas_render.md) | 6 层按序绘制调度 `RenderFrame()` 与离屏高分屏位图渲染入口 `RenderToImage()` |
 | `modules/canvas_render/src/tunnel_crossing_math.cc` | [第 12 章](12_canvas_render.md) | 零白底净空（`alpha=0`）计算与重叠交叉斜坡截断拆分算法实现 |
 | `modules/canvas_render/src/viewport_camera.cc` | [第 12 章](12_canvas_render.md) | 相机仿射坐标变换、鼠标锚点缩放与视口边界拟合计算实现 |
 
 ---
 
-## 四、L2 无 QWidget 交互状态机（`modules/canvas_interaction/`，9 个文件，对应第 13 章）
-
-| 文件路径 | 所属章节 | 一句话职责 |
-| :--- | :--- | :--- |
-| `modules/canvas_interaction/include/canvas/interaction/builtin_tools.h` | [第 13 章](13_canvas_interaction.md) | 12 个内建交互工具装配入口 `RegisterDefaultInteractionTools()` 声明 |
-| `modules/canvas_interaction/include/canvas/interaction/input_events.h` | [第 13 章](13_canvas_interaction.md) | 零 QWidget 轻量值类型输入事件 `PointerEvent`、`WheelEvent`、`KeyEvent` 与 `KeyMod` |
-| `modules/canvas_interaction/include/canvas/interaction/interaction_controller.h` | [第 13 章](13_canvas_interaction.md) | `InteractionController` 工具状态切换、快捷键分发与交互预览叠层回调声明 |
-| `modules/canvas_interaction/include/canvas/interaction/interaction_tool.h` | [第 13 章](13_canvas_interaction.md) | `IInteractionTool` 工具接口、`IInteractionHost` 宿主契约与 `CanvasMode` 枚举声明 |
-| `modules/canvas_interaction/include/canvas/interaction/shortcut_registry.h` | [第 13 章](13_canvas_interaction.md) | `ShortcutRegistry` 快捷键表与 `Inline Editing Guard` 隔离契约声明 |
-| `modules/canvas_interaction/src/editing_tools.cc` | [第 13 章](13_canvas_interaction.md) | 7 个编辑工具实现：Wiring、WireEdit、ResizeBlock(5×5)、AreaEdit、Annotation、SubsystemPort、FormatPainter |
-| `modules/canvas_interaction/src/interaction_controller.cc` | [第 13 章](13_canvas_interaction.md) | 工具注册切换、事件转发、`Esc`/撤销/模式切换与虚拟时钟步进调度实现 |
-| `modules/canvas_interaction/src/selection_nav_tools.cc` | [第 13 章](13_canvas_interaction.md) | 5 个选择导航工具实现：IdleSelect、MoveBlocks(Snap)、Marquee(含空框选)、PanSpace(Fit/Minimap)、ZoomBox |
-| `modules/canvas_interaction/src/shortcut_registry.cc` | [第 13 章](13_canvas_interaction.md) | 默认快捷键表注册（`RegisterDefaults`）与编辑态按键隔离解析（`Resolve`）实现 |
-
----
-
-## 五、L3/L4 Qt5 商业工作台与桌面入口（`modules/canvas_widgets/` & `apps/canvas_app/`，59 个文件，对应第 14 章）
+## 四、L3/L4 Qt5 商业工作台与桌面入口（`modules/canvas_widgets/` & `apps/canvas_app/`，59 个文件，对应第 14 章）
 
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
@@ -233,9 +205,9 @@
 
 ---
 
-## 六、测试套件与性能基准（`tests/`，25 个 C/C++ 文件，对应第 15 章）
+## 五、测试套件与性能基准（`tests/`，22 个 C/C++ 文件，对应第 15 章）
 
-> 加上前面 L0 表格中归属第 15 章的 `include/localroute/topology_generator.h` 与 `src/topology_generator.cc`，第 15 章共涵盖 27 个 C/C++ 文件。
+> 加上前面 L0 表格中归属第 15 章的 `include/localroute/topology_generator.h` 与 `src/topology_generator.cc`，第 15 章共涵盖 24 个 C/C++ 文件。
 
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
@@ -250,11 +222,8 @@
 | `tests/local_router_busbar_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 母线 SLD 域 14 项单测：IEEE 9-Bus、32 间隔 3/2 变电站、双母线与 3k/5k 省网 Mode 3 |
 | `tests/provincial_grid_fixture.h` | [第 15 章](15_testing_and_benchmarks.md) | 合成省级电网拓扑共享生成器，供 `bench_large_scale.cc` 与 `local_router_busbar_test.cc` 复用 |
 | `tests/bench_large_scale.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 性能基准 `bench_large_scale`：1k–10k 路由场景（`D_cold`/`D_drag`/`A`/`B20`/`B50`/`C`/`async`）与 3k/5k 省网基准 |
-| `tests/core/canvas_core_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L1 `test_canvas_core` 无头单测：配置热重载、块目录、模型、选区、吸附、撤销栈、求值器与序列化 |
-| `tests/visual/visual_golden_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L2 `test_visual_golden` 无 QWidget 离屏像素黄金测试：Tunnel 缺口、阴影 LOD、缩放淡化与矢量符号 |
-| `tests/interaction/canvas_test_driver.h` | [第 15 章](15_testing_and_benchmarks.md) | L2 无头交互测试宿 `CanvasTestDriver` 类声明（实现 `IInteractionHost`） |
-| `tests/interaction/canvas_test_driver.cc` | [第 15 章](15_testing_and_benchmarks.md) | `CanvasTestDriver` 事件注入、内存模型与离屏渲染驱动实现 |
-| `tests/interaction/canvas_interaction_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L2 `test_canvas_interaction` 端到端单测：覆盖全部 12 个内建 `IInteractionTool` 与编辑态守卫 |
+| `tests/core/canvas_core_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L1 `test_canvas_core` 无头单测：配置热重载、块目录、模型、快捷键守卫、空间索引、求值器与序列化 |
+| `tests/visual/visual_golden_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L2 `test_visual_golden` 无 QWidget 离屏像素黄金测试：Tunnel 数学、缩放淡化、选框对齐、矢量符号与相机变换 |
 | `tests/ui/canvas_test_peer.h` | [第 15 章](15_testing_and_benchmarks.md) | L3 测试专用友元对等体 `CanvasTestPeer` 声明（承载全部 41 个 UI 探测与模拟钩子） |
 | `tests/ui/canvas_test_peer.cc` | [第 15 章](15_testing_and_benchmarks.md) | `CanvasTestPeer` 模拟鼠标/键盘/滚轮/拖拽/缩放与动作栏调用实现 |
 | `tests/ui/ui_test_common.h` | [第 15 章](15_testing_and_benchmarks.md) | L3 UI 回归共享上下文 `UiTestContext`、`require()` 断言与 4 组套件声明 |
@@ -269,5 +238,5 @@
 
 ## 自查核对
 
-- **覆盖统计**：L0（43）+ L1（23）+ L2 Render（18）+ L2 Interaction（9）+ L3/L4 Widgets & App（59）+ Tests（25）= **177 / 177 个文件**。
+- **覆盖统计**：L0（43）+ L1（17）+ L2 Render（12）+ L3/L4 Widgets & App（59）+ Tests（22）= **153 / 153 个文件**。
 - 新增源码文件时，请同步在对应架构章节与本章索引表中补充条目，保持导读与仓库 1:1 对齐。

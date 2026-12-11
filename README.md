@@ -34,9 +34,8 @@
 │   ├── electrical_*.cc / hybrid_*.cc  # 电气无向图 Track A/B 与混合域闭环协同排版
 │   └── busbar_sld_*.cc                # 电力母线单线图（SLD）Mode 1/2/3 与滑动引脚
 ├── modules/
-│   ├── canvas_core/                   # 领域模型、BlockRegistry、序列化、对齐求解器（零 GUI 依赖）
-│   ├── canvas_render/                 # 纯 Qt5::Gui 六层渲染管线、ViewportCamera 与矢量符号绘制
-│   ├── canvas_interaction/            # 交互控制器、快捷键注册表与工具抽象（零 QtWidgets 依赖）
+│   ├── canvas_core/                   # 领域模型、BlockRegistry、快捷键注册表与序列化（零 GUI 依赖）
+│   ├── canvas_render/                 # 纯 Qt5::Gui 渲染管线框架、ViewportCamera、Tunnel 数学与矢量符号
 │   └── canvas_widgets/                # Qt5::Widgets 工作台控件、属性检查器、分类元件库与画布视图
 ├── apps/
 │   └── canvas_app/                    # 桌面建模工作台主程序入口
@@ -50,7 +49,7 @@
     ├── local_router_electrical_test.cc # L0 电气/混合排版与物理域单测（32 项）
     ├── local_router_busbar_test.cc    # L0 母线单线图 Mode 1/2/3 与省级电网单测（14 项）
     ├── bench_large_scale.cc           # 1k / 3k / 5k / 10k 同步/异步/分项压测
-    ├── core/ / visual/ / interaction/ / ui/ / bench/
+    ├── core/ / visual/ / ui/ / bench/
     └── run_benchmark.py
 ```
 

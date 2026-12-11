@@ -25,8 +25,8 @@
 仓库按严格的四层有向无环图（DAG）组织，底层不得反向依赖上层（由 `scripts/check_repo_redlines.py` 自动门禁校验）：
 
 - **L0 纯 C++ 路由与自动排版内核**（`include/localroute/`、`src/`）：零 Qt 依赖。提供增量局部正交路由、通道微调、层次化自动排版（Track A）、电气物理网表与混合布局（Track B）、以及母线 SLD 单线图引擎（Track C）。
-- **L1 画布领域模型与配置层**（`modules/canvas_core/`）：仅依赖 `Qt5::Core` + `local_router`。承载画布状态、主题与交互配置（`ThemeConfig`/`InteractionConfig`）、序列化与项目加载。
-- **L2 渲染基础组件层**（`modules/canvas_render/`、`modules/canvas_interaction/`）：依赖 `Qt5::Gui` + L1。提供视口相机、符号绘制器、跨越隧道数学与快捷键注册表。
+- **L1 画布领域模型与配置层**（`modules/canvas_core/`）：仅依赖 `Qt5::Core` + `local_router`。承载画布状态、主题与交互配置（`ThemeConfig`/`InteractionConfig`）、快捷键注册表（`ShortcutRegistry`）、序列化与项目加载。
+- **L2 渲染基础组件层**（`modules/canvas_render/`）：依赖 `Qt5::Gui` + L1。提供视口相机、`RenderPipeline` 管线骨架、单源视觉公式、矢量符号绘制器与跨越隧道数学。
 - **L3 Qt 工作台控件与桌面应用**（`modules/canvas_widgets/`、`apps/canvas_app/`）：依赖 `Qt5::Widgets` + `Qt5::Svg`。提供 `CanvasWidget`、主窗口、停靠面板、撤销栈与内置演示场景。
 
 完整的逐文件职责索引与模块导航见 [`docs/guide/18_file_index.md`](guide/18_file_index.md) 与 [`docs/guide/00_reading_roadmap.md`](guide/00_reading_roadmap.md)。

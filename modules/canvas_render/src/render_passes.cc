@@ -5,22 +5,29 @@
 
 #include "canvas/render/render_passes.h"
 
+#include <QColor>
 #include <QFontDatabase>
 #include <QFontMetricsF>
 #include <QPen>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 #include "canvas/core/canvas_geometry_core.h"
-#include "render_passes_internal.h"
 
 namespace canvas::render {
 
-using detail::Rgba;
+namespace {
+
+inline QColor Rgba(std::uint32_t rgba) {
+  return QColor::fromRgba(static_cast<QRgb>(rgba));
+}
+
+}  // namespace
 
 QColor ResolveDomainColor(core::PhysicalDomain domain, bool enabled,
                           const core::ThemeConfig& theme,
