@@ -1,15 +1,23 @@
-// Declares ShortcutBinding and ShortcutRegistry for mode-aware key dispatch.
-// Layer: L2 canvas_interaction (Qt5::Gui only; zero QtWidgets dependencies).
-// See docs/guide/13_canvas_interaction.md
+// Declares KeyMod, ShortcutBinding, and ShortcutRegistry for mode-aware key
+// dispatch with inline-editing guard.
+// Layer: L1 canvas_core (Qt5::Core only; zero QtGui/QtWidgets dependencies).
+// See docs/guide/11_canvas_core.md
 
-#ifndef LOCALROUTE_CANVAS_INTERACTION_SHORTCUT_REGISTRY_H_
-#define LOCALROUTE_CANVAS_INTERACTION_SHORTCUT_REGISTRY_H_
+#ifndef LOCALROUTE_CANVAS_CORE_SHORTCUT_REGISTRY_H_
+#define LOCALROUTE_CANVAS_CORE_SHORTCUT_REGISTRY_H_
 
 #include <cstdint>
 #include <string>
 #include <vector>
 
-namespace canvas::interaction {
+namespace canvas::core {
+
+enum KeyMod : std::uint32_t {
+  kModNone = 0,
+  kModShift = 1u << 0,
+  kModControl = 1u << 1,
+  kModAlt = 1u << 2,
+};
 
 struct ShortcutBinding {
   std::string action_id;
@@ -31,6 +39,6 @@ class ShortcutRegistry {
   std::vector<ShortcutBinding> bindings_;
 };
 
-}  // namespace canvas::interaction
+}  // namespace canvas::core
 
-#endif  // LOCALROUTE_CANVAS_INTERACTION_SHORTCUT_REGISTRY_H_
+#endif  // LOCALROUTE_CANVAS_CORE_SHORTCUT_REGISTRY_H_

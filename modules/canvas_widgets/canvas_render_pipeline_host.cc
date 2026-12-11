@@ -609,19 +609,8 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
 
   canvas::render::RenderSceneSnapshot scene;
   const auto& view = ActiveView();
-  scene.blocks = &view.all_blocks();
-  scene.conns = &view.all_conns();
-  scene.routes = &view.all_routes();
-  scene.model = &canvas_model_;
   scene.camera = camera_;
-  scene.theme = theme_config_;
-  scene.interaction = interaction_config_;
-  scene.hovered_block_id = hover_block_id_;
-  scene.nesting_depth = static_cast<int>(navigation_stack_.size());
-  scene.physical_domains_color_enabled = physical_domains_color_enabled_;
-  scene.compilation_visual_preview_enabled =
-      compilation_visual_preview_enabled_;
-  scene.simulation_visual_preview_enabled = simulation_visual_preview_enabled_;
+  scene.canvas_background = theme_config_.canvas_background;
 
   QPainter painter(this);
   const bool use_backdrop =

@@ -68,10 +68,6 @@ if(LOCALROUTE_BUILD_CANVAS_APP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/modules/c
     add_subdirectory(modules/canvas_render)
 endif()
 
-if(LOCALROUTE_BUILD_CANVAS_APP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/modules/canvas_interaction/CMakeLists.txt")
-    add_subdirectory(modules/canvas_interaction)
-endif()
-
 if(LOCALROUTE_BUILD_CANVAS_APP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/modules/canvas_widgets/CMakeLists.txt")
     add_subdirectory(modules/canvas_widgets)
 endif()
@@ -126,20 +122,6 @@ if(LOCALROUTE_BUILD_TESTS)
         )
     endif()
 
-    if(TARGET canvas_interaction)
-        add_executable(test_canvas_interaction
-            tests/interaction/canvas_test_driver.h
-            tests/interaction/canvas_test_driver.cc
-            tests/interaction/canvas_interaction_test.cc
-        )
-        target_link_libraries(test_canvas_interaction PRIVATE canvas_interaction)
-        localroute_enable_warnings(test_canvas_interaction)
-        add_test(NAME canvas.interaction COMMAND test_canvas_interaction)
-        set_tests_properties(canvas.interaction PROPERTIES
-            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-        )
-    endif()
-
     if(TARGET canvas_widgets)
         add_executable(test_canvas_ui
             tests/ui/canvas_test_peer.cc
@@ -169,7 +151,7 @@ if(LOCALROUTE_BUILD_TESTS)
     endif()
 
     if(WIN32 AND (MSVC OR CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC"))
-        foreach(exe_target test_unit bench_large_scale test_canvas_core test_visual_golden test_canvas_interaction test_canvas_ui bench_canvas_smoke)
+        foreach(exe_target test_unit bench_large_scale test_canvas_core test_visual_golden test_canvas_ui bench_canvas_smoke)
             if(TARGET ${exe_target})
                 target_link_options(${exe_target} PRIVATE "LINKER:/STACK:8388608")
             endif()

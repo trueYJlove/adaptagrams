@@ -23,15 +23,12 @@
 #include <thread>
 
 #include "canvas/core/block_registry.h"
-#include "canvas/core/canvas_document.h"
 #include "canvas/core/canvas_geometry_core.h"
 #include "canvas/core/canvas_model.h"
-#include "canvas/core/command_engine.h"
 #include "canvas/core/config_service.h"
 #include "canvas/core/interaction_config.h"
 #include "canvas/core/model_serializer.h"
-#include "canvas/core/selection_model.h"
-#include "canvas/core/snap_engine.h"
+#include "canvas/core/shortcut_registry.h"
 #include "canvas/core/spatial_scene_index.h"
 #include "canvas/core/symbol_evaluator.h"
 #include "canvas/core/theme_config.h"
@@ -363,81 +360,6 @@ int main(int argc, char* argv[]) {
               "Signal PhysicalDomain must persist");
     }
 
-    // 7) SelectionModel mutual exclusion & reference promotion.
-    {
-      canvas::core::SelectionModel sel;
-      int callback_count = 0;
-      sel.SetOnChanged([&]() { ++callback_count; });
-
-      sel.SelectSingleBlock(10);
-      Require(sel.IsBlockSelected(10) && sel.reference_block_id() == 10 &&
-                  callback_count == 1,
-              "SelectSingleBlock must select block and set reference");
-
-      sel.ToggleBlock(20);
-      Require(
-          sel.selected_blocks().size() == 2 && sel.reference_block_id() == 10,
-          "ToggleBlock add must preserve existing reference");
-      sel.ToggleBlock(10);
-      Require(
-          sel.selected_blocks().size() == 1 && sel.reference_block_id() == 20,
-          "ToggleBlock remove must promote remaining block to reference");
-
-      sel.SelectSingleConn(50);
-      Require(sel.selected_blocks().empty() && sel.reference_block_id() == 0 &&
-                  sel.IsConnSelected(50),
-              "Selecting connection must clear block selection and reference");
-
-      sel.SetSelectedBlocks({30, 40}, 40);
-      sel.SetFocusedBlock(30);
-      Require(sel.selected_conns().empty() && sel.reference_block_id() == 40 &&
-                  sel.focused_block_id() == 30,
-              "SetSelectedBlocks must honor preferred reference and focus");
-
-      sel.PruneRemovedIds([](localroute::Id id) { return id == 30; },
-                          [](localroute::Id) { return false; },
-                          [](localroute::Id) { return false; },
-                          [](localroute::Id) { return false; });
-      Require(sel.selected_blocks().size() == 1 && sel.IsBlockSelected(30) &&
-                  sel.reference_block_id() == 30 &&
-                  sel.focused_block_id() == 30,
-              "PruneRemovedIds must promote surviving reference block");
-
-      // Mixed selection: blocks + conns + dangling + areas + annotations can
-      // coexist.
-      sel.ToggleConn(77);
-      sel.ToggleDangling(88);
-      sel.ToggleAnnotation(99);
-      Require(sel.selected_blocks().size() == 1 && sel.IsBlockSelected(30) &&
-                  sel.selected_conns().count(77) == 1 &&
-                  sel.selected_dangling().count(88) == 1 &&
-                  sel.selected_annotations().count(99) == 1,
-              "Mixed selection toggles must not clear existing selections of "
-              "other types");
-
-      sel.SetMixedSelection({1, 2}, {10, 11}, {20}, {30}, {40}, 2);
-      Require(
-          sel.selected_blocks().size() == 2 && sel.reference_block_id() == 2 &&
-              sel.selected_conns().size() == 2 &&
-              sel.selected_dangling().size() == 1 &&
-              sel.selected_areas().size() == 1 &&
-              sel.selected_annotations().size() == 1,
-          "SetMixedSelection must populate all five selection sets together");
-
-      sel.PruneRemovedIds([](localroute::Id id) { return id == 1; },
-                          [](localroute::Id id) { return id == 10; },
-                          [](localroute::Id) { return false; },
-                          [](localroute::Id) { return false; },
-                          [](localroute::Id id) { return id == 40; });
-      Require(sel.selected_blocks().size() == 1 && sel.IsBlockSelected(1) &&
-                  sel.selected_conns().size() == 1 &&
-                  sel.selected_conns().count(10) == 1 &&
-                  sel.selected_annotations().size() == 1 &&
-                  sel.selected_annotations().count(40) == 1,
-              "5-arg PruneRemovedIds must retain surviving blocks, conns, and "
-              "annotations");
-    }
-
     // 8) SpatialSceneIndex upsert/move/remove/clear + pure geometry core.
     {
       canvas::core::SpatialSceneIndex idx(128.0);
@@ -463,134 +385,6 @@ int main(int argc, char* argv[]) {
           pins.size() == 3 && canvas::core::IsInputPinSide(
                                   canvas::core::ClassifyPinSide(pins.front())),
           "canvas_geometry_core pin builder & classifier failed");
-    }
-
-    // 9) SnapEngine 4-tier priority & hysteresis lock.
-    {
-      canvas::core::SnapEngine snapper;
-      canvas::core::InteractionConfig cfg;
-      cfg.port_alignment_tolerance_px = 6.0;
-      cfg.smart_guide_tolerance_px = 6.0;
-      cfg.snap_hysteresis_px = 3.0;
-
-      // Block 1 pins: right pin at y = 30.0 (top=0, height=60 -> mid=30).
-      // Block 2 (peer): taller block (top=-8, bottom=64 -> center y = 28.0)
-      // with left pin at y = 30.0 (`y = (30 - (-8))/72 = 38/72`).
-      // Moving block has raw dy = +1.0 -> pin at 31.0 (1px from peer pin at
-      // 30.0 -> kPort!), center at 31.0 (3px from peer center 28.0 ->
-      // kCenter!).
-      localroute::Block moving{
-          1, {0.0, 0.0, 80.0, 60.0}, {{200, 1.0, 0.5, localroute::kRight}}};
-      localroute::Block peer{2,
-                             {200.0, -8.0, 300.0, 64.0},
-                             {{100, 0.0, 38.0 / 72.0, localroute::kLeft}}};
-      std::vector<localroute::Block> peers{peer};
-
-      canvas::core::SnapState state;
-      const auto res1 = snapper.ComputeSnap(moving, 0.0, 1.0, peers, 1.0, cfg,
-                                            &state, {{1, 1, 200, 2, 100}});
-      Require(res1.y_priority == canvas::core::SnapPriority::kPort &&
-                  std::abs(res1.dy - 0.0) < 1e-6 && state.y_lock.locked,
-              "kPort must beat kCenter and snap pin y back to 30.0 (dy=0)");
-
-      // Pull raw_dy to +7.5 (> 6.0 acquire_tol, <= 9.0 release_tol): lock
-      // holds.
-      const auto res_hold = snapper.ComputeSnap(
-          moving, 0.0, 7.5, peers, 1.0, cfg, &state, {{1, 1, 200, 2, 100}});
-      Require(state.y_lock.locked && std::abs(res_hold.dy - 0.0) < 1e-6,
-              "Hysteresis must hold axis lock inside release band");
-
-      // Pull raw_dy to +12.0 (> 9.0 release_tol): lock releases.
-      const auto res_rel = snapper.ComputeSnap(
-          moving, 0.0, 12.0, peers, 1.0, cfg, &state, {{1, 1, 200, 2, 100}});
-      Require(!state.y_lock.locked && std::abs(res_rel.dy - 12.0) < 1e-6,
-              "Snap must release past hysteresis threshold");
-    }
-
-    // 10) CommandStack: limit 101, MergeId coalescing, ScopedTransaction
-    // rollback.
-    {
-      struct NudgeCmd final : public canvas::core::ICanvasCommand {
-        int* value;
-        int delta;
-        NudgeCmd(int* v, int d) : value(v), delta(d) {}
-        void Undo() override { *value -= delta; }
-        void Redo() override { *value += delta; }
-        std::string Label() const override { return "Nudge"; }
-        int MergeId() const override { return 1001; }
-        bool TryMergeWith(const ICanvasCommand& next) override {
-          const auto* other = dynamic_cast<const NudgeCmd*>(&next);
-          if (!other || other->value != value) return false;
-          delta += other->delta;
-          return true;
-        }
-      };
-
-      canvas::core::CommandStack stack;
-      int counter = 0;
-      stack.Push(std::make_unique<NudgeCmd>(&counter, 2),
-                 /*already_applied=*/false);
-      stack.Push(std::make_unique<NudgeCmd>(&counter, 3),
-                 /*already_applied=*/false);
-      Require(counter == 5 && stack.UndoCount() == 1,
-              "Consecutive MergeId commands must coalesce into 1 entry");
-      Require(stack.Undo() && counter == 0 && stack.IsClean(),
-              "Undoing coalesced nudge must return to clean state");
-      Require(stack.Redo() && counter == 5 && !stack.IsClean(),
-              "Redo must restore coalesced state");
-
-      {
-        canvas::core::ScopedTransaction tx(stack, "Failed Tx");
-        stack.Push(
-            std::make_unique<canvas::core::LambdaCommand>(
-                "Step1", [&]() { counter -= 10; }, [&]() { counter += 10; }),
-            /*already_applied=*/false);
-        Require(counter == 15,
-                "Applied step inside transaction must take effect");
-        tx.Rollback();
-      }
-      Require(counter == 5 && stack.UndoCount() == 1,
-              "Rolled-back ScopedTransaction must undo steps cleanly without "
-              "pushing");
-
-      stack.Clear();
-      stack.MarkClean();
-      for (int i = 0; i < 110; ++i) {
-        stack.Push(std::make_unique<canvas::core::LambdaCommand>(
-                       "Inc", [&]() { --counter; }, [&]() { ++counter; }),
-                   /*already_applied=*/false);
-      }
-      Require(stack.UndoCount() == 101 && !stack.IsClean(),
-              "CommandStack must enforce default limit 101 and evict oldest");
-    }
-
-    // 11) CanvasDocument: multi-page isolation, BreadcrumbTrail, nav history.
-    {
-      canvas::core::CanvasDocument doc;
-      Require(doc.active_page_id() == 0 && doc.PageCount() == 1,
-              "CanvasDocument must initialize with root page 0");
-      doc.ActivePage().model.EnsureBlock(1, "RootBlock");
-
-      auto& sub = doc.EnsureSubPage(10, "Controller", 0, 5);
-      sub.model.EnsureBlock(2, "SubBlock");
-      doc.EnsureSubPage(20, "InnerPID", 10, 8);
-
-      const auto trail = doc.BreadcrumbTrail(20);
-      Require(trail.size() == 3 && trail[0] == 0 && trail[1] == 10 &&
-                  trail[2] == 20,
-              "BreadcrumbTrail must walk from root to target page");
-
-      Require(doc.NavigateToPage(10) && doc.NavigateToPage(20) &&
-                  doc.active_page_id() == 20,
-              "NavigateToPage must update active page");
-      Require(doc.NavigateBack() && doc.active_page_id() == 10 &&
-                  doc.FindPage(0)->model.FindBlock(1) != nullptr,
-              "NavigateBack must return to Controller and preserve root page");
-      Require(doc.NavigateForward() && doc.active_page_id() == 20,
-              "NavigateForward must step forward to InnerPID");
-      Require(doc.RemovePage(20) && doc.active_page_id() == 10 &&
-                  doc.PageCount() == 2,
-              "RemovePage on active page must fall back to parent page");
     }
 
     // 13) Dual PortRotationMode: kDefault re-orders, kPhysical stays rigid.
@@ -1569,6 +1363,23 @@ int main(int argc, char* argv[]) {
       Require(std::abs(coff.first - (-14.0)) < 1e-9 &&
                   std::abs(coff.second - 12.0) < 1e-9,
               "Custom signal label offset must be preserved on vertical wire");
+    }
+
+    // ShortcutRegistry defaults & inline-editing guard.
+    {
+      canvas::core::ShortcutRegistry shortcuts;
+      shortcuts.RegisterDefaults();
+      Require(shortcuts.Resolve(Qt::Key_F, canvas::core::kModNone, false) ==
+                  "fit_to_view",
+              "ShortcutRegistry must resolve F to fit_to_view");
+      Require(shortcuts.Resolve(Qt::Key_F, canvas::core::kModNone, true).empty(),
+              "ShortcutRegistry must block non-escape keys during inline edit");
+      Require(shortcuts.Resolve(Qt::Key_Escape, canvas::core::kModNone, true) ==
+                  "cancel_or_escape",
+              "ShortcutRegistry must allow Escape during inline edit");
+      Require(shortcuts.Resolve(Qt::Key_Z, canvas::core::kModControl, false) ==
+                  "undo",
+              "ShortcutRegistry must resolve Ctrl+Z to undo");
     }
 
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;

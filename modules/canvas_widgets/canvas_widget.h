@@ -31,7 +31,7 @@
 #include "canvas/core/model_serializer.h"
 #include "canvas/core/spatial_scene_index.h"
 #include "canvas/core/symbol_evaluator.h"
-#include "canvas/interaction/shortcut_registry.h"
+#include "canvas/core/shortcut_registry.h"
 #include "canvas/render/render_pass.h"
 #include "canvas/render/viewport_camera.h"
 #include "canvas_commands.h"
@@ -828,12 +828,8 @@ class CanvasWidget : public QWidget {
   bool pending_initial_center_ = false;
   canvas::render::ViewportCamera camera_;
   canvas::render::RenderPipeline render_pipeline_;
-  // Architecture note (Item #1): desktop pointer drags run directly on
-  // CanvasWidget::DragKind while sharing canvas::interaction::ShortcutRegistry.
-  // InteractionController and MoveBlocksTool instead serve the headless L2
-  // contract tested by test_canvas_interaction.
-  // See docs/guide/03_end_to_end_drag_journey.md
-  canvas::interaction::ShortcutRegistry shortcut_registry_;
+  // Keyboard shortcut lookup table with inline-editing guard.
+  canvas::core::ShortcutRegistry shortcut_registry_;
 
   DragKind drag_kind_ = DragKind::kNone;
   Qt::MouseButton drag_button_ = Qt::NoButton;

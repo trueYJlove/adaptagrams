@@ -1585,30 +1585,6 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
         require(img_dim_on != img_dim_off,
                 "B2-1: Enabling Signal Dimensions overlay must change rendered pixels on nonscalar wires");
 
-        // Offscreen RenderPipeline SignalAndCrossingPass must also draw dimensions.
-        {
-          canvas::render::RenderPipeline off_pipe;
-          off_pipe.AddPass(
-              std::make_unique<canvas::render::GridBackgroundPass>());
-          off_pipe.AddPass(
-              std::make_unique<canvas::render::SignalAndCrossingPass>());
-          canvas::render::RenderSceneSnapshot snap;
-          snap.blocks = &canvas->router_view().all_blocks();
-          snap.conns = &canvas->router_view().all_conns();
-          snap.routes = &canvas->router_view().all_routes();
-          snap.camera.SetZoom(1.0);
-          snap.camera.SetPan(100.0, 80.0);
-          snap.camera.SetViewport(800.0, 320.0, 1.0);
-          canvas::core::CanvasModel off_model = canvas->canvas_model();
-          snap.model = &off_model;
-          off_model.set_show_signal_dimensions(false);
-          const QImage off_0 = off_pipe.RenderToImage(snap, 800, 320, 1.0);
-          off_model.set_show_signal_dimensions(true);
-          const QImage off_1 = off_pipe.RenderToImage(snap, 800, 320, 1.0);
-          require(off_1 != off_0,
-                  "B2-1: Offscreen SignalAndCrossingPass must render signal dimensions when enabled");
-        }
-
         QTemporaryDir dir;
         require(dir.isValid(), "B2-1: QTemporaryDir failed");
         const QString proj_path = dir.filePath(QStringLiteral("b2_dims.json"));

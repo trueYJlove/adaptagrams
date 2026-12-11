@@ -30,7 +30,6 @@
 #include <utility>
 
 #include "canvas/core/config_service.h"
-#include "canvas/interaction/input_events.h"
 #include "canvas_cursors.h"
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
@@ -56,10 +55,10 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
   const bool shift = event->modifiers() & Qt::ShiftModifier;
   const bool alt = event->modifiers() & Qt::AltModifier;
 
-  std::uint32_t mods = canvas::interaction::kModNone;
-  if (shift) mods |= canvas::interaction::kModShift;
-  if (ctrl) mods |= canvas::interaction::kModControl;
-  if (alt) mods |= canvas::interaction::kModAlt;
+  std::uint32_t mods = canvas::core::kModNone;
+  if (shift) mods |= canvas::core::kModShift;
+  if (ctrl) mods |= canvas::core::kModControl;
+  if (alt) mods |= canvas::core::kModAlt;
   const std::string resolved_shortcut =
       shortcut_registry_.Resolve(event->key(), mods, has_inline_editor());
 

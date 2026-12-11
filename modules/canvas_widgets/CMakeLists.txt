@@ -68,7 +68,6 @@ target_link_libraries(canvas_widgets PUBLIC
     local_router
     canvas_core
     canvas_render
-    canvas_interaction
     Qt5::Widgets
     Qt5::Svg
 )

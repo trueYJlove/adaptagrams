@@ -1,14 +1,14 @@
-// Implements default keyboard shortcut bindings and mode/inline-edit filtering.
-// Layer: L2 canvas_interaction (Qt5::Gui only; zero QtWidgets dependencies).
-// See docs/guide/13_canvas_interaction.md
+// Implements default keyboard shortcut bindings and inline-edit filtering.
+// Layer: L1 canvas_core (Qt5::Core only; zero QtGui/QtWidgets dependencies).
+// See docs/guide/11_canvas_core.md
 
-#include "canvas/interaction/shortcut_registry.h"
+#include "canvas/core/shortcut_registry.h"
 
 #include <Qt>
 
-#include "canvas/interaction/input_events.h"
+#include <utility>
 
-namespace canvas::interaction {
+namespace canvas::core {
 
 void ShortcutRegistry::RegisterDefaults() {
   bindings_.clear();
@@ -56,4 +56,4 @@ std::string ShortcutRegistry::Resolve(int key, std::uint32_t modifiers,
   return std::string();
 }
 
-}  // namespace canvas::interaction
+}  // namespace canvas::core
