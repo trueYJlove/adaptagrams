@@ -174,6 +174,7 @@ void CanvasWidget::CreateHealingPairsForDeletedBlock(
   for (std::size_t i = 0; i < pair_count; ++i) {
     const localroute::Conn& cin = incoming[i];
     const localroute::Conn& cout = outgoing[i];
+    if (IsBusbarBlock(cin.src) && IsBusbarBlock(cout.dst)) continue;
     CanvasDanglingSignal* stub_in = nullptr;
     CanvasDanglingSignal* stub_out = nullptr;
     for (CanvasDanglingSignal& d : cmd->dangling_signals) {
@@ -214,7 +215,8 @@ bool CanvasWidget::HealSignalPair(localroute::Id healing_id) {
   if (it == pairs.end()) return false;
   const HealingPair hp = *it;
   const auto& blocks = ActiveView().all_blocks();
-  if (!blocks.count(hp.src_block) || !blocks.count(hp.dst_block)) {
+  if (!blocks.count(hp.src_block) || !blocks.count(hp.dst_block) ||
+      (IsBusbarBlock(hp.src_block) && IsBusbarBlock(hp.dst_block))) {
     canvas_model_.ClearHealingPrompts();
     update();
     return false;

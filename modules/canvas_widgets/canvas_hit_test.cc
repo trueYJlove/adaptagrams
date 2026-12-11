@@ -898,9 +898,7 @@ bool CanvasWidget::HitTestSignalLabel(const QPointF& screen_pos,
 }
 
 bool CanvasWidget::IsBusbarBlock(localroute::Id block_id) const {
-  const CanvasBlockState* vis = canvas_model_.FindBlock(block_id);
-  return vis &&
-         (vis->shape == BlockShape::kBusbar || vis->kind == BlockKind::kBusbar);
+  return canvas::core::IsBusbarVisual(canvas_model_.FindBlock(block_id));
 }
 
 bool CanvasWidget::ShouldSkipOppositeBusbarPin(const PinHit& wire_src,
@@ -944,6 +942,9 @@ CanvasWidget::BusbarAttachTarget CanvasWidget::HitTestBusbarAttachTarget(
   BusbarAttachTarget out;
   if (!wire_src.valid || wire_src.pin_id == 0 ||
       zoom_ < ThemeTokens::kIconLodZoom) {
+    return out;
+  }
+  if (IsBusbarBlock(wire_src.block_id)) {
     return out;
   }
   const PhysicalDomain src_dom =

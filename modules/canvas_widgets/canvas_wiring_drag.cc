@@ -64,6 +64,9 @@ bool CanvasWidget::ArePinsCompatible(const PinHit& a, const PinHit& b) const {
   const localroute::Pin* pb = find_pin(bb->second, b.pin_id);
   if (!pa || !pb) return false;
 
+  if (IsBusbarBlock(a.block_id) && IsBusbarBlock(b.block_id)) {
+    return false;
+  }
   const PhysicalDomain da = EffectivePinDomain(a.block_id, a.pin_id);
   const PhysicalDomain db = EffectivePinDomain(b.block_id, b.pin_id);
   if (da != PhysicalDomain::kNone || db != PhysicalDomain::kNone) {
@@ -466,7 +469,10 @@ bool CanvasWidget::ConnectDanglingToBusbar(
   }
   if (!found) return false;
   const PinHit anchor = DanglingAttachedPinHit(saved);
-  if (!anchor.valid || anchor.block_id == busbar_target.block_id) return false;
+  if (!anchor.valid || anchor.block_id == busbar_target.block_id ||
+      IsBusbarBlock(anchor.block_id)) {
+    return false;
+  }
 
   undo_stack_->beginMacro(QStringLiteral("Reconnect Dangling Signal"));
   canvas_model_.RemoveDanglingSignal(dangling_id);
@@ -1136,7 +1142,7 @@ void CanvasWidget::FinishReattachEndpointDrag(const QPointF& screen_pos) {
       PruneOrphanBusbarPins({{old_detached_block, old_detached_pin}}, true);
     }
     undo_stack_->endMacro();
-  } else if (busbar_target.valid) {
+  } else if (busbar_target.valid && !IsBusbarBlock(wire_src_.block_id)) {
     // Reattach wire end dynamically onto a blank busbar position.
     CanvasSignalState preserved_vis;
     if (const CanvasSignalState* vis = canvas_model_.FindSignal(old_conn.id)) {

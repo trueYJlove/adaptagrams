@@ -651,16 +651,22 @@ void CanvasWidget::LoadPresetPowerGridHybridControl() {
       {10, "builtin.power.sync_generator", "SG_1", "SG", 25.0, 325.0},
       {11, "builtin.power.sync_generator", "SG_2", "SG", 520.0, 395.0},
       {12, "builtin.power.circuit_breaker", "CB_1", "CB", 265.0, 290.0},
+      {13, "builtin.power.transmission_line", "Line_23", "", 390.0, 320.0},
+      {14, "builtin.power.transmission_line", "Line_34", "", 260.0, 410.0},
+      {15, "builtin.power.transmission_line", "Line_14", "", 130.0, 340.0},
       {120, "builtin.sources.constant", "V_Ref", "1.0", 640.0, 315.0},
   };
 
   const std::vector<PresetWireSpec> wires = {
-      // Physical grid ring + generators.
+      // Physical grid ring (separated by CB_1 / Line_23 / Line_34 / Line_14).
       {1, 1, 1001, 12, 100, true, ""},
       {2, 12, 200, 2, 1000, true, ""},
-      {3, 2, 1001, 3, 1000, true, ""},
-      {4, 3, 1001, 4, 1000, true, ""},
-      {5, 4, 1001, 1, 1000, true, ""},
+      {3, 2, 1001, 13, 100, true, ""},
+      {19, 13, 200, 3, 1000, true, ""},
+      {4, 3, 1001, 14, 100, true, ""},
+      {20, 14, 200, 4, 1000, true, ""},
+      {5, 4, 1001, 15, 100, true, ""},
+      {21, 15, 200, 1, 1000, true, ""},
       {6, 10, 200, 1, 1002, true, ""},
       {7, 11, 200, 3, 1002, true, ""},
       // Exciter AVR closed loop.
@@ -750,6 +756,8 @@ void CanvasWidget::LoadPresetPowerGridHybridControl() {
     } else if (kv.first == 12) {
       kv.second.voltage_level_kv = 220.0;
       kv.second.physical_signal_pins = {{2001, true}, {2002, true}};
+    } else if (kv.first >= 13 && kv.first <= 15) {
+      kv.second.voltage_level_kv = 220.0;
     }
   }
 

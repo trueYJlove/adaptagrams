@@ -3487,6 +3487,132 @@ void TestBusbarSldLongEdgePinsOnly() {
       }
     }
   }
+  std::unordered_map<Id, std::vector<Point>> route_by_id;
+  for (const auto& kv : res.layered_routes) route_by_id[kv.first] = kv.second;
+  const double bus2_cx = 0.5 * (rmap.at(2).l + rmap.at(2).r);
+  const double cb_cx = 0.5 * (rmap.at(11).l + rmap.at(11).r);
+  CHECK(std::abs(cb_cx - bus2_cx) >= 30.0);
+  CHECK(route_by_id.at(4).size() <= 3);
+  CHECK(route_by_id.at(5).size() <= 3);
+
+  // Part B: 4-bus ring with unlocked horizontal busbars and explicit series
+  // devices on all four ring edges. Parallel horizontal chains must shift
+  // inward into a perpendicular corridor so long-edge pins connect with <= 1
+  // bend (<= 3 points) instead of 3-bend axial hooks.
+  std::unordered_map<Id, Block> h_blocks;
+  std::unordered_map<Id, Conn> h_conns;
+  std::unordered_map<Id, BlockLayoutHint> h_hints;
+  std::unordered_map<Id, EdgeLayoutHint> h_eh;
+
+  add_bus(1, 130.0, 265.0, 3, false);
+  add_bus(2, 390.0, 240.0, 3, false);
+  add_bus(3, 395.0, 405.0, 3, false);
+  add_bus(4, 125.0, 415.0, 3, false);
+  h_blocks = blocks;
+  h_hints = hints;
+  h_blocks.erase(10);
+  h_blocks.erase(11);
+  h_hints.erase(10);
+  h_hints.erase(11);
+  // Restore 4 unlocked horizontal-capable busbars (overwrite Part A's).
+  for (Id bid : {Id{1}, Id{2}, Id{3}, Id{4}}) {
+    h_blocks[bid].rect =
+        (bid == 1) ? Rect{80.0, 262.0, 180.0, 268.0}
+                   : (bid == 2 ? Rect{340.0, 237.0, 440.0, 243.0}
+                               : (bid == 3 ? Rect{345.0, 402.0, 445.0, 408.0}
+                                           : Rect{75.0, 412.0, 175.0, 418.0}));
+    h_blocks[bid].pins = {
+        {1000, 0.2, 0.0, kUp}, {1001, 0.8, 1.0, kDown}, {1002, 0.5, 0.0, kUp}};
+    h_hints[bid].orientation_locked = false;
+    h_hints[bid].allowed_orientations_mask = 0x03;
+  }
+
+  auto add_dev = [&](Id id, double cx, double cy, double w, double h_px,
+                     std::vector<Pin> pins, ElectricalRole role) {
+    h_blocks[id] = {
+        id,
+        {cx - 0.5 * w, cy - 0.5 * h_px, cx + 0.5 * w, cy + 0.5 * h_px},
+        std::move(pins)};
+    BlockLayoutHint h;
+    h.is_physical = true;
+    h.physical_domain = LayoutPhysicalDomain::kElectrical;
+    h.electrical_role = role;
+    h.allowed_orientations_mask = 0x0F;
+    h_hints[id] = h;
+  };
+  add_dev(10, 25.0, 325.0, 40.0, 40.0, {{200, 0.5, 1.0, kDown}},
+          ElectricalRole::kSource);
+  add_dev(11, 520.0, 395.0, 40.0, 40.0, {{200, 0.0, 0.5, kLeft}},
+          ElectricalRole::kSource);
+  add_dev(12, 265.0, 290.0, 28.0, 28.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kBreakerSwitch);
+  add_dev(13, 390.0, 320.0, 56.0, 14.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kTransmissionLine);
+  add_dev(14, 260.0, 410.0, 56.0, 14.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kTransmissionLine);
+  add_dev(15, 130.0, 340.0, 56.0, 14.0,
+          {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+          ElectricalRole::kTransmissionLine);
+
+  auto add_hw = [&](Id cid, Id s, Id sp, Id d, Id dp) {
+    h_conns[cid] = {cid, s, sp, d, dp};
+    h_eh[cid] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+  };
+  add_hw(1, 1, 1001, 12, 100);
+  add_hw(2, 12, 200, 2, 1000);
+  add_hw(3, 2, 1001, 13, 100);
+  add_hw(4, 13, 200, 3, 1000);
+  add_hw(5, 3, 1001, 14, 100);
+  add_hw(6, 14, 200, 4, 1000);
+  add_hw(7, 4, 1001, 15, 100);
+  add_hw(8, 15, 200, 1, 1000);
+  add_hw(9, 10, 200, 1, 1002);
+  add_hw(10, 11, 200, 3, 1002);
+
+  const LayoutResult hres =
+      ComputeElectricalLayout(h_blocks, h_conns, h_hints, cfg, h_eh);
+  CHECK(hres.block_rects.size() == h_blocks.size());
+  CHECK(hres.fallback_route_conns.empty());
+  VerifyNoBlockOverlap(hres.block_rects);
+
+  std::unordered_map<Id, Rect> hmap;
+  for (const auto& kv : hres.block_rects) hmap[kv.first] = kv.second;
+  for (Id bid : {Id{1}, Id{2}, Id{3}, Id{4}}) {
+    const Rect& br = hmap.at(bid);
+    CHECK((br.r - br.l) > (br.b - br.t) + 10.0);
+  }
+  for (const auto& kv : hres.block_updated_pins) {
+    if (kv.first > 4) continue;
+    for (const Pin& p : kv.second) {
+      CHECK(p.dirs == kUp || p.dirs == kDown);
+    }
+  }
+  auto center_y = [&](Id id) {
+    const Rect& r = hmap.at(id);
+    return 0.5 * (r.t + r.b);
+  };
+  const double cy_bus1 = center_y(1);
+  const double cy_bus2 = center_y(2);
+  const double cy_l23 = center_y(13);
+  const double cy_l14 = center_y(15);
+  const double cy_min = std::min(cy_bus1, cy_bus2);
+  const double cy_max = std::max(cy_bus1, cy_bus2);
+  CHECK(std::abs(cy_l23 - cy_bus2) >= 30.0);
+  CHECK(cy_l23 > cy_min + 10.0 && cy_l23 < cy_max - 10.0);
+  CHECK(std::abs(cy_l14 - cy_bus1) >= 30.0);
+  CHECK(cy_l14 > cy_min + 10.0 && cy_l14 < cy_max - 10.0);
+
+  std::unordered_map<Id, std::vector<Point>> hroutes;
+  for (const auto& kv : hres.layered_routes) hroutes[kv.first] = kv.second;
+  for (Id cid : {Id{3}, Id{4}, Id{7}, Id{8}}) {
+    CHECK(hroutes.at(cid).size() <= 3);
+  }
+  for (Id cid : {Id{1}, Id{2}, Id{5}, Id{6}}) {
+    CHECK(hroutes.at(cid).size() == 2);
+  }
 }
 
 }  // namespace localroute

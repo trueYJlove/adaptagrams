@@ -277,6 +277,10 @@ void CanvasWidget::UpdateSplitAndPreconnectPreview(
     for (localroute::Id cid : route_spatial_index_.Query(raw_rect)) {
       const auto cit = conns.find(cid);
       if (cit == conns.end() || cit->second.src == cit->second.dst) continue;
+      if (IsBusbarBlock(bid) &&
+          (IsBusbarBlock(cit->second.src) || IsBusbarBlock(cit->second.dst))) {
+        continue;
+      }
       const auto rit = routes.find(cid);
       if (rit == routes.end() || rit->second.points.size() < 2) continue;
       const auto& pts = rit->second.points;
@@ -331,6 +335,7 @@ void CanvasWidget::UpdateSplitAndPreconnectPreview(
     const localroute::Point mpt = pin_at(raw_rect, mp);
     for (localroute::Id pid : peers) {
       if (pid == bid) continue;
+      if (IsBusbarBlock(bid) && IsBusbarBlock(pid)) continue;
       const auto pit = all_blocks.find(pid);
       if (pit == all_blocks.end()) continue;
       const localroute::Block& pblk = pit->second;
@@ -475,6 +480,11 @@ bool CanvasWidget::CommitSplitOnWireIfActive(localroute::Id block_id,
   }
 
   const localroute::Conn orig = cit->second;
+  if (IsBusbarBlock(block_id) &&
+      (IsBusbarBlock(orig.src) || IsBusbarBlock(orig.dst))) {
+    split_preview_ = SplitTargetPreview{};
+    return false;
+  }
   if (const auto rit = view.all_routes().find(orig.id);
       rit != view.all_routes().end()) {
     cmd->before_routes.emplace_back(orig.id, rit->second);
@@ -510,6 +520,11 @@ bool CanvasWidget::CommitSplitOnWireIfActive(localroute::Id block_id,
 bool CanvasWidget::CommitPreconnectIfActive(localroute::Id block_id,
                                             EditPayload* cmd) {
   if (!preconnect_preview_.active || !cmd) return false;
+  if (IsBusbarBlock(block_id) &&
+      IsBusbarBlock(preconnect_preview_.peer_block_id)) {
+    preconnect_preview_ = PreconnectPreview{};
+    return false;
+  }
   const localroute::Conn conn =
       preconnect_preview_.moving_is_source
           ? localroute::Conn{next_conn_id_++, block_id,

@@ -468,6 +468,10 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       }
       if (src_is_input) {
         hover_branch_target_ = FindBranchWireTarget(pos);
+        if (hover_branch_target_.valid && IsBusbarBlock(wire_src_.block_id) &&
+            IsBusbarBlock(hover_branch_target_.src_block)) {
+          hover_branch_target_ = BranchTargetHit{};
+        }
         if (hover_branch_target_.valid) {
           drag_current_world_ = QPointF(hover_branch_target_.point.x,
                                         hover_branch_target_.point.y);

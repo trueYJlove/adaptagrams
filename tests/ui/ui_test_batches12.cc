@@ -386,31 +386,35 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
       // Preset -10: Power Grid + Exciter/Governor/Protection Hybrid
       combo->setCurrentIndex(idx10);
       QApplication::processEvents();
-      require(cw->block_count() == 15 && cw->conn_count() == 18,
-              "Preset -10 must load 15 blocks and 18 closed-loop hybrid wires");
+      require(cw->block_count() == 18 && cw->conn_count() == 21,
+              "Preset -10 must load 18 blocks and 21 closed-loop hybrid wires");
       {
         const auto& pre_bmap = cw->router_view().all_blocks();
         localroute::Rect pre_ring = pre_bmap.at(1).rect;
         for (localroute::Id pid :
              {localroute::Id{1}, localroute::Id{2}, localroute::Id{3},
               localroute::Id{4}, localroute::Id{10}, localroute::Id{11},
-              localroute::Id{12}}) {
+              localroute::Id{12}, localroute::Id{13}, localroute::Id{14},
+              localroute::Id{15}}) {
           const localroute::Rect& r = pre_bmap.at(pid).rect;
           pre_ring.t = std::min(pre_ring.t, r.t);
         }
         require(pre_bmap.at(100).rect.b < pre_ring.t,
-                "Preset -10 initial control loop state must be scrambled before Auto Arrange");
+                "Preset -10 initial control loop state must be scrambled "
+                "before Auto Arrange");
       }
       cw->ArrangeSystemAutomatically();
-      verify_zero_block_overlaps(cw->router_view().all_blocks(),
-                                 "Preset -10 Auto Arrange must have zero overlaps");
+      verify_zero_block_overlaps(
+          cw->router_view().all_blocks(),
+          "Preset -10 Auto Arrange must have zero overlaps");
       {
         const auto& bmap = cw->router_view().all_blocks();
         localroute::Rect ring = bmap.at(1).rect;
         for (localroute::Id pid :
              {localroute::Id{1}, localroute::Id{2}, localroute::Id{3},
               localroute::Id{4}, localroute::Id{10}, localroute::Id{11},
-              localroute::Id{12}}) {
+              localroute::Id{12}, localroute::Id{13}, localroute::Id{14},
+              localroute::Id{15}}) {
           const localroute::Rect& r = bmap.at(pid).rect;
           ring.l = std::min(ring.l, r.l);
           ring.t = std::min(ring.t, r.t);
@@ -424,18 +428,52 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
           require(bmap.at(cid).rect.t > ring.b + 4.0,
                   "Preset -10 control loops must remain below busbar ring");
         }
+        for (const auto& ckv : cw->router_view().all_conns()) {
+          require(!canvas::core::IsDirectBusbarToBusbarConnection(
+                      cw->canvas_model().FindBlock(ckv.second.src),
+                      cw->canvas_model().FindBlock(ckv.second.dst)),
+                  "Preset -10 must contain zero direct busbar-to-busbar wires");
+        }
         for (const auto& rkv : cw->router_view().all_routes()) {
           require(rkv.second.status == localroute::Status::kValid &&
                       rkv.second.points.size() >= 2,
                   "Preset -10 Auto Arrange must produce all kValid routes");
+        }
+        auto rect_cy = [](const localroute::Rect& r) {
+          return 0.5 * (r.t + r.b);
+        };
+        const double cy_b1 = rect_cy(bmap.at(1).rect);
+        const double cy_b2 = rect_cy(bmap.at(2).rect);
+        const double cy_l23 = rect_cy(bmap.at(13).rect);
+        const double cy_l14 = rect_cy(bmap.at(15).rect);
+        const double cy_lo = std::min(cy_b1, cy_b2);
+        const double cy_hi = std::max(cy_b1, cy_b2);
+        require(std::abs(cy_l23 - cy_b2) >= 30.0 && cy_l23 > cy_lo + 10.0 &&
+                    cy_l23 < cy_hi - 10.0,
+                "Preset -10 Line_23 must sit in inward corridor between rows");
+        require(std::abs(cy_l14 - cy_b1) >= 30.0 && cy_l14 > cy_lo + 10.0 &&
+                    cy_l14 < cy_hi - 10.0,
+                "Preset -10 Line_14 must sit in inward corridor between rows");
+        const auto& rmap10 = cw->router_view().all_routes();
+        for (localroute::Id hcid : {localroute::Id{3}, localroute::Id{19},
+                                    localroute::Id{5}, localroute::Id{21}}) {
+          require(
+              rmap10.at(hcid).points.size() <= 3,
+              "Preset -10 horizontal busbar-to-line wire must have <= 1 bend");
+        }
+        for (localroute::Id vcid : {localroute::Id{1}, localroute::Id{2},
+                                    localroute::Id{4}, localroute::Id{20}}) {
+          require(rmap10.at(vcid).points.size() == 2,
+                  "Preset -10 vertical ring wire must stay straight (0 bends)");
         }
       }
 
       // Preset -11: 3,000-node Multi-Voltage Provincial Grid
       combo->setCurrentIndex(idx11);
       QApplication::processEvents();
-      require(cw->block_count() == 3000 && cw->conn_count() == 3531,
-              "Preset -11 must load 3,000 blocks and 3,531 zero-dangling wires");
+      require(
+          cw->block_count() == 3000 && cw->conn_count() == 3531,
+          "Preset -11 must load 3,000 blocks and 3,531 zero-dangling wires");
 #ifndef NDEBUG
       require(cw->route_mode() == CanvasWidget::RouteMode::kAsync,
               "Debug builds must auto-switch >=1000 block provincial preset to kAsync");

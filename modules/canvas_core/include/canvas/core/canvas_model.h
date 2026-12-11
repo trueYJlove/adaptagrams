@@ -252,6 +252,18 @@ struct CanvasBlockState {
   bool busbar_auto_resize = true;
 };
 
+inline bool IsBusbarVisual(const CanvasBlockState* vis) {
+  return vis &&
+         (vis->shape == BlockShape::kBusbar || vis->kind == BlockKind::kBusbar);
+}
+
+// Electrical modeling rule: two busbars must never be shorted by a zero-
+// impedance direct wire (always separate via line, transformer, or breaker).
+inline bool IsDirectBusbarToBusbarConnection(const CanvasBlockState* a,
+                                             const CanvasBlockState* b) {
+  return IsBusbarVisual(a) && IsBusbarVisual(b);
+}
+
 struct CanvasSignalState {
   std::uint64_t z_order = 0;
   SignalType type = SignalType::kScalar;

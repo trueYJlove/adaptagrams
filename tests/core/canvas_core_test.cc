@@ -1524,6 +1524,28 @@ int main(int argc, char* argv[]) {
               "Non-4-sided blocks must not trigger kBelow pin offset");
     }
 
+    // Electrical modeling rule: direct busbar-to-busbar connection guard.
+    {
+      canvas::core::CanvasBlockState bus_a;
+      bus_a.kind = canvas::core::BlockKind::kBusbar;
+      bus_a.shape = canvas::core::BlockShape::kBusbar;
+      canvas::core::CanvasBlockState bus_b;
+      bus_b.shape = canvas::core::BlockShape::kBusbar;
+      canvas::core::CanvasBlockState line_blk;
+      line_blk.kind = canvas::core::BlockKind::kPhysicalComponent;
+      Require(canvas::core::IsBusbarVisual(&bus_a) &&
+                  canvas::core::IsBusbarVisual(&bus_b) &&
+                  !canvas::core::IsBusbarVisual(&line_blk) &&
+                  !canvas::core::IsBusbarVisual(nullptr),
+              "IsBusbarVisual must detect kBusbar kind/shape");
+      Require(canvas::core::IsDirectBusbarToBusbarConnection(&bus_a, &bus_b),
+              "Direct busbar-to-busbar link must be flagged");
+      Require(
+          !canvas::core::IsDirectBusbarToBusbarConnection(&bus_a, &line_blk) &&
+              !canvas::core::IsDirectBusbarToBusbarConnection(&bus_a, nullptr),
+          "Busbar-to-equipment link must be permitted");
+    }
+
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;
     return 0;
   } catch (const std::exception& e) {

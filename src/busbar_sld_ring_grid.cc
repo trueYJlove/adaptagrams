@@ -1034,6 +1034,123 @@ bool LayoutSingleComponent(
     return sum;
   };
 
+  std::unordered_map<std::pair<Id, Id>, std::vector<std::size_t>, IdPairHash>
+      parallel_core_lanes;
+  for (std::size_t eid = 0; eid < chains.size(); ++eid) {
+    const ChainSegment& cs = chains[eid];
+    if (!cs.in_core || cs.chain_blocks.empty()) continue;
+    const auto key = (cs.a <= cs.b) ? std::make_pair(cs.a, cs.b)
+                                    : std::make_pair(cs.b, cs.a);
+    parallel_core_lanes[key].push_back(eid);
+  }
+
+  struct ParallelChainCorridor {
+    bool active = false;
+    double shift_sign = 0.0;
+    double inward_reach = 0.0;
+    double lane_total_shift = 0.0;
+  };
+  auto compute_parallel_chain_corridor =
+      [&](std::size_t eid, bool is_horiz,
+          bool is_vert) -> ParallelChainCorridor {
+    const ChainSegment& cs = chains[eid];
+    const auto gait = bus_grid.find(cs.a);
+    const auto gbit = bus_grid.find(cs.b);
+    if (gait == bus_grid.end() || gbit == bus_grid.end()) return {};
+    const GridCoord& ga = gait->second;
+    const GridCoord& gb = gbit->second;
+    const auto key = (cs.a <= cs.b) ? std::make_pair(cs.a, cs.b)
+                                    : std::make_pair(cs.b, cs.a);
+    const auto& lane_list = parallel_core_lanes.at(key);
+    std::size_t lane_idx = 0;
+    for (std::size_t li = 0; li < lane_list.size(); ++li) {
+      if (lane_list[li] == eid) {
+        lane_idx = li;
+        break;
+      }
+    }
+
+    if (is_horiz) {
+      const bool a_horz_bus =
+          (busbar_set.count(cs.a) != 0 && !bus_vertical[cs.a]);
+      const bool b_horz_bus =
+          (busbar_set.count(cs.b) != 0 && !bus_vertical[cs.b]);
+      if (!a_horz_bus && !b_horz_bus) return {};
+
+      double shift_sign = -1.0;
+      if (!is_tree_spine && max_gy >= 0.5) {
+        if (ga.gy < 0.5 && gb.gy < 0.5) {
+          shift_sign = 1.0;
+        } else if (ga.gy > max_gy - 0.5 && gb.gy > max_gy - 0.5) {
+          shift_sign = -1.0;
+        } else {
+          shift_sign = (ga.gy <= ring_cgy) ? 1.0 : -1.0;
+        }
+      }
+      double max_cross_dim = 14.0;
+      for (std::size_t le : lane_list) {
+        for (Id mb : chains[le].chain_blocks) {
+          const auto dwh = OrientedDims(mb, 0, orig_blocks, hints, cfg);
+          max_cross_dim = std::max(max_cross_dim, dwh.second);
+        }
+      }
+      const double base_offset =
+          SnapCoord(std::max(40.0, 0.5 * max_cross_dim + 28.0), grid);
+      const double lane_step = std::max(pin_space, max_cross_dim + item_gap);
+      const double inward_reach =
+          base_offset + static_cast<double>(lane_list.size() - 1) * lane_step +
+          0.5 * max_cross_dim;
+      const double lane_total_shift =
+          SnapCoord(shift_sign * (base_offset +
+                                  static_cast<double>(lane_idx) * lane_step),
+                    grid);
+      return {true, shift_sign, inward_reach, lane_total_shift};
+    }
+
+    if (is_vert) {
+      const bool a_vert_bus =
+          (busbar_set.count(cs.a) != 0 && bus_vertical[cs.a]);
+      const bool b_vert_bus =
+          (busbar_set.count(cs.b) != 0 && bus_vertical[cs.b]);
+      if (!a_vert_bus || !b_vert_bus) return {};
+
+      double shift_sign = 1.0;
+      if (!is_tree_spine && max_gx >= 0.5) {
+        if (ga.gx < 0.5 && gb.gx < 0.5) {
+          shift_sign = 1.0;
+        } else if (ga.gx > max_gx - 0.5 && gb.gx > max_gx - 0.5) {
+          shift_sign = -1.0;
+        } else {
+          shift_sign = (ga.gx <= ring_cgx) ? 1.0 : -1.0;
+        }
+      }
+      double max_cross_dim = 14.0;
+      for (std::size_t le : lane_list) {
+        for (Id mb : chains[le].chain_blocks) {
+          const auto hit = hints.find(mb);
+          const int cand_qt = (hit != hints.end()) ? ResolveAllowedQuarterTurn(
+                                                         hit->second, 1, cfg)
+                                                   : 1;
+          const auto dwh = OrientedDims(mb, cand_qt, orig_blocks, hints, cfg);
+          max_cross_dim = std::max(max_cross_dim, dwh.first);
+        }
+      }
+      const double base_offset =
+          SnapCoord(std::max(40.0, 0.5 * max_cross_dim + 28.0), grid);
+      const double lane_step = std::max(pin_space, max_cross_dim + item_gap);
+      const double inward_reach =
+          base_offset + static_cast<double>(lane_list.size() - 1) * lane_step +
+          0.5 * max_cross_dim;
+      const double lane_total_shift =
+          SnapCoord(shift_sign * (base_offset +
+                                  static_cast<double>(lane_idx) * lane_step),
+                    grid);
+      return {true, shift_sign, inward_reach, lane_total_shift};
+    }
+
+    return {};
+  };
+
   double min_col_span = 180.0;
   for (const ChainSegment& cs : chains) {
     if (!cs.in_core) continue;
@@ -1061,6 +1178,40 @@ bool LayoutSingleComponent(
       min_col_span =
           std::max(min_col_span,
                    (bot_total_w + 180.0) / static_cast<double>(n_cols - 1));
+    }
+  }
+  {
+    std::vector<double> col_inward_right(n_cols, 0.0);
+    std::vector<double> col_inward_left(n_cols, 0.0);
+    for (std::size_t eid = 0; eid < chains.size(); ++eid) {
+      const ChainSegment& cs = chains[eid];
+      if (!cs.in_core || cs.chain_blocks.empty()) continue;
+      const auto ga = bus_grid.find(cs.a);
+      const auto gb = bus_grid.find(cs.b);
+      if (ga == bus_grid.end() || gb == bus_grid.end()) continue;
+      if (std::abs(ga->second.gx - gb->second.gx) >= 0.25 ||
+          std::abs(ga->second.gy - gb->second.gy) <= 0.5) {
+        continue;
+      }
+      const ParallelChainCorridor corridor =
+          compute_parallel_chain_corridor(eid, false, true);
+      if (!corridor.active) continue;
+      const std::size_t c = static_cast<std::size_t>(
+          std::clamp<int>(static_cast<int>(std::round(ga->second.gx)), 0,
+                          static_cast<int>(n_cols) - 1));
+      if (corridor.shift_sign > 0.0) {
+        col_inward_right[c] =
+            std::max(col_inward_right[c], corridor.inward_reach);
+      } else {
+        col_inward_left[c] =
+            std::max(col_inward_left[c], corridor.inward_reach);
+      }
+    }
+    for (std::size_t c = 0; c + 1 < n_cols; ++c) {
+      if (col_inward_right[c] > 0.0 || col_inward_left[c + 1] > 0.0) {
+        min_col_span = std::max(
+            min_col_span, col_inward_right[c] + col_inward_left[c + 1] + 96.0);
+      }
     }
   }
   min_col_span = SnapCoord(min_col_span, grid);
@@ -1098,6 +1249,44 @@ bool LayoutSingleComponent(
         if (radial_dims[ridx].oy > 0.5) {
           row_step_mid_bot =
               std::max(row_step_mid_bot, radial_dims[ridx].depth + 48.0);
+        }
+      }
+    }
+  }
+  {
+    std::vector<double> row_inward_down(n_rows, 0.0);
+    std::vector<double> row_inward_up(n_rows, 0.0);
+    for (std::size_t eid = 0; eid < chains.size(); ++eid) {
+      const ChainSegment& cs = chains[eid];
+      if (!cs.in_core || cs.chain_blocks.empty()) continue;
+      const auto ga = bus_grid.find(cs.a);
+      const auto gb = bus_grid.find(cs.b);
+      if (ga == bus_grid.end() || gb == bus_grid.end()) continue;
+      if (std::abs(ga->second.gy - gb->second.gy) >= 0.25 ||
+          std::abs(ga->second.gx - gb->second.gx) <= 0.5) {
+        continue;
+      }
+      const ParallelChainCorridor corridor =
+          compute_parallel_chain_corridor(eid, true, false);
+      if (!corridor.active) continue;
+      const std::size_t r = static_cast<std::size_t>(
+          std::clamp<int>(static_cast<int>(std::round(ga->second.gy)), 0,
+                          static_cast<int>(n_rows) - 1));
+      if (corridor.shift_sign > 0.0) {
+        row_inward_down[r] =
+            std::max(row_inward_down[r], corridor.inward_reach);
+      } else {
+        row_inward_up[r] = std::max(row_inward_up[r], corridor.inward_reach);
+      }
+    }
+    for (std::size_t r = 0; r + 1 < n_rows; ++r) {
+      if (row_inward_down[r] > 0.0 || row_inward_up[r + 1] > 0.0) {
+        const double need_gap =
+            row_inward_down[r] + row_inward_up[r + 1] + 106.0;
+        if (r == 0) {
+          row_step_top_mid = std::max(row_step_top_mid, need_gap);
+        } else {
+          row_step_mid_bot = std::max(row_step_mid_bot, need_gap);
         }
       }
     }
@@ -1201,16 +1390,6 @@ bool LayoutSingleComponent(
     }
   }
 
-  std::unordered_map<std::pair<Id, Id>, std::vector<std::size_t>, IdPairHash>
-      parallel_core_lanes;
-  for (std::size_t eid = 0; eid < chains.size(); ++eid) {
-    const ChainSegment& cs = chains[eid];
-    if (!cs.in_core || cs.chain_blocks.empty()) continue;
-    const auto key = (cs.a <= cs.b) ? std::make_pair(cs.a, cs.b)
-                                    : std::make_pair(cs.b, cs.a);
-    parallel_core_lanes[key].push_back(eid);
-  }
-
   for (std::size_t eid = 0; eid < chains.size(); ++eid) {
     const ChainSegment& cs = chains[eid];
     if (!cs.in_core || cs.chain_blocks.empty()) continue;
@@ -1228,6 +1407,10 @@ bool LayoutSingleComponent(
     const GridCoord& gb = gbit->second;
     const bool horiz = (std::abs(ga.gy - gb.gy) < 0.25 &&
                         std::abs(cb.x - ca.x) >= std::abs(cb.y - ca.y));
+    const bool is_vert_col = (!horiz && std::abs(ga.gx - gb.gx) < 0.25 &&
+                              std::abs(ga.gy - gb.gy) > 0.5);
+    const ParallelChainCorridor corridor =
+        compute_parallel_chain_corridor(eid, horiz, is_vert_col);
 
     const auto key = (cs.a <= cs.b) ? std::make_pair(cs.a, cs.b)
                                     : std::make_pair(cs.b, cs.a);
@@ -1264,7 +1447,10 @@ bool LayoutSingleComponent(
 
     const std::size_t k = cs.chain_blocks.size();
     if (horiz) {
-      const double y_axis = SnapCoord(0.5 * (ca.y + cb.y) + lane_off, grid);
+      const double y_axis = SnapCoord(
+          0.5 * (ca.y + cb.y) +
+              (corridor.active ? corridor.lane_total_shift : lane_off),
+          grid);
       const double x0 = ca.x;
       const double x1 = cb.x;
       for (std::size_t i = 0; i < k; ++i) {
@@ -1315,7 +1501,9 @@ bool LayoutSingleComponent(
             x_drop = x_axis - 28.0;
         }
       }
-      x_drop = SnapCoord(x_drop + lane_off, grid);
+      x_drop = SnapCoord(corridor.active ? (x_axis + corridor.lane_total_shift)
+                                         : (x_drop + lane_off),
+                         grid);
       const double y0 = ca.y;
       const double y1 = cb.y;
       for (std::size_t i = 0; i < k; ++i) {
