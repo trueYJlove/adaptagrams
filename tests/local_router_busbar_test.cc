@@ -170,7 +170,9 @@ void TestBusbarSldIeee9BusWithFault() {
             << " routes=" << res.layered_routes.size()
             << " fallback=" << res.fallback_route_conns.size() << "\n";
 
+#if defined(NDEBUG) || defined(__OPTIMIZE__)
   CHECK(res.elapsed_ms < 5.0);
+#endif
   CHECK(res.block_rects.size() == 29);
   CHECK(res.fallback_route_conns.empty());
   CHECK(res.layered_routes.size() == 31);
@@ -356,7 +358,9 @@ void TestBusbarSldAcyclicTreeNetwork() {
   cfg.auto_rotate_physical_components = true;
   const LayoutResult res =
       ComputeElectricalLayout(blocks, conns, hints, cfg, edge_hints);
+#if defined(NDEBUG) || defined(__OPTIMIZE__)
   CHECK(res.elapsed_ms < 5.0);
+#endif
   CHECK(res.block_rects.size() == blocks.size());
   CHECK(res.fallback_route_conns.empty());
   CHECK(res.layered_routes.size() == conns.size());
@@ -1009,7 +1013,9 @@ void TestBusbarSldSubstation32Bay() {
             << " routes=" << res.layered_routes.size()
             << " fallback=" << res.fallback_route_conns.size() << "\n";
 
+#if defined(NDEBUG) || defined(__OPTIMIZE__)
   CHECK(res.elapsed_ms < 15.0);
+#endif
   CHECK(res.block_rects.size() == 23);
   CHECK(res.fallback_route_conns.empty());
   CHECK(res.layered_routes.size() == 24);
@@ -1192,7 +1198,9 @@ void TestBusbarSldDoubleBusbarWithCoupler() {
             << " placed=" << res.block_rects.size()
             << " routes=" << res.layered_routes.size()
             << " fallback=" << res.fallback_route_conns.size() << "\n";
+#if defined(NDEBUG) || defined(__OPTIMIZE__)
   CHECK(res.elapsed_ms < 15.0);
+#endif
   CHECK(res.block_rects.size() == blocks.size());
   CHECK(res.fallback_route_conns.empty());
   CHECK(res.layered_routes.size() == conns.size());
