@@ -11,19 +11,21 @@
 
 ## 效果展示
 
-### 1. 电气原理图与实时诊断工作台（三相线束 + 整流主回路）
+### 1. 桌面建模工作台全貌（元件库 / 模型层次树 / 六层画布 / 属性检查器 / 实时 HUD）
 
-![电气原理图与实时诊断工作台](docs/images/workbench_electrical_hud.png)
+![桌面建模工作台全貌](docs/images/workbench_showcase.png)
 
 ### 2. 电力-控制混合域闭环协同排版（四母线主回路 + 调速/励磁/保护闭环）
 
 ![电力-控制混合域闭环协同排版](docs/images/hybrid_power_control.png)
 
-### 3. 电力系统单线图（SLD Track C）自动排版前后对比
+### 3. IEEE 9-Bus 环形电网 SLD 自动排版前后对比
 
-| IEEE 9-Bus 环形电网（排版前 / 排版后） | 500 kV 3/2 接线双母线变电站（排版前 / 排版后） |
-| :---: | :---: |
-| ![IEEE 9-Bus 自动排版对比](docs/images/ieee9bus_before_after.png) | ![500 kV 3/2 接线变电站自动排版对比](docs/images/substation_32_before_after.png) |
+![IEEE 9-Bus 自动排版前后对比](docs/images/ieee9bus_before_after.png)
+
+### 4. 500 kV 3/2 接线双母线变电站自动排版前后对比
+
+![500 kV 3/2 接线变电站自动排版前后对比](docs/images/substation_32_before_after.png)
 
 ## 核心特性
 
