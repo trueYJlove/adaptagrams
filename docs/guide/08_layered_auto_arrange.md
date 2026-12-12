@@ -164,6 +164,8 @@ flowchart TD
 2. **显式迭代栈 `place_block_iter`**：Windows 默认线程栈只有 1 MB，万级图下经典递归 `place_block` 极易栈溢出。代码用 `std::vector<PlaceFrame> place_stack` 改写为显式迭代，并在 Phase 2 严格分离“块内基线计算（Alg. 3a）”与“类别 DAG 逆拓扑 `shift` 传播（Alg. 3b，外加最多 6 轮有界松弛防残余交叉成环）”，彻底消除原版 2001 论文中的跨类别嵌套重叠 Bug。
 3. **四向平衡 + 多扇出偏向 + Post-BK N/S 补足**：分别跑 UL/UR/DL/DR 四趟对齐并取中间两值的平均（平衡取中值）；对非虚节点的多扇出边优先偏向最高目标端口以减少十字四叉分线；最后执行一趟 $O(V+E)$ 的 Post-BK 扫描，为邻层 N/S 进出边在不拉歪远距水平锚定块的前提下补足 `pref_stub` 垂直引出净空。
 
+四向平衡可能留下近乎水平的小台阶。反馈链就位后，`AlignShortJogs()` 在不改变分量上下边界和列内间距约束的前提下试移真实节点，虚节点只作锚点。排查时先比较端口和虚通道的 Y 坐标，不要直接删除折点，否则会形成斜线或脱离端口。详见[自动排版规格](../specs/auto_arrange_spec.md)。
+
 ### 5.3 局部排版的固定障碍两级避让（`ResolvePartialLayoutAgainstFixedObstacles()`）
 
 当用户只框选画布中的一部分模块触发“局部自动排版”时，未选中的模块与外部 `Area` 必须纹丝不动（ADR-0003 最小扰动原则）。`ResolvePartialLayoutAgainstFixedObstacles()` 提供两级策略：

@@ -19,6 +19,9 @@ class QMimeData;
 // Dedicated test-only friend peer for CanvasWidget and MainWindow.
 // Keeps production widget headers free of test/smoke hooks (P0-12 gate = 0).
 struct CanvasTestPeer {
+  static void ToggleSimulationPreview(MainWindow* win) {
+    win->act_sim_->trigger();
+  }
   static bool OnlyRootRemains(const CanvasWidget& w) {
     if (w.saved_pages_.size() != 1 || !w.saved_pages_.count(0) ||
         w.page_undo_stacks_.size() != 1 || !w.page_undo_stacks_.count(0)) {

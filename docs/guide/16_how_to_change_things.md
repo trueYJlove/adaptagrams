@@ -8,7 +8,7 @@
 
 1. **新增一个内建语义块 / 物理元件**
 2. **调优正交布线代价与分轨惩罚参数**
-3. **新增一个键盘快捷键或交互工具（`IInteractionTool`）**
+3. **新增一个键盘快捷键或交互工具**
 4. **新增一个渲染通道（`IRenderPass`）或视觉覆盖层**
 5. **新增一个 Theme / Interaction 外置 JSON 热配置项**
 6. **新增一个内置演示/测试预设场景（Preset）**
@@ -134,12 +134,12 @@ flowchart LR
    - 接口定义：`modules/canvas_render/include/canvas/render/render_pass.h`（`IRenderPass`、`RenderSceneSnapshot`）。
    - 如果需要传递新的开关或只读状态，给 `RenderSceneSnapshot` 追加带默认值的字段。
    - 在 `modules/canvas_render/include/canvas/render/render_passes.h` 声明新 Pass（或直接复用 `CallbackRenderPass`），并在对应 `.cc` 文件（登记到 `modules/canvas_render/CMakeLists.txt`）实现 `Name()`、`LayerIndex()` 与 `Render()`。
-   - 在 `modules/canvas_render/src/render_pipeline.cc` 的 `RenderPipeline::AddDefaultPasses()` 中按正确 `LayerIndex()` 注册（`RenderPipeline` 会按图层顺序执行）。
+   - 在离屏测试中用 `RenderPipeline::AddPass()` 注册新通道，并验证 `LayerIndex()` 的顺序。管线不会自动创建通道。
 2. **接入实时工作台宿主（L3）**
    - 文件：`modules/canvas_widgets/canvas_render_pipeline_host.cc`
    - 符号：`CanvasWidget::InitRenderPipeline()` 与 `CanvasWidget::paintEvent()`
    - 做法：在 `InitRenderPipeline()` 中将该 Pass（或对应 `CallbackRenderPass`）接入实时管线，并在 `paintEvent()` 组装 `RenderSceneSnapshot` 时填充新状态字段。
-   - **性能铁律**：如果是世界空间覆盖层，务必先用 `scene.camera.WorldViewportRect()` 做视口裁剪；如果是 1px 细线，使用 `QPen::setCosmetic(true)`；低缩放（`zoom < 0.35`）下考虑做 LOD 剔除，避免拖垮 10k 帧率；严禁使用 `QGraphicsDropShadowEffect` 或 `QOpenGLWidget`（会被 `check_repo_redlines.py` 拦截）。
+   - **性能铁律**：如果是世界空间覆盖层，务必先用 `scene.camera.VisibleWorldRect()` 做视口裁剪；如果是 1px 细线，使用 `QPen::setCosmetic(true)`；低缩放（`zoom < 0.35`）下考虑做 LOD 剔除，避免拖垮 10k 帧率；严禁使用 `QGraphicsDropShadowEffect` 或 `QOpenGLWidget`（会被 `check_repo_redlines.py` 拦截）。
 
 ### 必跑测试与文档同步
 
@@ -199,7 +199,7 @@ flowchart LR
      5. 调用 `ResetLocalView()` 或 `FitAll()`。
 2. **接入主窗体下拉菜单与命令行 `--scale` 参数**
    - 文件：`modules/canvas_widgets/main_window.cc`
-   - 做法：在 `scale_combo_` 中增加新条目（例如 `userData = -13`），并在加载分发逻辑中将 `-13` 路由到 `canvas_->LoadPresetYourScene()`。这样既能从顶部工具栏切换，也能直接通过 `./canvas_app --scale -13` 启动直达。
+   - 做法：在 `scale_combo_` 中增加新条目（例如 `userData = -13`），并在 `MainWindow::OnScaleChanged()` 的保存检查通过后，将 `-13` 分发到当前画布 `c->LoadPresetYourScene()`。这样既能从顶部工具栏切换，也能直接通过 `./canvas_app --scale -13` 启动直达。
 
 ### 必跑测试与文档同步
 

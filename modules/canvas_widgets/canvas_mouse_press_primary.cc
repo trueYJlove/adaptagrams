@@ -485,11 +485,13 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     last_signal_click_world_ = QPointF(click_world.x, click_world.y);
     has_last_signal_click_ = !highlighted_conns_.empty();
     last_signal_click_conn_id_ = hit_cid;
-    if (simulation_visual_preview_enabled_) {
+    if (simulation_visual_preview_enabled_ && !canvas_locked &&
+        !subtree.empty()) {
       for (localroute::Id cid : subtree) {
         CanvasSignalState& s = canvas_model_.EnsureSignal(cid);
         s.simulation_value_visible = !s.simulation_value_visible;
       }
+      MarkProjectModified();
     }
     SyncActionBarOverlay();
     update();

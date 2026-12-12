@@ -95,19 +95,56 @@ def reverse_include(rel, line):
   return target is not None and target > layer
 
 
+def project_layer(path):
+  try:
+    rel = Path(posixpath.normpath(path.as_posix())).relative_to(ROOT)
+  except ValueError:
+    return None
+  # Include directories may refer to a layer root, not just files below it.
+  return source_layer(rel.as_posix() + "/")
+
+
+QT_LAYERS = {"QtCore": 1, "QtGui": 2, "QtWidgets": 3, "QtSvg": 3}
+
+
 def check_target_graph(lines):
   seen = set()
   for line in lines:
-    target, links, sources = line.strip().split("|")
+    fields = line.split("|")
+    if len(fields) != 5 or fields[0] not in LINKS or not fields[2]:
+      yield f"invalid production target record: {line}"
+      continue
+    target, links, base, sources, includes = fields
+    if target in seen:
+      yield f"duplicate production target: {target}"
     seen.add(target)
     for link in filter(None, links.split(";")):
       if link not in LINKS[target]:
         yield f"{target}: disallowed target dependency {link}"
-    for source in sources.split(";"):
-      if "tests" in source.replace("\\", "/").split("/"):
-        yield f"{target}: test source in production target: {source}"
+    for kind, entries in (("source", sources), ("include", includes)):
+      for entry in sorted(set(entries.split(";")) - {""}):
+        path = Path(base) / entry.replace("\\", "/")
+        layer = project_layer(path)
+        if kind == "source" and "tests" in entry.replace("\\", "/").split("/"):
+          yield f"{target}: test source in production target: {entry}"
+        elif layer is not None and layer > LAYERS[target]:
+          yield f"{target}: reverse {kind} dependency {entry}"
+        if any(QT_LAYERS.get(part, 0) > LAYERS[target] for part in path.parts):
+          yield f"{target}: forbidden Qt {kind} dependency {entry}"
   if "local_router" not in seen:
     yield "missing local_router in target graph"
+
+
+def check_root_cmake(text):
+  """Quick literal check only. CMake's generated target graph resolves variables."""
+  commands = re.compile(
+      r"^\s*(?:add_library|add_executable|target_sources|target_include_directories)"
+      r"\s*\(\s*([^\s)]+)([^)]*)\)", re.I | re.M)
+  text = re.sub(r"#[^\n]*", "", text).replace("\\", "/")
+  for match in commands.finditer(text):
+    if match[1] in LINKS and re.search(r'[/\s";:]tests(?:[/\s";>]|$)', match[2]):
+      line = text.count("\n", 0, match.start(1)) + 1
+      yield f"CMakeLists.txt:{line}: production target {match[1]} references tests/"
 
 
 def check_compiled_deps(lines, build_dir, expected):
@@ -129,25 +166,19 @@ def check_compiled_deps(lines, build_dir, expected):
       continue
     checked.add((active, line))
     path = build_dir / line.strip().replace("\\", "/")
-    try:
-      rel = Path(posixpath.normpath(path.as_posix())).relative_to(ROOT)
-      layer = source_layer(rel.as_posix())
-    except ValueError:
-      layer = None
+    layer = project_layer(path)
     if layer is not None and layer > LAYERS[active]:
       yield f"{active}: reverse compiled dependency {path}"
     for part in path.parts[:-1]:
-      if part in {"QtCore", "QtGui", "QtWidgets", "QtSvg"}:
-        qt_layer = {"QtCore": 1, "QtGui": 2, "QtWidgets": 3, "QtSvg": 3}[part]
-        if qt_layer > LAYERS[active]:
-          yield f"{active}: forbidden Qt dependency {path}"
+      if QT_LAYERS.get(part, 0) > LAYERS[active]:
+        yield f"{active}: forbidden Qt dependency {path}"
         break
   for target in sorted(expected - seen):
     yield f"{target}: missing Ninja dependencies; build the target before checking"
 
 
 def is_ignored(rel: Path) -> bool:
-  for part in rel.parts:
+  for part in rel.parts[:-1]:
     if part in IGNORE_DIRS or part.startswith("build") or part.startswith("out"):
       return True
   name = rel.name
@@ -165,7 +196,7 @@ def main() -> int:
     violations.extend(check_target_graph(lines))
     if args.ninja:
       build = args.target_graph.resolve().parent
-      targets = {line.split("|")[0] for line in lines}
+      targets = {line.split("|")[0] for line in lines} & LINKS.keys()
       deps = subprocess.check_output([str(args.ninja), "-t", "deps"], cwd=build,
                                      encoding="utf-8", errors="replace")
       violations.extend(check_compiled_deps(deps.splitlines(), build, targets))
@@ -173,11 +204,12 @@ def main() -> int:
     parser.error("--ninja requires --target-graph")
   scanned = 0
 
-  for top in SCAN_DIRS:
+  for top in ("", *SCAN_DIRS):
     base = ROOT / top
     if not base.exists():
       continue
-    for path in sorted(base.rglob("*")):
+    paths = base.rglob("*") if top else base.iterdir()
+    for path in sorted(paths):
       if not path.is_file():
         continue
       rel = path.relative_to(ROOT)
@@ -198,6 +230,8 @@ def main() -> int:
       except UnicodeDecodeError:
         continue
 
+      if rel_posix == "CMakeLists.txt":
+        violations.extend(check_root_cmake(text))
       for lineno, line in enumerate(text.splitlines(), 1):
         # Brand-neutrality check on all text files.
         if BANNED_BRAND_RE.search(line):
@@ -216,8 +250,7 @@ def main() -> int:
         # Layer dependency DAG checks.
         if reverse_include(rel_posix, line):
           violations.append(f"{rel_posix}:{lineno}: reverse project include")
-        if rel_posix.startswith("include/localroute/") or rel_posix.startswith(
-            "src/"):
+        if source_layer(rel_posix) == 0:
           if ROUTER_FORBIDDEN_INC.search(line):
             violations.append(
                 f"{rel_posix}:{lineno}: L0 local_router must have zero Qt includes")

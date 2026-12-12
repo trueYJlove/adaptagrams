@@ -6,7 +6,7 @@
 
 读完本章，你将掌握：
 1. **双坐标空间投影**：`ViewportCamera` 如何统一世界坐标与屏幕 DIP 坐标的双向变换，并支撑光标锚定缩放、`FitRect()` 与保持中心重置 `100%`。
-2. **确定性 Z-Order 管线框架**：`RenderPipeline`、`IRenderPass` 与 `CallbackRenderPass` 如何按 `LayerIndex()` 升序调度 6 层绘制，并支持 `RenderToImage()` 离屏渲染。
+2. **确定性 Z-Order 管线框架**：`RenderPipeline`、`IRenderPass` 与 `CallbackRenderPass` 如何按 `LayerIndex()` 升序调度 6 层绘制，并通过绑定到 `QImage` 的 `QPainter` 离屏渲染。
 3. **无白底透明 Tunnel 交叉数学**：`tunnel_crossing_math` 如何通过分段线性 $\alpha(p) = \min_i \alpha_i(p)$ 与 `QLinearGradient(QGradient::LogicalMode)` 实现真正的 `alpha = 0` 净空断口，在彩色 Area 上绝不穿帮。
 4. **单源几何与着色协议**：`render_passes.cc` 里的 `ResolveDomainColor()`、像素对齐外框 `ComputeSnappedBlockFrame()`/`DrawSnappedRectBlockBorder()`、`DrawBlockSelectionFrame()` 与分支树裁剪 `BuildHighlightedBranchPlan()` 如何保证实时画布与离屏单测 100% 像素一致。
 5. **纯矢量符号绘制**：`block_symbol_painter.cc` 与 `physical_symbol_painter.cc` 如何用纯矢量代码绘制控制/信号源/母线与 20 类电气物理图元及 2x 元件库图标。
@@ -53,8 +53,8 @@ flowchart TB
 | :--- | :--- |
 | `modules/canvas_render/include/canvas/render/viewport_camera.h` | 声明 `ViewportCamera`：管理视口宽高、DPR、缩放比与平移偏移，提供 `SetViewport()`、`SetZoom()`、`SetPan()`、`WorldToScreen()`、`ScreenToWorld()`、`VisibleWorldRect()`、`SetZoomAtAnchor()`、`FitRect()`、`Reset100KeepingCenter()`、`PanByScreenDelta()`。 |
 | `modules/canvas_render/src/viewport_camera.cc` | 实现相机坐标变换矩阵与锚点缩放数学（缩放前后保证光标对应的世界点屏幕位置不变），以及 `FitRect()` 的留白计算与 `Reset100KeepingCenter()` 的居中保锚算法。 |
-| `modules/canvas_render/include/canvas/render/render_pass.h` | 定义只读绘制输入 `RenderSceneSnapshot`、通道抽象接口 `IRenderPass`（`Name()`、`LayerIndex()`、`Render()`）与管线编排器 `RenderPipeline`（`AddDefaultPasses()`、`AddPass()`、`ClearPasses()`、`PassCount()`、`RenderFrame()`、`RenderToImage()`）。 |
-| `modules/canvas_render/src/render_pipeline.cc` | 实现 `RenderPipeline`（含内置 Layer 0 `GridBackground` 背景 Pass）按 `LayerIndex()` 排序调度与 `RenderToImage()` 离屏位图渲染。 |
+| `modules/canvas_render/include/canvas/render/render_pass.h` | 定义只读绘制输入 `RenderSceneSnapshot`、通道抽象接口 `IRenderPass`（`Name()`、`LayerIndex()`、`Render()`）与管线编排器 `RenderPipeline`（`AddPass()`、`ClearPasses()`、`PassCount()`、`RenderFrame()`）。 |
+| `modules/canvas_render/src/render_pipeline.cc` | 实现 `GridBackgroundPass` 与 `RenderPipeline`。管线从空列表开始，按 `LayerIndex()` 稳定排序，每个通道前后保存、恢复画笔状态。 |
 
 ### 子域 B：单源视觉公式与 Tunnel 交叉数学（4 文件）
 
@@ -62,7 +62,7 @@ flowchart TB
 | :--- | :--- |
 | `modules/canvas_render/include/canvas/render/render_passes.h` | 声明便于宿主挂接的 `CallbackRenderPass`，以及跨 L2/L3 共享的单源视觉函数：`ResolveDomainColor()`、`MakeCanvasFont()`、`ComputeBlockBorderScreenWidthPx()`、`ComputeBlockBorderOpacityFactor()`、`ApplyBlockBorderZoomFade()`、`ComputeBlockSelectionOutlineWidthPx()`、`ComputeBlockSelectionGlowWidthPx()`、`ComputeBlockSelectionOutsetPx()`、`ComputeMultiBoxOutsetPx()`、`ComputeAdaptiveArrowGeometry()`、`TrimHighlightedRouteAgainstUnselected()`、`BuildHighlightedBranchPlan()`、`ComputeSoftShadowScale()`、`IsAxisAlignedRectBlockShape()`、`ComputeSnappedBlockFrame()`、`DrawSnappedRectBlockBorder()`、`DrawBlockSelectionFrame()`、`ComputeSelectedWireHaloWidthPx()`、`ComputeSelectedArrowHaloWidthPx()`、`ComputePhysicalWireScreenWidthPx()`、`ComputeSelectedPhysicalWireHaloWidthPx()`、`MakeSelectedWireHaloPen()`、`MakeSelectedArrowHaloPen()`、`FormatBlockFaceParameter()`。 |
 | `modules/canvas_render/src/render_passes.cc` | 实现 `render_passes.h` 中所有共享几何与着色公式：例如 `zoom < 1.0` 时的连续淡化系数 `0.15 + 0.85 * zoom`（`ComputeBlockBorderOpacityFactor()`）、100%→`1.0 px` 至 1000%→`4.0 px` 的连续边框线宽（`ComputeBlockBorderScreenWidthPx()`）、零 1px 白缝的屏幕对齐外框与蓝晕（`ComputeSnappedBlockFrame()`/`DrawSnappedRectBlockBorder()`/`DrawBlockSelectionFrame()`）、单源物理域着色 `ResolveDomainColor()`、分支树高亮裁剪 `BuildHighlightedBranchPlan()` 与块面参数溢出占位退化 `FormatBlockFaceParameter()`。 |
-| `modules/canvas_render/include/canvas/render/tunnel_crossing_math.h` & `modules/canvas_render/src/tunnel_crossing_math.cc` | 独立、无 Qt 依赖的 Tunnel 数学内核：`TunnelFadeSpan`、`TunnelDecomposition`、`SingleCrossingAlpha()`、`EvaluateTunnelAlpha()` 与 `ComputeTunnelCrossings()`。把数学逻辑与 `QPainter` 彻底解耦，确保可以单独做高精度边界单测。 |
+| `modules/canvas_render/include/canvas/render/tunnel_crossing_math.h` & `modules/canvas_render/src/tunnel_crossing_math.cc` | 无 Qt 依赖。普通信号和交叉候选共用 `ClipSignalSegment()`；裁剪只保留原端点的平头标记，隧道内切口由 `SubsegmentFlatCaps()` 单独处理。Tunnel 数学内核：`TunnelFadeSpan`、`TunnelDecomposition`、`SingleCrossingAlpha()`、`EvaluateTunnelAlpha()` 与 `ComputeTunnelCrossings()`。把数学逻辑与 `QPainter` 彻底解耦，确保可以单独做高精度边界单测。 |
 
 ### 子域 C：纯 Qt5::Gui 矢量图元绘制器（4 文件）
 
@@ -79,9 +79,9 @@ flowchart TB
 ## 四、为什么这样设计？关键架构权衡
 
 1. **`CallbackRenderPass` 实现 Strangler-Fig 渐进迁移**：
-   `CanvasWidget` 早期有大量交互态叠层细节（如动态悬浮提示、局部缓存优化），通过 `CallbackRenderPass`，L4 的 `CanvasWidget` 可以把自定义回调挂载进 `RenderPipeline` 的精确图层位置，既保持了 6 层统一 Z-Order 调度，又允许逐步把通用渲染逻辑下沉到 L2，而不会一次性破坏线上画布。
+   `CanvasWidget` 早期有大量交互态叠层细节（如动态悬浮提示、局部缓存优化），通过 `CallbackRenderPass`，L3 的 `CanvasWidget` 可以把自定义回调挂载进 `RenderPipeline` 的精确图层位置，既保持了 6 层统一 Z-Order 调度，又允许逐步把通用渲染逻辑下沉到 L2，而不会一次性破坏线上画布。
 2. **单源视觉函数消除“实时画布 vs 离屏黄金图”漂移**：
-   选中蓝框的线宽、外发光宽度、母线着色、窄缝自适应箭头长度全部收口在 `render_passes.cc`。无论是 L2 离屏 `RenderPipeline::RenderToImage()` 还是 L4 实时 `canvas_render_*.cc`，调用的都是同一套函数，确保黄金图测试真正守护桌面渲染保真度。
+   选中蓝框的线宽、外发光宽度、母线着色、窄缝自适应箭头长度全部收口在 `render_passes.cc`。L2 离屏测试可单独验证这些函数；L3 的 `canvas_render_*.cc` 还依赖实时交互状态，需要另跑工作台 UI 测试。
 3. **严格遵守 Qt 5.12.11 图形红线**：
    - 用 7 层手动羽化半透明矩形替代 `QGraphicsDropShadowEffect`；
    - 用 `QLinearGradient(QGradient::LogicalMode)` 替代 Qt 5.13+ 才有的 `QGradient::ObjectMode`；
@@ -137,7 +137,7 @@ flowchart TB
 </details>
 
 <details>
-<summary>3. 为什么 <code>RenderPipeline</code> 同时提供 <code>AddDefaultPasses()</code> 和 <code>CallbackRenderPass</code>？</summary>
+<summary>3. 如何为离屏测试和实时工作台分别装配绘制通道？</summary>
 
-`AddDefaultPasses()` 注册默认的背景清屏 Pass，供离屏测试快速初始化；而 `CallbackRenderPass` 允许 L3 宿主（`CanvasWidget`）把 6 层带有实时交互态与局部缓存的绘制函数按精确 `LayerIndex` 注入同一条管线，保持严格 Z-Order 一致性。
+两者均通过 `RenderPipeline::AddPass()` 显式注册。离屏测试只装配所需通道，将绘图目标设为 `QImage`，调用 `RenderFrame(painter, scene)`。实时工作台在 `CanvasWidget::InitRenderPipeline()` 中先添加 `GridBackgroundPass`，再用 `CallbackRenderPass` 接入其余五层。
 </details>

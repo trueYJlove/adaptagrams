@@ -23,6 +23,50 @@ int SingleCrossingAlpha(double dist, double half_gap, double fade_len) {
 
 }  // namespace
 
+std::uint8_t SubsegmentFlatCaps(std::uint8_t orig_fc, double orig0,
+                                double orig1, double s0, double s1,
+                                bool flat_interior) {
+  std::uint8_t fc = 0;
+  if (((orig_fc & 1) && std::abs(s0 - orig0) <= 1e-6) ||
+      (flat_interior && s0 > orig0 + 1e-6)) {
+    fc |= 1;
+  }
+  if (((orig_fc & 2) && std::abs(s1 - orig1) <= 1e-6) ||
+      (flat_interior && s1 < orig1 - 1e-6)) {
+    fc |= 2;
+  }
+  return fc;
+}
+
+std::optional<VisibleSignalSegment> ClipSignalSegment(
+    const localroute::Rect& vp, localroute::Point p0, localroute::Point p1,
+    std::uint8_t flat_caps) {
+  using Axis = VisibleSignalSegment::Axis;
+  const bool vertical = std::abs(p0.x - p1.x) <= 1e-6;
+  if (!vertical && std::abs(p0.y - p1.y) > 1e-6) {
+    if (!localroute::Box(p0, p1).Intersects(vp)) return std::nullopt;
+    return VisibleSignalSegment{Axis::kDiagonal, p0, p1, flat_caps};
+  }
+  const double fixed = vertical ? p0.x : p0.y;
+  if (fixed < (vertical ? vp.l : vp.t) || fixed > (vertical ? vp.r : vp.b)) {
+    return std::nullopt;
+  }
+  const double a = vertical ? p0.y : p0.x;
+  const double b = vertical ? p1.y : p1.x;
+  const double lo = std::min(a, b);
+  const double hi = std::max(a, b);
+  const double start = std::max(lo, vertical ? vp.t : vp.l);
+  const double end = std::min(hi, vertical ? vp.b : vp.r);
+  if (!(start < end)) return std::nullopt;
+  const auto caps = SubsegmentFlatCaps(flat_caps, lo, hi, start, end);
+  if (vertical) {
+    return VisibleSignalSegment{
+        Axis::kVertical, {fixed, start}, {fixed, end}, caps};
+  }
+  return VisibleSignalSegment{
+      Axis::kHorizontal, {start, fixed}, {end, fixed}, caps};
+}
+
 int EvaluateTunnelAlpha(double p, const std::vector<double>& crossings,
                         double half_gap, double fade_len) {
   const double safe_h = std::max(0.0, half_gap);

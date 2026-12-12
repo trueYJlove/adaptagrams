@@ -110,8 +110,11 @@ ctest --test-dir build-release --output-on-failure
 python3 scripts/check_repo_redlines.py
 # 使用 clang-format 18.1.4。全量模式检查所有受 Git 跟踪的 .cc/.h，包含嵌套目录。
 python3 scripts/check_format.py
-# 增量模式只检查相对指定基线新增、修改的行（含已暂存文件）。
+# 增量模式检查相对指定基线新增、修改的行（含已暂存文件；新文件先 git add）。
+# 与 HEAD 比较工作树，或将 HEAD 换成分支起点提交。移动文件按完整新文件检查。
 python3 scripts/check_format.py --since HEAD
+# 仅列各失败文件的第一条诊断，失败仍返回非零；省略 --since 也适用于全量检查。
+python3 scripts/check_format.py --since HEAD --summary
 ```
 
 > **大场景调试提示**：若需带调试符号排查 **1,000 模块以上（含 3,000–10,000 节点）** 拓扑，建议使用 **`-DCMAKE_BUILD_TYPE=RelWithDebInfo`**；工作台与测试目标在 Windows 下默认链接 8 MB 栈空间（`/STACK:8388608`），且 Debug 模式下加载 `>= 1,000` 模块场景会自动切换为异步路由以避免阻塞主线程。

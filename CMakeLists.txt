@@ -166,7 +166,10 @@ if(LOCALROUTE_BUILD_TESTS)
             string(APPEND _graph
                 "${_target}|$<TARGET_PROPERTY:${_target},LINK_LIBRARIES>;"
                 "$<TARGET_PROPERTY:${_target},INTERFACE_LINK_LIBRARIES>|"
-                "$<TARGET_PROPERTY:${_target},SOURCES>\n")
+                "$<TARGET_PROPERTY:${_target},SOURCE_DIR>|"
+                "$<TARGET_PROPERTY:${_target},SOURCES>|"
+                "$<TARGET_PROPERTY:${_target},INCLUDE_DIRECTORIES>;"
+                "$<TARGET_PROPERTY:${_target},INTERFACE_INCLUDE_DIRECTORIES>\n")
         endif()
     endforeach()
     set(_graph_file "${CMAKE_CURRENT_BINARY_DIR}/layer-targets-$<CONFIG>.txt")

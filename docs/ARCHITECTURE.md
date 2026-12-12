@@ -38,6 +38,8 @@
 
 **分层排版预算**：`ComputeLayeredLayout` 以 `LayoutConfig::max_total_nodes_budget` 为本次请求的硬上限。可移动模块、各层 Area 代理和跨层虚节点共享预算；锁定模块只作为障碍物。超限时返回 `skipped_due_to_budget`，不返回可应用的局部结果。详见[自动排版规格](specs/auto_arrange_spec.md)。
 
+**短折线对齐**：四向 BK 平衡后，普通控制图的相邻端口与跨层通道可能只差几个世界坐标单位。分轨前按层内净空试移真实模块及其中心线直连组，仍由原走廊路由生成精确端点；不在绘制阶段隐藏短竖段。范围与跳过条件见[自动排版规格](specs/auto_arrange_spec.md)。
+
 ### 3.1 二维空间网格索引（`SpatialGrid<Item>`）
 
 * **网格映射**：按 `Config::cell`（默认 `256.0`）使用 `std::floor(x / cell_)` 将二维坐标映射到整数格坐标，将 `(int32_t x, int32_t y)` 打包为 `uint64_t` 键，正确支持负坐标。
@@ -129,7 +131,7 @@
    * **禁止推动非关联线**：`MoveRouteSegment()` 与鼠标松手绝不触发 `ChannelNudger`，手调线严格停留在用户指定位置（撞障即置为 `Status::kDisplayOnly`），保证周边任意连线零扰动。
 4. **显式整理连线（`AutoRouteConnectors(conn_ids)`）**：
    * 仅当用户显式触发整理时，清除指定连线的 `user_modified = false`，跳过 `kReuse` 并采集局部邻近不同源 `Status::kValid` 线段（上限 `128` 条）传入 `Request::occupied_wires` 执行避障与拥挤分流求解，随后运行局部 `ChannelNudger` 完成等距分轨。
-   * `AutoRouteConnectors()` 暂存目标路线节点和相应的待算、紧缩标记，避免旧几何参与拥塞评分；`RouteAllParallel(..., true)` 暂时换出整套路由状态。若求解器抛错，恢复原路线、手调位和待算集合后再抛出异常。
+   * `AutoRouteConnectors()` 暂存目标路线节点和相应的待算、紧缩标记，避免旧几何参与拥塞评分；`RouteAllParallel` 将全图求解、发布、分轨及硬避让绕行视为一个批次。`reset_user_modified = false` 时先只读原路线求解，`true` 时先换出旧状态再求解。两种模式都保留原路线表、待算集合和紧缩标记，直至分轨结束；若求解器抛错，整批回滚后重抛，不提前清除手调位，也不保留本次新生成的路线。
 
 ## 4. 核心数据结构与配置参考
 
@@ -284,6 +286,8 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 ### 5.5 桌面工程会话
 
 `MainWindow` 把保存、替换和关闭操作交给明确的目标画布，不用活动标签推断其他会话的文件名。`CanvasWidget` 聚合活动页的撤销保存点和工程改动；从根页遍历可达页面后同步提交，成功才记录路径与保存点。载入先在临时结构中验证所有权树、活动页及导航链，再切换会话。子系统副本与树内导航的语义见 [ADR-0005](adr/0005-project-session-and-hierarchy.md)。
+
+仿真叠加开关是运行时状态，但信号的端口值可见性、显示状态、文本与总线叶值随工程保存。更新这些字段的交互使用 `MarkProjectModified()` 接入同一保存保护；仅切换路由模式或初始化内置预设不构成编辑。
 
 ## 6. 线程安全与商业工作台（`canvas_widgets` / `canvas_app`）交互能力说明
 

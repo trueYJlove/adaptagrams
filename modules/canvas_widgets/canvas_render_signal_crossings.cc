@@ -53,20 +53,7 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
     render_seg_flat_caps_[static_cast<std::size_t>(bucket)].push_back(
         flat_caps);
   };
-  auto sub_flat_caps = [](std::uint8_t orig_fc, double orig0, double orig1,
-                          double s0, double s1,
-                          bool flat_interior = false) -> std::uint8_t {
-    std::uint8_t fc = 0;
-    if (((orig_fc & 1) && std::abs(s0 - orig0) <= 1e-6) ||
-        (flat_interior && s0 > orig0 + 1e-6)) {
-      fc |= 1;
-    }
-    if (((orig_fc & 2) && std::abs(s1 - orig1) <= 1e-6) ||
-        (flat_interior && s1 < orig1 - 1e-6)) {
-      fc |= 2;
-    }
-    return fc;
-  };
+  using canvas::render::SubsegmentFlatCaps;
   std::size_t total_gap_fades = 0;
   std::size_t total_hops = 0;
 
@@ -229,9 +216,9 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
               const bool left_blocked = has_block_in_rect_x(left_box);
               if (right_blocked && left_blocked) continue;
               if (gap_start > cur_y + 1e-6) {
-                append_bucket_seg(
-                    v.bucket, QLineF(v.x, cur_y, v.x, gap_start),
-                    sub_flat_caps(v.flat_caps, v.y0, v.y1, cur_y, gap_start));
+                append_bucket_seg(v.bucket, QLineF(v.x, cur_y, v.x, gap_start),
+                                  SubsegmentFlatCaps(v.flat_caps, v.y0, v.y1,
+                                                     cur_y, gap_start));
               }
               const double dir = right_blocked ? -1.0 : 1.0;
               QPainterPath hop;
@@ -246,17 +233,16 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
           if (v.y1 > cur_y + 1e-6) {
             append_bucket_seg(
                 v.bucket, QLineF(v.x, cur_y, v.x, v.y1),
-                sub_flat_caps(v.flat_caps, v.y0, v.y1, cur_y, v.y1));
+                SubsegmentFlatCaps(v.flat_caps, v.y0, v.y1, cur_y, v.y1));
           }
         } else {
           const canvas::render::TunnelDecomposition decomp =
               canvas::render::ComputeTunnelCrossings(v.y0, v.y1, cross_ys_,
                                                      half_gap, fade_len);
           for (const auto& sp : decomp.solid_spans) {
-            append_bucket_seg(
-                v.bucket, QLineF(v.x, sp.first, v.x, sp.second),
-                sub_flat_caps(v.flat_caps, v.y0, v.y1, sp.first, sp.second,
-                              true));
+            append_bucket_seg(v.bucket, QLineF(v.x, sp.first, v.x, sp.second),
+                              SubsegmentFlatCaps(v.flat_caps, v.y0, v.y1,
+                                                 sp.first, sp.second, true));
           }
           for (const canvas::render::TunnelFadeSpan& f : decomp.fade_spans) {
             gap_fades_[v.bucket].push_back(
@@ -334,9 +320,9 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
               const bool bot_blocked = has_block_in_rect_y(bot_box);
               if (top_blocked && bot_blocked) continue;
               if (gap_start > cur_x + 1e-6) {
-                append_bucket_seg(
-                    h.bucket, QLineF(cur_x, h.y, gap_start, h.y),
-                    sub_flat_caps(h.flat_caps, h.x0, h.x1, cur_x, gap_start));
+                append_bucket_seg(h.bucket, QLineF(cur_x, h.y, gap_start, h.y),
+                                  SubsegmentFlatCaps(h.flat_caps, h.x0, h.x1,
+                                                     cur_x, gap_start));
               }
               const double dir = top_blocked ? 1.0 : -1.0;
               QPainterPath hop;
@@ -351,17 +337,16 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
           if (h.x1 > cur_x + 1e-6) {
             append_bucket_seg(
                 h.bucket, QLineF(cur_x, h.y, h.x1, h.y),
-                sub_flat_caps(h.flat_caps, h.x0, h.x1, cur_x, h.x1));
+                SubsegmentFlatCaps(h.flat_caps, h.x0, h.x1, cur_x, h.x1));
           }
         } else {
           const canvas::render::TunnelDecomposition decomp =
               canvas::render::ComputeTunnelCrossings(h.x0, h.x1, cross_ys_,
                                                      half_gap, fade_len);
           for (const auto& sp : decomp.solid_spans) {
-            append_bucket_seg(
-                h.bucket, QLineF(sp.first, h.y, sp.second, h.y),
-                sub_flat_caps(h.flat_caps, h.x0, h.x1, sp.first, sp.second,
-                              true));
+            append_bucket_seg(h.bucket, QLineF(sp.first, h.y, sp.second, h.y),
+                              SubsegmentFlatCaps(h.flat_caps, h.x0, h.x1,
+                                                 sp.first, sp.second, true));
           }
           for (const canvas::render::TunnelFadeSpan& f : decomp.fade_spans) {
             gap_fades_[h.bucket].push_back(

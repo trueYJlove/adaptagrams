@@ -155,8 +155,8 @@ std::size_t SweepMaxConcurrentTracks(
 SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
                                const std::vector<SubEdge>& edges,
                                const LayoutConfig& cfg,
-                               std::size_t budget_limit,
-                               bool emit_route_plans) {
+                               std::size_t budget_limit, bool emit_route_plans,
+                               bool refine_short_jogs) {
   SubLayoutOutput out;
   const std::size_t n = nodes.size();
   if (n > budget_limit) {
@@ -314,9 +314,9 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
       out.flipped_orig_ids.push_back(nodes[comp.node_indices[fl]].orig_id);
     }
 
-    RunComponentOrderingAndPlacement(cfg, cn, max_sweeps, row_gap, &layered,
-                                     &out.crossings_before,
-                                     &out.crossings_after);
+    RunComponentOrderingAndPlacement(
+        cfg, cn, max_sweeps, row_gap, refine_short_jogs, &layered,
+        &out.crossings_before, &out.crossings_after);
 
     const std::size_t num_layers = layered.num_layers;
     auto& lnodes = layered.lnodes;
@@ -680,13 +680,16 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
 // block and Area proxy occurs in exactly one of the bottom-up subgraphs.
 class LayoutPass {
  public:
-  explicit LayoutPass(const LayoutConfig& cfg)
-      : cfg_(cfg), remaining_(cfg.max_total_nodes_budget) {}
+  LayoutPass(const LayoutConfig& cfg, bool refine_short_jogs)
+      : cfg_(cfg),
+        remaining_(cfg.max_total_nodes_budget),
+        refine_short_jogs_(refine_short_jogs) {}
 
   SubLayoutOutput Run(const std::vector<SubNode>& nodes,
                       const std::vector<SubEdge>& edges) {
-    SubLayoutOutput out = LayoutSubgraph(nodes, edges, cfg_, remaining_,
-                                         /*emit_route_plans=*/true);
+    SubLayoutOutput out =
+        LayoutSubgraph(nodes, edges, cfg_, remaining_,
+                       /*emit_route_plans=*/true, refine_short_jogs_);
     if (!out.skipped_due_to_budget) {
       remaining_ -= nodes.size() + out.dummy_node_count;
     }
@@ -696,6 +699,7 @@ class LayoutPass {
  private:
   const LayoutConfig& cfg_;
   std::size_t remaining_;
+  const bool refine_short_jogs_;
 };
 
 void MergeSubgraphStats(const SubLayoutOutput& sub, LayoutResult* result,
@@ -1277,7 +1281,17 @@ LayoutResult ComputeLayeredLayout(
 
   constexpr double kAreaTitleHeight = 24.0;
   const double area_pad = std::max(4.0, cfg.area_padding);
-  LayoutPass pass(cfg);
+  // Refine only unconstrained control diagrams. Do not perturb Area packing,
+  // fixed-obstacle handling or physical layouts that reuse this solver.
+  const bool refine_short_jogs =
+      locked_rects.empty() && area_ids.empty() &&
+      std::none_of(hints.begin(), hints.end(),
+                   [](const auto& entry) {
+                     return entry.second.is_physical || entry.second.is_busbar;
+                   }) &&
+      std::none_of(edge_hints.begin(), edge_hints.end(),
+                   [](const auto& entry) { return entry.second.is_physical; });
+  LayoutPass pass(cfg, refine_short_jogs);
 
   std::vector<ComponentRoutePlan> all_route_plans;
   std::vector<Id> flipped_ids;

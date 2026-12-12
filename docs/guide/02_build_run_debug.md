@@ -113,11 +113,13 @@ ctest --test-dir out-Release -R "^qt\.ui" --output-on-failure
 python3 scripts/check_repo_redlines.py
 ```
 
-脚本会扫描 `include/`、`src/`、`modules/`、`apps/`、`config/`、`tests/`、`docs/`、`scripts/`，拦截四类违规（详见 [../adr/0002-qt512-redlines-brand-neutrality-and-layered-dag.md](../adr/0002-qt512-redlines-brand-neutrality-and-layered-dag.md)）：
+脚本会扫描仓库根目录的文件和 `include/`、`src/`、`modules/`、`apps/`、`config/`、`tests/`、`docs/`、`scripts/`，拦截四类违规（详见 [../adr/0002-qt512-redlines-brand-neutrality-and-layered-dag.md](../adr/0002-qt512-redlines-brand-neutrality-and-layered-dag.md)）：
 1. **品牌中性化违规**：文件名或正文出现禁用商业品牌词。
 2. **Qt 5.12.11 禁用 API**：如 `QWheelEvent::position()`、`QMouseEvent::position()`、`enterEvent(QEnterEvent*)`、`Qt::SkipEmptyParts`、`QFontMetrics::width()`、`QOpenGLWidget` 等。
-3. **L0–L4 跨层包含**：例如 `src/` 包含任意 `<Q...>` 头文件，或 `canvas_render` 包含 `<QWidget>`。
+3. **L0–L4 跨层包含**：例如 `src/` 包含任意 `<Q...>` 头文件，或 `canvas_render` 包含 `"QWidget"`。
 4. **测试反向污染**：生产模块 `CMakeLists.txt` 引用 `tests/`，或生产控件头文件残留测试专用钩子（`StepSmoke*` / `*ForTest`）。
+
+直接运行脚本只检查文本，包括根 CMake 中生产目标对测试目录的直接引用。变量和间接依赖需在启用测试的构建中核对：`repo.redlines` 还读取当前配置的生产目标链接白名单、源文件和包含目录，拒绝未经批准的中间目标。单配置 Ninja 的 `repo.compiled_layers` 再核对实际编译记录中可见的项目头和 Qt 模块路径。两者不覆盖未构建的配置或全部外部库。
 
 ### 3.5 启动桌面工作台 `canvas_app`
 

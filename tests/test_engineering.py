@@ -1,8 +1,9 @@
 """Regression coverage for benchmark reporting and repository gates."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import csv
 import io
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,7 @@ from unittest import mock
 import run_benchmark as bench
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import check_format as fmt
 import check_repo_redlines as gate
 
 
@@ -57,6 +59,42 @@ class BenchmarkTest(unittest.TestCase):
         self.check_process(f'print({good}); print({cold!r})', 'BAD_SCENE')
 
 
+class FormatTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('git'), 'format checks require a Git checkout')
+    def test_added_ranges(self):
+        with tempfile.TemporaryDirectory() as path, mock.patch.object(fmt, 'ROOT', Path(path)):
+            fmt.git('init', '-q')
+            src = Path(path) / 'nested'
+            src.mkdir()
+            target = src / 'with spaces.cc'
+            target.write_text('int a;\nint b;\nint c;\n')
+            removed = src / 'removed.h'
+            removed.write_text('int a;\n')
+            fmt.git('add', '.')
+            base = fmt.git('write-tree').decode().strip()
+            target.write_text('int a;\nint x;\nint c;\n')
+            removed.unlink()
+            (src / 'new.h').write_text('int d;\nint e;\n')
+            fmt.git('add', 'nested/new.h')
+            self.assertEqual(dict(fmt.candidates(base)), {
+                'nested/new.h': ['--lines=1:2'],
+                'nested/with spaces.cc': ['--lines=2:2']})
+
+    def test_summary_preserves_failures(self):
+        output = io.StringIO()
+        files = [('sample.cc', ['--lines=3:7'])]
+        result = subprocess.CompletedProcess([], 1, stderr=b'first error\nsecond error\n')
+        with mock.patch.object(fmt, 'candidates', return_value=files), \
+                mock.patch.object(subprocess, 'check_output', return_value='version 18.1.4'), \
+                mock.patch.object(subprocess, 'run', return_value=result) as run, \
+                redirect_stdout(output), redirect_stderr(output):
+            self.assertEqual(fmt.main(['--summary']), 1)
+            self.assertIn('--lines=3:7', run.call_args[0][0])
+            self.assertIn('first error', output.getvalue())
+            self.assertNotIn('second error', output.getvalue())
+            self.assertIn('1 failed / 1 checked', output.getvalue())
+
+
 class LayersTest(unittest.TestCase):
     def test_quoted_and_reverse_headers(self):
         self.assertTrue(gate.ROUTER_FORBIDDEN_INC.search('#include "QFile"'))
@@ -66,14 +104,50 @@ class LayersTest(unittest.TestCase):
         self.assertFalse(gate.reverse_include('modules/canvas_widgets/demo.cc',
                                               '#include "localroute/layered_layout.h"'))
 
+    def test_root_and_quoted_edges(self):
+        # The root owns both L0 and the legitimate test executables.
+        with tempfile.TemporaryDirectory() as path, mock.patch.object(sys, 'argv', ['gate']):
+            root = Path(path)
+            (root / 'src').mkdir()
+            (root / 'tests').mkdir()
+            (root / 'tests/demo.h').touch()
+            cmake = root / 'CMakeLists.txt'
+            cmake.write_text('add_executable(test_unit tests/demo.cc)\n', encoding='utf-8')
+            with mock.patch.object(gate, 'ROOT', root), redirect_stdout(io.StringIO()):
+                self.assertEqual(gate.main(), 0)
+                cmake.write_text('target_sources(local_router PRIVATE\n  tests/demo.cc)\n'
+                                 'target_include_directories(local_router PRIVATE\n'
+                                 '  "${CMAKE_SOURCE_DIR}/tests")\n', encoding='utf-8')
+                (root / 'src/output.cc').write_text('#include "QtWidgets/QWidget"\n'
+                                                    '#include "../tests/demo.h"\n',
+                                                    encoding='utf-8')
+                (root / 'README.md').write_text(gate.BANNED_BRAND, encoding='utf-8')
+                errors = io.StringIO()
+                with redirect_stderr(errors):
+                    self.assertEqual(gate.main(), 1)
+                self.assertEqual(errors.getvalue().count('production target local_router'), 2)
+                for marker in ('README.md:1:', 'output.cc:1: L0', 'output.cc:2: reverse'):
+                    self.assertIn(marker, errors.getvalue())
+
     def test_target_edges(self):
-        clean = ['local_router|Threads::Threads|src/demo.cc',
-                 'canvas_core|Qt5::Core;local_router|src/canvas_model.cc']
-        self.assertFalse(list(gate.check_target_graph(clean)))
-        for bad in ['local_router|wrapper_to_ui|src/demo.cc',
-                    'canvas_core|canvas_render|src/demo.cc',
-                    'canvas_app|canvas_widgets|../tests/demo.cc']:
-            self.assertTrue(list(gate.check_target_graph(clean + [bad])))
+        router = f'local_router|Threads::Threads|{gate.ROOT}|src/demo.cc|{gate.ROOT}/include'
+        base = gate.ROOT / 'modules/canvas_core'
+        core = f'canvas_core|Qt5::Core;local_router|{base}|src/canvas_model.cc|include'
+        self.assertFalse(list(gate.check_target_graph([router, core])))
+        for row, error in [
+                (router.replace('Threads::Threads', 'wrapper_to_ui'), 'disallowed target'),
+                (core.replace('local_router', 'canvas_render'), 'disallowed target'),
+                (core.replace('src/canvas_model.cc', '../../tests/demo.cc'), 'test source'),
+                (core.replace('src/canvas_model.cc', '../canvas_widgets/x.cc'), 'reverse source'),
+                (core + ';../../tests', 'reverse include'),
+                (core + ';../canvas_widgets', 'reverse include'),
+                (core + r';C:\Qt\include\QtGui', 'forbidden Qt include'),
+                ('unknown|invalid', 'invalid production target')]:
+            with self.subTest(row=row):
+                records = [row] if row.startswith('local_router|') else [router, row]
+                errors = list(gate.check_target_graph(records))
+                self.assertEqual(len(errors), 1)
+                self.assertIn(error, errors[0])
 
     def test_msvc_ninja_paths(self):
         # Ninja uses the same deps headings for .obj; drive letters and path

@@ -948,6 +948,7 @@ void CanvasWidget::FinishSegmentDrag() {
              ActiveView().all_conns().count(drag_seg_conn_id_)) {
     CanvasSignalState& s = canvas_model_.EnsureSignal(drag_seg_conn_id_);
     s.simulation_value_visible = !s.simulation_value_visible;
+    MarkProjectModified();
   }
   SyncActionBarOverlay();
   update();

@@ -92,6 +92,7 @@ int main(int argc, char** argv) {
       {"PinStubLeadInAndGracefulFallback",
        localroute::TestPinStubLeadInAndGracefulFallback},
       {"MinDstStubArrowClearance", localroute::TestMinDstStubArrowClearance},
+      {"FullRouteDetourRollback", localroute::TestFullRouteDetourRollback},
       {"TightCorridorNudgeAndDetour",
        localroute::TestTightCorridorNudgeAndDetour},
       {"LayeredLayoutFeedbackAndFlipped",

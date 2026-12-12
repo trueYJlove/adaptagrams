@@ -235,12 +235,10 @@ ComponentLayeringResult RunComponentLayering(
 // Runs North/South port proxy preprocessing, hyperedge-span crossing reduction
 // with orig_center_y tie-breaking, and 2020 errata size- & port-aware
 // Brandes-Kopf 4-way vertical coordinate assignment for a layered component.
-void RunComponentOrderingAndPlacement(const LayoutConfig& cfg,
-                                      std::size_t real_node_count,
-                                      int max_sweeps, double row_gap,
-                                      ComponentLayeringResult* layered,
-                                      std::size_t* crossings_before_out,
-                                      std::size_t* crossings_after_out);
+void RunComponentOrderingAndPlacement(
+    const LayoutConfig& cfg, std::size_t real_node_count, int max_sweeps,
+    double row_gap, bool refine_short_jogs, ComponentLayeringResult* layered,
+    std::size_t* crossings_before_out, std::size_t* crossings_after_out);
 
 // Routes all eligible standard DAG edges inside finalized post-snap columns
 // using O(E log E) interval graph coloring per corridor net_key, plus
