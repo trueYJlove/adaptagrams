@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "canvas/render/render_passes.h"
+#include "canvas/render/tunnel_crossing_math.h"
 #include "canvas_geometry.h"
 #include "canvas_render_helpers.h"
 #include "canvas_widget.h"
@@ -175,95 +176,37 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
                             localroute::Point p1,
                             std::vector<std::uint8_t>* dst_flat_caps = nullptr,
                             std::uint8_t flat_caps = 0) {
-    p0 = snap_ortho_pt(p0);
-    p1 = snap_ortho_pt(p1);
-    if (std::abs(p0.x - p1.x) <= 1e-6) {
-      if (p0.x < vp.l || p0.x > vp.r) return;
-      const double min_y = std::min(p0.y, p1.y);
-      const double max_y = std::max(p0.y, p1.y);
-      const double y0 = std::clamp(min_y, vp.t, vp.b);
-      const double y1 = std::clamp(max_y, vp.t, vp.b);
-      if (y0 < y1) {
-        dst->append(QLineF(p0.x, y0, p0.x, y1));
-        if (dst_flat_caps) {
-          std::uint8_t out_fc = 0;
-          if ((flat_caps & 1) && std::abs(y0 - min_y) <= 1e-6) out_fc |= 1;
-          if ((flat_caps & 2) && std::abs(y1 - max_y) <= 1e-6) out_fc |= 2;
-          dst_flat_caps->push_back(out_fc);
-        }
-      }
-    } else if (std::abs(p0.y - p1.y) <= 1e-6) {
-      if (p0.y < vp.t || p0.y > vp.b) return;
-      const double min_x = std::min(p0.x, p1.x);
-      const double max_x = std::max(p0.x, p1.x);
-      const double x0 = std::clamp(min_x, vp.l, vp.r);
-      const double x1 = std::clamp(max_x, vp.l, vp.r);
-      if (x0 < x1) {
-        dst->append(QLineF(x0, p0.y, x1, p0.y));
-        if (dst_flat_caps) {
-          std::uint8_t out_fc = 0;
-          if ((flat_caps & 1) && std::abs(x0 - min_x) <= 1e-6) out_fc |= 1;
-          if ((flat_caps & 2) && std::abs(x1 - max_x) <= 1e-6) out_fc |= 2;
-          dst_flat_caps->push_back(out_fc);
-        }
-      }
-    } else if (localroute::Box(p0, p1).Intersects(vp)) {
-      dst->append(QLineF(p0.x, p0.y, p1.x, p1.y));
-      if (dst_flat_caps) {
-        dst_flat_caps->push_back(flat_caps);
-      }
-    }
+    const auto seg = canvas::render::ClipSignalSegment(
+        vp, snap_ortho_pt(p0), snap_ortho_pt(p1), flat_caps);
+    if (!seg) return;
+    dst->append(QLineF(seg->start.x, seg->start.y, seg->end.x, seg->end.y));
+    if (dst_flat_caps) dst_flat_caps->push_back(seg->flat_caps);
   };
 
   const bool cut_vertical =
       interaction_config_.crossing_vertical_under_horizontal;
-  auto append_crossing_candidate = [&](int bucket, const localroute::Conn& conn,
-                                       localroute::Point p0,
-                                       localroute::Point p1,
-                                       std::uint8_t flat_caps = 0) {
-    p0 = snap_ortho_pt(p0);
-    p1 = snap_ortho_pt(p1);
-    QVector<QLineF>* dst = bucket_lines(bucket);
-    auto& dst_fc = render_seg_flat_caps_[static_cast<std::size_t>(bucket)];
-    if (std::abs(p0.x - p1.x) <= 1e-6) {
-      if (p0.x < vp.l || p0.x > vp.r) return;
-      const double min_y = std::min(p0.y, p1.y);
-      const double max_y = std::max(p0.y, p1.y);
-      const double y0 = std::clamp(min_y, vp.t, vp.b);
-      const double y1 = std::clamp(max_y, vp.t, vp.b);
-      if (y0 < y1) {
-        std::uint8_t out_fc = 0;
-        if ((flat_caps & 1) && std::abs(y0 - min_y) <= 1e-6) out_fc |= 1;
-        if ((flat_caps & 2) && std::abs(y1 - max_y) <= 1e-6) out_fc |= 2;
-        if (!cut_vertical) {
-          dst->append(QLineF(p0.x, y0, p0.x, y1));
-          dst_fc.push_back(out_fc);
+  auto append_crossing_candidate =
+      [&](int bucket, const localroute::Conn& conn, localroute::Point p0,
+          localroute::Point p1, std::uint8_t flat_caps = 0) {
+        using Axis = canvas::render::VisibleSignalSegment::Axis;
+        const auto seg = canvas::render::ClipSignalSegment(
+            vp, snap_ortho_pt(p0), snap_ortho_pt(p1), flat_caps);
+        if (!seg) return;
+        const auto& a = seg->start;
+        const auto& b = seg->end;
+        if (seg->axis != (cut_vertical ? Axis::kVertical : Axis::kHorizontal)) {
+          bucket_lines(bucket)->append(QLineF(a.x, a.y, b.x, b.y));
+          render_seg_flat_caps_[static_cast<std::size_t>(bucket)].push_back(
+              seg->flat_caps);
         }
-        vis_v_.push_back({p0.x, y0, y1, conn.src, conn.sp, net_key_of(conn),
-                          bucket, out_fc});
-      }
-    } else if (std::abs(p0.y - p1.y) <= 1e-6) {
-      if (p0.y < vp.t || p0.y > vp.b) return;
-      const double min_x = std::min(p0.x, p1.x);
-      const double max_x = std::max(p0.x, p1.x);
-      const double x0 = std::clamp(min_x, vp.l, vp.r);
-      const double x1 = std::clamp(max_x, vp.l, vp.r);
-      if (x0 < x1) {
-        std::uint8_t out_fc = 0;
-        if ((flat_caps & 1) && std::abs(x0 - min_x) <= 1e-6) out_fc |= 1;
-        if ((flat_caps & 2) && std::abs(x1 - max_x) <= 1e-6) out_fc |= 2;
-        if (cut_vertical) {
-          dst->append(QLineF(x0, p0.y, x1, p0.y));
-          dst_fc.push_back(out_fc);
+        if (seg->axis == Axis::kVertical) {
+          vis_v_.push_back({a.x, a.y, b.y, conn.src, conn.sp, net_key_of(conn),
+                            bucket, seg->flat_caps});
+        } else if (seg->axis == Axis::kHorizontal) {
+          vis_h_.push_back({a.x, b.x, a.y, conn.src, conn.sp, net_key_of(conn),
+                            bucket, seg->flat_caps});
         }
-        vis_h_.push_back({x0, x1, p0.y, conn.src, conn.sp, net_key_of(conn),
-                          bucket, out_fc});
-      }
-    } else if (localroute::Box(p0, p1).Intersects(vp)) {
-      dst->append(QLineF(p0.x, p0.y, p1.x, p1.y));
-      dst_fc.push_back(flat_caps);
-    }
-  };
+      };
 
   auto collect_custom_crossing = [&](int bucket, const localroute::Conn& conn,
                                      const std::vector<localroute::Point>& pts) {

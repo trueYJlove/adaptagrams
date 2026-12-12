@@ -76,7 +76,7 @@ flowchart TB
    - `tests/local_router_layered_test.cc`
    - `tests/local_router_electrical_test.cc`
    - `tests/local_router_busbar_test.cc`
-   总入口 `tests/local_router_test.cc` 通过 `kCases[]` 统一分发，而 `CMakeLists.txt` 用 `foreach(t ...)` 将每一项都注册为独立的 `local.<TestName>` CTest 用例。这样你可以用 `ctest -R local.ChannelNudging` 只跑自己关心的模块，也可以直接执行 `./test_unit ChannelNudgingParallelBundle` 秒级定位。
+   总入口 `tests/local_router_test.cc` 通过 `kCases[]` 统一分发，而 `CMakeLists.txt` 配置时从 `kCases[]` 所在文件提取用例名，注册为独立的 `local.<TestName>` CTest 用例。这样你可以用 `ctest -R local.ChannelNudging` 只跑自己关心的模块，也可以直接执行 `./test_unit ChannelNudgingParallelBundle` 秒级定位。
 
 2. **共享几何校验器（`tests/local_router_test_helpers.h`）**
    写路由和排版测试最怕“只测了结果非空，却漏掉了隐蔽的几何退化”。`local_router_test_helpers.h` 提供了现成的强约束校验器：
@@ -91,7 +91,7 @@ flowchart TB
 ### 15.3.2 L1 & L2：无 QWidget 的确定性测试防线
 
 - **`test_canvas_core`（`tests/core/canvas_core_test.cc`）**：仅链接 `canvas_core`（`Qt5::Core`）。它能覆盖诸如“Windows 下 `QSaveFile` 原子替换是否会导致 `QFileSystemWatcher` 丢失监听”这类棘手问题——因为 `ConfigService` 监听的是目录而非单个文件，测试直接用临时目录写入 JSON 并等待 `ConfigService` 的防抖信号来验证。
-- **`test_visual_golden`（`tests/visual/visual_golden_test.cc`）**：仅链接 `canvas_render`（`Qt5::Gui`）。它构造 `RenderSceneSnapshot`，直接调用 `RenderPipeline::RenderToImage()` 输出 `QImage`，再用 `SameRgb()` 对特定坐标像素采样校验。比如：Tunnel 交叉缺口处是否真的露出了底层 `Area` 的底色（而非偷懒画了一块白色矩形盖住）；`zoom = 1.34x / 1.75x / 2.65x` 非整数缩放下矩形边框是否保持纯黑无灰边。
+- **`test_visual_golden`（`tests/visual/visual_golden_test.cc`）**：仅链接 `canvas_render`（`Qt5::Gui`）。管线测试显式添加背景和回调通道，构造 `QPainter painter(&img)`，执行 `pipeline.RenderFrame(painter, scene)` 并结束绘制。它检查回调顺序，还用 `img.pixelColor(10, 10)` 验证背景色。
 
 ### 15.3.3 L3：`CanvasTestPeer` 零测试钩子泄漏设计
 
@@ -136,13 +136,13 @@ flowchart LR
    - Track C 母线 SLD：`tests/local_router_busbar_test.cc`
 2. 在 `tests/local_router_test_helpers.h` 底部补充前置声明 `void TestYourFeature();`。
 3. 在 `tests/local_router_test.cc` 的 `kCases[]` 数组中注册 `{"YourFeature", localroute::TestYourFeature},`。
-4. 在根目录 `CMakeLists.txt` 的 `foreach(t ...)` 列表中追加 `YourFeature`（注意与 `kCases[]` 字符串完全一致，否则 `ctest` 会找不到或返回退出码 2）。
-5. 构建并单独运行验证：`ctest -R local.YourFeature --output-on-failure`。
+   保持左花括号、双引号包围的用例名（字母、数字或下划线）及其后的逗号在同一行，行首只允许缩进。CMake 会监视该文件并自动提取名称。只有新增翻译单元时才需更新 `test_unit` 的源文件列表。
+4. 运行 `cmake --build out-Release --target test_unit`，用 `ctest --test-dir out-Release -N -R "^local[.]YourFeature$"` 确认恰好注册一项，再去掉 `-N` 并追加 `--output-on-failure` 执行。
 
 ### 场景 B：新增一个 L1 / L2 / L3 测试
 
 - **L1 领域逻辑**（模型、配置、撤销栈、序列化、求值器）：直接在 `tests/core/canvas_core_test.cc` 的 `main()` 中追加独立 `{ ... }` 作用域块，使用 `Require(...)` 断言。
-- **L2 像素级渲染**（新符号、新交叉/淡化规则、新阴影/LOD）：在 `tests/visual/visual_golden_test.cc` 中构造最小 `RenderSceneSnapshot`，调用 `RenderPipeline::RenderToImage()` 后用像素坐标采样断言。
+- **L2 像素级渲染**（新符号、新交叉/淡化规则、新阴影/LOD）：在 `tests/visual/visual_golden_test.cc` 中构造最小 `RenderSceneSnapshot`，在 `QImage` 上用 `QPainter` 调用 `pipeline.RenderFrame(painter, scene)`，结束绘制后用像素坐标采样断言。
 - **L3 完整工作台回归**（菜单、属性面板、多标签页、预设场景）：根据主题追加到 `tests/ui/ui_test_interactions.cc`、`ui_test_layout_and_power.cc`、`ui_test_batches12.cc` 或 `ui_test_batch3.cc`；如果必须访问 `CanvasWidget`/`MainWindow` 私有状态，**请将辅助方法加到 `tests/ui/canvas_test_peer.h` / `tests/ui/canvas_test_peer.cc`**，严禁往生产头文件里塞 `*ForTest` 方法。
 
 ---
@@ -183,7 +183,7 @@ flowchart LR
 
 ```bash
 python3 tests/run_benchmark.py \
-  ./build-release/bench_large_scale \
+  ./out-Release/bench_large_scale \
   ./bench_out \
   --rounds 3 \
   --scales 1000 3000 5000 10000 \
@@ -212,21 +212,21 @@ python3 tests/run_benchmark.py \
 
 ## 动手验证
 
-在你的构建目录（例如 `build-release`）中依次执行以下命令，亲手走一遍完整验证闭环：
+从仓库根目录依次执行以下命令（假设使用单配置构建目录 `out-Release`），亲手走一遍完整验证闭环：
 
 ```bash
 # 1. 运行全量 CTest（含静态红线门禁与 HiDPI 离屏回归）
 ctest --test-dir out-Release --output-on-failure
 
 # 2. 单独运行一条 L0 单测，体验毫秒级反馈
-./build-release/test_unit ChannelNudgingParallelBundle
+./out-Release/test_unit ChannelNudgingParallelBundle
 
 # 3. 单独运行静态红线检查脚本
 python3 scripts/check_repo_redlines.py
 
 # 4. 运行 1,000 节点快速路由基准与 3,000 节点省网排版基准
-./build-release/bench_large_scale local4 1000
-./build-release/bench_large_scale provincial_grid 3000
+./out-Release/bench_large_scale local4 1000
+./out-Release/bench_large_scale provincial_grid 3000
 ```
 
 ---
@@ -249,10 +249,10 @@ python3 scripts/check_repo_redlines.py
 </details>
 
 <details>
-<summary>3. 新增一条 L0 单元测试时，除了写测试函数本体，还必须同步修改哪 3 个位置？</summary>
+<summary>3. 新增一条 L0 单元测试时，在已有源文件中写完测试函数后，还需要修改哪两处、如何确认注册？</summary>
 
 1. `tests/local_router_test_helpers.h` 中添加 `void TestXxx();` 前置声明；
 2. `tests/local_router_test.cc` 的 `kCases[]` 数组中注册 `"Xxx"` 映射；
-3. 根目录 `CMakeLists.txt` 的 `foreach(t ...)` 列表中追加 `Xxx`，使其纳入 `ctest`。
+3. 重新构建后用 `ctest --test-dir out-Release -N -R "^local[.]Xxx$"` 核对自动注册结果。
 
 </details>

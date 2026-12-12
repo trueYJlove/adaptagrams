@@ -1540,18 +1540,30 @@ void LocalOrthogonalRouter::RouteAllParallel(unsigned threads,
   }
   std::sort(ids.begin(), ids.end());
   std::vector<Route> result(ids.size());
-  decltype(routes_) previous_routes;
-  decltype(dirty_) previous_dirty;
-  decltype(tight_nudged_conns_) previous_tight;
-  if (reset_user_modified) {
-    previous_routes.swap(routes_);
-    previous_dirty.swap(dirty_);
-    previous_tight.swap(tight_nudged_conns_);
-  }
-  try {
+  auto solve = [&] {
     ParallelForIndex(ids.size(), threads, [&](std::size_t i) {
       result[i] = SolveOne(std::as_const(conns_).at(ids[i]), false);
     });
+  };
+
+  // Normal solves can read the old routes, including hand-edited segments.
+  // A reset must solve against an empty route table. In both cases the old
+  // tables remain intact until every hard detour in the nudge pass succeeds.
+  if (!reset_user_modified) solve();
+  decltype(routes_) previous_routes;
+  decltype(dirty_) previous_dirty;
+  decltype(tight_nudged_conns_) previous_tight;
+  previous_routes.swap(routes_);
+  previous_dirty.swap(dirty_);
+  previous_tight.swap(tight_nudged_conns_);
+  try {
+    if (reset_user_modified) {
+      solve();
+    } else {
+      // Publish preserves tight clearance only on valid reused routes.
+      tight_nudged_conns_ = previous_tight;
+    }
+    routes_.reserve(ids.size());
     for (std::size_t i = 0; i < ids.size(); ++i) {
       Publish(ids[i], std::move(result[i]));
     }
@@ -1559,11 +1571,9 @@ void LocalOrthogonalRouter::RouteAllParallel(unsigned threads,
       (void)ApplyChannelNudging({}, true);
     }
   } catch (...) {
-    if (reset_user_modified) {
-      routes_.swap(previous_routes);
-      dirty_.swap(previous_dirty);
-      tight_nudged_conns_.swap(previous_tight);
-    }
+    routes_.swap(previous_routes);
+    dirty_.swap(previous_dirty);
+    tight_nudged_conns_.swap(previous_tight);
     throw;
   }
 }

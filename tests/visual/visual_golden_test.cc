@@ -28,11 +28,48 @@ void Require(bool cond, const char* msg) {
   }
 }
 
+void CheckSignalClipping() {
+  using canvas::render::ClipSignalSegment;
+  using canvas::render::SubsegmentFlatCaps;
+  using Axis = canvas::render::VisibleSignalSegment::Axis;
+  const localroute::Rect vp{0, 0, 30, 20};
+  for (std::uint8_t caps = 0; caps <= 3; ++caps) {
+    const auto v = ClipSignalSegment(vp, {30, 12}, {30, -5}, caps);
+    Require(v && v->axis == Axis::kVertical &&
+                v->start == localroute::Point{30, 0} &&
+                v->end == localroute::Point{30, 12} &&
+                v->flat_caps == (caps & 2),
+            "A reversed boundary segment preserves only its high cap");
+    const auto h = ClipSignalSegment(vp, {50, 4}, {5, 4}, caps);
+    Require(h && h->axis == Axis::kHorizontal &&
+                h->start == localroute::Point{5, 4} &&
+                h->end == localroute::Point{30, 4} &&
+                h->flat_caps == (caps & 1),
+            "Horizontal spans obey the same low/high cap convention");
+    const auto diagonal = ClipSignalSegment(vp, {31, 14}, {-2, 3}, caps);
+    Require(diagonal && diagonal->axis == Axis::kDiagonal &&
+                diagonal->start == localroute::Point{31, 14} &&
+                diagonal->end == localroute::Point{-2, 3} &&
+                diagonal->flat_caps == caps,
+            "Diagonals preserve painter clipping and direction");
+    Require(SubsegmentFlatCaps(caps, 0, 10, 0.5e-6, 10) == caps &&
+                SubsegmentFlatCaps(caps, 0, 10, 1, 9) == 0 &&
+                SubsegmentFlatCaps(caps, 0, 10, 1, 9, true) == 3,
+            "Only tunnel cuts force interior flat caps");
+  }
+  Require(!ClipSignalSegment(vp, {3, 3}, {3, 3}, 0) &&
+              !ClipSignalSegment(vp, {3, -2}, {3, 0}, 0) &&
+              !ClipSignalSegment(vp, {31, 1}, {31, 9}, 0) &&
+              !ClipSignalSegment(vp, {-4, 1}, {-1, 8}, 0),
+          "Point contacts, empty spans and outside segments are culled");
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
   QGuiApplication app(argc, argv);
   try {
+    CheckSignalClipping();
     // 1) ViewportCamera anchor-zoom invariance, FitRect &
     // Reset100KeepingCenter.
     {

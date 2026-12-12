@@ -148,6 +148,89 @@ void TestProjectSessions(const BlockTemplate& basic, const BlockTemplate& sub) {
           "explicit discard clears");
 }
 
+void TestSimulationProjectEdits(const BlockTemplate& basic) {
+  QTemporaryDir dir;
+  require(dir.isValid(), "port value temp dir");
+  ProjectWindow win;
+  win.show();
+  QApplication::processEvents();
+  auto* c = win.canvas_widget();
+  c->SetRouteMode(CanvasWidget::RouteMode::kSync);
+  CanvasTestPeer::ToggleSimulationPreview(&win);
+  CanvasTestPeer::ToggleSimulationPreview(&win);
+  require(!c->is_project_dirty(), "empty preview must not dirty the project");
+  const auto a = c->AddBlockFromTemplate(basic, {0, 0});
+  const auto b = c->AddBlockFromTemplate(basic, {400, 0});
+  const auto cid = c->AddWire(a, 200, b, 100);
+  c->ResetLocalView();
+  const auto& pts = c->router_view().all_routes().at(cid).points;
+  require(pts.size() >= 2, "simulation test wire must have a route");
+  const QPointF mid((pts.front().x + pts.back().x) * 0.5,
+                    (pts.front().y + pts.back().y) * 0.5);
+  auto visible = [&]() {
+    return c->canvas_model().FindSignal(cid)->simulation_value_visible;
+  };
+  const auto path = dir.filePath("preview.json");
+  win.destination = path;
+  auto save = [&]() {
+    require(QMetaObject::invokeMethod(&win, "OnSaveProjectClicked") &&
+                !c->is_project_dirty() && !win.windowTitle().endsWith('*'),
+            "save must clear the port value change");
+  };
+  save();
+  CanvasTestPeer::ToggleSimulationPreview(&win);
+  require(visible() && c->is_project_dirty() && win.windowTitle().endsWith('*'),
+          "preview initialization changes serialized signal properties");
+  save();
+  // A stationary segment click toggles on release, not on press.
+  CanvasTestPeer::StepSmokeSetZoomKeepingCenter(c, 1.0);
+  CanvasTestPeer::StepSmokeMousePress(c, mid, Qt::LeftButton);
+  require(visible() && !c->is_project_dirty(), "segment press is not an edit");
+  CanvasTestPeer::StepSmokeMouseRelease(c, mid, Qt::LeftButton);
+  require(
+      !visible() && c->is_project_dirty() && win.windowTitle().endsWith('*'),
+      "segment release must report the visibility change");
+  require(!win.close() && win.prompts == 1 && c->is_project_dirty(),
+          "cancelled close must keep the modified signal");
+  win.destination = dir.filePath("missing/preview.json");
+  require(QMetaObject::invokeMethod(&win, "OnSaveProjectAsClicked") &&
+              win.failures == 1 && c->project_path() == path &&
+              c->is_project_dirty() && !visible(),
+          "failed Save As must preserve port value changes and binding");
+  save();
+  CanvasWidget reopened;
+  reopened.LoadTopology(0);
+  auto saved_visible = [&]() {
+    require(reopened.LoadProjectFile(path) &&
+                reopened.canvas_model().FindSignal(cid),
+            "port value file must reopen");
+    return reopened.canvas_model().FindSignal(cid)->simulation_value_visible;
+  };
+  c->SetSimulationVisualPreviewEnabled(true);
+  require(!saved_visible() && !visible() && !c->is_project_dirty(),
+          "unchanged preview must not override saved visibility");
+
+  // Below the segment LOD threshold, the wire hit toggles on press.
+  CanvasTestPeer::StepSmokeSetZoomKeepingCenter(c, 0.2);
+  c->SetCanvasLocked(true);
+  CanvasTestPeer::StepSmokeMousePress(c, mid, Qt::LeftButton);
+  CanvasTestPeer::StepSmokeMouseRelease(c, mid, Qt::LeftButton);
+  require(!visible() && !c->is_project_dirty(), "locked wire is read-only");
+  c->SetCanvasLocked(false);
+  CanvasTestPeer::StepSmokeMousePress(c, mid, Qt::LeftButton);
+  require(visible() && c->is_project_dirty() && win.windowTitle().endsWith('*'),
+          "direct wire press must report the visibility change");
+  CanvasTestPeer::StepSmokeMouseRelease(c, mid, Qt::LeftButton);
+  win.reply = QMessageBox::Save;
+  require(win.close() && win.prompts == 2 && !c->is_project_dirty() &&
+              saved_visible(),
+          "save on close must persist the direct wire toggle exactly once");
+  reopened.SetSimulationVisualPreviewEnabled(true);
+  require(!reopened.is_project_dirty(), "matching defaults are not an edit");
+  reopened.SetSimulationVisualPreviewEnabled(false);
+  require(reopened.is_project_dirty(), "clearing saved port values is an edit");
+}
+
 void TestSubtreeHistory(const BlockTemplate& basic, const BlockTemplate& sub) {
   QTemporaryDir dir;
   require(dir.isValid(), "subtree test temp dir");
@@ -256,6 +339,7 @@ void RunUiTestsProjectSessions(const BlockTemplate& basic) {
   sub.shape = BlockShape::kSubsystem;
   sub.name = sub.block_name = QStringLiteral("Subsystem");
   TestProjectSessions(basic, sub);
+  TestSimulationProjectEdits(basic);
   TestSubtreeHistory(basic, sub);
   TestPersonalViewmarks(basic, sub);
 }

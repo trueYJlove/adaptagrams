@@ -447,14 +447,110 @@ std::vector<double> RunBrandesKopfPass(
   return occ_t_out;
 }
 
+// The four BK passes can pick slightly different medians for adjacent ports.
+// Translate only a small, free group of already aligned real nodes. The dummy
+// lanes are anchors: a long connection can be straightened at its last turn
+// without moving its other turns or any shared trunk.
+void AlignShortJogs(ComponentLayeringResult* graph, double row_gap,
+                    const std::vector<std::vector<std::size_t>>& incoming,
+                    const std::vector<std::vector<std::size_t>>& outgoing) {
+  constexpr double kMaxJog = 5.0;
+  constexpr double kEps = 1e-7;
+  constexpr std::size_t kMaxGroup = 8;
+  constexpr std::size_t kMaxDegree = 12;
+  auto& nodes = graph->lnodes;
+  const auto& edges = graph->seg_edges;
+  // Keep the component envelope stable so shelf packing cannot shift unrelated
+  // components. Each node moves at most once. Group size and degree caps keep
+  // both tentative searches per segment bounded (linear overall).
+  std::vector<bool> moved(nodes.size(), false);
+  double top = std::numeric_limits<double>::max();
+  double bottom = std::numeric_limits<double>::lowest();
+  for (const auto& n : nodes) {
+    top = std::min(top, n.occ_t);
+    bottom = std::max(bottom, n.occ_b);
+  }
+  auto offset = [&](const SegEdge& edge) {
+    auto pin_y = [](const LayeredNode& n, double port) {
+      return n.is_dummy ? n.occ_t + n.occ_h * 0.5 : n.y + port * n.height;
+    };
+    return pin_y(nodes[edge.right_lnode], edge.right_pin_y) -
+           pin_y(nodes[edge.left_lnode], edge.left_pin_y);
+  };
+  auto try_move = [&](std::size_t first, std::size_t anchor, double delta) {
+    std::array<std::size_t, kMaxGroup> group{first};
+    std::size_t count = 1;
+    for (std::size_t j = 0; j < count; ++j) {
+      const std::size_t id = group[j];
+      const auto& n = nodes[id];
+      if (id == anchor || n.is_dummy || n.is_feedback || moved[id] ||
+          n.occ_t <= top || n.occ_b >= bottom || n.occ_t + delta < top ||
+          n.occ_b + delta > bottom ||
+          incoming[id].size() + outgoing[id].size() > kMaxDegree) {
+        return false;
+      }
+      const auto& column = graph->layers[n.layer];
+      if (n.order > 0 &&
+          n.occ_t + delta < nodes[column[n.order - 1]].occ_b + row_gap) {
+        return false;
+      }
+      if (n.order + 1 < column.size()) {
+        const auto& next = nodes[column[n.order + 1]];
+        if (n.occ_b + delta + row_gap + (next.is_feedback ? 12.0 : 0.0) >
+            next.occ_t) {
+          return false;
+        }
+      }
+      for (const auto* side : {&incoming[id], &outgoing[id]}) {
+        for (std::size_t si : *side) {
+          const auto& e = edges[si];
+          if (e.left_ns_side || e.right_ns_side) return false;
+          const bool left = e.left_lnode == id;
+          const auto other = left ? e.right_lnode : e.left_lnode;
+          const double dy = left ? offset(e) : -offset(e);
+          if (std::abs(dy) <= kEps) {
+            // Carry only centreline chains, never an off-centre multiport
+            // constraint or a dummy lane. Reject the entire move on conflict.
+            if (e.left_pin_y != 0.5 || e.right_pin_y != 0.5) return false;
+            const auto end = group.begin() + count;
+            if (std::find(group.begin(), end, other) != end) continue;
+            if (count == kMaxGroup) return false;
+            group[count++] = other;
+          } else if (std::abs(dy - delta) > kEps &&
+                     (std::abs(dy - delta) <= kMaxJog ||
+                      dy * (dy - delta) < 0)) {
+            return false;
+          }
+        }
+      }
+    }
+    for (std::size_t j = 0; j < count; ++j) {
+      auto& n = nodes[group[j]];
+      n.occ_t += delta;
+      n.occ_b += delta;
+      n.y += delta;
+      moved[group[j]] = true;
+    }
+    return true;
+  };
+  for (const auto& e : edges) {
+    if (e.left_ns_side || e.right_ns_side || e.is_feedback_seg ||
+        (nodes[e.left_lnode].is_dummy && nodes[e.right_lnode].is_dummy))
+      continue;
+    const double dy = offset(e);
+    if (std::abs(dy) <= kEps || std::abs(dy) > kMaxJog + kEps) continue;
+    if (!try_move(e.left_lnode, e.right_lnode, dy)) {
+      try_move(e.right_lnode, e.left_lnode, -dy);
+    }
+  }
+}
+
 }  // namespace
 
-void RunComponentOrderingAndPlacement(const LayoutConfig& cfg,
-                                      std::size_t real_node_count,
-                                      int max_sweeps, double row_gap,
-                                      ComponentLayeringResult* layered,
-                                      std::size_t* crossings_before_out,
-                                      std::size_t* crossings_after_out) {
+void RunComponentOrderingAndPlacement(
+    const LayoutConfig& cfg, std::size_t real_node_count, int max_sweeps,
+    double row_gap, bool refine_short_jogs, ComponentLayeringResult* layered,
+    std::size_t* crossings_before_out, std::size_t* crossings_after_out) {
   auto& lnodes = layered->lnodes;
   auto& layers = layered->layers;
   const auto& seg_edges = layered->seg_edges;
@@ -1220,6 +1316,12 @@ void RunComponentOrderingAndPlacement(const LayoutConfig& cfg,
         }
       }
     }
+  }
+
+  if (refine_short_jogs && cfg.align_ports_straight &&
+      cfg.enable_port_aware_bk && cfg.enable_layered_channel_routing &&
+      layered->global_bus_order.empty()) {
+    AlignShortJogs(layered, row_gap, in_segs, out_segs);
   }
 }
 

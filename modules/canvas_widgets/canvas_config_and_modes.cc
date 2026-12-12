@@ -133,27 +133,44 @@ void CanvasWidget::SetCompilationVisualPreviewEnabled(bool enabled) {
 }
 
 void CanvasWidget::SetSimulationVisualPreviewEnabled(bool enabled) {
+  if (simulation_visual_preview_enabled_ == enabled) return;
   simulation_visual_preview_enabled_ = enabled;
+  if (ApplySimulationPreviewDefaults()) MarkProjectModified();
+  update();
+}
+
+bool CanvasWidget::ApplySimulationPreviewDefaults() {
+  const bool enabled = simulation_visual_preview_enabled_;
   const auto& view = ActiveView();
   std::vector<localroute::Id> ids;
   ids.reserve(view.all_conns().size());
   for (const auto& entry : view.all_conns()) ids.push_back(entry.first);
   std::sort(ids.begin(), ids.end());
+  const std::vector<std::pair<std::string, std::string>> bus_values = {
+      {"vel", "1.25"}, {"pos", "0.42"}, {"ok", "true"}};
+  const std::string text = enabled ? "no data yet" : "";
+  bool changed = false;
+  auto assign = [&changed](auto& target, const auto& value) {
+    if (target == value) return;
+    target = value;
+    changed = true;
+  };
   for (std::size_t i = 0; i < ids.size(); ++i) {
     CanvasSignalState& state = canvas_model_.EnsureSignal(ids[i]);
+    // Only the runtime preview flag is omitted from the project file.
     state.simulation_preview_state = enabled;
-    state.simulation_value_visible = enabled && (i % 3 == 0);
-    state.value_state =
-        enabled ? PortValueState::kNoData : PortValueState::kNone;
-    state.value_text = enabled ? "no data yet" : std::string{};
+    assign(state.simulation_value_visible, enabled && i % 3 == 0);
+    assign(state.value_state,
+           enabled ? PortValueState::kNoData : PortValueState::kNone);
+    assign(state.value_text, text);
     if (enabled && state.type == SignalType::kVirtualBus) {
-      state.bus_leaf_values = {
-          {"vel", "1.25"}, {"pos", "0.42"}, {"ok", "true"}};
-    } else if (!enabled) {
+      assign(state.bus_leaf_values, bus_values);
+    } else if (!enabled && !state.bus_leaf_values.empty()) {
       state.bus_leaf_values.clear();
+      changed = true;
     }
   }
-  update();
+  return changed;
 }
 
 void CanvasWidget::SetWideLinesPreviewEnabled(bool enabled) {

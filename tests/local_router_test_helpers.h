@@ -310,6 +310,7 @@ void TestAsyncRemovePinAndException();
 void TestAutoRouteKeepsNeighborsUntouched();
 void TestPinStubLeadInAndGracefulFallback();
 void TestMinDstStubArrowClearance();
+void TestFullRouteDetourRollback();
 void TestTightCorridorNudgeAndDetour();
 void TestLayeredLayoutFeedbackAndFlipped();
 void TestLayeredLayoutSourcePullAndLeftPin();

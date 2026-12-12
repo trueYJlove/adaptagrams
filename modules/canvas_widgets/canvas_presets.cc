@@ -145,8 +145,9 @@ void CanvasWidget::InstallInitialRouter(
   if (compilation_visual_preview_enabled_) {
     SetCompilationVisualPreviewEnabled(true);
   }
-  if (simulation_visual_preview_enabled_) {
-    SetSimulationVisualPreviewEnabled(true);
+  // Defaults belong to the initial preset, not an edit or an imported page.
+  if (simulation_visual_preview_enabled_ && !preserve_existing_routes) {
+    ApplySimulationPreviewDefaults();
   }
   SyncRouterEquipotentialNets();
 

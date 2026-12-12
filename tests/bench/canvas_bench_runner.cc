@@ -247,9 +247,16 @@ int main(int argc, char* argv[]) {
 
     QPixmap scratch(canvas->size());
     const localroute::Topology top = localroute::GenerateTopology(10000);
+    // LoadTopology remaps generator ID 0 (Ref_0) to the first unused ID.
+    const auto ref0_id = static_cast<localroute::Id>(top.blocks.size());
+    const auto* ref0 = canvas->canvas_model().FindBlock(ref0_id);
+    if (!ref0 || ref0->name != "Ref_0") {
+      throw std::runtime_error("smoke 10k topology missing remapped Ref_0");
+    }
     std::vector<localroute::Id> box20;
     for (localroute::Id i = 0; i < 20; ++i) {
-      box20.push_back((i / 10) * top.side + i % 10);
+      const localroute::Id id = (i / 10) * top.side + i % 10;
+      box20.push_back(id == 0 ? ref0_id : id);
     }
     double sync_cold_route_ms = 0.0;
     double sync_cold_paint_ms = 0.0;
@@ -960,7 +967,7 @@ int main(int argc, char* argv[]) {
       canvas->FitAll();
       canvas->render(&scratch);
       QApplication::processEvents();
-      const localroute::Rect r_tl = canvas->router_view().block(0).rect;
+      const localroute::Rect r_tl = canvas->router_view().block(ref0_id).rect;
       const localroute::Rect r_br =
           canvas->router_view().block(35 * top.side + 35).rect;
       const QPointF box_a(r_tl.l - 25.0, r_tl.t - 25.0);

@@ -446,6 +446,7 @@ class CanvasWidget : public QWidget {
   const localroute::LocalOrthogonalRouter& ActiveView() const;
   void ResetCanvasStateForLoad();
   void MarkProjectModified();
+  bool ApplySimulationPreviewDefaults();
   void ClearUndoPreservingChanges();
   bool BuildPagePath(localroute::Id page,
                      std::vector<localroute::Id>* path) const;

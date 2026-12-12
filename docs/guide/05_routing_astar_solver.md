@@ -136,7 +136,7 @@ flowchart TD
   3. 局部窗口倍增扩窗与截断：每轮窗口外扩 `std::ldexp(cfg_.padding, attempt)`（即 $\text{padding} \times 2^{\text{attempt}}$）。若窗口内障碍超 `cfg_.budget`，用 `std::nth_element` 保留 `required`（起止块 + 前序碰撞块）及到起止线段垂直距离最近的障碍。若本轮非碰撞失败且截断后的障碍集与上轮完全相同，或 `window_capped && attempt >= 1`，立即早停。
   4. 全局复验与外环兜底：`accept()` 逐段回查完整 `SpatialGridIndex`，绝不放过漏网障碍；若全部失败，返回预先构造的 `MakeOuterLoopFallback()`（非重叠模块收紧为 `CompactFallback()` 2/3 段 L/Z 线，重叠/紧贴模块按起止联合外包框外扩 `max(buffer * 2.5, 20.0)` 生成 5 段外环）。
 - **批量并发与快照一致性**：
-  - `RouteAllParallel()` 排序连线 ID 后调用 `ParallelForIndex` 并发 `SolveOne`，主线程统一 `Publish`，最后执行全图 `ApplyChannelNudging({}, true)`。
+  - `RouteAllParallel()` 排序连线 ID 后调用 `ParallelForIndex` 并发 `SolveOne`，主线程统一 `Publish`，最后执行全图 `ApplyChannelNudging({}, true)`。此处 `Publish` 仍为批内写入，不能提前丢弃旧状态：分轨可能再次调用自定义求解器做硬避让。只有整批完成才可释放旧路线表和状态集合；旧路线表用 `swap` 暂存，不复制折线或拓扑。
   - `AutoRouteConnectors()` 无论 `< 64` 串行还是 `>= 64` 并发，均采用**统一两段式快照**（先清空目标旧路线，基于同一快照全部 `SolveOne`，再统一 `Publish` + `ApplyChannelNudging`），避免跨 64 阈值产生行为跳变（历史提交 `16cd15c`）。
   - `ApplyLayeredRoutesBatch()` 为第 8/9/10 章自动排版结果提供全局碰撞复验与批量发布，不合格连线ID 原样返回交由回退重算。
 

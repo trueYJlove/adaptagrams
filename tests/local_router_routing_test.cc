@@ -3417,22 +3417,119 @@ void TestMinDstStubArrowClearance() {
   }
 }
 
-void TestTightCorridorNudgeAndDetour() {
-  auto add_cascade = [](LocalOrthogonalRouter* r) {
-    r->AddBlock({9, {0.0, 0.0, 90.0, 50.0}, {{200, 1.0, 0.5, kRight}}});
-    r->AddBlock({3, {0.0, 80.0, 90.0, 130.0}, {{200, 1.0, 0.5, kRight}}});
-    r->AddBlock({8, {0.0, 160.0, 90.0, 210.0}, {{200, 1.0, 0.5, kRight}}});
-    r->AddBlock({10,
-                 {270.0, 150.0, 360.0, 230.0},
-                 {{100, 0.0, 0.33, kLeft}, {101, 0.0, 0.67, kLeft}}});
-    r->AddBlock({11, {270.0, 240.0, 360.0, 290.0}, {{100, 0.0, 0.5, kLeft}}});
-    r->AddBlock({12, {270.0, 320.0, 360.0, 370.0}, {{100, 0.0, 0.5, kLeft}}});
-    r->AddConnector({1, 9, 200, 10, 100});
-    r->AddConnector({2, 3, 200, 10, 101});
-    r->AddConnector({3, 8, 200, 11, 100});
-    r->AddConnector({4, 8, 200, 12, 100});
-  };
+static void AddTightCascade(LocalOrthogonalRouter* r) {
+  r->AddBlock({9, {0.0, 0.0, 90.0, 50.0}, {{200, 1.0, 0.5, kRight}}});
+  r->AddBlock({3, {0.0, 80.0, 90.0, 130.0}, {{200, 1.0, 0.5, kRight}}});
+  r->AddBlock({8, {0.0, 160.0, 90.0, 210.0}, {{200, 1.0, 0.5, kRight}}});
+  r->AddBlock({10,
+               {270.0, 150.0, 360.0, 230.0},
+               {{100, 0.0, 0.33, kLeft}, {101, 0.0, 0.67, kLeft}}});
+  r->AddBlock({11, {270.0, 240.0, 360.0, 290.0}, {{100, 0.0, 0.5, kLeft}}});
+  r->AddBlock({12, {270.0, 320.0, 360.0, 370.0}, {{100, 0.0, 0.5, kLeft}}});
+  r->AddConnector({1, 9, 200, 10, 100});
+  r->AddConnector({2, 3, 200, 10, 101});
+  r->AddConnector({3, 8, 200, 11, 100});
+  r->AddConnector({4, 8, 200, 12, 100});
+}
 
+void TestFullRouteDetourRollback() {
+  class DetourFailure final : public LocalRouteSolver {
+   public:
+    const char* name() const override { return "detour failure"; }
+    std::vector<Point> Solve(const Request& request) const override {
+      if (fail && request.occupied_hard) {
+        throw std::runtime_error("detour failure");
+      }
+      return LazyHananAStarSolver()->Solve(request);
+    }
+    bool fail = false;
+  };
+  for (bool reset : {false, true}) {
+    Config cfg;
+    cfg.min_dst_stub = 10.0;
+    auto solver = std::make_shared<DetourFailure>();
+    LocalOrthogonalRouter router(cfg, solver);
+    AddTightCascade(&router);
+    router.MoveBlocksBatch({{10, {374.0, 234.0, 464.0, 314.0}}});
+    router.RouteConnector(4);
+    // Two pending routes, one never published, one valid automatic route
+    // and an unrelated manual line. Only a late hard detour may throw.
+    router.AddBlock(MakeBlock(20, {0, 500, 90, 550}));
+    router.AddBlock(MakeBlock(21, {300, 500, 390, 550}));
+    router.AddConnector({5, 20, 1, 21, 2});
+    Route manual;
+    manual.status = Status::kValid;
+    manual.method = RouteMethod::kReuse;
+    manual.user_modified = true;
+    manual.points = {{90, 525},  {130, 525}, {130, 560},
+                     {180, 560}, {180, 525}, {300, 525}};
+    router.RestoreRoute(5, manual);
+    const auto before = router.all_routes();
+    CHECK(before.size() == 4 && !before.count(3));
+    CHECK(before.at(4).status == Status::kValid);
+    solver->fail = true;
+    for (unsigned workers : {1u, 2u}) {
+      bool caught = false;
+      try {
+        router.RouteAllParallel(workers, reset);
+      } catch (const std::runtime_error& ex) {
+        caught = std::string(ex.what()) == "detour failure";
+      }
+      CHECK(caught);
+      CHECK(router.all_routes().size() == before.size());
+      for (const auto& [id, old] : before) {
+        const auto& current = router.route(id);
+        CHECK(current.status == old.status && current.method == old.method);
+        CHECK(current.points == old.points);
+        CHECK(current.user_modified == old.user_modified);
+      }
+    }
+    solver->fail = false;
+    CHECK((router.RerouteAffected({}) == std::vector<Id>{1, 2}));
+    router.RouteAllParallel(2, reset);
+    CHECK(router.route(3).status == Status::kValid);
+    CHECK(router.route(5).user_modified == !reset);
+
+    // The first cascade already has tight-clearance routes. Make a second,
+    // disjoint cascade fail a hard detour after the full batch is published.
+    LocalOrthogonalRouter tight(cfg, solver);
+    AddTightCascade(&tight);
+    tight.MoveBlocksBatch({{10, {378.0, 234.0, 468.0, 314.0}}});
+    tight.RouteAllParallel(1);
+    const auto previous = tight.route(2).points;
+    CHECK(previous.size() >= 4 && previous[1].x < 367.0);
+    LocalOrthogonalRouter other(cfg);
+    AddTightCascade(&other);
+    other.MoveBlocksBatch({{10, {374.0, 234.0, 464.0, 314.0}}});
+    for (const auto& entry : other.all_blocks()) {
+      auto block = entry.second;
+      block.id += 100;
+      block.rect.t += 1000;
+      block.rect.b += 1000;
+      tight.AddBlock(std::move(block));
+    }
+    for (const auto& entry : other.all_conns()) {
+      auto conn = entry.second;
+      conn.id += 100;
+      conn.src += 100;
+      conn.dst += 100;
+      tight.AddConnector(conn);
+    }
+    solver->fail = true;
+    bool caught = false;
+    try {
+      tight.RouteAllParallel(2, reset);
+    } catch (const std::runtime_error& ex) {
+      caught = std::string(ex.what()) == "detour failure";
+    }
+    CHECK(caught && tight.all_routes().size() == 4);
+    CHECK(tight.route(2).points == previous);
+    CHECK(tight.MoveRouteSegment(2, 1, previous[1].x + 0.5));
+    CHECK(tight.route(2).status == Status::kValid);
+  }
+}
+
+void TestTightCorridorNudgeAndDetour() {
   auto check_no_overlap_and_min_gap = [](const char* label, const Route& r1,
                                          const Route& r2, double min_vert_gap) {
     if (r1.status != Status::kValid || r2.status != Status::kValid) {
@@ -3477,14 +3574,14 @@ void TestTightCorridorNudgeAndDetour() {
   //     tight-clearance nudging separates conn 1 & 2 with >= 4px vertical gap.
   {
     LocalOrthogonalRouter r(cfg);
-    add_cascade(&r);
+    AddTightCascade(&r);
     r.MoveBlocksBatch({{10, {378.0, 234.0, 468.0, 314.0}}});
     r.RouteAllParallel(1);
     check_no_overlap_and_min_gap("a_cold", r.route(1), r.route(2), 4.0);
   }
   {
     LocalOrthogonalRouter r(cfg);
-    add_cascade(&r);
+    AddTightCascade(&r);
     r.RouteAllParallel(1);
     r.MoveBlocksBatch({{10, {378.0, 234.0, 468.0, 314.0}}});
     r.RerouteAffected({10});
@@ -3496,14 +3593,14 @@ void TestTightCorridorNudgeAndDetour() {
   //     so one wire detours cleanly with zero collinear overlap.
   {
     LocalOrthogonalRouter r(cfg);
-    add_cascade(&r);
+    AddTightCascade(&r);
     r.MoveBlocksBatch({{10, {374.0, 234.0, 464.0, 314.0}}});
     r.RouteAllParallel(1);
     check_no_overlap_and_min_gap("b_cold", r.route(1), r.route(2), 1.0);
   }
   {
     LocalOrthogonalRouter r(cfg);
-    add_cascade(&r);
+    AddTightCascade(&r);
     r.RouteAllParallel(1);
     r.MoveBlocksBatch({{10, {374.0, 234.0, 464.0, 314.0}}});
     r.RerouteAffected({10}, /*settled=*/true);
@@ -3558,7 +3655,7 @@ void TestTightCorridorNudgeAndDetour() {
   //     and block translation reuse.
   {
     LocalOrthogonalRouter r(cfg);
-    add_cascade(&r);
+    AddTightCascade(&r);
     r.MoveBlocksBatch({{10, {378.0, 234.0, 468.0, 314.0}}});
     r.RouteAllParallel(1);
     const Route& before = r.route(2);

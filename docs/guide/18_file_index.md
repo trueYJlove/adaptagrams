@@ -133,7 +133,7 @@
 | `modules/canvas_render/src/block_symbol_painter.cc` | [第 12 章](12_canvas_render.md) | 控制模块、信号源、母线矢量符号及描述符 2x 预览位图渲染实现 |
 | `modules/canvas_render/src/physical_symbol_painter.cc` | [第 12 章](12_canvas_render.md) | 20 类电气与电力系统物理元件原理图矢量符号绘制实现 |
 | `modules/canvas_render/src/render_passes.cc` | [第 12 章](12_canvas_render.md) | 渲染通道公共辅助、参数面板格式化与单源 `ResolveDomainColor()` 实现 |
-| `modules/canvas_render/src/render_pipeline.cc` | [第 12 章](12_canvas_render.md) | 6 层按序绘制调度 `RenderFrame()` 与离屏高分屏位图渲染入口 `RenderToImage()` |
+| `modules/canvas_render/src/render_pipeline.cc` | [第 12 章](12_canvas_render.md) | 显式注册通道 `AddPass()`，按图层稳定排序，统一由 `RenderFrame()` 在传入的画笔上绘制 |
 | `modules/canvas_render/src/tunnel_crossing_math.cc` | [第 12 章](12_canvas_render.md) | 零白底净空（`alpha=0`）计算与重叠交叉斜坡截断拆分算法实现 |
 | `modules/canvas_render/src/viewport_camera.cc` | [第 12 章](12_canvas_render.md) | 相机仿射坐标变换、鼠标锚点缩放与视口边界拟合计算实现 |
 

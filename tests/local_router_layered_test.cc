@@ -1297,7 +1297,7 @@ void TestLayeredLayoutQualityGate() {
 void TestControlSystemTopologyWiringAndAutoArrange() {
   // Verify remainder handling (n = 25) and both interactive scale presets
   // (n = 1000 and n = 10000).
-  for (const unsigned n : {25u, 1000u, 10000u}) {
+  for (const unsigned n : {25u, 60u, 1000u, 10000u}) {
     const ControlSystemTopology top = GenerateControlSystemTopology(n);
     CHECK(top.blocks.size() == n);
     CHECK(top.meta.size() == n);
@@ -1359,7 +1359,7 @@ void TestControlSystemTopologyWiringAndAutoArrange() {
       conns.emplace(c.id, c);
     }
 
-    if (n < 1000u) {
+    if (n < 60u) {
       continue;
     }
 
@@ -1390,6 +1390,37 @@ void TestControlSystemTopologyWiringAndAutoArrange() {
     CHECK(!res.skipped_due_to_budget);
     CHECK(res.layered_routes.size() * 100 >= top.conns.size() * 80);
     CHECK(res.block_rects.size() == n);
+
+    // Count same-direction H-V-H steps in route geometry, including the
+    // last turn of a long edge. Do not classify floating point roundoff as
+    // a visible jog. The unrefined presets had 3, 50 and 500 respectively.
+    auto short_jogs = [](const LayoutResult& layout) {
+      std::size_t count = 0;
+      for (const auto& entry : layout.layered_routes) {
+        const auto& pts = entry.second;
+        for (std::size_t j = 3; j < pts.size(); ++j) {
+          const Point a = pts[j - 3], b = pts[j - 2];
+          const Point c = pts[j - 1], d = pts[j];
+          const double dy = std::abs(b.y - c.y);
+          if (a.y == b.y && b.x == c.x && c.y == d.y &&
+              (b.x - a.x) * (d.x - c.x) > 0 && dy > 1e-6 && dy <= 5.0 + 1e-6) {
+            ++count;
+            break;
+          }
+        }
+      }
+      return count;
+    };
+    CHECK(short_jogs(res) <= 1 + n / 100);
+    if (n == 60u) {
+      VerifyNoBlockOverlap(res.block_rects);
+      // An otherwise identical request carrying a physical constraint must
+      // retain the original BK placement rather than moving physical pins.
+      hints[top.meta.front().id].is_physical = true;
+      const auto physical = ComputeLayeredLayout(blocks, conns, hints, cfg);
+      CHECK(short_jogs(physical) > short_jogs(res));
+      continue;
+    }
 
     double min_l = std::numeric_limits<double>::max();
     double min_t = std::numeric_limits<double>::max();
