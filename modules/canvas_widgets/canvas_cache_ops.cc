@@ -228,10 +228,10 @@ void CanvasWidget::UpdateViewportPriority() {
 
 void CanvasWidget::OnAsyncTick() {
   if (mode_ != RouteMode::kAsync || !async_router_) return;
-  const std::size_t batch_size = (drag_kind_ == DragKind::kMoveBlocks ||
-                                  async_router_->PendingCount() <= 256)
-                                     ? 128
-                                     : 512;
+  // PendingCount tracks raw solves, not a potentially large nudge tail.
+  // Keep the drag budget small and drain background updates at idle speed.
+  const std::size_t batch_size =
+      drag_kind_ == DragKind::kMoveBlocks ? 128 : 512;
   std::vector<localroute::Id> updated;
   QElapsedTimer timer;
   timer.start();

@@ -108,6 +108,7 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
             canvas_model_.EnsureSignal(trace_state_.anchor_conn);
         s.simulation_value_visible = !s.simulation_value_visible;
         if (s.value_text.empty()) s.value_text = "no data yet";
+        MarkProjectModified();
         update();
       }
       return;

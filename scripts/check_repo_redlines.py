@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Static compliance gate for Qt 5.12.11 API redlines, brand-neutrality, and DAG."""
 
+import argparse
 from pathlib import Path
+import posixpath
+import subprocess
 import re
 import sys
 
@@ -39,13 +42,108 @@ CPP_EXTS = {".h", ".hpp", ".hh", ".c", ".cc", ".cpp"}
 TEXT_EXTS = CPP_EXTS | {".txt", ".cmake", ".json", ".py", ".md", ".yml", ".yaml"}
 
 CORE_FORBIDDEN_INC = re.compile(
-    r"#\s*include\s*<\s*(?:QWidget|QPainter|QPixmap|QImage|QGui|QApplication|"
+    r"#\s*include\s*[<\"]\s*(?:QWidget|QPainter|QPixmap|QImage|QGui|QApplication|QColor|QFont|"
     r"QtWidgets|QtGui|QScreen|QWindow|QCursor|QFontMetrics)"
 )
 RENDER_FORBIDDEN_INC = re.compile(
-    r"#\s*include\s*<\s*(?:QWidget|QApplication|QtWidgets)"
+    r"#\s*include\s*[<\"]\s*(?:QWidget|QApplication|QtWidgets|QDialog|QMainWindow|QPushButton)"
 )
-ROUTER_FORBIDDEN_INC = re.compile(r"#\s*include\s*<\s*Q")
+ROUTER_FORBIDDEN_INC = re.compile(r"#\s*include\s*[<\"]\s*Q")
+
+
+# Direct project edges and permitted external packages. Reject unrecognised
+# intermediary targets too: a helper must not smuggle a UI dependency into L0.
+LINKS = {
+    "local_router": {"Threads::Threads"},
+    "canvas_core": {"local_router", "Qt5::Core"},
+    "canvas_render": {"canvas_core", "Qt5::Gui"},
+    "canvas_widgets": {"local_router", "canvas_core", "canvas_render",
+                       "Qt5::Widgets", "Qt5::Svg"},
+    "canvas_app": {"canvas_widgets", "Qt5::WinMain"},
+}
+LAYERS = {name: i for i, name in enumerate(LINKS)}
+SOURCE_LAYERS = {"include/": 0, "src/": 0, "modules/canvas_core/": 1,
+                 "modules/canvas_render/": 2, "modules/canvas_widgets/": 3,
+                 "apps/canvas_app/": 4, "tests/": 5}
+INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]([^">]+)[">]')
+WIDGET_HEADERS = {p.name for p in (ROOT / "modules/canvas_widgets").glob("*.h")}
+
+
+def source_layer(path):
+  return next((n for prefix, n in SOURCE_LAYERS.items()
+               if path.startswith(prefix)), None)
+
+
+def reverse_include(rel, line):
+  layer = source_layer(rel)
+  match = INCLUDE.match(line)
+  if layer is None or layer >= 5 or not match:
+    return False
+  header = match[1].replace("\\", "/")
+  resolved = posixpath.normpath(posixpath.join(posixpath.dirname(rel), header))
+  target = source_layer(resolved)
+  if not (ROOT / resolved).is_file():
+    target = source_layer(posixpath.normpath(header))
+    if header.startswith("canvas/core/"):
+      target = 1
+    elif header.startswith("canvas/render/"):
+      target = 2
+    elif header in WIDGET_HEADERS:
+      target = 3
+    elif "tests" in header.split("/"):
+      target = 5
+  return target is not None and target > layer
+
+
+def check_target_graph(lines):
+  seen = set()
+  for line in lines:
+    target, links, sources = line.strip().split("|")
+    seen.add(target)
+    for link in filter(None, links.split(";")):
+      if link not in LINKS[target]:
+        yield f"{target}: disallowed target dependency {link}"
+    for source in sources.split(";"):
+      if "tests" in source.replace("\\", "/").split("/"):
+        yield f"{target}: test source in production target: {source}"
+  if "local_router" not in seen:
+    yield "missing local_router in target graph"
+
+
+def check_compiled_deps(lines, build_dir, expected):
+  """Check actual transitive headers, including generated Qt translation units."""
+  active = None
+  seen = set()
+  checked = set()
+  for line in lines:
+    if not line.startswith("    "):
+      match = re.search(r"CMakeFiles/([^/]+)\.dir/.+:(?: #deps| deps)",
+                        line.replace("\\", "/"))
+      active = match[1] if match and match[1] in expected else None
+      if active and "(VALID)" in line:
+        seen.add(active)
+      else:
+        active = None
+      continue
+    if not active or (active, line) in checked:
+      continue
+    checked.add((active, line))
+    path = build_dir / line.strip().replace("\\", "/")
+    try:
+      rel = Path(posixpath.normpath(path.as_posix())).relative_to(ROOT)
+      layer = source_layer(rel.as_posix())
+    except ValueError:
+      layer = None
+    if layer is not None and layer > LAYERS[active]:
+      yield f"{active}: reverse compiled dependency {path}"
+    for part in path.parts[:-1]:
+      if part in {"QtCore", "QtGui", "QtWidgets", "QtSvg"}:
+        qt_layer = {"QtCore": 1, "QtGui": 2, "QtWidgets": 3, "QtSvg": 3}[part]
+        if qt_layer > LAYERS[active]:
+          yield f"{active}: forbidden Qt dependency {path}"
+        break
+  for target in sorted(expected - seen):
+    yield f"{target}: missing Ninja dependencies; build the target before checking"
 
 
 def is_ignored(rel: Path) -> bool:
@@ -57,7 +155,22 @@ def is_ignored(rel: Path) -> bool:
 
 
 def main() -> int:
+  parser = argparse.ArgumentParser(description=__doc__)
+  parser.add_argument("--target-graph", type=Path)
+  parser.add_argument("--ninja", type=Path)
+  args = parser.parse_args()
   violations = []
+  if args.target_graph:
+    lines = args.target_graph.read_text(encoding="utf-8").splitlines()
+    violations.extend(check_target_graph(lines))
+    if args.ninja:
+      build = args.target_graph.resolve().parent
+      targets = {line.split("|")[0] for line in lines}
+      deps = subprocess.check_output([str(args.ninja), "-t", "deps"], cwd=build,
+                                     encoding="utf-8", errors="replace")
+      violations.extend(check_compiled_deps(deps.splitlines(), build, targets))
+  elif args.ninja:
+    parser.error("--ninja requires --target-graph")
   scanned = 0
 
   for top in SCAN_DIRS:
@@ -101,6 +214,8 @@ def main() -> int:
                 f"{rel_posix}:{lineno}: forbidden Qt API / pattern [{label}]")
 
         # Layer dependency DAG checks.
+        if reverse_include(rel_posix, line):
+          violations.append(f"{rel_posix}:{lineno}: reverse project include")
         if rel_posix.startswith("include/localroute/") or rel_posix.startswith(
             "src/"):
           if ROUTER_FORBIDDEN_INC.search(line):

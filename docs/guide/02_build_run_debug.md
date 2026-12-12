@@ -24,7 +24,7 @@ flowchart LR
 
 | CMake 选项 | 默认值 | 作用说明 |
 | :--- | :---: | :--- |
-| `LOCALROUTE_BUILD_TESTS` | `ON` | 构建所有单元/UI 测试及 `bench_large_scale`、`bench_canvas_smoke` |
+| `LOCALROUTE_BUILD_TESTS` | `ON` | 需 Python 3.8+，构建所有单元/UI 测试及 `bench_large_scale`、`bench_canvas_smoke` |
 | `LOCALROUTE_BUILD_CANVAS_APP` | `ON` | 构建 `modules/canvas_*` 与桌面主程序 `canvas_app`（关闭时完全不依赖 Qt） |
 | `LOCALROUTE_WERROR` | `OFF` | 将第一方代码编译器告警升级为错误（配合 `-Wall -Wextra` 或 `/W4`） |
 
@@ -65,9 +65,13 @@ cmake --build out-Release -j $(nproc)
 
 ### 3.1 运行全量与定向 `ctest`
 
-`CMakeLists.txt` 注册了完整的测试套件：136 个独立的 `local.*` L0 用例、`canvas.core`、`canvas.visual_golden`、`canvas.interaction`、`qt.ui_interactions`、`qt.ui_interactions_hidpi`（离屏 `QT_QPA_PLATFORM=offscreen` 自动注入）以及 `repo.redlines`。
+`CMakeLists.txt` 注册了完整的测试套件：独立注册的 `local.*` L0 用例、`canvas.core`、`canvas.visual_golden`、`qt.ui_interactions`、`qt.ui_interactions_hidpi`（离屏 `QT_QPA_PLATFORM=offscreen` 自动注入）以及 `repo.redlines`、`repo.engineering`。单配置 Ninja 另有 `repo.compiled_layers`；先构建全部目标，再执行 CTest。
 
 ```bash
+# 列出当前配置注册的全部测试和 L0 测试；-N 只列清单，不运行
+ctest --test-dir out-Release -N
+ctest --test-dir out-Release -N -R "^local[.]"
+
 # 运行全量测试，仅在失败时打印详细输出
 ctest --test-dir out-Release --output-on-failure
 
@@ -78,7 +82,7 @@ ctest --test-dir out-Release -R "^qt\.ui" --output-on-failure
 
 ### 3.2 直接运行 `test_unit`（毫秒级精准定位）
 
-在 `tests/local_router_test.cc` 的 `main()` 中，`test_unit` 支持不带参数跑全量 136 项，或传入单个用例名精准运行：
+在 `tests/local_router_test.cc` 的 `main()` 中，`test_unit` 支持不带参数运行全部 L0 用例，或传入单个用例名精准运行：
 
 ```bash
 # 运行单个 L0 用例
@@ -112,7 +116,7 @@ python3 scripts/check_repo_redlines.py
 脚本会扫描 `include/`、`src/`、`modules/`、`apps/`、`config/`、`tests/`、`docs/`、`scripts/`，拦截四类违规（详见 [../adr/0002-qt512-redlines-brand-neutrality-and-layered-dag.md](../adr/0002-qt512-redlines-brand-neutrality-and-layered-dag.md)）：
 1. **品牌中性化违规**：文件名或正文出现禁用商业品牌词。
 2. **Qt 5.12.11 禁用 API**：如 `QWheelEvent::position()`、`QMouseEvent::position()`、`enterEvent(QEnterEvent*)`、`Qt::SkipEmptyParts`、`QFontMetrics::width()`、`QOpenGLWidget` 等。
-3. **L0–L5 跨层包含**：例如 `src/` 包含任意 `<Q...>` 头文件，或 `canvas_render` 包含 `<QWidget>`。
+3. **L0–L4 跨层包含**：例如 `src/` 包含任意 `<Q...>` 头文件，或 `canvas_render` 包含 `<QWidget>`。
 4. **测试反向污染**：生产模块 `CMakeLists.txt` 引用 `tests/`，或生产控件头文件残留测试专用钩子（`StepSmoke*` / `*ForTest`）。
 
 ### 3.5 启动桌面工作台 `canvas_app`

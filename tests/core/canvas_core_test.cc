@@ -32,6 +32,7 @@
 #include "canvas/core/spatial_scene_index.h"
 #include "canvas/core/symbol_evaluator.h"
 #include "canvas/core/theme_config.h"
+#include "localroute/local_orthogonal_router.h"
 
 namespace {
 
@@ -1025,6 +1026,36 @@ int main(int argc, char* argv[]) {
               std::abs(svc2.interaction().auto_layout.corridor_end_clearance -
                        16.0) < 1e-9,
           "Batch 4: stub and corridor defaults must round-trip cleanly");
+
+      auto write_settings = [&](const QByteArray& json) {
+        QSaveFile file(ic_path);
+        Require(file.open(QIODevice::WriteOnly) &&
+                    file.write(json) == json.size() && file.commit(),
+                "Cannot write interaction settings");
+      };
+      write_settings(R"({"action_bar_expand_delay_ms":750,
+                          "action_bar_exit_grace_ms":660,
+                          "preferred_pin_stub_world_px":10000,
+                          "minimum_destination_stub_world_px":0})");
+      Require(svc.LoadInteractionFile(ic_path) &&
+                  svc.SaveInteractionFile(ic_path) &&
+                  svc2.LoadInteractionFile(ic_path) &&
+                  svc2.interaction().action_bar_expand_delay_ms == 750 &&
+                  svc2.interaction().action_bar_exit_grace_ms == 660 &&
+                  svc2.interaction().preferred_pin_stub_world_px == 10000 &&
+                  svc2.interaction().minimum_destination_stub_world_px == 0,
+              "Non-default action timing and stub bounds must round-trip");
+      for (const char* bad_json :
+           {R"({"preferred_pin_stub_world_px":10001})",
+            R"({"minimum_destination_stub_world_px":-1})",
+            R"({"action_bar_expand_delay_ms":2.5})",
+            R"({"action_bar_exit_grace_ms":-1})"}) {
+        write_settings(bad_json);
+        Require(!svc2.LoadInteractionFile(ic_path) &&
+                    svc2.interaction().action_bar_expand_delay_ms == 750 &&
+                    svc2.interaction().preferred_pin_stub_world_px == 10000,
+                "Invalid config must leave previous values intact");
+      }
     }
 
     // Phase-0 P0 regression checks (P0-06 / P0-07 / P0-08).
@@ -1129,6 +1160,64 @@ int main(int argc, char* argv[]) {
           "P0-08: SetInteraction must normalize NaN/out-of-range zoom bounds");
     }
 
+    {
+      using canvas::core::ModelSerializer;
+      using canvas::core::SerializedProject;
+      SerializedProject project;
+      auto& page = project.pages.emplace_back();
+      page.zoom = 8.0;
+      page.blocks.push_back({1, {0, 0, 64, 48}, {}});
+      page.model.EnsureBlock(1, "B").z_order = 100;
+      canvas::core::CanvasAnnotation note;
+      note.id = 1;
+      note.z_order = 125;
+      note.connectors.push_back({90, 1, 0, {12, 10}});
+      page.model.annotations().push_back(note);
+      auto legacy = ModelSerializer::ToJson(project);
+      legacy.remove(QStringLiteral("sample_time_filter"));
+      SerializedProject restored;
+      std::string error;
+      Require(ModelSerializer::FromJson(legacy, &restored, &error) &&
+                  restored.sample_time_filter.empty() &&
+                  restored.pages.front().zoom == 8.0 &&
+                  restored.pages.front().model.NextZOrder() > 125,
+              "legacy filter default, supported zoom and sparse z-order");
+      localroute::LocalOrthogonalRouter router;
+      router.AddBlock(page.blocks.front());
+      auto& model = restored.pages.front().model;
+      canvas::core::PageIdCounters ids;
+      canvas::core::HealingPair pair;
+      pair.id = 8;
+      model.healing_pairs().push_back(pair);
+      Require(model.RecoverPageIds(router, &ids, &error) &&
+                  ids.annotation == 91 && ids.healing == 9 && ids.block == 2,
+              "external pages must reserve nested annotation and healing IDs");
+    }
+
+    // Optional exact-byte checks: keep hundreds of MiB out of ordinary UI runs.
+    if (qEnvironmentVariableIsSet("LOCALROUTE_TEST_LARGE_PROJECT")) {
+      using canvas::core::ModelSerializer;
+      using canvas::core::SerializedProject;
+      SerializedProject project;
+      project.pages.emplace_back();
+      project.app_version.clear();
+      const int overhead = ModelSerializer::SerializeToBytes(project).size();
+      const auto path = tmp_dir.filePath(QStringLiteral("size_limit.json"));
+      constexpr int kLimit = 64 * 1024 * 1024;
+      for (int delta : {-1, 0, 1}) {
+        project.app_version.assign(kLimit + delta - overhead, 'x');
+        std::string error;
+        Require(
+            ModelSerializer::SaveToFile(path, project, &error) == (delta <= 0),
+            "save limit must be inclusive");
+        SerializedProject reloaded;
+        Require(ModelSerializer::LoadFromFile(path, &reloaded, &error) &&
+                    static_cast<int>(reloaded.app_version.size()) + overhead ==
+                        kLimit + std::min(delta, 0),
+                "oversize save must preserve the last readable file");
+      }
+    }
+
     // Phase 2 Track C: ModelSerializer non-finite/inverted/malformed input
     // defense.
     {
@@ -1186,7 +1275,7 @@ int main(int argc, char* argv[]) {
                   sanitized.pages.size() == 1,
               "Track C: FromJson must sanitize non-finite/inverted fields");
       const auto& sp = sanitized.pages[0];
-      Require(std::isfinite(sp.zoom) && sp.zoom >= 0.05 && sp.zoom <= 4.0 &&
+      Require(std::isfinite(sp.zoom) && sp.zoom >= 0.01 && sp.zoom <= 100.0 &&
                   std::isfinite(sp.pan_x) && std::isfinite(sp.pan_y),
               "Track C: NaN/Inf page viewport must normalize to finite values");
       Require(

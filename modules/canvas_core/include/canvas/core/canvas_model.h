@@ -15,7 +15,18 @@
 
 #include "localroute/local_route_solver.h"
 
+namespace localroute {
+class LocalOrthogonalRouter;
+}
+
 namespace canvas::core {
+
+struct PageIdCounters {
+  localroute::Id block = 1;
+  localroute::Id connection = 1;
+  localroute::Id annotation = 1;
+  localroute::Id healing = 1;
+};
 
 enum class BlockShape {
   kStandardRect,
@@ -478,6 +489,11 @@ class CanvasModel {
   void RemoveDanglingSignal(localroute::Id id);
   void ClearHealingPrompts();
   std::uint64_t NextZOrder() { return next_z_order_++; }
+  void RestoreZOrder();
+  // Recover the high-water marks from an imported page. Only the temporary
+  // model may be modified (legacy nested annotation ID normalization).
+  bool RecoverPageIds(const localroute::LocalOrthogonalRouter& router,
+                      PageIdCounters* next, std::string* error);
 
   bool show_signal_dimensions() const { return show_signal_dimensions_; }
   void set_show_signal_dimensions(bool show) { show_signal_dimensions_ = show; }

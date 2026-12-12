@@ -49,6 +49,18 @@
 
 namespace ui_tests {
 
+// Preset tests intentionally replace their scratch document. Production
+// confirmation must behave identically on and off screen.
+class PresetTestWindow : public MainWindow {
+ public:
+  using MainWindow::MainWindow;
+
+ protected:
+  QMessageBox::StandardButton AskToSave(CanvasWidget*) override {
+    return QMessageBox::Discard;
+  }
+};
+
 struct UiTestContext {
   MainWindow& win;
   CanvasWidget* canvas;
@@ -62,6 +74,7 @@ inline void require(bool condition, const char* message) {
   }
 }
 
+void RunUiTestsProjectSessions(const BlockTemplate& basic);
 void RunUiTestsInteractions(const UiTestContext& ctx);
 void RunUiTestsLayoutAndPower(const UiTestContext& ctx);
 void RunUiTestsBatches12(const UiTestContext& ctx);

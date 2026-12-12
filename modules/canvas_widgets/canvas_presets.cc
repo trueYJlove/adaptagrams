@@ -160,6 +160,8 @@ void CanvasWidget::InstallInitialRouter(
 }
 
 void CanvasWidget::ResetCanvasStateForLoad() {
+  project_path_.clear();
+  project_modified_ = false;
   async_timer_.stop();
   minimap_refresh_timer_.stop();
   async_router_.reset();
@@ -189,6 +191,7 @@ void CanvasWidget::ResetCanvasStateForLoad() {
   exited_subsystem_id_ = 0;
   current_page_name_ = "Model";
   viewmarks_.clear();
+  sample_time_filter_.clear();
   content_preview_cache_.clear();
   route_samples_ms_.clear();
   SyncActionBarOverlay();
@@ -212,11 +215,22 @@ void CanvasWidget::LoadTopology(unsigned block_count) {
 #endif
   if (block_count > 0) {
     top = localroute::GenerateControlSystemTopology(block_count);
-    for (const auto& b : top.blocks) {
+    // The generator uses zero-based blocks; the canvas reserves 0 for
+    // "no block" and the root page. Adapt every reference at this boundary.
+    // Move only 0 to the first unused ID to preserve existing IDs (e.g.
+    // the feedback block Z_0 is 12), also matching legacy import.
+    auto adapt = [block_count](localroute::Id id) {
+      return id == 0 ? block_count : id;
+    };
+    for (auto& m : top.meta) m.id = adapt(m.id);
+    for (auto& b : top.blocks) {
+      b.id = adapt(b.id);
       initial.AddBlock(b);
       next_block_id_ = std::max(next_block_id_, b.id + 1);
     }
-    for (const auto& c : top.conns) {
+    for (auto& c : top.conns) {
+      c.src = adapt(c.src);
+      c.dst = adapt(c.dst);
       initial.AddConnector(c);
       next_conn_id_ = std::max(next_conn_id_, c.id + 1);
     }
@@ -522,7 +536,7 @@ void CanvasWidget::LoadPresetModelingShowcase() {
       "Controller or press Ctrl+J";
   note.tex_enabled = true;
   note.z_order = canvas_model_.NextZOrder();
-  note.connectors.push_back({1, 5, 0, {456.0, 174.0}});
+  note.connectors.push_back({next_annotation_id_++, 5, 0, {456.0, 174.0}});
   canvas_model_.annotations().push_back(std::move(note));
 
   if (CanvasSignalState* s5 = canvas_model_.FindSignal(5)) {

@@ -3,7 +3,7 @@
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-blue.svg)
 ![L0 Dependencies](https://img.shields.io/badge/L0%20Deps-Zero-brightgreen.svg)
 ![Qt](https://img.shields.io/badge/Qt-5.12.11%2B-41cd52.svg)
-![CTest](https://img.shields.io/badge/CTest-141%20Suites-informational.svg)
+![CTest](https://img.shields.io/badge/CTest-Core%20%2B%20Qt-informational.svg)
 
 零外部依赖的纯 C++17 万级局部正交布线与多域自动排版引擎，面向大规模控制框图、电气电路与电力系统单线图（SLD）建模场景，支持 **10,000 模块 / 20,000 连线** 规模下的亚毫秒级增量局部重算、异步非阻塞路由与 Qt 5 桌面建模工作台。
 
@@ -36,7 +36,7 @@
   - **电力母线单线图 SLD（Track C）**：支持环形电网（Mode 1）、双母线/3/2 接线变电站（Mode 2）与 3,000–5,000 节点省级电网（Mode 3），支持母线单轴伸缩与动态滑动引脚。
   - **混合域闭环协同**：上方排布无向物理主回路，下方按传感/驱动锚点自动选择 LTR/RTL 排布闭环控制区。
 - **高保真 Qt 5 桌面建模工作台（`canvas_app`）**：纯 `QPainter` 六层确定性渲染管线、零白底透明 Tunnel 交叉、47 类纯矢量控制/电气/电力图元、外置 JSON 热加载主题与交互配置、多层级子系统与原子 JSON 工程存盘。
-- **严格工程红线与测试安全网**：L0–L4 单向依赖 DAG 由 `scripts/check_repo_redlines.py` 自动门禁强锁，配套 141 项 CTest（覆盖 L0 核心单测、L1 无头领域、L2 离屏像素黄金测试、L3 普通/HiDPI 桌面交互回归）与万级规模基准压测。
+- **严格工程红线与测试安全网**：L0–L4 单向依赖 DAG 由源码、CMake 目标及 Ninja 编译依赖检查共同验证，配套 CTest（覆盖 L0 核心单测、L1 无头领域、L2 离屏像素黄金测试、L3 普通/HiDPI 桌面交互回归）与万级规模基准压测。
 
 ## 分层架构
 
@@ -78,13 +78,15 @@
 
 ## 快速开始
 
+默认测试构建需 Python 3.8+。仅编译生产目标可设 `-DLOCALROUTE_BUILD_TESTS=OFF`。验证清单见[架构说明](docs/ARCHITECTURE.md)。
+
 ### Windows（VS 2022 + Clang + Ninja + Qt 5.12.11）
 
 ```powershell
 # 1. 配置并构建 Release（含核心库、全部测试与 canvas_app 工作台）
 cmd /c "`"C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Auxiliary/Build/vcvars64.bat`" && cmake -S . -B out-Release -G Ninja -DCMAKE_MAKE_PROGRAM=`"C:/Program Files/Microsoft Visual Studio/2022/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe`" -DCMAKE_CXX_COMPILER=`"C:/Program Files/LLVM/bin/clang++.exe`" -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:/Qt/Qt5.12.11/5.12.11/msvc2017_64 && cmake --build out-Release -j 8"
 
-# 2. 运行全量单元测试与静态红线门禁（141 项）
+# 2. 运行全量单元测试与工程门禁
 ctest --test-dir out-Release --output-on-failure
 
 # 3. 运行 10,000 模块规模基准压测
@@ -106,7 +108,10 @@ ctest --test-dir build-release --output-on-failure
 
 ```bash
 python3 scripts/check_repo_redlines.py
-clang-format --dry-run --Werror include/localroute/*.h src/*.cc modules/canvas_widgets/*.h modules/canvas_widgets/*.cc apps/canvas_app/*.cc tests/*.h tests/*.cc
+# 使用 clang-format 18.1.4。全量模式检查所有受 Git 跟踪的 .cc/.h，包含嵌套目录。
+python3 scripts/check_format.py
+# 增量模式只检查相对指定基线新增、修改的行（含已暂存文件）。
+python3 scripts/check_format.py --since HEAD
 ```
 
 > **大场景调试提示**：若需带调试符号排查 **1,000 模块以上（含 3,000–10,000 节点）** 拓扑，建议使用 **`-DCMAKE_BUILD_TYPE=RelWithDebInfo`**；工作台与测试目标在 Windows 下默认链接 8 MB 栈空间（`/STACK:8388608`），且 Debug 模式下加载 `>= 1,000` 模块场景会自动切换为异步路由以避免阻塞主线程。

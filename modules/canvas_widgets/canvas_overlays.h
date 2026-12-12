@@ -197,6 +197,7 @@ class FloatingActionBarWidget final : public QFrame {
   void Configure(TargetKind kind, bool expanded, bool is_commented,
                  bool is_name_shown, bool is_bus_element, bool bus_compact,
                  bool is_logged);
+  void SetHoverDelays(int expand_ms, int exit_ms);
   void TriggerExpand(int delay_ms);
   void TriggerCollapse(int grace_ms);
   void CancelTimers();

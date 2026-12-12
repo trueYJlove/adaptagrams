@@ -232,6 +232,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         }
       }
       new_area.id = next_annotation_id_++;
+      for (auto& ac : new_area.connectors) ac.id = next_annotation_id_++;
       new_area.z_order = canvas_model_.NextZOrder();
       annotation_drag_initial_rect_ = new_area.rect;
       active_annotation_id_ = new_area.id;
@@ -244,6 +245,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
           if (orig_a.id == ca.first) {
             CanvasAnnotation copy_a = orig_a;
             copy_a.id = next_annotation_id_++;
+            for (auto& ac : copy_a.connectors) ac.id = next_annotation_id_++;
             copy_a.z_order = canvas_model_.NextZOrder();
             new_child_anns.emplace_back(copy_a.id, copy_a.rect);
             canvas_model_.annotations().push_back(std::move(copy_a));

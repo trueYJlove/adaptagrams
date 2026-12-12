@@ -4,7 +4,7 @@
 
 - `local_orthogonal_router` 到底在解决什么工程问题，为什么万级模块规模下传统全局布线方案会“卡死”。
 - 零基础也能看懂的四个核心领域概念：**正交布线（Orthogonal Routing）**、**局部增量重布（Local Incremental Rerouting）**、**分层自动排版（Sugiyama Auto-Arrange）**与**电气单线图 / 母线（SLD & Busbar）**。
-- 仓库的 **L0–L5 严格单向依赖 DAG** 是如何划分职责、隔离 Qt 依赖的。
+- 仓库的 **L0–L4 严格单向依赖 DAG** 是如何划分职责、隔离 Qt 依赖的。
 - 项目如何从 `v1-libavoid-baseline` 演进到今天自主可控的 `LazyHananAStarSolver` 与商业级块图建模工作台（结合 `docs/adr/0001`–`0004`）。
 
 ## 1. 这个项目在解决什么问题？
@@ -60,7 +60,7 @@
 - **等势网（Equipotential Net）**：接在同一根导线上的电阻、电感、开关在电气上属于同一个等电位节点，画图时允许共享主干并以**实心焊点（Solder Joint）**表示连通；不同电位的线交叉则必须画**跳线弧 / 渐隐间隙（Tunnel）**表示跨过不连通。
 - **单线图（SLD, Single-Line Diagram）与母线（Busbar）**：在变电站和省级电网拓扑中，三相线路抽象为一条单线，**母线（Busbar）**是汇集多条馈线和变压器间隔的粗长条形枢纽。它支持单轴伸缩长度、动态滑动端口，并按拓扑规模分为环形电网（Mode 1）、双母线变电站（Mode 2）和省级电网（Mode 3）三种专业排版策略（详见 [../specs/busbar_sld_architecture_spec.md](../specs/busbar_sld_architecture_spec.md)）。
 
-## 3. L0–L5 严格单向依赖 DAG 全景
+## 3. L0–L4 严格单向依赖 DAG 全景
 
 为了防止大型 C++/Qt 项目演变成“所有文件互相 include、UI 和算法搅成一团”的泥潭，本仓库在 CMake 目标与静态门禁（`scripts/check_repo_redlines.py`）两个层面同时锁死了严格的单向分层依赖（DAG）。
 
@@ -82,7 +82,7 @@ flowchart TD
     L1 --> L0
 ```
 
-> **关于层级编号的演进**：早期 `docs/adr/0002-qt512-redlines-brand-neutrality-and-layered-dag.md` 曾规划过独立的 `canvas_interaction` 层；随着精简重构将快捷键注册表（`ShortcutRegistry`）直接下沉到 L1 `canvas_core`、退役未接入生产画布的并行交互原型后，当前仓库稳定在清爽的四层架构（L0 `local_router` → L1 `canvas_core` → L2 `canvas_render` → L3 `canvas_widgets` + `canvas_app`）。记住实际代码红线即可：**`local_router` 零 Qt，`canvas_core` 零 Gui/Widgets，`canvas_render` 零 Widgets**。
+> **关于层级编号的演进**：早期 `docs/adr/0002-qt512-redlines-brand-neutrality-and-layered-dag.md` 曾规划过独立的 `canvas_interaction` 层；随着精简重构将快捷键注册表（`ShortcutRegistry`）直接下沉到 L1 `canvas_core`、退役未接入生产画布的并行交互原型后，当前仓库稳定在五层架构（L0 `local_router` → L1 `canvas_core` → L2 `canvas_render` → L3 `canvas_widgets` → L4 `canvas_app`）。记住实际代码红线即可：**`local_router` 零 Qt，`canvas_core` 零 Gui/Widgets，`canvas_render` 零 Widgets**。
 
 我们用一个具体例子来感受这种分层的好处：
 - 假如你要测试一个复杂的正交避障用例，只需编入 `L0 local_router` 跑 `test_unit`，连 Qt 都不需要初始化，毫秒级出结果。
@@ -112,7 +112,7 @@ timeline
 [ADR-0001](../adr/0001-custom-qpainter-spatial-grid-and-localroute.md) 给出了非常务实的回答：
 1. `QGraphicsScene` 在高频动态拖拽大量图元时容易触发 `BspTreeIndex` 重建退化，且自带的 `QGraphicsDropShadowEffect` 会带来严重的性能悬崖；采用自定义 `QWidget`（`CanvasWidget`）配合 6 层 `QPainter` `RenderPipeline` 和 `ViewportCamera`，可以把世界坐标与屏幕 DIP 坐标显式分离，并实现离屏静帧缓存、LOD 剔除与无白底渐隐交叉。
 2. 自主实现的 `SpatialGrid` / `SpatialSceneIndex` 只有几百行头文件，零第三方依赖，避免了 Windows 下引入 Boost 带来的编译与依赖噩梦。
-3. 同时 [ADR-0002](../adr/0002-qt512-redlines-brand-neutrality-and-layered-dag.md) 确立了 **Qt 5.12.11 API 红线**（拦截 Qt 5.14+/Qt 6 幻觉接口）、**全仓品牌中性化**与 **L0–L5 单向依赖**，全部交由 `scripts/check_repo_redlines.py` 自动把关。
+3. 同时 [ADR-0002](../adr/0002-qt512-redlines-brand-neutrality-and-layered-dag.md) 确立了 **Qt 5.12.11 API 红线**（拦截 Qt 5.14+/Qt 6 幻觉接口）、**全仓品牌中性化**与 **L0–L4 单向依赖**，全部交由 `scripts/check_repo_redlines.py` 自动把关。
 
 ### 阶段三：忍痛砍掉“邻块联动”与升级自动排版 V3（ADR-0003 & ADR-0004）
 
@@ -125,13 +125,13 @@ timeline
 
 ## 本章小结
 
-- 本仓库的核心竞争力不是“功能堆得多”，而是**万级规模下的确定性与最小扰动**：L0 纯 C++17 引擎负责亚毫秒级局部路由与专业排版，L1–L5 分层画布负责高性能渲染与精细交互。
-- 四条工程底线贯穿全仓：**零外部依赖（L0）**、**严格 L0–L5 单向 DAG**、**Qt 5.12.11 兼容红线**、**全仓品牌中性化**。
+- 本仓库的核心竞争力不是“功能堆得多”，而是**万级规模下的确定性与最小扰动**：L0 纯 C++17 引擎负责亚毫秒级局部路由与专业排版，L1–L4 分层画布负责高性能渲染与精细交互。
+- 四条工程底线贯穿全仓：**零外部依赖（L0）**、**严格 L0–L4 单向 DAG**、**Qt 5.12.11 兼容红线**、**全仓品牌中性化**。
 - 读懂四篇 ADR，就读懂了仓库 80% 的“为什么这样设计而不那样设计”。
 
 ## 动手验证
 
-1. 打开 `scripts/check_repo_redlines.py`，找到 `CORE_FORBIDDEN_INC`、`RENDER_FORBIDDEN_INC` 和 `ROUTER_FORBIDDEN_INC` 三个正则表达式，核对它们与本章 L0–L5 DAG 图的对应关系。
+1. 打开 `scripts/check_repo_redlines.py`，找到 `CORE_FORBIDDEN_INC`、`RENDER_FORBIDDEN_INC` 和 `ROUTER_FORBIDDEN_INC` 三个正则表达式，核对它们与本章 L0–L4 DAG 图的对应关系。
 2. 查看 `modules/canvas_core/CMakeLists.txt`、`modules/canvas_render/CMakeLists.txt` 与 `modules/canvas_widgets/CMakeLists.txt` 中的 `target_link_libraries`，亲眼确认各层的真实链接依赖。
 
 ## 自测问题

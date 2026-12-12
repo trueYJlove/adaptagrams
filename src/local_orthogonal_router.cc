@@ -294,14 +294,13 @@ LocalOrthogonalRouter::LocalOrthogonalRouter(
       index_(cfg.cell),
       solver_(solver ? std::move(solver) : LazyHananAStarSolver()) {
   if (!(cfg.cell >= 1.0 && cfg.padding > 0.0 && cfg.padding <= 1e5 &&
-        cfg.buffer >= 0.0 && cfg.buffer <= 1e4 && std::isfinite(cfg.pin_stub) &&
-        cfg.pin_stub >= 0.0 && cfg.pin_stub <= 1e4 &&
-        std::isfinite(cfg.min_dst_stub) && cfg.min_dst_stub >= 0.0 &&
-        cfg.min_dst_stub <= 1e4 && std::isfinite(cfg.tight_clearance) &&
-        cfg.tight_clearance >= 0.0 && std::isfinite(cfg.min_track_gap) &&
-        cfg.min_track_gap > 0.0 && cfg.penalty > 0.0 &&
-        std::isfinite(cfg.penalty) && cfg.nudge_distance > 0.0 &&
-        std::isfinite(cfg.nudge_distance) &&
+        cfg.buffer >= 0.0 && cfg.buffer <= 1e4 &&
+        Config::IsValidStubLength(cfg.pin_stub) &&
+        Config::IsValidStubLength(cfg.min_dst_stub) &&
+        std::isfinite(cfg.tight_clearance) && cfg.tight_clearance >= 0.0 &&
+        std::isfinite(cfg.min_track_gap) && cfg.min_track_gap > 0.0 &&
+        cfg.penalty > 0.0 && std::isfinite(cfg.penalty) &&
+        cfg.nudge_distance > 0.0 && std::isfinite(cfg.nudge_distance) &&
         std::isfinite(cfg.max_nudge_distance) &&
         cfg.max_nudge_distance >= cfg.nudge_distance &&
         cfg.wire_overlap_penalty >= 0.0 &&
@@ -359,6 +358,22 @@ void LocalOrthogonalRouter::RemoveBlock(Id id) {
   blocks_.erase(id);
 }
 
+void LocalOrthogonalRouter::CheckLayoutUpdates(
+    const std::vector<std::pair<Id, Rect>>& moves,
+    const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates) const {
+  for (const auto& move : moves) {
+    if (blocks_.count(move.first)) {
+      CheckBox(move.second);
+      index_.Check(move.second);
+    }
+  }
+  for (const auto& update : pin_updates) {
+    if (blocks_.count(update.first)) {
+      (void)ValidatePins(update.second);
+    }
+  }
+}
+
 void LocalOrthogonalRouter::MoveBlocksBatch(
     const std::vector<std::pair<Id, Rect>>& moves) {
   for (const auto& m : moves) {
@@ -391,10 +406,9 @@ void LocalOrthogonalRouter::set_enable_channel_nudging(bool enabled) {
 
 void LocalOrthogonalRouter::set_stub_lengths(double pin_stub,
                                              double min_dst_stub) {
-  if (!std::isfinite(pin_stub) || pin_stub < 0.0 ||
-      !std::isfinite(min_dst_stub) || min_dst_stub < 0.0) {
-    throw std::invalid_argument(
-        "pin_stub and min_dst_stub must be finite and >= 0");
+  if (!Config::IsValidStubLength(pin_stub) ||
+      !Config::IsValidStubLength(min_dst_stub)) {
+    throw std::invalid_argument("stub lengths must be in [0, 10000]");
   }
   cfg_.pin_stub = pin_stub;
   cfg_.min_dst_stub = min_dst_stub;
@@ -1433,43 +1447,49 @@ std::vector<Id> LocalOrthogonalRouter::AutoRouteConnectors(
   if (targets.empty()) {
     return {};
   }
-  for (Id cid : targets) {
-    auto rit = routes_.find(cid);
-    if (rit != routes_.end()) {
-      rit->second.user_modified = false;
-      rit->second.status = Status::kPending;
-      rit->second.points.clear();
-    }
-    tight_nudged_conns_.erase(cid);
-  }
+  // Exclude every target's old geometry from congestion scoring, including
+  // across the parallel threshold. Keep the extracted nodes until the entire
+  // solve and any detour pass succeed; rollback must restore missing entries,
+  // pending work and tight-clearance flags, not just polyline coordinates.
   const std::vector<Id> changed(targets.begin(), targets.end());
-  if (changed.size() >= 64) {
-    std::vector<Route> results(changed.size());
-    ParallelForIndex(changed.size(), /*max_threads=*/0, [&](std::size_t i) {
-      results[i] = SolveOne(std::as_const(conns_).at(changed[i]),
-                            /*settled=*/true, /*force_auto_route=*/true,
-                            /*allow_congestion=*/true);
-    });
-    for (size_t i = 0; i < changed.size(); ++i) {
+  std::vector<Route> results(changed.size());
+  struct Previous {
+    decltype(routes_)::node_type route;
+    decltype(dirty_)::node_type dirty;
+    decltype(tight_nudged_conns_)::node_type tight;
+  };
+  std::vector<Previous> previous;
+  previous.reserve(changed.size());
+  for (Id id : changed) {
+    previous.push_back({routes_.extract(id), dirty_.extract(id),
+                        tight_nudged_conns_.extract(id)});
+  }
+  try {
+    ParallelForIndex(
+        changed.size(), changed.size() < 64 ? 1 : 0, [&](std::size_t i) {
+          results[i] = SolveOne(std::as_const(conns_).at(changed[i]),
+                                /*settled=*/true, /*force_auto_route=*/true,
+                                /*allow_congestion=*/true);
+        });
+    for (std::size_t i = 0; i < changed.size(); ++i) {
       Publish(changed[i], std::move(results[i]));
     }
-  } else {
-    std::vector<Route> results;
-    results.reserve(changed.size());
-    for (Id cid : changed) {
-      results.push_back(SolveOne(conns_.at(cid), /*settled=*/true,
-                                 /*force_auto_route=*/true,
-                                 /*allow_congestion=*/true));
+    if (cfg_.enable_channel_nudging) {
+      const auto nudged = ApplyChannelNudging(changed, false, true);
+      targets.insert(nudged.begin(), nudged.end());
     }
-    for (size_t i = 0; i < changed.size(); ++i) {
-      Publish(changed[i], std::move(results[i]));
+    return {targets.begin(), targets.end()};
+  } catch (...) {
+    for (std::size_t i = 0; i < changed.size(); ++i) {
+      const Id id = changed[i];
+      routes_.erase(id);
+      tight_nudged_conns_.erase(id);
+      routes_.insert(std::move(previous[i].route));
+      dirty_.insert(std::move(previous[i].dirty));
+      tight_nudged_conns_.insert(std::move(previous[i].tight));
     }
+    throw;
   }
-  if (cfg_.enable_channel_nudging) {
-    const std::vector<Id> nudged = ApplyChannelNudging(changed, false, true);
-    targets.insert(nudged.begin(), nudged.end());
-  }
-  return {targets.begin(), targets.end()};
 }
 
 std::vector<Id> LocalOrthogonalRouter::ApplyLayeredRoutesBatch(
@@ -1510,16 +1530,6 @@ std::vector<Id> LocalOrthogonalRouter::ApplyLayeredRoutesBatch(
 
 void LocalOrthogonalRouter::RouteAllParallel(unsigned threads,
                                              bool reset_user_modified) {
-  if (reset_user_modified) {
-    tight_nudged_conns_.clear();
-    dirty_.clear();
-    for (auto& entry : routes_) {
-      entry.second.points.clear();
-      entry.second.method = RouteMethod::kNone;
-      entry.second.status = Status::kPending;
-      entry.second.user_modified = false;
-    }
-  }
   std::vector<Id> ids;
   ids.reserve(conns_.size());
   for (const auto& entry : conns_) {
@@ -1530,14 +1540,31 @@ void LocalOrthogonalRouter::RouteAllParallel(unsigned threads,
   }
   std::sort(ids.begin(), ids.end());
   std::vector<Route> result(ids.size());
-  ParallelForIndex(ids.size(), threads, [&](std::size_t i) {
-    result[i] = SolveOne(std::as_const(conns_).at(ids[i]), false);
-  });
-  for (size_t i = 0; i < ids.size(); ++i) {
-    Publish(ids[i], std::move(result[i]));
+  decltype(routes_) previous_routes;
+  decltype(dirty_) previous_dirty;
+  decltype(tight_nudged_conns_) previous_tight;
+  if (reset_user_modified) {
+    previous_routes.swap(routes_);
+    previous_dirty.swap(dirty_);
+    previous_tight.swap(tight_nudged_conns_);
   }
-  if (cfg_.enable_channel_nudging) {
-    (void)ApplyChannelNudging({}, true);
+  try {
+    ParallelForIndex(ids.size(), threads, [&](std::size_t i) {
+      result[i] = SolveOne(std::as_const(conns_).at(ids[i]), false);
+    });
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+      Publish(ids[i], std::move(result[i]));
+    }
+    if (cfg_.enable_channel_nudging) {
+      (void)ApplyChannelNudging({}, true);
+    }
+  } catch (...) {
+    if (reset_user_modified) {
+      routes_.swap(previous_routes);
+      dirty_.swap(previous_dirty);
+      tight_nudged_conns_.swap(previous_tight);
+    }
+    throw;
   }
 }
 

@@ -4,7 +4,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <iterator>
+#include <set>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -12,6 +16,49 @@
 #include "localroute/local_orthogonal_router.h"
 
 namespace localroute {
+namespace {
+constexpr double kEps = 1e-3;
+
+struct PointHash {
+  std::size_t operator()(Point p) const {
+    const std::hash<double> hash;
+    return hash(p.x) ^ (hash(p.y) << 1);
+  }
+};
+
+bool ByPosition(Point a, Point b) { return a.x != b.x ? a.x < b.x : a.y < b.y; }
+
+// The closest active y must be either the lower bound or its predecessor.
+// Use differences (not a rounded y +/- epsilon key) at tolerance boundaries.
+bool NearY(const std::multiset<double>& active, double y) {
+  const auto at = active.lower_bound(y);
+  return (at != active.end() && *at - y <= kEps) ||
+         (at != active.begin() && y - *std::prev(at) <= kEps);
+}
+
+// Sweep only this net's terminals: a different net's pin must not mask a joint.
+// Keep duplicate y values until the last such terminal leaves the x window.
+void AppendNonTerminals(const std::unordered_set<Point, PointHash>& candidates,
+                        std::vector<Point>* terminals,
+                        std::vector<Point>* joints) {
+  if (candidates.empty()) return;
+  std::vector<Point> ordered(candidates.begin(), candidates.end());
+  std::sort(ordered.begin(), ordered.end(), ByPosition);
+  std::sort(terminals->begin(), terminals->end(), ByPosition);
+  std::multiset<double> active;
+  std::size_t first = 0;
+  std::size_t end = 0;
+  for (Point p : ordered) {
+    while (end < terminals->size() && (*terminals)[end].x - p.x <= kEps) {
+      active.insert((*terminals)[end++].y);
+    }
+    while (first < end && p.x - (*terminals)[first].x > kEps) {
+      active.erase(active.find((*terminals)[first++].y));
+    }
+    if (!NearY(active, p.y)) joints->push_back(p);
+  }
+}
+}  // namespace
 
 std::vector<Point> LocalOrthogonalRouter::ComputeSolderJoints(
     const std::vector<Id>& conn_ids) const {
@@ -79,7 +126,6 @@ std::vector<Point> LocalOrthogonalRouter::ComputeSolderJoints(
     std::vector<VertSeg> v_segs;
   };
 
-  constexpr double kEps = 1e-3;
   auto near_pt = [](Point a, Point b) {
     return std::abs(a.x - b.x) <= kEps && std::abs(a.y - b.y) <= kEps;
   };
@@ -172,14 +218,10 @@ std::vector<Point> LocalOrthogonalRouter::ComputeSolderJoints(
       }
     }
 
-    auto push_joint = [&](Point p) {
-      for (const Point& term : group_terminals) {
-        if (near_pt(p, term)) {
-          return;
-        }
-      }
-      raw_joints.push_back(p);
-    };
+    // Collapse *exact* repetitions before terminal lookup. Approximate
+    // equality is not transitive, so defer epsilon dedup to sorted output.
+    std::unordered_set<Point, PointHash> candidates;
+    auto push_joint = [&](Point p) { candidates.insert(p); };
 
     for (std::size_t i = 0; i < wires.size(); ++i) {
       for (std::size_t j = i + 1; j < wires.size(); ++j) {
@@ -288,31 +330,25 @@ std::vector<Point> LocalOrthogonalRouter::ComputeSolderJoints(
         check_crossings(wj, wi);
       }
     }
+    AppendNonTerminals(candidates, &group_terminals, &raw_joints);
     g_start = g_end;
   }
 
   if (raw_joints.empty()) {
     return {};
   }
-  std::sort(raw_joints.begin(), raw_joints.end(), [](Point a, Point b) {
-    return a.x != b.x ? a.x < b.x : a.y < b.y;
-  });
+  std::sort(raw_joints.begin(), raw_joints.end(), ByPosition);
   std::vector<Point> out;
   out.reserve(raw_joints.size());
-  for (const Point p : raw_joints) {
-    bool dup = false;
-    for (std::size_t k = out.size(); k > 0; --k) {
-      const Point& prev = out[k - 1];
-      if (p.x - prev.x > kEps) {
-        break;
-      }
-      if (std::abs(p.y - prev.y) <= kEps) {
-        dup = true;
-        break;
-      }
+  std::multiset<double> active;
+  std::size_t first = 0;
+  for (Point p : raw_joints) {
+    while (first < out.size() && p.x - out[first].x > kEps) {
+      active.erase(active.find(out[first++].y));
     }
-    if (!dup) {
+    if (!NearY(active, p.y)) {
       out.push_back(p);
+      active.insert(p.y);
     }
   }
   return out;

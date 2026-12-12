@@ -95,6 +95,9 @@ class LocalOrthogonalRouter {
       const Conn& conn, bool settled, bool force_auto_route = false,
       bool allow_congestion = false,
       const std::vector<OccupiedSegment>* hard_avoid = nullptr) const;
+  void CheckLayoutUpdates(
+      const std::vector<std::pair<Id, Rect>>& moves,
+      const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates) const;
   void Mark(Id id);
   void Publish(Id id, Route route, bool keep_tight = false);
   bool ValidateAndSimplifyRoute(const Conn& conn, std::vector<Point>* points,

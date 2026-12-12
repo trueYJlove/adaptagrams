@@ -6,6 +6,7 @@
 
 #include <QAbstractItemView>
 #include <QAction>
+#include <QApplication>
 #include <QCloseEvent>
 #include <QFile>
 #include <QFileDialog>
@@ -107,8 +108,8 @@ MainWindow::MainWindow(int initial_scale,
   tabs_->setTabsClosable(true);
   tabs_->setDocumentMode(true);
   connect(tabs_, &QTabWidget::tabCloseRequested, this, [this](int index) {
-    if (index > 0) {
-      QWidget* w = tabs_->widget(index);
+    auto* w = qobject_cast<CanvasWidget*>(tabs_->widget(index));
+    if (index > 0 && w && ConfirmReplacement(w)) {
       tabs_->removeTab(index);
       w->deleteLater();
     }
@@ -347,6 +348,9 @@ MainWindow::MainWindow(int initial_scale,
   BuildMenuBar();
   ConnectCanvasSignals(root_canvas_);
   connect(tabs_, &QTabWidget::currentChanged, this, [this](int) {
+    const QSignalBlocker guard(scale_combo_);
+    active_preset_index_ = -1;
+    scale_combo_->setCurrentIndex(-1);
     SyncToolbarFromActiveCanvas();
     RebuildBreadcrumbBar();
     SyncInspectorFromSelection();
@@ -620,14 +624,13 @@ void MainWindow::OnOpenSubsystemInNewTab(localroute::Id block_id) {
   }
   CanvasWidget* cur = active_canvas();
   if (!cur) return;
-  CanvasModel child_model;
   QString name;
-  auto router = cur->CloneSubsystemPage(block_id, &child_model, &name);
-  if (!router) return;
   auto* tab_canvas = new CanvasWidget(tabs_);
   tab_canvas->BindConfigService(config_service_);
-  tab_canvas->InstallExternalPage(std::move(*router), std::move(child_model),
-                                  name);
+  if (!cur->CopySubsystemTo(block_id, tab_canvas, &name)) {
+    delete tab_canvas;
+    return;
+  }
   ConnectCanvasSignals(tab_canvas);
   const int idx = tabs_->addTab(tab_canvas, name);
   tabs_->setCurrentIndex(idx);
@@ -642,21 +645,26 @@ void MainWindow::OnOpenSubsystemInNewWindow(localroute::Id block_id) {
   }
   CanvasWidget* cur = active_canvas();
   if (!cur) return;
-  CanvasModel child_model;
   QString name;
-  auto router = cur->CloneSubsystemPage(block_id, &child_model, &name);
-  if (!router) return;
   auto* win = new MainWindow(0, config_service_);
+  if (!cur->CopySubsystemTo(block_id, win->canvas_widget(), &name)) {
+    delete win;
+    return;
+  }
   win->setAttribute(Qt::WA_DeleteOnClose);
   win->setWindowTitle(QString("Subsystem: %1").arg(name));
-  win->canvas_widget()->InstallExternalPage(std::move(*router),
-                                            std::move(child_model), name);
   win->show();
 }
 
 void MainWindow::OnScaleChanged(int index) {
   CanvasWidget* c = active_canvas();
   if (!c || !scale_combo_ || index < 0) return;
+  if (!ConfirmReplacement(c)) {
+    const QSignalBlocker guard(scale_combo_);
+    scale_combo_->setCurrentIndex(active_preset_index_);
+    return;
+  }
+  active_preset_index_ = index;
   const int val = scale_combo_->itemData(index).toInt();
   if (val == -1) c->LoadPresetParallelBundle();
   else if (val == -2) c->LoadPresetCascade();
@@ -671,7 +679,6 @@ void MainWindow::OnScaleChanged(int index) {
   else if (val == -11) c->LoadPresetProvincialGrid3000();
   else if (val == -12) c->LoadPresetRealProvincialGrid1338();
   else c->LoadTopology(static_cast<unsigned>(val));
-  current_project_path_.clear();
   SyncToolbarFromActiveCanvas();
   SyncInspectorFromSelection();
   UpdateStatusSummary();
@@ -679,10 +686,10 @@ void MainWindow::OnScaleChanged(int index) {
 
 void MainWindow::OnClearCanvas() {
   CanvasWidget* c = active_canvas();
-  if (!c) return;
+  if (!c || !ConfirmReplacement(c)) return;
+  active_preset_index_ = 0;
   const QSignalBlocker blocker(scale_combo_);
   scale_combo_->setCurrentIndex(0);
-  current_project_path_.clear();
   c->LoadTopology(0);
   SyncToolbarFromActiveCanvas();
   SyncInspectorFromSelection();
@@ -690,14 +697,16 @@ void MainWindow::OnClearCanvas() {
 }
 
 void MainWindow::OnOpenProjectClicked() {
-  const QString path = QFileDialog::getOpenFileName(
-      this, "打开模型工程", current_project_path_, "Canvas Project (*.json)");
-  if (path.isEmpty()) return;
   CanvasWidget* c = active_canvas();
   if (!c) return;
+  const QString path = QFileDialog::getOpenFileName(
+      this, "打开模型工程", c->project_path(), "Canvas Project (*.json)");
+  if (path.isEmpty() || !CheckTarget(c, path) || !ConfirmReplacement(c)) return;
   std::string err;
   if (c->LoadProjectFile(path, &err)) {
-    current_project_path_ = path;
+    const QSignalBlocker blocker(scale_combo_);
+    active_preset_index_ = -1;
+    scale_combo_->setCurrentIndex(-1);
     SyncToolbarFromActiveCanvas();
     SyncInspectorFromSelection();
     UpdateStatusSummary();
@@ -737,66 +746,71 @@ bool MainWindow::MakeWritableAndSaveProject(CanvasWidget* canvas,
   return ok;
 }
 
-void MainWindow::SaveProjectWithReadOnlyGuard(const QString& path,
-                                              bool update_current_path) {
-  if (path.isEmpty()) return;
-  std::string err;
-  if (IsProjectFileReadOnly(path)) {
-    QMessageBox box(this);
-    box.setIcon(QMessageBox::Warning);
-    box.setWindowTitle(QStringLiteral("文件为只读"));
-    box.setText(QStringLiteral("工程文件处于只读保护状态，无法直接覆盖保存:\n%1")
-                    .arg(path));
-    QPushButton* make_writable_btn = box.addButton(
-        QStringLiteral("设为可写并保存"), QMessageBox::AcceptRole);
-    QPushButton* save_as_btn =
-        box.addButton(QStringLiteral("另存为..."), QMessageBox::ActionRole);
-    QPushButton* cancel_btn =
-        box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
-    box.setDefaultButton(make_writable_btn);
-    box.exec();
-    if (box.clickedButton() == make_writable_btn) {
-      CanvasWidget* c = active_canvas();
-      if (c && MakeWritableAndSaveProject(c, path, &err)) {
-        if (update_current_path) current_project_path_ = path;
-        UpdateStatusSummary();
-      } else {
-        QMessageBox::warning(this, "保存失败", QString::fromStdString(err));
-      }
-    } else if (box.clickedButton() == save_as_btn) {
-      OnSaveProjectAsClicked();
-    } else {
-      (void)cancel_btn;
-    }
-    return;
-  }
-  CanvasWidget* c = active_canvas();
-  if (!c) return;
-  if (c->SaveProjectFile(path, &err)) {
-    if (update_current_path) current_project_path_ = path;
-    UpdateStatusSummary();
-  } else {
-    QMessageBox::warning(this, "保存失败", QString::fromStdString(err));
-  }
-}
-
-void MainWindow::OnSaveProjectClicked() {
-  if (current_project_path_.isEmpty()) {
-    OnSaveProjectAsClicked();
-    return;
-  }
-  SaveProjectWithReadOnlyGuard(current_project_path_, false);
-}
-
-void MainWindow::OnSaveProjectAsClicked() {
-  const QString path = QFileDialog::getSaveFileName(
+QString MainWindow::ChooseSavePath(const QString& current) {
+  return QFileDialog::getSaveFileName(
       this, "保存模型工程",
-      current_project_path_.isEmpty() ? QStringLiteral("canvas_project.json")
-                                      : current_project_path_,
+      current.isEmpty() ? QStringLiteral("canvas_project.json") : current,
       "Canvas Project (*.json)");
-  if (path.isEmpty()) return;
-  SaveProjectWithReadOnlyGuard(path, true);
 }
+
+void MainWindow::ShowProjectError(const QString& message) {
+  QMessageBox::warning(this, QStringLiteral("工程操作失败"), message);
+}
+
+bool MainWindow::CheckTarget(CanvasWidget* canvas, const QString& path) {
+  if (!QFileInfo::exists(path)) return true;
+  const QFileInfo target(path);
+  for (auto* widget : QApplication::topLevelWidgets()) {
+    auto* win = qobject_cast<MainWindow*>(widget);
+    if (!win || !win->tabs_) continue;
+    for (int i = 0; i < win->tabs_->count(); ++i) {
+      auto* other = qobject_cast<CanvasWidget*>(win->tabs_->widget(i));
+      if (other && other != canvas && !other->project_path().isEmpty() &&
+          QFileInfo(other->project_path()) == target) {
+        ShowProjectError(
+            QStringLiteral("文件已在其他标签页中打开，请选择其他文件。"));
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+bool MainWindow::SaveCanvas(CanvasWidget* canvas, bool save_as) {
+  if (!canvas) return false;
+  canvas->FinishPendingEdits();
+  QString path = canvas->project_path();
+  for (;;) {
+    if (save_as || path.isEmpty()) path = ChooseSavePath(path);
+    if (path.isEmpty() || !CheckTarget(canvas, path)) return false;
+    const bool read_only = IsProjectFileReadOnly(path);
+    if (read_only) {
+      QMessageBox box(QMessageBox::Warning, QStringLiteral("文件为只读"),
+                      QStringLiteral("无法直接覆盖保存：%1").arg(path),
+                      QMessageBox::Cancel, this);
+      auto* writable = box.addButton(QStringLiteral("设为可写并保存"),
+                                     QMessageBox::AcceptRole);
+      auto* another =
+          box.addButton(QStringLiteral("另存为..."), QMessageBox::ActionRole);
+      box.exec();
+      if (box.clickedButton() == another) {
+        save_as = true;
+        continue;
+      }
+      if (box.clickedButton() != writable) return false;
+    }
+    std::string error;
+    const bool ok = read_only ? MakeWritableAndSaveProject(canvas, path, &error)
+                              : canvas->SaveProjectFile(path, &error);
+    if (!ok) ShowProjectError(QString::fromStdString(error));
+    UpdateStatusSummary();
+    return ok && !canvas->is_project_dirty();
+  }
+}
+
+void MainWindow::OnSaveProjectClicked() { SaveCanvas(active_canvas()); }
+
+void MainWindow::OnSaveProjectAsClicked() { SaveCanvas(active_canvas(), true); }
 
 void MainWindow::OnExportSvgClicked() {
   const QString path = QFileDialog::getSaveFileName(
@@ -900,56 +914,32 @@ void MainWindow::UpdateStatusSummary() {
   }
 }
 
-bool MainWindow::HasUnsavedChanges() const {
-  if (root_canvas_ && root_canvas_->is_project_dirty()) {
-    return true;
-  }
-  if (!tabs_) {
-    return false;
-  }
-  for (int i = 0; i < tabs_->count(); ++i) {
-    if (auto* c = qobject_cast<CanvasWidget*>(tabs_->widget(i));
-        c && c->is_project_dirty()) {
-      return true;
-    }
-  }
-  return false;
+QMessageBox::StandardButton MainWindow::AskToSave(CanvasWidget* canvas) {
+  const QString name = canvas->project_path().isEmpty()
+                           ? tabs_->tabText(tabs_->indexOf(canvas))
+                           : canvas->project_path();
+  return QMessageBox::warning(
+      this, QStringLiteral("未保存的更改"),
+      QStringLiteral("是否保存对「%1」的修改？").arg(name),
+      QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+      QMessageBox::Save);
+}
+
+bool MainWindow::ConfirmReplacement(CanvasWidget* canvas) {
+  canvas->FinishPendingEdits();
+  if (!canvas->is_project_dirty()) return true;
+  const auto choice = AskToSave(canvas);
+  return choice == QMessageBox::Discard ||
+         (choice == QMessageBox::Save && SaveCanvas(canvas));
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
-  if (!event) {
-    return;
-  }
-  const bool headless =
-      QGuiApplication::platformName() == QLatin1String("offscreen") ||
-      qEnvironmentVariable("QT_QPA_PLATFORM") == QLatin1String("offscreen");
-  if (headless || !HasUnsavedChanges()) {
-    QMainWindow::closeEvent(event);
-    return;
-  }
-  QMessageBox box(this);
-  box.setIcon(QMessageBox::Warning);
-  box.setWindowTitle(QStringLiteral("未保存的更改"));
-  box.setText(QStringLiteral("当前工程存在未保存的修改，关闭前是否保存？"));
-  QPushButton* save_btn =
-      box.addButton(QStringLiteral("保存并关闭"), QMessageBox::AcceptRole);
-  QPushButton* discard_btn =
-      box.addButton(QStringLiteral("不保存直接关闭"), QMessageBox::DestructiveRole);
-  QPushButton* cancel_btn =
-      box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
-  box.setDefaultButton(save_btn);
-  box.exec();
-  if (box.clickedButton() == save_btn) {
-    OnSaveProjectClicked();
-    if (HasUnsavedChanges()) {
+  for (int i = 0; i < tabs_->count(); ++i) {
+    auto* c = qobject_cast<CanvasWidget*>(tabs_->widget(i));
+    if (c && !ConfirmReplacement(c)) {
       event->ignore();
       return;
     }
-    QMainWindow::closeEvent(event);
-  } else if (box.clickedButton() == discard_btn) {
-    QMainWindow::closeEvent(event);
-  } else {
-    (void)cancel_btn;
-    event->ignore();
   }
+  QMainWindow::closeEvent(event);
 }

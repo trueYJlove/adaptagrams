@@ -10,7 +10,7 @@
 2. **依赖耦合回流**：底层纯数据模型或渲染层混入 `QtGui`/`QtWidgets`，或出现 God Object 循环包含；
 3. **品牌命名污染**：外部竞品调研术语直接渗入正式类名、配置键值、Target 名称与正式文档。
 
-## 决策
+## 原始决策（层级编号已由下方演进注记替代）
 
 1. **锁定 L0–L5 严格单向依赖 DAG**（由 CMake Target 与静态扫描共同强制）：
    * `L0 local_router`（纯 C++17，零 Qt 头文件）
@@ -25,4 +25,4 @@
 
 ## 演进注记（2026-12）
 
-后续工程实现进一步彻底剥离了 `modules/canvas_interaction/` 对 `Qt5::Widgets` 的依赖（仅链接 `canvas_core`、`canvas_render` 与 `Qt5::Gui`）。因此现行 [docs/ARCHITECTURE.md](../ARCHITECTURE.md) 与 [scripts/check_repo_redlines.py](../../scripts/check_repo_redlines.py) 已将 `canvas_interaction` 与 `canvas_render` 并列归入**零 `QWidget` 的 L2 层**，顺延为 `L3 canvas_widgets` 与 `L4 canvas_app`；同时当前保持桌面端 `CanvasWidget`（复用 `ShortcutRegistry` 并承载完整商业手势）与无头 `InteractionController`（12 工具契约测试底座）的分工不变。
+独立的 `canvas_interaction` 原型及其测试已退役，快捷键注册表归入 L1，实际手势与编辑操作由 L3 工作台负责。现行依赖按五个生产目标编号：L0 `local_router`、L1 `canvas_core`、L2 `canvas_render`、L3 `canvas_widgets`、L4 `canvas_app`。早期材料中的 L0–L5 为历史编号，现行允许边和测试入口以[架构说明](../ARCHITECTURE.md)为准。测试通过 `CanvasTestPeer` 访问必要的内部状态。

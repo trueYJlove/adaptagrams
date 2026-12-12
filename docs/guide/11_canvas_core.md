@@ -2,7 +2,7 @@
 
 ## 本章你将弄懂什么
 
-在 `local_orthogonal_router` 的 L0–L5 严格单向依赖 DAG 中，L0（`local_router`）负责纯数学的正交布线与自动排版，而 **L1（`modules/canvas_core/`）** 则是整个商业级框图工作台的**“无头业务大脑”**。它只依赖 L0 与 `Qt5::Core`，严禁引入任何 `QtGui` 或 `QtWidgets` 头文件（由 `scripts/check_repo_redlines.py` 的 `CORE_FORBIDDEN_INC` 静态门禁强锁）。
+在 `local_orthogonal_router` 的 L0–L4 严格单向依赖 DAG 中，L0（`local_router`）负责纯数学的正交布线与自动排版，而 **L1（`modules/canvas_core/`）** 则是整个商业级框图工作台的**“无头业务大脑”**。它只依赖 L0 与 `Qt5::Core`，严禁引入任何 `QtGui` 或 `QtWidgets` 头文件（由 `scripts/check_repo_redlines.py` 的 `CORE_FORBIDDEN_INC` 静态门禁强锁）。
 
 读完本章，你将彻底掌握：
 1. **领域模型与物理等势网**：`CanvasModel`、`BlockKind`、`PhysicalDomain` 如何承载控制流与多物理域语义，以及 `BuildConnectionNetIds()` 如何用并查集区分有向控制网与无向物理等势网。
@@ -106,6 +106,8 @@ graph TD
 | `modules/canvas_core/src/model_serializer.cc` | 实现完整多层级页面、块、端口、信号维度、手调折点、Area、富文本注释与 Viewmark 的 JSON 编解码；内置防御性读取工具 `ReadFiniteDouble()`、`ReadBoundedUnsigned()`、`ReadBoundedEnum()` 抵御畸形 JSON；加载时强制对所有块调用 `ClampBlockDimensions()` 守住 `5 × 5 px` 红线，并对缺页目标的 Viewmark 标灰；存盘使用 `QSaveFile` 原子提交并带重试机制。 |
 | `modules/canvas_core/include/canvas/core/symbol_evaluator.h` | 定义求值结果 `EvalResult`、抽象接口 `ISymbolEvaluator::Evaluate()` 及默认实现 `DefaultSymbolEvaluator`（`SetVariable()`、`RemoveVariable()`、`ClearVariables()`、`TryGetVariable()`、`FormatNumber()`）。 |
 | `modules/canvas_core/src/symbol_evaluator.cc` | 实现纯 C++17 递归下降算术解析器 `ExprParser`（`ParseExpr()` → `ParseTerm()` → `ParsePower()` → `ParseUnary()` → `ParsePrimary()`），内置 `DepthGuard` 防止恶意深嵌套表达式爆栈，支持常量 `pi`/`e` 与工作区变量表实时求值，支撑块面内联参数实时浮出 `"= <val>"` / `"! <err>"`。 |
+
+从文件重开时，先在临时页中恢复模型与路由器，检查引用并恢复各类编号，再切换当前工程。同步加载与异步加载都只修补缺失或不可信的路径。排查大工程保存失败时，先核对最终 JSON 字节数；设置 `LOCALROUTE_TEST_LARGE_PROJECT=1` 后运行 `test_canvas_core`，可额外验证 64 MiB 上限前后各一字节的实际文件读写与旧文件保留。
 
 ---
 

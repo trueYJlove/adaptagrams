@@ -128,6 +128,7 @@ void RunAsyncBench(const Topology& top, unsigned n) {
   std::vector<const Route*> routes;
   PrintRow("async_owner", n, "first_interactive_proxy", 1, {ElapsedMs(now)},
            routes);
+  std::vector<double> poll_times;
   auto wait = [&] {
     const auto limit = Clock::now() + std::chrono::minutes(5);
     while (router.NeedsPoll()) {
@@ -135,7 +136,13 @@ void RunAsyncBench(const Topology& top, unsigned n) {
         throw std::runtime_error("async benchmark timeout");
       }
       std::vector<Id> updated;
-      if (router.Poll(128, &updated) == 0 && updated.empty()) {
+      const auto tick = Clock::now();
+      const auto solved = router.Poll(128, &updated);
+      poll_times.push_back(ElapsedMs(tick));
+      if (updated.size() > 128 || solved > updated.size()) {
+        throw std::runtime_error("async poll exceeded update budget");
+      }
+      if (solved == 0 && updated.empty()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }
     }
@@ -146,6 +153,7 @@ void RunAsyncBench(const Topology& top, unsigned n) {
     routes.push_back(&router.view().route(c.id));
   }
   PrintRow("async_owner", n, "async_full", 1, {cold}, routes);
+  PrintRow("async_owner", n, "cold_poll", 1, poll_times, routes);
   for (unsigned count : {1u, 20u}) {
     std::vector<double> samples;
     for (unsigned frame = 0; frame < 100; ++frame) {
@@ -162,6 +170,7 @@ void RunAsyncBench(const Topology& top, unsigned n) {
       samples.push_back(ElapsedMs(now));
       std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
+    poll_times.clear();
     now = Clock::now();
     router.Settle();
     wait();
@@ -170,6 +179,8 @@ void RunAsyncBench(const Topology& top, unsigned n) {
              1, samples, {});
     PrintRow("async_owner", n, count == 1 ? "settled_A" : "settled_B20", 1,
              {settled}, {});
+    PrintRow("async_owner", n, count == 1 ? "settle_poll_A" : "settle_poll_B20",
+             1, poll_times, {});
   }
 }
 

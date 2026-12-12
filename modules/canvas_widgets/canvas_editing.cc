@@ -787,7 +787,7 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   snap->pan_offset =
       QPointF(width() * 0.5 - center.x(), height() * 0.5 - center.y());
   snap->name = "Subsystem";
-  snap->parent_subsystem_id = sub_id;
+  snap->parent_subsystem_id = current_page_id_;
   localroute::Id snap_next_block_id = next_block_id_;
   localroute::Id snap_next_conn_id = next_conn_id_;
   for (const auto& b : inner_blocks) {
@@ -935,19 +935,6 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   snap->next_conn_id = snap_next_conn_id;
   snap->next_annotation_id = next_annotation_id_;
 
-  auto undo_snap = std::make_shared<CanvasPageSnapshot>();
-  undo_snap->router = std::make_unique<localroute::LocalOrthogonalRouter>(
-      snap->router->Clone());
-  undo_snap->model = snap->model;
-  undo_snap->mode = snap->mode;
-  undo_snap->zoom = snap->zoom;
-  undo_snap->pan_offset = snap->pan_offset;
-  undo_snap->name = snap->name;
-  undo_snap->parent_subsystem_id = snap->parent_subsystem_id;
-  undo_snap->next_block_id = snap->next_block_id;
-  undo_snap->next_conn_id = snap->next_conn_id;
-  undo_snap->next_annotation_id = snap->next_annotation_id;
-
   saved_pages_[sub_id] = std::move(snap);
   {
     auto& pages = canvas_model_.hierarchy();
@@ -966,7 +953,14 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   EditPayload sub_cmd;
   sub_cmd.kind = EditPayload::Kind::kCreateSubsystem;
   sub_cmd.subsystem_page_id = sub_id;
-  sub_cmd.subsystem_snapshot = std::move(undo_snap);
+  for (const auto& item : inner_visuals) {
+    if (item.second.shape == BlockShape::kSubsystem ||
+        item.second.shape == BlockShape::kModelReference) {
+      sub_cmd.grouped_pages.push_back(item.first);
+    }
+  }
+  ReparentPages(sub_cmd.grouped_pages, sub_id);
+  RefreshViewmarksValidity();
   PushEditPayload(std::move(sub_cmd), QStringLiteral("Save Subsystem Page"));
 
   ClearAllSelectionSets();
@@ -1230,6 +1224,10 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
 
   QElapsedTimer timer;
   timer.start();
+  // Grouping transfers the same blocks into a new owner rather than deleting
+  // them.
+  cmd.regrouping = !generate_dangling_and_healing && !prune_busbar_pins;
+  DetachPages(cmd);
   for (localroute::Id bid : to_del_blocks) RemoveBlockIncremental(bid);
   for (localroute::Id cid : to_del_conns) {
     if (ActiveView().all_conns().count(cid)) RemoveConnectorIncremental(cid);

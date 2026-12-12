@@ -19,6 +19,16 @@ class QMimeData;
 // Dedicated test-only friend peer for CanvasWidget and MainWindow.
 // Keeps production widget headers free of test/smoke hooks (P0-12 gate = 0).
 struct CanvasTestPeer {
+  static bool OnlyRootRemains(const CanvasWidget& w) {
+    if (w.saved_pages_.size() != 1 || !w.saved_pages_.count(0) ||
+        w.page_undo_stacks_.size() != 1 || !w.page_undo_stacks_.count(0)) {
+      return false;
+    }
+    for (const auto& entry : w.nav_history_) {
+      if (entry.page_id || !entry.stack.empty()) return false;
+    }
+    return true;
+  }
   static bool HasMultiSelectionBoxForTest(const CanvasWidget* w) {
     return w->HasMultiSelectionBox();
   }
@@ -44,6 +54,10 @@ struct CanvasTestPeer {
   static std::size_t StepSmokeDanglingCount(const CanvasWidget* w) {
     return w->canvas_model_.dangling_signals().size();
   }
+  static void CreateDanglingForReopen(CanvasWidget* w, localroute::Id id) {
+    w->CreateDanglingFromDrag({true, id, 200, {62, 20}}, {140, 20},
+                              /*is_branch_anchor=*/false);
+  }
   static std::size_t StepSmokeHealingCount(const CanvasWidget* w) {
     return w->canvas_model_.healing_pairs().size();
   }
@@ -62,7 +76,7 @@ struct CanvasTestPeer {
   }
   static void SetCurrentProjectPathForTest(MainWindow* win,
                                            const QString& path) {
-    win->current_project_path_ = path;
+    win->canvas_widget()->project_path_ = path;
   }
 
   static void StepSmokeTriggerHoverNameTimeout(CanvasWidget* w);

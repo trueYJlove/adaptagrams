@@ -43,7 +43,7 @@
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
 | `include/localroute/async_local_router.h` | [第 07 章](07_async_router_and_threading.md) | 异步非阻塞路由会话 `AsyncLocalRouter` 公开 API（视口优先调度、`Move`/`Poll`/`Settle` 与 `NeedsPoll`） |
-| `src/async_local_router.cc` | [第 07 章](07_async_router_and_threading.md) | 双副本隔离、FIFO `pending_ops_` 重放、代际版本回滚、64 线并发冷启动与工作线程异常自愈实现 |
+| `src/async_local_router.cc` | [第 07 章](07_async_router_and_threading.md) | 双副本隔离、FIFO 重放、未消费差量回滚、分块求解、后台分轨与限量回收 |
 
 ### 分层自动排版 V3（对应第 08 章）
 
@@ -158,7 +158,7 @@
 | `modules/canvas_widgets/canvas_config_and_modes.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `ConfigService` 绑定、主题/交互热更新、路由/交叉/视觉预览模式切换与跨屏 DPR 同步 |
 | `modules/canvas_widgets/canvas_cache_ops.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 路线渲染缓存 `route_cache_`、引脚连接索引与 `SpatialSceneIndex` 增量同步维护 |
 | `modules/canvas_widgets/canvas_model_ops.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 模型查询、选区状态判定、视口缩略图抓取与 Viewmark 书签有效性维护/跳转 |
-| `modules/canvas_widgets/canvas_edit_commands.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `Undo`/`Redo` 调度、`ApplyEditPayload()` 事务回放、`RouteAll()` 与 SVG 视口导出 |
+| `modules/canvas_widgets/canvas_edit_commands.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `Undo`/`Redo` 调度、`ApplyEditPayload()` 事务回放、已移除页面与撤销栈的托管、`RouteAll()` 与 SVG 视口导出 |
 | `modules/canvas_widgets/canvas_auto_arrange.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 一键自动排版 `ArrangeSystemAutomatically()`、`InferElectricalRole()` 与 `InferPhaseIndex()` 桥接实现 |
 | `modules/canvas_widgets/canvas_editing.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 模板建块、剪贴板复制/剪切/粘贴、删除、对齐/分布/尺寸匹配与 `Ctrl+G` 创建子系统 |
 | `modules/canvas_widgets/canvas_dialogs_and_ports.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 子系统边沿端口增删移动、断点列表/调试步进对话框与仿真状态交互 |
@@ -199,7 +199,7 @@
 | `modules/canvas_widgets/property_inspector_widget.h` | [第 14 章](14_canvas_widgets_and_app.md) | 4 页上下文敏感属性检查器 `PropertyInspectorWidget` 类声明 |
 | `modules/canvas_widgets/property_inspector_widget.cc` | [第 14 章](14_canvas_widgets_and_app.md) | Overview / Block / Signal / Multi-Selection 四套检查器页面构建与画布双向同步实现 |
 | `modules/canvas_widgets/main_window.h` | [第 14 章](14_canvas_widgets_and_app.md) | 桌面工作台主窗体 `MainWindow` 声明（多标签页、双侧栏与 `friend struct CanvasTestPeer;`） |
-| `modules/canvas_widgets/main_window.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 主窗体生命周期、预设下拉分发、工具栏/状态栏同步、多标签信号校验与工程原子保存保护 |
+| `modules/canvas_widgets/main_window.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 主窗体生命周期、预设下拉分发、工具栏/状态栏同步、按标签检查工程保存目标、替换和退出保护 |
 | `modules/canvas_widgets/main_window_menus.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 顶部 `QMenuBar`（File/Edit/View/Simulation/Debug/Help）与左右双侧 Dock 面板装配实现 |
 | `apps/canvas_app/main.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 唯一桌面可执行入口 `canvas_app`：解析 `--hidpi`/`--scale`/`--config-dir`、Fusion 风格与字体初始化 |
 
@@ -214,12 +214,12 @@
 | `tests/topology_generator.h` | [第 15 章](15_testing_and_benchmarks.md) | 兼容转发头，仅 `#include "localroute/topology_generator.h"` |
 | `tests/test_assert.h` | [第 15 章](15_testing_and_benchmarks.md) | L0 单元测试统一轻量断言宏 `CHECK(x)` 定义 |
 | `tests/test_constants.h` | [第 15 章](15_testing_and_benchmarks.md) | L0 单元测试共享默认引脚 ID、模块尺寸与正交容差常量 |
-| `tests/local_router_test_helpers.h` | [第 15 章](15_testing_and_benchmarks.md) | L0 测试几何/重叠/路线校验辅助函数与全部 136 个 `Test*()` 前置声明 |
-| `tests/local_router_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | `test_unit` 主入口与 `kCases[]` 136 项分域单测调度表 |
-| `tests/local_router_routing_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 路由域 60 项单测：空间网格、窄缝避障、通道分轨、手调线、焊点与异步并发压测 |
-| `tests/local_router_layered_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 分层排版域 26 项单测：反馈翻转、Network Simplex、BK 对齐、嵌套 Area 与 10k 走廊速度 |
-| `tests/local_router_electrical_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 电气混合域 32 项单测：等势网、HVW-RSMT、Track A/B、8 态朝向、混合 RTL 与三相线束 |
-| `tests/local_router_busbar_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 母线 SLD 域 14 项单测：IEEE 9-Bus、32 间隔 3/2 变电站、双母线与 3k/5k 省网 Mode 3 |
+| `tests/local_router_test_helpers.h` | [第 15 章](15_testing_and_benchmarks.md) | L0 测试几何/重叠/路线校验辅助函数与各域 `Test*()` 前置声明 |
+| `tests/local_router_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | `test_unit` 主入口与 `kCases[]` 分域单测调度表 |
+| `tests/local_router_routing_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 路由域单测：空间网格、窄缝避障、通道分轨、手调线、焊点与异步并发压测 |
+| `tests/local_router_layered_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 分层排版域单测：反馈翻转、Network Simplex、BK 对齐、嵌套 Area 与 10k 走廊速度 |
+| `tests/local_router_electrical_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 电气混合域单测：等势网、HVW-RSMT、Track A/B、8 态朝向、混合 RTL 与三相线束 |
+| `tests/local_router_busbar_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 母线 SLD 域单测：IEEE 9-Bus、32 间隔 3/2 变电站、双母线与 3k/5k 省网 Mode 3 |
 | `tests/provincial_grid_fixture.h` | [第 15 章](15_testing_and_benchmarks.md) | 合成省级电网拓扑共享生成器，供 `bench_large_scale.cc` 与 `local_router_busbar_test.cc` 复用 |
 | `tests/bench_large_scale.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 性能基准 `bench_large_scale`：1k–10k 路由场景（`D_cold`/`D_drag`/`A`/`B20`/`B50`/`C`/`async`）与 3k/5k 省网基准 |
 | `tests/core/canvas_core_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L1 `test_canvas_core` 无头单测：配置热重载、块目录、模型、快捷键守卫、空间索引、求值器与序列化 |
@@ -240,3 +240,10 @@
 
 - **覆盖统计**：L0（43）+ L1（17）+ L2 Render（12）+ L3/L4 Widgets & App（59）+ Tests（22）= **153 / 153 个文件**。
 - 新增源码文件时，请同步在对应架构章节与本章索引表中补充条目，保持导读与仓库 1:1 对齐。
+
+### 配套工程工具（不计入 C/C++ 文件总数）
+
+- [check_repo_redlines.py](../../scripts/check_repo_redlines.py)：源码红线、生成的目标图与 Ninja 实际依赖检查。
+- [check_format.py](../../scripts/check_format.py)：按 Git 跟踪路径或增量检查格式。
+- [run_benchmark.py](../../tests/run_benchmark.py)：基准矩阵执行和结果校验。
+- [test_engineering.py](../../tests/test_engineering.py)：基准子进程、头文件层级及构建目标规则回归。

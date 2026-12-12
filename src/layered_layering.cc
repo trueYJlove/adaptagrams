@@ -1310,7 +1310,8 @@ ComponentLayeringResult RunComponentLayering(
     }
   }
 
-  if (used_budget_nodes + comp_dummies > budget_limit) {
+  if (used_budget_nodes > budget_limit ||
+      comp_dummies > budget_limit - used_budget_nodes) {
     res.skipped_due_to_budget = true;
     return res;
   }

@@ -42,7 +42,7 @@ bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
   }
   const Conn base_conn = cit->second;
   const std::vector<Point>& base_pts = rit->second.points;
-  if (seg_index + 1 >= base_pts.size()) {
+  if (seg_index >= base_pts.size() - 1) {
     return false;
   }
   const Point base_u = base_pts[seg_index];

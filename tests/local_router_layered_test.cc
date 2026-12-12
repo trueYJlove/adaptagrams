@@ -240,6 +240,50 @@ void TestLayeredLayoutDeterminismAndBudget() {
   const LayoutResult budget_hit = ComputeLayeredLayout(blocks, conns, {}, cfg);
   CHECK(budget_hit.skipped_due_to_budget);
   CHECK(budget_hit.block_rects.empty());
+
+  // A plain chain has no dummy nodes. Its real nodes alone must respect the
+  // cap, including when there is more than one connected component.
+  std::unordered_map<Id, Block> chain;
+  std::unordered_map<Id, Conn> edges;
+  for (Id i = 1; i <= 65; ++i) {
+    chain[i] = {i, {0, 0, 60, 40}, {{1, 0, .5, kLeft}, {2, 1, .5, kRight}}};
+    if (i > 1) edges[i] = {i, i - 1, 2, i, 1};
+  }
+  const auto check_skipped = [](const LayoutResult& r) {
+    CHECK(r.skipped_due_to_budget);
+    CHECK(r.block_rects.empty());
+    CHECK(r.area_rects.empty());
+    CHECK(r.block_flipped_states.empty());
+    CHECK(r.block_updated_pins.empty());
+    CHECK(r.layered_routes.empty());
+    CHECK(r.fallback_route_conns.empty());
+  };
+  cfg.max_total_nodes_budget = 64;
+  check_skipped(ComputeLayeredLayout(chain, edges, {}, cfg));
+  edges.erase(33);
+  check_skipped(ComputeLayeredLayout(chain, edges, {}, cfg));
+  cfg.max_total_nodes_budget = 65;
+  CHECK(ComputeLayeredLayout(chain, edges, {}, cfg).block_rects.size() == 65);
+  edges[33] = {33, 32, 2, 33, 1};
+  CHECK(ComputeLayeredLayout(chain, edges, {}, cfg).block_rects.size() == 65);
+  edges[100] = {100, 1, 2, 65, 1};
+  check_skipped(ComputeLayeredLayout(chain, edges, {}, cfg));
+  edges.erase(100);
+
+  // 65 movable nodes + 2 Area proxies. The inner layout fits separately;
+  // the last top-level node must still count against the same budget.
+  std::unordered_map<Id, BlockLayoutHint> nested;
+  for (Id i = 1; i <= 65; ++i) {
+    nested[i].area_id = 80;
+    nested[i].parent_area_id = 81;
+  }
+  cfg.max_total_nodes_budget = 66;
+  check_skipped(ComputeLayeredLayout(chain, edges, nested, cfg));
+  cfg.max_total_nodes_budget = 67;
+  const auto exact = ComputeLayeredLayout(chain, edges, nested, cfg);
+  CHECK(!exact.skipped_due_to_budget);
+  CHECK(exact.block_rects.size() == 65);
+  CHECK(exact.area_rects.size() == 2);
 }
 
 void TestRouteAllResetAndAsyncLayoutBatch() {

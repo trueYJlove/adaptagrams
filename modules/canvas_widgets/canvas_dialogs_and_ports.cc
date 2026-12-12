@@ -229,6 +229,7 @@ void CanvasWidget::ShowBreakpointsDialog() {
   connect(&dlg, &BreakpointsListDialog::BreakpointStateChanged, this,
           [&](localroute::Id cid, BreakpointState st) {
             canvas_model_.EnsureSignal(cid).breakpoint = st;
+            MarkProjectModified();
             refresh();
             update();
           });
@@ -269,64 +270,14 @@ void CanvasWidget::StepDebugSimulation(bool /*step_in*/) {
 }
 
 void CanvasWidget::ShowViewmarksMenu(const QPoint& global_pos) {
-  auto load_personal_viewmarks = []() -> std::vector<Viewmark> {
-    std::vector<Viewmark> out;
-    auto settings = canvas::core::ConfigService::CreateSettings();
-    const int n =
-        settings->beginReadArray(QStringLiteral("personal_viewmarks"));
-    for (int i = 0; i < n; ++i) {
-      settings->setArrayIndex(i);
-      Viewmark vm;
-      vm.id = settings->value(QStringLiteral("id")).toString().toStdString();
-      vm.name =
-          settings->value(QStringLiteral("name")).toString().toStdString();
-      vm.is_model = false;
-      vm.page_id = static_cast<localroute::Id>(
-          settings->value(QStringLiteral("page_id")).toULongLong());
-      for (const QVariant& v :
-           settings->value(QStringLiteral("stack")).toList()) {
-        vm.navigation_stack.push_back(
-            static_cast<localroute::Id>(v.toULongLong()));
-      }
-      vm.zoom = settings->value(QStringLiteral("zoom"), 1.0).toDouble();
-      vm.pan_x = settings->value(QStringLiteral("pan_x"), 0.0).toDouble();
-      vm.pan_y = settings->value(QStringLiteral("pan_y"), 0.0).toDouble();
-      if (!vm.name.empty()) out.push_back(std::move(vm));
-    }
-    settings->endArray();
-    return out;
-  };
-  auto save_personal_viewmarks = [](const std::vector<Viewmark>& vms) {
-    auto settings = canvas::core::ConfigService::CreateSettings();
-    settings->beginWriteArray(QStringLiteral("personal_viewmarks"),
-                              static_cast<int>(vms.size()));
-    for (int i = 0; i < static_cast<int>(vms.size()); ++i) {
-      const Viewmark& vm = vms[static_cast<std::size_t>(i)];
-      settings->setArrayIndex(i);
-      settings->setValue(QStringLiteral("id"), QString::fromStdString(vm.id));
-      settings->setValue(QStringLiteral("name"),
-                         QString::fromStdString(vm.name));
-      settings->setValue(QStringLiteral("page_id"),
-                         static_cast<qulonglong>(vm.page_id));
-      QVariantList st;
-      for (localroute::Id pid : vm.navigation_stack) {
-        st.append(static_cast<qulonglong>(pid));
-      }
-      settings->setValue(QStringLiteral("stack"), st);
-      settings->setValue(QStringLiteral("zoom"), vm.zoom);
-      settings->setValue(QStringLiteral("pan_x"), vm.pan_x);
-      settings->setValue(QStringLiteral("pan_y"), vm.pan_y);
-    }
-    settings->endArray();
-  };
-
+  RefreshViewmarksValidity();
   QMenu menu(this);
   QAction* open_gallery = menu.addAction("Open Viewmarks Gallery...");
   menu.addSeparator();
   QAction* add_personal = menu.addAction("Viewmark This View (Personal)");
   QAction* add_model = menu.addAction("Viewmark This View (Model)");
   menu.addSeparator();
-  std::vector<Viewmark> personal_vms = load_personal_viewmarks();
+  std::vector<Viewmark> personal_vms = PersonalViewmarks();
   std::vector<Viewmark> combined;
   combined.reserve(personal_vms.size() + viewmarks_.size());
   combined.insert(combined.end(), personal_vms.begin(), personal_vms.end());
@@ -337,6 +288,7 @@ void CanvasWidget::ShowViewmarksMenu(const QPoint& global_pos) {
     QAction* a = menu.addAction(QString("%1  %2").arg(
         vm.is_model ? QStringLiteral("[Model]") : QStringLiteral("[Personal]"),
         QString::fromUtf8(vm.name.c_str())));
+    a->setEnabled(!vm.dimmed);
     jump_actions.emplace_back(a, i);
   }
   QAction* chosen = menu.exec(global_pos);
@@ -351,47 +303,15 @@ void CanvasWidget::ShowViewmarksMenu(const QPoint& global_pos) {
         this, QStringLiteral("New Viewmark"), QStringLiteral("Viewmark name:"),
         QLineEdit::Normal, QString("View %1").arg(combined.size() + 1), &ok);
     if (ok && !name.trimmed().isEmpty()) {
-      Viewmark vm;
-      vm.id = std::to_string(combined.size() + 1);
-      vm.name = name.trimmed().toUtf8().toStdString();
-      vm.is_model = (chosen == add_model);
-      vm.page_id = current_page_id_;
-      vm.navigation_stack = navigation_stack_;
-      vm.zoom = zoom_;
-      vm.pan_x = pan_offset_.x();
-      vm.pan_y = pan_offset_.y();
-      if (vm.is_model) {
-        viewmarks_.push_back(std::move(vm));
-      } else {
-        personal_vms.push_back(std::move(vm));
-        save_personal_viewmarks(personal_vms);
-      }
+      AddCurrentViewmark(chosen == add_model, name);
     }
     return;
   }
   for (const auto& pair : jump_actions) {
-    if (pair.first == chosen) {
-      const Viewmark& vm = combined[pair.second];
-      if (vm.page_id != current_page_id_) {
-        SaveCurrentPage();
-        const auto page_it = saved_pages_.find(vm.page_id);
-        if (page_it == saved_pages_.end()) {
-          return;
-        }
-        navigation_stack_ = vm.navigation_stack;
-        current_page_id_ = vm.page_id;
-        ActivatePage(*page_it->second);
-        emit BreadcrumbChanged(BuildBreadcrumb());
-      }
-      zoom_ = std::clamp(vm.zoom, interaction_config_.minimum_zoom,
-                         interaction_config_.maximum_zoom);
-      pan_offset_ = QPointF(vm.pan_x, vm.pan_y);
-      UpdateViewportPriority();
-      SyncActionBarOverlay();
-      update();
-      emit StatusChanged();
-      break;
-    }
+    if (pair.first != chosen) continue;
+    const Viewmark& mark = combined[pair.second];
+    JumpToViewmarkById(QString::fromStdString(mark.id), mark.is_model);
+    return;
   }
 }
 

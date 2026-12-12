@@ -1,6 +1,6 @@
 # 商业级 MBD 框图画布 UI 与交互权威规格（`canvas_ui_spec`）
 
-> **文档定位**：本文档提炼自画布 UI 深度调研（R2023b–R2026b 交互参考基线）与当前代码库多阶段落地实践，并已与 `modules/canvas_core`、`modules/canvas_render`、`modules/canvas_interaction`、`modules/canvas_widgets` 及 `apps/canvas_app` 源码逐项核验对齐。本文档为画布视觉外观、交互状态机、快捷键真值表、调试叠层与外置校准参数的**唯一功能行为规格**。
+> **文档定位**：本文档提炼自画布 UI 深度调研（R2023b–R2026b 交互参考基线）与当前代码库多阶段落地实践，并已与 `modules/canvas_core`、`modules/canvas_render`、`modules/canvas_widgets` 及 `apps/canvas_app` 源码逐项核验对齐。本文档为画布视觉外观、交互状态机、快捷键真值表、调试叠层与外置校准参数的**唯一功能行为规格**。
 > **关联文档**：系统架构与模块依赖见 [ARCHITECTURE.md](../ARCHITECTURE.md)；关键技术选型与行为取舍见 [docs/adr/](../adr/)。
 
 ---
@@ -82,7 +82,7 @@
 
 ### 4.1 两种全局键盘交互模态与三态高亮
 
-按 **`M`** 键在 **Movement Mode（默认，移动模式）** 与 **Selection Mode（选择模式）** 之间切换（由 [ShortcutRegistry](../../modules/canvas_interaction/src/shortcut_registry.cc) 结合 `Inline Editing Guard` 解析，进入内联编辑时自动屏蔽画布单键热键）：
+按 **`M`** 键在 **Movement Mode（默认，移动模式）** 与 **Selection Mode（选择模式）** 之间切换（由 [ShortcutRegistry](../../modules/canvas_core/src/shortcut_registry.cc) 结合 `Inline Editing Guard` 解析，进入内联编辑时自动屏蔽画布单键热键）：
 
 * **三态蓝色高亮体系**：
   1. 所有选中模块：由 Layer 3 与 Layer 5 共享 `ComputeSnappedBlockFrame` / `DrawSnappedRectBlockBorder` / `DrawBlockSelectionFrame` 实现像素精准对齐：在原有纯黑边框外侧**零间隙紧贴**（`ComputeBlockSelectionOutsetPx(zoom, border_base_px) = 0.5 * border_w + 0.5 * outline_w`）绘制连续缩放蓝色实线框（`ComputeBlockSelectionOutlineWidthPx(zoom)`：100%→`2.0 px` 连续增至 1000%→`6.5 px`，`#FF3399FF`）+ 同向向外扩展 `2.0 px` 的柔和外发光（仅位于蓝框外侧四条非重叠边缘条内，绝不向内遮盖纯黑边框且消除 100% 及任意缩放下的 1 px 白缝）；选中态与悬停态块名同步染亮蓝（`selected_block_name = #FF1E88E5`），非选中显式名称保持黑色；
@@ -120,7 +120,7 @@
 ### 4.3 最小扰动拖拽原则与 4 级对齐吸附
 
 * **最小扰动原则（工程实态口径，见 [ADR-0003](../adr/0003-minimal-perturbation-drag-over-preserve-alignment.md)）**：上游调研曾讨论“移动 ≥3 端口块时连带拖动周边 1–2 端口块”的 Preserve Alignment 机制；经实际手感与确定性评审，本仓库已于提交 `59b5dbe` 显式移除该邻块联动逻辑。无论鼠标拖拽、Resize 还是键盘方向键移动，均**严格仅移动当前选中模块并局部增量重算关联连线**，绝不私自移动未选中的邻接模块。
-* **4 级优先级吸附（`SnapEngine`，[snap_engine.h](../../modules/canvas_core/include/canvas/core/snap_engine.h)）**：拖拽时按住 `Alt` 临时关闭所有吸附；默认按优先级递减裁决，并带 `snap_hysteresis_px = 2.0` 防抖迟滞：
+* **4 级优先级吸附（[CanvasWidget::ComputeBlockDragSnapping](../../modules/canvas_widgets/canvas_snapping.cc)，[声明](../../modules/canvas_widgets/canvas_widget.h)）**：拖拽时按住 `Alt` 临时关闭所有吸附；默认按优先级递减裁决，并带 `snap_hysteresis_px = 2.0` 防抖迟滞：
   1. **端口对齐（`kPort`，`port_alignment_tolerance_px = 5.0`）**；
   2. **Smart Guides 中心与边沿对齐（`kCenter` / `kEdge`，`smart_guide_tolerance_px = 6.0`）**；
   3. **等间距分布（`equal_spacing_tolerance_px = 6.0`）**；
@@ -150,6 +150,8 @@
    * `Bus Selector` 右边界点击或连入触发 `BusElementPickerPopup`，支持层级点号（如 `bus.sub.sig`）搜索并回车自动创建带 `PortElementLabel` 的输出口（+Undo）；
    * **悬空红虚线（`CanvasDanglingSignal`）**：可点击/框选删除并接入 Undo，绑定块移动/旋转/翻转时全折线刚性跟随；悬空末端（`dangling_endpoint_radius_px = 5.0`，未选中时若与实体引脚重叠则让位引脚）支持拖拽更新自由端坐标或拖至兼容端口（展示正交预览与蓝色端口提示；悬停不兼容端口展示红色虚线禁用预览并在松手时拒绝覆盖坐标），松手命中兼容端口在单条撤销宏内删除悬空线并 `AddWire` 建立正式连接，同时支持与 `click_connect_active_` 双向点击接通（端口→悬空端或悬空端→端口）；末端双击弹出上下文预测 Quick Insert；
    * **Signal Line Healing**：删除串联中间块后形成 `HealingPair` 断口提示，点击即刻重连上下游；
+   * **引线配置校验**：`preferred_pin_stub_world_px` 与 `minimum_destination_stub_world_px` 的取值均为 `[0, 10000]`。引线或动作栏延时非法时，配置服务报告字段名并拒绝整次更新，保留此前配置。
+   * **异步画布更新**：分轨在后台执行，画布拖动模块时每次最多接收 128 条完整路线，其他时间最多 512 条，含仅调整轨道的更新。以更新 ID 刷新缓存，以 `NeedsPoll()` 判断是否收敛；不得因原始求解条数为零而漏刷分轨差量。焊点只在当前可见同网集合内排除起终点，按坐标升序及双轴 `1e-3` 容差去重。
    * **引出段与焊点几何约定**：`minimum_lead_out_world_px = 12.0`、`preferred_pin_stub_world_px = 20.0`、`minimum_destination_stub_world_px = 16.0`（经 `ApplyInteractionConfig` 与 `MakeDemoConfig` 实时下发至底层路由器；扣掉 `8.0 px` 实心入线箭头后仍保留约 `8.0 px` 舒展直线段，`auto_layout.corridor_end_clearance = 16.0`，且当横向或竖向正对（正交轴投影重叠）源/目标块间距 `< min_dst_stub + buffer = 24.0 px` 时通过 `ComputeFacingTerminalTuning` / `EffectiveMinDstStub` 平滑退化到可用通道空间而不产生反向绕路或锁死多线分轨净宽；若极端窄缝导致末端 `stub_len < arrow_len + tip_inset_world`，渲染层通过 `ComputeAdaptiveArrowGeometry` 按 `eff_arrow_len = clamp(stub_len - 1.0, 4.0, arrow_len)` 自适应微缩箭头并保留选中末段蓝晕；常规场景入线箭头长度仍保持固定视觉尺寸 `input_arrow_length_px = 8.0`，宽线与多轨总线按 `0.85 * eff_len` 裁剪防斜边刺出）、共线合并阈值 `collinear_merge_tolerance_px = 5.0`，拓扑度数 `>= 3` 汇接点自动绘制实心焊点圆点。
 
 ---
@@ -159,7 +161,7 @@
 | 组件 | 触发方式与尺寸/延时 | 核心交互与当前实现约定 |
 | :--- | :--- | :--- |
 | **`QuickInsertPopup`** | 空白双击 / 悬空线末端双击 / `Ctrl+.`（单击开 Actions、双击切 Blocks） | `470 × 290` 左右分栏，右侧 `DetailsPane` 显示库路径、端口/直显徽标与功能描述；空白画布双击默认首选项为 `Create Annotation`（直接回车创建注释）；键入字符检索 `BlockRegistry::Search` 并支持上下面板提示。 |
-| **`FloatingActionBarWidget`** | 选区附近 `...` 浮标（`action_bar_expand_delay_ms = 220` 展开，`200 ms` 离场宽限） | `kSingleBlock`/`kMultiSelect`/`kSignalLine` 采用 `28×28` 紧凑图标条（`2px` 内边距防图标裁切）+ Tooltip（`kEmptyMarquee` 保留图文按钮），展开/收起发射信号前显式激活并同步尺寸消除布局滞后。单块：`Name Toggle`、`Copy Formatting`、`Related`；`Goto`/`From` 支持 `Ctrl+Shift+Drag` 撕离配对与右键生成配对块；信号线：通过 `AreHighlightedConnsSingleNet` 兼容分支树同网多选，并将 `Auto-route` / `Log` / `Highlight Source/Dest` 作用于选中子树，点击选中锚定于 `last_signal_click_world_`（拖拽线段/顶点改动路由或执行 `Auto-route`/`RouteAll` 后重置锚点回退中点并刷新定位）；多选：`Create Subsystem`（`Ctrl+G`）、`Create Area`；**空白框选**：统一由 `kEmptyMarquee` 承载 `Create Area` / `Create Subsystem`；**边缘防遮挡**：目标靠近画布顶部或碰撞左上角胶囊 / 左侧 `editor_palette_` 时自动翻转至目标下方并右移避让。 |
+| **`FloatingActionBarWidget`** | 选区附近 `...` 浮标（`action_bar_expand_delay_ms = 220` 展开，`action_bar_exit_grace_ms = 200` 离场宽限，均为可热更新、可持久化的非负整数毫秒） | `kSingleBlock`/`kMultiSelect`/`kSignalLine` 采用 `28×28` 紧凑图标条（`2px` 内边距防图标裁切）+ Tooltip（`kEmptyMarquee` 保留图文按钮），展开/收起发射信号前显式激活并同步尺寸消除布局滞后。单块：`Name Toggle`、`Copy Formatting`、`Related`；`Goto`/`From` 支持 `Ctrl+Shift+Drag` 撕离配对与右键生成配对块；信号线：通过 `AreHighlightedConnsSingleNet` 兼容分支树同网多选，并将 `Auto-route` / `Log` / `Highlight Source/Dest` 作用于选中子树，点击选中锚定于 `last_signal_click_world_`（拖拽线段/顶点改动路由或执行 `Auto-route`/`RouteAll` 后重置锚点回退中点并刷新定位）；多选：`Create Subsystem`（`Ctrl+G`）、`Create Area`；**空白框选**：统一由 `kEmptyMarquee` 承载 `Create Area` / `Create Subsystem`；**边缘防遮挡**：目标靠近画布顶部或碰撞左上角胶囊 / 左侧 `editor_palette_` 时自动翻转至目标下方并右移避让。 |
 | **`HintsPanelWidget`** | 随交互态自动切入 6 种模态 | 覆盖 Keyboard Selection（`M`）、Movement、Keyboard Movement、Signal Tracing、Pan & Zoom（长按 `Space`）与 Resize；按 **`?`** 切换折叠态并**分模式独立持久化**至 `QSettings("localroute", "block_canvas")`；按 `F1` / `Ctrl+Shift+?` 打开全Vector无Emoji快捷键帮助弹窗 `ShortcutsHelpDialog`。 |
 | **`ModelBrowserWidget`** | 左侧顶部常驻 Dock（与 `LibraryWidget` 垂直分栏，由 `HierarchyChanged()` 驱动刷新） | 显示 `ModelReference` 根与各级 `Subsystem`（`18×14 @2x` HiDPI 矢量图标）；支持 **单击**（当前标签页）、**`Ctrl+单击`**（新标签页）、**`Shift+单击`**（独立新窗口）打开对应层级页面。 |
 | **`LibraryWidget`** | 左侧底部常驻可搜索分类树 Dock | 顶部实时过滤框 + 分类折叠 `QTreeWidget`，全量加载 `BlockRegistry::Default()` 47 类语义块与 2x 矢量图标（含 `Electrical` 分类、`Electrical / Power Grid` 7 类 SLD 元件与混合端口图标），支持拖放与双击建块；混合电气块通过 `physical_signal_pins` 自动隔离物理守恒口与控制信号口连线。 |
@@ -172,6 +174,9 @@
 
 1. **层级导航与子系统端口流**：
    * 双击进子系统（当前页）、`Ctrl+双击` 新标签页、`Shift+双击` 新窗口；带 Mask 子系统双击默认打开参数/检查器，点击左下角向下徽章或 **`Ctrl+U`**（Look Under Mask）进入下层；
+   * 新标签或新窗口中的子系统是**独立副本**，包含下级页面，不继承源路径。首次保存须另选文件；工作台拒绝使用其他已打开会话的文件。页内导航仍属于原工程。清空、切换预设、打开其他文件、关闭标签或退出窗口前，逐个检查受影响的工程；选择“取消”或保存失败时保留原会话；
+   * 任一活动页偏离保存点、工程显示选项或模型书签变化，均使工程显示 `*`。清空撤销栈不能清除未保存状态。删除子系统断开其整个子树和历史入口；撤销恢复页面及页内撤销栈。旧文件含孤立页、多父页、循环或错误的活动路径时拒绝替换当前工程，不自动删除疑似遗失的内容；
+   * 菜单与画廊共用书签读取、新增、跳转；在画廊对两种书签均可改名、刷新、删除。刷新以当前页面、视口和缩略图替换书签目标。个人书签只写入本机设置，不影响工程保存状态；
    * 面包屑路径条 + `Ctrl+[/]` 导航历史（`nav_history_` 上限 64 条） + `Esc` 返回父级并高亮刚才退出的子系统；
    * 未封装且未受保护的 `Subsystem` / `ModelReference` 支持按住 **`Alt + 拖拽端口`** 沿四边移动端口并自动重排编号、按住 **`Alt + 单击子系统边缘`** 动态新增端口（防止劫持正常连线与拖拽）；支持 `PortLabelMode` 四模式（`FromPortIcon` / `FromPortBlockName` / `SignalName` / `none`）及 `F2` / `Ctrl+1` / `Ctrl+2` + `Up`/`Down` 连续快编相邻端口标签。
 2. **Content Preview 完整 7 条抑制规则**：
@@ -193,6 +198,9 @@
 5. **Viewmarks 缩略图画廊与 `.json` 工程持久化**：
    * `ViewmarksGalleryWidget` 提供 `Personal`（本机）与 `Model`（随工程保存）双标签页缩略图、重命名与 `Refresh`；目标子系统被删或加载缺页时对应 Viewmark 自动置 `dimmed = true` 变灰并禁止跳转；
    * `ModelSerializer` + `SchemaMigrator`（`schema_version = 1`）完整存取多层级页面（含 `show_signal_dimensions` 与 `hide_automatic_block_names`）、块、端口、信号维度（`signal_dimension`）、手调折点（含 `is_diagonal_manual`）、Area、富文本注释与 Connector、Model Viewmarks、Sample Time 与 Port Value 过滤选择，向后兼容缺省字段旧 JSON，加载入口强制执行 `5×5` 尺寸钳制，`MainWindow` 维护 `*` 脏状态提示；**只读工程保护**：允许只读 `.json` 打开后进行内存编辑并标记 `*`，保存时检测目标只读属性并弹出三选一提示（**设为可写并保存** / **另存为...** / **取消**并保留脏状态）。
+   * **容量及兼容**：64 MiB（67,108,864 字节）为读写共同上限。超过上限时在打开目标文件之前拒绝保存，保留原文件和未保存状态。读取旧预设时仅将显式块 ID 0 和它的端点引用映射到未使用的正编号，根页 ID 仍为 0。
+   * **重开后继续编辑**：普通线与悬空线共用编号；注释与其连接共用另一编号。重开后从全工程恢复下一编号，保留失效模型书签引用的已删页 ID，层序从各页现存对象的最大值继续。工程根字段 `sample_time_filter` 为采样率字符串数组，缺省或空数组均为不过滤；页缩放文件范围为 `[0.01, 100]`，激活时再按当前交互配置限幅。
+   * **工程导入**：缺失块或引脚、非法方向、重复或无主的路线引用应返回诊断且不替换当前画布。同步与异步共享待修复集合：缺失、待算、端点失配或未通过几何校验的自动路径局部重算；保留端点正确的手调正交路径以及显式标记为手调斜线的折点，不全局重排。
 
 ---
 
@@ -217,7 +225,7 @@
 
 严禁在交叉点绘制白色矩形遮罩（会在彩色 Area 与图片注释上穿帮）。`CrossStyle::kTunnel` 沿下穿线段构建分段线性 Alpha 衰减函数：
 $$\alpha(p) = \min_{i=1..k} \alpha_i(p)$$
-其中每个严格非连通内点交叉 $p_i$ 具有完全透明半宽 $h = \text{tunnel\_half\_gap\_px}$（默认 `3.0 px`）与羽化长度 $f = \text{tunnel\_fade\_length\_px}$（默认 `7.0 px`）：在 $[p_i - h, p_i + h]$ 严格 $\alpha_i(p) = 0$，两侧线性恢复至 $1$。算法收集端点 $[0, L]$、所有 $p_i \pm h$ / $p_i \pm (h+f)$ 及重叠交点（$|p_{i+1}-p_i| < 2(h+f)$）斜坡交点，裁剪共线冗余停靠点后传入 `QLinearGradient(QGradient::LogicalMode)` 赋给 `QPen` 一次性绘制。
+其中每个严格非连通内点交叉 $p_i$ 具有完全透明半宽 $h = \text{tunnel\_half\_gap\_px}$（默认 `3.0 px`）与羽化长度 $f = \text{tunnel\_fade\_length\_px}$（默认 `7.0 px`）：在 $[p_i - h, p_i + h]$ 严格 $\alpha_i(p) = 0$，两侧线性恢复至 $1$。交点排序后按相邻交点中点划分最近交点区间，在每段内直接裁剪两侧渐变及实线；排序后仅需一次线性扫描。`ComputeTunnelCrossings` 与点采样一致，将 `f <= 1e-9` 作为硬断口，不在断口外生成渐变；主画布仍按缩放将实际羽化长度限制在 `[3.5, 11]`。
 * **平局方向开关、选中态断口保真与万级性能保护**：由 `crossing_vertical_under_horizontal` 控制默认下穿方向（`true` 竖穿横、`false` 横穿竖），单选交叉竖线或横线时始终保留交叉点 Tunnel 渐变断口或 Hop 拱桥（不在交叉判定中跳过与已高亮线相交的底线），X/Y 双向均启用 64 空间分桶与成员变量零堆分配缓存；当视口可见交点超过 `300` 时自动切换 `4` 档透明度 × `3` 档 `drawLines` 高速批绘回退；`hop_corner_clearance_px (8.0)` 仅作用于 `CrossStyle::kHop`。
 
 ### 8.3 编译态线型、物理域与调试信息叠层

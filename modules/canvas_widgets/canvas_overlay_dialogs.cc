@@ -3,19 +3,19 @@
 // TimingLegend.
 // See docs/guide/14_canvas_widgets_and_app.md
 
-#include "canvas_overlays.h"
-
 #include <QAction>
 #include <QApplication>
 #include <QDateTime>
 #include <QDrag>
 #include <QHBoxLayout>
+#include <QHeaderView>
+#include <QInputDialog>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
-#include <QHeaderView>
 #include <QSignalBlocker>
 #include <QTableWidget>
 #include <QTimer>
@@ -25,8 +25,8 @@
 
 #include "canvas/core/config_service.h"
 #include "canvas/render/block_symbol_painter.h"
+#include "canvas_overlays.h"
 #include "theme_tokens.h"
-
 
 // ======================== ShortcutsHelpDialog ========================
 
@@ -346,9 +346,16 @@ ViewmarksGalleryWidget::ViewmarksGalleryWidget(QWidget* parent)
     QListWidget* lw = ActiveList();
     QListWidgetItem* item = lw ? lw->currentItem() : nullptr;
     if (!item) return;
-    emit RenameViewmarkRequested(item->data(Qt::UserRole).toString(),
-                                 tabs_->currentIndex() == 1,
-                                 item->text() + QStringLiteral(" (Renamed)"));
+    const auto id = item->data(Qt::UserRole).toString();
+    const bool model = tabs_->currentIndex() == 1;
+    bool ok = false;
+    const auto name = QInputDialog::getText(
+        this, QStringLiteral("Rename Viewmark"),
+        QStringLiteral("Viewmark name:"), QLineEdit::Normal,
+        item->data(Qt::UserRole + 3).toString(), &ok);
+    if (ok && !name.trimmed().isEmpty()) {
+      emit RenameViewmarkRequested(id, model, name.trimmed());
+    }
   });
   update_buttons();
 }
@@ -383,6 +390,7 @@ void ViewmarksGalleryWidget::Populate(const std::vector<Viewmark>& personal_vms,
                     QString::fromUtf8(vm.id.data(), static_cast<int>(vm.id.size())));
       item->setData(Qt::UserRole + 1, vm.is_model);
       item->setData(Qt::UserRole + 2, vm.dimmed);
+      item->setData(Qt::UserRole + 3, title);
       if (vm.dimmed) {
         item->setForeground(QColor(148, 163, 184));
       }

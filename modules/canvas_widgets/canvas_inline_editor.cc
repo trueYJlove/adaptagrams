@@ -357,16 +357,7 @@ bool CanvasWidget::eventFilter(QObject* watched, QEvent* event) {
   return QWidget::eventFilter(watched, event);
 }
 
-void CanvasWidget::CommitInlineEdit() {
-  if (inline_line_edit_ == nullptr && inline_text_edit_ == nullptr) {
-    return;
-  }
-  const QString input = inline_text_edit_ != nullptr
-                            ? inline_text_edit_->toPlainText()
-                            : inline_line_edit_->text();
-  const EditPayload::TextTarget target = inline_edit_target_;
-  const localroute::Id object_id = inline_edit_object_id_;
-  const std::string original_text = inline_edit_original_text_;
+void CanvasWidget::ReleaseInlineEditors() {
   inline_edit_target_ = EditPayload::TextTarget::kNone;
   inline_edit_object_id_ = 0;
   inline_edit_multiline_ = false;
@@ -392,6 +383,19 @@ void CanvasWidget::CommitInlineEdit() {
     inline_annot_toolbar_->deleteLater();
     inline_annot_toolbar_ = nullptr;
   }
+}
+
+void CanvasWidget::CommitInlineEdit() {
+  if (inline_line_edit_ == nullptr && inline_text_edit_ == nullptr) {
+    return;
+  }
+  const QString input = inline_text_edit_ != nullptr
+                            ? inline_text_edit_->toPlainText()
+                            : inline_line_edit_->text();
+  const EditPayload::TextTarget target = inline_edit_target_;
+  const localroute::Id object_id = inline_edit_object_id_;
+  const std::string original_text = inline_edit_original_text_;
+  ReleaseInlineEditors();
   setFocus(Qt::OtherFocusReason);
 
   if (inline_port_label_block_id_ != 0 && inline_port_label_pin_index_ >= 0 &&
@@ -497,31 +501,7 @@ void CanvasWidget::CommitInlineEdit() {
 }
 
 void CanvasWidget::CancelInlineEdit() {
-  inline_edit_target_ = EditPayload::TextTarget::kNone;
-  inline_edit_object_id_ = 0;
-  inline_edit_multiline_ = false;
-  if (inline_line_edit_) {
-    inline_line_edit_->removeEventFilter(this);
-    inline_line_edit_->hide();
-    inline_line_edit_->deleteLater();
-    inline_line_edit_ = nullptr;
-  }
-  if (inline_eval_preview_) {
-    inline_eval_preview_->hide();
-    inline_eval_preview_->deleteLater();
-    inline_eval_preview_ = nullptr;
-  }
-  if (inline_text_edit_) {
-    inline_text_edit_->removeEventFilter(this);
-    inline_text_edit_->hide();
-    inline_text_edit_->deleteLater();
-    inline_text_edit_ = nullptr;
-  }
-  if (inline_annot_toolbar_) {
-    inline_annot_toolbar_->hide();
-    inline_annot_toolbar_->deleteLater();
-    inline_annot_toolbar_ = nullptr;
-  }
+  ReleaseInlineEditors();
   inline_port_label_block_id_ = 0;
   inline_port_label_pin_index_ = -1;
   if (quick_insert_popup_ && quick_insert_popup_->isVisible()) {

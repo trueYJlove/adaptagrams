@@ -6,6 +6,12 @@
 
 int main(int argc, char** argv) {
   const std::pair<std::string, void (*)()> kCases[] = {
+      {"AsyncLayoutValidationAtomicity",
+       localroute::TestAsyncLayoutValidationAtomicity},
+      {"AutoRouteExceptionRollback",
+       localroute::TestAutoRouteExceptionRollback},
+      {"GridAndSegmentBoundaries", localroute::TestGridAndSegmentBoundaries},
+      {"StubLengthBounds", localroute::TestStubLengthBounds},
       {"SpatialGridBasic", localroute::TestSpatialGridBasic},
       {"DirtyOnlyNoRerouteOnOverlap",
        localroute::TestDirtyOnlyNoRerouteOnOverlap},
@@ -25,6 +31,10 @@ int main(int argc, char** argv) {
        localroute::TestChannelNudgingCascadeAndNoHook},
       {"NarrowGapObstacleAvoidance", localroute::TestNarrowGapAvoidance},
       {"SolderJointDetection", localroute::TestSolderJointDetection},
+      {"HighFanoutJointsAndTerminalTolerance",
+       localroute::TestHighFanoutJointsAndTerminalTolerance},
+      {"AsyncBoundedNudgeAndStaleSuffix",
+       localroute::TestAsyncBoundedNudgeAndStaleSuffix},
       {"ManualSegmentDragAndPreserve",
        localroute::TestManualSegmentDragAndPreserve},
       {"AutoRouteSelectedLines", localroute::TestAutoRouteSelectedLines},

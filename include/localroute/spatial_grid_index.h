@@ -145,6 +145,11 @@ class SpatialGrid {
     for (std::size_t i = 0; i < areas.size(); ++i) {
       const Range g = GetRange(areas[i]);
       if (g.Count() > std::max<std::int64_t>(32, boxes_.size())) {
+        // The full scan below no longer calls GetRange. Validate the rest of
+        // the batch even for an empty index or a hit in the first area.
+        for (std::size_t j = i + 1; j < areas.size(); ++j) {
+          (void)GetRange(areas[j]);
+        }
         std::vector<Item> ids;
         for (const auto& entry : boxes_) {
           for (const Rect& box : areas) {

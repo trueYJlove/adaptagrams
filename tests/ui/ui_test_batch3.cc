@@ -2085,6 +2085,8 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
           const canvas::core::InteractionConfig saved_icfg =
               b3c->interaction_config();
           canvas::core::InteractionConfig hot_icfg = saved_icfg;
+          hot_icfg.action_bar_expand_delay_ms = 750;
+          hot_icfg.action_bar_exit_grace_ms = 660;
           hot_icfg.preferred_pin_stub_world_px = 26.0;
           hot_icfg.minimum_destination_stub_world_px = 18.0;
           b3c->ApplyInteractionConfig(hot_icfg);
@@ -2093,6 +2095,32 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
                   std::abs(b3c->router_view().config().min_dst_stub - 18.0) <
                       1e-6,
               "Batch 4.7: ApplyInteractionConfig must propagate updated stub lengths to router");
+          auto* bar = b3c->action_bar();
+          auto check_timer = [&](bool expanded, QEvent::Type event_type,
+                                 int delay_ms) {
+            bar->CancelTimers();
+            bar->Configure(FloatingActionBarWidget::TargetKind::kSingleBlock,
+                           expanded, false, false, false, false, false);
+            QEvent event(event_type);
+            QApplication::sendEvent(bar, &event);
+            const auto timers = bar->findChildren<QTimer*>(
+                QString(), Qt::FindDirectChildrenOnly);
+            require(std::any_of(timers.begin(), timers.end(),
+                                [&](const QTimer* timer) {
+                                  return timer->isActive() &&
+                                         timer->interval() == delay_ms;
+                                }),
+                    "Action bar event must use configured hover delay");
+            bar->CancelTimers();
+          };
+          check_timer(false, QEvent::Enter, 750);
+          check_timer(true, QEvent::Leave, 660);
+          hot_icfg.preferred_pin_stub_world_px = 10001;
+          b3c->ApplyInteractionConfig(hot_icfg);
+          require(
+              b3c->router_view().config().pin_stub == 26.0 &&
+                  b3c->interaction_config().preferred_pin_stub_world_px == 26.0,
+              "Rejected update must leave canvas and router in sync");
           b3c->ApplyInteractionConfig(saved_icfg);
         }
 

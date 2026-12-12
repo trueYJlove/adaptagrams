@@ -466,6 +466,8 @@ FloatingActionBarWidget::FloatingActionBarWidget(QWidget* parent)
   });
   exit_timer_ = new QTimer(this);
   exit_timer_->setSingleShot(true);
+  SetHoverDelays(ThemeTokens::kActionBarExpandDelayMs,
+                 ThemeTokens::kActionBarExitGraceMs);
   connect(exit_timer_, &QTimer::timeout, this, [this, relayout_bar]() {
     if (expanded_) {
       expanded_ = false;
@@ -613,6 +615,11 @@ void FloatingActionBarWidget::Configure(TargetKind kind, bool expanded,
   resize(sizeHint());
 }
 
+void FloatingActionBarWidget::SetHoverDelays(int expand_ms, int exit_ms) {
+  expand_timer_->setInterval(std::max(0, expand_ms));
+  exit_timer_->setInterval(std::max(0, exit_ms));
+}
+
 void FloatingActionBarWidget::TriggerExpand(int delay_ms) {
   exit_timer_->stop();
   if (!expanded_ && !expand_timer_->isActive()) {
@@ -636,12 +643,12 @@ void FloatingActionBarWidget::CancelTimers() {
 }
 
 void FloatingActionBarWidget::enterEvent(QEvent* event) {
-  TriggerExpand(ThemeTokens::kActionBarExpandDelayMs);
+  TriggerExpand(expand_timer_->interval());
   QFrame::enterEvent(event);
 }
 
 void FloatingActionBarWidget::leaveEvent(QEvent* event) {
-  TriggerCollapse(ThemeTokens::kActionBarExitGraceMs);
+  TriggerCollapse(exit_timer_->interval());
   QFrame::leaveEvent(event);
 }
 
