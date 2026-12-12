@@ -2,7 +2,7 @@
 
 ## 使用指南
 
-本术语表收录了 `local_orthogonal_router` 仓库在路由引擎（L0）、自动排版（V3 / Electrical / Busbar SLD）、无头领域内核（L1）、渲染与交互管线（L2）及商业工作台（L3）中反复出现的核心概念。
+本术语表收录了 `local_orthogonal_router` 仓库在路由引擎（L0）、自动排版（V3 / Electrical / Busbar SLD）、无头领域内核（L1）、渲染管线（L2）、交互工作台（L3）及桌面入口（L4）中反复出现的核心概念。
 
 阅读其他章节或源码时，若遇到不熟悉的英文缩写、算法专有名词或架构术语，可直接按表格中的**代码符号**与**首次出现章节**双向回溯。
 
@@ -15,7 +15,7 @@
 | 正交布线 | Orthogonal Routing | `LocalOrthogonalRouter` | 仅使用水平与垂直线段连接模块端口并避开障碍物的布线方式 | 第 01 章 |
 | 最小扰动原则 | Minimum Disturbance | `RerouteAffected()` | 拖动模块时仅重算直接关联连线，非关联第三方连线保持绝对静止 | 第 01 章 |
 | 绞杀者模式 | Strangler-Fig Pattern | `modules/canvas_core/` 等 | 通过逐步抽取 L1/L2 无 GUI 模块并保留过渡转发头，渐进替换旧单体 UI 的演进策略 | 第 12 / 14 章 |
-| 分层依赖有向无环图 | Layered Dependency DAG | `scripts/check_repo_redlines.py` | 严格约束 `L0 (local_router) ← L1 (canvas_core) ← L2 (render/interaction) ← L3 (canvas_widgets) ← L4 (canvas_app)` 单向依赖 | 第 01 章 |
+| 分层依赖有向无环图 | Layered Dependency DAG | `scripts/check_repo_redlines.py` | 严格约束 `L0 (local_router) ← L1 (canvas_core) ← L2 (canvas_render) ← L3 (canvas_widgets) ← L4 (canvas_app)` 单向依赖 | 第 01 章 |
 | 静态红线门禁 | Static Redline Gate | `scripts/check_repo_redlines.py` | 自动化检查 Qt 5.12.11 禁用 API、品牌中性化、DAG 违规与零测试钩子泄漏的脚本 | 第 02 章 |
 | 均匀空间网格索引 | Spatial Grid Index | `SpatialGrid<Item>` / `SpatialGridIndex` | 将二维世界坐标按固定网格边长分桶，实现近 $O(1)$ 局部障碍与线段查询 | 第 04 章 |
 | 超大块溢出桶 | Overflow Bucket | `SpatialGrid::overflow_` | 当单个矩形覆盖超过 1024 个网格单元时，将其归入独立溢出桶以避免网格爆炸 | 第 04 章 |

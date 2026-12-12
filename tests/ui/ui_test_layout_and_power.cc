@@ -2259,7 +2259,7 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
 
     // Phase S1: Track C ring SLD auto-arrange on IEEE 9-Bus + 3-phase fault preset.
     {
-      MainWindow ieee_win(0);
+      PresetTestWindow ieee_win(0);
       ieee_win.resize(1360, 840);
       ieee_win.show();
       CanvasWidget* ic = ieee_win.canvas_widget();

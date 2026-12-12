@@ -14,6 +14,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMainWindow>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QTabWidget>
 #include <QToolButton>
@@ -52,6 +53,9 @@ class MainWindow : public QMainWindow {
 
  protected:
   void closeEvent(QCloseEvent* event) override;
+  virtual QMessageBox::StandardButton AskToSave(CanvasWidget* canvas);
+  virtual QString ChooseSavePath(const QString& current);
+  virtual void ShowProjectError(const QString& message);
 
  private slots:
   void OnScaleChanged(int index);
@@ -74,9 +78,10 @@ class MainWindow : public QMainWindow {
   void BuildMenuBar();
   void BuildDocks();
   void SyncCanvasLockAction(bool locked, bool force = false);
-  void SaveProjectWithReadOnlyGuard(const QString& path,
-                                    bool update_current_path);
-  bool HasUnsavedChanges() const;
+  bool SaveCanvas(CanvasWidget* canvas, bool save_as = false);
+  bool ConfirmReplacement(CanvasWidget* canvas);
+  bool CheckTarget(CanvasWidget* canvas, const QString& path);
+  int active_preset_index_ = -1;
 
   QTabWidget* tabs_ = nullptr;
   CanvasWidget* root_canvas_ = nullptr;
@@ -88,7 +93,6 @@ class MainWindow : public QMainWindow {
   QDockWidget* insp_dock_ = nullptr;
   QWidget* explorer_bar_ = nullptr;
   QHBoxLayout* breadcrumb_layout_ = nullptr;
-  QString current_project_path_;
   QString last_window_title_;
   int last_zoom_pct_ = -1;
   bool last_can_undo_ = false;

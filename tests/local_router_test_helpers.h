@@ -258,6 +258,10 @@ inline void VerifyElectricalRouteGeometry(
   }
 }
 
+void TestAsyncLayoutValidationAtomicity();
+void TestAutoRouteExceptionRollback();
+void TestGridAndSegmentBoundaries();
+void TestStubLengthBounds();
 void TestSpatialGridBasic();
 void TestDirtyOnlyNoRerouteOnOverlap();
 void TestLocalObstacleAvoidance();
@@ -271,6 +275,8 @@ void TestChannelNudgingParallelBundle();
 void TestChannelNudgingCascadeAndNoHook();
 void TestNarrowGapAvoidance();
 void TestSolderJointDetection();
+void TestHighFanoutJointsAndTerminalTolerance();
+void TestAsyncBoundedNudgeAndStaleSuffix();
 void TestManualSegmentDragAndPreserve();
 void TestAutoRouteSelectedLines();
 void TestWireCongestionSoftPenalty();

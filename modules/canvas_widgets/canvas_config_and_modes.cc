@@ -29,7 +29,7 @@ using namespace canvas_geometry;
 void CanvasWidget::SetRouteMode(RouteMode new_mode) {
   if (mode_ == new_mode) return;
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
-  if (undo_stack_) undo_stack_->clear();
+  ClearUndoPreservingChanges();
   async_timer_.stop();
   localroute::LocalOrthogonalRouter model = ActiveView().Clone();
   model.set_enable_channel_nudging(channel_nudging_);
@@ -64,7 +64,7 @@ void CanvasWidget::SetEnableChannelNudging(bool enabled) {
   if (channel_nudging_ == enabled) return;
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
   channel_nudging_ = enabled;
-  if (undo_stack_) undo_stack_->clear();
+  ClearUndoPreservingChanges();
   if (!enabled) {
     async_timer_.stop();
     const auto& cur = ActiveView();
@@ -230,7 +230,15 @@ void CanvasWidget::ApplyThemeConfig(const ThemeConfig& cfg) {
 }
 
 void CanvasWidget::ApplyInteractionConfig(const InteractionConfig& cfg) {
+  if (const char* field = cfg.InvalidRoutingOrTimingField()) {
+    qWarning("Invalid interaction setting: %s", field);
+    return;
+  }
   interaction_config_ = cfg;
+  if (action_bar_) {
+    action_bar_->SetHoverDelays(cfg.action_bar_expand_delay_ms,
+                                cfg.action_bar_exit_grace_ms);
+  }
   interaction_config_.minimum_block_size_px =
       std::max(ThemeTokens::kMinimumBlockSizePx, cfg.minimum_block_size_px);
   const double pin_stub =

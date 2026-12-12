@@ -295,6 +295,12 @@ QJsonObject ModelSerializer::ToJson(const SerializedProject& project) {
   root.insert(QStringLiteral("app_version"), ToQStr(project.app_version));
   root.insert(QStringLiteral("active_page_id"),
               static_cast<double>(project.active_page_id));
+  std::vector<std::string> rates(project.sample_time_filter.begin(),
+                                 project.sample_time_filter.end());
+  std::sort(rates.begin(), rates.end());
+  QJsonArray filter;
+  for (const auto& rate : rates) filter.append(ToQStr(rate));
+  root.insert(QStringLiteral("sample_time_filter"), filter);
   QJsonArray nav_arr;
   for (localroute::Id id : project.navigation_stack) {
     nav_arr.append(static_cast<double>(id));
@@ -542,6 +548,13 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
     proj.navigation_stack.push_back(nav_id);
   }
 
+  for (const auto& rate :
+       root.value(QStringLiteral("sample_time_filter")).toArray()) {
+    if (rate.isString())
+      proj.sample_time_filter.insert(FromQStr(rate.toString()));
+  }
+
+  std::uint64_t next_legacy_id = 0;
   std::unordered_set<localroute::Id> page_ids;
   for (const auto& pv : root.value(QStringLiteral("pages")).toArray()) {
     if (!pv.isObject()) {
@@ -560,8 +573,10 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
       return false;
     }
     page.name = FromQStr(po.value(QStringLiteral("name")).toString("Model"));
-    page.zoom = ReadFiniteDouble(po.value(QStringLiteral("zoom")), 1.0, 0.05,
-                                 4.0);
+    // File domain spans every supported configuration. The active camera
+    // applies the user's own zoom interval when activating the page.
+    page.zoom =
+        ReadFiniteDouble(po.value(QStringLiteral("zoom")), 1.0, 0.01, 100.0);
     page.pan_x = ReadFiniteDouble(po.value(QStringLiteral("pan_x")), 0.0);
     page.pan_y = ReadFiniteDouble(po.value(QStringLiteral("pan_y")), 0.0);
     page.model.set_show_signal_dimensions(
@@ -569,6 +584,7 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
     page.model.set_hide_automatic_block_names(
         po.value(QStringLiteral("hide_automatic_block_names")).toBool(true));
 
+    localroute::Id legacy_zero = 0;
     std::unordered_set<localroute::Id> block_ids;
     for (const auto& bv : po.value(QStringLiteral("blocks")).toArray()) {
       if (!bv.isObject()) {
@@ -577,11 +593,35 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
       }
       const QJsonObject bo = bv.toObject();
       localroute::Block blk;
-      if (!ReadBoundedUnsigned<localroute::Id>(bo.value(QStringLiteral("id")), 0,
-                                               &blk.id) ||
-          blk.id == 0 || !block_ids.insert(blk.id).second) {
+      const auto id = bo.value(QStringLiteral("id"));
+      if (!id.isDouble() ||
+          !ReadBoundedUnsigned<localroute::Id>(id, 0, &blk.id) ||
+          !block_ids.insert(blk.id).second) {
         if (error) *error = "invalid or duplicate block id";
         return false;
+      }
+      if (blk.id == 0) {
+        // Pre-fix control presets could serialize a real block 0. Only
+        // relocate that explicit ID, not the page ID or null references.
+        if (!next_legacy_id) {
+          std::uint64_t first_free = 1;
+          for (const auto& entry :
+               root.value(QStringLiteral("pages")).toArray()) {
+            const auto blocks =
+                entry.toObject().value(QStringLiteral("blocks")).toArray();
+            for (const auto& item : blocks) {
+              const auto used = ReadUnsignedOrDefault<localroute::Id>(
+                  item.toObject().value(QStringLiteral("id")), 0);
+              first_free = std::max(first_free, std::uint64_t{used} + 1);
+            }
+          }
+          next_legacy_id = first_free;
+        }
+        if (next_legacy_id >= std::numeric_limits<localroute::Id>::max() - 1) {
+          if (error) *error = "no free ID for legacy block 0";
+          return false;
+        }
+        blk.id = legacy_zero = static_cast<localroute::Id>(next_legacy_id++);
       }
       localroute::Rect r = RectFromJson(bo.value(QStringLiteral("rect")).toObject());
       const double cx = (r.l + r.r) * 0.5;
@@ -609,6 +649,14 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
         p.y = ReadFiniteDouble(pino.value(QStringLiteral("y")), 0.0, 0.0, 1.0);
         p.dirs = ReadUnsignedOrDefault<unsigned>(
             pino.value(QStringLiteral("dirs")), 0);
+        if (p.id == 0 || p.id == 2147483647u || !p.dirs || (p.dirs & ~15u)) {
+          if (error) {
+            *error = "page " + std::to_string(page.page_id) + " block " +
+                     std::to_string(blk.id) + " pin " + std::to_string(p.id) +
+                     ": invalid id or dirs";
+          }
+          return false;
+        }
         blk.pins.push_back(p);
       }
       page.blocks.push_back(blk);
@@ -743,6 +791,15 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
         if (error) *error = "invalid or duplicate conn id";
         return false;
       }
+      if (!co.value(QStringLiteral("src")).isDouble() ||
+          !co.value(QStringLiteral("dst")).isDouble()) {
+        if (error)
+          *error = "page " + std::to_string(page.page_id) + " connector " +
+                   std::to_string(c.id) + ": missing src/dst";
+        return false;
+      }
+      if (c.src == 0) c.src = legacy_zero;
+      if (c.dst == 0) c.dst = legacy_zero;
       page.conns.push_back(c);
       if (co.contains(QStringLiteral("visual"))) {
         page.model.EnsureSignal(c.id) =
@@ -829,6 +886,10 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
           d_o.value(QStringLiteral("attached_block_id")), 0);
       d.attached_pin_id = ReadUnsignedOrDefault<localroute::Id>(
           d_o.value(QStringLiteral("attached_pin_id")), 0);
+      if (d_o.value(QStringLiteral("attached_block_id")).toDouble(-1.0) ==
+          0.0) {
+        d.attached_block_id = legacy_zero;
+      }
       d.z_order = ReadUnsignedOrDefault<std::uint64_t>(
           d_o.value(QStringLiteral("z_order")), 1);
       d.attached_at_start =
@@ -841,6 +902,7 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
       page.model.AddDanglingSignal(std::move(d));
     }
 
+    page.model.RestoreZOrder();
     proj.pages.push_back(std::move(page));
   }
 
@@ -871,6 +933,10 @@ QByteArray ModelSerializer::SerializeToBytes(const SerializedProject& project) {
 bool ModelSerializer::DeserializeFromBytes(const QByteArray& bytes,
                                            SerializedProject* out,
                                            std::string* error) {
+  if (bytes.size() > kMaxProjectFileBytes) {
+    if (error) *error = "project file exceeds 64 MiB limit";
+    return false;
+  }
   QJsonParseError parse_err;
   const QJsonDocument doc = QJsonDocument::fromJson(bytes, &parse_err);
   if (parse_err.error != QJsonParseError::NoError || !doc.isObject()) {
@@ -884,6 +950,13 @@ bool ModelSerializer::SaveToFile(const QString& path,
                                  const SerializedProject& project,
                                  std::string* error) {
   const QByteArray bytes = SerializeToBytes(project);
+  // Check the exact payload, before opening (or replacing) the destination.
+  if (bytes.size() > kMaxProjectFileBytes) {
+    if (error)
+      *error =
+          "project exceeds 64 MiB; reduce or split the project before saving";
+    return false;
+  }
   for (int attempt = 0; attempt < 5; ++attempt) {
     if (attempt > 0) {
       std::this_thread::sleep_for(std::chrono::milliseconds(15));
@@ -913,10 +986,10 @@ bool ModelSerializer::LoadFromFile(const QString& path, SerializedProject* out,
     return false;
   }
   if (f.size() > kMaxProjectFileBytes) {
-    if (error) *error = "project file exceeds 64MB limit";
+    if (error) *error = "project file exceeds 64 MiB limit";
     return false;
   }
-  return DeserializeFromBytes(f.readAll(), out, error);
+  return DeserializeFromBytes(f.read(kMaxProjectFileBytes + 1), out, error);
 }
 
 }  // namespace canvas::core

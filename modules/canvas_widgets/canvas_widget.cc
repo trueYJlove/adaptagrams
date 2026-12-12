@@ -267,6 +267,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
                   canvas_model_.EnsureSignal(trace_state_.anchor_conn);
               s.simulation_value_visible = !s.simulation_value_visible;
               if (s.value_text.empty()) s.value_text = "no data yet";
+              MarkProjectModified();
               update();
             }
           });
@@ -317,6 +318,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
               sig.selected_bus_leaves.insert(k.toStdString());
             }
             sig.show_only_selected_leaves = only_selected;
+            MarkProjectModified();
             update();
           });
   bus_element_picker_ = new BusElementPickerPopup(this);
@@ -392,6 +394,31 @@ CanvasWidget::~CanvasWidget() {
   page_undo_stacks_.clear();
   async_router_.reset();
   sync_router_.reset();
+}
+
+bool CanvasWidget::is_project_dirty() const {
+  if (project_modified_) return true;
+  for (const auto& entry : page_undo_stacks_) {
+    if (!entry.second->isClean()) return true;
+  }
+  return false;
+}
+
+void CanvasWidget::FinishPendingEdits() {
+  CommitInlineEdit();
+  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
+}
+
+void CanvasWidget::MarkProjectModified() {
+  project_modified_ = true;
+  emit StatusChanged();
+}
+
+void CanvasWidget::ClearUndoPreservingChanges() {
+  if (!undo_stack_) return;
+  const bool dirty = !undo_stack_->isClean();
+  undo_stack_->clear();
+  if (dirty) undo_stack_->resetClean();
 }
 
 QUndoStack* CanvasWidget::EnsurePageUndoStack(localroute::Id page_id) {
@@ -557,6 +584,7 @@ void CanvasWidget::PushEditPayload(EditPayload payload, const QString& text,
       cmd->payload().kind == EditPayload::Kind::kAutoArrange &&
       cmd->payload().after_rects.size() >= 1000;
   undo_stack_->push(cmd);
+  emit StatusChanged();
   if (track_large) {
     large_auto_arrange_cmds_.push_back(cmd);
     const std::size_t limit = std::max<std::size_t>(

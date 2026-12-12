@@ -6,6 +6,259 @@
 #include "ui_test_common.h"
 
 namespace ui_tests {
+namespace {
+
+class ProjectWindow final : public MainWindow {
+ public:
+  ProjectWindow() : MainWindow(0) {}
+  QMessageBox::StandardButton reply = QMessageBox::Cancel;
+  QString destination;
+  int prompts = 0;
+  int failures = 0;
+  int choices = 0;
+
+ protected:
+  QMessageBox::StandardButton AskToSave(CanvasWidget*) override {
+    ++prompts;
+    return reply;
+  }
+  QString ChooseSavePath(const QString&) override {
+    ++choices;
+    return destination;
+  }
+  void ShowProjectError(const QString&) override { ++failures; }
+};
+
+class BookmarkCanvas final : public CanvasWidget {
+ public:
+  explicit BookmarkCanvas(const QString& path) : path_(path) {
+    LoadTopology(0);
+  }
+
+ protected:
+  std::unique_ptr<QSettings> OpenViewmarkSettings() const override {
+    return std::make_unique<QSettings>(path_, QSettings::IniFormat);
+  }
+
+ private:
+  QString path_;
+};
+
+void TestProjectSessions(const BlockTemplate& basic, const BlockTemplate& sub) {
+  QTemporaryDir dir;
+  require(dir.isValid(), "session test temp dir");
+  ProjectWindow win;
+  auto* root = win.canvas_widget();
+  const auto sid = root->AddBlockFromTemplate(sub, {});
+  root->AddBlockFromTemplate(basic, {-200, 0});
+  require(root->EnterSubsystem(sid), "enter first level");
+  const auto nested = root->AddBlockFromTemplate(sub, {});
+  require(root->EnterSubsystem(nested), "enter second level");
+  root->AddBlockFromTemplate(basic, {});
+  const auto path = dir.filePath("root.json");
+  require(root->NavigateToPageIndex(0) && root->SaveProjectFile(path),
+          "save a three-page project");
+  require(root->NavigateToHierarchyTarget(nested, sid) &&
+              root->BreadcrumbSegments().size() == 3 &&
+              !root->is_project_dirty(),
+          "deep tree navigation must terminate and preserve the saved state");
+  root->AddBlockFromTemplate(basic, {200, 0});
+  require(root->NavigateToPageIndex(0) && root->is_project_dirty(),
+          "inactive child edits must count");
+  require(root->NavigateToHierarchyTarget(nested, sid) && root->Undo() &&
+              !root->is_project_dirty() && root->Redo() &&
+              root->is_project_dirty() && root->NavigateToPageIndex(0),
+          "per-page undo must track the project save point");
+
+  auto disk = [&]() {
+    canvas::core::SerializedProject out;
+    require(canvas::core::ModelSerializer::LoadFromFile(path, &out),
+            "root must always reopen");
+    return out;
+  };
+  emit root->OpenSubsystemInNewTabRequested(sid);
+  auto* copy = win.canvas_widget();
+  require(copy != root && copy->project_path().isEmpty(),
+          "independent subsystem tab must have no inherited path");
+  copy->AddBlockFromTemplate(basic, {-150, 0});
+  auto save = [&]() {
+    require(QMetaObject::invokeMethod(&win, "OnSaveProjectClicked"),
+            "ordinary save entry point");
+  };
+  save();
+  require(win.choices == 1 && copy->project_path().isEmpty() &&
+              copy->is_project_dirty() && disk().pages.size() == 3,
+          "cancelling initial save keeps both documents unchanged");
+  win.destination = path;
+  save();
+  require(
+      win.failures == 1 && copy->is_project_dirty() && disk().pages.size() == 3,
+      "cannot overwrite another open document");
+  win.destination = dir.filePath("clone.json");
+  save();
+  require(copy->project_path() == win.destination &&
+              !copy->is_project_dirty() && root->project_path() == path &&
+              disk().pages.size() == 3,
+          "save-as must only bind the current tab");
+  CanvasWidget reopened;
+  reopened.LoadTopology(0);
+  require(reopened.LoadProjectFile(win.destination) &&
+              reopened.block_count() == 2 && reopened.EnterSubsystem(nested) &&
+              reopened.block_count() == 2,
+          "subsystem copy includes all saved descendants");
+
+  copy->AddBlockFromTemplate(basic, {250, 0});
+  win.tab_widget()->setCurrentIndex(0);
+  emit win.tab_widget()->tabCloseRequested(1);
+  require(win.tab_widget()->count() == 2 && copy->is_project_dirty(),
+          "cancelling close must keep a background tab");
+  save();
+  require(!root->is_project_dirty() && disk().pages.at(2).blocks.size() == 2 &&
+              copy->is_project_dirty(),
+          "saving root must not clear clone");
+  root->SetShowSignalDimensions(!root->show_signal_dimensions());
+  require(root->is_project_dirty(), "document display flags mark changes");
+  QMetaObject::invokeMethod(&win, "OnClearCanvas");
+  require(root->block_count() == 2 && root->is_project_dirty(),
+          "cancel clear keeps live project");
+  win.reply = QMessageBox::Save;
+  const auto before = win.prompts;
+  require(win.close() && win.prompts == before + 2 &&
+              !copy->is_project_dirty() && !root->is_project_dirty(),
+          "window close must save each dirty tab, not just the active one");
+  require(
+      reopened.LoadProjectFile(win.destination) && reopened.block_count() == 3,
+      "background tab was saved to its own path");
+
+  ProjectWindow unsaved;
+  auto* c = unsaved.canvas_widget();
+  c->AddBlockFromTemplate(basic, {});
+  c->SetRouteMode(CanvasWidget::RouteMode::kAsync);
+  c->SetEnableChannelNudging(false);
+  c->RouteAll();
+  require(c->is_project_dirty(), "clearing history must not imply a save");
+  unsaved.reply = QMessageBox::Save;
+  unsaved.destination = dir.filePath("missing-dir/model.json");
+  require(!unsaved.close() && unsaved.failures == 1 && c->is_project_dirty() &&
+              c->project_path().isEmpty(),
+          "failed save blocks window close");
+  unsaved.reply = QMessageBox::Discard;
+  QMetaObject::invokeMethod(&unsaved, "OnClearCanvas");
+  require(!c->block_count() && !c->is_project_dirty(),
+          "explicit discard clears");
+}
+
+void TestSubtreeHistory(const BlockTemplate& basic, const BlockTemplate& sub) {
+  QTemporaryDir dir;
+  require(dir.isValid(), "subtree test temp dir");
+  CanvasWidget c;
+  c.LoadTopology(0);
+  auto sid = c.AddBlockFromTemplate(sub, {});
+  require(c.EnterSubsystem(sid), "enter A");
+  auto nested = c.AddBlockFromTemplate(sub, {});
+  require(c.EnterSubsystem(nested), "enter B");
+  c.AddBlockFromTemplate(basic, {});
+  c.AddCurrentViewmark(true, "nested");
+  auto path = dir.filePath("subtree.json");
+  require(c.SaveProjectFile(path) && c.LoadProjectFile(path) &&
+              c.NavigateToPageIndex(0) &&
+              c.NavigateToHierarchyTarget(nested, sid) &&
+              c.BreadcrumbSegments().size() == 3 && c.NavigateToPageIndex(0),
+          "rehydrate parent ownership from subsystem blocks");
+  canvas::core::SerializedProject invalid;
+  require(canvas::core::ModelSerializer::LoadFromFile(path, &invalid),
+          "read fixture");
+  invalid.navigation_stack = {nested, nested};
+  const auto bad = dir.filePath("invalid.json");
+  require(canvas::core::ModelSerializer::SaveToFile(bad, invalid) &&
+              !c.LoadProjectFile(bad) && c.project_path() == path &&
+              c.current_page_id() == 0,
+          "invalid path rejected before replacement");
+  CanvasTestPeer::StepSmokeSelectBlocks(&c, {sid});
+  c.DeleteSelection();
+  require(!c.NavigateToHierarchyTarget(nested, sid) &&
+              c.model_viewmarks().front().dimmed &&
+              CanvasTestPeer::OnlyRootRemains(c),
+          "deleted descendants must leave the live tree, undo map and history");
+  require(c.Undo() && !c.model_viewmarks().front().dimmed &&
+              c.NavigateToHierarchyTarget(nested, sid) &&
+              c.block_count() == 1 && c.NavigateToPageIndex(0) && c.Redo() &&
+              CanvasTestPeer::OnlyRootRemains(c),
+          "undo restores subtree; redo detaches it again");
+  for (int i = 0; i < 100; ++i) {
+    const auto id = c.AddBlockFromTemplate(sub, {});
+    require(c.EnterSubsystem(id), "enter fresh subsystem");
+    c.AddBlockFromTemplate(basic, {});
+    require(c.NavigateToParent(), "leave fresh subsystem");
+    CanvasTestPeer::StepSmokeSelectBlocks(&c, {id});
+    c.DeleteSelection();
+    require(CanvasTestPeer::OnlyRootRemains(c), "inactive pages must not grow");
+  }
+  c.SetRouteMode(CanvasWidget::RouteMode::kAsync);
+  require(c.SaveProjectFile(path) && !c.can_undo() &&
+              CanvasTestPeer::OnlyRootRemains(c) &&
+              canvas::core::ModelSerializer::LoadFromFile(path, &invalid) &&
+              invalid.pages.size() == 1,
+          "save only reachable pages after pruning");
+}
+
+void TestPersonalViewmarks(const BlockTemplate& basic,
+                           const BlockTemplate& sub) {
+  QTemporaryDir dir;
+  require(dir.isValid(), "viewmark temp dir");
+  const auto ini = dir.filePath("personal.ini");
+  const auto project = dir.filePath("model.json");
+  QString id;
+  {
+    BookmarkCanvas c(ini);
+    const auto sid = c.AddBlockFromTemplate(sub, {});
+    require(c.EnterSubsystem(sid), "enter viewmark target");
+    c.AddBlockFromTemplate(basic, {});
+    require(c.SaveProjectFile(project), "save bookmark fixture");
+    auto* gallery = c.OpenViewmarksGallery();
+    emit gallery->AddViewmarkRequested(false, "personal");
+    auto* list = gallery->personal_list();
+    require(list->count() == 1, "add personal viewmark");
+    id = list->item(0)->data(Qt::UserRole).toString();
+    emit gallery->RenameViewmarkRequested(id, false, "renamed");
+    emit gallery->RefreshViewmarkRequested(id, false);
+    require(list->item(0)->text() == "renamed" && !c.is_project_dirty(),
+            "personal changes must not dirty the model");
+    require(c.NavigateToParent(), "return for cross-page bookmark");
+    emit list->itemDoubleClicked(list->item(0));
+    require(c.current_page_id() == sid,
+            "double-click jumps to personal viewmark");
+  }
+  BookmarkCanvas reopened(ini);
+  auto* gallery = reopened.OpenViewmarksGallery();
+  auto* list = gallery->personal_list();
+  require(list->count() == 1 &&
+              list->item(0)->data(Qt::UserRole + 2).toBool() &&
+              !reopened.JumpToViewmarkById(id, false),
+          "missing target is unavailable after restart");
+  require(reopened.LoadProjectFile(project) &&
+              list->item(0)->text() == "renamed" &&
+              reopened.JumpToViewmarkById(id, false),
+          "personal mark survives reopening matching hierarchy");
+  emit gallery->DeleteViewmarkRequested(id, false);
+  require(!list->count() && !reopened.is_project_dirty(),
+          "delete personal mark");
+  BookmarkCanvas final_check(ini);
+  require(!final_check.OpenViewmarksGallery()->personal_list()->count(),
+          "personal deletion must persist");
+}
+
+}  // namespace
+
+void RunUiTestsProjectSessions(const BlockTemplate& basic) {
+  BlockTemplate sub = basic;
+  sub.kind = BlockKind::kSubsystem;
+  sub.shape = BlockShape::kSubsystem;
+  sub.name = sub.block_name = QStringLiteral("Subsystem");
+  TestProjectSessions(basic, sub);
+  TestSubtreeHistory(basic, sub);
+  TestPersonalViewmarks(basic, sub);
+}
 
 void RunUiTestsInteractions(const UiTestContext& ctx) {
   MainWindow& win = ctx.win;

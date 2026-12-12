@@ -2,7 +2,7 @@
 import argparse
 import csv
 import ctypes as ct
-import io
+import math
 import os
 import subprocess
 import time
@@ -10,6 +10,53 @@ from ctypes import wintypes as wt
 from pathlib import Path
 
 FIELDS = 'solver_name,blocks,scene,threads,samples,avg_ms,p50_ms,p95_ms,p99_ms,max_ms,valid,display_only,failed,solver_calls,retries,window_p99,window_max,unexpected_frames,reused,simple,pending,query_ms,setup_ms,graph_ms,search_ms,validation_ms,other_ms,invalid_attempts,collision_attempts,capped_attempts,coincident,buried,invalid_candidate,collision,budget'.split(',')
+
+# Keep this contract in sync with the return points in bench_large_scale.cc.
+SCENES = {
+    'local1': {'D_cold', 'D_drag'},
+    'local4': {'D_cold', 'D_drag', 'A', 'B20', 'B50', 'C'},
+    'legacy4': {'D_cold'},
+    'profile4': {'D_cold'},
+    'async': {'first_interactive_proxy', 'async_full', 'owner_A_proxy',
+              'settled_A', 'owner_B20_proxy', 'settled_B20', 'cold_poll',
+              'settle_poll_A', 'settle_poll_B20'},
+}
+
+
+def validate_rows(rows, mode, blocks):
+    """Require one complete, numeric row per scene; allow absent route stats."""
+    seen = set()
+    for row in rows:
+        scene = row['scene']
+        if scene in seen or scene not in SCENES[mode]:
+            return 'BAD_SCENE'
+        seen.add(scene)
+        if not row['solver_name'] or row['blocks'] != str(blocks):
+            return 'BAD_IDENTITY'
+        # A settle can complete before its first poll. This is the only
+        # valid zero-sample timing row; PrintRow emits NA for all timings.
+        idle = scene in {'settle_poll_A', 'settle_poll_B20'} and row['samples'] == '0'
+        no_routes = row['valid'] == 'NA'
+        if no_routes and scene in {'D_cold', 'async_full', 'cold_poll'}:
+            return 'BAD_COUNTERS'
+        for field in FIELDS[3:]:
+            value = row[field]
+            if (idle and field in FIELDS[5:10]) or (no_routes and field in FIELDS[10:]):
+                if value != 'NA':
+                    return 'BAD_VALUE'
+                continue
+            try:
+                number = float(value) if field.endswith('_ms') else int(value)
+                if not math.isfinite(number) or number < 0:
+                    return 'BAD_VALUE'
+                if not number and (field == 'threads' or (field == 'samples' and not idle)):
+                    return 'BAD_VALUE'
+            except (ValueError, OverflowError):
+                return 'BAD_VALUE'
+    if seen != SCENES[mode]:
+        return 'MISSING_SCENE'
+    return 'OK'
+
 
 if os.name == 'nt':
     class Counters(ct.Structure):
@@ -41,11 +88,21 @@ def run(args, limit, log):
             else:
                 status = 'OK' if not proc.returncode else f'ERROR({proc.returncode})'
         out.seek(0)
-        rows = list(csv.DictReader(io.StringIO(out.read()), fieldnames=FIELDS))
+        rows = []
+        try:
+            for values in csv.reader(out, strict=True):
+                if len(values) != len(FIELDS):
+                    if status == 'OK':
+                        status = 'BAD_COLUMNS'
+                    continue
+                rows.append(dict(zip(FIELDS, values)))
+        except (csv.Error, UnicodeDecodeError):
+            if status == 'OK':
+                status = 'BAD_CSV'
     return status, round(peak / 2**20, 2) if peak else '', rows
 
 
-def main():
+def main(argv=None, timeout=900):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('exe', type=Path)
     p.add_argument('output', type=Path)
@@ -53,7 +110,8 @@ def main():
     p.add_argument('--scales', type=int, nargs='+', default=[1000, 3000, 5000, 10000])
     p.add_argument('--modes', nargs='+', choices=['local1', 'local4', 'async', 'legacy4', 'profile4'],
                    default=['local1', 'local4'])
-    a = p.parse_args()
+    a = p.parse_args(argv)
+    failed = False
     out = a.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
     with (out / 'benchmark_results.csv').open('w', newline='', encoding='utf-8') as f:
@@ -68,7 +126,15 @@ def main():
             for n in sorted(a.scales):
                 for mode in a.modes:
                     prefix = out / f'{rnd}-{n}-{mode}.log'
-                    status, peak, rows = run([str(a.exe.resolve()), mode, str(n), str(out)], 900, prefix)
+                    try:
+                        status, peak, rows = run(
+                            [str(a.exe.resolve()), mode, str(n), str(out)], timeout, prefix)
+                    except OSError as exc:
+                        prefix.write_text(str(exc), encoding='utf-8')
+                        status, peak, rows = 'PROCESS_ERROR', '', []
+                    if status == 'OK':
+                        status = validate_rows(rows, mode, n)
+                    failed |= status != 'OK'
                     print(rnd, n, mode, status, flush=True)
                     for row in rows or [{'blocks': n, 'scene': 'no completed scene'}]:
                         w.writerow({'round': rnd, 'mode': mode, 'process_status': status,
@@ -79,7 +145,8 @@ def main():
                                       f"{row.get('max_ms','-')} | {counts} | {row.get('unexpected_frames','-')} | {peak} |")
                     f.flush()
                     (out / 'benchmark_results.md').write_text('\n'.join(report) + '\n', encoding='utf-8')
+    return int(failed)
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())

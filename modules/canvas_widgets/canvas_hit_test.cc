@@ -661,10 +661,6 @@ bool CanvasWidget::HitTestMultiSelectionBoxEdge(
   return !inner.isValid() || !inner.contains(screen_pos);
 }
 
-bool CanvasWidget::HitTestMultiSelectBorder(const QPointF& screen_pos) const {
-  return HitTestMultiSelectionBoxEdge(screen_pos);
-}
-
 localroute::Id CanvasWidget::HitTestAreaGrip(const QPointF& screen_pos,
                                              int* out_edge) const {
   const double band = ThemeTokens::kDynamicEdgeBandPx;

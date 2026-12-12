@@ -17,9 +17,14 @@
 2. **自主空间索引 `SpatialSceneIndex`**（`modules/canvas_core`）+ **`LocalOrthogonalRouter::SpatialGrid`**：
    * 在零第三方库条件下提供近 $O(1)$ 视口块/线/焊点裁剪、Hit-Test 与对齐候选查询，避免引入 `Boost` 重量级头文件依赖（大幅降低 Windows MSVC/Clang/MinGW 构建复杂度）。
 3. **纯 C++17 零依赖 `local_router`（`LazyHananAStarSolver` + `ChannelNudger` + `AsyncLocalRouter`）**（`include/localroute/` / `src/`）：
-   * 原生遵循“局部最小扰动、同步/异步分离、共享主干随拖、`user_modified` 锁定”原则，并通过单锁异步代理保持 10k 规模拖动主线程 P99 `< 0.2 ms`、全帧渲染 `< 10 ms`。
+   * 原生遵循“局部最小扰动、同步/异步分离、共享主干随拖、`user_modified` 锁定”原则，异步会话的拖动代理、冷启动回收、后台收敛和整帧绘制分别度量。拖动代理 P99 目标不等于全帧时限。
 
 ## 影响与约束
 
 * 后续所有画布 UI 与交互特性均须基于现有 6 层 `RenderPipeline`、`SpatialSceneIndex` 与 `local_router` 演进；
 * `include/localroute/` 与 `src/` 严禁引入 Qt 或任何第三方 C++ 库（遵守 [AGENTS.md](../../AGENTS.md)）。
+
+
+## 补充决策：异步波次的分轨归属
+
+仅限制取回的原始求解数量，仍可能使一次画布定时器回调执行全图分轨并刷新上万条线。沿用单个 Worker 和私有副本，将普通与视口优先分轨都移到 Worker；按完整路线发布带代际的差量，保留未交付部分的回滚信息。代价是全图收口需暂存路线，显示会分多次更新。拒绝用关闭分轨或仅延后整批 UI 工作替代修复。

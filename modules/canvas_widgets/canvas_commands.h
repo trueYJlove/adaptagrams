@@ -17,7 +17,7 @@
 #include "localroute/local_route_solver.h"
 
 class CanvasWidget;
-struct CanvasPageSnapshot;
+struct DetachedPages;
 
 struct EditPayload {
   enum class TextTarget {
@@ -78,7 +78,10 @@ struct EditPayload {
   std::vector<CanvasAnnotation> before_annotations;
   std::vector<CanvasAnnotation> after_annotations;
   localroute::Id subsystem_page_id = 0;
-  std::shared_ptr<CanvasPageSnapshot> subsystem_snapshot;
+  // The command, not the live document, owns removed subtrees until undo.
+  std::shared_ptr<DetachedPages> detached_pages;
+  std::vector<localroute::Id> grouped_pages;
+  bool regrouping = false;
   bool mergeable_nudge = false;
 };
 

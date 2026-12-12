@@ -68,6 +68,9 @@ class AsyncLocalRouter {
   void set_enable_channel_nudging(bool enabled);
   void set_stub_lengths(double pin_stub, double min_dst_stub);
   void SetEquipotentialNetIds(std::unordered_map<Id, std::uint64_t> net_ids);
+  // At most max_results updates, including background channel adjustments.
+  // Returns newly solved routes only. A nudge-only batch can return zero and
+  // append IDs: use NeedsPoll() rather than the return value to stop polling.
   std::size_t Poll(std::size_t max_results = 64,
                    std::vector<Id>* updated_ids = nullptr);
   std::size_t PendingCount();
@@ -96,6 +99,25 @@ class AsyncLocalRouter {
     bool is_tight = false;
   };
 
+  struct RouteState {
+    Route route;
+    bool tight = false;
+  };
+  struct ReadyRoute {
+    Id id;
+    RouteState next;
+    RouteState previous;  // Undo only the unconsumed suffix on cancellation.
+    bool raw;
+  };
+  static RouteState Capture(const LocalOrthogonalRouter& router, Id id);
+  static void Install(LocalOrthogonalRouter* router, Id id, RouteState state);
+  static void RollBack(LocalOrthogonalRouter* router,
+                       std::deque<ReadyRoute>* unconsumed);
+  bool FinishNudge(LocalOrthogonalRouter* snapshot, std::size_t version,
+                   bool priority, std::deque<ReadyRoute>* staged);
+  void SolveWave(LocalOrthogonalRouter* snapshot, std::size_t version,
+                 const std::vector<std::pair<Id, bool>>& ids,
+                 std::size_t priority_count);
   void Run(LocalOrthogonalRouter snapshot);
   void Refresh();                    // Must be called with mutex_ held.
   void FlushCoalescedEditsLocked();  // Must be called with mutex_ held.
@@ -104,6 +126,7 @@ class AsyncLocalRouter {
   void ClearConnOverrideStateLocked(Id cid);
   void EnqueuePendingConnLocked(Id cid);
   void PushSetRouteOpLocked(Id cid, Route route, bool is_tight = false);
+  class LayoutCheckpoint;
   void ApplyPinAndMoveBatchToModel(
       const std::vector<std::pair<Id, Rect>>& moves,
       const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
@@ -127,7 +150,9 @@ class AsyncLocalRouter {
   std::set<Id> nudged_;
   std::unordered_map<Id, Rect> edits_;
   std::deque<PendingOp> pending_ops_;
-  std::deque<std::pair<Id, Route>> ready_;
+  std::deque<ReadyRoute> ready_;
+  // The owner swaps the completed seed set out in O(1); the worker frees it.
+  std::set<Id> retired_seeds_;
   std::size_t generation_ = 0;
   std::size_t ready_generation_ = 0;
   bool stopped_ = false;
@@ -139,9 +164,7 @@ class AsyncLocalRouter {
   bool has_net_ids_update_ = false;
   std::unordered_map<Id, std::uint64_t> pending_equipotential_net_ids_;
   bool full_wave_pending_ = false;
-  bool priority_nudged_ = false;
   std::set<Id> dirty_for_nudge_;
-  std::set<Id> dirty_priority_for_nudge_;
   std::exception_ptr failure_;
   std::thread worker_;
 };

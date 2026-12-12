@@ -5,13 +5,13 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>
-#include <QDateTime>
 #include <QDebug>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QScreen>
+#include <QUuid>
 #include <QtGlobal>
 #include <algorithm>
 #include <cmath>
@@ -35,228 +35,205 @@ QPixmap CanvasWidget::CaptureViewportThumbnail(QSize size) {
   return full.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 }
 
-void CanvasWidget::RefreshViewmarksValidity() {
-  auto page_still_exists = [this](const Viewmark& vm) -> bool {
-    if (vm.page_id == 0 || vm.page_id == current_page_id_) return true;
-    if (ActiveView().all_blocks().count(vm.page_id) != 0) return true;
-    for (const auto& sp : saved_pages_) {
-      if (sp.first == current_page_id_ || sp.first == vm.page_id) continue;
-      if (sp.second && sp.second->router &&
-          sp.second->router->all_blocks().count(vm.page_id) != 0) {
-        return true;
-      }
+std::unique_ptr<QSettings> CanvasWidget::OpenViewmarkSettings() const {
+  return canvas::core::ConfigService::CreateSettings();
+}
+
+std::vector<Viewmark> CanvasWidget::PersonalViewmarks() const {
+  auto settings = OpenViewmarkSettings();
+  const int n = settings->beginReadArray(QStringLiteral("personal_viewmarks"));
+  std::vector<Viewmark> personal;
+  for (int i = 0; i < n; ++i) {
+    settings->setArrayIndex(i);
+    Viewmark pv;
+    pv.id = settings->value(QStringLiteral("id")).toString().toStdString();
+    pv.name = settings->value(QStringLiteral("name")).toString().toStdString();
+    pv.is_model = false;
+    pv.page_id = static_cast<localroute::Id>(
+        settings->value(QStringLiteral("page_id")).toULongLong());
+    for (const QVariant& v :
+         settings->value(QStringLiteral("stack")).toList()) {
+      pv.navigation_stack.push_back(
+          static_cast<localroute::Id>(v.toULongLong()));
     }
-    return false;
-  };
-  for (Viewmark& vm : viewmarks_) {
-    vm.dimmed = !page_still_exists(vm);
+    pv.zoom = settings->value(QStringLiteral("zoom"), 1.0).toDouble();
+    pv.pan_x = settings->value(QStringLiteral("pan_x"), 0.0).toDouble();
+    pv.pan_y = settings->value(QStringLiteral("pan_y"), 0.0).toDouble();
+    pv.thumbnail_png_base64 =
+        settings->value(QStringLiteral("thumb")).toString().toStdString();
+    std::vector<localroute::Id> path;
+    pv.dimmed =
+        !BuildPagePath(pv.page_id, &path) || path != pv.navigation_stack;
+    if (!pv.name.empty()) personal.push_back(std::move(pv));
+  }
+  settings->endArray();
+  return personal;
+}
+
+void CanvasWidget::StorePersonalViewmarks(
+    const std::vector<Viewmark>& personal) {
+  auto settings = OpenViewmarkSettings();
+  settings->remove(QStringLiteral("personal_viewmarks"));
+  settings->beginWriteArray(QStringLiteral("personal_viewmarks"),
+                            static_cast<int>(personal.size()));
+  for (int i = 0; i < static_cast<int>(personal.size()); ++i) {
+    const Viewmark& item = personal[static_cast<std::size_t>(i)];
+    settings->setArrayIndex(i);
+    settings->setValue(QStringLiteral("id"), QString::fromStdString(item.id));
+    settings->setValue(QStringLiteral("name"),
+                       QString::fromStdString(item.name));
+    settings->setValue(QStringLiteral("page_id"),
+                       static_cast<qulonglong>(item.page_id));
+    QVariantList st;
+    for (localroute::Id pid : item.navigation_stack) {
+      st.append(static_cast<qulonglong>(pid));
+    }
+    settings->setValue(QStringLiteral("stack"), st);
+    settings->setValue(QStringLiteral("zoom"), item.zoom);
+    settings->setValue(QStringLiteral("pan_x"), item.pan_x);
+    settings->setValue(QStringLiteral("pan_y"), item.pan_y);
+    settings->setValue(QStringLiteral("thumb"),
+                       QString::fromStdString(item.thumbnail_png_base64));
+  }
+  settings->endArray();
+  settings->sync();
+  if (settings->status() != QSettings::NoError) {
+    emit StatusMessageRequested(QStringLiteral("个人书签写入失败"));
+  }
+}
+
+void CanvasWidget::RefreshViewmarksValidity() {
+  for (Viewmark& mark : viewmarks_) {
+    std::vector<localroute::Id> path;
+    mark.dimmed = !BuildPagePath(mark.page_id, &path);
+    if (!mark.dimmed) mark.navigation_stack = std::move(path);
   }
   if (viewmarks_gallery_ && viewmarks_gallery_->isVisible()) {
-    viewmarks_gallery_->Populate({}, viewmarks_);
+    viewmarks_gallery_->Populate(PersonalViewmarks(), viewmarks_);
+  }
+}
+
+void CanvasWidget::UpdateViewmark(Viewmark* mark) {
+  mark->page_id = current_page_id_;
+  mark->navigation_stack = navigation_stack_;
+  mark->zoom = zoom_;
+  mark->pan_x = pan_offset_.x();
+  mark->pan_y = pan_offset_.y();
+  mark->dimmed = false;
+  const QPixmap thumbnail = CaptureViewportThumbnail(QSize(140, 90));
+  QByteArray bytes;
+  QBuffer buf(&bytes);
+  if (buf.open(QIODevice::WriteOnly) && thumbnail.save(&buf, "PNG")) {
+    mark->thumbnail_png_base64 = bytes.toBase64().toStdString();
   }
 }
 
 void CanvasWidget::AddCurrentViewmark(bool is_model, const QString& name) {
-  Viewmark vm;
-  vm.id = QString("vm_%1_%2")
-              .arg(is_model ? "m" : "p")
-              .arg(QDateTime::currentMSecsSinceEpoch())
-              .toStdString();
-  vm.name = name.toStdString();
-  vm.is_model = is_model;
-  vm.page_id = current_page_id_;
-  vm.navigation_stack = navigation_stack_;
-  vm.zoom = zoom_;
-  vm.pan_x = pan_offset_.x();
-  vm.pan_y = pan_offset_.y();
-  vm.dimmed = false;
-
-  const QPixmap thumb = CaptureViewportThumbnail(QSize(140, 90));
-  QByteArray png_bytes;
-  QBuffer buf(&png_bytes);
-  if (buf.open(QIODevice::WriteOnly)) {
-    thumb.save(&buf, "PNG");
-    vm.thumbnail_png_base64 = png_bytes.toBase64().toStdString();
-  }
-
+  if (name.trimmed().isEmpty()) return;
+  Viewmark mark;
+  mark.id = QUuid::createUuid().toString().toStdString();
+  mark.name = name.trimmed().toStdString();
+  mark.is_model = is_model;
+  UpdateViewmark(&mark);
   if (is_model) {
-    viewmarks_.push_back(std::move(vm));
+    viewmarks_.push_back(std::move(mark));
+    MarkProjectModified();
   } else {
-    auto settings = canvas::core::ConfigService::CreateSettings();
-    const int n =
-        settings->beginReadArray(QStringLiteral("personal_viewmarks"));
-    std::vector<Viewmark> personal;
-    for (int i = 0; i < n; ++i) {
-      settings->setArrayIndex(i);
-      Viewmark pv;
-      pv.id = settings->value(QStringLiteral("id")).toString().toStdString();
-      pv.name =
-          settings->value(QStringLiteral("name")).toString().toStdString();
-      pv.is_model = false;
-      pv.page_id = static_cast<localroute::Id>(
-          settings->value(QStringLiteral("page_id")).toULongLong());
-      for (const QVariant& v :
-           settings->value(QStringLiteral("stack")).toList()) {
-        pv.navigation_stack.push_back(
-            static_cast<localroute::Id>(v.toULongLong()));
-      }
-      pv.zoom = settings->value(QStringLiteral("zoom"), 1.0).toDouble();
-      pv.pan_x = settings->value(QStringLiteral("pan_x"), 0.0).toDouble();
-      pv.pan_y = settings->value(QStringLiteral("pan_y"), 0.0).toDouble();
-      pv.thumbnail_png_base64 =
-          settings->value(QStringLiteral("thumb")).toString().toStdString();
-      if (!pv.name.empty()) personal.push_back(std::move(pv));
-    }
-    settings->endArray();
-    personal.push_back(std::move(vm));
-    settings->beginWriteArray(QStringLiteral("personal_viewmarks"),
-                              static_cast<int>(personal.size()));
-    for (int i = 0; i < static_cast<int>(personal.size()); ++i) {
-      const Viewmark& item = personal[static_cast<std::size_t>(i)];
-      settings->setArrayIndex(i);
-      settings->setValue(QStringLiteral("id"), QString::fromStdString(item.id));
-      settings->setValue(QStringLiteral("name"),
-                         QString::fromStdString(item.name));
-      settings->setValue(QStringLiteral("page_id"),
-                         static_cast<qulonglong>(item.page_id));
-      QVariantList st;
-      for (localroute::Id pid : item.navigation_stack) {
-        st.append(static_cast<qulonglong>(pid));
-      }
-      settings->setValue(QStringLiteral("stack"), st);
-      settings->setValue(QStringLiteral("zoom"), item.zoom);
-      settings->setValue(QStringLiteral("pan_x"), item.pan_x);
-      settings->setValue(QStringLiteral("pan_y"), item.pan_y);
-      settings->setValue(QStringLiteral("thumb"),
-                         QString::fromStdString(item.thumbnail_png_base64));
-    }
-    settings->endArray();
+    auto records = PersonalViewmarks();
+    records.push_back(std::move(mark));
+    StorePersonalViewmarks(records);
   }
+  RefreshViewmarksValidity();
+}
+
+void CanvasWidget::EditViewmark(const QString& id, bool is_model,
+                                ViewmarkAction action, const QString& name) {
+  std::vector<Viewmark> personal;
+  if (!is_model) personal = PersonalViewmarks();
+  auto& marks = is_model ? viewmarks_ : personal;
+  const auto key = id.toStdString();
+  const auto it = std::find_if(marks.begin(), marks.end(),
+                               [&](const Viewmark& m) { return m.id == key; });
+  if (it == marks.end()) return;
+  switch (action) {
+    case ViewmarkAction::kDelete:
+      marks.erase(it);
+      break;
+    case ViewmarkAction::kRename:
+      if (name.trimmed().isEmpty() || name.trimmed().toStdString() == it->name)
+        return;
+      it->name = name.trimmed().toStdString();
+      break;
+    case ViewmarkAction::kRefresh:
+      if (it->dimmed) return;
+      UpdateViewmark(&*it);
+      break;
+  }
+  if (is_model) {
+    MarkProjectModified();
+  } else {
+    StorePersonalViewmarks(personal);
+  }
+  RefreshViewmarksValidity();
 }
 
 bool CanvasWidget::JumpToViewmarkById(const QString& id, bool is_model) {
-  RefreshViewmarksValidity();
-  const std::string sid = id.toStdString();
-  if (is_model) {
-    for (const Viewmark& vm : viewmarks_) {
-      if (vm.id == sid) {
-        if (vm.dimmed) return false;
-        if (vm.page_id != current_page_id_) {
-          if (vm.page_id == 0) {
-            NavigateToPageIndex(0);
-          } else if (saved_pages_.count(vm.page_id)) {
-            SaveCurrentPage();
-            navigation_stack_ = vm.navigation_stack;
-            current_page_id_ = vm.page_id;
-            ActivatePage(*saved_pages_[vm.page_id]);
-            emit BreadcrumbChanged(BuildBreadcrumb());
-          }
-        }
-        zoom_ = std::clamp(vm.zoom, interaction_config_.minimum_zoom,
-                           interaction_config_.maximum_zoom);
-        pan_offset_ = QPointF(vm.pan_x, vm.pan_y);
-        UpdateViewportPriority();
-        SyncActionBarOverlay();
-        update();
-        emit StatusChanged();
-        return true;
-      }
-    }
+  std::vector<Viewmark> personal;
+  if (!is_model) personal = PersonalViewmarks();
+  const auto& marks = is_model ? viewmarks_ : personal;
+  const auto key = id.toStdString();
+  const auto it = std::find_if(marks.begin(), marks.end(),
+                               [&](const Viewmark& m) { return m.id == key; });
+  if (it == marks.end() || it->dimmed) return false;
+  const Viewmark mark = *it;
+  std::vector<localroute::Id> path;
+  if (!BuildPagePath(mark.page_id, &path)) return false;
+  if (mark.page_id != current_page_id_) {
+    if (nav_history_.empty()) PushNavHistory();
+    SaveCurrentPage();
+    navigation_stack_ = std::move(path);
+    current_page_id_ = mark.page_id;
+    ActivatePage(*saved_pages_.at(current_page_id_));
+    emit BreadcrumbChanged(BuildBreadcrumb());
   }
-  return false;
+  CancelCameraAnimation();
+  zoom_ = std::clamp(mark.zoom, interaction_config_.minimum_zoom,
+                     interaction_config_.maximum_zoom);
+  pan_offset_ = QPointF(mark.pan_x, mark.pan_y);
+  SyncCameraState();
+  PushNavHistory();
+  UpdateViewportPriority();
+  SyncActionBarOverlay();
+  update();
+  emit StatusChanged();
+  return true;
 }
 
 ViewmarksGalleryWidget* CanvasWidget::OpenViewmarksGallery() {
-  RefreshViewmarksValidity();
   if (!viewmarks_gallery_) {
     viewmarks_gallery_ = new ViewmarksGalleryWidget(this);
     connect(viewmarks_gallery_, &ViewmarksGalleryWidget::AddViewmarkRequested,
-            this, [this](bool is_model, const QString& name) {
-              AddCurrentViewmark(is_model, name);
-              OpenViewmarksGallery();
-            });
+            this, &CanvasWidget::AddCurrentViewmark);
     connect(viewmarks_gallery_, &ViewmarksGalleryWidget::JumpViewmarkRequested,
-            this, [this](const QString& id, bool is_model) {
-              (void)JumpToViewmarkById(id, is_model);
+            this, &CanvasWidget::JumpToViewmarkById);
+    connect(viewmarks_gallery_,
+            &ViewmarksGalleryWidget::DeleteViewmarkRequested, this,
+            [this](const QString& id, bool model) {
+              EditViewmark(id, model, ViewmarkAction::kDelete);
             });
-    connect(
-        viewmarks_gallery_, &ViewmarksGalleryWidget::DeleteViewmarkRequested,
-        this, [this](const QString& id, bool is_model) {
-          if (!is_model) return;
-          const std::string sid = id.toStdString();
-          viewmarks_.erase(
-              std::remove_if(viewmarks_.begin(), viewmarks_.end(),
-                             [&](const Viewmark& vm) { return vm.id == sid; }),
-              viewmarks_.end());
-          OpenViewmarksGallery();
-        });
     connect(viewmarks_gallery_,
             &ViewmarksGalleryWidget::RenameViewmarkRequested, this,
-            [this](const QString& id, bool is_model, const QString& new_name) {
-              if (!is_model) return;
-              const std::string sid = id.toStdString();
-              for (Viewmark& vm : viewmarks_) {
-                if (vm.id == sid) {
-                  vm.name = new_name.toStdString();
-                  break;
-                }
-              }
-              OpenViewmarksGallery();
+            [this](const QString& id, bool model, const QString& name) {
+              EditViewmark(id, model, ViewmarkAction::kRename, name);
             });
     connect(viewmarks_gallery_,
             &ViewmarksGalleryWidget::RefreshViewmarkRequested, this,
-            [this](const QString& id, bool is_model) {
-              if (!is_model) return;
-              const std::string sid = id.toStdString();
-              const QPixmap thumb = CaptureViewportThumbnail(QSize(140, 90));
-              QByteArray png_bytes;
-              QBuffer buf(&png_bytes);
-              if (buf.open(QIODevice::WriteOnly)) {
-                thumb.save(&buf, "PNG");
-              }
-              for (Viewmark& vm : viewmarks_) {
-                if (vm.id == sid) {
-                  vm.zoom = zoom_;
-                  vm.pan_x = pan_offset_.x();
-                  vm.pan_y = pan_offset_.y();
-                  vm.thumbnail_png_base64 = png_bytes.toBase64().toStdString();
-                  break;
-                }
-              }
-              OpenViewmarksGallery();
+            [this](const QString& id, bool model) {
+              EditViewmark(id, model, ViewmarkAction::kRefresh);
             });
   }
-
-  std::vector<Viewmark> personal_vms;
-  {
-    auto settings = canvas::core::ConfigService::CreateSettings();
-    const int n =
-        settings->beginReadArray(QStringLiteral("personal_viewmarks"));
-    for (int i = 0; i < n; ++i) {
-      settings->setArrayIndex(i);
-      Viewmark pv;
-      pv.id = settings->value(QStringLiteral("id")).toString().toStdString();
-      pv.name =
-          settings->value(QStringLiteral("name")).toString().toStdString();
-      pv.is_model = false;
-      pv.page_id = static_cast<localroute::Id>(
-          settings->value(QStringLiteral("page_id")).toULongLong());
-      for (const QVariant& v :
-           settings->value(QStringLiteral("stack")).toList()) {
-        pv.navigation_stack.push_back(
-            static_cast<localroute::Id>(v.toULongLong()));
-      }
-      pv.zoom = settings->value(QStringLiteral("zoom"), 1.0).toDouble();
-      pv.pan_x = settings->value(QStringLiteral("pan_x"), 0.0).toDouble();
-      pv.pan_y = settings->value(QStringLiteral("pan_y"), 0.0).toDouble();
-      pv.thumbnail_png_base64 =
-          settings->value(QStringLiteral("thumb")).toString().toStdString();
-      if (!pv.name.empty()) personal_vms.push_back(std::move(pv));
-    }
-    settings->endArray();
-  }
-  viewmarks_gallery_->Populate(personal_vms, viewmarks_);
   viewmarks_gallery_->show();
+  RefreshViewmarksValidity();
   viewmarks_gallery_->raise();
   return viewmarks_gallery_;
 }
@@ -291,6 +268,7 @@ void CanvasWidget::UpdateBlockVisualFromInspector(
   if (!ActiveView().all_blocks().count(block_id)) return;
   CanvasBlockState& cur = canvas_model_.EnsureBlock(block_id, updated.name);
   cur = updated;
+  project_modified_ = true;
   content_preview_cache_.erase(block_id);
   SyncActionBarOverlay();
   update();
@@ -305,6 +283,7 @@ void CanvasWidget::UpdateSignalVisualFromInspector(
   if (!ActiveView().all_conns().count(conn_id)) return;
   CanvasSignalState& cur = canvas_model_.EnsureSignal(conn_id);
   cur = updated;
+  project_modified_ = true;
   SyncRouterEquipotentialNets();
   SyncActionBarOverlay();
   update();
@@ -326,9 +305,11 @@ void CanvasWidget::SetSignalPortValue(localroute::Id conn_id,
                                       const std::string& value_text) {
   if (!ActiveView().all_conns().count(conn_id)) return;
   CanvasSignalState& sig = canvas_model_.EnsureSignal(conn_id);
+  const bool changed = sig.value_state != state || sig.value_text != value_text;
   sig.value_state = state;
   sig.value_text = value_text;
   sig.simulation_preview_state = simulation_visual_preview_enabled_;
+  if (changed) MarkProjectModified();
   RequestPortValueRefresh();
 }
 
@@ -349,7 +330,9 @@ void CanvasWidget::SetSampleTimePreset(const std::string& preset_name) {
 
 void CanvasWidget::SetSampleTimeFilter(
     const std::unordered_set<std::string>& enabled_rates) {
+  if (sample_time_filter_ == enabled_rates) return;
   sample_time_filter_ = enabled_rates;
+  MarkProjectModified();
   update();
 }
 
@@ -901,6 +884,7 @@ void CanvasWidget::UpdateDiagram() {
 void CanvasWidget::SetShowSignalDimensions(bool enabled) {
   if (canvas_model_.show_signal_dimensions() == enabled) return;
   canvas_model_.set_show_signal_dimensions(enabled);
+  project_modified_ = true;
   backdrop_valid_ = false;
   update();
   emit StatusChanged();
@@ -909,6 +893,7 @@ void CanvasWidget::SetShowSignalDimensions(bool enabled) {
 void CanvasWidget::SetHideAutomaticBlockNames(bool enabled) {
   if (canvas_model_.hide_automatic_block_names() == enabled) return;
   canvas_model_.set_hide_automatic_block_names(enabled);
+  project_modified_ = true;
   backdrop_valid_ = false;
   update();
   emit StatusChanged();

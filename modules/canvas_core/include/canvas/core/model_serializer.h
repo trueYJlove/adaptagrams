@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QString>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "canvas/core/canvas_model.h"
@@ -36,6 +37,7 @@ struct SerializedProject {
   std::vector<localroute::Id> navigation_stack;
   std::vector<SerializedPage> pages;
   std::vector<Viewmark> model_viewmarks;
+  std::unordered_set<std::string> sample_time_filter;
 };
 
 // Upgrades older JSON project payloads in-place to kCurrentSchemaVersion

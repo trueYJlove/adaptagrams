@@ -2,11 +2,175 @@
 // Verifies interactive signal editing and regression invariants via TestPeer.
 // See docs/guide/15_testing_and_benchmarks.md
 
+#include <limits>
+
 #include "ui_test_common.h"
 
 namespace ui_tests {
 
+namespace {
+
+void CheckProjectReopen(const BlockTemplate& basic) {
+  using canvas::core::ModelSerializer;
+  using canvas::core::SerializedProject;
+  QTemporaryDir dir;
+  require(dir.isValid(), "project roundtrip directory unavailable");
+  const auto path = dir.filePath(QStringLiteral("roundtrip.json"));
+  std::string error;
+
+  CanvasWidget original;
+  original.LoadTopology(100);
+  original.SetSampleTimeFilter({"D1"});
+  require(original.block_count() == 100 &&
+              !original.router_view().all_blocks().count(0) &&
+              original.canvas_model().FindBlock(100) &&
+              original.canvas_model().FindBlock(100)->name == "Ref_0" &&
+              original.SaveProjectFile(path, &error),
+          "control preset must use positive block IDs and preserve metadata");
+  CanvasWidget opened;
+  require(opened.LoadProjectFile(path, &error) && opened.block_count() == 100 &&
+              opened.conn_count() == original.conn_count() &&
+              opened.sample_time_filter().count("D1") == 1,
+          "control preset and project filter must survive reopening");
+  for (const auto& [id, conn] : original.router_view().all_conns()) {
+    const auto& loaded = opened.router_view().all_conns().at(id);
+    require(loaded.src == conn.src && loaded.dst == conn.dst &&
+                loaded.sp == conn.sp && loaded.dp == conn.dp,
+            "preset connection endpoints changed");
+  }
+  opened.SetSampleTimeFilter({});
+  require(opened.SaveProjectFile(path, &error) &&
+              original.LoadProjectFile(path, &error) &&
+              original.sample_time_filter().empty(),
+          "cleared filter must not resurrect on reload");
+
+  SerializedProject project;
+  auto& page = project.pages.emplace_back();
+  auto& removed = project.model_viewmarks.emplace_back();
+  removed.is_model = true;
+  removed.page_id = 17;
+  removed.navigation_stack = {29, 17};
+  page.zoom = 8;
+  page.blocks = {{0, {0, 0, 60, 40}, {{200, 1, 0.5, localroute::kRight}}},
+                 {2, {200, 0, 260, 40}, {{100, 0, 0.5, localroute::kLeft}}}};
+  page.model.EnsureBlock(0, "legacy").z_order = 100;
+  page.conns.push_back({7, 0, 200, 2, 100});
+  page.model.EnsureSignal(7);
+  const auto write_fixture = [&]() {
+    QFile file(path);
+    const QByteArray bytes = ModelSerializer::SerializeToBytes(project);
+    require(
+        file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size(),
+        "fixture write failed");
+  };
+  localroute::Route cache;
+  cache.status = localroute::Status::kValid;
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
+    for (int reason = 0; reason < 4; ++reason) {
+      cache.points = {{60, 20}, {120, 45}, {200, 20}};
+      if (reason == 1) cache.points = {{61, 20}, {200, 20}};
+      cache.user_modified = reason == 3;
+      page.model.EnsureSignal(7).is_diagonal_manual = cache.user_modified;
+      page.routes.clear();
+      if (reason != 0) page.routes.emplace_back(7, cache);
+      write_fixture();
+      CanvasWidget w;
+      w.LoadTopology(0);
+      w.SetRouteMode(mode);
+      require(w.LoadProjectFile(path, &error) && w.zoom() == 8 &&
+                  !w.router_view().all_blocks().count(0) &&
+                  w.canvas_model().FindBlock(
+                      w.router_view().all_conns().at(7).src) &&
+                  w.canvas_model()
+                          .FindBlock(w.router_view().all_conns().at(7).src)
+                          ->name == "legacy",
+              "legacy zero-ID references or zoom were not restored");
+      if (mode == CanvasWidget::RouteMode::kAsync) {
+        QElapsedTimer timer;
+        timer.start();
+        while (w.is_async_timer_active() && timer.elapsed() < 5000) {
+          QApplication::processEvents(QEventLoop::AllEvents, 10);
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+      }
+      const auto& route = w.router_view().all_routes().at(7);
+      require(route.status == localroute::Status::kValid &&
+                  route.points.size() >= 2 &&
+                  route.points.front() == localroute::Point{60, 20} &&
+                  route.points.back() == localroute::Point{200, 20},
+              "missing, stale or malformed route not repaired");
+      if (cache.user_modified) {
+        require(route.user_modified && route.points == cache.points,
+                "explicit manual diagonal must not be overwritten");
+      } else {
+        for (std::size_t i = 1; i < route.points.size(); ++i) {
+          require(route.points[i - 1].x == route.points[i].x ||
+                      route.points[i - 1].y == route.points[i].y,
+                  "automatic route must not contain a diagonal");
+        }
+      }
+      const auto added = w.AddBlockFromTemplate(basic, {430, 100});
+      require(added > 29 && w.model_viewmarks().front().dimmed,
+              "deleted page and ancestor IDs must stay reserved");
+      require(w.canvas_model().FindBlock(added)->z_order > 100,
+              "adding a block after reopening must advance sparse z-order");
+    }
+  }
+
+  CanvasWidget state;
+  state.LoadTopology(0);
+  const auto existing = state.AddBlockFromTemplate(basic, {30, 20});
+  CanvasTestPeer::StepSmokeSelectBlocks(&state, {existing});
+  const auto before = state.undo_count();
+  const auto pristine = page;
+  for (int bad = 0; bad < 7; ++bad) {
+    page = pristine;
+    if (bad == 0) page.conns.front().dst = 99;
+    if (bad == 1) page.conns.front().sp = 99;
+    if (bad == 2) page.blocks.front().pins.front().dirs = 0;
+    if (bad == 3) page.routes.front().first = 99;
+    if (bad == 4) page.routes.emplace_back(7, cache);
+    if (bad >= 5) {
+      CanvasDanglingSignal d;
+      d.id = bad == 5 ? 7 : std::numeric_limits<localroute::Id>::max();
+      page.model.AddDanglingSignal(d);
+    }
+    write_fixture();
+    error.clear();
+    require(!state.LoadProjectFile(path, &error) && !error.empty() &&
+                state.block_count() == 1 &&
+                state.selected_blocks().count(existing) &&
+                state.undo_count() == before && state.is_project_dirty(),
+            "bad project must return an error without replacing live state");
+  }
+
+  localroute::LocalOrthogonalRouter invalid_external;
+  invalid_external.AddBlock({0, {0, 0, 64, 48}, {}});
+  require(!state.InstallExternalPage(std::move(invalid_external), CanvasModel(),
+                                     QStringLiteral("bad")) &&
+              state.selected_blocks().count(existing) &&
+              state.undo_count() == before,
+          "invalid external page must not clear the live document");
+  CanvasTestPeer::CreateDanglingForReopen(&state, existing);
+  require(state.SaveProjectFile(path, &error), "dangling fixture save failed");
+  CanvasWidget reopened;
+  require(reopened.LoadProjectFile(path, &error), "dangling reopen failed");
+  CanvasTestPeer::CreateDanglingForReopen(&reopened, existing);
+  const auto& stubs = reopened.canvas_model().dangling_signals();
+  require(
+      stubs.size() == 2 && stubs[0].id != stubs[1].id && reopened.Undo() &&
+          stubs.size() == 1 && stubs.front().id == 1 && reopened.Redo() &&
+          stubs.size() == 2 && reopened.SaveProjectFile(path, &error) &&
+          state.LoadProjectFile(path, &error) &&
+          state.canvas_model().dangling_signals().size() == 2,
+      "new dangling ID, undo/redo and second save must preserve the original");
+}
+
+}  // namespace
+
 void RunUiTestsBatches12(const UiTestContext& ctx) {
+  CheckProjectReopen(ctx.basic);
   MainWindow& win = ctx.win;
   CanvasWidget* canvas = ctx.canvas;
   const BlockTemplate& basic = ctx.basic;
@@ -16,7 +180,7 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
     // physical domain, signal names, bus types, logging, routes & equipotential
     // nets across 3/2 Substation, Boost Converter, and Control Systems.
     {
-      MainWindow subsys_win(0);
+      PresetTestWindow subsys_win(0);
       subsys_win.resize(1360, 840);
       subsys_win.show();
       QApplication::processEvents();

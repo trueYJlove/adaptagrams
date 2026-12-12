@@ -2,6 +2,8 @@
 // Covers obstacle avoidance, adaptive windows, nudging, and async churn safety.
 // See docs/guide/15_testing_and_benchmarks.md
 
+#include <limits>
+
 #include "local_router_test_helpers.h"
 
 namespace localroute {
@@ -24,6 +26,217 @@ class SpySolver final : public LocalRouteSolver {
   mutable std::vector<Id> seen_;
   mutable bool nudge_ = false;
 };
+
+void TestAsyncLayoutValidationAtomicity() {
+  using namespace std::chrono_literals;
+  for (bool layered : {false, true}) {
+    for (int bad = 0; bad <= 3; ++bad) {
+      LocalOrthogonalRouter init;
+      AddPair(&init);
+      init.AddBlock(MakeBlock(3, {0, 100, 40, 140}));
+      init.AddConnector({2, 3, 1, 2, 2});
+      init.RouteAllParallel(1);
+      const auto before = init.route(1).points;
+      AsyncLocalRouter router(std::move(init));
+      std::vector<std::pair<Id, std::vector<Pin>>> pins = {
+          {1, {{1, 1.0, 0.75, kRight}}},
+          {3, {{2, 0.0, 0.5, kLeft}}},  // Would delete connector 2.
+          {2, {{2, 0.0, 0.5, kLeft}}}};
+      std::vector<std::pair<Id, Rect>> moves{{1, {500, 0, 540, 40}}};
+      if (bad < 3) {
+        pins[bad].second.front().dirs = 0;
+      } else {
+        // Even a superseded move must be checked before any pin is applied.
+        moves.insert(moves.begin(), {3, {100, 0, 30, 40}});
+        moves.push_back({3, {0, 100, 40, 140}});
+      }
+      bool caught = false;
+      try {
+        if (layered) {
+          router.ApplyLayeredLayoutAndFallback(moves, pins, {}, {1});
+        } else {
+          router.ApplyLayoutBatch(moves, pins, {});
+        }
+      } catch (const std::invalid_argument&) {
+        caught = true;
+      }
+      CHECK(caught && !router.NeedsPoll());
+      CHECK(router.view().block(1).pins.front().y == 0.5);
+      CHECK(router.view().QueryBlocks({0, 0, 40, 40}) == std::vector<Id>{1});
+      CHECK(router.view().all_conns().count(2));
+      CHECK(router.view().route(1).points == before);
+      router.StartAll();
+      auto drain = [&]() {
+        const auto end = std::chrono::steady_clock::now() + 5s;
+        while (router.NeedsPoll() && std::chrono::steady_clock::now() < end) {
+          router.Poll();
+          std::this_thread::sleep_for(1ms);
+        }
+        CHECK(!router.NeedsPoll() && router.PendingCount() == 0);
+        CHECK(router.view().route(1).status == Status::kValid);
+        CHECK(router.view().route(2).status == Status::kValid);
+      };
+      drain();
+      CHECK(router.view().route(1).points.front().y == 20);
+      router.ApplyLayoutBatch({{1, {0, 10, 40, 50}}},
+                              {{1, {{1, 1.0, 0.75, kRight}}}}, {});
+      drain();
+      CHECK(router.view().route(1).points.front().y == 40);
+    }
+  }
+}
+
+void TestAutoRouteExceptionRollback() {
+  class SelectiveFailure final : public LocalRouteSolver {
+   public:
+    const char* name() const override { return "selective failure"; }
+    std::vector<Point> Solve(const Request& request) const override {
+      if (request.conn.id == fail_id) throw std::runtime_error("test failure");
+      return LazyHananAStarSolver()->Solve(request);
+    }
+    Id fail_id = 0;
+  };
+  for (Id count : {1u, 63u, 64u, 65u}) {
+    Config cfg;
+    cfg.fast_paths = false;
+    cfg.enable_channel_nudging = false;
+    auto solver = std::make_shared<SelectiveFailure>();
+    LocalOrthogonalRouter router(cfg, solver);
+    AddPair(&router);
+    std::vector<Id> ids;
+    for (Id id = 1; id <= count; ++id) {
+      if (id != 1) router.AddConnector({id, 1, 1, 2, 2});
+      ids.push_back(id);
+    }
+    router.RouteAllParallel(1);
+    for (Id id : ids) {
+      Route route = router.route(id);
+      route.user_modified = true;
+      router.RestoreRoute(id, std::move(route));
+    }
+    router.MarkConnector(count);
+    const auto before = router.all_routes();
+    solver->fail_id = (count + 1) / 2;
+    for (bool reset : {false, true}) {
+      bool caught = false;
+      try {
+        if (reset) {
+          router.RouteAllParallel(2, true);
+        } else {
+          router.AutoRouteConnectors(ids);
+        }
+      } catch (const std::runtime_error&) {
+        caught = true;
+      }
+      CHECK(caught);
+      for (Id id : ids) {
+        const auto& current = router.route(id);
+        CHECK(current.user_modified);
+        CHECK(current.points == before.at(id).points);
+        CHECK(current.status == before.at(id).status);
+        CHECK(current.method == before.at(id).method);
+      }
+    }
+    solver->fail_id = 0;
+    CHECK(router.RerouteAffected({}) == std::vector<Id>{count});
+    CHECK(router.AutoRouteConnectors(ids) == ids);
+    for (Id id : ids) {
+      CHECK(!router.route(id).user_modified);
+      CHECK(router.route(id).status == Status::kValid);
+    }
+  }
+
+  // The fallback solver runs after topology changes and layered publication.
+  // A throw must also restore the model that those operations modified.
+  Config cfg;
+  cfg.fast_paths = false;
+  auto solver = std::make_shared<SelectiveFailure>();
+  LocalOrthogonalRouter init(cfg, solver);
+  AddPair(&init);
+  init.AddBlock(MakeBlock(3, {0, 100, 40, 140}));
+  init.AddConnector({2, 3, 1, 2, 2});
+  init.SetEquipotentialNetIds({{1, 9}, {2, 9}});
+  init.RouteAllParallel(1);
+  const auto before = init.all_routes();
+  const auto adjacent = init.adjacent_conns(2);
+  AsyncLocalRouter async(std::move(init));
+  solver->fail_id = 1;
+  bool caught = false;
+  try {
+    async.ApplyLayeredLayoutAndFallback({{1, {-400, 0, -360, 40}}}, {{3, {}}},
+                                        {}, {1});
+  } catch (const std::runtime_error&) {
+    caught = true;
+  }
+  CHECK(caught && !async.NeedsPoll());
+  CHECK(async.view().adjacent_conns(2) == adjacent);
+  CHECK(async.view().QueryBlocks({0, 0, 40, 40}) == std::vector<Id>{1});
+  CHECK(async.view().equipotential_net_ids().at(2) == 9);
+  CHECK(async.view().all_conns().count(2));
+  CHECK(async.view().route(2).points == before.at(2).points);
+  CHECK(async.view().route(1).status == before.at(1).status);
+  solver->fail_id = 0;
+  CHECK(async.AutoRouteConnectors({2}) == std::vector<Id>{2});
+}
+
+void TestGridAndSegmentBoundaries() {
+  SpatialGridIndex grid(1);
+  const Rect large{0, 0, 100, 100};
+  const Rect bad{1, 0, 0, 1};
+  auto check_invalid = [&](const std::vector<Rect>& areas) {
+    bool caught = false;
+    try {
+      (void)grid.QueryUnion(areas);
+    } catch (const std::invalid_argument&) {
+      caught = true;
+    }
+    CHECK(caught);
+  };
+  CHECK(grid.QueryUnion({}).empty());
+  check_invalid({bad});
+  check_invalid({large, bad});
+  grid.Insert(1, large, true);
+  grid.Insert(2, {20, 20, 21, 21});
+  check_invalid({large, bad});
+  check_invalid({bad, large});
+  CHECK((grid.QueryUnion({large, {0, 0, 1, 1}}) == std::vector<Id>{1, 2}));
+  LocalOrthogonalRouter router;
+  AddPair(&router);
+  router.RouteAllParallel(1);
+  const auto points = router.route(1).points;
+  CHECK(!router.MoveRouteSegment(1, points.size() - 1, 30));
+  CHECK(
+      !router.MoveRouteSegment(1, std::numeric_limits<std::size_t>::max(), 30));
+  CHECK(router.route(1).points == points);
+}
+
+void TestStubLengthBounds() {
+  LocalOrthogonalRouter router;
+  router.set_stub_lengths(10000, 0);
+  for (double bad : {-1.0, 10001.0, std::numeric_limits<double>::infinity(),
+                     std::numeric_limits<double>::quiet_NaN()}) {
+    for (bool source : {false, true}) {
+      Config cfg;
+      (source ? cfg.pin_stub : cfg.min_dst_stub) = bad;
+      bool caught = false;
+      try {
+        router.set_stub_lengths(cfg.pin_stub, cfg.min_dst_stub);
+      } catch (const std::invalid_argument&) {
+        caught = true;
+      }
+      CHECK(caught);
+      CHECK(router.config().pin_stub == 10000);
+      CHECK(router.config().min_dst_stub == 0);
+      caught = false;
+      try {
+        LocalOrthogonalRouter invalid(cfg);
+      } catch (const std::invalid_argument&) {
+        caught = true;
+      }
+      CHECK(caught);
+    }
+  }
+}
 
 void TestSpatialGridBasic() {
   SpatialGridIndex g(100);
@@ -620,6 +833,36 @@ void TestSolderJointDetection() {
   CHECK(r.ComputeSolderJoints({2, 4}).empty());
 }
 
+void TestHighFanoutJointsAndTerminalTolerance() {
+  LocalOrthogonalRouter r;
+  r.AddBlock({0, {-40, -20, 0, 20}, {{1, 1, 0.5, kRight}}});
+  std::vector<Id> ids;
+  auto add = [&](Id id, double x, double y) {
+    r.AddBlock({id, {x - 5, y, x + 5, y + 10}, {{1, 0.5, 0, kUp}}});
+    r.AddConnector({id, 0, 1, id, 1});
+    Route route;
+    route.status = Status::kValid;
+    route.points = {{0, 0}, {x, 0}, {x, y}};
+    r.RestoreRoute(id, route);
+    ids.push_back(id);
+  };
+  for (Id id = 1; id <= 128; ++id) add(id, 40.0 * id, 80.0);
+  auto expected = std::vector<Point>{};
+  for (Id id = 1; id < 128; ++id) expected.push_back({40.0 * id, 0});
+  std::reverse(ids.begin(), ids.end());
+  ids.push_back(1);
+  CHECK(r.ComputeSolderJoints(ids) == expected);
+
+  // A terminal at a branch in both epsilon windows suppresses only its own
+  // net. Duplicate terminal y values leave the active window independently.
+  add(129, 40.0005, 0.0005);
+  add(130, 80.0005, 0.0005);
+  std::unordered_map<Id, std::uint64_t> nets{{129, 9000}, {130, 9001}};
+  CHECK(r.ComputeSolderJoints(ids, &nets) == expected);
+  expected.erase(expected.begin(), expected.begin() + 2);
+  CHECK(r.ComputeSolderJoints(ids) == expected);
+}
+
 void TestManualSegmentDragAndPreserve() {
   Config cfg;
   cfg.nudge_distance = 6.0;
@@ -975,6 +1218,65 @@ void TestAsyncViewportPriorityNudge() {
     }
   }
   CHECK(verified_early_nudge);
+}
+
+void TestAsyncBoundedNudgeAndStaleSuffix() {
+  using namespace std::chrono_literals;
+  const Topology top = GenerateTopology(144);
+  auto build = [&] {
+    LocalOrthogonalRouter r;
+    for (const auto& b : top.blocks) r.AddBlock(b);
+    for (const auto& c : top.conns) r.AddConnector(c);
+    return r;
+  };
+  // No viewport: the same full-wave geometry must emerge at every budget.
+  auto drain = [&](std::size_t budget, bool interrupt) {
+    AsyncLocalRouter ar(build());
+    ar.StartAll();
+    const auto deadline = std::chrono::steady_clock::now() + 15s;
+    std::size_t solved = 0;
+    bool interrupted = false;
+    Route manual;
+    constexpr Id kOverride = 0;
+    while (ar.NeedsPoll()) {
+      CHECK(std::chrono::steady_clock::now() < deadline);
+      std::vector<Id> updated{99999};
+      const auto n = ar.Poll(budget, &updated);
+      CHECK(updated.front() == 99999);
+      CHECK(updated.size() <= budget + 1);
+      CHECK(n <= updated.size() - 1);
+      solved += n;
+      if (n == 0 && updated.size() == 1) {
+        std::this_thread::sleep_for(1ms);
+      } else if (interrupt && !interrupted && n == 0) {
+        // Cancel a partly accepted full-wave adjustment queue. This override
+        // races with the unpublished suffix but must remain authoritative.
+        manual = ar.view().route(kOverride);
+        CHECK(manual.status == Status::kValid);
+        manual.user_modified = true;
+        ar.RestoreRoute(kOverride, manual);
+        interrupted = true;
+      }
+    }
+    CHECK(ar.PendingCount() == 0);
+    CHECK(solved == top.conns.size());
+    CHECK(interrupted == interrupt);
+    if (interrupt) {
+      CHECK(ar.view().route(kOverride).user_modified);
+      CHECK(ar.view().route(kOverride).points == manual.points);
+    }
+    std::vector<std::vector<Point>> result;
+    for (const auto& c : top.conns) {
+      const auto& route = ar.view().route(c.id);
+      CHECK(route.status == Status::kValid);
+      CheckRouteStrictOrthoAndNoFoldBack(route);
+      result.push_back(route.points);
+    }
+    return result;
+  };
+  const auto reference = drain(512, false);
+  CHECK(drain(1, false) == reference);
+  (void)drain(3, true);
 }
 
 void TestSharedTrunkSegmentDragNoNeighborPush() {

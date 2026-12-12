@@ -2,9 +2,9 @@
 
 ## 本章你将弄懂什么
 
-经过第 11–13 章对无头内核（L1）、纯渲染引擎（L2）和无头交互状态机（L2）的铺垫，我们终于来到最贴近终端用户的 **工作台视图层（`modules/canvas_widgets/`，60 个文件）** 与 **桌面应用入口（`apps/canvas_app/main.cc`，1 个文件）**。
+第 11、12 章介绍了无头领域内核（L1）与渲染引擎（L2）。本章介绍负责交互的 **工作台视图层（L3，`modules/canvas_widgets/`）** 与 **桌面应用入口（L4，`apps/canvas_app/main.cc`）**。
 
-面对 61 个源文件，硬着头皮按字母序通读会瞬间迷失在细节里。本章把这 61 个文件按工程职责划分为 **6 个高内聚集群**，带你掌握：
+本章将工作台与桌面入口的源码按工程职责划分为 **6 个高内聚集群**，带你掌握：
 1. **桌面应用启动与工作台壳层**：`main.cc` 如何配置 Qt 5.12.11 兼容 HiDPI 与 `WorkbenchProxyStyle`，`MainWindow` 如何组织多标签页、面包屑、左侧双栏（模型浏览器 + 元件库）与右侧 4 页属性检查器，以及 `UiSvgIconEngine` 如何解决 Qt 5.12 DPR 矢量图标裁切问题。
 2. **Strangler-Fig 拆分法下的 `CanvasWidget`**：为什么把一个庞大的画布视图类横向拆成 30+ 个 `.cc` 翻译单元，以及过渡转发头如何平滑承接 L1/L2 能力。
 3. **六层宿主渲染与万级性能保护**：`canvas_render_*.cc` 如何通过 `CallbackRenderPass` 接入 `RenderPipeline`，并用 `rubber_band_backdrop_`、`minimap_cache_` 与空间分桶守住 10k 节点流畅交互。
@@ -34,6 +34,10 @@ flowchart TB
 
 ---
 
+### 工程生命周期验证
+
+用临时工程创建两层子系统，回到根页保存，再通过模型树定位孙页。修改孙页后返回根页，星号应保留；在孙页撤销到保存点，星号应消失。从根页复制子系统到新标签，取消首次保存，原文件不应变化。删除原子树后只能通过撤销恢复，不能通过历史或书签跳转。对应入口是 `MainWindow::ConfirmReplacement`、`CanvasWidget::SaveProjectFile`、`BuildPagePath` 与命令持有的 `DetachedPages`。详见 [ADR-0005](../adr/0005-project-session-and-hierarchy.md)。
+
 ## 二、实战推演：用户在画布上“拖一个块并按 `Ctrl+Z` 撤销”的跨集群协作链
 
 追踪一次最日常的拖拽加撤销，就能把 6 个集群串成一条活的调用链：
@@ -44,7 +48,7 @@ flowchart TB
 
 ---
 
-## 三、全量文件漫游（61 个文件，按 6 大功能集群拆解）
+## 三、文件漫游（按 6 大功能集群拆解）
 
 ### 集群 1：桌面入口、工作台壳层、三侧栏 Dock 与矢量图标引擎（12 文件）
 

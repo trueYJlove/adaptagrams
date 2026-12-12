@@ -76,6 +76,11 @@ struct Conn {
 };
 
 struct Config {
+  static constexpr double kMaxStubLength = 10000.0;
+  static bool IsValidStubLength(double value) {
+    return value >= 0.0 && value <= kMaxStubLength;
+  }
+
   double cell = 256.0;
   double padding = 250.0;
   double buffer = 8.0;

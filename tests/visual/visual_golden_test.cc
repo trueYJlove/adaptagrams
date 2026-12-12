@@ -77,6 +77,33 @@ int main(int argc, char* argv[]) {
           canvas::render::EvaluateTunnelAlpha(87.0, single, 3.0, 10.0) == 255,
           "Tunnel alpha beyond half_gap+fade_len must be 255");
 
+      for (double fade : {0.0, 1e-12, 1e-7, 3.5, 10.0}) {
+        // Reversed line, duplicate, overlapping and clipped gaps.
+        const std::vector<double> centers{54, 50, 0, 54, 101, 70};
+        const auto split = canvas::render::ComputeTunnelCrossings(
+            100.0, 0.0, centers, 3.0, fade);
+        if (fade <= 1e-9) {
+          Require(split.fade_spans.empty() && split.solid_spans.size() == 3,
+                  "Hard cuts must not fade the adjacent solid spans");
+        }
+        for (int i = 0; i < 400; ++i) {
+          const double point = (i + 0.5) / 4;
+          int alpha = 0;
+          for (const auto& span : split.solid_spans) {
+            if (point > span.first && point < span.second) alpha = 255;
+          }
+          for (const auto& span : split.fade_spans) {
+            if (point < span.start || point > span.end) continue;
+            const double t = (point - span.start) / (span.end - span.start);
+            alpha = static_cast<int>(
+                std::lround((1 - t) * span.alpha_start + t * span.alpha_end));
+          }
+          Require(std::abs(alpha - canvas::render::EvaluateTunnelAlpha(
+                                       point, centers, 3.0, fade)) <= 1,
+                  "Tunnel decomposition must agree with point sampling");
+        }
+      }
+
       const std::vector<double> overlap{100.0, 114.0};
       const auto decomp = canvas::render::ComputeTunnelCrossings(
           50.0, 160.0, overlap, 3.0, 10.0);

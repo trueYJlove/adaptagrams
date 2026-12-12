@@ -89,6 +89,7 @@ flowchart TD
   - 标签留白与文本宽容度：`label_top_pad` / `label_bottom_pad` / `label_left_pad` / `label_right_pad`、`min_content_width`。
 - **`EdgeLayoutHint`**：记录连线标签尺寸 `label_width` / `label_height`（供动态走廊定宽预留标签空间），以及供电气引擎使用的 `is_physical`、`physical_domain`、`phase_index`。
 - **`LayoutConfig`**：集中控制所有阈值，例如 `base_col_gap = 60.0`、`max_col_gap = 360.0`、`row_gap = 32.0`、`max_total_nodes_budget = 60000`、`global_net_fanout_threshold = 15`、`max_area_nesting_depth = 3`、`target_component_aspect_ratio = 1.6`、`flow_right_to_left = false`、`enable_quality_gate = false`。
+- **`LayoutPass`**：每次分层排版只建立一个预算账户。每个可移动块和 Area 代理只进入一个子图，跨层虚节点按实际生成量扣除，所有非连通分量与嵌套层共享上限。超出预算直接返回空布局与 `skipped_due_to_budget`，不交付已算出的部分结果。
 - **`LayoutResult`**：除新矩形 `block_rects` 与 `area_rects` 外，还回传被自动翻转模块的 `block_flipped_states` 与镜像后的 `block_updated_pins`，以及直出走廊折线 `layered_routes` 和需要交回 A* 兜底的 `fallback_route_conns`。
 
 ### 3.2 `src/layout_common_internal.h` 与 `src/layered_layout_internal.h`

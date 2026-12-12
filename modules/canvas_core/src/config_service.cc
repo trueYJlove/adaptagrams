@@ -4,6 +4,7 @@
 
 #include "canvas/core/config_service.h"
 
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -435,6 +436,10 @@ QJsonObject InteractionToJson(const InteractionConfig& cfg) {
   root.insert(QStringLiteral("implicit_grid_world_px"),
               cfg.implicit_grid_world_px);
   root.insert(QStringLiteral("snap_hysteresis_px"), cfg.snap_hysteresis_px);
+  root.insert(QStringLiteral("action_bar_expand_delay_ms"),
+              cfg.action_bar_expand_delay_ms);
+  root.insert(QStringLiteral("action_bar_exit_grace_ms"),
+              cfg.action_bar_exit_grace_ms);
   root.insert(QStringLiteral("scroll_wheel_controls_zoom"),
               cfg.scroll_wheel_controls_zoom);
   root.insert(QStringLiteral("wheel_zoom_step"), cfg.wheel_zoom_step);
@@ -572,10 +577,23 @@ bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
              ThemeTokens::kMinimumBlockSizePx);
   ReadDouble(root, "minimum_lead_out_world_px", &cfg.minimum_lead_out_world_px,
              1.0);
-  ReadDouble(root, "preferred_pin_stub_world_px",
-             &cfg.preferred_pin_stub_world_px, 1.0);
-  ReadDouble(root, "minimum_destination_stub_world_px",
-             &cfg.minimum_destination_stub_world_px, 1.0);
+  auto read_number = [&](const char* key, double* value) {
+    const QJsonValue field = root.value(QLatin1String(key));
+    if (!field.isUndefined()) *value = field.toDouble(-1.0);
+  };
+  auto read_delay = [&](const char* key, int* value) {
+    const QJsonValue field = root.value(QLatin1String(key));
+    if (!field.isUndefined()) *value = field.toInt(-1);
+  };
+  read_number("preferred_pin_stub_world_px", &cfg.preferred_pin_stub_world_px);
+  read_number("minimum_destination_stub_world_px",
+              &cfg.minimum_destination_stub_world_px);
+  read_delay("action_bar_expand_delay_ms", &cfg.action_bar_expand_delay_ms);
+  read_delay("action_bar_exit_grace_ms", &cfg.action_bar_exit_grace_ms);
+  if (const char* field = cfg.InvalidRoutingOrTimingField()) {
+    qWarning("Invalid interaction setting: %s", field);
+    return false;
+  }
   ReadDouble(root, "dangling_endpoint_radius_px",
              &cfg.dangling_endpoint_radius_px, 1.0);
   ReadDouble(root, "preconnect_tolerance_px", &cfg.preconnect_tolerance_px,
@@ -896,6 +914,10 @@ void ConfigService::SetTheme(const ThemeConfig& cfg) {
 }
 
 void ConfigService::SetInteraction(const InteractionConfig& cfg) {
+  if (const char* field = cfg.InvalidRoutingOrTimingField()) {
+    qWarning("Invalid interaction setting: %s", field);
+    return;
+  }
   interaction_ = cfg;
   interaction_.minimum_block_size_px =
       std::max(ThemeTokens::kMinimumBlockSizePx, cfg.minimum_block_size_px);

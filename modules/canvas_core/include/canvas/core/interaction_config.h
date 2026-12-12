@@ -9,6 +9,7 @@
 
 #include "canvas/core/theme_config.h"
 #include "localroute/layered_layout.h"
+#include "localroute/local_route_solver.h"
 
 namespace canvas::core {
 
@@ -49,6 +50,22 @@ struct InteractionConfig {
   double snap_hysteresis_px = ThemeTokens::kSnapHysteresisPx;
 
   // Calibration #7: Action Bar hover expand/exit timing.
+  int action_bar_expand_delay_ms = ThemeTokens::kActionBarExpandDelayMs;
+  int action_bar_exit_grace_ms = ThemeTokens::kActionBarExitGraceMs;
+
+  // Shared by JSON loading, programmatic updates and direct canvas binding.
+  const char* InvalidRoutingOrTimingField() const {
+    if (!localroute::Config::IsValidStubLength(preferred_pin_stub_world_px)) {
+      return "preferred_pin_stub_world_px";
+    }
+    if (!localroute::Config::IsValidStubLength(
+            minimum_destination_stub_world_px)) {
+      return "minimum_destination_stub_world_px";
+    }
+    if (action_bar_expand_delay_ms < 0) return "action_bar_expand_delay_ms";
+    if (action_bar_exit_grace_ms < 0) return "action_bar_exit_grace_ms";
+    return nullptr;
+  }
 
   // Calibration #8: mutually exclusive wheel mode & Space navigation.
   bool scroll_wheel_controls_zoom = true;

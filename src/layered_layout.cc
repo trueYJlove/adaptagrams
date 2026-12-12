@@ -159,6 +159,10 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
                                bool emit_route_plans) {
   SubLayoutOutput out;
   const std::size_t n = nodes.size();
+  if (n > budget_limit) {
+    out.skipped_due_to_budget = true;
+    return out;
+  }
   out.node_rects.resize(n);
   if (n == 0) {
     return out;
@@ -255,10 +259,6 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
                            (cfg.grid_snap > 0.0 ? cfg.grid_snap : 0.0);
 
   std::size_t used_budget_nodes = n;
-  if (used_budget_nodes > budget_limit) {
-    out.skipped_due_to_budget = true;
-    return out;
-  }
   double cursor_y = 0.0;
   bool has_placed = false;
   double global_l = 0.0;
@@ -676,6 +676,52 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
   return out;
 }
 
+// One budget for the entire request, not one per component or Area. Each
+// block and Area proxy occurs in exactly one of the bottom-up subgraphs.
+class LayoutPass {
+ public:
+  explicit LayoutPass(const LayoutConfig& cfg)
+      : cfg_(cfg), remaining_(cfg.max_total_nodes_budget) {}
+
+  SubLayoutOutput Run(const std::vector<SubNode>& nodes,
+                      const std::vector<SubEdge>& edges) {
+    SubLayoutOutput out = LayoutSubgraph(nodes, edges, cfg_, remaining_,
+                                         /*emit_route_plans=*/true);
+    if (!out.skipped_due_to_budget) {
+      remaining_ -= nodes.size() + out.dummy_node_count;
+    }
+    return out;
+  }
+
+ private:
+  const LayoutConfig& cfg_;
+  std::size_t remaining_;
+};
+
+void MergeSubgraphStats(const SubLayoutOutput& sub, LayoutResult* result,
+                        std::vector<Id>* flipped, std::vector<Id>* unrouted) {
+  flipped->insert(flipped->end(), sub.flipped_orig_ids.begin(),
+                  sub.flipped_orig_ids.end());
+  unrouted->insert(unrouted->end(), sub.unrouted_conn_ids.begin(),
+                   sub.unrouted_conn_ids.end());
+  result->feedback_edges_reversed += sub.feedback_edges_reversed;
+  result->crossings_before += sub.crossings_before;
+  result->crossings_after += sub.crossings_after;
+  result->dummy_node_count += sub.dummy_node_count;
+  result->global_bus_net_count += sub.global_bus_net_count;
+  result->layer_count = std::max(result->layer_count, sub.layer_count);
+}
+
+LayoutResult BudgetExceeded(std::chrono::steady_clock::time_point start) {
+  // Never expose partial results from an earlier component or Area.
+  LayoutResult skipped;
+  skipped.skipped_due_to_budget = true;
+  skipped.elapsed_ms = std::chrono::duration<double, std::milli>(
+                           std::chrono::steady_clock::now() - start)
+                           .count();
+  return skipped;
+}
+
 std::size_t CountOverlappingBlockPairsSweep(
     const std::vector<std::pair<Id, Rect>>& rects) {
   if (rects.size() < 2) {
@@ -991,6 +1037,9 @@ LayoutResult ComputeLayeredLayout(
     }
   }
 
+  if (movable_ids.size() > cfg.max_total_nodes_budget) {
+    return BudgetExceeded(t_start);
+  }
   if (movable_ids.empty()) {
     result.elapsed_ms = std::chrono::duration<double, std::milli>(
                             std::chrono::steady_clock::now() - t_start)
@@ -1228,8 +1277,7 @@ LayoutResult ComputeLayeredLayout(
 
   constexpr double kAreaTitleHeight = 24.0;
   const double area_pad = std::max(4.0, cfg.area_padding);
-  std::size_t remaining_budget =
-      std::max<std::size_t>(movable_ids.size(), cfg.max_total_nodes_budget);
+  LayoutPass pass(cfg);
 
   std::vector<ComponentRoutePlan> all_route_plans;
   std::vector<Id> flipped_ids;
@@ -1359,31 +1407,11 @@ LayoutResult ComputeLayeredLayout(
                             cc.label_height});
         }
 
-        SubLayoutOutput sub_out = LayoutSubgraph(
-            snodes, sedges, cfg, remaining_budget, /*emit_route_plans=*/true);
+        SubLayoutOutput sub_out = pass.Run(snodes, sedges);
         if (sub_out.skipped_due_to_budget) {
-          result.skipped_due_to_budget = true;
-          result.elapsed_ms = std::chrono::duration<double, std::milli>(
-                                  std::chrono::steady_clock::now() - t_start)
-                                  .count();
-          return result;
+          return BudgetExceeded(t_start);
         }
-        const std::size_t sub_consumed =
-            snodes.size() + sub_out.dummy_node_count;
-        remaining_budget = (remaining_budget > sub_consumed)
-                               ? (remaining_budget - sub_consumed)
-                               : 0;
-        flipped_ids.insert(flipped_ids.end(), sub_out.flipped_orig_ids.begin(),
-                           sub_out.flipped_orig_ids.end());
-        non_layered_conns.insert(non_layered_conns.end(),
-                                 sub_out.unrouted_conn_ids.begin(),
-                                 sub_out.unrouted_conn_ids.end());
-        result.feedback_edges_reversed += sub_out.feedback_edges_reversed;
-        result.crossings_before += sub_out.crossings_before;
-        result.crossings_after += sub_out.crossings_after;
-        result.dummy_node_count += sub_out.dummy_node_count;
-        result.global_bus_net_count += sub_out.global_bus_net_count;
-        result.layer_count = std::max(result.layer_count, sub_out.layer_count);
+        MergeSubgraphStats(sub_out, &result, &flipped_ids, &non_layered_conns);
 
         const double origin_x = area_pad - sub_out.bbox_l;
         const double origin_y = area_pad + kAreaTitleHeight - sub_out.bbox_t;
@@ -1498,26 +1526,11 @@ LayoutResult ComputeLayeredLayout(
                            cc.net_key, cc.label_width, cc.label_height});
     }
 
-    SubLayoutOutput top_out = LayoutSubgraph(
-        top_nodes, top_edges, cfg, remaining_budget, /*emit_route_plans=*/true);
+    SubLayoutOutput top_out = pass.Run(top_nodes, top_edges);
     if (top_out.skipped_due_to_budget) {
-      result.skipped_due_to_budget = true;
-      result.elapsed_ms = std::chrono::duration<double, std::milli>(
-                              std::chrono::steady_clock::now() - t_start)
-                              .count();
-      return result;
+      return BudgetExceeded(t_start);
     }
-    flipped_ids.insert(flipped_ids.end(), top_out.flipped_orig_ids.begin(),
-                       top_out.flipped_orig_ids.end());
-    non_layered_conns.insert(non_layered_conns.end(),
-                             top_out.unrouted_conn_ids.begin(),
-                             top_out.unrouted_conn_ids.end());
-    result.feedback_edges_reversed += top_out.feedback_edges_reversed;
-    result.crossings_before += top_out.crossings_before;
-    result.crossings_after += top_out.crossings_after;
-    result.dummy_node_count += top_out.dummy_node_count;
-    result.global_bus_net_count += top_out.global_bus_net_count;
-    result.layer_count = std::max(result.layer_count, top_out.layer_count);
+    MergeSubgraphStats(top_out, &result, &flipped_ids, &non_layered_conns);
 
     // Propagate final world origins top-down across nested Areas.
     auto emit_area_tree = [&](auto& self, Id aid, Point world_origin) -> void {
@@ -1580,25 +1593,12 @@ LayoutResult ComputeLayeredLayout(
                         cc.dst_pin_y, cc.src_dirs, cc.dst_dirs, cc.net_key,
                         cc.label_width, cc.label_height});
     }
-    SubLayoutOutput sub_out = LayoutSubgraph(
-        snodes, sedges, cfg, remaining_budget, /*emit_route_plans=*/true);
+    SubLayoutOutput sub_out = pass.Run(snodes, sedges);
     if (sub_out.skipped_due_to_budget) {
-      result.skipped_due_to_budget = true;
-      result.elapsed_ms = std::chrono::duration<double, std::milli>(
-                              std::chrono::steady_clock::now() - t_start)
-                              .count();
-      return result;
+      return BudgetExceeded(t_start);
     }
-    flipped_ids = std::move(sub_out.flipped_orig_ids);
-    non_layered_conns.insert(non_layered_conns.end(),
-                             sub_out.unrouted_conn_ids.begin(),
-                             sub_out.unrouted_conn_ids.end());
-    result.feedback_edges_reversed = sub_out.feedback_edges_reversed;
-    result.crossings_before = sub_out.crossings_before;
-    result.crossings_after = sub_out.crossings_after;
-    result.dummy_node_count = sub_out.dummy_node_count;
-    result.global_bus_net_count = sub_out.global_bus_net_count;
-    result.layer_count = sub_out.layer_count;
+    MergeSubgraphStats(sub_out, &result, &flipped_ids, &non_layered_conns);
+
     for (std::size_t i = 0; i < movable_ids.size(); ++i) {
       placed_blocks.emplace_back(movable_ids[i], sub_out.node_rects[i]);
     }

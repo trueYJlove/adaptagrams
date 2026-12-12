@@ -11,10 +11,10 @@ namespace canvas::render {
 namespace {
 
 int SingleCrossingAlpha(double dist, double half_gap, double fade_len) {
-  if (dist <= half_gap + 1e-9) {
+  if (dist <= half_gap) {
     return 0;
   }
-  if (fade_len <= 1e-9 || dist >= half_gap + fade_len - 1e-9) {
+  if (fade_len <= 1e-9 || dist >= half_gap + fade_len) {
     return 255;
   }
   const double t = (dist - half_gap) / fade_len;
@@ -52,85 +52,51 @@ TunnelDecomposition ComputeTunnelCrossings(double seg_start, double seg_end,
   }
 
   const double safe_h = std::max(0.0, half_gap);
-  const double safe_f = std::max(0.0, fade_len);
-  if (crossings.empty() || (safe_h <= 1e-6 && safe_f <= 1e-6)) {
+  // SingleCrossingAlpha treats these lengths as an abrupt cut. Do not
+  // interpolate a zero-alpha gap boundary across the adjacent solid span.
+  const double safe_f = fade_len > 1e-9 ? fade_len : 0.0;
+  if (crossings.empty() || (safe_h == 0.0 && safe_f == 0.0)) {
     out.solid_spans.emplace_back(seg_start, seg_end);
     return out;
   }
-
   std::sort(crossings.begin(), crossings.end());
-  crossings.erase(
-      std::unique(crossings.begin(), crossings.end(),
-                  [](double a, double b) { return std::abs(a - b) <= 1e-6; }),
-      crossings.end());
+  crossings.erase(std::unique(crossings.begin(), crossings.end()),
+                  crossings.end());
 
-  const double total_half = safe_h + safe_f;
-  std::vector<double> active;
-  active.reserve(crossings.size());
-  for (double c : crossings) {
-    if (c + total_half > seg_start + 1e-6 &&
-        c - total_half < seg_end - 1e-6) {
-      active.push_back(c);
-    }
-  }
-  if (active.empty()) {
-    out.solid_spans.emplace_back(seg_start, seg_end);
-    return out;
-  }
-
-  std::vector<double> breaks;
-  breaks.reserve(active.size() * 5 + 2);
-  breaks.push_back(seg_start);
-  breaks.push_back(seg_end);
-
-  auto add_break = [&](double x) {
-    if (x > seg_start + 1e-6 && x < seg_end - 1e-6) {
-      breaks.push_back(x);
+  auto solid = [&](double a, double b) {
+    if (b <= a) return;
+    if (!out.solid_spans.empty() && out.solid_spans.back().second == a) {
+      out.solid_spans.back().second = b;
+    } else {
+      out.solid_spans.emplace_back(a, b);
     }
   };
-  for (std::size_t i = 0; i < active.size(); ++i) {
-    const double c = active[i];
-    add_break(c - total_half);
-    add_break(c - safe_h);
-    add_break(c + safe_h);
-    add_break(c + total_half);
-    if (i + 1 < active.size() &&
-        active[i + 1] - total_half < c + total_half - 1e-6) {
-      add_break(0.5 * (c + active[i + 1]));
-    }
+
+  // Alpha increases monotonically with distance to the nearest crossing.
+  // Split at neighbor midpoints so each cell has only two ramps and one gap.
+  double left = seg_start;
+  for (std::size_t i = 0; i < crossings.size() && left < seg_end; ++i) {
+    const double c = crossings[i];
+    const double right = i + 1 == crossings.size()
+                             ? seg_end
+                             : std::min(seg_end, 0.5 * (c + crossings[i + 1]));
+    if (right <= left) continue;
+    auto ramp = [&](double a, double b) {
+      a = std::max(a, left);
+      b = std::min(b, right);
+      if (b <= a) return;
+      out.fade_spans.push_back(
+          {a, b, SingleCrossingAlpha(std::abs(a - c), safe_h, safe_f),
+           SingleCrossingAlpha(std::abs(b - c), safe_h, safe_f)});
+    };
+    const double gap_start = c - safe_h;
+    const double gap_end = c + safe_h;
+    solid(left, std::min(right, gap_start - safe_f));
+    ramp(gap_start - safe_f, gap_start);
+    ramp(gap_end, gap_end + safe_f);
+    solid(std::max(left, gap_end + safe_f), right);
+    left = right;
   }
-
-  std::sort(breaks.begin(), breaks.end());
-  breaks.erase(
-      std::unique(breaks.begin(), breaks.end(),
-                  [](double a, double b) { return std::abs(a - b) <= 1e-6; }),
-      breaks.end());
-
-  for (std::size_t i = 0; i + 1 < breaks.size(); ++i) {
-    const double a = breaks[i];
-    const double b = breaks[i + 1];
-    if (b - a <= 1e-6) {
-      continue;
-    }
-    const int alpha_a = EvaluateTunnelAlpha(a, active, safe_h, safe_f);
-    const int alpha_b = EvaluateTunnelAlpha(b, active, safe_h, safe_f);
-    const int alpha_mid =
-        EvaluateTunnelAlpha(0.5 * (a + b), active, safe_h, safe_f);
-    if (alpha_a == 0 && alpha_b == 0 && alpha_mid == 0) {
-      continue;
-    }
-    if (alpha_a == 255 && alpha_b == 255) {
-      if (!out.solid_spans.empty() &&
-          std::abs(out.solid_spans.back().second - a) <= 1e-6) {
-        out.solid_spans.back().second = b;
-      } else {
-        out.solid_spans.emplace_back(a, b);
-      }
-      continue;
-    }
-    out.fade_spans.push_back({a, b, alpha_a, alpha_b});
-  }
-
   return out;
 }
 

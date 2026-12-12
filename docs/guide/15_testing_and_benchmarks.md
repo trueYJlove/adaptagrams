@@ -2,9 +2,9 @@
 
 ## 本章你将弄懂什么
 
-读完这一章，你会彻底搞明白这个仓库的测试体系是如何与 L0–L3 分层架构严丝合缝地咬合在一起的：
+本章介绍如何按生产目标的依赖边界选择测试，并用 CTest 查看当前构建实际注册的用例：
 
-- **5 层测试金字塔与 142 个 CTest 用例**：为什么我们把测试拆成纯 C++17 引擎（L0）、无头领域内核（L1）、无 QWidget 像素渲染与交互状态机（L2）、离屏 Qt 商业工作台（L3）以及静态红线门禁（`repo.redlines`）五层？
+- **5 层测试金字塔与 CTest 用例**：为什么我们把测试拆成纯 C++17 引擎（L0）、无头领域内核（L1）、无 QWidget 的像素渲染（L2）、离屏工作台交互（L3）以及跨层工程门禁（`repo.*`）五层？
 - **24 个测试与拓扑生成源码文件的职责**：从 `tests/test_assert.h` / `tests/test_constants.h` 到 `CanvasTestPeer` 的“零测试钩子泄漏”设计。
 - **如何优雅地新增一个测试**：无论你改的是布线算法、排版器、渲染管线还是 UI 交互，都能立刻找到最合适的落脚点。
 - **如何看懂 `bench_large_scale` 与 `tests/run_benchmark.py`**：逐项拆解 `D_cold`、`D_drag`、`A`、`B20`、`B50`、`C`、`async_full` 与 `provincial_grid` 指标，以及如何判断一次改动有没有触发性能回退。
@@ -13,23 +13,23 @@
 
 ## 15.1 为什么是 5 层测试金字塔？
 
-很多 C++/Qt 桌面项目到后期会陷入一个死循环：所有测试都绑在 `QApplication` 和主窗口上，跑一次要半分钟，且只要改了一点 UI 布局就大面积误报。本仓库依托 **L0 → L1 → L2 → L3** 严格单向依赖 DAG（详见第 2 章与第 3 章），构建了与之 1:1 对应的 **5 层测试金字塔**——越往下运行越快、隔离越彻底，越往上越贴近真实桌面交互：
+很多 C++/Qt 桌面项目到后期会陷入一个死循环：所有测试都绑在 `QApplication` 和主窗口上，跑一次要半分钟，且只要改了一点 UI 布局就大面积误报。生产架构从 L0 路由引擎到 L4 桌面入口。**5 层测试金字塔**不是五个生产目标的一一映射：前四层分别验证 L0 至 L3，跨层工程门禁另算一层。L4 的应用启动仍须单独验证。
 
 ```mermaid
 flowchart TB
-    L4["静态门禁层: repo.redlines (scripts/check_repo_redlines.py) - Qt 5.12.11 API / 品牌中性化 / DAG / 零测试钩子"]
+    Gate["跨层工程门禁: repo.* - 源码红线 / 目标图 / 工具回归 / Ninja 编译依赖"]
     L3["L3 工作台离屏回归: test_canvas_ui (普通 + HiDPI) & bench_canvas_smoke - 依赖 canvas_widgets + CanvasTestPeer"]
     L2V["L2 无头像素黄金测试: test_visual_golden - 依赖 canvas_render (QImage 像素级校验, 零 QWidget)"]
     L1["L1 无头领域内核: test_canvas_core - 依赖 canvas_core (纯 Qt5::Core, 零 GUI)"]
-    L0["L0 纯 C++17 引擎: test_unit (136 项分域单测) & bench_large_scale - 仅依赖 local_router (零 Qt, 毫秒级运行)"]
+    L0["L0 纯 C++17 引擎: test_unit (分域单测) & bench_large_scale - 仅依赖 local_router (零 Qt, 毫秒级运行)"]
 
-    L4 --> L3
+    Gate --> L3
     L3 --> L2V
     L2V --> L1
     L1 --> L0
 ```
 
-> 注：在根目录 `CMakeLists.txt` 中，`ctest` 共注册了 **141 个** 测试项：`136` 个 `local.*` + `canvas.core` + `canvas.visual_golden` + `qt.ui_interactions` + `qt.ui_interactions_hidpi` + `repo.redlines`。所有依赖 Qt 图形平台的 L2/L3 测试均在 `CMakeLists.txt` 中自动注入了环境变量 `QT_QPA_PLATFORM=offscreen`，无需真实显示器即可在 CI 或无头终端下稳定运行。
+> 注：在根目录 `CMakeLists.txt` 中，`ctest` 完整配置包括 `local.*` + `canvas.core` + `canvas.visual_golden` + `qt.ui_interactions` + `qt.ui_interactions_hidpi` + `repo.redlines` + `repo.engineering`，另有单配置 Ninja 的 `repo.compiled_layers`。以 `ctest --test-dir <build> -N` 为准。所有依赖 Qt 图形平台的 L2/L3 测试均在 `CMakeLists.txt` 中自动注入了环境变量 `QT_QPA_PLATFORM=offscreen`，无需真实显示器即可在 CI 或无头终端下稳定运行。
 
 ---
 
@@ -44,12 +44,12 @@ flowchart TB
 | 共享拓扑 | `tests/topology_generator.h` | 轻量兼容转发头，仅 `#include "localroute/topology_generator.h"`，保持历史测试与基准代码引用路径不变 |
 | L0 公共底座 | `tests/test_assert.h` | 统一轻量断言宏 `CHECK(x)`，失败时抛出携带行号的 `std::runtime_error` |
 | L0 公共底座 | `tests/test_constants.h` | 集中定义 L0 测试默认常量（`localroute::test_constants`：`kDefaultRightPinId`、`kDefaultLeftPinId`、`kDefaultBlockWidth`、`kDefaultBlockHeight`、`kDefaultPairSecondBlockX`、`kDefaultOrthoTolerance`） |
-| L0 公共底座 | `tests/local_router_test_helpers.h` | 汇总引入断言与常量头，提供通用几何/排版校验工具（`MakeBlock()`、`AddPair()`、`SegmentsProperlyCross()`、`CheckRouteStrictOrthoAndNoFoldBack()`、`VerifyNoBlockOverlap()`、`VerifyDisjointRoutesAndFallback()`、`VerifyElectricalRouteGeometry()`）以及全部 136 个 `Test*()` 前置声明 |
+| L0 公共底座 | `tests/local_router_test_helpers.h` | 汇总引入断言与常量头，提供通用几何/排版校验工具（`MakeBlock()`、`AddPair()`、`SegmentsProperlyCross()`、`CheckRouteStrictOrthoAndNoFoldBack()`、`VerifyNoBlockOverlap()`、`VerifyDisjointRoutesAndFallback()`、`VerifyElectricalRouteGeometry()`）以及各域 `Test*()` 前置声明 |
 | L0 调度入口 | `tests/local_router_test.cc` | `test_unit` 的 `main()` 入口，维护 `kCases[]` 名称→函数指针映射表，支持无参跑全量或传单个测试名精准运行 |
-| L0 路由域 | `tests/local_router_routing_test.cc` | 60 项核心测试：空间网格、脏集增量重算、窄缝避障、通道分轨、焊点、手调线段、`AutoRouteConnectors`、`AsyncLocalRouter` 并发/异常恢复与防死锁压测 |
-| L0 分层排版域 | `tests/local_router_layered_test.cc` | 26 项 V3 分层自动排版测试：反馈翻转、Network Simplex、Brandes-Kopf、N/S 端口、嵌套 Area、10k 走廊速度与零 `Clone()` 异步批量提交 |
-| L0 电气混合域 | `tests/local_router_electrical_test.cc` | 35 项电气/混合域测试：等势网并查集、HVW-RSMT、Track A 梯形/Track B 收缩展开与 5k Pivot Stress、8 态朝向、RTL 闭环/开环贴靠与三相保序线束 |
-| L0 母线 SLD 域 | `tests/local_router_busbar_test.cc` | 14 项 Track C 电网单线图测试：IEEE 9-Bus、32 间隔 3/2 接线、双母线+母联、3k/5k 省网 Mode 3 性能与 Dig-CoLa 通用拓扑 |
+| L0 路由域 | `tests/local_router_routing_test.cc` | 核心测试：空间网格、脏集增量重算、窄缝避障、通道分轨、焊点、手调线段、`AutoRouteConnectors`、`AsyncLocalRouter` 并发/异常恢复与防死锁压测 |
+| L0 分层排版域 | `tests/local_router_layered_test.cc` | V3 分层自动排版测试：反馈翻转、Network Simplex、Brandes-Kopf、N/S 端口、嵌套 Area、10k 走廊速度与零 `Clone()` 异步批量提交 |
+| L0 电气混合域 | `tests/local_router_electrical_test.cc` | 电气/混合域测试：等势网并查集、HVW-RSMT、Track A 梯形/Track B 收缩展开与 5k Pivot Stress、8 态朝向、RTL 闭环/开环贴靠与三相保序线束 |
+| L0 母线 SLD 域 | `tests/local_router_busbar_test.cc` | Track C 电网单线图测试：IEEE 9-Bus、32 间隔 3/2 接线、双母线+母联、3k/5k 省网 Mode 3 性能与 Dig-CoLa 通用拓扑 |
 | L0 性能基准 | `tests/bench_large_scale.cc` | `bench_large_scale` 可执行程序：测量 1k–10k 路由基准（`D_cold`、`D_drag`、`A`、`B20`、`B50`、`C`、`async`）与 `provincial_grid` 3k/5k 省网排版基准 |
 | L1 领域单测 | `tests/core/canvas_core_test.cc` | `test_canvas_core`：无 GUI 验证 `ClampBlockDimensions()`、`ConfigService` 热重载、`BlockRegistry`、`CanvasModel`、`SpatialSceneIndex`、`ShortcutRegistry`、`DefaultSymbolEvaluator` 与 `ModelSerializer` |
 | L2 像素黄金 | `tests/visual/visual_golden_test.cc` | `test_visual_golden`：纯 `Qt5::Gui` 离屏像素与数学单测（Tunnel 透明断口数学、缩放边框/线宽淡化、箭头蓝晕、单源像素对齐外框、矢量符号与 `ViewportCamera` 变换） |
@@ -72,10 +72,10 @@ flowchart TB
 
 1. **为什么拆成 4 个 `.cc` 文件？**
    早期所有 100+ 项单测都塞在一个单文件里，改一行布线逻辑就要重新编译几千行排版测试。后来拆分为 4 个领域套件：
-   - `tests/local_router_routing_test.cc`（60 项）
-   - `tests/local_router_layered_test.cc`（26 项）
-   - `tests/local_router_electrical_test.cc`（32 项）
-   - `tests/local_router_busbar_test.cc`（14 项）
+   - `tests/local_router_routing_test.cc`
+   - `tests/local_router_layered_test.cc`
+   - `tests/local_router_electrical_test.cc`
+   - `tests/local_router_busbar_test.cc`
    总入口 `tests/local_router_test.cc` 通过 `kCases[]` 统一分发，而 `CMakeLists.txt` 用 `foreach(t ...)` 将每一项都注册为独立的 `local.<TestName>` CTest 用例。这样你可以用 `ctest -R local.ChannelNudging` 只跑自己关心的模块，也可以直接执行 `./test_unit ChannelNudgingParallelBundle` 秒级定位。
 
 2. **共享几何校验器（`tests/local_router_test_helpers.h`）**
@@ -167,7 +167,8 @@ flowchart LR
 | `B20` | 框选 20 个相邻模块整体拖拽 200 帧（内部线应走 `kReuse` 整线平移） | `p50_ms` / `p99_ms`、`reused` 占比 | P50 ~3.00 ms / P99 ~5.05 ms |
 | `B50` | 框选 50 个相邻模块整体拖拽 200 帧 | `p50_ms` / `p99_ms` | P50 ~11.28 ms / P99 ~27.22 ms |
 | `C` | 选取度数最高的模块，穿插密集连线区拖拽 200 帧（若传 `out_dir` 且 `N=10000` 自动导出 `drag_before.svg` / `drag_after_lazy_astar.svg`） | `p50_ms` / `p99_ms`、`unexpected_frames` | P50 ~1.96 ms / P99 ~3.45 ms |
-| `async` | `RunAsyncBench()`：`first_interactive_proxy`、`async_full`、`owner_A_proxy` / `owner_B20_proxy`、`settled_A` / `settled_B20` | UI 主线程每帧 `Move()+Poll()` 延迟 | 主线程 P99 **< 0.14 ms**，首次可交互 ~31.5 ms |
+| `async` | `RunAsyncBench()`：`first_interactive_proxy`、`async_full`、`owner_A_proxy` / `owner_B20_proxy`、`settled_A` / `settled_B20` | 拖动代理只计 `Move()+Poll()`，另报冷启动与松手后收敛 | 不包含画布缓存和绘制 |
+| `async` 的回收分布 | `cold_poll`、`settle_poll_A` / `settle_poll_B20` | 单次 `Poll(128)` 的 P99 和最大耗时，含空轮但不含休眠 | 新求解和分轨差量合计不得超出每次 128 条；无等待轮次时无耗时样本 |
 | `provincial_grid` | `RunProvincialGridBench()`：3k / 5k 节点双母线多级省网 `ComputeElectricalLayout()` | `elapsed_ms`、`overlaps`、`routed_ratio` | 3k ~60.7 ms / 5k **~116.5 ms**（Release 硬门禁 `< 400 ms`） |
 
 特别留意两个“一票否决”字段：
@@ -175,6 +176,8 @@ flowchart LR
 - **分项耗时与失败归因（`profile4` 模式）**：开启 `cfg.profile = true` 后，输出还会拆出 `query_ms`、`setup_ms`、`graph_ms`、`search_ms`、`validation_ms`、`other_ms` 以及 5 类 `Outcome` 计数（`coincident`、`buried`、`invalid_candidate`、`collision`、`budget`），并在 `out_dir` 生成逐线 CSV（`profile4-<N>-lines.csv`），方便你用脚本定位到底是哪几条极端长线拖慢了 P99。
 
 ### 15.5.2 用 `tests/run_benchmark.py` 跑完整矩阵
+
+矩阵执行完毕后，只要任一子进程启动失败、超时、返回非零、缺少场景或输出无效列，脚本就返回非零；其余组合仍继续执行，已有报告、标准输出和错误日志保留。退出成功只表明矩阵按格式执行完整，不代表耗时满足某一具体机器的性能要求。
 
 当你需要对核心路由改动做全量性能回归对比时，使用 `tests/run_benchmark.py`：
 
@@ -201,7 +204,7 @@ python3 tests/run_benchmark.py \
 
 ## 本章小结
 
-1. 仓库的测试体系与 L0–L3 分层架构严格对齐，由 `test_unit`（136 项）、`test_canvas_core`、`test_visual_golden`、`test_canvas_ui`（普通 + HiDPI）及 `repo.redlines` 构成 141 项 CTest 防线。
+1. 仓库的自动化测试由 `test_unit`、`test_canvas_core`、`test_visual_golden`、`test_canvas_ui`（普通 + HiDPI）及 `repo.*` 构成 CTest 防线。
 2. L3 UI 测试使用友元类 `CanvasTestPeer` 隔离生产头文件，配合 `check_repo_redlines.py` 实现“零测试钩子泄漏”。
 3. `bench_large_scale` 不仅测耗时（`D_cold`/`A`/`B20`/`B50`/`C`/`provincial_grid`），更通过 `unexpected_frames` 强守“零无关线扰动”契约；结合 `tests/run_benchmark.py` 与 `bench_canvas_smoke` 可完成从纯算法到桌面渲染的闭环性能回归。
 
@@ -212,7 +215,7 @@ python3 tests/run_benchmark.py \
 在你的构建目录（例如 `build-release`）中依次执行以下命令，亲手走一遍完整验证闭环：
 
 ```bash
-# 1. 运行全量 142 项 CTest（含静态红线门禁与 HiDPI 离屏回归）
+# 1. 运行全量 CTest（含静态红线门禁与 HiDPI 离屏回归）
 ctest --test-dir out-Release --output-on-failure
 
 # 2. 单独运行一条 L0 单测，体验毫秒级反馈

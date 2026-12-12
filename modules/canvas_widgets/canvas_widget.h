@@ -203,12 +203,14 @@ class CanvasWidget : public QWidget {
   localroute::Id current_page_id() const { return current_page_id_; }
   bool SaveProjectFile(const QString& path, std::string* error = nullptr);
   bool LoadProjectFile(const QString& path, std::string* error = nullptr);
-  bool is_project_dirty() const {
-    return undo_stack_ && !undo_stack_->isClean();
-  }
+  bool is_project_dirty() const;
+  const QString& project_path() const { return project_path_; }
+  void FinishPendingEdits();
+  bool CopySubsystemTo(localroute::Id id, CanvasWidget* target,
+                       QString* name) const;
   std::unique_ptr<localroute::LocalOrthogonalRouter> CloneSubsystemPage(
       localroute::Id block_id, CanvasModel* out_model, QString* out_name) const;
-  void InstallExternalPage(localroute::LocalOrthogonalRouter router,
+  bool InstallExternalPage(localroute::LocalOrthogonalRouter router,
                            CanvasModel model, const QString& page_name);
 
   // State accessors
@@ -327,7 +329,7 @@ class CanvasWidget : public QWidget {
   bool HealSignalPair(localroute::Id healing_id);
 
   // Command application hook (called by CanvasEditCommand)
-  void ApplyEditPayload(const EditPayload& payload, bool is_redo);
+  void ApplyEditPayload(EditPayload& payload, bool is_redo);
 
   unsigned block_count() const { return current_block_count_; }
   unsigned conn_count() const { return current_conn_count_; }
@@ -391,6 +393,7 @@ class CanvasWidget : public QWidget {
   void AnnotationLinkClicked(const QString& url);
 
  protected:
+  virtual std::unique_ptr<QSettings> OpenViewmarkSettings() const;
   bool event(QEvent* event) override;
   void paintEvent(QPaintEvent* event) override;
   void wheelEvent(QWheelEvent* event) override;
@@ -442,6 +445,22 @@ class CanvasWidget : public QWidget {
   //  canvas_editing.cc, canvas_config_and_modes.cc)
   const localroute::LocalOrthogonalRouter& ActiveView() const;
   void ResetCanvasStateForLoad();
+  void MarkProjectModified();
+  void ClearUndoPreservingChanges();
+  bool BuildPagePath(localroute::Id page,
+                     std::vector<localroute::Id>* path) const;
+  bool NavigateHistoryTo(int index);
+  void DetachPages(EditPayload& cmd);
+  void RestorePages(EditPayload& cmd);
+  void ReparentPages(const std::vector<localroute::Id>& ids,
+                     localroute::Id parent);
+  void PruneNavigationHistory();
+  std::vector<Viewmark> PersonalViewmarks() const;
+  void StorePersonalViewmarks(const std::vector<Viewmark>& marks);
+  void UpdateViewmark(Viewmark* mark);
+  enum class ViewmarkAction { kRename, kRefresh, kDelete };
+  void EditViewmark(const QString& id, bool is_model, ViewmarkAction action,
+                    const QString& new_name = QString());
   void ClearTransientInteractionState();
   QUndoStack* EnsurePageUndoStack(localroute::Id page_id);
   void DeleteSelectionInternal(bool generate_dangling_and_healing,
@@ -541,7 +560,6 @@ class CanvasWidget : public QWidget {
   bool IsPointInResizeHandleZone(const QPointF& screen_pos,
                                  localroute::Id block_id) const;
   bool GuardCanvasLocked();
-  bool HitTestMultiSelectBorder(const QPointF& screen_pos) const;
   bool HitTestDanglingEndpoint(const QPointF& screen_pos,
                                localroute::Id* out_dangling_id) const;
   bool HitTestDanglingSignal(const QPointF& screen_pos,
@@ -711,6 +729,7 @@ class CanvasWidget : public QWidget {
   void BeginQuickInsert(const QPointF& screen_position,
                         localroute::Id dangling_id = 0, int initial_tab = 0,
                         bool prefer_annotation_first = false);
+  void ReleaseInlineEditors();
   void CommitInlineEdit();
   void CancelInlineEdit();
   void ApplyTextEdit(const EditPayload& command, bool use_new_text);
@@ -779,6 +798,8 @@ class CanvasWidget : public QWidget {
   std::unordered_map<localroute::Id, std::unique_ptr<QUndoStack>>
       page_undo_stacks_;
   QUndoStack* undo_stack_ = nullptr;
+  QString project_path_;
+  bool project_modified_ = false;  // Persisted edits outside an undo stack.
 
   std::vector<CachedRoute> route_cache_;
   std::unordered_map<localroute::Id, std::size_t> route_cache_index_;

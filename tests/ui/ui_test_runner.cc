@@ -6,11 +6,14 @@
 
 int main(int argc, char* argv[]) {
   bool hidpi_enabled = false;
+  bool sessions_only = false;
   QString out_path;
   QString capture_dir;
   for (int i = 1; i < argc; ++i) {
     const QString arg = QString::fromLocal8Bit(argv[i]);
-    if (arg == QLatin1String("--hidpi=on")) {
+    if (arg == QLatin1String("--project-sessions-only")) {
+      sessions_only = true;
+    } else if (arg == QLatin1String("--hidpi=on")) {
       hidpi_enabled = true;
     } else if (arg == QLatin1String("--hidpi=off")) {
       hidpi_enabled = false;
@@ -39,12 +42,7 @@ int main(int argc, char* argv[]) {
     QDir().mkpath(capture_dir);
   }
 
-  MainWindow win(0);
-  win.show();
-  QApplication::processEvents();
-
   try {
-    CanvasWidget* canvas = win.canvas_widget();
     BlockTemplate basic;
     basic.name = QStringLiteral("Basic");
     basic.block_name = basic.name;
@@ -53,6 +51,16 @@ int main(int argc, char* argv[]) {
     basic.left_pins = 1;
     basic.right_pins = 1;
 
+    // Temporary dialogs must not take focus from the keyboard fixture.
+    ui_tests::RunUiTestsProjectSessions(basic);
+    if (sessions_only) {
+      std::cout << "PROJECT_SESSIONS_PASS" << std::endl;
+      return 0;
+    }
+    MainWindow win(0);
+    win.show();
+    QApplication::processEvents();
+    CanvasWidget* canvas = win.canvas_widget();
     const ui_tests::UiTestContext ctx{win, canvas, basic, capture_dir};
     ui_tests::RunUiTestsInteractions(ctx);
     ui_tests::RunUiTestsLayoutAndPower(ctx);

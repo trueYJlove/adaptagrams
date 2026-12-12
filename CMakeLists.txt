@@ -158,10 +158,26 @@ if(LOCALROUTE_BUILD_TESTS)
         endforeach()
     endif()
 
-    find_package(Python3 COMPONENTS Interpreter QUIET)
-    if(Python3_EXECUTABLE)
-        add_test(NAME repo.redlines
-                 COMMAND ${Python3_EXECUTABLE}
-                         ${PROJECT_SOURCE_DIR}/scripts/check_repo_redlines.py)
+    # Never silently drop the repository gates on a machine without Python.
+    find_package(Python3 3.8 COMPONENTS Interpreter REQUIRED)
+    set(_graph "")
+    foreach(_target IN ITEMS local_router canvas_core canvas_render canvas_widgets canvas_app)
+        if(TARGET ${_target})
+            string(APPEND _graph
+                "${_target}|$<TARGET_PROPERTY:${_target},LINK_LIBRARIES>;"
+                "$<TARGET_PROPERTY:${_target},INTERFACE_LINK_LIBRARIES>|"
+                "$<TARGET_PROPERTY:${_target},SOURCES>\n")
+        endif()
+    endforeach()
+    set(_graph_file "${CMAKE_CURRENT_BINARY_DIR}/layer-targets-$<CONFIG>.txt")
+    file(GENERATE OUTPUT "${_graph_file}" CONTENT "${_graph}")
+    set(_gate "${PROJECT_SOURCE_DIR}/scripts/check_repo_redlines.py")
+    add_test(NAME repo.redlines COMMAND "${Python3_EXECUTABLE}" "${_gate}"
+             --target-graph "${_graph_file}")
+    if(CMAKE_GENERATOR STREQUAL "Ninja")
+        add_test(NAME repo.compiled_layers COMMAND "${Python3_EXECUTABLE}" "${_gate}"
+                 --target-graph "${_graph_file}" --ninja "${CMAKE_MAKE_PROGRAM}")
     endif()
+    add_test(NAME repo.engineering COMMAND "${Python3_EXECUTABLE}"
+             "${PROJECT_SOURCE_DIR}/tests/test_engineering.py")
 endif()

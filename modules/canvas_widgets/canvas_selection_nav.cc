@@ -6,11 +6,65 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
+#include <unordered_set>
 #include <utility>
 
 #include "canvas_widget.h"
 
 using namespace canvas_geometry;
+
+namespace {
+using PageId = localroute::Id;
+using Parents = std::unordered_map<PageId, PageId>;
+
+bool IsPageBlock(const CanvasBlockState* block) {
+  return block && (block->shape == BlockShape::kSubsystem ||
+                   block->shape == BlockShape::kModelReference);
+}
+
+// A subsystem block with no snapshot is an unopened empty leaf. Every
+// materialized non-root page must have exactly one owner reachable from 0.
+bool ValidateTree(const canvas::core::SerializedProject& project,
+                  Parents* parents, std::string* error) {
+  const auto fail = [error](const char* why) {
+    if (error) *error = why;
+    return false;
+  };
+  std::unordered_set<PageId> pages;
+  for (const auto& page : project.pages) pages.insert(page.page_id);
+  if (!pages.count(0) || !pages.count(project.active_page_id)) {
+    return fail("missing root or active page");
+  }
+  std::unordered_map<PageId, std::vector<PageId>> children;
+  for (const auto& page : project.pages) {
+    for (const auto& block : page.blocks) {
+      if (!IsPageBlock(page.model.FindBlock(block.id))) continue;
+      if (!block.id || !parents->emplace(block.id, page.page_id).second) {
+        return fail("ambiguous subsystem page owner");
+      }
+      if (pages.count(block.id)) children[page.page_id].push_back(block.id);
+    }
+  }
+  std::vector<PageId> reachable{0};
+  for (std::size_t i = 0; i < reachable.size(); ++i) {
+    const auto& next = children[reachable[i]];
+    for (const auto id : next) reachable.push_back(id);
+  }
+  if (reachable.size() != pages.size()) {
+    return fail("orphan or cyclic subsystem page");
+  }
+  PageId cursor = 0;
+  for (const auto id : project.navigation_stack) {
+    const auto it = parents->find(id);
+    if (!pages.count(id) || it == parents->end() || it->second != cursor) {
+      return fail("invalid subsystem navigation chain");
+    }
+    cursor = id;
+  }
+  return cursor == project.active_page_id || fail("active page/path mismatch");
+}
+}  // namespace
 
 void CanvasWidget::FocusNextBlock(Qt::Key direction) {
   const auto& blocks = ActiveView().all_blocks();
@@ -217,14 +271,17 @@ std::vector<HierarchyTreeNode> CanvasWidget::BuildHierarchyTreeNodes() const {
   }
 
   std::unordered_set<localroute::Id> visited_pages;
-  std::function<void(localroute::Id)> walk_page = [&](localroute::Id page_id) {
-    if (!visited_pages.insert(page_id).second) return;
+  std::vector<PageId> pending{0};
+  while (!pending.empty()) {
+    const PageId page_id = pending.back();
+    pending.pop_back();
+    if (!visited_pages.insert(page_id).second) continue;
     const auto* model_ptr = &canvas_model_;
     const auto* router_ptr = &ActiveView();
     if (page_id != current_page_id_) {
       const auto it = saved_pages_.find(page_id);
       if (it == saved_pages_.end() || !it->second || !it->second->router) {
-        return;
+        continue;
       }
       model_ptr = &it->second->model;
       router_ptr = it->second->router.get();
@@ -246,60 +303,67 @@ std::vector<HierarchyTreeNode> CanvasWidget::BuildHierarchyTreeNodes() const {
               [](const auto& a, const auto& b) { return a.first < b.first; });
     for (const auto& ch : children) {
       out.push_back({ch.first, page_id, ch.first, ch.second, false});
-      if (ch.first == current_page_id_ || saved_pages_.count(ch.first)) {
-        walk_page(ch.first);
+    }
+    for (auto it = children.rbegin(); it != children.rend(); ++it) {
+      if (it->first == current_page_id_ || saved_pages_.count(it->first)) {
+        pending.push_back(it->first);
       }
     }
-  };
-  walk_page(0);
+  }
   return out;
 }
 
-bool CanvasWidget::NavigateToHierarchyTarget(localroute::Id block_id,
-                                             localroute::Id parent_page_id) {
-  if (block_id == 0 && parent_page_id == 0) {
-    NavigateToPageIndex(0);
-    return true;
-  }
-  if (parent_page_id == current_page_id_ &&
-      ActiveView().all_blocks().count(block_id)) {
-    return EnterSubsystem(block_id);
-  }
-  if (block_id == current_page_id_) {
-    return true;
-  }
-  if (saved_pages_.count(parent_page_id)) {
-    SaveCurrentPage();
-    std::vector<localroute::Id> new_stack;
-    localroute::Id cursor = parent_page_id;
-    while (cursor != 0 && saved_pages_.count(cursor)) {
-      new_stack.push_back(cursor);
-      cursor = saved_pages_[cursor]->parent_subsystem_id;
+bool CanvasWidget::BuildPagePath(PageId page, std::vector<PageId>* path) const {
+  path->clear();
+  std::unordered_set<PageId> seen;
+  while (page != 0) {
+    const auto it = saved_pages_.find(page);
+    if (it == saved_pages_.end() || !it->second ||
+        path->size() >= saved_pages_.size() || !seen.insert(page).second) {
+      return false;
     }
-    std::reverse(new_stack.begin(), new_stack.end());
-    navigation_stack_ = std::move(new_stack);
-    current_page_id_ = parent_page_id;
-    ActivatePage(*saved_pages_[parent_page_id]);
-    emit BreadcrumbChanged(BuildBreadcrumb());
-    if (ActiveView().all_blocks().count(block_id)) {
-      return EnterSubsystem(block_id);
-    }
-    return true;
+    path->push_back(page);
+    page = it->second->parent_subsystem_id;
   }
-  return false;
+  std::reverse(path->begin(), path->end());
+  return true;
+}
+
+bool CanvasWidget::NavigateToHierarchyTarget(PageId block_id, PageId parent) {
+  if (!block_id)
+    return !parent && (!current_page_id_ || NavigateToPageIndex(0));
+  if (parent == current_page_id_) return EnterSubsystem(block_id);
+  std::vector<PageId> path;
+  const auto owner = saved_pages_.find(parent);
+  if (owner == saved_pages_.end() || !owner->second ||
+      !BuildPagePath(parent, &path))
+    return false;
+  const auto* block = owner->second->model.FindBlock(block_id);
+  if (!IsPageBlock(block) ||
+      !owner->second->router->all_blocks().count(block_id) || block->has_mask)
+    return false;
+  if (block_id == current_page_id_) return true;
+  SaveCurrentPage();
+  navigation_stack_ = std::move(path);
+  current_page_id_ = parent;
+  ActivatePage(*saved_pages_.at(parent));
+  return EnterSubsystem(block_id);
 }
 
 bool CanvasWidget::SaveProjectFile(const QString& path, std::string* error) {
+  FinishPendingEdits();
   SaveCurrentPage();
   canvas::core::SerializedProject project;
   project.active_page_id = current_page_id_;
   project.navigation_stack = navigation_stack_;
   project.model_viewmarks = viewmarks_;
+  project.sample_time_filter = sample_time_filter_;
 
-  std::vector<localroute::Id> ids;
-  ids.reserve(saved_pages_.size());
-  for (const auto& kv : saved_pages_) {
-    ids.push_back(kv.first);
+  std::vector<PageId> ids{0};
+  for (const auto& node : BuildHierarchyTreeNodes()) {
+    if (node.block_id && saved_pages_.count(node.block_id)) {
+      ids.push_back(node.block_id);
+    }
   }
   std::sort(ids.begin(), ids.end());
   for (localroute::Id pid : ids) {
@@ -327,13 +391,93 @@ bool CanvasWidget::SaveProjectFile(const QString& path, std::string* error) {
     }
     project.pages.push_back(std::move(sp));
   }
+  Parents parents;
+  if (!ValidateTree(project, &parents, error)) return false;
   const bool ok = canvas::core::ModelSerializer::SaveToFile(path, project, error);
-  if (ok && undo_stack_) {
-    undo_stack_->setClean();
+  if (ok) {
+    project_path_ = path;
+    project_modified_ = false;
+    for (auto& entry : page_undo_stacks_) entry.second->setClean();
     emit StatusChanged();
   }
   return ok;
 }
+
+namespace {
+
+bool HasEndpoint(const localroute::LocalOrthogonalRouter& router,
+                 localroute::Id block_id, localroute::Id pin_id) {
+  const auto it = router.all_blocks().find(block_id);
+  if (it == router.all_blocks().end()) return false;
+  const auto& pins = it->second.pins;
+  return std::any_of(pins.begin(), pins.end(),
+                     [pin_id](const auto& pin) { return pin.id == pin_id; });
+}
+
+// Automatic points are only a cache. Validate their geometry against the
+// imported blocks with the same checks used for layout candidates. Manual
+// vertices, including intentional diagonals, must not be simplified.
+bool RestoreProjectGeometry(const canvas::core::SerializedPage& page,
+                            localroute::LocalOrthogonalRouter* router,
+                            std::string* error) {
+  const auto fail = [&](const std::string& detail) {
+    if (error) *error = "page " + std::to_string(page.page_id) + ": " + detail;
+    return false;
+  };
+  std::string object;
+  try {
+    for (const auto& b : page.blocks) {
+      object = "block " + std::to_string(b.id) + " rect/pins";
+      router->AddBlock(b);
+    }
+    for (const auto& c : page.conns) {
+      object = "connector " + std::to_string(c.id);
+      if (!HasEndpoint(*router, c.src, c.sp))
+        return fail(object + " invalid src/sp");
+      if (!HasEndpoint(*router, c.dst, c.dp))
+        return fail(object + " invalid dst/dp");
+      router->AddConnector(c);
+    }
+
+    std::unordered_set<localroute::Id> seen;
+    std::vector<std::pair<localroute::Id, std::vector<localroute::Point>>>
+        automatic;
+    for (const auto& [id, route] : page.routes) {
+      object = "route " + std::to_string(id);
+      if (!router->all_conns().count(id) || !seen.insert(id).second) {
+        return fail(object + " duplicate or missing connector");
+      }
+      if (route.status != localroute::Status::kValid ||
+          route.points.size() < 2) {
+        continue;
+      }
+      if (!route.user_modified) {
+        automatic.emplace_back(id, route.points);
+        continue;
+      }
+      const auto* signal = page.model.FindSignal(id);
+      const bool diagonal =
+          std::adjacent_find(route.points.begin(), route.points.end(),
+                             [](const auto& a, const auto& b) {
+                               return std::abs(a.x - b.x) > 1e-6 &&
+                                      std::abs(a.y - b.y) > 1e-6;
+                             }) != route.points.end();
+      if (diagonal && !(signal && signal->is_diagonal_manual)) continue;
+      router->RestoreRoute(id, route);  // Stale endpoints become pending.
+    }
+    object = "automatic route geometry";
+    // Rejected candidates stay absent; ActivatePage repairs only those,
+    // missing routes and stale manual endpoints in both routing modes.
+    router->ApplyLayeredRoutesBatch(automatic, localroute::RouteMethod::kReuse);
+  } catch (const std::logic_error& e) {
+    return fail(object + ": " + e.what());
+  } catch (const std::overflow_error& e) {
+    return fail(object + ": " + e.what());
+  }
+  return true;
+}
+
+}  // namespace
 
 bool CanvasWidget::LoadProjectFile(const QString& path, std::string* error) {
   canvas::core::SerializedProject project;
@@ -345,9 +489,12 @@ bool CanvasWidget::LoadProjectFile(const QString& path, std::string* error) {
     return false;
   }
 
+  Parents parents;
+  if (!ValidateTree(project, &parents, error)) return false;
   localroute::Id max_bid = 1;
   localroute::Id max_cid = 1;
   localroute::Id max_aid = 1;
+  localroute::Id max_hid = 1;
   std::unordered_map<localroute::Id, std::unique_ptr<PageSnapshot>> loaded;
   for (const auto& sp : project.pages) {
     auto snap = std::make_unique<PageSnapshot>();
@@ -358,36 +505,59 @@ bool CanvasWidget::LoadProjectFile(const QString& path, std::string* error) {
     snap->zoom = sp.zoom;
     snap->pan_offset = QPointF(sp.pan_x, sp.pan_y);
     snap->name = sp.name;
-    for (const auto& b : sp.blocks) {
-      snap->router->AddBlock(b);
-      max_bid = std::max(max_bid, b.id + 1);
+    snap->parent_subsystem_id = sp.page_id ? parents.at(sp.page_id) : 0;
+    if (!RestoreProjectGeometry(sp, snap->router.get(), error)) return false;
+    canvas::core::PageIdCounters next;
+    if (!snap->model.RecoverPageIds(*snap->router, &next, error)) {
+      if (error) *error = "page " + std::to_string(sp.page_id) + ": " + *error;
+      return false;
     }
-    for (const auto& c : sp.conns) {
-      snap->router->AddConnector(c);
-      max_cid = std::max(max_cid, c.id + 1);
-    }
-    for (const auto& rkv : sp.routes) {
-      snap->router->RestoreRoute(rkv.first, rkv.second);
-    }
-    for (const auto& a : sp.model.annotations()) {
-      max_aid = std::max(max_aid, a.id + 1);
-    }
+    max_bid = std::max(max_bid, next.block);
+    max_cid = std::max(max_cid, next.connection);
+    max_aid = std::max(max_aid, next.annotation);
+    max_hid = std::max(max_hid, next.healing);
     snap->next_block_id = max_bid;
     snap->next_conn_id = max_cid;
     snap->next_annotation_id = max_aid;
     loaded[sp.page_id] = std::move(snap);
   }
 
+  // A deleted subsystem can still be named by a dimmed model viewmark.
+  // Its ID must not be assigned to an unrelated block after reopening.
+  const auto reserve_page = [&](localroute::Id id) {
+    if (id >= std::numeric_limits<localroute::Id>::max() - 1) {
+      if (error) *error = "viewmark page id exhausted";
+      return false;
+    }
+    max_bid = std::max(max_bid, id + 1);
+    return true;
+  };
+  for (const auto& mark : project.model_viewmarks) {
+    if (!reserve_page(mark.page_id)) return false;
+    for (const auto ancestor : mark.navigation_stack) {
+      if (!reserve_page(ancestor)) return false;
+    }
+  }
+
   saved_pages_ = std::move(loaded);
+  undo_stack_ = nullptr;
   page_undo_stacks_.clear();
+  project_path_ = path;
+  project_modified_ = false;
+  content_preview_cache_.clear();
+  nav_history_.clear();
+  nav_history_index_ = -1;
+  exited_subsystem_id_ = 0;
   navigation_stack_ = project.navigation_stack;
   current_page_id_ = saved_pages_.count(project.active_page_id)
                          ? project.active_page_id
                          : project.pages.front().page_id;
   viewmarks_ = std::move(project.model_viewmarks);
-  next_block_id_ = std::max(next_block_id_, max_bid);
-  next_conn_id_ = std::max(next_conn_id_, max_cid);
-  next_annotation_id_ = std::max(next_annotation_id_, max_aid);
+  sample_time_filter_ = std::move(project.sample_time_filter);
+  next_block_id_ = max_bid;
+  next_conn_id_ = max_cid;
+  next_annotation_id_ = max_aid;
+  next_healing_id_ = max_hid;
   ActivatePage(*saved_pages_.at(current_page_id_));
   RefreshViewmarksValidity();
   if (undo_stack_) {

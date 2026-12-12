@@ -7,9 +7,11 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <limits>
 #include <utility>
 
 #include "canvas/core/theme_config.h"
+#include "localroute/local_orthogonal_router.h"
 
 namespace canvas::core {
 
@@ -75,6 +77,81 @@ void CanvasModel::ClearHealingPrompts() {
     d.healing_prompt = false;
   }
   healing_pairs_.clear();
+}
+
+void CanvasModel::RestoreZOrder() {
+  auto include = [this](std::uint64_t z) {
+    next_z_order_ = std::max(next_z_order_, z + 1);
+  };
+  for (const auto& entry : blocks_) include(entry.second.z_order);
+  for (const auto& entry : signals_) include(entry.second.z_order);
+  for (const auto& ann : annotations_) include(ann.z_order);
+  for (const auto& d : dangling_signals_) {
+    include(d.z_order);
+    include(d.visual.z_order);
+  }
+}
+
+bool CanvasModel::RecoverPageIds(
+    const localroute::LocalOrthogonalRouter& router, PageIdCounters* next,
+    std::string* error) {
+  using localroute::Id;
+  PageIdCounters ids;
+  auto fail = [error](const char* kind, Id id) {
+    if (error)
+      *error = std::string("invalid, exhausted or duplicate ") + kind + " id " +
+               std::to_string(id);
+    return false;
+  };
+  auto advance = [](Id id, Id* counter) {
+    // ID 0 denotes absence, UINT_MAX is also used as a hit-test sentinel.
+    if (!id || id >= std::numeric_limits<Id>::max() - 1) return false;
+    *counter = std::max(*counter, id + 1);
+    return true;
+  };
+  for (const auto& kv : router.all_blocks()) {
+    if (!advance(kv.first, &ids.block)) return fail("block", kv.first);
+  }
+  for (const auto& kv : router.all_conns()) {
+    if (!advance(kv.first, &ids.connection)) return fail("connector", kv.first);
+  }
+  std::unordered_set<Id> seen;
+  for (const auto& d : dangling_signals_) {
+    if (!advance(d.id, &ids.connection) || router.all_conns().count(d.id) ||
+        !seen.insert(d.id).second) {
+      return fail("dangling signal", d.id);
+    }
+  }
+  seen.clear();
+  for (const auto& pair : healing_pairs_) {
+    if (!advance(pair.id, &ids.healing) || !seen.insert(pair.id).second) {
+      return fail("healing pair", pair.id);
+    }
+  }
+  seen.clear();
+  for (const auto& ann : annotations_) {
+    if (!advance(ann.id, &ids.annotation) || !seen.insert(ann.id).second) {
+      return fail("annotation", ann.id);
+    }
+    for (const auto& ac : ann.connectors) {
+      if (!advance(ac.id, &ids.annotation))
+        return fail("annotation link", ac.id);
+    }
+  }
+  // Historical showcase and duplicated areas reused link IDs. Nothing
+  // references the link itself: keep all target IDs, repair only collisions.
+  for (auto& ann : annotations_) {
+    for (auto& ac : ann.connectors) {
+      if (seen.insert(ac.id).second) continue;
+      ac.id = ids.annotation;
+      if (!advance(ac.id, &ids.annotation))
+        return fail("annotation link", ac.id);
+      seen.insert(ac.id);
+    }
+  }
+  RestoreZOrder();
+  *next = ids;
+  return true;
 }
 
 void CanvasModel::Clear() {

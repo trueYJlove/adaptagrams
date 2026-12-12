@@ -32,6 +32,95 @@
 
 using namespace canvas_geometry;
 
+struct DetachedPages {
+  std::unordered_map<localroute::Id, std::unique_ptr<CanvasPageSnapshot>> pages;
+  std::unordered_map<localroute::Id, std::unique_ptr<QUndoStack>> stacks;
+};
+
+void CanvasWidget::PruneNavigationHistory() {
+  int new_index = -1;
+  std::vector<NavHistoryEntry> retained;
+  for (int i = 0; i < static_cast<int>(nav_history_.size()); ++i) {
+    auto& entry = nav_history_[static_cast<std::size_t>(i)];
+    if (!BuildPagePath(entry.page_id, &entry.stack)) continue;
+    if (i <= nav_history_index_) new_index = static_cast<int>(retained.size());
+    if (!retained.empty() && retained.back().page_id == entry.page_id &&
+        retained.back().zoom == entry.zoom &&
+        retained.back().pan_offset == entry.pan_offset) {
+      if (i <= nav_history_index_) --new_index;
+      continue;
+    }
+    retained.push_back(std::move(entry));
+  }
+  nav_history_ = std::move(retained);
+  nav_history_index_ = new_index;
+}
+
+void CanvasWidget::ReparentPages(const std::vector<localroute::Id>& ids,
+                                 localroute::Id parent) {
+  for (auto id : ids) {
+    auto it = saved_pages_.find(id);
+    if (it != saved_pages_.end()) it->second->parent_subsystem_id = parent;
+  }
+  if (!ids.empty()) PruneNavigationHistory();
+}
+
+void CanvasWidget::DetachPages(EditPayload& cmd) {
+  if (cmd.regrouping) return;
+  std::vector<localroute::Id> pending;
+  auto add = [&](localroute::Id id) {
+    const auto it = saved_pages_.find(id);
+    if (id && it != saved_pages_.end() &&
+        it->second->parent_subsystem_id == current_page_id_)
+      pending.push_back(id);
+  };
+  if (cmd.subsystem_page_id) add(cmd.subsystem_page_id);
+  for (const auto& b : cmd.blocks) add(b.id);
+  if (pending.empty()) return;
+  std::unordered_map<localroute::Id, std::vector<localroute::Id>> children;
+  for (const auto& page : saved_pages_) {
+    if (page.first)
+      children[page.second->parent_subsystem_id].push_back(page.first);
+  }
+  auto removed = std::make_shared<DetachedPages>();
+  while (!pending.empty()) {
+    const auto id = pending.back();
+    pending.pop_back();
+    if (id == current_page_id_ || !saved_pages_.count(id)) continue;
+    removed->pages.insert(saved_pages_.extract(id));
+    if (page_undo_stacks_.count(id)) {
+      removed->stacks.insert(page_undo_stacks_.extract(id));
+    }
+    content_preview_cache_.erase(id);
+    if (exited_subsystem_id_ == id) exited_subsystem_id_ = 0;
+    const auto& nested = children[id];
+    pending.insert(pending.end(), nested.begin(), nested.end());
+  }
+  auto& pages = canvas_model_.hierarchy();
+  pages.erase(
+      std::remove_if(pages.begin(), pages.end(),
+                     [&](const HierarchyPage& page) {
+                       return removed->pages.count(page.parent_subsystem_id);
+                     }),
+      pages.end());
+  cmd.detached_pages = std::move(removed);
+  PruneNavigationHistory();
+}
+
+void CanvasWidget::RestorePages(EditPayload& cmd) {
+  if (!cmd.detached_pages) return;
+  for (const auto& item : cmd.detached_pages->pages) {
+    if (item.second->parent_subsystem_id != current_page_id_) continue;
+    HierarchyPage child;
+    child.parent_subsystem_id = item.first;
+    child.name = item.second->name;
+    canvas_model_.hierarchy().push_back(std::move(child));
+  }
+  saved_pages_.merge(cmd.detached_pages->pages);
+  page_undo_stacks_.merge(cmd.detached_pages->stacks);
+  cmd.detached_pages.reset();
+}
+
 bool CanvasWidget::ExportViewportSvg(const QString& path) const {
   if (path.isEmpty()) return false;
   try {
@@ -53,6 +142,7 @@ bool CanvasWidget::Undo() {
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
   if (!undo_stack_ || !undo_stack_->canUndo()) return false;
   undo_stack_->undo();
+  emit StatusChanged();
   return true;
 }
 
@@ -61,10 +151,11 @@ bool CanvasWidget::Redo() {
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
   if (!undo_stack_ || !undo_stack_->canRedo()) return false;
   undo_stack_->redo();
+  emit StatusChanged();
   return true;
 }
 
-void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
+void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
   QElapsedTimer timer;
   timer.start();
   const auto& view = ActiveView();
@@ -174,6 +265,11 @@ void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
     }
     case EditPayload::Kind::kAddItems: {
       if (!is_redo) {
+        DetachPages(cmd);
+      } else {
+        RestorePages(cmd);
+      }
+      if (!is_redo) {
         for (const auto& c : cmd.conns) {
           highlighted_conns_.erase(c.id);
           RemoveConnectorIncremental(c.id);
@@ -208,6 +304,11 @@ void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
       break;
     }
     case EditPayload::Kind::kDeleteItems: {
+      if (is_redo) {
+        DetachPages(cmd);
+      } else {
+        RestorePages(cmd);
+      }
       if (!is_redo) {
         for (const auto& v : cmd.block_visuals) {
           canvas_model_.EnsureBlock(v.first, v.second.name) = v.second;
@@ -303,7 +404,6 @@ void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
         canvas_model_.annotations() =
             is_redo ? cmd.after_annotations : cmd.before_annotations;
       }
-      RefreshViewmarksValidity();
       break;
     }
     case EditPayload::Kind::kUpdatePins: {
@@ -433,46 +533,14 @@ void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
           is_redo ? cmd.after_annotations : cmd.before_annotations;
       break;
     case EditPayload::Kind::kCreateSubsystem:
-      if (cmd.subsystem_page_id != 0) {
-        auto& pages = canvas_model_.hierarchy();
-        if (!is_redo) {
-          saved_pages_.erase(cmd.subsystem_page_id);
-          if (cmd.subsystem_page_id != current_page_id_) {
-            page_undo_stacks_.erase(cmd.subsystem_page_id);
-          }
-          pages.erase(std::remove_if(pages.begin(), pages.end(),
-                                     [id = cmd.subsystem_page_id](
-                                         const HierarchyPage& item) {
-                                       return item.parent_subsystem_id == id;
-                                     }),
-                      pages.end());
-        } else if (cmd.subsystem_snapshot && cmd.subsystem_snapshot->router) {
-          auto snap = std::make_unique<PageSnapshot>();
-          snap->router = std::make_unique<localroute::LocalOrthogonalRouter>(
-              cmd.subsystem_snapshot->router->Clone());
-          snap->model = cmd.subsystem_snapshot->model;
-          snap->mode = cmd.subsystem_snapshot->mode;
-          snap->zoom = cmd.subsystem_snapshot->zoom;
-          snap->pan_offset = cmd.subsystem_snapshot->pan_offset;
-          snap->name = cmd.subsystem_snapshot->name;
-          snap->parent_subsystem_id =
-              cmd.subsystem_snapshot->parent_subsystem_id;
-          snap->next_block_id = cmd.subsystem_snapshot->next_block_id;
-          snap->next_conn_id = cmd.subsystem_snapshot->next_conn_id;
-          snap->next_annotation_id = cmd.subsystem_snapshot->next_annotation_id;
-          saved_pages_[cmd.subsystem_page_id] = std::move(snap);
-          const bool has_page = std::any_of(
-              pages.begin(), pages.end(),
-              [id = cmd.subsystem_page_id](const HierarchyPage& item) {
-                return item.parent_subsystem_id == id;
-              });
-          if (!has_page) {
-            HierarchyPage entry;
-            entry.name = cmd.subsystem_snapshot->name;
-            entry.parent_subsystem_id = cmd.subsystem_page_id;
-            pages.push_back(std::move(entry));
-          }
-        }
+      if (is_redo) {
+        RestorePages(cmd);
+        ReparentPages(cmd.grouped_pages, cmd.subsystem_page_id);
+      } else {
+        // Ungroup existing children; only the new wrapper belongs to this
+        // command.
+        ReparentPages(cmd.grouped_pages, current_page_id_);
+        DetachPages(cmd);
       }
       break;
     case EditPayload::Kind::kAutoArrange: {
@@ -553,13 +621,14 @@ void CanvasWidget::ApplyEditPayload(const EditPayload& cmd, bool is_redo) {
   RefreshAfterIncrementalEdit();
   if (cmd.kind != EditPayload::Kind::kMoveBlocks &&
       cmd.kind != EditPayload::Kind::kModifyRoutes) {
+    RefreshViewmarksValidity();
     emit HierarchyChanged();
   }
 }
 
 void CanvasWidget::RouteAll() {
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
-  if (undo_stack_) undo_stack_->clear();
+  ClearUndoPreservingChanges();
   QElapsedTimer timer;
   timer.start();
   if (mode_ == RouteMode::kSync && sync_router_) {
