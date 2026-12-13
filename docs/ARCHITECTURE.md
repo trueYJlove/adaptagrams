@@ -310,6 +310,8 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 
 ### 5.5 桌面工程会话
 
+L1 的 `ModelSerializer` 统一写入工程格式 v2。文件、字节流和 JSON 对象共用 `SchemaMigrator`：先验证 `schema_version`，将无版本、v0、v1 输入在内存中升级，再解码页面。应用版本 `app_version` 不参与判断；主题和交互配置独立版本化。
+
 `MainWindow` 把保存、替换和关闭操作交给明确的目标画布，不用活动标签推断其他会话的文件名。`CanvasWidget` 聚合活动页的撤销保存点和工程改动；从根页遍历可达页面后同步提交，成功才记录路径与保存点。载入先在临时结构中验证所有权树、活动页及导航链，再切换会话。子系统副本与树内导航的语义见 [ADR-0005](adr/0005-project-session-and-hierarchy.md)。
 
 分轨开关随会话内的页面路由器保存。`ActivatePage` 与 `InstallExternalPage` 从目标路由器恢复开关，主窗口阻断菜单信号后同步勾选状态。恢复设置不调用用户切换入口，不额外重布线，也不改变页面撤销栈或工程保存点。工程文件未增加分轨字段。

@@ -291,19 +291,33 @@ bool SchemaMigrator::MigrateToLatest(QJsonObject* root, std::string* error) {
     if (error) *error = "null json object";
     return false;
   }
-  if (!root->contains(QStringLiteral("pages")) ||
-      !root->value(QStringLiteral("pages")).isArray()) {
+  // Only an absent key denotes an unversioned project. A malformed explicit
+  // version must never fall back to the legacy reader.
+  const auto key = QStringLiteral("schema_version");
+  const auto version = root->value(key);
+  const int ver = version.isUndefined() ? 0 : version.toInt(-1);
+  if (ver < 0) {
+    if (error)
+      *error = "invalid schema_version: expected a non-negative integer";
+    return false;
+  }
+  if (ver > SerializedProject::kCurrentSchemaVersion) {
+    if (error) {
+      *error = "unsupported schema_version " + std::to_string(ver) +
+               " (maximum supported: " +
+               std::to_string(SerializedProject::kCurrentSchemaVersion) +
+               "); open this project with a newer version of the application";
+    }
+    return false;
+  }
+  if (!root->value(QStringLiteral("pages")).isArray()) {
     if (error) *error = "missing pages array";
     return false;
   }
-  const int ver = root->value(QStringLiteral("schema_version")).toInt(0);
-  if (ver < 0 || ver > SerializedProject::kCurrentSchemaVersion) {
-    if (error) *error = "unsupported schema_version";
-    return false;
-  }
-  if (ver == 0) {
-    root->insert(QStringLiteral("schema_version"),
-                 SerializedProject::kCurrentSchemaVersion);
+  // Some v1 writers already emitted extra_labels and is_branch_anchor.
+  // The field readers supply defaults only when absent; keep existing values.
+  if (ver < SerializedProject::kCurrentSchemaVersion) {
+    root->insert(key, SerializedProject::kCurrentSchemaVersion);
   }
   return true;
 }
@@ -552,7 +566,6 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
   }
 
   SerializedProject proj;
-  proj.schema_version = root.value(QStringLiteral("schema_version")).toInt(1);
   proj.app_version =
       FromQStr(root.value(QStringLiteral("app_version")).toString("1.0.0"));
   if (!ReadBoundedUnsigned<localroute::Id>(

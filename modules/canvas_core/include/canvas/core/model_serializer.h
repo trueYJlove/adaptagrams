@@ -30,7 +30,9 @@ struct SerializedPage {
 };
 
 struct SerializedProject {
-  static constexpr int kCurrentSchemaVersion = 1;
+  // Readers that cannot round-trip a field must reject the file, not silently
+  // discard the field on the next save. app_version is metadata, not a gate.
+  static constexpr int kCurrentSchemaVersion = 2;
   int schema_version = kCurrentSchemaVersion;
   std::string app_version = "1.0.0";
   localroute::Id active_page_id = 0;

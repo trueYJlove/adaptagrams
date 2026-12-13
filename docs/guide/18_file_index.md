@@ -105,7 +105,7 @@
 | `modules/canvas_core/include/canvas/core/canvas_model.h` | [第 11 章](11_canvas_core.md) | 领域模型 `CanvasModel`、`BlockKind`、`PhysicalDomain`、14 态 `PortValueState` 与视觉数据结构 |
 | `modules/canvas_core/include/canvas/core/config_service.h` | [第 11 章](11_canvas_core.md) | 外置 JSON 热配置服务 `ConfigService` 与统一 `QSettings` 工厂声明 |
 | `modules/canvas_core/include/canvas/core/interaction_config.h` | [第 11 章](11_canvas_core.md) | 框选策略、缩放边界、吸附容差、交叉样式、Minimap、悬停延时与 V3 自动排版配置结构 |
-| `modules/canvas_core/include/canvas/core/model_serializer.h` | [第 11 章](11_canvas_core.md) | 版本化（`schema_version=1`）多层级工程 `.json` 序列化器 `ModelSerializer` 与 `SchemaMigrator` |
+| `modules/canvas_core/include/canvas/core/model_serializer.h` | [第 11 章](11_canvas_core.md) | 版本化（`schema_version=2`）多层级工程 `.json` 序列化器 `ModelSerializer` 与 `SchemaMigrator` |
 | `modules/canvas_core/include/canvas/core/shortcut_registry.h` | [第 11 章](11_canvas_core.md) | 无头快捷键注册表 `ShortcutRegistry`、`KeyMod` 与行内编辑守卫声明 |
 | `modules/canvas_core/include/canvas/core/spatial_scene_index.h` | [第 11 章](11_canvas_core.md) | 安全 AABB 空间索引 `SpatialSceneIndex` 封装声明（防止重复插入与陈旧格残影） |
 | `modules/canvas_core/include/canvas/core/symbol_evaluator.h` | [第 11 章](11_canvas_core.md) | 纯 C++17 `ISymbolEvaluator` 表达式求值契约与 `DefaultSymbolEvaluator` 声明 |
