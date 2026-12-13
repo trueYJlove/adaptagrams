@@ -765,6 +765,10 @@ class CanvasWidget : public QWidget {
   void DrawBucketGapFades(QPainter* painter, int bucket, const QPen& line_pen,
                           std::size_t total_gap_fades);
   void DrawLayer2Signals(QPainter* painter, const localroute::Rect& vp);
+  void DrawDanglingSignals(QPainter* painter);
+  bool IsMarqueeBackdropPass() const {
+    return static_backdrop_pass_ && drag_kind_ == DragKind::kRubberBand;
+  }
   void DrawLayer3BlocksAndAnnotations(QPainter* painter,
                                       const localroute::Rect& vp);
   void DrawLayer3Annotations(QPainter* painter, const localroute::Rect& vp);

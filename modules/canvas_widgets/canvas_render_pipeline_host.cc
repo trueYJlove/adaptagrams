@@ -23,6 +23,32 @@ using namespace canvas_geometry;
 
 namespace canvas_render_internal {
 
+void DrawRoundHaloBatch(QPainter& painter, const QColor& halo, int width,
+                        const QVector<QRect>& halos,
+                        const QVector<QPoint>& caps) {
+  if (caps.isEmpty()) return;
+  painter.save();
+  painter.setRenderHint(QPainter::Antialiasing, false);
+  painter.setPen(Qt::NoPen);
+  painter.setBrush(halo);
+  painter.drawRects(halos);
+  const int half = width / 2;
+  const int scale = std::max(1, qRound(painter.deviceTransform().m11()));
+  QPixmap disk(width * scale, width * scale);
+  disk.setDevicePixelRatio(scale);
+  disk.fill(Qt::transparent);
+  {
+    QPainter dp(&disk);
+    dp.setRenderHint(QPainter::Antialiasing, true);
+    dp.setPen(Qt::NoPen);
+    dp.setBrush(halo);
+    dp.drawEllipse(QRectF(0, 0, width, width));
+  }
+  for (QPoint center : caps)
+    painter.drawPixmap(center - QPoint(half, half), disk);
+  painter.restore();
+}
+
 void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
                     const CanvasBlockState* visual, const ThemeConfig& theme,
                     bool halo_stroke_only, bool shadow_only, double zoom) {
@@ -571,7 +597,8 @@ void CanvasWidget::DrawLayer3Annotations(QPainter* painter,
       painter->setPen(QColor(100, 109, 120));
       painter->drawText(r, Qt::AlignCenter, display_text);
     }
-    if (selected_annotations_.count(annotation->id) != 0) {
+    if (!IsMarqueeBackdropPass() &&
+        selected_annotations_.count(annotation->id) != 0) {
       QPen sel_pen(TokenColor(theme_config_.selection), 2.0);
       sel_pen.setCosmetic(true);
       painter->setPen(sel_pen);
@@ -585,6 +612,75 @@ void CanvasWidget::DrawLayer3Annotations(QPainter* painter,
     painter->restore();
   }
 }
+
+namespace {
+
+// At overview zoom thousands of separate stroker calls dominate a frame.
+// Snap ordinary orthogonal strokes to device pixels just once, batch their
+// rectangular bodies and reuse one antialiased disk for round joins/caps.
+// The input is already split and trimmed by BuildHighlightedBranchPlan.
+void DrawOverviewHalos(
+    QPainter& painter, const CanvasModel& model, double zoom,
+    const QColor& halo, const QPen& core,
+    std::vector<canvas::render::HighlightedBranchEntry>* entries,
+    QVector<QRect>* cores) {
+  if (entries->size() <= 256 || halo.alpha() != 255 ||
+      core.color().alpha() != 255 || core.widthF() != 1.0 ||
+      painter.deviceTransform().type() > QTransform::TxScale) {
+    return;
+  }
+  // A physical core may have a different color and width. Keep its original
+  // paint order relative to ordinary cores, even where nets cross.
+  for (const auto& entry : *entries) {
+    const CanvasSignalState* sig = model.FindSignal(entry.conn_id);
+    if (sig && sig->type == SignalType::kPhysical) return;
+  }
+
+  const int width = canvas::render::ComputeSelectedWireHaloWidthPx(zoom, false);
+  const int half = width / 2;
+  const QTransform device = painter.deviceTransform();
+  QVector<QRect> halos;
+  QVector<QPoint> caps;
+  auto batch = [&](const canvas::render::HighlightedBranchEntry& entry) {
+    if (entry.is_ref_emphasized || entry.points.size() < 2) return false;
+    const auto& points = entry.points;
+    for (std::size_t i = 1; i < points.size(); ++i) {
+      if (points[i].x != points[i - 1].x && points[i].y != points[i - 1].y)
+        return false;
+    }
+    auto pixel = [&](localroute::Point pt) {
+      const QPointF p = device.map(QPointF(pt.x, pt.y));
+      return QPoint(static_cast<int>(std::floor(p.x())),
+                    static_cast<int>(std::floor(p.y())));
+    };
+    const int previous_count = cores->size();
+    QPoint a = pixel(points.front());
+    caps.append(a);
+    for (std::size_t i = 1; i < points.size(); ++i) {
+      const QPoint b = pixel(points[i]);
+      if (a == b) continue;
+      const QRect body(QPoint(std::min(a.x(), b.x()), std::min(a.y(), b.y())),
+                       QPoint(std::max(a.x(), b.x()), std::max(a.y(), b.y())));
+      cores->append(body);
+      halos.append(a.x() == b.x() ? body.adjusted(-half, 0, half, 0)
+                                  : body.adjusted(0, -half, 0, half));
+      caps.append(b);
+      a = b;
+    }
+    if (cores->size() == previous_count) cores->append(QRect(a, a));
+    return true;
+  };
+  entries->erase(std::remove_if(entries->begin(), entries->end(), batch),
+                 entries->end());
+  if (caps.isEmpty()) return;
+  painter.save();
+  painter.resetTransform();
+  painter.setWorldTransform(painter.deviceTransform().inverted());
+  canvas_render_internal::DrawRoundHaloBatch(painter, halo, width, halos, caps);
+  painter.restore();
+}
+
+}  // namespace
 
 void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
   QElapsedTimer paint_timer;
@@ -743,10 +839,11 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
             (reference_kind_ == ReferenceSelectionKind::kConn)
                 ? reference_conn_id_
                 : 0;
-        const canvas::render::HighlightedBranchPlan rb_plan =
+        canvas::render::HighlightedBranchPlan rb_plan =
             canvas::render::BuildHighlightedBranchPlan(
                 rb_routed_cids, all_conns, routes, conn_net_ids,
-                rb_no_other_sel, AreHighlightedConnsSingleNet(),
+                rb_no_other_sel,
+                rb_no_other_sel && AreHighlightedConnsSingleNet(),
                 IsMultiSelectionActive(), rb_ref_cid);
 
         painter.setRenderHint(QPainter::Antialiasing, true);
@@ -763,6 +860,13 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
           painter.drawPath(make_path(rit->second.points));
         }
 
+        // Detailed paths keep their original arrow, domain and reference
+        // styles.
+        QVector<QRect> overview_cores;
+        if (!draw_rb_arrows) {
+          DrawOverviewHalos(painter, canvas_model_, zoom_, sel_col, core_pen,
+                            &rb_plan.entries, &overview_cores);
+        }
         for (const canvas::render::HighlightedBranchEntry& entry :
              rb_plan.entries) {
           const auto& pts = entry.points;
@@ -853,6 +957,16 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
         };
         for (const RbArrow& ah : rb_arrows) draw_rb_arrow(ah, true);
         painter.setRenderHint(QPainter::Antialiasing, false);
+        // As in the full renderer, paint all halos before any black core.
+        if (!overview_cores.isEmpty()) {
+          painter.save();
+          painter.resetTransform();
+          painter.setWorldTransform(painter.deviceTransform().inverted());
+          painter.setPen(Qt::NoPen);
+          painter.setBrush(core_col);
+          painter.drawRects(overview_cores);
+          painter.restore();
+        }
         for (const canvas::render::HighlightedBranchEntry& entry :
              rb_plan.entries) {
           if (entry.points.size() < 2) continue;
@@ -897,6 +1011,25 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
           }
         }
         for (const RbArrow& ah : rb_arrows) draw_rb_arrow(ah, false);
+      }
+      DrawDanglingSignals(&painter);
+      // At overview zoom blocks use a solid tint, not screen-space outlines.
+      // This belongs to the live layer so expansion and shrink match release.
+      if (zoom_ < 0.15 && !selected_blocks_.empty()) {
+        QVector<QRectF> blocks;
+        for (localroute::Id id : selected_blocks_) {
+          const auto it = view.all_blocks().find(id);
+          if (it == view.all_blocks().end()) continue;
+          const auto& r = it->second.rect;
+          blocks.append(QRectF(r.l, r.t, r.r - r.l, r.b - r.t));
+        }
+        painter.save();
+        painter.setRenderHint(QPainter::Antialiasing, false);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(
+            canvas_render_internal::TokenColor(theme_config_.selection));
+        painter.drawRects(blocks);
+        painter.restore();
       }
       if (!selected_annotations_.empty()) {
         QPen ann_pen(

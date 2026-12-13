@@ -246,6 +246,7 @@ python3 scripts/check_repo_redlines.py
 <summary>2. 在 <code>bench_large_scale</code> 中，场景 <code>B20</code> 与场景 <code>C</code> 分别在压力测试引擎的哪项核心能力？</summary>
 
 - `B20`（框选 20 个相邻模块整体平移 200 帧）重点检验内部连线的 **整线平移快路径（`RouteMethod::kReuse`）** 命中率以及批量拖拽下的帧延迟与零外部线扰动。
+- 拉框高亮与已选模块整体平移不是同一项。运行 `ctest -R qt.ui_marquee` 验证缩回无残影、块/线高亮及多选参考；`bench_canvas_smoke` 输出 `marquee10k_drag_move_ms` 和 `marquee10k_drag_paint_ms`（预热后 20 次的均值）、`marquee10k_frame_p95_ms`（每次移动与绘制合计的第 95 百分位），另列释放事件和松手后重绘时间。离屏耗时不等于显示器帧率。
 - `C`（选取度数最高的核心模块穿插密集连线区拖拽 200 帧）重点检验高频避障下的 **局部窗口扩展、Lazy Hanan A* 搜索尾延迟** 以及“移模块压线，第三方连线绝对静止（`unexpected_frames == 0`）”契约。
 
 </details>

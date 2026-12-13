@@ -125,6 +125,10 @@ struct CanvasTestPeer {
   static void StepSmokeContextMenu(CanvasWidget* w, QPointF world_pos);
   static bool StepSmokeHitTestWire(const CanvasWidget* w, QPointF world_pos,
                                    localroute::Id* out_conn_id);
+  static void MarkCachedRoutePending(CanvasWidget* w, localroute::Id id) {
+    w->route_cache_.at(w->route_cache_index_.at(id)).status =
+        localroute::Status::kPending;
+  }
   static localroute::Rect StepSmokeCachedRouteBounds(const CanvasWidget* w,
                                                      localroute::Id conn_id);
   static bool StepSmokeHealFirst(CanvasWidget* w);

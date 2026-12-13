@@ -919,7 +919,9 @@ int main(int argc, char* argv[]) {
     // 10k/20k interactive mouse drag & large marquee selection latency benchmark.
     double drag10k_avg_move_ms = 0.0;
     double drag10k_avg_paint_ms = 0.0;
+    double marquee10k_drag_move_ms = 0.0;
     double marquee10k_drag_paint_ms = 0.0;
+    double marquee10k_frame_p95_ms = 0.0;
     double marquee10k_release_ms = 0.0;
     double marquee10k_overview_paint_ms = 0.0;
     double marquee10k_zoomed_paint_ms = 0.0;
@@ -976,20 +978,26 @@ int main(int argc, char* argv[]) {
       CanvasTestPeer::StepSmokeMouseMove(canvas, QPointF((box_a.x() + box_b.x()) * 0.5, (box_a.y() + box_b.y()) * 0.5));
       canvas->render(&scratch);  // Warm static backdrop cache on first frame.
       double sum_rb_paint_ms = 0.0;
-      constexpr int kRbSteps = 10;
+      std::vector<double> frames;
+      constexpr int kRbSteps = 20;
       for (int s = 1; s <= kRbSteps; ++s) {
         const double t = 0.5 + 0.5 * (static_cast<double>(s) / kRbSteps);
         const QPointF cur(box_a.x() + (box_b.x() - box_a.x()) * t,
                           box_a.y() + (box_b.y() - box_a.y()) * t);
+        const auto move_start = std::chrono::steady_clock::now();
         CanvasTestPeer::StepSmokeMouseMove(canvas, cur);
         const auto rp0 = std::chrono::steady_clock::now();
         canvas->render(&scratch);
-        sum_rb_paint_ms +=
-            std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - rp0)
-                .count();
+        const auto end = std::chrono::steady_clock::now();
+        using Ms = std::chrono::duration<double, std::milli>;
+        marquee10k_drag_move_ms += Ms(rp0 - move_start).count();
+        sum_rb_paint_ms += Ms(end - rp0).count();
+        frames.push_back(Ms(end - move_start).count());
       }
+      marquee10k_drag_move_ms /= kRbSteps;
       marquee10k_drag_paint_ms = sum_rb_paint_ms / kRbSteps;
+      std::sort(frames.begin(), frames.end());
+      marquee10k_frame_p95_ms = frames[(95 * kRbSteps + 99) / 100 - 1];
 
       const auto rel0 = std::chrono::steady_clock::now();
       CanvasTestPeer::StepSmokeMouseRelease(canvas, box_b, Qt::LeftButton);
@@ -1041,6 +1049,8 @@ int main(int argc, char* argv[]) {
         std::to_string(fit_vis_conns) +
         " drag10k_move_ms=" + std::to_string(drag10k_avg_move_ms) +
         " drag10k_paint_ms=" + std::to_string(drag10k_avg_paint_ms) +
+        " marquee10k_drag_move_ms=" + std::to_string(marquee10k_drag_move_ms) +
+        " marquee10k_frame_p95_ms=" + std::to_string(marquee10k_frame_p95_ms) +
         " marquee10k_drag_paint_ms=" +
         std::to_string(marquee10k_drag_paint_ms) +
         " marquee10k_sel=" + std::to_string(marquee10k_selected) +

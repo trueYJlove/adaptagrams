@@ -33,6 +33,10 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
   const auto& all_blocks = view.all_blocks();
   const auto& all_conns = view.all_conns();
   const double inv_zoom = st->inv_zoom;
+  // A cached marquee backdrop must not contain the first live selection.
+  static const std::unordered_set<localroute::Id> kNoHighlights;
+  const auto& highlighted =
+      IsMarqueeBackdropPass() ? kNoHighlights : highlighted_conns_;
 
   // Trace mode under-bands (5px yellow/blue/red under signals).
   if (trace_state_.active) {
@@ -106,12 +110,12 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     arrows_.reserve(512);
   }
   std::vector<localroute::Id> top_highlight;
-  top_highlight.reserve(highlighted_conns_.size());
+  top_highlight.reserve(highlighted.size());
 
   static const std::unordered_map<localroute::Id, std::uint64_t> kEmptyNetIds;
   const bool need_net_ids =
       !st->low_detail &&
-      (st->draw_crossings || st->draw_solder || !highlighted_conns_.empty());
+      (st->draw_crossings || st->draw_solder || !highlighted.empty());
   const std::unordered_map<localroute::Id, std::uint64_t>& conn_net_ids =
       need_net_ids ? CachedConnectionNetIds() : kEmptyNetIds;
   auto net_key_of = [&](const localroute::Conn& c) -> std::uint64_t {
@@ -440,12 +444,12 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
   if (route_cache_.size() > 256 && zoom_ >= 0.20) {
     const std::vector<localroute::Id> spatial_cids = route_spatial_index_.Query(vp);
     for (localroute::Id cid : spatial_cids) {
-      if (highlighted_conns_.count(cid)) continue;
+      if (highlighted.count(cid)) continue;
       const auto idx_it = route_cache_index_.find(cid);
       if (idx_it == route_cache_index_.end()) continue;
       handle_normal_entry(route_cache_[idx_it->second]);
     }
-    for (localroute::Id cid : highlighted_conns_) {
+    for (localroute::Id cid : highlighted) {
       const auto idx_it = route_cache_index_.find(cid);
       if (idx_it == route_cache_index_.end()) continue;
       top_highlight.push_back(cid);
@@ -455,7 +459,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     }
   } else {
     for (const auto& entry : route_cache_) {
-      if (highlighted_conns_.count(entry.id)) {
+      if (highlighted.count(entry.id)) {
         top_highlight.push_back(entry.id);
         if (st->draw_solder && entry.bounds.Intersects(vp)) {
           visible_conn_ids.push_back(entry.id);
@@ -496,7 +500,8 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
   canvas::render::HighlightedBranchPlan branch_plan =
       canvas::render::BuildHighlightedBranchPlan(
           hi_routed_cids, all_conns, routes, conn_net_ids, no_other_sel,
-          AreHighlightedConnsSingleNet(), IsMultiSelectionActive(), sel_ref_cid);
+          no_other_sel && AreHighlightedConnsSingleNet(),
+          IsMultiSelectionActive(), sel_ref_cid);
   st->trimmed_hi_routes = std::move(branch_plan.trimmed_routes);
   for (const auto& kv : st->trimmed_hi_routes) {
     last_trimmed_hi_conns_.insert(kv.first);
@@ -534,7 +539,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
   if (st->draw_solder && !visible_conn_ids.empty()) {
     std::vector<localroute::Point> all_joints =
         view.ComputeSolderJoints(visible_conn_ids, &conn_net_ids);
-    if (highlighted_conns_.empty()) {
+    if (highlighted.empty()) {
       st->normal_solder_joints = std::move(all_joints);
     } else {
       auto joint_covered_upstream_by_highlight =

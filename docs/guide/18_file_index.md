@@ -178,7 +178,7 @@
 | `modules/canvas_widgets/canvas_wiring_commit.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 活动拖拽统一原子落盘 `CommitActiveDrag()` 与 `Esc` 无损回滚 `CancelActiveDrag()` |
 | `modules/canvas_widgets/canvas_navigation.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 相机委托、140 ms 三次缓出平滑拟合动画 `AnimateCameraTo()`、`FitAll()` 与视图历史导航 |
 | `modules/canvas_widgets/canvas_selection_nav.cc` | [第 14 章](14_canvas_widgets_and_app.md) | Selection Mode 键盘焦点跳转（`Arrow`/`Ctrl+Home`/`Ctrl+Space`）与方向键微调 |
-| `modules/canvas_widgets/canvas_render_pipeline_host.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 实时 `RenderPipeline` 初始化 `InitRenderPipeline()`、`paintEvent()`、Layer 1 Area 与 Trace 蒙版 |
+| `modules/canvas_widgets/canvas_render_pipeline_host.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 实时 `RenderPipeline` 初始化 `InitRenderPipeline()`、`paintEvent()`、Layer 1 Area 与 Trace 蒙版；概览框选叠层与批量圆帽 `DrawRoundHaloBatch()` |
 | `modules/canvas_widgets/canvas_render_signals.cc` | [第 14 章](14_canvas_widgets_and_app.md) | Layer 2 控制与物理信号线、两遍法选中高亮与分支父干线裁剪绘制 |
 | `modules/canvas_widgets/canvas_render_signal_crossings.cc` | [第 14 章](14_canvas_widgets_and_app.md) | Layer 2 X/Y 轴 64 分桶正交交叉求解、连续 `QLinearGradient` 渐隐与高密度分档批绘 |
 | `modules/canvas_widgets/canvas_render_signal_badges.cc` | [第 14 章](14_canvas_widgets_and_app.md) | Layer 2 焊点、实心入线箭头、悬空红虚线、维数标签、采样率与 Port Value 徽标绘制 |

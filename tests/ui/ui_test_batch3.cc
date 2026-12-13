@@ -6,6 +6,166 @@
 
 namespace ui_tests {
 
+namespace {
+
+void CheckWireContainment() {
+  CanvasWidget canvas;
+  canvas.resize(1280, 800);
+  canvas.SetFitAnimationMs(0);
+  canvas.LoadTopology(0);
+  canvas.show();
+  QApplication::processEvents();
+  BlockTemplate basic;
+  basic.name = QStringLiteral("Basic");
+  basic.width = 100;
+  basic.height = 60;
+  basic.left_pins = basic.right_pins = 1;
+  const auto a = canvas.AddBlockFromTemplate(basic, {-250, -80});
+  const auto b = canvas.AddBlockFromTemplate(basic, {250, 80});
+  const auto wire = canvas.AddWire(a, 200, b, 100);
+  const auto route = canvas.router_view().route(wire);
+  require(
+      route.status == localroute::Status::kValid && route.points.size() == 4,
+      "containment fixture needs an orthogonal dogleg");
+  CanvasDanglingSignal stub;
+  stub.id = 100;
+  stub.attached_block_id = a;
+  stub.attached_pin_id = 200;
+  stub.points = route.points;
+  for (auto& point : stub.points) point.x -= 400;  // Rigid pin-follow offset.
+  canvas.mutable_canvas_model().AddDanglingSignal(stub);
+  stub.id = 101;
+  stub.is_branch_anchor = true;
+  stub.points = {{-10, 0}, {0, 0}, {150, 0}, {150, 30}, {10, 30}};
+  canvas.mutable_canvas_model().AddDanglingSignal(stub);
+  canvas.FitAll();
+  QApplication::processEvents();
+
+  auto select = [&](MarqueeSelectionPolicy policy, QPointF start, QPointF end,
+                    bool routed, std::size_t dangling) {
+    canvas.ClearSelection();
+    canvas.SetMarqueeSelectionPolicy(policy);
+    CanvasTestPeer::StepSmokeMousePress(&canvas, start, Qt::LeftButton);
+    CanvasTestPeer::StepSmokeMouseMove(&canvas, end);
+    auto check = [&] {
+      require(canvas.has_selected_conn() == routed &&
+                  canvas.selected_dangling_count() == dangling,
+              "wire containment must test the whole displayed polyline");
+    };
+    check();
+    CanvasTestPeer::StepSmokeMouseRelease(&canvas, end, Qt::LeftButton);
+    check();
+  };
+  constexpr auto full = MarqueeSelectionPolicy::kContainment;
+  constexpr auto any = MarqueeSelectionPolicy::kIntersection;
+  select(any, {-25, -130}, {25, 130}, true, 2);
+  select(full, {25, 130}, {-25, -130}, false, 0);
+  CanvasTestPeer::StepSmokeKeyPress(&canvas, Qt::Key_Delete);
+  require(canvas.conn_count() == 1 &&
+              CanvasTestPeer::StepSmokeDanglingCount(&canvas) == 2,
+          "a partially enclosed dogleg must survive Delete");
+  select(full, {-215, -130}, {215, 130}, true, 2);
+  // Freeze the pending L-shaped preview at a deterministic poll boundary.
+  CanvasTestPeer::MarkCachedRoutePending(&canvas, wire);
+  select(full, {-215, -130}, {215, -30}, false, 0);
+  select(full, {-215, -130}, {215, 130}, true, 2);
+}
+
+}  // namespace
+
+void CheckMarqueeOverview() {
+  CheckWireContainment();
+  CanvasWidget canvas;
+  canvas.resize(1280, 800);
+  canvas.SetFitAnimationMs(0);
+  canvas.SetHudVisible(false);
+  auto theme = canvas.theme_config();
+  theme.marquee_fill = 0;  // Inspect actual highlights, not the rectangle tint.
+  canvas.ApplyThemeConfig(theme);
+  canvas.LoadTopology(1000);
+  // Debug automatically starts this preset asynchronously. Compare settled
+  // route renderings, not the different pending-wire paint path.
+  canvas.SetRouteMode(CanvasWidget::RouteMode::kSync);
+  canvas.show();
+  canvas.FitAll();
+  CanvasTestPeer::StepSmokeSetZoomKeepingCenter(&canvas, 0.1);
+  QApplication::processEvents();
+  const QImage before = canvas.grab().toImage();
+  const qreal dpr = before.devicePixelRatio();
+  const qreal requested = qEnvironmentVariable("QT_SCALE_FACTOR").toDouble();
+  require(
+      qFuzzyCompare(dpr, requested) &&
+          canvas.last_visible_blocks() + canvas.last_visible_conns() > 512,
+      "marquee test must exercise the large-view backdrop at requested DPR");
+  const auto world = CanvasTestPeer::StepSmokeWorldBounds(&canvas);
+  const QPointF start(world.l - 160, world.t - 160);
+  const QPointF end(world.r + 160, world.b + 160);
+  CanvasTestPeer::StepSmokeMousePress(&canvas, start, Qt::LeftButton);
+  // The first cached frame already contains a nonempty hit set.
+  CanvasTestPeer::StepSmokeMouseMove(&canvas, end);
+  const auto blocks = canvas.selected_blocks();
+  const auto wires = canvas.highlighted_conns();
+  const auto kind = canvas.reference_kind();
+  const auto block = canvas.reference_block_id();
+  const auto wire = canvas.reference_conn_id();
+  require(blocks.size() == canvas.block_count() &&
+              wires.size() == canvas.conn_count() && wires.size() > 256,
+          "large marquee must select all blocks and wires before release");
+
+  const auto selected = canvas.grab().toImage();
+  auto device = [&](double x, double y) {
+    const QPointF p =
+        CanvasTestPeer::StepSmokeWorldToScreen(&canvas, {x, y}) * dpr;
+    return QPoint(static_cast<int>(std::floor(p.x())),
+                  static_cast<int>(std::floor(p.y())));
+  };
+  int blue_blocks = 0;
+  int blue_wires = 0;
+  for (const auto& pair : canvas.router_view().all_blocks()) {
+    const auto& r = pair.second.rect;
+    const QPoint q = device((r.l + r.r) * 0.5, (r.t + r.b) * 0.5);
+    if (selected.rect().contains(q) && selected.pixel(q) == theme.selection)
+      ++blue_blocks;
+  }
+  for (const auto& pair : canvas.router_view().all_routes()) {
+    const auto& pts = pair.second.points;
+    for (std::size_t i = 1; i < pts.size(); ++i) {
+      const auto a = pts[i - 1];
+      const auto b = pts[i];
+      if (a.y != b.y || std::abs(a.x - b.x) < 100.0) continue;
+      const QPoint q = device((a.x + b.x) * 0.5, a.y);
+      const QPoint side(0, 1);
+      if (selected.rect().adjusted(0, 2, 0, -2).contains(q) &&
+          selected.pixel(q) == theme.block_border &&
+          selected.pixel(q + side) == theme.selection &&
+          selected.pixel(q - side) == theme.selection) {
+        ++blue_wires;
+      }
+    }
+  }
+  require(
+      blue_blocks > 256 && blue_wires > 25,
+      "live overview must show solid blocks and blue halos with dark cores");
+
+  CanvasTestPeer::StepSmokeMouseMove(&canvas, start);
+  require(!canvas.selected_block_count() && !canvas.selected_conn_count(),
+          "shrinking a large marquee must empty the live selection");
+  const QImage empty = canvas.grab().toImage();
+  const QRect center(before.width() / 4, before.height() / 4,
+                     before.width() / 2, before.height() / 2);
+  require(before.copy(center) == empty.copy(center),
+          "marquee backdrop must not retain stale first-frame highlights");
+  CanvasTestPeer::StepSmokeMouseMove(&canvas, end);
+  CanvasTestPeer::StepSmokeMouseRelease(&canvas, end, Qt::LeftButton);
+  require(blocks == canvas.selected_blocks() &&
+              wires == canvas.highlighted_conns() &&
+              kind == canvas.reference_kind() &&
+              block == canvas.reference_block_id() &&
+              wire == canvas.reference_conn_id(),
+          "marquee re-entry and release must retain the complete set and "
+          "reference");
+}
+
 void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
     // UI Batch 3: Continuous zoom up to 1000%, cosmetic line widths & soft shadows,
     // two-pass signal/arrow highlighting, live marquee, outside outlines, & font quality.
