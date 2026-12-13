@@ -151,6 +151,66 @@ void TestProjectSessions(const BlockTemplate& basic, const BlockTemplate& sub) {
           "explicit discard clears");
 }
 
+void TestPageNudging(const BlockTemplate& basic, const BlockTemplate& sub) {
+  using Mode = CanvasWidget::RouteMode;
+  QTemporaryDir dir;
+  require(dir.isValid(), "page nudging temp dir");
+  for (const auto mode : {Mode::kSync, Mode::kAsync}) {
+    int toggles = 0;
+    ProjectWindow win;
+    auto* canvas = win.canvas_widget();
+    canvas->SetRouteMode(mode);
+    const auto id = canvas->AddBlockFromTemplate(sub, {});
+    QAction* action = nullptr;
+    for (auto* item : win.findChildren<QAction*>()) {
+      if (item->text() == QStringLiteral("启用通道防重叠分轨")) action = item;
+    }
+    QCheckBox* inspector = nullptr;
+    for (auto* box : win.property_inspector()->findChildren<QCheckBox*>()) {
+      if (box->text() == QStringLiteral("通道防重叠分轨")) inspector = box;
+    }
+    require(action && inspector, "missing nudging controls");
+    QObject::connect(action, &QAction::toggled, &win, [&](bool) { ++toggles; });
+    auto check = [&](bool enabled) {
+      const auto* active = win.canvas_widget();
+      require(
+          action->isChecked() == enabled && inspector->isChecked() == enabled &&
+              active->enable_channel_nudging() == enabled &&
+              active->router_view().config().enable_channel_nudging == enabled,
+          "nudging controls disagree with the active page router");
+    };
+
+    require(canvas->EnterSubsystem(id), "enter nudge child");
+    const auto child_mode = mode == Mode::kSync ? Mode::kAsync : Mode::kSync;
+    canvas->SetRouteMode(child_mode);
+    action->trigger();
+    check(false);
+    canvas->AddBlockFromTemplate(basic, {});
+    require(canvas->SaveProjectFile(dir.filePath("nudge.json")) &&
+                canvas->NavigateToParent() && canvas->route_mode() == mode &&
+                canvas->can_undo() && !canvas->is_project_dirty(),
+            "restoring root settings must preserve undo and save state");
+    check(true);
+    require(canvas->NavigateHistoryBack() && canvas->route_mode() == child_mode,
+            "back to nudge child");
+    check(false);
+    require(canvas->Undo() && canvas->is_project_dirty() && canvas->Redo() &&
+                !canvas->is_project_dirty() && canvas->NavigateHistoryForward(),
+            "restoring child settings must preserve undo and save state");
+    check(true);
+    emit canvas->OpenSubsystemInNewTabRequested(id);
+    require(win.canvas_widget() != canvas, "open child as an independent tab");
+    check(false);
+    win.tab_widget()->setCurrentIndex(0);
+    check(true);
+    require(toggles == 1, "restoring page settings must not trigger a toggle");
+    action->trigger();
+    canvas->ClearSelection();
+    check(false);
+    require(toggles == 2, "one user click should disable root nudging");
+  }
+}
+
 void TestGroupedDanglingSignals(const BlockTemplate& basic) {
   QTemporaryDir dir;
   require(dir.isValid(), "grouped dangling test temp dir");
@@ -1094,6 +1154,7 @@ void RunUiTestsProjectSessions(const BlockTemplate& basic) {
   sub.shape = BlockShape::kSubsystem;
   sub.name = sub.block_name = QStringLiteral("Subsystem");
   TestProjectSessions(basic, sub);
+  TestPageNudging(basic, sub);
   TestSimulationProjectEdits(basic);
   TestSubtreeHistory(basic, sub);
   TestSubtreeClipboard(basic, sub, CanvasWidget::RouteMode::kSync);
