@@ -300,8 +300,8 @@ void TestPageNudging(const BlockTemplate& basic, const BlockTemplate& sub) {
 void TestGroupedDanglingSignals(const BlockTemplate& basic) {
   QTemporaryDir dir;
   require(dir.isValid(), "grouped dangling test temp dir");
-  for (auto mode : {CanvasWidget::RouteMode::kSync,
-                    CanvasWidget::RouteMode::kAsync}) {
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
     const QString path = dir.filePath(
         mode == CanvasWidget::RouteMode::kSync ? "sync.json" : "async.json");
     CanvasWidget canvas;
@@ -325,8 +325,9 @@ void TestGroupedDanglingSignals(const BlockTemplate& basic) {
     };
     const auto verify_root = [left](const CanvasWidget& view) {
       const auto& stubs = view.canvas_model().dangling_signals();
-      require(stubs.size() == 1 && stubs[0].attached_block_id == left,
-              "grouping must leave another block's dangling wire on the parent");
+      require(
+          stubs.size() == 1 && stubs[0].attached_block_id == left,
+          "grouping must leave another block's dangling wire on the parent");
     };
     CanvasTestPeer::StepSmokeSelectBlocks(&canvas, {moved});
     CanvasTestPeer::StepSmokeKeyPress(&canvas, Qt::Key_G, Qt::ControlModifier);
@@ -382,11 +383,12 @@ void TestProjectShortcuts(const BlockTemplate& basic) {
     QApplication::processEvents();
     send_ctrl(target, Qt::Key_S);
     canvas::core::SerializedProject disk;
-    require(!canvas->is_project_dirty() &&
-                canvas::core::ModelSerializer::LoadFromFile(path, &disk) &&
-                !disk.pages.empty() &&
-                disk.pages.front().model.show_signal_dimensions() == next,
-            "Ctrl+S must save the active project with canvas or inspector focus");
+    require(
+        !canvas->is_project_dirty() &&
+            canvas::core::ModelSerializer::LoadFromFile(path, &disk) &&
+            !disk.pages.empty() &&
+            disk.pages.front().model.show_signal_dimensions() == next,
+        "Ctrl+S must save the active project with canvas or inspector focus");
   }
 
   canvas->setFocus();
@@ -726,8 +728,8 @@ void TestInspectorFieldOwnership(const BlockTemplate& basic) {
 void TestInspectorHistoryAndSave(const BlockTemplate& basic) {
   QTemporaryDir dir;
   require(dir.isValid(), "inspector history temp dir");
-  for (auto mode : {CanvasWidget::RouteMode::kSync,
-                    CanvasWidget::RouteMode::kAsync}) {
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
     ProjectWindow win;
     win.resize(1400, 820);
     win.show();
@@ -753,9 +755,9 @@ void TestInspectorHistoryAndSave(const BlockTemplate& basic) {
     edit->selectAll();
     edit->insert(QStringLiteral("42"));
     emit edit->editingFinished();
-    require(param()->main_parameter == "42" &&
-                canvas->undo_count() == before + 1,
-            "committed inspector edit must have its own undo entry");
+    require(
+        param()->main_parameter == "42" && canvas->undo_count() == before + 1,
+        "committed inspector edit must have its own undo entry");
     emit edit->editingFinished();
     require(canvas->undo_count() == before + 1,
             "inspector no-op must not add a command");
@@ -769,10 +771,11 @@ void TestInspectorHistoryAndSave(const BlockTemplate& basic) {
     QKeyEvent save(QEvent::KeyPress, Qt::Key_S, Qt::ControlModifier);
     QApplication::sendEvent(edit, &save);
     canvas::core::SerializedProject disk;
-    require(canvas::core::ModelSerializer::LoadFromFile(path, &disk) &&
-                disk.pages.front().model.FindBlock(id)->main_parameter == "43" &&
-                param()->main_parameter == "43" && !canvas->is_project_dirty(),
-            "Ctrl+S must commit focused inspector text before saving");
+    require(
+        canvas::core::ModelSerializer::LoadFromFile(path, &disk) &&
+            disk.pages.front().model.FindBlock(id)->main_parameter == "43" &&
+            param()->main_parameter == "43" && !canvas->is_project_dirty(),
+        "Ctrl+S must commit focused inspector text before saving");
     require(canvas->Undo() && param()->main_parameter == "42" &&
                 param()->force_show_name && canvas->is_project_dirty(),
             "undo parameter typing must preserve visibility and mark dirty");
@@ -797,8 +800,9 @@ void TestInspectorHistoryAndSave(const BlockTemplate& basic) {
     canvas->SetSignalPortValue(wire, PortValueState::kMatrix, "runtime");
     require(canvas->Undo(), "undo signal label");
     const auto* state = canvas->canvas_model().FindSignal(wire);
-    require(state && state->name == name_before && state->value_text == "runtime",
-            "undoing an inspector label must not overwrite an unrelated value");
+    require(
+        state && state->name == name_before && state->value_text == "runtime",
+        "undoing an inspector label must not overwrite an unrelated value");
     win.hide();
   }
 }
@@ -864,8 +868,8 @@ void TestNoOpArrangeHistory(const BlockTemplate& basic) {
 void TestPrunedArrangeUndoPreservesManualRoute() {
   QTemporaryDir dir;
   require(dir.isValid(), "pruned layout history temp dir");
-  for (auto mode : {CanvasWidget::RouteMode::kSync,
-                    CanvasWidget::RouteMode::kAsync}) {
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
     CanvasWidget canvas;
     canvas.LoadTopology(1000);
     canvas.SetRouteMode(mode);
@@ -875,7 +879,8 @@ void TestPrunedArrangeUndoPreservesManualRoute() {
     canvas.ApplyInteractionConfig(config);
     std::vector<localroute::Id> ids;
     for (const auto& [id, route] : canvas.router_view().all_routes()) {
-      if (route.status == localroute::Status::kValid && route.points.size() >= 4) {
+      if (route.status == localroute::Status::kValid &&
+          route.points.size() >= 4) {
         ids.push_back(id);
       }
     }
@@ -920,16 +925,19 @@ void TestPrunedArrangeUndoPreservesManualRoute() {
     const auto check_restored = [&]() {
       const auto& restored = canvas.router_view().route(manual);
       require(!canvas.is_project_dirty() && restored.user_modified &&
-                  restored.status == saved.status && restored.points == saved.points,
-              "pruned layout undo must match saved manual geometry at the clean index");
+                  restored.status == saved.status &&
+                  restored.points == saved.points,
+              "pruned layout undo must match saved manual geometry at the "
+              "clean index");
     };
     check_restored();
     require(canvas.Redo(), "redo the pruned first layout");
     WaitForRouting(canvas);
     const auto& redone = canvas.router_view().route(manual);
-    require(canvas.is_project_dirty() && !redone.user_modified &&
-                redone.points == first_arranged.points,
-            "pruned layout redo must restore the automatic counterpart exactly");
+    require(
+        canvas.is_project_dirty() && !redone.user_modified &&
+            redone.points == first_arranged.points,
+        "pruned layout redo must restore the automatic counterpart exactly");
     require(canvas.Undo(), "undo the pruned layout again");
     WaitForRouting(canvas);
     check_restored();

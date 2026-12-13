@@ -192,7 +192,8 @@ void ReplayBlockFormat(CanvasBlockState* current, const CanvasBlockState& from,
       &State::show_shadow_accent, &State::font_family, &State::font_size);
 }
 
-bool ReplayInspectorBlock(CanvasBlockState* current, const CanvasBlockState& from,
+bool ReplayInspectorBlock(CanvasBlockState* current,
+                          const CanvasBlockState& from,
                           const CanvasBlockState& to) {
   using State = CanvasBlockState;
   return ReplayChangedFields(
