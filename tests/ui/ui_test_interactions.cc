@@ -152,6 +152,91 @@ void TestProjectSessions(const BlockTemplate& basic, const BlockTemplate& sub) {
           "explicit discard clears");
 }
 
+void WaitForRouting(CanvasWidget& canvas) {
+  QElapsedTimer elapsed;
+  elapsed.start();
+  while (canvas.is_async_timer_active() && elapsed.elapsed() < 20000) {
+    QApplication::processEvents();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  require(!canvas.is_async_timer_active(), "canvas routing must settle");
+}
+
+void TestParentEditHistory(const BlockTemplate& basic,
+                           const BlockTemplate& sub) {
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
+    CanvasWidget canvas;
+    canvas.LoadTopology(0);
+    canvas.SetRouteMode(mode);
+    const auto owner = canvas.AddBlockFromTemplate(sub, {});
+    const auto block = [&] { return canvas.canvas_model().FindBlock(owner); };
+    const auto original_name = block()->name;
+    const auto edit = [&](int key, Qt::KeyboardModifiers mods,
+                          const QString& text) {
+      CanvasTestPeer::StepSmokeKeyPress(&canvas, key, mods);
+      auto* line = canvas.inline_line_edit();
+      require(line, "expected parent inline editor");
+      line->setText(text);
+      QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+      QApplication::sendEvent(line, &enter);
+    };
+
+    CanvasTestPeer::StepSmokeKeyPress(&canvas, Qt::Key_R, Qt::ControlModifier);
+    edit(Qt::Key_F2, Qt::ShiftModifier, QStringLiteral("Renamed"));
+    edit(Qt::Key_Return, Qt::AltModifier, QStringLiteral("42"));
+    edit(Qt::Key_F2, Qt::NoModifier, QStringLiteral("Input"));
+    canvas.SetBlockNameVisibilityMode(owner, 2);
+    require(block()->quarter_turns == 1 && block()->name == "Renamed" &&
+                block()->main_parameter == "42" && block()->force_hide_name &&
+                block()->port_labels.size() == 1,
+            "parent edit setup");
+
+    require(canvas.EnterSubsystem(owner), "enter formatted subsystem");
+    const auto first = canvas.AddBlockFromTemplate(basic, {});
+    const auto last = canvas.AddBlockFromTemplate(basic, {200, 0});
+    canvas.AddBlockFromTemplate(basic, {400, 0});
+    canvas.AddWire(first, 200, last, 100);
+    WaitForRouting(canvas);
+    require(canvas.NavigateToParent(), "return with updated preview");
+    const auto wire_segments = block()->content_preview_wires.size();
+    require(wire_segments > 0, "child wire must appear in the preview");
+    // The shadow toggle is independent of these five commands.
+    canvas.mutable_canvas_model().FindBlock(owner)->show_shadow_accent = true;
+    const auto current = [&] {
+      return block()->content_preview.size() == 3 &&
+             block()->content_preview_wires.size() == wire_segments &&
+             block()->show_shadow_accent;
+    };
+    require(current(), "preview must show the live child blocks and wire");
+    require(canvas.Undo() && current() && block()->force_show_name &&
+                !block()->force_hide_name,
+            "name visibility undo replaced the child preview");
+    require(canvas.Undo() && current() && block()->port_labels.empty(),
+            "port label undo replaced the child preview");
+    require(canvas.Undo() && current() && block()->main_parameter.empty(),
+            "parameter undo replaced the child preview");
+    require(canvas.Undo() && current() && block()->name == original_name &&
+                block()->generated_name && !block()->manually_renamed,
+            "rename undo replaced the child preview");
+    require(canvas.Undo() && current() && block()->quarter_turns == 0,
+            "rotation undo replaced the child preview");
+    for (int i = 0; i < 5; ++i) {
+      require(canvas.Redo() && current(), "parent redo replaced the preview");
+    }
+    require(block()->quarter_turns == 1 && block()->name == "Renamed" &&
+                block()->main_parameter == "42" && block()->force_hide_name &&
+                block()->port_labels.size() == 1 &&
+                block()->port_labels.front().element_name == "Input",
+            "parent edits must still replay their own properties");
+    require(canvas.EnterSubsystem(owner) && canvas.block_count() == 3 &&
+                canvas.conn_count() == 1 && canvas.Undo() &&
+                canvas.conn_count() == 0 && canvas.Redo() &&
+                canvas.conn_count() == 1,
+            "parent replay must preserve the child's undo history");
+  }
+}
+
 void TestPageNudging(const BlockTemplate& basic, const BlockTemplate& sub) {
   using Mode = CanvasWidget::RouteMode;
   QTemporaryDir dir;
@@ -784,16 +869,7 @@ void TestPrunedArrangeUndoPreservesManualRoute() {
     CanvasWidget canvas;
     canvas.LoadTopology(1000);
     canvas.SetRouteMode(mode);
-    const auto settle = [&]() {
-      QElapsedTimer elapsed;
-      elapsed.start();
-      while (canvas.is_async_timer_active() && elapsed.elapsed() < 20000) {
-        QApplication::processEvents();
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      }
-      require(!canvas.is_async_timer_active(), "layout routing must settle");
-    };
-    settle();
+    WaitForRouting(canvas);
     auto config = canvas.interaction_config();
     config.auto_layout_max_undo_snapshots = 3;
     canvas.ApplyInteractionConfig(config);
@@ -815,12 +891,12 @@ void TestPrunedArrangeUndoPreservesManualRoute() {
       }
     }
     require(manual != 0, "fixture requires one valid manual segment edit");
-    settle();
+    WaitForRouting(canvas);
     const QString file = dir.filePath(
         mode == CanvasWidget::RouteMode::kSync ? "sync.json" : "async.json");
     require(canvas.SaveProjectFile(file) && canvas.LoadProjectFile(file),
             "establish the manual route as the saved state");
-    settle();
+    WaitForRouting(canvas);
     const auto saved = canvas.router_view().route(manual);
     require(saved.user_modified && saved.status == localroute::Status::kValid,
             "manual route must be valid after reopen");
@@ -832,14 +908,14 @@ void TestPrunedArrangeUndoPreservesManualRoute() {
       canvas.ApplyInteractionConfig(config);
       canvas.ClearSelection();
       canvas.ArrangeSystemAutomatically();
-      settle();
+      WaitForRouting(canvas);
       if (i == 0) first_arranged = canvas.router_view().route(manual);
     }
     require(!first_arranged.user_modified && canvas.undo_count() == 4,
             "first layout deliberately unlocks the route and becomes prunable");
     for (int i = 0; i < 4; ++i) {
       require(canvas.Undo(), "undo all four layout commands");
-      settle();
+      WaitForRouting(canvas);
     }
     const auto check_restored = [&]() {
       const auto& restored = canvas.router_view().route(manual);
@@ -849,13 +925,13 @@ void TestPrunedArrangeUndoPreservesManualRoute() {
     };
     check_restored();
     require(canvas.Redo(), "redo the pruned first layout");
-    settle();
+    WaitForRouting(canvas);
     const auto& redone = canvas.router_view().route(manual);
     require(canvas.is_project_dirty() && !redone.user_modified &&
                 redone.points == first_arranged.points,
             "pruned layout redo must restore the automatic counterpart exactly");
     require(canvas.Undo(), "undo the pruned layout again");
-    settle();
+    WaitForRouting(canvas);
     check_restored();
   }
 }
@@ -1300,6 +1376,7 @@ void RunUiTestsProjectSessions(const BlockTemplate& basic) {
   sub.name = sub.block_name = QStringLiteral("Subsystem");
   TestProjectSessions(basic, sub);
   TestPageNudging(basic, sub);
+  TestParentEditHistory(basic, sub);
   TestSimulationProjectEdits(basic);
   TestSubtreeHistory(basic, sub);
   TestSubtreeClipboard(basic, sub, CanvasWidget::RouteMode::kSync);
