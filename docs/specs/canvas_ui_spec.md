@@ -248,6 +248,8 @@ $$\alpha(p) = \min_{i=1..k} \alpha_i(p)$$
 
 ## 9. 12 项外置校准清单与热配置映射
 
+启动时若提供非空 `--config-dir`，只读取该目录。否则从程序目录向上查找默认 `config/`；构建 `canvas_app` 会同步程序旁的默认副本，不改写外部目录。
+
 所有未定死的设计参数均归口于 [ConfigService](../../modules/canvas_core/include/canvas/core/config_service.h)，采用 `config/` **目录级 `QFileSystemWatcher` + `100 ms` 防抖 + `QSaveFile` 原子写**实现零 C++ 重编译热重载（并保持 `ThemeTokens` 编译期默认回退）：
 
 | 校准编号 | 校准目标 | 对应配置字段与文件 |

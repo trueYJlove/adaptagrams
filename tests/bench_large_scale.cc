@@ -113,6 +113,21 @@ void PrintRow(const std::string& mode, unsigned n, const std::string& scene,
   std::cout << std::endl;
 }
 
+// Keep the standard ten-column fixture, but do not wrap into the next
+// row twice when the small synthetic grid has fewer than ten columns.
+std::vector<Id> DragGroup(const Topology& top, unsigned count) {
+  const unsigned width = std::min(10u, top.side);
+  std::vector<Id> ids;
+  for (unsigned i = 0; i < count; ++i) {
+    const Id id = (i / width) * top.side + i % width;
+    if (id >= top.blocks.size() || (!ids.empty() && id <= ids.back())) {
+      throw std::runtime_error("invalid benchmark drag group");
+    }
+    ids.push_back(id);
+  }
+  return ids;
+}
+
 void RunAsyncBench(const Topology& top, unsigned n) {
   auto now = Clock::now();
   LocalOrthogonalRouter initial;
@@ -155,11 +170,12 @@ void RunAsyncBench(const Topology& top, unsigned n) {
   PrintRow("async_owner", n, "async_full", 1, {cold}, routes);
   PrintRow("async_owner", n, "cold_poll", 1, poll_times, routes);
   for (unsigned count : {1u, 20u}) {
+    const auto ids =
+        count == 1 ? std::vector<Id>{n / 2} : DragGroup(top, count);
     std::vector<double> samples;
     for (unsigned frame = 0; frame < 100; ++frame) {
       std::vector<std::pair<Id, Rect>> moves;
-      for (unsigned j = 0; j < count; ++j) {
-        const Id id = count == 1 ? n / 2 : (j / 10) * top.side + j % 10;
+      for (Id id : ids) {
         const Rect b = top.blocks[id].rect;
         const double d = static_cast<double>(frame % 10) * 2.0;
         moves.push_back({id, {b.l + d, b.t + d, b.r + d, b.b + d}});
@@ -491,11 +507,7 @@ int main(int argc, char** argv) {
       run(scene, {id}, 200, &times, &stats, &extra);
     } else {
       const unsigned count = scene == "B20" ? 20 : 50;
-      std::vector<Id> ids;
-      for (Id i = 0; i < count; ++i) {
-        ids.push_back((i / 10) * top.side + i % 10);
-      }
-      run(scene, ids, 200, &times, &stats, &extra);
+      run(scene, DragGroup(top, count), 200, &times, &stats, &extra);
     }
     std::vector<const Route*> refs;
     for (const auto& q : stats) {

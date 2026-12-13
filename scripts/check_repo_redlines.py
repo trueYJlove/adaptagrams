@@ -147,20 +147,30 @@ def check_root_cmake(text):
       yield f"CMakeLists.txt:{line}: production target {match[1]} references tests/"
 
 
-def check_compiled_deps(lines, build_dir, expected):
-  """Check actual transitive headers, including generated Qt translation units."""
+def check_compiled_deps(lines, build_dir, expected, targets):
+  """Match the current Ninja object graph against valid transitive dep records."""
+  # Use the generated paths (including AUTOMOC, .obj and CMake's hashed
+  # directories), not guessed names or a count derived from source files.
+  objects = {}
+  for entry in targets:
+    path, sep, _ = entry.replace("\\", "/").rpartition(": ")
+    match = re.search(r"(?:^|/)CMakeFiles/([^/]+)\.dir/.+\.(?:o|obj)$", path)
+    if sep and match and match[1] in expected:
+      objects[posixpath.normpath(path)] = match[1]
+  for target in sorted(expected - set(objects.values())):
+    yield f"{target}: no production objects in Ninja graph"
   active = None
   seen = set()
   checked = set()
   for line in lines:
     if not line.startswith("    "):
-      match = re.search(r"CMakeFiles/([^/]+)\.dir/.+:(?: #deps| deps)",
-                        line.replace("\\", "/"))
-      active = match[1] if match and match[1] in expected else None
-      if active and "(VALID)" in line:
-        seen.add(active)
-      else:
-        active = None
+      active = None
+      match = re.match(r"^(.+): #?deps .*\(VALID\)$", line)
+      if match:
+        obj = posixpath.normpath(match[1].replace("\\", "/"))
+        active = objects.get(obj)
+        if active:
+          seen.add(obj)
       continue
     if not active or (active, line) in checked:
       continue
@@ -173,8 +183,8 @@ def check_compiled_deps(lines, build_dir, expected):
       if QT_LAYERS.get(part, 0) > LAYERS[active]:
         yield f"{active}: forbidden Qt dependency {path}"
         break
-  for target in sorted(expected - seen):
-    yield f"{target}: missing Ninja dependencies; build the target before checking"
+  for obj in sorted(objects.keys() - seen):
+    yield f"{obj}: missing or stale Ninja dependencies; build the target before checking"
 
 
 def is_ignored(rel: Path) -> bool:
@@ -197,9 +207,11 @@ def main() -> int:
     if args.ninja:
       build = args.target_graph.resolve().parent
       targets = {line.split("|")[0] for line in lines} & LINKS.keys()
-      deps = subprocess.check_output([str(args.ninja), "-t", "deps"], cwd=build,
-                                     encoding="utf-8", errors="replace")
-      violations.extend(check_compiled_deps(deps.splitlines(), build, targets))
+      def ninja(*args_):
+        return subprocess.check_output([str(args.ninja), "-t", *args_], cwd=build,
+                                       encoding="utf-8", errors="replace").splitlines()
+      violations.extend(check_compiled_deps(ninja("deps"), build, targets,
+                                            ninja("targets", "all")))
   elif args.ninja:
     parser.error("--ninja requires --target-graph")
   scanned = 0

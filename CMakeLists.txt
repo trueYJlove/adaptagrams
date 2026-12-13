@@ -73,6 +73,7 @@ if(LOCALROUTE_BUILD_CANVAS_APP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/modules/c
 endif()
 
 if(LOCALROUTE_BUILD_CANVAS_APP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/apps/canvas_app/CMakeLists.txt")
+    set(_canvas_config_files CanvasThemeConfig.json InteractionConfig.json)
     add_subdirectory(apps/canvas_app)
 endif()
 
@@ -104,6 +105,15 @@ if(LOCALROUTE_BUILD_TESTS)
     add_executable(bench_large_scale tests/bench_large_scale.cc)
     target_link_libraries(bench_large_scale PRIVATE local_router)
     localroute_enable_warnings(bench_large_scale)
+
+    if(TARGET canvas_app)
+        foreach(_file IN LISTS _canvas_config_files)
+            add_test(NAME canvas.config.${_file}
+                COMMAND "${CMAKE_COMMAND}" -E compare_files
+                    "${PROJECT_SOURCE_DIR}/config/${_file}"
+                    "$<TARGET_FILE_DIR:canvas_app>/config/${_file}")
+        endforeach()
+    endif()
 
     if(TARGET canvas_core)
         add_executable(test_canvas_core tests/core/canvas_core_test.cc)
@@ -197,4 +207,6 @@ if(LOCALROUTE_BUILD_TESTS)
     endif()
     add_test(NAME repo.engineering COMMAND "${Python3_EXECUTABLE}"
              "${PROJECT_SOURCE_DIR}/tests/test_engineering.py")
+    set_tests_properties(repo.engineering PROPERTIES
+        ENVIRONMENT "LOCALROUTE_BENCH_EXE=$<TARGET_FILE:bench_large_scale>")
 endif()

@@ -173,7 +173,9 @@ flowchart LR
 | `async` 的回收分布 | `cold_poll`、`settle_poll_A` / `settle_poll_B20` | 单次 `Poll(128)` 的 P99 和最大耗时，含空轮但不含休眠 | 新求解和分轨差量合计不得超出每次 128 条；无等待轮次时无耗时样本 |
 | `provincial_grid` | `RunProvincialGridBench()`：3k / 5k 节点双母线多级省网 `ComputeElectricalLayout()` | `elapsed_ms`、`overlaps`、`routed_ratio` | 3k ~60.7 ms / 5k **~116.5 ms**（Release 硬门禁 `< 400 ms`） |
 
-特别留意两个“一票否决”字段：
+同步和异步的批量拖拽都按网格实际列数选块，每行最多 10 个。B20 和 B50 必须分别选择 20 和 50 个不同的有效编号，否则基准直接失败。
+
+阅读结果时请区分正确性检查和性能观测：
 - **`unexpected_frames`**：每帧都会核对 `RerouteAffected(ids)` 返回的 `changed` 集合是否**严格等于**移动模块的邻接连线集合。只要有任何一条非关联第三方连线被误重算，`unexpected_frames > 0`，`bench_large_scale` 直接返回退出码 `1`！这就是“移模块压线，线不动”铁律的自动化性能守卫。
 - **分项耗时与失败归因（`profile4` 模式）**：开启 `cfg.profile = true` 后，输出还会拆出 `query_ms`、`setup_ms`、`graph_ms`、`search_ms`、`validation_ms`、`other_ms` 以及 5 类 `Outcome` 计数（`coincident`、`buried`、`invalid_candidate`、`collision`、`budget`），并在 `out_dir` 生成逐线 CSV（`profile4-<N>-lines.csv`），方便你用脚本定位到底是哪几条极端长线拖慢了 P99。
 
@@ -195,6 +197,8 @@ python3 tests/run_benchmark.py \
 `run_benchmark.py` 会为每个 `(round, scale, mode)` 组合启动独立子进程并设置 900 秒超时保护（Windows 下还会通过 `psapi.GetProcessMemoryInfo` 采样峰值工作集内存 `peak_working_mib`），实时汇总输出两份报告：
 - `benchmark_results.csv`：包含全部 35 个指标列的原始数据，可直接导入分析或做前后对比。
 - `benchmark_results.md`：可读性友好的 Markdown 汇总表。
+
+单轮保留原来的文件位置。多轮的逐线 CSV 和 SVG 分别保存在 `round-1/`、`round-2/` 等子目录；总表仍在输出根目录。请用 `--rounds` 重复测量，不要在同一命令中重复填写相同的规模或模式。不同批次比较请使用不同输出目录。
 
 ### 15.5.3 UI 侧压测：`bench_canvas_smoke`
 
