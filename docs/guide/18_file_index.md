@@ -28,7 +28,7 @@
 | `src/lazy_hanan_a_star_solver.cc` | [第 05 章](05_routing_astar_solver.md) | 默认求解器：非均匀正交坐标离散化、二维阻塞位图、线拥挤惩罚与三阶段方向感知 A* |
 | `src/local_orthogonal_router.cc` | [第 05 章](05_routing_astar_solver.md) | 同步路由器核心实现：四级 `SolveOne` 管线、快路径复用、局部窗口补障、全局复验与外环兜底 |
 | `src/route_segment_editor.cc` | [第 05 章](05_routing_astar_solver.md) | `MoveRouteSegment()` 手动线段拖拽编辑、正交补丁修复与同源共享主干联动 |
-| `src/solder_joints.cc` | [第 05 章](05_routing_astar_solver.md) | `ComputeSolderJoints()` 视口级同源/等势网分叉焊点检测（T 型、共享段端与同网十字） |
+| `src/solder_joints.cc` | [第 05 章](05_routing_astar_solver.md) | `ComputeSolderJoints()` 视口级同源/等势网焊点检测（小组直查、活动轨道扫描与共享段双向分叉判定） |
 | `src/svg_exporter.cc` | [第 05 章](05_routing_astar_solver.md) | `ExportRegionToSvg()` 区域 SVG 调试导出（支持 UTF-8 路径与确定性输出顺序） |
 
 ### 局部通道分轨（对应第 06 章）
