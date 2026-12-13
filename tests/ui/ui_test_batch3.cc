@@ -6,6 +6,166 @@
 
 namespace ui_tests {
 
+namespace {
+
+void CheckWireContainment() {
+  CanvasWidget canvas;
+  canvas.resize(1280, 800);
+  canvas.SetFitAnimationMs(0);
+  canvas.LoadTopology(0);
+  canvas.show();
+  QApplication::processEvents();
+  BlockTemplate basic;
+  basic.name = QStringLiteral("Basic");
+  basic.width = 100;
+  basic.height = 60;
+  basic.left_pins = basic.right_pins = 1;
+  const auto a = canvas.AddBlockFromTemplate(basic, {-250, -80});
+  const auto b = canvas.AddBlockFromTemplate(basic, {250, 80});
+  const auto wire = canvas.AddWire(a, 200, b, 100);
+  const auto route = canvas.router_view().route(wire);
+  require(
+      route.status == localroute::Status::kValid && route.points.size() == 4,
+      "containment fixture needs an orthogonal dogleg");
+  CanvasDanglingSignal stub;
+  stub.id = 100;
+  stub.attached_block_id = a;
+  stub.attached_pin_id = 200;
+  stub.points = route.points;
+  for (auto& point : stub.points) point.x -= 400;  // Rigid pin-follow offset.
+  canvas.mutable_canvas_model().AddDanglingSignal(stub);
+  stub.id = 101;
+  stub.is_branch_anchor = true;
+  stub.points = {{-10, 0}, {0, 0}, {150, 0}, {150, 30}, {10, 30}};
+  canvas.mutable_canvas_model().AddDanglingSignal(stub);
+  canvas.FitAll();
+  QApplication::processEvents();
+
+  auto select = [&](MarqueeSelectionPolicy policy, QPointF start, QPointF end,
+                    bool routed, std::size_t dangling) {
+    canvas.ClearSelection();
+    canvas.SetMarqueeSelectionPolicy(policy);
+    CanvasTestPeer::StepSmokeMousePress(&canvas, start, Qt::LeftButton);
+    CanvasTestPeer::StepSmokeMouseMove(&canvas, end);
+    auto check = [&] {
+      require(canvas.has_selected_conn() == routed &&
+                  canvas.selected_dangling_count() == dangling,
+              "wire containment must test the whole displayed polyline");
+    };
+    check();
+    CanvasTestPeer::StepSmokeMouseRelease(&canvas, end, Qt::LeftButton);
+    check();
+  };
+  constexpr auto full = MarqueeSelectionPolicy::kContainment;
+  constexpr auto any = MarqueeSelectionPolicy::kIntersection;
+  select(any, {-25, -130}, {25, 130}, true, 2);
+  select(full, {25, 130}, {-25, -130}, false, 0);
+  CanvasTestPeer::StepSmokeKeyPress(&canvas, Qt::Key_Delete);
+  require(canvas.conn_count() == 1 &&
+              CanvasTestPeer::StepSmokeDanglingCount(&canvas) == 2,
+          "a partially enclosed dogleg must survive Delete");
+  select(full, {-215, -130}, {215, 130}, true, 2);
+  // Freeze the pending L-shaped preview at a deterministic poll boundary.
+  CanvasTestPeer::MarkCachedRoutePending(&canvas, wire);
+  select(full, {-215, -130}, {215, -30}, false, 0);
+  select(full, {-215, -130}, {215, 130}, true, 2);
+}
+
+}  // namespace
+
+void CheckMarqueeOverview() {
+  CheckWireContainment();
+  CanvasWidget canvas;
+  canvas.resize(1280, 800);
+  canvas.SetFitAnimationMs(0);
+  canvas.SetHudVisible(false);
+  auto theme = canvas.theme_config();
+  theme.marquee_fill = 0;  // Inspect actual highlights, not the rectangle tint.
+  canvas.ApplyThemeConfig(theme);
+  canvas.LoadTopology(1000);
+  // Debug automatically starts this preset asynchronously. Compare settled
+  // route renderings, not the different pending-wire paint path.
+  canvas.SetRouteMode(CanvasWidget::RouteMode::kSync);
+  canvas.show();
+  canvas.FitAll();
+  CanvasTestPeer::StepSmokeSetZoomKeepingCenter(&canvas, 0.1);
+  QApplication::processEvents();
+  const QImage before = canvas.grab().toImage();
+  const qreal dpr = before.devicePixelRatio();
+  const qreal requested = qEnvironmentVariable("QT_SCALE_FACTOR").toDouble();
+  require(
+      qFuzzyCompare(dpr, requested) &&
+          canvas.last_visible_blocks() + canvas.last_visible_conns() > 512,
+      "marquee test must exercise the large-view backdrop at requested DPR");
+  const auto world = CanvasTestPeer::StepSmokeWorldBounds(&canvas);
+  const QPointF start(world.l - 160, world.t - 160);
+  const QPointF end(world.r + 160, world.b + 160);
+  CanvasTestPeer::StepSmokeMousePress(&canvas, start, Qt::LeftButton);
+  // The first cached frame already contains a nonempty hit set.
+  CanvasTestPeer::StepSmokeMouseMove(&canvas, end);
+  const auto blocks = canvas.selected_blocks();
+  const auto wires = canvas.highlighted_conns();
+  const auto kind = canvas.reference_kind();
+  const auto block = canvas.reference_block_id();
+  const auto wire = canvas.reference_conn_id();
+  require(blocks.size() == canvas.block_count() &&
+              wires.size() == canvas.conn_count() && wires.size() > 256,
+          "large marquee must select all blocks and wires before release");
+
+  const auto selected = canvas.grab().toImage();
+  auto device = [&](double x, double y) {
+    const QPointF p =
+        CanvasTestPeer::StepSmokeWorldToScreen(&canvas, {x, y}) * dpr;
+    return QPoint(static_cast<int>(std::floor(p.x())),
+                  static_cast<int>(std::floor(p.y())));
+  };
+  int blue_blocks = 0;
+  int blue_wires = 0;
+  for (const auto& pair : canvas.router_view().all_blocks()) {
+    const auto& r = pair.second.rect;
+    const QPoint q = device((r.l + r.r) * 0.5, (r.t + r.b) * 0.5);
+    if (selected.rect().contains(q) && selected.pixel(q) == theme.selection)
+      ++blue_blocks;
+  }
+  for (const auto& pair : canvas.router_view().all_routes()) {
+    const auto& pts = pair.second.points;
+    for (std::size_t i = 1; i < pts.size(); ++i) {
+      const auto a = pts[i - 1];
+      const auto b = pts[i];
+      if (a.y != b.y || std::abs(a.x - b.x) < 100.0) continue;
+      const QPoint q = device((a.x + b.x) * 0.5, a.y);
+      const QPoint side(0, 1);
+      if (selected.rect().adjusted(0, 2, 0, -2).contains(q) &&
+          selected.pixel(q) == theme.block_border &&
+          selected.pixel(q + side) == theme.selection &&
+          selected.pixel(q - side) == theme.selection) {
+        ++blue_wires;
+      }
+    }
+  }
+  require(
+      blue_blocks > 256 && blue_wires > 25,
+      "live overview must show solid blocks and blue halos with dark cores");
+
+  CanvasTestPeer::StepSmokeMouseMove(&canvas, start);
+  require(!canvas.selected_block_count() && !canvas.selected_conn_count(),
+          "shrinking a large marquee must empty the live selection");
+  const QImage empty = canvas.grab().toImage();
+  const QRect center(before.width() / 4, before.height() / 4,
+                     before.width() / 2, before.height() / 2);
+  require(before.copy(center) == empty.copy(center),
+          "marquee backdrop must not retain stale first-frame highlights");
+  CanvasTestPeer::StepSmokeMouseMove(&canvas, end);
+  CanvasTestPeer::StepSmokeMouseRelease(&canvas, end, Qt::LeftButton);
+  require(blocks == canvas.selected_blocks() &&
+              wires == canvas.highlighted_conns() &&
+              kind == canvas.reference_kind() &&
+              block == canvas.reference_block_id() &&
+              wire == canvas.reference_conn_id(),
+          "marquee re-entry and release must retain the complete set and "
+          "reference");
+}
+
 void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
     // UI Batch 3: Continuous zoom up to 1000%, cosmetic line widths & soft shadows,
     // two-pass signal/arrow highlighting, live marquee, outside outlines, & font quality.
@@ -1417,32 +1577,73 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         b3c->ClearSelection();
         b3c->ResetLocalView();
         CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -200.0));
-        auto sample_top_border_min_red = [&](double z) -> int {
+        struct StrokeSample {
+          QColor darkest;
+          double coverage;
+        };
+        auto sample_horizontal_stroke = [&](QPointF world, double z) -> StrokeSample {
           CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z);
           QApplication::processEvents();
-          const QImage zimg = b3c->grab().toImage();
-          const qreal zdpr = zimg.devicePixelRatio();
-          const QPointF top_mid = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF((b4_br.l + b4_br.r) * 0.5, b4_br.t));
-          const int sx = std::clamp(
-              static_cast<int>(std::lround(top_mid.x() * zdpr)), 0,
-              zimg.width() - 1);
-          const int cy = static_cast<int>(std::lround(top_mid.y() * zdpr));
-          const int span = static_cast<int>(std::ceil(4.0 * zdpr));
-          int min_r = 255;
-          for (int dy = -span; dy <= span; ++dy) {
-            min_r = std::min(
-                min_r, zimg.pixelColor(
-                           sx, std::clamp(cy + dy, 0, zimg.height() - 1))
-                           .red());
+          const QImage image = b3c->grab().toImage();
+          const qreal dpr = image.devicePixelRatio();
+          const QPointF mid =
+              CanvasTestPeer::StepSmokeWorldToScreen(b3c, world);
+          const int cx = static_cast<int>(std::lround(mid.x() * dpr));
+          const int cy = static_cast<int>(std::lround(mid.y() * dpr));
+          const int half_width = static_cast<int>(std::ceil(2.0 * dpr));
+          const int half_height = static_cast<int>(std::ceil(4.0 * dpr));
+          require(cx >= half_width && cx + half_width < image.width() &&
+                      cy >= half_height && cy + half_height < image.height(),
+                  "Stroke sample must fit in the rendered canvas");
+          QColor darkest(Qt::white);
+          double ink = 0.0;
+          for (int dx = -half_width; dx <= half_width; ++dx) {
+            for (int dy = -half_height; dy <= half_height; ++dy) {
+              const QColor pixel = image.pixelColor(cx + dx, cy + dy);
+              if (pixel.red() < darkest.red()) darkest = pixel;
+              ink += (255.0 - pixel.red()) / 255.0;
+            }
           }
-          return min_r;
+          // Normalize across DPR and integrate the entire stroke. A partial
+          // pixel moving from one row to two must not change the fade verdict.
+          return {darkest, ink / ((2 * half_width + 1) * dpr)};
         };
-        const int border_min_1x = sample_top_border_min_red(1.0);
-        const int border_min_05x = sample_top_border_min_red(0.5);
-        const int border_min_025x = sample_top_border_min_red(0.25);
-        require(border_min_1x == 0 && border_min_05x >= 50 &&
-                    border_min_025x > border_min_05x + 20,
-                "Batch 4: Control block border must fade progressively when zoomed out (0.5x/0.25x) while staying pure black at 1x");
+        enum class StrokeColor { kCrispBlack, kAntialiasedBlack, kDomainBlue };
+        auto require_zoom_fade = [&](QPointF world, StrokeColor color,
+                                     const char* message) {
+          const StrokeSample full = sample_horizontal_stroke(world, 1.0);
+          const StrokeSample half = sample_horizontal_stroke(world, 0.5);
+          const StrokeSample quarter = sample_horizontal_stroke(world, 0.25);
+          const int r = full.darkest.red();
+          const int g = full.darkest.green();
+          const int b = full.darkest.blue();
+          // A wider, antialiased electrical stroke can split its black ink
+          // over adjacent rows without leaving an individually black pixel.
+          const bool correct_color =
+              color == StrokeColor::kCrispBlack
+                  ? full.darkest == QColor(Qt::black)
+                  : r <= 100 &&
+                        (color == StrokeColor::kDomainBlue
+                             ? b > r + 40
+                             : std::abs(r - g) <= 2 && std::abs(r - b) <= 2);
+          const bool fades =
+              correct_color && half.darkest.red() >= std::max(50, r + 30) &&
+              quarter.darkest.red() >= 50 && quarter.coverage > 0.15 &&
+              half.coverage < 0.8 * full.coverage &&
+              quarter.coverage < 0.8 * half.coverage;
+          if (!fades) {
+            std::cerr << "Stroke color " << r << '/' << g << '/' << b
+                      << "; reduced red minima " << half.darkest.red() << '/'
+                      << quarter.darkest.red() << "; coverage "
+                      << full.coverage << '/' << half.coverage << '/'
+                      << quarter.coverage << '\n';
+          }
+          require(fades, message);
+        };
+        require_zoom_fade(
+            QPointF((b4_br.l + b4_br.r) * 0.5, b4_br.t),
+            StrokeColor::kCrispBlack,
+            "Batch 4: Control block border must remain black at 1x and visibly fade at each smaller zoom");
 
         b3c->LoadTopology(20);
         localroute::Id preset_mux_id = 0;
@@ -1572,48 +1773,17 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         b3c->ResetLocalView();
         CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -200.0));
 
-        auto sample_wire_mid_min_red = [&](double wx, double wy, double z) -> int {
-          CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z);
-          QApplication::processEvents();
-          const QImage wimg = b3c->grab().toImage();
-          const qreal wdpr = wimg.devicePixelRatio();
-          const QPointF sp = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF(wx, wy));
-          const int sx = std::clamp(
-              static_cast<int>(std::lround(sp.x() * wdpr)), 0,
-              wimg.width() - 1);
-          const int cy = static_cast<int>(std::lround(sp.y() * wdpr));
-          const int span = static_cast<int>(std::ceil(4.0 * wdpr));
-          int min_r = 255;
-          for (int dy = -span; dy <= span; ++dy) {
-            min_r = std::min(
-                min_r, wimg.pixelColor(
-                           sx, std::clamp(cy + dy, 0, wimg.height() - 1))
-                           .red());
-          }
-          return min_r;
-        };
-        const int ctrl_w_1x = sample_wire_mid_min_red(0.0, -60.0, 1.0);
-        const int ctrl_w_05x = sample_wire_mid_min_red(0.0, -60.0, 0.5);
-        const int ctrl_w_025x = sample_wire_mid_min_red(0.0, -60.0, 0.25);
-        require(ctrl_w_1x == 0 && ctrl_w_05x >= 50 &&
-                    ctrl_w_025x > ctrl_w_05x + 20,
-                "Batch 4: Control wire must fade smoothly at 0.5x/0.25x while staying pure black at 1x");
-
-        const int phys_blk_1x = sample_wire_mid_min_red(0.0, 60.0, 1.0);
-        const int phys_blk_05x = sample_wire_mid_min_red(0.0, 60.0, 0.5);
-        const int phys_blk_025x = sample_wire_mid_min_red(0.0, 60.0, 0.25);
-        require(phys_blk_1x == 0 && phys_blk_05x >= 50 &&
-                    phys_blk_025x > phys_blk_05x + 20,
-                "Batch 4: Electrical wire (default black mode) must fade smoothly at 0.5x/0.25x while staying pure black at 1x");
-
+        require_zoom_fade(
+            QPointF(0.0, -60.0), StrokeColor::kCrispBlack,
+            "Batch 4: Control wire must fade smoothly at 0.5x/0.25x while staying pure black at 1x");
+        require_zoom_fade(
+            QPointF(0.0, 60.0), StrokeColor::kAntialiasedBlack,
+            "Batch 4: Electrical wire must be black at 1x and visibly fade at 0.5x/0.25x");
         b3c->SetPhysicalDomainsColorEnabled(true);
-        const int phys_dom_1x = sample_wire_mid_min_red(0.0, 60.0, 1.0);
-        const int phys_dom_05x = sample_wire_mid_min_red(0.0, 60.0, 0.5);
-        const int phys_dom_025x = sample_wire_mid_min_red(0.0, 60.0, 0.25);
+        require_zoom_fade(
+            QPointF(0.0, 60.0), StrokeColor::kDomainBlue,
+            "Batch 4: Electrical wire (domain-colored mode) must fade smoothly at 0.5x/0.25x");
         b3c->SetPhysicalDomainsColorEnabled(false);
-        require(phys_dom_1x <= 20 && phys_dom_05x > phys_dom_1x + 30 &&
-                    phys_dom_025x > phys_dom_05x + 20,
-                "Batch 4: Electrical wire (domain-colored mode) must fade smoothly at 0.5x/0.25x");
 
         // 4.7: UI Batch 4 P0/P1 convergence regression matrix
         // (a) P0-1: Selected control wire + click inside 5px Mux body must NOT

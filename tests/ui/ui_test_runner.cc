@@ -8,12 +8,15 @@ int main(int argc, char* argv[]) {
   bool hidpi_enabled = false;
   bool sessions_only = false;
   bool icons_only = false;
+  bool marquee_only = false;
   QString out_path;
   QString capture_dir;
   for (int i = 1; i < argc; ++i) {
     const QString arg = QString::fromLocal8Bit(argv[i]);
     if (arg == QLatin1String("--project-sessions-only")) {
       sessions_only = true;
+    } else if (arg == QLatin1String("--marquee-only")) {
+      marquee_only = true;
     } else if (arg == QLatin1String("--icons-only")) {
       icons_only = true;
     } else if (arg == QLatin1String("--hidpi=on")) {
@@ -32,6 +35,7 @@ int main(int argc, char* argv[]) {
     QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
   }
 
+  QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
   QApplication app(argc, argv);
   if (!capture_dir.isEmpty()) {
     if (QStyle* fusion = QStyleFactory::create(QStringLiteral("Fusion"))) {
@@ -46,6 +50,11 @@ int main(int argc, char* argv[]) {
   }
 
   try {
+    if (marquee_only) {
+      ui_tests::CheckMarqueeOverview();
+      std::cout << "UI_MARQUEE_PASS" << std::endl;
+      return 0;
+    }
     if (icons_only) {
       QWidget host;
       host.show();

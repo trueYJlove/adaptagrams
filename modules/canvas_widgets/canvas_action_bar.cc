@@ -128,6 +128,9 @@ bool CanvasWidget::ComputeSelectionWorldBounds(
   double min_t = std::numeric_limits<double>::max();
   double max_r = std::numeric_limits<double>::lowest();
   double max_b = std::numeric_limits<double>::lowest();
+  // Only measure labels actually drawn by DrawLayer3BlocksAndAnnotations.
+  const bool include_names = include_visible_labels && zoom_ >= 0.15 &&
+                             zoom_ * 9.0 >= theme_config_.text_lod_screen_px;
   bool ok = false;
   for (localroute::Id id : selected_blocks_) {
     const auto it = blocks.find(id);
@@ -137,8 +140,7 @@ bool CanvasWidget::ComputeSelectionWorldBounds(
     min_t = std::min(min_t, wr.t);
     max_r = std::max(max_r, wr.r);
     max_b = std::max(max_b, wr.b);
-    if (include_visible_labels &&
-        canvas_model_.BlockShouldShowName(id, false, true)) {
+    if (include_names && canvas_model_.BlockShouldShowName(id, false, true)) {
       const localroute::Rect nr = ComputeBlockNameWorldRect(id, false, true);
       if (nr.r > nr.l && nr.b > nr.t) {
         min_l = std::min(min_l, nr.l);

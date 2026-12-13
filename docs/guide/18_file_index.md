@@ -1,11 +1,11 @@
-# 第 18 章：全仓 153 个源码文件完整索引
+# 第 18 章：全仓 154 个源码文件完整索引
 
 ## 使用指南
 
-本章收录了仓库中**全部 153 个 C/C++ 头文件与源文件**（涵盖 `include/`、`src/`、`modules/`、`apps/`、`tests/`），按架构层级与对应导读章节分组排列。
+本章收录了仓库中**全部 154 个 C/C++ 头文件与源文件**（涵盖 `include/`、`src/`、`modules/`、`apps/`、`tests/`），按架构层级与对应导读章节分组排列。
 
 - 当你在代码评审、Bug 定位或重构中遇到某个陌生文件时，直接按 `Ctrl+F` 搜索文件名，即可 3 秒看清它的**一句话职责**以及**应该翻开哪一章深入阅读**。
-- 本索引与仓库源码保持 100% 完整覆盖（153 / 153，零遗漏）。
+- 本索引与仓库源码保持 100% 完整覆盖（154 / 154，零遗漏）。
 
 ---
 
@@ -139,7 +139,7 @@
 
 ---
 
-## 四、L3/L4 Qt5 商业工作台与桌面入口（`modules/canvas_widgets/` & `apps/canvas_app/`，59 个文件，对应第 14 章）
+## 四、L3/L4 Qt5 商业工作台与桌面入口（`modules/canvas_widgets/` & `apps/canvas_app/`，60 个文件，对应第 14 章）
 
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
@@ -158,9 +158,10 @@
 | `modules/canvas_widgets/canvas_config_and_modes.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `ConfigService` 绑定、主题/交互热更新、路由/交叉/视觉预览模式切换与跨屏 DPR 同步 |
 | `modules/canvas_widgets/canvas_cache_ops.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 路线渲染缓存 `route_cache_`、引脚连接索引与 `SpatialSceneIndex` 增量同步维护 |
 | `modules/canvas_widgets/canvas_model_ops.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 模型查询、选区状态判定、视口缩略图抓取与 Viewmark 书签有效性维护/跳转 |
-| `modules/canvas_widgets/canvas_edit_commands.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `Undo`/`Redo` 调度、`ApplyEditPayload()` 事务回放、已移除页面与撤销栈的托管、`RouteAll()` 与 SVG 视口导出 |
+| `modules/canvas_widgets/canvas_edit_commands.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `Undo`/`Redo` 调度、`ApplyEditPayload()` 事务回放、检查器属性更改、已移除页面与撤销栈的托管、`RouteAll()` 与 SVG 视口导出 |
 | `modules/canvas_widgets/canvas_auto_arrange.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 一键自动排版 `ArrangeSystemAutomatically()`、`InferElectricalRole()` 与 `InferPhaseIndex()` 桥接实现 |
 | `modules/canvas_widgets/canvas_editing.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 模板建块、剪贴板复制/剪切/粘贴、删除、对齐/分布/尺寸匹配与 `Ctrl+G` 创建子系统 |
+| `modules/canvas_widgets/canvas_subtree_copy.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 剪贴板与拖拽复制的子树值快照、分层编号重映射、页面挂接与预览同步 |
 | `modules/canvas_widgets/canvas_dialogs_and_ports.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 子系统边沿端口增删移动、断点列表/调试步进对话框与仿真状态交互 |
 | `modules/canvas_widgets/canvas_action_bar.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 悬浮操作栏同步、紧凑视口浮层防重叠排布 `LayoutOverlayWidgets()` 与多选包围盒判定 |
 | `modules/canvas_widgets/canvas_hit_test.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 模块、端口、缩放手柄、连线/端点/拐点、徽标、Area 与多选外框边带的缩放自适应命中测试 |
@@ -177,7 +178,7 @@
 | `modules/canvas_widgets/canvas_wiring_commit.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 活动拖拽统一原子落盘 `CommitActiveDrag()` 与 `Esc` 无损回滚 `CancelActiveDrag()` |
 | `modules/canvas_widgets/canvas_navigation.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 相机委托、140 ms 三次缓出平滑拟合动画 `AnimateCameraTo()`、`FitAll()` 与视图历史导航 |
 | `modules/canvas_widgets/canvas_selection_nav.cc` | [第 14 章](14_canvas_widgets_and_app.md) | Selection Mode 键盘焦点跳转（`Arrow`/`Ctrl+Home`/`Ctrl+Space`）与方向键微调 |
-| `modules/canvas_widgets/canvas_render_pipeline_host.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 实时 `RenderPipeline` 初始化 `InitRenderPipeline()`、`paintEvent()`、Layer 1 Area 与 Trace 蒙版 |
+| `modules/canvas_widgets/canvas_render_pipeline_host.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 实时 `RenderPipeline` 初始化 `InitRenderPipeline()`、`paintEvent()`、Layer 1 Area 与 Trace 蒙版；概览框选叠层与批量圆帽 `DrawRoundHaloBatch()` |
 | `modules/canvas_widgets/canvas_render_signals.cc` | [第 14 章](14_canvas_widgets_and_app.md) | Layer 2 控制与物理信号线、两遍法选中高亮与分支父干线裁剪绘制 |
 | `modules/canvas_widgets/canvas_render_signal_crossings.cc` | [第 14 章](14_canvas_widgets_and_app.md) | Layer 2 X/Y 轴 64 分桶正交交叉求解、连续 `QLinearGradient` 渐隐与高密度分档批绘 |
 | `modules/canvas_widgets/canvas_render_signal_badges.cc` | [第 14 章](14_canvas_widgets_and_app.md) | Layer 2 焊点、实心入线箭头、悬空红虚线、维数标签、采样率与 Port Value 徽标绘制 |
@@ -224,7 +225,7 @@
 | `tests/bench_large_scale.cc` | [第 15 章](15_testing_and_benchmarks.md) | L0 性能基准 `bench_large_scale`：1k–10k 路由场景（`D_cold`/`D_drag`/`A`/`B20`/`B50`/`C`/`async`）与 3k/5k 省网基准 |
 | `tests/core/canvas_core_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L1 `test_canvas_core` 无头单测：配置热重载、块目录、模型、快捷键守卫、空间索引、求值器与序列化 |
 | `tests/visual/visual_golden_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L2 `test_visual_golden` 无 QWidget 离屏像素黄金测试：Tunnel 数学、缩放淡化、选框对齐、矢量符号与相机变换 |
-| `tests/ui/canvas_test_peer.h` | [第 15 章](15_testing_and_benchmarks.md) | L3 测试专用友元对等体 `CanvasTestPeer` 声明（承载全部 41 个 UI 探测与模拟钩子） |
+| `tests/ui/canvas_test_peer.h` | [第 15 章](15_testing_and_benchmarks.md) | L3 测试专用友元对等体 `CanvasTestPeer` 声明（承载 UI 探测与模拟钩子） |
 | `tests/ui/canvas_test_peer.cc` | [第 15 章](15_testing_and_benchmarks.md) | `CanvasTestPeer` 模拟鼠标/键盘/滚轮/拖拽/缩放与动作栏调用实现 |
 | `tests/ui/ui_test_common.h` | [第 15 章](15_testing_and_benchmarks.md) | L3 UI 回归共享上下文 `UiTestContext`、`require()` 断言与 4 组套件声明 |
 | `tests/ui/ui_test_runner.cc` | [第 15 章](15_testing_and_benchmarks.md) | `test_canvas_ui` 主入口：解析 `--hidpi` / `--capture-ui`，调度离屏交互回归或 `--icons-only` 图标检查 |
@@ -238,7 +239,7 @@
 
 ## 自查核对
 
-- **覆盖统计**：L0（43）+ L1（17）+ L2 Render（12）+ L3/L4 Widgets & App（59）+ Tests（22）= **153 / 153 个文件**。
+- **覆盖统计**：L0（43）+ L1（17）+ L2 Render（12）+ L3/L4 Widgets & App（60）+ Tests（22）= **154 / 154 个文件**。
 - 新增源码文件时，请同步在对应架构章节与本章索引表中补充条目，保持导读与仓库 1:1 对齐。
 
 ### 配套工程工具（不计入 C/C++ 文件总数）

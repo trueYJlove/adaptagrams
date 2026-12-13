@@ -513,7 +513,20 @@ int main(int argc, char* argv[]) {
       root.routes.emplace_back(10, manual_rt);
       root.model.EnsureBlock(1, "Tiny").port_label_mode =
           canvas::core::PortLabelMode::kSignalName;
-      root.model.EnsureSignal(10).is_diagonal_manual = true;
+      auto& signal = root.model.EnsureSignal(10);
+      signal.is_diagonal_manual = true;
+      signal.extra_labels = {{"extra A", 0.23}, {"extra B", 0.71}};
+      canvas::core::CanvasDanglingSignal branch;
+      branch.id = 11;
+      branch.attached_block_id = 1;
+      branch.attached_pin_id = 100;
+      branch.is_branch_anchor = true;
+      branch.points = {{40.0, 20.0}, {60.0, 20.0}, {60.0, 45.0}};
+      root.model.AddDanglingSignal(branch);
+      auto pin_stub = branch;
+      pin_stub.id = 12;
+      pin_stub.is_branch_anchor = false;
+      root.model.AddDanglingSignal(std::move(pin_stub));
 
       canvas::core::CanvasAnnotation ann;
       ann.id = 77;
@@ -563,6 +576,22 @@ int main(int argc, char* argv[]) {
               !loaded.model_viewmarks[0].dimmed &&
               loaded.model_viewmarks[1].dimmed,
           "ModelSerializer round-trip, 5x5 clamp or Viewmark dimming failed");
+      const auto& reopened_model = loaded.pages.front().model;
+      Require(
+          reopened_model.FindSignal(10) &&
+              reopened_model.FindSignal(10)->extra_labels ==
+                  proj.pages.front().model.FindSignal(10)->extra_labels,
+          "ModelSerializer must preserve extra label text, position and order");
+      const auto& stubs = reopened_model.dangling_signals();
+      Require(stubs.size() == 2 && stubs[0].is_branch_anchor &&
+                  stubs[0].attached_block_id == branch.attached_block_id &&
+                  stubs[0].attached_pin_id == branch.attached_pin_id &&
+                  stubs[0].points.size() == branch.points.size() &&
+                  stubs[0].points.front().x == branch.points.front().x &&
+                  stubs[0].points.back().y == branch.points.back().y &&
+                  !stubs[1].is_branch_anchor,
+              "ModelSerializer must distinguish branch and pin dangling wires");
+
 
       canvas::core::SerializedProject bad;
       Require(!canvas::core::ModelSerializer::DeserializeFromBytes(

@@ -1144,10 +1144,12 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
         const QImage rendered = canvas->grab().toImage();
         auto has_selection_blue_near = [&](QPointF world_pt) -> bool {
           const QPointF sp = world_to_screen(world_pt);
-          const int cx = static_cast<int>(std::lround(sp.x()));
-          const int cy = static_cast<int>(std::lround(sp.y()));
-          for (int dy = -6; dy <= 6; ++dy) {
-            for (int dx = -6; dx <= 6; ++dx) {
+          const qreal dpr = rendered.devicePixelRatio();
+          const int cx = static_cast<int>(std::lround(sp.x() * dpr));
+          const int cy = static_cast<int>(std::lround(sp.y() * dpr));
+          const int span = static_cast<int>(std::ceil(6.0 * dpr));
+          for (int dy = -span; dy <= span; ++dy) {
+            for (int dx = -span; dx <= span; ++dx) {
               const int px = cx + dx;
               const int py = cy + dy;
               if (px < 0 || py < 0 || px >= rendered.width() ||

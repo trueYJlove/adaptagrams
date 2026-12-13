@@ -335,6 +335,7 @@ void CanvasWidget::CancelActiveDrag() {
       return;
     case DragKind::kMoveArea:
       if (area_dup_spawned_) {
+        DetachPages(pending_dup_cmd_);
         for (const auto& c : pending_dup_cmd_.conns) {
           RemoveConnectorIncremental(c.id);
         }
@@ -487,6 +488,7 @@ void CanvasWidget::CancelActiveDrag() {
       pressed_single_block_id_ = 0;
       if (has_pending_dup_cmd_) {
         has_pending_dup_cmd_ = false;
+        DetachPages(pending_dup_cmd_);
         for (const auto& c : pending_dup_cmd_.conns) {
           RemoveConnectorIncremental(c.id);
         }

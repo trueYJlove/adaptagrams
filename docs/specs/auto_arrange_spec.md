@@ -73,7 +73,7 @@
 ## 4. `kAsync` 零拷贝提交与单步原子 Undo/Redo
 
 - **单锁无 `Clone()` 提交**：`AsyncLocalRouter::ApplyLayeredLayoutAndFallback(moves, pin_updates, layered_routes, fallback_conns)` 直接在主线程 `model_` 完成全量批处理与局部兜底后，同一把锁内执行 `FlushCoalescedEditsLocked()` 并按严格 FIFO 顺序入队 `kUpdateBlockPins -> kMoveBatch -> kSetRoute`，彻底消除 `Clone()` 内存峰值与多线程抢跑。
-- **全要素原子快照（`EditPayload::Kind::kAutoArrange`）**：单步 `Ctrl+Z / Ctrl+Y` 统一覆盖模块矩形、`before_block_pins / after_block_pins`、`block_visuals / after_block_visuals`（含 `flipped` 状态及 `content_preview_cache_` 清理）、收敛路由快照（零 `kPending`）、`is_diagonal_manual`、`Area` 包围框及跟随移动的注释连接器（同时支持 `target_block_id` 与 `target_area_id`）；大文档按 `auto_layout_max_undo_snapshots`（默认 `3`，配置热重载调小时立即裁剪存量）修剪最旧快照的路由重负载并支持在同步/异步模式下安全重布还原（不清空 `user_modified`）。
+- **全要素原子快照（`EditPayload::Kind::kAutoArrange`）**：单步 `Ctrl+Z / Ctrl+Y` 统一覆盖模块矩形、`before_block_pins / after_block_pins`、`block_visuals / after_block_visuals`（含 `flipped` 状态及 `content_preview_cache_` 清理）、收敛路由快照（零 `kPending`）、`is_diagonal_manual`、`Area` 包围框及跟随移动的注释连接器（同时支持 `target_block_id` 与 `target_area_id`）；大文档按 `auto_layout_max_undo_snapshots`（默认 `3`，配置热重载调小时立即裁剪存量）修剪最旧快照的自动路由。任一方向包含手工走线的连线保留前后两份快照，撤销恢复精确手工点列，重做使用排版后的状态；其余路线按复原后的块位和引脚重新计算。
 
 ---
 

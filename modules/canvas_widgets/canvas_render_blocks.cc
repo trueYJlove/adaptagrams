@@ -115,7 +115,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       const auto& b = view.block(id);
       const QRectF r(b.rect.l, b.rect.t, b.rect.r - b.rect.l,
                      b.rect.b - b.rect.t);
-      const bool selected = selected_blocks_.count(id) != 0;
+      const bool selected =
+          !IsMarqueeBackdropPass() && selected_blocks_.count(id) != 0;
       if (!run_rects.isEmpty() && selected != run_selected) {
         painter->setBrush(run_selected
                               ? QBrush(TokenColor(theme_config_.selection))
@@ -149,7 +150,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
                            (visual && visual->kind == BlockKind::kBusbar);
     const bool borderless_power =
         visual && canvas::render::IsBorderlessPowerGridSymbol(visual->type_id);
-    const bool selected = selected_blocks_.count(id) != 0;
+    const bool selected =
+        !IsMarqueeBackdropPass() && selected_blocks_.count(id) != 0;
     const bool hovered = (id == hover_name_revealed_block_id_);
     const bool is_obstacle = block.pins.empty() && !is_busbar;
     const bool is_phys_block =

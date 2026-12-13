@@ -188,6 +188,14 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         flat_caps && static_cast<int>(flat_caps->size()) == segs.size();
     const double wf = static_cast<double>(width_px);
     const double r = wf * 0.5;
+    // Use the same round-cap raster as the live marquee. Keep translucent
+    // colors, partial-pixel scales, diagonal strokes and flat ends exact.
+    const qreal dpr = painter->device()->devicePixelRatioF();
+    const bool batch = !st.high_detail && segs.size() > 256 &&
+                       col.alpha() == 255 &&
+                       qFuzzyCompare(dpr, qreal(qRound(dpr)));
+    QVector<QRect> halos;
+    QVector<QPoint> caps;
     QVector<QLineF> round_lines;
     round_lines.reserve(segs.size());
     QVector<QLineF> flat_lines;
@@ -222,7 +230,17 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         q0 = p0;
         q1 = p1;
       }
-      if (fc == 0) {
+      if (batch && fc == 0 && (q0.x() == q1.x() || q0.y() == q1.y())) {
+        // q0 and q1 are sorted and snapped to pixel centers above.
+        const QPoint a = (q0 - QPointF(0.5, 0.5)).toPoint();
+        const QPoint b = (q1 - QPointF(0.5, 0.5)).toPoint();
+        const int half = width_px / 2;
+        const QRect body(a, b);
+        halos.append(a.x() == b.x() ? body.adjusted(-half, 0, half, 0)
+                                    : body.adjusted(0, -half, 0, half));
+        caps.append(a);
+        caps.append(b);
+      } else if (fc == 0) {
         round_lines.append(QLineF(q0, q1));
       } else {
         flat_lines.append(QLineF(q0, q1));
@@ -233,6 +251,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     painter->save();
     painter->resetTransform();
     painter->setRenderHint(QPainter::Antialiasing, true);
+    DrawRoundHaloBatch(*painter, col, width_px, halos, caps);
     if (!round_lines.isEmpty()) {
       QPen rp(col, wf, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
       painter->setPen(rp);
@@ -260,7 +279,6 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
 
   const auto& view = ActiveView();
   const auto& routes = view.all_routes();
-  const auto& all_blocks = view.all_blocks();
   const auto& all_conns = view.all_conns();
   const double inv_zoom = st.inv_zoom;
   auto is_hi_bucket = [](int bucket) {
@@ -842,7 +860,8 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       const CanvasSignalState state = ResolveRenderSignal(
           canvas_model_, cid, compilation_visual_preview_enabled_);
 
-      const bool selected = highlighted_conns_.count(cid) != 0;
+      const bool selected =
+          !IsMarqueeBackdropPass() && highlighted_conns_.count(cid) != 0;
       const bool custom_style = IsCompiledCustomWire(
           canvas_model_, all_conns, cid,
           compilation_visual_preview_enabled_);
@@ -1177,6 +1196,12 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   }
   visible_conn_count_ = st.drawn_conns;
 
+  if (!IsMarqueeBackdropPass()) DrawDanglingSignals(painter);
+}
+
+void CanvasWidget::DrawDanglingSignals(QPainter* painter) {
+  const auto& all_blocks = ActiveView().all_blocks();
+  const double inv_zoom = 1.0 / std::max(zoom_, 0.05);
   // Unconnected / Dangling red dashed lines & output red hollow chevron '>'.
   active_healing_id_ = 0;
   for (const CanvasDanglingSignal& dangling : canvas_model_.dangling_signals()) {

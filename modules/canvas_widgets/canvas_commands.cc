@@ -4,6 +4,8 @@
 
 #include "canvas_commands.h"
 
+#include <algorithm>
+#include <unordered_set>
 #include <utility>
 
 #include "canvas_widget.h"
@@ -22,10 +24,23 @@ CanvasEditCommand::~CanvasEditCommand() {
 }
 
 void CanvasEditCommand::PruneRoutes() {
-  payload_.before_routes.clear();
-  payload_.before_routes.shrink_to_fit();
-  payload_.after_routes.clear();
-  payload_.after_routes.shrink_to_fit();
+  // Manual geometry is document state, not an evictable routing cache.
+  // Keep its opposite snapshot too: redo must be able to unlock a route
+  // that auto-arrange deliberately replaced with automatic geometry.
+  std::unordered_set<localroute::Id> manual;
+  for (const auto* routes : {&payload_.before_routes, &payload_.after_routes}) {
+    for (const auto& [id, route] : *routes) {
+      if (route.user_modified) manual.insert(id);
+    }
+  }
+  for (auto* routes : {&payload_.before_routes, &payload_.after_routes}) {
+    routes->erase(std::remove_if(routes->begin(), routes->end(),
+                                 [&](const auto& snapshot) {
+                                   return manual.count(snapshot.first) == 0;
+                                 }),
+                  routes->end());
+    routes->shrink_to_fit();
+  }
   payload_.routes_pruned = true;
 }
 

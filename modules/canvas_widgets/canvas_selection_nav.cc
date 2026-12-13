@@ -350,6 +350,31 @@ bool CanvasWidget::NavigateToHierarchyTarget(PageId block_id, PageId parent) {
   return EnterSubsystem(block_id);
 }
 
+canvas::core::SerializedPage CanvasWidget::PageData(
+    PageId id, const PageSnapshot& snapshot) {
+  canvas::core::SerializedPage sp;
+  sp.page_id = id;
+  sp.name = snapshot.name;
+  sp.zoom = snapshot.zoom;
+  sp.pan_x = snapshot.pan_offset.x();
+  sp.pan_y = snapshot.pan_offset.y();
+  sp.model = snapshot.model;
+  for (const auto& bkv : snapshot.router->all_blocks()) {
+    sp.blocks.push_back(bkv.second);
+  }
+  std::sort(sp.blocks.begin(), sp.blocks.end(),
+            [](const auto& a, const auto& b) { return a.id < b.id; });
+  for (const auto& ckv : snapshot.router->all_conns()) {
+    sp.conns.push_back(ckv.second);
+  }
+  std::sort(sp.conns.begin(), sp.conns.end(),
+            [](const auto& a, const auto& b) { return a.id < b.id; });
+  for (const auto& rkv : snapshot.router->all_routes()) {
+    sp.routes.push_back(rkv);
+  }
+  return sp;
+}
+
 bool CanvasWidget::SaveProjectFile(const QString& path, std::string* error) {
   FinishPendingEdits();
   SaveCurrentPage();
@@ -369,27 +394,7 @@ bool CanvasWidget::SaveProjectFile(const QString& path, std::string* error) {
   for (localroute::Id pid : ids) {
     const auto& snap = saved_pages_.at(pid);
     if (!snap || !snap->router) continue;
-    canvas::core::SerializedPage sp;
-    sp.page_id = pid;
-    sp.name = snap->name;
-    sp.zoom = snap->zoom;
-    sp.pan_x = snap->pan_offset.x();
-    sp.pan_y = snap->pan_offset.y();
-    sp.model = snap->model;
-    for (const auto& bkv : snap->router->all_blocks()) {
-      sp.blocks.push_back(bkv.second);
-    }
-    std::sort(sp.blocks.begin(), sp.blocks.end(),
-              [](const auto& a, const auto& b) { return a.id < b.id; });
-    for (const auto& ckv : snap->router->all_conns()) {
-      sp.conns.push_back(ckv.second);
-    }
-    std::sort(sp.conns.begin(), sp.conns.end(),
-              [](const auto& a, const auto& b) { return a.id < b.id; });
-    for (const auto& rkv : snap->router->all_routes()) {
-      sp.routes.push_back(rkv);
-    }
-    project.pages.push_back(std::move(sp));
+    project.pages.push_back(PageData(pid, *snap));
   }
   Parents parents;
   if (!ValidateTree(project, &parents, error)) return false;

@@ -144,6 +144,11 @@ if(LOCALROUTE_BUILD_TESTS)
 
         # Qt reads the global scale before QApplication is constructed.
         foreach(scale IN ITEMS 1 2)
+            add_test(NAME qt.ui_marquee_${scale}x
+                COMMAND test_canvas_ui --hidpi=on --marquee-only)
+            set_tests_properties(qt.ui_marquee_${scale}x PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCREEN_SCALE_FACTORS=1;QT_SCALE_FACTOR=${scale}"
+            )
             add_test(NAME qt.ui_icons_${scale}x
                 COMMAND test_canvas_ui --hidpi=on --icons-only)
             set_tests_properties(qt.ui_icons_${scale}x PROPERTIES

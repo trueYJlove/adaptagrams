@@ -94,6 +94,14 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
     }
   }
 
+  const bool contain_wire = interaction_config_.wire_selection ==
+                            MarqueeSelectionPolicy::kContainment;
+  // The closed marquee is convex. All vertices inside is both necessary and
+  // sufficient, including diagonal segments and paths that leave and return.
+  auto inside = [&](localroute::Point p) {
+    return p.x >= sel_box.l && p.x <= sel_box.r && p.y >= sel_box.t &&
+           p.y <= sel_box.b;
+  };
   std::unordered_set<localroute::Id> cur_conns;
   std::vector<std::pair<double, localroute::Id>> hit_conn_dists;
   for (localroute::Id cid : route_spatial_index_.Query(sel_box)) {
@@ -112,15 +120,11 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
             PinPos(all_blocks.at(cit->second.src), cit->second.sp);
         const localroute::Point b =
             PinPos(all_blocks.at(cit->second.dst), cit->second.dp);
+        // The pending preview's optional corner is (b.x, a.y).
+        if (contain_wire && (!inside(a) || !inside(b))) continue;
         auto seg_hit = [&](localroute::Point p0, localroute::Point p1) {
           const bool ok =
-              interaction_config_.wire_selection ==
-                      MarqueeSelectionPolicy::kContainment
-                  ? (p0.x >= sel_box.l && p0.x <= sel_box.r &&
-                     p0.y >= sel_box.t && p0.y <= sel_box.b &&
-                     p1.x >= sel_box.l && p1.x <= sel_box.r &&
-                     p1.y >= sel_box.t && p1.y <= sel_box.b)
-                  : SegmentIntersectsRect(p0, p1, sel_box);
+              contain_wire || SegmentIntersectsRect(p0, p1, sel_box);
           if (ok) {
             best_d2 = std::min(
                 best_d2, PointToSegDistSq(drag_start_world_, QPointF(p0.x, p0.y),
@@ -137,17 +141,12 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
       }
     } else {
       const auto& pts = rit->second.points;
+      if (contain_wire && !std::all_of(pts.begin(), pts.end(), inside))
+        continue;
       for (std::size_t j = 1; j < pts.size(); ++j) {
         const localroute::Point& p0 = pts[j - 1];
         const localroute::Point& p1 = pts[j];
-        const bool contains = p0.x >= sel_box.l && p0.x <= sel_box.r &&
-                              p0.y >= sel_box.t && p0.y <= sel_box.b &&
-                              p1.x >= sel_box.l && p1.x <= sel_box.r &&
-                              p1.y >= sel_box.t && p1.y <= sel_box.b;
-        if (interaction_config_.wire_selection ==
-                    MarqueeSelectionPolicy::kContainment
-                ? contains
-                : SegmentIntersectsRect(p0, p1, sel_box)) {
+        if (contain_wire || SegmentIntersectsRect(p0, p1, sel_box)) {
           hit_wire = true;
           best_d2 = std::min(
               best_d2, PointToSegDistSq(drag_start_world_, QPointF(p0.x, p0.y),
@@ -176,24 +175,24 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
         dy_s = pin.y - anchor.y;
       }
     }
-    bool hit_d = false;
+    auto displayed = [&](localroute::Point p) {
+      return localroute::Point{p.x + dx_s, p.y + dy_s};
+    };
+    if (contain_wire) {
+      if (std::all_of(
+              d.points.begin(), d.points.end(),
+              [&](localroute::Point p) { return inside(displayed(p)); })) {
+        cur_dangling.insert(d.id);
+      }
+      continue;
+    }
     for (std::size_t j = 1; j < d.points.size(); ++j) {
-      const localroute::Point p0{d.points[j - 1].x + dx_s,
-                                 d.points[j - 1].y + dy_s};
-      const localroute::Point p1{d.points[j].x + dx_s, d.points[j].y + dy_s};
-      const bool contains = p0.x >= sel_box.l && p0.x <= sel_box.r &&
-                            p0.y >= sel_box.t && p0.y <= sel_box.b &&
-                            p1.x >= sel_box.l && p1.x <= sel_box.r &&
-                            p1.y >= sel_box.t && p1.y <= sel_box.b;
-      if (interaction_config_.wire_selection ==
-                  MarqueeSelectionPolicy::kContainment
-              ? contains
-              : SegmentIntersectsRect(p0, p1, sel_box)) {
-        hit_d = true;
+      if (SegmentIntersectsRect(displayed(d.points[j - 1]),
+                                displayed(d.points[j]), sel_box)) {
+        cur_dangling.insert(d.id);
         break;
       }
     }
-    if (hit_d) cur_dangling.insert(d.id);
   }
 
   std::unordered_set<localroute::Id> cur_annotations;
@@ -213,54 +212,6 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
                    : a.rect.Intersects(sel_box)) {
       cur_annotations.insert(a.id);
     }
-  }
-
-  // Prune exited entries from marquee_enter_order_.
-  marquee_enter_order_.erase(
-      std::remove_if(marquee_enter_order_.begin(), marquee_enter_order_.end(),
-                     [&](const MarqueeEntry& e) {
-                       return e.kind == MarqueeEntry::Kind::kBlock
-                                  ? cur_blocks.count(e.id) == 0
-                                  : cur_conns.count(e.id) == 0;
-                     }),
-      marquee_enter_order_.end());
-
-  // Append newly entered blocks/conns ordered by distance from marquee origin.
-  struct NewEntry {
-    double dist_sq = 0.0;
-    MarqueeEntry entry;
-  };
-  std::vector<NewEntry> new_entries;
-  auto already_tracked = [&](MarqueeEntry::Kind k, localroute::Id id) {
-    for (const MarqueeEntry& e : marquee_enter_order_) {
-      if (e.kind == k && e.id == id) return true;
-    }
-    return false;
-  };
-  for (const auto& bd : hit_block_dists) {
-    if (!already_tracked(MarqueeEntry::Kind::kBlock, bd.second)) {
-      new_entries.push_back(
-          {bd.first, {MarqueeEntry::Kind::kBlock, bd.second}});
-    }
-  }
-  for (const auto& cd : hit_conn_dists) {
-    if (!already_tracked(MarqueeEntry::Kind::kConn, cd.second)) {
-      new_entries.push_back({cd.first, {MarqueeEntry::Kind::kConn, cd.second}});
-    }
-  }
-  std::sort(new_entries.begin(), new_entries.end(),
-            [](const NewEntry& a, const NewEntry& b) {
-              if (std::abs(a.dist_sq - b.dist_sq) > 1e-6) {
-                return a.dist_sq < b.dist_sq;
-              }
-              if (a.entry.kind != b.entry.kind) {
-                return static_cast<int>(a.entry.kind) <
-                       static_cast<int>(b.entry.kind);
-              }
-              return a.entry.id < b.entry.id;
-            });
-  for (const NewEntry& ne : new_entries) {
-    marquee_enter_order_.push_back(ne.entry);
   }
 
   // Combine base selection (for Shift/Ctrl additive) + live marquee hits.
@@ -287,6 +238,51 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
   if (selected_area_id_ == 0) selected_area_id_ = cur_first_area;
   has_last_signal_click_ = false;
   last_signal_click_conn_id_ = 0;
+
+  // Remove survivors from the temporary hit sets as we prune the order.
+  // This separates block/wire ID spaces and ignores the additive base. The
+  // remaining IDs are fresh arrivals, with distances in original query order.
+  marquee_enter_order_.erase(
+      std::remove_if(marquee_enter_order_.begin(), marquee_enter_order_.end(),
+                     [&](const MarqueeEntry& e) {
+                       return e.kind == MarqueeEntry::Kind::kBlock
+                                  ? cur_blocks.erase(e.id) == 0
+                                  : cur_conns.erase(e.id) == 0;
+                     }),
+      marquee_enter_order_.end());
+
+  // Append newly entered blocks/conns ordered by distance from marquee origin.
+  struct NewEntry {
+    double dist_sq = 0.0;
+    MarqueeEntry entry;
+  };
+  std::vector<NewEntry> new_entries;
+  new_entries.reserve(cur_blocks.size() + cur_conns.size());
+  for (const auto& bd : hit_block_dists) {
+    if (cur_blocks.count(bd.second)) {
+      new_entries.push_back(
+          {bd.first, {MarqueeEntry::Kind::kBlock, bd.second}});
+    }
+  }
+  for (const auto& cd : hit_conn_dists) {
+    if (cur_conns.count(cd.second)) {
+      new_entries.push_back({cd.first, {MarqueeEntry::Kind::kConn, cd.second}});
+    }
+  }
+  std::sort(new_entries.begin(), new_entries.end(),
+            [](const NewEntry& a, const NewEntry& b) {
+              if (std::abs(a.dist_sq - b.dist_sq) > 1e-6) {
+                return a.dist_sq < b.dist_sq;
+              }
+              if (a.entry.kind != b.entry.kind) {
+                return static_cast<int>(a.entry.kind) <
+                       static_cast<int>(b.entry.kind);
+              }
+              return a.entry.id < b.entry.id;
+            });
+  for (const NewEntry& ne : new_entries) {
+    marquee_enter_order_.push_back(ne.entry);
+  }
 
   const bool marquee_had_base_selection =
       marquee_additive_ &&

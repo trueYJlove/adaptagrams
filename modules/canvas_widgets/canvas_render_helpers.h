@@ -40,6 +40,11 @@ inline QColor SampleTimeBadgeColor(const std::string& sample_time,
       sample_time, theme.sample_time_palette));
 }
 
+// Opaque, pixel-aligned orthogonal bodies with round caps at integer scale.
+void DrawRoundHaloBatch(QPainter& painter, const QColor& halo, int width,
+                        const QVector<QRect>& halos,
+                        const QVector<QPoint>& caps);
+
 void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
                     const CanvasBlockState* visual, const ThemeConfig& theme,
                     bool halo_stroke_only = false, bool shadow_only = false,

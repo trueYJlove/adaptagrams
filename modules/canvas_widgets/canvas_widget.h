@@ -450,6 +450,26 @@ class CanvasWidget : public QWidget {
   bool BuildPagePath(localroute::Id page,
                      std::vector<localroute::Id>* path) const;
   bool NavigateHistoryTo(int index);
+  struct ClipboardPage {
+    canvas::core::SerializedPage data;
+    localroute::Config config;
+    int mode;
+  };
+  struct BlockCopies {
+    std::unordered_map<localroute::Id, localroute::Id> ids;
+    std::unordered_map<localroute::Id, std::unique_ptr<PageSnapshot>> pages;
+  };
+  static canvas::core::SerializedPage PageData(localroute::Id id,
+                                               const PageSnapshot& snapshot);
+  bool CaptureSelection(bool cutting);
+  bool CaptureSubtrees(const std::vector<localroute::Id>& roots,
+                       std::vector<ClipboardPage>* pages);
+  bool CheckCopyCapacity(std::size_t blocks, std::size_t connections,
+                         const std::vector<ClipboardPage>& pages);
+  bool PrepareBlockCopies(
+      const std::vector<localroute::Id>& roots, BlockCopies* copies,
+      const std::vector<ClipboardPage>* clipboard = nullptr);
+  void InstallCopiedPages(BlockCopies* copies);
   void DetachPages(EditPayload& cmd);
   void RestorePages(EditPayload& cmd);
   void ReparentPages(const std::vector<localroute::Id>& ids,
@@ -745,6 +765,10 @@ class CanvasWidget : public QWidget {
   void DrawBucketGapFades(QPainter* painter, int bucket, const QPen& line_pen,
                           std::size_t total_gap_fades);
   void DrawLayer2Signals(QPainter* painter, const localroute::Rect& vp);
+  void DrawDanglingSignals(QPainter* painter);
+  bool IsMarqueeBackdropPass() const {
+    return static_backdrop_pass_ && drag_kind_ == DragKind::kRubberBand;
+  }
   void DrawLayer3BlocksAndAnnotations(QPainter* painter,
                                       const localroute::Rect& vp);
   void DrawLayer3Annotations(QPainter* painter, const localroute::Rect& vp);
@@ -1018,6 +1042,7 @@ class CanvasWidget : public QWidget {
   localroute::Id right_target_block_id_ = 0;
   localroute::Id right_target_conn_id_ = 0;
   EditPayload clipboard_command_;
+  std::vector<ClipboardPage> clipboard_pages_;
   QPointF clipboard_anchor_world_;
   std::size_t clipboard_paste_count_ = 0;
   bool has_clipboard_payload_ = false;

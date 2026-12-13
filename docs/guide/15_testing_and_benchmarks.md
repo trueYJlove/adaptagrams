@@ -121,6 +121,7 @@ flowchart LR
 - `scripts/check_repo_redlines.py` 设立了 **P0-12 零钩子门禁**：用正则扫描生产头文件中的 `StepSmoke\w*` 或 `\w+ForTest` 函数声明，只要大于 `0` 就直接让 `repo.redlines` 失败！
 - `qt.ui_interactions` 和 `qt.ui_interactions_hidpi` 跑完整交互流程，后者通过 `--hidpi=on` 开启高分屏支持。仅开启支持不保证离屏窗口实际使用 2× 缩放。
 - `qt.ui_icons_1x` 和 `qt.ui_icons_2x` 在独立进程设置 `QT_SCALE_FACTOR`，用 `test_canvas_ui --hidpi=on --icons-only` 从真实窗口请求 `QIcon`，检查逻辑尺寸、物理像素、DPR 和非透明内容。
+- 画布图像断言将逻辑坐标与采样范围按 DPR 映射为物理像素。缩小时边框淡化由归一化的跨笔画墨量验证，另检查 1× 为纯黑且 0.25× 仍可见；不以单一最深像素的变化代替整条笔画的覆盖量。抗锯齿物理线还分别检查黑色与域配色，不强求某一像素恰好得到全部覆盖。
 
 ---
 
@@ -245,6 +246,7 @@ python3 scripts/check_repo_redlines.py
 <summary>2. 在 <code>bench_large_scale</code> 中，场景 <code>B20</code> 与场景 <code>C</code> 分别在压力测试引擎的哪项核心能力？</summary>
 
 - `B20`（框选 20 个相邻模块整体平移 200 帧）重点检验内部连线的 **整线平移快路径（`RouteMethod::kReuse`）** 命中率以及批量拖拽下的帧延迟与零外部线扰动。
+- 拉框高亮与已选模块整体平移不是同一项。运行 `ctest -R qt.ui_marquee` 验证缩回无残影、块/线高亮及多选参考；`bench_canvas_smoke` 输出 `marquee10k_drag_move_ms` 和 `marquee10k_drag_paint_ms`（预热后 20 次的均值）、`marquee10k_frame_p95_ms`（每次移动与绘制合计的第 95 百分位），另列释放事件和松手后重绘时间。离屏耗时不等于显示器帧率。
 - `C`（选取度数最高的核心模块穿插密集连线区拖拽 200 帧）重点检验高频避障下的 **局部窗口扩展、Lazy Hanan A* 搜索尾延迟** 以及“移模块压线，第三方连线绝对静止（`unexpected_frames == 0`）”契约。
 
 </details>

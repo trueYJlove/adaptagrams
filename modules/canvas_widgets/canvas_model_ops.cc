@@ -262,36 +262,6 @@ bool CanvasWidget::GetSingleSelectedConnId(localroute::Id* out_id) const {
   return true;
 }
 
-void CanvasWidget::UpdateBlockVisualFromInspector(
-    localroute::Id block_id, const CanvasBlockState& updated) {
-  if (GuardCanvasLocked()) return;
-  if (!ActiveView().all_blocks().count(block_id)) return;
-  CanvasBlockState& cur = canvas_model_.EnsureBlock(block_id, updated.name);
-  cur = updated;
-  project_modified_ = true;
-  content_preview_cache_.erase(block_id);
-  SyncActionBarOverlay();
-  update();
-  emit StatusChanged();
-  emit SelectionChanged();
-  emit HierarchyChanged();
-}
-
-void CanvasWidget::UpdateSignalVisualFromInspector(
-    localroute::Id conn_id, const CanvasSignalState& updated) {
-  if (GuardCanvasLocked()) return;
-  if (!ActiveView().all_conns().count(conn_id)) return;
-  CanvasSignalState& cur = canvas_model_.EnsureSignal(conn_id);
-  cur = updated;
-  project_modified_ = true;
-  SyncRouterEquipotentialNets();
-  SyncActionBarOverlay();
-  update();
-  emit StatusChanged();
-  emit SelectionChanged();
-  emit HierarchyChanged();
-}
-
 void CanvasWidget::RequestPortValueRefresh() {
   port_value_refresh_pending_ = true;
   if (!port_value_refresh_timer_.isActive()) {
