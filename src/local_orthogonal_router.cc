@@ -849,8 +849,10 @@ Route LocalOrthogonalRouter::SolveOne(
     out.outcome = Outcome::kCoincidentPins;
     return out;
   }
-  out.points = MakeOuterLoopFallback(a, b, src, dst, sp, dp, cfg_);
-  out.status = Status::kDisplayOnly;
+  auto set_display_fallback = [&] {
+    out.points = MakeOuterLoopFallback(a, b, src, dst, sp, dp, cfg_);
+    out.status = Status::kDisplayOnly;
+  };
   Profile* profile = cfg_.profile ? &out.profile : nullptr;
   auto query = [&](Rect rect) {
     Stopwatch clock(profile ? &profile->query_ms : nullptr);
@@ -901,6 +903,7 @@ Route LocalOrthogonalRouter::SolveOne(
   if (inspect_terminal(a, c.src, &src_buf, false) ||
       inspect_terminal(b, c.dst, &dst_buf, true)) {
     out.outcome = Outcome::kBuriedPin;
+    set_display_fallback();
     return out;
   }
   const FacingTerminalTuning tuning =
@@ -932,12 +935,12 @@ Route LocalOrthogonalRouter::SolveOne(
   const Rect aa = src.rect.Pad(src_buf);
   const Rect bb = dst.rect.Pad(dst_buf);
 
-  std::set<Id> required{c.src, c.dst};
   const double query_pad =
       eff_min_dst_stub > 0.0 ? std::max(cfg_.buffer, kMinStubObstacleClearance)
                              : cfg_.buffer;
   auto accept = [&](std::vector<Point> p, RouteMethod method,
-                    double reuse_clearance = -1.0) {
+                    double reuse_clearance = -1.0,
+                    std::set<Id>* retry_obstacles = nullptr) {
     Stopwatch clock(profile ? &profile->validation_ms : nullptr);
     auto invalid = [&] {
       out.outcome = Outcome::kInvalidCandidate;
@@ -992,10 +995,10 @@ Route LocalOrthogonalRouter::SolveOne(
              CanExitBlock(v, u, dst.rect, bb))) {
           continue;
         }
-        if (method != RouteMethod::kNative) {
+        if (!retry_obstacles) {
           return false;
         }
-        required.insert(id);
+        retry_obstacles->insert(id);
         ok = false;
       }
     }
@@ -1137,6 +1140,7 @@ Route LocalOrthogonalRouter::SolveOne(
       return out;
     }
     out.outcome = Outcome::kBuriedPin;
+    set_display_fallback();
     return out;
   }
 
@@ -1216,6 +1220,8 @@ Route LocalOrthogonalRouter::SolveOne(
     }
   }
 
+  // Only native solves retry. Preserve all collision IDs across attempts.
+  std::set<Id> required{c.src, c.dst};
   const Rect bounds = Box(a, b);
   std::vector<Id> prev_obs_ids;
   bool last_was_collision = false;
@@ -1288,7 +1294,7 @@ Route LocalOrthogonalRouter::SolveOne(
 
     if (accept(solver_->Solve({cfg_, c, obs, settled && cfg_.settle_nudge,
                                profile, occ_ptr, occ_hard}),
-               RouteMethod::kNative)) {
+               RouteMethod::kNative, /*reuse_clearance=*/-1.0, &required)) {
       return out;
     }
     last_was_collision = (out.outcome == Outcome::kCollision);
@@ -1303,6 +1309,7 @@ Route LocalOrthogonalRouter::SolveOne(
   if (required.size() > cfg_.budget) {
     out.outcome = Outcome::kObstacleBudget;
   }
+  set_display_fallback();
   return out;
 }
 

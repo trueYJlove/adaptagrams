@@ -345,6 +345,7 @@ void TestAdaptiveWindowExpansion() {
   cfg.padding = 10;
   cfg.fast_paths = false;
   cfg.budget = 3;
+  cfg.profile = true;
   auto s = std::make_shared<WallSolver>();
   LocalOrthogonalRouter r(cfg, s);
   AddPair(&r);
@@ -354,12 +355,18 @@ void TestAdaptiveWindowExpansion() {
   const auto a = r.route(1);
   CHECK(a.status == Status::kValid);
   CHECK(a.retries == 1 && a.calls == 2 && a.window == 3);
+  CHECK(a.profile.collision_attempts == 1 && a.profile.capped_attempts == 2);
   cfg.budget = 2;
   LocalOrthogonalRouter limited(cfg, s);
   AddPair(&limited);
   limited.AddBlock(MakeBlock(9, {110, -65, 125, 35}));
   limited.RouteAllParallel(1);
-  CHECK(limited.route(1).status == Status::kDisplayOnly);
+  const auto& fallback = limited.route(1);
+  CHECK(fallback.status == Status::kDisplayOnly);
+  CHECK(fallback.outcome == Outcome::kObstacleBudget);
+  CHECK(fallback.calls == 1 && fallback.retries == 0 && fallback.window == 2);
+  CHECK(fallback.profile.collision_attempts == 1);
+  CHECK((fallback.points == std::vector<Point>{{40, 20}, {200, 20}}));
 }
 
 void TestOverlappingBlocksFallback() {
@@ -371,10 +378,26 @@ void TestOverlappingBlocksFallback() {
   r.MoveBlocksBatch({{2, {40, 0, 80, 40}}});
   r.RouteAllParallel(1);
   CHECK(r.route(1).status == Status::kFailed);
+  CHECK(r.route(1).outcome == Outcome::kCoincidentPins);
+  CHECK(r.route(1).points.empty() && r.route(1).calls == 0);
   r.MoveBlocksBatch({{2, {200, 0, 240, 40}}});
   r.AddBlock(MakeBlock(3, {30, 10, 65, 30}));
   r.RouteAllParallel(1);
   CHECK(r.route(1).status == Status::kDisplayOnly && r.route(1).calls == 0);
+
+  // A pin may be outside all obstacles but have no legal straight lead-in.
+  {
+    Config cfg;
+    cfg.min_dst_stub = 16.0;
+    LocalOrthogonalRouter blocked(cfg);
+    AddPair(&blocked);
+    blocked.AddBlock(MakeBlock(3, {180, 10, 196, 30}));
+    blocked.RouteAllParallel(1);
+    const auto& rt = blocked.route(1);
+    CHECK(rt.status == Status::kDisplayOnly && rt.calls == 0);
+    CHECK(rt.outcome == Outcome::kBuriedPin);
+    CHECK((rt.points == std::vector<Point>{{40, 20}, {200, 20}}));
+  }
 
   // Close forward flush Right -> Left aligned blocks: 2-point short direct.
   {

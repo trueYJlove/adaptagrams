@@ -177,6 +177,8 @@
 * **`Status::kDisplayOnly`**：物理被困或超预算降级（如 `Outcome::kBuriedPin`、`Outcome::kObstacleBudget`、`Outcome::kCollision`），仅用于展示，不计为避障成功。
 * **`Status::kFailed`**：求解异常、非法输入或零长度起止重合（如 `Outcome::kCoincidentPins`）。
 
+`SolveOne` 仅在进入原生求解时建立含起止模块的 `required` 集合，后续重试沿用该集合并累积碰撞障碍。仅在确定返回 `kDisplayOnly` 时生成展示折线；引脚重合仍直接返回 `kFailed` 和空点列。
+
 ## 5. C++ API 接入指南
 
 ### 5.1 CMake 集成
