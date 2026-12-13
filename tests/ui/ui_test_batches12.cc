@@ -3,12 +3,129 @@
 // See docs/guide/15_testing_and_benchmarks.md
 
 #include <limits>
+#include <unordered_set>
 
 #include "ui_test_common.h"
 
 namespace ui_tests {
 
 namespace {
+
+void CheckSubsystemBoundary(const BlockTemplate& basic) {
+  using localroute::Id;
+  QTemporaryDir dir;
+  require(dir.isValid(), "subsystem boundary fixture directory");
+  const auto path = dir.filePath(QStringLiteral("boundary.json"));
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
+    for (unsigned count : {99u, 100u, 101u}) {
+      // Each middle block has both an input and an output crossing the cut.
+      // Check each original endpoint, not just the number of surviving wires.
+      CanvasWidget canvas;
+      canvas.LoadTopology(0);
+      canvas.SetRouteMode(mode);
+      std::vector<Id> left, middle, right;
+      for (unsigned i = 0; i < count; ++i) {
+        const double y = 100.0 * i;
+        left.push_back(canvas.AddBlockFromTemplate(basic, {-380.0, y}));
+        middle.push_back(canvas.AddBlockFromTemplate(basic, {0.0, y}));
+        right.push_back(canvas.AddBlockFromTemplate(basic, {380.0, y}));
+        require(canvas.AddWire(left.back(), 200, middle.back(), 100) &&
+                    canvas.AddWire(middle.back(), 200, right.back(), 100),
+                "create boundary wires");
+      }
+      CanvasTestPeer::StepSmokeSelectBlocks(&canvas, middle);
+      require(canvas.SaveProjectFile(path), "save before grouping");
+      canvas.CreateSubsystemFromSelection();
+      const Id wrapper = canvas.reference_block_id();
+      const auto check_parent = [&](const CanvasWidget& w) {
+        const auto& view = w.router_view();
+        const auto& pins = view.block(wrapper).pins;
+        require(w.block_count() == 2 * count + 1 &&
+                    w.conn_count() == 2 * count && pins.size() == 2 * count,
+                "grouped subsystem must keep all external connections");
+        std::unordered_set<Id> used;
+        for (const auto& edge : view.all_conns()) {
+          const auto& c = edge.second;
+          const bool into = c.dst == wrapper;
+          const auto& outer = into ? left : right;
+          const auto it =
+              std::find(outer.begin(), outer.end(), into ? c.src : c.dst);
+          require(it != outer.end() && (into || c.src == wrapper),
+                  "boundary wire changed its outer endpoint");
+          const auto index = static_cast<Id>(it - outer.begin());
+          const Id expected =
+              index < 100 ? (into ? 100 : 200) + index : (into ? 10100 : 11100);
+          const auto pin = std::find_if(
+              pins.begin(), pins.end(),
+              [expected](const auto& p) { return p.id == expected; });
+          require(used.insert(expected).second &&
+                      (into ? c.dp : c.sp) == expected &&
+                      (into ? c.sp : c.dp) == (into ? 200u : 100u) &&
+                      pin != pins.end() && pin->x == (into ? 0.0 : 1.0),
+                  "boundary port number or side changed across the cut");
+        }
+      };
+      check_parent(canvas);
+      require(canvas.Undo() && canvas.block_count() == 3 * count &&
+                  canvas.conn_count() == 2 * count &&
+                  !canvas.is_project_dirty(),
+              "undo grouping must restore the saved state");
+      require(canvas.Redo() && canvas.is_project_dirty(), "redo grouping");
+      check_parent(canvas);
+      require(canvas.SaveProjectFile(path), "save extended subsystem pins");
+      CanvasWidget reopened;
+      reopened.LoadTopology(0);
+      reopened.SetRouteMode(mode);
+      require(reopened.LoadProjectFile(path), "reopen extended subsystem pins");
+      check_parent(reopened);
+      require(reopened.EnterSubsystem(wrapper) &&
+                  reopened.block_count() == 3 * count &&
+                  reopened.conn_count() == 2 * count,
+              "reopen child port topology");
+      for (const auto& edge : reopened.router_view().all_conns()) {
+        const auto& c = edge.second;
+        const auto* src = reopened.canvas_model().FindBlock(c.src);
+        const bool into = src && src->kind == BlockKind::kInport;
+        const auto* port =
+            into ? src : reopened.canvas_model().FindBlock(c.dst);
+        const auto it =
+            std::find(middle.begin(), middle.end(), into ? c.dst : c.src);
+        require(
+            port && (into || port->kind == BlockKind::kOutport) &&
+                it != middle.end() && c.sp == 200 && c.dp == 100 &&
+                port->main_parameter == std::to_string(it - middle.begin() + 1),
+            "inner port ordinal must match the outer connector");
+      }
+    }
+
+    // At these positions either the left child port or the wrapper would
+    // cross -10^7. Both original blocks fit. No command must be started.
+    for (double x : {-9999920.0, -9999960.0}) {
+      CanvasWidget edge;
+      edge.LoadTopology(0);
+      edge.SetRouteMode(mode);
+      const auto first = edge.AddBlockFromTemplate(basic, {-9999960, 0});
+      const auto second = edge.AddBlockFromTemplate(basic, {x, 200});
+      const auto wire = edge.AddWire(first, 200, second, 100);
+      require(wire && edge.SaveProjectFile(path), "save edge fixture");
+      CanvasTestPeer::StepSmokeSelectBlocks(&edge, {second});
+      const auto history = edge.undo_count();
+      edge.CreateSubsystemFromSelection();
+      require(edge.block_count() == 2 && edge.conn_count() == 1 &&
+                  edge.router_view().all_conns().at(wire).dst == second &&
+                  edge.selected_blocks().count(second) &&
+                  edge.undo_count() == history && !edge.is_project_dirty() &&
+                  edge.Undo() && edge.conn_count() == 0 && edge.Redo() &&
+                  edge.conn_count() == 1 && !edge.is_project_dirty(),
+              "rejected grouping must preserve topology, selection and undo");
+      const auto third = edge.AddBlockFromTemplate(basic, {x + 350, 200});
+      require(third == second + 1 &&
+                  edge.AddWire(second, 200, third, 100) == wire + 1,
+              "rejected grouping must not consume project IDs");
+    }
+  }
+}
 
 void CheckProjectReopen(const BlockTemplate& basic) {
   using canvas::core::ModelSerializer;
@@ -171,6 +288,7 @@ void CheckProjectReopen(const BlockTemplate& basic) {
 
 void RunUiTestsBatches12(const UiTestContext& ctx) {
   CheckProjectReopen(ctx.basic);
+  CheckSubsystemBoundary(ctx.basic);
   MainWindow& win = ctx.win;
   CanvasWidget* canvas = ctx.canvas;
   const BlockTemplate& basic = ctx.basic;
