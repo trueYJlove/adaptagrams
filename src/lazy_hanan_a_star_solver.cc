@@ -18,6 +18,32 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+// Non-overlapping intervals, including early exits and repeated attempts.
+// Do not read the clock on the normal (unprofiled) routing path.
+class SolveTimer {
+ public:
+  explicit SolveTimer(Profile* profile)
+      : profile_(profile),
+        start_(profile ? Clock::now() : Clock::time_point{}) {}
+  ~SolveTimer() { Begin(nullptr); }
+
+  void Begin(double Profile::*next) {
+    if (!profile_) {
+      return;
+    }
+    const auto now = Clock::now();
+    profile_->*field_ +=
+        std::chrono::duration<double, std::milli>(now - start_).count();
+    field_ = next;
+    start_ = now;
+  }
+
+ private:
+  Profile* profile_;
+  Clock::time_point start_;
+  double Profile::*field_ = &Profile::setup_ms;
+};
+
 constexpr std::uint8_t kBlkOther = 1;
 constexpr std::uint8_t kBlkSrc = 2;
 constexpr std::uint8_t kBlkDst = 4;
@@ -227,7 +253,7 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
   const char* name() const override { return "LazyHananAStarSolver"; }
 
   std::vector<Point> Solve(const Request& q) const override {
-    Clock::time_point t_start = q.profile ? Clock::now() : Clock::time_point();
+    SolveTimer timer(q.profile);
 
     const Block* src = nullptr;
     const Block* dst = nullptr;
@@ -282,6 +308,7 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
     const Rect aa = src->rect.Pad(src_buf);
     const Rect bb = dst->rect.Pad(dst_buf);
 
+    timer.Begin(&Profile::graph_ms);
     auto obs_rect = [&](const Block* b_obs) {
       if (b_obs->id == q.conn.src) {
         return aa;
@@ -348,11 +375,6 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
           }
         }
         if (ok) {
-          if (q.profile) {
-            q.profile->graph_ms += std::chrono::duration<double, std::milli>(
-                                       Clock::now() - t_start)
-                                       .count();
-          }
           return {a, b};
         }
       }
@@ -821,11 +843,6 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       }
     }
     if (num_entries == 0) {
-      if (q.profile) {
-        q.profile->graph_ms +=
-            std::chrono::duration<double, std::milli>(Clock::now() - t_start)
-                .count();
-      }
       return {};
     }
 
@@ -1086,12 +1103,7 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       return false;
     };
 
-    if (q.profile) {
-      const auto t_mid = Clock::now();
-      q.profile->graph_ms +=
-          std::chrono::duration<double, std::milli>(t_mid - t_start).count();
-      t_start = t_mid;
-    }
+    timer.Begin(&Profile::search_ms);
 
     // Three-pass search schedule:
     // 1) Admissible A* (weight 1.0) with a tight expansion cap for optimal
@@ -1121,17 +1133,13 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       goal_found = run_a_star(2.5, 0.05, 8000u, &pass3_budget_exhausted, 0.0);
     }
 
+    timer.Begin(&Profile::native_other_ms);
     std::vector<Point> out;
     if (goal_found) {
       out = std::move(best_reverse);
       std::reverse(out.begin(), out.end());
     }
 
-    if (q.profile) {
-      q.profile->search_ms +=
-          std::chrono::duration<double, std::milli>(Clock::now() - t_start)
-              .count();
-    }
     return out;
   }
 };

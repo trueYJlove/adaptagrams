@@ -179,6 +179,8 @@ flowchart LR
 - **`unexpected_frames`**：每帧都会核对 `RerouteAffected(ids)` 返回的 `changed` 集合是否**严格等于**移动模块的邻接连线集合。只要有任何一条非关联第三方连线被误重算，`unexpected_frames > 0`，`bench_large_scale` 直接返回退出码 `1`！这就是“移模块压线，线不动”铁律的自动化性能守卫。
 - **分项耗时与失败归因（`profile4` 模式）**：开启 `cfg.profile = true` 后，输出还会拆出 `query_ms`、`setup_ms`、`graph_ms`、`search_ms`、`validation_ms`、`other_ms` 以及 5 类 `Outcome` 计数（`coincident`、`buried`、`invalid_candidate`、`collision`、`budget`），并在 `out_dir` 生成逐线 CSV（`profile4-<N>-lines.csv`），方便你用脚本定位到底是哪几条极端长线拖慢了 P99。
 
+原生求解的 `setup_ms` 统计端口定位及净空准备，`graph_ms` 包含直连检查和建图，`search_ms` 统计搜索各轮，`other_ms`（`native_other_ms`）统计搜索结束后的结果整理。四段互不重叠，提前返回仅计入已经进入的阶段，重试在同一条路线上累加。未进入原生求解或未开启计时的零值不是耗时测量。逐线累计时间包含线程并行区间，不能与整图墙钟耗时直接相加或等同。
+
 ### 15.5.2 用 `tests/run_benchmark.py` 跑完整矩阵
 
 矩阵执行完毕后，只要任一子进程启动失败、超时、返回非零、缺少场景或输出无效列，脚本就返回非零；其余组合仍继续执行，已有报告、标准输出和错误日志保留。退出成功只表明矩阵按格式执行完整，不代表耗时满足某一具体机器的性能要求。

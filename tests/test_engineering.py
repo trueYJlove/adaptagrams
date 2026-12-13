@@ -50,6 +50,8 @@ class BenchmarkTest(unittest.TestCase):
                 with lines.open(encoding='utf-8') as f:
                     rows = list(csv.DictReader(f))
                 self.assertEqual(len(rows), 128)
+                for field in ('setup_ms', 'graph_ms', 'search_ms', 'other_ms'):
+                    self.assertGreater(sum(float(row[field]) for row in rows), 0)
 
     def test_duplicate_matrix_entry(self):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

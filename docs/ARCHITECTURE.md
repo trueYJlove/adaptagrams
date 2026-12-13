@@ -181,7 +181,7 @@
 | `budget` | `120` | 单次局部求解传入求解器的最大障碍物数量预算 |
 | `settle_nudge` | `false` | 松手时是否传递 `nudge = true` 给求解器 |
 | `fast_paths` | `true` | 是否启用旧折线整线平移、L/Z 轻量候选与端点修补快路径 |
-| `profile` | `false` | 是否记录 `Route::profile` 分项耗时（建图、搜索、查询、复验） |
+| `profile` | `false` | 是否记录 `Route::profile` 分项耗时（查询、原生求解准备、建图、搜索、搜索后处理、复验）；默认不读取分项时钟 |
 | `enable_channel_nudging` | `true` | **默认开启**：是否启用局部通道等距分轨（支持 `set_enable_channel_nudging(bool)` 实时切换） |
 | `wire_overlap_penalty` | `25.0` | 窄缝多线共线重合软惩罚权重（设为 `0.0` 时关闭拥挤检测） |
 
