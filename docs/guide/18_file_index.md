@@ -227,7 +227,7 @@
 | `tests/ui/canvas_test_peer.h` | [第 15 章](15_testing_and_benchmarks.md) | L3 测试专用友元对等体 `CanvasTestPeer` 声明（承载全部 41 个 UI 探测与模拟钩子） |
 | `tests/ui/canvas_test_peer.cc` | [第 15 章](15_testing_and_benchmarks.md) | `CanvasTestPeer` 模拟鼠标/键盘/滚轮/拖拽/缩放与动作栏调用实现 |
 | `tests/ui/ui_test_common.h` | [第 15 章](15_testing_and_benchmarks.md) | L3 UI 回归共享上下文 `UiTestContext`、`require()` 断言与 4 组套件声明 |
-| `tests/ui/ui_test_runner.cc` | [第 15 章](15_testing_and_benchmarks.md) | `test_canvas_ui` 主入口：解析 `--hidpi` / `--capture-ui` 并调度 4 组 UI 离屏回归 |
+| `tests/ui/ui_test_runner.cc` | [第 15 章](15_testing_and_benchmarks.md) | `test_canvas_ui` 主入口：解析 `--hidpi` / `--capture-ui`，调度离屏交互回归或 `--icons-only` 图标检查 |
 | `tests/ui/ui_test_interactions.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 基础交互、导航手势、分支自愈、Stage 0–4 与 Phase A 工作台回归套件 |
 | `tests/ui/ui_test_layout_and_power.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 Auto Arrange V3、Phase E1/E2 混合闭环与 Phase S0/S1/S2 电力系统单线图回归套件 |
 | `tests/ui/ui_test_batches12.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 子系统信号保留、预设 `-9/-10/-11` 与 UI Batch 1/2 回归套件 |

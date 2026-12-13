@@ -61,7 +61,7 @@ flowchart TB
 | `modules/canvas_widgets/library_widget.h` & `modules/canvas_widgets/library_widget.cc` | 左侧底部可搜索分类元件库 `LibraryWidget` 与支持拖拽 MIME 负载的 `DraggableLibraryTree`：由 `BlockRegistry::Default()` 驱动 `PopulateTemplates()`，全量展示 47 类语义块（含控制/电气/单线图）与 2x HiDPI 矢量图标，支持实时过滤（`VisibleTemplateCount()`）、拖放与双击建块。 |
 | `modules/canvas_widgets/model_browser_widget.h` & `modules/canvas_widgets/model_browser_widget.cc` | 左侧顶部模型层级树 `ModelBrowserWidget` 与节点结构 `HierarchyTreeNode`：通过 `SetHierarchy()` 展示 `ModelReference` 根与嵌套 `Subsystem`，支持单击当前页、`Ctrl+单击` 新标签、`Shift+单击` 新窗口跳转。 |
 | `modules/canvas_widgets/property_inspector_widget.h` & `modules/canvas_widgets/property_inspector_widget.cc` | 右侧上下文敏感 4 页属性检查器 `PropertyInspectorWidget`：`BuildOverviewPage()`（路由模式 `SyncRouteMode()`、交叉样式、分轨、现代主题、隐藏自动块名开关）、`BuildBlockPage()`（名称、主参数实时估值徽标 `UpdateParamEvalBadge()`、色板 `RefreshColorButton()`、物理域、采样率）、`BuildSignalPage()`（信号名、Port Value、Logging/TestPoint/Breakpoint）与 `BuildMultiPage()`（Align / Distribute / Match Size）。 |
-| `modules/canvas_widgets/ui_icons.h` & `modules/canvas_widgets/ui_icons.cc` | 基于 `Qt5::Svg` 与 `QIconEngine` 的 HiDPI 矢量图标引擎：定义 `UiIcon` 枚举（41 枚 Lucide 开源 SVG 图标，含画布锁 `lock.svg` / `lock-open.svg`）与 `UiSvgIconEngine`，关键是正确覆写 `QIconEngine::ScaledPixmapHook`，彻底解决 Qt 5.12 在 150%/200% 缩放下图标像素翻倍裁切的经典 Bug。 |
+| `modules/canvas_widgets/ui_icons.h` & `modules/canvas_widgets/ui_icons.cc` | 基于 `Qt5::Svg` 与 `QIconEngine` 的 HiDPI 矢量图标引擎：定义 `UiIcon` 枚举（41 枚 Lucide 开源 SVG 图标，含画布锁 `lock.svg` / `lock-open.svg`）与 `UiSvgIconEngine`，通过 `QIconEngine::ScaledPixmapHook` 将物理像素尺寸转交同一 `pixmap()` 路径。 |
 
 ### 集群 2：CanvasWidget 生命周期、过渡转发头、配置缓存与六层宿主渲染（17 文件）
 
@@ -135,7 +135,7 @@ flowchart TB
    `SetCanvasLocked(bool)` 不仅在鼠标按下入口拦截，还在拖拽中途立即调用 `CancelActiveDrag()` 回滚未提交操作，并阻断键盘删除、剪切粘贴、自动排版、内联编辑与属性检查器写入，同时保留缩放平移与点击查看，实现严格的只读保护。
 3. **Qt 5.12.11 兼容细节贯穿桌面壳层**：
    - `main.cc` 用 `AA_EnableHighDpiScaling` + `AA_UseHighDpiPixmaps`（禁用 Qt 5.14+ `setHighDpiScaleFactorRoundingPolicy`）；
-   - `ui_icons.cc` 覆写 `QIconEngine::ScaledPixmapHook` 避免 Qt 5.12 HiDPI 图标裁切；
+   - `ui_icons.cc` 不重复乘 DPR：Qt 5 已在调用引擎前缩放请求尺寸，返回时还会根据实际像素数标记 DPR。只测逻辑尺寸可能漏掉两者同时翻倍的问题；
    - 全模块鼠标/滚轮事件使用 `localPos()`/`posF()`，进入事件使用 `enterEvent(QEvent*)`，零 `QOpenGLWidget`。
 
 ---

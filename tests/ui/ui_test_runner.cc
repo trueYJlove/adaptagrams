@@ -7,12 +7,15 @@
 int main(int argc, char* argv[]) {
   bool hidpi_enabled = false;
   bool sessions_only = false;
+  bool icons_only = false;
   QString out_path;
   QString capture_dir;
   for (int i = 1; i < argc; ++i) {
     const QString arg = QString::fromLocal8Bit(argv[i]);
     if (arg == QLatin1String("--project-sessions-only")) {
       sessions_only = true;
+    } else if (arg == QLatin1String("--icons-only")) {
+      icons_only = true;
     } else if (arg == QLatin1String("--hidpi=on")) {
       hidpi_enabled = true;
     } else if (arg == QLatin1String("--hidpi=off")) {
@@ -43,6 +46,18 @@ int main(int argc, char* argv[]) {
   }
 
   try {
+    if (icons_only) {
+      QWidget host;
+      host.show();
+      QApplication::processEvents();
+      const qreal scale = qEnvironmentVariable("QT_SCALE_FACTOR").toDouble();
+      ui_tests::require(hidpi_enabled &&
+                            qFuzzyCompare(host.devicePixelRatioF(), scale),
+                        "Icon test requires the requested QT_SCALE_FACTOR");
+      ui_tests::CheckUiIcons(host);
+      std::cout << "UI_ICONS_PASS scale=" << scale << std::endl;
+      return 0;
+    }
     BlockTemplate basic;
     basic.name = QStringLiteral("Basic");
     basic.block_name = basic.name;

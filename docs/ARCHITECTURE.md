@@ -27,7 +27,7 @@
 - **L0 纯 C++ 路由与自动排版内核**（`include/localroute/`、`src/`）：零 Qt 依赖。提供增量局部正交路由、通道微调、层次化自动排版（Track A）、电气物理网表与混合布局（Track B）、以及母线 SLD 单线图引擎（Track C）。
 - **L1 画布领域模型与配置层**（`modules/canvas_core/`）：仅依赖 `Qt5::Core` + `local_router`。承载画布状态、主题与交互配置（`ThemeConfig`/`InteractionConfig`）、快捷键注册表（`ShortcutRegistry`）、序列化与项目加载。
 - **L2 渲染基础组件层**（`modules/canvas_render/`）：依赖 `Qt5::Gui` + L1。提供视口相机、`RenderPipeline` 管线骨架、单源视觉公式、矢量符号绘制器与跨越隧道数学。
-- **L3 Qt 工作台控件**（`modules/canvas_widgets/`）：依赖 L0、L1、L2 与 `Qt5::Widgets`、`Qt5::Svg`。提供 `CanvasWidget`、主窗口、停靠面板、撤销栈与内置演示场景。
+- **L3 Qt 工作台控件**（`modules/canvas_widgets/`）：依赖 L0、L1、L2 与 `Qt5::Widgets`、`Qt5::Svg`。提供 `CanvasWidget`、主窗口、停靠面板、撤销栈与内置演示场景。工作台 SVG 图标统一经 `MakeUiIcon()` 创建；Qt 5 负责逻辑尺寸与设备像素的转换，`UiSvgIconEngine` 按收到的像素尺寸渲染。
 - **L4 桌面入口**（`apps/canvas_app/`）：链接 L3；Windows 另链接 `Qt5::WinMain`。生产目标不得引用 `tests/`。
 
 测试构建用 CMake 导出各生产目标的直接链接、接口链接与源文件清单。CTest 的 `repo.redlines` 校验上述允许边和源码；单配置 Ninja 还通过 `repo.compiled_layers` 检查实际编译记录（含生成对象及传递头文件），须先构建全部生产目标。其他生成器不提供这项编译依赖检查。
@@ -321,4 +321,4 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 > [!NOTE]
 > 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。截至 2026-12-05，已完成五阶段工程内核建设与商业化桌面重构全四阶段、**10k/20k 交互与渲染热路径专项优化**、**分层自动排版引擎 V3（V3-A/B/C）**、**电气无向图与混合域自动排版 Phase E0–E2** 以及 **电力系统母线与单线图 SLD 全四阶段（Phase S0–S3：线状母线基建与动态插针/拉伸、Track C Modes 1–3 环网/3-2双母线/省网千级大图精排与励磁调速继保混合域联调）**。当时的历史验收结果（含现已退役的交互原型，并非当前清单）：Debug 与 Release `ctest` 均 **142/142 PASS**（含 136 项 `local.*`、`canvas.core`、`canvas.visual_golden`、`canvas.interaction`、`qt.ui_interactions`、`qt.ui_interactions_hidpi` 与 `repo.redlines`），且 `-std=c++17 -O2 -Wall -Wextra` 编译与全量单测零告警通过。
 
-**当前验证入口**：`ctest --test-dir <build> -N` 列出当前配置实际注册的测试。基线 `6e26977` 完整构建为 141 项，已无单独的 `canvas.interaction`。当前完整构建包括 `local.*`、`canvas.core`、`canvas.visual_golden`、两种 `qt.ui_interactions`、`repo.redlines`，以及新增的 `repo.engineering` 和单配置 Ninja 专有的 `repo.compiled_layers`。代码路径、工具链与规模不同的性能结果单独报告。
+**当前验证入口**：`ctest --test-dir <build> -N` 列出当前配置实际注册的测试。基线 `6e26977` 完整构建为 141 项，已无单独的 `canvas.interaction`。当前完整构建包括 `local.*`、`canvas.core`、`canvas.visual_golden`、两种 `qt.ui_interactions`、`qt.ui_icons_1x` 和 `qt.ui_icons_2x`、`repo.redlines`，以及新增的 `repo.engineering` 和单配置 Ninja 专有的 `repo.compiled_layers`。代码路径、工具链与规模不同的性能结果单独报告。

@@ -29,7 +29,7 @@ flowchart TB
     L1 --> L0
 ```
 
-> 注：在根目录 `CMakeLists.txt` 中，`ctest` 完整配置包括 `local.*` + `canvas.core` + `canvas.visual_golden` + `qt.ui_interactions` + `qt.ui_interactions_hidpi` + `repo.redlines` + `repo.engineering`，另有单配置 Ninja 的 `repo.compiled_layers`。以 `ctest --test-dir <build> -N` 为准。所有依赖 Qt 图形平台的 L2/L3 测试均在 `CMakeLists.txt` 中自动注入了环境变量 `QT_QPA_PLATFORM=offscreen`，无需真实显示器即可在 CI 或无头终端下稳定运行。
+> 注：在根目录 `CMakeLists.txt` 中，`ctest` 完整配置包括 `local.*` + `canvas.core` + `canvas.visual_golden` + `qt.ui_interactions` + `qt.ui_interactions_hidpi` + `qt.ui_icons_1x` + `qt.ui_icons_2x` + `repo.redlines` + `repo.engineering`，另有单配置 Ninja 的 `repo.compiled_layers`。以 `ctest --test-dir <build> -N` 为准。所有依赖 Qt 图形平台的 L2/L3 测试均在 `CMakeLists.txt` 中自动注入了环境变量 `QT_QPA_PLATFORM=offscreen`，无需真实显示器即可在 CI 或无头终端下稳定运行。
 
 ---
 
@@ -119,7 +119,8 @@ flowchart LR
 - 生产头文件 `modules/canvas_widgets/canvas_widget.h` 与 `modules/canvas_widgets/main_window.h` 中仅有一行前向友元声明 `friend struct CanvasTestPeer;`，**不编译任何测试代码**。
 - 全部 41 个模拟鼠标/键盘/滚轮/拖放/缩放与内部状态探测方法都集中在 `tests/ui/canvas_test_peer.h` / `tests/ui/canvas_test_peer.cc`，仅被 `test_canvas_ui` 和 `bench_canvas_smoke` 两个测试目标编译链接。
 - `scripts/check_repo_redlines.py` 设立了 **P0-12 零钩子门禁**：用正则扫描生产头文件中的 `StepSmoke\w*` 或 `\w+ForTest` 函数声明，只要大于 `0` 就直接让 `repo.redlines` 失败！
-- 同时，`test_canvas_ui` 在 CTest 中会被跑两遍：`qt.ui_interactions`（标准 1x DPI）和 `qt.ui_interactions_hidpi`（`--hidpi=on`，开启 `AA_EnableHighDpiScaling` 与 `AA_UseHighDpiPixmaps`），确保高分屏下交互坐标与渲染完全一致。
+- `qt.ui_interactions` 和 `qt.ui_interactions_hidpi` 跑完整交互流程，后者通过 `--hidpi=on` 开启高分屏支持。仅开启支持不保证离屏窗口实际使用 2× 缩放。
+- `qt.ui_icons_1x` 和 `qt.ui_icons_2x` 在独立进程设置 `QT_SCALE_FACTOR`，用 `test_canvas_ui --hidpi=on --icons-only` 从真实窗口请求 `QIcon`，检查逻辑尺寸、物理像素、DPR 和非透明内容。
 
 ---
 
