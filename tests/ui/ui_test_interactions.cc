@@ -719,6 +719,7 @@ void TestSubtreeClipboard(const BlockTemplate& basic, const BlockTemplate& sub,
           "save nonempty nested source");
   // The preview is a disposable cache; a loaded page may have no preview.
   c->mutable_canvas_model().FindBlock(owner)->content_preview.clear();
+  const auto owner_name = c->canvas_model().FindBlock(owner)->name;
   ctrl(Qt::Key_X);
   require(c->block_count() == 0 && CanvasTestPeer::OnlyRootRemains(*c),
           "cut must detach the original tree");
@@ -726,6 +727,7 @@ void TestSubtreeClipboard(const BlockTemplate& basic, const BlockTemplate& sub,
   const auto pasted = c->reference_block_id();
   require(
       pasted && pasted != owner && c->is_project_dirty() &&
+          c->canvas_model().FindBlock(pasted)->name == owner_name &&
           c->canvas_model().FindBlock(pasted)->content_preview.size() == 1 &&
           QMetaObject::invokeMethod(&win, "OnSaveProjectClicked") &&
           !c->is_project_dirty() && !win.failures,
@@ -806,6 +808,7 @@ void TestSubtreeDragCopy(const BlockTemplate& basic, const BlockTemplate& sub) {
     require(c.EnterSubsystem(owner), "enter drag source");
     c.AddBlockFromTemplate(basic, {});
     require(c.NavigateToParent(), "return from drag source");
+    c.mutable_canvas_model().FindBlock(owner)->name = "Subsystem3";
     c.ResetLocalView();
     CanvasTestPeer::StepSmokeSetZoomKeepingCenter(&c, 1.0);
     QPointF start;
@@ -832,7 +835,9 @@ void TestSubtreeDragCopy(const BlockTemplate& basic, const BlockTemplate& sub) {
     localroute::Id copy = 0;
     for (const auto& b : c.router_view().all_blocks())
       if (b.first != owner) copy = b.first;
-    require(copy && c.Undo() && c.block_count() == 1 && c.Redo() &&
+    require(copy && c.canvas_model().FindBlock(copy)->name == "Subsystem1" &&
+                c.Undo() && c.block_count() == 1 && c.Redo() &&
+                c.canvas_model().FindBlock(copy)->name == "Subsystem1" &&
                 c.EnterSubsystem(copy) && c.block_count() == 1,
             "block and area drag copies must duplicate the page with history");
   }

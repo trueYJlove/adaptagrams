@@ -527,6 +527,24 @@ class CanvasModel {
   std::uint64_t next_z_order_ = 1;
 };
 
+// One page, one additive copy operation. Allocate reserves a name immediately;
+// edits, deletes and undo start a new batch from the current model.
+class CopyNameBatch {
+ public:
+  explicit CopyNameBatch(const CanvasModel& model) : model_(model) {}
+  std::string Allocate(const std::string& base);
+  // Account for a name assigned by an external fallback, without renaming it.
+  void Include(const std::string& name) { used_.insert(name); }
+
+ private:
+  bool TryReserve(const std::string& name);
+
+  const CanvasModel& model_;
+  int probes_until_index_ = 8;
+  std::unordered_set<std::string> used_;
+  std::unordered_map<std::string, std::uint64_t> last_suffix_;
+};
+
 }  // namespace canvas::core
 
 #endif  // LOCALROUTE_CANVAS_CORE_CANVAS_MODEL_H_

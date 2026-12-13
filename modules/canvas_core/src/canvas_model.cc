@@ -168,17 +168,27 @@ void CanvasModel::Clear() {
 }
 
 std::string CanvasModel::UniqueCopyName(const std::string& base) const {
-  auto exists = [&](const std::string& candidate) {
-    for (const auto& entry : blocks_) {
-      if (entry.second.name == candidate) {
-        return true;
+  return CopyNameBatch(*this).Allocate(base);
+}
+
+bool CopyNameBatch::TryReserve(const std::string& name) {
+  // A few direct probes cost less than copying every name for a single drag.
+  // Promote once, even for one block if it has a long run of occupied suffixes.
+  if (probes_until_index_ > 0) {
+    if (--probes_until_index_ == 0) {
+      used_.reserve(model_.blocks().size() + used_.size());
+      for (const auto& entry : model_.blocks()) used_.insert(entry.second.name);
+    } else {
+      for (const auto& entry : model_.blocks()) {
+        if (entry.second.name == name) return false;
       }
     }
-    return false;
-  };
-  if (!exists(base)) {
-    return base;
   }
+  return used_.insert(name).second;
+}
+
+std::string CopyNameBatch::Allocate(const std::string& base) {
+  if (TryReserve(base)) return base;
   std::string stem = base;
   while (!stem.empty() &&
          std::isdigit(static_cast<unsigned char>(stem.back()))) {
@@ -187,11 +197,12 @@ std::string CanvasModel::UniqueCopyName(const std::string& base) const {
   if (stem.empty()) {
     stem = base;
   }
-  for (std::uint64_t suffix = 1;; ++suffix) {
-    const std::string candidate = stem + std::to_string(suffix);
-    if (!exists(candidate)) {
-      return candidate;
-    }
+  // Every smaller suffix is already taken and this batch never frees names.
+  // Still probe used_: a free base from a different copy can fill a gap.
+  auto& suffix = last_suffix_[stem];
+  for (;;) {
+    std::string candidate = stem + std::to_string(++suffix);
+    if (TryReserve(candidate)) return candidate;
   }
 }
 

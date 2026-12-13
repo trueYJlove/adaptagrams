@@ -111,7 +111,7 @@
 | `modules/canvas_core/include/canvas/core/symbol_evaluator.h` | [第 11 章](11_canvas_core.md) | 纯 C++17 `ISymbolEvaluator` 表达式求值契约与 `DefaultSymbolEvaluator` 声明 |
 | `modules/canvas_core/include/canvas/core/theme_config.h` | [第 11 章](11_canvas_core.md) | `ThemeTokens` 出厂常量、`ThemeConfig`、`SampleTimePalette`（13 槽双预设）与 `ClampBlockDimensions` |
 | `modules/canvas_core/src/block_registry.cc` | [第 11 章](11_canvas_core.md) | 47 类内建语义块（含控制、激励源、电气与电力 SLD 元件）注册、混合端口真值与排序搜索实现 |
-| `modules/canvas_core/src/canvas_model.cc` | [第 11 章](11_canvas_core.md) | `CanvasModel`、`BuildConnectionNetIds()`（无向等势网并查集）、7 条预览裁决与 `ExpandTeXSymbols()` |
+| `modules/canvas_core/src/canvas_model.cc` | [第 11 章](11_canvas_core.md) | `CanvasModel`、`CopyNameBatch`、`BuildConnectionNetIds()`（无向等势网并查集）、7 条预览裁决与 `ExpandTeXSymbols()` |
 | `modules/canvas_core/src/config_service.cc` | [第 11 章](11_canvas_core.md) | 目录级 `QFileSystemWatcher` + 100 ms 防抖热重载、JSON 安全解析校验与 `QSaveFile` 原子写回 |
 | `modules/canvas_core/src/model_serializer.cc` | [第 11 章](11_canvas_core.md) | Windows 原子 `QSaveFile` 5 次重试存盘、加载期 `5×5` 尺寸钳制、畸形 JSON 防御与失效 Viewmark 标灰 |
 | `modules/canvas_core/src/shortcut_registry.cc` | [第 11 章](11_canvas_core.md) | 19 组默认快捷键注册与编辑态按键隔离解析（`Resolve`）实现 |

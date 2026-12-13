@@ -41,6 +41,25 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
   pointer_in_canvas_ = true;
   UpdateEdgeScrollTimer(pos, event->modifiers(), event->buttons());
 
+  auto add_drag_copy = [&](localroute::Id source, localroute::Block copy,
+                           EditPayload& command,
+                           canvas::core::CopyNameBatch& names) {
+    const auto id = copy.id;
+    command.blocks.push_back(copy);
+    const auto* original = canvas_model_.FindBlock(source);
+    if (original) {
+      CanvasBlockState visual = *original;
+      visual.name = names.Allocate(visual.name);
+      visual.z_order = canvas_model_.NextZOrder();
+      canvas_model_.EnsureBlock(id, visual.name) = visual;
+      command.block_visuals.emplace_back(id, visual);
+    }
+    AddBlockIncremental(std::move(copy));
+    // Older projects can omit visual data. Keep the actual fallback name
+    // inserted above visible to later allocations in this same drag.
+    if (!original) names.Include(canvas_model_.FindBlock(id)->name);
+  };
+
   if (drag_kind_ == DragKind::kPan) {
     const QPointF delta = pos - last_mouse_pos_;
     last_mouse_pos_ = pos;
@@ -264,6 +283,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       const auto& old_to_new = copies.ids;
       std::unordered_map<localroute::Id, localroute::Rect> new_blk_init;
       std::vector<localroute::Id> new_blk_ids;
+      canvas::core::CopyNameBatch names(canvas_model_);
       for (localroute::Id old_bid : area_drag_block_ids_) {
         const auto bit = view.all_blocks().find(old_bid);
         if (bit == view.all_blocks().end()) continue;
@@ -271,15 +291,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         copy.id = old_to_new.at(old_bid);
         new_blk_init.emplace(copy.id, copy.rect);
         new_blk_ids.push_back(copy.id);
-        pending_dup_cmd_.blocks.push_back(copy);
-        if (const CanvasBlockState* old_vis = canvas_model_.FindBlock(old_bid)) {
-          CanvasBlockState copy_vis = *old_vis;
-          copy_vis.name = canvas_model_.UniqueCopyName(copy_vis.name);
-          copy_vis.z_order = canvas_model_.NextZOrder();
-          canvas_model_.EnsureBlock(copy.id, copy_vis.name) = copy_vis;
-          pending_dup_cmd_.block_visuals.emplace_back(copy.id, copy_vis);
-        }
-        AddBlockIncremental(std::move(copy));
+        add_drag_copy(old_bid, std::move(copy), pending_dup_cmd_, names);
       }
       std::unordered_set<localroute::Id> seen_conns;
       for (localroute::Id old_bid : area_drag_block_ids_) {
@@ -554,6 +566,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
 
       ClearAllSelectionSets();
       localroute::Id first_dup_blk = 0;
+      canvas::core::CopyNameBatch names(canvas_model_);
       for (const auto& kv : drag_initial_rects_) {
         if (!view.all_blocks().count(kv.first)) continue;
         localroute::Block copy = view.block(kv.first);
@@ -561,16 +574,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         new_initial.emplace(copy.id, copy.rect);
         selected_blocks_.insert(copy.id);
         if (first_dup_blk == 0) first_dup_blk = copy.id;
-        dup_cmd.blocks.push_back(copy);
-        if (const CanvasBlockState* old_visual =
-                canvas_model_.FindBlock(kv.first)) {
-          CanvasBlockState copy_visual = *old_visual;
-          copy_visual.name = canvas_model_.UniqueCopyName(copy_visual.name);
-          copy_visual.z_order = canvas_model_.NextZOrder();
-          canvas_model_.EnsureBlock(copy.id, copy_visual.name) = copy_visual;
-          dup_cmd.block_visuals.emplace_back(copy.id, copy_visual);
-        }
-        AddBlockIncremental(std::move(copy));
+        add_drag_copy(kv.first, std::move(copy), dup_cmd, names);
       }
       if (first_dup_blk != 0) SetReferenceBlock(first_dup_blk);
       std::unordered_set<localroute::Id> seen_dup_conns;

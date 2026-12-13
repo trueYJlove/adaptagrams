@@ -285,6 +285,7 @@ void CanvasWidget::PasteSelection() {
     visual_by_id.emplace(entry.first, entry.second);
   }
   ClearAllSelectionSets();
+  canvas::core::CopyNameBatch names(canvas_model_);
   for (const localroute::Block& source : clipboard_command_.blocks) {
     localroute::Block copy = source;
     copy.id = block_ids.at(source.id);
@@ -293,7 +294,7 @@ void CanvasWidget::PasteSelection() {
     CanvasBlockState visual;
     const auto original = visual_by_id.find(source.id);
     if (original != visual_by_id.end()) visual = original->second;
-    visual.name = canvas_model_.UniqueCopyName(visual.name);
+    visual.name = names.Allocate(visual.name);
     visual.z_order = canvas_model_.NextZOrder();
     canvas_model_.EnsureBlock(copy.id, visual.name) = visual;
     command.blocks.push_back(copy);
