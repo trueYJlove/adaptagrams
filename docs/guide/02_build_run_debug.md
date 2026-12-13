@@ -65,7 +65,7 @@ cmake --build out-Release -j $(nproc)
 
 ### 3.1 运行全量与定向 `ctest`
 
-`CMakeLists.txt` 注册了完整的测试套件：独立注册的 `local.*` L0 用例、`canvas.core`、`canvas.visual_golden`、`qt.ui_interactions`、`qt.ui_interactions_hidpi`（离屏 `QT_QPA_PLATFORM=offscreen` 自动注入）以及 `repo.redlines`、`repo.engineering`。单配置 Ninja 另有 `repo.compiled_layers`；先构建全部目标，再执行 CTest。
+`CMakeLists.txt` 注册了完整的测试套件：独立注册的 `local.*` L0 用例、`canvas.core`、`canvas.visual_golden`、`qt.ui_interactions`、`qt.ui_interactions_hidpi`（离屏 `QT_QPA_PLATFORM=offscreen` 自动注入）以及 `repo.redlines`、`repo.engineering`、`repo.core_registration`。单配置 Ninja 另有 `repo.compiled_layers`；先构建全部目标，再执行 CTest。
 
 ```bash
 # 列出当前配置注册的全部测试和 L0 测试；-N 只列清单，不运行

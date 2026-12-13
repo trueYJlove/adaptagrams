@@ -83,10 +83,8 @@ void CanvasWidget::CommitActiveDrag() {
         }
         EditPayload ann_cmd;
         ann_cmd.kind = EditPayload::Kind::kModifyAnnotations;
-        ann_cmd.before_annotations = pending_dup_cmd_.before_annotations;
+        ann_cmd.before_annotations.swap(pending_dup_cmd_.before_annotations);
         ann_cmd.after_annotations = canvas_model_.annotations();
-        pending_dup_cmd_.before_annotations.clear();
-        pending_dup_cmd_.after_annotations.clear();
         undo_stack_->beginMacro(QStringLiteral("Duplicate Area"));
         PushEditPayload(std::move(pending_dup_cmd_),
                         QStringLiteral("Duplicate Area Contents"));

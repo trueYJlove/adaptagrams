@@ -517,34 +517,24 @@ void CanvasWidget::ApplyTextEdit(const EditPayload& command,
     case EditPayload::TextTarget::kBlockName:
       if (CanvasBlockState* block =
               canvas_model_.FindBlock(command.text_object_id)) {
-        if (command.has_block_visual) {
-          *block = use_new_text ? command.new_block_visual
-                                : command.old_block_visual;
-        } else {
-          block->name = text;
-          block->generated_name = false;
-          block->manually_renamed = true;
-          block->force_show_name = true;
-        }
+        block->name = text;
+        block->generated_name = false;
+        block->manually_renamed = true;
+        block->force_show_name = true;
       }
       break;
     case EditPayload::TextTarget::kBlockParameter:
       if (CanvasBlockState* block =
               canvas_model_.FindBlock(command.text_object_id)) {
-        if (command.has_block_visual) {
-          *block = use_new_text ? command.new_block_visual
-                                : command.old_block_visual;
-        } else {
-          block->SetMainParameter(text);
-          if (block->shape == BlockShape::kInBusElement ||
-              block->shape == BlockShape::kOutBusElement) {
-            const QString full = FromUtf8(text);
-            const int dot = full.indexOf('.');
-            if (dot > 0) {
-              block->tag = ToUtf8(full.left(dot));
-              block->port_labels = {
-                  {0, ToUtf8(full.left(dot)), ToUtf8(full.mid(dot + 1)), true}};
-            }
+        block->SetMainParameter(text);
+        if (block->shape == BlockShape::kInBusElement ||
+            block->shape == BlockShape::kOutBusElement) {
+          const QString full = FromUtf8(text);
+          const int dot = full.indexOf('.');
+          if (dot > 0) {
+            block->tag = ToUtf8(full.left(dot));
+            block->port_labels = {
+                {0, ToUtf8(full.left(dot)), ToUtf8(full.mid(dot + 1)), true}};
           }
         }
       }

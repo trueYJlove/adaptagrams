@@ -38,7 +38,7 @@ graph TD
 假设用户在画布上选中了一个直流电气元件（`PhysicalDomain::kElectrical`），执行了三步操作：
 1. **顺时针旋转 90°**：上层调用 `TransformBlockPins(pins, true, false, PortRotationMode::kPhysical)`。因为是物理域守恒端口，不能像控制流块那样按引脚 ID 重新排序（否则正负极会互换！），函数只做刚性坐标变换 $(x, y) \mapsto (1 - y, x)$ 并同步旋转 `dirs` 掩码，保持物理端子的相对拓扑顺序不变。
 2. **行内编辑时按下 `F` 或 `Esc`**：键盘事件先经 `ShortcutRegistry::Resolve(key, mods, /*inline_editing_active=*/true)` 过滤。单字母热键 `F`（Fit）因 `block_during_inline_edit = true` 被自动屏蔽，避免打断参数输入；唯独 `Esc` 显式放行，用于退出编辑态。
-3. **保存工程文件**：`ModelSerializer::SaveToFile()` 将 `SerializedProject` 序列化为带 `schema_version = 1` 的 JSON，并采用 `QSaveFile` 原子写入（在 Windows 上配合最多 5 次重试以对抗杀软或索引器短暂占锁），确保断电或冲突时不会写坏原有 `.json` 工程文件。
+3. **保存工程文件**：`ModelSerializer::SaveToFile()` 将 `SerializedProject` 序列化为带 `schema_version = 2` 的 JSON，使用 `QSaveFile` 原子替换，最多尝试 5 次。打开旧工程只在内存中升级；保存后仅支持 v1 的程序无法再打开。需要保留旧版副本时请先备份，再另存为新文件。
 
 ---
 

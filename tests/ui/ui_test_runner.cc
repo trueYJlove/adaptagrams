@@ -60,9 +60,9 @@ int main(int argc, char* argv[]) {
       host.show();
       QApplication::processEvents();
       const qreal scale = qEnvironmentVariable("QT_SCALE_FACTOR").toDouble();
-      ui_tests::require(hidpi_enabled &&
-                            qFuzzyCompare(host.devicePixelRatioF(), scale),
-                        "Icon test requires the requested QT_SCALE_FACTOR");
+      ui_tests::require(
+          hidpi_enabled && qFuzzyCompare(host.devicePixelRatioF(), scale),
+          "Icon test requires the requested QT_SCALE_FACTOR");
       ui_tests::CheckUiIcons(host);
       std::cout << "UI_ICONS_PASS scale=" << scale << std::endl;
       return 0;

@@ -29,7 +29,7 @@ flowchart TB
     L1 --> L0
 ```
 
-> 注：在根目录 `CMakeLists.txt` 中，`ctest` 完整配置包括 `local.*` + `canvas.core` + `canvas.visual_golden` + `qt.ui_interactions` + `qt.ui_interactions_hidpi` + `qt.ui_icons_1x` + `qt.ui_icons_2x` + `repo.redlines` + `repo.engineering`，另有单配置 Ninja 的 `repo.compiled_layers`。以 `ctest --test-dir <build> -N` 为准。所有依赖 Qt 图形平台的 L2/L3 测试均在 `CMakeLists.txt` 中自动注入了环境变量 `QT_QPA_PLATFORM=offscreen`，无需真实显示器即可在 CI 或无头终端下稳定运行。
+> 注：在根目录 `CMakeLists.txt` 中，`ctest` 完整配置包括 `local.*` + `canvas.core` + `canvas.visual_golden` + `qt.ui_interactions` + `qt.ui_interactions_hidpi` + `qt.ui_icons_1x` + `qt.ui_icons_2x` + `repo.redlines` + `repo.engineering` + `repo.core_registration`，另有单配置 Ninja 的 `repo.compiled_layers`。以 `ctest --test-dir <build> -N` 为准。所有依赖 Qt 图形平台的 L2/L3 测试均在 `CMakeLists.txt` 中自动注入了环境变量 `QT_QPA_PLATFORM=offscreen`，无需真实显示器即可在 CI 或无头终端下稳定运行。
 
 ---
 

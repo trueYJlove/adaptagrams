@@ -209,4 +209,9 @@ if(LOCALROUTE_BUILD_TESTS)
              "${PROJECT_SOURCE_DIR}/tests/test_engineering.py")
     set_tests_properties(repo.engineering PROPERTIES
         ENVIRONMENT "LOCALROUTE_BENCH_EXE=$<TARGET_FILE:bench_large_scale>")
+    add_test(NAME repo.core_registration COMMAND "${Python3_EXECUTABLE}"
+             "${PROJECT_SOURCE_DIR}/tests/test_core_registration.py"
+             "$<TARGET_FILE:test_unit>" "${CMAKE_CTEST_COMMAND}" "$<CONFIG>")
+    set_tests_properties(repo.core_registration PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 endif()

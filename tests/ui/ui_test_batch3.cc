@@ -1581,7 +1581,8 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
           QColor darkest;
           double coverage;
         };
-        auto sample_horizontal_stroke = [&](QPointF world, double z) -> StrokeSample {
+        auto sample_horizontal_stroke = [&](QPointF world,
+                                            double z) -> StrokeSample {
           CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z);
           QApplication::processEvents();
           const QImage image = b3c->grab().toImage();
@@ -1634,16 +1635,16 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
           if (!fades) {
             std::cerr << "Stroke color " << r << '/' << g << '/' << b
                       << "; reduced red minima " << half.darkest.red() << '/'
-                      << quarter.darkest.red() << "; coverage "
-                      << full.coverage << '/' << half.coverage << '/'
-                      << quarter.coverage << '\n';
+                      << quarter.darkest.red() << "; coverage " << full.coverage
+                      << '/' << half.coverage << '/' << quarter.coverage
+                      << '\n';
           }
           require(fades, message);
         };
-        require_zoom_fade(
-            QPointF((b4_br.l + b4_br.r) * 0.5, b4_br.t),
-            StrokeColor::kCrispBlack,
-            "Batch 4: Control block border must remain black at 1x and visibly fade at each smaller zoom");
+        require_zoom_fade(QPointF((b4_br.l + b4_br.r) * 0.5, b4_br.t),
+                          StrokeColor::kCrispBlack,
+                          "Batch 4: Control block border must remain black at "
+                          "1x and visibly fade at each smaller zoom");
 
         b3c->LoadTopology(20);
         localroute::Id preset_mux_id = 0;
@@ -1773,16 +1774,16 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         b3c->ResetLocalView();
         CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -200.0));
 
-        require_zoom_fade(
-            QPointF(0.0, -60.0), StrokeColor::kCrispBlack,
-            "Batch 4: Control wire must fade smoothly at 0.5x/0.25x while staying pure black at 1x");
-        require_zoom_fade(
-            QPointF(0.0, 60.0), StrokeColor::kAntialiasedBlack,
-            "Batch 4: Electrical wire must be black at 1x and visibly fade at 0.5x/0.25x");
+        require_zoom_fade(QPointF(0.0, -60.0), StrokeColor::kCrispBlack,
+                          "Batch 4: Control wire must fade smoothly at "
+                          "0.5x/0.25x while staying pure black at 1x");
+        require_zoom_fade(QPointF(0.0, 60.0), StrokeColor::kAntialiasedBlack,
+                          "Batch 4: Electrical wire must be black at 1x and "
+                          "visibly fade at 0.5x/0.25x");
         b3c->SetPhysicalDomainsColorEnabled(true);
-        require_zoom_fade(
-            QPointF(0.0, 60.0), StrokeColor::kDomainBlue,
-            "Batch 4: Electrical wire (domain-colored mode) must fade smoothly at 0.5x/0.25x");
+        require_zoom_fade(QPointF(0.0, 60.0), StrokeColor::kDomainBlue,
+                          "Batch 4: Electrical wire (domain-colored mode) must "
+                          "fade smoothly at 0.5x/0.25x");
         b3c->SetPhysicalDomainsColorEnabled(false);
 
         // 4.7: UI Batch 4 P0/P1 convergence regression matrix

@@ -179,7 +179,21 @@ bool ReplayChangedFields(State* current, const State& from, const State& to,
   return changed;
 }
 
-bool ReplayInspectorBlock(CanvasBlockState* current, const CanvasBlockState& from,
+// A child page can change between a parent edit and replay. Its preview
+// belongs to the live page, never to an earlier parent block snapshot.
+void ReplayBlockFormat(CanvasBlockState* current, const CanvasBlockState& from,
+                       const CanvasBlockState& to) {
+  using State = CanvasBlockState;
+  ReplayChangedFields(
+      current, from, to, &State::force_show_name, &State::force_hide_name,
+      &State::name_placement, &State::port_label_mode, &State::port_labels,
+      &State::commented_out, &State::commented_through,
+      &State::foreground_color, &State::fill_color, &State::shadow_enabled,
+      &State::show_shadow_accent, &State::font_family, &State::font_size);
+}
+
+bool ReplayInspectorBlock(CanvasBlockState* current,
+                          const CanvasBlockState& from,
                           const CanvasBlockState& to) {
   using State = CanvasBlockState;
   return ReplayChangedFields(
@@ -290,6 +304,17 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
     visuals.clear();
   };
 
+  const auto replay_pin_visual = [&] {
+    if (!cmd.has_block_visual) return;
+    using State = CanvasBlockState;
+    const auto& from = is_redo ? cmd.old_block_visual : cmd.new_block_visual;
+    const auto& to = is_redo ? cmd.new_block_visual : cmd.old_block_visual;
+    ReplayChangedFields(canvas_model_.FindBlock(cmd.pin_block_id), from, to,
+                        &State::quarter_turns, &State::flipped,
+                        &State::port_labels, &State::main_parameter);
+    content_preview_cache_.erase(cmd.pin_block_id);
+  };
+
   switch (cmd.kind) {
     case EditPayload::Kind::kMoveBlocks: {
       const auto& rects = is_redo ? cmd.after_rects : cmd.before_rects;
@@ -317,12 +342,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
             (void)async_router_->UpdateBlockPins(cmd.pin_block_id, cur_r,
                                                  cmd.old_pins);
           }
-          if (cmd.has_block_visual) {
-            canvas_model_.EnsureBlock(cmd.pin_block_id,
-                                      cmd.old_block_visual.name) =
-                cmd.old_block_visual;
-            content_preview_cache_.erase(cmd.pin_block_id);
-          }
+          replay_pin_visual();
         }
         for (const CanvasDanglingSignal& d : cmd.dangling_signals) {
           canvas_model_.RemoveDanglingSignal(d.id);
@@ -358,12 +378,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
             (void)async_router_->UpdateBlockPins(cmd.pin_block_id, cur_r,
                                                  cmd.new_pins);
           }
-          if (cmd.has_block_visual) {
-            canvas_model_.EnsureBlock(cmd.pin_block_id,
-                                      cmd.new_block_visual.name) =
-                cmd.new_block_visual;
-            content_preview_cache_.erase(cmd.pin_block_id);
-          }
+          replay_pin_visual();
         }
         for (const CanvasDanglingSignal& d : cmd.dangling_signals) {
           canvas_model_.AddDanglingSignal(d);
@@ -598,12 +613,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
           }
           RestoreRoutesBatch(cmd.after_routes);
         }
-        if (cmd.has_block_visual) {
-          const auto& bv =
-              is_redo ? cmd.new_block_visual : cmd.old_block_visual;
-          canvas_model_.EnsureBlock(cmd.pin_block_id, bv.name) = bv;
-          content_preview_cache_.erase(cmd.pin_block_id);
-        }
+        replay_pin_visual();
       }
       break;
     }
@@ -658,15 +668,23 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
       emit SelectionChanged();
       return;
     case EditPayload::Kind::kEditText:
-      ApplyTextEdit(cmd, is_redo);
-      break;
-    case EditPayload::Kind::kFormatBlocks: {
-      const auto& list = is_redo ? cmd.after_block_visuals : cmd.block_visuals;
-      for (const auto& kv : list) {
-        canvas_model_.EnsureBlock(kv.first, kv.second.name) = kv.second;
+      if (cmd.has_block_visual) {
+        // Replay the actual result of the edit (including a legacy tag),
+        // without reinterpreting the typed parameter.
+        using State = CanvasBlockState;
+        const auto& from =
+            is_redo ? cmd.old_block_visual : cmd.new_block_visual;
+        const auto& to = is_redo ? cmd.new_block_visual : cmd.old_block_visual;
+        ReplayChangedFields(canvas_model_.FindBlock(cmd.text_object_id), from,
+                            to, &State::name, &State::manually_renamed,
+                            &State::generated_name, &State::force_show_name,
+                            &State::main_parameter, &State::tag,
+                            &State::port_labels);
+      } else {
+        ApplyTextEdit(cmd, is_redo);
       }
       break;
-    }
+    case EditPayload::Kind::kFormatBlocks:
     case EditPayload::Kind::kEditInspector: {
       const auto& from_blocks =
           is_redo ? cmd.block_visuals : cmd.after_block_visuals;
@@ -674,9 +692,13 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
           is_redo ? cmd.after_block_visuals : cmd.block_visuals;
       for (std::size_t i = 0; i < to_blocks.size(); ++i) {
         const auto& [id, state] = to_blocks[i];
-        ReplayInspectorBlock(canvas_model_.FindBlock(id),
-                             from_blocks[i].second, state);
-        content_preview_cache_.erase(id);
+        auto* block = canvas_model_.FindBlock(id);
+        if (cmd.kind == EditPayload::Kind::kFormatBlocks) {
+          ReplayBlockFormat(block, from_blocks[i].second, state);
+        } else {
+          ReplayInspectorBlock(block, from_blocks[i].second, state);
+          content_preview_cache_.erase(id);
+        }
       }
       const auto& from_signals =
           is_redo ? cmd.signal_visuals : cmd.after_signal_visuals;

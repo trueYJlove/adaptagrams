@@ -19,6 +19,7 @@
 #include <QWindow>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -467,10 +468,13 @@ class CanvasWidget : public QWidget {
   bool CaptureSubtrees(const std::vector<localroute::Id>& roots,
                        std::vector<ClipboardPage>* pages);
   bool CheckCopyCapacity(std::size_t blocks, std::size_t connections,
-                         const std::vector<ClipboardPage>& pages);
-  bool PrepareBlockCopies(
-      const std::vector<localroute::Id>& roots, BlockCopies* copies,
-      const std::vector<ClipboardPage>* clipboard = nullptr);
+                         const std::vector<ClipboardPage>& pages,
+                         std::uint64_t annotations = 0);
+  bool PrepareBlockCopies(const std::vector<localroute::Id>& roots,
+                          BlockCopies* copies,
+                          const std::vector<ClipboardPage>* clipboard = nullptr,
+                          std::uint64_t annotations = 0);
+  bool BeginAreaCopy(BlockCopies* copies);
   void InstallCopiedPages(BlockCopies* copies);
   void DetachPages(EditPayload& cmd);
   void RestorePages(EditPayload& cmd);

@@ -239,46 +239,10 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         return;
       }
       BlockCopies copies;
-      if (!PrepareBlockCopies(area_drag_block_ids_, &copies)) {
+      if (!BeginAreaCopy(&copies)) {
         CancelActiveDrag();
         return;
       }
-      area_dup_spawned_ = true;
-      pending_dup_cmd_ = EditPayload{};
-      pending_dup_cmd_.kind = EditPayload::Kind::kAddItems;
-      pending_dup_cmd_.before_annotations = canvas_model_.annotations();
-
-      CanvasAnnotation new_area;
-      for (const CanvasAnnotation& a : canvas_model_.annotations()) {
-        if (a.id == active_annotation_id_) {
-          new_area = a;
-          break;
-        }
-      }
-      new_area.id = next_annotation_id_++;
-      for (auto& ac : new_area.connectors) ac.id = next_annotation_id_++;
-      new_area.z_order = canvas_model_.NextZOrder();
-      annotation_drag_initial_rect_ = new_area.rect;
-      active_annotation_id_ = new_area.id;
-      selected_area_id_ = new_area.id;
-      canvas_model_.annotations().push_back(new_area);
-
-      std::vector<std::pair<localroute::Id, localroute::Rect>> new_child_anns;
-      for (const auto& ca : area_drag_ann_initial_) {
-        for (const CanvasAnnotation& orig_a : pending_dup_cmd_.before_annotations) {
-          if (orig_a.id == ca.first) {
-            CanvasAnnotation copy_a = orig_a;
-            copy_a.id = next_annotation_id_++;
-            for (auto& ac : copy_a.connectors) ac.id = next_annotation_id_++;
-            copy_a.z_order = canvas_model_.NextZOrder();
-            new_child_anns.emplace_back(copy_a.id, copy_a.rect);
-            canvas_model_.annotations().push_back(std::move(copy_a));
-            break;
-          }
-        }
-      }
-      area_drag_ann_initial_ = std::move(new_child_anns);
-
       const auto& view = ActiveView();
       const auto& old_to_new = copies.ids;
       std::unordered_map<localroute::Id, localroute::Rect> new_blk_init;
@@ -321,7 +285,6 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       area_drag_block_ids_ = std::move(new_blk_ids);
       area_drag_block_initial_ = std::move(new_blk_init);
       area_drag_before_routes_.clear();
-      pending_dup_cmd_.after_annotations = canvas_model_.annotations();
       has_pending_dup_cmd_ = true;
     }
 

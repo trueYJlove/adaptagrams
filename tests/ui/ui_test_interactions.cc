@@ -3,10 +3,11 @@
 // Exercises CanvasWidget::DragKind flows end-to-end via CanvasTestPeer.
 // See docs/guide/15_testing_and_benchmarks.md
 
-#include "ui_test_common.h"
-
 #include <QFileDialog>
 #include <QImage>
+#include <limits>
+
+#include "ui_test_common.h"
 
 namespace ui_tests {
 namespace {
@@ -151,6 +152,91 @@ void TestProjectSessions(const BlockTemplate& basic, const BlockTemplate& sub) {
           "explicit discard clears");
 }
 
+void WaitForRouting(CanvasWidget& canvas) {
+  QElapsedTimer elapsed;
+  elapsed.start();
+  while (canvas.is_async_timer_active() && elapsed.elapsed() < 20000) {
+    QApplication::processEvents();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  require(!canvas.is_async_timer_active(), "canvas routing must settle");
+}
+
+void TestParentEditHistory(const BlockTemplate& basic,
+                           const BlockTemplate& sub) {
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
+    CanvasWidget canvas;
+    canvas.LoadTopology(0);
+    canvas.SetRouteMode(mode);
+    const auto owner = canvas.AddBlockFromTemplate(sub, {});
+    const auto block = [&] { return canvas.canvas_model().FindBlock(owner); };
+    const auto original_name = block()->name;
+    const auto edit = [&](int key, Qt::KeyboardModifiers mods,
+                          const QString& text) {
+      CanvasTestPeer::StepSmokeKeyPress(&canvas, key, mods);
+      auto* line = canvas.inline_line_edit();
+      require(line, "expected parent inline editor");
+      line->setText(text);
+      QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+      QApplication::sendEvent(line, &enter);
+    };
+
+    CanvasTestPeer::StepSmokeKeyPress(&canvas, Qt::Key_R, Qt::ControlModifier);
+    edit(Qt::Key_F2, Qt::ShiftModifier, QStringLiteral("Renamed"));
+    edit(Qt::Key_Return, Qt::AltModifier, QStringLiteral("42"));
+    edit(Qt::Key_F2, Qt::NoModifier, QStringLiteral("Input"));
+    canvas.SetBlockNameVisibilityMode(owner, 2);
+    require(block()->quarter_turns == 1 && block()->name == "Renamed" &&
+                block()->main_parameter == "42" && block()->force_hide_name &&
+                block()->port_labels.size() == 1,
+            "parent edit setup");
+
+    require(canvas.EnterSubsystem(owner), "enter formatted subsystem");
+    const auto first = canvas.AddBlockFromTemplate(basic, {});
+    const auto last = canvas.AddBlockFromTemplate(basic, {200, 0});
+    canvas.AddBlockFromTemplate(basic, {400, 0});
+    canvas.AddWire(first, 200, last, 100);
+    WaitForRouting(canvas);
+    require(canvas.NavigateToParent(), "return with updated preview");
+    const auto wire_segments = block()->content_preview_wires.size();
+    require(wire_segments > 0, "child wire must appear in the preview");
+    // The shadow toggle is independent of these five commands.
+    canvas.mutable_canvas_model().FindBlock(owner)->show_shadow_accent = true;
+    const auto current = [&] {
+      return block()->content_preview.size() == 3 &&
+             block()->content_preview_wires.size() == wire_segments &&
+             block()->show_shadow_accent;
+    };
+    require(current(), "preview must show the live child blocks and wire");
+    require(canvas.Undo() && current() && block()->force_show_name &&
+                !block()->force_hide_name,
+            "name visibility undo replaced the child preview");
+    require(canvas.Undo() && current() && block()->port_labels.empty(),
+            "port label undo replaced the child preview");
+    require(canvas.Undo() && current() && block()->main_parameter.empty(),
+            "parameter undo replaced the child preview");
+    require(canvas.Undo() && current() && block()->name == original_name &&
+                block()->generated_name && !block()->manually_renamed,
+            "rename undo replaced the child preview");
+    require(canvas.Undo() && current() && block()->quarter_turns == 0,
+            "rotation undo replaced the child preview");
+    for (int i = 0; i < 5; ++i) {
+      require(canvas.Redo() && current(), "parent redo replaced the preview");
+    }
+    require(block()->quarter_turns == 1 && block()->name == "Renamed" &&
+                block()->main_parameter == "42" && block()->force_hide_name &&
+                block()->port_labels.size() == 1 &&
+                block()->port_labels.front().element_name == "Input",
+            "parent edits must still replay their own properties");
+    require(canvas.EnterSubsystem(owner) && canvas.block_count() == 3 &&
+                canvas.conn_count() == 1 && canvas.Undo() &&
+                canvas.conn_count() == 0 && canvas.Redo() &&
+                canvas.conn_count() == 1,
+            "parent replay must preserve the child's undo history");
+  }
+}
+
 void TestPageNudging(const BlockTemplate& basic, const BlockTemplate& sub) {
   using Mode = CanvasWidget::RouteMode;
   QTemporaryDir dir;
@@ -214,8 +300,8 @@ void TestPageNudging(const BlockTemplate& basic, const BlockTemplate& sub) {
 void TestGroupedDanglingSignals(const BlockTemplate& basic) {
   QTemporaryDir dir;
   require(dir.isValid(), "grouped dangling test temp dir");
-  for (auto mode : {CanvasWidget::RouteMode::kSync,
-                    CanvasWidget::RouteMode::kAsync}) {
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
     const QString path = dir.filePath(
         mode == CanvasWidget::RouteMode::kSync ? "sync.json" : "async.json");
     CanvasWidget canvas;
@@ -239,8 +325,9 @@ void TestGroupedDanglingSignals(const BlockTemplate& basic) {
     };
     const auto verify_root = [left](const CanvasWidget& view) {
       const auto& stubs = view.canvas_model().dangling_signals();
-      require(stubs.size() == 1 && stubs[0].attached_block_id == left,
-              "grouping must leave another block's dangling wire on the parent");
+      require(
+          stubs.size() == 1 && stubs[0].attached_block_id == left,
+          "grouping must leave another block's dangling wire on the parent");
     };
     CanvasTestPeer::StepSmokeSelectBlocks(&canvas, {moved});
     CanvasTestPeer::StepSmokeKeyPress(&canvas, Qt::Key_G, Qt::ControlModifier);
@@ -296,11 +383,12 @@ void TestProjectShortcuts(const BlockTemplate& basic) {
     QApplication::processEvents();
     send_ctrl(target, Qt::Key_S);
     canvas::core::SerializedProject disk;
-    require(!canvas->is_project_dirty() &&
-                canvas::core::ModelSerializer::LoadFromFile(path, &disk) &&
-                !disk.pages.empty() &&
-                disk.pages.front().model.show_signal_dimensions() == next,
-            "Ctrl+S must save the active project with canvas or inspector focus");
+    require(
+        !canvas->is_project_dirty() &&
+            canvas::core::ModelSerializer::LoadFromFile(path, &disk) &&
+            !disk.pages.empty() &&
+            disk.pages.front().model.show_signal_dimensions() == next,
+        "Ctrl+S must save the active project with canvas or inspector focus");
   }
 
   canvas->setFocus();
@@ -640,8 +728,8 @@ void TestInspectorFieldOwnership(const BlockTemplate& basic) {
 void TestInspectorHistoryAndSave(const BlockTemplate& basic) {
   QTemporaryDir dir;
   require(dir.isValid(), "inspector history temp dir");
-  for (auto mode : {CanvasWidget::RouteMode::kSync,
-                    CanvasWidget::RouteMode::kAsync}) {
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
     ProjectWindow win;
     win.resize(1400, 820);
     win.show();
@@ -667,9 +755,9 @@ void TestInspectorHistoryAndSave(const BlockTemplate& basic) {
     edit->selectAll();
     edit->insert(QStringLiteral("42"));
     emit edit->editingFinished();
-    require(param()->main_parameter == "42" &&
-                canvas->undo_count() == before + 1,
-            "committed inspector edit must have its own undo entry");
+    require(
+        param()->main_parameter == "42" && canvas->undo_count() == before + 1,
+        "committed inspector edit must have its own undo entry");
     emit edit->editingFinished();
     require(canvas->undo_count() == before + 1,
             "inspector no-op must not add a command");
@@ -683,10 +771,11 @@ void TestInspectorHistoryAndSave(const BlockTemplate& basic) {
     QKeyEvent save(QEvent::KeyPress, Qt::Key_S, Qt::ControlModifier);
     QApplication::sendEvent(edit, &save);
     canvas::core::SerializedProject disk;
-    require(canvas::core::ModelSerializer::LoadFromFile(path, &disk) &&
-                disk.pages.front().model.FindBlock(id)->main_parameter == "43" &&
-                param()->main_parameter == "43" && !canvas->is_project_dirty(),
-            "Ctrl+S must commit focused inspector text before saving");
+    require(
+        canvas::core::ModelSerializer::LoadFromFile(path, &disk) &&
+            disk.pages.front().model.FindBlock(id)->main_parameter == "43" &&
+            param()->main_parameter == "43" && !canvas->is_project_dirty(),
+        "Ctrl+S must commit focused inspector text before saving");
     require(canvas->Undo() && param()->main_parameter == "42" &&
                 param()->force_show_name && canvas->is_project_dirty(),
             "undo parameter typing must preserve visibility and mark dirty");
@@ -711,8 +800,9 @@ void TestInspectorHistoryAndSave(const BlockTemplate& basic) {
     canvas->SetSignalPortValue(wire, PortValueState::kMatrix, "runtime");
     require(canvas->Undo(), "undo signal label");
     const auto* state = canvas->canvas_model().FindSignal(wire);
-    require(state && state->name == name_before && state->value_text == "runtime",
-            "undoing an inspector label must not overwrite an unrelated value");
+    require(
+        state && state->name == name_before && state->value_text == "runtime",
+        "undoing an inspector label must not overwrite an unrelated value");
     win.hide();
   }
 }
@@ -778,27 +868,19 @@ void TestNoOpArrangeHistory(const BlockTemplate& basic) {
 void TestPrunedArrangeUndoPreservesManualRoute() {
   QTemporaryDir dir;
   require(dir.isValid(), "pruned layout history temp dir");
-  for (auto mode : {CanvasWidget::RouteMode::kSync,
-                    CanvasWidget::RouteMode::kAsync}) {
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
     CanvasWidget canvas;
     canvas.LoadTopology(1000);
     canvas.SetRouteMode(mode);
-    const auto settle = [&]() {
-      QElapsedTimer elapsed;
-      elapsed.start();
-      while (canvas.is_async_timer_active() && elapsed.elapsed() < 20000) {
-        QApplication::processEvents();
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      }
-      require(!canvas.is_async_timer_active(), "layout routing must settle");
-    };
-    settle();
+    WaitForRouting(canvas);
     auto config = canvas.interaction_config();
     config.auto_layout_max_undo_snapshots = 3;
     canvas.ApplyInteractionConfig(config);
     std::vector<localroute::Id> ids;
     for (const auto& [id, route] : canvas.router_view().all_routes()) {
-      if (route.status == localroute::Status::kValid && route.points.size() >= 4) {
+      if (route.status == localroute::Status::kValid &&
+          route.points.size() >= 4) {
         ids.push_back(id);
       }
     }
@@ -814,12 +896,12 @@ void TestPrunedArrangeUndoPreservesManualRoute() {
       }
     }
     require(manual != 0, "fixture requires one valid manual segment edit");
-    settle();
+    WaitForRouting(canvas);
     const QString file = dir.filePath(
         mode == CanvasWidget::RouteMode::kSync ? "sync.json" : "async.json");
     require(canvas.SaveProjectFile(file) && canvas.LoadProjectFile(file),
             "establish the manual route as the saved state");
-    settle();
+    WaitForRouting(canvas);
     const auto saved = canvas.router_view().route(manual);
     require(saved.user_modified && saved.status == localroute::Status::kValid,
             "manual route must be valid after reopen");
@@ -831,30 +913,33 @@ void TestPrunedArrangeUndoPreservesManualRoute() {
       canvas.ApplyInteractionConfig(config);
       canvas.ClearSelection();
       canvas.ArrangeSystemAutomatically();
-      settle();
+      WaitForRouting(canvas);
       if (i == 0) first_arranged = canvas.router_view().route(manual);
     }
     require(!first_arranged.user_modified && canvas.undo_count() == 4,
             "first layout deliberately unlocks the route and becomes prunable");
     for (int i = 0; i < 4; ++i) {
       require(canvas.Undo(), "undo all four layout commands");
-      settle();
+      WaitForRouting(canvas);
     }
     const auto check_restored = [&]() {
       const auto& restored = canvas.router_view().route(manual);
       require(!canvas.is_project_dirty() && restored.user_modified &&
-                  restored.status == saved.status && restored.points == saved.points,
-              "pruned layout undo must match saved manual geometry at the clean index");
+                  restored.status == saved.status &&
+                  restored.points == saved.points,
+              "pruned layout undo must match saved manual geometry at the "
+              "clean index");
     };
     check_restored();
     require(canvas.Redo(), "redo the pruned first layout");
-    settle();
+    WaitForRouting(canvas);
     const auto& redone = canvas.router_view().route(manual);
-    require(canvas.is_project_dirty() && !redone.user_modified &&
-                redone.points == first_arranged.points,
-            "pruned layout redo must restore the automatic counterpart exactly");
+    require(
+        canvas.is_project_dirty() && !redone.user_modified &&
+            redone.points == first_arranged.points,
+        "pruned layout redo must restore the automatic counterpart exactly");
     require(canvas.Undo(), "undo the pruned layout again");
-    settle();
+    WaitForRouting(canvas);
     check_restored();
   }
 }
@@ -1161,6 +1246,89 @@ void TestSubtreeDragCopy(const BlockTemplate& basic, const BlockTemplate& sub) {
   }
 }
 
+void TestAreaCopyReferences(const BlockTemplate& basic,
+                            CanvasWidget::RouteMode mode) {
+  QTemporaryDir dir;
+  require(dir.isValid(), "area copy fixture");
+  const auto path = dir.filePath("area.json");
+  CanvasWidget c;
+  c.resize(1000, 700);
+  c.LoadTopology(0);
+  c.SetRouteMode(mode);
+  const auto inside = c.AddBlockFromTemplate(basic, {});
+  const auto outside = c.AddBlockFromTemplate(basic, {260, 0});
+  c.AddWire(inside, 200, outside, 100);
+
+  // The note precedes the inner area to exercise forward references. Load
+  // through the real reader so the next IDs come from the document.
+  auto& source = c.mutable_canvas_model().annotations();
+  source.resize(4);
+  for (localroute::Id i = 0; i < source.size(); ++i) {
+    source[i].id = i + 1;
+    source[i].kind = CanvasAnnotationKind::kArea;
+  }
+  source[0].rect = {-130, -100, 130, 100};
+  source[1].kind = CanvasAnnotationKind::kNote;
+  source[1].rect = {-60, 50, 60, 80};
+  source[2].rect = {-80, -40, 80, 40};
+  source[3].rect = {200, -50, 320, 50};
+  source[1].connectors = {{5, inside, 0, {}}, {6, 0, 3, {}},
+                          {7, 0, 1, {}},      {8, outside, 0, {}},
+                          {9, 0, 4, {}},      {10, 999, 0, {71, 88}}};
+  require(c.SaveProjectFile(path) && c.LoadProjectFile(path), "load area");
+  auto duplicate = [&] {
+    c.ResetLocalView();
+    CanvasTestPeer::StepSmokeSetZoomKeepingCenter(&c, 1.0);
+    const QPointF grip(-120, -90);
+    const QPointF end = grip + QPointF(0, 220);
+    CanvasTestPeer::StepSmokeMousePress(&c, grip, Qt::LeftButton,
+                                        Qt::ControlModifier);
+    CanvasTestPeer::StepSmokeMouseMove(&c, end, Qt::ControlModifier);
+    CanvasTestPeer::StepSmokeMouseRelease(&c, end, Qt::LeftButton,
+                                          Qt::ControlModifier);
+  };
+  auto check = [&] {
+    const auto& items = c.canvas_model().annotations();
+    require(c.block_count() == 3 && c.conn_count() == 1 && items.size() == 7,
+            "area copies must not clone a boundary wire");
+    localroute::Id copy = 0;
+    for (const auto& entry : c.router_view().all_blocks())
+      if (entry.first != inside && entry.first != outside) copy = entry.first;
+    const auto& links = items[5].connectors;
+    require(copy && links.size() == 6 && links[0].target_block_id == copy &&
+                links[1].target_area_id == items[6].id &&
+                links[2].target_area_id == items[4].id,
+            "area copy must retarget blocks and both levels of areas");
+    require(links[3].target_block_id == outside &&
+                links[4].target_area_id == 4 && !links[5].target_block_id &&
+                links[5].fallback_point == localroute::Point{71, 88},
+            "keep outside targets and the fallback of a deleted target");
+    const auto& original = items[1].connectors;
+    require(original.at(0).target_block_id == inside &&
+                original.at(1).target_area_id == 3 &&
+                original.at(2).target_area_id == 1,
+            "copy must not redirect source links");
+  };
+  duplicate();
+  check();
+  require(c.Undo() && c.block_count() == 2 &&
+              c.canvas_model().annotations().size() == 4 && c.Redo(),
+          "replay the entire area as one edit");
+  check();
+  require(c.SaveProjectFile(path) && c.LoadProjectFile(path), "reopen copy");
+  check();
+
+  // Exactly three annotation IDs remain: the areas and note fit, links do not.
+  c.mutable_canvas_model().annotations()[1].connectors[0].id =
+      std::numeric_limits<localroute::Id>::max() - 5;
+  require(c.SaveProjectFile(path) && c.LoadProjectFile(path),
+          "load near-exhausted annotation IDs");
+  duplicate();
+  require(!c.can_undo() && !c.is_project_dirty(),
+          "insufficient link IDs must reject the entire drag");
+  check();
+}
+
 void TestPersonalViewmarks(const BlockTemplate& basic,
                            const BlockTemplate& sub) {
   QTemporaryDir dir;
@@ -1216,11 +1384,14 @@ void RunUiTestsProjectSessions(const BlockTemplate& basic) {
   sub.name = sub.block_name = QStringLiteral("Subsystem");
   TestProjectSessions(basic, sub);
   TestPageNudging(basic, sub);
+  TestParentEditHistory(basic, sub);
   TestSimulationProjectEdits(basic);
   TestSubtreeHistory(basic, sub);
   TestSubtreeClipboard(basic, sub, CanvasWidget::RouteMode::kSync);
   TestSubtreeClipboard(basic, sub, CanvasWidget::RouteMode::kAsync);
   TestSubtreeDragCopy(basic, sub);
+  TestAreaCopyReferences(basic, CanvasWidget::RouteMode::kSync);
+  TestAreaCopyReferences(basic, CanvasWidget::RouteMode::kAsync);
   TestPersonalViewmarks(basic, sub);
   TestProjectShortcuts(basic);
   TestGroupedDanglingSignals(basic);

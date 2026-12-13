@@ -310,11 +310,17 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 
 ### 5.5 桌面工程会话
 
+L1 的 `ModelSerializer` 统一写入工程格式 v2。文件、字节流和 JSON 对象共用 `SchemaMigrator`：先验证 `schema_version`，将无版本、v0、v1 输入在内存中升级，再解码页面。应用版本 `app_version` 不参与判断；主题和交互配置独立版本化。
+
 `MainWindow` 把保存、替换和关闭操作交给明确的目标画布，不用活动标签推断其他会话的文件名。`CanvasWidget` 聚合活动页的撤销保存点和工程改动；从根页遍历可达页面后同步提交，成功才记录路径与保存点。载入先在临时结构中验证所有权树、活动页及导航链，再切换会话。子系统副本与树内导航的语义见 [ADR-0005](adr/0005-project-session-and-hierarchy.md)。
+
+父页与子页使用独立的撤销栈。子系统缩略图由 `NavigateToParent` 根据子页快照更新，不属于父页的块格式、文本或端口编辑。回放这些命令时，`ReplayChangedFields` 只写回命令职责范围内且前后值不同的字段，不用旧块快照替换当前记录。
 
 分轨开关随会话内的页面路由器保存。`ActivatePage` 与 `InstallExternalPage` 从目标路由器恢复开关，主窗口阻断菜单信号后同步勾选状态。恢复设置不调用用户切换入口，不额外重布线，也不改变页面撤销栈或工程保存点。工程文件未增加分轨字段。
 
 画布内部剪贴板与保存共用 `PageData` 值快照，但不通过 JSON 中转。复制只遍历所选模块拥有的已实例化子树，剪切在快照完成并检查编号容量后才删除原选区。粘贴和拖拽复制分离页内编号映射与工程级页面所有权，在临时结构中重建子树，再将其挂到实际粘贴位置。`kAddItems` 的撤销与重做复用 `DetachPages` / `RestorePages`，不与原页共享撤销栈。
+
+区域拖拽复制在起拖时一次性校验当前页和所有待复制子页的编号容量，注释与注释连接线共用编号空间。整页复制和区域复制均先为整组注释分配新编号，再按模块、注释各自的映射表解析引用，允许指向稍后出现的嵌套区域。同页区域复制保留组外有效引用；子页副本不引用原页对象。
 
 粘贴、模块与区域的拖拽复制在目标页的单次操作内共用一个 `CopyNameBatch`。少量候选名直接核对，探测次数增加后只构建一次已占用名称集合，并按名称前缀记住已检查到的编号。每次分配即时预留；整个过程只添加、不释放。索引随本次操作结束而销毁，不需要在改名、删除或撤销时维护跨操作缓存。
 
@@ -351,4 +357,4 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 > [!NOTE]
 > 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。截至 2026-12-05，已完成五阶段工程内核建设与商业化桌面重构全四阶段、**10k/20k 交互与渲染热路径专项优化**、**分层自动排版引擎 V3（V3-A/B/C）**、**电气无向图与混合域自动排版 Phase E0–E2** 以及 **电力系统母线与单线图 SLD 全四阶段（Phase S0–S3：线状母线基建与动态插针/拉伸、Track C Modes 1–3 环网/3-2双母线/省网千级大图精排与励磁调速继保混合域联调）**。当时的历史验收结果（含现已退役的交互原型，并非当前清单）：Debug 与 Release `ctest` 均 **142/142 PASS**（含 136 项 `local.*`、`canvas.core`、`canvas.visual_golden`、`canvas.interaction`、`qt.ui_interactions`、`qt.ui_interactions_hidpi` 与 `repo.redlines`），且 `-std=c++17 -O2 -Wall -Wextra` 编译与全量单测零告警通过。
 
-**当前验证入口**：`ctest --test-dir <build> -N` 列出当前配置实际注册的测试。基线 `6e26977` 完整构建为 141 项，已无单独的 `canvas.interaction`。当前完整构建包括 `local.*`、`canvas.core`、`canvas.visual_golden`、两种 `qt.ui_interactions`、`qt.ui_icons_1x` 和 `qt.ui_icons_2x`、`repo.redlines`，以及新增的 `repo.engineering` 和单配置 Ninja 专有的 `repo.compiled_layers`。代码路径、工具链与规模不同的性能结果单独报告。
+**当前验证入口**：`ctest --test-dir <build> -N` 列出当前配置实际注册的测试。基线 `6e26977` 完整构建为 141 项，已无单独的 `canvas.interaction`。当前完整构建包括 `local.*`、`canvas.core`、`canvas.visual_golden`、两种 `qt.ui_interactions`、`qt.ui_icons_1x` 和 `qt.ui_icons_2x`、`repo.redlines`，以及 `repo.engineering`、`repo.core_registration` 和单配置 Ninja 专有的 `repo.compiled_layers`。`repo.core_registration` 将编译产物列出的 L0 用例与 CTest 注册清单逐项比较，防止源格式变化导致用例静默漏跑。GitHub PR 的格式检查只约束变更行；Linux 核心 CI 不替代 Windows Qt 验收。代码路径、工具链与规模不同的性能结果单独报告。

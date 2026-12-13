@@ -7,6 +7,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QTemporaryDir>
@@ -47,6 +48,60 @@ bool WaitForSignal(QTimer& timeout, QEventLoop& loop, int max_ms) {
   timeout.start(max_ms);
   loop.exec();
   return !timeout.isActive() ? false : true;
+}
+
+void CheckProjectSchema(const QString& path) {
+  using canvas::core::ModelSerializer;
+  using canvas::core::SerializedProject;
+
+  constexpr int current = SerializedProject::kCurrentSchemaVersion;
+  QFile saved(path);
+  Require(saved.open(QIODevice::ReadOnly), "read saved project header");
+  auto json = QJsonDocument::fromJson(saved.readAll()).object();
+  const auto key = QStringLiteral("schema_version");
+  Require(current >= 2 && json.value(key).toInt() == current,
+          "v1 readers must reject the new on-disk format");
+
+  // Some v1 writers already persisted the new fields. Migration must not
+  // replace them with defaults or edit the caller's input.
+  json.insert(key, 1);
+  SerializedProject upgraded;
+  Require(ModelSerializer::FromJson(json, &upgraded) &&
+              json.value(key).toInt() == 1 &&
+              upgraded.schema_version == current && upgraded.pages.size() == 1,
+          "v1 projects must upgrade in memory only");
+  const auto& model = upgraded.pages.front().model;
+  const auto* signal = model.FindSignal(10);
+  Require(signal && signal->extra_labels.size() == 2 &&
+              model.dangling_signals().size() == 2 &&
+              model.dangling_signals().front().is_branch_anchor,
+          "v1 migration must preserve labels and branch anchors");
+
+  std::string error;
+  Require(
+      !ModelSerializer::DeserializeFromBytes(
+          R"({"schema_version":99,"pages":[]})", &upgraded, &error) &&
+          error.find("unsupported schema_version 99") != std::string::npos &&
+          upgraded.pages.size() == 1,
+      "future schemas must be diagnosed without replacing the project");
+
+  for (const char* version : {"-1", "1.5", "1e20", "null", "true", R"("2")"}) {
+    const auto bytes =
+        QByteArray(R"({"pages":[],"schema_version":)") + version + "}";
+    error.clear();
+    Require(!ModelSerializer::DeserializeFromBytes(bytes, &upgraded, &error) &&
+                !error.empty() && upgraded.pages.size() == 1,
+            "invalid or unknown schema must not replace the loaded project");
+  }
+
+  for (const char* bytes :
+       {R"({"pages":[]})", R"({"schema_version":0,"pages":[]})",
+        R"({"schema_version":1,"pages":[]})"}) {
+    auto legacy = QJsonDocument::fromJson(bytes).object();
+    Require(canvas::core::SchemaMigrator::MigrateToLatest(&legacy) &&
+                legacy.value(key).toInt() == current,
+            "migration must normalize missing, v0 and v1 version headers");
+  }
 }
 
 }  // namespace
@@ -631,7 +686,9 @@ int main(int argc, char* argv[]) {
           canvas::core::ModelSerializer::LoadFromFile(json_path, &loaded, &err),
           "ModelSerializer::LoadFromFile failed");
       Require(
-          loaded.schema_version == 1 && loaded.pages.size() == 1 &&
+          loaded.schema_version ==
+                  canvas::core::SerializedProject::kCurrentSchemaVersion &&
+              loaded.pages.size() == 1 &&
               loaded.pages[0].blocks[0].rect.r -
                       loaded.pages[0].blocks[0].rect.l >=
                   5.0 &&
@@ -657,12 +714,9 @@ int main(int argc, char* argv[]) {
                   stubs[0].points.back().y == branch.points.back().y &&
                   !stubs[1].is_branch_anchor,
               "ModelSerializer must distinguish branch and pin dangling wires");
-
+      CheckProjectSchema(json_path);
 
       canvas::core::SerializedProject bad;
-      Require(!canvas::core::ModelSerializer::DeserializeFromBytes(
-                  "{\"schema_version\": 99, \"pages\": []}", &bad, &err),
-              "SchemaMigrator must reject future schema versions");
       Require(!canvas::core::ModelSerializer::DeserializeFromBytes("{broken",
                                                                    &bad, &err),
               "ModelSerializer must reject corrupt JSON");

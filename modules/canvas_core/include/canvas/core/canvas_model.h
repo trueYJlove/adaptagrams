@@ -198,6 +198,11 @@ struct PortElementLabel {
   std::string port_name;
   std::string element_name;
   bool expanded = true;
+
+  bool operator==(const PortElementLabel& other) const {
+    return pin_id == other.pin_id && port_name == other.port_name &&
+           element_name == other.element_name && expanded == other.expanded;
+  }
 };
 
 struct PreviewBlock {

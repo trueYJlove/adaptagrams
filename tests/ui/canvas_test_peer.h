@@ -62,7 +62,7 @@ struct CanvasTestPeer {
                               /*is_branch_anchor=*/false);
   }
   static void CreateBranchDanglingForGrouping(CanvasWidget* w,
-                                               localroute::Id id) {
+                                              localroute::Id id) {
     w->CreateDanglingFromDrag({true, id, 200, {150, 0}}, {210, 100},
                               /*is_branch_anchor=*/true);
   }
