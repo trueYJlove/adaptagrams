@@ -260,6 +260,16 @@ struct CanvasBlockState {
   double voltage_level_kv = 0.0;
   localroute::Id substation_group_id = 0;
   bool busbar_auto_resize = true;
+
+  // An explicit Goto/From parameter edit changes the matching key as well.
+  // Deserialization and undo restore the exact stored pair, including old files.
+  void SetMainParameter(const std::string& value) {
+    main_parameter = value;
+    if (kind == BlockKind::kGoto || kind == BlockKind::kFrom ||
+        shape == BlockShape::kGoto || shape == BlockShape::kFrom) {
+      tag = value;
+    }
+  }
 };
 
 inline bool IsBusbarVisual(const CanvasBlockState* vis) {

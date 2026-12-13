@@ -265,6 +265,121 @@ void TestProjectShortcuts(const BlockTemplate& basic) {
   win.hide();
 }
 
+void TestInspectorFieldOwnership(const BlockTemplate& basic) {
+  QTemporaryDir dir;
+  require(dir.isValid(), "inspector field temp dir");
+  const QString path = dir.filePath(QStringLiteral("fields.json"));
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
+    ProjectWindow win;
+    win.resize(1400, 820);
+    win.show();
+    win.activateWindow();
+    auto* c = win.canvas_widget();
+    c->SetRouteMode(mode);
+    BlockTemplate creator = basic;
+    creator.kind = BlockKind::kBusCreator;
+    creator.shape = BlockShape::kNarrowBar;
+    creator.left_pins = 2;
+    BlockTemplate tag = basic;
+    tag.kind = BlockKind::kGoto;
+    tag.shape = BlockShape::kGoto;
+    tag.main_parameter = QStringLiteral("A");
+    const auto a = c->AddBlockFromTemplate(basic, {-360, -60});
+    const auto b = c->AddBlockFromTemplate(basic, {-360, 60});
+    const auto bus = c->AddBlockFromTemplate(creator, {-180, 0});
+    const auto send = c->AddBlockFromTemplate(tag, {0, 0});
+    tag.kind = BlockKind::kFrom;
+    tag.shape = BlockShape::kFrom;
+    const auto recv = c->AddBlockFromTemplate(tag, {150, 0});
+    const auto sink = c->AddBlockFromTemplate(basic, {350, 0});
+    require(c->AddWire(a, 200, bus, 100) && c->AddWire(b, 200, bus, 101),
+            "inspector bus inputs");
+    const auto wire = c->AddWire(bus, 200, send, 100);
+    const auto dst = c->AddWire(recv, 200, sink, 100);
+    require(wire && dst && c->SaveProjectFile(path), "inspector bus fixture");
+
+    auto* inspector = win.property_inspector();
+    CanvasTestPeer::StepSmokeSelectConns(c, {wire});
+    inspector->SyncFromCanvas(c);
+    auto* name = inspector->signal_name_edit();
+    auto save = [&] {
+      QKeyEvent key(QEvent::KeyPress, Qt::Key_S, Qt::ControlModifier);
+      QApplication::sendEvent(name, &key);
+      require(!c->is_project_dirty(), "save via focused signal name");
+    };
+    auto signal = [&] { return c->canvas_model().FindSignal(wire); };
+    const auto original = signal()->name;
+    c->UpdateDiagram();
+    c->SetSignalPortValue(wire, PortValueState::kMatrix, "runtime");
+    const auto before = c->undo_count();
+    name->setFocus();
+    QApplication::processEvents();
+    require(name->hasFocus(), "focus signal name");
+    save();
+    c->setFocus();
+    QApplication::processEvents();
+    require(c->undo_count() == before && signal()->name == original &&
+                signal()->type == SignalType::kVirtualBus &&
+                signal()->signal_dimension == 2 &&
+                signal()->value_text == "runtime" &&
+                signal()->value_state == PortValueState::kMatrix,
+            "focus, save and blur must not replay stale signal controls");
+
+    name->setFocus();
+    name->selectAll();
+    name->insert(QStringLiteral("edited"));
+    inspector->SyncFromCanvas(c);
+    require(name->text() == QStringLiteral("edited"),
+            "same-target refresh must not discard pending text");
+    c->SetSignalPortValue(wire, PortValueState::kMatrix, "new");
+    save();
+    require(c->undo_count() == before + 1 && signal()->name == "edited" &&
+                signal()->value_text == "new" && c->Undo() &&
+                signal()->name == original && signal()->value_text == "new" &&
+                c->Redo() && signal()->name == "edited" &&
+                signal()->value_text == "new",
+            "rename owns only the label, including undo and redo");
+
+    auto has_tag = [](const CanvasWidget& canvas, localroute::Id id,
+                      const std::string& value) {
+      const auto* block = canvas.canvas_model().FindBlock(id);
+      return block && block->main_parameter == value && block->tag == value;
+    };
+    for (auto id : {recv, send}) {
+      CanvasTestPeer::StepSmokeSelectBlocks(c, {id});
+      inspector->SyncFromCanvas(c);
+      auto* edit = inspector->block_param_edit();
+      edit->setFocus();
+      edit->selectAll();
+      edit->insert(QStringLiteral("B"));
+      const auto history = c->undo_count();
+      QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+      QApplication::sendEvent(edit, &enter);
+      require(has_tag(*c, id, "B") && c->undo_count() == history + 1 &&
+                  c->Undo() && has_tag(*c, id, "A") && c->Redo() &&
+                  has_tag(*c, id, "B"),
+              "Goto/From text and matching tag are one undoable parameter");
+      c->UpdateDiagram();
+      const auto* output = c->canvas_model().FindSignal(dst);
+      require(output && output->type == (id == recv ? SignalType::kScalar
+                                                    : SignalType::kVirtualBus),
+              "diagram propagation must use the edited Goto/From pair");
+    }
+    CanvasWidget reopened;
+    reopened.LoadTopology(0);
+    require(c->SaveProjectFile(path) && reopened.LoadProjectFile(path) &&
+                has_tag(reopened, recv, "B") && has_tag(reopened, send, "B"),
+            "both tag fields must survive save and reopen");
+    const auto* saved = reopened.canvas_model().FindSignal(wire);
+    require(saved && saved->name == "edited" && saved->value_text == "new" &&
+                saved->type == SignalType::kVirtualBus &&
+                saved->value_state == PortValueState::kMatrix,
+            "reopen must preserve edited name and independent signal fields");
+    win.hide();
+  }
+}
+
 void TestInspectorHistoryAndSave(const BlockTemplate& basic) {
   QTemporaryDir dir;
   require(dir.isValid(), "inspector history temp dir");
@@ -785,6 +900,7 @@ void RunUiTestsProjectSessions(const BlockTemplate& basic) {
   TestPersonalViewmarks(basic, sub);
   TestProjectShortcuts(basic);
   TestGroupedDanglingSignals(basic);
+  TestInspectorFieldOwnership(basic);
   TestInspectorHistoryAndSave(basic);
   TestPrunedArrangeUndoPreservesManualRoute();
 }

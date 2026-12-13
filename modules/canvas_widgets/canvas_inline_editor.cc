@@ -535,12 +535,9 @@ void CanvasWidget::ApplyTextEdit(const EditPayload& command,
           *block = use_new_text ? command.new_block_visual
                                 : command.old_block_visual;
         } else {
-          block->main_parameter = text;
-          if (block->shape == BlockShape::kGoto ||
-              block->shape == BlockShape::kFrom) {
-            block->tag = text;
-          } else if (block->shape == BlockShape::kInBusElement ||
-                     block->shape == BlockShape::kOutBusElement) {
+          block->SetMainParameter(text);
+          if (block->shape == BlockShape::kInBusElement ||
+              block->shape == BlockShape::kOutBusElement) {
             const QString full = FromUtf8(text);
             const int dot = full.indexOf('.');
             if (dot > 0) {

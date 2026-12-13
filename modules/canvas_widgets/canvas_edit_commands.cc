@@ -184,11 +184,12 @@ bool ReplayInspectorBlock(CanvasBlockState* current, const CanvasBlockState& fro
   using State = CanvasBlockState;
   return ReplayInspectorFields(
       current, from, to, &State::name, &State::manually_renamed,
-      &State::generated_name, &State::main_parameter, &State::foreground_color,
-      &State::fill_color, &State::name_placement, &State::force_show_name,
-      &State::force_hide_name, &State::commented_out, &State::commented_through,
-      &State::sample_time, &State::domain, &State::secondary_domain,
-      &State::port_label_mode, &State::content_preview_enabled);
+      &State::generated_name, &State::main_parameter, &State::tag,
+      &State::foreground_color, &State::fill_color, &State::name_placement,
+      &State::force_show_name, &State::force_hide_name, &State::commented_out,
+      &State::commented_through, &State::sample_time, &State::domain,
+      &State::secondary_domain, &State::port_label_mode,
+      &State::content_preview_enabled);
 }
 
 bool ReplayInspectorSignal(CanvasSignalState* current,

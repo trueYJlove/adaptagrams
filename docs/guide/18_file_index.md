@@ -198,7 +198,7 @@
 | `modules/canvas_widgets/model_browser_widget.h` | [第 14 章](14_canvas_widgets_and_app.md) | 独立模型层次浏览器 `ModelBrowserWidget` 与 `HierarchyTreeNode` 声明 |
 | `modules/canvas_widgets/model_browser_widget.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 模型层级树构建、2x HiDPI 矢量图标及当前页/新标签页/独立窗口点击导航实现 |
 | `modules/canvas_widgets/property_inspector_widget.h` | [第 14 章](14_canvas_widgets_and_app.md) | 4 页上下文敏感属性检查器 `PropertyInspectorWidget` 类声明 |
-| `modules/canvas_widgets/property_inspector_widget.cc` | [第 14 章](14_canvas_widgets_and_app.md) | Overview / Block / Signal / Multi-Selection 四套检查器页面构建与画布双向同步实现 |
+| `modules/canvas_widgets/property_inspector_widget.cc` | [第 14 章](14_canvas_widgets_and_app.md) | Overview / Block / Signal / Multi-Selection 四套检查器页面、显示基线与逐字段提交 |
 | `modules/canvas_widgets/main_window.h` | [第 14 章](14_canvas_widgets_and_app.md) | 桌面工作台主窗体 `MainWindow` 声明（多标签页、双侧栏与 `friend struct CanvasTestPeer;`） |
 | `modules/canvas_widgets/main_window.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 主窗体生命周期、预设下拉分发、工具栏/状态栏同步、按标签检查工程保存目标、替换和退出保护 |
 | `modules/canvas_widgets/main_window_menus.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 顶部 `QMenuBar`（File/Edit/View/Simulation/Debug/Help）与左右双侧 Dock 面板装配实现 |
