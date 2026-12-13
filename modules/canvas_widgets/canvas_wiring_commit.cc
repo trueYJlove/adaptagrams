@@ -42,7 +42,6 @@ void CanvasWidget::CommitActiveDrag() {
     case DragKind::kDragDanglingEndpoint:
       drag_kind_ = DragKind::kNone;
       drag_dangling_id_ = 0;
-      drag_dangling_initial_points_.clear();
       compatible_port_targets_.clear();
       wire_src_ = PinHit{};
       hover_pin_ = PinHit{};
@@ -294,7 +293,6 @@ void CanvasWidget::CancelActiveDrag() {
     case DragKind::kReattachEndpoint:
     case DragKind::kDragDanglingEndpoint:
       drag_dangling_id_ = 0;
-      drag_dangling_initial_points_.clear();
       compatible_port_targets_.clear();
       wire_src_ = PinHit{};
       hover_pin_ = PinHit{};

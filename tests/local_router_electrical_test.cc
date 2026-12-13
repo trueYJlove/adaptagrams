@@ -2768,7 +2768,9 @@ void TestHybridLayoutDenseCrossDomainCorridorNoCollinearOverlap() {
   }
 }
 
-void TestElectricalBoostVerticalShuntSourceAndHybridDocking() {
+namespace {
+
+std::unordered_map<Id, Block> MakeBoostStageBlocks() {
   std::unordered_map<Id, Block> blocks;
   auto make_series = [](Id id, double x, double y) -> Block {
     return {id,
@@ -2810,6 +2812,13 @@ void TestElectricalBoostVerticalShuntSourceAndHybridDocking() {
       {{200, 1.0, 0.5, kRight}, {300, 0.5, 0.0, kUp}, {400, 0.5, 1.0, kDown}}};
   blocks[9] = make_shunt(9, 490.0, 360.0);
   blocks[10] = make_shunt(10, 210.0, 220.0);
+  return blocks;
+}
+
+}  // namespace
+
+void TestElectricalBoostVerticalShuntSourceAndHybridDocking() {
+  auto blocks = MakeBoostStageBlocks();
   blocks[11] = {11, {410.0, 40.0, 454.0, 76.0}, {{300, 0.5, 0.0, kUp}}};
   // Control excitations / closed-loop blocks.
   blocks[12] = {12, {30.0, 120.0, 86.0, 162.0}, {{200, 1.0, 0.5, kRight}}};
@@ -3225,44 +3234,7 @@ void TestChannelNudgerPhysicalEquipotentialNetSharedBus() {
 }
 
 void TestElectricalBoostNoGndSymmetricShuntsAndLabelClearance() {
-  std::unordered_map<Id, Block> blocks;
-  auto make_series = [](Id id, double x, double y) -> Block {
-    return {id,
-            {x, y, x + 64.0, y + 42.0},
-            {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}}};
-  };
-  auto make_shunt = [](Id id, double x, double y) -> Block {
-    return {id,
-            {x, y, x + 48.0, y + 56.0},
-            {{300, 0.5, 0.0, kUp}, {400, 0.5, 1.0, kDown}}};
-  };
-
-  blocks[1] = {1,
-               {430.0, 310.0, 490.0, 356.0},
-               {{100, 0.0, 0.5, kLeft},
-                {200, 1.0, 0.5, kRight},
-                {400, 0.5, 1.0, kDown}}};
-  blocks[2] = make_series(2, 140.0, 220.0);
-  blocks[3] = make_series(3, 560.0, 120.0);
-  blocks[4] = make_series(4, 240.0, 60.0);
-  blocks[5] = {
-      5,
-      {590.0, 340.0, 642.0, 396.0},
-      {{100, 0.0, 0.5, kLeft}, {300, 0.5, 0.0, kUp}, {400, 0.5, 1.0, kDown}}};
-  blocks[6] = {
-      6,
-      {80.0, 410.0, 128.0, 466.0},
-      {{200, 1.0, 0.5, kRight}, {300, 0.5, 0.0, kUp}, {400, 0.5, 1.0, kDown}}};
-  blocks[7] = {
-      7,
-      {330.0, 170.0, 386.0, 226.0},
-      {{100, 0.0, 0.5, kLeft}, {300, 0.5, 0.0, kUp}, {400, 0.5, 1.0, kDown}}};
-  blocks[8] = {
-      8,
-      {640.0, 440.0, 688.0, 496.0},
-      {{200, 1.0, 0.5, kRight}, {300, 0.5, 0.0, kUp}, {400, 0.5, 1.0, kDown}}};
-  blocks[9] = make_shunt(9, 490.0, 360.0);
-  blocks[10] = make_shunt(10, 210.0, 220.0);
+  auto blocks = MakeBoostStageBlocks();
 
   std::unordered_map<Id, BlockLayoutHint> hints;
   for (Id id = 1; id <= 10; ++id) {

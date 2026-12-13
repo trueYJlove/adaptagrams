@@ -435,7 +435,6 @@ class CanvasWidget : public QWidget {
   using PreconnectPreview = canvas_widget_detail::PreconnectPreview;
   using BranchTargetHit = canvas_widget_detail::BranchTargetHit;
   using BusbarAttachTarget = canvas_widget_detail::BusbarAttachTarget;
-  using DanglingTargetHit = canvas_widget_detail::DanglingTargetHit;
   using ContentPreviewEntry = canvas_widget_detail::ContentPreviewEntry;
 
   void HandleMousePressPrimaryCanvas(QMouseEvent* event);
@@ -609,7 +608,7 @@ class CanvasWidget : public QWidget {
                                     localroute::Id pin_id) const;
   bool ArePinsCompatible(const PinHit& a, const PinHit& b) const;
   std::vector<PinHit> CollectCompatiblePortTargets(const PinHit& source) const;
-  std::vector<DanglingTargetHit> CollectCompatibleDanglingTargets(
+  std::vector<localroute::Point> CollectCompatibleDanglingTargets(
       const PinHit& source) const;
   localroute::Point DanglingAnchorWorldPos(const CanvasDanglingSignal& d) const;
   localroute::Point DanglingFreeEndWorldPos(
@@ -872,7 +871,6 @@ class CanvasWidget : public QWidget {
   bool selection_mode_ = false;
   bool marquee_additive_ = false;
   bool has_empty_box_cue_ = false;
-  QRectF minimap_screen_rect_;
   localroute::Rect empty_box_world_rect_{};
   localroute::Id active_healing_id_ = 0;
   QRectF healing_prompt_screen_rect_;
@@ -975,7 +973,6 @@ class CanvasWidget : public QWidget {
   localroute::Id quick_insert_dangling_id_ = 0;
   QPointF quick_insert_screen_position_;
   qint64 quick_insert_last_press_ms_ = -10000;
-  bool inline_edit_multiline_ = false;
   QLineEdit* inline_line_edit_ = nullptr;
   QLabel* inline_eval_preview_ = nullptr;
   QPlainTextEdit* inline_text_edit_ = nullptr;
@@ -1051,10 +1048,9 @@ class CanvasWidget : public QWidget {
   bool click_connect_active_ = false;
   localroute::Id click_connect_dangling_id_ = 0;
   std::vector<PinHit> compatible_port_targets_;
-  std::vector<DanglingTargetHit> compatible_dangling_targets_;
+  std::vector<localroute::Point> compatible_dangling_targets_;
   localroute::Id drag_dangling_id_ = 0;
   QPointF drag_dangling_press_screen_;
-  std::vector<localroute::Point> drag_dangling_initial_points_;
   BranchTargetHit hover_branch_target_;
   BusbarAttachTarget hover_busbar_target_;
   localroute::Id dynamic_plus_block_id_ = 0;

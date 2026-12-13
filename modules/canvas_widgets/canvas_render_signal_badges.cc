@@ -460,7 +460,6 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   draw_hops(4, faded_warn_pen);
 
   struct DeferredCustomWire {
-    localroute::Id cid = 0;
     std::vector<localroute::Point> points;
     bool is_ref_trunk = false;
     bool has_arrow = false;
@@ -823,9 +822,9 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
               : default_col;
       const CanvasSignalState state = ResolveRenderSignal(
           canvas_model_, cid, compilation_visual_preview_enabled_);
-      deferred_selected_custom.push_back(
-          {cid, trunk_pts, trunk_entry.is_ref_trunk, /*has_arrow=*/false, state,
-           orig_col});
+      deferred_selected_custom.push_back({trunk_pts, trunk_entry.is_ref_trunk,
+                                          /*has_arrow=*/false, state,
+                                          orig_col});
     }
 
     for (localroute::Id cid : st.visible_overlay_conns) {
@@ -877,7 +876,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
             st.draw_arrows && state.type != SignalType::kPhysical;
         if (selected) {
           deferred_selected_custom.push_back(
-              {cid, points, is_ref_trunk, has_arrow, state, orig_col});
+              {points, is_ref_trunk, has_arrow, state, orig_col});
         } else {
           draw_custom_wire_pass(points, /*selected=*/false, is_ref_trunk,
                                 has_arrow, state, orig_col, false, true);

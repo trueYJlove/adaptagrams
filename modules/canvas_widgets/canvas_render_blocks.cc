@@ -65,9 +65,6 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
   const QBrush block_brush(TokenColor(theme_config_.block_fill));
   const QBrush obs_brush(QColor(255, 243, 232));
   const QBrush low_block_brush(QColor(186, 200, 218));
-  const QFont default_body_font =
-      canvas::render::MakeCanvasFont(QString(), 10.0);
-  const QFont default_name_font = BlockNameFontForZoom(zoom_);
   const QFont sample_badge_font =
       canvas::render::MakeCanvasFont(QString(), 7.0);
   const QFont diag_badge_font =

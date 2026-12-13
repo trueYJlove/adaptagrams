@@ -137,7 +137,7 @@ CanvasWidget::BranchTargetHit CanvasWidget::FindBranchWireTarget(
         const localroute::Point proj =
             ProjectPointToSeg(world_pos, QPointF(pts[j - 1].x, pts[j - 1].y),
                               QPointF(pts[j].x, pts[j].y));
-        best = {true, cid, cit->second.src, cit->second.sp, proj};
+        best = {true, cit->second.src, cit->second.sp, proj};
       }
     }
   }
@@ -381,17 +381,16 @@ CanvasWidget::PinHit CanvasWidget::DanglingAttachedPinHit(
   return PinHit{};
 }
 
-std::vector<CanvasWidget::DanglingTargetHit>
-CanvasWidget::CollectCompatibleDanglingTargets(const PinHit& source) const {
-  std::vector<DanglingTargetHit> out;
+std::vector<localroute::Point> CanvasWidget::CollectCompatibleDanglingTargets(
+    const PinHit& source) const {
+  std::vector<localroute::Point> out;
   if (!source.valid) return out;
   for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
     if (d.points.size() < 2) continue;
     const PinHit anchor = DanglingAttachedPinHit(d);
     if (!anchor.valid) continue;
     if (ArePinsCompatible(anchor, source)) {
-      out.push_back(
-          {d.id, DanglingFreeEndWorldPos(d), d.is_output_free_end});
+      out.push_back(DanglingFreeEndWorldPos(d));
     }
   }
   return out;
@@ -536,7 +535,6 @@ void CanvasWidget::FinishDragDanglingEndpoint(const QPointF& screen_pos) {
 
   drag_kind_ = DragKind::kNone;
   drag_dangling_id_ = 0;
-  drag_dangling_initial_points_.clear();
   hover_pin_ = PinHit{};
   hover_busbar_target_ = BusbarAttachTarget{};
   wire_src_ = PinHit{};

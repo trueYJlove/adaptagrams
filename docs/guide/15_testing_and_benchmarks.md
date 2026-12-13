@@ -43,7 +43,7 @@ flowchart TB
 | 共享拓扑 | `src/topology_generator.cc` | 生成器实现（已下沉并编入 `local_router` 静态库），生成确定性 `seed=42` 万级网格+长跨度连线及典型闭环控制系统拓扑 |
 | 共享拓扑 | `tests/topology_generator.h` | 轻量兼容转发头，仅 `#include "localroute/topology_generator.h"`，保持历史测试与基准代码引用路径不变 |
 | L0 公共底座 | `tests/test_assert.h` | 统一轻量断言宏 `CHECK(x)`，失败时抛出携带行号的 `std::runtime_error` |
-| L0 公共底座 | `tests/test_constants.h` | 集中定义 L0 测试默认常量（`localroute::test_constants`：`kDefaultRightPinId`、`kDefaultLeftPinId`、`kDefaultBlockWidth`、`kDefaultBlockHeight`、`kDefaultPairSecondBlockX`、`kDefaultOrthoTolerance`） |
+| L0 公共底座 | `tests/test_constants.h` | 集中定义 L0 测试默认常量（`localroute::test_constants`：`kDefaultRightPinId`、`kDefaultLeftPinId`、`kDefaultBlockWidth`、`kDefaultBlockHeight`、`kDefaultPairSecondBlockX`） |
 | L0 公共底座 | `tests/local_router_test_helpers.h` | 汇总引入断言与常量头，提供通用几何/排版校验工具（`MakeBlock()`、`AddPair()`、`SegmentsProperlyCross()`、`CheckRouteStrictOrthoAndNoFoldBack()`、`VerifyNoBlockOverlap()`、`VerifyDisjointRoutesAndFallback()`、`VerifyElectricalRouteGeometry()`）以及各域 `Test*()` 前置声明 |
 | L0 调度入口 | `tests/local_router_test.cc` | `test_unit` 的 `main()` 入口，维护 `kCases[]` 名称→函数指针映射表，支持无参跑全量或传单个测试名精准运行 |
 | L0 路由域 | `tests/local_router_routing_test.cc` | 核心测试：空间网格、脏集增量重算、窄缝避障、通道分轨、焊点、手调线段、`AutoRouteConnectors`、`AsyncLocalRouter` 并发/异常恢复与防死锁压测 |

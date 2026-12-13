@@ -136,8 +136,8 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
     painter->setPen(d_pen);
     painter->setBrush(Qt::NoBrush);
     const double dr = 5.5 * inv_zoom;
-    for (const DanglingTargetHit& d_hit : compatible_dangling_targets_) {
-      painter->drawEllipse(QPointF(d_hit.free_end.x, d_hit.free_end.y), dr, dr);
+    for (const localroute::Point& d_hit : compatible_dangling_targets_) {
+      painter->drawEllipse(QPointF(d_hit.x, d_hit.y), dr, dr);
     }
   }
   if (click_connect_active_ && click_connect_src_.valid && hover_pin_.valid &&
@@ -623,7 +623,6 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
   // Space).
   if (ShouldShowMinimap()) {
     const QRectF map_rect = MinimapRect();
-    minimap_screen_rect_ = map_rect;
 
     const QSize target_sz(
         std::max(1, static_cast<int>(std::ceil(map_rect.width()))),
@@ -693,8 +692,6 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     painter->setBrush(QColor(51, 153, 255, 28));
     painter->drawRect(view_rect.normalized());
     painter->restore();
-  } else {
-    minimap_screen_rect_ = QRectF();
   }
 
   painter->restore();

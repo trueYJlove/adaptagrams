@@ -43,10 +43,6 @@ inline localroute::Config BuildRouterConfig(
   return cfg;
 }
 
-inline localroute::Config BuildRouterConfig(bool nudging) {
-  return BuildRouterConfig(nudging, InteractionConfig{});
-}
-
 struct CachedRoute {
   localroute::Id id = 0;
   localroute::Id src = 0;
@@ -68,8 +64,6 @@ struct VisHSeg {
   double x0 = 0.0;
   double x1 = 0.0;
   double y = 0.0;
-  localroute::Id src = 0;
-  localroute::Id sp = 0;
   std::uint64_t net_key = 0;
   int bucket = 0;
   std::uint8_t flat_caps = 0;
@@ -79,8 +73,6 @@ struct VisVSeg {
   double x = 0.0;
   double y0 = 0.0;
   double y1 = 0.0;
-  localroute::Id src = 0;
-  localroute::Id sp = 0;
   std::uint64_t net_key = 0;
   int bucket = 0;
   std::uint8_t flat_caps = 0;
@@ -114,14 +106,7 @@ struct PinHit {
 };
 
 struct BadgeHitRect {
-  enum class Kind {
-    kLogging,
-    kTestPoint,
-    kBreakpoint,
-    kEditTime,
-    kPortValue,
-    kSampleTime
-  };
+  enum class Kind { kLogging, kTestPoint, kBreakpoint, kEditTime, kPortValue };
   Kind kind = Kind::kLogging;
   localroute::Id object_id = 0;
   QRectF screen_rect;
@@ -147,12 +132,6 @@ enum class DragKind {
   kMoveSubsystemPort,
   kZoomBox,
   kCreateAreaBox,
-};
-
-struct DanglingTargetHit {
-  localroute::Id dangling_id = 0;
-  localroute::Point free_end{0.0, 0.0};
-  bool is_output_free_end = true;
 };
 
 struct SmartGuideLine {
@@ -183,7 +162,6 @@ struct PreconnectPreview {
 
 struct BranchTargetHit {
   bool valid = false;
-  localroute::Id conn_id = 0;
   localroute::Id src_block = 0;
   localroute::Id src_pin = 0;
   localroute::Point point{0.0, 0.0};

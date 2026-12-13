@@ -295,8 +295,6 @@ void TestRouteAllResetAndAsyncLayoutBatch() {
   sync_r.RouteAllParallel(1);
   Route manual = sync_r.route(1);
   manual.user_modified = true;
-  manual.points = {{80, 20}, {140, 20}, {140, 90}, {200, 90}, {200, 20}};
-  manual.points = {{80, 20}, {140, 20}, {140, 80}, {200, 80}, {200, 20}};
   // Restore valid orthogonal detour with user_modified = true.
   manual.points = {{80, 20}, {140, 20}, {140, 80}, {190, 80}, {190, 20}, {200, 20}};
   sync_r.RestoreRoute(1, manual);
@@ -344,8 +342,6 @@ void TestLayeredLayoutSharedNetDummiesAndGlobalBus() {
   std::unordered_map<Id, Conn> conns;
   blocks.reserve(kBlocks);
 
-  std::vector<Pin> src_pins;
-  src_pins.push_back({1, 1.0, 0.5, kRight});
   for (Id i = 1; i <= kBlocks; ++i) {
     blocks[i] = {i,
                  {0.0, 0.0, 70.0, 36.0},
@@ -607,11 +603,7 @@ void TestAsyncLayeredLayoutZeroCloneAndUndo() {
       {1, 1.0, 0.5, kRight},
       {2, 0.0, 0.5, kLeft},
   };
-  Rect r1 = async_r.view().block(1).rect;
-  Rect r2 = async_r.view().block(2).rect;
-  Rect r3 = async_r.view().block(3).rect;
-  // Place block 2 right of block 1 and left of block 3? Just verify direct
-  // flipped endpoint alignment for conn 10 and 11 after pin update.
+  // Block 2 moves to the right of both neighbors with its pins flipped.
   std::vector<std::pair<Id, Rect>> custom_moves = {
       {1, {0, 0, 70, 40}},
       {2, {200, 0, 270, 40}},
@@ -619,7 +611,6 @@ void TestAsyncLayeredLayoutZeroCloneAndUndo() {
   };
   Route r10;
   r10.status = Status::kValid;
-  r10.points = {{70, 20}, {70, -20}, {270, -20}, {270, 20}};
   r10.points = {{70, 20}, {90, 20}, {90, -20}, {290, -20}, {290, 20}, {270, 20}};
   Route r11;
   r11.status = Status::kValid;
@@ -632,9 +623,6 @@ void TestAsyncLayeredLayoutZeroCloneAndUndo() {
   async_r.Poll(64);
   CHECK(async_r.view().route(10).status == Status::kValid);
   CHECK(async_r.view().route(11).status == Status::kValid);
-  (void)r1;
-  (void)r2;
-  (void)r3;
 }
 
 void TestLayeredLayoutNetworkSimplexAuxChains() {
@@ -798,6 +786,8 @@ void TestLayeredLayoutBrandesKopfStraightTrunk() {
   cfg_local.grid_snap = 0.0;
   const LayoutResult local_res =
       ComputeLayeredLayout(blocks, conns, hints, cfg_local);
+  CHECK(!local_res.skipped_due_to_budget);
+  CHECK(local_res.block_rects.size() == blocks.size());
 
   LayoutConfig cfg_bk;
   cfg_bk.enable_port_aware_bk = true;
@@ -918,7 +908,6 @@ void TestLayeredLayoutBrandesKopfStraightTrunk() {
   const LayoutResult nres = ComputeLayeredLayout(nested_blocks, nested_conns, {});
   CHECK(!nres.skipped_due_to_budget);
   VerifyNoBlockOverlap(nres.block_rects);
-  (void)local_res;
 }
 
 void TestLayeredLayoutFeedbackFlipAndCoupledGuard() {

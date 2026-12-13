@@ -459,7 +459,6 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
   };
 
   struct IconPin {
-    localroute::Id id = 0;
     QPointF pos;
     QPointF outward;
     bool is_input = false;
@@ -475,7 +474,7 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
                                         body_r.height();
     const localroute::Id pid = static_cast<localroute::Id>(100 + i);
     icon_pins.push_back(
-        {pid, project_circle_pin(QPointF(body_r.left(), y), true, false),
+        {project_circle_pin(QPointF(body_r.left(), y), true, false),
          QPointF(-1.0, 0.0), true, is_control_pin(pid)});
   }
   for (int i = 0; i < desc.default_right_pins; ++i) {
@@ -484,7 +483,7 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
                                         body_r.height();
     const localroute::Id pid = static_cast<localroute::Id>(200 + i);
     icon_pins.push_back(
-        {pid, project_circle_pin(QPointF(body_r.right(), y), true, true),
+        {project_circle_pin(QPointF(body_r.right(), y), true, true),
          QPointF(1.0, 0.0), false, is_control_pin(pid)});
   }
   for (int i = 0; i < desc.default_top_pins; ++i) {
@@ -493,7 +492,7 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
                                          body_r.width();
     const localroute::Id pid = static_cast<localroute::Id>(300 + i);
     icon_pins.push_back(
-        {pid, project_circle_pin(QPointF(x, body_r.top()), false, false),
+        {project_circle_pin(QPointF(x, body_r.top()), false, false),
          QPointF(0.0, -1.0), true, is_control_pin(pid)});
   }
   for (int i = 0; i < desc.default_bottom_pins; ++i) {
@@ -502,7 +501,7 @@ QImage RenderBlockDescriptorIconImage(const core::BlockDescriptor& desc,
                                          body_r.width();
     const localroute::Id pid = static_cast<localroute::Id>(400 + i);
     icon_pins.push_back(
-        {pid, project_circle_pin(QPointF(x, body_r.bottom()), false, true),
+        {project_circle_pin(QPointF(x, body_r.bottom()), false, true),
          QPointF(0.0, 1.0), false, is_control_pin(pid)});
   }
 

@@ -77,10 +77,6 @@ struct CanvasTestPeer {
   static void LayoutOverlayWidgetsForTest(CanvasWidget* w) {
     w->LayoutOverlayWidgets();
   }
-  static void SetCurrentProjectPathForTest(MainWindow* win,
-                                           const QString& path) {
-    win->canvas_widget()->project_path_ = path;
-  }
 
   static void StepSmokeTriggerHoverNameTimeout(CanvasWidget* w);
   static void StepSmokeSetZoomKeepingCenter(CanvasWidget* w,
