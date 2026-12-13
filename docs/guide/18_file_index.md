@@ -43,7 +43,7 @@
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
 | `include/localroute/async_local_router.h` | [第 07 章](07_async_router_and_threading.md) | 异步非阻塞路由会话 `AsyncLocalRouter` 公开 API（视口优先调度、`Move`/`Poll`/`Settle` 与 `NeedsPoll`） |
-| `src/async_local_router.cc` | [第 07 章](07_async_router_and_threading.md) | 双副本隔离、FIFO 重放、未消费差量回滚、分块求解、后台分轨与限量回收 |
+| `src/async_local_router.cc` | [第 07 章](07_async_router_and_threading.md) | 同步/异步排版事务、双副本隔离、FIFO 重放、未消费差量回滚、分块求解、后台分轨与限量回收 |
 
 ### 分层自动排版 V3（对应第 08 章）
 
@@ -160,7 +160,7 @@
 | `modules/canvas_widgets/canvas_diagram.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 页内信号依赖求值、反馈处理与模型更新命令生成 |
 | `modules/canvas_widgets/canvas_model_ops.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 模型查询、选区状态判定、视口缩略图抓取与 Viewmark 书签有效性维护/跳转 |
 | `modules/canvas_widgets/canvas_edit_commands.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `Undo`/`Redo` 调度、`ApplyEditPayload()` 事务回放、检查器属性更改、已移除页面与撤销栈的托管、`RouteAll()` 与 SVG 视口导出 |
-| `modules/canvas_widgets/canvas_auto_arrange.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 一键自动排版 `ArrangeSystemAutomatically()`、候选预检 `CanPublishLayout()` 与视觉差量回放 `ApplyLayoutVisuals()` |
+| `modules/canvas_widgets/canvas_auto_arrange.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 一键自动排版 `ArrangeSystemAutomatically()`、候选预检 `CanPublishLayout()`、外连线试移 `RetryBoundaryPlacement()` 与视觉差量回放 `ApplyLayoutVisuals()` |
 | `modules/canvas_widgets/canvas_editing.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 模板建块、剪贴板复制/剪切/粘贴、删除、对齐/分布/尺寸匹配与 `Ctrl+G` 创建子系统 |
 | `modules/canvas_widgets/canvas_subtree_copy.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 剪贴板与拖拽复制的子树值快照、分层编号重映射、页面挂接与预览同步 |
 | `modules/canvas_widgets/canvas_dialogs_and_ports.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 子系统边沿端口增删移动、断点列表/调试步进对话框与仿真状态交互 |

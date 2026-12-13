@@ -286,13 +286,32 @@ void AsyncLocalRouter::ApplyLayoutBatch(
   ApplyLayoutBatch(moves, {}, routes);
 }
 
-void AsyncLocalRouter::ApplyPinAndMoveBatchToModel(
+// Both entry points commit through the same owner-thread transaction.
+// Only the asynchronous wrapper consumes the recorded FIFO deltas.
+struct LocalOrthogonalRouter::LayoutDelta {
+  explicit LayoutDelta(LocalOrthogonalRouter& model) : model_(model) {}
+
+  void ApplyGeometry(
+      const std::vector<std::pair<Id, Rect>>& moves,
+      const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates);
+  std::vector<Id> Apply(
+      const std::vector<std::pair<Id, Rect>>& moves,
+      const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
+      const std::vector<std::pair<Id, std::vector<Point>>>& layered_routes,
+      const std::vector<Id>& fallback_conns, RouteMethod applied_method,
+      const std::unordered_map<Id, RouteMethod>* per_conn_methods,
+      const std::vector<Id>& require_valid);
+
+  LocalOrthogonalRouter& model_;
+  std::vector<std::pair<Id, Rect>> rect_after_pins;
+  std::vector<std::pair<Id, std::vector<Pin>>> live_pin_updates;
+  std::vector<std::pair<Id, Rect>> live_moves;
+  std::vector<Id> removed_conns;
+};
+
+void LocalOrthogonalRouter::LayoutDelta::ApplyGeometry(
     const std::vector<std::pair<Id, Rect>>& moves,
-    const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
-    std::vector<std::pair<Id, Rect>>* rect_after_pins_out,
-    std::vector<std::pair<Id, std::vector<Pin>>>* live_pin_updates_out,
-    std::vector<std::pair<Id, Rect>>* live_moves_out,
-    std::vector<Id>* removed_conns_out) {
+    const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates) {
   // Updating one pin can remove connectors from both endpoints. Reject the
   // entire batch before touching the model, its index, or the worker queue.
   // As in the replay path, references to already deleted blocks are ignored.
@@ -316,21 +335,21 @@ void AsyncLocalRouter::ApplyPinAndMoveBatchToModel(
     (void)model_.UpdateBlockPins(pu.first, target_rect, std::move(pins_copy));
     for (Id cid : old_adj) {
       if (!model_.conns_.count(cid)) {
-        removed_conns_out->push_back(cid);
+        removed_conns.push_back(cid);
       }
     }
-    live_pin_updates_out->emplace_back(pu.first, pu.second);
-    rect_after_pins_out->emplace_back(pu.first, target_rect);
+    live_pin_updates.emplace_back(pu.first, pu.second);
+    rect_after_pins.emplace_back(pu.first, target_rect);
   }
 
-  live_moves_out->reserve(moves.size());
+  live_moves.reserve(moves.size());
   for (const auto& m : moves) {
     if (model_.blocks_.count(m.first)) {
-      live_moves_out->push_back(m);
+      live_moves.push_back(m);
     }
   }
-  if (!live_moves_out->empty()) {
-    model_.MoveBlocksBatch(*live_moves_out);
+  if (!live_moves.empty()) {
+    model_.MoveBlocksBatch(live_moves);
   }
 }
 
@@ -368,12 +387,8 @@ void AsyncLocalRouter::ApplyLayoutBatch(
     const std::vector<std::pair<Id, Rect>>& moves,
     const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
     const std::vector<std::pair<Id, Route>>& routes) {
-  std::vector<std::pair<Id, Rect>> rect_after_pins;
-  std::vector<std::pair<Id, std::vector<Pin>>> live_pin_updates;
-  std::vector<std::pair<Id, Rect>> live_moves;
-  std::vector<Id> removed_conns;
-  ApplyPinAndMoveBatchToModel(moves, pin_updates, &rect_after_pins,
-                              &live_pin_updates, &live_moves, &removed_conns);
+  LocalOrthogonalRouter::LayoutDelta delta(model_);
+  delta.ApplyGeometry(moves, pin_updates);
 
   std::vector<std::pair<Id, Route>> restored;
   restored.reserve(routes.size());
@@ -388,14 +403,14 @@ void AsyncLocalRouter::ApplyLayoutBatch(
   auto extra_dirty = std::move(model_.dirty_);
   model_.dirty_.clear();
 
-  if (live_pin_updates.empty() && live_moves.empty() && restored.empty() &&
-      removed_conns.empty() && extra_dirty.empty()) {
+  if (delta.live_pin_updates.empty() && delta.live_moves.empty() &&
+      restored.empty() && delta.removed_conns.empty() && extra_dirty.empty()) {
     return;
   }
 
   std::lock_guard<std::mutex> lock(mutex_);
-  CommitBatchOpsLocked(rect_after_pins, live_pin_updates, live_moves,
-                       removed_conns, extra_dirty);
+  CommitBatchOpsLocked(delta.rect_after_pins, delta.live_pin_updates,
+                       delta.live_moves, delta.removed_conns, extra_dirty);
   for (auto& kv : restored) {
     const Id cid = kv.first;
     Route& copy = kv.second;
@@ -414,7 +429,7 @@ void AsyncLocalRouter::ApplyLayoutBatch(
 // pin deletions and corridor publication. Journal only those edits, never the
 // whole spatial index or the worker snapshot. AutoRouteConnectors handles its
 // own fallback targets, including callers that invoke it without a layout.
-class AsyncLocalRouter::LayoutCheckpoint {
+class LocalOrthogonalRouter::LayoutCheckpoint {
  public:
   explicit LayoutCheckpoint(LocalOrthogonalRouter& model) : model_(model) {}
 
@@ -478,12 +493,13 @@ class AsyncLocalRouter::LayoutCheckpoint {
   decltype(model_.tight_nudged_conns_) tight_;
 };
 
-std::vector<Id> AsyncLocalRouter::ApplyLayeredLayoutAndFallback(
+std::vector<Id> LocalOrthogonalRouter::LayoutDelta::Apply(
     const std::vector<std::pair<Id, Rect>>& moves,
     const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
     const std::vector<std::pair<Id, std::vector<Point>>>& layered_routes,
     const std::vector<Id>& fallback_conns, RouteMethod applied_method,
-    const std::unordered_map<Id, RouteMethod>* per_conn_methods) {
+    const std::unordered_map<Id, RouteMethod>* per_conn_methods,
+    const std::vector<Id>& require_valid) {
   LayoutCheckpoint checkpoint(model_);
   for (const auto& update : pin_updates) {
     checkpoint.SaveBlock(update.first, /*changing_pins=*/true);
@@ -494,12 +510,12 @@ std::vector<Id> AsyncLocalRouter::ApplyLayeredLayoutAndFallback(
   for (const auto& route : layered_routes) {
     checkpoint.SaveConnector(route.first);
   }
-  std::vector<std::pair<Id, Rect>> rect_after_pins;
-  std::vector<std::pair<Id, std::vector<Pin>>> live_pin_updates;
-  std::vector<std::pair<Id, Rect>> live_moves;
-  std::vector<Id> removed_conns;
-  ApplyPinAndMoveBatchToModel(moves, pin_updates, &rect_after_pins,
-                              &live_pin_updates, &live_moves, &removed_conns);
+  // The fallback solver rolls back its own exceptions, but a successful
+  // solve can still fail the postcondition. Save even non-adjacent targets.
+  if (!require_valid.empty()) {
+    for (Id cid : fallback_conns) checkpoint.SaveConnector(cid);
+  }
+  ApplyGeometry(moves, pin_updates);
 
   // 1. Validate & publish corridor routes directly on model_ (zero Clone()).
   const std::vector<Id> rejected = model_.ApplyLayeredRoutesBatch(
@@ -541,18 +557,50 @@ std::vector<Id> AsyncLocalRouter::ApplyLayeredLayoutAndFallback(
     finalized_set.insert(all_fallback.begin(), all_fallback.end());
     finalized_set.insert(fb_changed.begin(), fb_changed.end());
   }
-  for (Id cid : finalized_set) {
-    model_.dirty_.erase(cid);
+  for (Id cid : require_valid) {
+    const auto it = model_.routes_.find(cid);
+    if (!finalized_set.count(cid) || it == model_.routes_.end() ||
+        it->second.status != Status::kValid) {
+      checkpoint.Restore();
+      return {};
+    }
   }
+  for (Id cid : finalized_set) model_.dirty_.erase(cid);
+  std::vector<Id> ids(finalized_set.begin(), finalized_set.end());
+  std::sort(ids.begin(), ids.end());
+  return ids;
+}
+
+std::vector<Id> LocalOrthogonalRouter::ApplyLayeredLayoutAndFallback(
+    const std::vector<std::pair<Id, Rect>>& moves,
+    const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
+    const std::vector<std::pair<Id, std::vector<Point>>>& layered_routes,
+    const std::vector<Id>& fallback_conns, RouteMethod applied_method,
+    const std::unordered_map<Id, RouteMethod>* per_conn_methods,
+    const std::vector<Id>& require_valid) {
+  return LayoutDelta(*this).Apply(moves, pin_updates, layered_routes,
+                                  fallback_conns, applied_method,
+                                  per_conn_methods, require_valid);
+}
+
+std::vector<Id> AsyncLocalRouter::ApplyLayeredLayoutAndFallback(
+    const std::vector<std::pair<Id, Rect>>& moves,
+    const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
+    const std::vector<std::pair<Id, std::vector<Point>>>& layered_routes,
+    const std::vector<Id>& fallback_conns, RouteMethod applied_method,
+    const std::unordered_map<Id, RouteMethod>* per_conn_methods,
+    const std::vector<Id>& require_valid) {
+  LocalOrthogonalRouter::LayoutDelta delta(model_);
+  auto finalized_ids =
+      delta.Apply(moves, pin_updates, layered_routes, fallback_conns,
+                  applied_method, per_conn_methods, require_valid);
+  if (!require_valid.empty() && finalized_ids.empty()) return {};
   auto extra_dirty = std::move(model_.dirty_);
   model_.dirty_.clear();
 
-  std::vector<Id> finalized_ids(finalized_set.begin(), finalized_set.end());
-  std::sort(finalized_ids.begin(), finalized_ids.end());
-
   std::lock_guard<std::mutex> lock(mutex_);
-  CommitBatchOpsLocked(rect_after_pins, live_pin_updates, live_moves,
-                       removed_conns, extra_dirty);
+  CommitBatchOpsLocked(delta.rect_after_pins, delta.live_pin_updates,
+                       delta.live_moves, delta.removed_conns, extra_dirty);
   for (Id cid : finalized_ids) {
     ClearConnOverrideStateLocked(cid);
     const auto rit = model_.routes_.find(cid);

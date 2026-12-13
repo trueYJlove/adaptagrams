@@ -53,13 +53,16 @@ class AsyncLocalRouter {
   // publishes layered corridor routes, routes only fallback_conns + rejected
   // edges via AutoRouteConnectors on model_, then enqueues the ordered delta
   // sequence under a single lock. Returns all finalized connector IDs.
+  // If any require_valid ID is missing from the finalized set or not Valid,
+  // roll back the entire layout and return no IDs before queue publication.
   std::vector<Id> ApplyLayeredLayoutAndFallback(
       const std::vector<std::pair<Id, Rect>>& moves,
       const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
       const std::vector<std::pair<Id, std::vector<Point>>>& layered_routes,
       const std::vector<Id>& fallback_conns,
       RouteMethod applied_method = RouteMethod::kLayered,
-      const std::unordered_map<Id, RouteMethod>* per_conn_methods = nullptr);
+      const std::unordered_map<Id, RouteMethod>* per_conn_methods = nullptr,
+      const std::vector<Id>& require_valid = {});
   void Prioritize(Rect viewport, const std::vector<Id>& selection = {});
   void Settle();
   bool MoveRouteSegment(Id conn_id, std::size_t seg_index, double new_coord,
@@ -126,14 +129,6 @@ class AsyncLocalRouter {
   void ClearConnOverrideStateLocked(Id cid);
   void EnqueuePendingConnLocked(Id cid);
   void PushSetRouteOpLocked(Id cid, Route route, bool is_tight = false);
-  class LayoutCheckpoint;
-  void ApplyPinAndMoveBatchToModel(
-      const std::vector<std::pair<Id, Rect>>& moves,
-      const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
-      std::vector<std::pair<Id, Rect>>* rect_after_pins_out,
-      std::vector<std::pair<Id, std::vector<Pin>>>* live_pin_updates_out,
-      std::vector<std::pair<Id, Rect>>* live_moves_out,
-      std::vector<Id>* removed_conns_out);
   void CommitBatchOpsLocked(
       std::vector<std::pair<Id, Rect>>& rect_after_pins,
       std::vector<std::pair<Id, std::vector<Pin>>>& live_pin_updates,

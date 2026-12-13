@@ -213,6 +213,7 @@ int main(int argc, char** argv) {
       {"BusbarSldHybridControlLoop",
        localroute::TestBusbarSldHybridControlLoop},
       {"BusbarSldSubstation32Bay", localroute::TestBusbarSldSubstation32Bay},
+      {"BusbarSldConstrainedExit", localroute::TestBusbarSldConstrainedExit},
       {"BusbarSldDoubleBusbarWithCoupler",
        localroute::TestBusbarSldDoubleBusbarWithCoupler},
       {"BusbarSldMode2NegativeGuards",

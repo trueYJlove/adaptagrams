@@ -48,6 +48,8 @@
 
 **分层排版预算**：`ComputeLayeredLayout` 以 `LayoutConfig::max_total_nodes_budget` 为本次请求的硬上限。可移动模块、各层 Area 代理和跨层虚节点共享预算；锁定模块只作为障碍物。超限时返回 `skipped_due_to_budget`，不返回可应用的局部结果。详见[自动排版规格](specs/auto_arrange_spec.md)。
 
+**排版提交边界**：同步与异步入口共享 `ApplyLayeredLayoutAndFallback(..., require_valid)`。若保护列表中的任一连线未在本批完成或最终状态不是 `kValid`，本次修改回滚并返回空列表，不向后台发布差量。默认保护列表为空，仍允许正常的仅显示结果。局部排版保护原本有效的跨可动集连线，先试原候选，必要时有限次整体平移；Track C 在装箱前分离独立岛重叠，并检查非对向单出口的端部净空。详见[排版规格](specs/auto_arrange_spec.md)和[单线图规格](specs/busbar_sld_architecture_spec.md)。
+
 **短折线对齐**：四向 BK 平衡后，普通控制图的相邻端口与跨层通道可能只差几个世界坐标单位。分轨前按层内净空试移真实模块及其中心线直连组，仍由原走廊路由生成精确端点；不在绘制阶段隐藏短竖段。范围与跳过条件见[自动排版规格](specs/auto_arrange_spec.md)。
 
 ### 3.1 二维空间网格索引（`SpatialGrid<Item>`）

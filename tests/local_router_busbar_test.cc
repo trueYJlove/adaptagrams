@@ -1068,6 +1068,116 @@ void TestBusbarSldSubstation32Bay() {
     CHECK(pt_cnt.at(base + 6) <= 3);
     CHECK(pt_cnt.at(base + 7) == 2);
   }
+
+  // A valid middle breaker and its feeder tap pin may both have ID zero.
+  auto zero_blocks = blocks;
+  auto zero_hints = hints;
+  auto zero_conns = conns;
+  zero_blocks[0] = blocks.at(12);
+  zero_blocks.at(0).id = 0;
+  zero_blocks.erase(12);
+  zero_hints[0] = hints.at(12);
+  zero_hints.erase(12);
+  for (auto& pin : zero_blocks.at(0).pins) {
+    if (pin.id == 200) pin.id = 0;
+  }
+  for (auto& kv : zero_conns) {
+    auto& c = kv.second;
+    if (c.src == 12) {
+      c.src = 0;
+      if (c.sp == 200) c.sp = 0;
+    }
+    if (c.dst == 12) c.dst = 0;
+  }
+  const auto zero = ComputeAutoLayout(zero_blocks, zero_conns, zero_hints,
+                                      cfg, edge_hints);
+  CHECK(zero.fallback_route_conns.empty());
+  CHECK(zero.layered_routes == res.layered_routes);
+  const auto zero_rects = ToRectMap(zero.block_rects);
+  CHECK(zero_rects.at(0).l == rmap.at(12).l);
+  CHECK(zero_rects.at(0).t == rmap.at(12).t);
+
+  // A disconnected non-bus island needs internal separation before packing.
+  for (Id id : {Id{51}, Id{52}}) {
+    add_dev(id, 900.0, 250.0, 40.0, 40.0,
+            {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}},
+            ElectricalRole::kAuto);
+  }
+  add_wire(51, 51, 200, 52, 100);
+  const auto packed = ComputeAutoLayout(blocks, conns, hints, cfg, edge_hints);
+  CHECK(packed.block_rects.size() == blocks.size());
+  VerifyNoBlockOverlap(packed.block_rects);
+  VerifyDisjointRoutesAndFallback(packed, conns);
+  const auto packed_rects = ToRectMap(packed.block_rects);
+  for (const auto& kv : rmap) {
+    CHECK(packed_rects.at(kv.first).l - packed_rects.at(1).l ==
+          kv.second.l - rmap.at(1).l);
+    CHECK(packed_rects.at(kv.first).t - packed_rects.at(1).t ==
+          kv.second.t - rmap.at(1).t);
+  }
+  LocalOrthogonalRouter router;
+  for (const auto& kv : blocks) router.AddBlock(kv.second);
+  for (const auto& kv : conns) router.AddConnector(kv.second);
+  const auto ids = router.ApplyLayeredLayoutAndFallback(
+      packed.block_rects, packed.block_updated_pins, packed.layered_routes,
+      packed.fallback_route_conns, packed.primary_route_method);
+  CHECK(ids.size() == conns.size());
+  for (Id id : ids) CHECK(router.route(id).status == Status::kValid);
+}
+
+void TestBusbarSldConstrainedExit() {
+  // With one-sided clearance the path 1 -> 4 has two upward exits only
+  // 14.5 units apart. Both terminal keep-out zones (8 each) must fit.
+  const int widths[] = {120, 30, 45, 30, 120, 55, 65, 70, 120, 35, 60};
+  const int heights[] = {8, 55, 55, 50, 8, 50, 35, 35, 8, 50, 55};
+  const Id parents[] = {11, 1, 1, 1, 2, 2, 3, 6, 6, 6, 6};
+  std::unordered_map<Id, Block> blocks;
+  std::unordered_map<Id, Conn> conns;
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  std::unordered_map<Id, EdgeLayoutHint> edges;
+  for (Id id = 1; id <= 11; ++id) {
+    const double x = (id % 6) * 175.0;
+    const double y = (id / 6) * 120.0;
+    auto& b = blocks[id];
+    b.id = id;
+    b.rect = {x, y, x + widths[id - 1], y + heights[id - 1]};
+    b.pins = {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight},
+              {3, 0.5, 0.0, kUp}, {4, 0.5, 1.0, kDown}};
+    auto& hint = hints[id];
+    hint.is_physical = true;
+    hint.physical_domain = LayoutPhysicalDomain::kElectrical;
+    hint.allowed_orientations_mask = 0x0F;
+    if (id == 1 || id == 5 || id == 9) {
+      hint.is_busbar = true;
+      hint.electrical_role = ElectricalRole::kBusbar;
+      b.pins[0] = {1, 0.2, 1.0, kDown};
+      b.pins[1] = {2, 0.8, 1.0, kDown};
+    }
+    const Id cid = id == 1 ? 11 : id - 1;
+    conns[cid] = {cid, parents[id - 1], 2, id, 1};
+    edges[cid] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+  }
+  for (bool longer_stub : {false, true}) {
+    LayoutConfig cfg;
+    cfg.auto_rotate_physical_components = true;
+    Config routing;
+    if (longer_stub) {
+      cfg.corridor_end_clearance = 16.0;
+      routing.min_dst_stub = 16.0;
+      routing.pin_stub = 20.0;
+    }
+    const auto result = ComputeAutoLayout(blocks, conns, hints, cfg, edges);
+    VerifyNoBlockOverlap(result.block_rects);
+    VerifyDisjointRoutesAndFallback(result, conns);
+    LocalOrthogonalRouter router(routing);
+    for (const auto& kv : blocks) router.AddBlock(kv.second);
+    for (const auto& kv : conns) router.AddConnector(kv.second);
+    const auto ids = router.ApplyLayeredLayoutAndFallback(
+        result.block_rects, result.block_updated_pins, result.layered_routes,
+        result.fallback_route_conns, result.primary_route_method);
+    CHECK(ids.size() == conns.size());
+    for (Id id : ids) CHECK(router.route(id).status == Status::kValid);
+  }
 }
 
 void TestBusbarSldDoubleBusbarWithCoupler() {

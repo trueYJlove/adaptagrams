@@ -29,6 +29,8 @@ V2 初版自动排版（`95f6799`）虽打通了 L0–L3 分层排布与原子�
 5. **非破坏性扩展与默认不拦截用户触发**：
    * 保持 `ComputeLayeredLayout()` 向后兼容（可选默认参数 `edge_hints = {}`、`area_parent_map = {}`）；`enable_quality_gate` 与 `resize_to_fit_content` 默认均为 `false`，尊重用户主动触发预期且不擅自改写已有模块几何尺寸。
 
+**局部排版补充决策**：质量开关默认关闭不代表可以把原本有效的外连线变成仅显示。拒绝仅靠矩形避让判定成功，也不为试排复制整图；在同步和异步共用的增量提交日志内核验保护连线，失败时先恢复，再进行有界的整体平移试排。重试可能增加失败场景耗时，因此不扩大至全图多轮重排。
+
 ## 后果
 
 * 完整实现并收口了商用控制框图水准的 L0 纯 C++17 分层排版四模块体系（[layered_layout.cc](../../src/layered_layout.cc)、[layered_layering.cc](../../src/layered_layering.cc)、[layered_placement.cc](../../src/layered_placement.cc)、[layered_channel_router.cc](../../src/layered_channel_router.cc)）；

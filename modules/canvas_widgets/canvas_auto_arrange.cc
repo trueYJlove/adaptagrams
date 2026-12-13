@@ -313,6 +313,58 @@ bool CanPublishLayout(const localroute::LocalOrthogonalRouter& view,
   return true;
 }
 
+template <typename Commit>
+bool RetryBoundaryPlacement(const localroute::LocalOrthogonalRouter& view,
+                            const localroute::LayoutConfig& cfg,
+                            const std::vector<localroute::Rect>& ext_obstacles,
+                            EditPayload& cmd,
+                            localroute::LayoutResult& layout_res,
+                            const Commit& commit) {
+  // Rejected deltas have not reached the worker or undo history. Try the
+  // nearest axial translations first, then one full clearance; never move
+  // the fixed obstacles or loosen route constraints.
+  const double step =
+      cfg.grid_snap > 0.0 && std::isfinite(cfg.grid_snap) ? cfg.grid_snap : 1.0;
+  const double clearance =
+      std::max(2.0 * cfg.obstacle_buffer, cfg.corridor_end_clearance);
+  const double reach = std::ceil(clearance / step) * step;
+  const auto shift = [&](double dx, double dy) {
+    const auto move = [=](localroute::Rect& r) {
+      r = {r.l + dx, r.t + dy, r.r + dx, r.b + dy};
+    };
+    for (auto& kv : cmd.after_rects) move(kv.second);
+    for (auto& kv : cmd.layout_annotation_rects) move(kv.second.second);
+    for (auto& kv : layout_res.layered_routes) {
+      for (auto& pt : kv.second) {
+        pt.x += dx;
+        pt.y += dy;
+      }
+    }
+  };
+  const auto clear = [&] {
+    for (const auto& kv : cmd.after_rects) {
+      for (const auto& obs : ext_obstacles) {
+        if (kv.second.Intersects(obs)) return false;
+      }
+    }
+    return true;
+  };
+  const auto try_axis = [&](double distance) {
+    for (auto offset : {localroute::Point{-distance, 0.0},
+                        localroute::Point{distance, 0.0},
+                        localroute::Point{0.0, -distance},
+                        localroute::Point{0.0, distance}}) {
+      shift(offset.x, offset.y);
+      if (clear() && CanPublishLayout(view, cmd, layout_res) && commit()) {
+        return true;
+      }
+      shift(-offset.x, -offset.y);
+    }
+    return false;
+  };
+  return try_axis(step) || (reach > step && try_axis(reach));
+}
+
 }  // namespace
 
 std::vector<localroute::Id> CanvasWidget::AutoRouteSelection() {
@@ -815,8 +867,8 @@ void CanvasWidget::ArrangeSystemAutomatically() {
 
   // Partial-mode 2-tier fixed-obstacle overlap avoidance (Tier 1 nearest rigid
   // shift; Tier 2 dense per-block avoidance keeping external blocks fixed).
+  std::vector<localroute::Rect> ext_obstacles;
   if (partial_mode) {
-    std::vector<localroute::Rect> ext_obstacles;
     for (const auto& entry : all_blocks) {
       const auto hit = hints.find(entry.first);
       const bool is_locked_selected =
@@ -851,14 +903,11 @@ void CanvasWidget::ArrangeSystemAutomatically() {
   cmd.kind = EditPayload::Kind::kAutoArrange;
   cmd.after_rects = std::move(layout_res.block_rects);
   cmd.before_rects.reserve(cmd.after_rects.size());
-  std::unordered_map<localroute::Id, localroute::Rect> after_rect_map;
-  after_rect_map.reserve(cmd.after_rects.size());
   std::unordered_map<localroute::Id, std::pair<double, double>> block_deltas;
   block_deltas.reserve(cmd.after_rects.size());
   for (const auto& kv : cmd.after_rects) {
     const localroute::Rect& old_r = all_blocks.at(kv.first).rect;
     cmd.before_rects.emplace_back(kv.first, old_r);
-    after_rect_map.emplace(kv.first, kv.second);
     block_deltas.emplace(
         kv.first, std::make_pair(kv.second.l - old_r.l, kv.second.t - old_r.t));
   }
@@ -909,9 +958,11 @@ void CanvasWidget::ArrangeSystemAutomatically() {
     }
   }
 
-  auto record_rect = [&cmd](const CanvasAnnotation& ann, localroute::Rect r) {
+  auto record_rect = [&](const CanvasAnnotation& ann, localroute::Rect r) {
     const auto& old = ann.rect;
-    if (old.l != r.l || old.t != r.t || old.r != r.r || old.b != r.b) {
+    // Even an initially stationary attachment must follow a boundary retry.
+    if (partial_mode || old.l != r.l || old.t != r.t || old.r != r.r ||
+        old.b != r.b) {
       cmd.layout_annotation_rects.emplace(ann.id, std::make_pair(old, r));
     }
   };
@@ -985,40 +1036,38 @@ void CanvasWidget::ArrangeSystemAutomatically() {
       if (it != view.all_routes().end()) pre_routes.emplace(cid, it->second);
     }
   }
+  // Protect live edges crossing the actual movable set (including a locked
+  // member of the selection). A pre-existing failed edge must not veto a fix.
+  std::vector<localroute::Id> require_valid;
+  if (partial_mode) {
+    for (localroute::Id cid : affected_conns) {
+      const auto& conn = view.all_conns().at(cid);
+      const auto it = pre_routes.find(cid);
+      if (block_deltas.count(conn.src) != block_deltas.count(conn.dst) &&
+          it != pre_routes.end() &&
+          it->second.status == localroute::Status::kValid) {
+        require_valid.push_back(cid);
+      }
+    }
+  }
   std::vector<localroute::Id> routed_ids;
-  if (mode_ == RouteMode::kSync && sync_router_) {
-    for (const auto& pk : cmd.after_block_pins) {
-      const auto arit = after_rect_map.find(pk.first);
-      const localroute::Rect target_r =
-          (arit != after_rect_map.end()) ? arit->second
-                                         : sync_router_->block(pk.first).rect;
-      (void)sync_router_->UpdateBlockPins(pk.first, target_r, pk.second);
-    }
-    sync_router_->MoveBlocksBatch(cmd.after_rects);
-    const std::vector<localroute::Id> rejected =
-        sync_router_->ApplyLayeredRoutesBatch(layout_res.layered_routes,
-                                              layout_res.primary_route_method,
-                                              &layout_res.route_methods);
-    if (!rejected.empty()) {
-      all_fallback_set.insert(rejected.begin(), rejected.end());
-      all_fallback.assign(all_fallback_set.begin(), all_fallback_set.end());
-      std::sort(all_fallback.begin(), all_fallback.end());
-    }
-    std::unordered_set<localroute::Id> union_ids(layered_conn_set.begin(),
-                                                 layered_conn_set.end());
-    if (!all_fallback.empty()) {
-      const std::vector<localroute::Id> fb_changed =
-          sync_router_->AutoRouteConnectors(all_fallback);
-      union_ids.insert(all_fallback.begin(), all_fallback.end());
-      union_ids.insert(fb_changed.begin(), fb_changed.end());
-    }
-    routed_ids.assign(union_ids.begin(), union_ids.end());
-    std::sort(routed_ids.begin(), routed_ids.end());
-  } else if (mode_ == RouteMode::kAsync && async_router_) {
-    routed_ids = async_router_->ApplyLayeredLayoutAndFallback(
-        cmd.after_rects, cmd.after_block_pins, layout_res.layered_routes,
-        all_fallback, layout_res.primary_route_method,
-        &layout_res.route_methods);
+  const auto commit = [&] {
+    const auto apply = [&](auto& router) {
+      return router.ApplyLayeredLayoutAndFallback(
+          cmd.after_rects, cmd.after_block_pins, layout_res.layered_routes,
+          all_fallback, layout_res.primary_route_method,
+          &layout_res.route_methods, require_valid);
+    };
+    routed_ids = mode_ == RouteMode::kSync ? apply(*sync_router_)
+                                            : apply(*async_router_);
+    return require_valid.empty() || !routed_ids.empty();
+  };
+  if (!commit() &&
+      !RetryBoundaryPlacement(view, cfg, ext_obstacles, cmd, layout_res,
+                              commit)) {
+    emit StatusMessageRequested(
+        QStringLiteral("局部排版会使外连线失效，已保留原布局"));
+    return;
   }
 
   const auto& post_routes = view.all_routes();

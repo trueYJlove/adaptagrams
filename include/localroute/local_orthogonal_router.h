@@ -51,6 +51,17 @@ class LocalOrthogonalRouter {
       const std::vector<std::pair<Id, std::vector<Point>>>& routes,
       RouteMethod applied_method = RouteMethod::kLayered,
       const std::unordered_map<Id, RouteMethod>* per_conn_methods = nullptr);
+  // Commits a candidate layout and returns all finalized connector IDs.
+  // If any require_valid ID is not finalized as Valid, restores the previous
+  // state and returns no IDs. No full graph clone is needed.
+  std::vector<Id> ApplyLayeredLayoutAndFallback(
+      const std::vector<std::pair<Id, Rect>>& moves,
+      const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates,
+      const std::vector<std::pair<Id, std::vector<Point>>>& layered_routes,
+      const std::vector<Id>& fallback_conns,
+      RouteMethod applied_method = RouteMethod::kLayered,
+      const std::unordered_map<Id, RouteMethod>* per_conn_methods = nullptr,
+      const std::vector<Id>& require_valid = {});
   void RouteConnector(Id id);
   void MarkConnector(Id id);
   std::vector<Id> UpdateBlockPins(Id block_id, Rect new_rect,
@@ -111,6 +122,8 @@ class LocalOrthogonalRouter {
                                       bool full_graph,
                                       bool allow_detour = false);
 
+  class LayoutCheckpoint;
+  struct LayoutDelta;
   friend class AsyncLocalRouter;
   friend class ChannelNudger;
 

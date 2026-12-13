@@ -372,6 +372,7 @@ void TestBusbarSldExceedsMaxBusesFallback();
 void TestBusbarSldContractsResizeSlideLock();
 void TestBusbarSldHybridControlLoop();
 void TestBusbarSldSubstation32Bay();
+void TestBusbarSldConstrainedExit();
 void TestBusbarSldDoubleBusbarWithCoupler();
 void TestBusbarSldMode2NegativeGuards();
 void TestBusbarSldMode2ContractsAndMultiTap();
