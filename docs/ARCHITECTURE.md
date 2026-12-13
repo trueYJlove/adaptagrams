@@ -168,6 +168,8 @@
 
 构造、运行时 `set_stub_lengths()` 与画布配置共用 `Config::IsValidStubLength()`：两种端口引线长度均须为 `[0, 10000]` 内的有限值，非法更新不会部分生效。
 
+画布的 JSON 加载与热更新、配置服务 setter、控件直接绑定共用 L1 的 `NormalizeInteractionBounds()` 和 `NormalizeThemeWidths()`。缩放上下限先限幅再排序；宽线屏幕下界不超过绘制上界 5 px，避免给 `std::clamp` 传入倒置的区间。
+
 | 字段 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `cell` | `256.0` | `SpatialGridIndex` 单元格边长（建议为模块平均宽度的 2～3 倍） |

@@ -16,15 +16,13 @@
 
 namespace canvas::core {
 
-namespace {
-
-constexpr char kThemeFileName[] = "CanvasThemeConfig.json";
-constexpr char kInteractionFileName[] = "InteractionConfig.json";
-constexpr int kHotReloadDebounceMs = 100;
-constexpr qint64 kMaxConfigFileBytes = 4 * 1024 * 1024;
-
-void NormalizeZoomBounds(InteractionConfig* cfg) {
+void NormalizeInteractionBounds(InteractionConfig* cfg) {
   if (!cfg) return;
+  if (!std::isfinite(cfg->minimum_block_size_px) ||
+      cfg->minimum_block_size_px < ThemeTokens::kMinimumBlockSizePx)
+    cfg->minimum_block_size_px = ThemeTokens::kMinimumBlockSizePx;
+  if (!std::isfinite(cfg->wheel_zoom_step) || cfg->wheel_zoom_step < 1.01)
+    cfg->wheel_zoom_step = ThemeTokens::kWheelZoomStep;
   if (!std::isfinite(cfg->minimum_zoom) || cfg->minimum_zoom < 0.01) {
     cfg->minimum_zoom = 0.01;
   } else if (cfg->minimum_zoom > 100.0) {
@@ -39,6 +37,33 @@ void NormalizeZoomBounds(InteractionConfig* cfg) {
     std::swap(cfg->minimum_zoom, cfg->maximum_zoom);
   }
 }
+
+void NormalizeThemeWidths(ThemeConfig* cfg) {
+  if (!cfg) return;
+  const auto valid_width = [](double width, double fallback) {
+    return std::isfinite(width) && width >= 0.5 ? width : fallback;
+  };
+  cfg->scalar_wire_world_px =
+      valid_width(cfg->scalar_wire_world_px, ThemeTokens::kScalarWireWorldPx);
+  cfg->wide_wire_world_px =
+      valid_width(cfg->wide_wire_world_px, ThemeTokens::kWideWireWorldPx);
+  cfg->control_wire_world_px =
+      valid_width(cfg->control_wire_world_px, ThemeTokens::kControlWireWorldPx);
+  // The floor is the lower argument of the wide-line renderer's [floor, 5]
+  // clamp.
+  cfg->wide_wire_floor_px = std::min(
+      5.0, valid_width(cfg->wide_wire_floor_px, ThemeTokens::kWideWireFloorPx));
+  if (!std::isfinite(cfg->mux_bar_world_width_px) ||
+      cfg->mux_bar_world_width_px < ThemeTokens::kMinimumBlockSizePx)
+    cfg->mux_bar_world_width_px = ThemeTokens::kMuxBarWorldWidthPx;
+}
+
+namespace {
+
+constexpr char kThemeFileName[] = "CanvasThemeConfig.json";
+constexpr char kInteractionFileName[] = "InteractionConfig.json";
+constexpr int kHotReloadDebounceMs = 100;
+constexpr qint64 kMaxConfigFileBytes = 4 * 1024 * 1024;
 
 void ReadColor(const QJsonObject& obj, const char* key, std::uint32_t* target) {
   if (!target || !obj.contains(QLatin1String(key))) return;
@@ -64,7 +89,8 @@ void ReadInt(const QJsonObject& obj, const char* key, int* target,
   if (!target || !obj.contains(QLatin1String(key))) return;
   const QJsonValue v = obj.value(QLatin1String(key));
   if (!v.isDouble()) return;
-  const int n = v.toInt();
+  // Fractional and out-of-range numbers are not an explicit zero.
+  const int n = v.toInt(*target);
   if (n >= min_val) {
     *target = n;
   }
@@ -346,10 +372,10 @@ bool ThemeFromJson(const QJsonObject& root, ThemeConfig* out_cfg) {
   ReadDouble(dims, "multi_box_outset_px", &cfg.multi_box_outset_px, 0.0);
   ReadDouble(dims, "marquee_outline_px", &cfg.marquee_outline_px, 0.5);
   ReadDouble(dims, "block_border_world_px", &cfg.block_border_world_px, 0.5);
-  ReadDouble(dims, "scalar_wire_world_px", &cfg.scalar_wire_world_px, 0.5);
-  ReadDouble(dims, "wide_wire_world_px", &cfg.wide_wire_world_px, 0.5);
-  ReadDouble(dims, "wide_wire_floor_px", &cfg.wide_wire_floor_px, 0.5);
-  ReadDouble(dims, "control_wire_world_px", &cfg.control_wire_world_px, 0.5);
+  ReadDouble(dims, "scalar_wire_world_px", &cfg.scalar_wire_world_px);
+  ReadDouble(dims, "wide_wire_world_px", &cfg.wide_wire_world_px);
+  ReadDouble(dims, "wide_wire_floor_px", &cfg.wide_wire_floor_px);
+  ReadDouble(dims, "control_wire_world_px", &cfg.control_wire_world_px);
   ReadDouble(dims, "text_lod_screen_px", &cfg.text_lod_screen_px, 1.0);
   ReadDouble(dims, "icon_lod_zoom", &cfg.icon_lod_zoom, 0.01);
   ReadDouble(dims, "content_preview_min_block_width_px",
@@ -362,7 +388,7 @@ bool ThemeFromJson(const QJsonObject& root, ThemeConfig* out_cfg) {
              0.0);
   ReadDouble(dims, "input_arrow_length_px", &cfg.input_arrow_length_px, 2.0);
   ReadDouble(dims, "input_arrow_width_px", &cfg.input_arrow_width_px, 2.0);
-  ReadDouble(dims, "mux_bar_world_width_px", &cfg.mux_bar_world_width_px, 5.0);
+  ReadDouble(dims, "mux_bar_world_width_px", &cfg.mux_bar_world_width_px);
   ReadDouble(dims, "arrow_tip_inset_px", &cfg.arrow_tip_inset_px, 0.0);
   ReadDouble(dims, "smart_guide_width_px", &cfg.smart_guide_width_px, 0.5);
   ReadDouble(dims, "comment_badge_px", &cfg.comment_badge_px, 6.0);
@@ -393,6 +419,7 @@ bool ThemeFromJson(const QJsonObject& root, ThemeConfig* out_cfg) {
     ReadColor(pal, "triggered", &cfg.sample_time_palette.triggered);
   }
 
+  NormalizeThemeWidths(&cfg);
   *out_cfg = cfg;
   return true;
 }
@@ -573,8 +600,7 @@ bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
   ReadDouble(root, "narrow_block_hit_outset_px",
              &cfg.narrow_block_hit_outset_px, 0.0);
   ReadDouble(root, "resize_handle_px", &cfg.resize_handle_px, 2.0);
-  ReadDouble(root, "minimum_block_size_px", &cfg.minimum_block_size_px,
-             ThemeTokens::kMinimumBlockSizePx);
+  ReadDouble(root, "minimum_block_size_px", &cfg.minimum_block_size_px);
   ReadDouble(root, "minimum_lead_out_world_px", &cfg.minimum_lead_out_world_px,
              1.0);
   auto read_number = [&](const char* key, double* value) {
@@ -615,11 +641,10 @@ bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
   ReadDouble(root, "snap_hysteresis_px", &cfg.snap_hysteresis_px, 0.0);
   ReadBool(root, "scroll_wheel_controls_zoom",
            &cfg.scroll_wheel_controls_zoom);
-  ReadDouble(root, "wheel_zoom_step", &cfg.wheel_zoom_step, 1.01);
+  ReadDouble(root, "wheel_zoom_step", &cfg.wheel_zoom_step);
   ReadDouble(root, "wheel_pan_step_px", &cfg.wheel_pan_step_px, 1.0);
-  ReadDouble(root, "minimum_zoom", &cfg.minimum_zoom, 0.01);
-  ReadDouble(root, "maximum_zoom", &cfg.maximum_zoom, 0.5);
-  NormalizeZoomBounds(&cfg);
+  ReadDouble(root, "minimum_zoom", &cfg.minimum_zoom);
+  ReadDouble(root, "maximum_zoom", &cfg.maximum_zoom);
   ReadDouble(root, "fit_padding_fraction", &cfg.fit_padding_fraction, 0.0);
   ReadDouble(root, "fit_padding_min_px", &cfg.fit_padding_min_px, 0.0);
   ReadInt(root, "minimap_delay_ms", &cfg.minimap_delay_ms, 0);
@@ -728,8 +753,7 @@ bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
   }
   cfg.auto_layout.max_col_gap =
       std::max(cfg.auto_layout.max_col_gap, cfg.auto_layout.base_col_gap);
-  cfg.minimum_block_size_px =
-      std::max(ThemeTokens::kMinimumBlockSizePx, cfg.minimum_block_size_px);
+  NormalizeInteractionBounds(&cfg);
   *out_cfg = cfg;
   return true;
 }
@@ -910,6 +934,7 @@ void ConfigService::EnableHotReload(bool enabled) {
 
 void ConfigService::SetTheme(const ThemeConfig& cfg) {
   theme_ = cfg;
+  NormalizeThemeWidths(&theme_);
   emit ThemeConfigChanged();
 }
 
@@ -919,9 +944,7 @@ void ConfigService::SetInteraction(const InteractionConfig& cfg) {
     return;
   }
   interaction_ = cfg;
-  interaction_.minimum_block_size_px =
-      std::max(ThemeTokens::kMinimumBlockSizePx, cfg.minimum_block_size_px);
-  NormalizeZoomBounds(&interaction_);
+  NormalizeInteractionBounds(&interaction_);
   emit InteractionConfigChanged();
 }
 

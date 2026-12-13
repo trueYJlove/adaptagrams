@@ -2455,6 +2455,32 @@ void RunUiTestsInteractions(const UiTestContext& ctx) {
               "InvalidateOffscreenCaches must increment content_preview_version");
     }
 
+    {
+      CanvasWidget direct;
+      direct.LoadTopology(0);
+      canvas::core::ConfigService svc;
+      InteractionConfig cfg;
+      cfg.minimum_zoom = 8.0;
+      cfg.maximum_zoom = 2.0;
+      svc.SetInteraction(cfg);
+      direct.ApplyInteractionConfig(cfg);
+      require(direct.interaction_config().minimum_zoom == 2.0 &&
+                  direct.interaction_config().maximum_zoom == 8.0 &&
+                  direct.interaction_config().minimum_zoom ==
+                      svc.interaction().minimum_zoom,
+              "direct and service zoom ranges must be ordered alike");
+      direct.ResetLocalView();
+      require(direct.zoom() == 2.0, "reset must respect the normalized range");
+      ThemeConfig theme;
+      theme.wide_wire_floor_px = 9.0;
+      svc.SetTheme(theme);
+      direct.ApplyThemeConfig(theme);
+      require(direct.theme_config().wide_wire_floor_px == 5.0 &&
+                  direct.theme_config().wide_wire_floor_px ==
+                      svc.theme().wide_wire_floor_px,
+              "wide-line floor must not exceed the renderer ceiling");
+    }
+
     // Stage 0 P0 regression 4: Live JSON hot-reload binds to CanvasWidget.
     {
       QTemporaryDir cfg_dir;

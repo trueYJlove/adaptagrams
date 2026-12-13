@@ -261,7 +261,7 @@ $$\alpha(p) = \min_{i=1..k} \alpha_i(p)$$
 
 | 校准编号 | 校准目标 | 对应配置字段与文件 |
 | :--- | :--- | :--- |
-| **`Calibration #1`** | 选区蓝框/发光、块名选中色、参考角括号、焦点框、Resize 手柄像素 | `ThemeConfig`: `selection`, `reference`, `selection_glow`, `selected_block_name`, `selection_outline_px`, `selection_glow_px`, `reference_arm_px`, `reference_outset_px`, `focus_outline_px`, `multi_box_outset_px` (`CanvasThemeConfig.json`) |
+| **`Calibration #1`** | 选区蓝框/发光、块名选中色、参考角括号、焦点框、Resize 手柄像素 | `ThemeConfig`: `selection`, `reference`, `selection_glow`, `selected_block_name`, `reference_arm_px`, `reference_outset_px`, `focus_outline_px`, `multi_box_outset_px` (`CanvasThemeConfig.json`) |
 | **`Calibration #2`** | 框选矩形填充/描边与相交/全包含判定策略 | `ThemeConfig`: `marquee_fill`, `marquee_border`, `marquee_outline_px`；`InteractionConfig`: `block_selection`, `wire_selection` (`intersection` / `containment`) |
 | **`Calibration #3`** | 块边框、标量/宽线/控制线世界线宽与屏幕保底宽度 | `ThemeConfig`: `block_border_world_px`, `scalar_wire_world_px`, `wide_wire_world_px`, `wide_wire_floor_px`, `control_wire_world_px` |
 | **`Calibration #4`** | 阴影与字号/图标 LOD 阈值、Content Preview 尺寸与深度 | `ThemeConfig`: `modern_theme_enabled`, `shadow_lod_min_zoom`, `text_lod_screen_px`, `icon_lod_zoom`, `content_preview_max_depth`, `content_preview_min_*` |
@@ -271,5 +271,9 @@ $$\alpha(p) = \min_{i=1..k} \alpha_i(p)$$
 | **`Calibration #8`** | 滚轮互斥、缩放倍率/上下限、Minimap 模式/延时/连线阈值与 Fit 动画时长 | `InteractionConfig`: `scroll_wheel_controls_zoom`, `wheel_zoom_step`, `wheel_pan_step_px`, `minimum_zoom`, `maximum_zoom`, `fit_padding_*`, `minimap_mode`, `minimap_wire_limit`, `minimap_delay_ms`, `fit_animation_ms`, `minimap_width_px`, `minimap_height_px`, `keyboard_pan_*`, `keyboard_nudge_*` |
 | **`Calibration #9`** | Commented Out 灰罩、Comment Through 线色与 `/* */` 徽标尺寸 | `ThemeConfig`: `comment_veil`, `comment_through_line`, `comment_badge_px` |
 | **`Calibration #10`** | 交叉样式开关、Tunnel 半宽/羽化与平局下穿方向、Hop 拐角避让 | `InteractionConfig`: `cross_style`, `tunnel_fade_length_px`, `tunnel_half_gap_px`, `crossing_vertical_under_horizontal`, `hop_corner_clearance_px`, `line_hop_radius_px` |
-| **`Calibration #11`** | 各类总线间距线宽、4 种物理域色彩与 13 槽 Sample Time 调色板 | `ThemeConfig`: `virtual_bus_*`, `nonvirtual_bus_*`, `array_bus_*`, `domain_*`, `sample_time_palette`（`classic` / `color_blind_accessible`） |
+| **`Calibration #11`** | 总线间距、4 种物理域色彩与 13 槽 Sample Time 调色板 | `ThemeConfig`: `virtual_bus_offset_px`, `array_bus_offset_px`, `domain_*`, `sample_time_palette`（`classic` / `color_blind_accessible`） |
 | **`Calibration #12`** | 块名悬停延时、Port Value 刷新周期、连续粘贴步长与边缘自动滚屏 | `InteractionConfig`: `edit_key_parameter_on_add`, `block_name_hover_delay_ms`, `port_value_refresh_interval_ms`, `repeated_paste_offset_*`, `edge_scroll_*` |
+
+**边界规则**：缩放下限约束为 `[0.01,100]`，上限为 `[0.5,100]`，限幅后若顺序颠倒则交换。滚轮缩放步长小于 1.01 使用默认值。标量、宽线与控制线世界线宽以及宽线屏幕下界小于 0.5 或非有限时回退到对应默认值；`wide_wire_floor_px` 超过 5 时按 5 处理。整数配置项不将小数或溢出值解释为显式的 0；引线和动作条延时仍遵循整次拒绝规则。
+
+**配置文件边界**：随附主题中的 `colors.virtual_bus`、`colors.nonvirtual_bus`、`colors.array_bus`、`dimensions.selection_outline_px`、`dimensions.selection_glow_px`、`dimensions.nonvirtual_bus_width_px` 当前不是可回写参数。服务忽略这六个键，保存主题时不会保留它们。

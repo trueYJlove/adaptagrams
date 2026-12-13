@@ -137,6 +137,44 @@ int main(int argc, char* argv[]) {
               "Invalid JSON must be rejected and preserve previous state");
     }
 
+    {
+      canvas::core::ConfigService cfg;
+      const auto path = tmp_dir.filePath(QStringLiteral("limits.json"));
+      const auto write = [&](const QByteArray& data) {
+        QFile f(path);
+        Require(f.open(QIODevice::WriteOnly) && f.write(data) == data.size(),
+                "write geometry limits");
+      };
+      write(
+          R"({"dimensions":{"wide_wire_floor_px":9.0,"wide_wire_world_px":3.25},"content_preview_max_depth":2.5})");
+      Require(cfg.LoadThemeFile(path) &&
+                  cfg.theme().wide_wire_floor_px == 5.0 &&
+                  cfg.theme().wide_wire_world_px == 3.25 &&
+                  cfg.theme().content_preview_max_depth ==
+                      canvas::core::ThemeConfig{}.content_preview_max_depth,
+              "bound wide-line floor and ignore fractional integer fields");
+      auto theme = cfg.theme();
+      theme.wide_wire_floor_px = 0.75;
+      cfg.SetTheme(theme);
+      Require(
+          cfg.SaveThemeFile(path) && cfg.LoadThemeFile(path) &&
+              cfg.theme().wide_wire_floor_px == 0.75,
+          "preserve a valid custom fractional floor across save and reload");
+      theme.wide_wire_floor_px = std::numeric_limits<double>::infinity();
+      cfg.SetTheme(theme);
+      Require(cfg.theme().wide_wire_floor_px ==
+                  canvas::core::ThemeTokens::kWideWireFloorPx,
+              "nonfinite width must fall back to the factory value");
+      write(
+          R"({"minimum_zoom":0.075,"maximum_zoom":10.25,"minimap_delay_ms":2.75})");
+      Require(cfg.LoadInteractionFile(path) &&
+                  cfg.interaction().minimum_zoom == 0.075 &&
+                  cfg.interaction().maximum_zoom == 10.25 &&
+                  cfg.interaction().minimap_delay_ms ==
+                      canvas::core::InteractionConfig{}.minimap_delay_ms,
+              "preserve fractional zoom and ignore fractional delay");
+    }
+
     // 4) Directory-level hot-reload under Windows atomic QSaveFile replace.
     {
       canvas::core::ConfigService svc;
