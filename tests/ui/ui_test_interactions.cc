@@ -3,10 +3,11 @@
 // Exercises CanvasWidget::DragKind flows end-to-end via CanvasTestPeer.
 // See docs/guide/15_testing_and_benchmarks.md
 
-#include "ui_test_common.h"
-
 #include <QFileDialog>
 #include <QImage>
+#include <limits>
+
+#include "ui_test_common.h"
 
 namespace ui_tests {
 namespace {
@@ -1161,6 +1162,89 @@ void TestSubtreeDragCopy(const BlockTemplate& basic, const BlockTemplate& sub) {
   }
 }
 
+void TestAreaCopyReferences(const BlockTemplate& basic,
+                            CanvasWidget::RouteMode mode) {
+  QTemporaryDir dir;
+  require(dir.isValid(), "area copy fixture");
+  const auto path = dir.filePath("area.json");
+  CanvasWidget c;
+  c.resize(1000, 700);
+  c.LoadTopology(0);
+  c.SetRouteMode(mode);
+  const auto inside = c.AddBlockFromTemplate(basic, {});
+  const auto outside = c.AddBlockFromTemplate(basic, {260, 0});
+  c.AddWire(inside, 200, outside, 100);
+
+  // The note precedes the inner area to exercise forward references. Load
+  // through the real reader so the next IDs come from the document.
+  auto& source = c.mutable_canvas_model().annotations();
+  source.resize(4);
+  for (localroute::Id i = 0; i < source.size(); ++i) {
+    source[i].id = i + 1;
+    source[i].kind = CanvasAnnotationKind::kArea;
+  }
+  source[0].rect = {-130, -100, 130, 100};
+  source[1].kind = CanvasAnnotationKind::kNote;
+  source[1].rect = {-60, 50, 60, 80};
+  source[2].rect = {-80, -40, 80, 40};
+  source[3].rect = {200, -50, 320, 50};
+  source[1].connectors = {{5, inside, 0, {}}, {6, 0, 3, {}},
+                          {7, 0, 1, {}},      {8, outside, 0, {}},
+                          {9, 0, 4, {}},      {10, 999, 0, {71, 88}}};
+  require(c.SaveProjectFile(path) && c.LoadProjectFile(path), "load area");
+  auto duplicate = [&] {
+    c.ResetLocalView();
+    CanvasTestPeer::StepSmokeSetZoomKeepingCenter(&c, 1.0);
+    const QPointF grip(-120, -90);
+    const QPointF end = grip + QPointF(0, 220);
+    CanvasTestPeer::StepSmokeMousePress(&c, grip, Qt::LeftButton,
+                                        Qt::ControlModifier);
+    CanvasTestPeer::StepSmokeMouseMove(&c, end, Qt::ControlModifier);
+    CanvasTestPeer::StepSmokeMouseRelease(&c, end, Qt::LeftButton,
+                                          Qt::ControlModifier);
+  };
+  auto check = [&] {
+    const auto& items = c.canvas_model().annotations();
+    require(c.block_count() == 3 && c.conn_count() == 1 && items.size() == 7,
+            "area copies must not clone a boundary wire");
+    localroute::Id copy = 0;
+    for (const auto& entry : c.router_view().all_blocks())
+      if (entry.first != inside && entry.first != outside) copy = entry.first;
+    const auto& links = items[5].connectors;
+    require(copy && links.size() == 6 && links[0].target_block_id == copy &&
+                links[1].target_area_id == items[6].id &&
+                links[2].target_area_id == items[4].id,
+            "area copy must retarget blocks and both levels of areas");
+    require(links[3].target_block_id == outside &&
+                links[4].target_area_id == 4 && !links[5].target_block_id &&
+                links[5].fallback_point == localroute::Point{71, 88},
+            "keep outside targets and the fallback of a deleted target");
+    const auto& original = items[1].connectors;
+    require(original.at(0).target_block_id == inside &&
+                original.at(1).target_area_id == 3 &&
+                original.at(2).target_area_id == 1,
+            "copy must not redirect source links");
+  };
+  duplicate();
+  check();
+  require(c.Undo() && c.block_count() == 2 &&
+              c.canvas_model().annotations().size() == 4 && c.Redo(),
+          "replay the entire area as one edit");
+  check();
+  require(c.SaveProjectFile(path) && c.LoadProjectFile(path), "reopen copy");
+  check();
+
+  // Exactly three annotation IDs remain: the areas and note fit, links do not.
+  c.mutable_canvas_model().annotations()[1].connectors[0].id =
+      std::numeric_limits<localroute::Id>::max() - 5;
+  require(c.SaveProjectFile(path) && c.LoadProjectFile(path),
+          "load near-exhausted annotation IDs");
+  duplicate();
+  require(!c.can_undo() && !c.is_project_dirty(),
+          "insufficient link IDs must reject the entire drag");
+  check();
+}
+
 void TestPersonalViewmarks(const BlockTemplate& basic,
                            const BlockTemplate& sub) {
   QTemporaryDir dir;
@@ -1221,6 +1305,8 @@ void RunUiTestsProjectSessions(const BlockTemplate& basic) {
   TestSubtreeClipboard(basic, sub, CanvasWidget::RouteMode::kSync);
   TestSubtreeClipboard(basic, sub, CanvasWidget::RouteMode::kAsync);
   TestSubtreeDragCopy(basic, sub);
+  TestAreaCopyReferences(basic, CanvasWidget::RouteMode::kSync);
+  TestAreaCopyReferences(basic, CanvasWidget::RouteMode::kAsync);
   TestPersonalViewmarks(basic, sub);
   TestProjectShortcuts(basic);
   TestGroupedDanglingSignals(basic);

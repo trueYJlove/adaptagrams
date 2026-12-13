@@ -29,6 +29,25 @@ Id Resolve(const IdMap& ids, Id id) {
   return it == ids.end() ? 0 : it->second;
 }
 
+std::uint64_t AnnotationIdCount(const std::vector<CanvasAnnotation>& items) {
+  std::uint64_t count = items.size();
+  for (const auto& item : items) count += item.connectors.size();
+  return count;
+}
+
+// Allocate the entire group before resolving links: a note can point to
+// an area that follows it in the document.
+IdMap AssignAnnotationIds(std::vector<CanvasAnnotation>* items, Id* next) {
+  IdMap ids;
+  for (auto& item : *items) {
+    ids.emplace(item.id, *next);
+    item.id = (*next)++;
+  }
+  for (auto& item : *items)
+    for (auto& link : item.connectors) link.id = (*next)++;
+  return ids;
+}
+
 struct Owner {
   Id id;
   Id parent;
@@ -42,7 +61,6 @@ void CopyPageContents(const canvas::core::SerializedPage& src, Id page_id,
                       CanvasPageSnapshot* dest) {
   IdMap blocks;
   IdMap wires;
-  IdMap annotations;
   CanvasModel& model = dest->model;
   model.set_show_signal_dimensions(src.model.show_signal_dimensions());
   model.set_hide_automatic_block_names(src.model.hide_automatic_block_names());
@@ -83,13 +101,10 @@ void CopyPageContents(const canvas::core::SerializedPage& src, Id page_id,
     pair.dst_block = Resolve(blocks, pair.dst_block);
   }
   model.annotations() = src.model.annotations();
-  for (auto& a : model.annotations()) {
-    annotations.emplace(a.id, next->annotation);
-    a.id = next->annotation++;
-  }
+  const auto annotations =
+      AssignAnnotationIds(&model.annotations(), &next->annotation);
   for (auto& a : model.annotations()) {
     for (auto& link : a.connectors) {
-      link.id = next->annotation++;
       link.target_block_id = Resolve(blocks, link.target_block_id);
       link.target_area_id = Resolve(annotations, link.target_area_id);
     }
@@ -130,18 +145,16 @@ bool CanvasWidget::CaptureSubtrees(const std::vector<Id>& roots,
 
 bool CanvasWidget::CheckCopyCapacity(std::size_t blocks,
                                      std::size_t connections,
-                                     const std::vector<ClipboardPage>& pages) {
+                                     const std::vector<ClipboardPage>& pages,
+                                     std::uint64_t annotations) {
   // Match RecoverPageIds: leave both high sentinels unused. Check before
   // deleting on Cut, and again on Paste (the destination may have changed).
-  std::uint64_t annotations = 0;
   std::uint64_t heals = 0;
   for (const auto& page : pages) {
     const auto& model = page.data.model;
     blocks += page.data.blocks.size();
     connections += page.data.conns.size() + model.dangling_signals().size();
-    annotations += model.annotations().size();
-    for (const auto& a : model.annotations())
-      annotations += a.connectors.size();
+    annotations += AnnotationIdCount(model.annotations());
     heals += model.healing_pairs().size();
   }
   constexpr std::uint64_t limit = std::numeric_limits<Id>::max() - 1;
@@ -158,7 +171,7 @@ bool CanvasWidget::CheckCopyCapacity(std::size_t blocks,
 
 bool CanvasWidget::PrepareBlockCopies(
     const std::vector<Id>& roots, BlockCopies* copies,
-    const std::vector<ClipboardPage>* clipboard) {
+    const std::vector<ClipboardPage>* clipboard, std::uint64_t annotations) {
   std::vector<ClipboardPage> drag;
   if (!clipboard && !CaptureSubtrees(roots, &drag)) return false;
   const auto& pages = clipboard ? *clipboard : drag;
@@ -166,7 +179,8 @@ bool CanvasWidget::PrepareBlockCopies(
                                ? clipboard_command_.conns.size() +
                                      clipboard_command_.dangling_signals.size()
                                : ActiveView().all_conns().size();
-  if (!CheckCopyCapacity(roots.size(), connections, pages)) return false;
+  if (!CheckCopyCapacity(roots.size(), connections, pages, annotations))
+    return false;
   PageIdCounters next{next_block_id_, next_conn_id_, next_annotation_id_,
                       next_healing_id_};
   std::unordered_map<Id, Owner> owners;
@@ -201,6 +215,59 @@ bool CanvasWidget::PrepareBlockCopies(
   next_conn_id_ = next.connection;
   next_annotation_id_ = next.annotation;
   next_healing_id_ = next.healing;
+  return true;
+}
+
+bool CanvasWidget::BeginAreaCopy(BlockCopies* copies) {
+  auto& annotations = canvas_model_.annotations();
+  std::unordered_map<Id, std::size_t> source;
+  source.reserve(annotations.size());
+  for (std::size_t i = 0; i < annotations.size(); ++i)
+    source.emplace(annotations[i].id, i);
+  std::vector<CanvasAnnotation> group;
+  group.reserve(area_drag_ann_initial_.size() + 1);
+  auto include = [&](Id id) {
+    const auto it = source.find(id);
+    if (it == source.end()) return false;
+    group.push_back(annotations[it->second]);
+    return true;
+  };
+  if (!include(active_annotation_id_)) return false;
+  for (const auto& child : area_drag_ann_initial_)
+    if (!include(child.first)) return false;
+  if (!PrepareBlockCopies(area_drag_block_ids_, copies, nullptr,
+                          AnnotationIdCount(group)))
+    return false;
+
+  // Same-page copies keep live external targets. Missing ones retain only
+  // their fallback point, never a number that a new object might acquire.
+  const auto ids = AssignAnnotationIds(&group, &next_annotation_id_);
+  const auto target = [](Id id, const IdMap& mapped, const auto& live) {
+    if (const Id copy = Resolve(mapped, id)) return copy;
+    return live.count(id) ? id : Id{0};
+  };
+  const auto& blocks = ActiveView().all_blocks();
+  for (auto& item : group) {
+    for (auto& link : item.connectors) {
+      link.target_block_id = target(link.target_block_id, copies->ids, blocks);
+      link.target_area_id = target(link.target_area_id, ids, source);
+    }
+  }
+
+  area_dup_spawned_ = true;
+  pending_dup_cmd_ = EditPayload{};
+  pending_dup_cmd_.kind = EditPayload::Kind::kAddItems;
+  pending_dup_cmd_.before_annotations = annotations;
+  annotation_drag_initial_rect_ = group.front().rect;
+  active_annotation_id_ = group.front().id;
+  selected_area_id_ = active_annotation_id_;
+  area_drag_ann_initial_.clear();
+  for (auto& item : group) {
+    item.z_order = canvas_model_.NextZOrder();
+    if (item.id != active_annotation_id_)
+      area_drag_ann_initial_.emplace_back(item.id, item.rect);
+    annotations.push_back(std::move(item));
+  }
   return true;
 }
 

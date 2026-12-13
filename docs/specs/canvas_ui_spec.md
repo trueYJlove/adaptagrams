@@ -200,6 +200,7 @@
 3. **Area 容器语义与差异化删除**：
    * 位于下层（Layer 1），带标题与边缘灰色拖拽条（`area_fill = #FFF2F4F7`、`area_grip = #FF8C96A3`）；
    * 拖拽边缘/顶栏连同内部所有块、线、内嵌注释整体平移（+Undo）；**`Alt + 拖拽`** 仅移动 Area 外框；**`Ctrl + 拖拽`** 整组复制；拖拽四角缩放范围；
+   * 复制 Area 时，副本的注释连接线指向一同复制的模块、Area 本身或内嵌 Area 的副本；指向同页组外现存对象的连接保留原目标，目标已不存在时只保留原回退点。仅当两端模块都在组内时才复制信号线。编号不足时整组不复制，不产生撤销记录；
    * **差异化删除**：直接单击选中 Area 本身按 `Delete` 仅移除 Area 容器并保留内部元件；框选覆盖 Area 与内部块按 `Delete` 时通过 `selected_area_ids_` 纳入单一原子 `kDeleteItems` 事务一键连带删除并支持单步 Undo。
 4. **富文本 / TeX 注释与连接线（Connector）**：
    * `CanvasAnnotation` 支持 `rich_text_html`、双击弹出悬浮格式化工具条、`ExpandTeXSymbols()`（23 组希腊字母与数学运算符如 `\alpha`→`α`、`\rightarrow`→`→`）、左键点击含 `link_url` 注释触发 `AnnotationLinkClicked`；
