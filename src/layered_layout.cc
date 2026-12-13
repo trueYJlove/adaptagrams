@@ -862,6 +862,55 @@ LayoutResult ComputeLayeredLayoutRtl(
   return res;
 }
 
+struct PreSeg {
+  Id src;
+  Id dst;
+  Point a;
+  Point b;
+};
+
+std::size_t CountChordCrossings(const std::vector<PreSeg>& segs) {
+  std::size_t count = 0;
+  for (std::size_t i = 0; i < segs.size(); ++i) {
+    const auto& u = segs[i];
+    for (std::size_t j = i + 1; j < segs.size(); ++j) {
+      const auto& v = segs[j];
+      if (u.src == v.src || u.src == v.dst || u.dst == v.src ||
+          u.dst == v.dst) {
+        continue;
+      }
+      if (SegmentsProperlyCross2D(u.a, u.b, v.a, v.b)) ++count;
+    }
+  }
+  return count;
+}
+
+bool RejectIfInsufficientGain(bool count_crossings, LayoutResult* result) {
+  const auto score = [count_crossings](const LayoutQualityMetrics& m) {
+    const double crossings =
+        count_crossings ? static_cast<double>(m.estimated_crossings) : 0.0;
+    return crossings * 200.0 + static_cast<double>(m.estimated_bends) * 30.0 +
+           m.total_wire_length * 0.1;
+  };
+  const auto& before = result->quality_before;
+  const auto& after = result->quality_after;
+  const bool added_overlap =
+      after.overlapping_block_pairs > before.overlapping_block_pairs;
+  const bool too_little_gain = before.overlapping_block_pairs == 0 &&
+                               score(after) >= score(before) * 0.95;
+  if (!added_overlap && !too_little_gain) return false;
+  result->skipped_by_quality_gate = true;
+  result->block_rects.clear();
+  result->area_rects.clear();
+  result->layered_routes.clear();
+  result->fallback_route_conns.clear();
+  result->block_flipped_states.clear();
+  result->block_updated_pins.clear();
+  result->block_quarter_turns.clear();
+  result->route_methods.clear();
+  return true;
+}
+
 bool EvaluatePostLayoutQualityAndGate(
     const std::unordered_set<Id>& clean_conn_set,
     const std::unordered_map<Id, Conn>& conns,
@@ -916,39 +965,79 @@ bool EvaluatePostLayoutQualityAndGate(
         std::abs((sr.t + sr.b) * 0.5 - (dr.t + dr.b) * 0.5);
   }
 
-  if (cfg.enable_quality_gate &&
-      result.quality_before.overlapping_block_pairs == 0 &&
-      result.quality_after.overlapping_block_pairs == 0) {
-    auto quality_score =
-        [has_before_crossings](const LayoutQualityMetrics& m) -> double {
-      const double cross_term =
-          has_before_crossings
-              ? static_cast<double>(m.estimated_crossings) * 200.0
-              : 0.0;
-      return static_cast<double>(m.overlapping_block_pairs) * 10000.0 +
-             cross_term + static_cast<double>(m.estimated_bends) * 30.0 +
-             m.total_wire_length * 0.1;
-    };
-    const double s_before = quality_score(result.quality_before);
-    const double s_after = quality_score(result.quality_after);
-    if (s_after >= s_before * 0.95) {
-      result.skipped_by_quality_gate = true;
-      result.block_rects.clear();
-      result.area_rects.clear();
-      result.layered_routes.clear();
-      result.fallback_route_conns.clear();
-      result.block_flipped_states.clear();
-      result.block_updated_pins.clear();
-      result.elapsed_ms = std::chrono::duration<double, std::milli>(
-                              std::chrono::steady_clock::now() - t_start)
-                              .count();
-      return true;
-    }
+  if (!cfg.enable_quality_gate ||
+      !RejectIfInsufficientGain(has_before_crossings, &result)) {
+    return false;
   }
-  return false;
+  result.elapsed_ms = std::chrono::duration<double, std::milli>(
+                          std::chrono::steady_clock::now() - t_start)
+                          .count();
+  return true;
 }
 
 }  // namespace
+
+void layout_detail::GatePhysicalPlacement(
+    const std::unordered_map<Id, Block>& blocks,
+    const std::unordered_map<Id, Conn>& conns,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, Block>& placed_blocks,
+    const std::unordered_map<Id, Rect>& placed_rects, LayoutResult* result) {
+  if (result->block_rects.empty()) return;
+  std::vector<Id> ids;
+  ids.reserve(conns.size());
+  for (const auto& kv : conns) ids.push_back(kv.first);
+  std::sort(ids.begin(), ids.end());
+  const bool count_crossings = ids.size() <= 400;
+
+  // Use the same pin-to-pin estimates on both sides. An electrical net has
+  // no preferred left-to-right direction, and a fallback has no polyline yet.
+  const auto measure = [&](bool placed) {
+    LayoutQualityMetrics metrics;
+    const auto& model = placed ? placed_blocks : blocks;
+    std::vector<std::pair<Id, Rect>> movable;
+    std::vector<Rect> locked;
+    const auto rect = [&](Id id) {
+      return placed ? placed_rects.at(id) : blocks.at(id).rect;
+    };
+    for (const auto& kv : blocks) {
+      const auto it = hints.find(kv.first);
+      if (it != hints.end() && it->second.locked) {
+        locked.push_back(kv.second.rect);
+      } else {
+        movable.emplace_back(kv.first, rect(kv.first));
+      }
+    }
+    metrics.overlapping_block_pairs = CountOverlappingBlockPairsSweep(movable);
+    for (const auto& kv : movable) {
+      for (const auto& r : locked) {
+        if (kv.second.Intersects(r)) ++metrics.overlapping_block_pairs;
+      }
+    }
+    std::vector<PreSeg> segments;
+    for (Id id : ids) {
+      const auto& c = conns.at(id);
+      if (c.src == c.dst || !model.count(c.src) || !model.count(c.dst)) {
+        continue;
+      }
+      const auto* sp = FindPinPtr(model.at(c.src), c.sp);
+      const auto* dp = FindPinPtr(model.at(c.dst), c.dp);
+      if (!sp || !dp) continue;
+      const Point a = PinPosition(rect(c.src), *sp);
+      const Point b = PinPosition(rect(c.dst), *dp);
+      const double dx = std::abs(a.x - b.x);
+      const double dy = std::abs(a.y - b.y);
+      metrics.total_wire_length += dx + dy;
+      if (dx > 0.5 && dy > 0.5) metrics.estimated_bends += 2;
+      if (count_crossings) segments.push_back({c.src, c.dst, a, b});
+    }
+    metrics.estimated_crossings = CountChordCrossings(segments);
+    return metrics;
+  };
+  result->quality_before = measure(false);
+  result->quality_after = measure(true);
+  RejectIfInsufficientGain(count_crossings, result);
+}
 
 // Entrypoint for L0 pure-signal layered layout. Handles RTL mirroring,
 // hierarchical area recursion, component shelf packing, and quality gating.
@@ -1101,12 +1190,6 @@ LayoutResult ComputeLayeredLayout(
         }
       }
     }
-    struct PreSeg {
-      Id src = 0;
-      Id dst = 0;
-      Point a;
-      Point b;
-    };
     std::vector<PreSeg> pre_segs;
     if (has_before_crossings) {
       pre_segs.reserve(clean_conns.size());
@@ -1141,22 +1224,7 @@ LayoutResult ComputeLayeredLayout(
         pre_segs.push_back({cc.src, cc.dst, a, b});
       }
     }
-    if (has_before_crossings) {
-      for (std::size_t i = 0; i < pre_segs.size(); ++i) {
-        for (std::size_t j = i + 1; j < pre_segs.size(); ++j) {
-          if (pre_segs[i].src == pre_segs[j].src ||
-              pre_segs[i].src == pre_segs[j].dst ||
-              pre_segs[i].dst == pre_segs[j].src ||
-              pre_segs[i].dst == pre_segs[j].dst) {
-            continue;
-          }
-          if (SegmentsProperlyCross2D(pre_segs[i].a, pre_segs[i].b,
-                                      pre_segs[j].a, pre_segs[j].b)) {
-            ++result.quality_before.estimated_crossings;
-          }
-        }
-      }
-    }
+    result.quality_before.estimated_crossings = CountChordCrossings(pre_segs);
   }
 
   // Gather Area ownership + finite-depth nested Area forest (max depth <= 3).

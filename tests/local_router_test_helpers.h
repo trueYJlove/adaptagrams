@@ -337,6 +337,7 @@ void TestLayeredLayoutStrictWeakOrderingAndIdCollision();
 void TestLayeredLayoutSerialFeedbackAndEdgeCases();
 void TestAsyncLayoutBatchContracts();
 void TestLayeredLayoutCorridorHcgAndNsPorts();
+void TestWholeLayoutBudgetAndQualityGate();
 void TestElectricalAutoLayoutPureControlZeroRegression();
 void TestElectricalEquipotentialNetUnionFindAndRailDetection();
 void TestElectricalHvwRsmtStaggeredThreeWayTJunctions();

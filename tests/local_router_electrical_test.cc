@@ -7,6 +7,95 @@
 
 namespace localroute {
 
+void TestWholeLayoutBudgetAndQualityGate() {
+  std::unordered_map<Id, Block> blocks;
+  std::unordered_map<Id, Conn> conns;
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  std::unordered_map<Id, EdgeLayoutHint> edges;
+  LayoutConfig cfg;
+  const auto run = [&] {
+    return ComputeAutoLayout(blocks, conns, hints, cfg, edges);
+  };
+  const auto empty_candidate = [](const LayoutResult& r) {
+    return r.block_rects.empty() && r.block_updated_pins.empty() &&
+           r.block_quarter_turns.empty() && r.block_flipped_states.empty() &&
+           r.area_rects.empty() && r.layered_routes.empty() &&
+           r.fallback_route_conns.empty() && r.route_methods.empty();
+  };
+  for (Id i = 1; i <= 8; ++i) {
+    const double x = i * 60.0;
+    blocks[i] = {i, {x, 0, x + 40, 30},
+                 {{1, 0, 0.5, kLeft}, {2, 1, 0.5, kRight}}};
+    if (i != 1) conns[i - 1] = {i - 1, i - 1, 2, i, 1};
+  }
+  for (Id physical_edges : {Id{0}, Id{4}, Id{7}}) {
+    edges.clear();
+    hints.clear();
+    for (Id i = 1; i <= physical_edges; ++i) {
+      hints[i].is_physical = hints[i + 1].is_physical = true;
+      hints[i].physical_domain = hints[i + 1].physical_domain =
+          LayoutPhysicalDomain::kElectrical;
+      edges[i] = {0, 0, true, LayoutPhysicalDomain::kElectrical, -1};
+    }
+    cfg.enable_quality_gate = false;
+    for (std::size_t budget : {7u, 8u, 9u}) {
+      cfg.max_total_nodes_budget = budget;
+      const auto candidate = run();
+      CHECK(candidate.skipped_due_to_budget == (budget < blocks.size()));
+      if (budget < blocks.size()) {
+        CHECK(empty_candidate(candidate));
+      } else {
+        CHECK(candidate.block_rects.size() == blocks.size());
+        CHECK(!candidate.skipped_by_quality_gate);
+      }
+    }
+    cfg.max_total_nodes_budget = 7;
+    hints[8].locked = true;
+    CHECK(!run().skipped_due_to_budget);
+    hints[8].locked = false;
+
+    cfg.max_total_nodes_budget = 64;
+    cfg.enable_quality_gate = true;
+    const auto skipped = run();
+    CHECK(skipped.skipped_by_quality_gate && empty_candidate(skipped));
+    CHECK(skipped.quality_before.total_wire_length == 140.0);
+    CHECK(skipped.quality_after.total_wire_length > 140.0);
+    const Rect old = blocks.at(2).rect;
+    blocks.at(2).rect = blocks.at(1).rect;
+    const auto separated = run();
+    CHECK(!separated.skipped_by_quality_gate);
+    CHECK(separated.quality_before.overlapping_block_pairs > 0);
+    CHECK(separated.quality_after.overlapping_block_pairs == 0);
+    CHECK(separated.block_rects.size() == blocks.size());
+    blocks.at(2).rect = old;
+  }
+
+  // Two independent control components each require a dummy. Allocating a
+  // fresh budget to each would let nine slots incorrectly accommodate ten.
+  cfg.enable_quality_gate = false;
+  edges.clear();
+  hints.clear();
+  edges[1] = {0, 0, true, LayoutPhysicalDomain::kElectrical, -1};
+  hints[1].is_physical = hints[2].is_physical = true;
+  conns[2] = {2, 3, 2, 5, 1};
+  conns[5] = {5, 6, 2, 8, 1};
+  cfg.max_total_nodes_budget = 10;
+  const auto exact = run();
+  CHECK(!exact.skipped_due_to_budget && exact.dummy_node_count == 2);
+  --cfg.max_total_nodes_budget;
+  const auto denied = run();
+  CHECK(denied.skipped_due_to_budget && empty_candidate(denied));
+
+  // The single-region path also pays for the control Area proxy.
+  hints[3].area_id = hints[4].area_id = hints[5].area_id = 10;
+  cfg.max_total_nodes_budget = 10;
+  CHECK(run().skipped_due_to_budget);
+  ++cfg.max_total_nodes_budget;
+  const auto with_area = run();
+  CHECK(!with_area.skipped_due_to_budget && with_area.area_rects.size() == 1);
+  CHECK(with_area.dummy_node_count == 2);
+}
+
 void TestElectricalAutoLayoutPureControlZeroRegression() {
   std::unordered_map<Id, Block> blocks;
   blocks[1] = {1, {200, 140, 260, 180}, {{1, 1.0, 0.5, kRight}}};

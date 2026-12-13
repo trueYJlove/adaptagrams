@@ -50,7 +50,7 @@
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
 | `include/localroute/layered_layout.h` | [第 08 章](08_layered_auto_arrange.md) | 分层自动排版公开接口：`LayoutConfig`、`BlockLayoutHint`、`EdgeLayoutHint`、`LayoutResult` 与调度声明 |
-| `src/layout_common_internal.h` | [第 08 章](08_layered_auto_arrange.md) | 排版引擎内部共用基础工具（四向旋转归一化 `NormalizeQuarterTurns`、单位方向向量与哈希） |
+| `src/layout_common_internal.h` | [第 08 章](08_layered_auto_arrange.md) | 排版引擎内部共用基础工具（四向旋转归一化 `NormalizeQuarterTurns`、单位方向向量与哈希）及电气/混合域全图质量判定入口 |
 | `src/layered_layout_internal.h` | [第 08 章](08_layered_auto_arrange.md) | V3 分层排版内部共享结构体与四阶段子模块契约声明 |
 | `src/layered_layout.cc` | [第 08 章](08_layered_auto_arrange.md) | 分层排版总编排器：WCC/3 层嵌套 Area 装箱、可选 RTL 水平镜像包络、质心锚定与质量门禁 |
 | `src/layered_layering.cc` | [第 08 章](08_layered_auto_arrange.md) | 延迟感知 FAS 去环、保守反馈单链翻转、Network Simplex / 逆拓扑右推分层、高扇出外围总线识别与共享虚节点 |

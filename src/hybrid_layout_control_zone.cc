@@ -203,7 +203,6 @@ bool LayoutSingleControlComponent(HybridLayoutContext* ctx,
   }
 
   LayoutConfig comp_cfg = ctx->ctrl_cfg;
-  comp_cfg.enable_quality_gate = false;
   comp_cfg.flow_right_to_left = false;
   if (comp_anchor_cnt > 0) {
     ci.has_anchor = true;
@@ -281,7 +280,7 @@ bool LayoutSingleControlComponent(HybridLayoutContext* ctx,
     }
   }
 
-  if (!sub_res.skipped_by_quality_gate && !sub_res.block_rects.empty()) {
+  if (!sub_res.block_rects.empty()) {
     ci.local_rects = std::move(sub_res.block_rects);
     ci.local_routes = std::move(sub_res.layered_routes);
   } else {
@@ -622,22 +621,12 @@ bool LayoutSingleRegionControlZone(HybridLayoutContext* ctx,
   for (const auto& kv : rem.blocks) {
     local_ctrl_rects.emplace(kv.first, kv.second.rect);
   }
-  if (!ctx->ctrl_res.skipped_by_quality_gate) {
-    for (const auto& kv : ctx->ctrl_res.block_rects) {
-      local_ctrl_rects[kv.first] = kv.second;
-    }
-  } else {
-    for (const auto& kv : rem.blocks) {
-      if (!ctx->GetHint(kv.first).locked) {
-        ctx->shifted_ctrl_rects.emplace_back(kv.first, kv.second.rect);
-      }
-    }
+  for (const auto& kv : ctx->ctrl_res.block_rects) {
+    local_ctrl_rects[kv.first] = kv.second;
   }
-  if (!ctx->ctrl_res.skipped_by_quality_gate) {
-    ctx->shifted_ctrl_rects = ctx->ctrl_res.block_rects;
-    ctx->shifted_ctrl_routes = ctx->ctrl_res.layered_routes;
-    ctx->shifted_ctrl_areas = ctx->ctrl_res.area_rects;
-  }
+  ctx->shifted_ctrl_rects = ctx->ctrl_res.block_rects;
+  ctx->shifted_ctrl_routes = ctx->ctrl_res.layered_routes;
+  ctx->shifted_ctrl_areas = ctx->ctrl_res.area_rects;
 
   // Compute cross-domain anchor alignment deltas between phys anchors and
   // their connected remaining control pins using safe .find() lookups.
@@ -936,7 +925,7 @@ void ResolveControlZoneFixedObstacles(
 
 }  // namespace
 
-bool ArrangeControlLowerZone(HybridLayoutContext* ctx) {
+bool ArrangeControlLowerZone(HybridLayoutContext* ctx, std::size_t spare_nodes) {
   RemainingControlSubgraph rem = CollectRemainingControlSubgraph(ctx);
   ctx->corridor_lo_y = ctx->upper_pad_b;
   ctx->corridor_hi_y = ctx->upper_pad_b;
@@ -963,6 +952,10 @@ bool ArrangeControlLowerZone(HybridLayoutContext* ctx) {
     std::vector<CompPlacementInfo> comp_infos;
     comp_infos.reserve(ctrl_comps.size());
     for (const std::vector<Id>& comp : ctrl_comps) {
+      // Each independent component is unlocked and has no Area proxies.
+      // A previous component's virtual vertices consume our shared spare.
+      ctx->ctrl_cfg.max_total_nodes_budget =
+          comp.size() + (spare_nodes - ctx->ctrl_res.dummy_node_count);
       CompPlacementInfo ci;
       if (!LayoutSingleControlComponent(ctx, rem, comp, &ci)) {
         return false;
@@ -971,6 +964,10 @@ bool ArrangeControlLowerZone(HybridLayoutContext* ctx) {
     }
     PackMultiComponentControlRows(ctx, comp_infos);
   } else {
+    ctx->ctrl_cfg.max_total_nodes_budget = spare_nodes;
+    for (const auto& kv : rem.hints) {
+      if (!kv.second.locked) ++ctx->ctrl_cfg.max_total_nodes_budget;
+    }
     if (!LayoutSingleRegionControlZone(ctx, rem)) {
       return false;
     }

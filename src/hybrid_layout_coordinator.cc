@@ -14,6 +14,8 @@
 #include <utility>
 #include <vector>
 
+#include "layout_common_internal.h"
+
 namespace localroute {
 namespace hybrid_detail {
 
@@ -234,9 +236,12 @@ bool ArrangePhysicalUpperZone(HybridLayoutContext* ctx) {
     }
   }
 
+  // Quality is a property of the complete placement including the corridor.
+  auto physical_cfg = ctx->cfg;
+  physical_cfg.enable_quality_gate = false;
   ctx->phys_res = ComputeElectricalLayout(phys_blocks, ctx->phys_conns,
-                                          phys_hints, ctx->cfg, phys_edge_hints,
-                                          {});
+                                          phys_hints, physical_cfg,
+                                          phys_edge_hints, {});
   if (ctx->phys_res.skipped_due_to_budget) {
     return false;
   }
@@ -854,6 +859,21 @@ LayoutResult ComputeHybridLayout(
   HybridLayoutContext ctx{blocks, conns, hints, cfg, edge_hints,
                           area_parent_map, BuildHybridLayoutParams(cfg)};
 
+  // Reserve all real nodes once, including later docked excitations. Only
+  // the remaining slots may be spent on Area proxies and virtual nodes.
+  std::size_t spare_nodes = cfg.max_total_nodes_budget;
+  for (const auto& kv : blocks) {
+    if (ctx.GetHint(kv.first).locked) continue;
+    if (spare_nodes == 0) {
+      result.skipped_due_to_budget = true;
+      result.elapsed_ms = std::chrono::duration<double, std::milli>(
+                              std::chrono::steady_clock::now() - t_start)
+                              .count();
+      return result;
+    }
+    --spare_nodes;
+  }
+
   // 1. Partition blocks into physical subgraph G_phys and control subgraph G_ctrl.
   PartitionHybridSubgraphs(&ctx);
   if (ctx.ctrl_block_set.empty()) {
@@ -888,7 +908,8 @@ LayoutResult ComputeHybridLayout(
   ResolveClosedLoopRtlAndUpperBounds(&ctx);
 
   // 4. Lower zone: arrange remaining control subgraph G_ctrl via V3 engine.
-  if (!hybrid_detail::ArrangeControlLowerZone(&ctx)) {
+  ctx.ctrl_cfg.enable_quality_gate = false;
+  if (!hybrid_detail::ArrangeControlLowerZone(&ctx, spare_nodes)) {
     result.skipped_due_to_budget = true;
     result.elapsed_ms = std::chrono::duration<double, std::milli>(
                             std::chrono::steady_clock::now() - t_start)
@@ -898,6 +919,11 @@ LayoutResult ComputeHybridLayout(
 
   // 5. Re-verify upper + lower routes, route cross-domain corridor, and merge.
   hybrid_detail::RouteHybridCorridorAndFinalize(&ctx, &result);
+  if (cfg.enable_quality_gate) {
+    layout_detail::GatePhysicalPlacement(blocks, conns, hints,
+                                         ctx.working_blocks, ctx.final_rects,
+                                         &result);
+  }
   result.elapsed_ms = std::chrono::duration<double, std::milli>(
                           std::chrono::steady_clock::now() - t_start)
                           .count();

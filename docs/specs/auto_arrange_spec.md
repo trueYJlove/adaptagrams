@@ -12,7 +12,7 @@
 | :--- | :--- | :--- |
 | **全图一键自动排版** | 工具栏“自动排版”或 `Ctrl+Shift+A`，当前选中模块 `< 2` | 对当前页全部未锁定模块执行全图排版（支持 10,000+ 模块规模；已解除 `> 2000` 拒绝截断） |
 | **局部子图自动排版** | 框选/多选 `>= 2` 个模块后触发 | 仅对选中模块及其内部连接执行排版；未选中外部块与外部 `Area` 设为严格不可动固定障碍物（遵循 [ADR-0003](../adr/0003-minimal-perturbation-drag-over-preserve-alignment.md)），采用两级消重叠求解 |
-| **预算熔断保护** | 可移动模块（不含锁定障碍）、各层 Area 代理与跨层虚节点的合计数超过 `LayoutConfig::max_total_nodes_budget`（默认 `60000`） | 置 `LayoutResult::skipped_due_to_budget = true` 并通过状态栏提示用户改用局部框选，不修改画布状态 |
+| **预算熔断保护（信号、电气、混合域）** | 可移动模块（不含锁定障碍）、各层 Area 代理与跨层虚节点的合计数超过 `LayoutConfig::max_total_nodes_budget`（默认 `60000`） | 置 `LayoutResult::skipped_due_to_budget = true` 并通过状态栏提示用户改用局部框选，不修改画布状态 |
 | **大图可读性引导** | 全图排版模块数 `>= 1500` 落盘后 | 状态栏温和建议将高内聚模块归入 `Area` 或子系统以提升可读性 |
 
 ---
@@ -67,7 +67,7 @@
    - L0 由深至浅（自底向上）递归完成内层 `Area` 装箱与超节点抽象，顶层定位后再自顶向下回传世界坐标并重算各层紧凑包围盒。
 3. **可选文本适配与质量回归门禁**：
    - `resize_to_fit_content`（默认 `false`）启用时按 `min_content_width` 放宽显值块宽（不低于 `5×5` 下限）；
-   - `enable_quality_gate`（默认 `false`）启用时对比排版前后重叠块对数、近似交叉数、预估拐点数与曼哈顿总线长：若原图零重叠且综合改善 $< 5\%$，设置 `skipped_by_quality_gate = true`、跳过修改并在状态栏提示用户。
+   - `enable_quality_gate`（默认 `false`）启用时对比排版前后重叠块对数、近似交叉数、预估拐点数与曼哈顿总线长：若原图零重叠且综合改善 $< 5\%$，设置 `skipped_by_quality_gate = true`、跳过修改并在状态栏提示用户。任何模式开启门禁后，重叠对数增加也会拒绝候选。电气和混合域使用[全图端点估算](electrical_hybrid_layout_spec.md)，不按分区分别否决。
 
 ---
 

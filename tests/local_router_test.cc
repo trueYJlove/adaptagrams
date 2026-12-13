@@ -143,6 +143,8 @@ int main(int argc, char** argv) {
       {"AsyncLayoutBatchContracts", localroute::TestAsyncLayoutBatchContracts},
       {"LayeredLayoutCorridorHcgAndNsPorts",
        localroute::TestLayeredLayoutCorridorHcgAndNsPorts},
+      {"WholeLayoutBudgetAndQualityGate",
+       localroute::TestWholeLayoutBudgetAndQualityGate},
       {"ElectricalAutoLayoutPureControlZeroRegression",
        localroute::TestElectricalAutoLayoutPureControlZeroRegression},
       {"ElectricalEquipotentialNetUnionFindAndRailDetection",
