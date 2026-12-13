@@ -70,7 +70,6 @@ struct SubNode {
   bool is_supernode = false;
   bool has_orig_pos = false;
   double orig_center_y = 0.0;
-  double min_content_width = 0.0;
   double label_top_pad = 0.0;
   double label_bottom_pad = 0.0;
   double label_left_pad = 0.0;
@@ -91,7 +90,6 @@ struct SubEdge {
   unsigned dst_dirs = 0;
   std::uint64_t net_key = 0;
   double label_width = 0.0;
-  double label_height = 0.0;
 };
 
 struct LocalEdge {
@@ -119,10 +117,8 @@ struct LayeredNode {
   std::size_t local_node_idx = 0;  // valid if !is_dummy
   Id tie_id = 0;
   bool is_feedback = false;
-  bool is_feedback_chain = false;
   bool has_orig_pos = false;
   double orig_center_y = 0.0;
-  std::uint64_t dummy_net_key = 0;
   std::size_t layer = 0;
   std::size_t order = 0;
   double width = 0.0;
@@ -153,21 +149,14 @@ struct SegEdge {
 };
 
 struct LayerDummySlot {
-  std::size_t dummy_id = 0;
   std::size_t layer = 0;
-  std::uint64_t net_key = 0;
   double y_rel = 0.0;  // Dummy center Y relative to subgraph (before dx/dy).
   double height = 18.0;
 };
 
 struct GlobalBusRouteInfo {
   std::uint64_t net_key = 0;
-  Id src_block = 0;
-  Id src_pin = 0;
-  std::size_t src_layer = 0;
   double bus_y_rel = 0.0;  // Horizontal bus track Y relative to subgraph.
-  bool route_top = true;
-  std::vector<Id> edge_ids;
 };
 
 struct RoutedEdgePlan {
@@ -192,8 +181,8 @@ struct ComponentRoutePlan {
   std::vector<LayerDummySlot> dummies;
   std::vector<GlobalBusRouteInfo> global_buses;
   std::vector<RoutedEdgePlan> edges;
-  // Final world transform from SubLayoutOutput coordinates to world space.
-  double offset_x = 0.0;
+  // Convert relative dummy and bus heights to world Y. Column X comes from
+  // the final block and area bounds.
   double offset_y = 0.0;
 };
 
@@ -229,8 +218,7 @@ ComponentLayeringResult RunComponentLayering(
     const std::vector<SubNode>& nodes, const std::vector<SubEdge>& edges,
     const std::vector<std::size_t>& comp_node_indices,
     const std::vector<std::size_t>& comp_edge_indices, const LayoutConfig& cfg,
-    std::size_t used_budget_nodes, std::size_t budget_limit,
-    bool emit_route_plans);
+    std::size_t used_budget_nodes, std::size_t budget_limit);
 
 // Runs North/South port proxy preprocessing, hyperedge-span crossing reduction
 // with orig_center_y tie-breaking, and 2020 errata size- & port-aware

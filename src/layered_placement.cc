@@ -89,7 +89,7 @@ std::vector<double> RunBrandesKopfPass(
     const std::vector<std::vector<std::size_t>>& in_segs,
     const std::vector<std::vector<std::size_t>>& out_segs,
     const std::vector<bool>& type1_conflict, double row_gap,
-    bool align_from_left, bool dir_down, bool prefer_top_bias) {
+    bool align_from_left, bool dir_down) {
   const std::size_t n = lnodes.size();
   const std::size_t num_layers = layers.size();
   std::vector<double> occ_t_out(n, 0.0);
@@ -175,11 +175,8 @@ std::vector<double> RunBrandesKopfPass(
         const std::size_t d = cands.size();
         const std::size_t m0 = (d - 1) / 2;
         const std::size_t m1 = d / 2;
-        std::size_t pick[2] = {m0, m1};
-        std::size_t pick_cnt = (m0 == m1) ? 1 : 2;
-        if (prefer_top_bias && pick_cnt == 2 && !dir_down) {
-          std::swap(pick[0], pick[1]);
-        }
+        const std::size_t pick[2] = {m0, m1};
+        const std::size_t pick_cnt = (m0 == m1) ? 1 : 2;
         for (std::size_t pi = 0; pi < pick_cnt; ++pi) {
           if (align[v] != v) {
             break;
@@ -632,13 +629,9 @@ void RunComponentOrderingAndPlacement(
     }
     std::sort(raw.begin(), raw.end());
 
-    struct CrossItem {
-      std::size_t l_ord = 0;
-      double l_pin = 0.5;
-      std::size_t r_ord = 0;
-      double r_pin = 0.5;
-    };
-    std::vector<CrossItem> items;
+    // Keep the median right port of each group in left-to-right order.
+    using RightPort = std::pair<std::size_t, double>;
+    std::vector<RightPort> items;
     items.reserve(raw.size());
 
     std::size_t idx = 0;
@@ -652,8 +645,7 @@ void RunComponentOrderingAndPlacement(
         ++end;
       }
       const std::size_t mid = idx + (end - idx) / 2;
-      items.push_back(
-          {l_ord, l_port, std::get<3>(raw[mid]), std::get<4>(raw[mid])});
+      items.emplace_back(std::get<3>(raw[mid]), std::get<4>(raw[mid]));
       idx = end;
     }
 
@@ -661,11 +653,7 @@ void RunComponentOrderingAndPlacement(
       return 0;
     }
 
-    std::vector<std::pair<std::size_t, double>> right_keys;
-    right_keys.reserve(items.size());
-    for (const auto& it : items) {
-      right_keys.emplace_back(it.r_ord, it.r_pin);
-    }
+    auto right_keys = items;
     std::sort(right_keys.begin(), right_keys.end());
     right_keys.erase(std::unique(right_keys.begin(), right_keys.end()),
                      right_keys.end());
@@ -673,8 +661,7 @@ void RunComponentOrderingAndPlacement(
     FenwickTree bit(right_keys.size());
     std::size_t total_inserted = 0;
     std::size_t crossings = 0;
-    for (const auto& it : items) {
-      const auto rk = std::make_pair(it.r_ord, it.r_pin);
+    for (const auto& rk : items) {
       const std::size_t rank =
           static_cast<std::size_t>(
               std::lower_bound(right_keys.begin(), right_keys.end(), rk) -
@@ -906,13 +893,13 @@ void RunComponentOrderingAndPlacement(
 
     const std::array<std::vector<double>, 4> passes = {{
         RunBrandesKopfPass(lnodes, layers, seg_edges, in_segs, out_segs,
-                           type1_conflict, row_gap, true, true, true),
+                           type1_conflict, row_gap, true, true),
         RunBrandesKopfPass(lnodes, layers, seg_edges, in_segs, out_segs,
-                           type1_conflict, row_gap, false, true, true),
+                           type1_conflict, row_gap, false, true),
         RunBrandesKopfPass(lnodes, layers, seg_edges, in_segs, out_segs,
-                           type1_conflict, row_gap, true, false, false),
+                           type1_conflict, row_gap, true, false),
         RunBrandesKopfPass(lnodes, layers, seg_edges, in_segs, out_segs,
-                           type1_conflict, row_gap, false, false, false),
+                           type1_conflict, row_gap, false, false),
     }};
 
     double min_t[4] = {};

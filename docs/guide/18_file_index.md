@@ -53,7 +53,7 @@
 | `src/layout_common_internal.h` | [第 08 章](08_layered_auto_arrange.md) | 排版引擎内部共用基础工具（四向旋转归一化 `NormalizeQuarterTurns`、单位方向向量与哈希） |
 | `src/layered_layout_internal.h` | [第 08 章](08_layered_auto_arrange.md) | V3 分层排版内部共享结构体与四阶段子模块契约声明 |
 | `src/layered_layout.cc` | [第 08 章](08_layered_auto_arrange.md) | 分层排版总编排器：WCC/3 层嵌套 Area 装箱、可选 RTL 水平镜像包络、质心锚定与质量门禁 |
-| `src/layered_layering.cc` | [第 08 章](08_layered_auto_arrange.md) | 延迟感知 FAS 去环、保守反馈单链翻转、Network Simplex / 逆拓扑右推分层与共享虚节点 |
+| `src/layered_layering.cc` | [第 08 章](08_layered_auto_arrange.md) | 延迟感知 FAS 去环、保守反馈单链翻转、Network Simplex / 逆拓扑右推分层、高扇出外围总线识别与共享虚节点 |
 | `src/layered_placement.cc` | [第 08 章](08_layered_auto_arrange.md) | 北南端口代理、Fenwick 超边去交叉、迭代版 Brandes-Kopf 对齐与两级固定障碍消重叠 |
 | `src/layered_channel_router.cc` | [第 08 章](08_layered_auto_arrange.md) | 方向感知 HCG + Kahn 走廊超边分轨器、穿层直通轨与高扇出外围总线布线 |
 

@@ -1562,7 +1562,6 @@ void PlaceSparsePivotStressTrackB(
     double t = 0.0;
     double w = 0.0;
     double h = 0.0;
-    int rail_band = 0;
   };
   std::vector<CompBox> cboxes(components.size());
   std::vector<std::size_t> top_rail_comps;
@@ -1599,7 +1598,7 @@ void PlaceSparsePivotStressTrackB(
         }
       }
     }
-    cboxes[ci] = {ci, cl, ct, cw, ch, band};
+    cboxes[ci] = {ci, cl, ct, cw, ch};
     if (band < 0) {
       top_rail_comps.push_back(ci);
     } else if (band > 0) {
@@ -1608,10 +1607,6 @@ void PlaceSparsePivotStressTrackB(
       main_comps.push_back(ci);
       total_area += (cw + cfg.component_gap) * (ch + cfg.component_gap);
     }
-  }
-  if (main_comps.empty() &&
-      (!top_rail_comps.empty() || !bot_rail_comps.empty())) {
-    total_area = std::max(1.0, total_area);
   }
 
   const double comp_gap = std::max(cfg.component_gap, 48.0);

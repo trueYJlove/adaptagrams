@@ -52,7 +52,6 @@ SubNode MakeBlockSubNode(Id bid, double width, double height,
   sn.is_supernode = false;
   sn.has_orig_pos = h.has_orig_pos;
   sn.orig_center_y = h.orig_center_y;
-  sn.min_content_width = h.min_content_width;
   sn.label_top_pad = h.label_top_pad;
   sn.label_bottom_pad = h.label_bottom_pad;
   sn.label_left_pad = h.label_left_pad;
@@ -155,7 +154,7 @@ std::size_t SweepMaxConcurrentTracks(
 SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
                                const std::vector<SubEdge>& edges,
                                const LayoutConfig& cfg,
-                               std::size_t budget_limit, bool emit_route_plans,
+                               std::size_t budget_limit,
                                bool refine_short_jogs) {
   SubLayoutOutput out;
   const std::size_t n = nodes.size();
@@ -285,7 +284,6 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
     std::vector<std::pair<std::size_t, Rect>> local_rects;
     double width = 0.0;
     double height = 0.0;
-    bool has_plan = false;
     ComponentRoutePlan plan;
   };
   std::vector<BuiltComponent> built_comps;
@@ -297,9 +295,9 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
         cn > 2000 ? std::min(4, std::max(1, cfg.max_crossing_sweeps))
                   : std::max(1, cfg.max_crossing_sweeps);
 
-    ComponentLayeringResult layered = RunComponentLayering(
-        nodes, edges, comp.node_indices, comp.edge_indices, cfg,
-        used_budget_nodes, budget_limit, emit_route_plans);
+    ComponentLayeringResult layered =
+        RunComponentLayering(nodes, edges, comp.node_indices, comp.edge_indices,
+                             cfg, used_budget_nodes, budget_limit);
     if (layered.skipped_due_to_budget) {
       out.skipped_due_to_budget = true;
       return out;
@@ -437,8 +435,7 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
       for (std::size_t gi = 0; gi < layered.global_bus_order.size(); ++gi) {
         GlobalBusRouteInfo info;
         info.net_key = layered.global_bus_order[gi];
-        info.route_top = (gi % 2 == 0);
-        if (info.route_top) {
+        if (gi % 2 == 0) {
           info.bus_y_rel = top_bus_cursor;
           comp_t = std::min(comp_t, info.bus_y_rel - bus_step);
           top_bus_cursor -= bus_step;
@@ -466,8 +463,8 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
                                   Rect{l, t, l + ln.width, t + ln.height});
     }
 
-    if (emit_route_plans) {
-      bc.has_plan = true;
+    // Capture the route plan before packing the connected components.
+    {
       ComponentRoutePlan& cplan = bc.plan;
       cplan.layer_real_blocks.resize(num_layers);
       cplan.layer_supernode_areas.resize(num_layers);
@@ -493,21 +490,17 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
             continue;
           }
           LayerDummySlot slot;
-          slot.dummy_id = cplan.dummies.size();
           slot.layer = ln.layer;
-          slot.net_key = ln.dummy_net_key;
           slot.y_rel = ln.occ_t + ln.occ_h * 0.5 + norm_dy;
           slot.height = ln.occ_h;
-          dummy_slot_by_lnode.emplace(lid, slot.dummy_id);
+          dummy_slot_by_lnode.emplace(lid, cplan.dummies.size());
           cplan.dummies.push_back(slot);
         }
       }
 
-      std::unordered_map<std::uint64_t, GlobalBusRouteInfo*> gbus_by_net;
       cplan.global_buses = std::move(gbus_infos);
       for (GlobalBusRouteInfo& gb : cplan.global_buses) {
         gb.bus_y_rel += norm_dy;
-        gbus_by_net.emplace(gb.net_key, &gb);
       }
 
       cplan.edges.reserve(layered.cedges.size());
@@ -553,14 +546,10 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
         ep.net_key = e.net_key;
         ep.src_layer = layered.layer[e.u];
         ep.dst_layer = layered.layer[e.v];
-        const auto git = gbus_by_net.find(e.net_key);
-        if (git != gbus_by_net.end() && ep.dst_layer > ep.src_layer &&
-            (e.u_dirs & kRight) != 0 && (e.v_dirs & kLeft) != 0) {
+        if (layered.global_bus_set_map.count(e.net_key) &&
+            ep.dst_layer > ep.src_layer && (e.u_dirs & kRight) != 0 &&
+            (e.v_dirs & kLeft) != 0) {
           ep.is_global_bus = true;
-          git->second->src_block = ep.src_block;
-          git->second->src_pin = ep.src_pin;
-          git->second->src_layer = ep.src_layer;
-          git->second->edge_ids.push_back(ep.conn_id);
         } else {
           for (std::size_t dlid : layered.edge_dummy_lnodes[ei]) {
             const auto dit = dummy_slot_by_lnode.find(dlid);
@@ -614,15 +603,13 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
         out.node_rects[lr.first] = {lr.second.l + dx, lr.second.t + dy,
                                     lr.second.r + dx, lr.second.b + dy};
       }
-      if (bc.has_plan) {
-        for (LayerDummySlot& slot : bc.plan.dummies) {
-          slot.y_rel += dy;
-        }
-        for (GlobalBusRouteInfo& gb : bc.plan.global_buses) {
-          gb.bus_y_rel += dy;
-        }
-        out.comp_plans.push_back(std::move(bc.plan));
+      for (LayerDummySlot& slot : bc.plan.dummies) {
+        slot.y_rel += dy;
       }
+      for (GlobalBusRouteInfo& gb : bc.plan.global_buses) {
+        gb.bus_y_rel += dy;
+      }
+      out.comp_plans.push_back(std::move(bc.plan));
       accumulate_bbox(dx, dy, dx + bc.width, dy + bc.height);
       if (use_2d_pack) {
         row_x = dx + bc.width + comp_gap;
@@ -688,8 +675,7 @@ class LayoutPass {
   SubLayoutOutput Run(const std::vector<SubNode>& nodes,
                       const std::vector<SubEdge>& edges) {
     SubLayoutOutput out =
-        LayoutSubgraph(nodes, edges, cfg_, remaining_,
-                       /*emit_route_plans=*/true, refine_short_jogs_);
+        LayoutSubgraph(nodes, edges, cfg_, remaining_, refine_short_jogs_);
     if (!out.skipped_due_to_budget) {
       remaining_ -= nodes.size() + out.dummy_node_count;
     }
@@ -1073,7 +1059,6 @@ LayoutResult ComputeLayeredLayout(
     unsigned dst_dirs = 0;
     std::uint64_t net_key = 0;
     double label_width = 0.0;
-    double label_height = 0.0;
   };
   std::vector<CleanConn> clean_conns;
   clean_conns.reserve(conn_ids.size());
@@ -1101,7 +1086,7 @@ LayoutResult ComputeLayeredLayout(
     const EdgeLayoutHint eh = get_edge_hint(cid);
     clean_conns.push_back({cid, c.src, c.dst, c.sp, c.dp, sx, dx_pin, sy,
                            dy_pin, sdirs, ddirs, MakeNetKey(c.src, c.sp),
-                           eh.label_width, eh.label_height});
+                           eh.label_width});
   }
 
   // Build baseline quality metrics before arranging.
@@ -1302,7 +1287,6 @@ LayoutResult ComputeLayeredLayout(
 
   if (cfg.respect_areas && !area_ids.empty()) {
     struct InnerAreaLayout {
-      Id area_id = 0;
       std::vector<Id> direct_block_ids;
       std::vector<Rect> direct_block_rel_rects;
       std::vector<Id> child_area_ids;
@@ -1313,7 +1297,6 @@ LayoutResult ComputeLayeredLayout(
       // Relative rect of every leaf descendant block inside this Area's (0,0)
       // box.
       std::unordered_map<Id, Rect> leaf_rel_rects;
-      double inner_offset_x = 0.0;
       double inner_offset_y = 0.0;
       std::vector<ComponentRoutePlan> comp_plans;
     };
@@ -1326,7 +1309,6 @@ LayoutResult ComputeLayeredLayout(
           continue;
         }
         InnerAreaLayout inner;
-        inner.area_id = aid;
         if (const auto dmit = area_direct_members.find(aid);
             dmit != area_direct_members.end()) {
           inner.direct_block_ids = dmit->second;
@@ -1417,8 +1399,7 @@ LayoutResult ComputeLayeredLayout(
           }
           sedges.push_back({cc.id, sit->second, dit->second, cc.sp, cc.dp,
                             cc.src_pin_x, cc.dst_pin_x, sy, dy, cc.src_dirs,
-                            cc.dst_dirs, cc.net_key, cc.label_width,
-                            cc.label_height});
+                            cc.dst_dirs, cc.net_key, cc.label_width});
         }
 
         SubLayoutOutput sub_out = pass.Run(snodes, sedges);
@@ -1429,7 +1410,6 @@ LayoutResult ComputeLayeredLayout(
 
         const double origin_x = area_pad - sub_out.bbox_l;
         const double origin_y = area_pad + kAreaTitleHeight - sub_out.bbox_t;
-        inner.inner_offset_x = origin_x;
         inner.inner_offset_y = origin_y;
 
         const std::size_t ndir = inner.direct_block_ids.size();
@@ -1537,7 +1517,7 @@ LayoutResult ComputeLayeredLayout(
       }
       top_edges.push_back({cc.id, u, v, cc.sp, cc.dp, cc.src_pin_x,
                            cc.dst_pin_x, sy, dy, cc.src_dirs, cc.dst_dirs,
-                           cc.net_key, cc.label_width, cc.label_height});
+                           cc.net_key, cc.label_width});
     }
 
     SubLayoutOutput top_out = pass.Run(top_nodes, top_edges);
@@ -1561,7 +1541,6 @@ LayoutResult ComputeLayeredLayout(
                  world_origin.x + rr.r, world_origin.y + rr.b});
       }
       for (ComponentRoutePlan& cplan : inner.comp_plans) {
-        cplan.offset_x = world_origin.x + inner.inner_offset_x;
         cplan.offset_y = world_origin.y + inner.inner_offset_y;
         all_route_plans.push_back(std::move(cplan));
       }
@@ -1605,7 +1584,7 @@ LayoutResult ComputeLayeredLayout(
       sedges.push_back({cc.id, id_to_idx.at(cc.src), id_to_idx.at(cc.dst),
                         cc.sp, cc.dp, cc.src_pin_x, cc.dst_pin_x, cc.src_pin_y,
                         cc.dst_pin_y, cc.src_dirs, cc.dst_dirs, cc.net_key,
-                        cc.label_width, cc.label_height});
+                        cc.label_width});
     }
     SubLayoutOutput sub_out = pass.Run(snodes, sedges);
     if (sub_out.skipped_due_to_budget) {
@@ -1707,7 +1686,6 @@ LayoutResult ComputeLayeredLayout(
       new_bbox.b = std::max(new_bbox.b, kv.second.b);
     }
   }
-  double total_shift_x = 0.0;
   double total_shift_y = 0.0;
   if (has_orig_bbox && has_new_bbox) {
     const double orig_cx = (orig_bbox.l + orig_bbox.r) * 0.5;
@@ -1716,7 +1694,6 @@ LayoutResult ComputeLayeredLayout(
     const double new_cy = (new_bbox.t + new_bbox.b) * 0.5;
     const double shift_x = SnapVal(orig_cx - new_cx, cfg.grid_snap);
     const double shift_y = SnapVal(orig_cy - new_cy, cfg.grid_snap);
-    total_shift_x += shift_x;
     total_shift_y += shift_y;
     for (auto& kv : placed_blocks) {
       kv.second.l += shift_x;
@@ -1741,7 +1718,6 @@ LayoutResult ComputeLayeredLayout(
     if (tier1_ok) {
       const double lock_dx = placed_blocks.front().second.l - prev_first.l;
       const double lock_dy = placed_blocks.front().second.t - prev_first.t;
-      total_shift_x += lock_dx;
       total_shift_y += lock_dy;
       for (auto& kv : placed_areas) {
         kv.second.l += lock_dx;
@@ -1759,7 +1735,6 @@ LayoutResult ComputeLayeredLayout(
   }
 
   for (ComponentRoutePlan& cplan : all_route_plans) {
-    cplan.offset_x += total_shift_x;
     cplan.offset_y += total_shift_y;
   }
 

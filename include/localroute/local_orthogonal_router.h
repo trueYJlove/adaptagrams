@@ -93,7 +93,6 @@ class LocalOrthogonalRouter {
  private:
   Route SolveOne(
       const Conn& conn, bool settled, bool force_auto_route = false,
-      bool allow_congestion = false,
       const std::vector<OccupiedSegment>* hard_avoid = nullptr) const;
   void CheckLayoutUpdates(
       const std::vector<std::pair<Id, Rect>>& moves,

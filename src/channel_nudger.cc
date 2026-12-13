@@ -100,8 +100,6 @@ struct TrackAnchor {
   double next_prim = 0.0;
   double k_at_seg = 0.0;
   double k_at_next = 0.0;
-  bool prev_is_pin = false;
-  bool next_is_pin = false;
 };
 
 double PrimaryCoord(Point p, Axis axis) {
@@ -794,31 +792,26 @@ bool ComputeTightAwareFreeBounds(const Config& cfg,
                                  Axis axis, const TrackGroup& group,
                                  double search_span, bool allow_tight,
                                  double* free_min_out, double* free_max_out,
-                                 bool* bounded_both_out, bool* used_tight_out,
-                                 double min_span = 0.5) {
+                                 bool* used_tight_out, double min_span = 0.5) {
   double fmin = 0.0;
   double fmax = 0.0;
-  bool bboth = false;
   ComputeGroupFreeBounds(cfg, index, blocks, axis, group, search_span, &fmin,
-                         &fmax, &bboth);
+                         &fmax);
   bool used_tight = false;
   if (fmax - fmin <= min_span && allow_tight &&
       cfg.tight_clearance < cfg.buffer) {
     double tmin = 0.0;
     double tmax = 0.0;
-    bool tbboth = false;
     ComputeGroupFreeBounds(cfg, index, blocks, axis, group, search_span, &tmin,
-                           &tmax, &tbboth, cfg.tight_clearance);
+                           &tmax, nullptr, cfg.tight_clearance);
     if (tmax > tmin + 0.5 && tmax - tmin > fmax - fmin + 1e-6) {
       fmin = tmin;
       fmax = tmax;
-      bboth = tbboth;
       used_tight = true;
     }
   }
   *free_min_out = fmin;
   *free_max_out = fmax;
-  if (bounded_both_out) *bounded_both_out = bboth;
   if (used_tight_out) *used_tight_out = used_tight;
   return fmax > fmin + 0.5;
 }
@@ -1029,9 +1022,8 @@ void PlanClusterTrackEdits(
         if (cfg.tight_clearance < cfg.buffer) {
           double tmin = 0.0;
           double tmax = 0.0;
-          bool tbounded_both = false;
           ComputeGroupFreeBounds(cfg, index, blocks, axis, union_mut,
-                                 search_span, &tmin, &tmax, &tbounded_both,
+                                 search_span, &tmin, &tmax, nullptr,
                                  cfg.tight_clearance);
           const double tavail = tmax - tmin;
           if (tmax > tmin + 0.5 &&
@@ -1136,8 +1128,7 @@ void PlanClusterTrackEdits(
             static_cast<double>(close_count - 1) * cfg.min_track_gap - 1e-6);
         const bool sub_has_space = ComputeTightAwareFreeBounds(
             cfg, index, blocks, axis, union_sub, search_span,
-            /*allow_tight=*/true, &sub_min, &sub_max, nullptr, nullptr,
-            sub_min_span);
+            /*allow_tight=*/true, &sub_min, &sub_max, nullptr, sub_min_span);
         const bool sub_fits =
             sub_has_space && ((sub_max - sub_min) >= sub_min_span);
         if (!sub_fits) {
@@ -1209,10 +1200,10 @@ void PlanClusterTrackEdits(
         const bool can_report_unseparable =
             unseparable_out != nullptr &&
             unseparable_out->size() < max_unseparable;
-        if (ComputeTightAwareFreeBounds(
-                cfg, index, blocks, axis, g, search_span,
-                /*allow_tight=*/!can_report_unseparable, &free_min, &free_max,
-                nullptr, &seq_tight)) {
+        if (ComputeTightAwareFreeBounds(cfg, index, blocks, axis, g,
+                                        search_span,
+                                        /*allow_tight=*/!can_report_unseparable,
+                                        &free_min, &free_max, &seq_tight)) {
           chosen = PickNearestFreeTrack(cfg, g, free_min, free_max, occupied,
                                         /*allow_edge_fallback=*/dist_conflict);
         }

@@ -759,8 +759,6 @@ void RouteThreePhaseBundles(
       Id cid = 0;
       std::size_t net_idx = AcceptedOrthoWireIndex::kExternalNetIdx;
       int phase = 0;
-      Id src_blk = 0;
-      Id dst_blk = 0;
       bool reversed = false;
       Point pa{};
       Point pb{};
@@ -810,8 +808,6 @@ void RouteThreePhaseBundles(
         item.cid = cid;
         item.net_idx = ni;
         item.phase = ehit->second.phase_index;
-        item.src_blk = u_id;
-        item.dst_blk = v_id;
         item.reversed = rev;
         item.pa = rev ? b : a;
         item.pb = rev ? a : b;

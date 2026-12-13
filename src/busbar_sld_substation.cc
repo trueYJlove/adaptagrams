@@ -82,7 +82,6 @@ void OrderRadialsAlongMainRail(
   struct FlankItem {
     SubstationBusRadial rad;
     double dx = 0.0;
-    double dy = 0.0;
     bool opposite_side = false;
   };
   std::vector<FlankItem> left_flank;
@@ -100,7 +99,7 @@ void OrderRadialsAlongMainRail(
       }
     }
     const bool opp = (is_top && sum_dy > 1.0) || (!is_top && sum_dy < -1.0);
-    FlankItem fi{std::move(r), sum_dx, sum_dy, opp};
+    FlankItem fi{std::move(r), sum_dx, opp};
     if (sum_dx < -1.0) {
       left_flank.push_back(std::move(fi));
     } else if (sum_dx > 1.0) {
@@ -680,8 +679,6 @@ bool TryLayoutSubstationBayMode2(
   struct MeasuredSubTree {
     double depth = 0.0;
     double cross_span = 0.0;
-    double ox = 1.0;
-    double oy = 0.0;
   };
   RadialSubtreeOptions sub_opts;
   sub_opts.stub_gap = stub_gap;
@@ -697,7 +694,7 @@ bool TryLayoutSubstationBayMode2(
         root_anchor, members, ox, oy, place_only, ax, ay, sub_opts, busbar_set,
         orig_blocks, hints, adj, cfg, &bus_vertical, final_rects,
         working_blocks, chosen_qts);
-    return {m.depth, m.width_along_parent, m.ox, m.oy};
+    return {m.depth, m.width_along_parent};
   };
 
   const std::size_t B = sub_cluster.bays.size();
