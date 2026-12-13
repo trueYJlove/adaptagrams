@@ -79,7 +79,6 @@ void CanvasWidget::BeginInlineEdit(EditPayload::TextTarget target,
   inline_edit_target_ = target;
   inline_edit_object_id_ = object_id;
   inline_edit_original_text_ = current_text;
-  inline_edit_multiline_ = multiline;
   if (multiline) {
     inline_text_edit_ = new QPlainTextEdit(this);
     inline_text_edit_->setPlainText(FromUtf8(current_text));
@@ -360,7 +359,6 @@ bool CanvasWidget::eventFilter(QObject* watched, QEvent* event) {
 void CanvasWidget::ReleaseInlineEditors() {
   inline_edit_target_ = EditPayload::TextTarget::kNone;
   inline_edit_object_id_ = 0;
-  inline_edit_multiline_ = false;
   if (inline_line_edit_) {
     inline_line_edit_->removeEventFilter(this);
     inline_line_edit_->hide();

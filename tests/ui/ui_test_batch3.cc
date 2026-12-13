@@ -303,7 +303,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         QApplication::processEvents();
 
         // Check crisp non-gradient solid halo at 100%, 400%, and 1000% integer zooms
-        for (const std::pair<double, int> z_side :
+        for (const auto& z_side :
              {std::make_pair(1.0, 2), std::make_pair(4.0, 3),
               std::make_pair(10.0, 3)}) {
           CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z_side.first);

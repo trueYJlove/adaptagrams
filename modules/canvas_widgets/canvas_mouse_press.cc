@@ -621,7 +621,6 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
         selected_dangling_ids_.insert(hit_dangling_ep);
         drag_dangling_id_ = hit_dangling_ep;
         drag_dangling_press_screen_ = event->pos();
-        drag_dangling_initial_points_ = d.points;
         wire_src_ = anchor;
         drag_start_world_ =
             QPointF(anchor.world_pos.x, anchor.world_pos.y);

@@ -381,10 +381,6 @@ void TestBusbarSldAcyclicTreeNetwork() {
     const Rect& r = rect_by_id.at(id);
     return 0.5 * (r.t + r.b);
   };
-  auto cx = [&](Id id) {
-    const Rect& r = rect_by_id.at(id);
-    return 0.5 * (r.l + r.r);
-  };
   CHECK(std::abs(cy(1) - cy(2)) < 1e-3);
   CHECK(std::abs(cy(2) - cy(3)) < 1e-3);
   CHECK(cy(4) > cy(2) + 40.0);
@@ -432,7 +428,6 @@ void TestBusbarSldAcyclicTreeNetwork() {
   CHECK((sr.at(1).b - sr.at(1).t) > (sr.at(1).r - sr.at(1).l) + 10.0);
   CHECK(0.5 * (sr.at(2).l + sr.at(2).r) < 0.5 * (sr.at(1).l + sr.at(1).r));
   CHECK(0.5 * (sr.at(3).l + sr.at(3).r) > 0.5 * (sr.at(1).l + sr.at(1).r));
-  (void)cx;
 }
 
 void TestBusbarSldFourNodeCycleAndDoubleCircuit() {

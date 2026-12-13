@@ -200,11 +200,11 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
               seg->flat_caps);
         }
         if (seg->axis == Axis::kVertical) {
-          vis_v_.push_back({a.x, a.y, b.y, conn.src, conn.sp, net_key_of(conn),
-                            bucket, seg->flat_caps});
+          vis_v_.push_back(
+              {a.x, a.y, b.y, net_key_of(conn), bucket, seg->flat_caps});
         } else if (seg->axis == Axis::kHorizontal) {
-          vis_h_.push_back({a.x, b.x, a.y, conn.src, conn.sp, net_key_of(conn),
-                            bucket, seg->flat_caps});
+          vis_h_.push_back(
+              {a.x, b.x, a.y, net_key_of(conn), bucket, seg->flat_caps});
         }
       };
 
@@ -219,12 +219,12 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
           p0.y >= vp.t && p0.y <= vp.b) {
         const double x0 = std::clamp(std::min(p0.x, p1.x), vp.l, vp.r);
         const double x1 = std::clamp(std::max(p0.x, p1.x), vp.l, vp.r);
-        if (x0 < x1) vis_h_.push_back({x0, x1, p0.y, conn.src, conn.sp, nk, bucket});
+        if (x0 < x1) vis_h_.push_back({x0, x1, p0.y, nk, bucket});
       } else if (!cut_vertical && std::abs(p0.x - p1.x) <= 1e-6 &&
                  p0.x >= vp.l && p0.x <= vp.r) {
         const double y0 = std::clamp(std::min(p0.y, p1.y), vp.t, vp.b);
         const double y1 = std::clamp(std::max(p0.y, p1.y), vp.t, vp.b);
-        if (y0 < y1) vis_v_.push_back({p0.x, y0, y1, conn.src, conn.sp, nk, bucket});
+        if (y0 < y1) vis_v_.push_back({p0.x, y0, y1, nk, bucket});
       }
     }
   };

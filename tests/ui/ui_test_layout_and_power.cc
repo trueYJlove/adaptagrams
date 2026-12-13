@@ -843,15 +843,14 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
         const char* name;
         PhysicalDomain sec_dom;
         bool expect_locked;
-        localroute::Id mid_id = 0;
       };
       std::vector<RoleChain> cases = {
-          {"phys.vref", "Vref", PhysicalDomain::kNone, false, 0},
-          {"phys.opamp", "Rail_to_Rail_OpAmp", PhysicalDomain::kNone, false, 0},
-          {"phys.resistor", "R_source", PhysicalDomain::kNone, false, 0},
-          {"phys.heater", "Ground_Heater", PhysicalDomain::kThermal, true, 0},
-          {"phys.ground", "GND", PhysicalDomain::kNone, true, 0},
-          {"phys.vcc", "VCC", PhysicalDomain::kNone, true, 0},
+          {"phys.vref", "Vref", PhysicalDomain::kNone, false},
+          {"phys.opamp", "Rail_to_Rail_OpAmp", PhysicalDomain::kNone, false},
+          {"phys.resistor", "R_source", PhysicalDomain::kNone, false},
+          {"phys.heater", "Ground_Heater", PhysicalDomain::kThermal, true},
+          {"phys.ground", "GND", PhysicalDomain::kNone, true},
+          {"phys.vcc", "VCC", PhysicalDomain::kNone, true},
       };
       for (auto& rc : cases) {
         canvas->LoadTopology(0);
@@ -1424,7 +1423,7 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
                   std::abs(pin_world_pos(id_rs, 200).y -
                            pin_world_pos(id_d, 100).y) <= 1e-3,
               "Boost spine horizontal pin axes must align within 1e-3");
-      for (const std::pair<localroute::Id, localroute::Id> spair :
+      for (const auto& spair :
            {std::make_pair(id_a, id_l), std::make_pair(id_l, id_rs),
             std::make_pair(id_rs, id_d)}) {
         bool found_straight = false;

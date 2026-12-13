@@ -467,7 +467,6 @@ void CanvasWidget::ClearTransientInteractionState() {
   compatible_port_targets_.clear();
   compatible_dangling_targets_.clear();
   drag_dangling_id_ = 0;
-  drag_dangling_initial_points_.clear();
   hover_branch_target_ = BranchTargetHit{};
   dynamic_plus_block_id_ = 0;
   active_guides_.clear();
