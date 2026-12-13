@@ -212,6 +212,7 @@ void CanvasWidget::CommitActiveDrag() {
               pending_dup_cmd_.signal_visuals.front().second;
           if (cur->label_t != prev.label_t || cur->label_dx != prev.label_dx ||
               cur->label_dy != prev.label_dy ||
+              cur->label_offset_custom != prev.label_offset_custom ||
               cur->extra_labels != prev.extra_labels) {
             EditPayload cmd;
             cmd.kind = EditPayload::Kind::kModifyRoutes;

@@ -579,9 +579,6 @@ localroute::Id CanvasWidget::AddWire(localroute::Id src_block,
   EditPayload cmd;
   cmd.kind = EditPayload::Kind::kAddItems;
   cmd.conns.push_back(conn);
-  if (const CanvasSignalState* visual = canvas_model_.FindSignal(new_cid)) {
-    cmd.signal_visuals.emplace_back(new_cid, *visual);
-  }
   if (const auto rit = ActiveView().all_routes().find(new_cid);
       rit != ActiveView().all_routes().end()) {
     cmd.after_routes.emplace_back(new_cid, rit->second);

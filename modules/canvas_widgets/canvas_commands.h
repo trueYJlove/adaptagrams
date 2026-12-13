@@ -34,6 +34,7 @@ struct EditPayload {
     kDeleteItems,
     kUpdatePins,
     kModifyRoutes,
+    kEditSignalFlags,
     kEditText,
     kUpdateDiagram,
     kFormatBlocks,
@@ -62,6 +63,17 @@ struct EditPayload {
   CanvasBlockState new_block_visual;
   std::vector<CanvasDanglingSignal> dangling_signals;
   std::vector<CanvasDanglingSignal> removed_dangling_signals;
+  struct SignalFlags {
+    bool logged;
+    bool test_point;
+    BreakpointState breakpoint;
+  };
+  struct SignalFlagChange {
+    localroute::Id id;
+    SignalFlags before;
+    SignalFlags after;
+  };
+  std::vector<SignalFlagChange> signal_flag_changes;
   struct DiagramFields {
     SignalType type = SignalType::kScalar;
     PhysicalDomain domain = PhysicalDomain::kNone;

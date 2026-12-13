@@ -996,13 +996,16 @@ void CanvasWidget::FinishVertexDrag() {
     if (rit != all_routes.end() && !(rit->second.points == kv.second.points)) {
       cmd.before_routes.push_back(kv);
       cmd.after_routes.emplace_back(kv.first, rit->second);
-      CanvasSignalState before_vis;
-      if (const CanvasSignalState* cur = canvas_model_.FindSignal(kv.first)) {
-        before_vis = *cur;
-        cmd.added_signal_visuals.emplace_back(kv.first, *cur);
+      if (const auto* cur = canvas_model_.FindSignal(kv.first)) {
+        CanvasSignalState before;
+        before.is_diagonal_manual = has_diagonal(kv.second.points);
+        if (before.is_diagonal_manual != cur->is_diagonal_manual) {
+          CanvasSignalState after;
+          after.is_diagonal_manual = cur->is_diagonal_manual;
+          cmd.signal_visuals.emplace_back(kv.first, std::move(before));
+          cmd.added_signal_visuals.emplace_back(kv.first, std::move(after));
+        }
       }
-      before_vis.is_diagonal_manual = has_diagonal(kv.second.points);
-      cmd.signal_visuals.emplace_back(kv.first, std::move(before_vis));
     }
   }
   seg_drag_before_routes_.clear();

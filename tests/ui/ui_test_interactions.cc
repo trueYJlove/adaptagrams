@@ -265,6 +265,203 @@ void TestProjectShortcuts(const BlockTemplate& basic) {
   win.hide();
 }
 
+void TestSignalReplay(const BlockTemplate& basic) {
+  QTemporaryDir dir;
+  require(dir.isValid(), "wire history temp dir");
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
+    for (bool preview : {false, true}) {
+      ProjectWindow win;
+      auto* c = win.canvas_widget();
+      c->SetRouteMode(mode);
+      const auto a = c->AddBlockFromTemplate(basic, {-200, 0});
+      const auto b = c->AddBlockFromTemplate(basic, {200, 0});
+      const auto id = c->AddWire(a, 200, b, 100);
+      require(id != 0, "wire history fixture");
+      CanvasTestPeer::StepSmokeActionBarCommand(c,
+                                                QStringLiteral("toggle_log"));
+      const auto count = c->undo_count();
+      if (preview) {
+        CanvasTestPeer::ToggleSimulationPreview(&win);
+      } else {
+        c->SetSignalPortValue(id, PortValueState::kMatrix, "runtime-42");
+      }
+      const auto check = [&](const CanvasWidget& canvas, bool logged) {
+        const auto* s = canvas.canvas_model().FindSignal(id);
+        require(s && s->logged == logged &&
+                    s->simulation_value_visible == preview &&
+                    s->value_state == (preview ? PortValueState::kNoData
+                                               : PortValueState::kMatrix) &&
+                    s->value_text == (preview ? "no data yet" : "runtime-42"),
+                "signal history must preserve independently updated values");
+      };
+      const auto path = dir.filePath("wire.json");
+      const auto copy = dir.filePath("copy.json");
+      require(c->undo_count() == count && c->SaveProjectFile(path) &&
+                  !c->is_project_dirty(),
+              "save non-command signal changes after Log");
+      check(*c, true);
+      require(c->Undo() && c->is_project_dirty(), "undo Log");
+      check(*c, false);
+      require(c->Undo() && !c->canvas_model().FindSignal(id) && c->Redo(),
+              "remove the wire and restore it with its own latest state");
+      check(*c, false);
+      require(c->Redo() && !c->is_project_dirty(),
+              "redo Log to the save point");
+      check(*c, true);
+      require(c->SaveProjectFile(copy), "save the replayed state");
+      CanvasWidget reopened;
+      reopened.LoadTopology(0);
+      for (const auto& file : {path, copy}) {
+        require(reopened.LoadProjectFile(file) && !reopened.is_project_dirty(),
+                "reopen wire history");
+        check(reopened, true);
+      }
+
+      // Saving after undo, or making another non-command edit after saving,
+      // must neither reuse the initial wire record nor hide dirty state.
+      require(c->Undo() && c->SaveProjectFile(path),
+              "save while Log is undone");
+      c->SetSignalPortValue(id, PortValueState::kMatrix, "runtime-43");
+      require(
+          c->Undo() && c->Redo() && c->is_project_dirty() &&
+              c->canvas_model().FindSignal(id)->value_text == "runtime-43" &&
+              c->Redo() && c->canvas_model().FindSignal(id)->logged &&
+              c->canvas_model().FindSignal(id)->value_text == "runtime-43",
+          "repeat replay must keep post-save changes and their dirty flag");
+
+      CanvasTestPeer::StepSmokeSelectConns(c, {id});
+      c->DeleteSelection();
+      require(c->Undo() && c->canvas_model().FindSignal(id),
+              "restore deleted wire");
+      c->SetSignalPortValue(id, PortValueState::kMatrix, "runtime-44");
+      require(c->SaveProjectFile(path) && c->Redo() &&
+                  !c->canvas_model().FindSignal(id) && c->Undo() &&
+                  !c->is_project_dirty() && c->canvas_model().FindSignal(id) &&
+                  c->canvas_model().FindSignal(id)->value_text == "runtime-44",
+              "deleting a restored wire must refresh its saved record");
+    }
+  }
+}
+
+void TestSignalLabelReplay(const BlockTemplate& basic) {
+  QTemporaryDir dir;
+  CanvasWidget c;
+  c.resize(1200, 820);
+  c.LoadTopology(0);
+  c.SetRouteMode(CanvasWidget::RouteMode::kSync);
+  const auto a = c.AddBlockFromTemplate(basic, {-200, 0});
+  const auto b = c.AddBlockFromTemplate(basic, {200, 0});
+  CanvasSignalState signal;
+  signal.name = "omega";
+  signal.visible_name = true;
+  const auto wire = c.AddWire(a, 200, b, 100, &signal);
+  CanvasTestPeer::StepSmokeSetZoomKeepingCenter(&c, 1.0);
+  CanvasTestPeer::StepSmokeMousePress(&c, {2, -10}, Qt::LeftButton);
+  CanvasTestPeer::StepSmokeMouseMove(&c, {70, 16});
+  CanvasTestPeer::StepSmokeMouseRelease(&c, {70, 16}, Qt::LeftButton);
+  const auto state = [&]() { return c.canvas_model().FindSignal(wire); };
+  require(state() && state()->label_offset_custom, "drag the signal label");
+  const auto moved = state()->label_t;
+  c.SetSignalPortValue(wire, PortValueState::kMatrix, "later");
+  require(dir.isValid() && c.SaveProjectFile(dir.filePath("label.json")) &&
+              c.Undo() && state() && !state()->label_offset_custom &&
+              state()->value_text == "later" && c.Redo() &&
+              state()->label_offset_custom && state()->label_t == moved &&
+              state()->value_text == "later" && !c.is_project_dirty(),
+          "replay label placement without restoring an old port value");
+}
+
+void TestConvertedTagScope(const BlockTemplate& basic) {
+  QTemporaryDir dir;
+  require(dir.isValid(), "tag scope temp dir");
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
+    CanvasWidget c;
+    c.LoadTopology(0);
+    c.SetRouteMode(mode);
+    BlockTemplate creator = basic;
+    creator.kind = BlockKind::kBusCreator;
+    creator.shape = BlockShape::kNarrowBar;
+    creator.left_pins = 2;
+    const auto a = c.AddBlockFromTemplate(basic, {-360, -60});
+    const auto b = c.AddBlockFromTemplate(basic, {-360, 60});
+    const auto bus = c.AddBlockFromTemplate(creator, {-180, 0});
+    auto tag = basic;
+    tag.kind = BlockKind::kGoto;
+    tag.shape = BlockShape::kGoto;
+    tag.main_parameter = QStringLiteral("tag_5");
+    const auto send = c.AddBlockFromTemplate(tag, {0, 0});
+    tag.kind = BlockKind::kFrom;
+    tag.shape = BlockShape::kFrom;
+    const auto recv = c.AddBlockFromTemplate(tag, {150, 0});
+    const auto dst = c.AddBlockFromTemplate(basic, {350, 0});
+    // An unpaired From with only a legacy main parameter also reserves a key.
+    tag.main_parameter = QStringLiteral("tag_5_1");
+    tag.shape = BlockShape::kStandardRect;
+    const auto orphan = c.AddBlockFromTemplate(tag, {150, -120});
+    require(c.canvas_model().FindBlock(orphan)->tag.empty(),
+            "legacy From key fixture");
+    const auto x = c.AddBlockFromTemplate(basic, {-270, 160});
+    const auto y = c.AddBlockFromTemplate(basic, {270, 160});
+    require(c.AddWire(a, 200, bus, 100) && c.AddWire(b, 200, bus, 101) &&
+                c.AddWire(bus, 200, send, 100),
+            "tagged bus inputs");
+    const auto output = c.AddWire(recv, 200, dst, 100);
+    const auto wire = c.AddWire(x, 200, y, 100);
+    require(wire == 5, "wire id must match the custom tag");
+    const auto update = [&]() {
+      CanvasTestPeer::StepSmokeKeyPress(&c, Qt::Key_D, Qt::ControlModifier);
+    };
+    update();
+    const auto convert = [&]() {
+      CanvasTestPeer::StepSmokeSelectConns(&c, {wire});
+      CanvasTestPeer::StepSmokeActionBarCommand(
+          &c, QStringLiteral("convert_goto_from"));
+    };
+    const auto check = [&]() {
+      const auto& model = c.canvas_model();
+      const auto* shared = model.FindSignal(output);
+      require(shared && shared->type == SignalType::kVirtualBus &&
+                  shared->signal_dimension == 2 &&
+                  model.FindBlock(send)->tag == "tag_5" &&
+                  model.FindBlock(recv)->tag == "tag_5",
+              "explicit shared bus must not change");
+      int count = 0;
+      for (const auto& [id, conn] : c.router_view().all_conns()) {
+        if (conn.src != x && conn.dst != y) continue;
+        const auto* generated =
+            model.FindBlock(conn.src == x ? conn.dst : conn.src);
+        const auto* single = model.FindSignal(id);
+        require(generated && generated->tag == "tag_5_2" &&
+                    generated->main_parameter == generated->tag && single &&
+                    single->type == SignalType::kScalar &&
+                    single->signal_dimension == 1,
+                "automatic pair must avoid both occupied keys and stay scalar");
+        ++count;
+      }
+      require(count == 2, "both generated endpoints must exist");
+    };
+    for (int round = 0; round < 2; ++round) {
+      convert();
+      update();
+      check();
+      require(c.Undo() && c.canvas_model().FindSignal(wire),
+              "undo the conversion as one step");
+    }
+    require(c.Redo(), "redo the converted pair");
+    update();
+    check();
+    const auto path = dir.filePath("tags.json");
+    require(c.SaveProjectFile(path) && c.LoadProjectFile(path),
+            "reopen converted tags");
+    check();
+    update();
+    require(!c.is_project_dirty(), "reopened tag inference must be stable");
+    check();
+  }
+}
+
 void TestInspectorFieldOwnership(const BlockTemplate& basic) {
   QTemporaryDir dir;
   require(dir.isValid(), "inspector field temp dir");
@@ -905,6 +1102,9 @@ void RunUiTestsProjectSessions(const BlockTemplate& basic) {
   TestPersonalViewmarks(basic, sub);
   TestProjectShortcuts(basic);
   TestGroupedDanglingSignals(basic);
+  TestSignalReplay(basic);
+  TestSignalLabelReplay(basic);
+  TestConvertedTagScope(basic);
   TestInspectorFieldOwnership(basic);
   TestInspectorHistoryAndSave(basic);
   TestPrunedArrangeUndoPreservesManualRoute();

@@ -137,10 +137,6 @@ bool Evaluate(std::vector<Rule>& rules) {
   return true;
 }
 
-const std::string& Tag(const CanvasBlockState& block) {
-  return block.tag.empty() ? block.main_parameter : block.tag;
-}
-
 bool IsAutomatic(SignalType type) {
   return type == SignalType::kScalar || type == SignalType::kVirtualBus ||
          type == SignalType::kPhysical;
@@ -164,8 +160,9 @@ void CanvasWidget::UpdateDiagram() {
     }
     if ((block->kind == BlockKind::kGoto ||
          block->shape == BlockShape::kGoto) &&
-        !Tag(*block).empty()) {
-      const auto [it, added] = tags.emplace(Tag(*block), rules.size());
+        !block->EffectiveTag().empty()) {
+      const auto [it, added] =
+          tags.emplace(block->EffectiveTag(), rules.size());
       if (added) rules.emplace_back();
       return it->second;
     }
@@ -212,7 +209,7 @@ void CanvasWidget::UpdateDiagram() {
           if (it != creators.end()) wire.source = it->second;
         } else if (block->kind == BlockKind::kFrom ||
                    block->shape == BlockShape::kFrom) {
-          const auto it = tags.find(Tag(*block));
+          const auto it = tags.find(block->EffectiveTag());
           if (it != tags.end()) wire.source = it->second;
         }
       }

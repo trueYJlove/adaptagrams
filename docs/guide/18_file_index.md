@@ -159,12 +159,12 @@
 | `modules/canvas_widgets/canvas_cache_ops.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 路线渲染缓存 `route_cache_`、引脚连接索引与 `SpatialSceneIndex` 增量同步维护 |
 | `modules/canvas_widgets/canvas_diagram.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 页内信号依赖求值、反馈处理与模型更新命令生成 |
 | `modules/canvas_widgets/canvas_model_ops.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 模型查询、选区状态判定、视口缩略图抓取与 Viewmark 书签有效性维护/跳转 |
-| `modules/canvas_widgets/canvas_edit_commands.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `Undo`/`Redo` 调度、`ApplyEditPayload()` 事务回放、检查器属性更改、已移除页面与撤销栈的托管、`RouteAll()` 与 SVG 视口导出 |
+| `modules/canvas_widgets/canvas_edit_commands.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `Undo`/`Redo` 调度、`ApplyEditPayload()` 事务回放、信号标记差量与移除记录托管、检查器属性更改、已移除页面与撤销栈的托管、`RouteAll()` 与 SVG 视口导出 |
 | `modules/canvas_widgets/canvas_auto_arrange.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 一键自动排版 `ArrangeSystemAutomatically()`、候选预检 `CanPublishLayout()`、外连线试移 `RetryBoundaryPlacement()` 与视觉差量回放 `ApplyLayoutVisuals()` |
 | `modules/canvas_widgets/canvas_editing.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 模板建块、剪贴板复制/剪切/粘贴、删除、对齐/分布/尺寸匹配与 `Ctrl+G` 创建子系统 |
 | `modules/canvas_widgets/canvas_subtree_copy.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 剪贴板与拖拽复制的子树值快照、分层编号重映射、页面挂接与预览同步 |
 | `modules/canvas_widgets/canvas_dialogs_and_ports.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 子系统边沿端口增删移动、断点列表/调试步进对话框与仿真状态交互 |
-| `modules/canvas_widgets/canvas_action_bar.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 悬浮操作栏同步、紧凑视口浮层防重叠排布 `LayoutOverlayWidgets()` 与多选包围盒判定 |
+| `modules/canvas_widgets/canvas_action_bar.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 悬浮操作栏同步、页内 Goto/From 自动命名、紧凑视口浮层防重叠排布 `LayoutOverlayWidgets()` 与多选包围盒判定 |
 | `modules/canvas_widgets/canvas_hit_test.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 模块、端口、缩放手柄、连线/端点/拐点、徽标、Area 与多选外框边带的缩放自适应命中测试 |
 | `modules/canvas_widgets/canvas_snapping.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 块拖拽 Smart Guides 吸附、拖块自动切分信号线与预连接预览提交 |
 | `modules/canvas_widgets/canvas_inline_editor.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 原位名称/参数表达式内联编辑、实时估值浮窗与双栏 `QuickInsertPopup` 触发管理 |
@@ -230,7 +230,7 @@
 | `tests/ui/canvas_test_peer.cc` | [第 15 章](15_testing_and_benchmarks.md) | `CanvasTestPeer` 模拟鼠标/键盘/滚轮/拖拽/缩放与动作栏调用实现 |
 | `tests/ui/ui_test_common.h` | [第 15 章](15_testing_and_benchmarks.md) | L3 UI 回归共享上下文 `UiTestContext`、`require()` 断言与 4 组套件声明 |
 | `tests/ui/ui_test_runner.cc` | [第 15 章](15_testing_and_benchmarks.md) | `test_canvas_ui` 主入口：解析 `--hidpi` / `--capture-ui`，调度离屏交互回归或 `--icons-only` 图标检查 |
-| `tests/ui/ui_test_interactions.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 基础交互、导航手势、分支自愈、Stage 0–4 与 Phase A 工作台回归套件 |
+| `tests/ui/ui_test_interactions.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 基础交互、信号回放与标签作用域、导航手势、分支自愈、Stage 0–4 与 Phase A 工作台回归套件 |
 | `tests/ui/ui_test_layout_and_power.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 Auto Arrange V3、Phase E1/E2 混合闭环与 Phase S0/S1/S2 电力系统单线图回归套件 |
 | `tests/ui/ui_test_batches12.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 子系统信号保留、预设 `-9/-10/-11` 与 UI Batch 1/2 回归套件 |
 | `tests/ui/ui_test_batch3.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 UI Batch 3/4 连续缩放着色、裁剪与高密度交互回归套件 |

@@ -48,6 +48,8 @@ flowchart TB
 3. **松手原子提交（集群 3 & 4）**：正常松手时 `canvas_mouse_release.cc` 调用 `canvas_wiring_heal.cc` 的 `FinishBlockDrag()`（而在拖拽中途触发 `Undo`/`Redo`/`Delete` 时则由 `canvas_wiring_commit.cc` 的 `CommitActiveDrag()` 转发至 `FinishBlockDrag()`），打包前/后块位置与路由到 `EditPayload`，经 `canvas_widget.cc` 的 `PushEditPayload()` 压入当前页独立的 `QUndoStack`（`CanvasEditCommand`，每页上限 101 步）。
 4. **撤销回放与 UI 同步（集群 1 & 3）**：用户按 `Ctrl+Z`，`canvas_keyboard.cc` 经 `ShortcutRegistry` 触发 `canvas_edit_commands.cc` 的 `Undo()` → `ApplyEditPayload()` 恢复位置与路由，并发出信号通知 `MainWindow` 与 `PropertyInspectorWidget` 刷新 `*` 脏标与属性面板。
 
+验证命令边界：接一根线，点 Log，打开端口值显示后保存。依次撤销日志和接线，再重做两次，端口值与日志应和存档一致。日志只拥有自己的标记；接线撤销在移除前取得最新信号状态。再试着让现有 Goto/From 与待转换连线的默认标签重名；转换后执行 `Ctrl+D`，两对标签应彼此独立。
+
 ---
 
 ## 三、文件漫游（按 6 大功能集群拆解）

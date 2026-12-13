@@ -20,6 +20,7 @@
 #include <array>
 #include <cstddef>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -29,9 +30,9 @@
 
 #include "canvas/core/config_service.h"
 #include "canvas/core/model_serializer.h"
+#include "canvas/core/shortcut_registry.h"
 #include "canvas/core/spatial_scene_index.h"
 #include "canvas/core/symbol_evaluator.h"
-#include "canvas/core/shortcut_registry.h"
 #include "canvas/render/render_pass.h"
 #include "canvas/render/viewport_camera.h"
 #include "canvas_commands.h"
@@ -493,6 +494,9 @@ class CanvasWidget : public QWidget {
                      std::size_t* polled_count = nullptr);
   void PushEditPayload(EditPayload payload, const QString& text = QString(),
                        bool already_applied = true);
+  void EditSelectedSignalFlags(
+      const QString& text,
+      const std::function<void(EditPayload::SignalFlags&)>& edit);
   void UnregisterLargeAutoArrangeCommand(CanvasEditCommand* cmd);
   void EnsureAsyncTimerRunning();
   void SyncObservedWindowAndDpr();

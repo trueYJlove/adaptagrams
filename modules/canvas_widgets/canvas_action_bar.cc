@@ -25,6 +25,8 @@
 #include <cmath>
 #include <limits>
 #include <queue>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -671,18 +673,9 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
         break;
       }
     }
-    const bool next_logged = !all_logged;
-    EditPayload cmd;
-    cmd.kind = EditPayload::Kind::kModifyRoutes;
-    for (localroute::Id cid : highlighted_conns_) {
-      CanvasSignalState& s = canvas_model_.EnsureSignal(cid);
-      cmd.signal_visuals.emplace_back(cid, s);
-      s.logged = next_logged;
-      cmd.added_signal_visuals.emplace_back(cid, s);
-    }
-    PushEditPayload(std::move(cmd), QStringLiteral("Toggle Signal Logging"));
-    SyncActionBarOverlay();
-    update();
+    EditSelectedSignalFlags(
+        QStringLiteral("Toggle Signal Logging"),
+        [all_logged](auto& flags) { flags.logged = !all_logged; });
   }
 }
 
@@ -828,7 +821,19 @@ void CanvasWidget::ConvertWireToGotoFrom(localroute::Id conn_id) {
   const localroute::Conn orig = cit->second;
   const localroute::Point a = PinPos(view.block(orig.src), orig.sp);
   const localroute::Point b = PinPos(view.block(orig.dst), orig.dp);
-  const std::string tag = "tag_" + std::to_string(conn_id);
+  // Goto/From keys are page-local. A user can already have chosen even a
+  // generated-looking key, including on an unpaired or legacy endpoint.
+  const std::string base = "tag_" + std::to_string(conn_id);
+  std::string tag = base;
+  {
+    std::unordered_set<std::string_view> used;
+    for (const auto& entry : canvas_model_.blocks()) {
+      const auto& block = entry.second;
+      if (block.IsGotoOrFrom()) used.insert(block.EffectiveTag());
+    }
+    for (std::size_t suffix = 1; used.count(tag); ++suffix)
+      tag = base + "_" + std::to_string(suffix);
+  }
 
   undo_stack_->beginMacro(QStringLiteral("Convert to Goto & From"));
   ClearAllSelectionSets();
@@ -847,7 +852,6 @@ void CanvasWidget::ConvertWireToGotoFrom(localroute::Id conn_id) {
   go.right_pins = 0;
   go.main_parameter = QString::fromStdString(tag);
   const localroute::Id gid = AddBlockFromTemplate(go, QPointF(a.x + 65.0, a.y));
-  if (CanvasBlockState* gv = canvas_model_.FindBlock(gid)) gv->tag = tag;
 
   BlockTemplate fr;
   fr.name = QStringLiteral("From");
@@ -860,7 +864,6 @@ void CanvasWidget::ConvertWireToGotoFrom(localroute::Id conn_id) {
   fr.right_pins = 1;
   fr.main_parameter = QString::fromStdString(tag);
   const localroute::Id fid = AddBlockFromTemplate(fr, QPointF(b.x - 65.0, b.y));
-  if (CanvasBlockState* fv = canvas_model_.FindBlock(fid)) fv->tag = tag;
 
   AddWire(orig.src, orig.sp, gid, 100);
   AddWire(fid, 200, orig.dst, orig.dp);
