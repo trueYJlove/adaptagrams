@@ -46,6 +46,11 @@ struct CanvasTestPeer {
                                         QPointF world_pos) {
     return w->WorldToScreen(world_pos);
   }
+  static QPointF BlockNameWorldCenter(const CanvasWidget* w,
+                                      localroute::Id id) {
+    return w->ScreenToWorld(
+        w->ComputeBlockNameScreenRect(id, false, false).center());
+  }
   static bool StepSmokeSelectionWorldBounds(const CanvasWidget* w,
                                             localroute::Rect* out_bounds) {
     const bool multi = w->HasMultiSelectionBox();

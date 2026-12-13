@@ -321,9 +321,13 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
   }
   if (drag_kind_ == DragKind::kMoveLabel) {
     const QPointF w = ScreenToWorld(pos);
-    if (drag_seg_conn_id_ != 0) {
-      if (CanvasSignalState* s = canvas_model_.FindSignal(drag_seg_conn_id_)) {
-        const auto rit = ActiveView().all_routes().find(drag_seg_conn_id_);
+    const auto* move =
+        std::get_if<EditPayload::SignalLabelChange>(&label_drag_);
+    const auto* copy = std::get_if<EditPayload::ExtraLabelChange>(&label_drag_);
+    if (move || copy) {
+      const auto id = move ? move->id : copy->id;
+      if (CanvasSignalState* s = canvas_model_.FindSignal(id)) {
+        const auto rit = ActiveView().all_routes().find(id);
         if (rit != ActiveView().all_routes().end() &&
             rit->second.points.size() >= 2) {
           const auto& pts = rit->second.points;
@@ -353,16 +357,11 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
             accum += len;
           }
           const double clamped_t = std::clamp(best_t, 0.05, 0.95);
-          if (drag_duplicate_) {
-            const std::size_t base_count =
-                pending_dup_cmd_.signal_visuals.empty()
-                    ? 0
-                    : pending_dup_cmd_.signal_visuals.front()
-                          .second.extra_labels.size();
-            const std::string lbl =
-                s->name.empty()
-                    ? QString("sig%1").arg(drag_seg_conn_id_).toStdString()
-                    : s->name;
+          if (copy) {
+            const std::size_t base_count = copy->before.size();
+            const std::string lbl = s->name.empty()
+                                        ? QString("sig%1").arg(id).toStdString()
+                                        : s->name;
             if (s->extra_labels.size() <= base_count) {
               s->extra_labels.emplace_back(lbl, clamped_t);
             } else {
@@ -384,10 +383,13 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
           }
         }
       }
-    } else if (move_label_block_id_ != 0 &&
-               ActiveView().all_blocks().count(move_label_block_id_)) {
-      const localroute::Rect& r = ActiveView().block(move_label_block_id_).rect;
-      if (CanvasBlockState* b = canvas_model_.FindBlock(move_label_block_id_)) {
+    } else if (const auto* label =
+                   std::get_if<EditPayload::BlockLabelChange>(&label_drag_)) {
+      const auto it = ActiveView().all_blocks().find(label->id);
+      if (it != ActiveView().all_blocks().end()) {
+        const auto& r = it->second.rect;
+        auto* b = canvas_model_.FindBlock(label->id);
+        if (!b) return;
         const double cx = (r.l + r.r) * 0.5;
         const double cy = (r.t + r.b) * 0.5;
         const double nx =

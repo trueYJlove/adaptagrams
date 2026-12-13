@@ -6,12 +6,72 @@
 #include <cmath>
 #include <limits>
 #include <unordered_set>
+#include <utility>
 
 #include "canvas_cursors.h"
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
 
 using namespace canvas_geometry;
+
+void CanvasWidget::ApplyLabelEdit(const EditPayload::LabelEdit& edit,
+                                  bool is_redo) {
+  if (const auto* change = std::get_if<EditPayload::BlockLabelChange>(&edit)) {
+    if (auto* block = canvas_model_.FindBlock(change->id)) {
+      block->name_placement = is_redo ? change->after : change->before;
+    }
+  } else if (const auto* move =
+                 std::get_if<EditPayload::SignalLabelChange>(&edit)) {
+    if (auto* signal = canvas_model_.FindSignal(move->id)) {
+      (is_redo ? move->after : move->before).Apply(signal);
+    }
+  } else if (const auto* copy =
+                 std::get_if<EditPayload::ExtraLabelChange>(&edit)) {
+    if (auto* signal = canvas_model_.FindSignal(copy->id)) {
+      signal->extra_labels = is_redo ? copy->after : copy->before;
+    }
+  }
+}
+
+void CanvasWidget::FinishLabelDrag(bool commit) {
+  drag_kind_ = DragKind::kNone;
+  setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+  auto edit = std::exchange(label_drag_, EditPayload::LabelEdit{});
+  if (!commit) {
+    ApplyLabelEdit(edit, /*is_redo=*/false);
+    update();
+    return;
+  }
+
+  QString text;
+  if (auto* change = std::get_if<EditPayload::BlockLabelChange>(&edit)) {
+    if (const auto* block = canvas_model_.FindBlock(change->id);
+        block && block->name_placement != change->before) {
+      change->after = block->name_placement;
+      text = QStringLiteral("Move Block Label");
+    }
+  } else if (auto* move = std::get_if<EditPayload::SignalLabelChange>(&edit)) {
+    if (const auto* signal = canvas_model_.FindSignal(move->id)) {
+      move->after = EditPayload::SignalLabelPose::Read(*signal);
+      if (!(move->before == move->after)) {
+        text = QStringLiteral("Move Signal Label");
+      }
+    }
+  } else if (auto* copy = std::get_if<EditPayload::ExtraLabelChange>(&edit)) {
+    if (const auto* signal = canvas_model_.FindSignal(copy->id);
+        signal && signal->extra_labels != copy->before) {
+      copy->after = signal->extra_labels;
+      text = QStringLiteral("Add Signal Label");
+    }
+  }
+  if (!text.isEmpty()) {
+    EditPayload cmd;
+    cmd.kind = EditPayload::Kind::kEditLabels;
+    cmd.label_edit = std::move(edit);
+    PushEditPayload(std::move(cmd), text);
+  }
+  update();
+}
 
 void CanvasWidget::CommitActiveDrag() {
   switch (drag_kind_) {
@@ -201,51 +261,9 @@ void CanvasWidget::CommitActiveDrag() {
       update();
       return;
     }
-    case DragKind::kMoveLabel: {
-      drag_kind_ = DragKind::kNone;
-      if (drag_seg_conn_id_ != 0 && !pending_dup_cmd_.signal_visuals.empty()) {
-        if (const CanvasSignalState* cur =
-                canvas_model_.FindSignal(drag_seg_conn_id_)) {
-          const CanvasSignalState& prev =
-              pending_dup_cmd_.signal_visuals.front().second;
-          if (cur->label_t != prev.label_t || cur->label_dx != prev.label_dx ||
-              cur->label_dy != prev.label_dy ||
-              cur->label_offset_custom != prev.label_offset_custom ||
-              cur->extra_labels != prev.extra_labels) {
-            EditPayload cmd;
-            cmd.kind = EditPayload::Kind::kModifyRoutes;
-            cmd.signal_visuals = std::move(pending_dup_cmd_.signal_visuals);
-            cmd.added_signal_visuals.emplace_back(drag_seg_conn_id_, *cur);
-            PushEditPayload(std::move(cmd),
-                            drag_duplicate_
-                                ? QStringLiteral("Add Signal Label")
-                                : QStringLiteral("Move Signal Label"));
-          }
-        }
-      } else if (pending_dup_cmd_.has_block_visual &&
-                 pending_dup_cmd_.pin_block_id != 0) {
-        if (const CanvasBlockState* cur =
-                canvas_model_.FindBlock(pending_dup_cmd_.pin_block_id)) {
-          if (cur->name_placement !=
-              pending_dup_cmd_.old_block_visual.name_placement) {
-            EditPayload cmd;
-            cmd.kind = EditPayload::Kind::kFormatBlocks;
-            cmd.block_visuals.emplace_back(pending_dup_cmd_.pin_block_id,
-                                           pending_dup_cmd_.old_block_visual);
-            cmd.after_block_visuals.emplace_back(pending_dup_cmd_.pin_block_id,
-                                                 *cur);
-            PushEditPayload(std::move(cmd), QStringLiteral("Move Block Label"));
-          }
-        }
-      }
-      pending_dup_cmd_ = EditPayload{};
-      drag_duplicate_ = false;
-      drag_seg_conn_id_ = 0;
-      move_label_block_id_ = 0;
-      setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
-      update();
+    case DragKind::kMoveLabel:
+      FinishLabelDrag(/*commit=*/true);
       return;
-    }
     case DragKind::kPan:
       drag_kind_ = DragKind::kNone;
       pan_button_ = Qt::NoButton;
@@ -408,20 +426,7 @@ void CanvasWidget::CancelActiveDrag() {
       update();
       return;
     case DragKind::kMoveLabel:
-      for (const auto& sv : pending_dup_cmd_.signal_visuals) {
-        canvas_model_.EnsureSignal(sv.first) = sv.second;
-      }
-      if (pending_dup_cmd_.has_block_visual &&
-          pending_dup_cmd_.pin_block_id != 0) {
-        canvas_model_.EnsureBlock(pending_dup_cmd_.pin_block_id,
-                                  pending_dup_cmd_.old_block_visual.name) =
-            pending_dup_cmd_.old_block_visual;
-      }
-      pending_dup_cmd_ = EditPayload{};
-      drag_duplicate_ = false;
-      drag_seg_conn_id_ = 0;
-      move_label_block_id_ = 0;
-      update();
+      FinishLabelDrag(/*commit=*/false);
       return;
     case DragKind::kMoveSubsystemPort: {
       const auto& blocks = ActiveView().all_blocks();
