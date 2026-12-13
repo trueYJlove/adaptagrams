@@ -119,7 +119,7 @@ flowchart TD
 
 6. **双路径校验与重规划回滚 `ValidateAndResolveClusterRoutes()`**
    - 同一连线在同一簇内若命中多段，先核对 `seg_idx` 与原坐标/跨度未被前序化简改变；
-   - 对单段非退化平移优先调用轻量级的 `LocalOrthogonalRouter::ValidateNudgedMiddleSegment()`（只校验受影响的 3 段），否则回退全路径 `ValidateAndSimplifyRoute()`；
+   - 对单段非退化平移优先调用轻量级的 `LocalOrthogonalRouter::ValidateNudgedMiddleSegment()`（只对受影响的 3 段查询障碍，但每段还要与同线的非相邻段检查自交，见 `NudgeAvoidsOwnReturnLeg`），否则回退全路径 `ValidateAndSimplifyRoute()`；
    - 若出现校验被拒的线（`newly_rejected`）或存在紧贴冲突却停留在原位的受阻线（`stuck_conns`），把它们锚定回原坐标加入 `rejected_conns` 并重跑本簇规划（最多 `kMaxClusterAttempts = 4` 轮）；
    - **末轮联合不动点回退**：若第 4 轮仍有冲突，进入双约束不动点循环——反复撤销与 `rejected_conns` 原轨距离 `< nudge_distance` 的候选，并调用 `reject_new_crossings()`（惰性构建 `SpatialGrid<Id> route_bounds_index` 过滤相交包围盒，对比完整折线 `CountRouteCrossings`）撤销任何使总交叉数增加的候选，直到两个约束同时收敛。
 

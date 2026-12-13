@@ -120,6 +120,7 @@ flowchart TD
 5. **三阶段正交 A* 与零清零时间戳**：
    - `SolverWorkspace::PrepareStates()` 通过单调递增的 `run_stamp` 判断 `visited_stamp[s] == stamp` / `closed_stamp[s] == stamp`，**彻底省去每轮对几十万字节大数组的 `memset` 清零**。
    - 状态编码 `((iy * w + ix) << 2) | dir_idx`，禁止 180° 掉头，拐弯加 `cfg.penalty`，启发式 `h = manhattan + MinRemainingBends(...) * penalty`。
+   - 同一网格点的不同方向是不同状态，且终点直入段会跳过中间格。仅检查终点状态不能排除自交。唯一可行入向有强制延长段时，先用当前时间戳保留该段内部和终点，最近可转弯点仍能到达。再用 `accept_goal` 复原完整路径，只有不自交的候选才能写入目标优先队列。
    - **三阶段策略**：
      - **Pass 1（精确最优）**：权重 `1.0`，走廊偏置 `0.0`，步数上限 `2500`（截断窗口或 `occupied_hard` 时收紧至 `800`）。
      - **Pass 2（温和加权回退）**：Pass 1 耗尽步数且非 `occupied_hard` 时，复用同一位图执行加权 A*（常规 `w=1.15, cap=20000`；截断窗口 `w=1.35, corridor=0.02, cap=7000`）。
@@ -135,7 +136,7 @@ flowchart TD
   1. 前置检测：`a == b` 返回 `kCoincidentPins`；引脚落入第三方模块本体返回 `kBuriedPin`；若 `min_dst_stub > 0` 且 `dp.dirs` 全部正前方被第三方障碍堵死（`dst_front_blocked`），仅尝试直连 `{a, b}`，不通则退回 `kBuriedPin`。
   2. 快路径（受 `cfg_.fast_paths` 控制）：顺序严格为 **手调路径锁定（`user_modified`）→ 整线平移复用（`try_translation_reuse`）→ L/Z 轻量候选（`Elbow` 与 `try_simple_z`，内部用 `tried[6]` 去重，按“中点 → `pin_stub` → `min_dst_stub` → `buffer`”顺序尝试）→ 旧中段端点修补复用（`try_endpoint_patch_reuse`）**。
   3. 局部窗口倍增扩窗与截断：每轮窗口外扩 `std::ldexp(cfg_.padding, attempt)`（即 $\text{padding} \times 2^{\text{attempt}}$）。若窗口内障碍超 `cfg_.budget`，用 `std::nth_element` 保留 `required`（起止块 + 前序碰撞块）及到起止线段垂直距离最近的障碍。若本轮非碰撞失败且截断后的障碍集与上轮完全相同，或 `window_capped && attempt >= 1`，立即早停。
-  4. 全局复验与外环兜底：`accept()` 逐段回查完整 `SpatialGridIndex`，绝不放过漏网障碍；若全部失败，返回预先构造的 `MakeOuterLoopFallback()`（非重叠模块收紧为 `CompactFallback()` 2/3 段 L/Z 线，重叠/紧贴模块按起止联合外包框外扩 `max(buffer * 2.5, 20.0)` 生成 5 段外环）。
+  4. 全局复验与外环兜底：`accept()` 先对简化后的整线调用 `HasOrthoSelfContact`，再逐段回查完整 `SpatialGridIndex`。自定义求解器和手调复用候选也不能豁免；若全部失败，才构造 `MakeOuterLoopFallback()`（非重叠模块收紧为 `CompactFallback()` 2/3 段 L/Z 线，重叠/紧贴模块按起止联合外包框外扩 `max(buffer * 2.5, 20.0)` 生成 5 段外环）。
 - **批量并发与快照一致性**：
   - `RouteAllParallel()` 排序连线 ID 后调用 `ParallelForIndex` 并发 `SolveOne`，主线程统一 `Publish`，最后执行全图 `ApplyChannelNudging({}, true)`。此处 `Publish` 仍为批内写入，不能提前丢弃旧状态：分轨可能再次调用自定义求解器做硬避让。只有整批完成才可释放旧路线表和状态集合；旧路线表用 `swap` 暂存，不复制折线或拓扑。
   - `AutoRouteConnectors()` 无论 `< 64` 串行还是 `>= 64` 并发，均采用**统一两段式快照**（先清空目标旧路线，基于同一快照全部 `SolveOne`，再统一 `Publish` + `ApplyChannelNudging`），避免跨 64 阈值产生行为跳变（历史提交 `16cd15c`）。

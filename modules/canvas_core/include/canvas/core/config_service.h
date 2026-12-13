@@ -20,6 +20,10 @@
 
 namespace canvas::core {
 
+// Shared by file parsing, service setters and direct canvas binding.
+void NormalizeInteractionBounds(InteractionConfig* cfg);
+void NormalizeThemeWidths(ThemeConfig* cfg);
+
 // Centralized configuration manager for ThemeConfig and InteractionConfig with
 // JSON serialization, factory fallback defaults, unified QSettings, and
 // debounced directory-level hot-reload safe against Windows atomic saves.

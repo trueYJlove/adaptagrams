@@ -144,6 +144,14 @@ LayoutResult ComputeElectricalLayout(
     }
   }
 
+  if (movable_ids.size() > cfg.max_total_nodes_budget) {
+    result.skipped_due_to_budget = true;
+    result.elapsed_ms = std::chrono::duration<double, std::milli>(
+                            std::chrono::steady_clock::now() - t_start)
+                            .count();
+    return result;
+  }
+
   const std::vector<EquipotentialNet> nets =
       BuildEquipotentialNets(blocks, conns, hints, edge_hints, cfg);
 
@@ -236,6 +244,10 @@ LayoutResult ComputeElectricalLayout(
   std::sort(result.fallback_route_conns.begin(),
             result.fallback_route_conns.end());
   result.layer_count = 1;
+  if (cfg.enable_quality_gate) {
+    layout_detail::GatePhysicalPlacement(blocks, conns, hints, *routing_blocks,
+                                         final_rects, &result);
+  }
   result.elapsed_ms = std::chrono::duration<double, std::milli>(
                           std::chrono::steady_clock::now() - t_start)
                           .count();

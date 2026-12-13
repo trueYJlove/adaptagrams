@@ -175,6 +175,8 @@ flowchart TD
 
 ---
 
+排查局部排版时，请区分“矩形放得下”与“外连线能布通”。前者由上述两级避让负责，后者由 `ApplyLayeredLayoutAndFallback` 校验。若后者失败，`RetryBoundaryPlacement` 同步移动模块、直出线和跟随注释，再重试提交。两端被夹且没有安全候选时，应看到提示而不是多出一条撤销记录。
+
 ## 6. 阶段 5：走廊超边分轨与直出（`src/layered_channel_router.cc`）
 
 为什么 Auto Arrange V3 能在 10,000 模块规模下跑到 ~175 ms？核心秘密就在 `RouteLayeredCorridors()`：对于绝大多数规整的相邻列 DAG 连线、穿层共享虚节点连线以及外围全局总线，走廊本身已经是无障碍矩形通道，完全不需要启动重型 A* 搜索，只需给每条 `net_key` 分配一根不打架的竖直轨道 `track_x` 即可直出折线！

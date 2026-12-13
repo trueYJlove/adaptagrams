@@ -91,6 +91,8 @@ flowchart TD
 
 电气元件旋转和翻转时，`TransformPhysicalBlockPins()` 严格执行与 L1 `PortRotationMode::kPhysical` 同源的刚性几何变换（例如顺时针 90°：`x' = 1 - y, y' = x` 并同步旋转 `Pin::dirs`），**绝不重排引脚序号**；`ApplyPhysicalPose()` 则按“撤销原旋转 $\to$ 撤销原翻转 $\to$ 应用目标翻转 $\to$ 应用目标旋转”的标准顺序，将任意姿态无损转换到目标姿态。
 
+排查“为什么整图没有变化”时，先看 `skipped_due_to_budget`，再看 `skipped_by_quality_gate`。前者要把物理区、已停靠激励和多个控制分量一起计数；后者只比较合图后的候选。可运行 `local.WholeLayoutBudgetAndQualityGate` 对照锁定块、两个控制分量和 Area 代理的边界。
+
 ### 3.2 等势网并查集与 Rail 识别（`src/electrical_steiner_net.cc`）
 
 在 `BuildEquipotentialNets()` 中：

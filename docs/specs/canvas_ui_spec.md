@@ -89,6 +89,7 @@
   2. **多选参考基准（`ReferenceSelectionKind`: `kNone / kBlock / kConn`）**：实时框选（按 `marquee_enter_order_` 维护进入序，缩回移出立即取消并顺延）与 `Ctrl/Shift` 加选均准确记录首个选中对象。仅当总选中图元数 `>= 2` 时生效：① 若首选参考对象为非母线模块，以 `ComputeSnappedBlockFrame(...).border_outer` 为基准在模块蓝框外发光外围绘制 4 角 L 形基准标记（外扩 `max(reference_outset_px, (selection_outset + 0.5 * outline_w + glow_extra) + 2.5)`、`reference_arm_px = 4.8`、线宽 `1.5 px`、`#FF3399FF`，避免在任意放大比例或亚像素边界被蓝框与外发光压盖）；② 若首选参考对象为连线且属于跨多元素组合选区（而非单网分支子树），仅该首选连线升级为加粗纯色蓝晕（`9 px`，两边各 `4 px`，箭头蓝边 `4.0 px`）且仍保留中心 `1 px` `rgb(0,0,0)` 纯黑线芯与实心黑芯（单选连线或首选为块时不加粗、模块不画角标）；③ 当且仅当**单独选中单个分支网（无任何模块、注释、区域或悬空线选中）**或**框选/多选时首选基准落在当前分支网连线上（`reference_kind_ == kConn` 且经统一网表键命中当前分支网）**时，共享父干线才加粗为 `9 px` 蓝晕，所有下游子线与入线箭头保持普通 `5/7 px` 高亮；若框选全部模块与连线且首选基准为模块（或另一条连线），分支父干线同样保持普通 `5/7 px` 高亮而不额外加粗；若仅选中下游子线，则通过 `BuildHighlightedBranchPlan` / `trimmed_hi_routes`（实时画布、`>512` 框选叠层与离屏 `RenderPipeline` 共享同一拆分规则）裁剪共享父干线使父线保持未选中原状，仅子线自身正常高亮；只要选中（块数 + 非 Area 注释数 + Area 数）`>= 2`，即由 `HasMultiSelectionBox()` 触发绘制多选蓝色包围框（外扩由共享连续函数 `ComputeMultiBoxOutsetPx(zoom, multi_box_outset_px, border_base_px)` 计算，基线 `multi_box_outset_px = 4.0`，并在高缩放下始终大于单块蓝框与外发光外沿），与 `FloatingActionBarWidget` 统一调用 `ComputeSelectionWorldBounds`，将块矩形、可见标签留白、选中注释/Area 及两端均在选区内的 `Status::kValid` 内部连线极值（`±4.0 px`）一并纳入，并支持通过 `±6 px` 外框边带 `HitTestMultiSelectionBoxEdge`（悬停 `Qt::SizeAllCursor`）整体拖拽平移全选区与单步 Undo；
   3. **实时框选与回滚**：拖动 `kRubberBand` 矩形（填充 `marquee_fill = #333399FF`、描边 `marquee_border = #FF66A3FF`）期间，每帧通过 `UpdateRubberBandLiveSelection()` 实时更新命中高亮且保持 `action_bar_` 隐藏（不在拖中逐帧广播 `SelectionChanged()`）；可见图元数 `<= 512` 时实时重绘、`> 512` 时于静态 backdrop 叠画命中层；按 `Esc` 通过 `CancelActiveDrag()` 无损恢复框选前选区与参考对象；
      - 实时参考顺序只保留仍命中的对象，新进入者沿用原距离与类型/ID 规则；加选基底不参与进入时间判定。包围框只为当前细节级别实际显示的块名留白。大图静帧不烘入首帧块/线/注释高亮；低于 15% 时随命中集合实时填充选中块，缩回即清除。低于 35% 时，密集、不透明的普通正交线按像素批绘蓝晕与线芯，仍先按网表裁剪共享干线；箭头、物理线、参考加粗和非正交线的实时样式保留原绘制路径。连线使用 `containment` 时整条显示折线（含所有转折点）必须位于框内或边界上；未完成线路以预览 L 形判定，悬空线以引脚平移后的实际位置判定。默认 `intersection` 仍由任一相交段触发。
+     - 同帧新进入的块与线按距框选起点的最小距离平方升序排列。仅数值完全相同时，先块后线、同类按 ID 升序；不得用两两容差判等。待定 L 形连接的两段均参与命中与距离计算。移出后再次进入的对象排在仍命中者之后。
   4. Selection Mode 键盘焦点元素：绘制 `focus_outline_px = 1.5` 蓝色虚线焦点框。
 * **双模态键盘行为对照**：
 
@@ -146,6 +147,7 @@
 2. **四入口分支与主干拖拽**：
    * 四种合法分支入口：① 已有线 `Ctrl + 左键拖拽`；② 已有线右键拖拽；③ 从未连输入口拖到已有线上；④ 选中单条**控制**信号线后（`!is_physical`，高细节态 `zoom >= 0.35` 标示未连兼容输入口，物理线不点亮无关物理端口），点击兼容未连输入口（`>`）或 `Ctrl + 点击` 目标模块直接分叉连线（`TryBranchToTargetBlock`）；
    * 直接拖拽信号线段仅平移该段及共线共享主干（支持 `<= 5.0` 端口对齐吸附，`Alt` 取消），**松手不推动旁路非关联邻线**，且自动置 `user_modified = true`；`Shift + 拖拽` 线段拐点（`wire_vertex_hit_px = 6.0`）可拉出斜线段（`is_diagonal_manual = true`）。选线点击 **Auto-route** 恢复正交避障并清理手动锁。
+   * **同线几何**：自动布线、移动模块后复用手调线和自动分轨，都不得将非相邻线段自交、相切或重叠的折线标为有效。手调线可合法修补时保留锁定；修补后自交则继续尝试常规布线。分轨候选自交时拒绝该移动并按既有规则重排。不同连线之间的交叉和同网分叉不属于此判据。
 3. **动态增口、Bus Selector 与线路自愈**：
    * 拖线靠近多输入块左边缘（`dynamic_edge_band_px = 6.0`）高亮预览新端口号并自动加口；悬停出现带框 `+` 可拖出新口与悬空线；多输入口支持选中按 `Delete` 删口；
    * `Bus Selector` 右边界点击或连入触发 `BusElementPickerPopup`，支持层级点号（如 `bus.sub.sig`）搜索并回车自动创建带 `PortElementLabel` 的输出口（+Undo）；
@@ -153,6 +155,8 @@
    * **Signal Line Healing**：删除串联中间块后形成 `HealingPair` 断口提示，点击即刻重连上下游；
    * **引线配置校验**：`preferred_pin_stub_world_px` 与 `minimum_destination_stub_world_px` 的取值均为 `[0, 10000]`。引线或动作栏延时非法时，配置服务报告字段名并拒绝整次更新，保留此前配置。
    * **异步画布更新**：分轨在后台执行，画布拖动模块时每次最多接收 128 条完整路线，其他时间最多 512 条，含仅调整轨道的更新。以更新 ID 刷新缓存，以 `NeedsPoll()` 判断是否收敛；不得因原始求解条数为零而漏刷分轨差量。焊点只在当前可见同网集合内排除起终点，按坐标升序及双轴 `1e-3` 容差去重。同一条线的自交或重复段不单独成点。高扇出与普通网络使用相同的严格内部相交、共享段分叉和端点排除规则；不得因扇出增加而采样或省略焊点。
+   * **选中焊点**：完整绘制自 25% 缩放开始显示焊点。按裁剪后的选中折线判断上游覆盖，裁剪起点本身不染蓝；另有选中路径已覆盖该点上游时仍染蓝。仅检查正交段（轴向容差 `1e-3`），点在线段上的容差为 `1e-2`，沿折线累计至投影点的距离须严格大于 `1e-2`。选中顺序与扇出数量不得影响判定。
+   * **释放旧异步会话**：重置或切换页面若销毁旧路由器，后台分轨在安全检查点停止，等待工作线程退出后释放会话。未完成的分轨结果不能进入新页面。普通拖动换代仍保留已接受的线路，不按销毁处理。
    * **引出段与焊点几何约定**：`minimum_lead_out_world_px = 12.0`、`preferred_pin_stub_world_px = 20.0`、`minimum_destination_stub_world_px = 16.0`（经 `ApplyInteractionConfig` 与 `MakeDemoConfig` 实时下发至底层路由器；扣掉 `8.0 px` 实心入线箭头后仍保留约 `8.0 px` 舒展直线段，`auto_layout.corridor_end_clearance = 16.0`，且当横向或竖向正对（正交轴投影重叠）源/目标块间距 `< min_dst_stub + buffer = 24.0 px` 时通过 `ComputeFacingTerminalTuning` / `EffectiveMinDstStub` 平滑退化到可用通道空间而不产生反向绕路或锁死多线分轨净宽；若极端窄缝导致末端 `stub_len < arrow_len + tip_inset_world`，渲染层通过 `ComputeAdaptiveArrowGeometry` 按 `eff_arrow_len = clamp(stub_len - 1.0, 4.0, arrow_len)` 自适应微缩箭头并保留选中末段蓝晕；常规场景入线箭头长度仍保持固定视觉尺寸 `input_arrow_length_px = 8.0`，宽线与多轨总线按 `0.85 * eff_len` 裁剪防斜边刺出）、共线合并阈值 `collinear_merge_tolerance_px = 5.0`，拓扑度数 `>= 3` 汇接点自动绘制实心焊点圆点。
 
 ---
@@ -181,6 +185,7 @@
    * 粘贴与拖拽复制按原有复制顺序为目标页模块分配名称。原名空闲时保留；重名时去掉末尾数字（纯数字名保留整串作前缀），从 1 起取最小未占用编号。例如已有 `Gain1`、`Gain3`，复制 `Gain3` 得到 `Gain2`。取消或撤销后，下次复制以页面实际名称为准。
    * 任一活动页偏离保存点、工程显示选项或模型书签变化，均使工程显示 `*`。清空撤销栈不能清除未保存状态。删除子系统断开其整个子树和历史入口；撤销恢复页面及页内撤销栈。旧文件含孤立页、多父页、循环或错误的活动路径时拒绝替换当前工程，不自动删除疑似遗失的内容；
    * 菜单与画廊共用书签读取、新增、跳转；在画廊对两种书签均可改名、刷新、删除。刷新以当前页面、视口和缩略图替换书签目标。个人书签只写入本机设置，不影响工程保存状态；
+   * 当前会话中，新子页继承父页的通道分轨设置；返回父页、通过历史切换页面或在新标签中打开子系统时，菜单与检查器总览显示目标页面路由器的实际开关。恢复勾选状态不触发用户切换操作；
    * 面包屑路径条 + `Ctrl+[/]` 导航历史（`nav_history_` 上限 64 条） + `Esc` 返回父级并高亮刚才退出的子系统；
    * 未封装且未受保护的 `Subsystem` / `ModelReference` 支持按住 **`Alt + 拖拽端口`** 沿四边移动端口并自动重排编号、按住 **`Alt + 单击子系统边缘`** 动态新增端口（防止劫持正常连线与拖拽）；支持 `PortLabelMode` 四模式（`FromPortIcon` / `FromPortBlockName` / `SignalName` / `none`）及 `F2` / `Ctrl+1` / `Ctrl+2` + `Up`/`Down` 连续快编相邻端口标签。
 2. **Content Preview 完整 7 条抑制规则**：
@@ -204,6 +209,8 @@
    * `ModelSerializer` + `SchemaMigrator`（`schema_version = 1`）完整存取多层级页面（含 `show_signal_dimensions` 与 `hide_automatic_block_names`）、块、端口、信号维度（`signal_dimension`）、手调折点（含 `is_diagonal_manual`）、Area、富文本注释与 Connector、Model Viewmarks、Sample Time 与 Port Value 过滤选择，向后兼容缺省字段旧 JSON，加载入口强制执行 `5×5` 尺寸钳制，`MainWindow` 维护 `*` 脏状态提示；**只读工程保护**：允许只读 `.json` 打开后进行内存编辑并标记 `*`，保存时检测目标只读属性并弹出三选一提示（**设为可写并保存** / **另存为...** / **取消**并保留脏状态）。
    * **工程快捷键**：文件菜单唯一注册 `Ctrl+O` 和 `Ctrl+S`；工具栏按钮走同一打开/保存入口，但不再重复绑定。焦点在画布或检查器时，`Ctrl+S` 保存当前标签页；保存或确认关闭前先提交有焦点且已修改的检查器文本。
    * **检查器字段**：回车、失焦或保存只提交实际编辑的字段；同一对象刷新时保留正在输入的文本。信号改名不能覆盖更新后的总线类型、维度或端口值。编辑 Goto/From 主参数同步修改匹配标签，两者作为一条命令撤销和重做。仅聚焦、重复提交不产生历史。
+   * **信号回放**：动作条 Log 统一打开混合选区的日志，全部已打开时统一关闭；右键日志和测试点逐条取反，断点设置为指定值。未改变的标记不产生历史。撤销和重做标记、标签拖动或折点编辑时，不回退独立更新的端口值、显示开关或总线内容。撤销接线时暂存移除前的信号记录，重做后还原；非命令式修改仍以保存为准清除脏标。
+   * **自动配对**：将连线转换为 Goto/From 时，先在当前页检查所有 Goto 和 From 的有效键（非空 `tag`，否则用 `main_parameter`），包含尚未成对的端点。优先使用 `tag_<连线编号>`，冲突时取第一个空闲的 `_1`、`_2` 等后缀。整对共用一个新键，整次转换可一步撤销和重做；不重命名既有块，不限制用户手工同名。
    * **连线保真**：工程保存连线附加标签的文字、路径比例与次序，以及分支悬空线的锚定类型和世界坐标折点。旧文件省略这些字段时，按无附加标签、端口锚定处理。创建子系统时，挂在选中块上的悬空连线随块进入子页，挂在未选中块上的连线留在父页，撤销/重做不丢失或复制这些连线。
    * **容量及兼容**：64 MiB（67,108,864 字节）为读写共同上限。超过上限时在打开目标文件之前拒绝保存，保留原文件和未保存状态。读取旧预设时仅将显式块 ID 0 和它的端点引用映射到未使用的正编号，根页 ID 仍为 0。
    * **重开后继续编辑**：普通线与悬空线共用编号；注释与其连接共用另一编号。重开后从全工程恢复下一编号，保留失效模型书签引用的已删页 ID，层序从各页现存对象的最大值继续。工程根字段 `sample_time_filter` 为采样率字符串数组，缺省或空数组均为不过滤；页缩放文件范围为 `[0.01, 100]`，激活时再按当前交互配置限幅。
@@ -248,11 +255,13 @@ $$\alpha(p) = \min_{i=1..k} \alpha_i(p)$$
 
 ## 9. 12 项外置校准清单与热配置映射
 
+启动时若提供非空 `--config-dir`，只读取该目录。否则从程序目录向上查找默认 `config/`；构建 `canvas_app` 会同步程序旁的默认副本，不改写外部目录。
+
 所有未定死的设计参数均归口于 [ConfigService](../../modules/canvas_core/include/canvas/core/config_service.h)，采用 `config/` **目录级 `QFileSystemWatcher` + `100 ms` 防抖 + `QSaveFile` 原子写**实现零 C++ 重编译热重载（并保持 `ThemeTokens` 编译期默认回退）：
 
 | 校准编号 | 校准目标 | 对应配置字段与文件 |
 | :--- | :--- | :--- |
-| **`Calibration #1`** | 选区蓝框/发光、块名选中色、参考角括号、焦点框、Resize 手柄像素 | `ThemeConfig`: `selection`, `reference`, `selection_glow`, `selected_block_name`, `selection_outline_px`, `selection_glow_px`, `reference_arm_px`, `reference_outset_px`, `focus_outline_px`, `multi_box_outset_px` (`CanvasThemeConfig.json`) |
+| **`Calibration #1`** | 选区蓝框/发光、块名选中色、参考角括号、焦点框、Resize 手柄像素 | `ThemeConfig`: `selection`, `reference`, `selection_glow`, `selected_block_name`, `reference_arm_px`, `reference_outset_px`, `focus_outline_px`, `multi_box_outset_px` (`CanvasThemeConfig.json`) |
 | **`Calibration #2`** | 框选矩形填充/描边与相交/全包含判定策略 | `ThemeConfig`: `marquee_fill`, `marquee_border`, `marquee_outline_px`；`InteractionConfig`: `block_selection`, `wire_selection` (`intersection` / `containment`) |
 | **`Calibration #3`** | 块边框、标量/宽线/控制线世界线宽与屏幕保底宽度 | `ThemeConfig`: `block_border_world_px`, `scalar_wire_world_px`, `wide_wire_world_px`, `wide_wire_floor_px`, `control_wire_world_px` |
 | **`Calibration #4`** | 阴影与字号/图标 LOD 阈值、Content Preview 尺寸与深度 | `ThemeConfig`: `modern_theme_enabled`, `shadow_lod_min_zoom`, `text_lod_screen_px`, `icon_lod_zoom`, `content_preview_max_depth`, `content_preview_min_*` |
@@ -262,5 +271,9 @@ $$\alpha(p) = \min_{i=1..k} \alpha_i(p)$$
 | **`Calibration #8`** | 滚轮互斥、缩放倍率/上下限、Minimap 模式/延时/连线阈值与 Fit 动画时长 | `InteractionConfig`: `scroll_wheel_controls_zoom`, `wheel_zoom_step`, `wheel_pan_step_px`, `minimum_zoom`, `maximum_zoom`, `fit_padding_*`, `minimap_mode`, `minimap_wire_limit`, `minimap_delay_ms`, `fit_animation_ms`, `minimap_width_px`, `minimap_height_px`, `keyboard_pan_*`, `keyboard_nudge_*` |
 | **`Calibration #9`** | Commented Out 灰罩、Comment Through 线色与 `/* */` 徽标尺寸 | `ThemeConfig`: `comment_veil`, `comment_through_line`, `comment_badge_px` |
 | **`Calibration #10`** | 交叉样式开关、Tunnel 半宽/羽化与平局下穿方向、Hop 拐角避让 | `InteractionConfig`: `cross_style`, `tunnel_fade_length_px`, `tunnel_half_gap_px`, `crossing_vertical_under_horizontal`, `hop_corner_clearance_px`, `line_hop_radius_px` |
-| **`Calibration #11`** | 各类总线间距线宽、4 种物理域色彩与 13 槽 Sample Time 调色板 | `ThemeConfig`: `virtual_bus_*`, `nonvirtual_bus_*`, `array_bus_*`, `domain_*`, `sample_time_palette`（`classic` / `color_blind_accessible`） |
+| **`Calibration #11`** | 总线间距、4 种物理域色彩与 13 槽 Sample Time 调色板 | `ThemeConfig`: `virtual_bus_offset_px`, `array_bus_offset_px`, `domain_*`, `sample_time_palette`（`classic` / `color_blind_accessible`） |
 | **`Calibration #12`** | 块名悬停延时、Port Value 刷新周期、连续粘贴步长与边缘自动滚屏 | `InteractionConfig`: `edit_key_parameter_on_add`, `block_name_hover_delay_ms`, `port_value_refresh_interval_ms`, `repeated_paste_offset_*`, `edge_scroll_*` |
+
+**边界规则**：缩放下限约束为 `[0.01,100]`，上限为 `[0.5,100]`，限幅后若顺序颠倒则交换。滚轮缩放步长小于 1.01 使用默认值。标量、宽线与控制线世界线宽以及宽线屏幕下界小于 0.5 或非有限时回退到对应默认值；`wide_wire_floor_px` 超过 5 时按 5 处理。整数配置项不将小数或溢出值解释为显式的 0；引线和动作条延时仍遵循整次拒绝规则。
+
+**配置文件边界**：随附主题中的 `colors.virtual_bus`、`colors.nonvirtual_bus`、`colors.array_bus`、`dimensions.selection_outline_px`、`dimensions.selection_glow_px`、`dimensions.nonvirtual_bus_width_px` 当前不是可回写参数。服务忽略这六个键，保存主题时不会保留它们。

@@ -176,7 +176,7 @@ struct HybridLayoutContext {
 
 // Stage 4 entry (implemented in hybrid_layout_control_zone.cc).
 // Returns false when layout was aborted due to budget exhaustion.
-bool ArrangeControlLowerZone(HybridLayoutContext* ctx);
+bool ArrangeControlLowerZone(HybridLayoutContext* ctx, std::size_t spare_nodes);
 
 // Stage 5 entry (implemented in hybrid_layout_corridor.cc).
 void RouteHybridCorridorAndFinalize(HybridLayoutContext* ctx,

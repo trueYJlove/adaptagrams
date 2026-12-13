@@ -2052,14 +2052,12 @@ bool TryPlaceBusbarSldTrackC(
         return false;
       }
     } else {
-      c_bbox = candidate_rects[comp.front()];
-      for (Id bid : comp) {
-        const Rect& r = candidate_rects[bid];
-        c_bbox.l = std::min(c_bbox.l, r.l);
-        c_bbox.t = std::min(c_bbox.t, r.t);
-        c_bbox.r = std::max(c_bbox.r, r.r);
-        c_bbox.b = std::max(c_bbox.b, r.b);
-      }
+      // Packing can only translate an island. First separate its members
+      // locally, preserving already clear components and their pin poses.
+      c_bbox = ResolveComponentOverlapsAndReprojectBuses(
+          comp, {}, blocks, hints, adj, chosen_qts, {}, cfg,
+          std::max(0.0, FiniteOr(cfg.obstacle_buffer, 8.0)), &candidate_rects,
+          &candidate_blocks);
     }
     comp_bboxes[ci] = c_bbox;
     shelf_boxes.push_back({ci, c_bbox.r - c_bbox.l, c_bbox.b - c_bbox.t});

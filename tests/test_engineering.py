@@ -2,6 +2,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 import csv
 import io
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -34,6 +35,27 @@ class BenchmarkTest(unittest.TestCase):
             with report.with_suffix('.csv').open(encoding='utf-8') as f:
                 self.assertEqual({r['process_status'] for r in csv.DictReader(f)}, {expected})
             self.assertEqual(result, int(expected != 'OK'))
+
+    @unittest.skipUnless(os.environ.get('LOCALROUTE_BENCH_EXE'), 'requires bench_large_scale')
+    def test_small_grid_and_profile_rounds(self):
+        with tempfile.TemporaryDirectory() as path, redirect_stdout(io.StringIO()):
+            exe = os.environ['LOCALROUTE_BENCH_EXE']
+            args = ['--scales', '64', '--modes']
+            drag = [exe, str(Path(path) / 'drag')] + args
+            profile = [exe, path] + args
+            self.assertEqual(bench.main(drag + ['local4', 'async']), 0)
+            self.assertEqual(bench.main(profile + ['profile4', '--rounds', '2']), 0)
+            for rnd in (1, 2):
+                lines = Path(path) / f'round-{rnd}' / 'profile4-64-lines.csv'
+                with lines.open(encoding='utf-8') as f:
+                    rows = list(csv.DictReader(f))
+                self.assertEqual(len(rows), 128)
+                for field in ('setup_ms', 'graph_ms', 'search_ms', 'other_ms'):
+                    self.assertGreater(sum(float(row[field]) for row in rows), 0)
+
+    def test_duplicate_matrix_entry(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            bench.main(['stub', '.', '--scales', '64', '64'])
 
     def test_settled_without_poll(self):
         rows = [dict.fromkeys(bench.FIELDS, '1') for _ in bench.SCENES['async']]
@@ -149,26 +171,51 @@ class LayersTest(unittest.TestCase):
                 self.assertEqual(len(errors), 1)
                 self.assertIn(error, errors[0])
 
+    def test_partial_ninja_build(self):
+        first = 'CMakeFiles/local_router.dir/src/a.cc.o'
+        second = 'CMakeFiles/local_router.dir/src/sub dir/b.cc.o'
+        moc = 'modules/core/CMakeFiles/canvas_core.dir/autogen/mocs_compilation.cpp.o'
+        graph = [obj + ': CXX_COMPILER' for obj in (first, second, moc)]
+        graph.append('CMakeFiles/test_unit.dir/tests/test.cc.o: CXX_COMPILER')
+        valid = ': #deps 1, deps mtime 1 (VALID)'
+        deps = [first + valid, '    include/localroute/x.h', moc + valid,
+                '    include/localroute/x.h', 'CMakeFiles/local_router.dir/old.o' + valid]
+
+        def errors(records, targets):
+            return list(gate.check_compiled_deps(records, gate.ROOT,
+                                                 {'local_router', 'canvas_core'}, targets))
+
+        for records in (deps, deps + [second + valid.replace('VALID', 'STALE')]):
+            found = errors(records, graph)
+            self.assertEqual(len(found), 1)
+            self.assertIn(second, found[0])
+        full = deps + [second + valid, '    include/localroute/x.h']
+        self.assertFalse(errors(full, graph))
+        self.assertIn(moc, errors([line for line in full if moc not in line], graph)[0])
+        self.assertIn('no production objects', errors(full, [graph[0]])[0])
+
     def test_msvc_ninja_paths(self):
         # Ninja uses the same deps headings for .obj; drive letters and path
         # separators differ, and paths may include spaces.
         title = r'CMakeFiles\local_router.dir\src\x.cc.obj: #deps 1, deps mtime 1 (VALID)'
+        graph = ['CMakeFiles/local_router.dir/src/x.cc.obj: CXX_COMPILER__local_router']
         lines = [title, r'    C:\Program Files\Qt\include\QtCore\QFile']
-        found = list(gate.check_compiled_deps(lines, gate.ROOT, {'local_router'}))
+        found = list(gate.check_compiled_deps(lines, gate.ROOT, {'local_router'}, graph))
         self.assertEqual(len(found), 1)
         self.assertIn('forbidden Qt dependency', found[0])
         clean = [title, r'    C:\Program Files\MSVC\include\vector']
-        self.assertFalse(list(gate.check_compiled_deps(clean, gate.ROOT, {'local_router'})))
+        self.assertFalse(list(gate.check_compiled_deps(clean, gate.ROOT, {'local_router'}, graph)))
 
     def test_indirect_headers(self):
         title = 'CMakeFiles/local_router.dir/src/a.cc.o: #deps 2, deps mtime 1 (VALID)'
+        graph = ['CMakeFiles/local_router.dir/src/a.cc.o: CXX_COMPILER__local_router']
         for path in ['modules/canvas_widgets/canvas_widget.h', 'tests/demo.h',
                      'external/QtCore/QFile']:
             lines = [title, '    ' + str(gate.ROOT / path)]
-            self.assertTrue(list(gate.check_compiled_deps(lines, gate.ROOT, {'local_router'})))
+            self.assertTrue(list(gate.check_compiled_deps(lines, gate.ROOT, {'local_router'}, graph)))
         clean = [title, '    ' + str(gate.ROOT / 'include/localroute/layered_layout.h')]
-        self.assertFalse(list(gate.check_compiled_deps(clean, gate.ROOT, {'local_router'})))
-        self.assertTrue(list(gate.check_compiled_deps([], gate.ROOT, {'local_router'})))
+        self.assertFalse(list(gate.check_compiled_deps(clean, gate.ROOT, {'local_router'}, graph)))
+        self.assertTrue(list(gate.check_compiled_deps([], gate.ROOT, {'local_router'}, graph)))
 
 
 if __name__ == '__main__':

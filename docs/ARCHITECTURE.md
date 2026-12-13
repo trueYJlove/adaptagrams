@@ -28,25 +28,29 @@
 - **L1 画布领域模型与配置层**（`modules/canvas_core/`）：仅依赖 `Qt5::Core` + `local_router`。承载画布状态、主题与交互配置（`ThemeConfig`/`InteractionConfig`）、快捷键注册表（`ShortcutRegistry`）、序列化与项目加载。
 - **L2 渲染基础组件层**（`modules/canvas_render/`）：依赖 `Qt5::Gui` + L1。提供视口相机、`RenderPipeline` 管线骨架、单源视觉公式、矢量符号绘制器与跨越隧道数学。
 - **L3 Qt 工作台控件**（`modules/canvas_widgets/`）：依赖 L0、L1、L2 与 `Qt5::Widgets`、`Qt5::Svg`。提供 `CanvasWidget`、主窗口、停靠面板、撤销栈与内置演示场景。工作台 SVG 图标统一经 `MakeUiIcon()` 创建；Qt 5 负责逻辑尺寸与设备像素的转换，`UiSvgIconEngine` 按收到的像素尺寸渲染。画布的可见线段缓存保存几何、端帽标记、渲染分桶和网络键（`net_key`）；交叉检测按网络键排除同网线段。
-- **L4 桌面入口**（`apps/canvas_app/`）：链接 L3；Windows 另链接 `Qt5::WinMain`。生产目标不得引用 `tests/`。
+- **L4 桌面入口**（`apps/canvas_app/`）：链接 L3；Windows 另链接 `Qt5::WinMain`。生产目标不得引用 `tests/`。构建 `canvas_app` 时按内容同步程序旁的两份默认 JSON，不依赖可执行文件重新链接。显式 `--config-dir` 优先。
 
 主窗口的工程打开与保存快捷键由文件菜单的 `QAction` 独占注册。工具栏点击调用同一处理函数，不在窗口快捷键表中额外注册。检查器只把触发控件对应的属性写入当前模型，在画布撤销栈中按字段记录与回放差异。检查器与内联编辑器都通过 `CanvasBlockState::SetMainParameter()` 修改主参数；对 Goto/From 还同步修改匹配用的 `tag`。加载和撤销按原值还原，不推断或重写旧工程的标签。
+
+信号标记命令 `kEditSignalFlags` 只保存日志、测试点和断点的小型前后值，只回放发生变化的字段。标签与手调折点只回放相关的位置、附加标签或对角线标志。接线等拓扑命令在移除连线时将当时的信号记录移入命令，恢复时交还模型；不以初建快照覆盖此后写入的端口值。自动转换为 Goto/From 时，标签分配和模型推导共用 `EffectiveTag()`，作用域为当前页。
 
 工程 JSON 将附加信号标签与分支悬空线的锚定类型作为 L1 可选字段持久化，缺省保持旧工程的解释。分支坐标不解释为端口相对的折点。子系统分组按连接块转移悬空信号，沿用父页删除和子页快照共用的撤销宏。
 
 分组先核对父子页所需的块与连线编号。封装块与普通模板共用 `BuildPinsForCounts`，按端口所在侧取得实际编号，分方向按原连线 ID 升序匹配子页端口。临时路由器校验封装块，子页独立完成构建与布线，之后才开启父页撤销宏并提交两页的编号上界。
 
-测试构建用 CMake 导出各生产目标的直接链接、接口链接与源文件清单。CTest 的 `repo.redlines` 校验上述允许边和源码；单配置 Ninja 还通过 `repo.compiled_layers` 检查实际编译记录（含生成对象及传递头文件），须先构建全部生产目标。其他生成器不提供这项编译依赖检查。
+测试构建用 CMake 导出各生产目标的直接链接、接口链接与源文件清单。CTest 的 `repo.redlines` 校验上述允许边和源码；单配置 Ninja 还通过 `repo.compiled_layers` 逐个匹配当前构建图中的生产对象与有效依赖记录（含自动生成的翻译单元），再检查传递头文件。缺失或过期的对象记录不能由同目标的其他对象替代，须先构建全部生产目标。其他生成器不提供这项编译依赖检查。
 
 完整的逐文件职责索引与模块导航见 [`docs/guide/18_file_index.md`](guide/18_file_index.md) 与 [`docs/guide/00_index.md`](guide/00_index.md)。
 
 自动排版在选区避障和注释跟随后预检候选几何。L3 调用 L0 的只读 `LocalOrthogonalRouter::CheckLayoutUpdates` 校验矩形、空间网格覆盖和引脚，再校验引脚身份及注释和候选线路的坐标范围。同步与异步共用这道检查；若不通过，提示用户并保留原模型、保存点和撤销历史。
 
-排版命令只回放自己改动的姿态、注释矩形和手工斜线标记，不覆盖排版后写入的仿真值、显示开关或标签。旧排版撤销快照的裁剪只清除可重算的路线；若一条连线在排版前后任一侧是手工走线，双方点列作为工程状态保留。
+排版在实际布线和兜底完成后才比较命令前后状态，不能仅凭模块未移动认定为空操作。无实际变化时保留当前保存点、撤销和重做分支，不触发历史裁剪。排版命令只回放自己改动的姿态、注释矩形和手工斜线标记，不覆盖排版后写入的仿真值、显示开关或标签。旧排版撤销快照的裁剪只清除可重算的路线；若一条连线在排版前后任一侧是手工走线，双方点列作为工程状态保留。
 
 ## 3. 核心算法与机制详解
 
-**分层排版预算**：`ComputeLayeredLayout` 以 `LayoutConfig::max_total_nodes_budget` 为本次请求的硬上限。可移动模块、各层 Area 代理和跨层虚节点共享预算；锁定模块只作为障碍物。超限时返回 `skipped_due_to_budget`，不返回可应用的局部结果。详见[自动排版规格](specs/auto_arrange_spec.md)。
+**统一排版预算**：信号、电气和混合域都以 `LayoutConfig::max_total_nodes_budget` 为本次请求的硬上限。可移动模块、各层 Area 代理和跨层虚节点共享预算；锁定模块只作为障碍物。超限时返回 `skipped_due_to_budget`，不返回可应用的局部结果。混合域先为物理区、停靠激励和控制区预留真实节点，剩余预算才可供各控制分量使用；可选质量检查只在最终合图上执行。详见[自动排版规格](specs/auto_arrange_spec.md)。
+
+**排版提交边界**：同步与异步入口共享 `ApplyLayeredLayoutAndFallback(..., require_valid)`。若保护列表中的任一连线未在本批完成或最终状态不是 `kValid`，本次修改回滚并返回空列表，不向后台发布差量。默认保护列表为空，仍允许正常的仅显示结果。局部排版保护原本有效的跨可动集连线，先试原候选，必要时有限次整体平移；Track C 在装箱前分离独立岛重叠，并检查非对向单出口的端部净空。详见[排版规格](specs/auto_arrange_spec.md)和[单线图规格](specs/busbar_sld_architecture_spec.md)。
 
 **短折线对齐**：四向 BK 平衡后，普通控制图的相邻端口与跨层通道可能只差几个世界坐标单位。分轨前按层内净空试移真实模块及其中心线直连组，仍由原走廊路由生成精确端点；不在绘制阶段隐藏短竖段。范围与跳过条件见[自动排版规格](specs/auto_arrange_spec.md)。
 
@@ -59,7 +63,9 @@
 
 ### 3.2 多级路由管线（`LocalOrthogonalRouter::SolveOne`）
 
-对每一条待求连线，按成本由低到高依次经过 4 个阶段，任一阶段产出均需通过统一的 `accept()` 全局碰撞与方向复验：
+对每一条待求连线，按成本由低到高依次经过 4 个阶段，候选路线由 `accept()` 统一复验方向、直入段、同线自交和全局障碍：
+
+`HasOrthoSelfContact` 对简化后的正交段采用闭区间检查，禁止同一条线的非相邻段穿越、相切或重叠。普通短线直接比较；超过 128 点的开放折线全检按横坐标扫描，复杂度为 $O(n \log n)$，同坐标先加入水平段，再查垂直段，最后移除水平段。已有闭合路径仅允许首尾在共同端点相接。单段分轨只需将移动段和两条邻段与同线其余非相邻段比较，耗时 $O(n)$，障碍查询仍限三段。
 
 1. **前置退化检测与窄缝自适应放行**：
    * 起止引脚重合 → 标记 `Outcome::kCoincidentPins`、`Status::kFailed`；
@@ -67,7 +73,7 @@
    * 若引脚位于第三方模块 `2 * buffer` 膨胀净空缝隙中（`gap < 2 * cfg.buffer` 且未进入本体矩形），不直接弃算或落入 `[buffer, 2 * buffer)` 封闭死区，而是将对应起止端点与近距第三方障碍的有效缓冲通过 `PinchedBuffer(gap, cfg.buffer)` 统一收缩至 `std::clamp(gap * 0.5 - 0.5, 0.0, cfg.buffer)`（无方向距离口径：包含位于端口侧后方但距引脚 `< 2 * cfg.buffer` 的第三方障碍；`LazyHananAStarSolver`、`SolveOne::accept()`、`ValidateAndSimplifyRoute()` 与 `ValidateNudgedMiddleSegment()` 均通过共享 `ComputeFacingTerminalTuning` / `PinchedBuffer` 同步），允许从窄缝正常出线并执行完整 A* 避障；正对起止块自身基于正交轴投影重叠校验的 `FacingBlockGap(..., cfg.buffer)` 计算窄缝收缩（仅当 `gap > 2 * kMinPinchedBuf && gap < 2 * cfg.buffer` 时平滑收紧，非正对或大幅错开返回 `0.0` 并保持完整 `buffer` 与 `min_dst_stub`），且窄缝契约不变（`g = 4 px` 为 `Status::kDisplayOnly`，`g >= 8 px` 为 `Status::kValid`）。当启用 `Config::min_dst_stub > 0.0`（如 `canvas_widgets` 默认 `16.0 px` 避让入线实心箭头）时，`SolveOne` 先采集第三方障碍最小 `FrontGap`、调用 `ComputeFacingTerminalTuning` 计算实际 `eff_min_dst_stub`，再据此启用 `FrontGap` 与 `StubAwareObstacleBuffer`（`kMinStubObstacleClearance = 2.0`）：正前方缝隙 `< eff_min_dst_stub + 2.0` 才判定该入线方向走不通（消除 `10 ~ 17.9 px` 正对窄缝下误判 `kBuriedPin`；若 `dp.dirs` 全部正前方受阻，先尝试直连 2 点直线路径 `{a, b}`，仍不通再退回 `Outcome::kBuriedPin` / `Status::kDisplayOnly`）；缝隙在 `[eff_min_dst_stub + 2.0, eff_min_dst_stub + buffer)` 内按 `min(buf, fg - eff_min_dst_stub)` 收缩第三方障碍缓冲，同时对多方向引脚中单一方向极近障（`room < 2.0`）以 `max_safe = max(0.0, min(fg, RectPointGap(r, a)) - 0.5)` 封顶防反向膨胀吞没 `a/b`，保留其余合法入线方向并维护 `>= eff_min_dst_stub` 直入段。
    * **Simple L/Z 快速候选重排与去重**：`SolveOne()` 在水平与垂直方向的 Z 候选坐标尝试中采用栈上 `tried[6]`（容差 `1e-6`）去重以减少冗余空间查询，并固定按“中点 → `pin_stub` → `min_dst_stub` → `buffer`”顺序尝试，确保 `pin_stub` 充裕时不被更短的 `min_dst_stub` 抢占。
 2. **轻量快路径与手动路径锁定（`Config::fast_paths` / `Route::user_modified`）**：
-   * **第零优先级 — 手调路径保留（`user_modified == true`）**：当用户通过 `MoveRouteSegment()` 手动调整过连线线段后，在后续关联模块拖动（含松手 `settled = true`）时优先尝试整线平移与**端点正交修补复用（`RouteMethod::kReuse`）**（其中 3 点 L 线直接重算唯一正交拐点，并在非 `kNative` 验收前经 `SimplifyCoaxialOrtho` 消除共线冗余点与 180° 自重叠回折），通过 `accept()` 复验即保留 `user_modified = true` 与手调中段（不再被 `Simple` L/Z 强行覆盖）；仅当手调中段撞上障碍物或方向非法无法通过复验时，才回退常规求解并自动清除 `user_modified`。
+   * **第零优先级 — 手调路径保留（`user_modified == true`）**：当用户通过 `MoveRouteSegment()` 手动调整过连线线段后，在后续关联模块拖动（含松手 `settled = true`）时优先尝试整线平移与**端点正交修补复用（`RouteMethod::kReuse`）**（其中 3 点 L 线直接重算唯一正交拐点，并在验收前经 `SimplifyOrthoPoints` 消除共线冗余点与 180° 自重叠回折），通过 `accept()` 复验即保留 `user_modified = true` 与手调中段（不再被 `Simple` L/Z 强行覆盖）；仅当复用候选因自交、撞障、方向或直入段不合法而无法通过复验时，才回退常规求解并自动清除 `user_modified`。
    * **第一优先级 — 整线平移复用（`RouteMethod::kReuse`）**：当起止端点位移量 `(dx, dy)` 在 `1e-6` 容差内一致（典型为框选批量拖动内部连线）时，整条旧折线平移后直接复验，命中即微秒级返回。
    * **第二优先级 — L / Z 轻量候选（`RouteMethod::kSimple`）**：优先尝试 2 段 L 型折线及中点/缓冲边界对齐的 3 段 Z 型折线并复验；只要拖动后存在无障碍的简洁 2/3 段通路，折线会立即自动收直，彻底消除旧中段残留导致的 4 拐回折尾巴。在显式整理（`AutoRouteConnectors`）模式下，会跳过 `kReuse` 并检查候选是否与 `occupied_wires` 重叠，避免快路径强挤拥挤缝隙。
    * **第三优先级 — 端点修补复用（`RouteMethod::kReuse`）**：仅当 `Simple` 被障碍物阻挡无法通过且旧路径 `points.size() >= 3` 时，保持原折线中段不变，仅正交修正首尾拐点衔接新引脚位置并复验。
@@ -97,6 +103,7 @@
 3. **带方向状态与最小拐点启发式（`MinRemainingBends`）**：
    * 搜索状态编码为 `((iy * w + ix) << 2) | dir_idx`（4 方向：`kUp/kDown/kLeft/kRight`，禁止 180° 掉头）。
    * 通过四方向坐标旋转将目标入口方向统一映射到 `+X`，按位移与当前朝向奇偶性精确计算最少剩余拐点数（0–4 拐），启发式 `h = manhattan + min_bends * penalty` 严格可采纳。
+   * 所有可行终点入口方向相同时，若最小直入要求超出终点缓冲，预留从引脚到最近合法拐点之前的网格，避免穿过这段必经直线的低代价前缀挤掉合法绕行。多方向不统一封锁。每次降低目标代价前，沿父指针连同首尾逃逸段重建、简化并检查整条折线；有自交则继续搜索，原三阶段预算不变。
    * 贴边微段附加极小软偏置（`1e-4`），在等长路径间优先选择居中通道。
 4. **三阶段搜索与零堆分配工作区**：
    * **Pass 1（精确最优）**：权重 `1.0`，紧凑步数上限（截断窗口 `800` 步、常规窗口 `2,500` 步），保证绝大多数连线获得最优低拐点居中路径。
@@ -127,6 +134,7 @@
 * **严格 FIFO 增量拓扑与拖动合并（`pending_ops_`）**：高频拖动调用 `Move()` 时，同模块位移合并覆盖到 `edits_`；当调用 `AddBlock`、`RemoveBlock`、`AddConnector`、`RemoveConnector`、`UpdateBlockPins`、`RestoreRoute`、`MoveRouteSegment` 或 `AutoRouteConnectors` 时，先经 `FlushCoalescedEditsLocked()` 将此前合并的 `edits_` 刷入有序队列 `pending_ops_` 末尾，再入队本次操作并递增 `generation_` 丢弃过期后台结果，确保双副本重放严格保序、零悬空 ID 竞态。
 * **后台求解与分轨**：`SolveWave()` 按优先区和普通区切分；至少 64 条且有多核时，每组至多 64 条，最多 8 个并发求解任务，小波次逐条求解。普通结果受 `ready_.size() < 128` 背压控制。每个需要分轨的波次保留末组，待此前结果被取走后，由 Worker 在私有副本上执行 `FinishNudge()`。局部只备份种子；全图绕行可改动其他线，因此备份全图路线与紧缩标记，不克隆整个模型。
 * **限量发布与版本隔离**：Worker 先发布已显示连线的分轨差量，末组直接发布最终路线。两者同享 `Poll(max_results, &updated)` 预算，已进入队列的分轨差量可跨多帧消费；返回值只统计新求解条数，可能为零而 `updated` 不为空。每次交付以单条完整路线及其紧缩标记为单位，不保证整个波次在同一帧显示。换代时只回滚未消费的结果，再按 FIFO 重放新编辑，不覆盖已接受的更新或手调路径。
+* **析构与普通换代分开处理**：仅析构设置原子停止标记 `stopped_` 并唤醒、等待 Worker 退出。全图备份、分轨轴、分带、簇、重规划和绕行候选之间检查此标记，停止后直接舍弃私有副本，不发布部分结果。普通编辑仅改变代号，仍须按原规则完成未消费差量回滚。当前同步求解器调用不能被强制打断，析构不是固定毫秒时限的操作。
 * **收敛与异常**：`NeedsPoll()` 覆盖待算、待发布、代际切换、拓扑/位置增量、尾部分轨和异常。单波次异常由 Worker 恢复未交付路线，当前代错误由 `Poll()` 一次性重抛，后续编辑仍可继续。分轨计算不持有队列锁；换代可以丢弃旧结果，但不会强行中断正在执行的求解器。
 
 ### 3.6 局部焊点检测、无损端口更新与手动调线
@@ -135,6 +143,7 @@
    * 纯只读局部查询接口（仅扫描调用方传入的当前视口可见连线子集，绝不扫描全图）：先过滤 `Status::kValid` 且点数 `>= 2` 的连线，当传入可选 `conn_net_ids` 时按统一等势网键分组（未传时向后兼容按 `(src, sp)` 分组），对单线组直接零分配跳过。
    * 对多线同网组提取水平/垂直线段并收集组内所有连线首尾端点集合，检出三类电气分叉点（排除组内所有起终点自身以防共享多线目标引脚边框误画圆点）：**T 型分叉点**（一方内顶点严格落在另一方线段内部）、**共享段分叉端点**（共线重叠区间端点处两条线朝不同方向离开）、**同网十字交点**（同网水平段与垂直段严格内部相交）；组内先对完全重合的候选去重，再按 X 扫描、在活动 Y 有序集合中查找容差内的端点；全局按坐标顺序保留首个 `1e-3` 容差代表点。不同网（不同 `net_id`）交叉绝不产生焊点。
    * 每个方向至多 32 段时直接检查；段数更多时，按严格开区间扫描内顶点与十字交点，正反向扫描共享区间两端。活动集合按精确轨道坐标而非容差分桶，按连线 ID 计重，匹配必须来自另一条线。同轨高扇出不再逐线配对；密集交叉或容差内大量不同轨道仍可能产生二次量级的候选访问。
+   * 焊点几何与选区着色分离。L3 的 `HighlightedJointMask` 在当前帧使用裁剪后的高亮折线；焊点或线段不超过 16 时直接检验，否则分别沿两轴扫描。活动集合按线段方向排序，只保存容差带内未命中的焊点，命中即移除，避免共享主干反复扫描同一批焊点。掩码按原始点序输出，交叉裁剪和线路绘制共用 `SignalBucketLines` 的样式映射。
 2. **原生无损端口更新与路径恢复（`UpdateBlockPins` / `RestoreRoute`）**：
    * `UpdateBlockPins(block_id, new_rect, new_pins)` 原地更新模块包围盒与端口列表，自动移除失效引脚上的连线，对仍保留引脚上的连线**保持原 `conn_id` 与 `user_modified` 锁定状态**并置脏待重算；`RestoreRoute(conn_id, route)` 用于轻量增量 `Undo/Redo` 微秒级回放路径状态，会对传入的 `Status::kValid` 快照执行 $O(1)$ 起止端点与当前 `PinPosition` 对齐校验（容差 `1e-6`，不对齐或点数 `< 2` 时自动降级为 `Status::kPending` 并置脏），在 `AsyncLocalRouter` 中恢复（或降级为）`Status::kPending` 时会保留/重入 `pending_` 等待异步收敛。
 3. **手动拖拽连线线段与同源主干随拖联动（`MoveRouteSegment`）**：
@@ -159,6 +168,8 @@
 
 构造、运行时 `set_stub_lengths()` 与画布配置共用 `Config::IsValidStubLength()`：两种端口引线长度均须为 `[0, 10000]` 内的有限值，非法更新不会部分生效。
 
+画布的 JSON 加载与热更新、配置服务 setter、控件直接绑定共用 L1 的 `NormalizeInteractionBounds()` 和 `NormalizeThemeWidths()`。缩放上下限先限幅再排序；宽线屏幕下界不超过绘制上界 5 px，避免给 `std::clamp` 传入倒置的区间。
+
 | 字段 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `cell` | `256.0` | `SpatialGridIndex` 单元格边长（建议为模块平均宽度的 2～3 倍） |
@@ -175,7 +186,7 @@
 | `budget` | `120` | 单次局部求解传入求解器的最大障碍物数量预算 |
 | `settle_nudge` | `false` | 松手时是否传递 `nudge = true` 给求解器 |
 | `fast_paths` | `true` | 是否启用旧折线整线平移、L/Z 轻量候选与端点修补快路径 |
-| `profile` | `false` | 是否记录 `Route::profile` 分项耗时（建图、搜索、查询、复验） |
+| `profile` | `false` | 是否记录 `Route::profile` 分项耗时（查询、原生求解准备、建图、搜索、搜索后处理、复验）；默认不读取分项时钟 |
 | `enable_channel_nudging` | `true` | **默认开启**：是否启用局部通道等距分轨（支持 `set_enable_channel_nudging(bool)` 实时切换） |
 | `wire_overlap_penalty` | `25.0` | 窄缝多线共线重合软惩罚权重（设为 `0.0` 时关闭拥挤检测） |
 
@@ -300,6 +311,8 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 ### 5.5 桌面工程会话
 
 `MainWindow` 把保存、替换和关闭操作交给明确的目标画布，不用活动标签推断其他会话的文件名。`CanvasWidget` 聚合活动页的撤销保存点和工程改动；从根页遍历可达页面后同步提交，成功才记录路径与保存点。载入先在临时结构中验证所有权树、活动页及导航链，再切换会话。子系统副本与树内导航的语义见 [ADR-0005](adr/0005-project-session-and-hierarchy.md)。
+
+分轨开关随会话内的页面路由器保存。`ActivatePage` 与 `InstallExternalPage` 从目标路由器恢复开关，主窗口阻断菜单信号后同步勾选状态。恢复设置不调用用户切换入口，不额外重布线，也不改变页面撤销栈或工程保存点。工程文件未增加分轨字段。
 
 画布内部剪贴板与保存共用 `PageData` 值快照，但不通过 JSON 中转。复制只遍历所选模块拥有的已实例化子树，剪切在快照完成并检查编号容量后才删除原选区。粘贴和拖拽复制分离页内编号映射与工程级页面所有权，在临时结构中重建子树，再将其挂到实际粘贴位置。`kAddItems` 的撤销与重做复用 `DetachPages` / `RestorePages`，不与原页共享撤销栈。
 

@@ -48,6 +48,8 @@ flowchart TB
 3. **松手原子提交（集群 3 & 4）**：正常松手时 `canvas_mouse_release.cc` 调用 `canvas_wiring_heal.cc` 的 `FinishBlockDrag()`（而在拖拽中途触发 `Undo`/`Redo`/`Delete` 时则由 `canvas_wiring_commit.cc` 的 `CommitActiveDrag()` 转发至 `FinishBlockDrag()`），打包前/后块位置与路由到 `EditPayload`，经 `canvas_widget.cc` 的 `PushEditPayload()` 压入当前页独立的 `QUndoStack`（`CanvasEditCommand`，每页上限 101 步）。
 4. **撤销回放与 UI 同步（集群 1 & 3）**：用户按 `Ctrl+Z`，`canvas_keyboard.cc` 经 `ShortcutRegistry` 触发 `canvas_edit_commands.cc` 的 `Undo()` → `ApplyEditPayload()` 恢复位置与路由，并发出信号通知 `MainWindow` 与 `PropertyInspectorWidget` 刷新 `*` 脏标与属性面板。
 
+验证命令边界：接一根线，点 Log，打开端口值显示后保存。依次撤销日志和接线，再重做两次，端口值与日志应和存档一致。日志只拥有自己的标记；接线撤销在移除前取得最新信号状态。再试着让现有 Goto/From 与待转换连线的默认标签重名；转换后执行 `Ctrl+D`，两对标签应彼此独立。
+
 ---
 
 ## 三、文件漫游（按 6 大功能集群拆解）
@@ -88,7 +90,7 @@ flowchart TB
 | `modules/canvas_widgets/canvas_edit_commands.cc` | 实现 `Undo()`、`Redo()`、`ApplyEditPayload()`（统一正/反向回放所有 `EditPayload::Kind` 并收尾裁剪失效选区）、`RouteAll()` 与调试用 `ExportViewportSvg()`。 |
 | `modules/canvas_widgets/canvas_editing.cc` | 实现全套图元编辑操作：`AddBlockFromTemplate()`（强制 `ClampBlockDimensions()` 5×5 下限）、`SpawnBlockAtCenter()`、`CopySelection()`、`CutSelection()`、`PasteSelection()`（支持连续粘贴阶梯偏移）、`SelectAll()`、`ClearSelection()`、多选对齐/分布/等尺寸（`AlignSelection()` 等）与混合选区删除。 |
 | `modules/canvas_widgets/canvas_subtree_copy.cc` | `CaptureSubtrees()` 按父页优先捕获子树；`PrepareBlockCopies()` 重建各页引用，`InstallCopiedPages()` 关联新所有者并刷新内容预览。 |
-| `modules/canvas_widgets/canvas_auto_arrange.cc` | 桥接 L0 排版引擎：`AutoRouteSelection()`（触发选中连线拥挤避让重布）与 `ArrangeSystemAutomatically()`（收集控制/电气/混合/母线单线图拓扑，调用 L0 `ComputeAutoLayout()`，经 `CanPublishLayout()` 预检候选几何，路由提交后用 `ApplyLayoutVisuals()` 回写变更字段；撤销与重做复用同一字段逻辑，并在超过异步阈值时配合 `WaitCursorGuard` 保护界面响应）。 |
+| `modules/canvas_widgets/canvas_auto_arrange.cc` | 桥接 L0 排版引擎：`AutoRouteSelection()`（触发选中连线拥挤避让重布）与 `ArrangeSystemAutomatically()`（收集控制/电气/混合/母线单线图拓扑，调用 L0 `ComputeAutoLayout()`，经 `CanPublishLayout()` 预检候选几何，局部外连线校验失败时由 `RetryBoundaryPlacement()` 试移，路由提交后用 `ApplyLayoutVisuals()` 回写变更字段；撤销与重做复用同一字段逻辑，并在超过异步阈值时配合 `WaitCursorGuard` 保护界面响应）。 |
 | `modules/canvas_widgets/canvas_diagram.cc` | 从 `UpdateDiagram()` 跟踪总线与标签传播：先按依赖求值，再把类型、物理域及维数的差异交给当前页撤销栈；排查反馈时先区分创建器环和纯标签环。 |
 | `modules/canvas_widgets/canvas_model_ops.cc` | 模型状态与检查器联动：提供 `CaptureViewportThumbnail()`、Viewmarks 失效标灰（`RefreshViewmarksValidity()`、`AddCurrentViewmark()`、`JumpToViewmarkById()`、`OpenViewmarksGallery()`）、单选查询（`GetSingleSelectedBlockId()`/`GetSingleSelectedConnId()`）与属性检查器回写（`UpdateBlockVisualFromInspector()` 等）。 |
 | `modules/canvas_widgets/canvas_selection_nav.cc` | Selection Mode 键盘焦点导航（`FocusNextBlock()`、`FocusFarthestBlock()`、`FocusTopLeftBlock()`、`ToggleFocusedBlockSelection()`）、Movement Mode 键盘微调（`MoveSelectionBy()`）、模型层级树构建与跳转（`BuildHierarchyTreeNodes()`、`NavigateToHierarchyTarget()`），以及调用 L1 `ModelSerializer` 的工程读写（`SaveProjectFile()` 等）。 |
@@ -104,7 +106,7 @@ flowchart TB
 | `modules/canvas_widgets/canvas_wiring_commit.cc` | 拖拽事务原子安全门：`CommitActiveDrag()`（拖拽中途按 `Undo`/`Redo`/`Delete` 前强制原子提交，防止状态撕裂）与 `CancelActiveDrag()`（按 `Esc` 或切换画布锁时无痕回滚全部临时几何与框选前选区）。 |
 | `modules/canvas_widgets/canvas_mouse_press.cc` & `modules/canvas_widgets/canvas_mouse_press_primary.cc` | 鼠标按下总入口与主画布分发：优先短路拦截 Minimap、HUD、画布锁与 Palette 工具，随后在 `HandleMousePressPrimaryCanvas()` 中快照 `shiftAtPress`/`ctrlAtPress`，按精确优先级启动拖拽、连线、分支、缩放或框选；并维护空闲态光标反馈 `UpdateIdleCursor()`。 |
 | `modules/canvas_widgets/canvas_mouse_move.cc` | 鼠标移动状态机：处理块拖拽吸附、线段平移、`Shift` 斜线拉点、实时框选更新、悬停名称延时与画布边缘自动滚屏（`UpdateEdgeScrollTimer()`、`OnEdgeScrollTick()`）。 |
-| `modules/canvas_widgets/canvas_mouse_release.cc` | 鼠标释放收口与实时框选引擎：`UpdateRubberBandLiveSelection()`（按进入序维护多选参考对象 `marquee_enter_order_`，并在松手时依据命中结果决定提交编辑、触发 `kEmptyMarquee` 动作栏或恢复空闲态）。实时命中集合扣除仍在框内的旧成员，仅对新成员排序。 |
+| `modules/canvas_widgets/canvas_mouse_release.cc` | 鼠标释放收口与实时框选引擎：`UpdateRubberBandLiveSelection()`（按进入序维护多选参考对象 `marquee_enter_order_`，并在松手时依据命中结果决定提交编辑、触发 `kEmptyMarquee` 动作栏或恢复空闲态）。实时命中集合扣除仍在框内的旧成员，仅对新成员按距离平方、种类和 ID 排序。检查待定 L 形线时，别漏掉可能更靠近框选起点的第二段。 |
 | `modules/canvas_widgets/canvas_keyboard.cc` | 键盘事件处理：接入 L1 `ShortcutRegistry` 与 Inline Editing Guard，实现 `M` 双模态切换、`Space` 四态导航 FSM、方向键微调/焦点跳转、旋转翻转（`Ctrl+R`/`Ctrl+I`）、全选/复制粘贴/删除与 `F10`/`F11` 单步调试。 |
 | `modules/canvas_widgets/canvas_dnd_and_menu.cc` | 拖拽放置（接收元件库块模板与 `Zm` 缩放工具 MIME 数据）与上下文右键菜单（区分空白、单块、多选、信号线、Area 与 `Goto`/`From` 配对生成，支持 `Format -> Block Name` 三态与 `Create Subsystem`）。 |
 | `modules/canvas_widgets/canvas_cursors.h` & `modules/canvas_widgets/canvas_cursors.cc` | 按当前 DPR 离屏绘制并缓存的自定义矢量光标工厂：`PaintbrushCursor()`（格式刷）、`HollowCircleCursor()`（悬空/端口）与 `ArrowPlusBoxCursor()`（动态加口），通过内部 `CursorCache` 避免重复构图。 |

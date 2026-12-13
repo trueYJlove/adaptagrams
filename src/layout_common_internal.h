@@ -8,11 +8,23 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <unordered_map>
 #include <utility>
 
-#include "localroute/local_route_solver.h"
+#include "localroute/layered_layout.h"
 
 namespace localroute {
+namespace layout_detail {
+
+// Optional whole-graph gate for electrical and mixed-domain candidates.
+void GatePhysicalPlacement(const std::unordered_map<Id, Block>& blocks,
+                           const std::unordered_map<Id, Conn>& conns,
+                           const std::unordered_map<Id, BlockLayoutHint>& hints,
+                           const std::unordered_map<Id, Block>& placed_blocks,
+                           const std::unordered_map<Id, Rect>& placed_rects,
+                           LayoutResult* result);
+
+}  // namespace layout_detail
 
 inline int NormalizeQuarterTurns(int quarter_turns) {
   return ((quarter_turns % 4) + 4) % 4;

@@ -119,9 +119,11 @@ python3 scripts/check_repo_redlines.py
 3. **L0–L4 跨层包含**：例如 `src/` 包含任意 `<Q...>` 头文件，或 `canvas_render` 包含 `"QWidget"`。
 4. **测试反向污染**：生产模块 `CMakeLists.txt` 引用 `tests/`，或生产控件头文件残留测试专用钩子（`StepSmoke*` / `*ForTest`）。
 
-直接运行脚本只检查文本，包括根 CMake 中生产目标对测试目录的直接引用。变量和间接依赖需在启用测试的构建中核对：`repo.redlines` 还读取当前配置的生产目标链接白名单、源文件和包含目录，拒绝未经批准的中间目标。单配置 Ninja 的 `repo.compiled_layers` 再核对实际编译记录中可见的项目头和 Qt 模块路径。两者不覆盖未构建的配置或全部外部库。
+直接运行脚本只检查文本，包括根 CMake 中生产目标对测试目录的直接引用。变量和间接依赖需在启用测试的构建中核对：`repo.redlines` 还读取当前配置的生产目标链接白名单、源文件和包含目录，拒绝未经批准的中间目标。单配置 Ninja 的 `repo.compiled_layers` 对照 `ninja -t targets all` 与 `ninja -t deps`，要求每个生产对象都有有效记录，再核对其中可见的项目头和 Qt 模块路径。两者不覆盖未构建的配置或全部外部库。
 
 ### 3.5 启动桌面工作台 `canvas_app`
+
+只改仓库里的配置后也要运行 `cmake --build out-Release --target canvas_app`。构建会更新程序旁的默认配置，不需要重链。用 `ctest --test-dir out-Release -R "^canvas[.]config" --output-on-failure` 检查两份文件是否逐字节一致。要保留个人设置，请把配置放在构建产物以外，通过 `--config-dir` 指向该目录。
 
 `apps/canvas_app/main.cc` 中的 `main()` 解析三个常用启动参数，非常适合定向复现 UI 问题：
 

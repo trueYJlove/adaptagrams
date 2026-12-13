@@ -632,6 +632,9 @@ void CanvasWidget::ActivatePage(const PageSnapshot& snapshot) {
       std::max(next_annotation_id_, snapshot.next_annotation_id);
   undo_stack_ = EnsurePageUndoStack(current_page_id_);
   localroute::LocalOrthogonalRouter router = snapshot.router->Clone();
+  // Restore the page setting, not a user toggle: do not clear its undo
+  // stack or reroute already valid connections.
+  channel_nudging_ = router.config().enable_channel_nudging;
   {
     const auto all_nets =
         canvas::core::BuildConnectionNetIds(router.all_conns(), &canvas_model_);
@@ -956,6 +959,7 @@ bool CanvasWidget::InstallExternalPage(localroute::LocalOrthogonalRouter router,
   next_conn_id_ = next.connection;
   next_annotation_id_ = next.annotation;
   next_healing_id_ = next.healing;
+  channel_nudging_ = router.config().enable_channel_nudging;
   InstallInitialRouter(std::move(router), /*preserve_existing_routes=*/true);
   emit BreadcrumbChanged(BuildBreadcrumb());
   return true;

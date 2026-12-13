@@ -873,6 +873,7 @@ void MainWindow::UpdateStatusSummary() {
                 c->minimap_mode() == canvas::core::MinimapMode::kAlways);
   sync_mode_act(act_minimap_off_,
                 c->minimap_mode() == canvas::core::MinimapMode::kOff);
+  sync_mode_act(act_nudging_, c->enable_channel_nudging());
   sync_mode_act(act_hud_, c->hud_visible());
   sync_mode_act(act_sig_dims_, c->show_signal_dimensions());
   sync_mode_act(act_hide_auto_names_, c->hide_automatic_block_names());

@@ -261,15 +261,21 @@ struct CanvasBlockState {
   localroute::Id substation_group_id = 0;
   bool busbar_auto_resize = true;
 
+  bool IsGotoOrFrom() const {
+    return kind == BlockKind::kGoto || kind == BlockKind::kFrom ||
+           shape == BlockShape::kGoto || shape == BlockShape::kFrom;
+  }
+
+  const std::string& EffectiveTag() const {
+    return tag.empty() ? main_parameter : tag;
+  }
+
   // An explicit Goto/From parameter edit changes the matching key as well.
   // Deserialization and undo restore the exact stored pair, including old
   // files.
   void SetMainParameter(const std::string& value) {
     main_parameter = value;
-    if (kind == BlockKind::kGoto || kind == BlockKind::kFrom ||
-        shape == BlockShape::kGoto || shape == BlockShape::kFrom) {
-      tag = value;
-    }
+    if (IsGotoOrFrom()) tag = value;
   }
 };
 

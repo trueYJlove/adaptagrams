@@ -543,45 +543,20 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     else if (chosen == trace_src) StartSignalTrace(hit_cid, true);
     else if (chosen == trace_dst) StartSignalTrace(hit_cid, false);
     else if (chosen == log_sig) {
-      if (GuardCanvasLocked()) return;
-      EditPayload cmd;
-      cmd.kind = EditPayload::Kind::kModifyRoutes;
-      for (localroute::Id cid : highlighted_conns_) {
-        CanvasSignalState& s = canvas_model_.EnsureSignal(cid);
-        cmd.signal_visuals.emplace_back(cid, s);
-        s.logged = !s.logged;
-        cmd.added_signal_visuals.emplace_back(cid, s);
-      }
-      PushEditPayload(std::move(cmd), QStringLiteral("Toggle Signal Logging"));
-      update();
+      EditSelectedSignalFlags(
+          QStringLiteral("Toggle Signal Logging"),
+          [](auto& flags) { flags.logged = !flags.logged; });
     } else if (chosen == tp_sig) {
-      if (GuardCanvasLocked()) return;
-      EditPayload cmd;
-      cmd.kind = EditPayload::Kind::kModifyRoutes;
-      for (localroute::Id cid : highlighted_conns_) {
-        CanvasSignalState& s = canvas_model_.EnsureSignal(cid);
-        cmd.signal_visuals.emplace_back(cid, s);
-        s.test_point = !s.test_point;
-        cmd.added_signal_visuals.emplace_back(cid, s);
-      }
-      PushEditPayload(std::move(cmd), QStringLiteral("Toggle Test Point"));
-      update();
+      EditSelectedSignalFlags(
+          QStringLiteral("Toggle Test Point"),
+          [](auto& flags) { flags.test_point = !flags.test_point; });
     } else if (chosen == bp_en || chosen == bp_dis || chosen == bp_clr) {
-      if (GuardCanvasLocked()) return;
       const BreakpointState st =
           chosen == bp_en ? BreakpointState::kEnabled
                           : (chosen == bp_dis ? BreakpointState::kDisabled
                                               : BreakpointState::kNone);
-      EditPayload cmd;
-      cmd.kind = EditPayload::Kind::kModifyRoutes;
-      for (localroute::Id cid : highlighted_conns_) {
-        CanvasSignalState& s = canvas_model_.EnsureSignal(cid);
-        cmd.signal_visuals.emplace_back(cid, s);
-        s.breakpoint = st;
-        cmd.added_signal_visuals.emplace_back(cid, s);
-      }
-      PushEditPayload(std::move(cmd), QStringLiteral("Update Breakpoint"));
-      update();
+      EditSelectedSignalFlags(QStringLiteral("Update Breakpoint"),
+                              [st](auto& flags) { flags.breakpoint = st; });
     } else if (chosen == edit_name) {
       CanvasSignalState& s = canvas_model_.EnsureSignal(hit_cid);
       BeginInlineEdit(EditPayload::TextTarget::kSignalName, hit_cid,

@@ -240,6 +240,7 @@ void CanvasWidget::BindConfigService(canvas::core::ConfigService* service) {
 
 void CanvasWidget::ApplyThemeConfig(const ThemeConfig& cfg) {
   theme_config_ = cfg;
+  canvas::core::NormalizeThemeWidths(&theme_config_);
   modern_theme_enabled_ = cfg.modern_theme_enabled;
   InvalidateOffscreenCaches();
   update();
@@ -256,8 +257,7 @@ void CanvasWidget::ApplyInteractionConfig(const InteractionConfig& cfg) {
     action_bar_->SetHoverDelays(cfg.action_bar_expand_delay_ms,
                                 cfg.action_bar_exit_grace_ms);
   }
-  interaction_config_.minimum_block_size_px =
-      std::max(ThemeTokens::kMinimumBlockSizePx, cfg.minimum_block_size_px);
+  canvas::core::NormalizeInteractionBounds(&interaction_config_);
   const double pin_stub =
       std::max(0.0, interaction_config_.preferred_pin_stub_world_px);
   const double min_dst_stub =

@@ -76,6 +76,15 @@ bool IsCompiledCustomWire(
     const std::unordered_map<localroute::Id, localroute::Conn>& all_conns,
     localroute::Id cid, bool compilation_preview);
 
+// One flag per joint, in input order. Only highlighted geometry downstream
+// of its (possibly trimmed) start owns the blue halo.
+std::vector<std::uint8_t> HighlightedJointMask(
+    const std::vector<localroute::Point>& joints,
+    const std::vector<localroute::Id>& highlighted,
+    const std::unordered_map<localroute::Id, localroute::Route>& routes,
+    const std::unordered_map<localroute::Id, std::vector<localroute::Point>>&
+        trimmed);
+
 }  // namespace canvas_render_internal
 
 struct BranchParentOverlayTrunk {

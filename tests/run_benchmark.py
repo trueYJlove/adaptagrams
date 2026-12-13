@@ -111,6 +111,8 @@ def main(argv=None, timeout=900):
     p.add_argument('--modes', nargs='+', choices=['local1', 'local4', 'async', 'legacy4', 'profile4'],
                    default=['local1', 'local4'])
     a = p.parse_args(argv)
+    if len(set(a.scales)) != len(a.scales) or len(set(a.modes)) != len(a.modes):
+        p.error('use --rounds to repeat a scale or mode')
     failed = False
     out = a.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -123,12 +125,14 @@ def main(argv=None, timeout=900):
                   '| Round | Blocks | Mode | Scene | Process | Threads | Samples | P99 ms | Max ms | Valid / display / failed | Unexpected frames | Peak MiB |',
                   '|---:|---:|---|---|---|---:|---:|---:|---:|---|---:|---:|']
         for rnd in range(1, a.rounds + 1):
+            artifacts = out if a.rounds == 1 else out / f'round-{rnd}'
+            artifacts.mkdir(exist_ok=True)
             for n in sorted(a.scales):
                 for mode in a.modes:
                     prefix = out / f'{rnd}-{n}-{mode}.log'
                     try:
                         status, peak, rows = run(
-                            [str(a.exe.resolve()), mode, str(n), str(out)], timeout, prefix)
+                            [str(a.exe.resolve()), mode, str(n), str(artifacts)], timeout, prefix)
                     except OSError as exc:
                         prefix.write_text(str(exc), encoding='utf-8')
                         status, peak, rows = 'PROCESS_ERROR', '', []

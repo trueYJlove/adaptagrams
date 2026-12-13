@@ -164,11 +164,11 @@ bool CanvasWidget::Redo() {
 
 namespace {
 
-// Inspector commands own only the fields they changed. In particular, do not
+// Commands own only the fields they changed. In particular, do not
 // rewind independently updated route or simulation state from a copied model.
 template <typename State, typename... Members>
-bool ReplayInspectorFields(State* current, const State& from, const State& to,
-                           Members... members) {
+bool ReplayChangedFields(State* current, const State& from, const State& to,
+                         Members... members) {
   bool changed = false;
   const auto replay = [&](auto member) {
     if (from.*member == to.*member) return;
@@ -182,7 +182,7 @@ bool ReplayInspectorFields(State* current, const State& from, const State& to,
 bool ReplayInspectorBlock(CanvasBlockState* current, const CanvasBlockState& from,
                           const CanvasBlockState& to) {
   using State = CanvasBlockState;
-  return ReplayInspectorFields(
+  return ReplayChangedFields(
       current, from, to, &State::name, &State::manually_renamed,
       &State::generated_name, &State::main_parameter, &State::tag,
       &State::foreground_color, &State::fill_color, &State::name_placement,
@@ -196,7 +196,7 @@ bool ReplayInspectorSignal(CanvasSignalState* current,
                            const CanvasSignalState& from,
                            const CanvasSignalState& to) {
   using State = CanvasSignalState;
-  return ReplayInspectorFields(
+  return ReplayChangedFields(
       current, from, to, &State::name, &State::visible_name, &State::type,
       &State::domain, &State::sample_time, &State::logged, &State::test_point,
       &State::breakpoint, &State::value_state, &State::value_text,
@@ -245,10 +245,50 @@ void CanvasWidget::UpdateSignalVisualFromInspector(
                   /*already_applied=*/false);
 }
 
+void CanvasWidget::EditSelectedSignalFlags(
+    const QString& text,
+    const std::function<void(EditPayload::SignalFlags&)>& edit) {
+  if (GuardCanvasLocked()) return;
+  EditPayload cmd;
+  cmd.kind = EditPayload::Kind::kEditSignalFlags;
+  for (const auto id : highlighted_conns_) {
+    const auto* s = canvas_model_.FindSignal(id);
+    if (!s) continue;
+    const EditPayload::SignalFlags before{s->logged, s->test_point,
+                                          s->breakpoint};
+    auto after = before;
+    edit(after);
+    if (after.logged != before.logged ||
+        after.test_point != before.test_point ||
+        after.breakpoint != before.breakpoint) {
+      cmd.signal_flag_changes.push_back({id, before, after});
+    }
+  }
+  if (!cmd.signal_flag_changes.empty()) {
+    PushEditPayload(std::move(cmd), text, /*already_applied=*/false);
+  }
+}
+
 void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
   QElapsedTimer timer;
   timer.start();
   const auto& view = ActiveView();
+
+  // Move the latest live record into the command only when removing a wire.
+  // Non-command port values may have changed since creation or the last undo.
+  const auto detach_signals = [&](const auto& conns, auto& visuals) {
+    visuals.clear();
+    visuals.reserve(conns.size());
+    for (const auto& conn : conns) {
+      if (auto* s = canvas_model_.FindSignal(conn.id))
+        visuals.emplace_back(conn.id, std::move(*s));
+    }
+  };
+  const auto restore_signals = [&](auto& visuals) {
+    for (auto& [id, signal] : visuals)
+      canvas_model_.EnsureSignal(id) = std::move(signal);
+    visuals.clear();
+  };
 
   switch (cmd.kind) {
     case EditPayload::Kind::kMoveBlocks: {
@@ -259,6 +299,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
       }
       ApplyBlockMovesDelta(live);
       if (!is_redo) {
+        detach_signals(cmd.added_conns, cmd.added_signal_visuals);
         for (const localroute::Conn& conn : cmd.added_conns) {
           if (ActiveView().all_conns().count(conn.id)) {
             highlighted_conns_.erase(conn.id);
@@ -286,9 +327,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
         for (const CanvasDanglingSignal& d : cmd.dangling_signals) {
           canvas_model_.RemoveDanglingSignal(d.id);
         }
-        for (const auto& v : cmd.signal_visuals) {
-          canvas_model_.EnsureSignal(v.first) = v.second;
-        }
+        restore_signals(cmd.signal_visuals);
         for (const localroute::Conn& conn : cmd.conns) {
           if (!ActiveView().all_conns().count(conn.id)) {
             const auto saved =
@@ -301,6 +340,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
         }
         RestoreRoutesBatch(cmd.before_routes);
       } else {
+        detach_signals(cmd.conns, cmd.signal_visuals);
         for (const localroute::Conn& conn : cmd.conns) {
           if (ActiveView().all_conns().count(conn.id)) {
             highlighted_conns_.erase(conn.id);
@@ -328,9 +368,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
         for (const CanvasDanglingSignal& d : cmd.dangling_signals) {
           canvas_model_.AddDanglingSignal(d);
         }
-        for (const auto& v : cmd.added_signal_visuals) {
-          canvas_model_.EnsureSignal(v.first) = v.second;
-        }
+        restore_signals(cmd.added_signal_visuals);
         for (const localroute::Conn& conn : cmd.added_conns) {
           if (!ActiveView().all_conns().count(conn.id)) {
             const auto saved =
@@ -360,6 +398,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
         RestorePages(cmd);
       }
       if (!is_redo) {
+        detach_signals(cmd.conns, cmd.signal_visuals);
         for (const auto& c : cmd.conns) {
           highlighted_conns_.erase(c.id);
           RemoveConnectorIncremental(c.id);
@@ -375,9 +414,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
         for (const auto& v : cmd.block_visuals) {
           canvas_model_.EnsureBlock(v.first, v.second.name) = v.second;
         }
-        for (const auto& v : cmd.signal_visuals) {
-          canvas_model_.EnsureSignal(v.first) = v.second;
-        }
+        restore_signals(cmd.signal_visuals);
         for (const auto& b : cmd.blocks) AddBlockIncremental(b);
         std::unordered_map<localroute::Id, const localroute::Route*> saved;
         for (const auto& kv : cmd.after_routes)
@@ -403,9 +440,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
         for (const auto& v : cmd.block_visuals) {
           canvas_model_.EnsureBlock(v.first, v.second.name) = v.second;
         }
-        for (const auto& v : cmd.signal_visuals) {
-          canvas_model_.EnsureSignal(v.first) = v.second;
-        }
+        restore_signals(cmd.signal_visuals);
         for (const auto& b : cmd.blocks) AddBlockIncremental(b);
         std::unordered_map<localroute::Id, const localroute::Route*> saved;
         for (const auto& kv : cmd.before_routes)
@@ -423,6 +458,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
         }
         canvas_model_.ClearHealingPrompts();
       } else {
+        detach_signals(cmd.conns, cmd.signal_visuals);
         for (const auto& c : cmd.conns) {
           highlighted_conns_.erase(c.id);
           RemoveConnectorIncremental(c.id);
@@ -517,9 +553,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
           std::unordered_map<localroute::Id, const localroute::Route*> saved;
           for (const auto& kv : cmd.before_routes)
             saved.emplace(kv.first, &kv.second);
-          for (const auto& v : cmd.signal_visuals) {
-            canvas_model_.EnsureSignal(v.first) = v.second;
-          }
+          restore_signals(cmd.signal_visuals);
           for (const auto& c : cmd.conns) {
             const auto sit = saved.find(c.id);
             AddConnectorIncremental(c,
@@ -556,6 +590,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
           }
           UpdateRouteCacheForIds(surviving);
         } else {
+          detach_signals(cmd.conns, cmd.signal_visuals);
           for (const auto& c : cmd.conns) {
             highlighted_conns_.erase(c.id);
             RemoveRouteCacheEntry(c.id);
@@ -573,17 +608,37 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
       break;
     }
     case EditPayload::Kind::kModifyRoutes: {
-      const auto& visuals =
-          is_redo ? cmd.added_signal_visuals : cmd.signal_visuals;
-      for (const auto& v : visuals) {
-        canvas_model_.EnsureSignal(v.first) = v.second;
-      }
-      if (!visuals.empty()) {
-        InvalidateConnectionNetCache();
+      const auto& from =
+          is_redo ? cmd.signal_visuals : cmd.added_signal_visuals;
+      const auto& to = is_redo ? cmd.added_signal_visuals : cmd.signal_visuals;
+      using State = CanvasSignalState;
+      for (std::size_t i = 0; i < to.size(); ++i) {
+        const auto& [id, target] = to[i];
+        ReplayChangedFields(canvas_model_.FindSignal(id), from[i].second,
+                            target, &State::is_diagonal_manual, &State::label_t,
+                            &State::label_dx, &State::label_dy,
+                            &State::label_offset_custom, &State::extra_labels);
       }
       RestoreRoutesBatch(is_redo ? cmd.after_routes : cmd.before_routes);
       break;
     }
+    case EditPayload::Kind::kEditSignalFlags:
+      for (const auto& change : cmd.signal_flag_changes) {
+        auto* s = canvas_model_.FindSignal(change.id);
+        if (!s) continue;
+        const auto& value = is_redo ? change.after : change.before;
+        if (change.before.logged != change.after.logged)
+          s->logged = value.logged;
+        if (change.before.test_point != change.after.test_point)
+          s->test_point = value.test_point;
+        if (change.before.breakpoint != change.after.breakpoint)
+          s->breakpoint = value.breakpoint;
+      }
+      backdrop_valid_ = false;
+      SyncActionBarOverlay();
+      update();
+      emit SelectionChanged();
+      return;
     case EditPayload::Kind::kUpdateDiagram:
       for (const auto& change : cmd.diagram_changes) {
         auto& sig = canvas_model_.EnsureSignal(change.id);
@@ -636,6 +691,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
     }
     case EditPayload::Kind::kHealSignal: {
       if (!is_redo) {
+        detach_signals(cmd.conns, cmd.signal_visuals);
         for (const auto& c : cmd.conns) RemoveConnectorIncremental(c.id);
         for (const auto& d : cmd.removed_dangling_signals) {
           canvas_model_.AddDanglingSignal(d);
@@ -644,9 +700,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
         for (const auto& d : cmd.removed_dangling_signals) {
           canvas_model_.RemoveDanglingSignal(d.id);
         }
-        for (const auto& v : cmd.signal_visuals) {
-          canvas_model_.EnsureSignal(v.first) = v.second;
-        }
+        restore_signals(cmd.signal_visuals);
         std::unordered_map<localroute::Id, const localroute::Route*> saved;
         for (const auto& kv : cmd.after_routes)
           saved.emplace(kv.first, &kv.second);

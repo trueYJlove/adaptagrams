@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <optional>
 #include <queue>
 #include <unordered_map>
 #include <unordered_set>
@@ -308,18 +309,11 @@ bool TryDetectSubstationBayCluster(
         }
       }
       const auto& bn = bcc_adj.at(cur);
-      Id nxt = 0;
-      for (Id cand : bn) {
-        if (cand != prev) {
-          nxt = cand;
-          break;
-        }
-      }
-      if (nxt == 0) {
-        return false;
-      }
+      const auto next = std::find_if(bn.begin(), bn.end(),
+                                     [prev](Id cand) { return cand != prev; });
+      if (next == bn.end()) return false;
       prev = cur;
-      cur = nxt;
+      cur = *next;
     }
     if (bay.series_blocks.empty() || bay.series_blocks.size() > 7 ||
         (bay_has_isolation && bay.breaker_count == 0)) {
@@ -394,8 +388,8 @@ bool TryDetectSubstationBayCluster(
           (s_idx == 0) ? bus_a : bay.series_blocks[s_idx - 1];
       const Id next_in_bay =
           (s_idx + 1 == L) ? bus_b : bay.series_blocks[s_idx + 1];
-      Id pin_prev = 0;
-      Id pin_next = 0;
+      std::optional<Id> pin_prev;
+      std::optional<Id> pin_next;
       const auto ait = adj.find(sb);
       if (ait == adj.end()) continue;
       for (const IncidentEdge& ie : ait->second) {
@@ -413,9 +407,9 @@ bool TryDetectSubstationBayCluster(
         BayTapFeeder tf;
         tf.anchor_block = sb;
         tf.first_feeder_block = ie.peer;
-        if (ie.my_pin != 0 && ie.my_pin == pin_next) {
+        if (ie.my_pin == pin_next) {
           tf.tap_slot_pos = static_cast<double>(s_idx) + 0.5;
-        } else if (ie.my_pin != 0 && ie.my_pin == pin_prev) {
+        } else if (ie.my_pin == pin_prev) {
           tf.tap_slot_pos = static_cast<double>(s_idx) - 0.5;
         } else {
           tf.tap_slot_pos = static_cast<double>(s_idx);
@@ -1252,18 +1246,44 @@ Rect ResolveComponentOverlapsAndReprojectBuses(
     const std::function<bool(Id)>& clamp_face_fn,
     const std::function<void()>& post_vpsc_fn,
     const std::function<void()>& post_reproject_fn) {
+  // Facing terminals can share a pinched corridor. For a single exit that
+  // points at a non-facing peer, both endpoint buffers must fit before the
+  // first turn. Do not disturb unrelated close but already usable pairs.
+  auto blocked_exit = [&] {
+    for (Id id : comp_nodes) {
+      const auto it = adj.find(id);
+      if (it == adj.end()) continue;
+      const Rect& r = final_rects->at(id);
+      for (const auto& edge : it->second) {
+        const Rect& peer = final_rects->at(edge.peer);
+        if (!r.Pad(2.0 * obs_buf).Intersects(peer)) continue;
+        const Pin* pin = FindPinPtr(working_blocks->at(id), edge.my_pin);
+        if (!pin || !pin->dirs || (pin->dirs & (pin->dirs - 1))) continue;
+        const Pin* other =
+            FindPinPtr(working_blocks->at(edge.peer), edge.peer_pin);
+        if (!other ||
+            FacingBlockGap(r, pin->dirs, peer, other->dirs, obs_buf) > 0.0) {
+          continue;
+        }
+        if (FrontGap(peer.Pad(obs_buf), PinPosition(r, *pin), pin->dirs) <
+            obs_buf) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
   const double pad = std::max(4.0, obs_buf);
   for (int pass = 0; pass < 2; ++pass) {
-    if (!HasPaddedRectOverlap(comp_nodes, *final_rects, pad)) {
-      break;
-    }
+    const bool overlap = HasPaddedRectOverlap(comp_nodes, *final_rects, pad);
+    if (!overlap && !blocked_exit()) break;
     std::vector<std::pair<Id, Rect>> comp_placed;
     comp_placed.reserve(comp_nodes.size());
     for (Id bid : comp_nodes) {
       comp_placed.emplace_back(bid, final_rects->at(bid));
     }
-    electrical_detail::RemoveOverlapsVpsc2D(&comp_placed, hints, cfg,
-                                            pass == 0);
+    electrical_detail::RemoveOverlapsVpsc2D(
+        &comp_placed, hints, cfg, overlap && !comp_buses.empty() && pass == 0);
     for (const auto& kv : comp_placed) {
       (*final_rects)[kv.first] = kv.second;
     }

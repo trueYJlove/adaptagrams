@@ -151,6 +151,66 @@ void TestProjectSessions(const BlockTemplate& basic, const BlockTemplate& sub) {
           "explicit discard clears");
 }
 
+void TestPageNudging(const BlockTemplate& basic, const BlockTemplate& sub) {
+  using Mode = CanvasWidget::RouteMode;
+  QTemporaryDir dir;
+  require(dir.isValid(), "page nudging temp dir");
+  for (const auto mode : {Mode::kSync, Mode::kAsync}) {
+    int toggles = 0;
+    ProjectWindow win;
+    auto* canvas = win.canvas_widget();
+    canvas->SetRouteMode(mode);
+    const auto id = canvas->AddBlockFromTemplate(sub, {});
+    QAction* action = nullptr;
+    for (auto* item : win.findChildren<QAction*>()) {
+      if (item->text() == QStringLiteral("启用通道防重叠分轨")) action = item;
+    }
+    QCheckBox* inspector = nullptr;
+    for (auto* box : win.property_inspector()->findChildren<QCheckBox*>()) {
+      if (box->text() == QStringLiteral("通道防重叠分轨")) inspector = box;
+    }
+    require(action && inspector, "missing nudging controls");
+    QObject::connect(action, &QAction::toggled, &win, [&](bool) { ++toggles; });
+    auto check = [&](bool enabled) {
+      const auto* active = win.canvas_widget();
+      require(
+          action->isChecked() == enabled && inspector->isChecked() == enabled &&
+              active->enable_channel_nudging() == enabled &&
+              active->router_view().config().enable_channel_nudging == enabled,
+          "nudging controls disagree with the active page router");
+    };
+
+    require(canvas->EnterSubsystem(id), "enter nudge child");
+    const auto child_mode = mode == Mode::kSync ? Mode::kAsync : Mode::kSync;
+    canvas->SetRouteMode(child_mode);
+    action->trigger();
+    check(false);
+    canvas->AddBlockFromTemplate(basic, {});
+    require(canvas->SaveProjectFile(dir.filePath("nudge.json")) &&
+                canvas->NavigateToParent() && canvas->route_mode() == mode &&
+                canvas->can_undo() && !canvas->is_project_dirty(),
+            "restoring root settings must preserve undo and save state");
+    check(true);
+    require(canvas->NavigateHistoryBack() && canvas->route_mode() == child_mode,
+            "back to nudge child");
+    check(false);
+    require(canvas->Undo() && canvas->is_project_dirty() && canvas->Redo() &&
+                !canvas->is_project_dirty() && canvas->NavigateHistoryForward(),
+            "restoring child settings must preserve undo and save state");
+    check(true);
+    emit canvas->OpenSubsystemInNewTabRequested(id);
+    require(win.canvas_widget() != canvas, "open child as an independent tab");
+    check(false);
+    win.tab_widget()->setCurrentIndex(0);
+    check(true);
+    require(toggles == 1, "restoring page settings must not trigger a toggle");
+    action->trigger();
+    canvas->ClearSelection();
+    check(false);
+    require(toggles == 2, "one user click should disable root nudging");
+  }
+}
+
 void TestGroupedDanglingSignals(const BlockTemplate& basic) {
   QTemporaryDir dir;
   require(dir.isValid(), "grouped dangling test temp dir");
@@ -263,6 +323,203 @@ void TestProjectShortcuts(const BlockTemplate& basic) {
               canvas->is_project_dirty(),
           "cancelling Ctrl+O must keep the unsaved project");
   win.hide();
+}
+
+void TestSignalReplay(const BlockTemplate& basic) {
+  QTemporaryDir dir;
+  require(dir.isValid(), "wire history temp dir");
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
+    for (bool preview : {false, true}) {
+      ProjectWindow win;
+      auto* c = win.canvas_widget();
+      c->SetRouteMode(mode);
+      const auto a = c->AddBlockFromTemplate(basic, {-200, 0});
+      const auto b = c->AddBlockFromTemplate(basic, {200, 0});
+      const auto id = c->AddWire(a, 200, b, 100);
+      require(id != 0, "wire history fixture");
+      CanvasTestPeer::StepSmokeActionBarCommand(c,
+                                                QStringLiteral("toggle_log"));
+      const auto count = c->undo_count();
+      if (preview) {
+        CanvasTestPeer::ToggleSimulationPreview(&win);
+      } else {
+        c->SetSignalPortValue(id, PortValueState::kMatrix, "runtime-42");
+      }
+      const auto check = [&](const CanvasWidget& canvas, bool logged) {
+        const auto* s = canvas.canvas_model().FindSignal(id);
+        require(s && s->logged == logged &&
+                    s->simulation_value_visible == preview &&
+                    s->value_state == (preview ? PortValueState::kNoData
+                                               : PortValueState::kMatrix) &&
+                    s->value_text == (preview ? "no data yet" : "runtime-42"),
+                "signal history must preserve independently updated values");
+      };
+      const auto path = dir.filePath("wire.json");
+      const auto copy = dir.filePath("copy.json");
+      require(c->undo_count() == count && c->SaveProjectFile(path) &&
+                  !c->is_project_dirty(),
+              "save non-command signal changes after Log");
+      check(*c, true);
+      require(c->Undo() && c->is_project_dirty(), "undo Log");
+      check(*c, false);
+      require(c->Undo() && !c->canvas_model().FindSignal(id) && c->Redo(),
+              "remove the wire and restore it with its own latest state");
+      check(*c, false);
+      require(c->Redo() && !c->is_project_dirty(),
+              "redo Log to the save point");
+      check(*c, true);
+      require(c->SaveProjectFile(copy), "save the replayed state");
+      CanvasWidget reopened;
+      reopened.LoadTopology(0);
+      for (const auto& file : {path, copy}) {
+        require(reopened.LoadProjectFile(file) && !reopened.is_project_dirty(),
+                "reopen wire history");
+        check(reopened, true);
+      }
+
+      // Saving after undo, or making another non-command edit after saving,
+      // must neither reuse the initial wire record nor hide dirty state.
+      require(c->Undo() && c->SaveProjectFile(path),
+              "save while Log is undone");
+      c->SetSignalPortValue(id, PortValueState::kMatrix, "runtime-43");
+      require(
+          c->Undo() && c->Redo() && c->is_project_dirty() &&
+              c->canvas_model().FindSignal(id)->value_text == "runtime-43" &&
+              c->Redo() && c->canvas_model().FindSignal(id)->logged &&
+              c->canvas_model().FindSignal(id)->value_text == "runtime-43",
+          "repeat replay must keep post-save changes and their dirty flag");
+
+      CanvasTestPeer::StepSmokeSelectConns(c, {id});
+      c->DeleteSelection();
+      require(c->Undo() && c->canvas_model().FindSignal(id),
+              "restore deleted wire");
+      c->SetSignalPortValue(id, PortValueState::kMatrix, "runtime-44");
+      require(c->SaveProjectFile(path) && c->Redo() &&
+                  !c->canvas_model().FindSignal(id) && c->Undo() &&
+                  !c->is_project_dirty() && c->canvas_model().FindSignal(id) &&
+                  c->canvas_model().FindSignal(id)->value_text == "runtime-44",
+              "deleting a restored wire must refresh its saved record");
+    }
+  }
+}
+
+void TestSignalLabelReplay(const BlockTemplate& basic) {
+  QTemporaryDir dir;
+  CanvasWidget c;
+  c.resize(1200, 820);
+  c.LoadTopology(0);
+  c.SetRouteMode(CanvasWidget::RouteMode::kSync);
+  const auto a = c.AddBlockFromTemplate(basic, {-200, 0});
+  const auto b = c.AddBlockFromTemplate(basic, {200, 0});
+  CanvasSignalState signal;
+  signal.name = "omega";
+  signal.visible_name = true;
+  const auto wire = c.AddWire(a, 200, b, 100, &signal);
+  CanvasTestPeer::StepSmokeSetZoomKeepingCenter(&c, 1.0);
+  CanvasTestPeer::StepSmokeMousePress(&c, {2, -10}, Qt::LeftButton);
+  CanvasTestPeer::StepSmokeMouseMove(&c, {70, 16});
+  CanvasTestPeer::StepSmokeMouseRelease(&c, {70, 16}, Qt::LeftButton);
+  const auto state = [&]() { return c.canvas_model().FindSignal(wire); };
+  require(state() && state()->label_offset_custom, "drag the signal label");
+  const auto moved = state()->label_t;
+  c.SetSignalPortValue(wire, PortValueState::kMatrix, "later");
+  require(dir.isValid() && c.SaveProjectFile(dir.filePath("label.json")) &&
+              c.Undo() && state() && !state()->label_offset_custom &&
+              state()->value_text == "later" && c.Redo() &&
+              state()->label_offset_custom && state()->label_t == moved &&
+              state()->value_text == "later" && !c.is_project_dirty(),
+          "replay label placement without restoring an old port value");
+}
+
+void TestConvertedTagScope(const BlockTemplate& basic) {
+  QTemporaryDir dir;
+  require(dir.isValid(), "tag scope temp dir");
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
+    CanvasWidget c;
+    c.LoadTopology(0);
+    c.SetRouteMode(mode);
+    BlockTemplate creator = basic;
+    creator.kind = BlockKind::kBusCreator;
+    creator.shape = BlockShape::kNarrowBar;
+    creator.left_pins = 2;
+    const auto a = c.AddBlockFromTemplate(basic, {-360, -60});
+    const auto b = c.AddBlockFromTemplate(basic, {-360, 60});
+    const auto bus = c.AddBlockFromTemplate(creator, {-180, 0});
+    auto tag = basic;
+    tag.kind = BlockKind::kGoto;
+    tag.shape = BlockShape::kGoto;
+    tag.main_parameter = QStringLiteral("tag_5");
+    const auto send = c.AddBlockFromTemplate(tag, {0, 0});
+    tag.kind = BlockKind::kFrom;
+    tag.shape = BlockShape::kFrom;
+    const auto recv = c.AddBlockFromTemplate(tag, {150, 0});
+    const auto dst = c.AddBlockFromTemplate(basic, {350, 0});
+    // An unpaired From with only a legacy main parameter also reserves a key.
+    tag.main_parameter = QStringLiteral("tag_5_1");
+    tag.shape = BlockShape::kStandardRect;
+    const auto orphan = c.AddBlockFromTemplate(tag, {150, -120});
+    require(c.canvas_model().FindBlock(orphan)->tag.empty(),
+            "legacy From key fixture");
+    const auto x = c.AddBlockFromTemplate(basic, {-270, 160});
+    const auto y = c.AddBlockFromTemplate(basic, {270, 160});
+    require(c.AddWire(a, 200, bus, 100) && c.AddWire(b, 200, bus, 101) &&
+                c.AddWire(bus, 200, send, 100),
+            "tagged bus inputs");
+    const auto output = c.AddWire(recv, 200, dst, 100);
+    const auto wire = c.AddWire(x, 200, y, 100);
+    require(wire == 5, "wire id must match the custom tag");
+    const auto update = [&]() {
+      CanvasTestPeer::StepSmokeKeyPress(&c, Qt::Key_D, Qt::ControlModifier);
+    };
+    update();
+    const auto convert = [&]() {
+      CanvasTestPeer::StepSmokeSelectConns(&c, {wire});
+      CanvasTestPeer::StepSmokeActionBarCommand(
+          &c, QStringLiteral("convert_goto_from"));
+    };
+    const auto check = [&]() {
+      const auto& model = c.canvas_model();
+      const auto* shared = model.FindSignal(output);
+      require(shared && shared->type == SignalType::kVirtualBus &&
+                  shared->signal_dimension == 2 &&
+                  model.FindBlock(send)->tag == "tag_5" &&
+                  model.FindBlock(recv)->tag == "tag_5",
+              "explicit shared bus must not change");
+      int count = 0;
+      for (const auto& [id, conn] : c.router_view().all_conns()) {
+        if (conn.src != x && conn.dst != y) continue;
+        const auto* generated =
+            model.FindBlock(conn.src == x ? conn.dst : conn.src);
+        const auto* single = model.FindSignal(id);
+        require(generated && generated->tag == "tag_5_2" &&
+                    generated->main_parameter == generated->tag && single &&
+                    single->type == SignalType::kScalar &&
+                    single->signal_dimension == 1,
+                "automatic pair must avoid both occupied keys and stay scalar");
+        ++count;
+      }
+      require(count == 2, "both generated endpoints must exist");
+    };
+    for (int round = 0; round < 2; ++round) {
+      convert();
+      update();
+      check();
+      require(c.Undo() && c.canvas_model().FindSignal(wire),
+              "undo the conversion as one step");
+    }
+    require(c.Redo(), "redo the converted pair");
+    update();
+    check();
+    const auto path = dir.filePath("tags.json");
+    require(c.SaveProjectFile(path) && c.LoadProjectFile(path),
+            "reopen converted tags");
+    check();
+    update();
+    require(!c.is_project_dirty(), "reopened tag inference must be stable");
+    check();
+  }
 }
 
 void TestInspectorFieldOwnership(const BlockTemplate& basic) {
@@ -460,6 +717,64 @@ void TestInspectorHistoryAndSave(const BlockTemplate& basic) {
   }
 }
 
+void TestNoOpArrangeHistory(const BlockTemplate& basic) {
+  QTemporaryDir dir;
+  require(dir.isValid(), "no-op layout temporary directory");
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
+    for (bool partial : {false, true}) {
+      CanvasWidget w;
+      w.LoadTopology(0);
+      w.SetRouteMode(mode);
+      const auto a = w.AddBlockFromTemplate(basic, {-250, -80});
+      const auto b = w.AddBlockFromTemplate(basic, {250, 80});
+      const auto wire = w.AddWire(a, 200, b, 100);
+      const auto select = [&] {
+        w.ClearSelection();
+        if (partial) CanvasTestPeer::StepSmokeSelectBlocks(&w, {a, b});
+      };
+      select();
+      w.ArrangeSystemAutomatically();
+      w.ArrangeSystemAutomatically();
+      const auto extra = w.AddBlockFromTemplate(basic, {5000, 5000});
+      require(w.Undo() && w.redo_count() == 1, "one redo before stable layout");
+      select();
+      const auto selected = w.selected_blocks();
+      const auto reference = w.reference_block_id();
+      const auto history = w.undo_count();
+      const auto route = w.router_view().route(wire);
+      const auto path = dir.filePath("layout.json");
+      const auto snapshot = [&] {
+        require(w.SaveProjectFile(path), "save stable layout");
+        QFile file(path);
+        require(file.open(QFile::ReadOnly), "read stable layout");
+        return file.readAll();
+      };
+      const auto bytes = snapshot();
+      w.ArrangeSystemAutomatically();
+      require(!w.is_project_dirty() && w.undo_count() == history &&
+                  w.redo_count() == 1 && w.selected_blocks() == selected &&
+                  w.reference_block_id() == reference &&
+                  w.router_view().route(wire).points == route.points &&
+                  snapshot() == bytes,
+              "unchanged layout must preserve selection, clean index and redo");
+      require(w.Redo() && w.router_view().all_blocks().count(extra) && w.Undo(),
+              "original redo branch must remain usable");
+
+      // A visual-only edit is not a no-op even when all points agree.
+      select();
+      w.mutable_canvas_model().EnsureSignal(wire).is_diagonal_manual = true;
+      w.ArrangeSystemAutomatically();
+      require(w.is_project_dirty() && w.undo_count() == history + 1 &&
+                  !w.redo_count() &&
+                  !w.canvas_model().FindSignal(wire)->is_diagonal_manual &&
+                  w.Undo() &&
+                  w.canvas_model().FindSignal(wire)->is_diagonal_manual,
+              "clearing a manual diagonal is undoable and replaces redo");
+    }
+  }
+}
+
 void TestPrunedArrangeUndoPreservesManualRoute() {
   QTemporaryDir dir;
   require(dir.isValid(), "pruned layout history temp dir");
@@ -511,6 +826,9 @@ void TestPrunedArrangeUndoPreservesManualRoute() {
 
     localroute::Route first_arranged;
     for (int i = 0; i < 4; ++i) {
+      // Exercise four real edits; repeated identical layouts do not count.
+      config.auto_layout.base_col_gap = 60.0 + 20.0 * i;
+      canvas.ApplyInteractionConfig(config);
       canvas.ClearSelection();
       canvas.ArrangeSystemAutomatically();
       settle();
@@ -897,6 +1215,7 @@ void RunUiTestsProjectSessions(const BlockTemplate& basic) {
   sub.shape = BlockShape::kSubsystem;
   sub.name = sub.block_name = QStringLiteral("Subsystem");
   TestProjectSessions(basic, sub);
+  TestPageNudging(basic, sub);
   TestSimulationProjectEdits(basic);
   TestSubtreeHistory(basic, sub);
   TestSubtreeClipboard(basic, sub, CanvasWidget::RouteMode::kSync);
@@ -905,8 +1224,12 @@ void RunUiTestsProjectSessions(const BlockTemplate& basic) {
   TestPersonalViewmarks(basic, sub);
   TestProjectShortcuts(basic);
   TestGroupedDanglingSignals(basic);
+  TestSignalReplay(basic);
+  TestSignalLabelReplay(basic);
+  TestConvertedTagScope(basic);
   TestInspectorFieldOwnership(basic);
   TestInspectorHistoryAndSave(basic);
+  TestNoOpArrangeHistory(basic);
   TestPrunedArrangeUndoPreservesManualRoute();
 }
 
@@ -947,7 +1270,112 @@ void CheckUiIcons(QWidget& host) {
   }
 }
 
+namespace {
+
+void CheckMarqueeOrder(const BlockTemplate& basic) {
+  CanvasWidget w;
+  w.resize(1600, 1400);
+  w.SetFitAnimationMs(0);
+  w.LoadTopology(0);
+  // Adjacent squared distances differ by < 1e-6, but the extreme pair
+  // differs by > 1e-6. Pairwise epsilon ties used to make this a cycle.
+  using Ids = std::vector<localroute::Id>;
+  Ids ids;
+  for (int rank = 0; rank < 3; ++rank) {
+    const double r = std::sqrt(250000 + (2 - rank) * 0.75e-6);
+    const double angle = 0.2 + rank * 0.42;
+    ids.push_back(w.AddBlockFromTemplate(
+        basic, {r * std::cos(angle) + basic.width / 2,
+                r * std::sin(angle) + basic.height / 2}));
+  }
+  w.ClearSelection();
+  CanvasTestPeer::StepSmokeMousePress(&w, {0, 0}, Qt::LeftButton);
+  CanvasTestPeer::StepSmokeMouseMove(&w, {700, 700});
+  require(CanvasTestPeer::MarqueeBlockOrder(w) == Ids{ids[2], ids[1], ids[0]} &&
+              w.reference_block_id() == ids[2],
+          "simultaneous hits must be ordered by exact distance");
+  CanvasTestPeer::StepSmokeMouseMove(&w, {700, 400});
+  CanvasTestPeer::StepSmokeMouseMove(&w, {700, 700});
+  require(CanvasTestPeer::MarqueeBlockOrder(w) == Ids{ids[1], ids[0], ids[2]},
+          "re-entry must not displace surviving hits");
+  CanvasTestPeer::StepSmokeMouseRelease(&w, {700, 700}, Qt::LeftButton);
+  require(w.reference_block_id() == ids[1],
+          "release must preserve entry order");
+
+  w.LoadTopology(0);
+  const auto first = w.AddBlockFromTemplate(basic, {332, 424});
+  const auto second = w.AddBlockFromTemplate(basic, {432, 324});
+  w.ClearSelection();
+  CanvasTestPeer::StepSmokeMousePress(&w, {0, 0}, Qt::LeftButton);
+  CanvasTestPeer::StepSmokeMouseMove(&w, {700, 700});
+  require(CanvasTestPeer::MarqueeBlockOrder(w) == Ids{first, second},
+          "exact distance ties must prefer the smaller ID");
+  CanvasTestPeer::StepSmokeMouseRelease(&w, {700, 700}, Qt::LeftButton);
+
+  // Both legs of the pending L are inside the box. The second leg is
+  // closer to the drag origin than the third block, the first leg farther.
+  w.LoadTopology(0);
+  const auto a = w.AddBlockFromTemplate(basic, {-32, 100});
+  const auto b = w.AddBlockFromTemplate(basic, {132, 0});
+  w.AddBlockFromTemplate(basic, {40, 36});
+  const auto wire = w.AddWire(a, 200, b, 100);
+  w.ClearSelection();
+  w.SetMarqueeSelectionPolicy(MarqueeSelectionPolicy::kContainment);
+  CanvasTestPeer::MarkCachedRoutePending(&w, wire);
+  CanvasTestPeer::StepSmokeMousePress(&w, {125, -45}, Qt::LeftButton);
+  CanvasTestPeer::StepSmokeMouseMove(&w, {-25, 125});
+  require(w.selected_block_count() == 1 && w.selected_conn_count() == 1 &&
+              w.reference_conn_id() == wire,
+          "pending preview distance must include both legs");
+  CanvasTestPeer::StepSmokeMouseRelease(&w, {-25, 125}, Qt::LeftButton);
+}
+
+void CheckJointHighlights() {
+  using namespace localroute;
+  for (Id count : {1U, 64U}) {
+    std::vector<Id> selected;
+    std::unordered_map<Id, Route> routes;
+    std::unordered_map<Id, std::vector<Point>> trimmed;
+    std::vector<Point> joints;
+    std::vector<std::uint8_t> expected;
+    for (Id id = 1; id <= count; ++id) {
+      selected.push_back(id);
+      const double y = id * 100.0;
+      routes[id].points = {{0, y}, {-10, y}, {-10, y + 10}};
+      if (id % 2) trimmed[id] = {{-5, y}, {-10, y}, {-10, y + 10}};
+      joints.insert(
+          joints.end(),
+          {{-10, y + 5}, {-5, y}, {-2, y}, {-7, y + 0.011}, {-7, y - 0.009}});
+      const std::uint8_t trunk = id % 2 == 0;
+      expected.insert(expected.end(), {1, trunk, trunk, 0, 1});
+    }
+    // An unselected shared prefix and the exact trim point stay plain.
+    // A second selected route covering the same point must still win.
+    routes[count + 1].points = {{-5, 95}, {-5, 105}};
+    selected.push_back(count + 1);
+    expected[1] = 1;
+    // The last tiny stroke satisfies both axis tolerances: horizontal
+    // takes priority when both projections hit. Outside that band, only
+    // the vertical projection can contribute.
+    routes[count + 2].points = {{-0.005, -0.005}, {0, 0}, {0.0005, 0.0005}};
+    selected.push_back(count + 2);
+    joints.insert(joints.end(), {{0.0005, 0.009}, {0.0005, 0.01025}});
+    expected.insert(expected.end(), {0, 1});
+    const auto classify = [&] {
+      return canvas_render_internal::HighlightedJointMask(joints, selected,
+                                                          routes, trimmed);
+    };
+    require(classify() == expected, "trimmed joint coverage in both axes");
+    std::reverse(selected.begin(), selected.end());
+    require(classify() == expected, "joint colors must ignore selection order");
+  }
+}
+
+}  // namespace
+
 void RunUiTestsInteractions(const UiTestContext& ctx) {
+  CheckMarqueeOrder(ctx.basic);
+  CheckJointHighlights();
   MainWindow& win = ctx.win;
   CanvasWidget* canvas = ctx.canvas;
   const BlockTemplate& basic = ctx.basic;
@@ -2025,6 +2453,32 @@ void RunUiTestsInteractions(const UiTestContext& ctx) {
       canvas->InvalidateOffscreenCaches();
       require(canvas->content_preview_version() == ver_before + 1,
               "InvalidateOffscreenCaches must increment content_preview_version");
+    }
+
+    {
+      CanvasWidget direct;
+      direct.LoadTopology(0);
+      canvas::core::ConfigService svc;
+      InteractionConfig cfg;
+      cfg.minimum_zoom = 8.0;
+      cfg.maximum_zoom = 2.0;
+      svc.SetInteraction(cfg);
+      direct.ApplyInteractionConfig(cfg);
+      require(direct.interaction_config().minimum_zoom == 2.0 &&
+                  direct.interaction_config().maximum_zoom == 8.0 &&
+                  direct.interaction_config().minimum_zoom ==
+                      svc.interaction().minimum_zoom,
+              "direct and service zoom ranges must be ordered alike");
+      direct.ResetLocalView();
+      require(direct.zoom() == 2.0, "reset must respect the normalized range");
+      ThemeConfig theme;
+      theme.wide_wire_floor_px = 9.0;
+      svc.SetTheme(theme);
+      direct.ApplyThemeConfig(theme);
+      require(direct.theme_config().wide_wire_floor_px == 5.0 &&
+                  direct.theme_config().wide_wire_floor_px ==
+                      svc.theme().wide_wire_floor_px,
+              "wide-line floor must not exceed the renderer ceiling");
     }
 
     // Stage 0 P0 regression 4: Live JSON hot-reload binds to CanvasWidget.

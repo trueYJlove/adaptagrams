@@ -74,7 +74,7 @@ sequenceDiagram
 
 ### 4.1 `include/localroute/async_local_router.h` — 异步会话接口与状态字段
 
-`AsyncLocalRouter` 禁用拷贝构造与拷贝赋值，析构函数置位 `stopped_ = true`、`wake_.notify_one()` 并 `worker_.join()` 优雅收尾。
+`AsyncLocalRouter` 禁用拷贝构造与拷贝赋值，析构函数置位 `stopped_ = true`、`wake_.notify_one()` 并 `worker_.join()`。Worker 在分轨期间不持有队列锁，因此停止位为原子量。只有整个会话销毁时才可在分轨途中停止；普通换代仍要保留已显示结果，并精确回滚未交付差量。不能分离仍在访问会话的线程，也不能强制取消正在运行的外部求解器。
 
 核心私有成员按职责可分为 4 组：
 - **Owner 独占状态**：`model_`（`LocalOrthogonalRouter`，外部通过 `view()` 只读访问，Worker 永不触碰）。

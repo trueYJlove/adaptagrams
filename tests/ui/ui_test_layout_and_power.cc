@@ -66,6 +66,84 @@ void TestLayoutReplayFields(CanvasWidget::RouteMode mode) {
   check(false);
 }
 
+void TestPartialBoundary(const BlockTemplate& basic,
+                         CanvasWidget::RouteMode mode, bool caged) {
+  QString status;
+  CanvasWidget canvas;
+  canvas.LoadTopology(0);
+  canvas.SetRouteMode(mode);
+  const auto a = canvas.AddBlockFromTemplate(basic, {0, 0});
+  const auto b = canvas.AddBlockFromTemplate(basic, {90, 0});
+  const auto c = canvas.AddBlockFromTemplate(basic, {175, 10});
+  if (caged) {
+    const auto left = canvas.AddBlockFromTemplate(basic, {-86, 10});
+    canvas.AddWire(left, 200, a, 100);
+  }
+  canvas.AddWire(a, 200, b, 100);
+  const auto external = canvas.AddWire(b, 200, c, 100);
+  SettleLayout(canvas);
+  CanvasTestPeer::StepSmokeSelectBlocks(&canvas, {a, b});
+  CanvasAnnotation note;
+  note.id = 500;
+  note.kind = CanvasAnnotationKind::kNote;
+  note.rect = {90, 100, 190, 120};
+  note.connectors.push_back({1, b, 0, {}});
+  canvas.mutable_canvas_model().annotations().push_back(note);
+  QTemporaryDir dir;
+  require(dir.isValid() && canvas.SaveProjectFile(
+                               dir.filePath(QStringLiteral("chain.json"))),
+          "save partial layout fixture");
+  const auto& view = canvas.router_view();
+  const auto before = view.all_routes();
+  const auto selected = canvas.selected_blocks();
+  const auto undo = canvas.undo_count();
+  const auto all_valid = [&] {
+    SettleLayout(canvas);
+    require(view.all_routes().size() == view.all_conns().size(),
+            "partial layout must retain all wires");
+    for (const auto& kv : view.all_routes()) {
+      require(kv.second.status == localroute::Status::kValid,
+              "partial layout must not invalidate a wire");
+    }
+    require(view.block(c).rect.l == 143 && view.block(c).rect.t == -14,
+            "partial layout must not move the external block");
+    const auto& label = canvas.canvas_model().annotations().at(0);
+    require(label.rect.l == view.block(b).rect.l + 32,
+            "the attached note must follow even a retried placement");
+  };
+  all_valid();
+  QObject::connect(&canvas, &CanvasWidget::StatusMessageRequested, &canvas,
+                   [&](const QString& s) { status = s; });
+  canvas.ArrangeSystemAutomatically();
+  all_valid();
+  const auto check_original = [&] {
+    require(view.block(a).rect.l == -32 && view.block(b).rect.l == 58 &&
+                !canvas.is_project_dirty() && canvas.undo_count() == undo,
+            "restore the original layout and clean history");
+    for (const auto& kv : before) {
+      require(view.route(kv.first).points == kv.second.points,
+              "restore original wire coordinates");
+    }
+  };
+  if (caged) {
+    require(!status.isEmpty() && canvas.selected_blocks() == selected,
+            "report rejected layout without changing selection");
+    check_original();
+    return;
+  }
+  require(canvas.undo_count() == undo + 1 && canvas.is_project_dirty() &&
+              view.block(b).rect.l > 58,
+          "choose a safe translation instead of rejecting a viable layout");
+  const auto points = view.route(external).points;
+  require(canvas.Undo(), "undo the successful layout as one command");
+  all_valid();
+  check_original();
+  require(canvas.Redo(), "redo the accepted layout");
+  all_valid();
+  require(view.route(external).points == points,
+          "redo the safe route, not the original rejected candidate");
+}
+
 void TestLayoutBounds(const BlockTemplate& basic, CanvasWidget::RouteMode mode,
                       double right_center, bool partial) {
   // The two connected blocks spread apart. At center 0 only the attached
@@ -150,6 +228,8 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
   for (auto mode :
        {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
     TestLayoutReplayFields(mode);
+    TestPartialBoundary(basic, mode, false);
+    TestPartialBoundary(basic, mode, true);
     for (bool partial : {false, true}) {
       for (double center : {9999965.0, -9999875.0, 0.0}) {
         TestLayoutBounds(basic, mode, center, partial);

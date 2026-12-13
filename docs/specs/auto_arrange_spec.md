@@ -12,7 +12,7 @@
 | :--- | :--- | :--- |
 | **全图一键自动排版** | 工具栏“自动排版”或 `Ctrl+Shift+A`，当前选中模块 `< 2` | 对当前页全部未锁定模块执行全图排版（支持 10,000+ 模块规模；已解除 `> 2000` 拒绝截断） |
 | **局部子图自动排版** | 框选/多选 `>= 2` 个模块后触发 | 仅对选中模块及其内部连接执行排版；未选中外部块与外部 `Area` 设为严格不可动固定障碍物（遵循 [ADR-0003](../adr/0003-minimal-perturbation-drag-over-preserve-alignment.md)），采用两级消重叠求解 |
-| **预算熔断保护** | 可移动模块（不含锁定障碍）、各层 Area 代理与跨层虚节点的合计数超过 `LayoutConfig::max_total_nodes_budget`（默认 `60000`） | 置 `LayoutResult::skipped_due_to_budget = true` 并通过状态栏提示用户改用局部框选，不修改画布状态 |
+| **预算熔断保护（信号、电气、混合域）** | 可移动模块（不含锁定障碍）、各层 Area 代理与跨层虚节点的合计数超过 `LayoutConfig::max_total_nodes_budget`（默认 `60000`） | 置 `LayoutResult::skipped_due_to_budget = true` 并通过状态栏提示用户改用局部框选，不修改画布状态 |
 | **大图可读性引导** | 全图排版模块数 `>= 1500` 落盘后 | 状态栏温和建议将高内聚模块归入 `Area` 或子系统以提升可读性 |
 
 ---
@@ -61,12 +61,13 @@
 1. **局部固定障碍两级消重叠（`ResolvePartialLayoutAgainstFixedObstacles`）**：
    - **Tier 1**：对碰撞外部固定障碍物（未选中块 / 非归属 `Area`）的选中子图，在局部半径内按位移平方和递增搜索最近零碰撞整体平移向量，命中时同步平移全部 `layered_routes`，零变形保留列对齐；
    - **Tier 2**：在密集围困无法整体落位时清空 `layered_routes` 转兜底布线，保持全部固定障碍物绝对静止，按确定性扫描顺序为各选中模块就近避让（支持跨越小于块宽的固定障碍窄缝）。
+   - **外连线保护**：跨越实际可动集、排版前为 `kValid` 的连接必须在本批仍为 `kValid`，包括另一端为已选锁定块的情况。第一次提交不满足时先完整回滚，再按左、右、上、下尝试一格平移，必要时以向上取整至网格的 `max(2 × obstacle_buffer, corridor_end_clearance)` 重试四向，最多八次。平移同步作用于直出线路和跟随注释，重验固定障碍与坐标范围，不降低路由约束。仍失败则提示并保持原位置、路线、选择和历史；成功时只记一次撤销。不保证穷尽所有可行布局。
 2. **有限深度树形嵌套 Area 装箱（`max_area_nesting_depth = 3`）**：
    - L3 自动识别严格包含关系的父子 `Area` 树（深度超过上限时折叠超深叶层），部分交叠非包含冲突组自动降级为扁平排布；
    - L0 由深至浅（自底向上）递归完成内层 `Area` 装箱与超节点抽象，顶层定位后再自顶向下回传世界坐标并重算各层紧凑包围盒。
 3. **可选文本适配与质量回归门禁**：
    - `resize_to_fit_content`（默认 `false`）启用时按 `min_content_width` 放宽显值块宽（不低于 `5×5` 下限）；
-   - `enable_quality_gate`（默认 `false`）启用时对比排版前后重叠块对数、近似交叉数、预估拐点数与曼哈顿总线长：若原图零重叠且综合改善 $< 5\%$，设置 `skipped_by_quality_gate = true`、跳过修改并在状态栏提示用户。
+   - `enable_quality_gate`（默认 `false`）启用时对比排版前后重叠块对数、近似交叉数、预估拐点数与曼哈顿总线长：若原图零重叠且综合改善 $< 5\%$，设置 `skipped_by_quality_gate = true`、跳过修改并在状态栏提示用户。任何模式开启门禁后，重叠对数增加也会拒绝候选。电气和混合域使用[全图端点估算](electrical_hybrid_layout_spec.md)，不按分区分别否决。
 
 ---
 
@@ -75,6 +76,7 @@
 - **全图和选区预检**：完成选区避障、Area 和附注位置计算后，校验候选模块矩形与网格覆盖、引脚合法性及 ID 集合、注释矩形与候选折线坐标。坐标必须有限且在 `[-1e7, 1e7]` 内。预检失败仅在状态栏提示；不改路由、视觉状态、注释、选区、保存点或撤销/重做栈，不发送后台布局更新。
 - **单锁无 `Clone()` 提交**：`AsyncLocalRouter::ApplyLayeredLayoutAndFallback(moves, pin_updates, layered_routes, fallback_conns)` 直接在主线程 `model_` 完成全量批处理与局部兜底后，同一把锁内执行 `FlushCoalescedEditsLocked()` 并按严格 FIFO 顺序入队 `kUpdateBlockPins -> kMoveBatch -> kSetRoute`，彻底消除 `Clone()` 内存峰值与多线程抢跑。
 - **单步回放（`EditPayload::Kind::kAutoArrange`）**：`Ctrl+Z / Ctrl+Y` 恢复模块矩形、引脚和路由。视觉部分只记录有变化的翻转与旋转（`layout_poses`）、被清除的手工斜线标记（`layout_cleared_diagonals`）及 Area 和跟随注释的前后矩形（`layout_annotation_rects`，同时支持 `target_block_id` 与 `target_area_id`）。回放时按 ID 更新并清理受影响的内容预览缓存，不回写整份视觉记录或注释，不覆盖后续写入的仿真值、端口值显示开关和文本。
+- **空操作**：全图和局部排版均按落地结果逐项精确比较模块及注释矩形、引脚、姿态、手工斜线标记，以及各路线的点列、手工锁定、状态、算法和结果。仅求解计数或耗时变化不入栈；不改变选区、保存点、撤销或重做分支。即使位置不变，清除手工标记等真实编辑仍须单步可撤销。
 - **历史裁剪**：大文档按 `auto_layout_max_undo_snapshots`（默认 `3`，配置热重载调小时立即裁剪存量）修剪最旧快照的自动路由。任一方向包含手工走线的连线保留前后两份快照，撤销恢复精确手工点列，重做使用排版后的状态；其余路线按复原后的块位和引脚重新计算。
 
 ---

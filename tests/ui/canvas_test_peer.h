@@ -125,6 +125,14 @@ struct CanvasTestPeer {
   static void StepSmokeContextMenu(CanvasWidget* w, QPointF world_pos);
   static bool StepSmokeHitTestWire(const CanvasWidget* w, QPointF world_pos,
                                    localroute::Id* out_conn_id);
+  static std::vector<localroute::Id> MarqueeBlockOrder(const CanvasWidget& w) {
+    std::vector<localroute::Id> ids;
+    for (const auto& e : w.marquee_enter_order_) {
+      if (e.kind == CanvasWidget::MarqueeEntry::Kind::kBlock)
+        ids.push_back(e.id);
+    }
+    return ids;
+  }
   static void MarkCachedRoutePending(CanvasWidget* w, localroute::Id id) {
     w->route_cache_.at(w->route_cache_index_.at(id)).status =
         localroute::Status::kPending;
