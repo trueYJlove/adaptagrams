@@ -9,10 +9,11 @@
 #include <QHash>
 #include <QIconEngine>
 #include <QPainter>
+#include <QPixmap>
 #include <QRectF>
+#include <QSize>
 #include <QSvgRenderer>
 #include <algorithm>
-#include <cmath>
 #include <mutex>
 
 static void EnsureIconsResourceInit() {
@@ -216,19 +217,13 @@ class UiSvgIconEngine final : public QIconEngine {
 
   void virtual_hook(int id, void* data) override {
     if (id == QIconEngine::ScaledPixmapHook) {
-      auto* arg = reinterpret_cast<QIconEngine::ScaledPixmapArgument*>(data);
-      const double scale = std::max(1.0, arg->scale);
-      const QSize logical =
-          arg->size.isEmpty() ? QSize(16, 16) : arg->size;
-      const QSize px_size(
-          std::max(1, static_cast<int>(std::lround(logical.width() * scale))),
-          std::max(1, static_cast<int>(std::lround(logical.height() * scale))));
-      QPixmap pm(px_size);
-      pm.fill(Qt::transparent);
-      QPainter painter(&pm);
-      paint(&painter, QRect(QPoint(0, 0), px_size), arg->mode, arg->state);
-      pm.setDevicePixelRatio(scale);
-      arg->pixmap = pm;
+      auto* arg = static_cast<QIconEngine::ScaledPixmapArgument*>(data);
+      // Qt 5 QIcon already passes physical pixels and tags the result with
+      // its DPR. Only the fallback starts from a logical size.
+      const QSize pixels = arg->size.isEmpty()
+                               ? QSize(16, 16) * std::max(qreal(1), arg->scale)
+                               : arg->size;
+      arg->pixmap = pixmap(pixels, arg->mode, arg->state);
       return;
     }
     QIconEngine::virtual_hook(id, data);
@@ -247,33 +242,6 @@ class UiSvgIconEngine final : public QIconEngine {
 
 QIcon MakeUiIcon(UiIcon icon, const QColor& accent_override) {
   return QIcon(new UiSvgIconEngine(icon, accent_override));
-}
-
-QPixmap RenderUiIconPixmap(UiIcon icon, const QSize& logical_size, double dpr,
-                           const QColor& accent_override) {
-  const QSize target = logical_size.isEmpty() ? QSize(16, 16) : logical_size;
-  const double safe_dpr = std::max(1.0, dpr);
-  const QSize px_size(
-      std::max(1, static_cast<int>(std::lround(target.width() * safe_dpr))),
-      std::max(1, static_cast<int>(std::lround(target.height() * safe_dpr))));
-  QPixmap pm(px_size);
-  pm.fill(Qt::transparent);
-  const QByteArray svg =
-      LoadTintedSvg(icon, QIcon::Normal, QIcon::Off, accent_override);
-  if (!svg.isEmpty()) {
-    QSvgRenderer renderer(svg);
-    if (renderer.isValid()) {
-      QPainter painter(&pm);
-      painter.setRenderHint(QPainter::Antialiasing, true);
-      painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-      const int side = std::min(px_size.width(), px_size.height());
-      renderer.render(&painter,
-                      QRectF((px_size.width() - side) * 0.5,
-                             (px_size.height() - side) * 0.5, side, side));
-    }
-  }
-  pm.setDevicePixelRatio(safe_dpr);
-  return pm;
 }
 
 }  // namespace canvas::ui

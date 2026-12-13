@@ -5,6 +5,8 @@
 
 #include "ui_test_common.h"
 
+#include <QImage>
+
 namespace ui_tests {
 namespace {
 
@@ -342,6 +344,43 @@ void RunUiTestsProjectSessions(const BlockTemplate& basic) {
   TestSimulationProjectEdits(basic);
   TestSubtreeHistory(basic, sub);
   TestPersonalViewmarks(basic, sub);
+}
+
+void CheckUiIcons(QWidget& host) {
+  using canvas::ui::UiIcon;
+  QWindow* window = host.windowHandle();
+  require(window != nullptr, "Icon test needs a native window");
+  const qreal dpr = QCoreApplication::testAttribute(Qt::AA_UseHighDpiPixmaps)
+                        ? host.devicePixelRatioF()
+                        : 1.0;
+  for (const UiIcon icon :
+       {UiIcon::kAppLogo, UiIcon::kOpen, UiIcon::kAutoRoute,
+        UiIcon::kAutoArrange, UiIcon::kLock, UiIcon::kLockOpen,
+        UiIcon::kToolPointer, UiIcon::kToolZoom, UiIcon::kActionArea,
+        UiIcon::kActionSubsystem, UiIcon::kPillLibrary}) {
+    const QIcon qi = canvas::ui::MakeUiIcon(icon);
+    for (const QSize logical : {QSize(16, 16), QSize(20, 12)}) {
+      const QPixmap pm = qi.pixmap(window, logical);
+      const qreal ratio = pm.devicePixelRatio();
+      require(qi.actualSize(window, logical) == logical && !pm.isNull() &&
+                  ratio > 0 && pm.size() / ratio == logical,
+              "QIcon must preserve its requested logical size");
+      // A double-scaled pixmap can still have the right logical size.
+      require(pm.size() == logical * dpr && qFuzzyCompare(ratio, dpr),
+              "QIcon physical dimensions and DPR must scale exactly once");
+      const QImage image = pm.toImage();
+      bool has_ink = false;
+      for (int y = 0; y < image.height() && !has_ink; ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+          if (image.pixelColor(x, y).alpha() != 0) {
+            has_ink = true;
+            break;
+          }
+        }
+      }
+      require(has_ink, "SVG icon must not be fully transparent");
+    }
+  }
 }
 
 void RunUiTestsInteractions(const UiTestContext& ctx) {
@@ -2252,33 +2291,7 @@ void RunUiTestsInteractions(const UiTestContext& ctx) {
       require(!startup_canvas->action_bar()->isVisible(),
               "Clicking empty canvas must dismiss empty marquee FloatingActionBar");
 
-      for (const canvas::ui::UiIcon icon : {
-               canvas::ui::UiIcon::kAppLogo,
-               canvas::ui::UiIcon::kOpen,
-               canvas::ui::UiIcon::kAutoRoute,
-               canvas::ui::UiIcon::kAutoArrange,
-               canvas::ui::UiIcon::kLock,
-               canvas::ui::UiIcon::kLockOpen,
-               canvas::ui::UiIcon::kToolPointer,
-               canvas::ui::UiIcon::kToolZoom,
-               canvas::ui::UiIcon::kActionArea,
-               canvas::ui::UiIcon::kActionSubsystem,
-               canvas::ui::UiIcon::kPillLibrary,
-           }) {
-        const QIcon qi = canvas::ui::MakeUiIcon(icon);
-        const QPixmap qpm = qi.pixmap(QSize(16, 16));
-        const double qdpr = std::max(1.0, qpm.devicePixelRatio());
-        require(qi.actualSize(QSize(16, 16)) == QSize(16, 16) &&
-                    !qpm.isNull() &&
-                    std::lround(qpm.width() / qdpr) == 16 &&
-                    std::lround(qpm.height() / qdpr) == 16,
-                "QIcon logical size must stay 16x16 under HiDPI without 2x blow-up");
-        const QPixmap pm1 = canvas::ui::RenderUiIconPixmap(icon, QSize(16, 16), 1.0);
-        const QPixmap pm2 = canvas::ui::RenderUiIconPixmap(icon, QSize(16, 16), 2.0);
-        require(!pm1.isNull() && pm1.width() == 16 && pm1.height() == 16 &&
-                    !pm2.isNull() && pm2.width() == 32 && pm2.height() == 32,
-                "Vector UiIcon engine must rasterize 1x and 2x HiDPI pixmaps");
-      }
+      CheckUiIcons(startup_win);
     }
 }
 

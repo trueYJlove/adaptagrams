@@ -1,5 +1,5 @@
 // UiIcon enum and factory declarations for crisp vector toolbar/menu icons.
-// Declares MakeUiIcon() and RenderUiIconPixmap() helpers.
+// MakeUiIcon() is the single factory for workbench icons.
 // See docs/guide/14_canvas_widgets_and_app.md
 
 #ifndef LOCALROUTE_MODULES_CANVAS_WIDGETS_UI_ICONS_H_
@@ -7,8 +7,6 @@
 
 #include <QColor>
 #include <QIcon>
-#include <QPixmap>
-#include <QSize>
 
 namespace canvas::ui {
 
@@ -70,11 +68,6 @@ enum class UiIcon {
 
 // Returns a DPR-aware vector QIcon for workbench toolbars, menus, and overlays.
 QIcon MakeUiIcon(UiIcon icon, const QColor& accent_override = QColor());
-
-// Rasterizes a UiIcon directly into a HiDPI QPixmap (useful for tests/previews).
-QPixmap RenderUiIconPixmap(UiIcon icon, const QSize& logical_size,
-                           double dpr = 2.0,
-                           const QColor& accent_override = QColor());
 
 }  // namespace canvas::ui
 
