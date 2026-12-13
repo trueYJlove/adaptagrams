@@ -1399,7 +1399,9 @@ void NudgeAxis(const Config& cfg, const SpatialGridIndex& index,
                                         std::size_t, double)>& validate_seg_fn,
                std::unordered_set<Id>* tight_committed_out,
                std::vector<std::vector<Id>>* unseparable_out,
-               std::size_t max_unseparable, std::set<Id>* changed_out) {
+               std::size_t max_unseparable, std::set<Id>* changed_out,
+               const std::atomic<bool>* stop) {
+  if (stop && *stop) return;
   std::vector<MiddleSegment> all_segs = ExtractMiddleSegments(
       participants, mutable_set, conns, *routes, net_ids, axis);
   if (all_segs.size() < 2) {
@@ -1454,6 +1456,7 @@ void NudgeAxis(const Config& cfg, const SpatialGridIndex& index,
                  : std::max(16.0, std::max(cfg.nudge_distance * 4.0,
                                            cfg.max_nudge_distance * 1.1));
   for (std::size_t b_start = 0; b_start < all_segs.size();) {
+    if (stop && *stop) return;
     const double anchor = all_segs[b_start].coord;
     std::size_t b_end = b_start + 1;
     while (b_end < all_segs.size() &&
@@ -1494,6 +1497,7 @@ void NudgeAxis(const Config& cfg, const SpatialGridIndex& index,
               });
 
     for (std::size_t c_start = 0; c_start < band_segs.size();) {
+      if (stop && *stop) return;
       double cluster_min_k = band_segs[c_start].min_k;
       double cluster_max_k = band_segs[c_start].max_k;
       std::size_t c_end = c_start + 1;
@@ -1591,6 +1595,7 @@ void NudgeAxis(const Config& cfg, const SpatialGridIndex& index,
       };
 
       for (int attempt = 0; attempt < kMaxClusterAttempts; ++attempt) {
+        if (stop && *stop) return;
         std::vector<TrackGroup> all_groups;
         std::vector<TrackAnchor> cluster_fixed_anchors = band_fixed_anchors;
         for (std::size_t k = c_start; k < c_end; ++k) {
@@ -1689,8 +1694,9 @@ void NudgeAxis(const Config& cfg, const SpatialGridIndex& index,
 std::vector<Id> ChannelNudger::Nudge(
     LocalOrthogonalRouter* router, const std::vector<Id>& mutable_conns,
     bool full_graph, std::vector<std::vector<Id>>* unseparable_out,
-    std::unordered_set<Id>* tight_committed_out, std::size_t max_unseparable) {
-  if (!router->cfg_.enable_channel_nudging) {
+    std::unordered_set<Id>* tight_committed_out, const std::atomic<bool>* stop,
+    std::size_t max_unseparable) {
+  if (!router->cfg_.enable_channel_nudging || (stop && *stop)) {
     return {};
   }
   std::unordered_set<Id> mutable_set;
@@ -1715,12 +1721,12 @@ std::vector<Id> ChannelNudger::Nudge(
             router->equipotential_net_ids_, participants, mutable_set,
             full_graph, Axis::kVertical, &router->routes_, validate_fn,
             validate_seg_fn, tight_committed_out, unseparable_out,
-            max_unseparable, &changed);
+            max_unseparable, &changed, stop);
   NudgeAxis(router->cfg_, router->index_, router->blocks_, router->conns_,
             router->equipotential_net_ids_, participants, mutable_set,
             full_graph, Axis::kHorizontal, &router->routes_, validate_fn,
             validate_seg_fn, tight_committed_out, unseparable_out,
-            max_unseparable, &changed);
+            max_unseparable, &changed, stop);
   return {changed.begin(), changed.end()};
 }
 

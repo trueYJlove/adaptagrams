@@ -43,7 +43,7 @@
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
 | `include/localroute/async_local_router.h` | [第 07 章](07_async_router_and_threading.md) | 异步非阻塞路由会话 `AsyncLocalRouter` 公开 API（视口优先调度、`Move`/`Poll`/`Settle` 与 `NeedsPoll`） |
-| `src/async_local_router.cc` | [第 07 章](07_async_router_and_threading.md) | 同步/异步排版事务、双副本隔离、FIFO 重放、未消费差量回滚、分块求解、后台分轨与限量回收 |
+| `src/async_local_router.cc` | [第 07 章](07_async_router_and_threading.md) | 同步/异步排版事务、双副本隔离、FIFO 重放、未消费差量回滚、分块求解、后台分轨、限量回收与析构协作停止 |
 
 ### 分层自动排版 V3（对应第 08 章）
 

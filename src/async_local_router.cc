@@ -845,6 +845,7 @@ bool AsyncLocalRouter::FinishNudge(LocalOrthogonalRouter* snapshot,
   if (full) {
     prior.reserve(snapshot->routes_.size());
     for (const auto& kv : snapshot->routes_) {
+      if (stopped_) return false;
       if (!raw.count(kv.first))
         prior.emplace(kv.first, Capture(*snapshot, kv.first));
     }
@@ -856,7 +857,10 @@ bool AsyncLocalRouter::FinishNudge(LocalOrthogonalRouter* snapshot,
 
   std::vector<Id> changed;
   try {
-    changed = snapshot->ApplyChannelNudging(seeds, full);
+    // Shutdown discards this entire snapshot. A generation change alone
+    // must still complete and roll back all changed routes for the next wave.
+    changed = snapshot->ApplyChannelNudging(seeds, full, false, &stopped_);
+    if (stopped_) return false;
   } catch (...) {
     // A user-supplied solver may throw in a full-wave detour.
     for (auto& kv : prior) Install(snapshot, kv.first, std::move(kv.second));

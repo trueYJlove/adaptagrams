@@ -5,6 +5,7 @@
 #ifndef LOCALROUTE_SRC_CHANNEL_NUDGER_H_
 #define LOCALROUTE_SRC_CHANNEL_NUDGER_H_
 
+#include <atomic>
 #include <cstddef>
 #include <unordered_set>
 #include <vector>
@@ -21,10 +22,13 @@ class LocalOrthogonalRouter;
 // mutable_conns may move; neighboring routes serve strictly as fixed anchors.
 class ChannelNudger {
  public:
+  // Only pass stop for a disposable worker snapshot. Shutdown may return
+  // between clusters, leaving partial edits on that private copy.
   static std::vector<Id> Nudge(
       LocalOrthogonalRouter* router, const std::vector<Id>& mutable_conns,
       bool full_graph, std::vector<std::vector<Id>>* unseparable_out = nullptr,
       std::unordered_set<Id>* tight_committed_out = nullptr,
+      const std::atomic<bool>* stop = nullptr,
       std::size_t max_unseparable = 32);
 };
 

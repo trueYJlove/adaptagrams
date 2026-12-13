@@ -2,6 +2,7 @@
 // Covers obstacle avoidance, adaptive windows, nudging, and async churn safety.
 // See docs/guide/15_testing_and_benchmarks.md
 
+#include <atomic>
 #include <limits>
 
 #include "local_router_test_helpers.h"
@@ -651,6 +652,20 @@ void TestChannelNudgingParallelBundle() {
   for (Id i = 0; i < 10; ++i) {
     r.AddConnector({100 + i, 1, 100 + i, 2, 200 + i});
   }
+
+  // An abandoned worker copy must not start a new track pass. With no
+  // shutdown the exact same raw bundle is separable in the normal order.
+  auto raw = r.Clone();
+  raw.set_enable_channel_nudging(false);
+  raw.RouteAllParallel(1);
+  raw.set_enable_channel_nudging(true);
+  const auto before = raw.all_routes();
+  const std::atomic<bool> stop{true};
+  CHECK(ChannelNudger::Nudge(&raw, {}, true, nullptr, nullptr, &stop).empty());
+  for (const auto& [id, wire] : before) {
+    CHECK(raw.route(id).points == wire.points);
+  }
+  CHECK(!ChannelNudger::Nudge(&raw, {}, true).empty());
 
   r.RouteAllParallel(1);
 

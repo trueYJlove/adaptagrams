@@ -420,7 +420,8 @@ void LocalOrthogonalRouter::SetEquipotentialNetIds(
 }
 
 std::vector<Id> LocalOrthogonalRouter::ApplyChannelNudging(
-    const std::vector<Id>& mutable_conns, bool full_graph, bool allow_detour) {
+    const std::vector<Id>& mutable_conns, bool full_graph, bool allow_detour,
+    const std::atomic<bool>* stop) {
   const bool do_detour = full_graph || allow_detour;
   const std::size_t max_clusters =
       full_graph ? (blocks_.size() <= 256 ? 32 : 8) : 4;
@@ -428,7 +429,8 @@ std::vector<Id> LocalOrthogonalRouter::ApplyChannelNudging(
   std::unordered_set<Id> tight_committed;
   std::vector<Id> changed = ChannelNudger::Nudge(
       this, mutable_conns, full_graph, do_detour ? &clusters : nullptr,
-      &tight_committed, max_clusters);
+      &tight_committed, stop, max_clusters);
+  if (stop && *stop) return {};
   for (Id cid : changed) {
     if (!tight_committed.count(cid)) {
       tight_nudged_conns_.erase(cid);
@@ -468,6 +470,7 @@ std::vector<Id> LocalOrthogonalRouter::ApplyChannelNudging(
 
     std::size_t tried = 0;
     for (Id cid : cluster) {
+      if (stop && *stop) return {};
       if (tried >= max_cands_per_cluster) {
         break;
       }
@@ -549,6 +552,7 @@ std::vector<Id> LocalOrthogonalRouter::ApplyChannelNudging(
       };
 
       Route r = try_detour(full_occ);
+      if (stop && *stop) return {};
       if (r.status != Status::kValid && full_occ.size() > cluster_occ.size()) {
         r = try_detour(cluster_occ);
       }
@@ -581,8 +585,9 @@ std::vector<Id> LocalOrthogonalRouter::ApplyChannelNudging(
     renudge_seeds.erase(std::unique(renudge_seeds.begin(), renudge_seeds.end()),
                         renudge_seeds.end());
     std::unordered_set<Id> renudge_tight;
-    std::vector<Id> renudged = ChannelNudger::Nudge(
-        this, renudge_seeds, /*full_graph=*/false, nullptr, &renudge_tight);
+    std::vector<Id> renudged =
+        ChannelNudger::Nudge(this, renudge_seeds, /*full_graph=*/false, nullptr,
+                             &renudge_tight, stop);
     for (Id cid : renudged) {
       if (!renudge_tight.count(cid)) {
         tight_nudged_conns_.erase(cid);

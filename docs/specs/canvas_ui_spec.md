@@ -156,6 +156,7 @@
    * **引线配置校验**：`preferred_pin_stub_world_px` 与 `minimum_destination_stub_world_px` 的取值均为 `[0, 10000]`。引线或动作栏延时非法时，配置服务报告字段名并拒绝整次更新，保留此前配置。
    * **异步画布更新**：分轨在后台执行，画布拖动模块时每次最多接收 128 条完整路线，其他时间最多 512 条，含仅调整轨道的更新。以更新 ID 刷新缓存，以 `NeedsPoll()` 判断是否收敛；不得因原始求解条数为零而漏刷分轨差量。焊点只在当前可见同网集合内排除起终点，按坐标升序及双轴 `1e-3` 容差去重。同一条线的自交或重复段不单独成点。高扇出与普通网络使用相同的严格内部相交、共享段分叉和端点排除规则；不得因扇出增加而采样或省略焊点。
    * **选中焊点**：完整绘制自 25% 缩放开始显示焊点。按裁剪后的选中折线判断上游覆盖，裁剪起点本身不染蓝；另有选中路径已覆盖该点上游时仍染蓝。仅检查正交段（轴向容差 `1e-3`），点在线段上的容差为 `1e-2`，沿折线累计至投影点的距离须严格大于 `1e-2`。选中顺序与扇出数量不得影响判定。
+   * **释放旧异步会话**：重置或切换页面若销毁旧路由器，后台分轨在安全检查点停止，等待工作线程退出后释放会话。未完成的分轨结果不能进入新页面。普通拖动换代仍保留已接受的线路，不按销毁处理。
    * **引出段与焊点几何约定**：`minimum_lead_out_world_px = 12.0`、`preferred_pin_stub_world_px = 20.0`、`minimum_destination_stub_world_px = 16.0`（经 `ApplyInteractionConfig` 与 `MakeDemoConfig` 实时下发至底层路由器；扣掉 `8.0 px` 实心入线箭头后仍保留约 `8.0 px` 舒展直线段，`auto_layout.corridor_end_clearance = 16.0`，且当横向或竖向正对（正交轴投影重叠）源/目标块间距 `< min_dst_stub + buffer = 24.0 px` 时通过 `ComputeFacingTerminalTuning` / `EffectiveMinDstStub` 平滑退化到可用通道空间而不产生反向绕路或锁死多线分轨净宽；若极端窄缝导致末端 `stub_len < arrow_len + tip_inset_world`，渲染层通过 `ComputeAdaptiveArrowGeometry` 按 `eff_arrow_len = clamp(stub_len - 1.0, 4.0, arrow_len)` 自适应微缩箭头并保留选中末段蓝晕；常规场景入线箭头长度仍保持固定视觉尺寸 `input_arrow_length_px = 8.0`，宽线与多轨总线按 `0.85 * eff_len` 裁剪防斜边刺出）、共线合并阈值 `collinear_merge_tolerance_px = 5.0`，拓扑度数 `>= 3` 汇接点自动绘制实心焊点圆点。
 
 ---

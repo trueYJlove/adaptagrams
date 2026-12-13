@@ -5,6 +5,7 @@
 #ifndef LOCALROUTE_INCLUDE_LOCALROUTE_ASYNC_LOCAL_ROUTER_H_
 #define LOCALROUTE_INCLUDE_LOCALROUTE_ASYNC_LOCAL_ROUTER_H_
 
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
@@ -150,7 +151,8 @@ class AsyncLocalRouter {
   std::set<Id> retired_seeds_;
   std::size_t generation_ = 0;
   std::size_t ready_generation_ = 0;
-  bool stopped_ = false;
+  // Only shutdown interrupts an in-flight nudge on the private snapshot.
+  std::atomic<bool> stopped_{false};
   bool has_nudging_update_ = false;
   bool pending_enable_channel_nudging_ = true;
   bool has_stub_update_ = false;

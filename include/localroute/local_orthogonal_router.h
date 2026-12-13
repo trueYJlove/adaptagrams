@@ -5,6 +5,7 @@
 #ifndef LOCALROUTE_INCLUDE_LOCALROUTE_LOCAL_ORTHOGONAL_ROUTER_H_
 #define LOCALROUTE_INCLUDE_LOCALROUTE_LOCAL_ORTHOGONAL_ROUTER_H_
 
+#include <atomic>
 #include <cstddef>
 #include <memory>
 #include <set>
@@ -120,7 +121,8 @@ class LocalOrthogonalRouter {
                                    double third_party_clearance = -1.0) const;
   std::vector<Id> ApplyChannelNudging(const std::vector<Id>& mutable_conns,
                                       bool full_graph,
-                                      bool allow_detour = false);
+                                      bool allow_detour = false,
+                                      const std::atomic<bool>* stop = nullptr);
 
   class LayoutCheckpoint;
   struct LayoutDelta;
