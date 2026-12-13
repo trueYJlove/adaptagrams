@@ -50,7 +50,7 @@
 2. **方向感知 HCG 分轨、邻层 N/S 共干线与精准端点**：`RouteLayeredCorridors` 使用 Post-Snap 实际矩形边界与 `PinPosition(rect, updated_pin)` 生成精确起止点（**严禁对首尾端点做 `grid_snap`**）：
    - `AssignCorridorTrackX()` 先将左右出线坐标 `left_ys`/`right_ys` 按 `kCrossEps` 原地去重（避免 1 对 $K$ 同源扇出将 1 次物理交叉误计为 $K$ 次），按 Y 重叠区间划分为局部簇：对 $C \le 128$ 构建立体 HCG 并经 Kahn 拓扑排序（破环时同步扣减未放置前驱 `out_weight`）与区间兼容性分轨，当狭窄走廊中 HCG 传递链导致单轨距低于 `4.0 px` 且区间着色轨数更少时自动压缩回退，对下行/上行束彻底消除伪交叉；对 $C > 128$ 大簇自动切换方向感知 $O(C \log C)$ 区间着色兜底以保证万级复杂度边界；
    - 除常规 `E->W` 及反馈回流边（`is_reverse_corridor`）外，相邻零虚节点 `E->N/S` 与 `N/S->W` 边经 `ClassifyNorthSouthSide` 识别与 `col_bands` 同列垂直间隙校验后纳入直出走廊：同一列间间隙存在多组不同 `net_key`（如同侧多 N/S 端口或对向南/北端口）时按无交叉 X/朝向序分层错开水平折点 Y（`>= 4.0 px`，并禁止共享间隙走 `ns_direct_l`；间隙不足时整组安全回退 `fallback_set`）；单网络且对端 Y 落入安全区间时直接走 1-bend L 形直连；与同源 `E->W` 分支共存时汇入共享 `NetKey` 竖直干线 `xk`（近直线微折亦优先复用 `xk`），消除双干线闭环与共线重叠。
-3. **全局复验与兜底闭环**：L0 路由器提供 `ApplyLayeredRoutesBatch()`，逐条调用 `ValidateAndSimplifyRoute()` 复验后以 `Status::kValid`、`RouteMethod::kLayered` 与 `user_modified = false` 发布（后续拖块仍可正常触发增量避障重布）；未通过复验者以及自环、跨 `Area`、反馈折返边等统一合并进 `fallback_route_conns` 交由 `AutoRouteConnectors` 兜底。
+3. **全局复验与兜底闭环**：L0 路由器提供 `ApplyLayeredRoutesBatch()`，逐条调用 `ValidateAndSimplifyRoute()` 复验后以 `Status::kValid`、`RouteMethod::kLayered` 与 `user_modified = false` 发布（后续拖块仍可正常触发增量避障重布）；未通过复验者以及自环、跨 `Area`、反馈折返边等统一合并进 `fallback_route_conns` 交由 `AutoRouteConnectors` 兜底。兜底路径仅在确认降级为 `kDisplayOnly` 时生成展示折线，不覆盖求解失败原因和重试计数；引脚重合仍返回 `kFailed`，不绘制零长度展示线。
 4. **异步批次的失败语义**：`ApplyLayoutBatch` 与 `ApplyLayeredLayoutAndFallback` 在写入前校验本批仍存在的全部模块矩形和引脚。校验失败时不执行移线、删线或后台换代。若分层兜底求解抛错，恢复涉及的模块、邻接关系、索引和路线后向调用方报告异常；普通拖动不需要整图副本。
 5. **全图重算的失败语义**：同步 `RouteAllParallel` 无论保留还是重置手工路线，若在初次求解或后续分轨绕行中抛出异常，均将所有连线恢复到调用前的状态（含从未发布、待算和紧缩净空），调用方可重试。该保证不扩展到逐线增量接口。
 
