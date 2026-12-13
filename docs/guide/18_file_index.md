@@ -23,7 +23,7 @@
 | :--- | :--- | :--- |
 | `include/localroute/local_route_solver.h` | [第 05 章](05_routing_astar_solver.md) | 几何基元（`Point`/`Rect`/`Pin`/`Block`/`Conn`/`Route`）、`Config` 与求解器接口 `LocalRouteSolver` |
 | `include/localroute/local_orthogonal_router.h` | [第 05 章](05_routing_astar_solver.md) | 同步路由器 `LocalOrthogonalRouter` 公开 API（拓扑管理、排版预检、局部增量重算、批量整理与多线程冷启动） |
-| `src/geometry_utils.h` | [第 05 章](05_routing_astar_solver.md) | 内部共享几何原语、集中常量、窄缝缓冲（`PinchedBuffer`）与模板化正交路由校验工具 |
+| `src/geometry_utils.h` | [第 05 章](05_routing_astar_solver.md) | 内部共享几何原语、集中常量、窄缝缓冲（`PinchedBuffer`）、非相邻段自交判定与模板化正交路由校验工具 |
 | `src/parallel_for.h` | [第 05 章](05_routing_astar_solver.md) | L0 纯 C++17 并发索引循环工具 `ParallelForIndex`，供冷启动与批量并行求解共用 |
 | `src/lazy_hanan_a_star_solver.cc` | [第 05 章](05_routing_astar_solver.md) | 默认求解器：非均匀正交坐标离散化、二维阻塞位图、线拥挤惩罚与三阶段方向感知 A* |
 | `src/local_orthogonal_router.cc` | [第 05 章](05_routing_astar_solver.md) | 同步路由器核心实现：四级 `SolveOne` 管线、快路径复用、局部窗口补障、全局复验与外环兜底 |

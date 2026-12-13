@@ -61,7 +61,9 @@
 
 ### 3.2 多级路由管线（`LocalOrthogonalRouter::SolveOne`）
 
-对每一条待求连线，按成本由低到高依次经过 4 个阶段，任一阶段产出均需通过统一的 `accept()` 全局碰撞与方向复验：
+对每一条待求连线，按成本由低到高依次经过 4 个阶段，候选路线由 `accept()` 统一复验方向、直入段、同线自交和全局障碍：
+
+`HasOrthoSelfContact` 对简化后的正交段采用闭区间检查，禁止同一条线的非相邻段穿越、相切或重叠。普通短线直接比较；超过 128 点的开放折线全检按横坐标扫描，复杂度为 $O(n \log n)$，同坐标先加入水平段，再查垂直段，最后移除水平段。已有闭合路径仅允许首尾在共同端点相接。单段分轨只需将移动段和两条邻段与同线其余非相邻段比较，耗时 $O(n)$，障碍查询仍限三段。
 
 1. **前置退化检测与窄缝自适应放行**：
    * 起止引脚重合 → 标记 `Outcome::kCoincidentPins`、`Status::kFailed`；
@@ -69,7 +71,7 @@
    * 若引脚位于第三方模块 `2 * buffer` 膨胀净空缝隙中（`gap < 2 * cfg.buffer` 且未进入本体矩形），不直接弃算或落入 `[buffer, 2 * buffer)` 封闭死区，而是将对应起止端点与近距第三方障碍的有效缓冲通过 `PinchedBuffer(gap, cfg.buffer)` 统一收缩至 `std::clamp(gap * 0.5 - 0.5, 0.0, cfg.buffer)`（无方向距离口径：包含位于端口侧后方但距引脚 `< 2 * cfg.buffer` 的第三方障碍；`LazyHananAStarSolver`、`SolveOne::accept()`、`ValidateAndSimplifyRoute()` 与 `ValidateNudgedMiddleSegment()` 均通过共享 `ComputeFacingTerminalTuning` / `PinchedBuffer` 同步），允许从窄缝正常出线并执行完整 A* 避障；正对起止块自身基于正交轴投影重叠校验的 `FacingBlockGap(..., cfg.buffer)` 计算窄缝收缩（仅当 `gap > 2 * kMinPinchedBuf && gap < 2 * cfg.buffer` 时平滑收紧，非正对或大幅错开返回 `0.0` 并保持完整 `buffer` 与 `min_dst_stub`），且窄缝契约不变（`g = 4 px` 为 `Status::kDisplayOnly`，`g >= 8 px` 为 `Status::kValid`）。当启用 `Config::min_dst_stub > 0.0`（如 `canvas_widgets` 默认 `16.0 px` 避让入线实心箭头）时，`SolveOne` 先采集第三方障碍最小 `FrontGap`、调用 `ComputeFacingTerminalTuning` 计算实际 `eff_min_dst_stub`，再据此启用 `FrontGap` 与 `StubAwareObstacleBuffer`（`kMinStubObstacleClearance = 2.0`）：正前方缝隙 `< eff_min_dst_stub + 2.0` 才判定该入线方向走不通（消除 `10 ~ 17.9 px` 正对窄缝下误判 `kBuriedPin`；若 `dp.dirs` 全部正前方受阻，先尝试直连 2 点直线路径 `{a, b}`，仍不通再退回 `Outcome::kBuriedPin` / `Status::kDisplayOnly`）；缝隙在 `[eff_min_dst_stub + 2.0, eff_min_dst_stub + buffer)` 内按 `min(buf, fg - eff_min_dst_stub)` 收缩第三方障碍缓冲，同时对多方向引脚中单一方向极近障（`room < 2.0`）以 `max_safe = max(0.0, min(fg, RectPointGap(r, a)) - 0.5)` 封顶防反向膨胀吞没 `a/b`，保留其余合法入线方向并维护 `>= eff_min_dst_stub` 直入段。
    * **Simple L/Z 快速候选重排与去重**：`SolveOne()` 在水平与垂直方向的 Z 候选坐标尝试中采用栈上 `tried[6]`（容差 `1e-6`）去重以减少冗余空间查询，并固定按“中点 → `pin_stub` → `min_dst_stub` → `buffer`”顺序尝试，确保 `pin_stub` 充裕时不被更短的 `min_dst_stub` 抢占。
 2. **轻量快路径与手动路径锁定（`Config::fast_paths` / `Route::user_modified`）**：
-   * **第零优先级 — 手调路径保留（`user_modified == true`）**：当用户通过 `MoveRouteSegment()` 手动调整过连线线段后，在后续关联模块拖动（含松手 `settled = true`）时优先尝试整线平移与**端点正交修补复用（`RouteMethod::kReuse`）**（其中 3 点 L 线直接重算唯一正交拐点，并在非 `kNative` 验收前经 `SimplifyCoaxialOrtho` 消除共线冗余点与 180° 自重叠回折），通过 `accept()` 复验即保留 `user_modified = true` 与手调中段（不再被 `Simple` L/Z 强行覆盖）；仅当手调中段撞上障碍物或方向非法无法通过复验时，才回退常规求解并自动清除 `user_modified`。
+   * **第零优先级 — 手调路径保留（`user_modified == true`）**：当用户通过 `MoveRouteSegment()` 手动调整过连线线段后，在后续关联模块拖动（含松手 `settled = true`）时优先尝试整线平移与**端点正交修补复用（`RouteMethod::kReuse`）**（其中 3 点 L 线直接重算唯一正交拐点，并在验收前经 `SimplifyOrthoPoints` 消除共线冗余点与 180° 自重叠回折），通过 `accept()` 复验即保留 `user_modified = true` 与手调中段（不再被 `Simple` L/Z 强行覆盖）；仅当复用候选因自交、撞障、方向或直入段不合法而无法通过复验时，才回退常规求解并自动清除 `user_modified`。
    * **第一优先级 — 整线平移复用（`RouteMethod::kReuse`）**：当起止端点位移量 `(dx, dy)` 在 `1e-6` 容差内一致（典型为框选批量拖动内部连线）时，整条旧折线平移后直接复验，命中即微秒级返回。
    * **第二优先级 — L / Z 轻量候选（`RouteMethod::kSimple`）**：优先尝试 2 段 L 型折线及中点/缓冲边界对齐的 3 段 Z 型折线并复验；只要拖动后存在无障碍的简洁 2/3 段通路，折线会立即自动收直，彻底消除旧中段残留导致的 4 拐回折尾巴。在显式整理（`AutoRouteConnectors`）模式下，会跳过 `kReuse` 并检查候选是否与 `occupied_wires` 重叠，避免快路径强挤拥挤缝隙。
    * **第三优先级 — 端点修补复用（`RouteMethod::kReuse`）**：仅当 `Simple` 被障碍物阻挡无法通过且旧路径 `points.size() >= 3` 时，保持原折线中段不变，仅正交修正首尾拐点衔接新引脚位置并复验。
@@ -99,6 +101,7 @@
 3. **带方向状态与最小拐点启发式（`MinRemainingBends`）**：
    * 搜索状态编码为 `((iy * w + ix) << 2) | dir_idx`（4 方向：`kUp/kDown/kLeft/kRight`，禁止 180° 掉头）。
    * 通过四方向坐标旋转将目标入口方向统一映射到 `+X`，按位移与当前朝向奇偶性精确计算最少剩余拐点数（0–4 拐），启发式 `h = manhattan + min_bends * penalty` 严格可采纳。
+   * 所有可行终点入口方向相同时，若最小直入要求超出终点缓冲，预留从引脚到最近合法拐点之前的网格，避免穿过这段必经直线的低代价前缀挤掉合法绕行。多方向不统一封锁。每次降低目标代价前，沿父指针连同首尾逃逸段重建、简化并检查整条折线；有自交则继续搜索，原三阶段预算不变。
    * 贴边微段附加极小软偏置（`1e-4`），在等长路径间优先选择居中通道。
 4. **三阶段搜索与零堆分配工作区**：
    * **Pass 1（精确最优）**：权重 `1.0`，紧凑步数上限（截断窗口 `800` 步、常规窗口 `2,500` 步），保证绝大多数连线获得最优低拐点居中路径。

@@ -4373,6 +4373,135 @@ void TestAsyncParallelCancelAndRestartCleanRecovery() {
   }
 }
 
+namespace {
+
+void CheckSimpleWire(const LocalOrthogonalRouter& router, Id id) {
+  const Route& wire = router.route(id);
+  CHECK(wire.status == Status::kValid);
+  CheckRouteStrictOrthoAndNoFoldBack(wire);
+  const auto& p = wire.points;
+  for (std::size_t j = 1; j < p.size(); ++j) {
+    for (std::size_t k = j + 2; k < p.size(); ++k) {
+      CHECK(!OrthoSegmentsTouchOrOverlap(p[j - 1], p[j], p[k - 1], p[k], 0.0));
+    }
+  }
+  CHECK(router.Clone().ApplyLayeredRoutesBatch({{id, p}}).empty());
+}
+
+}  // namespace
+
+void TestNativeRouteKeepsEntryClear() {
+  // The cheaper path used to cross its own final stub. The upper obstacle
+  // forces a detour, not a display-only fallback. Also exercise the other axis.
+  for (bool transpose : {false, true}) {
+    for (bool nudge : {false, true}) {
+      Config cfg;
+      cfg.pin_stub = 20;
+      cfg.min_dst_stub = 16;
+      cfg.enable_channel_nudging = nudge;
+      LocalOrthogonalRouter base(cfg);
+      auto rect = [transpose](Rect r) {
+        return transpose ? Rect{r.t, r.l, r.b, r.r} : r;
+      };
+      const Pin pin = transpose ? Pin{1, 0.5, 0, kUp} : Pin{1, 0, 0.5, kLeft};
+      base.AddBlock({1, rect({201, 16, 247, 54}), {pin}});
+      base.AddBlock({2, rect({163, 119, 202, 166}), {pin}});
+      base.AddBlock({3, rect({101, 90, 149, 136}), {}});
+      base.AddBlock({4, rect({101, 28, 135, 79}), {}});
+      base.AddConnector({1, 1, 1, 2, 1});
+      auto all = base.Clone();
+      all.RouteAllParallel(1);
+      CheckSimpleWire(all, 1);
+      CHECK(all.route(1).method == RouteMethod::kNative);
+      auto one = base.Clone();
+      one.RouteConnector(1);
+      CheckSimpleWire(one, 1);
+      base.AutoRouteConnectors({1});
+      CheckSimpleWire(base, 1);
+    }
+  }
+}
+
+void TestEndpointRepairAvoidsSelfContact() {
+  for (Id moved : {1u, 2u}) {
+    LocalOrthogonalRouter router;
+    router.AddBlock({1, {0, -10, 10, 10}, {{1, 1, 0.5, kRight}}});
+    router.AddBlock({2, {200, 140, 210, 160}, {{1, 0, 0.5, kLeft}}});
+    router.AddConnector({1, 1, 1, 2, 1});
+    const std::vector<Point> points = {{10, 0},  {100, 0},  {100, 90},
+                                       {40, 90}, {40, 150}, {200, 150}};
+    CHECK(router.ApplyLayeredRoutesBatch({{1, points}}).empty());
+    CHECK(router.MoveRouteSegment(1, 2, 100));
+    // First move preserves the adjusted segment. The second crosses it.
+    router.MoveBlock(moved, 0, moved == 1 ? 10 : -10);
+    router.RerouteAffected({moved}, true);
+    CheckSimpleWire(router, 1);
+    CHECK(router.route(1).user_modified);
+    router.MoveBlock(moved, 0, moved == 1 ? 110 : -90);
+    router.RerouteAffected({moved}, true);
+    CheckSimpleWire(router, 1);
+    CHECK(!router.route(1).user_modified);
+  }
+}
+
+void TestNudgeAvoidsOwnReturnLeg() {
+  // A free neighboring wire pushes x=100 across its own return leg in
+  // full-graph mode, or onto it during a partial update.
+  for (bool local : {false, true}) {
+    LocalOrthogonalRouter router;
+    router.AddBlock({1, {-10, -5, 0, 5}, {{1, 1, 0.5, kRight}}});
+    router.AddBlock({2, {200, 45, 210, 55}, {{1, 0, 0.5, kLeft}}});
+    router.AddBlock({3, {-15, 15, -5, 25}, {{1, 1, 0.5, kRight}}});
+    router.AddBlock({4, {-15, 65, -5, 75}, {{1, 1, 0.5, kRight}}});
+    router.AddConnector({1, 1, 1, 2, 1});
+    router.AddConnector({2, 3, 1, 4, 1});
+    const double back = local ? 111 : 108;
+    const std::vector<Point> path = {{0, 0},     {100, 0},  {100, 100},
+                                     {40, 100},  {40, 140}, {back, 140},
+                                     {back, 50}, {200, 50}};
+    const std::vector<Point> neighbor = {
+        {-5, 20}, {99, 20}, {99, 70}, {-5, 70}};
+    CHECK(router.ApplyLayeredRoutesBatch({{1, path}, {2, neighbor}}).empty());
+    if (local) {
+      router.RerouteConnectors({1}, true);
+    } else {
+      router.RouteAllParallel(1);
+    }
+    CheckSimpleWire(router, 1);
+    CheckSimpleWire(router, 2);
+  }
+}
+
+void TestLongWireSelfContact() {
+  // Alternate axes, and compare with the pairwise predicate at exact contact
+  // and just to either side of it. A tiny positive gap is still a gap.
+  for (bool transpose : {false, true}) {
+    for (double offset : {-1e-9, 0.0, 1e-9}) {
+      std::vector<Point> p;
+      for (int i = 0; i < 80; ++i) {
+        p.push_back({double(i), double(i)});
+        p.push_back({double(i + 1), double(i)});
+      }
+      p.push_back({80, offset});
+      p.push_back({0.5, offset});
+      if (transpose) {
+        for (auto& point : p) {
+          std::swap(point.x, point.y);
+        }
+      }
+      bool expected = false;
+      for (std::size_t j = 1; j < p.size(); ++j) {
+        for (std::size_t k = j + 2; k < p.size(); ++k) {
+          expected |=
+              OrthoSegmentsTouchOrOverlap(p[j - 1], p[j], p[k - 1], p[k], 0);
+        }
+      }
+      CHECK(expected == (offset >= 0));
+      CHECK(HasOrthoSelfContact(p, 1, p.size() - 1) == expected);
+    }
+  }
+}
+
 void TestValidateRouteRejectsSelfIntersection() {
   Config cfg;
   cfg.buffer = 8.0;

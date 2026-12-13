@@ -9,6 +9,8 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <map>
+#include <tuple>
 #include <vector>
 
 #include "localroute/local_route_solver.h"
@@ -344,6 +346,87 @@ inline bool OrthoSegmentsCollinearOverlap(Point a0, Point a1, Point b0,
     const double lo = std::max(std::min(a0.y, a1.y), std::min(b0.y, b1.y));
     const double hi = std::min(std::max(a0.y, a1.y), std::max(b0.y, b1.y));
     return hi > lo + min_overlap;
+  }
+  return false;
+}
+
+// A full check on long, simplified open paths must not turn endpoint
+// reuse into a quadratic scan. Keep horizontal segments active at both
+// endpoints. A vertical query can skip at most its two neighbors before
+// finding a conflict. Parallel segments may not share even one point.
+inline bool SweepOrthoSelfContact(const std::vector<Point>& points) {
+  enum Kind { kOpen, kVertical, kClose };
+  struct Event {
+    double x;
+    Kind kind;
+    double lo;
+    double hi;
+    std::size_t segment;
+  };
+  std::vector<Event> events;
+  events.reserve(2 * points.size());
+  for (std::size_t i = 1; i < points.size(); ++i) {
+    const Rect box = Box(points[i - 1], points[i]);
+    if (box.l == box.r) {
+      events.push_back({box.l, kVertical, box.t, box.b, i});
+    } else {
+      events.push_back({box.l, kOpen, box.t, box.t, i});
+      events.push_back({box.r, kClose, box.t, box.t, i});
+    }
+  }
+  std::sort(events.begin(), events.end(), [](const Event& a, const Event& b) {
+    return std::tie(a.x, a.kind, a.lo) < std::tie(b.x, b.kind, b.lo);
+  });
+  std::map<double, std::size_t> active;
+  const Event* previous_vertical = nullptr;
+  for (const auto& e : events) {
+    if (e.kind == kOpen) {
+      if (!active.emplace(e.lo, e.segment).second) {
+        return true;
+      }
+    } else if (e.kind == kClose) {
+      active.erase(e.lo);
+    } else {
+      if (previous_vertical && previous_vertical->x == e.x &&
+          previous_vertical->hi >= e.lo) {
+        return true;
+      }
+      previous_vertical = &e;
+      for (auto it = active.lower_bound(e.lo);
+           it != active.end() && it->first <= e.hi; ++it) {
+        if (it->second + 1 != e.segment && e.segment + 1 != it->second) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+// On an orthogonal polyline a closed segment is exactly its bounding box.
+// Visit only pairs involving a changed segment (indexed by its end point).
+// Non-neighbors may not even touch, except at a closed route's shared pin.
+inline bool HasOrthoSelfContact(const std::vector<Point>& points,
+                                std::size_t first, std::size_t last) {
+  constexpr std::size_t kDirectLimit = 128;
+  if (points.size() > kDirectLimit && first == 1 && last + 1 == points.size() &&
+      !(points.front() == points.back())) {
+    return SweepOrthoSelfContact(points);
+  }
+  for (std::size_t i = 1; i <= last; ++i) {
+    const std::size_t end = i < first ? last + 1 : points.size();
+    const Rect segment = Box(points[i - 1], points[i]);
+    for (std::size_t j = std::max(first, i + 2); j < end; ++j) {
+      if (!segment.Intersects(Box(points[j - 1], points[j]))) {
+        continue;
+      }
+      if (i == 1 && j + 1 == points.size() && points.front() == points.back() &&
+          !OrthoSegmentsCollinearOverlap(points[i - 1], points[i],
+                                         points[j - 1], points[j])) {
+        continue;
+      }
+      return true;
+    }
   }
   return false;
 }

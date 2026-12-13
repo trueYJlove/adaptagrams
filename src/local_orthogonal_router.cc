@@ -637,7 +637,8 @@ bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
   if (p.size() < 2 || !(p.front() == a && p.back() == b) ||
       !(OrthoDir(a, p[1]) & sp.dirs) ||
       !(OrthoDir(b, p[p.size() - 2]) & dp.dirs) ||
-      !DstStubOk(p, eff_min_dst_stub)) {
+      !DstStubOk(p, eff_min_dst_stub) ||
+      HasOrthoSelfContact(p, 1, p.size() - 1)) {
     return false;
   }
   const double query_pad =
@@ -653,17 +654,6 @@ bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
     if (j + 1 < p.size()) {
       const unsigned next_dir = OrthoDir(v, p[j + 1]);
       if (!next_dir || CoaxialOrtho(dir, next_dir)) {
-        return false;
-      }
-    }
-    for (size_t k = j + 2; k < p.size(); ++k) {
-      if (j == 1 && k + 1 == p.size() && a == b) {
-        if (OrthoSegmentsCollinearOverlap(u, v, p[k - 1], p[k])) {
-          return false;
-        }
-        continue;
-      }
-      if (OrthoSegmentsTouchOrOverlap(u, v, p[k - 1], p[k], 0.0)) {
         return false;
       }
     }
@@ -696,9 +686,9 @@ bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
   return true;
 }
 
-// Lightweight O(1)-segment validator for ChannelNudger middle-segment shifts.
-// Checks only the moved middle segment and its two incident legs against
-// obstacles and self-overlaps, avoiding full-polyline re-validation overhead.
+// Only the moved middle segment and its two incident legs can create
+// self-contact. Compare them against the whole wire in linear time, but
+// retain the three-segment bound on spatial queries.
 bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
     const Conn& c, const std::vector<Point>& p, std::size_t seg_index,
     double third_party_clearance) const {
@@ -725,6 +715,10 @@ bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
     if (!OrthoDir(p[j - 1], p[j])) {
       return false;
     }
+  }
+
+  if (HasOrthoSelfContact(p, seg_index, seg_index + 2)) {
+    return false;
   }
 
   bool has_src_buf = false;
@@ -952,17 +946,13 @@ Route LocalOrthogonalRouter::SolveOne(
     if (!std::all_of(p.begin(), p.end(), FinitePt)) {
       return invalid();
     }
-    // Merge redundant collinear points and 180-degree fold-backs before
-    // checking the terminal exits.
-    if (method != RouteMethod::kNative) {
-      SimplifyOrthoPoints(&p);
-    } else {
-      p.erase(std::unique(p.begin(), p.end()), p.end());
-    }
+    // The same shape contract applies to endpoint reuse and external solvers.
+    SimplifyOrthoPoints(&p);
     if (p.size() < 2 || !(p.front() == a && p.back() == b) ||
         !(OrthoDir(a, p[1]) & sp.dirs) ||
         !(OrthoDir(b, p[p.size() - 2]) & dp.dirs) ||
-        !DstStubOk(p, eff_min_dst_stub)) {
+        !DstStubOk(p, eff_min_dst_stub) ||
+        HasOrthoSelfContact(p, 1, p.size() - 1)) {
       return invalid();
     }
     bool ok = true;

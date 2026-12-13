@@ -843,14 +843,52 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
                           : 0.0;
     };
 
+    // A cell may be visited from different directions, and the entry ray
+    // jumps over intermediate cells. Check the whole path before accepting
+    // a goal, so a cheaper loop cannot stop the search for a legal entry.
+    std::vector<Point> best_reverse;
+    auto accept_goal = [&](std::int32_t state) {
+      auto& rev = ws.raw_pts;
+      rev.clear();
+      rev.push_back(b);
+      for (std::int32_t s = state; s != -1; s = ws.parent[s]) {
+        const int cell = s >> 2;
+        const int iy = cell / w;
+        const int ix = cell - iy * w;
+        rev.push_back({xs[ix], ys[iy]});
+      }
+      rev.push_back(a);
+      SimplifyOrthoPoints(&rev);
+      if (HasOrthoSelfContact(rev, 1, rev.size() - 1)) {
+        return false;
+      }
+      best_reverse.assign(rev.begin(), rev.end());
+      return true;
+    };
+
     auto run_a_star = [&](double heuristic_weight, double corridor_weight,
-                          unsigned max_pops, std::int32_t* best_goal_parent,
-                          bool* budget_exhausted,
+                          unsigned max_pops, bool* budget_exhausted,
                           double wire_penalty_scale = 1.0) -> bool {
       *budget_exhausted = false;
       const double wire_pen = q.cfg.wire_overlap_penalty * wire_penalty_scale;
       ws.PrepareStates(num_states);
       const std::uint32_t stamp = ws.run_stamp;
+
+      // A unique approach has a mandatory straight run from its nearest
+      // possible turn to the pin. A cheaper path through this run would
+      // otherwise close states also needed by a longer, legal approach.
+      if (eff_min_dst_stub > dst_buf &&
+          entries[0].d_out_idx == entries[num_entries - 1].d_out_idx) {
+        const auto& entry = entries[0];
+        const int d = entry.d_out_idx;
+        int cx = gx;
+        int cy = gy;
+        while (cx != entry.ix || cy != entry.iy) {
+          std::fill_n(ws.closed_stamp.begin() + ((cy * w + cx) << 2), 4, stamp);
+          cx += kDirDx[d];
+          cy += kDirDy[d];
+        }
+      }
 
       auto push_start = [&](std::int32_t s, double g, double f) {
         if (ws.visited_stamp[s] != stamp || g < ws.g_cost[s]) {
@@ -958,7 +996,6 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       }
 
       double best_goal_cost = std::numeric_limits<double>::infinity();
-      *best_goal_parent = -1;
       unsigned pops = 0;
 
       while (!heap.empty()) {
@@ -968,7 +1005,7 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
 
         if (cur.state == -2) {
           if (cur.g <= best_goal_cost) {
-            return *best_goal_parent != -1;
+            return true;
           }
           continue;
         }
@@ -997,9 +1034,8 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
           const double cand_g =
               cur.g + e.base_cost + wire_penalty_scale * e.wire_penalty +
               (cur_dir != e.d_enter_idx ? q.cfg.penalty : 0.0);
-          if (cand_g < best_goal_cost) {
+          if (cand_g < best_goal_cost && accept_goal(cur.state)) {
             best_goal_cost = cand_g;
-            *best_goal_parent = cur.state;
             heap.push_back({cand_g, cand_g, -2});
             std::push_heap(heap.begin(), heap.end(), cmp);
           }
@@ -1065,13 +1101,11 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
     // 3) Strongly greedy fallback (weight 2.5, soft wire-overlap penalty 0.0).
     // When q.occupied_hard is true, Pass 1 uses an 800-node cap and Passes 2/3
     // are skipped to fail fast rather than burning budget on blocked corridors.
-    std::int32_t best_goal_parent = -1;
     bool pass1_budget_exhausted = false;
     // Pass 1: exact admissible A* with tight cap (preserves channel centering).
     const unsigned pass1_cap =
         q.occupied_hard ? 800u : (truncated_window ? 800u : 2500u);
-    bool goal_found = run_a_star(1.0, 0.0, pass1_cap, &best_goal_parent,
-                                 &pass1_budget_exhausted);
+    bool goal_found = run_a_star(1.0, 0.0, pass1_cap, &pass1_budget_exhausted);
     // Pass 2: gentle corridor-guided weighted A* fallback on same grid.
     bool pass2_budget_exhausted = false;
     if (!goal_found && pass1_budget_exhausted && !q.occupied_hard) {
@@ -1079,51 +1113,18 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       const double pass2_corridor = truncated_window ? 0.02 : 0.0;
       const unsigned pass2_cap = truncated_window ? 7000u : 20000u;
       goal_found = run_a_star(pass2_weight, pass2_corridor, pass2_cap,
-                              &best_goal_parent, &pass2_budget_exhausted, 1.0);
+                              &pass2_budget_exhausted, 1.0);
     }
     // Pass 3: fast strongly-greedy fallback relaxing soft wire-overlap penalty.
     if (!goal_found && pass2_budget_exhausted && !q.occupied_hard) {
       bool pass3_budget_exhausted = false;
-      goal_found = run_a_star(2.5, 0.05, 8000u, &best_goal_parent,
-                              &pass3_budget_exhausted, 0.0);
+      goal_found = run_a_star(2.5, 0.05, 8000u, &pass3_budget_exhausted, 0.0);
     }
 
     std::vector<Point> out;
-    if (goal_found && best_goal_parent != -1) {
-      auto& rev = ws.raw_pts;
-      rev.clear();
-      for (std::int32_t s = best_goal_parent; s != -1; s = ws.parent[s]) {
-        const int cell = s >> 2;
-        const int iy = cell / w;
-        const int ix = cell - iy * w;
-        rev.push_back({xs[ix], ys[iy]});
-      }
-      out.reserve(rev.size() + 2);
-      out.push_back(a);
-      for (auto it = rev.rbegin(); it != rev.rend(); ++it) {
-        if (!(*it == out.back())) {
-          out.push_back(*it);
-        }
-      }
-      if (!(out.back() == b)) {
-        out.push_back(b);
-      }
-
-      size_t count = 0;
-      for (const Point p : out) {
-        if (count >= 1 && p == out[count - 1]) {
-          continue;
-        }
-        if (count >= 2) {
-          const unsigned d1 = OrthoDir(out[count - 2], out[count - 1]);
-          const unsigned d2 = OrthoDir(out[count - 1], p);
-          if (d1 != 0 && d1 == d2) {
-            --count;
-          }
-        }
-        out[count++] = p;
-      }
-      out.resize(count);
+    if (goal_found) {
+      out = std::move(best_reverse);
+      std::reverse(out.begin(), out.end());
     }
 
     if (q.profile) {
