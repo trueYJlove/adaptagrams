@@ -262,7 +262,8 @@ struct CanvasBlockState {
   bool busbar_auto_resize = true;
 
   // An explicit Goto/From parameter edit changes the matching key as well.
-  // Deserialization and undo restore the exact stored pair, including old files.
+  // Deserialization and undo restore the exact stored pair, including old
+  // files.
   void SetMainParameter(const std::string& value) {
     main_parameter = value;
     if (kind == BlockKind::kGoto || kind == BlockKind::kFrom ||

@@ -1017,7 +1017,8 @@ void CanvasWidget::ArrangeSystemAutomatically() {
   } else if (mode_ == RouteMode::kAsync && async_router_) {
     routed_ids = async_router_->ApplyLayeredLayoutAndFallback(
         cmd.after_rects, cmd.after_block_pins, layout_res.layered_routes,
-        all_fallback, layout_res.primary_route_method, &layout_res.route_methods);
+        all_fallback, layout_res.primary_route_method,
+        &layout_res.route_methods);
   }
 
   const auto& post_routes = view.all_routes();

@@ -116,13 +116,15 @@ void TestLayoutBounds(const BlockTemplate& basic, CanvasWidget::RouteMode mode,
               canvas.redo_count() == 1 && !canvas.is_project_dirty() &&
               canvas.selected_blocks() == selected &&
               after.points == route.points && after.status == route.status &&
-              after.user_modified == route.user_modified && snapshot() == before,
+              after.user_modified == route.user_modified &&
+              snapshot() == before,
           "rejected layout must leave routes, notes, history and file intact");
   require(canvas.Redo() && canvas.Undo() && !canvas.is_project_dirty(),
           "redo and undo must work after layout rejection");
   SettleLayout(canvas);
   if (right_center == 0) {
-    canvas.mutable_canvas_model().annotations().at(0).rect = {-100, 100, 0, 120};
+    canvas.mutable_canvas_model().annotations().at(0).rect = {-100, 100, 0,
+                                                              120};
     canvas.ClearSelection();
     if (partial) CanvasTestPeer::StepSmokeSelectBlocks(&canvas, {a, b});
     canvas.ArrangeSystemAutomatically();
@@ -145,8 +147,8 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
   const BlockTemplate& basic = ctx.basic;
   const QString& capture_dir = ctx.capture_dir;
 
-  for (auto mode : {CanvasWidget::RouteMode::kSync,
-                    CanvasWidget::RouteMode::kAsync}) {
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
     TestLayoutReplayFields(mode);
     for (bool partial : {false, true}) {
       for (double center : {9999965.0, -9999875.0, 0.0}) {

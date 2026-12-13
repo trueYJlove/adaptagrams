@@ -753,8 +753,8 @@ void PropertyInspectorWidget::SyncFromCanvas(CanvasWidget* canvas) {
     sync_text(sig_name_edit_,
               sig ? QString::fromUtf8(sig->name.c_str()) : QString{},
               same_signal);
-    sync_text(sig_pv_text_edit_, sig ? QString::fromUtf8(sig->value_text.c_str())
-                                     : QString{},
+    sync_text(sig_pv_text_edit_,
+              sig ? QString::fromUtf8(sig->value_text.c_str()) : QString{},
               same_signal);
     {
       const QSignalBlocker ck1(sig_vis_name_check_);
