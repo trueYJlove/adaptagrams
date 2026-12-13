@@ -104,7 +104,7 @@ flowchart TB
 | `modules/canvas_widgets/canvas_wiring_commit.cc` | 拖拽事务原子安全门：`CommitActiveDrag()`（拖拽中途按 `Undo`/`Redo`/`Delete` 前强制原子提交，防止状态撕裂）与 `CancelActiveDrag()`（按 `Esc` 或切换画布锁时无痕回滚全部临时几何与框选前选区）。 |
 | `modules/canvas_widgets/canvas_mouse_press.cc` & `modules/canvas_widgets/canvas_mouse_press_primary.cc` | 鼠标按下总入口与主画布分发：优先短路拦截 Minimap、HUD、画布锁与 Palette 工具，随后在 `HandleMousePressPrimaryCanvas()` 中快照 `shiftAtPress`/`ctrlAtPress`，按精确优先级启动拖拽、连线、分支、缩放或框选；并维护空闲态光标反馈 `UpdateIdleCursor()`。 |
 | `modules/canvas_widgets/canvas_mouse_move.cc` | 鼠标移动状态机：处理块拖拽吸附、线段平移、`Shift` 斜线拉点、实时框选更新、悬停名称延时与画布边缘自动滚屏（`UpdateEdgeScrollTimer()`、`OnEdgeScrollTick()`）。 |
-| `modules/canvas_widgets/canvas_mouse_release.cc` | 鼠标释放收口与实时框选引擎：`UpdateRubberBandLiveSelection()`（按进入序维护多选参考对象 `marquee_enter_order_`，并在松手时依据命中结果决定提交编辑、触发 `kEmptyMarquee` 动作栏或恢复空闲态）。实时命中集合扣除仍在框内的旧成员，仅对新成员排序。 |
+| `modules/canvas_widgets/canvas_mouse_release.cc` | 鼠标释放收口与实时框选引擎：`UpdateRubberBandLiveSelection()`（按进入序维护多选参考对象 `marquee_enter_order_`，并在松手时依据命中结果决定提交编辑、触发 `kEmptyMarquee` 动作栏或恢复空闲态）。实时命中集合扣除仍在框内的旧成员，仅对新成员按距离平方、种类和 ID 排序。检查待定 L 形线时，别漏掉可能更靠近框选起点的第二段。 |
 | `modules/canvas_widgets/canvas_keyboard.cc` | 键盘事件处理：接入 L1 `ShortcutRegistry` 与 Inline Editing Guard，实现 `M` 双模态切换、`Space` 四态导航 FSM、方向键微调/焦点跳转、旋转翻转（`Ctrl+R`/`Ctrl+I`）、全选/复制粘贴/删除与 `F10`/`F11` 单步调试。 |
 | `modules/canvas_widgets/canvas_dnd_and_menu.cc` | 拖拽放置（接收元件库块模板与 `Zm` 缩放工具 MIME 数据）与上下文右键菜单（区分空白、单块、多选、信号线、Area 与 `Goto`/`From` 配对生成，支持 `Format -> Block Name` 三态与 `Create Subsystem`）。 |
 | `modules/canvas_widgets/canvas_cursors.h` & `modules/canvas_widgets/canvas_cursors.cc` | 按当前 DPR 离屏绘制并缓存的自定义矢量光标工厂：`PaintbrushCursor()`（格式刷）、`HollowCircleCursor()`（悬空/端口）与 `ArrowPlusBoxCursor()`（动态加口），通过内部 `CursorCache` 避免重复构图。 |

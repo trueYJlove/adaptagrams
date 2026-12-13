@@ -756,6 +756,7 @@ class CanvasWidget : public QWidget {
   void ApplyTextEdit(const EditPayload& command, bool use_new_text);
 
   // Rendering helpers (canvas_render_*.cc)
+  QVector<QLineF>* SignalBucketLines(int bucket);
   void InitRenderPipeline();
   void SyncCameraState();
   void DrawLayer1Areas(QPainter* painter, const localroute::Rect& vp);

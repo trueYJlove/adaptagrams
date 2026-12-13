@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -24,6 +25,161 @@
 
 using namespace canvas_geometry;
 using namespace canvas_render_internal;
+
+namespace canvas_render_internal {
+namespace {
+constexpr double kAxisTolerance = 1e-3;
+constexpr double kJointTolerance = 1e-2;
+
+struct HighlightStroke {
+  localroute::Point a, b;
+  double prefix;
+
+  bool Horizontal() const { return std::abs(a.y - b.y) <= kAxisTolerance; }
+  bool Vertical() const { return std::abs(a.x - b.x) <= kAxisTolerance; }
+
+  // Keep the original horizontal-first rule even for tiny segments that
+  // meet both axis tolerances. The trimmed start itself belongs to the parent.
+  bool Covers(localroute::Point p) const {
+    if (Horizontal() && std::abs(p.y - a.y) <= kJointTolerance &&
+        p.x >= std::min(a.x, b.x) - kJointTolerance &&
+        p.x <= std::max(a.x, b.x) + kJointTolerance) {
+      return prefix + std::abs(p.x - a.x) > kJointTolerance;
+    }
+    return Vertical() && std::abs(p.x - a.x) <= kJointTolerance &&
+           p.y >= std::min(a.y, b.y) - kJointTolerance &&
+           p.y <= std::max(a.y, b.y) + kJointTolerance &&
+           prefix + std::abs(p.y - a.y) > kJointTolerance;
+  }
+};
+
+// Sweep a band of uncolored joints, ordered along the stroke. Each joint
+// enters and leaves the set at most once per axis, even on a shared trunk.
+// Failed candidates are confined to the tiny start neighborhood; the router
+// already deduplicates joints within 1e-3 in both coordinates.
+void MarkCoveredJoints(const std::vector<localroute::Point>& joints,
+                       const std::vector<HighlightStroke>& strokes,
+                       bool vertical, std::vector<std::uint8_t>& covered) {
+  auto line = [vertical](localroute::Point p) { return vertical ? p.x : p.y; };
+  auto along = [vertical](localroute::Point p) { return vertical ? p.y : p.x; };
+  std::vector<std::size_t> order;
+  order.reserve(joints.size());
+  for (std::size_t i = 0; i < joints.size(); ++i) {
+    if (!covered[i]) order.push_back(i);
+  }
+  if (order.empty()) return;
+  std::vector<const HighlightStroke*> sweep;
+  sweep.reserve(strokes.size());
+  for (const auto& s : strokes) {
+    if (vertical ? s.Vertical() : s.Horizontal()) sweep.push_back(&s);
+  }
+  if (sweep.empty()) return;
+  std::sort(order.begin(), order.end(),
+            [&](auto i, auto j) { return line(joints[i]) < line(joints[j]); });
+  std::sort(sweep.begin(), sweep.end(), [&](const auto* a, const auto* b) {
+    return line(a->a) < line(b->a);
+  });
+  std::set<std::pair<double, std::size_t>> active;
+  std::size_t first = 0;
+  std::size_t end = 0;
+  for (const auto* s : sweep) {
+    const double axis = line(s->a);
+    // Compare differences, not rounded axis +/- tolerance keys.
+    while (end < order.size() &&
+           line(joints[order[end]]) - axis <= kJointTolerance) {
+      const auto i = order[end++];
+      active.emplace(along(joints[i]), i);
+    }
+    while (first < end && axis - line(joints[order[first]]) > kJointTolerance) {
+      const auto i = order[first++];
+      if (!covered[i]) active.erase({along(joints[i]), i});
+    }
+    const double lo = std::min(along(s->a), along(s->b)) - kJointTolerance;
+    const double hi = std::max(along(s->a), along(s->b)) + kJointTolerance;
+    auto it = active.lower_bound({lo, 0});
+    while (it != active.end() && it->first <= hi) {
+      if (s->Covers(joints[it->second])) {
+        covered[it->second] = 1;
+        it = active.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (active.empty() && end == order.size()) break;
+  }
+}
+}  // namespace
+
+std::vector<std::uint8_t> HighlightedJointMask(
+    const std::vector<localroute::Point>& joints,
+    const std::vector<localroute::Id>& highlighted,
+    const std::unordered_map<localroute::Id, localroute::Route>& routes,
+    const std::unordered_map<localroute::Id, std::vector<localroute::Point>>&
+        trimmed) {
+  std::vector<std::uint8_t> covered(joints.size());
+  if (joints.empty()) return covered;
+  std::vector<HighlightStroke> strokes;
+  strokes.reserve(highlighted.size());
+  for (const auto cid : highlighted) {
+    const auto trim = trimmed.find(cid);
+    const std::vector<localroute::Point>* points;
+    if (trim != trimmed.end() && trim->second.size() >= 2) {
+      points = &trim->second;
+    } else {
+      const auto route = routes.find(cid);
+      if (route == routes.end()) continue;
+      points = &route->second.points;
+    }
+    double prefix = 0;
+    for (std::size_t i = 1; i < points->size(); ++i) {
+      const auto a = (*points)[i - 1];
+      const auto b = (*points)[i];
+      const double length = std::hypot(b.x - a.x, b.y - a.y);
+      if (length <= 1e-6) continue;
+      strokes.push_back({a, b, prefix});
+      prefix += length;
+    }
+  }
+
+  // Avoid sorting and tree allocation for small selections or few joints.
+  constexpr std::size_t kDirectLimit = 16;
+  if (joints.size() <= kDirectLimit || strokes.size() <= kDirectLimit) {
+    for (std::size_t i = 0; i < joints.size(); ++i) {
+      covered[i] =
+          std::any_of(strokes.begin(), strokes.end(),
+                      [&](const auto& s) { return s.Covers(joints[i]); });
+    }
+  } else {
+    MarkCoveredJoints(joints, strokes, false, covered);
+    MarkCoveredJoints(joints, strokes, true, covered);
+  }
+  return covered;
+}
+}  // namespace canvas_render_internal
+
+// Wires and crossing fragments share the same style and flat-cap bucket.
+QVector<QLineF>* CanvasWidget::SignalBucketLines(int bucket) {
+  switch (bucket) {
+    case 0:
+      return &render_valid_segs_;
+    case 1:
+      return &render_display_segs_;
+    case 2:
+      return &render_hi_valid_segs_;
+    case 3:
+      return &render_hi_display_segs_;
+    case 4:
+      return &render_warn_segs_;
+    case 5:
+      return &render_hi_warn_segs_;
+    case 6:
+      return &render_ref_hi_valid_segs_;
+    case 7:
+      return &render_ref_hi_display_segs_;
+    default:
+      return &render_ref_hi_warn_segs_;
+  }
+}
 
 void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
                                           const localroute::Rect& vp,
@@ -153,29 +309,6 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     }
   };
 
-  auto bucket_lines = [&](int bucket) -> QVector<QLineF>* {
-    switch (bucket) {
-      case 0:
-        return &render_valid_segs_;
-      case 1:
-        return &render_display_segs_;
-      case 2:
-        return &render_hi_valid_segs_;
-      case 3:
-        return &render_hi_display_segs_;
-      case 4:
-        return &render_warn_segs_;
-      case 5:
-        return &render_hi_warn_segs_;
-      case 6:
-        return &render_ref_hi_valid_segs_;
-      case 7:
-        return &render_ref_hi_display_segs_;
-      default:
-        return &render_ref_hi_warn_segs_;
-    }
-  };
-
   auto append_clipped = [&](QVector<QLineF>* dst, localroute::Point p0,
                             localroute::Point p1,
                             std::vector<std::uint8_t>* dst_flat_caps = nullptr,
@@ -199,7 +332,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
         const auto& a = seg->start;
         const auto& b = seg->end;
         if (seg->axis != (cut_vertical ? Axis::kVertical : Axis::kHorizontal)) {
-          bucket_lines(bucket)->append(QLineF(a.x, a.y, b.x, b.y));
+          SignalBucketLines(bucket)->append(QLineF(a.x, a.y, b.x, b.y));
           render_seg_flat_caps_[static_cast<std::size_t>(bucket)].push_back(
               seg->flat_caps);
         }
@@ -318,7 +451,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
                    : fallback_bucket);
     if (st->low_detail) {
       const double min_seg_world = 0.75 * inv_zoom;
-      QVector<QLineF>* dst = bucket_lines(bucket);
+      QVector<QLineF>* dst = SignalBucketLines(bucket);
       for (std::size_t j = 1; j < pts.size(); ++j) {
         if (std::abs(pts[j].x - pts[j - 1].x) +
                 std::abs(pts[j].y - pts[j - 1].y) <
@@ -397,7 +530,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
       if (st->draw_crossings) {
         append_crossing_candidate(bucket, cit->second, p0, p1, seg_fc);
       } else {
-        append_clipped(bucket_lines(bucket), p0, p1, &bucket_fc, seg_fc);
+        append_clipped(SignalBucketLines(bucket), p0, p1, &bucket_fc, seg_fc);
       }
     }
   };
@@ -542,48 +675,13 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     if (highlighted.empty()) {
       st->normal_solder_joints = std::move(all_joints);
     } else {
-      auto joint_covered_upstream_by_highlight =
-          [&](const localroute::Point& jp) -> bool {
-        for (localroute::Id cid : top_highlight) {
-          const auto trim_it = st->trimmed_hi_routes.find(cid);
-          const std::vector<localroute::Point>* pts_ptr = nullptr;
-          if (trim_it != st->trimmed_hi_routes.end() &&
-              trim_it->second.size() >= 2) {
-            pts_ptr = &trim_it->second;
-          } else {
-            const auto rit = routes.find(cid);
-            if (rit != routes.end() && rit->second.points.size() >= 2) {
-              pts_ptr = &rit->second.points;
-            }
-          }
-          if (!pts_ptr) continue;
-          const auto& pts = *pts_ptr;
-          double s = 0.0;
-          for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
-            const localroute::Point& a = pts[i];
-            const localroute::Point& b = pts[i + 1];
-            const double seg_len = std::hypot(b.x - a.x, b.y - a.y);
-            if (seg_len <= 1e-6) continue;
-            if (std::abs(a.y - b.y) <= 1e-3 &&
-                std::abs(jp.y - a.y) <= 1e-2 &&
-                jp.x >= std::min(a.x, b.x) - 1e-2 &&
-                jp.x <= std::max(a.x, b.x) + 1e-2) {
-              if (s + std::abs(jp.x - a.x) > 1e-2) return true;
-            } else if (std::abs(a.x - b.x) <= 1e-3 &&
-                       std::abs(jp.x - a.x) <= 1e-2 &&
-                       jp.y >= std::min(a.y, b.y) - 1e-2 &&
-                       jp.y <= std::max(a.y, b.y) + 1e-2) {
-              if (s + std::abs(jp.y - a.y) > 1e-2) return true;
-            }
-            s += seg_len;
-          }
-        }
-        return false;
-      };
+      const auto covered = HighlightedJointMask(all_joints, top_highlight,
+                                                routes, st->trimmed_hi_routes);
       st->normal_solder_joints.reserve(all_joints.size());
       st->hi_solder_joints.reserve(all_joints.size());
-      for (const localroute::Point& jp : all_joints) {
-        if (joint_covered_upstream_by_highlight(jp)) {
+      for (std::size_t i = 0; i < all_joints.size(); ++i) {
+        const auto jp = all_joints[i];
+        if (covered[i]) {
           st->hi_solder_joints.push_back(jp);
         } else {
           st->normal_solder_joints.push_back(jp);

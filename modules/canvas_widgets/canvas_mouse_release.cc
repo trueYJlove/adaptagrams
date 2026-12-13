@@ -136,7 +136,10 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
           hit_wire = seg_hit(a, b);
         } else {
           const localroute::Point corner{b.x, a.y};
-          hit_wire = seg_hit(a, corner) || seg_hit(corner, b);
+          // Both legs can enter at once. The second may be closer to
+          // the origin even if the first has already established a hit.
+          const bool first_hit = seg_hit(a, corner);
+          hit_wire = seg_hit(corner, b) || first_hit;
         }
       }
     } else {
@@ -271,7 +274,8 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
   }
   std::sort(new_entries.begin(), new_entries.end(),
             [](const NewEntry& a, const NewEntry& b) {
-              if (std::abs(a.dist_sq - b.dist_sq) > 1e-6) {
+              // Pairwise epsilon ties can form a cycle across three hits.
+              if (a.dist_sq != b.dist_sq) {
                 return a.dist_sq < b.dist_sq;
               }
               if (a.entry.kind != b.entry.kind) {

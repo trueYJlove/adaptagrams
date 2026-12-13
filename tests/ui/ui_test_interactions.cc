@@ -947,7 +947,112 @@ void CheckUiIcons(QWidget& host) {
   }
 }
 
+namespace {
+
+void CheckMarqueeOrder(const BlockTemplate& basic) {
+  CanvasWidget w;
+  w.resize(1600, 1400);
+  w.SetFitAnimationMs(0);
+  w.LoadTopology(0);
+  // Adjacent squared distances differ by < 1e-6, but the extreme pair
+  // differs by > 1e-6. Pairwise epsilon ties used to make this a cycle.
+  using Ids = std::vector<localroute::Id>;
+  Ids ids;
+  for (int rank = 0; rank < 3; ++rank) {
+    const double r = std::sqrt(250000 + (2 - rank) * 0.75e-6);
+    const double angle = 0.2 + rank * 0.42;
+    ids.push_back(w.AddBlockFromTemplate(
+        basic, {r * std::cos(angle) + basic.width / 2,
+                r * std::sin(angle) + basic.height / 2}));
+  }
+  w.ClearSelection();
+  CanvasTestPeer::StepSmokeMousePress(&w, {0, 0}, Qt::LeftButton);
+  CanvasTestPeer::StepSmokeMouseMove(&w, {700, 700});
+  require(CanvasTestPeer::MarqueeBlockOrder(w) == Ids{ids[2], ids[1], ids[0]} &&
+              w.reference_block_id() == ids[2],
+          "simultaneous hits must be ordered by exact distance");
+  CanvasTestPeer::StepSmokeMouseMove(&w, {700, 400});
+  CanvasTestPeer::StepSmokeMouseMove(&w, {700, 700});
+  require(CanvasTestPeer::MarqueeBlockOrder(w) == Ids{ids[1], ids[0], ids[2]},
+          "re-entry must not displace surviving hits");
+  CanvasTestPeer::StepSmokeMouseRelease(&w, {700, 700}, Qt::LeftButton);
+  require(w.reference_block_id() == ids[1],
+          "release must preserve entry order");
+
+  w.LoadTopology(0);
+  const auto first = w.AddBlockFromTemplate(basic, {332, 424});
+  const auto second = w.AddBlockFromTemplate(basic, {432, 324});
+  w.ClearSelection();
+  CanvasTestPeer::StepSmokeMousePress(&w, {0, 0}, Qt::LeftButton);
+  CanvasTestPeer::StepSmokeMouseMove(&w, {700, 700});
+  require(CanvasTestPeer::MarqueeBlockOrder(w) == Ids{first, second},
+          "exact distance ties must prefer the smaller ID");
+  CanvasTestPeer::StepSmokeMouseRelease(&w, {700, 700}, Qt::LeftButton);
+
+  // Both legs of the pending L are inside the box. The second leg is
+  // closer to the drag origin than the third block, the first leg farther.
+  w.LoadTopology(0);
+  const auto a = w.AddBlockFromTemplate(basic, {-32, 100});
+  const auto b = w.AddBlockFromTemplate(basic, {132, 0});
+  w.AddBlockFromTemplate(basic, {40, 36});
+  const auto wire = w.AddWire(a, 200, b, 100);
+  w.ClearSelection();
+  w.SetMarqueeSelectionPolicy(MarqueeSelectionPolicy::kContainment);
+  CanvasTestPeer::MarkCachedRoutePending(&w, wire);
+  CanvasTestPeer::StepSmokeMousePress(&w, {125, -45}, Qt::LeftButton);
+  CanvasTestPeer::StepSmokeMouseMove(&w, {-25, 125});
+  require(w.selected_block_count() == 1 && w.selected_conn_count() == 1 &&
+              w.reference_conn_id() == wire,
+          "pending preview distance must include both legs");
+  CanvasTestPeer::StepSmokeMouseRelease(&w, {-25, 125}, Qt::LeftButton);
+}
+
+void CheckJointHighlights() {
+  using namespace localroute;
+  for (Id count : {1U, 64U}) {
+    std::vector<Id> selected;
+    std::unordered_map<Id, Route> routes;
+    std::unordered_map<Id, std::vector<Point>> trimmed;
+    std::vector<Point> joints;
+    std::vector<std::uint8_t> expected;
+    for (Id id = 1; id <= count; ++id) {
+      selected.push_back(id);
+      const double y = id * 100.0;
+      routes[id].points = {{0, y}, {-10, y}, {-10, y + 10}};
+      if (id % 2) trimmed[id] = {{-5, y}, {-10, y}, {-10, y + 10}};
+      joints.insert(
+          joints.end(),
+          {{-10, y + 5}, {-5, y}, {-2, y}, {-7, y + 0.011}, {-7, y - 0.009}});
+      const std::uint8_t trunk = id % 2 == 0;
+      expected.insert(expected.end(), {1, trunk, trunk, 0, 1});
+    }
+    // An unselected shared prefix and the exact trim point stay plain.
+    // A second selected route covering the same point must still win.
+    routes[count + 1].points = {{-5, 95}, {-5, 105}};
+    selected.push_back(count + 1);
+    expected[1] = 1;
+    // The last tiny stroke satisfies both axis tolerances: horizontal
+    // takes priority when both projections hit. Outside that band, only
+    // the vertical projection can contribute.
+    routes[count + 2].points = {{-0.005, -0.005}, {0, 0}, {0.0005, 0.0005}};
+    selected.push_back(count + 2);
+    joints.insert(joints.end(), {{0.0005, 0.009}, {0.0005, 0.01025}});
+    expected.insert(expected.end(), {0, 1});
+    const auto classify = [&] {
+      return canvas_render_internal::HighlightedJointMask(joints, selected,
+                                                          routes, trimmed);
+    };
+    require(classify() == expected, "trimmed joint coverage in both axes");
+    std::reverse(selected.begin(), selected.end());
+    require(classify() == expected, "joint colors must ignore selection order");
+  }
+}
+
+}  // namespace
+
 void RunUiTestsInteractions(const UiTestContext& ctx) {
+  CheckMarqueeOrder(ctx.basic);
+  CheckJointHighlights();
   MainWindow& win = ctx.win;
   CanvasWidget* canvas = ctx.canvas;
   const BlockTemplate& basic = ctx.basic;

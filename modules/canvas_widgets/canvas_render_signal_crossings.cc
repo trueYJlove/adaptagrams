@@ -24,32 +24,9 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
   const bool cut_vertical =
       interaction_config_.crossing_vertical_under_horizontal;
 
-  auto bucket_lines = [&](int bucket) -> QVector<QLineF>* {
-    switch (bucket) {
-      case 0:
-        return &render_valid_segs_;
-      case 1:
-        return &render_display_segs_;
-      case 2:
-        return &render_hi_valid_segs_;
-      case 3:
-        return &render_hi_display_segs_;
-      case 4:
-        return &render_warn_segs_;
-      case 5:
-        return &render_hi_warn_segs_;
-      case 6:
-        return &render_ref_hi_valid_segs_;
-      case 7:
-        return &render_ref_hi_display_segs_;
-      default:
-        return &render_ref_hi_warn_segs_;
-    }
-  };
-
   auto append_bucket_seg = [&](int bucket, const QLineF& seg,
                                std::uint8_t flat_caps = 0) {
-    bucket_lines(bucket)->append(seg);
+    SignalBucketLines(bucket)->append(seg);
     render_seg_flat_caps_[static_cast<std::size_t>(bucket)].push_back(
         flat_caps);
   };
