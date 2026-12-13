@@ -28,6 +28,7 @@ class PropertyInspectorWidget final : public QWidget {
   explicit PropertyInspectorWidget(QWidget* parent = nullptr);
 
   void SyncFromCanvas(CanvasWidget* canvas);
+  void CommitFocusedText(CanvasWidget* canvas);
   void SyncRouteMode(CanvasWidget::RouteMode mode);
 
   QStackedWidget* stacked_widget() const { return stack_; }

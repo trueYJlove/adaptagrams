@@ -35,6 +35,7 @@ struct EditPayload {
     kModifyRoutes,
     kEditText,
     kFormatBlocks,
+    kEditInspector,
     kHealSignal,
     kModifyAnnotations,
     kCreateSubsystem,

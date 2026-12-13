@@ -745,6 +745,48 @@ bool CanvasWidget::LookUnderMask(localroute::Id block_id) {
   return EnterSubsystem(block_id, /*bypass_mask=*/true);
 }
 
+void CanvasPageSnapshot::UpdatePreview(CanvasBlockState* owner) const {
+  owner->content_preview.clear();
+  owner->content_preview_wires.clear();
+  const auto& child_blocks = router->all_blocks();
+  if (!child_blocks.empty()) {
+    std::vector<localroute::Id> child_ids;
+    child_ids.reserve(child_blocks.size());
+    for (const auto& entry : child_blocks) child_ids.push_back(entry.first);
+    std::sort(child_ids.begin(), child_ids.end());
+    localroute::Rect bounds{std::numeric_limits<double>::max(),
+                            std::numeric_limits<double>::max(),
+                            std::numeric_limits<double>::lowest(),
+                            std::numeric_limits<double>::lowest()};
+    for (localroute::Id id : child_ids) {
+      const localroute::Rect& rect = child_blocks.at(id).rect;
+      bounds.l = std::min(bounds.l, rect.l);
+      bounds.t = std::min(bounds.t, rect.t);
+      bounds.r = std::max(bounds.r, rect.r);
+      bounds.b = std::max(bounds.b, rect.b);
+    }
+    const double bw = std::max(1.0, bounds.r - bounds.l);
+    const double bh = std::max(1.0, bounds.b - bounds.t);
+    for (std::size_t i = 0; i < std::min<std::size_t>(12, child_ids.size());
+         ++i) {
+      const localroute::Rect& rect = child_blocks.at(child_ids[i]).rect;
+      const CanvasBlockState* child_state = model.FindBlock(child_ids[i]);
+      owner->content_preview.push_back(
+          {(rect.l - bounds.l) / bw, (rect.t - bounds.t) / bh,
+           (rect.r - rect.l) / bw, (rect.b - rect.t) / bh,
+           child_state ? child_state->shape : BlockShape::kStandardRect});
+    }
+    for (const auto& rkv : router->all_routes()) {
+      const auto& pts = rkv.second.points;
+      for (std::size_t j = 1; j < pts.size(); ++j) {
+        owner->content_preview_wires.push_back(
+            {{(pts[j - 1].x - bounds.l) / bw, (pts[j - 1].y - bounds.t) / bh},
+             {(pts[j].x - bounds.l) / bw, (pts[j].y - bounds.t) / bh}});
+      }
+    }
+  }
+}
+
 bool CanvasWidget::NavigateToParent() {
   if (navigation_stack_.empty()) return false;
   const localroute::Id parent_page =
@@ -766,48 +808,7 @@ bool CanvasWidget::NavigateToParent() {
   const auto child = saved_pages_.find(exited_page);
   if (child != saved_pages_.end()) {
     if (CanvasBlockState* parent_block = canvas_model_.FindBlock(exited_page)) {
-      parent_block->content_preview.clear();
-      parent_block->content_preview_wires.clear();
-      const auto& child_blocks = child->second->router->all_blocks();
-      if (!child_blocks.empty()) {
-        std::vector<localroute::Id> child_ids;
-        child_ids.reserve(child_blocks.size());
-        for (const auto& entry : child_blocks) child_ids.push_back(entry.first);
-        std::sort(child_ids.begin(), child_ids.end());
-
-        localroute::Rect bounds{std::numeric_limits<double>::max(),
-                                std::numeric_limits<double>::max(),
-                                std::numeric_limits<double>::lowest(),
-                                std::numeric_limits<double>::lowest()};
-        for (localroute::Id id : child_ids) {
-          const localroute::Rect& rect = child_blocks.at(id).rect;
-          bounds.l = std::min(bounds.l, rect.l);
-          bounds.t = std::min(bounds.t, rect.t);
-          bounds.r = std::max(bounds.r, rect.r);
-          bounds.b = std::max(bounds.b, rect.b);
-        }
-        const double bw = std::max(1.0, bounds.r - bounds.l);
-        const double bh = std::max(1.0, bounds.b - bounds.t);
-        for (std::size_t i = 0; i < std::min<std::size_t>(12, child_ids.size());
-             ++i) {
-          const localroute::Rect& rect = child_blocks.at(child_ids[i]).rect;
-          const CanvasBlockState* child_state =
-              child->second->model.FindBlock(child_ids[i]);
-          parent_block->content_preview.push_back(
-              {(rect.l - bounds.l) / bw, (rect.t - bounds.t) / bh,
-               (rect.r - rect.l) / bw, (rect.b - rect.t) / bh,
-               child_state ? child_state->shape : BlockShape::kStandardRect});
-        }
-        for (const auto& rkv : child->second->router->all_routes()) {
-          const auto& pts = rkv.second.points;
-          for (std::size_t j = 1; j < pts.size(); ++j) {
-            parent_block->content_preview_wires.push_back(
-                {{(pts[j - 1].x - bounds.l) / bw,
-                  (pts[j - 1].y - bounds.t) / bh},
-                 {(pts[j].x - bounds.l) / bw, (pts[j].y - bounds.t) / bh}});
-          }
-        }
-      }
+      child->second->UpdatePreview(parent_block);
       content_preview_cache_.erase(exited_page);
     }
   }

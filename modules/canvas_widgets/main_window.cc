@@ -181,12 +181,11 @@ MainWindow::MainWindow(int initial_scale,
   };
 
   // Group 1: 工程文件与预设场景
+  // File-menu actions own Ctrl+O/Ctrl+S. Toolbar buttons only handle clicks.
   auto* open_btn =
       make_icon_btn(canvas::ui::UiIcon::kOpen, QStringLiteral("打开工程 (Ctrl+O)"));
-  open_btn->setShortcut(QKeySequence(QStringLiteral("Ctrl+O")));
   auto* save_btn =
       make_icon_btn(canvas::ui::UiIcon::kSave, QStringLiteral("保存工程 (Ctrl+S)"));
-  save_btn->setShortcut(QKeySequence(QStringLiteral("Ctrl+S")));
   auto* clear_btn =
       make_icon_btn(canvas::ui::UiIcon::kNew, QStringLiteral("新建空白画布"));
 
@@ -778,6 +777,7 @@ bool MainWindow::CheckTarget(CanvasWidget* canvas, const QString& path) {
 
 bool MainWindow::SaveCanvas(CanvasWidget* canvas, bool save_as) {
   if (!canvas) return false;
+  if (inspector_) inspector_->CommitFocusedText(canvas);
   canvas->FinishPendingEdits();
   QString path = canvas->project_path();
   for (;;) {
@@ -926,6 +926,7 @@ QMessageBox::StandardButton MainWindow::AskToSave(CanvasWidget* canvas) {
 }
 
 bool MainWindow::ConfirmReplacement(CanvasWidget* canvas) {
+  if (inspector_) inspector_->CommitFocusedText(canvas);
   canvas->FinishPendingEdits();
   if (!canvas->is_project_dirty()) return true;
   const auto choice = AskToSave(canvas);

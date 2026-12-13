@@ -137,9 +137,11 @@ localroute::Id CanvasWidget::SpawnBlockAtCenter(const BlockTemplate& tmpl) {
       tmpl, ScreenToWorld(QPointF(width() * 0.5, height() * 0.5)));
 }
 
-void CanvasWidget::CopySelection() {
+void CanvasWidget::CopySelection() { CaptureSelection(/*cutting=*/false); }
+
+bool CanvasWidget::CaptureSelection(bool cutting) {
   const auto& view = ActiveView();
-  if (selected_blocks_.empty()) return;
+  if (selected_blocks_.empty()) return false;
   EditPayload payload;
   std::vector<localroute::Id> ids(selected_blocks_.begin(),
                                   selected_blocks_.end());
@@ -151,7 +153,7 @@ void CanvasWidget::CopySelection() {
                           std::numeric_limits<double>::lowest()};
   for (localroute::Id id : ids) {
     const auto block = view.all_blocks().find(id);
-    if (block == view.all_blocks().end()) continue;
+    if (block == view.all_blocks().end()) return false;
     payload.blocks.push_back(block->second);
     bounds.l = std::min(bounds.l, block->second.rect.l);
     bounds.t = std::min(bounds.t, block->second.rect.t);
@@ -161,9 +163,13 @@ void CanvasWidget::CopySelection() {
       payload.block_visuals.emplace_back(id, *visual);
     }
   }
+  std::size_t boundary = 0;
   for (const auto& entry : view.all_conns()) {
     const localroute::Conn& conn = entry.second;
-    if (!selected.count(conn.src) || !selected.count(conn.dst)) continue;
+    const bool src = selected.count(conn.src);
+    const bool dst = selected.count(conn.dst);
+    if (src != dst) ++boundary;
+    if (!src || !dst) continue;
     payload.conns.push_back(conn);
     if (const CanvasSignalState* visual = canvas_model_.FindSignal(conn.id)) {
       payload.signal_visuals.emplace_back(conn.id, *visual);
@@ -173,10 +179,26 @@ void CanvasWidget::CopySelection() {
       payload.before_routes.emplace_back(conn.id, route->second);
     }
   }
+  // DeleteSelection removes every stub anchored on a deleted block, even
+  // if the stub itself was not selected. It must travel with its owner.
+  for (const auto& stub : canvas_model_.dangling_signals()) {
+    if (selected.count(stub.attached_block_id))
+      payload.dangling_signals.push_back(stub);
+  }
   std::sort(payload.conns.begin(), payload.conns.end(),
             [](const localroute::Conn& a, const localroute::Conn& b) {
               return a.id < b.id;
             });
+  std::vector<ClipboardPage> pages;
+  if (!CaptureSubtrees(ids, &pages)) return false;
+  // Deleting the original creates a new dangling wire per boundary edge.
+  if (cutting &&
+      !CheckCopyCapacity(
+          ids.size(),
+          payload.conns.size() + payload.dangling_signals.size() + boundary,
+          pages))
+    return false;
+  clipboard_pages_ = std::move(pages);
   clipboard_command_ = std::move(payload);
   clipboard_anchor_world_ =
       QPointF((bounds.l + bounds.r) * 0.5, (bounds.t + bounds.b) * 0.5);
@@ -188,15 +210,15 @@ void CanvasWidget::CopySelection() {
         QStringLiteral("LocalRoute:%1 blocks")
             .arg(clipboard_command_.blocks.size()));
   }
+  return has_clipboard_payload_;
 }
 
 void CanvasWidget::CutSelection() {
   if (GuardCanvasLocked()) return;
-  if (selected_blocks_.empty()) return;
-  CopySelection();
-  // CopySelection() only copies selected blocks and internal connections
-  // whose endpoints both lie inside selected_blocks_. Clear uncopied items
-  // before DeleteSelection() so Cut never causes unrecoverable data loss.
+  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
+  if (!CaptureSelection(/*cutting=*/true)) return;
+  // Only selected blocks, their stubs, and wires with both endpoints in
+  // the selection travel together. Leave other selected items in place.
   selected_annotations_.clear();
   selected_area_ids_.clear();
   selected_area_id_ = 0;
@@ -235,11 +257,27 @@ void CanvasWidget::PasteSelection() {
                   interaction_config_.repeated_paste_offset_x_world_px,
               static_cast<double>(clipboard_paste_count_) *
                   interaction_config_.repeated_paste_offset_y_world_px);
+  std::vector<localroute::Id> roots;
+  roots.reserve(clipboard_command_.blocks.size());
+  for (const auto& source : clipboard_command_.blocks) {
+    roots.push_back(source.id);
+    const auto& r = source.rect;
+    // Check the entire translated group before committing any block. The
+    // router and project reader both require coordinates within ±10^7.
+    if (!(r.l + offset.x() >= -1e7 && r.r + offset.x() <= 1e7 &&
+          r.t + offset.y() >= -1e7 && r.b + offset.y() <= 1e7)) {
+      emit StatusMessageRequested(
+          tr("Cannot paste outside the canvas limits."));
+      return;
+    }
+  }
+  BlockCopies copies;
+  if (!PrepareBlockCopies(roots, &copies, &clipboard_pages_)) return;
   ++clipboard_paste_count_;
 
   EditPayload command;
   command.kind = EditPayload::Kind::kAddItems;
-  std::unordered_map<localroute::Id, localroute::Id> block_ids;
+  const auto& block_ids = copies.ids;
   std::unordered_map<localroute::Id, CanvasBlockState> visual_by_id;
   for (const auto& entry : clipboard_command_.block_visuals) {
     visual_by_id.emplace(entry.first, entry.second);
@@ -247,10 +285,9 @@ void CanvasWidget::PasteSelection() {
   ClearAllSelectionSets();
   for (const localroute::Block& source : clipboard_command_.blocks) {
     localroute::Block copy = source;
-    copy.id = next_block_id_++;
+    copy.id = block_ids.at(source.id);
     copy.rect = {source.rect.l + offset.x(), source.rect.t + offset.y(),
                  source.rect.r + offset.x(), source.rect.b + offset.y()};
-    block_ids.emplace(source.id, copy.id);
     CanvasBlockState visual;
     const auto original = visual_by_id.find(source.id);
     if (original != visual_by_id.end()) visual = original->second;
@@ -305,6 +342,19 @@ void CanvasWidget::PasteSelection() {
       command.after_routes.emplace_back(copy.id, route->second);
     }
   }
+  for (auto stub : clipboard_command_.dangling_signals) {
+    stub.id = next_conn_id_++;
+    stub.attached_block_id = block_ids.at(stub.attached_block_id);
+    stub.z_order = canvas_model_.NextZOrder();
+    stub.healing_prompt = false;
+    for (auto& point : stub.points) {
+      point.x += offset.x();
+      point.y += offset.y();
+    }
+    command.dangling_signals.push_back(stub);
+    canvas_model_.AddDanglingSignal(std::move(stub));
+  }
+  InstallCopiedPages(&copies);
   if (selected_blocks_.empty()) {
     ClearReferenceSelection();
   } else {
@@ -725,6 +775,16 @@ void CanvasWidget::CreateSubsystemFromSelection() {
     }
   }
 
+  // The delete command already keeps the original stubs for undo. Carry
+  // those anchored to grouped blocks into the child at the same coordinates.
+  std::vector<CanvasDanglingSignal> inner_dangling;
+  for (const auto& stub : canvas_model_.dangling_signals()) {
+    if (selected_blocks_.count(stub.attached_block_id) == 0) continue;
+    inner_dangling.push_back(stub);
+    // The transient healing pair belongs to the original page, not the stub.
+    inner_dangling.back().healing_prompt = false;
+  }
+
   // Group into a Subsystem block + saved child page inside undo macro.
   highlighted_conns_.clear();
   selected_dangling_ids_.clear();
@@ -806,6 +866,10 @@ void CanvasWidget::CreateSubsystemFromSelection() {
     snap->model.EnsureSignal(sv.first) = sv.second;
   }
   snap->model.annotations() = std::move(inner_annotations);
+  for (auto& stub : inner_dangling) {
+    snap_next_conn_id = std::max(snap_next_conn_id, stub.id + 1);
+    snap->model.AddDanglingSignal(std::move(stub));
+  }
   if (!ext_in.empty() || !ext_out.empty()) {
     const double mid_y = 0.5 * (bounds.t + bounds.b);
     for (std::size_t i = 0; i < ext_in.size(); ++i) {

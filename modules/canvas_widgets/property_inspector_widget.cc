@@ -813,6 +813,15 @@ void PropertyInspectorWidget::SyncFromCanvas(CanvasWidget* canvas) {
   syncing_ = false;
 }
 
+void PropertyInspectorWidget::CommitFocusedText(CanvasWidget* canvas) {
+  if (canvas_ != canvas) return;
+  if (blk_name_edit_->hasFocus() || blk_param_edit_->hasFocus()) {
+    CommitBlockEdits();
+  } else if (sig_name_edit_->hasFocus() || sig_pv_text_edit_->hasFocus()) {
+    CommitSignalEdits();
+  }
+}
+
 void PropertyInspectorWidget::CommitBlockEdits() {
   if (syncing_ || !canvas_ || current_block_id_ == 0) return;
   if (canvas_->is_canvas_locked()) {

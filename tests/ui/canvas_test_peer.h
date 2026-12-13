@@ -61,6 +61,11 @@ struct CanvasTestPeer {
     w->CreateDanglingFromDrag({true, id, 200, {62, 20}}, {140, 20},
                               /*is_branch_anchor=*/false);
   }
+  static void CreateBranchDanglingForGrouping(CanvasWidget* w,
+                                               localroute::Id id) {
+    w->CreateDanglingFromDrag({true, id, 200, {150, 0}}, {210, 100},
+                              /*is_branch_anchor=*/true);
+  }
   static std::size_t StepSmokeHealingCount(const CanvasWidget* w) {
     return w->canvas_model_.healing_pairs().size();
   }

@@ -29,6 +29,8 @@ struct CanvasPageSnapshot {
   localroute::Id next_block_id = 1;
   localroute::Id next_conn_id = 1;
   localroute::Id next_annotation_id = 1;
+
+  void UpdatePreview(CanvasBlockState* owner) const;
 };
 
 namespace canvas_widget_detail {

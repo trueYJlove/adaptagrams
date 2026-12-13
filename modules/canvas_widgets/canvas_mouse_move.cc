@@ -219,6 +219,11 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
           threshold * threshold) {
         return;
       }
+      BlockCopies copies;
+      if (!PrepareBlockCopies(area_drag_block_ids_, &copies)) {
+        CancelActiveDrag();
+        return;
+      }
       area_dup_spawned_ = true;
       pending_dup_cmd_ = EditPayload{};
       pending_dup_cmd_.kind = EditPayload::Kind::kAddItems;
@@ -256,15 +261,14 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       area_drag_ann_initial_ = std::move(new_child_anns);
 
       const auto& view = ActiveView();
-      std::unordered_map<localroute::Id, localroute::Id> old_to_new;
+      const auto& old_to_new = copies.ids;
       std::unordered_map<localroute::Id, localroute::Rect> new_blk_init;
       std::vector<localroute::Id> new_blk_ids;
       for (localroute::Id old_bid : area_drag_block_ids_) {
         const auto bit = view.all_blocks().find(old_bid);
         if (bit == view.all_blocks().end()) continue;
         localroute::Block copy = bit->second;
-        copy.id = next_block_id_++;
-        old_to_new.emplace(old_bid, copy.id);
+        copy.id = old_to_new.at(old_bid);
         new_blk_init.emplace(copy.id, copy.rect);
         new_blk_ids.push_back(copy.id);
         pending_dup_cmd_.blocks.push_back(copy);
@@ -301,6 +305,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       for (const localroute::Conn& nc : pending_dup_cmd_.conns) {
         AddConnectorIncremental(nc);
       }
+      InstallCopiedPages(&copies);
       area_drag_block_ids_ = std::move(new_blk_ids);
       area_drag_block_initial_ = std::move(new_blk_init);
       area_drag_before_routes_.clear();
@@ -530,10 +535,19 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
           threshold * threshold) {
         return;
       }
+      std::vector<localroute::Id> roots;
+      roots.reserve(drag_initial_rects_.size());
+      for (const auto& entry : drag_initial_rects_)
+        roots.push_back(entry.first);
+      BlockCopies copies;
+      if (!PrepareBlockCopies(roots, &copies)) {
+        CancelActiveDrag();
+        return;
+      }
       ctrl_dup_armed_ = false;
       dup_prev_selected_blocks_ = selected_blocks_;
       const auto& view = ActiveView();
-      std::unordered_map<localroute::Id, localroute::Id> old_to_new;
+      const auto& old_to_new = copies.ids;
       std::unordered_map<localroute::Id, localroute::Rect> new_initial;
       EditPayload dup_cmd;
       dup_cmd.kind = EditPayload::Kind::kAddItems;
@@ -543,8 +557,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       for (const auto& kv : drag_initial_rects_) {
         if (!view.all_blocks().count(kv.first)) continue;
         localroute::Block copy = view.block(kv.first);
-        copy.id = next_block_id_++;
-        old_to_new.emplace(kv.first, copy.id);
+        copy.id = old_to_new.at(kv.first);
         new_initial.emplace(copy.id, copy.rect);
         selected_blocks_.insert(copy.id);
         if (first_dup_blk == 0) first_dup_blk = copy.id;
@@ -587,6 +600,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       for (const auto& new_conn : dup_cmd.conns) {
         AddConnectorIncremental(new_conn);
       }
+      InstallCopiedPages(&copies);
       drag_initial_rects_ = std::move(new_initial);
       CaptureInternalDragRoutes();
       pending_dup_cmd_ = std::move(dup_cmd);

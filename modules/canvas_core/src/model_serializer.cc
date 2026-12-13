@@ -147,6 +147,16 @@ QJsonObject SignalVisualToJson(const CanvasSignalState& s) {
            s.simulation_value_visible);
   o.insert(QStringLiteral("is_diagonal_manual"), s.is_diagonal_manual);
   o.insert(QStringLiteral("signal_dimension"), s.signal_dimension);
+  if (!s.extra_labels.empty()) {
+    QJsonArray labels;
+    for (const auto& [text, fraction] : s.extra_labels) {
+      QJsonObject label;
+      label.insert(QStringLiteral("text"), ToQStr(text));
+      label.insert(QStringLiteral("t"), fraction);
+      labels.append(label);
+    }
+    o.insert(QStringLiteral("extra_labels"), labels);
+  }
   if (!s.bus_leaf_values.empty()) {
     QJsonArray leaves;
     for (const auto& kv : s.bus_leaf_values) {
@@ -203,6 +213,16 @@ CanvasSignalState SignalVisualFromJson(const QJsonObject& o) {
       o.value(QStringLiteral("is_diagonal_manual")).toBool(false);
   s.signal_dimension =
       std::max(1, o.value(QStringLiteral("signal_dimension")).toInt(1));
+  for (const auto& value : o.value(QStringLiteral("extra_labels")).toArray()) {
+    const QJsonObject label = value.toObject();
+    const auto text = label.value(QStringLiteral("text"));
+    const auto fraction = label.value(QStringLiteral("t"));
+    if (text.isString() && fraction.isDouble() &&
+        std::isfinite(fraction.toDouble())) {
+      s.extra_labels.emplace_back(FromQStr(text.toString()),
+                                  std::clamp(fraction.toDouble(), 0.0, 1.0));
+    }
+  }
   const QJsonArray leaves =
       o.value(QStringLiteral("bus_leaf_values")).toArray();
   for (const auto& lv : leaves) {
@@ -500,6 +520,9 @@ QJsonObject ModelSerializer::ToJson(const SerializedProject& project) {
       d_o.insert(QStringLiteral("z_order"), static_cast<double>(d.z_order));
       d_o.insert(QStringLiteral("attached_at_start"), d.attached_at_start);
       d_o.insert(QStringLiteral("is_output_free_end"), d.is_output_free_end);
+      if (d.is_branch_anchor) {
+        d_o.insert(QStringLiteral("is_branch_anchor"), true);
+      }
       d_o.insert(QStringLiteral("points"), PointsToJson(d.points));
       d_o.insert(QStringLiteral("visual"), SignalVisualToJson(d.visual));
       dang_arr.append(d_o);
@@ -896,6 +919,8 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
           d_o.value(QStringLiteral("attached_at_start")).toBool(true);
       d.is_output_free_end =
           d_o.value(QStringLiteral("is_output_free_end")).toBool(true);
+      d.is_branch_anchor =
+          d_o.value(QStringLiteral("is_branch_anchor")).toBool(false);
       d.points = PointsFromJson(d_o.value(QStringLiteral("points")).toArray());
       d.visual =
           SignalVisualFromJson(d_o.value(QStringLiteral("visual")).toObject());

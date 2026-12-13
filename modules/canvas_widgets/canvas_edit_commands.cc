@@ -109,6 +109,13 @@ void CanvasWidget::DetachPages(EditPayload& cmd) {
 
 void CanvasWidget::RestorePages(EditPayload& cmd) {
   if (!cmd.detached_pages) return;
+  // A pasted child may have been edited before undo detached its subtree.
+  // Its live snapshot, not the original add command, owns the preview.
+  for (auto& visual : cmd.block_visuals) {
+    const auto page = cmd.detached_pages->pages.find(visual.first);
+    if (page != cmd.detached_pages->pages.end())
+      page->second->UpdatePreview(&visual.second);
+  }
   for (const auto& item : cmd.detached_pages->pages) {
     if (item.second->parent_subsystem_id != current_page_id_) continue;
     HierarchyPage child;
@@ -153,6 +160,88 @@ bool CanvasWidget::Redo() {
   undo_stack_->redo();
   emit StatusChanged();
   return true;
+}
+
+namespace {
+
+// Inspector commands own only the fields they changed. In particular, do not
+// rewind independently updated route or simulation state from a copied model.
+template <typename State, typename... Members>
+bool ReplayInspectorFields(State* current, const State& from, const State& to,
+                           Members... members) {
+  bool changed = false;
+  const auto replay = [&](auto member) {
+    if (from.*member == to.*member) return;
+    changed = true;
+    if (current) current->*member = to.*member;
+  };
+  (replay(members), ...);
+  return changed;
+}
+
+bool ReplayInspectorBlock(CanvasBlockState* current, const CanvasBlockState& from,
+                          const CanvasBlockState& to) {
+  using State = CanvasBlockState;
+  return ReplayInspectorFields(
+      current, from, to, &State::name, &State::manually_renamed,
+      &State::generated_name, &State::main_parameter, &State::foreground_color,
+      &State::fill_color, &State::name_placement, &State::force_show_name,
+      &State::force_hide_name, &State::commented_out, &State::commented_through,
+      &State::sample_time, &State::domain, &State::secondary_domain,
+      &State::port_label_mode, &State::content_preview_enabled);
+}
+
+bool ReplayInspectorSignal(CanvasSignalState* current,
+                           const CanvasSignalState& from,
+                           const CanvasSignalState& to) {
+  using State = CanvasSignalState;
+  return ReplayInspectorFields(
+      current, from, to, &State::name, &State::visible_name, &State::type,
+      &State::domain, &State::sample_time, &State::logged, &State::test_point,
+      &State::breakpoint, &State::value_state, &State::value_text,
+      &State::simulation_value_visible);
+}
+
+}  // namespace
+
+void CanvasWidget::UpdateBlockVisualFromInspector(
+    localroute::Id id, const CanvasBlockState& updated) {
+  if (GuardCanvasLocked() || !ActiveView().all_blocks().count(id)) return;
+  const auto* current = canvas_model_.FindBlock(id);
+  if (!current) return;
+  // Archive only the two values for each changed property. Heavy previews,
+  // bus values and other unrelated fields stay out of the undo history.
+  CanvasBlockState after;
+  if (!ReplayInspectorBlock(&after, *current, updated)) return;
+  CanvasBlockState before;
+  ReplayInspectorBlock(&before, updated, *current);
+
+  EditPayload cmd;
+  cmd.kind = EditPayload::Kind::kEditInspector;
+  cmd.block_visuals.emplace_back(id, std::move(before));
+  cmd.after_block_visuals.emplace_back(id, std::move(after));
+  PushEditPayload(std::move(cmd), QStringLiteral("Edit Block Properties"),
+                  /*already_applied=*/false);
+}
+
+void CanvasWidget::UpdateSignalVisualFromInspector(
+    localroute::Id id, const CanvasSignalState& updated) {
+  if (GuardCanvasLocked() || !ActiveView().all_conns().count(id)) return;
+  const auto* current = canvas_model_.FindSignal(id);
+  if (!current) return;
+  // Archive only the two values for each changed property. Heavy previews,
+  // bus values and other unrelated fields stay out of the undo history.
+  CanvasSignalState after;
+  if (!ReplayInspectorSignal(&after, *current, updated)) return;
+  CanvasSignalState before;
+  ReplayInspectorSignal(&before, updated, *current);
+
+  EditPayload cmd;
+  cmd.kind = EditPayload::Kind::kEditInspector;
+  cmd.signal_visuals.emplace_back(id, std::move(before));
+  cmd.after_signal_visuals.emplace_back(id, std::move(after));
+  PushEditPayload(std::move(cmd), QStringLiteral("Edit Signal Properties"),
+                  /*already_applied=*/false);
 }
 
 void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
@@ -504,6 +593,28 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
       }
       break;
     }
+    case EditPayload::Kind::kEditInspector: {
+      const auto& from_blocks =
+          is_redo ? cmd.block_visuals : cmd.after_block_visuals;
+      const auto& to_blocks =
+          is_redo ? cmd.after_block_visuals : cmd.block_visuals;
+      for (std::size_t i = 0; i < to_blocks.size(); ++i) {
+        const auto& [id, state] = to_blocks[i];
+        ReplayInspectorBlock(canvas_model_.FindBlock(id),
+                             from_blocks[i].second, state);
+        content_preview_cache_.erase(id);
+      }
+      const auto& from_signals =
+          is_redo ? cmd.signal_visuals : cmd.after_signal_visuals;
+      const auto& to_signals =
+          is_redo ? cmd.after_signal_visuals : cmd.signal_visuals;
+      for (std::size_t i = 0; i < to_signals.size(); ++i) {
+        const auto& [id, state] = to_signals[i];
+        ReplayInspectorSignal(canvas_model_.FindSignal(id),
+                              from_signals[i].second, state);
+      }
+      break;
+    }
     case EditPayload::Kind::kHealSignal: {
       if (!is_redo) {
         for (const auto& c : cmd.conns) RemoveConnectorIncremental(c.id);
@@ -590,15 +701,24 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
         if (!live_rects.empty()) {
           sync_router_->MoveBlocksBatch(live_rects);
         }
-        if (cmd.routes_pruned && live_routes.empty()) {
+        if (cmd.routes_pruned) {
+          RestoreRoutesBatch(live_routes);
           sync_router_->RouteAllParallel(0, /*reset_user_modified=*/false);
+          // Routing may change a preserved automatic counterpart. The
+          // recorded manual edit and its redo geometry are authoritative.
+          RestoreRoutesBatch(live_routes);
         } else {
           RestoreRoutesBatch(live_routes);
         }
       } else if (mode_ == RouteMode::kAsync && async_router_) {
-        if (cmd.routes_pruned && live_routes.empty()) {
+        if (cmd.routes_pruned) {
           async_router_->ApplyLayoutBatch(live_rects, live_pins, {});
           async_router_->StartAll();
+          // Applying preserved overrides last drops those wires from the
+          // pending wave and keeps stale worker results from replacing them.
+          if (!live_routes.empty()) {
+            async_router_->ApplyLayoutBatch({}, {}, live_routes);
+          }
           EnsureAsyncTimerRunning();
         } else {
           async_router_->ApplyLayoutBatch(live_rects, live_pins, live_routes);

@@ -38,6 +38,8 @@ flowchart TB
 
 用临时工程创建两层子系统，回到根页保存，再通过模型树定位孙页。修改孙页后返回根页，星号应保留；在孙页撤销到保存点，星号应消失。从根页复制子系统到新标签，取消首次保存，原文件不应变化。删除原子树后只能通过撤销恢复，不能通过历史或书签跳转。对应入口是 `MainWindow::ConfirmReplacement`、`CanvasWidget::SaveProjectFile`、`BuildPagePath` 与命令持有的 `DetachedPages`。详见 [ADR-0005](../adr/0005-project-session-and-hierarchy.md)。
 
+再在根页剪切这个子系统并粘贴，保存后用另一画布重开，进入孙页核对模块、端口、手工线与注释目标。只看缩略预览不能验证数据是否落盘。执行 `test_canvas_ui --project-sessions-only` 可隔离验证层级编辑、两种路由模式下的键盘剪贴板、连续粘贴及拖拽复制回滚。
+
 ## 二、实战推演：用户在画布上“拖一个块并按 `Ctrl+Z` 撤销”的跨集群协作链
 
 追踪一次最日常的拖拽加撤销，就能把 6 个集群串成一条活的调用链：
@@ -78,13 +80,14 @@ flowchart TB
 | `modules/canvas_widgets/canvas_render_overlays.cc` | Layer 4/5 宿主叠层：`DrawLayer4Previews()`（Smart Guides、预连接箭头、线上插块、悬空预览）、`DrawLayer5ScreenOverlays()`（选中蓝框、参考角标、Resize 手柄、Port Value 浮窗）、HiDPI 离屏鸟瞰窗缓存（`InvalidateMinimapCache()`、`RebuildMinimapCache()`）以及默认开启的浅色卡片式性能诊断 HUD（`HudRect()`、`HudHeaderRect()`、`HudCloseRect()`、`DrawHud()`）。 |
 | `modules/canvas_widgets/canvas_navigation.cc` | 视口导航与相机动画：委托 `ViewportCamera` 实现 `FitAll()`、`FitSelection()`、`ZoomToBlock()`、`ResetLocalView()`，以及 140 ms 三次缓出动画（`SetFitAnimationMs()`、`AnimateCameraTo()`、`StepCameraAnimation()`、`CancelCameraAnimation()`）与滚轮/触控板导航。 |
 
-### 集群 3：编辑操作、撤销命令栈、自动排版与模型/选区导航（7 文件）
+### 集群 3：编辑操作、撤销命令栈、自动排版与模型/选区导航（8 文件）
 
 | 文件路径 | 核心职责与关键符号 |
 | :--- | :--- |
 | `modules/canvas_widgets/canvas_commands.h` & `modules/canvas_widgets/canvas_commands.cc` | 定义 `QUndoCommand` 子类 `CanvasEditCommand` 与负载 `EditPayload`（支持块移动、缩放、增删、文本修改、连线、自动排版等）：连续键盘微调通过 `id() == 1001` 与 `mergeWith()` 合并为单步 Undo；提供 `PruneRoutes()` 在超过大型排版快照保留上限时释放历史折线内存，防止万级全图排版撑爆内存。 |
 | `modules/canvas_widgets/canvas_edit_commands.cc` | 实现 `Undo()`、`Redo()`、`ApplyEditPayload()`（统一正/反向回放所有 `EditPayload::Kind` 并收尾裁剪失效选区）、`RouteAll()` 与调试用 `ExportViewportSvg()`。 |
 | `modules/canvas_widgets/canvas_editing.cc` | 实现全套图元编辑操作：`AddBlockFromTemplate()`（强制 `ClampBlockDimensions()` 5×5 下限）、`SpawnBlockAtCenter()`、`CopySelection()`、`CutSelection()`、`PasteSelection()`（支持连续粘贴阶梯偏移）、`SelectAll()`、`ClearSelection()`、多选对齐/分布/等尺寸（`AlignSelection()` 等）与混合选区删除。 |
+| `modules/canvas_widgets/canvas_subtree_copy.cc` | `CaptureSubtrees()` 按父页优先捕获子树；`PrepareBlockCopies()` 重建各页引用，`InstallCopiedPages()` 关联新所有者并刷新内容预览。 |
 | `modules/canvas_widgets/canvas_auto_arrange.cc` | 桥接 L0 排版引擎：`AutoRouteSelection()`（触发选中连线拥挤避让重布）与 `ArrangeSystemAutomatically()`（收集控制/电气/混合/母线单线图拓扑，调用 L0 `ComputeAutoLayout()`，经 `VisualPoseDelta` 回写块姿与朝向，并在超过异步阈值时配合 `WaitCursorGuard` 保护界面响应）。 |
 | `modules/canvas_widgets/canvas_model_ops.cc` | 模型状态与检查器联动：提供 `CaptureViewportThumbnail()`、Viewmarks 失效标灰（`RefreshViewmarksValidity()`、`AddCurrentViewmark()`、`JumpToViewmarkById()`、`OpenViewmarksGallery()`）、单选查询（`GetSingleSelectedBlockId()`/`GetSingleSelectedConnId()`）与属性检查器回写（`UpdateBlockVisualFromInspector()` 等）。 |
 | `modules/canvas_widgets/canvas_selection_nav.cc` | Selection Mode 键盘焦点导航（`FocusNextBlock()`、`FocusFarthestBlock()`、`FocusTopLeftBlock()`、`ToggleFocusedBlockSelection()`）、Movement Mode 键盘微调（`MoveSelectionBy()`）、模型层级树构建与跳转（`BuildHierarchyTreeNodes()`、`NavigateToHierarchyTarget()`），以及调用 L1 `ModelSerializer` 的工程读写（`SaveProjectFile()` 等）。 |
