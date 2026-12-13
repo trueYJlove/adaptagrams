@@ -8,11 +8,152 @@
 
 namespace ui_tests {
 
+namespace {
+
+void SettleLayout(CanvasWidget& canvas) {
+  QElapsedTimer timer;
+  timer.start();
+  while (canvas.is_async_timer_active() && timer.elapsed() < 20000) {
+    QApplication::processEvents();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  require(!canvas.is_async_timer_active(), "layout routing must settle");
+}
+
+void TestLayoutReplayFields(CanvasWidget::RouteMode mode) {
+  CanvasWidget canvas;
+  canvas.LoadTopology(100);
+  canvas.SetRouteMode(mode);
+  SettleLayout(canvas);
+  std::vector<localroute::Id> ids;
+  for (const auto& conn : canvas.router_view().all_conns()) {
+    ids.push_back(conn.first);
+  }
+  std::sort(ids.begin(), ids.end());
+  require(ids.size() > 1, "layout replay needs multiple wires");
+  canvas.mutable_canvas_model().EnsureSignal(ids.front()).is_diagonal_manual =
+      true;
+  canvas.ArrangeSystemAutomatically();
+  SettleLayout(canvas);
+  canvas.SetSimulationVisualPreviewEnabled(true);
+  canvas.SetSignalPortValue(ids.front(), PortValueState::kMatrix, "matrix-42");
+  const auto check = [&](bool diagonal) {
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+      const auto* signal = canvas.canvas_model().FindSignal(ids[i]);
+      require(signal && signal->simulation_value_visible == (i % 3 == 0) &&
+                  signal->value_state == (i == 0 ? PortValueState::kMatrix
+                                                 : PortValueState::kNoData) &&
+                  signal->value_text == (i == 0 ? "matrix-42" : "no data yet"),
+              "layout must not roll back later simulation values or labels");
+    }
+    require(canvas.canvas_model().FindSignal(ids.front())->is_diagonal_manual ==
+                diagonal,
+            "layout must still replay the cleared diagonal flag");
+  };
+  QTemporaryDir dir;
+  const QString path = dir.filePath(QStringLiteral("layout.json"));
+  require(dir.isValid() && canvas.SaveProjectFile(path), "save after labels");
+  check(false);
+  require(canvas.Undo() && canvas.is_project_dirty(), "undo saved layout");
+  SettleLayout(canvas);
+  check(true);
+  require(canvas.Redo() && !canvas.is_project_dirty(), "redo to saved layout");
+  SettleLayout(canvas);
+  check(false);
+  require(canvas.SaveProjectFile(path) && canvas.LoadProjectFile(path),
+          "reopen project after layout redo");
+  SettleLayout(canvas);
+  check(false);
+}
+
+void TestLayoutBounds(const BlockTemplate& basic, CanvasWidget::RouteMode mode,
+                      double right_center, bool partial) {
+  // The two connected blocks spread apart. At center 0 only the attached
+  // note would move out of range; otherwise a block would cross +/-1e7.
+  QString status;
+  CanvasWidget canvas;
+  canvas.LoadTopology(0);
+  canvas.SetRouteMode(mode);
+  const auto a = canvas.AddBlockFromTemplate(basic, {right_center - 90, 0});
+  const auto b = canvas.AddBlockFromTemplate(basic, {right_center, 0});
+  const auto wire = canvas.AddWire(a, 200, b, 100);
+  if (partial) canvas.AddBlockFromTemplate(basic, {right_center, 500});
+  SettleLayout(canvas);
+  CanvasAnnotation note;
+  note.id = 500;
+  note.kind = CanvasAnnotationKind::kNote;
+  const double note_right = right_center == 0 ? 9999999 : right_center;
+  note.rect = {note_right - 100, 100, note_right, 120};
+  note.text = "attached";
+  note.connectors.push_back({1, b, 0, {}});
+  canvas.mutable_canvas_model().annotations().push_back(note);
+  canvas.mutable_canvas_model().EnsureSignal(wire).is_diagonal_manual = true;
+  require(canvas.AddBlockFromTemplate(basic, {right_center, 800}) != 0 &&
+              canvas.Undo() && canvas.redo_count() == 1,
+          "create a redo entry before layout");
+  SettleLayout(canvas);
+  canvas.ClearSelection();
+  if (partial) CanvasTestPeer::StepSmokeSelectBlocks(&canvas, {a, b});
+  QTemporaryDir dir;
+  require(dir.isValid(), "layout boundary temp dir");
+  const auto snapshot = [&]() {
+    const QString path = dir.filePath(QStringLiteral("boundary.json"));
+    require(canvas.SaveProjectFile(path), "boundary project must be savable");
+    QFile file(path);
+    require(file.open(QFile::ReadOnly), "read saved layout fixture");
+    return file.readAll();
+  };
+  const auto before = snapshot();
+  const auto route = canvas.router_view().route(wire);
+  const auto count = canvas.undo_count();
+  const auto selected = canvas.selected_blocks();
+  QObject::connect(&canvas, &CanvasWidget::StatusMessageRequested, &canvas,
+                   [&](const QString& message) { status = message; });
+  canvas.ArrangeSystemAutomatically();
+  SettleLayout(canvas);
+  const auto& after = canvas.router_view().route(wire);
+  require(!status.isEmpty() && canvas.undo_count() == count &&
+              canvas.redo_count() == 1 && !canvas.is_project_dirty() &&
+              canvas.selected_blocks() == selected &&
+              after.points == route.points && after.status == route.status &&
+              after.user_modified == route.user_modified && snapshot() == before,
+          "rejected layout must leave routes, notes, history and file intact");
+  require(canvas.Redo() && canvas.Undo() && !canvas.is_project_dirty(),
+          "redo and undo must work after layout rejection");
+  SettleLayout(canvas);
+  if (right_center == 0) {
+    canvas.mutable_canvas_model().annotations().at(0).rect = {-100, 100, 0, 120};
+    canvas.ClearSelection();
+    if (partial) CanvasTestPeer::StepSmokeSelectBlocks(&canvas, {a, b});
+    canvas.ArrangeSystemAutomatically();
+    SettleLayout(canvas);
+    require(canvas.undo_count() == count + 1 && canvas.is_project_dirty(),
+            "a valid layout must succeed after rejection");
+    canvas.mutable_canvas_model().annotations().at(0).text = "new note";
+    require(canvas.Undo(), "undo layout after retry");
+    const auto& restored = canvas.canvas_model().annotations().at(0);
+    require(restored.rect.r == 0 && restored.text == "new note",
+            "undo must restore only annotation geometry");
+  }
+}
+
+}  // namespace
+
 void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
   MainWindow& win = ctx.win;
   CanvasWidget* canvas = ctx.canvas;
   const BlockTemplate& basic = ctx.basic;
   const QString& capture_dir = ctx.capture_dir;
+
+  for (auto mode : {CanvasWidget::RouteMode::kSync,
+                    CanvasWidget::RouteMode::kAsync}) {
+    TestLayoutReplayFields(mode);
+    for (bool partial : {false, true}) {
+      for (double center : {9999965.0, -9999875.0, 0.0}) {
+        TestLayoutBounds(basic, mode, center, partial);
+      }
+    }
+  }
 
     // Auto Arrange regressions:
     // 1) Sync full-graph arrange clears user_modified + is_diagonal_manual,
@@ -320,7 +461,10 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
 
       const localroute::Rect arr_delay_r =
           canvas->router_view().block(fb_delay).rect;
+      canvas->mutable_canvas_model().FindBlock(fb_delay)->name = "new delay";
       require(canvas->Undo(), "Feedback flip Undo must succeed");
+      require(canvas->canvas_model().FindBlock(fb_delay)->name == "new delay",
+              "undoing a flip must not overwrite a later label");
       verify_all_routes_valid(
           "Feedback flip Undo must leave all wires kValid (zero kPending)");
       for (const localroute::Id fbid : {fb_sensor, fb_delay, fb_gain}) {
@@ -336,6 +480,8 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
               "Undo must restore pre-arrange UnitDelay rect");
 
       require(canvas->Redo(), "Feedback flip Redo must succeed");
+      require(canvas->canvas_model().FindBlock(fb_delay)->name == "new delay",
+              "redoing a flip must not overwrite a later label");
       verify_all_routes_valid(
           "Feedback flip Redo must leave all wires kValid (zero kPending)");
       require(canvas->canvas_model().FindBlock(fb_delay)->flipped &&

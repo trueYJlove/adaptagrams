@@ -22,7 +22,7 @@
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
 | `include/localroute/local_route_solver.h` | [第 05 章](05_routing_astar_solver.md) | 几何基元（`Point`/`Rect`/`Pin`/`Block`/`Conn`/`Route`）、`Config` 与求解器接口 `LocalRouteSolver` |
-| `include/localroute/local_orthogonal_router.h` | [第 05 章](05_routing_astar_solver.md) | 同步路由器 `LocalOrthogonalRouter` 公开 API（拓扑管理、局部增量重算、批量整理与多线程冷启动） |
+| `include/localroute/local_orthogonal_router.h` | [第 05 章](05_routing_astar_solver.md) | 同步路由器 `LocalOrthogonalRouter` 公开 API（拓扑管理、排版预检、局部增量重算、批量整理与多线程冷启动） |
 | `src/geometry_utils.h` | [第 05 章](05_routing_astar_solver.md) | 内部共享几何原语、集中常量、窄缝缓冲（`PinchedBuffer`）与模板化正交路由校验工具 |
 | `src/parallel_for.h` | [第 05 章](05_routing_astar_solver.md) | L0 纯 C++17 并发索引循环工具 `ParallelForIndex`，供冷启动与批量并行求解共用 |
 | `src/lazy_hanan_a_star_solver.cc` | [第 05 章](05_routing_astar_solver.md) | 默认求解器：非均匀正交坐标离散化、二维阻塞位图、线拥挤惩罚与三阶段方向感知 A* |
@@ -159,7 +159,7 @@
 | `modules/canvas_widgets/canvas_cache_ops.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 路线渲染缓存 `route_cache_`、引脚连接索引与 `SpatialSceneIndex` 增量同步维护 |
 | `modules/canvas_widgets/canvas_model_ops.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 模型查询、选区状态判定、视口缩略图抓取与 Viewmark 书签有效性维护/跳转 |
 | `modules/canvas_widgets/canvas_edit_commands.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `Undo`/`Redo` 调度、`ApplyEditPayload()` 事务回放、检查器属性更改、已移除页面与撤销栈的托管、`RouteAll()` 与 SVG 视口导出 |
-| `modules/canvas_widgets/canvas_auto_arrange.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 一键自动排版 `ArrangeSystemAutomatically()`、`InferElectricalRole()` 与 `InferPhaseIndex()` 桥接实现 |
+| `modules/canvas_widgets/canvas_auto_arrange.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 一键自动排版 `ArrangeSystemAutomatically()`、候选预检 `CanPublishLayout()` 与视觉差量回放 `ApplyLayoutVisuals()` |
 | `modules/canvas_widgets/canvas_editing.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 模板建块、剪贴板复制/剪切/粘贴、删除、对齐/分布/尺寸匹配与 `Ctrl+G` 创建子系统 |
 | `modules/canvas_widgets/canvas_subtree_copy.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 剪贴板与拖拽复制的子树值快照、分层编号重映射、页面挂接与预览同步 |
 | `modules/canvas_widgets/canvas_dialogs_and_ports.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 子系统边沿端口增删移动、断点列表/调试步进对话框与仿真状态交互 |

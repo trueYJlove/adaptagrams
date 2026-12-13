@@ -10,6 +10,7 @@
 #include <QUndoCommand>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -75,6 +76,20 @@ struct EditPayload {
       before_block_pins;
   std::vector<std::pair<localroute::Id, std::vector<localroute::Pin>>>
       after_block_pins;
+  // Auto-arrange owns geometry, not the complete visual records. Replay
+  // must preserve later edits to labels, simulation values and styles.
+  struct LayoutPoseChange {
+    localroute::Id id;
+    bool before_flipped;
+    bool after_flipped;
+    int before_turns;
+    int after_turns;
+  };
+  std::vector<LayoutPoseChange> layout_poses;
+  std::vector<localroute::Id> layout_cleared_diagonals;
+  std::unordered_map<localroute::Id,
+                     std::pair<localroute::Rect, localroute::Rect>>
+      layout_annotation_rects;
   bool routes_pruned = false;
   std::vector<CanvasAnnotation> before_annotations;
   std::vector<CanvasAnnotation> after_annotations;

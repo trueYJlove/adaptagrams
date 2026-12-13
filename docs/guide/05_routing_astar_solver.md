@@ -129,6 +129,7 @@ flowchart TD
 
 本文件实现了 `LocalOrthogonalRouter` 的全部主干方法：
 - **拓扑维护与脏标记**：`AddBlock`、`RemoveBlock`、`AddConnector`、`RemoveConnector`、`MoveBlocksBatch`、`MoveBlock`、`UpdateBlockPins`（保留有效连线、仅删除失联引脚的连线）、`RestoreRoute`（Undo/Redo 恢复，若端点偏移超 `1e-6` 自动降级为 `kPending` 并标脏）。
+- **排版预检**：`CheckLayoutUpdates(moves, pin_updates)` 只校验模型中仍存在的块，不修改索引或脏集合。非法矩形、空间网格越界或非法引脚会抛出 `std::logic_error` 的派生异常。此接口不判断引脚增删意图；自动排版还要在画布层确认引脚 ID 集合不变。
 - **核心契约“移模块压线，线不动”**：`MoveBlocksBatch` 仅遍历被移动模块的 `adjacent_` 表调用 `Mark(id)` 标脏；`RerouteAffected(moved, settled)` 只重算 `dirty_` 与 `moved` 邻接连线，绝不扫描无关第三方连线（参见 `docs/adr/0003-minimal-perturbation-drag-over-preserve-alignment.md`）。
 - **四级路由调度 `SolveOne()`**：
   1. 前置检测：`a == b` 返回 `kCoincidentPins`；引脚落入第三方模块本体返回 `kBuriedPin`；若 `min_dst_stub > 0` 且 `dp.dirs` 全部正前方被第三方障碍堵死（`dst_front_blocked`），仅尝试直连 `{a, b}`，不通则退回 `kBuriedPin`。

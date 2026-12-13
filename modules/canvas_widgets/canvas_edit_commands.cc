@@ -660,12 +660,6 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
       const auto& routes = is_redo ? cmd.after_routes : cmd.before_routes;
       const auto& pin_updates =
           is_redo ? cmd.after_block_pins : cmd.before_block_pins;
-      const auto& b_visuals =
-          is_redo ? cmd.after_block_visuals : cmd.block_visuals;
-      const auto& anns =
-          is_redo ? cmd.after_annotations : cmd.before_annotations;
-      const auto& sigs =
-          is_redo ? cmd.after_signal_visuals : cmd.signal_visuals;
       std::vector<std::pair<localroute::Id, localroute::Rect>> live_rects;
       live_rects.reserve(rects.size());
       for (const auto& kv : rects) {
@@ -686,12 +680,6 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
       for (const auto& kv : routes) {
         if (view.all_conns().count(kv.first)) {
           live_routes.push_back(kv);
-        }
-      }
-      for (const auto& bv : b_visuals) {
-        if (view.all_blocks().count(bv.first)) {
-          canvas_model_.EnsureBlock(bv.first, bv.second.name) = bv.second;
-          content_preview_cache_.erase(bv.first);
         }
       }
       if (mode_ == RouteMode::kSync && sync_router_) {
@@ -725,10 +713,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
           async_router_->ApplyLayoutBatch(live_rects, live_pins, live_routes);
         }
       }
-      canvas_model_.annotations() = anns;
-      for (const auto& sv : sigs) {
-        canvas_model_.EnsureSignal(sv.first) = sv.second;
-      }
+      ApplyLayoutVisuals(cmd, is_redo);
       SyncAttachedDanglingSignals();
       RebuildRouteCache();
       break;
