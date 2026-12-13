@@ -72,8 +72,10 @@
 
 ## 4. `kAsync` 零拷贝提交与单步原子 Undo/Redo
 
+- **全图和选区预检**：完成选区避障、Area 和附注位置计算后，校验候选模块矩形与网格覆盖、引脚合法性及 ID 集合、注释矩形与候选折线坐标。坐标必须有限且在 `[-1e7, 1e7]` 内。预检失败仅在状态栏提示；不改路由、视觉状态、注释、选区、保存点或撤销/重做栈，不发送后台布局更新。
 - **单锁无 `Clone()` 提交**：`AsyncLocalRouter::ApplyLayeredLayoutAndFallback(moves, pin_updates, layered_routes, fallback_conns)` 直接在主线程 `model_` 完成全量批处理与局部兜底后，同一把锁内执行 `FlushCoalescedEditsLocked()` 并按严格 FIFO 顺序入队 `kUpdateBlockPins -> kMoveBatch -> kSetRoute`，彻底消除 `Clone()` 内存峰值与多线程抢跑。
-- **全要素原子快照（`EditPayload::Kind::kAutoArrange`）**：单步 `Ctrl+Z / Ctrl+Y` 统一覆盖模块矩形、`before_block_pins / after_block_pins`、`block_visuals / after_block_visuals`（含 `flipped` 状态及 `content_preview_cache_` 清理）、收敛路由快照（零 `kPending`）、`is_diagonal_manual`、`Area` 包围框及跟随移动的注释连接器（同时支持 `target_block_id` 与 `target_area_id`）；大文档按 `auto_layout_max_undo_snapshots`（默认 `3`，配置热重载调小时立即裁剪存量）修剪最旧快照的自动路由。任一方向包含手工走线的连线保留前后两份快照，撤销恢复精确手工点列，重做使用排版后的状态；其余路线按复原后的块位和引脚重新计算。
+- **单步回放（`EditPayload::Kind::kAutoArrange`）**：`Ctrl+Z / Ctrl+Y` 恢复模块矩形、引脚和路由。视觉部分只记录有变化的翻转与旋转（`layout_poses`）、被清除的手工斜线标记（`layout_cleared_diagonals`）及 Area 和跟随注释的前后矩形（`layout_annotation_rects`，同时支持 `target_block_id` 与 `target_area_id`）。回放时按 ID 更新并清理受影响的内容预览缓存，不回写整份视觉记录或注释，不覆盖后续写入的仿真值、端口值显示开关和文本。
+- **历史裁剪**：大文档按 `auto_layout_max_undo_snapshots`（默认 `3`，配置热重载调小时立即裁剪存量）修剪最旧快照的自动路由。任一方向包含手工走线的连线保留前后两份快照，撤销恢复精确手工点列，重做使用排版后的状态；其余路线按复原后的块位和引脚重新计算。
 
 ---
 

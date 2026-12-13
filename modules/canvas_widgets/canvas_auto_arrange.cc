@@ -20,6 +20,7 @@
 #include <exception>
 #include <initializer_list>
 #include <limits>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -269,6 +270,49 @@ int InferPhaseIndex(const std::string& raw_name) {
   return ambiguous ? -1 : found;
 }
 
+// Run after partial-layout obstacle resolution and attached-note translation,
+// before any router, visual, undo-stack or cache mutation.
+bool CanPublishLayout(const localroute::LocalOrthogonalRouter& view,
+                      const EditPayload& cmd,
+                      const localroute::LayoutResult& result) {
+  try {
+    view.CheckLayoutUpdates(cmd.after_rects, cmd.after_block_pins);
+  } catch (const std::logic_error&) {
+    return false;
+  }
+  // UpdateBlockPins can remove connectors. Layout may move pins, but must
+  // never change their identity (including pins connected outside a selection).
+  for (const auto& [id, pins] : cmd.after_block_pins) {
+    const auto& old = view.block(id).pins;
+    if (old.size() != pins.size()) return false;
+    if (std::equal(old.begin(), old.end(), pins.begin(),
+                   [](const auto& a, const auto& b) { return a.id == b.id; })) {
+      continue;
+    }
+    std::unordered_set<localroute::Id> ids;
+    for (const auto& pin : pins) ids.insert(pin.id);
+    for (const auto& pin : old) {
+      if (!ids.count(pin.id)) return false;
+    }
+  }
+  // Project loading clamps these coordinates. Reject instead of silently
+  // changing the layout after a save/reopen cycle.
+  const auto in_range = [](double value) { return std::abs(value) <= 1e7; };
+  for (const auto& entry : cmd.layout_annotation_rects) {
+    const auto& r = entry.second.second;
+    if (!(r.l <= r.r && r.t <= r.b && in_range(r.l) && in_range(r.r) &&
+          in_range(r.t) && in_range(r.b))) {
+      return false;
+    }
+  }
+  for (const auto& route : result.layered_routes) {
+    for (const auto& pt : route.second) {
+      if (!in_range(pt.x) || !in_range(pt.y)) return false;
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 std::vector<localroute::Id> CanvasWidget::AutoRouteSelection() {
@@ -320,6 +364,31 @@ std::vector<localroute::Id> CanvasWidget::AutoRouteSelection() {
   update();
   emit StatusChanged();
   return changed;
+}
+
+void CanvasWidget::ApplyLayoutVisuals(const EditPayload& cmd, bool is_redo) {
+  for (const auto& pose : cmd.layout_poses) {
+    if (auto* vis = canvas_model_.FindBlock(pose.id)) {
+      if (pose.before_flipped != pose.after_flipped) {
+        vis->flipped = is_redo ? pose.after_flipped : pose.before_flipped;
+      }
+      if (pose.before_turns != pose.after_turns) {
+        vis->quarter_turns = is_redo ? pose.after_turns : pose.before_turns;
+      }
+      content_preview_cache_.erase(pose.id);
+    }
+  }
+  for (auto& ann : canvas_model_.annotations()) {
+    const auto it = cmd.layout_annotation_rects.find(ann.id);
+    if (it != cmd.layout_annotation_rects.end()) {
+      ann.rect = is_redo ? it->second.second : it->second.first;
+    }
+  }
+  for (localroute::Id id : cmd.layout_cleared_diagonals) {
+    if (auto* signal = canvas_model_.FindSignal(id)) {
+      signal->is_diagonal_manual = !is_redo;
+    }
+  }
 }
 
 void CanvasWidget::ArrangeSystemAutomatically() {
@@ -821,17 +890,14 @@ void CanvasWidget::ArrangeSystemAutomatically() {
     }
     std::sort(pose_ids.begin(), pose_ids.end());
     for (localroute::Id bid : pose_ids) {
-      if (CanvasBlockState* vis = canvas_model_.FindBlock(bid)) {
+      if (const auto* vis = canvas_model_.FindBlock(bid)) {
         const VisualPoseDelta& pd = pose_deltas.at(bid);
-        cmd.block_visuals.emplace_back(bid, *vis);
-        if (pd.has_flip) {
-          vis->flipped = pd.flipped;
+        const bool flipped = pd.has_flip ? pd.flipped : vis->flipped;
+        const int turns = pd.has_qt ? pd.quarter_turns : vis->quarter_turns;
+        if (flipped != vis->flipped || turns != vis->quarter_turns) {
+          cmd.layout_poses.push_back(
+              {bid, vis->flipped, flipped, vis->quarter_turns, turns});
         }
-        if (pd.has_qt) {
-          vis->quarter_turns = pd.quarter_turns;
-        }
-        cmd.after_block_visuals.emplace_back(bid, *vis);
-        content_preview_cache_.erase(bid);
       }
     }
   }
@@ -843,8 +909,12 @@ void CanvasWidget::ArrangeSystemAutomatically() {
     }
   }
 
-  cmd.before_annotations = canvas_model_.annotations();
-  cmd.after_annotations = cmd.before_annotations;
+  auto record_rect = [&cmd](const CanvasAnnotation& ann, localroute::Rect r) {
+    const auto& old = ann.rect;
+    if (old.l != r.l || old.t != r.t || old.r != r.r || old.b != r.b) {
+      cmd.layout_annotation_rects.emplace(ann.id, std::make_pair(old, r));
+    }
+  };
   std::unordered_map<localroute::Id, localroute::Rect> area_rect_map;
   for (const auto& akv : layout_res.area_rects) {
     if (managed_area_ids.count(akv.first)) {
@@ -852,48 +922,42 @@ void CanvasWidget::ArrangeSystemAutomatically() {
     }
   }
   std::unordered_map<localroute::Id, std::pair<double, double>> area_deltas;
-  for (CanvasAnnotation& ann : cmd.after_annotations) {
-    if (ann.kind == CanvasAnnotationKind::kArea) {
-      const auto ait = area_rect_map.find(ann.id);
-      if (ait != area_rect_map.end()) {
-        const double old_cx = (ann.rect.l + ann.rect.r) * 0.5;
-        const double old_cy = (ann.rect.t + ann.rect.b) * 0.5;
-        const double new_cx = (ait->second.l + ait->second.r) * 0.5;
-        const double new_cy = (ait->second.t + ait->second.b) * 0.5;
-        area_deltas.emplace(ann.id,
-                            std::make_pair(new_cx - old_cx, new_cy - old_cy));
-        ann.rect = ait->second;
+  for (const auto& ann : canvas_model_.annotations()) {
+    if (ann.kind != CanvasAnnotationKind::kArea) continue;
+    const auto ait = area_rect_map.find(ann.id);
+    if (ait == area_rect_map.end()) continue;
+    const double old_cx = (ann.rect.l + ann.rect.r) * 0.5;
+    const double old_cy = (ann.rect.t + ann.rect.b) * 0.5;
+    const double new_cx = (ait->second.l + ait->second.r) * 0.5;
+    const double new_cy = (ait->second.t + ait->second.b) * 0.5;
+    area_deltas.emplace(ann.id,
+                        std::make_pair(new_cx - old_cx, new_cy - old_cy));
+    record_rect(ann, ait->second);
+  }
+  for (const auto& ann : canvas_model_.annotations()) {
+    if (ann.kind == CanvasAnnotationKind::kArea) continue;
+    auto follow = [&](localroute::Id id, const auto& deltas) {
+      if (!id) return false;
+      const auto it = deltas.find(id);
+      if (it == deltas.end()) return false;
+      const auto& [dx, dy] = it->second;
+      const auto& r = ann.rect;
+      record_rect(ann, {r.l + dx, r.t + dy, r.r + dx, r.b + dy});
+      return true;
+    };
+    for (const auto& ac : ann.connectors) {
+      if (follow(ac.target_block_id, block_deltas) ||
+          follow(ac.target_area_id, area_deltas)) {
+        break;
       }
     }
   }
-  for (CanvasAnnotation& ann : cmd.after_annotations) {
-    if (ann.kind == CanvasAnnotationKind::kArea) {
-      continue;
-    }
-    for (const canvas::core::AnnotationConnector& ac : ann.connectors) {
-      if (ac.target_block_id != 0) {
-        const auto dit = block_deltas.find(ac.target_block_id);
-        if (dit != block_deltas.end()) {
-          ann.rect.l += dit->second.first;
-          ann.rect.r += dit->second.first;
-          ann.rect.t += dit->second.second;
-          ann.rect.b += dit->second.second;
-          break;
-        }
-      }
-      if (ac.target_area_id != 0) {
-        const auto adit = area_deltas.find(ac.target_area_id);
-        if (adit != area_deltas.end()) {
-          ann.rect.l += adit->second.first;
-          ann.rect.r += adit->second.first;
-          ann.rect.t += adit->second.second;
-          ann.rect.b += adit->second.second;
-          break;
-        }
-      }
-    }
+
+  if (!CanPublishLayout(view, cmd, layout_res)) {
+    emit StatusMessageRequested(
+        QStringLiteral("自动排版结果超出画布范围或无效，已保留原布局"));
+    return;
   }
-  canvas_model_.annotations() = cmd.after_annotations;
 
   std::unordered_set<localroute::Id> all_fallback_set(
       layout_res.fallback_route_conns.begin(),
@@ -912,18 +976,17 @@ void CanvasWidget::ArrangeSystemAutomatically() {
                                            all_fallback_set.end());
   std::sort(all_fallback.begin(), all_fallback.end());
 
-  if (mode_ == RouteMode::kSync && sync_router_) {
-    std::unordered_map<localroute::Id, localroute::Route> pre_routes;
-    if (!partial_mode || view.all_conns().size() <= 4000) {
-      pre_routes = sync_router_->all_routes();
-    } else {
-      for (localroute::Id cid : affected_conns) {
-        if (const auto rit = sync_router_->all_routes().find(cid);
-            rit != sync_router_->all_routes().end()) {
-          pre_routes.emplace(cid, rit->second);
-        }
-      }
+  std::unordered_map<localroute::Id, localroute::Route> pre_routes;
+  if (!partial_mode || view.all_conns().size() <= 4000) {
+    pre_routes = view.all_routes();
+  } else {
+    for (localroute::Id cid : affected_conns) {
+      const auto it = view.all_routes().find(cid);
+      if (it != view.all_routes().end()) pre_routes.emplace(cid, it->second);
     }
+  }
+  std::vector<localroute::Id> routed_ids;
+  if (mode_ == RouteMode::kSync && sync_router_) {
     for (const auto& pk : cmd.after_block_pins) {
       const auto arit = after_rect_map.find(pk.first);
       const localroute::Rect target_r =
@@ -949,59 +1012,29 @@ void CanvasWidget::ArrangeSystemAutomatically() {
       union_ids.insert(all_fallback.begin(), all_fallback.end());
       union_ids.insert(fb_changed.begin(), fb_changed.end());
     }
-    std::vector<localroute::Id> routed_ids(union_ids.begin(), union_ids.end());
+    routed_ids.assign(union_ids.begin(), union_ids.end());
     std::sort(routed_ids.begin(), routed_ids.end());
-
-    const auto& post_routes = sync_router_->all_routes();
-    for (localroute::Id cid : routed_ids) {
-      if (const auto pit = pre_routes.find(cid); pit != pre_routes.end()) {
-        cmd.before_routes.emplace_back(cid, pit->second);
-      }
-      if (const auto nit = post_routes.find(cid); nit != post_routes.end()) {
-        cmd.after_routes.emplace_back(cid, nit->second);
-      }
-      if (CanvasSignalState* sv = canvas_model_.FindSignal(cid)) {
-        cmd.signal_visuals.emplace_back(cid, *sv);
-        if (sv->is_diagonal_manual) {
-          sv->is_diagonal_manual = false;
-        }
-        cmd.after_signal_visuals.emplace_back(cid, *sv);
-      }
-    }
   } else if (mode_ == RouteMode::kAsync && async_router_) {
-    std::unordered_map<localroute::Id, localroute::Route> pre_routes;
-    if (!partial_mode || view.all_conns().size() <= 4000) {
-      pre_routes = async_router_->view().all_routes();
-    } else {
-      for (localroute::Id cid : affected_conns) {
-        if (const auto rit = async_router_->view().all_routes().find(cid);
-            rit != async_router_->view().all_routes().end()) {
-          pre_routes.emplace(cid, rit->second);
-        }
-      }
+    routed_ids = async_router_->ApplyLayeredLayoutAndFallback(
+        cmd.after_rects, cmd.after_block_pins, layout_res.layered_routes,
+        all_fallback, layout_res.primary_route_method,
+        &layout_res.route_methods);
+  }
+
+  const auto& post_routes = view.all_routes();
+  for (localroute::Id cid : routed_ids) {
+    if (const auto pit = pre_routes.find(cid); pit != pre_routes.end()) {
+      cmd.before_routes.emplace_back(cid, std::move(pit->second));
     }
-    const std::vector<localroute::Id> routed_ids =
-        async_router_->ApplyLayeredLayoutAndFallback(
-            cmd.after_rects, cmd.after_block_pins, layout_res.layered_routes,
-            all_fallback, layout_res.primary_route_method,
-            &layout_res.route_methods);
-    const auto& post_routes = async_router_->view().all_routes();
-    for (localroute::Id cid : routed_ids) {
-      if (const auto pit = pre_routes.find(cid); pit != pre_routes.end()) {
-        cmd.before_routes.emplace_back(cid, pit->second);
-      }
-      if (const auto nit = post_routes.find(cid); nit != post_routes.end()) {
-        cmd.after_routes.emplace_back(cid, nit->second);
-      }
-      if (CanvasSignalState* sv = canvas_model_.FindSignal(cid)) {
-        cmd.signal_visuals.emplace_back(cid, *sv);
-        if (sv->is_diagonal_manual) {
-          sv->is_diagonal_manual = false;
-        }
-        cmd.after_signal_visuals.emplace_back(cid, *sv);
-      }
+    if (const auto nit = post_routes.find(cid); nit != post_routes.end()) {
+      cmd.after_routes.emplace_back(cid, nit->second);
+    }
+    const auto* signal = canvas_model_.FindSignal(cid);
+    if (signal && signal->is_diagonal_manual) {
+      cmd.layout_cleared_diagonals.push_back(cid);
     }
   }
+  ApplyLayoutVisuals(cmd, /*is_redo=*/true);
 
   route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
   RecordRouteSample(route_time_ms_);

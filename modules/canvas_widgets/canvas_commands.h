@@ -10,6 +10,7 @@
 #include <QUndoCommand>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -34,6 +35,7 @@ struct EditPayload {
     kUpdatePins,
     kModifyRoutes,
     kEditText,
+    kUpdateDiagram,
     kFormatBlocks,
     kEditInspector,
     kHealSignal,
@@ -60,6 +62,17 @@ struct EditPayload {
   CanvasBlockState new_block_visual;
   std::vector<CanvasDanglingSignal> dangling_signals;
   std::vector<CanvasDanglingSignal> removed_dangling_signals;
+  struct DiagramFields {
+    SignalType type = SignalType::kScalar;
+    PhysicalDomain domain = PhysicalDomain::kNone;
+    int width = 1;
+  };
+  struct DiagramChange {
+    localroute::Id id;
+    DiagramFields before;
+    DiagramFields after;
+  };
+  std::vector<DiagramChange> diagram_changes;
   TextTarget text_target = TextTarget::kNone;
   localroute::Id text_object_id = 0;
   std::string old_text;
@@ -75,6 +88,20 @@ struct EditPayload {
       before_block_pins;
   std::vector<std::pair<localroute::Id, std::vector<localroute::Pin>>>
       after_block_pins;
+  // Auto-arrange owns geometry, not the complete visual records. Replay
+  // must preserve later edits to labels, simulation values and styles.
+  struct LayoutPoseChange {
+    localroute::Id id;
+    bool before_flipped;
+    bool after_flipped;
+    int before_turns;
+    int after_turns;
+  };
+  std::vector<LayoutPoseChange> layout_poses;
+  std::vector<localroute::Id> layout_cleared_diagonals;
+  std::unordered_map<localroute::Id,
+                     std::pair<localroute::Rect, localroute::Rect>>
+      layout_annotation_rects;
   bool routes_pruned = false;
   std::vector<CanvasAnnotation> before_annotations;
   std::vector<CanvasAnnotation> after_annotations;

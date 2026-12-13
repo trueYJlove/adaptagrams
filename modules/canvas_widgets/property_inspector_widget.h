@@ -7,6 +7,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QHash>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPointer>
@@ -66,14 +67,17 @@ class PropertyInspectorWidget final : public QWidget {
   void BuildSignalPage(QWidget* page);
   void BuildMultiPage(QWidget* page);
 
-  void CommitBlockEdits();
-  void CommitSignalEdits();
+  void CommitText(QLineEdit* edit);
+  void CommitBlockEdit(QWidget* field);
+  void CommitSignalEdit(QWidget* field);
   void RefreshColorButton(QPushButton* btn, std::uint32_t argb,
                           const QString& empty_label);
   void UpdateParamEvalBadge(const QString& text);
 
   QPointer<CanvasWidget> canvas_;
   bool syncing_ = false;
+  QHash<QLineEdit*, QString> displayed_text_;
+  localroute::Id current_page_id_ = 0;
   localroute::Id current_block_id_ = 0;
   localroute::Id current_conn_id_ = 0;
   std::uint32_t blk_fg_argb_ = 0;
@@ -98,6 +102,7 @@ class PropertyInspectorWidget final : public QWidget {
   QLabel* blk_eval_label_ = nullptr;
   QPushButton* blk_fg_btn_ = nullptr;
   QPushButton* blk_fill_btn_ = nullptr;
+  QPushButton* blk_reset_color_btn_ = nullptr;
   QComboBox* blk_name_place_combo_ = nullptr;
   QComboBox* blk_name_vis_combo_ = nullptr;
   QCheckBox* blk_comment_out_check_ = nullptr;

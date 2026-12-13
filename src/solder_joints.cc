@@ -3,9 +3,11 @@
 // See docs/guide/05_routing_astar_solver.md
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -58,6 +60,241 @@ void AppendNonTerminals(const std::unordered_set<Point, PointHash>& candidates,
     if (!NearY(active, p.y)) joints->push_back(p);
   }
 }
+
+using Candidates = std::unordered_set<Point, PointHash>;
+
+// A segment is oriented from lo to hi regardless of route traversal. At either
+// end remember the direction in which the wire leaves the shared interval.
+struct Segment {
+  double lo;
+  double hi;
+  double line;
+  Id wire;
+  unsigned at_lo;
+  unsigned at_hi;
+  bool reversed;
+};
+
+struct Vertex {
+  Point point;
+  Id wire;
+};
+
+// The same axis swap maps a world point back to (along, line).
+Point Position(bool vertical, double along, double line) {
+  return vertical ? Point{line, along} : Point{along, line};
+}
+
+// Bounded direct scans avoid allocating sweep events on ordinary small nets.
+// Cut over on segment count (not wire count); even one long polyline can
+// contain many active intervals.
+constexpr std::size_t kDirectLimit = 32;
+
+bool StrictlyInside(const Segment& s, double q) {
+  return s.lo + kEps < q && q < s.hi - kEps;
+}
+
+// q is the start of a non-degenerate overlap, so it cannot be within eps
+// of s.hi. Outside the strict interior, take the direction at the original
+// second vertex if it is near q, otherwise at the original first vertex.
+unsigned Departure(const Segment& s, double q, unsigned away) {
+  if (StrictlyInside(s, q)) return away;
+  return s.reversed && q - s.lo > kEps ? s.at_hi : s.at_lo;
+}
+
+// Keep one bucket per *exact* line. Overlaid trunks in a bucket can answer
+// "is there another wire?" without walking all of their owners. Duplicate
+// segments of one wire are not a joint, and expire independently.
+using ActiveLines = std::map<double, std::multiset<Id>>;
+
+void Update(ActiveLines& active, double line, Id wire, bool enter) {
+  if (enter) {
+    active[line].insert(wire);
+  } else {
+    const auto it = active.find(line);
+    it->second.erase(it->second.find(wire));
+    if (it->second.empty()) active.erase(it);
+  }
+}
+
+bool HasOther(const std::multiset<Id>& owners, Id wire) {
+  return *owners.begin() != wire || *owners.rbegin() != wire;
+}
+
+// Do not form rounded line +/- eps keys, or quantize distinct lines together.
+template <class Visit>
+void VisitNearby(const ActiveLines& active, double line, Id wire, Visit visit) {
+  auto it = active.lower_bound(line);
+  while (it != active.begin() && line - std::prev(it)->first <= kEps) --it;
+  for (; it != active.end() && it->first - line <= kEps; ++it) {
+    if (HasOther(it->second, wire)) visit(it->first);
+  }
+}
+
+// Sweep the strict interiors of parallel segments. Query each interior
+// vertex in both orientations (T), and each orthogonal segment just once (+).
+// Terminals are filtered for the whole net by AppendNonTerminals.
+void FindInteriorJoints(const std::vector<Segment>& segments,
+                        const std::vector<Segment>& perpendicular,
+                        const std::vector<Vertex>& vertices, bool vertical,
+                        Candidates& joints) {
+  if (segments.empty()) return;
+  if (segments.size() <= kDirectLimit) {
+    for (const auto& s : segments) {
+      for (const auto& v : vertices) {
+        const auto q = Position(vertical, v.point.x, v.point.y);
+        if (s.wire != v.wire && std::abs(q.y - s.line) <= kEps &&
+            StrictlyInside(s, q.x)) {
+          joints.insert(v.point);
+        }
+      }
+      if (!vertical) {
+        for (const auto& t : perpendicular) {
+          if (s.wire != t.wire && StrictlyInside(s, t.line) &&
+              StrictlyInside(t, s.line)) {
+            joints.insert({t.line, s.line});
+          }
+        }
+      }
+    }
+    return;
+  }
+  // A query at either endpoint of the open interval must miss the segment.
+  enum Kind { kLeave, kVertex, kCross, kEnter };
+  struct Event {
+    double at;
+    double low;
+    double high;
+    Id wire;
+    Kind kind;
+  };
+  std::vector<Event> events;
+  events.reserve(2 * segments.size() + vertices.size() +
+                 (vertical ? 0 : perpendicular.size()));
+  for (const Segment& s : segments) {
+    if (s.lo + kEps >= s.hi - kEps) continue;
+    events.push_back({s.lo + kEps, s.line, s.line, s.wire, kEnter});
+    events.push_back({s.hi - kEps, s.line, s.line, s.wire, kLeave});
+  }
+  for (const auto& v : vertices) {
+    const auto q = Position(vertical, v.point.x, v.point.y);
+    events.push_back({q.x, q.y, q.y, v.wire, kVertex});
+  }
+  if (!vertical) {
+    for (const Segment& s : perpendicular)
+      events.push_back({s.line, s.lo + kEps, s.hi - kEps, s.wire, kCross});
+  }
+  std::sort(events.begin(), events.end(), [](const Event& a, const Event& b) {
+    return a.at != b.at ? a.at < b.at : a.kind < b.kind;
+  });
+  ActiveLines active;
+  for (const auto& e : events) {
+    if (e.kind == kVertex) {
+      VisitNearby(active, e.low, e.wire, [&](double) {
+        joints.insert(Position(vertical, e.at, e.low));
+      });
+    } else if (e.kind == kCross) {
+      for (auto it = active.upper_bound(e.low);
+           it != active.end() && it->first < e.high; ++it) {
+        if (HasOther(it->second, e.wire)) joints.insert({e.at, it->first});
+      }
+    } else {
+      Update(active, e.low, e.wire, e.kind == kEnter);
+    }
+  }
+}
+
+// The start of an overlap is the later start q. Sweep the mirrored segments
+// too, to find the other end of each overlap. At q, every earlier segment t
+// with t.hi - q > eps contributes just one departure direction; equal starts
+// see each other. Group by direction AND line, never by approximate equality.
+void FindDivergences(std::vector<Segment>& segments, bool vertical, bool mirror,
+                     Candidates& joints) {
+  if (segments.size() < 2) return;
+  if (mirror) {
+    for (auto& s : segments) {
+      s = {-s.hi, -s.lo, s.line, s.wire, s.at_hi, s.at_lo, !s.reversed};
+    }
+  }
+  const unsigned away =
+      vertical ? (mirror ? kDown : kUp) : (mirror ? kRight : kLeft);
+  auto record = [&](const Segment& s, double line) {
+    joints.insert(
+        Position(vertical, mirror ? -s.lo : s.lo, (s.line + line) * 0.5));
+  };
+  if (segments.size() <= kDirectLimit) {
+    for (const auto& s : segments) {
+      if (!s.at_lo) continue;
+      for (const auto& t : segments) {
+        if (s.wire == t.wire || s.lo < t.lo || t.hi - s.lo <= kEps ||
+            std::abs(s.line - t.line) > kEps)
+          continue;
+        const unsigned dir = Departure(t, s.lo, away);
+        if (dir && dir != s.at_lo) record(s, t.line);
+      }
+    }
+    return;
+  }
+  std::vector<double> starts;
+  for (const auto& s : segments) {
+    if (s.at_lo != 0) starts.push_back(s.lo);
+  }
+  if (starts.empty()) return;
+  std::sort(starts.begin(), starts.end());
+  starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
+  struct Event {
+    std::size_t step;
+    const Segment* segment;
+    unsigned direction;  // 0 is a query.
+    bool enter;
+  };
+  std::vector<Event> events;
+  events.reserve(4 * segments.size());
+  for (const auto& s : segments) {
+    const auto begin = std::lower_bound(starts.begin(), starts.end(), s.lo);
+    if (s.at_lo)
+      events.push_back({std::size_t(begin - starts.begin()), &s, 0, false});
+    // Use the original strict inequalities. At a tolerance boundary,
+    // (b - q > eps) and (q < b - eps) can disagree after rounding.
+    const auto end = std::partition_point(
+        begin, starts.end(), [&](double q) { return s.hi - q > kEps; });
+    if (begin == end) continue;
+    const auto inner_begin = std::upper_bound(begin, end, s.lo + kEps);
+    const auto inner_end = std::lower_bound(inner_begin, end, s.hi - kEps);
+    const auto near_end = std::partition_point(
+        begin, end, [&](double q) { return q - s.lo <= kEps; });
+    // These are exactly the breakpoints of Departure on [begin,end).
+    // The three comparisons may disagree on their boundary by one ULP.
+    std::array cuts{begin, inner_begin, near_end, inner_end, end};
+    std::sort(cuts.begin() + 1, cuts.end() - 1);
+    for (std::size_t i = 1; i < cuts.size(); ++i) {
+      const auto from = cuts[i - 1];
+      const auto to = cuts[i];
+      if (from >= to) continue;
+      const unsigned dir = Departure(s, *from, away);
+      if (!dir) continue;
+      events.push_back({std::size_t(from - starts.begin()), &s, dir, true});
+      events.push_back({std::size_t(to - starts.begin()), &s, dir, false});
+    }
+  }
+  // Apply both insertions and removals before any query at this step.
+  std::sort(events.begin(), events.end(), [](const Event& a, const Event& b) {
+    return a.step != b.step ? a.step < b.step : a.direction > b.direction;
+  });
+  std::array<ActiveLines, kRight + 1> active;
+  for (const auto& e : events) {
+    const auto& s = *e.segment;
+    if (e.direction) {
+      Update(active[e.direction], s.line, s.wire, e.enter);
+      continue;
+    }
+    for (unsigned dir : {kLeft, kRight, kUp, kDown}) {
+      if (dir == s.at_lo) continue;
+      VisitNearby(active[dir], s.line, s.wire,
+                  [&](double line) { record(s, line); });
+    }
+  }
+}
 }  // namespace
 
 std::vector<Point> LocalOrthogonalRouter::ComputeSolderJoints(
@@ -108,75 +345,9 @@ std::vector<Point> LocalOrthogonalRouter::ComputeSolderJoints(
               return a.key != b.key ? a.key < b.key : a.cid < b.cid;
             });
 
-  struct HorizSeg {
-    double y = 0.0;
-    double x0 = 0.0;
-    double x1 = 0.0;
-    std::size_t idx = 0;
-  };
-  struct VertSeg {
-    double x = 0.0;
-    double y0 = 0.0;
-    double y1 = 0.0;
-    std::size_t idx = 0;
-  };
-  struct WireGeom {
-    const std::vector<Point>* pts = nullptr;
-    std::vector<HorizSeg> h_segs;
-    std::vector<VertSeg> v_segs;
-  };
-
-  auto near_pt = [](Point a, Point b) {
-    return std::abs(a.x - b.x) <= kEps && std::abs(a.y - b.y) <= kEps;
-  };
-  auto is_terminal = [&](const std::vector<Point>& pts, Point p) {
-    return near_pt(p, pts.front()) || near_pt(p, pts.back());
-  };
-
-  auto out_dir_horiz = [&](const WireGeom& wg, const HorizSeg& s, double px,
-                           unsigned away_dir) -> unsigned {
-    if (s.x0 + kEps < px && px < s.x1 - kEps) {
-      return away_dir;
-    }
-    const auto& pts = *wg.pts;
-    const Point p{px, s.y};
-    std::size_t v_idx = s.idx;
-    std::size_t inside_idx = s.idx + 1;
-    if (near_pt(pts[s.idx + 1], p)) {
-      v_idx = s.idx + 1;
-      inside_idx = s.idx;
-    }
-    if (v_idx == 0 || v_idx + 1 == pts.size()) {
-      return 0;
-    }
-    const std::size_t other_idx =
-        (inside_idx == v_idx + 1) ? (v_idx - 1) : (v_idx + 1);
-    return OrthoDir(pts[v_idx], pts[other_idx]);
-  };
-
-  auto out_dir_vert = [&](const WireGeom& wg, const VertSeg& s, double py,
-                          unsigned away_dir) -> unsigned {
-    if (s.y0 + kEps < py && py < s.y1 - kEps) {
-      return away_dir;
-    }
-    const auto& pts = *wg.pts;
-    const Point p{s.x, py};
-    std::size_t v_idx = s.idx;
-    std::size_t inside_idx = s.idx + 1;
-    if (near_pt(pts[s.idx + 1], p)) {
-      v_idx = s.idx + 1;
-      inside_idx = s.idx;
-    }
-    if (v_idx == 0 || v_idx + 1 == pts.size()) {
-      return 0;
-    }
-    const std::size_t other_idx =
-        (inside_idx == v_idx + 1) ? (v_idx - 1) : (v_idx + 1);
-    return OrthoDir(pts[v_idx], pts[other_idx]);
-  };
-
   std::vector<Point> raw_joints;
-  std::vector<WireGeom> wires;
+  std::vector<Segment> horizontal, vertical;
+  std::vector<Vertex> vertices;
   for (std::size_t g_start = 0; g_start < valid_conns.size();) {
     const std::uint64_t group_key = valid_conns[g_start].key;
     std::size_t g_end = g_start + 1;
@@ -188,147 +359,44 @@ std::vector<Point> LocalOrthogonalRouter::ComputeSolderJoints(
       continue;
     }
 
-    wires.clear();
-    wires.reserve(g_end - g_start);
-    for (std::size_t k = g_start; k < g_end; ++k) {
-      WireGeom wg;
-      wg.pts = valid_conns[k].pts;
-      const auto& pts = *wg.pts;
-      for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
-        const Point& p0 = pts[i];
-        const Point& p1 = pts[i + 1];
-        if (std::abs(p0.y - p1.y) <= kEps && std::abs(p0.x - p1.x) > kEps) {
-          wg.h_segs.push_back({0.5 * (p0.y + p1.y), std::min(p0.x, p1.x),
-                               std::max(p0.x, p1.x), i});
-        } else if (std::abs(p0.x - p1.x) <= kEps &&
-                   std::abs(p0.y - p1.y) > kEps) {
-          wg.v_segs.push_back({0.5 * (p0.x + p1.x), std::min(p0.y, p1.y),
-                               std::max(p0.y, p1.y), i});
-        }
-      }
-      wires.push_back(std::move(wg));
-    }
-
+    horizontal.clear();
+    vertical.clear();
+    vertices.clear();
     std::vector<Point> group_terminals;
-    group_terminals.reserve(wires.size() * 2);
-    for (const WireGeom& wg : wires) {
-      if (wg.pts && wg.pts->size() >= 2) {
-        group_terminals.push_back(wg.pts->front());
-        group_terminals.push_back(wg.pts->back());
+    group_terminals.reserve(2 * (g_end - g_start));
+    for (std::size_t k = g_start; k < g_end; ++k) {
+      const auto& pts = *valid_conns[k].pts;
+      const Id wire = valid_conns[k].cid;
+      group_terminals.push_back(pts.front());
+      group_terminals.push_back(pts.back());
+      for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+        const auto a = pts[i];
+        const auto b = pts[i + 1];
+        if (i) vertices.push_back({a, wire});
+        const bool dx = std::abs(a.x - b.x) > kEps;
+        const bool dy = std::abs(a.y - b.y) > kEps;
+        if (dx == dy) continue;
+        auto add = [&](std::vector<Segment>& segments, double start, double end,
+                       double line) {
+          unsigned first = i ? OrthoDir(a, pts[i - 1]) : 0;
+          unsigned last = i + 2 < pts.size() ? OrthoDir(b, pts[i + 2]) : 0;
+          if (start > end) std::swap(first, last);
+          segments.push_back({std::min(start, end), std::max(start, end), line,
+                              wire, first, last, start > end});
+        };
+        if (dx)
+          add(horizontal, a.x, b.x, 0.5 * (a.y + b.y));
+        else
+          add(vertical, a.y, b.y, 0.5 * (a.x + b.x));
       }
     }
 
-    // Collapse *exact* repetitions before terminal lookup. Approximate
-    // equality is not transitive, so defer epsilon dedup to sorted output.
-    std::unordered_set<Point, PointHash> candidates;
-    auto push_joint = [&](Point p) { candidates.insert(p); };
-
-    for (std::size_t i = 0; i < wires.size(); ++i) {
-      for (std::size_t j = i + 1; j < wires.size(); ++j) {
-        const WireGeom& wi = wires[i];
-        const WireGeom& wj = wires[j];
-
-        // 1. T-junctions: interior vertex of one wire strictly inside a
-        //    segment of the other wire.
-        auto check_vertices = [&](const WireGeom& src_w,
-                                  const WireGeom& seg_w) {
-          const auto& pts = *src_w.pts;
-          for (std::size_t k = 1; k + 1 < pts.size(); ++k) {
-            const Point p = pts[k];
-            if (is_terminal(*seg_w.pts, p)) {
-              continue;
-            }
-            bool hit = false;
-            for (const auto& h : seg_w.h_segs) {
-              if (std::abs(p.y - h.y) <= kEps && h.x0 + kEps < p.x &&
-                  p.x < h.x1 - kEps) {
-                hit = true;
-                break;
-              }
-            }
-            if (!hit) {
-              for (const auto& v : seg_w.v_segs) {
-                if (std::abs(p.x - v.x) <= kEps && v.y0 + kEps < p.y &&
-                    p.y < v.y1 - kEps) {
-                  hit = true;
-                  break;
-                }
-              }
-            }
-            if (hit) {
-              push_joint(p);
-            }
-          }
-        };
-        check_vertices(wi, wj);
-        check_vertices(wj, wi);
-
-        // 2. Shared collinear segment divergence endpoints.
-        for (const auto& h1 : wi.h_segs) {
-          for (const auto& h2 : wj.h_segs) {
-            if (std::abs(h1.y - h2.y) > kEps) {
-              continue;
-            }
-            const double ox0 = std::max(h1.x0, h2.x0);
-            const double ox1 = std::min(h1.x1, h2.x1);
-            if (ox1 - ox0 <= kEps) {
-              continue;
-            }
-            const double my = 0.5 * (h1.y + h2.y);
-            const unsigned d1_l = out_dir_horiz(wi, h1, ox0, kLeft);
-            const unsigned d2_l = out_dir_horiz(wj, h2, ox0, kLeft);
-            if (d1_l && d2_l && d1_l != d2_l) {
-              push_joint({ox0, my});
-            }
-            const unsigned d1_r = out_dir_horiz(wi, h1, ox1, kRight);
-            const unsigned d2_r = out_dir_horiz(wj, h2, ox1, kRight);
-            if (d1_r && d2_r && d1_r != d2_r) {
-              push_joint({ox1, my});
-            }
-          }
-        }
-        for (const auto& v1 : wi.v_segs) {
-          for (const auto& v2 : wj.v_segs) {
-            if (std::abs(v1.x - v2.x) > kEps) {
-              continue;
-            }
-            const double oy0 = std::max(v1.y0, v2.y0);
-            const double oy1 = std::min(v1.y1, v2.y1);
-            if (oy1 - oy0 <= kEps) {
-              continue;
-            }
-            const double mx = 0.5 * (v1.x + v2.x);
-            const unsigned d1_u = out_dir_vert(wi, v1, oy0, kUp);
-            const unsigned d2_u = out_dir_vert(wj, v2, oy0, kUp);
-            if (d1_u && d2_u && d1_u != d2_u) {
-              push_joint({mx, oy0});
-            }
-            const unsigned d1_d = out_dir_vert(wi, v1, oy1, kDown);
-            const unsigned d2_d = out_dir_vert(wj, v2, oy1, kDown);
-            if (d1_d && d2_d && d1_d != d2_d) {
-              push_joint({mx, oy1});
-            }
-          }
-        }
-
-        // 3. Same-net orthogonal interior crossings.
-        auto check_crossings = [&](const WireGeom& hw, const WireGeom& vw) {
-          for (const auto& h : hw.h_segs) {
-            for (const auto& v : vw.v_segs) {
-              if (h.x0 + kEps < v.x && v.x < h.x1 - kEps && v.y0 + kEps < h.y &&
-                  h.y < v.y1 - kEps) {
-                const Point cross{v.x, h.y};
-                if (!is_terminal(*hw.pts, cross) &&
-                    !is_terminal(*vw.pts, cross)) {
-                  push_joint(cross);
-                }
-              }
-            }
-          }
-        };
-        check_crossings(wi, wj);
-        check_crossings(wj, wi);
-      }
+    Candidates candidates;
+    FindInteriorJoints(horizontal, vertical, vertices, false, candidates);
+    FindInteriorJoints(vertical, horizontal, vertices, true, candidates);
+    for (bool mirror : {false, true}) {
+      FindDivergences(horizontal, false, mirror, candidates);
+      FindDivergences(vertical, true, mirror, candidates);
     }
     AppendNonTerminals(candidates, &group_terminals, &raw_joints);
     g_start = g_end;

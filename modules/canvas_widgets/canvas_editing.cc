@@ -15,8 +15,10 @@
 #include <QtGlobal>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <exception>
 #include <limits>
+#include <stdexcept>
 #include <utility>
 
 #include "canvas_geometry.h"
@@ -283,6 +285,7 @@ void CanvasWidget::PasteSelection() {
     visual_by_id.emplace(entry.first, entry.second);
   }
   ClearAllSelectionSets();
+  canvas::core::CopyNameBatch names(canvas_model_);
   for (const localroute::Block& source : clipboard_command_.blocks) {
     localroute::Block copy = source;
     copy.id = block_ids.at(source.id);
@@ -291,7 +294,7 @@ void CanvasWidget::PasteSelection() {
     CanvasBlockState visual;
     const auto original = visual_by_id.find(source.id);
     if (original != visual_by_id.end()) visual = original->second;
-    visual.name = canvas_model_.UniqueCopyName(visual.name);
+    visual.name = names.Allocate(visual.name);
     visual.z_order = canvas_model_.NextZOrder();
     canvas_model_.EnsureBlock(copy.id, visual.name) = visual;
     command.blocks.push_back(copy);
@@ -785,30 +788,17 @@ void CanvasWidget::CreateSubsystemFromSelection() {
     inner_dangling.back().healing_prompt = false;
   }
 
-  // Group into a Subsystem block + saved child page inside undo macro.
-  highlighted_conns_.clear();
-  selected_dangling_ids_.clear();
-  selected_area_id_ = 0;
-  selected_area_ids_.clear();
-  selected_annotations_.clear();
-
-  undo_stack_->beginMacro(QStringLiteral("Create Subsystem"));
-  DeleteSelectionInternal(/*generate_dangling_and_healing=*/false,
-                          /*prune_busbar_pins=*/false);
-  if (!inner_annotation_ids.empty()) {
-    EditPayload ann_cmd;
-    ann_cmd.kind = EditPayload::Kind::kModifyAnnotations;
-    ann_cmd.before_annotations = canvas_model_.annotations();
-    auto& parent_anns = canvas_model_.annotations();
-    parent_anns.erase(
-        std::remove_if(parent_anns.begin(), parent_anns.end(),
-                       [&](const CanvasAnnotation& a) {
-                         return inner_annotation_ids.count(a.id) != 0;
-                       }),
-        parent_anns.end());
-    ann_cmd.after_annotations = parent_anns;
-    PushEditPayload(std::move(ann_cmd),
-                    QStringLiteral("Move Annotations to Subsystem"));
+  // Reserve IDs for the wrapper, its external wires and one child
+  // block/wire per crossing. Keep both high sentinels free for recovery.
+  const std::uint64_t crossings = ext_in.size() + ext_out.size();
+  constexpr std::uint64_t limit =
+      std::numeric_limits<localroute::Id>::max() - 1;
+  if (!next_block_id_ || !next_conn_id_ ||
+      crossings > std::numeric_limits<int>::max() / 2 ||
+      next_block_id_ + crossings + 1 > limit ||
+      next_conn_id_ + 2 * crossings > limit) {
+    emit StatusMessageRequested(tr("Not enough project IDs for a subsystem."));
+    return;
   }
   BlockTemplate sub;
   sub.name = QStringLiteral("Subsystem");
@@ -819,26 +809,47 @@ void CanvasWidget::CreateSubsystemFromSelection() {
       std::max(72.0, std::max(ext_in.size(), ext_out.size()) * 24.0 + 24.0);
   sub.left_pins = static_cast<int>(std::max<std::size_t>(1, ext_in.size()));
   sub.right_pins = static_cast<int>(std::max<std::size_t>(1, ext_out.size()));
-  const localroute::Id sub_id = AddBlockFromTemplate(sub, center);
-
-  for (std::size_t i = 0; i < ext_in.size(); ++i) {
-    const auto sit = ext_signals.find(ext_in[i].id);
-    const CanvasSignalState* sig_ptr =
-        sit != ext_signals.end() ? &sit->second : nullptr;
-    (void)AddWire(ext_in[i].src, ext_in[i].sp, sub_id,
-                  static_cast<localroute::Id>(100 + i), sig_ptr);
+  ClampBlockDimensions(&sub.width, &sub.height,
+                       interaction_config_.minimum_block_size_px);
+  // Use the same pin factory as AddBlockFromTemplate: the 101st input
+  // must not alias the first output. Validate generated blocks with the
+  // router itself (including duplicate IDs, world and spatial-grid bounds).
+  const auto stage_block = [&](localroute::LocalOrthogonalRouter& router,
+                               localroute::Block block) {
+    try {
+      router.AddBlock(std::move(block));
+      return true;
+    } catch (const std::logic_error&) {
+      emit StatusMessageRequested(
+          tr("Subsystem ports or geometry exceed canvas limits."));
+      return false;
+    }
+  };
+  std::vector<localroute::Id> inputs, outputs;
+  {
+    localroute::LocalOrthogonalRouter check(view.config());
+    const localroute::Rect rect{
+        center.x() - sub.width * 0.5, center.y() - sub.height * 0.5,
+        center.x() + sub.width * 0.5, center.y() + sub.height * 0.5};
+    if (!stage_block(
+            check, {next_block_id_, rect,
+                    BuildPinsForCounts(sub.left_pins, sub.right_pins, 0, 0)})) {
+      return;
+    }
+    for (const auto& pin : check.block(next_block_id_).pins) {
+      const auto side = ClassifyPinSide(pin);
+      if (side == PinSide::kLeft) inputs.push_back(pin.id);
+      if (side == PinSide::kRight) outputs.push_back(pin.id);
+    }
+    if (inputs.size() != static_cast<std::size_t>(sub.left_pins) ||
+        outputs.size() != static_cast<std::size_t>(sub.right_pins)) {
+      emit StatusMessageRequested(tr("Cannot match all subsystem ports."));
+      return;
+    }
   }
-  for (std::size_t i = 0; i < ext_out.size(); ++i) {
-    const auto sit = ext_signals.find(ext_out[i].id);
-    const CanvasSignalState* sig_ptr =
-        sit != ext_signals.end() ? &sit->second : nullptr;
-    (void)AddWire(sub_id, static_cast<localroute::Id>(200 + i), ext_out[i].dst,
-                  ext_out[i].dp, sig_ptr);
-  }
-  SyncRouterEquipotentialNets();
-  PruneOrphanBusbarPins(unselected_busbar_pins, /*push_undo_cmds=*/true);
 
-  // Populate child page snapshot with the grouped inner blocks & wires.
+  // Finish the child before opening the parent undo macro. In particular
+  // a legal selection may put a generated port outside the canvas.
   auto snap = std::make_unique<PageSnapshot>();
   snap->router = std::make_unique<localroute::LocalOrthogonalRouter>(
       ActiveView().config());
@@ -848,8 +859,9 @@ void CanvasWidget::CreateSubsystemFromSelection() {
       QPointF(width() * 0.5 - center.x(), height() * 0.5 - center.y());
   snap->name = "Subsystem";
   snap->parent_subsystem_id = current_page_id_;
-  localroute::Id snap_next_block_id = next_block_id_;
-  localroute::Id snap_next_conn_id = next_conn_id_;
+  localroute::Id snap_next_block_id = next_block_id_ + 1;
+  localroute::Id snap_next_conn_id =
+      next_conn_id_ + static_cast<localroute::Id>(crossings);
   for (const auto& b : inner_blocks) {
     snap->router->AddBlock(b);
     snap_next_block_id = std::max(snap_next_block_id, b.id + 1);
@@ -883,8 +895,9 @@ void CanvasWidget::CreateSubsystemFromSelection() {
                         14.0;
       localroute::Block pblk{port_bid,
                              {px, py, px + 44.0, py + 28.0},
-                             {{200, 1.0, 0.5, localroute::kRight}}};
-      snap->router->AddBlock(pblk);
+                             BuildPinsForCounts(0, 1, 0, 0)};
+      const auto port_pin = pblk.pins.front().id;
+      if (!stage_block(*snap->router, std::move(pblk))) return;
       const auto sit = ext_signals.find(ext_in[i].id);
       const CanvasSignalState* sig =
           sit != ext_signals.end() ? &sit->second : nullptr;
@@ -910,7 +923,7 @@ void CanvasWidget::CreateSubsystemFromSelection() {
         pv.main_parameter = std::to_string(i + 1);
       }
       snap->router->AddConnector(
-          {port_cid, port_bid, 200, ext_in[i].dst, ext_in[i].dp});
+          {port_cid, port_bid, port_pin, ext_in[i].dst, ext_in[i].dp});
       CanvasSignalState& port_sig = snap->model.EnsureSignal(port_cid);
       if (sig != nullptr) {
         port_sig = *sig;
@@ -927,8 +940,9 @@ void CanvasWidget::CreateSubsystemFromSelection() {
                         14.0;
       localroute::Block pblk{port_bid,
                              {px, py, px + 44.0, py + 28.0},
-                             {{100, 0.0, 0.5, localroute::kLeft}}};
-      snap->router->AddBlock(pblk);
+                             BuildPinsForCounts(1, 0, 0, 0)};
+      const auto port_pin = pblk.pins.front().id;
+      if (!stage_block(*snap->router, std::move(pblk))) return;
       const auto sit = ext_signals.find(ext_out[i].id);
       const CanvasSignalState* sig =
           sit != ext_signals.end() ? &sit->second : nullptr;
@@ -954,7 +968,7 @@ void CanvasWidget::CreateSubsystemFromSelection() {
         pv.main_parameter = std::to_string(i + 1);
       }
       snap->router->AddConnector(
-          {port_cid, ext_out[i].src, ext_out[i].sp, port_bid, 100});
+          {port_cid, ext_out[i].src, ext_out[i].sp, port_bid, port_pin});
       CanvasSignalState& port_sig = snap->model.EnsureSignal(port_cid);
       if (sig != nullptr) {
         port_sig = *sig;
@@ -999,6 +1013,50 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   snap->next_conn_id = snap_next_conn_id;
   snap->next_annotation_id = next_annotation_id_;
 
+  // Group into a Subsystem block + saved child page inside undo macro.
+  highlighted_conns_.clear();
+  selected_dangling_ids_.clear();
+  selected_area_id_ = 0;
+  selected_area_ids_.clear();
+  selected_annotations_.clear();
+
+  undo_stack_->beginMacro(QStringLiteral("Create Subsystem"));
+  DeleteSelectionInternal(/*generate_dangling_and_healing=*/false,
+                          /*prune_busbar_pins=*/false);
+  if (!inner_annotation_ids.empty()) {
+    EditPayload ann_cmd;
+    ann_cmd.kind = EditPayload::Kind::kModifyAnnotations;
+    ann_cmd.before_annotations = canvas_model_.annotations();
+    auto& parent_anns = canvas_model_.annotations();
+    parent_anns.erase(
+        std::remove_if(parent_anns.begin(), parent_anns.end(),
+                       [&](const CanvasAnnotation& a) {
+                         return inner_annotation_ids.count(a.id) != 0;
+                       }),
+        parent_anns.end());
+    ann_cmd.after_annotations = parent_anns;
+    PushEditPayload(std::move(ann_cmd),
+                    QStringLiteral("Move Annotations to Subsystem"));
+  }
+  const localroute::Id sub_id = AddBlockFromTemplate(sub, center);
+
+  for (std::size_t i = 0; i < ext_in.size(); ++i) {
+    const auto sit = ext_signals.find(ext_in[i].id);
+    const CanvasSignalState* sig_ptr =
+        sit != ext_signals.end() ? &sit->second : nullptr;
+    (void)AddWire(ext_in[i].src, ext_in[i].sp, sub_id, inputs[i], sig_ptr);
+  }
+  for (std::size_t i = 0; i < ext_out.size(); ++i) {
+    const auto sit = ext_signals.find(ext_out[i].id);
+    const CanvasSignalState* sig_ptr =
+        sit != ext_signals.end() ? &sit->second : nullptr;
+    (void)AddWire(sub_id, outputs[i], ext_out[i].dst, ext_out[i].dp, sig_ptr);
+  }
+  SyncRouterEquipotentialNets();
+  PruneOrphanBusbarPins(unselected_busbar_pins, /*push_undo_cmds=*/true);
+
+  next_block_id_ = snap_next_block_id;
+  next_conn_id_ = snap_next_conn_id;
   saved_pages_[sub_id] = std::move(snap);
   {
     auto& pages = canvas_model_.hierarchy();

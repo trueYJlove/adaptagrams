@@ -1,11 +1,11 @@
-# 第 18 章：全仓 154 个源码文件完整索引
+# 第 18 章：全仓 155 个源码文件完整索引
 
 ## 使用指南
 
-本章收录了仓库中**全部 154 个 C/C++ 头文件与源文件**（涵盖 `include/`、`src/`、`modules/`、`apps/`、`tests/`），按架构层级与对应导读章节分组排列。
+本章收录了仓库中**全部 155 个 C/C++ 头文件与源文件**（涵盖 `include/`、`src/`、`modules/`、`apps/`、`tests/`），按架构层级与对应导读章节分组排列。
 
 - 当你在代码评审、Bug 定位或重构中遇到某个陌生文件时，直接按 `Ctrl+F` 搜索文件名，即可 3 秒看清它的**一句话职责**以及**应该翻开哪一章深入阅读**。
-- 本索引与仓库源码保持 100% 完整覆盖（154 / 154，零遗漏）。
+- 本索引与仓库源码保持 100% 完整覆盖（155 / 155，零遗漏）。
 
 ---
 
@@ -22,13 +22,13 @@
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
 | `include/localroute/local_route_solver.h` | [第 05 章](05_routing_astar_solver.md) | 几何基元（`Point`/`Rect`/`Pin`/`Block`/`Conn`/`Route`）、`Config` 与求解器接口 `LocalRouteSolver` |
-| `include/localroute/local_orthogonal_router.h` | [第 05 章](05_routing_astar_solver.md) | 同步路由器 `LocalOrthogonalRouter` 公开 API（拓扑管理、局部增量重算、批量整理与多线程冷启动） |
+| `include/localroute/local_orthogonal_router.h` | [第 05 章](05_routing_astar_solver.md) | 同步路由器 `LocalOrthogonalRouter` 公开 API（拓扑管理、排版预检、局部增量重算、批量整理与多线程冷启动） |
 | `src/geometry_utils.h` | [第 05 章](05_routing_astar_solver.md) | 内部共享几何原语、集中常量、窄缝缓冲（`PinchedBuffer`）与模板化正交路由校验工具 |
 | `src/parallel_for.h` | [第 05 章](05_routing_astar_solver.md) | L0 纯 C++17 并发索引循环工具 `ParallelForIndex`，供冷启动与批量并行求解共用 |
 | `src/lazy_hanan_a_star_solver.cc` | [第 05 章](05_routing_astar_solver.md) | 默认求解器：非均匀正交坐标离散化、二维阻塞位图、线拥挤惩罚与三阶段方向感知 A* |
 | `src/local_orthogonal_router.cc` | [第 05 章](05_routing_astar_solver.md) | 同步路由器核心实现：四级 `SolveOne` 管线、快路径复用、局部窗口补障、全局复验与外环兜底 |
 | `src/route_segment_editor.cc` | [第 05 章](05_routing_astar_solver.md) | `MoveRouteSegment()` 手动线段拖拽编辑、正交补丁修复与同源共享主干联动 |
-| `src/solder_joints.cc` | [第 05 章](05_routing_astar_solver.md) | `ComputeSolderJoints()` 视口级同源/等势网分叉焊点检测（T 型、共享段端与同网十字） |
+| `src/solder_joints.cc` | [第 05 章](05_routing_astar_solver.md) | `ComputeSolderJoints()` 视口级同源/等势网焊点检测（小组直查、活动轨道扫描与共享段双向分叉判定） |
 | `src/svg_exporter.cc` | [第 05 章](05_routing_astar_solver.md) | `ExportRegionToSvg()` 区域 SVG 调试导出（支持 UTF-8 路径与确定性输出顺序） |
 
 ### 局部通道分轨（对应第 06 章）
@@ -111,7 +111,7 @@
 | `modules/canvas_core/include/canvas/core/symbol_evaluator.h` | [第 11 章](11_canvas_core.md) | 纯 C++17 `ISymbolEvaluator` 表达式求值契约与 `DefaultSymbolEvaluator` 声明 |
 | `modules/canvas_core/include/canvas/core/theme_config.h` | [第 11 章](11_canvas_core.md) | `ThemeTokens` 出厂常量、`ThemeConfig`、`SampleTimePalette`（13 槽双预设）与 `ClampBlockDimensions` |
 | `modules/canvas_core/src/block_registry.cc` | [第 11 章](11_canvas_core.md) | 47 类内建语义块（含控制、激励源、电气与电力 SLD 元件）注册、混合端口真值与排序搜索实现 |
-| `modules/canvas_core/src/canvas_model.cc` | [第 11 章](11_canvas_core.md) | `CanvasModel`、`BuildConnectionNetIds()`（无向等势网并查集）、7 条预览裁决与 `ExpandTeXSymbols()` |
+| `modules/canvas_core/src/canvas_model.cc` | [第 11 章](11_canvas_core.md) | `CanvasModel`、`CopyNameBatch`、`BuildConnectionNetIds()`（无向等势网并查集）、7 条预览裁决与 `ExpandTeXSymbols()` |
 | `modules/canvas_core/src/config_service.cc` | [第 11 章](11_canvas_core.md) | 目录级 `QFileSystemWatcher` + 100 ms 防抖热重载、JSON 安全解析校验与 `QSaveFile` 原子写回 |
 | `modules/canvas_core/src/model_serializer.cc` | [第 11 章](11_canvas_core.md) | Windows 原子 `QSaveFile` 5 次重试存盘、加载期 `5×5` 尺寸钳制、畸形 JSON 防御与失效 Viewmark 标灰 |
 | `modules/canvas_core/src/shortcut_registry.cc` | [第 11 章](11_canvas_core.md) | 19 组默认快捷键注册与编辑态按键隔离解析（`Resolve`）实现 |
@@ -139,7 +139,7 @@
 
 ---
 
-## 四、L3/L4 Qt5 商业工作台与桌面入口（`modules/canvas_widgets/` & `apps/canvas_app/`，60 个文件，对应第 14 章）
+## 四、L3/L4 Qt5 商业工作台与桌面入口（`modules/canvas_widgets/` & `apps/canvas_app/`，61 个文件，对应第 14 章）
 
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
@@ -157,9 +157,10 @@
 | `modules/canvas_widgets/canvas_cursors.cc` | [第 14 章](14_canvas_widgets_and_app.md) | DPR 感知自定义光标位图渲染与 `CursorCache` 缓存实现 |
 | `modules/canvas_widgets/canvas_config_and_modes.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `ConfigService` 绑定、主题/交互热更新、路由/交叉/视觉预览模式切换与跨屏 DPR 同步 |
 | `modules/canvas_widgets/canvas_cache_ops.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 路线渲染缓存 `route_cache_`、引脚连接索引与 `SpatialSceneIndex` 增量同步维护 |
+| `modules/canvas_widgets/canvas_diagram.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 页内信号依赖求值、反馈处理与模型更新命令生成 |
 | `modules/canvas_widgets/canvas_model_ops.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 模型查询、选区状态判定、视口缩略图抓取与 Viewmark 书签有效性维护/跳转 |
 | `modules/canvas_widgets/canvas_edit_commands.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `Undo`/`Redo` 调度、`ApplyEditPayload()` 事务回放、检查器属性更改、已移除页面与撤销栈的托管、`RouteAll()` 与 SVG 视口导出 |
-| `modules/canvas_widgets/canvas_auto_arrange.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 一键自动排版 `ArrangeSystemAutomatically()`、`InferElectricalRole()` 与 `InferPhaseIndex()` 桥接实现 |
+| `modules/canvas_widgets/canvas_auto_arrange.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 一键自动排版 `ArrangeSystemAutomatically()`、候选预检 `CanPublishLayout()` 与视觉差量回放 `ApplyLayoutVisuals()` |
 | `modules/canvas_widgets/canvas_editing.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 模板建块、剪贴板复制/剪切/粘贴、删除、对齐/分布/尺寸匹配与 `Ctrl+G` 创建子系统 |
 | `modules/canvas_widgets/canvas_subtree_copy.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 剪贴板与拖拽复制的子树值快照、分层编号重映射、页面挂接与预览同步 |
 | `modules/canvas_widgets/canvas_dialogs_and_ports.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 子系统边沿端口增删移动、断点列表/调试步进对话框与仿真状态交互 |
@@ -198,7 +199,7 @@
 | `modules/canvas_widgets/model_browser_widget.h` | [第 14 章](14_canvas_widgets_and_app.md) | 独立模型层次浏览器 `ModelBrowserWidget` 与 `HierarchyTreeNode` 声明 |
 | `modules/canvas_widgets/model_browser_widget.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 模型层级树构建、2x HiDPI 矢量图标及当前页/新标签页/独立窗口点击导航实现 |
 | `modules/canvas_widgets/property_inspector_widget.h` | [第 14 章](14_canvas_widgets_and_app.md) | 4 页上下文敏感属性检查器 `PropertyInspectorWidget` 类声明 |
-| `modules/canvas_widgets/property_inspector_widget.cc` | [第 14 章](14_canvas_widgets_and_app.md) | Overview / Block / Signal / Multi-Selection 四套检查器页面构建与画布双向同步实现 |
+| `modules/canvas_widgets/property_inspector_widget.cc` | [第 14 章](14_canvas_widgets_and_app.md) | Overview / Block / Signal / Multi-Selection 四套检查器页面、显示基线与逐字段提交 |
 | `modules/canvas_widgets/main_window.h` | [第 14 章](14_canvas_widgets_and_app.md) | 桌面工作台主窗体 `MainWindow` 声明（多标签页、双侧栏与 `friend struct CanvasTestPeer;`） |
 | `modules/canvas_widgets/main_window.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 主窗体生命周期、预设下拉分发、工具栏/状态栏同步、按标签检查工程保存目标、替换和退出保护 |
 | `modules/canvas_widgets/main_window_menus.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 顶部 `QMenuBar`（File/Edit/View/Simulation/Debug/Help）与左右双侧 Dock 面板装配实现 |
@@ -239,7 +240,7 @@
 
 ## 自查核对
 
-- **覆盖统计**：L0（43）+ L1（17）+ L2 Render（12）+ L3/L4 Widgets & App（60）+ Tests（22）= **154 / 154 个文件**。
+- **覆盖统计**：L0（43）+ L1（17）+ L2 Render（12）+ L3/L4 Widgets & App（61）+ Tests（22）= **155 / 155 个文件**。
 - 新增源码文件时，请同步在对应架构章节与本章索引表中补充条目，保持导读与仓库 1:1 对齐。
 
 ### 配套工程工具（不计入 C/C++ 文件总数）

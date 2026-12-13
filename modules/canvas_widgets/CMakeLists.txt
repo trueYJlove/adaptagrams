@@ -18,6 +18,7 @@ add_library(canvas_widgets STATIC
     canvas_editing.cc
     canvas_subtree_copy.cc
     canvas_model_ops.cc
+    canvas_diagram.cc
     canvas_cache_ops.cc
     canvas_commands.h
     canvas_commands.cc

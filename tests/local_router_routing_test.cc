@@ -856,7 +856,75 @@ void TestSolderJointDetection() {
   CHECK(r.ComputeSolderJoints({2, 4}).empty());
 }
 
+// Same geometry with and without extra, non-intersecting wires. Exercise both
+// direct and indexed searches in both orientations and sweep directions.
+static void CheckSolderContactBoundaries(bool transpose, bool reverse,
+                                         int padding) {
+  LocalOrthogonalRouter router;
+  std::vector<Id> ids;
+  std::unordered_map<Id, std::uint64_t> nets;
+  auto add = [&](std::vector<Point> pts) {
+    if (transpose) {
+      for (auto& p : pts) std::swap(p.x, p.y);
+    }
+    if (reverse) std::reverse(pts.begin(), pts.end());
+    const Id wire = static_cast<Id>(ids.size() + 1);
+    const Id src = 2 * wire;
+    auto terminal = [&](Id id, Point p) {
+      router.AddBlock({id, {p.x, p.y, p.x + 1, p.y + 1}, {{1, 0, 0, kLeft}}});
+    };
+    terminal(src, pts.front());
+    terminal(src + 1, pts.back());
+    router.AddConnector({wire, src, 1, src + 1, 1});
+    Route route;
+    route.status = Status::kValid;
+    route.points = std::move(pts);
+    router.RestoreRoute(wire, std::move(route));
+    ids.push_back(wire);
+    nets[wire] = 42;
+  };
+
+  // Near-collinear starts leave in opposite directions. The joint is the
+  // midpoint, not either endpoint. The two crossings at x=9 collapse to y=0.
+  add({{0, -10}, {0, 0}, {20, 0}});
+  add({{0, 10}, {0, 0.0006}, {20, 0.0006}});
+  add({{9, -5}, {9, 5}});
+  // An interior vertex strictly on another trunk; a self-crossing alone
+  // cannot create a solder joint.
+  add({{5, -5}, {5, 0}, {5, 5}});
+  add({{30, 0}, {50, 0}, {50, 5}, {40, 5}, {40, -4}});
+  // Strict interior: a crossing exactly at the epsilon cutoff is excluded.
+  add({{60, 8}, {100, 8}});
+  add({{60.001, 3}, {60.001, 13}});
+  add({{60.00101, 3}, {60.00101, 13}});
+  // 1 - 0.999 rounds above epsilon, even though 0.999 == 1 - epsilon.
+  // The overlap and both endpoints survive; a rounded cutoff loses them.
+  add({{0, -42}, {0, -40}, {1, -40}, {1, -42}});
+  add({{0.999, -38}, {0.999, -40}, {2, -40}, {2, -38}});
+  for (int i = 0; i < padding; ++i) {
+    const double x = 200.0 + 4 * i;
+    add({{x, 20}, {x + 1, 20}, {x + 1, 21}});
+  }
+  std::vector<Point> expected = {{0, 0.0003}, {0.999, -40}, {1, -40},
+                                 {5, 0},      {9, 0},       {60.00101, 8}};
+  if (transpose) {
+    for (auto& p : expected) std::swap(p.x, p.y);
+    std::sort(expected.begin(), expected.end(), [](Point a, Point b) {
+      return a.x != b.x ? a.x < b.x : a.y < b.y;
+    });
+  }
+  std::reverse(ids.begin(), ids.end());
+  ids.push_back(2);
+  CHECK(router.ComputeSolderJoints(ids, &nets) == expected);
+  CHECK(router.ComputeSolderJoints(ids).empty());
+}
+
 void TestHighFanoutJointsAndTerminalTolerance() {
+  for (bool transpose : {false, true})
+    for (bool reverse : {false, true})
+      for (int padding : {0, 40})
+        CheckSolderContactBoundaries(transpose, reverse, padding);
+
   LocalOrthogonalRouter r;
   r.AddBlock({0, {-40, -20, 0, 20}, {{1, 1, 0.5, kRight}}});
   std::vector<Id> ids;

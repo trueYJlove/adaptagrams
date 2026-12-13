@@ -29,6 +29,11 @@ class LocalOrthogonalRouter {
   void RemoveBlock(Id id);
   void AddConnector(Conn conn);
   void RemoveConnector(Id id);
+  // Read-only preflight of rectangles, grid coverage and pins. Throws on
+  // invalid geometry; like layout replay, skips blocks no longer present.
+  void CheckLayoutUpdates(
+      const std::vector<std::pair<Id, Rect>>& moves,
+      const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates) const;
   void MoveBlocksBatch(const std::vector<std::pair<Id, Rect>>& moves);
   void MoveBlock(Id id, double dx, double dy);
   std::vector<Id> RerouteAffected(const std::vector<Id>& moved,
@@ -94,9 +99,6 @@ class LocalOrthogonalRouter {
   Route SolveOne(
       const Conn& conn, bool settled, bool force_auto_route = false,
       const std::vector<OccupiedSegment>* hard_avoid = nullptr) const;
-  void CheckLayoutUpdates(
-      const std::vector<std::pair<Id, Rect>>& moves,
-      const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates) const;
   void Mark(Id id);
   void Publish(Id id, Route route, bool keep_tight = false);
   bool ValidateAndSimplifyRoute(const Conn& conn, std::vector<Point>* points,

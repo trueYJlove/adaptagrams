@@ -361,6 +361,34 @@ int main(int argc, char* argv[]) {
               "Signal PhysicalDomain must persist");
     }
 
+    // 7) One copy transaction reserves names in source order. Gaps, free
+    // bases and names that are entirely digits have distinct semantics.
+    {
+      canvas::core::CanvasModel model;
+      model.EnsureBlock(1, "Gain1");
+      model.EnsureBlock(2, "Gain3");
+      model.EnsureBlock(3, "Gain04");
+      model.EnsureBlock(4, "3");
+      model.EnsureBlock(5, "31");
+      canvas::core::CopyNameBatch names(model);
+      Require(names.Allocate("Gain3") == "Gain2" &&
+                  names.Allocate("Gain4") == "Gain4" &&
+                  names.Allocate("Gain04") == "Gain5" &&
+                  names.Allocate("Gain") == "Gain" &&
+                  names.Allocate("Gain") == "Gain6",
+              "Copy names must prefer the exact name then the lowest free gap");
+      Require(names.Allocate("3") == "32" && names.Allocate("32") == "321" &&
+                  names.Allocate("") == "" && names.Allocate("") == "1",
+              "Pure digits remain their own stem; empty base starts at one");
+      names.Include("Gain7");
+      Require(names.Allocate("Gain3") == "Gain8",
+              "A fallback assigned outside the allocator stays reserved");
+      model.RemoveBlock(1);
+      canvas::core::CopyNameBatch next(model);
+      Require(next.Allocate("Gain3") == "Gain1",
+              "A new transaction must reuse names freed by a previous edit");
+    }
+
     // 8) SpatialSceneIndex upsert/move/remove/clear + pure geometry core.
     {
       canvas::core::SpatialSceneIndex idx(128.0);

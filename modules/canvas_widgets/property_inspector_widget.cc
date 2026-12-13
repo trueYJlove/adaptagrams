@@ -218,10 +218,10 @@ void PropertyInspectorWidget::BuildBlockPage(QWidget* page) {
   color_h->setContentsMargins(0, 0, 0, 0);
   blk_fg_btn_ = new QPushButton(QStringLiteral("前景默认"), color_row);
   blk_fill_btn_ = new QPushButton(QStringLiteral("填充默认"), color_row);
-  auto* reset_col_btn = new QPushButton(QStringLiteral("重置"), color_row);
+  blk_reset_color_btn_ = new QPushButton(QStringLiteral("重置"), color_row);
   color_h->addWidget(blk_fg_btn_, 1);
   color_h->addWidget(blk_fill_btn_, 1);
-  color_h->addWidget(reset_col_btn);
+  color_h->addWidget(blk_reset_color_btn_);
 
   blk_name_place_combo_ = new QComboBox(app_grp);
   blk_name_place_combo_->addItem(QStringLiteral("上方 (Above)"),
@@ -303,12 +303,12 @@ void PropertyInspectorWidget::BuildBlockPage(QWidget* page) {
   v->addWidget(port_grp);
   v->addStretch(1);
 
-  connect(blk_name_edit_, &QLineEdit::editingFinished, this,
-          &PropertyInspectorWidget::CommitBlockEdits);
+  for (auto* edit : {blk_name_edit_, blk_param_edit_}) {
+    connect(edit, &QLineEdit::editingFinished, this,
+            [this, edit] { CommitText(edit); });
+  }
   connect(blk_param_edit_, &QLineEdit::textChanged, this,
           [this](const QString& txt) { UpdateParamEvalBadge(txt); });
-  connect(blk_param_edit_, &QLineEdit::editingFinished, this,
-          &PropertyInspectorWidget::CommitBlockEdits);
   connect(blk_fg_btn_, &QPushButton::clicked, this, [this]() {
     if (!canvas_ || current_block_id_ == 0) return;
     const QColor init =
@@ -317,7 +317,7 @@ void PropertyInspectorWidget::BuildBlockPage(QWidget* page) {
     const QColor chosen = QColorDialog::getColor(init, this, QStringLiteral("选择前景颜色"));
     if (chosen.isValid()) {
       blk_fg_argb_ = static_cast<std::uint32_t>(chosen.rgba());
-      CommitBlockEdits();
+      CommitBlockEdit(blk_fg_btn_);
       RefreshColorButton(blk_fg_btn_, blk_fg_argb_, QStringLiteral("前景默认"));
     }
   });
@@ -330,14 +330,14 @@ void PropertyInspectorWidget::BuildBlockPage(QWidget* page) {
         QColorDialog::getColor(init, this, QStringLiteral("选择填充颜色"));
     if (chosen.isValid()) {
       blk_fill_argb_ = static_cast<std::uint32_t>(chosen.rgba());
-      CommitBlockEdits();
+      CommitBlockEdit(blk_fill_btn_);
       RefreshColorButton(blk_fill_btn_, blk_fill_argb_, QStringLiteral("填充默认"));
     }
   });
-  connect(reset_col_btn, &QPushButton::clicked, this, [this]() {
+  connect(blk_reset_color_btn_, &QPushButton::clicked, this, [this]() {
     blk_fg_argb_ = 0;
     blk_fill_argb_ = 0;
-    CommitBlockEdits();
+    CommitBlockEdit(blk_reset_color_btn_);
     RefreshColorButton(blk_fg_btn_, 0, QStringLiteral("前景默认"));
     RefreshColorButton(blk_fill_btn_, 0, QStringLiteral("填充默认"));
   });
@@ -346,15 +346,12 @@ void PropertyInspectorWidget::BuildBlockPage(QWidget* page) {
                         blk_sample_combo_, blk_domain_combo_,
                         blk_sec_domain_combo_, blk_port_label_mode_combo_}) {
     connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-            [this](int) {
-              if (!syncing_) CommitBlockEdits();
-            });
+            [this, cb](int) { CommitBlockEdit(cb); });
   }
   for (QCheckBox* ck :
        {blk_comment_out_check_, blk_comment_thru_check_, blk_preview_check_}) {
-    connect(ck, &QCheckBox::toggled, this, [this](bool) {
-      if (!syncing_) CommitBlockEdits();
-    });
+    connect(ck, &QCheckBox::toggled, this,
+            [this, ck](bool) { CommitBlockEdit(ck); });
   }
   for (QSpinBox* sp : {left_spin_, right_spin_, top_spin_, bottom_spin_}) {
     connect(sp, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
@@ -485,22 +482,19 @@ void PropertyInspectorWidget::BuildSignalPage(QWidget* page) {
   v->addWidget(del_sig_btn);
   v->addStretch(1);
 
-  connect(sig_name_edit_, &QLineEdit::editingFinished, this,
-          &PropertyInspectorWidget::CommitSignalEdits);
-  connect(sig_pv_text_edit_, &QLineEdit::editingFinished, this,
-          &PropertyInspectorWidget::CommitSignalEdits);
+  for (auto* edit : {sig_name_edit_, sig_pv_text_edit_}) {
+    connect(edit, &QLineEdit::editingFinished, this,
+            [this, edit] { CommitText(edit); });
+  }
   for (QComboBox* cb : {sig_type_combo_, sig_domain_combo_, sig_sample_combo_,
                         sig_bp_combo_, sig_pv_state_combo_}) {
     connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-            [this](int) {
-              if (!syncing_) CommitSignalEdits();
-            });
+            [this, cb](int) { CommitSignalEdit(cb); });
   }
   for (QCheckBox* ck : {sig_vis_name_check_, sig_logged_check_, sig_tp_check_,
                         sig_pv_show_check_}) {
-    connect(ck, &QCheckBox::toggled, this, [this](bool) {
-      if (!syncing_) CommitSignalEdits();
-    });
+    connect(ck, &QCheckBox::toggled, this,
+            [this, ck](bool) { CommitSignalEdit(ck); });
   }
   connect(del_sig_btn, &QPushButton::clicked, this, [this]() {
     if (canvas_) canvas_->DeleteSelection();
@@ -654,8 +648,11 @@ void PropertyInspectorWidget::SyncRouteMode(CanvasWidget::RouteMode mode) {
 }
 
 void PropertyInspectorWidget::SyncFromCanvas(CanvasWidget* canvas) {
+  const bool same_page = canvas && canvas_ == canvas &&
+                         current_page_id_ == canvas->current_page_id();
   canvas_ = canvas;
   if (!canvas_ || !stack_) return;
+  current_page_id_ = canvas_->current_page_id();
   const QSignalBlocker b_guard(this);
   syncing_ = true;
   const bool locked = canvas_->is_canvas_locked();
@@ -665,21 +662,34 @@ void PropertyInspectorWidget::SyncFromCanvas(CanvasWidget* canvas) {
     }
   }
 
+  // A selection refresh for the same target must not erase an active edit.
+  const auto sync_text = [&](QLineEdit* edit, const QString& value,
+                             bool same_target) {
+    if (!locked && same_page && same_target && edit->hasFocus() &&
+        edit->text() != displayed_text_.value(edit)) {
+      return;
+    }
+    edit->setText(value);
+    displayed_text_[edit] = edit->text();
+  };
   localroute::Id bid = 0;
   localroute::Id cid = 0;
   if (canvas_->GetSingleSelectedBlockId(&bid)) {
+    const bool same_block = current_block_id_ == bid;
     current_block_id_ = bid;
     current_conn_id_ = 0;
     stack_->setCurrentIndex(1);
 
     const CanvasBlockState* vis = canvas_->canvas_model().FindBlock(bid);
     blk_header_label_->setText(QString("模块 Block #%1").arg(bid));
-    blk_name_edit_->setText(vis ? QString::fromUtf8(vis->name.c_str())
-                                : QString("Block%1").arg(bid));
+    sync_text(blk_name_edit_,
+              vis ? QString::fromUtf8(vis->name.c_str())
+                  : QString("Block%1").arg(bid),
+              same_block);
     const QString param =
         vis ? QString::fromUtf8(vis->main_parameter.c_str()) : QString{};
-    blk_param_edit_->setText(param);
-    UpdateParamEvalBadge(param);
+    sync_text(blk_param_edit_, param, same_block);
+    UpdateParamEvalBadge(blk_param_edit_->text());
 
     blk_fg_argb_ = vis ? vis->foreground_color : 0;
     blk_fill_argb_ = vis ? vis->fill_color : 0;
@@ -733,16 +743,19 @@ void PropertyInspectorWidget::SyncFromCanvas(CanvasWidget* canvas) {
       sp->setValue(val);
     }
   } else if (canvas_->GetSingleSelectedConnId(&cid)) {
+    const bool same_signal = current_conn_id_ == cid;
     current_block_id_ = 0;
     current_conn_id_ = cid;
     stack_->setCurrentIndex(2);
 
     const CanvasSignalState* sig = canvas_->canvas_model().FindSignal(cid);
     sig_header_label_->setText(QString("信号 Signal #%1").arg(cid));
-    sig_name_edit_->setText(sig ? QString::fromUtf8(sig->name.c_str())
-                                : QString{});
-    sig_pv_text_edit_->setText(sig ? QString::fromUtf8(sig->value_text.c_str())
-                                   : QString{});
+    sync_text(sig_name_edit_,
+              sig ? QString::fromUtf8(sig->name.c_str()) : QString{},
+              same_signal);
+    sync_text(sig_pv_text_edit_,
+              sig ? QString::fromUtf8(sig->value_text.c_str()) : QString{},
+              same_signal);
     {
       const QSignalBlocker ck1(sig_vis_name_check_);
       const QSignalBlocker ck2(sig_logged_check_);
@@ -815,74 +828,116 @@ void PropertyInspectorWidget::SyncFromCanvas(CanvasWidget* canvas) {
 
 void PropertyInspectorWidget::CommitFocusedText(CanvasWidget* canvas) {
   if (canvas_ != canvas) return;
-  if (blk_name_edit_->hasFocus() || blk_param_edit_->hasFocus()) {
-    CommitBlockEdits();
-  } else if (sig_name_edit_->hasFocus() || sig_pv_text_edit_->hasFocus()) {
-    CommitSignalEdits();
+  for (auto* edit :
+       {blk_name_edit_, blk_param_edit_, sig_name_edit_, sig_pv_text_edit_}) {
+    if (edit->hasFocus()) {
+      CommitText(edit);
+      return;
+    }
   }
 }
 
-void PropertyInspectorWidget::CommitBlockEdits() {
+void PropertyInspectorWidget::CommitText(QLineEdit* edit) {
+  // Compare against what was displayed, not a model that may have changed
+  // during editing. A save and its subsequent focus loss are a single commit.
+  if (syncing_ || !canvas_ || edit->text() == displayed_text_.value(edit)) {
+    return;
+  }
+  displayed_text_[edit] = edit->text();
+  if (edit == blk_name_edit_ || edit == blk_param_edit_) {
+    CommitBlockEdit(edit);
+  } else {
+    CommitSignalEdit(edit);
+  }
+}
+
+void PropertyInspectorWidget::CommitBlockEdit(QWidget* field) {
   if (syncing_ || !canvas_ || current_block_id_ == 0) return;
   if (canvas_->is_canvas_locked()) {
     SyncFromCanvas(canvas_);
     return;
   }
-  const CanvasBlockState* existing =
-      canvas_->canvas_model().FindBlock(current_block_id_);
-  CanvasBlockState updated =
-      existing ? *existing : CanvasBlockState{};
-  const QString new_name = blk_name_edit_->text();
-  if (new_name.toStdString() != updated.name) {
-    updated.name = new_name.toStdString();
+  const auto* existing = canvas_->canvas_model().FindBlock(current_block_id_);
+  if (!existing) return;
+  CanvasBlockState updated = *existing;
+  if (field == blk_name_edit_) {
+    updated.name = blk_name_edit_->text().toStdString();
+    if (updated.name == existing->name) return;
     updated.manually_renamed = true;
     updated.generated_name = false;
+  } else if (field == blk_param_edit_) {
+    updated.SetMainParameter(blk_param_edit_->text().toStdString());
+  } else if (field == blk_fg_btn_) {
+    updated.foreground_color = blk_fg_argb_;
+  } else if (field == blk_fill_btn_) {
+    updated.fill_color = blk_fill_argb_;
+  } else if (field == blk_reset_color_btn_) {
+    updated.foreground_color = updated.fill_color = 0;
+  } else if (field == blk_name_place_combo_) {
+    updated.name_placement = static_cast<NamePlacement>(
+        blk_name_place_combo_->currentData().toInt());
+  } else if (field == blk_name_vis_combo_) {
+    const int mode = blk_name_vis_combo_->currentData().toInt();
+    updated.force_show_name = mode == 1;
+    updated.force_hide_name = mode == 2;
+  } else if (field == blk_comment_out_check_) {
+    updated.commented_out = blk_comment_out_check_->isChecked();
+  } else if (field == blk_comment_thru_check_) {
+    updated.commented_through = blk_comment_thru_check_->isChecked();
+  } else if (field == blk_sample_combo_) {
+    updated.sample_time =
+        blk_sample_combo_->currentData().toString().toStdString();
+  } else if (field == blk_domain_combo_) {
+    updated.domain =
+        static_cast<PhysicalDomain>(blk_domain_combo_->currentData().toInt());
+  } else if (field == blk_sec_domain_combo_) {
+    updated.secondary_domain = static_cast<PhysicalDomain>(
+        blk_sec_domain_combo_->currentData().toInt());
+  } else if (field == blk_port_label_mode_combo_) {
+    updated.port_label_mode = static_cast<PortLabelMode>(
+        blk_port_label_mode_combo_->currentData().toInt());
+  } else if (field == blk_preview_check_) {
+    updated.content_preview_enabled = blk_preview_check_->isChecked();
   }
-  updated.main_parameter = blk_param_edit_->text().toStdString();
-  updated.foreground_color = blk_fg_argb_;
-  updated.fill_color = blk_fill_argb_;
-  updated.name_placement = static_cast<NamePlacement>(
-      blk_name_place_combo_->currentData().toInt());
-  const int vis_mode = blk_name_vis_combo_->currentData().toInt();
-  updated.force_show_name = (vis_mode == 1);
-  updated.force_hide_name = (vis_mode == 2);
-  updated.commented_out = blk_comment_out_check_->isChecked();
-  updated.commented_through = blk_comment_thru_check_->isChecked();
-  updated.sample_time = blk_sample_combo_->currentData().toString().toStdString();
-  updated.domain =
-      static_cast<PhysicalDomain>(blk_domain_combo_->currentData().toInt());
-  updated.secondary_domain = static_cast<PhysicalDomain>(
-      blk_sec_domain_combo_->currentData().toInt());
-  updated.port_label_mode = static_cast<PortLabelMode>(
-      blk_port_label_mode_combo_->currentData().toInt());
-  updated.content_preview_enabled = blk_preview_check_->isChecked();
   canvas_->UpdateBlockVisualFromInspector(current_block_id_, updated);
 }
 
-void PropertyInspectorWidget::CommitSignalEdits() {
+void PropertyInspectorWidget::CommitSignalEdit(QWidget* field) {
   if (syncing_ || !canvas_ || current_conn_id_ == 0) return;
   if (canvas_->is_canvas_locked()) {
     SyncFromCanvas(canvas_);
     return;
   }
-  const CanvasSignalState* existing =
-      canvas_->canvas_model().FindSignal(current_conn_id_);
-  CanvasSignalState updated =
-      existing ? *existing : CanvasSignalState{};
-  updated.name = sig_name_edit_->text().toStdString();
-  updated.visible_name = sig_vis_name_check_->isChecked();
-  updated.type =
-      static_cast<SignalType>(sig_type_combo_->currentData().toInt());
-  updated.domain =
-      static_cast<PhysicalDomain>(sig_domain_combo_->currentData().toInt());
-  updated.sample_time = sig_sample_combo_->currentData().toString().toStdString();
-  updated.logged = sig_logged_check_->isChecked();
-  updated.test_point = sig_tp_check_->isChecked();
-  updated.breakpoint =
-      static_cast<BreakpointState>(sig_bp_combo_->currentData().toInt());
-  updated.value_state =
-      static_cast<PortValueState>(sig_pv_state_combo_->currentData().toInt());
-  updated.value_text = sig_pv_text_edit_->text().toStdString();
-  updated.simulation_value_visible = sig_pv_show_check_->isChecked();
+  const auto* existing = canvas_->canvas_model().FindSignal(current_conn_id_);
+  if (!existing) return;
+  CanvasSignalState updated = *existing;
+  if (field == sig_name_edit_) {
+    updated.name = sig_name_edit_->text().toStdString();
+  } else if (field == sig_vis_name_check_) {
+    updated.visible_name = sig_vis_name_check_->isChecked();
+  } else if (field == sig_type_combo_) {
+    updated.type =
+        static_cast<SignalType>(sig_type_combo_->currentData().toInt());
+  } else if (field == sig_domain_combo_) {
+    updated.domain =
+        static_cast<PhysicalDomain>(sig_domain_combo_->currentData().toInt());
+  } else if (field == sig_sample_combo_) {
+    updated.sample_time =
+        sig_sample_combo_->currentData().toString().toStdString();
+  } else if (field == sig_logged_check_) {
+    updated.logged = sig_logged_check_->isChecked();
+  } else if (field == sig_tp_check_) {
+    updated.test_point = sig_tp_check_->isChecked();
+  } else if (field == sig_bp_combo_) {
+    updated.breakpoint =
+        static_cast<BreakpointState>(sig_bp_combo_->currentData().toInt());
+  } else if (field == sig_pv_state_combo_) {
+    updated.value_state =
+        static_cast<PortValueState>(sig_pv_state_combo_->currentData().toInt());
+  } else if (field == sig_pv_text_edit_) {
+    updated.value_text = sig_pv_text_edit_->text().toStdString();
+  } else if (field == sig_pv_show_check_) {
+    updated.simulation_value_visible = sig_pv_show_check_->isChecked();
+  }
   canvas_->UpdateSignalVisualFromInspector(current_conn_id_, updated);
 }

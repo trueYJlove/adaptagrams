@@ -152,7 +152,7 @@
    * **悬空红虚线（`CanvasDanglingSignal`）**：可点击/框选删除并接入 Undo，绑定块移动/旋转/翻转时全折线刚性跟随；悬空末端（`dangling_endpoint_radius_px = 5.0`，未选中时若与实体引脚重叠则让位引脚）支持拖拽更新自由端坐标或拖至兼容端口（展示正交预览与蓝色端口提示；悬停不兼容端口展示红色虚线禁用预览并在松手时拒绝覆盖坐标），松手命中兼容端口在单条撤销宏内删除悬空线并 `AddWire` 建立正式连接，同时支持与 `click_connect_active_` 双向点击接通（端口→悬空端或悬空端→端口）；末端双击弹出上下文预测 Quick Insert。兼容悬空端的高亮缓存只保存自由端世界坐标，实际接线时仍按悬空线 ID 查找并重新校验端口兼容性；
    * **Signal Line Healing**：删除串联中间块后形成 `HealingPair` 断口提示，点击即刻重连上下游；
    * **引线配置校验**：`preferred_pin_stub_world_px` 与 `minimum_destination_stub_world_px` 的取值均为 `[0, 10000]`。引线或动作栏延时非法时，配置服务报告字段名并拒绝整次更新，保留此前配置。
-   * **异步画布更新**：分轨在后台执行，画布拖动模块时每次最多接收 128 条完整路线，其他时间最多 512 条，含仅调整轨道的更新。以更新 ID 刷新缓存，以 `NeedsPoll()` 判断是否收敛；不得因原始求解条数为零而漏刷分轨差量。焊点只在当前可见同网集合内排除起终点，按坐标升序及双轴 `1e-3` 容差去重。
+   * **异步画布更新**：分轨在后台执行，画布拖动模块时每次最多接收 128 条完整路线，其他时间最多 512 条，含仅调整轨道的更新。以更新 ID 刷新缓存，以 `NeedsPoll()` 判断是否收敛；不得因原始求解条数为零而漏刷分轨差量。焊点只在当前可见同网集合内排除起终点，按坐标升序及双轴 `1e-3` 容差去重。同一条线的自交或重复段不单独成点。高扇出与普通网络使用相同的严格内部相交、共享段分叉和端点排除规则；不得因扇出增加而采样或省略焊点。
    * **引出段与焊点几何约定**：`minimum_lead_out_world_px = 12.0`、`preferred_pin_stub_world_px = 20.0`、`minimum_destination_stub_world_px = 16.0`（经 `ApplyInteractionConfig` 与 `MakeDemoConfig` 实时下发至底层路由器；扣掉 `8.0 px` 实心入线箭头后仍保留约 `8.0 px` 舒展直线段，`auto_layout.corridor_end_clearance = 16.0`，且当横向或竖向正对（正交轴投影重叠）源/目标块间距 `< min_dst_stub + buffer = 24.0 px` 时通过 `ComputeFacingTerminalTuning` / `EffectiveMinDstStub` 平滑退化到可用通道空间而不产生反向绕路或锁死多线分轨净宽；若极端窄缝导致末端 `stub_len < arrow_len + tip_inset_world`，渲染层通过 `ComputeAdaptiveArrowGeometry` 按 `eff_arrow_len = clamp(stub_len - 1.0, 4.0, arrow_len)` 自适应微缩箭头并保留选中末段蓝晕；常规场景入线箭头长度仍保持固定视觉尺寸 `input_arrow_length_px = 8.0`，宽线与多轨总线按 `0.85 * eff_len` 裁剪防斜边刺出）、共线合并阈值 `collinear_merge_tolerance_px = 5.0`，拓扑度数 `>= 3` 汇接点自动绘制实心焊点圆点。
 
 ---
@@ -174,9 +174,11 @@
 ## 7. 层级导航、Content Preview、Area、注释、Viewmarks 与持久化
 
 1. **层级导航与子系统端口流**：
+   * `Ctrl+G` 将选中模块组成子系统。跨边界的输入和输出各自从 1 编序，左侧接输入、右侧接输出；单侧第 101 个起使用扩展端口编号。若编号不足、端口冲突或生成的块越界，则提示并取消分组，保留原拓扑、选区、保存状态与撤销历史；
    * 双击进子系统（当前页）、`Ctrl+双击` 新标签页、`Shift+双击` 新窗口；带 Mask 子系统双击默认打开参数/检查器，点击左下角向下徽章或 **`Ctrl+U`**（Look Under Mask）进入下层；
    * 新标签或新窗口中的子系统是**独立副本**，包含下级页面，不继承源路径。首次保存须另选文件；工作台拒绝使用其他已打开会话的文件。页内导航仍属于原工程。清空、切换预设、打开其他文件、关闭标签或退出窗口前，逐个检查受影响的工程；选择“取消”或保存失败时保留原会话；
    * `Ctrl+C` / `Ctrl+X` 保存所选子系统与模型引用的完整已实例化子树。每次 `Ctrl+V` 为所有者及后代分配新编号；只平移当前页图元，子页保持原几何、手工线和视口。剪切前若页面归属不一致或编号不足则不删除。模块与区域的拖拽复制也复制子树，取消时不留孤页。撤销粘贴移除新树，重做恢复其当前内容，预览根据实际子页重建。
+   * 粘贴与拖拽复制按原有复制顺序为目标页模块分配名称。原名空闲时保留；重名时去掉末尾数字（纯数字名保留整串作前缀），从 1 起取最小未占用编号。例如已有 `Gain1`、`Gain3`，复制 `Gain3` 得到 `Gain2`。取消或撤销后，下次复制以页面实际名称为准。
    * 任一活动页偏离保存点、工程显示选项或模型书签变化，均使工程显示 `*`。清空撤销栈不能清除未保存状态。删除子系统断开其整个子树和历史入口；撤销恢复页面及页内撤销栈。旧文件含孤立页、多父页、循环或错误的活动路径时拒绝替换当前工程，不自动删除疑似遗失的内容；
    * 菜单与画廊共用书签读取、新增、跳转；在画廊对两种书签均可改名、刷新、删除。刷新以当前页面、视口和缩略图替换书签目标。个人书签只写入本机设置，不影响工程保存状态；
    * 面包屑路径条 + `Ctrl+[/]` 导航历史（`nav_history_` 上限 64 条） + `Esc` 返回父级并高亮刚才退出的子系统；
@@ -200,7 +202,8 @@
 5. **Viewmarks 缩略图画廊与 `.json` 工程持久化**：
    * `ViewmarksGalleryWidget` 提供 `Personal`（本机）与 `Model`（随工程保存）双标签页缩略图、重命名与 `Refresh`；目标子系统被删或加载缺页时对应 Viewmark 自动置 `dimmed = true` 变灰并禁止跳转；
    * `ModelSerializer` + `SchemaMigrator`（`schema_version = 1`）完整存取多层级页面（含 `show_signal_dimensions` 与 `hide_automatic_block_names`）、块、端口、信号维度（`signal_dimension`）、手调折点（含 `is_diagonal_manual`）、Area、富文本注释与 Connector、Model Viewmarks、Sample Time 与 Port Value 过滤选择，向后兼容缺省字段旧 JSON，加载入口强制执行 `5×5` 尺寸钳制，`MainWindow` 维护 `*` 脏状态提示；**只读工程保护**：允许只读 `.json` 打开后进行内存编辑并标记 `*`，保存时检测目标只读属性并弹出三选一提示（**设为可写并保存** / **另存为...** / **取消**并保留脏状态）。
-   * **工程快捷键**：文件菜单唯一注册 `Ctrl+O` 和 `Ctrl+S`；工具栏按钮走同一打开/保存入口，但不再重复绑定。焦点在画布或检查器时，`Ctrl+S` 保存当前标签页；保存或确认关闭前先提交有焦点的检查器文本。检查器属性实际变化时产生一条针对改变字段的撤销命令，无变化时不记入历史。
+   * **工程快捷键**：文件菜单唯一注册 `Ctrl+O` 和 `Ctrl+S`；工具栏按钮走同一打开/保存入口，但不再重复绑定。焦点在画布或检查器时，`Ctrl+S` 保存当前标签页；保存或确认关闭前先提交有焦点且已修改的检查器文本。
+   * **检查器字段**：回车、失焦或保存只提交实际编辑的字段；同一对象刷新时保留正在输入的文本。信号改名不能覆盖更新后的总线类型、维度或端口值。编辑 Goto/From 主参数同步修改匹配标签，两者作为一条命令撤销和重做。仅聚焦、重复提交不产生历史。
    * **连线保真**：工程保存连线附加标签的文字、路径比例与次序，以及分支悬空线的锚定类型和世界坐标折点。旧文件省略这些字段时，按无附加标签、端口锚定处理。创建子系统时，挂在选中块上的悬空连线随块进入子页，挂在未选中块上的连线留在父页，撤销/重做不丢失或复制这些连线。
    * **容量及兼容**：64 MiB（67,108,864 字节）为读写共同上限。超过上限时在打开目标文件之前拒绝保存，保留原文件和未保存状态。读取旧预设时仅将显式块 ID 0 和它的端点引用映射到未使用的正编号，根页 ID 仍为 0。
    * **重开后继续编辑**：普通线与悬空线共用编号；注释与其连接共用另一编号。重开后从全工程恢复下一编号，保留失效模型书签引用的已删页 ID，层序从各页现存对象的最大值继续。工程根字段 `sample_time_filter` 为采样率字符串数组，缺省或空数组均为不过滤；页缩放文件范围为 `[0.01, 100]`，激活时再按当前交互配置限幅。
@@ -234,6 +237,7 @@ $$\alpha(p) = \min_{i=1..k} \alpha_i(p)$$
 
 ### 8.3 编译态线型、物理域与调试信息叠层
 
+* **模型更新边界**：`Ctrl+D` 只更新当前页。一次完成任意深度的级联，维数限制在 1～65536；同环内输入到 `Bus Creator` 的反馈项各计 1。同名标签合并输入维数最大值和虚拟总线标记的逻辑或；无外部输入的纯标签环取标量 1。失去来源的 `From` 清除上次推导的虚拟总线并回到标量 1；未匹配标签的显式标量维数保留。普通块、总线选择器和子系统边界不隐式传递输入维数。改变类型、物理域或维数时整次记为一次可撤销编辑；重复执行且无变化不改变保存点。
 * **编辑态、真实拓扑更新（`Ctrl+D`）、信号维度叠层与 8 种 `SignalType`**：新建常规与 `Bus Creator` 输出线在更新前默认保持 `1px` 细黑标量线，严禁按连接 ID 取模（如 `cid % 8` / `cid % N`）伪造线型、信号维度、物理域、采样率或断点；通过菜单或 `Ctrl + D` 执行 `UpdateDiagram()` 后仅在自动推导范围内更新——依据真实源块拓扑推导 `SignalType::kVirtualBus`（`Bus Creator` 输出及经 `BlockKind/BlockShape` 识别的 `Goto`→`From` 传播链路，切换为紧密三线束 `virtual_bus_offset_px = 2.0`）与 `signal_dimension`（`Bus Creator` 输出求和输入维数并沿 `Goto`→`From` 传播，保留无冲突显式非标量维数），保守物理连线保持 `SignalType::kPhysical`（蓝色无箭头），标量线保持 `kScalar`，同时严格保留用户或预设显式设置的 `kWide`、`kControl`、`kVariableSize`、`kNonvirtualBus` 与 `kArrayBus`；开启 `Signal Dimensions` 后，在实时层与离屏 `RenderPipeline` 均对 `signal_dimension > 1` 连线近源端与目标端绘制维度数字（标量不绘且遵循 `text_lod_screen_px`）；开启 `Compilation Visual Preview`（非破坏性，关闭后完整还原）或基于真实信号属性渲染全部 8 种类型：标量 `kScalar`（`1px` 细实线）、`kWide`（`wide_wire_world_px = 2.5` 加粗实线，底限 `2.0 px`）、`kControl`（点画/虚线）、`kVariableSize`（加粗虚线）、`kVirtualBus`（三线束）、`kNonvirtualBus`（`nonvirtual_bus_width_px = 2.6` 加粗复合样式）、`kArrayBus`（`array_bus_offset_px = 1.6` 复合阵列总线）与 `kPhysical`；切换 `Signal Logging / Test Point / Breakpoint` 仅更新目标信号标记本身，不自动开启全局视觉预览。
 * **4 种 `PhysicalDomain` 多域物理连接与线状母线（`BlockShape::kBusbar` / Track C SLD）**：默认状态下 `physical_domains_color_enabled` 为 `false`，物理连线（统一采用与电气元件内部引脚及母线连接短柄一致的 `ComputePhysicalWireScreenWidthPx(zoom, 1.4)` 缩放同步抗锯齿线宽）与块框均以纯黑色 `#FF000000` 绘制并露出圆形保守口 `o` 与三角形物理信号口 `▷`（由 `physical_signal_pins` 区分）；开启“物理域配色”叠层后按域着色，支持 `kElectrical`（`#FF0072BD`）、`kMechanical`（`#FF2E9E47`）、`kThermal`（`#FFE58B2A`）、`kTwoPhase`（`#FF69BFE8`）与 `secondary_domain` 双物理域左右双色描边。对显式线状母线（`BlockShape::kBusbar` / `BlockKind::kBusbar`），支持沿主轴网格吸附动态插入物理端口、选中母线主轴两端 2 手柄单轴缩放（保持母线厚度恒定且按世界坐标重归一化现有引脚，支持单步 `Undo/Redo`），以及在顶部下拉预设中提供 `IEEE 9-Bus Grid (SLD)`（`-7`）与 `Substation 3/2 Bay (SLD)`（`-8`）触发 Track C（Modes 1–3）电网一键自动精排。
 * **Sample Time 13 槽调色板与 Timing Legend（`Ctrl+J`）**：`SampleTimePalette` 覆盖 `continuous`、`fixed_minor`、`discrete_1..5`、`asynchronous`、`init_term_reset`、`constant`、`multirate`、`union_rate`、`triggered` 共 13 个语义槽位，内置 `classic` 与 Okabe-Ito `color_blind_accessible` 双预设，通过 `TimingLegendDialog`（`Ctrl+J` / `Debug -> Timing Legend...`）提供 `Period (s) / Freq (Hz)` 切换、按速率过滤变暗及点击定位源块。
