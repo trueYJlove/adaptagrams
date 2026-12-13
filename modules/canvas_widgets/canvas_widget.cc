@@ -473,7 +473,7 @@ void CanvasWidget::ClearTransientInteractionState() {
   split_preview_ = SplitTargetPreview{};
   preconnect_preview_ = PreconnectPreview{};
   drag_seg_conn_id_ = 0;
-  move_label_block_id_ = 0;
+  label_drag_ = {};
   drag_seg_index_ = 0;
   ctrl_dup_armed_ = false;
   has_pending_dup_cmd_ = false;

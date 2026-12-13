@@ -12,6 +12,7 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "canvas_model.h"
@@ -35,6 +36,7 @@ struct EditPayload {
     kUpdatePins,
     kModifyRoutes,
     kEditSignalFlags,
+    kEditLabels,
     kEditText,
     kUpdateDiagram,
     kFormatBlocks,
@@ -58,6 +60,43 @@ struct EditPayload {
       after_signal_visuals;
   std::vector<std::pair<localroute::Id, CanvasSignalState>>
       added_signal_visuals;
+  // Label gestures share neither full model records nor route snapshots.
+  template <class Value>
+  struct LabelChange {
+    localroute::Id id;
+    Value before;
+    Value after;
+  };
+  struct SignalLabelPose {
+    double t = 0.0;
+    double dx = 0.0;
+    double dy = 0.0;
+    bool custom_offset = false;
+
+    static SignalLabelPose Read(const CanvasSignalState& signal) {
+      return {signal.label_t, signal.label_dx, signal.label_dy,
+              signal.label_offset_custom};
+    }
+
+    void Apply(CanvasSignalState* signal) const {
+      signal->label_t = t;
+      signal->label_dx = dx;
+      signal->label_dy = dy;
+      signal->label_offset_custom = custom_offset;
+    }
+
+    bool operator==(const SignalLabelPose& other) const {
+      return t == other.t && dx == other.dx && dy == other.dy &&
+             custom_offset == other.custom_offset;
+    }
+  };
+  using BlockLabelChange = LabelChange<NamePlacement>;
+  using SignalLabelChange = LabelChange<SignalLabelPose>;
+  using ExtraLabelChange =
+      LabelChange<decltype(CanvasSignalState::extra_labels)>;
+  using LabelEdit = std::variant<std::monostate, BlockLabelChange,
+                                 SignalLabelChange, ExtraLabelChange>;
+  LabelEdit label_edit;
   bool has_block_visual = false;
   CanvasBlockState old_block_visual;
   CanvasBlockState new_block_visual;

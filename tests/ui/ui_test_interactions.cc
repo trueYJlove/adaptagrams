@@ -492,6 +492,108 @@ void TestSignalReplay(const BlockTemplate& basic) {
   }
 }
 
+void TestLabelDragOwnership(const BlockTemplate& basic,
+                            const BlockTemplate& sub) {
+  QTemporaryDir dir;
+  require(dir.isValid(), "label edit temp dir");
+  for (const auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
+    CanvasWidget c;
+    c.resize(1200, 820);
+    c.LoadTopology(0);
+    c.SetRouteMode(mode);
+    const auto a = c.AddBlockFromTemplate(basic, {-200, 0});
+    const auto b = c.AddBlockFromTemplate(basic, {200, 0});
+    const auto child = c.AddBlockFromTemplate(sub, {380, 220});
+    CanvasSignalState signal;
+    signal.name = "omega";
+    signal.visible_name = true;
+    signal.extra_labels.emplace_back("existing", 0.2);
+    const auto wire = c.AddWire(a, 200, b, 100, &signal);
+    WaitForRouting(c);
+    CanvasTestPeer::StepSmokeSetZoomKeepingCenter(&c, 1.0);
+    c.SetBlockNameVisibilityMode(a, 1);
+    const auto block = [&] { return c.mutable_canvas_model().FindBlock(a); };
+    const auto state = [&] { return c.canvas_model().FindSignal(wire); };
+    const auto begin_block = [&] {
+      CanvasTestPeer::StepSmokeMousePress(
+          &c, CanvasTestPeer::BlockNameWorldCenter(&c, a), Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseMove(&c, {-200, -100});
+      require(block()->name_placement == NamePlacement::kAbove,
+              "drag the block name above the block");
+    };
+    const auto history = c.undo_count();
+
+    begin_block();
+    block()->show_shadow_accent = true;
+    CanvasTestPeer::StepSmokeKeyPress(&c, Qt::Key_Escape);
+    require(block()->name_placement == NamePlacement::kBelow &&
+                block()->show_shadow_accent && c.undo_count() == history,
+            "cancel block label drag must preserve independent block style");
+
+    begin_block();
+    block()->show_shadow_accent = false;
+    CanvasTestPeer::StepSmokeMouseRelease(&c, {-200, -100}, Qt::LeftButton);
+    require(c.Undo() && block()->name_placement == NamePlacement::kBelow &&
+                !block()->show_shadow_accent && c.Redo() &&
+                block()->name_placement == NamePlacement::kAbove &&
+                !block()->show_shadow_accent,
+            "block name history must replay placement only");
+
+    const QPointF start(2, -10);
+    const QPointF end(70, 16);
+    auto begin_signal = [&](Qt::KeyboardModifiers mods = Qt::NoModifier) {
+      CanvasTestPeer::StepSmokeMousePress(&c, start, Qt::LeftButton, mods);
+      CanvasTestPeer::StepSmokeMouseMove(&c, end, mods);
+    };
+    begin_signal();
+    require(state()->label_offset_custom, "start moving main signal label");
+    c.SetSignalPortValue(wire, PortValueState::kMatrix, "during-drag");
+    CanvasTestPeer::StepSmokeKeyPress(&c, Qt::Key_Escape);
+    require(!state()->label_offset_custom &&
+                state()->label_t == signal.label_t &&
+                state()->value_text == "during-drag" &&
+                c.undo_count() == history + 1,
+            "cancel signal label drag must preserve live simulation data");
+
+    begin_signal(Qt::ControlModifier);
+    require(state()->extra_labels.size() == 2, "Ctrl-drag adds one label");
+    c.SetSignalPortValue(wire, PortValueState::kMatrix, "during-copy");
+    CanvasTestPeer::StepSmokeKeyPress(&c, Qt::Key_Escape);
+    require(state()->extra_labels == signal.extra_labels &&
+                !state()->label_offset_custom &&
+                state()->value_text == "during-copy" &&
+                c.undo_count() == history + 1,
+            "cancel extra label drag must preserve existing label and value");
+
+    begin_signal(Qt::ControlModifier);
+    CanvasTestPeer::StepSmokeMouseRelease(&c, end, Qt::LeftButton,
+                                          Qt::ControlModifier);
+    const auto saved_labels = state()->extra_labels;
+    require(c.EnterSubsystem(child), "enter child after editing root labels");
+    c.AddBlockFromTemplate(basic, {});
+    require(c.NavigateToParent(), "return to root label history");
+    require(saved_labels.size() == 2 && c.Undo() &&
+                state()->extra_labels == signal.extra_labels && c.Redo() &&
+                state()->extra_labels == saved_labels &&
+                !state()->label_offset_custom &&
+                state()->value_text == "during-copy",
+            "extra label history owns only the extra labels");
+
+    const auto file = dir.filePath(QStringLiteral("label-edits.json"));
+    CanvasWidget loaded;
+    require(c.SaveProjectFile(file) && loaded.LoadProjectFile(file),
+            "reopen the label edits");
+    require(
+        loaded.canvas_model().FindBlock(a)->name_placement ==
+                NamePlacement::kAbove &&
+            loaded.canvas_model().FindSignal(wire)->extra_labels ==
+                saved_labels &&
+            loaded.canvas_model().FindSignal(wire)->value_text == "during-copy",
+        "label edits and independent values survive reopening");
+  }
+}
+
 void TestSignalLabelReplay(const BlockTemplate& basic) {
   QTemporaryDir dir;
   CanvasWidget c;
@@ -1397,6 +1499,7 @@ void RunUiTestsProjectSessions(const BlockTemplate& basic) {
   TestGroupedDanglingSignals(basic);
   TestSignalReplay(basic);
   TestSignalLabelReplay(basic);
+  TestLabelDragOwnership(basic, sub);
   TestConvertedTagScope(basic);
   TestInspectorFieldOwnership(basic);
   TestInspectorHistoryAndSave(basic);

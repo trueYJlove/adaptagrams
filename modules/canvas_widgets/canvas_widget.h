@@ -712,6 +712,8 @@ class CanvasWidget : public QWidget {
                                  std::vector<localroute::Id>* restored_ids);
   void CommitActiveDrag();
   void CancelActiveDrag();
+  void FinishLabelDrag(bool commit);
+  void ApplyLabelEdit(const EditPayload::LabelEdit& edit, bool is_redo);
 
   // Overlays, trace, format painter, dialogs & context menus
   // (canvas_action_bar.cc, canvas_dialogs_and_ports.cc,
@@ -1059,7 +1061,7 @@ class CanvasWidget : public QWidget {
 
   // Segment / vertex / reattach / label drag state
   localroute::Id drag_seg_conn_id_ = 0;
-  localroute::Id move_label_block_id_ = 0;
+  EditPayload::LabelEdit label_drag_;
   std::size_t drag_seg_index_ = 0;
   bool drag_seg_is_vertical_ = false;
   std::size_t drag_vertex_index_ = 0;

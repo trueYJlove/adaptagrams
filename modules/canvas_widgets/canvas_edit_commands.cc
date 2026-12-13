@@ -625,13 +625,14 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
       for (std::size_t i = 0; i < to.size(); ++i) {
         const auto& [id, target] = to[i];
         ReplayChangedFields(canvas_model_.FindSignal(id), from[i].second,
-                            target, &State::is_diagonal_manual, &State::label_t,
-                            &State::label_dx, &State::label_dy,
-                            &State::label_offset_custom, &State::extra_labels);
+                            target, &State::is_diagonal_manual);
       }
       RestoreRoutesBatch(is_redo ? cmd.after_routes : cmd.before_routes);
       break;
     }
+    case EditPayload::Kind::kEditLabels:
+      ApplyLabelEdit(cmd.label_edit, is_redo);
+      break;
     case EditPayload::Kind::kEditSignalFlags:
       for (const auto& change : cmd.signal_flag_changes) {
         auto* s = canvas_model_.FindSignal(change.id);
@@ -820,7 +821,8 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
   PruneStaleSelectionAndClickConnect();
   RefreshAfterIncrementalEdit();
   if (cmd.kind != EditPayload::Kind::kMoveBlocks &&
-      cmd.kind != EditPayload::Kind::kModifyRoutes) {
+      cmd.kind != EditPayload::Kind::kModifyRoutes &&
+      cmd.kind != EditPayload::Kind::kEditLabels) {
     RefreshViewmarksValidity();
     emit HierarchyChanged();
   }

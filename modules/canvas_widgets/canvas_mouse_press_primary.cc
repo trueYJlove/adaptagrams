@@ -101,16 +101,17 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
   // Signal label or Block name label drag / slow-second-click inline rename.
   localroute::Id lbl_cid = 0;
   if (!canvas_locked && HitTestSignalLabel(event->pos(), &lbl_cid)) {
-    drag_seg_conn_id_ = lbl_cid;
-    move_label_block_id_ = 0;
-    drag_duplicate_ = (event->modifiers() & Qt::ControlModifier) != 0;
-    drag_kind_ = DragKind::kMoveLabel;
-    drag_start_world_ = ScreenToWorld(event->pos());
-    pending_dup_cmd_ = EditPayload{};
-    if (const CanvasSignalState* sig = canvas_model_.FindSignal(lbl_cid)) {
-      pending_dup_cmd_.signal_visuals.emplace_back(lbl_cid, *sig);
+    if (const auto* signal = canvas_model_.FindSignal(lbl_cid)) {
+      drag_kind_ = DragKind::kMoveLabel;
+      if (event->modifiers() & Qt::ControlModifier) {
+        label_drag_ =
+            EditPayload::ExtraLabelChange{lbl_cid, signal->extra_labels, {}};
+      } else {
+        label_drag_ = EditPayload::SignalLabelChange{
+            lbl_cid, EditPayload::SignalLabelPose::Read(*signal), {}};
+      }
+      return;
     }
-    return;
   }
   localroute::Id name_bid = 0;
   if (!canvas_locked && HitTestBlockNameLabel(event->pos(), &name_bid)) {
@@ -131,16 +132,12 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
       }
       return;
     }
-    drag_seg_conn_id_ = 0;
-    move_label_block_id_ = name_bid;
-    drag_kind_ = DragKind::kMoveLabel;
-    pending_dup_cmd_ = EditPayload{};
-    if (const CanvasBlockState* blk = canvas_model_.FindBlock(name_bid)) {
-      pending_dup_cmd_.pin_block_id = name_bid;
-      pending_dup_cmd_.old_block_visual = *blk;
-      pending_dup_cmd_.has_block_visual = true;
+    if (const auto* block = canvas_model_.FindBlock(name_bid)) {
+      drag_kind_ = DragKind::kMoveLabel;
+      label_drag_ = EditPayload::BlockLabelChange{
+          name_bid, block->name_placement, block->name_placement};
+      return;
     }
-    return;
   }
 
   // Block hit (or multi-select bounding box border).
