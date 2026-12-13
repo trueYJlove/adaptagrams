@@ -925,7 +925,8 @@ void ResolveControlZoneFixedObstacles(
 
 }  // namespace
 
-bool ArrangeControlLowerZone(HybridLayoutContext* ctx, std::size_t spare_nodes) {
+bool ArrangeControlLowerZone(HybridLayoutContext* ctx,
+                             std::size_t spare_nodes) {
   RemainingControlSubgraph rem = CollectRemainingControlSubgraph(ctx);
   ctx->corridor_lo_y = ctx->upper_pad_b;
   ctx->corridor_hi_y = ctx->upper_pad_b;

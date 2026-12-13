@@ -389,10 +389,10 @@ bool RetryBoundaryPlacement(const localroute::LocalOrthogonalRouter& view,
     return true;
   };
   const auto try_axis = [&](double distance) {
-    for (auto offset : {localroute::Point{-distance, 0.0},
-                        localroute::Point{distance, 0.0},
-                        localroute::Point{0.0, -distance},
-                        localroute::Point{0.0, distance}}) {
+    for (auto offset :
+         {localroute::Point{-distance, 0.0}, localroute::Point{distance, 0.0},
+          localroute::Point{0.0, -distance},
+          localroute::Point{0.0, distance}}) {
       shift(offset.x, offset.y);
       if (clear() && CanPublishLayout(view, cmd, layout_res) && commit()) {
         return true;
@@ -1098,12 +1098,11 @@ void CanvasWidget::ArrangeSystemAutomatically() {
           &layout_res.route_methods, require_valid);
     };
     routed_ids = mode_ == RouteMode::kSync ? apply(*sync_router_)
-                                            : apply(*async_router_);
+                                           : apply(*async_router_);
     return require_valid.empty() || !routed_ids.empty();
   };
-  if (!commit() &&
-      !RetryBoundaryPlacement(view, cfg, ext_obstacles, cmd, layout_res,
-                              commit)) {
+  if (!commit() && !RetryBoundaryPlacement(view, cfg, ext_obstacles, cmd,
+                                           layout_res, commit)) {
     emit StatusMessageRequested(
         QStringLiteral("局部排版会使外连线失效，已保留原布局"));
     return;

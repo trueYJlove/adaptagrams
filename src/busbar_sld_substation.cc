@@ -309,8 +309,8 @@ bool TryDetectSubstationBayCluster(
         }
       }
       const auto& bn = bcc_adj.at(cur);
-      const auto next = std::find_if(
-          bn.begin(), bn.end(), [prev](Id cand) { return cand != prev; });
+      const auto next = std::find_if(bn.begin(), bn.end(),
+                                     [prev](Id cand) { return cand != prev; });
       if (next == bn.end()) return false;
       prev = cur;
       cur = *next;
@@ -1261,8 +1261,8 @@ Rect ResolveComponentOverlapsAndReprojectBuses(
         if (!pin || !pin->dirs || (pin->dirs & (pin->dirs - 1))) continue;
         const Pin* other =
             FindPinPtr(working_blocks->at(edge.peer), edge.peer_pin);
-        if (!other || FacingBlockGap(r, pin->dirs, peer, other->dirs, obs_buf) >
-                          0.0) {
+        if (!other ||
+            FacingBlockGap(r, pin->dirs, peer, other->dirs, obs_buf) > 0.0) {
           continue;
         }
         if (FrontGap(peer.Pad(obs_buf), PinPosition(r, *pin), pin->dirs) <
@@ -1282,9 +1282,8 @@ Rect ResolveComponentOverlapsAndReprojectBuses(
     for (Id bid : comp_nodes) {
       comp_placed.emplace_back(bid, final_rects->at(bid));
     }
-    electrical_detail::RemoveOverlapsVpsc2D(&comp_placed, hints, cfg,
-                                            overlap && !comp_buses.empty() &&
-                                                pass == 0);
+    electrical_detail::RemoveOverlapsVpsc2D(
+        &comp_placed, hints, cfg, overlap && !comp_buses.empty() && pass == 0);
     for (const auto& kv : comp_placed) {
       (*final_rects)[kv.first] = kv.second;
     }

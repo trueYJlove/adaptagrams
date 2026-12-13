@@ -24,8 +24,8 @@ void TestWholeLayoutBudgetAndQualityGate() {
   };
   for (Id i = 1; i <= 8; ++i) {
     const double x = i * 60.0;
-    blocks[i] = {i, {x, 0, x + 40, 30},
-                 {{1, 0, 0.5, kLeft}, {2, 1, 0.5, kRight}}};
+    blocks[i] = {
+        i, {x, 0, x + 40, 30}, {{1, 0, 0.5, kLeft}, {2, 1, 0.5, kRight}}};
     if (i != 1) conns[i - 1] = {i - 1, i - 1, 2, i, 1};
   }
   for (Id physical_edges : {Id{0}, Id{4}, Id{7}}) {

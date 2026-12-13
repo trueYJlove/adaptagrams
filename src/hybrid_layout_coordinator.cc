@@ -2,8 +2,6 @@
 // plant placement, excitation docking, and closed-loop RTL resolution.
 // See docs/guide/09_electrical_and_hybrid_layout.md
 
-#include "hybrid_layout_internal.h"
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -14,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "hybrid_layout_internal.h"
 #include "layout_common_internal.h"
 
 namespace localroute {
@@ -239,9 +238,9 @@ bool ArrangePhysicalUpperZone(HybridLayoutContext* ctx) {
   // Quality is a property of the complete placement including the corridor.
   auto physical_cfg = ctx->cfg;
   physical_cfg.enable_quality_gate = false;
-  ctx->phys_res = ComputeElectricalLayout(phys_blocks, ctx->phys_conns,
-                                          phys_hints, physical_cfg,
-                                          phys_edge_hints, {});
+  ctx->phys_res =
+      ComputeElectricalLayout(phys_blocks, ctx->phys_conns, phys_hints,
+                              physical_cfg, phys_edge_hints, {});
   if (ctx->phys_res.skipped_due_to_budget) {
     return false;
   }
@@ -920,9 +919,8 @@ LayoutResult ComputeHybridLayout(
   // 5. Re-verify upper + lower routes, route cross-domain corridor, and merge.
   hybrid_detail::RouteHybridCorridorAndFinalize(&ctx, &result);
   if (cfg.enable_quality_gate) {
-    layout_detail::GatePhysicalPlacement(blocks, conns, hints,
-                                         ctx.working_blocks, ctx.final_rects,
-                                         &result);
+    layout_detail::GatePhysicalPlacement(
+        blocks, conns, hints, ctx.working_blocks, ctx.final_rects, &result);
   }
   result.elapsed_ms = std::chrono::duration<double, std::milli>(
                           std::chrono::steady_clock::now() - t_start)

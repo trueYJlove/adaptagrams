@@ -1089,8 +1089,8 @@ void TestBusbarSldSubstation32Bay() {
     }
     if (c.dst == 12) c.dst = 0;
   }
-  const auto zero = ComputeAutoLayout(zero_blocks, zero_conns, zero_hints,
-                                      cfg, edge_hints);
+  const auto zero =
+      ComputeAutoLayout(zero_blocks, zero_conns, zero_hints, cfg, edge_hints);
   CHECK(zero.fallback_route_conns.empty());
   CHECK(zero.layered_routes == res.layered_routes);
   const auto zero_rects = ToRectMap(zero.block_rects);
@@ -1141,8 +1141,10 @@ void TestBusbarSldConstrainedExit() {
     auto& b = blocks[id];
     b.id = id;
     b.rect = {x, y, x + widths[id - 1], y + heights[id - 1]};
-    b.pins = {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight},
-              {3, 0.5, 0.0, kUp}, {4, 0.5, 1.0, kDown}};
+    b.pins = {{1, 0.0, 0.5, kLeft},
+              {2, 1.0, 0.5, kRight},
+              {3, 0.5, 0.0, kUp},
+              {4, 0.5, 1.0, kDown}};
     auto& hint = hints[id];
     hint.is_physical = true;
     hint.physical_domain = LayoutPhysicalDomain::kElectrical;

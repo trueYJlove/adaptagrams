@@ -90,7 +90,8 @@ void TestPartialBoundary(const BlockTemplate& basic,
   note.connectors.push_back({1, b, 0, {}});
   canvas.mutable_canvas_model().annotations().push_back(note);
   QTemporaryDir dir;
-  require(dir.isValid() && canvas.SaveProjectFile(dir.filePath(QStringLiteral("chain.json"))),
+  require(dir.isValid() && canvas.SaveProjectFile(
+                               dir.filePath(QStringLiteral("chain.json"))),
           "save partial layout fixture");
   const auto& view = canvas.router_view();
   const auto before = view.all_routes();
