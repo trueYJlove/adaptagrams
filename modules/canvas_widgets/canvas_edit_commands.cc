@@ -584,6 +584,24 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
       RestoreRoutesBatch(is_redo ? cmd.after_routes : cmd.before_routes);
       break;
     }
+    case EditPayload::Kind::kUpdateDiagram:
+      for (const auto& change : cmd.diagram_changes) {
+        auto& sig = canvas_model_.EnsureSignal(change.id);
+        const auto& value = is_redo ? change.after : change.before;
+        if (change.before.type != change.after.type) sig.type = value.type;
+        if (change.before.domain != change.after.domain)
+          sig.domain = value.domain;
+        if (change.before.width != change.after.width)
+          sig.signal_dimension = value.width;
+      }
+      // Signal metadata changes neither geometry nor page ownership.
+      backdrop_valid_ = false;
+      InvalidateMinimapCache(false);
+      SyncRouterEquipotentialNets();
+      SyncActionBarOverlay();
+      update();
+      emit SelectionChanged();
+      return;
     case EditPayload::Kind::kEditText:
       ApplyTextEdit(cmd, is_redo);
       break;

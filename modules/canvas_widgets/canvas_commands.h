@@ -35,6 +35,7 @@ struct EditPayload {
     kUpdatePins,
     kModifyRoutes,
     kEditText,
+    kUpdateDiagram,
     kFormatBlocks,
     kEditInspector,
     kHealSignal,
@@ -61,6 +62,17 @@ struct EditPayload {
   CanvasBlockState new_block_visual;
   std::vector<CanvasDanglingSignal> dangling_signals;
   std::vector<CanvasDanglingSignal> removed_dangling_signals;
+  struct DiagramFields {
+    SignalType type = SignalType::kScalar;
+    PhysicalDomain domain = PhysicalDomain::kNone;
+    int width = 1;
+  };
+  struct DiagramChange {
+    localroute::Id id;
+    DiagramFields before;
+    DiagramFields after;
+  };
+  std::vector<DiagramChange> diagram_changes;
   TextTarget text_target = TextTarget::kNone;
   localroute::Id text_object_id = 0;
   std::string old_text;

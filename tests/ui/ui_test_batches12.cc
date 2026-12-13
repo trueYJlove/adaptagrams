@@ -127,6 +127,117 @@ void CheckSubsystemBoundary(const BlockTemplate& basic) {
   }
 }
 
+void CheckDiagramPropagation() {
+  using canvas::core::ModelSerializer;
+  using localroute::Id;
+  constexpr int kDepth = 128;
+  QTemporaryDir dir;
+  require(dir.isValid(), "diagram test directory unavailable");
+  const auto path = dir.filePath(QStringLiteral("diagram.json"));
+  for (bool reverse : {false, true}) {
+    canvas::core::SerializedProject project;
+    auto& page = project.pages.emplace_back();
+    auto block = [&](BlockKind kind, int column, int row,
+                     const char* tag = "") {
+      const Id id = static_cast<Id>(page.blocks.size() + 1);
+      const double x = column * 160.0, y = row * 120.0;
+      page.blocks.push_back({id,
+                             {x, y, x + 60, y + 60},
+                             {{100, 0, 0.25, localroute::kLeft},
+                              {101, 0, 0.75, localroute::kLeft},
+                              {200, 1, 0.5, localroute::kRight}}});
+      auto& visual = page.model.EnsureBlock(id, std::to_string(id));
+      visual.kind = kind;
+      visual.tag = tag;
+      return id;
+    };
+    auto wire = [&](Id src, Id dst, Id pin = 100) {
+      const Id i = static_cast<Id>(page.conns.size() + 1);
+      const Id id = reverse ? 1000 - i : i;
+      page.conns.push_back({id, src, 200, dst, pin});
+      page.model.EnsureSignal(id);
+      return id;
+    };
+    Id previous = block(BlockKind::kConstant, 0, 0);
+    for (int i = 1; i <= kDepth; ++i) {
+      const Id creator = block(BlockKind::kBusCreator, i, 0);
+      wire(previous, creator);
+      wire(block(BlockKind::kConstant, i - 1, 1), creator, 101);
+      previous = creator;
+    }
+    // A tag cycle merges its external input, never an old result in the file.
+    const Id a = block(BlockKind::kFrom, 0, 2, "A");
+    const Id b = block(BlockKind::kFrom, 0, 3, "B");
+    wire(previous, block(BlockKind::kGoto, kDepth + 1, 0, "A"));
+    wire(a, block(BlockKind::kGoto, 1, 2, "B"));
+    const Id feedback = wire(b, block(BlockKind::kGoto, 1, 3, "A"));
+    page.model.EnsureSignal(feedback).signal_dimension = 999;
+    const Id out = wire(b, block(BlockKind::kGain, 2, 3));
+    const Id manual = wire(previous, block(BlockKind::kGain, kDepth + 1, 1));
+    page.model.EnsureSignal(manual).type = SignalType::kWide;
+    page.model.EnsureSignal(manual).signal_dimension = 8;
+    const Id p = block(BlockKind::kGeneric, 0, 4);
+    const Id q = block(BlockKind::kGeneric, 1, 4);
+    page.model.FindBlock(p)->domain = PhysicalDomain::kElectrical;
+    page.model.FindBlock(q)->domain = PhysicalDomain::kElectrical;
+    const Id physical = wire(p, q);
+    const Id orphan = wire(block(BlockKind::kFrom, 0, 5, "lost"),
+                           block(BlockKind::kGain, 1, 5));
+    page.model.EnsureSignal(orphan).type = SignalType::kVirtualBus;
+    page.model.EnsureSignal(orphan).signal_dimension = 2;
+    if (reverse) std::reverse(page.conns.begin(), page.conns.end());
+    require(ModelSerializer::SaveToFile(path, project),
+            "diagram fixture save failed");
+
+    CanvasWidget c;
+    c.LoadTopology(0);
+    c.SetRouteMode(reverse ? CanvasWidget::RouteMode::kAsync
+                           : CanvasWidget::RouteMode::kSync);
+    require(c.LoadProjectFile(path) && !c.is_project_dirty(),
+            "diagram load failed");
+    const auto signal = [&](Id id) -> const CanvasSignalState& {
+      const auto* s = c.canvas_model().FindSignal(id);
+      require(s != nullptr, "diagram lost a signal");
+      return *s;
+    };
+    const auto resolved = [&] {
+      return signal(out).type == SignalType::kVirtualBus &&
+             signal(out).signal_dimension == kDepth + 1 &&
+             signal(feedback).signal_dimension == kDepth + 1 &&
+             signal(manual).type == SignalType::kWide &&
+             signal(manual).signal_dimension == 8 &&
+             signal(orphan).type == SignalType::kScalar &&
+             signal(orphan).signal_dimension == 1 &&
+             signal(physical).type == SignalType::kPhysical &&
+             signal(physical).domain == PhysicalDomain::kElectrical;
+    };
+    CanvasTestPeer::StepSmokeKeyPress(&c, Qt::Key_D, Qt::ControlModifier);
+    require(resolved() && c.is_project_dirty() && c.undo_count() == 1,
+            "one Ctrl+D must resolve a deep cascade and feedback atomically");
+    c.UpdateDiagram();
+    require(resolved() && c.undo_count() == 1, "Ctrl+D must be idempotent");
+    c.mutable_canvas_model().EnsureSignal(out).value_text = "independent";
+    require(c.Undo() && !c.is_project_dirty() &&
+                signal(out).type == SignalType::kScalar &&
+                signal(out).signal_dimension == 1 &&
+                signal(feedback).signal_dimension == 999 &&
+                signal(orphan).type == SignalType::kVirtualBus &&
+                signal(orphan).signal_dimension == 2 &&
+                signal(physical).domain == PhysicalDomain::kNone &&
+                signal(out).value_text == "independent",
+            "undo must restore only fields changed by Ctrl+D");
+    require(c.Redo() && resolved() && c.is_project_dirty() &&
+                signal(out).value_text == "independent" &&
+                c.SaveProjectFile(path) && !c.is_project_dirty(),
+            "redo must restore the computed fields and permit saving");
+    require(c.LoadProjectFile(path) && resolved(),
+            "saved diagram failed to reopen");
+    c.UpdateDiagram();
+    require(resolved() && !c.is_project_dirty() && !c.can_undo(),
+            "a freshly reopened diagram must already be at the fixed point");
+  }
+}
+
 void CheckProjectReopen(const BlockTemplate& basic) {
   using canvas::core::ModelSerializer;
   using canvas::core::SerializedProject;
@@ -287,6 +398,7 @@ void CheckProjectReopen(const BlockTemplate& basic) {
 }  // namespace
 
 void RunUiTestsBatches12(const UiTestContext& ctx) {
+  CheckDiagramPropagation();
   CheckProjectReopen(ctx.basic);
   CheckSubsystemBoundary(ctx.basic);
   MainWindow& win = ctx.win;

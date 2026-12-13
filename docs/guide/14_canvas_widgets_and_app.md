@@ -89,6 +89,7 @@ flowchart TB
 | `modules/canvas_widgets/canvas_editing.cc` | 实现全套图元编辑操作：`AddBlockFromTemplate()`（强制 `ClampBlockDimensions()` 5×5 下限）、`SpawnBlockAtCenter()`、`CopySelection()`、`CutSelection()`、`PasteSelection()`（支持连续粘贴阶梯偏移）、`SelectAll()`、`ClearSelection()`、多选对齐/分布/等尺寸（`AlignSelection()` 等）与混合选区删除。 |
 | `modules/canvas_widgets/canvas_subtree_copy.cc` | `CaptureSubtrees()` 按父页优先捕获子树；`PrepareBlockCopies()` 重建各页引用，`InstallCopiedPages()` 关联新所有者并刷新内容预览。 |
 | `modules/canvas_widgets/canvas_auto_arrange.cc` | 桥接 L0 排版引擎：`AutoRouteSelection()`（触发选中连线拥挤避让重布）与 `ArrangeSystemAutomatically()`（收集控制/电气/混合/母线单线图拓扑，调用 L0 `ComputeAutoLayout()`，经 `CanPublishLayout()` 预检候选几何，路由提交后用 `ApplyLayoutVisuals()` 回写变更字段；撤销与重做复用同一字段逻辑，并在超过异步阈值时配合 `WaitCursorGuard` 保护界面响应）。 |
+| `modules/canvas_widgets/canvas_diagram.cc` | 从 `UpdateDiagram()` 跟踪总线与标签传播：先按依赖求值，再把类型、物理域及维数的差异交给当前页撤销栈；排查反馈时先区分创建器环和纯标签环。 |
 | `modules/canvas_widgets/canvas_model_ops.cc` | 模型状态与检查器联动：提供 `CaptureViewportThumbnail()`、Viewmarks 失效标灰（`RefreshViewmarksValidity()`、`AddCurrentViewmark()`、`JumpToViewmarkById()`、`OpenViewmarksGallery()`）、单选查询（`GetSingleSelectedBlockId()`/`GetSingleSelectedConnId()`）与属性检查器回写（`UpdateBlockVisualFromInspector()` 等）。 |
 | `modules/canvas_widgets/canvas_selection_nav.cc` | Selection Mode 键盘焦点导航（`FocusNextBlock()`、`FocusFarthestBlock()`、`FocusTopLeftBlock()`、`ToggleFocusedBlockSelection()`）、Movement Mode 键盘微调（`MoveSelectionBy()`）、模型层级树构建与跳转（`BuildHierarchyTreeNodes()`、`NavigateToHierarchyTarget()`），以及调用 L1 `ModelSerializer` 的工程读写（`SaveProjectFile()` 等）。 |
 
