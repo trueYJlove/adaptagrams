@@ -553,37 +553,41 @@ std::vector<std::pair<Id, Rect>> PlaceSupernodesDigColaAndRows(
           }
           return s;
         };
-        const std::size_t nr = ga.rows.size();
-        for (int pass = 0; pass < 3; ++pass) {
-          for (std::size_t r0 = 0; r0 + 1 < nr; ++r0) {
-            const std::size_t r1 = r0 + 1;
-            if (ga.row_band[r0] != ga.row_band[r1]) continue;
-            const std::size_t s0 = ga.rows[r0].size();
-            const std::size_t s1 = ga.rows[r1].size();
-            for (std::size_t p0 = 0; p0 < s0; ++p0) {
-              std::size_t p_center = 0;
-              if (s0 > 1 && s1 > 1) {
-                p_center = static_cast<std::size_t>(
-                    std::llround(static_cast<double>(p0 * (s1 - 1u)) /
-                                 static_cast<double>(s0 - 1u)));
-              }
-              const std::size_t p1_lo = (p_center >= 2u) ? (p_center - 2u) : 0u;
-              const std::size_t p1_hi = std::min(s1 - 1u, p_center + 2u);
-              for (std::size_t p1 = p1_lo; p1 <= p1_hi; ++p1) {
-                const std::size_t u = ga.rows[r0][p0];
-                const std::size_t v = ga.rows[r1][p1];
-                const double before = node_cost(u, v) + node_cost(v, u);
+        // Both sweeps scan positions in the same order within each row pair.
+        auto improve_adjacent_rows = [&](std::size_t r0) {
+          const std::size_t r1 = r0 + 1;
+          if (ga.row_band[r0] != ga.row_band[r1]) return;
+          const std::size_t s0 = ga.rows[r0].size();
+          const std::size_t s1 = ga.rows[r1].size();
+          for (std::size_t p0 = 0; p0 < s0; ++p0) {
+            std::size_t p_center = 0;
+            if (s0 > 1 && s1 > 1) {
+              p_center = static_cast<std::size_t>(
+                  std::llround(static_cast<double>(p0 * (s1 - 1u)) /
+                               static_cast<double>(s0 - 1u)));
+            }
+            const std::size_t p1_lo = (p_center >= 2u) ? (p_center - 2u) : 0u;
+            const std::size_t p1_hi = std::min(s1 - 1u, p_center + 2u);
+            for (std::size_t p1 = p1_lo; p1 <= p1_hi; ++p1) {
+              const std::size_t u = ga.rows[r0][p0];
+              const std::size_t v = ga.rows[r1][p1];
+              const double before = node_cost(u, v) + node_cost(v, u);
+              std::swap(ga.rows[r0][p0], ga.rows[r1][p1]);
+              std::swap(ga.row_of[u], ga.row_of[v]);
+              std::swap(ga.pos_in_row[u], ga.pos_in_row[v]);
+              const double after = node_cost(u, v) + node_cost(v, u);
+              if (after >= before - 1e-9) {
                 std::swap(ga.rows[r0][p0], ga.rows[r1][p1]);
                 std::swap(ga.row_of[u], ga.row_of[v]);
                 std::swap(ga.pos_in_row[u], ga.pos_in_row[v]);
-                const double after = node_cost(u, v) + node_cost(v, u);
-                if (after >= before - 1e-9) {
-                  std::swap(ga.rows[r0][p0], ga.rows[r1][p1]);
-                  std::swap(ga.row_of[u], ga.row_of[v]);
-                  std::swap(ga.pos_in_row[u], ga.pos_in_row[v]);
-                }
               }
             }
+          }
+        };
+        const std::size_t nr = ga.rows.size();
+        for (int pass = 0; pass < 3; ++pass) {
+          for (std::size_t r0 = 0; r0 + 1 < nr; ++r0) {
+            improve_adjacent_rows(r0);
           }
           for (std::size_t r = 0; r < nr; ++r) {
             const std::size_t sr = ga.rows[r].size();
@@ -600,36 +604,8 @@ std::vector<std::pair<Id, Rect>> PlaceSupernodesDigColaAndRows(
               }
             }
           }
-          for (std::size_t r0 = nr; r0-- > 1;) {
-            const std::size_t r_hi = r0;
-            const std::size_t r_lo = r0 - 1;
-            if (ga.row_band[r_lo] != ga.row_band[r_hi]) continue;
-            const std::size_t s0 = ga.rows[r_lo].size();
-            const std::size_t s1 = ga.rows[r_hi].size();
-            for (std::size_t p0 = 0; p0 < s0; ++p0) {
-              std::size_t p_center = 0;
-              if (s0 > 1 && s1 > 1) {
-                p_center = static_cast<std::size_t>(
-                    std::llround(static_cast<double>(p0 * (s1 - 1u)) /
-                                 static_cast<double>(s0 - 1u)));
-              }
-              const std::size_t p1_lo = (p_center >= 2u) ? (p_center - 2u) : 0u;
-              const std::size_t p1_hi = std::min(s1 - 1u, p_center + 2u);
-              for (std::size_t p1 = p1_lo; p1 <= p1_hi; ++p1) {
-                const std::size_t u = ga.rows[r_lo][p0];
-                const std::size_t v = ga.rows[r_hi][p1];
-                const double before = node_cost(u, v) + node_cost(v, u);
-                std::swap(ga.rows[r_lo][p0], ga.rows[r_hi][p1]);
-                std::swap(ga.row_of[u], ga.row_of[v]);
-                std::swap(ga.pos_in_row[u], ga.pos_in_row[v]);
-                const double after = node_cost(u, v) + node_cost(v, u);
-                if (after >= before - 1e-9) {
-                  std::swap(ga.rows[r_lo][p0], ga.rows[r_hi][p1]);
-                  std::swap(ga.row_of[u], ga.row_of[v]);
-                  std::swap(ga.pos_in_row[u], ga.pos_in_row[v]);
-                }
-              }
-            }
+          for (std::size_t r1 = nr; r1-- > 1;) {
+            improve_adjacent_rows(r1 - 1);
           }
         }
       }

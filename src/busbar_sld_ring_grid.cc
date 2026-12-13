@@ -24,14 +24,7 @@ struct ChainSegment {
   Id a = 0;
   Id b = 0;
   std::vector<Id> chain_blocks;  // ordered from a -> b (empty if direct)
-  std::vector<Id> conn_ids;      // length == chain_blocks.size() + 1
-  Id a_pin = 0;
-  Id b_pin = 0;
-  Id first_chain_in_pin = 0;
-  Id last_chain_out_pin = 0;
-  bool is_bus_chain = false;
   bool in_core = false;
-  bool on_principal_cycle = false;
 };
 
 }  // namespace
@@ -142,19 +135,11 @@ bool LayoutSingleComponent(
       }
       ChainSegment seg;
       seg.a = u;
-      seg.a_pin = first_e.my_pin;
-      seg.conn_ids.push_back(first_e.cid);
       visited_conns.insert(first_e.cid);
 
       Id cur = first_e.peer;
       Id prev = u;
-      Id last_pin_on_cur = first_e.peer_pin;
-      bool first_hop = true;
       while (!graph_node_set.count(cur)) {
-        if (first_hop) {
-          seg.first_chain_in_pin = last_pin_on_cur;
-          first_hop = false;
-        }
         seg.chain_blocks.push_back(cur);
         const auto& c_edges = adj.at(cur);
         IncidentEdge next_e{};
@@ -167,29 +152,13 @@ bool LayoutSingleComponent(
           }
         }
         if (!found) break;
-        if (c_edges.size() == 2) {
-          seg.last_chain_out_pin = next_e.my_pin;
-        }
         visited_conns.insert(next_e.cid);
-        seg.conn_ids.push_back(next_e.cid);
         prev = cur;
         cur = next_e.peer;
-        last_pin_on_cur = next_e.peer_pin;
       }
       if (!graph_node_set.count(cur)) continue;
-      if (seg.chain_blocks.size() == 1) {
-        const auto& c_edges = adj.at(seg.chain_blocks.front());
-        for (const IncidentEdge& cand : c_edges) {
-          if (cand.cid == seg.conn_ids.back()) {
-            seg.last_chain_out_pin = cand.my_pin;
-          }
-        }
-      }
       seg.b = cur;
-      seg.b_pin = last_pin_on_cur;
       if (seg.a == seg.b && seg.chain_blocks.empty()) continue;
-      seg.is_bus_chain = (seg.a != seg.b && busbar_set.count(seg.a) &&
-                          busbar_set.count(seg.b));
       const std::size_t idx = chains.size();
       chains.push_back(std::move(seg));
       cnode_chains[u].push_back(idx);
@@ -329,7 +298,6 @@ bool LayoutSingleComponent(
       std::reverse(rev_nodes.begin(), rev_nodes.end());
       for (std::size_t eid : rev_eids) {
         chains[eid].in_core = true;
-        chains[eid].on_principal_cycle = true;
       }
       for (Id nid : rev_nodes) {
         if (core_node_set.insert(nid).second) core_nodes.push_back(nid);
@@ -352,10 +320,8 @@ bool LayoutSingleComponent(
 
   struct RadialTree {
     Id root_bus = 0;
-    std::size_t entry_chain = 0;
     Id first_node = 0;
     std::vector<Id> members;
-    std::vector<std::size_t> internal_chains;
     bool has_fault_or_breaker = false;
     bool has_source_bus = false;
   };
@@ -366,13 +332,11 @@ bool LayoutSingleComponent(
   auto collect_radial = [&](Id root_bus, std::size_t start_eid) {
     RadialTree rt;
     rt.root_bus = root_bus;
-    rt.entry_chain = start_eid;
     std::unordered_set<Id> seen_nodes;
     std::queue<Id> q;
 
     auto add_chain = [&](std::size_t eid) {
       if (assigned_radial_chains.insert(eid).second) {
-        rt.internal_chains.push_back(eid);
         for (Id cb : chains[eid].chain_blocks) {
           if (seen_nodes.insert(cb).second && !core_block_set.count(cb)) {
             rt.members.push_back(cb);
@@ -591,14 +555,6 @@ bool LayoutSingleComponent(
       }
       if (reverse_dir) {
         std::reverse(cycle.begin() + 1, cycle.end());
-      }
-    }
-    for (std::size_t i = 0; i < cycle.size(); ++i) {
-      const Id u = cycle[i];
-      const Id v = cycle[(i + 1) % cycle.size()];
-      for (std::size_t eid : core_adj[u]) {
-        const Id other = (chains[eid].a == u) ? chains[eid].b : chains[eid].a;
-        if (other == v) chains[eid].on_principal_cycle = true;
       }
     }
   }

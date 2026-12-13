@@ -87,7 +87,7 @@ flowchart TD
   - 锁定与区域：`locked`（锁定块不可移动，自动转为固定障碍物）、`area_id` 与 `parent_area_id`（支持树形嵌套 Area）；
   - 反馈与空间记忆：`is_state_or_delay`（延时/状态块优先作为破环点）、`allow_auto_flip`、`is_flipped`、`has_orig_pos` 与 `orig_center_y`（用于平局保持用户原有上下记忆）；
   - 标签留白与文本宽容度：`label_top_pad` / `label_bottom_pad` / `label_left_pad` / `label_right_pad`、`min_content_width`。
-- **`EdgeLayoutHint`**：记录连线标签尺寸 `label_width` / `label_height`（供动态走廊定宽预留标签空间），以及供电气引擎使用的 `is_physical`、`physical_domain`、`phase_index`。
+- **`EdgeLayoutHint`**：记录连线标签尺寸 `label_width` / `label_height`（分层走廊定宽只读取 `label_width`），以及供电气引擎使用的 `is_physical`、`physical_domain`、`phase_index`。
 - **`LayoutConfig`**：集中控制所有阈值，例如 `base_col_gap = 60.0`、`max_col_gap = 360.0`、`row_gap = 32.0`、`max_total_nodes_budget = 60000`、`global_net_fanout_threshold = 15`、`max_area_nesting_depth = 3`、`target_component_aspect_ratio = 1.6`、`flow_right_to_left = false`、`enable_quality_gate = false`。
 - **`LayoutPass`**：每次分层排版只建立一个预算账户。每个可移动块和 Area 代理只进入一个子图，跨层虚节点按实际生成量扣除，所有非连通分量与嵌套层共享上限。超出预算直接返回空布局与 `skipped_due_to_budget`，不交付已算出的部分结果。
 - **`LayoutResult`**：除新矩形 `block_rects` 与 `area_rects` 外，还回传被自动翻转模块的 `block_flipped_states` 与镜像后的 `block_updated_pins`，以及直出走廊折线 `layered_routes` 和需要交回 A* 兜底的 `fallback_route_conns`。
@@ -137,7 +137,7 @@ flowchart TD
 如果一个全局时钟/复位信号从第 0 列扇出到 20 个不同列的模块，传统做法会在中间每列插入 20 个虚节点，把画布撑成一条密密麻麻的“黑带”。`RunComponentLayering()` 用两招治本：
 
 1. **高扇出外围总线**：统计每个 `net_key = (src_block << 32) | src_pin` 的出边扇出数与跨层跨度；当扇出 $\ge$ `cfg.global_net_fanout_threshold`（默认 `15`）且最大跨度 `> 3` 层时，整网剥离出主图虚节点体系，记入 `global_bus_order`，后续统一铺设在画布顶部或底部的水平外围总线上。
-2. **共享 `NetKey` 虚节点链**：启用 `cfg.enable_shared_net_dummies` 时，同一 `(src_block, src_pin)` 跨越多个中间层时，在每个中间层**只插入 1 个共享虚节点**（由 `dummy_net_key` 标识），同源多目标共享同一条水平直通轨，直到目标所在列前才分叉。如果累积节点数超过 `budget_limit`（默认 `60000`），立刻置 `skipped_due_to_budget = true` 熔断退出。
+2. **共享 `NetKey` 虚节点链**：启用 `cfg.enable_shared_net_dummies` 时，同一 `(src_block, src_pin)` 跨越多个中间层时，在每个中间层**只插入 1 个共享虚节点**（`edge_dummy_lnodes` 记录每条边所经过的虚节点索引），同源多目标共享同一条水平直通轨，直到目标所在列前才分叉。如果累积节点数超过 `budget_limit`（默认 `60000`），立刻置 `skipped_due_to_budget = true` 熔断退出。
 
 ---
 

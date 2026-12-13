@@ -162,6 +162,8 @@ struct LayoutResult {
 2. **错位 3 路 T 节点消歧**：检查生成树中所有度数 $\ge 4$ 的交汇点，沿母线方向微移 1 个网格步长（`grid_snap`），将其拆分为两个间距清晰的 **3 路 T 节点**，严格避免原理图中“十字交叉是否电气相连”的歧义。
 3. **零穿块校验与自动回退**：所有电气折线（包括 Rail 母线与 HVW-RSMT 支线）统一调用 `ValidateAndSimplifyRoute()` 校验；校验通过的路线写入 `layered_routes` 并标记 `RouteMethod::kElectrical`，校验失败（存在障碍穿块或窄缝冲突）的边自动写入 `fallback_route_conns`，交由现有 `LocalOrthogonalRouter::AutoRouteConnectors` 与 `ChannelNudger` 完成最终安全布线。
 
+对于成束的双端三相连线，按无序模块对分组，组内按 `phase_index`、连线 ID 排序。反向连线在输出时恢复原始源端到目标端的点序。
+
 ### 4.6 混合域双引擎协同（`HybridLayoutCoordinator`）
 
 当画布同时包含物理电气回路与有向控制逻辑（如截图中的 Boost 主回路 + Step/Pulse 驱动 + 未来可能扩展的 PI 电压电流闭环）时：

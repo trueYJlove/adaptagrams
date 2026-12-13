@@ -728,8 +728,7 @@ ComponentLayeringResult RunComponentLayering(
     const std::vector<SubNode>& nodes, const std::vector<SubEdge>& edges,
     const std::vector<std::size_t>& comp_node_indices,
     const std::vector<std::size_t>& comp_edge_indices, const LayoutConfig& cfg,
-    std::size_t used_budget_nodes, std::size_t budget_limit,
-    bool emit_route_plans) {
+    std::size_t used_budget_nodes, std::size_t budget_limit) {
   ComponentLayeringResult res;
   const std::size_t cn = comp_node_indices.size();
   const std::size_t ce = comp_edge_indices.size();
@@ -1195,10 +1194,9 @@ ComponentLayeringResult RunComponentLayering(
 
   // Step 2b: Detect high-fanout global peripheral bus nets & shared NetKey
   // dummy chains (excluding feedback chain edges).
-  if (emit_route_plans && cfg.enable_layered_channel_routing &&
+  if (cfg.enable_layered_channel_routing &&
       cfg.global_net_fanout_threshold > 0) {
     struct NetStats {
-      std::size_t src = 0;
       std::size_t src_layer = 0;
       std::size_t max_dst_layer = 0;
       std::unordered_set<std::size_t> dst_nodes;
@@ -1217,7 +1215,6 @@ ComponentLayeringResult RunComponentLayering(
       if (it == net_stats.end()) {
         net_keys_ordered.push_back(e.net_key);
         it = net_stats.emplace(e.net_key, NetStats{}).first;
-        it->second.src = e.u;
         it->second.src_layer = res.layer[e.u];
         it->second.max_dst_layer = res.layer[e.v];
       } else {
@@ -1345,7 +1342,6 @@ ComponentLayeringResult RunComponentLayering(
     ln.local_node_idx = i;
     ln.tie_id = sn.orig_id;
     ln.is_feedback = res.is_feedback_node[i];
-    ln.is_feedback_chain = res.is_feedback_chain_node[i];
     ln.has_orig_pos = sn.has_orig_pos;
     ln.orig_center_y = sn.orig_center_y;
     ln.layer = res.layer[i];
@@ -1396,7 +1392,6 @@ ComponentLayeringResult RunComponentLayering(
         d.is_dummy = true;
         d.tie_id = sp.min_edge_id;
         d.is_feedback = false;
-        d.dummy_net_key = nk;
         d.layer = ml;
         d.occ_h = dummy_h;
         const std::size_t d_id = res.lnodes.size();
@@ -1459,7 +1454,6 @@ ComponentLayeringResult RunComponentLayering(
           d.is_dummy = true;
           d.tie_id = e.orig_id;
           d.is_feedback = true;
-          d.dummy_net_key = e.net_key;
           d.layer = ml;
           d.occ_h = dummy_h;
           const std::size_t d_id = res.lnodes.size();
@@ -1521,7 +1515,6 @@ ComponentLayeringResult RunComponentLayering(
           d.is_dummy = true;
           d.tie_id = e.orig_id;
           d.is_feedback = e.reversed;
-          d.dummy_net_key = e.net_key;
           d.layer = ml;
           d.occ_h = dummy_h;
           const std::size_t d_id = res.lnodes.size();

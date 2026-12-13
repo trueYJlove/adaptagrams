@@ -535,8 +535,7 @@ std::vector<Id> LocalOrthogonalRouter::ApplyChannelNudging(
 
       auto try_detour = [&](const std::vector<OccupiedSegment>& occ) -> Route {
         Route r = SolveOne(target, /*settled=*/false,
-                           /*force_auto_route=*/false,
-                           /*allow_congestion=*/false, &occ);
+                           /*force_auto_route=*/false, &occ);
         if (r.status != Status::kValid) {
           return {};
         }
@@ -837,7 +836,7 @@ void LocalOrthogonalRouter::Publish(Id id, Route route, bool keep_tight) {
 }
 
 Route LocalOrthogonalRouter::SolveOne(
-    const Conn& c, bool settled, bool force_auto_route, bool allow_congestion,
+    const Conn& c, bool settled, bool force_auto_route,
     const std::vector<OccupiedSegment>* hard_avoid) const {
   const auto& src = blocks_.at(c.src);
   const auto& dst = blocks_.at(c.dst);
@@ -1279,25 +1278,12 @@ Route LocalOrthogonalRouter::SolveOne(
 
     const std::vector<OccupiedSegment>* occ_ptr = nullptr;
     bool occ_hard = false;
-    std::vector<OccupiedSegment> local_occupied;
     if (hard_avoid && !hard_avoid->empty()) {
       occ_ptr = hard_avoid;
       occ_hard = true;
     } else if (force_auto_route && cfg_.wire_overlap_penalty > 0.0) {
       occ_ptr =
           precollected_occupied.empty() ? nullptr : &precollected_occupied;
-    } else if (allow_congestion && cfg_.wire_overlap_penalty > 0.0 &&
-               obs.size() <= 60) {
-      std::vector<Id> obs_ids;
-      obs_ids.reserve(obs.size());
-      for (const Block* b_obs : obs) {
-        obs_ids.push_back(b_obs->id);
-      }
-      local_occupied = CollectOccupiedForBlocks(
-          c, obs_ids, conns_, adjacent_, routes_, 128, &equipotential_net_ids_);
-      if (!local_occupied.empty()) {
-        occ_ptr = &local_occupied;
-      }
     }
 
     if (accept(solver_->Solve({cfg_, c, obs, settled && cfg_.settle_nudge,
@@ -1331,8 +1317,7 @@ std::vector<Id> LocalOrthogonalRouter::RerouteAffected(
     }
   }
   for (Id id : ids) {
-    Publish(id, SolveOne(conns_.at(id), settled, /*force_auto_route=*/false,
-                         /*allow_congestion=*/false));
+    Publish(id, SolveOne(conns_.at(id), settled, /*force_auto_route=*/false));
   }
   if (cfg_.enable_channel_nudging && !ids.empty()) {
     (void)ApplyChannelNudging({ids.begin(), ids.end()}, false, settled);
@@ -1351,8 +1336,7 @@ std::vector<Id> LocalOrthogonalRouter::RerouteConnectors(
   }
   for (Id id : ids) {
     Publish(id, SolveOne(conns_.at(id), settled,
-                         /*force_auto_route=*/false,
-                         /*allow_congestion=*/false));
+                         /*force_auto_route=*/false));
   }
   if (cfg_.enable_channel_nudging && !ids.empty()) {
     (void)ApplyChannelNudging({ids.begin(), ids.end()}, false, settled);
@@ -1361,8 +1345,7 @@ std::vector<Id> LocalOrthogonalRouter::RerouteConnectors(
 }
 
 void LocalOrthogonalRouter::RouteConnector(Id id) {
-  Publish(id, SolveOne(conns_.at(id), false, /*force_auto_route=*/false,
-                       /*allow_congestion=*/false));
+  Publish(id, SolveOne(conns_.at(id), false, /*force_auto_route=*/false));
   if (cfg_.enable_channel_nudging) {
     (void)ApplyChannelNudging({id}, false);
   }
@@ -1468,8 +1451,7 @@ std::vector<Id> LocalOrthogonalRouter::AutoRouteConnectors(
     ParallelForIndex(
         changed.size(), changed.size() < 64 ? 1 : 0, [&](std::size_t i) {
           results[i] = SolveOne(std::as_const(conns_).at(changed[i]),
-                                /*settled=*/true, /*force_auto_route=*/true,
-                                /*allow_congestion=*/true);
+                                /*settled=*/true, /*force_auto_route=*/true);
         });
     for (std::size_t i = 0; i < changed.size(); ++i) {
       Publish(changed[i], std::move(results[i]));

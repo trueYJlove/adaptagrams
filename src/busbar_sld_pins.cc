@@ -276,15 +276,10 @@ void SolveBusbarResizingAndPins(
     }
   }
 
-  enum class ExitFace { kSide0, kSide1 };
-  struct ResolvedSlot {
-    PinSlot slot;
-    ExitFace face = ExitFace::kSide0;
-  };
   std::vector<PinSlot> side0_slots;
   std::vector<PinSlot> side1_slots;
   std::vector<PinSlot> collinear_slots;
-  std::unordered_map<Id, ResolvedSlot> resolved_by_pin;
+  std::unordered_map<Id, PinSlot> resolved_by_pin;
 
   const double spacing =
       std::max(8.0, std::max(FiniteOr(h.busbar_pin_spacing, 24.0),
@@ -546,13 +541,13 @@ void SolveBusbarResizingAndPins(
   double min_t = std::numeric_limits<double>::max();
   double max_t = std::numeric_limits<double>::lowest();
   for (const PinSlot& s : side0_slots) {
-    resolved_by_pin[s.pin_id] = {s, ExitFace::kSide0};
+    resolved_by_pin[s.pin_id] = s;
     min_t = std::min(min_t, s.t_final);
     max_t = std::max(max_t, s.t_final);
     has_slots = true;
   }
   for (const PinSlot& s : side1_slots) {
-    resolved_by_pin[s.pin_id] = {s, ExitFace::kSide1};
+    resolved_by_pin[s.pin_id] = s;
     min_t = std::min(min_t, s.t_final);
     max_t = std::max(max_t, s.t_final);
     has_slots = true;
@@ -594,17 +589,17 @@ void SolveBusbarResizingAndPins(
     if (sit == resolved_by_pin.end()) {
       continue;
     }
-    const ResolvedSlot& rsl = sit->second;
+    const PinSlot& slot = sit->second;
     const double norm_t =
-        std::clamp((rsl.slot.t_final - span_min) / span, 0.0, 1.0);
+        std::clamp((slot.t_final - span_min) / span, 0.0, 1.0);
     if (horz) {
       p.x = norm_t;
-      p.y = rsl.slot.is_positive_side ? 1.0 : 0.0;
-      p.dirs = rsl.slot.is_positive_side ? kDown : kUp;
+      p.y = slot.is_positive_side ? 1.0 : 0.0;
+      p.dirs = slot.is_positive_side ? kDown : kUp;
     } else {
       p.y = norm_t;
-      p.x = rsl.slot.is_positive_side ? 1.0 : 0.0;
-      p.dirs = rsl.slot.is_positive_side ? kRight : kLeft;
+      p.x = slot.is_positive_side ? 1.0 : 0.0;
+      p.dirs = slot.is_positive_side ? kRight : kLeft;
     }
   }
 }

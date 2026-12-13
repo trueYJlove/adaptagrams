@@ -65,6 +65,7 @@
    * 初始窗口取起止点包围盒外扩 `padding + buffer`，随后每轮重试按 `padding * 2^attempt` 扩张（最多 `retries` 轮）。
    * 若窗口内障碍数超过 `budget`（默认 `120`），优先保留 `required` 集合（起止模块 + 前序轮次实际碰撞到的第三方模块），其余按到起止线段垂直距离用 `std::nth_element` 截断保留最近的障碍物。
    * 求解器返回候选折线后，`accept()` 逐段回查**完整全局 `SpatialGridIndex`**；若发生碰撞，将命中的实际障碍物写入 `required` 并进入下一轮重试。当某轮失败且 `out.outcome != Outcome::kCollision`（如截断窗口 A* 步数耗尽），若本轮截断后障碍集 `ids` 与上一轮完全一致（`attempt > 0`），或满足 `window_capped && attempt >= 1`，立即早停退出，消除截断窗口下的无效倍增重试。
+   * `SolveOne` 在强制整理且 `wire_overlap_penalty > 0` 时预先采集一次占用线段，供简单候选和后续各轮求解共用。分轨绕行传入非空 `hard_avoid` 时优先执行硬避让，不依赖软惩罚开关。
    * 批量整理入口 `AutoRouteConnectors()` 在 `< 64` 串行与 `>= 64` 并发（`std::atomic<size_t>` + `std::async` 仅对只读图与 `SolveOne` 并发计算）下采用统一的快照两段式语义：均先基于同一清空快照完成全部 `SolveOne` 求解，再在主线程按有序 `changed` 列表统一执行 `Publish()` 与 `ApplyChannelNudging()`，确保跨 `64` 阈值无拥塞语义跳变。
 4. **确定性外环兜底降级（`MakeOuterLoopFallback`）**：
    * 若出现引脚埋入（`Outcome::kBuriedPin`）、重试耗尽或超出障碍预算（`Outcome::kObstacleBudget` / `Outcome::kCollision`），保留 `Status::kDisplayOnly` 语义（绝不伪装为 `Status::kValid`），并按模块是否重叠严格分支：
