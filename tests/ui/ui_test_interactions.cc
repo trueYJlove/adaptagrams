@@ -717,6 +717,64 @@ void TestInspectorHistoryAndSave(const BlockTemplate& basic) {
   }
 }
 
+void TestNoOpArrangeHistory(const BlockTemplate& basic) {
+  QTemporaryDir dir;
+  require(dir.isValid(), "no-op layout temporary directory");
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
+    for (bool partial : {false, true}) {
+      CanvasWidget w;
+      w.LoadTopology(0);
+      w.SetRouteMode(mode);
+      const auto a = w.AddBlockFromTemplate(basic, {-250, -80});
+      const auto b = w.AddBlockFromTemplate(basic, {250, 80});
+      const auto wire = w.AddWire(a, 200, b, 100);
+      const auto select = [&] {
+        w.ClearSelection();
+        if (partial) CanvasTestPeer::StepSmokeSelectBlocks(&w, {a, b});
+      };
+      select();
+      w.ArrangeSystemAutomatically();
+      w.ArrangeSystemAutomatically();
+      const auto extra = w.AddBlockFromTemplate(basic, {5000, 5000});
+      require(w.Undo() && w.redo_count() == 1, "one redo before stable layout");
+      select();
+      const auto selected = w.selected_blocks();
+      const auto reference = w.reference_block_id();
+      const auto history = w.undo_count();
+      const auto route = w.router_view().route(wire);
+      const auto path = dir.filePath("layout.json");
+      const auto snapshot = [&] {
+        require(w.SaveProjectFile(path), "save stable layout");
+        QFile file(path);
+        require(file.open(QFile::ReadOnly), "read stable layout");
+        return file.readAll();
+      };
+      const auto bytes = snapshot();
+      w.ArrangeSystemAutomatically();
+      require(!w.is_project_dirty() && w.undo_count() == history &&
+                  w.redo_count() == 1 && w.selected_blocks() == selected &&
+                  w.reference_block_id() == reference &&
+                  w.router_view().route(wire).points == route.points &&
+                  snapshot() == bytes,
+              "unchanged layout must preserve selection, clean index and redo");
+      require(w.Redo() && w.router_view().all_blocks().count(extra) && w.Undo(),
+              "original redo branch must remain usable");
+
+      // A visual-only edit is not a no-op even when all points agree.
+      select();
+      w.mutable_canvas_model().EnsureSignal(wire).is_diagonal_manual = true;
+      w.ArrangeSystemAutomatically();
+      require(w.is_project_dirty() && w.undo_count() == history + 1 &&
+                  !w.redo_count() &&
+                  !w.canvas_model().FindSignal(wire)->is_diagonal_manual &&
+                  w.Undo() &&
+                  w.canvas_model().FindSignal(wire)->is_diagonal_manual,
+              "clearing a manual diagonal is undoable and replaces redo");
+    }
+  }
+}
+
 void TestPrunedArrangeUndoPreservesManualRoute() {
   QTemporaryDir dir;
   require(dir.isValid(), "pruned layout history temp dir");
@@ -768,6 +826,9 @@ void TestPrunedArrangeUndoPreservesManualRoute() {
 
     localroute::Route first_arranged;
     for (int i = 0; i < 4; ++i) {
+      // Exercise four real edits; repeated identical layouts do not count.
+      config.auto_layout.base_col_gap = 60.0 + 20.0 * i;
+      canvas.ApplyInteractionConfig(config);
       canvas.ClearSelection();
       canvas.ArrangeSystemAutomatically();
       settle();
@@ -1168,6 +1229,7 @@ void RunUiTestsProjectSessions(const BlockTemplate& basic) {
   TestConvertedTagScope(basic);
   TestInspectorFieldOwnership(basic);
   TestInspectorHistoryAndSave(basic);
+  TestNoOpArrangeHistory(basic);
   TestPrunedArrangeUndoPreservesManualRoute();
 }
 

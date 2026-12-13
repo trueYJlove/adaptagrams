@@ -35,6 +35,45 @@ using namespace canvas_geometry;
 
 namespace {
 
+// Compare the actual post-fallback edit, not just the placement proposal.
+// Solver counters and profile timings are not document state. Even a route
+// with identical vertices is an edit if it unlocks a manual connection.
+bool LayoutChangesDocument(const EditPayload& cmd) {
+  if (!cmd.layout_poses.empty() || !cmd.layout_cleared_diagonals.empty()) {
+    return true;
+  }
+  const auto same_rect = [](localroute::Rect a, localroute::Rect b) {
+    return a.l == b.l && a.t == b.t && a.r == b.r && a.b == b.b;
+  };
+  for (const auto& kv : cmd.layout_annotation_rects) {
+    if (!same_rect(kv.second.first, kv.second.second)) return true;
+  }
+  const auto same_records = [](const auto& before, const auto& after,
+                               const auto& same) {
+    return std::equal(before.begin(), before.end(), after.begin(), after.end(),
+                      [&](const auto& a, const auto& b) {
+                        return a.first == b.first && same(a.second, b.second);
+                      });
+  };
+  const auto same_pins = [](const auto& a, const auto& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                      [](const localroute::Pin& p, const localroute::Pin& q) {
+                        return p.id == q.id && p.dirs == q.dirs && p.x == q.x &&
+                               p.y == q.y;
+                      });
+  };
+  const auto same_route = [](const localroute::Route& a,
+                             const localroute::Route& b) {
+    return a.user_modified == b.user_modified && a.status == b.status &&
+           a.method == b.method && a.outcome == b.outcome &&
+           a.points == b.points;
+  };
+  return !same_records(cmd.before_rects, cmd.after_rects, same_rect) ||
+         !same_records(cmd.before_block_pins, cmd.after_block_pins,
+                       same_pins) ||
+         !same_records(cmd.before_routes, cmd.after_routes, same_route);
+}
+
 localroute::LayoutPhysicalDomain ToLayoutPhysicalDomain(
     canvas::core::PhysicalDomain domain) {
   switch (domain) {
@@ -1083,10 +1122,18 @@ void CanvasWidget::ArrangeSystemAutomatically() {
       cmd.layout_cleared_diagonals.push_back(cid);
     }
   }
-  ApplyLayoutVisuals(cmd, /*is_redo=*/true);
+  const bool changed = LayoutChangesDocument(cmd);
+  if (changed) ApplyLayoutVisuals(cmd, /*is_redo=*/true);
 
   route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
   RecordRouteSample(route_time_ms_);
+  if (!changed) {
+    // A no-op push would discard redo and mark a clean stack as dirty.
+    emit StatusChanged();
+    emit StatusMessageRequested(
+        QStringLiteral("布局未变化，已保留撤销和重做历史"));
+    return;
+  }
   SyncAttachedDanglingSignals();
   RebuildRouteCache();
   PushEditPayload(std::move(cmd), QStringLiteral("Auto Arrange"));
