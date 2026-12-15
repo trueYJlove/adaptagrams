@@ -47,7 +47,8 @@ PhysicalDomain CanvasWidget::EffectivePinDomain(localroute::Id block_id,
   return vis->domain;
 }
 
-bool CanvasWidget::ArePinsCompatible(const PinHit& a, const PinHit& b) const {
+bool CanvasWidget::ArePinsCompatible(const PinHit& a, const PinHit& b,
+                                     const localroute::Conn* replacing) const {
   if (!a.valid || !b.valid) return false;
   if (a.block_id == b.block_id && a.pin_id == b.pin_id) return false;
   const auto& all_blocks = ActiveView().all_blocks();
@@ -78,10 +79,16 @@ bool CanvasWidget::ArePinsCompatible(const PinHit& a, const PinHit& b) const {
   const bool b_in = IsInputPinSide(ClassifyPinSide(*pb));
   if (a_in == b_in) return false;
   const PinHit& in_hit = a_in ? a : b;
-  if (IsPinConnected(in_hit.block_id, in_hit.pin_id)) {
+  if (!IsPinConnected(in_hit.block_id, in_hit.pin_id)) return true;
+
+  // Moving the source keeps its own input occupied until release. Ignore
+  // just that one reference, never a second driver or a different input.
+  if (!replacing || replacing->dst != in_hit.block_id ||
+      replacing->dp != in_hit.pin_id) {
     return false;
   }
-  return true;
+  const auto& pins = connected_pins_by_block_.at(in_hit.block_id);
+  return std::count(pins.begin(), pins.end(), in_hit.pin_id) == 1;
 }
 
 std::vector<CanvasWidget::PinHit> CanvasWidget::CollectCompatiblePortTargets(
@@ -1035,228 +1042,173 @@ void CanvasWidget::FinishVertexDrag() {
   update();
 }
 
-void CanvasWidget::UpdateReattachEndpointDrag(const QPointF& screen_pos) {
-  drag_current_world_ = ScreenToWorld(screen_pos);
-  hover_busbar_target_ = BusbarAttachTarget{};
-  PinHit target =
+CanvasWidget::ReattachHit CanvasWidget::ResolveReattachHit(
+    const QPointF& screen_pos) const {
+  const auto& original = reattach_.original;
+  const auto& anchor = reattach_.anchor;
+  const auto pin =
       HitTestPin(screen_pos, interaction_config_.port_hit_radius_px, true);
-  if (ShouldSkipOppositeBusbarPin(wire_src_, target)) {
-    target = PinHit{};
-  }
-  bool matches_self_endpoint = false;
-  if (target.valid) {
-    const auto cit = ActiveView().all_conns().find(drag_seg_conn_id_);
-    if (cit != ActiveView().all_conns().end()) {
-      matches_self_endpoint =
-          (reattach_is_start_ && target.block_id == cit->second.src &&
-           target.pin_id == cit->second.sp) ||
-          (!reattach_is_start_ && target.block_id == cit->second.dst &&
-           target.pin_id == cit->second.dp);
+  if (pin.valid) {
+    const bool same_endpoint =
+        reattach_.move_source
+            ? pin.block_id == original.src && pin.pin_id == original.sp
+            : pin.block_id == original.dst && pin.pin_id == original.dp;
+    if (same_endpoint) return {pin, {}, true};
+    if (!ShouldSkipOppositeBusbarPin(anchor, pin)) {
+      if (ArePinsCompatible(anchor, pin, &original)) return {pin, {}, false};
+      // An incompatible pin is not a request to disconnect the wire.
+      return {{}, {}, true};
     }
   }
-  if (target.valid &&
-      (matches_self_endpoint || ArePinsCompatible(wire_src_, target))) {
-    hover_pin_ = target;
-    drag_current_world_ = QPointF(target.world_pos.x, target.world_pos.y);
-    setCursor(canvas_cursors::HollowCircleCursor());
-  } else {
-    hover_pin_ = PinHit{};
-    hover_busbar_target_ = HitTestBusbarAttachTarget(screen_pos, wire_src_);
-    if (hover_busbar_target_.valid) {
-      drag_current_world_ = QPointF(hover_busbar_target_.world_pos.x,
-                                    hover_busbar_target_.world_pos.y);
-      setCursor(canvas_cursors::ArrowPlusBoxCursor());
-    } else {
-      setCursor(canvas_cursors::HollowCircleCursor());
-    }
+  const auto busbar = HitTestBusbarAttachTarget(screen_pos, anchor);
+  return {{}, busbar, pin.valid && !busbar.valid};
+}
+
+void CanvasWidget::UpdateReattachEndpointDrag(const QPointF& screen_pos) {
+  const auto hit = ResolveReattachHit(screen_pos);
+  hover_pin_ = hit.pin;
+  hover_busbar_target_ = hit.busbar;
+  drag_current_world_ = ScreenToWorld(screen_pos);
+  if (hit.pin.valid || hit.busbar.valid) {
+    const auto& p = hit.pin.valid ? hit.pin.world_pos : hit.busbar.world_pos;
+    drag_current_world_ = QPointF(p.x, p.y);
   }
+  setCursor(hit.busbar.valid ? canvas_cursors::ArrowPlusBoxCursor()
+                             : canvas_cursors::HollowCircleCursor());
+  update();
+}
+
+void CanvasWidget::ClearReattachPreview() {
+  drag_kind_ = DragKind::kNone;
+  drag_button_ = Qt::NoButton;
+  reattach_ = {};
+  hover_pin_ = {};
+  hover_busbar_target_ = {};
+  setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
   update();
 }
 
 void CanvasWidget::FinishReattachEndpointDrag(const QPointF& screen_pos) {
-  drag_kind_ = DragKind::kNone;
-  setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
-  PinHit target = hover_pin_;
-  BusbarAttachTarget busbar_target = hover_busbar_target_;
-  hover_pin_ = PinHit{};
-  hover_busbar_target_ = BusbarAttachTarget{};
-  if (ShouldSkipOppositeBusbarPin(wire_src_, target)) {
-    target = PinHit{};
-    if (!busbar_target.valid) {
-      busbar_target = HitTestBusbarAttachTarget(screen_pos, wire_src_);
-    }
+  // A release may arrive without a final move. Hover is paint state only.
+  const auto hit = ResolveReattachHit(screen_pos);
+  const auto session = reattach_;
+  ClearReattachPreview();
+  if (hit.cancel || screen_pos == session.press_screen ||
+      !rect().contains(screen_pos.toPoint())) {
+    return;
   }
 
+  const auto& old_conn = session.original;
   const auto& view = ActiveView();
-  const auto cit = view.all_conns().find(drag_seg_conn_id_);
-  if (cit == view.all_conns().end()) {
-    wire_src_ = PinHit{};
-    update();
+  const auto cit = view.all_conns().find(old_conn.id);
+  if (cit == view.all_conns().end() || cit->second.src != old_conn.src ||
+      cit->second.sp != old_conn.sp || cit->second.dst != old_conn.dst ||
+      cit->second.dp != old_conn.dp) {
     return;
   }
-  if (!CheckIdCapacity(next_conn_id_)) {
-    wire_src_ = PinHit{};
-    update();
-    return;
+  const bool disconnect = !hit.pin.valid && !hit.busbar.valid;
+  if (disconnect) {
+    const QPointF delta = screen_pos - session.press_screen;
+    if (std::hypot(delta.x(), delta.y()) < QApplication::startDragDistance() ||
+        HitTestBlock(ScreenToWorld(screen_pos)) !=
+            std::numeric_limits<localroute::Id>::max()) {
+      return;
+    }
   }
-  const localroute::Conn old_conn = cit->second;
-  if (target.valid &&
-      ((reattach_is_start_ && target.block_id == old_conn.src &&
-        target.pin_id == old_conn.sp) ||
-       (!reattach_is_start_ && target.block_id == old_conn.dst &&
-        target.pin_id == old_conn.dp))) {
-    wire_src_ = PinHit{};
-    update();
-    return;
+  // A dynamic busbar target needs a fresh pin. Check before removing the
+  // original wire; pruning an orphan below can only lower the largest ID.
+  if (hit.busbar.valid) {
+    if (!hit.busbar.block_id) return;
+    for (const auto& pin : view.block(hit.busbar.block_id).pins) {
+      if (pin.id == std::numeric_limits<localroute::Id>::max()) return;
+    }
   }
-  EditPayload cmd;
-  cmd.kind = EditPayload::Kind::kModifyRoutes;
-  cmd.conns.push_back(old_conn);
+  if (!CheckIdCapacity(next_conn_id_)) return;
+
+  EditPayload detach;
+  detach.kind = EditPayload::Kind::kDeleteItems;
+  detach.conns.push_back(old_conn);
   if (const auto rit = view.all_routes().find(old_conn.id);
       rit != view.all_routes().end()) {
-    cmd.before_routes.emplace_back(old_conn.id, rit->second);
+    detach.before_routes.emplace_back(old_conn.id, rit->second);
   }
-  if (const CanvasSignalState* vis = canvas_model_.FindSignal(old_conn.id)) {
-    cmd.signal_visuals.emplace_back(old_conn.id, *vis);
+  CanvasSignalState visual;
+  if (const auto* signal = canvas_model_.FindSignal(old_conn.id)) {
+    visual = *signal;
+    detach.signal_visuals.emplace_back(old_conn.id, visual);
   }
-  const localroute::Id old_detached_block =
-      reattach_is_start_ ? old_conn.src : old_conn.dst;
-  const localroute::Id old_detached_pin =
-      reattach_is_start_ ? old_conn.sp : old_conn.dp;
+  const auto old_block = session.move_source ? old_conn.src : old_conn.dst;
+  const auto old_pin = session.move_source ? old_conn.sp : old_conn.dp;
+  const auto prune_old_pin = [&] {
+    if (IsBusbarBlock(old_block)) {
+      PruneOrphanBusbarPins({{old_block, old_pin}}, true);
+    }
+  };
 
-  if (target.valid && ArePinsCompatible(wire_src_, target)) {
-    // Reattach wire to new compatible port.
-    localroute::Conn new_conn = old_conn;
-    new_conn.id = next_conn_id_++;
-    if (reattach_is_start_) {
-      new_conn.src = target.block_id;
-      new_conn.sp = target.pin_id;
-    } else {
-      new_conn.dst = target.block_id;
-      new_conn.dp = target.pin_id;
-    }
-    CanvasSignalState preserved_vis;
-    if (const CanvasSignalState* vis = canvas_model_.FindSignal(old_conn.id)) {
-      preserved_vis = *vis;
-    }
-    highlighted_conns_.erase(old_conn.id);
-    RemoveConnectorIncremental(old_conn.id);
-    canvas_model_.EnsureSignal(new_conn.id) = preserved_vis;
-    AddConnectorIncremental(new_conn);
-    highlighted_conns_.insert(new_conn.id);
-
-    undo_stack_->beginMacro(QStringLiteral("Reattach Signal"));
-    EditPayload del_p;
-    del_p.kind = EditPayload::Kind::kDeleteItems;
-    del_p.conns.push_back(old_conn);
-    del_p.before_routes = cmd.before_routes;
-    del_p.signal_visuals = cmd.signal_visuals;
-    PushEditPayload(std::move(del_p), QStringLiteral("Detach"), true);
-
-    EditPayload add_p;
-    add_p.kind = EditPayload::Kind::kAddItems;
-    add_p.conns.push_back(new_conn);
-    add_p.signal_visuals.emplace_back(new_conn.id, preserved_vis);
-    if (const auto rit = ActiveView().all_routes().find(new_conn.id);
-        rit != ActiveView().all_routes().end()) {
-      add_p.after_routes.emplace_back(new_conn.id, rit->second);
-    }
-    PushEditPayload(std::move(add_p), QStringLiteral("Attach"), true);
-    if (IsBusbarBlock(old_detached_block)) {
-      PruneOrphanBusbarPins({{old_detached_block, old_detached_pin}}, true);
-    }
-    undo_stack_->endMacro();
-  } else if (busbar_target.valid && !IsBusbarBlock(wire_src_.block_id)) {
-    // Reattach wire end dynamically onto a blank busbar position.
-    CanvasSignalState preserved_vis;
-    if (const CanvasSignalState* vis = canvas_model_.FindSignal(old_conn.id)) {
-      preserved_vis = *vis;
-    }
-    if (const CanvasBlockState* bvis =
-            canvas_model_.FindBlock(busbar_target.block_id);
-        bvis && bvis->domain != PhysicalDomain::kNone) {
-      preserved_vis.type = SignalType::kPhysical;
-      preserved_vis.domain = bvis->domain;
-    }
-    highlighted_conns_.erase(old_conn.id);
-    RemoveConnectorIncremental(old_conn.id);
-
-    undo_stack_->beginMacro(QStringLiteral("Reattach Signal"));
-    EditPayload del_p;
-    del_p.kind = EditPayload::Kind::kDeleteItems;
-    del_p.conns.push_back(old_conn);
-    del_p.before_routes = cmd.before_routes;
-    del_p.signal_visuals = cmd.signal_visuals;
-    PushEditPayload(std::move(del_p), QStringLiteral("Detach"), true);
-
-    if (IsBusbarBlock(old_detached_block)) {
-      PruneOrphanBusbarPins({{old_detached_block, old_detached_pin}}, true);
-    }
-
-    const localroute::Id new_pin_id =
-        CreateDynamicBusbarPin(busbar_target, true);
-    if (new_pin_id != 0) {
-      localroute::Conn new_conn = old_conn;
-      new_conn.id = next_conn_id_++;
-      if (reattach_is_start_) {
-        new_conn.src = busbar_target.block_id;
-        new_conn.sp = new_pin_id;
-      } else {
-        new_conn.dst = busbar_target.block_id;
-        new_conn.dp = new_pin_id;
-      }
-      canvas_model_.EnsureSignal(new_conn.id) = preserved_vis;
-      AddConnectorIncremental(new_conn);
-      highlighted_conns_.insert(new_conn.id);
-
-      EditPayload add_p;
-      add_p.kind = EditPayload::Kind::kAddItems;
-      add_p.conns.push_back(new_conn);
-      add_p.signal_visuals.emplace_back(new_conn.id, preserved_vis);
-      if (const auto rit = ActiveView().all_routes().find(new_conn.id);
-          rit != ActiveView().all_routes().end()) {
-        add_p.after_routes.emplace_back(new_conn.id, rit->second);
-      }
-      PushEditPayload(std::move(add_p), QStringLiteral("Attach"), true);
-    }
-    undo_stack_->endMacro();
-  } else {
-    // Dropped in empty space -> convert to red dashed dangling signal.
-    const QPointF end_world = ScreenToWorld(screen_pos);
-    const localroute::Point start = wire_src_.world_pos;
+  highlighted_conns_.erase(old_conn.id);
+  RemoveConnectorIncremental(old_conn.id);
+  if (disconnect) {
+    const auto end_world = ScreenToWorld(screen_pos);
+    const auto start = session.anchor.world_pos;
     CanvasDanglingSignal dangling;
     dangling.id = next_conn_id_++;
     dangling.z_order = canvas_model_.NextZOrder();
-    dangling.attached_block_id = wire_src_.block_id;
-    dangling.attached_pin_id = wire_src_.pin_id;
+    dangling.attached_block_id = session.anchor.block_id;
+    dangling.attached_pin_id = session.anchor.pin_id;
     dangling.attached_at_start = true;
-    dangling.is_output_free_end = !reattach_is_start_;
-    if (const CanvasSignalState* vis = canvas_model_.FindSignal(old_conn.id)) {
-      dangling.visual = *vis;
-    }
-    const localroute::Point corner{end_world.x(), start.y};
-    dangling.points = {start, corner, {end_world.x(), end_world.y()}};
-
-    highlighted_conns_.erase(old_conn.id);
-    RemoveConnectorIncremental(old_conn.id);
+    dangling.is_output_free_end = !session.move_source;
+    dangling.visual = std::move(visual);
+    dangling.points = {
+        start, {end_world.x(), start.y}, {end_world.x(), end_world.y()}};
     canvas_model_.AddDanglingSignal(dangling);
     CleanupDegenerateSolderJoints(old_conn.src, old_conn.sp);
-
+    detach.dangling_signals.push_back(std::move(dangling));
     undo_stack_->beginMacro(QStringLiteral("Disconnect Signal"));
-    EditPayload del_p;
-    del_p.kind = EditPayload::Kind::kDeleteItems;
-    del_p.conns.push_back(old_conn);
-    del_p.before_routes = cmd.before_routes;
-    del_p.signal_visuals = cmd.signal_visuals;
-    del_p.dangling_signals.push_back(std::move(dangling));
-    PushEditPayload(std::move(del_p), QStringLiteral("Disconnect Signal"),
+    PushEditPayload(std::move(detach), QStringLiteral("Disconnect Signal"),
                     true);
-    if (IsBusbarBlock(old_detached_block)) {
-      PruneOrphanBusbarPins({{old_detached_block, old_detached_pin}}, true);
+    prune_old_pin();
+  } else {
+    undo_stack_->beginMacro(QStringLiteral("Reattach Signal"));
+    auto block = hit.pin.block_id;
+    auto pin = hit.pin.pin_id;
+    if (hit.busbar.valid) {
+      PushEditPayload(std::move(detach), QStringLiteral("Detach"), true);
+      prune_old_pin();
+      block = hit.busbar.block_id;
+      pin = CreateDynamicBusbarPin(hit.busbar, true);
+      if (const auto* bus = canvas_model_.FindBlock(block)) {
+        visual.type = SignalType::kPhysical;
+        visual.domain = bus->domain;
+      }
     }
-    undo_stack_->endMacro();
+    localroute::Conn next = old_conn;
+    next.id = next_conn_id_++;
+    if (session.move_source) {
+      next.src = block;
+      next.sp = pin;
+    } else {
+      next.dst = block;
+      next.dp = pin;
+    }
+    canvas_model_.EnsureSignal(next.id) = visual;
+    AddConnectorIncremental(next);
+    highlighted_conns_.insert(next.id);
+
+    EditPayload attach;
+    attach.kind = EditPayload::Kind::kAddItems;
+    attach.conns.push_back(next);
+    attach.signal_visuals.emplace_back(next.id, std::move(visual));
+    if (const auto rit = ActiveView().all_routes().find(next.id);
+        rit != ActiveView().all_routes().end()) {
+      attach.after_routes.emplace_back(next.id, rit->second);
+    }
+    if (!hit.busbar.valid) {
+      PushEditPayload(std::move(detach), QStringLiteral("Detach"), true);
+    }
+    PushEditPayload(std::move(attach), QStringLiteral("Attach"), true);
+    if (!hit.busbar.valid) prune_old_pin();
   }
-  wire_src_ = PinHit{};
+  undo_stack_->endMacro();
   RefreshAfterIncrementalEdit();
 }
 

@@ -152,16 +152,6 @@ void TestProjectSessions(const BlockTemplate& basic, const BlockTemplate& sub) {
           "explicit discard clears");
 }
 
-void WaitForRouting(CanvasWidget& canvas) {
-  QElapsedTimer elapsed;
-  elapsed.start();
-  while (canvas.is_async_timer_active() && elapsed.elapsed() < 20000) {
-    QApplication::processEvents();
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  }
-  require(!canvas.is_async_timer_active(), "canvas routing must settle");
-}
-
 void TestVertexDragSession(const BlockTemplate& basic) {
   QTemporaryDir dir;
   require(dir.isValid(), "vertex drag temp directory");
@@ -1726,6 +1716,7 @@ void CheckJointHighlights() {
 
 void RunUiTestsInteractions(const UiTestContext& ctx) {
   TestVertexDragSession(ctx.basic);
+  RunReattachEndpointTests(ctx.basic);
   CheckMarqueeOrder(ctx.basic);
   CheckJointHighlights();
   MainWindow& win = ctx.win;

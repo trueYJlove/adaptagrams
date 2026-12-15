@@ -57,11 +57,13 @@ flowchart TB
 | L3 友元驱动 | `tests/ui/canvas_test_peer.h`、`tests/ui/canvas_test_peer.cc` | 测试专用友元类 `CanvasTestPeer`，集中承载全部 `StepSmoke*` / `*ForTest` 驱动方法，使生产头文件 `canvas_widget.h` / `main_window.h` 保持零测试钩子 |
 | L3 UI 公共头 | `tests/ui/ui_test_common.h` | 定义 `ui_tests::UiTestContext`、`ui_tests::require()` 及各 UI 测试分组函数声明 |
 | L3 UI 入口 | `tests/ui/ui_test_runner.cc` | `test_canvas_ui` 的 `main()`，解析 `--hidpi=on|off`、`--smoke-out`、`--capture-ui`，按序调度 UI 回归或单跑指定分组 |
+| L3 工程往返 | `tests/ui/ui_test_project_roundtrip.cc` | `qt.ui_project_sessions` 中组合验证跨页剪贴、分页面撤销/重做、检查器焦点下的 `Ctrl+S`、从磁盘重开和切换工程标签页 |
 | L3 注释连线 | `tests/ui/ui_test_annotation_links.cc` | `ui_tests::RunAnnotationLinkTests()`：使用独立画布验证同步/异步连线手势和历史 |
 | L3 UI 交互组 | `tests/ui/ui_test_interactions.cc` | `ui_tests::RunUiTestsInteractions()`：覆盖基础导航、手势、分支/自愈、撤销上限、Stage 0–4 与 Phase A 工作台回归 |
 | L3 UI 排版电力组 | `tests/ui/ui_test_layout_and_power.cc` | `ui_tests::RunUiTestsLayoutAndPower()`：覆盖 Auto Arrange V3、Phase E1/E2 混合闭环与 Phase S0/S1/S2 电力系统单线图回归 |
 | L3 UI 批次 1–2 | `tests/ui/ui_test_batches12.cc` | `ui_tests::RunUiTestsBatches12()`：覆盖子系统信号保留、预设 `-9/-10/-11` 与 UI Batch 1/2 交互与评审修复回归 |
 | L3 UI 批次 3–4 | `tests/ui/ui_test_batch3.cc` | `ui_tests::RunUiTestsBatch3()`：覆盖 UI Batch 3/4 连续缩放着色、裁剪与高密度交互回归 |
+| L3 端点改接 | `tests/ui/ui_test_reattach.cc` | `RunReattachEndpointTests()`（`--group=interactions`）：同步/异步改接两端、取消与主动拖离、撤销/重做和保存重开 |
 | L3 UI 压测 | `tests/bench/canvas_bench_runner.cc` | `bench_canvas_smoke`：真实 `MainWindow` + `CanvasWidget` 的 10k 交互帧耗时冒烟与 `--bench-preset11` 3,000 节点省网端到端排版压测 |
 
 ---

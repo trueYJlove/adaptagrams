@@ -648,6 +648,13 @@ void PropertyInspectorWidget::SyncRouteMode(CanvasWidget::RouteMode mode) {
 }
 
 void PropertyInspectorWidget::SyncFromCanvas(CanvasWidget* canvas) {
+  // The inspector is outside the tab stack. A tab click can change the
+  // inspected document before the line edit loses focus. Commit against the
+  // old document while its binding and displayed text are still intact.
+  if (canvas_ && canvas_ != canvas &&
+      current_page_id_ == canvas_->current_page_id()) {
+    CommitFocusedText(canvas_);
+  }
   const bool same_page = canvas && canvas_ == canvas &&
                          current_page_id_ == canvas->current_page_id();
   canvas_ = canvas;

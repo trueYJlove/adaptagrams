@@ -120,6 +120,7 @@ int main(int argc, char* argv[]) {
     // Temporary dialogs must not take focus from the keyboard fixture.
     if (full || selector == QLatin1String("--project-sessions-only")) {
       ui_tests::RunUiTestsProjectSessions(basic);
+      ui_tests::RunCrossPageProjectRoundTrip(basic);
       if (!full) {
         std::cout << "PROJECT_SESSIONS_PASS" << std::endl;
         return 0;

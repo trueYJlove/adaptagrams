@@ -140,11 +140,13 @@ if(LOCALROUTE_BUILD_TESTS)
         add_executable(test_canvas_ui
             tests/ui/canvas_test_peer.cc
             tests/ui/ui_test_runner.cc
+            tests/ui/ui_test_project_roundtrip.cc
             tests/ui/ui_test_annotation_links.cc
             tests/ui/ui_test_interactions.cc
             tests/ui/ui_test_layout_and_power.cc
             tests/ui/ui_test_batches12.cc
             tests/ui/ui_test_batch3.cc
+            tests/ui/ui_test_reattach.cc
         )
         target_link_libraries(test_canvas_ui PRIVATE canvas_widgets)
         localroute_enable_warnings(test_canvas_ui)

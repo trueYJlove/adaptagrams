@@ -30,7 +30,7 @@
 - **L3 Qt 工作台控件**（`modules/canvas_widgets/`）：依赖 L0、L1、L2 与 `Qt5::Widgets`、`Qt5::Svg`。提供 `CanvasWidget`、主窗口、停靠面板、撤销栈与内置演示场景。工作台 SVG 图标统一经 `MakeUiIcon()` 创建；Qt 5 负责逻辑尺寸与设备像素的转换，`UiSvgIconEngine` 按收到的像素尺寸渲染。画布的可见线段缓存保存几何、端帽标记、渲染分桶和网络键（`net_key`）；交叉检测按网络键排除同网线段。
 - **L4 桌面入口**（`apps/canvas_app/`）：链接 L3；Windows 另链接 `Qt5::WinMain`。生产目标不得引用 `tests/`。构建 `canvas_app` 时按内容同步程序旁的两份默认 JSON，不依赖可执行文件重新链接。显式 `--config-dir` 优先。
 
-主窗口的工程打开与保存快捷键由文件菜单的 `QAction` 独占注册。工具栏点击调用同一处理函数，不在窗口快捷键表中额外注册。检查器只把触发控件对应的属性写入当前模型，在画布撤销栈中按字段记录与回放差异。检查器与内联编辑器都通过 `CanvasBlockState::SetMainParameter()` 修改主参数；对 Goto/From 还同步修改匹配用的 `tag`。加载和撤销按原值还原，不推断或重写旧工程的标签。
+主窗口的工程打开与保存快捷键由文件菜单的 `QAction` 独占注册。工具栏点击调用同一处理函数，不在窗口快捷键表中额外注册。检查器只把触发控件对应的属性写入当前模型，在画布撤销栈中按字段记录与回放差异。检查器在标签切换时先提交旧画布仍有焦点且已修改的文本，再绑定新画布，不依赖标签栏先抢到焦点。检查器与内联编辑器都通过 `CanvasBlockState::SetMainParameter()` 修改主参数；对 Goto/From 还同步修改匹配用的 `tag`。加载和撤销按原值还原，不推断或重写旧工程的标签。
 
 信号标记命令 `kEditSignalFlags` 只保存日志、测试点和断点的小型前后值，只回放发生变化的字段。标签与手调折点只回放相关的位置、附加标签或对角线标志。接线等拓扑命令在移除连线时将当时的信号记录移入命令，恢复时交还模型；不以初建快照覆盖此后写入的端口值。自动转换为 Goto/From 时，标签分配和模型推导共用 `EffectiveTag()`，作用域为当前页。
 
@@ -43,6 +43,8 @@
 完整的逐文件职责索引与模块导航见 [`docs/guide/18_file_index.md`](guide/18_file_index.md) 与 [`docs/guide/00_index.md`](guide/00_index.md)。
 
 **手势与历史的所有权**：L3 用 `DragKind::kLinkAnnotation` 唯一判定注释连线是否进行中。`AnnotationLinkSession` 只存来源和预览端点，既不修改注释矩形，也不读取移动快照。左键有效释放时才向当前页撤销栈提交 `AnnotationLinkCommand`；它只持有来源 ID 和该连接，不回放整页注释。单条注释移动则由 `AnnotationMoveCommand` 保存 ID 和前后矩形，不回放文字或连接。`DragKind::kMoveVertex` 仍唯一判定 Shift 拖拐点是否进行中；`VertexDragSession` 独占连接、拐点索引和单条路由的编辑前快照及斜线标记，不复用线段拖动或端点重接的字段。Undo/Redo 沿用单条路由及变化的斜线标记。编组编辑、悬停与异步路由继续各自管理状态。
+
+**已有连线的端点重接**：`DragKind::kReattachEndpoint` 是唯一的活动判据。`ReattachEndpointSession` 持有原连接、移动端、固定端和按下位置，不借用线段拖动的连接编号或新建连线的起点。预览时保留原连接；更换源端校验输入占用时，只扣除原线自身的一次引用。释放时重新命中并核对原连接，沿用当前页的单步撤销宏。
 
 **工程边界**：L1 的 `PageIdCounters::CanAllocate` 统一普通编辑、批量复制和文件往返的编号上限。导入先在临时对象中校验集合类型、编号范围及历史注释连接重号的修复空间，再由 L3 校验层级、恢复路由和页面计数；写文件前先检查编号，再检查实际字节数。详见[画布规格](specs/canvas_ui_spec.md) §7。
 

@@ -97,6 +97,8 @@ flowchart TB
 
 ### 集群 4：连线拖拽/自愈/提交、吸附命中与鼠标/键盘状态机（13 文件）
 
+**排查端点改接**：先确认 `HitTestSelectedWireEndpoint` 命中的是哪条线的哪一端，再看 `ResolveReattachHit`。移动和松手分别调用它，`hover_pin_` 仅供预览。若源端无法更换，检查 `ArePinsCompatible` 是否只排除了原线对固定输入的那一次占用；不要提前删除原线再做试接。
+
 **跟一条 Alt 注释连线**：从 `canvas_mouse_press_primary.cc` 进入 `kLinkAnnotation`，移动只更新 `annotation_link_.pointer`，由 `DrawLayer4Previews` 绘制。查“为什么没生成”先看 `canvas_mouse_release.cc` 的实际落点，再看 `AddAnnotationConnector` 的目标和 ID 预检。查“撤销改了不该改的内容”看 `AnnotationLinkCommand`；取消、失焦、保存时则从 `CancelActiveDrag` 追踪，不应调用普通注释移动的提交分支。
 
 | 文件路径 | 核心职责与关键符号 |

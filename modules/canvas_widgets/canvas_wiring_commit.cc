@@ -99,6 +99,8 @@ void CanvasWidget::CommitActiveDrag() {
       FinishVertexDrag();
       return;
     case DragKind::kReattachEndpoint:
+      ClearReattachPreview();
+      return;
     case DragKind::kDragDanglingEndpoint:
       drag_kind_ = DragKind::kNone;
       drag_dangling_id_ = 0;
@@ -311,8 +313,10 @@ void CanvasWidget::CancelActiveDrag() {
       return;
     case DragKind::kRightPress:
       return;
-    case DragKind::kWiring:
     case DragKind::kReattachEndpoint:
+      ClearReattachPreview();
+      return;
+    case DragKind::kWiring:
     case DragKind::kDragDanglingEndpoint:
       drag_dangling_id_ = 0;
       compatible_port_targets_.clear();

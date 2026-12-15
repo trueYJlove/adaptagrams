@@ -456,6 +456,7 @@ void CanvasWidget::ClearTransientInteractionState() {
   goto_tear_off_source_id_ = 0;
   annotation_link_ = {};
   vertex_drag_ = {};
+  reattach_ = {};
   inline_port_label_block_id_ = 0;
   inline_port_label_pin_index_ = -1;
 

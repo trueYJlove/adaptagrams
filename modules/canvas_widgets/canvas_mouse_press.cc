@@ -595,15 +595,18 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     const auto& view = ActiveView();
     const auto cit = view.all_conns().find(reattach_cid);
     if (cit != view.all_conns().end()) {
-      drag_seg_conn_id_ = reattach_cid;
-      reattach_is_start_ = reattach_start;
       const localroute::Id anchor_blk =
           reattach_start ? cit->second.dst : cit->second.src;
       const localroute::Id anchor_pin =
           reattach_start ? cit->second.dp : cit->second.sp;
-      wire_src_ = {true, anchor_blk, anchor_pin,
-                   PinPos(view.block(anchor_blk), anchor_pin)};
-      drag_start_world_ = QPointF(wire_src_.world_pos.x, wire_src_.world_pos.y);
+      const auto anchor_pos = PinPos(view.block(anchor_blk), anchor_pin);
+      reattach_ = {cit->second,
+                   reattach_start,
+                   {true, anchor_blk, anchor_pin, anchor_pos},
+                   event->pos()};
+      hover_pin_ = {};
+      hover_busbar_target_ = {};
+      drag_start_world_ = QPointF(anchor_pos.x, anchor_pos.y);
       drag_current_world_ = ScreenToWorld(event->pos());
       drag_kind_ = DragKind::kReattachEndpoint;
       setCursor(canvas_cursors::HollowCircleCursor());

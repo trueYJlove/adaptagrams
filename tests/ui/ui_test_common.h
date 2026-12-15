@@ -75,6 +75,7 @@ inline void require(bool condition, const char* message) {
 }
 
 void RunUiTestsProjectSessions(const BlockTemplate& basic);
+void RunCrossPageProjectRoundTrip(const BlockTemplate& basic);
 void RunAnnotationLinkTests(CanvasWidget& canvas);
 void CheckUiIcons(QWidget& host);
 void CheckMarqueeOverview();
@@ -82,5 +83,16 @@ void RunUiTestsInteractions(const UiTestContext& ctx);
 void RunUiTestsLayoutAndPower(const UiTestContext& ctx);
 void RunUiTestsBatches12(const UiTestContext& ctx);
 void RunUiTestsBatch3(const UiTestContext& ctx);
+void RunReattachEndpointTests(const BlockTemplate& basic);
+
+inline void WaitForRouting(CanvasWidget& canvas) {
+  QElapsedTimer elapsed;
+  elapsed.start();
+  while (canvas.is_async_timer_active() && elapsed.elapsed() < 20000) {
+    QApplication::processEvents();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  require(!canvas.is_async_timer_active(), "canvas routing must settle");
+}
 
 }  // namespace ui_tests

@@ -170,7 +170,9 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
       drag_kind_ == DragKind::kReattachEndpoint ||
       drag_kind_ == DragKind::kDragDanglingEndpoint) {
     painter->setRenderHint(QPainter::Antialiasing, true);
-    const bool compat_ok = hover_busbar_target_.valid || !hover_pin_.valid ||
+    // A reattach preview only snaps to pins accepted by ResolveReattachHit.
+    const bool compat_ok = drag_kind_ == DragKind::kReattachEndpoint ||
+                           hover_busbar_target_.valid || !hover_pin_.valid ||
                            ArePinsCompatible(wire_src_, hover_pin_);
     QColor col = (hover_pin_.valid || hover_busbar_target_.valid)
                      ? (compat_ok ? QColor(0, 168, 107)

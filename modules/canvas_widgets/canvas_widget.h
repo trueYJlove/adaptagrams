@@ -638,7 +638,8 @@ class CanvasWidget : public QWidget {
   bool IsPinConnected(localroute::Id block_id, localroute::Id pin_id) const;
   PhysicalDomain EffectivePinDomain(localroute::Id block_id,
                                     localroute::Id pin_id) const;
-  bool ArePinsCompatible(const PinHit& a, const PinHit& b) const;
+  bool ArePinsCompatible(const PinHit& a, const PinHit& b,
+                         const localroute::Conn* replacing = nullptr) const;
   std::vector<PinHit> CollectCompatiblePortTargets(const PinHit& source) const;
   std::vector<localroute::Point> CollectCompatibleDanglingTargets(
       const PinHit& source) const;
@@ -678,6 +679,13 @@ class CanvasWidget : public QWidget {
   void UpdateOrthogonalSegmentDrag(const QPointF& screen_pos,
                                    Qt::KeyboardModifiers modifiers);
   void UpdateVertexDiagonalDrag(const QPointF& screen_pos);
+  struct ReattachHit {
+    PinHit pin;
+    BusbarAttachTarget busbar;
+    bool cancel = false;
+  };
+  ReattachHit ResolveReattachHit(const QPointF& screen_pos) const;
+  void ClearReattachPreview();
   void UpdateReattachEndpointDrag(const QPointF& screen_pos);
   void FinishReattachEndpointDrag(const QPointF& screen_pos);
   void FinishVertexDrag();
@@ -1076,12 +1084,20 @@ class CanvasWidget : public QWidget {
   };
   VertexDragSession vertex_drag_;
 
-  // Segment / reattach / label drag state
+  // Active only for kReattachEndpoint. The original wire remains connected
+  // throughout the preview, even when its source is being moved.
+  struct ReattachEndpointSession {
+    localroute::Conn original;
+    bool move_source = false;
+    PinHit anchor;
+    QPointF press_screen;
+  } reattach_;
+
+  // Segment / label drag state
   localroute::Id drag_seg_conn_id_ = 0;
   EditPayload::LabelEdit label_drag_;
   std::size_t drag_seg_index_ = 0;
   bool drag_seg_is_vertical_ = false;
-  bool reattach_is_start_ = false;
   Qt::MouseButtons tracked_mouse_buttons_ = Qt::NoButton;
   std::vector<std::pair<localroute::Id, localroute::Route>>
       seg_drag_before_routes_;
