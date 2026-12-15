@@ -2,6 +2,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 import csv
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -12,6 +13,7 @@ import unittest
 from unittest import mock
 
 import run_benchmark as bench
+import run_fixed_baseline as fixed
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import check_canvas_tests as canvas
@@ -80,6 +82,80 @@ class BenchmarkTest(unittest.TestCase):
         self.check_process(f'print({good}); print("short,row")', 'BAD_COLUMNS')
         self.check_process(f'print({good}.replace(",1,", ",nan,", 1))', 'BAD_VALUE')
         self.check_process(f'print({good}); print({cold!r})', 'BAD_SCENE')
+
+
+class FixedBaselineTest(unittest.TestCase):
+    grid = ('provincial_grid,3000,buses=300,conns=3837,elapsed_ms=40,routed=3058,'
+            'fallback=779,routed_ratio=0.796977,overlaps=0,non_finite=0,bad_routes=0,bad_pins=0')
+
+    def test_grid_accounting_and_geometry(self):
+        self.assertEqual(fixed.grid(self.grid, 3000)[0]['elapsed_ms'], 40)
+        for bad in ('bad_pins=1', 'fallback=780', 'routed_ratio=0.2', 'buses=500'):
+            key = bad.split('=')[0]
+            row = ','.join(bad if item.startswith(key + '=') else item
+                           for item in self.grid.split(','))
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                fixed.grid(row, 3000)
+
+    def test_drag_and_cold_route_integrity(self):
+        rows = []
+        for scene in sorted(bench.SCENES['local4']):
+            row = dict.fromkeys(bench.FIELDS, '0')
+            row.update(scene=scene, solver_name='LazyHananAStarSolver', threads='1',
+                       blocks='10000', samples='200', valid='100')
+            if scene == 'D_cold':
+                row.update(threads='4', samples='1', valid='19928', display_only='72')
+            if scene == 'D_drag':
+                row.update(samples='10', valid='20')
+                drag = row
+            rows.append(row)
+        self.assertEqual(fixed.route(rows)[1]['D_cold']['display_only'], 72)
+        for key in ('unexpected_frames', 'samples', 'failed', 'pending'):
+            with self.subTest(key=key), mock.patch.dict(drag, {key: '1'}), self.assertRaises(ValueError):
+                fixed.route(rows)
+
+    def test_canvas_and_nonfinite_timings(self):
+        line = 'SMOKE_PASS marquee10k_sel=2197 dup_rehash_ok=1 ' + ' '.join(
+            f'{name}=2' for name in fixed.CANVAS)
+        with tempfile.TemporaryDirectory() as path, mock.patch.object(
+                bench, 'run_process', return_value=('OK', '')):
+            log = Path(path) / 'canvas.log'
+            raw = log.with_suffix('.stdout')
+            sample = {}
+            raw.write_text(line)
+            fixed.measure('canvas', Path('stub'), log, sample)
+            self.assertEqual(sample['timings_ms']['drag10k_move_plus_paint_mean_ms'], 4)
+            for bad in (line.replace('2197', '0'), line.replace('=2 ', '=nan ', 1),
+                        line + ' dup_rehash_ok=1'):
+                raw.write_text(bad)
+                with self.assertRaises(ValueError):
+                    fixed.measure('canvas', Path('stub'), log, {})
+
+    @mock.patch.object(fixed, 'machine', return_value={})
+    @mock.patch.object(fixed, 'git', return_value='')
+    @mock.patch.object(fixed, 'digest', return_value='sha256')
+    @mock.patch.object(subprocess, 'run')
+    def test_round_order_and_failed_runs(self, *_):
+        def fake_measure(job, binary, log, sample):
+            sample['timings_ms'] = {'time': sample['round'] or 100}
+
+        with tempfile.TemporaryDirectory() as path, redirect_stdout(io.StringIO()):
+            dest = Path(path) / 'report'
+            args = ['build', str(dest), '--machine', 'test', '--rounds', '3']
+            with mock.patch.object(fixed, 'measure', fake_measure):
+                fixed.main(args)
+            report = json.loads((dest / 'run.json').read_text())
+            self.assertEqual([s['job'] for s in report['samples']], list(fixed.JOBS) * 4)
+            self.assertEqual(report['summary_ms']['canvas.time'], {'min': 1, 'median': 2, 'max': 3})
+            with self.assertRaises(FileExistsError):
+                fixed.main(args)
+            args[1] = str(Path(path) / 'failure')
+            with mock.patch.object(bench, 'run_process', return_value=('ERROR(1)', '')):
+                with self.assertRaises(ValueError):
+                    fixed.main(args)
+            failed = json.loads((Path(args[1]) / 'run.json').read_text())
+            self.assertEqual(failed['status'], 'incomplete')
+            self.assertNotIn('summary_ms', failed)
 
 
 class FormatTest(unittest.TestCase):

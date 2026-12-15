@@ -249,5 +249,6 @@
 - [check_repo_redlines.py](../../scripts/check_repo_redlines.py)：源码红线、生成的目标图与 Ninja 实际依赖检查。
 - [check_format.py](../../scripts/check_format.py)：按 Git 跟踪路径或增量检查格式。
 - [run_benchmark.py](../../tests/run_benchmark.py)：基准矩阵执行和结果校验。
+- [run_fixed_baseline.py](../../tests/run_fixed_baseline.py)：同机重复采集 3k/5k 省网、万级常规路由和离屏画布结果。
 - [test_engineering.py](../../tests/test_engineering.py)：基准子进程、头文件层级及构建目标规则回归。
 - [test_core_registration.py](../../tests/test_core_registration.py)：对照可执行程序与 CTest 的 L0 用例名单，发现静默漏注册。

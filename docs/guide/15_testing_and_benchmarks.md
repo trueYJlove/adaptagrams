@@ -35,7 +35,7 @@ flowchart TB
 
 ## 15.2 本章涵盖的 25 个 C/C++ 文件全景
 
-为了方便你随时对照定位，下表汇总了本章涉及的全部 25 个 C/C++ 文件（以及配套基准脚本 `tests/run_benchmark.py`）：
+为了方便你随时对照定位，下表汇总了本章涉及的 C/C++ 文件（配套基准脚本见 15.5 节）：
 
 | 层级 | 文件路径 | 核心职责与关键符号 |
 | :--- | :--- | :--- |
@@ -212,6 +212,21 @@ python3 tests/run_benchmark.py \
 如果你修改了渲染管线或高频交互事件，光跑 L0 基准还不够，需要运行 `bench_canvas_smoke`（`tests/bench/canvas_bench_runner.cc`）：
 - 默认模式：加载 10,000 节点拓扑，测量真实鼠标拖拽（Move + Paint）、拉框拖拽、千块选区松手与放大选区重绘耗时。
 - `--bench-preset11` 模式：加载 3,000 节点省网预设（`LoadPresetProvincialGrid3000()`），执行 `ArrangeSystemAutomatically()`，统计端到端排版+回退布线耗时、包围盒宽高比、最大行内空洞率与 500/220/110 kV 电压分层均值，并支持 `--preset11-before` / `--smoke-out` 截图验收。
+
+### 15.5.4 定机复测
+
+按[第 2 章](02_build_run_debug.md)准备当前仓库的 Ninja Release 全量构建，确保 Qt 运行库和离屏插件可用。先跑完 CTest，再在空闲的固定机器上测；同一电源模式，关闭其他构建和高负载任务。以下命令在仓库根目录执行，输出目录必须是新路径，放在仓库外：
+
+```powershell
+# 可选：单轮验证入口，不生成基线
+python -B tests/run_fixed_baseline.py out-Release ../perf-smoke --machine ref-win --smoke
+# 正式记录：仅限干净的 Git 工作区，--rounds 可选 3–10，默认 5
+python -B tests/run_fixed_baseline.py out-Release ../perf-a --machine ref-win --rounds 5
+```
+
+脚本先增量构建两个目标。每轮串行执行省网 3k、5k，`local4 10000` 六场景和 `bench_canvas_smoke --hidpi=off`（Qt 离屏、缩放设为 1）。正式记录保留第 0 轮预热但不计入汇总。每个进程限时 900 秒，逐个保存 `.stdout` 和 `.log`。原生门禁不放宽：包括省网几何、`D_drag` 逐帧与输入拓扑邻接集合比对、画布撤销/重做。任一失败均非零退出，不汇总残缺数据；不要删除慢轮或把重试拼成一次成功记录。
+
+比较两次 `run.json` 时，先确认 `status=complete`、机器标签与硬件、编译器和参数、Qt、夹具哈希及轮数一致，再看各轮 `checks`。特别核对直出/回退、Valid/DisplayOnly 与选中数量，不能把降级或少做工作当作提速。`summary_ms` 是各轮指标的中位数及最小/最大值，例如 `route.D_drag.p99_ms` 为每轮 10 帧的 P99 再跨轮统计，并非所有帧混算。离屏帧不等于显示器帧率，云端数值不作 Windows 阈值。
 
 ---
 

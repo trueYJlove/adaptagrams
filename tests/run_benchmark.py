@@ -68,10 +68,11 @@ if os.name == 'nt':
     info.restype = wt.BOOL
 
 
-def run(args, limit, log):
+def run_process(args, limit, log, env=None):
+    """Keep raw process evidence even for a timeout or a failed native gate."""
     peak = 0
-    with log.open('w', encoding='utf-8') as err, log.with_suffix('.stdout').open('w+', encoding='utf-8') as out:
-        with subprocess.Popen(args, stdout=out, stderr=err, cwd=log.parent) as proc:
+    with log.open('wb') as err, log.with_suffix('.stdout').open('wb') as out:
+        with subprocess.Popen(args, stdout=out, stderr=err, cwd=log.parent, env=env) as proc:
             start = time.monotonic()
             while proc.poll() is None:
                 if os.name == 'nt':
@@ -87,7 +88,12 @@ def run(args, limit, log):
                 time.sleep(.05)
             else:
                 status = 'OK' if not proc.returncode else f'ERROR({proc.returncode})'
-        out.seek(0)
+    return status, round(peak / 2**20, 2) if peak else ''
+
+
+def run(args, limit, log):
+    status, peak = run_process(args, limit, log)
+    with log.with_suffix('.stdout').open(encoding='utf-8') as out:
         rows = []
         try:
             for values in csv.reader(out, strict=True):
@@ -99,7 +105,7 @@ def run(args, limit, log):
         except (csv.Error, UnicodeDecodeError):
             if status == 'OK':
                 status = 'BAD_CSV'
-    return status, round(peak / 2**20, 2) if peak else '', rows
+    return status, peak, rows
 
 
 def main(argv=None, timeout=900):
