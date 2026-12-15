@@ -102,6 +102,10 @@ if(LOCALROUTE_BUILD_TESTS)
         endif()
     endforeach()
 
+    # The internal polling deadline cannot cover a blocked Settle()/join.
+    set_tests_properties(local.AsyncParallelChurnStressNoDeadlockOrCorrupt
+        PROPERTIES TIMEOUT 60)
+
     add_executable(bench_large_scale tests/bench_large_scale.cc)
     target_link_libraries(bench_large_scale PRIVATE local_router)
     localroute_enable_warnings(bench_large_scale)
@@ -136,6 +140,7 @@ if(LOCALROUTE_BUILD_TESTS)
         add_executable(test_canvas_ui
             tests/ui/canvas_test_peer.cc
             tests/ui/ui_test_runner.cc
+            tests/ui/ui_test_annotation_links.cc
             tests/ui/ui_test_interactions.cc
             tests/ui/ui_test_layout_and_power.cc
             tests/ui/ui_test_batches12.cc
@@ -143,6 +148,19 @@ if(LOCALROUTE_BUILD_TESTS)
         )
         target_link_libraries(test_canvas_ui PRIVATE canvas_widgets)
         localroute_enable_warnings(test_canvas_ui)
+        add_test(NAME qt.ui_annotation_links COMMAND test_canvas_ui --annotation-links-only)
+        add_test(NAME qt.ui_project_sessions COMMAND test_canvas_ui --project-sessions-only)
+        set_tests_properties(qt.ui_annotation_links qt.ui_project_sessions PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+            TIMEOUT 120
+        )
+        foreach(group IN ITEMS interactions layout_power batches12 batch3)
+            add_test(NAME qt.ui_group_${group} COMMAND test_canvas_ui --group=${group})
+            set_tests_properties(qt.ui_group_${group} PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+                TIMEOUT 300
+            )
+        endforeach()
         add_test(NAME qt.ui_interactions COMMAND test_canvas_ui)
         set_tests_properties(qt.ui_interactions PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen"

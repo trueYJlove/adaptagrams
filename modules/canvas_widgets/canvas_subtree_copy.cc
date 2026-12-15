@@ -157,12 +157,10 @@ bool CanvasWidget::CheckCopyCapacity(std::size_t blocks,
     annotations += AnnotationIdCount(model.annotations());
     heals += model.healing_pairs().size();
   }
-  constexpr std::uint64_t limit = std::numeric_limits<Id>::max() - 1;
-  const auto fits = [](Id next, std::uint64_t count) {
-    return next && next <= limit && count <= limit - next;
-  };
-  if (fits(next_block_id_, blocks) && fits(next_conn_id_, connections) &&
-      fits(next_annotation_id_, annotations) && fits(next_healing_id_, heals))
+  if (PageIdCounters::CanAllocate(next_block_id_, blocks) &&
+      PageIdCounters::CanAllocate(next_conn_id_, connections) &&
+      PageIdCounters::CanAllocate(next_annotation_id_, annotations) &&
+      PageIdCounters::CanAllocate(next_healing_id_, heals))
     return true;
   emit StatusMessageRequested(
       tr("Not enough project IDs to copy the selection."));

@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -22,6 +23,14 @@ class LocalOrthogonalRouter;
 namespace canvas::core {
 
 struct PageIdCounters {
+  // 0 is absence, max is a hit-test sentinel; max-1 is the exhausted
+  // next counter. Check by subtraction so even a bulk request cannot wrap.
+  static constexpr bool CanAllocate(localroute::Id next,
+                                    std::uint64_t count = 1) {
+    constexpr auto end = std::numeric_limits<localroute::Id>::max() - 1;
+    return next != 0 && next <= end && count <= end - next;
+  }
+
   localroute::Id block = 1;
   localroute::Id connection = 1;
   localroute::Id annotation = 1;

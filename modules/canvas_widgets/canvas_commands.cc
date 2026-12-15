@@ -10,6 +10,63 @@
 
 #include "canvas_widget.h"
 
+AnnotationLinkCommand::AnnotationLinkCommand(
+    CanvasWidget* canvas, localroute::Id source,
+    canvas::core::AnnotationConnector link)
+    : QUndoCommand(QStringLiteral("Add Annotation Connector")),
+      canvas_(canvas),
+      source_(source),
+      link_(link) {}
+
+void AnnotationLinkCommand::undo() { Apply(false); }
+void AnnotationLinkCommand::redo() { Apply(true); }
+
+void AnnotationLinkCommand::Apply(bool add) {
+  if (!canvas_) return;
+  for (auto& note : canvas_->canvas_model_.annotations()) {
+    if (note.id != source_) continue;
+    auto& links = note.connectors;
+    if (add) {
+      links.push_back(link_);
+    } else {
+      const auto it = std::find_if(
+          links.begin(), links.end(),
+          [this](const auto& link) { return link.id == link_.id; });
+      if (it == links.end()) return;
+      links.erase(it);
+    }
+    canvas_->InvalidateMinimapCache(false);
+    canvas_->update();
+    return;
+  }
+}
+
+AnnotationMoveCommand::AnnotationMoveCommand(CanvasWidget* canvas,
+                                             localroute::Id source,
+                                             localroute::Rect before,
+                                             localroute::Rect after)
+    : QUndoCommand(QStringLiteral("Move Annotation")),
+      canvas_(canvas),
+      source_(source),
+      before_(before),
+      after_(after) {}
+
+void AnnotationMoveCommand::undo() { Apply(before_); }
+void AnnotationMoveCommand::redo() { Apply(after_); }
+
+void AnnotationMoveCommand::Apply(localroute::Rect rect) {
+  if (!canvas_) return;
+  for (auto& note : canvas_->canvas_model_.annotations()) {
+    if (note.id != source_) continue;
+    note.rect = rect;
+    canvas_->InvalidateMinimapCache(false);
+    canvas_->RefreshWorldBounds();
+    canvas_->SyncActionBarOverlay();
+    canvas_->update();
+    return;
+  }
+}
+
 CanvasEditCommand::CanvasEditCommand(CanvasWidget* canvas, EditPayload payload,
                                      const QString& text, bool already_applied)
     : QUndoCommand(text),

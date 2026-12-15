@@ -1553,6 +1553,41 @@ void TestLayeredLayoutDeepNestedAreaFlatten() {
     }
   }
 
+  // Two child keys per retained root, plus one populated root. Vary the
+  // number of keys across growth boundaries; most parent keys must be created.
+  for (const Id roots : {6u, 14u, 29u}) {
+    std::unordered_map<Id, Block> blocks;
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    std::unordered_map<Id, Id> parents;
+    for (Id i = 0; i < 2 * roots; ++i) {
+      const Id child = 100 + i;
+      parents[child] = i / 2 + 1;
+      blocks[child] = MakeBlock(child, {0, 0, 50, 40});
+      hints[child].area_id = child;
+    }
+    blocks[1] = MakeBlock(1, {0, 0, 50, 40});
+    hints[1].area_id = 1;
+    LayoutConfig cfg;
+    cfg.max_area_nesting_depth = 1;
+    const auto result =
+        ComputeLayeredLayout(blocks, {}, hints, cfg, {}, parents);
+    const auto repeat =
+        ComputeLayeredLayout(blocks, {}, hints, cfg, {}, parents);
+    const auto areas = ToRectMap(result.area_rects);
+    const auto members = ToRectMap(result.block_rects);
+    const auto again = ToRectMap(repeat.block_rects);
+    CHECK(areas.size() == roots);
+    CHECK(result.block_rects.size() == blocks.size());
+    CHECK(members.size() == blocks.size());
+    CHECK(again.size() == members.size());
+    for (const auto& [id, rect] : members) {
+      const auto& parent = areas.at(id == 1 ? 1 : parents.at(id));
+      CHECK(parent.l <= rect.l && parent.r >= rect.r);
+      CHECK(parent.t <= rect.t && parent.b >= rect.b);
+      CHECK(again.at(id).l == rect.l && again.at(id).t == rect.t);
+    }
+  }
+
   // Cyclic area_parent_map cycle-breaking must be deterministic.
   {
     std::unordered_map<Id, Block> blocks;

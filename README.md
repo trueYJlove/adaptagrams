@@ -117,7 +117,7 @@ python3 scripts/check_format.py --since HEAD
 python3 scripts/check_format.py --since HEAD --summary
 ```
 
-GitHub 的 Validation 工作流对 PR 检查新增、修改行，对 PR 和 `master` 提交运行 Linux Debug/Release 核心测试。它不替代 Windows Qt 全量验收。
+GitHub Validation 对 PR 和 `master` 推送检查变更行、运行 Linux 无 Qt 核心 Debug/Release 和 Qt 5 离屏 Release。它不替代 [Windows Qt 5.12.11 双配置验收](docs/guide/02_build_run_debug.md)。
 
 > **大场景调试提示**：若需带调试符号排查 **1,000 模块以上（含 3,000–10,000 节点）** 拓扑，建议使用 **`-DCMAKE_BUILD_TYPE=RelWithDebInfo`**；工作台与测试目标在 Windows 下默认链接 8 MB 栈空间（`/STACK:8388608`），且 Debug 模式下加载 `>= 1,000` 模块场景会自动切换为异步路由以避免阻塞主线程。
 

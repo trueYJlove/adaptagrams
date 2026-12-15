@@ -50,6 +50,82 @@ bool WaitForSignal(QTimer& timeout, QEventLoop& loop, int max_ms) {
   return !timeout.isActive() ? false : true;
 }
 
+void CheckProjectCollections(const QJsonObject& document) {
+  using canvas::core::ModelSerializer;
+  using canvas::core::PageIdCounters;
+  using canvas::core::SerializedProject;
+  constexpr auto last = std::numeric_limits<localroute::Id>::max() - 2;
+  Require(PageIdCounters::CanAllocate(last) &&
+              !PageIdCounters::CanAllocate(last, 2) &&
+              PageIdCounters::CanAllocate(last + 1, 0) &&
+              !PageIdCounters::CanAllocate(last + 1) &&
+              !PageIdCounters::CanAllocate(0) &&
+              !PageIdCounters::CanAllocate(
+                  1, std::numeric_limits<std::uint64_t>::max()),
+          "sparse allocation must not wrap into reserved IDs");
+  const auto pages = QStringLiteral("pages");
+  const auto annotations = QStringLiteral("annotations");
+  const auto links = QStringLiteral("connectors");
+  for (const int version : {1, 2}) {
+    auto root = document;
+    root.insert(QStringLiteral("schema_version"), version);
+    SerializedProject loaded;
+    Require(ModelSerializer::FromJson(root, &loaded) &&
+                ModelSerializer::DeserializeFromBytes(
+                    ModelSerializer::SerializeToBytes(loaded), &loaded) &&
+                loaded.pages.at(0)
+                        .model.annotations()
+                        .at(0)
+                        .connectors.at(0)
+                        .target_block_id == 2,
+            "v1/v2 annotation link round trip");
+    const auto page = root.value(pages).toArray().at(0).toObject();
+    const auto reject = [&](QJsonObject malformed) {
+      auto input = root;
+      input.insert(pages, QJsonArray{malformed});
+      std::string error;
+      Require(!ModelSerializer::FromJson(input, &loaded, &error) &&
+                  !error.empty() &&
+                  loaded.pages.at(0).model.annotations().at(0).id == 77,
+              "wrong collection type must not replace the output");
+    };
+    for (const auto& name :
+         {annotations, QStringLiteral("conns"), QStringLiteral("blocks"),
+          QStringLiteral("routes"), QStringLiteral("dangling_signals")}) {
+      auto bad = page;
+      bad.insert(name, QJsonObject{});
+      reject(bad);
+    }
+    for (const auto& wrong :
+         {QJsonValue(QJsonValue::Null), QJsonValue(12),
+          QJsonValue(QJsonObject{}), QJsonValue(QJsonArray{false})}) {
+      auto bad = page;
+      auto note = page.value(annotations).toArray().at(0).toObject();
+      note.insert(links, wrong);
+      bad.insert(annotations, QJsonArray{note});
+      reject(bad);
+    }
+    auto sparse = page;
+    auto note = page.value(annotations).toArray().at(0).toObject();
+    note.insert(QStringLiteral("id"), static_cast<double>(last + 1));
+    sparse.insert(annotations, QJsonArray{note});
+    reject(sparse);
+    // A historical reused link ID must leave space for collision repair.
+    note.insert(QStringLiteral("id"), static_cast<double>(last));
+    auto link = note.value(links).toArray().at(0).toObject();
+    link.insert(QStringLiteral("id"), static_cast<double>(last));
+    note.insert(links, QJsonArray{link});
+    sparse.insert(annotations, QJsonArray{note});
+    reject(sparse);
+    auto legacy = page;
+    legacy.remove(annotations);
+    root.insert(pages, QJsonArray{legacy});
+    Require(ModelSerializer::FromJson(root, &loaded) &&
+                loaded.pages.at(0).model.annotations().empty(),
+            "missing optional collection must remain compatible");
+  }
+}
+
 void CheckProjectSchema(const QString& path) {
   using canvas::core::ModelSerializer;
   using canvas::core::SerializedProject;
@@ -58,6 +134,7 @@ void CheckProjectSchema(const QString& path) {
   QFile saved(path);
   Require(saved.open(QIODevice::ReadOnly), "read saved project header");
   auto json = QJsonDocument::fromJson(saved.readAll()).object();
+  CheckProjectCollections(json);
   const auto key = QStringLiteral("schema_version");
   Require(current >= 2 && json.value(key).toInt() == current,
           "v1 readers must reject the new on-disk format");

@@ -199,6 +199,11 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     UpdateVertexDiagonalDrag(pos, event->modifiers());
     return;
   }
+  if (drag_kind_ == DragKind::kLinkAnnotation) {
+    annotation_link_.pointer = ScreenToWorld(pos);
+    update();
+    return;
+  }
   if (drag_kind_ == DragKind::kMoveAnnotation) {
     const QPointF w = ScreenToWorld(pos);
     const double dx = w.x() - drag_start_world_.x();
@@ -819,6 +824,7 @@ void CanvasWidget::UpdateEdgeScrollTimer(const QPointF& screen_pos,
                                drag_kind_ == DragKind::kResizeBlock ||
                                drag_kind_ == DragKind::kMoveArea ||
                                drag_kind_ == DragKind::kMoveAnnotation ||
+                               drag_kind_ == DragKind::kLinkAnnotation ||
                                drag_kind_ == DragKind::kMoveVertex ||
                                drag_kind_ == DragKind::kMoveSubsystemPort ||
                                drag_kind_ == DragKind::kCreateAreaBox ||
@@ -844,6 +850,7 @@ void CanvasWidget::OnEdgeScrollTick() {
                                drag_kind_ == DragKind::kResizeBlock ||
                                drag_kind_ == DragKind::kMoveArea ||
                                drag_kind_ == DragKind::kMoveAnnotation ||
+                               drag_kind_ == DragKind::kLinkAnnotation ||
                                drag_kind_ == DragKind::kMoveVertex ||
                                drag_kind_ == DragKind::kMoveSubsystemPort ||
                                drag_kind_ == DragKind::kCreateAreaBox ||

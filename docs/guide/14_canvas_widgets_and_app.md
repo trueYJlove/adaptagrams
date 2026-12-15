@@ -97,6 +97,8 @@ flowchart TB
 
 ### 集群 4：连线拖拽/自愈/提交、吸附命中与鼠标/键盘状态机（13 文件）
 
+**跟一条 Alt 注释连线**：从 `canvas_mouse_press_primary.cc` 进入 `kLinkAnnotation`，移动只更新 `annotation_link_.pointer`，由 `DrawLayer4Previews` 绘制。查“为什么没生成”先看 `canvas_mouse_release.cc` 的实际落点，再看 `AddAnnotationConnector` 的目标和 ID 预检。查“撤销改了不该改的内容”看 `AnnotationLinkCommand`；取消、失焦、保存时则从 `CancelActiveDrag` 追踪，不应调用普通注释移动的提交分支。
+
 | 文件路径 | 核心职责与关键符号 |
 | :--- | :--- |
 | `modules/canvas_widgets/canvas_hit_test.cc` | 完整逆 Z-Order 命中测试体系：`HitTestBadge()`、`ActiveResizeHandleBlock()` / `IsPointInResizeHandleZone()` / `HitTestResizeHandle()`、`HitTestSelectedWireEndpoint()`（过滤分支裁剪后的源端幽灵手柄）、`HitTestDanglingEndpoint()` / `HitTestDanglingSignal()`、`HitTestPin()`（含 `kNarrowBar` 外侧投影防误触）及线段/块/Area/注释拾取。 |

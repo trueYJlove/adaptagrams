@@ -546,6 +546,7 @@ localroute::Id CanvasWidget::AddWire(localroute::Id src_block,
                                      const CanvasSignalState* initial_signal) {
   if (GuardCanvasLocked()) return 0;
   if (IsBusbarBlock(src_block) && IsBusbarBlock(dst_block)) return 0;
+  if (!CheckIdCapacity(next_conn_id_)) return 0;
   const localroute::Id new_cid = next_conn_id_++;
   const localroute::Conn conn{new_cid, src_block, src_pin, dst_block, dst_pin};
   selected_blocks_.clear();

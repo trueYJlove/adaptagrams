@@ -27,6 +27,14 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
   const double inv_zoom = 1.0 / std::max(zoom_, 0.05);
   const auto& all_blocks = ActiveView().all_blocks();
 
+  if (drag_kind_ == DragKind::kLinkAnnotation) {
+    painter->save();
+    painter->setPen(QPen(TokenColor(theme_config_.reference), 1.5 * inv_zoom,
+                         Qt::DashLine));
+    painter->drawLine(annotation_link_.start, annotation_link_.pointer);
+    painter->restore();
+  }
+
   // Smart Guides (edge/centerline & equal-spacing guides).
   if (!active_guides_.empty()) {
     painter->setRenderHint(QPainter::Antialiasing, false);

@@ -364,19 +364,15 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
     FinishVertexDrag();
     return;
   }
-  if (drag_kind_ == DragKind::kMoveAnnotation && alt_ann_connector_active_ &&
+  if (drag_kind_ == DragKind::kLinkAnnotation &&
       event->button() == Qt::LeftButton) {
-    const localroute::Id aid = alt_ann_connector_id_;
-    alt_ann_connector_active_ = false;
-    alt_ann_connector_id_ = 0;
-    drag_kind_ = DragKind::kNone;
-    drag_button_ = Qt::NoButton;
-    setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+    const localroute::Id aid = annotation_link_.source;
+    CancelActiveDrag();
     const QPointF rel_w = ScreenToWorld(event->pos());
     const localroute::Id hit_blk = HitTestBlock(rel_w);
     if (hit_blk != std::numeric_limits<localroute::Id>::max()) {
       AddAnnotationConnector(aid, hit_blk, 0);
-    } else {
+    } else if (HitTestAnnotation(rel_w, false) == 0) {
       const localroute::Id hit_area = HitTestAnnotation(rel_w, true);
       if (hit_area != 0 && hit_area != aid) {
         AddAnnotationConnector(aid, 0, hit_area);
@@ -414,7 +410,8 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
       event->button() == Qt::LeftButton) {
     drag_kind_ = DragKind::kNone;
     const QRectF wr = QRectF(drag_start_world_, drag_current_world_).normalized();
-    if (wr.width() >= 20.0 && wr.height() >= 20.0) {
+    if (wr.width() >= 20.0 && wr.height() >= 20.0 &&
+        CheckIdCapacity(next_annotation_id_)) {
       CanvasAnnotation area;
       area.id = next_annotation_id_++;
       area.kind = CanvasAnnotationKind::kArea;
@@ -483,6 +480,11 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
       }
     }
 
+    if (!CheckIdCapacity(next_conn_id_)) {
+      wire_src_ = PinHit{};
+      update();
+      return;
+    }
     if (wire_src_.valid && wire_src_.pin_id == 0) {
       // Deferred new left input port drag-out from '+' glyph.
       const auto& view = ActiveView();

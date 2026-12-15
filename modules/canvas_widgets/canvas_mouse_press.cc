@@ -38,7 +38,17 @@ using namespace canvas_geometry;
 
 void CanvasWidget::wheelEvent(QWheelEvent* event) {
   CancelCameraAnimation();
-  if (hud_visible_ && HudRect().contains(event->pos())) {
+  // Keep Qt 5.12 integer rounding for both hit tests and the zoom anchor.
+  // Qt 5.15 deprecates this getter; scope the diagnostic to this call only.
+#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
+  QT_WARNING_PUSH
+  QT_WARNING_DISABLE_DEPRECATED
+#endif
+  const QPoint wheel_pos = event->pos();
+#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
+  QT_WARNING_POP
+#endif
+  if (hud_visible_ && HudRect().contains(wheel_pos)) {
     event->accept();
     return;
   }
@@ -57,9 +67,9 @@ void CanvasWidget::wheelEvent(QWheelEvent* event) {
 
   if (!shift && zoom_mode_matches && vertical_steps != 0.0) {
     const QPointF anchor =
-        (ShouldShowMinimap() && MinimapRect().contains(event->pos()))
+        (ShouldShowMinimap() && MinimapRect().contains(wheel_pos))
             ? QPointF(width() * 0.5, height() * 0.5)
-            : QPointF(event->pos());
+            : QPointF(wheel_pos);
     ZoomAt(anchor,
            std::pow(interaction_config_.wheel_zoom_step, vertical_steps));
     event->accept();
@@ -353,6 +363,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     if (palette_tool_ == PaletteTool::kAnnotation) {
       if (GuardCanvasLocked()) return;
       const QPointF wp = ScreenToWorld(event->pos());
+      if (!CheckIdCapacity(next_annotation_id_)) return;
       CanvasAnnotation a;
       a.id = next_annotation_id_++;
       a.kind = CanvasAnnotationKind::kNote;

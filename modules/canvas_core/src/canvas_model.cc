@@ -104,8 +104,7 @@ bool CanvasModel::RecoverPageIds(
     return false;
   };
   auto advance = [](Id id, Id* counter) {
-    // ID 0 denotes absence, UINT_MAX is also used as a hit-test sentinel.
-    if (!id || id >= std::numeric_limits<Id>::max() - 1) return false;
+    if (!PageIdCounters::CanAllocate(id)) return false;
     *counter = std::max(*counter, id + 1);
     return true;
   };

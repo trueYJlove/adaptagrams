@@ -11,7 +11,6 @@ permissions:
 jobs:
   format:
     name: Incremental C++ formatting
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -22,9 +21,9 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/format"
           "$RUNNER_TEMP/format/bin/pip" install --only-binary=:all: clang-format==18.1.4
-      - name: Check changed lines in the proposed merge
+      - name: Check changed lines against the PR base or previous master
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           python3 scripts/check_format.py --since "$BASE" \
             --formatter "$RUNNER_TEMP/format/bin/clang-format" --summary
@@ -48,3 +47,30 @@ jobs:
           cmake --build build-ci --parallel 2
       - name: Run core tests and engineering checks
         run: ctest --test-dir build-ci --output-on-failure
+
+  canvas:
+    name: Linux Qt 5 offscreen (Release)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install Qt development packages and fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build qtbase5-dev libqt5svg5-dev fonts-dejavu-core fonts-noto-cjk
+          pkg-config --modversion Qt5Core
+      - name: Build the workbench and tests
+        run: |
+          cmake -S . -B build-qt -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DLOCALROUTE_BUILD_CANVAS_APP=ON -DLOCALROUTE_BUILD_TESTS=ON \
+            -DLOCALROUTE_WERROR=ON
+          cmake --build build-qt --parallel 2
+      - name: Verify canvas targets and run the full offscreen suite
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python3 scripts/check_canvas_tests.py build-qt
+          ctest --test-dir build-qt --no-tests=error --timeout 300 --output-on-failure

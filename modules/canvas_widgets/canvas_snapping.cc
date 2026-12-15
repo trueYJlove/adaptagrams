@@ -479,6 +479,10 @@ bool CanvasWidget::CommitSplitOnWireIfActive(localroute::Id block_id,
     return false;
   }
 
+  if (!CheckIdCapacity(next_conn_id_, 2)) {
+    split_preview_ = SplitTargetPreview{};
+    return false;
+  }
   const localroute::Conn orig = cit->second;
   if (IsBusbarBlock(block_id) &&
       (IsBusbarBlock(orig.src) || IsBusbarBlock(orig.dst))) {
@@ -520,6 +524,10 @@ bool CanvasWidget::CommitSplitOnWireIfActive(localroute::Id block_id,
 bool CanvasWidget::CommitPreconnectIfActive(localroute::Id block_id,
                                             EditPayload* cmd) {
   if (!preconnect_preview_.active || !cmd) return false;
+  if (!CheckIdCapacity(next_conn_id_)) {
+    preconnect_preview_ = PreconnectPreview{};
+    return false;
+  }
   if (IsBusbarBlock(block_id) &&
       IsBusbarBlock(preconnect_preview_.peer_block_id)) {
     preconnect_preview_ = PreconnectPreview{};

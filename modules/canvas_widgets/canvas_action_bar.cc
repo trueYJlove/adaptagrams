@@ -553,6 +553,7 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
     StartFormatPainter(*selected_blocks_.begin());
   } else if (action_id == QStringLiteral("create_area_from_marquee") &&
              has_empty_box_cue_) {
+    if (!CheckIdCapacity(next_annotation_id_)) return;
     CanvasAnnotation area;
     area.id = next_annotation_id_++;
     area.kind = CanvasAnnotationKind::kArea;
@@ -835,6 +836,8 @@ void CanvasWidget::ConvertWireToGotoFrom(localroute::Id conn_id) {
       tag = base + "_" + std::to_string(suffix);
   }
 
+  if (!CheckIdCapacity(next_block_id_, 2) || !CheckIdCapacity(next_conn_id_, 2))
+    return;
   undo_stack_->beginMacro(QStringLiteral("Convert to Goto & From"));
   ClearAllSelectionSets();
   highlighted_conns_.insert(conn_id);

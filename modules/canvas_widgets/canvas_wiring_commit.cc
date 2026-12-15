@@ -220,42 +220,47 @@ void CanvasWidget::CommitActiveDrag() {
       RefreshAfterIncrementalEdit();
       return;
     }
+    case DragKind::kLinkAnnotation:
+      // Only a real left-button release can supply the destination.
+      CancelActiveDrag();
+      return;
     case DragKind::kMoveAnnotation: {
       drag_kind_ = DragKind::kNone;
-      EditPayload cmd;
-      cmd.kind = EditPayload::Kind::kModifyAnnotations;
-      cmd.after_annotations = canvas_model_.annotations();
-      bool changed = false;
-      if (!drag_before_annotations_snapshot_.empty()) {
-        cmd.before_annotations = drag_before_annotations_snapshot_;
-        for (const auto& init : drag_initial_annotations_) {
-          for (const CanvasAnnotation& a : cmd.after_annotations) {
-            if (a.id == init.first &&
-                (std::abs(a.rect.l - init.second.l) > 1e-6 ||
-                 std::abs(a.rect.t - init.second.t) > 1e-6)) {
-              changed = true;
-              break;
-            }
+      const auto& notes = canvas_model_.annotations();
+      const auto moved = [](const localroute::Rect& a,
+                            const localroute::Rect& b) {
+        return std::abs(a.l - b.l) > 1e-6 || std::abs(a.t - b.t) > 1e-6;
+      };
+      if (drag_before_annotations_snapshot_.empty()) {
+        for (const auto& note : notes) {
+          if (note.id != active_annotation_id_) continue;
+          if (undo_stack_ && moved(note.rect, annotation_drag_initial_rect_)) {
+            undo_stack_->push(new AnnotationMoveCommand(
+                this, note.id, annotation_drag_initial_rect_, note.rect));
+            emit StatusChanged();
           }
-          if (changed) break;
+          break;
         }
       } else {
-        cmd.before_annotations = cmd.after_annotations;
-        for (CanvasAnnotation& a : cmd.before_annotations) {
-          if (a.id == active_annotation_id_) {
-            changed =
-                std::abs(a.rect.l - annotation_drag_initial_rect_.l) > 1e-6 ||
-                std::abs(a.rect.t - annotation_drag_initial_rect_.t) > 1e-6;
-            a.rect = annotation_drag_initial_rect_;
-            break;
-          }
+        const bool changed = std::any_of(
+            drag_initial_annotations_.begin(), drag_initial_annotations_.end(),
+            [&](const auto& init) {
+              return std::any_of(notes.begin(), notes.end(),
+                                 [&](const auto& note) {
+                                   return note.id == init.first &&
+                                          moved(note.rect, init.second);
+                                 });
+            });
+        if (changed) {
+          EditPayload cmd;
+          cmd.kind = EditPayload::Kind::kModifyAnnotations;
+          cmd.before_annotations = std::move(drag_before_annotations_snapshot_);
+          cmd.after_annotations = notes;
+          PushEditPayload(std::move(cmd), QStringLiteral("Move Annotation"));
         }
       }
       drag_initial_annotations_.clear();
       drag_before_annotations_snapshot_.clear();
-      if (changed) {
-        PushEditPayload(std::move(cmd), QStringLiteral("Move Annotation"));
-      }
       setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
       SyncActionBarOverlay();
       update();
@@ -407,6 +412,11 @@ void CanvasWidget::CancelActiveDrag() {
       area_drag_move_contents_ = true;
       RefreshAfterIncrementalEdit();
       return;
+    case DragKind::kLinkAnnotation:
+      annotation_link_ = {};
+      drag_button_ = Qt::NoButton;
+      update();
+      return;
     case DragKind::kMoveAnnotation:
       if (!drag_before_annotations_snapshot_.empty()) {
         canvas_model_.annotations() = drag_before_annotations_snapshot_;
@@ -418,8 +428,6 @@ void CanvasWidget::CancelActiveDrag() {
           }
         }
       }
-      alt_ann_connector_active_ = false;
-      alt_ann_connector_id_ = 0;
       drag_initial_annotations_.clear();
       drag_before_annotations_snapshot_.clear();
       SyncActionBarOverlay();

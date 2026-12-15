@@ -303,6 +303,7 @@ localroute::Id CanvasWidget::ConnectPinToBusbarDynamicPort(
     return 0;
   }
 
+  if (!CheckIdCapacity(next_conn_id_)) return 0;
   undo_stack_->beginMacro(QStringLiteral("Connect to Busbar"));
   const localroute::Id new_pin_id = CreateDynamicBusbarPin(target, true);
   localroute::Id conn_id = 0;
@@ -441,6 +442,7 @@ bool CanvasWidget::ConnectDanglingToPin(localroute::Id dangling_id,
     sig_vis.domain = da;
   }
 
+  if (!CheckIdCapacity(next_conn_id_)) return false;
   undo_stack_->beginMacro(QStringLiteral("Reconnect Dangling Signal"));
   canvas_model_.RemoveDanglingSignal(dangling_id);
   selected_dangling_ids_.erase(dangling_id);
@@ -473,6 +475,7 @@ bool CanvasWidget::ConnectDanglingToBusbar(
     return false;
   }
 
+  if (!CheckIdCapacity(next_conn_id_)) return false;
   undo_stack_->beginMacro(QStringLiteral("Reconnect Dangling Signal"));
   canvas_model_.RemoveDanglingSignal(dangling_id);
   selected_dangling_ids_.erase(dangling_id);
@@ -670,29 +673,33 @@ bool CanvasWidget::TryAutoConnectBlocks(localroute::Id target_block_id) {
         const PinHit dst_hit{true, target_block_id, dp_id, {}};
         if (!ArePinsCompatible(src_hit, dst_hit)) continue;
         used_dst_pins.insert(dp_id);
-        const localroute::Id cid = next_conn_id_++;
-        const localroute::Conn conn{cid, sid, sp.id, target_block_id, dp_id};
-        const PhysicalDomain da = EffectivePinDomain(sid, sp.id);
-        const PhysicalDomain db = EffectivePinDomain(target_block_id, dp_id);
-        if (da != PhysicalDomain::kNone && da == db) {
-          CanvasSignalState& sig = canvas_model_.EnsureSignal(cid);
-          sig.type = SignalType::kPhysical;
-          sig.domain = da;
-          cmd.signal_visuals.emplace_back(cid, sig);
-        } else if (const CanvasSignalState* sv = canvas_model_.FindSignal(cid)) {
-          cmd.signal_visuals.emplace_back(cid, *sv);
-        }
-        AddConnectorIncremental(conn);
-        cmd.conns.push_back(conn);
-        if (const auto rit = ActiveView().all_routes().find(cid);
-            rit != ActiveView().all_routes().end()) {
-          cmd.after_routes.emplace_back(cid, rit->second);
-        }
+        cmd.conns.push_back({0, sid, sp.id, target_block_id, dp_id});
         break;
       }
     }
   }
-  if (cmd.conns.empty()) return false;
+  // Plan first: an exhausted allocator must not leave half a batch installed.
+  if (cmd.conns.empty() || !CheckIdCapacity(next_conn_id_, cmd.conns.size()))
+    return false;
+  for (auto& conn : cmd.conns) {
+    conn.id = next_conn_id_++;
+    const PhysicalDomain da = EffectivePinDomain(conn.src, conn.sp);
+    const PhysicalDomain db = EffectivePinDomain(conn.dst, conn.dp);
+    if (da != PhysicalDomain::kNone && da == db) {
+      CanvasSignalState& sig = canvas_model_.EnsureSignal(conn.id);
+      sig.type = SignalType::kPhysical;
+      sig.domain = da;
+      cmd.signal_visuals.emplace_back(conn.id, sig);
+    } else if (const CanvasSignalState* sv =
+                   canvas_model_.FindSignal(conn.id)) {
+      cmd.signal_visuals.emplace_back(conn.id, *sv);
+    }
+    AddConnectorIncremental(conn);
+    if (const auto rit = ActiveView().all_routes().find(conn.id);
+        rit != ActiveView().all_routes().end()) {
+      cmd.after_routes.emplace_back(conn.id, rit->second);
+    }
+  }
   PushEditPayload(std::move(cmd), QStringLiteral("Auto-connect Blocks"));
   RefreshAfterIncrementalEdit();
   return true;
@@ -1073,6 +1080,11 @@ void CanvasWidget::FinishReattachEndpointDrag(const QPointF& screen_pos) {
   const auto& view = ActiveView();
   const auto cit = view.all_conns().find(drag_seg_conn_id_);
   if (cit == view.all_conns().end()) {
+    wire_src_ = PinHit{};
+    update();
+    return;
+  }
+  if (!CheckIdCapacity(next_conn_id_)) {
     wire_src_ = PinHit{};
     update();
     return;

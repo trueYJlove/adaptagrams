@@ -29,13 +29,13 @@ flowchart TB
     L1 --> L0
 ```
 
-> 注：在根目录 `CMakeLists.txt` 中，`ctest` 完整配置包括 `local.*` + `canvas.core` + `canvas.visual_golden` + `qt.ui_interactions` + `qt.ui_interactions_hidpi` + `qt.ui_icons_1x` + `qt.ui_icons_2x` + `repo.redlines` + `repo.engineering` + `repo.core_registration`，另有单配置 Ninja 的 `repo.compiled_layers`。以 `ctest --test-dir <build> -N` 为准。所有依赖 Qt 图形平台的 L2/L3 测试均在 `CMakeLists.txt` 中自动注入了环境变量 `QT_QPA_PLATFORM=offscreen`，无需真实显示器即可在 CI 或无头终端下稳定运行。
+> 注：在根目录 `CMakeLists.txt` 中，`ctest` 完整配置包括 `local.*` + `canvas.config.*` + `canvas.core` + `canvas.visual_golden` + `qt.ui_interactions` + `qt.ui_interactions_hidpi` + `qt.ui_annotation_links` + `qt.ui_project_sessions` + `qt.ui_group_*` + `qt.ui_marquee_1x` + `qt.ui_marquee_2x` + `qt.ui_icons_1x` + `qt.ui_icons_2x` + `repo.redlines` + `repo.engineering` + `repo.core_registration`，另有单配置 Ninja 的 `repo.compiled_layers`。以 `ctest --test-dir <build> -N` 为准。所有依赖 Qt 图形平台的 L2/L3 测试均在 `CMakeLists.txt` 中自动注入了环境变量 `QT_QPA_PLATFORM=offscreen`，无需真实显示器即可在 CI 或无头终端下稳定运行。
 
 ---
 
-## 15.2 本章涵盖的 24 个 C/C++ 文件全景
+## 15.2 本章涵盖的 25 个 C/C++ 文件全景
 
-为了方便你随时对照定位，下表汇总了本章涉及的全部 24 个 C/C++ 文件（以及配套基准脚本 `tests/run_benchmark.py`）：
+为了方便你随时对照定位，下表汇总了本章涉及的全部 25 个 C/C++ 文件（以及配套基准脚本 `tests/run_benchmark.py`）：
 
 | 层级 | 文件路径 | 核心职责与关键符号 |
 | :--- | :--- | :--- |
@@ -50,12 +50,14 @@ flowchart TB
 | L0 分层排版域 | `tests/local_router_layered_test.cc` | V3 分层自动排版测试：反馈翻转、Network Simplex、Brandes-Kopf、N/S 端口、嵌套 Area、10k 走廊速度与零 `Clone()` 异步批量提交 |
 | L0 电气混合域 | `tests/local_router_electrical_test.cc` | 电气/混合域测试：等势网并查集、HVW-RSMT、Track A 梯形/Track B 收缩展开与 5k Pivot Stress、8 态朝向、RTL 闭环/开环贴靠与三相保序线束 |
 | L0 母线 SLD 域 | `tests/local_router_busbar_test.cc` | Track C 电网单线图测试：IEEE 9-Bus、32 间隔 3/2 接线、双母线+母联、3k/5k 省网 Mode 3 性能与 Dig-CoLa 通用拓扑 |
+| L0 省网夹具 | `tests/provincial_grid_fixture.h` | 省网布线与性能基准共用的合成场景生成器 |
 | L0 性能基准 | `tests/bench_large_scale.cc` | `bench_large_scale` 可执行程序：测量 1k–10k 路由基准（`D_cold`、`D_drag`、`A`、`B20`、`B50`、`C`、`async`）与 `provincial_grid` 3k/5k 省网排版基准 |
 | L1 领域单测 | `tests/core/canvas_core_test.cc` | `test_canvas_core`：无 GUI 验证 `ClampBlockDimensions()`、`ConfigService` 热重载、`BlockRegistry`、`CanvasModel`、`SpatialSceneIndex`、`ShortcutRegistry`、`DefaultSymbolEvaluator` 与 `ModelSerializer` |
 | L2 像素黄金 | `tests/visual/visual_golden_test.cc` | `test_visual_golden`：纯 `Qt5::Gui` 离屏像素与数学单测（Tunnel 透明断口数学、缩放边框/线宽淡化、箭头蓝晕、单源像素对齐外框、矢量符号与 `ViewportCamera` 变换） |
 | L3 友元驱动 | `tests/ui/canvas_test_peer.h`、`tests/ui/canvas_test_peer.cc` | 测试专用友元类 `CanvasTestPeer`，集中承载全部 `StepSmoke*` / `*ForTest` 驱动方法，使生产头文件 `canvas_widget.h` / `main_window.h` 保持零测试钩子 |
-| L3 UI 公共头 | `tests/ui/ui_test_common.h` | 定义 `ui_tests::UiTestContext`、`ui_tests::require()` 及 4 个 UI 测试分组函数声明 |
-| L3 UI 入口 | `tests/ui/ui_test_runner.cc` | `test_canvas_ui` 的 `main()`，解析 `--hidpi=on|off`、`--smoke-out`、`--capture-ui`，按序调度 4 组 UI 回归 |
+| L3 UI 公共头 | `tests/ui/ui_test_common.h` | 定义 `ui_tests::UiTestContext`、`ui_tests::require()` 及各 UI 测试分组函数声明 |
+| L3 UI 入口 | `tests/ui/ui_test_runner.cc` | `test_canvas_ui` 的 `main()`，解析 `--hidpi=on|off`、`--smoke-out`、`--capture-ui`，按序调度 UI 回归或单跑指定分组 |
+| L3 注释连线 | `tests/ui/ui_test_annotation_links.cc` | `ui_tests::RunAnnotationLinkTests()`：使用独立画布验证同步/异步连线手势和历史 |
 | L3 UI 交互组 | `tests/ui/ui_test_interactions.cc` | `ui_tests::RunUiTestsInteractions()`：覆盖基础导航、手势、分支/自愈、撤销上限、Stage 0–4 与 Phase A 工作台回归 |
 | L3 UI 排版电力组 | `tests/ui/ui_test_layout_and_power.cc` | `ui_tests::RunUiTestsLayoutAndPower()`：覆盖 Auto Arrange V3、Phase E1/E2 混合闭环与 Phase S0/S1/S2 电力系统单线图回归 |
 | L3 UI 批次 1–2 | `tests/ui/ui_test_batches12.cc` | `ui_tests::RunUiTestsBatches12()`：覆盖子系统信号保留、预设 `-9/-10/-11` 与 UI Batch 1/2 交互与评审修复回归 |
@@ -107,7 +109,7 @@ flowchart LR
     end
     subgraph Test["仅测试目标 (test_canvas_ui / bench_canvas_smoke)"]
         Peer["CanvasTestPeer (tests/ui/canvas_test_peer.h / .cc)"]
-        Runner["ui_test_runner.cc + 4 组 UI 套件"]
+        Runner["ui_test_runner.cc + UI 分组套件"]
         Bench["canvas_bench_runner.cc"]
     end
     Runner --> Peer
@@ -120,6 +122,9 @@ flowchart LR
 - 全部 41 个模拟鼠标/键盘/滚轮/拖放/缩放与内部状态探测方法都集中在 `tests/ui/canvas_test_peer.h` / `tests/ui/canvas_test_peer.cc`，仅被 `test_canvas_ui` 和 `bench_canvas_smoke` 两个测试目标编译链接。
 - `scripts/check_repo_redlines.py` 设立了 **P0-12 零钩子门禁**：用正则扫描生产头文件中的 `StepSmoke\w*` 或 `\w+ForTest` 函数声明，只要大于 `0` 就直接让 `repo.redlines` 失败！
 - `qt.ui_interactions` 和 `qt.ui_interactions_hidpi` 跑完整交互流程，后者通过 `--hidpi=on` 开启高分屏支持。仅开启支持不保证离屏窗口实际使用 2× 缩放。
+- `qt.ui_annotation_links` 用 `--annotation-links-only` 单跑，也在普通和 HiDPI 全量流程中用新画布运行。独立组和全量组都要通过；新增需纳入离屏门禁的用例时，同步更新 `scripts/check_canvas_tests.py`。
+- `qt.ui_project_sessions` 单跑工程会话。交互、排版与电力、批次 1–2、批次 3 各自创建并销毁工作台窗口；用 `ctest --test-dir <build> -R "^qt[.]ui_group_" --output-on-failure` 在独立进程中逐组运行。单查一组可在构建目录设置 `QT_QPA_PLATFORM=offscreen` 后运行 `test_canvas_ui --group=layout_power`。
+- 排查顺序耦合时，在同样的离屏环境运行 `test_canvas_ui --reverse-groups`。注释连线和工程会话仍先运行，随后四个工作台分组倒序执行；普通和 HiDPI 全量入口保持正序。
 - `qt.ui_icons_1x` 和 `qt.ui_icons_2x` 在独立进程设置 `QT_SCALE_FACTOR`，用 `test_canvas_ui --hidpi=on --icons-only` 从真实窗口请求 `QIcon`，检查逻辑尺寸、物理像素、DPR 和非透明内容。
 - 画布图像断言将逻辑坐标与采样范围按 DPR 映射为物理像素。缩小时边框淡化由归一化的跨笔画墨量验证，另检查 1× 为纯黑且 0.25× 仍可见；不以单一最深像素的变化代替整条笔画的覆盖量。抗锯齿物理线还分别检查黑色与域配色，不强求某一像素恰好得到全部覆盖。
 

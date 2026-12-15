@@ -107,6 +107,9 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
             }
           }
         }
+        if (!CheckIdCapacity(next_block_id_) ||
+            (has_dangling && !CheckIdCapacity(next_conn_id_)))
+          return;
         const bool use_macro = has_dangling && undo_stack_ != nullptr;
         if (use_macro) {
           undo_stack_->beginMacro(QStringLiteral("Insert and Connect Block"));
@@ -163,6 +166,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
                 ScreenToWorld(quick_insert_screen_position_);
             if (action_id == QStringLiteral("create_annotation") ||
                 action_id == QStringLiteral("create_markup")) {
+              if (!CheckIdCapacity(next_annotation_id_)) return;
               CanvasAnnotation a;
               a.id = next_annotation_id_++;
               a.kind = action_id == QStringLiteral("create_markup")
@@ -186,6 +190,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
               BeginInlineEdit(EditPayload::TextTarget::kAnnotationText, aid,
                               quick_insert_screen_position_, init, multiline);
             } else if (action_id == QStringLiteral("create_area")) {
+              if (!CheckIdCapacity(next_annotation_id_)) return;
               CanvasAnnotation a;
               a.id = next_annotation_id_++;
               a.kind = CanvasAnnotationKind::kArea;
@@ -228,6 +233,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
             if (GuardCanvasLocked()) return;
             const QPointF center =
                 ScreenToWorld(QPointF(width() * 0.5, height() * 0.5));
+            if (!CheckIdCapacity(next_annotation_id_)) return;
             CanvasAnnotation img;
             img.id = next_annotation_id_++;
             img.kind = CanvasAnnotationKind::kImage;
@@ -448,8 +454,7 @@ void CanvasWidget::ClearTransientInteractionState() {
   pressed_single_block_id_ = 0;
   goto_tear_off_active_ = false;
   goto_tear_off_source_id_ = 0;
-  alt_ann_connector_active_ = false;
-  alt_ann_connector_id_ = 0;
+  annotation_link_ = {};
   inline_port_label_block_id_ = 0;
   inline_port_label_pin_index_ = -1;
 
@@ -570,6 +575,12 @@ bool CanvasWidget::SafePollAsync(std::size_t max_results,
     async_timer_.stop();
     qWarning("AsyncLocalRouter::Poll failed with unknown exception");
   }
+  return false;
+}
+
+bool CanvasWidget::CheckIdCapacity(localroute::Id next, std::uint64_t count) {
+  if (canvas::core::PageIdCounters::CanAllocate(next, count)) return true;
+  emit StatusMessageRequested(tr("Not enough project IDs for this operation."));
   return false;
 }
 
@@ -955,6 +966,10 @@ void CanvasWidget::CaptureSelectedAnnotationsForDrag() {
   ids.insert(selected_area_ids_.begin(), selected_area_ids_.end());
   if (selected_area_id_ != 0) ids.insert(selected_area_id_);
   if (ids.empty()) return;
+  // Ordinary one-note drags already captured the initial rectangle at press.
+  if (drag_kind_ == DragKind::kMoveAnnotation && ids.size() == 1 &&
+      ids.count(active_annotation_id_))
+    return;
   drag_before_annotations_snapshot_ = canvas_model_.annotations();
   for (const CanvasAnnotation& a : canvas_model_.annotations()) {
     if (ids.count(a.id)) {

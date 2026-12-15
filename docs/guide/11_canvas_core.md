@@ -39,6 +39,7 @@ graph TD
 1. **顺时针旋转 90°**：上层调用 `TransformBlockPins(pins, true, false, PortRotationMode::kPhysical)`。因为是物理域守恒端口，不能像控制流块那样按引脚 ID 重新排序（否则正负极会互换！），函数只做刚性坐标变换 $(x, y) \mapsto (1 - y, x)$ 并同步旋转 `dirs` 掩码，保持物理端子的相对拓扑顺序不变。
 2. **行内编辑时按下 `F` 或 `Esc`**：键盘事件先经 `ShortcutRegistry::Resolve(key, mods, /*inline_editing_active=*/true)` 过滤。单字母热键 `F`（Fit）因 `block_during_inline_edit = true` 被自动屏蔽，避免打断参数输入；唯独 `Esc` 显式放行，用于退出编辑态。
 3. **保存工程文件**：`ModelSerializer::SaveToFile()` 将 `SerializedProject` 序列化为带 `schema_version = 2` 的 JSON，使用 `QSaveFile` 原子替换，最多尝试 5 次。打开旧工程只在内存中升级；保存后仅支持 v1 的程序无法再打开。需要保留旧版副本时请先备份，再另存为新文件。
+   - 新增持久化列表时，先用 `CheckArrays` 区分可缺省与显式类型错误，再读条目；新增 ID 消费点在改模型前用 `PageIdCounters::CanAllocate` 预检整批。用 `canvas.core` 验证旧文件及错类型，用 `qt.ui_annotation_links` 验证最后一个编号、耗尽、拒绝保存与拒绝加载后的页栈。
 
 ---
 

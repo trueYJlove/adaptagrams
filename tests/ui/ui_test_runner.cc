@@ -2,23 +2,47 @@
 // Invokes interactions, layout/power, batches 1-2, and batch 3 sequentially.
 // See docs/guide/15_testing_and_benchmarks.md
 
+#include <algorithm>
+#include <array>
+
 #include "ui_test_common.h"
+
+namespace {
+
+struct UiGroup {
+  const char* name;
+  void (*run)(const ui_tests::UiTestContext&);
+};
+
+// No batch may depend on a previous window's settings, page, or undo stack.
+void RunGroup(const UiGroup& group, const BlockTemplate& basic,
+              const QString& capture_dir) {
+  std::cout << "UI_GROUP " << group.name << std::endl;
+  MainWindow win(0);
+  win.show();
+  QApplication::processEvents();
+  group.run({win, win.canvas_widget(), basic, capture_dir});
+}
+
+}  // namespace
 
 int main(int argc, char* argv[]) {
   bool hidpi_enabled = false;
-  bool sessions_only = false;
-  bool icons_only = false;
-  bool marquee_only = false;
+  bool reverse_groups = false;
+  QString selector;
   QString out_path;
   QString capture_dir;
   for (int i = 1; i < argc; ++i) {
     const QString arg = QString::fromLocal8Bit(argv[i]);
-    if (arg == QLatin1String("--project-sessions-only")) {
-      sessions_only = true;
-    } else if (arg == QLatin1String("--marquee-only")) {
-      marquee_only = true;
-    } else if (arg == QLatin1String("--icons-only")) {
-      icons_only = true;
+    if (arg.startsWith(QLatin1String("--group=")) ||
+        arg.endsWith(QLatin1String("-only"))) {
+      if (!selector.isEmpty()) {
+        std::cerr << "Select only one UI test group" << std::endl;
+        return 2;
+      }
+      selector = arg;
+    } else if (arg == QLatin1String("--reverse-groups")) {
+      reverse_groups = true;
     } else if (arg == QLatin1String("--hidpi=on")) {
       hidpi_enabled = true;
     } else if (arg == QLatin1String("--hidpi=off")) {
@@ -30,6 +54,10 @@ int main(int argc, char* argv[]) {
     }
   }
 
+  if (reverse_groups && !selector.isEmpty()) {
+    std::cerr << "--reverse-groups needs the full UI suite" << std::endl;
+    return 2;
+  }
   if (hidpi_enabled) {
     QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
     QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
@@ -50,12 +78,12 @@ int main(int argc, char* argv[]) {
   }
 
   try {
-    if (marquee_only) {
+    if (selector == QLatin1String("--marquee-only")) {
       ui_tests::CheckMarqueeOverview();
       std::cout << "UI_MARQUEE_PASS" << std::endl;
       return 0;
     }
-    if (icons_only) {
+    if (selector == QLatin1String("--icons-only")) {
       QWidget host;
       host.show();
       QApplication::processEvents();
@@ -67,6 +95,20 @@ int main(int argc, char* argv[]) {
       std::cout << "UI_ICONS_PASS scale=" << scale << std::endl;
       return 0;
     }
+    const bool full = selector.isEmpty();
+    if (full || selector == QLatin1String("--annotation-links-only")) {
+      // The gesture fixture must not depend on another test's page or history.
+      CanvasWidget canvas;
+      canvas.resize(1024, 768);
+      canvas.show();
+      QApplication::processEvents();
+      ui_tests::RunAnnotationLinkTests(canvas);
+      if (!full) {
+        std::cout << "UI_ANNOTATION_LINKS_PASS" << std::endl;
+        return 0;
+      }
+    }
+
     BlockTemplate basic;
     basic.name = QStringLiteral("Basic");
     basic.block_name = basic.name;
@@ -76,20 +118,36 @@ int main(int argc, char* argv[]) {
     basic.right_pins = 1;
 
     // Temporary dialogs must not take focus from the keyboard fixture.
-    ui_tests::RunUiTestsProjectSessions(basic);
-    if (sessions_only) {
-      std::cout << "PROJECT_SESSIONS_PASS" << std::endl;
-      return 0;
+    if (full || selector == QLatin1String("--project-sessions-only")) {
+      ui_tests::RunUiTestsProjectSessions(basic);
+      if (!full) {
+        std::cout << "PROJECT_SESSIONS_PASS" << std::endl;
+        return 0;
+      }
     }
-    MainWindow win(0);
-    win.show();
-    QApplication::processEvents();
-    CanvasWidget* canvas = win.canvas_widget();
-    const ui_tests::UiTestContext ctx{win, canvas, basic, capture_dir};
-    ui_tests::RunUiTestsInteractions(ctx);
-    ui_tests::RunUiTestsLayoutAndPower(ctx);
-    ui_tests::RunUiTestsBatches12(ctx);
-    ui_tests::RunUiTestsBatch3(ctx);
+    std::array<UiGroup, 4> groups = {{
+        {"interactions", ui_tests::RunUiTestsInteractions},
+        {"layout_power", ui_tests::RunUiTestsLayoutAndPower},
+        {"batches12", ui_tests::RunUiTestsBatches12},
+        {"batch3", ui_tests::RunUiTestsBatch3},
+    }};
+    if (reverse_groups) {
+      std::reverse(groups.begin(), groups.end());
+    }
+    for (const auto& group : groups) {
+      if (full ||
+          selector == QStringLiteral("--group=") + QLatin1String(group.name)) {
+        RunGroup(group, basic, capture_dir);
+        if (!full) {
+          std::cout << "UI_GROUP_PASS " << group.name << std::endl;
+          return 0;
+        }
+      }
+    }
+    if (!full) {
+      std::cerr << "Unknown UI group: " << selector.toStdString() << std::endl;
+      return 2;
+    }
 
     const std::string pass_msg =
         "UI_TESTS_PASS wheel_anchor=1 wheel_modes=1 space_modes=1 "

@@ -130,6 +130,7 @@ enum class DragKind {
   kRightPress,
   kMoveArea,
   kMoveAnnotation,
+  kLinkAnnotation,
   kMoveLabel,
   kMoveSubsystemPort,
   kZoomBox,

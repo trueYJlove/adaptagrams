@@ -38,7 +38,7 @@
 | :--- | :--- | :--- |
 | **C1 · 语义几何外框与元数据驱动** | 严禁所有模块画成统一圆角矩形。全部内置块元数据统一由 `canvas::core::BlockRegistry`（[block_registry.cc](../../modules/canvas_core/src/block_registry.cc)，47 类内建块，含 `Sources` 激励源、`Electrical` 电气图元、`Electrical / Power Grid` 7 类单线图 SLD 元件及 `default_physical_signal_pin_ids` 混合端口真值）注册，并在 `BlockSymbolPainter` 与 `CanvasRenderer` 中按 `BlockShape`（含线状母线 `BlockShape::kBusbar`）、`BlockKind`、`type_id` 与 `(quarter_turns, flipped)` 刚性随转变换（$R_{\text{cw}}^{qt} \circ F_h$，保持文本正向可读；`kBusbar` 按几何宽/高与电压等级自适应绘制 `4.5 px` 粗实线、端部 `///` 锚定斜线与已连线焊点）绘制语义外框及专业原理图矢量符号；物理域外框着色统一受 `physical_domains_color_enabled` 控制，并优先尊重用户非零 `foreground_color` 覆写。 | `[行业视觉实证]` + `[工程架构决策]` |
 | **C2 · 三级内联改参与占位符退化** | 1) **插入即改**：`edit_key_parameter_on_add = true` 时，通过 Quick Insert / 库拖拽新增 `key_parameter_name` 非空的模块立即进入 `kBlockParameter` 内联输入；<br>2) **快捷键唤出**：选中模块按 `Alt+Enter` 编辑主参数；<br>3) **块面单击直改**：针对 **8 类数值直显块**（`Constant`、`String Constant`、`Gain`、`Goto`、`From`、`Data Store Read`、`Data Store Write`、`Scan String`，见 `IsInlineValueBlockKind`），已单选后单击块面参数区即可原位改写。未回车确认前框底为浅黄 `#FFFBE6`（琥珀描边），变量/表达式通过 `ISymbolEvaluator` 在右侧浮出 `"= <val>"` / `"! <err>"` 实时估值。面积不足时按 `QFontMetricsF::horizontalAdvance()` 自动退化为 `overflow_placeholder`（`-K-` / `-C-` / `-S-` / `-%-` / `-A-`），支持 `Fit to Content` 一键撑开。 | `[规范契约]` + `[行业视觉实证]` |
-| **C3 · 块名显示优先级、全局开关与 Hover 最高权** | `CanvasModel` 维护模型级 `hide_automatic_block_names`（默认 `true`，随 `.json` 持久化，可通过 `调试` 菜单或 Inspector Overview 页切换）；`CanvasModel::BlockShouldShowName(id, hovered, selected)`（[canvas_model.cc](../../modules/canvas_core/src/canvas_model.cc#L117-L135)）严格按如下优先级裁决：<br>1) 名称为空 → `false`；<br>2) **`hovered == true` → 立即返回 `true`（无视 `force_hide_name` 等一切隐藏开关）**，UI 配合 `block_name_hover_delay_ms`（默认 `250 ms`）停顿触发；<br>3) `force_hide_name == true` → `false`；<br>4) `force_show_name \|\| manually_renamed \|\| !generated_name \|\| IsSemanticShowNameShape(shape) \|\| !hide_automatic_block_names_` → `true`；<br>5) 否则仅在 `selected == true` 时显示；单块右键 `Format -> Block Name` 提供 `Auto / Name On / Name Off` 三态切换（接入 Undo）。<br>默认放置方位：水平端口块在**块下方**，垂直端口块在**块左侧**；支持 `Flip Name` 与拖放至四边；信号标签默认水平在线下、垂直在线左，支持 `Ctrl+拖` 复制信号标签。 | `[规范契约]` |
+| **C3 · 块名显示优先级、全局开关与 Hover 最高权** | `CanvasModel` 维护模型级 `hide_automatic_block_names`（默认 `true`，随 `.json` 持久化，可通过 `调试` 菜单或 Inspector Overview 页切换）；`CanvasModel::BlockShouldShowName(id, hovered, selected)`（[canvas_model.cc](../../modules/canvas_core/src/canvas_model.cc)）严格按如下优先级裁决：<br>1) 名称为空 → `false`；<br>2) **`hovered == true` → 立即返回 `true`（无视 `force_hide_name` 等一切隐藏开关）**，UI 配合 `block_name_hover_delay_ms`（默认 `250 ms`）停顿触发；<br>3) `force_hide_name == true` → `false`；<br>4) `force_show_name \|\| manually_renamed \|\| !generated_name \|\| IsSemanticShowNameShape(shape) \|\| !hide_automatic_block_names_` → `true`；<br>5) 否则仅在 `selected == true` 时显示；单块右键 `Format -> Block Name` 提供 `Auto / Name On / Name Off` 三态切换（接入 Undo）。<br>默认放置方位：水平端口块在**块下方**，垂直端口块在**块左侧**；支持 `Flip Name` 与拖放至四边；信号标签默认水平在线下、垂直在线左，支持 `Ctrl+拖` 复制信号标签。 | `[规范契约]` |
 | **C4 · 模块 `5 × 5 px` 世界尺寸硬下限** | 所有模块世界尺寸强制满足 `width >= 5.0 && height >= 5.0`（`InteractionConfig::minimum_block_size_px = 5.0`，由 `ClampBlockDimensions` 在建块 `AddBlockFromTemplate`、缩放 `UpdateBlockResize`、匹配尺寸 `MatchSizeSelection`、模型加载 `ModelSerializer` 及路由器加载 `InstallInitialRouter` 全入口统一钳制）。 | `[规范契约]` |
 
 ---
@@ -177,6 +177,8 @@
 
 ## 7. 层级导航、Content Preview、Area、注释、Viewmarks 与持久化
 
+**文件往返约束**：v1 与 v2 可省略原本可选的集合字段；若存在，必须是数组，包括页面的 `annotations` 和每条注释的 `connectors`，不能把对象或 `null` 当成空列表。0 表示空引用或根页，旧文件明确写出的零号块沿用迁移规则。新实体的最大 ID 是 `UINT_MAX-2`；`UINT_MAX-1` 表示计数器耗尽，`UINT_MAX` 保留作命中哨兵。实体耗尽时拒绝新增，不回绕；拒绝打开不替换当前页栈和历史，拒绝保存不覆盖原文件或移动保存点。
+
 1. **层级导航与子系统端口流**：
    * `Ctrl+G` 将选中模块组成子系统。跨边界的输入和输出各自从 1 编序，左侧接输入、右侧接输出；单侧第 101 个起使用扩展端口编号。若编号不足、端口冲突或生成的块越界，则提示并取消分组，保留原拓扑、选区、保存状态与撤销历史；
    * 双击进子系统（当前页）、`Ctrl+双击` 新标签页、`Shift+双击` 新窗口；带 Mask 子系统双击默认打开参数/检查器，点击左下角向下徽章或 **`Ctrl+U`**（Look Under Mask）进入下层；
@@ -190,7 +192,7 @@
    * 面包屑路径条 + `Ctrl+[/]` 导航历史（`nav_history_` 上限 64 条） + `Esc` 返回父级并高亮刚才退出的子系统；
    * 未封装且未受保护的 `Subsystem` / `ModelReference` 支持按住 **`Alt + 拖拽端口`** 沿四边移动端口并自动重排编号、按住 **`Alt + 单击子系统边缘`** 动态新增端口（防止劫持正常连线与拖拽）；支持 `PortLabelMode` 四模式（`FromPortIcon` / `FromPortBlockName` / `SignalName` / `none`）及 `F2` / `Ctrl+1` / `Ctrl+2` + `Up`/`Down` 连续快编相邻端口标签。
 2. **Content Preview 完整 7 条抑制规则**：
-   `ShouldRenderContentPreview(...)`（[canvas_model.cc](../../modules/canvas_core/src/canvas_model.cc#L137-L174)）同时校验以下 7 条（任一命中即不渲染预览）：
+   `ShouldRenderContentPreview(...)`（[canvas_model.cc](../../modules/canvas_core/src/canvas_model.cc)）同时校验以下 7 条（任一命中即不渲染预览）：
    1. 全局关闭现代主题或本块关闭预览（`!modern_theme_enabled || !block.content_preview_enabled`）；
    2. 仅 `kSubsystem` 与 `kModelReference` 支持内部预览；
    3. 存在不透明 Mask 或自定义 Mask 图标（`opaque_mask || has_custom_mask_image`）；
@@ -206,6 +208,8 @@
 4. **富文本 / TeX 注释与连接线（Connector）**：
    * `CanvasAnnotation` 支持 `rich_text_html`、双击弹出悬浮格式化工具条、`ExpandTeXSymbols()`（23 组希腊字母与数学运算符如 `\alpha`→`α`、`\rightarrow`→`→`）、左键点击含 `link_url` 注释触发 `AnnotationLinkClicked`；
    * 在非 Area 注释上按 **`Alt + 左键拖拽`** 至目标块或 Area 拉出 `AnnotationConnector`，随目标移动自动跟随并支持 Undo。
+   * 拖动中仅显示虚线预览，松开时重新命中：模块优先；普通注释不作为区域目标，也不穿透它连接下方区域。空白、自身、普通注释、Esc、失焦、保存中断或离页均不生成连接，不改注释位置、脏状态或撤销历史。有效连接独占一步撤销，重做复用原 ID。程序化创建仍允许 Area 作为来源。
+   * 普通单条移动的撤销与重做只恢复矩形，保留后续更新的文字和连接；多选成组移动仍作为一步整体回放，Esc 恢复拖动前的位置。
 5. **Viewmarks 缩略图画廊与 `.json` 工程持久化**：
    * `ViewmarksGalleryWidget` 提供 `Personal`（本机）与 `Model`（随工程保存）双标签页缩略图、重命名与 `Refresh`；目标子系统被删或加载缺页时对应 Viewmark 自动置 `dimmed = true` 变灰并禁止跳转；
    * `ModelSerializer` + `SchemaMigrator`（`schema_version = 2`）完整存取多层级页面（含 `show_signal_dimensions` 与 `hide_automatic_block_names`）、块、端口、信号维度（`signal_dimension`）、手调折点（含 `is_diagonal_manual`）、Area、富文本注释与 Connector、Model Viewmarks、Sample Time 与 Port Value 过滤选择，向后兼容缺省字段旧 JSON，加载入口强制执行 `5×5` 尺寸钳制，`MainWindow` 维护 `*` 脏状态提示；**只读工程保护**：允许只读 `.json` 打开后进行内存编辑并标记 `*`，保存时检测目标只读属性并弹出三选一提示（**设为可写并保存** / **另存为...** / **取消**并保留脏状态）。

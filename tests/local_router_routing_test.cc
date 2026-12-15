@@ -3195,6 +3195,39 @@ void TestPinStubLeadInAndGracefulFallback() {
 }
 
 void TestMinDstStubArrowClearance() {
+  // A valid electrical candidate with a clear final bend can still be
+  // rejected by the publishing router's stricter destination stub contract.
+  {
+    Config cfg;
+    cfg.buffer = 4;
+    cfg.min_dst_stub = 10;
+    LocalOrthogonalRouter router(cfg);
+    const Rect src{0, 0, 20, 20};
+    const Rect dst{100, 100, 120, 120};
+    router.AddBlock({1, src, {{1, 1, 0.5, kRight}}});
+    router.AddBlock({2, dst, {{1, 0, 0.5, kLeft}}});
+    router.AddConnector({1, 1, 1, 2, 1});
+    for (const double stub : {10.0, 9.0, 11.0}) {
+      std::vector<Point> path = {
+          {20, 10}, {100 - stub, 10}, {100 - stub, 110}, {100, 110}};
+      const auto visit = [&](Rect, auto&& check) {
+        return check(1, src) && check(2, dst);
+      };
+      CHECK(ValidateAndSimplifyOrthoRoute(
+          visit, 1, 2, kRight, kLeft, src, dst, {20, 10}, {100, 110},
+          cfg.buffer, cfg.buffer, src.Pad(cfg.buffer), dst.Pad(cfg.buffer),
+          cfg.buffer, &path));
+      const auto rejected = router.ApplyLayeredRoutesBatch({{1, path}});
+      if (stub < cfg.min_dst_stub) {
+        CHECK(rejected == std::vector<Id>{1});
+        CHECK(router.route(1).points.at(1).x == 90);  // last accepted, not 91
+      } else {
+        CHECK(rejected.empty());
+        CHECK(router.route(1).points == path);
+      }
+    }
+  }
+
   // 1. min_dst_stub = 10.0 enforces >= 10px final entry segment when gap >= 12
   //    (10 + kMinStubObstacleClearance = 2) and rejects front corridor <= 11.
   {
@@ -4323,8 +4356,24 @@ void TestAsyncParallelChurnStressNoDeadlockOrCorrupt() {
   for (const auto& kv : conns) {
     const auto rit = routes.find(kv.first);
     CHECK(rit != routes.end());
-    CHECK(rit->second.status != Status::kPending);
-    CheckRouteStrictOrthoAndNoFoldBack(rit->second);
+    // This open-grid fixture should never fall back to a display-only or
+    // failed route. A valid-looking polyline can still belong to an old wave.
+    const auto& route = rit->second;
+    CHECK(route.status == Status::kValid);
+    CHECK(route.outcome == Outcome::kNone);
+    CheckRouteStrictOrthoAndNoFoldBack(route);
+    const auto check_endpoint = [&](Id bid, Id pid, Point actual) {
+      const auto& block = async.view().all_blocks().at(bid);
+      const auto pin =
+          std::find_if(block.pins.begin(), block.pins.end(),
+                       [pid](const Pin& p) { return p.id == pid; });
+      CHECK(pin != block.pins.end());
+      const auto& rect = block.rect;
+      CHECK(std::abs(actual.x - (rect.l + pin->x * (rect.r - rect.l))) <= 1e-6);
+      CHECK(std::abs(actual.y - (rect.t + pin->y * (rect.b - rect.t))) <= 1e-6);
+    };
+    check_endpoint(kv.second.src, kv.second.sp, route.points.front());
+    check_endpoint(kv.second.dst, kv.second.dp, route.points.back());
   }
 }
 
@@ -4406,6 +4455,30 @@ void CheckSimpleWire(const LocalOrthogonalRouter& router, Id id) {
 }  // namespace
 
 void TestNativeRouteKeepsEntryClear() {
+  // An interior destination pin admits all four rays. Exercise every
+  // nonempty mask, both with and without a distinct preferred stub.
+  const Block src{1, {0, 0, 40, 40}, {{1, 1, 0.5, kRight}}};
+  const Block obstacle{3, {80, 20, 110, 110}, {}};
+  const Conn conn{1, 1, 1, 2, 1};
+  for (unsigned dirs = 1; dirs <= (kUp | kDown | kLeft | kRight); ++dirs) {
+    const Block dst{2, {200, 120, 220, 140}, {{1, 0.5, 0.5, dirs}}};
+    const std::vector<const Block*> obstacles{&src, &dst, &obstacle};
+    for (const double stub : {0.0, 20.0, 32.0}) {
+      Config cfg;
+      cfg.pin_stub = stub;
+      cfg.min_dst_stub = 16;
+      const Request request{cfg, conn, obstacles};
+      const auto points = LazyHananAStarSolver()->Solve(request);
+      CHECK(points.size() >= 2);
+      CHECK((points.front() == Point{40, 20}));
+      CHECK((points.back() == Point{210, 130}));
+      const Point turn = points[points.size() - 2];
+      CHECK((OrthoDir(points.back(), turn) & dirs) != 0);
+      CHECK(std::abs(turn.x - 210) + std::abs(turn.y - 130) >= 16 - 1e-6);
+      CHECK(points == LazyHananAStarSolver()->Solve(request));
+    }
+  }
+
   // The cheaper path used to cross its own final stub. The upper obstacle
   // forces a detour, not a display-only fallback. Also exercise the other axis.
   for (bool transpose : {false, true}) {

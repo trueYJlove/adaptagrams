@@ -1,11 +1,11 @@
-# 第 18 章：全仓 155 个源码文件完整索引
+# 第 18 章：全仓 156 个源码文件完整索引
 
 ## 使用指南
 
-本章收录了仓库中**全部 155 个 C/C++ 头文件与源文件**（涵盖 `include/`、`src/`、`modules/`、`apps/`、`tests/`），按架构层级与对应导读章节分组排列。
+本章收录了仓库中**全部 156 个 C/C++ 头文件与源文件**（涵盖 `include/`、`src/`、`modules/`、`apps/`、`tests/`），按架构层级与对应导读章节分组排列。
 
 - 当你在代码评审、Bug 定位或重构中遇到某个陌生文件时，直接按 `Ctrl+F` 搜索文件名，即可 3 秒看清它的**一句话职责**以及**应该翻开哪一章深入阅读**。
-- 本索引与仓库源码保持 100% 完整覆盖（155 / 155，零遗漏）。
+- 本索引与仓库源码保持 100% 完整覆盖（156 / 156，零遗漏）。
 
 ---
 
@@ -207,9 +207,9 @@
 
 ---
 
-## 五、测试套件与性能基准（`tests/`，22 个 C/C++ 文件，对应第 15 章）
+## 五、测试套件与性能基准（`tests/`，23 个 C/C++ 文件，对应第 15 章）
 
-> 加上前面 L0 表格中归属第 15 章的 `include/localroute/topology_generator.h` 与 `src/topology_generator.cc`，第 15 章共涵盖 24 个 C/C++ 文件。
+> 加上前面 L0 表格中归属第 15 章的 `include/localroute/topology_generator.h` 与 `src/topology_generator.cc`，第 15 章共涵盖 25 个 C/C++ 文件。
 
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
@@ -228,8 +228,9 @@
 | `tests/visual/visual_golden_test.cc` | [第 15 章](15_testing_and_benchmarks.md) | L2 `test_visual_golden` 无 QWidget 离屏像素黄金测试：Tunnel 数学、缩放淡化、选框对齐、矢量符号与相机变换 |
 | `tests/ui/canvas_test_peer.h` | [第 15 章](15_testing_and_benchmarks.md) | L3 测试专用友元对等体 `CanvasTestPeer` 声明（承载 UI 探测与模拟钩子） |
 | `tests/ui/canvas_test_peer.cc` | [第 15 章](15_testing_and_benchmarks.md) | `CanvasTestPeer` 模拟鼠标/键盘/滚轮/拖拽/缩放与动作栏调用实现 |
-| `tests/ui/ui_test_common.h` | [第 15 章](15_testing_and_benchmarks.md) | L3 UI 回归共享上下文 `UiTestContext`、`require()` 断言与 4 组套件声明 |
-| `tests/ui/ui_test_runner.cc` | [第 15 章](15_testing_and_benchmarks.md) | `test_canvas_ui` 主入口：解析 `--hidpi` / `--capture-ui`，调度离屏交互回归或 `--icons-only` 图标检查 |
+| `tests/ui/ui_test_common.h` | [第 15 章](15_testing_and_benchmarks.md) | L3 UI 回归共享上下文 `UiTestContext`、`require()` 断言与各组测试声明 |
+| `tests/ui/ui_test_runner.cc` | [第 15 章](15_testing_and_benchmarks.md) | `test_canvas_ui` 主入口：支持 `--hidpi`、`--capture-ui`、`--group` 单组与 `--reverse-groups` 倒序运行，另有图标等专项入口 |
+| `tests/ui/ui_test_annotation_links.cc` | [第 15 章](15_testing_and_benchmarks.md) | 独立画布上的注释连线、取消与撤销回归（`--annotation-links-only`） |
 | `tests/ui/ui_test_interactions.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 基础交互、信号回放与标签作用域、导航手势、分支自愈、Stage 0–4 与 Phase A 工作台回归套件 |
 | `tests/ui/ui_test_layout_and_power.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 Auto Arrange V3、Phase E1/E2 混合闭环与 Phase S0/S1/S2 电力系统单线图回归套件 |
 | `tests/ui/ui_test_batches12.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 子系统信号保留、预设 `-9/-10/-11` 与 UI Batch 1/2 回归套件 |
@@ -240,7 +241,7 @@
 
 ## 自查核对
 
-- **覆盖统计**：L0（43）+ L1（17）+ L2 Render（12）+ L3/L4 Widgets & App（61）+ Tests（22）= **155 / 155 个文件**。
+- **覆盖统计**：L0（43）+ L1（17）+ L2 Render（12）+ L3/L4 Widgets & App（61）+ Tests（23）= **156 / 156 个文件**。
 - 新增源码文件时，请同步在对应架构章节与本章索引表中补充条目，保持导读与仓库 1:1 对齐。
 
 ### 配套工程工具（不计入 C/C++ 文件总数）

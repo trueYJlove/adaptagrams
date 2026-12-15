@@ -21,6 +21,39 @@
 class CanvasWidget;
 struct DetachedPages;
 
+// A link edit owns just one connector on the current page. In particular,
+// replay must not restore the source note's position, text or other links.
+class AnnotationLinkCommand final : public QUndoCommand {
+ public:
+  AnnotationLinkCommand(CanvasWidget* canvas, localroute::Id source,
+                        canvas::core::AnnotationConnector link);
+  void undo() override;
+  void redo() override;
+
+ private:
+  void Apply(bool add);
+  QPointer<CanvasWidget> canvas_;
+  localroute::Id source_;
+  canvas::core::AnnotationConnector link_;
+};
+
+// Single-note moves own exactly two rectangles. Group edits keep their
+// existing atomic snapshots and are never replayed through this command.
+class AnnotationMoveCommand final : public QUndoCommand {
+ public:
+  AnnotationMoveCommand(CanvasWidget* canvas, localroute::Id source,
+                        localroute::Rect before, localroute::Rect after);
+  void undo() override;
+  void redo() override;
+
+ private:
+  void Apply(localroute::Rect rect);
+  QPointer<CanvasWidget> canvas_;
+  localroute::Id source_;
+  localroute::Rect before_;
+  localroute::Rect after_;
+};
+
 struct EditPayload {
   enum class TextTarget {
     kNone,

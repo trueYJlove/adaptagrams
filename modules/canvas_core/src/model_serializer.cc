@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <initializer_list>
 #include <limits>
 #include <thread>
 #include <unordered_set>
@@ -28,6 +29,86 @@ QString ToQStr(const std::string& s) {
 std::string FromQStr(const QString& s) {
   const QByteArray u8 = s.toUtf8();
   return std::string(u8.constData(), static_cast<std::size_t>(u8.size()));
+}
+
+// Missing collections are supported by earlier writers. An explicit wrong
+// type (including null) is not an empty list; accepting it loses data on save.
+bool CheckArrays(const QJsonObject& object, std::initializer_list<QString> keys,
+                 std::string* error) {
+  for (const auto& key : keys) {
+    const auto value = object.value(key);
+    if (!value.isUndefined() && !value.isArray()) {
+      if (error) *error = "expected array: " + FromQStr(key);
+      return false;
+    }
+  }
+  return true;
+}
+
+bool CheckSignalCollections(const QJsonObject& entry, std::string* error) {
+  const auto visual = entry.value(QStringLiteral("visual"));
+  if (visual.isUndefined()) return true;
+  if (!visual.isObject()) {
+    if (error) *error = "invalid signal visual";
+    return false;
+  }
+  return CheckArrays(
+      visual.toObject(),
+      {QStringLiteral("extra_labels"), QStringLiteral("bus_leaf_values"),
+       QStringLiteral("selected_bus_leaves")},
+      error);
+}
+
+// Apply the same sparse-ID range on both sides of the file boundary. Link
+// collisions from legacy writers are repairable only if enough IDs remain.
+bool CheckProjectIds(const SerializedProject& project, std::string* error) {
+  using localroute::Id;
+  const auto fail = [error](const char* kind) {
+    if (error) *error = std::string("invalid or exhausted ") + kind + " id";
+    return false;
+  };
+  const auto valid_page = [](Id id) {
+    return id == 0 || PageIdCounters::CanAllocate(id);
+  };
+  if (!valid_page(project.active_page_id) ||
+      !std::all_of(project.navigation_stack.begin(),
+                   project.navigation_stack.end(), valid_page))
+    return fail("navigation page");
+  for (const auto& mark : project.model_viewmarks) {
+    if (!valid_page(mark.page_id) ||
+        !std::all_of(mark.navigation_stack.begin(), mark.navigation_stack.end(),
+                     valid_page))
+      return fail("viewmark page");
+  }
+  for (const auto& page : project.pages) {
+    if (!valid_page(page.page_id)) return fail("page");
+    for (const auto& block : page.blocks)
+      if (!PageIdCounters::CanAllocate(block.id)) return fail("block");
+    for (const auto& conn : page.conns)
+      if (!PageIdCounters::CanAllocate(conn.id)) return fail("connector");
+    for (const auto& stub : page.model.dangling_signals())
+      if (!PageIdCounters::CanAllocate(stub.id)) return fail("dangling signal");
+    std::unordered_set<Id> owned;
+    Id next = 1;
+    std::uint64_t repairs = 0;
+    for (const auto& note : page.model.annotations()) {
+      if (!PageIdCounters::CanAllocate(note.id) ||
+          !owned.insert(note.id).second)
+        return fail("annotation");
+      next = std::max(next, note.id + 1);
+    }
+    for (const auto& note : page.model.annotations()) {
+      for (const auto& link : note.connectors) {
+        if (!PageIdCounters::CanAllocate(link.id))
+          return fail("annotation link");
+        next = std::max(next, link.id + 1);
+        if (!owned.insert(link.id).second) ++repairs;
+      }
+    }
+    if (!PageIdCounters::CanAllocate(next, repairs))
+      return fail("annotation link");
+  }
+  return true;
 }
 
 constexpr double kMaxSafeJsonInt = 9007199254740991.0;
@@ -566,6 +647,12 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
   }
 
   SerializedProject proj;
+  if (!CheckArrays(root,
+                   {QStringLiteral("navigation_stack"),
+                    QStringLiteral("sample_time_filter"),
+                    QStringLiteral("model_viewmarks")},
+                   error))
+    return false;
   proj.app_version =
       FromQStr(root.value(QStringLiteral("app_version")).toString("1.0.0"));
   if (!ReadBoundedUnsigned<localroute::Id>(
@@ -598,6 +685,12 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
       return false;
     }
     const QJsonObject po = pv.toObject();
+    if (!CheckArrays(po,
+                     {QStringLiteral("blocks"), QStringLiteral("conns"),
+                      QStringLiteral("routes"), QStringLiteral("annotations"),
+                      QStringLiteral("dangling_signals")},
+                     error))
+      return false;
     SerializedPage page;
     if (!ReadBoundedUnsigned<localroute::Id>(po.value(QStringLiteral("page_id")),
                                              0, &page.page_id)) {
@@ -628,6 +721,12 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
         return false;
       }
       const QJsonObject bo = bv.toObject();
+      if (!CheckArrays(bo, {QStringLiteral("pins")}, error)) return false;
+      if (bo.contains(QStringLiteral("visual")) &&
+          !bo.value(QStringLiteral("visual")).isObject()) {
+        if (error) *error = "invalid block visual";
+        return false;
+      }
       localroute::Block blk;
       const auto id = bo.value(QStringLiteral("id"));
       if (!id.isDouble() ||
@@ -699,6 +798,11 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
 
       if (bo.contains(QStringLiteral("visual"))) {
         const QJsonObject vo = bo.value(QStringLiteral("visual")).toObject();
+        if (!CheckArrays(vo,
+                         {QStringLiteral("physical_signal_pins"),
+                          QStringLiteral("port_labels")},
+                         error))
+          return false;
         CanvasBlockState& vis = page.model.EnsureBlock(
             blk.id, FromQStr(vo.value(QStringLiteral("name")).toString()));
         vis.type_id = FromQStr(vo.value(QStringLiteral("type_id")).toString());
@@ -812,6 +916,7 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
         return false;
       }
       const QJsonObject co = cv.toObject();
+      if (!CheckSignalCollections(co, error)) return false;
       localroute::Conn c;
       if (!ReadBoundedUnsigned<localroute::Id>(co.value(QStringLiteral("id")), 0,
                                                &c.id) ||
@@ -849,6 +954,7 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
         return false;
       }
       const QJsonObject ro = rv.toObject();
+      if (!CheckArrays(ro, {QStringLiteral("points")}, error)) return false;
       localroute::Id cid = 0;
       if (!ReadBoundedUnsigned<localroute::Id>(ro.value(QStringLiteral("id")), 0,
                                                &cid)) {
@@ -870,6 +976,7 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
         return false;
       }
       const QJsonObject ao = av.toObject();
+      if (!CheckArrays(ao, {QStringLiteral("connectors")}, error)) return false;
       CanvasAnnotation ann;
       if (!ReadBoundedUnsigned<localroute::Id>(ao.value(QStringLiteral("id")), 0,
                                                &ann.id)) {
@@ -896,12 +1003,18 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
            ao.value(QStringLiteral("connectors")).toArray()) {
         const QJsonObject aco = acv.toObject();
         AnnotationConnector ac;
-        ac.id = ReadUnsignedOrDefault<localroute::Id>(
-            aco.value(QStringLiteral("id")), 0);
-        ac.target_block_id = ReadUnsignedOrDefault<localroute::Id>(
-            aco.value(QStringLiteral("target_block_id")), 0);
-        ac.target_area_id = ReadUnsignedOrDefault<localroute::Id>(
-            aco.value(QStringLiteral("target_area_id")), 0);
+        if (!acv.isObject() ||
+            !ReadBoundedUnsigned<localroute::Id>(
+                aco.value(QStringLiteral("id")), 0, &ac.id) ||
+            !ReadBoundedUnsigned<localroute::Id>(
+                aco.value(QStringLiteral("target_block_id")), 0,
+                &ac.target_block_id) ||
+            !ReadBoundedUnsigned<localroute::Id>(
+                aco.value(QStringLiteral("target_area_id")), 0,
+                &ac.target_area_id)) {
+          if (error) *error = "invalid annotation link";
+          return false;
+        }
         ac.fallback_point = {aco.value(QStringLiteral("fx")).toDouble(),
                              aco.value(QStringLiteral("fy")).toDouble()};
         ann.connectors.push_back(ac);
@@ -912,6 +1025,8 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
     for (const auto& dv :
          po.value(QStringLiteral("dangling_signals")).toArray()) {
       const QJsonObject d_o = dv.toObject();
+      if (!CheckArrays(d_o, {QStringLiteral("points")}, error)) return false;
+      if (!CheckSignalCollections(d_o, error)) return false;
       CanvasDanglingSignal d;
       if (!ReadBoundedUnsigned<localroute::Id>(d_o.value(QStringLiteral("id")),
                                                0, &d.id)) {
@@ -946,7 +1061,14 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
 
   for (const auto& vmv :
        root.value(QStringLiteral("model_viewmarks")).toArray()) {
-    Viewmark vm = ViewmarkFromJson(vmv.toObject());
+    if (!vmv.isObject()) {
+      if (error) *error = "invalid viewmark entry";
+      return false;
+    }
+    const auto mark = vmv.toObject();
+    if (!CheckArrays(mark, {QStringLiteral("navigation_stack")}, error))
+      return false;
+    Viewmark vm = ViewmarkFromJson(mark);
     bool valid = page_ids.count(vm.page_id) != 0;
     for (localroute::Id pid : vm.navigation_stack) {
       if (page_ids.count(pid) == 0) {
@@ -960,6 +1082,7 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
     proj.model_viewmarks.push_back(std::move(vm));
   }
 
+  if (!CheckProjectIds(proj, error)) return false;
   *out = std::move(proj);
   return true;
 }
@@ -987,6 +1110,7 @@ bool ModelSerializer::DeserializeFromBytes(const QByteArray& bytes,
 bool ModelSerializer::SaveToFile(const QString& path,
                                  const SerializedProject& project,
                                  std::string* error) {
+  if (!CheckProjectIds(project, error)) return false;
   const QByteArray bytes = SerializeToBytes(project);
   // Check the exact payload, before opening (or replacing) the destination.
   if (bytes.size() > kMaxProjectFileBytes) {

@@ -744,6 +744,9 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       return (shortfall > 1e-6) ? (2.5 * shortfall + 8.0) : 0.0;
     };
 
+    // Four rays, at most two entries each. Append by direction and nearest
+    // turn first. Unique-approach detection below compares the two ends and
+    // reserves the run to entries[0]; cost-sorting would invalidate both.
     EntryTarget entries[8];
     int num_entries = 0;
     for (int d_out_idx = 0; d_out_idx < 4; ++d_out_idx) {

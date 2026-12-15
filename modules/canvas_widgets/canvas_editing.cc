@@ -30,6 +30,7 @@ using namespace canvas_geometry;
 localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
                                                   QPointF world_center) {
   if (GuardCanvasLocked()) return 0;
+  if (!CheckIdCapacity(next_block_id_)) return 0;
   const localroute::Id new_id = next_block_id_++;
   const QString default_name =
       tmpl.block_name.isEmpty() ? tmpl.name : tmpl.block_name;
@@ -643,6 +644,7 @@ void CanvasWidget::CreateAreaFromSelection() {
     bounds.b = std::max(bounds.b, it->second.rect.b);
   }
   if (!found) return;
+  if (!CheckIdCapacity(next_annotation_id_)) return;
   CanvasAnnotation area;
   area.id = next_annotation_id_++;
   area.kind = CanvasAnnotationKind::kArea;
@@ -791,12 +793,11 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   // Reserve IDs for the wrapper, its external wires and one child
   // block/wire per crossing. Keep both high sentinels free for recovery.
   const std::uint64_t crossings = ext_in.size() + ext_out.size();
-  constexpr std::uint64_t limit =
-      std::numeric_limits<localroute::Id>::max() - 1;
-  if (!next_block_id_ || !next_conn_id_ ||
-      crossings > std::numeric_limits<int>::max() / 2 ||
-      next_block_id_ + crossings + 1 > limit ||
-      next_conn_id_ + 2 * crossings > limit) {
+  if (crossings > std::numeric_limits<int>::max() / 2 ||
+      !canvas::core::PageIdCounters::CanAllocate(next_block_id_,
+                                                 crossings + 1) ||
+      !canvas::core::PageIdCounters::CanAllocate(next_conn_id_,
+                                                 2 * crossings)) {
     emit StatusMessageRequested(tr("Not enough project IDs for a subsystem."));
     return;
   }
@@ -1129,39 +1130,40 @@ bool CanvasWidget::GetSelectedBlockPorts(localroute::Id* block_id, int* left,
 void CanvasWidget::AddAnnotationConnector(localroute::Id ann_id,
                                           localroute::Id target_block_id,
                                           localroute::Id target_area_id) {
-  if (GuardCanvasLocked()) return;
-  if (ann_id == 0 || (target_block_id == 0 && target_area_id == 0)) return;
-  EditPayload cmd;
-  cmd.kind = EditPayload::Kind::kModifyAnnotations;
-  cmd.before_annotations = canvas_model_.annotations();
-  bool found = false;
-  const auto& all_blocks = ActiveView().all_blocks();
-  for (CanvasAnnotation& ann : canvas_model_.annotations()) {
-    if (ann.id != ann_id) continue;
-    canvas::core::AnnotationConnector conn;
-    conn.id = next_annotation_id_++;
-    conn.target_block_id = target_block_id;
-    conn.target_area_id = target_area_id;
-    if (target_block_id != 0 && all_blocks.count(target_block_id)) {
-      const localroute::Rect& r = all_blocks.at(target_block_id).rect;
-      conn.fallback_point = {(r.l + r.r) * 0.5, (r.t + r.b) * 0.5};
-    } else if (target_area_id != 0) {
-      for (const CanvasAnnotation& a : canvas_model_.annotations()) {
-        if (a.id == target_area_id) {
-          conn.fallback_point = {(a.rect.l + a.rect.r) * 0.5,
-                                 (a.rect.t + a.rect.b) * 0.5};
-          break;
-        }
-      }
-    }
-    ann.connectors.push_back(conn);
-    found = true;
-    break;
+  if (GuardCanvasLocked() || !undo_stack_ || ann_id == 0 ||
+      (target_block_id == 0) == (target_area_id == 0) ||
+      target_area_id == ann_id)
+    return;
+  const auto& notes = canvas_model_.annotations();
+  const auto source =
+      std::find_if(notes.begin(), notes.end(),
+                   [ann_id](const auto& a) { return a.id == ann_id; });
+  if (source == notes.end()) return;
+
+  localroute::Rect destination;
+  if (target_block_id != 0) {
+    const auto& blocks = ActiveView().all_blocks();
+    const auto it = blocks.find(target_block_id);
+    if (it == blocks.end()) return;
+    destination = it->second.rect;
+  } else {
+    const auto it = std::find_if(notes.begin(), notes.end(),
+                                 [target_area_id](const auto& a) {
+                                   return a.id == target_area_id &&
+                                          a.kind == CanvasAnnotationKind::kArea;
+                                 });
+    if (it == notes.end()) return;
+    destination = it->rect;
   }
-  if (!found) return;
-  cmd.after_annotations = canvas_model_.annotations();
-  PushEditPayload(std::move(cmd), QStringLiteral("Add Annotation Connector"));
-  update();
+  if (!CheckIdCapacity(next_annotation_id_)) return;
+  canvas::core::AnnotationConnector link;
+  link.id = next_annotation_id_++;
+  link.target_block_id = target_block_id;
+  link.target_area_id = target_area_id;
+  link.fallback_point = {(destination.l + destination.r) * 0.5,
+                         (destination.t + destination.b) * 0.5};
+  undo_stack_->push(new AnnotationLinkCommand(this, ann_id, link));
+  emit StatusChanged();
 }
 
 void CanvasWidget::DeleteSelection() {
@@ -1239,16 +1241,22 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
       to_del_conns.begin(), to_del_conns.end());
   std::unordered_set<localroute::Id> deleted_blocks(to_del_blocks.begin(),
                                                     to_del_blocks.end());
+  const auto needs_stub = [&](const localroute::Conn& c) {
+    return (deleted_blocks.count(c.src) != deleted_blocks.count(c.dst)) &&
+           !explicitly_deleted_conns.count(c.id);
+  };
+  if (generate_dangling_and_healing &&
+      !canvas::core::PageIdCounters::CanAllocate(next_conn_id_,
+                                                 cmd.conns.size()) &&
+      !CheckIdCapacity(
+          next_conn_id_,
+          std::count_if(cmd.conns.begin(), cmd.conns.end(), needs_stub)))
+    return;
   canvas_model_.ClearHealingPrompts();
   if (generate_dangling_and_healing) {
     for (const localroute::Conn& conn : cmd.conns) {
-      const bool source_deleted = deleted_blocks.count(conn.src) != 0;
-      const bool destination_deleted = deleted_blocks.count(conn.dst) != 0;
-      if (source_deleted == destination_deleted ||
-          explicitly_deleted_conns.count(conn.id)) {
-        continue;
-      }
-      const bool attached_is_source = !source_deleted;
+      if (!needs_stub(conn)) continue;
+      const bool attached_is_source = !deleted_blocks.count(conn.src);
       CanvasDanglingSignal dangling =
           MakeDanglingSignal(conn, attached_is_source, true);
       cmd.dangling_signals.push_back(dangling);

@@ -527,6 +527,8 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
             if (!stub_in || !stub_out) continue;
             used_stubs.insert(stub_in->id);
             used_stubs.insert(stub_out->id);
+            if (!canvas::core::PageIdCounters::CanAllocate(next_healing_id_))
+              break;
             HealingPair hp;
             hp.id = next_healing_id_++;
             hp.stub_in_id = stub_in->id;

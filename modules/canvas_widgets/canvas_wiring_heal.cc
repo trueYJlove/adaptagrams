@@ -131,6 +131,7 @@ void CanvasWidget::DisconnectBoundaryWiresForShift() {
       }
     }
   }
+  if (!CheckIdCapacity(next_conn_id_, disconnect_ids.size())) return;
   std::sort(disconnect_ids.begin(), disconnect_ids.end());
   for (localroute::Id id : disconnect_ids) {
     const auto conn = ActiveView().all_conns().find(id);
@@ -191,6 +192,7 @@ void CanvasWidget::CreateHealingPairsForDeletedBlock(
     if (!stub_in || !stub_out) continue;
     used_stubs.insert(stub_in->id);
     used_stubs.insert(stub_out->id);
+    if (!canvas::core::PageIdCounters::CanAllocate(next_healing_id_)) break;
     HealingPair hp;
     hp.id = next_healing_id_++;
     hp.stub_in_id = stub_in->id;
@@ -223,6 +225,7 @@ bool CanvasWidget::HealSignalPair(localroute::Id healing_id) {
   }
 
   EditPayload cmd;
+  if (!CheckIdCapacity(next_conn_id_)) return false;
   cmd.kind = EditPayload::Kind::kHealSignal;
   for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
     if (d.id == hp.stub_in_id || d.id == hp.stub_out_id) {

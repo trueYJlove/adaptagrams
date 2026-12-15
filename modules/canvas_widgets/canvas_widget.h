@@ -63,6 +63,8 @@ class CanvasWidget : public QWidget {
 
  public:
   friend class CanvasEditCommand;
+  friend class AnnotationLinkCommand;
+  friend class AnnotationMoveCommand;
 
   enum class RouteMode { kAsync, kSync };
   enum class ReferenceSelectionKind { kNone, kBlock, kConn };
@@ -467,6 +469,7 @@ class CanvasWidget : public QWidget {
   bool CaptureSelection(bool cutting);
   bool CaptureSubtrees(const std::vector<localroute::Id>& roots,
                        std::vector<ClipboardPage>* pages);
+  bool CheckIdCapacity(localroute::Id next, std::uint64_t count = 1);
   bool CheckCopyCapacity(std::size_t blocks, std::size_t connections,
                          const std::vector<ClipboardPage>& pages,
                          std::uint64_t annotations = 0);
@@ -1020,8 +1023,12 @@ class CanvasWidget : public QWidget {
   localroute::Id inline_port_label_block_id_ = 0;
   int inline_port_label_pin_index_ = -1;
   std::shared_ptr<canvas::core::ISymbolEvaluator> symbol_evaluator_;
-  bool alt_ann_connector_active_ = false;
-  localroute::Id alt_ann_connector_id_ = 0;
+  // Active only for kLinkAnnotation: never borrows move/resize snapshots.
+  struct AnnotationLinkSession {
+    localroute::Id source = 0;
+    QPointF start;
+    QPointF pointer;
+  } annotation_link_;
   QString last_clicked_annotation_link_;
   QPointer<ViewmarksGalleryWidget> viewmarks_gallery_;
   QPointer<TimingLegendDialog> timing_legend_dialog_;

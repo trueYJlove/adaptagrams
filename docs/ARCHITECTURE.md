@@ -42,6 +42,10 @@
 
 完整的逐文件职责索引与模块导航见 [`docs/guide/18_file_index.md`](guide/18_file_index.md) 与 [`docs/guide/00_index.md`](guide/00_index.md)。
 
+**手势与历史的所有权**：L3 用 `DragKind::kLinkAnnotation` 唯一判定注释连线是否进行中。`AnnotationLinkSession` 只存来源和预览端点，既不修改注释矩形，也不读取移动快照。左键有效释放时才向当前页撤销栈提交 `AnnotationLinkCommand`；它只持有来源 ID 和该连接，不回放整页注释。单条注释移动则由 `AnnotationMoveCommand` 保存 ID 和前后矩形，不回放文字或连接。编组编辑、悬停与异步路由继续各自管理状态。
+
+**工程边界**：L1 的 `PageIdCounters::CanAllocate` 统一普通编辑、批量复制和文件往返的编号上限。导入先在临时对象中校验集合类型、编号范围及历史注释连接重号的修复空间，再由 L3 校验层级、恢复路由和页面计数；写文件前先检查编号，再检查实际字节数。详见[画布规格](specs/canvas_ui_spec.md) §7。
+
 自动排版在选区避障和注释跟随后预检候选几何。L3 调用 L0 的只读 `LocalOrthogonalRouter::CheckLayoutUpdates` 校验矩形、空间网格覆盖和引脚，再校验引脚身份及注释和候选线路的坐标范围。同步与异步共用这道检查；若不通过，提示用户并保留原模型、保存点和撤销历史。
 
 排版在实际布线和兜底完成后才比较命令前后状态，不能仅凭模块未移动认定为空操作。无实际变化时保留当前保存点、撤销和重做分支，不触发历史裁剪。排版命令只回放自己改动的姿态、注释矩形和手工斜线标记，不覆盖排版后写入的仿真值、显示开关或标签。旧排版撤销快照的裁剪只清除可重算的路线；若一条连线在排版前后任一侧是手工走线，双方点列作为工程状态保留。
@@ -90,6 +94,8 @@
      * **起止模块重叠 / 紧贴越界外环（`src.rect.Pad(cfg.buffer).Intersects(dst.rect.Pad(cfg.buffer))`）**：基于起止模块联合外包围盒 `U = union(src.rect, dst.rect)` 外扩 `margin = max(buffer * 2.5, 20.0)`，从 `sp.dirs` 沿外侧延伸、从 `dp.dirs` 逆向绕外侧进线，比较上下/左右外侧横梁到起止中心线的距离并择近（等距优先上方/左侧），生成严格满足 `sp.dirs` 与 `dp.dirs` 的干净 6 点 5 段外环（正交或同向组合对称简化）。
 
 ### 3.3 默认求解器：`LazyHananAStarSolver`
+
+终点入口表有序且定长：每个方向最多保留最近和最远各一个合法转折，先按方向枚举，再由近到远。唯一方向的强制直入段依赖该顺序，不能用按总代价排序的候选替换它。测试 `local.NativeRouteKeepsEntryClear` 覆盖全部非空方向组合。
 
 `LazyHananAStarSolver()` 返回的实现摒弃了传统全局可见性图指针链表，采用纯连续数组与线程局部工作区复用，核心流程如下：
 
@@ -359,4 +365,4 @@ L1 的 `ModelSerializer` 统一写入工程格式 v2。文件、字节流和 JSO
 > [!NOTE]
 > 早期参考基线详见 Git 标签 `v1-libavoid-baseline` 与上表。截至 2026-12-05，已完成五阶段工程内核建设与商业化桌面重构全四阶段、**10k/20k 交互与渲染热路径专项优化**、**分层自动排版引擎 V3（V3-A/B/C）**、**电气无向图与混合域自动排版 Phase E0–E2** 以及 **电力系统母线与单线图 SLD 全四阶段（Phase S0–S3：线状母线基建与动态插针/拉伸、Track C Modes 1–3 环网/3-2双母线/省网千级大图精排与励磁调速继保混合域联调）**。当时的历史验收结果（含现已退役的交互原型，并非当前清单）：Debug 与 Release `ctest` 均 **142/142 PASS**（含 136 项 `local.*`、`canvas.core`、`canvas.visual_golden`、`canvas.interaction`、`qt.ui_interactions`、`qt.ui_interactions_hidpi` 与 `repo.redlines`），且 `-std=c++17 -O2 -Wall -Wextra` 编译与全量单测零告警通过。
 
-**当前验证入口**：`ctest --test-dir <build> -N` 列出当前配置实际注册的测试。基线 `6e26977` 完整构建为 141 项，已无单独的 `canvas.interaction`。当前完整构建包括 `local.*`、`canvas.core`、`canvas.visual_golden`、两种 `qt.ui_interactions`、`qt.ui_icons_1x` 和 `qt.ui_icons_2x`、`repo.redlines`，以及 `repo.engineering`、`repo.core_registration` 和单配置 Ninja 专有的 `repo.compiled_layers`。`repo.core_registration` 将编译产物列出的 L0 用例与 CTest 注册清单逐项比较，防止源格式变化导致用例静默漏跑。GitHub PR 的格式检查只约束变更行；Linux 核心 CI 不替代 Windows Qt 验收。代码路径、工具链与规模不同的性能结果单独报告。
+**当前验证入口**：`ctest --test-dir <build> -N` 列出当前配置实际注册的测试。基线 `6e26977` 完整构建为 141 项，已无单独的 `canvas.interaction`。当前完整构建包括 `local.*`、`canvas.config.*`、`canvas.core`、`canvas.visual_golden`、两种 `qt.ui_interactions`、`qt.ui_annotation_links`、`qt.ui_project_sessions`、各自使用独立窗口的 `qt.ui_group_*`、1×/2× 的 `qt.ui_icons_*` 与 `qt.ui_marquee_*`、`repo.redlines`、`repo.engineering`、`repo.core_registration` 和单配置 Ninja 专有的 `repo.compiled_layers`。`repo.core_registration` 将编译产物列出的 L0 用例与 CTest 注册清单逐项比较，防止源格式变化导致用例静默漏跑。PR 与主干推送只检查变更行格式。Linux 保留无 Qt 核心检查；另在 Qt 5 离屏构建中先用 `scripts/check_canvas_tests.py` 核对可执行目标和必需用例，再跑全量测试。它不替代 [Windows Qt 5.12.11 验收](guide/02_build_run_debug.md)。代码路径、工具链与规模不同的性能结果单独报告。

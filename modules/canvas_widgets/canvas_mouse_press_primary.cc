@@ -288,7 +288,6 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
   // Multi-selection group bounding box edge drags all selected items.
   if (!canvas_locked && HitTestMultiSelectionBoxEdge(event->pos())) {
     if (selected_blocks_.empty()) {
-      alt_ann_connector_active_ = false;
       active_annotation_id_ = 0;
       annotation_drag_initial_rect_ = {};
       drag_kind_ = DragKind::kMoveAnnotation;
@@ -520,11 +519,8 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
       if (a.id == ann_id) {
         if (!canvas_locked && (event->modifiers() & Qt::AltModifier) &&
             event->button() == Qt::LeftButton) {
-          alt_ann_connector_active_ = true;
-          alt_ann_connector_id_ = ann_id;
-          active_annotation_id_ = ann_id;
-          drag_start_world_ = world_pos;
-          drag_kind_ = DragKind::kMoveAnnotation;
+          annotation_link_ = {ann_id, world_pos, world_pos};
+          drag_kind_ = DragKind::kLinkAnnotation;
           setCursor(Qt::CrossCursor);
           return;
         }
@@ -575,9 +571,9 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
         }
         active_annotation_id_ = ann_id;
         annotation_drag_initial_rect_ = a.rect;
+        drag_kind_ = DragKind::kMoveAnnotation;
         CaptureSelectedAnnotationsForDrag();
         drag_start_world_ = world_pos;
-        drag_kind_ = DragKind::kMoveAnnotation;
         SyncActionBarOverlay();
         update();
         emit SelectionChanged();

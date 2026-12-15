@@ -395,6 +395,10 @@ int main(int argc, char** argv) {
     return 0;
   }
   const Rect mid = r.block(n / 2).rect;
+  // The tiny horizontal drag stays within this fixture's clearances.
+  // Derive expected IDs from the input topology, not the router's index.
+  const std::set<Id> expected_drag(adj[n / 2].begin(), adj[n / 2].end());
+  unsigned unexpected_drag = 0;
   std::vector<double> d_frames;
   std::vector<Route> d_stats;
   for (int i = 0; i < 10; ++i) {
@@ -402,6 +406,10 @@ int main(int argc, char** argv) {
     r.MoveBlock(n / 2, i % 2 ? 2 : -2, 0);
     const auto changed = r.RerouteAffected({n / 2});
     d_frames.push_back(ElapsedMs(start));
+    if (!std::equal(changed.begin(), changed.end(), expected_drag.begin(),
+                    expected_drag.end())) {
+      ++unexpected_drag;
+    }
     for (Id id : changed) {
       d_stats.push_back(r.route(id));
     }
@@ -410,7 +418,8 @@ int main(int argc, char** argv) {
   for (const auto& q : d_stats) {
     d_refs.push_back(&q);
   }
-  PrintRow(r.solver_name(), n, "D_drag", 1, d_frames, d_refs);
+  PrintRow(r.solver_name(), n, "D_drag", 1, d_frames, d_refs, unexpected_drag);
+  if (unexpected_drag) return 1;
   if (threads == 1) {
     return 0;
   }

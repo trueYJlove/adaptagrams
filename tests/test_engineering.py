@@ -14,6 +14,7 @@ from unittest import mock
 import run_benchmark as bench
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import check_canvas_tests as canvas
 import check_format as fmt
 import check_repo_redlines as gate
 
@@ -115,6 +116,26 @@ class FormatTest(unittest.TestCase):
             self.assertIn('first error', output.getvalue())
             self.assertNotIn('second error', output.getvalue())
             self.assertIn('1 failed / 1 checked', output.getvalue())
+
+
+class CanvasGateTest(unittest.TestCase):
+    def test_missing_disabled_or_misrouted_group(self):
+        tests = []
+        for name in sorted(canvas.REQUIRED):
+            env = ["QT_QPA_PLATFORM=offscreen"]
+            if name.endswith(("_1x", "_2x")):
+                env.append(f"QT_SCALE_FACTOR={name[-2]}")
+            tests.append({"name": name,
+                          "command": ["test_canvas_ui", *canvas.UI_ARGUMENTS.get(name, [])],
+                          "properties": [{"name": "ENVIRONMENT", "value": env}]})
+        canvas.check_tests(tests)
+        item = next(t for t in tests if t["name"] == "qt.ui_annotation_links")
+        with self.assertRaisesRegex(ValueError, "Missing CTest entries"):
+            canvas.check_tests([t for t in tests if t is not item])
+        for change in ({"command": []}, {"command": ["test_canvas_ui"]},
+                       {"properties": [{"name": "DISABLED", "value": True}]}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                canvas.check_tests([dict(t, **change) if t is item else t for t in tests])
 
 
 class LayersTest(unittest.TestCase):

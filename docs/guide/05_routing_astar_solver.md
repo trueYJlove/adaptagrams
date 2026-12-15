@@ -116,7 +116,7 @@ flowchart TD
    - 用 `std::lower_bound`/`std::upper_bound` 二分定位每个障碍物覆盖的横/纵微段置位，并把贴着障碍物膨胀框边缘的微段标上 `kEdgeBorder`（搜索时附加 `1e-4` 软偏置，引导路径走通道中线而非贴边）。
    - 若启用 `check_wires`，跳过同源 `(src_block, src_pin)` 线段，把其他占线微段置位 `kEdgeWireOccupied`。
 4. **预计算逃逸射线（起点与终点 `entries[8]`）**：
-   - 沿 `dp->dirs` 从终点 `b` 向外射出射线，直到离开 `bb` 且满足 `dist >= eff_min_dst_stub`，记录合法入线点（`EntryTarget`）。若 `dst_target > buffer`，会保留“刚离开 `bb` 的保底点（带 `dst_short_stub_penalty`）”和“延伸至 `dst_target` 的理想点”两个候选，遇障优雅退让。起点同理。
+   - 沿 `dp->dirs` 从终点 `b` 向外射出射线，直到离开 `bb` 且满足 `dist >= eff_min_dst_stub`，记录合法入线点（`EntryTarget`）。4 个方向各保留至多 2 个，容量上限为 8。按方向分组、近点在前是正确性约束：后续以首尾方向判定唯一入口，并用首点保留最后一段直入空间；不能直接按代价重排。用 `local.NativeRouteKeepsEntryClear` 检查 15 种非空方向掩码与 3 种引出长度。若 `dst_target > buffer`，会保留“刚离开 `bb` 的保底点（带 `dst_short_stub_penalty`）”和“延伸至 `dst_target` 的理想点”两个候选，遇障优雅退让。起点同理。
 5. **三阶段正交 A* 与零清零时间戳**：
    - `SolverWorkspace::PrepareStates()` 通过单调递增的 `run_stamp` 判断 `visited_stamp[s] == stamp` / `closed_stamp[s] == stamp`，**彻底省去每轮对几十万字节大数组的 `memset` 清零**。
    - 状态编码 `((iy * w + ix) << 2) | dir_idx`，禁止 180° 掉头，拐弯加 `cfg.penalty`，启发式 `h = manhattan + MinRemainingBends(...) * penalty`。

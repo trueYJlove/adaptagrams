@@ -1290,11 +1290,13 @@ LayoutResult ComputeLayeredLayout(
       if (static_cast<int>(chain.size()) > max_nesting_depth) {
         const Id keep_aid =
             chain[chain.size() - static_cast<std::size_t>(max_nesting_depth)];
-        auto dit = area_direct_members.find(aid);
-        if (dit != area_direct_members.end()) {
-          auto& dst_vec = area_direct_members[keep_aid];
-          dst_vec.insert(dst_vec.end(), dit->second.begin(), dit->second.end());
-          area_direct_members.erase(dit);
+        // The retained ancestor can have no direct members yet. Detach
+        // the source before inserting that key can rehash the map.
+        auto source = area_direct_members.extract(aid);
+        if (!source.empty()) {
+          const auto& members = source.mapped();
+          auto& dst = area_direct_members[keep_aid];
+          dst.insert(dst.end(), members.begin(), members.end());
         }
         excess_areas.push_back(aid);
       }

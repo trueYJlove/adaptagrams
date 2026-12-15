@@ -191,6 +191,7 @@ void CanvasWidget::dropEvent(QDropEvent* event) {
     if (DecodeBlockTemplate(event->mimeData()->data(kBlockTemplateMime),
                             &tmpl)) {
       const QPointF drop_world = ScreenToWorld(event->pos());
+      if (!CheckIdCapacity(next_block_id_)) return;
       undo_stack_->beginMacro(QStringLiteral("Drop Block"));
       const localroute::Id new_id = AddBlockFromTemplate(tmpl, drop_world);
       if (new_id != 0) {
@@ -733,6 +734,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
   else if (chosen == quick_insert) BeginQuickInsert(event->pos());
   else if (chosen == add_note || chosen == add_markup || chosen == add_area) {
     if (GuardCanvasLocked()) return;
+    if (!CheckIdCapacity(next_annotation_id_)) return;
     CanvasAnnotation a;
     a.id = next_annotation_id_++;
     a.kind = chosen == add_note

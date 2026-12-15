@@ -530,7 +530,7 @@ bool CanvasWidget::LoadProjectFile(const QString& path, std::string* error) {
   // A deleted subsystem can still be named by a dimmed model viewmark.
   // Its ID must not be assigned to an unrelated block after reopening.
   const auto reserve_page = [&](localroute::Id id) {
-    if (id >= std::numeric_limits<localroute::Id>::max() - 1) {
+    if (id && !canvas::core::PageIdCounters::CanAllocate(id)) {
       if (error) *error = "viewmark page id exhausted";
       return false;
     }

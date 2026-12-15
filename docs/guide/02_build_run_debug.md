@@ -61,11 +61,57 @@ cmake -S . -B out-Release -G Ninja -DCMAKE_BUILD_TYPE=Release -DLOCALROUTE_BUILD
 cmake --build out-Release -j $(nproc)
 ```
 
+### Qt 工作台门禁与最低版本验收
+
+Linux CI 保留无 Qt 的 Debug/Release；另设 Qt 5 Release 离屏作业。Ubuntu 24.04 上按 [Validation 工作流](../../.github/workflows/validation.yml) 安装依赖后，在仓库根目录运行：
+
+```bash
+cmake -S . -B build-qt -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DLOCALROUTE_BUILD_CANVAS_APP=ON -DLOCALROUTE_BUILD_TESTS=ON -DLOCALROUTE_WERROR=ON
+cmake --build build-qt --parallel 2
+python3 scripts/check_canvas_tests.py build-qt
+QT_QPA_PLATFORM=offscreen ctest --test-dir build-qt --timeout 300 --output-on-failure
+```
+
+`check_canvas_tests.py` 面向单配置 Ninja。它检查工作台、测试与压测产物、配置同步用例和必需套件是否真实注册并启用；UI 独立分组还核对调用参数和缩放环境。它不执行测试，不能代替后面的全量 CTest。使用 CMake 3.16 时，在相应的构建目录运行 `ctest --output-on-failure`，不用 `--test-dir`（下同）。
+
+**发版或画布大改必须另留 Windows Qt 5.12.11 的结果。** 在 VS 2022 x64 开发者 PowerShell 中准备好 LLVM、Ninja、Python 3.8+；从仓库根目录使用新的构建目录，按实际安装位置调整 `$qt`。保留提交号、Qt 与编译器版本、两份 CTest 清单及各自的 `Testing/Temporary/LastTest.log`；任一步失败都不算通过。
+
+```powershell
+$qt = 'C:\Qt\Qt5.12.11\5.12.11\msvc2017_64'
+$env:Path = "$qt\bin;$env:Path"
+git rev-parse HEAD
+clang++ --version
+$version = & "$qt\bin\qmake.exe" -query QT_VERSION
+Write-Host "Qt $version ($qt)"
+if ($LASTEXITCODE -or $version -ne '5.12.11') { throw 'Wrong Qt version' }
+foreach ($cfg in 'Debug', 'Release') {
+    $dir = "out-qt512-$cfg"
+    cmake -S . -B $dir -G Ninja "-DCMAKE_BUILD_TYPE=$cfg" "-DCMAKE_PREFIX_PATH=$qt" `
+        -DCMAKE_CXX_COMPILER=clang++ -DLOCALROUTE_WERROR=ON `
+        -DLOCALROUTE_BUILD_TESTS=ON -DLOCALROUTE_BUILD_CANVAS_APP=ON
+    if ($LASTEXITCODE) { throw "Configure $cfg" }
+    $expected = "Qt5Core_DIR:PATH=$($qt.Replace('\','/'))/lib/cmake/Qt5Core"
+    if ((Get-Content "$dir/CMakeCache.txt") -notcontains $expected) { throw 'Unexpected Qt5Core_DIR' }
+    cmake --build $dir --parallel 4
+    if ($LASTEXITCODE) { throw "Build $cfg" }
+    python scripts/check_canvas_tests.py $dir
+    if ($LASTEXITCODE) { throw "Inventory $cfg" }
+    Push-Location $dir
+    try {
+        ctest -N | Tee-Object -FilePath tests.txt
+        if ($LASTEXITCODE) { throw "List $cfg" }
+        ctest --output-on-failure --timeout 300
+        if ($LASTEXITCODE) { throw "Test $cfg" }
+    } finally { Pop-Location }
+}
+```
+
 ## 3. 运行测试、压测、红线检查与桌面工作台
 
 ### 3.1 运行全量与定向 `ctest`
 
-`CMakeLists.txt` 注册了完整的测试套件：独立注册的 `local.*` L0 用例、`canvas.core`、`canvas.visual_golden`、`qt.ui_interactions`、`qt.ui_interactions_hidpi`（离屏 `QT_QPA_PLATFORM=offscreen` 自动注入）以及 `repo.redlines`、`repo.engineering`、`repo.core_registration`。单配置 Ninja 另有 `repo.compiled_layers`；先构建全部目标，再执行 CTest。
+`CMakeLists.txt` 注册了完整的测试套件：独立注册的 `local.*` L0 用例、`canvas.config.*`、`canvas.core`、`canvas.visual_golden`、普通与 HiDPI 交互、`qt.ui_annotation_links`、`qt.ui_project_sessions`、`qt.ui_group_*`、1×/2× 的图标与框选分组（离屏 `QT_QPA_PLATFORM=offscreen` 自动注入）以及 `repo.redlines`、`repo.engineering`、`repo.core_registration`。单配置 Ninja 另有 `repo.compiled_layers`；先构建全部目标，再执行 CTest。
 
 ```bash
 # 列出当前配置注册的全部测试和 L0 测试；-N 只列清单，不运行
@@ -143,11 +189,9 @@ python3 scripts/check_repo_redlines.py
 
 ### 3.6 代码格式化检查
 
-仓库根目录已配置 Google C++ 风格的 `.clang-format`，提交前可运行：
+按 [README 的格式与红线入口](../../README.md#代码格式与红线校验) 固定使用 clang-format 18.1.4。提交前先暂存新增文件，再运行 `python3 scripts/check_format.py --since HEAD --summary`；检查整组提交时用分支基点代替 `HEAD`。省略 `--since` 可盘点所有受 Git 跟踪的 `.cc`/`.h`，包括嵌套目录。
 
-```bash
-clang-format --dry-run --Werror include/localroute/*.h src/*.cc modules/canvas_widgets/*.h modules/canvas_widgets/*.cc apps/canvas_app/*.cc tests/*.h tests/*.cc
-```
+PR 对比目标分支基线，推送到 `master` 对比推送前的提交。不要在保存时自动重排整份存量文件；如确需批量重排，单开纯格式提交并将其提交号登记到 `.git-blame-ignore-revs`，不要与功能修改混合。
 
 ## 4. 推荐调试断点清单
 
@@ -169,7 +213,7 @@ clang-format --dry-run --Werror include/localroute/*.h src/*.cc modules/canvas_w
 
 ```cpp
 // 示例：最小 3 块 1 线障碍绕行复现片段（纯 L0，无需 Qt）
-void ReproMinimalDetour() {
+void TestReproMinimalDetour() {
   localroute::Config cfg;
   cfg.buffer = 8.0;
   localroute::LocalOrthogonalRouter router(cfg);
@@ -188,7 +232,7 @@ void ReproMinimalDetour() {
 }
 ```
 
-这个套路的威力在于：**剥离一切 UI 噪声，1 秒内稳定复现，断点直击 `LocalOrthogonalRouter::SolveOne()`**。定位修完后，把这个函数留在对应的 `tests/local_router_*_test.cc` 并注册到 `CMakeLists.txt`，它就变成了永久守护的回归单测。
+这个套路的威力在于：**剥离一切 UI 噪声，1 秒内稳定复现，断点直击 `LocalOrthogonalRouter::SolveOne()`**。将函数放在 `namespace localroute` 中，在 `tests/local_router_test_helpers.h` 补前置声明，然后在 `tests/local_router_test.cc` 的 `kCases[]` 添加 `{"ReproMinimalDetour", localroute::TestReproMinimalDetour},`。重新构建后用 `ctest --test-dir out-Release -N -R "^local[.]ReproMinimalDetour$"` 确认正好一项，再去掉 `-N` 执行。仅新增翻译单元时才需要修改 CMake 的源文件列表。
 
 ## 本章小结
 
