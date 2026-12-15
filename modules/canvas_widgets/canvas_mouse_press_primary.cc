@@ -320,10 +320,9 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
       HitTestWireVertex(event->pos(), &vtx_cid, &vtx_idx)) {
     const auto rit = view.all_routes().find(vtx_cid);
     if (rit != view.all_routes().end()) {
-      seg_drag_before_routes_.clear();
-      seg_drag_before_routes_.emplace_back(vtx_cid, rit->second);
-      drag_seg_conn_id_ = vtx_cid;
-      drag_vertex_index_ = vtx_idx;
+      const auto* signal = canvas_model_.FindSignal(vtx_cid);
+      vertex_drag_ = {vtx_cid, vtx_idx, rit->second,
+                      signal && signal->is_diagonal_manual, false};
       drag_kind_ = DragKind::kMoveVertex;
       const bool had_other_sel = !selected_blocks_.empty() ||
                                  !selected_dangling_ids_.empty() ||

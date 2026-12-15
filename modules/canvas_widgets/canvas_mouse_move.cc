@@ -196,7 +196,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     return;
   }
   if (drag_kind_ == DragKind::kMoveVertex) {
-    UpdateVertexDiagonalDrag(pos, event->modifiers());
+    UpdateVertexDiagonalDrag(pos);
     return;
   }
   if (drag_kind_ == DragKind::kLinkAnnotation) {

@@ -459,9 +459,12 @@ void CanvasWidget::CancelActiveDrag() {
       return;
     }
     case DragKind::kMoveSegment:
-    case DragKind::kMoveVertex:
       RestoreRoutesBatch(seg_drag_before_routes_);
       seg_drag_before_routes_.clear();
+      RefreshAfterIncrementalEdit();
+      return;
+    case DragKind::kMoveVertex:
+      CancelVertexDrag();
       RefreshAfterIncrementalEdit();
       return;
     case DragKind::kResizeBlock: {

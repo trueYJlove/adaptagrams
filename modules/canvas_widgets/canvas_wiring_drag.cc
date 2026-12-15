@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <unordered_set>
+#include <utility>
 
 #include "canvas_cursors.h"
 #include "canvas_geometry.h"
@@ -960,63 +961,72 @@ void CanvasWidget::FinishSegmentDrag() {
   emit StatusChanged();
 }
 
-void CanvasWidget::UpdateVertexDiagonalDrag(const QPointF& screen_pos,
-                                            Qt::KeyboardModifiers /*mods*/) {
-  const QPointF world = ScreenToWorld(screen_pos);
-  const auto& view = ActiveView();
-  const auto rit = view.all_routes().find(drag_seg_conn_id_);
-  if (rit == view.all_routes().end() ||
-      drag_vertex_index_ == 0 ||
-      drag_vertex_index_ + 1 >= rit->second.points.size()) {
+void CanvasWidget::UpdateVertexDiagonalDrag(const QPointF& screen_pos) {
+  const auto id = vertex_drag_.connection;
+  const auto index = vertex_drag_.vertex;
+  const auto& routes = ActiveView().all_routes();
+  const auto it = routes.find(id);
+  if (it == routes.end() || index == 0 ||
+      index + 1 >= it->second.points.size()) {
     return;
   }
-  localroute::Route r = rit->second;
-  r.points[drag_vertex_index_] = {world.x(), world.y()};
-  r.user_modified = true;
-  canvas_model_.EnsureSignal(drag_seg_conn_id_).is_diagonal_manual = true;
+  const QPointF world = ScreenToWorld(screen_pos);
+  const localroute::Point point{world.x(), world.y()};
+  if (it->second.points[index] == point) return;
+
+  localroute::Route route = it->second;
+  route.points[index] = point;
+  route.user_modified = true;
+  canvas_model_.EnsureSignal(id).is_diagonal_manual = true;
+  vertex_drag_.previewed = true;
   if (mode_ == RouteMode::kSync && sync_router_) {
-    sync_router_->RestoreRoute(drag_seg_conn_id_, std::move(r));
+    sync_router_->RestoreRoute(id, std::move(route));
   } else if (mode_ == RouteMode::kAsync && async_router_) {
-    async_router_->RestoreRoute(drag_seg_conn_id_, std::move(r));
+    async_router_->RestoreRoute(id, std::move(route));
   }
-  UpdateRouteCacheForIds({drag_seg_conn_id_});
+  UpdateRouteCacheForIds({id});
   update();
+}
+
+void CanvasWidget::CancelVertexDrag() {
+  auto session = std::exchange(vertex_drag_, {});
+  const auto id = session.connection;
+  if (!session.previewed || !ActiveView().all_conns().count(id)) return;
+  if (auto* signal = canvas_model_.FindSignal(id)) {
+    signal->is_diagonal_manual = session.was_manual_diagonal;
+  }
+  if (mode_ == RouteMode::kSync && sync_router_) {
+    sync_router_->RestoreRoute(id, std::move(session.before));
+  } else if (mode_ == RouteMode::kAsync && async_router_) {
+    async_router_->RestoreRoute(id, std::move(session.before));
+  }
+  UpdateRouteCacheForIds({id});
 }
 
 void CanvasWidget::FinishVertexDrag() {
   drag_kind_ = DragKind::kNone;
   setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
-  EditPayload cmd;
-  cmd.kind = EditPayload::Kind::kModifyRoutes;
-  const auto& all_routes = ActiveView().all_routes();
-  auto has_diagonal = [](const std::vector<localroute::Point>& pts) {
-    for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
-      if (std::abs(pts[i].x - pts[i + 1].x) > 1e-4 &&
-          std::abs(pts[i].y - pts[i + 1].y) > 1e-4) {
-        return true;
-      }
+  const auto id = vertex_drag_.connection;
+  const auto& routes = ActiveView().all_routes();
+  const auto it = routes.find(id);
+  if (!vertex_drag_.previewed || it == routes.end() ||
+      it->second.points == vertex_drag_.before.points) {
+    CancelVertexDrag();
+  } else {
+    auto session = std::exchange(vertex_drag_, {});
+    EditPayload cmd;
+    cmd.kind = EditPayload::Kind::kModifyRoutes;
+    cmd.before_routes.emplace_back(id, std::move(session.before));
+    cmd.after_routes.emplace_back(id, it->second);
+    if (const auto* signal = canvas_model_.FindSignal(id);
+        signal && session.was_manual_diagonal != signal->is_diagonal_manual) {
+      CanvasSignalState before;
+      before.is_diagonal_manual = session.was_manual_diagonal;
+      CanvasSignalState after;
+      after.is_diagonal_manual = signal->is_diagonal_manual;
+      cmd.signal_visuals.emplace_back(id, std::move(before));
+      cmd.added_signal_visuals.emplace_back(id, std::move(after));
     }
-    return false;
-  };
-  for (const auto& kv : seg_drag_before_routes_) {
-    const auto rit = all_routes.find(kv.first);
-    if (rit != all_routes.end() && !(rit->second.points == kv.second.points)) {
-      cmd.before_routes.push_back(kv);
-      cmd.after_routes.emplace_back(kv.first, rit->second);
-      if (const auto* cur = canvas_model_.FindSignal(kv.first)) {
-        CanvasSignalState before;
-        before.is_diagonal_manual = has_diagonal(kv.second.points);
-        if (before.is_diagonal_manual != cur->is_diagonal_manual) {
-          CanvasSignalState after;
-          after.is_diagonal_manual = cur->is_diagonal_manual;
-          cmd.signal_visuals.emplace_back(kv.first, std::move(before));
-          cmd.added_signal_visuals.emplace_back(kv.first, std::move(after));
-        }
-      }
-    }
-  }
-  seg_drag_before_routes_.clear();
-  if (!cmd.after_routes.empty()) {
     has_last_signal_click_ = false;
     last_signal_click_conn_id_ = 0;
     PushEditPayload(std::move(cmd), QStringLiteral("Edit Diagonal Vertex"));

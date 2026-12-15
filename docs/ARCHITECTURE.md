@@ -42,7 +42,7 @@
 
 完整的逐文件职责索引与模块导航见 [`docs/guide/18_file_index.md`](guide/18_file_index.md) 与 [`docs/guide/00_index.md`](guide/00_index.md)。
 
-**手势与历史的所有权**：L3 用 `DragKind::kLinkAnnotation` 唯一判定注释连线是否进行中。`AnnotationLinkSession` 只存来源和预览端点，既不修改注释矩形，也不读取移动快照。左键有效释放时才向当前页撤销栈提交 `AnnotationLinkCommand`；它只持有来源 ID 和该连接，不回放整页注释。单条注释移动则由 `AnnotationMoveCommand` 保存 ID 和前后矩形，不回放文字或连接。编组编辑、悬停与异步路由继续各自管理状态。
+**手势与历史的所有权**：L3 用 `DragKind::kLinkAnnotation` 唯一判定注释连线是否进行中。`AnnotationLinkSession` 只存来源和预览端点，既不修改注释矩形，也不读取移动快照。左键有效释放时才向当前页撤销栈提交 `AnnotationLinkCommand`；它只持有来源 ID 和该连接，不回放整页注释。单条注释移动则由 `AnnotationMoveCommand` 保存 ID 和前后矩形，不回放文字或连接。`DragKind::kMoveVertex` 仍唯一判定 Shift 拖拐点是否进行中；`VertexDragSession` 独占连接、拐点索引和单条路由的编辑前快照及斜线标记，不复用线段拖动或端点重接的字段。Undo/Redo 沿用单条路由及变化的斜线标记。编组编辑、悬停与异步路由继续各自管理状态。
 
 **工程边界**：L1 的 `PageIdCounters::CanAllocate` 统一普通编辑、批量复制和文件往返的编号上限。导入先在临时对象中校验集合类型、编号范围及历史注释连接重号的修复空间，再由 L3 校验层级、恢复路由和页面计数；写文件前先检查编号，再检查实际字节数。详见[画布规格](specs/canvas_ui_spec.md) §7。
 

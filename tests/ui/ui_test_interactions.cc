@@ -162,6 +162,83 @@ void WaitForRouting(CanvasWidget& canvas) {
   require(!canvas.is_async_timer_active(), "canvas routing must settle");
 }
 
+void TestVertexDragSession(const BlockTemplate& basic) {
+  QTemporaryDir dir;
+  require(dir.isValid(), "vertex drag temp directory");
+  for (const auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
+    CanvasWidget canvas;
+    canvas.resize(1024, 768);
+    canvas.LoadTopology(0);
+    canvas.SetHudVisible(false);
+    canvas.SetRouteMode(mode);
+    const auto a = canvas.AddBlockFromTemplate(basic, {-210, -80});
+    const auto b = canvas.AddBlockFromTemplate(basic, {210, 80});
+    const auto wire = canvas.AddWire(a, 200, b, 100);
+    WaitForRouting(canvas);
+    const auto path = dir.filePath("vertex-drag.json");
+    require(canvas.SaveProjectFile(path) && canvas.LoadProjectFile(path),
+            "establish a clean vertex drag project");
+    WaitForRouting(canvas);
+    const auto before = canvas.router_view().route(wire);
+    require(wire != 0 && before.points.size() >= 4 && !before.user_modified,
+            "vertex drag requires a routed orthogonal corner");
+    const QPointF from(before.points[1].x, before.points[1].y);
+    const QPointF to = from + QPointF(12, 19);
+    const auto diagonal = [&] {
+      const auto* signal = canvas.canvas_model().FindSignal(wire);
+      return signal && signal->is_diagonal_manual;
+    };
+    const auto press = [&] {
+      CanvasTestPeer::StepSmokeMousePress(&canvas, from, Qt::LeftButton,
+                                          Qt::ShiftModifier);
+    };
+    const auto move = [&](const QPointF& pos) {
+      CanvasTestPeer::StepSmokeMouseMove(&canvas, pos, Qt::ShiftModifier);
+    };
+    const auto release = [&](const QPointF& pos) {
+      CanvasTestPeer::StepSmokeMouseRelease(&canvas, pos, Qt::LeftButton,
+                                            Qt::ShiftModifier);
+    };
+    const auto check_clean = [&] {
+      const auto& route = canvas.router_view().route(wire);
+      require(
+          route.points == before.points &&
+              route.user_modified == before.user_modified && !diagonal() &&
+              !canvas.can_undo() && !canvas.is_project_dirty(),
+          "abandoned vertex drag must restore route, visual flag and history");
+    };
+    press();
+    move(to);
+    require(
+        diagonal() && canvas.router_view().route(wire).points != before.points,
+        "real Shift-drag must move the hit corner");
+    CanvasTestPeer::StepSmokeKeyPress(&canvas, Qt::Key_Escape);
+    release(to);
+    check_clean();
+
+    press();
+    move(to);
+    move(from);
+    release(from);
+    check_clean();
+
+    press();
+    move(to);
+    release(to);
+    const auto edited = canvas.router_view().route(wire);
+    require(diagonal() && edited.user_modified &&
+                edited.points != before.points && canvas.undo_count() == 1 &&
+                canvas.is_project_dirty(),
+            "committed vertex drag must add one undo step");
+    require(canvas.Undo(), "undo the vertex drag");
+    check_clean();
+    require(canvas.Redo() && diagonal() &&
+                canvas.router_view().route(wire).points == edited.points,
+            "redo must restore exactly the committed vertex and visual flag");
+  }
+}
+
 void TestParentEditHistory(const BlockTemplate& basic,
                            const BlockTemplate& sub) {
   for (auto mode :
@@ -1648,6 +1725,7 @@ void CheckJointHighlights() {
 }  // namespace
 
 void RunUiTestsInteractions(const UiTestContext& ctx) {
+  TestVertexDragSession(ctx.basic);
   CheckMarqueeOrder(ctx.basic);
   CheckJointHighlights();
   MainWindow& win = ctx.win;

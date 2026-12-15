@@ -677,11 +677,11 @@ class CanvasWidget : public QWidget {
                                      localroute::Id src_pin);
   void UpdateOrthogonalSegmentDrag(const QPointF& screen_pos,
                                    Qt::KeyboardModifiers modifiers);
-  void UpdateVertexDiagonalDrag(const QPointF& screen_pos,
-                                Qt::KeyboardModifiers modifiers);
+  void UpdateVertexDiagonalDrag(const QPointF& screen_pos);
   void UpdateReattachEndpointDrag(const QPointF& screen_pos);
   void FinishReattachEndpointDrag(const QPointF& screen_pos);
   void FinishVertexDrag();
+  void CancelVertexDrag();
   void FinishSegmentDrag();
   CanvasDanglingSignal MakeDanglingSignal(const localroute::Conn& conn,
                                           bool attached_is_source,
@@ -1066,12 +1066,21 @@ class CanvasWidget : public QWidget {
   std::size_t clipboard_paste_count_ = 0;
   bool has_clipboard_payload_ = false;
 
-  // Segment / vertex / reattach / label drag state
+  // The kMoveVertex gesture owns a single route and its visual flag.
+  struct VertexDragSession {
+    localroute::Id connection = 0;
+    std::size_t vertex = 0;
+    localroute::Route before;
+    bool was_manual_diagonal = false;
+    bool previewed = false;
+  };
+  VertexDragSession vertex_drag_;
+
+  // Segment / reattach / label drag state
   localroute::Id drag_seg_conn_id_ = 0;
   EditPayload::LabelEdit label_drag_;
   std::size_t drag_seg_index_ = 0;
   bool drag_seg_is_vertical_ = false;
-  std::size_t drag_vertex_index_ = 0;
   bool reattach_is_start_ = false;
   Qt::MouseButtons tracked_mouse_buttons_ = Qt::NoButton;
   std::vector<std::pair<localroute::Id, localroute::Route>>
