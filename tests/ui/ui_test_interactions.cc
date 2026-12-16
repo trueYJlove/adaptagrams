@@ -6,8 +6,13 @@
 #include <QFileDialog>
 #include <QImage>
 #include <limits>
+#include <memory>
 
 #include "ui_test_common.h"
+
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 namespace ui_tests {
 namespace {
@@ -20,6 +25,26 @@ class ProjectWindow final : public MainWindow {
   int prompts = 0;
   int failures = 0;
   int choices = 0;
+
+  void AnswerSaveFailure(const QString& path, bool save_as) {
+    QTimer::singleShot(0, this, [this, path, save_as] {
+      auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+      if (!box) return;
+      for (auto* button : box->buttons()) {
+        if (box->textFormat() == Qt::PlainText && box->text().contains(path) &&
+            !box->detailedText().isEmpty() &&
+            button->text() == QStringLiteral("另存为...")) {
+          ++failures;
+          if (save_as) {
+            button->click();
+            return;
+          }
+          break;
+        }
+      }
+      box->reject();
+    });
+  }
 
  protected:
   QMessageBox::StandardButton AskToSave(CanvasWidget*) override {
@@ -143,6 +168,7 @@ void TestProjectSessions(const BlockTemplate& basic, const BlockTemplate& sub) {
   require(c->is_project_dirty(), "clearing history must not imply a save");
   unsaved.reply = QMessageBox::Save;
   unsaved.destination = dir.filePath("missing-dir/model.json");
+  unsaved.AnswerSaveFailure(unsaved.destination, false);
   require(!unsaved.close() && unsaved.failures == 1 && c->is_project_dirty() &&
               c->project_path().isEmpty(),
           "failed save blocks window close");
@@ -335,6 +361,93 @@ void TestSegmentDragSession(const BlockTemplate& basic) {
                 !canvas.can_undo(),
             "only a stationary click toggles one preview and edits no route");
   }
+}
+
+void TestSaveRecovery(const BlockTemplate& basic, const BlockTemplate& sub) {
+  QTemporaryDir dir;
+  require(dir.isValid() && QDir(dir.path()).mkdir("work"),
+          "save recovery scratch directory");
+  ProjectWindow win;
+  auto* root = win.canvas_widget();
+  const auto sid = root->AddBlockFromTemplate(sub, {});
+  require(root->EnterSubsystem(sid), "enter recovery fixture subsystem");
+  root->AddBlockFromTemplate(basic, {});
+  const auto root_path = dir.filePath("model.json");
+  require(root->NavigateToParent() && root->SaveProjectFile(root_path),
+          "save source project");
+  emit root->OpenSubsystemInNewTabRequested(sid);
+  auto* copy = win.canvas_widget();
+  const auto path = dir.filePath("work/child.json");
+  require(copy != root && copy->SaveProjectFile(path),
+          "give the independent copy its own original");
+  const auto bytes = [](const QString& file) {
+    QFile f(file);
+    require(f.open(QIODevice::ReadOnly), "read recovery fixture");
+    return f.readAll();
+  };
+  const auto original = bytes(path);
+  const auto other = bytes(root_path);
+  const auto added = copy->AddBlockFromTemplate(basic, {200, 0});
+  win.tab_widget()->setCurrentIndex(0);
+  win.reply = QMessageBox::Save;
+
+#ifdef Q_OS_WIN
+  // Permit readers and writers but not the replacement at QSaveFile::commit.
+  const HANDLE file =
+      CreateFileW(reinterpret_cast<LPCWSTR>(path.utf16()), GENERIC_READ,
+                  FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                  FILE_ATTRIBUTE_NORMAL, nullptr);
+  require(file != INVALID_HANDLE_VALUE, "lock the saved destination");
+  std::unique_ptr<void, decltype(&CloseHandle)> lock(file, &CloseHandle);
+  const auto retained = path;
+#else
+  // Losing a mounted folder is deterministic even in a privileged CI job.
+  require(QDir(dir.path()).rename("work", "offline"),
+          "take the destination directory offline");
+  const auto retained = dir.filePath("offline/child.json");
+#endif
+
+  const auto check_unchanged = [&] {
+    require(bytes(retained) == original && bytes(root_path) == other &&
+                win.canvas_widget() == root &&
+                root->project_path() == root_path && !root->is_project_dirty(),
+            "neither original nor foreground document may be replaced");
+  };
+  win.AnswerSaveFailure(path, false);
+  require(!win.close() && win.failures == 1 && win.choices == 0 &&
+              copy->is_project_dirty() && copy->project_path() == path &&
+              copy->canvas_model().FindBlock(added),
+          "cancel failed save without closing or clearing the edit");
+  check_unchanged();
+  require(copy->Undo() && !copy->is_project_dirty() && copy->Redo() &&
+              copy->is_project_dirty() && copy->canvas_model().FindBlock(added),
+          "failed save must preserve history and the original save point");
+
+  win.AnswerSaveFailure(path, true);
+  require(!win.close() && win.choices == 1 && copy->project_path() == path &&
+              copy->is_project_dirty(),
+          "alternate path picker must target failed background project; "
+          "cancelling it must veto close");
+  check_unchanged();
+  win.destination = root_path;
+  win.AnswerSaveFailure(path, true);
+  require(!win.close() && win.choices == 2 && win.failures == 4 &&
+              copy->project_path() == path && copy->is_project_dirty(),
+          "Save As recovery must still reject another open document");
+  check_unchanged();
+  win.destination = dir.filePath("recovered.json");
+  win.AnswerSaveFailure(path, true);
+  require(win.close() && win.choices == 3 && win.failures == 5 &&
+              copy->project_path() == win.destination &&
+              !copy->is_project_dirty(),
+          "successful Save As completes close for that document only");
+  check_unchanged();
+  CanvasWidget reopened;
+  require(reopened.LoadProjectFile(win.destination) &&
+              reopened.block_count() == 2 &&
+              reopened.canvas_model().FindBlock(added) &&
+              reopened.LoadProjectFile(retained) && reopened.block_count() == 1,
+          "reopen edited copy and original independently");
 }
 
 void TestVertexDragSession(const BlockTemplate& basic) {
@@ -1343,6 +1456,7 @@ void TestSimulationProjectEdits(const BlockTemplate& basic) {
   require(!win.close() && win.prompts == 1 && c->is_project_dirty(),
           "cancelled close must keep the modified signal");
   win.destination = dir.filePath("missing/preview.json");
+  win.AnswerSaveFailure(win.destination, false);
   require(QMetaObject::invokeMethod(&win, "OnSaveProjectAsClicked") &&
               win.failures == 1 && c->project_path() == path &&
               c->is_project_dirty() && !visible(),
@@ -1737,6 +1851,7 @@ void RunUiTestsProjectSessions(const BlockTemplate& basic) {
   sub.shape = BlockShape::kSubsystem;
   sub.name = sub.block_name = QStringLiteral("Subsystem");
   TestProjectSessions(basic, sub);
+  TestSaveRecovery(basic, sub);
   TestPageNudging(basic, sub);
   TestParentEditHistory(basic, sub);
   TestSimulationProjectEdits(basic);

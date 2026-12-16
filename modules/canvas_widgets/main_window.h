@@ -47,9 +47,9 @@ class MainWindow : public QMainWindow {
   QAction* hide_automatic_names_action() const { return act_hide_auto_names_; }
   QAction* canvas_lock_action() const { return act_canvas_lock_; }
   static bool IsProjectFileReadOnly(const QString& path);
-  static bool MakeWritableAndSaveProject(CanvasWidget* canvas,
-                                         const QString& path,
-                                         std::string* error = nullptr);
+  static bool MakeWritableAndSaveProject(
+      CanvasWidget* canvas, const QString& path, std::string* error = nullptr,
+      canvas::core::ProjectSaveFailure* failure = nullptr);
 
  protected:
   void closeEvent(QCloseEvent* event) override;

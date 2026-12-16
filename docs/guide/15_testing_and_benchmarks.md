@@ -58,6 +58,7 @@ flowchart TB
 | L3 UI 公共头 | `tests/ui/ui_test_common.h` | 定义 `ui_tests::UiTestContext`、`ui_tests::require()` 及各 UI 测试分组函数声明 |
 | L3 UI 入口 | `tests/ui/ui_test_runner.cc` | `test_canvas_ui` 的 `main()`，解析 `--hidpi=on|off`、`--smoke-out`、`--capture-ui`，按序调度 UI 回归或单跑指定分组 |
 | L1 短写保护 | `tests/core/canvas_core_test.cc` | Linux 的 `canvas.core` 在一次性子进程内把单文件写入限制为 256 字节，验证工程、主题、交互配置均报告失败且原件字节不变，恢复限制后可另存重开；不占满磁盘，不改父进程限制 |
+| L3 保存恢复 | `tests/ui/ui_test_interactions.cc` | `qt.ui_project_sessions` 在临时工程上模拟 Windows 文件被占用或其他平台目录离线，验证后台标签保存失败后取消、拒绝占用路径、另存和重开，逐字节核对原件 |
 | L3 工程往返 | `tests/ui/ui_test_project_roundtrip.cc` | `qt.ui_project_sessions` 中组合验证跨页剪贴、分页面撤销/重做、检查器焦点下的 `Ctrl+S`、从磁盘重开和切换工程标签页 |
 | L3 注释连线 | `tests/ui/ui_test_annotation_links.cc` | `ui_tests::RunAnnotationLinkTests()`：使用独立画布验证同步/异步连线手势和历史 |
 | L3 UI 交互组 | `tests/ui/ui_test_interactions.cc` | `ui_tests::RunUiTestsInteractions()`：覆盖基础导航、手势、分支/自愈、撤销上限、Stage 0–4 与 Phase A 工作台回归 |

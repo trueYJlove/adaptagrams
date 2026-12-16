@@ -202,7 +202,7 @@
 | `modules/canvas_widgets/property_inspector_widget.h` | [第 14 章](14_canvas_widgets_and_app.md) | 4 页上下文敏感属性检查器 `PropertyInspectorWidget` 类声明 |
 | `modules/canvas_widgets/property_inspector_widget.cc` | [第 14 章](14_canvas_widgets_and_app.md) | Overview / Block / Signal / Multi-Selection 四套检查器页面、显示基线与逐字段提交 |
 | `modules/canvas_widgets/main_window.h` | [第 14 章](14_canvas_widgets_and_app.md) | 桌面工作台主窗体 `MainWindow` 声明（多标签页、双侧栏与 `friend struct CanvasTestPeer;`） |
-| `modules/canvas_widgets/main_window.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 主窗体生命周期、预设下拉分发、工具栏/状态栏同步、按标签检查工程保存目标、替换和退出保护 |
+| `modules/canvas_widgets/main_window.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 主窗体生命周期、预设下拉分发、工具栏/状态栏同步、按标签检查工程保存目标、保存失败恢复、替换和退出保护 |
 | `modules/canvas_widgets/main_window_menus.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 顶部 `QMenuBar`（File/Edit/View/Simulation/Debug/Help）与左右双侧 Dock 面板装配实现 |
 | `apps/canvas_app/main.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 唯一桌面可执行入口 `canvas_app`：解析 `--hidpi`/`--scale`/`--config-dir`、Fusion 风格与字体初始化 |
 
@@ -233,7 +233,7 @@
 | `tests/ui/ui_test_runner.cc` | [第 15 章](15_testing_and_benchmarks.md) | `test_canvas_ui` 主入口：支持 `--hidpi`、`--capture-ui`、`--group` 单组与 `--reverse-groups` 倒序运行，另有图标等专项入口 |
 | `tests/ui/ui_test_annotation_links.cc` | [第 15 章](15_testing_and_benchmarks.md) | 独立画布上的注释连线、取消与撤销回归（`--annotation-links-only`） |
 | `tests/ui/ui_test_project_roundtrip.cc` | [第 15 章](15_testing_and_benchmarks.md) | 内置演示保存重开、跨父页迁移嵌套子系统、分页面回放及标签切换的焦点保真 |
-| `tests/ui/ui_test_interactions.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 基础交互、快捷插入与子系统端口拖动专项、信号回放与标签作用域、导航手势、分支自愈、Stage 0–4 与 Phase A 工作台回归套件 |
+| `tests/ui/ui_test_interactions.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 基础交互、保存失败与另存恢复、快捷插入与子系统端口拖动专项、信号回放与标签作用域、导航手势、分支自愈、Stage 0–4 与 Phase A 工作台回归套件 |
 | `tests/ui/ui_test_layout_and_power.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 Auto Arrange V3、Phase E1/E2 混合闭环与 Phase S0/S1/S2 电力系统单线图回归套件 |
 | `tests/ui/ui_test_batches12.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 子系统信号保留、预设 `-9/-10/-11` 与 UI Batch 1/2 回归套件 |
 | `tests/ui/ui_test_batch3.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 UI Batch 3/4 连续缩放着色、裁剪与高密度交互回归套件 |

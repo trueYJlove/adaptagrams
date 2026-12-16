@@ -375,7 +375,8 @@ canvas::core::SerializedPage CanvasWidget::PageData(
   return sp;
 }
 
-bool CanvasWidget::SaveProjectFile(const QString& path, std::string* error) {
+bool CanvasWidget::SaveProjectFile(const QString& path, std::string* error,
+                                   canvas::core::ProjectSaveFailure* failure) {
   FinishPendingEdits();
   SaveCurrentPage();
   canvas::core::SerializedProject project;
@@ -397,8 +398,12 @@ bool CanvasWidget::SaveProjectFile(const QString& path, std::string* error) {
     project.pages.push_back(PageData(pid, *snap));
   }
   Parents parents;
-  if (!ValidateTree(project, &parents, error)) return false;
-  const bool ok = canvas::core::ModelSerializer::SaveToFile(path, project, error);
+  if (!ValidateTree(project, &parents, error)) {
+    if (failure) *failure = canvas::core::ProjectSaveFailure::kInvalidProject;
+    return false;
+  }
+  const bool ok =
+      canvas::core::ModelSerializer::SaveToFile(path, project, error, failure);
   if (ok) {
     project_path_ = path;
     project_modified_ = false;

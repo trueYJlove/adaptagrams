@@ -721,10 +721,11 @@ bool MainWindow::IsProjectFileReadOnly(const QString& path) {
   return info.exists() && !info.isWritable();
 }
 
-bool MainWindow::MakeWritableAndSaveProject(CanvasWidget* canvas,
-                                            const QString& path,
-                                            std::string* error) {
+bool MainWindow::MakeWritableAndSaveProject(
+    CanvasWidget* canvas, const QString& path, std::string* error,
+    canvas::core::ProjectSaveFailure* failure) {
   if (!canvas || path.isEmpty()) {
+    if (failure) *failure = canvas::core::ProjectSaveFailure::kInvalidProject;
     if (error) *error = "invalid project save target";
     return false;
   }
@@ -735,10 +736,11 @@ bool MainWindow::MakeWritableAndSaveProject(CanvasWidget* canvas,
   if (existed &&
       !f.setPermissions(orig_perms | QFileDevice::WriteOwner |
                         QFileDevice::WriteUser)) {
-    if (error) *error = "failed to clear read-only permission";
+    if (failure) *failure = canvas::core::ProjectSaveFailure::kDestination;
+    if (error) *error = "permissions: " + f.errorString().toStdString();
     return false;
   }
-  const bool ok = canvas->SaveProjectFile(path, error);
+  const bool ok = canvas->SaveProjectFile(path, error, failure);
   if (!ok && existed) {
     f.setPermissions(orig_perms);
   }
@@ -775,6 +777,27 @@ bool MainWindow::CheckTarget(CanvasWidget* canvas, const QString& path) {
   return true;
 }
 
+namespace {
+
+bool OfferSaveAs(QWidget* parent, const QString& path,
+                 const std::string& error) {
+  QMessageBox box(QMessageBox::Warning, QStringLiteral("保存失败"), QString(),
+                  QMessageBox::Cancel, parent);
+  box.setTextFormat(Qt::PlainText);
+  box.setText(QStringLiteral("无法保存工程：%1").arg(path));
+  box.setInformativeText(QStringLiteral(
+      "当前编辑仍保留。请检查文件是否被占用、目录权限和磁盘空间，"
+      "或另存到其他位置。"));
+  box.setDetailedText(QString::fromStdString(error));
+  auto* another =
+      box.addButton(QStringLiteral("另存为..."), QMessageBox::ActionRole);
+  box.setDefaultButton(QMessageBox::Cancel);
+  box.exec();
+  return box.clickedButton() == another;
+}
+
+}  // namespace
+
 bool MainWindow::SaveCanvas(CanvasWidget* canvas, bool save_as) {
   if (!canvas) return false;
   if (inspector_) inspector_->CommitFocusedText(canvas);
@@ -800,11 +823,19 @@ bool MainWindow::SaveCanvas(CanvasWidget* canvas, bool save_as) {
       if (box.clickedButton() != writable) return false;
     }
     std::string error;
-    const bool ok = read_only ? MakeWritableAndSaveProject(canvas, path, &error)
-                              : canvas->SaveProjectFile(path, &error);
-    if (!ok) ShowProjectError(QString::fromStdString(error));
+    canvas::core::ProjectSaveFailure failure;
+    const bool ok =
+        read_only ? MakeWritableAndSaveProject(canvas, path, &error, &failure)
+                  : canvas->SaveProjectFile(path, &error, &failure);
     UpdateStatusSummary();
-    return ok && !canvas->is_project_dirty();
+    if (ok) return !canvas->is_project_dirty();
+    if (failure != canvas::core::ProjectSaveFailure::kDestination) {
+      ShowProjectError(QString::fromStdString(error));
+      return false;
+    }
+    // This may be a background tab being closed; keep the same canvas.
+    if (!OfferSaveAs(this, path, error)) return false;
+    save_as = true;
   }
 }
 

@@ -206,7 +206,8 @@ class CanvasWidget : public QWidget {
   bool NavigateToHierarchyTarget(localroute::Id block_id,
                                  localroute::Id parent_page_id);
   localroute::Id current_page_id() const { return current_page_id_; }
-  bool SaveProjectFile(const QString& path, std::string* error = nullptr);
+  bool SaveProjectFile(const QString& path, std::string* error = nullptr,
+                       canvas::core::ProjectSaveFailure* failure = nullptr);
   bool LoadProjectFile(const QString& path, std::string* error = nullptr);
   bool is_project_dirty() const;
   const QString& project_path() const { return project_path_; }
