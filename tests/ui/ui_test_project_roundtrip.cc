@@ -6,6 +6,7 @@
 #include <QTabBar>
 #include <QWindow>
 
+#include "canvas/core/model_serializer.h"
 #include "ui_test_common.h"
 
 namespace ui_tests {
@@ -27,16 +28,89 @@ localroute::Id SingleBlockId(const CanvasWidget& canvas) {
   return canvas.router_view().all_blocks().begin()->first;
 }
 
-localroute::Id CheckLeaf(const CanvasWidget& canvas, const char* parameter) {
-  require(canvas.block_count() == 2 && canvas.conn_count() == 1,
-          "leaf must contain both gain blocks and their connection");
+// A straight automatic line could disappear and be recomputed on load
+// without anyone noticing. Drag an interior segment through the editor and
+// keep an independent, pre-clipboard oracle for this exact manual polyline.
+std::vector<localroute::Point> DragLeafSegment(CanvasWidget& canvas,
+                                               localroute::Id wire) {
+  WaitForRouting(canvas);
+  const auto original = canvas.router_view().route(wire).points;
+  require(original.size() >= 4 && original[1].x == original[2].x,
+          "leaf needs an interior vertical segment");
+  const QPointF start(original[1].x, (original[1].y + original[2].y) / 2);
+  const auto end = start + QPointF(24, 0);
+  const auto history = canvas.undo_count();
+  CanvasTestPeer::StepSmokeMousePress(&canvas, start, Qt::LeftButton);
+  CanvasTestPeer::StepSmokeMouseMove(&canvas, end);
+  CanvasTestPeer::StepSmokeMouseRelease(&canvas, end, Qt::LeftButton);
+  WaitForRouting(canvas);
+  const auto& route = canvas.router_view().route(wire);
+  require(route.status == localroute::Status::kValid && route.user_modified &&
+              route.points.size() >= 4 && route.points != original &&
+              canvas.undo_count() == history + 1,
+          "leaf segment drag must commit one manual route edit");
+  return route.points;
+}
+
+struct LeafFixture {
+  CanvasSignalState signal;
+  std::vector<localroute::Point> points;
+  CanvasWidget::RouteMode mode;
+};
+
+localroute::Conn CheckLeaf(CanvasWidget& canvas, const LeafFixture& fixture,
+                           const char* parameter,
+                           const localroute::Conn* expected = nullptr) {
+  WaitForRouting(canvas);
+  require(canvas.route_mode() == fixture.mode && canvas.block_count() == 2 &&
+              canvas.conn_count() == 1,
+          "leaf must contain both gain blocks and one wire in the chosen mode");
   const auto& conn = canvas.router_view().all_conns().begin()->second;
   const auto* source = canvas.canvas_model().FindBlock(conn.src);
   const auto* target = canvas.canvas_model().FindBlock(conn.dst);
   require(source && source->main_parameter == parameter && target &&
               target->main_parameter == "1" && conn.sp == 200 && conn.dp == 100,
           "undo, move and reload must retain the leaf connection and values");
-  return conn.src;
+  if (expected) {
+    require(conn.id == expected->id && conn.src == expected->src &&
+                conn.dst == expected->dst,
+            "the restored wire and both endpoint IDs must belong to this leaf");
+  }
+  const auto* visual = canvas.canvas_model().FindSignal(conn.id);
+  const auto& signal = fixture.signal;
+  require(visual && visual->name == signal.name && visual->visible_name &&
+              visual->label_offset_custom &&
+              visual->label_t == signal.label_t &&
+              visual->label_dx == signal.label_dx &&
+              visual->label_dy == signal.label_dy &&
+              visual->extra_labels == signal.extra_labels,
+          "leaf must preserve the main label, custom offsets and extra labels");
+  const auto& route = canvas.router_view().route(conn.id);
+  require(route.status == localroute::Status::kValid && route.user_modified &&
+              route.points == fixture.points,
+          "leaf must preserve all manual bends, not an auto-routed substitute");
+  return conn;
+}
+
+void CheckSavedTree(const QString& path,
+                    const std::vector<localroute::Id>& ancestry,
+                    localroute::Id wire, const LeafFixture& fixture) {
+  canvas::core::SerializedProject saved;
+  require(
+      canvas::core::ModelSerializer::LoadFromFile(path, &saved) &&
+          saved.pages.size() == 5 && saved.active_page_id == ancestry.back() &&
+          saved.navigation_stack == ancestry,
+      "disk must contain root, empty source and exact destination ancestry");
+  for (const auto& page : saved.pages) {
+    if (page.page_id == saved.active_page_id) {
+      require(page.routes.size() == 1 && page.routes.front().first == wire &&
+                  page.routes.front().second.user_modified &&
+                  page.routes.front().second.points == fixture.points,
+              "disk must retain the leaf wire ID and exact manual bends");
+      return;
+    }
+  }
+  require(false, "disk must contain the active leaf page");
 }
 
 void TestCrossPageProjectRoundTrip(const BlockTemplate& basic,
@@ -68,11 +142,45 @@ void TestCrossPageProjectRoundTrip(const BlockTemplate& basic,
   require(canvas->EnterSubsystem(moving), "enter the subtree to move");
   const auto leaf = canvas->AddBlockFromTemplate(subsystem, {});
   require(canvas->EnterSubsystem(leaf), "enter the nested leaf");
-  const auto a = canvas->AddBlockFromTemplate(gain, {-120, 0});
-  const auto b = canvas->AddBlockFromTemplate(gain, {120, 0});
-  require(canvas->AddWire(a, 200, b, 100) != 0, "wire the original leaf");
+  const auto a = canvas->AddBlockFromTemplate(gain, {-210, -80});
+  const auto b = canvas->AddBlockFromTemplate(gain, {210, 80});
+  CanvasSignalState signal;
+  signal.name = "gain-out";
+  signal.visible_name = true;
+  signal.label_offset_custom = true;
+  signal.label_t = 0.125;
+  signal.label_dx = 7;
+  signal.label_dy = -18;
+  signal.extra_labels.emplace_back("output", 0.875);
+  const auto wire = canvas->AddWire(a, 200, b, 100, &signal);
+  require(wire != 0, "wire the original leaf");
+  const LeafFixture fixture{signal, DragLeafSegment(*canvas, wire), mode};
+  const auto original = CheckLeaf(*canvas, fixture, "1");
   require(canvas->NavigateToPageIndex(1) && canvas->SaveProjectFile(path),
           "save the original project's source page");
+
+  // Copy before cutting: undoing only the destination paste must leave
+  // the original manual route in a clean, independently editable subtree.
+  CanvasTestPeer::StepSmokeSelectBlocks(canvas, {moving});
+  Ctrl(canvas, Qt::Key_C);
+  require(!canvas->is_project_dirty() && SingleBlockId(*canvas) == moving &&
+              canvas->NavigateToHierarchyTarget(destination, 0),
+          "copy must leave the source unchanged");
+  Ctrl(canvas, Qt::Key_V);
+  const auto copy = SingleBlockId(*canvas);
+  require(copy != moving && canvas->EnterSubsystem(copy) &&
+              canvas->EnterSubsystem(SingleBlockId(*canvas)),
+          "enter an independent copy of the nested leaf");
+  const auto copied = CheckLeaf(*canvas, fixture, "1");
+  require(copied.id != wire && copied.src != a && copied.dst != b &&
+              canvas->NavigateToPageIndex(1),
+          "copy must remap the leaf wire and both endpoint IDs");
+  Ctrl(canvas, Qt::Key_Z);
+  require(canvas->block_count() == 0 && !canvas->is_project_dirty() &&
+              canvas->NavigateToHierarchyTarget(leaf, moving),
+          "undoing the copy must restore the clean source");
+  CheckLeaf(*canvas, fixture, "1", &original);
+  require(canvas->NavigateToPageIndex(1), "return to the source page");
 
   CanvasTestPeer::StepSmokeSelectBlocks(canvas, {moving});
   Ctrl(canvas, Qt::Key_X);
@@ -86,9 +194,10 @@ void TestCrossPageProjectRoundTrip(const BlockTemplate& basic,
   const auto moved_leaf = SingleBlockId(*canvas);
   require(moved_leaf != leaf && canvas->EnterSubsystem(moved_leaf),
           "paste must remap the nested owner's page too");
-  const auto moved_a = CheckLeaf(*canvas, "1");
-  require(moved_a != a, "pasted leaf block must have a fresh ID");
-  CanvasTestPeer::StepSmokeSelectBlocks(canvas, {moved_a});
+  const auto pasted = CheckLeaf(*canvas, fixture, "1");
+  require(pasted.id != wire && pasted.src != a && pasted.dst != b,
+          "pasted leaf wire and endpoints must have fresh IDs");
+  CanvasTestPeer::StepSmokeSelectBlocks(canvas, {pasted.src});
   auto* field = window.property_inspector()->block_param_edit();
   field->setFocus();
   QApplication::processEvents();
@@ -97,8 +206,10 @@ void TestCrossPageProjectRoundTrip(const BlockTemplate& basic,
   field->selectAll();
   field->insert(QStringLiteral("42"));
   Ctrl(field, Qt::Key_S);
-  require(!canvas->is_project_dirty() && CheckLeaf(*canvas, "42") == moved_a,
+  CheckLeaf(*canvas, fixture, "42", &pasted);
+  require(!canvas->is_project_dirty(),
           "Ctrl+S must commit focused inspector text in the nested page");
+  CheckSavedTree(path, {destination, moved, moved_leaf}, pasted.id, fixture);
 
   CanvasWidget reopened;
   reopened.SetRouteMode(mode);
@@ -107,13 +218,13 @@ void TestCrossPageProjectRoundTrip(const BlockTemplate& basic,
               reopened.BreadcrumbSegments().size() == 4 &&
               !reopened.is_project_dirty() && !reopened.can_undo(),
           "reopen the saved nested page without importing session history");
-  CheckLeaf(reopened, "42");
+  CheckLeaf(reopened, fixture, "42", &pasted);
   require(reopened.NavigateToHierarchyTarget(source, 0) &&
               reopened.block_count() == 0,
           "saved source must stay empty, without another copy of the leaf");
 
   Ctrl(canvas, Qt::Key_Z);
-  CheckLeaf(*canvas, "1");
+  CheckLeaf(*canvas, fixture, "1", &pasted);
   require(canvas->NavigateToPageIndex(1) &&
               canvas->current_page_id() == destination &&
               canvas->is_project_dirty(),
@@ -124,9 +235,10 @@ void TestCrossPageProjectRoundTrip(const BlockTemplate& basic,
           "undo paste from the destination parent's history");
   Ctrl(canvas, Qt::Key_Z);
   require(SingleBlockId(*canvas) == moving &&
-              canvas->NavigateToHierarchyTarget(leaf, moving) &&
-              CheckLeaf(*canvas, "1") == a && canvas->NavigateToPageIndex(1),
+              canvas->NavigateToHierarchyTarget(leaf, moving),
           "undo cut must bring back the untouched original subtree");
+  CheckLeaf(*canvas, fixture, "1", &original);
+  require(canvas->NavigateToPageIndex(1), "return to the restored source");
   Ctrl(canvas, Qt::Key_Y);
   require(canvas->block_count() == 0 &&
               canvas->NavigateToHierarchyTarget(destination, 0),
@@ -135,10 +247,11 @@ void TestCrossPageProjectRoundTrip(const BlockTemplate& basic,
   require(SingleBlockId(*canvas) == moved &&
               canvas->NavigateToHierarchyTarget(moved_leaf, moved),
           "redo paste must recover the destination ancestry and leaf history");
-  CheckLeaf(*canvas, "1");
+  CheckLeaf(*canvas, fixture, "1", &pasted);
   require(canvas->is_project_dirty(), "leaf is still before its save point");
   Ctrl(canvas, Qt::Key_Y);
-  require(CheckLeaf(*canvas, "42") == moved_a && !canvas->is_project_dirty(),
+  CheckLeaf(*canvas, fixture, "42", &pasted);
+  require(!canvas->is_project_dirty(),
           "redo leaf inspector edit must return to the exact save point");
 }
 

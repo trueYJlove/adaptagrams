@@ -107,6 +107,8 @@ foreach ($cfg in 'Debug', 'Release') {
 }
 ```
 
+发版时还要完成 [Windows 工程保真双检查](15_testing_and_benchmarks.md#1534-windows-发版工程保真双检查)：原生自动化与真实工程副本分别记录，离屏成功不代替任一项。
+
 ## 3. 运行测试、压测、红线检查与桌面工作台
 
 ### 3.1 运行全量与定向 `ctest`

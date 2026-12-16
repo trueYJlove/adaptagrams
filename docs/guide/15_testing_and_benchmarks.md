@@ -134,6 +134,35 @@ flowchart LR
 
 ---
 
+### 15.3.4 Windows 发版：工程保真双检查
+
+**第一步：原生自动化（合成工程）。** 按 [Windows Qt 5.12.11 构建与验收](02_build_run_debug.md) 在干净检出上执行 Debug / Release 全套，再从仓库根目录、同一开发者 PowerShell 中运行以下命令。要求 Qt 的 `bin` 在 PATH 开头，桌面允许测试窗口获得焦点。命令只打开测试创建的临时工程，不接收工程路径。
+
+```powershell
+$exe = (Resolve-Path -ErrorAction Stop '.\out-qt512-Release\test_canvas_ui.exe').Path
+$priorPlatform = $env:QT_QPA_PLATFORM
+try {
+    $env:QT_QPA_PLATFORM = 'windows'
+    $result = & $exe --windows-fidelity-only
+    $status = $LASTEXITCODE
+    $result
+    if ($status -ne 0 -or $result -notcontains 'WINDOWS_FIDELITY_PASS qt=5.12.11 platform=windows build=Release fixture=synthetic') {
+        throw 'Windows project fidelity check failed'
+    }
+} finally { $env:QT_QPA_PLATFORM = $priorPlatform }
+```
+
+验证程序检查构建配置、实际平台插件、编译与运行时 Qt 版本。离屏的 `qt.ui_project_sessions` 和完整交互组也运行同一跨页场景，但不能替代原生检查。同步、异步分别拖动正交手工折线，复制粘贴后撤销，再跨页剪贴四层工程中的子树；在叶页带焦点的检查器里改参数并按 Ctrl+S。核对持久化路径、页面数、手工点列、主标签偏移与附加标签；全新画布读盘与原会话跨页撤销/重做分别检查对象身份和保存点。记录提交号、标记行、退出码；不得用旧日志替代本次结果。
+
+**第二步：真实工程副本（独立人工验收）。** 仅使用获准的工程，关闭原工程后，在独立目录制作一次性副本，记录原件和副本初始 SHA-256。使用同一 Release 目录的 `apps\canvas_app\canvas_app.exe` 打开副本，确认标题/路径。旧格式升级只在副本上做，不覆盖原件，也不用旧版应用重存新文件。
+
+1. 选两张父页 A、B 和 A 中带内容的嵌套子系统。记录原层级、叶页块与线数、引脚、手工折点、主/附标签和一个可识别参数。缺少场景时先在副本补齐并保存；缺少获准样本时记为**未验**。
+2. 跨页 Ctrl+C/V，确认副本和原子树均可深入，再在 B 撤销粘贴。随后用 Ctrl+X/V 从 A 移到 B；A 不再拥有该子树，B 的叶页保留原手工线和标签。
+3. 在 B 的叶页修改参数，焦点留在输入框，按 Ctrl+S。按页依次撤销参数、粘贴、剪切，确认 A 恢复、B 无残留且工程为未保存；按相反页序重做，确认仅回到保存点时恢复干净状态。
+4. 关闭并重新启动应用，从磁盘重开副本。核对当前页路径、叶页内容、参数、连线端点、点列和标签，确认没有旧会话的撤销项。复核原件 SHA-256 不变。记录提交、版本、系统缩放、样本代号与逐步结果；任一步不符即停止发版，勿上传真实工程或在仓库保留其路径。
+
+---
+
 ## 15.4 实战：如何正确新增一个测试？
 
 新增测试前，先遵循 **“能放低层绝不放高层”** 的原则：

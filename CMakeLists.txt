@@ -151,6 +151,9 @@ if(LOCALROUTE_BUILD_TESTS)
             tests/ui/ui_test_reattach.cc
         )
         target_link_libraries(test_canvas_ui PRIVATE canvas_widgets)
+        target_compile_definitions(test_canvas_ui PRIVATE
+            "$<$<CONFIG:Release>:CANVAS_FIDELITY_RELEASE>"
+        )
         localroute_enable_warnings(test_canvas_ui)
         add_test(NAME qt.ui_annotation_links COMMAND test_canvas_ui --annotation-links-only)
         add_test(NAME qt.ui_project_sessions COMMAND test_canvas_ui --project-sessions-only)

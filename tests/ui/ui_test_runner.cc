@@ -117,6 +117,29 @@ int main(int argc, char* argv[]) {
     basic.left_pins = 1;
     basic.right_pins = 1;
 
+    if (selector == QLatin1String("--windows-fidelity-only")) {
+      // CTest deliberately uses offscreen, even on Windows. Do not let a
+      // cross-platform pass stand in for the native release check.
+#if defined(Q_OS_WIN) && defined(CANVAS_FIDELITY_RELEASE)
+      ui_tests::require(
+          QApplication::platformName() == QLatin1String("windows"),
+          "native fidelity requires the Windows QPA plugin");
+      ui_tests::require(
+          QT_VERSION == QT_VERSION_CHECK(5, 12, 11) &&
+              QString::fromLatin1(qVersion()) == QStringLiteral("5.12.11"),
+          "native fidelity requires Qt 5.12.11 headers and runtime");
+      ui_tests::RunCrossPageProjectRoundTrip(basic);
+      std::cout << "WINDOWS_FIDELITY_PASS qt=" << qVersion()
+                << " platform=windows build=Release fixture=synthetic"
+                << std::endl;
+      return 0;
+#else
+      std::cerr << "Native fidelity requires a Windows Release build"
+                << std::endl;
+      return 2;
+#endif
+    }
+
     if (selector == QLatin1String("--subsystem-port-move-only")) {
       ui_tests::RunSubsystemPortMoveTests(basic);
       std::cout << "UI_SUBSYSTEM_PORT_MOVE_PASS" << std::endl;
