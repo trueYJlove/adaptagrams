@@ -174,7 +174,7 @@
 | `modules/canvas_widgets/canvas_mouse_move.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 鼠标移动拖拽更新（块/线/缩放/拉线/框选/平移）与画布边缘自动滚屏定时器 |
 | `modules/canvas_widgets/canvas_mouse_release.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 实时框选更新 `UpdateRubberBandLiveSelection()`、鼠标松手收口与双击进子系统/编辑 |
 | `modules/canvas_widgets/canvas_dnd_and_menu.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 元件库拖放、焦点丢失保护、`showEvent`/`resizeEvent` 居中归位与上下文右键菜单 |
-| `modules/canvas_widgets/canvas_wiring_drag.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 端口兼容性校验、4 种分支拉线手势与母线空白处动态插针创建/孤立引脚修剪 |
+| `modules/canvas_widgets/canvas_wiring_drag.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 端口兼容性校验、4 种分支拉线手势、正交线段拖动会话与共享主干撤销、母线空白处动态插针创建/孤立引脚修剪 |
 | `modules/canvas_widgets/canvas_wiring_heal.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 悬空红虚线创建、Shift 断离边界线、删块后 `Signal Line Healing` 自愈与拖拽收尾 |
 | `modules/canvas_widgets/canvas_wiring_commit.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 活动拖拽统一原子落盘 `CommitActiveDrag()` 与 `Esc` 无损回滚 `CancelActiveDrag()` |
 | `modules/canvas_widgets/canvas_navigation.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 相机委托、140 ms 三次缓出平滑拟合动画 `AnimateCameraTo()`、`FitAll()` 与视图历史导航 |

@@ -661,7 +661,11 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
   }
 
   if (drag_kind_ == DragKind::kMoveSegment) {
-    FinishSegmentDrag();
+    // Qt can coalesce mouse moves before release.
+    UpdateOrthogonalSegmentDrag(event->pos(), event->modifiers());
+    if (drag_kind_ == DragKind::kMoveSegment) {
+      FinishSegmentDrag(/*allow_click=*/true);
+    }
     return;
   }
 

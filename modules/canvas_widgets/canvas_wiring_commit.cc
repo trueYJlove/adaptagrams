@@ -93,7 +93,7 @@ void CanvasWidget::CommitActiveDrag() {
       FinishBlockDrag();
       return;
     case DragKind::kMoveSegment:
-      FinishSegmentDrag();
+      FinishSegmentDrag(/*allow_click=*/false);
       return;
     case DragKind::kMoveVertex:
       FinishVertexDrag();
@@ -444,8 +444,9 @@ void CanvasWidget::CancelActiveDrag() {
       CancelSubsystemPortMove();
       return;
     case DragKind::kMoveSegment:
-      RestoreRoutesBatch(seg_drag_before_routes_);
-      seg_drag_before_routes_.clear();
+      drag_button_ = Qt::NoButton;
+      RestoreSegmentPreview();
+      segment_drag_ = {};
       RefreshAfterIncrementalEdit();
       return;
     case DragKind::kMoveVertex:

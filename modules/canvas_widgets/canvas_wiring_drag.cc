@@ -767,15 +767,32 @@ void CanvasWidget::CleanupDegenerateSolderJoints(localroute::Id src_block,
 
 void CanvasWidget::UpdateOrthogonalSegmentDrag(
     const QPointF& screen_pos, Qt::KeyboardModifiers modifiers) {
-  active_guides_.clear();
+  auto& session = segment_drag_;
   const QPointF world_pos = ScreenToWorld(screen_pos);
-  double new_coord = drag_seg_is_vertical_ ? world_pos.x() : world_pos.y();
+  if (world_pos == session.last_pointer.value_or(session.press_world)) return;
+  session.last_pointer = world_pos;
+  active_guides_.clear();
+  const auto id = session.connection;
+  const bool vertical = session.vertical;
+  const auto index = session.preview_index.value_or(session.press_index);
+  double new_coord = vertical ? world_pos.x() : world_pos.y();
+  const double press_coord =
+      vertical ? session.press_world.x() : session.press_world.y();
+  if (std::abs(new_coord - press_coord) <= 1e-6) {
+    // Going back through MoveRouteSegment would leave automatic routes locked
+    // and could retain an extra elbow inserted at a terminal segment.
+    RestoreSegmentPreview();
+    update();
+    return;
+  }
 
   const auto& view = ActiveView();
-  const auto cit = view.all_conns().find(drag_seg_conn_id_);
-  const auto rit = view.all_routes().find(drag_seg_conn_id_);
-  if (cit != view.all_conns().end() && rit != view.all_routes().end() &&
-      rit->second.points.size() >= 4) {
+  const auto cit = view.all_conns().find(id);
+  const auto rit = view.all_routes().find(id);
+  if (cit == view.all_conns().end() || rit == view.all_routes().end() ||
+      index + 1 >= rit->second.points.size())
+    return;
+  if (rit->second.points.size() >= 4) {
     const localroute::Conn& c = cit->second;
     const localroute::Block& src_b = view.block(c.src);
     const localroute::Block& dst_b = view.block(c.dst);
@@ -786,8 +803,8 @@ void CanvasWidget::UpdateOrthogonalSegmentDrag(
     // Enforce minimum Lead-out clearance & forbid dragging segment inside
     // start/end blocks when adjacent to endpoint ports.
     const std::size_t n = rit->second.points.size();
-    if (drag_seg_index_ == 1) {
-      if (drag_seg_is_vertical_) {
+    if (index == 1) {
+      if (vertical) {
         if (src_b.rect.r <= a.x + 1.0) {
           new_coord = std::max(new_coord, src_b.rect.r + lead);
         } else if (src_b.rect.l >= a.x - 1.0) {
@@ -801,8 +818,8 @@ void CanvasWidget::UpdateOrthogonalSegmentDrag(
         }
       }
     }
-    if (drag_seg_index_ + 3 == n) {
-      if (drag_seg_is_vertical_) {
+    if (index + 3 == n) {
+      if (vertical) {
         if (dst_b.rect.l >= b.x - 1.0) {
           new_coord = std::min(new_coord, dst_b.rect.l - lead);
         } else if (dst_b.rect.r <= b.x + 1.0) {
@@ -827,7 +844,7 @@ void CanvasWidget::UpdateOrthogonalSegmentDrag(
       double snapped = new_coord;
       bool did_snap = false;
       for (const localroute::Point& pt : {a, b}) {
-        const double ref = drag_seg_is_vertical_ ? pt.x : pt.y;
+        const double ref = vertical ? pt.x : pt.y;
         const double err = std::abs(new_coord - ref);
         if (err <= snap_tol && err < best_err) {
           best_err = err;
@@ -837,14 +854,13 @@ void CanvasWidget::UpdateOrthogonalSegmentDrag(
       }
       const auto& pts = rit->second.points;
       for (std::size_t j = 0; j + 1 < pts.size(); ++j) {
-        if (j == drag_seg_index_) continue;
+        if (j == index) continue;
         const bool j_vert = std::abs(pts[j].x - pts[j + 1].x) <= 1e-6;
         const bool j_horiz = std::abs(pts[j].y - pts[j + 1].y) <= 1e-6;
-        if ((drag_seg_is_vertical_ && !j_vert) ||
-            (!drag_seg_is_vertical_ && !j_horiz)) {
+        if ((vertical && !j_vert) || (!vertical && !j_horiz)) {
           continue;
         }
-        const double ref = drag_seg_is_vertical_ ? pts[j].x : pts[j].y;
+        const double ref = vertical ? pts[j].x : pts[j].y;
         const double err = std::abs(new_coord - ref);
         if (err <= snap_tol && err < best_err) {
           best_err = err;
@@ -854,14 +870,33 @@ void CanvasWidget::UpdateOrthogonalSegmentDrag(
       }
       if (did_snap) {
         new_coord = snapped;
-        const double s0 =
-            drag_seg_is_vertical_ ? std::min(a.y, b.y) : std::min(a.x, b.x);
-        const double s1 =
-            drag_seg_is_vertical_ ? std::max(a.y, b.y) : std::max(a.x, b.x);
+        const double s0 = vertical ? std::min(a.y, b.y) : std::min(a.x, b.x);
+        const double s1 = vertical ? std::max(a.y, b.y) : std::max(a.x, b.x);
         active_guides_.push_back(
-            {drag_seg_is_vertical_, new_coord, s0 - 20.0, s1 + 20.0, false});
+            {vertical, new_coord, s0 - 20.0, s1 + 20.0, false});
       }
     }
+  }
+
+  const auto& point = rit->second.points[index];
+  if (std::abs(new_coord - (vertical ? point.x : point.y)) <= 1e-6) {
+    update();
+    return;
+  }
+
+  // Shared trunks can acquire new siblings as the segment moves. Only the
+  // router knows the write set. Preserve the last pre-write image of each
+  // candidate, then freeze it on the first successful edit of that wire.
+  const auto& base = cit->second;
+  for (const auto sibling : view.adjacent_conns(base.src)) {
+    const auto conn = view.all_conns().find(sibling);
+    const auto route = view.all_routes().find(sibling);
+    if (conn == view.all_conns().end() || route == view.all_routes().end() ||
+        conn->second.src != base.src || conn->second.sp != base.sp ||
+        route->second.status == localroute::Status::kPending)
+      continue;
+    auto& candidate = session.candidates[sibling];
+    if (!candidate.touched) candidate.before = route->second;
   }
 
   QElapsedTimer timer;
@@ -869,17 +904,18 @@ void CanvasWidget::UpdateOrthogonalSegmentDrag(
   bool ok = false;
   std::vector<localroute::Id> changed;
   if (mode_ == RouteMode::kSync && sync_router_) {
-    ok = sync_router_->MoveRouteSegment(drag_seg_conn_id_, drag_seg_index_,
-                                        new_coord, &changed);
+    ok = sync_router_->MoveRouteSegment(id, index, new_coord, &changed);
   } else if (mode_ == RouteMode::kAsync && async_router_) {
-    ok = async_router_->MoveRouteSegment(drag_seg_conn_id_, drag_seg_index_,
-                                         new_coord, &changed);
+    ok = async_router_->MoveRouteSegment(id, index, new_coord, &changed);
     if (ok) EnsureAsyncTimerRunning();
   }
   route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
   RecordRouteSample(route_time_ms_);
   if (ok) {
-    const auto rit2 = ActiveView().all_routes().find(drag_seg_conn_id_);
+    for (const auto changed_id : changed) {
+      session.candidates.at(changed_id).touched = true;
+    }
+    const auto rit2 = ActiveView().all_routes().find(id);
     if (rit2 != ActiveView().all_routes().end() &&
         rit2->second.points.size() >= 2) {
       const auto& pts = rit2->second.points;
@@ -891,11 +927,10 @@ void CanvasWidget::UpdateOrthogonalSegmentDrag(
                              std::abs(pts[j].y - pts[j + 1].y) > 1e-6;
         const bool is_horiz = std::abs(pts[j].y - pts[j + 1].y) <= 1e-6 &&
                               std::abs(pts[j].x - pts[j + 1].x) > 1e-6;
-        if ((drag_seg_is_vertical_ && !is_vert) ||
-            (!drag_seg_is_vertical_ && !is_horiz)) {
+        if ((vertical && !is_vert) || (!vertical && !is_horiz)) {
           continue;
         }
-        const double coord = drag_seg_is_vertical_ ? pts[j].x : pts[j].y;
+        const double coord = vertical ? pts[j].x : pts[j].y;
         const double err = std::abs(coord - new_coord);
         const bool is_mid = (pts.size() >= 4 && j >= 1 && j + 2 < pts.size());
         if (err < best_err - 1e-6 ||
@@ -906,60 +941,77 @@ void CanvasWidget::UpdateOrthogonalSegmentDrag(
         }
       }
       if (best_err < std::numeric_limits<double>::max()) {
-        drag_seg_index_ = best_j;
+        session.preview_index = best_j;
       }
     }
-    UpdateRouteCacheForIds(
-        changed.empty() ? std::vector<localroute::Id>{drag_seg_conn_id_}
-                        : changed);
+    UpdateRouteCacheForIds(changed);
     update();
     emit StatusChanged();
   }
 }
 
-void CanvasWidget::FinishSegmentDrag() {
+void CanvasWidget::RestoreSegmentPreview() {
+  std::vector<std::pair<localroute::Id, localroute::Route>> restore;
+  for (auto& [id, candidate] : segment_drag_.candidates) {
+    if (candidate.touched)
+      restore.emplace_back(id, std::move(candidate.before));
+  }
+  segment_drag_.candidates.clear();
+  segment_drag_.preview_index.reset();
+  if (!restore.empty()) RestoreRoutesBatch(restore);
+}
+
+void CanvasWidget::FinishSegmentDrag(bool allow_click) {
+  auto session = std::exchange(segment_drag_, SegmentDragSession{});
+  const auto id = session.connection;
+  drag_button_ = Qt::NoButton;
   drag_kind_ = DragKind::kNone;
   active_guides_.clear();
   setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
 
   // Merge zero-length / collinear segments on dragged wire on mouse release.
   const auto& all_routes = ActiveView().all_routes();
-  if (const auto rit = all_routes.find(drag_seg_conn_id_);
-      rit != all_routes.end() && rit->second.points.size() >= 3) {
+  if (const auto rit = all_routes.find(id); session.preview_index &&
+                                            rit != all_routes.end() &&
+                                            rit->second.points.size() >= 3) {
     localroute::Route simplified = rit->second;
     const std::size_t before_sz = simplified.points.size();
     SimplifyPolyline(&simplified.points, 1e-3);
     if (simplified.points.size() != before_sz) {
       if (mode_ == RouteMode::kSync && sync_router_) {
-        sync_router_->RestoreRoute(drag_seg_conn_id_, simplified);
+        sync_router_->RestoreRoute(id, simplified);
       } else if (mode_ == RouteMode::kAsync && async_router_) {
-        async_router_->RestoreRoute(drag_seg_conn_id_, simplified);
+        async_router_->RestoreRoute(id, simplified);
       }
-      UpdateRouteCacheForIds({drag_seg_conn_id_});
+      UpdateRouteCacheForIds({id});
     }
   }
 
   EditPayload cmd;
   cmd.kind = EditPayload::Kind::kModifyRoutes;
   const auto& updated_routes = ActiveView().all_routes();
-  for (const auto& kv : seg_drag_before_routes_) {
-    const auto rit = updated_routes.find(kv.first);
-    if (rit != updated_routes.end() &&
-        (!(rit->second.points == kv.second.points) ||
-         rit->second.status != kv.second.status ||
-         rit->second.user_modified != kv.second.user_modified)) {
-      cmd.before_routes.push_back(kv);
-      cmd.after_routes.emplace_back(kv.first, rit->second);
+  std::vector<std::pair<localroute::Id, localroute::Route>> unchanged;
+  for (auto& [wire, candidate] : session.candidates) {
+    if (!candidate.touched) continue;
+    const auto rit = updated_routes.find(wire);
+    if (rit == updated_routes.end()) continue;
+    auto& before = candidate.before;
+    if (rit->second.points == before.points) {
+      unchanged.emplace_back(wire, std::move(before));
+      continue;
     }
+    cmd.before_routes.emplace_back(wire, std::move(before));
+    cmd.after_routes.emplace_back(wire, rit->second);
   }
-  seg_drag_before_routes_.clear();
+  if (!unchanged.empty()) RestoreRoutesBatch(unchanged);
   if (!cmd.after_routes.empty()) {
     has_last_signal_click_ = false;
     last_signal_click_conn_id_ = 0;
     PushEditPayload(std::move(cmd), QStringLiteral("Move Signal Segment"));
-  } else if (simulation_visual_preview_enabled_ && drag_seg_conn_id_ != 0 &&
-             ActiveView().all_conns().count(drag_seg_conn_id_)) {
-    CanvasSignalState& s = canvas_model_.EnsureSignal(drag_seg_conn_id_);
+  } else if (allow_click && !session.last_pointer &&
+             simulation_visual_preview_enabled_ && id != 0 &&
+             ActiveView().all_conns().count(id)) {
+    CanvasSignalState& s = canvas_model_.EnsureSignal(id);
     s.simulation_value_visible = !s.simulation_value_visible;
     MarkProjectModified();
   }

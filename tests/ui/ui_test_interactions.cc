@@ -152,6 +152,191 @@ void TestProjectSessions(const BlockTemplate& basic, const BlockTemplate& sub) {
           "explicit discard clears");
 }
 
+void TestSegmentDragSession(const BlockTemplate& basic) {
+  using Mouse = CanvasTestPeer;
+  using Serializer = canvas::core::ModelSerializer;
+  QTemporaryDir dir;
+  require(dir.isValid(), "segment drag scratch directory");
+  const auto path = dir.filePath("trunk.json");
+  for (const auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
+    CanvasWidget canvas;
+    canvas.resize(1024, 768);
+    canvas.SetFitAnimationMs(0);
+    canvas.LoadTopology(0);
+    canvas.SetHudVisible(false);
+    canvas.SetRouteMode(mode);
+    const auto src = canvas.AddBlockFromTemplate(basic, {-250, -100});
+    const auto a = canvas.AddBlockFromTemplate(basic, {250, 60});
+    const auto b = canvas.AddBlockFromTemplate(basic, {250, 180});
+    const auto c = canvas.AddBlockFromTemplate(basic, {250, -220});
+    const auto wire = canvas.AddWire(src, 200, a, 100);
+    const auto sibling = canvas.AddWire(src, 200, b, 100);
+    const auto other = canvas.AddWire(src, 200, c, 100);
+    WaitForRouting(canvas);
+
+    // An automatic wire and a hand-routed sibling share a vertical trunk.
+    // The third wire has the same source but does not share this segment.
+    canvas::core::SerializedProject project;
+    require(wire && sibling && other && canvas.SaveProjectFile(path) &&
+                Serializer::LoadFromFile(path, &project),
+            "create fan-out project");
+    for (auto& [id, route] : project.pages.front().routes) {
+      require(route.points.size() >= 2, "fan-out wire must have endpoints");
+      const auto from = route.points.front();
+      const auto to = route.points.back();
+      const double x = id == other ? -60 : 0;
+      route.points = {from, {x, from.y}, {x, to.y}, to};
+      route.user_modified = id != wire;
+      route.status = localroute::Status::kValid;
+    }
+    require(
+        Serializer::SaveToFile(path, project) && canvas.LoadProjectFile(path),
+        "open shared trunk project");
+    WaitForRouting(canvas);
+    canvas.SetZoom100Percent();
+    canvas.SetSimulationVisualPreviewEnabled(true);
+    require(canvas.SaveProjectFile(path) && canvas.route_mode() == mode,
+            "establish a clean preview project in each mode");
+    const auto original = canvas.router_view().route(wire);
+    const auto manual = canvas.router_view().route(sibling);
+    auto control = canvas.router_view().route(other);
+    require(original.points.size() == 4 && manual.points.size() == 4 &&
+                !original.user_modified && manual.user_modified &&
+                original.points[1].x == 0 && manual.points[1].x == 0,
+            "two branches share a segment, not their manual flags");
+    const auto same = [&](localroute::Id id, const localroute::Route& before) {
+      const auto& now = canvas.router_view().route(id);
+      return now.points == before.points && now.status == before.status &&
+             now.user_modified == before.user_modified;
+    };
+    const auto preview_flags = [&] {
+      const auto* first = canvas.canvas_model().FindSignal(wire);
+      const auto* second = canvas.canvas_model().FindSignal(sibling);
+      require(first && second, "both preview signals must exist");
+      return std::make_pair(first->simulation_value_visible,
+                            second->simulation_value_visible);
+    };
+    const auto flags = preview_flags();
+    const auto check_clean = [&] {
+      require(same(wire, original) && same(sibling, manual) &&
+                  same(other, control) && !canvas.can_undo() &&
+                  !canvas.is_project_dirty() && preview_flags() == flags,
+              "abandoned segment edit must preserve routes, locks and preview");
+    };
+    check_clean();
+    const QPointF start(0, -20);
+    const QPointF preview(28, -20);
+    const QPointF final(46, -20);
+    const auto press = [&] {
+      Mouse::StepSmokeMousePress(&canvas, start, Qt::LeftButton);
+    };
+    const auto move = [&](QPointF point) {
+      Mouse::StepSmokeMouseMove(&canvas, point);
+    };
+    const auto release = [&](QPointF point) {
+      Mouse::StepSmokeMouseRelease(&canvas, point, Qt::LeftButton);
+      WaitForRouting(canvas);
+    };
+    const auto at = [&](double x) {
+      for (const auto id : {wire, sibling}) {
+        const auto& route = canvas.router_view().route(id);
+        if (route.status != localroute::Status::kValid ||
+            !route.user_modified || route.points.size() != 4 ||
+            std::abs(route.points[1].x - x) > 1e-6 ||
+            std::abs(route.points[2].x - x) > 1e-6)
+          return false;
+      }
+      return same(other, control);
+    };
+
+    press();
+    move(preview);
+    require(at(preview.x()) && canvas.highlighted_conns().count(wire) &&
+                canvas.highlighted_conns().count(sibling) &&
+                !canvas.highlighted_conns().count(other),
+            "pointer must move the shared trunk, not the third branch");
+    // An independently refreshed branch must not be part of this rollback.
+    require(Mouse::StepSmokeSegmentDrag(&canvas, other, 1, -90.0) &&
+                !same(other, control),
+            "independent route update during preview");
+    control = canvas.router_view().route(other);
+    Mouse::StepSmokeKeyPress(&canvas, Qt::Key_Escape);
+    release(preview);
+    check_clean();
+
+    press();
+    move(preview);
+    move(start);
+    check_clean();
+    release(start);
+    check_clean();
+
+    press();
+    release(QPointF(start.x(), start.y() + 12));
+    check_clean();
+
+    press();
+    require(!canvas.Undo(), "finishing a press is not a simulation click");
+    release(start);
+    check_clean();
+
+    // A terminal horizontal segment gains two corners during the preview.
+    // Returning on release must remove both, not just move a corner back.
+    const QPointF end_segment(manual.points.back().x * 0.5,
+                              manual.points.back().y);
+    Mouse::StepSmokeMousePress(&canvas, end_segment, Qt::LeftButton);
+    move(end_segment + QPointF(0, 30));
+    require(canvas.router_view().route(sibling).points.size() >
+                    manual.points.size() &&
+                same(wire, original),
+            "terminal segment preview must insert a bend");
+    release(end_segment);
+    check_clean();
+
+    press();
+    move(preview);
+    require(Mouse::StepSmokeSegmentDrag(&canvas, other, 1, -80.0) &&
+                !same(other, control),
+            "independent route update before commit");
+    control = canvas.router_view().route(other);
+    release(final);  // Deliberately omit a move at the release position.
+    require(
+        at(final.x()) && canvas.undo_count() == 1 && canvas.is_project_dirty(),
+        "final pointer must own one edit covering both branches");
+    const auto edited = canvas.router_view().route(wire);
+    const auto edited_sibling = canvas.router_view().route(sibling);
+    require(canvas.Undo(), "undo shared segment");
+    WaitForRouting(canvas);
+    check_clean();
+    press();
+    move(preview);
+    release(start);
+    check_clean();
+    require(canvas.can_redo() && canvas.Redo() && same(wire, edited) &&
+                same(sibling, edited_sibling) && same(other, control),
+            "return on release must preserve redo and exact shared routes");
+    WaitForRouting(canvas);
+    require(canvas.SaveProjectFile(path) && canvas.LoadProjectFile(path),
+            "reopen manually routed fan-out");
+    WaitForRouting(canvas);
+    require(same(wire, edited) && same(sibling, edited_sibling) &&
+                same(other, control),
+            "reopening must preserve the edited trunk and independent branch");
+
+    canvas.SetSimulationVisualPreviewEnabled(true);
+    const auto before_click = preview_flags();
+    Mouse::StepSmokeMousePress(&canvas, final, Qt::LeftButton);
+    release(final);
+    const auto after_click = preview_flags();
+    require((before_click.first != after_click.first) !=
+                    (before_click.second != after_click.second) &&
+                same(wire, edited) && same(sibling, edited_sibling) &&
+                !canvas.can_undo(),
+            "only a stationary click toggles one preview and edits no route");
+  }
+}
+
 void TestVertexDragSession(const BlockTemplate& basic) {
   QTemporaryDir dir;
   require(dir.isValid(), "vertex drag temp directory");
@@ -2035,6 +2220,7 @@ void RunSubsystemPortMoveTests(const BlockTemplate& basic) {
 }
 
 void RunUiTestsInteractions(const UiTestContext& ctx) {
+  TestSegmentDragSession(ctx.basic);
   TestVertexDragSession(ctx.basic);
   RunReattachEndpointTests(ctx.basic);
   RunSubsystemPortMoveTests(ctx.basic);

@@ -367,18 +367,6 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
       return;
     }
 
-    seg_drag_before_routes_.clear();
-    if (cit != view.all_conns().end()) {
-      const localroute::Conn& base = cit->second;
-      for (localroute::Id sib_cid : view.adjacent_conns(base.src)) {
-        const auto scit = view.all_conns().find(sib_cid);
-        const auto srit = view.all_routes().find(sib_cid);
-        if (scit != view.all_conns().end() && srit != view.all_routes().end() &&
-            scit->second.src == base.src && scit->second.sp == base.sp) {
-          seg_drag_before_routes_.emplace_back(sib_cid, srit->second);
-        }
-      }
-    }
     localroute::Point click_world{world_pos.x(), world_pos.y()};
     const std::vector<localroute::Id> subtree =
         CollectBranchSubtreeConns(seg_cid, event->pos(), &click_world);
@@ -400,9 +388,7 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     last_signal_click_conn_id_ = seg_cid;
     if (!canvas_locked) {
       drag_kind_ = DragKind::kMoveSegment;
-      drag_seg_conn_id_ = seg_cid;
-      drag_seg_index_ = seg_idx;
-      drag_seg_is_vertical_ = seg_vert;
+      segment_drag_ = {seg_cid, seg_idx, seg_vert, world_pos, {}, {}, {}};
       setCursor(seg_vert ? Qt::SizeHorCursor : Qt::SizeVerCursor);
     }
     SyncActionBarOverlay();

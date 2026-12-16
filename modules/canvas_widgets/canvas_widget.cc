@@ -463,6 +463,7 @@ void CanvasWidget::ClearTransientInteractionState() {
   goto_tear_off_source_id_ = 0;
   annotation_link_ = {};
   vertex_drag_ = {};
+  segment_drag_ = {};
   reattach_ = {};
   subsystem_port_move_ = {};
   inline_port_label_block_id_ = 0;
@@ -487,9 +488,7 @@ void CanvasWidget::ClearTransientInteractionState() {
   active_guides_.clear();
   split_preview_ = SplitTargetPreview{};
   preconnect_preview_ = PreconnectPreview{};
-  drag_seg_conn_id_ = 0;
   label_drag_ = {};
-  drag_seg_index_ = 0;
   ctrl_dup_armed_ = false;
   has_pending_dup_cmd_ = false;
   pending_dup_cmd_ = EditPayload{};
@@ -498,7 +497,6 @@ void CanvasWidget::ClearTransientInteractionState() {
   drag_initial_annotations_.clear();
   drag_before_annotations_snapshot_.clear();
   dup_prev_selected_blocks_.clear();
-  seg_drag_before_routes_.clear();
   resize_before_routes_.clear();
   resize_initial_pins_.clear();
   shift_disconnected_conns_.clear();

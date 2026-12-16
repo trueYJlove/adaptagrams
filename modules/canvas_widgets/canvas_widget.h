@@ -702,7 +702,8 @@ class CanvasWidget : public QWidget {
   void FinishReattachEndpointDrag(const QPointF& screen_pos);
   void FinishVertexDrag();
   void CancelVertexDrag();
-  void FinishSegmentDrag();
+  void RestoreSegmentPreview();
+  void FinishSegmentDrag(bool allow_click);
   CanvasDanglingSignal MakeDanglingSignal(const localroute::Conn& conn,
                                           bool attached_is_source,
                                           bool healing_prompt);
@@ -1123,14 +1124,24 @@ class CanvasWidget : public QWidget {
     QPointF press_screen;
   } reattach_;
 
-  // Segment / label drag state
-  localroute::Id drag_seg_conn_id_ = 0;
+  // kMoveSegment owns only routes actually returned by MoveRouteSegment.
+  // Index may change when the router splits the first/last segment.
+  struct SegmentDragSession {
+    struct Candidate {
+      localroute::Route before;
+      bool touched = false;
+    };
+    localroute::Id connection = 0;
+    std::size_t press_index = 0;
+    bool vertical = false;
+    QPointF press_world;
+    std::optional<QPointF> last_pointer;
+    std::optional<std::size_t> preview_index;
+    std::unordered_map<localroute::Id, Candidate> candidates;
+  } segment_drag_;
+
   EditPayload::LabelEdit label_drag_;
-  std::size_t drag_seg_index_ = 0;
-  bool drag_seg_is_vertical_ = false;
   Qt::MouseButtons tracked_mouse_buttons_ = Qt::NoButton;
-  std::vector<std::pair<localroute::Id, localroute::Route>>
-      seg_drag_before_routes_;
   std::vector<SmartGuideLine> active_guides_;
   bool ctrl_dup_armed_ = false;
   localroute::Id ctrl_click_block_ = 0;
