@@ -19,6 +19,7 @@
 #include <cctype>
 #include <cmath>
 #include <string>
+#include <utility>
 
 #include "canvas_widget.h"
 
@@ -397,9 +398,9 @@ void CanvasWidget::CommitInlineEdit() {
   if (inline_line_edit_ == nullptr && inline_text_edit_ == nullptr) {
     return;
   }
-  const QString input = inline_text_edit_ != nullptr
-                            ? inline_text_edit_->toPlainText()
-                            : inline_line_edit_->text();
+  const bool multiline = inline_text_edit_ != nullptr;
+  const QString input =
+      multiline ? inline_text_edit_->toPlainText() : inline_line_edit_->text();
   const EditPayload::TextTarget target = inline_edit_target_;
   const localroute::Id object_id = inline_edit_object_id_;
   const std::string original_text = inline_edit_original_text_;
@@ -447,34 +448,32 @@ void CanvasWidget::CommitInlineEdit() {
   inline_port_label_pin_index_ = -1;
 
   if (target == EditPayload::TextTarget::kAnnotationText) {
-    const std::string new_text = ToUtf8(input);
-    const std::string new_link = ToUtf8(inline_annot_link_);
-    for (const CanvasAnnotation& ann : canvas_model_.annotations()) {
-      if (ann.id == object_id) {
-        const bool meta_changed = ann.rich_text_html != inline_annot_rich_ ||
-                                  ann.tex_enabled != inline_annot_tex_ ||
-                                  ann.link_url != new_link;
-        if (new_text != original_text || meta_changed) {
-          EditPayload acmd;
-          acmd.kind = EditPayload::Kind::kModifyAnnotations;
-          acmd.before_annotations = canvas_model_.annotations();
-          for (CanvasAnnotation& mod : canvas_model_.annotations()) {
-            if (mod.id == object_id) {
-              mod.text = new_text;
-              mod.rich_text_html = inline_annot_rich_;
-              mod.tex_enabled = inline_annot_tex_;
-              mod.link_url = new_link;
-              break;
-            }
-          }
-          acmd.after_annotations = canvas_model_.annotations();
-          PushEditPayload(std::move(acmd), QStringLiteral("Edit Annotation"));
-          RefreshAfterIncrementalEdit();
-        }
-        update();
-        return;
+    for (auto& note : canvas_model_.annotations()) {
+      if (note.id != object_id) continue;
+      AnnotationTextCommand::Content before{note.text, note.rich_text_html,
+                                            note.tex_enabled, note.link_url};
+      auto after = before;
+      after.text = ToUtf8(input);
+      // An Area or Markup title never opened the note toolbar. Its state
+      // may still describe the previous (even cancelled) multiline edit.
+      if (multiline) {
+        after.rich_text_html = inline_annot_rich_;
+        after.tex_enabled = inline_annot_tex_;
+        after.link_url = ToUtf8(inline_annot_link_);
       }
+      if (after.ApplyChanges(note, before)) {
+        InvalidateMinimapCache(false);
+        if (undo_stack_) {
+          undo_stack_->push(new AnnotationTextCommand(
+              this, object_id, std::move(before), std::move(after)));
+          emit StatusChanged();
+        }
+        RefreshAfterIncrementalEdit();
+      }
+      break;
     }
+    update();
+    return;
   }
 
   EditPayload command;
@@ -554,14 +553,7 @@ void CanvasWidget::ApplyTextEdit(const EditPayload& command,
         signal->visible_name = !text.empty();
       }
       break;
-    case EditPayload::TextTarget::kAnnotationText:
-      for (CanvasAnnotation& annotation : canvas_model_.annotations()) {
-        if (annotation.id == command.text_object_id) {
-          annotation.text = text;
-          break;
-        }
-      }
-      break;
+    case EditPayload::TextTarget::kAnnotationText:  // AnnotationTextCommand
     case EditPayload::TextTarget::kNone:
       break;
   }

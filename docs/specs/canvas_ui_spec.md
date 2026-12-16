@@ -208,7 +208,8 @@
    * 复制 Area 时，副本的注释连接线指向一同复制的模块、Area 本身或内嵌 Area 的副本；指向同页组外现存对象的连接保留原目标，目标已不存在时只保留原回退点。仅当两端模块都在组内时才复制信号线。编号不足时整组不复制，不产生撤销记录；
    * **差异化删除**：直接单击选中 Area 本身按 `Delete` 仅移除 Area 容器并保留内部元件；框选覆盖 Area 与内部块按 `Delete` 时通过 `selected_area_ids_` 纳入单一原子 `kDeleteItems` 事务一键连带删除并支持单步 Undo。
 4. **富文本 / TeX 注释与连接线（Connector）**：
-   * `CanvasAnnotation` 支持 `rich_text_html`、双击弹出悬浮格式化工具条、`ExpandTeXSymbols()`（23 组希腊字母与数学运算符如 `\alpha`→`α`、`\rightarrow`→`→`）、左键点击含 `link_url` 注释触发 `AnnotationLinkClicked`；
+   * `CanvasAnnotation` 支持 `rich_text_html`、双击 Note 弹出悬浮格式化工具条、`ExpandTeXSymbols()`（23 组希腊字母与数学运算符如 `\alpha`→`α`、`\rightarrow`→`→`）、左键点击含 `link_url` 注释触发 `AnnotationLinkClicked`；
+   * Note 多行编辑用 `Ctrl+Enter` 提交，Area 标题与 Markup 单行编辑用 `Enter` 提交，失焦同样提交。单行编辑仅改文字，不继承上次工具条的格式或链接。取消（Esc）或未改动不新增编辑记录；一次提交只撤销、重做当前注释变化的正文、富文本标志、TeX 标志与链接，不改变位置、样式、连接线或其他注释。
    * 在非 Area 注释上按 **`Alt + 左键拖拽`** 至目标块或 Area 拉出 `AnnotationConnector`，随目标移动自动跟随并支持 Undo。
    * 拖动中仅显示虚线预览，松开时重新命中：模块优先；普通注释不作为区域目标，也不穿透它连接下方区域。空白、自身、普通注释、Esc、失焦、保存中断或离页均不生成连接，不改注释位置、脏状态或撤销历史。有效连接独占一步撤销，重做复用原 ID。程序化创建仍允许 Area 作为来源。
    * 普通单条移动的撤销与重做只恢复矩形，保留后续更新的文字和连接；多选成组移动仍作为一步整体回放，Esc 恢复拖动前的位置。

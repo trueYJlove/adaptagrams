@@ -152,7 +152,7 @@
 | `modules/canvas_widgets/canvas_render_helpers.h` | [第 14 章](14_canvas_widgets_and_app.md) | 渲染与路由配置轻量辅助（`BuildRouterConfig`、`BranchParentOverlayTrunk`、`Layer2RenderState`） |
 | `modules/canvas_widgets/canvas_widget.h` | [第 14 章](14_canvas_widgets_and_app.md) | 核心画布控件 `CanvasWidget` 类声明（含 `friend struct CanvasTestPeer;` 零测试钩子隔离） |
 | `modules/canvas_widgets/canvas_widget.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 画布构造、世界边界维护、安全异步轮询 `SafePollAsync()`、命令压栈与瞬态交互清理 |
-| `modules/canvas_widgets/canvas_commands.h` | [第 14 章](14_canvas_widgets_and_app.md) | 轻量增量撤销载体 `EditPayload` 与 `QUndoCommand` 子类 `CanvasEditCommand` 声明 |
+| `modules/canvas_widgets/canvas_commands.h` | [第 14 章](14_canvas_widgets_and_app.md) | `EditPayload`、`CanvasEditCommand` 及单条注释编辑、移动、连线的专用命令声明 |
 | `modules/canvas_widgets/canvas_commands.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `CanvasEditCommand` 撤销/重做回放与连续方向键微调 `mergeWith()`（MergeId 1001）实现 |
 | `modules/canvas_widgets/canvas_cursors.h` | [第 14 章](14_canvas_widgets_and_app.md) | 高分屏自定义矢量光标工厂接口声明 |
 | `modules/canvas_widgets/canvas_cursors.cc` | [第 14 章](14_canvas_widgets_and_app.md) | DPR 感知自定义光标位图渲染与 `CursorCache` 缓存实现 |
@@ -231,7 +231,7 @@
 | `tests/ui/canvas_test_peer.cc` | [第 15 章](15_testing_and_benchmarks.md) | `CanvasTestPeer` 模拟鼠标/键盘/滚轮/拖拽/缩放与动作栏调用实现 |
 | `tests/ui/ui_test_common.h` | [第 15 章](15_testing_and_benchmarks.md) | L3 UI 回归共享上下文 `UiTestContext`、`require()` 断言与各组测试声明 |
 | `tests/ui/ui_test_runner.cc` | [第 15 章](15_testing_and_benchmarks.md) | `test_canvas_ui` 主入口：支持 `--hidpi`、`--capture-ui`、`--group` 单组与 `--reverse-groups` 倒序运行，另有图标等专项入口 |
-| `tests/ui/ui_test_annotation_links.cc` | [第 15 章](15_testing_and_benchmarks.md) | 独立画布上的注释连线、取消与撤销回归（`--annotation-links-only`） |
+| `tests/ui/ui_test_annotation_links.cc` | [第 15 章](15_testing_and_benchmarks.md) | 独立画布上的注释连线、移动、内联编辑与撤销回归（`--annotation-links-only`） |
 | `tests/ui/ui_test_project_roundtrip.cc` | [第 15 章](15_testing_and_benchmarks.md) | 内置演示保存重开、跨父页迁移嵌套子系统、分页面回放及标签切换的焦点保真 |
 | `tests/ui/ui_test_interactions.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 基础交互、保存失败与另存恢复、快捷插入与子系统端口拖动专项、信号回放与标签作用域、导航手势、分支自愈、Stage 0–4 与 Phase A 工作台回归套件 |
 | `tests/ui/ui_test_layout_and_power.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 Auto Arrange V3、Phase E1/E2 混合闭环与 Phase S0/S1/S2 电力系统单线图回归套件 |

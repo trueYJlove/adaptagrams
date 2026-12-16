@@ -66,6 +66,7 @@ class CanvasWidget : public QWidget {
   friend class CanvasEditCommand;
   friend class AnnotationLinkCommand;
   friend class AnnotationMoveCommand;
+  friend class AnnotationTextCommand;
 
   enum class RouteMode { kAsync, kSync };
   enum class ReferenceSelectionKind { kNone, kBlock, kConn };

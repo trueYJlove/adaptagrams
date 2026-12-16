@@ -42,7 +42,7 @@
 
 完整的逐文件职责索引与模块导航见 [`docs/guide/18_file_index.md`](guide/18_file_index.md) 与 [`docs/guide/00_index.md`](guide/00_index.md)。
 
-**手势与历史的所有权**：L3 用 `DragKind::kLinkAnnotation` 唯一判定注释连线是否进行中。`AnnotationLinkSession` 只存来源和预览端点，既不修改注释矩形，也不读取移动快照。左键有效释放时才向当前页撤销栈提交 `AnnotationLinkCommand`；它只持有来源 ID 和该连接，不回放整页注释。单条注释移动则由 `AnnotationMoveCommand` 保存 ID 和前后矩形，不回放文字或连接。`DragKind::kMoveVertex` 仍唯一判定 Shift 拖拐点是否进行中；`VertexDragSession` 独占连接、拐点索引和单条路由的编辑前快照及斜线标记，不复用线段拖动或端点重接的字段。Undo/Redo 沿用单条路由及变化的斜线标记。编组编辑、悬停与异步路由继续各自管理状态。
+**手势与历史的所有权**：L3 用 `DragKind::kLinkAnnotation` 唯一判定注释连线是否进行中。`AnnotationLinkSession` 只存来源和预览端点，既不修改注释矩形，也不读取移动快照。左键有效释放时才向当前页撤销栈提交 `AnnotationLinkCommand`；它只持有来源 ID 和该连接，不回放整页注释。单条注释移动则由 `AnnotationMoveCommand` 保存 ID 和前后矩形，不回放文字或连接。内联编辑由 `AnnotationTextCommand` 按注释 ID 记录编辑前后的正文、富文本标志、TeX 标志和链接，仅回放变化的字段；它不持有整页注释或连线快照。`DragKind::kMoveVertex` 仍唯一判定 Shift 拖拐点是否进行中；`VertexDragSession` 独占连接、拐点索引和单条路由的编辑前快照及斜线标记，不复用线段拖动或端点重接的字段。Undo/Redo 沿用单条路由及变化的斜线标记。编组编辑、悬停与异步路由继续各自管理状态。
 
 **正交线段拖动的所有权**：`DragKind::kMoveSegment` 是唯一活动判据。`SegmentDragSession` 将按下时的段索引与端段拆分后的预览索引分开。同源同端口只决定候选范围；同步与异步的 `MoveRouteSegment` 返回本次实际写入的连接 ID，首次写入时锁定各自的编辑前路线。取消或回到起点只还原这些路线；提交沿用单条 `kModifyRoutes`，仅包含最终几何改变的路线。选中集合和其他分支的独立更新不属于此命令。
 

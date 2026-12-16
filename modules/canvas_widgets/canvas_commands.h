@@ -54,6 +54,33 @@ class AnnotationMoveCommand final : public QUndoCommand {
   localroute::Rect after_;
 };
 
+// One inline edit, never a snapshot of all annotations on the page.
+// Single-line titles have no formatting toolbar; replay only changed fields.
+class AnnotationTextCommand final : public QUndoCommand {
+ public:
+  struct Content {
+    std::string text;
+    bool rich_text_html;
+    bool tex_enabled;
+    std::string link_url;
+
+    bool ApplyChanges(CanvasAnnotation& note, const Content& from) const;
+  };
+
+  AnnotationTextCommand(CanvasWidget* canvas, localroute::Id id, Content before,
+                        Content after);
+  void undo() override;
+  void redo() override;
+
+ private:
+  void Apply(const Content& from, const Content& to);
+  QPointer<CanvasWidget> canvas_;
+  localroute::Id id_;
+  Content before_;
+  Content after_;
+  bool skip_first_redo_ = true;
+};
+
 struct EditPayload {
   enum class TextTarget {
     kNone,

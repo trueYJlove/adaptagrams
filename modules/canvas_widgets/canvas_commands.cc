@@ -67,6 +67,52 @@ void AnnotationMoveCommand::Apply(localroute::Rect rect) {
   }
 }
 
+bool AnnotationTextCommand::Content::ApplyChanges(CanvasAnnotation& note,
+                                                  const Content& from) const {
+  bool changed = false;
+  const auto apply = [&](auto& field, const auto& before, const auto& after) {
+    if (before == after) return;
+    field = after;
+    changed = true;
+  };
+  apply(note.text, from.text, text);
+  apply(note.rich_text_html, from.rich_text_html, rich_text_html);
+  apply(note.tex_enabled, from.tex_enabled, tex_enabled);
+  apply(note.link_url, from.link_url, link_url);
+  return changed;
+}
+
+AnnotationTextCommand::AnnotationTextCommand(CanvasWidget* canvas,
+                                             localroute::Id id, Content before,
+                                             Content after)
+    : QUndoCommand(QStringLiteral("Edit Annotation")),
+      canvas_(canvas),
+      id_(id),
+      before_(std::move(before)),
+      after_(std::move(after)) {}
+
+void AnnotationTextCommand::undo() { Apply(after_, before_); }
+
+void AnnotationTextCommand::redo() {
+  // CommitInlineEdit already applied the delta to the live note.
+  if (std::exchange(skip_first_redo_, false)) return;
+  Apply(before_, after_);
+}
+
+void AnnotationTextCommand::Apply(const Content& from, const Content& to) {
+  if (!canvas_) return;
+  for (auto& note : canvas_->canvas_model_.annotations()) {
+    if (note.id != id_) continue;
+    to.ApplyChanges(note, from);
+    canvas_->InvalidateMinimapCache(false);
+    canvas_->PruneStaleSelectionAndClickConnect();
+    canvas_->RefreshAfterIncrementalEdit();
+    canvas_->RefreshViewmarksValidity();
+    emit canvas_->HierarchyChanged();
+    return;
+  }
+}
+
 CanvasEditCommand::CanvasEditCommand(CanvasWidget* canvas, EditPayload payload,
                                      const QString& text, bool already_applied)
     : QUndoCommand(text),
