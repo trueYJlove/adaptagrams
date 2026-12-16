@@ -99,6 +99,8 @@ flowchart TB
 
 **排查端点改接**：先确认 `HitTestSelectedWireEndpoint` 命中的是哪条线的哪一端，再看 `ResolveReattachHit`。移动和松手分别调用它，`hover_pin_` 仅供预览。若源端无法更换，检查 `ArePinsCompatible` 是否只排除了原线对固定输入的那一次占用；不要提前删除原线再做试接。
 
+**跟一次快捷插入**：`canvas_keyboard.cc` 用 `InsertionAnchor()` 定位，双击则由 `canvas_mouse_release.cc` 传入点击点。沿 `BeginQuickInsert` → `QuickInsertPopup::AcceptCurrent` → `canvas_widget.cc` 的选择回调排查。浮窗提交前先隐藏，因此是否可提交由一次性会话决定，不由控件可见性决定。
+
 **跟一条 Alt 注释连线**：从 `canvas_mouse_press_primary.cc` 进入 `kLinkAnnotation`，移动只更新 `annotation_link_.pointer`，由 `DrawLayer4Previews` 绘制。查“为什么没生成”先看 `canvas_mouse_release.cc` 的实际落点，再看 `AddAnnotationConnector` 的目标和 ID 预检。查“撤销改了不该改的内容”看 `AnnotationLinkCommand`；取消、失焦、保存时则从 `CancelActiveDrag` 追踪，不应调用普通注释移动的提交分支。
 
 | 文件路径 | 核心职责与关键符号 |

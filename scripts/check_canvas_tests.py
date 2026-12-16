@@ -14,6 +14,7 @@ UI_ARGUMENTS = {
     "qt.ui_interactions": [],
     "qt.ui_interactions_hidpi": ["--hidpi=on"],
     "qt.ui_annotation_links": ["--annotation-links-only"],
+    "qt.ui_quick_insert": ["--quick-insert-only"],
     "qt.ui_project_sessions": ["--project-sessions-only"],
     **{f"qt.ui_group_{name}": [f"--group={name}"]
        for name in ("interactions", "layout_power", "batches12", "batch3")},

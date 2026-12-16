@@ -1714,6 +1714,160 @@ void CheckJointHighlights() {
 
 }  // namespace
 
+void RunQuickInsertTests(const BlockTemplate& basic) {
+  CanvasWidget canvas;
+  canvas.resize(1024, 768);
+  canvas.SetFitAnimationMs(0);
+  canvas.LoadTopology(0);
+  canvas.show();
+  QApplication::processEvents();
+  canvas.ResetLocalView();
+  auto* popup = canvas.quick_insert_popup();
+  require(popup != nullptr, "QuickInsertPopup child missing");
+  auto* tabs = popup->findChild<QTabWidget*>();
+  require(tabs != nullptr, "Quick Insert must have Blocks and Actions");
+  auto key = [](QWidget* target, int code,
+                Qt::KeyboardModifiers mods = Qt::NoModifier) {
+    QKeyEvent event(QEvent::KeyPress, code, mods);
+    QApplication::sendEvent(target, &event);
+  };
+  auto shortcut = [&]() {
+    key(&canvas, Qt::Key_Period, Qt::ControlModifier);
+    require(popup->isVisible(), "Ctrl+. must open Quick Insert");
+  };
+  auto choose_gain = [&]() {
+    require(popup->isVisible(), "choose Gain only from an open popup");
+    if (tabs->currentIndex() != 0) {
+      key(popup->search_edit(), Qt::Key_Period, Qt::ControlModifier);
+    }
+    popup->search_edit()->setText(QStringLiteral("Gain"));
+    require(tabs->currentIndex() == 0 &&
+                popup->details_title_label()->text() == QStringLiteral("Gain"),
+            "select the real Gain template in Blocks");
+    key(popup->search_edit(), Qt::Key_Return);
+    require(!popup->isVisible(), "Enter must close Quick Insert");
+  };
+  auto verify_center = [&](QPointF expected) {
+    const auto id = canvas.reference_block_id();
+    const auto* visual = canvas.canvas_model().FindBlock(id);
+    require(visual && visual->kind == BlockKind::kGain,
+            "Gain must be selected in the model");
+    const auto& r = canvas.router_view().block(id).rect;
+    require(std::abs((r.l + r.r) * 0.5 - expected.x()) < 1e-6 &&
+                std::abs((r.t + r.b) * 0.5 - expected.y()) < 1e-6,
+            "Gain must use the opening anchor in the current viewport");
+  };
+  auto leave = [&]() {
+    QEvent event(QEvent::Leave);
+    QApplication::sendEvent(&canvas, &event);
+  };
+
+  // A clipped popup must not move the insertion anchor. Moving over it
+  // after opening must not retarget the pending choice either.
+  auto config = canvas.interaction_config();
+  config.edit_key_parameter_on_add = false;
+  canvas.ApplyInteractionConfig(config);
+  CanvasTestPeer::StepSmokeWheel(&canvas, {200, 150}, 120);
+  const QPointF center =
+      CanvasTestPeer::StepSmokeScreenToWorld(&canvas, {512, 384});
+  const QPointF target =
+      CanvasTestPeer::StepSmokeScreenToWorld(&canvas, {900, 570});
+  require(canvas.zoom() > 1.0 && !center.isNull(), "zoomed, offset viewport");
+  CanvasTestPeer::StepSmokeMouseMove(&canvas, target);
+  shortcut();
+  leave();
+  choose_gain();
+  require(canvas.block_count() == 1 && !canvas.has_inline_editor(),
+          "edit_key_parameter_on_add=false must suppress add inline editor");
+  verify_center(target);
+
+  // Inactive/outside mouse, including a captured out-of-widget move.
+  config.edit_key_parameter_on_add = true;
+  canvas.ApplyInteractionConfig(config);
+  for (bool outside : {false, true}) {
+    if (outside) {
+      CanvasTestPeer::StepSmokeMouseMove(&canvas, {5e7, -5e7});
+    } else {
+      leave();
+    }
+    shortcut();
+    choose_gain();
+    verify_center(center);
+    require(canvas.inline_line_edit() != nullptr,
+            "edit_key_parameter_on_add=true must open inline parameter editor");
+    key(canvas.inline_line_edit(), Qt::Key_Escape);
+    require(!canvas.has_inline_editor(),
+            "Escape must dismiss the parameter editor");
+    require(canvas.Undo(), "undo keyboard insertion");
+  }
+
+  // Only the negative cases send synthetic notifications after dismissal.
+  auto stale_choices = [&]() {
+    emit popup->BlockChosen(basic);
+    emit popup->ActionChosen(QStringLiteral("create_area"));
+  };
+  stale_choices();
+  shortcut();
+  key(popup->search_edit(), Qt::Key_Escape);
+  stale_choices();
+  require(!canvas.has_inline_editor() && canvas.block_count() == 1 &&
+              canvas.canvas_model().annotations().empty() && canvas.can_redo(),
+          "accepted and cancelled sessions must ignore late choices");
+  shortcut();
+  canvas.LoadTopology(0);
+  stale_choices();
+  require(!canvas.block_count() &&
+              canvas.canvas_model().annotations().empty() && !canvas.can_undo(),
+          "a new document must not inherit a popup");
+
+  config.edit_key_parameter_on_add = false;
+  canvas.ApplyInteractionConfig(config);
+  const auto source = canvas.AddBlockFromTemplate(basic, {30, 20});
+  canvas.ResetLocalView();
+  CanvasTestPeer::CreateDanglingForReopen(&canvas, source);
+  const auto& stubs = canvas.canvas_model().dangling_signals();
+  require(stubs.size() == 1, "create a dangling signal");
+  const auto stub_id = stubs.front().id;
+  const auto free_end = stubs.front().points.back();
+  const QPointF endpoint(free_end.x, free_end.y);
+  CanvasTestPeer::StepSmokeDoubleClick(&canvas, endpoint);
+  choose_gain();
+  verify_center(endpoint);
+  require(canvas.conn_count() == 1 && stubs.empty() && canvas.Undo() &&
+              canvas.block_count() == 1 && !canvas.conn_count() &&
+              stubs.size() == 1 && stubs.front().id == stub_id,
+          "contextual Gain must consume the stub and undo as one edit");
+
+  // A legitimate viewport near the project limit can fit a center point
+  // but not its full rectangle. Reject before touching IDs or redo history.
+  canvas.LoadTopology(0);
+  const auto edge = canvas.AddBlockFromTemplate(basic, {1e7 - 180, 0});
+  canvas.ResetLocalView();
+  const auto next = canvas.AddBlockFromTemplate(basic, {1e7 - 350, 0});
+  require(canvas.Undo(), "prepare an existing redo branch");
+  const QPointF near_limit(1e7 - 8, 80);
+  CanvasTestPeer::StepSmokeMouseMove(&canvas, near_limit);
+  shortcut();
+  choose_gain();
+  CanvasTestPeer::StepSmokeDoubleClick(&canvas, near_limit);
+  require(popup->isVisible(), "open annotation at project boundary");
+  key(popup->search_edit(), Qt::Key_Return);
+  require(canvas.block_count() == 1 &&
+              canvas.canvas_model().blocks().size() == 1 &&
+              canvas.router_view().all_blocks().count(edge) &&
+              canvas.canvas_model().annotations().empty() &&
+              canvas.undo_count() == 1 && canvas.can_redo() &&
+              !canvas.has_inline_editor(),
+          "reject out-of-range rectangles atomically");
+  const QPointF valid(1e7 - 48, 80);
+  CanvasTestPeer::StepSmokeMouseMove(&canvas, valid);
+  shortcut();
+  choose_gain();
+  verify_center(valid);
+  require(canvas.reference_block_id() == next + 1,
+          "rejected insertion must not consume an ID");
+}
+
 void RunUiTestsInteractions(const UiTestContext& ctx) {
   TestVertexDragSession(ctx.basic);
   RunReattachEndpointTests(ctx.basic);
@@ -2878,37 +3032,8 @@ void RunUiTestsInteractions(const UiTestContext& ctx) {
       canvas->ApplyThemeConfig(reset_theme);
     }
 
-    // Stage 0 P0 regression 5: edit_key_parameter_on_add toggle on Quick Insert.
-    {
-      canvas->LoadTopology(0);
-      canvas->ResetLocalView();
-      QuickInsertPopup* qi =
-          canvas->findChild<QuickInsertPopup*>();
-      require(qi != nullptr, "QuickInsertPopup child missing");
-
-      BlockTemplate param_tmpl = basic;
-      param_tmpl.name = QStringLiteral("Gain");
-      param_tmpl.block_name = QStringLiteral("Gain");
-      param_tmpl.shape = BlockShape::kGainTriangle;
-      param_tmpl.main_parameter = QStringLiteral("2.5");
-
-      InteractionConfig no_edit = canvas->interaction_config();
-      no_edit.edit_key_parameter_on_add = false;
-      canvas->ApplyInteractionConfig(no_edit);
-      emit qi->BlockChosen(param_tmpl);
-      QApplication::processEvents();
-      require(!canvas->has_inline_editor(),
-              "edit_key_parameter_on_add=false must suppress add inline editor");
-
-      InteractionConfig auto_edit = no_edit;
-      auto_edit.edit_key_parameter_on_add = true;
-      canvas->ApplyInteractionConfig(auto_edit);
-      emit qi->BlockChosen(param_tmpl);
-      QApplication::processEvents();
-      require(canvas->has_inline_editor(),
-              "edit_key_parameter_on_add=true must open inline parameter editor");
-      CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_Escape);
-    }
+    // Quick Insert uses its own window, never a previously dismissed popup.
+    RunQuickInsertTests(basic);
 
     // Stage 2A regression 6: Minimal-disturbance drag isolation,
     // Ctrl+Shift+R rotation, Space+Arrow, and arrow nudge isolation.

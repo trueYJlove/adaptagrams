@@ -92,9 +92,12 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   connect(
       quick_insert_popup_, &QuickInsertPopup::BlockChosen, this,
       [this](const BlockTemplate& tmpl) {
-        const localroute::Id dangling_id = quick_insert_dangling_id_;
-        quick_insert_dangling_id_ = 0;
-        const QPointF world_pt = ScreenToWorld(quick_insert_screen_position_);
+        const auto session = std::exchange(quick_insert_session_, std::nullopt);
+        if (!session || GuardCanvasLocked()) return;
+        const localroute::Id dangling_id = session->dangling_id;
+        const auto placement = PrepareBlockPlacement(
+            tmpl, ScreenToWorld(session->screen_position));
+        if (!CheckQuickInsertRect(placement.rect)) return;
         CanvasDanglingSignal saved;
         bool has_dangling = false;
         if (dangling_id != 0) {
@@ -114,7 +117,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
         if (use_macro) {
           undo_stack_->beginMacro(QStringLiteral("Insert and Connect Block"));
         }
-        const localroute::Id id = AddBlockFromTemplate(tmpl, world_pt);
+        const localroute::Id id = AddPreparedBlock(tmpl, placement);
         if (has_dangling && ActiveView().all_blocks().count(id)) {
           const auto& blk = ActiveView().block(id);
           localroute::Id target_pin = 0;
@@ -161,19 +164,22 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
       });
   connect(quick_insert_popup_, &QuickInsertPopup::ActionChosen, this,
           [this](const QString& action_id) {
-            quick_insert_dangling_id_ = 0;
-            const QPointF world_pt =
-                ScreenToWorld(quick_insert_screen_position_);
+            const auto session =
+                std::exchange(quick_insert_session_, std::nullopt);
+            if (!session || GuardCanvasLocked()) return;
+            const QPointF world_pt = ScreenToWorld(session->screen_position);
             if (action_id == QStringLiteral("create_annotation") ||
                 action_id == QStringLiteral("create_markup")) {
-              if (!CheckIdCapacity(next_annotation_id_)) return;
               CanvasAnnotation a;
+              a.rect = {world_pt.x(), world_pt.y(), world_pt.x() + 180.0,
+                        world_pt.y() + 68.0};
+              if (!CheckQuickInsertRect(a.rect) ||
+                  !CheckIdCapacity(next_annotation_id_))
+                return;
               a.id = next_annotation_id_++;
               a.kind = action_id == QStringLiteral("create_markup")
                            ? CanvasAnnotationKind::kMarkup
                            : CanvasAnnotationKind::kNote;
-              a.rect = {world_pt.x(), world_pt.y(), world_pt.x() + 180.0,
-                        world_pt.y() + 68.0};
               a.text = a.kind == CanvasAnnotationKind::kMarkup ? "Markup"
                                                                : "Annotation";
               a.z_order = canvas_model_.NextZOrder();
@@ -188,14 +194,16 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
               PushEditPayload(std::move(cmd), QStringLiteral("Add Annotation"));
               update();
               BeginInlineEdit(EditPayload::TextTarget::kAnnotationText, aid,
-                              quick_insert_screen_position_, init, multiline);
+                              session->screen_position, init, multiline);
             } else if (action_id == QStringLiteral("create_area")) {
-              if (!CheckIdCapacity(next_annotation_id_)) return;
               CanvasAnnotation a;
-              a.id = next_annotation_id_++;
-              a.kind = CanvasAnnotationKind::kArea;
               a.rect = {world_pt.x(), world_pt.y(), world_pt.x() + 240.0,
                         world_pt.y() + 160.0};
+              if (!CheckQuickInsertRect(a.rect) ||
+                  !CheckIdCapacity(next_annotation_id_))
+                return;
+              a.id = next_annotation_id_++;
+              a.kind = CanvasAnnotationKind::kArea;
               a.text = "Area";
               a.z_order = canvas_model_.NextZOrder();
               EditPayload cmd;
@@ -212,7 +220,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
             }
           });
   connect(quick_insert_popup_, &QuickInsertPopup::Cancelled, this,
-          [this]() { quick_insert_dangling_id_ = 0; });
+          [this]() { quick_insert_session_.reset(); });
 
   hints_panel_ = new HintsPanelWidget(this);
   connect(hints_panel_, &HintsPanelWidget::ShortcutsHelpRequested, this,
@@ -445,7 +453,6 @@ void CanvasWidget::ClearTransientInteractionState() {
   hover_name_timer_.stop();
   hover_name_revealed_block_id_ = 0;
   CancelInlineEdit();
-  if (quick_insert_popup_) quick_insert_popup_->hide();
   if (edit_time_popup_) edit_time_popup_->hide();
   if (port_value_popover_) port_value_popover_->hide();
   if (bus_element_picker_) bus_element_picker_->hide();

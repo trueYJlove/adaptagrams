@@ -261,14 +261,23 @@ void CanvasWidget::BeginInlineEdit(EditPayload::TextTarget target,
   }
 }
 
+bool CanvasWidget::CheckQuickInsertRect(const localroute::Rect& rect) {
+  // Match the router and project bounds before creating IDs or opening Undo.
+  constexpr double kLimit = 1e7;
+  if (rect.l < rect.r && rect.t < rect.b && rect.l >= -kLimit &&
+      rect.t >= -kLimit && rect.r <= kLimit && rect.b <= kLimit) {
+    return true;
+  }
+  emit StatusMessageRequested(tr("Cannot insert outside the canvas limits."));
+  return false;
+}
+
 void CanvasWidget::BeginQuickInsert(const QPointF& screen_position,
                                     localroute::Id dangling_id,
                                     int initial_tab,
                                     bool prefer_annotation_first) {
   if (GuardCanvasLocked()) return;
   CancelInlineEdit();
-  quick_insert_screen_position_ = screen_position;
-  quick_insert_dangling_id_ = dangling_id;
 
   bool contextual = false;
   bool expects_sink = true;
@@ -282,6 +291,7 @@ void CanvasWidget::BeginQuickInsert(const QPointF& screen_position,
     }
   }
   if (quick_insert_popup_) {
+    quick_insert_session_ = QuickInsertSession{screen_position, dangling_id};
     quick_insert_popup_->OpenAt(screen_position.toPoint(), rect(), contextual,
                                 expects_sink, initial_tab,
                                 prefer_annotation_first);
@@ -502,10 +512,8 @@ void CanvasWidget::CancelInlineEdit() {
   ReleaseInlineEditors();
   inline_port_label_block_id_ = 0;
   inline_port_label_pin_index_ = -1;
-  if (quick_insert_popup_ && quick_insert_popup_->isVisible()) {
-    quick_insert_popup_->hide();
-    quick_insert_dangling_id_ = 0;
-  }
+  quick_insert_session_.reset();
+  if (quick_insert_popup_) quick_insert_popup_->hide();
   setFocus(Qt::OtherFocusReason);
   update();
 }

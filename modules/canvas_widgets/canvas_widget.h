@@ -23,6 +23,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -466,6 +467,16 @@ class CanvasWidget : public QWidget {
   };
   static canvas::core::SerializedPage PageData(localroute::Id id,
                                                const PageSnapshot& snapshot);
+  struct BlockPlacement {
+    std::string default_name;
+    const canvas::core::BlockDescriptor* descriptor;
+    BlockKind kind;
+    localroute::Rect rect;
+  };
+  BlockPlacement PrepareBlockPlacement(const BlockTemplate& tmpl,
+                                       QPointF world_center) const;
+  localroute::Id AddPreparedBlock(const BlockTemplate& tmpl,
+                                  const BlockPlacement& placement);
   bool CaptureSelection(bool cutting);
   bool CaptureSubtrees(const std::vector<localroute::Id>& roots,
                        std::vector<ClipboardPage>* pages);
@@ -544,6 +555,7 @@ class CanvasWidget : public QWidget {
   void StepCameraAnimation();
   void ApplyPendingInitialCenter(bool clear_flag);
   localroute::Rect WorldViewportRect() const;
+  QPointF InsertionAnchor() const;
   QPointF ScreenToWorld(const QPointF& p) const;
   QPointF WorldToScreen(const QPointF& p) const;
   void ZoomAt(const QPointF& screen_anchor, double factor);
@@ -768,6 +780,7 @@ class CanvasWidget : public QWidget {
   void BeginInlineEdit(EditPayload::TextTarget target, localroute::Id object_id,
                        const QPointF& screen_position,
                        const std::string& current_text, bool multiline = false);
+  bool CheckQuickInsertRect(const localroute::Rect& rect);
   void BeginQuickInsert(const QPointF& screen_position,
                         localroute::Id dangling_id = 0, int initial_tab = 0,
                         bool prefer_annotation_first = false);
@@ -1017,8 +1030,11 @@ class CanvasWidget : public QWidget {
   EditPayload::TextTarget inline_edit_target_ = EditPayload::TextTarget::kNone;
   localroute::Id inline_edit_object_id_ = 0;
   std::string inline_edit_original_text_;
-  localroute::Id quick_insert_dangling_id_ = 0;
-  QPointF quick_insert_screen_position_;
+  struct QuickInsertSession {
+    QPointF screen_position;
+    localroute::Id dangling_id;
+  };
+  std::optional<QuickInsertSession> quick_insert_session_;
   qint64 quick_insert_last_press_ms_ = -10000;
   QLineEdit* inline_line_edit_ = nullptr;
   QLabel* inline_eval_preview_ = nullptr;

@@ -77,6 +77,7 @@ inline void require(bool condition, const char* message) {
 void RunUiTestsProjectSessions(const BlockTemplate& basic);
 void RunCrossPageProjectRoundTrip(const BlockTemplate& basic);
 void RunAnnotationLinkTests(CanvasWidget& canvas);
+void RunQuickInsertTests(const BlockTemplate& basic);
 void CheckUiIcons(QWidget& host);
 void CheckMarqueeOverview();
 void RunUiTestsInteractions(const UiTestContext& ctx);

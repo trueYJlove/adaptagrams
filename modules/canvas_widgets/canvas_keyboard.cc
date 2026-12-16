@@ -5,7 +5,6 @@
 #include <QApplication>
 #include <QColorDialog>
 #include <QContextMenuEvent>
-#include <QCursor>
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
 #include <QDragMoveEvent>
@@ -353,13 +352,9 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
 
   if (ctrl && event->key() == Qt::Key_Period) {
     const qint64 now = fps_clock_.elapsed();
-    if (now - quick_insert_last_press_ms_ <= 450) {
-      quick_insert_last_press_ms_ = -10000;
-      BeginQuickInsert(mapFromGlobal(QCursor::pos()), 0, 0);
-    } else {
-      quick_insert_last_press_ms_ = now;
-      BeginQuickInsert(mapFromGlobal(QCursor::pos()), 0, 1);
-    }
+    const bool repeated = now - quick_insert_last_press_ms_ <= 450;
+    quick_insert_last_press_ms_ = repeated ? -10000 : now;
+    BeginQuickInsert(InsertionAnchor(), 0, repeated ? 0 : 1);
     return;
   }
 

@@ -44,6 +44,8 @@
 
 **手势与历史的所有权**：L3 用 `DragKind::kLinkAnnotation` 唯一判定注释连线是否进行中。`AnnotationLinkSession` 只存来源和预览端点，既不修改注释矩形，也不读取移动快照。左键有效释放时才向当前页撤销栈提交 `AnnotationLinkCommand`；它只持有来源 ID 和该连接，不回放整页注释。单条注释移动则由 `AnnotationMoveCommand` 保存 ID 和前后矩形，不回放文字或连接。`DragKind::kMoveVertex` 仍唯一判定 Shift 拖拐点是否进行中；`VertexDragSession` 独占连接、拐点索引和单条路由的编辑前快照及斜线标记，不复用线段拖动或端点重接的字段。Undo/Redo 沿用单条路由及变化的斜线标记。编组编辑、悬停与异步路由继续各自管理状态。
 
+**快捷插入的落点与提交**：`Ctrl+.` 与粘贴共用画布本地指针落点，不依赖系统全局光标。一次 `QuickInsertSession` 只保存弹出时的画布坐标和可选悬空线 ID。选择时先取走会话，再按当前视口换算世界坐标；取消或切换页面会清空会话。建块先用 `PrepareBlockPlacement` 计算最终尺寸，快捷插入在分配 ID、开启撤销宏前核对完整矩形。普通建块与快捷插入共用同一套尺寸和端口规则。
+
 **已有连线的端点重接**：`DragKind::kReattachEndpoint` 是唯一的活动判据。`ReattachEndpointSession` 持有原连接、移动端、固定端和按下位置，不借用线段拖动的连接编号或新建连线的起点。预览时保留原连接；更换源端校验输入占用时，只扣除原线自身的一次引用。释放时重新命中并核对原连接，沿用当前页的单步撤销宏。
 
 **工程边界**：L1 的 `PageIdCounters::CanAllocate` 统一普通编辑、批量复制和文件往返的编号上限。导入先在临时对象中校验集合类型、编号范围及历史注释连接重号的修复空间，再由 L3 校验层级、恢复路由和页面计数；写文件前先检查编号，再检查实际字节数。详见[画布规格](specs/canvas_ui_spec.md) §7。
@@ -369,4 +371,4 @@ L1 的 `ModelSerializer` 统一写入工程格式 v2。文件、字节流和 JSO
 
 **定机复测**：上表是历史记录，不作跨机器阈值。按[第 15 章](guide/15_testing_and_benchmarks.md#1554-定机复测)用同一台机器、同一工具链与夹具复测省网、常规路由及离屏画布；先核对逐轮正确性和降级计数，再比较各轮指标的中位数与范围。共享环境的单轮检查不更新基线。
 
-**当前验证入口**：`ctest --test-dir <build> -N` 列出当前配置实际注册的测试。基线 `6e26977` 完整构建为 141 项，已无单独的 `canvas.interaction`。当前完整构建包括 `local.*`、`canvas.config.*`、`canvas.core`、`canvas.visual_golden`、两种 `qt.ui_interactions`、`qt.ui_annotation_links`、`qt.ui_project_sessions`、各自使用独立窗口的 `qt.ui_group_*`、1×/2× 的 `qt.ui_icons_*` 与 `qt.ui_marquee_*`、`repo.redlines`、`repo.engineering`、`repo.core_registration` 和单配置 Ninja 专有的 `repo.compiled_layers`。`repo.core_registration` 将编译产物列出的 L0 用例与 CTest 注册清单逐项比较，防止源格式变化导致用例静默漏跑。PR 与主干推送只检查变更行格式。Linux 保留无 Qt 核心检查；另在 Qt 5 离屏构建中先用 `scripts/check_canvas_tests.py` 核对可执行目标和必需用例，再跑全量测试。它不替代 [Windows Qt 5.12.11 验收](guide/02_build_run_debug.md)。代码路径、工具链与规模不同的性能结果单独报告。
+**当前验证入口**：`ctest --test-dir <build> -N` 列出当前配置实际注册的测试。基线 `6e26977` 完整构建为 141 项，已无单独的 `canvas.interaction`。当前完整构建包括 `local.*`、`canvas.config.*`、`canvas.core`、`canvas.visual_golden`、两种 `qt.ui_interactions`、`qt.ui_annotation_links`、`qt.ui_quick_insert`、`qt.ui_project_sessions`、各自使用独立窗口的 `qt.ui_group_*`、1×/2× 的 `qt.ui_icons_*` 与 `qt.ui_marquee_*`、`repo.redlines`、`repo.engineering`、`repo.core_registration` 和单配置 Ninja 专有的 `repo.compiled_layers`。`repo.core_registration` 将编译产物列出的 L0 用例与 CTest 注册清单逐项比较，防止源格式变化导致用例静默漏跑。PR 与主干推送只检查变更行格式。Linux 保留无 Qt 核心检查；另在 Qt 5 离屏构建中先用 `scripts/check_canvas_tests.py` 核对可执行目标和必需用例，再跑全量测试。它不替代 [Windows Qt 5.12.11 验收](guide/02_build_run_debug.md)。代码路径、工具链与规模不同的性能结果单独报告。

@@ -31,10 +31,14 @@ localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
                                                   QPointF world_center) {
   if (GuardCanvasLocked()) return 0;
   if (!CheckIdCapacity(next_block_id_)) return 0;
-  const localroute::Id new_id = next_block_id_++;
+  return AddPreparedBlock(tmpl, PrepareBlockPlacement(tmpl, world_center));
+}
+
+CanvasWidget::BlockPlacement CanvasWidget::PrepareBlockPlacement(
+    const BlockTemplate& tmpl, QPointF world_center) const {
   const QString default_name =
       tmpl.block_name.isEmpty() ? tmpl.name : tmpl.block_name;
-  const std::string default_name_utf8 = default_name.toUtf8().toStdString();
+  std::string default_name_utf8 = default_name.toUtf8().toStdString();
   const auto& registry = canvas::core::BlockRegistry::Default();
   const canvas::core::BlockDescriptor* desc =
       !tmpl.type_id.isEmpty()
@@ -73,6 +77,13 @@ localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
   const localroute::Rect rect{
       world_center.x() - min_w * 0.5, world_center.y() - min_h * 0.5,
       world_center.x() + min_w * 0.5, world_center.y() + min_h * 0.5};
+  return {std::move(default_name_utf8), desc, eff_kind, rect};
+}
+
+localroute::Id CanvasWidget::AddPreparedBlock(const BlockTemplate& tmpl,
+                                              const BlockPlacement& placement) {
+  const auto& [default_name_utf8, desc, eff_kind, rect] = placement;
+  const localroute::Id new_id = next_block_id_++;
   localroute::Block blk{new_id, rect,
                         BuildPinsForCounts(tmpl.left_pins, tmpl.right_pins,
                                            tmpl.top_pins, tmpl.bottom_pins)};
@@ -241,13 +252,18 @@ void CanvasWidget::CutSelection() {
   DeleteSelection();
 }
 
+QPointF CanvasWidget::InsertionAnchor() const {
+  // Use canvas events, not the system cursor (unavailable on some desktops).
+  if (pointer_in_canvas_ && rect().contains(last_mouse_pos_.toPoint())) {
+    return last_mouse_pos_;
+  }
+  return QPointF(width() * 0.5, height() * 0.5);
+}
+
 void CanvasWidget::PasteSelection() {
   if (GuardCanvasLocked()) return;
   if (!has_clipboard_payload_ || clipboard_command_.blocks.empty()) return;
-  const QPointF paste_screen =
-      (!pointer_in_canvas_ || !rect().contains(last_mouse_pos_.toPoint()))
-          ? QPointF(width() * 0.5, height() * 0.5)
-          : last_mouse_pos_;
+  const QPointF paste_screen = InsertionAnchor();
   if (std::hypot(paste_screen.x() - last_paste_cursor_pos_.x(),
                  paste_screen.y() - last_paste_cursor_pos_.y()) > 4.0) {
     clipboard_paste_count_ = 0;

@@ -117,6 +117,12 @@ int main(int argc, char* argv[]) {
     basic.left_pins = 1;
     basic.right_pins = 1;
 
+    if (selector == QLatin1String("--quick-insert-only")) {
+      ui_tests::RunQuickInsertTests(basic);
+      std::cout << "UI_QUICK_INSERT_PASS" << std::endl;
+      return 0;
+    }
+
     // Temporary dialogs must not take focus from the keyboard fixture.
     if (full || selector == QLatin1String("--project-sessions-only")) {
       ui_tests::RunUiTestsProjectSessions(basic);
