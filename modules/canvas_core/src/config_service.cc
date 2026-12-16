@@ -165,147 +165,128 @@ MinimapMode MinimapModeFromJson(const QJsonValue& val, MinimapMode fallback) {
   return fallback;
 }
 
+// A v1 theme key has the same owner on read and write. Keep legacy flat
+// input and preset-before-override ordering outside these field bindings.
+struct ThemeColor {
+  const char* key;
+  std::uint32_t ThemeConfig::*member;
+};
+
+struct ThemeDimension {
+  const char* key;
+  double ThemeConfig::*member;
+  double minimum = -1e12;  // Wire bounds are normalized after parsing.
+};
+
+struct PaletteColor {
+  const char* key;
+  std::uint32_t SampleTimePalette::*member;
+};
+
+constexpr ThemeColor kThemeColors[] = {
+    {"selection", &ThemeConfig::selection},
+    {"reference", &ThemeConfig::reference},
+    {"selection_glow", &ThemeConfig::selection_glow},
+    {"marquee_fill", &ThemeConfig::marquee_fill},
+    {"marquee_border", &ThemeConfig::marquee_border},
+    {"selected_block_name", &ThemeConfig::selected_block_name},
+    {"smart_guide", &ThemeConfig::smart_guide},
+    {"comment_veil", &ThemeConfig::comment_veil},
+    {"comment_through_line", &ThemeConfig::comment_through_line},
+    {"domain_electrical", &ThemeConfig::domain_electrical},
+    {"domain_mechanical", &ThemeConfig::domain_mechanical},
+    {"domain_thermal", &ThemeConfig::domain_thermal},
+    {"domain_two_phase", &ThemeConfig::domain_two_phase},
+    {"canvas_background", &ThemeConfig::canvas_background},
+    {"trace_dim_veil", &ThemeConfig::trace_dim_veil},
+    {"block_fill", &ThemeConfig::block_fill},
+    {"block_border", &ThemeConfig::block_border},
+    {"dangling_signal", &ThemeConfig::dangling_signal},
+    {"associated_element", &ThemeConfig::associated_element},
+    {"associated_glow", &ThemeConfig::associated_glow},
+    {"area_fill", &ThemeConfig::area_fill},
+    {"area_grip", &ThemeConfig::area_grip},
+    {"markup_fill", &ThemeConfig::markup_fill},
+    {"trace_path", &ThemeConfig::trace_path},
+    {"trace_candidate", &ThemeConfig::trace_candidate},
+    {"trace_custom", &ThemeConfig::trace_custom},
+    {"port_preview", &ThemeConfig::port_preview},
+    {"breakpoint_hit_arrow", &ThemeConfig::breakpoint_hit_arrow},
+    {"edit_time_error", &ThemeConfig::edit_time_error},
+    {"edit_time_warning", &ThemeConfig::edit_time_warning},
+};
+
+constexpr ThemeDimension kThemeDimensions[] = {
+    {"reference_arm_px", &ThemeConfig::reference_arm_px, 1.0},
+    {"reference_outset_px", &ThemeConfig::reference_outset_px, 0.0},
+    {"focus_outline_px", &ThemeConfig::focus_outline_px, 0.5},
+    {"resize_handle_px", &ThemeConfig::resize_handle_px, 2.0},
+    {"multi_box_outset_px", &ThemeConfig::multi_box_outset_px, 0.0},
+    {"marquee_outline_px", &ThemeConfig::marquee_outline_px, 0.5},
+    {"block_border_world_px", &ThemeConfig::block_border_world_px, 0.5},
+    {"scalar_wire_world_px", &ThemeConfig::scalar_wire_world_px},
+    {"wide_wire_world_px", &ThemeConfig::wide_wire_world_px},
+    {"wide_wire_floor_px", &ThemeConfig::wide_wire_floor_px},
+    {"control_wire_world_px", &ThemeConfig::control_wire_world_px},
+    {"text_lod_screen_px", &ThemeConfig::text_lod_screen_px, 1.0},
+    {"icon_lod_zoom", &ThemeConfig::icon_lod_zoom, 0.01},
+    {"content_preview_min_block_width_px",
+     &ThemeConfig::content_preview_min_block_width_px, 10.0},
+    {"content_preview_min_block_height_px",
+     &ThemeConfig::content_preview_min_block_height_px, 10.0},
+    {"content_preview_min_screen_px",
+     &ThemeConfig::content_preview_min_screen_px, 8.0},
+    {"content_preview_inset_px", &ThemeConfig::content_preview_inset_px, 0.0},
+    {"input_arrow_length_px", &ThemeConfig::input_arrow_length_px, 2.0},
+    {"input_arrow_width_px", &ThemeConfig::input_arrow_width_px, 2.0},
+    {"mux_bar_world_width_px", &ThemeConfig::mux_bar_world_width_px},
+    {"arrow_tip_inset_px", &ThemeConfig::arrow_tip_inset_px, 0.0},
+    {"smart_guide_width_px", &ThemeConfig::smart_guide_width_px, 0.5},
+    {"comment_badge_px", &ThemeConfig::comment_badge_px, 6.0},
+    {"virtual_bus_offset_px", &ThemeConfig::virtual_bus_offset_px, 0.5},
+    {"array_bus_offset_px", &ThemeConfig::array_bus_offset_px, 0.5},
+};
+
+constexpr PaletteColor kPaletteColors[] = {
+    {"continuous", &SampleTimePalette::continuous},
+    {"fixed_minor", &SampleTimePalette::fixed_minor},
+    {"discrete_1", &SampleTimePalette::discrete_1},
+    {"discrete_2", &SampleTimePalette::discrete_2},
+    {"discrete_3", &SampleTimePalette::discrete_3},
+    {"discrete_4", &SampleTimePalette::discrete_4},
+    {"discrete_5", &SampleTimePalette::discrete_5},
+    {"asynchronous", &SampleTimePalette::asynchronous},
+    {"init_term_reset", &SampleTimePalette::init_term_reset},
+    {"constant", &SampleTimePalette::constant},
+    {"multirate", &SampleTimePalette::multirate},
+    {"union_rate", &SampleTimePalette::union_rate},
+    {"triggered", &SampleTimePalette::triggered},
+};
+
 QJsonObject ThemeToJson(const ThemeConfig& cfg) {
   QJsonObject colors;
-  colors.insert(QStringLiteral("selection"),
-                ConfigService::FormatColorHex(cfg.selection));
-  colors.insert(QStringLiteral("reference"),
-                ConfigService::FormatColorHex(cfg.reference));
-  colors.insert(QStringLiteral("selection_glow"),
-                ConfigService::FormatColorHex(cfg.selection_glow));
-  colors.insert(QStringLiteral("marquee_fill"),
-                ConfigService::FormatColorHex(cfg.marquee_fill));
-  colors.insert(QStringLiteral("marquee_border"),
-                ConfigService::FormatColorHex(cfg.marquee_border));
-  colors.insert(QStringLiteral("selected_block_name"),
-                ConfigService::FormatColorHex(cfg.selected_block_name));
-  colors.insert(QStringLiteral("smart_guide"),
-                ConfigService::FormatColorHex(cfg.smart_guide));
-  colors.insert(QStringLiteral("comment_veil"),
-                ConfigService::FormatColorHex(cfg.comment_veil));
-  colors.insert(QStringLiteral("comment_through_line"),
-                ConfigService::FormatColorHex(cfg.comment_through_line));
-  colors.insert(QStringLiteral("domain_electrical"),
-                ConfigService::FormatColorHex(cfg.domain_electrical));
-  colors.insert(QStringLiteral("domain_mechanical"),
-                ConfigService::FormatColorHex(cfg.domain_mechanical));
-  colors.insert(QStringLiteral("domain_thermal"),
-                ConfigService::FormatColorHex(cfg.domain_thermal));
-  colors.insert(QStringLiteral("domain_two_phase"),
-                ConfigService::FormatColorHex(cfg.domain_two_phase));
-  colors.insert(QStringLiteral("canvas_background"),
-                ConfigService::FormatColorHex(cfg.canvas_background));
-  colors.insert(QStringLiteral("trace_dim_veil"),
-                ConfigService::FormatColorHex(cfg.trace_dim_veil));
-  colors.insert(QStringLiteral("block_fill"),
-                ConfigService::FormatColorHex(cfg.block_fill));
-  colors.insert(QStringLiteral("block_border"),
-                ConfigService::FormatColorHex(cfg.block_border));
-  colors.insert(QStringLiteral("dangling_signal"),
-                ConfigService::FormatColorHex(cfg.dangling_signal));
-  colors.insert(QStringLiteral("associated_element"),
-                ConfigService::FormatColorHex(cfg.associated_element));
-  colors.insert(QStringLiteral("associated_glow"),
-                ConfigService::FormatColorHex(cfg.associated_glow));
-  colors.insert(QStringLiteral("area_fill"),
-                ConfigService::FormatColorHex(cfg.area_fill));
-  colors.insert(QStringLiteral("area_grip"),
-                ConfigService::FormatColorHex(cfg.area_grip));
-  colors.insert(QStringLiteral("markup_fill"),
-                ConfigService::FormatColorHex(cfg.markup_fill));
-  colors.insert(QStringLiteral("trace_path"),
-                ConfigService::FormatColorHex(cfg.trace_path));
-  colors.insert(QStringLiteral("trace_candidate"),
-                ConfigService::FormatColorHex(cfg.trace_candidate));
-  colors.insert(QStringLiteral("trace_custom"),
-                ConfigService::FormatColorHex(cfg.trace_custom));
-  colors.insert(QStringLiteral("port_preview"),
-                ConfigService::FormatColorHex(cfg.port_preview));
-  colors.insert(QStringLiteral("breakpoint_hit_arrow"),
-                ConfigService::FormatColorHex(cfg.breakpoint_hit_arrow));
-  colors.insert(QStringLiteral("edit_time_error"),
-                ConfigService::FormatColorHex(cfg.edit_time_error));
-  colors.insert(QStringLiteral("edit_time_warning"),
-                ConfigService::FormatColorHex(cfg.edit_time_warning));
-
+  for (const auto& field : kThemeColors) {
+    colors.insert(QLatin1String(field.key),
+                  ConfigService::FormatColorHex(cfg.*field.member));
+  }
   QJsonObject dims;
-  dims.insert(QStringLiteral("reference_arm_px"), cfg.reference_arm_px);
-  dims.insert(QStringLiteral("reference_outset_px"), cfg.reference_outset_px);
-  dims.insert(QStringLiteral("focus_outline_px"), cfg.focus_outline_px);
-  dims.insert(QStringLiteral("resize_handle_px"), cfg.resize_handle_px);
-  dims.insert(QStringLiteral("multi_box_outset_px"), cfg.multi_box_outset_px);
-  dims.insert(QStringLiteral("marquee_outline_px"), cfg.marquee_outline_px);
-  dims.insert(QStringLiteral("block_border_world_px"),
-              cfg.block_border_world_px);
-  dims.insert(QStringLiteral("scalar_wire_world_px"), cfg.scalar_wire_world_px);
-  dims.insert(QStringLiteral("wide_wire_world_px"), cfg.wide_wire_world_px);
-  dims.insert(QStringLiteral("wide_wire_floor_px"), cfg.wide_wire_floor_px);
-  dims.insert(QStringLiteral("control_wire_world_px"),
-              cfg.control_wire_world_px);
-  dims.insert(QStringLiteral("text_lod_screen_px"), cfg.text_lod_screen_px);
-  dims.insert(QStringLiteral("icon_lod_zoom"), cfg.icon_lod_zoom);
-  dims.insert(QStringLiteral("content_preview_min_block_width_px"),
-              cfg.content_preview_min_block_width_px);
-  dims.insert(QStringLiteral("content_preview_min_block_height_px"),
-              cfg.content_preview_min_block_height_px);
-  dims.insert(QStringLiteral("content_preview_min_screen_px"),
-              cfg.content_preview_min_screen_px);
-  dims.insert(QStringLiteral("content_preview_inset_px"),
-              cfg.content_preview_inset_px);
-  dims.insert(QStringLiteral("input_arrow_length_px"),
-              cfg.input_arrow_length_px);
-  dims.insert(QStringLiteral("input_arrow_width_px"), cfg.input_arrow_width_px);
-  dims.insert(QStringLiteral("mux_bar_world_width_px"),
-              cfg.mux_bar_world_width_px);
-  dims.insert(QStringLiteral("arrow_tip_inset_px"), cfg.arrow_tip_inset_px);
-  dims.insert(QStringLiteral("smart_guide_width_px"), cfg.smart_guide_width_px);
-  dims.insert(QStringLiteral("comment_badge_px"), cfg.comment_badge_px);
-  dims.insert(QStringLiteral("virtual_bus_offset_px"),
-              cfg.virtual_bus_offset_px);
-  dims.insert(QStringLiteral("array_bus_offset_px"), cfg.array_bus_offset_px);
-
+  for (const auto& field : kThemeDimensions) {
+    // Handle drawing and hit testing share InteractionConfig. Keep customized
+    // v1 theme copies on export without advertising a second active setting.
+    if (field.member == &ThemeConfig::resize_handle_px &&
+        cfg.resize_handle_px == ThemeTokens::kResizeHandlePx) {
+      continue;
+    }
+    dims.insert(QLatin1String(field.key), cfg.*field.member);
+  }
   QJsonObject palette;
   palette.insert(QStringLiteral("preset"),
                  QString::fromStdString(cfg.sample_time_preset));
-  palette.insert(
-      QStringLiteral("continuous"),
-      ConfigService::FormatColorHex(cfg.sample_time_palette.continuous));
-  palette.insert(
-      QStringLiteral("fixed_minor"),
-      ConfigService::FormatColorHex(cfg.sample_time_palette.fixed_minor));
-  palette.insert(
-      QStringLiteral("discrete_1"),
-      ConfigService::FormatColorHex(cfg.sample_time_palette.discrete_1));
-  palette.insert(
-      QStringLiteral("discrete_2"),
-      ConfigService::FormatColorHex(cfg.sample_time_palette.discrete_2));
-  palette.insert(
-      QStringLiteral("discrete_3"),
-      ConfigService::FormatColorHex(cfg.sample_time_palette.discrete_3));
-  palette.insert(
-      QStringLiteral("discrete_4"),
-      ConfigService::FormatColorHex(cfg.sample_time_palette.discrete_4));
-  palette.insert(
-      QStringLiteral("discrete_5"),
-      ConfigService::FormatColorHex(cfg.sample_time_palette.discrete_5));
-  palette.insert(
-      QStringLiteral("asynchronous"),
-      ConfigService::FormatColorHex(cfg.sample_time_palette.asynchronous));
-  palette.insert(
-      QStringLiteral("init_term_reset"),
-      ConfigService::FormatColorHex(cfg.sample_time_palette.init_term_reset));
-  palette.insert(
-      QStringLiteral("constant"),
-      ConfigService::FormatColorHex(cfg.sample_time_palette.constant));
-  palette.insert(
-      QStringLiteral("multirate"),
-      ConfigService::FormatColorHex(cfg.sample_time_palette.multirate));
-  palette.insert(
-      QStringLiteral("union_rate"),
-      ConfigService::FormatColorHex(cfg.sample_time_palette.union_rate));
-  palette.insert(
-      QStringLiteral("triggered"),
-      ConfigService::FormatColorHex(cfg.sample_time_palette.triggered));
+  for (const auto& field : kPaletteColors) {
+    palette.insert(
+        QLatin1String(field.key),
+        ConfigService::FormatColorHex(cfg.sample_time_palette.*field.member));
+  }
 
   QJsonObject root;
   root.insert(QStringLiteral("schema_version"), 1);
@@ -330,70 +311,17 @@ bool ThemeFromJson(const QJsonObject& root, ThemeConfig* out_cfg) {
       root.value(QStringLiteral("colors")).isObject()
           ? root.value(QStringLiteral("colors")).toObject()
           : root;
-  ReadColor(colors, "selection", &cfg.selection);
-  ReadColor(colors, "reference", &cfg.reference);
-  ReadColor(colors, "selection_glow", &cfg.selection_glow);
-  ReadColor(colors, "marquee_fill", &cfg.marquee_fill);
-  ReadColor(colors, "marquee_border", &cfg.marquee_border);
-  ReadColor(colors, "selected_block_name", &cfg.selected_block_name);
-  ReadColor(colors, "smart_guide", &cfg.smart_guide);
-  ReadColor(colors, "comment_veil", &cfg.comment_veil);
-  ReadColor(colors, "comment_through_line", &cfg.comment_through_line);
-  ReadColor(colors, "domain_electrical", &cfg.domain_electrical);
-  ReadColor(colors, "domain_mechanical", &cfg.domain_mechanical);
-  ReadColor(colors, "domain_thermal", &cfg.domain_thermal);
-  ReadColor(colors, "domain_two_phase", &cfg.domain_two_phase);
-  ReadColor(colors, "canvas_background", &cfg.canvas_background);
-  ReadColor(colors, "trace_dim_veil", &cfg.trace_dim_veil);
-  ReadColor(colors, "block_fill", &cfg.block_fill);
-  ReadColor(colors, "block_border", &cfg.block_border);
-  ReadColor(colors, "dangling_signal", &cfg.dangling_signal);
-  ReadColor(colors, "associated_element", &cfg.associated_element);
-  ReadColor(colors, "associated_glow", &cfg.associated_glow);
-  ReadColor(colors, "area_fill", &cfg.area_fill);
-  ReadColor(colors, "area_grip", &cfg.area_grip);
-  ReadColor(colors, "markup_fill", &cfg.markup_fill);
-  ReadColor(colors, "trace_path", &cfg.trace_path);
-  ReadColor(colors, "trace_candidate", &cfg.trace_candidate);
-  ReadColor(colors, "trace_custom", &cfg.trace_custom);
-  ReadColor(colors, "port_preview", &cfg.port_preview);
-  ReadColor(colors, "breakpoint_hit_arrow", &cfg.breakpoint_hit_arrow);
-  ReadColor(colors, "edit_time_error", &cfg.edit_time_error);
-  ReadColor(colors, "edit_time_warning", &cfg.edit_time_warning);
+  for (const auto& field : kThemeColors) {
+    ReadColor(colors, field.key, &(cfg.*field.member));
+  }
 
   const QJsonObject dims =
       root.value(QStringLiteral("dimensions")).isObject()
           ? root.value(QStringLiteral("dimensions")).toObject()
           : root;
-  ReadDouble(dims, "reference_arm_px", &cfg.reference_arm_px, 1.0);
-  ReadDouble(dims, "reference_outset_px", &cfg.reference_outset_px, 0.0);
-  ReadDouble(dims, "focus_outline_px", &cfg.focus_outline_px, 0.5);
-  ReadDouble(dims, "resize_handle_px", &cfg.resize_handle_px, 2.0);
-  ReadDouble(dims, "multi_box_outset_px", &cfg.multi_box_outset_px, 0.0);
-  ReadDouble(dims, "marquee_outline_px", &cfg.marquee_outline_px, 0.5);
-  ReadDouble(dims, "block_border_world_px", &cfg.block_border_world_px, 0.5);
-  ReadDouble(dims, "scalar_wire_world_px", &cfg.scalar_wire_world_px);
-  ReadDouble(dims, "wide_wire_world_px", &cfg.wide_wire_world_px);
-  ReadDouble(dims, "wide_wire_floor_px", &cfg.wide_wire_floor_px);
-  ReadDouble(dims, "control_wire_world_px", &cfg.control_wire_world_px);
-  ReadDouble(dims, "text_lod_screen_px", &cfg.text_lod_screen_px, 1.0);
-  ReadDouble(dims, "icon_lod_zoom", &cfg.icon_lod_zoom, 0.01);
-  ReadDouble(dims, "content_preview_min_block_width_px",
-             &cfg.content_preview_min_block_width_px, 10.0);
-  ReadDouble(dims, "content_preview_min_block_height_px",
-             &cfg.content_preview_min_block_height_px, 10.0);
-  ReadDouble(dims, "content_preview_min_screen_px",
-             &cfg.content_preview_min_screen_px, 8.0);
-  ReadDouble(dims, "content_preview_inset_px", &cfg.content_preview_inset_px,
-             0.0);
-  ReadDouble(dims, "input_arrow_length_px", &cfg.input_arrow_length_px, 2.0);
-  ReadDouble(dims, "input_arrow_width_px", &cfg.input_arrow_width_px, 2.0);
-  ReadDouble(dims, "mux_bar_world_width_px", &cfg.mux_bar_world_width_px);
-  ReadDouble(dims, "arrow_tip_inset_px", &cfg.arrow_tip_inset_px, 0.0);
-  ReadDouble(dims, "smart_guide_width_px", &cfg.smart_guide_width_px, 0.5);
-  ReadDouble(dims, "comment_badge_px", &cfg.comment_badge_px, 6.0);
-  ReadDouble(dims, "virtual_bus_offset_px", &cfg.virtual_bus_offset_px, 0.5);
-  ReadDouble(dims, "array_bus_offset_px", &cfg.array_bus_offset_px, 0.5);
+  for (const auto& field : kThemeDimensions) {
+    ReadDouble(dims, field.key, &(cfg.*field.member), field.minimum);
+  }
 
   if (root.value(QStringLiteral("sample_time_palette")).isObject()) {
     const QJsonObject pal =
@@ -404,19 +332,9 @@ bool ThemeFromJson(const QJsonObject& root, ThemeConfig* out_cfg) {
       cfg.sample_time_palette =
           SampleTimePalette::ForPreset(cfg.sample_time_preset);
     }
-    ReadColor(pal, "continuous", &cfg.sample_time_palette.continuous);
-    ReadColor(pal, "fixed_minor", &cfg.sample_time_palette.fixed_minor);
-    ReadColor(pal, "discrete_1", &cfg.sample_time_palette.discrete_1);
-    ReadColor(pal, "discrete_2", &cfg.sample_time_palette.discrete_2);
-    ReadColor(pal, "discrete_3", &cfg.sample_time_palette.discrete_3);
-    ReadColor(pal, "discrete_4", &cfg.sample_time_palette.discrete_4);
-    ReadColor(pal, "discrete_5", &cfg.sample_time_palette.discrete_5);
-    ReadColor(pal, "asynchronous", &cfg.sample_time_palette.asynchronous);
-    ReadColor(pal, "init_term_reset", &cfg.sample_time_palette.init_term_reset);
-    ReadColor(pal, "constant", &cfg.sample_time_palette.constant);
-    ReadColor(pal, "multirate", &cfg.sample_time_palette.multirate);
-    ReadColor(pal, "union_rate", &cfg.sample_time_palette.union_rate);
-    ReadColor(pal, "triggered", &cfg.sample_time_palette.triggered);
+    for (const auto& field : kPaletteColors) {
+      ReadColor(pal, field.key, &(cfg.sample_time_palette.*field.member));
+    }
   }
 
   NormalizeThemeWidths(&cfg);

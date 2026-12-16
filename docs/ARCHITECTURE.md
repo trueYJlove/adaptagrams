@@ -324,6 +324,8 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 
 L1 的 `ModelSerializer` 统一写入工程格式 v2。文件、字节流和 JSON 对象共用 `SchemaMigrator`：先验证 `schema_version`，将无版本、v0、v1 输入在内存中升级，再解码页面。应用版本 `app_version` 不参与判断；主题和交互配置独立版本化。
 
+L1 的 `ConfigService` 以同一组字段表读取和写入主题色、尺寸及调色板。随附模板与默认配置的序列化结果一致；旧主题仅兼容读取或保留，不向绘制层引入第二套参数。手柄尺寸的唯一生效来源是 `InteractionConfig`。具体规则见[画布规格 §9](specs/canvas_ui_spec.md#9-12-项外置校准清单与热配置映射)。
+
 `MainWindow` 把保存、替换和关闭操作交给明确的目标画布，不用活动标签推断其他会话的文件名。`CanvasWidget` 聚合活动页的撤销保存点和工程改动；从根页遍历可达页面后同步提交，成功才记录路径与保存点。载入先在临时结构中验证所有权树、活动页及导航链，再切换会话。子系统副本与树内导航的语义见 [ADR-0005](adr/0005-project-session-and-hierarchy.md)。
 
 父页与子页使用独立的撤销栈。子系统缩略图由 `NavigateToParent` 根据子页快照更新，不属于父页的块格式、文本或端口编辑。回放这些命令时，`ReplayChangedFields` 只写回命令职责范围内且前后值不同的字段，不用旧块快照替换当前记录。

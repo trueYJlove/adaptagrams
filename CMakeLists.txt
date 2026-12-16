@@ -122,6 +122,8 @@ if(LOCALROUTE_BUILD_TESTS)
     if(TARGET canvas_core)
         add_executable(test_canvas_core tests/core/canvas_core_test.cc)
         target_link_libraries(test_canvas_core PRIVATE canvas_core)
+        target_compile_definitions(test_canvas_core PRIVATE
+            SHIPPED_THEME_PATH="${PROJECT_SOURCE_DIR}/config/CanvasThemeConfig.json")
         localroute_enable_warnings(test_canvas_core)
         add_test(NAME canvas.core COMMAND test_canvas_core)
     endif()

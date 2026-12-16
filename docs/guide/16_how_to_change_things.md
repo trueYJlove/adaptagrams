@@ -118,7 +118,8 @@ flowchart LR
 ### 必跑测试与文档同步
 
 - **测试**：
-  - `ctest -R "canvas.core|qt.ui_interactions|repo.redlines" --output-on-failure`
+  - `ctest -R "canvas.core|qt.ui_interactions|qt.ui_marquee|repo.redlines" --output-on-failure`
+  - `CheckShippedTheme` 对比出厂模板和默认导出，并用非默认值验证读写；视觉项还要验证真实绘制效果，可参照 `tests/ui/ui_test_batch3.cc` 的 `CheckThemePainting`（1× / 2×）。
   - 在 `tests/core/canvas_core_test.cc` 补充 `ShortcutRegistry` 守卫单测，并在 `tests/ui/ui_test_interactions.cc` 补充端到端交互回归。
 - **文档同步**：同步更新 `docs/specs/canvas_ui_spec.md` 的快捷键真值表与交互状态机。
 
@@ -162,8 +163,8 @@ flowchart LR
 2. **接入 JSON 解析、校验与写回（L1）**
    - 文件：`modules/canvas_core/src/config_service.cc`
    - 做法：
-     - 读取端：在 `LoadThemeFile()` 或 `LoadInteractionFile()` 中使用已有的安全辅助函数 `ReadColor()` / `ReadDouble()` / `ReadInt()` / `ReadBool()` 解析新键，并做好范围钳制（防止人工改坏 JSON 导致 `NaN` 或负间距）。
-     - 写入端：在 `SaveThemeFile()` 或 `SaveInteractionFile()` 中同步写出该键，保持 JSON 往返一致。
+     - 主题色、尺寸、调色板色槽分别在 `kThemeColors`、`kThemeDimensions`、`kPaletteColors` 中登记一次键名和成员指针；尺寸须核对下限与统一归一化规则。读写共用该表。
+     - 其他字段在对应的 `*FromJson` / `*ToJson` 中成对处理，沿用类型和边界校验。先确认真实消费者，避免同一参数有两种配置来源。例如手柄大小只改 `InteractionConfig`。
 3. **补充出厂默认 JSON 文件**
    - 文件：`config/CanvasThemeConfig.json` 或 `config/InteractionConfig.json`
    - 做法：将新键与默认值同步写入出厂配置文件（注意 JSON 语法严格合法，无尾逗号）。

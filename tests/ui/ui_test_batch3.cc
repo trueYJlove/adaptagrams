@@ -8,6 +8,107 @@ namespace ui_tests {
 
 namespace {
 
+void CheckThemePainting() {
+  QTemporaryDir dir;
+  require(dir.isValid(), "theme test needs a temporary directory");
+  const auto path = dir.filePath(QStringLiteral("CanvasThemeConfig.json"));
+  const auto write = [&](const QByteArray& json) {
+    QFile f(path);
+    require(f.open(QIODevice::WriteOnly) && f.write(json) == json.size(),
+            "write theme fixture");
+  };
+  write(R"({
+    "colors":{"virtual_bus":"#FFFF00FF","nonvirtual_bus":"#FFFF00FF",
+              "array_bus":"#FFFF00FF"},
+    "dimensions":{"selection_outline_px":12,"selection_glow_px":12,
+                  "nonvirtual_bus_width_px":12,"resize_handle_px":11}
+  })");
+
+  canvas::core::ConfigService settings;
+  CanvasWidget canvas;
+  canvas.BindConfigService(&settings);
+  canvas.resize(800, 500);
+  canvas.SetFitAnimationMs(0);
+  canvas.SetHudVisible(false);
+  canvas.LoadTopology(0);
+  canvas.show();
+  QApplication::processEvents();
+  BlockTemplate basic;
+  basic.name = QStringLiteral("Basic");
+  basic.width = 80;
+  basic.height = 60;
+  basic.left_pins = basic.right_pins = 1;
+  const auto a = canvas.AddBlockFromTemplate(basic, {-150, 0});
+  const auto b = canvas.AddBlockFromTemplate(basic, {150, 0});
+  const auto wire = canvas.AddWire(a, 200, b, 100);
+  canvas.SetCompilationVisualPreviewEnabled(true);
+  canvas.ResetLocalView();
+  CanvasTestPeer::StepSmokeSetZoomKeepingCenter(&canvas, 1.0);
+  CanvasTestPeer::StepSmokeSelectBlocks(&canvas, {a});
+  CanvasTestPeer::StepSmokeMouseMove(&canvas, {-150, 0});
+  require(canvas.AreResizeHandlesVisibleForBlock(a),
+          "theme fixture needs visible handles");
+
+  // Same scene and device: old keys must not change a single pixel.
+  const auto kinds = {SignalType::kVirtualBus, SignalType::kNonvirtualBus,
+                      SignalType::kArrayBus};
+  for (const auto kind : kinds) {
+    canvas.mutable_canvas_model().EnsureSignal(wire).type = kind;
+    settings.SetTheme(canvas::core::ThemeConfig{});
+    const auto stock = canvas.grab().toImage();
+    require(settings.LoadThemeFile(path) && canvas.grab().toImage() == stock,
+            "legacy theme changed selection, handles or bus geometry");
+  }
+
+  // Positive controls: exercise real JSON, the writer, service notification
+  // and CanvasWidget paint, rather than just comparing serialized values.
+  write(R"({
+    "colors":{"selection":"#FFED1134","selection_glow":"#FF21E047",
+              "block_border":"#FF9700B0"},
+    "dimensions":{"virtual_bus_offset_px":7,"array_bus_offset_px":7}
+  })");
+  canvas::core::ConfigService editor;
+  require(editor.LoadThemeFile(path) && editor.SaveThemeFile(path) &&
+              settings.LoadFromDirectory(dir.path()),
+          "reload edited theme");
+  const auto selected = canvas.grab().toImage();
+  int outline = 0;
+  int glow = 0;
+  for (int y = 0; y < selected.height(); ++y) {
+    for (int x = 0; x < selected.width(); ++x) {
+      const QRgb pixel = selected.pixel(x, y);
+      if (pixel == 0xFFED1134u) ++outline;
+      if (pixel == 0xFF21E047u) ++glow;
+    }
+  }
+  require(outline > 50 && glow > 50, "selection must use both saved colors");
+  auto interaction = settings.interaction();
+  interaction.resize_handle_px = 11;
+  settings.SetInteraction(interaction);
+  require(canvas.grab().toImage() != selected,
+          "InteractionConfig must control the visible resize handles");
+
+  const auto mid = CanvasTestPeer::StepSmokeWorldToScreen(&canvas, {0, 0});
+  for (const auto kind : kinds) {
+    canvas.mutable_canvas_model().EnsureSignal(wire).type = kind;
+    const auto image = canvas.grab().toImage();
+    const auto dpr = image.devicePixelRatio();
+    const int x = qRound(mid.x() * dpr);
+    for (const int sign : {-1, 1}) {
+      const double offset = kind == SignalType::kNonvirtualBus ? 1.2 : 7.0;
+      const int y = qRound((mid.y() + sign * offset) * dpr);
+      bool purple = false;
+      for (int dy = -1; dy <= 1; ++dy) {
+        const auto color = image.pixelColor(x, y + dy);
+        purple |= color.red() > color.green() + 40 &&
+                  color.blue() > color.green() + 40;
+      }
+      require(purple,
+              "both bus rails must use their expected offset and border color");
+    }
+  }
+}
+
 void CheckWireContainment() {
   CanvasWidget canvas;
   canvas.resize(1280, 800);
@@ -74,6 +175,7 @@ void CheckWireContainment() {
 }  // namespace
 
 void CheckMarqueeOverview() {
+  CheckThemePainting();
   CheckWireContainment();
   CanvasWidget canvas;
   canvas.resize(1280, 800);

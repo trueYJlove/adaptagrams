@@ -18,6 +18,7 @@ struct ThemeTokens {
   static constexpr std::uint32_t kSelection = 0xFF3399FF;
   static constexpr std::uint32_t kReference = 0xFF0072BD;
   static constexpr std::uint32_t kSelectionGlow = 0x383399FF;
+  // Legacy C++ constants only. Actual selection geometry depends on zoom.
   static constexpr double kSelectionOutlinePx = 2.5;
   static constexpr double kSelectionGlowPx = 5.0;
   static constexpr double kReferenceArmPx = 4.8;
@@ -105,11 +106,13 @@ struct ThemeTokens {
 
   // Calibration #11: bus pixel geometry, physical domains & sample time colors.
   static constexpr double kVirtualBusOffsetPx = 2.0;
-  static constexpr double kNonvirtualBusWidthPx = 2.6;
   static constexpr double kArrayBusOffsetPx = 1.6;
+  // Legacy C++ constants only. Buses use the wire color and rail geometry.
+  static constexpr double kNonvirtualBusWidthPx = 2.6;
   static constexpr std::uint32_t kVirtualBus = 0xFF111111;
   static constexpr std::uint32_t kNonvirtualBus = 0xFF111111;
   static constexpr std::uint32_t kArrayBus = 0xFF111111;
+
   static constexpr std::uint32_t kDomainElectrical = 0xFF0072BD;
   static constexpr std::uint32_t kDomainMechanical = 0xFF2E9E47;
   static constexpr std::uint32_t kDomainThermal = 0xFFE58B2A;
@@ -260,6 +263,7 @@ struct ThemeConfig {
   double reference_arm_px = ThemeTokens::kReferenceArmPx;
   double reference_outset_px = ThemeTokens::kReferenceOutsetPx;
   double focus_outline_px = ThemeTokens::kFocusOutlinePx;
+  // Legacy file compatibility only. Use InteractionConfig for handle size.
   double resize_handle_px = ThemeTokens::kResizeHandlePx;
   double multi_box_outset_px = ThemeTokens::kMultiBoxOutsetPx;
   double marquee_outline_px = ThemeTokens::kMarqueeOutlinePx;

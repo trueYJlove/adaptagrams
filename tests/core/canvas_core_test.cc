@@ -50,6 +50,90 @@ bool WaitForSignal(QTimer& timeout, QEventLoop& loop, int max_ms) {
   return !timeout.isActive() ? false : true;
 }
 
+QJsonObject ReadThemeObject(const QString& path) {
+  QFile file(path);
+  Require(file.open(QIODevice::ReadOnly), "open theme fixture");
+  const auto doc = QJsonDocument::fromJson(file.readAll());
+  Require(doc.isObject(), "theme fixture must be a JSON object");
+  return doc.object();
+}
+
+void CheckShippedTheme(const QString& scratch_path) {
+  using canvas::core::ConfigService;
+  const auto source = QString::fromUtf8(SHIPPED_THEME_PATH);
+  const auto shipped = ReadThemeObject(source);
+  ConfigService factory;
+  Require(factory.SaveThemeFile(scratch_path) &&
+              ReadThemeObject(scratch_path) == shipped,
+          "shipped theme must match all and only canonical factory fields");
+
+  // A stock round trip alone misses ignored readers that happen to use the
+  // right defaults. Vary every color and dimension, not just one per group.
+  auto varied = shipped;
+  int n = 0;
+  for (const auto& group :
+       {QStringLiteral("colors"), QStringLiteral("sample_time_palette")}) {
+    auto colors = shipped.value(group).toObject();
+    for (const auto& key : colors.keys()) {
+      colors.insert(key,
+                    key == QStringLiteral("preset")
+                        ? QStringLiteral("color_blind_accessible")
+                        : ConfigService::FormatColorHex(0xA0103040u + ++n));
+    }
+    varied.insert(group, colors);
+  }
+  const auto dims_key = QStringLiteral("dimensions");
+  auto dims = shipped.value(dims_key).toObject();
+  for (const auto& key : dims.keys()) {
+    dims.insert(key, dims.value(key).toDouble() + 0.125);
+  }
+  varied.insert(dims_key, dims);
+  varied.insert(QStringLiteral("modern_theme_enabled"), false);
+  varied.insert(QStringLiteral("shadow_lod_min_zoom"), 0.625);
+  varied.insert(QStringLiteral("content_preview_max_depth"), 3);
+  const auto input = scratch_path + QStringLiteral(".custom");
+  const auto write_input = [&](const QJsonObject& obj) {
+    QFile file(input);
+    const auto bytes = QJsonDocument(obj).toJson();
+    Require(
+        file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size(),
+        "write theme input");
+  };
+  const auto round_trip = [&](const QString& path,
+                              const QJsonObject& expected) {
+    ConfigService first;
+    ConfigService second;
+    Require(first.LoadThemeFile(path) && first.SaveThemeFile(scratch_path) &&
+                ReadThemeObject(scratch_path) == expected &&
+                second.LoadThemeFile(scratch_path) &&
+                second.SaveThemeFile(scratch_path) &&
+                ReadThemeObject(scratch_path) == expected,
+            "theme values must survive load, save and independent reload");
+  };
+  round_trip(source, shipped);
+  write_input(varied);
+  round_trip(input, varied);
+
+  // A non-default legacy handle field round-trips but has no visual owner in
+  // the theme. Only InteractionConfig controls handle drawing and hit testing.
+  dims.insert(QStringLiteral("resize_handle_px"), 11.0);
+  varied.insert(dims_key, dims);
+  auto legacy = varied;
+  auto colors = legacy.value(QStringLiteral("colors")).toObject();
+  for (const char* key : {"virtual_bus", "nonvirtual_bus", "array_bus"}) {
+    colors.insert(QLatin1String(key), QStringLiteral("#FFFF00FF"));
+  }
+  legacy.insert(QStringLiteral("colors"), colors);
+  for (const char* key : {"selection_outline_px", "selection_glow_px",
+                          "nonvirtual_bus_width_px"}) {
+    dims.insert(QLatin1String(key), 12.0);
+  }
+  legacy.insert(dims_key, dims);
+  write_input(legacy);
+  round_trip(input, varied);
+  Require(ReadThemeObject(input) == legacy, "never rewrite the imported theme");
+}
+
 void CheckProjectCollections(const QJsonObject& document) {
   using canvas::core::ModelSerializer;
   using canvas::core::PageIdCounters;
@@ -214,6 +298,7 @@ int main(int argc, char* argv[]) {
     Require(tmp_dir.isValid(), "QTemporaryDir must be valid");
     const QString theme_path =
         tmp_dir.filePath(QStringLiteral("CanvasThemeConfig.json"));
+    CheckShippedTheme(theme_path);
     const QString inter_path =
         tmp_dir.filePath(QStringLiteral("InteractionConfig.json"));
 
