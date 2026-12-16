@@ -41,6 +41,25 @@ class WindowsReleaseTest(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 windows.check_native('test_canvas_ui.exe')
 
+    def test_native_save_recovery_requires_its_own_marker(self):
+        marker = b'WINDOWS_SAVE_RECOVERY_PASS qt=5.12.11 platform=windows\r\n'
+        with mock.patch.object(sys, 'stdout'), mock.patch.object(subprocess, 'run') as run:
+            run.return_value = subprocess.CompletedProcess([], 0, marker)
+            windows.check_native_save_recovery('test_canvas_ui.exe')
+            self.assertEqual(run.call_args.args[0],
+                             ['test_canvas_ui.exe', '--windows-save-recovery-only'])
+            self.assertEqual(run.call_args.kwargs['env']['QT_QPA_PLATFORM'], 'windows')
+            for invalid in (b'', marker + marker,
+                            marker.replace(b'platform=windows', b'platform=offscreen'),
+                            marker.replace(b'5.12.11', b'5.15'),
+                            b'\r\n'.join(windows.NATIVE_MARKERS)):
+                run.return_value = subprocess.CompletedProcess([], 0, invalid)
+                with self.assertRaises(RuntimeError):
+                    windows.check_native_save_recovery('test_canvas_ui.exe')
+            run.return_value = subprocess.CompletedProcess([], 1, marker)
+            with self.assertRaises(subprocess.CalledProcessError):
+                windows.check_native_save_recovery('test_canvas_ui.exe')
+
     def test_reject_corrupt_sdk_before_extraction(self):
         with tempfile.TemporaryDirectory() as root, mock.patch.object(subprocess, 'run') as run:
             def download(command, **kwargs):

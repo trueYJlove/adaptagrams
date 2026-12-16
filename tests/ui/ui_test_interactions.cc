@@ -7,6 +7,8 @@
 #include <QImage>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <utility>
 
 #include "ui_test_common.h"
 
@@ -26,24 +28,10 @@ class ProjectWindow final : public MainWindow {
   int failures = 0;
   int choices = 0;
 
-  void AnswerSaveFailure(const QString& path, bool save_as) {
-    QTimer::singleShot(0, this, [this, path, save_as] {
-      auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
-      if (!box) return;
-      for (auto* button : box->buttons()) {
-        if (box->textFormat() == Qt::PlainText && box->text().contains(path) &&
-            !box->detailedText().isEmpty() &&
-            button->text() == QStringLiteral("另存为...")) {
-          ++failures;
-          if (save_as) {
-            button->click();
-            return;
-          }
-          break;
-        }
-      }
-      box->reject();
-    });
+  void AnswerSaveFailure(const QString& path, bool save_as,
+                         const char* stage = "open:") {
+    require(!answer_ && retry_path_.isEmpty(), "previous save answer not used");
+    answer_ = SaveAnswer{path, save_as, stage};
   }
 
  protected:
@@ -51,11 +39,66 @@ class ProjectWindow final : public MainWindow {
     ++prompts;
     return reply;
   }
-  QString ChooseSavePath(const QString&) override {
+  QString ChooseSavePath(const QString& current) override {
+    if (!retry_path_.isEmpty()) {
+      require(current == retry_path_, "save picker must start at failed path");
+      retry_path_.clear();
+    }
     ++choices;
     return destination;
   }
+  bool AskToSaveElsewhere(const QString& path,
+                          const std::string& error) override {
+    const auto answer = std::exchange(answer_, std::nullopt);
+    require(
+        answer && answer->path == path && error.rfind(answer->stage, 0) == 0,
+        "report the failing path and write stage");
+    if (answer->save_as) retry_path_ = path;
+    ++failures;
+#ifdef Q_OS_WIN
+    // Qt 5.12.11 on Windows crashes in QMessageBox::exec with qoffscreen.
+    // Keep the real locked file/SaveCanvas path under CTest. A separate
+    // qualified qwindows entry point exercises the actual modal widgets.
+    if (QApplication::platformName() == QLatin1String("offscreen"))
+      return answer->save_as;
+#endif
+    bool checked = false;
+    QTimer driver;
+    driver.setSingleShot(true);
+    QObject::connect(&driver, &QTimer::timeout, this, [&] {
+      auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+      if (!box) return;
+      auto* cancel = box->button(QMessageBox::Cancel);
+      if (box->windowTitle() == QStringLiteral("保存失败") &&
+          box->textFormat() == Qt::PlainText && box->text().contains(path) &&
+          box->detailedText() == QString::fromStdString(error) && cancel &&
+          box->defaultButton() == cancel) {
+        for (auto* button : box->buttons()) {
+          if (button->text() == QStringLiteral("另存为...")) {
+            checked = true;
+            (answer->save_as ? button : cancel)->click();
+            return;
+          }
+        }
+      }
+      box->reject();
+    });
+    driver.start(0);
+    const bool selected = MainWindow::AskToSaveElsewhere(path, error);
+    require(checked && selected == answer->save_as,
+            "actual save warning must offer Cancel and Save As");
+    return selected;
+  }
   void ShowProjectError(const QString&) override { ++failures; }
+
+ private:
+  struct SaveAnswer {
+    QString path;
+    bool save_as;
+    const char* stage;
+  };
+  std::optional<SaveAnswer> answer_;
+  QString retry_path_;
 };
 
 class BookmarkCanvas final : public CanvasWidget {
@@ -400,11 +443,13 @@ void TestSaveRecovery(const BlockTemplate& basic, const BlockTemplate& sub) {
   require(file != INVALID_HANDLE_VALUE, "lock the saved destination");
   std::unique_ptr<void, decltype(&CloseHandle)> lock(file, &CloseHandle);
   const auto retained = path;
+  constexpr const char* kStage = "commit:";
 #else
   // Losing a mounted folder is deterministic even in a privileged CI job.
   require(QDir(dir.path()).rename("work", "offline"),
           "take the destination directory offline");
   const auto retained = dir.filePath("offline/child.json");
+  constexpr const char* kStage = "open:";
 #endif
 
   const auto check_unchanged = [&] {
@@ -413,7 +458,7 @@ void TestSaveRecovery(const BlockTemplate& basic, const BlockTemplate& sub) {
                 root->project_path() == root_path && !root->is_project_dirty(),
             "neither original nor foreground document may be replaced");
   };
-  win.AnswerSaveFailure(path, false);
+  win.AnswerSaveFailure(path, false, kStage);
   require(!win.close() && win.failures == 1 && win.choices == 0 &&
               copy->is_project_dirty() && copy->project_path() == path &&
               copy->canvas_model().FindBlock(added),
@@ -423,20 +468,20 @@ void TestSaveRecovery(const BlockTemplate& basic, const BlockTemplate& sub) {
               copy->is_project_dirty() && copy->canvas_model().FindBlock(added),
           "failed save must preserve history and the original save point");
 
-  win.AnswerSaveFailure(path, true);
+  win.AnswerSaveFailure(path, true, kStage);
   require(!win.close() && win.choices == 1 && copy->project_path() == path &&
               copy->is_project_dirty(),
           "alternate path picker must target failed background project; "
           "cancelling it must veto close");
   check_unchanged();
   win.destination = root_path;
-  win.AnswerSaveFailure(path, true);
+  win.AnswerSaveFailure(path, true, kStage);
   require(!win.close() && win.choices == 2 && win.failures == 4 &&
               copy->project_path() == path && copy->is_project_dirty(),
           "Save As recovery must still reject another open document");
   check_unchanged();
   win.destination = dir.filePath("recovered.json");
-  win.AnswerSaveFailure(path, true);
+  win.AnswerSaveFailure(path, true, kStage);
   require(win.close() && win.choices == 3 && win.failures == 5 &&
               copy->project_path() == win.destination &&
               !copy->is_project_dirty(),
@@ -1845,13 +1890,21 @@ void TestPersonalViewmarks(const BlockTemplate& basic,
 
 }  // namespace
 
+void RunUiTestsSaveRecovery(const BlockTemplate& basic) {
+  BlockTemplate sub = basic;
+  sub.kind = BlockKind::kSubsystem;
+  sub.shape = BlockShape::kSubsystem;
+  sub.name = sub.block_name = QStringLiteral("Subsystem");
+  TestSaveRecovery(basic, sub);
+}
+
 void RunUiTestsProjectSessions(const BlockTemplate& basic) {
   BlockTemplate sub = basic;
   sub.kind = BlockKind::kSubsystem;
   sub.shape = BlockShape::kSubsystem;
   sub.name = sub.block_name = QStringLiteral("Subsystem");
   TestProjectSessions(basic, sub);
-  TestSaveRecovery(basic, sub);
+  RunUiTestsSaveRecovery(basic);
   TestPageNudging(basic, sub);
   TestParentEditHistory(basic, sub);
   TestSimulationProjectEdits(basic);

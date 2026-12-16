@@ -55,6 +55,8 @@ class MainWindow : public QMainWindow {
   void closeEvent(QCloseEvent* event) override;
   virtual QMessageBox::StandardButton AskToSave(CanvasWidget* canvas);
   virtual QString ChooseSavePath(const QString& current);
+  virtual bool AskToSaveElsewhere(const QString& path,
+                                  const std::string& error);
   virtual void ShowProjectError(const QString& message);
 
  private slots:

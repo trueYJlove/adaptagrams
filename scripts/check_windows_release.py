@@ -41,16 +41,25 @@ def install_qt(directory):
     return qt
 
 
-def check_native(executable):
-    result = subprocess.run([executable, "--windows-fidelity-only"],
+def require_native(executable, selector, markers):
+    result = subprocess.run([executable, selector],
                             env={**os.environ, "QT_QPA_PLATFORM": "windows"},
                             stdout=subprocess.PIPE, timeout=180)
     sys.stdout.buffer.write(result.stdout)
     result.check_returncode()
     lines = result.stdout.splitlines()
-    for marker in NATIVE_MARKERS:
+    for marker in markers:
         if lines.count(marker) != 1:
             raise RuntimeError(f"Missing or duplicate native marker: {marker!r}")
+
+
+def check_native(executable):
+    require_native(executable, "--windows-fidelity-only", NATIVE_MARKERS)
+
+
+def check_native_save_recovery(executable):
+    require_native(executable, "--windows-save-recovery-only",
+                   (b"WINDOWS_SAVE_RECOVERY_PASS qt=5.12.11 platform=windows",))
 
 
 def main():
@@ -92,8 +101,10 @@ def main():
         subprocess.run(["ctest", "-N"], cwd=build, stdout=listing, check=True)
     subprocess.run(["ctest", "--no-tests=error", "--timeout", "300",
                     "--output-on-failure"], cwd=build, check=True)
+    executable = build / "test_canvas_ui.exe"
+    check_native_save_recovery(executable)
     if args.config == "Release":
-        check_native(build / "test_canvas_ui.exe")
+        check_native(executable)
     print(f"WINDOWS_CHECK_PASS commit={head} config={args.config}")
 
 

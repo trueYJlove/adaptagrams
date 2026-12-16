@@ -777,12 +777,10 @@ bool MainWindow::CheckTarget(CanvasWidget* canvas, const QString& path) {
   return true;
 }
 
-namespace {
-
-bool OfferSaveAs(QWidget* parent, const QString& path,
-                 const std::string& error) {
+bool MainWindow::AskToSaveElsewhere(const QString& path,
+                                    const std::string& error) {
   QMessageBox box(QMessageBox::Warning, QStringLiteral("保存失败"), QString(),
-                  QMessageBox::Cancel, parent);
+                  QMessageBox::Cancel, this);
   box.setTextFormat(Qt::PlainText);
   box.setText(QStringLiteral("无法保存工程：%1").arg(path));
   box.setInformativeText(QStringLiteral(
@@ -795,8 +793,6 @@ bool OfferSaveAs(QWidget* parent, const QString& path,
   box.exec();
   return box.clickedButton() == another;
 }
-
-}  // namespace
 
 bool MainWindow::SaveCanvas(CanvasWidget* canvas, bool save_as) {
   if (!canvas) return false;
@@ -834,7 +830,7 @@ bool MainWindow::SaveCanvas(CanvasWidget* canvas, bool save_as) {
       return false;
     }
     // This may be a background tab being closed; keep the same canvas.
-    if (!OfferSaveAs(this, path, error)) return false;
+    if (!AskToSaveElsewhere(path, error)) return false;
     save_as = true;
   }
 }

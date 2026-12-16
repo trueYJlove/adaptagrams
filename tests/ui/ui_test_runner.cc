@@ -140,6 +140,25 @@ int main(int argc, char* argv[]) {
 #endif
     }
 
+    if (selector == QLatin1String("--windows-save-recovery-only")) {
+#ifdef Q_OS_WIN
+      ui_tests::require(
+          QApplication::platformName() == QLatin1String("windows"),
+          "native save recovery requires the Windows QPA plugin");
+      ui_tests::require(
+          QT_VERSION == QT_VERSION_CHECK(5, 12, 11) &&
+              QString::fromLatin1(qVersion()) == QStringLiteral("5.12.11"),
+          "native save recovery requires Qt 5.12.11 headers and runtime");
+      ui_tests::RunUiTestsSaveRecovery(basic);
+      std::cout << "WINDOWS_SAVE_RECOVERY_PASS qt=" << qVersion()
+                << " platform=windows" << std::endl;
+      return 0;
+#else
+      std::cerr << "Native save recovery requires a Windows build" << std::endl;
+      return 2;
+#endif
+    }
+
     if (selector == QLatin1String("--subsystem-port-move-only")) {
       ui_tests::RunSubsystemPortMoveTests(basic);
       std::cout << "UI_SUBSYSTEM_PORT_MOVE_PASS" << std::endl;
