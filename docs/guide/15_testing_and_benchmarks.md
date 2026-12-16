@@ -136,20 +136,11 @@ flowchart LR
 
 ### 15.3.4 Windows 发版：工程保真双检查
 
-**第一步：原生自动化（合成工程）。** 按 [Windows Qt 5.12.11 构建与验收](02_build_run_debug.md) 在干净检出上执行 Debug / Release 全套，再从仓库根目录、同一开发者 PowerShell 中运行以下命令。要求 Qt 的 `bin` 在 PATH 开头，桌面允许测试窗口获得焦点。命令只打开测试创建的临时工程，不接收工程路径。
+**第一步：原生自动化（内置场景与合成工程）。** 按 [Windows Qt 5.12.11 构建与验收](02_build_run_debug.md) 执行两种配置。Release 的 `test_canvas_ui.exe --windows-fidelity-only` 以 `QT_QPA_PLATFORM=windows` 运行；要求原生桌面允许窗口获得焦点，并使用独立测试会话，避免覆盖个人剪贴板。测试不接收工程路径。先用「建模工作台全特性演示」启动，仅替换路径选择，按 Ctrl+S 保存到临时目录、关闭窗口，检查磁盘上 12 条路径，再在新画布重开，核对 13 个模块、12 条线、控制器、两条命名信号及 3 个注释中的 TeX 连线。然后执行下述跨页回归。必须退出码为零，同时在**该次进程**标准输出中各出现一次完整标记：
 
-```powershell
-$exe = (Resolve-Path -ErrorAction Stop '.\out-qt512-Release\test_canvas_ui.exe').Path
-$priorPlatform = $env:QT_QPA_PLATFORM
-try {
-    $env:QT_QPA_PLATFORM = 'windows'
-    $result = & $exe --windows-fidelity-only
-    $status = $LASTEXITCODE
-    $result
-    if ($status -ne 0 -or $result -notcontains 'WINDOWS_FIDELITY_PASS qt=5.12.11 platform=windows build=Release fixture=synthetic') {
-        throw 'Windows project fidelity check failed'
-    }
-} finally { $env:QT_QPA_PLATFORM = $priorPlatform }
+```text
+BUILTIN_PROJECT_PASS preset=showcase
+WINDOWS_FIDELITY_PASS qt=5.12.11 platform=windows build=Release fixture=synthetic
 ```
 
 验证程序检查构建配置、实际平台插件、编译与运行时 Qt 版本。离屏的 `qt.ui_project_sessions` 和完整交互组也运行同一跨页场景，但不能替代原生检查。同步、异步分别拖动正交手工折线，复制粘贴后撤销，再跨页剪贴四层工程中的子树；在叶页带焦点的检查器里改参数并按 Ctrl+S。核对持久化路径、页面数、手工点列、主标签偏移与附加标签；全新画布读盘与原会话跨页撤销/重做分别检查对象身份和保存点。记录提交号、标记行、退出码；不得用旧日志替代本次结果。

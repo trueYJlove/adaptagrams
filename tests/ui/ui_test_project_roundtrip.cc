@@ -5,6 +5,7 @@
 #include <QMouseEvent>
 #include <QTabBar>
 #include <QWindow>
+#include <algorithm>
 
 #include "canvas/core/model_serializer.h"
 #include "ui_test_common.h"
@@ -21,6 +22,63 @@ void Ctrl(QWidget* target, int key) {
   QApplication::sendEvent(target, &press);
   QApplication::sendEvent(target, &release);
   QApplication::processEvents();
+}
+
+// Use the production startup preset and save shortcut. Only the path picker
+// is replaced; a fresh, empty canvas must recover the model from disk alone.
+void TestShowcaseRoundTrip() {
+  class ShowcaseWindow final : public MainWindow {
+   public:
+    ShowcaseWindow() : MainWindow(-3) {}
+    QString destination;
+
+   protected:
+    QString ChooseSavePath(const QString&) override { return destination; }
+  };
+
+  QTemporaryDir directory;
+  require(directory.isValid(), "showcase scratch directory");
+  const QString path = directory.filePath("showcase.json");
+  {
+    ShowcaseWindow window;
+    window.destination = path;
+    window.show();
+    window.activateWindow();
+    auto* canvas = window.canvas_widget();
+    WaitForRouting(*canvas);
+    Ctrl(canvas, Qt::Key_S);
+    require(canvas->project_path() == path && !canvas->is_project_dirty() &&
+                window.close(),
+            "Ctrl+S must save and close the built-in showcase cleanly");
+  }
+  canvas::core::SerializedProject saved;
+  require(canvas::core::ModelSerializer::LoadFromFile(path, &saved) &&
+              saved.pages.size() == 1 &&
+              saved.pages.front().routes.size() == 12,
+          "save all twelve routes, not just enough to re-route on open");
+  CanvasWidget reopened;
+  require(reopened.LoadProjectFile(path) && reopened.block_count() == 13 &&
+              reopened.conn_count() == 12 && !reopened.is_project_dirty() &&
+              !reopened.can_undo(),
+          "reopen the complete showcase without importing history");
+  const auto& model = reopened.canvas_model();
+  const auto* pid = model.FindBlock(5);
+  const auto* error = model.FindSignal(5);
+  const auto* bus = model.FindSignal(8);
+  require(pid && pid->name == "PID Controller" && error &&
+              error->name == "err_sig" && bus && bus->name == "Bus.cmd",
+          "the controller and named signals must survive reload");
+  const auto& notes = model.annotations();
+  require(notes.size() == 3 &&
+              std::any_of(notes.begin(), notes.end(),
+                          [](const auto& note) {
+                            return note.kind == CanvasAnnotationKind::kNote &&
+                                   note.tex_enabled &&
+                                   note.connectors.size() == 1 &&
+                                   note.connectors.front().target_block_id == 5;
+                          }),
+          "the TeX note must remain linked to the controller");
+  std::cout << "BUILTIN_PROJECT_PASS preset=showcase" << std::endl;
 }
 
 localroute::Id SingleBlockId(const CanvasWidget& canvas) {
@@ -330,6 +388,7 @@ void TestInspectorTextWhenSwitchingTabs(const BlockTemplate& basic) {
 }  // namespace
 
 void RunCrossPageProjectRoundTrip(const BlockTemplate& basic) {
+  TestShowcaseRoundTrip();
   TestInspectorTextWhenSwitchingTabs(basic);
   for (const auto mode :
        {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {

@@ -1,0 +1,47 @@
+name: Windows release checks
+
+on:
+  pull_request:
+  push:
+    branches: [master, liuwei-dev, 'release/**']
+    tags: ['**']
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows Qt 5.12.11 (${{ matrix.config }})
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Debug, Release]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build, check test inventory, run CTest and gate native Release
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          python -u scripts\check_windows_release.py ${{ matrix.config }}
+
+  # Stable check for a required status or a future release workflow. A skipped
+  # dependency must not turn into a successful, skipped release check.
+  release-ready:
+    name: Windows release gate
+    needs: windows
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require the full Windows matrix for this commit
+        env:
+          MATRIX_RESULT: ${{ needs.windows.result }}
+        run: |
+          test "$MATRIX_RESULT" = success
+          echo "Windows release gate passed for $GITHUB_SHA"

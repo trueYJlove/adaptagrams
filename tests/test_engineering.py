@@ -19,6 +19,37 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import check_canvas_tests as canvas
 import check_format as fmt
 import check_repo_redlines as gate
+import check_windows_release as windows
+
+
+class WindowsReleaseTest(unittest.TestCase):
+    def test_native_exit_and_exact_markers(self):
+        builtin, synthetic = windows.NATIVE_MARKERS
+        both = builtin + b'\r\n' + synthetic + b'\r\n'
+        with mock.patch.object(sys, 'stdout'), mock.patch.object(subprocess, 'run') as run:
+            run.return_value = subprocess.CompletedProcess([], 0, both)
+            windows.check_native('test_canvas_ui.exe')
+            self.assertEqual(run.call_args.args[0], ['test_canvas_ui.exe', '--windows-fidelity-only'])
+            self.assertEqual(run.call_args.kwargs['env']['QT_QPA_PLATFORM'], 'windows')
+            for invalid in (builtin, synthetic, both + both, b'prefix ' + both,
+                            both.replace(b'platform=windows', b'platform=offscreen'),
+                            both.replace(b'Release', b'Debug'), both.replace(b'5.12.11', b'5.15')):
+                run.return_value = subprocess.CompletedProcess([], 0, invalid)
+                with self.assertRaises(RuntimeError):
+                    windows.check_native('test_canvas_ui.exe')
+            run.return_value = subprocess.CompletedProcess([], 1, both)
+            with self.assertRaises(subprocess.CalledProcessError):
+                windows.check_native('test_canvas_ui.exe')
+
+    def test_reject_corrupt_sdk_before_extraction(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(subprocess, 'run') as run:
+            def download(command, **kwargs):
+                self.assertEqual(command[0], 'curl.exe')
+                command[command.index('--output') + 1].write_bytes(b'not a Qt archive')
+            run.side_effect = download
+            with self.assertRaisesRegex(RuntimeError, 'SHA-256'):
+                windows.install_qt(Path(root) / 'sdk')
+            self.assertEqual(run.call_count, 1)
 
 
 class BenchmarkTest(unittest.TestCase):

@@ -75,37 +75,19 @@ QT_QPA_PLATFORM=offscreen ctest --test-dir build-qt --timeout 300 --output-on-fa
 
 `check_canvas_tests.py` 面向单配置 Ninja。它检查工作台、测试与压测产物、配置同步用例和必需套件是否真实注册并启用；UI 独立分组还核对调用参数和缩放环境。它不执行测试，不能代替后面的全量 CTest。使用 CMake 3.16 时，在相应的构建目录运行 `ctest --output-on-failure`，不用 `--test-dir`（下同）。
 
-**发版或画布大改必须另留 Windows Qt 5.12.11 的结果。** 在 VS 2022 x64 开发者 PowerShell 中准备好 LLVM、Ninja、Python 3.8+；从仓库根目录使用新的构建目录，按实际安装位置调整 `$qt`。保留提交号、Qt 与编译器版本、两份 CTest 清单及各自的 `Testing/Temporary/LastTest.log`；任一步失败都不算通过。
+**Windows 发版门禁。** [Windows release checks](../../.github/workflows/windows-release.yml) 对 PR、推送到 `liuwei-dev` / `master` / `release/**`、推送标签、手动触发和可复用工作流调用生效。Windows Server 2022 托管机使用 VS 2022 x64、LLVM Clang、Ninja、Python 3.8+，从 Qt 官方仓库下载 5.12.11 的 MSVC 2017 x64 基础与 SVG 组件；两个归档按固定 SHA-256 校验后才解压。无需额外配置令牌、个人工程或自托管桌面。
+
+从干净检出的仓库根目录，在 VS 2022 x64 开发者 PowerShell 中运行同一个[入口](../../scripts/check_windows_release.py)。请使用独立测试桌面会话：Release 会操作该会话的剪贴板并需要窗口焦点。已有 Qt 时指定安装前缀；省略 `--qt` 时像 CI 一样用 curl 和 7-Zip 下载并解压。每次必须用新构建目录，不复用旧产物。
 
 ```powershell
 $qt = 'C:\Qt\Qt5.12.11\5.12.11\msvc2017_64'
-$env:Path = "$qt\bin;$env:Path"
-git rev-parse HEAD
-clang++ --version
-$version = & "$qt\bin\qmake.exe" -query QT_VERSION
-Write-Host "Qt $version ($qt)"
-if ($LASTEXITCODE -or $version -ne '5.12.11') { throw 'Wrong Qt version' }
 foreach ($cfg in 'Debug', 'Release') {
-    $dir = "out-qt512-$cfg"
-    cmake -S . -B $dir -G Ninja "-DCMAKE_BUILD_TYPE=$cfg" "-DCMAKE_PREFIX_PATH=$qt" `
-        -DCMAKE_CXX_COMPILER=clang++ -DLOCALROUTE_WERROR=ON `
-        -DLOCALROUTE_BUILD_TESTS=ON -DLOCALROUTE_BUILD_CANVAS_APP=ON
-    if ($LASTEXITCODE) { throw "Configure $cfg" }
-    $expected = "Qt5Core_DIR:PATH=$($qt.Replace('\','/'))/lib/cmake/Qt5Core"
-    if ((Get-Content "$dir/CMakeCache.txt") -notcontains $expected) { throw 'Unexpected Qt5Core_DIR' }
-    cmake --build $dir --parallel 4
-    if ($LASTEXITCODE) { throw "Build $cfg" }
-    python scripts/check_canvas_tests.py $dir
-    if ($LASTEXITCODE) { throw "Inventory $cfg" }
-    Push-Location $dir
-    try {
-        ctest -N | Tee-Object -FilePath tests.txt
-        if ($LASTEXITCODE) { throw "List $cfg" }
-        ctest --output-on-failure --timeout 300
-        if ($LASTEXITCODE) { throw "Test $cfg" }
-    } finally { Pop-Location }
+    python -u scripts/check_windows_release.py $cfg --qt $qt
+    if ($LASTEXITCODE) { throw "Windows gate failed: $cfg" }
 }
 ```
+
+脚本验证检出提交、qmake 版本、CMake 选用的 Qt 模块，再严格构建、核对注册清单、执行全量 CTest；Release 额外执行原生工程保真检查。记录提交号、Qt 与编译器版本、`out-qt512-<配置>/tests.txt`、`Testing/Temporary/LastTest.log` 和原生标记。两项作业必须全部成功，才接受同一提交的 `Windows release gate`。它只验证，不创建发布或修改分支保护。后续自动发布工作流应使用 `jobs.<检查>.uses: ./.github/workflows/windows-release.yml`，发布作业用 `needs` 依赖该检查，不能在检查失败或跳过时发布。手动发布仍需人工核对同一提交。
 
 发版时还要完成 [Windows 工程保真双检查](15_testing_and_benchmarks.md#1534-windows-发版工程保真双检查)：原生自动化与真实工程副本分别记录，离屏成功不代替任一项。
 
