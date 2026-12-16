@@ -153,7 +153,9 @@ if(LOCALROUTE_BUILD_TESTS)
         add_test(NAME qt.ui_annotation_links COMMAND test_canvas_ui --annotation-links-only)
         add_test(NAME qt.ui_project_sessions COMMAND test_canvas_ui --project-sessions-only)
         add_test(NAME qt.ui_quick_insert COMMAND test_canvas_ui --quick-insert-only)
-        set_tests_properties(qt.ui_annotation_links qt.ui_project_sessions qt.ui_quick_insert PROPERTIES
+        add_test(NAME qt.ui_subsystem_port_move COMMAND test_canvas_ui --subsystem-port-move-only)
+        set_tests_properties(qt.ui_annotation_links qt.ui_project_sessions
+                             qt.ui_quick_insert qt.ui_subsystem_port_move PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
             TIMEOUT 120
         )

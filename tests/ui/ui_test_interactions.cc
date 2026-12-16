@@ -1868,9 +1868,176 @@ void RunQuickInsertTests(const BlockTemplate& basic) {
           "rejected insertion must not consume an ID");
 }
 
+void RunSubsystemPortMoveTests(const BlockTemplate& basic) {
+  QTemporaryDir dir;
+  require(dir.isValid(), "subsystem port move scratch directory");
+  for (auto mode :
+       {CanvasWidget::RouteMode::kSync, CanvasWidget::RouteMode::kAsync}) {
+    for (auto shape : {BlockShape::kSubsystem, BlockShape::kModelReference}) {
+      CanvasWidget canvas;
+      canvas.resize(1024, 768);
+      canvas.SetFitAnimationMs(0);
+      canvas.LoadTopology(0);
+      canvas.SetRouteMode(mode);
+      canvas.show();
+
+      BlockTemplate tmpl = basic;
+      tmpl.name = tmpl.block_name = shape == BlockShape::kSubsystem
+                                        ? QStringLiteral("Subsystem")
+                                        : QStringLiteral("Model Reference");
+      tmpl.shape = shape;
+      tmpl.width = 120;
+      tmpl.height = 100;
+      const auto src = canvas.AddBlockFromTemplate(basic, {-260, -100});
+      const auto sub = canvas.AddBlockFromTemplate(tmpl, {100, 75});
+      const auto other_a = canvas.AddBlockFromTemplate(basic, {-260, 140});
+      const auto other_b = canvas.AddBlockFromTemplate(basic, {100, 235});
+      const auto wire = canvas.AddWire(src, 200, sub, 100);
+      const auto neighbor = canvas.AddWire(other_a, 200, other_b, 100);
+      canvas.FitAll();
+      canvas.SetZoom100Percent();
+      WaitForRouting(canvas);
+
+      const auto& view = canvas.router_view();
+      const auto saved_pin = canvas_geometry::PinPos(view.block(sub), 100);
+      const auto ortho = view.route(wire).points;
+      require(ortho.size() == 4 && ortho[1].x == ortho[2].x,
+              "fixture needs a vertical interior segment");
+      const QPointF mid(ortho[1].x, (ortho[1].y + ortho[2].y) * 0.5);
+      const auto moved = mid + QPointF(35, 0);
+      using Mouse = CanvasTestPeer;
+      Mouse::StepSmokeMousePress(&canvas, mid, Qt::LeftButton);
+      Mouse::StepSmokeMouseMove(&canvas, moved);
+      Mouse::StepSmokeMouseRelease(&canvas, moved, Qt::LeftButton);
+      WaitForRouting(canvas);
+      const auto manual = view.route(wire);
+      const auto other = view.route(neighbor);
+      require(manual.user_modified &&
+                  manual.status == localroute::Status::kValid &&
+                  manual.points != ortho &&
+                  other.status == localroute::Status::kValid,
+              "manual segment edit and independent control wire must be valid");
+      // Click outside so the selected wire's blue endpoint handle is not hit.
+      Mouse::StepSmokeMousePress(&canvas, {-160, 240}, Qt::LeftButton);
+      Mouse::StepSmokeMouseRelease(&canvas, {-160, 240}, Qt::LeftButton);
+      require(!canvas.selected_conn_count(),
+              "no selected wire can cover the port");
+      canvas.mutable_canvas_model().FindBlock(sub)->port_labels = {
+          {100, "CustomInput", "payload", true},
+          {200, "CustomOutput", "result", true}};
+      const auto labels = canvas.canvas_model().FindBlock(sub)->port_labels;
+      require(canvas.SaveProjectFile(dir.filePath("port-move.json")) &&
+                  !canvas.is_project_dirty(),
+              "save a clean manually routed project");
+      const auto entries = canvas.undo_count();
+      const QPointF at(saved_pin.x, saved_pin.y);
+      const QPointF above = at + QPointF(45, -50);
+      const QPointF final = above + QPointF(30, 0);
+      auto press = [&]() {
+        Mouse::StepSmokeMousePress(&canvas, at, Qt::LeftButton,
+                                   Qt::AltModifier);
+      };
+      auto move = [&](QPointF point) {
+        Mouse::StepSmokeMouseMove(&canvas, point, Qt::AltModifier);
+      };
+      auto release = [&](QPointF point) {
+        Mouse::StepSmokeMouseRelease(&canvas, point, Qt::LeftButton,
+                                     Qt::AltModifier);
+      };
+      auto pin = [&]() {
+        return canvas_geometry::PinPos(view.block(sub), 100);
+      };
+      auto same_route = [](const localroute::Route& a,
+                           const localroute::Route& b) {
+        return a.points == b.points && a.status == b.status &&
+               a.user_modified == b.user_modified;
+      };
+      auto before = [&]() {
+        return pin() == saved_pin && same_route(view.route(wire), manual) &&
+               canvas.canvas_model().FindBlock(sub)->port_labels == labels &&
+               same_route(view.route(neighbor), other) &&
+               canvas.undo_count() == entries && !canvas.is_project_dirty();
+      };
+
+      press();
+      move(above);
+      WaitForRouting(canvas);
+      require(!(pin() == saved_pin) && !canvas.is_project_dirty(),
+              "a live preview moves the pin without committing history");
+      Mouse::StepSmokeKeyPress(&canvas, Qt::Key_Escape);
+      release(above);
+      WaitForRouting(canvas);
+      require(before(), "Escape restores the port and its original hand route");
+
+      press();
+      move(above);
+      WaitForRouting(canvas);
+      release(final);  // No matching mouse-move event at the final pointer.
+      WaitForRouting(canvas);
+      const auto new_pin = pin();
+      const auto committed = view.route(wire);
+      const auto moved_labels =
+          canvas.canvas_model().FindBlock(sub)->port_labels;
+      require(
+          std::abs(new_pin.x - final.x()) <= 1.0 &&
+              std::abs(new_pin.y - final.y()) < 1e-6 &&
+              committed.points != manual.points &&
+              committed.points.back() == new_pin &&
+              committed.status == localroute::Status::kValid &&
+              moved_labels.size() == labels.size() &&
+              same_route(view.route(neighbor), other) &&
+              canvas.undo_count() == entries + 1 && canvas.is_project_dirty(),
+          "release position owns one port move with a valid connected route");
+
+      // Live values and unrelated block state are not part of the port edit.
+      canvas.mutable_canvas_model().FindSignal(wire)->value_text = "live 42";
+      canvas.mutable_canvas_model().FindBlock(sub)->main_parameter = "keep";
+      auto preserves_unowned = [&]() {
+        return canvas.canvas_model().FindSignal(wire)->value_text ==
+                   "live 42" &&
+               canvas.canvas_model().FindBlock(sub)->main_parameter == "keep";
+      };
+      for (int rep = 0; rep < 2; ++rep) {
+        require(canvas.Undo(), "one undo for the port move");
+        WaitForRouting(canvas);
+        require(before() && canvas.can_redo() && preserves_unowned(),
+                "undo restores exact hand route and labels without replaying "
+                "live state");
+
+        press();
+        release(at);
+        WaitForRouting(canvas);
+        require(before() && canvas.can_redo() && preserves_unowned(),
+                "Alt-click without movement preserves the redo branch");
+
+        press();
+        move(above);
+        WaitForRouting(canvas);
+        release(at);
+        WaitForRouting(canvas);
+        require(
+            before() && canvas.can_redo() && preserves_unowned(),
+            "returning to the press point rolls back without creating an edit");
+
+        require(canvas.Redo(), "redo the port move");
+        WaitForRouting(canvas);
+        require(
+            pin() == new_pin && same_route(view.route(wire), committed) &&
+                same_route(view.route(neighbor), other) &&
+                preserves_unowned() && canvas.undo_count() == entries + 1 &&
+                canvas.canvas_model().FindBlock(sub)->port_labels ==
+                    moved_labels &&
+                canvas.is_project_dirty(),
+            "redo restores the committed route, not old or unrelated fields");
+      }
+    }
+  }
+}
+
 void RunUiTestsInteractions(const UiTestContext& ctx) {
   TestVertexDragSession(ctx.basic);
   RunReattachEndpointTests(ctx.basic);
+  RunSubsystemPortMoveTests(ctx.basic);
   CheckMarqueeOrder(ctx.basic);
   CheckJointHighlights();
   MainWindow& win = ctx.win;
@@ -2792,13 +2959,14 @@ void RunUiTestsInteractions(const UiTestContext& ctx) {
     require(canvas->hints_panel_collapsed() == collapsed_before,
             "second '?' must restore Hints Panel collapsed state");
 
-    CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_Period, Qt::ControlModifier);
+    CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_Period,
+                                      Qt::ControlModifier);
     QApplication::processEvents();
-    require(canvas->has_inline_editor(),
+    auto* popup = canvas->quick_insert_popup();
+    require(popup && popup->isVisible(),
             "single Ctrl+. must open Quick Insert");
-    QWidget* focus_w = QApplication::focusWidget();
     QKeyEvent esc_ev(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
-    QApplication::sendEvent(focus_w ? focus_w : canvas, &esc_ev);
+    QApplication::sendEvent(popup->search_edit(), &esc_ev);
     QApplication::processEvents();
     require(!canvas->has_inline_editor(),
             "Escape must close Quick Insert opened by Ctrl+.");

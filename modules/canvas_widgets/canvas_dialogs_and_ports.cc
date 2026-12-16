@@ -91,10 +91,29 @@ void CanvasWidget::AddSubsystemEdgePort(localroute::Id block_id, PinSide side,
   RefreshAfterIncrementalEdit();
 }
 
+namespace {
+
+bool SamePin(const localroute::Pin& a, const localroute::Pin& b) {
+  return a.id == b.id && a.x == b.x && a.y == b.y && a.dirs == b.dirs;
+}
+
+}  // namespace
+
+void CanvasWidget::BeginSubsystemPortMove(localroute::Id block_id,
+                                          localroute::Id pin_id,
+                                          const QPointF& screen_pos) {
+  subsystem_port_move_ = {block_id, pin_id, screen_pos, {}, {}, false};
+  drag_kind_ = DragKind::kMoveSubsystemPort;
+  setCursor(Qt::CrossCursor);
+}
+
 void CanvasWidget::UpdateSubsystemPortMove(const QPointF& screen_pos) {
+  auto& session = subsystem_port_move_;
+  if (!session.previewed && screen_pos == session.press_screen) return;
   const auto& view = ActiveView();
-  if (!view.all_blocks().count(move_port_block_id_)) return;
-  const localroute::Block& blk = view.block(move_port_block_id_);
+  const auto block = view.all_blocks().find(session.block);
+  if (block == view.all_blocks().end()) return;
+  const localroute::Block& blk = block->second;
   const QPointF w = ScreenToWorld(screen_pos);
   const double dl = std::abs(w.x() - blk.rect.l);
   const double dr = std::abs(w.x() - blk.rect.r);
@@ -103,14 +122,23 @@ void CanvasWidget::UpdateSubsystemPortMove(const QPointF& screen_pos) {
   const double m = std::min({dl, dr, dt, db});
   std::vector<localroute::Pin> pins = blk.pins;
   for (localroute::Pin& p : pins) {
-    if (p.id != move_port_pin_id_) continue;
+    if (p.id != session.pin) continue;
+    const auto previous = p;
     const double fx = std::clamp(
         (w.x() - blk.rect.l) / std::max(1.0, blk.rect.r - blk.rect.l), 0.1,
         0.9);
     const double fy = std::clamp(
         (w.y() - blk.rect.t) / std::max(1.0, blk.rect.b - blk.rect.t), 0.1,
         0.9);
-    if (m == dl) {
+    if (screen_pos == session.press_screen) {
+      // Releasing where the gesture began is not an edit, even when the
+      // pointer was a few pixels outside the port center in its hit zone.
+      const auto original = std::find_if(
+          session.before_pins.begin(), session.before_pins.end(),
+          [&](const localroute::Pin& pin) { return pin.id == session.pin; });
+      if (original == session.before_pins.end()) return;
+      p = *original;
+    } else if (m == dl) {
       p.x = 0.0;
       p.y = fy;
       p.dirs = localroute::kLeft;
@@ -127,24 +155,84 @@ void CanvasWidget::UpdateSubsystemPortMove(const QPointF& screen_pos) {
       p.y = 1.0;
       p.dirs = localroute::kDown;
     }
-    break;
+    if (SamePin(p, previous)) return;
+    if (!session.previewed) {
+      // Capture the current routes immediately before their first mutation.
+      // A click with no movement need not copy any geometry.
+      session.before_pins = blk.pins;
+      for (const auto id : view.adjacent_conns(session.block)) {
+        const auto it = view.all_routes().find(id);
+        if (it != view.all_routes().end()) {
+          session.before_routes.emplace_back(id, it->second);
+        }
+      }
+      session.previewed = true;
+    }
+    PreviewSubsystemPortPins(session.block, blk.rect, pins);
+    update();
+    return;
   }
+}
+
+void CanvasWidget::PreviewSubsystemPortPins(
+    localroute::Id block_id, localroute::Rect rect,
+    const std::vector<localroute::Pin>& pins) {
   if (mode_ == RouteMode::kSync && sync_router_) {
-    (void)sync_router_->UpdateBlockPins(move_port_block_id_, blk.rect, pins);
-    UpdateRouteCacheForIds(
-        sync_router_->RerouteAffected({move_port_block_id_}));
+    (void)sync_router_->UpdateBlockPins(block_id, rect, pins);
+    UpdateRouteCacheForIds(sync_router_->RerouteAffected({block_id}));
   } else if (mode_ == RouteMode::kAsync && async_router_) {
     UpdateRouteCacheForIds(
-        async_router_->UpdateBlockPins(move_port_block_id_, blk.rect, pins));
+        async_router_->UpdateBlockPins(block_id, rect, pins));
+    EnsureAsyncTimerRunning();
   }
-  update();
+}
+
+void CanvasWidget::RestoreSubsystemPortMove(
+    const SubsystemPortMoveSession& session) {
+  const auto& blocks = ActiveView().all_blocks();
+  const auto it = blocks.find(session.block);
+  if (it == blocks.end()) return;
+  if (!std::equal(it->second.pins.begin(), it->second.pins.end(),
+                  session.before_pins.begin(), session.before_pins.end(),
+                  SamePin)) {
+    const auto rect = it->second.rect;
+    if (mode_ == RouteMode::kSync && sync_router_) {
+      (void)sync_router_->UpdateBlockPins(session.block, rect,
+                                          session.before_pins);
+    } else if (mode_ == RouteMode::kAsync && async_router_) {
+      (void)async_router_->UpdateBlockPins(session.block, rect,
+                                           session.before_pins);
+    }
+  }
+  // Changing back to the original pins does not recover a hand-routed line.
+  // Installing these routes also invalidates stale async work on those IDs.
+  RestoreRoutesBatch(session.before_routes);
+  RefreshAfterIncrementalEdit();
+}
+
+void CanvasWidget::CancelSubsystemPortMove() {
+  auto session = std::exchange(subsystem_port_move_, {});
+  drag_button_ = Qt::NoButton;
+  if (session.previewed) RestoreSubsystemPortMove(session);
 }
 
 void CanvasWidget::FinishSubsystemPortMove() {
   drag_kind_ = DragKind::kNone;
+  drag_button_ = Qt::NoButton;
+  setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+  auto session = std::exchange(subsystem_port_move_, {});
+  if (!session.previewed) return;
   const auto& view = ActiveView();
-  if (view.all_blocks().count(move_port_block_id_)) {
-    std::vector<localroute::Pin> sorted = view.block(move_port_block_id_).pins;
+  const auto block = view.all_blocks().find(session.block);
+  if (block != view.all_blocks().end()) {
+    const auto& current_pins = block->second.pins;
+    if (std::equal(current_pins.begin(), current_pins.end(),
+                   session.before_pins.begin(), session.before_pins.end(),
+                   SamePin)) {
+      RestoreSubsystemPortMove(session);
+      return;
+    }
+    std::vector<localroute::Pin> sorted = current_pins;
     auto side_rank = [](const localroute::Pin& p) {
       if (p.dirs & localroute::kLeft) return 0;
       if (p.dirs & localroute::kRight) return 1;
@@ -159,25 +247,30 @@ void CanvasWidget::FinishSubsystemPortMove() {
                        if (ra <= 1) return a.y < b.y;
                        return a.x < b.x;
                      });
-    const localroute::Rect br = view.block(move_port_block_id_).rect;
-    if (mode_ == RouteMode::kSync && sync_router_) {
-      (void)sync_router_->UpdateBlockPins(move_port_block_id_, br, sorted);
-      UpdateRouteCacheForIds(
-          sync_router_->RerouteAffected({move_port_block_id_}));
-    } else if (mode_ == RouteMode::kAsync && async_router_) {
-      UpdateRouteCacheForIds(
-          async_router_->UpdateBlockPins(move_port_block_id_, br, sorted));
-    }
-
+    const localroute::Rect br = block->second.rect;
     EditPayload cmd;
     cmd.kind = EditPayload::Kind::kUpdatePins;
-    cmd.pin_block_id = move_port_block_id_;
+    cmd.pin_block_id = session.block;
     cmd.old_rect = br;
     cmd.new_rect = br;
-    cmd.old_pins = move_port_old_pins_;
+    cmd.old_pins = std::move(session.before_pins);
     cmd.new_pins = sorted;
-    if (CanvasBlockState* bv = canvas_model_.FindBlock(move_port_block_id_)) {
-      cmd.old_block_visual = *bv;
+    cmd.before_routes = std::move(session.before_routes);
+    for (const auto& original : cmd.before_routes) {
+      const auto now = view.all_routes().find(original.first);
+      if (now != view.all_routes().end() &&
+          now->second.status != localroute::Status::kPending) {
+        cmd.after_routes.emplace_back(now->first, now->second);
+      }
+    }
+    if (!std::equal(sorted.begin(), sorted.end(), current_pins.begin(),
+                    SamePin)) {
+      // Order changes for the label list, not the geometry of any pin.
+      PreviewSubsystemPortPins(session.block, br, sorted);
+      RestoreRoutesBatch(cmd.after_routes);
+    }
+    if (CanvasBlockState* bv = canvas_model_.FindBlock(session.block)) {
+      cmd.old_block_visual.port_labels = bv->port_labels;
       std::unordered_map<localroute::Id, PortElementLabel> by_pin;
       for (const PortElementLabel& pl : bv->port_labels) {
         by_pin.emplace(pl.pin_id, pl);
@@ -196,12 +289,11 @@ void CanvasWidget::FinishSubsystemPortMove() {
           bv->port_labels.push_back({p.id, def, def, true});
         }
       }
-      cmd.new_block_visual = *bv;
+      cmd.new_block_visual.port_labels = bv->port_labels;
       cmd.has_block_visual = true;
     }
     PushEditPayload(std::move(cmd), QStringLiteral("Move Subsystem Port"));
   }
-  move_port_old_pins_.clear();
   RefreshAfterIncrementalEdit();
 }
 

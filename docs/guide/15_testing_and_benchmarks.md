@@ -29,7 +29,7 @@ flowchart TB
     L1 --> L0
 ```
 
-> 注：在根目录 `CMakeLists.txt` 中，`ctest` 完整配置包括 `local.*` + `canvas.config.*` + `canvas.core` + `canvas.visual_golden` + `qt.ui_interactions` + `qt.ui_interactions_hidpi` + `qt.ui_annotation_links` + `qt.ui_quick_insert` + `qt.ui_project_sessions` + `qt.ui_group_*` + `qt.ui_marquee_1x` + `qt.ui_marquee_2x` + `qt.ui_icons_1x` + `qt.ui_icons_2x` + `repo.redlines` + `repo.engineering` + `repo.core_registration`，另有单配置 Ninja 的 `repo.compiled_layers`。以 `ctest --test-dir <build> -N` 为准。所有依赖 Qt 图形平台的 L2/L3 测试均在 `CMakeLists.txt` 中自动注入了环境变量 `QT_QPA_PLATFORM=offscreen`，无需真实显示器即可在 CI 或无头终端下稳定运行。
+> 注：在根目录 `CMakeLists.txt` 中，`ctest` 完整配置包括 `local.*` + `canvas.config.*` + `canvas.core` + `canvas.visual_golden` + `qt.ui_interactions` + `qt.ui_interactions_hidpi` + `qt.ui_annotation_links` + `qt.ui_quick_insert` + `qt.ui_subsystem_port_move` + `qt.ui_project_sessions` + `qt.ui_group_*` + `qt.ui_marquee_1x` + `qt.ui_marquee_2x` + `qt.ui_icons_1x` + `qt.ui_icons_2x` + `repo.redlines` + `repo.engineering` + `repo.core_registration`，另有单配置 Ninja 的 `repo.compiled_layers`。以 `ctest --test-dir <build> -N` 为准。所有依赖 Qt 图形平台的 L2/L3 测试均在 `CMakeLists.txt` 中自动注入了环境变量 `QT_QPA_PLATFORM=offscreen`，无需真实显示器即可在 CI 或无头终端下稳定运行。
 
 ---
 
@@ -126,6 +126,7 @@ flowchart LR
 - `qt.ui_interactions` 和 `qt.ui_interactions_hidpi` 跑完整交互流程，后者通过 `--hidpi=on` 开启高分屏支持。仅开启支持不保证离屏窗口实际使用 2× 缩放。
 - `qt.ui_annotation_links` 用 `--annotation-links-only` 单跑，也在普通和 HiDPI 全量流程中用新画布运行。独立组和全量组都要通过；新增需纳入离屏门禁的用例时，同步更新 `scripts/check_canvas_tests.py`。
 - `qt.ui_quick_insert` 可用 `test_canvas_ui --quick-insert-only` 单跑。独立画布通过快捷键或双击打开浮窗，从搜索框回车确认；覆盖缩放、指针移出、取消、插入即改、悬空线接入与坐标边界。该用例也随 `--group=interactions` 和完整入口运行，不移动系统光标。
+- `qt.ui_subsystem_port_move` 可用 `test_canvas_ui --subsystem-port-move-only` 单跑。交互组也通过 Alt + 左键移动真实的端口，分别验证同步、异步路由下子系统与模型引用的 Esc 回滚、原地松手、准确落点和手工线撤销/重做。
 - `qt.ui_project_sessions` 单跑工程会话。交互、排版与电力、批次 1–2、批次 3 各自创建并销毁工作台窗口；用 `ctest --test-dir <build> -R "^qt[.]ui_group_" --output-on-failure` 在独立进程中逐组运行。单查一组可在构建目录设置 `QT_QPA_PLATFORM=offscreen` 后运行 `test_canvas_ui --group=layout_power`。
 - 排查顺序耦合时，在同样的离屏环境运行 `test_canvas_ui --reverse-groups`。注释连线和工程会话仍先运行，随后四个工作台分组倒序执行；普通和 HiDPI 全量入口保持正序。
 - `qt.ui_icons_1x` 和 `qt.ui_icons_2x` 在独立进程设置 `QT_SCALE_FACTOR`，用 `test_canvas_ui --hidpi=on --icons-only` 从真实窗口请求 `QIcon`，检查逻辑尺寸、物理像素、DPR 和非透明内容。

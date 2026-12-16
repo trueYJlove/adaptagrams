@@ -191,7 +191,7 @@
    * 当前会话中，新子页继承父页的通道分轨设置；返回父页、通过历史切换页面或在新标签中打开子系统时，菜单与检查器总览显示目标页面路由器的实际开关。恢复勾选状态不触发用户切换操作；
    * 编辑父页子系统的名称、参数、显示样式、端口标签或朝向后，再进入子页修改内容并返回。此时在父页撤销或重做这些编辑，应保留返回时更新的子页预览（块与连线）和子页自身的撤销历史；
    * 面包屑路径条 + `Ctrl+[/]` 导航历史（`nav_history_` 上限 64 条） + `Esc` 返回父级并高亮刚才退出的子系统；
-   * 未封装且未受保护的 `Subsystem` / `ModelReference` 支持按住 **`Alt + 拖拽端口`** 沿四边移动端口并自动重排编号、按住 **`Alt + 单击子系统边缘`** 动态新增端口（防止劫持正常连线与拖拽）；支持 `PortLabelMode` 四模式（`FromPortIcon` / `FromPortBlockName` / `SignalName` / `none`）及 `F2` / `Ctrl+1` / `Ctrl+2` + `Up`/`Down` 连续快编相邻端口标签。
+   * 未封装且未受保护的 `Subsystem` / `ModelReference` 支持按住 **`Alt + 拖拽端口`** 沿四边移动端口并重排显示顺序（保留原端口 ID）。有效移动只产生一次撤销；Esc 或回到按下位置时恢复原端口和连线几何（含手工走线），单击端口不改动文档。支持按住 **`Alt + 单击子系统边缘`** 动态新增端口（防止劫持正常连线与拖拽）；支持 `PortLabelMode` 四模式（`FromPortIcon` / `FromPortBlockName` / `SignalName` / `none`）及 `F2` / `Ctrl+1` / `Ctrl+2` + `Up`/`Down` 连续快编相邻端口标签。
 2. **Content Preview 完整 7 条抑制规则**：
    `ShouldRenderContentPreview(...)`（[canvas_model.cc](../../modules/canvas_core/src/canvas_model.cc)）同时校验以下 7 条（任一命中即不渲染预览）：
    1. 全局关闭现代主题或本块关闭预览（`!modern_theme_enabled || !block.content_preview_enabled`）；

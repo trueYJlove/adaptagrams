@@ -49,11 +49,7 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
         !bv->has_mask && !bv->protected_or_unloaded_model &&
         (bv->shape == BlockShape::kSubsystem ||
          bv->shape == BlockShape::kModelReference)) {
-      move_port_block_id_ = pin_hit.block_id;
-      move_port_pin_id_ = pin_hit.pin_id;
-      move_port_old_pins_ = ActiveView().block(pin_hit.block_id).pins;
-      drag_kind_ = DragKind::kMoveSubsystemPort;
-      setCursor(Qt::CrossCursor);
+      BeginSubsystemPortMove(pin_hit.block_id, pin_hit.pin_id, event->pos());
       return;
     }
     drag_kind_ = DragKind::kWiring;

@@ -761,8 +761,22 @@ class CanvasWidget : public QWidget {
   void ConvertWireToGotoFrom(localroute::Id conn_id);
   void AddSubsystemEdgePort(localroute::Id block_id,
                             canvas_geometry::PinSide side, double fraction);
+  struct SubsystemPortMoveSession {
+    localroute::Id block = 0;
+    localroute::Id pin = 0;
+    QPointF press_screen;
+    std::vector<localroute::Pin> before_pins;
+    std::vector<std::pair<localroute::Id, localroute::Route>> before_routes;
+    bool previewed = false;
+  };
+  void RestoreSubsystemPortMove(const SubsystemPortMoveSession& session);
+  void PreviewSubsystemPortPins(localroute::Id block_id, localroute::Rect rect,
+                                const std::vector<localroute::Pin>& pins);
+  void BeginSubsystemPortMove(localroute::Id block_id, localroute::Id pin_id,
+                              const QPointF& screen_pos);
   void UpdateSubsystemPortMove(const QPointF& screen_pos);
   void FinishSubsystemPortMove();
+  void CancelSubsystemPortMove();
   void UpdateEdgeScrollTimer(const QPointF& screen_pos,
                              Qt::KeyboardModifiers modifiers,
                              Qt::MouseButtons buttons);
@@ -1139,9 +1153,7 @@ class CanvasWidget : public QWidget {
   BranchTargetHit hover_branch_target_;
   BusbarAttachTarget hover_busbar_target_;
   localroute::Id dynamic_plus_block_id_ = 0;
-  localroute::Id move_port_block_id_ = 0;
-  localroute::Id move_port_pin_id_ = 0;
-  std::vector<localroute::Pin> move_port_old_pins_;
+  SubsystemPortMoveSession subsystem_port_move_;
   bool has_drop_ghost_ = false;
   BlockTemplate drop_ghost_tmpl_;
   QPointF drop_ghost_world_;

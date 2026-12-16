@@ -342,7 +342,7 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
   }
   if (drag_kind_ == DragKind::kMoveSubsystemPort &&
       event->button() == Qt::LeftButton) {
-    drag_button_ = Qt::NoButton;
+    UpdateSubsystemPortMove(event->pos());
     FinishSubsystemPortMove();
     return;
   }

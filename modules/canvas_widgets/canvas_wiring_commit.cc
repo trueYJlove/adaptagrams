@@ -440,28 +440,9 @@ void CanvasWidget::CancelActiveDrag() {
     case DragKind::kMoveLabel:
       FinishLabelDrag(/*commit=*/false);
       return;
-    case DragKind::kMoveSubsystemPort: {
-      const auto& blocks = ActiveView().all_blocks();
-      const auto bit = blocks.find(move_port_block_id_);
-      if (bit != blocks.end()) {
-        if (mode_ == RouteMode::kSync && sync_router_) {
-          (void)sync_router_->UpdateBlockPins(
-              move_port_block_id_, bit->second.rect, move_port_old_pins_);
-          const auto ch = sync_router_->RerouteAffected({move_port_block_id_});
-          UpdateRouteCacheForIds(ch);
-        } else if (mode_ == RouteMode::kAsync && async_router_) {
-          (void)async_router_->UpdateBlockPins(
-              move_port_block_id_, bit->second.rect, move_port_old_pins_);
-          async_router_->Settle();
-          std::vector<localroute::Id> changed;
-          SafePollAsync(512, &changed);
-          UpdateRouteCacheForIds(changed);
-          EnsureAsyncTimerRunning();
-        }
-      }
-      RefreshAfterIncrementalEdit();
+    case DragKind::kMoveSubsystemPort:
+      CancelSubsystemPortMove();
       return;
-    }
     case DragKind::kMoveSegment:
       RestoreRoutesBatch(seg_drag_before_routes_);
       seg_drag_before_routes_.clear();

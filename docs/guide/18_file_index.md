@@ -232,7 +232,7 @@
 | `tests/ui/ui_test_runner.cc` | [第 15 章](15_testing_and_benchmarks.md) | `test_canvas_ui` 主入口：支持 `--hidpi`、`--capture-ui`、`--group` 单组与 `--reverse-groups` 倒序运行，另有图标等专项入口 |
 | `tests/ui/ui_test_annotation_links.cc` | [第 15 章](15_testing_and_benchmarks.md) | 独立画布上的注释连线、取消与撤销回归（`--annotation-links-only`） |
 | `tests/ui/ui_test_project_roundtrip.cc` | [第 15 章](15_testing_and_benchmarks.md) | 跨父页迁移嵌套子系统、保存重开、分页面回放及标签切换的焦点保真 |
-| `tests/ui/ui_test_interactions.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 基础交互、快捷插入（`--quick-insert-only`）、信号回放与标签作用域、导航手势、分支自愈、Stage 0–4 与 Phase A 工作台回归套件 |
+| `tests/ui/ui_test_interactions.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 基础交互、快捷插入与子系统端口拖动专项、信号回放与标签作用域、导航手势、分支自愈、Stage 0–4 与 Phase A 工作台回归套件 |
 | `tests/ui/ui_test_layout_and_power.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 Auto Arrange V3、Phase E1/E2 混合闭环与 Phase S0/S1/S2 电力系统单线图回归套件 |
 | `tests/ui/ui_test_batches12.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 子系统信号保留、预设 `-9/-10/-11` 与 UI Batch 1/2 回归套件 |
 | `tests/ui/ui_test_batch3.cc` | [第 15 章](15_testing_and_benchmarks.md) | L3 UI Batch 3/4 连续缩放着色、裁剪与高密度交互回归套件 |
