@@ -12,6 +12,7 @@ add_library(canvas_core STATIC
     include/canvas/core/spatial_scene_index.h
     include/canvas/core/symbol_evaluator.h
     include/canvas/core/theme_config.h
+    src/atomic_file.h
     src/block_registry.cc
     src/canvas_model.cc
     src/config_service.cc

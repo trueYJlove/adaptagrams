@@ -35,6 +35,13 @@
 #include "canvas/core/theme_config.h"
 #include "localroute/local_orthogonal_router.h"
 
+#ifdef Q_OS_LINUX
+#include <sys/resource.h>
+
+#include <QProcess>
+#include <csignal>
+#endif
+
 namespace {
 
 void Require(bool cond, const char* msg) {
@@ -42,6 +49,66 @@ void Require(bool cond, const char* msg) {
     throw std::runtime_error(msg);
   }
 }
+
+#ifdef Q_OS_LINUX
+// Run only in a disposable child. The limit simulates a partial file write,
+// without changing the parent, filling a volume or writing any user files.
+void CheckShortWrite() {
+  using canvas::core::ConfigService;
+  using canvas::core::ModelSerializer;
+  using canvas::core::ProjectSaveFailure;
+  using canvas::core::SerializedProject;
+  QTemporaryDir scratch;
+  Require(scratch.isValid(), "create short-write fixture");
+  const auto path = scratch.filePath("project.json");
+  const auto theme = scratch.filePath("theme.json");
+  const auto interaction = scratch.filePath("interaction.json");
+  ConfigService config;
+  SerializedProject project;
+  project.pages.emplace_back();
+  project.app_version.assign(2000, 'A');
+  Require(ModelSerializer::SaveToFile(path, project) &&
+              config.SaveThemeFile(theme) &&
+              config.SaveInteractionFile(interaction),
+          "create known good files before limiting writes");
+  const auto read = [](const QString& name) {
+    QFile f(name);
+    Require(f.open(QIODevice::ReadOnly), "open short-write fixture");
+    return f.readAll();
+  };
+  const auto original = read(path);
+  const auto colors = read(theme);
+  const auto settings = read(interaction);
+  project.app_version.assign(2500, 'B');
+
+  struct rlimit previous {};
+  Require(getrlimit(RLIMIT_FSIZE, &previous) == 0 &&
+              std::signal(SIGXFSZ, SIG_IGN) != SIG_ERR,
+          "prepare short-write injection");
+  auto limited = previous;
+  limited.rlim_cur = 256;
+  Require(setrlimit(RLIMIT_FSIZE, &limited) == 0, "limit child writes");
+  auto failure = ProjectSaveFailure::kNone;
+  std::string error;
+  const bool saved =
+      ModelSerializer::SaveToFile(path, project, &error, &failure);
+  const bool saved_theme = config.SaveThemeFile(theme);
+  const bool saved_interaction = config.SaveInteractionFile(interaction);
+  Require(setrlimit(RLIMIT_FSIZE, &previous) == 0, "restore child write limit");
+  Require(read(path) == original && !saved && !error.empty() &&
+              failure == ProjectSaveFailure::kDestination,
+          "a short write must not replace the original or report success");
+  Require(!saved_theme && !saved_interaction && read(theme) == colors &&
+              read(interaction) == settings,
+          "a short write must preserve both configuration files");
+  const auto alternate = scratch.filePath("recovered.json");
+  SerializedProject recovered;
+  Require(ModelSerializer::SaveToFile(alternate, project) &&
+              ModelSerializer::LoadFromFile(alternate, &recovered) &&
+              recovered.app_version == project.app_version,
+          "save and reopen elsewhere after a short write");
+}
+#endif
 
 bool WaitForSignal(QTimer& timeout, QEventLoop& loop, int max_ms) {
   timeout.setSingleShot(true);
@@ -270,6 +337,17 @@ void CheckProjectSchema(const QString& path) {
 int main(int argc, char* argv[]) {
   QCoreApplication app(argc, argv);
   try {
+#ifdef Q_OS_LINUX
+    const QString probe = QStringLiteral("--short-write-child");
+    if (app.arguments().contains(probe)) {
+      CheckShortWrite();
+      return 0;
+    }
+    Require(
+        QProcess::execute(app.applicationFilePath(), QStringList{probe}) == 0,
+        "isolated short-write regression failed");
+#endif
+
     // 1) ClampBlockDimensions hard 5x5 floor.
     {
       double w = 1.0;
@@ -840,8 +918,18 @@ int main(int argc, char* argv[]) {
       const QString json_path =
           tmp_dir.filePath(QStringLiteral("stage3_project.json"));
       std::string err;
-      Require(canvas::core::ModelSerializer::SaveToFile(json_path, proj, &err),
+      using canvas::core::ProjectSaveFailure;
+      auto failure = ProjectSaveFailure::kDestination;
+      Require(canvas::core::ModelSerializer::SaveToFile(json_path, proj, &err,
+                                                        &failure) &&
+                  failure == ProjectSaveFailure::kNone,
               "ModelSerializer::SaveToFile failed");
+      auto invalid = proj;
+      invalid.pages.front().blocks.front().id = 0;
+      Require(!canvas::core::ModelSerializer::SaveToFile(json_path, invalid,
+                                                         &err, &failure) &&
+                  failure == ProjectSaveFailure::kInvalidProject,
+              "a new path cannot fix an invalid model");
 
       canvas::core::SerializedProject loaded;
       Require(

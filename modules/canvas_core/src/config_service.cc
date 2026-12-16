@@ -10,9 +10,10 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSaveFile>
 #include <algorithm>
 #include <cmath>
+
+#include "atomic_file.h"
 
 namespace canvas::core {
 
@@ -679,16 +680,8 @@ bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
 bool WriteJsonAtomic(const QString& file_path, const QJsonObject& obj) {
   const QFileInfo info(file_path);
   QDir().mkpath(info.absolutePath());
-  QSaveFile out(file_path);
-  if (!out.open(QIODevice::WriteOnly)) {
-    return false;
-  }
-  const QByteArray payload = QJsonDocument(obj).toJson(QJsonDocument::Indented);
-  if (out.write(payload) != payload.size()) {
-    out.cancelWriting();
-    return false;
-  }
-  return out.commit();
+  return internal::WriteAtomicFile(
+      file_path, QJsonDocument(obj).toJson(QJsonDocument::Indented));
 }
 
 }  // namespace

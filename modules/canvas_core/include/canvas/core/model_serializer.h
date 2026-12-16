@@ -49,6 +49,9 @@ class SchemaMigrator {
   static bool MigrateToLatest(QJsonObject* root, std::string* error = nullptr);
 };
 
+// A different path can help with destination errors, not invalid models.
+enum class ProjectSaveFailure { kNone, kInvalidProject, kDestination };
+
 // Round-trips multi-page SerializedProject state (blocks, routes, CanvasModel,
 // and camera viewports) between memory, JSON bytes, and disk files.
 class ModelSerializer {
@@ -63,7 +66,8 @@ class ModelSerializer {
                                    std::string* error = nullptr);
 
   static bool SaveToFile(const QString& path, const SerializedProject& project,
-                         std::string* error = nullptr);
+                         std::string* error = nullptr,
+                         ProjectSaveFailure* failure = nullptr);
   static bool LoadFromFile(const QString& path, SerializedProject* out,
                            std::string* error = nullptr);
 };

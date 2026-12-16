@@ -38,14 +38,14 @@ graph TD
 假设用户在画布上选中了一个直流电气元件（`PhysicalDomain::kElectrical`），执行了三步操作：
 1. **顺时针旋转 90°**：上层调用 `TransformBlockPins(pins, true, false, PortRotationMode::kPhysical)`。因为是物理域守恒端口，不能像控制流块那样按引脚 ID 重新排序（否则正负极会互换！），函数只做刚性坐标变换 $(x, y) \mapsto (1 - y, x)$ 并同步旋转 `dirs` 掩码，保持物理端子的相对拓扑顺序不变。
 2. **行内编辑时按下 `F` 或 `Esc`**：键盘事件先经 `ShortcutRegistry::Resolve(key, mods, /*inline_editing_active=*/true)` 过滤。单字母热键 `F`（Fit）因 `block_during_inline_edit = true` 被自动屏蔽，避免打断参数输入；唯独 `Esc` 显式放行，用于退出编辑态。
-3. **保存工程文件**：`ModelSerializer::SaveToFile()` 将 `SerializedProject` 序列化为带 `schema_version = 2` 的 JSON，使用 `QSaveFile` 原子替换，最多尝试 5 次。打开旧工程只在内存中升级；保存后仅支持 v1 的程序无法再打开。需要保留旧版副本时请先备份，再另存为新文件。
+3. **保存工程文件**：`ModelSerializer::SaveToFile()` 将 `SerializedProject` 序列化为带 `schema_version = 2` 的 JSON，使用 `QSaveFile` 原子替换，最多尝试 5 次。排查失败时看 `ProjectSaveFailure`：`kInvalidProject` 先查编号、层级和文件大小；`kDestination` 再根据详情区分打开、短写、刷新、长度不符或提交错误，不用匹配系统错误文案。打开旧工程只在内存中升级；保存后仅支持 v1 的程序无法再打开。需要保留旧版副本时请先备份，再另存为新文件。
    - 新增持久化列表时，先用 `CheckArrays` 区分可缺省与显式类型错误，再读条目；新增 ID 消费点在改模型前用 `PageIdCounters::CanAllocate` 预检整批。用 `canvas.core` 验证旧文件及错类型，用 `qt.ui_annotation_links` 验证最后一个编号、耗尽、拒绝保存与拒绝加载后的页栈。
 
 ---
 
-## 三、全量文件漫游（17 个文件逐一拆解）
+## 三、全量文件漫游（18 个文件逐一拆解）
 
-为了避免清单式堆砌，我们按 **5 大职责子域** 将 `modules/canvas_core/` 的全部 17 个文件串联起来。
+为了避免清单式堆砌，我们按 **5 大职责子域** 将 `modules/canvas_core/` 的全部 18 个文件串联起来。
 
 ### 子域 A：领域模型与统一元件目录（4 文件）
 
@@ -99,11 +99,12 @@ graph TD
 **为什么 `ConfigService` 要同时监听目录和文件，还要加 100 ms 防抖？**
 在 Windows 上，VS Code、Notepad++ 等编辑器保存文件通常采用“写临时文件 → 删除/重命名替换”的原子保存策略。如果只用 `QFileSystemWatcher` 监听单个文件路径，文件被替换的瞬间句柄失效，后续修改就会彻底丢监听！监听父目录后，每次目录变动触发 `OnDebounceTimeout()`，先调用 `RefreshWatchedPaths()` 重新挂载文件路径，再通过修改时间/内容比对（`ReloadThemeIfModified()` / `ReloadInteractionIfModified()`）安全重载，既防抖又防丢监听。
 
-### 子域 E：版本化工程序列化与表达式求值（4 文件）
+### 子域 E：版本化工程序列化与表达式求值（5 文件）
 
 | 文件路径 | 核心职责与关键符号 |
 | :--- | :--- |
 | `modules/canvas_core/include/canvas/core/model_serializer.h` | 定义单页快照 `SerializedPage`、工程根结构 `SerializedProject`、版本迁移器 `SchemaMigrator::MigrateToLatest()` 与序列化入口 `ModelSerializer`（`ToJson()`/`FromJson()`、`SerializeToBytes()`/`DeserializeFromBytes()`、`SaveToFile()`/`LoadFromFile()`）。 |
+| `modules/canvas_core/src/atomic_file.h` | 工程与两类配置共用的单次原子替换。仅检查缓冲写返回值可能漏掉最后刷新缓冲区时发生的短写，因此在提交前核实临时文件长度。由调用方决定是否重试。 |
 | `modules/canvas_core/src/model_serializer.cc` | 实现完整多层级页面、块、端口、信号维度、手调折点、Area、富文本注释与 Viewmark 的 JSON 编解码；内置防御性读取工具 `ReadFiniteDouble()`、`ReadBoundedUnsigned()`、`ReadBoundedEnum()` 抵御畸形 JSON；加载时强制对所有块调用 `ClampBlockDimensions()` 守住 `5 × 5 px` 红线，并对缺页目标的 Viewmark 标灰；存盘使用 `QSaveFile` 原子提交并带重试机制。 |
 | `modules/canvas_core/include/canvas/core/symbol_evaluator.h` | 定义求值结果 `EvalResult`、抽象接口 `ISymbolEvaluator::Evaluate()` 及默认实现 `DefaultSymbolEvaluator`（`SetVariable()`、`RemoveVariable()`、`ClearVariables()`、`TryGetVariable()`、`FormatNumber()`）。 |
 | `modules/canvas_core/src/symbol_evaluator.cc` | 实现纯 C++17 递归下降算术解析器 `ExprParser`（`ParseExpr()` → `ParseTerm()` → `ParsePower()` → `ParseUnary()` → `ParsePrimary()`），内置 `DepthGuard` 防止恶意深嵌套表达式爆栈，支持常量 `pi`/`e` 与工作区变量表实时求值，支撑块面内联参数实时浮出 `"= <val>"` / `"! <err>"`。 |

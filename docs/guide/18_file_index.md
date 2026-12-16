@@ -1,11 +1,11 @@
-# 第 18 章：全仓 158 个源码文件完整索引
+# 第 18 章：全仓 159 个源码文件完整索引
 
 ## 使用指南
 
-本章收录了仓库中**全部 158 个 C/C++ 头文件与源文件**（涵盖 `include/`、`src/`、`modules/`、`apps/`、`tests/`），按架构层级与对应导读章节分组排列。
+本章收录了仓库中**全部 159 个 C/C++ 头文件与源文件**（涵盖 `include/`、`src/`、`modules/`、`apps/`、`tests/`），按架构层级与对应导读章节分组排列。
 
 - 当你在代码评审、Bug 定位或重构中遇到某个陌生文件时，直接按 `Ctrl+F` 搜索文件名，即可 3 秒看清它的**一句话职责**以及**应该翻开哪一章深入阅读**。
-- 本索引与仓库源码保持 100% 完整覆盖（158 / 158，零遗漏）。
+- 本索引与仓库源码保持 100% 完整覆盖（159 / 159，零遗漏）。
 
 ---
 
@@ -96,7 +96,7 @@
 
 ---
 
-## 二、L1 无 GUI 领域与配置内核（`modules/canvas_core/`，17 个文件，对应第 11 章）
+## 二、L1 无 GUI 领域与配置内核（`modules/canvas_core/`，18 个文件，对应第 11 章）
 
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
@@ -110,10 +110,11 @@
 | `modules/canvas_core/include/canvas/core/spatial_scene_index.h` | [第 11 章](11_canvas_core.md) | 安全 AABB 空间索引 `SpatialSceneIndex` 封装声明（防止重复插入与陈旧格残影） |
 | `modules/canvas_core/include/canvas/core/symbol_evaluator.h` | [第 11 章](11_canvas_core.md) | 纯 C++17 `ISymbolEvaluator` 表达式求值契约与 `DefaultSymbolEvaluator` 声明 |
 | `modules/canvas_core/include/canvas/core/theme_config.h` | [第 11 章](11_canvas_core.md) | `ThemeTokens` 出厂常量、`ThemeConfig`、`SampleTimePalette`（13 槽双预设）与 `ClampBlockDimensions` |
+| `modules/canvas_core/src/atomic_file.h` | [第 11 章](11_canvas_core.md) | 工程与配置文件共用的单次原子替换、短写检查及错误详情 |
 | `modules/canvas_core/src/block_registry.cc` | [第 11 章](11_canvas_core.md) | 47 类内建语义块（含控制、激励源、电气与电力 SLD 元件）注册、混合端口真值与排序搜索实现 |
 | `modules/canvas_core/src/canvas_model.cc` | [第 11 章](11_canvas_core.md) | `CanvasModel`、`CopyNameBatch`、`BuildConnectionNetIds()`（无向等势网并查集）、7 条预览裁决与 `ExpandTeXSymbols()` |
 | `modules/canvas_core/src/config_service.cc` | [第 11 章](11_canvas_core.md) | 目录级 `QFileSystemWatcher` + 100 ms 防抖热重载、JSON 安全解析、缩放与线宽边界校验、`QSaveFile` 原子写回 |
-| `modules/canvas_core/src/model_serializer.cc` | [第 11 章](11_canvas_core.md) | Windows 原子 `QSaveFile` 5 次重试存盘、加载期 `5×5` 尺寸钳制、畸形 JSON 防御与失效 Viewmark 标灰 |
+| `modules/canvas_core/src/model_serializer.cc` | [第 11 章](11_canvas_core.md) | `QSaveFile` 原子存盘（最多 5 次尝试）与错误分类、加载期 `5×5` 尺寸钳制、畸形 JSON 防御与失效 Viewmark 标灰 |
 | `modules/canvas_core/src/shortcut_registry.cc` | [第 11 章](11_canvas_core.md) | 19 组默认快捷键注册与编辑态按键隔离解析（`Resolve`）实现 |
 | `modules/canvas_core/src/spatial_scene_index.cc` | [第 11 章](11_canvas_core.md) | 基于 `SpatialGrid` 的安全 `Upsert`/`Remove`/`Query`/`Clear` 场景空间索引实现 |
 | `modules/canvas_core/src/symbol_evaluator.cc` | [第 11 章](11_canvas_core.md) | 递归下降算术/乘方、`pi`/`e` 常量与工作区变量表求值实现 |
@@ -243,7 +244,7 @@
 
 ## 自查核对
 
-- **覆盖统计**：L0（43）+ L1（17）+ L2 Render（12）+ L3/L4 Widgets & App（61）+ Tests（25）= **158 / 158 个文件**。
+- **覆盖统计**：L0（43）+ L1（18）+ L2 Render（12）+ L3/L4 Widgets & App（61）+ Tests（25）= **159 / 159 个文件**。
 - 新增源码文件时，请同步在对应架构章节与本章索引表中补充条目，保持导读与仓库 1:1 对齐。
 
 ### 配套工程工具（不计入 C/C++ 文件总数）

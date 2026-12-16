@@ -8,7 +8,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
-#include <QSaveFile>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -17,6 +16,7 @@
 #include <thread>
 #include <unordered_set>
 
+#include "atomic_file.h"
 #include "canvas/core/theme_config.h"
 
 namespace canvas::core {
@@ -1109,7 +1109,9 @@ bool ModelSerializer::DeserializeFromBytes(const QByteArray& bytes,
 
 bool ModelSerializer::SaveToFile(const QString& path,
                                  const SerializedProject& project,
-                                 std::string* error) {
+                                 std::string* error,
+                                 ProjectSaveFailure* failure) {
+  if (failure) *failure = ProjectSaveFailure::kInvalidProject;
   if (!CheckProjectIds(project, error)) return false;
   const QByteArray bytes = SerializeToBytes(project);
   // Check the exact payload, before opening (or replacing) the destination.
@@ -1119,24 +1121,18 @@ bool ModelSerializer::SaveToFile(const QString& path,
           "project exceeds 64 MiB; reduce or split the project before saving";
     return false;
   }
-  for (int attempt = 0; attempt < 5; ++attempt) {
+  constexpr int kSaveAttempts = 5;
+  for (int attempt = 0; attempt < kSaveAttempts; ++attempt) {
     if (attempt > 0) {
       std::this_thread::sleep_for(std::chrono::milliseconds(15));
     }
-    QSaveFile sf(path);
-    if (!sf.open(QIODevice::WriteOnly)) {
-      if (attempt == 4 && error) *error = "failed to open file";
-      continue;
-    }
-    if (sf.write(bytes) != bytes.size()) {
-      if (attempt == 4 && error) *error = "failed to write bytes";
-      continue;
-    }
-    if (sf.commit()) {
+    auto* detail = attempt + 1 == kSaveAttempts ? error : nullptr;
+    if (internal::WriteAtomicFile(path, bytes, detail)) {
+      if (failure) *failure = ProjectSaveFailure::kNone;
       return true;
     }
   }
-  if (error && error->empty()) *error = "QSaveFile commit failed";
+  if (failure) *failure = ProjectSaveFailure::kDestination;
   return false;
 }
 
