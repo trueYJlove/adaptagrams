@@ -223,13 +223,11 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
           }
         }
       }
-    } else {
+    } else if (const auto* note = Gesture<AnnotationMoveSession>()) {
       for (CanvasAnnotation& a : canvas_model_.annotations()) {
-        if (a.id == active_annotation_id_) {
-          a.rect = {annotation_drag_initial_rect_.l + dx,
-                    annotation_drag_initial_rect_.t + dy,
-                    annotation_drag_initial_rect_.r + dx,
-                    annotation_drag_initial_rect_.b + dy};
+        if (a.id == note->id) {
+          a.rect = {note->initial_rect.l + dx, note->initial_rect.t + dy,
+                    note->initial_rect.r + dx, note->initial_rect.b + dy};
           break;
         }
       }
@@ -238,10 +236,12 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     return;
   }
   if (drag_kind_ == DragKind::kMoveArea) {
+    auto* area = Gesture<AreaDragSession>();
+    if (!area) return;
     const QPointF w = ScreenToWorld(pos);
     const double dx = w.x() - drag_start_world_.x();
     const double dy = w.y() - drag_start_world_.y();
-    if (area_drag_duplicate_ && !area_dup_spawned_) {
+    if (area->duplicate && !area->dup_spawned) {
       const QPointF delta_px = pos - WorldToScreen(drag_start_world_);
       const double threshold = QApplication::startDragDistance();
       if (delta_px.x() * delta_px.x() + delta_px.y() * delta_px.y() <
@@ -258,7 +258,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       std::unordered_map<localroute::Id, localroute::Rect> new_blk_init;
       std::vector<localroute::Id> new_blk_ids;
       canvas::core::CopyNameBatch names(canvas_model_);
-      for (localroute::Id old_bid : area_drag_block_ids_) {
+      for (localroute::Id old_bid : area->block_ids) {
         const auto bit = view.all_blocks().find(old_bid);
         if (bit == view.all_blocks().end()) continue;
         localroute::Block copy = bit->second;
@@ -268,7 +268,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         add_drag_copy(old_bid, std::move(copy), pending_dup_cmd_, names);
       }
       std::unordered_set<localroute::Id> seen_conns;
-      for (localroute::Id old_bid : area_drag_block_ids_) {
+      for (localroute::Id old_bid : area->block_ids) {
         for (localroute::Id cid : view.adjacent_conns(old_bid)) {
           if (!seen_conns.insert(cid).second) continue;
           const auto cit = view.all_conns().find(cid);
@@ -292,21 +292,19 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         AddConnectorIncremental(nc);
       }
       InstallCopiedPages(&copies);
-      area_drag_block_ids_ = std::move(new_blk_ids);
-      area_drag_block_initial_ = std::move(new_blk_init);
-      area_drag_before_routes_.clear();
+      area->block_ids = std::move(new_blk_ids);
+      area->block_initial = std::move(new_blk_init);
+      area->before_routes.clear();
       has_pending_dup_cmd_ = true;
     }
 
     for (CanvasAnnotation& a : canvas_model_.annotations()) {
-      if (a.id == active_annotation_id_) {
-        a.rect = {annotation_drag_initial_rect_.l + dx,
-                  annotation_drag_initial_rect_.t + dy,
-                  annotation_drag_initial_rect_.r + dx,
-                  annotation_drag_initial_rect_.b + dy};
+      if (a.id == area->area_id) {
+        a.rect = {area->initial_rect.l + dx, area->initial_rect.t + dy,
+                  area->initial_rect.r + dx, area->initial_rect.b + dy};
         continue;
       }
-      for (const auto& child : area_drag_ann_initial_) {
+      for (const auto& child : area->ann_initial) {
         if (a.id == child.first) {
           a.rect = {child.second.l + dx, child.second.t + dy,
                     child.second.r + dx, child.second.b + dy};
@@ -314,11 +312,11 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         }
       }
     }
-    if ((area_drag_move_contents_ || area_dup_spawned_) &&
-        !area_drag_block_initial_.empty()) {
+    if ((area->move_contents || area->dup_spawned) &&
+        !area->block_initial.empty()) {
       std::vector<std::pair<localroute::Id, localroute::Rect>> moves;
-      moves.reserve(area_drag_block_initial_.size());
-      for (const auto& kv : area_drag_block_initial_) {
+      moves.reserve(area->block_initial.size());
+      for (const auto& kv : area->block_initial) {
         moves.push_back({kv.first,
                          {kv.second.l + dx, kv.second.t + dy,
                           kv.second.r + dx, kv.second.b + dy}});
@@ -642,7 +640,8 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       const auto changed = sync_router_->RerouteConnectors(boundary);
       std::vector<localroute::Id> restored;
       RestoreInternalDragRoutes(dx, dy, &restored);
-      route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+      render_state_.metrics.route_time_ms =
+          static_cast<double>(timer.nsecsElapsed()) / 1e6;
       std::vector<localroute::Id> changed_ids = changed;
       changed_ids.insert(changed_ids.end(), restored.begin(), restored.end());
       UpdateRouteCacheForIds(changed_ids);
@@ -651,7 +650,8 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       std::vector<localroute::Id> updated;
       RestoreInternalDragRoutes(dx, dy, &updated);
       const bool poll_ok = SafePollAsync(128, &updated);
-      route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+      render_state_.metrics.route_time_ms =
+          static_cast<double>(timer.nsecsElapsed()) / 1e6;
       for (localroute::Id id : moved_ids) UpdateRouteBoundsFromBlock(id);
       if (!updated.empty()) UpdateRouteCacheForIds(updated);
       if (poll_ok && !async_timer_.isActive()) async_timer_.start();
@@ -668,7 +668,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         }
       }
     }
-    RecordRouteSample(route_time_ms_);
+    RecordRouteSample(render_state_.metrics.route_time_ms);
     InvalidateMinimapCache(true);
     SyncActionBarOverlay();
     update();

@@ -954,18 +954,21 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
   QElapsedTimer paint_timer;
   paint_timer.start();
 
-  const qint64 now_ms = fps_clock_.elapsed();
-  frame_timestamps_ms_.push_back(now_ms);
-  while (frame_timestamps_ms_.size() > 1 &&
-         now_ms - frame_timestamps_ms_.front() > 1000) {
-    frame_timestamps_ms_.pop_front();
+  const qint64 now_ms = render_state_.metrics.fps_clock.elapsed();
+  render_state_.metrics.frame_timestamps_ms.push_back(now_ms);
+  while (render_state_.metrics.frame_timestamps_ms.size() > 1 &&
+         now_ms - render_state_.metrics.frame_timestamps_ms.front() > 1000) {
+    render_state_.metrics.frame_timestamps_ms.pop_front();
   }
-  if (frame_timestamps_ms_.size() >= 2) {
-    const qint64 span_ms = now_ms - frame_timestamps_ms_.front();
-    current_fps_ = span_ms > 0
-                       ? static_cast<double>(frame_timestamps_ms_.size() - 1) *
-                             1000.0 / static_cast<double>(span_ms)
-                       : 0.0;
+  if (render_state_.metrics.frame_timestamps_ms.size() >= 2) {
+    const qint64 span_ms =
+        now_ms - render_state_.metrics.frame_timestamps_ms.front();
+    render_state_.metrics.current_fps =
+        span_ms > 0
+            ? static_cast<double>(
+                  render_state_.metrics.frame_timestamps_ms.size() - 1) *
+                  1000.0 / static_cast<double>(span_ms)
+            : 0.0;
   }
 
   render_state_.signal_scratch.badge_hit_rects.clear();
@@ -982,12 +985,16 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
       (drag_kind_ == DragKind::kZoomBox ||
        drag_kind_ == DragKind::kCreateAreaBox ||
        (drag_kind_ == DragKind::kRubberBand &&
-        (visible_block_count_ + visible_conn_count_ > 512))) &&
+        (render_state_.metrics.visible_block_count +
+             render_state_.metrics.visible_conn_count >
+         512))) &&
       !async_timer_.isActive();
   const auto* seg_session = Gesture<SegmentDragSession>();
   const bool dense_viewport =
       (backdrop.valid && backdrop.mode == Backdrop::Mode::kActiveMove) ||
-      (visible_block_count_ + visible_conn_count_ > 512);
+      (render_state_.metrics.visible_block_count +
+           render_state_.metrics.visible_conn_count >
+       512);
   const bool can_cache_block_move =
       drag_kind_ == DragKind::kMoveBlocks && !selected_blocks_.empty() &&
       !drag_duplicate_ && !shift_disconnect_performed_ &&
@@ -1072,8 +1079,9 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
       backdrop.pan = pan_offset_;
       backdrop.logical_size = size();
       backdrop.dpr = dpr;
-      backdrop.cached_visible_blocks = visible_block_count_;
-      backdrop.cached_visible_conns = visible_conn_count_;
+      backdrop.cached_visible_blocks =
+          render_state_.metrics.visible_block_count;
+      backdrop.cached_visible_conns = render_state_.metrics.visible_conn_count;
       backdrop.valid = true;
     }
 
@@ -1121,7 +1129,8 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
       DrawHud(&painter);
     }
   }
-  paint_time_ms_ = static_cast<double>(paint_timer.nsecsElapsed()) / 1e6;
+  render_state_.metrics.paint_time_ms =
+      static_cast<double>(paint_timer.nsecsElapsed()) / 1e6;
 }
 
 void CanvasWidget::DrawLayer1Areas(QPainter* painter,

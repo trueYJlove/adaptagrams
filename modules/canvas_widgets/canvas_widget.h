@@ -43,6 +43,7 @@
 #include "canvas/render/viewport_camera.h"
 #include "canvas_commands.h"
 #include "canvas_geometry.h"
+#include "canvas_overlay_host.h"
 #include "canvas_overlays.h"
 #include "canvas_render_state.h"
 #include "canvas_widget_types.h"
@@ -72,7 +73,7 @@ class CanvasWidget : public QWidget {
   friend class CanvasEditCommand;
 
   enum class RouteMode { kAsync, kSync };
-  enum class ReferenceSelectionKind { kNone, kBlock, kConn };
+  using ReferenceSelectionKind = canvas_widget_detail::ReferenceSelectionKind;
 
   explicit CanvasWidget(QWidget* parent = nullptr);
   ~CanvasWidget() override;
@@ -243,24 +244,22 @@ class CanvasWidget : public QWidget {
   QRectF minimap_rect() const { return MinimapRect(); }
   QRectF minimap_close_rect() const { return MinimapCloseRect(MinimapRect()); }
   QRect editor_palette_geometry() const {
-    return editor_palette_ ? editor_palette_->geometry() : QRect();
+    return overlays_.editor_palette ? overlays_.editor_palette->geometry()
+                                    : QRect();
   }
   std::size_t minimap_cache_rebuild_count() const {
     return render_state_.minimap.rebuild_count;
   }
-  bool has_inline_editor() const {
-    return inline_line_edit_ != nullptr || inline_text_edit_ != nullptr ||
-           (quick_insert_popup_ && quick_insert_popup_->isVisible()) ||
-           (bus_element_picker_ && bus_element_picker_->isVisible());
-  }
+  bool has_inline_editor() const { return overlays_.HasInlineEditor(); }
   bool selection_mode() const { return selection_mode_; }
   bool format_painter_active() const { return format_painter_active_; }
   bool trace_mode_active() const { return trace_state_.active; }
   HintsMode current_hints_mode() const {
-    return hints_panel_ ? hints_panel_->mode() : HintsMode::kMovement;
+    return overlays_.hints_panel ? overlays_.hints_panel->mode()
+                                 : HintsMode::kMovement;
   }
   bool hints_panel_collapsed() const {
-    return hints_panel_ && hints_panel_->is_collapsed();
+    return overlays_.hints_panel && overlays_.hints_panel->is_collapsed();
   }
   ReferenceSelectionKind reference_kind() const { return reference_kind_; }
   localroute::Id reference_block_id() const { return reference_block_id_; }
@@ -324,7 +323,9 @@ class CanvasWidget : public QWidget {
   void SetSignalPortValue(localroute::Id conn_id,
                           canvas::core::PortValueState state,
                           const std::string& value_text);
-  int port_value_refresh_count() const { return port_value_refresh_count_; }
+  int port_value_refresh_count() const {
+    return render_state_.metrics.port_value_refresh_count;
+  }
   void SetSampleTimePreset(const std::string& preset_name);
   void SetSampleTimeFilter(
       const std::unordered_set<std::string>& enabled_rates);
@@ -381,26 +382,40 @@ class CanvasWidget : public QWidget {
     return ActiveView();
   }
 
-  double last_route_ms() const { return route_time_ms_; }
+  double last_route_ms() const { return render_state_.metrics.route_time_ms; }
   double RouteP99Ms() const;
-  double last_paint_ms() const { return paint_time_ms_; }
-  std::size_t last_visible_blocks() const { return visible_block_count_; }
-  std::size_t last_visible_conns() const { return visible_conn_count_; }
+  double last_paint_ms() const { return render_state_.metrics.paint_time_ms; }
+  std::size_t last_visible_blocks() const {
+    return render_state_.metrics.visible_block_count;
+  }
+  std::size_t last_visible_conns() const {
+    return render_state_.metrics.visible_conn_count;
+  }
 
   int context_menu_trigger_count() const { return context_menu_trigger_count_; }
-  QuickInsertPopup* quick_insert_popup() const { return quick_insert_popup_; }
-  FloatingActionBarWidget* action_bar() const { return action_bar_; }
-  HintsPanelWidget* hints_panel() const { return hints_panel_; }
-  EditorPaletteWidget* editor_palette() const { return editor_palette_; }
-  QPushButton* perspectives_pill() const { return perspectives_pill_; }
+  QuickInsertPopup* quick_insert_popup() const {
+    return overlays_.quick_insert_popup;
+  }
+  FloatingActionBarWidget* action_bar() const { return overlays_.action_bar; }
+  HintsPanelWidget* hints_panel() const { return overlays_.hints_panel; }
+  EditorPaletteWidget* editor_palette() const {
+    return overlays_.editor_palette;
+  }
+  QPushButton* perspectives_pill() const { return overlays_.perspectives_pill; }
   void SetFitAnimationMs(int ms);
   int fit_animation_ms() const { return interaction_config_.fit_animation_ms; }
-  PortValuePopover* port_value_popover() const { return port_value_popover_; }
-  BusElementPickerPopup* bus_element_picker() const {
-    return bus_element_picker_;
+  PortValuePopover* port_value_popover() const {
+    return overlays_.port_value_popover;
   }
-  QLineEdit* inline_line_edit() const { return inline_line_edit_; }
-  QLabel* inline_eval_preview() const { return inline_eval_preview_; }
+  BusElementPickerPopup* bus_element_picker() const {
+    return overlays_.bus_element_picker;
+  }
+  QLineEdit* inline_line_edit() const {
+    return overlays_.inline_edit.line_edit;
+  }
+  QLabel* inline_eval_preview() const {
+    return overlays_.inline_edit.eval_preview;
+  }
 
  signals:
   void StatusChanged();
@@ -791,10 +806,15 @@ class CanvasWidget : public QWidget {
       canvas_widget_detail::SubsystemPortMoveSession;
   using ResizeBlockSession = canvas_widget_detail::ResizeBlockSession;
   using HudDragSession = canvas_widget_detail::HudDragSession;
+  using MarqueeEntry = canvas_widget_detail::MarqueeEntry;
+  using MarqueeSession = canvas_widget_detail::MarqueeSession;
+  using AreaDragSession = canvas_widget_detail::AreaDragSession;
+  using AnnotationMoveSession = canvas_widget_detail::AnnotationMoveSession;
   using ActiveGesture =
       std::variant<std::monostate, AnnotationLinkSession, VertexDragSession,
                    SegmentDragSession, ReattachEndpointSession,
                    SubsystemPortMoveSession, ResizeBlockSession, HudDragSession,
+                   MarqueeSession, AreaDragSession, AnnotationMoveSession,
                    EditPayload::LabelEdit>;
   template <typename T>
   T* Gesture() {
@@ -965,7 +985,6 @@ class CanvasWidget : public QWidget {
   bool minimap_visible_ = false;
   bool minimap_close_hovered_ = false;
   bool selection_mode_ = false;
-  bool marquee_additive_ = false;
   bool has_empty_box_cue_ = false;
   localroute::Rect empty_box_world_rect_{};
   localroute::Id active_healing_id_ = 0;
@@ -973,35 +992,14 @@ class CanvasWidget : public QWidget {
   localroute::Id focused_block_id_ = 0;
   bool pointer_in_canvas_ = false;
   QPointF last_mouse_pos_;
-  QPointF last_paste_cursor_pos_{-1e9, -1e9};
   QPointF drag_start_world_;
   QPointF drag_current_world_;
 
   // Selection & hover
-  struct MarqueeEntry {
-    enum class Kind { kBlock, kConn } kind = Kind::kBlock;
-    localroute::Id id = 0;
-    bool operator==(const MarqueeEntry& other) const {
-      return kind == other.kind && id == other.id;
-    }
-  };
   std::unordered_set<localroute::Id> selected_blocks_;
   ReferenceSelectionKind reference_kind_ = ReferenceSelectionKind::kNone;
   localroute::Id reference_block_id_ = 0;
   localroute::Id reference_conn_id_ = 0;
-  std::vector<MarqueeEntry> marquee_enter_order_;
-  std::unordered_set<localroute::Id> marquee_base_blocks_;
-  std::unordered_set<localroute::Id> marquee_base_conns_;
-  std::unordered_set<localroute::Id> marquee_base_dangling_;
-  std::unordered_set<localroute::Id> marquee_base_annotations_;
-  std::unordered_set<localroute::Id> marquee_base_areas_;
-  localroute::Id marquee_base_area_id_ = 0;
-  ReferenceSelectionKind marquee_base_ref_kind_ = ReferenceSelectionKind::kNone;
-  localroute::Id marquee_base_ref_block_id_ = 0;
-  localroute::Id marquee_base_ref_conn_id_ = 0;
-  bool marquee_base_has_last_sig_click_ = false;
-  QPointF marquee_base_last_sig_click_world_;
-  localroute::Id marquee_base_last_sig_click_conn_id_ = 0;
   localroute::Id hover_block_id_ = 0;
   localroute::Id hover_name_revealed_block_id_ = 0;
   localroute::Id hover_area_id_ = 0;
@@ -1009,17 +1007,6 @@ class CanvasWidget : public QWidget {
   localroute::Id selected_area_id_ = 0;
   std::unordered_set<localroute::Id> selected_area_ids_;
   std::unordered_set<localroute::Id> selected_annotations_;
-  localroute::Id active_annotation_id_ = 0;
-  localroute::Rect annotation_drag_initial_rect_{};
-  std::vector<localroute::Id> area_drag_block_ids_;
-  std::unordered_map<localroute::Id, localroute::Rect> area_drag_block_initial_;
-  std::vector<std::pair<localroute::Id, localroute::Rect>>
-      area_drag_ann_initial_;
-  std::vector<std::pair<localroute::Id, localroute::Route>>
-      area_drag_before_routes_;
-  bool area_drag_move_contents_ = true;
-  bool area_drag_duplicate_ = false;
-  bool area_dup_spawned_ = false;
   std::vector<canvas::core::Viewmark> viewmarks_;
   std::unordered_set<localroute::Id> highlighted_conns_;
   std::unordered_set<localroute::Id> last_trimmed_hi_conns_;
@@ -1055,45 +1042,11 @@ class CanvasWidget : public QWidget {
   std::vector<canvas::core::CanvasDanglingSignal> shift_dangling_signals_;
 
   // Inline editors & overlay widgets
-  EditPayload::TextTarget inline_edit_target_ = EditPayload::TextTarget::kNone;
-  localroute::Id inline_edit_object_id_ = 0;
-  std::string inline_edit_original_text_;
-  struct QuickInsertSession {
-    QPointF screen_position;
-    localroute::Id dangling_id;
-  };
-  std::optional<QuickInsertSession> quick_insert_session_;
-  qint64 quick_insert_last_press_ms_ = -10000;
-  QLineEdit* inline_line_edit_ = nullptr;
-  QLabel* inline_eval_preview_ = nullptr;
-  QPlainTextEdit* inline_text_edit_ = nullptr;
-  QFrame* inline_annot_toolbar_ = nullptr;
-  bool inline_annot_rich_ = false;
-  bool inline_annot_tex_ = false;
-  QString inline_annot_link_;
-  bool inline_link_dialog_open_ = false;
-  localroute::Id inline_port_label_block_id_ = 0;
-  int inline_port_label_pin_index_ = -1;
+  using QuickInsertSession = canvas_widget_detail::QuickInsertSession;
+  canvas_widget_detail::CanvasOverlayHost overlays_;
   std::shared_ptr<canvas::core::ISymbolEvaluator> symbol_evaluator_;
   QString last_clicked_annotation_link_;
-  QPointer<ViewmarksGalleryWidget> viewmarks_gallery_;
-  QPointer<TimingLegendDialog> timing_legend_dialog_;
   std::unordered_set<std::string> sample_time_filter_;
-
-  QuickInsertPopup* quick_insert_popup_ = nullptr;
-  HintsPanelWidget* hints_panel_ = nullptr;
-  EditorPaletteWidget* editor_palette_ = nullptr;
-  TraceNavBarWidget* trace_nav_bar_ = nullptr;
-  FloatingActionBarWidget* action_bar_ = nullptr;
-  EditTimeCardPopup* edit_time_popup_ = nullptr;
-  PortValuePopover* port_value_popover_ = nullptr;
-  BusElementPickerPopup* bus_element_picker_ = nullptr;
-  QPushButton* explorer_toggle_pill_ = nullptr;
-  QPushButton* browser_toggle_pill_ = nullptr;
-  QPushButton* data_badge_pill_ = nullptr;
-  QPushButton* minimap_toggle_pill_ = nullptr;
-  QPushButton* perspectives_pill_ = nullptr;
-  PaletteTool palette_tool_ = PaletteTool::kPointer;
 
   // Format painter & Trace state
   bool format_painter_active_ = false;
@@ -1106,11 +1059,15 @@ class CanvasWidget : public QWidget {
   QPointF right_press_world_;
   localroute::Id right_target_block_id_ = 0;
   localroute::Id right_target_conn_id_ = 0;
-  EditPayload clipboard_command_;
-  std::vector<ClipboardPage> clipboard_pages_;
-  QPointF clipboard_anchor_world_;
-  std::size_t clipboard_paste_count_ = 0;
-  bool has_clipboard_payload_ = false;
+  struct ClipboardState {
+    EditPayload command;
+    std::vector<ClipboardPage> pages;
+    QPointF anchor_world;
+    QPointF last_paste_cursor_pos{-1e9, -1e9};
+    std::size_t paste_count = 0;
+    bool has_payload = false;
+  };
+  ClipboardState clipboard_;
 
   ActiveGesture active_gesture_;
   Qt::MouseButtons tracked_mouse_buttons_ = Qt::NoButton;
@@ -1140,29 +1097,13 @@ class CanvasWidget : public QWidget {
   BlockTemplate drop_ghost_tmpl_;
   QPointF drop_ghost_world_;
 
-  // Timers & metrics
+  // Timers
   QTimer async_timer_;
   QTimer edge_scroll_timer_;
   QTimer space_hold_timer_;
   QTimer hover_name_timer_;
   QTimer port_value_refresh_timer_;
   QTimer view_anim_timer_;
-  QElapsedTimer view_anim_clock_;
-  bool view_anim_active_ = false;
-  double view_anim_start_zoom_ = 1.0;
-  double view_anim_target_zoom_ = 1.0;
-  QPointF view_anim_start_pan_;
-  QPointF view_anim_target_pan_;
-  bool port_value_refresh_pending_ = false;
-  int port_value_refresh_count_ = 0;
-  QElapsedTimer fps_clock_;
-  std::deque<qint64> frame_timestamps_ms_;
-  std::deque<double> route_samples_ms_;
-  double route_time_ms_ = 0.0;
-  double paint_time_ms_ = 0.0;
-  double current_fps_ = 0.0;
-  std::size_t visible_block_count_ = 0;
-  std::size_t visible_conn_count_ = 0;
   QPointF edge_scroll_pointer_pos_;
   Qt::KeyboardModifiers edge_scroll_modifiers_ = Qt::NoModifier;
   Qt::MouseButtons edge_scroll_buttons_ = Qt::NoButton;

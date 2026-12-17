@@ -41,71 +41,79 @@ using namespace canvas::core;
 using namespace canvas_geometry;
 
 void CanvasWidget::LayoutOverlayWidgets() {
-  if (editor_palette_) {
-    editor_palette_->move(
-        10, std::max(44, (height() - editor_palette_->height()) / 2));
-    editor_palette_->raise();
+  if (overlays_.editor_palette) {
+    overlays_.editor_palette->move(
+        10, std::max(44, (height() - overlays_.editor_palette->height()) / 2));
+    overlays_.editor_palette->raise();
   }
-  if (explorer_toggle_pill_) {
-    explorer_toggle_pill_->move(10, 10);
-    explorer_toggle_pill_->raise();
+  if (overlays_.explorer_toggle_pill) {
+    overlays_.explorer_toggle_pill->move(10, 10);
+    overlays_.explorer_toggle_pill->raise();
   }
-  if (browser_toggle_pill_ && explorer_toggle_pill_) {
-    browser_toggle_pill_->move(
-        explorer_toggle_pill_->x() + explorer_toggle_pill_->width() + 6, 10);
-    browser_toggle_pill_->raise();
+  if (overlays_.browser_toggle_pill && overlays_.explorer_toggle_pill) {
+    overlays_.browser_toggle_pill->move(
+        overlays_.explorer_toggle_pill->x() +
+            overlays_.explorer_toggle_pill->width() + 6,
+        10);
+    overlays_.browser_toggle_pill->raise();
   }
-  if (data_badge_pill_) {
-    data_badge_pill_->move(
-        10, std::max(10, height() - data_badge_pill_->height() - 10));
-    data_badge_pill_->raise();
+  if (overlays_.data_badge_pill) {
+    overlays_.data_badge_pill->move(
+        10, std::max(10, height() - overlays_.data_badge_pill->height() - 10));
+    overlays_.data_badge_pill->raise();
   }
-  if (minimap_toggle_pill_) {
-    const int mx = data_badge_pill_
-                       ? data_badge_pill_->x() + data_badge_pill_->width() + 6
+  if (overlays_.minimap_toggle_pill) {
+    const int mx = overlays_.data_badge_pill
+                       ? overlays_.data_badge_pill->x() +
+                             overlays_.data_badge_pill->width() + 6
                        : 10;
-    const int my = std::max(10, height() - minimap_toggle_pill_->height() - 10);
-    minimap_toggle_pill_->move(mx, my);
-    minimap_toggle_pill_->raise();
+    const int my =
+        std::max(10, height() - overlays_.minimap_toggle_pill->height() - 10);
+    overlays_.minimap_toggle_pill->move(mx, my);
+    overlays_.minimap_toggle_pill->raise();
   }
-  if (perspectives_pill_) {
-    perspectives_pill_->move(
-        std::max(10, width() - perspectives_pill_->width() - 10),
-        std::max(10, height() - perspectives_pill_->height() - 10));
-    perspectives_pill_->raise();
+  if (overlays_.perspectives_pill) {
+    overlays_.perspectives_pill->move(
+        std::max(10, width() - overlays_.perspectives_pill->width() - 10),
+        std::max(10, height() - overlays_.perspectives_pill->height() - 10));
+    overlays_.perspectives_pill->raise();
   }
-  if (hints_panel_) {
-    hints_panel_->adjustSize();
-    const int bottom_clear =
-        (perspectives_pill_ && perspectives_pill_->isVisible())
-            ? perspectives_pill_->height() + 18
-            : 40;
+  if (overlays_.hints_panel) {
+    overlays_.hints_panel->adjustSize();
+    const int bottom_clear = (overlays_.perspectives_pill &&
+                              overlays_.perspectives_pill->isVisible())
+                                 ? overlays_.perspectives_pill->height() + 18
+                                 : 40;
     const int left_clear =
-        (editor_palette_ && editor_palette_->isVisible())
-            ? editor_palette_->x() + editor_palette_->width() + 8
+        (overlays_.editor_palette && overlays_.editor_palette->isVisible())
+            ? overlays_.editor_palette->x() +
+                  overlays_.editor_palette->width() + 8
             : 8;
-    const int x = std::max(left_clear, width() - hints_panel_->width() - 12);
-    const int y = std::max(8, height() - hints_panel_->height() - bottom_clear);
-    hints_panel_->move(x, y);
-    hints_panel_->raise();
+    const int x =
+        std::max(left_clear, width() - overlays_.hints_panel->width() - 12);
+    const int y =
+        std::max(8, height() - overlays_.hints_panel->height() - bottom_clear);
+    overlays_.hints_panel->move(x, y);
+    overlays_.hints_panel->raise();
   }
-  if (trace_nav_bar_ && trace_nav_bar_->isVisible()) {
-    trace_nav_bar_->adjustSize();
+  if (overlays_.trace_nav_bar && overlays_.trace_nav_bar->isVisible()) {
+    overlays_.trace_nav_bar->adjustSize();
     const int bottom_clear =
-        (data_badge_pill_ && data_badge_pill_->isVisible())
-            ? data_badge_pill_->height() + 20
+        (overlays_.data_badge_pill && overlays_.data_badge_pill->isVisible())
+            ? overlays_.data_badge_pill->height() + 20
             : 16;
-    const int x = std::max(8, (width() - trace_nav_bar_->width()) / 2);
-    const int y = std::max(8, height() - trace_nav_bar_->height() - bottom_clear);
-    trace_nav_bar_->move(x, y);
-    trace_nav_bar_->raise();
+    const int x = std::max(8, (width() - overlays_.trace_nav_bar->width()) / 2);
+    const int y = std::max(
+        8, height() - overlays_.trace_nav_bar->height() - bottom_clear);
+    overlays_.trace_nav_bar->move(x, y);
+    overlays_.trace_nav_bar->raise();
   }
   SyncActionBarOverlay();
 }
 
 void CanvasWidget::SetHintsMode(HintsMode mode) {
-  if (hints_panel_) {
-    hints_panel_->SetMode(mode);
+  if (overlays_.hints_panel) {
+    overlays_.hints_panel->SetMode(mode);
     LayoutOverlayWidgets();
   }
 }
@@ -251,36 +259,38 @@ bool CanvasWidget::AreHighlightedConnsSingleNet(
 }
 
 void CanvasWidget::SyncActionBarOverlay() {
-  if (!action_bar_) return;
+  if (!overlays_.action_bar) return;
   if (drag_kind_ != DragKind::kNone || selection_mode_ ||
       is_canvas_locked()) {
-    action_bar_->hide();
+    overlays_.action_bar->hide();
     return;
   }
   const auto& view = ActiveView();
 
   auto place_action_bar = [&](const QRectF& target_screen, bool right_align) {
-    const double bar_w = static_cast<double>(action_bar_->width());
-    const double bar_h = static_cast<double>(action_bar_->height());
+    const double bar_w = static_cast<double>(overlays_.action_bar->width());
+    const double bar_h = static_cast<double>(overlays_.action_bar->height());
     const double max_x = std::max(8.0, static_cast<double>(width()) - bar_w - 8.0);
     const double max_y = std::max(8.0, static_cast<double>(height()) - bar_h - 8.0);
 
     QRectF top_pills_rect;
-    if (explorer_toggle_pill_ && explorer_toggle_pill_->isVisible()) {
+    if (overlays_.explorer_toggle_pill &&
+        overlays_.explorer_toggle_pill->isVisible()) {
       top_pills_rect = top_pills_rect.united(
-          QRectF(explorer_toggle_pill_->geometry()));
+          QRectF(overlays_.explorer_toggle_pill->geometry()));
     }
-    if (browser_toggle_pill_ && browser_toggle_pill_->isVisible()) {
+    if (overlays_.browser_toggle_pill &&
+        overlays_.browser_toggle_pill->isVisible()) {
       top_pills_rect = top_pills_rect.united(
-          QRectF(browser_toggle_pill_->geometry()));
+          QRectF(overlays_.browser_toggle_pill->geometry()));
     }
     if (!top_pills_rect.isEmpty()) {
       top_pills_rect = top_pills_rect.adjusted(-4.0, -4.0, 6.0, 6.0);
     }
     QRectF palette_rect;
-    if (editor_palette_ && editor_palette_->isVisible()) {
-      palette_rect =
-          QRectF(editor_palette_->geometry()).adjusted(-4.0, -4.0, 6.0, 6.0);
+    if (overlays_.editor_palette && overlays_.editor_palette->isVisible()) {
+      palette_rect = QRectF(overlays_.editor_palette->geometry())
+                         .adjusted(-4.0, -4.0, 6.0, 6.0);
     }
 
     const double preferred_x = right_align
@@ -306,9 +316,9 @@ void CanvasWidget::SyncActionBarOverlay() {
       }
     }
     y = std::clamp(y, 8.0, max_y);
-    action_bar_->move(static_cast<int>(x), static_cast<int>(y));
-    action_bar_->show();
-    action_bar_->raise();
+    overlays_.action_bar->move(static_cast<int>(x), static_cast<int>(y));
+    overlays_.action_bar->show();
+    overlays_.action_bar->raise();
   };
 
   if (!selected_blocks_.empty()) {
@@ -321,7 +331,7 @@ void CanvasWidget::SyncActionBarOverlay() {
     localroute::Rect sel_world{};
     const bool multi = !is_single_block;
     if (!ComputeSelectionWorldBounds(&sel_world, multi, multi)) {
-      action_bar_->hide();
+      overlays_.action_bar->hide();
       return;
     }
     const QRectF bounds =
@@ -337,13 +347,15 @@ void CanvasWidget::SyncActionBarOverlay() {
           vis && (vis->shape == BlockShape::kInBusElement ||
                   vis->shape == BlockShape::kOutBusElement);
       const bool bus_compact = vis && vis->bus_compact_notation;
-      action_bar_->Configure(FloatingActionBarWidget::TargetKind::kSingleBlock,
-                             action_bar_->is_expanded(), commented, name_shown,
-                             is_bus, bus_compact, false);
+      overlays_.action_bar->Configure(
+          FloatingActionBarWidget::TargetKind::kSingleBlock,
+          overlays_.action_bar->is_expanded(), commented, name_shown, is_bus,
+          bus_compact, false);
     } else {
-      action_bar_->Configure(FloatingActionBarWidget::TargetKind::kMultiSelect,
-                             action_bar_->is_expanded(), false, false, false,
-                             false, false);
+      overlays_.action_bar->Configure(
+          FloatingActionBarWidget::TargetKind::kMultiSelect,
+          overlays_.action_bar->is_expanded(), false, false, false, false,
+          false);
     }
     place_action_bar(bounds, /*right_align=*/true);
     return;
@@ -387,9 +399,10 @@ void CanvasWidget::SyncActionBarOverlay() {
           break;
         }
       }
-      action_bar_->Configure(FloatingActionBarWidget::TargetKind::kSignalLine,
-                             action_bar_->is_expanded(), false, false, false,
-                             false, all_logged);
+      overlays_.action_bar->Configure(
+          FloatingActionBarWidget::TargetKind::kSignalLine,
+          overlays_.action_bar->is_expanded(), false, false, false, false,
+          all_logged);
       place_action_bar(QRectF(sp.x() - 1.0, sp.y() - 4.0, 2.0, 8.0),
                        /*right_align=*/false);
       return;
@@ -397,40 +410,45 @@ void CanvasWidget::SyncActionBarOverlay() {
   }
   if (has_empty_box_cue_ && selected_blocks_.empty() &&
       highlighted_conns_.empty() && no_non_conn_selection) {
-    action_bar_->Configure(FloatingActionBarWidget::TargetKind::kEmptyMarquee,
-                           true, false, false, false, false, false);
+    overlays_.action_bar->Configure(
+        FloatingActionBarWidget::TargetKind::kEmptyMarquee, true, false, false,
+        false, false, false);
     const QPointF tl = WorldToScreen(
         QPointF(empty_box_world_rect_.l, empty_box_world_rect_.t));
     const QPointF br = WorldToScreen(
         QPointF(empty_box_world_rect_.r, empty_box_world_rect_.b));
     const QRectF box_screen = QRectF(tl, br).normalized();
     const double left_min =
-        (editor_palette_ && editor_palette_->isVisible())
-            ? static_cast<double>(editor_palette_->x() +
-                                  editor_palette_->width() + 8)
+        (overlays_.editor_palette && overlays_.editor_palette->isVisible())
+            ? static_cast<double>(overlays_.editor_palette->x() +
+                                  overlays_.editor_palette->width() + 8)
             : 8.0;
     const double top_min =
-        (explorer_toggle_pill_ && explorer_toggle_pill_->isVisible())
-            ? static_cast<double>(explorer_toggle_pill_->y() +
-                                  explorer_toggle_pill_->height() + 8)
+        (overlays_.explorer_toggle_pill &&
+         overlays_.explorer_toggle_pill->isVisible())
+            ? static_cast<double>(overlays_.explorer_toggle_pill->y() +
+                                  overlays_.explorer_toggle_pill->height() + 8)
             : 8.0;
     const double max_x = std::max(
-        left_min, static_cast<double>(width() - action_bar_->width() - 8));
+        left_min,
+        static_cast<double>(width() - overlays_.action_bar->width() - 8));
     const double max_y = std::max(
-        top_min, static_cast<double>(height() - action_bar_->height() - 8));
+        top_min,
+        static_cast<double>(height() - overlays_.action_bar->height() - 8));
     const double x = std::clamp(
-        box_screen.center().x() - action_bar_->width() * 0.5, left_min, max_x);
-    double y = box_screen.top() - action_bar_->height() - 8.0;
+        box_screen.center().x() - overlays_.action_bar->width() * 0.5, left_min,
+        max_x);
+    double y = box_screen.top() - overlays_.action_bar->height() - 8.0;
     if (y < top_min) {
       y = box_screen.bottom() + 8.0;
     }
     y = std::clamp(y, top_min, max_y);
-    action_bar_->move(static_cast<int>(x), static_cast<int>(y));
-    action_bar_->show();
-    action_bar_->raise();
+    overlays_.action_bar->move(static_cast<int>(x), static_cast<int>(y));
+    overlays_.action_bar->show();
+    overlays_.action_bar->raise();
     return;
   }
-  action_bar_->hide();
+  overlays_.action_bar->hide();
 }
 
 void CanvasWidget::HandleActionBarCommand(const QString& action_id,
@@ -764,13 +782,13 @@ void CanvasWidget::StartSignalTraceSelection(
     }
   }
   SetHintsMode(HintsMode::kSignalTracing);
-  if (trace_nav_bar_) {
-    trace_nav_bar_->SetInfo(
+  if (overlays_.trace_nav_bar) {
+    overlays_.trace_nav_bar->SetInfo(
         to_source ? QStringLiteral("Trace to Source")
                   : QStringLiteral("Trace to Destination"),
         trace_state_.active_candidate_idx,
         static_cast<int>(trace_state_.candidate_conns.size()));
-    trace_nav_bar_->show();
+    overlays_.trace_nav_bar->show();
     LayoutOverlayWidgets();
   }
   update();
@@ -798,8 +816,8 @@ void CanvasWidget::CycleTraceCandidate(int delta) {
   const int n = static_cast<int>(trace_state_.candidate_conns.size());
   trace_state_.active_candidate_idx =
       (trace_state_.active_candidate_idx + delta % n + n) % n;
-  if (trace_nav_bar_) {
-    trace_nav_bar_->SetInfo(
+  if (overlays_.trace_nav_bar) {
+    overlays_.trace_nav_bar->SetInfo(
         trace_state_.trace_to_source ? QStringLiteral("Trace to Source")
                                      : QStringLiteral("Trace to Destination"),
         trace_state_.active_candidate_idx, n);
@@ -810,7 +828,7 @@ void CanvasWidget::CycleTraceCandidate(int delta) {
 void CanvasWidget::ClearSignalTrace() {
   if (!trace_state_.active) return;
   trace_state_ = TraceState{};
-  if (trace_nav_bar_) trace_nav_bar_->hide();
+  if (overlays_.trace_nav_bar) overlays_.trace_nav_bar->hide();
   SetHintsMode(selection_mode_ ? HintsMode::kKeyboardSelection
                                : HintsMode::kMovement);
   update();

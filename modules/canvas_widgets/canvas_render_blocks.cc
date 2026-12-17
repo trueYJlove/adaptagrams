@@ -82,7 +82,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         for (const auto& kv : sort_keys) vis_ids.push_back(kv.second);
       }
     }
-    visible_block_count_ = vis_ids.size();
+    render_state_.metrics.visible_block_count = vis_ids.size();
     if (backdrop.IsActiveMoveStaticPass() && !backdrop.dynamic_blocks.empty()) {
       vis_ids.erase(std::remove_if(vis_ids.begin(), vis_ids.end(),
                                    [&](localroute::Id id) {

@@ -176,8 +176,9 @@ void CanvasWidget::dropEvent(QDropEvent* event) {
       update();
       emit StatusChanged();
     }
-    palette_tool_ = PaletteTool::kPointer;
-    if (editor_palette_) editor_palette_->SetActiveTool(PaletteTool::kPointer);
+    overlays_.palette_tool = PaletteTool::kPointer;
+    if (overlays_.editor_palette)
+      overlays_.editor_palette->SetActiveTool(PaletteTool::kPointer);
     setCursor(Qt::ArrowCursor);
     event->acceptProposedAction();
     return;
@@ -710,7 +711,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
   // 4) Empty Canvas Context Menu.
   QMenu menu(this);
   QAction* paste_act = menu.addAction("Paste (Ctrl+V)");
-  paste_act->setEnabled(has_clipboard_payload_ && !is_canvas_locked());
+  paste_act->setEnabled(clipboard_.has_payload && !is_canvas_locked());
   QAction* sel_all = menu.addAction("Select All (Ctrl+A)");
   QAction* arrange = menu.addAction("Re-route All Lines (Ctrl+Shift+A)");
   QAction* fit = menu.addAction("Fit to View (Space)");

@@ -36,7 +36,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   setContextMenuPolicy(Qt::PreventContextMenu);
   setAutoFillBackground(false);
   last_dpr_ = std::max(1.0, devicePixelRatioF());
-  fps_clock_.start();
+  render_state_.metrics.fps_clock.start();
   InitRenderPipeline();
   shortcut_registry_.RegisterDefaults();
   SyncCameraState();
@@ -58,9 +58,9 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   });
   port_value_refresh_timer_.setSingleShot(true);
   connect(&port_value_refresh_timer_, &QTimer::timeout, this, [this]() {
-    if (port_value_refresh_pending_) {
-      port_value_refresh_pending_ = false;
-      ++port_value_refresh_count_;
+    if (render_state_.metrics.port_value_refresh_pending) {
+      render_state_.metrics.port_value_refresh_pending = false;
+      ++render_state_.metrics.port_value_refresh_count;
       update();
     }
   });
@@ -90,11 +90,12 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
 
   // Initialize crisp canvas overlay widgets.
   symbol_evaluator_ = std::make_shared<canvas::core::DefaultSymbolEvaluator>();
-  quick_insert_popup_ = new QuickInsertPopup(this);
+  overlays_.quick_insert_popup = new QuickInsertPopup(this);
   connect(
-      quick_insert_popup_, &QuickInsertPopup::BlockChosen, this,
+      overlays_.quick_insert_popup, &QuickInsertPopup::BlockChosen, this,
       [this](const BlockTemplate& tmpl) {
-        const auto session = std::exchange(quick_insert_session_, std::nullopt);
+        const auto session = std::exchange(
+            overlays_.inline_edit.quick_insert_session, std::nullopt);
         if (!session || GuardCanvasLocked()) return;
         const localroute::Id dangling_id = session->dangling_id;
         const auto placement = PrepareBlockPlacement(
@@ -164,10 +165,10 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
           }
         }
       });
-  connect(quick_insert_popup_, &QuickInsertPopup::ActionChosen, this,
+  connect(overlays_.quick_insert_popup, &QuickInsertPopup::ActionChosen, this,
           [this](const QString& action_id) {
-            const auto session =
-                std::exchange(quick_insert_session_, std::nullopt);
+            const auto session = std::exchange(
+                overlays_.inline_edit.quick_insert_session, std::nullopt);
             if (!session || GuardCanvasLocked()) return;
             const QPointF world_pt = ScreenToWorld(session->screen_position);
             if (action_id == QStringLiteral("create_annotation") ||
@@ -221,25 +222,25 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
               FitAll();
             }
           });
-  connect(quick_insert_popup_, &QuickInsertPopup::Cancelled, this,
-          [this]() { quick_insert_session_.reset(); });
+  connect(overlays_.quick_insert_popup, &QuickInsertPopup::Cancelled, this,
+          [this]() { overlays_.inline_edit.quick_insert_session.reset(); });
 
-  hints_panel_ = new HintsPanelWidget(this);
-  connect(hints_panel_, &HintsPanelWidget::ShortcutsHelpRequested, this,
-          [this]() {
+  overlays_.hints_panel = new HintsPanelWidget(this);
+  connect(overlays_.hints_panel, &HintsPanelWidget::ShortcutsHelpRequested,
+          this, [this]() {
             ShortcutsHelpDialog dlg(this);
             dlg.exec();
           });
 
-  editor_palette_ = new EditorPaletteWidget(this);
-  connect(editor_palette_, &EditorPaletteWidget::ToolSelected, this,
+  overlays_.editor_palette = new EditorPaletteWidget(this);
+  connect(overlays_.editor_palette, &EditorPaletteWidget::ToolSelected, this,
           [this](PaletteTool tool) {
-            palette_tool_ = tool;
+            overlays_.palette_tool = tool;
             UpdateIdleCursor(last_mouse_pos_,
                              QApplication::keyboardModifiers());
           });
-  connect(editor_palette_, &EditorPaletteWidget::CreateImageRequested, this,
-          [this]() {
+  connect(overlays_.editor_palette, &EditorPaletteWidget::CreateImageRequested,
+          this, [this]() {
             if (GuardCanvasLocked()) return;
             const QPointF center =
                 ScreenToWorld(QPointF(width() * 0.5, height() * 0.5));
@@ -257,26 +258,27 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
             canvas_model_.annotations().push_back(std::move(img));
             cmd.after_annotations = canvas_model_.annotations();
             PushEditPayload(std::move(cmd), QStringLiteral("Insert Image"));
-            editor_palette_->SetActiveTool(PaletteTool::kPointer);
-            palette_tool_ = PaletteTool::kPointer;
+            overlays_.editor_palette->SetActiveTool(PaletteTool::kPointer);
+            overlays_.palette_tool = PaletteTool::kPointer;
             update();
           });
-  connect(editor_palette_, &EditorPaletteWidget::ViewmarksMenuRequested, this,
+  connect(overlays_.editor_palette,
+          &EditorPaletteWidget::ViewmarksMenuRequested, this,
           &CanvasWidget::ShowViewmarksMenu);
-  connect(editor_palette_, &EditorPaletteWidget::CanvasLockToggled, this,
-          [this](bool locked) { SetCanvasLocked(locked); });
+  connect(overlays_.editor_palette, &EditorPaletteWidget::CanvasLockToggled,
+          this, [this](bool locked) { SetCanvasLocked(locked); });
 
-  trace_nav_bar_ = new TraceNavBarWidget(this);
-  connect(trace_nav_bar_, &TraceNavBarWidget::StepBackwardRequested, this,
-          [this]() { StepSignalTrace(false); });
-  connect(trace_nav_bar_, &TraceNavBarWidget::StepForwardRequested, this,
-          [this]() { StepSignalTrace(true); });
-  connect(trace_nav_bar_, &TraceNavBarWidget::PrevCandidateRequested, this,
-          [this]() { CycleTraceCandidate(-1); });
-  connect(trace_nav_bar_, &TraceNavBarWidget::NextCandidateRequested, this,
-          [this]() { CycleTraceCandidate(1); });
-  connect(trace_nav_bar_, &TraceNavBarWidget::TogglePortValueRequested, this,
-          [this]() {
+  overlays_.trace_nav_bar = new TraceNavBarWidget(this);
+  connect(overlays_.trace_nav_bar, &TraceNavBarWidget::StepBackwardRequested,
+          this, [this]() { StepSignalTrace(false); });
+  connect(overlays_.trace_nav_bar, &TraceNavBarWidget::StepForwardRequested,
+          this, [this]() { StepSignalTrace(true); });
+  connect(overlays_.trace_nav_bar, &TraceNavBarWidget::PrevCandidateRequested,
+          this, [this]() { CycleTraceCandidate(-1); });
+  connect(overlays_.trace_nav_bar, &TraceNavBarWidget::NextCandidateRequested,
+          this, [this]() { CycleTraceCandidate(1); });
+  connect(overlays_.trace_nav_bar, &TraceNavBarWidget::TogglePortValueRequested,
+          this, [this]() {
             if (trace_state_.anchor_conn != 0) {
               simulation_visual_preview_enabled_ = true;
               CanvasSignalState& s =
@@ -287,17 +289,17 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
               update();
             }
           });
-  connect(trace_nav_bar_, &TraceNavBarWidget::ClearTraceRequested, this,
-          &CanvasWidget::ClearSignalTrace);
+  connect(overlays_.trace_nav_bar, &TraceNavBarWidget::ClearTraceRequested,
+          this, &CanvasWidget::ClearSignalTrace);
 
-  action_bar_ = new FloatingActionBarWidget(this);
-  connect(action_bar_, &FloatingActionBarWidget::ExpandedChanged, this,
+  overlays_.action_bar = new FloatingActionBarWidget(this);
+  connect(overlays_.action_bar, &FloatingActionBarWidget::ExpandedChanged, this,
           [this](bool) { SyncActionBarOverlay(); });
-  connect(action_bar_, &FloatingActionBarWidget::ActionTriggered, this,
+  connect(overlays_.action_bar, &FloatingActionBarWidget::ActionTriggered, this,
           &CanvasWidget::HandleActionBarCommand);
 
-  edit_time_popup_ = new EditTimeCardPopup(this);
-  connect(edit_time_popup_, &EditTimeCardPopup::FixRequested, this,
+  overlays_.edit_time_popup = new EditTimeCardPopup(this);
+  connect(overlays_.edit_time_popup, &EditTimeCardPopup::FixRequested, this,
           [this](localroute::Id bid) {
             if (GuardCanvasLocked()) return;
             if (CanvasBlockState* b = canvas_model_.FindBlock(bid)) {
@@ -307,15 +309,15 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
               update();
             }
           });
-  connect(edit_time_popup_, &EditTimeCardPopup::SuppressRequested, this,
-          [this](localroute::Id bid) {
+  connect(overlays_.edit_time_popup, &EditTimeCardPopup::SuppressRequested,
+          this, [this](localroute::Id bid) {
             if (GuardCanvasLocked()) return;
             if (CanvasBlockState* b = canvas_model_.FindBlock(bid)) {
               b->edit_time_suppressed = true;
               update();
             }
           });
-  connect(edit_time_popup_, &EditTimeCardPopup::HelpRequested, this,
+  connect(overlays_.edit_time_popup, &EditTimeCardPopup::HelpRequested, this,
           [this](const QString& topic) {
             QMessageBox::information(
                 this, QStringLiteral("Edit-Time Diagnostic Help"),
@@ -324,8 +326,9 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
                     .arg(topic));
           });
 
-  port_value_popover_ = new PortValuePopover(this);
-  connect(port_value_popover_, &PortValuePopover::BusLeafFilterChanged, this,
+  overlays_.port_value_popover = new PortValuePopover(this);
+  connect(overlays_.port_value_popover, &PortValuePopover::BusLeafFilterChanged,
+          this,
           [this](localroute::Id conn_id, const QStringList& leaves,
                  bool only_selected) {
             CanvasSignalState& sig = canvas_model_.EnsureSignal(conn_id);
@@ -337,9 +340,9 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
             MarkProjectModified();
             update();
           });
-  bus_element_picker_ = new BusElementPickerPopup(this);
-  connect(bus_element_picker_, &BusElementPickerPopup::ElementSelected, this,
-          &CanvasWidget::AddBusSelectorOutputPin);
+  overlays_.bus_element_picker = new BusElementPickerPopup(this);
+  connect(overlays_.bus_element_picker, &BusElementPickerPopup::ElementSelected,
+          this, &CanvasWidget::AddBusSelectorOutputPin);
 
   auto make_corner_pill = [&](canvas::ui::UiIcon icon, const QString& label,
                               const QString& tip) {
@@ -357,31 +360,31 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
     btn->adjustSize();
     return btn;
   };
-  explorer_toggle_pill_ = make_corner_pill(
+  overlays_.explorer_toggle_pill = make_corner_pill(
       canvas::ui::UiIcon::kPillExplorer, QStringLiteral("Explorer"),
       QStringLiteral("Toggle Explorer Bar"));
-  browser_toggle_pill_ = make_corner_pill(
+  overlays_.browser_toggle_pill = make_corner_pill(
       canvas::ui::UiIcon::kPillLibrary, QStringLiteral("Library"),
       QStringLiteral("Toggle Model Browser / Library"));
-  data_badge_pill_ =
+  overlays_.data_badge_pill =
       make_corner_pill(canvas::ui::UiIcon::kPillData, QStringLiteral("Data"),
                        QStringLiteral("Model Data & Signals"));
-  minimap_toggle_pill_ = make_corner_pill(
+  overlays_.minimap_toggle_pill = make_corner_pill(
       canvas::ui::UiIcon::kFit, QStringLiteral("Map: Auto"),
       QStringLiteral("鸟瞰预览模式 (点击切换 Auto / Always / Off)"));
-  perspectives_pill_ = make_corner_pill(canvas::ui::UiIcon::kPillPerspectives,
-                                        QStringLiteral("Perspectives"),
-                                        QStringLiteral("Canvas Perspectives"));
-  connect(explorer_toggle_pill_, &QPushButton::clicked, this,
+  overlays_.perspectives_pill = make_corner_pill(
+      canvas::ui::UiIcon::kPillPerspectives, QStringLiteral("Perspectives"),
+      QStringLiteral("Canvas Perspectives"));
+  connect(overlays_.explorer_toggle_pill, &QPushButton::clicked, this,
           &CanvasWidget::ToggleExplorerBarRequested);
-  connect(browser_toggle_pill_, &QPushButton::clicked, this,
+  connect(overlays_.browser_toggle_pill, &QPushButton::clicked, this,
           &CanvasWidget::ToggleModelBrowserRequested);
-  connect(data_badge_pill_, &QPushButton::clicked, this, [this]() {
+  connect(overlays_.data_badge_pill, &QPushButton::clicked, this, [this]() {
     SetCompilationVisualPreviewEnabled(!compilation_visual_preview_enabled_);
   });
-  connect(minimap_toggle_pill_, &QPushButton::clicked, this,
+  connect(overlays_.minimap_toggle_pill, &QPushButton::clicked, this,
           &CanvasWidget::CycleMinimapMode);
-  connect(perspectives_pill_, &QPushButton::clicked, this,
+  connect(overlays_.perspectives_pill, &QPushButton::clicked, this,
           [this]() { ShowBreakpointsDialog(); });
 
   sync_router_ = std::make_unique<localroute::LocalOrthogonalRouter>();
@@ -396,17 +399,8 @@ CanvasWidget::~CanvasWidget() {
   port_value_refresh_timer_.stop();
   minimap_refresh_timer_.stop();
   view_anim_timer_.stop();
-  inline_edit_target_ = EditPayload::TextTarget::kNone;
-  if (inline_line_edit_) {
-    inline_line_edit_->removeEventFilter(this);
-    inline_line_edit_ = nullptr;
-  }
-  if (inline_text_edit_) {
-    inline_text_edit_->removeEventFilter(this);
-    inline_text_edit_ = nullptr;
-  }
-  inline_eval_preview_ = nullptr;
-  inline_annot_toolbar_ = nullptr;
+  overlays_.inline_edit.target = EditPayload::TextTarget::kNone;
+  overlays_.DetachInlineEditors(this, /*delete_widgets=*/false);
   undo_stack_ = nullptr;
   page_undo_stacks_.clear();
   async_router_.reset();
@@ -458,17 +452,15 @@ void CanvasWidget::ClearTransientInteractionState() {
   render_state_.backdrop.Release();
   hover_name_revealed_block_id_ = 0;
   CancelInlineEdit();
-  if (edit_time_popup_) edit_time_popup_->hide();
-  if (port_value_popover_) port_value_popover_->hide();
-  if (bus_element_picker_) bus_element_picker_->hide();
-  if (trace_nav_bar_) trace_nav_bar_->hide();
+  overlays_.HideTransientPopups();
+  if (overlays_.trace_nav_bar) overlays_.trace_nav_bar->hide();
   pressed_already_single_selected_block_ = false;
   pressed_single_block_id_ = 0;
   goto_tear_off_active_ = false;
   goto_tear_off_source_id_ = 0;
   active_gesture_.emplace<std::monostate>();
-  inline_port_label_block_id_ = 0;
-  inline_port_label_pin_index_ = -1;
+  overlays_.inline_edit.port_label_block_id = 0;
+  overlays_.inline_edit.port_label_pin_index = -1;
 
   drag_kind_ = DragKind::kNone;
   drag_button_ = Qt::NoButton;
@@ -480,7 +472,6 @@ void CanvasWidget::ClearTransientInteractionState() {
   shift_click_toggle_pending_ = false;
   shift_click_block_ = 0;
   minimap_visible_ = false;
-  marquee_additive_ = false;
   has_empty_box_cue_ = false;
   hover_pin_ = PinHit{};
   wire_src_ = PinHit{};
@@ -506,26 +497,6 @@ void CanvasWidget::ClearTransientInteractionState() {
   drag_initial_annotations_.clear();
   drag_before_annotations_snapshot_.clear();
   dup_prev_selected_blocks_.clear();
-  area_drag_block_ids_.clear();
-  area_drag_block_initial_.clear();
-  area_drag_ann_initial_.clear();
-  area_drag_before_routes_.clear();
-  area_drag_move_contents_ = true;
-  area_drag_duplicate_ = false;
-  area_dup_spawned_ = false;
-  marquee_enter_order_.clear();
-  marquee_base_blocks_.clear();
-  marquee_base_conns_.clear();
-  marquee_base_dangling_.clear();
-  marquee_base_annotations_.clear();
-  marquee_base_areas_.clear();
-  marquee_base_area_id_ = 0;
-  marquee_base_ref_kind_ = ReferenceSelectionKind::kNone;
-  marquee_base_ref_block_id_ = 0;
-  marquee_base_ref_conn_id_ = 0;
-  marquee_base_has_last_sig_click_ = false;
-  marquee_base_last_sig_click_world_ = QPointF{};
-  marquee_base_last_sig_click_conn_id_ = 0;
   click_selected_candidate_block_ = 0;
   shift_disconnected_conns_.clear();
   shift_signal_visuals_.clear();
@@ -541,7 +512,6 @@ void CanvasWidget::ClearTransientInteractionState() {
   last_signal_click_conn_id_ = 0;
   hover_area_id_ = 0;
   hover_area_edge_ = -1;
-  active_annotation_id_ = 0;
   ClearReferenceSelection();
   focused_block_id_ = 0;
   hover_block_id_ = 0;
@@ -1003,9 +973,11 @@ void CanvasWidget::CaptureSelectedAnnotationsForDrag() {
   if (selected_area_id_ != 0) ids.insert(selected_area_id_);
   if (ids.empty()) return;
   // Ordinary one-note drags already captured the initial rectangle at press.
-  if (drag_kind_ == DragKind::kMoveAnnotation && ids.size() == 1 &&
-      ids.count(active_annotation_id_))
+  const auto* note = Gesture<AnnotationMoveSession>();
+  if (drag_kind_ == DragKind::kMoveAnnotation && note && ids.size() == 1 &&
+      ids.count(note->id)) {
     return;
+  }
   drag_before_annotations_snapshot_ = canvas_model_.annotations();
   for (const CanvasAnnotation& a : canvas_model_.annotations()) {
     if (ids.count(a.id)) {

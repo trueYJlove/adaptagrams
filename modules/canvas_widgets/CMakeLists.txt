@@ -25,6 +25,7 @@ add_library(canvas_widgets STATIC
     canvas_cursors.h
     canvas_cursors.cc
     canvas_overlays.h
+  canvas_overlay_host.h
     canvas_overlay_bars.cc
     canvas_overlay_widgets.cc
     canvas_overlay_dialogs.cc

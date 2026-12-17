@@ -913,8 +913,9 @@ void CanvasWidget::UpdateOrthogonalSegmentDrag(
     ok = async_router_->MoveRouteSegment(id, index, new_coord, &changed);
     if (ok) EnsureAsyncTimerRunning();
   }
-  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-  RecordRouteSample(route_time_ms_);
+  render_state_.metrics.route_time_ms =
+      static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(render_state_.metrics.route_time_ms);
   if (ok) {
     for (const auto changed_id : changed) {
       if (const auto it = session.candidates.find(changed_id);

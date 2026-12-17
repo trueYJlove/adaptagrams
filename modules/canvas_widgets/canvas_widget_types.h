@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "canvas/core/canvas_model.h"
@@ -36,6 +37,50 @@ struct CanvasPageSnapshot {
 };
 
 namespace canvas_widget_detail {
+
+enum class ReferenceSelectionKind { kNone, kBlock, kConn };
+
+struct MarqueeEntry {
+  enum class Kind { kBlock, kConn } kind = Kind::kBlock;
+  localroute::Id id = 0;
+  bool operator==(const MarqueeEntry& other) const {
+    return kind == other.kind && id == other.id;
+  }
+};
+
+struct MarqueeSession {
+  bool additive = false;
+  std::vector<MarqueeEntry> enter_order;
+  std::unordered_set<localroute::Id> base_blocks;
+  std::unordered_set<localroute::Id> base_conns;
+  std::unordered_set<localroute::Id> base_dangling;
+  std::unordered_set<localroute::Id> base_annotations;
+  std::unordered_set<localroute::Id> base_areas;
+  localroute::Id base_area_id = 0;
+  ReferenceSelectionKind base_ref_kind = ReferenceSelectionKind::kNone;
+  localroute::Id base_ref_block_id = 0;
+  localroute::Id base_ref_conn_id = 0;
+  bool base_has_last_sig_click = false;
+  QPointF base_last_sig_click_world;
+  localroute::Id base_last_sig_click_conn_id = 0;
+};
+
+struct AreaDragSession {
+  localroute::Id area_id = 0;
+  localroute::Rect initial_rect{};
+  std::vector<localroute::Id> block_ids;
+  std::unordered_map<localroute::Id, localroute::Rect> block_initial;
+  std::vector<std::pair<localroute::Id, localroute::Rect>> ann_initial;
+  std::vector<std::pair<localroute::Id, localroute::Route>> before_routes;
+  bool move_contents = true;
+  bool duplicate = false;
+  bool dup_spawned = false;
+};
+
+struct AnnotationMoveSession {
+  localroute::Id id = 0;
+  localroute::Rect initial_rect{};
+};
 
 inline localroute::Config BuildRouterConfig(
     bool nudging, const canvas::core::InteractionConfig& interaction) {

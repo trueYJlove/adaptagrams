@@ -72,8 +72,8 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
     return;
   }
   if (resolved_shortcut == "toggle_hints") {
-    if (hints_panel_) {
-      hints_panel_->ToggleCollapsed();
+    if (overlays_.hints_panel) {
+      overlays_.hints_panel->ToggleCollapsed();
       LayoutOverlayWidgets();
     }
     return;
@@ -353,9 +353,10 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
   }
 
   if (ctrl && event->key() == Qt::Key_Period) {
-    const qint64 now = fps_clock_.elapsed();
-    const bool repeated = now - quick_insert_last_press_ms_ <= 450;
-    quick_insert_last_press_ms_ = repeated ? -10000 : now;
+    const qint64 now = render_state_.metrics.fps_clock.elapsed();
+    const bool repeated =
+        now - overlays_.inline_edit.quick_insert_last_press_ms <= 450;
+    overlays_.inline_edit.quick_insert_last_press_ms = repeated ? -10000 : now;
     BeginQuickInsert(InsertionAnchor(), 0, repeated ? 0 : 1);
     return;
   }

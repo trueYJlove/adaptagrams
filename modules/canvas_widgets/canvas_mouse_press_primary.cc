@@ -114,7 +114,7 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
   }
   localroute::Id name_bid = 0;
   if (!canvas_locked && HitTestBlockNameLabel(event->pos(), &name_bid)) {
-    const qint64 now = fps_clock_.elapsed();
+    const qint64 now = render_state_.metrics.fps_clock.elapsed();
     if (selected_blocks_.count(name_bid) &&
         click_selected_candidate_block_ == name_bid &&
         now - click_selected_time_ms_ >= 350 &&
@@ -266,7 +266,7 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     pressed_already_single_selected_block_ = already_single;
     pressed_single_block_id_ = already_single ? hit : 0;
     click_selected_candidate_block_ = hit;
-    click_selected_time_ms_ = fps_clock_.elapsed();
+    click_selected_time_ms_ = render_state_.metrics.fps_clock.elapsed();
     drag_kind_ = DragKind::kMoveBlocks;
     drag_start_world_ = world_pos;
     for (localroute::Id id : selected_blocks_) {
@@ -288,8 +288,7 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
   // Multi-selection group bounding box edge drags all selected items.
   if (!canvas_locked && HitTestMultiSelectionBoxEdge(event->pos())) {
     if (selected_blocks_.empty()) {
-      active_annotation_id_ = 0;
-      annotation_drag_initial_rect_ = {};
+      active_gesture_.emplace<std::monostate>();
       drag_kind_ = DragKind::kMoveAnnotation;
       drag_start_world_ = world_pos;
       CaptureSelectedAnnotationsForDrag();
@@ -537,8 +536,6 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
         }
         if (!selected_blocks_.empty() &&
             selected_annotations_.count(ann_id) != 0) {
-          active_annotation_id_ = ann_id;
-          annotation_drag_initial_rect_ = a.rect;
           drag_initial_rects_.clear();
           for (localroute::Id id : selected_blocks_) {
             const auto bit = view.all_blocks().find(id);
@@ -557,8 +554,8 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
           emit SelectionChanged();
           return;
         }
-        active_annotation_id_ = ann_id;
-        annotation_drag_initial_rect_ = a.rect;
+        active_gesture_.emplace<AnnotationMoveSession>(
+            AnnotationMoveSession{ann_id, a.rect});
         drag_kind_ = DragKind::kMoveAnnotation;
         CaptureSelectedAnnotationsForDrag();
         drag_start_world_ = world_pos;
@@ -585,45 +582,42 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     for (const CanvasAnnotation& a : canvas_model_.annotations()) {
       if (a.id == area_id) {
         selected_area_id_ = area_id;
-        active_annotation_id_ = area_id;
-        annotation_drag_initial_rect_ = a.rect;
         drag_start_world_ = world_pos;
         drag_kind_ = DragKind::kMoveArea;
-        area_drag_move_contents_ = !(event->modifiers() & Qt::AltModifier);
-        area_drag_duplicate_ = (event->modifiers() & Qt::ControlModifier) != 0;
-        area_dup_spawned_ = false;
-        area_drag_block_ids_.clear();
-        area_drag_block_initial_.clear();
-        area_drag_ann_initial_.clear();
-        area_drag_before_routes_.clear();
-        if (area_drag_move_contents_ || area_drag_duplicate_) {
+        auto& area = active_gesture_.emplace<AreaDragSession>();
+        area.area_id = area_id;
+        area.initial_rect = a.rect;
+        area.move_contents = !(event->modifiers() & Qt::AltModifier);
+        area.duplicate = (event->modifiers() & Qt::ControlModifier) != 0;
+        area.dup_spawned = false;
+        if (area.move_contents || area.duplicate) {
           for (const auto& kv : view.all_blocks()) {
             const localroute::Rect& br = kv.second.rect;
             if (br.l >= a.rect.l && br.r <= a.rect.r && br.t >= a.rect.t &&
                 br.b <= a.rect.b) {
-              area_drag_block_ids_.push_back(kv.first);
-              area_drag_block_initial_.emplace(kv.first, br);
+              area.block_ids.push_back(kv.first);
+              area.block_initial.emplace(kv.first, br);
             }
           }
           for (const CanvasAnnotation& child : canvas_model_.annotations()) {
             if (child.id == area_id) continue;
             if (child.rect.l >= a.rect.l && child.rect.r <= a.rect.r &&
                 child.rect.t >= a.rect.t && child.rect.b <= a.rect.b) {
-              area_drag_ann_initial_.emplace_back(child.id, child.rect);
+              area.ann_initial.emplace_back(child.id, child.rect);
             }
           }
           std::unordered_set<localroute::Id> seen_conns;
-          for (localroute::Id bid : area_drag_block_ids_) {
+          for (localroute::Id bid : area.block_ids) {
             for (localroute::Id cid : view.adjacent_conns(bid)) {
               if (!seen_conns.insert(cid).second) continue;
               const auto rit = view.all_routes().find(cid);
               if (rit != view.all_routes().end()) {
-                area_drag_before_routes_.emplace_back(cid, rit->second);
+                area.before_routes.emplace_back(cid, rit->second);
               }
             }
           }
         }
-        if (!area_drag_duplicate_) {
+        if (!area.duplicate) {
           ClearAllSelectionSets();
           selected_area_id_ = area_id;
         }
@@ -641,23 +635,22 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     update();
     return;
   }
-  marquee_base_blocks_ = selected_blocks_;
-  marquee_base_conns_ = highlighted_conns_;
-  marquee_base_dangling_ = selected_dangling_ids_;
-  marquee_base_annotations_ = selected_annotations_;
-  marquee_base_areas_ = selected_area_ids_;
-  marquee_base_area_id_ = selected_area_id_;
-  marquee_base_ref_kind_ = reference_kind_;
-  marquee_base_ref_block_id_ = reference_block_id_;
-  marquee_base_ref_conn_id_ = reference_conn_id_;
-  marquee_base_has_last_sig_click_ = has_last_signal_click_;
-  marquee_base_last_sig_click_world_ = last_signal_click_world_;
-  marquee_base_last_sig_click_conn_id_ = last_signal_click_conn_id_;
-  marquee_enter_order_.clear();
-
-  marquee_additive_ =
+  auto& marquee = active_gesture_.emplace<MarqueeSession>();
+  marquee.base_blocks = selected_blocks_;
+  marquee.base_conns = highlighted_conns_;
+  marquee.base_dangling = selected_dangling_ids_;
+  marquee.base_annotations = selected_annotations_;
+  marquee.base_areas = selected_area_ids_;
+  marquee.base_area_id = selected_area_id_;
+  marquee.base_ref_kind = reference_kind_;
+  marquee.base_ref_block_id = reference_block_id_;
+  marquee.base_ref_conn_id = reference_conn_id_;
+  marquee.base_has_last_sig_click = has_last_signal_click_;
+  marquee.base_last_sig_click_world = last_signal_click_world_;
+  marquee.base_last_sig_click_conn_id = last_signal_click_conn_id_;
+  marquee.additive =
       (event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier)) != 0;
-  if (!marquee_additive_) {
+  if (!marquee.additive) {
     ClearAllSelectionSets();
   }
   has_empty_box_cue_ = false;

@@ -439,8 +439,9 @@ std::vector<localroute::Id> CanvasWidget::AutoRouteSelection() {
     changed = async_router_->AutoRouteConnectors(targets);
     EnsureAsyncTimerRunning();
   }
-  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-  RecordRouteSample(route_time_ms_);
+  render_state_.metrics.route_time_ms =
+      static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(render_state_.metrics.route_time_ms);
   const auto& new_routes = ActiveView().all_routes();
   for (localroute::Id cid : changed) {
     if (const auto it = new_routes.find(cid); it != new_routes.end()) {
@@ -1126,8 +1127,9 @@ void CanvasWidget::ArrangeSystemAutomatically() {
   const bool changed = LayoutChangesDocument(cmd);
   if (changed) ApplyLayoutVisuals(cmd, /*is_redo=*/true);
 
-  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-  RecordRouteSample(route_time_ms_);
+  render_state_.metrics.route_time_ms =
+      static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(render_state_.metrics.route_time_ms);
   if (!changed) {
     // A no-op push would discard redo and mark a clean stack as dirty.
     emit StatusChanged();

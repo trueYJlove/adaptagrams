@@ -147,7 +147,7 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
     setCursor(Qt::OpenHandCursor);
     return;
   }
-  if (palette_tool_ == PaletteTool::kZoom) {
+  if (overlays_.palette_tool == PaletteTool::kZoom) {
     setCursor(Qt::CrossCursor);
     return;
   }
@@ -155,8 +155,8 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
     setCursor(Qt::ArrowCursor);
     return;
   }
-  if (palette_tool_ == PaletteTool::kAnnotation ||
-      palette_tool_ == PaletteTool::kArea) {
+  if (overlays_.palette_tool == PaletteTool::kAnnotation ||
+      overlays_.palette_tool == PaletteTool::kArea) {
     setCursor(Qt::CrossCursor);
     return;
   }
@@ -237,9 +237,11 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
 void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   CancelCameraAnimation();
   if (drag_kind_ != DragKind::kNone) return;
-  if (edit_time_popup_ && edit_time_popup_->isVisible()) edit_time_popup_->hide();
-  if (port_value_popover_ && port_value_popover_->isVisible()) {
-    port_value_popover_->hide();
+  if (overlays_.edit_time_popup && overlays_.edit_time_popup->isVisible())
+    overlays_.edit_time_popup->hide();
+  if (overlays_.port_value_popover &&
+      overlays_.port_value_popover->isVisible()) {
+    overlays_.port_value_popover->hide();
   }
   last_mouse_pos_ = event->pos();
   pointer_in_canvas_ = true;
@@ -348,21 +350,21 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
 
   // Palette non-pointer tool clicks (Zoom / Annotation / Area).
   if (event->button() == Qt::LeftButton &&
-      palette_tool_ != PaletteTool::kPointer) {
-    if (palette_tool_ == PaletteTool::kZoom) {
+      overlays_.palette_tool != PaletteTool::kPointer) {
+    if (overlays_.palette_tool == PaletteTool::kZoom) {
       drag_kind_ = DragKind::kZoomBox;
       drag_start_world_ = ScreenToWorld(event->pos());
       drag_current_world_ = drag_start_world_;
       return;
     }
-    if (palette_tool_ == PaletteTool::kArea) {
+    if (overlays_.palette_tool == PaletteTool::kArea) {
       if (GuardCanvasLocked()) return;
       drag_kind_ = DragKind::kCreateAreaBox;
       drag_start_world_ = ScreenToWorld(event->pos());
       drag_current_world_ = drag_start_world_;
       return;
     }
-    if (palette_tool_ == PaletteTool::kAnnotation) {
+    if (overlays_.palette_tool == PaletteTool::kAnnotation) {
       if (GuardCanvasLocked()) return;
       const QPointF wp = ScreenToWorld(event->pos());
       if (!CheckIdCapacity(next_annotation_id_)) return;
@@ -379,8 +381,9 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
       canvas_model_.annotations().push_back(std::move(a));
       cmd.after_annotations = canvas_model_.annotations();
       PushEditPayload(std::move(cmd), QStringLiteral("Add Annotation"));
-      palette_tool_ = PaletteTool::kPointer;
-      if (editor_palette_) editor_palette_->SetActiveTool(PaletteTool::kPointer);
+      overlays_.palette_tool = PaletteTool::kPointer;
+      if (overlays_.editor_palette)
+        overlays_.editor_palette->SetActiveTool(PaletteTool::kPointer);
       update();
       BeginInlineEdit(EditPayload::TextTarget::kAnnotationText, aid,
                       event->pos(), "Annotation", true);
@@ -401,9 +404,10 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     SyncActionBarOverlay();
     update();
   }
-  if (bus_element_picker_ && bus_element_picker_->isVisible() &&
-      !bus_element_picker_->geometry().contains(event->pos())) {
-    bus_element_picker_->hide();
+  if (overlays_.bus_element_picker &&
+      overlays_.bus_element_picker->isVisible() &&
+      !overlays_.bus_element_picker->geometry().contains(event->pos())) {
+    overlays_.bus_element_picker->hide();
   }
   pressed_already_single_selected_block_ = false;
   pressed_single_block_id_ = 0;
@@ -443,8 +447,8 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   if (HitTestBadge(event->pos(), &badge_hit)) {
     if (badge_hit.kind == BadgeHitRect::Kind::kEditTime) {
       const CanvasBlockState* b = canvas_model_.FindBlock(badge_hit.object_id);
-      if (b && edit_time_popup_) {
-        edit_time_popup_->ShowForBlock(
+      if (b && overlays_.edit_time_popup) {
+        overlays_.edit_time_popup->ShowForBlock(
             badge_hit.object_id, b->edit_time_error,
             b->edit_time_error ? QStringLiteral("Edit-Time Error")
                                : QStringLiteral("Edit-Time Warning"),
@@ -460,8 +464,8 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
       return;
     } else if (badge_hit.kind == BadgeHitRect::Kind::kPortValue) {
       const CanvasSignalState* s = canvas_model_.FindSignal(badge_hit.object_id);
-      if (s && port_value_popover_) {
-        port_value_popover_->ShowSignal(
+      if (s && overlays_.port_value_popover) {
+        overlays_.port_value_popover->ShowSignal(
             badge_hit.object_id,
             s->name.empty() ? QString("Signal #%1").arg(badge_hit.object_id)
                             : QString::fromUtf8(s->name.c_str()),

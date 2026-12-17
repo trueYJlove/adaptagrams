@@ -968,20 +968,20 @@ void CanvasWidget::DrawHud(QPainter* painter) {
        QColor(15, 23, 42)},
       {QStringLiteral("帧率 / 缩放"),
        QString("%1 fps | %2% (%3x)")
-           .arg(current_fps_, 0, 'f', 1)
+           .arg(render_state_.metrics.current_fps, 0, 'f', 1)
            .arg(zoom_pct)
            .arg(zoom_, 0, 'f', 2),
        QColor(15, 23, 42)},
       {QStringLiteral("布线耗时"),
        QString("%1 ms (P99 %2 ms)")
-           .arg(route_time_ms_, 0, 'f', 3)
+           .arg(render_state_.metrics.route_time_ms, 0, 'f', 3)
            .arg(RouteP99Ms(), 0, 'f', 3),
        QColor(15, 23, 42)},
       {QStringLiteral("绘制耗时"),
        QString("%1 ms (可见 %2 / %3)")
-           .arg(paint_time_ms_, 0, 'f', 3)
-           .arg(visible_block_count_)
-           .arg(visible_conn_count_),
+           .arg(render_state_.metrics.paint_time_ms, 0, 'f', 3)
+           .arg(render_state_.metrics.visible_block_count)
+           .arg(render_state_.metrics.visible_conn_count),
        QColor(15, 23, 42)},
       {QStringLiteral("连线状态"),
        QString("Valid %1 | Pending %2 | Display %3")

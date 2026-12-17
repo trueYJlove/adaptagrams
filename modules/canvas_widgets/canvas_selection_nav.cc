@@ -258,8 +258,9 @@ void CanvasWidget::MoveSelectionBy(double dx, double dy) {
   }
   drag_initial_rects_.clear();
   drag_initial_routes_.clear();
-  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-  RecordRouteSample(route_time_ms_);
+  render_state_.metrics.route_time_ms =
+      static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(render_state_.metrics.route_time_ms);
   PushEditPayload(std::move(command), QStringLiteral("Nudge Blocks"));
   RefreshWorldBounds();
   RefreshAfterIncrementalEdit();

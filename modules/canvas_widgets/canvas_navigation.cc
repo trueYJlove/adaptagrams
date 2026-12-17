@@ -22,8 +22,8 @@ void CanvasWidget::SetFitAnimationMs(int ms) {
 }
 
 void CanvasWidget::CancelCameraAnimation() {
-  if (view_anim_active_) {
-    view_anim_active_ = false;
+  if (render_state_.camera_anim.active) {
+    render_state_.camera_anim.active = false;
     view_anim_timer_.stop();
   }
 }
@@ -48,12 +48,12 @@ void CanvasWidget::AnimateCameraTo(double target_zoom,
     emit StatusChanged();
     return;
   }
-  view_anim_start_zoom_ = zoom_;
-  view_anim_target_zoom_ = clamped_zoom;
-  view_anim_start_pan_ = pan_offset_;
-  view_anim_target_pan_ = target_pan;
-  view_anim_active_ = true;
-  view_anim_clock_.restart();
+  render_state_.camera_anim.start_zoom = zoom_;
+  render_state_.camera_anim.target_zoom = clamped_zoom;
+  render_state_.camera_anim.start_pan = pan_offset_;
+  render_state_.camera_anim.target_pan = target_pan;
+  render_state_.camera_anim.active = true;
+  render_state_.camera_anim.clock.restart();
   if (!view_anim_timer_.isActive()) {
     view_anim_timer_.start();
   }
@@ -61,24 +61,28 @@ void CanvasWidget::AnimateCameraTo(double target_zoom,
 }
 
 void CanvasWidget::StepCameraAnimation() {
-  if (!view_anim_active_) {
+  if (!render_state_.camera_anim.active) {
     view_anim_timer_.stop();
     return;
   }
   const int duration = std::max(1, interaction_config_.fit_animation_ms);
   const double t = std::clamp(
-      static_cast<double>(view_anim_clock_.elapsed()) /
+      static_cast<double>(render_state_.camera_anim.clock.elapsed()) /
           static_cast<double>(duration),
       0.0, 1.0);
   const double ease = 1.0 - std::pow(1.0 - t, 3.0);
-  zoom_ = view_anim_start_zoom_ +
-          (view_anim_target_zoom_ - view_anim_start_zoom_) * ease;
-  pan_offset_ = view_anim_start_pan_ +
-                (view_anim_target_pan_ - view_anim_start_pan_) * ease;
+  zoom_ = render_state_.camera_anim.start_zoom +
+          (render_state_.camera_anim.target_zoom -
+           render_state_.camera_anim.start_zoom) *
+              ease;
+  pan_offset_ = render_state_.camera_anim.start_pan +
+                (render_state_.camera_anim.target_pan -
+                 render_state_.camera_anim.start_pan) *
+                    ease;
   SyncCameraState();
   if (t >= 1.0 - 1e-6) {
-    zoom_ = view_anim_target_zoom_;
-    pan_offset_ = view_anim_target_pan_;
+    zoom_ = render_state_.camera_anim.target_zoom;
+    pan_offset_ = render_state_.camera_anim.target_pan;
     CancelCameraAnimation();
   }
   UpdateViewportPriority();
@@ -96,9 +100,9 @@ void CanvasWidget::FitAll() {
       interaction_config_.fit_padding_min_px,
       std::min(width(), height()) * interaction_config_.fit_padding_fraction);
   double left_pad = pad;
-  if (editor_palette_ && editor_palette_->isVisible()) {
+  if (overlays_.editor_palette && overlays_.editor_palette->isVisible()) {
     const double palette_right =
-        static_cast<double>(editor_palette_->geometry().right() + 1);
+        static_cast<double>(overlays_.editor_palette->geometry().right() + 1);
     if (palette_right > 0.0 && palette_right < static_cast<double>(width()) * 0.5) {
       left_pad = std::max(pad, palette_right + 12.0);
     }
@@ -398,20 +402,20 @@ bool CanvasWidget::ShouldShowMinimap() const {
 }
 
 void CanvasWidget::SyncMinimapTogglePill() {
-  if (!minimap_toggle_pill_) return;
+  if (!overlays_.minimap_toggle_pill) return;
   using canvas::core::MinimapMode;
   switch (interaction_config_.minimap_mode) {
     case MinimapMode::kAuto:
-      minimap_toggle_pill_->setText(QStringLiteral("Map: Auto"));
+      overlays_.minimap_toggle_pill->setText(QStringLiteral("Map: Auto"));
       break;
     case MinimapMode::kAlways:
-      minimap_toggle_pill_->setText(QStringLiteral("Map: Always"));
+      overlays_.minimap_toggle_pill->setText(QStringLiteral("Map: Always"));
       break;
     case MinimapMode::kOff:
-      minimap_toggle_pill_->setText(QStringLiteral("Map: Off"));
+      overlays_.minimap_toggle_pill->setText(QStringLiteral("Map: Off"));
       break;
   }
-  minimap_toggle_pill_->adjustSize();
+  overlays_.minimap_toggle_pill->adjustSize();
   LayoutOverlayWidgets();
 }
 
@@ -474,18 +478,19 @@ QRectF CanvasWidget::MinimapInnerRect(const QRectF& map_rect,
 
 QRectF CanvasWidget::MinimapRect() const {
   int pill_h = 0;
-  if (data_badge_pill_ && data_badge_pill_->isVisible()) {
-    pill_h = std::max(pill_h, data_badge_pill_->height());
+  if (overlays_.data_badge_pill && overlays_.data_badge_pill->isVisible()) {
+    pill_h = std::max(pill_h, overlays_.data_badge_pill->height());
   }
-  if (minimap_toggle_pill_ && minimap_toggle_pill_->isVisible()) {
-    pill_h = std::max(pill_h, minimap_toggle_pill_->height());
+  if (overlays_.minimap_toggle_pill &&
+      overlays_.minimap_toggle_pill->isVisible()) {
+    pill_h = std::max(pill_h, overlays_.minimap_toggle_pill->height());
   }
   const double bottom_reserve = pill_h > 0 ? static_cast<double>(pill_h) + 18.0
                                            : 12.0;
   double top_reserve = 8.0;
   for (const QWidget* top_pill :
-       {static_cast<const QWidget*>(explorer_toggle_pill_),
-        static_cast<const QWidget*>(browser_toggle_pill_)}) {
+       {static_cast<const QWidget*>(overlays_.explorer_toggle_pill),
+        static_cast<const QWidget*>(overlays_.browser_toggle_pill)}) {
     if (top_pill && top_pill->isVisible()) {
       top_reserve =
           std::max(top_reserve,
@@ -500,20 +505,21 @@ QRectF CanvasWidget::MinimapRect() const {
       std::max(top_reserve, static_cast<double>(height()) - h - bottom_reserve);
 
   double left_reserve = 10.0;
-  if (editor_palette_ && editor_palette_->isVisible()) {
-    const double pal_top = static_cast<double>(editor_palette_->y());
-    const double pal_bot = pal_top + static_cast<double>(editor_palette_->height());
+  if (overlays_.editor_palette && overlays_.editor_palette->isVisible()) {
+    const double pal_top = static_cast<double>(overlays_.editor_palette->y());
+    const double pal_bot =
+        pal_top + static_cast<double>(overlays_.editor_palette->height());
     if (y < pal_bot + 8.0 && (y + h) > pal_top - 8.0) {
-      left_reserve = std::max(
-          left_reserve,
-          static_cast<double>(editor_palette_->x() + editor_palette_->width() +
-                              10));
+      left_reserve =
+          std::max(left_reserve,
+                   static_cast<double>(overlays_.editor_palette->x() +
+                                       overlays_.editor_palette->width() + 10));
     }
   }
   double right_limit = static_cast<double>(width()) - 16.0;
   for (const QWidget* right_ov :
-       {static_cast<const QWidget*>(trace_nav_bar_),
-        static_cast<const QWidget*>(hints_panel_)}) {
+       {static_cast<const QWidget*>(overlays_.trace_nav_bar),
+        static_cast<const QWidget*>(overlays_.hints_panel)}) {
     if (right_ov && right_ov->isVisible()) {
       const double ov_top = static_cast<double>(right_ov->y());
       const double ov_bot = ov_top + static_cast<double>(right_ov->height());

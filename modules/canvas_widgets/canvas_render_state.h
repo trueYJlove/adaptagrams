@@ -5,6 +5,7 @@
 #ifndef LOCALROUTE_CANVAS_WIDGETS_CANVAS_RENDER_STATE_H_
 #define LOCALROUTE_CANVAS_WIDGETS_CANVAS_RENDER_STATE_H_
 
+#include <QElapsedTimer>
 #include <QImage>
 #include <QLineF>
 #include <QPixmap>
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <unordered_set>
 #include <vector>
 
@@ -146,10 +148,34 @@ struct SceneBackdropCache {
   }
 };
 
+struct CameraAnimState {
+  QElapsedTimer clock;
+  bool active = false;
+  double start_zoom = 1.0;
+  double target_zoom = 1.0;
+  QPointF start_pan;
+  QPointF target_pan;
+};
+
+struct CanvasMetricsState {
+  bool port_value_refresh_pending = false;
+  int port_value_refresh_count = 0;
+  QElapsedTimer fps_clock;
+  std::deque<qint64> frame_timestamps_ms;
+  std::deque<double> route_samples_ms;
+  double route_time_ms = 0.0;
+  double paint_time_ms = 0.0;
+  double current_fps = 0.0;
+  std::size_t visible_block_count = 0;
+  std::size_t visible_conn_count = 0;
+};
+
 struct CanvasRenderState {
   SignalScratchBuffers signal_scratch;
   MinimapCacheState minimap;
   SceneBackdropCache backdrop;
+  CameraAnimState camera_anim;
+  CanvasMetricsState metrics;
 };
 
 }  // namespace canvas_widget_detail

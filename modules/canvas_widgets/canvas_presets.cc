@@ -154,7 +154,7 @@ void CanvasWidget::InstallInitialRouter(
   }
   SyncRouterEquipotentialNets();
 
-  route_time_ms_ = setup_ms;
+  render_state_.metrics.route_time_ms = setup_ms;
   RecordRouteSample(setup_ms);
   SyncActionBarOverlay();
   update();
@@ -197,7 +197,7 @@ void CanvasWidget::ResetCanvasStateForLoad() {
   viewmarks_.clear();
   sample_time_filter_.clear();
   content_preview_cache_.clear();
-  route_samples_ms_.clear();
+  render_state_.metrics.route_samples_ms.clear();
   SyncActionBarOverlay();
   emit BreadcrumbChanged(BuildBreadcrumb());
 }

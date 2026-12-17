@@ -176,8 +176,8 @@ bool CanvasWidget::PrepareBlockCopies(
   if (!clipboard && !CaptureSubtrees(roots, &drag)) return false;
   const auto& pages = clipboard ? *clipboard : drag;
   const auto connections = clipboard
-                               ? clipboard_command_.conns.size() +
-                                     clipboard_command_.dangling_signals.size()
+                               ? clipboard_.command.conns.size() +
+                                     clipboard_.command.dangling_signals.size()
                                : ActiveView().all_conns().size();
   if (!CheckCopyCapacity(roots.size(), connections, pages, annotations))
     return false;
@@ -219,23 +219,25 @@ bool CanvasWidget::PrepareBlockCopies(
 }
 
 bool CanvasWidget::BeginAreaCopy(BlockCopies* copies) {
+  auto* area = Gesture<AreaDragSession>();
+  if (!area) return false;
   auto& annotations = canvas_model_.annotations();
   std::unordered_map<Id, std::size_t> source;
   source.reserve(annotations.size());
   for (std::size_t i = 0; i < annotations.size(); ++i)
     source.emplace(annotations[i].id, i);
   std::vector<CanvasAnnotation> group;
-  group.reserve(area_drag_ann_initial_.size() + 1);
+  group.reserve(area->ann_initial.size() + 1);
   auto include = [&](Id id) {
     const auto it = source.find(id);
     if (it == source.end()) return false;
     group.push_back(annotations[it->second]);
     return true;
   };
-  if (!include(active_annotation_id_)) return false;
-  for (const auto& child : area_drag_ann_initial_)
+  if (!include(area->area_id)) return false;
+  for (const auto& child : area->ann_initial)
     if (!include(child.first)) return false;
-  if (!PrepareBlockCopies(area_drag_block_ids_, copies, nullptr,
+  if (!PrepareBlockCopies(area->block_ids, copies, nullptr,
                           AnnotationIdCount(group)))
     return false;
 
@@ -254,18 +256,18 @@ bool CanvasWidget::BeginAreaCopy(BlockCopies* copies) {
     }
   }
 
-  area_dup_spawned_ = true;
+  area->dup_spawned = true;
   pending_dup_cmd_ = EditPayload{};
   pending_dup_cmd_.kind = EditPayload::Kind::kAddItems;
   pending_dup_cmd_.before_annotations = annotations;
-  annotation_drag_initial_rect_ = group.front().rect;
-  active_annotation_id_ = group.front().id;
-  selected_area_id_ = active_annotation_id_;
-  area_drag_ann_initial_.clear();
+  area->initial_rect = group.front().rect;
+  area->area_id = group.front().id;
+  selected_area_id_ = area->area_id;
+  area->ann_initial.clear();
   for (auto& item : group) {
     item.z_order = canvas_model_.NextZOrder();
-    if (item.id != active_annotation_id_)
-      area_drag_ann_initial_.emplace_back(item.id, item.rect);
+    if (item.id != area->area_id)
+      area->ann_initial.emplace_back(item.id, item.rect);
     annotations.push_back(std::move(item));
   }
   return true;

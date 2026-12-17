@@ -111,8 +111,8 @@ void CanvasWidget::RefreshViewmarksValidity() {
     mark.dimmed = !BuildPagePath(mark.page_id, &path);
     if (!mark.dimmed) mark.navigation_stack = std::move(path);
   }
-  if (viewmarks_gallery_ && viewmarks_gallery_->isVisible()) {
-    viewmarks_gallery_->Populate(PersonalViewmarks(), viewmarks_);
+  if (overlays_.viewmarks_gallery && overlays_.viewmarks_gallery->isVisible()) {
+    overlays_.viewmarks_gallery->Populate(PersonalViewmarks(), viewmarks_);
   }
 }
 
@@ -213,32 +213,34 @@ bool CanvasWidget::JumpToViewmarkById(const QString& id, bool is_model) {
 }
 
 ViewmarksGalleryWidget* CanvasWidget::OpenViewmarksGallery() {
-  if (!viewmarks_gallery_) {
-    viewmarks_gallery_ = new ViewmarksGalleryWidget(this);
-    connect(viewmarks_gallery_, &ViewmarksGalleryWidget::AddViewmarkRequested,
-            this, &CanvasWidget::AddCurrentViewmark);
-    connect(viewmarks_gallery_, &ViewmarksGalleryWidget::JumpViewmarkRequested,
-            this, &CanvasWidget::JumpToViewmarkById);
-    connect(viewmarks_gallery_,
+  if (!overlays_.viewmarks_gallery) {
+    overlays_.viewmarks_gallery = new ViewmarksGalleryWidget(this);
+    connect(overlays_.viewmarks_gallery,
+            &ViewmarksGalleryWidget::AddViewmarkRequested, this,
+            &CanvasWidget::AddCurrentViewmark);
+    connect(overlays_.viewmarks_gallery,
+            &ViewmarksGalleryWidget::JumpViewmarkRequested, this,
+            &CanvasWidget::JumpToViewmarkById);
+    connect(overlays_.viewmarks_gallery,
             &ViewmarksGalleryWidget::DeleteViewmarkRequested, this,
             [this](const QString& id, bool model) {
               EditViewmark(id, model, ViewmarkAction::kDelete);
             });
-    connect(viewmarks_gallery_,
+    connect(overlays_.viewmarks_gallery,
             &ViewmarksGalleryWidget::RenameViewmarkRequested, this,
             [this](const QString& id, bool model, const QString& name) {
               EditViewmark(id, model, ViewmarkAction::kRename, name);
             });
-    connect(viewmarks_gallery_,
+    connect(overlays_.viewmarks_gallery,
             &ViewmarksGalleryWidget::RefreshViewmarkRequested, this,
             [this](const QString& id, bool model) {
               EditViewmark(id, model, ViewmarkAction::kRefresh);
             });
   }
-  viewmarks_gallery_->show();
+  overlays_.viewmarks_gallery->show();
   RefreshViewmarksValidity();
-  viewmarks_gallery_->raise();
-  return viewmarks_gallery_;
+  overlays_.viewmarks_gallery->raise();
+  return overlays_.viewmarks_gallery;
 }
 
 bool CanvasWidget::GetSingleSelectedBlockId(localroute::Id* out_id) const {
@@ -266,7 +268,7 @@ bool CanvasWidget::GetSingleSelectedConnId(localroute::Id* out_id) const {
 }
 
 void CanvasWidget::RequestPortValueRefresh() {
-  port_value_refresh_pending_ = true;
+  render_state_.metrics.port_value_refresh_pending = true;
   if (!port_value_refresh_timer_.isActive()) {
     port_value_refresh_timer_.start(
         std::max(50, interaction_config_.port_value_refresh_interval_ms));
@@ -295,7 +297,8 @@ void CanvasWidget::SetSampleTimePreset(const std::string& preset_name) {
   if (config_service_) {
     config_service_->SetTheme(theme_config_);
   }
-  if (timing_legend_dialog_ && timing_legend_dialog_->isVisible()) {
+  if (overlays_.timing_legend_dialog &&
+      overlays_.timing_legend_dialog->isVisible()) {
     OpenTimingLegendDialog();
   }
   update();
@@ -343,13 +346,14 @@ bool CanvasWidget::FocusBlocksBySampleTime(const QString& rate_code) {
 }
 
 TimingLegendDialog* CanvasWidget::OpenTimingLegendDialog() {
-  if (!timing_legend_dialog_) {
-    timing_legend_dialog_ = new TimingLegendDialog(this);
-    connect(timing_legend_dialog_, &TimingLegendDialog::PresetChanged, this,
-            [this](const QString& preset) {
+  if (!overlays_.timing_legend_dialog) {
+    overlays_.timing_legend_dialog = new TimingLegendDialog(this);
+    connect(overlays_.timing_legend_dialog, &TimingLegendDialog::PresetChanged,
+            this, [this](const QString& preset) {
               SetSampleTimePreset(preset.toStdString());
             });
-    connect(timing_legend_dialog_, &TimingLegendDialog::RateFilterChanged, this,
+    connect(overlays_.timing_legend_dialog,
+            &TimingLegendDialog::RateFilterChanged, this,
             [this](const QStringList& enabled) {
               std::unordered_set<std::string> set;
               for (const QString& r : enabled) {
@@ -357,7 +361,7 @@ TimingLegendDialog* CanvasWidget::OpenTimingLegendDialog() {
               }
               SetSampleTimeFilter(set);
             });
-    connect(timing_legend_dialog_,
+    connect(overlays_.timing_legend_dialog,
             &TimingLegendDialog::RateSourceFocusRequested, this,
             [this](const QString& rate_code) {
               (void)FocusBlocksBySampleTime(rate_code);
@@ -428,10 +432,11 @@ TimingLegendDialog* CanvasWidget::OpenTimingLegendDialog() {
   for (const auto& ck : counts) {
     push_slot(ck.first, QStringLiteral("Custom Rate"), 0.0);
   }
-  timing_legend_dialog_->Populate(entries, theme_config_.sample_time_preset);
-  timing_legend_dialog_->show();
-  timing_legend_dialog_->raise();
-  return timing_legend_dialog_;
+  overlays_.timing_legend_dialog->Populate(entries,
+                                           theme_config_.sample_time_preset);
+  overlays_.timing_legend_dialog->show();
+  overlays_.timing_legend_dialog->raise();
+  return overlays_.timing_legend_dialog;
 }
 
 void CanvasWidget::SetSelectedBlockPorts(int left, int right, int top,
@@ -536,8 +541,9 @@ void CanvasWidget::SetBlockPorts(localroute::Id block_id, int left, int right,
       cmd.after_routes.emplace_back(route.first, current->second);
     }
   }
-  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-  RecordRouteSample(route_time_ms_);
+  render_state_.metrics.route_time_ms =
+      static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(render_state_.metrics.route_time_ms);
   PushEditPayload(std::move(cmd), QStringLiteral("Update Block Ports"));
   RefreshAfterIncrementalEdit();
 }
@@ -577,8 +583,9 @@ localroute::Id CanvasWidget::AddWire(localroute::Id src_block,
   QElapsedTimer timer;
   timer.start();
   AddConnectorIncremental(conn);
-  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-  RecordRouteSample(route_time_ms_);
+  render_state_.metrics.route_time_ms =
+      static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(render_state_.metrics.route_time_ms);
 
   EditPayload cmd;
   cmd.kind = EditPayload::Kind::kAddItems;
@@ -655,11 +662,12 @@ void CanvasWidget::SetCanvasLocked(bool locked) {
       CancelPortClickConnect();
     }
     ExitFormatPainter();
-    if (bus_element_picker_) bus_element_picker_->hide();
-    if (edit_time_popup_) edit_time_popup_->hide();
+    if (overlays_.bus_element_picker) overlays_.bus_element_picker->hide();
+    if (overlays_.edit_time_popup) overlays_.edit_time_popup->hide();
     has_drop_ghost_ = false;
   }
-  if (editor_palette_) editor_palette_->SetCanvasLocked(canvas_locked_);
+  if (overlays_.editor_palette)
+    overlays_.editor_palette->SetCanvasLocked(canvas_locked_);
   render_state_.backdrop.Invalidate();
   SyncActionBarOverlay();
   update();

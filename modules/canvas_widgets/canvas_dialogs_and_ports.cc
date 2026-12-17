@@ -442,7 +442,7 @@ void CanvasWidget::ShowViewmarksMenu(const QPoint& global_pos) {
 void CanvasWidget::OpenBusElementPicker(localroute::Id block_id,
                                         const QPoint& screen_pos) {
   if (GuardCanvasLocked()) return;
-  if (!bus_element_picker_) return;
+  if (!overlays_.bus_element_picker) return;
   const auto& view = ActiveView();
   if (!view.all_blocks().count(block_id)) return;
   QStringList candidates;
@@ -494,7 +494,8 @@ void CanvasWidget::OpenBusElementPicker(localroute::Id block_id,
   for (const QString& fb : fallback) {
     add_candidate(fb);
   }
-  bus_element_picker_->OpenForBlock(block_id, candidates, screen_pos, rect());
+  overlays_.bus_element_picker->OpenForBlock(block_id, candidates, screen_pos,
+                                             rect());
 }
 
 void CanvasWidget::AddBusSelectorOutputPin(localroute::Id block_id,

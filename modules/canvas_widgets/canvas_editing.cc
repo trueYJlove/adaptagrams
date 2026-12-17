@@ -141,8 +141,9 @@ localroute::Id CanvasWidget::AddPreparedBlock(const BlockTemplate& tmpl,
   cmd.blocks.push_back(blk);
   cmd.block_visuals.emplace_back(new_id, visual);
   AddBlockIncremental(std::move(blk));
-  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-  RecordRouteSample(route_time_ms_);
+  render_state_.metrics.route_time_ms =
+      static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(render_state_.metrics.route_time_ms);
   PushEditPayload(std::move(cmd), QStringLiteral("Add Block"));
   RefreshAfterIncrementalEdit();
   emit HierarchyChanged();
@@ -215,19 +216,19 @@ bool CanvasWidget::CaptureSelection(bool cutting) {
           payload.conns.size() + payload.dangling_signals.size() + boundary,
           pages))
     return false;
-  clipboard_pages_ = std::move(pages);
-  clipboard_command_ = std::move(payload);
-  clipboard_anchor_world_ =
+  clipboard_.pages = std::move(pages);
+  clipboard_.command = std::move(payload);
+  clipboard_.anchor_world =
       QPointF((bounds.l + bounds.r) * 0.5, (bounds.t + bounds.b) * 0.5);
-  clipboard_paste_count_ = 0;
-  last_paste_cursor_pos_ = QPointF(-1e9, -1e9);
-  has_clipboard_payload_ = !clipboard_command_.blocks.empty();
-  if (has_clipboard_payload_) {
+  clipboard_.paste_count = 0;
+  clipboard_.last_paste_cursor_pos = QPointF(-1e9, -1e9);
+  clipboard_.has_payload = !clipboard_.command.blocks.empty();
+  if (clipboard_.has_payload) {
     QApplication::clipboard()->setText(
         QStringLiteral("LocalRoute:%1 blocks")
-            .arg(clipboard_command_.blocks.size()));
+            .arg(clipboard_.command.blocks.size()));
   }
-  return has_clipboard_payload_;
+  return clipboard_.has_payload;
 }
 
 void CanvasWidget::CutSelection() {
@@ -265,23 +266,24 @@ QPointF CanvasWidget::InsertionAnchor() const {
 
 void CanvasWidget::PasteSelection() {
   if (GuardCanvasLocked()) return;
-  if (!has_clipboard_payload_ || clipboard_command_.blocks.empty()) return;
+  if (!clipboard_.has_payload || clipboard_.command.blocks.empty()) return;
   const QPointF paste_screen = InsertionAnchor();
-  if (std::hypot(paste_screen.x() - last_paste_cursor_pos_.x(),
-                 paste_screen.y() - last_paste_cursor_pos_.y()) > 4.0) {
-    clipboard_paste_count_ = 0;
-    last_paste_cursor_pos_ = paste_screen;
+  if (std::hypot(paste_screen.x() - clipboard_.last_paste_cursor_pos.x(),
+                 paste_screen.y() - clipboard_.last_paste_cursor_pos.y()) >
+      4.0) {
+    clipboard_.paste_count = 0;
+    clipboard_.last_paste_cursor_pos = paste_screen;
   }
   const QPointF cursor_world = ScreenToWorld(paste_screen);
   const QPointF offset =
-      cursor_world - clipboard_anchor_world_ +
-      QPointF(static_cast<double>(clipboard_paste_count_) *
+      cursor_world - clipboard_.anchor_world +
+      QPointF(static_cast<double>(clipboard_.paste_count) *
                   interaction_config_.repeated_paste_offset_x_world_px,
-              static_cast<double>(clipboard_paste_count_) *
+              static_cast<double>(clipboard_.paste_count) *
                   interaction_config_.repeated_paste_offset_y_world_px);
   std::vector<localroute::Id> roots;
-  roots.reserve(clipboard_command_.blocks.size());
-  for (const auto& source : clipboard_command_.blocks) {
+  roots.reserve(clipboard_.command.blocks.size());
+  for (const auto& source : clipboard_.command.blocks) {
     roots.push_back(source.id);
     const auto& r = source.rect;
     // Check the entire translated group before committing any block. The
@@ -294,19 +296,19 @@ void CanvasWidget::PasteSelection() {
     }
   }
   BlockCopies copies;
-  if (!PrepareBlockCopies(roots, &copies, &clipboard_pages_)) return;
-  ++clipboard_paste_count_;
+  if (!PrepareBlockCopies(roots, &copies, &clipboard_.pages)) return;
+  ++clipboard_.paste_count;
 
   EditPayload command;
   command.kind = EditPayload::Kind::kAddItems;
   const auto& block_ids = copies.ids;
   std::unordered_map<localroute::Id, CanvasBlockState> visual_by_id;
-  for (const auto& entry : clipboard_command_.block_visuals) {
+  for (const auto& entry : clipboard_.command.block_visuals) {
     visual_by_id.emplace(entry.first, entry.second);
   }
   ClearAllSelectionSets();
   canvas::core::CopyNameBatch names(canvas_model_);
-  for (const localroute::Block& source : clipboard_command_.blocks) {
+  for (const localroute::Block& source : clipboard_.command.blocks) {
     localroute::Block copy = source;
     copy.id = block_ids.at(source.id);
     copy.rect = {source.rect.l + offset.x(), source.rect.t + offset.y(),
@@ -324,14 +326,14 @@ void CanvasWidget::PasteSelection() {
   }
 
   std::unordered_map<localroute::Id, CanvasSignalState> signal_by_id;
-  for (const auto& entry : clipboard_command_.signal_visuals) {
+  for (const auto& entry : clipboard_.command.signal_visuals) {
     signal_by_id.emplace(entry.first, entry.second);
   }
   std::unordered_map<localroute::Id, localroute::Route> route_by_id;
-  for (const auto& entry : clipboard_command_.before_routes) {
+  for (const auto& entry : clipboard_.command.before_routes) {
     route_by_id.emplace(entry.first, entry.second);
   }
-  for (const localroute::Conn& source : clipboard_command_.conns) {
+  for (const localroute::Conn& source : clipboard_.command.conns) {
     const auto src = block_ids.find(source.src);
     const auto dst = block_ids.find(source.dst);
     if (src == block_ids.end() || dst == block_ids.end()) continue;
@@ -365,7 +367,7 @@ void CanvasWidget::PasteSelection() {
       command.after_routes.emplace_back(copy.id, route->second);
     }
   }
-  for (auto stub : clipboard_command_.dangling_signals) {
+  for (auto stub : clipboard_.command.dangling_signals) {
     stub.id = next_conn_id_++;
     stub.attached_block_id = block_ids.at(stub.attached_block_id);
     stub.z_order = canvas_model_.NextZOrder();
@@ -1394,8 +1396,9 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
     cmd.after_annotations = anns;
   }
   RefreshViewmarksValidity();
-  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-  RecordRouteSample(route_time_ms_);
+  render_state_.metrics.route_time_ms =
+      static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(render_state_.metrics.route_time_ms);
   const bool deleted_blocks_any = !cmd.blocks.empty();
   const bool has_delete_payload = !cmd.blocks.empty() || !cmd.conns.empty() ||
                                   !cmd.dangling_signals.empty() ||
@@ -1447,8 +1450,9 @@ void CanvasWidget::ClearBlockWires(localroute::Id block_id) {
   QElapsedTimer timer;
   timer.start();
   for (localroute::Id cid : conns) RemoveConnectorIncremental(cid);
-  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-  RecordRouteSample(route_time_ms_);
+  render_state_.metrics.route_time_ms =
+      static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(render_state_.metrics.route_time_ms);
   if (!busbar_pin_candidates.empty()) {
     undo_stack_->beginMacro(QStringLiteral("Clear Block Wires"));
     PushEditPayload(std::move(cmd), QStringLiteral("Clear Block Wires"));

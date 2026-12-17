@@ -132,9 +132,11 @@ struct CanvasTestPeer {
                                    localroute::Id* out_conn_id);
   static std::vector<localroute::Id> MarqueeBlockOrder(const CanvasWidget& w) {
     std::vector<localroute::Id> ids;
-    for (const auto& e : w.marquee_enter_order_) {
-      if (e.kind == CanvasWidget::MarqueeEntry::Kind::kBlock)
-        ids.push_back(e.id);
+    if (const auto* marquee = w.Gesture<CanvasWidget::MarqueeSession>()) {
+      for (const auto& e : marquee->enter_order) {
+        if (e.kind == CanvasWidget::MarqueeEntry::Kind::kBlock)
+          ids.push_back(e.id);
+      }
     }
     return ids;
   }

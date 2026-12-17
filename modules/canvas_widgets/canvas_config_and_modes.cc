@@ -55,8 +55,9 @@ void CanvasWidget::SetRouteMode(RouteMode new_mode) {
     async_router_->StartAll();
     EnsureAsyncTimerRunning();
   }
-  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-  RecordRouteSample(route_time_ms_);
+  render_state_.metrics.route_time_ms =
+      static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(render_state_.metrics.route_time_ms);
   SyncRouterEquipotentialNets();
   RebuildRouteCache();
   update();
@@ -108,8 +109,9 @@ void CanvasWidget::SetEnableChannelNudging(bool enabled) {
       }
       EnsureAsyncTimerRunning();
     }
-    route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-    RecordRouteSample(route_time_ms_);
+    render_state_.metrics.route_time_ms =
+        static_cast<double>(timer.nsecsElapsed()) / 1e6;
+    RecordRouteSample(render_state_.metrics.route_time_ms);
     SyncRouterEquipotentialNets();
     RebuildRouteCache();
     update();
@@ -256,9 +258,9 @@ void CanvasWidget::ApplyInteractionConfig(const InteractionConfig& cfg) {
     return;
   }
   interaction_config_ = cfg;
-  if (action_bar_) {
-    action_bar_->SetHoverDelays(cfg.action_bar_expand_delay_ms,
-                                cfg.action_bar_exit_grace_ms);
+  if (overlays_.action_bar) {
+    overlays_.action_bar->SetHoverDelays(cfg.action_bar_expand_delay_ms,
+                                         cfg.action_bar_exit_grace_ms);
   }
   canvas::core::NormalizeInteractionBounds(&interaction_config_);
   const double pin_stub =

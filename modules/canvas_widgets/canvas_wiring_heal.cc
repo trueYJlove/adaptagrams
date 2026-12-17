@@ -302,8 +302,9 @@ void CanvasWidget::FinishBlockDrag() {
     }
     std::vector<localroute::Id> restored;
     RestoreInternalDragRoutes(dx, dy, &restored);
-    route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-    RecordRouteSample(route_time_ms_);
+    render_state_.metrics.route_time_ms =
+        static_cast<double>(timer.nsecsElapsed()) / 1e6;
+    RecordRouteSample(render_state_.metrics.route_time_ms);
     std::vector<localroute::Id> changed_ids = changed;
     changed_ids.insert(changed_ids.end(), restored.begin(), restored.end());
     UpdateRouteCacheForIds(changed_ids);
@@ -644,8 +645,9 @@ void CanvasWidget::UpdateBlockResize(const QPointF& screen_pos,
     EnsureAsyncTimerRunning();
   }
   SyncAttachedDanglingSignals();
-  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-  RecordRouteSample(route_time_ms_);
+  render_state_.metrics.route_time_ms =
+      static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(render_state_.metrics.route_time_ms);
   SyncActionBarOverlay();
   update();
   emit StatusChanged();

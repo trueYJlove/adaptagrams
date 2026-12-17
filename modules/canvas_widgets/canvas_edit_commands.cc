@@ -849,8 +849,9 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
     }
   }
 
-  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-  RecordRouteSample(route_time_ms_);
+  render_state_.metrics.route_time_ms =
+      static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(render_state_.metrics.route_time_ms);
   InvalidateMinimapCache(false);
   PruneStaleSelectionAndClickConnect();
   RefreshAfterIncrementalEdit();
@@ -876,8 +877,9 @@ void CanvasWidget::RouteAll() {
     async_router_->StartAll();
     EnsureAsyncTimerRunning();
   }
-  route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-  RecordRouteSample(route_time_ms_);
+  render_state_.metrics.route_time_ms =
+      static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  RecordRouteSample(render_state_.metrics.route_time_ms);
   has_last_signal_click_ = false;
   last_signal_click_conn_id_ = 0;
   RebuildRouteCache();

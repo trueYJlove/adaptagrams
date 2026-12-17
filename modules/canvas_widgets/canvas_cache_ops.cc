@@ -209,13 +209,15 @@ void CanvasWidget::UpdateRouteBoundsFromBlock(localroute::Id block_id) {
 }
 
 void CanvasWidget::RecordRouteSample(double ms) {
-  route_samples_ms_.push_back(ms);
-  if (route_samples_ms_.size() > 100) route_samples_ms_.pop_front();
+  render_state_.metrics.route_samples_ms.push_back(ms);
+  if (render_state_.metrics.route_samples_ms.size() > 100)
+    render_state_.metrics.route_samples_ms.pop_front();
 }
 
 double CanvasWidget::RouteP99Ms() const {
-  if (route_samples_ms_.empty()) return 0.0;
-  std::vector<double> tmp(route_samples_ms_.begin(), route_samples_ms_.end());
+  if (render_state_.metrics.route_samples_ms.empty()) return 0.0;
+  std::vector<double> tmp(render_state_.metrics.route_samples_ms.begin(),
+                          render_state_.metrics.route_samples_ms.end());
   std::sort(tmp.begin(), tmp.end());
   const std::size_t idx =
       static_cast<std::size_t>(std::ceil(0.99 * tmp.size())) - 1;
@@ -247,7 +249,7 @@ void CanvasWidget::OnAsyncTick() {
   const double poll_ms = static_cast<double>(timer.nsecsElapsed()) / 1e6;
   if (n > 0 || !updated.empty()) {
     if (drag_kind_ != DragKind::kMoveBlocks) {
-      route_time_ms_ = poll_ms;
+      render_state_.metrics.route_time_ms = poll_ms;
       RecordRouteSample(poll_ms);
     }
     UpdateRouteCacheForIds(updated);

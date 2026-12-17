@@ -1144,10 +1144,10 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     }
   }
   if (render_state_.backdrop.IsActiveMoveDynamicPass()) {
-    visible_conn_count_ =
+    render_state_.metrics.visible_conn_count =
         render_state_.backdrop.cached_visible_conns + st.drawn_conns;
   } else {
-    visible_conn_count_ = st.drawn_conns;
+    render_state_.metrics.visible_conn_count = st.drawn_conns;
   }
 
   if (!render_state_.backdrop.IsStaticPass()) DrawDanglingSignals(painter);

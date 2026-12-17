@@ -34,8 +34,9 @@ void CanvasTestPeer::StepSmokeDrag(CanvasWidget* w,
   QElapsedTimer timer;
   timer.start();
   w->ApplyBlockMovesDelta(moves);
-  w->route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-  w->RecordRouteSample(w->route_time_ms_);
+  w->render_state_.metrics.route_time_ms =
+      static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  w->RecordRouteSample(w->render_state_.metrics.route_time_ms);
 
   EditPayload cmd;
   cmd.kind = EditPayload::Kind::kMoveBlocks;
@@ -60,8 +61,9 @@ bool CanvasTestPeer::StepSmokeSegmentDrag(CanvasWidget* w,
     ok = w->async_router_->MoveRouteSegment(conn_id, seg_index, new_coord,
                                             &changed);
   }
-  w->route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-  w->RecordRouteSample(w->route_time_ms_);
+  w->render_state_.metrics.route_time_ms =
+      static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  w->RecordRouteSample(w->render_state_.metrics.route_time_ms);
   if (ok) {
     w->UpdateRouteCacheForIds(
         changed.empty() ? std::vector<localroute::Id>{conn_id} : changed);
@@ -81,8 +83,9 @@ std::vector<localroute::Id> CanvasTestPeer::StepSmokeAutoRoute(
   } else if (w->mode_ == CanvasWidget::RouteMode::kAsync && w->async_router_) {
     changed = w->async_router_->AutoRouteConnectors(conn_ids);
   }
-  w->route_time_ms_ = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-  w->RecordRouteSample(w->route_time_ms_);
+  w->render_state_.metrics.route_time_ms =
+      static_cast<double>(timer.nsecsElapsed()) / 1e6;
+  w->RecordRouteSample(w->render_state_.metrics.route_time_ms);
   w->UpdateRouteCacheForIds(changed);
   w->update();
   emit w->StatusChanged();

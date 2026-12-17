@@ -39,26 +39,28 @@ using namespace canvas::core;
 using namespace canvas_geometry;
 
 void CanvasWidget::UpdateRubberBandLiveSelection() {
+  auto* marquee = Gesture<MarqueeSession>();
+  if (!marquee) return;
   const bool is_drag =
       (std::abs(drag_current_world_.x() - drag_start_world_.x()) * zoom_ >=
            3.0 ||
        std::abs(drag_current_world_.y() - drag_start_world_.y()) * zoom_ >=
            3.0);
   if (!is_drag) {
-    marquee_enter_order_.clear();
-    if (marquee_additive_) {
-      selected_blocks_ = marquee_base_blocks_;
-      highlighted_conns_ = marquee_base_conns_;
-      selected_dangling_ids_ = marquee_base_dangling_;
-      selected_annotations_ = marquee_base_annotations_;
-      selected_area_ids_ = marquee_base_areas_;
-      selected_area_id_ = marquee_base_area_id_;
-      reference_kind_ = marquee_base_ref_kind_;
-      reference_block_id_ = marquee_base_ref_block_id_;
-      reference_conn_id_ = marquee_base_ref_conn_id_;
-      has_last_signal_click_ = marquee_base_has_last_sig_click_;
-      last_signal_click_world_ = marquee_base_last_sig_click_world_;
-      last_signal_click_conn_id_ = marquee_base_last_sig_click_conn_id_;
+    marquee->enter_order.clear();
+    if (marquee->additive) {
+      selected_blocks_ = marquee->base_blocks;
+      highlighted_conns_ = marquee->base_conns;
+      selected_dangling_ids_ = marquee->base_dangling;
+      selected_annotations_ = marquee->base_annotations;
+      selected_area_ids_ = marquee->base_areas;
+      selected_area_id_ = marquee->base_area_id;
+      reference_kind_ = marquee->base_ref_kind;
+      reference_block_id_ = marquee->base_ref_block_id;
+      reference_conn_id_ = marquee->base_ref_conn_id;
+      has_last_signal_click_ = marquee->base_has_last_sig_click;
+      last_signal_click_world_ = marquee->base_last_sig_click_world;
+      last_signal_click_conn_id_ = marquee->base_last_sig_click_conn_id;
     } else {
       ClearAllSelectionSets();
     }
@@ -220,13 +222,13 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
   }
 
   // Combine base selection (for Shift/Ctrl additive) + live marquee hits.
-  if (marquee_additive_) {
-    selected_blocks_ = marquee_base_blocks_;
-    highlighted_conns_ = marquee_base_conns_;
-    selected_dangling_ids_ = marquee_base_dangling_;
-    selected_annotations_ = marquee_base_annotations_;
-    selected_area_ids_ = marquee_base_areas_;
-    selected_area_id_ = marquee_base_area_id_;
+  if (marquee->additive) {
+    selected_blocks_ = marquee->base_blocks;
+    highlighted_conns_ = marquee->base_conns;
+    selected_dangling_ids_ = marquee->base_dangling;
+    selected_annotations_ = marquee->base_annotations;
+    selected_area_ids_ = marquee->base_areas;
+    selected_area_id_ = marquee->base_area_id;
   } else {
     selected_blocks_.clear();
     highlighted_conns_.clear();
@@ -247,14 +249,14 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
   // Remove survivors from the temporary hit sets as we prune the order.
   // This separates block/wire ID spaces and ignores the additive base. The
   // remaining IDs are fresh arrivals, with distances in original query order.
-  marquee_enter_order_.erase(
-      std::remove_if(marquee_enter_order_.begin(), marquee_enter_order_.end(),
+  marquee->enter_order.erase(
+      std::remove_if(marquee->enter_order.begin(), marquee->enter_order.end(),
                      [&](const MarqueeEntry& e) {
                        return e.kind == MarqueeEntry::Kind::kBlock
                                   ? cur_blocks.erase(e.id) == 0
                                   : cur_conns.erase(e.id) == 0;
                      }),
-      marquee_enter_order_.end());
+      marquee->enter_order.end());
 
   // Append newly entered blocks/conns ordered by distance from marquee origin.
   struct NewEntry {
@@ -287,25 +289,25 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
               return a.entry.id < b.entry.id;
             });
   for (const NewEntry& ne : new_entries) {
-    marquee_enter_order_.push_back(ne.entry);
+    marquee->enter_order.push_back(ne.entry);
   }
 
   const bool marquee_had_base_selection =
-      marquee_additive_ &&
-      (!marquee_base_blocks_.empty() || !marquee_base_conns_.empty() ||
-       !marquee_base_dangling_.empty() || !marquee_base_annotations_.empty() ||
-       !marquee_base_areas_.empty());
+      marquee->additive &&
+      (!marquee->base_blocks.empty() || !marquee->base_conns.empty() ||
+       !marquee->base_dangling.empty() || !marquee->base_annotations.empty() ||
+       !marquee->base_areas.empty());
   if (marquee_had_base_selection) {
-    if (marquee_base_ref_kind_ != ReferenceSelectionKind::kNone) {
-      reference_kind_ = marquee_base_ref_kind_;
-      reference_block_id_ = marquee_base_ref_block_id_;
-      reference_conn_id_ = marquee_base_ref_conn_id_;
+    if (marquee->base_ref_kind != ReferenceSelectionKind::kNone) {
+      reference_kind_ = marquee->base_ref_kind;
+      reference_block_id_ = marquee->base_ref_block_id;
+      reference_conn_id_ = marquee->base_ref_conn_id;
       ReconcileReferenceSelection();
     } else {
       ClearReferenceSelection();
     }
-  } else if (!marquee_enter_order_.empty()) {
-    const MarqueeEntry& first = marquee_enter_order_.front();
+  } else if (!marquee->enter_order.empty()) {
+    const MarqueeEntry& first = marquee->enter_order.front();
     if (first.kind == MarqueeEntry::Kind::kBlock) {
       SetReferenceBlock(first.id);
     } else {
@@ -404,8 +406,9 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
       UpdateViewportPriority();
       emit StatusChanged();
     }
-    palette_tool_ = PaletteTool::kPointer;
-    if (editor_palette_) editor_palette_->SetActiveTool(PaletteTool::kPointer);
+    overlays_.palette_tool = PaletteTool::kPointer;
+    if (overlays_.editor_palette)
+      overlays_.editor_palette->SetActiveTool(PaletteTool::kPointer);
     setCursor(Qt::ArrowCursor);
     update();
     return;
@@ -429,8 +432,9 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
       cmd.after_annotations = canvas_model_.annotations();
       PushEditPayload(std::move(cmd), QStringLiteral("Create Area"));
     }
-    palette_tool_ = PaletteTool::kPointer;
-    if (editor_palette_) editor_palette_->SetActiveTool(PaletteTool::kPointer);
+    overlays_.palette_tool = PaletteTool::kPointer;
+    if (overlays_.editor_palette)
+      overlays_.editor_palette->SetActiveTool(PaletteTool::kPointer);
     setCursor(Qt::ArrowCursor);
     update();
     return;
@@ -647,16 +651,7 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
     } else {
       has_empty_box_cue_ = false;
     }
-    marquee_enter_order_.clear();
-    marquee_base_blocks_.clear();
-    marquee_base_conns_.clear();
-    marquee_base_dangling_.clear();
-    marquee_base_annotations_.clear();
-    marquee_base_areas_.clear();
-    marquee_base_area_id_ = 0;
-    marquee_base_ref_kind_ = ReferenceSelectionKind::kNone;
-    marquee_base_ref_block_id_ = 0;
-    marquee_base_ref_conn_id_ = 0;
+    active_gesture_.emplace<std::monostate>();
     drag_kind_ = DragKind::kNone;
     UpdateViewportPriority();
     SyncActionBarOverlay();
