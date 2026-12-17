@@ -1172,12 +1172,12 @@ void CanvasWidget::AddAnnotationConnector(localroute::Id ann_id,
   link.target_area_id = target_area_id;
   link.fallback_point = {(destination.l + destination.r) * 0.5,
                          (destination.t + destination.b) * 0.5};
-  EditPayload cmd;
-  cmd.kind = EditPayload::Kind::kAnnotationDelta;
-  cmd.annotation_delta = EditPayload::AnnotationLinkDelta{ann_id, link};
-  undo_stack_->push(new CanvasEditCommand(
-      this, std::move(cmd), QStringLiteral("Add Annotation Connector"),
-      /*already_applied=*/false));
+  undo_stack_->push(
+      new CanvasEditCommand(this,
+                            EditPayload::MakeAnnotationDelta(
+                                EditPayload::AnnotationLinkDelta{ann_id, link}),
+                            QStringLiteral("Add Annotation Connector"),
+                            /*already_applied=*/false));
   emit StatusChanged();
 }
 

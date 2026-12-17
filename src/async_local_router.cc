@@ -17,7 +17,8 @@ namespace localroute {
 // thread, while the background worker owns a cloned |snapshot| updated only
 // via ordered |pending_ops_| deltas.
 AsyncLocalRouter::AsyncLocalRouter(LocalOrthogonalRouter initial)
-    : model_(std::move(initial)) {
+    : model_(std::move(initial)),
+      nudging_enabled_(model_.cfg_.enable_channel_nudging) {
   LocalOrthogonalRouter snapshot = model_.Clone();
   snapshot.dirty_.clear();
   worker_ = std::thread(
@@ -35,7 +36,22 @@ AsyncLocalRouter::~AsyncLocalRouter() {
 
 void AsyncLocalRouter::Refresh() {
   ++generation_;
+  SyncNeedsPollLocked();
   wake_.notify_one();
+}
+
+bool AsyncLocalRouter::ComputeNeedsPollLocked() const {
+  if (failure_ || !pending_.empty() || !ready_.empty() ||
+      ready_generation_ != generation_ || !pending_ops_.empty() ||
+      !edits_.empty()) {
+    return true;
+  }
+  return nudging_enabled_ && !dirty_for_nudge_.empty();
+}
+
+void AsyncLocalRouter::SyncNeedsPollLocked() {
+  pending_count_.store(pending_.size(), std::memory_order_release);
+  needs_poll_.store(ComputeNeedsPollLocked(), std::memory_order_release);
 }
 
 // Flushes coalesced block-move |edits_| into |pending_ops_| before any
@@ -709,6 +725,7 @@ void AsyncLocalRouter::set_enable_channel_nudging(bool enabled) {
   std::lock_guard<std::mutex> lock(mutex_);
   has_nudging_update_ = true;
   pending_enable_channel_nudging_ = enabled;
+  nudging_enabled_ = enabled;
   dirty_for_nudge_.clear();
   Refresh();
 }
@@ -767,7 +784,9 @@ std::size_t AsyncLocalRouter::Poll(std::size_t max_results,
     std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
     if (!lock.owns_lock()) return 0;
     if (failure_) {
-      std::rethrow_exception(std::exchange(failure_, nullptr));
+      std::exception_ptr failure = std::exchange(failure_, nullptr);
+      SyncNeedsPollLocked();
+      std::rethrow_exception(failure);
     }
     if (ready_generation_ != generation_) return 0;
     while (!ready_.empty() && batch.size() < max_results) {
@@ -787,6 +806,7 @@ std::size_t AsyncLocalRouter::Poll(std::size_t max_results,
       full_wave_pending_ = false;
       retired_seeds_.swap(dirty_for_nudge_);
     }
+    SyncNeedsPollLocked();
   }
   if (!batch.empty()) wake_.notify_one();
   for (auto& entry : batch) {
@@ -797,18 +817,11 @@ std::size_t AsyncLocalRouter::Poll(std::size_t max_results,
 }
 
 std::size_t AsyncLocalRouter::PendingCount() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  return pending_.size();
+  return pending_count_.load(std::memory_order_acquire);
 }
 
 bool AsyncLocalRouter::NeedsPoll() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (failure_ || !pending_.empty() || !ready_.empty() ||
-      ready_generation_ != generation_ || !pending_ops_.empty() ||
-      !edits_.empty()) {
-    return true;
-  }
-  return model_.cfg_.enable_channel_nudging && !dirty_for_nudge_.empty();
+  return needs_poll_.load(std::memory_order_acquire);
 }
 
 // The last chunk stays private until nudging completes. Earlier raw routes
@@ -882,6 +895,7 @@ bool AsyncLocalRouter::FinishNudge(LocalOrthogonalRouter* snapshot,
       retired.swap(dirty_for_nudge_);
     }
     ready_.swap(*staged);
+    SyncNeedsPollLocked();
   }
   return true;
 }
@@ -943,6 +957,7 @@ void AsyncLocalRouter::SolveWave(LocalOrthogonalRouter* snapshot,
             ready_.push_back(std::move(staged.front()));
             staged.pop_front();
           }
+          SyncNeedsPollLocked();
           continue;
         }
       }
@@ -1011,6 +1026,7 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
           }
         }
         ready_generation_ = version;
+        SyncNeedsPollLocked();
       }
       try {
         RollBack(&snapshot, &stale);
@@ -1085,6 +1101,7 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
             nudged_.clear();
             retired.swap(dirty_for_nudge_);
             full_wave_pending_ = false;
+            SyncNeedsPollLocked();
           }
         }
         RollBack(&snapshot, &stale);
@@ -1093,6 +1110,7 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
   } catch (...) {
     std::lock_guard<std::mutex> lock(mutex_);
     failure_ = std::current_exception();
+    SyncNeedsPollLocked();
   }
 }
 

@@ -72,10 +72,7 @@ void CanvasWidget::FinishLabelDrag(bool commit) {
     }
   }
   if (!text.isEmpty()) {
-    EditPayload cmd;
-    cmd.kind = EditPayload::Kind::kEditLabels;
-    cmd.label_edit = std::move(edit);
-    PushEditPayload(std::move(cmd), text);
+    PushEditPayload(EditPayload::MakeLabelEdit(std::move(edit)), text);
   }
   update();
 }
@@ -244,12 +241,12 @@ void CanvasWidget::CommitActiveDrag() {
         for (const auto& note : notes) {
           if (note.id != active_annotation_id_) continue;
           if (undo_stack_ && moved(note.rect, annotation_drag_initial_rect_)) {
-            EditPayload cmd;
-            cmd.kind = EditPayload::Kind::kAnnotationDelta;
-            cmd.annotation_delta = EditPayload::AnnotationMoveDelta{
-                note.id, annotation_drag_initial_rect_, note.rect};
             undo_stack_->push(new CanvasEditCommand(
-                this, std::move(cmd), QStringLiteral("Move Annotation"),
+                this,
+                EditPayload::MakeAnnotationDelta(
+                    EditPayload::AnnotationMoveDelta{
+                        note.id, annotation_drag_initial_rect_, note.rect}),
+                QStringLiteral("Move Annotation"),
                 /*already_applied=*/false));
             emit StatusChanged();
           }

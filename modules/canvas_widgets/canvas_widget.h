@@ -1202,7 +1202,6 @@ class CanvasWidget : public QWidget {
   localroute::Id current_page_id_ = 0;
   localroute::Id exited_subsystem_id_ = 0;
   std::string current_page_name_ = "Model";
-  bool suppress_context_menu_popup_for_test_ = false;
   int context_menu_trigger_count_ = 0;
 
   // Static Layer 0-3 backdrop pixmap cache during rubber-band/box drags.

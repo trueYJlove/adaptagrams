@@ -294,7 +294,7 @@ def main() -> int:
 
   # Phase-3 P0-12 zero-hook gate: all first-party production headers must
   # contain zero test-only StepSmoke*/*ForTest hooks (migrated to CanvasTestPeer).
-  hook_re = re.compile(r"\b(?:StepSmoke\w*|\w+ForTest)\s*\(")
+  hook_re = re.compile(r"\b(?:StepSmoke\w*|\w+ForTest|\w+_for_test_?)\b")
   hook_baseline = 0
   hook_total = 0
   for hdir in ("include", "modules"):

@@ -235,7 +235,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
   }
   if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
   ++context_menu_trigger_count_;
-  if (suppress_context_menu_popup_for_test_) {
+  if (property("suppressContextMenuPopup").toBool()) {
     event->accept();
     return;
   }

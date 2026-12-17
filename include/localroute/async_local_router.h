@@ -124,6 +124,8 @@ class AsyncLocalRouter {
                  std::size_t priority_count);
   void Run(LocalOrthogonalRouter snapshot);
   void Refresh();                    // Must be called with mutex_ held.
+  bool ComputeNeedsPollLocked() const;
+  void SyncNeedsPollLocked();
   void FlushCoalescedEditsLocked();  // Must be called with mutex_ held.
   void ClearFullWaveIfIdleLocked();  // Must be called with mutex_ held.
   void EraseConnStateLocked(Id cid);
@@ -161,6 +163,9 @@ class AsyncLocalRouter {
   bool has_net_ids_update_ = false;
   std::unordered_map<Id, std::uint64_t> pending_equipotential_net_ids_;
   bool full_wave_pending_ = false;
+  bool nudging_enabled_ = true;
+  std::atomic<bool> needs_poll_{false};
+  std::atomic<std::size_t> pending_count_{0};
   std::set<Id> dirty_for_nudge_;
   std::exception_ptr failure_;
   std::thread worker_;

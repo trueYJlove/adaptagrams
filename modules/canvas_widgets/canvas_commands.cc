@@ -43,6 +43,29 @@ bool EditPayload::AnnotationTextContent::ApplyChanges(
   return changed;
 }
 
+EditPayload::EditPayload() = default;
+EditPayload::EditPayload(const EditPayload&) = default;
+EditPayload::EditPayload(EditPayload&&) = default;
+EditPayload& EditPayload::operator=(const EditPayload&) = default;
+EditPayload& EditPayload::operator=(EditPayload&&) = default;
+EditPayload::~EditPayload() = default;
+
+EditPayload EditPayload::MakeAnnotationDelta(AnnotationLinkDelta delta) {
+  return EditPayload(std::in_place_type<AnnotationLinkDelta>, std::move(delta));
+}
+
+EditPayload EditPayload::MakeAnnotationDelta(AnnotationMoveDelta delta) {
+  return EditPayload(std::in_place_type<AnnotationMoveDelta>, std::move(delta));
+}
+
+EditPayload EditPayload::MakeAnnotationDelta(AnnotationTextDelta delta) {
+  return EditPayload(std::in_place_type<AnnotationTextDelta>, std::move(delta));
+}
+
+EditPayload EditPayload::MakeLabelEdit(LabelEdit edit) {
+  return EditPayload(std::move(edit));
+}
+
 CanvasEditCommand::CanvasEditCommand(CanvasWidget* canvas, EditPayload payload,
                                      const QString& text, bool already_applied)
     : QUndoCommand(text),

@@ -466,12 +466,11 @@ void CanvasWidget::CommitInlineEdit() {
       if (after.ApplyChanges(note, before)) {
         InvalidateMinimapCache(false);
         if (undo_stack_) {
-          EditPayload cmd;
-          cmd.kind = EditPayload::Kind::kAnnotationDelta;
-          cmd.annotation_delta = EditPayload::AnnotationTextDelta{
-              object_id, std::move(before), std::move(after)};
           undo_stack_->push(new CanvasEditCommand(
-              this, std::move(cmd), QStringLiteral("Edit Annotation"),
+              this,
+              EditPayload::MakeAnnotationDelta(EditPayload::AnnotationTextDelta{
+                  object_id, std::move(before), std::move(after)}),
+              QStringLiteral("Edit Annotation"),
               /*already_applied=*/true));
           emit StatusChanged();
         }

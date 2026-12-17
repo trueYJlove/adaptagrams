@@ -82,7 +82,7 @@ struct CanvasTestPeer {
   }
   static void SetSuppressContextMenuPopupForTest(CanvasWidget* w,
                                                  bool suppress) {
-    w->suppress_context_menu_popup_for_test_ = suppress;
+    w->setProperty("suppressContextMenuPopup", suppress);
   }
   static void LayoutOverlayWidgetsForTest(CanvasWidget* w) {
     w->LayoutOverlayWidgets();

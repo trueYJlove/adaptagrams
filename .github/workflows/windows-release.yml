@@ -25,12 +25,16 @@ jobs:
         with:
           persist-credentials: false
       - name: Build, check test inventory, run CTest and gate native Release
-        shell: cmd
+        shell: pwsh
         run: |
-          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALLDIR=%%i"
-          if not defined VSINSTALLDIR exit /b 1
-          call "%VSINSTALLDIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          python -u scripts\check_windows_release.py ${{ matrix.config }}
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vsInstallDir = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+          if (-not $vsInstallDir) {
+            throw 'Visual Studio installation with C++ x64 tools was not found.'
+          }
+          $env:VSINSTALLDIR = $vsInstallDir.Trim()
+          cmd.exe /d /c 'call "%VSINSTALLDIR%\VC\Auxiliary\Build\vcvars64.bat" && python -u scripts\check_windows_release.py ${{ matrix.config }}'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   # Stable check for a required status or a future release workflow. A skipped
   # dependency must not turn into a successful, skipped release check.

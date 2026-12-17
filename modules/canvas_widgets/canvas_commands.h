@@ -22,6 +22,13 @@ class CanvasWidget;
 struct DetachedPages;
 
 struct EditPayload {
+  EditPayload();
+  EditPayload(const EditPayload&);
+  EditPayload(EditPayload&&);
+  EditPayload& operator=(const EditPayload&);
+  EditPayload& operator=(EditPayload&&);
+  ~EditPayload();
+
   enum class TextTarget {
     kNone,
     kBlockName,
@@ -194,6 +201,19 @@ struct EditPayload {
   std::vector<localroute::Id> grouped_pages;
   bool regrouping = false;
   bool mergeable_nudge = false;
+
+  static EditPayload MakeAnnotationDelta(AnnotationLinkDelta delta);
+  static EditPayload MakeAnnotationDelta(AnnotationMoveDelta delta);
+  static EditPayload MakeAnnotationDelta(AnnotationTextDelta delta);
+  static EditPayload MakeLabelEdit(LabelEdit edit);
+
+ private:
+  template <typename T>
+  EditPayload(std::in_place_type_t<T> tag, T&& delta)
+      : annotation_delta(tag, std::forward<T>(delta)),
+        kind(Kind::kAnnotationDelta) {}
+  explicit EditPayload(LabelEdit edit)
+      : kind(Kind::kEditLabels), label_edit(std::move(edit)) {}
 };
 
 class CanvasEditCommand final : public QUndoCommand {
