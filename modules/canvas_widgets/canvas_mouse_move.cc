@@ -34,6 +34,8 @@
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 using namespace canvas_geometry;
 
 void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
@@ -93,14 +95,15 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     return;
   }
   if (drag_kind_ == DragKind::kHudDrag) {
-    if (!hud_visible_) {
+    const auto* hud = Gesture<HudDragSession>();
+    if (!hud_visible_ || !hud) {
       CancelActiveDrag();
       return;
     }
     const QRectF cur = HudRect();
     const double max_x = std::max(12.0, width() - cur.width() - 12.0);
     const double max_y = std::max(12.0, height() - cur.height() - 12.0);
-    const QPointF raw = pos - hud_drag_grab_offset_;
+    const QPointF raw = pos - hud->grab_offset;
     hud_pos_ = QPointF(std::clamp(raw.x(), 12.0, max_x),
                        std::clamp(raw.y(), 12.0, max_y));
     hud_has_custom_pos_ = true;
@@ -200,7 +203,9 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     return;
   }
   if (drag_kind_ == DragKind::kLinkAnnotation) {
-    annotation_link_.pointer = ScreenToWorld(pos);
+    if (auto* link = Gesture<AnnotationLinkSession>()) {
+      link->pointer = ScreenToWorld(pos);
+    }
     update();
     return;
   }
@@ -325,10 +330,11 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     return;
   }
   if (drag_kind_ == DragKind::kMoveLabel) {
+    const auto* label_edit = Gesture<EditPayload::LabelEdit>();
+    if (!label_edit) return;
     const QPointF w = ScreenToWorld(pos);
-    const auto* move =
-        std::get_if<EditPayload::SignalLabelChange>(&label_drag_);
-    const auto* copy = std::get_if<EditPayload::ExtraLabelChange>(&label_drag_);
+    const auto* move = std::get_if<EditPayload::SignalLabelChange>(label_edit);
+    const auto* copy = std::get_if<EditPayload::ExtraLabelChange>(label_edit);
     if (move || copy) {
       const auto id = move ? move->id : copy->id;
       if (CanvasSignalState* s = canvas_model_.FindSignal(id)) {
@@ -389,7 +395,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         }
       }
     } else if (const auto* label =
-                   std::get_if<EditPayload::BlockLabelChange>(&label_drag_)) {
+                   std::get_if<EditPayload::BlockLabelChange>(label_edit)) {
       const auto it = ActiveView().all_blocks().find(label->id);
       if (it != ActiveView().all_blocks().end()) {
         const auto& r = it->second.rect;

@@ -167,6 +167,157 @@ EnumT ReadBoundedEnum(const QJsonValue& v, EnumT fallback, EnumT min_v,
   return static_cast<EnumT>(raw);
 }
 
+// Single-source symmetric JSON codecs ensure read and write stay in lockstep.
+struct JsonWriter {
+  QJsonObject& o;
+  void operator()(const char* key, const std::string& v) const {
+    o.insert(QLatin1String(key), ToQStr(v));
+  }
+  void operator()(const char* key, bool v, bool = false) const {
+    o.insert(QLatin1String(key), v);
+  }
+  void operator()(const char* key, int v, int = 0) const {
+    o.insert(QLatin1String(key), v);
+  }
+  void operator()(const char* key, double v, double = 0.0) const {
+    o.insert(QLatin1String(key), v);
+  }
+  void operator()(const char* key, std::uint32_t v, std::uint32_t = 0) const {
+    o.insert(QLatin1String(key), static_cast<double>(v));
+  }
+  void operator()(const char* key, std::uint64_t v, std::uint64_t = 0) const {
+    o.insert(QLatin1String(key), static_cast<double>(v));
+  }
+  template <typename EnumT>
+  void Enum(const char* key, EnumT v, EnumT, EnumT, EnumT) const {
+    o.insert(QLatin1String(key), static_cast<int>(v));
+  }
+};
+
+struct JsonReader {
+  const QJsonObject& o;
+  void operator()(const char* key, std::string& v) const {
+    v = FromQStr(o.value(QLatin1String(key)).toString());
+  }
+  void operator()(const char* key, bool& v, bool def = false) const {
+    v = o.value(QLatin1String(key)).toBool(def);
+  }
+  void operator()(const char* key, int& v, int def = 0) const {
+    v = o.value(QLatin1String(key)).toInt(def);
+  }
+  void operator()(const char* key, double& v, double def = 0.0) const {
+    v = o.value(QLatin1String(key)).toDouble(def);
+  }
+  void operator()(const char* key, std::uint32_t& v,
+                  std::uint32_t def = 0) const {
+    v = ReadUnsignedOrDefault<std::uint32_t>(o.value(QLatin1String(key)), def);
+  }
+  void operator()(const char* key, std::uint64_t& v,
+                  std::uint64_t def = 0) const {
+    v = ReadUnsignedOrDefault<std::uint64_t>(o.value(QLatin1String(key)), def);
+  }
+  template <typename EnumT>
+  void Enum(const char* key, EnumT& v, EnumT def, EnumT lo, EnumT hi) const {
+    v = ReadBoundedEnum<EnumT>(o.value(QLatin1String(key)), def, lo, hi);
+  }
+};
+
+template <typename Self, typename Codec>
+void VisitSignalVisual(Self& s, const Codec& f) {
+  f("z_order", s.z_order, std::uint64_t{1});
+  f.Enum("type", s.type, SignalType::kScalar, SignalType::kScalar,
+         SignalType::kPhysical);
+  f.Enum("domain", s.domain, PhysicalDomain::kNone, PhysicalDomain::kNone,
+         PhysicalDomain::kTwoPhase);
+  f.Enum("breakpoint", s.breakpoint, BreakpointState::kNone,
+         BreakpointState::kNone, BreakpointState::kInvalid);
+  f.Enum("value_state", s.value_state, PortValueState::kNone,
+         PortValueState::kNone, PortValueState::kUnavailable);
+  f("name", s.name);
+  f("sample_time", s.sample_time);
+  f("value_text", s.value_text);
+  f("label_t", s.label_t, 0.5);
+  f("label_dx", s.label_dx, 0.0);
+  f("label_dy", s.label_dy, -10.0);
+  f("label_offset_custom", s.label_offset_custom);
+  f("logged", s.logged);
+  f("test_point", s.test_point);
+  f("visible_name", s.visible_name);
+  f("simulation_value_visible", s.simulation_value_visible);
+  f("is_diagonal_manual", s.is_diagonal_manual);
+}
+
+template <typename Self, typename Codec>
+void VisitBlockVisual(Self& v, const Codec& f) {
+  f("type_id", v.type_id);
+  f("name", v.name);
+  f("main_parameter", v.main_parameter);
+  f("key_parameter_name", v.key_parameter_name);
+  f("overflow_placeholder", v.overflow_placeholder);
+  f("sample_time", v.sample_time);
+  f("tag", v.tag);
+  f("font_family", v.font_family);
+  f("font_size", v.font_size, 10);
+  f("quarter_turns", v.quarter_turns, 0);
+  f("foreground_color", v.foreground_color);
+  f("fill_color", v.fill_color);
+  f("shadow_color", v.shadow_color);
+  f("z_order", v.z_order, std::uint64_t{1});
+  f.Enum("kind", v.kind, BlockKind::kGeneric, BlockKind::kGeneric,
+         BlockKind::kBusbar);
+  f.Enum("shape", v.shape, BlockShape::kStandardRect, BlockShape::kStandardRect,
+         BlockShape::kBusbar);
+  f.Enum("domain", v.domain, PhysicalDomain::kNone, PhysicalDomain::kNone,
+         PhysicalDomain::kTwoPhase);
+  f.Enum("name_placement", v.name_placement, NamePlacement::kBelow,
+         NamePlacement::kAbove, NamePlacement::kRight);
+  f.Enum("port_label_mode", v.port_label_mode, PortLabelMode::kFromPortIcon,
+         PortLabelMode::kFromPortIcon, PortLabelMode::kNone);
+  f("flipped", v.flipped);
+  f("generated_name", v.generated_name, true);
+  f("manually_renamed", v.manually_renamed);
+  f("force_show_name", v.force_show_name);
+  f("force_hide_name", v.force_hide_name);
+  f("supports_inline_value", v.supports_inline_value);
+  f("commented_out", v.commented_out);
+  f("commented_through", v.commented_through);
+  f("content_preview_enabled", v.content_preview_enabled, true);
+  f("shadow_enabled", v.shadow_enabled, true);
+  f("show_shadow_accent", v.show_shadow_accent);
+  f("opaque_mask", v.opaque_mask);
+  f("has_mask", v.has_mask);
+  f("has_custom_mask_image", v.has_custom_mask_image);
+  f("no_read_or_write", v.no_read_or_write);
+  f("protected_or_unloaded_model", v.protected_or_unloaded_model);
+  f("bus_compact_notation", v.bus_compact_notation);
+}
+
+template <typename Self, typename Codec>
+void VisitAnnotation(Self& a, const Codec& f) {
+  f.Enum("kind", a.kind, CanvasAnnotationKind::kMarkup,
+         CanvasAnnotationKind::kArea, CanvasAnnotationKind::kImage);
+  f("color", a.color);
+  f("z_order", a.z_order, std::uint64_t{1});
+  f("font_size", a.font_size, 10);
+  f("text", a.text);
+  f("font_family", a.font_family);
+  f("link_url", a.link_url);
+  f("rich_text_html", a.rich_text_html);
+  f("tex_enabled", a.tex_enabled);
+}
+
+template <typename Self, typename Codec>
+void VisitViewmark(Self& vm, const Codec& f) {
+  f("id", vm.id);
+  f("name", vm.name);
+  f("is_model", vm.is_model);
+  f("dimmed", vm.dimmed);
+  f("page_id", vm.page_id);
+  f("zoom", vm.zoom, 1.0);
+  f("pan_x", vm.pan_x, 0.0);
+  f("pan_y", vm.pan_y, 0.0);
+}
+
 QJsonObject RectToJson(const localroute::Rect& r) {
   QJsonObject obj;
   obj.insert(QStringLiteral("l"), r.l);
@@ -216,24 +367,7 @@ std::vector<localroute::Point> PointsFromJson(const QJsonArray& arr) {
 
 QJsonObject SignalVisualToJson(const CanvasSignalState& s) {
   QJsonObject o;
-  o.insert(QStringLiteral("z_order"), static_cast<double>(s.z_order));
-  o.insert(QStringLiteral("type"), static_cast<int>(s.type));
-  o.insert(QStringLiteral("domain"), static_cast<int>(s.domain));
-  o.insert(QStringLiteral("breakpoint"), static_cast<int>(s.breakpoint));
-  o.insert(QStringLiteral("value_state"), static_cast<int>(s.value_state));
-  o.insert(QStringLiteral("name"), ToQStr(s.name));
-  o.insert(QStringLiteral("sample_time"), ToQStr(s.sample_time));
-  o.insert(QStringLiteral("value_text"), ToQStr(s.value_text));
-  o.insert(QStringLiteral("label_t"), s.label_t);
-  o.insert(QStringLiteral("label_dx"), s.label_dx);
-  o.insert(QStringLiteral("label_dy"), s.label_dy);
-  o.insert(QStringLiteral("label_offset_custom"), s.label_offset_custom);
-  o.insert(QStringLiteral("logged"), s.logged);
-  o.insert(QStringLiteral("test_point"), s.test_point);
-  o.insert(QStringLiteral("visible_name"), s.visible_name);
-  o.insert(QStringLiteral("simulation_value_visible"),
-           s.simulation_value_visible);
-  o.insert(QStringLiteral("is_diagonal_manual"), s.is_diagonal_manual);
+  VisitSignalVisual(s, JsonWriter{o});
   o.insert(QStringLiteral("signal_dimension"), s.signal_dimension);
   if (!s.extra_labels.empty()) {
     QJsonArray labels;
@@ -270,35 +404,7 @@ QJsonObject SignalVisualToJson(const CanvasSignalState& s) {
 
 CanvasSignalState SignalVisualFromJson(const QJsonObject& o) {
   CanvasSignalState s;
-  s.z_order = ReadUnsignedOrDefault<std::uint64_t>(
-      o.value(QStringLiteral("z_order")), 1);
-  s.type = ReadBoundedEnum<SignalType>(o.value(QStringLiteral("type")),
-                                       SignalType::kScalar, SignalType::kScalar,
-                                       SignalType::kPhysical);
-  s.domain = ReadBoundedEnum<PhysicalDomain>(
-      o.value(QStringLiteral("domain")), PhysicalDomain::kNone,
-      PhysicalDomain::kNone, PhysicalDomain::kTwoPhase);
-  s.breakpoint = ReadBoundedEnum<BreakpointState>(
-      o.value(QStringLiteral("breakpoint")), BreakpointState::kNone,
-      BreakpointState::kNone, BreakpointState::kInvalid);
-  s.value_state = ReadBoundedEnum<PortValueState>(
-      o.value(QStringLiteral("value_state")), PortValueState::kNone,
-      PortValueState::kNone, PortValueState::kUnavailable);
-  s.name = FromQStr(o.value(QStringLiteral("name")).toString());
-  s.sample_time = FromQStr(o.value(QStringLiteral("sample_time")).toString());
-  s.value_text = FromQStr(o.value(QStringLiteral("value_text")).toString());
-  s.label_t = o.value(QStringLiteral("label_t")).toDouble(0.5);
-  s.label_dx = o.value(QStringLiteral("label_dx")).toDouble(0.0);
-  s.label_dy = o.value(QStringLiteral("label_dy")).toDouble(-10.0);
-  s.label_offset_custom =
-      o.value(QStringLiteral("label_offset_custom")).toBool(false);
-  s.logged = o.value(QStringLiteral("logged")).toBool(false);
-  s.test_point = o.value(QStringLiteral("test_point")).toBool(false);
-  s.visible_name = o.value(QStringLiteral("visible_name")).toBool(false);
-  s.simulation_value_visible =
-      o.value(QStringLiteral("simulation_value_visible")).toBool(false);
-  s.is_diagonal_manual =
-      o.value(QStringLiteral("is_diagonal_manual")).toBool(false);
+  VisitSignalVisual(s, JsonReader{o});
   s.signal_dimension =
       std::max(1, o.value(QStringLiteral("signal_dimension")).toInt(1));
   for (const auto& value : o.value(QStringLiteral("extra_labels")).toArray()) {
@@ -311,9 +417,7 @@ CanvasSignalState SignalVisualFromJson(const QJsonObject& o) {
                                   std::clamp(fraction.toDouble(), 0.0, 1.0));
     }
   }
-  const QJsonArray leaves =
-      o.value(QStringLiteral("bus_leaf_values")).toArray();
-  for (const auto& lv : leaves) {
+  for (const auto& lv : o.value(QStringLiteral("bus_leaf_values")).toArray()) {
     const QJsonObject lo = lv.toObject();
     s.bus_leaf_values.emplace_back(
         FromQStr(lo.value(QStringLiteral("k")).toString()),
@@ -328,21 +432,137 @@ CanvasSignalState SignalVisualFromJson(const QJsonObject& o) {
   return s;
 }
 
+QJsonObject BlockVisualToJson(const CanvasBlockState& vis) {
+  QJsonObject vo;
+  VisitBlockVisual(vis, JsonWriter{vo});
+  if (vis.secondary_domain != PhysicalDomain::kNone) {
+    vo.insert(QStringLiteral("secondary_domain"),
+              static_cast<int>(vis.secondary_domain));
+  }
+  if (!vis.physical_signal_pins.empty()) {
+    QJsonArray ps_arr;
+    for (const auto& pkv : vis.physical_signal_pins) {
+      if (pkv.second) ps_arr.append(static_cast<double>(pkv.first));
+    }
+    vo.insert(QStringLiteral("physical_signal_pins"), ps_arr);
+  }
+  if (std::isfinite(vis.voltage_level_kv) && vis.voltage_level_kv > 0.0) {
+    vo.insert(QStringLiteral("voltage_level_kv"), vis.voltage_level_kv);
+  }
+  if (vis.substation_group_id != 0) {
+    vo.insert(QStringLiteral("substation_group_id"),
+              static_cast<double>(vis.substation_group_id));
+  }
+  if (!vis.busbar_auto_resize || vis.kind == BlockKind::kBusbar ||
+      vis.shape == BlockShape::kBusbar) {
+    vo.insert(QStringLiteral("busbar_auto_resize"), vis.busbar_auto_resize);
+  }
+  QJsonArray pls;
+  for (const PortElementLabel& pl : vis.port_labels) {
+    QJsonObject plo;
+    plo.insert(QStringLiteral("pin_id"), static_cast<double>(pl.pin_id));
+    plo.insert(QStringLiteral("port_name"), ToQStr(pl.port_name));
+    plo.insert(QStringLiteral("element_name"), ToQStr(pl.element_name));
+    plo.insert(QStringLiteral("expanded"), pl.expanded);
+    pls.append(plo);
+  }
+  vo.insert(QStringLiteral("port_labels"), pls);
+  return vo;
+}
+
+void BlockVisualFromJson(const QJsonObject& vo, CanvasBlockState* vis) {
+  VisitBlockVisual(*vis, JsonReader{vo});
+  vis->secondary_domain = ReadBoundedEnum<PhysicalDomain>(
+      vo.value(QStringLiteral("secondary_domain")), PhysicalDomain::kNone,
+      PhysicalDomain::kNone, PhysicalDomain::kTwoPhase);
+  for (const auto& psv :
+       vo.value(QStringLiteral("physical_signal_pins")).toArray()) {
+    localroute::Id ps_pin = 0;
+    if (ReadBoundedUnsigned<localroute::Id>(psv, 0, &ps_pin)) {
+      vis->physical_signal_pins[ps_pin] = true;
+    }
+  }
+  const double v_kv =
+      vo.value(QStringLiteral("voltage_level_kv")).toDouble(0.0);
+  vis->voltage_level_kv = (std::isfinite(v_kv) && v_kv >= 0.0) ? v_kv : 0.0;
+  vis->substation_group_id = ReadUnsignedOrDefault<localroute::Id>(
+      vo.value(QStringLiteral("substation_group_id")), 0);
+  vis->busbar_auto_resize =
+      vo.value(QStringLiteral("busbar_auto_resize")).toBool(true);
+  for (const auto& plv : vo.value(QStringLiteral("port_labels")).toArray()) {
+    const QJsonObject plo = plv.toObject();
+    PortElementLabel pl;
+    pl.pin_id = ReadUnsignedOrDefault<localroute::Id>(
+        plo.value(QStringLiteral("pin_id")), 0);
+    pl.port_name = FromQStr(plo.value(QStringLiteral("port_name")).toString());
+    pl.element_name =
+        FromQStr(plo.value(QStringLiteral("element_name")).toString());
+    pl.expanded = plo.value(QStringLiteral("expanded")).toBool(true);
+    vis->port_labels.push_back(std::move(pl));
+  }
+}
+
+QJsonObject AnnotationToJson(const CanvasAnnotation& a) {
+  QJsonObject ao;
+  ao.insert(QStringLiteral("id"), static_cast<double>(a.id));
+  ao.insert(QStringLiteral("rect"), RectToJson(a.rect));
+  VisitAnnotation(a, JsonWriter{ao});
+  QJsonArray conns_a;
+  for (const AnnotationConnector& ac : a.connectors) {
+    QJsonObject aco;
+    aco.insert(QStringLiteral("id"), static_cast<double>(ac.id));
+    aco.insert(QStringLiteral("target_block_id"),
+               static_cast<double>(ac.target_block_id));
+    aco.insert(QStringLiteral("target_area_id"),
+               static_cast<double>(ac.target_area_id));
+    aco.insert(QStringLiteral("fx"), ac.fallback_point.x);
+    aco.insert(QStringLiteral("fy"), ac.fallback_point.y);
+    conns_a.append(aco);
+  }
+  ao.insert(QStringLiteral("connectors"), conns_a);
+  return ao;
+}
+
+bool AnnotationFromJson(const QJsonObject& ao, CanvasAnnotation* ann,
+                        std::string* error) {
+  if (!CheckArrays(ao, {QStringLiteral("connectors")}, error)) return false;
+  if (!ReadBoundedUnsigned<localroute::Id>(ao.value(QStringLiteral("id")), 0,
+                                           &ann->id)) {
+    if (error) *error = "invalid annotation id";
+    return false;
+  }
+  ann->rect = RectFromJson(ao.value(QStringLiteral("rect")).toObject());
+  VisitAnnotation(*ann, JsonReader{ao});
+  for (const auto& acv : ao.value(QStringLiteral("connectors")).toArray()) {
+    const QJsonObject aco = acv.toObject();
+    AnnotationConnector ac;
+    if (!acv.isObject() ||
+        !ReadBoundedUnsigned<localroute::Id>(aco.value(QStringLiteral("id")), 0,
+                                             &ac.id) ||
+        !ReadBoundedUnsigned<localroute::Id>(
+            aco.value(QStringLiteral("target_block_id")), 0,
+            &ac.target_block_id) ||
+        !ReadBoundedUnsigned<localroute::Id>(
+            aco.value(QStringLiteral("target_area_id")), 0,
+            &ac.target_area_id)) {
+      if (error) *error = "invalid annotation link";
+      return false;
+    }
+    ac.fallback_point = {aco.value(QStringLiteral("fx")).toDouble(),
+                         aco.value(QStringLiteral("fy")).toDouble()};
+    ann->connectors.push_back(ac);
+  }
+  return true;
+}
+
 QJsonObject ViewmarkToJson(const Viewmark& vm) {
   QJsonObject o;
-  o.insert(QStringLiteral("id"), ToQStr(vm.id));
-  o.insert(QStringLiteral("name"), ToQStr(vm.name));
-  o.insert(QStringLiteral("is_model"), vm.is_model);
-  o.insert(QStringLiteral("dimmed"), vm.dimmed);
-  o.insert(QStringLiteral("page_id"), static_cast<double>(vm.page_id));
+  VisitViewmark(vm, JsonWriter{o});
   QJsonArray stack;
   for (localroute::Id pid : vm.navigation_stack) {
     stack.append(static_cast<double>(pid));
   }
   o.insert(QStringLiteral("navigation_stack"), stack);
-  o.insert(QStringLiteral("zoom"), vm.zoom);
-  o.insert(QStringLiteral("pan_x"), vm.pan_x);
-  o.insert(QStringLiteral("pan_y"), vm.pan_y);
   if (!vm.thumbnail_png_base64.empty()) {
     o.insert(QStringLiteral("thumbnail_png_base64"),
              ToQStr(vm.thumbnail_png_base64));
@@ -352,21 +572,13 @@ QJsonObject ViewmarkToJson(const Viewmark& vm) {
 
 Viewmark ViewmarkFromJson(const QJsonObject& o) {
   Viewmark vm;
-  vm.id = FromQStr(o.value(QStringLiteral("id")).toString());
-  vm.name = FromQStr(o.value(QStringLiteral("name")).toString());
-  vm.is_model = o.value(QStringLiteral("is_model")).toBool(false);
-  vm.dimmed = o.value(QStringLiteral("dimmed")).toBool(false);
-  vm.page_id =
-      ReadUnsignedOrDefault<localroute::Id>(o.value(QStringLiteral("page_id")), 0);
+  VisitViewmark(vm, JsonReader{o});
   for (const auto& sv : o.value(QStringLiteral("navigation_stack")).toArray()) {
     localroute::Id pid = 0;
     if (ReadBoundedUnsigned<localroute::Id>(sv, 0, &pid)) {
       vm.navigation_stack.push_back(pid);
     }
   }
-  vm.zoom = o.value(QStringLiteral("zoom")).toDouble(1.0);
-  vm.pan_x = o.value(QStringLiteral("pan_x")).toDouble(0.0);
-  vm.pan_y = o.value(QStringLiteral("pan_y")).toDouble(0.0);
   vm.thumbnail_png_base64 =
       FromQStr(o.value(QStringLiteral("thumbnail_png_base64")).toString());
   return vm;
@@ -458,97 +670,7 @@ QJsonObject ModelSerializer::ToJson(const SerializedProject& project) {
       }
       bo.insert(QStringLiteral("pins"), pins_arr);
       if (const CanvasBlockState* vis = page.model.FindBlock(b.id)) {
-        QJsonObject vo;
-        vo.insert(QStringLiteral("type_id"), ToQStr(vis->type_id));
-        vo.insert(QStringLiteral("kind"), static_cast<int>(vis->kind));
-        vo.insert(QStringLiteral("shape"), static_cast<int>(vis->shape));
-        vo.insert(QStringLiteral("name"), ToQStr(vis->name));
-        vo.insert(QStringLiteral("main_parameter"),
-                  ToQStr(vis->main_parameter));
-        vo.insert(QStringLiteral("key_parameter_name"),
-                  ToQStr(vis->key_parameter_name));
-        vo.insert(QStringLiteral("overflow_placeholder"),
-                  ToQStr(vis->overflow_placeholder));
-        vo.insert(QStringLiteral("sample_time"), ToQStr(vis->sample_time));
-        vo.insert(QStringLiteral("tag"), ToQStr(vis->tag));
-        vo.insert(QStringLiteral("font_family"), ToQStr(vis->font_family));
-        vo.insert(QStringLiteral("font_size"), vis->font_size);
-        vo.insert(QStringLiteral("z_order"),
-                  static_cast<double>(vis->z_order));
-        vo.insert(QStringLiteral("foreground_color"),
-                  static_cast<double>(vis->foreground_color));
-        vo.insert(QStringLiteral("fill_color"),
-                  static_cast<double>(vis->fill_color));
-        vo.insert(QStringLiteral("shadow_color"),
-                  static_cast<double>(vis->shadow_color));
-        vo.insert(QStringLiteral("domain"), static_cast<int>(vis->domain));
-        if (vis->secondary_domain != PhysicalDomain::kNone) {
-          vo.insert(QStringLiteral("secondary_domain"),
-                    static_cast<int>(vis->secondary_domain));
-        }
-        if (!vis->physical_signal_pins.empty()) {
-          QJsonArray ps_arr;
-          for (const auto& pkv : vis->physical_signal_pins) {
-            if (pkv.second) {
-              ps_arr.append(static_cast<double>(pkv.first));
-            }
-          }
-          vo.insert(QStringLiteral("physical_signal_pins"), ps_arr);
-        }
-        vo.insert(QStringLiteral("name_placement"),
-                  static_cast<int>(vis->name_placement));
-        vo.insert(QStringLiteral("port_label_mode"),
-                  static_cast<int>(vis->port_label_mode));
-        vo.insert(QStringLiteral("quarter_turns"), vis->quarter_turns);
-        vo.insert(QStringLiteral("flipped"), vis->flipped);
-        vo.insert(QStringLiteral("generated_name"), vis->generated_name);
-        vo.insert(QStringLiteral("manually_renamed"), vis->manually_renamed);
-        vo.insert(QStringLiteral("force_show_name"), vis->force_show_name);
-        vo.insert(QStringLiteral("force_hide_name"), vis->force_hide_name);
-        vo.insert(QStringLiteral("supports_inline_value"),
-                  vis->supports_inline_value);
-        vo.insert(QStringLiteral("commented_out"), vis->commented_out);
-        vo.insert(QStringLiteral("commented_through"), vis->commented_through);
-        vo.insert(QStringLiteral("content_preview_enabled"),
-                  vis->content_preview_enabled);
-        vo.insert(QStringLiteral("shadow_enabled"), vis->shadow_enabled);
-        vo.insert(QStringLiteral("show_shadow_accent"),
-                  vis->show_shadow_accent);
-        vo.insert(QStringLiteral("opaque_mask"), vis->opaque_mask);
-        vo.insert(QStringLiteral("has_mask"), vis->has_mask);
-        vo.insert(QStringLiteral("has_custom_mask_image"),
-                  vis->has_custom_mask_image);
-        vo.insert(QStringLiteral("no_read_or_write"), vis->no_read_or_write);
-        vo.insert(QStringLiteral("protected_or_unloaded_model"),
-                  vis->protected_or_unloaded_model);
-        vo.insert(QStringLiteral("bus_compact_notation"),
-                  vis->bus_compact_notation);
-        if (std::isfinite(vis->voltage_level_kv) &&
-            vis->voltage_level_kv > 0.0) {
-          vo.insert(QStringLiteral("voltage_level_kv"),
-                    vis->voltage_level_kv);
-        }
-        if (vis->substation_group_id != 0) {
-          vo.insert(QStringLiteral("substation_group_id"),
-                    static_cast<double>(vis->substation_group_id));
-        }
-        if (!vis->busbar_auto_resize || vis->kind == BlockKind::kBusbar ||
-            vis->shape == BlockShape::kBusbar) {
-          vo.insert(QStringLiteral("busbar_auto_resize"),
-                    vis->busbar_auto_resize);
-        }
-        QJsonArray pls;
-        for (const PortElementLabel& pl : vis->port_labels) {
-          QJsonObject plo;
-          plo.insert(QStringLiteral("pin_id"),
-                     static_cast<double>(pl.pin_id));
-          plo.insert(QStringLiteral("port_name"), ToQStr(pl.port_name));
-          plo.insert(QStringLiteral("element_name"), ToQStr(pl.element_name));
-          plo.insert(QStringLiteral("expanded"), pl.expanded);
-          pls.append(plo);
-        }
-        vo.insert(QStringLiteral("port_labels"), pls);
-        bo.insert(QStringLiteral("visual"), vo);
+        bo.insert(QStringLiteral("visual"), BlockVisualToJson(*vis));
       }
       blocks_arr.append(bo);
     }
@@ -582,32 +704,7 @@ QJsonObject ModelSerializer::ToJson(const SerializedProject& project) {
 
     QJsonArray anns_arr;
     for (const CanvasAnnotation& a : page.model.annotations()) {
-      QJsonObject ao;
-      ao.insert(QStringLiteral("id"), static_cast<double>(a.id));
-      ao.insert(QStringLiteral("kind"), static_cast<int>(a.kind));
-      ao.insert(QStringLiteral("rect"), RectToJson(a.rect));
-      ao.insert(QStringLiteral("text"), ToQStr(a.text));
-      ao.insert(QStringLiteral("color"), static_cast<double>(a.color));
-      ao.insert(QStringLiteral("z_order"), static_cast<double>(a.z_order));
-      ao.insert(QStringLiteral("font_family"), ToQStr(a.font_family));
-      ao.insert(QStringLiteral("font_size"), a.font_size);
-      ao.insert(QStringLiteral("rich_text_html"), a.rich_text_html);
-      ao.insert(QStringLiteral("tex_enabled"), a.tex_enabled);
-      ao.insert(QStringLiteral("link_url"), ToQStr(a.link_url));
-      QJsonArray conns_a;
-      for (const AnnotationConnector& ac : a.connectors) {
-        QJsonObject aco;
-        aco.insert(QStringLiteral("id"), static_cast<double>(ac.id));
-        aco.insert(QStringLiteral("target_block_id"),
-                   static_cast<double>(ac.target_block_id));
-        aco.insert(QStringLiteral("target_area_id"),
-                   static_cast<double>(ac.target_area_id));
-        aco.insert(QStringLiteral("fx"), ac.fallback_point.x);
-        aco.insert(QStringLiteral("fy"), ac.fallback_point.y);
-        conns_a.append(aco);
-      }
-      ao.insert(QStringLiteral("connectors"), conns_a);
-      anns_arr.append(ao);
+      anns_arr.append(AnnotationToJson(a));
     }
     po.insert(QStringLiteral("annotations"), anns_arr);
 
@@ -810,109 +907,8 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
                           QStringLiteral("port_labels")},
                          error))
           return false;
-        CanvasBlockState& vis = page.model.EnsureBlock(
-            blk.id, FromQStr(vo.value(QStringLiteral("name")).toString()));
-        vis.type_id = FromQStr(vo.value(QStringLiteral("type_id")).toString());
-        vis.kind = ReadBoundedEnum<BlockKind>(
-            vo.value(QStringLiteral("kind")), BlockKind::kGeneric,
-            BlockKind::kGeneric, BlockKind::kBusbar);
-        vis.shape = ReadBoundedEnum<BlockShape>(
-            vo.value(QStringLiteral("shape")), BlockShape::kStandardRect,
-            BlockShape::kStandardRect, BlockShape::kBusbar);
-        vis.main_parameter =
-            FromQStr(vo.value(QStringLiteral("main_parameter")).toString());
-        vis.key_parameter_name =
-            FromQStr(vo.value(QStringLiteral("key_parameter_name")).toString());
-        vis.overflow_placeholder = FromQStr(
-            vo.value(QStringLiteral("overflow_placeholder")).toString());
-        vis.sample_time =
-            FromQStr(vo.value(QStringLiteral("sample_time")).toString());
-        vis.tag = FromQStr(vo.value(QStringLiteral("tag")).toString());
-        vis.font_family =
-            FromQStr(vo.value(QStringLiteral("font_family")).toString());
-        vis.font_size = vo.value(QStringLiteral("font_size")).toInt(10);
-        vis.z_order = ReadUnsignedOrDefault<std::uint64_t>(
-            vo.value(QStringLiteral("z_order")), 1);
-        vis.foreground_color = ReadUnsignedOrDefault<std::uint32_t>(
-            vo.value(QStringLiteral("foreground_color")), 0);
-        vis.fill_color = ReadUnsignedOrDefault<std::uint32_t>(
-            vo.value(QStringLiteral("fill_color")), 0);
-        vis.shadow_color = ReadUnsignedOrDefault<std::uint32_t>(
-            vo.value(QStringLiteral("shadow_color")), 0);
-        vis.domain = ReadBoundedEnum<PhysicalDomain>(
-            vo.value(QStringLiteral("domain")), PhysicalDomain::kNone,
-            PhysicalDomain::kNone, PhysicalDomain::kTwoPhase);
-        vis.secondary_domain = ReadBoundedEnum<PhysicalDomain>(
-            vo.value(QStringLiteral("secondary_domain")), PhysicalDomain::kNone,
-            PhysicalDomain::kNone, PhysicalDomain::kTwoPhase);
-        for (const auto& psv :
-             vo.value(QStringLiteral("physical_signal_pins")).toArray()) {
-          localroute::Id ps_pin = 0;
-          if (ReadBoundedUnsigned<localroute::Id>(psv, 0, &ps_pin)) {
-            vis.physical_signal_pins[ps_pin] = true;
-          }
-        }
-        vis.name_placement = ReadBoundedEnum<NamePlacement>(
-            vo.value(QStringLiteral("name_placement")), NamePlacement::kBelow,
-            NamePlacement::kAbove, NamePlacement::kRight);
-        vis.port_label_mode = ReadBoundedEnum<PortLabelMode>(
-            vo.value(QStringLiteral("port_label_mode")),
-            PortLabelMode::kFromPortIcon, PortLabelMode::kFromPortIcon,
-            PortLabelMode::kNone);
-        vis.quarter_turns = vo.value(QStringLiteral("quarter_turns")).toInt(0);
-        vis.flipped = vo.value(QStringLiteral("flipped")).toBool(false);
-        vis.generated_name =
-            vo.value(QStringLiteral("generated_name")).toBool(true);
-        vis.manually_renamed =
-            vo.value(QStringLiteral("manually_renamed")).toBool(false);
-        vis.force_show_name =
-            vo.value(QStringLiteral("force_show_name")).toBool(false);
-        vis.force_hide_name =
-            vo.value(QStringLiteral("force_hide_name")).toBool(false);
-        vis.supports_inline_value =
-            vo.value(QStringLiteral("supports_inline_value")).toBool(false);
-        vis.commented_out =
-            vo.value(QStringLiteral("commented_out")).toBool(false);
-        vis.commented_through =
-            vo.value(QStringLiteral("commented_through")).toBool(false);
-        vis.content_preview_enabled =
-            vo.value(QStringLiteral("content_preview_enabled")).toBool(true);
-        vis.shadow_enabled =
-            vo.value(QStringLiteral("shadow_enabled")).toBool(true);
-        vis.show_shadow_accent =
-            vo.value(QStringLiteral("show_shadow_accent")).toBool(false);
-        vis.opaque_mask =
-            vo.value(QStringLiteral("opaque_mask")).toBool(false);
-        vis.has_mask = vo.value(QStringLiteral("has_mask")).toBool(false);
-        vis.has_custom_mask_image =
-            vo.value(QStringLiteral("has_custom_mask_image")).toBool(false);
-        vis.no_read_or_write =
-            vo.value(QStringLiteral("no_read_or_write")).toBool(false);
-        vis.protected_or_unloaded_model =
-            vo.value(QStringLiteral("protected_or_unloaded_model")).toBool(false);
-        vis.bus_compact_notation =
-            vo.value(QStringLiteral("bus_compact_notation")).toBool(false);
-        const double v_kv =
-            vo.value(QStringLiteral("voltage_level_kv")).toDouble(0.0);
-        vis.voltage_level_kv =
-            (std::isfinite(v_kv) && v_kv >= 0.0) ? v_kv : 0.0;
-        vis.substation_group_id = ReadUnsignedOrDefault<localroute::Id>(
-            vo.value(QStringLiteral("substation_group_id")), 0);
-        vis.busbar_auto_resize =
-            vo.value(QStringLiteral("busbar_auto_resize")).toBool(true);
-        for (const auto& plv :
-             vo.value(QStringLiteral("port_labels")).toArray()) {
-          const QJsonObject plo = plv.toObject();
-          PortElementLabel pl;
-          pl.pin_id = ReadUnsignedOrDefault<localroute::Id>(
-              plo.value(QStringLiteral("pin_id")), 0);
-          pl.port_name =
-              FromQStr(plo.value(QStringLiteral("port_name")).toString());
-          pl.element_name =
-              FromQStr(plo.value(QStringLiteral("element_name")).toString());
-          pl.expanded = plo.value(QStringLiteral("expanded")).toBool(true);
-          vis.port_labels.push_back(std::move(pl));
-        }
+        CanvasBlockState& vis = page.model.EnsureBlock(blk.id, {});
+        BlockVisualFromJson(vo, &vis);
       }
     }
 
@@ -982,50 +978,8 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
         if (error) *error = "invalid annotation entry";
         return false;
       }
-      const QJsonObject ao = av.toObject();
-      if (!CheckArrays(ao, {QStringLiteral("connectors")}, error)) return false;
       CanvasAnnotation ann;
-      if (!ReadBoundedUnsigned<localroute::Id>(ao.value(QStringLiteral("id")), 0,
-                                               &ann.id)) {
-        if (error) *error = "invalid annotation id";
-        return false;
-      }
-      ann.kind = ReadBoundedEnum<CanvasAnnotationKind>(
-          ao.value(QStringLiteral("kind")), CanvasAnnotationKind::kMarkup,
-          CanvasAnnotationKind::kArea, CanvasAnnotationKind::kImage);
-      ann.rect = RectFromJson(ao.value(QStringLiteral("rect")).toObject());
-      ann.text = FromQStr(ao.value(QStringLiteral("text")).toString());
-      ann.color = ReadUnsignedOrDefault<std::uint32_t>(
-          ao.value(QStringLiteral("color")), 0);
-      ann.z_order = ReadUnsignedOrDefault<std::uint64_t>(
-          ao.value(QStringLiteral("z_order")), 1);
-      ann.font_family =
-          FromQStr(ao.value(QStringLiteral("font_family")).toString());
-      ann.font_size = ao.value(QStringLiteral("font_size")).toInt(10);
-      ann.rich_text_html =
-          ao.value(QStringLiteral("rich_text_html")).toBool(false);
-      ann.tex_enabled = ao.value(QStringLiteral("tex_enabled")).toBool(false);
-      ann.link_url = FromQStr(ao.value(QStringLiteral("link_url")).toString());
-      for (const auto& acv :
-           ao.value(QStringLiteral("connectors")).toArray()) {
-        const QJsonObject aco = acv.toObject();
-        AnnotationConnector ac;
-        if (!acv.isObject() ||
-            !ReadBoundedUnsigned<localroute::Id>(
-                aco.value(QStringLiteral("id")), 0, &ac.id) ||
-            !ReadBoundedUnsigned<localroute::Id>(
-                aco.value(QStringLiteral("target_block_id")), 0,
-                &ac.target_block_id) ||
-            !ReadBoundedUnsigned<localroute::Id>(
-                aco.value(QStringLiteral("target_area_id")), 0,
-                &ac.target_area_id)) {
-          if (error) *error = "invalid annotation link";
-          return false;
-        }
-        ac.fallback_point = {aco.value(QStringLiteral("fx")).toDouble(),
-                             aco.value(QStringLiteral("fy")).toDouble()};
-        ann.connectors.push_back(ac);
-      }
+      if (!AnnotationFromJson(av.toObject(), &ann, error)) return false;
       page.model.annotations().push_back(std::move(ann));
     }
 

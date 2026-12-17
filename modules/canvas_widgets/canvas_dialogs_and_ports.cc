@@ -34,6 +34,8 @@
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 using namespace canvas_geometry;
 
 void CanvasWidget::AddSubsystemEdgePort(localroute::Id block_id, PinSide side,
@@ -121,13 +123,16 @@ bool SamePin(const localroute::Pin& a, const localroute::Pin& b) {
 void CanvasWidget::BeginSubsystemPortMove(localroute::Id block_id,
                                           localroute::Id pin_id,
                                           const QPointF& screen_pos) {
-  subsystem_port_move_ = {block_id, pin_id, screen_pos, {}, {}, false};
+  active_gesture_.emplace<SubsystemPortMoveSession>(
+      SubsystemPortMoveSession{block_id, pin_id, screen_pos, {}, {}, false});
   drag_kind_ = DragKind::kMoveSubsystemPort;
   setCursor(Qt::CrossCursor);
 }
 
 void CanvasWidget::UpdateSubsystemPortMove(const QPointF& screen_pos) {
-  auto& session = subsystem_port_move_;
+  auto* session_ptr = Gesture<SubsystemPortMoveSession>();
+  if (!session_ptr) return;
+  auto& session = *session_ptr;
   if (!session.previewed && screen_pos == session.press_screen) return;
   const auto& view = ActiveView();
   const auto block = view.all_blocks().find(session.block);
@@ -230,17 +235,18 @@ void CanvasWidget::RestoreSubsystemPortMove(
 }
 
 void CanvasWidget::CancelSubsystemPortMove() {
-  auto session = std::exchange(subsystem_port_move_, {});
+  auto session = TakeGesture<SubsystemPortMoveSession>();
   drag_button_ = Qt::NoButton;
-  if (session.previewed) RestoreSubsystemPortMove(session);
+  if (session && session->previewed) RestoreSubsystemPortMove(*session);
 }
 
 void CanvasWidget::FinishSubsystemPortMove() {
   drag_kind_ = DragKind::kNone;
   drag_button_ = Qt::NoButton;
   setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
-  auto session = std::exchange(subsystem_port_move_, {});
-  if (!session.previewed) return;
+  auto session_opt = TakeGesture<SubsystemPortMoveSession>();
+  if (!session_opt || !session_opt->previewed) return;
+  auto session = std::move(*session_opt);
   const auto& view = ActiveView();
   const auto block = view.all_blocks().find(session.block);
   if (block != view.all_blocks().end()) {

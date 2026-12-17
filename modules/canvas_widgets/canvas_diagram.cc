@@ -10,6 +10,8 @@
 
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 namespace {
 
 using Id = localroute::Id;

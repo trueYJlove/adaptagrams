@@ -7,6 +7,8 @@
 
 #include "ui_test_common.h"
 
+using namespace canvas::core;
+
 namespace ui_tests {
 
 namespace {
@@ -1133,9 +1135,7 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
         canvas->mutable_canvas_model().annotations().push_back(note);
 
         // Mixed marquee enclosing b2, note, and intersecting both w12 and w23
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(150.0, -110.0), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(canvas, QPointF(300.0, 70.0));
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(300.0, 70.0), Qt::LeftButton);
+        MouseDrag(canvas, QPointF(150.0, -110.0), QPointF(300.0, 70.0));
         require(canvas->selected_block_count() == 1u &&
                     canvas->selected_conn_count() == 2u &&
                     canvas->selected_annotation_count() == 1u,
@@ -1207,9 +1207,7 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
 
         // 1) Drag dangling free end to empty canvas space & Undo
         const QPointF drag_empty(orig_end.x + 25.0, orig_end.y + 75.0);
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(orig_end.x, orig_end.y), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(canvas, drag_empty);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, drag_empty, Qt::LeftButton);
+        MouseDrag(canvas, QPointF(orig_end.x, orig_end.y), drag_empty);
         auto stub1 = find_s1_stub();
         require(stub1.first && CanvasTestPeer::StepSmokeDanglingCount(canvas) == dg_before &&
                     (std::abs(stub1.second.points.back().x - orig_end.x) > 5.0 ||
@@ -1225,9 +1223,8 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
         // 2) Drag dangling free end onto compatible input port s3:100 & single Undo
         const localroute::Point s3_in =
             canvas_geometry::PinPos(canvas->router_view().block(s3), 100);
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(orig_end.x, orig_end.y), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(canvas, QPointF(s3_in.x, s3_in.y));
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(s3_in.x, s3_in.y), Qt::LeftButton);
+        MouseDrag(canvas, QPointF(orig_end.x, orig_end.y),
+                  QPointF(s3_in.x, s3_in.y));
         require(CanvasTestPeer::StepSmokeDanglingCount(canvas) == dg_before - 1 &&
                     canvas->conn_count() == 1u,
                 "P0-2: Dropping dangling free end onto compatible port must connect wire");
@@ -1238,10 +1235,8 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
 
         // 3a) Click-connect: compatible port s3:100 -> dangling free end
         canvas->ClearSelection();
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(s3_in.x, s3_in.y), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(s3_in.x, s3_in.y), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(orig_end.x, orig_end.y), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(orig_end.x, orig_end.y), Qt::LeftButton);
+        MouseClick(canvas, QPointF(s3_in.x, s3_in.y));
+        MouseClick(canvas, QPointF(orig_end.x, orig_end.y));
         require(CanvasTestPeer::StepSmokeDanglingCount(canvas) == dg_before - 1 &&
                     canvas->conn_count() == 1u,
                 "P0-2: Click-connect (port -> dangling free end) must create wire");
@@ -1252,10 +1247,8 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
 
         // 3b) Click-connect: dangling free end -> compatible port s3:100
         canvas->ClearSelection();
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(orig_end.x, orig_end.y), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(orig_end.x, orig_end.y), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(s3_in.x, s3_in.y), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(s3_in.x, s3_in.y), Qt::LeftButton);
+        MouseClick(canvas, QPointF(orig_end.x, orig_end.y));
+        MouseClick(canvas, QPointF(s3_in.x, s3_in.y));
         require(CanvasTestPeer::StepSmokeDanglingCount(canvas) == dg_before - 1 &&
                     canvas->conn_count() == 1u,
                 "P0-2: Click-connect (dangling free end -> port) must create wire");
@@ -1326,8 +1319,7 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
                 "P0-3: Branch tree must expose shared upstream trunk and unique leaf2 segment");
 
         // Click upstream trunk -> selects full downstream tree (3 wires)
-        CanvasTestPeer::StepSmokeMousePress(canvas, trunk_probe.second, Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, trunk_probe.second, Qt::LeftButton);
+        MouseClick(canvas, trunk_probe.second);
         QApplication::processEvents();
         require(canvas->selected_conn_count() == 3u,
                 "P0-3: Clicking upstream trunk must select entire downstream branch tree");
@@ -1345,16 +1337,14 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
         const auto sub_probe = find_probe_point(pts1, false, true, true);
         require(sub_probe.first,
                 "P0-3: Branch tree must expose level-1 sub-trunk shared by w1 and w2");
-        CanvasTestPeer::StepSmokeMousePress(canvas, sub_probe.second, Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, sub_probe.second, Qt::LeftButton);
+        MouseClick(canvas, sub_probe.second);
         require(canvas->selected_conn_count() == 2u &&
                     canvas->highlighted_conns().count(w1) == 1u &&
                     canvas->highlighted_conns().count(w2) == 1u,
                 "P0-3: Clicking level-1 sub-trunk must select {w1, w2} subtree only");
 
         // Click unique leaf segment of w2 -> selects w2 only, anchored near leaf2_probe
-        CanvasTestPeer::StepSmokeMousePress(canvas, leaf2_probe.second, Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, leaf2_probe.second, Qt::LeftButton);
+        MouseClick(canvas, leaf2_probe.second);
         QApplication::processEvents();
         require(canvas->selected_conn_count() == 1u &&
                     canvas->highlighted_conns().count(w2) == 1u,
@@ -1644,9 +1634,7 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
         };
 
         // Select mixed {b1, note(925), area(926)} via marquee enclosing all three
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(-65.0, -135.0), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(canvas, QPointF(70.0, 52.0));
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(70.0, 52.0), Qt::LeftButton);
+        MouseDrag(canvas, QPointF(-65.0, -135.0), QPointF(70.0, 52.0));
         require(canvas->selected_block_count() == 1u &&
                     canvas->selected_annotation_count() == 1u &&
                     canvas->selected_areas().count(926u) == 1u,
@@ -1664,9 +1652,7 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
         localroute::Rect area_r0{};
         require(find_ann_rect(925u, &note_r0) && find_ann_rect(926u, &area_r0),
                 "Expected note 925 and area 926 before mixed drag");
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(0.0, -72.0), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(canvas, QPointF(40.0, -72.0));
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(40.0, -72.0), Qt::LeftButton);
+        MouseDrag(canvas, QPointF(0.0, -72.0), QPointF(40.0, -72.0));
         localroute::Rect note_after_drag{};
         localroute::Rect area_after_drag{};
         require(find_ann_rect(925u, &note_after_drag) &&
@@ -1724,10 +1710,8 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
         QApplication::processEvents();
         require(canvas->action_bar() && canvas->action_bar()->isVisible(),
                 "Single selected wire w12 must display kSignalLine action bar");
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(0.0, -72.0), Qt::LeftButton,
-                                    Qt::ShiftModifier);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(0.0, -72.0), Qt::LeftButton,
-                                      Qt::ShiftModifier);
+        MouseClick(canvas, QPointF(0.0, -72.0), Qt::LeftButton,
+                   Qt::ShiftModifier);
         QApplication::processEvents();
         require(canvas->selected_conn_count() == 1u &&
                     canvas->selected_annotation_count() == 1u &&
@@ -1735,12 +1719,10 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
                 "Signal + kNote mixed selection must keep kSignalLine action bar hidden");
 
         // Single-Area delete must not delete another selected kNote
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(0.0, -72.0), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(0.0, -72.0), Qt::LeftButton);
+        MouseClick(canvas, QPointF(0.0, -72.0));
         require(canvas->selected_annotation_count() == 1u,
                 "Clicking kNote 925 must select it");
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(-20.0, -118.0), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(-20.0, -118.0), Qt::LeftButton);
+        MouseClick(canvas, QPointF(-20.0, -118.0));
         canvas->DeleteSelection();
         require(!find_ann_rect(926u, &area_after_drag) &&
                     find_ann_rect(925u, &note_after_drag) &&
@@ -1768,11 +1750,8 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
             canvas->canvas_model().dangling_signals().front().points.back();
         const localroute::Point bad_out_pin =
             canvas_geometry::PinPos(canvas->router_view().block(dc), 200);
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(orig_end.x, orig_end.y),
-                                    Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(canvas, QPointF(bad_out_pin.x, bad_out_pin.y));
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(bad_out_pin.x, bad_out_pin.y),
-                                      Qt::LeftButton);
+        MouseDrag(canvas, QPointF(orig_end.x, orig_end.y),
+                  QPointF(bad_out_pin.x, bad_out_pin.y));
         require(CanvasTestPeer::StepSmokeDanglingCount(canvas) == 1u &&
                     canvas->conn_count() == 0u &&
                     std::abs(canvas->canvas_model()
@@ -1784,19 +1763,14 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
                 "Review P1-5: Dropping dangling free end onto incompatible pin must cancel move cleanly");
 
         // P1-6: Undo after deleting target cancels active click-connect & prunes stale selection
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(orig_end.x, orig_end.y),
-                                    Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(orig_end.x, orig_end.y),
-                                      Qt::LeftButton);
+        MouseClick(canvas, QPointF(orig_end.x, orig_end.y));
         // Undo deleting db removes the dangling stub while dangling click-connect was active
         require(canvas->Undo(), "Review P1-6: Undo restore of db must succeed");
         // Verify dangling stub is gone and clicking dc:100 does NOT trigger stale dangling connection
         const localroute::Point dc_in =
             canvas_geometry::PinPos(canvas->router_view().block(dc), 100);
         const std::size_t conns_after_undo = canvas->conn_count();
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(dc_in.x, dc_in.y), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(dc_in.x, dc_in.y),
-                                      Qt::LeftButton);
+        MouseClick(canvas, QPointF(dc_in.x, dc_in.y));
         require(canvas->conn_count() == conns_after_undo &&
                     canvas->selected_dangling_count() == 0u &&
                     canvas->selected_annotation_count() == 0u,
@@ -1807,14 +1781,9 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
             canvas->AddBlockFromTemplate(basic, QPointF(0.0, 140.0));
         const localroute::Point tmp_out =
             canvas_geometry::PinPos(canvas->router_view().block(tmp_src), 200);
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(tmp_out.x, tmp_out.y),
-                                    Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(tmp_out.x, tmp_out.y),
-                                      Qt::LeftButton);
+        MouseClick(canvas, QPointF(tmp_out.x, tmp_out.y));
         require(canvas->Undo(), "Review P1-6: Undo adding tmp_src must succeed");
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(dc_in.x, dc_in.y), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(dc_in.x, dc_in.y),
-                                      Qt::LeftButton);
+        MouseClick(canvas, QPointF(dc_in.x, dc_in.y));
         require(canvas->conn_count() == conns_after_undo &&
                     canvas->selected_blocks().count(tmp_src) == 0u,
                 "Review P1-6: Undo removing active port click-connect source must cancel click-connect and prune block selection");
@@ -1860,8 +1829,7 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
         }
         require(found_div,
                 "Review P1-7: Must find downstream point 1.2px past branch junction on lw2");
-        CanvasTestPeer::StepSmokeMousePress(canvas, div_click, Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, div_click, Qt::LeftButton);
+        MouseClick(canvas, div_click);
         require(canvas->selected_conn_count() == 1u &&
                     canvas->highlighted_conns().count(lw2) == 1u,
                 "Review P1-7: Clicking 1.2px past solder junction must select only lw2");
@@ -1871,11 +1839,8 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
             canvas_geometry::PinPos(canvas->router_view().block(root), 200);
         const localroute::Point l1_in =
             canvas_geometry::PinPos(canvas->router_view().block(l1), 100);
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(root_out.x, root_out.y),
-                                    Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(canvas, QPointF(l1_in.x, l1_in.y));
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(l1_in.x, l1_in.y),
-                                      Qt::LeftButton);
+        MouseDrag(canvas, QPointF(root_out.x, root_out.y),
+                  QPointF(l1_in.x, l1_in.y));
         require(canvas->router_view().all_conns().count(lw2) == 1u &&
                     canvas->router_view().all_conns().at(lw2).src == root &&
                     canvas->router_view().all_conns().at(lw2).dst == l2,
@@ -2073,8 +2038,7 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
         canvas->mutable_canvas_model().annotations().push_back(note);
 
         // First test single-selection handle hover decoupling on b1
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(100.0, 100.0), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(100.0, 100.0), Qt::LeftButton);
+        MouseClick(canvas, QPointF(100.0, 100.0));
         require(canvas->selected_block_count() == 1u &&
                     canvas->AreResizeHandlesVisibleForBlock(b1),
                 "B2-3: Clicking b1 must show corner handles while pointer is over b1");
@@ -2103,10 +2067,8 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
         const localroute::Rect note_r0 =
             canvas->canvas_model().annotations().front().rect;
 
-        CanvasTestPeer::StepSmokeMousePress(canvas, edge_press_world, Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(canvas, edge_press_world + QPointF(40.0, 25.0));
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, edge_press_world + QPointF(40.0, 25.0),
-                                      Qt::LeftButton);
+        MouseDrag(canvas, edge_press_world,
+                  edge_press_world + QPointF(40.0, 25.0));
         const localroute::Rect b1_r1 = canvas->router_view().block(b1).rect;
         const localroute::Rect b2_r1 = canvas->router_view().block(b2).rect;
         const localroute::Rect note_r1 =
@@ -2162,17 +2124,14 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
                 "B2-4: Locked state must apply subtle light-gray canvas backdrop tint");
 
         // Click to inspect selection must still work
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(100.0, 100.0), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(100.0, 100.0), Qt::LeftButton);
+        MouseClick(canvas, QPointF(100.0, 100.0));
         require(canvas->selected_block_count() == 1u &&
                     canvas->selected_blocks().count(b1) == 1u &&
                     !canvas->AreResizeHandlesVisibleForBlock(b1),
                 "B2-4: Selecting block while canvas locked must inspect selection without resize handles");
 
         // Attempt drag, delete, arrange, inline edit — all must be blocked
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(100.0, 100.0), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(canvas, QPointF(180.0, 160.0));
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(180.0, 160.0), Qt::LeftButton);
+        MouseDrag(canvas, QPointF(100.0, 100.0), QPointF(180.0, 160.0));
         canvas->DeleteSelection();
         canvas->ArrangeSystemAutomatically();
         CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_F2);
@@ -2203,9 +2162,7 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
         QApplication::processEvents();
         require(!canvas->is_canvas_locked(),
                 "B2-4: Second menu trigger must unlock canvas editing");
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(100.0, 100.0), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(canvas, QPointF(150.0, 100.0));
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(150.0, 100.0), Qt::LeftButton);
+        MouseDrag(canvas, QPointF(100.0, 100.0), QPointF(150.0, 100.0));
         require(canvas->router_view().block(b1).rect.l > b1_orig.l + 10.0,
                 "B2-4: Dragging must work again after unlocking canvas");
       }
@@ -2261,8 +2218,7 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
         u_tmpl.height = 40.0;
         const localroute::Id orig =
             canvas->AddBlockFromTemplate(u_tmpl, QPointF(50.0, 50.0));
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(50.0, 50.0), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(50.0, 50.0), Qt::LeftButton);
+        MouseClick(canvas, QPointF(50.0, 50.0));
         require(canvas->AreResizeHandlesVisibleForBlock(orig),
                 "Review P0-1: Handle should be visible while pointer is inside canvas on block");
         canvas->CopySelection();
@@ -2309,9 +2265,7 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
         require(canvas->editor_palette() != nullptr,
                 "Review P0-2: editor_palette must exist");
         canvas->editor_palette()->SetActiveTool(PaletteTool::kArea);
-        CanvasTestPeer::StepSmokeMousePress(canvas, QPointF(10.0, 10.0), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(canvas, QPointF(90.0, 70.0));
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, QPointF(90.0, 70.0), Qt::LeftButton);
+        MouseDrag(canvas, QPointF(10.0, 10.0), QPointF(90.0, 70.0));
         canvas->editor_palette()->SetActiveTool(PaletteTool::kPointer);
         const auto* rb1_vis = canvas->canvas_model().FindBlock(rb1);
         require(canvas->conn_count() == 1u &&
@@ -2365,10 +2319,7 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
                 "Review P1-1: Must compute world bounds for annotation-only multi-selection");
         const QPointF ann_edge(
             (ann_bounds.l + ann_bounds.r) * 0.5, ann_bounds.t - 4.0);
-        CanvasTestPeer::StepSmokeMousePress(canvas, ann_edge, Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(canvas, ann_edge + QPointF(30.0, 20.0));
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, ann_edge + QPointF(30.0, 20.0),
-                                      Qt::LeftButton);
+        MouseDrag(canvas, ann_edge, ann_edge + QPointF(30.0, 20.0));
         require(std::abs(canvas->canvas_model().annotations()[0].rect.l - 50.0) < 6.0 &&
                     std::abs(canvas->canvas_model().annotations()[1].rect.l - 190.0) < 6.0 &&
                     std::abs(canvas->canvas_model().annotations()[0].rect.t - 40.0) < 6.0,
@@ -2390,10 +2341,7 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
         QApplication::processEvents();
         const QPointF mix_edge(
             (mix_bounds.l + mix_bounds.r) * 0.5, mix_bounds.t - 4.0);
-        CanvasTestPeer::StepSmokeMousePress(canvas, mix_edge, Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(canvas, mix_edge + QPointF(35.0, 25.0));
-        CanvasTestPeer::StepSmokeMouseRelease(canvas, mix_edge + QPointF(35.0, 25.0),
-                                      Qt::LeftButton);
+        MouseDrag(canvas, mix_edge, mix_edge + QPointF(35.0, 25.0));
         require(std::abs(canvas->router_view().block(lock_blk).rect.l - lock_blk_r0.l) < 1e-6 &&
                     std::abs(canvas->router_view().block(lock_blk).rect.t - lock_blk_r0.t) < 1e-6 &&
                     std::abs(canvas->canvas_model().annotations()[0].rect.l - 20.0) < 1e-6 &&

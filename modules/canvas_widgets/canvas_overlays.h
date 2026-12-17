@@ -25,7 +25,7 @@
 #include <utility>
 #include <vector>
 
-#include "canvas_model.h"
+#include "canvas/core/canvas_model.h"
 #include "library_widget.h"
 
 enum class HintsMode {
@@ -262,7 +262,8 @@ class BreakpointsListDialog final : public QDialog {
   struct Entry {
     localroute::Id conn_id = 0;
     QString label;
-    BreakpointState state = BreakpointState::kEnabled;
+    canvas::core::BreakpointState state =
+        canvas::core::BreakpointState::kEnabled;
     bool hit = false;
   };
 
@@ -271,7 +272,8 @@ class BreakpointsListDialog final : public QDialog {
 
  signals:
   void SignalHighlighted(localroute::Id conn_id);
-  void BreakpointStateChanged(localroute::Id conn_id, BreakpointState state);
+  void BreakpointStateChanged(localroute::Id conn_id,
+                              canvas::core::BreakpointState state);
   void StepDebugRequested(int step_kind);
 
  private:
@@ -373,8 +375,8 @@ class ViewmarksGalleryWidget final : public QDialog {
  public:
   explicit ViewmarksGalleryWidget(QWidget* parent = nullptr);
 
-  void Populate(const std::vector<Viewmark>& personal_vms,
-                const std::vector<Viewmark>& model_vms);
+  void Populate(const std::vector<canvas::core::Viewmark>& personal_vms,
+                const std::vector<canvas::core::Viewmark>& model_vms);
   QTabWidget* tabs() const { return tabs_; }
   QListWidget* personal_list() const { return personal_list_; }
   QListWidget* model_list() const { return model_list_; }

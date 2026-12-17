@@ -10,6 +10,8 @@
 
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 void CanvasWidget::RefreshAfterAnnotationCommand(bool update_bounds,
                                                  bool notify_hierarchy) {
   InvalidateMinimapCache(false);
@@ -26,65 +28,12 @@ void CanvasWidget::RefreshAfterAnnotationCommand(bool update_bounds,
   }
 }
 
-AnnotationLinkCommand::AnnotationLinkCommand(
-    CanvasWidget* canvas, localroute::Id source,
-    canvas::core::AnnotationConnector link)
-    : QUndoCommand(QStringLiteral("Add Annotation Connector")),
-      canvas_(canvas),
-      source_(source),
-      link_(link) {}
-
-void AnnotationLinkCommand::undo() { Apply(false); }
-void AnnotationLinkCommand::redo() { Apply(true); }
-
-void AnnotationLinkCommand::Apply(bool add) {
-  if (!canvas_) return;
-  for (auto& note : canvas_->canvas_model_.annotations()) {
-    if (note.id != source_) continue;
-    auto& links = note.connectors;
-    if (add) {
-      links.push_back(link_);
-    } else {
-      const auto it = std::find_if(
-          links.begin(), links.end(),
-          [this](const auto& link) { return link.id == link_.id; });
-      if (it == links.end()) return;
-      links.erase(it);
-    }
-    canvas_->RefreshAfterAnnotationCommand(false, false);
-    return;
-  }
-}
-
-AnnotationMoveCommand::AnnotationMoveCommand(CanvasWidget* canvas,
-                                             localroute::Id source,
-                                             localroute::Rect before,
-                                             localroute::Rect after)
-    : QUndoCommand(QStringLiteral("Move Annotation")),
-      canvas_(canvas),
-      source_(source),
-      before_(before),
-      after_(after) {}
-
-void AnnotationMoveCommand::undo() { Apply(before_); }
-void AnnotationMoveCommand::redo() { Apply(after_); }
-
-void AnnotationMoveCommand::Apply(localroute::Rect rect) {
-  if (!canvas_) return;
-  for (auto& note : canvas_->canvas_model_.annotations()) {
-    if (note.id != source_) continue;
-    note.rect = rect;
-    canvas_->RefreshAfterAnnotationCommand(true, false);
-    return;
-  }
-}
-
-bool AnnotationTextCommand::Content::ApplyChanges(CanvasAnnotation& note,
-                                                  const Content& from) const {
+bool EditPayload::AnnotationTextContent::ApplyChanges(
+    CanvasAnnotation& note, const AnnotationTextContent& from) const {
   bool changed = false;
-  const auto apply = [&](auto& field, const auto& before, const auto& after) {
-    if (before == after) return;
-    field = after;
+  const auto apply = [&](auto& field, const auto& prev, const auto& next) {
+    if (prev == next) return;
+    field = next;
     changed = true;
   };
   apply(note.text, from.text, text);
@@ -92,33 +41,6 @@ bool AnnotationTextCommand::Content::ApplyChanges(CanvasAnnotation& note,
   apply(note.tex_enabled, from.tex_enabled, tex_enabled);
   apply(note.link_url, from.link_url, link_url);
   return changed;
-}
-
-AnnotationTextCommand::AnnotationTextCommand(CanvasWidget* canvas,
-                                             localroute::Id id, Content before,
-                                             Content after)
-    : QUndoCommand(QStringLiteral("Edit Annotation")),
-      canvas_(canvas),
-      id_(id),
-      before_(std::move(before)),
-      after_(std::move(after)) {}
-
-void AnnotationTextCommand::undo() { Apply(after_, before_); }
-
-void AnnotationTextCommand::redo() {
-  // CommitInlineEdit already applied the delta to the live note.
-  if (std::exchange(skip_first_redo_, false)) return;
-  Apply(before_, after_);
-}
-
-void AnnotationTextCommand::Apply(const Content& from, const Content& to) {
-  if (!canvas_) return;
-  for (auto& note : canvas_->canvas_model_.annotations()) {
-    if (note.id != id_) continue;
-    to.ApplyChanges(note, from);
-    canvas_->RefreshAfterAnnotationCommand(false, true);
-    return;
-  }
 }
 
 CanvasEditCommand::CanvasEditCommand(CanvasWidget* canvas, EditPayload payload,

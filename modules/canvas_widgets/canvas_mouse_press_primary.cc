@@ -34,6 +34,8 @@
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 using namespace canvas_geometry;
 
 void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
@@ -100,11 +102,12 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     if (const auto* signal = canvas_model_.FindSignal(lbl_cid)) {
       drag_kind_ = DragKind::kMoveLabel;
       if (event->modifiers() & Qt::ControlModifier) {
-        label_drag_ =
-            EditPayload::ExtraLabelChange{lbl_cid, signal->extra_labels, {}};
+        active_gesture_.emplace<EditPayload::LabelEdit>(
+            EditPayload::ExtraLabelChange{lbl_cid, signal->extra_labels, {}});
       } else {
-        label_drag_ = EditPayload::SignalLabelChange{
-            lbl_cid, EditPayload::SignalLabelPose::Read(*signal), {}};
+        active_gesture_.emplace<EditPayload::LabelEdit>(
+            EditPayload::SignalLabelChange{
+                lbl_cid, EditPayload::SignalLabelPose::Read(*signal), {}});
       }
       return;
     }
@@ -130,8 +133,9 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     }
     if (const auto* block = canvas_model_.FindBlock(name_bid)) {
       drag_kind_ = DragKind::kMoveLabel;
-      label_drag_ = EditPayload::BlockLabelChange{
-          name_bid, block->name_placement, block->name_placement};
+      active_gesture_.emplace<EditPayload::LabelEdit>(
+          EditPayload::BlockLabelChange{name_bid, block->name_placement,
+                                        block->name_placement});
       return;
     }
   }
@@ -317,8 +321,9 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     const auto rit = view.all_routes().find(vtx_cid);
     if (rit != view.all_routes().end()) {
       const auto* signal = canvas_model_.FindSignal(vtx_cid);
-      vertex_drag_ = {vtx_cid, vtx_idx, rit->second,
-                      signal && signal->is_diagonal_manual, false};
+      active_gesture_.emplace<VertexDragSession>(
+          VertexDragSession{vtx_cid, vtx_idx, rit->second,
+                            signal && signal->is_diagonal_manual, false});
       drag_kind_ = DragKind::kMoveVertex;
       const bool had_other_sel = !selected_blocks_.empty() ||
                                  !selected_dangling_ids_.empty() ||
@@ -388,7 +393,8 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
     last_signal_click_conn_id_ = seg_cid;
     if (!canvas_locked) {
       drag_kind_ = DragKind::kMoveSegment;
-      segment_drag_ = {seg_cid, seg_idx, seg_vert, world_pos, {}, {}, {}};
+      active_gesture_.emplace<SegmentDragSession>(SegmentDragSession{
+          seg_cid, seg_idx, seg_vert, world_pos, {}, {}, {}});
       setCursor(seg_vert ? Qt::SizeHorCursor : Qt::SizeVerCursor);
     }
     SyncActionBarOverlay();
@@ -500,7 +506,8 @@ void CanvasWidget::HandleMousePressPrimaryCanvas(QMouseEvent* event) {
       if (a.id == ann_id) {
         if (!canvas_locked && (event->modifiers() & Qt::AltModifier) &&
             event->button() == Qt::LeftButton) {
-          annotation_link_ = {ann_id, world_pos, world_pos};
+          active_gesture_.emplace<AnnotationLinkSession>(
+              AnnotationLinkSession{ann_id, world_pos, world_pos});
           drag_kind_ = DragKind::kLinkAnnotation;
           setCursor(Qt::CrossCursor);
           return;

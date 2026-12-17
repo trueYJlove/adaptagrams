@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <thread>
+#include <utility>
 
 #include "atomic_file.h"
 
@@ -107,66 +108,42 @@ void ReadBool(const QJsonObject& obj, const char* key, bool* target) {
   }
 }
 
-QString MarqueePolicyToString(MarqueeSelectionPolicy policy) {
-  return policy == MarqueeSelectionPolicy::kContainment
-             ? QStringLiteral("containment")
-             : QStringLiteral("intersection");
+template <typename EnumT, std::size_t N>
+QString EnumToString(EnumT value,
+                     const std::pair<EnumT, const char*> (&entries)[N]) {
+  for (const auto& [item, name] : entries) {
+    if (item == value) return QLatin1String(name);
+  }
+  return QLatin1String(entries[0].second);
 }
 
-MarqueeSelectionPolicy MarqueePolicyFromJson(const QJsonValue& val,
-                                             MarqueeSelectionPolicy fallback) {
+template <typename EnumT, std::size_t N>
+EnumT EnumFromJson(const QJsonValue& val, EnumT fallback,
+                   const std::pair<EnumT, const char*> (&entries)[N]) {
   if (!val.isString()) return fallback;
   const QString s = val.toString().trimmed().toLower();
-  if (s == QLatin1String("containment")) {
-    return MarqueeSelectionPolicy::kContainment;
-  }
-  if (s == QLatin1String("intersection")) {
-    return MarqueeSelectionPolicy::kIntersection;
+  for (const auto& [item, name] : entries) {
+    if (s == QLatin1String(name)) return item;
   }
   return fallback;
 }
 
-QString CrossStyleToString(CrossStyle style) {
-  switch (style) {
-    case CrossStyle::kTunnel:
-      return QStringLiteral("tunnel");
-    case CrossStyle::kHop:
-      return QStringLiteral("hop");
-    case CrossStyle::kNone:
-      return QStringLiteral("none");
-  }
-  return QStringLiteral("tunnel");
-}
+constexpr std::pair<MarqueeSelectionPolicy, const char*> kMarqueePolicies[] = {
+    {MarqueeSelectionPolicy::kIntersection, "intersection"},
+    {MarqueeSelectionPolicy::kContainment, "containment"},
+};
 
-CrossStyle CrossStyleFromJson(const QJsonValue& val, CrossStyle fallback) {
-  if (!val.isString()) return fallback;
-  const QString s = val.toString().trimmed().toLower();
-  if (s == QLatin1String("tunnel")) return CrossStyle::kTunnel;
-  if (s == QLatin1String("hop")) return CrossStyle::kHop;
-  if (s == QLatin1String("none")) return CrossStyle::kNone;
-  return fallback;
-}
+constexpr std::pair<CrossStyle, const char*> kCrossStyles[] = {
+    {CrossStyle::kTunnel, "tunnel"},
+    {CrossStyle::kHop, "hop"},
+    {CrossStyle::kNone, "none"},
+};
 
-QString MinimapModeToString(MinimapMode mode) {
-  switch (mode) {
-    case MinimapMode::kAuto:
-      return QStringLiteral("auto");
-    case MinimapMode::kAlways:
-      return QStringLiteral("always");
-    case MinimapMode::kOff:
-      return QStringLiteral("off");
-  }
-  return QStringLiteral("auto");
-}
-
-MinimapMode MinimapModeFromJson(const QJsonValue& val, MinimapMode fallback) {
-  if (!val.isString()) return fallback;
-  const QString s = val.toString().trimmed().toLower();
-  if (s == QLatin1String("auto")) return MinimapMode::kAuto;
-  if (s == QLatin1String("always")) return MinimapMode::kAlways;
-  if (s == QLatin1String("off")) return MinimapMode::kOff;
-  return fallback;
-}
+constexpr std::pair<MinimapMode, const char*> kMinimapModes[] = {
+    {MinimapMode::kAuto, "auto"},
+    {MinimapMode::kAlways, "always"},
+    {MinimapMode::kOff, "off"},
+};
 
 // A v1 theme key has the same owner on read and write. Keep legacy flat
 // input and preset-before-override ordering outside these field bindings.
@@ -345,167 +322,147 @@ bool ThemeFromJson(const QJsonObject& root, ThemeConfig* out_cfg) {
   return true;
 }
 
+// Single-source symmetric codecs for InteractionConfig and LayoutConfig.
+struct ConfigWriter {
+  QJsonObject* obj;
+  void operator()(const char* key, double v, double = -1e12) const {
+    obj->insert(QLatin1String(key), v);
+  }
+  void operator()(const char* key, int v, int = -1000000) const {
+    obj->insert(QLatin1String(key), v);
+  }
+  void operator()(const char* key, std::size_t v, int = 0) const {
+    obj->insert(QLatin1String(key), static_cast<qint64>(v));
+  }
+  void operator()(const char* key, bool v) const {
+    obj->insert(QLatin1String(key), v);
+  }
+};
+
+struct ConfigReader {
+  const QJsonObject& obj;
+  void operator()(const char* key, double& v, double min_val = -1e12) const {
+    ReadDouble(obj, key, &v, min_val);
+  }
+  void operator()(const char* key, int& v, int min_val = -1000000) const {
+    ReadInt(obj, key, &v, min_val);
+  }
+  void operator()(const char* key, std::size_t& v, int min_val = 0) const {
+    int tmp = static_cast<int>(v);
+    ReadInt(obj, key, &tmp, min_val);
+    v = static_cast<std::size_t>(tmp);
+  }
+  void operator()(const char* key, bool& v) const { ReadBool(obj, key, &v); }
+};
+
+template <typename Self, typename Codec>
+void VisitInteractionFields(Self& c, const Codec& f) {
+  f("port_hit_radius_px", c.port_hit_radius_px, 1.0);
+  f("narrow_block_hit_outset_px", c.narrow_block_hit_outset_px, 0.0);
+  f("resize_handle_px", c.resize_handle_px, 2.0);
+  f("minimum_block_size_px", c.minimum_block_size_px);
+  f("minimum_lead_out_world_px", c.minimum_lead_out_world_px, 1.0);
+  f("preferred_pin_stub_world_px", c.preferred_pin_stub_world_px);
+  f("minimum_destination_stub_world_px", c.minimum_destination_stub_world_px);
+  f("dangling_endpoint_radius_px", c.dangling_endpoint_radius_px, 1.0);
+  f("preconnect_tolerance_px", c.preconnect_tolerance_px, 1.0);
+  f("dynamic_edge_band_px", c.dynamic_edge_band_px, 1.0);
+  f("wire_segment_hit_px", c.wire_segment_hit_px, 1.0);
+  f("wire_vertex_hit_px", c.wire_vertex_hit_px, 1.0);
+  f("line_endpoint_handle_radius_px", c.line_endpoint_handle_radius_px, 1.0);
+  f("port_alignment_tolerance_px", c.port_alignment_tolerance_px, 0.5);
+  f("smart_guide_tolerance_px", c.smart_guide_tolerance_px, 0.5);
+  f("equal_spacing_tolerance_px", c.equal_spacing_tolerance_px, 0.5);
+  f("collinear_merge_tolerance_px", c.collinear_merge_tolerance_px, 0.5);
+  f("implicit_grid_world_px", c.implicit_grid_world_px, 1.0);
+  f("snap_hysteresis_px", c.snap_hysteresis_px, 0.0);
+  f("wheel_zoom_step", c.wheel_zoom_step);
+  f("wheel_pan_step_px", c.wheel_pan_step_px, 1.0);
+  f("minimum_zoom", c.minimum_zoom);
+  f("maximum_zoom", c.maximum_zoom);
+  f("fit_padding_fraction", c.fit_padding_fraction, 0.0);
+  f("fit_padding_min_px", c.fit_padding_min_px, 0.0);
+  f("minimap_width_px", c.minimap_width_px, 40.0);
+  f("minimap_height_px", c.minimap_height_px, 60.0);
+  f("keyboard_pan_step_px", c.keyboard_pan_step_px, 1.0);
+  f("keyboard_pan_page_fraction", c.keyboard_pan_page_fraction, 0.1);
+  f("keyboard_nudge_world_px", c.keyboard_nudge_world_px, 0.5);
+  f("keyboard_nudge_shift_multiplier", c.keyboard_nudge_shift_multiplier, 1.0);
+  f("tunnel_fade_length_px", c.tunnel_fade_length_px, 0.0);
+  f("tunnel_half_gap_px", c.tunnel_half_gap_px, 0.0);
+  f("hop_corner_clearance_px", c.hop_corner_clearance_px, 0.0);
+  f("line_hop_radius_px", c.line_hop_radius_px, 1.0);
+  f("repeated_paste_offset_x_world_px", c.repeated_paste_offset_x_world_px,
+    0.0);
+  f("repeated_paste_offset_y_world_px", c.repeated_paste_offset_y_world_px,
+    0.0);
+  f("edge_scroll_band_px", c.edge_scroll_band_px, 4.0);
+  f("edge_scroll_min_px_per_frame", c.edge_scroll_min_px_per_frame, 1.0);
+  f("edge_scroll_max_px_per_frame", c.edge_scroll_max_px_per_frame, 1.0);
+  f("action_bar_expand_delay_ms", c.action_bar_expand_delay_ms);
+  f("action_bar_exit_grace_ms", c.action_bar_exit_grace_ms);
+  f("minimap_delay_ms", c.minimap_delay_ms, 0);
+  f("fit_animation_ms", c.fit_animation_ms, 0);
+  f("edge_scroll_interval_ms", c.edge_scroll_interval_ms, 4);
+  f("block_name_hover_delay_ms", c.block_name_hover_delay_ms, 0);
+  f("port_value_refresh_interval_ms", c.port_value_refresh_interval_ms, 50);
+  f("minimap_wire_limit", c.minimap_wire_limit, 0);
+  f("auto_layout_max_undo_snapshots", c.auto_layout_max_undo_snapshots, 1);
+  f("scroll_wheel_controls_zoom", c.scroll_wheel_controls_zoom);
+  f("crossing_vertical_under_horizontal", c.crossing_vertical_under_horizontal);
+  f("edit_key_parameter_on_add", c.edit_key_parameter_on_add);
+}
+
+template <typename Self, typename Codec>
+void VisitAutoLayoutFields(Self& a, const Codec& f) {
+  f("base_col_gap", a.base_col_gap, 10.0);
+  f("wire_channel_step", a.wire_channel_step, 0.0);
+  f("max_col_gap", a.max_col_gap, 0.0);
+  f("row_gap", a.row_gap, 4.0);
+  f("dummy_track_height", a.dummy_track_height, 4.0);
+  f("self_loop_headroom", a.self_loop_headroom, 0.0);
+  f("component_gap", a.component_gap, 8.0);
+  f("area_padding", a.area_padding, 4.0);
+  f("grid_snap", a.grid_snap, 0.0);
+  f("corridor_end_clearance", a.corridor_end_clearance, 0.0);
+  f("obstacle_buffer", a.obstacle_buffer, 0.0);
+  f("target_component_aspect_ratio", a.target_component_aspect_ratio, 0.0);
+  f("sld_busbar_end_margin", a.sld_busbar_end_margin, 0.0);
+  f("sld_busbar_pin_spacing", a.sld_busbar_pin_spacing, 4.0);
+  f("max_crossing_sweeps", a.max_crossing_sweeps, 1);
+  f("max_area_nesting_depth", a.max_area_nesting_depth, 1);
+  f("max_total_nodes_budget", a.max_total_nodes_budget, 64);
+  f("global_net_fanout_threshold", a.global_net_fanout_threshold, 0);
+  f("sld_exact_grid_max_buses", a.sld_exact_grid_max_buses, 1);
+  f("pull_sources_right", a.pull_sources_right);
+  f("align_sinks_right", a.align_sinks_right);
+  f("respect_areas", a.respect_areas);
+  f("align_ports_straight", a.align_ports_straight);
+  f("enable_shared_net_dummies", a.enable_shared_net_dummies);
+  f("enable_layered_channel_routing", a.enable_layered_channel_routing);
+  f("enable_network_simplex_layering", a.enable_network_simplex_layering);
+  f("enable_port_aware_bk", a.enable_port_aware_bk);
+  f("auto_flip_feedback", a.auto_flip_feedback);
+  f("preserve_mental_map_ties", a.preserve_mental_map_ties);
+  f("enable_quality_gate", a.enable_quality_gate);
+  f("resize_to_fit_content", a.resize_to_fit_content);
+  f("enable_busbar_sld_layout", a.enable_busbar_sld_layout);
+}
+
 QJsonObject InteractionToJson(const InteractionConfig& cfg) {
   QJsonObject root;
   root.insert(QStringLiteral("schema_version"), 1);
   root.insert(QStringLiteral("block_selection"),
-              MarqueePolicyToString(cfg.block_selection));
+              EnumToString(cfg.block_selection, kMarqueePolicies));
   root.insert(QStringLiteral("wire_selection"),
-              MarqueePolicyToString(cfg.wire_selection));
-  root.insert(QStringLiteral("port_hit_radius_px"), cfg.port_hit_radius_px);
-  root.insert(QStringLiteral("narrow_block_hit_outset_px"),
-              cfg.narrow_block_hit_outset_px);
-  root.insert(QStringLiteral("resize_handle_px"), cfg.resize_handle_px);
-  root.insert(QStringLiteral("minimum_block_size_px"),
-              cfg.minimum_block_size_px);
-  root.insert(QStringLiteral("minimum_lead_out_world_px"),
-              cfg.minimum_lead_out_world_px);
-  root.insert(QStringLiteral("preferred_pin_stub_world_px"),
-              cfg.preferred_pin_stub_world_px);
-  root.insert(QStringLiteral("minimum_destination_stub_world_px"),
-              cfg.minimum_destination_stub_world_px);
-  root.insert(QStringLiteral("dangling_endpoint_radius_px"),
-              cfg.dangling_endpoint_radius_px);
-  root.insert(QStringLiteral("preconnect_tolerance_px"),
-              cfg.preconnect_tolerance_px);
-  root.insert(QStringLiteral("dynamic_edge_band_px"), cfg.dynamic_edge_band_px);
-  root.insert(QStringLiteral("wire_segment_hit_px"), cfg.wire_segment_hit_px);
-  root.insert(QStringLiteral("wire_vertex_hit_px"), cfg.wire_vertex_hit_px);
-  root.insert(QStringLiteral("line_endpoint_handle_radius_px"),
-              cfg.line_endpoint_handle_radius_px);
-  root.insert(QStringLiteral("port_alignment_tolerance_px"),
-              cfg.port_alignment_tolerance_px);
-  root.insert(QStringLiteral("smart_guide_tolerance_px"),
-              cfg.smart_guide_tolerance_px);
-  root.insert(QStringLiteral("equal_spacing_tolerance_px"),
-              cfg.equal_spacing_tolerance_px);
-  root.insert(QStringLiteral("collinear_merge_tolerance_px"),
-              cfg.collinear_merge_tolerance_px);
-  root.insert(QStringLiteral("implicit_grid_world_px"),
-              cfg.implicit_grid_world_px);
-  root.insert(QStringLiteral("snap_hysteresis_px"), cfg.snap_hysteresis_px);
-  root.insert(QStringLiteral("action_bar_expand_delay_ms"),
-              cfg.action_bar_expand_delay_ms);
-  root.insert(QStringLiteral("action_bar_exit_grace_ms"),
-              cfg.action_bar_exit_grace_ms);
-  root.insert(QStringLiteral("scroll_wheel_controls_zoom"),
-              cfg.scroll_wheel_controls_zoom);
-  root.insert(QStringLiteral("wheel_zoom_step"), cfg.wheel_zoom_step);
-  root.insert(QStringLiteral("wheel_pan_step_px"), cfg.wheel_pan_step_px);
-  root.insert(QStringLiteral("minimum_zoom"), cfg.minimum_zoom);
-  root.insert(QStringLiteral("maximum_zoom"), cfg.maximum_zoom);
-  root.insert(QStringLiteral("fit_padding_fraction"), cfg.fit_padding_fraction);
-  root.insert(QStringLiteral("fit_padding_min_px"), cfg.fit_padding_min_px);
-  root.insert(QStringLiteral("minimap_delay_ms"), cfg.minimap_delay_ms);
-  root.insert(QStringLiteral("fit_animation_ms"), cfg.fit_animation_ms);
+              EnumToString(cfg.wire_selection, kMarqueePolicies));
   root.insert(QStringLiteral("minimap_mode"),
-              MinimapModeToString(cfg.minimap_mode));
-  root.insert(QStringLiteral("minimap_wire_limit"),
-              static_cast<qint64>(cfg.minimap_wire_limit));
-  root.insert(QStringLiteral("minimap_width_px"), cfg.minimap_width_px);
-  root.insert(QStringLiteral("minimap_height_px"), cfg.minimap_height_px);
-  root.insert(QStringLiteral("keyboard_pan_step_px"), cfg.keyboard_pan_step_px);
-  root.insert(QStringLiteral("keyboard_pan_page_fraction"),
-              cfg.keyboard_pan_page_fraction);
-  root.insert(QStringLiteral("keyboard_nudge_world_px"),
-              cfg.keyboard_nudge_world_px);
-  root.insert(QStringLiteral("keyboard_nudge_shift_multiplier"),
-              cfg.keyboard_nudge_shift_multiplier);
+              EnumToString(cfg.minimap_mode, kMinimapModes));
   root.insert(QStringLiteral("cross_style"),
-              CrossStyleToString(cfg.cross_style));
-  root.insert(QStringLiteral("tunnel_fade_length_px"),
-              cfg.tunnel_fade_length_px);
-  root.insert(QStringLiteral("tunnel_half_gap_px"), cfg.tunnel_half_gap_px);
-  root.insert(QStringLiteral("crossing_vertical_under_horizontal"),
-              cfg.crossing_vertical_under_horizontal);
-  root.insert(QStringLiteral("hop_corner_clearance_px"),
-              cfg.hop_corner_clearance_px);
-  root.insert(QStringLiteral("line_hop_radius_px"), cfg.line_hop_radius_px);
-  root.insert(QStringLiteral("repeated_paste_offset_x_world_px"),
-              cfg.repeated_paste_offset_x_world_px);
-  root.insert(QStringLiteral("repeated_paste_offset_y_world_px"),
-              cfg.repeated_paste_offset_y_world_px);
-  root.insert(QStringLiteral("edge_scroll_interval_ms"),
-              cfg.edge_scroll_interval_ms);
-  root.insert(QStringLiteral("edge_scroll_band_px"), cfg.edge_scroll_band_px);
-  root.insert(QStringLiteral("edge_scroll_min_px_per_frame"),
-              cfg.edge_scroll_min_px_per_frame);
-  root.insert(QStringLiteral("edge_scroll_max_px_per_frame"),
-              cfg.edge_scroll_max_px_per_frame);
-  root.insert(QStringLiteral("edit_key_parameter_on_add"),
-              cfg.edit_key_parameter_on_add);
-  root.insert(QStringLiteral("block_name_hover_delay_ms"),
-              cfg.block_name_hover_delay_ms);
-  root.insert(QStringLiteral("port_value_refresh_interval_ms"),
-              cfg.port_value_refresh_interval_ms);
-  root.insert(QStringLiteral("auto_layout_max_undo_snapshots"),
-              static_cast<qint64>(cfg.auto_layout_max_undo_snapshots));
+              EnumToString(cfg.cross_style, kCrossStyles));
+  VisitInteractionFields(cfg, ConfigWriter{&root});
   QJsonObject auto_layout;
-  auto_layout.insert(QStringLiteral("base_col_gap"),
-                     cfg.auto_layout.base_col_gap);
-  auto_layout.insert(QStringLiteral("wire_channel_step"),
-                     cfg.auto_layout.wire_channel_step);
-  auto_layout.insert(QStringLiteral("max_col_gap"),
-                     cfg.auto_layout.max_col_gap);
-  auto_layout.insert(QStringLiteral("row_gap"), cfg.auto_layout.row_gap);
-  auto_layout.insert(QStringLiteral("dummy_track_height"),
-                     cfg.auto_layout.dummy_track_height);
-  auto_layout.insert(QStringLiteral("self_loop_headroom"),
-                     cfg.auto_layout.self_loop_headroom);
-  auto_layout.insert(QStringLiteral("component_gap"),
-                     cfg.auto_layout.component_gap);
-  auto_layout.insert(QStringLiteral("area_padding"),
-                     cfg.auto_layout.area_padding);
-  auto_layout.insert(QStringLiteral("grid_snap"), cfg.auto_layout.grid_snap);
-  auto_layout.insert(QStringLiteral("max_crossing_sweeps"),
-                     cfg.auto_layout.max_crossing_sweeps);
-  auto_layout.insert(
-      QStringLiteral("max_total_nodes_budget"),
-      static_cast<qint64>(cfg.auto_layout.max_total_nodes_budget));
-  auto_layout.insert(QStringLiteral("pull_sources_right"),
-                     cfg.auto_layout.pull_sources_right);
-  auto_layout.insert(QStringLiteral("align_sinks_right"),
-                     cfg.auto_layout.align_sinks_right);
-  auto_layout.insert(QStringLiteral("respect_areas"),
-                     cfg.auto_layout.respect_areas);
-  auto_layout.insert(QStringLiteral("align_ports_straight"),
-                     cfg.auto_layout.align_ports_straight);
-  auto_layout.insert(QStringLiteral("corridor_end_clearance"),
-                     cfg.auto_layout.corridor_end_clearance);
-  auto_layout.insert(QStringLiteral("obstacle_buffer"),
-                     cfg.auto_layout.obstacle_buffer);
-  auto_layout.insert(QStringLiteral("enable_shared_net_dummies"),
-                     cfg.auto_layout.enable_shared_net_dummies);
-  auto_layout.insert(
-      QStringLiteral("global_net_fanout_threshold"),
-      static_cast<qint64>(cfg.auto_layout.global_net_fanout_threshold));
-  auto_layout.insert(QStringLiteral("enable_layered_channel_routing"),
-                     cfg.auto_layout.enable_layered_channel_routing);
-  auto_layout.insert(QStringLiteral("enable_network_simplex_layering"),
-                     cfg.auto_layout.enable_network_simplex_layering);
-  auto_layout.insert(QStringLiteral("enable_port_aware_bk"),
-                     cfg.auto_layout.enable_port_aware_bk);
-  auto_layout.insert(QStringLiteral("auto_flip_feedback"),
-                     cfg.auto_layout.auto_flip_feedback);
-  auto_layout.insert(QStringLiteral("preserve_mental_map_ties"),
-                     cfg.auto_layout.preserve_mental_map_ties);
-  auto_layout.insert(QStringLiteral("enable_quality_gate"),
-                     cfg.auto_layout.enable_quality_gate);
-  auto_layout.insert(QStringLiteral("resize_to_fit_content"),
-                     cfg.auto_layout.resize_to_fit_content);
-  auto_layout.insert(QStringLiteral("max_area_nesting_depth"),
-                     cfg.auto_layout.max_area_nesting_depth);
-  auto_layout.insert(QStringLiteral("target_component_aspect_ratio"),
-                     cfg.auto_layout.target_component_aspect_ratio);
-  auto_layout.insert(QStringLiteral("enable_busbar_sld_layout"),
-                     cfg.auto_layout.enable_busbar_sld_layout);
-  auto_layout.insert(
-      QStringLiteral("sld_exact_grid_max_buses"),
-      static_cast<qint64>(cfg.auto_layout.sld_exact_grid_max_buses));
-  auto_layout.insert(QStringLiteral("sld_busbar_end_margin"),
-                     cfg.auto_layout.sld_busbar_end_margin);
-  auto_layout.insert(QStringLiteral("sld_busbar_pin_spacing"),
-                     cfg.auto_layout.sld_busbar_pin_spacing);
+  VisitAutoLayoutFields(cfg.auto_layout, ConfigWriter{&auto_layout});
   root.insert(QStringLiteral("auto_layout"), auto_layout);
   return root;
 }
@@ -513,164 +470,42 @@ QJsonObject InteractionToJson(const InteractionConfig& cfg) {
 bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
   if (!out_cfg) return false;
   InteractionConfig cfg;
-  cfg.block_selection = MarqueePolicyFromJson(
-      root.value(QStringLiteral("block_selection")), cfg.block_selection);
-  cfg.wire_selection = MarqueePolicyFromJson(
-      root.value(QStringLiteral("wire_selection")), cfg.wire_selection);
-  ReadDouble(root, "port_hit_radius_px", &cfg.port_hit_radius_px, 1.0);
-  ReadDouble(root, "narrow_block_hit_outset_px",
-             &cfg.narrow_block_hit_outset_px, 0.0);
-  ReadDouble(root, "resize_handle_px", &cfg.resize_handle_px, 2.0);
-  ReadDouble(root, "minimum_block_size_px", &cfg.minimum_block_size_px);
-  ReadDouble(root, "minimum_lead_out_world_px", &cfg.minimum_lead_out_world_px,
-             1.0);
-  auto read_number = [&](const char* key, double* value) {
+  cfg.block_selection =
+      EnumFromJson(root.value(QStringLiteral("block_selection")),
+                   cfg.block_selection, kMarqueePolicies);
+  cfg.wire_selection =
+      EnumFromJson(root.value(QStringLiteral("wire_selection")),
+                   cfg.wire_selection, kMarqueePolicies);
+  cfg.minimap_mode = EnumFromJson(root.value(QStringLiteral("minimap_mode")),
+                                  cfg.minimap_mode, kMinimapModes);
+  cfg.cross_style = EnumFromJson(root.value(QStringLiteral("cross_style")),
+                                 cfg.cross_style, kCrossStyles);
+  VisitInteractionFields(cfg, ConfigReader{root});
+
+  // Stub lengths and action-bar delays reject explicit invalid values strictly.
+  auto check_strict_double = [&](const char* key, double* value) {
     const QJsonValue field = root.value(QLatin1String(key));
     if (!field.isUndefined()) *value = field.toDouble(-1.0);
   };
-  auto read_delay = [&](const char* key, int* value) {
+  auto check_strict_int = [&](const char* key, int* value) {
     const QJsonValue field = root.value(QLatin1String(key));
     if (!field.isUndefined()) *value = field.toInt(-1);
   };
-  read_number("preferred_pin_stub_world_px", &cfg.preferred_pin_stub_world_px);
-  read_number("minimum_destination_stub_world_px",
-              &cfg.minimum_destination_stub_world_px);
-  read_delay("action_bar_expand_delay_ms", &cfg.action_bar_expand_delay_ms);
-  read_delay("action_bar_exit_grace_ms", &cfg.action_bar_exit_grace_ms);
+  check_strict_double("preferred_pin_stub_world_px",
+                      &cfg.preferred_pin_stub_world_px);
+  check_strict_double("minimum_destination_stub_world_px",
+                      &cfg.minimum_destination_stub_world_px);
+  check_strict_int("action_bar_expand_delay_ms",
+                   &cfg.action_bar_expand_delay_ms);
+  check_strict_int("action_bar_exit_grace_ms", &cfg.action_bar_exit_grace_ms);
   if (const char* field = cfg.InvalidRoutingOrTimingField()) {
     qWarning("Invalid interaction setting: %s", field);
     return false;
   }
-  ReadDouble(root, "dangling_endpoint_radius_px",
-             &cfg.dangling_endpoint_radius_px, 1.0);
-  ReadDouble(root, "preconnect_tolerance_px", &cfg.preconnect_tolerance_px,
-             1.0);
-  ReadDouble(root, "dynamic_edge_band_px", &cfg.dynamic_edge_band_px, 1.0);
-  ReadDouble(root, "wire_segment_hit_px", &cfg.wire_segment_hit_px, 1.0);
-  ReadDouble(root, "wire_vertex_hit_px", &cfg.wire_vertex_hit_px, 1.0);
-  ReadDouble(root, "line_endpoint_handle_radius_px",
-             &cfg.line_endpoint_handle_radius_px, 1.0);
-  ReadDouble(root, "port_alignment_tolerance_px",
-             &cfg.port_alignment_tolerance_px, 0.5);
-  ReadDouble(root, "smart_guide_tolerance_px", &cfg.smart_guide_tolerance_px,
-             0.5);
-  ReadDouble(root, "equal_spacing_tolerance_px",
-             &cfg.equal_spacing_tolerance_px, 0.5);
-  ReadDouble(root, "collinear_merge_tolerance_px",
-             &cfg.collinear_merge_tolerance_px, 0.5);
-  ReadDouble(root, "implicit_grid_world_px", &cfg.implicit_grid_world_px, 1.0);
-  ReadDouble(root, "snap_hysteresis_px", &cfg.snap_hysteresis_px, 0.0);
-  ReadBool(root, "scroll_wheel_controls_zoom",
-           &cfg.scroll_wheel_controls_zoom);
-  ReadDouble(root, "wheel_zoom_step", &cfg.wheel_zoom_step);
-  ReadDouble(root, "wheel_pan_step_px", &cfg.wheel_pan_step_px, 1.0);
-  ReadDouble(root, "minimum_zoom", &cfg.minimum_zoom);
-  ReadDouble(root, "maximum_zoom", &cfg.maximum_zoom);
-  ReadDouble(root, "fit_padding_fraction", &cfg.fit_padding_fraction, 0.0);
-  ReadDouble(root, "fit_padding_min_px", &cfg.fit_padding_min_px, 0.0);
-  ReadInt(root, "minimap_delay_ms", &cfg.minimap_delay_ms, 0);
-  ReadInt(root, "fit_animation_ms", &cfg.fit_animation_ms, 0);
-  cfg.minimap_mode = MinimapModeFromJson(root.value(QStringLiteral("minimap_mode")),
-                                         cfg.minimap_mode);
-  int wire_limit = static_cast<int>(cfg.minimap_wire_limit);
-  ReadInt(root, "minimap_wire_limit", &wire_limit, 0);
-  cfg.minimap_wire_limit = static_cast<std::size_t>(wire_limit);
-  ReadDouble(root, "minimap_width_px", &cfg.minimap_width_px, 40.0);
-  ReadDouble(root, "minimap_height_px", &cfg.minimap_height_px, 60.0);
-  ReadDouble(root, "keyboard_pan_step_px", &cfg.keyboard_pan_step_px, 1.0);
-  ReadDouble(root, "keyboard_pan_page_fraction",
-             &cfg.keyboard_pan_page_fraction, 0.1);
-  ReadDouble(root, "keyboard_nudge_world_px", &cfg.keyboard_nudge_world_px,
-             0.5);
-  ReadDouble(root, "keyboard_nudge_shift_multiplier",
-             &cfg.keyboard_nudge_shift_multiplier, 1.0);
-  cfg.cross_style =
-      CrossStyleFromJson(root.value(QStringLiteral("cross_style")), cfg.cross_style);
-  ReadDouble(root, "tunnel_fade_length_px", &cfg.tunnel_fade_length_px, 0.0);
-  ReadDouble(root, "tunnel_half_gap_px", &cfg.tunnel_half_gap_px, 0.0);
-  ReadBool(root, "crossing_vertical_under_horizontal",
-           &cfg.crossing_vertical_under_horizontal);
-  ReadDouble(root, "hop_corner_clearance_px", &cfg.hop_corner_clearance_px,
-             0.0);
-  ReadDouble(root, "line_hop_radius_px", &cfg.line_hop_radius_px, 1.0);
-  ReadDouble(root, "repeated_paste_offset_x_world_px",
-             &cfg.repeated_paste_offset_x_world_px, 0.0);
-  ReadDouble(root, "repeated_paste_offset_y_world_px",
-             &cfg.repeated_paste_offset_y_world_px, 0.0);
-  ReadInt(root, "edge_scroll_interval_ms", &cfg.edge_scroll_interval_ms, 4);
-  ReadDouble(root, "edge_scroll_band_px", &cfg.edge_scroll_band_px, 4.0);
-  ReadDouble(root, "edge_scroll_min_px_per_frame",
-             &cfg.edge_scroll_min_px_per_frame, 1.0);
-  ReadDouble(root, "edge_scroll_max_px_per_frame",
-             &cfg.edge_scroll_max_px_per_frame, 1.0);
-  ReadBool(root, "edit_key_parameter_on_add", &cfg.edit_key_parameter_on_add);
-  ReadInt(root, "block_name_hover_delay_ms", &cfg.block_name_hover_delay_ms, 0);
-  ReadInt(root, "port_value_refresh_interval_ms",
-          &cfg.port_value_refresh_interval_ms, 50);
-  int max_undo = static_cast<int>(cfg.auto_layout_max_undo_snapshots);
-  ReadInt(root, "auto_layout_max_undo_snapshots", &max_undo, 1);
-  cfg.auto_layout_max_undo_snapshots = static_cast<std::size_t>(max_undo);
+
   const QJsonValue al_val = root.value(QStringLiteral("auto_layout"));
   if (al_val.isObject()) {
-    const QJsonObject al = al_val.toObject();
-    ReadDouble(al, "base_col_gap", &cfg.auto_layout.base_col_gap, 10.0);
-    ReadDouble(al, "wire_channel_step", &cfg.auto_layout.wire_channel_step,
-               0.0);
-    ReadDouble(al, "max_col_gap", &cfg.auto_layout.max_col_gap,
-               cfg.auto_layout.base_col_gap);
-    ReadDouble(al, "row_gap", &cfg.auto_layout.row_gap, 4.0);
-    ReadDouble(al, "dummy_track_height", &cfg.auto_layout.dummy_track_height,
-               4.0);
-    ReadDouble(al, "self_loop_headroom", &cfg.auto_layout.self_loop_headroom,
-               0.0);
-    ReadDouble(al, "component_gap", &cfg.auto_layout.component_gap, 8.0);
-    ReadDouble(al, "area_padding", &cfg.auto_layout.area_padding, 4.0);
-    ReadDouble(al, "grid_snap", &cfg.auto_layout.grid_snap, 0.0);
-    ReadInt(al, "max_crossing_sweeps", &cfg.auto_layout.max_crossing_sweeps,
-            1);
-    int budget = static_cast<int>(cfg.auto_layout.max_total_nodes_budget);
-    ReadInt(al, "max_total_nodes_budget", &budget, 64);
-    cfg.auto_layout.max_total_nodes_budget = static_cast<std::size_t>(budget);
-    ReadBool(al, "pull_sources_right", &cfg.auto_layout.pull_sources_right);
-    ReadBool(al, "align_sinks_right", &cfg.auto_layout.align_sinks_right);
-    ReadBool(al, "respect_areas", &cfg.auto_layout.respect_areas);
-    ReadBool(al, "align_ports_straight",
-             &cfg.auto_layout.align_ports_straight);
-    ReadDouble(al, "corridor_end_clearance",
-               &cfg.auto_layout.corridor_end_clearance, 0.0);
-    ReadDouble(al, "obstacle_buffer", &cfg.auto_layout.obstacle_buffer, 0.0);
-    ReadBool(al, "enable_shared_net_dummies",
-             &cfg.auto_layout.enable_shared_net_dummies);
-    int fanout_thresh =
-        static_cast<int>(cfg.auto_layout.global_net_fanout_threshold);
-    ReadInt(al, "global_net_fanout_threshold", &fanout_thresh, 0);
-    cfg.auto_layout.global_net_fanout_threshold =
-        static_cast<std::size_t>(fanout_thresh);
-    ReadBool(al, "enable_layered_channel_routing",
-             &cfg.auto_layout.enable_layered_channel_routing);
-    ReadBool(al, "enable_network_simplex_layering",
-             &cfg.auto_layout.enable_network_simplex_layering);
-    ReadBool(al, "enable_port_aware_bk", &cfg.auto_layout.enable_port_aware_bk);
-    ReadBool(al, "auto_flip_feedback", &cfg.auto_layout.auto_flip_feedback);
-    ReadBool(al, "preserve_mental_map_ties",
-             &cfg.auto_layout.preserve_mental_map_ties);
-    ReadBool(al, "enable_quality_gate", &cfg.auto_layout.enable_quality_gate);
-    ReadBool(al, "resize_to_fit_content",
-             &cfg.auto_layout.resize_to_fit_content);
-    ReadInt(al, "max_area_nesting_depth",
-            &cfg.auto_layout.max_area_nesting_depth, 1);
-    ReadDouble(al, "target_component_aspect_ratio",
-               &cfg.auto_layout.target_component_aspect_ratio, 0.0);
-    ReadBool(al, "enable_busbar_sld_layout",
-             &cfg.auto_layout.enable_busbar_sld_layout);
-    int max_buses = static_cast<int>(cfg.auto_layout.sld_exact_grid_max_buses);
-    ReadInt(al, "sld_exact_grid_max_buses", &max_buses, 1);
-    cfg.auto_layout.sld_exact_grid_max_buses =
-        static_cast<std::size_t>(max_buses);
-    ReadDouble(al, "sld_busbar_end_margin",
-               &cfg.auto_layout.sld_busbar_end_margin, 0.0);
-    ReadDouble(al, "sld_busbar_pin_spacing",
-               &cfg.auto_layout.sld_busbar_pin_spacing, 4.0);
+    VisitAutoLayoutFields(cfg.auto_layout, ConfigReader{al_val.toObject()});
   }
   cfg.auto_layout.max_col_gap =
       std::max(cfg.auto_layout.max_col_gap, cfg.auto_layout.base_col_gap);

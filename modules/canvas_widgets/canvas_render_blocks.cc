@@ -19,6 +19,8 @@
 #include "canvas_render_helpers.h"
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 using namespace canvas_geometry;
 using namespace canvas_render_internal;
 

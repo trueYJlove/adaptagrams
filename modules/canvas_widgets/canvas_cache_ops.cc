@@ -19,9 +19,9 @@
 #include <limits>
 #include <utility>
 
+#include "canvas/core/interaction_config.h"
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
-#include "interaction_config.h"
 
 using namespace canvas_geometry;
 

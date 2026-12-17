@@ -75,7 +75,7 @@ flowchart TB
 | `modules/canvas_widgets/canvas_widget_types.h` | 内部共享数据结构：`CanvasPageSnapshot`（单页隔离快照）、`CachedRoute`（带包围盒的连线缓存）、`NavHistoryEntry`（导航历史）、可见线段分桶结构 `VisHSeg`/`VisVSeg`/`GapFadeCap`/`ArrowHead` 与 `PinHit`。 |
 | `modules/canvas_widgets/canvas_config_and_modes.cc` | 运行时模式与配置开关绑定：`SetRouteMode()`（Sync/Async 切换）、`SetEnableChannelNudging()`、`SetHighlightFallback()`、编译/仿真/宽线/采样率/日志调试视觉叠层开关（`SetCompilationVisualPreviewEnabled()` 等）及 `ConfigService` 热重载回调落地。 |
 | `modules/canvas_widgets/canvas_cache_ops.cc` | 高频交互性能底座：维护引脚连接引用表（`AddPinConnectionRef()`/`RemovePinConnectionRef()`）、连线缓存增删改（`FillCachedRouteEntry()`、`AddRouteCacheEntry()`、`RemoveRouteCacheEntry()`、`RebuildRouteCache()`、`UpdateRouteCacheForIds()`）与等势网表缓存失效（`InvalidateConnectionNetCache()`），确保万级拖拽仅局部刷新变动连线。 |
-| `modules/canvas_widgets/canvas_model.h`、`modules/canvas_widgets/canvas_geometry.h`、`modules/canvas_widgets/interaction_config.h`、`modules/canvas_widgets/theme_tokens.h` | **4 个 Strangler-Fig 过渡转发头**：将 `canvas::core::*` 中的领域模型、几何函数、交互配置与主题常量 `using` 进工作台命名空间（`canvas_geometry.h` 额外提供 Qt 侧便捷辅助 `CrispRect()`、`GainTrianglePolygon()`、`PointToSegDistSq()`），让 L3 工作台代码平滑对接 L1 而零重复定义。 |
+| `modules/canvas_widgets/canvas_geometry.h` | **Qt 侧几何桥接头**：引入 `canvas_geometry_core.h` 并补充 `QPointF`/`QRectF`/`QPolygonF` 适配辅助（`CrispRect()`、`GainTrianglePolygon()`、`PointToSegDistSq()`），直接与 L1 `canvas/core/*.h` 对接。 |
 | `modules/canvas_widgets/canvas_render_helpers.h` & `modules/canvas_widgets/canvas_render_pipeline_host.cc` | 宿主渲染管线桥接：`Layer2RenderState` 与 `BranchParentOverlayTrunk` 共享状态；`InitRenderPipeline()` 通过 `CallbackRenderPass` 把 6 个宿主绘制函数注册进 L2 `RenderPipeline`，同时提供 `DrawLayer1Areas()`、`DrawLayer3Annotations()`、`DrawTraceModeOverlay()` 及拉框静帧缓存复用。 |
 | `modules/canvas_widgets/canvas_render_signals.cc`、`modules/canvas_widgets/canvas_render_signal_crossings.cc`、`modules/canvas_widgets/canvas_render_signal_badges.cc` | Layer 2 宿主信号线三件套：`DrawLayer2Signals()` 总控入口、`DrawLayer2SignalsWires()`（区分 1px 像素对齐控制线与随缩放抗锯齿物理线、两遍蓝晕+纯黑线芯、延迟自定义线 `DeferredCustomWire` 与 `ArrowPass` 箭头渲染），以及 `ResolveLayer2CrossingsAndGapFades()` / `DrawBucketGapFades()`（X/Y 64 空间分桶求交、>300 交点高速批绘降级与屏幕格点对齐渐变断口）。 |
 | `modules/canvas_widgets/canvas_render_blocks.cc` | Layer 3 宿主模块绘制 `DrawLayer3BlocksAndAnnotations()`：复用 L2 的 7 层软阴影、连续缩放边框、`DrawSnappedRectBlockBorder()`、矢量符号与未连线端口标记。 |
@@ -103,9 +103,9 @@ flowchart TB
 
 **跟一次快捷插入**：`canvas_keyboard.cc` 用 `InsertionAnchor()` 定位，双击则由 `canvas_mouse_release.cc` 传入点击点。沿 `BeginQuickInsert` → `QuickInsertPopup::AcceptCurrent` → `canvas_widget.cc` 的选择回调排查。浮窗提交前先隐藏，因此是否可提交由一次性会话决定，不由控件可见性决定。
 
-**跟一次注释编辑**：从 `canvas_inline_editor.cc` 的 `CommitInlineEdit()` 看编辑器类型。只有多行 Note 能提交工具条状态。查历史回放时看 `AnnotationTextCommand::Content::ApplyChanges()`，提交和撤销共用这份字段清单。添加、删除或成组移动不是正文编辑，不能在这里还原整页。
+**跟一次注释编辑**：从 `canvas_inline_editor.cc` 的 `CommitInlineEdit()` 看编辑器类型。只有多行 Note 能提交工具条状态。查历史回放时看 `EditPayload::AnnotationTextContent::ApplyChanges()`，提交和撤销共用这份字段清单。添加、删除或成组移动不是正文编辑，不能在这里还原整页。
 
-**跟一条 Alt 注释连线**：从 `canvas_mouse_press_primary.cc` 进入 `kLinkAnnotation`，移动只更新 `annotation_link_.pointer`，由 `DrawLayer4Previews` 绘制。查“为什么没生成”先看 `canvas_mouse_release.cc` 的实际落点，再看 `AddAnnotationConnector` 的目标和 ID 预检。查“撤销改了不该改的内容”看 `AnnotationLinkCommand`；取消、失焦、保存时则从 `CancelActiveDrag` 追踪，不应调用普通注释移动的提交分支。
+**跟一条 Alt 注释连线**：从 `canvas_mouse_press_primary.cc` 进入 `kLinkAnnotation`，移动只更新 `ActiveGesture` 中 `AnnotationLinkSession::pointer`，由 `DrawLayer4Previews` 绘制。查“为什么没生成”先看 `canvas_mouse_release.cc` 的实际落点，再看 `AddAnnotationConnector` 的目标和 ID 预检。查“撤销改了不该改的内容”看 `ApplyEditPayload` 中 `kAnnotationDelta`（`AnnotationLinkDelta`）分支；取消、失焦、保存时则从 `CancelActiveDrag` 追踪，不应调用普通注释移动的提交分支。
 
 | 文件路径 | 核心职责与关键符号 |
 | :--- | :--- |
@@ -215,10 +215,4 @@ Qt 的 `Fusion` 样式默认启用 `QStyle::SH_ComboBox_Popup = 1`，会导致�
 <summary>3. 为什么 <code>CanvasEditCommand</code> 要专门提供一个 <code>PruneRoutes()</code> 方法？</summary>
 
 在大规模场景（如 1,338 块省网或万级拓扑）中执行自动排版时，单次 `EditPayload` 会记录全图数千条折线的 `before_routes` 和 `after_routes`。如果连续自动排版多次，历史撤销命令会占用大量内存；当超过 `auto_layout_max_undo_snapshots` 上限时，调用 `PruneRoutes()` 释放旧快照的折线数组（保留块坐标，撤销时按需重布），兼顾撤销可用性与内存安全。
-</details>
-
-<details>
-<summary>4. 为什么 <code>modules/canvas_widgets/</code> 里存在 <code>canvas_model.h</code>、<code>interaction_config.h</code>、<code>theme_tokens.h</code> 这几个只有十几行的头文件？</summary>
-
-它们是 Strangler-Fig（绞杀榕）架构演进期的过渡转发头，把已经下沉到 L1 `modules/canvas_core/include/canvas/core/` 的真实类型和函数以 `using` 声明引入，既避免了上百处存量业务代码一次性大规模改名，又确保全仓只有一份唯一权威定义（Single Source of Truth）。
 </details>

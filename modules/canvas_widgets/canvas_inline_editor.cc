@@ -23,6 +23,8 @@
 
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 namespace {
 
 QString FromUtf8(const std::string& text) {
@@ -450,8 +452,8 @@ void CanvasWidget::CommitInlineEdit() {
   if (target == EditPayload::TextTarget::kAnnotationText) {
     for (auto& note : canvas_model_.annotations()) {
       if (note.id != object_id) continue;
-      AnnotationTextCommand::Content before{note.text, note.rich_text_html,
-                                            note.tex_enabled, note.link_url};
+      EditPayload::AnnotationTextContent before{
+          note.text, note.rich_text_html, note.tex_enabled, note.link_url};
       auto after = before;
       after.text = ToUtf8(input);
       // An Area or Markup title never opened the note toolbar. Its state
@@ -464,8 +466,13 @@ void CanvasWidget::CommitInlineEdit() {
       if (after.ApplyChanges(note, before)) {
         InvalidateMinimapCache(false);
         if (undo_stack_) {
-          undo_stack_->push(new AnnotationTextCommand(
-              this, object_id, std::move(before), std::move(after)));
+          EditPayload cmd;
+          cmd.kind = EditPayload::Kind::kAnnotationDelta;
+          cmd.annotation_delta = EditPayload::AnnotationTextDelta{
+              object_id, std::move(before), std::move(after)};
+          undo_stack_->push(new CanvasEditCommand(
+              this, std::move(cmd), QStringLiteral("Edit Annotation"),
+              /*already_applied=*/true));
           emit StatusChanged();
         }
         RefreshAfterIncrementalEdit();
@@ -553,7 +560,7 @@ void CanvasWidget::ApplyTextEdit(const EditPayload& command,
         signal->visible_name = !text.empty();
       }
       break;
-    case EditPayload::TextTarget::kAnnotationText:  // AnnotationTextCommand
+    case EditPayload::TextTarget::kAnnotationText:  // kAnnotationDelta
     case EditPayload::TextTarget::kNone:
       break;
   }

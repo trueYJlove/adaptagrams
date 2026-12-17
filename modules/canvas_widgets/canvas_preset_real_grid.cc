@@ -15,6 +15,8 @@
 
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 static void EnsurePresetResourceInit() {
   static std::once_flag once;
   std::call_once(once, []() { Q_INIT_RESOURCE(workbench_icons); });

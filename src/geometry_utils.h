@@ -496,11 +496,14 @@ inline bool ValidateAndSimplifyOrthoRoute(
         return false;
       }
     }
-    for (std::size_t k = j + 2; k < p.size(); ++k) {
-      if (OrthoSegmentsTouchOrOverlap(u, v, p[k - 1], p[k])) {
-        return false;
-      }
-    }
+  }
+  if (p.size() >= 4 &&
+      (p.front() == p.back() || HasOrthoSelfContact(p, 1, p.size() - 1))) {
+    return false;
+  }
+  for (std::size_t j = 1; j < p.size(); ++j) {
+    const Point u = p[j - 1];
+    const Point v = p[j];
     const bool ok =
         for_each_candidate(Box(u, v).Pad(obs_buf), [&](Id id, const Rect& raw) {
           double buf = 0.0;

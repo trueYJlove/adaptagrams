@@ -23,6 +23,8 @@
 #include "canvas_render_helpers.h"
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 using namespace canvas_geometry;
 using namespace canvas_render_internal;
 
@@ -487,18 +489,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     double last_ux = 1.0;
     double last_uy = 0.0;
     if (trim_arrow_end) {
-      for (std::size_t k = pts.size() - 1; k > 0; --k) {
-        const double dx = pts.back().x - pts[k - 1].x;
-        const double dy = pts.back().y - pts[k - 1].y;
-        const double len = std::hypot(dx, dy);
-        if (len > 1e-6) {
-          last_j = k;
-          last_len = len;
-          last_ux = dx / len;
-          last_uy = dy / len;
-          break;
-        }
-      }
+      FindLastNonZeroSegment(pts, &last_j, &last_len, &last_ux, &last_uy);
     }
     const double trim_len =
         trim_arrow_end
@@ -623,18 +614,8 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     hi_routed_cids.push_back(cid);
   }
 
-  const bool no_other_sel =
-      selected_blocks_.empty() && selected_dangling_ids_.empty() &&
-      selected_annotations_.empty() && selected_area_ids_.empty() &&
-      selected_area_id_ == 0;
-  const localroute::Id sel_ref_cid =
-      (reference_kind_ == ReferenceSelectionKind::kConn) ? reference_conn_id_
-                                                         : 0;
   canvas::render::HighlightedBranchPlan branch_plan =
-      canvas::render::BuildHighlightedBranchPlan(
-          hi_routed_cids, all_conns, routes, conn_net_ids, no_other_sel,
-          no_other_sel && AreHighlightedConnsSingleNet(),
-          IsMultiSelectionActive(), sel_ref_cid);
+      BuildSelectionBranchPlan(hi_routed_cids, view);
   st->trimmed_hi_routes = std::move(branch_plan.trimmed_routes);
   for (const auto& kv : st->trimmed_hi_routes) {
     last_trimmed_hi_conns_.insert(kv.first);

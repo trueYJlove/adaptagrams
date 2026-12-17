@@ -25,11 +25,13 @@
 #include <unordered_set>
 #include <utility>
 
+#include "canvas/core/interaction_config.h"
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
-#include "interaction_config.h"
 #include "localroute/electrical_layout.h"
 #include "localroute/layered_layout.h"
+
+using namespace canvas::core;
 
 using namespace canvas_geometry;
 

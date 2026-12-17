@@ -21,9 +21,11 @@
 #include <limits>
 #include <utility>
 
+#include "canvas/core/interaction_config.h"
 #include "canvas_geometry.h"
-#include "interaction_config.h"
 #include "ui_icons.h"
+
+using namespace canvas::core;
 
 using namespace canvas_geometry;
 
@@ -463,11 +465,7 @@ void CanvasWidget::ClearTransientInteractionState() {
   pressed_single_block_id_ = 0;
   goto_tear_off_active_ = false;
   goto_tear_off_source_id_ = 0;
-  annotation_link_ = {};
-  vertex_drag_ = {};
-  segment_drag_ = {};
-  reattach_ = {};
-  subsystem_port_move_ = {};
+  active_gesture_.emplace<std::monostate>();
   inline_port_label_block_id_ = 0;
   inline_port_label_pin_index_ = -1;
 
@@ -497,7 +495,6 @@ void CanvasWidget::ClearTransientInteractionState() {
   active_guides_.clear();
   split_preview_ = SplitTargetPreview{};
   preconnect_preview_ = PreconnectPreview{};
-  label_drag_ = {};
   ctrl_dup_armed_ = false;
   ctrl_click_block_ = 0;
   ctrl_click_was_selected_ = false;
@@ -528,11 +525,6 @@ void CanvasWidget::ClearTransientInteractionState() {
   marquee_base_has_last_sig_click_ = false;
   marquee_base_last_sig_click_world_ = QPointF{};
   marquee_base_last_sig_click_conn_id_ = 0;
-  resize_block_id_ = 0;
-  resize_corner_ = 0;
-  resize_initial_rect_ = localroute::Rect{};
-  resize_before_routes_.clear();
-  resize_initial_pins_.clear();
   click_selected_candidate_block_ = 0;
   shift_disconnected_conns_.clear();
   shift_signal_visuals_.clear();

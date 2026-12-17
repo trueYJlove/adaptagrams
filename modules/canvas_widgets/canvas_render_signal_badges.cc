@@ -17,6 +17,8 @@
 #include "canvas_render_helpers.h"
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 using namespace canvas_geometry;
 using namespace canvas_render_internal;
 
@@ -373,65 +375,12 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
           canvas::render::ComputeAdaptiveArrowGeometry(
               st.arrow_len, a_half_w, base_tip_inset_px, zoom_, ah.stub_len,
               highlighted_only);
-      const double len_s = ag.eff_len * zoom_;
-      const double half_w_s = ag.eff_half_w * zoom_;
-      const bool is_ortho =
-          std::abs(ah.dy) <= 1e-6 || std::abs(ah.dx) <= 1e-6;
-      if (is_ortho) {
-        const QPointF screen_tip = WorldToScreen(QPointF(ah.x, ah.y));
-        QPointF tri_s[3];
-        if (std::abs(ah.dy) <= 1e-6) {
-          const double cy =
-              static_cast<double>(std::lround(screen_tip.y())) + 0.5;
-          const double tx = screen_tip.x() - ah.dx * ag.tip_inset_px;
-          const double bx = tx - ah.dx * len_s;
-          tri_s[0] = QPointF(tx, cy);
-          tri_s[1] = QPointF(bx, cy + half_w_s);
-          tri_s[2] = QPointF(bx, cy - half_w_s);
-        } else {
-          const double cx =
-              static_cast<double>(std::lround(screen_tip.x())) + 0.5;
-          const double ty = screen_tip.y() - ah.dy * ag.tip_inset_px;
-          const double by = ty - ah.dy * len_s;
-          tri_s[0] = QPointF(cx, ty);
-          tri_s[1] = QPointF(cx + half_w_s, by);
-          tri_s[2] = QPointF(cx - half_w_s, by);
-        }
-        painter->save();
-        painter->resetTransform();
-        painter->setRenderHint(QPainter::Antialiasing, true);
-        if (phase == ArrowPass::kHighlightHalo) {
-          painter->setPen(canvas::render::MakeSelectedArrowHaloPen(
-              sel_color, zoom_, ah.is_reference));
-          painter->setBrush(Qt::NoBrush);
-        } else {
-          painter->setPen(Qt::NoPen);
-          painter->setBrush(resolve_core_color(ah));
-        }
-        painter->drawPolygon(tri_s, 3);
-        painter->restore();
-        continue;
-      }
-      const double tx = ah.x - ah.dx * ag.tip_inset_world;
-      const double ty = ah.y - ah.dy * ag.tip_inset_world;
-      const double bx = tx - ah.dx * ag.eff_len;
-      const double by = ty - ah.dy * ag.eff_len;
-      const double px = -ah.dy * ag.eff_half_w;
-      const double py = ah.dx * ag.eff_half_w;
-      const QPointF tri[3] = {
-          QPointF(tx, ty),
-          QPointF(bx + px, by + py),
-          QPointF(bx - px, by - py),
-      };
-      if (phase == ArrowPass::kHighlightHalo) {
-        painter->setPen(canvas::render::MakeSelectedArrowHaloPen(
-            sel_color, zoom_, ah.is_reference));
-        painter->setBrush(Qt::NoBrush);
-      } else {
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(resolve_core_color(ah));
-      }
-      painter->drawPolygon(tri, 3);
+      const QPointF tip_w(ah.x, ah.y);
+      const bool is_halo = phase == ArrowPass::kHighlightHalo;
+      canvas_render_internal::DrawWireArrow(
+          *painter, tip_w, WorldToScreen(tip_w), ah.dx, ah.dy, ag.eff_len,
+          ag.eff_half_w, ag.tip_inset_world, ag.tip_inset_px, zoom_, is_halo,
+          is_halo ? sel_color : resolve_core_color(ah), ah.is_reference);
     }
   };
 

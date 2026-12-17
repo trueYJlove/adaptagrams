@@ -15,71 +15,11 @@
 #include <variant>
 #include <vector>
 
-#include "canvas_model.h"
+#include "canvas/core/canvas_model.h"
 #include "localroute/local_route_solver.h"
 
 class CanvasWidget;
 struct DetachedPages;
-
-// A link edit owns just one connector on the current page. In particular,
-// replay must not restore the source note's position, text or other links.
-class AnnotationLinkCommand final : public QUndoCommand {
- public:
-  AnnotationLinkCommand(CanvasWidget* canvas, localroute::Id source,
-                        canvas::core::AnnotationConnector link);
-  void undo() override;
-  void redo() override;
-
- private:
-  void Apply(bool add);
-  QPointer<CanvasWidget> canvas_;
-  localroute::Id source_;
-  canvas::core::AnnotationConnector link_;
-};
-
-// Single-note moves own exactly two rectangles. Group edits keep their
-// existing atomic snapshots and are never replayed through this command.
-class AnnotationMoveCommand final : public QUndoCommand {
- public:
-  AnnotationMoveCommand(CanvasWidget* canvas, localroute::Id source,
-                        localroute::Rect before, localroute::Rect after);
-  void undo() override;
-  void redo() override;
-
- private:
-  void Apply(localroute::Rect rect);
-  QPointer<CanvasWidget> canvas_;
-  localroute::Id source_;
-  localroute::Rect before_;
-  localroute::Rect after_;
-};
-
-// One inline edit, never a snapshot of all annotations on the page.
-// Single-line titles have no formatting toolbar; replay only changed fields.
-class AnnotationTextCommand final : public QUndoCommand {
- public:
-  struct Content {
-    std::string text;
-    bool rich_text_html;
-    bool tex_enabled;
-    std::string link_url;
-
-    bool ApplyChanges(CanvasAnnotation& note, const Content& from) const;
-  };
-
-  AnnotationTextCommand(CanvasWidget* canvas, localroute::Id id, Content before,
-                        Content after);
-  void undo() override;
-  void redo() override;
-
- private:
-  void Apply(const Content& from, const Content& to);
-  QPointer<CanvasWidget> canvas_;
-  localroute::Id id_;
-  Content before_;
-  Content after_;
-  bool skip_first_redo_ = true;
-};
 
 struct EditPayload {
   enum class TextTarget {
@@ -103,9 +43,38 @@ struct EditPayload {
     kEditInspector,
     kHealSignal,
     kModifyAnnotations,
+    kAnnotationDelta,
     kCreateSubsystem,
     kAutoArrange,
   };
+
+  struct AnnotationLinkDelta {
+    localroute::Id source = 0;
+    canvas::core::AnnotationConnector link;
+  };
+  struct AnnotationMoveDelta {
+    localroute::Id source = 0;
+    localroute::Rect before{};
+    localroute::Rect after{};
+  };
+  struct AnnotationTextContent {
+    std::string text;
+    bool rich_text_html = false;
+    bool tex_enabled = false;
+    std::string link_url;
+
+    bool ApplyChanges(canvas::core::CanvasAnnotation& note,
+                      const AnnotationTextContent& from) const;
+  };
+  struct AnnotationTextDelta {
+    localroute::Id id = 0;
+    AnnotationTextContent before;
+    AnnotationTextContent after;
+  };
+  using AnnotationDelta =
+      std::variant<std::monostate, AnnotationLinkDelta, AnnotationMoveDelta,
+                   AnnotationTextDelta>;
+  AnnotationDelta annotation_delta;
 
   Kind kind = Kind::kMoveBlocks;
   std::vector<std::pair<localroute::Id, localroute::Rect>> before_rects;
@@ -113,12 +82,15 @@ struct EditPayload {
   std::vector<localroute::Block> blocks;
   std::vector<localroute::Conn> conns;
   std::vector<localroute::Conn> added_conns;
-  std::vector<std::pair<localroute::Id, CanvasBlockState>> block_visuals;
-  std::vector<std::pair<localroute::Id, CanvasBlockState>> after_block_visuals;
-  std::vector<std::pair<localroute::Id, CanvasSignalState>> signal_visuals;
-  std::vector<std::pair<localroute::Id, CanvasSignalState>>
+  std::vector<std::pair<localroute::Id, canvas::core::CanvasBlockState>>
+      block_visuals;
+  std::vector<std::pair<localroute::Id, canvas::core::CanvasBlockState>>
+      after_block_visuals;
+  std::vector<std::pair<localroute::Id, canvas::core::CanvasSignalState>>
+      signal_visuals;
+  std::vector<std::pair<localroute::Id, canvas::core::CanvasSignalState>>
       after_signal_visuals;
-  std::vector<std::pair<localroute::Id, CanvasSignalState>>
+  std::vector<std::pair<localroute::Id, canvas::core::CanvasSignalState>>
       added_signal_visuals;
   // Label gestures share neither full model records nor route snapshots.
   template <class Value>
@@ -133,12 +105,12 @@ struct EditPayload {
     double dy = 0.0;
     bool custom_offset = false;
 
-    static SignalLabelPose Read(const CanvasSignalState& signal) {
+    static SignalLabelPose Read(const canvas::core::CanvasSignalState& signal) {
       return {signal.label_t, signal.label_dx, signal.label_dy,
               signal.label_offset_custom};
     }
 
-    void Apply(CanvasSignalState* signal) const {
+    void Apply(canvas::core::CanvasSignalState* signal) const {
       signal->label_t = t;
       signal->label_dx = dx;
       signal->label_dy = dy;
@@ -150,22 +122,22 @@ struct EditPayload {
              custom_offset == other.custom_offset;
     }
   };
-  using BlockLabelChange = LabelChange<NamePlacement>;
+  using BlockLabelChange = LabelChange<canvas::core::NamePlacement>;
   using SignalLabelChange = LabelChange<SignalLabelPose>;
   using ExtraLabelChange =
-      LabelChange<decltype(CanvasSignalState::extra_labels)>;
+      LabelChange<decltype(canvas::core::CanvasSignalState::extra_labels)>;
   using LabelEdit = std::variant<std::monostate, BlockLabelChange,
                                  SignalLabelChange, ExtraLabelChange>;
   LabelEdit label_edit;
   bool has_block_visual = false;
-  CanvasBlockState old_block_visual;
-  CanvasBlockState new_block_visual;
-  std::vector<CanvasDanglingSignal> dangling_signals;
-  std::vector<CanvasDanglingSignal> removed_dangling_signals;
+  canvas::core::CanvasBlockState old_block_visual;
+  canvas::core::CanvasBlockState new_block_visual;
+  std::vector<canvas::core::CanvasDanglingSignal> dangling_signals;
+  std::vector<canvas::core::CanvasDanglingSignal> removed_dangling_signals;
   struct SignalFlags {
     bool logged;
     bool test_point;
-    BreakpointState breakpoint;
+    canvas::core::BreakpointState breakpoint;
   };
   struct SignalFlagChange {
     localroute::Id id;
@@ -174,8 +146,8 @@ struct EditPayload {
   };
   std::vector<SignalFlagChange> signal_flag_changes;
   struct DiagramFields {
-    SignalType type = SignalType::kScalar;
-    PhysicalDomain domain = PhysicalDomain::kNone;
+    canvas::core::SignalType type = canvas::core::SignalType::kScalar;
+    canvas::core::PhysicalDomain domain = canvas::core::PhysicalDomain::kNone;
     int width = 1;
   };
   struct DiagramChange {
@@ -214,8 +186,8 @@ struct EditPayload {
                      std::pair<localroute::Rect, localroute::Rect>>
       layout_annotation_rects;
   bool routes_pruned = false;
-  std::vector<CanvasAnnotation> before_annotations;
-  std::vector<CanvasAnnotation> after_annotations;
+  std::vector<canvas::core::CanvasAnnotation> before_annotations;
+  std::vector<canvas::core::CanvasAnnotation> after_annotations;
   localroute::Id subsystem_page_id = 0;
   // The command, not the live document, owns removed subtrees until undo.
   std::shared_ptr<DetachedPages> detached_pages;

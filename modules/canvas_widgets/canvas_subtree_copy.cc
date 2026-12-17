@@ -12,6 +12,8 @@
 
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 namespace {
 using localroute::Id;
 using IdMap = std::unordered_map<Id, Id>;
@@ -281,10 +283,6 @@ void CanvasWidget::InstallCopiedPages(BlockCopies* copies) {
       page.name = block->name;
       page.UpdatePreview(block);
     }
-    HierarchyPage child;
-    child.name = page.name;
-    child.parent_subsystem_id = id;
-    parent.hierarchy().push_back(std::move(child));
   }
   saved_pages_.merge(copies->pages);
 }

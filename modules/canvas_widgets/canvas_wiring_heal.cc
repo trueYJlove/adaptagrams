@@ -14,6 +14,8 @@
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 using namespace canvas_geometry;
 
 CanvasDanglingSignal CanvasWidget::MakeDanglingSignal(
@@ -421,33 +423,35 @@ void CanvasWidget::FinishBlockDrag() {
 
 void CanvasWidget::UpdateBlockResize(const QPointF& screen_pos,
                                      Qt::KeyboardModifiers modifiers) {
+  const auto* rs = Gesture<ResizeBlockSession>();
   const auto& view = ActiveView();
-  if (!view.all_blocks().count(resize_block_id_)) return;
+  if (!rs || !view.all_blocks().count(rs->block_id)) return;
+  const localroute::Id block_id = rs->block_id;
+  const int corner = rs->corner;
   const bool center = modifiers & Qt::ControlModifier;
   const bool preserve_aspect = modifiers & Qt::ShiftModifier;
   const QPointF pointer = ScreenToWorld(screen_pos);
   if (!std::isfinite(pointer.x()) || !std::isfinite(pointer.y())) {
     return;
   }
-  const localroute::Rect& initial = resize_initial_rect_;
+  const localroute::Rect& initial = rs->initial_rect;
   const double initial_width = initial.r - initial.l;
   const double initial_height = initial.b - initial.t;
   const double center_x = (initial.l + initial.r) * 0.5;
   const double center_y = (initial.t + initial.b) * 0.5;
-  const bool drag_left = resize_corner_ == 0 || resize_corner_ == 2;
-  const bool drag_top = resize_corner_ == 0 || resize_corner_ == 1;
+  const bool drag_left = corner == 0 || corner == 2;
+  const bool drag_top = corner == 0 || corner == 1;
 
   const double min_sz = std::max(ThemeTokens::kMinimumBlockSizePx,
                                  interaction_config_.minimum_block_size_px);
   localroute::Rect next = initial;
-  std::vector<localroute::Pin> next_pins = resize_initial_pins_;
+  std::vector<localroute::Pin> next_pins = rs->initial_pins;
 
-  if (resize_corner_ >= 4 || IsBusbarBlock(resize_block_id_)) {
-    const bool horiz = (resize_corner_ == 4 || resize_corner_ == 5) ||
-                       (resize_corner_ < 4 && initial_width >= initial_height);
-    const bool drag_min_end =
-        (resize_corner_ == 4 || resize_corner_ == 6 ||
-         (resize_corner_ < 4 && (horiz ? drag_left : drag_top)));
+  if (corner >= 4 || IsBusbarBlock(block_id)) {
+    const bool horiz = (corner == 4 || corner == 5) ||
+                       (corner < 4 && initial_width >= initial_height);
+    const bool drag_min_end = (corner == 4 || corner == 6 ||
+                               (corner < 4 && (horiz ? drag_left : drag_top)));
     const double grid = (!(modifiers & Qt::AltModifier) &&
                          interaction_config_.implicit_grid_world_px > 0.0)
                             ? interaction_config_.implicit_grid_world_px
@@ -456,8 +460,8 @@ void CanvasWidget::UpdateBlockResize(const QPointF& screen_pos,
     if (horiz) {
       double min_pin_x = initial.r;
       double max_pin_x = initial.l;
-      const bool has_pins = !resize_initial_pins_.empty();
-      for (const localroute::Pin& p : resize_initial_pins_) {
+      const bool has_pins = !rs->initial_pins.empty();
+      for (const localroute::Pin& p : rs->initial_pins) {
         const double wx = initial.l + p.x * initial_width;
         if (std::isfinite(wx)) {
           min_pin_x = std::min(min_pin_x, wx);
@@ -498,15 +502,15 @@ void CanvasWidget::UpdateBlockResize(const QPointF& screen_pos,
       next.t = initial.t;
       next.b = initial.b;
       const double new_w = std::max(1e-6, next.r - next.l);
-      for (std::size_t i = 0; i < resize_initial_pins_.size(); ++i) {
-        const double wx = initial.l + resize_initial_pins_[i].x * initial_width;
+      for (std::size_t i = 0; i < rs->initial_pins.size(); ++i) {
+        const double wx = initial.l + rs->initial_pins[i].x * initial_width;
         next_pins[i].x = std::clamp((wx - next.l) / new_w, 0.0, 1.0);
       }
     } else {
       double min_pin_y = initial.b;
       double max_pin_y = initial.t;
-      const bool has_pins = !resize_initial_pins_.empty();
-      for (const localroute::Pin& p : resize_initial_pins_) {
+      const bool has_pins = !rs->initial_pins.empty();
+      for (const localroute::Pin& p : rs->initial_pins) {
         const double wy = initial.t + p.y * initial_height;
         if (std::isfinite(wy)) {
           min_pin_y = std::min(min_pin_y, wy);
@@ -547,8 +551,8 @@ void CanvasWidget::UpdateBlockResize(const QPointF& screen_pos,
       next.l = initial.l;
       next.r = initial.r;
       const double new_h = std::max(1e-6, next.b - next.t);
-      for (std::size_t i = 0; i < resize_initial_pins_.size(); ++i) {
-        const double wy = initial.t + resize_initial_pins_[i].y * initial_height;
+      for (std::size_t i = 0; i < rs->initial_pins.size(); ++i) {
+        const double wy = initial.t + rs->initial_pins[i].y * initial_height;
         next_pins[i].y = std::clamp((wy - next.t) / new_h, 0.0, 1.0);
       }
     }
@@ -618,7 +622,7 @@ void CanvasWidget::UpdateBlockResize(const QPointF& screen_pos,
     }
   }
 
-  const localroute::Rect& current = view.block(resize_block_id_).rect;
+  const localroute::Rect& current = view.block(block_id).rect;
   if (std::abs(current.l - next.l) <= 1e-6 &&
       std::abs(current.t - next.t) <= 1e-6 &&
       std::abs(current.r - next.r) <= 1e-6 &&
@@ -628,12 +632,12 @@ void CanvasWidget::UpdateBlockResize(const QPointF& screen_pos,
   QElapsedTimer timer;
   timer.start();
   if (mode_ == RouteMode::kSync && sync_router_) {
-    (void)sync_router_->UpdateBlockPins(resize_block_id_, next, next_pins);
-    const auto changed = sync_router_->RerouteAffected({resize_block_id_});
+    (void)sync_router_->UpdateBlockPins(block_id, next, next_pins);
+    const auto changed = sync_router_->RerouteAffected({block_id});
     UpdateRouteCacheForIds(changed);
   } else if (mode_ == RouteMode::kAsync && async_router_) {
     const auto changed =
-        async_router_->UpdateBlockPins(resize_block_id_, next, next_pins);
+        async_router_->UpdateBlockPins(block_id, next, next_pins);
     std::vector<localroute::Id> updated = changed;
     SafePollAsync(128, &updated);
     UpdateRouteCacheForIds(updated);
@@ -654,36 +658,37 @@ void CanvasWidget::FinishBlockResize() {
     SafePollAsync(512, &updated);
     UpdateRouteCacheForIds(updated);
   }
+  const auto rs = TakeGesture<ResizeBlockSession>();
   const auto& view = ActiveView();
-  const auto it = view.all_blocks().find(resize_block_id_);
-  if (it != view.all_blocks().end()) {
-    const localroute::Rect& after = it->second.rect;
-    const bool changed = std::abs(after.l - resize_initial_rect_.l) > 1e-6 ||
-                         std::abs(after.t - resize_initial_rect_.t) > 1e-6 ||
-                         std::abs(after.r - resize_initial_rect_.r) > 1e-6 ||
-                         std::abs(after.b - resize_initial_rect_.b) > 1e-6;
-    if (changed) {
-      EditPayload cmd;
-      cmd.kind = EditPayload::Kind::kUpdatePins;
-      cmd.pin_block_id = resize_block_id_;
-      cmd.old_rect = resize_initial_rect_;
-      cmd.new_rect = after;
-      cmd.old_pins = resize_initial_pins_;
-      cmd.new_pins = it->second.pins;
-      cmd.before_routes = resize_before_routes_;
-      for (const auto& route : resize_before_routes_) {
-        const auto current = view.all_routes().find(route.first);
-        if (current != view.all_routes().end() &&
-            current->second.status != localroute::Status::kPending) {
-          cmd.after_routes.emplace_back(route.first, current->second);
+  if (rs) {
+    const auto it = view.all_blocks().find(rs->block_id);
+    if (it != view.all_blocks().end()) {
+      const localroute::Rect& after = it->second.rect;
+      const bool changed = std::abs(after.l - rs->initial_rect.l) > 1e-6 ||
+                           std::abs(after.t - rs->initial_rect.t) > 1e-6 ||
+                           std::abs(after.r - rs->initial_rect.r) > 1e-6 ||
+                           std::abs(after.b - rs->initial_rect.b) > 1e-6;
+      if (changed) {
+        EditPayload cmd;
+        cmd.kind = EditPayload::Kind::kUpdatePins;
+        cmd.pin_block_id = rs->block_id;
+        cmd.old_rect = rs->initial_rect;
+        cmd.new_rect = after;
+        cmd.old_pins = rs->initial_pins;
+        cmd.new_pins = it->second.pins;
+        cmd.before_routes = rs->before_routes;
+        for (const auto& route : rs->before_routes) {
+          const auto current = view.all_routes().find(route.first);
+          if (current != view.all_routes().end() &&
+              current->second.status != localroute::Status::kPending) {
+            cmd.after_routes.emplace_back(route.first, current->second);
+          }
         }
+        PushEditPayload(std::move(cmd), QStringLiteral("Resize Block"));
       }
-      PushEditPayload(std::move(cmd), QStringLiteral("Resize Block"));
     }
   }
   drag_kind_ = DragKind::kNone;
-  resize_before_routes_.clear();
-  resize_initial_pins_.clear();
   setCursor(Qt::ArrowCursor);
   RefreshWorldBounds();
   RefreshAfterIncrementalEdit();

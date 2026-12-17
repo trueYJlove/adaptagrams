@@ -34,6 +34,8 @@
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 using namespace canvas_geometry;
 
 void CanvasWidget::wheelEvent(QWheelEvent* event) {
@@ -267,9 +269,9 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
         }
         if (HudHeaderRect(hud_rect).contains(event->pos())) {
           drag_kind_ = DragKind::kHudDrag;
-          hud_drag_grab_offset_ = QPointF(event->pos()) - hud_rect.topLeft();
-          hud_drag_start_pos_ = hud_rect.topLeft();
-          hud_drag_had_custom_pos_ = hud_has_custom_pos_;
+          active_gesture_.emplace<HudDragSession>(
+              HudDragSession{QPointF(event->pos()) - hud_rect.topLeft(),
+                             hud_rect.topLeft(), hud_has_custom_pos_});
           space_gesture_consumed_ = true;
           space_hold_timer_.stop();
           setCursor(Qt::ClosedHandCursor);
@@ -555,17 +557,18 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   int resize_corner = 0;
   if (HitTestResizeHandle(event->pos(), &resize_id, &resize_corner)) {
     const auto& view = ActiveView();
-    resize_block_id_ = resize_id;
-    resize_corner_ = resize_corner;
-    resize_initial_rect_ = view.block(resize_id).rect;
-    resize_initial_pins_ = view.block(resize_id).pins;
-    resize_before_routes_.clear();
+    ResizeBlockSession session;
+    session.block_id = resize_id;
+    session.corner = resize_corner;
+    session.initial_rect = view.block(resize_id).rect;
+    session.initial_pins = view.block(resize_id).pins;
     for (localroute::Id cid : view.adjacent_conns(resize_id)) {
       const auto route = view.all_routes().find(cid);
       if (route != view.all_routes().end()) {
-        resize_before_routes_.emplace_back(cid, route->second);
+        session.before_routes.emplace_back(cid, route->second);
       }
     }
+    active_gesture_.emplace<ResizeBlockSession>(std::move(session));
     ClearAllSelectionSets();
     selected_blocks_.insert(resize_id);
     SetReferenceBlock(resize_id);
@@ -600,10 +603,11 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
       const localroute::Id anchor_pin =
           reattach_start ? cit->second.dp : cit->second.sp;
       const auto anchor_pos = PinPos(view.block(anchor_blk), anchor_pin);
-      reattach_ = {cit->second,
-                   reattach_start,
-                   {true, anchor_blk, anchor_pin, anchor_pos},
-                   event->pos()};
+      active_gesture_.emplace<ReattachEndpointSession>(
+          ReattachEndpointSession{cit->second,
+                                  reattach_start,
+                                  {true, anchor_blk, anchor_pin, anchor_pos},
+                                  event->pos()});
       hover_pin_ = {};
       hover_busbar_target_ = {};
       drag_start_world_ = QPointF(anchor_pos.x, anchor_pos.y);

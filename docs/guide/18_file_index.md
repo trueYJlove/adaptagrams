@@ -140,14 +140,11 @@
 
 ---
 
-## 四、L3/L4 Qt5 商业工作台与桌面入口（`modules/canvas_widgets/` & `apps/canvas_app/`，61 个文件，对应第 14 章）
+## 四、L3/L4 Qt5 商业工作台与桌面入口（`modules/canvas_widgets/` & `apps/canvas_app/`，58 个文件，对应第 14 章）
 
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
 | `modules/canvas_widgets/canvas_geometry.h` | [第 14 章](14_canvas_widgets_and_app.md) | 过渡桥接头：封装 `canvas_geometry_core.h` 并补充 `QPointF`/`QRectF`/`QPolygonF` 适配辅助 |
-| `modules/canvas_widgets/canvas_model.h` | [第 14 章](14_canvas_widgets_and_app.md) | Strangler-Fig 过渡转发头：将 `canvas::core` 领域模型符号导入工作台命名空间 |
-| `modules/canvas_widgets/interaction_config.h` | [第 14 章](14_canvas_widgets_and_app.md) | Strangler-Fig 过渡转发头：导出 `canvas::core::InteractionConfig` 及策略枚举 |
-| `modules/canvas_widgets/theme_tokens.h` | [第 14 章](14_canvas_widgets_and_app.md) | Strangler-Fig 过渡转发头：导出 `ThemeTokens`、`ThemeConfig`、`SampleTimePalette` 与 `ClampBlockDimensions` |
 | `modules/canvas_widgets/canvas_widget_types.h` | [第 14 章](14_canvas_widgets_and_app.md) | `CanvasWidget` 内部共享数据结构（`CanvasPageSnapshot`、`CachedRoute`、`NavHistoryEntry`、可见线段桶） |
 | `modules/canvas_widgets/canvas_render_helpers.h` | [第 14 章](14_canvas_widgets_and_app.md) | 渲染与路由配置轻量辅助（`BuildRouterConfig`、`BranchParentOverlayTrunk`、`Layer2RenderState`） |
 | `modules/canvas_widgets/canvas_widget.h` | [第 14 章](14_canvas_widgets_and_app.md) | 核心画布控件 `CanvasWidget` 类声明（含 `friend struct CanvasTestPeer;` 零测试钩子隔离） |

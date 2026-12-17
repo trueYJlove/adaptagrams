@@ -20,10 +20,12 @@
 #include <limits>
 #include <utility>
 
+#include "canvas/core/interaction_config.h"
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
-#include "interaction_config.h"
 #include "localroute/topology_generator.h"
+
+using namespace canvas::core;
 
 using namespace canvas_geometry;
 

@@ -68,12 +68,8 @@ void TestAsyncLayoutValidationAtomicity() {
       CHECK(router.view().route(1).points == before);
       router.StartAll();
       auto drain = [&]() {
-        const auto end = std::chrono::steady_clock::now() + 5s;
-        while (router.NeedsPoll() && std::chrono::steady_clock::now() < end) {
-          router.Poll();
-          std::this_thread::sleep_for(1ms);
-        }
-        CHECK(!router.NeedsPoll() && router.PendingCount() == 0);
+        DrainAsyncRouter(router);
+        CHECK(router.PendingCount() == 0);
         CHECK(router.view().route(1).status == Status::kValid);
         CHECK(router.view().route(2).status == Status::kValid);
       };
@@ -564,11 +560,7 @@ void TestAsyncDiscardsStaleResults() {
   release.set_value();
   CHECK(first == std::future_status::ready && pre == Status::kPending &&
         before == 0 && (ghost == Point{40, 36}));
-  const auto limit = std::chrono::steady_clock::now() + 5s;
-  while (router.PendingCount() && std::chrono::steady_clock::now() < limit) {
-    router.Poll();
-    std::this_thread::sleep_for(1ms);
-  }
+  WaitForPendingZero(router);
   const auto& out = router.view().route(1);
   CHECK(router.PendingCount() == 0 && out.status == Status::kValid &&
         (out.points.front() == Point{40, 36}));
@@ -1204,15 +1196,7 @@ void TestAsyncIncrementalTopoFifoOrder() {
       {{1, 1.0, 0.5, kRight}, {9, 0.0, 0.5, kLeft}});
   async_router.RemoveBlock(2);
 
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (async_router.PendingCount() > 0) {
-    CHECK(std::chrono::steady_clock::now() < deadline);
-    if (!async_router.Poll(32)) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-  }
-  async_router.Poll(32);
+  WaitForPendingZero(async_router, 32);
 
   const auto& v = async_router.view();
   CHECK(!v.all_blocks().count(2));
@@ -1250,13 +1234,7 @@ void TestAsyncSelectiveMoveKeepsInternalRouteRigid() {
   router.RestoreRoute(1, translated_internal);
   router.Settle();
 
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (router.NeedsPoll() && std::chrono::steady_clock::now() < deadline) {
-    router.Poll(32);
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  }
-  CHECK(!router.NeedsPoll());
+  DrainAsyncRouter(router, 32);
   const Route& internal_after = router.view().route(1);
   CHECK(internal_after.status == Status::kValid);
   CHECK(internal_after.points.size() == translated_internal.points.size());
@@ -1646,15 +1624,7 @@ void TestAsyncRestorePendingRouteConverges() {
   CHECK(ar.view().route(1).status == Status::kPending);
   CHECK(ar.PendingCount() > 0);
 
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (ar.PendingCount() > 0) {
-    CHECK(std::chrono::steady_clock::now() < deadline);
-    if (!ar.Poll(64)) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-  }
-  ar.Poll(64);
+  WaitForPendingZero(ar, 64);
   CHECK(ar.view().route(1).status == Status::kValid);
   CHECK(ar.view().route(1).points.size() >= 4);
 }
@@ -1690,18 +1660,7 @@ void TestAsyncLargeBatchZeroDisturbance() {
 
   AsyncLocalRouter ar(std::move(initial));
   ar.StartAll();
-  auto drain = [&]() {
-    const auto deadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (ar.PendingCount() > 0) {
-      CHECK(std::chrono::steady_clock::now() < deadline);
-      if (!ar.Poll(256)) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      }
-    }
-    ar.Poll(256);
-  };
-  drain();
+  WaitForPendingZero(ar, 256, std::chrono::seconds(30));
 
   std::vector<std::vector<Point>> saved_points;
   saved_points.reserve(top.conns.size());
@@ -1712,7 +1671,7 @@ void TestAsyncLargeBatchZeroDisturbance() {
   // Move the 257-connector hub; must stay in incremental full_graph = false
   // mode and leave all 2,000 original topology routes completely untouched.
   ar.Move({{hub_id, {30000.0, 20.0, 30100.0, 2620.0}}});
-  drain();
+  WaitForPendingZero(ar, 256, std::chrono::seconds(30));
 
   for (std::size_t i = 0; i < top.conns.size(); ++i) {
     CHECK(ar.view().route(top.conns[i].id).points == saved_points[i]);
@@ -1720,17 +1679,7 @@ void TestAsyncLargeBatchZeroDisturbance() {
 }
 
 void TestAsyncNudgeSyncBackAndPriorityRace() {
-  auto drain = [](AsyncLocalRouter* ar) {
-    const auto deadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (ar->PendingCount() > 0) {
-      CHECK(std::chrono::steady_clock::now() < deadline);
-      if (!ar->Poll(64)) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      }
-    }
-    ar->Poll(64);
-  };
+  auto drain = [](AsyncLocalRouter* ar) { WaitForPendingZero(*ar, 64); };
 
   // Part A: after async nudging & deleting wire 2, translating wire 1 keeps
   // its nudged track instead of snapping back to the raw midline (x = 200).
@@ -1928,24 +1877,13 @@ void TestRestoreRouteEndpointValidation() {
 
     AsyncLocalRouter ar(std::move(initial));
     ar.Move({{1, {0.0, 20.0, 40.0, 60.0}}});
-    auto drain = [&]() {
-      const auto deadline =
-          std::chrono::steady_clock::now() + std::chrono::seconds(5);
-      while (ar.PendingCount() > 0) {
-        CHECK(std::chrono::steady_clock::now() < deadline);
-        if (!ar.Poll(32)) {
-          std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-      }
-      ar.Poll(32);
-    };
-    drain();
+    WaitForPendingZero(ar, 32);
     CHECK(ar.view().route(1).status == Status::kValid);
 
     ar.RestoreRoute(1, saved);
     CHECK(ar.view().route(1).status == Status::kPending);
     CHECK(ar.PendingCount() > 0);
-    drain();
+    WaitForPendingZero(ar, 32);
     CHECK(ar.view().route(1).status == Status::kValid);
     CHECK(std::abs(ar.view().route(1).points.front().y - 40.0) <= 1e-6);
   }
@@ -2114,12 +2052,7 @@ void TestMoveSegmentRejectsPending() {
     CHECK(ar.view().route(1).points == before.points);
     CHECK(!ar.view().route(1).user_modified);
 
-    const auto limit = std::chrono::steady_clock::now() + 5s;
-    while (ar.NeedsPoll() && std::chrono::steady_clock::now() < limit) {
-      ar.Poll();
-      std::this_thread::sleep_for(1ms);
-    }
-    CHECK(!ar.NeedsPoll());
+    DrainAsyncRouter(ar);
   }
 }
 
@@ -2869,12 +2802,7 @@ void TestAsyncStaleReadyKeepsManualRoute() {
   ar.Move({{2, {200.0, 0.0, 240.0, 40.0}}});
   ar.Settle();
 
-  const auto limit = std::chrono::steady_clock::now() + 5s;
-  while (ar.NeedsPoll() && std::chrono::steady_clock::now() < limit) {
-    ar.Poll();
-    std::this_thread::sleep_for(1ms);
-  }
-  CHECK(!ar.NeedsPoll());
+  DrainAsyncRouter(ar);
   CHECK(ar.view().route(1).status == Status::kValid);
   CHECK(ar.view().route(1).user_modified);
   CHECK(ar.view().route(1).points == manual_m.points);
@@ -3014,12 +2942,7 @@ void TestAsyncRemovePinAndException() {
     CHECK(!ar.view().all_conns().count(1));
 
     release.set_value();
-    const auto limit = std::chrono::steady_clock::now() + 5s;
-    while (ar.NeedsPoll() && std::chrono::steady_clock::now() < limit) {
-      ar.Poll();
-      std::this_thread::sleep_for(1ms);
-    }
-    CHECK(!ar.NeedsPoll());
+    DrainAsyncRouter(ar);
     CHECK(ar.view().all_conns().empty());
   }
 
@@ -4087,13 +4010,7 @@ void TestAsyncMoveUnknownConnDoesNotLivelock() {
   // Pass a nonexistent connector id alongside a valid block move.
   router.Move({{2, {220, 0, 300, 40}}}, {999999});
   router.Settle();
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(2);
-  while (router.NeedsPoll() && std::chrono::steady_clock::now() < deadline) {
-    router.Poll(64);
-    std::this_thread::sleep_for(std::chrono::milliseconds(2));
-  }
-  CHECK(!router.NeedsPoll());
+  DrainAsyncRouter(router, 64, std::chrono::seconds(2));
   CHECK(router.PendingCount() == 0);
 }
 
@@ -4239,13 +4156,7 @@ void TestAsyncWorkerExceptionConsumedAndRecovers() {
 
   // Worker must still be alive and handle a subsequent Move cleanly.
   router.Move({{2, {240.0, 0.0, 280.0, 40.0}}});
-  const auto deadline2 =
-      std::chrono::steady_clock::now() + std::chrono::seconds(2);
-  while (router.NeedsPoll() && std::chrono::steady_clock::now() < deadline2) {
-    router.Poll(64);
-    std::this_thread::sleep_for(std::chrono::milliseconds(2));
-  }
-  CHECK(!router.NeedsPoll());
+  DrainAsyncRouter(router, 64, std::chrono::seconds(2));
   CHECK(router.view().route(10).status == Status::kValid);
 }
 
@@ -4260,13 +4171,7 @@ void TestAsyncParallelColdStartValidAndDeterministic() {
     for (const auto& c : top.conns) base.AddConnector(c);
     AsyncLocalRouter ar(std::move(base));
     ar.StartAll();
-    const auto deadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (ar.NeedsPoll() && std::chrono::steady_clock::now() < deadline) {
-      ar.Poll(128);
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    CHECK(!ar.NeedsPoll());
+    DrainAsyncRouter(ar, 128);
     std::vector<std::pair<Id, std::vector<Point>>> out;
     out.reserve(top.conns.size());
     for (const auto& c : top.conns) {
@@ -4287,23 +4192,7 @@ void TestAsyncParallelChurnStressNoDeadlockOrCorrupt() {
 
   LocalOrthogonalRouter initial(cfg);
   Id next_cid = 1;
-  for (Id b = 1; b <= 160; ++b) {
-    const double col = static_cast<double>((b - 1) % 16);
-    const double row = static_cast<double>((b - 1) / 16);
-    const double x = col * 140.0;
-    const double y = row * 90.0;
-    initial.AddBlock({b,
-                      {x, y, x + 50.0, y + 40.0},
-                      {{1, 1.0, 0.3, kRight},
-                       {2, 1.0, 0.7, kRight},
-                       {3, 0.0, 0.3, kLeft},
-                       {4, 0.0, 0.7, kLeft}}});
-  }
-  for (Id b = 1; b < 160; ++b) {
-    if (b % 16 == 0) continue;
-    initial.AddConnector({next_cid++, b, 1, b + 1, 3});
-    initial.AddConnector({next_cid++, b, 2, b + 1, 4});
-  }
+  AddGridChainTopology(initial, 16, 10, &next_cid);
   const Id initial_max_cid = next_cid - 1;
   CHECK(initial.all_conns().size() >= 256u);
 
@@ -4341,13 +4230,7 @@ void TestAsyncParallelChurnStressNoDeadlockOrCorrupt() {
   }
   async.Settle();
 
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(15);
-  while (async.NeedsPoll()) {
-    async.Poll(64);
-    CHECK(std::chrono::steady_clock::now() < deadline);
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  }
+  DrainAsyncRouter(async, 64, std::chrono::seconds(15));
 
   const auto& conns = async.view().all_conns();
   const auto& routes = async.view().all_routes();
@@ -4382,24 +4265,7 @@ void TestAsyncParallelCancelAndRestartCleanRecovery() {
   cfg.enable_channel_nudging = false;
 
   LocalOrthogonalRouter initial(cfg);
-  Id next_cid = 1;
-  for (Id b = 1; b <= 120; ++b) {
-    const double col = static_cast<double>((b - 1) % 12);
-    const double row = static_cast<double>((b - 1) / 12);
-    const double x = col * 140.0;
-    const double y = row * 90.0;
-    initial.AddBlock({b,
-                      {x, y, x + 50.0, y + 40.0},
-                      {{1, 1.0, 0.3, kRight},
-                       {2, 1.0, 0.7, kRight},
-                       {3, 0.0, 0.3, kLeft},
-                       {4, 0.0, 0.7, kLeft}}});
-  }
-  for (Id b = 1; b < 120; ++b) {
-    if (b % 12 == 0) continue;
-    initial.AddConnector({next_cid++, b, 1, b + 1, 3});
-    initial.AddConnector({next_cid++, b, 2, b + 1, 4});
-  }
+  AddGridChainTopology(initial, 12, 10);
   CHECK(initial.all_conns().size() >= 200u);
 
   AsyncLocalRouter async(std::move(initial));
@@ -4418,13 +4284,7 @@ void TestAsyncParallelCancelAndRestartCleanRecovery() {
   async.StartAll();
   async.Settle();
 
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(15);
-  while (async.NeedsPoll()) {
-    async.Poll(64);
-    CHECK(std::chrono::steady_clock::now() < deadline);
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  }
+  DrainAsyncRouter(async, 64, std::chrono::seconds(15));
 
   const auto& conns = async.view().all_conns();
   const auto& routes = async.view().all_routes();

@@ -462,19 +462,8 @@ struct TraceState {
   std::unordered_set<localroute::Id> custom_conns;
 };
 
-struct HierarchyPage {
-  std::string name;
-  std::string mask_path;
-  localroute::Id parent_subsystem_id = 0;
-  std::vector<localroute::Id> block_ids;
-  std::vector<CanvasAnnotation> annotations;
-  double zoom = 1.0;
-  double pan_x = 0.0;
-  double pan_y = 0.0;
-};
-
-// Owns semantic block, signal, annotation, and hierarchy metadata separately
-// from L0 router geometry so styling/labels evolve without perturbing routing.
+// Owns semantic block, signal, and annotation metadata separately from L0
+// router geometry so styling/labels evolve without perturbing routing.
 class CanvasModel {
  public:
   CanvasBlockState& EnsureBlock(localroute::Id id, std::string default_name);
@@ -501,8 +490,6 @@ class CanvasModel {
   const std::vector<CanvasAnnotation>& annotations() const {
     return annotations_;
   }
-  std::vector<HierarchyPage>& hierarchy() { return hierarchy_; }
-  const std::vector<HierarchyPage>& hierarchy() const { return hierarchy_; }
   std::vector<CanvasDanglingSignal>& dangling_signals() {
     return dangling_signals_;
   }
@@ -539,7 +526,6 @@ class CanvasModel {
   std::unordered_map<localroute::Id, CanvasBlockState> blocks_;
   std::unordered_map<localroute::Id, CanvasSignalState> signals_;
   std::vector<CanvasAnnotation> annotations_;
-  std::vector<HierarchyPage> hierarchy_;
   std::vector<CanvasDanglingSignal> dangling_signals_;
   std::vector<HealingPair> healing_pairs_;
   std::vector<Viewmark> viewmarks_;

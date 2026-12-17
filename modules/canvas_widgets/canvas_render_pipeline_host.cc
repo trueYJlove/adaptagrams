@@ -20,9 +20,66 @@
 #include "canvas_render_helpers.h"
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 using namespace canvas_geometry;
 
 namespace canvas_render_internal {
+
+void DrawWireArrow(QPainter& painter, const QPointF& tip_world,
+                   const QPointF& tip_screen, double dx, double dy,
+                   double eff_len, double eff_half_w, double tip_inset_world,
+                   double tip_inset_px, double zoom, bool is_halo,
+                   const QColor& color, bool is_ref) {
+  auto set_style = [&]() {
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    if (is_halo) {
+      painter.setPen(
+          canvas::render::MakeSelectedArrowHaloPen(color, zoom, is_ref));
+      painter.setBrush(Qt::NoBrush);
+    } else {
+      painter.setPen(Qt::NoPen);
+      painter.setBrush(color);
+    }
+  };
+  if (std::abs(dy) <= 1e-6 || std::abs(dx) <= 1e-6) {
+    const double len_s = eff_len * zoom;
+    const double hw_s = eff_half_w * zoom;
+    QPolygonF tri_s;
+    if (std::abs(dy) <= 1e-6) {
+      const double cy = static_cast<double>(std::lround(tip_screen.y())) + 0.5;
+      const double tx = tip_screen.x() - dx * tip_inset_px;
+      const double bx = tx - dx * len_s;
+      tri_s << QPointF(tx, cy) << QPointF(bx, cy + hw_s)
+            << QPointF(bx, cy - hw_s);
+    } else {
+      const double cx = static_cast<double>(std::lround(tip_screen.x())) + 0.5;
+      const double ty = tip_screen.y() - dy * tip_inset_px;
+      const double by = ty - dy * len_s;
+      tri_s << QPointF(cx, ty) << QPointF(cx + hw_s, by)
+            << QPointF(cx - hw_s, by);
+    }
+    painter.save();
+    painter.resetTransform();
+    set_style();
+    painter.drawPolygon(tri_s);
+    painter.restore();
+    return;
+  }
+  const double tx = tip_world.x() - dx * tip_inset_world;
+  const double ty = tip_world.y() - dy * tip_inset_world;
+  const double bx = tx - dx * eff_len;
+  const double by = ty - dy * eff_len;
+  const double px = -dy * eff_half_w;
+  const double py = dx * eff_half_w;
+  const QPointF tri[3] = {
+      QPointF(tx, ty),
+      QPointF(bx + px, by + py),
+      QPointF(bx - px, by - py),
+  };
+  set_style();
+  painter.drawPolygon(tri, 3);
+}
 
 void DrawRoundHaloBatch(QPainter& painter, const QColor& halo, int width,
                         const QVector<QRect>& halos,
@@ -604,17 +661,8 @@ void CanvasWidget::DrawLayer3Annotations(QPainter* painter,
       painter->setPen(QColor(100, 109, 120));
       painter->drawText(r, Qt::AlignCenter, display_text);
     }
-    if (!IsMarqueeBackdropPass() &&
-        selected_annotations_.count(annotation->id) != 0) {
-      QPen sel_pen(TokenColor(theme_config_.selection), 2.0);
-      sel_pen.setCosmetic(true);
-      painter->setPen(sel_pen);
-      painter->setBrush(Qt::NoBrush);
-      if (annotation->kind == CanvasAnnotationKind::kMarkup) {
-        painter->drawRoundedRect(r, 3.0, 3.0);
-      } else {
-        painter->drawRect(r);
-      }
+    if (!IsMarqueeBackdropPass()) {
+      DrawAnnotationSelectionOutline(painter, *annotation);
     }
     painter->restore();
   }
@@ -691,6 +739,216 @@ void DrawOverviewHalos(
 
 }  // namespace
 
+canvas::render::HighlightedBranchPlan CanvasWidget::BuildSelectionBranchPlan(
+    const std::vector<localroute::Id>& routed_cids,
+    const localroute::LocalOrthogonalRouter& view) const {
+  const bool no_other_sel =
+      selected_blocks_.empty() && selected_dangling_ids_.empty() &&
+      selected_annotations_.empty() && selected_area_ids_.empty() &&
+      selected_area_id_ == 0;
+  const localroute::Id ref_cid =
+      (reference_kind_ == ReferenceSelectionKind::kConn) ? reference_conn_id_
+                                                         : 0;
+  return canvas::render::BuildHighlightedBranchPlan(
+      routed_cids, view.all_conns(), view.all_routes(),
+      CachedConnectionNetIds(), no_other_sel,
+      no_other_sel && AreHighlightedConnsSingleNet(), IsMultiSelectionActive(),
+      ref_cid);
+}
+
+void CanvasWidget::DrawAnnotationSelectionOutline(
+    QPainter* painter, const CanvasAnnotation& annotation) const {
+  if (selected_annotations_.count(annotation.id) == 0) return;
+  QPen sel_pen(canvas_render_internal::TokenColor(theme_config_.selection),
+               2.0);
+  sel_pen.setCosmetic(true);
+  painter->setPen(sel_pen);
+  painter->setBrush(Qt::NoBrush);
+  const QRectF ar(annotation.rect.l, annotation.rect.t,
+                  annotation.rect.r - annotation.rect.l,
+                  annotation.rect.b - annotation.rect.t);
+  if (annotation.kind == CanvasAnnotationKind::kMarkup) {
+    painter->drawRoundedRect(ar, 3.0, 3.0);
+  } else {
+    painter->drawRect(ar);
+  }
+}
+
+void CanvasWidget::DrawRubberBandHighlightOverlay(
+    QPainter& painter, const localroute::LocalOrthogonalRouter& view) {
+  if (highlighted_conns_.empty()) return;
+  const auto& routes = view.all_routes();
+  const auto& all_conns = view.all_conns();
+  const QColor sel_col =
+      canvas_render_internal::TokenColor(theme_config_.selection);
+  const QColor core_col =
+      canvas_render_internal::TokenColor(theme_config_.block_border);
+  QPen core_pen(core_col, theme_config_.scalar_wire_world_px, Qt::SolidLine,
+                Qt::FlatCap, Qt::RoundJoin);
+  core_pen.setCosmetic(true);
+
+  const bool draw_rb_arrows = zoom_ >= 0.35;
+  const double rb_arrow_len = std::max(
+      2.0,
+      std::min(theme_config_.input_arrow_length_px,
+               interaction_config_.minimum_destination_stub_world_px - 2.0));
+  const double rb_arrow_hw = theme_config_.input_arrow_width_px * 0.5;
+  struct RbArrow {
+    localroute::Point tip;
+    double ux = 1.0;
+    double uy = 0.0;
+    double eff_len = 8.0;
+    double eff_hw = 4.4;
+    QColor core_color;
+    bool is_ref = false;
+  };
+  std::vector<RbArrow> rb_arrows;
+
+  auto trim_tail = [](std::vector<localroute::Point>* pts, std::size_t last_j,
+                      double last_len, double ux, double uy, double trim_dist) {
+    if (last_len <= trim_dist + 1e-6) {
+      pts->resize(last_j);
+    } else {
+      pts->resize(last_j + 1);
+      pts->back() = {pts->back().x - ux * trim_dist,
+                     pts->back().y - uy * trim_dist};
+    }
+  };
+  auto make_path = [](const std::vector<localroute::Point>& pts) {
+    QPainterPath hp;
+    hp.moveTo(pts.front().x, pts.front().y);
+    for (std::size_t i = 1; i < pts.size(); ++i) hp.lineTo(pts[i].x, pts[i].y);
+    return hp;
+  };
+
+  std::vector<localroute::Id> rb_routed_cids;
+  rb_routed_cids.reserve(highlighted_conns_.size());
+  for (localroute::Id cid : highlighted_conns_) {
+    const auto rit = routes.find(cid);
+    if (rit != routes.end() &&
+        rit->second.status != localroute::Status::kPending &&
+        rit->second.points.size() >= 2) {
+      rb_routed_cids.push_back(cid);
+    }
+  }
+  canvas::render::HighlightedBranchPlan rb_plan =
+      BuildSelectionBranchPlan(rb_routed_cids, view);
+
+  painter.setRenderHint(QPainter::Antialiasing, true);
+  for (localroute::Id cid : highlighted_conns_) {
+    const auto rit = routes.find(cid);
+    if (rit == routes.end() ||
+        rit->second.status != localroute::Status::kPending ||
+        rit->second.points.size() < 2) {
+      continue;
+    }
+    painter.setPen(canvas::render::MakeSelectedWireHaloPen(
+        sel_col, zoom_, IsReferenceConnEnhanced(cid)));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawPath(make_path(rit->second.points));
+  }
+
+  QVector<QRect> overview_cores;
+  if (!draw_rb_arrows) {
+    DrawOverviewHalos(painter, canvas_model_, zoom_, sel_col, core_pen,
+                      &rb_plan.entries, &overview_cores);
+  }
+  struct PreparedCore {
+    std::vector<localroute::Point> pts;
+    SignalType sig_type = SignalType::kScalar;
+    PhysicalDomain domain = PhysicalDomain::kNone;
+  };
+  std::vector<PreparedCore> prepared_cores;
+  prepared_cores.reserve(rb_plan.entries.size());
+
+  for (const auto& entry : rb_plan.entries) {
+    const auto& pts = entry.points;
+    if (pts.size() < 2) continue;
+    const bool is_ref = entry.is_ref_emphasized;
+    const CanvasSignalState sig = canvas_render_internal::ResolveRenderSignal(
+        canvas_model_, entry.conn_id, compilation_visual_preview_enabled_);
+    const bool has_arrow =
+        draw_rb_arrows && entry.emit_arrow && sig.type != SignalType::kPhysical;
+    std::vector<localroute::Point> halo_pts = pts;
+    std::vector<localroute::Point> core_pts = pts;
+    if (has_arrow) {
+      std::size_t last_j = pts.size();
+      double last_len = 0.0, ux = 1.0, uy = 0.0;
+      if (canvas_render_internal::FindLastNonZeroSegment(pts, &last_j,
+                                                         &last_len, &ux, &uy)) {
+        const canvas::render::AdaptiveArrowGeometry ag =
+            canvas::render::ComputeAdaptiveArrowGeometry(
+                rb_arrow_len, rb_arrow_hw, 0.0, zoom_, last_len, true);
+        const QColor src_fg = canvas_render_internal::SourceBlockFgColor(
+            canvas_model_, all_conns, entry.conn_id);
+        rb_arrows.push_back({pts.back(), ux, uy, ag.eff_len, ag.eff_half_w,
+                             src_fg.isValid() ? src_fg : core_col, is_ref});
+        trim_tail(&halo_pts, last_j, last_len, ux, uy, ag.wire_trim);
+        const double core_trim =
+            std::min(std::max(0.0, last_len - 0.5), 0.5 * ag.eff_len);
+        trim_tail(&core_pts, last_j, last_len, ux, uy, core_trim);
+      }
+    }
+    if (halo_pts.size() >= 2) {
+      QPen p_halo =
+          canvas::render::MakeSelectedWireHaloPen(sel_col, zoom_, is_ref);
+      if (sig.type == SignalType::kPhysical) {
+        p_halo.setWidthF(canvas::render::ComputeSelectedPhysicalWireHaloWidthPx(
+            zoom_, is_ref));
+      }
+      if (has_arrow) p_halo.setCapStyle(Qt::FlatCap);
+      painter.setPen(p_halo);
+      painter.setBrush(Qt::NoBrush);
+      painter.drawPath(make_path(halo_pts));
+    }
+    prepared_cores.push_back({std::move(core_pts), sig.type, sig.domain});
+  }
+
+  for (const RbArrow& ah : rb_arrows) {
+    const QPointF tip_w(ah.tip.x, ah.tip.y);
+    canvas_render_internal::DrawWireArrow(
+        painter, tip_w, WorldToScreen(tip_w), ah.ux, ah.uy, ah.eff_len,
+        ah.eff_hw, 0.0, 0.0, zoom_, true, sel_col, ah.is_ref);
+  }
+  painter.setRenderHint(QPainter::Antialiasing, false);
+  if (!overview_cores.isEmpty()) {
+    painter.save();
+    painter.resetTransform();
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(core_col);
+    painter.drawRects(overview_cores);
+    painter.restore();
+  }
+  for (const auto& pc : prepared_cores) {
+    if (pc.sig_type == SignalType::kPhysical) {
+      const QColor p_col = canvas_render_internal::DomainColor(
+          pc.domain, physical_domains_color_enabled_, theme_config_);
+      QPen phys_core_pen(
+          p_col, canvas::render::ComputePhysicalWireScreenWidthPx(zoom_),
+          Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+      phys_core_pen.setCosmetic(true);
+      painter.save();
+      painter.setRenderHint(QPainter::Antialiasing, true);
+      painter.setPen(phys_core_pen);
+      painter.setBrush(Qt::NoBrush);
+      painter.drawPath(make_path(pc.pts));
+      painter.restore();
+    } else if (pc.pts.size() >= 2) {
+      QPolygonF poly;
+      poly.reserve(static_cast<int>(pc.pts.size()));
+      for (const auto& pt : pc.pts) poly << QPointF(pt.x, pt.y);
+      painter.setPen(core_pen);
+      painter.drawPolyline(poly);
+    }
+  }
+  for (const RbArrow& ah : rb_arrows) {
+    const QPointF tip_w(ah.tip.x, ah.tip.y);
+    canvas_render_internal::DrawWireArrow(
+        painter, tip_w, WorldToScreen(tip_w), ah.ux, ah.uy, ah.eff_len,
+        ah.eff_hw, 0.0, 0.0, zoom_, false, ah.core_color, ah.is_ref);
+  }
+}
+
 void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
   QElapsedTimer paint_timer;
   paint_timer.start();
@@ -762,264 +1020,7 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
     if (drag_kind_ == DragKind::kRubberBand) {
       // Live hit highlight overlay on large (>512) graphs without rebuilding
       // the full backdrop each frame.
-      if (!highlighted_conns_.empty()) {
-        const auto& routes = view.all_routes();
-        const auto& all_conns = view.all_conns();
-        const QColor sel_col =
-            canvas_render_internal::TokenColor(theme_config_.selection);
-        const QColor core_col =
-            canvas_render_internal::TokenColor(theme_config_.block_border);
-        QPen core_pen(core_col, theme_config_.scalar_wire_world_px,
-                      Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin);
-        core_pen.setCosmetic(true);
-
-        const bool draw_rb_arrows = zoom_ >= 0.35;
-        const double rb_arrow_len = std::max(
-            2.0,
-            std::min(
-                theme_config_.input_arrow_length_px,
-                interaction_config_.minimum_destination_stub_world_px - 2.0));
-        const double rb_arrow_hw = theme_config_.input_arrow_width_px * 0.5;
-        struct RbArrow {
-          localroute::Point tip;
-          double ux = 1.0;
-          double uy = 0.0;
-          double eff_len = 8.0;
-          double eff_hw = 4.4;
-          QColor core_color;
-          bool is_ref = false;
-        };
-        std::vector<RbArrow> rb_arrows;
-
-        auto find_last_seg = [](const std::vector<localroute::Point>& pts,
-                                std::size_t* last_j, double* last_len,
-                                double* ux, double* uy) -> bool {
-          for (std::size_t k = pts.size() - 1; k > 0; --k) {
-            const double dx = pts.back().x - pts[k - 1].x;
-            const double dy = pts.back().y - pts[k - 1].y;
-            const double len = std::hypot(dx, dy);
-            if (len > 1e-6) {
-              *last_j = k;
-              *last_len = len;
-              *ux = dx / len;
-              *uy = dy / len;
-              return true;
-            }
-          }
-          return false;
-        };
-        auto trim_tail = [](std::vector<localroute::Point>* pts,
-                            std::size_t last_j, double last_len, double ux,
-                            double uy, double trim_dist) {
-          if (last_len <= trim_dist + 1e-6) {
-            pts->resize(last_j);
-          } else {
-            pts->resize(last_j + 1);
-            pts->back() = {pts->back().x - ux * trim_dist,
-                           pts->back().y - uy * trim_dist};
-          }
-        };
-        auto make_path = [](const std::vector<localroute::Point>& pts) {
-          QPainterPath hp;
-          hp.moveTo(pts.front().x, pts.front().y);
-          for (std::size_t i = 1; i < pts.size(); ++i) {
-            hp.lineTo(pts[i].x, pts[i].y);
-          }
-          return hp;
-        };
-
-        const std::unordered_map<localroute::Id, std::uint64_t>& conn_net_ids =
-            CachedConnectionNetIds();
-        std::vector<localroute::Id> rb_routed_cids;
-        rb_routed_cids.reserve(highlighted_conns_.size());
-        for (localroute::Id cid : highlighted_conns_) {
-          const auto rit = routes.find(cid);
-          if (rit != routes.end() &&
-              rit->second.status != localroute::Status::kPending &&
-              rit->second.points.size() >= 2) {
-            rb_routed_cids.push_back(cid);
-          }
-        }
-        const bool rb_no_other_sel =
-            selected_blocks_.empty() && selected_dangling_ids_.empty() &&
-            selected_annotations_.empty() && selected_area_ids_.empty() &&
-            selected_area_id_ == 0;
-        const localroute::Id rb_ref_cid =
-            (reference_kind_ == ReferenceSelectionKind::kConn)
-                ? reference_conn_id_
-                : 0;
-        canvas::render::HighlightedBranchPlan rb_plan =
-            canvas::render::BuildHighlightedBranchPlan(
-                rb_routed_cids, all_conns, routes, conn_net_ids,
-                rb_no_other_sel,
-                rb_no_other_sel && AreHighlightedConnsSingleNet(),
-                IsMultiSelectionActive(), rb_ref_cid);
-
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        for (localroute::Id cid : highlighted_conns_) {
-          const auto rit = routes.find(cid);
-          if (rit == routes.end() ||
-              rit->second.status != localroute::Status::kPending ||
-              rit->second.points.size() < 2) {
-            continue;
-          }
-          painter.setPen(canvas::render::MakeSelectedWireHaloPen(
-              sel_col, zoom_, IsReferenceConnEnhanced(cid)));
-          painter.setBrush(Qt::NoBrush);
-          painter.drawPath(make_path(rit->second.points));
-        }
-
-        // Detailed paths keep their original arrow, domain and reference
-        // styles.
-        QVector<QRect> overview_cores;
-        if (!draw_rb_arrows) {
-          DrawOverviewHalos(painter, canvas_model_, zoom_, sel_col, core_pen,
-                            &rb_plan.entries, &overview_cores);
-        }
-        for (const canvas::render::HighlightedBranchEntry& entry :
-             rb_plan.entries) {
-          const auto& pts = entry.points;
-          if (pts.size() < 2) continue;
-          const bool is_ref = entry.is_ref_emphasized;
-          const CanvasSignalState sig =
-              canvas_render_internal::ResolveRenderSignal(
-                  canvas_model_, entry.conn_id,
-                  compilation_visual_preview_enabled_);
-          const bool has_arrow = draw_rb_arrows && entry.emit_arrow &&
-                                 sig.type != SignalType::kPhysical;
-          std::vector<localroute::Point> halo_pts = pts;
-          if (has_arrow) {
-            std::size_t last_j = pts.size();
-            double last_len = 0.0, ux = 1.0, uy = 0.0;
-            if (find_last_seg(pts, &last_j, &last_len, &ux, &uy)) {
-              const canvas::render::AdaptiveArrowGeometry ag =
-                  canvas::render::ComputeAdaptiveArrowGeometry(
-                      rb_arrow_len, rb_arrow_hw, 0.0, zoom_, last_len, true);
-              const QColor src_fg = canvas_render_internal::SourceBlockFgColor(
-                  canvas_model_, all_conns, entry.conn_id);
-              rb_arrows.push_back(
-                  {pts.back(), ux, uy, ag.eff_len, ag.eff_half_w,
-                   src_fg.isValid() ? src_fg : core_col, is_ref});
-              trim_tail(&halo_pts, last_j, last_len, ux, uy, ag.wire_trim);
-            }
-          }
-          if (halo_pts.size() >= 2) {
-            QPen p_halo =
-                canvas::render::MakeSelectedWireHaloPen(sel_col, zoom_, is_ref);
-            if (sig.type == SignalType::kPhysical) {
-              p_halo.setWidthF(
-                  canvas::render::ComputeSelectedPhysicalWireHaloWidthPx(
-                      zoom_, is_ref));
-            }
-            if (has_arrow) p_halo.setCapStyle(Qt::FlatCap);
-            painter.setPen(p_halo);
-            painter.setBrush(Qt::NoBrush);
-            painter.drawPath(make_path(halo_pts));
-          }
-        }
-        auto draw_rb_arrow = [&](const RbArrow& ah, bool is_halo) {
-          auto apply_arrow_style = [&]() {
-            painter.setRenderHint(QPainter::Antialiasing, true);
-            if (is_halo) {
-              painter.setPen(canvas::render::MakeSelectedArrowHaloPen(
-                  sel_col, zoom_, ah.is_ref));
-              painter.setBrush(Qt::NoBrush);
-            } else {
-              painter.setPen(Qt::NoPen);
-              painter.setBrush(ah.core_color);
-            }
-          };
-          if (std::abs(ah.uy) <= 1e-6 || std::abs(ah.ux) <= 1e-6) {
-            const QPointF st = WorldToScreen(QPointF(ah.tip.x, ah.tip.y));
-            const double len_s = ah.eff_len * zoom_;
-            const double hw_s = ah.eff_hw * zoom_;
-            QPolygonF tri_s;
-            if (std::abs(ah.uy) <= 1e-6) {
-              const double cy = static_cast<double>(std::lround(st.y())) + 0.5;
-              const double bx = st.x() - ah.ux * len_s;
-              tri_s << QPointF(st.x(), cy) << QPointF(bx, cy + hw_s)
-                    << QPointF(bx, cy - hw_s);
-            } else {
-              const double cx = static_cast<double>(std::lround(st.x())) + 0.5;
-              const double by = st.y() - ah.uy * len_s;
-              tri_s << QPointF(cx, st.y()) << QPointF(cx + hw_s, by)
-                    << QPointF(cx - hw_s, by);
-            }
-            painter.save();
-            painter.resetTransform();
-            apply_arrow_style();
-            painter.drawPolygon(tri_s);
-            painter.restore();
-            return;
-          }
-          const double nx = -ah.uy;
-          const double ny = ah.ux;
-          const QPolygonF tri({
-              QPointF(ah.tip.x, ah.tip.y),
-              QPointF(ah.tip.x - ah.ux * ah.eff_len + nx * ah.eff_hw,
-                      ah.tip.y - ah.uy * ah.eff_len + ny * ah.eff_hw),
-              QPointF(ah.tip.x - ah.ux * ah.eff_len - nx * ah.eff_hw,
-                      ah.tip.y - ah.uy * ah.eff_len - ny * ah.eff_hw),
-          });
-          apply_arrow_style();
-          painter.drawPolygon(tri);
-        };
-        for (const RbArrow& ah : rb_arrows) draw_rb_arrow(ah, true);
-        painter.setRenderHint(QPainter::Antialiasing, false);
-        // As in the full renderer, paint all halos before any black core.
-        if (!overview_cores.isEmpty()) {
-          painter.save();
-          painter.resetTransform();
-          painter.setPen(Qt::NoPen);
-          painter.setBrush(core_col);
-          painter.drawRects(overview_cores);
-          painter.restore();
-        }
-        for (const canvas::render::HighlightedBranchEntry& entry :
-             rb_plan.entries) {
-          if (entry.points.size() < 2) continue;
-          const CanvasSignalState sig =
-              canvas_render_internal::ResolveRenderSignal(
-                  canvas_model_, entry.conn_id,
-                  compilation_visual_preview_enabled_);
-          if (sig.type == SignalType::kPhysical) {
-            const QColor p_col = canvas_render_internal::DomainColor(
-                sig.domain, physical_domains_color_enabled_, theme_config_);
-            QPen phys_core_pen(
-                p_col, canvas::render::ComputePhysicalWireScreenWidthPx(zoom_),
-                Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-            phys_core_pen.setCosmetic(true);
-            painter.save();
-            painter.setRenderHint(QPainter::Antialiasing, true);
-            painter.setPen(phys_core_pen);
-            painter.setBrush(Qt::NoBrush);
-            painter.drawPath(make_path(entry.points));
-            painter.restore();
-            continue;
-          }
-          std::vector<localroute::Point> core_pts = entry.points;
-          if (draw_rb_arrows && entry.emit_arrow && core_pts.size() >= 2) {
-            std::size_t last_j = core_pts.size();
-            double last_len = 0.0, ux = 1.0, uy = 0.0;
-            if (find_last_seg(core_pts, &last_j, &last_len, &ux, &uy)) {
-              const canvas::render::AdaptiveArrowGeometry ag =
-                  canvas::render::ComputeAdaptiveArrowGeometry(
-                      rb_arrow_len, rb_arrow_hw, 0.0, zoom_, last_len, true);
-              const double core_trim =
-                  std::min(std::max(0.0, last_len - 0.5), 0.5 * ag.eff_len);
-              trim_tail(&core_pts, last_j, last_len, ux, uy, core_trim);
-            }
-          }
-          if (core_pts.size() >= 2) {
-            QPolygonF poly;
-            poly.reserve(static_cast<int>(core_pts.size()));
-            for (const auto& pt : core_pts) poly << QPointF(pt.x, pt.y);
-            painter.setPen(core_pen);
-            painter.drawPolyline(poly);
-          }
-        }
-        for (const RbArrow& ah : rb_arrows) draw_rb_arrow(ah, false);
-      }
+      DrawRubberBandHighlightOverlay(painter, view);
       DrawDanglingSignals(&painter);
       // At overview zoom blocks use a solid tint, not screen-space outlines.
       // This belongs to the live layer so expansion and shrink match release.
@@ -1039,22 +1040,8 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
         painter.drawRects(blocks);
         painter.restore();
       }
-      if (!selected_annotations_.empty()) {
-        QPen ann_pen(
-            canvas_render_internal::TokenColor(theme_config_.selection), 2.0);
-        ann_pen.setCosmetic(true);
-        painter.setPen(ann_pen);
-        painter.setBrush(Qt::NoBrush);
-        for (const CanvasAnnotation& a : canvas_model_.annotations()) {
-          if (selected_annotations_.count(a.id) == 0) continue;
-          const QRectF ar(a.rect.l, a.rect.t, a.rect.r - a.rect.l,
-                          a.rect.b - a.rect.t);
-          if (a.kind == CanvasAnnotationKind::kMarkup) {
-            painter.drawRoundedRect(ar, 3.0, 3.0);
-          } else {
-            painter.drawRect(ar);
-          }
-        }
+      for (const CanvasAnnotation& a : canvas_model_.annotations()) {
+        DrawAnnotationSelectionOutline(&painter, a);
       }
     }
     DrawLayer4Previews(&painter);

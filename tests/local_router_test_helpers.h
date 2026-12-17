@@ -18,6 +18,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -39,6 +40,55 @@ inline Block MakeBlock(Id id, Rect r) {
           r,
           {{test_constants::kDefaultRightPinId, 1.0, 0.5, kRight},
            {test_constants::kDefaultLeftPinId, 0.0, 0.5, kLeft}}};
+}
+
+inline void DrainAsyncRouter(
+    AsyncLocalRouter& router, std::size_t max_per_poll = 64,
+    std::chrono::milliseconds timeout = std::chrono::seconds(5)) {
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  while (router.NeedsPoll() && std::chrono::steady_clock::now() < deadline) {
+    if (!router.Poll(max_per_poll)) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }
+  CHECK(!router.NeedsPoll());
+}
+
+inline void WaitForPendingZero(
+    AsyncLocalRouter& router, std::size_t max_per_poll = 64,
+    std::chrono::milliseconds timeout = std::chrono::seconds(5)) {
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  while (router.PendingCount() > 0) {
+    CHECK(std::chrono::steady_clock::now() < deadline);
+    if (!router.Poll(max_per_poll)) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }
+  router.Poll(max_per_poll);
+}
+
+inline void AddGridChainTopology(LocalOrthogonalRouter& router, Id cols,
+                                 Id rows, Id* next_cid_out = nullptr) {
+  const Id total = cols * rows;
+  for (Id b = 1; b <= total; ++b) {
+    const double col = static_cast<double>((b - 1) % cols);
+    const double row = static_cast<double>((b - 1) / cols);
+    const double x = col * 140.0;
+    const double y = row * 90.0;
+    router.AddBlock({b,
+                     {x, y, x + 50.0, y + 40.0},
+                     {{1, 1.0, 0.3, kRight},
+                      {2, 1.0, 0.7, kRight},
+                      {3, 0.0, 0.3, kLeft},
+                      {4, 0.0, 0.7, kLeft}}});
+  }
+  Id next_cid = 1;
+  for (Id b = 1; b < total; ++b) {
+    if (b % cols == 0) continue;
+    router.AddConnector({next_cid++, b, 1, b + 1, 3});
+    router.AddConnector({next_cid++, b, 2, b + 1, 4});
+  }
+  if (next_cid_out) *next_cid_out = next_cid;
 }
 
 inline void AddPair(LocalOrthogonalRouter* r) {

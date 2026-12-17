@@ -2,19 +2,17 @@
 // Note: overlay bars/palettes/hints live in canvas_overlay_widgets.cc.
 // See docs/guide/14_canvas_widgets_and_app.md
 
-#include "canvas_overlays.h"
-
 #include <QAction>
 #include <QApplication>
 #include <QDateTime>
 #include <QDrag>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
-#include <QHeaderView>
 #include <QSignalBlocker>
 #include <QTableWidget>
 #include <QTimer>
@@ -23,9 +21,11 @@
 #include <array>
 
 #include "canvas/core/config_service.h"
+#include "canvas/core/theme_config.h"
 #include "canvas/render/block_symbol_painter.h"
-#include "theme_tokens.h"
+#include "canvas_overlays.h"
 
+using namespace canvas::core;
 
 // ======================== QuickInsertPopup ========================
 

@@ -51,9 +51,6 @@ add_library(canvas_widgets STATIC
     canvas_keyboard.cc
     canvas_dnd_and_menu.cc
     canvas_inline_editor.cc
-    canvas_model.h
-    interaction_config.h
-    theme_tokens.h
     ui_icons.h
     ui_icons.cc
     resources/workbench_icons.qrc

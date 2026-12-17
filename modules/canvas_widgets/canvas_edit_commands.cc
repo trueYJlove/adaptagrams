@@ -24,11 +24,13 @@
 #include <unordered_set>
 #include <utility>
 
+#include "canvas/core/interaction_config.h"
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
-#include "interaction_config.h"
 #include "localroute/electrical_layout.h"
 #include "localroute/layered_layout.h"
+
+using namespace canvas::core;
 
 using namespace canvas_geometry;
 
@@ -96,13 +98,6 @@ void CanvasWidget::DetachPages(EditPayload& cmd) {
     const auto& nested = children[id];
     pending.insert(pending.end(), nested.begin(), nested.end());
   }
-  auto& pages = canvas_model_.hierarchy();
-  pages.erase(
-      std::remove_if(pages.begin(), pages.end(),
-                     [&](const HierarchyPage& page) {
-                       return removed->pages.count(page.parent_subsystem_id);
-                     }),
-      pages.end());
   cmd.detached_pages = std::move(removed);
   PruneNavigationHistory();
 }
@@ -115,13 +110,6 @@ void CanvasWidget::RestorePages(EditPayload& cmd) {
     const auto page = cmd.detached_pages->pages.find(visual.first);
     if (page != cmd.detached_pages->pages.end())
       page->second->UpdatePreview(&visual.second);
-  }
-  for (const auto& item : cmd.detached_pages->pages) {
-    if (item.second->parent_subsystem_id != current_page_id_) continue;
-    HierarchyPage child;
-    child.parent_subsystem_id = item.first;
-    child.name = item.second->name;
-    canvas_model_.hierarchy().push_back(std::move(child));
   }
   saved_pages_.merge(cmd.detached_pages->pages);
   page_undo_stacks_.merge(cmd.detached_pages->stacks);
@@ -741,6 +729,50 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
       canvas_model_.annotations() =
           is_redo ? cmd.after_annotations : cmd.before_annotations;
       break;
+    case EditPayload::Kind::kAnnotationDelta:
+      std::visit(
+          [&](const auto& d) {
+            using T = std::decay_t<decltype(d)>;
+            if constexpr (std::is_same_v<T, EditPayload::AnnotationLinkDelta>) {
+              for (auto& note : canvas_model_.annotations()) {
+                if (note.id != d.source) continue;
+                auto& links = note.connectors;
+                if (is_redo) {
+                  links.push_back(d.link);
+                } else {
+                  const auto it = std::find_if(
+                      links.begin(), links.end(),
+                      [&](const auto& link) { return link.id == d.link.id; });
+                  if (it == links.end()) return;
+                  links.erase(it);
+                }
+                RefreshAfterAnnotationCommand(false, false);
+                return;
+              }
+            } else if constexpr (std::is_same_v<
+                                     T, EditPayload::AnnotationMoveDelta>) {
+              for (auto& note : canvas_model_.annotations()) {
+                if (note.id != d.source) continue;
+                note.rect = is_redo ? d.after : d.before;
+                RefreshAfterAnnotationCommand(true, false);
+                return;
+              }
+            } else if constexpr (std::is_same_v<
+                                     T, EditPayload::AnnotationTextDelta>) {
+              for (auto& note : canvas_model_.annotations()) {
+                if (note.id != d.id) continue;
+                if (is_redo) {
+                  d.after.ApplyChanges(note, d.before);
+                } else {
+                  d.before.ApplyChanges(note, d.after);
+                }
+                RefreshAfterAnnotationCommand(false, true);
+                return;
+              }
+            }
+          },
+          cmd.annotation_delta);
+      return;
     case EditPayload::Kind::kCreateSubsystem:
       if (is_redo) {
         RestorePages(cmd);

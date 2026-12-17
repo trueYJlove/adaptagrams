@@ -28,21 +28,23 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
+#include "canvas/core/canvas_model.h"
 #include "canvas/core/config_service.h"
+#include "canvas/core/interaction_config.h"
 #include "canvas/core/model_serializer.h"
 #include "canvas/core/shortcut_registry.h"
 #include "canvas/core/spatial_scene_index.h"
 #include "canvas/core/symbol_evaluator.h"
+#include "canvas/core/theme_config.h"
 #include "canvas/render/render_pass.h"
 #include "canvas/render/viewport_camera.h"
 #include "canvas_commands.h"
 #include "canvas_geometry.h"
-#include "canvas_model.h"
 #include "canvas_overlays.h"
 #include "canvas_widget_types.h"
-#include "interaction_config.h"
 #include "library_widget.h"
 #include "localroute/async_local_router.h"
 #include "localroute/local_orthogonal_router.h"
@@ -55,6 +57,9 @@ class QLineEdit;
 class QMouseEvent;
 class QPlainTextEdit;
 struct Layer2RenderState;
+namespace canvas::render {
+struct HighlightedBranchPlan;
+}  // namespace canvas::render
 
 struct CanvasTestPeer;
 
@@ -64,9 +69,6 @@ class CanvasWidget : public QWidget {
 
  public:
   friend class CanvasEditCommand;
-  friend class AnnotationLinkCommand;
-  friend class AnnotationMoveCommand;
-  friend class AnnotationTextCommand;
 
   enum class RouteMode { kAsync, kSync };
   enum class ReferenceSelectionKind { kNone, kBlock, kConn };
@@ -147,17 +149,21 @@ class CanvasWidget : public QWidget {
   bool scroll_wheel_controls_zoom() const {
     return interaction_config_.scroll_wheel_controls_zoom;
   }
-  void SetMarqueeSelectionPolicy(MarqueeSelectionPolicy policy);
-  MarqueeSelectionPolicy marquee_selection_policy() const {
+  void SetMarqueeSelectionPolicy(canvas::core::MarqueeSelectionPolicy policy);
+  canvas::core::MarqueeSelectionPolicy marquee_selection_policy() const {
     return interaction_config_.block_selection;
   }
-  void SetCrossStyle(CrossStyle style);
-  CrossStyle cross_style() const { return interaction_config_.cross_style; }
+  void SetCrossStyle(canvas::core::CrossStyle style);
+  canvas::core::CrossStyle cross_style() const {
+    return interaction_config_.cross_style;
+  }
   void BindConfigService(canvas::core::ConfigService* service);
-  void ApplyThemeConfig(const ThemeConfig& cfg);
-  void ApplyInteractionConfig(const InteractionConfig& cfg);
-  const ThemeConfig& theme_config() const { return theme_config_; }
-  const InteractionConfig& interaction_config() const {
+  void ApplyThemeConfig(const canvas::core::ThemeConfig& cfg);
+  void ApplyInteractionConfig(const canvas::core::InteractionConfig& cfg);
+  const canvas::core::ThemeConfig& theme_config() const {
+    return theme_config_;
+  }
+  const canvas::core::InteractionConfig& interaction_config() const {
     return interaction_config_;
   }
   void SetModernThemeEnabled(bool enabled);
@@ -216,9 +222,11 @@ class CanvasWidget : public QWidget {
   bool CopySubsystemTo(localroute::Id id, CanvasWidget* target,
                        QString* name) const;
   std::unique_ptr<localroute::LocalOrthogonalRouter> CloneSubsystemPage(
-      localroute::Id block_id, CanvasModel* out_model, QString* out_name) const;
+      localroute::Id block_id, canvas::core::CanvasModel* out_model,
+      QString* out_name) const;
   bool InstallExternalPage(localroute::LocalOrthogonalRouter router,
-                           CanvasModel model, const QString& page_name);
+                           canvas::core::CanvasModel model,
+                           const QString& page_name);
 
   // State accessors
   bool is_async_timer_active() const { return async_timer_.isActive(); }
@@ -258,8 +266,10 @@ class CanvasWidget : public QWidget {
   localroute::Id reference_conn_id() const { return reference_conn_id_; }
   static QFont BlockNameFontForZoom(double zoom,
                                     const QString& family = QString());
-  const CanvasModel& canvas_model() const { return canvas_model_; }
-  CanvasModel& mutable_canvas_model() { return canvas_model_; }
+  const canvas::core::CanvasModel& canvas_model() const {
+    return canvas_model_;
+  }
+  canvas::core::CanvasModel& mutable_canvas_model() { return canvas_model_; }
 
   // Block & wire mutations
   localroute::Id AddBlockFromTemplate(const BlockTemplate& tmpl,
@@ -271,9 +281,10 @@ class CanvasWidget : public QWidget {
   void SetBlockPorts(localroute::Id block_id, int left, int right, int top,
                      int bottom);
   void ResetBlockPorts(localroute::Id block_id);
-  localroute::Id AddWire(localroute::Id src_block, localroute::Id src_pin,
-                         localroute::Id dst_block, localroute::Id dst_pin,
-                         const CanvasSignalState* initial_signal = nullptr);
+  localroute::Id AddWire(
+      localroute::Id src_block, localroute::Id src_pin,
+      localroute::Id dst_block, localroute::Id dst_pin,
+      const canvas::core::CanvasSignalState* initial_signal = nullptr);
   void DeleteSelection();
   void ClearBlockWires(localroute::Id block_id);
   void CopySelection();
@@ -304,10 +315,13 @@ class CanvasWidget : public QWidget {
   void RefreshViewmarksValidity();
   void AddCurrentViewmark(bool is_model, const QString& name);
   bool JumpToViewmarkById(const QString& id, bool is_model);
-  const std::vector<Viewmark>& model_viewmarks() const { return viewmarks_; }
+  const std::vector<canvas::core::Viewmark>& model_viewmarks() const {
+    return viewmarks_;
+  }
   ViewmarksGalleryWidget* OpenViewmarksGallery();
   void RequestPortValueRefresh();
-  void SetSignalPortValue(localroute::Id conn_id, PortValueState state,
+  void SetSignalPortValue(localroute::Id conn_id,
+                          canvas::core::PortValueState state,
                           const std::string& value_text);
   int port_value_refresh_count() const { return port_value_refresh_count_; }
   void SetSampleTimePreset(const std::string& preset_name);
@@ -354,10 +368,10 @@ class CanvasWidget : public QWidget {
   }
   bool GetSingleSelectedBlockId(localroute::Id* out_id) const;
   bool GetSingleSelectedConnId(localroute::Id* out_id) const;
-  void UpdateBlockVisualFromInspector(localroute::Id block_id,
-                                      const CanvasBlockState& updated);
-  void UpdateSignalVisualFromInspector(localroute::Id conn_id,
-                                       const CanvasSignalState& updated);
+  void UpdateBlockVisualFromInspector(
+      localroute::Id block_id, const canvas::core::CanvasBlockState& updated);
+  void UpdateSignalVisualFromInspector(
+      localroute::Id conn_id, const canvas::core::CanvasSignalState& updated);
   std::shared_ptr<canvas::core::ISymbolEvaluator> symbol_evaluator() const {
     return symbol_evaluator_;
   }
@@ -473,7 +487,7 @@ class CanvasWidget : public QWidget {
   struct BlockPlacement {
     std::string default_name;
     const canvas::core::BlockDescriptor* descriptor;
-    BlockKind kind;
+    canvas::core::BlockKind kind;
     localroute::Rect rect;
   };
   BlockPlacement PrepareBlockPlacement(const BlockTemplate& tmpl,
@@ -498,9 +512,9 @@ class CanvasWidget : public QWidget {
   void ReparentPages(const std::vector<localroute::Id>& ids,
                      localroute::Id parent);
   void PruneNavigationHistory();
-  std::vector<Viewmark> PersonalViewmarks() const;
-  void StorePersonalViewmarks(const std::vector<Viewmark>& marks);
-  void UpdateViewmark(Viewmark* mark);
+  std::vector<canvas::core::Viewmark> PersonalViewmarks() const;
+  void StorePersonalViewmarks(const std::vector<canvas::core::Viewmark>& marks);
+  void UpdateViewmark(canvas::core::Viewmark* mark);
   enum class ViewmarkAction { kRename, kRefresh, kDelete };
   void EditViewmark(const QString& id, bool is_model, ViewmarkAction action,
                     const QString& new_name = QString());
@@ -652,17 +666,19 @@ class CanvasWidget : public QWidget {
   //  canvas_wiring_commit.cc, canvas_action_bar.cc)
   void SyncRouterEquipotentialNets();
   bool IsPinConnected(localroute::Id block_id, localroute::Id pin_id) const;
-  PhysicalDomain EffectivePinDomain(localroute::Id block_id,
-                                    localroute::Id pin_id) const;
+  canvas::core::PhysicalDomain EffectivePinDomain(localroute::Id block_id,
+                                                  localroute::Id pin_id) const;
   bool ArePinsCompatible(const PinHit& a, const PinHit& b,
                          const localroute::Conn* replacing = nullptr) const;
   std::vector<PinHit> CollectCompatiblePortTargets(const PinHit& source) const;
   std::vector<localroute::Point> CollectCompatibleDanglingTargets(
       const PinHit& source) const;
-  localroute::Point DanglingAnchorWorldPos(const CanvasDanglingSignal& d) const;
+  localroute::Point DanglingAnchorWorldPos(
+      const canvas::core::CanvasDanglingSignal& d) const;
   localroute::Point DanglingFreeEndWorldPos(
-      const CanvasDanglingSignal& d) const;
-  PinHit DanglingAttachedPinHit(const CanvasDanglingSignal& d) const;
+      const canvas::core::CanvasDanglingSignal& d) const;
+  PinHit DanglingAttachedPinHit(
+      const canvas::core::CanvasDanglingSignal& d) const;
   bool ConnectDanglingToPin(localroute::Id dangling_id,
                             const PinHit& target_pin);
   bool ConnectDanglingToBusbar(localroute::Id dangling_id,
@@ -708,9 +724,9 @@ class CanvasWidget : public QWidget {
   void CancelVertexDrag();
   void RestoreSegmentPreview();
   void FinishSegmentDrag(bool allow_click);
-  CanvasDanglingSignal MakeDanglingSignal(const localroute::Conn& conn,
-                                          bool attached_is_source,
-                                          bool healing_prompt);
+  canvas::core::CanvasDanglingSignal MakeDanglingSignal(
+      const localroute::Conn& conn, bool attached_is_source,
+      bool healing_prompt);
   void CreateDanglingFromDrag(const PinHit& src, const QPointF& end_world,
                               bool is_branch_anchor = false);
   void DisconnectBoundaryWiresForShift();
@@ -766,14 +782,35 @@ class CanvasWidget : public QWidget {
   void ConvertWireToGotoFrom(localroute::Id conn_id);
   void AddSubsystemEdgePort(localroute::Id block_id,
                             canvas_geometry::PinSide side, double fraction);
-  struct SubsystemPortMoveSession {
-    localroute::Id block = 0;
-    localroute::Id pin = 0;
-    QPointF press_screen;
-    std::vector<localroute::Pin> before_pins;
-    std::vector<std::pair<localroute::Id, localroute::Route>> before_routes;
-    bool previewed = false;
-  };
+  using AnnotationLinkSession = canvas_widget_detail::AnnotationLinkSession;
+  using VertexDragSession = canvas_widget_detail::VertexDragSession;
+  using ReattachEndpointSession = canvas_widget_detail::ReattachEndpointSession;
+  using SegmentDragSession = canvas_widget_detail::SegmentDragSession;
+  using SubsystemPortMoveSession =
+      canvas_widget_detail::SubsystemPortMoveSession;
+  using ResizeBlockSession = canvas_widget_detail::ResizeBlockSession;
+  using HudDragSession = canvas_widget_detail::HudDragSession;
+  using ActiveGesture =
+      std::variant<std::monostate, AnnotationLinkSession, VertexDragSession,
+                   SegmentDragSession, ReattachEndpointSession,
+                   SubsystemPortMoveSession, ResizeBlockSession, HudDragSession,
+                   EditPayload::LabelEdit>;
+  template <typename T>
+  T* Gesture() {
+    return std::get_if<T>(&active_gesture_);
+  }
+  template <typename T>
+  const T* Gesture() const {
+    return std::get_if<T>(&active_gesture_);
+  }
+  template <typename T>
+  std::optional<T> TakeGesture() {
+    auto* active = std::get_if<T>(&active_gesture_);
+    if (!active) return std::nullopt;
+    std::optional<T> out(std::move(*active));
+    active_gesture_.emplace<std::monostate>();
+    return out;
+  }
   void RestoreSubsystemPortMove(const SubsystemPortMoveSession& session);
   void PreviewSubsystemPortPins(localroute::Id block_id, localroute::Rect rect,
                                 const std::vector<localroute::Pin>& pins);
@@ -819,7 +856,15 @@ class CanvasWidget : public QWidget {
                                          Layer2RenderState* st);
   void DrawBucketGapFades(QPainter* painter, int bucket, const QPen& line_pen,
                           std::size_t total_gap_fades);
+  canvas::render::HighlightedBranchPlan BuildSelectionBranchPlan(
+      const std::vector<localroute::Id>& routed_cids,
+      const localroute::LocalOrthogonalRouter& view) const;
+  void DrawAnnotationSelectionOutline(
+      QPainter* painter,
+      const canvas::core::CanvasAnnotation& annotation) const;
   void DrawLayer2Signals(QPainter* painter, const localroute::Rect& vp);
+  void DrawRubberBandHighlightOverlay(
+      QPainter& painter, const localroute::LocalOrthogonalRouter& view);
   void DrawDanglingSignals(QPainter* painter);
   bool IsMarqueeBackdropPass() const {
     return static_backdrop_pass_ && drag_kind_ == DragKind::kRubberBand;
@@ -838,12 +883,12 @@ class CanvasWidget : public QWidget {
   // Router & visual mode state
   RouteMode mode_ = RouteMode::kSync;
   bool canvas_locked_ = false;
-  ThemeConfig theme_config_;
-  InteractionConfig interaction_config_;
+  canvas::core::ThemeConfig theme_config_;
+  canvas::core::InteractionConfig interaction_config_;
   QPointer<canvas::core::ConfigService> config_service_;
   QPointer<QWindow> observed_window_;
   double last_dpr_ = 1.0;
-  CanvasModel canvas_model_;
+  canvas::core::CanvasModel canvas_model_;
   std::unordered_map<localroute::Id, ContentPreviewEntry>
       content_preview_cache_;
   std::uint64_t content_preview_version_ = 1;
@@ -859,9 +904,6 @@ class CanvasWidget : public QWidget {
   bool hud_close_hovered_ = false;
   bool hud_has_custom_pos_ = false;
   QPointF hud_pos_{12.0, 12.0};
-  QPointF hud_drag_grab_offset_;
-  QPointF hud_drag_start_pos_;
-  bool hud_drag_had_custom_pos_ = false;
   bool channel_nudging_ = true;
   bool highlight_fallback_ = false;
   unsigned current_block_count_ = 0;
@@ -1003,7 +1045,7 @@ class CanvasWidget : public QWidget {
   bool area_drag_move_contents_ = true;
   bool area_drag_duplicate_ = false;
   bool area_dup_spawned_ = false;
-  std::vector<Viewmark> viewmarks_;
+  std::vector<canvas::core::Viewmark> viewmarks_;
   std::unordered_set<localroute::Id> highlighted_conns_;
   std::unordered_set<localroute::Id> last_trimmed_hi_conns_;
   std::unordered_set<localroute::Id> selected_dangling_ids_;
@@ -1025,25 +1067,17 @@ class CanvasWidget : public QWidget {
       drag_initial_routes_;
   std::vector<std::pair<localroute::Id, localroute::Rect>>
       drag_initial_annotations_;
-  std::vector<CanvasAnnotation> drag_before_annotations_snapshot_;
+  std::vector<canvas::core::CanvasAnnotation> drag_before_annotations_snapshot_;
   SplitTargetPreview split_preview_;
   PreconnectPreview preconnect_preview_;
-
-  // Resize state
-  localroute::Id resize_block_id_ = 0;
-  int resize_corner_ = 0;
-  localroute::Rect resize_initial_rect_{};
-  std::vector<localroute::Pin> resize_initial_pins_;
-  std::vector<std::pair<localroute::Id, localroute::Route>>
-      resize_before_routes_;
 
   // Shift-detach / duplicate state
   bool drag_duplicate_ = false;
   bool shift_disconnect_performed_ = false;
   std::vector<localroute::Conn> shift_disconnected_conns_;
-  std::vector<std::pair<localroute::Id, CanvasSignalState>>
+  std::vector<std::pair<localroute::Id, canvas::core::CanvasSignalState>>
       shift_signal_visuals_;
-  std::vector<CanvasDanglingSignal> shift_dangling_signals_;
+  std::vector<canvas::core::CanvasDanglingSignal> shift_dangling_signals_;
 
   // Inline editors & overlay widgets
   EditPayload::TextTarget inline_edit_target_ = EditPayload::TextTarget::kNone;
@@ -1066,12 +1100,6 @@ class CanvasWidget : public QWidget {
   localroute::Id inline_port_label_block_id_ = 0;
   int inline_port_label_pin_index_ = -1;
   std::shared_ptr<canvas::core::ISymbolEvaluator> symbol_evaluator_;
-  // Active only for kLinkAnnotation: never borrows move/resize snapshots.
-  struct AnnotationLinkSession {
-    localroute::Id source = 0;
-    QPointF start;
-    QPointF pointer;
-  } annotation_link_;
   QString last_clicked_annotation_link_;
   QPointer<ViewmarksGalleryWidget> viewmarks_gallery_;
   QPointer<TimingLegendDialog> timing_legend_dialog_;
@@ -1094,8 +1122,8 @@ class CanvasWidget : public QWidget {
 
   // Format painter & Trace state
   bool format_painter_active_ = false;
-  CanvasBlockState format_painter_source_;
-  TraceState trace_state_;
+  canvas::core::CanvasBlockState format_painter_source_;
+  canvas::core::TraceState trace_state_;
   localroute::Id bp_highlight_conn_id_ = 0;
 
   // Right-press & clipboard
@@ -1109,42 +1137,7 @@ class CanvasWidget : public QWidget {
   std::size_t clipboard_paste_count_ = 0;
   bool has_clipboard_payload_ = false;
 
-  // The kMoveVertex gesture owns a single route and its visual flag.
-  struct VertexDragSession {
-    localroute::Id connection = 0;
-    std::size_t vertex = 0;
-    localroute::Route before;
-    bool was_manual_diagonal = false;
-    bool previewed = false;
-  };
-  VertexDragSession vertex_drag_;
-
-  // Active only for kReattachEndpoint. The original wire remains connected
-  // throughout the preview, even when its source is being moved.
-  struct ReattachEndpointSession {
-    localroute::Conn original;
-    bool move_source = false;
-    PinHit anchor;
-    QPointF press_screen;
-  } reattach_;
-
-  // kMoveSegment owns only routes actually returned by MoveRouteSegment.
-  // Index may change when the router splits the first/last segment.
-  struct SegmentDragSession {
-    struct Candidate {
-      localroute::Route before;
-      bool touched = false;
-    };
-    localroute::Id connection = 0;
-    std::size_t press_index = 0;
-    bool vertical = false;
-    QPointF press_world;
-    std::optional<QPointF> last_pointer;
-    std::optional<std::size_t> preview_index;
-    std::unordered_map<localroute::Id, Candidate> candidates;
-  } segment_drag_;
-
-  EditPayload::LabelEdit label_drag_;
+  ActiveGesture active_gesture_;
   Qt::MouseButtons tracked_mouse_buttons_ = Qt::NoButton;
   std::vector<SmartGuideLine> active_guides_;
   bool ctrl_dup_armed_ = false;
@@ -1168,7 +1161,6 @@ class CanvasWidget : public QWidget {
   BranchTargetHit hover_branch_target_;
   BusbarAttachTarget hover_busbar_target_;
   localroute::Id dynamic_plus_block_id_ = 0;
-  SubsystemPortMoveSession subsystem_port_move_;
   bool has_drop_ghost_ = false;
   BlockTemplate drop_ghost_tmpl_;
   QPointF drop_ghost_world_;

@@ -11,6 +11,8 @@
 
 #include "ui_test_common.h"
 
+using namespace canvas::core;
+
 namespace ui_tests {
 namespace {
 
@@ -138,9 +140,7 @@ void CheckGesture(CanvasWidget& c, CanvasWidget::RouteMode mode) {
   require(unchanged() && !c.can_undo() && !c.is_project_dirty(),
           "cancelled single-note move changed history");
 
-  CanvasTestPeer::StepSmokeMousePress(&c, start, Qt::LeftButton);
-  CanvasTestPeer::StepSmokeMouseMove(&c, end);
-  CanvasTestPeer::StepSmokeMouseRelease(&c, end, Qt::LeftButton);
+  MouseDrag(&c, start, end);
   const auto after = source().rect;
   c.mutable_canvas_model().annotations().at(0).text = "Edited after movement";
   require(!unchanged() && c.Undo() && unchanged() &&
@@ -160,16 +160,10 @@ void CheckGesture(CanvasWidget& c, CanvasWidget::RouteMode mode) {
 
   // A second selected note still moves as a single undoable group.
   require(c.LoadProjectFile(path), "reopen original for group test");
-  CanvasTestPeer::StepSmokeMousePress(&c, start, Qt::LeftButton);
-  CanvasTestPeer::StepSmokeMouseRelease(&c, start, Qt::LeftButton);
+  MouseClick(&c, start);
   const QPointF second(45, 120);
-  CanvasTestPeer::StepSmokeMousePress(&c, second, Qt::LeftButton,
-                                      Qt::ShiftModifier);
-  CanvasTestPeer::StepSmokeMouseRelease(&c, second, Qt::LeftButton,
-                                        Qt::ShiftModifier);
-  CanvasTestPeer::StepSmokeMousePress(&c, start, Qt::LeftButton);
-  CanvasTestPeer::StepSmokeMouseMove(&c, end);
-  CanvasTestPeer::StepSmokeMouseRelease(&c, end, Qt::LeftButton);
+  MouseClick(&c, second, Qt::LeftButton, Qt::ShiftModifier);
+  MouseDrag(&c, start, end);
   const auto& group = c.canvas_model().annotations();
   require(!unchanged() && group.at(2).rect.l != other.rect.l &&
               group.at(1).rect.l == area.rect.l && c.undo_count() == 1 &&

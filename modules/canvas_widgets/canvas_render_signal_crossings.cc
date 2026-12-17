@@ -16,6 +16,8 @@
 #include "canvas_render_helpers.h"
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
     const localroute::Rect& vp, Layer2RenderState* st) {
   const auto& view = ActiveView();

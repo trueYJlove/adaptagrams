@@ -10,6 +10,8 @@
 #include "canvas/core/model_serializer.h"
 #include "ui_test_common.h"
 
+using namespace canvas::core;
+
 namespace ui_tests {
 namespace {
 
@@ -98,9 +100,7 @@ std::vector<localroute::Point> DragLeafSegment(CanvasWidget& canvas,
   const QPointF start(original[1].x, (original[1].y + original[2].y) / 2);
   const auto end = start + QPointF(24, 0);
   const auto history = canvas.undo_count();
-  CanvasTestPeer::StepSmokeMousePress(&canvas, start, Qt::LeftButton);
-  CanvasTestPeer::StepSmokeMouseMove(&canvas, end);
-  CanvasTestPeer::StepSmokeMouseRelease(&canvas, end, Qt::LeftButton);
+  MouseDrag(&canvas, start, end);
   WaitForRouting(canvas);
   const auto& route = canvas.router_view().route(wire);
   require(route.status == localroute::Status::kValid && route.user_modified &&
@@ -183,10 +183,7 @@ void TestCrossPageProjectRoundTrip(const BlockTemplate& basic,
   auto* canvas = window.canvas_widget();
   canvas->SetRouteMode(mode);
 
-  BlockTemplate subsystem = basic;
-  subsystem.kind = BlockKind::kSubsystem;
-  subsystem.shape = BlockShape::kSubsystem;
-  subsystem.name = subsystem.block_name = QStringLiteral("Subsystem");
+  const BlockTemplate subsystem = MakeSubsystemTemplate(basic);
   BlockTemplate gain = basic;
   gain.kind = BlockKind::kGain;
   gain.name = gain.block_name = QStringLiteral("Gain");

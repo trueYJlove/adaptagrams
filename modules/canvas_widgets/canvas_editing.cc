@@ -21,9 +21,12 @@
 #include <stdexcept>
 #include <utility>
 
+#include "canvas/core/interaction_config.h"
+#include "canvas/core/theme_config.h"
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
-#include "interaction_config.h"
+
+using namespace canvas::core;
 
 using namespace canvas_geometry;
 
@@ -1079,19 +1082,6 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   next_block_id_ = snap_next_block_id;
   next_conn_id_ = snap_next_conn_id;
   saved_pages_[sub_id] = std::move(snap);
-  {
-    auto& pages = canvas_model_.hierarchy();
-    const bool has_page = std::any_of(
-        pages.begin(), pages.end(), [sub_id](const HierarchyPage& item) {
-          return item.parent_subsystem_id == sub_id;
-        });
-    if (!has_page) {
-      HierarchyPage entry;
-      entry.name = sub_name;
-      entry.parent_subsystem_id = sub_id;
-      pages.push_back(std::move(entry));
-    }
-  }
 
   EditPayload sub_cmd;
   sub_cmd.kind = EditPayload::Kind::kCreateSubsystem;
@@ -1182,7 +1172,12 @@ void CanvasWidget::AddAnnotationConnector(localroute::Id ann_id,
   link.target_area_id = target_area_id;
   link.fallback_point = {(destination.l + destination.r) * 0.5,
                          (destination.t + destination.b) * 0.5};
-  undo_stack_->push(new AnnotationLinkCommand(this, ann_id, link));
+  EditPayload cmd;
+  cmd.kind = EditPayload::Kind::kAnnotationDelta;
+  cmd.annotation_delta = EditPayload::AnnotationLinkDelta{ann_id, link};
+  undo_stack_->push(new CanvasEditCommand(
+      this, std::move(cmd), QStringLiteral("Add Annotation Connector"),
+      /*already_applied=*/false));
   emit StatusChanged();
 }
 

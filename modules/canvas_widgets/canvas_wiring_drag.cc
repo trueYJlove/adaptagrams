@@ -13,6 +13,8 @@
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 using namespace canvas_geometry;
 
 bool CanvasWidget::IsPinConnected(localroute::Id block_id,
@@ -767,7 +769,9 @@ void CanvasWidget::CleanupDegenerateSolderJoints(localroute::Id src_block,
 
 void CanvasWidget::UpdateOrthogonalSegmentDrag(
     const QPointF& screen_pos, Qt::KeyboardModifiers modifiers) {
-  auto& session = segment_drag_;
+  auto* session_ptr = Gesture<SegmentDragSession>();
+  if (!session_ptr) return;
+  auto& session = *session_ptr;
   const QPointF world_pos = ScreenToWorld(screen_pos);
   if (world_pos == session.last_pointer.value_or(session.press_world)) return;
   session.last_pointer = world_pos;
@@ -954,23 +958,27 @@ void CanvasWidget::UpdateOrthogonalSegmentDrag(
 }
 
 void CanvasWidget::RestoreSegmentPreview() {
+  auto* session = Gesture<SegmentDragSession>();
+  if (!session) return;
   std::vector<std::pair<localroute::Id, localroute::Route>> restore;
-  for (auto& [id, candidate] : segment_drag_.candidates) {
+  for (auto& [id, candidate] : session->candidates) {
     if (candidate.touched)
       restore.emplace_back(id, std::move(candidate.before));
   }
-  segment_drag_.candidates.clear();
-  segment_drag_.preview_index.reset();
+  session->candidates.clear();
+  session->preview_index.reset();
   if (!restore.empty()) RestoreRoutesBatch(restore);
 }
 
 void CanvasWidget::FinishSegmentDrag(bool allow_click) {
-  auto session = std::exchange(segment_drag_, SegmentDragSession{});
-  const auto id = session.connection;
+  auto session_opt = TakeGesture<SegmentDragSession>();
   drag_button_ = Qt::NoButton;
   drag_kind_ = DragKind::kNone;
   active_guides_.clear();
   setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+  if (!session_opt) return;
+  auto session = std::move(*session_opt);
+  const auto id = session.connection;
 
   // Merge zero-length / collinear segments on dragged wire on mouse release.
   const auto& all_routes = ActiveView().all_routes();
@@ -1024,8 +1032,10 @@ void CanvasWidget::FinishSegmentDrag(bool allow_click) {
 }
 
 void CanvasWidget::UpdateVertexDiagonalDrag(const QPointF& screen_pos) {
-  const auto id = vertex_drag_.connection;
-  const auto index = vertex_drag_.vertex;
+  auto* session = Gesture<VertexDragSession>();
+  if (!session) return;
+  const auto id = session->connection;
+  const auto index = session->vertex;
   const auto& routes = ActiveView().all_routes();
   const auto it = routes.find(id);
   if (it == routes.end() || index == 0 ||
@@ -1040,7 +1050,7 @@ void CanvasWidget::UpdateVertexDiagonalDrag(const QPointF& screen_pos) {
   route.points[index] = point;
   route.user_modified = true;
   canvas_model_.EnsureSignal(id).is_diagonal_manual = true;
-  vertex_drag_.previewed = true;
+  session->previewed = true;
   if (mode_ == RouteMode::kSync && sync_router_) {
     sync_router_->RestoreRoute(id, std::move(route));
   } else if (mode_ == RouteMode::kAsync && async_router_) {
@@ -1051,7 +1061,9 @@ void CanvasWidget::UpdateVertexDiagonalDrag(const QPointF& screen_pos) {
 }
 
 void CanvasWidget::CancelVertexDrag() {
-  auto session = std::exchange(vertex_drag_, {});
+  auto session_opt = TakeGesture<VertexDragSession>();
+  if (!session_opt) return;
+  auto session = std::move(*session_opt);
   const auto id = session.connection;
   if (!session.previewed || !ActiveView().all_conns().count(id)) return;
   if (auto* signal = canvas_model_.FindSignal(id)) {
@@ -1068,14 +1080,18 @@ void CanvasWidget::CancelVertexDrag() {
 void CanvasWidget::FinishVertexDrag() {
   drag_kind_ = DragKind::kNone;
   setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
-  const auto id = vertex_drag_.connection;
+  const auto* active = Gesture<VertexDragSession>();
+  if (!active) return;
+  const auto id = active->connection;
   const auto& routes = ActiveView().all_routes();
   const auto it = routes.find(id);
-  if (!vertex_drag_.previewed || it == routes.end() ||
-      it->second.points == vertex_drag_.before.points) {
+  if (!active->previewed || it == routes.end() ||
+      it->second.points == active->before.points) {
     CancelVertexDrag();
   } else {
-    auto session = std::exchange(vertex_drag_, {});
+    auto session_opt = TakeGesture<VertexDragSession>();
+    if (!session_opt) return;
+    auto session = std::move(*session_opt);
     EditPayload cmd;
     cmd.kind = EditPayload::Kind::kModifyRoutes;
     cmd.before_routes.emplace_back(id, std::move(session.before));
@@ -1099,13 +1115,15 @@ void CanvasWidget::FinishVertexDrag() {
 
 CanvasWidget::ReattachHit CanvasWidget::ResolveReattachHit(
     const QPointF& screen_pos) const {
-  const auto& original = reattach_.original;
-  const auto& anchor = reattach_.anchor;
+  const auto* session = Gesture<ReattachEndpointSession>();
+  if (!session) return {{}, {}, true};
+  const auto& original = session->original;
+  const auto& anchor = session->anchor;
   const auto pin =
       HitTestPin(screen_pos, interaction_config_.port_hit_radius_px, true);
   if (pin.valid) {
     const bool same_endpoint =
-        reattach_.move_source
+        session->move_source
             ? pin.block_id == original.src && pin.pin_id == original.sp
             : pin.block_id == original.dst && pin.pin_id == original.dp;
     if (same_endpoint) return {pin, {}, true};
@@ -1136,7 +1154,7 @@ void CanvasWidget::UpdateReattachEndpointDrag(const QPointF& screen_pos) {
 void CanvasWidget::ClearReattachPreview() {
   drag_kind_ = DragKind::kNone;
   drag_button_ = Qt::NoButton;
-  reattach_ = {};
+  active_gesture_.emplace<std::monostate>();
   hover_pin_ = {};
   hover_busbar_target_ = {};
   setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
@@ -1145,8 +1163,13 @@ void CanvasWidget::ClearReattachPreview() {
 
 void CanvasWidget::FinishReattachEndpointDrag(const QPointF& screen_pos) {
   // A release may arrive without a final move. Hover is paint state only.
+  const auto* active = Gesture<ReattachEndpointSession>();
+  if (!active) {
+    ClearReattachPreview();
+    return;
+  }
   const auto hit = ResolveReattachHit(screen_pos);
-  const auto session = reattach_;
+  const auto session = *active;
   ClearReattachPreview();
   if (hit.cancel || screen_pos == session.press_screen ||
       !rect().contains(screen_pos.toPoint())) {

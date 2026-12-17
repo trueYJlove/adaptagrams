@@ -15,7 +15,9 @@
 #include <algorithm>
 #include <cmath>
 
-#include "theme_tokens.h"
+#include "canvas/core/theme_config.h"
+
+using namespace canvas::core;
 
 namespace canvas_cursors {
 namespace {

@@ -5,6 +5,8 @@
 
 #include "ui_test_common.h"
 
+using namespace canvas::core;
+
 namespace ui_tests {
 
 void RunReattachEndpointTests(const BlockTemplate& basic) {

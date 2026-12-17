@@ -9,6 +9,8 @@
 #include <QMenu>
 #include <QMenuBar>
 
+using namespace canvas::core;
+
 void MainWindow::BuildMenuBar() {
   QMenu* file_menu = menuBar()->addMenu(QStringLiteral("文件(&F)"));
   file_menu->addAction(QStringLiteral("新建空白画布"), this,

@@ -32,9 +32,9 @@
 
 主窗口的工程打开与保存快捷键由文件菜单的 `QAction` 独占注册，工具栏点击复用同一槽函数。属性检查器按触发控件增量提交当前模型并记录字段级差异，在切换标签页或同页切换选中对象时先提交聚焦且已修改的文本，与内联编辑器共用 `CanvasBlockState::SetMainParameter()`（Goto/From 同步更新匹配 `tag`，转换或推导共用页内作用域 `EffectiveTag()`）。
 
-信号标记命令与标签/折点/注释文本编辑均采用字段级增量回放（`AnnotationLinkCommand`、`AnnotationMoveCommand`、`AnnotationTextCommand` 等），避免整页快照覆盖并发状态；拓扑命令在移除连线时转移信号记录所有权，子系统分组先核对两页 ID 上界并通过 `BuildPinsForCounts` 在子页独立完成构建后再开启父页撤销宏。
+信号标记命令与标签/折点/注释编辑均采用字段级增量回放（`EditPayload::Kind::kAnnotationDelta` 内的 `AnnotationLinkDelta`/`AnnotationMoveDelta`/`AnnotationTextDelta`、`EditPayload::LabelEdit` 等，统一通过 `CanvasEditCommand` 入栈），避免整页快照覆盖并发状态；拓扑命令在移除连线时转移信号记录所有权，子系统分组先核对两页 ID 上界并通过 `BuildPinsForCounts` 在子页独立完成构建后再开启父页撤销宏。
 
-手势交互按 `DragKind` 独占隔离状态（包括 `AnnotationLinkSession`、`VertexDragSession`、`SegmentDragSession`、`SubsystemPortMoveSession`、`QuickInsertSession` 与 `ReattachEndpointSession`），所有切换页面或关闭文档入口在克隆快照前统一执行 `FinishPendingEdits()`，确保未提交预览不会静默写入页面快照。
+手势交互按 `DragKind` 独占隔离状态，各独占拖拽会话（`AnnotationLinkSession`、`VertexDragSession`、`SegmentDragSession`、`SubsystemPortMoveSession`、`ReattachEndpointSession`、`ResizeBlockSession`、`HudDragSession` 与 `EditPayload::LabelEdit`）统一收纳于 `CanvasWidget::ActiveGesture`（`std::variant`）中，所有切换页面或关闭文档入口在克隆快照前统一执行 `FinishPendingEdits()`，确保未提交预览不会静默写入页面快照。
 
 工程持久化统一由 L1 `PageIdCounters::CanAllocate`、序列化格式校验及无缓冲 `QSaveFile` 写盘保证，自动排版在选区避障后通过只读 `LocalOrthogonalRouter::CheckLayoutUpdates` 预检几何，仅当实际产生文档变化时才裁剪历史或写入撤销栈（保留未变化时的保存点与重做分支）。
 

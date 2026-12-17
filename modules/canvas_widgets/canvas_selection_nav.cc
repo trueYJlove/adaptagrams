@@ -12,6 +12,8 @@
 
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 using namespace canvas_geometry;
 
 namespace {

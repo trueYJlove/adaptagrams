@@ -6,6 +6,8 @@
 
 #include "ui_test_common.h"
 
+using namespace canvas::core;
+
 namespace ui_tests {
 
 namespace {
@@ -309,10 +311,7 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       CanvasTestPeer::StepSmokeSelectBlocks(canvas, {b2});
       const QPointF b2_center(
           (arr_b2.l + arr_b2.r) * 0.5, (arr_b2.t + arr_b2.b) * 0.5);
-      CanvasTestPeer::StepSmokeMousePress(canvas, b2_center, Qt::LeftButton);
-      CanvasTestPeer::StepSmokeMouseMove(canvas, b2_center + QPointF(0.0, 45.0));
-      CanvasTestPeer::StepSmokeMouseRelease(canvas, b2_center + QPointF(0.0, 45.0),
-                                    Qt::LeftButton);
+      MouseDrag(canvas, b2_center, b2_center + QPointF(0.0, 45.0));
       require(canvas->router_view().route(c12).status ==
                       localroute::Status::kValid &&
                   !canvas->router_view().route(c12).user_modified,
@@ -735,11 +734,9 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
                              mrect.top() + mrect.height() * 0.65);
       const QPointF drag_pt(mrect.left() + mrect.width() * 0.72,
                             mrect.top() + mrect.height() * 0.65);
-      CanvasTestPeer::StepSmokeMousePress(canvas, CanvasTestPeer::StepSmokeScreenToWorld(canvas, click_pt),
-                                  Qt::LeftButton);
-      CanvasTestPeer::StepSmokeMouseMove(canvas, CanvasTestPeer::StepSmokeScreenToWorld(canvas, drag_pt));
-      CanvasTestPeer::StepSmokeMouseRelease(canvas, CanvasTestPeer::StepSmokeScreenToWorld(canvas, drag_pt),
-                                    Qt::LeftButton);
+      MouseDrag(canvas,
+                CanvasTestPeer::StepSmokeScreenToWorld(canvas, click_pt),
+                CanvasTestPeer::StepSmokeScreenToWorld(canvas, drag_pt));
       (void)canvas->grab();
       QApplication::processEvents();
       require(canvas->ShouldShowMinimap() &&
@@ -764,10 +761,8 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       require(canvas->ShouldShowMinimap(),
               "kAlways mode must keep minimap visible even when fitted");
       const QPointF close_center = canvas->minimap_close_rect().center();
-      CanvasTestPeer::StepSmokeMousePress(canvas, CanvasTestPeer::StepSmokeScreenToWorld(canvas, close_center),
-                                  Qt::LeftButton);
-      CanvasTestPeer::StepSmokeMouseRelease(canvas, CanvasTestPeer::StepSmokeScreenToWorld(canvas, close_center),
-                                    Qt::LeftButton);
+      MouseClick(canvas,
+                 CanvasTestPeer::StepSmokeScreenToWorld(canvas, close_center));
       require(canvas->minimap_mode() == canvas::core::MinimapMode::kOff &&
                   !canvas->ShouldShowMinimap(),
               "Clicking minimap close button must switch mode to kOff");
@@ -870,10 +865,9 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       // Right-click & context menu inside Minimap must not trigger contextMenuEvent.
       CanvasTestPeer::SetSuppressContextMenuPopupForTest(canvas, true);
       const auto ctx_before = canvas->context_menu_trigger_count();
-      CanvasTestPeer::StepSmokeMousePress(canvas, CanvasTestPeer::StepSmokeScreenToWorld(canvas, mcenter_screen),
-                                  Qt::RightButton);
-      CanvasTestPeer::StepSmokeMouseRelease(canvas, CanvasTestPeer::StepSmokeScreenToWorld(canvas, mcenter_screen),
-                                    Qt::RightButton);
+      MouseClick(canvas,
+                 CanvasTestPeer::StepSmokeScreenToWorld(canvas, mcenter_screen),
+                 Qt::RightButton);
       CanvasTestPeer::StepSmokeContextMenu(canvas, CanvasTestPeer::StepSmokeScreenToWorld(canvas, mcenter_screen));
       require(canvas->context_menu_trigger_count() == ctx_before,
               "Right-click / contextMenu inside Minimap must be blocked");
@@ -881,10 +875,8 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
 
       // Format Painter active + clicking Minimap must NOT exit Format Painter or paint.
       CanvasTestPeer::StepSmokeStartFormatPainter(canvas, mm_origin);
-      CanvasTestPeer::StepSmokeMousePress(canvas, CanvasTestPeer::StepSmokeScreenToWorld(canvas, mcenter_screen),
-                                  Qt::LeftButton);
-      CanvasTestPeer::StepSmokeMouseRelease(canvas, CanvasTestPeer::StepSmokeScreenToWorld(canvas, mcenter_screen),
-                                    Qt::LeftButton);
+      MouseClick(canvas, CanvasTestPeer::StepSmokeScreenToWorld(
+                             canvas, mcenter_screen));
       require(canvas->format_painter_active(),
               "Format Painter click inside Minimap must stay intercepted by Minimap");
       CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_Escape);  // exit Format Painter
@@ -913,10 +905,7 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       const double zoom_before_space_x = canvas->zoom();
       CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_Space);
       const QPointF x_pt = canvas->minimap_close_rect().center();
-      CanvasTestPeer::StepSmokeMousePress(canvas, CanvasTestPeer::StepSmokeScreenToWorld(canvas, x_pt),
-                                  Qt::LeftButton);
-      CanvasTestPeer::StepSmokeMouseRelease(canvas, CanvasTestPeer::StepSmokeScreenToWorld(canvas, x_pt),
-                                    Qt::LeftButton);
+      MouseClick(canvas, CanvasTestPeer::StepSmokeScreenToWorld(canvas, x_pt));
       CanvasTestPeer::StepSmokeKeyRelease(canvas, Qt::Key_Space);
       require(canvas->minimap_mode() == canvas::core::MinimapMode::kOff &&
                   std::abs(canvas->zoom() - zoom_before_space_x) < 1e-6,
@@ -1435,24 +1424,10 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
             MakeTemplateFromDescriptor(*d_cs), QPointF(320.0, 0.0));
         const localroute::Id m_scope = canvas->AddBlockFromTemplate(
             MakeTemplateFromDescriptor(*d_scope), QPointF(480.0, 100.0));
-        auto pin_world = [&](localroute::Id bid, localroute::Id pid) -> QPointF {
-          const auto& blk = canvas->router_view().block(bid);
-          for (const auto& p : blk.pins) {
-            if (p.id == pid) {
-              return QPointF(
-                  blk.rect.l + p.x * (blk.rect.r - blk.rect.l),
-                  blk.rect.t + p.y * (blk.rect.b - blk.rect.t));
-            }
-          }
-          return QPointF();
-        };
         auto drag_wire = [&](localroute::Id b1, localroute::Id p1,
                              localroute::Id b2, localroute::Id p2) {
-          const QPointF w1 = pin_world(b1, p1);
-          const QPointF w2 = pin_world(b2, p2);
-          CanvasTestPeer::StepSmokeMousePress(canvas, w1, Qt::LeftButton);
-          CanvasTestPeer::StepSmokeMouseMove(canvas, w2);
-          CanvasTestPeer::StepSmokeMouseRelease(canvas, w2, Qt::LeftButton);
+          MouseDrag(canvas, PinWorldPos(*canvas, b1, p1),
+                    PinWorldPos(*canvas, b2, p2));
         };
         // Control -> conserving physical port must be rejected.
         drag_wire(m_step, 200, m_cvs, 300);
@@ -1496,10 +1471,8 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
           const QPointF wire_mid(
               0.5 * (pts[mid_i - 1].x + pts[mid_i].x),
               0.5 * (pts[mid_i - 1].y + pts[mid_i].y));
-          const QPointF scope_in = pin_world(m_scope, 100);
-          CanvasTestPeer::StepSmokeMousePress(canvas, scope_in, Qt::LeftButton);
-          CanvasTestPeer::StepSmokeMouseMove(canvas, wire_mid);
-          CanvasTestPeer::StepSmokeMouseRelease(canvas, wire_mid, Qt::LeftButton);
+          const QPointF scope_in = PinWorldPos(*canvas, m_scope, 100);
+          MouseDrag(canvas, scope_in, wire_mid);
           require(canvas->conn_count() == 3,
                   "Reverse branch from Scope(100) onto physical wire must be rejected");
         }
@@ -1511,10 +1484,7 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
           CanvasTestPeer::StepSmokeSelectConns(canvas, {phys_cid});
           const auto& sr = canvas->router_view().block(m_scope).rect;
           const QPointF scope_c(0.5 * (sr.l + sr.r), 0.5 * (sr.t + sr.b));
-          CanvasTestPeer::StepSmokeMousePress(canvas, scope_c, Qt::LeftButton,
-                                      Qt::ControlModifier);
-          CanvasTestPeer::StepSmokeMouseRelease(canvas, scope_c, Qt::LeftButton,
-                                        Qt::ControlModifier);
+          MouseClick(canvas, scope_c, Qt::LeftButton, Qt::ControlModifier);
           require(canvas->conn_count() == 3,
                   "TryBranchToTargetBlock physical wire -> Scope must be rejected");
         }
@@ -1535,20 +1505,14 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
           const auto& rr = canvas->router_view().block(m_res).rect;
           const QPointF res_c(0.5 * (rr.l + rr.r), 0.5 * (rr.t + rr.b));
           CanvasTestPeer::StepSmokeSelectBlocks(canvas, {m_step2});
-          CanvasTestPeer::StepSmokeMousePress(canvas, res_c, Qt::LeftButton,
-                                      Qt::ControlModifier);
-          CanvasTestPeer::StepSmokeMouseRelease(canvas, res_c, Qt::LeftButton,
-                                        Qt::ControlModifier);
+          MouseClick(canvas, res_c, Qt::LeftButton, Qt::ControlModifier);
           require(canvas->conn_count() == 3,
                   "TryAutoConnectBlocks Step -> Resistor must be rejected");
 
           const auto& ir = canvas->router_view().block(m_igbt).rect;
           const QPointF igbt_c(0.5 * (ir.l + ir.r), 0.5 * (ir.t + ir.b));
           CanvasTestPeer::StepSmokeSelectBlocks(canvas, {m_step2});
-          CanvasTestPeer::StepSmokeMousePress(canvas, igbt_c, Qt::LeftButton,
-                                      Qt::ControlModifier);
-          CanvasTestPeer::StepSmokeMouseRelease(canvas, igbt_c, Qt::LeftButton,
-                                        Qt::ControlModifier);
+          MouseClick(canvas, igbt_c, Qt::LeftButton, Qt::ControlModifier);
           require(canvas->conn_count() == 4,
                   "TryAutoConnectBlocks Step -> IGBT control pin 100 must succeed");
           bool connected_ctrl_100 = false;
@@ -1631,25 +1595,14 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
         require(std::abs(rcy(sid) - spine_y) <= 10.0,
                 "Boost spine blocks must align horizontally");
       }
-      auto pin_world_pos = [&](localroute::Id bid, localroute::Id pid) {
-        const auto& blk = canvas->router_view().block(bid);
-        for (const auto& p : blk.pins) {
-          if (p.id == pid) {
-            return localroute::Point{
-                blk.rect.l + p.x * (blk.rect.r - blk.rect.l),
-                blk.rect.t + p.y * (blk.rect.b - blk.rect.t)};
-          }
-        }
-        return localroute::Point{0.0, 0.0};
-      };
       // Spine adjacent series wires must share exact pin Y (<= 1e-3) and be
       // 2-point straight lines.
-      require(std::abs(pin_world_pos(id_a, 200).y -
-                       pin_world_pos(id_l, 100).y) <= 1e-3 &&
-                  std::abs(pin_world_pos(id_l, 200).y -
-                           pin_world_pos(id_rs, 100).y) <= 1e-3 &&
-                  std::abs(pin_world_pos(id_rs, 200).y -
-                           pin_world_pos(id_d, 100).y) <= 1e-3,
+      require(std::abs(PinWorldPos(*canvas, id_a, 200).y() -
+                       PinWorldPos(*canvas, id_l, 100).y()) <= 1e-3 &&
+                  std::abs(PinWorldPos(*canvas, id_l, 200).y() -
+                           PinWorldPos(*canvas, id_rs, 100).y()) <= 1e-3 &&
+                  std::abs(PinWorldPos(*canvas, id_rs, 200).y() -
+                           PinWorldPos(*canvas, id_d, 100).y()) <= 1e-3,
               "Boost spine horizontal pin axes must align within 1e-3");
       for (const auto& spair :
            {std::make_pair(id_a, id_l), std::make_pair(id_l, id_rs),
@@ -1720,7 +1673,8 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       require(saw_flat_return_seg,
               "Boost bottom return rail must form clean horizontal bus below shunts");
       {
-        const double top_drop = shunt_min_t - pin_world_pos(id_a, 200).y;
+        const double top_drop =
+            shunt_min_t - PinWorldPos(*canvas, id_a, 200).y();
         const double bottom_drop = return_bus_y - shunt_max_b;
         require(std::abs(bottom_drop - top_drop) <= 5.0 + 1e-3,
                 "Boost shunts must sit vertically symmetric between top spine and bottom bus");
@@ -1938,10 +1892,7 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
                   hdr_bg.blue() > 240,
               "Diagnostics HUD header must render light Slate-50 background");
       const QPointF close_pt = hc->hud_close_rect().center();
-      CanvasTestPeer::StepSmokeMousePress(hc, CanvasTestPeer::StepSmokeScreenToWorld(hc, close_pt),
-                              Qt::LeftButton);
-      CanvasTestPeer::StepSmokeMouseRelease(hc, CanvasTestPeer::StepSmokeScreenToWorld(hc, close_pt),
-                                Qt::LeftButton);
+      MouseClick(hc, CanvasTestPeer::StepSmokeScreenToWorld(hc, close_pt));
       QApplication::processEvents();
       require(!hc->hud_visible(),
               "Clicking HUD header close button must hide diagnostics HUD");
@@ -2174,9 +2125,7 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       const localroute::Point sg_pin =
           canvas_geometry::PinPos(sg_blk, sg_blk.pins.front().id);
       const QPointF bus_drop1(-35.0, 0.0);
-      CanvasTestPeer::StepSmokeMousePress(pc, QPointF(sg_pin.x, sg_pin.y), Qt::LeftButton);
-      CanvasTestPeer::StepSmokeMouseMove(pc, bus_drop1);
-      CanvasTestPeer::StepSmokeMouseRelease(pc, bus_drop1, Qt::LeftButton);
+      MouseDrag(pc, QPointF(sg_pin.x, sg_pin.y), bus_drop1);
       QApplication::processEvents();
 
       require(pc->router_view().block(bus_id).pins.size() == 1 &&
@@ -2193,9 +2142,7 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       const localroute::Point load_pin =
           canvas_geometry::PinPos(load_blk, load_blk.pins.front().id);
       const QPointF bus_drop2(30.0, 0.0);
-      CanvasTestPeer::StepSmokeMousePress(pc, QPointF(load_pin.x, load_pin.y), Qt::LeftButton);
-      CanvasTestPeer::StepSmokeMouseMove(pc, bus_drop2);
-      CanvasTestPeer::StepSmokeMouseRelease(pc, bus_drop2, Qt::LeftButton);
+      MouseDrag(pc, QPointF(load_pin.x, load_pin.y), bus_drop2);
       QApplication::processEvents();
 
       require(pc->router_view().block(bus_id).pins.size() == 2 &&
@@ -2240,9 +2187,7 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       const QPointF stretch_target(before_stretch.r + 80.0,
                                    (before_stretch.t + before_stretch.b) * 0.5 +
                                        35.0);
-      CanvasTestPeer::StepSmokeMousePress(pc, right_handle, Qt::LeftButton);
-      CanvasTestPeer::StepSmokeMouseMove(pc, stretch_target);
-      CanvasTestPeer::StepSmokeMouseRelease(pc, stretch_target, Qt::LeftButton);
+      MouseDrag(pc, right_handle, stretch_target);
       QApplication::processEvents();
 
       const localroute::Block& bus_stretched = pc->router_view().block(bus_id);
@@ -2305,9 +2250,7 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       const localroute::Block& cb_blk = pc->router_view().block(cb_id);
       const localroute::Point cb_rpin =
           canvas_geometry::PinPos(cb_blk, cb_blk.pins[1].id);
-      CanvasTestPeer::StepSmokeMousePress(pc, QPointF(cb_rpin.x, cb_rpin.y), Qt::LeftButton);
-      CanvasTestPeer::StepSmokeMouseMove(pc, QPointF(405.0, 0.0));
-      CanvasTestPeer::StepSmokeMouseRelease(pc, QPointF(405.0, 0.0), Qt::LeftButton);
+      MouseDrag(pc, QPointF(cb_rpin.x, cb_rpin.y), QPointF(405.0, 0.0));
       QApplication::processEvents();
       require(pc->router_view().block(vbus_id).pins.size() == 1 &&
                   pc->conn_count() == 3,
@@ -2324,10 +2267,7 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       const localroute::Point top_load_pin =
           canvas_geometry::PinPos(top_load_blk, top_load_blk.pins.front().id);
       const QPointF opp_bus_drop(30.0, 0.0);
-      CanvasTestPeer::StepSmokeMousePress(pc, QPointF(top_load_pin.x, top_load_pin.y),
-                              Qt::LeftButton);
-      CanvasTestPeer::StepSmokeMouseMove(pc, opp_bus_drop);
-      CanvasTestPeer::StepSmokeMouseRelease(pc, opp_bus_drop, Qt::LeftButton);
+      MouseDrag(pc, QPointF(top_load_pin.x, top_load_pin.y), opp_bus_drop);
       QApplication::processEvents();
       require(pc->router_view().block(bus_id).pins.size() == 3 &&
                   pc->conn_count() == 4,
@@ -2349,9 +2289,7 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       const localroute::Point tmp_pin = canvas_geometry::PinPos(
           pc->router_view().block(tmp_load),
           pc->router_view().block(tmp_load).pins.front().id);
-      CanvasTestPeer::StepSmokeMousePress(pc, QPointF(tmp_pin.x, tmp_pin.y), Qt::LeftButton);
-      CanvasTestPeer::StepSmokeMouseMove(pc, QPointF(120.0, 0.0));
-      CanvasTestPeer::StepSmokeMouseRelease(pc, QPointF(120.0, 0.0), Qt::LeftButton);
+      MouseDrag(pc, QPointF(tmp_pin.x, tmp_pin.y), QPointF(120.0, 0.0));
       QApplication::processEvents();
       require(pc->router_view().block(bus_id).pins.size() == 4 &&
                   pc->conn_count() == 5,
@@ -2367,9 +2305,7 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       const localroute::Route& tmp_route = pc->router_view().route(tmp_conn_id);
       const QPointF tmp_bus_end(tmp_route.points.back().x,
                                 tmp_route.points.back().y);
-      CanvasTestPeer::StepSmokeMousePress(pc, tmp_bus_end, Qt::LeftButton);
-      CanvasTestPeer::StepSmokeMouseMove(pc, QPointF(110.0, 0.0));
-      CanvasTestPeer::StepSmokeMouseRelease(pc, QPointF(110.0, 0.0), Qt::LeftButton);
+      MouseDrag(pc, tmp_bus_end, QPointF(110.0, 0.0));
       QApplication::processEvents();
       require(pc->router_view().block(bus_id).pins.size() == 4,
               "Reattaching wire to another busbar spot must prune old pin & add new one");
@@ -2398,19 +2334,16 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       CanvasTestPeer::StepSmokeSelectBlocks(pc, {bus_id});
       QApplication::processEvents();
       const localroute::Rect pre_shrink = pc->router_view().block(bus_id).rect;
-      CanvasTestPeer::StepSmokeMousePress(pc, QPointF(pre_shrink.r, (pre_shrink.t + pre_shrink.b) * 0.5),
-          Qt::LeftButton);
-      CanvasTestPeer::StepSmokeMouseMove(pc, QPointF(95.0, 0.0));
-      CanvasTestPeer::StepSmokeMouseRelease(pc, QPointF(95.0, 0.0), Qt::LeftButton);
+      MouseDrag(pc, QPointF(pre_shrink.r, (pre_shrink.t + pre_shrink.b) * 0.5),
+                QPointF(95.0, 0.0));
       QApplication::processEvents();
       const localroute::Rect shrunk = pc->router_view().block(bus_id).rect;
       require(std::abs(shrunk.r - 95.0) < 1e-6 &&
                   std::abs(shrunk.l - pre_shrink.l) < 1e-6,
               "After pruning x=110 pin, busbar must shrink to x=95 with anchored left end");
       // Shrink past existing x=30 pin down to x=10 -> must clamp at x=34 without moving left end!
-      CanvasTestPeer::StepSmokeMousePress(pc, QPointF(shrunk.r, (shrunk.t + shrunk.b) * 0.5), Qt::LeftButton);
-      CanvasTestPeer::StepSmokeMouseMove(pc, QPointF(10.0, 0.0));
-      CanvasTestPeer::StepSmokeMouseRelease(pc, QPointF(10.0, 0.0), Qt::LeftButton);
+      MouseDrag(pc, QPointF(shrunk.r, (shrunk.t + shrunk.b) * 0.5),
+                QPointF(10.0, 0.0));
       QApplication::processEvents();
       const localroute::Rect clamped_shrink = pc->router_view().block(bus_id).rect;
       require(clamped_shrink.r >= 34.0 - 1e-6 &&
@@ -2428,12 +2361,9 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       QApplication::processEvents();
       const localroute::Rect c_before = pc->router_view().block(bus_id).rect;
       const double mid_before = (c_before.l + c_before.r) * 0.5;
-      CanvasTestPeer::StepSmokeMousePress(pc, QPointF(c_before.r, (c_before.t + c_before.b) * 0.5), Qt::LeftButton,
-          Qt::ControlModifier);
-      CanvasTestPeer::StepSmokeMouseMove(pc, QPointF(c_before.r + 25.0, 0.0),
-                             Qt::ControlModifier);
-      CanvasTestPeer::StepSmokeMouseRelease(pc, QPointF(c_before.r + 25.0, 0.0), Qt::LeftButton,
-                                Qt::ControlModifier);
+      MouseDrag(pc, QPointF(c_before.r, (c_before.t + c_before.b) * 0.5),
+                QPointF(c_before.r + 25.0, 0.0), Qt::LeftButton,
+                Qt::ControlModifier);
       QApplication::processEvents();
       const localroute::Rect c_after = pc->router_view().block(bus_id).rect;
       const double mid_after = (c_after.l + c_after.r) * 0.5;

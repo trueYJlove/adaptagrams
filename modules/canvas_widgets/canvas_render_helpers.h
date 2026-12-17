@@ -17,9 +17,10 @@
 #include <unordered_map>
 #include <vector>
 
+#include "canvas/core/canvas_model.h"
+#include "canvas/core/interaction_config.h"
+#include "canvas/core/theme_config.h"
 #include "canvas/render/render_passes.h"
-#include "canvas_model.h"
-#include "interaction_config.h"
 #include "localroute/local_orthogonal_router.h"
 
 namespace canvas_render_internal {
@@ -28,14 +29,15 @@ inline QColor TokenColor(std::uint32_t rgba) {
   return QColor::fromRgba(static_cast<QRgb>(rgba));
 }
 
-inline QColor DomainColor(PhysicalDomain domain, bool domain_colors_enabled,
-                          const ThemeConfig& theme) {
+inline QColor DomainColor(canvas::core::PhysicalDomain domain,
+                          bool domain_colors_enabled,
+                          const canvas::core::ThemeConfig& theme) {
   return canvas::render::ResolveDomainColor(domain, domain_colors_enabled,
                                             theme);
 }
 
 inline QColor SampleTimeBadgeColor(const std::string& sample_time,
-                                   const ThemeConfig& theme) {
+                                   const canvas::core::ThemeConfig& theme) {
   return TokenColor(canvas::core::ResolveSampleTimeColor(
       sample_time, theme.sample_time_palette));
 }
@@ -45,34 +47,63 @@ void DrawRoundHaloBatch(QPainter& painter, const QColor& halo, int width,
                         const QVector<QRect>& halos,
                         const QVector<QPoint>& caps);
 
-void DrawBlockShape(QPainter* painter, BlockShape shape, const QRectF& rect,
-                    const CanvasBlockState* visual, const ThemeConfig& theme,
+void DrawWireArrow(QPainter& painter, const QPointF& tip_world,
+                   const QPointF& tip_screen, double dx, double dy,
+                   double eff_len, double eff_half_w, double tip_inset_world,
+                   double tip_inset_px, double zoom, bool is_halo,
+                   const QColor& color, bool is_ref);
+
+inline bool FindLastNonZeroSegment(const std::vector<localroute::Point>& pts,
+                                   std::size_t* last_j, double* last_len,
+                                   double* ux, double* uy) {
+  for (std::size_t k = pts.size() - 1; k > 0; --k) {
+    const double dx = pts.back().x - pts[k - 1].x;
+    const double dy = pts.back().y - pts[k - 1].y;
+    const double len = std::hypot(dx, dy);
+    if (len > 1e-6) {
+      *last_j = k;
+      *last_len = len;
+      *ux = dx / len;
+      *uy = dy / len;
+      return true;
+    }
+  }
+  return false;
+}
+
+void DrawBlockShape(QPainter* painter, canvas::core::BlockShape shape,
+                    const QRectF& rect,
+                    const canvas::core::CanvasBlockState* visual,
+                    const canvas::core::ThemeConfig& theme,
                     bool halo_stroke_only = false, bool shadow_only = false,
                     double zoom = 1.0);
 
-void DrawOrientedBlockShape(QPainter* painter, BlockShape shape,
-                            const QRectF& rect, const CanvasBlockState* visual,
-                            bool crisp_1px, const ThemeConfig& theme,
+void DrawOrientedBlockShape(QPainter* painter, canvas::core::BlockShape shape,
+                            const QRectF& rect,
+                            const canvas::core::CanvasBlockState* visual,
+                            bool crisp_1px,
+                            const canvas::core::ThemeConfig& theme,
                             bool halo_stroke_only = false,
                             bool shadow_only = false, double zoom = 1.0);
 
-QPixmap BuildContentPreviewPixmap(const CanvasBlockState& state, double dpr,
-                                  const ThemeConfig& theme);
+QPixmap BuildContentPreviewPixmap(const canvas::core::CanvasBlockState& state,
+                                  double dpr,
+                                  const canvas::core::ThemeConfig& theme);
 
 localroute::Point RoutePointAtFraction(
     const std::vector<localroute::Point>& points, double frac);
 
-CanvasSignalState ResolveRenderSignal(const CanvasModel& model,
-                                      localroute::Id cid,
-                                      bool compilation_preview);
+canvas::core::CanvasSignalState ResolveRenderSignal(
+    const canvas::core::CanvasModel& model, localroute::Id cid,
+    bool compilation_preview);
 
 QColor SourceBlockFgColor(
-    const CanvasModel& model,
+    const canvas::core::CanvasModel& model,
     const std::unordered_map<localroute::Id, localroute::Conn>& all_conns,
     localroute::Id cid);
 
 bool IsCompiledCustomWire(
-    const CanvasModel& model,
+    const canvas::core::CanvasModel& model,
     const std::unordered_map<localroute::Id, localroute::Conn>& all_conns,
     localroute::Id cid, bool compilation_preview);
 

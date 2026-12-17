@@ -14,6 +14,8 @@
 #include <QVBoxLayout>
 #include <array>
 
+using namespace canvas::core;
+
 namespace {
 
 void PopulateSampleTimeItems(QComboBox* combo) {

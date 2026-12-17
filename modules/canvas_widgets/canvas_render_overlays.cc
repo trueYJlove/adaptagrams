@@ -20,6 +20,8 @@
 #include "canvas_render_helpers.h"
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 using namespace canvas_geometry;
 using namespace canvas_render_internal;
 
@@ -28,11 +30,13 @@ void CanvasWidget::DrawLayer4Previews(QPainter* painter) {
   const auto& all_blocks = ActiveView().all_blocks();
 
   if (drag_kind_ == DragKind::kLinkAnnotation) {
-    painter->save();
-    painter->setPen(QPen(TokenColor(theme_config_.reference), 1.5 * inv_zoom,
-                         Qt::DashLine));
-    painter->drawLine(annotation_link_.start, annotation_link_.pointer);
-    painter->restore();
+    if (const auto* link = Gesture<AnnotationLinkSession>()) {
+      painter->save();
+      painter->setPen(QPen(TokenColor(theme_config_.reference), 1.5 * inv_zoom,
+                           Qt::DashLine));
+      painter->drawLine(link->start, link->pointer);
+      painter->restore();
+    }
   }
 
   // Smart Guides (edge/centerline & equal-spacing guides).

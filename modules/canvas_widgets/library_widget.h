@@ -12,7 +12,7 @@
 #include <QWidget>
 
 #include "canvas/core/block_registry.h"
-#include "canvas_model.h"
+#include "canvas/core/canvas_model.h"
 
 struct BlockTemplate {
   QString name;
@@ -22,10 +22,10 @@ struct BlockTemplate {
   int right_pins = 1;
   int top_pins = 0;
   int bottom_pins = 0;
-  BlockShape shape = BlockShape::kStandardRect;
+  canvas::core::BlockShape shape = canvas::core::BlockShape::kStandardRect;
   QString block_name;
   QString main_parameter;
-  PhysicalDomain domain = PhysicalDomain::kNone;
+  canvas::core::PhysicalDomain domain = canvas::core::PhysicalDomain::kNone;
   QString type_id;
   canvas::core::BlockKind kind = canvas::core::BlockKind::kGeneric;
 };

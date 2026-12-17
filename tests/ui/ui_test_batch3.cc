@@ -4,6 +4,8 @@
 
 #include "ui_test_common.h"
 
+using namespace canvas::core;
+
 namespace ui_tests {
 
 namespace {
@@ -1245,8 +1247,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         // Subtest A: clicking parent trunk selects both branches; ONLY parent trunk
         // is thickened (9 px = 4 px each side), both child branches stay 5 px (2 px each side)
         b3c->ClearSelection();
-        CanvasTestPeer::StepSmokeMousePress(b3c, trunk_mid, Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, trunk_mid, Qt::LeftButton);
+        MouseClick(b3c, trunk_mid);
         CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -180.0));
         QApplication::processEvents();
         require(b3c->highlighted_conns().count(c_up) == 1u &&
@@ -1271,8 +1272,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
 
         // Subtest B: clicking child branch highlights ONLY that child branch (5 px),
         // leaving parent trunk and sibling branch completely unhighlighted
-        CanvasTestPeer::StepSmokeMousePress(b3c, up_mid, Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, up_mid, Qt::LeftButton);
+        MouseClick(b3c, up_mid);
         CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -180.0));
         QApplication::processEvents();
         require(b3c->selected_conn_count() == 1u &&
@@ -1363,9 +1363,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         // 4.1a: Marquee selecting block + branch wires (block is reference) ->
         //       parent trunk MUST NOT be thickened (stays normal 5px / 2px per side)
         b3c->ClearSelection();
-        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(-160.0, -100.0), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(160.0, 120.0));
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(160.0, 120.0), Qt::LeftButton);
+        MouseDrag(b3c, QPointF(-160.0, -100.0), QPointF(160.0, 120.0));
         CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -200.0));
         QApplication::processEvents();
         require(b3c->selected_block_count() >= 1u &&
@@ -1411,8 +1409,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         // 4.1c: Single branch net selected alone (no blocks/annotations/areas) ->
         //       parent trunk thickens (9px / 4px per side)
         b3c->ClearSelection();
-        CanvasTestPeer::StepSmokeMousePress(b3c, trunk_probe, Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, trunk_probe, Qt::LeftButton);
+        MouseClick(b3c, trunk_probe);
         CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -200.0));
         QApplication::processEvents();
         require(b3c->selected_block_count() == 0u &&
@@ -1787,9 +1784,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         const localroute::Rect mr0 = b3c->router_view().block(id_mux).rect;
         const QPointF mux_c0((mr0.l + mr0.r) * 0.5, (mr0.t + mr0.b) * 0.5);
         CanvasTestPeer::StepSmokeMouseMove(b3c, mux_c0);
-        CanvasTestPeer::StepSmokeMousePress(b3c, mux_c0, Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(mux_c0.x() + 60.0, mux_c0.y() + 20.0));
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(mux_c0.x() + 60.0, mux_c0.y() + 20.0), Qt::LeftButton);
+        MouseDrag(b3c, mux_c0, QPointF(mux_c0.x() + 60.0, mux_c0.y() + 20.0));
         QApplication::processEvents();
         const localroute::Rect mr1 = b3c->router_view().block(id_mux).rect;
         const QPointF mux_c1((mr1.l + mr1.r) * 0.5, (mr1.t + mr1.b) * 0.5);
@@ -1801,11 +1796,8 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
 
         // Exterior right output chevron (> 1.5px outside bar) still starts wire drag.
         CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(mr1.r + 3.0, mux_c1.y()));
-        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(mr1.r + 3.0, mux_c1.y()),
-                                 Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(mr1.r + 90.0, mux_c1.y()));
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(mr1.r + 90.0, mux_c1.y()),
-                                   Qt::LeftButton);
+        MouseDrag(b3c, QPointF(mr1.r + 3.0, mux_c1.y()),
+                  QPointF(mr1.r + 90.0, mux_c1.y()));
         QApplication::processEvents();
         require(CanvasTestPeer::StepSmokeDanglingCount(b3c) == 1u,
                 "Batch 4: Dragging from exterior right chevron of Mux must still start port wiring");
@@ -1815,10 +1807,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         QApplication::processEvents();
         const QPointF br_corner(mr1.r, mr1.b);
         CanvasTestPeer::StepSmokeMouseMove(b3c, br_corner);
-        CanvasTestPeer::StepSmokeMousePress(b3c, br_corner, Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(mr1.r + 45.0, mr1.b + 20.0));
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(mr1.r + 45.0, mr1.b + 20.0),
-                                   Qt::LeftButton);
+        MouseDrag(b3c, br_corner, QPointF(mr1.r + 45.0, mr1.b + 20.0));
         QApplication::processEvents();
         const localroute::Rect mr2 = b3c->router_view().block(id_mux).rect;
         require((mr2.r - mr2.l) >= 30.0,
@@ -1929,8 +1918,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         const QPointF mux_center((mux_r.l + mux_r.r) * 0.5,
                                  (mux_r.t + mux_r.b) * 0.5);
         CanvasTestPeer::StepSmokeMouseMove(b3c, mux_center);
-        CanvasTestPeer::StepSmokeMousePress(b3c, mux_center, Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, mux_center, Qt::LeftButton);
+        MouseClick(b3c, mux_center);
         QApplication::processEvents();
         require(b3c->conn_count() == 1u &&
                     b3c->selected_blocks().count(m_mux) == 1u,
@@ -1954,11 +1942,8 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         const QPointF mux_in0 = find_pin_world(mux_blk, 100);
         const QPointF mux_in1 = find_pin_world(mux_blk, 101);
         CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(sb_out.x() + 2.5, sb_out.y()));
-        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(sb_out.x() + 2.5, sb_out.y()),
-                                 Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(mux_in0.x() - 2.0, mux_in0.y()));
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(mux_in0.x() - 2.0, mux_in0.y()),
-                                   Qt::LeftButton);
+        MouseDrag(b3c, QPointF(sb_out.x() + 2.5, sb_out.y()),
+                  QPointF(mux_in0.x() - 2.0, mux_in0.y()));
         QApplication::processEvents();
         require(b3c->conn_count() == 2u,
                 "Batch 4.7: Dragging from output chevron onto Mux input port must connect wire");
@@ -1966,16 +1951,10 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         // click_connect_active_: click m_src_c output chevron, then click Mux in1
         const localroute::Block sc_blk = b3c->router_view().block(m_src_c);
         const QPointF sc_out = find_pin_world(sc_blk, 200);
-        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(sc_out.x() + 2.5, sc_out.y()),
-                                 Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(sc_out.x() + 2.5, sc_out.y()),
-                                   Qt::LeftButton);
+        MouseClick(b3c, QPointF(sc_out.x() + 2.5, sc_out.y()));
         QApplication::processEvents();
         CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(mux_in1.x() - 2.0, mux_in1.y()));
-        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(mux_in1.x() - 2.0, mux_in1.y()),
-                                 Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(mux_in1.x() - 2.0, mux_in1.y()),
-                                   Qt::LeftButton);
+        MouseClick(b3c, QPointF(mux_in1.x() - 2.0, mux_in1.y()));
         QApplication::processEvents();
         require(b3c->conn_count() == 3u,
                 "Batch 4.7: click_connect_active_ must connect onto Mux input port");
@@ -1988,10 +1967,7 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         const QPointF sd_out = find_pin_world(sd_blk, 200);
         const QPointF mux_dyn_edge(mux_blk.rect.l - 2.0, mux_center.y());
         CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(sd_out.x() + 2.5, sd_out.y()));
-        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(sd_out.x() + 2.5, sd_out.y()),
-                                 Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(b3c, mux_dyn_edge);
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, mux_dyn_edge, Qt::LeftButton);
+        MouseDrag(b3c, QPointF(sd_out.x() + 2.5, sd_out.y()), mux_dyn_edge);
         QApplication::processEvents();
         require(b3c->conn_count() == 4u &&
                     b3c->router_view().block(m_mux).pins.size() >= 4u,
@@ -2064,11 +2040,8 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
 
         // Another net wire selected first, then Shift+Click branch trunk -> branch parent NOT thickened
         b3c->ClearSelection();
-        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(0.0, -160.0), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(0.0, -160.0), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMousePress(b3c, bh_trunk_probe, Qt::LeftButton, Qt::ShiftModifier);
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, bh_trunk_probe, Qt::LeftButton,
-                                   Qt::ShiftModifier);
+        MouseClick(b3c, QPointF(0.0, -160.0));
+        MouseClick(b3c, bh_trunk_probe, Qt::LeftButton, Qt::ShiftModifier);
         CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -260.0));
         QApplication::processEvents();
         require(b3c->reference_conn_id() == bh_other_cid &&
@@ -2085,12 +2058,8 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
 
         // Annotation selected first + Shift-added branch net -> branch parent NOT thickened
         b3c->ClearSelection();
-        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(0.0, 140.0), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(0.0, 140.0), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMousePress(b3c, bh_trunk_probe, Qt::LeftButton,
-                                 Qt::ShiftModifier);
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, bh_trunk_probe, Qt::LeftButton,
-                                   Qt::ShiftModifier);
+        MouseClick(b3c, QPointF(0.0, 140.0));
+        MouseClick(b3c, bh_trunk_probe, Qt::LeftButton, Qt::ShiftModifier);
         CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -260.0));
         QApplication::processEvents();
         require(b3c->selected_annotation_count() == 1u &&
@@ -2130,17 +2099,14 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
           return cnt;
         };
         b3c->ClearSelection();
-        CanvasTestPeer::StepSmokeMousePress(b3c, bh_trunk_probe, Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, bh_trunk_probe, Qt::LeftButton);
+        MouseClick(b3c, bh_trunk_probe);
         CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -260.0));
         QApplication::processEvents();
         const int wide_standalone_blue = measure_trunk_blue_px(
             b3c->grab().toImage(), CanvasTestPeer::StepSmokeWorldToScreen(b3c, bh_trunk_probe));
 
         b3c->ClearSelection();
-        CanvasTestPeer::StepSmokeMousePress(b3c, QPointF(-160.0, -100.0), Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(160.0, 100.0));
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(160.0, 100.0), Qt::LeftButton);
+        MouseDrag(b3c, QPointF(-160.0, -100.0), QPointF(160.0, 100.0));
         CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -260.0));
         QApplication::processEvents();
         require(b3c->reference_kind() ==
@@ -2506,10 +2472,8 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         QApplication::processEvents();
         const QPointF p_center = CanvasTestPeer::StepSmokeScreenToWorld(b3c, QPointF(b3c->width() * 0.5, b3c->height() * 0.5));
         CanvasTestPeer::StepSmokeKeyPress(b3c, Qt::Key_Space);
-        CanvasTestPeer::StepSmokeMousePress(b3c, p_center, Qt::LeftButton);
-        CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(p_center.x() + 60.0, p_center.y() + 40.0));
-        CanvasTestPeer::StepSmokeMouseRelease(b3c, QPointF(p_center.x() + 60.0, p_center.y() + 40.0),
-                                   Qt::LeftButton);
+        MouseDrag(b3c, p_center,
+                  QPointF(p_center.x() + 60.0, p_center.y() + 40.0));
         CanvasTestPeer::StepSmokeKeyRelease(b3c, Qt::Key_Space);
         QApplication::processEvents();
         CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 0.5);

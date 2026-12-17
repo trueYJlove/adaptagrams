@@ -34,6 +34,8 @@
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 using namespace canvas_geometry;
 
 void CanvasWidget::UpdateRubberBandLiveSelection() {
@@ -366,8 +368,10 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
   }
   if (drag_kind_ == DragKind::kLinkAnnotation &&
       event->button() == Qt::LeftButton) {
-    const localroute::Id aid = annotation_link_.source;
+    const auto* link = Gesture<AnnotationLinkSession>();
+    const localroute::Id aid = link ? link->source : 0;
     CancelActiveDrag();
+    if (aid == 0) return;
     const QPointF rel_w = ScreenToWorld(event->pos());
     const localroute::Id hit_blk = HitTestBlock(rel_w);
     if (hit_blk != std::numeric_limits<localroute::Id>::max()) {
@@ -441,6 +445,7 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
   }
   if (drag_kind_ == DragKind::kHudDrag && event->button() == Qt::LeftButton) {
     drag_kind_ = DragKind::kNone;
+    active_gesture_.emplace<std::monostate>();
     UpdateIdleCursor(event->pos(), event->modifiers());
     update();
     return;

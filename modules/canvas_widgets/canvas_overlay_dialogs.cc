@@ -24,9 +24,11 @@
 #include <array>
 
 #include "canvas/core/config_service.h"
+#include "canvas/core/theme_config.h"
 #include "canvas/render/block_symbol_painter.h"
 #include "canvas_overlays.h"
-#include "theme_tokens.h"
+
+using namespace canvas::core;
 
 // ======================== ShortcutsHelpDialog ========================
 

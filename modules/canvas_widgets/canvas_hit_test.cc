@@ -12,6 +12,8 @@
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 using namespace canvas_geometry;
 
 bool CanvasWidget::HitTestBadge(const QPointF& screen_pos,
@@ -84,9 +86,10 @@ localroute::Id CanvasWidget::ActiveResizeHandleBlock() const {
     return 0;
   }
   const auto& all_blocks = ActiveView().all_blocks();
-  if (drag_kind_ == DragKind::kResizeBlock && resize_block_id_ != 0 &&
-      all_blocks.count(resize_block_id_)) {
-    return resize_block_id_;
+  const auto* rs = Gesture<ResizeBlockSession>();
+  if (drag_kind_ == DragKind::kResizeBlock && rs && rs->block_id != 0 &&
+      all_blocks.count(rs->block_id)) {
+    return rs->block_id;
   }
   if (hover_block_id_ != 0 &&
       hover_block_id_ != std::numeric_limits<localroute::Id>::max() &&

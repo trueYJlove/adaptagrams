@@ -12,6 +12,8 @@
 #include "canvas_geometry.h"
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 using namespace canvas_geometry;
 
 void CanvasWidget::ApplyLabelEdit(const EditPayload::LabelEdit& edit,
@@ -36,7 +38,12 @@ void CanvasWidget::ApplyLabelEdit(const EditPayload::LabelEdit& edit,
 void CanvasWidget::FinishLabelDrag(bool commit) {
   drag_kind_ = DragKind::kNone;
   setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
-  auto edit = std::exchange(label_drag_, EditPayload::LabelEdit{});
+  auto edit_opt = TakeGesture<EditPayload::LabelEdit>();
+  if (!edit_opt) {
+    update();
+    return;
+  }
+  auto edit = std::move(*edit_opt);
   if (!commit) {
     ApplyLabelEdit(edit, /*is_redo=*/false);
     update();
@@ -237,8 +244,13 @@ void CanvasWidget::CommitActiveDrag() {
         for (const auto& note : notes) {
           if (note.id != active_annotation_id_) continue;
           if (undo_stack_ && moved(note.rect, annotation_drag_initial_rect_)) {
-            undo_stack_->push(new AnnotationMoveCommand(
-                this, note.id, annotation_drag_initial_rect_, note.rect));
+            EditPayload cmd;
+            cmd.kind = EditPayload::Kind::kAnnotationDelta;
+            cmd.annotation_delta = EditPayload::AnnotationMoveDelta{
+                note.id, annotation_drag_initial_rect_, note.rect};
+            undo_stack_->push(new CanvasEditCommand(
+                this, std::move(cmd), QStringLiteral("Move Annotation"),
+                /*already_applied=*/false));
             emit StatusChanged();
           }
           break;
@@ -280,6 +292,7 @@ void CanvasWidget::CommitActiveDrag() {
     case DragKind::kHudDrag:
     case DragKind::kRightPress:
       drag_kind_ = DragKind::kNone;
+      active_gesture_.emplace<std::monostate>();
       setCursor(Qt::ArrowCursor);
       return;
   }
@@ -307,8 +320,10 @@ void CanvasWidget::CancelActiveDrag() {
       }
       return;
     case DragKind::kHudDrag:
-      hud_has_custom_pos_ = hud_drag_had_custom_pos_;
-      hud_pos_ = hud_drag_start_pos_;
+      if (const auto hud = TakeGesture<HudDragSession>()) {
+        hud_has_custom_pos_ = hud->had_custom_pos;
+        hud_pos_ = hud->start_pos;
+      }
       update();
       return;
     case DragKind::kRightPress:
@@ -417,7 +432,7 @@ void CanvasWidget::CancelActiveDrag() {
       RefreshAfterIncrementalEdit();
       return;
     case DragKind::kLinkAnnotation:
-      annotation_link_ = {};
+      active_gesture_.emplace<std::monostate>();
       drag_button_ = Qt::NoButton;
       update();
       return;
@@ -446,7 +461,7 @@ void CanvasWidget::CancelActiveDrag() {
     case DragKind::kMoveSegment:
       drag_button_ = Qt::NoButton;
       RestoreSegmentPreview();
-      segment_drag_ = {};
+      active_gesture_.emplace<std::monostate>();
       RefreshAfterIncrementalEdit();
       return;
     case DragKind::kMoveVertex:
@@ -454,19 +469,19 @@ void CanvasWidget::CancelActiveDrag() {
       RefreshAfterIncrementalEdit();
       return;
     case DragKind::kResizeBlock: {
-      if (mode_ == RouteMode::kSync && sync_router_) {
-        (void)sync_router_->UpdateBlockPins(
-            resize_block_id_, resize_initial_rect_, resize_initial_pins_);
-        const auto changed = sync_router_->RerouteAffected({resize_block_id_});
-        UpdateRouteCacheForIds(changed);
-      } else if (mode_ == RouteMode::kAsync && async_router_) {
-        (void)async_router_->UpdateBlockPins(
-            resize_block_id_, resize_initial_rect_, resize_initial_pins_);
-        async_router_->Settle();
+      if (const auto rs = TakeGesture<ResizeBlockSession>()) {
+        if (mode_ == RouteMode::kSync && sync_router_) {
+          (void)sync_router_->UpdateBlockPins(rs->block_id, rs->initial_rect,
+                                              rs->initial_pins);
+          const auto changed = sync_router_->RerouteAffected({rs->block_id});
+          UpdateRouteCacheForIds(changed);
+        } else if (mode_ == RouteMode::kAsync && async_router_) {
+          (void)async_router_->UpdateBlockPins(rs->block_id, rs->initial_rect,
+                                               rs->initial_pins);
+          async_router_->Settle();
+        }
+        RestoreRoutesBatch(rs->before_routes);
       }
-      RestoreRoutesBatch(resize_before_routes_);
-      resize_before_routes_.clear();
-      resize_initial_pins_.clear();
       RefreshWorldBounds();
       RefreshAfterIncrementalEdit();
       return;

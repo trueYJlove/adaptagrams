@@ -15,6 +15,8 @@
 #include <QWheelEvent>
 #include <algorithm>
 
+using namespace canvas::core;
+
 void CanvasTestPeer::StepSmokeDrag(CanvasWidget* w,
                                    const std::vector<localroute::Id>& ids,
                                    double dx, double dy) {

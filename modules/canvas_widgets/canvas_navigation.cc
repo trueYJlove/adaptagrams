@@ -10,6 +10,8 @@
 
 #include "canvas_widget.h"
 
+using namespace canvas::core;
+
 using namespace canvas_geometry;
 
 void CanvasWidget::SetFitAnimationMs(int ms) {
@@ -704,18 +706,6 @@ bool CanvasWidget::EnterSubsystem(localroute::Id block_id, bool bypass_mask) {
     return false;
   }
   const std::string visual_name = visual->name;
-
-  auto& pages = canvas_model_.hierarchy();
-  auto page = std::find_if(pages.begin(), pages.end(),
-                           [block_id](const HierarchyPage& item) {
-                             return item.parent_subsystem_id == block_id;
-                           });
-  if (page == pages.end()) {
-    HierarchyPage child_page;
-    child_page.name = visual_name;
-    child_page.parent_subsystem_id = block_id;
-    pages.push_back(std::move(child_page));
-  }
 
   if (nav_history_.empty()) {
     PushNavHistory();

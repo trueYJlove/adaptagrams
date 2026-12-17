@@ -11,16 +11,18 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
-#include "canvas_model.h"
-#include "interaction_config.h"
+#include "canvas/core/canvas_model.h"
+#include "canvas/core/interaction_config.h"
 #include "localroute/local_orthogonal_router.h"
 
 struct CanvasPageSnapshot {
   std::unique_ptr<localroute::LocalOrthogonalRouter> router;
-  CanvasModel model;
+  canvas::core::CanvasModel model;
   int mode = 1;  // 0 = kAsync, 1 = kSync
   double zoom = 1.0;
   QPointF pan_offset;
@@ -30,13 +32,13 @@ struct CanvasPageSnapshot {
   localroute::Id next_conn_id = 1;
   localroute::Id next_annotation_id = 1;
 
-  void UpdatePreview(CanvasBlockState* owner) const;
+  void UpdatePreview(canvas::core::CanvasBlockState* owner) const;
 };
 
 namespace canvas_widget_detail {
 
 inline localroute::Config BuildRouterConfig(
-    bool nudging, const InteractionConfig& interaction) {
+    bool nudging, const canvas::core::InteractionConfig& interaction) {
   localroute::Config cfg;
   cfg.enable_channel_nudging = nudging;
   cfg.pin_stub = std::max(0.0, interaction.preferred_pin_stub_world_px);
@@ -105,6 +107,70 @@ struct PinHit {
   localroute::Id block_id = 0;
   localroute::Id pin_id = 0;
   localroute::Point world_pos{0.0, 0.0};
+};
+
+// Active only for kLinkAnnotation: never borrows move/resize snapshots.
+struct AnnotationLinkSession {
+  localroute::Id source = 0;
+  QPointF start;
+  QPointF pointer;
+};
+
+// The kMoveVertex gesture owns a single route and its visual flag.
+struct VertexDragSession {
+  localroute::Id connection = 0;
+  std::size_t vertex = 0;
+  localroute::Route before;
+  bool was_manual_diagonal = false;
+  bool previewed = false;
+};
+
+// Active only for kReattachEndpoint. The original wire remains connected
+// throughout the preview, even when its source is being moved.
+struct ReattachEndpointSession {
+  localroute::Conn original;
+  bool move_source = false;
+  PinHit anchor;
+  QPointF press_screen;
+};
+
+// kMoveSegment owns only routes actually returned by MoveRouteSegment.
+// Index may change when the router splits the first/last segment.
+struct SegmentDragSession {
+  struct Candidate {
+    localroute::Route before;
+    bool touched = false;
+  };
+  localroute::Id connection = 0;
+  std::size_t press_index = 0;
+  bool vertical = false;
+  QPointF press_world;
+  std::optional<QPointF> last_pointer;
+  std::optional<std::size_t> preview_index;
+  std::unordered_map<localroute::Id, Candidate> candidates;
+};
+
+struct SubsystemPortMoveSession {
+  localroute::Id block = 0;
+  localroute::Id pin = 0;
+  QPointF press_screen;
+  std::vector<localroute::Pin> before_pins;
+  std::vector<std::pair<localroute::Id, localroute::Route>> before_routes;
+  bool previewed = false;
+};
+
+struct ResizeBlockSession {
+  localroute::Id block_id = 0;
+  int corner = 0;
+  localroute::Rect initial_rect{};
+  std::vector<localroute::Pin> initial_pins;
+  std::vector<std::pair<localroute::Id, localroute::Route>> before_routes;
+};
+
+struct HudDragSession {
+  QPointF grab_offset;
+  QPointF start_pos;
+  bool had_custom_pos = false;
 };
 
 struct BadgeHitRect {

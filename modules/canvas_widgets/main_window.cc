@@ -31,6 +31,8 @@
 
 #include "ui_icons.h"
 
+using namespace canvas::core;
+
 MainWindow::MainWindow(int initial_scale,
                        canvas::core::ConfigService* config_service,
                        QWidget* parent)

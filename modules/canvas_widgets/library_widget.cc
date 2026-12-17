@@ -19,6 +19,8 @@
 
 #include "canvas/render/block_symbol_painter.h"
 
+using namespace canvas::core;
+
 namespace {
 
 constexpr int kRoleTemplateData = Qt::UserRole + 1;
