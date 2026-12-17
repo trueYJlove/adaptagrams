@@ -32,8 +32,9 @@ jobs:
           if (-not $vsInstallDir) {
             throw 'Visual Studio installation with C++ x64 tools was not found.'
           }
-          $env:VSINSTALLDIR = $vsInstallDir.Trim()
-          cmd.exe /d /c 'call "%VSINSTALLDIR%\VC\Auxiliary\Build\vcvars64.bat" && python -u scripts\check_windows_release.py ${{ matrix.config }}'
+          Remove-Item Env:VSINSTALLDIR -ErrorAction SilentlyContinue
+          $env:VS_ROOT = $vsInstallDir.Trim()
+          cmd.exe /d /c 'call "%VS_ROOT%\VC\Auxiliary\Build\vcvars64.bat" && python -u scripts\check_windows_release.py ${{ matrix.config }}'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   # Stable check for a required status or a future release workflow. A skipped

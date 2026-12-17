@@ -14,9 +14,9 @@
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+#endif
 
 using namespace canvas::core;
-#endif
 
 namespace ui_tests {
 namespace {
