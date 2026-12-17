@@ -50,7 +50,7 @@ void CanvasWidget::wheelEvent(QWheelEvent* event) {
 #if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
   QT_WARNING_POP
 #endif
-  if (hud_visible_ && HudRect().contains(wheel_pos)) {
+  if (scene_.visual.hud_visible && HudRect().contains(wheel_pos)) {
     event->accept();
     return;
   }
@@ -120,7 +120,7 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
                                     const PinHit* pre_pin,
                                     localroute::Id pre_area,
                                     localroute::Id pre_dyn_plus) {
-  if (hud_visible_) {
+  if (scene_.visual.hud_visible) {
     const QRectF hud_rect = HudRect();
     if (hud_rect.contains(pos)) {
       setCursor(HudCloseRect(hud_rect).contains(pos)
@@ -143,7 +143,7 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
     setCursor(canvas_cursors::PaintbrushCursor());
     return;
   }
-  if (space_pressed_) {
+  if (interaction_.pointer.space_pressed) {
     setCursor(Qt::OpenHandCursor);
     return;
   }
@@ -185,7 +185,7 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
       has_precomputed_hover && pre_pin
           ? pre_pin->valid
           : HitTestPin(pos, interaction_config_.port_hit_radius_px,
-                       click_connect_active_)
+                       interaction_.wiring.click_connect_active)
                 .valid;
   if (pin_valid) {
     setCursor(Qt::CrossCursor);
@@ -236,45 +236,45 @@ void CanvasWidget::UpdateIdleCursor(const QPointF& pos,
 
 void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   CancelCameraAnimation();
-  if (drag_kind_ != DragKind::kNone) return;
+  if (interaction_.pointer.drag_kind != DragKind::kNone) return;
   if (overlays_.edit_time_popup && overlays_.edit_time_popup->isVisible())
     overlays_.edit_time_popup->hide();
   if (overlays_.port_value_popover &&
       overlays_.port_value_popover->isVisible()) {
     overlays_.port_value_popover->hide();
   }
-  last_mouse_pos_ = event->pos();
-  pointer_in_canvas_ = true;
-  drag_button_ = event->button();
-  right_drag_exceeded_ = false;
-  shift_at_press_ = event->modifiers() & Qt::ShiftModifier;
-  shift_click_toggle_pending_ = false;
-  shift_click_block_ = 0;
-  axis_lock_ = 0;
-  drag_duplicate_ = false;
-  shift_disconnect_performed_ = false;
-  shift_disconnected_conns_.clear();
-  shift_signal_visuals_.clear();
-  shift_dangling_signals_.clear();
+  interaction_.pointer.last_mouse_pos = event->pos();
+  interaction_.pointer.pointer_in_canvas = true;
+  interaction_.pointer.drag_button = event->button();
+  interaction_.pointer.right_drag_exceeded = false;
+  interaction_.pointer.shift_at_press = event->modifiers() & Qt::ShiftModifier;
+  interaction_.pointer.shift_click_toggle_pending = false;
+  interaction_.pointer.shift_click_block = 0;
+  interaction_.pointer.axis_lock = 0;
+  interaction_.block_drag.duplicate = false;
+  interaction_.block_drag.shift_disconnect_performed = false;
+  interaction_.block_drag.shift_disconnected_conns.clear();
+  interaction_.block_drag.shift_signal_visuals.clear();
+  interaction_.block_drag.shift_dangling_signals.clear();
 
   // Layer 5 priority: Diagnostics HUD (close button, header drag, full-card shield).
-  if (hud_visible_) {
+  if (scene_.visual.hud_visible) {
     const QRectF hud_rect = HudRect();
     if (hud_rect.contains(event->pos())) {
       if (event->button() == Qt::LeftButton) {
         if (HudCloseRect(hud_rect).contains(event->pos())) {
-          space_gesture_consumed_ = true;
+          interaction_.pointer.space_gesture_consumed = true;
           space_hold_timer_.stop();
           SetHudVisible(false);
           event->accept();
           return;
         }
         if (HudHeaderRect(hud_rect).contains(event->pos())) {
-          drag_kind_ = DragKind::kHudDrag;
-          active_gesture_.emplace<HudDragSession>(
-              HudDragSession{QPointF(event->pos()) - hud_rect.topLeft(),
-                             hud_rect.topLeft(), hud_has_custom_pos_});
-          space_gesture_consumed_ = true;
+          interaction_.pointer.drag_kind = DragKind::kHudDrag;
+          active_gesture_.emplace<HudDragSession>(HudDragSession{
+              QPointF(event->pos()) - hud_rect.topLeft(), hud_rect.topLeft(),
+              scene_.visual.hud_has_custom_pos});
+          interaction_.pointer.space_gesture_consumed = true;
           space_hold_timer_.stop();
           setCursor(Qt::ClosedHandCursor);
           event->accept();
@@ -292,17 +292,17 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     if (map_rect.contains(event->pos())) {
       if (event->button() == Qt::LeftButton) {
         if (MinimapCloseRect(map_rect).contains(event->pos())) {
-          minimap_visible_ = false;
-          minimap_close_hovered_ = false;
-          space_gesture_consumed_ = true;
+          interaction_.pointer.minimap_visible = false;
+          interaction_.pointer.minimap_close_hovered = false;
+          interaction_.pointer.space_gesture_consumed = true;
           space_hold_timer_.stop();
           SetMinimapMode(canvas::core::MinimapMode::kOff);
           update();
           event->accept();
           return;
         }
-        drag_kind_ = DragKind::kMinimapPan;
-        space_gesture_consumed_ = true;
+        interaction_.pointer.drag_kind = DragKind::kMinimapPan;
+        interaction_.pointer.space_gesture_consumed = true;
         space_hold_timer_.stop();
         localroute::Rect bounds;
         double scale = 1.0;
@@ -325,10 +325,11 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
         if (vp_map.contains(event->pos())) {
           const QPointF cur_center((vp_world.l + vp_world.r) * 0.5,
                                    (vp_world.t + vp_world.b) * 0.5);
-          minimap_pan_has_offset_ = true;
-          minimap_pan_grab_offset_world_ = cur_center - cursor_world;
+          interaction_.pointer.minimap_pan_has_offset = true;
+          interaction_.pointer.minimap_pan_grab_offset_world =
+              cur_center - cursor_world;
         } else {
-          minimap_pan_has_offset_ = false;
+          interaction_.pointer.minimap_pan_has_offset = false;
           PanViewportCenterTo(cursor_world);
         }
       }
@@ -352,24 +353,26 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   if (event->button() == Qt::LeftButton &&
       overlays_.palette_tool != PaletteTool::kPointer) {
     if (overlays_.palette_tool == PaletteTool::kZoom) {
-      drag_kind_ = DragKind::kZoomBox;
-      drag_start_world_ = ScreenToWorld(event->pos());
-      drag_current_world_ = drag_start_world_;
+      interaction_.pointer.drag_kind = DragKind::kZoomBox;
+      interaction_.pointer.drag_start_world = ScreenToWorld(event->pos());
+      interaction_.pointer.drag_current_world =
+          interaction_.pointer.drag_start_world;
       return;
     }
     if (overlays_.palette_tool == PaletteTool::kArea) {
       if (GuardCanvasLocked()) return;
-      drag_kind_ = DragKind::kCreateAreaBox;
-      drag_start_world_ = ScreenToWorld(event->pos());
-      drag_current_world_ = drag_start_world_;
+      interaction_.pointer.drag_kind = DragKind::kCreateAreaBox;
+      interaction_.pointer.drag_start_world = ScreenToWorld(event->pos());
+      interaction_.pointer.drag_current_world =
+          interaction_.pointer.drag_start_world;
       return;
     }
     if (overlays_.palette_tool == PaletteTool::kAnnotation) {
       if (GuardCanvasLocked()) return;
       const QPointF wp = ScreenToWorld(event->pos());
-      if (!CheckIdCapacity(next_annotation_id_)) return;
+      if (!CheckIdCapacity(scene_.routing.next_annotation_id)) return;
       CanvasAnnotation a;
-      a.id = next_annotation_id_++;
+      a.id = scene_.routing.next_annotation_id++;
       a.kind = CanvasAnnotationKind::kNote;
       a.rect = {wp.x(), wp.y(), wp.x() + 180.0, wp.y() + 68.0};
       a.text = "Annotation";
@@ -392,15 +395,17 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   }
 
   // Layer 5 priority: Signal Line Healing clickable pill.
-  if (event->button() == Qt::LeftButton && active_healing_id_ != 0 &&
-      healing_prompt_screen_rect_.contains(event->pos())) {
+  if (event->button() == Qt::LeftButton &&
+      interaction_.pointer.active_healing_id != 0 &&
+      interaction_.pointer.healing_prompt_screen_rect.contains(event->pos())) {
     if (GuardCanvasLocked()) return;
-    (void)HealSignalPair(active_healing_id_);
+    (void)HealSignalPair(interaction_.pointer.active_healing_id);
     return;
   }
 
-  if (has_empty_box_cue_ && event->button() == Qt::LeftButton) {
-    has_empty_box_cue_ = false;
+  if (interaction_.pointer.has_empty_box_cue &&
+      event->button() == Qt::LeftButton) {
+    interaction_.pointer.has_empty_box_cue = false;
     SyncActionBarOverlay();
     update();
   }
@@ -409,20 +414,21 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
       !overlays_.bus_element_picker->geometry().contains(event->pos())) {
     overlays_.bus_element_picker->hide();
   }
-  pressed_already_single_selected_block_ = false;
-  pressed_single_block_id_ = 0;
+  interaction_.selection.pressed_already_single_selected_block = false;
+  interaction_.selection.pressed_single_block_id = 0;
 
   // Panning via Middle mouse or Space+Left.
   if (event->button() == Qt::MiddleButton ||
-      (event->button() == Qt::LeftButton && space_pressed_)) {
-    if (space_pressed_) {
-      space_gesture_consumed_ = true;
-      minimap_visible_ = false;
+      (event->button() == Qt::LeftButton &&
+       interaction_.pointer.space_pressed)) {
+    if (interaction_.pointer.space_pressed) {
+      interaction_.pointer.space_gesture_consumed = true;
+      interaction_.pointer.minimap_visible = false;
       space_hold_timer_.stop();
       SetHintsMode(HintsMode::kPanAndZoom);
     }
-    drag_kind_ = DragKind::kPan;
-    pan_button_ = event->button();
+    interaction_.pointer.drag_kind = DragKind::kPan;
+    interaction_.pointer.pan_button = event->button();
     setCursor(Qt::ClosedHandCursor);
     return;
   }
@@ -430,14 +436,17 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   // Right mouse button: record press for Right-click menu vs Right-drag
   // clone/branch conflict resolution (Spec §7.2).
   if (event->button() == Qt::RightButton) {
-    right_press_screen_ = event->pos();
-    right_press_world_ = ScreenToWorld(event->pos());
-    right_target_block_id_ = HitTestBlock(right_press_world_);
-    right_target_conn_id_ = 0;
-    if (right_target_block_id_ == std::numeric_limits<localroute::Id>::max()) {
-      (void)HitTestWire(event->pos(), &right_target_conn_id_);
+    interaction_.pointer.right_press_screen = event->pos();
+    interaction_.pointer.right_press_world = ScreenToWorld(event->pos());
+    interaction_.pointer.right_target_block_id =
+        HitTestBlock(interaction_.pointer.right_press_world);
+    interaction_.pointer.right_target_conn_id = 0;
+    if (interaction_.pointer.right_target_block_id ==
+        std::numeric_limits<localroute::Id>::max()) {
+      (void)HitTestWire(event->pos(),
+                        &interaction_.pointer.right_target_conn_id);
     }
-    drag_kind_ = DragKind::kRightPress;
+    interaction_.pointer.drag_kind = DragKind::kRightPress;
     return;
   }
   if (event->button() != Qt::LeftButton) return;
@@ -478,18 +487,21 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   }
 
   // Click-to-connect or Branch Gesture #4 (selected wire -> click blue '>').
-  if (!is_canvas_locked() && click_connect_active_) {
-    if (click_connect_dangling_id_ == 0) {
+  if (!is_canvas_locked() && interaction_.wiring.click_connect_active) {
+    if (interaction_.wiring.click_connect_dangling_id == 0) {
       localroute::Id target_did = 0;
       if (HitTestDanglingEndpoint(event->pos(), &target_did) &&
-          ConnectDanglingToPin(target_did, click_connect_src_)) {
+          ConnectDanglingToPin(target_did,
+                               interaction_.wiring.click_connect_src)) {
         if (!(event->modifiers() & Qt::ShiftModifier)) {
           CancelPortClickConnect();
         } else {
-          compatible_port_targets_ =
-              CollectCompatiblePortTargets(click_connect_src_);
-          compatible_dangling_targets_ =
-              CollectCompatibleDanglingTargets(click_connect_src_);
+          interaction_.wiring.compatible_port_targets =
+              CollectCompatiblePortTargets(
+                  interaction_.wiring.click_connect_src);
+          interaction_.wiring.compatible_dangling_targets =
+              CollectCompatibleDanglingTargets(
+                  interaction_.wiring.click_connect_src);
           update();
         }
         return;
@@ -497,16 +509,19 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     }
     PinHit target =
         HitTestPin(event->pos(), interaction_config_.port_hit_radius_px, true);
-    if (ShouldSkipOppositeBusbarPin(click_connect_src_, target)) {
+    if (ShouldSkipOppositeBusbarPin(interaction_.wiring.click_connect_src,
+                                    target)) {
       target = PinHit{};
     }
-    if (target.valid && ArePinsCompatible(click_connect_src_, target)) {
-      if (click_connect_dangling_id_ != 0) {
-        (void)ConnectDanglingToPin(click_connect_dangling_id_, target);
+    if (target.valid &&
+        ArePinsCompatible(interaction_.wiring.click_connect_src, target)) {
+      if (interaction_.wiring.click_connect_dangling_id != 0) {
+        (void)ConnectDanglingToPin(
+            interaction_.wiring.click_connect_dangling_id, target);
         CancelPortClickConnect();
         return;
       }
-      const PinHit a = click_connect_src_;
+      const PinHit a = interaction_.wiring.click_connect_src;
       const PinHit b = target;
       const auto& blocks = ActiveView().all_blocks();
       const auto bit_a = blocks.find(a.block_id);
@@ -524,32 +539,35 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
       if (!(event->modifiers() & Qt::ShiftModifier)) {
         CancelPortClickConnect();
       } else {
-        compatible_port_targets_ =
-            CollectCompatiblePortTargets(click_connect_src_);
-        compatible_dangling_targets_ =
-            CollectCompatibleDanglingTargets(click_connect_src_);
+        interaction_.wiring.compatible_port_targets =
+            CollectCompatiblePortTargets(interaction_.wiring.click_connect_src);
+        interaction_.wiring.compatible_dangling_targets =
+            CollectCompatibleDanglingTargets(
+                interaction_.wiring.click_connect_src);
         update();
       }
       return;
     }
-    const BusbarAttachTarget busbar_target =
-        HitTestBusbarAttachTarget(event->pos(), click_connect_src_);
+    const BusbarAttachTarget busbar_target = HitTestBusbarAttachTarget(
+        event->pos(), interaction_.wiring.click_connect_src);
     if (busbar_target.valid) {
-      if (click_connect_dangling_id_ != 0) {
-        (void)ConnectDanglingToBusbar(click_connect_dangling_id_, busbar_target);
+      if (interaction_.wiring.click_connect_dangling_id != 0) {
+        (void)ConnectDanglingToBusbar(
+            interaction_.wiring.click_connect_dangling_id, busbar_target);
         CancelPortClickConnect();
         return;
       }
-      (void)ConnectPinToBusbarDynamicPort(click_connect_src_.block_id,
-                                          click_connect_src_.pin_id,
-                                          busbar_target);
+      (void)ConnectPinToBusbarDynamicPort(
+          interaction_.wiring.click_connect_src.block_id,
+          interaction_.wiring.click_connect_src.pin_id, busbar_target);
       if (!(event->modifiers() & Qt::ShiftModifier)) {
         CancelPortClickConnect();
       } else {
-        compatible_port_targets_ =
-            CollectCompatiblePortTargets(click_connect_src_);
-        compatible_dangling_targets_ =
-            CollectCompatibleDanglingTargets(click_connect_src_);
+        interaction_.wiring.compatible_port_targets =
+            CollectCompatiblePortTargets(interaction_.wiring.click_connect_src);
+        interaction_.wiring.compatible_dangling_targets =
+            CollectCompatibleDanglingTargets(
+                interaction_.wiring.click_connect_src);
         update();
       }
       return;
@@ -574,9 +592,9 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     }
     active_gesture_.emplace<ResizeBlockSession>(std::move(session));
     ClearAllSelectionSets();
-    selected_blocks_.insert(resize_id);
+    interaction_.selection.blocks.insert(resize_id);
     SetReferenceBlock(resize_id);
-    drag_kind_ = DragKind::kResizeBlock;
+    interaction_.pointer.drag_kind = DragKind::kResizeBlock;
     SetHintsMode(HintsMode::kResize);
     if (resize_corner == 4 || resize_corner == 5) {
       setCursor(Qt::SizeHorCursor);
@@ -612,11 +630,12 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
                                   reattach_start,
                                   {true, anchor_blk, anchor_pin, anchor_pos},
                                   event->pos()});
-      hover_pin_ = {};
-      hover_busbar_target_ = {};
-      drag_start_world_ = QPointF(anchor_pos.x, anchor_pos.y);
-      drag_current_world_ = ScreenToWorld(event->pos());
-      drag_kind_ = DragKind::kReattachEndpoint;
+      interaction_.wiring.hover_pin = {};
+      interaction_.wiring.hover_busbar_target = {};
+      interaction_.pointer.drag_start_world =
+          QPointF(anchor_pos.x, anchor_pos.y);
+      interaction_.pointer.drag_current_world = ScreenToWorld(event->pos());
+      interaction_.pointer.drag_kind = DragKind::kReattachEndpoint;
       setCursor(canvas_cursors::HollowCircleCursor());
       update();
       return;
@@ -628,28 +647,31 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
   localroute::Id hit_dangling_ep = 0;
   if (!is_canvas_locked() &&
       HitTestDanglingEndpoint(event->pos(), &hit_dangling_ep) &&
-      (selected_dangling_ids_.count(hit_dangling_ep) != 0 ||
-       !HitTestPin(event->pos(), interaction_config_.port_hit_radius_px).valid)) {
+      (interaction_.selection.dangling_ids.count(hit_dangling_ep) != 0 ||
+       !HitTestPin(event->pos(), interaction_config_.port_hit_radius_px)
+            .valid)) {
     for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
       if (d.id != hit_dangling_ep) continue;
       const PinHit anchor = DanglingAttachedPinHit(d);
       if (anchor.valid) {
-        selected_blocks_.clear();
-        highlighted_conns_.clear();
-        selected_annotations_.clear();
-        selected_area_ids_.clear();
-        selected_area_id_ = 0;
-        selected_dangling_ids_.clear();
-        selected_dangling_ids_.insert(hit_dangling_ep);
-        drag_dangling_id_ = hit_dangling_ep;
-        drag_dangling_press_screen_ = event->pos();
-        wire_src_ = anchor;
-        drag_start_world_ =
+        interaction_.selection.blocks.clear();
+        interaction_.selection.highlighted_conns.clear();
+        interaction_.selection.annotations.clear();
+        interaction_.selection.area_ids.clear();
+        interaction_.selection.selected_area_id = 0;
+        interaction_.selection.dangling_ids.clear();
+        interaction_.selection.dangling_ids.insert(hit_dangling_ep);
+        interaction_.wiring.drag_dangling_id = hit_dangling_ep;
+        interaction_.wiring.drag_dangling_press_screen = event->pos();
+        interaction_.wiring.wire_src = anchor;
+        interaction_.pointer.drag_start_world =
             QPointF(anchor.world_pos.x, anchor.world_pos.y);
         const localroute::Point free_end = DanglingFreeEndWorldPos(d);
-        drag_current_world_ = QPointF(free_end.x, free_end.y);
-        compatible_port_targets_ = CollectCompatiblePortTargets(anchor);
-        drag_kind_ = DragKind::kDragDanglingEndpoint;
+        interaction_.pointer.drag_current_world =
+            QPointF(free_end.x, free_end.y);
+        interaction_.wiring.compatible_port_targets =
+            CollectCompatiblePortTargets(anchor);
+        interaction_.pointer.drag_kind = DragKind::kDragDanglingEndpoint;
         setCursor(canvas_cursors::HollowCircleCursor());
         SyncActionBarOverlay();
         update();

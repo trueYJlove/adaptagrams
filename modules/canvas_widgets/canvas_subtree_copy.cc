@@ -126,12 +126,12 @@ bool CanvasWidget::CaptureSubtrees(const std::vector<Id>& roots,
   std::unordered_set<Id> seen;
   auto enqueue = [&](Id id, Id parent, const CanvasModel& model) {
     if (!IsContainer(model.FindBlock(id))) return;
-    if (saved_pages_.count(id)) pending.push_back({id, parent});
+    if (scene_.pages.saved_pages.count(id)) pending.push_back({id, parent});
   };
-  for (Id id : roots) enqueue(id, current_page_id_, canvas_model_);
+  for (Id id : roots) enqueue(id, scene_.pages.current_page_id, canvas_model_);
   for (std::size_t i = 0; i < pending.size(); ++i) {
     const auto [id, parent] = pending[i];
-    const auto& source = saved_pages_.at(id);
+    const auto& source = scene_.pages.saved_pages.at(id);
     if (!source || !source->router || source->parent_subsystem_id != parent ||
         !seen.insert(id).second) {
       emit StatusMessageRequested(tr("Cannot copy an inconsistent page tree."));
@@ -159,10 +159,11 @@ bool CanvasWidget::CheckCopyCapacity(std::size_t blocks,
     annotations += AnnotationIdCount(model.annotations());
     heals += model.healing_pairs().size();
   }
-  if (PageIdCounters::CanAllocate(next_block_id_, blocks) &&
-      PageIdCounters::CanAllocate(next_conn_id_, connections) &&
-      PageIdCounters::CanAllocate(next_annotation_id_, annotations) &&
-      PageIdCounters::CanAllocate(next_healing_id_, heals))
+  if (PageIdCounters::CanAllocate(scene_.routing.next_block_id, blocks) &&
+      PageIdCounters::CanAllocate(scene_.routing.next_conn_id, connections) &&
+      PageIdCounters::CanAllocate(scene_.routing.next_annotation_id,
+                                  annotations) &&
+      PageIdCounters::CanAllocate(scene_.routing.next_healing_id, heals))
     return true;
   emit StatusMessageRequested(
       tr("Not enough project IDs to copy the selection."));
@@ -181,20 +182,21 @@ bool CanvasWidget::PrepareBlockCopies(
                                : ActiveView().all_conns().size();
   if (!CheckCopyCapacity(roots.size(), connections, pages, annotations))
     return false;
-  PageIdCounters next{next_block_id_, next_conn_id_, next_annotation_id_,
-                      next_healing_id_};
+  PageIdCounters next{scene_.routing.next_block_id, scene_.routing.next_conn_id,
+                      scene_.routing.next_annotation_id,
+                      scene_.routing.next_healing_id};
   std::unordered_map<Id, Owner> owners;
   for (Id old : roots) {
     copies->ids.emplace(old, next.block);
     if (!pages.empty())
-      owners.emplace(old, Owner{next.block, current_page_id_});
+      owners.emplace(old, Owner{next.block, scene_.pages.current_page_id});
     ++next.block;
   }
   try {
     for (const auto& page : pages) {
       const auto& src = page.data;
       const auto [id, parent] = owners.at(src.page_id);
-      if (saved_pages_.count(id) || copies->pages.count(id))
+      if (scene_.pages.saved_pages.count(id) || copies->pages.count(id))
         throw std::logic_error("duplicate page ID");
       auto snapshot = std::make_unique<PageSnapshot>();
       snapshot->router =
@@ -211,10 +213,10 @@ bool CanvasWidget::PrepareBlockCopies(
     emit StatusMessageRequested(tr("Cannot copy page: %1").arg(error.what()));
     return false;
   }
-  next_block_id_ = next.block;
-  next_conn_id_ = next.connection;
-  next_annotation_id_ = next.annotation;
-  next_healing_id_ = next.healing;
+  scene_.routing.next_block_id = next.block;
+  scene_.routing.next_conn_id = next.connection;
+  scene_.routing.next_annotation_id = next.annotation;
+  scene_.routing.next_healing_id = next.healing;
   return true;
 }
 
@@ -243,7 +245,8 @@ bool CanvasWidget::BeginAreaCopy(BlockCopies* copies) {
 
   // Same-page copies keep live external targets. Missing ones retain only
   // their fallback point, never a number that a new object might acquire.
-  const auto ids = AssignAnnotationIds(&group, &next_annotation_id_);
+  const auto ids =
+      AssignAnnotationIds(&group, &scene_.routing.next_annotation_id);
   const auto target = [](Id id, const IdMap& mapped, const auto& live) {
     if (const Id copy = Resolve(mapped, id)) return copy;
     return live.count(id) ? id : Id{0};
@@ -257,12 +260,12 @@ bool CanvasWidget::BeginAreaCopy(BlockCopies* copies) {
   }
 
   area->dup_spawned = true;
-  pending_dup_cmd_ = EditPayload{};
-  pending_dup_cmd_.kind = EditPayload::Kind::kAddItems;
-  pending_dup_cmd_.before_annotations = annotations;
+  interaction_.block_drag.pending_dup_cmd = EditPayload{};
+  interaction_.block_drag.pending_dup_cmd.kind = EditPayload::Kind::kAddItems;
+  interaction_.block_drag.pending_dup_cmd.before_annotations = annotations;
   area->initial_rect = group.front().rect;
   area->area_id = group.front().id;
-  selected_area_id_ = area->area_id;
+  interaction_.selection.selected_area_id = area->area_id;
   area->ann_initial.clear();
   for (auto& item : group) {
     item.z_order = canvas_model_.NextZOrder();
@@ -278,7 +281,7 @@ void CanvasWidget::InstallCopiedPages(BlockCopies* copies) {
     const Id id = entry.first;
     auto& page = *entry.second;
     CanvasModel& parent =
-        page.parent_subsystem_id == current_page_id_
+        page.parent_subsystem_id == scene_.pages.current_page_id
             ? canvas_model_
             : copies->pages.at(page.parent_subsystem_id)->model;
     if (auto* block = parent.FindBlock(id)) {
@@ -286,5 +289,5 @@ void CanvasWidget::InstallCopiedPages(BlockCopies* copies) {
       page.UpdatePreview(block);
     }
   }
-  saved_pages_.merge(copies->pages);
+  scene_.pages.saved_pages.merge(copies->pages);
 }

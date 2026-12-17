@@ -81,25 +81,26 @@ bool CanvasWidget::IsPointInResizeHandleZone(const QPointF& screen_pos,
 }
 
 localroute::Id CanvasWidget::ActiveResizeHandleBlock() const {
-  if (selection_mode_ || zoom_ < theme_config_.icon_lod_zoom ||
-      is_canvas_locked()) {
+  if (interaction_.pointer.selection_mode ||
+      zoom_ < theme_config_.icon_lod_zoom || is_canvas_locked()) {
     return 0;
   }
   const auto& all_blocks = ActiveView().all_blocks();
   const auto* rs = Gesture<ResizeBlockSession>();
-  if (drag_kind_ == DragKind::kResizeBlock && rs && rs->block_id != 0 &&
-      all_blocks.count(rs->block_id)) {
+  if (interaction_.pointer.drag_kind == DragKind::kResizeBlock && rs &&
+      rs->block_id != 0 && all_blocks.count(rs->block_id)) {
     return rs->block_id;
   }
-  if (hover_block_id_ != 0 &&
-      hover_block_id_ != std::numeric_limits<localroute::Id>::max() &&
-      all_blocks.count(hover_block_id_)) {
-    return hover_block_id_;
+  if (interaction_.selection.hover_block_id != 0 &&
+      interaction_.selection.hover_block_id !=
+          std::numeric_limits<localroute::Id>::max() &&
+      all_blocks.count(interaction_.selection.hover_block_id)) {
+    return interaction_.selection.hover_block_id;
   }
-  if (selected_blocks_.size() == 1) {
-    const localroute::Id bid = *selected_blocks_.begin();
-    if (pointer_in_canvas_ && all_blocks.count(bid) &&
-        IsPointInResizeHandleZone(last_mouse_pos_, bid)) {
+  if (interaction_.selection.blocks.size() == 1) {
+    const localroute::Id bid = *interaction_.selection.blocks.begin();
+    if (interaction_.pointer.pointer_in_canvas && all_blocks.count(bid) &&
+        IsPointInResizeHandleZone(interaction_.pointer.last_mouse_pos, bid)) {
       return bid;
     }
   }
@@ -168,18 +169,19 @@ bool CanvasWidget::HitTestResizeHandle(const QPointF& screen_pos,
 bool CanvasWidget::HitTestSelectedWireEndpoint(const QPointF& screen_pos,
                                                localroute::Id* out_conn_id,
                                                bool* out_is_start) const {
-  if (highlighted_conns_.empty() || zoom_ < ThemeTokens::kIconLodZoom) {
+  if (interaction_.selection.highlighted_conns.empty() ||
+      zoom_ < ThemeTokens::kIconLodZoom) {
     return false;
   }
   const auto& routes = ActiveView().all_routes();
   const double r = interaction_config_.line_endpoint_handle_radius_px + 2.5;
   const double r_sq = r * r;
-  for (localroute::Id cid : highlighted_conns_) {
+  for (localroute::Id cid : interaction_.selection.highlighted_conns) {
     const auto rit = routes.find(cid);
     if (rit == routes.end() || rit->second.points.size() < 2) {
       continue;
     }
-    if (last_trimmed_hi_conns_.count(cid) == 0) {
+    if (interaction_.selection.last_trimmed_hi_conns.count(cid) == 0) {
       const QPointF p_start = WorldToScreen(
           QPointF(rit->second.points.front().x, rit->second.points.front().y));
       const QPointF ds = p_start - screen_pos;
@@ -463,13 +465,13 @@ bool CanvasWidget::HitTestWireVertex(const QPointF& screen_pos,
       world_pos.x() - tol_world, world_pos.y() - tol_world,
       world_pos.x() + tol_world, world_pos.y() + tol_world};
   const auto& routes = ActiveView().all_routes();
-  for (localroute::Id cid : route_spatial_index_.Query(probe)) {
-    const auto idx_it = route_cache_index_.find(cid);
-    if (idx_it == route_cache_index_.end() ||
-        idx_it->second >= route_cache_.size()) {
+  for (localroute::Id cid : scene_.routing.route_spatial_index.Query(probe)) {
+    const auto idx_it = scene_.routing.route_cache_index.find(cid);
+    if (idx_it == scene_.routing.route_cache_index.end() ||
+        idx_it->second >= scene_.routing.route_cache.size()) {
       continue;
     }
-    const CachedRoute& entry = route_cache_[idx_it->second];
+    const CachedRoute& entry = scene_.routing.route_cache[idx_it->second];
     if (entry.status == localroute::Status::kPending) {
       continue;
     }
@@ -502,7 +504,7 @@ bool CanvasWidget::HitTestWire(const QPointF& screen_pos,
       world_pos.x() + tol_world, world_pos.y() + tol_world};
   const auto& view = ActiveView();
   const auto& routes = view.all_routes();
-  for (localroute::Id cid : route_spatial_index_.Query(probe)) {
+  for (localroute::Id cid : scene_.routing.route_spatial_index.Query(probe)) {
     std::vector<localroute::Point> pts;
     const auto rit = routes.find(cid);
     if (rit == routes.end() ||
@@ -550,13 +552,14 @@ bool CanvasWidget::HitTestWireSegment(const QPointF& screen_pos,
   std::size_t best_idx = 0;
   bool best_vert = false;
 
-  for (localroute::Id cid : route_spatial_index_.Query(probe)) {
-    const auto idx_it = route_cache_index_.find(cid);
-    if (idx_it == route_cache_index_.end() ||
-        idx_it->second >= route_cache_.size()) {
+  for (localroute::Id cid : scene_.routing.route_spatial_index.Query(probe)) {
+    const auto idx_it = scene_.routing.route_cache_index.find(cid);
+    if (idx_it == scene_.routing.route_cache_index.end() ||
+        idx_it->second >= scene_.routing.route_cache.size()) {
       continue;
     }
-    if (route_cache_[idx_it->second].status == localroute::Status::kPending) {
+    if (scene_.routing.route_cache[idx_it->second].status ==
+        localroute::Status::kPending) {
       continue;
     }
     const auto rit = routes.find(cid);
@@ -829,8 +832,9 @@ bool CanvasWidget::HitTestBlockNameLabel(const QPointF& screen_pos,
       world.x() + 120.0 * inv_z, world.y() + 40.0 * inv_z};
   const auto& view = ActiveView();
   for (localroute::Id id : view.QueryBlocks(probe)) {
-    const bool selected = selected_blocks_.count(id) != 0;
-    const bool hovered = (id == hover_name_revealed_block_id_);
+    const bool selected = interaction_.selection.blocks.count(id) != 0;
+    const bool hovered =
+        (id == interaction_.selection.hover_name_revealed_block_id);
     if (!canvas_model_.BlockShouldShowName(id, hovered, selected)) {
       continue;
     }
@@ -856,7 +860,7 @@ bool CanvasWidget::HitTestSignalLabel(const QPointF& screen_pos,
       world.x() - 80.0 * inv_z, world.y() - 40.0 * inv_z,
       world.x() + 80.0 * inv_z, world.y() + 40.0 * inv_z};
   const auto& routes = ActiveView().all_routes();
-  for (localroute::Id cid : route_spatial_index_.Query(probe)) {
+  for (localroute::Id cid : scene_.routing.route_spatial_index.Query(probe)) {
     const CanvasSignalState* sig = canvas_model_.FindSignal(cid);
     if (!sig || !sig->visible_name || sig->name.empty()) {
       continue;

@@ -413,7 +413,7 @@ void CanvasWidget::InitRenderPipeline() {
       [this](QPainter& p, const canvas::render::RenderSceneSnapshot&) {
         if (render_state_.backdrop.IsStaticPass()) return;
         DrawLayer5ScreenOverlays(&p);
-        if (hud_visible_) {
+        if (scene_.visual.hud_visible) {
           DrawHud(&p);
         }
       }));
@@ -515,7 +515,8 @@ void CanvasWidget::DrawTraceModeOverlay(QPainter* painter,
             (visual->foreground_color != 0)
                 ? TokenColor(visual->foreground_color)
                 : canvas_render_internal::DomainColor(
-                      visual->domain, physical_domains_color_enabled_,
+                      visual->domain,
+                      scene_.visual.physical_domains_color_enabled,
                       theme_config_);
         const QFont body_font(
             !visual->font_family.empty()
@@ -743,13 +744,15 @@ void DrawOverviewHalos(
 canvas::render::HighlightedBranchPlan CanvasWidget::BuildSelectionBranchPlan(
     const std::vector<localroute::Id>& routed_cids,
     const localroute::LocalOrthogonalRouter& view) const {
-  const bool no_other_sel =
-      selected_blocks_.empty() && selected_dangling_ids_.empty() &&
-      selected_annotations_.empty() && selected_area_ids_.empty() &&
-      selected_area_id_ == 0;
+  const bool no_other_sel = interaction_.selection.blocks.empty() &&
+                            interaction_.selection.dangling_ids.empty() &&
+                            interaction_.selection.annotations.empty() &&
+                            interaction_.selection.area_ids.empty() &&
+                            interaction_.selection.selected_area_id == 0;
   const localroute::Id ref_cid =
-      (reference_kind_ == ReferenceSelectionKind::kConn) ? reference_conn_id_
-                                                         : 0;
+      (interaction_.selection.reference_kind == ReferenceSelectionKind::kConn)
+          ? interaction_.selection.reference_conn_id
+          : 0;
   return canvas::render::BuildHighlightedBranchPlan(
       routed_cids, view.all_conns(), view.all_routes(),
       CachedConnectionNetIds(), no_other_sel,
@@ -759,7 +762,7 @@ canvas::render::HighlightedBranchPlan CanvasWidget::BuildSelectionBranchPlan(
 
 void CanvasWidget::DrawAnnotationSelectionOutline(
     QPainter* painter, const CanvasAnnotation& annotation) const {
-  if (selected_annotations_.count(annotation.id) == 0) return;
+  if (interaction_.selection.annotations.count(annotation.id) == 0) return;
   QPen sel_pen(canvas_render_internal::TokenColor(theme_config_.selection),
                2.0);
   sel_pen.setCosmetic(true);
@@ -777,7 +780,7 @@ void CanvasWidget::DrawAnnotationSelectionOutline(
 
 void CanvasWidget::DrawRubberBandHighlightOverlay(
     QPainter& painter, const localroute::LocalOrthogonalRouter& view) {
-  if (highlighted_conns_.empty()) return;
+  if (interaction_.selection.highlighted_conns.empty()) return;
   const auto& routes = view.all_routes();
   const auto& all_conns = view.all_conns();
   const QColor sel_col =
@@ -823,8 +826,8 @@ void CanvasWidget::DrawRubberBandHighlightOverlay(
   };
 
   std::vector<localroute::Id> rb_routed_cids;
-  rb_routed_cids.reserve(highlighted_conns_.size());
-  for (localroute::Id cid : highlighted_conns_) {
+  rb_routed_cids.reserve(interaction_.selection.highlighted_conns.size());
+  for (localroute::Id cid : interaction_.selection.highlighted_conns) {
     const auto rit = routes.find(cid);
     if (rit != routes.end() &&
         rit->second.status != localroute::Status::kPending &&
@@ -836,7 +839,7 @@ void CanvasWidget::DrawRubberBandHighlightOverlay(
       BuildSelectionBranchPlan(rb_routed_cids, view);
 
   painter.setRenderHint(QPainter::Antialiasing, true);
-  for (localroute::Id cid : highlighted_conns_) {
+  for (localroute::Id cid : interaction_.selection.highlighted_conns) {
     const auto rit = routes.find(cid);
     if (rit == routes.end() ||
         rit->second.status != localroute::Status::kPending ||
@@ -867,7 +870,8 @@ void CanvasWidget::DrawRubberBandHighlightOverlay(
     if (pts.size() < 2) continue;
     const bool is_ref = entry.is_ref_emphasized;
     const CanvasSignalState sig = canvas_render_internal::ResolveRenderSignal(
-        canvas_model_, entry.conn_id, compilation_visual_preview_enabled_);
+        canvas_model_, entry.conn_id,
+        scene_.visual.compilation_preview_enabled);
     const bool has_arrow =
         draw_rb_arrows && entry.emit_arrow && sig.type != SignalType::kPhysical;
     std::vector<localroute::Point> halo_pts = pts;
@@ -923,7 +927,8 @@ void CanvasWidget::DrawRubberBandHighlightOverlay(
   for (const auto& pc : prepared_cores) {
     if (pc.sig_type == SignalType::kPhysical) {
       const QColor p_col = canvas_render_internal::DomainColor(
-          pc.domain, physical_domains_color_enabled_, theme_config_);
+          pc.domain, scene_.visual.physical_domains_color_enabled,
+          theme_config_);
       QPen phys_core_pen(
           p_col, canvas::render::ComputePhysicalWireScreenWidthPx(zoom_),
           Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
@@ -982,9 +987,9 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
   using Backdrop = canvas_widget_detail::SceneBackdropCache;
   auto& backdrop = render_state_.backdrop;
   const bool static_overlay_drag =
-      (drag_kind_ == DragKind::kZoomBox ||
-       drag_kind_ == DragKind::kCreateAreaBox ||
-       (drag_kind_ == DragKind::kRubberBand &&
+      (interaction_.pointer.drag_kind == DragKind::kZoomBox ||
+       interaction_.pointer.drag_kind == DragKind::kCreateAreaBox ||
+       (interaction_.pointer.drag_kind == DragKind::kRubberBand &&
         (render_state_.metrics.visible_block_count +
              render_state_.metrics.visible_conn_count >
          512))) &&
@@ -996,23 +1001,25 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
            render_state_.metrics.visible_conn_count >
        512);
   const bool can_cache_block_move =
-      drag_kind_ == DragKind::kMoveBlocks && !selected_blocks_.empty() &&
-      !drag_duplicate_ && !shift_disconnect_performed_ &&
-      drag_initial_annotations_.empty() && !trace_state_.active &&
-      dense_viewport &&
-      std::none_of(
-          canvas_model_.annotations().begin(),
-          canvas_model_.annotations().end(), [&](const auto& ann) {
-            return std::any_of(
-                ann.connectors.begin(), ann.connectors.end(),
-                [&](const auto& conn) {
-                  return conn.target_block_id != 0 &&
-                         selected_blocks_.count(conn.target_block_id) != 0;
-                });
-          });
-  const bool can_cache_seg_move = drag_kind_ == DragKind::kMoveSegment &&
-                                  !trace_state_.active && dense_viewport &&
-                                  seg_session != nullptr;
+      interaction_.pointer.drag_kind == DragKind::kMoveBlocks &&
+      !interaction_.selection.blocks.empty() &&
+      !interaction_.block_drag.duplicate &&
+      !interaction_.block_drag.shift_disconnect_performed &&
+      interaction_.block_drag.initial_annotations.empty() &&
+      !trace_state_.active && dense_viewport &&
+      std::none_of(canvas_model_.annotations().begin(),
+                   canvas_model_.annotations().end(), [&](const auto& ann) {
+                     return std::any_of(
+                         ann.connectors.begin(), ann.connectors.end(),
+                         [&](const auto& conn) {
+                           return conn.target_block_id != 0 &&
+                                  interaction_.selection.blocks.count(
+                                      conn.target_block_id) != 0;
+                         });
+                   });
+  const bool can_cache_seg_move =
+      interaction_.pointer.drag_kind == DragKind::kMoveSegment &&
+      !trace_state_.active && dense_viewport && seg_session != nullptr;
 
   const Backdrop::Mode target_mode =
       static_overlay_drag ? Backdrop::Mode::kStaticOverlay
@@ -1032,7 +1039,7 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
         !backdrop.MatchesViewport(target_mode, size(), dpr, zoom_, pan_offset_);
     if (!need_rebuild && target_mode == Backdrop::Mode::kActiveMove) {
       if (can_cache_block_move) {
-        need_rebuild = backdrop.dynamic_blocks != selected_blocks_;
+        need_rebuild = backdrop.dynamic_blocks != interaction_.selection.blocks;
       } else if (can_cache_seg_move) {
         need_rebuild = !backdrop.dynamic_blocks.empty();
         for (const auto& kv : seg_session->candidates) {
@@ -1048,8 +1055,8 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
       backdrop.dynamic_conns.clear();
       if (target_mode == Backdrop::Mode::kActiveMove) {
         if (can_cache_block_move) {
-          backdrop.dynamic_blocks = selected_blocks_;
-          for (localroute::Id bid : selected_blocks_) {
+          backdrop.dynamic_blocks = interaction_.selection.blocks;
+          for (localroute::Id bid : interaction_.selection.blocks) {
             for (localroute::Id cid : view.adjacent_conns(bid)) {
               backdrop.dynamic_conns.insert(cid);
             }
@@ -1059,8 +1066,9 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
             backdrop.dynamic_conns.insert(kv.first);
           }
         }
-        backdrop.dynamic_conns.insert(highlighted_conns_.begin(),
-                                      highlighted_conns_.end());
+        backdrop.dynamic_conns.insert(
+            interaction_.selection.highlighted_conns.begin(),
+            interaction_.selection.highlighted_conns.end());
       }
       const int pw = std::max(1, static_cast<int>(std::lround(width() * dpr)));
       const int ph = std::max(1, static_cast<int>(std::lround(height() * dpr)));
@@ -1095,16 +1103,16 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
       DrawLayer2Signals(&painter, vp);
       DrawLayer3BlocksAndAnnotations(&painter, vp);
       backdrop.pass = Backdrop::Pass::kAll;
-    } else if (drag_kind_ == DragKind::kRubberBand) {
+    } else if (interaction_.pointer.drag_kind == DragKind::kRubberBand) {
       // Live hit highlight overlay on large (>512) graphs without rebuilding
       // the full backdrop each frame.
       DrawRubberBandHighlightOverlay(painter, view);
       DrawDanglingSignals(&painter);
       // At overview zoom blocks use a solid tint, not screen-space outlines.
       // This belongs to the live layer so expansion and shrink match release.
-      if (zoom_ < 0.15 && !selected_blocks_.empty()) {
+      if (zoom_ < 0.15 && !interaction_.selection.blocks.empty()) {
         QVector<QRectF> blocks;
-        for (localroute::Id id : selected_blocks_) {
+        for (localroute::Id id : interaction_.selection.blocks) {
           const auto it = view.all_blocks().find(id);
           if (it == view.all_blocks().end()) continue;
           const auto& r = it->second.rect;
@@ -1125,7 +1133,7 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
     DrawLayer4Previews(&painter);
     painter.restore();
     DrawLayer5ScreenOverlays(&painter);
-    if (hud_visible_) {
+    if (scene_.visual.hud_visible) {
       DrawHud(&painter);
     }
   }
@@ -1162,7 +1170,8 @@ void CanvasWidget::DrawLayer1Areas(QPainter* painter,
     painter->drawRoundedRect(r, 3.0, 3.0);
 
     const bool hovered_edge =
-        hover_area_id_ == area->id || selected_area_id_ == area->id;
+        interaction_.selection.hover_area_id == area->id ||
+        interaction_.selection.selected_area_id == area->id;
     if (hovered_edge && zoom_ >= theme_config_.icon_lod_zoom) {
       const double bar_h = 6.0 / std::max(zoom_, 0.05);
       painter->fillRect(QRectF(r.left(), r.top(), r.width(), bar_h),

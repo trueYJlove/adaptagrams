@@ -41,26 +41,32 @@ using namespace canvas_geometry;
 void CanvasWidget::UpdateRubberBandLiveSelection() {
   auto* marquee = Gesture<MarqueeSession>();
   if (!marquee) return;
-  const bool is_drag =
-      (std::abs(drag_current_world_.x() - drag_start_world_.x()) * zoom_ >=
-           3.0 ||
-       std::abs(drag_current_world_.y() - drag_start_world_.y()) * zoom_ >=
-           3.0);
+  const bool is_drag = (std::abs(interaction_.pointer.drag_current_world.x() -
+                                 interaction_.pointer.drag_start_world.x()) *
+                                zoom_ >=
+                            3.0 ||
+                        std::abs(interaction_.pointer.drag_current_world.y() -
+                                 interaction_.pointer.drag_start_world.y()) *
+                                zoom_ >=
+                            3.0);
   if (!is_drag) {
     marquee->enter_order.clear();
     if (marquee->additive) {
-      selected_blocks_ = marquee->base_blocks;
-      highlighted_conns_ = marquee->base_conns;
-      selected_dangling_ids_ = marquee->base_dangling;
-      selected_annotations_ = marquee->base_annotations;
-      selected_area_ids_ = marquee->base_areas;
-      selected_area_id_ = marquee->base_area_id;
-      reference_kind_ = marquee->base_ref_kind;
-      reference_block_id_ = marquee->base_ref_block_id;
-      reference_conn_id_ = marquee->base_ref_conn_id;
-      has_last_signal_click_ = marquee->base_has_last_sig_click;
-      last_signal_click_world_ = marquee->base_last_sig_click_world;
-      last_signal_click_conn_id_ = marquee->base_last_sig_click_conn_id;
+      interaction_.selection.blocks = marquee->base_blocks;
+      interaction_.selection.highlighted_conns = marquee->base_conns;
+      interaction_.selection.dangling_ids = marquee->base_dangling;
+      interaction_.selection.annotations = marquee->base_annotations;
+      interaction_.selection.area_ids = marquee->base_areas;
+      interaction_.selection.selected_area_id = marquee->base_area_id;
+      interaction_.selection.reference_kind = marquee->base_ref_kind;
+      interaction_.selection.reference_block_id = marquee->base_ref_block_id;
+      interaction_.selection.reference_conn_id = marquee->base_ref_conn_id;
+      interaction_.selection.has_last_signal_click =
+          marquee->base_has_last_sig_click;
+      interaction_.selection.last_signal_click_world =
+          marquee->base_last_sig_click_world;
+      interaction_.selection.last_signal_click_conn_id =
+          marquee->base_last_sig_click_conn_id;
     } else {
       ClearAllSelectionSets();
     }
@@ -68,10 +74,14 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
   }
 
   const localroute::Rect sel_box{
-      std::min(drag_start_world_.x(), drag_current_world_.x()),
-      std::min(drag_start_world_.y(), drag_current_world_.y()),
-      std::max(drag_start_world_.x(), drag_current_world_.x()),
-      std::max(drag_start_world_.y(), drag_current_world_.y())};
+      std::min(interaction_.pointer.drag_start_world.x(),
+               interaction_.pointer.drag_current_world.x()),
+      std::min(interaction_.pointer.drag_start_world.y(),
+               interaction_.pointer.drag_current_world.y()),
+      std::max(interaction_.pointer.drag_start_world.x(),
+               interaction_.pointer.drag_current_world.x()),
+      std::max(interaction_.pointer.drag_start_world.y(),
+               interaction_.pointer.drag_current_world.y())};
   const auto& view = ActiveView();
   const auto& all_blocks = view.all_blocks();
   const auto& all_conns = view.all_conns();
@@ -88,12 +98,12 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
             ? contains
             : block.Intersects(sel_box)) {
       cur_blocks.insert(id);
-      const double dx = std::max(
-          {block.l - drag_start_world_.x(), drag_start_world_.x() - block.r,
-           0.0});
-      const double dy = std::max(
-          {block.t - drag_start_world_.y(), drag_start_world_.y() - block.b,
-           0.0});
+      const double dx =
+          std::max({block.l - interaction_.pointer.drag_start_world.x(),
+                    interaction_.pointer.drag_start_world.x() - block.r, 0.0});
+      const double dy =
+          std::max({block.t - interaction_.pointer.drag_start_world.y(),
+                    interaction_.pointer.drag_start_world.y() - block.b, 0.0});
       hit_block_dists.emplace_back(dx * dx + dy * dy, id);
     }
   }
@@ -108,10 +118,10 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
   };
   std::unordered_set<localroute::Id> cur_conns;
   std::vector<std::pair<double, localroute::Id>> hit_conn_dists;
-  for (localroute::Id cid : route_spatial_index_.Query(sel_box)) {
-    const auto idx_it = route_cache_index_.find(cid);
-    if (idx_it == route_cache_index_.end()) continue;
-    const CachedRoute& entry = route_cache_[idx_it->second];
+  for (localroute::Id cid : scene_.routing.route_spatial_index.Query(sel_box)) {
+    const auto idx_it = scene_.routing.route_cache_index.find(cid);
+    if (idx_it == scene_.routing.route_cache_index.end()) continue;
+    const CachedRoute& entry = scene_.routing.route_cache[idx_it->second];
     if (!entry.bounds.Intersects(sel_box)) continue;
     bool hit_wire = false;
     double best_d2 = std::numeric_limits<double>::max();
@@ -131,8 +141,9 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
               contain_wire || SegmentIntersectsRect(p0, p1, sel_box);
           if (ok) {
             best_d2 = std::min(
-                best_d2, PointToSegDistSq(drag_start_world_, QPointF(p0.x, p0.y),
-                                          QPointF(p1.x, p1.y)));
+                best_d2,
+                PointToSegDistSq(interaction_.pointer.drag_start_world,
+                                 QPointF(p0.x, p0.y), QPointF(p1.x, p1.y)));
           }
           return ok;
         };
@@ -156,8 +167,9 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
         if (contain_wire || SegmentIntersectsRect(p0, p1, sel_box)) {
           hit_wire = true;
           best_d2 = std::min(
-              best_d2, PointToSegDistSq(drag_start_world_, QPointF(p0.x, p0.y),
-                                        QPointF(p1.x, p1.y)));
+              best_d2,
+              PointToSegDistSq(interaction_.pointer.drag_start_world,
+                               QPointF(p0.x, p0.y), QPointF(p1.x, p1.y)));
         }
       }
     }
@@ -223,28 +235,32 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
 
   // Combine base selection (for Shift/Ctrl additive) + live marquee hits.
   if (marquee->additive) {
-    selected_blocks_ = marquee->base_blocks;
-    highlighted_conns_ = marquee->base_conns;
-    selected_dangling_ids_ = marquee->base_dangling;
-    selected_annotations_ = marquee->base_annotations;
-    selected_area_ids_ = marquee->base_areas;
-    selected_area_id_ = marquee->base_area_id;
+    interaction_.selection.blocks = marquee->base_blocks;
+    interaction_.selection.highlighted_conns = marquee->base_conns;
+    interaction_.selection.dangling_ids = marquee->base_dangling;
+    interaction_.selection.annotations = marquee->base_annotations;
+    interaction_.selection.area_ids = marquee->base_areas;
+    interaction_.selection.selected_area_id = marquee->base_area_id;
   } else {
-    selected_blocks_.clear();
-    highlighted_conns_.clear();
-    selected_dangling_ids_.clear();
-    selected_annotations_.clear();
-    selected_area_ids_.clear();
-    selected_area_id_ = 0;
+    interaction_.selection.blocks.clear();
+    interaction_.selection.highlighted_conns.clear();
+    interaction_.selection.dangling_ids.clear();
+    interaction_.selection.annotations.clear();
+    interaction_.selection.area_ids.clear();
+    interaction_.selection.selected_area_id = 0;
   }
-  selected_blocks_.insert(cur_blocks.begin(), cur_blocks.end());
-  highlighted_conns_.insert(cur_conns.begin(), cur_conns.end());
-  selected_dangling_ids_.insert(cur_dangling.begin(), cur_dangling.end());
-  selected_annotations_.insert(cur_annotations.begin(), cur_annotations.end());
-  selected_area_ids_.insert(cur_areas.begin(), cur_areas.end());
-  if (selected_area_id_ == 0) selected_area_id_ = cur_first_area;
-  has_last_signal_click_ = false;
-  last_signal_click_conn_id_ = 0;
+  interaction_.selection.blocks.insert(cur_blocks.begin(), cur_blocks.end());
+  interaction_.selection.highlighted_conns.insert(cur_conns.begin(),
+                                                  cur_conns.end());
+  interaction_.selection.dangling_ids.insert(cur_dangling.begin(),
+                                             cur_dangling.end());
+  interaction_.selection.annotations.insert(cur_annotations.begin(),
+                                            cur_annotations.end());
+  interaction_.selection.area_ids.insert(cur_areas.begin(), cur_areas.end());
+  if (interaction_.selection.selected_area_id == 0)
+    interaction_.selection.selected_area_id = cur_first_area;
+  interaction_.selection.has_last_signal_click = false;
+  interaction_.selection.last_signal_click_conn_id = 0;
 
   // Remove survivors from the temporary hit sets as we prune the order.
   // This separates block/wire ID spaces and ignores the additive base. The
@@ -299,9 +315,9 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
        !marquee->base_areas.empty());
   if (marquee_had_base_selection) {
     if (marquee->base_ref_kind != ReferenceSelectionKind::kNone) {
-      reference_kind_ = marquee->base_ref_kind;
-      reference_block_id_ = marquee->base_ref_block_id;
-      reference_conn_id_ = marquee->base_ref_conn_id;
+      interaction_.selection.reference_kind = marquee->base_ref_kind;
+      interaction_.selection.reference_block_id = marquee->base_ref_block_id;
+      interaction_.selection.reference_conn_id = marquee->base_ref_conn_id;
       ReconcileReferenceSelection();
     } else {
       ClearReferenceSelection();
@@ -322,11 +338,11 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
 void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
   edge_scroll_timer_.stop();
   if (event->button() == Qt::RightButton &&
-      drag_kind_ == DragKind::kRightPress) {
-    drag_kind_ = DragKind::kNone;
-    drag_button_ = Qt::NoButton;
-    const bool suppressed = right_drag_exceeded_;
-    right_drag_exceeded_ = false;
+      interaction_.pointer.drag_kind == DragKind::kRightPress) {
+    interaction_.pointer.drag_kind = DragKind::kNone;
+    interaction_.pointer.drag_button = Qt::NoButton;
+    const bool suppressed = interaction_.pointer.right_drag_exceeded;
+    interaction_.pointer.right_drag_exceeded = false;
     if (!suppressed) {
       QContextMenuEvent context_event(QContextMenuEvent::Mouse, event->pos(),
                                       mapToGlobal(event->pos()));
@@ -334,41 +350,43 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
     }
     return;
   }
-  if (drag_kind_ != DragKind::kNone && drag_kind_ != DragKind::kPan &&
-      drag_button_ != Qt::NoButton && event->button() != drag_button_) {
+  if (interaction_.pointer.drag_kind != DragKind::kNone &&
+      interaction_.pointer.drag_kind != DragKind::kPan &&
+      interaction_.pointer.drag_button != Qt::NoButton &&
+      event->button() != interaction_.pointer.drag_button) {
     return;
   }
-  if (drag_kind_ == DragKind::kResizeBlock &&
+  if (interaction_.pointer.drag_kind == DragKind::kResizeBlock &&
       event->button() == Qt::LeftButton) {
-    drag_button_ = Qt::NoButton;
+    interaction_.pointer.drag_button = Qt::NoButton;
     FinishBlockResize();
     return;
   }
-  if (drag_kind_ == DragKind::kMoveSubsystemPort &&
+  if (interaction_.pointer.drag_kind == DragKind::kMoveSubsystemPort &&
       event->button() == Qt::LeftButton) {
     UpdateSubsystemPortMove(event->pos());
     FinishSubsystemPortMove();
     return;
   }
-  if (drag_kind_ == DragKind::kReattachEndpoint &&
+  if (interaction_.pointer.drag_kind == DragKind::kReattachEndpoint &&
       event->button() == Qt::LeftButton) {
-    drag_button_ = Qt::NoButton;
+    interaction_.pointer.drag_button = Qt::NoButton;
     FinishReattachEndpointDrag(event->pos());
     return;
   }
-  if (drag_kind_ == DragKind::kDragDanglingEndpoint &&
+  if (interaction_.pointer.drag_kind == DragKind::kDragDanglingEndpoint &&
       event->button() == Qt::LeftButton) {
-    drag_button_ = Qt::NoButton;
+    interaction_.pointer.drag_button = Qt::NoButton;
     FinishDragDanglingEndpoint(event->pos());
     return;
   }
-  if (drag_kind_ == DragKind::kMoveVertex &&
+  if (interaction_.pointer.drag_kind == DragKind::kMoveVertex &&
       event->button() == Qt::LeftButton) {
-    drag_button_ = Qt::NoButton;
+    interaction_.pointer.drag_button = Qt::NoButton;
     FinishVertexDrag();
     return;
   }
-  if (drag_kind_ == DragKind::kLinkAnnotation &&
+  if (interaction_.pointer.drag_kind == DragKind::kLinkAnnotation &&
       event->button() == Qt::LeftButton) {
     const auto* link = Gesture<AnnotationLinkSession>();
     const localroute::Id aid = link ? link->source : 0;
@@ -386,17 +404,20 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
     }
     return;
   }
-  if ((drag_kind_ == DragKind::kMoveArea ||
-       drag_kind_ == DragKind::kMoveAnnotation ||
-       drag_kind_ == DragKind::kMoveLabel) &&
+  if ((interaction_.pointer.drag_kind == DragKind::kMoveArea ||
+       interaction_.pointer.drag_kind == DragKind::kMoveAnnotation ||
+       interaction_.pointer.drag_kind == DragKind::kMoveLabel) &&
       event->button() == Qt::LeftButton) {
-    drag_button_ = Qt::NoButton;
+    interaction_.pointer.drag_button = Qt::NoButton;
     CommitActiveDrag();
     return;
   }
-  if (drag_kind_ == DragKind::kZoomBox && event->button() == Qt::LeftButton) {
-    drag_kind_ = DragKind::kNone;
-    const QRectF wr = QRectF(drag_start_world_, drag_current_world_).normalized();
+  if (interaction_.pointer.drag_kind == DragKind::kZoomBox &&
+      event->button() == Qt::LeftButton) {
+    interaction_.pointer.drag_kind = DragKind::kNone;
+    const QRectF wr = QRectF(interaction_.pointer.drag_start_world,
+                             interaction_.pointer.drag_current_world)
+                          .normalized();
     if (wr.width() > 8.0 && wr.height() > 8.0) {
       zoom_ = std::clamp(
           std::min(width() / wr.width(), height() / wr.height()) * 0.92,
@@ -413,14 +434,16 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
     update();
     return;
   }
-  if (drag_kind_ == DragKind::kCreateAreaBox &&
+  if (interaction_.pointer.drag_kind == DragKind::kCreateAreaBox &&
       event->button() == Qt::LeftButton) {
-    drag_kind_ = DragKind::kNone;
-    const QRectF wr = QRectF(drag_start_world_, drag_current_world_).normalized();
+    interaction_.pointer.drag_kind = DragKind::kNone;
+    const QRectF wr = QRectF(interaction_.pointer.drag_start_world,
+                             interaction_.pointer.drag_current_world)
+                          .normalized();
     if (wr.width() >= 20.0 && wr.height() >= 20.0 &&
-        CheckIdCapacity(next_annotation_id_)) {
+        CheckIdCapacity(scene_.routing.next_annotation_id)) {
       CanvasAnnotation area;
-      area.id = next_annotation_id_++;
+      area.id = scene_.routing.next_annotation_id++;
       area.kind = CanvasAnnotationKind::kArea;
       area.rect = {wr.left(), wr.top(), wr.right(), wr.bottom()};
       area.text = "Area";
@@ -439,26 +462,28 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
     update();
     return;
   }
-  if (drag_kind_ == DragKind::kMinimapPan &&
+  if (interaction_.pointer.drag_kind == DragKind::kMinimapPan &&
       event->button() == Qt::LeftButton) {
-    drag_kind_ = DragKind::kNone;
+    interaction_.pointer.drag_kind = DragKind::kNone;
     if (render_state_.minimap.dirty && !minimap_refresh_timer_.isActive()) {
       update();
     }
     return;
   }
-  if (drag_kind_ == DragKind::kHudDrag && event->button() == Qt::LeftButton) {
-    drag_kind_ = DragKind::kNone;
+  if (interaction_.pointer.drag_kind == DragKind::kHudDrag &&
+      event->button() == Qt::LeftButton) {
+    interaction_.pointer.drag_kind = DragKind::kNone;
     active_gesture_.emplace<std::monostate>();
     UpdateIdleCursor(event->pos(), event->modifiers());
     update();
     return;
   }
-  if (drag_kind_ == DragKind::kPan) {
-    if (event->button() == pan_button_) {
-      drag_kind_ = DragKind::kNone;
-      pan_button_ = Qt::NoButton;
-      setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+  if (interaction_.pointer.drag_kind == DragKind::kPan) {
+    if (event->button() == interaction_.pointer.pan_button) {
+      interaction_.pointer.drag_kind = DragKind::kNone;
+      interaction_.pointer.pan_button = Qt::NoButton;
+      setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                                   : Qt::ArrowCursor);
       if (render_state_.minimap.dirty && !minimap_refresh_timer_.isActive()) {
         update();
       }
@@ -467,41 +492,46 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
   }
   if ((event->button() != Qt::LeftButton &&
        event->button() != Qt::RightButton) ||
-      drag_kind_ == DragKind::kNone) {
+      interaction_.pointer.drag_kind == DragKind::kNone) {
     return;
   }
 
-  if (drag_kind_ == DragKind::kWiring) {
-    drag_kind_ = DragKind::kNone;
-    setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
-    PinHit target = hover_pin_;
-    const BranchTargetHit branch_hit = hover_branch_target_;
-    BusbarAttachTarget busbar_hit = hover_busbar_target_;
-    const localroute::Id dyn_bid = dynamic_plus_block_id_;
-    hover_pin_ = PinHit{};
-    hover_branch_target_ = BranchTargetHit{};
-    hover_busbar_target_ = BusbarAttachTarget{};
-    dynamic_plus_block_id_ = 0;
-    if (ShouldSkipOppositeBusbarPin(wire_src_, target)) {
+  if (interaction_.pointer.drag_kind == DragKind::kWiring) {
+    interaction_.pointer.drag_kind = DragKind::kNone;
+    setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                                 : Qt::ArrowCursor);
+    PinHit target = interaction_.wiring.hover_pin;
+    const BranchTargetHit branch_hit = interaction_.wiring.hover_branch_target;
+    BusbarAttachTarget busbar_hit = interaction_.wiring.hover_busbar_target;
+    const localroute::Id dyn_bid = interaction_.wiring.dynamic_plus_block_id;
+    interaction_.wiring.hover_pin = PinHit{};
+    interaction_.wiring.hover_branch_target = BranchTargetHit{};
+    interaction_.wiring.hover_busbar_target = BusbarAttachTarget{};
+    interaction_.wiring.dynamic_plus_block_id = 0;
+    if (ShouldSkipOppositeBusbarPin(interaction_.wiring.wire_src, target)) {
       target = PinHit{};
       if (!busbar_hit.valid) {
-        busbar_hit = HitTestBusbarAttachTarget(event->pos(), wire_src_);
+        busbar_hit = HitTestBusbarAttachTarget(event->pos(),
+                                               interaction_.wiring.wire_src);
       }
     }
 
-    if (!CheckIdCapacity(next_conn_id_)) {
-      wire_src_ = PinHit{};
+    if (!CheckIdCapacity(scene_.routing.next_conn_id)) {
+      interaction_.wiring.wire_src = PinHit{};
       update();
       return;
     }
-    if (wire_src_.valid && wire_src_.pin_id == 0) {
+    if (interaction_.wiring.wire_src.valid &&
+        interaction_.wiring.wire_src.pin_id == 0) {
       // Deferred new left input port drag-out from '+' glyph.
       const auto& view = ActiveView();
-      const auto bit = view.all_blocks().find(wire_src_.block_id);
+      const auto bit =
+          view.all_blocks().find(interaction_.wiring.wire_src.block_id);
       if (bit != view.all_blocks().end()) {
         localroute::Id out_blk = 0;
         localroute::Id out_pin = 0;
-        if (target.valid && target.block_id != wire_src_.block_id) {
+        if (target.valid &&
+            target.block_id != interaction_.wiring.wire_src.block_id) {
           const auto tbit = view.all_blocks().find(target.block_id);
           if (tbit != view.all_blocks().end()) {
             for (const auto& p : tbit->second.pins) {
@@ -527,10 +557,12 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
               case PinSide::kBottom: ++b; break;
             }
           }
-          undo_stack_->beginMacro(QStringLiteral("Connect to New Input Port"));
-          SetBlockPorts(wire_src_.block_id, l + 1, r, t, b);
+          scene_.pages.undo_stack->beginMacro(
+              QStringLiteral("Connect to New Input Port"));
+          SetBlockPorts(interaction_.wiring.wire_src.block_id, l + 1, r, t, b);
           localroute::Id newest_left = 0;
-          if (const auto ubit = ActiveView().all_blocks().find(wire_src_.block_id);
+          if (const auto ubit = ActiveView().all_blocks().find(
+                  interaction_.wiring.wire_src.block_id);
               ubit != ActiveView().all_blocks().end()) {
             for (const auto& p : ubit->second.pins) {
               if (ClassifyPinSide(p) == PinSide::kLeft) {
@@ -539,42 +571,49 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
             }
           }
           if (newest_left != 0) {
-            AddWire(out_blk, out_pin, wire_src_.block_id, newest_left);
+            AddWire(out_blk, out_pin, interaction_.wiring.wire_src.block_id,
+                    newest_left);
           }
-          undo_stack_->endMacro();
+          scene_.pages.undo_stack->endMacro();
         }
       }
-      wire_src_ = PinHit{};
+      interaction_.wiring.wire_src = PinHit{};
       update();
       return;
     }
 
-    if (wire_src_.valid && target.valid && ArePinsCompatible(wire_src_, target)) {
+    if (interaction_.wiring.wire_src.valid && target.valid &&
+        ArePinsCompatible(interaction_.wiring.wire_src, target)) {
       bool src_is_in = false;
-      for (const auto& p : ActiveView().block(wire_src_.block_id).pins) {
-        if (p.id == wire_src_.pin_id) {
+      for (const auto& p :
+           ActiveView().block(interaction_.wiring.wire_src.block_id).pins) {
+        if (p.id == interaction_.wiring.wire_src.pin_id) {
           src_is_in = IsInputPinSide(ClassifyPinSide(p));
           break;
         }
       }
       if (src_is_in) {
-        AddWire(target.block_id, target.pin_id, wire_src_.block_id,
-                wire_src_.pin_id);
+        AddWire(target.block_id, target.pin_id,
+                interaction_.wiring.wire_src.block_id,
+                interaction_.wiring.wire_src.pin_id);
       } else {
-        AddWire(wire_src_.block_id, wire_src_.pin_id, target.block_id,
+        AddWire(interaction_.wiring.wire_src.block_id,
+                interaction_.wiring.wire_src.pin_id, target.block_id,
                 target.pin_id);
       }
-    } else if (wire_src_.valid && busbar_hit.valid) {
-      (void)ConnectPinToBusbarDynamicPort(wire_src_.block_id, wire_src_.pin_id,
+    } else if (interaction_.wiring.wire_src.valid && busbar_hit.valid) {
+      (void)ConnectPinToBusbarDynamicPort(interaction_.wiring.wire_src.block_id,
+                                          interaction_.wiring.wire_src.pin_id,
                                           busbar_hit);
-    } else if (wire_src_.valid && branch_hit.valid &&
+    } else if (interaction_.wiring.wire_src.valid && branch_hit.valid &&
                ArePinsCompatible(
                    PinHit{true, branch_hit.src_block, branch_hit.src_pin, {}},
-                   wire_src_)) {
+                   interaction_.wiring.wire_src)) {
       // Branch Gesture #3 committed: reverse drag from input port to wire!
-      AddWire(branch_hit.src_block, branch_hit.src_pin, wire_src_.block_id,
-              wire_src_.pin_id);
-    } else if (wire_src_.valid && dyn_bid != 0) {
+      AddWire(branch_hit.src_block, branch_hit.src_pin,
+              interaction_.wiring.wire_src.block_id,
+              interaction_.wiring.wire_src.pin_id);
+    } else if (interaction_.wiring.wire_src.valid && dyn_bid != 0) {
       // Multi-input left edge '+' drop -> add new left input port and connect.
       const auto& view = ActiveView();
       if (view.all_blocks().count(dyn_bid)) {
@@ -588,7 +627,8 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
             case PinSide::kBottom: ++b; break;
           }
         }
-        undo_stack_->beginMacro(QStringLiteral("Connect to New Input Port"));
+        scene_.pages.undo_stack->beginMacro(
+            QStringLiteral("Connect to New Input Port"));
         SetBlockPorts(dyn_bid, l + 1, r, t, b);
         const auto& updated_pins = ActiveView().block(dyn_bid).pins;
         localroute::Id newest_left = 0;
@@ -598,61 +638,74 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
           }
         }
         if (newest_left != 0) {
-          AddWire(wire_src_.block_id, wire_src_.pin_id, dyn_bid, newest_left);
+          AddWire(interaction_.wiring.wire_src.block_id,
+                  interaction_.wiring.wire_src.pin_id, dyn_bid, newest_left);
         }
-        undo_stack_->endMacro();
+        scene_.pages.undo_stack->endMacro();
       }
-    } else if (wire_src_.valid) {
+    } else if (interaction_.wiring.wire_src.valid) {
       const QPointF origin =
-          WorldToScreen(QPointF(wire_src_.world_pos.x, wire_src_.world_pos.y));
+          WorldToScreen(QPointF(interaction_.wiring.wire_src.world_pos.x,
+                                interaction_.wiring.wire_src.world_pos.y));
       const QPointF release_delta = event->pos() - origin;
       const double drag_threshold = QApplication::startDragDistance();
       if (release_delta.x() * release_delta.x() +
               release_delta.y() * release_delta.y() <
           drag_threshold * drag_threshold) {
         // Click-to-connect (PortClickConnect) activation!
-        StartPortClickConnect(wire_src_);
-        wire_src_ = PinHit{};
+        StartPortClickConnect(interaction_.wiring.wire_src);
+        interaction_.wiring.wire_src = PinHit{};
         return;
       }
       bool is_branch_anchor = false;
-      const auto bit = ActiveView().all_blocks().find(wire_src_.block_id);
+      const auto bit =
+          ActiveView().all_blocks().find(interaction_.wiring.wire_src.block_id);
       if (bit != ActiveView().all_blocks().end()) {
-        const localroute::Point pp = PinPos(bit->second, wire_src_.pin_id);
+        const localroute::Point pp =
+            PinPos(bit->second, interaction_.wiring.wire_src.pin_id);
         is_branch_anchor =
-            std::hypot(wire_src_.world_pos.x - pp.x,
-                       wire_src_.world_pos.y - pp.y) > 0.5;
+            std::hypot(interaction_.wiring.wire_src.world_pos.x - pp.x,
+                       interaction_.wiring.wire_src.world_pos.y - pp.y) > 0.5;
       }
-      CreateDanglingFromDrag(wire_src_, ScreenToWorld(event->pos()),
-                             is_branch_anchor);
+      CreateDanglingFromDrag(interaction_.wiring.wire_src,
+                             ScreenToWorld(event->pos()), is_branch_anchor);
     } else {
       update();
     }
-    wire_src_ = PinHit{};
+    interaction_.wiring.wire_src = PinHit{};
     return;
   }
 
-  if (drag_kind_ == DragKind::kRubberBand) {
+  if (interaction_.pointer.drag_kind == DragKind::kRubberBand) {
     UpdateRubberBandLiveSelection();
-    const bool is_drag =
-        (std::abs(drag_current_world_.x() - drag_start_world_.x()) * zoom_ >=
-             3.0 ||
-         std::abs(drag_current_world_.y() - drag_start_world_.y()) * zoom_ >=
-             3.0);
-    if (is_drag && selected_blocks_.empty() && highlighted_conns_.empty() &&
-        selected_dangling_ids_.empty() && selected_area_ids_.empty() &&
-        selected_annotations_.empty()) {
-      has_empty_box_cue_ = true;
-      empty_box_world_rect_ = {
-          std::min(drag_start_world_.x(), drag_current_world_.x()),
-          std::min(drag_start_world_.y(), drag_current_world_.y()),
-          std::max(drag_start_world_.x(), drag_current_world_.x()),
-          std::max(drag_start_world_.y(), drag_current_world_.y())};
+    const bool is_drag = (std::abs(interaction_.pointer.drag_current_world.x() -
+                                   interaction_.pointer.drag_start_world.x()) *
+                                  zoom_ >=
+                              3.0 ||
+                          std::abs(interaction_.pointer.drag_current_world.y() -
+                                   interaction_.pointer.drag_start_world.y()) *
+                                  zoom_ >=
+                              3.0);
+    if (is_drag && interaction_.selection.blocks.empty() &&
+        interaction_.selection.highlighted_conns.empty() &&
+        interaction_.selection.dangling_ids.empty() &&
+        interaction_.selection.area_ids.empty() &&
+        interaction_.selection.annotations.empty()) {
+      interaction_.pointer.has_empty_box_cue = true;
+      interaction_.pointer.empty_box_world_rect = {
+          std::min(interaction_.pointer.drag_start_world.x(),
+                   interaction_.pointer.drag_current_world.x()),
+          std::min(interaction_.pointer.drag_start_world.y(),
+                   interaction_.pointer.drag_current_world.y()),
+          std::max(interaction_.pointer.drag_start_world.x(),
+                   interaction_.pointer.drag_current_world.x()),
+          std::max(interaction_.pointer.drag_start_world.y(),
+                   interaction_.pointer.drag_current_world.y())};
     } else {
-      has_empty_box_cue_ = false;
+      interaction_.pointer.has_empty_box_cue = false;
     }
     active_gesture_.emplace<std::monostate>();
-    drag_kind_ = DragKind::kNone;
+    interaction_.pointer.drag_kind = DragKind::kNone;
     UpdateViewportPriority();
     SyncActionBarOverlay();
     update();
@@ -660,37 +713,40 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
     return;
   }
 
-  if (drag_kind_ == DragKind::kMoveSegment) {
+  if (interaction_.pointer.drag_kind == DragKind::kMoveSegment) {
     // Qt can coalesce mouse moves before release.
     UpdateOrthogonalSegmentDrag(event->pos(), event->modifiers());
-    if (drag_kind_ == DragKind::kMoveSegment) {
+    if (interaction_.pointer.drag_kind == DragKind::kMoveSegment) {
       FinishSegmentDrag(/*allow_click=*/true);
     }
     return;
   }
 
-  if (drag_kind_ == DragKind::kMoveBlocks) {
-    drag_button_ = Qt::NoButton;
-    if (goto_tear_off_active_) {
-      const localroute::Id src_id = goto_tear_off_source_id_;
-      goto_tear_off_active_ = false;
-      goto_tear_off_source_id_ = 0;
-      drag_kind_ = DragKind::kNone;
-      setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+  if (interaction_.pointer.drag_kind == DragKind::kMoveBlocks) {
+    interaction_.pointer.drag_button = Qt::NoButton;
+    if (interaction_.selection.goto_tear_off_active) {
+      const localroute::Id src_id =
+          interaction_.selection.goto_tear_off_source_id;
+      interaction_.selection.goto_tear_off_active = false;
+      interaction_.selection.goto_tear_off_source_id = 0;
+      interaction_.pointer.drag_kind = DragKind::kNone;
+      setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                                   : Qt::ArrowCursor);
       const QPointF drop_world = ScreenToWorld(event->pos());
-      if ((drop_world - drag_start_world_).manhattanLength() >= 12.0) {
+      if ((drop_world - interaction_.pointer.drag_start_world)
+              .manhattanLength() >= 12.0) {
         (void)CreatePairedFromForGoto(src_id, drop_world);
       }
       update();
       return;
     }
-    if (shift_click_toggle_pending_) {
-      const localroute::Id toggle_id = shift_click_block_;
-      shift_click_toggle_pending_ = false;
-      shift_click_block_ = 0;
-      bool moved_any = shift_disconnect_performed_;
+    if (interaction_.pointer.shift_click_toggle_pending) {
+      const localroute::Id toggle_id = interaction_.pointer.shift_click_block;
+      interaction_.pointer.shift_click_toggle_pending = false;
+      interaction_.pointer.shift_click_block = 0;
+      bool moved_any = interaction_.block_drag.shift_disconnect_performed;
       const auto& view_blocks = ActiveView().all_blocks();
-      for (const auto& kv : drag_initial_rects_) {
+      for (const auto& kv : interaction_.block_drag.initial_rects) {
         const auto bit = view_blocks.find(kv.first);
         if (bit == view_blocks.end()) continue;
         if (std::abs(bit->second.rect.l - kv.second.l) > 1e-6 ||
@@ -699,9 +755,9 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
           break;
         }
       }
-      if (!moved_any && selected_blocks_.count(toggle_id) &&
-          selected_blocks_.size() > 1) {
-        selected_blocks_.erase(toggle_id);
+      if (!moved_any && interaction_.selection.blocks.count(toggle_id) &&
+          interaction_.selection.blocks.size() > 1) {
+        interaction_.selection.blocks.erase(toggle_id);
         ReconcileReferenceSelection();
         emit SelectionChanged();
       }
@@ -709,15 +765,17 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
     // Check Ctrl+Click auto-connect (when mouse didn't move past drag
     // threshold, user held Ctrl, and clicked a different block than already
     // selected source(s)).
-    if (ctrl_dup_armed_ && !ctrl_click_was_selected_ &&
-        !selected_blocks_.empty() &&
-        !selected_blocks_.count(ctrl_click_block_) &&
-        TryAutoConnectBlocks(ctrl_click_block_)) {
-      ctrl_dup_armed_ = false;
-      drag_kind_ = DragKind::kNone;
-      drag_initial_rects_.clear();
-      drag_initial_routes_.clear();
-      drag_duplicate_ = false;
+    if (interaction_.block_drag.ctrl_dup_armed &&
+        !interaction_.block_drag.ctrl_click_was_selected &&
+        !interaction_.selection.blocks.empty() &&
+        !interaction_.selection.blocks.count(
+            interaction_.block_drag.ctrl_click_block) &&
+        TryAutoConnectBlocks(interaction_.block_drag.ctrl_click_block)) {
+      interaction_.block_drag.ctrl_dup_armed = false;
+      interaction_.pointer.drag_kind = DragKind::kNone;
+      interaction_.block_drag.initial_rects.clear();
+      interaction_.block_drag.initial_routes.clear();
+      interaction_.block_drag.duplicate = false;
       return;
     }
     FinishBlockDrag();
@@ -725,19 +783,19 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
 }
 
 void CanvasWidget::mouseDoubleClickEvent(QMouseEvent* event) {
-  if ((hud_visible_ && HudRect().contains(event->pos())) ||
+  if ((scene_.visual.hud_visible && HudRect().contains(event->pos())) ||
       (ShouldShowMinimap() && MinimapRect().contains(event->pos()))) {
     event->accept();
     return;
   }
   if (event->button() != Qt::LeftButton) return;
-  pressed_already_single_selected_block_ = false;
-  pressed_single_block_id_ = 0;
+  interaction_.selection.pressed_already_single_selected_block = false;
+  interaction_.selection.pressed_single_block_id = 0;
 
   // 1) Dangling wire endpoint circle double-click -> contextual Quick Insert.
   localroute::Id dangling_id = 0;
   if (HitTestDanglingEndpoint(event->pos(), &dangling_id)) {
-    if (click_connect_active_) {
+    if (interaction_.wiring.click_connect_active) {
       CancelPortClickConnect();
     }
     BeginQuickInsert(event->pos(), dangling_id);

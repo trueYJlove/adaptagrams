@@ -23,7 +23,7 @@ CanvasDanglingSignal CanvasWidget::MakeDanglingSignal(
     bool healing_prompt) {
   const auto& view = ActiveView();
   CanvasDanglingSignal signal;
-  signal.id = next_conn_id_++;
+  signal.id = scene_.routing.next_conn_id++;
   signal.z_order = canvas_model_.NextZOrder();
   signal.attached_block_id = attached_is_source ? conn.src : conn.dst;
   signal.attached_pin_id = attached_is_source ? conn.sp : conn.dp;
@@ -69,7 +69,7 @@ void CanvasWidget::CreateDanglingFromDrag(const PinHit& src,
   }
   const localroute::Point free_end{end_world.x(), end_world.y()};
   CanvasDanglingSignal dangling;
-  dangling.id = next_conn_id_++;
+  dangling.id = scene_.routing.next_conn_id++;
   dangling.z_order = canvas_model_.NextZOrder();
   dangling.attached_block_id = src.block_id;
   dangling.attached_pin_id = src.pin_id;
@@ -111,18 +111,20 @@ void CanvasWidget::CreateDanglingFromDrag(const PinHit& src,
 }
 
 void CanvasWidget::DisconnectBoundaryWiresForShift() {
-  if (shift_disconnect_performed_ || drag_duplicate_) return;
-  shift_disconnect_performed_ = true;
+  if (interaction_.block_drag.shift_disconnect_performed ||
+      interaction_.block_drag.duplicate)
+    return;
+  interaction_.block_drag.shift_disconnect_performed = true;
   const auto& view = ActiveView();
   const auto& all_conns = view.all_conns();
   std::unordered_set<localroute::Id> moved;
-  moved.reserve(drag_initial_rects_.size());
-  for (const auto& entry : drag_initial_rects_) {
+  moved.reserve(interaction_.block_drag.initial_rects.size());
+  for (const auto& entry : interaction_.block_drag.initial_rects) {
     moved.insert(entry.first);
   }
   std::unordered_set<localroute::Id> seen;
   std::vector<localroute::Id> disconnect_ids;
-  for (const auto& entry : drag_initial_rects_) {
+  for (const auto& entry : interaction_.block_drag.initial_rects) {
     for (localroute::Id cid : view.adjacent_conns(entry.first)) {
       if (!seen.insert(cid).second) continue;
       const auto cit = all_conns.find(cid);
@@ -133,7 +135,8 @@ void CanvasWidget::DisconnectBoundaryWiresForShift() {
       }
     }
   }
-  if (!CheckIdCapacity(next_conn_id_, disconnect_ids.size())) return;
+  if (!CheckIdCapacity(scene_.routing.next_conn_id, disconnect_ids.size()))
+    return;
   std::sort(disconnect_ids.begin(), disconnect_ids.end());
   for (localroute::Id id : disconnect_ids) {
     const auto conn = ActiveView().all_conns().find(id);
@@ -141,13 +144,13 @@ void CanvasWidget::DisconnectBoundaryWiresForShift() {
     const bool source_moved = moved.count(conn->second.src) != 0;
     CanvasDanglingSignal dangling =
         MakeDanglingSignal(conn->second, !source_moved, false);
-    shift_disconnected_conns_.push_back(conn->second);
+    interaction_.block_drag.shift_disconnected_conns.push_back(conn->second);
     if (const CanvasSignalState* visual = canvas_model_.FindSignal(id)) {
-      shift_signal_visuals_.emplace_back(id, *visual);
+      interaction_.block_drag.shift_signal_visuals.emplace_back(id, *visual);
     }
-    shift_dangling_signals_.push_back(dangling);
+    interaction_.block_drag.shift_dangling_signals.push_back(dangling);
     canvas_model_.AddDanglingSignal(std::move(dangling));
-    highlighted_conns_.erase(id);
+    interaction_.selection.highlighted_conns.erase(id);
     RemoveConnectorIncremental(id);
   }
   RefreshAfterIncrementalEdit();
@@ -194,9 +197,11 @@ void CanvasWidget::CreateHealingPairsForDeletedBlock(
     if (!stub_in || !stub_out) continue;
     used_stubs.insert(stub_in->id);
     used_stubs.insert(stub_out->id);
-    if (!canvas::core::PageIdCounters::CanAllocate(next_healing_id_)) break;
+    if (!canvas::core::PageIdCounters::CanAllocate(
+            scene_.routing.next_healing_id))
+      break;
     HealingPair hp;
-    hp.id = next_healing_id_++;
+    hp.id = scene_.routing.next_healing_id++;
     hp.stub_in_id = stub_in->id;
     hp.stub_out_id = stub_out->id;
     hp.src_block = cin.src;
@@ -227,7 +232,7 @@ bool CanvasWidget::HealSignalPair(localroute::Id healing_id) {
   }
 
   EditPayload cmd;
-  if (!CheckIdCapacity(next_conn_id_)) return false;
+  if (!CheckIdCapacity(scene_.routing.next_conn_id)) return false;
   cmd.kind = EditPayload::Kind::kHealSignal;
   for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
     if (d.id == hp.stub_in_id || d.id == hp.stub_out_id) {
@@ -238,8 +243,8 @@ bool CanvasWidget::HealSignalPair(localroute::Id healing_id) {
   canvas_model_.RemoveDanglingSignal(hp.stub_out_id);
   canvas_model_.ClearHealingPrompts();
 
-  const localroute::Conn healed{next_conn_id_++, hp.src_block, hp.src_pin,
-                                hp.dst_block, hp.dst_pin};
+  const localroute::Conn healed{scene_.routing.next_conn_id++, hp.src_block,
+                                hp.src_pin, hp.dst_block, hp.dst_pin};
   canvas_model_.EnsureSignal(healed.id) = hp.visual;
   AddConnectorIncremental(healed);
   cmd.conns.push_back(healed);
@@ -259,23 +264,26 @@ bool CanvasWidget::HealSignalPair(localroute::Id healing_id) {
 // in canvas_wiring_commit.cc.
 // See docs/guide/03_end_to_end_drag_journey.md
 void CanvasWidget::FinishBlockDrag() {
-  drag_kind_ = DragKind::kNone;
-  active_guides_.clear();
-  setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
-  if (ctrl_dup_armed_) {
-    ctrl_dup_armed_ = false;
-    drag_initial_rects_.clear();
-    drag_initial_routes_.clear();
-    split_preview_ = SplitTargetPreview{};
-    preconnect_preview_ = PreconnectPreview{};
-    drag_duplicate_ = false;
-    dup_prev_selected_blocks_.clear();
-    drag_initial_annotations_.clear();
-    drag_before_annotations_snapshot_.clear();
-    if (ctrl_click_was_selected_) {
-      selected_blocks_.erase(ctrl_click_block_);
+  interaction_.pointer.drag_kind = DragKind::kNone;
+  interaction_.block_drag.active_guides.clear();
+  setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                               : Qt::ArrowCursor);
+  if (interaction_.block_drag.ctrl_dup_armed) {
+    interaction_.block_drag.ctrl_dup_armed = false;
+    interaction_.block_drag.initial_rects.clear();
+    interaction_.block_drag.initial_routes.clear();
+    interaction_.block_drag.split_preview = SplitTargetPreview{};
+    interaction_.block_drag.preconnect_preview = PreconnectPreview{};
+    interaction_.block_drag.duplicate = false;
+    interaction_.block_drag.dup_prev_selected_blocks.clear();
+    interaction_.block_drag.initial_annotations.clear();
+    interaction_.block_drag.before_annotations_snapshot.clear();
+    if (interaction_.block_drag.ctrl_click_was_selected) {
+      interaction_.selection.blocks.erase(
+          interaction_.block_drag.ctrl_click_block);
     } else {
-      selected_blocks_.insert(ctrl_click_block_);
+      interaction_.selection.blocks.insert(
+          interaction_.block_drag.ctrl_click_block);
     }
     UpdateViewportPriority();
     SyncActionBarOverlay();
@@ -292,8 +300,8 @@ void CanvasWidget::FinishBlockDrag() {
         sync_router_->RerouteConnectors(BoundaryDragConnectors(), true);
     double dx = 0.0;
     double dy = 0.0;
-    if (!drag_initial_rects_.empty()) {
-      const auto& initial = *drag_initial_rects_.begin();
+    if (!interaction_.block_drag.initial_rects.empty()) {
+      const auto& initial = *interaction_.block_drag.initial_rects.begin();
       const auto it = view.all_blocks().find(initial.first);
       if (it != view.all_blocks().end()) {
         dx = it->second.rect.l - initial.second.l;
@@ -317,39 +325,42 @@ void CanvasWidget::FinishBlockDrag() {
   }
 
   const bool open_single_click_param =
-      pressed_already_single_selected_block_ && !has_pending_dup_cmd_ &&
-      pressed_single_block_id_ != 0;
-  const localroute::Id single_click_bid = pressed_single_block_id_;
-  pressed_already_single_selected_block_ = false;
-  pressed_single_block_id_ = 0;
+      interaction_.selection.pressed_already_single_selected_block &&
+      !interaction_.block_drag.has_pending_dup_cmd &&
+      interaction_.selection.pressed_single_block_id != 0;
+  const localroute::Id single_click_bid =
+      interaction_.selection.pressed_single_block_id;
+  interaction_.selection.pressed_already_single_selected_block = false;
+  interaction_.selection.pressed_single_block_id = 0;
 
-  if (has_pending_dup_cmd_) {
-    has_pending_dup_cmd_ = false;
-    dup_prev_selected_blocks_.clear();
-    for (auto& blk : pending_dup_cmd_.blocks) {
+  if (interaction_.block_drag.has_pending_dup_cmd) {
+    interaction_.block_drag.has_pending_dup_cmd = false;
+    interaction_.block_drag.dup_prev_selected_blocks.clear();
+    for (auto& blk : interaction_.block_drag.pending_dup_cmd.blocks) {
       if (view.all_blocks().count(blk.id)) {
         blk.rect = view.block(blk.id).rect;
       }
     }
-    for (const auto& c : pending_dup_cmd_.conns) {
+    for (const auto& c : interaction_.block_drag.pending_dup_cmd.conns) {
       if (const auto rit = view.all_routes().find(c.id);
           rit != view.all_routes().end()) {
-        pending_dup_cmd_.after_routes.emplace_back(c.id, rit->second);
+        interaction_.block_drag.pending_dup_cmd.after_routes.emplace_back(
+            c.id, rit->second);
       }
     }
-    PushEditPayload(std::move(pending_dup_cmd_),
+    PushEditPayload(std::move(interaction_.block_drag.pending_dup_cmd),
                     QStringLiteral("Duplicate Blocks"));
-    pending_dup_cmd_ = EditPayload{};
+    interaction_.block_drag.pending_dup_cmd = EditPayload{};
     emit HierarchyChanged();
   } else {
     EditPayload move_cmd;
     move_cmd.kind = EditPayload::Kind::kMoveBlocks;
-    move_cmd.before_routes = drag_initial_routes_;
-    move_cmd.conns = shift_disconnected_conns_;
-    move_cmd.signal_visuals = shift_signal_visuals_;
-    move_cmd.dangling_signals = shift_dangling_signals_;
+    move_cmd.before_routes = interaction_.block_drag.initial_routes;
+    move_cmd.conns = interaction_.block_drag.shift_disconnected_conns;
+    move_cmd.signal_visuals = interaction_.block_drag.shift_signal_visuals;
+    move_cmd.dangling_signals = interaction_.block_drag.shift_dangling_signals;
     bool any_moved = false;
-    for (const auto& kv : drag_initial_rects_) {
+    for (const auto& kv : interaction_.block_drag.initial_rects) {
       if (!view.all_blocks().count(kv.first)) continue;
       const localroute::Rect after_r = view.block(kv.first).rect;
       if (std::abs(after_r.l - kv.second.l) > 1e-6 ||
@@ -361,8 +372,8 @@ void CanvasWidget::FinishBlockDrag() {
       move_cmd.before_rects.push_back(kv);
       move_cmd.after_rects.emplace_back(kv.first, after_r);
     }
-    if (!drag_initial_annotations_.empty()) {
-      for (const auto& init : drag_initial_annotations_) {
+    if (!interaction_.block_drag.initial_annotations.empty()) {
+      for (const auto& init : interaction_.block_drag.initial_annotations) {
         for (const CanvasAnnotation& cur : canvas_model_.annotations()) {
           if (cur.id != init.first) continue;
           if (std::abs(cur.rect.l - init.second.l) > 1e-6 ||
@@ -374,8 +385,9 @@ void CanvasWidget::FinishBlockDrag() {
       }
     }
     if (any_moved) {
-      if (drag_initial_rects_.size() == 1) {
-        const localroute::Id bid = drag_initial_rects_.begin()->first;
+      if (interaction_.block_drag.initial_rects.size() == 1) {
+        const localroute::Id bid =
+            interaction_.block_drag.initial_rects.begin()->first;
         (void)CommitSplitOnWireIfActive(bid, &move_cmd);
         (void)CommitPreconnectIfActive(bid, &move_cmd);
       }
@@ -386,8 +398,9 @@ void CanvasWidget::FinishBlockDrag() {
           move_cmd.after_routes.emplace_back(route.first, it->second);
         }
       }
-      if (!drag_before_annotations_snapshot_.empty()) {
-        move_cmd.before_annotations = drag_before_annotations_snapshot_;
+      if (!interaction_.block_drag.before_annotations_snapshot.empty()) {
+        move_cmd.before_annotations =
+            interaction_.block_drag.before_annotations_snapshot;
         move_cmd.after_annotations = canvas_model_.annotations();
       }
       PushEditPayload(std::move(move_cmd), QStringLiteral("Move Blocks"));
@@ -407,17 +420,17 @@ void CanvasWidget::FinishBlockDrag() {
     }
   }
 
-  drag_initial_rects_.clear();
-  drag_initial_routes_.clear();
-  drag_initial_annotations_.clear();
-  drag_before_annotations_snapshot_.clear();
-  split_preview_ = SplitTargetPreview{};
-  preconnect_preview_ = PreconnectPreview{};
-  shift_disconnected_conns_.clear();
-  shift_signal_visuals_.clear();
-  shift_dangling_signals_.clear();
-  shift_disconnect_performed_ = false;
-  drag_duplicate_ = false;
+  interaction_.block_drag.initial_rects.clear();
+  interaction_.block_drag.initial_routes.clear();
+  interaction_.block_drag.initial_annotations.clear();
+  interaction_.block_drag.before_annotations_snapshot.clear();
+  interaction_.block_drag.split_preview = SplitTargetPreview{};
+  interaction_.block_drag.preconnect_preview = PreconnectPreview{};
+  interaction_.block_drag.shift_disconnected_conns.clear();
+  interaction_.block_drag.shift_signal_visuals.clear();
+  interaction_.block_drag.shift_dangling_signals.clear();
+  interaction_.block_drag.shift_disconnect_performed = false;
+  interaction_.block_drag.duplicate = false;
   RefreshWorldBounds();
   RefreshAfterIncrementalEdit();
 }
@@ -690,7 +703,7 @@ void CanvasWidget::FinishBlockResize() {
       }
     }
   }
-  drag_kind_ = DragKind::kNone;
+  interaction_.pointer.drag_kind = DragKind::kNone;
   setCursor(Qt::ArrowCursor);
   RefreshWorldBounds();
   RefreshAfterIncrementalEdit();
@@ -699,8 +712,8 @@ void CanvasWidget::FinishBlockResize() {
 void CanvasWidget::TransformSelectedBlock(bool clockwise,
                                           bool flip_horizontal) {
   if (GuardCanvasLocked()) return;
-  if (selected_blocks_.size() != 1) return;
-  const localroute::Id block_id = *selected_blocks_.begin();
+  if (interaction_.selection.blocks.size() != 1) return;
+  const localroute::Id block_id = *interaction_.selection.blocks.begin();
   const auto& view = ActiveView();
   const auto block_it = view.all_blocks().find(block_id);
   CanvasBlockState* visual = canvas_model_.FindBlock(block_id);
@@ -732,17 +745,16 @@ void CanvasWidget::TransformSelectedBlock(bool clockwise,
   command.new_rect = new_rect;
   command.old_pins = old_block.pins;
   command.new_pins = new_pins;
-  command.has_block_visual = true;
-  command.old_block_visual = old_visual;
-  command.new_block_visual = old_visual;
+  auto& bv_delta = command.block_visual_delta.Ensure();
+  bv_delta.before = old_visual;
+  bv_delta.after = old_visual;
   if (flip_horizontal) {
-    command.new_block_visual.flipped = !old_visual.flipped;
-    command.new_block_visual.quarter_turns =
+    bv_delta.after.flipped = !old_visual.flipped;
+    bv_delta.after.quarter_turns =
         (4 - ((old_visual.quarter_turns % 4) + 4) % 4) % 4;
   } else {
     const int delta = clockwise ? 1 : 3;
-    command.new_block_visual.quarter_turns =
-        (old_visual.quarter_turns + delta) % 4;
+    bv_delta.after.quarter_turns = (old_visual.quarter_turns + delta) % 4;
   }
   for (localroute::Id cid : view.adjacent_conns(block_id)) {
     const auto route = view.all_routes().find(cid);
@@ -764,14 +776,14 @@ void CanvasWidget::TransformSelectedBlock(bool clockwise,
     EnsureAsyncTimerRunning();
   }
   SyncAttachedDanglingSignals();
-  *visual = command.new_block_visual;
+  *visual = bv_delta.after;
   for (localroute::Id cid : view.adjacent_conns(block_id)) {
     const auto route = ActiveView().all_routes().find(cid);
     if (route != ActiveView().all_routes().end()) {
       command.after_routes.emplace_back(cid, route->second);
     }
   }
-  content_preview_cache_.erase(block_id);
+  scene_.pages.content_preview_cache.erase(block_id);
   PushEditPayload(std::move(command),
                   flip_horizontal ? QStringLiteral("Flip Block")
                                   : QStringLiteral("Rotate Block"));

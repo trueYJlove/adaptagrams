@@ -148,10 +148,10 @@ std::vector<PresetWireSpec> BoostPowerStageWires() {
 void CanvasWidget::LoadPresetBoostConverter() {
   ResetCanvasStateForLoad();
   localroute::Config cfg =
-      BuildRouterConfig(channel_nudging_, interaction_config_);
+      BuildRouterConfig(scene_.visual.channel_nudging, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
-  next_block_id_ = 1;
-  next_conn_id_ = 1;
+  scene_.routing.next_block_id = 1;
+  scene_.routing.next_conn_id = 1;
 
   std::vector<PresetBlockSpec> specs = BoostPowerStageScrambledSpecs();
   specs.push_back({12, "builtin.sources.step", "Step", "", 30.0, 120.0});
@@ -163,8 +163,9 @@ void CanvasWidget::LoadPresetBoostConverter() {
 
   std::vector<std::pair<localroute::Id, CanvasBlockState>> visuals;
   std::vector<std::pair<localroute::Id, CanvasSignalState>> sigs;
-  PopulatePresetGraph(specs, wires, &initial, &visuals, &sigs, &next_block_id_,
-                      &next_conn_id_);
+  PopulatePresetGraph(specs, wires, &initial, &visuals, &sigs,
+                      &scene_.routing.next_block_id,
+                      &scene_.routing.next_conn_id);
 
   InstallInitialRouter(std::move(initial));
   for (auto& kv : visuals) {
@@ -183,10 +184,10 @@ void CanvasWidget::LoadPresetBoostConverter() {
 void CanvasWidget::LoadPresetBoostClosedLoop() {
   ResetCanvasStateForLoad();
   localroute::Config cfg =
-      BuildRouterConfig(channel_nudging_, interaction_config_);
+      BuildRouterConfig(scene_.visual.channel_nudging, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
-  next_block_id_ = 1;
-  next_conn_id_ = 1;
+  scene_.routing.next_block_id = 1;
+  scene_.routing.next_conn_id = 1;
 
   std::vector<PresetBlockSpec> specs = BoostPowerStageScrambledSpecs();
   specs.push_back({12, "builtin.sources.step", "Step", "", 30.0, 120.0});
@@ -206,8 +207,9 @@ void CanvasWidget::LoadPresetBoostClosedLoop() {
 
   std::vector<std::pair<localroute::Id, CanvasBlockState>> visuals;
   std::vector<std::pair<localroute::Id, CanvasSignalState>> sigs;
-  PopulatePresetGraph(specs, wires, &initial, &visuals, &sigs, &next_block_id_,
-                      &next_conn_id_);
+  PopulatePresetGraph(specs, wires, &initial, &visuals, &sigs,
+                      &scene_.routing.next_block_id,
+                      &scene_.routing.next_conn_id);
 
   InstallInitialRouter(std::move(initial));
   for (auto& kv : visuals) {
@@ -226,10 +228,10 @@ void CanvasWidget::LoadPresetBoostClosedLoop() {
 void CanvasWidget::LoadPresetThreePhaseAndIsolation() {
   ResetCanvasStateForLoad();
   localroute::Config cfg =
-      BuildRouterConfig(channel_nudging_, interaction_config_);
+      BuildRouterConfig(scene_.visual.channel_nudging, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
-  next_block_id_ = 1;
-  next_conn_id_ = 1;
+  scene_.routing.next_block_id = 1;
+  scene_.routing.next_conn_id = 1;
 
   const std::vector<PresetBlockSpec> specs = {
       {1, "builtin.electrical.three_phase_source", "Three-Phase Source", "3~",
@@ -265,8 +267,9 @@ void CanvasWidget::LoadPresetThreePhaseAndIsolation() {
 
   std::vector<std::pair<localroute::Id, CanvasBlockState>> visuals;
   std::vector<std::pair<localroute::Id, CanvasSignalState>> sigs;
-  PopulatePresetGraph(specs, wires, &initial, &visuals, &sigs, &next_block_id_,
-                      &next_conn_id_);
+  PopulatePresetGraph(specs, wires, &initial, &visuals, &sigs,
+                      &scene_.routing.next_block_id,
+                      &scene_.routing.next_conn_id);
 
   InstallInitialRouter(std::move(initial));
   for (auto& kv : visuals) {
@@ -285,10 +288,10 @@ void CanvasWidget::LoadPresetThreePhaseAndIsolation() {
 void CanvasWidget::LoadPresetIeee9BusWithFault() {
   ResetCanvasStateForLoad();
   localroute::Config cfg =
-      BuildRouterConfig(channel_nudging_, interaction_config_);
+      BuildRouterConfig(scene_.visual.channel_nudging, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
-  next_block_id_ = 1;
-  next_conn_id_ = 1;
+  scene_.routing.next_block_id = 1;
+  scene_.routing.next_conn_id = 1;
 
   // Scrambled initial positions for IEEE 9-Bus + Bus4 3-phase fault branch.
   const std::vector<PresetBlockSpec> specs = {
@@ -359,8 +362,9 @@ void CanvasWidget::LoadPresetIeee9BusWithFault() {
 
   std::vector<std::pair<localroute::Id, CanvasBlockState>> visuals;
   std::vector<std::pair<localroute::Id, CanvasSignalState>> sigs;
-  PopulatePresetGraph(specs, {}, &initial, &visuals, &sigs, &next_block_id_,
-                      &next_conn_id_);
+  PopulatePresetGraph(specs, {}, &initial, &visuals, &sigs,
+                      &scene_.routing.next_block_id,
+                      &scene_.routing.next_conn_id);
 
   // Populate busbar dynamic pins BEFORE adding connectors.
   std::unordered_map<localroute::Id, int> bus_pin_counts;
@@ -383,7 +387,8 @@ void CanvasWidget::LoadPresetIeee9BusWithFault() {
   }
   for (const PresetWireSpec& w : wires) {
     initial.AddConnector({w.id, w.src, w.sp, w.dst, w.dp});
-    next_conn_id_ = std::max(next_conn_id_, w.id + 1);
+    scene_.routing.next_conn_id =
+        std::max(scene_.routing.next_conn_id, w.id + 1);
     CanvasSignalState sig;
     if (w.is_physical) {
       sig.type = SignalType::kPhysical;
@@ -425,10 +430,10 @@ void CanvasWidget::LoadPresetIeee9BusWithFault() {
 void CanvasWidget::LoadPresetSubstation32Bay() {
   ResetCanvasStateForLoad();
   localroute::Config cfg =
-      BuildRouterConfig(channel_nudging_, interaction_config_);
+      BuildRouterConfig(scene_.visual.channel_nudging, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
-  next_block_id_ = 1;
-  next_conn_id_ = 1;
+  scene_.routing.next_block_id = 1;
+  scene_.routing.next_conn_id = 1;
 
   // Scrambled initial layout for 500 kV 3/2 breaker-and-a-half substation:
   // two main busbars (Bus_I, Bus_II) + 3 complete 3-breaker bays with
@@ -476,8 +481,9 @@ void CanvasWidget::LoadPresetSubstation32Bay() {
 
   std::vector<std::pair<localroute::Id, CanvasBlockState>> visuals;
   std::vector<std::pair<localroute::Id, CanvasSignalState>> sigs;
-  PopulatePresetGraph(specs, {}, &initial, &visuals, &sigs, &next_block_id_,
-                      &next_conn_id_);
+  PopulatePresetGraph(specs, {}, &initial, &visuals, &sigs,
+                      &scene_.routing.next_block_id,
+                      &scene_.routing.next_conn_id);
 
   for (localroute::Id bid : {localroute::Id{1}, localroute::Id{2}}) {
     localroute::Block blk = initial.block(bid);
@@ -493,7 +499,8 @@ void CanvasWidget::LoadPresetSubstation32Bay() {
   }
   for (const PresetWireSpec& w : wires) {
     initial.AddConnector({w.id, w.src, w.sp, w.dst, w.dp});
-    next_conn_id_ = std::max(next_conn_id_, w.id + 1);
+    scene_.routing.next_conn_id =
+        std::max(scene_.routing.next_conn_id, w.id + 1);
     CanvasSignalState sig;
     if (w.is_physical) {
       sig.type = SignalType::kPhysical;
@@ -530,10 +537,10 @@ void CanvasWidget::LoadPresetSubstation32Bay() {
 void CanvasWidget::LoadPresetDoubleBusbarWithCoupler() {
   ResetCanvasStateForLoad();
   localroute::Config cfg =
-      BuildRouterConfig(channel_nudging_, interaction_config_);
+      BuildRouterConfig(scene_.visual.channel_nudging, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
-  next_block_id_ = 1;
-  next_conn_id_ = 1;
+  scene_.routing.next_block_id = 1;
+  scene_.routing.next_conn_id = 1;
 
   // Scrambled initial layout for 220 kV Double-Busbar + Bus Coupler substation:
   // two main busbars (Bus_I, Bus_II) + centered coupler bay + 2 feeder bays +
@@ -569,8 +576,9 @@ void CanvasWidget::LoadPresetDoubleBusbarWithCoupler() {
 
   std::vector<std::pair<localroute::Id, CanvasBlockState>> visuals;
   std::vector<std::pair<localroute::Id, CanvasSignalState>> sigs;
-  PopulatePresetGraph(specs, {}, &initial, &visuals, &sigs, &next_block_id_,
-                      &next_conn_id_);
+  PopulatePresetGraph(specs, {}, &initial, &visuals, &sigs,
+                      &scene_.routing.next_block_id,
+                      &scene_.routing.next_conn_id);
 
   for (localroute::Id bid : {localroute::Id{1}, localroute::Id{2}}) {
     localroute::Block blk = initial.block(bid);
@@ -595,7 +603,8 @@ void CanvasWidget::LoadPresetDoubleBusbarWithCoupler() {
 
   for (const PresetWireSpec& w : wires) {
     initial.AddConnector({w.id, w.src, w.sp, w.dst, w.dp});
-    next_conn_id_ = std::max(next_conn_id_, w.id + 1);
+    scene_.routing.next_conn_id =
+        std::max(scene_.routing.next_conn_id, w.id + 1);
     CanvasSignalState sig;
     if (w.is_physical) {
       sig.type = SignalType::kPhysical;
@@ -629,10 +638,10 @@ void CanvasWidget::LoadPresetDoubleBusbarWithCoupler() {
 void CanvasWidget::LoadPresetPowerGridHybridControl() {
   ResetCanvasStateForLoad();
   localroute::Config cfg =
-      BuildRouterConfig(channel_nudging_, interaction_config_);
+      BuildRouterConfig(scene_.visual.channel_nudging, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
-  next_block_id_ = 1;
-  next_conn_id_ = 1;
+  scene_.routing.next_block_id = 1;
+  scene_.routing.next_conn_id = 1;
 
   // Scrambled initial layout: interleave 4-busbar 220 kV transmission ring,
   // SG1/SG2/CB1, multi-block Exciter AVR + Governor + Relay Protection closed
@@ -690,8 +699,9 @@ void CanvasWidget::LoadPresetPowerGridHybridControl() {
 
   std::vector<std::pair<localroute::Id, CanvasBlockState>> visuals;
   std::vector<std::pair<localroute::Id, CanvasSignalState>> sigs;
-  PopulatePresetGraph(specs, {}, &initial, &visuals, &sigs, &next_block_id_,
-                      &next_conn_id_);
+  PopulatePresetGraph(specs, {}, &initial, &visuals, &sigs,
+                      &scene_.routing.next_block_id,
+                      &scene_.routing.next_conn_id);
 
   for (localroute::Id bid : {localroute::Id{1}, localroute::Id{2},
                              localroute::Id{3}, localroute::Id{4}}) {
@@ -727,7 +737,8 @@ void CanvasWidget::LoadPresetPowerGridHybridControl() {
 
   for (const PresetWireSpec& w : wires) {
     initial.AddConnector({w.id, w.src, w.sp, w.dst, w.dp});
-    next_conn_id_ = std::max(next_conn_id_, w.id + 1);
+    scene_.routing.next_conn_id =
+        std::max(scene_.routing.next_conn_id, w.id + 1);
     CanvasSignalState sig;
     if (w.is_physical) {
       sig.type = SignalType::kPhysical;
@@ -792,10 +803,10 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
 #endif
 
   localroute::Config cfg =
-      BuildRouterConfig(channel_nudging_, interaction_config_);
+      BuildRouterConfig(scene_.visual.channel_nudging, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
-  next_block_id_ = kBlocks + 1;
-  next_conn_id_ = 1;
+  scene_.routing.next_block_id = kBlocks + 1;
+  scene_.routing.next_conn_id = 1;
 
   struct InterLink {
     unsigned dst_sub = 0;
@@ -1103,7 +1114,7 @@ void CanvasWidget::LoadPresetProvincialGrid3000() {
     sig.domain = PhysicalDomain::kElectrical;
     sig.sample_time = "Cont";
   }
-  next_conn_id_ = next_cid;
+  scene_.routing.next_conn_id = next_cid;
 
   InstallInitialRouter(std::move(initial));
   RefreshWorldBounds();

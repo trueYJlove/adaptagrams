@@ -148,8 +148,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       const auto& b = view.block(id);
       const QRectF r(b.rect.l, b.rect.t, b.rect.r - b.rect.l,
                      b.rect.b - b.rect.t);
-      const bool selected =
-          !IsMarqueeBackdropPass() && selected_blocks_.count(id) != 0;
+      const bool selected = !IsMarqueeBackdropPass() &&
+                            interaction_.selection.blocks.count(id) != 0;
       if (!run_rects.isEmpty() && selected != run_selected) {
         painter->setBrush(run_selected
                               ? QBrush(TokenColor(theme_config_.selection))
@@ -183,9 +183,10 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
                            (visual && visual->kind == BlockKind::kBusbar);
     const bool borderless_power =
         visual && canvas::render::IsBorderlessPowerGridSymbol(visual->type_id);
-    const bool selected =
-        !IsMarqueeBackdropPass() && selected_blocks_.count(id) != 0;
-    const bool hovered = (id == hover_name_revealed_block_id_);
+    const bool selected = !IsMarqueeBackdropPass() &&
+                          interaction_.selection.blocks.count(id) != 0;
+    const bool hovered =
+        (id == interaction_.selection.hover_name_revealed_block_id);
     const bool is_obstacle = block.pins.empty() && !is_busbar;
     const bool is_phys_block =
         visual && (visual->domain != PhysicalDomain::kNone ||
@@ -196,7 +197,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     QColor fg = TokenColor(theme_config_.block_border);
     if (visual && visual->foreground_color != 0) {
       fg = TokenColor(visual->foreground_color);
-    } else if (physical_domains_color_enabled_ && visual &&
+    } else if (scene_.visual.physical_domains_color_enabled && visual &&
                visual->domain != PhysicalDomain::kNone) {
       fg = DomainColor(visual->domain, true, theme_config_);
     } else if (is_obstacle) {
@@ -231,12 +232,13 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
 
     // 1) Draw unconnected port '>' BEFORE block rectangle so the opaque block
     //    fill cleanly clips the inward half.
-    const auto connected_it = connected_pins_by_block_.find(id);
+    const auto connected_it = scene_.routing.connected_pins_by_block.find(id);
     const std::vector<localroute::Id>* connected_pins =
-        connected_it == connected_pins_by_block_.end() ? nullptr
-                                                       : &connected_it->second;
+        connected_it == scene_.routing.connected_pins_by_block.end()
+            ? nullptr
+            : &connected_it->second;
     const bool multi_domain =
-        is_phys_block && physical_domains_color_enabled_ &&
+        is_phys_block && scene_.visual.physical_domains_color_enabled &&
         !(visual && visual->foreground_color != 0) &&
         visual->domain != PhysicalDomain::kNone &&
         visual->secondary_domain != PhysicalDomain::kNone &&
@@ -277,11 +279,13 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
           point.y = (side == PinSide::kTop) ? (cy - dy) : (cy + dy);
         }
       }
-      const bool hot =
-          (hover_pin_.valid && hover_pin_.block_id == id &&
-           hover_pin_.pin_id == pin.id) ||
-          ((drag_kind_ == DragKind::kWiring || click_connect_active_) &&
-           wire_src_.block_id == id && wire_src_.pin_id == pin.id);
+      const bool hot = (interaction_.wiring.hover_pin.valid &&
+                        interaction_.wiring.hover_pin.block_id == id &&
+                        interaction_.wiring.hover_pin.pin_id == pin.id) ||
+                       ((interaction_.pointer.drag_kind == DragKind::kWiring ||
+                         interaction_.wiring.click_connect_active) &&
+                        interaction_.wiring.wire_src.block_id == id &&
+                        interaction_.wiring.wire_src.pin_id == pin.id);
       const localroute::Point outward = PinOutwardNormal(side);
       const double tx = -outward.y;
       const double ty = outward.x;
@@ -308,7 +312,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
 
     // 2) Screen-constant/zoom-scaled soft drop shadow (7-layer spread, LOD &
     // theme gated).
-    if (modern_theme_enabled_ && zoom_ >= theme_config_.shadow_lod_min_zoom &&
+    if (scene_.visual.modern_theme_enabled &&
+        zoom_ >= theme_config_.shadow_lod_min_zoom &&
         (!visual || visual->shadow_enabled) &&
         shape != BlockShape::kNarrowBar && !is_busbar && !borderless_power) {
       const double sh_scale = canvas::render::ComputeSoftShadowScale(zoom_);
@@ -597,10 +602,13 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
                 connected_pins->end();
         const localroute::Point point = PinPos(block, pin.id);
         const bool hot =
-            (hover_pin_.valid && hover_pin_.block_id == id &&
-             hover_pin_.pin_id == pin.id) ||
-            ((drag_kind_ == DragKind::kWiring || click_connect_active_) &&
-             wire_src_.block_id == id && wire_src_.pin_id == pin.id);
+            (interaction_.wiring.hover_pin.valid &&
+             interaction_.wiring.hover_pin.block_id == id &&
+             interaction_.wiring.hover_pin.pin_id == pin.id) ||
+            ((interaction_.pointer.drag_kind == DragKind::kWiring ||
+              interaction_.wiring.click_connect_active) &&
+             interaction_.wiring.wire_src.block_id == id &&
+             interaction_.wiring.wire_src.pin_id == pin.id);
         if (is_busbar) {
           if (connected) {
             const QPointF center_pt = vert_bus
@@ -643,7 +651,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         const QColor pin_col =
             (visual && visual->foreground_color != 0)
                 ? TokenColor(visual->foreground_color)
-                : DomainColor(pin_dom, physical_domains_color_enabled_,
+                : DomainColor(pin_dom,
+                              scene_.visual.physical_domains_color_enabled,
                               theme_config_);
         QPen physical_pen(
             pin_col, std::clamp(1.2 + 0.35 * std::sqrt(std::max(zoom_, 0.05)),
@@ -663,18 +672,19 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
          !visual->content_preview_wires.empty()) &&
         canvas::core::ShouldRenderContentPreview(
             *visual, rect.width(), rect.height(), zoom_,
-            static_cast<int>(navigation_stack_.size()), modern_theme_enabled_,
-            theme_config_)) {
+            static_cast<int>(scene_.pages.navigation_stack.size()),
+            scene_.visual.modern_theme_enabled, theme_config_)) {
       const double dpr = std::max(1.0, devicePixelRatioF());
-      auto preview_it = content_preview_cache_.find(id);
-      if (preview_it == content_preview_cache_.end() ||
+      auto preview_it = scene_.pages.content_preview_cache.find(id);
+      if (preview_it == scene_.pages.content_preview_cache.end() ||
           std::abs(preview_it->second.dpr - dpr) > 1e-3 ||
-          preview_it->second.version != content_preview_version_) {
+          preview_it->second.version != scene_.pages.content_preview_version) {
         ContentPreviewEntry entry{
             BuildContentPreviewPixmap(*visual, dpr, theme_config_), dpr,
-            content_preview_version_};
-        preview_it =
-            content_preview_cache_.insert_or_assign(id, std::move(entry)).first;
+            scene_.pages.content_preview_version};
+        preview_it = scene_.pages.content_preview_cache
+                         .insert_or_assign(id, std::move(entry))
+                         .first;
       }
       const double inset = theme_config_.content_preview_inset_px;
       const QRectF preview_rect = rect.adjusted(inset + 14.0, inset + 4.0,
@@ -835,7 +845,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
                        ? QString::fromUtf8(visual->font_family.c_str())
                        : QString());
         const QColor name_col =
-            (selected || hovered || id == hover_block_id_)
+            (selected || hovered || id == interaction_.selection.hover_block_id)
                 ? TokenColor(theme_config_.selected_block_name)
                 : TokenColor(theme_config_.block_border);
         painter->save();
@@ -849,8 +859,9 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     }
 
     // 8) Block Sample Time / Edit-Time Diagnostics badges.
-    if (visual && compilation_visual_preview_enabled_ &&
-        sample_time_text_preview_enabled_ && !visual->sample_time.empty()) {
+    if (visual && scene_.visual.compilation_preview_enabled &&
+        scene_.visual.sample_time_text_preview_enabled &&
+        !visual->sample_time.empty()) {
       const QRectF badge(rect.right() - 26.0, rect.top() - 12.0, 26.0, 11.0);
       painter->setPen(Qt::NoPen);
       painter->setBrush(
@@ -863,7 +874,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     }
     const bool has_diag_err = visual && visual->edit_time_error;
     const bool has_diag_warn = visual && visual->edit_time_warning;
-    if (edit_time_diagnostics_enabled_ &&
+    if (scene_.visual.edit_time_diagnostics_enabled &&
         !(visual && visual->edit_time_suppressed) &&
         (has_diag_err || has_diag_warn)) {
       const QColor badge_color =
@@ -902,11 +913,13 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
           std::find(connected_pins->begin(), connected_pins->end(), pin.id) !=
               connected_pins->end();
       if (!connected) continue;
-      const bool hot =
-          (hover_pin_.valid && hover_pin_.block_id == id &&
-           hover_pin_.pin_id == pin.id) ||
-          ((drag_kind_ == DragKind::kWiring || click_connect_active_) &&
-           wire_src_.block_id == id && wire_src_.pin_id == pin.id);
+      const bool hot = (interaction_.wiring.hover_pin.valid &&
+                        interaction_.wiring.hover_pin.block_id == id &&
+                        interaction_.wiring.hover_pin.pin_id == pin.id) ||
+                       ((interaction_.pointer.drag_kind == DragKind::kWiring ||
+                         interaction_.wiring.click_connect_active) &&
+                        interaction_.wiring.wire_src.block_id == id &&
+                        interaction_.wiring.wire_src.pin_id == pin.id);
       if (hot) {
         const localroute::Point point = PinPos(block, pin.id);
         painter->setPen(QPen(Qt::white, 1.4 * inv_zoom));

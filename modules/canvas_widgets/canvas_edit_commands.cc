@@ -42,27 +42,29 @@ struct DetachedPages {
 void CanvasWidget::PruneNavigationHistory() {
   int new_index = -1;
   std::vector<NavHistoryEntry> retained;
-  for (int i = 0; i < static_cast<int>(nav_history_.size()); ++i) {
-    auto& entry = nav_history_[static_cast<std::size_t>(i)];
+  for (int i = 0; i < static_cast<int>(scene_.pages.nav_history.size()); ++i) {
+    auto& entry = scene_.pages.nav_history[static_cast<std::size_t>(i)];
     if (!BuildPagePath(entry.page_id, &entry.stack)) continue;
-    if (i <= nav_history_index_) new_index = static_cast<int>(retained.size());
+    if (i <= scene_.pages.nav_history_index)
+      new_index = static_cast<int>(retained.size());
     if (!retained.empty() && retained.back().page_id == entry.page_id &&
         retained.back().zoom == entry.zoom &&
         retained.back().pan_offset == entry.pan_offset) {
-      if (i <= nav_history_index_) --new_index;
+      if (i <= scene_.pages.nav_history_index) --new_index;
       continue;
     }
     retained.push_back(std::move(entry));
   }
-  nav_history_ = std::move(retained);
-  nav_history_index_ = new_index;
+  scene_.pages.nav_history = std::move(retained);
+  scene_.pages.nav_history_index = new_index;
 }
 
 void CanvasWidget::ReparentPages(const std::vector<localroute::Id>& ids,
                                  localroute::Id parent) {
   for (auto id : ids) {
-    auto it = saved_pages_.find(id);
-    if (it != saved_pages_.end()) it->second->parent_subsystem_id = parent;
+    auto it = scene_.pages.saved_pages.find(id);
+    if (it != scene_.pages.saved_pages.end())
+      it->second->parent_subsystem_id = parent;
   }
   if (!ids.empty()) PruneNavigationHistory();
 }
@@ -71,16 +73,16 @@ void CanvasWidget::DetachPages(EditPayload& cmd) {
   if (cmd.regrouping) return;
   std::vector<localroute::Id> pending;
   auto add = [&](localroute::Id id) {
-    const auto it = saved_pages_.find(id);
-    if (id && it != saved_pages_.end() &&
-        it->second->parent_subsystem_id == current_page_id_)
+    const auto it = scene_.pages.saved_pages.find(id);
+    if (id && it != scene_.pages.saved_pages.end() &&
+        it->second->parent_subsystem_id == scene_.pages.current_page_id)
       pending.push_back(id);
   };
   if (cmd.subsystem_page_id) add(cmd.subsystem_page_id);
   for (const auto& b : cmd.blocks) add(b.id);
   if (pending.empty()) return;
   std::unordered_map<localroute::Id, std::vector<localroute::Id>> children;
-  for (const auto& page : saved_pages_) {
+  for (const auto& page : scene_.pages.saved_pages) {
     if (page.first)
       children[page.second->parent_subsystem_id].push_back(page.first);
   }
@@ -88,13 +90,16 @@ void CanvasWidget::DetachPages(EditPayload& cmd) {
   while (!pending.empty()) {
     const auto id = pending.back();
     pending.pop_back();
-    if (id == current_page_id_ || !saved_pages_.count(id)) continue;
-    removed->pages.insert(saved_pages_.extract(id));
-    if (page_undo_stacks_.count(id)) {
-      removed->stacks.insert(page_undo_stacks_.extract(id));
+    if (id == scene_.pages.current_page_id ||
+        !scene_.pages.saved_pages.count(id))
+      continue;
+    removed->pages.insert(scene_.pages.saved_pages.extract(id));
+    if (scene_.pages.page_undo_stacks.count(id)) {
+      removed->stacks.insert(scene_.pages.page_undo_stacks.extract(id));
     }
-    content_preview_cache_.erase(id);
-    if (exited_subsystem_id_ == id) exited_subsystem_id_ = 0;
+    scene_.pages.content_preview_cache.erase(id);
+    if (scene_.pages.exited_subsystem_id == id)
+      scene_.pages.exited_subsystem_id = 0;
     const auto& nested = children[id];
     pending.insert(pending.end(), nested.begin(), nested.end());
   }
@@ -111,16 +116,17 @@ void CanvasWidget::RestorePages(EditPayload& cmd) {
     if (page != cmd.detached_pages->pages.end())
       page->second->UpdatePreview(&visual.second);
   }
-  saved_pages_.merge(cmd.detached_pages->pages);
-  page_undo_stacks_.merge(cmd.detached_pages->stacks);
+  scene_.pages.saved_pages.merge(cmd.detached_pages->pages);
+  scene_.pages.page_undo_stacks.merge(cmd.detached_pages->stacks);
   cmd.detached_pages.reset();
 }
 
 bool CanvasWidget::ExportViewportSvg(const QString& path) const {
   if (path.isEmpty()) return false;
   try {
-    std::vector<localroute::Id> hi(highlighted_conns_.begin(),
-                                   highlighted_conns_.end());
+    std::vector<localroute::Id> hi(
+        interaction_.selection.highlighted_conns.begin(),
+        interaction_.selection.highlighted_conns.end());
     ActiveView().ExportRegionToSvg(path.toStdString(), WorldViewportRect(), hi);
     return true;
   } catch (const std::exception& error) {
@@ -134,18 +140,20 @@ bool CanvasWidget::ExportViewportSvg(const QString& path) const {
 
 bool CanvasWidget::Undo() {
   if (GuardCanvasLocked()) return false;
-  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
-  if (!undo_stack_ || !undo_stack_->canUndo()) return false;
-  undo_stack_->undo();
+  if (interaction_.pointer.drag_kind != DragKind::kNone) CommitActiveDrag();
+  if (!scene_.pages.undo_stack || !scene_.pages.undo_stack->canUndo())
+    return false;
+  scene_.pages.undo_stack->undo();
   emit StatusChanged();
   return true;
 }
 
 bool CanvasWidget::Redo() {
   if (GuardCanvasLocked()) return false;
-  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
-  if (!undo_stack_ || !undo_stack_->canRedo()) return false;
-  undo_stack_->redo();
+  if (interaction_.pointer.drag_kind != DragKind::kNone) CommitActiveDrag();
+  if (!scene_.pages.undo_stack || !scene_.pages.undo_stack->canRedo())
+    return false;
+  scene_.pages.undo_stack->redo();
   emit StatusChanged();
   return true;
 }
@@ -251,9 +259,8 @@ void CanvasWidget::EditSelectedSignalFlags(
     const QString& text,
     const std::function<void(EditPayload::SignalFlags&)>& edit) {
   if (GuardCanvasLocked()) return;
-  EditPayload cmd;
-  cmd.kind = EditPayload::Kind::kEditSignalFlags;
-  for (const auto id : highlighted_conns_) {
+  EditPayload::SignalFlagChanges changes;
+  for (const auto id : interaction_.selection.highlighted_conns) {
     const auto* s = canvas_model_.FindSignal(id);
     if (!s) continue;
     const EditPayload::SignalFlags before{s->logged, s->test_point,
@@ -263,11 +270,12 @@ void CanvasWidget::EditSelectedSignalFlags(
     if (after.logged != before.logged ||
         after.test_point != before.test_point ||
         after.breakpoint != before.breakpoint) {
-      cmd.signal_flag_changes.push_back({id, before, after});
+      changes.push_back({id, before, after});
     }
   }
-  if (!cmd.signal_flag_changes.empty()) {
-    PushEditPayload(std::move(cmd), text, /*already_applied=*/false);
+  if (!changes.empty()) {
+    PushEditPayload(EditPayload::MakeSignalFlags(std::move(changes)), text,
+                    /*already_applied=*/false);
   }
 }
 
@@ -293,14 +301,16 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
   };
 
   const auto replay_pin_visual = [&] {
-    if (!cmd.has_block_visual) return;
+    if (!cmd.block_visual_delta) return;
     using State = CanvasBlockState;
-    const auto& from = is_redo ? cmd.old_block_visual : cmd.new_block_visual;
-    const auto& to = is_redo ? cmd.new_block_visual : cmd.old_block_visual;
+    const auto& from = is_redo ? cmd.block_visual_delta->before
+                               : cmd.block_visual_delta->after;
+    const auto& to = is_redo ? cmd.block_visual_delta->after
+                             : cmd.block_visual_delta->before;
     ReplayChangedFields(canvas_model_.FindBlock(cmd.pin_block_id), from, to,
                         &State::quarter_turns, &State::flipped,
                         &State::port_labels, &State::main_parameter);
-    content_preview_cache_.erase(cmd.pin_block_id);
+    scene_.pages.content_preview_cache.erase(cmd.pin_block_id);
   };
 
   switch (cmd.kind) {
@@ -315,7 +325,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
         detach_signals(cmd.added_conns, cmd.added_signal_visuals);
         for (const localroute::Conn& conn : cmd.added_conns) {
           if (ActiveView().all_conns().count(conn.id)) {
-            highlighted_conns_.erase(conn.id);
+            interaction_.selection.highlighted_conns.erase(conn.id);
             RemoveConnectorIncremental(conn.id);
           }
         }
@@ -351,7 +361,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
         detach_signals(cmd.conns, cmd.signal_visuals);
         for (const localroute::Conn& conn : cmd.conns) {
           if (ActiveView().all_conns().count(conn.id)) {
-            highlighted_conns_.erase(conn.id);
+            interaction_.selection.highlighted_conns.erase(conn.id);
             RemoveConnectorIncremental(conn.id);
           }
         }
@@ -403,11 +413,11 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
       if (!is_redo) {
         detach_signals(cmd.conns, cmd.signal_visuals);
         for (const auto& c : cmd.conns) {
-          highlighted_conns_.erase(c.id);
+          interaction_.selection.highlighted_conns.erase(c.id);
           RemoveConnectorIncremental(c.id);
         }
         for (const auto& b : cmd.blocks) {
-          selected_blocks_.erase(b.id);
+          interaction_.selection.blocks.erase(b.id);
           RemoveBlockIncremental(b.id);
         }
         for (const CanvasDanglingSignal& d : cmd.dangling_signals) {
@@ -463,15 +473,15 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
       } else {
         detach_signals(cmd.conns, cmd.signal_visuals);
         for (const auto& c : cmd.conns) {
-          highlighted_conns_.erase(c.id);
+          interaction_.selection.highlighted_conns.erase(c.id);
           RemoveConnectorIncremental(c.id);
         }
         for (const auto& b : cmd.blocks) {
-          selected_blocks_.erase(b.id);
+          interaction_.selection.blocks.erase(b.id);
           RemoveBlockIncremental(b.id);
         }
         for (const CanvasDanglingSignal& d : cmd.removed_dangling_signals) {
-          selected_dangling_ids_.erase(d.id);
+          interaction_.selection.dangling_ids.erase(d.id);
           canvas_model_.RemoveDanglingSignal(d.id);
         }
         for (const CanvasDanglingSignal& d : cmd.dangling_signals) {
@@ -515,10 +525,11 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
             if (!stub_in || !stub_out) continue;
             used_stubs.insert(stub_in->id);
             used_stubs.insert(stub_out->id);
-            if (!canvas::core::PageIdCounters::CanAllocate(next_healing_id_))
+            if (!canvas::core::PageIdCounters::CanAllocate(
+                    scene_.routing.next_healing_id))
               break;
             HealingPair hp;
-            hp.id = next_healing_id_++;
+            hp.id = scene_.routing.next_healing_id++;
             hp.stub_in_id = stub_in->id;
             hp.stub_out_id = stub_out->id;
             hp.src_block = incoming[i].src;
@@ -597,7 +608,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
         } else {
           detach_signals(cmd.conns, cmd.signal_visuals);
           for (const auto& c : cmd.conns) {
-            highlighted_conns_.erase(c.id);
+            interaction_.selection.highlighted_conns.erase(c.id);
             RemoveRouteCacheEntry(c.id);
             canvas_model_.RemoveSignal(c.id);
           }
@@ -621,19 +632,23 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
       break;
     }
     case EditPayload::Kind::kEditLabels:
-      ApplyLabelEdit(cmd.label_edit, is_redo);
+      if (const auto* edit = cmd.label_edit()) {
+        ApplyLabelEdit(*edit, is_redo);
+      }
       break;
     case EditPayload::Kind::kEditSignalFlags:
-      for (const auto& change : cmd.signal_flag_changes) {
-        auto* s = canvas_model_.FindSignal(change.id);
-        if (!s) continue;
-        const auto& value = is_redo ? change.after : change.before;
-        if (change.before.logged != change.after.logged)
-          s->logged = value.logged;
-        if (change.before.test_point != change.after.test_point)
-          s->test_point = value.test_point;
-        if (change.before.breakpoint != change.after.breakpoint)
-          s->breakpoint = value.breakpoint;
+      if (const auto* changes = cmd.signal_flag_changes()) {
+        for (const auto& change : *changes) {
+          auto* s = canvas_model_.FindSignal(change.id);
+          if (!s) continue;
+          const auto& value = is_redo ? change.after : change.before;
+          if (change.before.logged != change.after.logged)
+            s->logged = value.logged;
+          if (change.before.test_point != change.after.test_point)
+            s->test_point = value.test_point;
+          if (change.before.breakpoint != change.after.breakpoint)
+            s->breakpoint = value.breakpoint;
+        }
       }
       render_state_.backdrop.Invalidate();
       SyncActionBarOverlay();
@@ -641,14 +656,16 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
       emit SelectionChanged();
       return;
     case EditPayload::Kind::kUpdateDiagram:
-      for (const auto& change : cmd.diagram_changes) {
-        auto& sig = canvas_model_.EnsureSignal(change.id);
-        const auto& value = is_redo ? change.after : change.before;
-        if (change.before.type != change.after.type) sig.type = value.type;
-        if (change.before.domain != change.after.domain)
-          sig.domain = value.domain;
-        if (change.before.width != change.after.width)
-          sig.signal_dimension = value.width;
+      if (const auto* changes = cmd.diagram_changes()) {
+        for (const auto& change : *changes) {
+          auto& sig = canvas_model_.EnsureSignal(change.id);
+          const auto& value = is_redo ? change.after : change.before;
+          if (change.before.type != change.after.type) sig.type = value.type;
+          if (change.before.domain != change.after.domain)
+            sig.domain = value.domain;
+          if (change.before.width != change.after.width)
+            sig.signal_dimension = value.width;
+        }
       }
       // Signal metadata changes neither geometry nor page ownership.
       render_state_.backdrop.Invalidate();
@@ -659,15 +676,16 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
       emit SelectionChanged();
       return;
     case EditPayload::Kind::kEditText:
-      if (cmd.has_block_visual) {
+      if (const auto* edit = cmd.text_edit(); cmd.block_visual_delta && edit) {
         // Replay the actual result of the edit (including a legacy tag),
         // without reinterpreting the typed parameter.
         using State = CanvasBlockState;
-        const auto& from =
-            is_redo ? cmd.old_block_visual : cmd.new_block_visual;
-        const auto& to = is_redo ? cmd.new_block_visual : cmd.old_block_visual;
-        ReplayChangedFields(canvas_model_.FindBlock(cmd.text_object_id), from,
-                            to, &State::name, &State::manually_renamed,
+        const auto& from = is_redo ? cmd.block_visual_delta->before
+                                   : cmd.block_visual_delta->after;
+        const auto& to = is_redo ? cmd.block_visual_delta->after
+                                 : cmd.block_visual_delta->before;
+        ReplayChangedFields(canvas_model_.FindBlock(edit->object_id), from, to,
+                            &State::name, &State::manually_renamed,
                             &State::generated_name, &State::force_show_name,
                             &State::main_parameter, &State::tag,
                             &State::port_labels);
@@ -688,7 +706,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
           ReplayBlockFormat(block, from_blocks[i].second, state);
         } else {
           ReplayInspectorBlock(block, from_blocks[i].second, state);
-          content_preview_cache_.erase(id);
+          scene_.pages.content_preview_cache.erase(id);
         }
       }
       const auto& from_signals =
@@ -730,48 +748,51 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
           is_redo ? cmd.after_annotations : cmd.before_annotations;
       break;
     case EditPayload::Kind::kAnnotationDelta:
-      std::visit(
-          [&](const auto& d) {
-            using T = std::decay_t<decltype(d)>;
-            if constexpr (std::is_same_v<T, EditPayload::AnnotationLinkDelta>) {
-              for (auto& note : canvas_model_.annotations()) {
-                if (note.id != d.source) continue;
-                auto& links = note.connectors;
-                if (is_redo) {
-                  links.push_back(d.link);
-                } else {
-                  const auto it = std::find_if(
-                      links.begin(), links.end(),
-                      [&](const auto& link) { return link.id == d.link.id; });
-                  if (it == links.end()) return;
-                  links.erase(it);
+      if (const auto* delta = cmd.annotation_delta()) {
+        std::visit(
+            [&](const auto& d) {
+              using T = std::decay_t<decltype(d)>;
+              if constexpr (std::is_same_v<T,
+                                           EditPayload::AnnotationLinkDelta>) {
+                for (auto& note : canvas_model_.annotations()) {
+                  if (note.id != d.source) continue;
+                  auto& links = note.connectors;
+                  if (is_redo) {
+                    links.push_back(d.link);
+                  } else {
+                    const auto it = std::find_if(
+                        links.begin(), links.end(),
+                        [&](const auto& link) { return link.id == d.link.id; });
+                    if (it == links.end()) return;
+                    links.erase(it);
+                  }
+                  RefreshAfterAnnotationCommand(false, false);
+                  return;
                 }
-                RefreshAfterAnnotationCommand(false, false);
-                return;
-              }
-            } else if constexpr (std::is_same_v<
-                                     T, EditPayload::AnnotationMoveDelta>) {
-              for (auto& note : canvas_model_.annotations()) {
-                if (note.id != d.source) continue;
-                note.rect = is_redo ? d.after : d.before;
-                RefreshAfterAnnotationCommand(true, false);
-                return;
-              }
-            } else if constexpr (std::is_same_v<
-                                     T, EditPayload::AnnotationTextDelta>) {
-              for (auto& note : canvas_model_.annotations()) {
-                if (note.id != d.id) continue;
-                if (is_redo) {
-                  d.after.ApplyChanges(note, d.before);
-                } else {
-                  d.before.ApplyChanges(note, d.after);
+              } else if constexpr (std::is_same_v<
+                                       T, EditPayload::AnnotationMoveDelta>) {
+                for (auto& note : canvas_model_.annotations()) {
+                  if (note.id != d.source) continue;
+                  note.rect = is_redo ? d.after : d.before;
+                  RefreshAfterAnnotationCommand(true, false);
+                  return;
                 }
-                RefreshAfterAnnotationCommand(false, true);
-                return;
+              } else if constexpr (std::is_same_v<
+                                       T, EditPayload::AnnotationTextDelta>) {
+                for (auto& note : canvas_model_.annotations()) {
+                  if (note.id != d.id) continue;
+                  if (is_redo) {
+                    d.after.ApplyChanges(note, d.before);
+                  } else {
+                    d.before.ApplyChanges(note, d.after);
+                  }
+                  RefreshAfterAnnotationCommand(false, true);
+                  return;
+                }
               }
-            }
-          },
-          cmd.annotation_delta);
+            },
+            *delta);
+      }
       return;
     case EditPayload::Kind::kCreateSubsystem:
       if (is_redo) {
@@ -780,15 +801,20 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
       } else {
         // Ungroup existing children; only the new wrapper belongs to this
         // command.
-        ReparentPages(cmd.grouped_pages, current_page_id_);
+        ReparentPages(cmd.grouped_pages, scene_.pages.current_page_id);
         DetachPages(cmd);
       }
       break;
     case EditPayload::Kind::kAutoArrange: {
+      const auto* arr = cmd.auto_arrange();
       const auto& rects = is_redo ? cmd.after_rects : cmd.before_rects;
       const auto& routes = is_redo ? cmd.after_routes : cmd.before_routes;
+      const auto empty_pins = std::vector<
+          std::pair<localroute::Id, std::vector<localroute::Pin>>>{};
       const auto& pin_updates =
-          is_redo ? cmd.after_block_pins : cmd.before_block_pins;
+          arr ? (is_redo ? arr->after_block_pins : arr->before_block_pins)
+              : empty_pins;
+      const bool routes_pruned = arr && arr->routes_pruned;
       std::vector<std::pair<localroute::Id, localroute::Rect>> live_rects;
       live_rects.reserve(rects.size());
       for (const auto& kv : rects) {
@@ -819,7 +845,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
         if (!live_rects.empty()) {
           sync_router_->MoveBlocksBatch(live_rects);
         }
-        if (cmd.routes_pruned) {
+        if (routes_pruned) {
           RestoreRoutesBatch(live_routes);
           sync_router_->RouteAllParallel(0, /*reset_user_modified=*/false);
           // Routing may change a preserved automatic counterpart. The
@@ -829,7 +855,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
           RestoreRoutesBatch(live_routes);
         }
       } else if (mode_ == RouteMode::kAsync && async_router_) {
-        if (cmd.routes_pruned) {
+        if (routes_pruned) {
           async_router_->ApplyLayoutBatch(live_rects, live_pins, {});
           async_router_->StartAll();
           // Applying preserved overrides last drops those wires from the
@@ -864,24 +890,25 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
 }
 
 void CanvasWidget::RouteAll() {
-  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
+  if (interaction_.pointer.drag_kind != DragKind::kNone) CommitActiveDrag();
   ClearUndoPreservingChanges();
   QElapsedTimer timer;
   timer.start();
   if (mode_ == RouteMode::kSync && sync_router_) {
     sync_router_->RouteAllParallel();
   } else if (mode_ == RouteMode::kAsync && async_router_) {
-    async_router_->Prioritize(WorldViewportRect(), std::vector<localroute::Id>(
-                                                       selected_blocks_.begin(),
-                                                       selected_blocks_.end()));
+    async_router_->Prioritize(
+        WorldViewportRect(),
+        std::vector<localroute::Id>(interaction_.selection.blocks.begin(),
+                                    interaction_.selection.blocks.end()));
     async_router_->StartAll();
     EnsureAsyncTimerRunning();
   }
   render_state_.metrics.route_time_ms =
       static_cast<double>(timer.nsecsElapsed()) / 1e6;
   RecordRouteSample(render_state_.metrics.route_time_ms);
-  has_last_signal_click_ = false;
-  last_signal_click_conn_id_ = 0;
+  interaction_.selection.has_last_signal_click = false;
+  interaction_.selection.last_signal_click_conn_id = 0;
   RebuildRouteCache();
   SyncActionBarOverlay();
   update();

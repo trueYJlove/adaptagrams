@@ -19,8 +19,8 @@ using namespace canvas_geometry;
 
 bool CanvasWidget::IsPinConnected(localroute::Id block_id,
                                   localroute::Id pin_id) const {
-  const auto it = connected_pins_by_block_.find(block_id);
-  if (it == connected_pins_by_block_.end()) return false;
+  const auto it = scene_.routing.connected_pins_by_block.find(block_id);
+  if (it == scene_.routing.connected_pins_by_block.end()) return false;
   return std::find(it->second.begin(), it->second.end(), pin_id) !=
          it->second.end();
 }
@@ -89,7 +89,7 @@ bool CanvasWidget::ArePinsCompatible(const PinHit& a, const PinHit& b,
       replacing->dp != in_hit.pin_id) {
     return false;
   }
-  const auto& pins = connected_pins_by_block_.at(in_hit.block_id);
+  const auto& pins = scene_.routing.connected_pins_by_block.at(in_hit.block_id);
   return std::count(pins.begin(), pins.end(), in_hit.pin_id) == 1;
 }
 
@@ -130,7 +130,7 @@ CanvasWidget::BranchTargetHit CanvasWidget::FindBranchWireTarget(
   const auto& conns = view.all_conns();
   const auto& routes = view.all_routes();
   double best_d2 = tol_sq;
-  for (localroute::Id cid : route_spatial_index_.Query(probe)) {
+  for (localroute::Id cid : scene_.routing.route_spatial_index.Query(probe)) {
     const auto cit = conns.find(cid);
     const auto rit = routes.find(cid);
     if (cit == conns.end() || rit == routes.end() ||
@@ -313,33 +313,35 @@ localroute::Id CanvasWidget::ConnectPinToBusbarDynamicPort(
     return 0;
   }
 
-  if (!CheckIdCapacity(next_conn_id_)) return 0;
-  undo_stack_->beginMacro(QStringLiteral("Connect to Busbar"));
+  if (!CheckIdCapacity(scene_.routing.next_conn_id)) return 0;
+  scene_.pages.undo_stack->beginMacro(QStringLiteral("Connect to Busbar"));
   const localroute::Id new_pin_id = CreateDynamicBusbarPin(target, true);
   localroute::Id conn_id = 0;
   if (new_pin_id != 0) {
     conn_id = AddWire(src_block, src_pin, target.block_id, new_pin_id);
   }
-  undo_stack_->endMacro();
+  scene_.pages.undo_stack->endMacro();
   return conn_id;
 }
 
 void CanvasWidget::StartPortClickConnect(const PinHit& pin) {
-  click_connect_active_ = true;
-  click_connect_dangling_id_ = 0;
-  click_connect_src_ = pin;
-  wire_src_ = pin;
-  compatible_port_targets_ = CollectCompatiblePortTargets(pin);
-  compatible_dangling_targets_ = CollectCompatibleDanglingTargets(pin);
+  interaction_.wiring.click_connect_active = true;
+  interaction_.wiring.click_connect_dangling_id = 0;
+  interaction_.wiring.click_connect_src = pin;
+  interaction_.wiring.wire_src = pin;
+  interaction_.wiring.compatible_port_targets =
+      CollectCompatiblePortTargets(pin);
+  interaction_.wiring.compatible_dangling_targets =
+      CollectCompatibleDanglingTargets(pin);
   update();
 }
 
 void CanvasWidget::CancelPortClickConnect() {
-  click_connect_active_ = false;
-  click_connect_dangling_id_ = 0;
-  click_connect_src_ = PinHit{};
-  compatible_port_targets_.clear();
-  compatible_dangling_targets_.clear();
+  interaction_.wiring.click_connect_active = false;
+  interaction_.wiring.click_connect_dangling_id = 0;
+  interaction_.wiring.click_connect_src = PinHit{};
+  interaction_.wiring.compatible_port_targets.clear();
+  interaction_.wiring.compatible_dangling_targets.clear();
   update();
 }
 
@@ -452,17 +454,18 @@ bool CanvasWidget::ConnectDanglingToPin(localroute::Id dangling_id,
     sig_vis.domain = da;
   }
 
-  if (!CheckIdCapacity(next_conn_id_)) return false;
-  undo_stack_->beginMacro(QStringLiteral("Reconnect Dangling Signal"));
+  if (!CheckIdCapacity(scene_.routing.next_conn_id)) return false;
+  scene_.pages.undo_stack->beginMacro(
+      QStringLiteral("Reconnect Dangling Signal"));
   canvas_model_.RemoveDanglingSignal(dangling_id);
-  selected_dangling_ids_.erase(dangling_id);
+  interaction_.selection.dangling_ids.erase(dangling_id);
   EditPayload del_cmd;
   del_cmd.kind = EditPayload::Kind::kDeleteItems;
   del_cmd.removed_dangling_signals.push_back(saved);
   PushEditPayload(std::move(del_cmd),
                   QStringLiteral("Remove Dangling Signal"));
   (void)AddWire(src_blk, src_pin, dst_blk, dst_pin, &sig_vis);
-  undo_stack_->endMacro();
+  scene_.pages.undo_stack->endMacro();
   return true;
 }
 
@@ -485,10 +488,11 @@ bool CanvasWidget::ConnectDanglingToBusbar(
     return false;
   }
 
-  if (!CheckIdCapacity(next_conn_id_)) return false;
-  undo_stack_->beginMacro(QStringLiteral("Reconnect Dangling Signal"));
+  if (!CheckIdCapacity(scene_.routing.next_conn_id)) return false;
+  scene_.pages.undo_stack->beginMacro(
+      QStringLiteral("Reconnect Dangling Signal"));
   canvas_model_.RemoveDanglingSignal(dangling_id);
-  selected_dangling_ids_.erase(dangling_id);
+  interaction_.selection.dangling_ids.erase(dangling_id);
   EditPayload del_cmd;
   del_cmd.kind = EditPayload::Kind::kDeleteItems;
   del_cmd.removed_dangling_signals.push_back(saved);
@@ -496,41 +500,45 @@ bool CanvasWidget::ConnectDanglingToBusbar(
                   QStringLiteral("Remove Dangling Signal"));
   (void)ConnectPinToBusbarDynamicPort(anchor.block_id, anchor.pin_id,
                                       busbar_target);
-  undo_stack_->endMacro();
+  scene_.pages.undo_stack->endMacro();
   return true;
 }
 
 void CanvasWidget::StartDanglingClickConnect(localroute::Id dangling_id,
                                              const PinHit& anchor_pin) {
-  click_connect_active_ = true;
-  click_connect_dangling_id_ = dangling_id;
-  click_connect_src_ = anchor_pin;
-  wire_src_ = anchor_pin;
-  compatible_port_targets_ = CollectCompatiblePortTargets(anchor_pin);
-  compatible_dangling_targets_.clear();
+  interaction_.wiring.click_connect_active = true;
+  interaction_.wiring.click_connect_dangling_id = dangling_id;
+  interaction_.wiring.click_connect_src = anchor_pin;
+  interaction_.wiring.wire_src = anchor_pin;
+  interaction_.wiring.compatible_port_targets =
+      CollectCompatiblePortTargets(anchor_pin);
+  interaction_.wiring.compatible_dangling_targets.clear();
   update();
 }
 
 void CanvasWidget::UpdateDragDanglingEndpoint(const QPointF& screen_pos) {
-  drag_current_world_ = ScreenToWorld(screen_pos);
-  hover_busbar_target_ = BusbarAttachTarget{};
+  interaction_.pointer.drag_current_world = ScreenToWorld(screen_pos);
+  interaction_.wiring.hover_busbar_target = BusbarAttachTarget{};
   PinHit target =
       HitTestPin(screen_pos, interaction_config_.port_hit_radius_px, true);
-  if (ShouldSkipOppositeBusbarPin(wire_src_, target)) {
+  if (ShouldSkipOppositeBusbarPin(interaction_.wiring.wire_src, target)) {
     target = PinHit{};
   }
   if (target.valid) {
-    hover_pin_ = target;
-    drag_current_world_ = QPointF(target.world_pos.x, target.world_pos.y);
-    setCursor(ArePinsCompatible(wire_src_, target)
+    interaction_.wiring.hover_pin = target;
+    interaction_.pointer.drag_current_world =
+        QPointF(target.world_pos.x, target.world_pos.y);
+    setCursor(ArePinsCompatible(interaction_.wiring.wire_src, target)
                   ? canvas_cursors::HollowCircleCursor()
                   : Qt::ForbiddenCursor);
   } else {
-    hover_pin_ = PinHit{};
-    hover_busbar_target_ = HitTestBusbarAttachTarget(screen_pos, wire_src_);
-    if (hover_busbar_target_.valid) {
-      drag_current_world_ = QPointF(hover_busbar_target_.world_pos.x,
-                                    hover_busbar_target_.world_pos.y);
+    interaction_.wiring.hover_pin = PinHit{};
+    interaction_.wiring.hover_busbar_target =
+        HitTestBusbarAttachTarget(screen_pos, interaction_.wiring.wire_src);
+    if (interaction_.wiring.hover_busbar_target.valid) {
+      interaction_.pointer.drag_current_world =
+          QPointF(interaction_.wiring.hover_busbar_target.world_pos.x,
+                  interaction_.wiring.hover_busbar_target.world_pos.y);
       setCursor(canvas_cursors::ArrowPlusBoxCursor());
     } else {
       setCursor(canvas_cursors::HollowCircleCursor());
@@ -540,19 +548,20 @@ void CanvasWidget::UpdateDragDanglingEndpoint(const QPointF& screen_pos) {
 }
 
 void CanvasWidget::FinishDragDanglingEndpoint(const QPointF& screen_pos) {
-  const localroute::Id did = drag_dangling_id_;
-  const PinHit anchor = wire_src_;
-  const QPointF press_screen = drag_dangling_press_screen_;
-  PinHit target = hover_pin_;
-  BusbarAttachTarget busbar_target = hover_busbar_target_;
+  const localroute::Id did = interaction_.wiring.drag_dangling_id;
+  const PinHit anchor = interaction_.wiring.wire_src;
+  const QPointF press_screen = interaction_.wiring.drag_dangling_press_screen;
+  PinHit target = interaction_.wiring.hover_pin;
+  BusbarAttachTarget busbar_target = interaction_.wiring.hover_busbar_target;
 
-  drag_kind_ = DragKind::kNone;
-  drag_dangling_id_ = 0;
-  hover_pin_ = PinHit{};
-  hover_busbar_target_ = BusbarAttachTarget{};
-  wire_src_ = PinHit{};
-  compatible_port_targets_.clear();
-  setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+  interaction_.pointer.drag_kind = DragKind::kNone;
+  interaction_.wiring.drag_dangling_id = 0;
+  interaction_.wiring.hover_pin = PinHit{};
+  interaction_.wiring.hover_busbar_target = BusbarAttachTarget{};
+  interaction_.wiring.wire_src = PinHit{};
+  interaction_.wiring.compatible_port_targets.clear();
+  setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                               : Qt::ArrowCursor);
 
   if (!target.valid) {
     target = HitTestPin(screen_pos, interaction_config_.port_hit_radius_px, true);
@@ -649,7 +658,8 @@ void CanvasWidget::FinishDragDanglingEndpoint(const QPointF& screen_pos) {
 }
 
 bool CanvasWidget::TryAutoConnectBlocks(localroute::Id target_block_id) {
-  if (selected_blocks_.empty() || selected_blocks_.count(target_block_id)) {
+  if (interaction_.selection.blocks.empty() ||
+      interaction_.selection.blocks.count(target_block_id)) {
     return false;
   }
   const auto& view = ActiveView();
@@ -665,8 +675,8 @@ bool CanvasWidget::TryAutoConnectBlocks(localroute::Id target_block_id) {
   }
   if (dst_candidates.empty()) return false;
 
-  std::vector<localroute::Id> sources(selected_blocks_.begin(),
-                                      selected_blocks_.end());
+  std::vector<localroute::Id> sources(interaction_.selection.blocks.begin(),
+                                      interaction_.selection.blocks.end());
   std::sort(sources.begin(), sources.end());
 
   EditPayload cmd;
@@ -689,10 +699,11 @@ bool CanvasWidget::TryAutoConnectBlocks(localroute::Id target_block_id) {
     }
   }
   // Plan first: an exhausted allocator must not leave half a batch installed.
-  if (cmd.conns.empty() || !CheckIdCapacity(next_conn_id_, cmd.conns.size()))
+  if (cmd.conns.empty() ||
+      !CheckIdCapacity(scene_.routing.next_conn_id, cmd.conns.size()))
     return false;
   for (auto& conn : cmd.conns) {
-    conn.id = next_conn_id_++;
+    conn.id = scene_.routing.next_conn_id++;
     const PhysicalDomain da = EffectivePinDomain(conn.src, conn.sp);
     const PhysicalDomain db = EffectivePinDomain(conn.dst, conn.dp);
     if (da != PhysicalDomain::kNone && da == db) {
@@ -775,7 +786,7 @@ void CanvasWidget::UpdateOrthogonalSegmentDrag(
   const QPointF world_pos = ScreenToWorld(screen_pos);
   if (world_pos == session.last_pointer.value_or(session.press_world)) return;
   session.last_pointer = world_pos;
-  active_guides_.clear();
+  interaction_.block_drag.active_guides.clear();
   const auto id = session.connection;
   const bool vertical = session.vertical;
   const auto index = session.preview_index.value_or(session.press_index);
@@ -876,7 +887,7 @@ void CanvasWidget::UpdateOrthogonalSegmentDrag(
         new_coord = snapped;
         const double s0 = vertical ? std::min(a.y, b.y) : std::min(a.x, b.x);
         const double s1 = vertical ? std::max(a.y, b.y) : std::max(a.x, b.x);
-        active_guides_.push_back(
+        interaction_.block_drag.active_guides.push_back(
             {vertical, new_coord, s0 - 20.0, s1 + 20.0, false});
       }
     }
@@ -973,10 +984,11 @@ void CanvasWidget::RestoreSegmentPreview() {
 
 void CanvasWidget::FinishSegmentDrag(bool allow_click) {
   auto session_opt = TakeGesture<SegmentDragSession>();
-  drag_button_ = Qt::NoButton;
-  drag_kind_ = DragKind::kNone;
-  active_guides_.clear();
-  setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+  interaction_.pointer.drag_button = Qt::NoButton;
+  interaction_.pointer.drag_kind = DragKind::kNone;
+  interaction_.block_drag.active_guides.clear();
+  setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                               : Qt::ArrowCursor);
   if (!session_opt) return;
   auto session = std::move(*session_opt);
   const auto id = session.connection;
@@ -1017,11 +1029,11 @@ void CanvasWidget::FinishSegmentDrag(bool allow_click) {
   }
   if (!unchanged.empty()) RestoreRoutesBatch(unchanged);
   if (!cmd.after_routes.empty()) {
-    has_last_signal_click_ = false;
-    last_signal_click_conn_id_ = 0;
+    interaction_.selection.has_last_signal_click = false;
+    interaction_.selection.last_signal_click_conn_id = 0;
     PushEditPayload(std::move(cmd), QStringLiteral("Move Signal Segment"));
   } else if (allow_click && !session.last_pointer &&
-             simulation_visual_preview_enabled_ && id != 0 &&
+             scene_.visual.simulation_preview_enabled && id != 0 &&
              ActiveView().all_conns().count(id)) {
     CanvasSignalState& s = canvas_model_.EnsureSignal(id);
     s.simulation_value_visible = !s.simulation_value_visible;
@@ -1079,8 +1091,9 @@ void CanvasWidget::CancelVertexDrag() {
 }
 
 void CanvasWidget::FinishVertexDrag() {
-  drag_kind_ = DragKind::kNone;
-  setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+  interaction_.pointer.drag_kind = DragKind::kNone;
+  setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                               : Qt::ArrowCursor);
   const auto* active = Gesture<VertexDragSession>();
   if (!active) return;
   const auto id = active->connection;
@@ -1106,8 +1119,8 @@ void CanvasWidget::FinishVertexDrag() {
       cmd.signal_visuals.emplace_back(id, std::move(before));
       cmd.added_signal_visuals.emplace_back(id, std::move(after));
     }
-    has_last_signal_click_ = false;
-    last_signal_click_conn_id_ = 0;
+    interaction_.selection.has_last_signal_click = false;
+    interaction_.selection.last_signal_click_conn_id = 0;
     PushEditPayload(std::move(cmd), QStringLiteral("Edit Diagonal Vertex"));
   }
   SyncActionBarOverlay();
@@ -1140,12 +1153,12 @@ CanvasWidget::ReattachHit CanvasWidget::ResolveReattachHit(
 
 void CanvasWidget::UpdateReattachEndpointDrag(const QPointF& screen_pos) {
   const auto hit = ResolveReattachHit(screen_pos);
-  hover_pin_ = hit.pin;
-  hover_busbar_target_ = hit.busbar;
-  drag_current_world_ = ScreenToWorld(screen_pos);
+  interaction_.wiring.hover_pin = hit.pin;
+  interaction_.wiring.hover_busbar_target = hit.busbar;
+  interaction_.pointer.drag_current_world = ScreenToWorld(screen_pos);
   if (hit.pin.valid || hit.busbar.valid) {
     const auto& p = hit.pin.valid ? hit.pin.world_pos : hit.busbar.world_pos;
-    drag_current_world_ = QPointF(p.x, p.y);
+    interaction_.pointer.drag_current_world = QPointF(p.x, p.y);
   }
   setCursor(hit.busbar.valid ? canvas_cursors::ArrowPlusBoxCursor()
                              : canvas_cursors::HollowCircleCursor());
@@ -1153,12 +1166,13 @@ void CanvasWidget::UpdateReattachEndpointDrag(const QPointF& screen_pos) {
 }
 
 void CanvasWidget::ClearReattachPreview() {
-  drag_kind_ = DragKind::kNone;
-  drag_button_ = Qt::NoButton;
+  interaction_.pointer.drag_kind = DragKind::kNone;
+  interaction_.pointer.drag_button = Qt::NoButton;
   active_gesture_.emplace<std::monostate>();
-  hover_pin_ = {};
-  hover_busbar_target_ = {};
-  setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+  interaction_.wiring.hover_pin = {};
+  interaction_.wiring.hover_busbar_target = {};
+  setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                               : Qt::ArrowCursor);
   update();
 }
 
@@ -1205,7 +1219,7 @@ void CanvasWidget::FinishReattachEndpointDrag(const QPointF& screen_pos) {
       if (pin.id == std::numeric_limits<localroute::Id>::max()) return;
     }
   }
-  if (!CheckIdCapacity(next_conn_id_)) return;
+  if (!CheckIdCapacity(scene_.routing.next_conn_id)) return;
 
   EditPayload detach;
   detach.kind = EditPayload::Kind::kDeleteItems;
@@ -1227,13 +1241,13 @@ void CanvasWidget::FinishReattachEndpointDrag(const QPointF& screen_pos) {
     }
   };
 
-  highlighted_conns_.erase(old_conn.id);
+  interaction_.selection.highlighted_conns.erase(old_conn.id);
   RemoveConnectorIncremental(old_conn.id);
   if (disconnect) {
     const auto end_world = ScreenToWorld(screen_pos);
     const auto start = session.anchor.world_pos;
     CanvasDanglingSignal dangling;
-    dangling.id = next_conn_id_++;
+    dangling.id = scene_.routing.next_conn_id++;
     dangling.z_order = canvas_model_.NextZOrder();
     dangling.attached_block_id = session.anchor.block_id;
     dangling.attached_pin_id = session.anchor.pin_id;
@@ -1245,12 +1259,12 @@ void CanvasWidget::FinishReattachEndpointDrag(const QPointF& screen_pos) {
     canvas_model_.AddDanglingSignal(dangling);
     CleanupDegenerateSolderJoints(old_conn.src, old_conn.sp);
     detach.dangling_signals.push_back(std::move(dangling));
-    undo_stack_->beginMacro(QStringLiteral("Disconnect Signal"));
+    scene_.pages.undo_stack->beginMacro(QStringLiteral("Disconnect Signal"));
     PushEditPayload(std::move(detach), QStringLiteral("Disconnect Signal"),
                     true);
     prune_old_pin();
   } else {
-    undo_stack_->beginMacro(QStringLiteral("Reattach Signal"));
+    scene_.pages.undo_stack->beginMacro(QStringLiteral("Reattach Signal"));
     auto block = hit.pin.block_id;
     auto pin = hit.pin.pin_id;
     if (hit.busbar.valid) {
@@ -1259,8 +1273,8 @@ void CanvasWidget::FinishReattachEndpointDrag(const QPointF& screen_pos) {
       block = hit.busbar.block_id;
       pin = CreateDynamicBusbarPin(hit.busbar, true);
       if (pin == 0) {
-        undo_stack_->endMacro();
-        undo_stack_->undo();
+        scene_.pages.undo_stack->endMacro();
+        scene_.pages.undo_stack->undo();
         RefreshAfterIncrementalEdit();
         return;
       }
@@ -1270,7 +1284,7 @@ void CanvasWidget::FinishReattachEndpointDrag(const QPointF& screen_pos) {
       }
     }
     localroute::Conn next = old_conn;
-    next.id = next_conn_id_++;
+    next.id = scene_.routing.next_conn_id++;
     if (session.move_source) {
       next.src = block;
       next.sp = pin;
@@ -1280,7 +1294,7 @@ void CanvasWidget::FinishReattachEndpointDrag(const QPointF& screen_pos) {
     }
     canvas_model_.EnsureSignal(next.id) = visual;
     AddConnectorIncremental(next);
-    highlighted_conns_.insert(next.id);
+    interaction_.selection.highlighted_conns.insert(next.id);
 
     EditPayload attach;
     attach.kind = EditPayload::Kind::kAddItems;
@@ -1296,7 +1310,7 @@ void CanvasWidget::FinishReattachEndpointDrag(const QPointF& screen_pos) {
     PushEditPayload(std::move(attach), QStringLiteral("Attach"), true);
     if (!hit.busbar.valid) prune_old_pin();
   }
-  undo_stack_->endMacro();
+  scene_.pages.undo_stack->endMacro();
   RefreshAfterIncrementalEdit();
 }
 

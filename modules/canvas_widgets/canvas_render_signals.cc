@@ -174,8 +174,9 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
   const double inv_zoom = st->inv_zoom;
   // A cached marquee backdrop must not contain the first live selection.
   static const std::unordered_set<localroute::Id> kNoHighlights;
-  const auto& highlighted =
-      IsMarqueeBackdropPass() ? kNoHighlights : highlighted_conns_;
+  const auto& highlighted = IsMarqueeBackdropPass()
+                                ? kNoHighlights
+                                : interaction_.selection.highlighted_conns;
 
   // Trace mode under-bands (5px yellow/blue/red under signals).
   if (trace_state_.active) {
@@ -257,7 +258,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
                           const std::vector<localroute::Point>& pts) {
     if (!st->draw_arrows || pts.size() < 2) return;
     const CanvasSignalState signal = ResolveRenderSignal(
-        canvas_model_, conn_id, compilation_visual_preview_enabled_);
+        canvas_model_, conn_id, scene_.visual.compilation_preview_enabled);
     if (signal.type == SignalType::kPhysical) {
       return;
     }
@@ -352,7 +353,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     const localroute::Point a = PinPos(bit_src->second, c.sp);
     const localroute::Point b = PinPos(bit_dst->second, c.dp);
     const CanvasSignalState pending_sig = ResolveRenderSignal(
-        canvas_model_, cid, compilation_visual_preview_enabled_);
+        canvas_model_, cid, scene_.visual.compilation_preview_enabled);
     const bool has_pending_arrow =
         st->draw_arrows && pending_sig.type != SignalType::kPhysical;
     const localroute::Point last_start =
@@ -437,7 +438,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     if (cit == all_conns.end()) return;
     const bool drawn_custom_later =
         IsCompiledCustomWire(canvas_model_, all_conns, cid,
-                             compilation_visual_preview_enabled_) &&
+                             scene_.visual.compilation_preview_enabled) &&
         rit->second.status == localroute::Status::kValid;
     if (drawn_custom_later) {
       collect_custom_crossing(bucket, cit->second, pts);
@@ -448,7 +449,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
         bucket == 7 || bucket == 8;
     const bool is_phys =
         ResolveRenderSignal(canvas_model_, cid,
-                            compilation_visual_preview_enabled_)
+                            scene_.visual.compilation_preview_enabled)
             .type == SignalType::kPhysical;
     const bool trim_arrow_end =
         emit_arrow && st->draw_arrows && !st->low_detail && !is_phys;
@@ -496,7 +497,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
 
   auto maybe_record_overlay = [&](localroute::Id cid) {
     if (st->low_detail) return;
-    if (compilation_visual_preview_enabled_) {
+    if (scene_.visual.compilation_preview_enabled) {
       st->visible_overlay_conns.push_back(cid);
       return;
     }
@@ -538,9 +539,9 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
   const bool active_dynamic = backdrop.IsActiveMoveDynamicPass();
   if (active_dynamic) {
     for (localroute::Id cid : backdrop.dynamic_conns) {
-      const auto idx_it = route_cache_index_.find(cid);
-      if (idx_it == route_cache_index_.end()) continue;
-      const CachedRoute& entry = route_cache_[idx_it->second];
+      const auto idx_it = scene_.routing.route_cache_index.find(cid);
+      if (idx_it == scene_.routing.route_cache_index.end()) continue;
+      const CachedRoute& entry = scene_.routing.route_cache[idx_it->second];
       if (highlighted.count(cid)) {
         top_highlight.push_back(cid);
         if (st->draw_solder && entry.bounds.Intersects(vp)) {
@@ -550,26 +551,28 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
       }
       handle_normal_entry(entry);
     }
-  } else if (route_cache_.size() > 256 && zoom_ >= 0.20) {
-    const std::vector<localroute::Id> spatial_cids = route_spatial_index_.Query(vp);
+  } else if (scene_.routing.route_cache.size() > 256 && zoom_ >= 0.20) {
+    const std::vector<localroute::Id> spatial_cids =
+        scene_.routing.route_spatial_index.Query(vp);
     for (localroute::Id cid : spatial_cids) {
       if (highlighted.count(cid)) continue;
       if (active_static && backdrop.dynamic_conns.count(cid)) continue;
-      const auto idx_it = route_cache_index_.find(cid);
-      if (idx_it == route_cache_index_.end()) continue;
-      handle_normal_entry(route_cache_[idx_it->second]);
+      const auto idx_it = scene_.routing.route_cache_index.find(cid);
+      if (idx_it == scene_.routing.route_cache_index.end()) continue;
+      handle_normal_entry(scene_.routing.route_cache[idx_it->second]);
     }
     for (localroute::Id cid : highlighted) {
       if (active_static && backdrop.dynamic_conns.count(cid)) continue;
-      const auto idx_it = route_cache_index_.find(cid);
-      if (idx_it == route_cache_index_.end()) continue;
+      const auto idx_it = scene_.routing.route_cache_index.find(cid);
+      if (idx_it == scene_.routing.route_cache_index.end()) continue;
       top_highlight.push_back(cid);
-      if (st->draw_solder && route_cache_[idx_it->second].bounds.Intersects(vp)) {
+      if (st->draw_solder &&
+          scene_.routing.route_cache[idx_it->second].bounds.Intersects(vp)) {
         visible_conn_ids.push_back(cid);
       }
     }
   } else {
-    for (const auto& entry : route_cache_) {
+    for (const auto& entry : scene_.routing.route_cache) {
       if (active_static && backdrop.dynamic_conns.count(entry.id)) continue;
       if (highlighted.count(entry.id)) {
         top_highlight.push_back(entry.id);
@@ -582,7 +585,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     }
   }
 
-  last_trimmed_hi_conns_.clear();
+  interaction_.selection.last_trimmed_hi_conns.clear();
   st->trimmed_hi_routes.clear();
   std::vector<localroute::Id> hi_routed_cids;
   hi_routed_cids.reserve(top_highlight.size());
@@ -605,7 +608,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
       BuildSelectionBranchPlan(hi_routed_cids, view);
   st->trimmed_hi_routes = std::move(branch_plan.trimmed_routes);
   for (const auto& kv : st->trimmed_hi_routes) {
-    last_trimmed_hi_conns_.insert(kv.first);
+    interaction_.selection.last_trimmed_hi_conns.insert(kv.first);
   }
   for (canvas::render::HighlightedBranchEntry& entry : branch_plan.entries) {
     if (entry.is_parent_trunk) {
@@ -615,7 +618,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
         process_routed_conn(entry.conn_id, 2, 5, 3, &entry.points, false);
       }
       if (IsCompiledCustomWire(canvas_model_, all_conns, entry.conn_id,
-                               compilation_visual_preview_enabled_)) {
+                               scene_.visual.compilation_preview_enabled)) {
         st->branch_parent_overlay_trunks.push_back(
             {entry.conn_id, std::move(entry.points), entry.is_ref_emphasized});
       }

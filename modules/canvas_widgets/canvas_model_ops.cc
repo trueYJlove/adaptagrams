@@ -106,19 +106,20 @@ void CanvasWidget::StorePersonalViewmarks(
 }
 
 void CanvasWidget::RefreshViewmarksValidity() {
-  for (Viewmark& mark : viewmarks_) {
+  for (Viewmark& mark : scene_.pages.viewmarks) {
     std::vector<localroute::Id> path;
     mark.dimmed = !BuildPagePath(mark.page_id, &path);
     if (!mark.dimmed) mark.navigation_stack = std::move(path);
   }
   if (overlays_.viewmarks_gallery && overlays_.viewmarks_gallery->isVisible()) {
-    overlays_.viewmarks_gallery->Populate(PersonalViewmarks(), viewmarks_);
+    overlays_.viewmarks_gallery->Populate(PersonalViewmarks(),
+                                          scene_.pages.viewmarks);
   }
 }
 
 void CanvasWidget::UpdateViewmark(Viewmark* mark) {
-  mark->page_id = current_page_id_;
-  mark->navigation_stack = navigation_stack_;
+  mark->page_id = scene_.pages.current_page_id;
+  mark->navigation_stack = scene_.pages.navigation_stack;
   mark->zoom = zoom_;
   mark->pan_x = pan_offset_.x();
   mark->pan_y = pan_offset_.y();
@@ -139,7 +140,7 @@ void CanvasWidget::AddCurrentViewmark(bool is_model, const QString& name) {
   mark.is_model = is_model;
   UpdateViewmark(&mark);
   if (is_model) {
-    viewmarks_.push_back(std::move(mark));
+    scene_.pages.viewmarks.push_back(std::move(mark));
     MarkProjectModified();
   } else {
     auto records = PersonalViewmarks();
@@ -153,7 +154,7 @@ void CanvasWidget::EditViewmark(const QString& id, bool is_model,
                                 ViewmarkAction action, const QString& name) {
   std::vector<Viewmark> personal;
   if (!is_model) personal = PersonalViewmarks();
-  auto& marks = is_model ? viewmarks_ : personal;
+  auto& marks = is_model ? scene_.pages.viewmarks : personal;
   const auto key = id.toStdString();
   const auto it = std::find_if(marks.begin(), marks.end(),
                                [&](const Viewmark& m) { return m.id == key; });
@@ -183,7 +184,7 @@ void CanvasWidget::EditViewmark(const QString& id, bool is_model,
 bool CanvasWidget::JumpToViewmarkById(const QString& id, bool is_model) {
   std::vector<Viewmark> personal;
   if (!is_model) personal = PersonalViewmarks();
-  const auto& marks = is_model ? viewmarks_ : personal;
+  const auto& marks = is_model ? scene_.pages.viewmarks : personal;
   const auto key = id.toStdString();
   const auto it = std::find_if(marks.begin(), marks.end(),
                                [&](const Viewmark& m) { return m.id == key; });
@@ -191,12 +192,12 @@ bool CanvasWidget::JumpToViewmarkById(const QString& id, bool is_model) {
   const Viewmark mark = *it;
   std::vector<localroute::Id> path;
   if (!BuildPagePath(mark.page_id, &path)) return false;
-  if (mark.page_id != current_page_id_) {
-    if (nav_history_.empty()) PushNavHistory();
+  if (mark.page_id != scene_.pages.current_page_id) {
+    if (scene_.pages.nav_history.empty()) PushNavHistory();
     SaveCurrentPage();
-    navigation_stack_ = std::move(path);
-    current_page_id_ = mark.page_id;
-    ActivatePage(*saved_pages_.at(current_page_id_));
+    scene_.pages.navigation_stack = std::move(path);
+    scene_.pages.current_page_id = mark.page_id;
+    ActivatePage(*scene_.pages.saved_pages.at(scene_.pages.current_page_id));
     emit BreadcrumbChanged(BuildBreadcrumb());
   }
   CancelCameraAnimation();
@@ -244,24 +245,30 @@ ViewmarksGalleryWidget* CanvasWidget::OpenViewmarksGallery() {
 }
 
 bool CanvasWidget::GetSingleSelectedBlockId(localroute::Id* out_id) const {
-  if (selected_blocks_.size() != 1 || !highlighted_conns_.empty() ||
-      !selected_dangling_ids_.empty() || !selected_annotations_.empty() ||
-      !selected_area_ids_.empty() || selected_area_id_ != 0) {
+  if (interaction_.selection.blocks.size() != 1 ||
+      !interaction_.selection.highlighted_conns.empty() ||
+      !interaction_.selection.dangling_ids.empty() ||
+      !interaction_.selection.annotations.empty() ||
+      !interaction_.selection.area_ids.empty() ||
+      interaction_.selection.selected_area_id != 0) {
     return false;
   }
-  const localroute::Id bid = *selected_blocks_.begin();
+  const localroute::Id bid = *interaction_.selection.blocks.begin();
   if (!ActiveView().all_blocks().count(bid)) return false;
   if (out_id) *out_id = bid;
   return true;
 }
 
 bool CanvasWidget::GetSingleSelectedConnId(localroute::Id* out_id) const {
-  if (highlighted_conns_.size() != 1 || !selected_blocks_.empty() ||
-      !selected_dangling_ids_.empty() || !selected_annotations_.empty() ||
-      !selected_area_ids_.empty() || selected_area_id_ != 0) {
+  if (interaction_.selection.highlighted_conns.size() != 1 ||
+      !interaction_.selection.blocks.empty() ||
+      !interaction_.selection.dangling_ids.empty() ||
+      !interaction_.selection.annotations.empty() ||
+      !interaction_.selection.area_ids.empty() ||
+      interaction_.selection.selected_area_id != 0) {
     return false;
   }
-  const localroute::Id cid = *highlighted_conns_.begin();
+  const localroute::Id cid = *interaction_.selection.highlighted_conns.begin();
   if (!ActiveView().all_conns().count(cid)) return false;
   if (out_id) *out_id = cid;
   return true;
@@ -283,7 +290,7 @@ void CanvasWidget::SetSignalPortValue(localroute::Id conn_id,
   const bool changed = sig.value_state != state || sig.value_text != value_text;
   sig.value_state = state;
   sig.value_text = value_text;
-  sig.simulation_preview_state = simulation_visual_preview_enabled_;
+  sig.simulation_preview_state = scene_.visual.simulation_preview_enabled;
   if (changed) MarkProjectModified();
   RequestPortValueRefresh();
 }
@@ -332,7 +339,7 @@ bool CanvasWidget::FocusBlocksBySampleTime(const QString& rate_code) {
   if (matched.empty()) return false;
   ClearAllSelectionSets();
   for (localroute::Id id : matched) {
-    selected_blocks_.insert(id);
+    interaction_.selection.blocks.insert(id);
   }
   SetReferenceBlock(matched.front());
   if (have_first) {
@@ -382,8 +389,8 @@ TimingLegendDialog* CanvasWidget::OpenTimingLegendDialog() {
     }
   };
   accum_model(canvas_model_);
-  for (const auto& sp : saved_pages_) {
-    if (sp.first != current_page_id_ && sp.second) {
+  for (const auto& sp : scene_.pages.saved_pages) {
+    if (sp.first != scene_.pages.current_page_id && sp.second) {
       accum_model(sp.second->model);
     }
   }
@@ -441,8 +448,9 @@ TimingLegendDialog* CanvasWidget::OpenTimingLegendDialog() {
 
 void CanvasWidget::SetSelectedBlockPorts(int left, int right, int top,
                                          int bottom) {
-  if (selected_blocks_.size() != 1) return;
-  SetBlockPorts(*selected_blocks_.begin(), left, right, top, bottom);
+  if (interaction_.selection.blocks.size() != 1) return;
+  SetBlockPorts(*interaction_.selection.blocks.begin(), left, right, top,
+                bottom);
 }
 
 void CanvasWidget::ResetBlockPorts(localroute::Id block_id) {
@@ -531,7 +539,7 @@ void CanvasWidget::SetBlockPorts(localroute::Id block_id, int left, int right,
     UpdateRouteCacheForIds(surviving);
   }
   for (localroute::Id cid : removed_cids) {
-    highlighted_conns_.erase(cid);
+    interaction_.selection.highlighted_conns.erase(cid);
     RemoveRouteCacheEntry(cid);
     canvas_model_.RemoveSignal(cid);
   }
@@ -555,18 +563,18 @@ localroute::Id CanvasWidget::AddWire(localroute::Id src_block,
                                      const CanvasSignalState* initial_signal) {
   if (GuardCanvasLocked()) return 0;
   if (IsBusbarBlock(src_block) && IsBusbarBlock(dst_block)) return 0;
-  if (!CheckIdCapacity(next_conn_id_)) return 0;
-  const localroute::Id new_cid = next_conn_id_++;
+  if (!CheckIdCapacity(scene_.routing.next_conn_id)) return 0;
+  const localroute::Id new_cid = scene_.routing.next_conn_id++;
   const localroute::Conn conn{new_cid, src_block, src_pin, dst_block, dst_pin};
-  selected_blocks_.clear();
-  highlighted_conns_.clear();
-  selected_dangling_ids_.clear();
-  selected_annotations_.clear();
-  selected_area_ids_.clear();
-  selected_area_id_ = 0;
-  has_last_signal_click_ = false;
-  last_signal_click_conn_id_ = 0;
-  highlighted_conns_.insert(new_cid);
+  interaction_.selection.blocks.clear();
+  interaction_.selection.highlighted_conns.clear();
+  interaction_.selection.dangling_ids.clear();
+  interaction_.selection.annotations.clear();
+  interaction_.selection.area_ids.clear();
+  interaction_.selection.selected_area_id = 0;
+  interaction_.selection.has_last_signal_click = false;
+  interaction_.selection.last_signal_click_conn_id = 0;
+  interaction_.selection.highlighted_conns.insert(new_cid);
 
   if (initial_signal != nullptr) {
     canvas_model_.EnsureSignal(new_cid) = *initial_signal;
@@ -602,7 +610,7 @@ localroute::Id CanvasWidget::AddWire(localroute::Id src_block,
 void CanvasWidget::SetShowSignalDimensions(bool enabled) {
   if (canvas_model_.show_signal_dimensions() == enabled) return;
   canvas_model_.set_show_signal_dimensions(enabled);
-  project_modified_ = true;
+  scene_.pages.project_modified = true;
   render_state_.backdrop.Invalidate();
   update();
   emit StatusChanged();
@@ -611,7 +619,7 @@ void CanvasWidget::SetShowSignalDimensions(bool enabled) {
 void CanvasWidget::SetHideAutomaticBlockNames(bool enabled) {
   if (canvas_model_.hide_automatic_block_names() == enabled) return;
   canvas_model_.set_hide_automatic_block_names(enabled);
-  project_modified_ = true;
+  scene_.pages.project_modified = true;
   render_state_.backdrop.Invalidate();
   update();
   emit StatusChanged();
@@ -655,16 +663,17 @@ void CanvasWidget::SetCanvasLocked(bool locked) {
   canvas_locked_ = locked;
   if (canvas_locked_) {
     CancelInlineEdit();
-    if (drag_kind_ != DragKind::kNone && drag_kind_ != DragKind::kPan) {
+    if (interaction_.pointer.drag_kind != DragKind::kNone &&
+        interaction_.pointer.drag_kind != DragKind::kPan) {
       CancelActiveDrag();
     }
-    if (click_connect_active_) {
+    if (interaction_.wiring.click_connect_active) {
       CancelPortClickConnect();
     }
     ExitFormatPainter();
     if (overlays_.bus_element_picker) overlays_.bus_element_picker->hide();
     if (overlays_.edit_time_popup) overlays_.edit_time_popup->hide();
-    has_drop_ghost_ = false;
+    interaction_.wiring.has_drop_ghost = false;
   }
   if (overlays_.editor_palette)
     overlays_.editor_palette->SetCanvasLocked(canvas_locked_);

@@ -116,8 +116,9 @@ void CanvasTestPeer::StepSmokeSelectBlocks(
   const auto& view = w->ActiveView();
   for (localroute::Id id : ids) {
     if (view.all_blocks().count(id)) {
-      w->selected_blocks_.insert(id);
-      if (w->reference_kind_ == CanvasWidget::ReferenceSelectionKind::kNone) {
+      w->interaction_.selection.blocks.insert(id);
+      if (w->interaction_.selection.reference_kind ==
+          CanvasWidget::ReferenceSelectionKind::kNone) {
         w->SetReferenceBlock(id);
       }
     }
@@ -134,8 +135,9 @@ void CanvasTestPeer::StepSmokeSelectConns(
   const auto& view = w->ActiveView();
   for (localroute::Id id : ids) {
     if (view.all_conns().count(id)) {
-      w->highlighted_conns_.insert(id);
-      if (w->reference_kind_ == CanvasWidget::ReferenceSelectionKind::kNone) {
+      w->interaction_.selection.highlighted_conns.insert(id);
+      if (w->interaction_.selection.reference_kind ==
+          CanvasWidget::ReferenceSelectionKind::kNone) {
         w->SetReferenceConn(id);
       }
     }
@@ -162,9 +164,9 @@ void CanvasTestPeer::StepSmokeMousePress(CanvasWidget* w, QPointF world_pos,
                                          Qt::MouseButton button,
                                          Qt::KeyboardModifiers mods) {
   const QPointF screen_pos = w->WorldToScreen(world_pos);
-  w->tracked_mouse_buttons_ |= button;
+  w->interaction_.pointer.tracked_mouse_buttons |= button;
   QMouseEvent ev(QEvent::MouseButtonPress, screen_pos, button,
-                 w->tracked_mouse_buttons_, mods);
+                 w->interaction_.pointer.tracked_mouse_buttons, mods);
   w->mousePressEvent(&ev);
 }
 
@@ -172,7 +174,7 @@ void CanvasTestPeer::StepSmokeMouseMove(CanvasWidget* w, QPointF world_pos,
                                         Qt::KeyboardModifiers mods) {
   const QPointF screen_pos = w->WorldToScreen(world_pos);
   QMouseEvent ev(QEvent::MouseMove, screen_pos, Qt::NoButton,
-                 w->tracked_mouse_buttons_, mods);
+                 w->interaction_.pointer.tracked_mouse_buttons, mods);
   w->mouseMoveEvent(&ev);
 }
 
@@ -180,9 +182,9 @@ void CanvasTestPeer::StepSmokeMouseRelease(CanvasWidget* w, QPointF world_pos,
                                            Qt::MouseButton button,
                                            Qt::KeyboardModifiers mods) {
   const QPointF screen_pos = w->WorldToScreen(world_pos);
-  w->tracked_mouse_buttons_ &= ~button;
+  w->interaction_.pointer.tracked_mouse_buttons &= ~button;
   QMouseEvent ev(QEvent::MouseButtonRelease, screen_pos, button,
-                 w->tracked_mouse_buttons_, mods);
+                 w->interaction_.pointer.tracked_mouse_buttons, mods);
   w->mouseReleaseEvent(&ev);
 }
 
@@ -242,7 +244,7 @@ QPointF CanvasTestPeer::StepSmokeScreenToWorld(const CanvasWidget* w,
 void CanvasTestPeer::StepSmokeFocusOut(CanvasWidget* w) {
   QFocusEvent ev(QEvent::FocusOut);
   w->focusOutEvent(&ev);
-  w->tracked_mouse_buttons_ = Qt::NoButton;
+  w->interaction_.pointer.tracked_mouse_buttons = Qt::NoButton;
 }
 
 void CanvasTestPeer::StepSmokeContextMenu(CanvasWidget* w, QPointF world_pos) {
@@ -250,8 +252,8 @@ void CanvasTestPeer::StepSmokeContextMenu(CanvasWidget* w, QPointF world_pos) {
   QContextMenuEvent ev(QContextMenuEvent::Mouse, screen_pt,
                        w->mapToGlobal(screen_pt));
   w->contextMenuEvent(&ev);
-  if (w->drag_kind_ == CanvasWidget::DragKind::kNone) {
-    w->tracked_mouse_buttons_ = Qt::NoButton;
+  if (w->interaction_.pointer.drag_kind == CanvasWidget::DragKind::kNone) {
+    w->interaction_.pointer.tracked_mouse_buttons = Qt::NoButton;
   }
 }
 
@@ -268,12 +270,12 @@ bool CanvasTestPeer::StepSmokeHitTestWire(const CanvasWidget* w,
 
 localroute::Rect CanvasTestPeer::StepSmokeCachedRouteBounds(
     const CanvasWidget* w, localroute::Id conn_id) {
-  const auto it = w->route_cache_index_.find(conn_id);
-  if (it == w->route_cache_index_.end() ||
-      it->second >= w->route_cache_.size()) {
+  const auto it = w->scene_.routing.route_cache_index.find(conn_id);
+  if (it == w->scene_.routing.route_cache_index.end() ||
+      it->second >= w->scene_.routing.route_cache.size()) {
     return {0, 0, 0, 0};
   }
-  return w->route_cache_[it->second].bounds;
+  return w->scene_.routing.route_cache[it->second].bounds;
 }
 
 bool CanvasTestPeer::StepSmokeHealFirst(CanvasWidget* w) {
@@ -302,9 +304,10 @@ std::size_t CanvasTestPeer::StepSmokeAreaCount(const CanvasWidget* w) {
 
 void CanvasTestPeer::StepSmokeTriggerHoverNameTimeout(CanvasWidget* w) {
   w->hover_name_timer_.stop();
-  if (w->drag_kind_ == CanvasWidget::DragKind::kNone &&
-      w->hover_block_id_ != 0) {
-    w->hover_name_revealed_block_id_ = w->hover_block_id_;
+  if (w->interaction_.pointer.drag_kind == CanvasWidget::DragKind::kNone &&
+      w->interaction_.selection.hover_block_id != 0) {
+    w->interaction_.selection.hover_name_revealed_block_id =
+        w->interaction_.selection.hover_block_id;
     w->update();
   }
 }

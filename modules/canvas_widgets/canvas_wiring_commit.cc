@@ -36,8 +36,9 @@ void CanvasWidget::ApplyLabelEdit(const EditPayload::LabelEdit& edit,
 }
 
 void CanvasWidget::FinishLabelDrag(bool commit) {
-  drag_kind_ = DragKind::kNone;
-  setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+  interaction_.pointer.drag_kind = DragKind::kNone;
+  setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                               : Qt::ArrowCursor);
   auto edit_opt = TakeGesture<EditPayload::LabelEdit>();
   if (!edit_opt) {
     update();
@@ -78,19 +79,20 @@ void CanvasWidget::FinishLabelDrag(bool commit) {
 }
 
 void CanvasWidget::CommitActiveDrag() {
-  switch (drag_kind_) {
+  switch (interaction_.pointer.drag_kind) {
     case DragKind::kNone:
       return;
     case DragKind::kMoveBlocks:
-      if (ctrl_dup_armed_) {
-        ctrl_dup_armed_ = false;
-        drag_kind_ = DragKind::kNone;
-        active_guides_.clear();
-        drag_initial_rects_.clear();
-        drag_initial_routes_.clear();
-        drag_duplicate_ = false;
-        dup_prev_selected_blocks_.clear();
-        setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+      if (interaction_.block_drag.ctrl_dup_armed) {
+        interaction_.block_drag.ctrl_dup_armed = false;
+        interaction_.pointer.drag_kind = DragKind::kNone;
+        interaction_.block_drag.active_guides.clear();
+        interaction_.block_drag.initial_rects.clear();
+        interaction_.block_drag.initial_routes.clear();
+        interaction_.block_drag.duplicate = false;
+        interaction_.block_drag.dup_prev_selected_blocks.clear();
+        setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                                     : Qt::ArrowCursor);
         update();
         return;
       }
@@ -106,13 +108,14 @@ void CanvasWidget::CommitActiveDrag() {
       ClearReattachPreview();
       return;
     case DragKind::kDragDanglingEndpoint:
-      drag_kind_ = DragKind::kNone;
-      drag_dangling_id_ = 0;
-      compatible_port_targets_.clear();
-      wire_src_ = PinHit{};
-      hover_pin_ = PinHit{};
-      hover_busbar_target_ = BusbarAttachTarget{};
-      setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+      interaction_.pointer.drag_kind = DragKind::kNone;
+      interaction_.wiring.drag_dangling_id = 0;
+      interaction_.wiring.compatible_port_targets.clear();
+      interaction_.wiring.wire_src = PinHit{};
+      interaction_.wiring.hover_pin = PinHit{};
+      interaction_.wiring.hover_busbar_target = BusbarAttachTarget{};
+      setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                                   : Qt::ArrowCursor);
       update();
       return;
     case DragKind::kResizeBlock:
@@ -122,32 +125,35 @@ void CanvasWidget::CommitActiveDrag() {
       FinishSubsystemPortMove();
       return;
     case DragKind::kWiring:
-      drag_kind_ = DragKind::kNone;
-      wire_src_ = PinHit{};
-      hover_pin_ = PinHit{};
-      hover_branch_target_ = BranchTargetHit{};
-      hover_busbar_target_ = BusbarAttachTarget{};
-      dynamic_plus_block_id_ = 0;
-      setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+      interaction_.pointer.drag_kind = DragKind::kNone;
+      interaction_.wiring.wire_src = PinHit{};
+      interaction_.wiring.hover_pin = PinHit{};
+      interaction_.wiring.hover_branch_target = BranchTargetHit{};
+      interaction_.wiring.hover_busbar_target = BusbarAttachTarget{};
+      interaction_.wiring.dynamic_plus_block_id = 0;
+      setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                                   : Qt::ArrowCursor);
       update();
       return;
     case DragKind::kRubberBand:
       active_gesture_.emplace<std::monostate>();
-      drag_kind_ = DragKind::kNone;
-      setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+      interaction_.pointer.drag_kind = DragKind::kNone;
+      setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                                   : Qt::ArrowCursor);
       update();
       return;
     case DragKind::kZoomBox:
     case DragKind::kCreateAreaBox:
-      drag_kind_ = DragKind::kNone;
-      setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+      interaction_.pointer.drag_kind = DragKind::kNone;
+      setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                                   : Qt::ArrowCursor);
       update();
       return;
     case DragKind::kMoveArea: {
-      drag_kind_ = DragKind::kNone;
+      interaction_.pointer.drag_kind = DragKind::kNone;
       const auto area = TakeGesture<AreaDragSession>();
       if (area && area->dup_spawned) {
-        for (auto& blk : pending_dup_cmd_.blocks) {
+        for (auto& blk : interaction_.block_drag.pending_dup_cmd.blocks) {
           const auto bit = ActiveView().all_blocks().find(blk.id);
           if (bit != ActiveView().all_blocks().end()) {
             blk.rect = bit->second.rect;
@@ -155,15 +161,16 @@ void CanvasWidget::CommitActiveDrag() {
         }
         EditPayload ann_cmd;
         ann_cmd.kind = EditPayload::Kind::kModifyAnnotations;
-        ann_cmd.before_annotations.swap(pending_dup_cmd_.before_annotations);
+        ann_cmd.before_annotations.swap(
+            interaction_.block_drag.pending_dup_cmd.before_annotations);
         ann_cmd.after_annotations = canvas_model_.annotations();
-        undo_stack_->beginMacro(QStringLiteral("Duplicate Area"));
-        PushEditPayload(std::move(pending_dup_cmd_),
+        scene_.pages.undo_stack->beginMacro(QStringLiteral("Duplicate Area"));
+        PushEditPayload(std::move(interaction_.block_drag.pending_dup_cmd),
                         QStringLiteral("Duplicate Area Contents"));
         PushEditPayload(std::move(ann_cmd), QStringLiteral("Duplicate Area"));
-        undo_stack_->endMacro();
-        pending_dup_cmd_ = EditPayload{};
-        has_pending_dup_cmd_ = false;
+        scene_.pages.undo_stack->endMacro();
+        interaction_.block_drag.pending_dup_cmd = EditPayload{};
+        interaction_.block_drag.has_pending_dup_cmd = false;
       } else if (area) {
         EditPayload ann_cmd;
         ann_cmd.kind = EditPayload::Kind::kModifyAnnotations;
@@ -201,7 +208,8 @@ void CanvasWidget::CommitActiveDrag() {
         }
         if (ann_changed || !move_cmd.after_rects.empty()) {
           const bool use_macro = ann_changed && !move_cmd.after_rects.empty();
-          if (use_macro) undo_stack_->beginMacro(QStringLiteral("Move Area"));
+          if (use_macro)
+            scene_.pages.undo_stack->beginMacro(QStringLiteral("Move Area"));
           if (ann_changed) {
             PushEditPayload(std::move(ann_cmd), QStringLiteral("Move Area"));
           }
@@ -216,10 +224,11 @@ void CanvasWidget::CommitActiveDrag() {
             PushEditPayload(std::move(move_cmd),
                             QStringLiteral("Move Area Contents"));
           }
-          if (use_macro) undo_stack_->endMacro();
+          if (use_macro) scene_.pages.undo_stack->endMacro();
         }
       }
-      setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+      setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                                   : Qt::ArrowCursor);
       RefreshWorldBounds();
       RefreshAfterIncrementalEdit();
       return;
@@ -229,18 +238,20 @@ void CanvasWidget::CommitActiveDrag() {
       CancelActiveDrag();
       return;
     case DragKind::kMoveAnnotation: {
-      drag_kind_ = DragKind::kNone;
+      interaction_.pointer.drag_kind = DragKind::kNone;
       const auto moved_note = TakeGesture<AnnotationMoveSession>();
       const auto& notes = canvas_model_.annotations();
       const auto moved = [](const localroute::Rect& a,
                             const localroute::Rect& b) {
         return std::abs(a.l - b.l) > 1e-6 || std::abs(a.t - b.t) > 1e-6;
       };
-      if (drag_before_annotations_snapshot_.empty() && moved_note) {
+      if (interaction_.block_drag.before_annotations_snapshot.empty() &&
+          moved_note) {
         for (const auto& note : notes) {
           if (note.id != moved_note->id) continue;
-          if (undo_stack_ && moved(note.rect, moved_note->initial_rect)) {
-            undo_stack_->push(new CanvasEditCommand(
+          if (scene_.pages.undo_stack &&
+              moved(note.rect, moved_note->initial_rect)) {
+            scene_.pages.undo_stack->push(new CanvasEditCommand(
                 this,
                 EditPayload::MakeAnnotationDelta(
                     EditPayload::AnnotationMoveDelta{
@@ -253,7 +264,8 @@ void CanvasWidget::CommitActiveDrag() {
         }
       } else {
         const bool changed = std::any_of(
-            drag_initial_annotations_.begin(), drag_initial_annotations_.end(),
+            interaction_.block_drag.initial_annotations.begin(),
+            interaction_.block_drag.initial_annotations.end(),
             [&](const auto& init) {
               return std::any_of(notes.begin(), notes.end(),
                                  [&](const auto& note) {
@@ -264,14 +276,16 @@ void CanvasWidget::CommitActiveDrag() {
         if (changed) {
           EditPayload cmd;
           cmd.kind = EditPayload::Kind::kModifyAnnotations;
-          cmd.before_annotations = std::move(drag_before_annotations_snapshot_);
+          cmd.before_annotations =
+              std::move(interaction_.block_drag.before_annotations_snapshot);
           cmd.after_annotations = notes;
           PushEditPayload(std::move(cmd), QStringLiteral("Move Annotation"));
         }
       }
-      drag_initial_annotations_.clear();
-      drag_before_annotations_snapshot_.clear();
-      setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+      interaction_.block_drag.initial_annotations.clear();
+      interaction_.block_drag.before_annotations_snapshot.clear();
+      setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                                   : Qt::ArrowCursor);
       SyncActionBarOverlay();
       update();
       return;
@@ -280,14 +294,15 @@ void CanvasWidget::CommitActiveDrag() {
       FinishLabelDrag(/*commit=*/true);
       return;
     case DragKind::kPan:
-      drag_kind_ = DragKind::kNone;
-      pan_button_ = Qt::NoButton;
-      setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+      interaction_.pointer.drag_kind = DragKind::kNone;
+      interaction_.pointer.pan_button = Qt::NoButton;
+      setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                                   : Qt::ArrowCursor);
       return;
     case DragKind::kMinimapPan:
     case DragKind::kHudDrag:
     case DragKind::kRightPress:
-      drag_kind_ = DragKind::kNone;
+      interaction_.pointer.drag_kind = DragKind::kNone;
       active_gesture_.emplace<std::monostate>();
       setCursor(Qt::ArrowCursor);
       return;
@@ -295,17 +310,18 @@ void CanvasWidget::CommitActiveDrag() {
 }
 
 void CanvasWidget::CancelActiveDrag() {
-  if (drag_kind_ == DragKind::kNone) return;
-  const DragKind kind = drag_kind_;
-  drag_kind_ = DragKind::kNone;
+  if (interaction_.pointer.drag_kind == DragKind::kNone) return;
+  const DragKind kind = interaction_.pointer.drag_kind;
+  interaction_.pointer.drag_kind = DragKind::kNone;
   edge_scroll_timer_.stop();
-  active_guides_.clear();
-  setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+  interaction_.block_drag.active_guides.clear();
+  setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                               : Qt::ArrowCursor);
 
   switch (kind) {
     case DragKind::kNone:
     case DragKind::kPan:
-      pan_button_ = Qt::NoButton;
+      interaction_.pointer.pan_button = Qt::NoButton;
       if (render_state_.minimap.dirty && !minimap_refresh_timer_.isActive()) {
         update();
       }
@@ -317,8 +333,8 @@ void CanvasWidget::CancelActiveDrag() {
       return;
     case DragKind::kHudDrag:
       if (const auto hud = TakeGesture<HudDragSession>()) {
-        hud_has_custom_pos_ = hud->had_custom_pos;
-        hud_pos_ = hud->start_pos;
+        scene_.visual.hud_has_custom_pos = hud->had_custom_pos;
+        scene_.visual.hud_pos = hud->start_pos;
       }
       update();
       return;
@@ -329,29 +345,34 @@ void CanvasWidget::CancelActiveDrag() {
       return;
     case DragKind::kWiring:
     case DragKind::kDragDanglingEndpoint:
-      drag_dangling_id_ = 0;
-      compatible_port_targets_.clear();
-      wire_src_ = PinHit{};
-      hover_pin_ = PinHit{};
-      hover_branch_target_ = BranchTargetHit{};
-      hover_busbar_target_ = BusbarAttachTarget{};
-      dynamic_plus_block_id_ = 0;
+      interaction_.wiring.drag_dangling_id = 0;
+      interaction_.wiring.compatible_port_targets.clear();
+      interaction_.wiring.wire_src = PinHit{};
+      interaction_.wiring.hover_pin = PinHit{};
+      interaction_.wiring.hover_branch_target = BranchTargetHit{};
+      interaction_.wiring.hover_busbar_target = BusbarAttachTarget{};
+      interaction_.wiring.dynamic_plus_block_id = 0;
       update();
       return;
     case DragKind::kRubberBand:
       if (auto marquee = TakeGesture<MarqueeSession>()) {
-        selected_blocks_ = std::move(marquee->base_blocks);
-        highlighted_conns_ = std::move(marquee->base_conns);
-        selected_dangling_ids_ = std::move(marquee->base_dangling);
-        selected_annotations_ = std::move(marquee->base_annotations);
-        selected_area_ids_ = std::move(marquee->base_areas);
-        selected_area_id_ = marquee->base_area_id;
-        reference_kind_ = marquee->base_ref_kind;
-        reference_block_id_ = marquee->base_ref_block_id;
-        reference_conn_id_ = marquee->base_ref_conn_id;
-        has_last_signal_click_ = marquee->base_has_last_sig_click;
-        last_signal_click_world_ = marquee->base_last_sig_click_world;
-        last_signal_click_conn_id_ = marquee->base_last_sig_click_conn_id;
+        interaction_.selection.blocks = std::move(marquee->base_blocks);
+        interaction_.selection.highlighted_conns =
+            std::move(marquee->base_conns);
+        interaction_.selection.dangling_ids = std::move(marquee->base_dangling);
+        interaction_.selection.annotations =
+            std::move(marquee->base_annotations);
+        interaction_.selection.area_ids = std::move(marquee->base_areas);
+        interaction_.selection.selected_area_id = marquee->base_area_id;
+        interaction_.selection.reference_kind = marquee->base_ref_kind;
+        interaction_.selection.reference_block_id = marquee->base_ref_block_id;
+        interaction_.selection.reference_conn_id = marquee->base_ref_conn_id;
+        interaction_.selection.has_last_signal_click =
+            marquee->base_has_last_sig_click;
+        interaction_.selection.last_signal_click_world =
+            marquee->base_last_sig_click_world;
+        interaction_.selection.last_signal_click_conn_id =
+            marquee->base_last_sig_click_conn_id;
       }
       ReconcileReferenceSelection();
       SyncActionBarOverlay();
@@ -365,18 +386,19 @@ void CanvasWidget::CancelActiveDrag() {
     case DragKind::kMoveArea:
       if (auto area = TakeGesture<AreaDragSession>()) {
         if (area->dup_spawned) {
-          DetachPages(pending_dup_cmd_);
-          for (const auto& c : pending_dup_cmd_.conns) {
+          DetachPages(interaction_.block_drag.pending_dup_cmd);
+          for (const auto& c : interaction_.block_drag.pending_dup_cmd.conns) {
             RemoveConnectorIncremental(c.id);
           }
-          for (const auto& b : pending_dup_cmd_.blocks) {
+          for (const auto& b : interaction_.block_drag.pending_dup_cmd.blocks) {
             RemoveBlockIncremental(b.id);
           }
-          canvas_model_.annotations() = pending_dup_cmd_.before_annotations;
-          pending_dup_cmd_ = EditPayload{};
-          has_pending_dup_cmd_ = false;
-          selected_blocks_.clear();
-          selected_area_id_ = 0;
+          canvas_model_.annotations() =
+              interaction_.block_drag.pending_dup_cmd.before_annotations;
+          interaction_.block_drag.pending_dup_cmd = EditPayload{};
+          interaction_.block_drag.has_pending_dup_cmd = false;
+          interaction_.selection.blocks.clear();
+          interaction_.selection.selected_area_id = 0;
           RefreshAfterIncrementalEdit();
           return;
         }
@@ -410,13 +432,14 @@ void CanvasWidget::CancelActiveDrag() {
       return;
     case DragKind::kLinkAnnotation:
       active_gesture_.emplace<std::monostate>();
-      drag_button_ = Qt::NoButton;
+      interaction_.pointer.drag_button = Qt::NoButton;
       update();
       return;
     case DragKind::kMoveAnnotation: {
       const auto moved_note = TakeGesture<AnnotationMoveSession>();
-      if (!drag_before_annotations_snapshot_.empty()) {
-        canvas_model_.annotations() = drag_before_annotations_snapshot_;
+      if (!interaction_.block_drag.before_annotations_snapshot.empty()) {
+        canvas_model_.annotations() =
+            interaction_.block_drag.before_annotations_snapshot;
       } else if (moved_note) {
         for (CanvasAnnotation& a : canvas_model_.annotations()) {
           if (a.id == moved_note->id) {
@@ -425,8 +448,8 @@ void CanvasWidget::CancelActiveDrag() {
           }
         }
       }
-      drag_initial_annotations_.clear();
-      drag_before_annotations_snapshot_.clear();
+      interaction_.block_drag.initial_annotations.clear();
+      interaction_.block_drag.before_annotations_snapshot.clear();
       SyncActionBarOverlay();
       update();
       return;
@@ -438,7 +461,7 @@ void CanvasWidget::CancelActiveDrag() {
       CancelSubsystemPortMove();
       return;
     case DragKind::kMoveSegment:
-      drag_button_ = Qt::NoButton;
+      interaction_.pointer.drag_button = Qt::NoButton;
       RestoreSegmentPreview();
       active_gesture_.emplace<std::monostate>();
       RefreshAfterIncrementalEdit();
@@ -466,81 +489,87 @@ void CanvasWidget::CancelActiveDrag() {
       return;
     }
     case DragKind::kMoveBlocks: {
-      goto_tear_off_active_ = false;
-      goto_tear_off_source_id_ = 0;
-      if (ctrl_dup_armed_) {
-        ctrl_dup_armed_ = false;
-        drag_initial_rects_.clear();
-        drag_initial_routes_.clear();
-        drag_initial_annotations_.clear();
-        drag_before_annotations_snapshot_.clear();
-        drag_duplicate_ = false;
-        dup_prev_selected_blocks_.clear();
+      interaction_.selection.goto_tear_off_active = false;
+      interaction_.selection.goto_tear_off_source_id = 0;
+      if (interaction_.block_drag.ctrl_dup_armed) {
+        interaction_.block_drag.ctrl_dup_armed = false;
+        interaction_.block_drag.initial_rects.clear();
+        interaction_.block_drag.initial_routes.clear();
+        interaction_.block_drag.initial_annotations.clear();
+        interaction_.block_drag.before_annotations_snapshot.clear();
+        interaction_.block_drag.duplicate = false;
+        interaction_.block_drag.dup_prev_selected_blocks.clear();
         update();
         return;
       }
-      pressed_already_single_selected_block_ = false;
-      pressed_single_block_id_ = 0;
-      if (has_pending_dup_cmd_) {
-        has_pending_dup_cmd_ = false;
-        DetachPages(pending_dup_cmd_);
-        for (const auto& c : pending_dup_cmd_.conns) {
+      interaction_.selection.pressed_already_single_selected_block = false;
+      interaction_.selection.pressed_single_block_id = 0;
+      if (interaction_.block_drag.has_pending_dup_cmd) {
+        interaction_.block_drag.has_pending_dup_cmd = false;
+        DetachPages(interaction_.block_drag.pending_dup_cmd);
+        for (const auto& c : interaction_.block_drag.pending_dup_cmd.conns) {
           RemoveConnectorIncremental(c.id);
         }
-        for (const auto& b : pending_dup_cmd_.blocks) {
+        for (const auto& b : interaction_.block_drag.pending_dup_cmd.blocks) {
           RemoveBlockIncremental(b.id);
         }
-        pending_dup_cmd_ = EditPayload{};
-        drag_initial_rects_.clear();
-        drag_initial_routes_.clear();
-        drag_initial_annotations_.clear();
-        drag_before_annotations_snapshot_.clear();
-        drag_duplicate_ = false;
-        selected_blocks_ = std::move(dup_prev_selected_blocks_);
-        dup_prev_selected_blocks_.clear();
-        highlighted_conns_.clear();
+        interaction_.block_drag.pending_dup_cmd = EditPayload{};
+        interaction_.block_drag.initial_rects.clear();
+        interaction_.block_drag.initial_routes.clear();
+        interaction_.block_drag.initial_annotations.clear();
+        interaction_.block_drag.before_annotations_snapshot.clear();
+        interaction_.block_drag.duplicate = false;
+        interaction_.selection.blocks =
+            std::move(interaction_.block_drag.dup_prev_selected_blocks);
+        interaction_.block_drag.dup_prev_selected_blocks.clear();
+        interaction_.selection.highlighted_conns.clear();
         RefreshAfterIncrementalEdit();
         return;
       }
-      if (!drag_before_annotations_snapshot_.empty()) {
-        canvas_model_.annotations() = drag_before_annotations_snapshot_;
+      if (!interaction_.block_drag.before_annotations_snapshot.empty()) {
+        canvas_model_.annotations() =
+            interaction_.block_drag.before_annotations_snapshot;
       }
-      drag_initial_annotations_.clear();
-      drag_before_annotations_snapshot_.clear();
+      interaction_.block_drag.initial_annotations.clear();
+      interaction_.block_drag.before_annotations_snapshot.clear();
       std::vector<std::pair<localroute::Id, localroute::Rect>> restore_moves;
-      restore_moves.reserve(drag_initial_rects_.size());
+      restore_moves.reserve(interaction_.block_drag.initial_rects.size());
       const auto& view = ActiveView();
-      for (const auto& kv : drag_initial_rects_) {
+      for (const auto& kv : interaction_.block_drag.initial_rects) {
         if (view.all_blocks().count(kv.first)) restore_moves.push_back(kv);
       }
-      drag_initial_rects_.clear();
-      split_preview_ = SplitTargetPreview{};
-      preconnect_preview_ = PreconnectPreview{};
+      interaction_.block_drag.initial_rects.clear();
+      interaction_.block_drag.split_preview = SplitTargetPreview{};
+      interaction_.block_drag.preconnect_preview = PreconnectPreview{};
       ApplyBlockMovesDelta(restore_moves);
-      for (const auto& visual : shift_signal_visuals_) {
+      for (const auto& visual : interaction_.block_drag.shift_signal_visuals) {
         canvas_model_.EnsureSignal(visual.first) = visual.second;
       }
-      for (const localroute::Conn& conn : shift_disconnected_conns_) {
+      for (const localroute::Conn& conn :
+           interaction_.block_drag.shift_disconnected_conns) {
         const auto saved = std::find_if(
-            drag_initial_routes_.begin(), drag_initial_routes_.end(),
+            interaction_.block_drag.initial_routes.begin(),
+            interaction_.block_drag.initial_routes.end(),
             [&](const auto& route) { return route.first == conn.id; });
-        AddConnectorIncremental(conn, saved == drag_initial_routes_.end()
-                                          ? nullptr
-                                          : &saved->second);
+        AddConnectorIncremental(
+            conn, saved == interaction_.block_drag.initial_routes.end()
+                      ? nullptr
+                      : &saved->second);
       }
-      for (const CanvasDanglingSignal& dangling : shift_dangling_signals_) {
+      for (const CanvasDanglingSignal& dangling :
+           interaction_.block_drag.shift_dangling_signals) {
         canvas_model_.RemoveDanglingSignal(dangling.id);
       }
-      RestoreRoutesBatch(drag_initial_routes_);
+      RestoreRoutesBatch(interaction_.block_drag.initial_routes);
       if (mode_ == RouteMode::kAsync && async_router_) {
         async_router_->Settle();
       }
-      drag_initial_routes_.clear();
-      shift_disconnected_conns_.clear();
-      shift_signal_visuals_.clear();
-      shift_dangling_signals_.clear();
-      shift_disconnect_performed_ = false;
-      drag_duplicate_ = false;
+      interaction_.block_drag.initial_routes.clear();
+      interaction_.block_drag.shift_disconnected_conns.clear();
+      interaction_.block_drag.shift_signal_visuals.clear();
+      interaction_.block_drag.shift_dangling_signals.clear();
+      interaction_.block_drag.shift_disconnect_performed = false;
+      interaction_.block_drag.duplicate = false;
       RefreshAfterIncrementalEdit();
       return;
     }

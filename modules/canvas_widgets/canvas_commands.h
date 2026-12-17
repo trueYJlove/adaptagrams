@@ -21,6 +21,52 @@
 class CanvasWidget;
 struct DetachedPages;
 
+template <typename T>
+class CopyableBox {
+ public:
+  CopyableBox() = default;
+  explicit CopyableBox(std::unique_ptr<T> value) : ptr_(std::move(value)) {}
+  CopyableBox(const CopyableBox& other)
+      : ptr_(other.ptr_ ? std::make_unique<T>(*other.ptr_) : nullptr) {}
+  CopyableBox(CopyableBox&&) noexcept = default;
+  CopyableBox& operator=(const CopyableBox& other) {
+    if (this == &other) return *this;
+    if (other.ptr_) {
+      if (ptr_) {
+        *ptr_ = *other.ptr_;
+      } else {
+        ptr_ = std::make_unique<T>(*other.ptr_);
+      }
+    } else {
+      ptr_.reset();
+    }
+    return *this;
+  }
+  CopyableBox& operator=(CopyableBox&&) noexcept = default;
+  ~CopyableBox() = default;
+
+  template <typename... Args>
+  T& Emplace(Args&&... args) {
+    ptr_ = std::make_unique<T>(std::forward<Args>(args)...);
+    return *ptr_;
+  }
+  T& Ensure() {
+    if (!ptr_) ptr_ = std::make_unique<T>();
+    return *ptr_;
+  }
+  void Reset() { ptr_.reset(); }
+  explicit operator bool() const { return ptr_ != nullptr; }
+  T* get() { return ptr_.get(); }
+  const T* get() const { return ptr_.get(); }
+  T* operator->() { return ptr_.get(); }
+  const T* operator->() const { return ptr_.get(); }
+  T& operator*() { return *ptr_; }
+  const T& operator*() const { return *ptr_; }
+
+ private:
+  std::unique_ptr<T> ptr_;
+};
+
 struct EditPayload {
   EditPayload();
   EditPayload(const EditPayload&);
@@ -81,7 +127,6 @@ struct EditPayload {
   using AnnotationDelta =
       std::variant<std::monostate, AnnotationLinkDelta, AnnotationMoveDelta,
                    AnnotationTextDelta>;
-  AnnotationDelta annotation_delta;
 
   Kind kind = Kind::kMoveBlocks;
   std::vector<std::pair<localroute::Id, localroute::Rect>> before_rects;
@@ -135,10 +180,11 @@ struct EditPayload {
       LabelChange<decltype(canvas::core::CanvasSignalState::extra_labels)>;
   using LabelEdit = std::variant<std::monostate, BlockLabelChange,
                                  SignalLabelChange, ExtraLabelChange>;
-  LabelEdit label_edit;
-  bool has_block_visual = false;
-  canvas::core::CanvasBlockState old_block_visual;
-  canvas::core::CanvasBlockState new_block_visual;
+  struct BlockVisualDelta {
+    canvas::core::CanvasBlockState before;
+    canvas::core::CanvasBlockState after;
+  };
+  CopyableBox<BlockVisualDelta> block_visual_delta;
   std::vector<canvas::core::CanvasDanglingSignal> dangling_signals;
   std::vector<canvas::core::CanvasDanglingSignal> removed_dangling_signals;
   struct SignalFlags {
@@ -151,7 +197,6 @@ struct EditPayload {
     SignalFlags before;
     SignalFlags after;
   };
-  std::vector<SignalFlagChange> signal_flag_changes;
   struct DiagramFields {
     canvas::core::SignalType type = canvas::core::SignalType::kScalar;
     canvas::core::PhysicalDomain domain = canvas::core::PhysicalDomain::kNone;
@@ -162,11 +207,12 @@ struct EditPayload {
     DiagramFields before;
     DiagramFields after;
   };
-  std::vector<DiagramChange> diagram_changes;
-  TextTarget text_target = TextTarget::kNone;
-  localroute::Id text_object_id = 0;
-  std::string old_text;
-  std::string new_text;
+  struct TextEditPayload {
+    TextTarget target = TextTarget::kNone;
+    localroute::Id object_id = 0;
+    std::string old_text;
+    std::string new_text;
+  };
   std::vector<std::pair<localroute::Id, localroute::Route>> before_routes;
   std::vector<std::pair<localroute::Id, localroute::Route>> after_routes;
   localroute::Id pin_block_id = 0;
@@ -174,10 +220,6 @@ struct EditPayload {
   localroute::Rect new_rect{};
   std::vector<localroute::Pin> old_pins;
   std::vector<localroute::Pin> new_pins;
-  std::vector<std::pair<localroute::Id, std::vector<localroute::Pin>>>
-      before_block_pins;
-  std::vector<std::pair<localroute::Id, std::vector<localroute::Pin>>>
-      after_block_pins;
   // Auto-arrange owns geometry, not the complete visual records. Replay
   // must preserve later edits to labels, simulation values and styles.
   struct LayoutPoseChange {
@@ -187,12 +229,24 @@ struct EditPayload {
     int before_turns;
     int after_turns;
   };
-  std::vector<LayoutPoseChange> layout_poses;
-  std::vector<localroute::Id> layout_cleared_diagonals;
-  std::unordered_map<localroute::Id,
-                     std::pair<localroute::Rect, localroute::Rect>>
-      layout_annotation_rects;
-  bool routes_pruned = false;
+  struct AutoArrangePayload {
+    std::vector<std::pair<localroute::Id, std::vector<localroute::Pin>>>
+        before_block_pins;
+    std::vector<std::pair<localroute::Id, std::vector<localroute::Pin>>>
+        after_block_pins;
+    std::vector<LayoutPoseChange> layout_poses;
+    std::vector<localroute::Id> layout_cleared_diagonals;
+    std::unordered_map<localroute::Id,
+                       std::pair<localroute::Rect, localroute::Rect>>
+        layout_annotation_rects;
+    bool routes_pruned = false;
+  };
+  using SignalFlagChanges = std::vector<SignalFlagChange>;
+  using DiagramChanges = std::vector<DiagramChange>;
+  using Detail = std::variant<std::monostate, AnnotationDelta, LabelEdit,
+                              SignalFlagChanges, DiagramChanges,
+                              TextEditPayload, CopyableBox<AutoArrangePayload>>;
+  Detail detail;
   std::vector<canvas::core::CanvasAnnotation> before_annotations;
   std::vector<canvas::core::CanvasAnnotation> after_annotations;
   localroute::Id subsystem_page_id = 0;
@@ -202,18 +256,58 @@ struct EditPayload {
   bool regrouping = false;
   bool mergeable_nudge = false;
 
+  const AnnotationDelta* annotation_delta() const {
+    return std::get_if<AnnotationDelta>(&detail);
+  }
+  AnnotationDelta* annotation_delta() {
+    return std::get_if<AnnotationDelta>(&detail);
+  }
+  const LabelEdit* label_edit() const {
+    return std::get_if<LabelEdit>(&detail);
+  }
+  LabelEdit* label_edit() { return std::get_if<LabelEdit>(&detail); }
+  const SignalFlagChanges* signal_flag_changes() const {
+    return std::get_if<SignalFlagChanges>(&detail);
+  }
+  SignalFlagChanges* signal_flag_changes() {
+    return std::get_if<SignalFlagChanges>(&detail);
+  }
+  const DiagramChanges* diagram_changes() const {
+    return std::get_if<DiagramChanges>(&detail);
+  }
+  DiagramChanges* diagram_changes() {
+    return std::get_if<DiagramChanges>(&detail);
+  }
+  const TextEditPayload* text_edit() const {
+    return std::get_if<TextEditPayload>(&detail);
+  }
+  TextEditPayload* text_edit() { return std::get_if<TextEditPayload>(&detail); }
+  const AutoArrangePayload* auto_arrange() const {
+    const auto* box = std::get_if<CopyableBox<AutoArrangePayload>>(&detail);
+    return box ? box->get() : nullptr;
+  }
+  AutoArrangePayload* auto_arrange() {
+    auto* box = std::get_if<CopyableBox<AutoArrangePayload>>(&detail);
+    return box ? box->get() : nullptr;
+  }
+
   static EditPayload MakeAnnotationDelta(AnnotationLinkDelta delta);
   static EditPayload MakeAnnotationDelta(AnnotationMoveDelta delta);
   static EditPayload MakeAnnotationDelta(AnnotationTextDelta delta);
   static EditPayload MakeLabelEdit(LabelEdit edit);
+  static EditPayload MakeSignalFlags(SignalFlagChanges changes);
+  static EditPayload MakeDiagramChanges(DiagramChanges changes);
+  static EditPayload MakeTextEdit(TextTarget target, localroute::Id object_id,
+                                  std::string old_text, std::string new_text);
+  static EditPayload MakeAutoArrange();
 
  private:
   template <typename T>
   EditPayload(std::in_place_type_t<T> tag, T&& delta)
-      : annotation_delta(tag, std::forward<T>(delta)),
-        kind(Kind::kAnnotationDelta) {}
-  explicit EditPayload(LabelEdit edit)
-      : kind(Kind::kEditLabels), label_edit(std::move(edit)) {}
+      : kind(Kind::kAnnotationDelta),
+        detail(std::in_place_type<AnnotationDelta>, tag,
+               std::forward<T>(delta)) {}
+  EditPayload(Kind k, Detail d) : kind(k), detail(std::move(d)) {}
 };
 
 class CanvasEditCommand final : public QUndoCommand {

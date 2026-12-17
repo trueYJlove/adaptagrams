@@ -466,8 +466,8 @@ void CanvasWidget::CommitInlineEdit() {
       }
       if (after.ApplyChanges(note, before)) {
         InvalidateMinimapCache(false);
-        if (undo_stack_) {
-          undo_stack_->push(new CanvasEditCommand(
+        if (scene_.pages.undo_stack) {
+          scene_.pages.undo_stack->push(new CanvasEditCommand(
               this,
               EditPayload::MakeAnnotationDelta(EditPayload::AnnotationTextDelta{
                   object_id, std::move(before), std::move(after)}),
@@ -483,28 +483,24 @@ void CanvasWidget::CommitInlineEdit() {
     return;
   }
 
-  EditPayload command;
-  command.kind = EditPayload::Kind::kEditText;
-  command.text_target = target;
-  command.text_object_id = object_id;
-  command.old_text = original_text;
-  command.new_text = ToUtf8(input);
-  if (command.old_text == command.new_text) {
+  const std::string new_text = ToUtf8(input);
+  if (original_text == new_text) {
     update();
     return;
   }
+  EditPayload command =
+      EditPayload::MakeTextEdit(target, object_id, original_text, new_text);
   if (target == EditPayload::TextTarget::kBlockName ||
       target == EditPayload::TextTarget::kBlockParameter) {
     if (const CanvasBlockState* prev = canvas_model_.FindBlock(object_id)) {
-      command.old_block_visual = *prev;
+      command.block_visual_delta.Ensure().before = *prev;
     }
   }
   ApplyTextEdit(command, true);
   if (target == EditPayload::TextTarget::kBlockName ||
       target == EditPayload::TextTarget::kBlockParameter) {
     if (const CanvasBlockState* updated = canvas_model_.FindBlock(object_id)) {
-      command.new_block_visual = *updated;
-      command.has_block_visual = true;
+      command.block_visual_delta.Ensure().after = *updated;
     }
   }
   PushEditPayload(std::move(command), QStringLiteral("Edit Text"));
@@ -526,11 +522,12 @@ void CanvasWidget::CancelInlineEdit() {
 
 void CanvasWidget::ApplyTextEdit(const EditPayload& command,
                                  bool use_new_text) {
-  const std::string& text = use_new_text ? command.new_text : command.old_text;
-  switch (command.text_target) {
+  const auto* edit = command.text_edit();
+  if (!edit) return;
+  const std::string& text = use_new_text ? edit->new_text : edit->old_text;
+  switch (edit->target) {
     case EditPayload::TextTarget::kBlockName:
-      if (CanvasBlockState* block =
-              canvas_model_.FindBlock(command.text_object_id)) {
+      if (CanvasBlockState* block = canvas_model_.FindBlock(edit->object_id)) {
         block->name = text;
         block->generated_name = false;
         block->manually_renamed = true;
@@ -538,8 +535,7 @@ void CanvasWidget::ApplyTextEdit(const EditPayload& command,
       }
       break;
     case EditPayload::TextTarget::kBlockParameter:
-      if (CanvasBlockState* block =
-              canvas_model_.FindBlock(command.text_object_id)) {
+      if (CanvasBlockState* block = canvas_model_.FindBlock(edit->object_id)) {
         block->SetMainParameter(text);
         if (block->shape == BlockShape::kInBusElement ||
             block->shape == BlockShape::kOutBusElement) {
@@ -555,7 +551,7 @@ void CanvasWidget::ApplyTextEdit(const EditPayload& command,
       break;
     case EditPayload::TextTarget::kSignalName:
       if (CanvasSignalState* signal =
-              canvas_model_.FindSignal(command.text_object_id)) {
+              canvas_model_.FindSignal(edit->object_id)) {
         signal->name = text;
         signal->visible_name = !text.empty();
       }
@@ -569,7 +565,7 @@ void CanvasWidget::ApplyTextEdit(const EditPayload& command,
 
 void CanvasWidget::FitSelectedBlocksToContent() {
   if (GuardCanvasLocked()) return;
-  if (selected_blocks_.empty()) return;
+  if (interaction_.selection.blocks.empty()) return;
   const auto& blocks = ActiveView().all_blocks();
   QFont text_font = font();
   text_font.setPointSizeF(10.0);
@@ -579,7 +575,7 @@ void CanvasWidget::FitSelectedBlocksToContent() {
   command.kind = EditPayload::Kind::kMoveBlocks;
   std::vector<std::pair<localroute::Id, localroute::Rect>> moves;
 
-  for (localroute::Id id : selected_blocks_) {
+  for (localroute::Id id : interaction_.selection.blocks) {
     const auto bit = blocks.find(id);
     if (bit == blocks.end()) continue;
     const localroute::Rect before = bit->second.rect;
@@ -638,7 +634,7 @@ void CanvasWidget::FitSelectedBlocksToContent() {
   }
   if (moves.empty()) return;
   for (const auto& mv : moves) {
-    content_preview_cache_.erase(mv.first);
+    scene_.pages.content_preview_cache.erase(mv.first);
   }
   ApplyBlockMovesDelta(moves);
   PushEditPayload(std::move(command), QStringLiteral("Fit Block to Content"));

@@ -31,11 +31,11 @@ using namespace canvas_geometry;
 
 void CanvasWidget::SetRouteMode(RouteMode new_mode) {
   if (mode_ == new_mode) return;
-  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
+  if (interaction_.pointer.drag_kind != DragKind::kNone) CommitActiveDrag();
   ClearUndoPreservingChanges();
   async_timer_.stop();
   localroute::LocalOrthogonalRouter model = ActiveView().Clone();
-  model.set_enable_channel_nudging(channel_nudging_);
+  model.set_enable_channel_nudging(scene_.visual.channel_nudging);
   async_router_.reset();
   sync_router_.reset();
   mode_ = new_mode;
@@ -49,9 +49,10 @@ void CanvasWidget::SetRouteMode(RouteMode new_mode) {
   } else {
     async_router_ =
         std::make_unique<localroute::AsyncLocalRouter>(std::move(model));
-    async_router_->Prioritize(WorldViewportRect(), std::vector<localroute::Id>(
-                                                       selected_blocks_.begin(),
-                                                       selected_blocks_.end()));
+    async_router_->Prioritize(
+        WorldViewportRect(),
+        std::vector<localroute::Id>(interaction_.selection.blocks.begin(),
+                                    interaction_.selection.blocks.end()));
     async_router_->StartAll();
     EnsureAsyncTimerRunning();
   }
@@ -65,9 +66,9 @@ void CanvasWidget::SetRouteMode(RouteMode new_mode) {
 }
 
 void CanvasWidget::SetEnableChannelNudging(bool enabled) {
-  if (channel_nudging_ == enabled) return;
-  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
-  channel_nudging_ = enabled;
+  if (scene_.visual.channel_nudging == enabled) return;
+  if (interaction_.pointer.drag_kind != DragKind::kNone) CommitActiveDrag();
+  scene_.visual.channel_nudging = enabled;
   ClearUndoPreservingChanges();
   if (!enabled) {
     async_timer_.stop();
@@ -101,8 +102,8 @@ void CanvasWidget::SetEnableChannelNudging(bool enabled) {
           std::make_unique<localroute::AsyncLocalRouter>(std::move(fresh));
       async_router_->Prioritize(
           WorldViewportRect(),
-          std::vector<localroute::Id>(selected_blocks_.begin(),
-                                      selected_blocks_.end()));
+          std::vector<localroute::Id>(interaction_.selection.blocks.begin(),
+                                      interaction_.selection.blocks.end()));
       async_router_->StartAll();
       for (const auto& kv : user_routes) {
         async_router_->RestoreRoute(kv.first, kv.second);
@@ -127,25 +128,25 @@ void CanvasWidget::SetEnableChannelNudging(bool enabled) {
 }
 
 void CanvasWidget::SetHighlightFallback(bool enabled) {
-  if (highlight_fallback_ == enabled) return;
-  highlight_fallback_ = enabled;
+  if (scene_.visual.highlight_fallback == enabled) return;
+  scene_.visual.highlight_fallback = enabled;
   update();
 }
 
 void CanvasWidget::SetCompilationVisualPreviewEnabled(bool enabled) {
-  compilation_visual_preview_enabled_ = enabled;
+  scene_.visual.compilation_preview_enabled = enabled;
   update();
 }
 
 void CanvasWidget::SetSimulationVisualPreviewEnabled(bool enabled) {
-  if (simulation_visual_preview_enabled_ == enabled) return;
-  simulation_visual_preview_enabled_ = enabled;
+  if (scene_.visual.simulation_preview_enabled == enabled) return;
+  scene_.visual.simulation_preview_enabled = enabled;
   if (ApplySimulationPreviewDefaults()) MarkProjectModified();
   update();
 }
 
 bool CanvasWidget::ApplySimulationPreviewDefaults() {
-  const bool enabled = simulation_visual_preview_enabled_;
+  const bool enabled = scene_.visual.simulation_preview_enabled;
   const auto& view = ActiveView();
   std::vector<localroute::Id> ids;
   ids.reserve(view.all_conns().size());
@@ -179,32 +180,32 @@ bool CanvasWidget::ApplySimulationPreviewDefaults() {
 }
 
 void CanvasWidget::SetWideLinesPreviewEnabled(bool enabled) {
-  wide_lines_preview_enabled_ = enabled;
+  scene_.visual.wide_lines_preview_enabled = enabled;
   update();
 }
 void CanvasWidget::SetSampleTimeTextPreviewEnabled(bool enabled) {
-  sample_time_text_preview_enabled_ = enabled;
+  scene_.visual.sample_time_text_preview_enabled = enabled;
   update();
 }
 void CanvasWidget::SetLogAndTestpointOverlayEnabled(bool enabled) {
-  log_testpoint_overlay_enabled_ = enabled;
+  scene_.visual.log_testpoint_overlay_enabled = enabled;
   update();
 }
 void CanvasWidget::SetEditTimeDiagnosticsEnabled(bool enabled) {
-  edit_time_diagnostics_enabled_ = enabled;
+  scene_.visual.edit_time_diagnostics_enabled = enabled;
   update();
 }
 void CanvasWidget::SetPhysicalDomainsColorEnabled(bool enabled) {
-  physical_domains_color_enabled_ = enabled;
+  scene_.visual.physical_domains_color_enabled = enabled;
   update();
 }
 void CanvasWidget::SetHudVisible(bool visible) {
-  if (hud_visible_ == visible) {
+  if (scene_.visual.hud_visible == visible) {
     return;
   }
-  hud_visible_ = visible;
-  if (!hud_visible_) {
-    hud_close_hovered_ = false;
+  scene_.visual.hud_visible = visible;
+  if (!scene_.visual.hud_visible) {
+    scene_.visual.hud_close_hovered = false;
   }
   update();
   emit StatusChanged();
@@ -246,7 +247,7 @@ void CanvasWidget::BindConfigService(canvas::core::ConfigService* service) {
 void CanvasWidget::ApplyThemeConfig(const ThemeConfig& cfg) {
   theme_config_ = cfg;
   canvas::core::NormalizeThemeWidths(&theme_config_);
-  modern_theme_enabled_ = cfg.modern_theme_enabled;
+  scene_.visual.modern_theme_enabled = cfg.modern_theme_enabled;
   InvalidateOffscreenCaches();
   update();
   emit StatusChanged();
@@ -273,7 +274,7 @@ void CanvasWidget::ApplyInteractionConfig(const InteractionConfig& cfg) {
   if (async_router_) {
     async_router_->set_stub_lengths(pin_stub, min_dst_stub);
   }
-  for (auto& page : saved_pages_) {
+  for (auto& page : scene_.pages.saved_pages) {
     if (page.second && page.second->router) {
       page.second->router->set_stub_lengths(pin_stub, min_dst_stub);
     }
@@ -284,9 +285,9 @@ void CanvasWidget::ApplyInteractionConfig(const InteractionConfig& cfg) {
       std::max(0, interaction_config_.block_name_hover_delay_ms));
   const std::size_t max_undo_limit = std::max<std::size_t>(
       1, interaction_config_.auto_layout_max_undo_snapshots);
-  while (large_auto_arrange_cmds_.size() > max_undo_limit) {
-    CanvasEditCommand* oldest = large_auto_arrange_cmds_.front();
-    large_auto_arrange_cmds_.pop_front();
+  while (scene_.pages.large_auto_arrange_cmds.size() > max_undo_limit) {
+    CanvasEditCommand* oldest = scene_.pages.large_auto_arrange_cmds.front();
+    scene_.pages.large_auto_arrange_cmds.pop_front();
     if (oldest) {
       oldest->PruneRoutes();
     }
@@ -298,11 +299,11 @@ void CanvasWidget::ApplyInteractionConfig(const InteractionConfig& cfg) {
 }
 
 void CanvasWidget::SetModernThemeEnabled(bool enabled) {
-  if (modern_theme_enabled_ == enabled &&
+  if (scene_.visual.modern_theme_enabled == enabled &&
       theme_config_.modern_theme_enabled == enabled) {
     return;
   }
-  modern_theme_enabled_ = enabled;
+  scene_.visual.modern_theme_enabled = enabled;
   theme_config_.modern_theme_enabled = enabled;
   InvalidateOffscreenCaches();
   update();
@@ -311,8 +312,8 @@ void CanvasWidget::SetModernThemeEnabled(bool enabled) {
 
 void CanvasWidget::InvalidateOffscreenCaches() {
   InvalidateConnectionNetCache();
-  ++content_preview_version_;
-  content_preview_cache_.clear();
+  ++scene_.pages.content_preview_version;
+  scene_.pages.content_preview_cache.clear();
   render_state_.minimap.image = QImage();
   render_state_.backdrop.Invalidate();
   InvalidateMinimapCache(false);

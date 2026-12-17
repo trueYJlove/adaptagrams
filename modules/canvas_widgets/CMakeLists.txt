@@ -38,6 +38,8 @@ add_library(canvas_widgets STATIC
     canvas_wiring_commit.cc
     canvas_render_helpers.h
     canvas_render_state.h
+    canvas_scene_state.h
+    canvas_interaction_state.h
     canvas_render_pipeline_host.cc
     canvas_render_signals.cc
     canvas_render_signal_crossings.cc

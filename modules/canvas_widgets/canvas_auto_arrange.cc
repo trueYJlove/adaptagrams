@@ -41,14 +41,18 @@ namespace {
 // Solver counters and profile timings are not document state. Even a route
 // with identical vertices is an edit if it unlocks a manual connection.
 bool LayoutChangesDocument(const EditPayload& cmd) {
-  if (!cmd.layout_poses.empty() || !cmd.layout_cleared_diagonals.empty()) {
+  const auto* arr = cmd.auto_arrange();
+  if (arr &&
+      (!arr->layout_poses.empty() || !arr->layout_cleared_diagonals.empty())) {
     return true;
   }
   const auto same_rect = [](localroute::Rect a, localroute::Rect b) {
     return a.l == b.l && a.t == b.t && a.r == b.r && a.b == b.b;
   };
-  for (const auto& kv : cmd.layout_annotation_rects) {
-    if (!same_rect(kv.second.first, kv.second.second)) return true;
+  if (arr) {
+    for (const auto& kv : arr->layout_annotation_rects) {
+      if (!same_rect(kv.second.first, kv.second.second)) return true;
+    }
   }
   const auto same_records = [](const auto& before, const auto& after,
                                const auto& same) {
@@ -71,8 +75,8 @@ bool LayoutChangesDocument(const EditPayload& cmd) {
            a.points == b.points;
   };
   return !same_records(cmd.before_rects, cmd.after_rects, same_rect) ||
-         !same_records(cmd.before_block_pins, cmd.after_block_pins,
-                       same_pins) ||
+         (arr && !same_records(arr->before_block_pins, arr->after_block_pins,
+                               same_pins)) ||
          !same_records(cmd.before_routes, cmd.after_routes, same_route);
 }
 
@@ -316,14 +320,19 @@ int InferPhaseIndex(const std::string& raw_name) {
 bool CanPublishLayout(const localroute::LocalOrthogonalRouter& view,
                       const EditPayload& cmd,
                       const localroute::LayoutResult& result) {
+  const auto* arr = cmd.auto_arrange();
+  static const std::vector<
+      std::pair<localroute::Id, std::vector<localroute::Pin>>>
+      kNoPins;
+  const auto& after_pins = arr ? arr->after_block_pins : kNoPins;
   try {
-    view.CheckLayoutUpdates(cmd.after_rects, cmd.after_block_pins);
+    view.CheckLayoutUpdates(cmd.after_rects, after_pins);
   } catch (const std::logic_error&) {
     return false;
   }
   // UpdateBlockPins can remove connectors. Layout may move pins, but must
   // never change their identity (including pins connected outside a selection).
-  for (const auto& [id, pins] : cmd.after_block_pins) {
+  for (const auto& [id, pins] : after_pins) {
     const auto& old = view.block(id).pins;
     if (old.size() != pins.size()) return false;
     if (std::equal(old.begin(), old.end(), pins.begin(),
@@ -339,11 +348,13 @@ bool CanPublishLayout(const localroute::LocalOrthogonalRouter& view,
   // Project loading clamps these coordinates. Reject instead of silently
   // changing the layout after a save/reopen cycle.
   const auto in_range = [](double value) { return std::abs(value) <= 1e7; };
-  for (const auto& entry : cmd.layout_annotation_rects) {
-    const auto& r = entry.second.second;
-    if (!(r.l <= r.r && r.t <= r.b && in_range(r.l) && in_range(r.r) &&
-          in_range(r.t) && in_range(r.b))) {
-      return false;
+  if (arr) {
+    for (const auto& entry : arr->layout_annotation_rects) {
+      const auto& r = entry.second.second;
+      if (!(r.l <= r.r && r.t <= r.b && in_range(r.l) && in_range(r.r) &&
+            in_range(r.t) && in_range(r.b))) {
+        return false;
+      }
     }
   }
   for (const auto& route : result.layered_routes) {
@@ -374,7 +385,9 @@ bool RetryBoundaryPlacement(const localroute::LocalOrthogonalRouter& view,
       r = {r.l + dx, r.t + dy, r.r + dx, r.b + dy};
     };
     for (auto& kv : cmd.after_rects) move(kv.second);
-    for (auto& kv : cmd.layout_annotation_rects) move(kv.second.second);
+    if (auto* arr = cmd.auto_arrange()) {
+      for (auto& kv : arr->layout_annotation_rects) move(kv.second.second);
+    }
     for (auto& kv : layout_res.layered_routes) {
       for (auto& pt : kv.second) {
         pt.x += dx;
@@ -412,10 +425,10 @@ std::vector<localroute::Id> CanvasWidget::AutoRouteSelection() {
   if (GuardCanvasLocked()) return {};
   std::vector<localroute::Id> targets;
   const auto& view = ActiveView();
-  for (localroute::Id cid : highlighted_conns_) {
+  for (localroute::Id cid : interaction_.selection.highlighted_conns) {
     if (view.all_conns().count(cid)) targets.push_back(cid);
   }
-  for (localroute::Id bid : selected_blocks_) {
+  for (localroute::Id bid : interaction_.selection.blocks) {
     for (localroute::Id cid : view.adjacent_conns(bid)) targets.push_back(cid);
   }
   if (targets.empty()) return {};
@@ -451,8 +464,8 @@ std::vector<localroute::Id> CanvasWidget::AutoRouteSelection() {
   if (!cmd.before_routes.empty() && !cmd.after_routes.empty()) {
     PushEditPayload(std::move(cmd), QStringLiteral("Auto-route Lines"));
   }
-  has_last_signal_click_ = false;
-  last_signal_click_conn_id_ = 0;
+  interaction_.selection.has_last_signal_click = false;
+  interaction_.selection.last_signal_click_conn_id = 0;
   UpdateRouteCacheForIds(changed);
   SyncActionBarOverlay();
   update();
@@ -461,7 +474,9 @@ std::vector<localroute::Id> CanvasWidget::AutoRouteSelection() {
 }
 
 void CanvasWidget::ApplyLayoutVisuals(const EditPayload& cmd, bool is_redo) {
-  for (const auto& pose : cmd.layout_poses) {
+  const auto* arr = cmd.auto_arrange();
+  if (!arr) return;
+  for (const auto& pose : arr->layout_poses) {
     if (auto* vis = canvas_model_.FindBlock(pose.id)) {
       if (pose.before_flipped != pose.after_flipped) {
         vis->flipped = is_redo ? pose.after_flipped : pose.before_flipped;
@@ -469,16 +484,16 @@ void CanvasWidget::ApplyLayoutVisuals(const EditPayload& cmd, bool is_redo) {
       if (pose.before_turns != pose.after_turns) {
         vis->quarter_turns = is_redo ? pose.after_turns : pose.before_turns;
       }
-      content_preview_cache_.erase(pose.id);
+      scene_.pages.content_preview_cache.erase(pose.id);
     }
   }
   for (auto& ann : canvas_model_.annotations()) {
-    const auto it = cmd.layout_annotation_rects.find(ann.id);
-    if (it != cmd.layout_annotation_rects.end()) {
+    const auto it = arr->layout_annotation_rects.find(ann.id);
+    if (it != arr->layout_annotation_rects.end()) {
       ann.rect = is_redo ? it->second.second : it->second.first;
     }
   }
-  for (localroute::Id id : cmd.layout_cleared_diagonals) {
+  for (localroute::Id id : arr->layout_cleared_diagonals) {
     if (auto* signal = canvas_model_.FindSignal(id)) {
       signal->is_diagonal_manual = !is_redo;
     }
@@ -487,14 +502,14 @@ void CanvasWidget::ApplyLayoutVisuals(const EditPayload& cmd, bool is_redo) {
 
 void CanvasWidget::ArrangeSystemAutomatically() {
   if (GuardCanvasLocked()) return;
-  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
+  if (interaction_.pointer.drag_kind != DragKind::kNone) CommitActiveDrag();
   const auto& view = ActiveView();
   const auto& all_blocks = view.all_blocks();
   if (all_blocks.empty()) return;
 
-  const bool partial_mode = selected_blocks_.size() >= 2;
+  const bool partial_mode = interaction_.selection.blocks.size() >= 2;
   const std::size_t scope_count =
-      partial_mode ? selected_blocks_.size() : all_blocks.size();
+      partial_mode ? interaction_.selection.blocks.size() : all_blocks.size();
   localroute::LayoutConfig cfg = interaction_config_.auto_layout;
   cfg.corridor_end_clearance =
       std::max({cfg.corridor_end_clearance, view.config().pin_stub,
@@ -524,7 +539,7 @@ void CanvasWidget::ArrangeSystemAutomatically() {
   std::unordered_set<localroute::Id> target_ids;
 
   if (partial_mode) {
-    for (localroute::Id id : selected_blocks_) {
+    for (localroute::Id id : interaction_.selection.blocks) {
       if (all_blocks.count(id)) {
         target_ids.insert(id);
       }
@@ -941,8 +956,8 @@ void CanvasWidget::ArrangeSystemAutomatically() {
         cfg);
   }
 
-  EditPayload cmd;
-  cmd.kind = EditPayload::Kind::kAutoArrange;
+  EditPayload cmd = EditPayload::MakeAutoArrange();
+  auto* arr = cmd.auto_arrange();
   cmd.after_rects = std::move(layout_res.block_rects);
   cmd.before_rects.reserve(cmd.after_rects.size());
   std::unordered_map<localroute::Id, std::pair<double, double>> block_deltas;
@@ -986,7 +1001,7 @@ void CanvasWidget::ArrangeSystemAutomatically() {
         const bool flipped = pd.has_flip ? pd.flipped : vis->flipped;
         const int turns = pd.has_qt ? pd.quarter_turns : vis->quarter_turns;
         if (flipped != vis->flipped || turns != vis->quarter_turns) {
-          cmd.layout_poses.push_back(
+          arr->layout_poses.push_back(
               {bid, vis->flipped, flipped, vis->quarter_turns, turns});
         }
       }
@@ -995,8 +1010,8 @@ void CanvasWidget::ArrangeSystemAutomatically() {
   for (const auto& pu : layout_res.block_updated_pins) {
     const auto bit = all_blocks.find(pu.first);
     if (bit != all_blocks.end()) {
-      cmd.before_block_pins.emplace_back(pu.first, bit->second.pins);
-      cmd.after_block_pins.emplace_back(pu.first, pu.second);
+      arr->before_block_pins.emplace_back(pu.first, bit->second.pins);
+      arr->after_block_pins.emplace_back(pu.first, pu.second);
     }
   }
 
@@ -1005,7 +1020,7 @@ void CanvasWidget::ArrangeSystemAutomatically() {
     // Even an initially stationary attachment must follow a boundary retry.
     if (partial_mode || old.l != r.l || old.t != r.t || old.r != r.r ||
         old.b != r.b) {
-      cmd.layout_annotation_rects.emplace(ann.id, std::make_pair(old, r));
+      arr->layout_annotation_rects.emplace(ann.id, std::make_pair(old, r));
     }
   };
   std::unordered_map<localroute::Id, localroute::Rect> area_rect_map;
@@ -1096,7 +1111,7 @@ void CanvasWidget::ArrangeSystemAutomatically() {
   const auto commit = [&] {
     const auto apply = [&](auto& router) {
       return router.ApplyLayeredLayoutAndFallback(
-          cmd.after_rects, cmd.after_block_pins, layout_res.layered_routes,
+          cmd.after_rects, arr->after_block_pins, layout_res.layered_routes,
           all_fallback, layout_res.primary_route_method,
           &layout_res.route_methods, require_valid);
     };
@@ -1121,7 +1136,7 @@ void CanvasWidget::ArrangeSystemAutomatically() {
     }
     const auto* signal = canvas_model_.FindSignal(cid);
     if (signal && signal->is_diagonal_manual) {
-      cmd.layout_cleared_diagonals.push_back(cid);
+      arr->layout_cleared_diagonals.push_back(cid);
     }
   }
   const bool changed = LayoutChangesDocument(cmd);

@@ -125,7 +125,7 @@ void CanvasWidget::BeginSubsystemPortMove(localroute::Id block_id,
                                           const QPointF& screen_pos) {
   active_gesture_.emplace<SubsystemPortMoveSession>(
       SubsystemPortMoveSession{block_id, pin_id, screen_pos, {}, {}, false});
-  drag_kind_ = DragKind::kMoveSubsystemPort;
+  interaction_.pointer.drag_kind = DragKind::kMoveSubsystemPort;
   setCursor(Qt::CrossCursor);
 }
 
@@ -236,14 +236,15 @@ void CanvasWidget::RestoreSubsystemPortMove(
 
 void CanvasWidget::CancelSubsystemPortMove() {
   auto session = TakeGesture<SubsystemPortMoveSession>();
-  drag_button_ = Qt::NoButton;
+  interaction_.pointer.drag_button = Qt::NoButton;
   if (session && session->previewed) RestoreSubsystemPortMove(*session);
 }
 
 void CanvasWidget::FinishSubsystemPortMove() {
-  drag_kind_ = DragKind::kNone;
-  drag_button_ = Qt::NoButton;
-  setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+  interaction_.pointer.drag_kind = DragKind::kNone;
+  interaction_.pointer.drag_button = Qt::NoButton;
+  setCursor(interaction_.pointer.space_pressed ? Qt::OpenHandCursor
+                                               : Qt::ArrowCursor);
   auto session_opt = TakeGesture<SubsystemPortMoveSession>();
   if (!session_opt || !session_opt->previewed) return;
   auto session = std::move(*session_opt);
@@ -302,7 +303,8 @@ void CanvasWidget::FinishSubsystemPortMove() {
       RestoreRoutesBatch(cmd.after_routes);
     }
     if (CanvasBlockState* bv = canvas_model_.FindBlock(session.block)) {
-      cmd.old_block_visual.port_labels = bv->port_labels;
+      auto& bv_delta = cmd.block_visual_delta.Ensure();
+      bv_delta.before.port_labels = bv->port_labels;
       std::unordered_map<localroute::Id, PortElementLabel> by_pin;
       for (const PortElementLabel& pl : bv->port_labels) {
         by_pin.emplace(pl.pin_id, pl);
@@ -321,8 +323,7 @@ void CanvasWidget::FinishSubsystemPortMove() {
           bv->port_labels.push_back({p.id, def, def, true});
         }
       }
-      cmd.new_block_visual.port_labels = bv->port_labels;
-      cmd.has_block_visual = true;
+      bv_delta.after.port_labels = bv->port_labels;
     }
     PushEditPayload(std::move(cmd), QStringLiteral("Move Subsystem Port"));
   }
@@ -389,7 +390,7 @@ void CanvasWidget::StepDebugSimulation(bool /*step_in*/) {
   const int next_idx = (cur_idx + 1) % static_cast<int>(bp_conns.size());
   const localroute::Id hit_cid = bp_conns[static_cast<std::size_t>(next_idx)];
   canvas_model_.EnsureSignal(hit_cid).breakpoint_hit = true;
-  compilation_visual_preview_enabled_ = true;
+  scene_.visual.compilation_preview_enabled = true;
   update();
 }
 
@@ -403,9 +404,10 @@ void CanvasWidget::ShowViewmarksMenu(const QPoint& global_pos) {
   menu.addSeparator();
   std::vector<Viewmark> personal_vms = PersonalViewmarks();
   std::vector<Viewmark> combined;
-  combined.reserve(personal_vms.size() + viewmarks_.size());
+  combined.reserve(personal_vms.size() + scene_.pages.viewmarks.size());
   combined.insert(combined.end(), personal_vms.begin(), personal_vms.end());
-  combined.insert(combined.end(), viewmarks_.begin(), viewmarks_.end());
+  combined.insert(combined.end(), scene_.pages.viewmarks.begin(),
+                  scene_.pages.viewmarks.end());
   std::vector<std::pair<QAction*, std::size_t>> jump_actions;
   for (std::size_t i = 0; i < combined.size(); ++i) {
     const Viewmark& vm = combined[i];
@@ -582,9 +584,9 @@ void CanvasWidget::AddBusSelectorOutputPin(localroute::Id block_id,
     } else {
       vis->main_parameter += "," + trimmed.toStdString();
     }
-    cmd.old_block_visual = std::move(old_vis);
-    cmd.new_block_visual = *vis;
-    cmd.has_block_visual = true;
+    auto& bv_delta = cmd.block_visual_delta.Ensure();
+    bv_delta.before = std::move(old_vis);
+    bv_delta.after = *vis;
   }
 
   for (const auto& route : cmd.before_routes) {

@@ -53,15 +53,15 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       st.low_detail ? QColor(115, 134, 158, 140) : QColor(115, 134, 158), 1.2,
       st.low_detail ? Qt::SolidLine : Qt::DashLine);
   pending_pen.setCosmetic(true);
-  QPen display_pen =
-      highlight_fallback_ ? QPen(QColor(230, 126, 34), 1.5) : valid_pen;
+  QPen display_pen = scene_.visual.highlight_fallback
+                         ? QPen(QColor(230, 126, 34), 1.5)
+                         : valid_pen;
   display_pen.setCosmetic(true);
-  QPen faded_display_pen =
-      highlight_fallback_
-          ? QPen(canvas::render::ApplyBlockBorderZoomFade(QColor(230, 126, 34),
-                                                          zoom_),
-                 1.5)
-          : faded_valid_pen;
+  QPen faded_display_pen = scene_.visual.highlight_fallback
+                               ? QPen(canvas::render::ApplyBlockBorderZoomFade(
+                                          QColor(230, 126, 34), zoom_),
+                                      1.5)
+                               : faded_valid_pen;
   faded_display_pen.setCosmetic(true);
   QPen warn_pen(TokenColor(theme_config_.dangling_signal), 1.8, Qt::DashLine);
   warn_pen.setCapStyle(Qt::FlatCap);
@@ -84,11 +84,10 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   QPen hi_pending_pen(sel_color, static_cast<double>(hi_halo_w), Qt::DashLine,
                       Qt::FlatCap, Qt::RoundJoin);
   hi_pending_pen.setCosmetic(true);
-  QPen hi_display_pen =
-      highlight_fallback_
-          ? canvas::render::MakeSelectedWireHaloPen(QColor(230, 126, 34), zoom_,
-                                                    false)
-          : hi_valid_pen;
+  QPen hi_display_pen = scene_.visual.highlight_fallback
+                            ? canvas::render::MakeSelectedWireHaloPen(
+                                  QColor(230, 126, 34), zoom_, false)
+                            : hi_valid_pen;
   QPen hi_warn_pen(sel_color, static_cast<double>(hi_halo_w), Qt::DashLine,
                    Qt::FlatCap, Qt::RoundJoin);
   hi_warn_pen.setCosmetic(true);
@@ -98,11 +97,10 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   QPen ref_hi_pending_pen(sel_color, static_cast<double>(ref_hi_halo_w),
                           Qt::DashLine, Qt::FlatCap, Qt::RoundJoin);
   ref_hi_pending_pen.setCosmetic(true);
-  QPen ref_hi_display_pen =
-      highlight_fallback_
-          ? canvas::render::MakeSelectedWireHaloPen(QColor(230, 126, 34), zoom_,
-                                                    true)
-          : ref_hi_valid_pen;
+  QPen ref_hi_display_pen = scene_.visual.highlight_fallback
+                                ? canvas::render::MakeSelectedWireHaloPen(
+                                      QColor(230, 126, 34), zoom_, true)
+                                : ref_hi_valid_pen;
   QPen ref_hi_warn_pen(sel_color, static_cast<double>(ref_hi_halo_w),
                        Qt::DashLine, Qt::FlatCap, Qt::RoundJoin);
   ref_hi_warn_pen.setCosmetic(true);
@@ -321,7 +319,8 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
         case 1:
         case 3:
         case 7:
-          col = highlight_fallback_ ? QColor(230, 126, 34) : wire_base_color;
+          col = scene_.visual.highlight_fallback ? QColor(230, 126, 34)
+                                                 : wire_base_color;
           break;
         case 9:
           col = QColor(115, 134, 158);
@@ -401,7 +400,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     painter->drawLines(rs.pending_segs);
   }
   if (!rs.Lines(Bucket::kDisplay).isEmpty()) {
-    if (highlight_fallback_) {
+    if (scene_.visual.highlight_fallback) {
       painter->setPen(faded_display_pen);
       painter->drawLines(rs.Lines(Bucket::kDisplay));
     } else {
@@ -449,7 +448,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       case SignalType::kScalar:
         break;
       case SignalType::kWide:
-        width = wide_lines_preview_enabled_
+        width = scene_.visual.wide_lines_preview_enabled
                     ? std::clamp(theme_config_.wide_wire_world_px *
                                      std::sqrt(std::max(zoom_, 0.25)),
                                  theme_config_.wide_wire_floor_px, 5.0)
@@ -468,7 +467,8 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       case SignalType::kArrayBus:
         break;
       case SignalType::kPhysical:
-        color = DomainColor(state.domain, physical_domains_color_enabled_,
+        color = DomainColor(state.domain,
+                            scene_.visual.physical_domains_color_enabled,
                             theme_config_);
         width = canvas::render::ComputePhysicalWireScreenWidthPx(zoom_);
         break;
@@ -791,7 +791,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
               ? TokenColor(theme_config_.associated_element)
               : default_col;
       const CanvasSignalState state = ResolveRenderSignal(
-          canvas_model_, cid, compilation_visual_preview_enabled_);
+          canvas_model_, cid, scene_.visual.compilation_preview_enabled);
       deferred_selected_custom.push_back({trunk_pts, trunk_entry.is_ref_trunk,
                                           /*has_arrow=*/false, state,
                                           orig_col});
@@ -805,18 +805,19 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       const CanvasSignalState* raw_state = canvas_model_.FindSignal(cid);
       const QColor src_fg =
           SourceBlockFgColor(canvas_model_, all_conns, cid);
-      if (!raw_state && !compilation_visual_preview_enabled_ &&
+      if (!raw_state && !scene_.visual.compilation_preview_enabled &&
           !src_fg.isValid()) {
         continue;
       }
       const CanvasSignalState state = ResolveRenderSignal(
-          canvas_model_, cid, compilation_visual_preview_enabled_);
+          canvas_model_, cid, scene_.visual.compilation_preview_enabled);
 
       const bool selected =
-          !IsMarqueeBackdropPass() && highlighted_conns_.count(cid) != 0;
-      const bool custom_style = IsCompiledCustomWire(
-          canvas_model_, all_conns, cid,
-          compilation_visual_preview_enabled_);
+          !IsMarqueeBackdropPass() &&
+          interaction_.selection.highlighted_conns.count(cid) != 0;
+      const bool custom_style =
+          IsCompiledCustomWire(canvas_model_, all_conns, cid,
+                               scene_.visual.compilation_preview_enabled);
       const QColor default_col =
           src_fg.isValid() ? src_fg : TokenColor(theme_config_.block_border);
       const QColor orig_col =
@@ -860,7 +861,8 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       const localroute::Point mid = RoutePointAtFraction(points, state.label_t);
       painter->setRenderHint(QPainter::Antialiasing, true);
 
-      if (log_testpoint_overlay_enabled_ && (state.logged || state.test_point)) {
+      if (scene_.visual.log_testpoint_overlay_enabled &&
+          (state.logged || state.test_point)) {
         const QPointF sp_mid = WorldToScreen(QPointF(mid.x, mid.y));
         const double sz = 10.0;
         const QRectF badge_s(sp_mid.x() - sz * 0.5, sp_mid.y() - sz - 3.0, sz,
@@ -930,8 +932,9 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
                  .normalized()});
       }
 
-      if (compilation_visual_preview_enabled_ &&
-          sample_time_text_preview_enabled_ && !state.sample_time.empty()) {
+      if (scene_.visual.compilation_preview_enabled &&
+          scene_.visual.sample_time_text_preview_enabled &&
+          !state.sample_time.empty()) {
         const localroute::Point st_pt = RoutePointAtFraction(points, 0.72);
         const QPointF sp_st = WorldToScreen(QPointF(st_pt.x, st_pt.y));
         const double bw = 30.0;
@@ -1038,9 +1041,10 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     painter->setPen(hi_pending_pen);
     painter->drawLines(rs.hi_pending_segs);
   }
-  draw_round_halo_segs(rs.Lines(Bucket::kHiDisplay),
-                       highlight_fallback_ ? QColor(230, 126, 34) : sel_color,
-                       hi_halo_w, &rs.seg_flat_caps[3]);
+  draw_round_halo_segs(
+      rs.Lines(Bucket::kHiDisplay),
+      scene_.visual.highlight_fallback ? QColor(230, 126, 34) : sel_color,
+      hi_halo_w, &rs.seg_flat_caps[3]);
   if (!rs.Lines(Bucket::kHiWarn).isEmpty()) {
     painter->setPen(hi_warn_pen);
     painter->drawLines(rs.Lines(Bucket::kHiWarn));
@@ -1055,9 +1059,10 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     painter->setPen(ref_hi_pending_pen);
     painter->drawLines(rs.ref_hi_pending_segs);
   }
-  draw_round_halo_segs(rs.Lines(Bucket::kRefHiDisplay),
-                       highlight_fallback_ ? QColor(230, 126, 34) : sel_color,
-                       ref_hi_halo_w, &rs.seg_flat_caps[7]);
+  draw_round_halo_segs(
+      rs.Lines(Bucket::kRefHiDisplay),
+      scene_.visual.highlight_fallback ? QColor(230, 126, 34) : sel_color,
+      ref_hi_halo_w, &rs.seg_flat_caps[7]);
   if (!rs.Lines(Bucket::kRefHiWarn).isEmpty()) {
     painter->setPen(ref_hi_warn_pen);
     painter->drawLines(rs.Lines(Bucket::kRefHiWarn));
@@ -1103,9 +1108,10 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     painter->setPen(pending_pen);
     painter->drawLines(rs.hi_pending_segs);
   }
-  draw_crisp_ortho_segs(rs.Lines(Bucket::kHiDisplay),
-                        highlight_fallback_ ? QColor(230, 126, 34) : core_black,
-                        highlight_fallback_ ? 2 : 1, false);
+  draw_crisp_ortho_segs(
+      rs.Lines(Bucket::kHiDisplay),
+      scene_.visual.highlight_fallback ? QColor(230, 126, 34) : core_black,
+      scene_.visual.highlight_fallback ? 2 : 1, false);
   if (!rs.Lines(Bucket::kHiWarn).isEmpty()) {
     painter->setPen(warn_pen);
     painter->drawLines(rs.Lines(Bucket::kHiWarn));
@@ -1115,9 +1121,10 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     painter->setPen(pending_pen);
     painter->drawLines(rs.ref_hi_pending_segs);
   }
-  draw_crisp_ortho_segs(rs.Lines(Bucket::kRefHiDisplay),
-                        highlight_fallback_ ? QColor(230, 126, 34) : core_black,
-                        highlight_fallback_ ? 2 : 1, false);
+  draw_crisp_ortho_segs(
+      rs.Lines(Bucket::kRefHiDisplay),
+      scene_.visual.highlight_fallback ? QColor(230, 126, 34) : core_black,
+      scene_.visual.highlight_fallback ? 2 : 1, false);
   if (!rs.Lines(Bucket::kRefHiWarn).isEmpty()) {
     painter->setPen(warn_pen);
     painter->drawLines(rs.Lines(Bucket::kRefHiWarn));
@@ -1157,7 +1164,7 @@ void CanvasWidget::DrawDanglingSignals(QPainter* painter) {
   const auto& all_blocks = ActiveView().all_blocks();
   const double inv_zoom = 1.0 / std::max(zoom_, 0.05);
   // Unconnected / Dangling red dashed lines & output red hollow chevron '>'.
-  active_healing_id_ = 0;
+  interaction_.pointer.active_healing_id = 0;
   for (const CanvasDanglingSignal& dangling : canvas_model_.dangling_signals()) {
     if (dangling.points.size() < 2) continue;
     std::vector<localroute::Point> points = dangling.points;
@@ -1178,7 +1185,8 @@ void CanvasWidget::DrawDanglingSignals(QPainter* painter) {
         }
       }
     }
-    const bool selected = selected_dangling_ids_.count(dangling.id) != 0;
+    const bool selected =
+        interaction_.selection.dangling_ids.count(dangling.id) != 0;
     QPolygonF path;
     path.reserve(static_cast<int>(points.size()));
     for (const localroute::Point& pt : points) path << QPointF(pt.x, pt.y);
@@ -1235,6 +1243,7 @@ void CanvasWidget::DrawDanglingSignals(QPainter* painter) {
     }
   }
   if (!canvas_model_.healing_pairs().empty()) {
-    active_healing_id_ = canvas_model_.healing_pairs().front().id;
+    interaction_.pointer.active_healing_id =
+        canvas_model_.healing_pairs().front().id;
   }
 }

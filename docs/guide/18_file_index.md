@@ -1,11 +1,11 @@
-# 第 18 章：全仓 158 个源码文件完整索引
+# 第 18 章：全仓 160 个源码文件完整索引
 
 ## 使用指南
 
-本章收录了仓库中**全部 158 个 C/C++ 头文件与源文件**（涵盖 `include/`、`src/`、`modules/`、`apps/`、`tests/`），按架构层级与对应导读章节分组排列。
+本章收录了仓库中**全部 160 个 C/C++ 头文件与源文件**（涵盖 `include/`、`src/`、`modules/`、`apps/`、`tests/`），按架构层级与对应导读章节分组排列。
 
 - 当你在代码评审、Bug 定位或重构中遇到某个陌生文件时，直接按 `Ctrl+F` 搜索文件名，即可 3 秒看清它的**一句话职责**以及**应该翻开哪一章深入阅读**。
-- 本索引与仓库源码保持 100% 完整覆盖（158 / 158，零遗漏）。
+- 本索引与仓库源码保持 100% 完整覆盖（160 / 160，零遗漏）。
 
 ---
 
@@ -140,7 +140,7 @@
 
 ---
 
-## 四、L3/L4 Qt5 商业工作台与桌面入口（`modules/canvas_widgets/` & `apps/canvas_app/`，60 个文件，对应第 14 章）
+## 四、L3/L4 Qt5 商业工作台与桌面入口（`modules/canvas_widgets/` & `apps/canvas_app/`，62 个文件，对应第 14 章）
 
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
@@ -148,6 +148,8 @@
 | `modules/canvas_widgets/canvas_widget_types.h` | [第 14 章](14_canvas_widgets_and_app.md) | `CanvasWidget` 内部共享数据结构（`CanvasPageSnapshot`、`CachedRoute`、`NavHistoryEntry`、可见线段桶） |
 | `modules/canvas_widgets/canvas_render_helpers.h` | [第 14 章](14_canvas_widgets_and_app.md) | 渲染与路由配置轻量辅助（`BuildRouterConfig`、`BranchParentOverlayTrunk`、`Layer2RenderState`） |
 | `modules/canvas_widgets/canvas_render_state.h` | [第 14 章](14_canvas_widgets_and_app.md) | 渲染缓冲、缓存、相机动画与指标状态分组（`SignalScratchBuffers`、`MinimapCacheState`、`SceneBackdropCache`、`CameraAnimState`、`CanvasMetricsState`、`CanvasRenderState`） |
+| `modules/canvas_widgets/canvas_scene_state.h` | [第 14 章](14_canvas_widgets_and_app.md) | 场景会话、路由缓存与视觉开关分组（`PageSessionState`、`RouteCacheState`、`VisualOptionsState`、`CanvasSceneState`） |
+| `modules/canvas_widgets/canvas_interaction_state.h` | [第 14 章](14_canvas_widgets_and_app.md) | 选区、拖拽、连线与指针手势状态分组（`SelectionState`、`BlockDragState`、`WiringInteractionState`、`PointerGestureState`、`CanvasInteractionState`） |
 | `modules/canvas_widgets/canvas_widget.h` | [第 14 章](14_canvas_widgets_and_app.md) | 核心画布控件 `CanvasWidget` 类声明（含 `friend struct CanvasTestPeer;` 零测试钩子隔离） |
 | `modules/canvas_widgets/canvas_widget.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 画布构造、世界边界维护、安全异步轮询 `SafePollAsync()`、命令压栈与瞬态交互清理 |
 | `modules/canvas_widgets/canvas_commands.h` | [第 14 章](14_canvas_widgets_and_app.md) | `EditPayload`、`CanvasEditCommand` 及单条注释编辑、移动、连线的专用命令声明 |
@@ -243,7 +245,7 @@
 
 ## 自查核对
 
-- **覆盖统计**：L0（43）+ L1（18）+ L2 Render（12）+ L3/L4 Widgets & App（60）+ Tests（25）= **158 / 158 个文件**。
+- **覆盖统计**：L0（43）+ L1（18）+ L2 Render（12）+ L3/L4 Widgets & App（62）+ Tests（25）= **160 / 160 个文件**。
 - 新增源码文件时，请同步在对应架构章节与本章索引表中补充条目，保持导读与仓库 1:1 对齐。
 
 ### 配套工程工具（不计入 C/C++ 文件总数）

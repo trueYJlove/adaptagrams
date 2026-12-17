@@ -33,7 +33,7 @@ using namespace canvas_geometry;
 localroute::Id CanvasWidget::AddBlockFromTemplate(const BlockTemplate& tmpl,
                                                   QPointF world_center) {
   if (GuardCanvasLocked()) return 0;
-  if (!CheckIdCapacity(next_block_id_)) return 0;
+  if (!CheckIdCapacity(scene_.routing.next_block_id)) return 0;
   return AddPreparedBlock(tmpl, PrepareBlockPlacement(tmpl, world_center));
 }
 
@@ -86,7 +86,7 @@ CanvasWidget::BlockPlacement CanvasWidget::PrepareBlockPlacement(
 localroute::Id CanvasWidget::AddPreparedBlock(const BlockTemplate& tmpl,
                                               const BlockPlacement& placement) {
   const auto& [default_name_utf8, desc, eff_kind, rect] = placement;
-  const localroute::Id new_id = next_block_id_++;
+  const localroute::Id new_id = scene_.routing.next_block_id++;
   localroute::Block blk{new_id, rect,
                         BuildPinsForCounts(tmpl.left_pins, tmpl.right_pins,
                                            tmpl.top_pins, tmpl.bottom_pins)};
@@ -131,7 +131,7 @@ localroute::Id CanvasWidget::AddPreparedBlock(const BlockTemplate& tmpl,
   }
 
   ClearAllSelectionSets();
-  selected_blocks_.insert(new_id);
+  interaction_.selection.blocks.insert(new_id);
   SetReferenceBlock(new_id);
 
   QElapsedTimer timer;
@@ -159,10 +159,10 @@ void CanvasWidget::CopySelection() { CaptureSelection(/*cutting=*/false); }
 
 bool CanvasWidget::CaptureSelection(bool cutting) {
   const auto& view = ActiveView();
-  if (selected_blocks_.empty()) return false;
+  if (interaction_.selection.blocks.empty()) return false;
   EditPayload payload;
-  std::vector<localroute::Id> ids(selected_blocks_.begin(),
-                                  selected_blocks_.end());
+  std::vector<localroute::Id> ids(interaction_.selection.blocks.begin(),
+                                  interaction_.selection.blocks.end());
   std::sort(ids.begin(), ids.end());
   std::unordered_set<localroute::Id> selected(ids.begin(), ids.end());
   localroute::Rect bounds{std::numeric_limits<double>::max(),
@@ -233,22 +233,24 @@ bool CanvasWidget::CaptureSelection(bool cutting) {
 
 void CanvasWidget::CutSelection() {
   if (GuardCanvasLocked()) return;
-  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
+  if (interaction_.pointer.drag_kind != DragKind::kNone) CommitActiveDrag();
   if (!CaptureSelection(/*cutting=*/true)) return;
   // Only selected blocks, their stubs, and wires with both endpoints in
   // the selection travel together. Leave other selected items in place.
-  selected_annotations_.clear();
-  selected_area_ids_.clear();
-  selected_area_id_ = 0;
-  selected_dangling_ids_.clear();
+  interaction_.selection.annotations.clear();
+  interaction_.selection.area_ids.clear();
+  interaction_.selection.selected_area_id = 0;
+  interaction_.selection.dangling_ids.clear();
   const auto& all_conns = ActiveView().all_conns();
-  for (auto it = highlighted_conns_.begin(); it != highlighted_conns_.end();) {
+  for (auto it = interaction_.selection.highlighted_conns.begin();
+       it != interaction_.selection.highlighted_conns.end();) {
     const auto cit = all_conns.find(*it);
     const bool is_copied_internal =
-        (cit != all_conns.end() && selected_blocks_.count(cit->second.src) &&
-         selected_blocks_.count(cit->second.dst));
+        (cit != all_conns.end() &&
+         interaction_.selection.blocks.count(cit->second.src) &&
+         interaction_.selection.blocks.count(cit->second.dst));
     if (!is_copied_internal) {
-      it = highlighted_conns_.erase(it);
+      it = interaction_.selection.highlighted_conns.erase(it);
     } else {
       ++it;
     }
@@ -258,8 +260,9 @@ void CanvasWidget::CutSelection() {
 
 QPointF CanvasWidget::InsertionAnchor() const {
   // Use canvas events, not the system cursor (unavailable on some desktops).
-  if (pointer_in_canvas_ && rect().contains(last_mouse_pos_.toPoint())) {
-    return last_mouse_pos_;
+  if (interaction_.pointer.pointer_in_canvas &&
+      rect().contains(interaction_.pointer.last_mouse_pos.toPoint())) {
+    return interaction_.pointer.last_mouse_pos;
   }
   return QPointF(width() * 0.5, height() * 0.5);
 }
@@ -322,7 +325,7 @@ void CanvasWidget::PasteSelection() {
     command.blocks.push_back(copy);
     command.block_visuals.emplace_back(copy.id, visual);
     AddBlockIncremental(copy);
-    selected_blocks_.insert(copy.id);
+    interaction_.selection.blocks.insert(copy.id);
   }
 
   std::unordered_map<localroute::Id, CanvasSignalState> signal_by_id;
@@ -338,7 +341,7 @@ void CanvasWidget::PasteSelection() {
     const auto dst = block_ids.find(source.dst);
     if (src == block_ids.end() || dst == block_ids.end()) continue;
     localroute::Conn copy = source;
-    copy.id = next_conn_id_++;
+    copy.id = scene_.routing.next_conn_id++;
     copy.src = src->second;
     copy.dst = dst->second;
     CanvasSignalState signal;
@@ -368,7 +371,7 @@ void CanvasWidget::PasteSelection() {
     }
   }
   for (auto stub : clipboard_.command.dangling_signals) {
-    stub.id = next_conn_id_++;
+    stub.id = scene_.routing.next_conn_id++;
     stub.attached_block_id = block_ids.at(stub.attached_block_id);
     stub.z_order = canvas_model_.NextZOrder();
     stub.healing_prompt = false;
@@ -380,11 +383,11 @@ void CanvasWidget::PasteSelection() {
     canvas_model_.AddDanglingSignal(std::move(stub));
   }
   InstallCopiedPages(&copies);
-  if (selected_blocks_.empty()) {
+  if (interaction_.selection.blocks.empty()) {
     ClearReferenceSelection();
   } else {
-    SetReferenceBlock(
-        *std::max_element(selected_blocks_.begin(), selected_blocks_.end()));
+    SetReferenceBlock(*std::max_element(interaction_.selection.blocks.begin(),
+                                        interaction_.selection.blocks.end()));
   }
   PushEditPayload(std::move(command), QStringLiteral("Paste"));
   RefreshAfterIncrementalEdit();
@@ -392,35 +395,36 @@ void CanvasWidget::PasteSelection() {
 }
 
 void CanvasWidget::SelectAll() {
-  selected_blocks_.clear();
-  highlighted_conns_.clear();
-  selected_dangling_ids_.clear();
-  selected_area_ids_.clear();
-  selected_area_id_ = 0;
-  selected_annotations_.clear();
-  has_last_signal_click_ = false;
-  last_signal_click_conn_id_ = 0;
+  interaction_.selection.blocks.clear();
+  interaction_.selection.highlighted_conns.clear();
+  interaction_.selection.dangling_ids.clear();
+  interaction_.selection.area_ids.clear();
+  interaction_.selection.selected_area_id = 0;
+  interaction_.selection.annotations.clear();
+  interaction_.selection.has_last_signal_click = false;
+  interaction_.selection.last_signal_click_conn_id = 0;
   for (const auto& kv : ActiveView().all_blocks()) {
-    selected_blocks_.insert(kv.first);
+    interaction_.selection.blocks.insert(kv.first);
   }
   for (const auto& kv : ActiveView().all_conns()) {
-    highlighted_conns_.insert(kv.first);
+    interaction_.selection.highlighted_conns.insert(kv.first);
   }
   for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
-    selected_dangling_ids_.insert(d.id);
+    interaction_.selection.dangling_ids.insert(d.id);
   }
   for (const CanvasAnnotation& a : canvas_model_.annotations()) {
     if (a.kind == CanvasAnnotationKind::kArea) {
-      selected_area_ids_.insert(a.id);
-      if (selected_area_id_ == 0) selected_area_id_ = a.id;
+      interaction_.selection.area_ids.insert(a.id);
+      if (interaction_.selection.selected_area_id == 0)
+        interaction_.selection.selected_area_id = a.id;
     } else {
-      selected_annotations_.insert(a.id);
+      interaction_.selection.annotations.insert(a.id);
     }
   }
-  if (!selected_blocks_.empty()) {
-    SetReferenceBlock(*selected_blocks_.begin());
-  } else if (!highlighted_conns_.empty()) {
-    SetReferenceConn(*highlighted_conns_.begin());
+  if (!interaction_.selection.blocks.empty()) {
+    SetReferenceBlock(*interaction_.selection.blocks.begin());
+  } else if (!interaction_.selection.highlighted_conns.empty()) {
+    SetReferenceConn(*interaction_.selection.highlighted_conns.begin());
   } else {
     ClearReferenceSelection();
   }
@@ -438,19 +442,21 @@ void CanvasWidget::ClearSelection() {
 
 void CanvasWidget::AlignSelection(int alignment) {
   if (GuardCanvasLocked()) return;
-  if (selected_blocks_.size() < 2) return;
+  if (interaction_.selection.blocks.size() < 2) return;
   const auto& blocks = ActiveView().all_blocks();
   localroute::Id reference =
-      selected_blocks_.count(reference_block_id_)
-          ? reference_block_id_
-          : *std::min_element(selected_blocks_.begin(), selected_blocks_.end());
+      interaction_.selection.blocks.count(
+          interaction_.selection.reference_block_id)
+          ? interaction_.selection.reference_block_id
+          : *std::min_element(interaction_.selection.blocks.begin(),
+                              interaction_.selection.blocks.end());
   const auto ref = blocks.find(reference);
   if (ref == blocks.end()) return;
   const localroute::Rect target = ref->second.rect;
   EditPayload command;
   command.kind = EditPayload::Kind::kMoveBlocks;
   std::vector<std::pair<localroute::Id, localroute::Rect>> moves;
-  for (localroute::Id id : selected_blocks_) {
+  for (localroute::Id id : interaction_.selection.blocks) {
     const auto it = blocks.find(id);
     if (it == blocks.end()) continue;
     const localroute::Rect before = it->second.rect;
@@ -485,7 +491,8 @@ void CanvasWidget::AlignSelection(int alignment) {
     moves.emplace_back(id, after);
   }
   if (moves.empty()) return;
-  for (const auto& mv : moves) content_preview_cache_.erase(mv.first);
+  for (const auto& mv : moves)
+    scene_.pages.content_preview_cache.erase(mv.first);
   ApplyBlockMovesDelta(moves);
   PushEditPayload(std::move(command), QStringLiteral("Align Blocks"));
   RefreshWorldBounds();
@@ -494,12 +501,16 @@ void CanvasWidget::AlignSelection(int alignment) {
 
 void CanvasWidget::MatchSizeSelection(bool match_width, bool match_height) {
   if (GuardCanvasLocked()) return;
-  if (selected_blocks_.size() < 2 || (!match_width && !match_height)) return;
+  if (interaction_.selection.blocks.size() < 2 ||
+      (!match_width && !match_height))
+    return;
   const auto& blocks = ActiveView().all_blocks();
   const localroute::Id reference =
-      selected_blocks_.count(reference_block_id_)
-          ? reference_block_id_
-          : *std::min_element(selected_blocks_.begin(), selected_blocks_.end());
+      interaction_.selection.blocks.count(
+          interaction_.selection.reference_block_id)
+          ? interaction_.selection.reference_block_id
+          : *std::min_element(interaction_.selection.blocks.begin(),
+                              interaction_.selection.blocks.end());
   const auto ref = blocks.find(reference);
   if (ref == blocks.end()) return;
   const localroute::Rect ref_rect = ref->second.rect;
@@ -508,7 +519,7 @@ void CanvasWidget::MatchSizeSelection(bool match_width, bool match_height) {
   EditPayload command;
   command.kind = EditPayload::Kind::kMoveBlocks;
   std::vector<std::pair<localroute::Id, localroute::Rect>> moves;
-  for (localroute::Id id : selected_blocks_) {
+  for (localroute::Id id : interaction_.selection.blocks) {
     if (id == reference) continue;
     const auto it = blocks.find(id);
     if (it == blocks.end()) continue;
@@ -532,7 +543,8 @@ void CanvasWidget::MatchSizeSelection(bool match_width, bool match_height) {
     moves.emplace_back(id, after);
   }
   if (moves.empty()) return;
-  for (const auto& mv : moves) content_preview_cache_.erase(mv.first);
+  for (const auto& mv : moves)
+    scene_.pages.content_preview_cache.erase(mv.first);
   ApplyBlockMovesDelta(moves);
   PushEditPayload(std::move(command), QStringLiteral("Match Size"));
   RefreshWorldBounds();
@@ -541,10 +553,10 @@ void CanvasWidget::MatchSizeSelection(bool match_width, bool match_height) {
 
 void CanvasWidget::DistributeSelection(bool horizontal) {
   if (GuardCanvasLocked()) return;
-  if (selected_blocks_.size() < 3) return;
+  if (interaction_.selection.blocks.size() < 3) return;
   const auto& blocks = ActiveView().all_blocks();
   std::vector<localroute::Id> ids;
-  for (localroute::Id id : selected_blocks_) {
+  for (localroute::Id id : interaction_.selection.blocks) {
     if (blocks.count(id)) ids.push_back(id);
   }
   std::sort(ids.begin(), ids.end(), [&](localroute::Id a, localroute::Id b) {
@@ -588,7 +600,8 @@ void CanvasWidget::DistributeSelection(bool horizontal) {
     cursor += size + gap;
   }
   if (moves.empty()) return;
-  for (const auto& mv : moves) content_preview_cache_.erase(mv.first);
+  for (const auto& mv : moves)
+    scene_.pages.content_preview_cache.erase(mv.first);
   ApplyBlockMovesDelta(moves);
   PushEditPayload(std::move(command), QStringLiteral("Distribute"));
   RefreshWorldBounds();
@@ -597,10 +610,10 @@ void CanvasWidget::DistributeSelection(bool horizontal) {
 
 void CanvasWidget::ToggleCommentOutSelection() {
   if (GuardCanvasLocked()) return;
-  if (selected_blocks_.empty()) return;
+  if (interaction_.selection.blocks.empty()) return;
   EditPayload cmd;
   cmd.kind = EditPayload::Kind::kFormatBlocks;
-  for (localroute::Id id : selected_blocks_) {
+  for (localroute::Id id : interaction_.selection.blocks) {
     CanvasBlockState* b = canvas_model_.FindBlock(id);
     if (!b) continue;
     cmd.block_visuals.emplace_back(id, *b);
@@ -616,11 +629,11 @@ void CanvasWidget::ToggleCommentOutSelection() {
 
 void CanvasWidget::ToggleCommentThroughSelection() {
   if (GuardCanvasLocked()) return;
-  if (selected_blocks_.empty()) return;
+  if (interaction_.selection.blocks.empty()) return;
   const auto& blocks = ActiveView().all_blocks();
   EditPayload cmd;
   cmd.kind = EditPayload::Kind::kFormatBlocks;
-  for (localroute::Id id : selected_blocks_) {
+  for (localroute::Id id : interaction_.selection.blocks) {
     const auto bit = blocks.find(id);
     CanvasBlockState* b = canvas_model_.FindBlock(id);
     if (bit == blocks.end() || !b) continue;
@@ -648,14 +661,14 @@ void CanvasWidget::ToggleCommentThroughSelection() {
 
 void CanvasWidget::CreateAreaFromSelection() {
   if (GuardCanvasLocked()) return;
-  if (selected_blocks_.empty()) return;
+  if (interaction_.selection.blocks.empty()) return;
   const auto& blocks = ActiveView().all_blocks();
   localroute::Rect bounds{std::numeric_limits<double>::max(),
                           std::numeric_limits<double>::max(),
                           std::numeric_limits<double>::lowest(),
                           std::numeric_limits<double>::lowest()};
   bool found = false;
-  for (localroute::Id id : selected_blocks_) {
+  for (localroute::Id id : interaction_.selection.blocks) {
     const auto it = blocks.find(id);
     if (it == blocks.end()) continue;
     found = true;
@@ -665,9 +678,9 @@ void CanvasWidget::CreateAreaFromSelection() {
     bounds.b = std::max(bounds.b, it->second.rect.b);
   }
   if (!found) return;
-  if (!CheckIdCapacity(next_annotation_id_)) return;
+  if (!CheckIdCapacity(scene_.routing.next_annotation_id)) return;
   CanvasAnnotation area;
-  area.id = next_annotation_id_++;
+  area.id = scene_.routing.next_annotation_id++;
   area.kind = CanvasAnnotationKind::kArea;
   area.rect = {bounds.l - 22.0, bounds.t - 32.0, bounds.r + 22.0,
                bounds.b + 20.0};
@@ -684,7 +697,7 @@ void CanvasWidget::CreateAreaFromSelection() {
 
 void CanvasWidget::CreateSubsystemFromSelection() {
   if (GuardCanvasLocked()) return;
-  if (selected_blocks_.empty()) return;
+  if (interaction_.selection.blocks.empty()) return;
   const auto& view = ActiveView();
   const auto& blocks = view.all_blocks();
   localroute::Rect bounds{std::numeric_limits<double>::max(),
@@ -693,7 +706,7 @@ void CanvasWidget::CreateSubsystemFromSelection() {
                           std::numeric_limits<double>::lowest()};
   std::vector<localroute::Block> inner_blocks;
   std::vector<std::pair<localroute::Id, CanvasBlockState>> inner_visuals;
-  for (localroute::Id id : selected_blocks_) {
+  for (localroute::Id id : interaction_.selection.blocks) {
     const auto bit = blocks.find(id);
     if (bit == blocks.end()) continue;
     inner_blocks.push_back(bit->second);
@@ -720,8 +733,8 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   const auto& all_routes = view.all_routes();
   for (const auto& kv : view.all_conns()) {
     const localroute::Conn& c = kv.second;
-    const bool s_in = selected_blocks_.count(c.src) != 0;
-    const bool d_in = selected_blocks_.count(c.dst) != 0;
+    const bool s_in = interaction_.selection.blocks.count(c.src) != 0;
+    const bool d_in = interaction_.selection.blocks.count(c.dst) != 0;
     if (s_in && d_in) {
       internal_conns.push_back(c);
       if (const CanvasSignalState* sv = canvas_model_.FindSignal(c.id)) {
@@ -776,7 +789,7 @@ void CanvasWidget::CreateSubsystemFromSelection() {
         if (cx >= ann.rect.l && cx <= ann.rect.r && cy >= ann.rect.t &&
             cy <= ann.rect.b) {
           any_block_inside = true;
-          if (selected_blocks_.count(bkv.first) == 0) {
+          if (interaction_.selection.blocks.count(bkv.first) == 0) {
             any_unselected_inside = true;
             break;
           }
@@ -787,7 +800,7 @@ void CanvasWidget::CreateSubsystemFromSelection() {
       bool all_connectors_internal = !ann.connectors.empty();
       for (const auto& ac : ann.connectors) {
         if (ac.target_block_id == 0 ||
-            selected_blocks_.count(ac.target_block_id) == 0) {
+            interaction_.selection.blocks.count(ac.target_block_id) == 0) {
           all_connectors_internal = false;
           break;
         }
@@ -805,7 +818,8 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   // those anchored to grouped blocks into the child at the same coordinates.
   std::vector<CanvasDanglingSignal> inner_dangling;
   for (const auto& stub : canvas_model_.dangling_signals()) {
-    if (selected_blocks_.count(stub.attached_block_id) == 0) continue;
+    if (interaction_.selection.blocks.count(stub.attached_block_id) == 0)
+      continue;
     inner_dangling.push_back(stub);
     // The transient healing pair belongs to the original page, not the stub.
     inner_dangling.back().healing_prompt = false;
@@ -815,9 +829,9 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   // block/wire per crossing. Keep both high sentinels free for recovery.
   const std::uint64_t crossings = ext_in.size() + ext_out.size();
   if (crossings > std::numeric_limits<int>::max() / 2 ||
-      !canvas::core::PageIdCounters::CanAllocate(next_block_id_,
+      !canvas::core::PageIdCounters::CanAllocate(scene_.routing.next_block_id,
                                                  crossings + 1) ||
-      !canvas::core::PageIdCounters::CanAllocate(next_conn_id_,
+      !canvas::core::PageIdCounters::CanAllocate(scene_.routing.next_conn_id,
                                                  2 * crossings)) {
     emit StatusMessageRequested(tr("Not enough project IDs for a subsystem."));
     return;
@@ -854,11 +868,11 @@ void CanvasWidget::CreateSubsystemFromSelection() {
         center.x() - sub.width * 0.5, center.y() - sub.height * 0.5,
         center.x() + sub.width * 0.5, center.y() + sub.height * 0.5};
     if (!stage_block(
-            check, {next_block_id_, rect,
+            check, {scene_.routing.next_block_id, rect,
                     BuildPinsForCounts(sub.left_pins, sub.right_pins, 0, 0)})) {
       return;
     }
-    for (const auto& pin : check.block(next_block_id_).pins) {
+    for (const auto& pin : check.block(scene_.routing.next_block_id).pins) {
       const auto side = ClassifyPinSide(pin);
       if (side == PinSide::kLeft) inputs.push_back(pin.id);
       if (side == PinSide::kRight) outputs.push_back(pin.id);
@@ -880,10 +894,10 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   snap->pan_offset =
       QPointF(width() * 0.5 - center.x(), height() * 0.5 - center.y());
   snap->name = "Subsystem";
-  snap->parent_subsystem_id = current_page_id_;
-  localroute::Id snap_next_block_id = next_block_id_ + 1;
+  snap->parent_subsystem_id = scene_.pages.current_page_id;
+  localroute::Id snap_next_block_id = scene_.routing.next_block_id + 1;
   localroute::Id snap_next_conn_id =
-      next_conn_id_ + static_cast<localroute::Id>(crossings);
+      scene_.routing.next_conn_id + static_cast<localroute::Id>(crossings);
   for (const auto& b : inner_blocks) {
     snap->router->AddBlock(b);
     snap_next_block_id = std::max(snap_next_block_id, b.id + 1);
@@ -1033,16 +1047,16 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   }
   snap->next_block_id = snap_next_block_id;
   snap->next_conn_id = snap_next_conn_id;
-  snap->next_annotation_id = next_annotation_id_;
+  snap->next_annotation_id = scene_.routing.next_annotation_id;
 
   // Group into a Subsystem block + saved child page inside undo macro.
-  highlighted_conns_.clear();
-  selected_dangling_ids_.clear();
-  selected_area_id_ = 0;
-  selected_area_ids_.clear();
-  selected_annotations_.clear();
+  interaction_.selection.highlighted_conns.clear();
+  interaction_.selection.dangling_ids.clear();
+  interaction_.selection.selected_area_id = 0;
+  interaction_.selection.area_ids.clear();
+  interaction_.selection.annotations.clear();
 
-  undo_stack_->beginMacro(QStringLiteral("Create Subsystem"));
+  scene_.pages.undo_stack->beginMacro(QStringLiteral("Create Subsystem"));
   DeleteSelectionInternal(/*generate_dangling_and_healing=*/false,
                           /*prune_busbar_pins=*/false);
   if (!inner_annotation_ids.empty()) {
@@ -1081,9 +1095,9 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   SyncRouterEquipotentialNets();
   PruneOrphanBusbarPins(unselected_busbar_pins, /*push_undo_cmds=*/true);
 
-  next_block_id_ = snap_next_block_id;
-  next_conn_id_ = snap_next_conn_id;
-  saved_pages_[sub_id] = std::move(snap);
+  scene_.routing.next_block_id = snap_next_block_id;
+  scene_.routing.next_conn_id = snap_next_conn_id;
+  scene_.pages.saved_pages[sub_id] = std::move(snap);
 
   EditPayload sub_cmd;
   sub_cmd.kind = EditPayload::Kind::kCreateSubsystem;
@@ -1099,9 +1113,9 @@ void CanvasWidget::CreateSubsystemFromSelection() {
   PushEditPayload(std::move(sub_cmd), QStringLiteral("Save Subsystem Page"));
 
   ClearAllSelectionSets();
-  selected_blocks_.insert(sub_id);
+  interaction_.selection.blocks.insert(sub_id);
   SetReferenceBlock(sub_id);
-  undo_stack_->endMacro();
+  scene_.pages.undo_stack->endMacro();
   RefreshAfterIncrementalEdit();
   emit HierarchyChanged();
 }
@@ -1109,8 +1123,8 @@ void CanvasWidget::CreateSubsystemFromSelection() {
 bool CanvasWidget::GetSelectedBlockPorts(localroute::Id* block_id, int* left,
                                          int* right, int* top,
                                          int* bottom) const {
-  if (selected_blocks_.size() != 1) return false;
-  const localroute::Id id = *selected_blocks_.begin();
+  if (interaction_.selection.blocks.size() != 1) return false;
+  const localroute::Id id = *interaction_.selection.blocks.begin();
   const auto& blocks = ActiveView().all_blocks();
   const auto it = blocks.find(id);
   if (it == blocks.end()) return false;
@@ -1142,7 +1156,7 @@ bool CanvasWidget::GetSelectedBlockPorts(localroute::Id* block_id, int* left,
 void CanvasWidget::AddAnnotationConnector(localroute::Id ann_id,
                                           localroute::Id target_block_id,
                                           localroute::Id target_area_id) {
-  if (GuardCanvasLocked() || !undo_stack_ || ann_id == 0 ||
+  if (GuardCanvasLocked() || !scene_.pages.undo_stack || ann_id == 0 ||
       (target_block_id == 0) == (target_area_id == 0) ||
       target_area_id == ann_id)
     return;
@@ -1167,14 +1181,14 @@ void CanvasWidget::AddAnnotationConnector(localroute::Id ann_id,
     if (it == notes.end()) return;
     destination = it->rect;
   }
-  if (!CheckIdCapacity(next_annotation_id_)) return;
+  if (!CheckIdCapacity(scene_.routing.next_annotation_id)) return;
   canvas::core::AnnotationConnector link;
-  link.id = next_annotation_id_++;
+  link.id = scene_.routing.next_annotation_id++;
   link.target_block_id = target_block_id;
   link.target_area_id = target_area_id;
   link.fallback_point = {(destination.l + destination.r) * 0.5,
                          (destination.t + destination.b) * 0.5};
-  undo_stack_->push(
+  scene_.pages.undo_stack->push(
       new CanvasEditCommand(this,
                             EditPayload::MakeAnnotationDelta(
                                 EditPayload::AnnotationLinkDelta{ann_id, link}),
@@ -1190,20 +1204,26 @@ void CanvasWidget::DeleteSelection() {
 void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
                                            bool prune_busbar_pins) {
   if (GuardCanvasLocked()) return;
-  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
-  if (selected_blocks_.empty() && highlighted_conns_.empty() &&
-      selected_dangling_ids_.empty() && selected_area_id_ == 0 &&
-      selected_area_ids_.empty() && selected_annotations_.empty()) {
+  if (interaction_.pointer.drag_kind != DragKind::kNone) CommitActiveDrag();
+  if (interaction_.selection.blocks.empty() &&
+      interaction_.selection.highlighted_conns.empty() &&
+      interaction_.selection.dangling_ids.empty() &&
+      interaction_.selection.selected_area_id == 0 &&
+      interaction_.selection.area_ids.empty() &&
+      interaction_.selection.annotations.empty()) {
     return;
   }
-  std::unordered_set<localroute::Id> anns_to_delete = selected_area_ids_;
-  if (selected_area_id_ != 0) anns_to_delete.insert(selected_area_id_);
-  for (localroute::Id aid : selected_annotations_) {
+  std::unordered_set<localroute::Id> anns_to_delete =
+      interaction_.selection.area_ids;
+  if (interaction_.selection.selected_area_id != 0)
+    anns_to_delete.insert(interaction_.selection.selected_area_id);
+  for (localroute::Id aid : interaction_.selection.annotations) {
     anns_to_delete.insert(aid);
   }
 
-  if (!anns_to_delete.empty() && selected_blocks_.empty() &&
-      highlighted_conns_.empty() && selected_dangling_ids_.empty()) {
+  if (!anns_to_delete.empty() && interaction_.selection.blocks.empty() &&
+      interaction_.selection.highlighted_conns.empty() &&
+      interaction_.selection.dangling_ids.empty()) {
     EditPayload cmd;
     cmd.kind = EditPayload::Kind::kModifyAnnotations;
     cmd.before_annotations = canvas_model_.annotations();
@@ -1213,9 +1233,9 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
                                 return anns_to_delete.count(a.id) != 0;
                               }),
                anns.end());
-    selected_area_id_ = 0;
-    selected_area_ids_.clear();
-    selected_annotations_.clear();
+    interaction_.selection.selected_area_id = 0;
+    interaction_.selection.area_ids.clear();
+    interaction_.selection.annotations.clear();
     cmd.after_annotations = anns;
     PushEditPayload(std::move(cmd), QStringLiteral("Delete Annotation"));
     SyncActionBarOverlay();
@@ -1225,10 +1245,12 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
   }
 
   const auto& view = ActiveView();
-  const std::vector<localroute::Id> to_del_blocks(selected_blocks_.begin(),
-                                                  selected_blocks_.end());
-  const std::vector<localroute::Id> to_del_conns(highlighted_conns_.begin(),
-                                                 highlighted_conns_.end());
+  const std::vector<localroute::Id> to_del_blocks(
+      interaction_.selection.blocks.begin(),
+      interaction_.selection.blocks.end());
+  const std::vector<localroute::Id> to_del_conns(
+      interaction_.selection.highlighted_conns.begin(),
+      interaction_.selection.highlighted_conns.end());
   EditPayload cmd;
   cmd.kind = EditPayload::Kind::kDeleteItems;
   std::unordered_set<localroute::Id> seen_conns;
@@ -1263,10 +1285,10 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
            !explicitly_deleted_conns.count(c.id);
   };
   if (generate_dangling_and_healing &&
-      !canvas::core::PageIdCounters::CanAllocate(next_conn_id_,
+      !canvas::core::PageIdCounters::CanAllocate(scene_.routing.next_conn_id,
                                                  cmd.conns.size()) &&
       !CheckIdCapacity(
-          next_conn_id_,
+          scene_.routing.next_conn_id,
           std::count_if(cmd.conns.begin(), cmd.conns.end(), needs_stub)))
     return;
   canvas_model_.ClearHealingPrompts();
@@ -1286,7 +1308,7 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
 
   std::vector<localroute::Id> removed_dangling_ids;
   for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
-    if (selected_dangling_ids_.count(d.id) ||
+    if (interaction_.selection.dangling_ids.count(d.id) ||
         deleted_blocks.count(d.attached_block_id)) {
       cmd.removed_dangling_signals.push_back(d);
       removed_dangling_ids.push_back(d.id);
@@ -1295,29 +1317,33 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
   for (localroute::Id did : removed_dangling_ids) {
     canvas_model_.RemoveDanglingSignal(did);
   }
-  selected_blocks_.clear();
-  highlighted_conns_.clear();
-  selected_dangling_ids_.clear();
-  has_last_signal_click_ = false;
-  last_signal_click_conn_id_ = 0;
+  interaction_.selection.blocks.clear();
+  interaction_.selection.highlighted_conns.clear();
+  interaction_.selection.dangling_ids.clear();
+  interaction_.selection.has_last_signal_click = false;
+  interaction_.selection.last_signal_click_conn_id = 0;
 
   ReconcileReferenceSelection();
-  if (deleted_blocks.count(focused_block_id_)) focused_block_id_ = 0;
-  if (deleted_blocks.count(hover_block_id_)) hover_block_id_ = 0;
-  if (hover_pin_.valid && deleted_blocks.count(hover_pin_.block_id)) {
-    hover_pin_ = PinHit{};
+  if (deleted_blocks.count(interaction_.pointer.focused_block_id))
+    interaction_.pointer.focused_block_id = 0;
+  if (deleted_blocks.count(interaction_.selection.hover_block_id))
+    interaction_.selection.hover_block_id = 0;
+  if (interaction_.wiring.hover_pin.valid &&
+      deleted_blocks.count(interaction_.wiring.hover_pin.block_id)) {
+    interaction_.wiring.hover_pin = PinHit{};
   }
-  if (click_connect_active_ &&
-      (deleted_blocks.count(click_connect_src_.block_id) ||
-       (click_connect_dangling_id_ != 0 &&
+  if (interaction_.wiring.click_connect_active &&
+      (deleted_blocks.count(interaction_.wiring.click_connect_src.block_id) ||
+       (interaction_.wiring.click_connect_dangling_id != 0 &&
         std::find(removed_dangling_ids.begin(), removed_dangling_ids.end(),
-                  click_connect_dangling_id_) != removed_dangling_ids.end()))) {
+                  interaction_.wiring.click_connect_dangling_id) !=
+            removed_dangling_ids.end()))) {
     CancelPortClickConnect();
   }
   if (seen_conns.count(bp_highlight_conn_id_)) {
     bp_highlight_conn_id_ = 0;
   }
-  active_healing_id_ = 0;
+  interaction_.pointer.active_healing_id = 0;
   if (trace_state_.active) {
     bool trace_affected = seen_conns.count(trace_state_.anchor_conn) != 0;
     if (!trace_affected) {
@@ -1390,9 +1416,9 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
                                 return anns_to_delete.count(a.id) != 0;
                               }),
                anns.end());
-    selected_area_id_ = 0;
-    selected_area_ids_.clear();
-    selected_annotations_.clear();
+    interaction_.selection.selected_area_id = 0;
+    interaction_.selection.area_ids.clear();
+    interaction_.selection.annotations.clear();
     cmd.after_annotations = anns;
   }
   RefreshViewmarksValidity();
@@ -1406,10 +1432,10 @@ void CanvasWidget::DeleteSelectionInternal(bool generate_dangling_and_healing,
                                   !cmd.before_annotations.empty();
   if (has_delete_payload) {
     if (prune_busbar_pins && !busbar_pin_candidates.empty()) {
-      undo_stack_->beginMacro(QStringLiteral("Delete Selection"));
+      scene_.pages.undo_stack->beginMacro(QStringLiteral("Delete Selection"));
       PushEditPayload(std::move(cmd), QStringLiteral("Delete Selection"));
       PruneOrphanBusbarPins(busbar_pin_candidates, true);
-      undo_stack_->endMacro();
+      scene_.pages.undo_stack->endMacro();
     } else {
       PushEditPayload(std::move(cmd), QStringLiteral("Delete Selection"));
     }
@@ -1446,7 +1472,8 @@ void CanvasWidget::ClearBlockWires(localroute::Id block_id) {
       }
     }
   }
-  for (localroute::Id cid : conns) highlighted_conns_.erase(cid);
+  for (localroute::Id cid : conns)
+    interaction_.selection.highlighted_conns.erase(cid);
   QElapsedTimer timer;
   timer.start();
   for (localroute::Id cid : conns) RemoveConnectorIncremental(cid);
@@ -1454,10 +1481,10 @@ void CanvasWidget::ClearBlockWires(localroute::Id block_id) {
       static_cast<double>(timer.nsecsElapsed()) / 1e6;
   RecordRouteSample(render_state_.metrics.route_time_ms);
   if (!busbar_pin_candidates.empty()) {
-    undo_stack_->beginMacro(QStringLiteral("Clear Block Wires"));
+    scene_.pages.undo_stack->beginMacro(QStringLiteral("Clear Block Wires"));
     PushEditPayload(std::move(cmd), QStringLiteral("Clear Block Wires"));
     PruneOrphanBusbarPins(busbar_pin_candidates, true);
-    undo_stack_->endMacro();
+    scene_.pages.undo_stack->endMacro();
   } else {
     PushEditPayload(std::move(cmd), QStringLiteral("Clear Block Wires"));
   }

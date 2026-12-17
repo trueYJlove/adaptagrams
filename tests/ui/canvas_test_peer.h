@@ -23,11 +23,13 @@ struct CanvasTestPeer {
     win->act_sim_->trigger();
   }
   static bool OnlyRootRemains(const CanvasWidget& w) {
-    if (w.saved_pages_.size() != 1 || !w.saved_pages_.count(0) ||
-        w.page_undo_stacks_.size() != 1 || !w.page_undo_stacks_.count(0)) {
+    if (w.scene_.pages.saved_pages.size() != 1 ||
+        !w.scene_.pages.saved_pages.count(0) ||
+        w.scene_.pages.page_undo_stacks.size() != 1 ||
+        !w.scene_.pages.page_undo_stacks.count(0)) {
       return false;
     }
-    for (const auto& entry : w.nav_history_) {
+    for (const auto& entry : w.scene_.pages.nav_history) {
       if (entry.page_id || !entry.stack.empty()) return false;
     }
     return true;
@@ -57,7 +59,7 @@ struct CanvasTestPeer {
     return w->ComputeSelectionWorldBounds(out_bounds, multi, multi);
   }
   static localroute::Rect StepSmokeWorldBounds(const CanvasWidget* w) {
-    return w->world_bounds_;
+    return w->scene_.routing.world_bounds;
   }
   static std::size_t StepSmokeDanglingCount(const CanvasWidget* w) {
     return w->canvas_model_.dangling_signals().size();
@@ -141,8 +143,8 @@ struct CanvasTestPeer {
     return ids;
   }
   static void MarkCachedRoutePending(CanvasWidget* w, localroute::Id id) {
-    w->route_cache_.at(w->route_cache_index_.at(id)).status =
-        localroute::Status::kPending;
+    w->scene_.routing.route_cache.at(w->scene_.routing.route_cache_index.at(id))
+        .status = localroute::Status::kPending;
   }
   static localroute::Rect StepSmokeCachedRouteBounds(const CanvasWidget* w,
                                                      localroute::Id conn_id);

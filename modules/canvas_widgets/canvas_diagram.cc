@@ -230,8 +230,7 @@ void CanvasWidget::UpdateDiagram() {
         QStringLiteral("信号反馈无法解析，模型未更改。"));
     return;
   }
-  EditPayload cmd;
-  cmd.kind = EditPayload::Kind::kUpdateDiagram;
+  EditPayload::DiagramChanges changes;
   for (const auto& wire : wires) {
     Fields value = wire.after;
     if (wire.source != kNone) {
@@ -242,11 +241,12 @@ void CanvasWidget::UpdateDiagram() {
     const auto& old = wire.before;
     if (value.type != old.type || value.domain != old.domain ||
         value.width != old.width) {
-      cmd.diagram_changes.push_back({wire.id, old, value});
+      changes.push_back({wire.id, old, value});
     }
   }
-  if (!cmd.diagram_changes.empty()) {
-    PushEditPayload(std::move(cmd), QStringLiteral("Update Diagram"),
+  if (!changes.empty()) {
+    PushEditPayload(EditPayload::MakeDiagramChanges(std::move(changes)),
+                    QStringLiteral("Update Diagram"),
                     /*already_applied=*/false);
   } else {
     SyncRouterEquipotentialNets();

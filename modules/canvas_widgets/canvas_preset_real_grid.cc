@@ -147,10 +147,10 @@ void CanvasWidget::LoadPresetRealProvincialGrid1338() {
 #endif
 
   localroute::Config cfg = canvas_widget_detail::BuildRouterConfig(
-      channel_nudging_, interaction_config_);
+      scene_.visual.channel_nudging, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
-  next_block_id_ = kBlocks + 1;
-  next_conn_id_ = kEdges + 1;
+  scene_.routing.next_block_id = kBlocks + 1;
+  scene_.routing.next_conn_id = kEdges + 1;
 
   for (unsigned idx = 0; idx < kBlocks; ++idx) {
     const RealGridBlockSpec& spec = ds.blocks[idx];

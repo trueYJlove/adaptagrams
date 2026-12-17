@@ -41,13 +41,13 @@ using namespace canvas_geometry;
 void CanvasWidget::focusOutEvent(QFocusEvent* event) {
   space_hold_timer_.stop();
   edge_scroll_timer_.stop();
-  space_pressed_ = false;
-  space_gesture_consumed_ = false;
-  minimap_visible_ = false;
-  minimap_close_hovered_ = false;
-  hud_close_hovered_ = false;
-  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
-  pan_button_ = Qt::NoButton;
+  interaction_.pointer.space_pressed = false;
+  interaction_.pointer.space_gesture_consumed = false;
+  interaction_.pointer.minimap_visible = false;
+  interaction_.pointer.minimap_close_hovered = false;
+  scene_.visual.hud_close_hovered = false;
+  if (interaction_.pointer.drag_kind != DragKind::kNone) CommitActiveDrag();
+  interaction_.pointer.pan_button = Qt::NoButton;
   setCursor(Qt::ArrowCursor);
   update();
   QWidget::focusOutEvent(event);
@@ -55,22 +55,23 @@ void CanvasWidget::focusOutEvent(QFocusEvent* event) {
 
 void CanvasWidget::leaveEvent(QEvent* event) {
   bool need_update = false;
-  if (hover_block_id_ != 0 || hover_name_revealed_block_id_ != 0) {
-    hover_block_id_ = 0;
-    hover_name_revealed_block_id_ = 0;
+  if (interaction_.selection.hover_block_id != 0 ||
+      interaction_.selection.hover_name_revealed_block_id != 0) {
+    interaction_.selection.hover_block_id = 0;
+    interaction_.selection.hover_name_revealed_block_id = 0;
     hover_name_timer_.stop();
     need_update = true;
   }
-  if (pointer_in_canvas_) {
-    pointer_in_canvas_ = false;
+  if (interaction_.pointer.pointer_in_canvas) {
+    interaction_.pointer.pointer_in_canvas = false;
     need_update = true;
   }
-  if (minimap_close_hovered_) {
-    minimap_close_hovered_ = false;
+  if (interaction_.pointer.minimap_close_hovered) {
+    interaction_.pointer.minimap_close_hovered = false;
     need_update = true;
   }
-  if (hud_close_hovered_) {
-    hud_close_hovered_ = false;
+  if (scene_.visual.hud_close_hovered) {
+    scene_.visual.hud_close_hovered = false;
     need_update = true;
   }
   if (need_update) {
@@ -106,7 +107,7 @@ void CanvasWidget::dragEnterEvent(QDragEnterEvent* event) {
   }
   if (event->mimeData()->hasFormat(kBlockTemplateMime)) {
     if (is_canvas_locked()) {
-      has_drop_ghost_ = false;
+      interaction_.wiring.has_drop_ghost = false;
       update();
       event->ignore();
       return;
@@ -114,9 +115,9 @@ void CanvasWidget::dragEnterEvent(QDragEnterEvent* event) {
     BlockTemplate tmpl;
     if (DecodeBlockTemplate(event->mimeData()->data(kBlockTemplateMime),
                             &tmpl)) {
-      drop_ghost_tmpl_ = tmpl;
-      drop_ghost_world_ = ScreenToWorld(event->pos());
-      has_drop_ghost_ = true;
+      interaction_.wiring.drop_ghost_tmpl = tmpl;
+      interaction_.wiring.drop_ghost_world = ScreenToWorld(event->pos());
+      interaction_.wiring.has_drop_ghost = true;
       event->acceptProposedAction();
       update();
       return;
@@ -133,13 +134,13 @@ void CanvasWidget::dragMoveEvent(QDragMoveEvent* event) {
   }
   if (event->mimeData()->hasFormat(kBlockTemplateMime)) {
     if (is_canvas_locked()) {
-      has_drop_ghost_ = false;
+      interaction_.wiring.has_drop_ghost = false;
       update();
       event->ignore();
       return;
     }
-    drop_ghost_world_ = ScreenToWorld(event->pos());
-    has_drop_ghost_ = true;
+    interaction_.wiring.drop_ghost_world = ScreenToWorld(event->pos());
+    interaction_.wiring.has_drop_ghost = true;
     event->acceptProposedAction();
     update();
     return;
@@ -148,12 +149,12 @@ void CanvasWidget::dragMoveEvent(QDragMoveEvent* event) {
 }
 
 void CanvasWidget::dragLeaveEvent(QDragLeaveEvent* /*event*/) {
-  has_drop_ghost_ = false;
+  interaction_.wiring.has_drop_ghost = false;
   update();
 }
 
 void CanvasWidget::dropEvent(QDropEvent* event) {
-  has_drop_ghost_ = false;
+  interaction_.wiring.has_drop_ghost = false;
   if (event->mimeData()->hasFormat(kBlockTemplateMime) &&
       GuardCanvasLocked()) {
     event->ignore();
@@ -185,7 +186,7 @@ void CanvasWidget::dropEvent(QDropEvent* event) {
   }
   if (event->mimeData()->hasFormat(kBlockTemplateMime)) {
     if (is_canvas_locked()) {
-      has_drop_ghost_ = false;
+      interaction_.wiring.has_drop_ghost = false;
       update();
       event->ignore();
       return;
@@ -194,18 +195,19 @@ void CanvasWidget::dropEvent(QDropEvent* event) {
     if (DecodeBlockTemplate(event->mimeData()->data(kBlockTemplateMime),
                             &tmpl)) {
       const QPointF drop_world = ScreenToWorld(event->pos());
-      if (!CheckIdCapacity(next_block_id_)) return;
-      undo_stack_->beginMacro(QStringLiteral("Drop Block"));
+      if (!CheckIdCapacity(scene_.routing.next_block_id)) return;
+      scene_.pages.undo_stack->beginMacro(QStringLiteral("Drop Block"));
       const localroute::Id new_id = AddBlockFromTemplate(tmpl, drop_world);
       if (new_id != 0) {
         const auto& view = ActiveView();
         const auto bit = view.all_blocks().find(new_id);
         if (bit != view.all_blocks().end()) {
-          drag_initial_rects_.clear();
-          drag_initial_rects_.emplace(new_id, bit->second.rect);
+          interaction_.block_drag.initial_rects.clear();
+          interaction_.block_drag.initial_rects.emplace(new_id,
+                                                        bit->second.rect);
           UpdateSplitAndPreconnectPreview(bit->second.rect);
-          drag_initial_rects_.clear();
-          if (split_preview_.active) {
+          interaction_.block_drag.initial_rects.clear();
+          if (interaction_.block_drag.split_preview.active) {
             EditPayload split_cmd;
             split_cmd.kind = EditPayload::Kind::kMoveBlocks;
             if (CommitSplitOnWireIfActive(new_id, &split_cmd)) {
@@ -215,10 +217,10 @@ void CanvasWidget::dropEvent(QDropEvent* event) {
               RefreshAfterIncrementalEdit();
             }
           }
-          preconnect_preview_ = PreconnectPreview{};
+          interaction_.block_drag.preconnect_preview = PreconnectPreview{};
         }
       }
-      undo_stack_->endMacro();
+      scene_.pages.undo_stack->endMacro();
       setFocus();
       event->acceptProposedAction();
       return;
@@ -229,12 +231,12 @@ void CanvasWidget::dropEvent(QDropEvent* event) {
 }
 
 void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
-  if ((hud_visible_ && HudRect().contains(event->pos())) ||
+  if ((scene_.visual.hud_visible && HudRect().contains(event->pos())) ||
       (ShouldShowMinimap() && MinimapRect().contains(event->pos()))) {
     event->accept();
     return;
   }
-  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
+  if (interaction_.pointer.drag_kind != DragKind::kNone) CommitActiveDrag();
   ++context_menu_trigger_count_;
   if (property("suppressContextMenuPopup").toBool()) {
     event->accept();
@@ -245,12 +247,14 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
 
   // 1) Block Context Menu (Single vs Multi-select).
   if (hit_blk != std::numeric_limits<localroute::Id>::max()) {
-    if (!selected_blocks_.count(hit_blk)) {
+    if (!interaction_.selection.blocks.count(hit_blk)) {
       ClearAllSelectionSets();
-      selected_blocks_.insert(hit_blk);
+      interaction_.selection.blocks.insert(hit_blk);
     }
-    if (reference_kind_ == ReferenceSelectionKind::kNone ||
-        !selected_blocks_.count(reference_block_id_)) {
+    if (interaction_.selection.reference_kind ==
+            ReferenceSelectionKind::kNone ||
+        !interaction_.selection.blocks.count(
+            interaction_.selection.reference_block_id)) {
       SetReferenceBlock(hit_blk);
     }
     UpdateViewportPriority();
@@ -259,7 +263,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     update();
 
     QMenu menu(this);
-    if (selected_blocks_.size() > 1) {
+    if (interaction_.selection.blocks.size() > 1) {
       QAction* create_sub = menu.addAction("Create Subsystem from Selection (Ctrl+G)");
       QAction* create_area = menu.addAction("Create Area");
       QAction* set_ref = menu.addAction("Set as Reference Object");
@@ -274,8 +278,8 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
       align_menu->addSeparator();
       QAction* dh = align_menu->addAction("Distribute Horizontally");
       QAction* dv = align_menu->addAction("Distribute Vertically");
-      dh->setEnabled(selected_blocks_.size() > 2);
-      dv->setEnabled(selected_blocks_.size() > 2);
+      dh->setEnabled(interaction_.selection.blocks.size() > 2);
+      dv->setEnabled(interaction_.selection.blocks.size() > 2);
       align_menu->addSeparator();
       QAction* mb = align_menu->addAction("Match Size (Width & Height)");
       QAction* fit_c = align_menu->addAction("Fit Blocks to Content");
@@ -498,18 +502,19 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
   // 2) Signal Line Context Menu.
   localroute::Id hit_cid = 0;
   if (HitTestWire(event->pos(), &hit_cid)) {
-    if (!highlighted_conns_.count(hit_cid)) {
+    if (!interaction_.selection.highlighted_conns.count(hit_cid)) {
       localroute::Point click_world{world_pos.x(), world_pos.y()};
       const std::vector<localroute::Id> subtree =
           CollectBranchSubtreeConns(hit_cid, event->pos(), &click_world);
       ClearAllSelectionSets();
       for (localroute::Id cid : subtree) {
-        highlighted_conns_.insert(cid);
+        interaction_.selection.highlighted_conns.insert(cid);
       }
       SetReferenceConn(hit_cid);
-      last_signal_click_world_ = QPointF(click_world.x, click_world.y);
-      has_last_signal_click_ = true;
-      last_signal_click_conn_id_ = hit_cid;
+      interaction_.selection.last_signal_click_world =
+          QPointF(click_world.x, click_world.y);
+      interaction_.selection.has_last_signal_click = true;
+      interaction_.selection.last_signal_click_conn_id = hit_cid;
       UpdateViewportPriority();
       SyncActionBarOverlay();
       emit SelectionChanged();
@@ -517,8 +522,9 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     }
     QMenu menu(this);
     QAction* del_wire = menu.addAction(
-        highlighted_conns_.size() > 1
-            ? QString("Delete %1 Signals (Del)").arg(highlighted_conns_.size())
+        interaction_.selection.highlighted_conns.size() > 1
+            ? QString("Delete %1 Signals (Del)")
+                  .arg(interaction_.selection.highlighted_conns.size())
             : QString("Delete Signal (Del)"));
     QAction* auto_rt = menu.addAction("Auto-route Line");
     menu.addSeparator();
@@ -574,9 +580,9 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
   // 2b) Dangling Signal Context Menu.
   localroute::Id hit_dangling = 0;
   if (HitTestDanglingSignal(event->pos(), &hit_dangling)) {
-    if (!selected_dangling_ids_.count(hit_dangling)) {
+    if (!interaction_.selection.dangling_ids.count(hit_dangling)) {
       ClearAllSelectionSets();
-      selected_dangling_ids_.insert(hit_dangling);
+      interaction_.selection.dangling_ids.insert(hit_dangling);
       SyncActionBarOverlay();
       emit SelectionChanged();
       update();
@@ -658,7 +664,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
       update();
     } else if (chosen == del_area) {
       ClearAllSelectionSets();
-      selected_area_id_ = area_id;
+      interaction_.selection.selected_area_id = area_id;
       DeleteSelection();
     }
     return;
@@ -670,7 +676,7 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     QMenu menu(this);
     QAction* edit_note = menu.addAction("Edit Annotation...");
     QAction* connect_blk = menu.addAction("Connect to Selected Block");
-    connect_blk->setEnabled(!selected_blocks_.empty() &&
+    connect_blk->setEnabled(!interaction_.selection.blocks.empty() &&
                             !is_canvas_locked());
     QAction* del_note = menu.addAction("Delete Annotation");
     if (is_canvas_locked()) {
@@ -688,8 +694,10 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
           break;
         }
       }
-    } else if (chosen == connect_blk && !selected_blocks_.empty()) {
-      AddAnnotationConnector(hit_note_id, *selected_blocks_.begin(), 0);
+    } else if (chosen == connect_blk &&
+               !interaction_.selection.blocks.empty()) {
+      AddAnnotationConnector(hit_note_id,
+                             *interaction_.selection.blocks.begin(), 0);
     } else if (chosen == del_note) {
       if (GuardCanvasLocked()) return;
       EditPayload cmd;
@@ -737,9 +745,9 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
   else if (chosen == quick_insert) BeginQuickInsert(event->pos());
   else if (chosen == add_note || chosen == add_markup || chosen == add_area) {
     if (GuardCanvasLocked()) return;
-    if (!CheckIdCapacity(next_annotation_id_)) return;
+    if (!CheckIdCapacity(scene_.routing.next_annotation_id)) return;
     CanvasAnnotation a;
-    a.id = next_annotation_id_++;
+    a.id = scene_.routing.next_annotation_id++;
     a.kind = chosen == add_note
                  ? CanvasAnnotationKind::kNote
                  : (chosen == add_markup ? CanvasAnnotationKind::kMarkup

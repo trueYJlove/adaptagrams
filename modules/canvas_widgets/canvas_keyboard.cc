@@ -104,7 +104,7 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
     }
     if (event->key() == Qt::Key_L && !ctrl) {
       if (trace_state_.anchor_conn != 0) {
-        simulation_visual_preview_enabled_ = true;
+        scene_.visual.simulation_preview_enabled = true;
         CanvasSignalState& s =
             canvas_model_.EnsureSignal(trace_state_.anchor_conn);
         s.simulation_value_visible = !s.simulation_value_visible;
@@ -165,8 +165,9 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
     UpdateDiagram();
     return;
   }
-  if (resolved_shortcut == "look_under_mask" && selected_blocks_.size() == 1) {
-    (void)LookUnderMask(*selected_blocks_.begin());
+  if (resolved_shortcut == "look_under_mask" &&
+      interaction_.selection.blocks.size() == 1) {
+    (void)LookUnderMask(*interaction_.selection.blocks.begin());
     return;
   }
   if (ctrl && !shift && !alt && event->key() == Qt::Key_J) {
@@ -197,21 +198,21 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
       ExitFormatPainter();
       return;
     }
-    if (click_connect_active_) {
+    if (interaction_.wiring.click_connect_active) {
       CancelPortClickConnect();
       return;
     }
-    if (minimap_visible_) {
-      minimap_visible_ = false;
-      space_gesture_consumed_ = true;
+    if (interaction_.pointer.minimap_visible) {
+      interaction_.pointer.minimap_visible = false;
+      interaction_.pointer.space_gesture_consumed = true;
       space_hold_timer_.stop();
-      if (drag_kind_ == DragKind::kMinimapPan) {
+      if (interaction_.pointer.drag_kind == DragKind::kMinimapPan) {
         CancelActiveDrag();
       }
       update();
       return;
     }
-    if (drag_kind_ != DragKind::kNone) {
+    if (interaction_.pointer.drag_kind != DragKind::kNone) {
       CancelActiveDrag();
       return;
     }
@@ -219,7 +220,7 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
       event->accept();
       return;
     }
-    has_empty_box_cue_ = false;
+    interaction_.pointer.has_empty_box_cue = false;
     QWidget::keyPressEvent(event);
     return;
   }
@@ -227,28 +228,28 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
   // Space handling: Selection Mode ('M') gives priority to Ctrl+Space toggling
   // selection; bare Space remains free for Pan / Fit / Minimap navigation.
   if (event->key() == Qt::Key_Space) {
-    if (selection_mode_ && ctrl) {
+    if (interaction_.pointer.selection_mode && ctrl) {
       ToggleFocusedBlockSelection();
       return;
     }
-    space_pressed_ = true;
-    if (drag_kind_ != DragKind::kNone) {
+    interaction_.pointer.space_pressed = true;
+    if (interaction_.pointer.drag_kind != DragKind::kNone) {
       // Mid-drag Space never triggers Minimap or FitAll().
-      space_gesture_consumed_ = true;
+      interaction_.pointer.space_gesture_consumed = true;
       space_hold_timer_.stop();
-      minimap_visible_ = false;
+      interaction_.pointer.minimap_visible = false;
       return;
     }
-    space_gesture_consumed_ = false;
-    minimap_visible_ = false;
+    interaction_.pointer.space_gesture_consumed = false;
+    interaction_.pointer.minimap_visible = false;
     space_hold_timer_.start();
     setCursor(Qt::OpenHandCursor);
     return;
   }
 
-  if (space_pressed_) {
-    space_gesture_consumed_ = true;
-    minimap_visible_ = false;
+  if (interaction_.pointer.space_pressed) {
+    interaction_.pointer.space_gesture_consumed = true;
+    interaction_.pointer.minimap_visible = false;
     space_hold_timer_.stop();
     SetHintsMode(HintsMode::kPanAndZoom);
     if (event->key() == Qt::Key_F) { FitSelection(); return; }
@@ -282,10 +283,12 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
   }
 
   if (event->key() == Qt::Key_M && !ctrl && !alt) {
-    selection_mode_ = !selection_mode_;
-    if (selection_mode_) {
-      focused_block_id_ =
-          hover_block_id_ != 0 ? hover_block_id_ : reference_block_id_;
+    interaction_.pointer.selection_mode = !interaction_.pointer.selection_mode;
+    if (interaction_.pointer.selection_mode) {
+      interaction_.pointer.focused_block_id =
+          interaction_.selection.hover_block_id != 0
+              ? interaction_.selection.hover_block_id
+              : interaction_.selection.reference_block_id;
       SetHintsMode(HintsMode::kKeyboardSelection);
     } else {
       SetHintsMode(HintsMode::kMovement);
@@ -295,8 +298,8 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
     return;
   }
 
-  if (event->key() == Qt::Key_F2 && selected_blocks_.size() == 1) {
-    const localroute::Id id = *selected_blocks_.begin();
+  if (event->key() == Qt::Key_F2 && interaction_.selection.blocks.size() == 1) {
+    const localroute::Id id = *interaction_.selection.blocks.begin();
     if (CanvasBlockState* block = canvas_model_.FindBlock(id)) {
       if (block->shape == BlockShape::kSubsystem && !block->has_mask &&
           !shift && !ActiveView().block(id).pins.empty()) {
@@ -314,8 +317,8 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
     return;
   }
   if (ctrl && (event->key() == Qt::Key_1 || event->key() == Qt::Key_2) &&
-      selected_blocks_.size() == 1) {
-    const localroute::Id id = *selected_blocks_.begin();
+      interaction_.selection.blocks.size() == 1) {
+    const localroute::Id id = *interaction_.selection.blocks.begin();
     const CanvasBlockState* block = canvas_model_.FindBlock(id);
     if (block && block->shape == BlockShape::kSubsystem && !block->has_mask) {
       const auto& pins = ActiveView().block(id).pins;
@@ -331,8 +334,8 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
   }
   if (alt &&
       (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
-      selected_blocks_.size() == 1) {
-    const localroute::Id id = *selected_blocks_.begin();
+      interaction_.selection.blocks.size() == 1) {
+    const localroute::Id id = *interaction_.selection.blocks.begin();
     if (CanvasBlockState* block = canvas_model_.FindBlock(id)) {
       const localroute::Rect& rect = ActiveView().block(id).rect;
       BeginInlineEdit(EditPayload::TextTarget::kBlockParameter, id,
@@ -361,14 +364,14 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
     return;
   }
 
-  if (selection_mode_ &&
+  if (interaction_.pointer.selection_mode &&
       (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)) {
     ToggleFocusedBlockSelection();
     return;
   }
   if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
-      selected_blocks_.size() == 1 && !ctrl && !shift) {
-    const localroute::Id selected = *selected_blocks_.begin();
+      interaction_.selection.blocks.size() == 1 && !ctrl && !shift) {
+    const localroute::Id selected = *interaction_.selection.blocks.begin();
     const CanvasBlockState* block = canvas_model_.FindBlock(selected);
     if (block && (block->shape == BlockShape::kSubsystem ||
                   block->shape == BlockShape::kModelReference)) {
@@ -376,28 +379,32 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
       return;
     }
   }
-  if (selection_mode_ && ctrl && event->key() == Qt::Key_Home) {
+  if (interaction_.pointer.selection_mode && ctrl &&
+      event->key() == Qt::Key_Home) {
     FocusTopLeftBlock();
-    if (focused_block_id_ != 0) {
+    if (interaction_.pointer.focused_block_id != 0) {
       ClearAllSelectionSets();
-      selected_blocks_.insert(focused_block_id_);
-      SetReferenceBlock(focused_block_id_);
+      interaction_.selection.blocks.insert(
+          interaction_.pointer.focused_block_id);
+      SetReferenceBlock(interaction_.pointer.focused_block_id);
       SyncActionBarOverlay();
       emit SelectionChanged();
     }
     update();
     return;
   }
-  if (selection_mode_ &&
+  if (interaction_.pointer.selection_mode &&
       (event->key() == Qt::Key_Left || event->key() == Qt::Key_Right ||
        event->key() == Qt::Key_Up || event->key() == Qt::Key_Down)) {
     const Qt::Key dir = static_cast<Qt::Key>(event->key());
     if (ctrl && shift) {
       FocusFarthestBlock(dir);
-      if (focused_block_id_ != 0) {
-        selected_blocks_.insert(focused_block_id_);
-        if (reference_kind_ == ReferenceSelectionKind::kNone) {
-          SetReferenceBlock(focused_block_id_);
+      if (interaction_.pointer.focused_block_id != 0) {
+        interaction_.selection.blocks.insert(
+            interaction_.pointer.focused_block_id);
+        if (interaction_.selection.reference_kind ==
+            ReferenceSelectionKind::kNone) {
+          SetReferenceBlock(interaction_.pointer.focused_block_id);
         }
         SyncActionBarOverlay();
         emit SelectionChanged();
@@ -408,31 +415,35 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
     } else if (shift) {
       // Shift+Arrow in Selection Mode adds focused block cleanly.
       FocusNextBlock(dir);
-      if (focused_block_id_ != 0) {
-        selected_blocks_.insert(focused_block_id_);
-        if (reference_kind_ == ReferenceSelectionKind::kNone) {
-          SetReferenceBlock(focused_block_id_);
+      if (interaction_.pointer.focused_block_id != 0) {
+        interaction_.selection.blocks.insert(
+            interaction_.pointer.focused_block_id);
+        if (interaction_.selection.reference_kind ==
+            ReferenceSelectionKind::kNone) {
+          SetReferenceBlock(interaction_.pointer.focused_block_id);
         }
         SyncActionBarOverlay();
         emit SelectionChanged();
       }
     } else {
       FocusNextBlock(dir);
-      if (focused_block_id_ != 0) {
+      if (interaction_.pointer.focused_block_id != 0) {
         ClearAllSelectionSets();
-        selected_blocks_ = {focused_block_id_};
-        SetReferenceBlock(focused_block_id_);
+        interaction_.selection.blocks = {interaction_.pointer.focused_block_id};
+        SetReferenceBlock(interaction_.pointer.focused_block_id);
         SyncActionBarOverlay();
         emit SelectionChanged();
       }
     }
     return;
   }
-  if (!selection_mode_ &&
+  if (!interaction_.pointer.selection_mode &&
       (event->key() == Qt::Key_Left || event->key() == Qt::Key_Right ||
        event->key() == Qt::Key_Up || event->key() == Qt::Key_Down) &&
-      (!selected_blocks_.empty() || !selected_annotations_.empty() ||
-       !selected_area_ids_.empty() || selected_area_id_ != 0)) {
+      (!interaction_.selection.blocks.empty() ||
+       !interaction_.selection.annotations.empty() ||
+       !interaction_.selection.area_ids.empty() ||
+       interaction_.selection.selected_area_id != 0)) {
     const double step =
         interaction_config_.keyboard_nudge_world_px *
         (shift ? interaction_config_.keyboard_nudge_shift_multiplier : 1.0);
@@ -481,18 +492,21 @@ void CanvasWidget::keyReleaseEvent(QKeyEvent* event) {
   if (event->isAutoRepeat()) return;
   if (has_inline_editor()) return;
   if (event->key() == Qt::Key_Space) {
-    const bool fit = drag_kind_ == DragKind::kNone && space_pressed_ &&
-                     !space_gesture_consumed_ && !selection_mode_;
-    space_pressed_ = false;
+    const bool fit = interaction_.pointer.drag_kind == DragKind::kNone &&
+                     interaction_.pointer.space_pressed &&
+                     !interaction_.pointer.space_gesture_consumed &&
+                     !interaction_.pointer.selection_mode;
+    interaction_.pointer.space_pressed = false;
     space_hold_timer_.stop();
-    minimap_visible_ = false;
-    if (drag_kind_ == DragKind::kMinimapPan && !ShouldShowMinimap()) {
+    interaction_.pointer.minimap_visible = false;
+    if (interaction_.pointer.drag_kind == DragKind::kMinimapPan &&
+        !ShouldShowMinimap()) {
       CancelActiveDrag();
     }
     if (fit) FitAll();
-    space_gesture_consumed_ = false;
-    if (drag_kind_ == DragKind::kNone) {
-      UpdateIdleCursor(last_mouse_pos_, event->modifiers());
+    interaction_.pointer.space_gesture_consumed = false;
+    if (interaction_.pointer.drag_kind == DragKind::kNone) {
+      UpdateIdleCursor(interaction_.pointer.last_mouse_pos, event->modifiers());
     }
     update();
   } else {

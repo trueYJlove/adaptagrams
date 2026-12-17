@@ -51,26 +51,26 @@ void CanvasWidget::FillCachedRouteEntry(
 
 void CanvasWidget::AddPinConnectionRef(localroute::Id block_id,
                                        localroute::Id pin_id) {
-  connected_pins_by_block_[block_id].push_back(pin_id);
+  scene_.routing.connected_pins_by_block[block_id].push_back(pin_id);
 }
 
 void CanvasWidget::RemovePinConnectionRef(localroute::Id block_id,
                                           localroute::Id pin_id) {
-  const auto it = connected_pins_by_block_.find(block_id);
-  if (it == connected_pins_by_block_.end()) return;
+  const auto it = scene_.routing.connected_pins_by_block.find(block_id);
+  if (it == scene_.routing.connected_pins_by_block.end()) return;
   auto& pins = it->second;
   const auto pit = std::find(pins.begin(), pins.end(), pin_id);
   if (pit != pins.end()) {
     *pit = pins.back();
     pins.pop_back();
   }
-  if (pins.empty()) connected_pins_by_block_.erase(it);
+  if (pins.empty()) scene_.routing.connected_pins_by_block.erase(it);
 }
 
 void CanvasWidget::AddRouteCacheEntry(localroute::Id conn_id) {
   InvalidateConnectionNetCache();
   render_state_.backdrop.Invalidate();
-  if (route_cache_index_.count(conn_id)) {
+  if (scene_.routing.route_cache_index.count(conn_id)) {
     UpdateRouteCacheForIds({conn_id});
     return;
   }
@@ -87,34 +87,35 @@ void CanvasWidget::AddRouteCacheEntry(localroute::Id conn_id) {
                        &entry);
   AddPinConnectionRef(entry.src, entry.sp);
   AddPinConnectionRef(entry.dst, entry.dp);
-  ++status_counts_[static_cast<std::size_t>(entry.status)];
-  route_cache_index_.emplace(conn_id, route_cache_.size());
-  route_cache_.push_back(entry);
-  route_spatial_index_.Upsert(conn_id, entry.bounds);
+  ++scene_.routing.status_counts[static_cast<std::size_t>(entry.status)];
+  scene_.routing.route_cache_index.emplace(conn_id,
+                                           scene_.routing.route_cache.size());
+  scene_.routing.route_cache.push_back(entry);
+  scene_.routing.route_spatial_index.Upsert(conn_id, entry.bounds);
 }
 
 void CanvasWidget::RemoveRouteCacheEntry(localroute::Id conn_id) {
   InvalidateConnectionNetCache();
   render_state_.backdrop.Invalidate();
-  const auto it = route_cache_index_.find(conn_id);
-  if (it == route_cache_index_.end()) return;
+  const auto it = scene_.routing.route_cache_index.find(conn_id);
+  if (it == scene_.routing.route_cache_index.end()) return;
   const std::size_t idx = it->second;
-  const CachedRoute removed = route_cache_[idx];
+  const CachedRoute removed = scene_.routing.route_cache[idx];
   RemovePinConnectionRef(removed.src, removed.sp);
   RemovePinConnectionRef(removed.dst, removed.dp);
-  --status_counts_[static_cast<std::size_t>(removed.status)];
-  route_spatial_index_.Remove(conn_id);
-  const std::size_t last = route_cache_.size() - 1;
+  --scene_.routing.status_counts[static_cast<std::size_t>(removed.status)];
+  scene_.routing.route_spatial_index.Remove(conn_id);
+  const std::size_t last = scene_.routing.route_cache.size() - 1;
   if (idx != last) {
-    route_cache_[idx] = route_cache_[last];
-    route_cache_index_[route_cache_[idx].id] = idx;
+    scene_.routing.route_cache[idx] = scene_.routing.route_cache[last];
+    scene_.routing.route_cache_index[scene_.routing.route_cache[idx].id] = idx;
   }
-  route_cache_.pop_back();
-  route_cache_index_.erase(it);
+  scene_.routing.route_cache.pop_back();
+  scene_.routing.route_cache_index.erase(it);
 }
 
 void CanvasWidget::InvalidateConnectionNetCache() {
-  conn_net_ids_dirty_ = true;
+  scene_.routing.conn_net_ids_dirty = true;
 }
 
 const std::unordered_map<localroute::Id, std::uint64_t>&
@@ -122,15 +123,16 @@ CanvasWidget::CachedConnectionNetIds() const {
   const auto& all_conns = ActiveView().all_conns();
   const std::size_t conn_count = all_conns.size();
   const std::size_t signal_count = canvas_model_.signal_states().size();
-  if (conn_net_ids_dirty_ || conn_count != conn_net_ids_conn_count_ ||
-      signal_count != conn_net_ids_signal_count_) {
-    conn_net_ids_cache_ =
+  if (scene_.routing.conn_net_ids_dirty ||
+      conn_count != scene_.routing.conn_net_ids_conn_count ||
+      signal_count != scene_.routing.conn_net_ids_signal_count) {
+    scene_.routing.conn_net_ids_cache =
         canvas::core::BuildConnectionNetIds(all_conns, &canvas_model_);
-    conn_net_ids_conn_count_ = conn_count;
-    conn_net_ids_signal_count_ = signal_count;
-    conn_net_ids_dirty_ = false;
+    scene_.routing.conn_net_ids_conn_count = conn_count;
+    scene_.routing.conn_net_ids_signal_count = signal_count;
+    scene_.routing.conn_net_ids_dirty = false;
   }
-  return conn_net_ids_cache_;
+  return scene_.routing.conn_net_ids_cache;
 }
 
 void CanvasWidget::RebuildRouteCache() {
@@ -141,15 +143,15 @@ void CanvasWidget::RebuildRouteCache() {
   const auto& routes = view.all_routes();
   const auto& blocks = view.all_blocks();
 
-  route_cache_.clear();
-  route_cache_.reserve(conns.size());
-  route_cache_index_.clear();
-  route_cache_index_.reserve(conns.size());
-  route_spatial_index_.Clear(256.0);
-  route_spatial_index_.Reserve(conns.size());
-  connected_pins_by_block_.clear();
-  connected_pins_by_block_.reserve(blocks.size());
-  status_counts_.fill(0);
+  scene_.routing.route_cache.clear();
+  scene_.routing.route_cache.reserve(conns.size());
+  scene_.routing.route_cache_index.clear();
+  scene_.routing.route_cache_index.reserve(conns.size());
+  scene_.routing.route_spatial_index.Clear(256.0);
+  scene_.routing.route_spatial_index.Reserve(conns.size());
+  scene_.routing.connected_pins_by_block.clear();
+  scene_.routing.connected_pins_by_block.reserve(blocks.size());
+  scene_.routing.status_counts.fill(0);
 
   for (const auto& kv : conns) {
     CachedRoute entry;
@@ -161,10 +163,11 @@ void CanvasWidget::RebuildRouteCache() {
     FillCachedRouteEntry(kv.second, blocks, routes, &entry);
     AddPinConnectionRef(entry.src, entry.sp);
     AddPinConnectionRef(entry.dst, entry.dp);
-    ++status_counts_[static_cast<std::size_t>(entry.status)];
-    route_cache_index_.emplace(kv.second.id, route_cache_.size());
-    route_cache_.push_back(entry);
-    route_spatial_index_.Upsert(entry.id, entry.bounds);
+    ++scene_.routing.status_counts[static_cast<std::size_t>(entry.status)];
+    scene_.routing.route_cache_index.emplace(kv.second.id,
+                                             scene_.routing.route_cache.size());
+    scene_.routing.route_cache.push_back(entry);
+    scene_.routing.route_spatial_index.Upsert(entry.id, entry.bounds);
   }
   InvalidateMinimapCache(false);
 }
@@ -177,15 +180,15 @@ void CanvasWidget::UpdateRouteCacheForIds(
   const auto& blocks = view.all_blocks();
 
   for (localroute::Id id : ids) {
-    const auto idx_it = route_cache_index_.find(id);
-    if (idx_it == route_cache_index_.end()) continue;
+    const auto idx_it = scene_.routing.route_cache_index.find(id);
+    if (idx_it == scene_.routing.route_cache_index.end()) continue;
     const auto cit = conns.find(id);
     if (cit == conns.end()) continue;
-    CachedRoute& entry = route_cache_[idx_it->second];
-    --status_counts_[static_cast<std::size_t>(entry.status)];
+    CachedRoute& entry = scene_.routing.route_cache[idx_it->second];
+    --scene_.routing.status_counts[static_cast<std::size_t>(entry.status)];
     FillCachedRouteEntry(cit->second, blocks, routes, &entry);
-    ++status_counts_[static_cast<std::size_t>(entry.status)];
-    route_spatial_index_.Upsert(id, entry.bounds);
+    ++scene_.routing.status_counts[static_cast<std::size_t>(entry.status)];
+    scene_.routing.route_spatial_index.Upsert(id, entry.bounds);
   }
   render_state_.backdrop.InvalidateUnlessOnlyDynamicConns(ids);
 }
@@ -196,15 +199,15 @@ void CanvasWidget::UpdateRouteBoundsFromBlock(localroute::Id block_id) {
   const auto& blocks = view.all_blocks();
   const auto& routes = view.all_routes();
   for (localroute::Id cid : view.adjacent_conns(block_id)) {
-    const auto idx_it = route_cache_index_.find(cid);
-    if (idx_it == route_cache_index_.end()) continue;
+    const auto idx_it = scene_.routing.route_cache_index.find(cid);
+    if (idx_it == scene_.routing.route_cache_index.end()) continue;
     const auto cit = conns.find(cid);
     if (cit == conns.end()) continue;
-    CachedRoute& entry = route_cache_[idx_it->second];
-    --status_counts_[static_cast<std::size_t>(entry.status)];
+    CachedRoute& entry = scene_.routing.route_cache[idx_it->second];
+    --scene_.routing.status_counts[static_cast<std::size_t>(entry.status)];
     FillCachedRouteEntry(cit->second, blocks, routes, &entry);
-    ++status_counts_[static_cast<std::size_t>(entry.status)];
-    route_spatial_index_.Upsert(cid, entry.bounds);
+    ++scene_.routing.status_counts[static_cast<std::size_t>(entry.status)];
+    scene_.routing.route_spatial_index.Upsert(cid, entry.bounds);
   }
 }
 
@@ -226,9 +229,10 @@ double CanvasWidget::RouteP99Ms() const {
 
 void CanvasWidget::UpdateViewportPriority() {
   if (mode_ == RouteMode::kAsync && async_router_) {
-    async_router_->Prioritize(WorldViewportRect(), std::vector<localroute::Id>(
-                                                       selected_blocks_.begin(),
-                                                       selected_blocks_.end()));
+    async_router_->Prioritize(
+        WorldViewportRect(),
+        std::vector<localroute::Id>(interaction_.selection.blocks.begin(),
+                                    interaction_.selection.blocks.end()));
   }
 }
 
@@ -237,7 +241,7 @@ void CanvasWidget::OnAsyncTick() {
   // PendingCount tracks raw solves, not a potentially large nudge tail.
   // Keep the drag budget small and drain background updates at idle speed.
   const std::size_t batch_size =
-      drag_kind_ == DragKind::kMoveBlocks ? 128 : 512;
+      interaction_.pointer.drag_kind == DragKind::kMoveBlocks ? 128 : 512;
   std::vector<localroute::Id> updated;
   QElapsedTimer timer;
   timer.start();
@@ -248,7 +252,7 @@ void CanvasWidget::OnAsyncTick() {
   }
   const double poll_ms = static_cast<double>(timer.nsecsElapsed()) / 1e6;
   if (n > 0 || !updated.empty()) {
-    if (drag_kind_ != DragKind::kMoveBlocks) {
+    if (interaction_.pointer.drag_kind != DragKind::kMoveBlocks) {
       render_state_.metrics.route_time_ms = poll_ms;
       RecordRouteSample(poll_ms);
     }
@@ -260,7 +264,8 @@ void CanvasWidget::OnAsyncTick() {
     update();
     emit StatusChanged();
   }
-  if (!async_router_->NeedsPoll() && drag_kind_ != DragKind::kMoveBlocks) {
+  if (!async_router_->NeedsPoll() &&
+      interaction_.pointer.drag_kind != DragKind::kMoveBlocks) {
     async_timer_.stop();
     emit StatusChanged();
   }

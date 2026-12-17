@@ -119,10 +119,12 @@ void CanvasWidget::SetHintsMode(HintsMode mode) {
 }
 
 bool CanvasWidget::HasMultiSelectionBox() const {
-  std::size_t count = selected_blocks_.size() + selected_annotations_.size() +
-                      selected_area_ids_.size();
-  if (selected_area_id_ != 0 &&
-      selected_area_ids_.count(selected_area_id_) == 0) {
+  std::size_t count = interaction_.selection.blocks.size() +
+                      interaction_.selection.annotations.size() +
+                      interaction_.selection.area_ids.size();
+  if (interaction_.selection.selected_area_id != 0 &&
+      interaction_.selection.area_ids.count(
+          interaction_.selection.selected_area_id) == 0) {
     ++count;
   }
   return count >= 2;
@@ -144,7 +146,7 @@ bool CanvasWidget::ComputeSelectionWorldBounds(
   const bool include_names = include_visible_labels && zoom_ >= 0.15 &&
                              zoom_ * 9.0 >= theme_config_.text_lod_screen_px;
   bool ok = false;
-  for (localroute::Id id : selected_blocks_) {
+  for (localroute::Id id : interaction_.selection.blocks) {
     const auto it = blocks.find(id);
     if (it == blocks.end()) continue;
     const localroute::Rect& wr = it->second.rect;
@@ -163,13 +165,13 @@ bool CanvasWidget::ComputeSelectionWorldBounds(
     }
     ok = true;
   }
-  if (include_internal_wires || selected_blocks_.empty()) {
+  if (include_internal_wires || interaction_.selection.blocks.empty()) {
     for (const CanvasAnnotation& ann : canvas_model_.annotations()) {
       const bool sel =
           (ann.kind == CanvasAnnotationKind::kArea)
-              ? (selected_area_ids_.count(ann.id) != 0 ||
-                 selected_area_id_ == ann.id)
-              : (selected_annotations_.count(ann.id) != 0);
+              ? (interaction_.selection.area_ids.count(ann.id) != 0 ||
+                 interaction_.selection.selected_area_id == ann.id)
+              : (interaction_.selection.annotations.count(ann.id) != 0);
       if (!sel) continue;
       min_l = std::min(min_l, ann.rect.l);
       min_t = std::min(min_t, ann.rect.t);
@@ -181,13 +183,13 @@ bool CanvasWidget::ComputeSelectionWorldBounds(
   if (!ok) {
     return false;
   }
-  if (include_internal_wires && !selected_blocks_.empty()) {
+  if (include_internal_wires && !interaction_.selection.blocks.empty()) {
     constexpr double kWirePad = 4.0;
     const auto& routes = view.all_routes();
     for (const auto& ckv : view.all_conns()) {
       const localroute::Conn& c = ckv.second;
-      if (selected_blocks_.count(c.src) == 0 ||
-          selected_blocks_.count(c.dst) == 0) {
+      if (interaction_.selection.blocks.count(c.src) == 0 ||
+          interaction_.selection.blocks.count(c.dst) == 0) {
         continue;
       }
       const auto rit = routes.find(ckv.first);
@@ -211,11 +213,11 @@ bool CanvasWidget::ComputeSelectionWorldBounds(
 
 bool CanvasWidget::AreHighlightedConnsSingleNet(
     localroute::Id* out_anchor_cid) const {
-  if (highlighted_conns_.empty()) return false;
+  if (interaction_.selection.highlighted_conns.empty()) return false;
   const auto& view = ActiveView();
   const auto& all_conns = view.all_conns();
   bool any_physical = false;
-  for (localroute::Id cid : highlighted_conns_) {
+  for (localroute::Id cid : interaction_.selection.highlighted_conns) {
     if (!all_conns.count(cid)) return false;
     const CanvasSignalState* sig = canvas_model_.FindSignal(cid);
     if (sig && sig->type == SignalType::kPhysical) {
@@ -237,7 +239,7 @@ bool CanvasWidget::AreHighlightedConnsSingleNet(
   bool have_first = false;
   std::uint64_t first_net = 0;
   localroute::Id min_cid = 0;
-  for (localroute::Id cid : highlighted_conns_) {
+  for (localroute::Id cid : interaction_.selection.highlighted_conns) {
     const std::uint64_t nk = net_of(cid);
     if (!have_first) {
       have_first = true;
@@ -250,9 +252,10 @@ bool CanvasWidget::AreHighlightedConnsSingleNet(
   }
   if (out_anchor_cid) {
     *out_anchor_cid =
-        (last_signal_click_conn_id_ != 0 &&
-         highlighted_conns_.count(last_signal_click_conn_id_) != 0)
-            ? last_signal_click_conn_id_
+        (interaction_.selection.last_signal_click_conn_id != 0 &&
+         interaction_.selection.highlighted_conns.count(
+             interaction_.selection.last_signal_click_conn_id) != 0)
+            ? interaction_.selection.last_signal_click_conn_id
             : min_cid;
   }
   return true;
@@ -260,8 +263,8 @@ bool CanvasWidget::AreHighlightedConnsSingleNet(
 
 void CanvasWidget::SyncActionBarOverlay() {
   if (!overlays_.action_bar) return;
-  if (drag_kind_ != DragKind::kNone || selection_mode_ ||
-      is_canvas_locked()) {
+  if (interaction_.pointer.drag_kind != DragKind::kNone ||
+      interaction_.pointer.selection_mode || is_canvas_locked()) {
     overlays_.action_bar->hide();
     return;
   }
@@ -321,13 +324,15 @@ void CanvasWidget::SyncActionBarOverlay() {
     overlays_.action_bar->raise();
   };
 
-  if (!selected_blocks_.empty()) {
+  if (!interaction_.selection.blocks.empty()) {
     const bool has_other_sel =
-        !highlighted_conns_.empty() || !selected_dangling_ids_.empty() ||
-        !selected_annotations_.empty() || !selected_area_ids_.empty() ||
-        selected_area_id_ != 0;
+        !interaction_.selection.highlighted_conns.empty() ||
+        !interaction_.selection.dangling_ids.empty() ||
+        !interaction_.selection.annotations.empty() ||
+        !interaction_.selection.area_ids.empty() ||
+        interaction_.selection.selected_area_id != 0;
     const bool is_single_block =
-        (selected_blocks_.size() == 1 && !has_other_sel);
+        (interaction_.selection.blocks.size() == 1 && !has_other_sel);
     localroute::Rect sel_world{};
     const bool multi = !is_single_block;
     if (!ComputeSelectionWorldBounds(&sel_world, multi, multi)) {
@@ -339,7 +344,7 @@ void CanvasWidget::SyncActionBarOverlay() {
                WorldToScreen(QPointF(sel_world.r, sel_world.b)))
             .normalized();
     if (is_single_block) {
-      const localroute::Id bid = *selected_blocks_.begin();
+      const localroute::Id bid = *interaction_.selection.blocks.begin();
       const CanvasBlockState* vis = canvas_model_.FindBlock(bid);
       const bool commented = vis && (vis->commented_out || vis->commented_through);
       const bool name_shown = canvas_model_.BlockShouldShowName(bid, false, true);
@@ -362,16 +367,20 @@ void CanvasWidget::SyncActionBarOverlay() {
   }
 
   const bool no_non_conn_selection =
-      selected_dangling_ids_.empty() && selected_annotations_.empty() &&
-      selected_area_ids_.empty() && selected_area_id_ == 0;
+      interaction_.selection.dangling_ids.empty() &&
+      interaction_.selection.annotations.empty() &&
+      interaction_.selection.area_ids.empty() &&
+      interaction_.selection.selected_area_id == 0;
   localroute::Id anchor_cid = 0;
   if (no_non_conn_selection && AreHighlightedConnsSingleNet(&anchor_cid)) {
     QPointF anchor_world;
     bool have_anchor = false;
-    if (has_last_signal_click_ &&
-        highlighted_conns_.count(last_signal_click_conn_id_) != 0 &&
-        view.all_conns().count(last_signal_click_conn_id_) != 0) {
-      anchor_world = last_signal_click_world_;
+    if (interaction_.selection.has_last_signal_click &&
+        interaction_.selection.highlighted_conns.count(
+            interaction_.selection.last_signal_click_conn_id) != 0 &&
+        view.all_conns().count(
+            interaction_.selection.last_signal_click_conn_id) != 0) {
+      anchor_world = interaction_.selection.last_signal_click_world;
       have_anchor = true;
     } else {
       const auto rit = view.all_routes().find(anchor_cid);
@@ -391,8 +400,8 @@ void CanvasWidget::SyncActionBarOverlay() {
     }
     if (have_anchor) {
       const QPointF sp = WorldToScreen(anchor_world);
-      bool all_logged = !highlighted_conns_.empty();
-      for (localroute::Id cid : highlighted_conns_) {
+      bool all_logged = !interaction_.selection.highlighted_conns.empty();
+      for (localroute::Id cid : interaction_.selection.highlighted_conns) {
         const CanvasSignalState* sig = canvas_model_.FindSignal(cid);
         if (!sig || !sig->logged) {
           all_logged = false;
@@ -408,15 +417,19 @@ void CanvasWidget::SyncActionBarOverlay() {
       return;
     }
   }
-  if (has_empty_box_cue_ && selected_blocks_.empty() &&
-      highlighted_conns_.empty() && no_non_conn_selection) {
+  if (interaction_.pointer.has_empty_box_cue &&
+      interaction_.selection.blocks.empty() &&
+      interaction_.selection.highlighted_conns.empty() &&
+      no_non_conn_selection) {
     overlays_.action_bar->Configure(
         FloatingActionBarWidget::TargetKind::kEmptyMarquee, true, false, false,
         false, false, false);
-    const QPointF tl = WorldToScreen(
-        QPointF(empty_box_world_rect_.l, empty_box_world_rect_.t));
-    const QPointF br = WorldToScreen(
-        QPointF(empty_box_world_rect_.r, empty_box_world_rect_.b));
+    const QPointF tl =
+        WorldToScreen(QPointF(interaction_.pointer.empty_box_world_rect.l,
+                              interaction_.pointer.empty_box_world_rect.t));
+    const QPointF br =
+        WorldToScreen(QPointF(interaction_.pointer.empty_box_world_rect.r,
+                              interaction_.pointer.empty_box_world_rect.b));
     const QRectF box_screen = QRectF(tl, br).normalized();
     const double left_min =
         (overlays_.editor_palette && overlays_.editor_palette->isVisible())
@@ -454,14 +467,14 @@ void CanvasWidget::SyncActionBarOverlay() {
 void CanvasWidget::HandleActionBarCommand(const QString& action_id,
                                           const QPoint& global_pos) {
   if (action_id == QStringLiteral("related_blocks")) {
-    if (selected_blocks_.size() != 1) return;
-    const localroute::Id bid = *selected_blocks_.begin();
+    if (interaction_.selection.blocks.size() != 1) return;
+    const localroute::Id bid = *interaction_.selection.blocks.begin();
     const CanvasBlockState* vis = canvas_model_.FindBlock(bid);
     std::vector<localroute::Id> peers;
     if (vis && !vis->tag.empty()) {
       for (const auto& kv : canvas_model_.blocks()) {
         if (kv.second.tag == vis->tag) {
-          selected_blocks_.insert(kv.first);
+          interaction_.selection.blocks.insert(kv.first);
           if (kv.first != bid) peers.push_back(kv.first);
         }
       }
@@ -473,7 +486,7 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
         const localroute::Id other =
             cit->second.src == bid ? cit->second.dst : cit->second.src;
         if (other != bid && view.all_blocks().count(other)) {
-          selected_blocks_.insert(other);
+          interaction_.selection.blocks.insert(other);
           peers.push_back(other);
         }
       }
@@ -481,13 +494,15 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
     if (!peers.empty()) {
       std::sort(peers.begin(), peers.end());
       peers.erase(std::unique(peers.begin(), peers.end()), peers.end());
-      if (related_anchor_block_id_ != bid) {
-        related_anchor_block_id_ = bid;
-        related_jump_index_ = 0;
+      if (interaction_.selection.related_anchor_block_id != bid) {
+        interaction_.selection.related_anchor_block_id = bid;
+        interaction_.selection.related_jump_index = 0;
       }
       const localroute::Id target =
-          peers[static_cast<std::size_t>(related_jump_index_) % peers.size()];
-      ++related_jump_index_;
+          peers[static_cast<std::size_t>(
+                    interaction_.selection.related_jump_index) %
+                peers.size()];
+      ++interaction_.selection.related_jump_index;
       const auto& blocks = ActiveView().all_blocks();
       if (const auto bit = blocks.find(target); bit != blocks.end()) {
         const localroute::Rect& r = bit->second.rect;
@@ -502,8 +517,9 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
   if (action_id == QStringLiteral("trace_source")) {
     localroute::Id anchor_cid = 0;
     if (AreHighlightedConnsSingleNet(&anchor_cid)) {
-      std::vector<localroute::Id> seeds(highlighted_conns_.begin(),
-                                        highlighted_conns_.end());
+      std::vector<localroute::Id> seeds(
+          interaction_.selection.highlighted_conns.begin(),
+          interaction_.selection.highlighted_conns.end());
       std::sort(seeds.begin(), seeds.end());
       StartSignalTraceSelection(seeds, anchor_cid, true);
     }
@@ -512,8 +528,9 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
   if (action_id == QStringLiteral("trace_dest")) {
     localroute::Id anchor_cid = 0;
     if (AreHighlightedConnsSingleNet(&anchor_cid)) {
-      std::vector<localroute::Id> seeds(highlighted_conns_.begin(),
-                                        highlighted_conns_.end());
+      std::vector<localroute::Id> seeds(
+          interaction_.selection.highlighted_conns.begin(),
+          interaction_.selection.highlighted_conns.end());
       std::sort(seeds.begin(), seeds.end());
       StartSignalTraceSelection(seeds, anchor_cid, false);
     }
@@ -527,8 +544,8 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
   } else if (action_id == QStringLiteral("auto_route")) {
     AutoRouteSelection();
   } else if (action_id == QStringLiteral("toggle_name") &&
-             selected_blocks_.size() == 1) {
-    const localroute::Id bid = *selected_blocks_.begin();
+             interaction_.selection.blocks.size() == 1) {
+    const localroute::Id bid = *interaction_.selection.blocks.begin();
     if (CanvasBlockState* b = canvas_model_.FindBlock(bid)) {
       EditPayload cmd;
       cmd.kind = EditPayload::Kind::kFormatBlocks;
@@ -543,8 +560,8 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
       update();
     }
   } else if (action_id == QStringLiteral("flip_name") &&
-             selected_blocks_.size() == 1) {
-    const localroute::Id bid = *selected_blocks_.begin();
+             interaction_.selection.blocks.size() == 1) {
+    const localroute::Id bid = *interaction_.selection.blocks.begin();
     if (CanvasBlockState* b = canvas_model_.FindBlock(bid)) {
       EditPayload cmd;
       cmd.kind = EditPayload::Kind::kFormatBlocks;
@@ -569,22 +586,23 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
       update();
     }
   } else if (action_id == QStringLiteral("copy_format") &&
-             selected_blocks_.size() == 1) {
-    StartFormatPainter(*selected_blocks_.begin());
+             interaction_.selection.blocks.size() == 1) {
+    StartFormatPainter(*interaction_.selection.blocks.begin());
   } else if (action_id == QStringLiteral("create_area_from_marquee") &&
-             has_empty_box_cue_) {
-    if (!CheckIdCapacity(next_annotation_id_)) return;
+             interaction_.pointer.has_empty_box_cue) {
+    if (!CheckIdCapacity(scene_.routing.next_annotation_id)) return;
     CanvasAnnotation area;
-    area.id = next_annotation_id_++;
+    area.id = scene_.routing.next_annotation_id++;
     area.kind = CanvasAnnotationKind::kArea;
-    area.rect = {empty_box_world_rect_.l, empty_box_world_rect_.t,
-                 std::max(empty_box_world_rect_.l + 40.0,
-                          empty_box_world_rect_.r),
-                 std::max(empty_box_world_rect_.t + 32.0,
-                          empty_box_world_rect_.b)};
+    area.rect = {interaction_.pointer.empty_box_world_rect.l,
+                 interaction_.pointer.empty_box_world_rect.t,
+                 std::max(interaction_.pointer.empty_box_world_rect.l + 40.0,
+                          interaction_.pointer.empty_box_world_rect.r),
+                 std::max(interaction_.pointer.empty_box_world_rect.t + 32.0,
+                          interaction_.pointer.empty_box_world_rect.b)};
     area.text = "Area";
     area.z_order = canvas_model_.NextZOrder();
-    has_empty_box_cue_ = false;
+    interaction_.pointer.has_empty_box_cue = false;
     EditPayload cmd;
     cmd.kind = EditPayload::Kind::kModifyAnnotations;
     cmd.before_annotations = canvas_model_.annotations();
@@ -594,11 +612,14 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
     SyncActionBarOverlay();
     update();
   } else if (action_id == QStringLiteral("create_subsystem_from_marquee") &&
-             has_empty_box_cue_) {
-    const QPointF center(
-        (empty_box_world_rect_.l + empty_box_world_rect_.r) * 0.5,
-        (empty_box_world_rect_.t + empty_box_world_rect_.b) * 0.5);
-    has_empty_box_cue_ = false;
+             interaction_.pointer.has_empty_box_cue) {
+    const QPointF center((interaction_.pointer.empty_box_world_rect.l +
+                          interaction_.pointer.empty_box_world_rect.r) *
+                             0.5,
+                         (interaction_.pointer.empty_box_world_rect.t +
+                          interaction_.pointer.empty_box_world_rect.b) *
+                             0.5);
+    interaction_.pointer.has_empty_box_cue = false;
     BlockTemplate subsystem;
     subsystem.name = QStringLiteral("Subsystem");
     subsystem.block_name = subsystem.name;
@@ -611,8 +632,8 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
     SyncActionBarOverlay();
     update();
   } else if (action_id == QStringLiteral("toggle_bus_notation") &&
-             selected_blocks_.size() == 1) {
-    const localroute::Id bid = *selected_blocks_.begin();
+             interaction_.selection.blocks.size() == 1) {
+    const localroute::Id bid = *interaction_.selection.blocks.begin();
     if (CanvasBlockState* b = canvas_model_.FindBlock(bid)) {
       b->bus_compact_notation = !b->bus_compact_notation;
       SyncActionBarOverlay();
@@ -624,11 +645,11 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
     CreateAreaFromSelection();
   } else if (action_id == QStringLiteral("create_bus")) {
     // Wrap multi-selection right outputs into a Mux/Bus Creator block.
-    if (!selected_blocks_.empty()) {
+    if (!interaction_.selection.blocks.empty()) {
       double max_r = std::numeric_limits<double>::lowest();
       double sum_y = 0.0;
       int cnt = 0;
-      for (localroute::Id id : selected_blocks_) {
+      for (localroute::Id id : interaction_.selection.blocks) {
         if (ActiveView().all_blocks().count(id)) {
           const auto& r = ActiveView().block(id).rect;
           max_r = std::max(max_r, r.r);
@@ -661,8 +682,8 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
     menu.addSeparator();
     QAction* dh = menu.addAction("Distribute Horizontally");
     QAction* dv = menu.addAction("Distribute Vertically");
-    dh->setEnabled(selected_blocks_.size() > 2);
-    dv->setEnabled(selected_blocks_.size() > 2);
+    dh->setEnabled(interaction_.selection.blocks.size() > 2);
+    dv->setEnabled(interaction_.selection.blocks.size() > 2);
     menu.addSeparator();
     QAction* mw = menu.addAction("Match Width");
     QAction* mh = menu.addAction("Match Height");
@@ -685,9 +706,9 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
       ConvertWireToGotoFrom(anchor_cid);
     }
   } else if (action_id == QStringLiteral("toggle_log") &&
-             !highlighted_conns_.empty()) {
+             !interaction_.selection.highlighted_conns.empty()) {
     bool all_logged = true;
-    for (localroute::Id cid : highlighted_conns_) {
+    for (localroute::Id cid : interaction_.selection.highlighted_conns) {
       const CanvasSignalState* sig = canvas_model_.FindSignal(cid);
       if (!sig || !sig->logged) {
         all_logged = false;
@@ -829,8 +850,9 @@ void CanvasWidget::ClearSignalTrace() {
   if (!trace_state_.active) return;
   trace_state_ = TraceState{};
   if (overlays_.trace_nav_bar) overlays_.trace_nav_bar->hide();
-  SetHintsMode(selection_mode_ ? HintsMode::kKeyboardSelection
-                               : HintsMode::kMovement);
+  SetHintsMode(interaction_.pointer.selection_mode
+                   ? HintsMode::kKeyboardSelection
+                   : HintsMode::kMovement);
   update();
 }
 
@@ -856,11 +878,12 @@ void CanvasWidget::ConvertWireToGotoFrom(localroute::Id conn_id) {
       tag = base + "_" + std::to_string(suffix);
   }
 
-  if (!CheckIdCapacity(next_block_id_, 2) || !CheckIdCapacity(next_conn_id_, 2))
+  if (!CheckIdCapacity(scene_.routing.next_block_id, 2) ||
+      !CheckIdCapacity(scene_.routing.next_conn_id, 2))
     return;
-  undo_stack_->beginMacro(QStringLiteral("Convert to Goto & From"));
+  scene_.pages.undo_stack->beginMacro(QStringLiteral("Convert to Goto & From"));
   ClearAllSelectionSets();
-  highlighted_conns_.insert(conn_id);
+  interaction_.selection.highlighted_conns.insert(conn_id);
   DeleteSelection();
   canvas_model_.ClearHealingPrompts();
 
@@ -890,6 +913,6 @@ void CanvasWidget::ConvertWireToGotoFrom(localroute::Id conn_id) {
 
   AddWire(orig.src, orig.sp, gid, 100);
   AddWire(fid, 200, orig.dst, orig.dp);
-  undo_stack_->endMacro();
+  scene_.pages.undo_stack->endMacro();
 }
 

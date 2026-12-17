@@ -41,7 +41,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   shortcut_registry_.RegisterDefaults();
   SyncCameraState();
 
-  undo_stack_ = EnsurePageUndoStack(0);
+  scene_.pages.undo_stack = EnsurePageUndoStack(0);
 
   async_timer_.setInterval(16);
   connect(&async_timer_, &QTimer::timeout, this, &CanvasWidget::OnAsyncTick);
@@ -51,8 +51,10 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   hover_name_timer_.setSingleShot(true);
   hover_name_timer_.setInterval(interaction_config_.block_name_hover_delay_ms);
   connect(&hover_name_timer_, &QTimer::timeout, this, [this]() {
-    if (drag_kind_ == DragKind::kNone && hover_block_id_ != 0) {
-      hover_name_revealed_block_id_ = hover_block_id_;
+    if (interaction_.pointer.drag_kind == DragKind::kNone &&
+        interaction_.selection.hover_block_id != 0) {
+      interaction_.selection.hover_name_revealed_block_id =
+          interaction_.selection.hover_block_id;
       update();
     }
   });
@@ -70,7 +72,8 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   minimap_refresh_timer_.setSingleShot(true);
   minimap_refresh_timer_.setInterval(100);
   connect(&minimap_refresh_timer_, &QTimer::timeout, this, [this]() {
-    if (render_state_.minimap.dirty && drag_kind_ == DragKind::kNone) {
+    if (render_state_.minimap.dirty &&
+        interaction_.pointer.drag_kind == DragKind::kNone) {
       update();
     }
   });
@@ -79,10 +82,12 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   space_hold_timer_.setSingleShot(true);
   space_hold_timer_.setInterval(interaction_config_.minimap_delay_ms);
   connect(&space_hold_timer_, &QTimer::timeout, this, [this]() {
-    if (drag_kind_ == DragKind::kNone && space_pressed_ &&
-        !space_gesture_consumed_ && ContentsExceedViewport()) {
-      minimap_visible_ = true;
-      space_gesture_consumed_ = true;
+    if (interaction_.pointer.drag_kind == DragKind::kNone &&
+        interaction_.pointer.space_pressed &&
+        !interaction_.pointer.space_gesture_consumed &&
+        ContentsExceedViewport()) {
+      interaction_.pointer.minimap_visible = true;
+      interaction_.pointer.space_gesture_consumed = true;
       SetHintsMode(HintsMode::kPanAndZoom);
       update();
     }
@@ -113,12 +118,14 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
             }
           }
         }
-        if (!CheckIdCapacity(next_block_id_) ||
-            (has_dangling && !CheckIdCapacity(next_conn_id_)))
+        if (!CheckIdCapacity(scene_.routing.next_block_id) ||
+            (has_dangling && !CheckIdCapacity(scene_.routing.next_conn_id)))
           return;
-        const bool use_macro = has_dangling && undo_stack_ != nullptr;
+        const bool use_macro =
+            has_dangling && scene_.pages.undo_stack != nullptr;
         if (use_macro) {
-          undo_stack_->beginMacro(QStringLiteral("Insert and Connect Block"));
+          scene_.pages.undo_stack->beginMacro(
+              QStringLiteral("Insert and Connect Block"));
         }
         const localroute::Id id = AddPreparedBlock(tmpl, placement);
         if (has_dangling && ActiveView().all_blocks().count(id)) {
@@ -134,7 +141,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
           }
           if (target_pin != 0) {
             canvas_model_.RemoveDanglingSignal(dangling_id);
-            selected_dangling_ids_.erase(dangling_id);
+            interaction_.selection.dangling_ids.erase(dangling_id);
             EditPayload del_dang;
             del_dang.kind = EditPayload::Kind::kDeleteItems;
             del_dang.removed_dangling_signals.push_back(saved);
@@ -150,7 +157,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
           }
         }
         if (use_macro) {
-          undo_stack_->endMacro();
+          scene_.pages.undo_stack->endMacro();
         }
         const CanvasBlockState* visual = canvas_model_.FindBlock(id);
         if (interaction_config_.edit_key_parameter_on_add && visual &&
@@ -177,9 +184,9 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
               a.rect = {world_pt.x(), world_pt.y(), world_pt.x() + 180.0,
                         world_pt.y() + 68.0};
               if (!CheckQuickInsertRect(a.rect) ||
-                  !CheckIdCapacity(next_annotation_id_))
+                  !CheckIdCapacity(scene_.routing.next_annotation_id))
                 return;
-              a.id = next_annotation_id_++;
+              a.id = scene_.routing.next_annotation_id++;
               a.kind = action_id == QStringLiteral("create_markup")
                            ? CanvasAnnotationKind::kMarkup
                            : CanvasAnnotationKind::kNote;
@@ -203,9 +210,9 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
               a.rect = {world_pt.x(), world_pt.y(), world_pt.x() + 240.0,
                         world_pt.y() + 160.0};
               if (!CheckQuickInsertRect(a.rect) ||
-                  !CheckIdCapacity(next_annotation_id_))
+                  !CheckIdCapacity(scene_.routing.next_annotation_id))
                 return;
-              a.id = next_annotation_id_++;
+              a.id = scene_.routing.next_annotation_id++;
               a.kind = CanvasAnnotationKind::kArea;
               a.text = "Area";
               a.z_order = canvas_model_.NextZOrder();
@@ -236,7 +243,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   connect(overlays_.editor_palette, &EditorPaletteWidget::ToolSelected, this,
           [this](PaletteTool tool) {
             overlays_.palette_tool = tool;
-            UpdateIdleCursor(last_mouse_pos_,
+            UpdateIdleCursor(interaction_.pointer.last_mouse_pos,
                              QApplication::keyboardModifiers());
           });
   connect(overlays_.editor_palette, &EditorPaletteWidget::CreateImageRequested,
@@ -244,9 +251,9 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
             if (GuardCanvasLocked()) return;
             const QPointF center =
                 ScreenToWorld(QPointF(width() * 0.5, height() * 0.5));
-            if (!CheckIdCapacity(next_annotation_id_)) return;
+            if (!CheckIdCapacity(scene_.routing.next_annotation_id)) return;
             CanvasAnnotation img;
-            img.id = next_annotation_id_++;
+            img.id = scene_.routing.next_annotation_id++;
             img.kind = CanvasAnnotationKind::kImage;
             img.rect = {center.x() - 70.0, center.y() - 45.0, center.x() + 70.0,
                         center.y() + 45.0};
@@ -280,7 +287,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   connect(overlays_.trace_nav_bar, &TraceNavBarWidget::TogglePortValueRequested,
           this, [this]() {
             if (trace_state_.anchor_conn != 0) {
-              simulation_visual_preview_enabled_ = true;
+              scene_.visual.simulation_preview_enabled = true;
               CanvasSignalState& s =
                   canvas_model_.EnsureSignal(trace_state_.anchor_conn);
               s.simulation_value_visible = !s.simulation_value_visible;
@@ -380,7 +387,8 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   connect(overlays_.browser_toggle_pill, &QPushButton::clicked, this,
           &CanvasWidget::ToggleModelBrowserRequested);
   connect(overlays_.data_badge_pill, &QPushButton::clicked, this, [this]() {
-    SetCompilationVisualPreviewEnabled(!compilation_visual_preview_enabled_);
+    SetCompilationVisualPreviewEnabled(
+        !scene_.visual.compilation_preview_enabled);
   });
   connect(overlays_.minimap_toggle_pill, &QPushButton::clicked, this,
           &CanvasWidget::CycleMinimapMode);
@@ -401,15 +409,15 @@ CanvasWidget::~CanvasWidget() {
   view_anim_timer_.stop();
   overlays_.inline_edit.target = EditPayload::TextTarget::kNone;
   overlays_.DetachInlineEditors(this, /*delete_widgets=*/false);
-  undo_stack_ = nullptr;
-  page_undo_stacks_.clear();
+  scene_.pages.undo_stack = nullptr;
+  scene_.pages.page_undo_stacks.clear();
   async_router_.reset();
   sync_router_.reset();
 }
 
 bool CanvasWidget::is_project_dirty() const {
-  if (project_modified_) return true;
-  for (const auto& entry : page_undo_stacks_) {
+  if (scene_.pages.project_modified) return true;
+  for (const auto& entry : scene_.pages.page_undo_stacks) {
     if (!entry.second->isClean()) return true;
   }
   return false;
@@ -417,30 +425,30 @@ bool CanvasWidget::is_project_dirty() const {
 
 void CanvasWidget::FinishPendingEdits() {
   CommitInlineEdit();
-  if (drag_kind_ != DragKind::kNone) CommitActiveDrag();
+  if (interaction_.pointer.drag_kind != DragKind::kNone) CommitActiveDrag();
 }
 
 void CanvasWidget::MarkProjectModified() {
-  project_modified_ = true;
+  scene_.pages.project_modified = true;
   emit StatusChanged();
 }
 
 void CanvasWidget::ClearUndoPreservingChanges() {
-  if (!undo_stack_) return;
-  const bool dirty = !undo_stack_->isClean();
-  undo_stack_->clear();
-  if (dirty) undo_stack_->resetClean();
+  if (!scene_.pages.undo_stack) return;
+  const bool dirty = !scene_.pages.undo_stack->isClean();
+  scene_.pages.undo_stack->clear();
+  if (dirty) scene_.pages.undo_stack->resetClean();
 }
 
 QUndoStack* CanvasWidget::EnsurePageUndoStack(localroute::Id page_id) {
-  auto it = page_undo_stacks_.find(page_id);
-  if (it != page_undo_stacks_.end() && it->second) {
+  auto it = scene_.pages.page_undo_stacks.find(page_id);
+  if (it != scene_.pages.page_undo_stacks.end() && it->second) {
     return it->second.get();
   }
   auto stack = std::make_unique<QUndoStack>(nullptr);
   stack->setUndoLimit(static_cast<int>(InteractionConfig::kUndoStackLimit));
   QUndoStack* raw = stack.get();
-  page_undo_stacks_[page_id] = std::move(stack);
+  scene_.pages.page_undo_stacks[page_id] = std::move(stack);
   return raw;
 }
 
@@ -450,76 +458,76 @@ void CanvasWidget::ClearTransientInteractionState() {
   hover_name_timer_.stop();
   CancelCameraAnimation();
   render_state_.backdrop.Release();
-  hover_name_revealed_block_id_ = 0;
+  interaction_.selection.hover_name_revealed_block_id = 0;
   CancelInlineEdit();
   overlays_.HideTransientPopups();
   if (overlays_.trace_nav_bar) overlays_.trace_nav_bar->hide();
-  pressed_already_single_selected_block_ = false;
-  pressed_single_block_id_ = 0;
-  goto_tear_off_active_ = false;
-  goto_tear_off_source_id_ = 0;
+  interaction_.selection.pressed_already_single_selected_block = false;
+  interaction_.selection.pressed_single_block_id = 0;
+  interaction_.selection.goto_tear_off_active = false;
+  interaction_.selection.goto_tear_off_source_id = 0;
   active_gesture_.emplace<std::monostate>();
   overlays_.inline_edit.port_label_block_id = 0;
   overlays_.inline_edit.port_label_pin_index = -1;
 
-  drag_kind_ = DragKind::kNone;
-  drag_button_ = Qt::NoButton;
-  pan_button_ = Qt::NoButton;
-  right_drag_exceeded_ = false;
-  space_pressed_ = false;
-  space_gesture_consumed_ = false;
-  shift_at_press_ = false;
-  shift_click_toggle_pending_ = false;
-  shift_click_block_ = 0;
-  minimap_visible_ = false;
-  has_empty_box_cue_ = false;
-  hover_pin_ = PinHit{};
-  wire_src_ = PinHit{};
-  click_connect_active_ = false;
-  click_connect_src_ = PinHit{};
-  click_connect_dangling_id_ = 0;
-  compatible_port_targets_.clear();
-  compatible_dangling_targets_.clear();
-  drag_dangling_id_ = 0;
-  hover_branch_target_ = BranchTargetHit{};
-  hover_busbar_target_ = BusbarAttachTarget{};
-  dynamic_plus_block_id_ = 0;
-  active_guides_.clear();
-  split_preview_ = SplitTargetPreview{};
-  preconnect_preview_ = PreconnectPreview{};
-  ctrl_dup_armed_ = false;
-  ctrl_click_block_ = 0;
-  ctrl_click_was_selected_ = false;
-  has_pending_dup_cmd_ = false;
-  pending_dup_cmd_ = EditPayload{};
-  drag_initial_rects_.clear();
-  drag_initial_routes_.clear();
-  drag_initial_annotations_.clear();
-  drag_before_annotations_snapshot_.clear();
-  dup_prev_selected_blocks_.clear();
-  click_selected_candidate_block_ = 0;
-  shift_disconnected_conns_.clear();
-  shift_signal_visuals_.clear();
-  shift_dangling_signals_.clear();
-  shift_disconnect_performed_ = false;
-  drag_duplicate_ = false;
-  selected_dangling_ids_.clear();
-  selected_area_id_ = 0;
-  selected_area_ids_.clear();
-  selected_annotations_.clear();
-  last_trimmed_hi_conns_.clear();
-  has_last_signal_click_ = false;
-  last_signal_click_conn_id_ = 0;
-  hover_area_id_ = 0;
-  hover_area_edge_ = -1;
+  interaction_.pointer.drag_kind = DragKind::kNone;
+  interaction_.pointer.drag_button = Qt::NoButton;
+  interaction_.pointer.pan_button = Qt::NoButton;
+  interaction_.pointer.right_drag_exceeded = false;
+  interaction_.pointer.space_pressed = false;
+  interaction_.pointer.space_gesture_consumed = false;
+  interaction_.pointer.shift_at_press = false;
+  interaction_.pointer.shift_click_toggle_pending = false;
+  interaction_.pointer.shift_click_block = 0;
+  interaction_.pointer.minimap_visible = false;
+  interaction_.pointer.has_empty_box_cue = false;
+  interaction_.wiring.hover_pin = PinHit{};
+  interaction_.wiring.wire_src = PinHit{};
+  interaction_.wiring.click_connect_active = false;
+  interaction_.wiring.click_connect_src = PinHit{};
+  interaction_.wiring.click_connect_dangling_id = 0;
+  interaction_.wiring.compatible_port_targets.clear();
+  interaction_.wiring.compatible_dangling_targets.clear();
+  interaction_.wiring.drag_dangling_id = 0;
+  interaction_.wiring.hover_branch_target = BranchTargetHit{};
+  interaction_.wiring.hover_busbar_target = BusbarAttachTarget{};
+  interaction_.wiring.dynamic_plus_block_id = 0;
+  interaction_.block_drag.active_guides.clear();
+  interaction_.block_drag.split_preview = SplitTargetPreview{};
+  interaction_.block_drag.preconnect_preview = PreconnectPreview{};
+  interaction_.block_drag.ctrl_dup_armed = false;
+  interaction_.block_drag.ctrl_click_block = 0;
+  interaction_.block_drag.ctrl_click_was_selected = false;
+  interaction_.block_drag.has_pending_dup_cmd = false;
+  interaction_.block_drag.pending_dup_cmd = EditPayload{};
+  interaction_.block_drag.initial_rects.clear();
+  interaction_.block_drag.initial_routes.clear();
+  interaction_.block_drag.initial_annotations.clear();
+  interaction_.block_drag.before_annotations_snapshot.clear();
+  interaction_.block_drag.dup_prev_selected_blocks.clear();
+  interaction_.selection.click_selected_candidate_block = 0;
+  interaction_.block_drag.shift_disconnected_conns.clear();
+  interaction_.block_drag.shift_signal_visuals.clear();
+  interaction_.block_drag.shift_dangling_signals.clear();
+  interaction_.block_drag.shift_disconnect_performed = false;
+  interaction_.block_drag.duplicate = false;
+  interaction_.selection.dangling_ids.clear();
+  interaction_.selection.selected_area_id = 0;
+  interaction_.selection.area_ids.clear();
+  interaction_.selection.annotations.clear();
+  interaction_.selection.last_trimmed_hi_conns.clear();
+  interaction_.selection.has_last_signal_click = false;
+  interaction_.selection.last_signal_click_conn_id = 0;
+  interaction_.selection.hover_area_id = 0;
+  interaction_.selection.hover_area_edge = -1;
   ClearReferenceSelection();
-  focused_block_id_ = 0;
-  hover_block_id_ = 0;
+  interaction_.pointer.focused_block_id = 0;
+  interaction_.selection.hover_block_id = 0;
   bp_highlight_conn_id_ = 0;
-  active_healing_id_ = 0;
+  interaction_.pointer.active_healing_id = 0;
   format_painter_active_ = false;
   trace_state_ = TraceState{};
-  has_drop_ghost_ = false;
+  interaction_.wiring.has_drop_ghost = false;
   setCursor(Qt::ArrowCursor);
 }
 
@@ -539,10 +547,10 @@ const localroute::LocalOrthogonalRouter& CanvasWidget::ActiveView() const {
 }
 
 void CanvasWidget::RefreshWorldBounds() {
-  const localroute::Rect prev = world_bounds_;
+  const localroute::Rect prev = scene_.routing.world_bounds;
   const auto& blocks = ActiveView().all_blocks();
   if (blocks.empty()) {
-    world_bounds_ = {-400.0, -300.0, 400.0, 300.0};
+    scene_.routing.world_bounds = {-400.0, -300.0, 400.0, 300.0};
   } else {
     double min_x = std::numeric_limits<double>::max();
     double min_y = std::numeric_limits<double>::max();
@@ -555,12 +563,12 @@ void CanvasWidget::RefreshWorldBounds() {
       max_x = std::max(max_x, r.r);
       max_y = std::max(max_y, r.b);
     }
-    world_bounds_ = {min_x, min_y, max_x, max_y};
+    scene_.routing.world_bounds = {min_x, min_y, max_x, max_y};
   }
-  if (std::abs(prev.l - world_bounds_.l) > 1e-6 ||
-      std::abs(prev.t - world_bounds_.t) > 1e-6 ||
-      std::abs(prev.r - world_bounds_.r) > 1e-6 ||
-      std::abs(prev.b - world_bounds_.b) > 1e-6) {
+  if (std::abs(prev.l - scene_.routing.world_bounds.l) > 1e-6 ||
+      std::abs(prev.t - scene_.routing.world_bounds.t) > 1e-6 ||
+      std::abs(prev.r - scene_.routing.world_bounds.r) > 1e-6 ||
+      std::abs(prev.b - scene_.routing.world_bounds.b) > 1e-6) {
     InvalidateMinimapCache(false);
   }
 }
@@ -592,22 +600,22 @@ bool CanvasWidget::CheckIdCapacity(localroute::Id next, std::uint64_t count) {
 
 void CanvasWidget::PushEditPayload(EditPayload payload, const QString& text,
                                    bool already_applied) {
-  if (!undo_stack_) return;
+  if (!scene_.pages.undo_stack) return;
   InvalidateMinimapCache(false);
   auto* cmd =
       new CanvasEditCommand(this, std::move(payload), text, already_applied);
   const bool track_large =
       cmd->payload().kind == EditPayload::Kind::kAutoArrange &&
       cmd->payload().after_rects.size() >= 1000;
-  undo_stack_->push(cmd);
+  scene_.pages.undo_stack->push(cmd);
   emit StatusChanged();
   if (track_large) {
-    large_auto_arrange_cmds_.push_back(cmd);
+    scene_.pages.large_auto_arrange_cmds.push_back(cmd);
     const std::size_t limit = std::max<std::size_t>(
         1, interaction_config_.auto_layout_max_undo_snapshots);
-    while (large_auto_arrange_cmds_.size() > limit) {
-      CanvasEditCommand* oldest = large_auto_arrange_cmds_.front();
-      large_auto_arrange_cmds_.pop_front();
+    while (scene_.pages.large_auto_arrange_cmds.size() > limit) {
+      CanvasEditCommand* oldest = scene_.pages.large_auto_arrange_cmds.front();
+      scene_.pages.large_auto_arrange_cmds.pop_front();
       if (oldest) {
         oldest->PruneRoutes();
       }
@@ -616,11 +624,11 @@ void CanvasWidget::PushEditPayload(EditPayload payload, const QString& text,
 }
 
 void CanvasWidget::UnregisterLargeAutoArrangeCommand(CanvasEditCommand* cmd) {
-  if (!cmd || large_auto_arrange_cmds_.empty()) return;
-  for (auto it = large_auto_arrange_cmds_.begin();
-       it != large_auto_arrange_cmds_.end();) {
+  if (!cmd || scene_.pages.large_auto_arrange_cmds.empty()) return;
+  for (auto it = scene_.pages.large_auto_arrange_cmds.begin();
+       it != scene_.pages.large_auto_arrange_cmds.end();) {
     if (*it == cmd) {
-      it = large_auto_arrange_cmds_.erase(it);
+      it = scene_.pages.large_auto_arrange_cmds.erase(it);
     } else {
       ++it;
     }
@@ -652,17 +660,17 @@ void CanvasWidget::RestoreRoutesBatch(
 }
 
 void CanvasWidget::CaptureInternalDragRoutes() {
-  drag_initial_routes_.clear();
-  if (drag_initial_rects_.empty()) return;
+  interaction_.block_drag.initial_routes.clear();
+  if (interaction_.block_drag.initial_rects.empty()) return;
   const auto& view = ActiveView();
   const auto& all_routes = view.all_routes();
   std::unordered_set<localroute::Id> seen_cids;
-  for (const auto& entry : drag_initial_rects_) {
+  for (const auto& entry : interaction_.block_drag.initial_rects) {
     for (localroute::Id cid : view.adjacent_conns(entry.first)) {
       if (!seen_cids.insert(cid).second) continue;
       const auto route = all_routes.find(cid);
       if (route != all_routes.end()) {
-        drag_initial_routes_.emplace_back(cid, route->second);
+        interaction_.block_drag.initial_routes.emplace_back(cid, route->second);
       }
     }
   }
@@ -672,11 +680,12 @@ std::vector<localroute::Id> CanvasWidget::BoundaryDragConnectors() const {
   const auto& view = ActiveView();
   const auto& all_conns = view.all_conns();
   std::unordered_set<localroute::Id> moved;
-  moved.reserve(drag_initial_rects_.size());
-  for (const auto& entry : drag_initial_rects_) moved.insert(entry.first);
+  moved.reserve(interaction_.block_drag.initial_rects.size());
+  for (const auto& entry : interaction_.block_drag.initial_rects)
+    moved.insert(entry.first);
   std::unordered_set<localroute::Id> seen;
   std::vector<localroute::Id> boundary;
-  for (const auto& entry : drag_initial_rects_) {
+  for (const auto& entry : interaction_.block_drag.initial_rects) {
     for (localroute::Id cid : view.adjacent_conns(entry.first)) {
       if (!seen.insert(cid).second) continue;
       const auto cit = all_conns.find(cid);
@@ -693,10 +702,11 @@ std::vector<localroute::Id> CanvasWidget::BoundaryDragConnectors() const {
 void CanvasWidget::RestoreInternalDragRoutes(
     double dx, double dy, std::vector<localroute::Id>* restored_ids) {
   std::unordered_set<localroute::Id> moved;
-  moved.reserve(drag_initial_rects_.size());
-  for (const auto& entry : drag_initial_rects_) moved.insert(entry.first);
+  moved.reserve(interaction_.block_drag.initial_rects.size());
+  for (const auto& entry : interaction_.block_drag.initial_rects)
+    moved.insert(entry.first);
   const auto& conns = ActiveView().all_conns();
-  for (const auto& entry : drag_initial_routes_) {
+  for (const auto& entry : interaction_.block_drag.initial_routes) {
     const auto conn = conns.find(entry.first);
     if (conn == conns.end() || !moved.count(conn->second.src) ||
         !moved.count(conn->second.dst) ||
@@ -786,7 +796,7 @@ void CanvasWidget::RemoveBlockIncremental(localroute::Id bid) {
     EnsureAsyncTimerRunning();
   }
   canvas_model_.RemoveBlock(bid);
-  content_preview_cache_.erase(bid);
+  scene_.pages.content_preview_cache.erase(bid);
   for (localroute::Id cid : removed_conns) {
     canvas_model_.RemoveSignal(cid);
     RemoveRouteCacheEntry(cid);
@@ -869,26 +879,28 @@ void CanvasWidget::RemoveConnectorIncremental(localroute::Id cid) {
 }
 
 void CanvasWidget::ClearAllSelectionSets() {
-  selected_blocks_.clear();
-  highlighted_conns_.clear();
-  selected_dangling_ids_.clear();
-  selected_annotations_.clear();
-  selected_area_ids_.clear();
-  selected_area_id_ = 0;
+  interaction_.selection.blocks.clear();
+  interaction_.selection.highlighted_conns.clear();
+  interaction_.selection.dangling_ids.clear();
+  interaction_.selection.annotations.clear();
+  interaction_.selection.area_ids.clear();
+  interaction_.selection.selected_area_id = 0;
   ClearReferenceSelection();
-  has_last_signal_click_ = false;
-  last_signal_click_conn_id_ = 0;
+  interaction_.selection.has_last_signal_click = false;
+  interaction_.selection.last_signal_click_conn_id = 0;
 }
 
 std::size_t CanvasWidget::TotalSelectedItemCount() const {
-  std::size_t area_cnt = selected_area_ids_.size();
-  if (selected_area_id_ != 0 &&
-      selected_area_ids_.count(selected_area_id_) == 0) {
+  std::size_t area_cnt = interaction_.selection.area_ids.size();
+  if (interaction_.selection.selected_area_id != 0 &&
+      interaction_.selection.area_ids.count(
+          interaction_.selection.selected_area_id) == 0) {
     ++area_cnt;
   }
-  return selected_blocks_.size() + highlighted_conns_.size() +
-         selected_dangling_ids_.size() + selected_annotations_.size() +
-         area_cnt;
+  return interaction_.selection.blocks.size() +
+         interaction_.selection.highlighted_conns.size() +
+         interaction_.selection.dangling_ids.size() +
+         interaction_.selection.annotations.size() + area_cnt;
 }
 
 bool CanvasWidget::IsMultiSelectionActive() const {
@@ -896,15 +908,17 @@ bool CanvasWidget::IsMultiSelectionActive() const {
 }
 
 bool CanvasWidget::IsReferenceConnEnhanced(localroute::Id cid) const {
-  if (reference_kind_ != ReferenceSelectionKind::kConn ||
-      reference_conn_id_ == 0 || reference_conn_id_ != cid ||
-      highlighted_conns_.count(cid) == 0) {
+  if (interaction_.selection.reference_kind != ReferenceSelectionKind::kConn ||
+      interaction_.selection.reference_conn_id == 0 ||
+      interaction_.selection.reference_conn_id != cid ||
+      interaction_.selection.highlighted_conns.count(cid) == 0) {
     return false;
   }
-  const bool no_other_sel =
-      selected_blocks_.empty() && selected_dangling_ids_.empty() &&
-      selected_annotations_.empty() && selected_area_ids_.empty() &&
-      selected_area_id_ == 0;
+  const bool no_other_sel = interaction_.selection.blocks.empty() &&
+                            interaction_.selection.dangling_ids.empty() &&
+                            interaction_.selection.annotations.empty() &&
+                            interaction_.selection.area_ids.empty() &&
+                            interaction_.selection.selected_area_id == 0;
   if (no_other_sel && AreHighlightedConnsSingleNet()) {
     return false;
   }
@@ -913,10 +927,12 @@ bool CanvasWidget::IsReferenceConnEnhanced(localroute::Id cid) const {
 
 bool CanvasWidget::ShouldDrawReferenceBlockBrackets() const {
   return IsMultiSelectionActive() &&
-         reference_kind_ == ReferenceSelectionKind::kBlock &&
-         reference_block_id_ != 0 &&
-         selected_blocks_.count(reference_block_id_) != 0 &&
-         !IsBusbarBlock(reference_block_id_);
+         interaction_.selection.reference_kind ==
+             ReferenceSelectionKind::kBlock &&
+         interaction_.selection.reference_block_id != 0 &&
+         interaction_.selection.blocks.count(
+             interaction_.selection.reference_block_id) != 0 &&
+         !IsBusbarBlock(interaction_.selection.reference_block_id);
 }
 
 void CanvasWidget::SetReferenceBlock(localroute::Id id) {
@@ -924,9 +940,9 @@ void CanvasWidget::SetReferenceBlock(localroute::Id id) {
     ClearReferenceSelection();
     return;
   }
-  reference_kind_ = ReferenceSelectionKind::kBlock;
-  reference_block_id_ = id;
-  reference_conn_id_ = 0;
+  interaction_.selection.reference_kind = ReferenceSelectionKind::kBlock;
+  interaction_.selection.reference_block_id = id;
+  interaction_.selection.reference_conn_id = 0;
 }
 
 void CanvasWidget::SetReferenceConn(localroute::Id id) {
@@ -934,58 +950,63 @@ void CanvasWidget::SetReferenceConn(localroute::Id id) {
     ClearReferenceSelection();
     return;
   }
-  reference_kind_ = ReferenceSelectionKind::kConn;
-  reference_conn_id_ = id;
-  reference_block_id_ = 0;
+  interaction_.selection.reference_kind = ReferenceSelectionKind::kConn;
+  interaction_.selection.reference_conn_id = id;
+  interaction_.selection.reference_block_id = 0;
 }
 
 void CanvasWidget::ClearReferenceSelection() {
-  reference_kind_ = ReferenceSelectionKind::kNone;
-  reference_block_id_ = 0;
-  reference_conn_id_ = 0;
+  interaction_.selection.reference_kind = ReferenceSelectionKind::kNone;
+  interaction_.selection.reference_block_id = 0;
+  interaction_.selection.reference_conn_id = 0;
 }
 
 void CanvasWidget::ReconcileReferenceSelection() {
-  if (reference_kind_ == ReferenceSelectionKind::kBlock &&
-      reference_block_id_ != 0 &&
-      selected_blocks_.count(reference_block_id_) != 0) {
+  if (interaction_.selection.reference_kind == ReferenceSelectionKind::kBlock &&
+      interaction_.selection.reference_block_id != 0 &&
+      interaction_.selection.blocks.count(
+          interaction_.selection.reference_block_id) != 0) {
     return;
   }
-  if (reference_kind_ == ReferenceSelectionKind::kConn &&
-      reference_conn_id_ != 0 &&
-      highlighted_conns_.count(reference_conn_id_) != 0) {
+  if (interaction_.selection.reference_kind == ReferenceSelectionKind::kConn &&
+      interaction_.selection.reference_conn_id != 0 &&
+      interaction_.selection.highlighted_conns.count(
+          interaction_.selection.reference_conn_id) != 0) {
     return;
   }
-  if (!selected_blocks_.empty()) {
-    SetReferenceBlock(*selected_blocks_.begin());
-  } else if (!highlighted_conns_.empty()) {
-    SetReferenceConn(*highlighted_conns_.begin());
+  if (!interaction_.selection.blocks.empty()) {
+    SetReferenceBlock(*interaction_.selection.blocks.begin());
+  } else if (!interaction_.selection.highlighted_conns.empty()) {
+    SetReferenceConn(*interaction_.selection.highlighted_conns.begin());
   } else {
     ClearReferenceSelection();
   }
 }
 
 void CanvasWidget::CaptureSelectedAnnotationsForDrag() {
-  drag_initial_annotations_.clear();
-  drag_before_annotations_snapshot_.clear();
-  std::unordered_set<localroute::Id> ids = selected_annotations_;
-  ids.insert(selected_area_ids_.begin(), selected_area_ids_.end());
-  if (selected_area_id_ != 0) ids.insert(selected_area_id_);
+  interaction_.block_drag.initial_annotations.clear();
+  interaction_.block_drag.before_annotations_snapshot.clear();
+  std::unordered_set<localroute::Id> ids = interaction_.selection.annotations;
+  ids.insert(interaction_.selection.area_ids.begin(),
+             interaction_.selection.area_ids.end());
+  if (interaction_.selection.selected_area_id != 0)
+    ids.insert(interaction_.selection.selected_area_id);
   if (ids.empty()) return;
   // Ordinary one-note drags already captured the initial rectangle at press.
   const auto* note = Gesture<AnnotationMoveSession>();
-  if (drag_kind_ == DragKind::kMoveAnnotation && note && ids.size() == 1 &&
-      ids.count(note->id)) {
+  if (interaction_.pointer.drag_kind == DragKind::kMoveAnnotation && note &&
+      ids.size() == 1 && ids.count(note->id)) {
     return;
   }
-  drag_before_annotations_snapshot_ = canvas_model_.annotations();
+  interaction_.block_drag.before_annotations_snapshot =
+      canvas_model_.annotations();
   for (const CanvasAnnotation& a : canvas_model_.annotations()) {
     if (ids.count(a.id)) {
-      drag_initial_annotations_.emplace_back(a.id, a.rect);
+      interaction_.block_drag.initial_annotations.emplace_back(a.id, a.rect);
     }
   }
-  if (drag_initial_annotations_.empty()) {
-    drag_before_annotations_snapshot_.clear();
+  if (interaction_.block_drag.initial_annotations.empty()) {
+    interaction_.block_drag.before_annotations_snapshot.clear();
   }
 }
 
@@ -994,38 +1015,43 @@ void CanvasWidget::PruneStaleSelectionAndClickConnect() {
   const auto& live_blocks = view.all_blocks();
   const auto& live_conns = view.all_conns();
 
-  for (auto it = selected_blocks_.begin(); it != selected_blocks_.end();) {
+  for (auto it = interaction_.selection.blocks.begin();
+       it != interaction_.selection.blocks.end();) {
     if (!live_blocks.count(*it)) {
-      it = selected_blocks_.erase(it);
+      it = interaction_.selection.blocks.erase(it);
     } else {
       ++it;
     }
   }
-  for (auto it = highlighted_conns_.begin(); it != highlighted_conns_.end();) {
+  for (auto it = interaction_.selection.highlighted_conns.begin();
+       it != interaction_.selection.highlighted_conns.end();) {
     if (!live_conns.count(*it)) {
-      it = highlighted_conns_.erase(it);
+      it = interaction_.selection.highlighted_conns.erase(it);
     } else {
       ++it;
     }
   }
   ReconcileReferenceSelection();
-  if (focused_block_id_ != 0 && !live_blocks.count(focused_block_id_)) {
-    focused_block_id_ = reference_block_id_;
+  if (interaction_.pointer.focused_block_id != 0 &&
+      !live_blocks.count(interaction_.pointer.focused_block_id)) {
+    interaction_.pointer.focused_block_id =
+        interaction_.selection.reference_block_id;
   }
-  if (last_signal_click_conn_id_ != 0 &&
-      !highlighted_conns_.count(last_signal_click_conn_id_)) {
-    has_last_signal_click_ = false;
-    last_signal_click_conn_id_ = 0;
+  if (interaction_.selection.last_signal_click_conn_id != 0 &&
+      !interaction_.selection.highlighted_conns.count(
+          interaction_.selection.last_signal_click_conn_id)) {
+    interaction_.selection.has_last_signal_click = false;
+    interaction_.selection.last_signal_click_conn_id = 0;
   }
 
   std::unordered_set<localroute::Id> live_dangling;
   for (const CanvasDanglingSignal& d : canvas_model_.dangling_signals()) {
     live_dangling.insert(d.id);
   }
-  for (auto it = selected_dangling_ids_.begin();
-       it != selected_dangling_ids_.end();) {
+  for (auto it = interaction_.selection.dangling_ids.begin();
+       it != interaction_.selection.dangling_ids.end();) {
     if (!live_dangling.count(*it)) {
-      it = selected_dangling_ids_.erase(it);
+      it = interaction_.selection.dangling_ids.erase(it);
     } else {
       ++it;
     }
@@ -1035,39 +1061,43 @@ void CanvasWidget::PruneStaleSelectionAndClickConnect() {
   for (const CanvasAnnotation& a : canvas_model_.annotations()) {
     live_annotations.insert(a.id);
   }
-  for (auto it = selected_annotations_.begin();
-       it != selected_annotations_.end();) {
+  for (auto it = interaction_.selection.annotations.begin();
+       it != interaction_.selection.annotations.end();) {
     if (!live_annotations.count(*it)) {
-      it = selected_annotations_.erase(it);
+      it = interaction_.selection.annotations.erase(it);
     } else {
       ++it;
     }
   }
-  for (auto it = selected_area_ids_.begin(); it != selected_area_ids_.end();) {
+  for (auto it = interaction_.selection.area_ids.begin();
+       it != interaction_.selection.area_ids.end();) {
     if (!live_annotations.count(*it)) {
-      it = selected_area_ids_.erase(it);
+      it = interaction_.selection.area_ids.erase(it);
     } else {
       ++it;
     }
   }
-  if (selected_area_id_ != 0 && !live_annotations.count(selected_area_id_)) {
-    selected_area_id_ = 0;
+  if (interaction_.selection.selected_area_id != 0 &&
+      !live_annotations.count(interaction_.selection.selected_area_id)) {
+    interaction_.selection.selected_area_id = 0;
   }
 
-  if (click_connect_active_) {
-    const bool src_missing = !click_connect_src_.valid ||
-                             !live_blocks.count(click_connect_src_.block_id);
+  if (interaction_.wiring.click_connect_active) {
+    const bool src_missing =
+        !interaction_.wiring.click_connect_src.valid ||
+        !live_blocks.count(interaction_.wiring.click_connect_src.block_id);
     const bool dangling_missing =
-        click_connect_dangling_id_ != 0 &&
-        !live_dangling.count(click_connect_dangling_id_);
+        interaction_.wiring.click_connect_dangling_id != 0 &&
+        !live_dangling.count(interaction_.wiring.click_connect_dangling_id);
     if (src_missing || dangling_missing) {
       CancelPortClickConnect();
     } else {
-      compatible_port_targets_ =
-          CollectCompatiblePortTargets(click_connect_src_);
-      if (click_connect_dangling_id_ == 0) {
-        compatible_dangling_targets_ =
-            CollectCompatibleDanglingTargets(click_connect_src_);
+      interaction_.wiring.compatible_port_targets =
+          CollectCompatiblePortTargets(interaction_.wiring.click_connect_src);
+      if (interaction_.wiring.click_connect_dangling_id == 0) {
+        interaction_.wiring.compatible_dangling_targets =
+            CollectCompatibleDanglingTargets(
+                interaction_.wiring.click_connect_src);
       }
     }
   }
@@ -1076,8 +1106,10 @@ void CanvasWidget::PruneStaleSelectionAndClickConnect() {
 void CanvasWidget::RefreshAfterIncrementalEdit() {
   SyncRouterEquipotentialNets();
   const auto& view = ActiveView();
-  current_block_count_ = static_cast<unsigned>(view.all_blocks().size());
-  current_conn_count_ = static_cast<unsigned>(view.all_conns().size());
+  scene_.routing.current_block_count =
+      static_cast<unsigned>(view.all_blocks().size());
+  scene_.routing.current_conn_count =
+      static_cast<unsigned>(view.all_conns().size());
   RefreshWorldBounds();
   EnsureAsyncTimerRunning();
   SyncActionBarOverlay();

@@ -94,8 +94,10 @@ void CanvasWidget::StepCameraAnimation() {
 void CanvasWidget::FitAll() {
   pending_initial_center_ = false;
   RefreshWorldBounds();
-  const double bw = std::max(1.0, world_bounds_.r - world_bounds_.l);
-  const double bh = std::max(1.0, world_bounds_.b - world_bounds_.t);
+  const double bw = std::max(
+      1.0, scene_.routing.world_bounds.r - scene_.routing.world_bounds.l);
+  const double bh = std::max(
+      1.0, scene_.routing.world_bounds.b - scene_.routing.world_bounds.t);
   const double pad = std::max(
       interaction_config_.fit_padding_min_px,
       std::min(width(), height()) * interaction_config_.fit_padding_fraction);
@@ -114,8 +116,10 @@ void CanvasWidget::FitAll() {
   const double target_zoom = std::clamp(std::min(vw / bw, vh / bh),
                                         interaction_config_.minimum_zoom,
                                         interaction_config_.maximum_zoom);
-  const double cx = (world_bounds_.l + world_bounds_.r) * 0.5;
-  const double cy = (world_bounds_.t + world_bounds_.b) * 0.5;
+  const double cx =
+      (scene_.routing.world_bounds.l + scene_.routing.world_bounds.r) * 0.5;
+  const double cy =
+      (scene_.routing.world_bounds.t + scene_.routing.world_bounds.b) * 0.5;
   const QPointF target_pan(left_pad + vw * 0.5 - cx * target_zoom,
                            height() * 0.5 - cy * target_zoom);
   AnimateCameraTo(target_zoom, target_pan);
@@ -146,8 +150,9 @@ void CanvasWidget::ZoomToBlock(localroute::Id block_id) {
 
 void CanvasWidget::FitSelection() {
   pending_initial_center_ = false;
-  if (selected_blocks_.empty() && highlighted_conns_.empty() &&
-      selected_area_id_ == 0) {
+  if (interaction_.selection.blocks.empty() &&
+      interaction_.selection.highlighted_conns.empty() &&
+      interaction_.selection.selected_area_id == 0) {
     FitAll();
     return;
   }
@@ -166,13 +171,13 @@ void CanvasWidget::FitSelection() {
     bounds.r = std::max(bounds.r, x);
     bounds.b = std::max(bounds.b, y);
   };
-  for (localroute::Id id : selected_blocks_) {
+  for (localroute::Id id : interaction_.selection.blocks) {
     const auto it = blocks.find(id);
     if (it == blocks.end()) continue;
     expand_point(it->second.rect.l, it->second.rect.t);
     expand_point(it->second.rect.r, it->second.rect.b);
   }
-  for (localroute::Id cid : highlighted_conns_) {
+  for (localroute::Id cid : interaction_.selection.highlighted_conns) {
     const auto cit = conns.find(cid);
     if (cit == conns.end()) continue;
     const auto bit_s = blocks.find(cit->second.src);
@@ -192,9 +197,9 @@ void CanvasWidget::FitSelection() {
       }
     }
   }
-  if (selected_area_id_ != 0) {
+  if (interaction_.selection.selected_area_id != 0) {
     for (const CanvasAnnotation& ann : canvas_model_.annotations()) {
-      if (ann.id == selected_area_id_) {
+      if (ann.id == interaction_.selection.selected_area_id) {
         expand_point(ann.rect.l, ann.rect.t);
         expand_point(ann.rect.r, ann.rect.b);
         break;
@@ -232,7 +237,7 @@ void CanvasWidget::ResetLocalView() {
   double min_y = std::numeric_limits<double>::max();
   double max_x = std::numeric_limits<double>::lowest();
   double max_y = std::numeric_limits<double>::lowest();
-  for (localroute::Id bid : selected_blocks_) {
+  for (localroute::Id bid : interaction_.selection.blocks) {
     const auto it = blocks.find(bid);
     if (it == blocks.end()) continue;
     has_sel = true;
@@ -249,8 +254,10 @@ void CanvasWidget::ResetLocalView() {
                          height() * 0.5 - cy * target_zoom);
   } else if (!blocks.empty()) {
     RefreshWorldBounds();
-    const double cx = (world_bounds_.l + world_bounds_.r) * 0.5;
-    const double cy = (world_bounds_.t + world_bounds_.b) * 0.5;
+    const double cx =
+        (scene_.routing.world_bounds.l + scene_.routing.world_bounds.r) * 0.5;
+    const double cy =
+        (scene_.routing.world_bounds.t + scene_.routing.world_bounds.b) * 0.5;
     target_pan = QPointF(width() * 0.5 - cx * target_zoom,
                          height() * 0.5 - cy * target_zoom);
   }
@@ -268,8 +275,10 @@ void CanvasWidget::ApplyPendingInitialCenter(bool clear_flag) {
   RefreshWorldBounds();
   QPointF target_pan(width() * 0.5, height() * 0.5);
   if (!ActiveView().all_blocks().empty()) {
-    const double cx = (world_bounds_.l + world_bounds_.r) * 0.5;
-    const double cy = (world_bounds_.t + world_bounds_.b) * 0.5;
+    const double cx =
+        (scene_.routing.world_bounds.l + scene_.routing.world_bounds.r) * 0.5;
+    const double cy =
+        (scene_.routing.world_bounds.t + scene_.routing.world_bounds.b) * 0.5;
     target_pan = QPointF(width() * 0.5 - cx * target_zoom,
                          height() * 0.5 - cy * target_zoom);
   }
@@ -348,11 +357,11 @@ void CanvasWidget::ZoomAt(const QPointF& screen_anchor, double factor) {
 
 void CanvasWidget::ZoomByKeyboard(double factor) {
   QPointF anchor(width() * 0.5, height() * 0.5);
-  if (!selected_blocks_.empty()) {
+  if (!interaction_.selection.blocks.empty()) {
     const auto& blocks = ActiveView().all_blocks();
     localroute::Rect bounds{};
     bool initialized = false;
-    for (localroute::Id id : selected_blocks_) {
+    for (localroute::Id id : interaction_.selection.blocks) {
       const auto it = blocks.find(id);
       if (it == blocks.end()) continue;
       if (!initialized) {
@@ -388,8 +397,10 @@ void CanvasWidget::ScrollBy(const QPointF& screen_delta) {
 bool CanvasWidget::ContentsExceedViewport() const {
   if (ActiveView().all_blocks().empty()) return false;
   const localroute::Rect viewport = WorldViewportRect();
-  return world_bounds_.l < viewport.l || world_bounds_.t < viewport.t ||
-         world_bounds_.r > viewport.r || world_bounds_.b > viewport.b;
+  return scene_.routing.world_bounds.l < viewport.l ||
+         scene_.routing.world_bounds.t < viewport.t ||
+         scene_.routing.world_bounds.r > viewport.r ||
+         scene_.routing.world_bounds.b > viewport.b;
 }
 
 bool CanvasWidget::ShouldShowMinimap() const {
@@ -398,7 +409,7 @@ bool CanvasWidget::ShouldShowMinimap() const {
   const MinimapMode mode = interaction_config_.minimap_mode;
   if (mode == MinimapMode::kAlways) return true;
   if (mode == MinimapMode::kAuto && ContentsExceedViewport()) return true;
-  return minimap_visible_ && ContentsExceedViewport();
+  return interaction_.pointer.minimap_visible && ContentsExceedViewport();
 }
 
 void CanvasWidget::SyncMinimapTogglePill() {
@@ -447,7 +458,7 @@ QRectF CanvasWidget::MinimapCloseRect(const QRectF& map_rect) const {
 }
 
 localroute::Rect CanvasWidget::MinimapWorldBounds() const {
-  localroute::Rect b = world_bounds_;
+  localroute::Rect b = scene_.routing.world_bounds;
   for (const CanvasAnnotation& ann : canvas_model_.annotations()) {
     if (ann.kind == CanvasAnnotationKind::kArea) {
       b.l = std::min(b.l, ann.rect.l);
@@ -552,12 +563,13 @@ std::vector<std::pair<localroute::Id, QString>>
 CanvasWidget::BreadcrumbSegments() const {
   std::vector<std::pair<localroute::Id, QString>> out;
   out.emplace_back(0, QStringLiteral("Model"));
-  for (std::size_t i = 0; i < navigation_stack_.size(); ++i) {
-    const localroute::Id page_id = navigation_stack_[i];
-    const localroute::Id parent_page = i == 0 ? 0 : navigation_stack_[i - 1];
-    const auto parent = saved_pages_.find(parent_page);
+  for (std::size_t i = 0; i < scene_.pages.navigation_stack.size(); ++i) {
+    const localroute::Id page_id = scene_.pages.navigation_stack[i];
+    const localroute::Id parent_page =
+        i == 0 ? 0 : scene_.pages.navigation_stack[i - 1];
+    const auto parent = scene_.pages.saved_pages.find(parent_page);
     const CanvasBlockState* block = nullptr;
-    if (parent != saved_pages_.end()) {
+    if (parent != scene_.pages.saved_pages.end()) {
       block = parent->second->model.FindBlock(page_id);
     }
     const std::string name =
@@ -565,10 +577,13 @@ CanvasWidget::BreadcrumbSegments() const {
     out.emplace_back(
         page_id, QString::fromUtf8(name.data(), static_cast<int>(name.size())));
   }
-  if (navigation_stack_.empty() && current_page_name_ != "Model") {
-    out.emplace_back(current_page_id_,
-                     QString::fromUtf8(current_page_name_.data(),
-                                       static_cast<int>(current_page_name_.size())));
+  if (scene_.pages.navigation_stack.empty() &&
+      scene_.pages.current_page_name != "Model") {
+    out.emplace_back(
+        scene_.pages.current_page_id,
+        QString::fromUtf8(
+            scene_.pages.current_page_name.data(),
+            static_cast<int>(scene_.pages.current_page_name.size())));
   }
   return out;
 }
@@ -584,18 +599,22 @@ QString CanvasWidget::BuildBreadcrumb() const {
 QString CanvasWidget::hierarchy_breadcrumb() const { return BuildBreadcrumb(); }
 
 void CanvasWidget::PushNavHistory() {
-  if (restoring_history_) return;
-  if (nav_history_index_ >= 0 &&
-      nav_history_index_ + 1 < static_cast<int>(nav_history_.size())) {
-    nav_history_.erase(nav_history_.begin() + nav_history_index_ + 1,
-                       nav_history_.end());
+  if (scene_.pages.restoring_history) return;
+  if (scene_.pages.nav_history_index >= 0 &&
+      scene_.pages.nav_history_index + 1 <
+          static_cast<int>(scene_.pages.nav_history.size())) {
+    scene_.pages.nav_history.erase(
+        scene_.pages.nav_history.begin() + scene_.pages.nav_history_index + 1,
+        scene_.pages.nav_history.end());
   }
-  NavHistoryEntry entry{navigation_stack_, current_page_id_, zoom_, pan_offset_};
-  nav_history_.push_back(std::move(entry));
-  if (nav_history_.size() > 64) {
-    nav_history_.erase(nav_history_.begin());
+  NavHistoryEntry entry{scene_.pages.navigation_stack,
+                        scene_.pages.current_page_id, zoom_, pan_offset_};
+  scene_.pages.nav_history.push_back(std::move(entry));
+  if (scene_.pages.nav_history.size() > 64) {
+    scene_.pages.nav_history.erase(scene_.pages.nav_history.begin());
   }
-  nav_history_index_ = static_cast<int>(nav_history_.size()) - 1;
+  scene_.pages.nav_history_index =
+      static_cast<int>(scene_.pages.nav_history.size()) - 1;
 }
 
 void CanvasWidget::SaveCurrentPage() {
@@ -613,15 +632,16 @@ void CanvasWidget::SaveCurrentPage() {
   snapshot->mode = static_cast<int>(mode_);
   snapshot->zoom = zoom_;
   snapshot->pan_offset = pan_offset_;
-  snapshot->name = current_page_name_;
+  snapshot->name = scene_.pages.current_page_name;
   snapshot->parent_subsystem_id =
-      navigation_stack_.size() < 2
+      scene_.pages.navigation_stack.size() < 2
           ? 0
-          : navigation_stack_[navigation_stack_.size() - 2];
-  snapshot->next_block_id = next_block_id_;
-  snapshot->next_conn_id = next_conn_id_;
-  snapshot->next_annotation_id = next_annotation_id_;
-  saved_pages_[current_page_id_] = std::move(snapshot);
+          : scene_.pages
+                .navigation_stack[scene_.pages.navigation_stack.size() - 2];
+  snapshot->next_block_id = scene_.routing.next_block_id;
+  snapshot->next_conn_id = scene_.routing.next_conn_id;
+  snapshot->next_annotation_id = scene_.routing.next_annotation_id;
+  scene_.pages.saved_pages[scene_.pages.current_page_id] = std::move(snapshot);
 }
 
 void CanvasWidget::ActivatePage(const PageSnapshot& snapshot) {
@@ -635,16 +655,18 @@ void CanvasWidget::ActivatePage(const PageSnapshot& snapshot) {
   zoom_ = std::clamp(snapshot.zoom, interaction_config_.minimum_zoom,
                      interaction_config_.maximum_zoom);
   pan_offset_ = snapshot.pan_offset;
-  current_page_name_ = snapshot.name;
-  next_block_id_ = std::max(next_block_id_, snapshot.next_block_id);
-  next_conn_id_ = std::max(next_conn_id_, snapshot.next_conn_id);
-  next_annotation_id_ =
-      std::max(next_annotation_id_, snapshot.next_annotation_id);
-  undo_stack_ = EnsurePageUndoStack(current_page_id_);
+  scene_.pages.current_page_name = snapshot.name;
+  scene_.routing.next_block_id =
+      std::max(scene_.routing.next_block_id, snapshot.next_block_id);
+  scene_.routing.next_conn_id =
+      std::max(scene_.routing.next_conn_id, snapshot.next_conn_id);
+  scene_.routing.next_annotation_id =
+      std::max(scene_.routing.next_annotation_id, snapshot.next_annotation_id);
+  scene_.pages.undo_stack = EnsurePageUndoStack(scene_.pages.current_page_id);
   localroute::LocalOrthogonalRouter router = snapshot.router->Clone();
   // Restore the page setting, not a user toggle: do not clear its undo
   // stack or reroute already valid connections.
-  channel_nudging_ = router.config().enable_channel_nudging;
+  scene_.visual.channel_nudging = router.config().enable_channel_nudging;
   {
     const auto all_nets =
         canvas::core::BuildConnectionNetIds(router.all_conns(), &canvas_model_);
@@ -679,12 +701,13 @@ void CanvasWidget::ActivatePage(const PageSnapshot& snapshot) {
         std::make_unique<localroute::LocalOrthogonalRouter>(std::move(router));
   }
   ClearAllSelectionSets();
-  route_cache_.clear();
-  route_cache_index_.clear();
-  connected_pins_by_block_.clear();
-  current_block_count_ =
+  scene_.routing.route_cache.clear();
+  scene_.routing.route_cache_index.clear();
+  scene_.routing.connected_pins_by_block.clear();
+  scene_.routing.current_block_count =
       static_cast<unsigned>(ActiveView().all_blocks().size());
-  current_conn_count_ = static_cast<unsigned>(ActiveView().all_conns().size());
+  scene_.routing.current_conn_count =
+      static_cast<unsigned>(ActiveView().all_conns().size());
   RefreshWorldBounds();
   RebuildRouteCache();
   InvalidateMinimapCache(false);
@@ -713,7 +736,7 @@ bool CanvasWidget::EnterSubsystem(localroute::Id block_id, bool bypass_mask) {
   }
   const std::string visual_name = visual->name;
 
-  if (nav_history_.empty()) {
+  if (scene_.pages.nav_history.empty()) {
     PushNavHistory();
   }
   SaveCurrentPage();
@@ -721,11 +744,11 @@ bool CanvasWidget::EnterSubsystem(localroute::Id block_id, bool bypass_mask) {
   const std::string child_name = (post_visual && !post_visual->name.empty())
                                      ? post_visual->name
                                      : visual_name;
-  const auto parent_id = current_page_id_;
-  navigation_stack_.push_back(block_id);
-  current_page_id_ = block_id;
-  auto child = saved_pages_.find(block_id);
-  if (child != saved_pages_.end()) {
+  const auto parent_id = scene_.pages.current_page_id;
+  scene_.pages.navigation_stack.push_back(block_id);
+  scene_.pages.current_page_id = block_id;
+  auto child = scene_.pages.saved_pages.find(block_id);
+  if (child != scene_.pages.saved_pages.end()) {
     ActivatePage(*child->second);
   } else {
     PageSnapshot empty;
@@ -736,13 +759,14 @@ bool CanvasWidget::EnterSubsystem(localroute::Id block_id, bool bypass_mask) {
     empty.pan_offset = QPointF(width() * 0.5, height() * 0.5);
     empty.name = child_name;
     empty.parent_subsystem_id = parent_id;
-    empty.next_block_id = next_block_id_;
-    empty.next_conn_id = next_conn_id_;
-    empty.next_annotation_id = next_annotation_id_;
-    saved_pages_[block_id] = std::make_unique<PageSnapshot>(std::move(empty));
-    ActivatePage(*saved_pages_[block_id]);
+    empty.next_block_id = scene_.routing.next_block_id;
+    empty.next_conn_id = scene_.routing.next_conn_id;
+    empty.next_annotation_id = scene_.routing.next_annotation_id;
+    scene_.pages.saved_pages[block_id] =
+        std::make_unique<PageSnapshot>(std::move(empty));
+    ActivatePage(*scene_.pages.saved_pages[block_id]);
   }
-  exited_subsystem_id_ = 0;
+  scene_.pages.exited_subsystem_id = 0;
   PushNavHistory();
   emit BreadcrumbChanged(BuildBreadcrumb());
   return true;
@@ -795,35 +819,36 @@ void CanvasPageSnapshot::UpdatePreview(CanvasBlockState* owner) const {
 }
 
 bool CanvasWidget::NavigateToParent() {
-  if (navigation_stack_.empty()) return false;
+  if (scene_.pages.navigation_stack.empty()) return false;
   const localroute::Id parent_page =
-      navigation_stack_.size() > 1
-          ? navigation_stack_[navigation_stack_.size() - 2]
+      scene_.pages.navigation_stack.size() > 1
+          ? scene_.pages
+                .navigation_stack[scene_.pages.navigation_stack.size() - 2]
           : 0;
-  if (!saved_pages_.count(parent_page)) return false;
-  if (nav_history_.empty()) {
+  if (!scene_.pages.saved_pages.count(parent_page)) return false;
+  if (scene_.pages.nav_history.empty()) {
     PushNavHistory();
   }
   SaveCurrentPage();
-  const localroute::Id exited_page = navigation_stack_.back();
-  navigation_stack_.pop_back();
-  current_page_id_ = parent_page;
-  ActivatePage(*saved_pages_.at(parent_page));
+  const localroute::Id exited_page = scene_.pages.navigation_stack.back();
+  scene_.pages.navigation_stack.pop_back();
+  scene_.pages.current_page_id = parent_page;
+  ActivatePage(*scene_.pages.saved_pages.at(parent_page));
 
   // Sync ContentPreview blocks & internal wires from exited child page.
-  const auto child = saved_pages_.find(exited_page);
-  if (child != saved_pages_.end()) {
+  const auto child = scene_.pages.saved_pages.find(exited_page);
+  if (child != scene_.pages.saved_pages.end()) {
     if (CanvasBlockState* parent_block = canvas_model_.FindBlock(exited_page)) {
       child->second->UpdatePreview(parent_block);
-      content_preview_cache_.erase(exited_page);
+      scene_.pages.content_preview_cache.erase(exited_page);
     }
   }
   if (ActiveView().all_blocks().count(exited_page)) {
     ClearAllSelectionSets();
-    selected_blocks_.insert(exited_page);
+    interaction_.selection.blocks.insert(exited_page);
     SetReferenceBlock(exited_page);
-    focused_block_id_ = exited_page;
-    exited_subsystem_id_ = exited_page;
+    interaction_.pointer.focused_block_id = exited_page;
+    scene_.pages.exited_subsystem_id = exited_page;
     SyncActionBarOverlay();
     update();
     emit SelectionChanged();
@@ -835,38 +860,40 @@ bool CanvasWidget::NavigateToParent() {
 
 bool CanvasWidget::NavigateToPageIndex(int stack_depth) {
   if (stack_depth < 0 ||
-      stack_depth >= static_cast<int>(navigation_stack_.size())) {
+      stack_depth >= static_cast<int>(scene_.pages.navigation_stack.size())) {
     return false;
   }
-  while (static_cast<int>(navigation_stack_.size()) > stack_depth) {
+  while (static_cast<int>(scene_.pages.navigation_stack.size()) > stack_depth) {
     if (!NavigateToParent()) return false;
   }
   return true;
 }
 
 bool CanvasWidget::NavigateHistoryBack() {
-  return NavigateHistoryTo(nav_history_index_ - 1);
+  return NavigateHistoryTo(scene_.pages.nav_history_index - 1);
 }
 
 bool CanvasWidget::NavigateHistoryForward() {
-  return NavigateHistoryTo(nav_history_index_ + 1);
+  return NavigateHistoryTo(scene_.pages.nav_history_index + 1);
 }
 
 bool CanvasWidget::NavigateHistoryTo(int index) {
-  if (index < 0 || index >= static_cast<int>(nav_history_.size())) return false;
-  const NavHistoryEntry target = nav_history_[static_cast<std::size_t>(index)];
+  if (index < 0 || index >= static_cast<int>(scene_.pages.nav_history.size()))
+    return false;
+  const NavHistoryEntry target =
+      scene_.pages.nav_history[static_cast<std::size_t>(index)];
   std::vector<localroute::Id> path;
   if (!BuildPagePath(target.page_id, &path) || path != target.stack)
     return false;
   SaveCurrentPage();
-  nav_history_index_ = index;
-  restoring_history_ = true;
-  navigation_stack_ = std::move(path);
-  current_page_id_ = target.page_id;
-  ActivatePage(*saved_pages_.at(current_page_id_));
+  scene_.pages.nav_history_index = index;
+  scene_.pages.restoring_history = true;
+  scene_.pages.navigation_stack = std::move(path);
+  scene_.pages.current_page_id = target.page_id;
+  ActivatePage(*scene_.pages.saved_pages.at(scene_.pages.current_page_id));
   zoom_ = target.zoom;
   pan_offset_ = target.pan_offset;
-  restoring_history_ = false;
+  scene_.pages.restoring_history = false;
   UpdateViewportPriority();
   SyncActionBarOverlay();
   emit BreadcrumbChanged(BuildBreadcrumb());
@@ -883,8 +910,8 @@ bool CanvasWidget::CopySubsystemTo(localroute::Id id, CanvasWidget* target,
   if (!router) return false;
   // Prepare the entire subtree before replacing any part of the target.
   // Independent documents inherit neither the source path nor its history.
-  decltype(saved_pages_) descendants;
-  for (const auto& entry : saved_pages_) {
+  decltype(scene_.pages.saved_pages) descendants;
+  for (const auto& entry : scene_.pages.saved_pages) {
     std::vector<localroute::Id> path;
     if (entry.first == id || !BuildPagePath(entry.first, &path) ||
         std::find(path.begin(), path.end(), id) == path.end())
@@ -911,14 +938,17 @@ bool CanvasWidget::CopySubsystemTo(localroute::Id id, CanvasWidget* target,
                                    *name)) {
     return false;
   }
-  target->saved_pages_ = std::move(descendants);
+  target->scene_.pages.saved_pages = std::move(descendants);
   target->sample_time_filter_ = sample_time_filter_;
-  target->next_block_id_ = std::max(target->next_block_id_, next_block_id_);
-  target->next_conn_id_ = std::max(target->next_conn_id_, next_conn_id_);
-  target->next_annotation_id_ =
-      std::max(target->next_annotation_id_, next_annotation_id_);
-  target->next_healing_id_ =
-      std::max(target->next_healing_id_, next_healing_id_);
+  target->scene_.routing.next_block_id = std::max(
+      target->scene_.routing.next_block_id, scene_.routing.next_block_id);
+  target->scene_.routing.next_conn_id = std::max(
+      target->scene_.routing.next_conn_id, scene_.routing.next_conn_id);
+  target->scene_.routing.next_annotation_id =
+      std::max(target->scene_.routing.next_annotation_id,
+               scene_.routing.next_annotation_id);
+  target->scene_.routing.next_healing_id = std::max(
+      target->scene_.routing.next_healing_id, scene_.routing.next_healing_id);
   emit target->HierarchyChanged();
   return true;
 }
@@ -935,8 +965,8 @@ CanvasWidget::CloneSubsystemPage(localroute::Id block_id,
   if (out_name) {
     *out_name = QString::fromUtf8(vis->name.c_str());
   }
-  const auto it = saved_pages_.find(block_id);
-  if (it != saved_pages_.end() && it->second->router) {
+  const auto it = scene_.pages.saved_pages.find(block_id);
+  if (it != scene_.pages.saved_pages.end() && it->second->router) {
     if (out_model) *out_model = it->second->model;
     return std::make_unique<localroute::LocalOrthogonalRouter>(
         it->second->router->Clone());
@@ -957,12 +987,12 @@ bool CanvasWidget::InstallExternalPage(localroute::LocalOrthogonalRouter router,
   }
   ResetCanvasStateForLoad();
   canvas_model_ = std::move(model);
-  current_page_name_ = page_name.toUtf8().toStdString();
-  next_block_id_ = next.block;
-  next_conn_id_ = next.connection;
-  next_annotation_id_ = next.annotation;
-  next_healing_id_ = next.healing;
-  channel_nudging_ = router.config().enable_channel_nudging;
+  scene_.pages.current_page_name = page_name.toUtf8().toStdString();
+  scene_.routing.next_block_id = next.block;
+  scene_.routing.next_conn_id = next.connection;
+  scene_.routing.next_annotation_id = next.annotation;
+  scene_.routing.next_healing_id = next.healing;
+  scene_.visual.channel_nudging = router.config().enable_channel_nudging;
   InstallInitialRouter(std::move(router), /*preserve_existing_routes=*/true);
   emit BreadcrumbChanged(BuildBreadcrumb());
   return true;

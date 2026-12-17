@@ -60,8 +60,10 @@ void CanvasWidget::InstallInitialRouter(
     initial.MoveBlocksBatch(clamped_rects);
   }
 
-  current_block_count_ = static_cast<unsigned>(initial.all_blocks().size());
-  current_conn_count_ = static_cast<unsigned>(initial.all_conns().size());
+  scene_.routing.current_block_count =
+      static_cast<unsigned>(initial.all_blocks().size());
+  scene_.routing.current_conn_count =
+      static_cast<unsigned>(initial.all_conns().size());
 
   std::vector<localroute::Id> block_ids;
   block_ids.reserve(initial.all_blocks().size());
@@ -145,11 +147,11 @@ void CanvasWidget::InstallInitialRouter(
     setup_ms += static_cast<double>(start_timer.nsecsElapsed()) / 1e6;
   }
   RebuildRouteCache();
-  if (compilation_visual_preview_enabled_) {
+  if (scene_.visual.compilation_preview_enabled) {
     SetCompilationVisualPreviewEnabled(true);
   }
   // Defaults belong to the initial preset, not an edit or an imported page.
-  if (simulation_visual_preview_enabled_ && !preserve_existing_routes) {
+  if (scene_.visual.simulation_preview_enabled && !preserve_existing_routes) {
     ApplySimulationPreviewDefaults();
   }
   SyncRouterEquipotentialNets();
@@ -164,8 +166,8 @@ void CanvasWidget::InstallInitialRouter(
 }
 
 void CanvasWidget::ResetCanvasStateForLoad() {
-  project_path_.clear();
-  project_modified_ = false;
+  scene_.pages.project_path.clear();
+  scene_.pages.project_modified = false;
   async_timer_.stop();
   minimap_refresh_timer_.stop();
   async_router_.reset();
@@ -173,30 +175,30 @@ void CanvasWidget::ResetCanvasStateForLoad() {
   ClearTransientInteractionState();
   render_state_.minimap.image = QImage();
   render_state_.minimap.dirty = true;
-  selected_blocks_.clear();
-  highlighted_conns_.clear();
-  connected_pins_by_block_.clear();
-  route_cache_.clear();
-  route_cache_index_.clear();
-  route_spatial_index_.Clear(256.0);
-  status_counts_.fill(0);
-  undo_stack_ = nullptr;
-  large_auto_arrange_cmds_.clear();
-  page_undo_stacks_.clear();
-  undo_stack_ = EnsurePageUndoStack(0);
+  interaction_.selection.blocks.clear();
+  interaction_.selection.highlighted_conns.clear();
+  scene_.routing.connected_pins_by_block.clear();
+  scene_.routing.route_cache.clear();
+  scene_.routing.route_cache_index.clear();
+  scene_.routing.route_spatial_index.Clear(256.0);
+  scene_.routing.status_counts.fill(0);
+  scene_.pages.undo_stack = nullptr;
+  scene_.pages.large_auto_arrange_cmds.clear();
+  scene_.pages.page_undo_stacks.clear();
+  scene_.pages.undo_stack = EnsurePageUndoStack(0);
   canvas_model_.Clear();
-  next_annotation_id_ = 1;
-  next_healing_id_ = 1;
-  saved_pages_.clear();
-  navigation_stack_.clear();
-  nav_history_.clear();
-  nav_history_index_ = -1;
-  current_page_id_ = 0;
-  exited_subsystem_id_ = 0;
-  current_page_name_ = "Model";
-  viewmarks_.clear();
+  scene_.routing.next_annotation_id = 1;
+  scene_.routing.next_healing_id = 1;
+  scene_.pages.saved_pages.clear();
+  scene_.pages.navigation_stack.clear();
+  scene_.pages.nav_history.clear();
+  scene_.pages.nav_history_index = -1;
+  scene_.pages.current_page_id = 0;
+  scene_.pages.exited_subsystem_id = 0;
+  scene_.pages.current_page_name = "Model";
+  scene_.pages.viewmarks.clear();
   sample_time_filter_.clear();
-  content_preview_cache_.clear();
+  scene_.pages.content_preview_cache.clear();
   render_state_.metrics.route_samples_ms.clear();
   SyncActionBarOverlay();
   emit BreadcrumbChanged(BuildBreadcrumb());
@@ -205,10 +207,10 @@ void CanvasWidget::ResetCanvasStateForLoad() {
 void CanvasWidget::LoadTopology(unsigned block_count) {
   ResetCanvasStateForLoad();
   localroute::Config cfg =
-      BuildRouterConfig(channel_nudging_, interaction_config_);
+      BuildRouterConfig(scene_.visual.channel_nudging, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
-  next_block_id_ = 1;
-  next_conn_id_ = 1;
+  scene_.routing.next_block_id = 1;
+  scene_.routing.next_conn_id = 1;
   localroute::ControlSystemTopology top;
   bool auto_switched_async = false;
 #ifndef NDEBUG
@@ -230,13 +232,15 @@ void CanvasWidget::LoadTopology(unsigned block_count) {
     for (auto& b : top.blocks) {
       b.id = adapt(b.id);
       initial.AddBlock(b);
-      next_block_id_ = std::max(next_block_id_, b.id + 1);
+      scene_.routing.next_block_id =
+          std::max(scene_.routing.next_block_id, b.id + 1);
     }
     for (auto& c : top.conns) {
       c.src = adapt(c.src);
       c.dst = adapt(c.dst);
       initial.AddConnector(c);
-      next_conn_id_ = std::max(next_conn_id_, c.id + 1);
+      scene_.routing.next_conn_id =
+          std::max(scene_.routing.next_conn_id, c.id + 1);
     }
   }
   InstallInitialRouter(std::move(initial));
@@ -305,7 +309,7 @@ void CanvasWidget::LoadTopology(unsigned block_count) {
 void CanvasWidget::LoadPresetParallelBundle() {
   ResetCanvasStateForLoad();
   localroute::Config cfg =
-      BuildRouterConfig(channel_nudging_, interaction_config_);
+      BuildRouterConfig(scene_.visual.channel_nudging, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   std::vector<localroute::Pin> b1_pins;
   std::vector<localroute::Pin> b2_pins;
@@ -323,15 +327,15 @@ void CanvasWidget::LoadPresetParallelBundle() {
                           static_cast<localroute::Id>(200 + i), 2,
                           static_cast<localroute::Id>(100 + i)});
   }
-  next_block_id_ = 3;
-  next_conn_id_ = 11;
+  scene_.routing.next_block_id = 3;
+  scene_.routing.next_conn_id = 11;
   InstallInitialRouter(std::move(initial));
 }
 
 void CanvasWidget::LoadPresetCascade() {
   ResetCanvasStateForLoad();
   localroute::Config cfg =
-      BuildRouterConfig(channel_nudging_, interaction_config_);
+      BuildRouterConfig(scene_.visual.channel_nudging, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
   initial.AddBlock(
       {9, {0.0, 0.0, 90.0, 50.0}, {{200, 1.0, 0.5, localroute::kRight}}});
@@ -351,8 +355,8 @@ void CanvasWidget::LoadPresetCascade() {
   initial.AddConnector({2, 3, 200, 10, 101});
   initial.AddConnector({3, 8, 200, 11, 100});
   initial.AddConnector({4, 8, 200, 12, 100});
-  next_block_id_ = 13;
-  next_conn_id_ = 5;
+  scene_.routing.next_block_id = 13;
+  scene_.routing.next_conn_id = 5;
   InstallInitialRouter(std::move(initial));
   for (const auto& named :
        std::vector<std::pair<localroute::Id, const char*>>{{9, "Inport1"},
@@ -384,7 +388,7 @@ void CanvasWidget::LoadPresetCascade() {
 void CanvasWidget::LoadPresetModelingShowcase() {
   ResetCanvasStateForLoad();
   localroute::Config cfg =
-      BuildRouterConfig(channel_nudging_, interaction_config_);
+      BuildRouterConfig(scene_.visual.channel_nudging, interaction_config_);
   localroute::LocalOrthogonalRouter initial(cfg);
 
   // Full commercial workbench showcase:
@@ -449,8 +453,8 @@ void CanvasWidget::LoadPresetModelingShowcase() {
   initial.AddConnector({11, 5, 200, 11, 100});
   initial.AddConnector({12, 12, 200, 13, 100});
 
-  next_block_id_ = 14;
-  next_conn_id_ = 13;
+  scene_.routing.next_block_id = 14;
+  scene_.routing.next_conn_id = 13;
   InstallInitialRouter(std::move(initial));
 
   auto set_b = [&](localroute::Id id, BlockKind kind, BlockShape sh,
@@ -515,7 +519,7 @@ void CanvasWidget::LoadPresetModelingShowcase() {
   }
 
   CanvasAnnotation area1;
-  area1.id = next_annotation_id_++;
+  area1.id = scene_.routing.next_annotation_id++;
   area1.kind = CanvasAnnotationKind::kArea;
   area1.rect = {36, 40, 760, 276};
   area1.text = "Control Loop";
@@ -523,7 +527,7 @@ void CanvasWidget::LoadPresetModelingShowcase() {
   canvas_model_.annotations().push_back(std::move(area1));
 
   CanvasAnnotation area2;
-  area2.id = next_annotation_id_++;
+  area2.id = scene_.routing.next_annotation_id++;
   area2.kind = CanvasAnnotationKind::kArea;
   area2.rect = {36, 294, 410, 406};
   area2.text = "Electro-Mechanical Plant";
@@ -532,7 +536,7 @@ void CanvasWidget::LoadPresetModelingShowcase() {
   canvas_model_.annotations().push_back(std::move(area2));
 
   CanvasAnnotation note;
-  note.id = next_annotation_id_++;
+  note.id = scene_.routing.next_annotation_id++;
   note.kind = CanvasAnnotationKind::kNote;
   note.rect = {438, 308, 690, 388};
   note.text =
@@ -540,7 +544,8 @@ void CanvasWidget::LoadPresetModelingShowcase() {
       "Controller or press Ctrl+J";
   note.tex_enabled = true;
   note.z_order = canvas_model_.NextZOrder();
-  note.connectors.push_back({next_annotation_id_++, 5, 0, {456.0, 174.0}});
+  note.connectors.push_back(
+      {scene_.routing.next_annotation_id++, 5, 0, {456.0, 174.0}});
   canvas_model_.annotations().push_back(std::move(note));
 
   if (CanvasSignalState* s5 = canvas_model_.FindSignal(5)) {

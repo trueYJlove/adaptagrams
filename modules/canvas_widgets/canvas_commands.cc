@@ -63,7 +63,31 @@ EditPayload EditPayload::MakeAnnotationDelta(AnnotationTextDelta delta) {
 }
 
 EditPayload EditPayload::MakeLabelEdit(LabelEdit edit) {
-  return EditPayload(std::move(edit));
+  return EditPayload(Kind::kEditLabels, Detail(std::move(edit)));
+}
+
+EditPayload EditPayload::MakeSignalFlags(SignalFlagChanges changes) {
+  return EditPayload(Kind::kEditSignalFlags, Detail(std::move(changes)));
+}
+
+EditPayload EditPayload::MakeDiagramChanges(DiagramChanges changes) {
+  return EditPayload(Kind::kUpdateDiagram, Detail(std::move(changes)));
+}
+
+EditPayload EditPayload::MakeTextEdit(TextTarget target,
+                                      localroute::Id object_id,
+                                      std::string old_text,
+                                      std::string new_text) {
+  return EditPayload(
+      Kind::kEditText,
+      Detail(TextEditPayload{target, object_id, std::move(old_text),
+                             std::move(new_text)}));
+}
+
+EditPayload EditPayload::MakeAutoArrange() {
+  return EditPayload(Kind::kAutoArrange,
+                     Detail(std::in_place_type<CopyableBox<AutoArrangePayload>>,
+                            std::make_unique<AutoArrangePayload>()));
 }
 
 CanvasEditCommand::CanvasEditCommand(CanvasWidget* canvas, EditPayload payload,
@@ -97,7 +121,9 @@ void CanvasEditCommand::PruneRoutes() {
                   routes->end());
     routes->shrink_to_fit();
   }
-  payload_.routes_pruned = true;
+  if (auto* arr = payload_.auto_arrange()) {
+    arr->routes_pruned = true;
+  }
 }
 
 int CanvasEditCommand::id() const {

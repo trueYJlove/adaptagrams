@@ -16,22 +16,24 @@ using namespace canvas_geometry;
 
 void CanvasWidget::ComputeBlockDragSnapping(double* dx, double* dy,
                                             bool skip_guides) {
-  active_guides_.clear();
-  if (drag_initial_rects_.size() != 1) {
-    has_snap_x_lock_ = false;
-    has_snap_y_lock_ = false;
+  interaction_.block_drag.active_guides.clear();
+  if (interaction_.block_drag.initial_rects.size() != 1) {
+    interaction_.pointer.has_snap_x_lock = false;
+    interaction_.pointer.has_snap_y_lock = false;
     return;
   }
 
   const auto& view = ActiveView();
-  const localroute::Id bid = drag_initial_rects_.begin()->first;
-  const localroute::Rect init_r = drag_initial_rects_.begin()->second;
+  const localroute::Id bid =
+      interaction_.block_drag.initial_rects.begin()->first;
+  const localroute::Rect init_r =
+      interaction_.block_drag.initial_rects.begin()->second;
   const localroute::Block& blk = view.block(bid);
 
   if (skip_guides) {
     // Tier 4 only? Holding Alt skips Tiers 1-3 (and lets user place smoothly).
-    has_snap_x_lock_ = false;
-    has_snap_y_lock_ = false;
+    interaction_.pointer.has_snap_x_lock = false;
+    interaction_.pointer.has_snap_y_lock = false;
     return;
   }
 
@@ -68,7 +70,10 @@ void CanvasWidget::ComputeBlockDragSnapping(double* dx, double* dy,
   // Tier 1 (Highest): Connected port horizontal/vertical straight-line snap.
   const double port_tol =
       interaction_config_.port_alignment_tolerance_px * inv_zoom +
-      (has_snap_x_lock_ || has_snap_y_lock_ ? hyst : 0.0);
+      (interaction_.pointer.has_snap_x_lock ||
+               interaction_.pointer.has_snap_y_lock
+           ? hyst
+           : 0.0);
   for (localroute::Id cid : view.adjacent_conns(bid)) {
     const auto cit = view.all_conns().find(cid);
     if (cit == view.all_conns().end() || cit->second.src == cit->second.dst) {
@@ -234,20 +239,20 @@ void CanvasWidget::ComputeBlockDragSnapping(double* dx, double* dy,
   const double grid = interaction_config_.implicit_grid_world_px;
   if (found_x) {
     *dx += best_dx;
-    has_snap_x_lock_ = true;
-    active_guides_.push_back(guide_x);
+    interaction_.pointer.has_snap_x_lock = true;
+    interaction_.block_drag.active_guides.push_back(guide_x);
   } else {
-    has_snap_x_lock_ = false;
+    interaction_.pointer.has_snap_x_lock = false;
     if (grid > 0.0) {
       *dx = std::round(*dx / grid) * grid;
     }
   }
   if (found_y) {
     *dy += best_dy;
-    has_snap_y_lock_ = true;
-    active_guides_.push_back(guide_y);
+    interaction_.pointer.has_snap_y_lock = true;
+    interaction_.block_drag.active_guides.push_back(guide_y);
   } else {
-    has_snap_y_lock_ = false;
+    interaction_.pointer.has_snap_y_lock = false;
     if (grid > 0.0) {
       *dy = std::round(*dy / grid) * grid;
     }
@@ -256,10 +261,11 @@ void CanvasWidget::ComputeBlockDragSnapping(double* dx, double* dy,
 
 void CanvasWidget::UpdateSplitAndPreconnectPreview(
     const localroute::Rect& raw_rect) {
-  split_preview_ = SplitTargetPreview{};
-  preconnect_preview_ = PreconnectPreview{};
-  if (drag_initial_rects_.size() != 1) return;
-  const localroute::Id bid = drag_initial_rects_.begin()->first;
+  interaction_.block_drag.split_preview = SplitTargetPreview{};
+  interaction_.block_drag.preconnect_preview = PreconnectPreview{};
+  if (interaction_.block_drag.initial_rects.size() != 1) return;
+  const localroute::Id bid =
+      interaction_.block_drag.initial_rects.begin()->first;
   const auto& view = ActiveView();
   const auto bit = view.all_blocks().find(bid);
   if (bit == view.all_blocks().end()) return;
@@ -276,7 +282,8 @@ void CanvasWidget::UpdateSplitAndPreconnectPreview(
   if (has_in && has_out && view.adjacent_conns(bid).empty()) {
     const auto& routes = view.all_routes();
     const auto& conns = view.all_conns();
-    for (localroute::Id cid : route_spatial_index_.Query(raw_rect)) {
+    for (localroute::Id cid :
+         scene_.routing.route_spatial_index.Query(raw_rect)) {
       const auto cit = conns.find(cid);
       if (cit == conns.end() || cit->second.src == cit->second.dst) continue;
       if (IsBusbarBlock(bid) &&
@@ -293,14 +300,16 @@ void CanvasWidget::UpdateSplitAndPreconnectPreview(
         const bool vert = std::abs(a.x - b.x) <= 1e-4;
         if (!horiz && !vert) continue;
         if (!SegmentIntersectsRect(a, b, raw_rect)) continue;
-        split_preview_.active = true;
-        split_preview_.conn_id = cid;
-        split_preview_.seg_index = j;
-        split_preview_.horizontal_flow = horiz;
+        interaction_.block_drag.split_preview.active = true;
+        interaction_.block_drag.split_preview.conn_id = cid;
+        interaction_.block_drag.split_preview.seg_index = j;
+        interaction_.block_drag.split_preview.horizontal_flow = horiz;
         if (horiz) {
-          split_preview_.target_turns = (b.x >= a.x) ? 0 : 2;
+          interaction_.block_drag.split_preview.target_turns =
+              (b.x >= a.x) ? 0 : 2;
         } else {
-          split_preview_.target_turns = (b.y >= a.y) ? 1 : 3;
+          interaction_.block_drag.split_preview.target_turns =
+              (b.y >= a.y) ? 1 : 3;
         }
         return;
       }
@@ -350,13 +359,13 @@ void CanvasWidget::UpdateSplitAndPreconnectPreview(
                           (mpt.y - ppt.y) * (mpt.y - ppt.y);
         if (d2 <= best_d2) {
           best_d2 = d2;
-          preconnect_preview_.active = true;
-          preconnect_preview_.moving_pin_id = mp.id;
-          preconnect_preview_.peer_block_id = pid;
-          preconnect_preview_.peer_pin_id = pp.id;
-          preconnect_preview_.moving_is_source = !mp_in;
-          preconnect_preview_.p_moving = mpt;
-          preconnect_preview_.p_peer = ppt;
+          interaction_.block_drag.preconnect_preview.active = true;
+          interaction_.block_drag.preconnect_preview.moving_pin_id = mp.id;
+          interaction_.block_drag.preconnect_preview.peer_block_id = pid;
+          interaction_.block_drag.preconnect_preview.peer_pin_id = pp.id;
+          interaction_.block_drag.preconnect_preview.moving_is_source = !mp_in;
+          interaction_.block_drag.preconnect_preview.p_moving = mpt;
+          interaction_.block_drag.preconnect_preview.p_peer = ppt;
         }
       }
     }
@@ -365,12 +374,13 @@ void CanvasWidget::UpdateSplitAndPreconnectPreview(
 
 bool CanvasWidget::CommitSplitOnWireIfActive(localroute::Id block_id,
                                               EditPayload* cmd) {
-  if (!split_preview_.active || !cmd) return false;
+  if (!interaction_.block_drag.split_preview.active || !cmd) return false;
   const auto& view = ActiveView();
-  const auto cit = view.all_conns().find(split_preview_.conn_id);
+  const auto cit =
+      view.all_conns().find(interaction_.block_drag.split_preview.conn_id);
   const auto bit = view.all_blocks().find(block_id);
   if (cit == view.all_conns().end() || bit == view.all_blocks().end()) {
-    split_preview_ = SplitTargetPreview{};
+    interaction_.block_drag.split_preview = SplitTargetPreview{};
     return false;
   }
 
@@ -398,8 +408,8 @@ bool CanvasWidget::CommitSplitOnWireIfActive(localroute::Id block_id,
   };
   unsigned expected_in_dir = localroute::kLeft;
   unsigned expected_out_dir = localroute::kRight;
-  expected_dirs_for_turns(split_preview_.target_turns, &expected_in_dir,
-                          &expected_out_dir);
+  expected_dirs_for_turns(interaction_.block_drag.split_preview.target_turns,
+                          &expected_in_dir, &expected_out_dir);
 
   localroute::Id in_pin = 0;
   localroute::Id out_pin = 0;
@@ -422,7 +432,8 @@ bool CanvasWidget::CommitSplitOnWireIfActive(localroute::Id block_id,
     // Orient 1-in/1-out block to match target_turns along the split segment.
     const CanvasBlockState* vis = canvas_model_.FindBlock(block_id);
     const int cur_turns = vis ? (((vis->quarter_turns % 4) + 4) % 4) : 0;
-    const int desired_turns = ((split_preview_.target_turns % 4) + 4) % 4;
+    const int desired_turns =
+        ((interaction_.block_drag.split_preview.target_turns % 4) + 4) % 4;
     const int delta_turns = (desired_turns - cur_turns + 4) % 4;
     if (delta_turns != 0) {
       const localroute::Block old_blk = bit->second;
@@ -457,10 +468,10 @@ bool CanvasWidget::CommitSplitOnWireIfActive(localroute::Id block_id,
         (void)async_router_->UpdateBlockPins(block_id, rot_rect, rot_pins);
       }
       if (CanvasBlockState* mut_vis = canvas_model_.FindBlock(block_id)) {
-        cmd->has_block_visual = true;
-        cmd->old_block_visual = *mut_vis;
+        auto& bv_delta = cmd->block_visual_delta.Ensure();
+        bv_delta.before = *mut_vis;
         mut_vis->quarter_turns = desired_turns;
-        cmd->new_block_visual = *mut_vis;
+        bv_delta.after = *mut_vis;
       }
       cmd->pin_block_id = block_id;
       cmd->old_rect = old_blk.rect;
@@ -477,18 +488,18 @@ bool CanvasWidget::CommitSplitOnWireIfActive(localroute::Id block_id,
   if (in_pin == 0) in_pin = fallback_in;
   if (out_pin == 0) out_pin = fallback_out;
   if (in_pin == 0 || out_pin == 0) {
-    split_preview_ = SplitTargetPreview{};
+    interaction_.block_drag.split_preview = SplitTargetPreview{};
     return false;
   }
 
-  if (!CheckIdCapacity(next_conn_id_, 2)) {
-    split_preview_ = SplitTargetPreview{};
+  if (!CheckIdCapacity(scene_.routing.next_conn_id, 2)) {
+    interaction_.block_drag.split_preview = SplitTargetPreview{};
     return false;
   }
   const localroute::Conn orig = cit->second;
   if (IsBusbarBlock(block_id) &&
       (IsBusbarBlock(orig.src) || IsBusbarBlock(orig.dst))) {
-    split_preview_ = SplitTargetPreview{};
+    interaction_.block_drag.split_preview = SplitTargetPreview{};
     return false;
   }
   if (const auto rit = view.all_routes().find(orig.id);
@@ -501,10 +512,10 @@ bool CanvasWidget::CommitSplitOnWireIfActive(localroute::Id block_id,
   cmd->conns.push_back(orig);
   RemoveConnectorIncremental(orig.id);
 
-  const localroute::Conn c1{next_conn_id_++, orig.src, orig.sp, block_id,
-                            in_pin};
-  const localroute::Conn c2{next_conn_id_++, block_id, out_pin, orig.dst,
-                            orig.dp};
+  const localroute::Conn c1{scene_.routing.next_conn_id++, orig.src, orig.sp,
+                            block_id, in_pin};
+  const localroute::Conn c2{scene_.routing.next_conn_id++, block_id, out_pin,
+                            orig.dst, orig.dp};
   AddConnectorIncremental(c1);
   AddConnectorIncremental(c2);
   cmd->added_conns.push_back(c1);
@@ -519,31 +530,35 @@ bool CanvasWidget::CommitSplitOnWireIfActive(localroute::Id block_id,
       cmd->after_routes.emplace_back(added.id, rit->second);
     }
   }
-  split_preview_ = SplitTargetPreview{};
+  interaction_.block_drag.split_preview = SplitTargetPreview{};
   return true;
 }
 
 bool CanvasWidget::CommitPreconnectIfActive(localroute::Id block_id,
                                             EditPayload* cmd) {
-  if (!preconnect_preview_.active || !cmd) return false;
-  if (!CheckIdCapacity(next_conn_id_)) {
-    preconnect_preview_ = PreconnectPreview{};
+  if (!interaction_.block_drag.preconnect_preview.active || !cmd) return false;
+  if (!CheckIdCapacity(scene_.routing.next_conn_id)) {
+    interaction_.block_drag.preconnect_preview = PreconnectPreview{};
     return false;
   }
   if (IsBusbarBlock(block_id) &&
-      IsBusbarBlock(preconnect_preview_.peer_block_id)) {
-    preconnect_preview_ = PreconnectPreview{};
+      IsBusbarBlock(interaction_.block_drag.preconnect_preview.peer_block_id)) {
+    interaction_.block_drag.preconnect_preview = PreconnectPreview{};
     return false;
   }
   const localroute::Conn conn =
-      preconnect_preview_.moving_is_source
-          ? localroute::Conn{next_conn_id_++, block_id,
-                             preconnect_preview_.moving_pin_id,
-                             preconnect_preview_.peer_block_id,
-                             preconnect_preview_.peer_pin_id}
-          : localroute::Conn{next_conn_id_++, preconnect_preview_.peer_block_id,
-                             preconnect_preview_.peer_pin_id, block_id,
-                             preconnect_preview_.moving_pin_id};
+      interaction_.block_drag.preconnect_preview.moving_is_source
+          ? localroute::
+                Conn{scene_.routing.next_conn_id++, block_id,
+                     interaction_.block_drag.preconnect_preview.moving_pin_id,
+                     interaction_.block_drag.preconnect_preview.peer_block_id,
+                     interaction_.block_drag.preconnect_preview.peer_pin_id}
+          : localroute::Conn{
+                scene_.routing.next_conn_id++,
+                interaction_.block_drag.preconnect_preview.peer_block_id,
+                interaction_.block_drag.preconnect_preview.peer_pin_id,
+                block_id,
+                interaction_.block_drag.preconnect_preview.moving_pin_id};
   AddConnectorIncremental(conn);
   cmd->added_conns.push_back(conn);
   if (const CanvasSignalState* vis = canvas_model_.FindSignal(conn.id)) {
@@ -554,6 +569,6 @@ bool CanvasWidget::CommitPreconnectIfActive(localroute::Id block_id,
       rit->second.status != localroute::Status::kPending) {
     cmd->after_routes.emplace_back(conn.id, rit->second);
   }
-  preconnect_preview_ = PreconnectPreview{};
+  interaction_.block_drag.preconnect_preview = PreconnectPreview{};
   return true;
 }
