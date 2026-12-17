@@ -1870,6 +1870,64 @@ int main(int argc, char* argv[]) {
               "ShortcutRegistry must resolve Ctrl+Z to undo");
     }
 
+    // Legacy block-0 relocation must not attach unattached dangling
+    // stubs/branches, and duplicate/colliding dangling signal IDs must be
+    // rejected.
+    {
+      const QByteArray legacy_json = R"({
+        "schema_version": 1,
+        "pages": [{
+          "page_id": 0,
+          "name": "Model",
+          "blocks": [
+            {"id": 0, "rect": [0, 0, 80, 40], "pins": [{"id": 200, "x": 1.0, "y": 0.5, "dirs": 2}]}
+          ],
+          "dangling_signals": [
+            {"id": 10, "attached_block_id": 0, "attached_pin_id": 200, "points": [[80, 20], [120, 20]]},
+            {"id": 11, "attached_block_id": 0, "attached_pin_id": 0, "is_branch_anchor": true, "points": [[40, 60], [90, 60]]}
+          ]
+        }]
+      })";
+      canvas::core::SerializedProject loaded;
+      std::string err;
+      Require(canvas::core::ModelSerializer::DeserializeFromBytes(
+                  legacy_json, &loaded, &err),
+              "Legacy block-0 project with dangling stubs must deserialize");
+      Require(loaded.pages.size() == 1 &&
+                  loaded.pages[0].model.dangling_signals().size() == 2,
+              "Legacy project must preserve both dangling signals");
+      Require(
+          loaded.pages[0].model.dangling_signals()[0].attached_block_id != 0,
+          "Attached stub must relocate to new block ID");
+      Require(
+          loaded.pages[0].model.dangling_signals()[1].attached_block_id == 0,
+          "Unattached branch anchor must keep attached_block_id == 0");
+
+      const QByteArray bad_entry =
+          R"({"schema_version":2,"pages":[{"page_id":0,"dangling_signals":[42]}]})";
+      Require(!canvas::core::ModelSerializer::DeserializeFromBytes(
+                  bad_entry, &loaded, &err),
+              "Non-object dangling_signals entry must be rejected");
+
+      canvas::core::SerializedProject dup_proj;
+      dup_proj.pages.resize(1);
+      dup_proj.pages[0].conns.push_back({5, 1, 200, 2, 100});
+      canvas::core::CanvasDanglingSignal stub;
+      stub.id = 5;
+      stub.points = {{0, 0}, {20, 0}};
+      dup_proj.pages[0].model.AddDanglingSignal(stub);
+      const QTemporaryDir tmp;
+      Require(tmp.isValid(), "temp dir for serializer id collision check");
+      canvas::core::ProjectSaveFailure fail_kind =
+          canvas::core::ProjectSaveFailure::kNone;
+      Require(
+          !canvas::core::ModelSerializer::SaveToFile(
+              tmp.filePath("dup.json"), dup_proj, &err, &fail_kind) &&
+              fail_kind == canvas::core::ProjectSaveFailure::kInvalidProject,
+          "SaveToFile must reject conn/dangling ID collision as "
+          "kInvalidProject");
+    }
+
     std::cout << "CANVAS_CORE_TESTS_PASS" << std::endl;
     return 0;
   } catch (const std::exception& e) {

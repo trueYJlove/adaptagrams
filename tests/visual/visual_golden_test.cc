@@ -147,6 +147,18 @@ int main(int argc, char* argv[]) {
       Require(decomp.solid_spans.size() == 2 && !decomp.fade_spans.empty(),
               "Overlapping tunnel crossings must emit 2 outer solid spans and "
               "inner fades");
+
+      const auto near_decomp = canvas::render::ComputeTunnelCrossings(
+          0.0, 100.0, {50.0, 56.0 + 1e-12}, 3.0, 5.0);
+      for (const auto& s : near_decomp.solid_spans) {
+        Require(s.second - s.first > 1e-9,
+                "Tunnel solid spans must not emit degenerate slivers");
+      }
+      for (const auto& f : near_decomp.fade_spans) {
+        Require(
+            f.end - f.start > 1e-9 && !(f.alpha_start == 0 && f.alpha_end == 0),
+            "Tunnel fade spans must not emit zero-alpha or degenerate spans");
+      }
       const int mid_alpha =
           canvas::render::EvaluateTunnelAlpha(107.0, overlap, 3.0, 10.0);
       Require(mid_alpha > 0 && mid_alpha < 255,

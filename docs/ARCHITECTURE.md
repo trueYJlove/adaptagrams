@@ -30,33 +30,17 @@
 - **L3 Qt 工作台控件**（`modules/canvas_widgets/`）：依赖 L0、L1、L2 与 `Qt5::Widgets`、`Qt5::Svg`。提供 `CanvasWidget`、主窗口、停靠面板、撤销栈与内置演示场景。工作台 SVG 图标统一经 `MakeUiIcon()` 创建；Qt 5 负责逻辑尺寸与设备像素的转换，`UiSvgIconEngine` 按收到的像素尺寸渲染。画布的可见线段缓存保存几何、端帽标记、渲染分桶和网络键（`net_key`）；交叉检测按网络键排除同网线段。
 - **L4 桌面入口**（`apps/canvas_app/`）：链接 L3；Windows 另链接 `Qt5::WinMain`。生产目标不得引用 `tests/`。构建 `canvas_app` 时按内容同步程序旁的两份默认 JSON，不依赖可执行文件重新链接。显式 `--config-dir` 优先。
 
-主窗口的工程打开与保存快捷键由文件菜单的 `QAction` 独占注册。工具栏点击调用同一处理函数，不在窗口快捷键表中额外注册。检查器只把触发控件对应的属性写入当前模型，在画布撤销栈中按字段记录与回放差异。检查器在标签切换时先提交旧画布仍有焦点且已修改的文本，再绑定新画布，不依赖标签栏先抢到焦点。检查器与内联编辑器都通过 `CanvasBlockState::SetMainParameter()` 修改主参数；对 Goto/From 还同步修改匹配用的 `tag`。加载和撤销按原值还原，不推断或重写旧工程的标签。
+主窗口的工程打开与保存快捷键由文件菜单的 `QAction` 独占注册，工具栏点击复用同一槽函数。属性检查器按触发控件增量提交当前模型并记录字段级差异，在切换标签页或同页切换选中对象时先提交聚焦且已修改的文本，与内联编辑器共用 `CanvasBlockState::SetMainParameter()`（Goto/From 同步更新匹配 `tag`，转换或推导共用页内作用域 `EffectiveTag()`）。
 
-信号标记命令 `kEditSignalFlags` 只保存日志、测试点和断点的小型前后值，只回放发生变化的字段。标签与手调折点只回放相关的位置、附加标签或对角线标志。接线等拓扑命令在移除连线时将当时的信号记录移入命令，恢复时交还模型；不以初建快照覆盖此后写入的端口值。自动转换为 Goto/From 时，标签分配和模型推导共用 `EffectiveTag()`，作用域为当前页。
+信号标记命令与标签/折点/注释文本编辑均采用字段级增量回放（`AnnotationLinkCommand`、`AnnotationMoveCommand`、`AnnotationTextCommand` 等），避免整页快照覆盖并发状态；拓扑命令在移除连线时转移信号记录所有权，子系统分组先核对两页 ID 上界并通过 `BuildPinsForCounts` 在子页独立完成构建后再开启父页撤销宏。
 
-工程 JSON 将附加信号标签与分支悬空线的锚定类型作为 L1 可选字段持久化，缺省保持旧工程的解释。分支坐标不解释为端口相对的折点。子系统分组按连接块转移悬空信号，沿用父页删除和子页快照共用的撤销宏。
+手势交互按 `DragKind` 独占隔离状态（包括 `AnnotationLinkSession`、`VertexDragSession`、`SegmentDragSession`、`SubsystemPortMoveSession`、`QuickInsertSession` 与 `ReattachEndpointSession`），所有切换页面或关闭文档入口在克隆快照前统一执行 `FinishPendingEdits()`，确保未提交预览不会静默写入页面快照。
 
-分组先核对父子页所需的块与连线编号。封装块与普通模板共用 `BuildPinsForCounts`，按端口所在侧取得实际编号，分方向按原连线 ID 升序匹配子页端口。临时路由器校验封装块，子页独立完成构建与布线，之后才开启父页撤销宏并提交两页的编号上界。
+工程持久化统一由 L1 `PageIdCounters::CanAllocate`、序列化格式校验及无缓冲 `QSaveFile` 写盘保证，自动排版在选区避障后通过只读 `LocalOrthogonalRouter::CheckLayoutUpdates` 预检几何，仅当实际产生文档变化时才裁剪历史或写入撤销栈（保留未变化时的保存点与重做分支）。
 
 测试构建用 CMake 导出各生产目标的直接链接、接口链接与源文件清单。CTest 的 `repo.redlines` 校验上述允许边和源码；单配置 Ninja 还通过 `repo.compiled_layers` 逐个匹配当前构建图中的生产对象与有效依赖记录（含自动生成的翻译单元），再检查传递头文件。缺失或过期的对象记录不能由同目标的其他对象替代，须先构建全部生产目标。其他生成器不提供这项编译依赖检查。
 
 完整的逐文件职责索引与模块导航见 [`docs/guide/18_file_index.md`](guide/18_file_index.md) 与 [`docs/guide/00_index.md`](guide/00_index.md)。
-
-**手势与历史的所有权**：L3 用 `DragKind::kLinkAnnotation` 唯一判定注释连线是否进行中。`AnnotationLinkSession` 只存来源和预览端点，既不修改注释矩形，也不读取移动快照。左键有效释放时才向当前页撤销栈提交 `AnnotationLinkCommand`；它只持有来源 ID 和该连接，不回放整页注释。单条注释移动则由 `AnnotationMoveCommand` 保存 ID 和前后矩形，不回放文字或连接。内联编辑由 `AnnotationTextCommand` 按注释 ID 记录编辑前后的正文、富文本标志、TeX 标志和链接，仅回放变化的字段；它不持有整页注释或连线快照。`DragKind::kMoveVertex` 仍唯一判定 Shift 拖拐点是否进行中；`VertexDragSession` 独占连接、拐点索引和单条路由的编辑前快照及斜线标记，不复用线段拖动或端点重接的字段。Undo/Redo 沿用单条路由及变化的斜线标记。编组编辑、悬停与异步路由继续各自管理状态。
-
-**正交线段拖动的所有权**：`DragKind::kMoveSegment` 是唯一活动判据。`SegmentDragSession` 将按下时的段索引与端段拆分后的预览索引分开。同源同端口只决定候选范围；同步与异步的 `MoveRouteSegment` 返回本次实际写入的连接 ID，首次写入时锁定各自的编辑前路线。取消或回到起点只还原这些路线；提交沿用单条 `kModifyRoutes`，仅包含最终几何改变的路线。选中集合和其他分支的独立更新不属于此命令。
-
-**子系统端口拖动的所有权**：`DragKind::kMoveSubsystemPort` 独占 `SubsystemPortMoveSession`。首次实际移动前记录原端口和相邻路线，单击不复制路线。取消先恢复端口、再恢复路线，并让异步路由丢弃这些连接的旧结果。有效松手按实际落点提交一个端口变更；撤销使用原快照，重做优先恢复已就绪的提交路线，未就绪的继续走正常路由。只有端口标签参与文档历史，不回放块的其他字段或信号实时值。
-
-**快捷插入的落点与提交**：`Ctrl+.` 与粘贴共用画布本地指针落点，不依赖系统全局光标。一次 `QuickInsertSession` 只保存弹出时的画布坐标和可选悬空线 ID。选择时先取走会话，再按当前视口换算世界坐标；取消或切换页面会清空会话。建块先用 `PrepareBlockPlacement` 计算最终尺寸，快捷插入在分配 ID、开启撤销宏前核对完整矩形。普通建块与快捷插入共用同一套尺寸和端口规则。
-
-**已有连线的端点重接**：`DragKind::kReattachEndpoint` 是唯一的活动判据。`ReattachEndpointSession` 持有原连接、移动端、固定端和按下位置，不借用线段拖动的连接编号或新建连线的起点。预览时保留原连接；更换源端校验输入占用时，只扣除原线自身的一次引用。释放时重新命中并核对原连接，沿用当前页的单步撤销宏。
-
-**工程边界**：L1 的 `PageIdCounters::CanAllocate` 统一普通编辑、批量复制和文件往返的编号上限。导入先在临时对象中校验集合类型、编号范围及历史注释连接重号的修复空间，再由 L3 校验层级、恢复路由和页面计数；写文件前先检查编号，再检查实际字节数。详见[画布规格](specs/canvas_ui_spec.md) §7。
-
-自动排版在选区避障和注释跟随后预检候选几何。L3 调用 L0 的只读 `LocalOrthogonalRouter::CheckLayoutUpdates` 校验矩形、空间网格覆盖和引脚，再校验引脚身份及注释和候选线路的坐标范围。同步与异步共用这道检查；若不通过，提示用户并保留原模型、保存点和撤销历史。
-
-排版在实际布线和兜底完成后才比较命令前后状态，不能仅凭模块未移动认定为空操作。无实际变化时保留当前保存点、撤销和重做分支，不触发历史裁剪。排版命令只回放自己改动的姿态、注释矩形和手工斜线标记，不覆盖排版后写入的仿真值、显示开关或标签。旧排版撤销快照的裁剪只清除可重算的路线；若一条连线在排版前后任一侧是手工走线，双方点列作为工程状态保留。
 
 ## 3. 核心算法与机制详解
 
@@ -379,4 +363,4 @@ L1 的 `ConfigService` 以同一组字段表读取和写入主题色、尺寸及
 
 **定机复测**：上表是历史记录，不作跨机器阈值。按[第 15 章](guide/15_testing_and_benchmarks.md#1554-定机复测)用同一台机器、同一工具链与夹具复测省网、常规路由及离屏画布；先核对逐轮正确性和降级计数，再比较各轮指标的中位数与范围。共享环境的单轮检查不更新基线。
 
-**当前验证入口**：`ctest --test-dir <build> -N` 列出当前配置实际注册的测试。基线 `6e26977` 完整构建为 141 项，已无单独的 `canvas.interaction`。当前完整构建包括 `local.*`、`canvas.config.*`、`canvas.core`、`canvas.visual_golden`、两种 `qt.ui_interactions`、`qt.ui_annotation_links`、`qt.ui_quick_insert`、`qt.ui_subsystem_port_move`、`qt.ui_project_sessions`、各自使用独立窗口的 `qt.ui_group_*`、1×/2× 的 `qt.ui_icons_*` 与 `qt.ui_marquee_*`、`repo.redlines`、`repo.engineering`、`repo.core_registration` 和单配置 Ninja 专有的 `repo.compiled_layers`。`repo.core_registration` 将编译产物列出的 L0 用例与 CTest 注册清单逐项比较，防止源格式变化导致用例静默漏跑。PR 与主干推送只检查变更行格式。Linux 保留无 Qt 核心检查；另在 Qt 5 离屏构建中先用 `scripts/check_canvas_tests.py` 核对可执行目标和必需用例，再跑全量测试。它不替代 [Windows Qt 5.12.11 验收](guide/02_build_run_debug.md)。代码路径、工具链与规模不同的性能结果单独报告。
+**当前验证入口**：`ctest --test-dir <build> -N` 列出当前配置实际注册的测试。基线 `6e26977` 完整构建为 141 项，已无单独的 `canvas.interaction`。当前完整构建包括 `local.*`、`canvas.config.*`、`canvas.core`、`canvas.visual_golden`、`qt.ui_annotation_links`、`qt.ui_project_sessions`、各自使用独立窗口的 `qt.ui_group_*`、1×/2× 的 `qt.ui_icons_*` 与 `qt.ui_marquee_*`、`repo.redlines`、`repo.engineering`、`repo.core_registration` 和单配置 Ninja 专有的 `repo.compiled_layers`。`repo.core_registration` 将编译产物列出的 L0 用例与 CTest 注册清单逐项比较，防止源格式变化导致用例静默漏跑。PR 与主干推送只检查变更行格式。Linux 保留无 Qt 核心检查；另在 Qt 5 离屏构建中先用 `scripts/check_canvas_tests.py` 核对可执行目标和必需用例，再跑全量测试。它不替代 [Windows Qt 5.12.11 验收](guide/02_build_run_debug.md)。代码路径、工具链与规模不同的性能结果单独报告。

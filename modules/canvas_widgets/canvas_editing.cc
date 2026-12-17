@@ -1056,6 +1056,10 @@ void CanvasWidget::CreateSubsystemFromSelection() {
                     QStringLiteral("Move Annotations to Subsystem"));
   }
   const localroute::Id sub_id = AddBlockFromTemplate(sub, center);
+  const CanvasBlockState* sub_vis = canvas_model_.FindBlock(sub_id);
+  const std::string sub_name =
+      (sub_vis && !sub_vis->name.empty()) ? sub_vis->name : "Subsystem";
+  snap->name = sub_name;
 
   for (std::size_t i = 0; i < ext_in.size(); ++i) {
     const auto sit = ext_signals.find(ext_in[i].id);
@@ -1083,7 +1087,7 @@ void CanvasWidget::CreateSubsystemFromSelection() {
         });
     if (!has_page) {
       HierarchyPage entry;
-      entry.name = "Subsystem";
+      entry.name = sub_name;
       entry.parent_subsystem_id = sub_id;
       pages.push_back(std::move(entry));
     }

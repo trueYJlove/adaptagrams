@@ -10,6 +10,22 @@
 
 #include "canvas_widget.h"
 
+void CanvasWidget::RefreshAfterAnnotationCommand(bool update_bounds,
+                                                 bool notify_hierarchy) {
+  InvalidateMinimapCache(false);
+  if (update_bounds) RefreshWorldBounds();
+  if (notify_hierarchy) {
+    PruneStaleSelectionAndClickConnect();
+    RefreshAfterIncrementalEdit();
+    RefreshViewmarksValidity();
+    emit HierarchyChanged();
+  } else {
+    RefreshViewmarksValidity();
+    SyncActionBarOverlay();
+    update();
+  }
+}
+
 AnnotationLinkCommand::AnnotationLinkCommand(
     CanvasWidget* canvas, localroute::Id source,
     canvas::core::AnnotationConnector link)
@@ -35,8 +51,7 @@ void AnnotationLinkCommand::Apply(bool add) {
       if (it == links.end()) return;
       links.erase(it);
     }
-    canvas_->InvalidateMinimapCache(false);
-    canvas_->update();
+    canvas_->RefreshAfterAnnotationCommand(false, false);
     return;
   }
 }
@@ -59,10 +74,7 @@ void AnnotationMoveCommand::Apply(localroute::Rect rect) {
   for (auto& note : canvas_->canvas_model_.annotations()) {
     if (note.id != source_) continue;
     note.rect = rect;
-    canvas_->InvalidateMinimapCache(false);
-    canvas_->RefreshWorldBounds();
-    canvas_->SyncActionBarOverlay();
-    canvas_->update();
+    canvas_->RefreshAfterAnnotationCommand(true, false);
     return;
   }
 }
@@ -104,11 +116,7 @@ void AnnotationTextCommand::Apply(const Content& from, const Content& to) {
   for (auto& note : canvas_->canvas_model_.annotations()) {
     if (note.id != id_) continue;
     to.ApplyChanges(note, from);
-    canvas_->InvalidateMinimapCache(false);
-    canvas_->PruneStaleSelectionAndClickConnect();
-    canvas_->RefreshAfterIncrementalEdit();
-    canvas_->RefreshViewmarksValidity();
-    emit canvas_->HierarchyChanged();
+    canvas_->RefreshAfterAnnotationCommand(false, true);
     return;
   }
 }

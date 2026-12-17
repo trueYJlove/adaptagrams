@@ -398,6 +398,7 @@ class CanvasWidget : public QWidget {
   void ToggleExplorerBarRequested();
   void ToggleModelBrowserRequested();
   void AnnotationLinkClicked(const QString& url);
+  void AboutToSavePage();
 
  protected:
   virtual std::unique_ptr<QSettings> OpenViewmarkSettings() const;
@@ -569,6 +570,7 @@ class CanvasWidget : public QWidget {
   localroute::Rect MinimapWorldBounds() const;
   QRectF MinimapInnerRect(const QRectF& map_rect, localroute::Rect* out_bounds,
                           double* out_scale) const;
+  void RefreshAfterAnnotationCommand(bool update_bounds, bool notify_hierarchy);
   void InvalidateMinimapCache(bool debounced = false);
   void RebuildMinimapCache(const QRectF& map_rect);
   void SyncMinimapTogglePill();

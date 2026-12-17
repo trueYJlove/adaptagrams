@@ -955,8 +955,11 @@ bool ArrangeControlLowerZone(HybridLayoutContext* ctx,
     for (const std::vector<Id>& comp : ctrl_comps) {
       // Each independent component is unlocked and has no Area proxies.
       // A previous component's virtual vertices consume our shared spare.
-      ctx->ctrl_cfg.max_total_nodes_budget =
-          comp.size() + (spare_nodes - ctx->ctrl_res.dummy_node_count);
+      const std::size_t rem_spare =
+          spare_nodes > ctx->ctrl_res.dummy_node_count
+              ? spare_nodes - ctx->ctrl_res.dummy_node_count
+              : 0;
+      ctx->ctrl_cfg.max_total_nodes_budget = comp.size() + rem_spare;
       CompPlacementInfo ci;
       if (!LayoutSingleControlComponent(ctx, rem, comp, &ci)) {
         return false;

@@ -712,6 +712,10 @@ LayoutResult BudgetExceeded(std::chrono::steady_clock::time_point start) {
   return skipped;
 }
 
+bool RectsStrictlyOverlap(const Rect& a, const Rect& b) {
+  return a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+}
+
 std::size_t CountOverlappingBlockPairsSweep(
     const std::vector<std::pair<Id, Rect>>& rects) {
   if (rects.size() < 2) {
@@ -735,9 +739,21 @@ std::size_t CountOverlappingBlockPairsSweep(
       if (rb.l >= ra.r) {
         break;
       }
-      if (ra.Intersects(rb)) {
+      if (RectsStrictlyOverlap(ra, rb)) {
         ++overlaps;
       }
+    }
+  }
+  return overlaps;
+}
+
+std::size_t CountOverlappingBlockPairs(
+    const std::vector<std::pair<Id, Rect>>& movable,
+    const std::vector<Rect>& locked) {
+  std::size_t overlaps = CountOverlappingBlockPairsSweep(movable);
+  for (const auto& kv : movable) {
+    for (const Rect& lr : locked) {
+      if (RectsStrictlyOverlap(kv.second, lr)) ++overlaps;
     }
   }
   return overlaps;
@@ -921,14 +937,7 @@ bool EvaluatePostLayoutQualityAndGate(
     LayoutResult* result_ptr) {
   LayoutResult& result = *result_ptr;
   result.quality_after.overlapping_block_pairs =
-      CountOverlappingBlockPairsSweep(placed_blocks);
-  for (const auto& mkv : placed_blocks) {
-    for (const Rect& lr : locked_rects) {
-      if (mkv.second.Intersects(lr)) {
-        ++result.quality_after.overlapping_block_pairs;
-      }
-    }
-  }
+      CountOverlappingBlockPairs(placed_blocks, locked_rects);
   result.quality_after.estimated_crossings = result.crossings_after;
   for (const auto& rkv : result.layered_routes) {
     if (!clean_conn_set.count(rkv.first)) {
@@ -1008,12 +1017,8 @@ void layout_detail::GatePhysicalPlacement(
         movable.emplace_back(kv.first, rect(kv.first));
       }
     }
-    metrics.overlapping_block_pairs = CountOverlappingBlockPairsSweep(movable);
-    for (const auto& kv : movable) {
-      for (const auto& r : locked) {
-        if (kv.second.Intersects(r)) ++metrics.overlapping_block_pairs;
-      }
-    }
+    metrics.overlapping_block_pairs =
+        CountOverlappingBlockPairs(movable, locked);
     std::vector<PreSeg> segments;
     for (Id id : ids) {
       const auto& c = conns.at(id);
@@ -1182,14 +1187,7 @@ LayoutResult ComputeLayeredLayout(
   const bool has_before_crossings = (clean_conns.size() <= 400);
   {
     result.quality_before.overlapping_block_pairs =
-        CountOverlappingBlockPairsSweep(orig_movable_rects);
-    for (const auto& mkv : orig_movable_rects) {
-      for (const Rect& lr : locked_rects) {
-        if (mkv.second.Intersects(lr)) {
-          ++result.quality_before.overlapping_block_pairs;
-        }
-      }
-    }
+        CountOverlappingBlockPairs(orig_movable_rects, locked_rects);
     std::vector<PreSeg> pre_segs;
     if (has_before_crossings) {
       pre_segs.reserve(clean_conns.size());

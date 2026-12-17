@@ -84,10 +84,17 @@ bool CheckProjectIds(const SerializedProject& project, std::string* error) {
     if (!valid_page(page.page_id)) return fail("page");
     for (const auto& block : page.blocks)
       if (!PageIdCounters::CanAllocate(block.id)) return fail("block");
-    for (const auto& conn : page.conns)
-      if (!PageIdCounters::CanAllocate(conn.id)) return fail("connector");
-    for (const auto& stub : page.model.dangling_signals())
-      if (!PageIdCounters::CanAllocate(stub.id)) return fail("dangling signal");
+    std::unordered_set<Id> used_conn_ids;
+    for (const auto& conn : page.conns) {
+      if (!PageIdCounters::CanAllocate(conn.id) ||
+          !used_conn_ids.insert(conn.id).second)
+        return fail("connector");
+    }
+    for (const auto& stub : page.model.dangling_signals()) {
+      if (!PageIdCounters::CanAllocate(stub.id) ||
+          !used_conn_ids.insert(stub.id).second)
+        return fail("dangling signal");
+    }
     std::unordered_set<Id> owned;
     Id next = 1;
     std::uint64_t repairs = 0;
@@ -1024,6 +1031,10 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
 
     for (const auto& dv :
          po.value(QStringLiteral("dangling_signals")).toArray()) {
+      if (!dv.isObject()) {
+        if (error) *error = "invalid dangling signal entry";
+        return false;
+      }
       const QJsonObject d_o = dv.toObject();
       if (!CheckArrays(d_o, {QStringLiteral("points")}, error)) return false;
       if (!CheckSignalCollections(d_o, error)) return false;
@@ -1037,8 +1048,9 @@ bool ModelSerializer::FromJson(const QJsonObject& raw_root,
           d_o.value(QStringLiteral("attached_block_id")), 0);
       d.attached_pin_id = ReadUnsignedOrDefault<localroute::Id>(
           d_o.value(QStringLiteral("attached_pin_id")), 0);
-      if (d_o.value(QStringLiteral("attached_block_id")).toDouble(-1.0) ==
-          0.0) {
+      if (legacy_zero != 0 && d.attached_pin_id != 0 &&
+          d_o.value(QStringLiteral("attached_block_id")).toDouble(-1.0) ==
+              0.0) {
         d.attached_block_id = legacy_zero;
       }
       d.z_order = ReadUnsignedOrDefault<std::uint64_t>(

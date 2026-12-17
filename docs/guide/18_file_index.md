@@ -210,7 +210,7 @@
 
 ## 五、测试套件与性能基准（`tests/`，25 个 C/C++ 文件，对应第 15 章）
 
-> 加上前面 L0 表格中归属第 15 章的 `include/localroute/topology_generator.h` 与 `src/topology_generator.cc`，第 15 章共涵盖 25 个 C/C++ 文件。
+> 加上前面 L0 表格中归属第 15 章的 `include/localroute/topology_generator.h` 与 `src/topology_generator.cc`，第 15 章共涵盖 27 个 C/C++ 文件。
 
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |

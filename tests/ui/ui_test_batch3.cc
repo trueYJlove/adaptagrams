@@ -214,12 +214,12 @@ void CheckMarqueeOverview() {
               wires.size() == canvas.conn_count() && wires.size() > 256,
           "large marquee must select all blocks and wires before release");
 
-  const auto selected = canvas.grab().toImage();
+  const QImage selected = canvas.grab().toImage();
+  const int scale = std::max(1, qRound(dpr));
   auto device = [&](double x, double y) {
-    const QPointF p =
-        CanvasTestPeer::StepSmokeWorldToScreen(&canvas, {x, y}) * dpr;
-    return QPoint(static_cast<int>(std::floor(p.x())),
-                  static_cast<int>(std::floor(p.y())));
+    const QPointF p = CanvasTestPeer::StepSmokeWorldToScreen(&canvas, {x, y});
+    return QPoint(static_cast<int>(std::floor(p.x())) * scale,
+                  static_cast<int>(std::floor(p.y())) * scale);
   };
   int blue_blocks = 0;
   int blue_wires = 0;
@@ -236,11 +236,20 @@ void CheckMarqueeOverview() {
       const auto b = pts[i];
       if (a.y != b.y || std::abs(a.x - b.x) < 100.0) continue;
       const QPoint q = device((a.x + b.x) * 0.5, a.y);
-      const QPoint side(0, 1);
-      if (selected.rect().adjusted(0, 2, 0, -2).contains(q) &&
-          selected.pixel(q) == theme.block_border &&
-          selected.pixel(q + side) == theme.selection &&
-          selected.pixel(q - side) == theme.selection) {
+      if (!selected.rect()
+               .adjusted(0, scale + 2, 0, -(scale + 2))
+               .contains(q)) {
+        continue;
+      }
+      bool core_ok = true;
+      for (int k = 0; k < scale; ++k) {
+        if (selected.pixel(q + QPoint(0, k)) != theme.block_border) {
+          core_ok = false;
+          break;
+        }
+      }
+      if (core_ok && selected.pixel(q + QPoint(0, -scale)) == theme.selection &&
+          selected.pixel(q + QPoint(0, scale)) == theme.selection) {
         ++blue_wires;
       }
     }

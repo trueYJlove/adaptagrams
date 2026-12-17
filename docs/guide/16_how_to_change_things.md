@@ -59,7 +59,7 @@ flowchart LR
 ### 必跑测试与文档同步
 
 - **测试**：
-  - `ctest -R "canvas.core|canvas.visual_golden|qt.ui_interactions|repo.redlines" --output-on-failure`
+  - `ctest -R "canvas.core|canvas.visual_golden|qt.ui_group_|repo.redlines" --output-on-failure`
   - 建议在 `tests/core/canvas_core_test.cc` 验证 `BlockRegistry::Default().FindByTypeId(...)` 与端口元数据；在 `tests/visual/visual_golden_test.cc` 验证新元件的矢量渲染与 2x 图标像素非空。
 - **文档同步**：更新 `docs/ARCHITECTURE.md` 中的内建块总数与列表，以及 `docs/specs/canvas_ui_spec.md`（若涉及电力/电气角色，同步 `docs/specs/electrical_hybrid_layout_spec.md` 或 `docs/specs/busbar_sld_architecture_spec.md`）。
 
@@ -118,7 +118,7 @@ flowchart LR
 ### 必跑测试与文档同步
 
 - **测试**：
-  - `ctest -R "canvas.core|qt.ui_interactions|qt.ui_marquee|repo.redlines" --output-on-failure`
+  - `ctest -R "canvas.core|qt.ui_group_|qt.ui_marquee|repo.redlines" --output-on-failure`
   - `CheckShippedTheme` 对比出厂模板和默认导出，并用非默认值验证读写；视觉项还要验证真实绘制效果，可参照 `tests/ui/ui_test_batch3.cc` 的 `CheckThemePainting`（1× / 2×）。
   - 在 `tests/core/canvas_core_test.cc` 补充 `ShortcutRegistry` 守卫单测，并在 `tests/ui/ui_test_interactions.cc` 补充端到端交互回归。
 - **文档同步**：同步更新 `docs/specs/canvas_ui_spec.md` 的快捷键真值表与交互状态机。
@@ -145,7 +145,7 @@ flowchart LR
 ### 必跑测试与文档同步
 
 - **测试**：
-  - `ctest -R "canvas.visual_golden|qt.ui_interactions|qt.ui_interactions_hidpi|repo.redlines" --output-on-failure`
+  - `ctest -R "canvas.visual_golden|qt.ui_group_|qt.ui_marquee_|repo.redlines" --output-on-failure`
   - 在 `tests/visual/visual_golden_test.cc` 中新增离屏像素断言，验证开关开启/关闭时目标像素的精确变化以及 HiDPI（`dpr = 2.0`）表现。
 - **文档同步**：更新 `docs/ARCHITECTURE.md` 中的 6 层渲染说明与 `docs/specs/canvas_ui_spec.md`。
 
@@ -176,7 +176,7 @@ flowchart LR
 ### 必跑测试与文档同步
 
 - **测试**：
-  - `ctest -R "canvas.core|qt.ui_interactions|repo.redlines" --output-on-failure`
+  - `ctest -R "canvas.core|qt.ui_group_|repo.redlines" --output-on-failure`
   - 在 `tests/core/canvas_core_test.cc` 的 JSON 往返与非法值回退测试中补充新字段用例（验证合法值往返一致、非法类型/越界值安全回退默认值）。
 - **文档同步**：同步更新 `docs/ARCHITECTURE.md` 与 `docs/specs/canvas_ui_spec.md` 中的外置校准参数映射表。
 
@@ -205,7 +205,7 @@ flowchart LR
 ### 必跑测试与文档同步
 
 - **测试**：
-  - `ctest -R "qt.ui_interactions|repo.redlines" --output-on-failure`
+  - `ctest -R "qt.ui_group_|repo.redlines" --output-on-failure`
   - 在 `tests/ui/ui_test_layout_and_power.cc`（或 `ui_test_batches12.cc`）中补充对该预设的加载与 `ArrangeSystemAutomatically()` 回归校验（验证零崩溃、模块数/连线数正确、排版后零重叠）。
 - **文档同步**：在 `docs/ARCHITECTURE.md` 的内置预设清单中补充新预设名称与编号。
 

@@ -377,7 +377,6 @@ canvas::core::SerializedPage CanvasWidget::PageData(
 
 bool CanvasWidget::SaveProjectFile(const QString& path, std::string* error,
                                    canvas::core::ProjectSaveFailure* failure) {
-  FinishPendingEdits();
   SaveCurrentPage();
   canvas::core::SerializedProject project;
   project.active_page_id = current_page_id_;

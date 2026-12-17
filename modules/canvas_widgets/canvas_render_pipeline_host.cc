@@ -5,6 +5,7 @@
 #include <QFontMetricsF>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPixmapCache>
 #include <QPolygonF>
 #include <QTextDocument>
 #include <QtGlobal>
@@ -34,15 +35,21 @@ void DrawRoundHaloBatch(QPainter& painter, const QColor& halo, int width,
   painter.drawRects(halos);
   const int half = width / 2;
   const int scale = std::max(1, qRound(painter.deviceTransform().m11()));
-  QPixmap disk(width * scale, width * scale);
-  disk.setDevicePixelRatio(scale);
-  disk.fill(Qt::transparent);
-  {
+  const QString key = QStringLiteral("halo_disk_%1_%2_%3")
+                          .arg(halo.rgba(), 0, 16)
+                          .arg(width)
+                          .arg(scale);
+  QPixmap disk;
+  if (!QPixmapCache::find(key, &disk)) {
+    disk = QPixmap(width * scale, width * scale);
+    disk.setDevicePixelRatio(scale);
+    disk.fill(Qt::transparent);
     QPainter dp(&disk);
     dp.setRenderHint(QPainter::Antialiasing, true);
     dp.setPen(Qt::NoPen);
     dp.setBrush(halo);
     dp.drawEllipse(QRectF(0, 0, width, width));
+    QPixmapCache::insert(key, disk);
   }
   for (QPoint center : caps)
     painter.drawPixmap(center - QPoint(half, half), disk);
@@ -624,9 +631,12 @@ void DrawOverviewHalos(
     const QColor& halo, const QPen& core,
     std::vector<canvas::render::HighlightedBranchEntry>* entries,
     QVector<QRect>* cores) {
+  const qreal dpr =
+      painter.device() ? painter.device()->devicePixelRatioF() : 1.0;
   if (entries->size() <= 256 || halo.alpha() != 255 ||
       core.color().alpha() != 255 || core.widthF() != 1.0 ||
-      painter.deviceTransform().type() > QTransform::TxScale) {
+      painter.deviceTransform().type() > QTransform::TxScale ||
+      !qFuzzyCompare(dpr, qreal(qRound(dpr)))) {
     return;
   }
   // A physical core may have a different color and width. Keep its original
@@ -638,7 +648,7 @@ void DrawOverviewHalos(
 
   const int width = canvas::render::ComputeSelectedWireHaloWidthPx(zoom, false);
   const int half = width / 2;
-  const QTransform device = painter.deviceTransform();
+  const QTransform screen = painter.worldTransform();
   QVector<QRect> halos;
   QVector<QPoint> caps;
   auto batch = [&](const canvas::render::HighlightedBranchEntry& entry) {
@@ -649,7 +659,7 @@ void DrawOverviewHalos(
         return false;
     }
     auto pixel = [&](localroute::Point pt) {
-      const QPointF p = device.map(QPointF(pt.x, pt.y));
+      const QPointF p = screen.map(QPointF(pt.x, pt.y));
       return QPoint(static_cast<int>(std::floor(p.x())),
                     static_cast<int>(std::floor(p.y())));
     };
@@ -675,7 +685,6 @@ void DrawOverviewHalos(
   if (caps.isEmpty()) return;
   painter.save();
   painter.resetTransform();
-  painter.setWorldTransform(painter.deviceTransform().inverted());
   canvas_render_internal::DrawRoundHaloBatch(painter, halo, width, halos, caps);
   painter.restore();
 }
@@ -961,7 +970,6 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
         if (!overview_cores.isEmpty()) {
           painter.save();
           painter.resetTransform();
-          painter.setWorldTransform(painter.deviceTransform().inverted());
           painter.setPen(Qt::NoPen);
           painter.setBrush(core_col);
           painter.drawRects(overview_cores);

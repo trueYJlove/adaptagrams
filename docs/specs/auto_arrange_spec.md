@@ -97,4 +97,4 @@
 | `enable_quality_gate` / `resize_to_fit_content` | `false` / `false` | 可选质量回归门禁与可选参数宽容度适配 |
 | `max_total_nodes_budget` / `max_area_nesting_depth` | `60000` / `3` | 全图共享节点数硬上限（等于上限可执行，超限不返回局部布局）与嵌套 Area 最大层数 |
 | `target_component_aspect_ratio` | `1.6` | 多节点连通分量超过 2 个时 2D 货架装箱的目标宽高比（`<= 0.0` 恢复纯单列竖排；支持 `InteractionConfig.json` 持久化） |
-| `auto_layout_max_undo_snapshots` / `auto_layout_async_threshold` | `3` / `0` | 顶层交互配置：大文档撤销快照上限与后台线程测速阈值预留 |
+| `auto_layout_max_undo_snapshots` | `3` | 顶层交互配置：大文档撤销快照上限 |

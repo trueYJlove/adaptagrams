@@ -108,7 +108,7 @@ TunnelDecomposition ComputeTunnelCrossings(double seg_start, double seg_end,
                   crossings.end());
 
   auto solid = [&](double a, double b) {
-    if (b <= a) return;
+    if (b - a <= 1e-9) return;
     if (!out.solid_spans.empty() && out.solid_spans.back().second == a) {
       out.solid_spans.back().second = b;
     } else {
@@ -128,10 +128,11 @@ TunnelDecomposition ComputeTunnelCrossings(double seg_start, double seg_end,
     auto ramp = [&](double a, double b) {
       a = std::max(a, left);
       b = std::min(b, right);
-      if (b <= a) return;
-      out.fade_spans.push_back(
-          {a, b, SingleCrossingAlpha(std::abs(a - c), safe_h, safe_f),
-           SingleCrossingAlpha(std::abs(b - c), safe_h, safe_f)});
+      if (b - a <= 1e-9) return;
+      const int alpha_a = SingleCrossingAlpha(std::abs(a - c), safe_h, safe_f);
+      const int alpha_b = SingleCrossingAlpha(std::abs(b - c), safe_h, safe_f);
+      if (alpha_a == 0 && alpha_b == 0) return;
+      out.fade_spans.push_back({a, b, alpha_a, alpha_b});
     };
     const double gap_start = c - safe_h;
     const double gap_end = c + safe_h;

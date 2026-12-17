@@ -157,10 +157,7 @@ if(LOCALROUTE_BUILD_TESTS)
         localroute_enable_warnings(test_canvas_ui)
         add_test(NAME qt.ui_annotation_links COMMAND test_canvas_ui --annotation-links-only)
         add_test(NAME qt.ui_project_sessions COMMAND test_canvas_ui --project-sessions-only)
-        add_test(NAME qt.ui_quick_insert COMMAND test_canvas_ui --quick-insert-only)
-        add_test(NAME qt.ui_subsystem_port_move COMMAND test_canvas_ui --subsystem-port-move-only)
-        set_tests_properties(qt.ui_annotation_links qt.ui_project_sessions
-                             qt.ui_quick_insert qt.ui_subsystem_port_move PROPERTIES
+        set_tests_properties(qt.ui_annotation_links qt.ui_project_sessions PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
             TIMEOUT 120
         )
@@ -171,14 +168,6 @@ if(LOCALROUTE_BUILD_TESTS)
                 TIMEOUT 300
             )
         endforeach()
-        add_test(NAME qt.ui_interactions COMMAND test_canvas_ui)
-        set_tests_properties(qt.ui_interactions PROPERTIES
-            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-        )
-        add_test(NAME qt.ui_interactions_hidpi COMMAND test_canvas_ui --hidpi=on)
-        set_tests_properties(qt.ui_interactions_hidpi PROPERTIES
-            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-        )
 
         # Qt reads the global scale before QApplication is constructed.
         foreach(scale IN ITEMS 1 2)

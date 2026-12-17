@@ -146,7 +146,7 @@ flowchart TB
 ## 四、为什么这样设计？核心工程决策与红线落地
 
 1. **生产头文件零测试钩子（P0-12 Freeze Gate）**：
-   早期测试曾把 `StepSmoke*` 辅助方法直接塞进 `canvas_widget.h`，污染了生产接口。如今全部 41 个测试钩子已迁入 `tests/ui/canvas_test_peer.h` / `tests/ui/canvas_test_peer.cc`，生产类只保留一行 `friend struct CanvasTestPeer;`，并由 `scripts/check_repo_redlines.py` 强制 `hook_baseline = 0`，一经新增即报错。
+   早期测试曾把 `StepSmoke*` 辅助方法直接塞进 `canvas_widget.h`，污染了生产接口。如今全部 47 个测试钩子已迁入 `tests/ui/canvas_test_peer.h` / `tests/ui/canvas_test_peer.cc`，生产类只保留一行 `friend struct CanvasTestPeer;`，并由 `scripts/check_repo_redlines.py` 强制 `hook_baseline = 0`，一经新增即报错。
 2. **只读画布锁与全入口防逃逸**：
    `SetCanvasLocked(bool)` 不仅在鼠标按下入口拦截，还在拖拽中途立即调用 `CancelActiveDrag()` 回滚未提交操作，并阻断键盘删除、剪切粘贴、自动排版、内联编辑与属性检查器写入，同时保留缩放平移与点击查看，实现严格的只读保护。
 3. **Qt 5.12.11 兼容细节贯穿桌面壳层**：
@@ -183,7 +183,7 @@ flowchart TB
 
 1. **运行 L3/L4 UI 全量离屏交互与渲染回归测试**（覆盖交互状态机、Auto Arrange、电力系统预设与 Batch 1–4 渲染）：
    ```bash
-   ctest --test-dir out-Release -R qt.ui_interactions --output-on-failure
+   ctest --test-dir out-Release -R qt.ui_group_ --output-on-failure
    ```
 2. **启动桌面工作台体验真实省级电网预设**：
    ```bash

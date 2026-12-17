@@ -16,6 +16,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QScreen>
 #include <QSignalBlocker>
@@ -533,6 +534,9 @@ void MainWindow::ConnectCanvasSignals(CanvasWidget* c) {
             status_bar_timer_.restart();
             statusBar()->showMessage(msg, 4000);
           });
+  connect(c, &CanvasWidget::AboutToSavePage, this, [this, c]() {
+    if (inspector_) inspector_->CommitFocusedText(c);
+  });
   connect(c, &CanvasWidget::SelectionChanged, this,
           &MainWindow::SyncInspectorFromSelection);
   connect(c, &CanvasWidget::HierarchyChanged, this,
@@ -696,11 +700,14 @@ void MainWindow::OnClearCanvas() {
 }
 
 void MainWindow::OnOpenProjectClicked() {
-  CanvasWidget* c = active_canvas();
+  QPointer<CanvasWidget> c = active_canvas();
   if (!c) return;
   const QString path = QFileDialog::getOpenFileName(
       this, "打开模型工程", c->project_path(), "Canvas Project (*.json)");
-  if (path.isEmpty() || !CheckTarget(c, path) || !ConfirmReplacement(c)) return;
+  if (!c || path.isEmpty() || !CheckTarget(c, path) || !ConfirmReplacement(c) ||
+      !c) {
+    return;
+  }
   std::string err;
   if (c->LoadProjectFile(path, &err)) {
     const QSignalBlocker blocker(scale_combo_);
@@ -795,13 +802,14 @@ bool MainWindow::AskToSaveElsewhere(const QString& path,
 }
 
 bool MainWindow::SaveCanvas(CanvasWidget* canvas, bool save_as) {
-  if (!canvas) return false;
-  if (inspector_) inspector_->CommitFocusedText(canvas);
-  canvas->FinishPendingEdits();
-  QString path = canvas->project_path();
+  QPointer<CanvasWidget> target(canvas);
+  if (!target) return false;
+  if (inspector_) inspector_->CommitFocusedText(target);
+  target->FinishPendingEdits();
+  QString path = target->project_path();
   for (;;) {
     if (save_as || path.isEmpty()) path = ChooseSavePath(path);
-    if (path.isEmpty() || !CheckTarget(canvas, path)) return false;
+    if (!target || path.isEmpty() || !CheckTarget(target, path)) return false;
     const bool read_only = IsProjectFileReadOnly(path);
     if (read_only) {
       QMessageBox box(QMessageBox::Warning, QStringLiteral("文件为只读"),
@@ -812,6 +820,7 @@ bool MainWindow::SaveCanvas(CanvasWidget* canvas, bool save_as) {
       auto* another =
           box.addButton(QStringLiteral("另存为..."), QMessageBox::ActionRole);
       box.exec();
+      if (!target) return false;
       if (box.clickedButton() == another) {
         save_as = true;
         continue;
@@ -821,16 +830,17 @@ bool MainWindow::SaveCanvas(CanvasWidget* canvas, bool save_as) {
     std::string error;
     canvas::core::ProjectSaveFailure failure;
     const bool ok =
-        read_only ? MakeWritableAndSaveProject(canvas, path, &error, &failure)
-                  : canvas->SaveProjectFile(path, &error, &failure);
+        read_only ? MakeWritableAndSaveProject(target, path, &error, &failure)
+                  : target->SaveProjectFile(path, &error, &failure);
     UpdateStatusSummary();
-    if (ok) return !canvas->is_project_dirty();
+    if (!target) return false;
+    if (ok) return !target->is_project_dirty();
     if (failure != canvas::core::ProjectSaveFailure::kDestination) {
       ShowProjectError(QString::fromStdString(error));
       return false;
     }
     // This may be a background tab being closed; keep the same canvas.
-    if (!AskToSaveElsewhere(path, error)) return false;
+    if (!AskToSaveElsewhere(path, error) || !target) return false;
     save_as = true;
   }
 }
@@ -954,12 +964,15 @@ QMessageBox::StandardButton MainWindow::AskToSave(CanvasWidget* canvas) {
 }
 
 bool MainWindow::ConfirmReplacement(CanvasWidget* canvas) {
-  if (inspector_) inspector_->CommitFocusedText(canvas);
-  canvas->FinishPendingEdits();
-  if (!canvas->is_project_dirty()) return true;
-  const auto choice = AskToSave(canvas);
+  QPointer<CanvasWidget> target(canvas);
+  if (!target) return false;
+  if (inspector_) inspector_->CommitFocusedText(target);
+  target->FinishPendingEdits();
+  if (!target->is_project_dirty()) return true;
+  const auto choice = AskToSave(target);
+  if (!target) return choice == QMessageBox::Discard;
   return choice == QMessageBox::Discard ||
-         (choice == QMessageBox::Save && SaveCanvas(canvas));
+         (choice == QMessageBox::Save && SaveCanvas(target));
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {

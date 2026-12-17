@@ -913,7 +913,10 @@ void CanvasWidget::UpdateOrthogonalSegmentDrag(
   RecordRouteSample(route_time_ms_);
   if (ok) {
     for (const auto changed_id : changed) {
-      session.candidates.at(changed_id).touched = true;
+      if (const auto it = session.candidates.find(changed_id);
+          it != session.candidates.end()) {
+        it->second.touched = true;
+      }
     }
     const auto rit2 = ActiveView().all_routes().find(id);
     if (rit2 != ActiveView().all_routes().end() &&
@@ -1170,7 +1173,10 @@ void CanvasWidget::FinishReattachEndpointDrag(const QPointF& screen_pos) {
   // A dynamic busbar target needs a fresh pin. Check before removing the
   // original wire; pruning an orphan below can only lower the largest ID.
   if (hit.busbar.valid) {
-    if (!hit.busbar.block_id) return;
+    if (!hit.busbar.block_id || !view.all_blocks().count(hit.busbar.block_id) ||
+        !IsBusbarBlock(hit.busbar.block_id)) {
+      return;
+    }
     for (const auto& pin : view.block(hit.busbar.block_id).pins) {
       if (pin.id == std::numeric_limits<localroute::Id>::max()) return;
     }
@@ -1228,6 +1234,12 @@ void CanvasWidget::FinishReattachEndpointDrag(const QPointF& screen_pos) {
       prune_old_pin();
       block = hit.busbar.block_id;
       pin = CreateDynamicBusbarPin(hit.busbar, true);
+      if (pin == 0) {
+        undo_stack_->endMacro();
+        undo_stack_->undo();
+        RefreshAfterIncrementalEdit();
+        return;
+      }
       if (const auto* bus = canvas_model_.FindBlock(block)) {
         visual.type = SignalType::kPhysical;
         visual.domain = bus->domain;

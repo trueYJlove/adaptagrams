@@ -2383,6 +2383,50 @@ void RunSubsystemPortMoveTests(const BlockTemplate& basic) {
                 canvas.is_project_dirty(),
             "redo restores the committed route, not old or unrelated fields");
       }
+
+      if (shape == BlockShape::kSubsystem) {
+        // Alt+click the left edge to add a second input port, verify Undo
+        // restores the settled route, then move pin 100 below it without
+        // waiting for async routing before mouse release.
+        const auto sub_rect = view.block(sub).rect;
+        const QPointF edge_pt(sub_rect.l,
+                              sub_rect.t + (sub_rect.b - sub_rect.t) * 0.8);
+        Mouse::StepSmokeMousePress(&canvas, edge_pt, Qt::LeftButton,
+                                   Qt::AltModifier);
+        Mouse::StepSmokeMouseRelease(&canvas, edge_pt, Qt::LeftButton,
+                                     Qt::AltModifier);
+        WaitForRouting(canvas);
+        const auto after_add_route = view.route(wire);
+        require(view.block(sub).pins.size() == 3 && canvas.Undo(),
+                "undo AddSubsystemEdgePort");
+        WaitForRouting(canvas);
+        require(same_route(view.route(wire), committed),
+                "undo AddSubsystemEdgePort must restore manual/settled route");
+        require(canvas.Redo(), "redo AddSubsystemEdgePort");
+        WaitForRouting(canvas);
+        require(same_route(view.route(wire), after_add_route),
+                "redo AddSubsystemEdgePort restores route");
+
+        const auto cur_p = canvas_geometry::PinPos(view.block(sub), 100);
+        const QPointF cur_at(cur_p.x, cur_p.y);
+        const QPointF past_other(cur_p.x, sub_rect.b - 6.0);
+        Mouse::StepSmokeMousePress(&canvas, cur_at, Qt::LeftButton,
+                                   Qt::AltModifier);
+        move(past_other);
+        // Deliberately release immediately without WaitForRouting in kAsync!
+        release(past_other);
+        WaitForRouting(canvas);
+        const auto reordered_route = view.route(wire);
+        require(reordered_route.status == localroute::Status::kValid &&
+                    canvas.Undo(),
+                "undo reordered port move");
+        WaitForRouting(canvas);
+        require(same_route(view.route(wire), after_add_route) && canvas.Redo(),
+                "redo reordered port move");
+        WaitForRouting(canvas);
+        require(same_route(view.route(wire), reordered_route),
+                "async port move with reorder must settle and replay cleanly");
+      }
     }
   }
 }
@@ -4300,6 +4344,102 @@ void RunUiTestsInteractions(const UiTestContext& ctx) {
               "Clicking empty canvas must dismiss empty marquee FloatingActionBar");
 
       CheckUiIcons(startup_win);
+    }
+
+    // Mid-drag page switch commits pending edit with undo; inspector maintains
+    // comment mutual exclusion and commits on same-page selection switch;
+    // second subsystem page name matches deduplicated block name.
+    {
+      MainWindow win(0);
+      win.resize(1024, 768);
+      win.show();
+      auto* c = win.canvas_widget();
+      c->LoadTopology(0);
+      c->SetFitAnimationMs(0);
+
+      BlockTemplate sub_tmpl = ctx.basic;
+      sub_tmpl.kind = BlockKind::kSubsystem;
+      sub_tmpl.shape = BlockShape::kSubsystem;
+      sub_tmpl.name = sub_tmpl.block_name = QStringLiteral("Subsystem");
+
+      const auto b1 = c->AddBlockFromTemplate(ctx.basic, {-180, -40});
+      const auto b2 = c->AddBlockFromTemplate(ctx.basic, {120, -40});
+      const auto sub1 = c->AddBlockFromTemplate(sub_tmpl, {0, 120});
+      c->FitAll();
+      c->SetZoom100Percent();
+      QApplication::processEvents();
+
+      // 1) Inspector comment mutual exclusion + same-page selection switch
+      // commit.
+      CanvasTestPeer::StepSmokeSelectBlocks(c, {b1});
+      auto* inspector = win.property_inspector();
+      inspector->SyncFromCanvas(c);
+      QCheckBox* comment_out = nullptr;
+      QCheckBox* comment_thru = nullptr;
+      for (auto* box : inspector->findChildren<QCheckBox*>()) {
+        if (box->text() == QStringLiteral("Commented Out")) {
+          comment_out = box;
+        } else if (box->text() == QStringLiteral("Comment Through")) {
+          comment_thru = box;
+        }
+      }
+      require(comment_out && comment_thru, "comment checkboxes exist");
+      comment_out->click();
+      require(c->canvas_model().FindBlock(b1)->commented_out &&
+                  !c->canvas_model().FindBlock(b1)->commented_through,
+              "checking comment_out enables commented_out");
+      comment_thru->click();
+      require(c->canvas_model().FindBlock(b1)->commented_through &&
+                  !c->canvas_model().FindBlock(b1)->commented_out,
+              "checking comment_thru clears commented_out");
+      comment_out->click();
+      require(c->canvas_model().FindBlock(b1)->commented_out &&
+                  !c->canvas_model().FindBlock(b1)->commented_through,
+              "checking comment_out clears commented_through");
+
+      auto* param_edit = inspector->block_param_edit();
+      param_edit->setFocus();
+      param_edit->setText(QStringLiteral("42"));
+      CanvasTestPeer::StepSmokeSelectBlocks(c, {b2});
+      inspector->SyncFromCanvas(c);
+      require(
+          c->canvas_model().FindBlock(b1)->main_parameter == "42",
+          "switching selection on same page commits focused inspector text");
+
+      // Same-canvas page switch must also commit focused inspector text.
+      CanvasTestPeer::StepSmokeSelectBlocks(c, {b1});
+      inspector->SyncFromCanvas(c);
+      param_edit->setFocus();
+      param_edit->setText(QStringLiteral("99"));
+      require(c->EnterSubsystem(sub1) && c->NavigateToParent() &&
+                  c->canvas_model().FindBlock(b1)->main_parameter == "99",
+              "same-canvas page switch must commit focused inspector text");
+
+      // 2) Dragging a block then entering a subsystem commits the move cleanly.
+      const auto before_rect = c->router_view().block(b1).rect;
+      const QPointF center((before_rect.l + before_rect.r) * 0.5,
+                           (before_rect.t + before_rect.b) * 0.5);
+      CanvasTestPeer::StepSmokeMousePress(c, center, Qt::LeftButton);
+      CanvasTestPeer::StepSmokeMouseMove(c, center + QPointF(40, 0));
+      require(c->EnterSubsystem(sub1), "enter subsystem mid-drag");
+      require(c->NavigateToParent() &&
+                  c->router_view().block(b1).rect.l > before_rect.l &&
+                  c->Undo() &&
+                  std::abs(c->router_view().block(b1).rect.l - before_rect.l) <
+                      1e-6,
+              "mid-drag page switch must commit move with undo");
+
+      // 3) Second subsystem page name matches deduplicated block name.
+      CanvasTestPeer::StepSmokeSelectBlocks(c, {b2});
+      c->CreateSubsystemFromSelection();
+      localroute::Id second_sub = 0;
+      require(c->GetSingleSelectedBlockId(&second_sub) &&
+                  c->canvas_model().FindBlock(second_sub)->name == "Subsystem1",
+              "second subsystem block name must deduplicate to Subsystem1");
+      require(c->EnterSubsystem(second_sub) &&
+                  c->current_page_name() == "Subsystem1",
+              "grouped subsystem child page name must match deduplicated block "
+              "name");
     }
 }
 

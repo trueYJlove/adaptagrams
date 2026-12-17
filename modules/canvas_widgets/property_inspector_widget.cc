@@ -651,9 +651,21 @@ void PropertyInspectorWidget::SyncFromCanvas(CanvasWidget* canvas) {
   // The inspector is outside the tab stack. A tab click can change the
   // inspected document before the line edit loses focus. Commit against the
   // old document while its binding and displayed text are still intact.
-  if (canvas_ && canvas_ != canvas &&
-      current_page_id_ == canvas_->current_page_id()) {
-    CommitFocusedText(canvas_);
+  if (canvas_) {
+    if (canvas_ != canvas) {
+      if (current_page_id_ == canvas_->current_page_id()) {
+        CommitFocusedText(canvas_);
+      }
+    } else if (current_page_id_ == canvas_->current_page_id()) {
+      localroute::Id next_bid = 0;
+      localroute::Id next_cid = 0;
+      if (!canvas_->GetSingleSelectedBlockId(&next_bid)) {
+        canvas_->GetSingleSelectedConnId(&next_cid);
+      }
+      if (next_bid != current_block_id_ || next_cid != current_conn_id_) {
+        CommitFocusedText(canvas_);
+      }
+    }
   }
   const bool same_page = canvas && canvas_ == canvas &&
                          current_page_id_ == canvas->current_page_id();
@@ -889,8 +901,20 @@ void PropertyInspectorWidget::CommitBlockEdit(QWidget* field) {
     updated.force_hide_name = mode == 2;
   } else if (field == blk_comment_out_check_) {
     updated.commented_out = blk_comment_out_check_->isChecked();
+    if (updated.commented_out) updated.commented_through = false;
   } else if (field == blk_comment_thru_check_) {
-    updated.commented_through = blk_comment_thru_check_->isChecked();
+    const bool checked = blk_comment_thru_check_->isChecked();
+    if (checked) {
+      localroute::Id port_bid = 0;
+      int l = 0, r = 0, t = 0, b = 0;
+      if (!canvas_->GetSelectedBlockPorts(&port_bid, &l, &r, &t, &b) ||
+          port_bid != current_block_id_ || (l + t) == 0 || (l + t) != (r + b)) {
+        SyncFromCanvas(canvas_);
+        return;
+      }
+      updated.commented_out = false;
+    }
+    updated.commented_through = checked;
   } else if (field == blk_sample_combo_) {
     updated.sample_time =
         blk_sample_combo_->currentData().toString().toStdString();

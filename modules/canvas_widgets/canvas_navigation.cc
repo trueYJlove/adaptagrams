@@ -591,6 +591,8 @@ void CanvasWidget::PushNavHistory() {
 }
 
 void CanvasWidget::SaveCurrentPage() {
+  emit AboutToSavePage();
+  FinishPendingEdits();
   if (mode_ == RouteMode::kAsync && async_router_) {
     async_router_->Settle();
     std::vector<localroute::Id> updated;
@@ -689,6 +691,7 @@ void CanvasWidget::ActivatePage(const PageSnapshot& snapshot) {
 }
 
 bool CanvasWidget::EnterSubsystem(localroute::Id block_id, bool bypass_mask) {
+  FinishPendingEdits();
   const auto block_it = ActiveView().all_blocks().find(block_id);
   const CanvasBlockState* visual = canvas_model_.FindBlock(block_id);
   if (block_it == ActiveView().all_blocks().end() || visual == nullptr ||
@@ -700,6 +703,7 @@ bool CanvasWidget::EnterSubsystem(localroute::Id block_id, bool bypass_mask) {
     // Masked subsystem double-click edits parameter unless Ctrl+U Look Under Mask.
     return false;
   }
+  const std::string visual_name = visual->name;
 
   auto& pages = canvas_model_.hierarchy();
   auto page = std::find_if(pages.begin(), pages.end(),
@@ -708,7 +712,7 @@ bool CanvasWidget::EnterSubsystem(localroute::Id block_id, bool bypass_mask) {
                            });
   if (page == pages.end()) {
     HierarchyPage child_page;
-    child_page.name = visual->name;
+    child_page.name = visual_name;
     child_page.parent_subsystem_id = block_id;
     pages.push_back(std::move(child_page));
   }
@@ -717,6 +721,10 @@ bool CanvasWidget::EnterSubsystem(localroute::Id block_id, bool bypass_mask) {
     PushNavHistory();
   }
   SaveCurrentPage();
+  const CanvasBlockState* post_visual = canvas_model_.FindBlock(block_id);
+  const std::string child_name = (post_visual && !post_visual->name.empty())
+                                     ? post_visual->name
+                                     : visual_name;
   const auto parent_id = current_page_id_;
   navigation_stack_.push_back(block_id);
   current_page_id_ = block_id;
@@ -730,7 +738,7 @@ bool CanvasWidget::EnterSubsystem(localroute::Id block_id, bool bypass_mask) {
     empty.mode = static_cast<int>(mode_);
     empty.zoom = 1.0;
     empty.pan_offset = QPointF(width() * 0.5, height() * 0.5);
-    empty.name = visual->name;
+    empty.name = child_name;
     empty.parent_subsystem_id = parent_id;
     empty.next_block_id = next_block_id_;
     empty.next_conn_id = next_conn_id_;
@@ -796,8 +804,7 @@ bool CanvasWidget::NavigateToParent() {
       navigation_stack_.size() > 1
           ? navigation_stack_[navigation_stack_.size() - 2]
           : 0;
-  const auto parent = saved_pages_.find(parent_page);
-  if (parent == saved_pages_.end()) return false;
+  if (!saved_pages_.count(parent_page)) return false;
   if (nav_history_.empty()) {
     PushNavHistory();
   }
@@ -805,7 +812,7 @@ bool CanvasWidget::NavigateToParent() {
   const localroute::Id exited_page = navigation_stack_.back();
   navigation_stack_.pop_back();
   current_page_id_ = parent_page;
-  ActivatePage(*parent->second);
+  ActivatePage(*saved_pages_.at(parent_page));
 
   // Sync ContentPreview blocks & internal wires from exited child page.
   const auto child = saved_pages_.find(exited_page);

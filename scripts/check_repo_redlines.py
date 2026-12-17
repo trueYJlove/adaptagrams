@@ -10,7 +10,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 SCAN_DIRS = ("include", "src", "modules", "apps", "config", "tests",
-             "docs", "scripts")
+             "docs", "scripts", ".github")
 IGNORE_DIRS = {".git", "__pycache__"}
 IGNORE_FILE_SUFFIXES = ("_plan.md", "_review.md", "_results.md")
 
@@ -188,8 +188,11 @@ def check_compiled_deps(lines, build_dir, expected, targets):
 
 
 def is_ignored(rel: Path) -> bool:
-  for part in rel.parts[:-1]:
-    if part in IGNORE_DIRS or part.startswith("build") or part.startswith("out"):
+  parts = rel.parts[:-1]
+  if parts and (parts[0].startswith("build") or parts[0].startswith("out")):
+    return True
+  for part in parts:
+    if part in IGNORE_DIRS:
       return True
   name = rel.name
   return any(name.endswith(suf) for suf in IGNORE_FILE_SUFFIXES)
@@ -289,16 +292,18 @@ def main() -> int:
           violations.append(
               f"{cm_rel}:{lineno}: production CMakeLists.txt must not include tests/")
 
-  # Phase-3 P0-12 zero-hook gate: production widget headers must contain
-  # zero test-only StepSmoke*/*ForTest hooks (migrated to CanvasTestPeer).
+  # Phase-3 P0-12 zero-hook gate: all first-party production headers must
+  # contain zero test-only StepSmoke*/*ForTest hooks (migrated to CanvasTestPeer).
   hook_re = re.compile(r"\b(?:StepSmoke\w*|\w+ForTest)\s*\(")
   hook_baseline = 0
   hook_total = 0
-  for hrel in ("modules/canvas_widgets/canvas_widget.h",
-               "modules/canvas_widgets/main_window.h"):
-    hp = ROOT / hrel
-    if hp.exists():
-      hook_total += len(hook_re.findall(hp.read_text(encoding="utf-8")))
+  for hdir in ("include", "modules"):
+    base = ROOT / hdir
+    if not base.exists():
+      continue
+    for hp in sorted(base.rglob("*.h")):
+      if not is_ignored(hp.relative_to(ROOT)):
+        hook_total += len(hook_re.findall(hp.read_text(encoding="utf-8")))
   if hook_total > hook_baseline:
     violations.append(
         f"P0-12 freeze gate: production test hooks grew to {hook_total} "

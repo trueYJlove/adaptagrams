@@ -75,7 +75,7 @@ QT_QPA_PLATFORM=offscreen ctest --test-dir build-qt --timeout 300 --output-on-fa
 
 `check_canvas_tests.py` 面向单配置 Ninja。它检查工作台、测试与压测产物、配置同步用例和必需套件是否真实注册并启用；UI 独立分组还核对调用参数和缩放环境。它不执行测试，不能代替后面的全量 CTest。使用 CMake 3.16 时，在相应的构建目录运行 `ctest --output-on-failure`，不用 `--test-dir`（下同）。
 
-**Windows 发版门禁。** [Windows release checks](../../.github/workflows/windows-release.yml) 对 PR、推送到 `liuwei-dev` / `master` / `release/**`、推送标签、手动触发和可复用工作流调用生效。Windows Server 2022 托管机使用 VS 2022 x64、LLVM Clang、Ninja、Python 3.8+，从 Qt 官方仓库下载 5.12.11 的 MSVC 2017 x64 基础与 SVG 组件；两个归档按固定 SHA-256 校验后才解压。无需额外配置令牌、个人工程或自托管桌面。
+**Windows 发版门禁。** [Windows release checks](../../.github/workflows/windows-release.yml) 对 PR、推送到 `master` / `release/**`、推送标签、手动触发和可复用工作流调用生效。Windows Server 2022 托管机使用 VS 2022 x64、LLVM Clang、Ninja、Python 3.8+，从 Qt 官方仓库下载 5.12.11 的 MSVC 2017 x64 基础与 SVG 组件；两个归档按固定 SHA-256 校验后才解压。无需额外配置令牌、个人工程或自托管桌面。
 
 从干净检出的仓库根目录，在 VS 2022 x64 开发者 PowerShell 中运行同一个[入口](../../scripts/check_windows_release.py)。请使用独立测试桌面会话：Release 会操作该会话的剪贴板并需要窗口焦点。已有 Qt 时指定安装前缀；省略 `--qt` 时像 CI 一样用 curl 和 7-Zip 下载并解压。每次必须用新构建目录，不复用旧产物。
 
@@ -87,7 +87,7 @@ foreach ($cfg in 'Debug', 'Release') {
 }
 ```
 
-脚本验证检出提交、qmake 版本、CMake 选用的 Qt 模块，再严格构建、核对注册清单、执行全量 CTest；Release 额外执行原生工程保真检查。记录提交号、Qt 与编译器版本、`out-qt512-<配置>/tests.txt`、`Testing/Temporary/LastTest.log` 和原生标记。两项作业必须全部成功，才接受同一提交的 `Windows release gate`。它只验证，不创建发布或修改分支保护。后续自动发布工作流应使用 `jobs.<检查>.uses: ./.github/workflows/windows-release.yml`，发布作业用 `needs` 依赖该检查，不能在检查失败或跳过时发布。手动发布仍需人工核对同一提交。
+脚本验证检出提交、qmake 版本、CMake 选用的 Qt 模块，再严格构建、核对注册清单、执行全量 CTest；Debug 与 Release 都运行 `--windows-save-recovery-only`，Release 额外执行 `--windows-fidelity-only` 原生工程保真检查。记录提交号、Qt 与编译器版本、`out-qt512-<配置>/tests.txt`、`Testing/Temporary/LastTest.log` 和原生标记。两项作业必须全部成功，才接受同一提交的 `Windows release gate`。它只验证，不创建发布或修改分支保护。后续自动发布工作流应使用 `jobs.<检查>.uses: ./.github/workflows/windows-release.yml`，发布作业用 `needs` 依赖该检查，不能在检查失败或跳过时发布。手动发布仍需人工核对同一提交。
 
 发版时还要完成 [Windows 工程保真双检查](15_testing_and_benchmarks.md#1534-windows-发版工程保真双检查)：原生自动化与真实工程副本分别记录，离屏成功不代替任一项。
 
@@ -95,7 +95,7 @@ foreach ($cfg in 'Debug', 'Release') {
 
 ### 3.1 运行全量与定向 `ctest`
 
-`CMakeLists.txt` 注册了完整的测试套件：独立注册的 `local.*` L0 用例、`canvas.config.*`、`canvas.core`、`canvas.visual_golden`、普通与 HiDPI 交互、`qt.ui_annotation_links`、`qt.ui_project_sessions`、`qt.ui_group_*`、1×/2× 的图标与框选分组（离屏 `QT_QPA_PLATFORM=offscreen` 自动注入）以及 `repo.redlines`、`repo.engineering`、`repo.core_registration`。单配置 Ninja 另有 `repo.compiled_layers`；先构建全部目标，再执行 CTest。
+`CMakeLists.txt` 注册了完整的测试套件：独立注册的 `local.*` L0 用例、`canvas.config.*`、`canvas.core`、`canvas.visual_golden`、`qt.ui_annotation_links`、`qt.ui_project_sessions`、`qt.ui_group_*`、1×/2× 的图标与框选分组（离屏 `QT_QPA_PLATFORM=offscreen` 自动注入）以及 `repo.redlines`、`repo.engineering`、`repo.core_registration`。单配置 Ninja 另有 `repo.compiled_layers`；先构建全部目标，再执行 CTest。
 
 ```bash
 # 列出当前配置注册的全部测试和 L0 测试；-N 只列清单，不运行
@@ -240,7 +240,7 @@ void TestReproMinimalDetour() {
 </details>
 
 <details>
-<summary>2. `ctest` 运行 `canvas.visual_golden` 和 `qt.ui_interactions` 时为什么不会弹出桌面窗口？</summary>
+<summary>2. `ctest` 运行 `canvas.visual_golden` 和 `qt.ui_group_*` 时为什么不会弹出桌面窗口？</summary>
 
 `CMakeLists.txt` 为这些测试目标配置了环境变量 `QT_QPA_PLATFORM=offscreen`，Qt 会在无头离屏平台插件下完成渲染和事件驱动，既不抢占桌面焦点，也方便在 CI 环境中无人值守运行。
 

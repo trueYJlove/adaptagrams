@@ -79,13 +79,32 @@ void CanvasWidget::AddSubsystemEdgePort(localroute::Id block_id, PinSide side,
   cmd.new_rect = old_blk.rect;
   cmd.old_pins = old_blk.pins;
   cmd.new_pins = new_pins;
+  for (localroute::Id cid : view.adjacent_conns(block_id)) {
+    const auto rit = view.all_routes().find(cid);
+    if (rit != view.all_routes().end()) {
+      cmd.before_routes.emplace_back(cid, rit->second);
+    }
+  }
 
   if (mode_ == RouteMode::kSync && sync_router_) {
     (void)sync_router_->UpdateBlockPins(block_id, old_blk.rect, new_pins);
     UpdateRouteCacheForIds(sync_router_->RerouteAffected({block_id}));
   } else if (mode_ == RouteMode::kAsync && async_router_) {
-    UpdateRouteCacheForIds(
-        async_router_->UpdateBlockPins(block_id, old_blk.rect, new_pins));
+    const auto ch =
+        async_router_->UpdateBlockPins(block_id, old_blk.rect, new_pins);
+    async_router_->Settle();
+    std::vector<localroute::Id> updated = ch;
+    SafePollAsync(std::numeric_limits<std::size_t>::max(), &updated);
+    UpdateRouteCacheForIds(updated);
+    EnsureAsyncTimerRunning();
+  }
+  const auto& settled_routes = ActiveView().all_routes();
+  for (const auto& br : cmd.before_routes) {
+    const auto rit = settled_routes.find(br.first);
+    if (rit != settled_routes.end() &&
+        rit->second.status != localroute::Status::kPending) {
+      cmd.after_routes.emplace_back(br.first, rit->second);
+    }
   }
   PushEditPayload(std::move(cmd), QStringLiteral("Add Subsystem Port"));
   RefreshAfterIncrementalEdit();
@@ -256,9 +275,16 @@ void CanvasWidget::FinishSubsystemPortMove() {
     cmd.old_pins = std::move(session.before_pins);
     cmd.new_pins = sorted;
     cmd.before_routes = std::move(session.before_routes);
+    if (mode_ == RouteMode::kAsync && async_router_) {
+      async_router_->Settle();
+      std::vector<localroute::Id> updated;
+      SafePollAsync(std::numeric_limits<std::size_t>::max(), &updated);
+      UpdateRouteCacheForIds(updated);
+    }
+    const auto& settled_routes = ActiveView().all_routes();
     for (const auto& original : cmd.before_routes) {
-      const auto now = view.all_routes().find(original.first);
-      if (now != view.all_routes().end() &&
+      const auto now = settled_routes.find(original.first);
+      if (now != settled_routes.end() &&
           now->second.status != localroute::Status::kPending) {
         cmd.after_routes.emplace_back(now->first, now->second);
       }

@@ -3,7 +3,7 @@ name: Windows release checks
 on:
   pull_request:
   push:
-    branches: [master, liuwei-dev, 'release/**']
+    branches: [master, 'release/**']
     tags: ['**']
   workflow_dispatch:
   workflow_call:
@@ -27,7 +27,9 @@ jobs:
       - name: Build, check test inventory, run CTest and gate native Release
         shell: cmd
         run: |
-          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALLDIR=%%i"
+          if not defined VSINSTALLDIR exit /b 1
+          call "%VSINSTALLDIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           python -u scripts\check_windows_release.py ${{ matrix.config }}
 
   # Stable check for a required status or a future release workflow. A skipped

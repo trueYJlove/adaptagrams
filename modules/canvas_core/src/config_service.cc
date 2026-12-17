@@ -11,7 +11,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <thread>
 
 #include "atomic_file.h"
 
@@ -680,8 +682,19 @@ bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
 bool WriteJsonAtomic(const QString& file_path, const QJsonObject& obj) {
   const QFileInfo info(file_path);
   QDir().mkpath(info.absolutePath());
-  return internal::WriteAtomicFile(
-      file_path, QJsonDocument(obj).toJson(QJsonDocument::Indented));
+  const QByteArray bytes = QJsonDocument(obj).toJson(QJsonDocument::Indented);
+  constexpr int kConfigSaveAttempts = 3;
+  std::string error;
+  for (int attempt = 0; attempt < kConfigSaveAttempts; ++attempt) {
+    if (attempt > 0) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    auto* detail = attempt + 1 == kConfigSaveAttempts ? &error : nullptr;
+    if (internal::WriteAtomicFile(file_path, bytes, detail)) return true;
+  }
+  qWarning() << "Failed to write config" << file_path << ":"
+             << QString::fromStdString(error);
+  return false;
 }
 
 }  // namespace

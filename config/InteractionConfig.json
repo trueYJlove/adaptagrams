@@ -56,7 +56,6 @@
   "block_name_hover_delay_ms": 250,
   "port_value_refresh_interval_ms": 1000,
   "auto_layout_max_undo_snapshots": 3,
-  "auto_layout_async_threshold": 0,
   "auto_layout": {
     "base_col_gap": 60.0,
     "wire_channel_step": 12.0,

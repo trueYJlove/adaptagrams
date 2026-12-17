@@ -995,9 +995,10 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
         }
         if (has_net_ids_update_) {
           apply_net_ids = true;
-          target_net_ids = pending_equipotential_net_ids_;
+          target_net_ids = std::move(pending_equipotential_net_ids_);
           has_net_ids_update_ = false;
         }
+        ids.reserve(pending_.size());
         for (Id id : priority_) {
           if (pending_.count(id)) {
             ids.emplace_back(id, nudged_.count(id) != 0);

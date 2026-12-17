@@ -25,6 +25,14 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              BASE=$(git rev-parse HEAD~1)
+            else
+              echo "Skipping incremental format check: no reachable base commit"
+              exit 0
+            fi
+          fi
           python3 scripts/check_format.py --since "$BASE" \
             --formatter "$RUNNER_TEMP/format/bin/clang-format" --summary
 
@@ -39,6 +47,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build
       - name: Configure and build
         run: |
           cmake -S . -B build-ci -G Ninja \
