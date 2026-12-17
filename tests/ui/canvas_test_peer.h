@@ -75,10 +75,10 @@ struct CanvasTestPeer {
     return w->canvas_model_.healing_pairs().size();
   }
   static std::size_t StepSmokeCrossingFadeCount(const CanvasWidget* w) {
-    return w->last_total_gap_fades_;
+    return w->render_state_.signal_scratch.last_total_gap_fades;
   }
   static std::size_t StepSmokeHopCount(const CanvasWidget* w) {
-    return w->last_hop_count_;
+    return w->render_state_.signal_scratch.last_hop_count;
   }
   static void SetSuppressContextMenuPopupForTest(CanvasWidget* w,
                                                  bool suppress) {

@@ -635,7 +635,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
         if (change.before.breakpoint != change.after.breakpoint)
           s->breakpoint = value.breakpoint;
       }
-      backdrop_valid_ = false;
+      render_state_.backdrop.Invalidate();
       SyncActionBarOverlay();
       update();
       emit SelectionChanged();
@@ -651,7 +651,7 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
           sig.signal_dimension = value.width;
       }
       // Signal metadata changes neither geometry nor page ownership.
-      backdrop_valid_ = false;
+      render_state_.backdrop.Invalidate();
       InvalidateMinimapCache(false);
       SyncRouterEquipotentialNets();
       SyncActionBarOverlay();

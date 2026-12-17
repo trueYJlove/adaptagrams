@@ -307,12 +307,12 @@ void CanvasWidget::CancelActiveDrag() {
     case DragKind::kNone:
     case DragKind::kPan:
       pan_button_ = Qt::NoButton;
-      if (minimap_cache_dirty_ && !minimap_refresh_timer_.isActive()) {
+      if (render_state_.minimap.dirty && !minimap_refresh_timer_.isActive()) {
         update();
       }
       return;
     case DragKind::kMinimapPan:
-      if (minimap_cache_dirty_ && !minimap_refresh_timer_.isActive()) {
+      if (render_state_.minimap.dirty && !minimap_refresh_timer_.isActive()) {
         update();
       }
       return;

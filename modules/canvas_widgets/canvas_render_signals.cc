@@ -161,26 +161,7 @@ std::vector<std::uint8_t> HighlightedJointMask(
 
 // Wires and crossing fragments share the same style and flat-cap bucket.
 QVector<QLineF>* CanvasWidget::SignalBucketLines(int bucket) {
-  switch (bucket) {
-    case 0:
-      return &render_valid_segs_;
-    case 1:
-      return &render_display_segs_;
-    case 2:
-      return &render_hi_valid_segs_;
-    case 3:
-      return &render_hi_display_segs_;
-    case 4:
-      return &render_warn_segs_;
-    case 5:
-      return &render_hi_warn_segs_;
-    case 6:
-      return &render_ref_hi_valid_segs_;
-    case 7:
-      return &render_ref_hi_display_segs_;
-    default:
-      return &render_ref_hi_warn_segs_;
-  }
+  return &render_state_.signal_scratch.Lines(bucket);
 }
 
 void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
@@ -234,38 +215,25 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     painter->setRenderHint(QPainter::Antialiasing, false);
   }
 
-  render_valid_segs_.clear();
-  render_pending_segs_.clear();
-  render_display_segs_.clear();
-  render_warn_segs_.clear();
-  render_hi_valid_segs_.clear();
-  render_hi_pending_segs_.clear();
-  render_hi_display_segs_.clear();
-  render_hi_warn_segs_.clear();
-  render_ref_hi_valid_segs_.clear();
-  render_ref_hi_pending_segs_.clear();
-  render_ref_hi_display_segs_.clear();
-  render_ref_hi_warn_segs_.clear();
-  for (auto& fcs : render_seg_flat_caps_) {
-    fcs.clear();
-  }
+  auto& sig = render_state_.signal_scratch;
+  sig.ClearFrameSegments();
 
   std::vector<localroute::Id> visible_conn_ids;
   if (st->draw_solder) {
     visible_conn_ids.reserve(512);
   }
-  vis_h_.clear();
-  vis_v_.clear();
-  for (auto& caps : gap_fades_) {
+  sig.vis_h.clear();
+  sig.vis_v.clear();
+  for (auto& caps : sig.gap_fades) {
     caps.clear();
   }
   if (st->draw_crossings) {
-    vis_h_.reserve(1024);
-    vis_v_.reserve(1024);
+    sig.vis_h.reserve(1024);
+    sig.vis_v.reserve(1024);
   }
-  arrows_.clear();
+  sig.arrows.clear();
   if (st->draw_arrows) {
-    arrows_.reserve(512);
+    sig.arrows.reserve(512);
   }
   std::vector<localroute::Id> top_highlight;
   top_highlight.reserve(highlighted.size());
@@ -304,7 +272,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
       const double dy = tip.y - pts[k - 1].y;
       const double len = std::hypot(dx, dy);
       if (len > 1e-6) {
-        arrows_.push_back(
+        sig.arrows.push_back(
             {conn_id, tip.x, tip.y, dx / len, dy / len, bucket, is_ref, len});
         return;
       }
@@ -335,14 +303,14 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
         const auto& b = seg->end;
         if (seg->axis != (cut_vertical ? Axis::kVertical : Axis::kHorizontal)) {
           SignalBucketLines(bucket)->append(QLineF(a.x, a.y, b.x, b.y));
-          render_seg_flat_caps_[static_cast<std::size_t>(bucket)].push_back(
+          sig.seg_flat_caps[static_cast<std::size_t>(bucket)].push_back(
               seg->flat_caps);
         }
         if (seg->axis == Axis::kVertical) {
-          vis_v_.push_back(
+          sig.vis_v.push_back(
               {a.x, a.y, b.y, net_key_of(conn), bucket, seg->flat_caps});
         } else if (seg->axis == Axis::kHorizontal) {
-          vis_h_.push_back(
+          sig.vis_h.push_back(
               {a.x, b.x, a.y, net_key_of(conn), bucket, seg->flat_caps});
         }
       };
@@ -358,12 +326,12 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
           p0.y >= vp.t && p0.y <= vp.b) {
         const double x0 = std::clamp(std::min(p0.x, p1.x), vp.l, vp.r);
         const double x1 = std::clamp(std::max(p0.x, p1.x), vp.l, vp.r);
-        if (x0 < x1) vis_h_.push_back({x0, x1, p0.y, nk, bucket});
+        if (x0 < x1) sig.vis_h.push_back({x0, x1, p0.y, nk, bucket});
       } else if (!cut_vertical && std::abs(p0.x - p1.x) <= 1e-6 &&
                  p0.x >= vp.l && p0.x <= vp.r) {
         const double y0 = std::clamp(std::min(p0.y, p1.y), vp.t, vp.b);
         const double y1 = std::clamp(std::max(p0.y, p1.y), vp.t, vp.b);
-        if (y0 < y1) vis_v_.push_back({p0.x, y0, y1, nk, bucket});
+        if (y0 < y1) sig.vis_v.push_back({p0.x, y0, y1, nk, bucket});
       }
     }
   };
@@ -400,8 +368,8 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
       } else {
         in_dir = {0.0, b.y >= a.y ? 1.0 : -1.0};
       }
-      arrows_.push_back({cid, b.x, b.y, in_dir.x, in_dir.y, arrow_bucket,
-                         is_ref, last_len});
+      sig.arrows.push_back(
+          {cid, b.x, b.y, in_dir.x, in_dir.y, arrow_bucket, is_ref, last_len});
     }
     const bool is_pending_hi = (arrow_bucket == 2 || arrow_bucket == 6);
     const double pending_trim_len =
@@ -500,7 +468,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
             : 0.0;
     const bool do_trim = trim_arrow_end && last_j < pts.size() &&
                          trim_len > 1e-6;
-    auto& bucket_fc = render_seg_flat_caps_[static_cast<std::size_t>(bucket)];
+    auto& bucket_fc = sig.seg_flat_caps[static_cast<std::size_t>(bucket)];
     for (std::size_t j = 1; j < pts.size(); ++j) {
       if (do_trim && j > last_j) break;
       const localroute::Point p0 = pts[j - 1];
@@ -558,22 +526,41 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     ++st->drawn_conns;
     if (st->draw_solder) visible_conn_ids.push_back(entry.id);
     if (entry.status == localroute::Status::kPending) {
-      append_pending_wire(entry.id, 9, &render_pending_segs_, false);
+      append_pending_wire(entry.id, 9, &sig.pending_segs, false);
     } else {
       process_routed_conn(entry.id, 0, 4, 1);
       maybe_record_overlay(entry.id);
     }
   };
 
-  if (route_cache_.size() > 256 && zoom_ >= 0.20) {
+  const auto& backdrop = render_state_.backdrop;
+  const bool active_static = backdrop.IsActiveMoveStaticPass();
+  const bool active_dynamic = backdrop.IsActiveMoveDynamicPass();
+  if (active_dynamic) {
+    for (localroute::Id cid : backdrop.dynamic_conns) {
+      const auto idx_it = route_cache_index_.find(cid);
+      if (idx_it == route_cache_index_.end()) continue;
+      const CachedRoute& entry = route_cache_[idx_it->second];
+      if (highlighted.count(cid)) {
+        top_highlight.push_back(cid);
+        if (st->draw_solder && entry.bounds.Intersects(vp)) {
+          visible_conn_ids.push_back(cid);
+        }
+        continue;
+      }
+      handle_normal_entry(entry);
+    }
+  } else if (route_cache_.size() > 256 && zoom_ >= 0.20) {
     const std::vector<localroute::Id> spatial_cids = route_spatial_index_.Query(vp);
     for (localroute::Id cid : spatial_cids) {
       if (highlighted.count(cid)) continue;
+      if (active_static && backdrop.dynamic_conns.count(cid)) continue;
       const auto idx_it = route_cache_index_.find(cid);
       if (idx_it == route_cache_index_.end()) continue;
       handle_normal_entry(route_cache_[idx_it->second]);
     }
     for (localroute::Id cid : highlighted) {
+      if (active_static && backdrop.dynamic_conns.count(cid)) continue;
       const auto idx_it = route_cache_index_.find(cid);
       if (idx_it == route_cache_index_.end()) continue;
       top_highlight.push_back(cid);
@@ -583,6 +570,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     }
   } else {
     for (const auto& entry : route_cache_) {
+      if (active_static && backdrop.dynamic_conns.count(entry.id)) continue;
       if (highlighted.count(entry.id)) {
         top_highlight.push_back(entry.id);
         if (st->draw_solder && entry.bounds.Intersects(vp)) {
@@ -607,8 +595,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
         rit->second.points.size() < 2) {
       append_pending_wire(
           cid, is_ref ? 6 : 2,
-          is_ref ? &render_ref_hi_pending_segs_ : &render_hi_pending_segs_,
-          is_ref);
+          is_ref ? &sig.ref_hi_pending_segs : &sig.hi_pending_segs, is_ref);
       continue;
     }
     hi_routed_cids.push_back(cid);

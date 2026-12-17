@@ -106,6 +106,7 @@ void DrawRoundHaloBatch(QPainter& painter, const QColor& halo, int width,
     dp.setPen(Qt::NoPen);
     dp.setBrush(halo);
     dp.drawEllipse(QRectF(0, 0, width, width));
+    dp.end();
     QPixmapCache::insert(key, disk);
   }
   for (QPoint center : caps)
@@ -403,14 +404,14 @@ void CanvasWidget::InitRenderPipeline() {
       "CanvasPreviewPass", 4,
       [this, apply_world](QPainter& p,
                           const canvas::render::RenderSceneSnapshot& scene) {
-        if (static_backdrop_pass_) return;
+        if (render_state_.backdrop.IsStaticPass()) return;
         apply_world(p, scene);
         DrawLayer4Previews(&p);
       }));
   render_pipeline_.AddPass(std::make_unique<canvas::render::CallbackRenderPass>(
       "CanvasScreenOverlayPass", 5,
       [this](QPainter& p, const canvas::render::RenderSceneSnapshot&) {
-        if (static_backdrop_pass_) return;
+        if (render_state_.backdrop.IsStaticPass()) return;
         DrawLayer5ScreenOverlays(&p);
         if (hud_visible_) {
           DrawHud(&p);
@@ -967,7 +968,7 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
                        : 0.0;
   }
 
-  badge_hit_rects_.clear();
+  render_state_.signal_scratch.badge_hit_rects.clear();
   SyncCameraState();
 
   canvas::render::RenderSceneSnapshot scene;
@@ -975,49 +976,118 @@ void CanvasWidget::paintEvent(QPaintEvent* /*event*/) {
   scene.camera = camera_;
   scene.canvas_background = theme_config_.canvas_background;
 
-  QPainter painter(this);
-  const bool use_backdrop =
+  using Backdrop = canvas_widget_detail::SceneBackdropCache;
+  auto& backdrop = render_state_.backdrop;
+  const bool static_overlay_drag =
       (drag_kind_ == DragKind::kZoomBox ||
        drag_kind_ == DragKind::kCreateAreaBox ||
        (drag_kind_ == DragKind::kRubberBand &&
         (visible_block_count_ + visible_conn_count_ > 512))) &&
       !async_timer_.isActive();
-  if (!use_backdrop) {
-    if (backdrop_valid_) {
-      rubber_band_backdrop_ = QPixmap();
-      backdrop_valid_ = false;
+  const auto* seg_session = Gesture<SegmentDragSession>();
+  const bool dense_viewport =
+      (backdrop.valid && backdrop.mode == Backdrop::Mode::kActiveMove) ||
+      (visible_block_count_ + visible_conn_count_ > 512);
+  const bool can_cache_block_move =
+      drag_kind_ == DragKind::kMoveBlocks && !selected_blocks_.empty() &&
+      !drag_duplicate_ && !shift_disconnect_performed_ &&
+      drag_initial_annotations_.empty() && !trace_state_.active &&
+      dense_viewport &&
+      std::none_of(
+          canvas_model_.annotations().begin(),
+          canvas_model_.annotations().end(), [&](const auto& ann) {
+            return std::any_of(
+                ann.connectors.begin(), ann.connectors.end(),
+                [&](const auto& conn) {
+                  return conn.target_block_id != 0 &&
+                         selected_blocks_.count(conn.target_block_id) != 0;
+                });
+          });
+  const bool can_cache_seg_move = drag_kind_ == DragKind::kMoveSegment &&
+                                  !trace_state_.active && dense_viewport &&
+                                  seg_session != nullptr;
+
+  const Backdrop::Mode target_mode =
+      static_overlay_drag ? Backdrop::Mode::kStaticOverlay
+                          : ((can_cache_block_move || can_cache_seg_move)
+                                 ? Backdrop::Mode::kActiveMove
+                                 : Backdrop::Mode::kNone);
+
+  QPainter painter(this);
+  if (target_mode == Backdrop::Mode::kNone) {
+    if (backdrop.valid || !backdrop.pixmap.isNull()) {
+      backdrop.Release();
     }
     render_pipeline_.RenderFrame(painter, scene);
   } else {
     const double dpr = std::max(1.0, devicePixelRatioF());
-    const bool need_rebuild =
-        !backdrop_valid_ || backdrop_size_ != size() ||
-        std::abs(backdrop_dpr_ - dpr) > 1e-4 ||
-        std::abs(backdrop_zoom_ - zoom_) > 1e-9 ||
-        (backdrop_pan_ - pan_offset_).manhattanLength() > 1e-6;
+    bool need_rebuild =
+        !backdrop.MatchesViewport(target_mode, size(), dpr, zoom_, pan_offset_);
+    if (!need_rebuild && target_mode == Backdrop::Mode::kActiveMove) {
+      if (can_cache_block_move) {
+        need_rebuild = backdrop.dynamic_blocks != selected_blocks_;
+      } else if (can_cache_seg_move) {
+        need_rebuild = !backdrop.dynamic_blocks.empty();
+        for (const auto& kv : seg_session->candidates) {
+          if (backdrop.dynamic_conns.count(kv.first) == 0) {
+            need_rebuild = true;
+            break;
+          }
+        }
+      }
+    }
     if (need_rebuild) {
+      backdrop.dynamic_blocks.clear();
+      backdrop.dynamic_conns.clear();
+      if (target_mode == Backdrop::Mode::kActiveMove) {
+        if (can_cache_block_move) {
+          backdrop.dynamic_blocks = selected_blocks_;
+          for (localroute::Id bid : selected_blocks_) {
+            for (localroute::Id cid : view.adjacent_conns(bid)) {
+              backdrop.dynamic_conns.insert(cid);
+            }
+          }
+        } else if (can_cache_seg_move) {
+          for (const auto& kv : seg_session->candidates) {
+            backdrop.dynamic_conns.insert(kv.first);
+          }
+        }
+        backdrop.dynamic_conns.insert(highlighted_conns_.begin(),
+                                      highlighted_conns_.end());
+      }
       const int pw = std::max(1, static_cast<int>(std::lround(width() * dpr)));
       const int ph = std::max(1, static_cast<int>(std::lround(height() * dpr)));
-      if (rubber_band_backdrop_.size() != QSize(pw, ph) ||
-          std::abs(rubber_band_backdrop_.devicePixelRatioF() - dpr) > 1e-4) {
-        rubber_band_backdrop_ = QPixmap(pw, ph);
-        rubber_band_backdrop_.setDevicePixelRatio(dpr);
+      if (backdrop.pixmap.size() != QSize(pw, ph) ||
+          std::abs(backdrop.pixmap.devicePixelRatioF() - dpr) > 1e-4) {
+        backdrop.pixmap = QPixmap(pw, ph);
+        backdrop.pixmap.setDevicePixelRatio(dpr);
       }
-      QPainter bp(&rubber_band_backdrop_);
-      static_backdrop_pass_ = true;
+      backdrop.mode = target_mode;
+      backdrop.pass = Backdrop::Pass::kStaticOnly;
+      QPainter bp(&backdrop.pixmap);
       render_pipeline_.RenderFrame(bp, scene);
-      static_backdrop_pass_ = false;
-      backdrop_zoom_ = zoom_;
-      backdrop_pan_ = pan_offset_;
-      backdrop_size_ = size();
-      backdrop_dpr_ = dpr;
-      backdrop_valid_ = true;
+      bp.end();
+      backdrop.pass = Backdrop::Pass::kAll;
+      backdrop.zoom = zoom_;
+      backdrop.pan = pan_offset_;
+      backdrop.logical_size = size();
+      backdrop.dpr = dpr;
+      backdrop.cached_visible_blocks = visible_block_count_;
+      backdrop.cached_visible_conns = visible_conn_count_;
+      backdrop.valid = true;
     }
-    painter.drawPixmap(0, 0, rubber_band_backdrop_);
+
+    painter.drawPixmap(0, 0, backdrop.pixmap);
     painter.save();
     painter.translate(scene.camera.pan_x(), scene.camera.pan_y());
     painter.scale(scene.camera.zoom(), scene.camera.zoom());
-    if (drag_kind_ == DragKind::kRubberBand) {
+    if (target_mode == Backdrop::Mode::kActiveMove) {
+      backdrop.pass = Backdrop::Pass::kDynamicOnly;
+      const localroute::Rect vp = scene.camera.VisibleWorldRect();
+      DrawLayer2Signals(&painter, vp);
+      DrawLayer3BlocksAndAnnotations(&painter, vp);
+      backdrop.pass = Backdrop::Pass::kAll;
+    } else if (drag_kind_ == DragKind::kRubberBand) {
       // Live hit highlight overlay on large (>512) graphs without rebuilding
       // the full backdrop each frame.
       DrawRubberBandHighlightOverlay(painter, view);

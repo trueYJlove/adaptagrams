@@ -69,6 +69,7 @@ void CanvasWidget::RemovePinConnectionRef(localroute::Id block_id,
 
 void CanvasWidget::AddRouteCacheEntry(localroute::Id conn_id) {
   InvalidateConnectionNetCache();
+  render_state_.backdrop.Invalidate();
   if (route_cache_index_.count(conn_id)) {
     UpdateRouteCacheForIds({conn_id});
     return;
@@ -94,6 +95,7 @@ void CanvasWidget::AddRouteCacheEntry(localroute::Id conn_id) {
 
 void CanvasWidget::RemoveRouteCacheEntry(localroute::Id conn_id) {
   InvalidateConnectionNetCache();
+  render_state_.backdrop.Invalidate();
   const auto it = route_cache_index_.find(conn_id);
   if (it == route_cache_index_.end()) return;
   const std::size_t idx = it->second;
@@ -133,6 +135,7 @@ CanvasWidget::CachedConnectionNetIds() const {
 
 void CanvasWidget::RebuildRouteCache() {
   InvalidateConnectionNetCache();
+  render_state_.backdrop.Invalidate();
   const auto& view = ActiveView();
   const auto& conns = view.all_conns();
   const auto& routes = view.all_routes();
@@ -184,6 +187,7 @@ void CanvasWidget::UpdateRouteCacheForIds(
     ++status_counts_[static_cast<std::size_t>(entry.status)];
     route_spatial_index_.Upsert(id, entry.bounds);
   }
+  render_state_.backdrop.InvalidateUnlessOnlyDynamicConns(ids);
 }
 
 void CanvasWidget::UpdateRouteBoundsFromBlock(localroute::Id block_id) {

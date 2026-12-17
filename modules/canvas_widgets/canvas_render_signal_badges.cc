@@ -288,12 +288,14 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
            bucket == 7 || bucket == 8;
   };
 
+  using Bucket = canvas_widget_detail::SignalScratchBuffers;
+  auto& rs = render_state_.signal_scratch;
   enum class ArrowPass { kNormalFill, kHighlightHalo, kHighlightCore };
   auto draw_arrows_phase = [&](ArrowPass phase) {
-    if (!st.draw_arrows || arrows_.empty()) return;
+    if (!st.draw_arrows || rs.arrows.empty()) return;
     const bool highlighted_only = (phase != ArrowPass::kNormalFill);
     bool has_any = false;
-    for (const ArrowHead& ah : arrows_) {
+    for (const ArrowHead& ah : rs.arrows) {
       const CanvasSignalState* signal = canvas_model_.FindSignal(ah.conn_id);
       if (is_hi_bucket(ah.bucket) == highlighted_only &&
           !(signal && signal->type == SignalType::kPhysical)) {
@@ -334,7 +336,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     };
 
     if (phase == ArrowPass::kHighlightCore) {
-      for (const ArrowHead& ah : arrows_) {
+      for (const ArrowHead& ah : rs.arrows) {
         if (!is_hi_bucket(ah.bucket)) continue;
         const CanvasSignalState* signal = canvas_model_.FindSignal(ah.conn_id);
         if (signal && signal->type == SignalType::kPhysical) continue;
@@ -365,7 +367,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     }
 
     painter->setRenderHint(QPainter::Antialiasing, true);
-    for (const ArrowHead& ah : arrows_) {
+    for (const ArrowHead& ah : rs.arrows) {
       if (is_hi_bucket(ah.bucket) != highlighted_only) continue;
       const CanvasSignalState* signal = canvas_model_.FindSignal(ah.conn_id);
       if (signal && signal->type == SignalType::kPhysical) {
@@ -385,30 +387,31 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   };
 
   if (st.draw_crossings &&
-      (!gap_fades_[0].empty() || !gap_fades_[1].empty() ||
-       !gap_fades_[4].empty())) {
+      (!rs.gap_fades[0].empty() || !rs.gap_fades[1].empty() ||
+       !rs.gap_fades[4].empty())) {
     DrawBucketGapFades(painter, 0, faded_valid_pen, st.total_gap_fades);
     DrawBucketGapFades(painter, 1, faded_display_pen, st.total_gap_fades);
     DrawBucketGapFades(painter, 4, faded_warn_pen, st.total_gap_fades);
   }
-  if (!render_valid_segs_.isEmpty()) {
-    draw_crisp_ortho_segs(render_valid_segs_, faded_wire_color, 1, false);
+  if (!rs.Lines(Bucket::kValid).isEmpty()) {
+    draw_crisp_ortho_segs(rs.Lines(Bucket::kValid), faded_wire_color, 1, false);
   }
-  if (!render_pending_segs_.isEmpty()) {
+  if (!rs.pending_segs.isEmpty()) {
     painter->setPen(pending_pen);
-    painter->drawLines(render_pending_segs_);
+    painter->drawLines(rs.pending_segs);
   }
-  if (!render_display_segs_.isEmpty()) {
+  if (!rs.Lines(Bucket::kDisplay).isEmpty()) {
     if (highlight_fallback_) {
       painter->setPen(faded_display_pen);
-      painter->drawLines(render_display_segs_);
+      painter->drawLines(rs.Lines(Bucket::kDisplay));
     } else {
-      draw_crisp_ortho_segs(render_display_segs_, faded_wire_color, 1, false);
+      draw_crisp_ortho_segs(rs.Lines(Bucket::kDisplay), faded_wire_color, 1,
+                            false);
     }
   }
-  if (!render_warn_segs_.isEmpty()) {
+  if (!rs.Lines(Bucket::kWarn).isEmpty()) {
     painter->setPen(faded_warn_pen);
-    painter->drawLines(render_warn_segs_);
+    painter->drawLines(rs.Lines(Bucket::kWarn));
   }
 
   auto draw_hops = [&](int bucket, const QPen& pen) {
@@ -878,10 +881,10 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
                 ? QStringLiteral("LT")
                 : (state.logged ? QStringLiteral("L") : QStringLiteral("T")));
         painter->restore();
-        badge_hit_rects_.push_back(
-            {state.logged ? BadgeHitRect::Kind::kLogging
-                          : BadgeHitRect::Kind::kTestPoint,
-             cid, badge_s});
+        rs.badge_hit_rects.push_back({state.logged
+                                          ? BadgeHitRect::Kind::kLogging
+                                          : BadgeHitRect::Kind::kTestPoint,
+                                      cid, badge_s});
       }
 
       if (state.breakpoint != BreakpointState::kNone) {
@@ -919,10 +922,11 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
           painter->setBrush(TokenColor(theme_config_.breakpoint_hit_arrow));
           painter->drawPolygon(hit_arrow);
         }
-        badge_hit_rects_.push_back(
+        rs.badge_hit_rects.push_back(
             {BadgeHitRect::Kind::kBreakpoint, cid,
-             QRectF(WorldToScreen(QPointF(bp_pt.x - r * 1.5, bp_pt.y - r * 1.5)),
-                    WorldToScreen(QPointF(bp_pt.x + r * 1.5, bp_pt.y + r * 1.5)))
+             QRectF(
+                 WorldToScreen(QPointF(bp_pt.x - r * 1.5, bp_pt.y - r * 1.5)),
+                 WorldToScreen(QPointF(bp_pt.x + r * 1.5, bp_pt.y + r * 1.5)))
                  .normalized()});
       }
 
@@ -1018,9 +1022,9 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   // Pass 2: ALL inner cores & arrowhead fills on top so cores enter cleanly.
   painter->setRenderHint(QPainter::Antialiasing, false);
   if (st.draw_crossings &&
-      (!gap_fades_[2].empty() || !gap_fades_[3].empty() ||
-       !gap_fades_[5].empty() || !gap_fades_[6].empty() ||
-       !gap_fades_[7].empty() || !gap_fades_[8].empty())) {
+      (!rs.gap_fades[2].empty() || !rs.gap_fades[3].empty() ||
+       !rs.gap_fades[5].empty() || !rs.gap_fades[6].empty() ||
+       !rs.gap_fades[7].empty() || !rs.gap_fades[8].empty())) {
     DrawBucketGapFades(painter, 2, hi_valid_pen, st.total_gap_fades);
     DrawBucketGapFades(painter, 3, hi_display_pen, st.total_gap_fades);
     DrawBucketGapFades(painter, 5, hi_warn_pen, st.total_gap_fades);
@@ -1028,37 +1032,35 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     DrawBucketGapFades(painter, 7, ref_hi_display_pen, st.total_gap_fades);
     DrawBucketGapFades(painter, 8, ref_hi_warn_pen, st.total_gap_fades);
   }
-  draw_round_halo_segs(render_hi_valid_segs_, sel_color, hi_halo_w,
-                       &render_seg_flat_caps_[2]);
-  if (!render_hi_pending_segs_.isEmpty()) {
+  draw_round_halo_segs(rs.Lines(Bucket::kHiValid), sel_color, hi_halo_w,
+                       &rs.seg_flat_caps[2]);
+  if (!rs.hi_pending_segs.isEmpty()) {
     painter->setPen(hi_pending_pen);
-    painter->drawLines(render_hi_pending_segs_);
+    painter->drawLines(rs.hi_pending_segs);
   }
-  draw_round_halo_segs(
-      render_hi_display_segs_,
-      highlight_fallback_ ? QColor(230, 126, 34) : sel_color, hi_halo_w,
-      &render_seg_flat_caps_[3]);
-  if (!render_hi_warn_segs_.isEmpty()) {
+  draw_round_halo_segs(rs.Lines(Bucket::kHiDisplay),
+                       highlight_fallback_ ? QColor(230, 126, 34) : sel_color,
+                       hi_halo_w, &rs.seg_flat_caps[3]);
+  if (!rs.Lines(Bucket::kHiWarn).isEmpty()) {
     painter->setPen(hi_warn_pen);
-    painter->drawLines(render_hi_warn_segs_);
+    painter->drawLines(rs.Lines(Bucket::kHiWarn));
   }
   draw_hops(2, hi_valid_pen);
   draw_hops(3, hi_display_pen);
   draw_hops(5, hi_warn_pen);
 
-  draw_round_halo_segs(render_ref_hi_valid_segs_, sel_color, ref_hi_halo_w,
-                       &render_seg_flat_caps_[6]);
-  if (!render_ref_hi_pending_segs_.isEmpty()) {
+  draw_round_halo_segs(rs.Lines(Bucket::kRefHiValid), sel_color, ref_hi_halo_w,
+                       &rs.seg_flat_caps[6]);
+  if (!rs.ref_hi_pending_segs.isEmpty()) {
     painter->setPen(ref_hi_pending_pen);
-    painter->drawLines(render_ref_hi_pending_segs_);
+    painter->drawLines(rs.ref_hi_pending_segs);
   }
-  draw_round_halo_segs(
-      render_ref_hi_display_segs_,
-      highlight_fallback_ ? QColor(230, 126, 34) : sel_color, ref_hi_halo_w,
-      &render_seg_flat_caps_[7]);
-  if (!render_ref_hi_warn_segs_.isEmpty()) {
+  draw_round_halo_segs(rs.Lines(Bucket::kRefHiDisplay),
+                       highlight_fallback_ ? QColor(230, 126, 34) : sel_color,
+                       ref_hi_halo_w, &rs.seg_flat_caps[7]);
+  if (!rs.Lines(Bucket::kRefHiWarn).isEmpty()) {
     painter->setPen(ref_hi_warn_pen);
-    painter->drawLines(render_ref_hi_warn_segs_);
+    painter->drawLines(rs.Lines(Bucket::kRefHiWarn));
   }
   draw_hops(6, ref_hi_valid_pen);
   draw_hops(7, ref_hi_display_pen);
@@ -1085,9 +1087,9 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
   // Pass 2: pixel-aligned pure 1.0px cores centered inside all highlighted halos.
   painter->setRenderHint(QPainter::Antialiasing, false);
   if (st.draw_crossings &&
-      (!gap_fades_[2].empty() || !gap_fades_[3].empty() ||
-       !gap_fades_[5].empty() || !gap_fades_[6].empty() ||
-       !gap_fades_[7].empty() || !gap_fades_[8].empty())) {
+      (!rs.gap_fades[2].empty() || !rs.gap_fades[3].empty() ||
+       !rs.gap_fades[5].empty() || !rs.gap_fades[6].empty() ||
+       !rs.gap_fades[7].empty() || !rs.gap_fades[8].empty())) {
     DrawBucketGapFades(painter, 2, valid_pen, st.total_gap_fades);
     DrawBucketGapFades(painter, 3, display_pen, st.total_gap_fades);
     DrawBucketGapFades(painter, 5, warn_pen, st.total_gap_fades);
@@ -1096,31 +1098,29 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
     DrawBucketGapFades(painter, 8, warn_pen, st.total_gap_fades);
   }
   const QColor core_black = TokenColor(theme_config_.block_border);
-  draw_crisp_ortho_segs(render_hi_valid_segs_, core_black, 1, false);
-  if (!render_hi_pending_segs_.isEmpty()) {
+  draw_crisp_ortho_segs(rs.Lines(Bucket::kHiValid), core_black, 1, false);
+  if (!rs.hi_pending_segs.isEmpty()) {
     painter->setPen(pending_pen);
-    painter->drawLines(render_hi_pending_segs_);
+    painter->drawLines(rs.hi_pending_segs);
   }
-  draw_crisp_ortho_segs(
-      render_hi_display_segs_,
-      highlight_fallback_ ? QColor(230, 126, 34) : core_black,
-      highlight_fallback_ ? 2 : 1, false);
-  if (!render_hi_warn_segs_.isEmpty()) {
+  draw_crisp_ortho_segs(rs.Lines(Bucket::kHiDisplay),
+                        highlight_fallback_ ? QColor(230, 126, 34) : core_black,
+                        highlight_fallback_ ? 2 : 1, false);
+  if (!rs.Lines(Bucket::kHiWarn).isEmpty()) {
     painter->setPen(warn_pen);
-    painter->drawLines(render_hi_warn_segs_);
+    painter->drawLines(rs.Lines(Bucket::kHiWarn));
   }
-  draw_crisp_ortho_segs(render_ref_hi_valid_segs_, core_black, 1, false);
-  if (!render_ref_hi_pending_segs_.isEmpty()) {
+  draw_crisp_ortho_segs(rs.Lines(Bucket::kRefHiValid), core_black, 1, false);
+  if (!rs.ref_hi_pending_segs.isEmpty()) {
     painter->setPen(pending_pen);
-    painter->drawLines(render_ref_hi_pending_segs_);
+    painter->drawLines(rs.ref_hi_pending_segs);
   }
-  draw_crisp_ortho_segs(
-      render_ref_hi_display_segs_,
-      highlight_fallback_ ? QColor(230, 126, 34) : core_black,
-      highlight_fallback_ ? 2 : 1, false);
-  if (!render_ref_hi_warn_segs_.isEmpty()) {
+  draw_crisp_ortho_segs(rs.Lines(Bucket::kRefHiDisplay),
+                        highlight_fallback_ ? QColor(230, 126, 34) : core_black,
+                        highlight_fallback_ ? 2 : 1, false);
+  if (!rs.Lines(Bucket::kRefHiWarn).isEmpty()) {
     painter->setPen(warn_pen);
-    painter->drawLines(render_ref_hi_warn_segs_);
+    painter->drawLines(rs.Lines(Bucket::kRefHiWarn));
   }
   draw_hops(2, valid_pen);
   draw_hops(3, display_pen);
@@ -1143,9 +1143,14 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       painter->drawEllipse(QPointF(pt.x, pt.y), hi_dot_r, hi_dot_r);
     }
   }
-  visible_conn_count_ = st.drawn_conns;
+  if (render_state_.backdrop.IsActiveMoveDynamicPass()) {
+    visible_conn_count_ =
+        render_state_.backdrop.cached_visible_conns + st.drawn_conns;
+  } else {
+    visible_conn_count_ = st.drawn_conns;
+  }
 
-  if (!IsMarqueeBackdropPass()) DrawDanglingSignals(painter);
+  if (!render_state_.backdrop.IsStaticPass()) DrawDanglingSignals(painter);
 }
 
 void CanvasWidget::DrawDanglingSignals(QPainter* painter) {

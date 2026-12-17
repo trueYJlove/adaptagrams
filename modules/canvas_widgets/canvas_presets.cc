@@ -171,8 +171,8 @@ void CanvasWidget::ResetCanvasStateForLoad() {
   async_router_.reset();
   sync_router_.reset();
   ClearTransientInteractionState();
-  minimap_cache_ = QImage();
-  minimap_cache_dirty_ = true;
+  render_state_.minimap.image = QImage();
+  render_state_.minimap.dirty = true;
   selected_blocks_.clear();
   highlighted_conns_.clear();
   connected_pins_by_block_.clear();

@@ -33,34 +33,65 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       std::abs(zoom_ - 1.0) < 1e-4 && devicePixelRatioF() <= 1.01;
   const double inv_zoom = 1.0 / std::max(zoom_, 0.05);
 
-  const std::vector<localroute::Id> raw_vis_ids = view.QueryBlocks(vp);
+  const auto& backdrop = render_state_.backdrop;
+  const bool dynamic_pass = backdrop.IsActiveMoveDynamicPass();
   std::vector<localroute::Id> vis_ids;
-  if (low_detail || raw_vis_ids.size() <= 1) {
-    vis_ids = raw_vis_ids;
-  } else {
-    bool already_sorted = true;
-    std::uint64_t prev_z = 0;
-    std::vector<std::pair<std::uint64_t, localroute::Id>> sort_keys;
-    sort_keys.reserve(raw_vis_ids.size());
-    for (std::size_t i = 0; i < raw_vis_ids.size(); ++i) {
-      const localroute::Id id = raw_vis_ids[i];
-      const CanvasBlockState* s = canvas_model_.FindBlock(id);
-      const std::uint64_t z = s ? s->z_order : 0;
-      sort_keys.emplace_back(z, id);
-      if (i > 0 && (z < prev_z || (z == prev_z && id < raw_vis_ids[i - 1]))) {
-        already_sorted = false;
+  if (dynamic_pass) {
+    vis_ids.reserve(backdrop.dynamic_blocks.size());
+    for (localroute::Id bid : backdrop.dynamic_blocks) {
+      if (view.all_blocks().count(bid) && view.block(bid).rect.Intersects(vp)) {
+        vis_ids.push_back(bid);
       }
-      prev_z = z;
     }
-    if (already_sorted) {
+    if (vis_ids.size() > 1 && !low_detail) {
+      std::sort(vis_ids.begin(), vis_ids.end());
+      std::stable_sort(
+          vis_ids.begin(), vis_ids.end(),
+          [&](localroute::Id a, localroute::Id b) {
+            const CanvasBlockState* sa = canvas_model_.FindBlock(a);
+            const CanvasBlockState* sb = canvas_model_.FindBlock(b);
+            const std::uint64_t za = sa ? sa->z_order : 0;
+            const std::uint64_t zb = sb ? sb->z_order : 0;
+            return za < zb;
+          });
+    }
+  } else {
+    const std::vector<localroute::Id> raw_vis_ids = view.QueryBlocks(vp);
+    if (low_detail || raw_vis_ids.size() <= 1) {
       vis_ids = raw_vis_ids;
     } else {
-      std::stable_sort(sort_keys.begin(), sort_keys.end());
-      vis_ids.reserve(sort_keys.size());
-      for (const auto& kv : sort_keys) vis_ids.push_back(kv.second);
+      bool already_sorted = true;
+      std::uint64_t prev_z = 0;
+      std::vector<std::pair<std::uint64_t, localroute::Id>> sort_keys;
+      sort_keys.reserve(raw_vis_ids.size());
+      for (std::size_t i = 0; i < raw_vis_ids.size(); ++i) {
+        const localroute::Id id = raw_vis_ids[i];
+        const CanvasBlockState* s = canvas_model_.FindBlock(id);
+        const std::uint64_t z = s ? s->z_order : 0;
+        sort_keys.emplace_back(z, id);
+        if (i > 0 && (z < prev_z || (z == prev_z && id < raw_vis_ids[i - 1]))) {
+          already_sorted = false;
+        }
+        prev_z = z;
+      }
+      if (already_sorted) {
+        vis_ids = raw_vis_ids;
+      } else {
+        std::stable_sort(sort_keys.begin(), sort_keys.end());
+        vis_ids.reserve(sort_keys.size());
+        for (const auto& kv : sort_keys) vis_ids.push_back(kv.second);
+      }
+    }
+    visible_block_count_ = vis_ids.size();
+    if (backdrop.IsActiveMoveStaticPass() && !backdrop.dynamic_blocks.empty()) {
+      vis_ids.erase(std::remove_if(vis_ids.begin(), vis_ids.end(),
+                                   [&](localroute::Id id) {
+                                     return backdrop.dynamic_blocks.count(id) !=
+                                            0;
+                                   }),
+                    vis_ids.end());
     }
   }
-  visible_block_count_ = vis_ids.size();
 
   const double border_width = canvas::render::ComputeBlockBorderScreenWidthPx(
       zoom_, theme_config_.block_border_world_px);
@@ -857,10 +888,11 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       painter->setPen(Qt::white);
       painter->setFont(diag_badge_font);
       painter->drawText(icon_r, Qt::AlignCenter, QStringLiteral("!"));
-      badge_hit_rects_.push_back({BadgeHitRect::Kind::kEditTime, id,
-                                  QRectF(WorldToScreen(icon_r.topLeft()),
-                                         WorldToScreen(icon_r.bottomRight()))
-                                      .normalized()});
+      render_state_.signal_scratch.badge_hit_rects.push_back(
+          {BadgeHitRect::Kind::kEditTime, id,
+           QRectF(WorldToScreen(icon_r.topLeft()),
+                  WorldToScreen(icon_r.bottomRight()))
+               .normalized()});
     }
 
     // 9) Hot connected pin dot on hover / active wiring.
@@ -887,5 +919,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     painter->restore();
   }
 
-  DrawLayer3Annotations(painter, vp);
+  if (!dynamic_pass) {
+    DrawLayer3Annotations(painter, vp);
+  }
 }

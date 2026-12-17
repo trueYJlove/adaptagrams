@@ -628,7 +628,7 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
         painter->drawText(bubble.adjusted(6, 18, -6, -2),
                           Qt::AlignVCenter | Qt::AlignLeft, bus_line2);
       }
-      badge_hit_rects_.push_back(
+      render_state_.signal_scratch.badge_hit_rects.push_back(
           {BadgeHitRect::Kind::kPortValue, cached.id, bubble});
     }
   }
@@ -643,16 +643,17 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
         std::max(1, static_cast<int>(std::ceil(map_rect.height()))));
     const double dpr = std::max(1.0, devicePixelRatioF());
     const localroute::Rect cur_bounds = MinimapWorldBounds();
+    const auto& mm = render_state_.minimap;
     const bool cache_geom_changed =
-        minimap_cache_.isNull() || minimap_cache_logical_size_ != target_sz ||
-        std::abs(minimap_cache_dpr_ - dpr) > 1e-3 ||
-        std::abs(minimap_cache_bounds_.l - cur_bounds.l) > 1e-3 ||
-        std::abs(minimap_cache_bounds_.r - cur_bounds.r) > 1e-3 ||
-        std::abs(minimap_cache_bounds_.t - cur_bounds.t) > 1e-3 ||
-        std::abs(minimap_cache_bounds_.b - cur_bounds.b) > 1e-3;
-    if (minimap_cache_.isNull() ||
-        ((minimap_cache_dirty_ || cache_geom_changed) &&
-         drag_kind_ == DragKind::kNone && !minimap_refresh_timer_.isActive())) {
+        mm.image.isNull() || mm.logical_size != target_sz ||
+        std::abs(mm.dpr - dpr) > 1e-3 ||
+        std::abs(mm.bounds.l - cur_bounds.l) > 1e-3 ||
+        std::abs(mm.bounds.r - cur_bounds.r) > 1e-3 ||
+        std::abs(mm.bounds.t - cur_bounds.t) > 1e-3 ||
+        std::abs(mm.bounds.b - cur_bounds.b) > 1e-3;
+    if (mm.image.isNull() ||
+        ((mm.dirty || cache_geom_changed) && drag_kind_ == DragKind::kNone &&
+         !minimap_refresh_timer_.isActive())) {
       RebuildMinimapCache(map_rect);
     }
 
@@ -685,8 +686,8 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
     painter->drawLine(xr.topLeft(), xr.bottomRight());
     painter->drawLine(xr.topRight(), xr.bottomLeft());
 
-    if (!minimap_cache_.isNull()) {
-      painter->drawImage(map_rect.topLeft(), minimap_cache_);
+    if (!mm.image.isNull()) {
+      painter->drawImage(map_rect.topLeft(), mm.image);
     }
 
     localroute::Rect bounds;
@@ -712,7 +713,7 @@ void CanvasWidget::DrawLayer5ScreenOverlays(QPainter* painter) {
 }
 
 void CanvasWidget::InvalidateMinimapCache(bool debounced) {
-  minimap_cache_dirty_ = true;
+  render_state_.minimap.dirty = true;
   if (debounced) {
     if (!minimap_refresh_timer_.isActive()) {
       minimap_refresh_timer_.start(100);
@@ -730,19 +731,19 @@ void CanvasWidget::RebuildMinimapCache(const QRectF& map_rect) {
   const QSize pix_sz(
       std::max(1, static_cast<int>(std::lround(target_sz.width() * dpr))),
       std::max(1, static_cast<int>(std::lround(target_sz.height() * dpr))));
-  if (minimap_cache_.size() != pix_sz ||
-      std::abs(minimap_cache_dpr_ - dpr) > 1e-3) {
-    minimap_cache_ = QImage(pix_sz, QImage::Format_ARGB32_Premultiplied);
-    minimap_cache_.setDevicePixelRatio(dpr);
+  auto& mm = render_state_.minimap;
+  if (mm.image.size() != pix_sz || std::abs(mm.dpr - dpr) > 1e-3) {
+    mm.image = QImage(pix_sz, QImage::Format_ARGB32_Premultiplied);
+    mm.image.setDevicePixelRatio(dpr);
   }
-  minimap_cache_.fill(Qt::transparent);
+  mm.image.fill(Qt::transparent);
 
   const QRectF local_rect(0.0, 0.0, target_sz.width(), target_sz.height());
   localroute::Rect bounds;
   double scale = 1.0;
   const QRectF inner = MinimapInnerRect(local_rect, &bounds, &scale);
 
-  QPainter mp(&minimap_cache_);
+  QPainter mp(&mm.image);
   mp.setClipRect(local_rect.adjusted(6.0, 21.0, -6.0, -6.0));
   auto map_pt = [&](double x, double y) {
     return QPointF(inner.left() + (x - bounds.l) * scale,
@@ -809,11 +810,11 @@ void CanvasWidget::RebuildMinimapCache(const QRectF& map_rect) {
     mp.drawRects(selected_rects);
   }
 
-  minimap_cache_logical_size_ = target_sz;
-  minimap_cache_dpr_ = dpr;
-  minimap_cache_bounds_ = bounds;
-  minimap_cache_dirty_ = false;
-  ++minimap_cache_rebuild_count_;
+  mm.logical_size = target_sz;
+  mm.dpr = dpr;
+  mm.bounds = bounds;
+  mm.dirty = false;
+  ++mm.rebuild_count;
 }
 
 QRectF CanvasWidget::HudRect() const {

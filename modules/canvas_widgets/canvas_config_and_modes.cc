@@ -311,7 +311,8 @@ void CanvasWidget::InvalidateOffscreenCaches() {
   InvalidateConnectionNetCache();
   ++content_preview_version_;
   content_preview_cache_.clear();
-  minimap_cache_ = QImage();
+  render_state_.minimap.image = QImage();
+  render_state_.backdrop.Invalidate();
   InvalidateMinimapCache(false);
   update();
 }

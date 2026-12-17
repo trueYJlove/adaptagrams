@@ -596,7 +596,7 @@ void CanvasWidget::SetShowSignalDimensions(bool enabled) {
   if (canvas_model_.show_signal_dimensions() == enabled) return;
   canvas_model_.set_show_signal_dimensions(enabled);
   project_modified_ = true;
-  backdrop_valid_ = false;
+  render_state_.backdrop.Invalidate();
   update();
   emit StatusChanged();
 }
@@ -605,7 +605,7 @@ void CanvasWidget::SetHideAutomaticBlockNames(bool enabled) {
   if (canvas_model_.hide_automatic_block_names() == enabled) return;
   canvas_model_.set_hide_automatic_block_names(enabled);
   project_modified_ = true;
-  backdrop_valid_ = false;
+  render_state_.backdrop.Invalidate();
   update();
   emit StatusChanged();
 }
@@ -637,7 +637,7 @@ void CanvasWidget::SetBlockNameVisibilityMode(localroute::Id block_id,
   cmd.after_block_visuals.emplace_back(block_id, after_vis);
   PushEditPayload(std::move(cmd),
                   QStringLiteral("Change Block Name Visibility"));
-  backdrop_valid_ = false;
+  render_state_.backdrop.Invalidate();
   update();
   emit StatusChanged();
   emit SelectionChanged();
@@ -660,7 +660,7 @@ void CanvasWidget::SetCanvasLocked(bool locked) {
     has_drop_ghost_ = false;
   }
   if (editor_palette_) editor_palette_->SetCanvasLocked(canvas_locked_);
-  backdrop_valid_ = false;
+  render_state_.backdrop.Invalidate();
   SyncActionBarOverlay();
   update();
   emit StatusChanged();

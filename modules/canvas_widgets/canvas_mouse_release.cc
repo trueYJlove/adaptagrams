@@ -438,7 +438,7 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
   if (drag_kind_ == DragKind::kMinimapPan &&
       event->button() == Qt::LeftButton) {
     drag_kind_ = DragKind::kNone;
-    if (minimap_cache_dirty_ && !minimap_refresh_timer_.isActive()) {
+    if (render_state_.minimap.dirty && !minimap_refresh_timer_.isActive()) {
       update();
     }
     return;
@@ -455,7 +455,7 @@ void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
       drag_kind_ = DragKind::kNone;
       pan_button_ = Qt::NoButton;
       setCursor(space_pressed_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
-      if (minimap_cache_dirty_ && !minimap_refresh_timer_.isActive()) {
+      if (render_state_.minimap.dirty && !minimap_refresh_timer_.isActive()) {
         update();
       }
     }

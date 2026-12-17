@@ -26,17 +26,21 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
   const bool cut_vertical =
       interaction_config_.crossing_vertical_under_horizontal;
 
+  auto& sig = render_state_.signal_scratch;
+  auto& vis_h = sig.vis_h;
+  auto& vis_v = sig.vis_v;
+  auto& gap_fades = sig.gap_fades;
+  auto& cross_ys = sig.cross_ys;
   auto append_bucket_seg = [&](int bucket, const QLineF& seg,
                                std::uint8_t flat_caps = 0) {
     SignalBucketLines(bucket)->append(seg);
-    render_seg_flat_caps_[static_cast<std::size_t>(bucket)].push_back(
-        flat_caps);
+    sig.seg_flat_caps[static_cast<std::size_t>(bucket)].push_back(flat_caps);
   };
   using canvas::render::SubsegmentFlatCaps;
   std::size_t total_gap_fades = 0;
   std::size_t total_hops = 0;
 
-  if (st->draw_crossings && !vis_v_.empty() && !vis_h_.empty()) {
+  if (st->draw_crossings && !vis_v.empty() && !vis_h.empty()) {
     const double fade_len = std::clamp(
         interaction_config_.tunnel_fade_length_px * inv_zoom, 3.5, 11.0);
     const double half_gap = interaction_config_.tunnel_half_gap_px * inv_zoom;
@@ -128,17 +132,17 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
     };
 
     if (cut_vertical) {
-      std::sort(vis_h_.begin(), vis_h_.end(),
+      std::sort(vis_h.begin(), vis_h.end(),
                 [](const VisHSeg& a, const VisHSeg& b) { return a.y < b.y; });
       std::array<std::vector<std::size_t>, kBuckets> h_buckets;
-      for (std::size_t hi = 0; hi < vis_h_.size(); ++hi) {
-        const int b0 = x_bucket_of(vis_h_[hi].x0);
-        const int b1 = x_bucket_of(vis_h_[hi].x1);
+      for (std::size_t hi = 0; hi < vis_h.size(); ++hi) {
+        const int b0 = x_bucket_of(vis_h[hi].x0);
+        const int b1 = x_bucket_of(vis_h[hi].x1);
         for (int b = b0; b <= b1; ++b) {
           h_buckets[static_cast<std::size_t>(b)].push_back(hi);
         }
       }
-      for (const VisVSeg& v : vis_v_) {
+      for (const VisVSeg& v : vis_v) {
         if (v.y1 - v.y0 <= 1e-3) {
           append_bucket_seg(v.bucket, QLineF(v.x, v.y0, v.x, v.y1), v.flat_caps);
           continue;
@@ -149,12 +153,12 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
           append_bucket_seg(v.bucket, QLineF(v.x, v.y0, v.x, v.y1), v.flat_caps);
           continue;
         }
-        cross_ys_.clear();
+        cross_ys.clear();
         const auto it0 = std::upper_bound(
             h_list.begin(), h_list.end(), v.y0 + 1e-3,
-            [&](double val, std::size_t hi) { return val < vis_h_[hi].y; });
+            [&](double val, std::size_t hi) { return val < vis_h[hi].y; });
         for (auto it = it0; it != h_list.end(); ++it) {
-          const VisHSeg& h = vis_h_[*it];
+          const VisHSeg& h = vis_h[*it];
           if (h.y >= v.y1 - 1e-3) break;
           if (h.net_key == v.net_key) continue;
           if (h.x0 + 1e-3 < v.x && v.x < h.x1 - 1e-3) {
@@ -164,23 +168,23 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
                                             corner_clear))) {
               if (is_hop) continue;
             }
-            cross_ys_.push_back(h.y);
+            cross_ys.push_back(h.y);
           }
         }
-        if (cross_ys_.empty()) {
+        if (cross_ys.empty()) {
           append_bucket_seg(v.bucket, QLineF(v.x, v.y0, v.x, v.y1), v.flat_caps);
           continue;
         }
         if (is_hop) {
           std::size_t write = 0;
-          for (double cy : cross_ys_) {
-            if (write == 0 || cy - cross_ys_[write - 1] > 1e-3) {
-              cross_ys_[write++] = cy;
+          for (double cy : cross_ys) {
+            if (write == 0 || cy - cross_ys[write - 1] > 1e-3) {
+              cross_ys[write++] = cy;
             }
           }
-          cross_ys_.resize(write);
+          cross_ys.resize(write);
           double cur_y = v.y0;
-          for (double cy : cross_ys_) {
+          for (double cy : cross_ys) {
             const double radius =
                 std::min(interaction_config_.line_hop_radius_px * inv_zoom,
                          (v.y1 - v.y0) * 0.4);
@@ -216,7 +220,7 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
           }
         } else {
           const canvas::render::TunnelDecomposition decomp =
-              canvas::render::ComputeTunnelCrossings(v.y0, v.y1, cross_ys_,
+              canvas::render::ComputeTunnelCrossings(v.y0, v.y1, cross_ys,
                                                      half_gap, fade_len);
           for (const auto& sp : decomp.solid_spans) {
             append_bucket_seg(v.bucket, QLineF(v.x, sp.first, v.x, sp.second),
@@ -224,24 +228,24 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
                                                  sp.first, sp.second, true));
           }
           for (const canvas::render::TunnelFadeSpan& f : decomp.fade_spans) {
-            gap_fades_[v.bucket].push_back(
+            gap_fades[v.bucket].push_back(
                 {v.x, f.start, v.x, f.end, f.alpha_start, f.alpha_end});
             ++total_gap_fades;
           }
         }
       }
     } else {
-      std::sort(vis_v_.begin(), vis_v_.end(),
+      std::sort(vis_v.begin(), vis_v.end(),
                 [](const VisVSeg& a, const VisVSeg& b) { return a.x < b.x; });
       std::array<std::vector<std::size_t>, kBuckets> v_buckets;
-      for (std::size_t vi = 0; vi < vis_v_.size(); ++vi) {
-        const int b0 = y_bucket_of(vis_v_[vi].y0);
-        const int b1 = y_bucket_of(vis_v_[vi].y1);
+      for (std::size_t vi = 0; vi < vis_v.size(); ++vi) {
+        const int b0 = y_bucket_of(vis_v[vi].y0);
+        const int b1 = y_bucket_of(vis_v[vi].y1);
         for (int b = b0; b <= b1; ++b) {
           v_buckets[static_cast<std::size_t>(b)].push_back(vi);
         }
       }
-      for (const VisHSeg& h : vis_h_) {
+      for (const VisHSeg& h : vis_h) {
         if (h.x1 - h.x0 <= 1e-3) {
           append_bucket_seg(h.bucket, QLineF(h.x0, h.y, h.x1, h.y), h.flat_caps);
           continue;
@@ -252,12 +256,12 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
           append_bucket_seg(h.bucket, QLineF(h.x0, h.y, h.x1, h.y), h.flat_caps);
           continue;
         }
-        cross_ys_.clear();
+        cross_ys.clear();
         const auto it0 = std::upper_bound(
             v_list.begin(), v_list.end(), h.x0 + 1e-3,
-            [&](double val, std::size_t vi) { return val < vis_v_[vi].x; });
+            [&](double val, std::size_t vi) { return val < vis_v[vi].x; });
         for (auto it = it0; it != v_list.end(); ++it) {
-          const VisVSeg& v = vis_v_[*it];
+          const VisVSeg& v = vis_v[*it];
           if (v.x >= h.x1 - 1e-3) break;
           if (h.net_key == v.net_key) continue;
           if (v.y0 + 1e-3 < h.y && h.y < v.y1 - 1e-3) {
@@ -268,23 +272,23 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
                                   corner_clear))) {
               continue;
             }
-            cross_ys_.push_back(v.x);
+            cross_ys.push_back(v.x);
           }
         }
-        if (cross_ys_.empty()) {
+        if (cross_ys.empty()) {
           append_bucket_seg(h.bucket, QLineF(h.x0, h.y, h.x1, h.y), h.flat_caps);
           continue;
         }
         if (is_hop) {
           std::size_t write = 0;
-          for (double cx : cross_ys_) {
-            if (write == 0 || cx - cross_ys_[write - 1] > 1e-3) {
-              cross_ys_[write++] = cx;
+          for (double cx : cross_ys) {
+            if (write == 0 || cx - cross_ys[write - 1] > 1e-3) {
+              cross_ys[write++] = cx;
             }
           }
-          cross_ys_.resize(write);
+          cross_ys.resize(write);
           double cur_x = h.x0;
-          for (double cx : cross_ys_) {
+          for (double cx : cross_ys) {
             const double radius =
                 std::min(interaction_config_.line_hop_radius_px * inv_zoom,
                          (h.x1 - h.x0) * 0.4);
@@ -320,7 +324,7 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
           }
         } else {
           const canvas::render::TunnelDecomposition decomp =
-              canvas::render::ComputeTunnelCrossings(h.x0, h.x1, cross_ys_,
+              canvas::render::ComputeTunnelCrossings(h.x0, h.x1, cross_ys,
                                                      half_gap, fade_len);
           for (const auto& sp : decomp.solid_spans) {
             append_bucket_seg(h.bucket, QLineF(sp.first, h.y, sp.second, h.y),
@@ -328,7 +332,7 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
                                                  sp.first, sp.second, true));
           }
           for (const canvas::render::TunnelFadeSpan& f : decomp.fade_spans) {
-            gap_fades_[h.bucket].push_back(
+            gap_fades[h.bucket].push_back(
                 {f.start, h.y, f.end, h.y, f.alpha_start, f.alpha_end});
             ++total_gap_fades;
           }
@@ -336,24 +340,24 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
       }
     }
   } else if (st->draw_crossings) {
-    for (const VisVSeg& v : vis_v_) {
+    for (const VisVSeg& v : vis_v) {
       if (!cut_vertical) continue;
       append_bucket_seg(v.bucket, QLineF(v.x, v.y0, v.x, v.y1), v.flat_caps);
     }
-    for (const VisHSeg& h : vis_h_) {
+    for (const VisHSeg& h : vis_h) {
       if (cut_vertical) continue;
       append_bucket_seg(h.bucket, QLineF(h.x0, h.y, h.x1, h.y), h.flat_caps);
     }
   }
   st->total_gap_fades = total_gap_fades;
-  last_total_gap_fades_ = total_gap_fades;
-  last_hop_count_ = total_hops;
+  sig.last_total_gap_fades = total_gap_fades;
+  sig.last_hop_count = total_hops;
 }
 
 void CanvasWidget::DrawBucketGapFades(QPainter* painter, int bucket,
                                         const QPen& line_pen,
                                         std::size_t total_gap_fades) {
-  const auto& caps = gap_fades_[bucket];
+  const auto& caps = render_state_.signal_scratch.gap_fades[bucket];
   if (caps.empty()) return;
   const QColor base_color = line_pen.color();
   const double pen_w = line_pen.widthF();
@@ -466,7 +470,8 @@ void CanvasWidget::DrawBucketGapFades(QPainter* painter, int bucket,
   } else {
     constexpr std::array<qreal, 3> kTierFracs = {0.75, 0.42, 0.14};
     constexpr std::array<int, 4> kAlphaReps = {255, 192, 128, 64};
-    for (auto& grp : gap_tiers_) {
+    auto& gap_tiers = render_state_.signal_scratch.gap_tiers;
+    for (auto& grp : gap_tiers) {
       for (auto& tier : grp) tier.clear();
     }
     for (const GapFadeCap& cap : caps) {
@@ -480,17 +485,17 @@ void CanvasWidget::DrawBucketGapFades(QPainter* painter, int bucket,
       const double sy1 = forward_drop ? cap.y1 : cap.y0;
       const double dx = (sx1 - sx0) / 3.0;
       const double dy = (sy1 - sy0) / 3.0;
-      gap_tiers_[grp][0].emplace_back(sx0, sy0, sx0 + dx, sy0 + dy);
-      gap_tiers_[grp][1].emplace_back(sx0 + dx, sy0 + dy, sx0 + 2.0 * dx,
-                                      sy0 + 2.0 * dy);
-      gap_tiers_[grp][2].emplace_back(sx0 + 2.0 * dx, sy0 + 2.0 * dy, sx1, sy1);
+      gap_tiers[grp][0].emplace_back(sx0, sy0, sx0 + dx, sy0 + dy);
+      gap_tiers[grp][1].emplace_back(sx0 + dx, sy0 + dy, sx0 + 2.0 * dx,
+                                     sy0 + 2.0 * dy);
+      gap_tiers[grp][2].emplace_back(sx0 + 2.0 * dx, sy0 + 2.0 * dy, sx1, sy1);
     }
     for (std::size_t g = 0; g < 4; ++g) {
       for (std::size_t i = 0; i < 3; ++i) {
-        if (gap_tiers_[g][i].empty()) continue;
+        if (gap_tiers[g][i].empty()) continue;
         QColor c = base_color;
         c.setAlphaF(base_color.alphaF() * (kAlphaReps[g] / 255.0) * kTierFracs[i]);
-        for (const QLineF& l : gap_tiers_[g][i]) {
+        for (const QLineF& l : gap_tiers[g][i]) {
           draw_screen_fade_seg(l.p1(), l.p2(), c, c, false);
         }
       }

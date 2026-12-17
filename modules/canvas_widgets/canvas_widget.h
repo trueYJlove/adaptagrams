@@ -44,6 +44,7 @@
 #include "canvas_commands.h"
 #include "canvas_geometry.h"
 #include "canvas_overlays.h"
+#include "canvas_render_state.h"
 #include "canvas_widget_types.h"
 #include "library_widget.h"
 #include "localroute/async_local_router.h"
@@ -245,7 +246,7 @@ class CanvasWidget : public QWidget {
     return editor_palette_ ? editor_palette_->geometry() : QRect();
   }
   std::size_t minimap_cache_rebuild_count() const {
-    return minimap_cache_rebuild_count_;
+    return render_state_.minimap.rebuild_count;
   }
   bool has_inline_editor() const {
     return inline_line_edit_ != nullptr || inline_text_edit_ != nullptr ||
@@ -867,7 +868,8 @@ class CanvasWidget : public QWidget {
       QPainter& painter, const localroute::LocalOrthogonalRouter& view);
   void DrawDanglingSignals(QPainter* painter);
   bool IsMarqueeBackdropPass() const {
-    return static_backdrop_pass_ && drag_kind_ == DragKind::kRubberBand;
+    return render_state_.backdrop.IsStaticPass() &&
+           drag_kind_ == DragKind::kRubberBand;
   }
   void DrawLayer3BlocksAndAnnotations(QPainter* painter,
                                       const localroute::Rect& vp);
@@ -934,36 +936,9 @@ class CanvasWidget : public QWidget {
   mutable std::size_t conn_net_ids_signal_count_ = 0;
   mutable bool conn_net_ids_dirty_ = true;
 
-  // Reusable per-frame render scratch buffers
-  QVector<QLineF> render_valid_segs_;
-  QVector<QLineF> render_pending_segs_;
-  QVector<QLineF> render_display_segs_;
-  QVector<QLineF> render_warn_segs_;
-  QVector<QLineF> render_hi_valid_segs_;
-  QVector<QLineF> render_hi_pending_segs_;
-  QVector<QLineF> render_hi_display_segs_;
-  QVector<QLineF> render_hi_warn_segs_;
-  QVector<QLineF> render_ref_hi_valid_segs_;
-  QVector<QLineF> render_ref_hi_pending_segs_;
-  QVector<QLineF> render_ref_hi_display_segs_;
-  QVector<QLineF> render_ref_hi_warn_segs_;
-  std::array<std::vector<std::uint8_t>, 9> render_seg_flat_caps_;
-  QImage minimap_cache_;
-  bool minimap_cache_dirty_ = true;
-  QSize minimap_cache_logical_size_;
-  double minimap_cache_dpr_ = 1.0;
-  localroute::Rect minimap_cache_bounds_{};
+  // Per-frame render scratch buffers, minimap cache & scene backdrop cache
+  canvas_widget_detail::CanvasRenderState render_state_;
   QTimer minimap_refresh_timer_;
-  std::size_t minimap_cache_rebuild_count_ = 0;
-  std::vector<VisHSeg> vis_h_;
-  std::vector<VisVSeg> vis_v_;
-  std::array<std::vector<GapFadeCap>, 9> gap_fades_;
-  std::vector<double> cross_ys_;
-  std::array<std::array<std::vector<QLineF>, 3>, 4> gap_tiers_;
-  std::vector<ArrowHead> arrows_;
-  std::vector<BadgeHitRect> badge_hit_rects_;
-  std::size_t last_total_gap_fades_ = 0;
-  std::size_t last_hop_count_ = 0;
 
   double zoom_ = 1.0;
   QPointF pan_offset_{40.0, 40.0};
@@ -1204,15 +1179,7 @@ class CanvasWidget : public QWidget {
   std::string current_page_name_ = "Model";
   int context_menu_trigger_count_ = 0;
 
-  // Static Layer 0-3 backdrop pixmap cache during rubber-band/box drags.
   std::deque<CanvasEditCommand*> large_auto_arrange_cmds_;
-  QPixmap rubber_band_backdrop_;
-  double backdrop_zoom_ = 0.0;
-  QPointF backdrop_pan_;
-  QSize backdrop_size_;
-  double backdrop_dpr_ = 0.0;
-  bool backdrop_valid_ = false;
-  bool static_backdrop_pass_ = false;
 };
 
 #endif  // LOCALROUTE_CANVAS_WIDGETS_CANVAS_WIDGET_H_

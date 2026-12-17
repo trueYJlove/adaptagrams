@@ -70,7 +70,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   minimap_refresh_timer_.setSingleShot(true);
   minimap_refresh_timer_.setInterval(100);
   connect(&minimap_refresh_timer_, &QTimer::timeout, this, [this]() {
-    if (minimap_cache_dirty_ && drag_kind_ == DragKind::kNone) {
+    if (render_state_.minimap.dirty && drag_kind_ == DragKind::kNone) {
       update();
     }
   });
@@ -455,6 +455,7 @@ void CanvasWidget::ClearTransientInteractionState() {
   space_hold_timer_.stop();
   hover_name_timer_.stop();
   CancelCameraAnimation();
+  render_state_.backdrop.Release();
   hover_name_revealed_block_id_ = 0;
   CancelInlineEdit();
   if (edit_time_popup_) edit_time_popup_->hide();

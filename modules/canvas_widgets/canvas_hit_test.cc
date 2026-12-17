@@ -18,8 +18,8 @@ using namespace canvas_geometry;
 
 bool CanvasWidget::HitTestBadge(const QPointF& screen_pos,
                                 BadgeHitRect* out_hit) const {
-  for (auto it = badge_hit_rects_.rbegin(); it != badge_hit_rects_.rend();
-       ++it) {
+  for (auto it = render_state_.signal_scratch.badge_hit_rects.rbegin();
+       it != render_state_.signal_scratch.badge_hit_rects.rend(); ++it) {
     if (it->screen_rect.contains(screen_pos)) {
       if (out_hit) {
         *out_hit = *it;
