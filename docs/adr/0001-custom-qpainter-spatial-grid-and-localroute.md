@@ -13,7 +13,7 @@
 
 1. **自定义 `QWidget`（`CanvasWidget`）+ 6 层 `QPainter` `RenderPipeline` + `ViewportCamera`**（`modules/canvas_render` / `modules/canvas_widgets`）：
    * 以世界坐标 / 屏幕 DIP 坐标显式分离替代 `QGraphicsScene` 图元树，绕开动态场景下 `BspTreeIndex` 重建退化与 `QGraphicsDropShadowEffect` 模糊性能悬崖；
-   * 支持 `rubber_band_backdrop_` 离屏静帧缓存、LOD 阴影/文字剔除与 `QLinearGradient(QGradient::LogicalMode)` 无白底连续渐隐 Tunnel。
+   * 支持 `SceneBackdropCache`（`CanvasRenderState::backdrop`，同时覆写静态框选遮罩与高密度主动拖拽的静/动图层分离）离屏缓存、LOD 阴影/文字剔除与 `QLinearGradient(QGradient::LogicalMode)` 无白底连续渐隐 Tunnel。
 2. **自主空间索引 `SpatialSceneIndex`**（`modules/canvas_core`）+ **`LocalOrthogonalRouter::SpatialGrid`**：
    * 在零第三方库条件下提供近 $O(1)$ 视口块/线/焊点裁剪、Hit-Test 与对齐候选查询，避免引入 `Boost` 重量级头文件依赖（大幅降低 Windows MSVC/Clang/MinGW 构建复杂度）。
 3. **纯 C++17 零依赖 `local_router`（`LazyHananAStarSolver` + `ChannelNudger` + `AsyncLocalRouter`）**（`include/localroute/` / `src/`）：
@@ -28,3 +28,10 @@
 ## 补充决策：异步波次的分轨归属
 
 仅限制取回的原始求解数量，仍可能使一次画布定时器回调执行全图分轨并刷新上万条线。沿用单个 Worker 和私有副本，将普通与视口优先分轨都移到 Worker；按完整路线发布带代际的差量，保留未交付部分的回滚信息。代价是全图收口需暂存路线，显示会分多次更新。拒绝用关闭分轨或仅延后整批 UI 工作替代修复。
+
+## 补充演进：保留自绘内核并按 `QGraphicsView` 心智模型收口状态边界
+
+在持续演进过程中，团队再次评估“是否改用 `QGraphicsView` 混合分层架构替代自绘 `CanvasWidget`”。最终决定**继续保留自定义 `QPainter` + 6 层 `RenderPipeline` + `SpatialSceneIndex` 渲染与索引内核**（避免引入 `QGraphicsItem` 树与三源同步复杂度，同时保持对跨线 Tunnel 断口、全局 Z 序与万级图元拓扑的精确控制），并按 `QGraphicsView` 工程师熟悉的心智分工完成两项内构治理：
+
+1. 将 `CanvasWidget` 原本 282 个平铺私有成员按职责收口进 5 个正交状态宿主：`CanvasSceneState`（对应 Scene 会话/路由缓存/视觉选项）、`CanvasRenderState`（对应 Renderer 缓冲与缓存）、`CanvasInteractionState`（对应选区/拖拽/连线/指针状态）、`CanvasOverlayHost`（对应内联编辑与浮层控件）与 `ActiveGesture` `std::variant`（独占手势状态机），主类仅保留 37 个核心协调字段；
+2. 将原 `rubber_band_backdrop_` 泛化为 `SceneBackdropCache`（`Mode::kStaticOverlay` / `Mode::kActiveMove`），在自绘架构内部直接获得近似 `QGraphicsView` 静态背景缓存的局部重绘红利（万级单块拖拽 `Move + Paint` 维持亚 10 ms 级）；同时以 `CopyableBox<T>` 与 `EditPayload::Detail` `std::variant` 收拢撤销载荷，降低长期维护心智负担。

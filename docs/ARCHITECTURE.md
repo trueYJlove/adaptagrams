@@ -27,14 +27,14 @@
 - **L0 纯 C++ 路由与自动排版内核**（`include/localroute/`、`src/`）：零 Qt 依赖。提供增量局部正交路由、通道微调、层次化自动排版（Track A）、电气物理网表与混合布局（Track B）、以及母线 SLD 单线图引擎（Track C）。
 - **L1 画布领域模型与配置层**（`modules/canvas_core/`）：仅依赖 `Qt5::Core` + `local_router`。承载画布状态、主题与交互配置（`ThemeConfig`/`InteractionConfig`）、快捷键注册表（`ShortcutRegistry`）、序列化与项目加载。
 - **L2 渲染基础组件层**（`modules/canvas_render/`）：依赖 `Qt5::Gui` + L1。提供视口相机、`RenderPipeline` 管线骨架、单源视觉公式、矢量符号绘制器与跨越隧道数学。
-- **L3 Qt 工作台控件**（`modules/canvas_widgets/`）：依赖 L0、L1、L2 与 `Qt5::Widgets`、`Qt5::Svg`。提供 `CanvasWidget`、主窗口、停靠面板、撤销栈与内置演示场景。工作台 SVG 图标统一经 `MakeUiIcon()` 创建；Qt 5 负责逻辑尺寸与设备像素的转换，`UiSvgIconEngine` 按收到的像素尺寸渲染。画布的可见线段缓存保存几何、端帽标记、渲染分桶和网络键（`net_key`）；交叉检测按网络键排除同网线段。
+- **L3 Qt 工作台控件**（`modules/canvas_widgets/`）：依赖 L0、L1、L2 与 `Qt5::Widgets`、`Qt5::Svg`。提供 `CanvasWidget`、主窗口、停靠面板、撤销栈与内置演示场景。`CanvasWidget` 围绕 5 个正交状态宿主组织内部状态（[`CanvasSceneState`](file:///c:/DataFolder/codes/adaptagrams/modules/canvas_widgets/canvas_scene_state.h) 管辖多页会话/路由缓存/视觉开关，[`CanvasRenderState`](file:///c:/DataFolder/codes/adaptagrams/modules/canvas_widgets/canvas_render_state.h) 管辖信号桶缓冲/鸟瞰图缓存/通用 `SceneBackdropCache`/相机动画/诊断指标，[`CanvasInteractionState`](file:///c:/DataFolder/codes/adaptagrams/modules/canvas_widgets/canvas_interaction_state.h) 管辖选区/拖拽/连线/指针状态，[`CanvasOverlayHost`](file:///c:/DataFolder/codes/adaptagrams/modules/canvas_widgets/canvas_overlay_host.h) 管辖内联编辑器与浮层控件，[`ActiveGesture`](file:///c:/DataFolder/codes/adaptagrams/modules/canvas_widgets/canvas_widget_types.h) `std::variant` 管辖互斥拖拽会话），主类仅保留 37 个核心协调字段；所有对外交互逻辑继续保持公开接口零破坏。工作台 SVG 图标统一经 `MakeUiIcon()` 创建；Qt 5 负责逻辑尺寸与设备像素的转换，`UiSvgIconEngine` 按收到的像素尺寸渲染。画布的可见线段缓存保存几何、端帽标记、渲染分桶和网络键（`net_key`）；交叉检测按网络键排除同网线段。
 - **L4 桌面入口**（`apps/canvas_app/`）：链接 L3；Windows 另链接 `Qt5::WinMain`。生产目标不得引用 `tests/`。构建 `canvas_app` 时按内容同步程序旁的两份默认 JSON，不依赖可执行文件重新链接。显式 `--config-dir` 优先。
 
 主窗口的工程打开与保存快捷键由文件菜单的 `QAction` 独占注册，工具栏点击复用同一槽函数。属性检查器按触发控件增量提交当前模型并记录字段级差异，在切换标签页或同页切换选中对象时先提交聚焦且已修改的文本，与内联编辑器共用 `CanvasBlockState::SetMainParameter()`（Goto/From 同步更新匹配 `tag`，转换或推导共用页内作用域 `EffectiveTag()`）。
 
-信号标记命令与标签/折点/注释编辑均采用字段级增量回放（`EditPayload::Kind::kAnnotationDelta` 内的 `AnnotationLinkDelta`/`AnnotationMoveDelta`/`AnnotationTextDelta`、`EditPayload::LabelEdit` 等，统一通过 `CanvasEditCommand` 入栈），避免整页快照覆盖并发状态；拓扑命令在移除连线时转移信号记录所有权，子系统分组先核对两页 ID 上界并通过 `BuildPinsForCounts` 在子页独立完成构建后再开启父页撤销宏。
+信号标记命令与标签/折点/注释编辑均采用字段级增量回放（`EditPayload` 内部以 `CopyableBox<BlockVisualDelta>` 按需携带块视觉差异，并以类型化 `Detail` `std::variant` 独占承载 `AnnotationDelta`、`LabelEdit`、`SignalFlagChanges`、`DiagramChanges`、`TextEditPayload` 与 `CopyableBox<AutoArrangePayload>`，由 `MakeAnnotationDelta()` / `MakeLabelEdit()` / `MakeSignalFlags()` / `MakeDiagramChanges()` / `MakeTextEdit()` / `MakeAutoArrange()` 原地构造并统一通过 `CanvasEditCommand` 入栈），避免整页快照覆盖并发状态；拓扑命令在移除连线时转移信号记录所有权，子系统分组先核对两页 ID 上界并通过 `BuildPinsForCounts` 在子页独立完成构建后再开启父页撤销宏。
 
-手势交互按 `DragKind` 独占隔离状态，各独占拖拽会话（`AnnotationLinkSession`、`VertexDragSession`、`SegmentDragSession`、`SubsystemPortMoveSession`、`ReattachEndpointSession`、`ResizeBlockSession`、`HudDragSession` 与 `EditPayload::LabelEdit`）统一收纳于 `CanvasWidget::ActiveGesture`（`std::variant`）中，所有切换页面或关闭文档入口在克隆快照前统一执行 `FinishPendingEdits()`，确保未提交预览不会静默写入页面快照。
+手势交互按 `DragKind` 独占隔离状态，各独占拖拽会话（`AnnotationLinkSession`、`VertexDragSession`、`SegmentDragSession`、`SubsystemPortMoveSession`、`ReattachEndpointSession`、`ResizeBlockSession`、`HudDragSession`、`MarqueeSession`、`AreaDragSession`、`AnnotationMoveSession` 与 `EditPayload::LabelEdit`）统一收纳于 `CanvasWidget::ActiveGesture`（`std::variant`）中，所有切换页面或关闭文档入口在克隆快照前统一执行 `FinishPendingEdits()`，确保未提交预览不会静默写入页面快照。
 
 工程持久化统一由 L1 `PageIdCounters::CanAllocate`、序列化格式校验及无缓冲 `QSaveFile` 写盘保证，自动排版在选区避障后通过只读 `LocalOrthogonalRouter::CheckLayoutUpdates` 预检几何，仅当实际产生文档变化时才裁剪历史或写入撤销栈（保留未变化时的保存点与重做分支）。
 
@@ -334,7 +334,7 @@ L1 的 `ConfigService` 以同一组字段表读取和写入主题色、尺寸及
 
 - **线程模型**：`LocalOrthogonalRouter` 面向单线程/快照读设计；UI 线程通过 `AsyncLocalRouter` 在后台工作线程运行增量路由与自动排版，采用单调 `generation_` 丢弃过期结果，主线程只消费最新已提交快照，确保万级规模下拖拽与缩放不阻塞。
 - **工作台交互与视觉规范**：画布支持多选/参考选择、智能吸附对齐、通道微调与手动改线、子系统层级导航、框选大场景离屏缓冲、电气/控制混合自动排版与母线 SLD 预设。
-  - 框选按“本帧命中集合减去上帧仍在框内的对象”维护进入序；块和线分开索引，拖动与释放共用。大场景静态底图不缓存首帧的选中状态；概览下密集正交蓝晕共用批量矩形与圆帽，实时层和松手后的完整层都保持先晕后芯。线的相交策略和全包含策略分别按任一线段相交、所有显示顶点位于闭矩形内判定。
+  - 框选按“本帧命中集合减去上帧仍在框内的对象”维护进入序；块和线分开索引，拖动与释放共用。`SceneBackdropCache`（`CanvasRenderState::backdrop`）同时服务于框选静态底图（`Mode::kStaticOverlay`，不缓存首帧的选中状态）与高密度块/线段主动拖拽的静/动分层（`Mode::kActiveMove`，将静止背景图元一次缓存并仅重绘动态活跃子集）；概览下密集正交蓝晕共用批量矩形与圆帽，实时层和松手后的完整层都保持先晕后芯。线的相交策略和全包含策略分别按任一线段相交、所有显示顶点位于闭矩形内判定。
 - **工程恢复边界**：文件读写共享 64 MiB 上限（含边界，以最终 UTF-8 JSON 字节计）。画布将控制系统预设中的块 0 映射为正编号，不改变 L0 生成器或根页 0。导入先构建临时页面并校验端口和连接引用，再替换当前文档；`CanvasModel::RecoverPageIds` 从模型与路由器联合恢复各类编号，`InstallExternalPage` 在编号校验失败时返回 `false`。缓存的自动路径必须通过布局候选几何校验，不能把信号拓扑建立在缓存是否存在之上。
 - **模型更新**：`canvas_diagram.cc` 在当前页收集 `Bus Creator` 与同名 `Goto`/`From` 的实际信号依赖，迭代式 Tarjan 按依赖优先的顺序返回强连通分量。将分量内进入创建器的反馈按常量 1 截断后，若有截断再分解一次，剩余的纯标签环可直接合并外部输入求最小不动点。图求值时间与空间均为 O(V + E)，无递归和固定传播轮数。只有完整求值成功且有差异时，才用一个 `kUpdateDiagram` 命令提交字段增量。
 - **阶段演进与详细规范索引**：各阶段功能设计、电气/母线 SLD 架构规格及历史验收细节已拆分沉淀至 [`docs/specs/`](specs/) 与 [`docs/guide/`](guide/)（完整演进记录以 `git log` 为准，此处不再追加阶段流水账）。

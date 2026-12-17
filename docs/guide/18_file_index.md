@@ -152,12 +152,12 @@
 | `modules/canvas_widgets/canvas_interaction_state.h` | [第 14 章](14_canvas_widgets_and_app.md) | 选区、拖拽、连线与指针手势状态分组（`SelectionState`、`BlockDragState`、`WiringInteractionState`、`PointerGestureState`、`CanvasInteractionState`） |
 | `modules/canvas_widgets/canvas_widget.h` | [第 14 章](14_canvas_widgets_and_app.md) | 核心画布控件 `CanvasWidget` 类声明（含 `friend struct CanvasTestPeer;` 零测试钩子隔离） |
 | `modules/canvas_widgets/canvas_widget.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 画布构造、世界边界维护、安全异步轮询 `SafePollAsync()`、命令压栈与瞬态交互清理 |
-| `modules/canvas_widgets/canvas_commands.h` | [第 14 章](14_canvas_widgets_and_app.md) | `EditPayload`、`CanvasEditCommand` 及单条注释编辑、移动、连线的专用命令声明 |
+| `modules/canvas_widgets/canvas_commands.h` | [第 14 章](14_canvas_widgets_and_app.md) | `EditPayload`（`CopyableBox` + `Detail` `std::variant`）、`CanvasEditCommand` 及专用命令声明 |
 | `modules/canvas_widgets/canvas_commands.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `CanvasEditCommand` 撤销/重做回放与连续方向键微调 `mergeWith()`（MergeId 1001）实现 |
 | `modules/canvas_widgets/canvas_cursors.h` | [第 14 章](14_canvas_widgets_and_app.md) | 高分屏自定义矢量光标工厂接口声明 |
 | `modules/canvas_widgets/canvas_cursors.cc` | [第 14 章](14_canvas_widgets_and_app.md) | DPR 感知自定义光标位图渲染与 `CursorCache` 缓存实现 |
 | `modules/canvas_widgets/canvas_config_and_modes.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `ConfigService` 绑定、主题/交互热更新、路由/交叉/视觉预览模式切换与跨屏 DPR 同步 |
-| `modules/canvas_widgets/canvas_cache_ops.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 路线渲染缓存 `route_cache_`、引脚连接索引与 `SpatialSceneIndex` 增量同步维护 |
+| `modules/canvas_widgets/canvas_cache_ops.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 路线渲染缓存 `scene_.routing.route_cache`、引脚连接索引与 `SpatialSceneIndex` 增量同步维护 |
 | `modules/canvas_widgets/canvas_diagram.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 页内信号依赖求值、反馈处理与模型更新命令生成 |
 | `modules/canvas_widgets/canvas_model_ops.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 模型查询、选区状态判定、视口缩略图抓取与 Viewmark 书签有效性维护/跳转 |
 | `modules/canvas_widgets/canvas_edit_commands.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `Undo`/`Redo` 调度、`ApplyEditPayload()` 事务回放、信号标记差量与移除记录托管、检查器属性更改、已移除页面与撤销栈的托管、`RouteAll()` 与 SVG 视口导出 |

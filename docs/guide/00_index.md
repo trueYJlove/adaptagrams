@@ -66,6 +66,8 @@ flowchart LR
   - 先看 `11_canvas_core.md`（`BlockRegistry`）和 `12_canvas_render.md`（矢量符号绘制），再按 `16_how_to_change_things.md` 配方 A 一步步落地。
 - **场景 3**：提交前 `ctest` 中的 `repo.redlines` 报错，提示触发了 Qt 5.12.11 禁用 API 或跨层包含。
   - 查看 `02_build_run_debug.md` 了解门禁运行方式，查阅 `../adr/0002-qt512-redlines-brand-neutrality-and-layered-dag.md` 和 `15_testing_and_benchmarks.md` 定位替代写法。
+- **场景 4**：团队成员平时更熟悉 `QGraphicsView`，想 10 分钟看懂 `CanvasWidget` 内部代码布局并定位修改位置。
+  - 直接阅读 [`14_canvas_widgets_and_app.md`](14_canvas_widgets_and_app.md) 第一章（续）的 **“给熟悉 `QGraphicsView` 的工程师：10 分钟心智映射指南”**，按 `scene_` / `render_state_` / `interaction_` / `overlays_` / `active_gesture_` 对号入座。
 
 ## 全书 18 章导航总表
 
@@ -84,7 +86,7 @@ flowchart LR
 | 10 | [10_busbar_sld_layout.md](10_busbar_sld_layout.md) | L0 | 电力母线单线图（SLD）Mode 1/2/3、母线伸缩与动态滑动引脚 |
 | 11 | [11_canvas_core.md](11_canvas_core.md) | L1 | `canvas_core` 领域模型、47 类元件注册表、快捷键注册表、表达式求值与序列化 |
 | 12 | [12_canvas_render.md](12_canvas_render.md) | L2 | `canvas_render` 渲染管线框架、相机变换、单源视觉公式、Tunnel 交叉与矢量符号 |
-| 14 | [14_canvas_widgets_and_app.md](14_canvas_widgets_and_app.md) | L3–L4 | `canvas_widgets` 桌面工作台控件、鼠标状态机、浮层检查器与 `canvas_app` 主入口 |
+| 14 | [14_canvas_widgets_and_app.md](14_canvas_widgets_and_app.md) | L3–L4 | `canvas_widgets` 5 状态宿主架构、`QGraphicsView` 心智映射指南、状态机与 `canvas_app` |
 | 15 | [15_testing_and_benchmarks.md](15_testing_and_benchmarks.md) | 测试 | L0–L3 测试金字塔、`CanvasTestPeer`、离屏像素黄金测试与万级压测 |
 | 16 | [16_how_to_change_things.md](16_how_to_change_things.md) | 实战 | 6 大高频改动配方：新增内建块、调优布线代价、新增交互/快捷键、渲染通道、热配置与预设 |
 | 17 | [17_glossary.md](17_glossary.md) | 参考 | 43 条领域核心术语中英对照表、对应代码符号与首次出现章节 |

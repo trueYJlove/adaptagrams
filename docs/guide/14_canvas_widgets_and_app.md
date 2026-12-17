@@ -7,7 +7,7 @@
 本章将工作台与桌面入口的源码按工程职责划分为 **6 个高内聚集群**，带你掌握：
 1. **桌面应用启动与工作台壳层**：`main.cc` 如何配置 Qt 5.12.11 兼容 HiDPI 与 `WorkbenchProxyStyle`，`MainWindow` 如何组织多标签页、面包屑、左侧双栏（模型浏览器 + 元件库）与右侧 4 页属性检查器，以及 `UiSvgIconEngine` 如何解决 Qt 5.12 DPR 矢量图标裁切问题。
 2. **Strangler-Fig 拆分法下的 `CanvasWidget`**：为什么把一个庞大的画布视图类横向拆成 30+ 个 `.cc` 翻译单元，以及过渡转发头如何平滑承接 L1/L2 能力。
-3. **六层宿主渲染与万级性能保护**：`canvas_render_*.cc` 如何通过 `CallbackRenderPass` 接入 `RenderPipeline`，并用 `rubber_band_backdrop_`、`minimap_cache_` 与空间分桶守住 10k 节点流畅交互。
+3. **六层宿主渲染与万级性能保护**：`canvas_render_*.cc` 如何通过 `CallbackRenderPass` 接入 `RenderPipeline`，并用 `SceneBackdropCache`（`render_state_.backdrop`）、`MinimapCacheState`（`render_state_.minimap`）与空间分桶守住 10k 节点流畅交互。
 4. **编辑、撤销栈、自动排版与复杂连线手势**：`CanvasEditCommand`（合并微调 + 大型排版内存裁剪）、`ArrangeSystemAutomatically()`、`CommitActiveDrag()`/`CancelActiveDrag()`、4 种分支连线、悬空线自愈与“起手锁语义、拖中调约束”的鼠标键盘状态机。
 5. **预设拓扑与悬浮交互套件**：涵盖控制/电气/1,338 块真实省级电网预设，以及 `QuickInsertPopup`、`FloatingActionBarWidget`、`HintsPanelWidget`、`EditorPaletteWidget`、内联改参和 `ViewmarksGalleryWidget`。
 
@@ -31,6 +31,44 @@ flowchart TB
   CW --> Edit["QUndoStack + 自动排版 + 工程持久化"]
   CW --> Overlays["浮层套件 (ActionBar / QuickInsert / Hints / Palette / InlineEditor)"]
 ```
+
+---
+
+## 一（续）、给熟悉 `QGraphicsView` 的工程师：10 分钟心智映射指南
+
+如果你平时习惯用 Qt 自带的 `QGraphicsView` / `QGraphicsScene` 做编辑器开发，刚打开 `modules/canvas_widgets/` 时可能会担心“纯自绘是不是没有边界、改一处动全身”。事实上，经过内部架构收口后，`CanvasWidget` 已经按**5 个正交状态宿主**明确划分职责，并直接对应到你熟悉的 `QGraphicsView` 心智模型：
+
+```mermaid
+flowchart TB
+  CW["CanvasWidget (37 个核心协调字段 + 公开 API 门面)"] --> Scene["scene_ : CanvasSceneState (多页会话 / route_cache / 视觉选项)"]
+  CW --> Render["render_state_ : CanvasRenderState (6层缓冲 / Minimap / SceneBackdropCache / 相机动画 / 指标)"]
+  CW --> Inter["interaction_ : CanvasInteractionState (选区 / 块拖拽 / 连线 / 指针状态)"]
+  CW --> Gest["active_gesture_ : ActiveGesture (std::variant 独占拖拽会话)"]
+  CW --> Over["overlays_ : CanvasOverlayHost (内联编辑 / 浮窗 / 角落胶囊)"]
+  CW --> Clip["clipboard_ : ClipboardState (跨页复制粘贴载荷)"]
+```
+
+### 1. `QGraphicsView` 概念 → 本仓库文件与状态路径 1:1 对照表
+
+| 你熟悉的 `QGraphicsView` 概念 | 本仓库对应实现与所在文件 | 状态归属与设计要点 |
+| :--- | :--- | :--- |
+| **`QGraphicsScene`（文档图元、页面、ID 与 Undo 宿主）** | `CanvasModel`（L1）+ `LocalOrthogonalRouter`（L0）+ [`canvas_scene_state.h`](canvas_scene_state.h) | 挂载于 `scene_`（含 `pages` 多页快照/导航历史/撤销栈、`routing` 路线缓存与 `SpatialSceneIndex`、`visual` 视图叠加开关）。 |
+| **`QGraphicsView`（视口变换、动画、DPI 缩放）** | `ViewportCamera`（L2）+ [`canvas_navigation.cc`](canvas_navigation.cc) | `zoom_`、`pan_offset_` 与 `render_state_.camera_anim` 负责世界坐标 ⇄ 逻辑 DIP 坐标分离与 140 ms 三次缓出拟合动画。 |
+| **`QGraphicsItem::paint` + `MinimalViewportUpdate` / 背景缓存** | `RenderPipeline`（L2）+ [`canvas_render_state.h`](canvas_render_state.h) + `canvas_render_*.cc` | 统一全局 6 层绘制保证阴影/线/Tunnel/块/标签严格 Z 序；`SceneBackdropCache` 在框选或密集拖拽时将静态背景一次缓存、仅重绘动态子集，直接拿到近似局部脏区更新的性能红利。 |
+| **`QGraphicsScene` 选中集 + 悬停与拖拽状态机** | [`canvas_interaction_state.h`](canvas_interaction_state.h) + `ActiveGesture`（[`canvas_widget_types.h`](canvas_widget_types.h)） | `interaction_`（`selection` / `block_drag` / `wiring` / `pointer`）配对 `active_gesture_` `std::variant`，保证同一时刻只有一种独占拖拽会话处于激活态。 |
+| **`QGraphicsProxyWidget` / 角落控件 & 内联编辑** | [`canvas_overlay_host.h`](canvas_overlay_host.h) + `canvas_overlays.h` / `canvas_action_bar.cc` / `canvas_inline_editor.cc` | 统一收纳进 `overlays_`（`CanvasOverlayHost`），并在 `LayoutOverlayWidgets()` 中集中做小视口防重叠避让。 |
+| **`QUndoCommand`（可合并、内存可控增量撤销）** | [`canvas_commands.h`](canvas_commands.h) + `canvas_edit_commands.cc` | `EditPayload` 使用 `CopyableBox<BlockVisualDelta>` 按需携带视觉差量，互斥细节通过 `Detail` `std::variant` 隔离；不再用 46 个平铺空字段塞满每条 Undo 记录。 |
+
+### 2. 日常改需求：10 秒定位表
+
+| 你要改什么需求 | 直接打开哪个文件 | 修改哪块状态 / 入口 |
+| :--- | :--- | :--- |
+| **新增/调整图元样式或叠层视觉** | `canvas_render_blocks.cc` / `canvas_render_overlays.cc` / `canvas_render_pipeline_host.cc` | 读取 `scene_.visual`，在对应 Layer `DrawLayer*()` 中按 world rect 绘制 |
+| **新增或调整拖拽 / 框选 / 连线手势** | `canvas_mouse_press_primary.cc` / `canvas_mouse_move.cc` / `canvas_wiring_commit.cc` | 在 `ActiveGesture` 加会话结构并在 `CommitActiveDrag()` / `CancelActiveDrag()` 收口 |
+| **调整选中规则、参考高亮或跳转逻辑** | `canvas_selection_nav.cc` / `canvas_model_ops.cc` / `canvas_interaction_state.h` | 维护 `interaction_.selection`，复用 `SelectionChanged` 信号驱动面板同步 |
+| **修改属性面板、右键菜单或内联编辑** | `canvas_inline_editor.cc` / `canvas_action_bar.cc` / `property_inspector_widget.cc` | 浮层控件放进 `overlays_`（`CanvasOverlayHost`），变更通过 `EditPayload::Make*()` 入栈 |
+| **新增撤销命令种类或裁剪 Undo 内存** | `canvas_commands.h` / `canvas_commands.cc` / `canvas_edit_commands.cc` | 在 `EditPayload::Detail` 新增负载类型并实现 `Make*()` 工厂与 `ApplyEditPayload()` 分支 |
+| **优化 10k 缩放/平移/拖拽帧率** | `canvas_render_state.h` / `canvas_cache_ops.cc` / `canvas_render_pipeline_host.cc` | 检查 `render_state_.backdrop`（`SceneBackdropCache`）命中与 `scene_.routing.route_spatial_index` 增量维护 |
 
 ---
 
@@ -67,14 +105,17 @@ flowchart TB
 | `modules/canvas_widgets/property_inspector_widget.h` & `modules/canvas_widgets/property_inspector_widget.cc` | 右侧上下文敏感 4 页属性检查器 `PropertyInspectorWidget`：`BuildOverviewPage()`（路由模式 `SyncRouteMode()`、交叉样式、分轨、现代主题、隐藏自动块名开关）、`BuildBlockPage()`（名称、主参数实时估值徽标 `UpdateParamEvalBadge()`、色板 `RefreshColorButton()`、物理域、采样率）、`BuildSignalPage()`（信号名、Port Value、Logging/TestPoint/Breakpoint）与 `BuildMultiPage()`（Align / Distribute / Match Size）。`CommitText()` 先比对显示基线，再由 `CommitBlockEdit()` / `CommitSignalEdit()` 将触发控件的值叠加到当前模型，避免把同页其他控件中的旧值写回。 |
 | `modules/canvas_widgets/ui_icons.h` & `modules/canvas_widgets/ui_icons.cc` | 基于 `Qt5::Svg` 与 `QIconEngine` 的 HiDPI 矢量图标引擎：定义 `UiIcon` 枚举（41 枚 Lucide 开源 SVG 图标，含画布锁 `lock.svg` / `lock-open.svg`）与 `UiSvgIconEngine`，通过 `QIconEngine::ScaledPixmapHook` 将物理像素尺寸转交同一 `pixmap()` 路径。 |
 
-### 集群 2：CanvasWidget 生命周期、过渡转发头、配置缓存与六层宿主渲染（17 文件）
+### 集群 2：CanvasWidget 生命周期、状态宿主、配置缓存与六层宿主渲染（20 文件）
 
 | 文件路径 | 核心职责与关键符号 |
 | :--- | :--- |
-| `modules/canvas_widgets/canvas_widget.h` & `modules/canvas_widgets/canvas_widget.cc` | 核心画布控件 `CanvasWidget` 的类声明与主生命周期实现：管理多页快照与独立 `QUndoStack`（`EnsurePageUndoStack()`）、同步/异步路由器轮询（`SafePollAsync()`、`EnsureAsyncTimerRunning()`）、DPR 变化与 `screenChanged` 缓存失效、状态清理（`ClearTransientInteractionState()`）、边界刷新（`RefreshWorldBounds()`）、撤销入栈（`PushEditPayload()`）与大型自动排版命令内存回收（`UnregisterLargeAutoArrangeCommand()`）。 |
-| `modules/canvas_widgets/canvas_widget_types.h` | 内部共享数据结构：`CanvasPageSnapshot`（单页隔离快照）、`CachedRoute`（带包围盒的连线缓存）、`NavHistoryEntry`（导航历史）、可见线段分桶结构 `VisHSeg`/`VisVSeg`/`GapFadeCap`/`ArrowHead` 与 `PinHit`。 |
+| `modules/canvas_widgets/canvas_widget.h` & `modules/canvas_widgets/canvas_widget.cc` | 核心画布控件 `CanvasWidget` 的类声明与主生命周期实现（主类精简至 37 个核心协调字段，围绕 5 个正交状态宿主协作）：管理多页快照与独立 `QUndoStack`（`EnsurePageUndoStack()`）、同步/异步路由器轮询（`SafePollAsync()`、`EnsureAsyncTimerRunning()`）、DPR 变化与 `screenChanged` 缓存失效、状态清理（`ClearTransientInteractionState()`）、边界刷新（`RefreshWorldBounds()`）、撤销入栈（`PushEditPayload()`）与大型自动排版命令内存回收（`UnregisterLargeAutoArrangeCommand()`）。 |
+| `modules/canvas_widgets/canvas_widget_types.h` | 内部共享数据结构与独占手势 `std::variant`：`CanvasPageSnapshot`（单页隔离快照）、`CachedRoute`（带包围盒的连线缓存）、`NavHistoryEntry`（导航历史）、可见线段分桶结构、`PinHit` 与 `MarqueeSession`/`AreaDragSession`/`AnnotationMoveSession` 等手势会话。 |
+| `modules/canvas_widgets/canvas_scene_state.h` | 场景与文档宿主状态 `CanvasSceneState`（`scene_`）：按职责聚拢 `PageSessionState`（多页/历史/视图书签/撤销栈）、`RouteCacheState`（`route_cache` 与空间索引/ID 分配器）与 `VisualOptionsState`（预览开关与 HUD 显隐）。 |
+| `modules/canvas_widgets/canvas_interaction_state.h` | 瞬态交互宿主状态 `CanvasInteractionState`（`interaction_`）：按职责聚拢 `SelectionState`、`BlockDragState`、`WiringInteractionState` 与 `PointerGestureState`。 |
+| `modules/canvas_widgets/canvas_render_state.h` | 渲染与性能宿主状态 `CanvasRenderState`（`render_state_`）：统一收纳 `SignalScratchBuffers`、离屏鸟瞰图 `MinimapCacheState`、通用静态/动态分层缓存 `SceneBackdropCache`、`CameraAnimState` 与诊断指标 `CanvasMetricsState`。 |
 | `modules/canvas_widgets/canvas_config_and_modes.cc` | 运行时模式与配置开关绑定：`SetRouteMode()`（Sync/Async 切换）、`SetEnableChannelNudging()`、`SetHighlightFallback()`、编译/仿真/宽线/采样率/日志调试视觉叠层开关（`SetCompilationVisualPreviewEnabled()` 等）及 `ConfigService` 热重载回调落地。 |
-| `modules/canvas_widgets/canvas_cache_ops.cc` | 高频交互性能底座：维护引脚连接引用表（`AddPinConnectionRef()`/`RemovePinConnectionRef()`）、连线缓存增删改（`FillCachedRouteEntry()`、`AddRouteCacheEntry()`、`RemoveRouteCacheEntry()`、`RebuildRouteCache()`、`UpdateRouteCacheForIds()`）与等势网表缓存失效（`InvalidateConnectionNetCache()`），确保万级拖拽仅局部刷新变动连线。 |
+| `modules/canvas_widgets/canvas_cache_ops.cc` | 高频交互性能底座：维护引脚连接引用表（`AddPinConnectionRef()`/`RemovePinConnectionRef()`）、连线缓存增删改（`FillCachedRouteEntry()`、`AddRouteCacheEntry()`、`RemoveRouteCacheEntry()`、`RebuildRouteCache()`、`UpdateRouteCacheForIds()`）与等势网表缓存失效（`InvalidateConnectionNetCache()`），确保万级拖拽仅局部刷新变动连线，并按增量路由刷新 `scene_.routing.route_cache`。 |
 | `modules/canvas_widgets/canvas_geometry.h` | **Qt 侧几何桥接头**：引入 `canvas_geometry_core.h` 并补充 `QPointF`/`QRectF`/`QPolygonF` 适配辅助（`CrispRect()`、`GainTrianglePolygon()`、`PointToSegDistSq()`），直接与 L1 `canvas/core/*.h` 对接。 |
 | `modules/canvas_widgets/canvas_render_helpers.h` & `modules/canvas_widgets/canvas_render_pipeline_host.cc` | 宿主渲染管线桥接：`Layer2RenderState` 与 `BranchParentOverlayTrunk` 共享状态；`InitRenderPipeline()` 通过 `CallbackRenderPass` 把 6 个宿主绘制函数注册进 L2 `RenderPipeline`，同时提供 `DrawLayer1Areas()`、`DrawLayer3Annotations()`、`DrawTraceModeOverlay()` 及拉框静帧缓存复用。 |
 | `modules/canvas_widgets/canvas_render_signals.cc`、`modules/canvas_widgets/canvas_render_signal_crossings.cc`、`modules/canvas_widgets/canvas_render_signal_badges.cc` | Layer 2 宿主信号线三件套：`DrawLayer2Signals()` 总控入口、`DrawLayer2SignalsWires()`（区分 1px 像素对齐控制线与随缩放抗锯齿物理线、两遍蓝晕+纯黑线芯、延迟自定义线 `DeferredCustomWire` 与 `ArrowPass` 箭头渲染），以及 `ResolveLayer2CrossingsAndGapFades()` / `DrawBucketGapFades()`（X/Y 64 空间分桶求交、>300 交点高速批绘降级与屏幕格点对齐渐变断口）。 |
@@ -86,7 +127,7 @@ flowchart TB
 
 | 文件路径 | 核心职责与关键符号 |
 | :--- | :--- |
-| `modules/canvas_widgets/canvas_commands.h` & `modules/canvas_widgets/canvas_commands.cc` | 定义 `QUndoCommand` 子类 `CanvasEditCommand` 与负载 `EditPayload`（支持块移动、缩放、增删、文本修改、连线、自动排版等）：连续键盘微调通过 `id() == 1001` 与 `mergeWith()` 合并为单步 Undo；提供 `PruneRoutes()` 在超过大型排版快照保留上限时释放历史折线内存，防止万级全图排版撑爆内存。 |
+| `modules/canvas_widgets/canvas_commands.h` & `modules/canvas_widgets/canvas_commands.cc` | 定义 `QUndoCommand` 子类 `CanvasEditCommand` 与负载 `EditPayload`：通过值语义 `CopyableBox<T>` 按需携带 `BlockVisualDelta` / `AutoArrangePayload`，并以类型化 `Detail` `std::variant` 与原地工厂（`MakeSignalFlags()`、`MakeDiagramChanges()`、`MakeTextEdit()`、`MakeAutoArrange()` 等）隔离各命令分支；支持 `id() == 1001` 连续微调合并与 `PruneRoutes()` 大型排版内存裁剪。 |
 | `modules/canvas_widgets/canvas_edit_commands.cc` | 实现 `Undo()`、`Redo()`、`ApplyEditPayload()`（统一正/反向回放所有 `EditPayload::Kind` 并收尾裁剪失效选区）、`RouteAll()` 与调试用 `ExportViewportSvg()`。 |
 | `modules/canvas_widgets/canvas_editing.cc` | 实现全套图元编辑操作：`AddBlockFromTemplate()`（强制 `ClampBlockDimensions()` 5×5 下限）、`SpawnBlockAtCenter()`、`CopySelection()`、`CutSelection()`、`PasteSelection()`（支持连续粘贴阶梯偏移）、`SelectAll()`、`ClearSelection()`、多选对齐/分布/等尺寸（`AlignSelection()` 等）与混合选区删除。 |
 | `modules/canvas_widgets/canvas_subtree_copy.cc` | `CaptureSubtrees()` 按父页优先捕获子树；`PrepareBlockCopies()` 重建各页引用，`InstallCopiedPages()` 关联新所有者并刷新内容预览。 |
@@ -97,7 +138,7 @@ flowchart TB
 
 ### 集群 4：连线拖拽/自愈/提交、吸附命中与鼠标/键盘状态机（13 文件）
 
-**排查端点改接**：先确认 `HitTestSelectedWireEndpoint` 命中的是哪条线的哪一端，再看 `ResolveReattachHit`。移动和松手分别调用它，`hover_pin_` 仅供预览。若源端无法更换，检查 `ArePinsCompatible` 是否只排除了原线对固定输入的那一次占用；不要提前删除原线再做试接。
+**排查端点改接**：先确认 `HitTestSelectedWireEndpoint` 命中的是哪条线的哪一端，再看 `ResolveReattachHit`。移动和松手分别调用它，`interaction_.wiring.hover_pin` 仅供预览。若源端无法更换，检查 `ArePinsCompatible` 是否只排除了原线对固定输入的那一次占用；不要提前删除原线再做试接。
 
 **跟一次子系统端口拖动**：按住 Alt 走 `BeginSubsystemPortMove`；`UpdateSubsystemPortMove` 在第一次改变前记录原路线，后续移动不覆盖快照。查“撤销后走线不一致”时，沿 `FinishSubsystemPortMove` 的 `kUpdatePins` 与 `CancelSubsystemPortMove` 两条路径核对，必须先还原端口再恢复原路线。可用 `test_canvas_ui --subsystem-port-move-only` 单跑。
 
@@ -116,7 +157,7 @@ flowchart TB
 | `modules/canvas_widgets/canvas_wiring_commit.cc` | 拖拽事务原子安全门：`CommitActiveDrag()`（拖拽中途按 `Undo`/`Redo`/`Delete` 前强制原子提交，防止状态撕裂）与 `CancelActiveDrag()`（按 `Esc` 或切换画布锁时无痕回滚全部临时几何与框选前选区）。 |
 | `modules/canvas_widgets/canvas_mouse_press.cc` & `modules/canvas_widgets/canvas_mouse_press_primary.cc` | 鼠标按下总入口与主画布分发：优先短路拦截 Minimap、HUD、画布锁与 Palette 工具，随后在 `HandleMousePressPrimaryCanvas()` 中快照 `shiftAtPress`/`ctrlAtPress`，按精确优先级启动拖拽、连线、分支、缩放或框选；并维护空闲态光标反馈 `UpdateIdleCursor()`。 |
 | `modules/canvas_widgets/canvas_mouse_move.cc` | 鼠标移动状态机：处理块拖拽吸附、线段平移、`Shift` 斜线拉点、实时框选更新、悬停名称延时与画布边缘自动滚屏（`UpdateEdgeScrollTimer()`、`OnEdgeScrollTick()`）。 |
-| `modules/canvas_widgets/canvas_mouse_release.cc` | 鼠标释放收口与实时框选引擎：`UpdateRubberBandLiveSelection()`（按进入序维护多选参考对象 `marquee_enter_order_`，并在松手时依据命中结果决定提交编辑、触发 `kEmptyMarquee` 动作栏或恢复空闲态）。实时命中集合扣除仍在框内的旧成员，仅对新成员按距离平方、种类和 ID 排序。检查待定 L 形线时，别漏掉可能更靠近框选起点的第二段。 |
+| `modules/canvas_widgets/canvas_mouse_release.cc` | 鼠标释放收口与实时框选引擎：`UpdateRubberBandLiveSelection()`（按进入序维护 `MarqueeSession::enter_order`，并在松手时依据命中结果决定提交编辑、触发 `kEmptyMarquee` 动作栏或恢复空闲态）。实时命中集合扣除仍在框内的旧成员，仅对新成员按距离平方、种类和 ID 排序。检查待定 L 形线时，别漏掉可能更靠近框选起点的第二段。 |
 | `modules/canvas_widgets/canvas_keyboard.cc` | 键盘事件处理：接入 L1 `ShortcutRegistry` 与 Inline Editing Guard，实现 `M` 双模态切换、`Space` 四态导航 FSM、方向键微调/焦点跳转、旋转翻转（`Ctrl+R`/`Ctrl+I`）、全选/复制粘贴/删除与 `F10`/`F11` 单步调试。 |
 | `modules/canvas_widgets/canvas_dnd_and_menu.cc` | 拖拽放置（接收元件库块模板与 `Zm` 缩放工具 MIME 数据）与上下文右键菜单（区分空白、单块、多选、信号线、Area 与 `Goto`/`From` 配对生成，支持 `Format -> Block Name` 三态与 `Create Subsystem`）。 |
 | `modules/canvas_widgets/canvas_cursors.h` & `modules/canvas_widgets/canvas_cursors.cc` | 按当前 DPR 离屏绘制并缓存的自定义矢量光标工厂：`PaintbrushCursor()`（格式刷）、`HollowCircleCursor()`（悬空/端口）与 `ArrowPlusBoxCursor()`（动态加口），通过内部 `CursorCache` 避免重复构图。 |
@@ -129,11 +170,12 @@ flowchart TB
 | `modules/canvas_widgets/canvas_presets_electrical.cc` | 电力电子与电力系统预设套件（基于轻量表驱动 `PresetBlockSpec`/`PresetWireSpec`）：涵盖 `LoadPresetBoostConverter()`、`LoadPresetBoostClosedLoop()`（混合域闭环）、`LoadPresetThreePhaseAndIsolation()`、`LoadPresetIeee9BusWithFault()`（IEEE 9 节点故障）、`LoadPresetSubstation32Bay()`（32 间隔变电站）与 `LoadPresetDoubleBusbarWithCoupler()`（双母线分段/母联）。 |
 | `modules/canvas_widgets/canvas_preset_real_grid.cc`、`modules/canvas_widgets/resources/presets/real_grid_1338.tsv` | 真实省级电网压测预设：`LoadPresetRealProvincialGrid1338()` 从随 `workbench_icons.qrc` 内嵌的 Qt 资源 `:/presets/real_grid_1338.tsv` 按需解析并缓存 `RealGridDataset`（`RealGridBlockSpec`、`RealGridPinSpec`、`RealGridEdgeSpec`），1:1 装配 **1,338 个功能块、3,650 个引脚、1,825 条物理线**，专门用于验证 Track C Mode 3 省级电网单线图排版与万级渲染交互。 |
 
-### 集群 6：悬浮叠层套件、动作栏、内联改参与专项弹窗（7 文件）
+### 集群 6：悬浮叠层套件、动作栏、内联改参与专项弹窗（8 文件）
 
 | 文件路径 | 核心职责与关键符号 |
 | :--- | :--- |
 | `modules/canvas_widgets/canvas_overlays.h` | 集中声明画布浮层套件：`HintsMode`、`PaletteTool`、`QuickInsertChoice`、`QuickInsertPopup`、`HintsPanelWidget`、`EditorPaletteWidget`、`TraceNavBarWidget`、`FloatingActionBarWidget`、`ViewmarksGalleryWidget`、`BusElementPickerPopup`、`ShortcutsHelpDialog` 等。 |
+| `modules/canvas_widgets/canvas_overlay_host.h` | 内联编辑与浮层宿主状态 `CanvasOverlayHost`（`overlays_`）：收纳 `InlineEditState`（15 个内联编辑状态字段）与全部 16 个浮层控件指针/当前 `PaletteTool`，提供 `HasInlineEditor()`、`HideTransientPopups()` 与 `DetachInlineEditors()` 统一生命周期收口。 |
 | `modules/canvas_widgets/canvas_overlay_bars.cc` | 实现快捷插入浮窗 `QuickInsertPopup`（`470 × 290` 左右分栏，`PopulateCatalog()`、`OpenAt()`、`RefreshList()`、`AcceptCurrent()`，空白双击首选项为 `Create Annotation`，键入即时检索 `BlockRegistry::Search()`）。 |
 | `modules/canvas_widgets/canvas_overlay_widgets.cc` | 实现 5 个核心悬浮控件：`HintsPanelWidget`（6 种交互模态自动切换，按 `?` 折叠并持久化到 `QSettings("localroute", "block_canvas")`：`LoadPersistedCollapse()`/`SavePersistedCollapse()`）、`EditorPaletteWidget`（左侧浮动工具条 + 底部画布锁 `SetCanvasLocked()`、`SetActiveTool()`）、`TraceNavBarWidget`（信号追踪导航条）、`FloatingActionBarWidget`（`28×28` 紧凑图标条 `Configure()`，220 ms 展开延时 + 200 ms 离场宽限）与 `EditTimeCardPopup`。 |
 | `modules/canvas_widgets/canvas_overlay_dialogs.cc` | 实现 `ViewmarksGalleryWidget`（Personal / Model 双标签缩略图画廊：`ActiveList()`、`Populate()`）、`BusElementPickerPopup`（`Bus Selector` 点号层级搜索弹框 `OpenForBlock()`）与全矢量无 Emoji 的 `ShortcutsHelpDialog`。 |
