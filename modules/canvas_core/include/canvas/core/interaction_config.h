@@ -13,17 +13,11 @@
 
 namespace canvas::core {
 
-enum class MarqueeSelectionPolicy { kIntersection, kContainment };
 enum class CrossStyle { kTunnel, kHop, kNone };
 enum class MinimapMode { kAuto = 0, kAlways = 1, kOff = 2 };
 
 struct InteractionConfig {
   static constexpr std::size_t kUndoStackLimit = 101;
-
-  // Calibration #2: marquee block/wire selection policy switch.
-  MarqueeSelectionPolicy block_selection =
-      MarqueeSelectionPolicy::kIntersection;
-  MarqueeSelectionPolicy wire_selection = MarqueeSelectionPolicy::kIntersection;
 
   // Calibration #5: hit regions, lead-out, dynamic edge & pre-connect tolerances.
   double port_hit_radius_px = ThemeTokens::kPortHitRadiusPx;

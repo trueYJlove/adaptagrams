@@ -652,20 +652,18 @@ void TestPageNudging(const BlockTemplate& basic, const BlockTemplate& sub) {
     auto* canvas = win.canvas_widget();
     canvas->SetRouteMode(mode);
     const auto id = canvas->AddBlockFromTemplate(sub, {});
-    QAction* action = nullptr;
-    for (auto* item : win.findChildren<QAction*>()) {
-      if (item->text() == QStringLiteral("启用通道防重叠分轨")) action = item;
-    }
     QCheckBox* inspector = nullptr;
     for (auto* box : win.property_inspector()->findChildren<QCheckBox*>()) {
       if (box->text() == QStringLiteral("通道防重叠分轨")) inspector = box;
     }
-    require(action && inspector, "missing nudging controls");
-    QObject::connect(action, &QAction::toggled, &win, [&](bool) { ++toggles; });
+    require(inspector, "missing nudging controls");
+    QObject::connect(win.property_inspector(),
+                     &PropertyInspectorWidget::ChannelNudgingToggled, &win,
+                     [&](bool) { ++toggles; });
     auto check = [&](bool enabled) {
       const auto* active = win.canvas_widget();
       require(
-          action->isChecked() == enabled && inspector->isChecked() == enabled &&
+          inspector->isChecked() == enabled &&
               active->enable_channel_nudging() == enabled &&
               active->router_view().config().enable_channel_nudging == enabled,
           "nudging controls disagree with the active page router");
@@ -674,7 +672,7 @@ void TestPageNudging(const BlockTemplate& basic, const BlockTemplate& sub) {
     require(canvas->EnterSubsystem(id), "enter nudge child");
     const auto child_mode = mode == Mode::kSync ? Mode::kAsync : Mode::kSync;
     canvas->SetRouteMode(child_mode);
-    action->trigger();
+    inspector->click();
     check(false);
     canvas->AddBlockFromTemplate(basic, {});
     require(canvas->SaveProjectFile(dir.filePath("nudge.json")) &&
@@ -695,7 +693,7 @@ void TestPageNudging(const BlockTemplate& basic, const BlockTemplate& sub) {
     win.tab_widget()->setCurrentIndex(0);
     check(true);
     require(toggles == 1, "restoring page settings must not trigger a toggle");
-    action->trigger();
+    inspector->click();
     canvas->ClearSelection();
     check(false);
     require(toggles == 2, "one user click should disable root nudging");
@@ -1988,22 +1986,22 @@ void CheckMarqueeOrder(const BlockTemplate& basic) {
           "exact distance ties must prefer the smaller ID");
   CanvasTestPeer::StepSmokeMouseRelease(&w, {700, 700}, Qt::LeftButton);
 
-  // Both legs of the pending L are inside the box. The second leg is
-  // closer to the drag origin than the third block, the first leg farther.
+  // Both legs of the pending L enter the box while a and b stay clear. The
+  // second leg is closer to the drag origin than the third block, the first
+  // leg farther.
   w.LoadTopology(0);
   const auto a = w.AddBlockFromTemplate(basic, {-32, 100});
   const auto b = w.AddBlockFromTemplate(basic, {132, 0});
   w.AddBlockFromTemplate(basic, {40, 36});
   const auto wire = w.AddWire(a, 200, b, 100);
   w.ClearSelection();
-  w.SetMarqueeSelectionPolicy(MarqueeSelectionPolicy::kContainment);
   CanvasTestPeer::MarkCachedRoutePending(&w, wire);
-  CanvasTestPeer::StepSmokeMousePress(&w, {125, -45}, Qt::LeftButton);
-  CanvasTestPeer::StepSmokeMouseMove(&w, {-25, 125});
+  CanvasTestPeer::StepSmokeMousePress(&w, {102, 35}, Qt::LeftButton);
+  CanvasTestPeer::StepSmokeMouseMove(&w, {25, 105});
   require(w.selected_block_count() == 1 && w.selected_conn_count() == 1 &&
               w.reference_conn_id() == wire,
           "pending preview distance must include both legs");
-  CanvasTestPeer::StepSmokeMouseRelease(&w, {-25, 125}, Qt::LeftButton);
+  CanvasTestPeer::StepSmokeMouseRelease(&w, {25, 105}, Qt::LeftButton);
 }
 
 void CheckJointHighlights() {
@@ -3290,19 +3288,6 @@ void TestBatchesOneToThreeRegressions(CanvasWidget* canvas,
       canvas->conn_count() == 3u,
       "physical conserving port must allow multiple conserving connections");
 
-  // Batch 2 & 3 regression 3: Non-destructive compilation visual preview.
-  CanvasSignalState* test_sig = canvas->mutable_canvas_model().FindSignal(1);
-  require(test_sig != nullptr, "signal 1 must exist for preview test");
-  test_sig->domain = PhysicalDomain::kMechanical;
-  test_sig->logged = true;
-  test_sig->sample_time = "0.05";
-  canvas->SetCompilationVisualPreviewEnabled(true);
-  canvas->SetCompilationVisualPreviewEnabled(false);
-  require(test_sig->domain == PhysicalDomain::kMechanical && test_sig->logged &&
-              test_sig->sample_time == "0.05" &&
-              !test_sig->compiler_preview_state,
-          "compilation preview off must restore user signal fields intact");
-
   // Batch 2 & 3 regression 4: Shortcuts ('?', 'Ctrl+.', 'Space+0').
   const bool collapsed_before = canvas->hints_panel_collapsed();
   CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_Question);
@@ -3451,19 +3436,12 @@ void TestStage0And2ARegressions(CanvasWidget* canvas,
             "UpdateBlockResize must never shrink block below 5x5 px");
   }
 
-  // Stage 0 P0 regression 3: Classic theme shadow guard & low-zoom shadow LOD.
+  // Stage 0 P0 regression 3: Low-zoom shadow LOD & offscreen cache version.
   {
     canvas->LoadTopology(0);
     (void)canvas->AddBlockFromTemplate(basic, QPointF(0.0, 0.0));
     canvas->ResetLocalView();
     QPixmap pm(canvas->size());
-    canvas->SetModernThemeEnabled(false);
-    require(!canvas->modern_theme_enabled(),
-            "SetModernThemeEnabled(false) must disable modern theme");
-    canvas->render(&pm);
-    canvas->SetModernThemeEnabled(true);
-    require(canvas->modern_theme_enabled(),
-            "SetModernThemeEnabled(true) must re-enable modern theme");
     for (int i = 0; i < 12; ++i) {
       CanvasTestPeer::StepSmokeWheel(canvas, ViewportCenter(*canvas), -120);
     }
@@ -3522,7 +3500,6 @@ void TestStage0And2ARegressions(CanvasWidget* canvas,
         cfg_dir.filePath(QStringLiteral("CanvasThemeConfig.json"));
     const QByteArray updated_theme_json =
         "{\n"
-        "  \"modern_theme_enabled\": false,\n"
         "  \"colors\": {\n"
         "    \"canvas_background\": \"#FFF0F4F8\",\n"
         "    \"selection\": \"#FF112233\"\n"
@@ -3548,8 +3525,7 @@ void TestStage0And2ARegressions(CanvasWidget* canvas,
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     require(canvas->theme_config().canvas_background == 0xFFF0F4F8 &&
-                canvas->theme_config().selection == 0xFF112233 &&
-                !canvas->modern_theme_enabled(),
+                canvas->theme_config().selection == 0xFF112233,
             "CanvasWidget must reflect live JSON hot-reload updates");
     canvas->BindConfigService(nullptr);
     ThemeConfig reset_theme;
@@ -4118,13 +4094,11 @@ void TestStage4PortValuesTimingAndDomains(CanvasWidget* canvas,
     pvis.domain = PhysicalDomain::kElectrical;
     pvis.secondary_domain = PhysicalDomain::kMechanical;
     pvis.physical_signal_pins[200] = true;
-    canvas->SetCompilationVisualPreviewEnabled(true);
     QPixmap pm(canvas->size());
     canvas->SetPhysicalDomainsColorEnabled(true);
     canvas->render(&pm);
     canvas->SetPhysicalDomainsColorEnabled(false);
     canvas->render(&pm);
-    canvas->SetCompilationVisualPreviewEnabled(false);
   }
 }
 

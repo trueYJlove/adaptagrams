@@ -373,9 +373,6 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
   overlays_.browser_toggle_pill = make_corner_pill(
       canvas::ui::UiIcon::kPillLibrary, QStringLiteral("Library"),
       QStringLiteral("Toggle Model Browser / Library"));
-  overlays_.data_badge_pill =
-      make_corner_pill(canvas::ui::UiIcon::kPillData, QStringLiteral("Data"),
-                       QStringLiteral("Model Data & Signals"));
   overlays_.minimap_toggle_pill = make_corner_pill(
       canvas::ui::UiIcon::kFit, QStringLiteral("Map: Auto"),
       QStringLiteral("鸟瞰预览模式 (点击切换 Auto / Always / Off)"));
@@ -386,10 +383,6 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
           &CanvasWidget::ToggleExplorerBarRequested);
   connect(overlays_.browser_toggle_pill, &QPushButton::clicked, this,
           &CanvasWidget::ToggleModelBrowserRequested);
-  connect(overlays_.data_badge_pill, &QPushButton::clicked, this, [this]() {
-    SetCompilationVisualPreviewEnabled(
-        !scene_.visual.compilation_preview_enabled);
-  });
   connect(overlays_.minimap_toggle_pill, &QPushButton::clicked, this,
           &CanvasWidget::CycleMinimapMode);
   connect(overlays_.perspectives_pill, &QPushButton::clicked, this,

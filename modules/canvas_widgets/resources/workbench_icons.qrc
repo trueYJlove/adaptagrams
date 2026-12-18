@@ -8,7 +8,6 @@
     <file>icons/redo-2.svg</file>
     <file>icons/waypoints.svg</file>
     <file>icons/network.svg</file>
-    <file>icons/layers.svg</file>
     <file>icons/lock.svg</file>
     <file>icons/lock-open.svg</file>
     <file>icons/play.svg</file>
@@ -38,7 +37,6 @@
     <file>icons/activity.svg</file>
     <file>icons/folder-tree.svg</file>
     <file>icons/layout-grid.svg</file>
-    <file>icons/database.svg</file>
     <file>icons/panels-top-left.svg</file>
     <file>icons/box.svg</file>
     <file>presets/real_grid_1338.tsv</file>

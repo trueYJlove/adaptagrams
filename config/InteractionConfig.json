@@ -1,7 +1,5 @@
 {
   "schema_version": 1,
-  "block_selection": "intersection",
-  "wire_selection": "intersection",
   "port_hit_radius_px": 8.0,
   "narrow_block_hit_outset_px": 4.0,
   "resize_handle_px": 6.0,

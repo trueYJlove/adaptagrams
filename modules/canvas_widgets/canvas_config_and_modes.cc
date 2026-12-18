@@ -133,11 +133,6 @@ void CanvasWidget::SetHighlightFallback(bool enabled) {
   update();
 }
 
-void CanvasWidget::SetCompilationVisualPreviewEnabled(bool enabled) {
-  scene_.visual.compilation_preview_enabled = enabled;
-  update();
-}
-
 void CanvasWidget::SetSimulationVisualPreviewEnabled(bool enabled) {
   if (scene_.visual.simulation_preview_enabled == enabled) return;
   scene_.visual.simulation_preview_enabled = enabled;
@@ -187,14 +182,6 @@ void CanvasWidget::SetSampleTimeTextPreviewEnabled(bool enabled) {
   scene_.visual.sample_time_text_preview_enabled = enabled;
   update();
 }
-void CanvasWidget::SetLogAndTestpointOverlayEnabled(bool enabled) {
-  scene_.visual.log_testpoint_overlay_enabled = enabled;
-  update();
-}
-void CanvasWidget::SetEditTimeDiagnosticsEnabled(bool enabled) {
-  scene_.visual.edit_time_diagnostics_enabled = enabled;
-  update();
-}
 void CanvasWidget::SetPhysicalDomainsColorEnabled(bool enabled) {
   scene_.visual.physical_domains_color_enabled = enabled;
   update();
@@ -212,10 +199,6 @@ void CanvasWidget::SetHudVisible(bool visible) {
 }
 void CanvasWidget::SetScrollWheelControlsZoom(bool enabled) {
   interaction_config_.scroll_wheel_controls_zoom = enabled;
-}
-void CanvasWidget::SetMarqueeSelectionPolicy(MarqueeSelectionPolicy policy) {
-  interaction_config_.block_selection = policy;
-  interaction_config_.wire_selection = policy;
 }
 void CanvasWidget::SetCrossStyle(CrossStyle style) {
   interaction_config_.cross_style = style;
@@ -247,7 +230,6 @@ void CanvasWidget::BindConfigService(canvas::core::ConfigService* service) {
 void CanvasWidget::ApplyThemeConfig(const ThemeConfig& cfg) {
   theme_config_ = cfg;
   canvas::core::NormalizeThemeWidths(&theme_config_);
-  scene_.visual.modern_theme_enabled = cfg.modern_theme_enabled;
   InvalidateOffscreenCaches();
   update();
   emit StatusChanged();
@@ -294,18 +276,6 @@ void CanvasWidget::ApplyInteractionConfig(const InteractionConfig& cfg) {
   }
   InvalidateMinimapCache(false);
   SyncMinimapTogglePill();
-  update();
-  emit StatusChanged();
-}
-
-void CanvasWidget::SetModernThemeEnabled(bool enabled) {
-  if (scene_.visual.modern_theme_enabled == enabled &&
-      theme_config_.modern_theme_enabled == enabled) {
-    return;
-  }
-  scene_.visual.modern_theme_enabled = enabled;
-  theme_config_.modern_theme_enabled = enabled;
-  InvalidateOffscreenCaches();
   update();
   emit StatusChanged();
 }

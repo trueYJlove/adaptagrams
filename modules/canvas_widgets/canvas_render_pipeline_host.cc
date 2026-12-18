@@ -323,14 +323,10 @@ localroute::Point RoutePointAtFraction(
 }
 
 CanvasSignalState ResolveRenderSignal(const CanvasModel& model,
-                                      localroute::Id cid,
-                                      bool compilation_preview) {
+                                      localroute::Id cid) {
   CanvasSignalState out;
   if (const CanvasSignalState* s = model.FindSignal(cid)) {
     out = *s;
-  }
-  if (compilation_preview) {
-    out.compiler_preview_state = true;
   }
   return out;
 }
@@ -351,7 +347,7 @@ QColor SourceBlockFgColor(
 bool IsCompiledCustomWire(
     const CanvasModel& model,
     const std::unordered_map<localroute::Id, localroute::Conn>& all_conns,
-    localroute::Id cid, bool /*compilation_preview*/) {
+    localroute::Id cid) {
   const CanvasSignalState* s = model.FindSignal(cid);
   if (s && (s->is_diagonal_manual || s->type != SignalType::kScalar)) {
     return true;
@@ -870,8 +866,7 @@ void CanvasWidget::DrawRubberBandHighlightOverlay(
     if (pts.size() < 2) continue;
     const bool is_ref = entry.is_ref_emphasized;
     const CanvasSignalState sig = canvas_render_internal::ResolveRenderSignal(
-        canvas_model_, entry.conn_id,
-        scene_.visual.compilation_preview_enabled);
+        canvas_model_, entry.conn_id);
     const bool has_arrow =
         draw_rb_arrows && entry.emit_arrow && sig.type != SignalType::kPhysical;
     std::vector<localroute::Point> halo_pts = pts;

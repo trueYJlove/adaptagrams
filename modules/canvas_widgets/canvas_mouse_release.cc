@@ -91,12 +91,7 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
   std::vector<std::pair<double, localroute::Id>> hit_block_dists;
   for (localroute::Id id : view.QueryBlocks(sel_box)) {
     const localroute::Rect& block = view.block(id).rect;
-    const bool contains = block.l >= sel_box.l && block.t >= sel_box.t &&
-                          block.r <= sel_box.r && block.b <= sel_box.b;
-    if (interaction_config_.block_selection ==
-                MarqueeSelectionPolicy::kContainment
-            ? contains
-            : block.Intersects(sel_box)) {
+    if (block.Intersects(sel_box)) {
       cur_blocks.insert(id);
       const double dx =
           std::max({block.l - interaction_.pointer.drag_start_world.x(),
@@ -108,14 +103,6 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
     }
   }
 
-  const bool contain_wire = interaction_config_.wire_selection ==
-                            MarqueeSelectionPolicy::kContainment;
-  // The closed marquee is convex. All vertices inside is both necessary and
-  // sufficient, including diagonal segments and paths that leave and return.
-  auto inside = [&](localroute::Point p) {
-    return p.x >= sel_box.l && p.x <= sel_box.r && p.y >= sel_box.t &&
-           p.y <= sel_box.b;
-  };
   std::unordered_set<localroute::Id> cur_conns;
   std::vector<std::pair<double, localroute::Id>> hit_conn_dists;
   for (localroute::Id cid : scene_.routing.route_spatial_index.Query(sel_box)) {
@@ -135,10 +122,8 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
         const localroute::Point b =
             PinPos(all_blocks.at(cit->second.dst), cit->second.dp);
         // The pending preview's optional corner is (b.x, a.y).
-        if (contain_wire && (!inside(a) || !inside(b))) continue;
         auto seg_hit = [&](localroute::Point p0, localroute::Point p1) {
-          const bool ok =
-              contain_wire || SegmentIntersectsRect(p0, p1, sel_box);
+          const bool ok = SegmentIntersectsRect(p0, p1, sel_box);
           if (ok) {
             best_d2 = std::min(
                 best_d2,
@@ -159,12 +144,10 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
       }
     } else {
       const auto& pts = rit->second.points;
-      if (contain_wire && !std::all_of(pts.begin(), pts.end(), inside))
-        continue;
       for (std::size_t j = 1; j < pts.size(); ++j) {
         const localroute::Point& p0 = pts[j - 1];
         const localroute::Point& p1 = pts[j];
-        if (contain_wire || SegmentIntersectsRect(p0, p1, sel_box)) {
+        if (SegmentIntersectsRect(p0, p1, sel_box)) {
           hit_wire = true;
           best_d2 = std::min(
               best_d2,
@@ -197,14 +180,6 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
     auto displayed = [&](localroute::Point p) {
       return localroute::Point{p.x + dx_s, p.y + dy_s};
     };
-    if (contain_wire) {
-      if (std::all_of(
-              d.points.begin(), d.points.end(),
-              [&](localroute::Point p) { return inside(displayed(p)); })) {
-        cur_dangling.insert(d.id);
-      }
-      continue;
-    }
     for (std::size_t j = 1; j < d.points.size(); ++j) {
       if (SegmentIntersectsRect(displayed(d.points[j - 1]),
                                 displayed(d.points[j]), sel_box)) {
@@ -225,10 +200,7 @@ void CanvasWidget::UpdateRubberBandLiveSelection() {
         cur_areas.insert(a.id);
         if (cur_first_area == 0) cur_first_area = a.id;
       }
-    } else if (interaction_config_.block_selection ==
-                       MarqueeSelectionPolicy::kContainment
-                   ? contains
-                   : a.rect.Intersects(sel_box)) {
+    } else if (a.rect.Intersects(sel_box)) {
       cur_annotations.insert(a.id);
     }
   }

@@ -43,7 +43,6 @@ void CheckThemePainting() {
   const auto a = canvas.AddBlockFromTemplate(basic, {-150, 0});
   const auto b = canvas.AddBlockFromTemplate(basic, {150, 0});
   const auto wire = canvas.AddWire(a, 200, b, 100);
-  canvas.SetCompilationVisualPreviewEnabled(true);
   canvas.ResetLocalView();
   CanvasTestPeer::StepSmokeSetZoomKeepingCenter(&canvas, 1.0);
   CanvasTestPeer::StepSmokeSelectBlocks(&canvas, {a});
@@ -144,34 +143,26 @@ void CheckWireContainment() {
   canvas.FitAll();
   QApplication::processEvents();
 
-  auto select = [&](MarqueeSelectionPolicy policy, QPointF start, QPointF end,
-                    bool routed, std::size_t dangling) {
+  auto select = [&](QPointF start, QPointF end, bool routed,
+                    std::size_t dangling) {
     canvas.ClearSelection();
-    canvas.SetMarqueeSelectionPolicy(policy);
     CanvasTestPeer::StepSmokeMousePress(&canvas, start, Qt::LeftButton);
     CanvasTestPeer::StepSmokeMouseMove(&canvas, end);
     auto check = [&] {
       require(canvas.has_selected_conn() == routed &&
                   canvas.selected_dangling_count() == dangling,
-              "wire containment must test the whole displayed polyline");
+              "wire marquee must hit the displayed polyline");
     };
     check();
     CanvasTestPeer::StepSmokeMouseRelease(&canvas, end, Qt::LeftButton);
     check();
   };
-  constexpr auto full = MarqueeSelectionPolicy::kContainment;
-  constexpr auto any = MarqueeSelectionPolicy::kIntersection;
-  select(any, {-25, -130}, {25, 130}, true, 2);
-  select(full, {25, 130}, {-25, -130}, false, 0);
-  CanvasTestPeer::StepSmokeKeyPress(&canvas, Qt::Key_Delete);
-  require(canvas.conn_count() == 1 &&
-              CanvasTestPeer::StepSmokeDanglingCount(&canvas) == 2,
-          "a partially enclosed dogleg must survive Delete");
-  select(full, {-215, -130}, {215, 130}, true, 2);
+  select({-25, -130}, {25, 130}, true, 2);
+  select({-25, -200}, {25, -150}, false, 0);
   // Freeze the pending L-shaped preview at a deterministic poll boundary.
   CanvasTestPeer::MarkCachedRoutePending(&canvas, wire);
-  select(full, {-215, -130}, {215, -30}, false, 0);
-  select(full, {-215, -130}, {215, 130}, true, 2);
+  select({180, 90}, {220, 120}, false, 0);
+  select({-215, -130}, {215, 130}, true, 2);
 }
 
 }  // namespace
@@ -2382,9 +2373,6 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
           const localroute::Id vb_cid = b3c->AddWire(vb_a, 200, vb_b, 100);
           b3c->mutable_canvas_model().EnsureSignal(vb_cid).type =
               SignalType::kVirtualBus;
-          const bool saved_comp_preview =
-              b3c->compilation_visual_preview_enabled();
-          b3c->SetCompilationVisualPreviewEnabled(true);
           b3c->ClearSelection();
           b3c->ResetLocalView();
           CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -250.0));
@@ -2418,8 +2406,9 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
                       .red());
             }
             const int rail_thresh = (z < 0.75) ? 200 : 80;
-            require(top_rail_r < rail_thresh && bot_rail_r < rail_thresh,
-                    "Batch 4.7: kVirtualBus mid-wire must render dark outer rails when compilation preview is enabled");
+            require(
+                top_rail_r < rail_thresh && bot_rail_r < rail_thresh,
+                "Batch 4.7: kVirtualBus mid-wire must render dark outer rails");
 
             const localroute::Point tip_w =
                 b3c->router_view().route(vb_cid).points.back();
@@ -2438,7 +2427,6 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
                         vimg.pixelColor(near_x, slant_bot_y).red() > 240,
                     "Batch 4.7: kVirtualBus rails must trim cleanly behind arrow slant without poking out");
           }
-          b3c->SetCompilationVisualPreviewEnabled(saved_comp_preview);
         }
       }
 
@@ -2498,7 +2486,6 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
       //     invalidate CachedConnectionNetIds() and update wire coloring & solder joint.
       {
         b3c->LoadTopology(0);
-        b3c->SetModernThemeEnabled(false);
         b3c->SetPhysicalDomainsColorEnabled(true);
         const BlockTemplate pt_tmpl = [&]() {
           BlockTemplate t;

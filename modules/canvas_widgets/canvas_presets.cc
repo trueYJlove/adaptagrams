@@ -147,9 +147,6 @@ void CanvasWidget::InstallInitialRouter(
     setup_ms += static_cast<double>(start_timer.nsecsElapsed()) / 1e6;
   }
   RebuildRouteCache();
-  if (scene_.visual.compilation_preview_enabled) {
-    SetCompilationVisualPreviewEnabled(true);
-  }
   // Defaults belong to the initial preset, not an edit or an imported page.
   if (scene_.visual.simulation_preview_enabled && !preserve_existing_routes) {
     ApplySimulationPreviewDefaults();

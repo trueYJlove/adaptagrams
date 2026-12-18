@@ -1485,9 +1485,8 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
         const CanvasSignalState* bw_unlogged =
             canvas->canvas_model().FindSignal(bus_w);
         require(sw_logged && sw_logged->logged &&
-                    (!bw_unlogged || !bw_unlogged->logged) &&
-                    !canvas->compilation_visual_preview_enabled(),
-                "P1-2: Signal Logging toggle must mark only selected wire without triggering global preview");
+                    (!bw_unlogged || !bw_unlogged->logged),
+                "P1-2: Signal Logging toggle must mark only selected wire");
 
         // Ctrl+D Update Diagram infers Bus Creator output as kVirtualBus while scalar stays kScalar
         CanvasTestPeer::StepSmokeKeyPress(canvas, Qt::Key_D, Qt::ControlModifier);
@@ -1532,31 +1531,26 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
         }
         require(virtual_bus_count == 2,
                 "Review P0-2: UpdateDiagram after ConvertWireToGotoFrom must propagate kVirtualBus across Goto->From");
-        canvas->SetCompilationVisualPreviewEnabled(true);
         (void)canvas->grab();
         const auto& model_const = canvas->canvas_model();
         const auto& conns_const = canvas->router_view().all_conns();
         const CanvasSignalState rendered_scalar =
-            canvas_render_internal::ResolveRenderSignal(
-                model_const, scalar_w,
-                canvas->compilation_visual_preview_enabled());
+            canvas_render_internal::ResolveRenderSignal(model_const, scalar_w);
         const CanvasSignalState rendered_wide =
-            canvas_render_internal::ResolveRenderSignal(
-                model_const, w_wide,
-                canvas->compilation_visual_preview_enabled());
+            canvas_render_internal::ResolveRenderSignal(model_const, w_wide);
         require(rendered_scalar.type == SignalType::kScalar &&
                     rendered_scalar.domain == PhysicalDomain::kNone &&
                     rendered_scalar.breakpoint == BreakpointState::kNone &&
                     rendered_scalar.sample_time.empty() &&
                     !canvas_render_internal::IsCompiledCustomWire(
-                        model_const, conns_const, scalar_w,
-                        canvas->compilation_visual_preview_enabled()),
-                "Review P1-10: Compilation Visual Preview render path must keep scalar wires as kScalar without cid%8 fabrication");
+                        model_const, conns_const, scalar_w),
+                "Review P1-10: Signal render path must keep scalar wires as "
+                "kScalar without cid%8 fabrication");
         require(rendered_wide.type == SignalType::kWide &&
                     canvas_render_internal::IsCompiledCustomWire(
-                        model_const, conns_const, w_wide,
-                        canvas->compilation_visual_preview_enabled()),
-                "Review P1-10: Compilation Visual Preview render path must preserve explicit kWide custom wire state");
+                        model_const, conns_const, w_wide),
+                "Review P1-10: Signal render path must preserve explicit kWide "
+                "custom wire state");
         int rendered_virtual_bus = 0;
         for (const auto& ckv : conns_const) {
           if (ckv.second.src == bc ||
@@ -1564,20 +1558,18 @@ void RunUiTestsBatches12(const UiTestContext& ctx) {
                model_const.FindBlock(ckv.second.src)->shape ==
                    BlockShape::kFrom)) {
             const CanvasSignalState rsig =
-                canvas_render_internal::ResolveRenderSignal(
-                    model_const, ckv.first,
-                    canvas->compilation_visual_preview_enabled());
+                canvas_render_internal::ResolveRenderSignal(model_const,
+                                                            ckv.first);
             if (rsig.type == SignalType::kVirtualBus &&
                 canvas_render_internal::IsCompiledCustomWire(
-                    model_const, conns_const, ckv.first,
-                    canvas->compilation_visual_preview_enabled())) {
+                    model_const, conns_const, ckv.first)) {
               ++rendered_virtual_bus;
             }
           }
         }
         require(rendered_virtual_bus == 2,
-                "Review P1-10: Compilation Visual Preview render path must reflect Goto->From kVirtualBus topology");
-        canvas->SetCompilationVisualPreviewEnabled(false);
+                "Review P1-10: Signal render path must reflect Goto->From "
+                "kVirtualBus topology");
       }
 
       // P1-3 Edge Flip: ActionBar near viewport top edge flips below target instead of clamping over it

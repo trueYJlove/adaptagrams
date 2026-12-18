@@ -505,9 +505,6 @@ QRectF CanvasWidget::MinimapInnerRect(const QRectF& map_rect,
 
 QRectF CanvasWidget::MinimapRect() const {
   int pill_h = 0;
-  if (overlays_.data_badge_pill && overlays_.data_badge_pill->isVisible()) {
-    pill_h = std::max(pill_h, overlays_.data_badge_pill->height());
-  }
   if (overlays_.minimap_toggle_pill &&
       overlays_.minimap_toggle_pill->isVisible()) {
     pill_h = std::max(pill_h, overlays_.minimap_toggle_pill->height());

@@ -128,11 +128,6 @@ EnumT EnumFromJson(const QJsonValue& val, EnumT fallback,
   return fallback;
 }
 
-constexpr std::pair<MarqueeSelectionPolicy, const char*> kMarqueePolicies[] = {
-    {MarqueeSelectionPolicy::kIntersection, "intersection"},
-    {MarqueeSelectionPolicy::kContainment, "containment"},
-};
-
 constexpr std::pair<CrossStyle, const char*> kCrossStyles[] = {
     {CrossStyle::kTunnel, "tunnel"},
     {CrossStyle::kHop, "hop"},
@@ -270,7 +265,6 @@ QJsonObject ThemeToJson(const ThemeConfig& cfg) {
 
   QJsonObject root;
   root.insert(QStringLiteral("schema_version"), 1);
-  root.insert(QStringLiteral("modern_theme_enabled"), cfg.modern_theme_enabled);
   root.insert(QStringLiteral("shadow_lod_min_zoom"), cfg.shadow_lod_min_zoom);
   root.insert(QStringLiteral("content_preview_max_depth"),
               cfg.content_preview_max_depth);
@@ -283,7 +277,6 @@ QJsonObject ThemeToJson(const ThemeConfig& cfg) {
 bool ThemeFromJson(const QJsonObject& root, ThemeConfig* out_cfg) {
   if (!out_cfg) return false;
   ThemeConfig cfg;
-  ReadBool(root, "modern_theme_enabled", &cfg.modern_theme_enabled);
   ReadDouble(root, "shadow_lod_min_zoom", &cfg.shadow_lod_min_zoom, 0.0);
   ReadInt(root, "content_preview_max_depth", &cfg.content_preview_max_depth, 0);
 
@@ -452,10 +445,6 @@ void VisitAutoLayoutFields(Self& a, const Codec& f) {
 QJsonObject InteractionToJson(const InteractionConfig& cfg) {
   QJsonObject root;
   root.insert(QStringLiteral("schema_version"), 1);
-  root.insert(QStringLiteral("block_selection"),
-              EnumToString(cfg.block_selection, kMarqueePolicies));
-  root.insert(QStringLiteral("wire_selection"),
-              EnumToString(cfg.wire_selection, kMarqueePolicies));
   root.insert(QStringLiteral("minimap_mode"),
               EnumToString(cfg.minimap_mode, kMinimapModes));
   root.insert(QStringLiteral("cross_style"),
@@ -470,12 +459,6 @@ QJsonObject InteractionToJson(const InteractionConfig& cfg) {
 bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
   if (!out_cfg) return false;
   InteractionConfig cfg;
-  cfg.block_selection =
-      EnumFromJson(root.value(QStringLiteral("block_selection")),
-                   cfg.block_selection, kMarqueePolicies);
-  cfg.wire_selection =
-      EnumFromJson(root.value(QStringLiteral("wire_selection")),
-                   cfg.wire_selection, kMarqueePolicies);
   cfg.minimap_mode = EnumFromJson(root.value(QStringLiteral("minimap_mode")),
                                   cfg.minimap_mode, kMinimapModes);
   cfg.cross_style = EnumFromJson(root.value(QStringLiteral("cross_style")),

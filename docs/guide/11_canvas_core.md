@@ -92,7 +92,7 @@ graph TD
 | 文件路径 | 核心职责与关键符号 |
 | :--- | :--- |
 | `modules/canvas_core/include/canvas/core/theme_config.h` | 定义出厂常量结构体 `ThemeTokens`（含 `kMinimumBlockSizePx = 5.0`）、采样率调色板 `SampleTimePalette`（`Classic()`、`ColorBlindAccessible()`、`ForPreset()`、`ResolveSampleTimeColor()`）、完整视觉配置 `ThemeConfig`，以及全局尺寸硬下限钳制函数 `ClampBlockDimensions()`。 |
-| `modules/canvas_core/include/canvas/core/interaction_config.h` | 定义框选策略 `MarqueeSelectionPolicy`（`kIntersection`/`kContainment`）、交叉样式 `CrossStyle`（`kTunnel`/`kHop`/`kNone`）、小地图模式 `MinimapMode`（`kAuto`/`kAlways`/`kOff`）及完整交互配置 `InteractionConfig`（含 `DefaultAutoLayoutConfig()`）。 |
+| `modules/canvas_core/include/canvas/core/interaction_config.h` | 定义交叉样式 `CrossStyle`（`kTunnel`/`kHop`/`kNone`）、小地图模式 `MinimapMode`（`kAuto`/`kAlways`/`kOff`）及完整交互配置 `InteractionConfig`（含 `DefaultAutoLayoutConfig()`）。 |
 | `modules/canvas_core/include/canvas/core/config_service.h` | 声明继承自 `QObject` 的热配置服务 `ConfigService`（`CreateSettings()` 统一返回 `QSettings("localroute", "block_canvas")`、`ResolveDefaultConfigDir()`、`FormatColorHex()`、`ParseColorHex()`、`LoadFromDirectory()`、`LoadThemeFile()`/`SaveThemeFile()`、`LoadInteractionFile()`/`SaveInteractionFile()`、`EnableHotReload()`，以及 `ThemeConfigChanged()` / `InteractionConfigChanged()` 信号）。 |
 | `modules/canvas_core/src/config_service.cc` | 实现 `CanvasThemeConfig.json` 与 `InteractionConfig.json` 的已支持字段读写，以及与控件共享的几何边界约束（`NormalizeInteractionBounds()`、`NormalizeThemeWidths()`），并用**目录级 + 文件级 `QFileSystemWatcher` 配合 100 ms 防抖定时器**（`OnWatchedDirectoryChanged()`、`OnWatchedFileChanged()`、`OnDebounceTimeout()`、`RefreshWatchedPaths()`）实现安全热重载。 |
 

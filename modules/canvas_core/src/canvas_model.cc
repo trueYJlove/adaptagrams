@@ -226,11 +226,10 @@ bool CanvasModel::BlockShouldShowName(localroute::Id id, bool hovered,
 
 bool ShouldRenderContentPreview(const CanvasBlockState& block, double block_w,
                                 double block_h, double zoom, int nesting_depth,
-                                bool modern_theme_enabled,
                                 const ThemeConfig& theme) {
   // 7 canonical suppression rules:
-  // 1) Classic theme or per-block preview opt-out
-  if (!modern_theme_enabled || !block.content_preview_enabled) {
+  // 1) Per-block preview opt-out
+  if (!block.content_preview_enabled) {
     return false;
   }
   // 2) Only hierarchy container blocks render internal preview

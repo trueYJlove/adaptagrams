@@ -23,7 +23,6 @@ enum class UiIcon {
   kAutoRoute,
   kAutoArrange,
   kRouteAll,
-  kCompile,
   kSim,
   kTiming,
   kDebug,
@@ -61,7 +60,6 @@ enum class UiIcon {
   // Corner pills & breadcrumb
   kPillExplorer,
   kPillLibrary,
-  kPillData,
   kPillPerspectives,
   kBreadcrumbModel,
 };

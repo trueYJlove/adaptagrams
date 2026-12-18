@@ -99,10 +99,6 @@ class CanvasWidget : public QWidget {
   void SetRouteMode(RouteMode mode);
   void SetEnableChannelNudging(bool enabled);
   void SetHighlightFallback(bool enabled);
-  void SetCompilationVisualPreviewEnabled(bool enabled);
-  bool compilation_visual_preview_enabled() const {
-    return scene_.visual.compilation_preview_enabled;
-  }
   void SetSimulationVisualPreviewEnabled(bool enabled);
   bool simulation_visual_preview_enabled() const {
     return scene_.visual.simulation_preview_enabled;
@@ -114,14 +110,6 @@ class CanvasWidget : public QWidget {
   void SetSampleTimeTextPreviewEnabled(bool enabled);
   bool sample_time_text_preview_enabled() const {
     return scene_.visual.sample_time_text_preview_enabled;
-  }
-  void SetLogAndTestpointOverlayEnabled(bool enabled);
-  bool log_testpoint_overlay_enabled() const {
-    return scene_.visual.log_testpoint_overlay_enabled;
-  }
-  void SetEditTimeDiagnosticsEnabled(bool enabled);
-  bool edit_time_diagnostics_enabled() const {
-    return scene_.visual.edit_time_diagnostics_enabled;
   }
   void SetPhysicalDomainsColorEnabled(bool enabled);
   bool physical_domains_color_enabled() const {
@@ -153,10 +141,6 @@ class CanvasWidget : public QWidget {
   bool scroll_wheel_controls_zoom() const {
     return interaction_config_.scroll_wheel_controls_zoom;
   }
-  void SetMarqueeSelectionPolicy(canvas::core::MarqueeSelectionPolicy policy);
-  canvas::core::MarqueeSelectionPolicy marquee_selection_policy() const {
-    return interaction_config_.block_selection;
-  }
   void SetCrossStyle(canvas::core::CrossStyle style);
   canvas::core::CrossStyle cross_style() const {
     return interaction_config_.cross_style;
@@ -169,10 +153,6 @@ class CanvasWidget : public QWidget {
   }
   const canvas::core::InteractionConfig& interaction_config() const {
     return interaction_config_;
-  }
-  void SetModernThemeEnabled(bool enabled);
-  bool modern_theme_enabled() const {
-    return scene_.visual.modern_theme_enabled;
   }
   void InvalidateOffscreenCaches();
   std::uint64_t content_preview_version() const {

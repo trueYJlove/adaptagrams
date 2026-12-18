@@ -248,10 +248,6 @@ MainWindow::MainWindow(int initial_scale,
   toolbar->addSeparator();
 
   // Group 3: 模型调试与视觉覆盖
-  auto* compile_btn = make_text_btn(
-      canvas::ui::UiIcon::kCompile, QStringLiteral("编译态"),
-      QStringLiteral("切换编译视觉态预览（线型/域/采样/徽章）"));
-  compile_btn->setCheckable(true);
   auto* sim_btn = make_text_btn(
       canvas::ui::UiIcon::kSim, QStringLiteral("端口值"),
       QStringLiteral("切换仿真端口值气泡预览"));
@@ -265,11 +261,8 @@ MainWindow::MainWindow(int initial_scale,
   debug_btn->setPopupMode(QToolButton::InstantPopup);
   auto* debug_menu = new QMenu(debug_btn);
 
-  act_compile_ = debug_menu->addAction("编译视觉态 (信号线型/域/采样/徽章)");
-  act_compile_->setCheckable(true);
-  act_sim_ = debug_menu->addAction("仿真叠加态 (Port Value Labels)");
+  act_sim_ = new QAction("仿真叠加态 (Port Value Labels)", this);
   act_sim_->setCheckable(true);
-  debug_menu->addSeparator();
   act_wide_ = debug_menu->addAction("Wide Nonscalar Lines");
   act_wide_->setCheckable(true);
   act_wide_->setChecked(true);
@@ -278,39 +271,22 @@ MainWindow::MainWindow(int initial_scale,
   act_domains_->setChecked(false);
   act_sample_txt_ = debug_menu->addAction("Sample Time 文本角标");
   act_sample_txt_->setCheckable(true);
-  act_sample_txt_->setChecked(true);
-  act_log_tp_ = debug_menu->addAction("Log & Testpoint 徽章");
-  act_log_tp_->setCheckable(true);
-  act_log_tp_->setChecked(true);
-  act_edit_diag_ = debug_menu->addAction("Edit-Time 错误/警告角标");
-  act_edit_diag_->setCheckable(true);
-  act_edit_diag_->setChecked(true);
+  act_sample_txt_->setChecked(root_canvas_->sample_time_text_preview_enabled());
   debug_menu->addSeparator();
-  act_marquee_ = debug_menu->addAction("框选采用完全包围 (Containment)");
-  act_marquee_->setCheckable(true);
-  act_nudging_ = debug_menu->addAction("启用通道防重叠分轨");
-  act_nudging_->setCheckable(true);
-  act_nudging_->setChecked(true);
   act_fallback_ = debug_menu->addAction("兜底回绕路径高亮");
   act_fallback_->setCheckable(true);
   act_wheel_zoom_ = debug_menu->addAction("滚轮直接缩放 (否则滚轮平移)");
   act_wheel_zoom_->setCheckable(true);
   act_wheel_zoom_->setChecked(root_canvas_->scroll_wheel_controls_zoom());
-  act_modern_theme_ = debug_menu->addAction("现代浅色主题 (Modern Theme)");
-  act_modern_theme_->setCheckable(true);
-  act_modern_theme_->setChecked(root_canvas_->modern_theme_enabled());
   act_hud_ = debug_menu->addAction("显示性能诊断 HUD");
   act_hud_->setCheckable(true);
   act_hud_->setChecked(root_canvas_->hud_visible());
-  act_sig_dims_ = debug_menu->addAction("Signal Dimensions (信号维度叠层)");
+  act_sig_dims_ = new QAction("Signal Dimensions (信号维度叠层)", this);
   act_sig_dims_->setCheckable(true);
   act_sig_dims_->setChecked(root_canvas_->show_signal_dimensions());
-  act_hide_auto_names_ = debug_menu->addAction("Hide Automatic Block Names");
+  act_hide_auto_names_ = new QAction("Hide Automatic Block Names", this);
   act_hide_auto_names_->setCheckable(true);
   act_hide_auto_names_->setChecked(root_canvas_->hide_automatic_block_names());
-  debug_menu->addSeparator();
-  QAction* act_timing_legend =
-      debug_menu->addAction("Timing Legend (Ctrl+J)...");
   debug_btn->setMenu(debug_menu);
 
   act_canvas_lock_ = new QAction(
@@ -320,7 +296,6 @@ MainWindow::MainWindow(int initial_scale,
   act_canvas_lock_->setToolTip(
       QStringLiteral("锁定画布（只读浏览，禁止修改）"));
 
-  toolbar->addWidget(compile_btn);
   toolbar->addWidget(sim_btn);
   toolbar->addWidget(timing_btn);
   toolbar->addWidget(debug_btn);
@@ -390,15 +365,7 @@ MainWindow::MainWindow(int initial_scale,
   connect(timing_btn, &QToolButton::clicked, this, [this]() {
     if (auto* c = active_canvas()) c->OpenTimingLegendDialog();
   });
-  connect(act_timing_legend, &QAction::triggered, this, [this]() {
-    if (auto* c = active_canvas()) c->OpenTimingLegendDialog();
-  });
 
-  connect(compile_btn, &QToolButton::toggled, act_compile_, &QAction::setChecked);
-  connect(act_compile_, &QAction::toggled, compile_btn, &QToolButton::setChecked);
-  connect(act_compile_, &QAction::toggled, this, [this](bool on) {
-    if (auto* c = active_canvas()) c->SetCompilationVisualPreviewEnabled(on);
-  });
   connect(sim_btn, &QToolButton::toggled, act_sim_, &QAction::setChecked);
   connect(act_sim_, &QAction::toggled, sim_btn, &QToolButton::setChecked);
   connect(act_sim_, &QAction::toggled, this, [this](bool on) {
@@ -414,12 +381,6 @@ MainWindow::MainWindow(int initial_scale,
   connect(act_sample_txt_, &QAction::toggled, this, [this](bool on) {
     if (auto* c = active_canvas()) c->SetSampleTimeTextPreviewEnabled(on);
   });
-  connect(act_log_tp_, &QAction::toggled, this, [this](bool on) {
-    if (auto* c = active_canvas()) c->SetLogAndTestpointOverlayEnabled(on);
-  });
-  connect(act_edit_diag_, &QAction::toggled, this, [this](bool on) {
-    if (auto* c = active_canvas()) c->SetEditTimeDiagnosticsEnabled(on);
-  });
   connect(act_sig_dims_, &QAction::toggled, this, [this](bool on) {
     if (auto* c = active_canvas()) c->SetShowSignalDimensions(on);
     SyncInspectorFromSelection();
@@ -433,25 +394,11 @@ MainWindow::MainWindow(int initial_scale,
     SyncCanvasLockAction(locked, true);
     SyncInspectorFromSelection();
   });
-  connect(act_marquee_, &QAction::toggled, this, [this](bool on) {
-    if (auto* c = active_canvas()) {
-      c->SetMarqueeSelectionPolicy(on ? MarqueeSelectionPolicy::kContainment
-                                      : MarqueeSelectionPolicy::kIntersection);
-    }
-  });
-  connect(act_nudging_, &QAction::toggled, this, [this](bool on) {
-    if (auto* c = active_canvas()) c->SetEnableChannelNudging(on);
-    SyncInspectorFromSelection();
-  });
   connect(act_fallback_, &QAction::toggled, this, [this](bool on) {
     if (auto* c = active_canvas()) c->SetHighlightFallback(on);
   });
   connect(act_wheel_zoom_, &QAction::toggled, this, [this](bool on) {
     if (auto* c = active_canvas()) c->SetScrollWheelControlsZoom(on);
-  });
-  connect(act_modern_theme_, &QAction::toggled, this, [this](bool on) {
-    if (auto* c = active_canvas()) c->SetModernThemeEnabled(on);
-    SyncInspectorFromSelection();
   });
   connect(act_hud_, &QAction::toggled, this, [this](bool on) {
     if (auto* c = active_canvas()) c->SetHudVisible(on);
@@ -485,20 +432,12 @@ void MainWindow::SyncToolbarFromActiveCanvas() {
     const QSignalBlocker blocker(act);
     act->setChecked(val);
   };
-  sync_action(act_nudging_, c->enable_channel_nudging());
   sync_action(act_fallback_, c->highlight_fallback());
   sync_action(act_wheel_zoom_, c->scroll_wheel_controls_zoom());
-  sync_action(act_compile_, c->compilation_visual_preview_enabled());
   sync_action(act_sim_, c->simulation_visual_preview_enabled());
   sync_action(act_wide_, c->wide_lines_preview_enabled());
   sync_action(act_domains_, c->physical_domains_color_enabled());
   sync_action(act_sample_txt_, c->sample_time_text_preview_enabled());
-  sync_action(act_log_tp_, c->log_testpoint_overlay_enabled());
-  sync_action(act_edit_diag_, c->edit_time_diagnostics_enabled());
-  sync_action(act_marquee_,
-              c->marquee_selection_policy() ==
-                  MarqueeSelectionPolicy::kContainment);
-  sync_action(act_modern_theme_, c->modern_theme_enabled());
   sync_action(act_hud_, c->hud_visible());
   sync_action(act_minimap_auto_,
               c->minimap_mode() == canvas::core::MinimapMode::kAuto);
@@ -912,7 +851,6 @@ void MainWindow::UpdateStatusSummary() {
                 c->minimap_mode() == canvas::core::MinimapMode::kAlways);
   sync_mode_act(act_minimap_off_,
                 c->minimap_mode() == canvas::core::MinimapMode::kOff);
-  sync_mode_act(act_nudging_, c->enable_channel_nudging());
   sync_mode_act(act_hud_, c->hud_visible());
   sync_mode_act(act_sig_dims_, c->show_signal_dimensions());
   sync_mode_act(act_hide_auto_names_, c->hide_automatic_block_names());

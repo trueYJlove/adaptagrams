@@ -223,7 +223,6 @@ inline std::uint32_t ResolveSampleTimeColor(const std::string& sample_time,
 }
 
 struct ThemeConfig {
-  bool modern_theme_enabled = true;
   double shadow_lod_min_zoom = 0.35;
   int content_preview_max_depth = 2;
 

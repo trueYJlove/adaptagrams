@@ -790,8 +790,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
           bp_highlight_conn_id_ == cid
               ? TokenColor(theme_config_.associated_element)
               : default_col;
-      const CanvasSignalState state = ResolveRenderSignal(
-          canvas_model_, cid, scene_.visual.compilation_preview_enabled);
+      const CanvasSignalState state = ResolveRenderSignal(canvas_model_, cid);
       deferred_selected_custom.push_back({trunk_pts, trunk_entry.is_ref_trunk,
                                           /*has_arrow=*/false, state,
                                           orig_col});
@@ -805,19 +804,16 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       const CanvasSignalState* raw_state = canvas_model_.FindSignal(cid);
       const QColor src_fg =
           SourceBlockFgColor(canvas_model_, all_conns, cid);
-      if (!raw_state && !scene_.visual.compilation_preview_enabled &&
-          !src_fg.isValid()) {
+      if (!raw_state && !src_fg.isValid()) {
         continue;
       }
-      const CanvasSignalState state = ResolveRenderSignal(
-          canvas_model_, cid, scene_.visual.compilation_preview_enabled);
+      const CanvasSignalState state = ResolveRenderSignal(canvas_model_, cid);
 
       const bool selected =
           !IsMarqueeBackdropPass() &&
           interaction_.selection.highlighted_conns.count(cid) != 0;
       const bool custom_style =
-          IsCompiledCustomWire(canvas_model_, all_conns, cid,
-                               scene_.visual.compilation_preview_enabled);
+          IsCompiledCustomWire(canvas_model_, all_conns, cid);
       const QColor default_col =
           src_fg.isValid() ? src_fg : TokenColor(theme_config_.block_border);
       const QColor orig_col =
@@ -861,8 +857,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
       const localroute::Point mid = RoutePointAtFraction(points, state.label_t);
       painter->setRenderHint(QPainter::Antialiasing, true);
 
-      if (scene_.visual.log_testpoint_overlay_enabled &&
-          (state.logged || state.test_point)) {
+      if (state.logged || state.test_point) {
         const QPointF sp_mid = WorldToScreen(QPointF(mid.x, mid.y));
         const double sz = 10.0;
         const QRectF badge_s(sp_mid.x() - sz * 0.5, sp_mid.y() - sz - 3.0, sz,
@@ -932,8 +927,7 @@ void CanvasWidget::DrawLayer2Signals(QPainter* painter,
                  .normalized()});
       }
 
-      if (scene_.visual.compilation_preview_enabled &&
-          scene_.visual.sample_time_text_preview_enabled &&
+      if (scene_.visual.sample_time_text_preview_enabled &&
           !state.sample_time.empty()) {
         const localroute::Point st_pt = RoutePointAtFraction(points, 0.72);
         const QPointF sp_st = WorldToScreen(QPointF(st_pt.x, st_pt.y));

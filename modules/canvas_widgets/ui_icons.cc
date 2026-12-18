@@ -49,8 +49,6 @@ IconSpec ResolveSpec(UiIcon icon) {
       return {":/icons/layout-grid.svg", QColor(0, 114, 189)};
     case UiIcon::kRouteAll:
       return {":/icons/network.svg", QColor(51, 65, 85)};
-    case UiIcon::kCompile:
-      return {":/icons/layers.svg", QColor(51, 65, 85)};
     case UiIcon::kSim:
       return {":/icons/play.svg", QColor(22, 163, 74)};
     case UiIcon::kTiming:
@@ -116,8 +114,6 @@ IconSpec ResolveSpec(UiIcon icon) {
       return {":/icons/folder-tree.svg", QColor(71, 85, 105)};
     case UiIcon::kPillLibrary:
       return {":/icons/layout-grid.svg", QColor(71, 85, 105)};
-    case UiIcon::kPillData:
-      return {":/icons/database.svg", QColor(71, 85, 105)};
     case UiIcon::kPillPerspectives:
       return {":/icons/panels-top-left.svg", QColor(71, 85, 105)};
     case UiIcon::kBreadcrumbModel:

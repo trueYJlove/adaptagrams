@@ -390,7 +390,6 @@ void CanvasWidget::StepDebugSimulation(bool /*step_in*/) {
   const int next_idx = (cur_idx + 1) % static_cast<int>(bp_conns.size());
   const localroute::Id hit_cid = bp_conns[static_cast<std::size_t>(next_idx)];
   canvas_model_.EnsureSignal(hit_cid).breakpoint_hit = true;
-  scene_.visual.compilation_preview_enabled = true;
   update();
 }
 

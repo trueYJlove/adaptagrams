@@ -1,6 +1,5 @@
 {
   "schema_version": 1,
-  "modern_theme_enabled": true,
   "shadow_lod_min_zoom": 0.35,
   "content_preview_max_depth": 2,
   "colors": {

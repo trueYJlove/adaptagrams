@@ -63,7 +63,6 @@ struct CanvasOverlayHost {
   BusElementPickerPopup* bus_element_picker = nullptr;
   QPushButton* explorer_toggle_pill = nullptr;
   QPushButton* browser_toggle_pill = nullptr;
-  QPushButton* data_badge_pill = nullptr;
   QPushButton* minimap_toggle_pill = nullptr;
   QPushButton* perspectives_pill = nullptr;
   PaletteTool palette_tool = PaletteTool::kPointer;

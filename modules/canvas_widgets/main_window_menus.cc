@@ -140,17 +140,12 @@ void MainWindow::BuildMenuBar() {
       },
       QKeySequence(QStringLiteral("Ctrl+D")));
   dbg_menu->addSeparator();
-  dbg_menu->addAction(act_compile_);
   dbg_menu->addAction(act_sim_);
   dbg_menu->addAction(act_domains_);
   dbg_menu->addAction(act_sample_txt_);
   dbg_menu->addAction(act_sig_dims_);
   dbg_menu->addAction(act_hide_auto_names_);
   dbg_menu->addAction(act_hud_);
-  dbg_menu->addSeparator();
-  dbg_menu->addAction(QStringLiteral("Timing Legend (Ctrl+J)..."), [this]() {
-    if (auto* c = active_canvas()) c->OpenTimingLegendDialog();
-  });
 
   QMenu* help_menu = menuBar()->addMenu(QStringLiteral("帮助(&H)"));
   help_menu->addAction(QStringLiteral("快捷键指南 (F1)"), [this]() {
@@ -234,19 +229,10 @@ void MainWindow::BuildDocks() {
               c->SetCrossStyle(static_cast<CrossStyle>(st));
             }
           });
-  connect(inspector_, &PropertyInspectorWidget::ModernThemeToggled, this,
-          [this](bool on) {
-            if (auto* c = active_canvas()) c->SetModernThemeEnabled(on);
-            SyncToolbarFromActiveCanvas();
-          });
   connect(inspector_, &PropertyInspectorWidget::SignalDimensionsToggled, this,
           [this](bool) { SyncToolbarFromActiveCanvas(); });
   connect(inspector_, &PropertyInspectorWidget::HideAutomaticBlockNamesToggled,
           this, [this](bool) { SyncToolbarFromActiveCanvas(); });
-  connect(inspector_, &PropertyInspectorWidget::OpenTimingLegendRequested, this,
-          [this]() {
-            if (auto* c = active_canvas()) c->OpenTimingLegendDialog();
-          });
   connect(inspector_, &PropertyInspectorWidget::OpenViewmarksGalleryRequested,
           this, [this]() {
             if (auto* c = active_canvas()) c->OpenViewmarksGallery();

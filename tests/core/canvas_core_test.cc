@@ -155,7 +155,6 @@ void CheckShippedTheme(const QString& scratch_path) {
     dims.insert(key, dims.value(key).toDouble() + 0.125);
   }
   varied.insert(dims_key, dims);
-  varied.insert(QStringLiteral("modern_theme_enabled"), false);
   varied.insert(QStringLiteral("shadow_lod_min_zoom"), 0.625);
   varied.insert(QStringLiteral("content_preview_max_depth"), 3);
   const auto input = scratch_path + QStringLiteral(".custom");
@@ -383,7 +382,6 @@ int main(int argc, char* argv[]) {
     {
       canvas::core::ConfigService writer;
       canvas::core::ThemeConfig theme;
-      theme.modern_theme_enabled = false;
       theme.shadow_lod_min_zoom = 0.42;
       theme.canvas_background = 0xFFE8EEF5;
       theme.selection = 0xFF1155CC;
@@ -406,8 +404,7 @@ int main(int argc, char* argv[]) {
       canvas::core::ConfigService reader;
       Require(reader.LoadFromDirectory(tmp_dir.path()),
               "LoadFromDirectory must succeed");
-      Require(!reader.theme().modern_theme_enabled &&
-                  std::abs(reader.theme().shadow_lod_min_zoom - 0.42) < 1e-9 &&
+      Require(std::abs(reader.theme().shadow_lod_min_zoom - 0.42) < 1e-9 &&
                   reader.theme().canvas_background == 0xFFE8EEF5 &&
                   reader.theme().selection == 0xFF1155CC &&
                   reader.theme().sample_time_preset == "color_blind_accessible",
@@ -506,8 +503,7 @@ int main(int argc, char* argv[]) {
           sf.write(
               "{\n"
               "  \"colors\": { \"canvas_background\": \"#FFF4F6FA\", "
-              "\"selection\": \"#FF224488\" },\n"
-              "  \"modern_theme_enabled\": true\n"
+              "\"selection\": \"#FF224488\" }\n"
               "}\n");
           committed = sf.commit();
         }
@@ -517,8 +513,7 @@ int main(int argc, char* argv[]) {
       timeout.stop();
       Require(theme_signals >= 1 &&
                   svc.theme().canvas_background == 0xFFF4F6FA &&
-                  svc.theme().selection == 0xFF224488 &&
-                  svc.theme().modern_theme_enabled,
+                  svc.theme().selection == 0xFF224488,
               "Hot-reload did not detect atomic ThemeConfig update");
 
       // Second atomic save must STILL trigger (proves directory watcher didn't
@@ -810,39 +805,36 @@ int main(int argc, char* argv[]) {
       sub.content_preview_enabled = true;
 
       Require(canvas::core::ShouldRenderContentPreview(sub, 120.0, 80.0, 1.0, 0,
-                                                       true, theme),
+                                                       theme),
               "Baseline unmasked subsystem preview must be allowed");
-      Require(!canvas::core::ShouldRenderContentPreview(sub, 120.0, 80.0, 1.0,
-                                                        0, false, theme),
-              "Rule 1a: Classic theme suppresses content preview");
       sub.content_preview_enabled = false;
       Require(!canvas::core::ShouldRenderContentPreview(sub, 120.0, 80.0, 1.0,
-                                                        0, true, theme),
-              "Rule 1b: Opt-out suppresses content preview");
+                                                        0, theme),
+              "Rule 1: Opt-out suppresses content preview");
       sub.content_preview_enabled = true;
       sub.shape = canvas::core::BlockShape::kStandardRect;
       Require(!canvas::core::ShouldRenderContentPreview(sub, 120.0, 80.0, 1.0,
-                                                        0, true, theme),
+                                                        0, theme),
               "Rule 2: Non-subsystem shape suppresses content preview");
       sub.shape = canvas::core::BlockShape::kSubsystem;
       sub.has_custom_mask_image = true;
       Require(!canvas::core::ShouldRenderContentPreview(sub, 120.0, 80.0, 1.0,
-                                                        0, true, theme),
+                                                        0, theme),
               "Rule 3: Custom mask image suppresses content preview");
       sub.has_custom_mask_image = false;
       sub.protected_or_unloaded_model = true;
       Require(!canvas::core::ShouldRenderContentPreview(sub, 120.0, 80.0, 1.0,
-                                                        0, true, theme),
+                                                        0, theme),
               "Rule 4: Protected/unloaded model suppresses content preview");
       sub.protected_or_unloaded_model = false;
       Require(!canvas::core::ShouldRenderContentPreview(sub, 120.0, 80.0, 1.0,
-                                                        3, true, theme),
+                                                        3, theme),
               "Rule 5: Exceeding max nesting depth suppresses content preview");
       Require(!canvas::core::ShouldRenderContentPreview(sub, 40.0, 80.0, 1.0, 0,
-                                                        true, theme),
+                                                        theme),
               "Rule 6: Small world size suppresses content preview");
       Require(!canvas::core::ShouldRenderContentPreview(sub, 120.0, 80.0, 0.25,
-                                                        0, true, theme),
+                                                        0, theme),
               "Rule 7: Small screen size suppresses content preview");
 
       const std::string tex = canvas::core::ExpandTeXSymbols(

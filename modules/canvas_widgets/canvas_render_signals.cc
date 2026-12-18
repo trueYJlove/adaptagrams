@@ -257,8 +257,8 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
   auto record_arrow = [&](int bucket, localroute::Id conn_id,
                           const std::vector<localroute::Point>& pts) {
     if (!st->draw_arrows || pts.size() < 2) return;
-    const CanvasSignalState signal = ResolveRenderSignal(
-        canvas_model_, conn_id, scene_.visual.compilation_preview_enabled);
+    const CanvasSignalState signal =
+        ResolveRenderSignal(canvas_model_, conn_id);
     if (signal.type == SignalType::kPhysical) {
       return;
     }
@@ -352,8 +352,8 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     if (bit_src == all_blocks.end() || bit_dst == all_blocks.end()) return;
     const localroute::Point a = PinPos(bit_src->second, c.sp);
     const localroute::Point b = PinPos(bit_dst->second, c.dp);
-    const CanvasSignalState pending_sig = ResolveRenderSignal(
-        canvas_model_, cid, scene_.visual.compilation_preview_enabled);
+    const CanvasSignalState pending_sig =
+        ResolveRenderSignal(canvas_model_, cid);
     const bool has_pending_arrow =
         st->draw_arrows && pending_sig.type != SignalType::kPhysical;
     const localroute::Point last_start =
@@ -437,8 +437,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
     const auto cit = all_conns.find(cid);
     if (cit == all_conns.end()) return;
     const bool drawn_custom_later =
-        IsCompiledCustomWire(canvas_model_, all_conns, cid,
-                             scene_.visual.compilation_preview_enabled) &&
+        IsCompiledCustomWire(canvas_model_, all_conns, cid) &&
         rit->second.status == localroute::Status::kValid;
     if (drawn_custom_later) {
       collect_custom_crossing(bucket, cit->second, pts);
@@ -448,9 +447,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
         bucket == 2 || bucket == 3 || bucket == 5 || bucket == 6 ||
         bucket == 7 || bucket == 8;
     const bool is_phys =
-        ResolveRenderSignal(canvas_model_, cid,
-                            scene_.visual.compilation_preview_enabled)
-            .type == SignalType::kPhysical;
+        ResolveRenderSignal(canvas_model_, cid).type == SignalType::kPhysical;
     const bool trim_arrow_end =
         emit_arrow && st->draw_arrows && !st->low_detail && !is_phys;
     std::size_t last_j = pts.size();
@@ -497,10 +494,6 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
 
   auto maybe_record_overlay = [&](localroute::Id cid) {
     if (st->low_detail) return;
-    if (scene_.visual.compilation_preview_enabled) {
-      st->visible_overlay_conns.push_back(cid);
-      return;
-    }
     if (SourceBlockFgColor(canvas_model_, all_conns, cid).isValid()) {
       st->visible_overlay_conns.push_back(cid);
       return;
@@ -617,8 +610,7 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
       } else {
         process_routed_conn(entry.conn_id, 2, 5, 3, &entry.points, false);
       }
-      if (IsCompiledCustomWire(canvas_model_, all_conns, entry.conn_id,
-                               scene_.visual.compilation_preview_enabled)) {
+      if (IsCompiledCustomWire(canvas_model_, all_conns, entry.conn_id)) {
         st->branch_parent_overlay_trunks.push_back(
             {entry.conn_id, std::move(entry.points), entry.is_ref_emphasized});
       }

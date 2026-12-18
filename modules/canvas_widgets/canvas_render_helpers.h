@@ -94,8 +94,7 @@ localroute::Point RoutePointAtFraction(
     const std::vector<localroute::Point>& points, double frac);
 
 canvas::core::CanvasSignalState ResolveRenderSignal(
-    const canvas::core::CanvasModel& model, localroute::Id cid,
-    bool compilation_preview);
+    const canvas::core::CanvasModel& model, localroute::Id cid);
 
 QColor SourceBlockFgColor(
     const canvas::core::CanvasModel& model,
@@ -105,7 +104,7 @@ QColor SourceBlockFgColor(
 bool IsCompiledCustomWire(
     const canvas::core::CanvasModel& model,
     const std::unordered_map<localroute::Id, localroute::Conn>& all_conns,
-    localroute::Id cid, bool compilation_preview);
+    localroute::Id cid);
 
 // One flag per joint, in input order. Only highlighted geometry downstream
 // of its (possibly trimmed) start owns the blue halo.

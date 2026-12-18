@@ -57,19 +57,10 @@ void CanvasWidget::LayoutOverlayWidgets() {
         10);
     overlays_.browser_toggle_pill->raise();
   }
-  if (overlays_.data_badge_pill) {
-    overlays_.data_badge_pill->move(
-        10, std::max(10, height() - overlays_.data_badge_pill->height() - 10));
-    overlays_.data_badge_pill->raise();
-  }
   if (overlays_.minimap_toggle_pill) {
-    const int mx = overlays_.data_badge_pill
-                       ? overlays_.data_badge_pill->x() +
-                             overlays_.data_badge_pill->width() + 6
-                       : 10;
     const int my =
         std::max(10, height() - overlays_.minimap_toggle_pill->height() - 10);
-    overlays_.minimap_toggle_pill->move(mx, my);
+    overlays_.minimap_toggle_pill->move(10, my);
     overlays_.minimap_toggle_pill->raise();
   }
   if (overlays_.perspectives_pill) {
@@ -98,10 +89,10 @@ void CanvasWidget::LayoutOverlayWidgets() {
   }
   if (overlays_.trace_nav_bar && overlays_.trace_nav_bar->isVisible()) {
     overlays_.trace_nav_bar->adjustSize();
-    const int bottom_clear =
-        (overlays_.data_badge_pill && overlays_.data_badge_pill->isVisible())
-            ? overlays_.data_badge_pill->height() + 20
-            : 16;
+    const int bottom_clear = (overlays_.minimap_toggle_pill &&
+                              overlays_.minimap_toggle_pill->isVisible())
+                                 ? overlays_.minimap_toggle_pill->height() + 20
+                                 : 16;
     const int x = std::max(8, (width() - overlays_.trace_nav_bar->width()) / 2);
     const int y = std::max(
         8, height() - overlays_.trace_nav_bar->height() - bottom_clear);

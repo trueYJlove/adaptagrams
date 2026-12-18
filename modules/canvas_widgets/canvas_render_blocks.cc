@@ -310,10 +310,9 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
       painter->drawPolyline(chevron, 3);
     }
 
-    // 2) Screen-constant/zoom-scaled soft drop shadow (7-layer spread, LOD &
-    // theme gated).
-    if (scene_.visual.modern_theme_enabled &&
-        zoom_ >= theme_config_.shadow_lod_min_zoom &&
+    // 2) Screen-constant/zoom-scaled soft drop shadow (7-layer spread, LOD
+    // gated).
+    if (zoom_ >= theme_config_.shadow_lod_min_zoom &&
         (!visual || visual->shadow_enabled) &&
         shape != BlockShape::kNarrowBar && !is_busbar && !borderless_power) {
       const double sh_scale = canvas::render::ComputeSoftShadowScale(zoom_);
@@ -673,7 +672,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
         canvas::core::ShouldRenderContentPreview(
             *visual, rect.width(), rect.height(), zoom_,
             static_cast<int>(scene_.pages.navigation_stack.size()),
-            scene_.visual.modern_theme_enabled, theme_config_)) {
+            theme_config_)) {
       const double dpr = std::max(1.0, devicePixelRatioF());
       auto preview_it = scene_.pages.content_preview_cache.find(id);
       if (preview_it == scene_.pages.content_preview_cache.end() ||
@@ -859,8 +858,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     }
 
     // 8) Block Sample Time / Edit-Time Diagnostics badges.
-    if (visual && scene_.visual.compilation_preview_enabled &&
-        scene_.visual.sample_time_text_preview_enabled &&
+    if (visual && scene_.visual.sample_time_text_preview_enabled &&
         !visual->sample_time.empty()) {
       const QRectF badge(rect.right() - 26.0, rect.top() - 12.0, 26.0, 11.0);
       painter->setPen(Qt::NoPen);
@@ -874,8 +872,7 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     }
     const bool has_diag_err = visual && visual->edit_time_error;
     const bool has_diag_warn = visual && visual->edit_time_warning;
-    if (scene_.visual.edit_time_diagnostics_enabled &&
-        !(visual && visual->edit_time_suppressed) &&
+    if (!(visual && visual->edit_time_suppressed) &&
         (has_diag_err || has_diag_warn)) {
       const QColor badge_color =
           has_diag_err ? TokenColor(theme_config_.edit_time_error)

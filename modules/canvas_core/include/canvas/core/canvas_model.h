@@ -328,7 +328,6 @@ struct CanvasSignalState {
   bool simulation_value_visible = false;
   bool compatible = true;
   bool visible_name = false;
-  bool compiler_preview_state = false;
   bool simulation_preview_state = false;
   bool is_diagonal_manual = false;
   int signal_dimension = 1;
@@ -436,7 +435,6 @@ struct ThemeConfig;
 
 bool ShouldRenderContentPreview(const CanvasBlockState& block, double block_w,
                                 double block_h, double zoom, int nesting_depth,
-                                bool modern_theme_enabled,
                                 const ThemeConfig& theme);
 
 std::string ExpandTeXSymbols(const std::string& input);

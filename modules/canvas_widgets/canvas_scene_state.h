@@ -68,14 +68,10 @@ struct RouteCacheState {
 };
 
 struct VisualOptionsState {
-  bool compilation_preview_enabled = false;
   bool simulation_preview_enabled = false;
   bool wide_lines_preview_enabled = true;
-  bool sample_time_text_preview_enabled = true;
-  bool log_testpoint_overlay_enabled = true;
-  bool edit_time_diagnostics_enabled = true;
+  bool sample_time_text_preview_enabled = false;
   bool physical_domains_color_enabled = false;
-  bool modern_theme_enabled = true;
   bool hud_visible = true;
   bool hud_close_hovered = false;
   bool hud_has_custom_pos = false;
