@@ -106,6 +106,39 @@ def project_layer(path):
 
 QT_LAYERS = {"QtCore": 1, "QtGui": 2, "QtWidgets": 3, "QtSvg": 3}
 
+MD_FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
+MD_INLINE_CODE_RE = re.compile(r"`[^`]*`")
+MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)\s]+)\)")
+
+
+def check_markdown_links(path: Path, rel_posix: str, text: str):
+  in_fence = False
+  for lineno, line in enumerate(text.splitlines(), 1):
+    if MD_FENCE_RE.match(line):
+      in_fence = not in_fence
+      continue
+    if in_fence:
+      continue
+    cleaned = MD_INLINE_CODE_RE.sub("", line)
+    for m in MD_LINK_RE.finditer(cleaned):
+      target = m.group(1).strip()
+      if not target or target.startswith(("#", "http://", "https://", "mailto:")):
+        continue
+      if target.lower().startswith("file:"):
+        yield f"{rel_posix}:{lineno}: forbidden local file URI in markdown link ({target})"
+        continue
+      path_part = target.split("#", 1)[0]
+      if not path_part:
+        continue
+      resolved = (path.parent / path_part).resolve()
+      try:
+        resolved.relative_to(ROOT.resolve())
+      except ValueError:
+        yield f"{rel_posix}:{lineno}: markdown link escapes repository root ({target})"
+        continue
+      if not resolved.exists():
+        yield f"{rel_posix}:{lineno}: broken markdown link ({target})"
+
 
 def check_target_graph(lines):
   seen = set()
@@ -247,6 +280,8 @@ def main() -> int:
 
       if rel_posix == "CMakeLists.txt":
         violations.extend(check_root_cmake(text))
+      if path.suffix.lower() == ".md":
+        violations.extend(check_markdown_links(path, rel_posix, text))
       for lineno, line in enumerate(text.splitlines(), 1):
         # Brand-neutrality check on all text files.
         if BANNED_BRAND_RE.search(line):

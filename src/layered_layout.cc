@@ -1332,7 +1332,6 @@ LayoutResult ComputeLayeredLayout(
   placed_blocks.reserve(movable_ids.size());
   placed_areas.reserve(area_ids.size());
 
-  constexpr double kAreaTitleHeight = 24.0;
   const double area_pad = std::max(4.0, cfg.area_padding);
   // Refine only unconstrained control diagrams. Do not perturb Area packing,
   // fixed-obstacle handling or physical layouts that reuse this solver.

@@ -414,7 +414,10 @@ void CanvasWidget::ScrollBy(const QPointF& screen_delta) {
 }
 
 bool CanvasWidget::ContentsExceedViewport() const {
-  if (ActiveView().all_blocks().empty()) return false;
+  if (ActiveView().all_blocks().empty() &&
+      canvas_model_.annotations().empty()) {
+    return false;
+  }
   const localroute::Rect viewport = WorldViewportRect();
   return scene_.routing.world_bounds.l < viewport.l ||
          scene_.routing.world_bounds.t < viewport.t ||
@@ -423,7 +426,10 @@ bool CanvasWidget::ContentsExceedViewport() const {
 }
 
 bool CanvasWidget::ShouldShowMinimap() const {
-  if (ActiveView().all_blocks().empty()) return false;
+  if (ActiveView().all_blocks().empty() &&
+      canvas_model_.annotations().empty()) {
+    return false;
+  }
   using canvas::core::MinimapMode;
   const MinimapMode mode = interaction_config_.minimap_mode;
   if (mode == MinimapMode::kAlways) return true;
@@ -477,16 +483,7 @@ QRectF CanvasWidget::MinimapCloseRect(const QRectF& map_rect) const {
 }
 
 localroute::Rect CanvasWidget::MinimapWorldBounds() const {
-  localroute::Rect b = scene_.routing.world_bounds;
-  for (const CanvasAnnotation& ann : canvas_model_.annotations()) {
-    if (ann.kind == CanvasAnnotationKind::kArea) {
-      b.l = std::min(b.l, ann.rect.l);
-      b.t = std::min(b.t, ann.rect.t);
-      b.r = std::max(b.r, ann.rect.r);
-      b.b = std::max(b.b, ann.rect.b);
-    }
-  }
-  return b;
+  return scene_.routing.world_bounds;
 }
 
 QRectF CanvasWidget::MinimapInnerRect(const QRectF& map_rect,

@@ -5,6 +5,8 @@
 #ifndef LOCALROUTE_SRC_LAYOUT_COMMON_INTERNAL_H_
 #define LOCALROUTE_SRC_LAYOUT_COMMON_INTERNAL_H_
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -51,6 +53,40 @@ struct IdPairHash {
         static_cast<std::uint64_t>(p.second));
   }
 };
+
+constexpr double kAreaTitleHeight = 24.0;
+
+inline bool IsFiniteValidRect(const Rect& r) {
+  return std::isfinite(r.l) && std::isfinite(r.t) && std::isfinite(r.r) &&
+         std::isfinite(r.b) && r.l <= r.r && r.t <= r.b;
+}
+
+inline void ExpandBoundingRect(Rect* bbox, bool* has_bbox, const Rect& r) {
+  if (!bbox || !has_bbox || !IsFiniteValidRect(r)) {
+    return;
+  }
+  if (!*has_bbox) {
+    *bbox = r;
+    *has_bbox = true;
+  } else {
+    bbox->l = std::min(bbox->l, r.l);
+    bbox->t = std::min(bbox->t, r.t);
+    bbox->r = std::max(bbox->r, r.r);
+    bbox->b = std::max(bbox->b, r.b);
+  }
+}
+
+inline Rect ExpandAreaRect(const Rect& inner, double area_pad) {
+  return Rect{inner.l - area_pad, inner.t - area_pad - kAreaTitleHeight,
+              inner.r + area_pad, inner.b + area_pad};
+}
+
+inline Rect PadBlockWithLabels(const Rect& r, const BlockLayoutHint& h) {
+  return Rect{r.l - std::max(0.0, h.label_left_pad),
+              r.t - std::max(0.0, h.label_top_pad),
+              r.r + std::max(0.0, h.label_right_pad),
+              r.b + std::max(0.0, h.label_bottom_pad)};
+}
 
 }  // namespace localroute
 

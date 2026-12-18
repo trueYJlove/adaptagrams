@@ -628,10 +628,14 @@ void CanvasWidget::PushEditPayload(EditPayload payload, const QString& text,
   InvalidateMinimapCache(false);
   auto* cmd =
       new CanvasEditCommand(this, std::move(payload), text, already_applied);
-  const bool track_large =
-      cmd->payload().kind == EditPayload::Kind::kAutoArrange &&
-      cmd->payload().after_rects.size() >= 1000;
+  const EditPayload::Kind kind = cmd->payload().kind;
+  const bool track_large = kind == EditPayload::Kind::kAutoArrange &&
+                           cmd->payload().after_rects.size() >= 1000;
   scene_.pages.undo_stack->push(cmd);
+  if (kind == EditPayload::Kind::kModifyAnnotations ||
+      kind == EditPayload::Kind::kAnnotationDelta) {
+    RefreshWorldBounds();
+  }
   emit StatusChanged();
   if (track_large) {
     scene_.pages.large_auto_arrange_cmds.push_back(cmd);

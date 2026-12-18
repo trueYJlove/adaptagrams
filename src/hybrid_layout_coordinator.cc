@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "electrical_layout_internal.h"
 #include "hybrid_layout_internal.h"
 #include "layout_common_internal.h"
 
@@ -312,6 +313,17 @@ bool ArrangePhysicalUpperZone(HybridLayoutContext* ctx) {
         if (uit != updated_phys.end()) {
           kv.second = uit->second;
         }
+      }
+      if (!ctx->phys_res.area_rects.empty()) {
+        std::unordered_map<Id, Rect> phys_final_rects;
+        phys_final_rects.reserve(ctx->phys_block_set.size());
+        for (Id pid : ctx->phys_block_set) {
+          phys_final_rects.emplace(pid, ctx->final_rects.at(pid));
+        }
+        ctx->phys_res.area_rects =
+            electrical_detail::ComputeElectricalAreaRects(
+                ctx->phys_res.block_rects, phys_final_rects, ctx->hints,
+                ctx->area_parent_map, ctx->cfg);
       }
       if (!phys_tier1) {
         ctx->phys_res.layered_routes.clear();

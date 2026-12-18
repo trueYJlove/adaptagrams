@@ -68,7 +68,7 @@ flowchart TD
 | :--- | :--- | :--- |
 | **公共接口与调度** | `include/localroute/electrical_layout.h` | 公开契约：`TerminalRef`, `EquipotentialNet`, `SteinerTreeResult`, `SupportsElectricalPotentialAnchoring()`, `TransformPhysicalBlockPins()`, `BuildEquipotentialNets()`, `BuildHvwRsmtWithStaggeredT()`, `ComputeElectricalLayout()`, `ComputeHybridLayout()`, `ComputeAutoLayout()` |
 | | `src/electrical_layout_internal.h` | 内部共享常量（`kMaxSteinerTerminals = 64` 等）、`PlanarOrthoGraph` 与各阶段子模块契约声明 |
-| | `src/electrical_layout.cc` | 顶层分流器 `ComputeAutoLayout()`、电气总编排 `ComputeElectricalLayout()` 与刚性姿态变换 `TransformPhysicalBlockPins()` / `ApplyPhysicalPose()` |
+| | `src/electrical_layout.cc` | 顶层分流器 `ComputeAutoLayout()`、电气总编排 `ComputeElectricalLayout()`、物理区区域边界 `ComputeElectricalAreaRects()` 与刚性姿态变换 `TransformPhysicalBlockPins()` / `ApplyPhysicalPose()` |
 | **共享几何求解器** | `src/electrical_placement_solvers.h` | 供 Track A/B/C 共用的 1D/2D-VPSC、PivotMDS、Stress Majorization 与 2D 货架装箱声明 |
 | | `src/electrical_placement_solvers.cc` | `Solve1DVpsc()` (PAVA)、`RemoveOverlapsVpsc2D()`、`ComputePivotMdsInit()`（去二次弓形）、`RunPivotStressIterations()`、`PackComponentBoxes2DShelf()`、`RecenterPlacedBlocks()` |
 | **电气摆位与后优化** | `src/electrical_track_a_ladder.cc` | Track A 电力电子梯形/主干摆位：`TryPlaceLadderTrackA()` |
@@ -79,7 +79,7 @@ flowchart TD
 | **混合域闭环协同** | `src/hybrid_layout_internal.h` | 混合域共享上下文 `HybridLayoutContext`、`HybridLayoutParams` 与 Stage 4/5 接口声明 |
 | | `src/hybrid_layout_coordinator.cc` | 总编排 `ComputeHybridLayout()` 与 Stage 1–3：`PartitionHybridSubgraphs()`, `PartitionHybridEdges()`, `ArrangePhysicalUpperZone()`, `AnalyzeCrossDomainAnchorsAndLoop()`, `DockOpenLoopExcitations()`, `ResolveClosedLoopRtlAndUpperBounds()` |
 | | `src/hybrid_layout_control_zone.cc` | Stage 4 控制区排布：`ArrangeControlLowerZone()`, `PartitionControlWeakComponents()`, `LayoutSingleControlComponent()`, `PackMultiComponentControlRows()`, `ResolveControlZoneFixedObstacles()` |
-| | `src/hybrid_layout_corridor.cc` | Stage 5 跨域走廊与收口：`RouteHybridCorridorAndFinalize()`, `ReverifyIntraDomainRoutes()`, `RouteCrossDomainCorridorEdges()`, `RouteSingleCrossDomainEdge()`, `MergeAndSortHybridResult()` |
+| | `src/hybrid_layout_corridor.cc` | Stage 5 跨域走廊与收口：`RouteHybridCorridorAndFinalize()`, `ReverifyIntraDomainRoutes()`, `RouteCrossDomainCorridorEdges()`, `RouteSingleCrossDomainEdge()`, `MergeAndSortHybridResult()`, `RecenterHybridResult()` |
 
 ---
 
@@ -221,17 +221,17 @@ flowchart LR
 
 ## 本章小结
 
-本章完整覆盖了电气无向图与数模混合域排版的 14 个核心文件：`ComputeAutoLayout()` 以零回归硬分流守住控制引擎基线；`BuildEquipotentialNets()` 通过并查集与 Rail 剥离解决无向等势网的毛球塌缩；`electrical_placement_solvers.cc` 提供 PAVA 1D-VPSC、统一扫描线 2D-VPSC 与去二次弓形 PivotMDS 底座；Track A 与 Track B 分别攻克电力电子梯形电路与大规模一般网状图；`electrical_post_placement.cc` 负责端口重分配、8 态朝向与走廊对齐；`electrical_steiner_net.cc` 与 `electrical_net_routing.cc` 以三相线束、Rail 母线与错位 T 节点 HVW-RSMT 产出零穿块走线；最后 `hybrid_layout_*.cc` 用 5 阶段协同把上方物理主回路、开环贴靠与下方自适应 RTL 控制环路无缝编织成一张完整图纸。
+本章完整覆盖了电气无向图与数模混合域排版的 14 个核心文件：`ComputeAutoLayout()` 以零回归硬分流守住控制引擎基线；`BuildEquipotentialNets()` 通过并查集与 Rail 剥离解决无向等势网的毛球塌缩；`electrical_placement_solvers.cc` 提供 PAVA 1D-VPSC、统一扫描线 2D-VPSC 与去二次弓形 PivotMDS 底座；Track A 与 Track B 分别攻克电力电子梯形电路与大规模一般网状图；`electrical_post_placement.cc` 负责端口重分配、8 态朝向与走廊对齐；`electrical_steiner_net.cc` 与 `electrical_net_routing.cc` 以三相线束、Rail 母线与错位 T 节点 HVW-RSMT 产出零穿块走线；最后 `hybrid_layout_*.cc` 用 5 阶段协同把上方物理主回路、开环贴靠与下方自适应 RTL 控制环路无缝编织成一张完整图纸（无锁定块时经 `RecenterHybridResult()` 将整体质心回锚至原图中心）。
 
 ---
 
 ## 动手验证
 
-在仓库根目录运行 L0 电气与混合域专项测试集（`tests/local_router_electrical_test.cc`，共 32 项用例）：
+在仓库根目录运行 L0 电气与混合域专项测试集（`tests/local_router_electrical_test.cc`）：
 
 ```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target test_unit -j
+cmake -B out-Release -DCMAKE_BUILD_TYPE=Release
+cmake --build out-Release --target test_unit -j
 ./out-Release/test_unit
 ```
 

@@ -2,8 +2,6 @@
 // anchor alignment, RTL flow selection, row packing, and obstacle clearance.
 // See docs/guide/09_electrical_and_hybrid_layout.md
 
-#include "hybrid_layout_internal.h"
-
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -12,6 +10,9 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#include "hybrid_layout_internal.h"
+#include "layout_common_internal.h"
 
 namespace localroute {
 namespace hybrid_detail {
@@ -882,23 +883,22 @@ void ResolveControlZoneFixedObstacles(
     // Recompute lower area bounds bottom-up after Tier-2 per-block move.
     std::unordered_map<Id, Rect> area_bbox;
     for (Id cid : ctx->rem_ctrl_set) {
-      const Id aid = ctx->GetHint(cid).area_id;
+      const BlockLayoutHint ch = ctx->GetHint(cid);
+      const Id aid = ch.area_id;
       if (aid == 0) {
         continue;
       }
       const auto frit = ctx->final_rects.find(cid);
-      if (frit == ctx->final_rects.end() || !FiniteRect(frit->second)) {
+      if (frit == ctx->final_rects.end() || !IsFiniteValidRect(frit->second)) {
         continue;
       }
-      const Rect r = frit->second;
+      const Rect r = PadBlockWithLabels(frit->second, ch);
       auto abit = area_bbox.find(aid);
       if (abit == area_bbox.end()) {
         area_bbox.emplace(aid, r);
       } else {
-        abit->second.l = std::min(abit->second.l, r.l);
-        abit->second.t = std::min(abit->second.t, r.t);
-        abit->second.r = std::max(abit->second.r, r.r);
-        abit->second.b = std::max(abit->second.b, r.b);
+        bool has_box = true;
+        ExpandBoundingRect(&abit->second, &has_box, r);
       }
     }
     for (int depth = 0; depth < 4; ++depth) {
@@ -907,22 +907,20 @@ void ResolveControlZoneFixedObstacles(
         if (cit == area_bbox.end()) {
           continue;
         }
-        const Rect padded_c = cit->second.Pad(safe_area_pad);
+        const Rect padded_c = ExpandAreaRect(cit->second, safe_area_pad);
         auto pit = area_bbox.find(akv.second);
         if (pit == area_bbox.end()) {
           area_bbox.emplace(akv.second, padded_c);
         } else {
-          pit->second.l = std::min(pit->second.l, padded_c.l);
-          pit->second.t = std::min(pit->second.t, padded_c.t);
-          pit->second.r = std::max(pit->second.r, padded_c.r);
-          pit->second.b = std::max(pit->second.b, padded_c.b);
+          bool has_box = true;
+          ExpandBoundingRect(&pit->second, &has_box, padded_c);
         }
       }
     }
     for (auto& akv : ctx->shifted_ctrl_areas) {
       const auto abit = area_bbox.find(akv.first);
       if (abit != area_bbox.end()) {
-        akv.second = abit->second.Pad(safe_area_pad);
+        akv.second = ExpandAreaRect(abit->second, safe_area_pad);
       }
     }
   }

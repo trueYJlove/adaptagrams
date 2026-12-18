@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "hybrid_layout_internal.h"
+#include "layout_common_internal.h"
 
 namespace localroute {
 namespace hybrid_detail {
@@ -721,24 +722,50 @@ void MergeAndSortHybridResult(
     std::unordered_map<Id, Rect> merged_areas;
     merged_areas.reserve(ctx->phys_res.area_rects.size() +
                          ctx->shifted_ctrl_areas.size());
+    auto insert_area_box = [&](Id aid, const Rect& box) {
+      if (!IsFiniteValidRect(box)) {
+        return;
+      }
+      auto it = merged_areas.find(aid);
+      if (it == merged_areas.end()) {
+        merged_areas.emplace(aid, box);
+      } else {
+        bool has_box = true;
+        ExpandBoundingRect(&it->second, &has_box, box);
+      }
+    };
     auto merge_area_list = [&](const std::vector<std::pair<Id, Rect>>& list) {
       for (const auto& akv : list) {
-        if (!FiniteRect(akv.second)) {
-          continue;
-        }
-        auto it = merged_areas.find(akv.first);
-        if (it == merged_areas.end()) {
-          merged_areas.emplace(akv.first, akv.second);
-        } else {
-          it->second.l = std::min(it->second.l, akv.second.l);
-          it->second.t = std::min(it->second.t, akv.second.t);
-          it->second.r = std::max(it->second.r, akv.second.r);
-          it->second.b = std::max(it->second.b, akv.second.b);
-        }
+        insert_area_box(akv.first, akv.second);
       }
     };
     merge_area_list(ctx->phys_res.area_rects);
     merge_area_list(ctx->shifted_ctrl_areas);
+    if (ctx->cfg.respect_areas && !ctx->docked_rects.empty()) {
+      const double safe_area_pad = ctx->params.safe_area_pad;
+      const int max_depth = std::clamp(ctx->cfg.max_area_nesting_depth, 1, 8);
+      for (const auto& kv : ctx->docked_rects) {
+        const BlockLayoutHint dh = ctx->GetHint(kv.first);
+        if (dh.area_id == 0 || !IsFiniteValidRect(kv.second)) {
+          continue;
+        }
+        Rect box =
+            ExpandAreaRect(PadBlockWithLabels(kv.second, dh), safe_area_pad);
+        insert_area_box(dh.area_id, box);
+        Id cur = dh.area_id;
+        std::unordered_set<Id> seen{cur};
+        for (int hop = 1; hop < max_depth; ++hop) {
+          const auto pit = ctx->area_parent_map.find(cur);
+          if (pit == ctx->area_parent_map.end() || pit->second == 0 ||
+              !seen.insert(pit->second).second) {
+            break;
+          }
+          box = ExpandAreaRect(box, safe_area_pad);
+          insert_area_box(pit->second, box);
+          cur = pit->second;
+        }
+      }
+    }
     result->area_rects.reserve(merged_areas.size());
     for (const auto& akv : merged_areas) {
       result->area_rects.emplace_back(akv.first, akv.second);
@@ -778,30 +805,10 @@ void RecenterHybridResult(HybridLayoutContext* ctx, LayoutResult* result) {
   bool has_new = false;
   for (const auto& kv : result->block_rects) {
     const auto bit = ctx->blocks.find(kv.first);
-    if (bit != ctx->blocks.end() && FiniteRect(bit->second.rect)) {
-      const Rect& ob = bit->second.rect;
-      if (!has_orig) {
-        orig_bbox = ob;
-        has_orig = true;
-      } else {
-        orig_bbox.l = std::min(orig_bbox.l, ob.l);
-        orig_bbox.t = std::min(orig_bbox.t, ob.t);
-        orig_bbox.r = std::max(orig_bbox.r, ob.r);
-        orig_bbox.b = std::max(orig_bbox.b, ob.b);
-      }
+    if (bit != ctx->blocks.end()) {
+      ExpandBoundingRect(&orig_bbox, &has_orig, bit->second.rect);
     }
-    if (FiniteRect(kv.second)) {
-      const Rect& nb = kv.second;
-      if (!has_new) {
-        new_bbox = nb;
-        has_new = true;
-      } else {
-        new_bbox.l = std::min(new_bbox.l, nb.l);
-        new_bbox.t = std::min(new_bbox.t, nb.t);
-        new_bbox.r = std::max(new_bbox.r, nb.r);
-        new_bbox.b = std::max(new_bbox.b, nb.b);
-      }
-    }
+    ExpandBoundingRect(&new_bbox, &has_new, kv.second);
   }
   if (!has_orig || !has_new) {
     return;

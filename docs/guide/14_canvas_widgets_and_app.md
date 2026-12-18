@@ -52,12 +52,12 @@ flowchart TB
 
 | 你熟悉的 `QGraphicsView` 概念 | 本仓库对应实现与所在文件 | 状态归属与设计要点 |
 | :--- | :--- | :--- |
-| **`QGraphicsScene`（文档图元、页面、ID 与 Undo 宿主）** | `CanvasModel`（L1）+ `LocalOrthogonalRouter`（L0）+ [`canvas_scene_state.h`](canvas_scene_state.h) | 挂载于 `scene_`（含 `pages` 多页快照/导航历史/撤销栈、`routing` 路线缓存与 `SpatialSceneIndex`、`visual` 视图叠加开关）。 |
-| **`QGraphicsView`（视口变换、动画、DPI 缩放）** | `ViewportCamera`（L2）+ [`canvas_navigation.cc`](canvas_navigation.cc) | `zoom_`、`pan_offset_` 与 `render_state_.camera_anim` 负责世界坐标 ⇄ 逻辑 DIP 坐标分离与 140 ms 三次缓出拟合动画。 |
-| **`QGraphicsItem::paint` + `MinimalViewportUpdate` / 背景缓存** | `RenderPipeline`（L2）+ [`canvas_render_state.h`](canvas_render_state.h) + `canvas_render_*.cc` | 统一全局 6 层绘制保证阴影/线/Tunnel/块/标签严格 Z 序；`SceneBackdropCache` 在框选或密集拖拽时将静态背景一次缓存、仅重绘动态子集，直接拿到近似局部脏区更新的性能红利。 |
-| **`QGraphicsScene` 选中集 + 悬停与拖拽状态机** | [`canvas_interaction_state.h`](canvas_interaction_state.h) + `ActiveGesture`（[`canvas_widget_types.h`](canvas_widget_types.h)） | `interaction_`（`selection` / `block_drag` / `wiring` / `pointer`）配对 `active_gesture_` `std::variant`，保证同一时刻只有一种独占拖拽会话处于激活态。 |
-| **`QGraphicsProxyWidget` / 角落控件 & 内联编辑** | [`canvas_overlay_host.h`](canvas_overlay_host.h) + `canvas_overlays.h` / `canvas_action_bar.cc` / `canvas_inline_editor.cc` | 统一收纳进 `overlays_`（`CanvasOverlayHost`），并在 `LayoutOverlayWidgets()` 中集中做小视口防重叠避让。 |
-| **`QUndoCommand`（可合并、内存可控增量撤销）** | [`canvas_commands.h`](canvas_commands.h) + `canvas_edit_commands.cc` | `EditPayload` 使用 `CopyableBox<BlockVisualDelta>` 按需携带视觉差量，互斥细节通过 `Detail` `std::variant` 隔离；不再用 46 个平铺空字段塞满每条 Undo 记录。 |
+| **`QGraphicsScene`（文档图元、页面、ID 与 Undo 宿主）** | `CanvasModel`（L1）+ `LocalOrthogonalRouter`（L0）+ [`canvas_scene_state.h`](../../modules/canvas_widgets/canvas_scene_state.h) | 挂载于 `scene_`（含 `pages` 多页快照/导航历史/撤销栈、`routing` 路线缓存与 `SpatialSceneIndex`、`visual` 视图叠加开关）。 |
+| **`QGraphicsView`（视口变换、动画、DPI 缩放）** | `ViewportCamera`（L2）+ [`canvas_navigation.cc`](../../modules/canvas_widgets/canvas_navigation.cc) | `zoom_`、`pan_offset_` 与 `render_state_.camera_anim` 负责世界坐标 ⇄ 逻辑 DIP 坐标分离与 140 ms 三次缓出拟合动画。 |
+| **`QGraphicsItem::paint` + `MinimalViewportUpdate` / 背景缓存** | `RenderPipeline`（L2）+ [`canvas_render_state.h`](../../modules/canvas_widgets/canvas_render_state.h) + `canvas_render_*.cc` | 统一全局 6 层绘制保证阴影/线/Tunnel/块/标签严格 Z 序；`SceneBackdropCache` 在框选或密集拖拽时将静态背景一次缓存、仅重绘动态子集，直接拿到近似局部脏区更新的性能红利。 |
+| **`QGraphicsScene` 选中集 + 悬停与拖拽状态机** | [`canvas_interaction_state.h`](../../modules/canvas_widgets/canvas_interaction_state.h) + `ActiveGesture`（[`canvas_widget_types.h`](../../modules/canvas_widgets/canvas_widget_types.h)） | `interaction_`（`selection` / `block_drag` / `wiring` / `pointer`）配对 `active_gesture_` `std::variant`，保证同一时刻只有一种独占拖拽会话处于激活态。 |
+| **`QGraphicsProxyWidget` / 角落控件 & 内联编辑** | [`canvas_overlay_host.h`](../../modules/canvas_widgets/canvas_overlay_host.h) + `canvas_overlays.h` / `canvas_action_bar.cc` / `canvas_inline_editor.cc` | 统一收纳进 `overlays_`（`CanvasOverlayHost`），并在 `LayoutOverlayWidgets()` 中集中做小视口防重叠避让。 |
+| **`QUndoCommand`（可合并、内存可控增量撤销）** | [`canvas_commands.h`](../../modules/canvas_widgets/canvas_commands.h) + `canvas_edit_commands.cc` | `EditPayload` 使用 `CopyableBox<BlockVisualDelta>` 按需携带视觉差量，互斥细节通过 `Detail` `std::variant` 隔离；不再用 46 个平铺空字段塞满每条 Undo 记录。 |
 
 ### 2. 日常改需求：10 秒定位表
 
@@ -188,7 +188,7 @@ flowchart TB
 ## 四、为什么这样设计？核心工程决策与红线落地
 
 1. **生产头文件零测试钩子（P0-12 Freeze Gate）**：
-   早期测试曾把 `StepSmoke*` 辅助方法直接塞进 `canvas_widget.h`，污染了生产接口。如今全部 47 个测试钩子已迁入 `tests/ui/canvas_test_peer.h` / `tests/ui/canvas_test_peer.cc`，生产类只保留一行 `friend struct CanvasTestPeer;`，并由 `scripts/check_repo_redlines.py` 强制 `hook_baseline = 0`，一经新增即报错。
+   早期测试曾把 `StepSmoke*` 辅助方法直接塞进 `canvas_widget.h`，污染了生产接口。如今全部测试钩子已迁入 `tests/ui/canvas_test_peer.h` / `tests/ui/canvas_test_peer.cc`，生产类只保留一行 `friend struct CanvasTestPeer;`，并由 `scripts/check_repo_redlines.py` 强制 `hook_baseline = 0`，一经新增即报错。
 2. **只读画布锁与全入口防逃逸**：
    `SetCanvasLocked(bool)` 不仅在鼠标按下入口拦截，还在拖拽中途立即调用 `CancelActiveDrag()` 回滚未提交操作，并阻断键盘删除、剪切粘贴、自动排版、内联编辑与属性检查器写入，同时保留缩放平移与点击查看，实现严格的只读保护。
 3. **Qt 5.12.11 兼容细节贯穿桌面壳层**：
@@ -231,7 +231,7 @@ flowchart TB
    ```bash
    ./out-Release/apps/canvas_app/canvas_app --hidpi=on
    ```
-   在菜单中切换到 `Real Provincial Grid (1338)` 预设，测试缩放平移、左下角鸟瞰窗（Minimap）、画布锁定与 `Ctrl+Shift+L` 自动排版。
+   在菜单中切换到 `Real Provincial Grid (1338)` 预设，测试缩放平移、左下角鸟瞰窗（Minimap）、画布锁定与 `Ctrl+Shift+A` 自动排版。
 3. **验证红线门禁零违规**：
    ```bash
    python3 scripts/check_repo_redlines.py

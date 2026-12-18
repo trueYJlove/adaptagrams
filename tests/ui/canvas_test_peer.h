@@ -71,6 +71,15 @@ struct CanvasTestPeer {
                               double factor) {
     w->ZoomAt(screen_anchor, factor);
   }
+  static void StepSmokeAddAnnotation(
+      CanvasWidget* w, const canvas::core::CanvasAnnotation& ann) {
+    EditPayload cmd;
+    cmd.kind = EditPayload::Kind::kModifyAnnotations;
+    cmd.before_annotations = w->canvas_model_.annotations();
+    w->mutable_canvas_model().annotations().push_back(ann);
+    cmd.after_annotations = w->canvas_model_.annotations();
+    w->PushEditPayload(std::move(cmd), QStringLiteral("Add Annotation"));
+  }
   static std::size_t StepSmokeDanglingCount(const CanvasWidget* w) {
     return w->canvas_model_.dangling_signals().size();
   }

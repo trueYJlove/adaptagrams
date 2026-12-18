@@ -6,9 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstddef>
-#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -20,6 +18,145 @@
 
 namespace localroute {
 namespace {
+
+std::vector<std::pair<Id, Rect>> ComputeElectricalAreaRects(
+    const std::vector<std::pair<Id, Rect>>& movable_rects,
+    const std::unordered_map<Id, Rect>& final_rects,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, Id>& area_parent_map,
+    const LayoutConfig& cfg) {
+  std::vector<std::pair<Id, Rect>> area_rects;
+  if (!cfg.respect_areas || movable_rects.empty()) {
+    return area_rects;
+  }
+  auto get_hint = [&](Id bid) -> BlockLayoutHint {
+    const auto it = hints.find(bid);
+    return (it != hints.end()) ? it->second : BlockLayoutHint{};
+  };
+
+  std::unordered_set<Id> active_areas;
+  for (const auto& kv : movable_rects) {
+    const BlockLayoutHint h = get_hint(kv.first);
+    if (h.area_id != 0 && IsFiniteValidRect(kv.second)) {
+      active_areas.insert(h.area_id);
+    }
+  }
+  if (active_areas.empty()) {
+    return area_rects;
+  }
+
+  // Include both movable and locked member blocks inside active Areas.
+  std::unordered_map<Id, std::vector<Id>> area_direct_members;
+  for (const auto& kv : final_rects) {
+    const BlockLayoutHint h = get_hint(kv.first);
+    if (h.area_id != 0 && active_areas.count(h.area_id) != 0 &&
+        IsFiniteValidRect(kv.second)) {
+      area_direct_members[h.area_id].push_back(kv.first);
+    }
+  }
+
+  const int max_depth = std::clamp(cfg.max_area_nesting_depth, 1, 8);
+  std::vector<Id> seeds(active_areas.begin(), active_areas.end());
+  std::sort(seeds.begin(), seeds.end());
+  std::unordered_map<Id, Id> effective_parent;
+  std::unordered_map<Id, std::vector<Id>> area_children;
+
+  auto creates_cycle = [&](Id child, Id parent) -> bool {
+    Id probe = parent;
+    for (int hop = 0; hop < max_depth + 2; ++hop) {
+      if (probe == child) {
+        return true;
+      }
+      const auto pit = effective_parent.find(probe);
+      if (pit == effective_parent.end()) {
+        return false;
+      }
+      probe = pit->second;
+    }
+    return true;
+  };
+
+  for (Id aid : seeds) {
+    Id cur = aid;
+    for (int hop = 1; hop < max_depth; ++hop) {
+      if (effective_parent.count(cur) != 0) {
+        break;
+      }
+      const auto pit = area_parent_map.find(cur);
+      if (pit == area_parent_map.end() || pit->second == 0 ||
+          creates_cycle(cur, pit->second)) {
+        break;
+      }
+      effective_parent[cur] = pit->second;
+      active_areas.insert(pit->second);
+      cur = pit->second;
+    }
+  }
+
+  std::unordered_map<Id, int> depth_of;
+  int max_seen_depth = 0;
+  for (Id aid : active_areas) {
+    int d = 0;
+    Id cur = aid;
+    for (int hop = 0; hop < max_depth; ++hop) {
+      const auto pit = effective_parent.find(cur);
+      if (pit == effective_parent.end()) {
+        break;
+      }
+      cur = pit->second;
+      ++d;
+    }
+    depth_of[aid] = d;
+    max_seen_depth = std::max(max_seen_depth, d);
+    if (const auto pit = effective_parent.find(aid);
+        pit != effective_parent.end()) {
+      area_children[pit->second].push_back(aid);
+    }
+  }
+
+  const double area_pad = std::max(4.0, cfg.area_padding);
+  std::unordered_map<Id, Rect> computed_areas;
+  for (int d = max_seen_depth; d >= 0; --d) {
+    for (Id aid : active_areas) {
+      if (depth_of[aid] != d) {
+        continue;
+      }
+      Rect inner_box{};
+      bool has_inner = false;
+      if (const auto mit = area_direct_members.find(aid);
+          mit != area_direct_members.end()) {
+        for (Id bid : mit->second) {
+          const auto r_it = final_rects.find(bid);
+          if (r_it == final_rects.end() || !IsFiniteValidRect(r_it->second)) {
+            continue;
+          }
+          ExpandBoundingRect(&inner_box, &has_inner,
+                             PadBlockWithLabels(r_it->second, get_hint(bid)));
+        }
+      }
+      if (const auto cit = area_children.find(aid);
+          cit != area_children.end()) {
+        for (Id cid : cit->second) {
+          const auto c_it = computed_areas.find(cid);
+          if (c_it != computed_areas.end()) {
+            ExpandBoundingRect(&inner_box, &has_inner, c_it->second);
+          }
+        }
+      }
+      if (has_inner) {
+        computed_areas.emplace(aid, ExpandAreaRect(inner_box, area_pad));
+      }
+    }
+  }
+
+  area_rects.reserve(computed_areas.size());
+  for (const auto& akv : computed_areas) {
+    area_rects.emplace_back(akv.first, akv.second);
+  }
+  std::sort(area_rects.begin(), area_rects.end(),
+            [](const auto& a, const auto& b) { return a.first < b.first; });
+  return area_rects;
+}
 
 std::vector<Pin> ApplyPhysicalPose(const std::vector<Pin>& pins,
                                    bool orig_flipped, int orig_qt,
@@ -238,125 +375,8 @@ LayoutResult ComputeElectricalLayout(
   std::sort(placed_blocks.begin(), placed_blocks.end(),
             [](const auto& a, const auto& b) { return a.first < b.first; });
   result.block_rects = std::move(placed_blocks);
-
-  if (cfg.respect_areas && !result.block_rects.empty()) {
-    constexpr double kAreaTitleHeight = 24.0;
-    const double area_pad = std::max(4.0, cfg.area_padding);
-    const int max_depth = std::clamp(cfg.max_area_nesting_depth, 1, 8);
-    auto is_finite_rect = [](const Rect& r) -> bool {
-      return std::isfinite(r.l) && std::isfinite(r.t) && std::isfinite(r.r) &&
-             std::isfinite(r.b) && r.l <= r.r && r.t <= r.b;
-    };
-    auto expand_box = [](std::unordered_map<Id, Rect>* map, Id aid,
-                         const Rect& box) {
-      auto it = map->find(aid);
-      if (it == map->end()) {
-        map->emplace(aid, box);
-      } else {
-        it->second.l = std::min(it->second.l, box.l);
-        it->second.t = std::min(it->second.t, box.t);
-        it->second.r = std::max(it->second.r, box.r);
-        it->second.b = std::max(it->second.b, box.b);
-      }
-    };
-
-    std::unordered_map<Id, std::vector<Id>> area_direct_members;
-    std::unordered_set<Id> active_areas;
-    for (const auto& kv : result.block_rects) {
-      const BlockLayoutHint h = get_hint(kv.first);
-      if (h.area_id == 0 || !is_finite_rect(kv.second)) {
-        continue;
-      }
-      area_direct_members[h.area_id].push_back(kv.first);
-      active_areas.insert(h.area_id);
-    }
-
-    if (!active_areas.empty()) {
-      std::vector<Id> seeds(active_areas.begin(), active_areas.end());
-      std::unordered_map<Id, Id> effective_parent;
-      std::unordered_map<Id, std::vector<Id>> area_children;
-      for (Id aid : seeds) {
-        Id cur = aid;
-        std::unordered_set<Id> seen{cur};
-        for (int hop = 1; hop < max_depth; ++hop) {
-          const auto pit = area_parent_map.find(cur);
-          if (pit == area_parent_map.end() || pit->second == 0 ||
-              !seen.insert(pit->second).second) {
-            break;
-          }
-          effective_parent[cur] = pit->second;
-          active_areas.insert(pit->second);
-          cur = pit->second;
-        }
-      }
-
-      std::unordered_map<Id, int> depth_of;
-      int max_seen_depth = 0;
-      for (Id aid : active_areas) {
-        int d = 0;
-        Id cur = aid;
-        for (auto pit = effective_parent.find(cur);
-             pit != effective_parent.end(); pit = effective_parent.find(cur)) {
-          cur = pit->second;
-          ++d;
-        }
-        depth_of[aid] = d;
-        max_seen_depth = std::max(max_seen_depth, d);
-        if (const auto pit = effective_parent.find(aid);
-            pit != effective_parent.end()) {
-          area_children[pit->second].push_back(aid);
-        }
-      }
-
-      std::unordered_map<Id, Rect> computed_areas;
-      for (int d = max_seen_depth; d >= 0; --d) {
-        for (Id aid : active_areas) {
-          if (depth_of[aid] != d) {
-            continue;
-          }
-          std::unordered_map<Id, Rect> inner_box;
-          if (const auto mit = area_direct_members.find(aid);
-              mit != area_direct_members.end()) {
-            for (Id bid : mit->second) {
-              const auto r_it = final_rects.find(bid);
-              if (r_it == final_rects.end() || !is_finite_rect(r_it->second)) {
-                continue;
-              }
-              const BlockLayoutHint bh = get_hint(bid);
-              const Rect padded_blk{
-                  r_it->second.l - std::max(0.0, bh.label_left_pad),
-                  r_it->second.t - std::max(0.0, bh.label_top_pad),
-                  r_it->second.r + std::max(0.0, bh.label_right_pad),
-                  r_it->second.b + std::max(0.0, bh.label_bottom_pad)};
-              expand_box(&inner_box, aid, padded_blk);
-            }
-          }
-          if (const auto cit = area_children.find(aid);
-              cit != area_children.end()) {
-            for (Id cid : cit->second) {
-              const auto c_it = computed_areas.find(cid);
-              if (c_it != computed_areas.end()) {
-                expand_box(&inner_box, aid, c_it->second);
-              }
-            }
-          }
-          if (const auto ib = inner_box.find(aid); ib != inner_box.end()) {
-            computed_areas.emplace(
-                aid, Rect{ib->second.l - area_pad,
-                          ib->second.t - area_pad - kAreaTitleHeight,
-                          ib->second.r + area_pad, ib->second.b + area_pad});
-          }
-        }
-      }
-
-      result.area_rects.reserve(computed_areas.size());
-      for (const auto& akv : computed_areas) {
-        result.area_rects.emplace_back(akv.first, akv.second);
-      }
-      std::sort(result.area_rects.begin(), result.area_rects.end(),
-                [](const auto& a, const auto& b) { return a.first < b.first; });
-    }
-  }
+  result.area_rects = electrical_detail::ComputeElectricalAreaRects(
+      result.block_rects, final_rects, hints, area_parent_map, cfg);
 
   std::sort(result.layered_routes.begin(), result.layered_routes.end(),
             [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -421,6 +441,16 @@ std::vector<Pin> ApplyPhysicalPose(const std::vector<Pin>& pins,
                                    bool target_flipped, int target_qt) {
   return localroute::ApplyPhysicalPose(pins, orig_flipped, orig_qt,
                                        target_flipped, target_qt);
+}
+
+std::vector<std::pair<Id, Rect>> ComputeElectricalAreaRects(
+    const std::vector<std::pair<Id, Rect>>& movable_rects,
+    const std::unordered_map<Id, Rect>& final_rects,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, Id>& area_parent_map,
+    const LayoutConfig& cfg) {
+  return localroute::ComputeElectricalAreaRects(movable_rects, final_rects,
+                                                hints, area_parent_map, cfg);
 }
 
 }  // namespace electrical_detail

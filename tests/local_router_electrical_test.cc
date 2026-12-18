@@ -4610,6 +4610,43 @@ void TestHybridLayoutCentroidRecenteringAndPhysicalAreas() {
   }
   CHECK(!a10.Intersects(a20));
   VerifyDisjointRoutesAndFallback(res, conns);
+
+  // Cyclic parent map across multiple seeds must terminate cleanly, and an
+  // active physical Area must also enclose locked member blocks.
+  std::unordered_map<Id, Block> phys_only_blocks;
+  phys_only_blocks[101] = {101, {0, 0, 60, 40}, {{200, 1.0, 0.5, kRight}}};
+  phys_only_blocks[102] = {102, {320, 40, 380, 80}, {{100, 0.0, 0.5, kLeft}}};
+  std::unordered_map<Id, Conn> phys_only_conns;
+  phys_only_conns[1] = {1, 101, 200, 102, 100};
+  std::unordered_map<Id, BlockLayoutHint> phys_only_hints;
+  phys_only_hints[101].is_physical = true;
+  phys_only_hints[101].physical_domain = LayoutPhysicalDomain::kElectrical;
+  phys_only_hints[101].area_id = 30;
+  phys_only_hints[102].is_physical = true;
+  phys_only_hints[102].physical_domain = LayoutPhysicalDomain::kElectrical;
+  phys_only_hints[102].area_id = 30;
+  phys_only_hints[102].locked = true;
+  std::unordered_map<Id, EdgeLayoutHint> phys_only_eh;
+  phys_only_eh[1] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+  std::unordered_map<Id, Id> cyclic_parents{{30, 31}, {31, 30}};
+  const LayoutResult cyc_res = ComputeElectricalLayout(
+      phys_only_blocks, phys_only_conns, phys_only_hints, cfg, phys_only_eh,
+      cyclic_parents);
+  CHECK(cyc_res.block_rects.size() == 1);
+  const auto cyc_rmap = BuildFinalRectMap(phys_only_blocks, cyc_res);
+  bool found_area30 = false;
+  for (const auto& akv : cyc_res.area_rects) {
+    if (akv.first == 30) {
+      found_area30 = true;
+      const Rect& r101 = cyc_rmap.at(101);
+      const Rect& r102 = cyc_rmap.at(102);
+      CHECK(akv.second.l <= r101.l && akv.second.r >= r101.r &&
+            akv.second.t <= r101.t && akv.second.b >= r101.b);
+      CHECK(akv.second.l <= r102.l && akv.second.r >= r102.r &&
+            akv.second.t <= r102.t && akv.second.b >= r102.b);
+    }
+  }
+  CHECK(found_area30);
 }
 
 }  // namespace localroute

@@ -70,6 +70,12 @@ std::vector<Pin> ApplyPhysicalPose(const std::vector<Pin>& pins,
                                    bool orig_flipped, int orig_qt,
                                    bool target_flipped, int target_qt);
 
+std::vector<std::pair<Id, Rect>> ComputeElectricalAreaRects(
+    const std::vector<std::pair<Id, Rect>>& movable_rects,
+    const std::unordered_map<Id, Rect>& final_rects,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, Id>& area_parent_map, const LayoutConfig& cfg);
+
 // Track A ladder/spine placement (electrical_track_a_ladder.cc).
 bool TryPlaceLadderTrackA(
     const std::vector<Id>& movable_ids,

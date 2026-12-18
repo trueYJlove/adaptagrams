@@ -2976,6 +2976,24 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       require(std::abs(partial.zoom() - p_zoom_b) < 1e-9 &&
                   (partial.pan_offset() - p_pan_b).manhattanLength() < 1e-6,
               "Partial AutoArrange off-screen must also preserve zoom and pan");
+
+      // Pushing an annotation edit must immediately refresh world_bounds
+      // without waiting for FitAll().
+      const localroute::Rect wb_pre_ann =
+          CanvasTestPeer::StepSmokeWorldBounds(&partial);
+      CanvasAnnotation far_note;
+      far_note.id = 9999;
+      far_note.kind = CanvasAnnotationKind::kNote;
+      far_note.rect = {wb_pre_ann.r + 300.0, wb_pre_ann.b + 200.0,
+                       wb_pre_ann.r + 480.0, wb_pre_ann.b + 280.0};
+      far_note.text = "Far Note";
+      CanvasTestPeer::StepSmokeAddAnnotation(&partial, far_note);
+      const localroute::Rect wb_post_ann =
+          CanvasTestPeer::StepSmokeWorldBounds(&partial);
+      require(wb_post_ann.r >= far_note.rect.r - 1e-6 &&
+                  wb_post_ann.b >= far_note.rect.b - 1e-6,
+              "PushEditPayload for annotations must refresh world_bounds "
+              "immediately");
     }
 }
 
