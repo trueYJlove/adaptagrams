@@ -29,10 +29,6 @@ void ReassignHubPhysicalPorts(
   if (!working_blocks || !result || movable_ids.empty()) {
     return;
   }
-  auto get_hint = [&](Id bid) -> BlockLayoutHint {
-    const auto it = hints.find(bid);
-    return (it != hints.end()) ? it->second : BlockLayoutHint{};
-  };
 
   std::unordered_map<Id, std::vector<const Conn*>> inc;
   for (const auto& kv : conns) {
@@ -47,7 +43,7 @@ void ReassignHubPhysicalPorts(
   }
 
   for (Id bid : movable_ids) {
-    const BlockLayoutHint h = get_hint(bid);
+    const BlockLayoutHint h = HintOrDefault(hints, bid);
     if (h.locked || !h.allow_port_side_reassign) {
       continue;
     }
@@ -249,15 +245,10 @@ void OptimizePhysicalOrientations(
     return;
   }
 
-  auto get_hint = [&](Id bid) -> BlockLayoutHint {
-    const auto it = hints.find(bid);
-    return (it != hints.end()) ? it->second : BlockLayoutHint{};
-  };
-
   std::vector<Id> eligible;
   eligible.reserve(movable_ids.size());
   for (Id bid : movable_ids) {
-    const BlockLayoutHint h = get_hint(bid);
+    const BlockLayoutHint h = HintOrDefault(hints, bid);
     if (!h.locked && !h.orientation_locked && !h.allow_port_side_reassign &&
         h.is_physical && h.allowed_orientations_mask != 0) {
       eligible.push_back(bid);
@@ -276,7 +267,7 @@ void OptimizePhysicalOrientations(
   std::unordered_map<Id, OrigPose> orig_poses;
   orig_poses.reserve(eligible.size());
   for (Id bid : eligible) {
-    const BlockLayoutHint h = get_hint(bid);
+    const BlockLayoutHint h = HintOrDefault(hints, bid);
     const Block& blk = working_blocks->at(bid);
     orig_poses.emplace(
         bid, OrigPose{h.is_flipped, NormalizeQuarterTurns(h.quarter_turns),
@@ -345,7 +336,7 @@ void OptimizePhysicalOrientations(
   for (int pass = 0; pass < 2; ++pass) {
     bool improved = false;
     for (Id bid : eligible) {
-      const BlockLayoutHint h = get_hint(bid);
+      const BlockLayoutHint h = HintOrDefault(hints, bid);
       const OrigPose& op = orig_poses.at(bid);
       const Rect base_r = final_rects->at(bid);
       const double cx = 0.5 * (base_r.l + base_r.r);
@@ -400,22 +391,11 @@ void OptimizePhysicalOrientations(
     }
   }
 
-  for (auto& kv : *placed_blocks) {
-    const auto rit = final_rects->find(kv.first);
-    if (rit != final_rects->end()) {
-      kv.second = rit->second;
-    }
-  }
-  if (any_aspect_changed) {
-    RemoveOverlapsVpsc2D(placed_blocks, hints, cfg,
-                         /*preserve_unmoved_axes=*/true);
-    if (!locked_rects.empty()) {
-      (void)ResolvePartialLayoutAgainstFixedObstacles(placed_blocks, nullptr,
-                                                      locked_rects, cfg);
-    }
-    for (const auto& kv : *placed_blocks) {
-      (*final_rects)[kv.first] = kv.second;
-    }
+  if (!any_aspect_changed) {
+    // Final pose emission still runs below.
+  } else {
+    ReconcilePostPlacementOverlaps(hints, cfg, locked_rects, final_rects,
+                                   placed_blocks);
   }
 
   for (Id bid : eligible) {
@@ -447,19 +427,13 @@ void AlignLocalPinCorridors(
     return;
   }
 
-  auto get_hint = [&](Id bid) -> BlockLayoutHint {
-    const auto it = hints.find(bid);
-    return (it != hints.end()) ? it->second : BlockLayoutHint{};
-  };
-
   const double obs_buf = std::max(0.0, cfg.obstacle_buffer);
-  const double stub_dist =
-      std::max({cfg.corridor_end_clearance, obs_buf + 4.0,
-                cfg.grid_snap > 0.0 ? cfg.grid_snap : 5.0});
+  const double stub_dist = ComputeElectricalStubDist(cfg);
   const double half_gap = 0.5 * electrical_detail::ComputeVpscPadGap(cfg);
 
   auto padded_rect = [&](Id bid, Rect r) -> Rect {
-    return electrical_detail::MakeLabelPaddedRect(r, get_hint(bid), half_gap);
+    return electrical_detail::MakeLabelPaddedRect(r, HintOrDefault(hints, bid),
+                                                  half_gap);
   };
 
   std::unordered_set<Id> movable_set(movable_ids.begin(), movable_ids.end());
@@ -561,34 +535,27 @@ void AlignLocalPinCorridors(
     return true;
   };
 
-  auto make_aligned_rect_y = [](Rect base, const Pin& p,
-                                double target_y) -> Rect {
-    const double bh = base.b - base.t;
-    const double py = PinPosition(base, p).y;
-    double nt = base.t + (target_y - py);
-    Rect cand{base.l, nt, base.r, nt + bh};
+  auto make_aligned_rect = [](Rect base, const Pin& p, double target,
+                              bool align_y) -> Rect {
+    const double span = align_y ? (base.b - base.t) : (base.r - base.l);
+    const double pin_c =
+        align_y ? PinPosition(base, p).y : PinPosition(base, p).x;
+    double n0 = (align_y ? base.t : base.l) + (target - pin_c);
+    Rect cand = align_y ? Rect{base.l, n0, base.r, n0 + span}
+                        : Rect{n0, base.t, n0 + span, base.b};
     for (int iter = 0; iter < 2; ++iter) {
-      const double err = target_y - PinPosition(cand, p).y;
+      const double cur_c =
+          align_y ? PinPosition(cand, p).y : PinPosition(cand, p).x;
+      const double err = target - cur_c;
       if (err == 0.0) break;
-      nt += err;
-      cand.t = nt;
-      cand.b = nt + bh;
-    }
-    return cand;
-  };
-
-  auto make_aligned_rect_x = [](Rect base, const Pin& p,
-                                double target_x) -> Rect {
-    const double bw = base.r - base.l;
-    const double px = PinPosition(base, p).x;
-    double nl = base.l + (target_x - px);
-    Rect cand{nl, base.t, nl + bw, base.b};
-    for (int iter = 0; iter < 2; ++iter) {
-      const double err = target_x - PinPosition(cand, p).x;
-      if (err == 0.0) break;
-      nl += err;
-      cand.l = nl;
-      cand.r = nl + bw;
+      n0 += err;
+      if (align_y) {
+        cand.t = n0;
+        cand.b = n0 + span;
+      } else {
+        cand.l = n0;
+        cand.r = n0 + span;
+      }
     }
     return cand;
   };
@@ -637,7 +604,7 @@ void AlignLocalPinCorridors(
 
   // Pass 1: 2-pin series line/component local corridor alignment.
   for (Id bid : movable_ids) {
-    const BlockLayoutHint h = get_hint(bid);
+    const BlockLayoutHint h = HintOrDefault(hints, bid);
     if (h.locked || h.is_busbar || h.allow_port_side_reassign) {
       continue;
     }
@@ -764,8 +731,7 @@ void AlignLocalPinCorridors(
       bool found = false;
       int best_straight_clear = -1;
       for (double tc : cands) {
-        const Rect cand = is_lr ? make_aligned_rect_y(base_rect, *first_self, tc)
-                                : make_aligned_rect_x(base_rect, *first_self, tc);
+        const Rect cand = make_aligned_rect(base_rect, *first_self, tc, is_lr);
         if (!is_cand_free(bid, cand)) continue;
         const Point p1_new = PinPosition(cand, *first_self);
         const Point p2_new = PinPosition(cand, *second_self);
@@ -822,97 +788,68 @@ void AlignLocalPinCorridors(
       continue;
     }
 
-    if (self_vert) {
-      const unsigned expect_to_h = (v_dir == kUp) ? kUp : kDown;
-      const unsigned expect_to_v = (v_dir == kUp) ? kDown : kUp;
-      if (PrimaryPinDir(self_to_h->dirs) != expect_to_h ||
-          PrimaryPinDir(self_to_v->dirs) != expect_to_v) {
-        continue;
-      }
-      const double min_t =
-          (v_dir == kUp) ? (ph.y + stub_dist) : (pv_end.y + stub_dist);
-      const double max_t = (v_dir == kUp) ? (pv_end.y - ht - stub_dist)
-                                          : (ph.y - ht - stub_dist);
-      const double relaxed_min_t =
-          (v_dir == kUp) ? (ph.y + obs_buf + 2.0) : (pv_end.y + obs_buf + 2.0);
-      const double relaxed_max_t = (v_dir == kUp)
-                                       ? (pv_end.y - ht - obs_buf - 2.0)
-                                       : (ph.y - ht - obs_buf - 2.0);
-      std::vector<double> cand_ts;
-      if (min_t <= max_t) {
-        cand_ts.push_back(std::clamp(orig_r.t, min_t, max_t));
-        cand_ts.push_back(0.5 * (min_t + max_t));
-      } else if (relaxed_min_t <= relaxed_max_t) {
-        cand_ts.push_back(std::clamp(orig_r.t, relaxed_min_t, relaxed_max_t));
-        cand_ts.push_back(0.5 * (relaxed_min_t + relaxed_max_t));
-      }
-      for (double ct : cand_ts) {
-        Rect cand = make_aligned_rect_x(Rect{orig_r.l, ct, orig_r.r, ct + ht},
-                                        *self_to_v, pv_end.x);
-        if (!is_cand_free(bid, cand)) continue;
-        const Point p_self_v = PinPosition(cand, *self_to_v);
-        const Point p_self_h = PinPosition(cand, *self_to_h);
-        const Point corner{pv_end.x, ph.y};
-        if (is_seg_clear(p_self_v, pv_end, bid, v_peer_id) &&
-            is_seg_clear(ph, corner, bid, h_peer_id) &&
-            is_seg_clear(corner, p_self_h, bid, h_peer_id)) {
-          if (std::abs(cand.l - orig_r.l) > 1e-9 ||
-              std::abs(cand.t - orig_r.t) > 1e-9) {
-            commit_rect(bid, cand);
-            any_moved = true;
-          }
-          break;
+    const unsigned p_dir = self_vert ? v_dir : h_dir;
+    const double span = self_vert ? ht : w;
+    const unsigned pos_dir = self_vert ? kUp : kRight;
+    const double ph_c = self_vert ? ph.y : ph.x;
+    const double pv_c = self_vert ? pv_end.y : pv_end.x;
+    const unsigned expect_to_h =
+        self_vert ? p_dir : ((p_dir == kRight) ? kLeft : kRight);
+    const unsigned expect_to_v =
+        self_vert ? ((p_dir == kUp) ? kDown : kUp) : p_dir;
+    if (PrimaryPinDir(self_to_h->dirs) != expect_to_h ||
+        PrimaryPinDir(self_to_v->dirs) != expect_to_v) {
+      continue;
+    }
+    const double min_c =
+        (p_dir == pos_dir) ? (ph_c + stub_dist) : (pv_c + stub_dist);
+    const double max_c = (p_dir == pos_dir) ? (pv_c - span - stub_dist)
+                                            : (ph_c - span - stub_dist);
+    const double relaxed_min_c =
+        (p_dir == pos_dir) ? (ph_c + obs_buf + 2.0) : (pv_c + obs_buf + 2.0);
+    const double relaxed_max_c = (p_dir == pos_dir)
+                                     ? (pv_c - span - obs_buf - 2.0)
+                                     : (ph_c - span - obs_buf - 2.0);
+    const double orig_c = self_vert ? orig_r.t : orig_r.l;
+    std::vector<double> cands;
+    if (min_c <= max_c) {
+      cands.push_back(std::clamp(orig_c, min_c, max_c));
+      cands.push_back(0.5 * (min_c + max_c));
+    } else if (relaxed_min_c <= relaxed_max_c) {
+      cands.push_back(std::clamp(orig_c, relaxed_min_c, relaxed_max_c));
+      cands.push_back(0.5 * (relaxed_min_c + relaxed_max_c));
+    }
+    for (double cc : cands) {
+      const Rect base_rect = self_vert ? Rect{orig_r.l, cc, orig_r.r, cc + ht}
+                                       : Rect{cc, orig_r.t, cc + w, orig_r.b};
+      const Rect cand =
+          make_aligned_rect(base_rect, self_vert ? *self_to_v : *self_to_h,
+                            self_vert ? pv_end.x : ph.y, !self_vert);
+      if (!is_cand_free(bid, cand)) continue;
+      const Point p_self_v = PinPosition(cand, *self_to_v);
+      const Point p_self_h = PinPosition(cand, *self_to_h);
+      const Point corner{pv_end.x, ph.y};
+      const bool segs_ok =
+          self_vert ? (is_seg_clear(p_self_v, pv_end, bid, v_peer_id) &&
+                       is_seg_clear(ph, corner, bid, h_peer_id) &&
+                       is_seg_clear(corner, p_self_h, bid, h_peer_id))
+                    : (is_seg_clear(p_self_h, ph, bid, h_peer_id) &&
+                       is_seg_clear(p_self_v, corner, bid, v_peer_id) &&
+                       is_seg_clear(corner, pv_end, bid, v_peer_id));
+      if (segs_ok) {
+        if (std::abs(cand.l - orig_r.l) > 1e-9 ||
+            std::abs(cand.t - orig_r.t) > 1e-9) {
+          commit_rect(bid, cand);
+          any_moved = true;
         }
-      }
-    } else if (self_horiz) {
-      const unsigned expect_to_v = (h_dir == kRight) ? kRight : kLeft;
-      const unsigned expect_to_h = (h_dir == kRight) ? kLeft : kRight;
-      if (PrimaryPinDir(self_to_h->dirs) != expect_to_h ||
-          PrimaryPinDir(self_to_v->dirs) != expect_to_v) {
-        continue;
-      }
-      const double min_l =
-          (h_dir == kRight) ? (ph.x + stub_dist) : (pv_end.x + stub_dist);
-      const double max_l = (h_dir == kRight) ? (pv_end.x - w - stub_dist)
-                                             : (ph.x - w - stub_dist);
-      const double relaxed_min_l = (h_dir == kRight)
-                                       ? (ph.x + obs_buf + 2.0)
-                                       : (pv_end.x + obs_buf + 2.0);
-      const double relaxed_max_l = (h_dir == kRight)
-                                       ? (pv_end.x - w - obs_buf - 2.0)
-                                       : (ph.x - w - obs_buf - 2.0);
-      std::vector<double> cand_ls;
-      if (min_l <= max_l) {
-        cand_ls.push_back(std::clamp(orig_r.l, min_l, max_l));
-        cand_ls.push_back(0.5 * (min_l + max_l));
-      } else if (relaxed_min_l <= relaxed_max_l) {
-        cand_ls.push_back(std::clamp(orig_r.l, relaxed_min_l, relaxed_max_l));
-        cand_ls.push_back(0.5 * (relaxed_min_l + relaxed_max_l));
-      }
-      for (double cl : cand_ls) {
-        Rect cand = make_aligned_rect_y(Rect{cl, orig_r.t, cl + w, orig_r.b},
-                                        *self_to_h, ph.y);
-        if (!is_cand_free(bid, cand)) continue;
-        const Point p_self_h = PinPosition(cand, *self_to_h);
-        const Point p_self_v = PinPosition(cand, *self_to_v);
-        const Point corner{pv_end.x, ph.y};
-        if (is_seg_clear(p_self_h, ph, bid, h_peer_id) &&
-            is_seg_clear(p_self_v, corner, bid, v_peer_id) &&
-            is_seg_clear(corner, pv_end, bid, v_peer_id)) {
-          if (std::abs(cand.l - orig_r.l) > 1e-9 ||
-              std::abs(cand.t - orig_r.t) > 1e-9) {
-            commit_rect(bid, cand);
-            any_moved = true;
-          }
-          break;
-        }
+        break;
       }
     }
   }
 
   // Pass 2: Degree-1 leaf station single-axis snap to its neighbor's pin axis.
   for (Id bid : movable_ids) {
-    const BlockLayoutHint h = get_hint(bid);
+    const BlockLayoutHint h = HintOrDefault(hints, bid);
     if (h.locked || h.is_busbar) {
       continue;
     }
@@ -951,21 +888,18 @@ void AlignLocalPinCorridors(
     const bool v_opposing = (sd == kDown && pd == kUp && pb.y > pa.y) ||
                             (sd == kUp && pd == kDown && pb.y < pa.y);
 
-    if (h_opposing && std::abs(pa.y - pb.y) > 1e-9) {
-      const Rect cand = make_aligned_rect_y(orig_r, *self_pin, pb.y);
-      const Point pa_new = PinPosition(cand, *self_pin);
-      if (is_cand_free(bid, cand) &&
-          is_seg_clear(pa_new, pb, bid, lk.peer_id)) {
-        commit_rect(bid, cand);
-        any_moved = true;
-      }
-    } else if (v_opposing && std::abs(pa.x - pb.x) > 1e-9) {
-      const Rect cand = make_aligned_rect_x(orig_r, *self_pin, pb.x);
-      const Point pa_new = PinPosition(cand, *self_pin);
-      if (is_cand_free(bid, cand) &&
-          is_seg_clear(pa_new, pb, bid, lk.peer_id)) {
-        commit_rect(bid, cand);
-        any_moved = true;
+    if (h_opposing || v_opposing) {
+      const double diff =
+          h_opposing ? std::abs(pa.y - pb.y) : std::abs(pa.x - pb.x);
+      if (diff > 1e-9) {
+        const Rect cand = make_aligned_rect(
+            orig_r, *self_pin, h_opposing ? pb.y : pb.x, h_opposing);
+        const Point pa_new = PinPosition(cand, *self_pin);
+        if (is_cand_free(bid, cand) &&
+            is_seg_clear(pa_new, pb, bid, lk.peer_id)) {
+          commit_rect(bid, cand);
+          any_moved = true;
+        }
       }
     }
   }
@@ -974,6 +908,15 @@ void AlignLocalPinCorridors(
     return;
   }
 
+  ReconcilePostPlacementOverlaps(hints, cfg, locked_rects, final_rects,
+                                 placed_blocks);
+}
+
+void ReconcilePostPlacementOverlaps(
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const LayoutConfig& cfg, const std::vector<Rect>& locked_rects,
+    std::unordered_map<Id, Rect>* final_rects,
+    std::vector<std::pair<Id, Rect>>* placed_blocks) {
   for (auto& kv : *placed_blocks) {
     const auto rit = final_rects->find(kv.first);
     if (rit != final_rects->end()) {

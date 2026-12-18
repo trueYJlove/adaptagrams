@@ -29,7 +29,6 @@ bool TryPlaceBusbarSldTrackC(
     const std::unordered_map<Id, Conn>& conns,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
-    const std::vector<EquipotentialNet>& nets,
     const LayoutConfig& cfg,
     const std::vector<Rect>& locked_rects,
     Rect orig_bbox,

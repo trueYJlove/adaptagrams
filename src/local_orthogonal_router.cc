@@ -47,21 +47,6 @@ std::vector<Point> Elbow(Point a, Point b, bool horizontal) {
   return {a, horizontal ? Point{b.x, a.y} : Point{a.x, b.y}, b};
 }
 
-const Pin& FindPin(const Block& b, Id id) {
-  if (const Pin* p = FindPinPtr(b, id)) {
-    return *p;
-  }
-  throw std::invalid_argument("unknown pin");
-}
-
-void CheckBox(Rect a) {
-  if (!(a.l < a.r && a.t < a.b &&
-        std::max({std::abs(a.l), std::abs(a.r), std::abs(a.t),
-                  std::abs(a.b)}) <= 1e7)) {
-    throw std::invalid_argument("invalid block rectangle");
-  }
-}
-
 std::set<Id> ValidatePins(const std::vector<Pin>& pins) {
   std::set<Id> seen;
   for (const auto& p : pins) {
@@ -72,11 +57,6 @@ std::set<Id> ValidatePins(const std::vector<Pin>& pins) {
     }
   }
   return seen;
-}
-
-std::vector<Point> SimplifyOrtho(std::vector<Point> pts) {
-  SimplifyOrthoPoints(&pts);
-  return pts;
 }
 
 std::vector<Point> CompactFallback(Point a, Point b, const Pin& sp,
@@ -126,21 +106,31 @@ std::vector<Point> MakeOuterLoopFallback(Point a, Point b, const Block& src,
 
   // Close/flush forward-facing aligned terminals connect directly in 2 points
   // when strictly collinear; sub-millipixel offsets remain strictly orthogonal.
-  const bool flush_h = std::abs(a.y - b.y) <= 1e-3 &&
-                       ((sd == kRight && dd == kLeft && b.x >= a.x - 1e-6) ||
-                        (sd == kLeft && dd == kRight && b.x <= a.x + 1e-6));
-  if (flush_h) {
-    if (a.y == b.y) return {a, b};
-    const double mid_x = 0.5 * (a.x + b.x);
-    return SimplifyOrtho({a, {mid_x, a.y}, {mid_x, b.y}, b});
+  auto try_flush_z = [&](double a_perp, double b_perp, double a_axis,
+                         double b_axis, bool horiz) -> std::vector<Point> {
+    if (std::abs(a_perp - b_perp) > 1e-3) {
+      return {};
+    }
+    const unsigned pos_dir = horiz ? kRight : kDown;
+    const unsigned neg_dir = horiz ? kLeft : kUp;
+    const bool aligned =
+        (sd == pos_dir && dd == neg_dir && b_axis >= a_axis - 1e-6) ||
+        (sd == neg_dir && dd == pos_dir && b_axis <= a_axis + 1e-6);
+    if (!aligned) {
+      return {};
+    }
+    if (a_perp == b_perp) {
+      return {a, b};
+    }
+    const double mid = 0.5 * (a_axis + b_axis);
+    return horiz ? SimplifyOrtho({a, {mid, a.y}, {mid, b.y}, b})
+                 : SimplifyOrtho({a, {a.x, mid}, {b.x, mid}, b});
+  };
+  if (auto flush = try_flush_z(a.y, b.y, a.x, b.x, true); !flush.empty()) {
+    return flush;
   }
-  const bool flush_v = std::abs(a.x - b.x) <= 1e-3 &&
-                       ((sd == kDown && dd == kUp && b.y >= a.y - 1e-6) ||
-                        (sd == kUp && dd == kDown && b.y <= a.y + 1e-6));
-  if (flush_v) {
-    if (a.x == b.x) return {a, b};
-    const double mid_y = 0.5 * (a.y + b.y);
-    return SimplifyOrtho({a, {a.x, mid_y}, {b.x, mid_y}, b});
+  if (auto flush = try_flush_z(a.x, b.x, a.y, b.y, false); !flush.empty()) {
+    return flush;
   }
 
   // Only emit the 5-segment outer loop when src and dst actually overlap or
@@ -163,30 +153,25 @@ std::vector<Point> MakeOuterLoopFallback(Point a, Point b, const Block& src,
     return (dir == kDown) ? (u.b + margin) : (u.t - margin);
   };
 
-  if (src_horiz && dst_horiz) {
-    const double x_out = outer_x(sd);
-    const double x_in = outer_x(dd);
-    const double y_top = u.t - margin;
-    const double y_bot = u.b + margin;
-    const double y_mid = (a.y + b.y) * 0.5;
-    const double y_rail =
-        (std::abs(y_mid - y_top) <= std::abs(y_bot - y_mid)) ? y_top : y_bot;
-    return SimplifyOrtho(
-        {a, {x_out, a.y}, {x_out, y_rail}, {x_in, y_rail}, {x_in, b.y}, b});
-  }
-  if (!src_horiz && !dst_horiz) {
+  if (src_horiz == dst_horiz) {
+    auto pick_rail = [&](double lo, double hi, double p0, double p1) {
+      const double mid = 0.5 * (p0 + p1);
+      return (std::abs(mid - lo) <= std::abs(hi - mid)) ? lo : hi;
+    };
+    if (src_horiz) {
+      const double x_out = outer_x(sd);
+      const double x_in = outer_x(dd);
+      const double y_rail = pick_rail(u.t - margin, u.b + margin, a.y, b.y);
+      return SimplifyOrtho(
+          {a, {x_out, a.y}, {x_out, y_rail}, {x_in, y_rail}, {x_in, b.y}, b});
+    }
     const double y_out = outer_y(sd);
     const double y_in = outer_y(dd);
-    const double x_left = u.l - margin;
-    const double x_right = u.r + margin;
-    const double x_mid = (a.x + b.x) * 0.5;
-    const double x_rail =
-        (std::abs(x_mid - x_left) <= std::abs(x_right - x_mid)) ? x_left
-                                                                : x_right;
+    const double x_rail = pick_rail(u.l - margin, u.r + margin, a.x, b.x);
     return SimplifyOrtho(
         {a, {a.x, y_out}, {x_rail, y_out}, {x_rail, y_in}, {b.x, y_in}, b});
   }
-  if (src_horiz && !dst_horiz) {
+  if (src_horiz) {
     const double x_out = outer_x(sd);
     const double y_in = outer_y(dd);
     return SimplifyOrtho({a, {x_out, a.y}, {x_out, y_in}, {b.x, y_in}, b});
@@ -311,7 +296,7 @@ LocalOrthogonalRouter::LocalOrthogonalRouter(
 }
 
 void LocalOrthogonalRouter::AddBlock(Block block) {
-  CheckBox(block.rect);
+  CheckBlockBox(block.rect);
   (void)ValidatePins(block.pins);
   index_.Insert(block.id, block.rect);
   const Id id = block.id;
@@ -319,8 +304,8 @@ void LocalOrthogonalRouter::AddBlock(Block block) {
 }
 
 void LocalOrthogonalRouter::AddConnector(Conn conn) {
-  (void)FindPin(blocks_.at(conn.src), conn.sp);
-  (void)FindPin(blocks_.at(conn.dst), conn.dp);
+  (void)FindPinOrThrow(blocks_.at(conn.src), conn.sp);
+  (void)FindPinOrThrow(blocks_.at(conn.dst), conn.dp);
   if (!conns_.emplace(conn.id, conn).second) {
     throw std::invalid_argument("duplicate connector");
   }
@@ -363,7 +348,7 @@ void LocalOrthogonalRouter::CheckLayoutUpdates(
     const std::vector<std::pair<Id, std::vector<Pin>>>& pin_updates) const {
   for (const auto& move : moves) {
     if (blocks_.count(move.first)) {
-      CheckBox(move.second);
+      CheckBlockBox(move.second);
       index_.Check(move.second);
     }
   }
@@ -378,7 +363,7 @@ void LocalOrthogonalRouter::MoveBlocksBatch(
     const std::vector<std::pair<Id, Rect>>& moves) {
   for (const auto& m : moves) {
     (void)blocks_.at(m.first);
-    CheckBox(m.second);
+    CheckBlockBox(m.second);
     index_.Check(m.second);
   }
   for (const auto& m : moves) {
@@ -485,19 +470,8 @@ std::vector<Id> LocalOrthogonalRouter::ApplyChannelNudging(
       route_metrics(rit_orig->second.points, &orig_len, &orig_bends);
 
       std::vector<OccupiedSegment> cluster_occ;
-      Rect route_box;
-      bool box_init = false;
-      for (const Point& pt : rit_orig->second.points) {
-        if (!box_init) {
-          route_box = {pt.x, pt.y, pt.x, pt.y};
-          box_init = true;
-        } else {
-          route_box.l = std::min(route_box.l, pt.x);
-          route_box.t = std::min(route_box.t, pt.y);
-          route_box.r = std::max(route_box.r, pt.x);
-          route_box.b = std::max(route_box.b, pt.y);
-        }
-      }
+      const Rect route_box = RouteBounds(rit_orig->second.points);
+      const bool box_init = !rit_orig->second.points.empty();
       const Conn& target = conns_.at(cid);
       for (Id other_cid : cluster) {
         if (other_cid == cid) {
@@ -536,16 +510,16 @@ std::vector<Id> LocalOrthogonalRouter::ApplyChannelNudging(
                         neighbor_occ.end());
       }
 
+      double best_detour_len = 0.0;
+      std::size_t best_detour_bends = 0;
       auto try_detour = [&](const std::vector<OccupiedSegment>& occ) -> Route {
         Route r = SolveOne(target, /*settled=*/false,
                            /*force_auto_route=*/false, &occ);
         if (r.status != Status::kValid) {
           return {};
         }
-        double new_len = 0.0;
-        std::size_t new_bends = 0;
-        route_metrics(r.points, &new_len, &new_bends);
-        if (new_len > 2.0 * orig_len + 400.0) {
+        route_metrics(r.points, &best_detour_len, &best_detour_bends);
+        if (best_detour_len > 2.0 * orig_len + 400.0) {
           return {};
         }
         return r;
@@ -559,11 +533,9 @@ std::vector<Id> LocalOrthogonalRouter::ApplyChannelNudging(
       if (r.status != Status::kValid) {
         continue;
       }
-      double new_len = 0.0;
-      std::size_t new_bends = 0;
-      route_metrics(r.points, &new_len, &new_bends);
       const double score =
-          new_len + static_cast<double>(new_bends) * cfg_.penalty;
+          best_detour_len +
+          static_cast<double>(best_detour_bends) * cfg_.penalty;
       if (!has_best || score < best_score - 1e-6 ||
           (std::abs(score - best_score) <= 1e-6 && cid < best_cid)) {
         has_best = true;
@@ -616,8 +588,8 @@ bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
   }
   const auto& src = blocks_.at(c.src);
   const auto& dst = blocks_.at(c.dst);
-  const Pin sp = FindPin(src, c.sp);
-  const Pin dp = FindPin(dst, c.dp);
+  const Pin sp = FindPinOrThrow(src, c.sp);
+  const Pin dp = FindPinOrThrow(dst, c.dp);
   const Point a = PinPosition(src.rect, sp);
   const Point b = PinPosition(dst.rect, dp);
   const double base_src_buf =
@@ -652,15 +624,8 @@ bool LocalOrthogonalRouter::ValidateAndSimplifyRoute(
   for (size_t j = 1; j < p.size(); ++j) {
     const Point u = p[j - 1];
     const Point v = p[j];
-    const unsigned dir = OrthoDir(u, v);
-    if (!dir) {
+    if (!OrthoDir(u, v)) {
       return false;
-    }
-    if (j + 1 < p.size()) {
-      const unsigned next_dir = OrthoDir(v, p[j + 1]);
-      if (!next_dir || CoaxialOrtho(dir, next_dir)) {
-        return false;
-      }
     }
     for (Id id : index_.Query(Box(u, v).Pad(query_pad))) {
       const Rect raw = blocks_.at(id).rect;
@@ -702,8 +667,8 @@ bool LocalOrthogonalRouter::ValidateNudgedMiddleSegment(
   }
   const auto& src = blocks_.at(c.src);
   const auto& dst = blocks_.at(c.dst);
-  const Pin sp = FindPin(src, c.sp);
-  const Pin dp = FindPin(dst, c.dp);
+  const Pin sp = FindPinOrThrow(src, c.sp);
+  const Pin dp = FindPinOrThrow(dst, c.dp);
   const Point a = PinPosition(src.rect, sp);
   const Point b = PinPosition(dst.rect, dp);
   if (!(p.front() == a && p.back() == b)) {
@@ -813,8 +778,8 @@ std::vector<Point> LocalOrthogonalRouter::Preview(Id id) const {
   const auto& c = conns_.at(id);
   const auto& a = blocks_.at(c.src);
   const auto& b = blocks_.at(c.dst);
-  return Elbow(PinPosition(a.rect, FindPin(a, c.sp)),
-               PinPosition(b.rect, FindPin(b, c.dp)), true);
+  return Elbow(PinPosition(a.rect, FindPinOrThrow(a, c.sp)),
+               PinPosition(b.rect, FindPinOrThrow(b, c.dp)), true);
 }
 
 void LocalOrthogonalRouter::Mark(Id id) {
@@ -839,8 +804,8 @@ Route LocalOrthogonalRouter::SolveOne(
     const std::vector<OccupiedSegment>* hard_avoid) const {
   const auto& src = blocks_.at(c.src);
   const auto& dst = blocks_.at(c.dst);
-  const Pin sp = FindPin(src, c.sp);
-  const Pin dp = FindPin(dst, c.dp);
+  const Pin sp = FindPinOrThrow(src, c.sp);
+  const Pin dp = FindPinOrThrow(dst, c.dp);
   const Point a = PinPosition(src.rect, sp);
   const Point b = PinPosition(dst.rect, dp);
   Route out;
@@ -1361,7 +1326,7 @@ void LocalOrthogonalRouter::MarkConnector(Id id) {
 std::vector<Id> LocalOrthogonalRouter::UpdateBlockPins(
     Id block_id, Rect new_rect, std::vector<Pin> new_pins) {
   (void)blocks_.at(block_id);
-  CheckBox(new_rect);
+  CheckBlockBox(new_rect);
   index_.Check(new_rect);
   const std::set<Id> seen = ValidatePins(new_pins);
 
@@ -1401,8 +1366,8 @@ void LocalOrthogonalRouter::RestoreRoute(Id conn_id, Route route) {
   if (route.status == Status::kValid) {
     const auto& src = blocks_.at(c.src);
     const auto& dst = blocks_.at(c.dst);
-    const Point a = PinPosition(src.rect, FindPin(src, c.sp));
-    const Point b = PinPosition(dst.rect, FindPin(dst, c.dp));
+    const Point a = PinPosition(src.rect, FindPinOrThrow(src, c.sp));
+    const Point b = PinPosition(dst.rect, FindPinOrThrow(dst, c.dp));
     constexpr double kEndpointEps = 1e-6;
     const bool aligned =
         route.points.size() >= 2 &&

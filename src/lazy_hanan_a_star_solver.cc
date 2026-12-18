@@ -57,8 +57,6 @@ constexpr int kDirDy[4] = {-1, 1, 0, 0};
 constexpr unsigned kDirMask[4] = {kUp, kDown, kLeft, kRight};
 constexpr int kOppIdx[4] = {1, 0, 3, 2};
 
-const Pin* FindPin(const Block& b, Id id) { return FindPinPtr(b, id); }
-
 constexpr double kCoordDedupEps = 1e-9;
 
 void DedupPreservePins(std::vector<double>* v, double pin_a, double pin_b) {
@@ -268,8 +266,8 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
     if (!src || !dst) {
       return {};
     }
-    const Pin* sp = FindPin(*src, q.conn.sp);
-    const Pin* dp = FindPin(*dst, q.conn.dp);
+    const Pin* sp = FindPinPtr(*src, q.conn.sp);
+    const Pin* dp = FindPinPtr(*dst, q.conn.dp);
     if (!sp || !dp) {
       return {};
     }
@@ -351,26 +349,10 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
             if (occ.src_block == q.conn.src && occ.src_pin == q.conn.sp) {
               continue;
             }
-            if (a.y == b.y && std::abs(occ.u.y - occ.v.y) <= 1e-6 &&
-                std::abs(occ.u.y - a.y) <= wire_match_eps) {
-              const double ov0 =
-                  std::max(std::min(a.x, b.x), std::min(occ.u.x, occ.v.x));
-              const double ov1 =
-                  std::min(std::max(a.x, b.x), std::max(occ.u.x, occ.v.x));
-              if (ov1 - ov0 > 1e-3) {
-                ok = false;
-                break;
-              }
-            } else if (a.x == b.x && std::abs(occ.u.x - occ.v.x) <= 1e-6 &&
-                       std::abs(occ.u.x - a.x) <= wire_match_eps) {
-              const double ov0 =
-                  std::max(std::min(a.y, b.y), std::min(occ.u.y, occ.v.y));
-              const double ov1 =
-                  std::min(std::max(a.y, b.y), std::max(occ.u.y, occ.v.y));
-              if (ov1 - ov0 > 1e-3) {
-                ok = false;
-                break;
-              }
+            if (OrthoSegmentsCollinearOverlap(a, b, occ.u, occ.v,
+                                              wire_match_eps, 1e-3, 1e-6)) {
+              ok = false;
+              break;
             }
           }
         }
@@ -402,57 +384,39 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
     int n_stub_x = 0;
     double stub_ys[4] = {};
     int n_stub_y = 0;
-    if (target_stub > q.cfg.buffer + 1e-6) {
-      auto push_pin_stubs = [&](Point pt, unsigned dirs) {
-        if (dirs & kLeft) {
-          const double vx = pt.x - target_stub;
-          xs.push_back(vx);
-          stub_xs[n_stub_x++] = vx;
-          min_x = std::min(min_x, vx);
-        }
-        if (dirs & kRight) {
-          const double vx = pt.x + target_stub;
-          xs.push_back(vx);
-          stub_xs[n_stub_x++] = vx;
-          max_x = std::max(max_x, vx);
-        }
-        if (dirs & kUp) {
-          const double vy = pt.y - target_stub;
-          ys.push_back(vy);
-          stub_ys[n_stub_y++] = vy;
-          min_y = std::min(min_y, vy);
-        }
-        if (dirs & kDown) {
-          const double vy = pt.y + target_stub;
-          ys.push_back(vy);
-          stub_ys[n_stub_y++] = vy;
-          max_y = std::max(max_y, vy);
-        }
-      };
-      push_pin_stubs(a, sp->dirs);
-      push_pin_stubs(b, dp->dirs);
-    }
-    if (eff_min_dst_stub > 0.0) {
-      if (dp->dirs & kLeft) {
-        const double vx = b.x - eff_min_dst_stub;
+    auto push_pin_stubs = [&](Point pt, unsigned dirs, double stub_len,
+                              bool record) {
+      if (dirs & kLeft) {
+        const double vx = pt.x - stub_len;
         xs.push_back(vx);
+        if (record) stub_xs[n_stub_x++] = vx;
         min_x = std::min(min_x, vx);
       }
-      if (dp->dirs & kRight) {
-        const double vx = b.x + eff_min_dst_stub;
+      if (dirs & kRight) {
+        const double vx = pt.x + stub_len;
         xs.push_back(vx);
+        if (record) stub_xs[n_stub_x++] = vx;
         max_x = std::max(max_x, vx);
       }
-      if (dp->dirs & kUp) {
-        const double vy = b.y - eff_min_dst_stub;
+      if (dirs & kUp) {
+        const double vy = pt.y - stub_len;
         ys.push_back(vy);
+        if (record) stub_ys[n_stub_y++] = vy;
         min_y = std::min(min_y, vy);
       }
-      if (dp->dirs & kDown) {
-        const double vy = b.y + eff_min_dst_stub;
+      if (dirs & kDown) {
+        const double vy = pt.y + stub_len;
         ys.push_back(vy);
+        if (record) stub_ys[n_stub_y++] = vy;
         max_y = std::max(max_y, vy);
       }
+    };
+    if (target_stub > q.cfg.buffer + 1e-6) {
+      push_pin_stubs(a, sp->dirs, target_stub, true);
+      push_pin_stubs(b, dp->dirs, target_stub, true);
+    }
+    if (eff_min_dst_stub > 0.0) {
+      push_pin_stubs(b, dp->dirs, eff_min_dst_stub, false);
     }
     for (const Block* b_obs : q.obstacles) {
       const Rect r = obs_rect(b_obs);
@@ -727,21 +691,106 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
     const std::uint8_t src_escape_blk =
         same_block ? kBlkOther : static_cast<std::uint8_t>(kBlkOther | kBlkDst);
 
-    auto short_stub_penalty = [&](double dist) -> double {
-      if (target_stub <= q.cfg.buffer + 1e-6) {
+    auto stub_penalty = [&](double dist, double req_stub) -> double {
+      if (req_stub <= q.cfg.buffer + 1e-6) {
         return 0.0;
       }
-      const double shortfall = target_stub - dist;
+      const double shortfall = req_stub - dist;
       return (shortfall > 1e-6) ? (2.5 * shortfall + 8.0) : 0.0;
     };
-
     const double dst_target = std::max(target_stub, eff_min_dst_stub);
-    auto dst_short_stub_penalty = [&](double dist) -> double {
-      if (dst_target <= q.cfg.buffer + 1e-6) {
-        return 0.0;
+
+    auto walk_pin_ray = [&](int start_gx, int start_gy, Point pin_pt,
+                            const Block& pin_blk, const Rect& padded_blk,
+                            unsigned pin_dirs, std::uint8_t escape_blk_mask,
+                            double min_stub, double max_stub, double wire_pen,
+                            auto&& emit_node) {
+      for (int d_idx = 0; d_idx < 4; ++d_idx) {
+        if ((kDirMask[d_idx] & pin_dirs) == 0) {
+          continue;
+        }
+        int cx = start_gx;
+        int cy = start_gy;
+        double base_cost = 0.0;
+        double wire_penalty = 0.0;
+        int steps = 0;
+        bool found_first = false;
+        int first_cx = -1;
+        int first_cy = -1;
+        int last_cx = -1;
+        int last_cy = -1;
+        double last_base_cost = 0.0;
+        double last_wire_penalty = 0.0;
+        double last_dist = 0.0;
+        for (;;) {
+          const int nx = cx + kDirDx[d_idx];
+          const int ny = cy + kDirDy[d_idx];
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) {
+            break;
+          }
+          if (steps == 0 && !pin_blk.rect.Inside(pin_pt) &&
+              Crosses({xs[cx], ys[cy]}, {xs[nx], ys[ny]}, pin_blk.rect)) {
+            break;
+          }
+          const std::uint8_t f = edge_flags(cx, cy, d_idx);
+          if (q.occupied_hard && (f & kEdgeWireOccupied)) {
+            break;
+          }
+          if (found_first) {
+            if (f & kBlkAny) {
+              break;
+            }
+            const double next_dist =
+                std::abs(xs[nx] - pin_pt.x) + std::abs(ys[ny] - pin_pt.y);
+            if (next_dist > max_stub + 1e-6) {
+              break;
+            }
+          } else if (f & escape_blk_mask) {
+            break;
+          }
+          base_cost += step_length(cx, cy, nx, ny);
+          if (f & kEdgeWireOccupied) {
+            wire_penalty += wire_pen;
+          }
+          cx = nx;
+          cy = ny;
+          ++steps;
+          if (!padded_blk.Inside({xs[cx], ys[cy]})) {
+            const double dist =
+                std::abs(xs[cx] - pin_pt.x) + std::abs(ys[cy] - pin_pt.y);
+            if (min_stub > 0.0 && dist < min_stub - 1e-6) {
+              continue;
+            }
+            if (!found_first) {
+              emit_node(cx, cy, d_idx, base_cost, wire_penalty, dist);
+              if (max_stub <= q.cfg.buffer + 1e-6 || dist >= max_stub - 1e-6) {
+                break;
+              }
+              found_first = true;
+              first_cx = cx;
+              first_cy = cy;
+              last_cx = cx;
+              last_cy = cy;
+              last_base_cost = base_cost;
+              last_wire_penalty = wire_penalty;
+              last_dist = dist;
+            } else {
+              last_cx = cx;
+              last_cy = cy;
+              last_base_cost = base_cost;
+              last_wire_penalty = wire_penalty;
+              last_dist = dist;
+              if (dist >= max_stub - 1e-6) {
+                break;
+              }
+            }
+          }
+        }
+        if (found_first && (last_cx != first_cx || last_cy != first_cy)) {
+          emit_node(last_cx, last_cy, d_idx, last_base_cost, last_wire_penalty,
+                    last_dist);
+        }
       }
-      const double shortfall = dst_target - dist;
-      return (shortfall > 1e-6) ? (2.5 * shortfall + 8.0) : 0.0;
     };
 
     // Four rays, at most two entries each. Append by direction and nearest
@@ -749,102 +798,18 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
     // reserves the run to entries[0]; cost-sorting would invalidate both.
     EntryTarget entries[8];
     int num_entries = 0;
-    for (int d_out_idx = 0; d_out_idx < 4; ++d_out_idx) {
-      if ((kDirMask[d_out_idx] & dp->dirs) == 0) {
-        continue;
-      }
-      int cx = gx;
-      int cy = gy;
-      double base_cost = 0.0;
-      double wire_penalty = 0.0;
-      int steps = 0;
-      bool found_first = false;
-      int first_cx = -1;
-      int first_cy = -1;
-      int last_cx = -1;
-      int last_cy = -1;
-      double last_base_cost = 0.0;
-      double last_wire_penalty = 0.0;
-      double last_dist = 0.0;
-      for (;;) {
-        const int nx = cx + kDirDx[d_out_idx];
-        const int ny = cy + kDirDy[d_out_idx];
-        if (nx < 0 || nx >= w || ny < 0 || ny >= h) {
-          break;
-        }
-        if (steps == 0 && !dst->rect.Inside(b) &&
-            Crosses({xs[cx], ys[cy]}, {xs[nx], ys[ny]}, dst->rect)) {
-          break;
-        }
-        const std::uint8_t f = edge_flags(cx, cy, d_out_idx);
-        if (q.occupied_hard && (f & kEdgeWireOccupied)) {
-          break;
-        }
-        if (found_first) {
-          if (f & kBlkAny) {
-            break;
-          }
-          const double next_dist =
-              std::abs(xs[nx] - b.x) + std::abs(ys[ny] - b.y);
-          if (next_dist > dst_target + 1e-6) {
-            break;
-          }
-        } else if (f & dst_escape_blk) {
-          break;
-        }
-        base_cost += step_length(cx, cy, nx, ny);
-        if (f & kEdgeWireOccupied) {
-          wire_penalty += q.cfg.wire_overlap_penalty;
-        }
-        cx = nx;
-        cy = ny;
-        ++steps;
-        if (!bb.Inside({xs[cx], ys[cy]})) {
-          const double dist = std::abs(xs[cx] - b.x) + std::abs(ys[cy] - b.y);
-          if (dist < eff_min_dst_stub - 1e-6) {
-            continue;
-          }
-          if (!found_first) {
-            entries[num_entries++] = {cx,
-                                      cy,
-                                      kOppIdx[d_out_idx],
-                                      d_out_idx,
-                                      base_cost + dst_short_stub_penalty(dist),
-                                      wire_penalty};
-            if (dst_target <= q.cfg.buffer + 1e-6 ||
-                dist >= dst_target - 1e-6) {
-              break;
-            }
-            found_first = true;
-            first_cx = cx;
-            first_cy = cy;
-            last_cx = cx;
-            last_cy = cy;
-            last_base_cost = base_cost;
-            last_wire_penalty = wire_penalty;
-            last_dist = dist;
-          } else {
-            last_cx = cx;
-            last_cy = cy;
-            last_base_cost = base_cost;
-            last_wire_penalty = wire_penalty;
-            last_dist = dist;
-            if (dist >= dst_target - 1e-6) {
-              break;
-            }
-          }
-        }
-      }
-      if (found_first && (last_cx != first_cx || last_cy != first_cy)) {
-        entries[num_entries++] = {
-            last_cx,
-            last_cy,
-            kOppIdx[d_out_idx],
-            d_out_idx,
-            last_base_cost + dst_short_stub_penalty(last_dist),
-            last_wire_penalty};
-      }
-    }
+    walk_pin_ray(gx, gy, b, *dst, bb, dp->dirs, dst_escape_blk,
+                 eff_min_dst_stub, dst_target, q.cfg.wire_overlap_penalty,
+                 [&](int cx, int cy, int d_idx, double base_cost,
+                     double wire_penalty, double dist) {
+                   entries[num_entries++] = {
+                       cx,
+                       cy,
+                       kOppIdx[d_idx],
+                       d_idx,
+                       base_cost + stub_penalty(dist, dst_target),
+                       wire_penalty};
+                 });
     if (num_entries == 0) {
       return {};
     }
@@ -922,7 +887,7 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
 
       auto push_escaped_start = [&](int ex, int ey, int d0, double escape_cost,
                                     double dist) {
-        const double total_cost = escape_cost + short_stub_penalty(dist);
+        const double total_cost = escape_cost + stub_penalty(dist, target_stub);
         const std::int32_t s0 = ((ey * w + ex) << 2) | d0;
         const double heuristic =
             std::abs(xs[ex] - b.x) + std::abs(ys[ey] - b.y) +
@@ -934,82 +899,13 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
                    total_cost + heuristic_weight * heuristic + c_bias);
       };
 
-      for (int d0 = 0; d0 < 4; ++d0) {
-        if ((kDirMask[d0] & sp->dirs) == 0) {
-          continue;
-        }
-        int cx = sx;
-        int cy = sy;
-        double cost = 0.0;
-        int steps = 0;
-        bool found_first = false;
-        int first_cx = -1;
-        int first_cy = -1;
-        int last_cx = -1;
-        int last_cy = -1;
-        double last_cost = 0.0;
-        double last_dist = 0.0;
-        for (;;) {
-          const int nx = cx + kDirDx[d0];
-          const int ny = cy + kDirDy[d0];
-          if (nx < 0 || nx >= w || ny < 0 || ny >= h) {
-            break;
-          }
-          if (steps == 0 && !src->rect.Inside(a) &&
-              Crosses({xs[cx], ys[cy]}, {xs[nx], ys[ny]}, src->rect)) {
-            break;
-          }
-          const std::uint8_t f = edge_flags(cx, cy, d0);
-          if (q.occupied_hard && (f & kEdgeWireOccupied)) {
-            break;
-          }
-          if (found_first) {
-            if (f & kBlkAny) {
-              break;
-            }
-            const double next_dist =
-                std::abs(xs[nx] - a.x) + std::abs(ys[ny] - a.y);
-            if (next_dist > target_stub + 1e-6) {
-              break;
-            }
-          } else if (f & src_escape_blk) {
-            break;
-          }
-          cost += step_length(cx, cy, nx, ny) +
-                  ((f & kEdgeWireOccupied) ? wire_pen : 0.0);
-          cx = nx;
-          cy = ny;
-          ++steps;
-          if (!aa.Inside({xs[cx], ys[cy]})) {
-            const double dist = std::abs(xs[cx] - a.x) + std::abs(ys[cy] - a.y);
-            if (!found_first) {
-              push_escaped_start(cx, cy, d0, cost, dist);
-              if (target_stub <= q.cfg.buffer + 1e-6 ||
-                  dist >= target_stub - 1e-6) {
-                break;
-              }
-              found_first = true;
-              first_cx = cx;
-              first_cy = cy;
-              last_cx = cx;
-              last_cy = cy;
-              last_cost = cost;
-              last_dist = dist;
-            } else {
-              last_cx = cx;
-              last_cy = cy;
-              last_cost = cost;
-              last_dist = dist;
-              if (dist >= target_stub - 1e-6) {
-                break;
-              }
-            }
-          }
-        }
-        if (found_first && (last_cx != first_cx || last_cy != first_cy)) {
-          push_escaped_start(last_cx, last_cy, d0, last_cost, last_dist);
-        }
-      }
+      walk_pin_ray(sx, sy, a, *src, aa, sp->dirs, src_escape_blk, 0.0,
+                   target_stub, wire_pen,
+                   [&](int cx, int cy, int d0, double base_cost,
+                       double wire_penalty, double dist) {
+                     push_escaped_start(cx, cy, d0, base_cost + wire_penalty,
+                                        dist);
+                   });
 
       if (heap.empty()) {
         return false;

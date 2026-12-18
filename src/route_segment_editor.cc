@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -12,21 +11,6 @@
 #include "localroute/local_orthogonal_router.h"
 
 namespace localroute {
-namespace {
-
-const Pin& FindPin(const Block& b, Id id) {
-  if (const Pin* p = FindPinPtr(b, id)) {
-    return *p;
-  }
-  throw std::invalid_argument("unknown pin");
-}
-
-std::vector<Point> SimplifyOrtho(std::vector<Point> pts) {
-  SimplifyOrthoPoints(&pts);
-  return pts;
-}
-
-}  // namespace
 
 bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
                                              double new_coord,
@@ -52,11 +36,13 @@ bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
     return false;
   }
   const bool base_is_vert = (base_dir & (kUp | kDown)) != 0;
-  const double old_coord = base_is_vert ? base_u.x : base_u.y;
-  const double base_k0 = std::min(base_is_vert ? base_u.y : base_u.x,
-                                  base_is_vert ? base_v.y : base_v.x);
-  const double base_k1 = std::max(base_is_vert ? base_u.y : base_u.x,
-                                  base_is_vert ? base_v.y : base_v.x);
+  auto drag_coord = [](Point pt, bool vert) { return vert ? pt.x : pt.y; };
+  auto along_coord = [](Point pt, bool vert) { return vert ? pt.y : pt.x; };
+  const double old_coord = drag_coord(base_u, base_is_vert);
+  const double base_k0 = std::min(along_coord(base_u, base_is_vert),
+                                  along_coord(base_v, base_is_vert));
+  const double base_k1 = std::max(along_coord(base_u, base_is_vert),
+                                  along_coord(base_v, base_is_vert));
   const double base_split_coord = 0.5 * (base_k0 + base_k1);
   enum class EndKind { kNotEnd, kFirstSeg, kLastSeg };
   auto classify_end = [](std::size_t idx, std::size_t pts_size) {
@@ -113,14 +99,14 @@ bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
         if (s_vert != base_is_vert) {
           continue;
         }
-        const double sc = s_vert ? spts[j].x : spts[j].y;
+        const double sc = drag_coord(spts[j], s_vert);
         if (std::abs(sc - old_coord) > 1e-3) {
           continue;
         }
-        const double sk0 = std::min(s_vert ? spts[j].y : spts[j].x,
-                                    s_vert ? spts[j + 1].y : spts[j + 1].x);
-        const double sk1 = std::max(s_vert ? spts[j].y : spts[j].x,
-                                    s_vert ? spts[j + 1].y : spts[j + 1].x);
+        const double sk0 = std::min(along_coord(spts[j], s_vert),
+                                    along_coord(spts[j + 1], s_vert));
+        const double sk1 = std::max(along_coord(spts[j], s_vert),
+                                    along_coord(spts[j + 1], s_vert));
         const double ov_k0 = std::max(base_k0, sk0);
         const double ov_k1 = std::min(base_k1, sk1);
         const double ov = ov_k1 - ov_k0;
@@ -157,8 +143,8 @@ bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
     const Conn& conn = t_cit->second;
     const auto& src = blocks_.at(conn.src);
     const auto& dst = blocks_.at(conn.dst);
-    const Pin sp = FindPin(src, conn.sp);
-    const Pin dp = FindPin(dst, conn.dp);
+    const Pin sp = FindPinOrThrow(src, conn.sp);
+    const Pin dp = FindPinOrThrow(dst, conn.dp);
     const Point a = PinPosition(src.rect, sp);
     const Point b = PinPosition(dst.rect, dp);
     const std::vector<Point>& old_pts = t_rit->second.points;
@@ -172,106 +158,77 @@ bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
       return false;
     }
     const bool is_vert = (dir & (kUp | kDown)) != 0;
+    auto make_pt = [is_vert](double d, double k) -> Point {
+      return is_vert ? Point{d, k} : Point{k, d};
+    };
     std::vector<Point> cand;
 
     if (old_pts.size() >= 4 && target_seg_idx >= 1 &&
         target_seg_idx + 2 < old_pts.size()) {
       cand = old_pts;
-      if (is_vert) {
-        cand[target_seg_idx].x = new_coord;
-        cand[target_seg_idx + 1].x = new_coord;
-      } else {
-        cand[target_seg_idx].y = new_coord;
-        cand[target_seg_idx + 1].y = new_coord;
-      }
+      cand[target_seg_idx] =
+          make_pt(new_coord, along_coord(cand[target_seg_idx], is_vert));
+      cand[target_seg_idx + 1] =
+          make_pt(new_coord, along_coord(cand[target_seg_idx + 1], is_vert));
     } else if (old_pts.size() == 2) {
-      if (is_vert) {
-        if (std::abs(new_coord - a.x) <= 1e-6) {
-          cand = {a, b};
-        } else {
-          const unsigned need_dir = (new_coord > a.x) ? kRight : kLeft;
-          if ((sp.dirs & need_dir) && (dp.dirs & need_dir)) {
-            cand = {a, {new_coord, a.y}, {new_coord, b.y}, b};
-          } else {
-            const double span = std::abs(b.y - a.y);
-            double y_exit = a.y;
-            double y_enter = b.y;
-            if (b.y > a.y + 4.0 && (sp.dirs & kDown) && (dp.dirs & kUp)) {
-              const double stub = std::min(20.0, std::max(2.0, span * 0.25));
-              y_exit = a.y + stub;
-              y_enter = b.y - stub;
-            } else if (a.y > b.y + 4.0 && (sp.dirs & kUp) &&
-                       (dp.dirs & kDown)) {
-              const double stub = std::min(20.0, std::max(2.0, span * 0.25));
-              y_exit = a.y - stub;
-              y_enter = b.y + stub;
-            } else {
-              const double stub = std::max(cfg_.buffer + 4.0, 12.0);
-              y_exit =
-                  a.y + ((sp.dirs & kUp) && !(sp.dirs & kDown) ? -stub : stub);
-              y_enter =
-                  b.y + ((dp.dirs & kDown) && !(dp.dirs & kUp) ? stub : -stub);
-            }
-            cand = {a,
-                    {a.x, y_exit},
-                    {new_coord, y_exit},
-                    {new_coord, y_enter},
-                    {b.x, y_enter},
-                    b};
-          }
-        }
+      const double a_drag = drag_coord(a, is_vert);
+      const double a_along = along_coord(a, is_vert);
+      const double b_drag = drag_coord(b, is_vert);
+      const double b_along = along_coord(b, is_vert);
+      if (std::abs(new_coord - a_drag) <= 1e-6) {
+        cand = {a, b};
       } else {
-        if (std::abs(new_coord - a.y) <= 1e-6) {
-          cand = {a, b};
+        const unsigned pos_drag_dir = is_vert ? kRight : kDown;
+        const unsigned neg_drag_dir = is_vert ? kLeft : kUp;
+        const unsigned pos_along_dir = is_vert ? kDown : kRight;
+        const unsigned neg_along_dir = is_vert ? kUp : kLeft;
+        const unsigned need_dir =
+            (new_coord > a_drag) ? pos_drag_dir : neg_drag_dir;
+        if ((sp.dirs & need_dir) && (dp.dirs & need_dir)) {
+          cand = {a, make_pt(new_coord, a_along), make_pt(new_coord, b_along),
+                  b};
         } else {
-          const unsigned need_dir = (new_coord > a.y) ? kDown : kUp;
-          if ((sp.dirs & need_dir) && (dp.dirs & need_dir)) {
-            cand = {a, {a.x, new_coord}, {b.x, new_coord}, b};
+          const double span = std::abs(b_along - a_along);
+          double k_exit = a_along;
+          double k_enter = b_along;
+          if (b_along > a_along + 4.0 && (sp.dirs & pos_along_dir) &&
+              (dp.dirs & neg_along_dir)) {
+            const double stub = std::min(20.0, std::max(2.0, span * 0.25));
+            k_exit = a_along + stub;
+            k_enter = b_along - stub;
+          } else if (a_along > b_along + 4.0 && (sp.dirs & neg_along_dir) &&
+                     (dp.dirs & pos_along_dir)) {
+            const double stub = std::min(20.0, std::max(2.0, span * 0.25));
+            k_exit = a_along - stub;
+            k_enter = b_along + stub;
           } else {
-            const double span = std::abs(b.x - a.x);
-            double x_exit = a.x;
-            double x_enter = b.x;
-            if (b.x > a.x + 4.0 && (sp.dirs & kRight) && (dp.dirs & kLeft)) {
-              const double stub = std::min(20.0, std::max(2.0, span * 0.25));
-              x_exit = a.x + stub;
-              x_enter = b.x - stub;
-            } else if (a.x > b.x + 4.0 && (sp.dirs & kLeft) &&
-                       (dp.dirs & kRight)) {
-              const double stub = std::min(20.0, std::max(2.0, span * 0.25));
-              x_exit = a.x - stub;
-              x_enter = b.x + stub;
-            } else {
-              const double stub = std::max(cfg_.buffer + 4.0, 12.0);
-              x_exit = a.x + ((sp.dirs & kLeft) && !(sp.dirs & kRight) ? -stub
-                                                                       : stub);
-              x_enter =
-                  b.x +
-                  ((dp.dirs & kRight) && !(dp.dirs & kLeft) ? stub : -stub);
-            }
-            cand = {a,
-                    {x_exit, a.y},
-                    {x_exit, new_coord},
-                    {x_enter, new_coord},
-                    {x_enter, b.y},
-                    b};
+            const double stub = std::max(cfg_.buffer + 4.0, 12.0);
+            k_exit = a_along +
+                     ((sp.dirs & neg_along_dir) && !(sp.dirs & pos_along_dir)
+                          ? -stub
+                          : stub);
+            k_enter = b_along +
+                      ((dp.dirs & pos_along_dir) && !(dp.dirs & neg_along_dir)
+                           ? stub
+                           : -stub);
           }
+          cand = {a,
+                  make_pt(a_drag, k_exit),
+                  make_pt(new_coord, k_exit),
+                  make_pt(new_coord, k_enter),
+                  make_pt(b_drag, k_enter),
+                  b};
         }
       }
     } else if (target_seg_idx == 0) {
       cand.push_back(old_pts.front());
-      if (is_vert) {
-        const double split_y =
-            has_split_override ? split_override : 0.5 * (u.y + v.y);
-        cand.push_back({u.x, split_y});
-        cand.push_back({new_coord, split_y});
-        cand.push_back({new_coord, v.y});
-      } else {
-        const double split_x =
-            has_split_override ? split_override : 0.5 * (u.x + v.x);
-        cand.push_back({split_x, u.y});
-        cand.push_back({split_x, new_coord});
-        cand.push_back({v.x, new_coord});
-      }
+      const double split_k =
+          has_split_override
+              ? split_override
+              : 0.5 * (along_coord(u, is_vert) + along_coord(v, is_vert));
+      cand.push_back(make_pt(drag_coord(u, is_vert), split_k));
+      cand.push_back(make_pt(new_coord, split_k));
+      cand.push_back(make_pt(new_coord, along_coord(v, is_vert)));
       for (std::size_t k = 2; k < old_pts.size(); ++k) {
         cand.push_back(old_pts[k]);
       }
@@ -279,19 +236,13 @@ bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
       for (std::size_t k = 0; k + 2 < old_pts.size(); ++k) {
         cand.push_back(old_pts[k]);
       }
-      if (is_vert) {
-        const double split_y =
-            has_split_override ? split_override : 0.5 * (u.y + v.y);
-        cand.push_back({new_coord, u.y});
-        cand.push_back({new_coord, split_y});
-        cand.push_back({v.x, split_y});
-      } else {
-        const double split_x =
-            has_split_override ? split_override : 0.5 * (u.x + v.x);
-        cand.push_back({u.x, new_coord});
-        cand.push_back({split_x, new_coord});
-        cand.push_back({split_x, v.y});
-      }
+      const double split_k =
+          has_split_override
+              ? split_override
+              : 0.5 * (along_coord(u, is_vert) + along_coord(v, is_vert));
+      cand.push_back(make_pt(new_coord, along_coord(u, is_vert)));
+      cand.push_back(make_pt(new_coord, split_k));
+      cand.push_back(make_pt(drag_coord(v, is_vert), split_k));
       cand.push_back(old_pts.back());
     }
 

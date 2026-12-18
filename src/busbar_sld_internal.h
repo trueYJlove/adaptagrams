@@ -23,11 +23,8 @@ namespace sld_detail {
 
 constexpr std::size_t kTrackCExactGridMaxNodes = 400;
 
+using localroute::FiniteOr;
 using localroute::OrderedDoubleLess;
-
-inline double FiniteOr(double v, double fallback) {
-  return std::isfinite(v) ? v : fallback;
-}
 
 inline Rect SanitizeRect(Rect r) {
   const double l = FiniteOr(r.l, 0.0);
@@ -35,6 +32,17 @@ inline Rect SanitizeRect(Rect r) {
   const double w = std::max(1.0, FiniteOr(r.r - l, 1.0));
   const double h = std::max(1.0, FiniteOr(r.b - t, 1.0));
   return {l, t, l + w, t + h};
+}
+
+inline Rect MakeBusbarRect(double cx, double cy, const Rect& orig_r, bool vert,
+                           double min_span = 56.0) {
+  const double thick =
+      std::clamp(std::min(orig_r.r - orig_r.l, orig_r.b - orig_r.t), 4.0, 24.0);
+  const double span =
+      std::max(min_span, std::max(orig_r.r - orig_r.l, orig_r.b - orig_r.t));
+  const double w = vert ? thick : span;
+  const double h = vert ? span : thick;
+  return {cx - 0.5 * w, cy - 0.5 * h, cx + 0.5 * w, cy + 0.5 * h};
 }
 
 inline double SnapCoord(double v, double grid) {
@@ -87,7 +95,6 @@ struct MeasuredRadialTree {
   double depth = 0.0;
   double ox = 0.0;
   double oy = 1.0;
-  std::vector<double> entry_branch_offsets;
 };
 
 struct RadialSubtreeOptions {
@@ -127,7 +134,6 @@ struct SubstationBayCluster {
   std::vector<SubstationBusRadial> bot_bus_radials;
 };
 
-void EnforceMinSpacing1D(std::vector<double>* pos, double spacing);
 void EnforceBoundedMinSpacing1D(std::vector<double>* pos, double spacing,
                                 double lo, double hi);
 

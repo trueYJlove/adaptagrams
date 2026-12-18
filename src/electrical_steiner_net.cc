@@ -21,15 +21,11 @@
 namespace localroute {
 namespace {
 
-using electrical_detail::FindPinPtr;
-using electrical_detail::FinitePt;
 using electrical_detail::IsNonElectricalPhysicalDomain;
-using electrical_detail::kGeomEps;
 using electrical_detail::kMaxSteinerTerminals;
 using electrical_detail::kMinStaggerSeg;
 using electrical_detail::kPlanarEps;
 using electrical_detail::kQuantScale;
-using electrical_detail::OrderedDoubleLess;
 using electrical_detail::PlanarOrthoGraph;
 using electrical_detail::QuantizeCoord;
 using electrical_detail::QuantizePoint;
@@ -106,11 +102,13 @@ void EmitLSegments(Point u, Point v, int shape, std::vector<RawSegment>* out) {
 
 double ComputeSharedOverlapAtNode(Point center,
                                   const std::vector<RawSegment>& incident) {
-  double left_sum = 0.0, left_max = 0.0;
-  double right_sum = 0.0, right_max = 0.0;
-  double up_sum = 0.0, up_max = 0.0;
-  double down_sum = 0.0, down_max = 0.0;
-
+  // Indices: 0=right, 1=left, 2=down, 3=up.
+  double sum[4]{};
+  double mx[4]{};
+  auto record = [&](int idx, double len) {
+    sum[idx] += len;
+    mx[idx] = std::max(mx[idx], len);
+  };
   for (const RawSegment& s : incident) {
     Point other = s.b;
     if (SamePoint(s.b, center)) {
@@ -118,36 +116,21 @@ double ComputeSharedOverlapAtNode(Point center,
     } else if (!SamePoint(s.a, center)) {
       continue;
     }
-    if (std::abs(other.y - center.y) <= kPlanarEps) {
-      const double dx = other.x - center.x;
+    const double dx = other.x - center.x;
+    const double dy = other.y - center.y;
+    if (std::abs(dy) <= kPlanarEps) {
       const double len = std::abs(dx);
-      if (len <= kPlanarEps) {
-        continue;
-      }
-      if (dx > 0.0) {
-        right_sum += len;
-        right_max = std::max(right_max, len);
-      } else {
-        left_sum += len;
-        left_max = std::max(left_max, len);
-      }
-    } else if (std::abs(other.x - center.x) <= kPlanarEps) {
-      const double dy = other.y - center.y;
+      if (len > kPlanarEps) record(dx > 0.0 ? 0 : 1, len);
+    } else if (std::abs(dx) <= kPlanarEps) {
       const double len = std::abs(dy);
-      if (len <= kPlanarEps) {
-        continue;
-      }
-      if (dy > 0.0) {
-        down_sum += len;
-        down_max = std::max(down_max, len);
-      } else {
-        up_sum += len;
-        up_max = std::max(up_max, len);
-      }
+      if (len > kPlanarEps) record(dy > 0.0 ? 2 : 3, len);
     }
   }
-  return (left_sum - left_max) + (right_sum - right_max) + (up_sum - up_max) +
-         (down_sum - down_max);
+  double overlap = 0.0;
+  for (int i = 0; i < 4; ++i) {
+    overlap += sum[i] - mx[i];
+  }
+  return overlap;
 }
 
 void AppendOrthoAligned(std::vector<Point>* pts, Point target) {
@@ -225,30 +208,24 @@ bool TrySplitCrossJunction(const PlanarOrthoGraph& graph, std::size_t cross_v,
     if (delta < kMinStaggerSeg || jog < kMinStaggerSeg) {
       return false;
     }
-    Point p_shifted{}, corner{}, rejoin{};
-    if (horiz_trunk) {
-      p_shifted = QuantizePoint({p.x + sign_arm * delta, p.y});
-      const double y_jog = QuantizeCoord(p.y + sign_br * jog);
-      corner = {p_shifted.x, y_jog};
-      rejoin = {p.x, y_jog};
-      if (std::abs(p_shifted.x - p.x) < kMinStaggerSeg ||
-          std::abs(p_arm.x - p_shifted.x) < kMinStaggerSeg ||
-          std::abs(y_jog - p.y) < kMinStaggerSeg ||
-          std::abs(p_br.y - y_jog) < kMinStaggerSeg) {
-        return false;
-      }
-    } else {
-      p_shifted = QuantizePoint({p.x, p.y + sign_arm * delta});
-      const double x_jog = QuantizeCoord(p.x + sign_br * jog);
-      corner = {x_jog, p_shifted.y};
-      rejoin = {x_jog, p.y};
-      if (std::abs(p_shifted.y - p.y) < kMinStaggerSeg ||
-          std::abs(p_arm.y - p_shifted.y) < kMinStaggerSeg ||
-          std::abs(x_jog - p.x) < kMinStaggerSeg ||
-          std::abs(p_br.x - x_jog) < kMinStaggerSeg) {
-        return false;
-      }
+    auto mk = [&](double trunk_c, double br_c) -> Point {
+      return horiz_trunk ? Point{trunk_c, br_c} : Point{br_c, trunk_c};
+    };
+    const double p_trunk = horiz_trunk ? p.x : p.y;
+    const double p_br_c = horiz_trunk ? p.y : p.x;
+    const double arm_c = horiz_trunk ? p_arm.x : p_arm.y;
+    const double br_end_c = horiz_trunk ? p_br.y : p_br.x;
+    const double shifted_c = QuantizeCoord(p_trunk + sign_arm * delta);
+    const double jog_c = QuantizeCoord(p_br_c + sign_br * jog);
+    if (std::abs(shifted_c - p_trunk) < kMinStaggerSeg ||
+        std::abs(arm_c - shifted_c) < kMinStaggerSeg ||
+        std::abs(jog_c - p_br_c) < kMinStaggerSeg ||
+        std::abs(br_end_c - jog_c) < kMinStaggerSeg) {
+      return false;
     }
+    const Point p_shifted = mk(shifted_c, p_br_c);
+    const Point corner = mk(shifted_c, jog_c);
+    const Point rejoin = mk(p_trunk, jog_c);
     if (seg_conflicts(p_shifted, corner, arm_nbr, p_shifted, branch_nbr,
                       rejoin) ||
         seg_conflicts(corner, rejoin, arm_nbr, p_shifted, branch_nbr, rejoin)) {
@@ -465,71 +442,50 @@ PlanarOrthoGraph PlanarizeSegments(
     }
   };
 
-  for (const Interval& h : horiz) {
-    std::vector<double> cuts = {h.lo, h.hi};
-    const double x_start = h.lo + kPlanarEps;
-    const double x_end = h.hi - kPlanarEps;
-    if (x_start < x_end) {
-      auto vit = std::lower_bound(
-          vert.begin(), vert.end(), x_start,
-          [](const Interval& v, double target) {
-            return OrderedDoubleLess(v.fixed, target);
-          });
-      for (; vit != vert.end() && vit->fixed <= x_end; ++vit) {
-        if (h.fixed >= vit->lo - kPlanarEps &&
-            h.fixed <= vit->hi + kPlanarEps) {
-          cuts.push_back(vit->fixed);
+  auto split_intervals = [&](const std::vector<Interval>& prim,
+                             const std::vector<Interval>& ortho,
+                             const std::vector<Point>& req, bool is_horiz) {
+    for (const Interval& iv : prim) {
+      std::vector<double> cuts = {iv.lo, iv.hi};
+      const double start = iv.lo + kPlanarEps;
+      const double end = iv.hi - kPlanarEps;
+      if (start < end) {
+        auto oit = std::lower_bound(ortho.begin(), ortho.end(), start,
+                                    [](const Interval& o, double target) {
+                                      return OrderedDoubleLess(o.fixed, target);
+                                    });
+        for (; oit != ortho.end() && oit->fixed <= end; ++oit) {
+          if (iv.fixed >= oit->lo - kPlanarEps &&
+              iv.fixed <= oit->hi + kPlanarEps) {
+            cuts.push_back(oit->fixed);
+          }
+        }
+        auto rit = std::lower_bound(
+            req.begin(), req.end(), iv.fixed - kPlanarEps,
+            [is_horiz](const Point& p, double target) {
+              return OrderedDoubleLess(is_horiz ? p.y : p.x, target);
+            });
+        for (; rit != req.end() &&
+               (is_horiz ? rit->y : rit->x) <= iv.fixed + kPlanarEps;
+             ++rit) {
+          const double coord = is_horiz ? rit->x : rit->y;
+          if (coord > start && coord < end) {
+            cuts.push_back(coord);
+          }
         }
       }
-      auto rit = std::lower_bound(
-          req_yx.begin(), req_yx.end(), h.fixed - kPlanarEps,
-          [](const Point& p, double target) {
-            return OrderedDoubleLess(p.y, target);
-          });
-      for (; rit != req_yx.end() && rit->y <= h.fixed + kPlanarEps; ++rit) {
-        if (rit->x > x_start && rit->x < x_end) {
-          cuts.push_back(rit->x);
-        }
+      dedup_cuts(&cuts);
+      for (std::size_t i = 1; i < cuts.size(); ++i) {
+        const Point a = is_horiz ? Point{cuts[i - 1], iv.fixed}
+                                 : Point{iv.fixed, cuts[i - 1]};
+        const Point b =
+            is_horiz ? Point{cuts[i], iv.fixed} : Point{iv.fixed, cuts[i]};
+        add_edge(a, b);
       }
     }
-    dedup_cuts(&cuts);
-    for (std::size_t i = 1; i < cuts.size(); ++i) {
-      add_edge({cuts[i - 1], h.fixed}, {cuts[i], h.fixed});
-    }
-  }
-
-  for (const Interval& v : vert) {
-    std::vector<double> cuts = {v.lo, v.hi};
-    const double y_start = v.lo + kPlanarEps;
-    const double y_end = v.hi - kPlanarEps;
-    if (y_start < y_end) {
-      auto hit = std::lower_bound(
-          horiz.begin(), horiz.end(), y_start,
-          [](const Interval& h, double target) {
-            return OrderedDoubleLess(h.fixed, target);
-          });
-      for (; hit != horiz.end() && hit->fixed <= y_end; ++hit) {
-        if (v.fixed >= hit->lo - kPlanarEps &&
-            v.fixed <= hit->hi + kPlanarEps) {
-          cuts.push_back(hit->fixed);
-        }
-      }
-      auto rit = std::lower_bound(
-          req_xy.begin(), req_xy.end(), v.fixed - kPlanarEps,
-          [](const Point& p, double target) {
-            return OrderedDoubleLess(p.x, target);
-          });
-      for (; rit != req_xy.end() && rit->x <= v.fixed + kPlanarEps; ++rit) {
-        if (rit->y > y_start && rit->y < y_end) {
-          cuts.push_back(rit->y);
-        }
-      }
-    }
-    dedup_cuts(&cuts);
-    for (std::size_t i = 1; i < cuts.size(); ++i) {
-      add_edge({v.fixed, cuts[i - 1]}, {v.fixed, cuts[i]});
-    }
-  }
+  };
+  split_intervals(horiz, vert, req_yx, true);
+  split_intervals(vert, horiz, req_xy, false);
 
   return g;
 }
@@ -901,15 +857,14 @@ SteinerTreeResult BuildHvwRsmtWithStaggeredT(
       const int num_parent_states = (u == root) ? 1 : 2;
 
       for (int ps = 0; ps < num_parent_states; ++ps) {
-        std::vector<RawSegment> parent_seg;
-        if (u != root) {
-          EmitLSegments(pts[parent[u]], pts[u], ps, &parent_seg);
-        }
-
         if (d == 0) {
           dp[u][ps] = 0.0;
           best_child_shapes[u][ps].clear();
           continue;
+        }
+        std::vector<RawSegment> parent_seg;
+        if (u != root) {
+          EmitLSegments(pts[parent[u]], pts[u], ps, &parent_seg);
         }
 
         auto eval_combo = [&](const std::vector<int>& cs) -> double {

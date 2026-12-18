@@ -299,6 +299,23 @@ std::vector<Id> CollectParticipants(
       }
     }
   }
+  auto query_strip_batches = [&](const std::vector<Rect>& strips,
+                                 std::size_t batch_size,
+                                 std::size_t max_batches) {
+    std::vector<Rect> batch;
+    batch.reserve(batch_size);
+    std::size_t batches = 0;
+    for (std::size_t i = 0;
+         i < strips.size() && selected.size() < cap && batches < max_batches;
+         i += batch_size, ++batches) {
+      batch.clear();
+      const std::size_t end = std::min(strips.size(), i + batch_size);
+      for (std::size_t k = i; k < end; ++k) {
+        batch.push_back(strips[k]);
+      }
+      collect_from_blocks(index.QueryUnion(batch));
+    }
+  };
   if (has_short_bounds) {
     const std::int64_t cells_w =
         1LL + static_cast<std::int64_t>(std::floor(short_bounds.r / cfg.cell)) -
@@ -309,37 +326,11 @@ std::vector<Id> CollectParticipants(
     if (cells_w * cells_h <= 32) {
       collect_from_blocks(index.Query(short_bounds));
     } else {
-      constexpr std::size_t kShortBatchSize = 8;
-      std::vector<Rect> batch;
-      batch.reserve(kShortBatchSize);
-      for (std::size_t i = 0; i < short_strips.size() && selected.size() < cap;
-           i += kShortBatchSize) {
-        batch.clear();
-        const std::size_t end =
-            std::min(short_strips.size(), i + kShortBatchSize);
-        for (std::size_t k = i; k < end; ++k) {
-          batch.push_back(short_strips[k]);
-        }
-        collect_from_blocks(index.QueryUnion(batch));
-      }
+      query_strip_batches(short_strips, 8, short_strips.size());
     }
   }
   if (selected.size() < cap && !long_strips.empty()) {
-    constexpr std::size_t kBatchSize = 4;
-    const std::size_t max_batches = (selected.size() >= 128) ? 1 : 4;
-    std::vector<Rect> batch;
-    batch.reserve(kBatchSize);
-    std::size_t batches = 0;
-    for (std::size_t i = 0; i < long_strips.size() && selected.size() < cap &&
-                            batches < max_batches;
-         i += kBatchSize, ++batches) {
-      batch.clear();
-      const std::size_t end = std::min(long_strips.size(), i + kBatchSize);
-      for (std::size_t k = i; k < end; ++k) {
-        batch.push_back(long_strips[k]);
-      }
-      collect_from_blocks(index.QueryUnion(batch));
-    }
+    query_strip_batches(long_strips, 4, (selected.size() >= 128) ? 1 : 4);
   }
   if (selected.size() < 16) {
     std::vector<Rect> terminal_boxes;
@@ -525,24 +516,20 @@ void ComputeGroupFreeBounds(const Config& cfg, const SpatialGridIndex& index,
   if (cfg.pin_stub > cfg.buffer + 1e-6) {
     double stub_min = free_min;
     double stub_max = free_max;
+    auto clamp_pin_end = [&](double end_prim, double coord) {
+      if (end_prim < coord - 1e-3 && coord - end_prim >= cfg.pin_stub - 1e-6) {
+        stub_min = std::max(stub_min, end_prim + cfg.pin_stub);
+      } else if (end_prim > coord + 1e-3 &&
+                 end_prim - coord >= cfg.pin_stub - 1e-6) {
+        stub_max = std::min(stub_max, end_prim - cfg.pin_stub);
+      }
+    };
     for (const MiddleSegment* s : group.segs) {
       if (s->prev_is_pin) {
-        if (s->prev_prim < s->coord - 1e-3 &&
-            s->coord - s->prev_prim >= cfg.pin_stub - 1e-6) {
-          stub_min = std::max(stub_min, s->prev_prim + cfg.pin_stub);
-        } else if (s->prev_prim > s->coord + 1e-3 &&
-                   s->prev_prim - s->coord >= cfg.pin_stub - 1e-6) {
-          stub_max = std::min(stub_max, s->prev_prim - cfg.pin_stub);
-        }
+        clamp_pin_end(s->prev_prim, s->coord);
       }
       if (s->next_is_pin) {
-        if (s->next_prim < s->coord - 1e-3 &&
-            s->coord - s->next_prim >= cfg.pin_stub - 1e-6) {
-          stub_min = std::max(stub_min, s->next_prim + cfg.pin_stub);
-        } else if (s->next_prim > s->coord + 1e-3 &&
-                   s->next_prim - s->coord >= cfg.pin_stub - 1e-6) {
-          stub_max = std::min(stub_max, s->next_prim - cfg.pin_stub);
-        }
+        clamp_pin_end(s->next_prim, s->coord);
       }
     }
     if (stub_min > free_min && stub_min <= group.coord0 + 1e-6 &&
@@ -954,6 +941,15 @@ void PlanClusterTrackEdits(
     std::vector<bool> in_close_overlap;
     std::size_t close_count = 0;
 
+    auto fill_evenly_spaced = [&](double base, double step,
+                                  std::size_t idx_offset, bool tight_mode) {
+      for (std::size_t i = 0; i < m; ++i) {
+        targets[i] = base + static_cast<double>(i + idx_offset) * step;
+      }
+      have_targets = true;
+      used_tight = tight_mode;
+    };
+
     if (free_max > free_min + 0.5 && avail >= min_span) {
       const double step =
           bounded_both ? std::clamp((avail * 0.5) / static_cast<double>(m),
@@ -962,10 +958,7 @@ void PlanClusterTrackEdits(
       const double spread = static_cast<double>(m - 1) * step;
       const double start = std::clamp(union_mut.coord0 - 0.5 * spread, free_min,
                                       free_max - spread);
-      for (std::size_t i = 0; i < m; ++i) {
-        targets[i] = start + static_cast<double>(i) * step;
-      }
-      have_targets = true;
+      fill_evenly_spaced(start, step, 0, false);
     } else if (free_max > free_min + 0.5 &&
                avail / static_cast<double>(m - 1) >= cfg.min_track_gap - 1e-6) {
       const double max_step = avail / static_cast<double>(m - 1);
@@ -973,11 +966,7 @@ void PlanClusterTrackEdits(
       const double step =
           std::clamp(avail / static_cast<double>(m + 1), min_step, max_step);
       const double spread = static_cast<double>(m - 1) * step;
-      const double start = free_min + 0.5 * (avail - spread);
-      for (std::size_t i = 0; i < m; ++i) {
-        targets[i] = start + static_cast<double>(i) * step;
-      }
-      have_targets = true;
+      fill_evenly_spaced(free_min + 0.5 * (avail - spread), step, 0, false);
     } else {
       in_close_overlap.assign(m, false);
       for (std::size_t i = 0; i < m; ++i) {
@@ -1033,28 +1022,17 @@ void PlanClusterTrackEdits(
             const double spread = static_cast<double>(m - 1) * step;
             const double start = std::clamp(union_mut.coord0 - 0.5 * spread,
                                             tmin, tmax - spread);
-            for (std::size_t i = 0; i < m; ++i) {
-              targets[i] = start + static_cast<double>(i) * step;
-            }
-            have_targets = true;
-            used_tight = true;
+            fill_evenly_spaced(start, step, 0, true);
           } else if (!can_report_unseparable && tmax > tmin + 0.5 &&
                      free_max <= free_min + 0.5) {
             const double step = tavail / static_cast<double>(m + 1);
-            for (std::size_t i = 0; i < m; ++i) {
-              targets[i] = tmin + static_cast<double>(i + 1) * step;
-            }
-            have_targets = true;
-            used_tight = true;
+            fill_evenly_spaced(tmin, step, 1, true);
           }
         }
         if (!have_targets && !can_report_unseparable &&
             free_max > free_min + 0.5) {
           const double step = avail / static_cast<double>(m + 1);
-          for (std::size_t i = 0; i < m; ++i) {
-            targets[i] = free_min + static_cast<double>(i + 1) * step;
-          }
-          have_targets = true;
+          fill_evenly_spaced(free_min, step, 1, false);
         }
       }
     }
@@ -1175,20 +1153,10 @@ void PlanClusterTrackEdits(
               !IntervalsOverlap(a.min_k, a.max_k, g.min_k, g.max_k)) {
             continue;
           }
-          for (const MiddleSegment* s : g.segs) {
-            if (CrossesOrthoPrimVert(s->prev_prim, g.coord0, s->k_at_seg,
-                                     a.coord, a.k_at_seg, a.k_at_next) ||
-                CrossesOrthoPrimVert(g.coord0, s->next_prim, s->k_at_next,
-                                     a.coord, a.k_at_seg, a.k_at_next) ||
-                CrossesOrthoPrimVert(a.prev_prim, a.coord, a.k_at_seg, g.coord0,
-                                     s->k_at_seg, s->k_at_next) ||
-                CrossesOrthoPrimVert(a.coord, a.next_prim, a.k_at_next,
-                                     g.coord0, s->k_at_seg, s->k_at_next)) {
-              cross_conflict = true;
-              break;
-            }
+          if (CountGroupCrossings(g, g.coord0, a) > 0) {
+            cross_conflict = true;
+            break;
           }
-          if (cross_conflict) break;
         }
       }
 

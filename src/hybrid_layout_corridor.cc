@@ -54,58 +54,52 @@ bool OrthoSegProperlyCrosses(Point a0, Point a1, Point b0, Point b1) {
   const bool a_v = std::abs(a0.x - a1.x) <= kGeomEps;
   const bool b_h = std::abs(b0.y - b1.y) <= kGeomEps;
   const bool b_v = std::abs(b0.x - b1.x) <= kGeomEps;
-  if (a_h && b_v) {
-    const double hx0 = std::min(a0.x, a1.x);
-    const double hx1 = std::max(a0.x, a1.x);
-    const double hy = 0.5 * (a0.y + a1.y);
-    const double vx = 0.5 * (b0.x + b1.x);
-    const double vy0 = std::min(b0.y, b1.y);
-    const double vy1 = std::max(b0.y, b1.y);
-    return vx > hx0 + kGeomEps && vx < hx1 - kGeomEps && hy > vy0 + kGeomEps &&
-           hy < vy1 - kGeomEps;
+  if (!((a_h && b_v) || (a_v && b_h))) {
+    return false;
   }
   if (a_v && b_h) {
-    const double hx0 = std::min(b0.x, b1.x);
-    const double hx1 = std::max(b0.x, b1.x);
-    const double hy = 0.5 * (b0.y + b1.y);
-    const double vx = 0.5 * (a0.x + a1.x);
-    const double vy0 = std::min(a0.y, a1.y);
-    const double vy1 = std::max(a0.y, a1.y);
-    return vx > hx0 + kGeomEps && vx < hx1 - kGeomEps && hy > vy0 + kGeomEps &&
-           hy < vy1 - kGeomEps;
+    std::swap(a0, b0);
+    std::swap(a1, b1);
   }
-  return false;
+  const double hx0 = std::min(a0.x, a1.x);
+  const double hx1 = std::max(a0.x, a1.x);
+  const double hy = 0.5 * (a0.y + a1.y);
+  const double vx = 0.5 * (b0.x + b1.x);
+  const double vy0 = std::min(b0.y, b1.y);
+  const double vy1 = std::max(b0.y, b1.y);
+  return vx > hx0 + kGeomEps && vx < hx1 - kGeomEps && hy > vy0 + kGeomEps &&
+         hy < vy1 - kGeomEps;
+}
+
+template <typename Fn>
+void ForEachExistingWire(const CorridorRoutingState& st, Fn&& fn) {
+  for (const auto& prev : st.accepted_cross_wires) {
+    if (!fn(prev)) return;
+  }
+  for (const auto& rkv : st.ctx->phys_res.layered_routes) {
+    if (!fn(rkv.second)) return;
+  }
+  for (const auto& rkv : st.ctx->shifted_ctrl_routes) {
+    if (!fn(rkv.second)) return;
+  }
 }
 
 bool ConflictsWithExistingWires(const CorridorRoutingState& st,
                                 const std::vector<Point>& pts) {
-  auto hits_wire_segs = [&](const std::vector<Point>& other) -> bool {
+  bool conflict = false;
+  ForEachExistingWire(st, [&](const std::vector<Point>& other) {
     for (std::size_t i = 1; i < pts.size(); ++i) {
       for (std::size_t j = 1; j < other.size(); ++j) {
         if (OrthoSegmentsCollinearOverlap(pts[i - 1], pts[i], other[j - 1],
                                           other[j])) {
-          return true;
+          conflict = true;
+          return false;
         }
       }
     }
-    return false;
-  };
-  for (const auto& prev : st.accepted_cross_wires) {
-    if (hits_wire_segs(prev)) {
-      return true;
-    }
-  }
-  for (const auto& rkv : st.ctx->phys_res.layered_routes) {
-    if (hits_wire_segs(rkv.second)) {
-      return true;
-    }
-  }
-  for (const auto& rkv : st.ctx->shifted_ctrl_routes) {
-    if (hits_wire_segs(rkv.second)) {
-      return true;
-    }
-  }
-  return false;
+    return true;
+  });
+  return conflict;
 }
 
 std::size_t CountProperCrossings(const CorridorRoutingState& st,
@@ -116,28 +110,18 @@ std::size_t CountProperCrossings(const CorridorRoutingState& st,
   if (total_routes > 250) {
     return 0;
   }
-  auto count_against = [&](const std::vector<Point>& other) -> std::size_t {
-    std::size_t c_cnt = 0;
+  std::size_t sum = 0;
+  ForEachExistingWire(st, [&](const std::vector<Point>& other) {
     for (std::size_t i = 1; i < pts.size(); ++i) {
       for (std::size_t j = 1; j < other.size(); ++j) {
         if (OrthoSegProperlyCrosses(pts[i - 1], pts[i], other[j - 1],
                                     other[j])) {
-          ++c_cnt;
+          ++sum;
         }
       }
     }
-    return c_cnt;
-  };
-  std::size_t sum = 0;
-  for (const auto& prev : st.accepted_cross_wires) {
-    sum += count_against(prev);
-  }
-  for (const auto& rkv : st.ctx->phys_res.layered_routes) {
-    sum += count_against(rkv.second);
-  }
-  for (const auto& rkv : st.ctx->shifted_ctrl_routes) {
-    sum += count_against(rkv.second);
-  }
+    return true;
+  });
   return sum;
 }
 

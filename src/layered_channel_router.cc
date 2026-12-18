@@ -19,15 +19,6 @@ namespace localroute {
 namespace layered_detail {
 namespace {
 
-const Pin* FindBlockPin(const Block& b, Id pin_id) {
-  for (const Pin& p : b.pins) {
-    if (p.id == pin_id) {
-      return &p;
-    }
-  }
-  return nullptr;
-}
-
 struct NetSpanItem {
   std::uint64_t net_key = 0;
   double y_min = 0.0;
@@ -132,11 +123,12 @@ std::unordered_map<std::uint64_t, double> AssignCorridorTrackX(
 
     track_of_out->assign(c, 0);
     std::size_t num_tracks = 0;
-    if (dir_score > 0.0) {
-      std::vector<std::size_t> order(c);
-      for (std::size_t i = 0; i < c; ++i) {
-        order[i] = i;
-      }
+    const bool reverse = (dir_score > 0.0);
+    std::vector<std::size_t> order(c);
+    for (std::size_t i = 0; i < c; ++i) {
+      order[i] = i;
+    }
+    if (reverse) {
       std::sort(order.begin(), order.end(),
                 [&](std::size_t ia, std::size_t ib) {
                   const NetSpanItem& a = items[start + ia];
@@ -149,51 +141,31 @@ std::unordered_map<std::uint64_t, double> AssignCorridorTrackX(
                   }
                   return a.net_key < b.net_key;
                 });
-      using MaxActive = std::pair<double, std::size_t>;
-      std::priority_queue<MaxActive> active;
-      std::priority_queue<std::size_t, std::vector<std::size_t>,
-                          std::greater<std::size_t>>
-          free_tracks;
-      for (std::size_t u : order) {
-        const NetSpanItem& item = items[start + u];
-        while (!active.empty() && active.top().first - kTrackEps > item.y_max) {
-          free_tracks.push(active.top().second);
-          active.pop();
-        }
-        std::size_t tr = 0;
-        if (!free_tracks.empty()) {
-          tr = free_tracks.top();
-          free_tracks.pop();
-        } else {
-          tr = num_tracks++;
-        }
-        (*track_of_out)[u] = tr;
-        active.emplace(item.y_min, tr);
+    }
+    using MinActive = std::pair<double, std::size_t>;
+    std::priority_queue<MinActive, std::vector<MinActive>,
+                        std::greater<MinActive>>
+        active;
+    std::priority_queue<std::size_t, std::vector<std::size_t>,
+                        std::greater<std::size_t>>
+        free_tracks;
+    for (std::size_t u : order) {
+      const NetSpanItem& item = items[start + u];
+      const double start_k = reverse ? -item.y_max : item.y_min;
+      const double end_k = reverse ? -item.y_min : item.y_max;
+      while (!active.empty() && active.top().first + kTrackEps < start_k) {
+        free_tracks.push(active.top().second);
+        active.pop();
       }
-    } else {
-      using MinActive = std::pair<double, std::size_t>;
-      std::priority_queue<MinActive, std::vector<MinActive>,
-                          std::greater<MinActive>>
-          active;
-      std::priority_queue<std::size_t, std::vector<std::size_t>,
-                          std::greater<std::size_t>>
-          free_tracks;
-      for (std::size_t u = 0; u < c; ++u) {
-        const NetSpanItem& item = items[start + u];
-        while (!active.empty() && active.top().first + kTrackEps < item.y_min) {
-          free_tracks.push(active.top().second);
-          active.pop();
-        }
-        std::size_t tr = 0;
-        if (!free_tracks.empty()) {
-          tr = free_tracks.top();
-          free_tracks.pop();
-        } else {
-          tr = num_tracks++;
-        }
-        (*track_of_out)[u] = tr;
-        active.emplace(item.y_max, tr);
+      std::size_t tr = 0;
+      if (!free_tracks.empty()) {
+        tr = free_tracks.top();
+        free_tracks.pop();
+      } else {
+        tr = num_tracks++;
       }
+      (*track_of_out)[u] = tr;
+      active.emplace(end_k, tr);
     }
     return num_tracks;
   };
@@ -208,19 +180,13 @@ std::unordered_map<std::uint64_t, double> AssignCorridorTrackX(
       ++end;
     }
     const std::size_t c = end - start;
-
-    if (c == 1) {
-      track_x_by_net.emplace(
-          items[start].net_key,
-          TrackXCoordinate(corridor_l, corridor_r, 0, 1, end_clear));
-      start = end;
-      continue;
-    }
+    std::vector<std::size_t> track_of(c, 0);
+    std::size_t num_tracks = 1;
 
     // Use exact pairwise Horizontal Constraint Graph (HCG) + Kahn ordering for
     // small/medium overlap clusters (C <= 128); larger clusters skip O(C^2) HCG
     // construction and fall back to O(C log C) directional interval coloring.
-    if (c <= kMaxHcgClusterSize) {
+    if (c > 1 && c <= kMaxHcgClusterSize) {
       struct HcgEdge {
         std::size_t node = 0;
         std::size_t weight = 0;
@@ -313,7 +279,6 @@ std::unordered_map<std::uint64_t, double> AssignCorridorTrackX(
       }
 
       std::vector<bool> has_track(c, false);
-      std::vector<std::size_t> track_of(c, 0);
       std::vector<std::vector<std::pair<double, double>>> track_spans;
       for (std::size_t u : topo_order) {
         std::size_t min_tr = 0;
@@ -346,7 +311,7 @@ std::unordered_map<std::uint64_t, double> AssignCorridorTrackX(
         track_of[u] = chosen;
       }
 
-      std::size_t num_tracks = track_spans.size();
+      num_tracks = track_spans.size();
       const double usable_w =
           (corridor_r - end_clear) - (corridor_l + end_clear);
       if (num_tracks > 2 && usable_w > 0.0 &&
@@ -360,20 +325,11 @@ std::unordered_map<std::uint64_t, double> AssignCorridorTrackX(
           num_tracks = compact_num;
         }
       }
-      for (std::size_t u = 0; u < c; ++u) {
-        track_x_by_net.emplace(
-            items[start + u].net_key,
-            TrackXCoordinate(corridor_l, corridor_r, track_of[u], num_tracks,
-                             end_clear));
-      }
-      start = end;
-      continue;
+    } else if (c > kMaxHcgClusterSize) {
+      // Large cluster (C > 128): directional O(C log C) interval coloring.
+      num_tracks = run_directional_interval_coloring(start, end, &track_of);
     }
 
-    // Large cluster (C > 128): directional O(C log C) interval coloring.
-    std::vector<std::size_t> track_of;
-    const std::size_t num_tracks =
-        run_directional_interval_coloring(start, end, &track_of);
     for (std::size_t u = 0; u < c; ++u) {
       track_x_by_net.emplace(
           items[start + u].net_key,
@@ -383,26 +339,6 @@ std::unordered_map<std::uint64_t, double> AssignCorridorTrackX(
     start = end;
   }
   return track_x_by_net;
-}
-
-void AppendOrthoPoint(std::vector<Point>* pts, Point next) {
-  if (!pts) {
-    return;
-  }
-  if (!pts->empty() && pts->back() == next) {
-    return;
-  }
-  if (pts->size() >= 2) {
-    const Point& a = (*pts)[pts->size() - 2];
-    const Point& b = pts->back();
-    const bool col_x = (a.x == b.x && b.x == next.x);
-    const bool col_y = (a.y == b.y && b.y == next.y);
-    if (col_x || col_y) {
-      pts->back() = next;
-      return;
-    }
-  }
-  pts->push_back(next);
 }
 
 }  // namespace
@@ -634,63 +570,45 @@ void RouteLayeredCorridors(
         return false;
       }
 
-      if (ns_side < 0) {
-        bool has_above = false;
-        double above_b = -1e18;
-        for (std::size_t bi = 0; bi < col_bands[col_idx].size(); ++bi) {
-          if (bi == self_idx) {
-            continue;
-          }
-          const BlockYBand& band = col_bands[col_idx][bi];
-          if (band.t < block_rect.t + 1e-3) {
-            has_above = true;
-            above_b = std::max(above_b, band.b);
-          }
-        }
-        const double y_hi = block_rect.t - min_stub;
-        const double y_lo = has_above ? (above_b + obs_clear) : -1e18;
-        if (y_hi < y_lo) {
-          return false;
-        }
-        double pref_y = block_rect.t - pref_stub;
-        if (pref_y < y_lo) {
-          pref_y = 0.5 * (y_lo + y_hi);
-        }
-        pref_y = std::min(pref_y, y_hi);
-        *y_lo_out = y_lo;
-        *y_hi_out = y_hi;
-        *pref_y_out = pref_y;
-        *gap_slot_out = static_cast<int>(self_idx);
-        return true;
-      }
-
-      bool has_below = false;
-      double below_t = 1e18;
+      double nbr_edge = (ns_side < 0) ? -1e18 : 1e18;
+      bool has_nbr = false;
       for (std::size_t bi = 0; bi < col_bands[col_idx].size(); ++bi) {
         if (bi == self_idx) {
           continue;
         }
         const BlockYBand& band = col_bands[col_idx][bi];
-        if (band.b > block_rect.b - 1e-3) {
-          has_below = true;
-          below_t = std::min(below_t, band.t);
+        if (ns_side < 0 ? (band.t < block_rect.t + 1e-3)
+                        : (band.b > block_rect.b - 1e-3)) {
+          has_nbr = true;
+          nbr_edge = (ns_side < 0) ? std::max(nbr_edge, band.b)
+                                   : std::min(nbr_edge, band.t);
         }
       }
-      const double y_lo = block_rect.b + min_stub;
-      const double y_hi = has_below ? (below_t - obs_clear) : 1e18;
+      const double y_lo = (ns_side < 0)
+                              ? (has_nbr ? (nbr_edge + obs_clear) : -1e18)
+                              : (block_rect.b + min_stub);
+      const double y_hi = (ns_side < 0)
+                              ? (block_rect.t - min_stub)
+                              : (has_nbr ? (nbr_edge - obs_clear) : 1e18);
       if (y_hi < y_lo) {
         return false;
       }
-      double pref_y = block_rect.b + pref_stub;
-      if (pref_y > y_hi) {
+      double pref_y = (ns_side < 0) ? (block_rect.t - pref_stub)
+                                    : (block_rect.b + pref_stub);
+      if ((ns_side < 0 && pref_y < y_lo) || (ns_side > 0 && pref_y > y_hi)) {
         pref_y = 0.5 * (y_lo + y_hi);
       }
-      pref_y = std::max(pref_y, y_lo);
       *y_lo_out = y_lo;
       *y_hi_out = y_hi;
-      *pref_y_out = pref_y;
-      *gap_slot_out = static_cast<int>(self_idx + 1);
+      *pref_y_out =
+          (ns_side < 0) ? std::min(pref_y, y_hi) : std::max(pref_y, y_lo);
+      *gap_slot_out = static_cast<int>(self_idx + (ns_side < 0 ? 0 : 1));
       return true;
+    };
+
+    auto has_corridor_room = [&](std::size_t c_idx) -> bool {
+      return col_has_real[c_idx] && col_has_real[c_idx + 1] &&
+             col_l[c_idx + 1] - col_r[c_idx] >= 2.0 * end_clear;
     };
 
     for (const RoutedEdgePlan& ep : plan.edges) {
@@ -710,8 +628,8 @@ void RouteLayeredCorridors(
         fallback_set.insert(ep.conn_id);
         continue;
       }
-      const Pin* sp = FindBlockPin(src_bit->second, ep.src_pin);
-      const Pin* dp = FindBlockPin(dst_bit->second, ep.dst_pin);
+      const Pin* sp = FindPinPtr(src_bit->second, ep.src_pin);
+      const Pin* dp = FindPinPtr(dst_bit->second, ep.dst_pin);
       if (!sp || !dp) {
         fallback_set.insert(ep.conn_id);
         continue;
@@ -719,81 +637,55 @@ void RouteLayeredCorridors(
 
       if (ep.is_reverse_corridor) {
         if ((sp->dirs & kLeft) == 0 || (dp->dirs & kRight) == 0 ||
-            ep.src_layer != ep.dst_layer + 1 || ep.src_layer >= num_layers) {
-          fallback_set.insert(ep.conn_id);
-          continue;
-        }
-        const std::size_t c_idx = ep.dst_layer;
-        if (!col_has_real[c_idx] || !col_has_real[c_idx + 1] ||
-            col_l[c_idx + 1] - col_r[c_idx] < 2.0 * end_clear) {
+            ep.src_layer != ep.dst_layer + 1 || ep.src_layer >= num_layers ||
+            !has_corridor_room(ep.dst_layer)) {
           fallback_set.insert(ep.conn_id);
           continue;
         }
         const Point a = PinPosition(src_rit->second, *sp);
         const Point b = PinPosition(dst_rit->second, *dp);
-        ++corridor_net_edge_count[c_idx][ep.net_key];
+        ++corridor_net_edge_count[ep.dst_layer][ep.net_key];
         prepared.push_back({&ep, EdgeMode::kReverseCorridor, a, b, 0.0, 0.0,
                             0.0, 0.0, 0, 0, 0, 0.0, false, false, false});
         continue;
       }
 
       const int dst_ns_side = ClassifyNorthSouthSide(dp->dirs, dp->y);
-      if (!ep.is_global_bus && ep.dummy_slot_indices.empty() &&
+      const int src_ns_side = ClassifyNorthSouthSide(sp->dirs, sp->y);
+      const bool east_to_ns =
+          !ep.is_global_bus && ep.dummy_slot_indices.empty() &&
           ep.dst_layer == ep.src_layer + 1 && ep.dst_layer < num_layers &&
           (sp->dirs & kRight) != 0 && (dp->dirs & kLeft) == 0 &&
-          dst_ns_side != 0) {
-        const std::size_t c_idx = ep.src_layer;
-        if (!col_has_real[c_idx] || !col_has_real[c_idx + 1] ||
-            col_l[c_idx + 1] - col_r[c_idx] < 2.0 * end_clear) {
-          fallback_set.insert(ep.conn_id);
-          continue;
-        }
-        const Point a = PinPosition(src_rit->second, *sp);
-        const Point b = PinPosition(dst_rit->second, *dp);
-        double y_lo = 0.0;
-        double y_hi = 0.0;
-        double pref_y = 0.0;
-        int gap_slot = 0;
-        if (a.x > b.x ||
-            !compute_ns_turn_range(ep.dst_layer, dst_rit->second, dst_ns_side,
-                                   &y_lo, &y_hi, &pref_y, &gap_slot)) {
-          fallback_set.insert(ep.conn_id);
-          continue;
-        }
-        ++corridor_net_edge_count[c_idx][ep.net_key];
-        prepared.push_back({&ep, EdgeMode::kAdjacentEastToNs, a, b, 0.0, pref_y,
-                            y_lo, y_hi, ep.dst_layer, gap_slot, dst_ns_side,
-                            b.x, false, false, false});
-        continue;
-      }
-
-      const int src_ns_side = ClassifyNorthSouthSide(sp->dirs, sp->y);
-      if (!ep.is_global_bus && ep.dummy_slot_indices.empty() &&
+          dst_ns_side != 0;
+      const bool ns_to_west =
+          !east_to_ns && !ep.is_global_bus && ep.dummy_slot_indices.empty() &&
           ep.dst_layer == ep.src_layer + 1 && ep.dst_layer < num_layers &&
           (sp->dirs & kRight) == 0 && src_ns_side != 0 &&
-          (dp->dirs & kLeft) != 0) {
+          (dp->dirs & kLeft) != 0;
+      if (east_to_ns || ns_to_west) {
         const std::size_t c_idx = ep.src_layer;
-        if (!col_has_real[c_idx] || !col_has_real[c_idx + 1] ||
-            col_l[c_idx + 1] - col_r[c_idx] < 2.0 * end_clear) {
-          fallback_set.insert(ep.conn_id);
-          continue;
-        }
+        const std::size_t blk_layer = east_to_ns ? ep.dst_layer : ep.src_layer;
+        const Rect& blk_rect = east_to_ns ? dst_rit->second : src_rit->second;
+        const int ns_side = east_to_ns ? dst_ns_side : src_ns_side;
         const Point a = PinPosition(src_rit->second, *sp);
         const Point b = PinPosition(dst_rit->second, *dp);
         double y_lo = 0.0;
         double y_hi = 0.0;
         double pref_y = 0.0;
         int gap_slot = 0;
-        if (a.x > b.x ||
-            !compute_ns_turn_range(ep.src_layer, src_rit->second, src_ns_side,
-                                   &y_lo, &y_hi, &pref_y, &gap_slot)) {
+        if (!has_corridor_room(c_idx) || a.x > b.x ||
+            !compute_ns_turn_range(blk_layer, blk_rect, ns_side, &y_lo, &y_hi,
+                                   &pref_y, &gap_slot)) {
           fallback_set.insert(ep.conn_id);
           continue;
         }
         ++corridor_net_edge_count[c_idx][ep.net_key];
-        prepared.push_back({&ep, EdgeMode::kAdjacentNsToWest, a, b, 0.0, pref_y,
-                            y_lo, y_hi, ep.src_layer, gap_slot, src_ns_side,
-                            a.x, false, false, false});
+        prepared.push_back({&ep,
+                            east_to_ns ? EdgeMode::kAdjacentEastToNs
+                                       : EdgeMode::kAdjacentNsToWest,
+                            a, b, 0.0, pref_y, y_lo, y_hi, blk_layer, gap_slot,
+                            ns_side, east_to_ns ? b.x : a.x, false, false,
+                            false});
         continue;
       }
 
@@ -818,16 +710,11 @@ void RouteLayeredCorridors(
       // clearances.
       bool corridor_room_ok = true;
       if (ep.is_global_bus) {
-        if (!col_has_real[ep.src_layer] || !col_has_real[ep.src_layer + 1] ||
-            col_l[ep.src_layer + 1] - col_r[ep.src_layer] < 2.0 * end_clear ||
-            !col_has_real[ep.dst_layer - 1] || !col_has_real[ep.dst_layer] ||
-            col_l[ep.dst_layer] - col_r[ep.dst_layer - 1] < 2.0 * end_clear) {
-          corridor_room_ok = false;
-        }
+        corridor_room_ok = has_corridor_room(ep.src_layer) &&
+                           has_corridor_room(ep.dst_layer - 1);
       } else {
         for (std::size_t ml = ep.src_layer; ml < ep.dst_layer; ++ml) {
-          if (!col_has_real[ml] || !col_has_real[ml + 1] ||
-              col_l[ml + 1] - col_r[ml] < 2.0 * end_clear) {
+          if (!has_corridor_room(ml)) {
             corridor_room_ok = false;
             break;
           }
@@ -1102,6 +989,26 @@ void RouteLayeredCorridors(
       return (col_r[c_idx] + col_l[c_idx + 1]) * 0.5;
     };
 
+    auto emit_corridor_jog = [&](std::size_t c_idx, std::uint64_t net_key,
+                                 double y0, double y1,
+                                 std::vector<Point>* pts) -> bool {
+      if (std::abs(y0 - y1) < kStraightEps) {
+        if (y0 != y1) {
+          const double xm = pick_corridor_jog_x(c_idx, net_key);
+          pts->push_back({xm, y0});
+          pts->push_back({xm, y1});
+        }
+        return true;
+      }
+      const auto it = corridor_track_x[c_idx].find(net_key);
+      if (it == corridor_track_x[c_idx].end()) {
+        return false;
+      }
+      pts->push_back({it->second, y0});
+      pts->push_back({it->second, y1});
+      return true;
+    };
+
     // 6. Stitch exact orthogonal polylines with PinPosition() endpoints.
     for (const PreparedEdge& pe : prepared) {
       if (pe.dropped) {
@@ -1112,151 +1019,64 @@ void RouteLayeredCorridors(
       pts.reserve(6 + ep.dummy_slot_indices.size() * 2);
       pts.push_back(pe.a);
 
-      if (pe.mode == EdgeMode::kReverseCorridor) {
-        const std::size_t c_idx = ep.dst_layer;
-        if (std::abs(pe.a.y - pe.b.y) < kStraightEps) {
-          if (pe.a.y == pe.b.y) {
-            AppendOrthoPoint(&pts, pe.b);
-          } else {
-            const double xm = pick_corridor_jog_x(c_idx, ep.net_key);
-            AppendOrthoPoint(&pts, {xm, pe.a.y});
-            AppendOrthoPoint(&pts, {xm, pe.b.y});
-            AppendOrthoPoint(&pts, pe.b);
-          }
-        } else {
-          const auto it = corridor_track_x[c_idx].find(ep.net_key);
-          if (it == corridor_track_x[c_idx].end()) {
-            fallback_set.insert(ep.conn_id);
-            continue;
-          }
-          const double xk = it->second;
-          AppendOrthoPoint(&pts, {xk, pe.a.y});
-          AppendOrthoPoint(&pts, {xk, pe.b.y});
-          AppendOrthoPoint(&pts, pe.b);
-        }
+      bool ok = true;
+      if (pe.mode == EdgeMode::kReverseCorridor ||
+          (pe.mode == EdgeMode::kForward && !ep.is_global_bus &&
+           ep.dummy_slot_indices.empty())) {
+        const std::size_t c_idx = (pe.mode == EdgeMode::kReverseCorridor)
+                                      ? ep.dst_layer
+                                      : ep.src_layer;
+        ok = emit_corridor_jog(c_idx, ep.net_key, pe.a.y, pe.b.y, &pts);
       } else if (pe.mode == EdgeMode::kAdjacentEastToNs) {
         if (pe.ns_direct_l) {
-          AppendOrthoPoint(&pts, {pe.b.x, pe.a.y});
-          AppendOrthoPoint(&pts, pe.b);
-        } else if (std::abs(pe.a.y - pe.ns_turn_y) < kStraightEps) {
-          if (pe.a.y == pe.ns_turn_y) {
-            AppendOrthoPoint(&pts, {pe.b.x, pe.ns_turn_y});
-            AppendOrthoPoint(&pts, pe.b);
-          } else {
-            const double xm = pick_corridor_jog_x(ep.src_layer, ep.net_key);
-            AppendOrthoPoint(&pts, {xm, pe.a.y});
-            AppendOrthoPoint(&pts, {xm, pe.ns_turn_y});
-            AppendOrthoPoint(&pts, {pe.b.x, pe.ns_turn_y});
-            AppendOrthoPoint(&pts, pe.b);
-          }
+          pts.push_back({pe.b.x, pe.a.y});
         } else {
-          const auto it = corridor_track_x[ep.src_layer].find(ep.net_key);
-          if (it == corridor_track_x[ep.src_layer].end()) {
-            fallback_set.insert(ep.conn_id);
-            continue;
-          }
-          const double xk = it->second;
-          AppendOrthoPoint(&pts, {xk, pe.a.y});
-          AppendOrthoPoint(&pts, {xk, pe.ns_turn_y});
-          AppendOrthoPoint(&pts, {pe.b.x, pe.ns_turn_y});
-          AppendOrthoPoint(&pts, pe.b);
+          ok = emit_corridor_jog(ep.src_layer, ep.net_key, pe.a.y, pe.ns_turn_y,
+                                 &pts);
+          pts.push_back({pe.b.x, pe.ns_turn_y});
         }
       } else if (pe.mode == EdgeMode::kAdjacentNsToWest) {
         if (pe.ns_direct_l) {
-          AppendOrthoPoint(&pts, {pe.a.x, pe.b.y});
-          AppendOrthoPoint(&pts, pe.b);
-        } else if (std::abs(pe.ns_turn_y - pe.b.y) < kStraightEps) {
-          AppendOrthoPoint(&pts, {pe.a.x, pe.ns_turn_y});
-          if (pe.ns_turn_y != pe.b.y) {
-            const double xm = pick_corridor_jog_x(ep.src_layer, ep.net_key);
-            AppendOrthoPoint(&pts, {xm, pe.ns_turn_y});
-            AppendOrthoPoint(&pts, {xm, pe.b.y});
-          }
-          AppendOrthoPoint(&pts, pe.b);
+          pts.push_back({pe.a.x, pe.b.y});
         } else {
-          const auto it = corridor_track_x[ep.src_layer].find(ep.net_key);
-          if (it == corridor_track_x[ep.src_layer].end()) {
-            fallback_set.insert(ep.conn_id);
-            continue;
-          }
-          const double xk = it->second;
-          AppendOrthoPoint(&pts, {pe.a.x, pe.ns_turn_y});
-          AppendOrthoPoint(&pts, {xk, pe.ns_turn_y});
-          AppendOrthoPoint(&pts, {xk, pe.b.y});
-          AppendOrthoPoint(&pts, pe.b);
+          pts.push_back({pe.a.x, pe.ns_turn_y});
+          ok = emit_corridor_jog(ep.src_layer, ep.net_key, pe.ns_turn_y, pe.b.y,
+                                 &pts);
         }
       } else if (ep.is_global_bus) {
         const auto it_src = corridor_track_x[ep.src_layer].find(ep.net_key);
         const auto it_dst = corridor_track_x[ep.dst_layer - 1].find(ep.net_key);
         if (it_src == corridor_track_x[ep.src_layer].end() ||
             it_dst == corridor_track_x[ep.dst_layer - 1].end()) {
-          fallback_set.insert(ep.conn_id);
-          continue;
-        }
-        const double x_src = it_src->second;
-        const double x_dst = it_dst->second;
-        AppendOrthoPoint(&pts, {x_src, pe.a.y});
-        AppendOrthoPoint(&pts, {x_src, pe.y_bus});
-        AppendOrthoPoint(&pts, {x_dst, pe.y_bus});
-        AppendOrthoPoint(&pts, {x_dst, pe.b.y});
-        AppendOrthoPoint(&pts, pe.b);
-      } else if (ep.dummy_slot_indices.empty()) {
-        if (std::abs(pe.a.y - pe.b.y) < kStraightEps) {
-          // Exact horizontal straight line when pin Y coordinates align; if
-          // slightly misaligned within epsilon, add a small corridor step so
-          // ValidateAndSimplifyRoute receives strictly orthogonal segments.
-          if (pe.a.y == pe.b.y) {
-            AppendOrthoPoint(&pts, pe.b);
-          } else {
-            const double xm = pick_corridor_jog_x(ep.src_layer, ep.net_key);
-            AppendOrthoPoint(&pts, {xm, pe.a.y});
-            AppendOrthoPoint(&pts, {xm, pe.b.y});
-            AppendOrthoPoint(&pts, pe.b);
-          }
+          ok = false;
         } else {
-          const auto it = corridor_track_x[ep.src_layer].find(ep.net_key);
-          if (it == corridor_track_x[ep.src_layer].end()) {
-            fallback_set.insert(ep.conn_id);
-            continue;
-          }
-          const double xk = it->second;
-          AppendOrthoPoint(&pts, {xk, pe.a.y});
-          AppendOrthoPoint(&pts, {xk, pe.b.y});
-          AppendOrthoPoint(&pts, pe.b);
+          pts.push_back({it_src->second, pe.a.y});
+          pts.push_back({it_src->second, pe.y_bus});
+          pts.push_back({it_dst->second, pe.y_bus});
+          pts.push_back({it_dst->second, pe.b.y});
         }
       } else {
         double cur_y = pe.a.y;
         std::size_t cur_layer = ep.src_layer;
-        bool ok = true;
         for (std::size_t di : ep.dummy_slot_indices) {
-          const auto it = corridor_track_x[cur_layer].find(ep.net_key);
-          if (it == corridor_track_x[cur_layer].end()) {
+          const double next_y = dummy_y[di];
+          if (!emit_corridor_jog(cur_layer, ep.net_key, cur_y, next_y, &pts)) {
             ok = false;
             break;
           }
-          const double xk = it->second;
-          const double next_y = dummy_y[di];
-          AppendOrthoPoint(&pts, {xk, cur_y});
-          AppendOrthoPoint(&pts, {xk, next_y});
           cur_y = next_y;
           ++cur_layer;
         }
         if (ok) {
-          const auto it_last = corridor_track_x[cur_layer].find(ep.net_key);
-          if (it_last == corridor_track_x[cur_layer].end()) {
-            ok = false;
-          } else {
-            const double x_last = it_last->second;
-            AppendOrthoPoint(&pts, {x_last, cur_y});
-            AppendOrthoPoint(&pts, {x_last, pe.b.y});
-            AppendOrthoPoint(&pts, pe.b);
-          }
-        }
-        if (!ok) {
-          fallback_set.insert(ep.conn_id);
-          continue;
+          ok = emit_corridor_jog(cur_layer, ep.net_key, cur_y, pe.b.y, &pts);
         }
       }
+      if (!ok) {
+        fallback_set.insert(ep.conn_id);
+        continue;
+      }
+      pts.push_back(pe.b);
+      SimplifyOrthoPoints(&pts);
 
       if (pts.size() >= 2 && pts.front() == pe.a && pts.back() == pe.b) {
         layered_routes_out->emplace_back(ep.conn_id, std::move(pts));

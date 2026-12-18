@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -190,13 +191,12 @@ struct ComponentLayeringResult {
   bool skipped_due_to_budget = false;
   std::vector<LocalEdge> cedges;
   std::vector<std::size_t> layer;
-  std::size_t max_layer = 0;
   std::size_t num_layers = 0;
   std::vector<bool> is_feedback_node;
   std::vector<bool> is_feedback_chain_node;
   std::vector<std::size_t> flipped_local_indices;
   std::vector<std::uint64_t> global_bus_order;
-  std::unordered_map<std::uint64_t, std::size_t> global_bus_set_map;
+  std::unordered_set<std::uint64_t> global_bus_set;
   std::vector<LayeredNode> lnodes;
   std::vector<std::vector<std::size_t>> layers;
   std::vector<SegEdge> seg_edges;

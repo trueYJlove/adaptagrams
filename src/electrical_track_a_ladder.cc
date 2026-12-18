@@ -33,11 +33,6 @@ bool TryPlaceLadderTrackA(
     return false;
   }
 
-  auto get_hint = [&](Id bid) -> BlockLayoutHint {
-    const auto it = hints.find(bid);
-    return (it != hints.end()) ? it->second : BlockLayoutHint{};
-  };
-
   std::unordered_map<Id, std::size_t> id_to_idx;
   id_to_idx.reserve(movable_ids.size());
   for (std::size_t i = 0; i < movable_ids.size(); ++i) {
@@ -70,7 +65,7 @@ bool TryPlaceLadderTrackA(
   std::vector<bool> is_rail_ref(n, false);
   std::vector<bool> is_source_blk(n, false);
   for (std::size_t i = 0; i < n; ++i) {
-    const BlockLayoutHint h = get_hint(movable_ids[i]);
+    const BlockLayoutHint h = HintOrDefault(hints, movable_ids[i]);
     if (h.electrical_role == ElectricalRole::kIsolationBarrier) {
       return false;
     }
@@ -170,15 +165,13 @@ bool TryPlaceLadderTrackA(
     }
   }
   if (!vert_source_shunts.empty()) {
-    std::size_t rem_non_shunt = 0;
+    std::size_t non_shunt_non_ref = 0;
     for (std::size_t i = 0; i < n; ++i) {
-      if (!is_shunt[i] && !is_rail_ref[i] &&
-          std::find(vert_source_shunts.begin(), vert_source_shunts.end(), i) ==
-              vert_source_shunts.end()) {
-        ++rem_non_shunt;
+      if (!is_shunt[i] && !is_rail_ref[i]) {
+        ++non_shunt_non_ref;
       }
     }
-    if (rem_non_shunt >= 2) {
+    if (non_shunt_non_ref >= 2 + vert_source_shunts.size()) {
       for (std::size_t idx : vert_source_shunts) {
         is_shunt[idx] = true;
         ++shunt_cnt;
@@ -366,7 +359,7 @@ bool TryPlaceLadderTrackA(
       return 0;
     }
     const Id bid = movable_ids[idx];
-    const BlockLayoutHint h = get_hint(bid);
+    const BlockLayoutHint h = HintOrDefault(hints, bid);
     if (h.electrical_role == ElectricalRole::kLoad) {
       return 3;
     }
@@ -407,9 +400,7 @@ bool TryPlaceLadderTrackA(
   const double shunt_gap =
       std::max(cfg.wire_channel_step + 16.0, 2.0 * obs_buf + 20.0);
   const double row_gap = std::max(cfg.row_gap, 2.0 * obs_buf + 32.0);
-  const double stub_dist =
-      std::max({cfg.corridor_end_clearance, obs_buf + 4.0,
-                cfg.grid_snap > 0.0 ? cfg.grid_snap : 5.0});
+  const double stub_dist = ComputeElectricalStubDist(cfg);
   const double track_step = std::max(8.0, cfg.wire_channel_step);
 
   auto spine_pin_y_offset = [&](Id bid, double ht) -> double {
@@ -434,9 +425,8 @@ bool TryPlaceLadderTrackA(
   for (std::size_t u : best_spine) {
     const Id bid = movable_ids[u];
     const Rect& r = blocks.at(bid).rect;
-    const BlockLayoutHint h = get_hint(bid);
-    const double raw_bh = r.b - r.t;
-    const double bh = std::max(1.0, std::isfinite(raw_bh) ? raw_bh : 1.0);
+    const BlockLayoutHint h = HintOrDefault(hints, bid);
+    const double bh = SafeRectDims(r).second;
     const double py_off = spine_pin_y_offset(bid, bh);
     max_spine_above = std::max(max_spine_above, py_off + h.label_top_pad);
     max_spine_below =
@@ -445,13 +435,14 @@ bool TryPlaceLadderTrackA(
   const double spine_axis_y = SnapVal(max_spine_above, cfg.grid_snap);
   double max_shunt_top_pad = 0.0;
   for (std::size_t su : head_shunts) {
-    max_shunt_top_pad =
-        std::max(max_shunt_top_pad, get_hint(movable_ids[su]).label_top_pad);
+    max_shunt_top_pad = std::max(
+        max_shunt_top_pad, HintOrDefault(hints, movable_ids[su]).label_top_pad);
   }
   for (const auto& sl : slot_shunts) {
     for (std::size_t su : sl) {
       max_shunt_top_pad =
-          std::max(max_shunt_top_pad, get_hint(movable_ids[su]).label_top_pad);
+          std::max(max_shunt_top_pad,
+                   HintOrDefault(hints, movable_ids[su]).label_top_pad);
     }
   }
   const double shunt_row_top =
@@ -496,11 +487,8 @@ bool TryPlaceLadderTrackA(
       const std::size_t su = group[si];
       const Id sbid = movable_ids[su];
       const Rect& sorig = blocks.at(sbid).rect;
-      const BlockLayoutHint sh = get_hint(sbid);
-      const double raw_sw = sorig.r - sorig.l;
-      const double raw_sht = sorig.b - sorig.t;
-      const double sw = std::max(1.0, std::isfinite(raw_sw) ? raw_sw : 1.0);
-      const double sht = std::max(1.0, std::isfinite(raw_sht) ? raw_sht : 1.0);
+      const BlockLayoutHint sh = HintOrDefault(hints, sbid);
+      const auto [sw, sht] = SafeRectDims(sorig);
       const double snl = SnapVal(sx + sh.label_left_pad, cfg.grid_snap);
       const double snt = shunt_row_top;
       const Rect srect{snl, snt, snl + sw, snt + sht};
@@ -519,15 +507,14 @@ bool TryPlaceLadderTrackA(
 
   place_shunt_group(head_shunts, spine_shunt_gap);
 
+  const auto pair_label_w =
+      BuildPairMaxLabelWidth(conns, edge_hints, id_to_idx);
   for (std::size_t i = 0; i < m; ++i) {
     const std::size_t u = best_spine[i];
     const Id bid = movable_ids[u];
     const Rect& orig = blocks.at(bid).rect;
-    const BlockLayoutHint h = get_hint(bid);
-    const double raw_w = orig.r - orig.l;
-    const double raw_ht = orig.b - orig.t;
-    const double w = std::max(1.0, std::isfinite(raw_w) ? raw_w : 1.0);
-    const double ht = std::max(1.0, std::isfinite(raw_ht) ? raw_ht : 1.0);
+    const BlockLayoutHint h = HintOrDefault(hints, bid);
+    const auto [w, ht] = SafeRectDims(orig);
     const double nl = SnapVal(cursor_x + h.label_left_pad, cfg.grid_snap);
     const double py_off = spine_pin_y_offset(bid, ht);
     const double nt = spine_axis_y - py_off;
@@ -537,19 +524,10 @@ bool TryPlaceLadderTrackA(
     record_return_pin_x(u, spine_rect);
     double edge_label_gap = 0.0;
     if (i + 1 < m) {
-      const Id next_bid = movable_ids[best_spine[i + 1]];
-      for (const auto& ckv : conns) {
-        const Conn& c = ckv.second;
-        if ((c.src == bid && c.dst == next_bid) ||
-            (c.src == next_bid && c.dst == bid)) {
-          const auto ehit = edge_hints.find(c.id);
-          if (ehit != edge_hints.end() &&
-              std::isfinite(ehit->second.label_width) &&
-              ehit->second.label_width > 0.0) {
-            edge_label_gap =
-                std::max(edge_label_gap, ehit->second.label_width + 32.0);
-          }
-        }
+      const std::size_t nu = best_spine[i + 1];
+      const auto lit = pair_label_w.find({std::min(u, nu), std::max(u, nu)});
+      if (lit != pair_label_w.end()) {
+        edge_label_gap = lit->second + 32.0;
       }
     }
     const double next_gap = std::max(
@@ -575,11 +553,8 @@ bool TryPlaceLadderTrackA(
     }
     const Id bid = movable_ids[i];
     const Rect& orig = blocks.at(bid).rect;
-    const BlockLayoutHint h = get_hint(bid);
-    const double raw_w = orig.r - orig.l;
-    const double raw_ht = orig.b - orig.t;
-    const double w = std::max(1.0, std::isfinite(raw_w) ? raw_w : 1.0);
-    const double ht = std::max(1.0, std::isfinite(raw_ht) ? raw_ht : 1.0);
+    const BlockLayoutHint h = HintOrDefault(hints, bid);
+    const auto [w, ht] = SafeRectDims(orig);
     double nl = SnapVal(extra_x + h.label_left_pad, cfg.grid_snap);
     if (h.electrical_role == ElectricalRole::kGroundRef &&
         has_anchor_shunt_pin_x) {

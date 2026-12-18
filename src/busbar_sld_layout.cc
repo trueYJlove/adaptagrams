@@ -476,6 +476,15 @@ std::vector<std::pair<Id, Rect>> PlaceSupernodesDigColaAndRows(
       }
     }
 
+    auto edge_pen = [&](double dr, double dc) -> double {
+      double pen = dr + dc;
+      if (dc > 1.5) {
+        const double ex = dc - 1.0;
+        pen += (dr > 0.5 ? 2.5 : 1.5) * ex * ex;
+      }
+      return pen;
+    };
+
     auto build_grid_for_cols = [&](std::size_t cols) -> GridAssignment {
       GridAssignment ga;
       ga.row_of.assign(m, 0);
@@ -525,14 +534,6 @@ std::vector<std::pair<Id, Rect>> PlaceSupernodesDigColaAndRows(
       // 3-pass global intra-band 2-opt after all bands populate
       // row_of/pos_in_row.
       if (!comp_edges.empty() && !ga.rows.empty()) {
-        auto edge_pen = [&](double dr, double dc) -> double {
-          double pen = dr + dc;
-          if (dc > 1.5) {
-            const double ex = dc - 1.0;
-            pen += (dr > 0.5 ? 2.5 : 1.5) * ex * ex;
-          }
-          return pen;
-        };
         auto col_x_at = [&](std::size_t row_idx, std::size_t pos) -> double {
           return static_cast<double>(pos) -
                  0.5 * static_cast<double>(ga.rows[row_idx].size() - 1u);
@@ -553,6 +554,21 @@ std::vector<std::pair<Id, Rect>> PlaceSupernodesDigColaAndRows(
           }
           return s;
         };
+        auto try_swap = [&](std::size_t r0, std::size_t p0, std::size_t r1,
+                            std::size_t p1) {
+          const std::size_t u = ga.rows[r0][p0];
+          const std::size_t v = ga.rows[r1][p1];
+          const double before = node_cost(u, v) + node_cost(v, u);
+          std::swap(ga.rows[r0][p0], ga.rows[r1][p1]);
+          std::swap(ga.row_of[u], ga.row_of[v]);
+          std::swap(ga.pos_in_row[u], ga.pos_in_row[v]);
+          const double after = node_cost(u, v) + node_cost(v, u);
+          if (after >= before - 1e-9) {
+            std::swap(ga.rows[r0][p0], ga.rows[r1][p1]);
+            std::swap(ga.row_of[u], ga.row_of[v]);
+            std::swap(ga.pos_in_row[u], ga.pos_in_row[v]);
+          }
+        };
         // Both sweeps scan positions in the same order within each row pair.
         auto improve_adjacent_rows = [&](std::size_t r0) {
           const std::size_t r1 = r0 + 1;
@@ -569,18 +585,7 @@ std::vector<std::pair<Id, Rect>> PlaceSupernodesDigColaAndRows(
             const std::size_t p1_lo = (p_center >= 2u) ? (p_center - 2u) : 0u;
             const std::size_t p1_hi = std::min(s1 - 1u, p_center + 2u);
             for (std::size_t p1 = p1_lo; p1 <= p1_hi; ++p1) {
-              const std::size_t u = ga.rows[r0][p0];
-              const std::size_t v = ga.rows[r1][p1];
-              const double before = node_cost(u, v) + node_cost(v, u);
-              std::swap(ga.rows[r0][p0], ga.rows[r1][p1]);
-              std::swap(ga.row_of[u], ga.row_of[v]);
-              std::swap(ga.pos_in_row[u], ga.pos_in_row[v]);
-              const double after = node_cost(u, v) + node_cost(v, u);
-              if (after >= before - 1e-9) {
-                std::swap(ga.rows[r0][p0], ga.rows[r1][p1]);
-                std::swap(ga.row_of[u], ga.row_of[v]);
-                std::swap(ga.pos_in_row[u], ga.pos_in_row[v]);
-              }
+              try_swap(r0, p0, r1, p1);
             }
           }
         };
@@ -592,16 +597,7 @@ std::vector<std::pair<Id, Rect>> PlaceSupernodesDigColaAndRows(
           for (std::size_t r = 0; r < nr; ++r) {
             const std::size_t sr = ga.rows[r].size();
             for (std::size_t p = 0; p + 1 < sr; ++p) {
-              const std::size_t u = ga.rows[r][p];
-              const std::size_t v = ga.rows[r][p + 1u];
-              const double before = node_cost(u, v) + node_cost(v, u);
-              std::swap(ga.rows[r][p], ga.rows[r][p + 1u]);
-              std::swap(ga.pos_in_row[u], ga.pos_in_row[v]);
-              const double after = node_cost(u, v) + node_cost(v, u);
-              if (after >= before - 1e-9) {
-                std::swap(ga.rows[r][p], ga.rows[r][p + 1u]);
-                std::swap(ga.pos_in_row[u], ga.pos_in_row[v]);
-              }
+              try_swap(r, p, r, p + 1u);
             }
           }
           for (std::size_t r1 = nr; r1-- > 1;) {
@@ -659,12 +655,7 @@ std::vector<std::pair<Id, Rect>> PlaceSupernodesDigColaAndRows(
         const double dr = std::abs(static_cast<double>(ga.row_of[ce.u]) -
                                    static_cast<double>(ga.row_of[ce.v]));
         const double dc = std::abs(col_coord[ce.u] - col_coord[ce.v]);
-        double pen = dr + dc;
-        if (dc > 1.5) {
-          const double ex = dc - 1.0;
-          pen += (dr > 0.5 ? 2.5 : 1.5) * ex * ex;
-        }
-        e_cost += static_cast<double>(ce.w) * pen;
+        e_cost += static_cast<double>(ce.w) * edge_pen(dr, dc);
       }
       const double aspect_pen =
           0.08 * std::max(1.0, total_edge_weight) *
@@ -733,6 +724,38 @@ std::vector<std::pair<Id, Rect>> PlaceSupernodesDigColaAndRows(
     // or width-guarded 1D-VPSC fallback when heterogeneous giant nodes exist.
     std::vector<double> placed_x = cx;
     double eff_col_gap = col_gap;
+    auto build_row_barycenters = [&](std::size_t r_idx, double w_cur,
+                                     double w_nb) {
+      auto& r_vec = all_rows[r_idx];
+      std::vector<std::pair<double, std::size_t>> keyed;
+      keyed.reserve(r_vec.size());
+      for (std::size_t li : r_vec) {
+        double sum_nb = 0.0;
+        std::size_t cnt_nb = 0;
+        for (std::size_t gv : super_adj[comp[li]]) {
+          const std::size_t lj = static_cast<std::size_t>(local_idx[gv]);
+          if (row_of[lj] != r_idx) {
+            sum_nb += placed_x[lj];
+            ++cnt_nb;
+          }
+        }
+        const double tx =
+            (cnt_nb > 0) ? (w_cur * cx[li] + w_nb * (sum_nb / cnt_nb)) : cx[li];
+        keyed.emplace_back(tx, li);
+      }
+      std::sort(keyed.begin(), keyed.end(),
+                [&](const std::pair<double, std::size_t>& a,
+                    const std::pair<double, std::size_t>& b) {
+                  if (OrderedDoubleLess(a.first, b.first)) return true;
+                  if (OrderedDoubleLess(b.first, a.first)) return false;
+                  return comp[a.second] < comp[b.second];
+                });
+      for (std::size_t t = 0; t < keyed.size(); ++t) {
+        r_vec[t] = keyed[t].second;
+        pos_in_row[r_vec[t]] = t;
+      }
+      return keyed;
+    };
     if (max_sw <= 1.6 * avg_w) {
       std::vector<double> col_center(C, 0.0);
       for (std::size_t c = 0; c < C; ++c) {
@@ -763,34 +786,7 @@ std::vector<std::pair<Id, Rect>> PlaceSupernodesDigColaAndRows(
           }
           return;
         }
-        std::vector<std::pair<double, std::size_t>> keyed;
-        keyed.reserve(k);
-        for (std::size_t li : r_vec) {
-          double sum_nb = 0.0;
-          std::size_t cnt_nb = 0;
-          for (std::size_t gv : super_adj[comp[li]]) {
-            const std::size_t lj = static_cast<std::size_t>(local_idx[gv]);
-            if (row_of[lj] != r_idx) {
-              sum_nb += placed_x[lj];
-              ++cnt_nb;
-            }
-          }
-          const double tx = (cnt_nb > 0)
-                                ? (0.30 * cx[li] + 0.70 * (sum_nb / cnt_nb))
-                                : cx[li];
-          keyed.emplace_back(tx, li);
-        }
-        std::sort(keyed.begin(), keyed.end(),
-                  [&](const std::pair<double, std::size_t>& a,
-                      const std::pair<double, std::size_t>& b) {
-                    if (OrderedDoubleLess(a.first, b.first)) return true;
-                    if (OrderedDoubleLess(b.first, a.first)) return false;
-                    return comp[a.second] < comp[b.second];
-                  });
-        for (std::size_t t = 0; t < k; ++t) {
-          r_vec[t] = keyed[t].second;
-          pos_in_row[r_vec[t]] = t;
-        }
+        const auto keyed = build_row_barycenters(r_idx, 0.30, 0.70);
         if (k == 1) {
           placed_x[r_vec[0]] =
               std::clamp(keyed[0].first, col_center.front(), col_center.back());
@@ -891,34 +887,9 @@ std::vector<std::pair<Id, Rect>> PlaceSupernodesDigColaAndRows(
     } else {
       auto align_row_vpsc = [&](std::size_t r_idx) {
         auto& r_vec = all_rows[r_idx];
-        std::vector<std::pair<double, std::size_t>> keyed;
-        keyed.reserve(r_vec.size());
-        for (std::size_t li : r_vec) {
-          double sum_nb = 0.0;
-          std::size_t cnt_nb = 0;
-          for (std::size_t gv : super_adj[comp[li]]) {
-            const std::size_t lj = static_cast<std::size_t>(local_idx[gv]);
-            if (row_of[lj] != r_idx) {
-              sum_nb += placed_x[lj];
-              ++cnt_nb;
-            }
-          }
-          const double tx = (cnt_nb > 0)
-                                ? (0.35 * cx[li] + 0.65 * (sum_nb / cnt_nb))
-                                : cx[li];
-          keyed.emplace_back(tx, li);
-        }
-        std::sort(keyed.begin(), keyed.end(),
-                  [&](const std::pair<double, std::size_t>& a,
-                      const std::pair<double, std::size_t>& b) {
-                    if (OrderedDoubleLess(a.first, b.first)) return true;
-                    if (OrderedDoubleLess(b.first, a.first)) return false;
-                    return comp[a.second] < comp[b.second];
-                  });
+        const auto keyed = build_row_barycenters(r_idx, 0.35, 0.65);
         std::vector<double> tx_vec(keyed.size()), w_vec(keyed.size());
         for (std::size_t t = 0; t < keyed.size(); ++t) {
-          r_vec[t] = keyed[t].second;
-          pos_in_row[r_vec[t]] = t;
           tx_vec[t] = keyed[t].first;
           w_vec[t] = std::max(sw[comp[keyed[t].second]], slot_w);
         }
@@ -1162,9 +1133,7 @@ bool LayoutProvincialGridMode3(
     const std::vector<Id>& movable_ids,
     const std::unordered_set<Id>& busbar_set,
     const std::unordered_map<Id, Block>& blocks,
-    const std::unordered_map<Id, Conn>& conns,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
-    const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
     const std::unordered_map<Id, std::vector<IncidentEdge>>& adj,
     const LayoutConfig& cfg, const std::vector<Rect>& locked_rects,
     Rect orig_bbox, bool has_orig_bbox,
@@ -1172,15 +1141,12 @@ bool LayoutProvincialGridMode3(
     std::unordered_map<Id, Rect>* final_rects_out,
     std::unordered_map<Id, Block>* working_blocks_out,
     LayoutResult* result_out) {
-  (void)conns;
-  (void)edge_hints;
   if (movable_ids.empty() || busbar_set.empty()) {
     return false;
   }
 
   auto get_hint = [&](Id bid) -> BlockLayoutHint {
-    const auto it = hints.find(bid);
-    return (it != hints.end()) ? it->second : BlockLayoutHint{};
+    return HintOrDefault(hints, bid);
   };
   auto voltage_bucket = [&](Id bid) -> long long {
     const double kv = get_hint(bid).voltage_level_kv;
@@ -1513,6 +1479,29 @@ bool LayoutProvincialGridMode3(
         }
       };
 
+  auto resolve_and_reproject =
+      [&](std::vector<std::pair<Id, Rect>>* target_placed,
+          const std::unordered_map<Id, std::vector<IncidentEdge>>& use_adj,
+          auto&& solver_fn, std::vector<Id> moved = {}) {
+        std::unordered_map<Id, Rect> pre_rects;
+        pre_rects.reserve(target_placed->size());
+        for (const auto& kv : *target_placed) {
+          pre_rects.emplace(kv.first, kv.second);
+        }
+        solver_fn(target_placed);
+        for (const auto& kv : *target_placed) {
+          const Rect& prev = pre_rects.at(kv.first);
+          if (std::abs(kv.second.l - prev.l) > 1e-6 ||
+              std::abs(kv.second.t - prev.t) > 1e-6 ||
+              std::abs(kv.second.r - prev.r) > 1e-6 ||
+              std::abs(kv.second.b - prev.b) > 1e-6) {
+            moved.push_back(kv.first);
+          }
+          candidate_rects[kv.first] = kv.second;
+        }
+        reproject_affected_busbars(moved, use_adj);
+      };
+
   const std::size_t K = clusters.size();
   std::vector<Rect> cluster_local_bbox(K);
   std::vector<bool> cluster_is_single_bus_comp(K, false);
@@ -1669,37 +1658,19 @@ bool LayoutProvincialGridMode3(
           c_placed.reserve(c_nodes.size());
           for (Id bid : c_nodes)
             c_placed.emplace_back(bid, candidate_rects.at(bid));
-          electrical_detail::RemoveOverlapsVpsc2D(
-              &c_placed, hints, cfg, /*preserve_unmoved_axes=*/false);
-          std::vector<Id> moved_in_cluster;
-          for (const auto& kv : c_placed) {
-            const Rect& prev = candidate_rects.at(kv.first);
-            if (std::abs(kv.second.l - prev.l) > 1e-6 ||
-                std::abs(kv.second.t - prev.t) > 1e-6 ||
-                std::abs(kv.second.r - prev.r) > 1e-6 ||
-                std::abs(kv.second.b - prev.b) > 1e-6) {
-              moved_in_cluster.push_back(kv.first);
-            }
-            candidate_rects[kv.first] = kv.second;
-          }
-          reproject_affected_busbars(moved_in_cluster, local_adj);
+          resolve_and_reproject(
+              &c_placed, local_adj, [&](std::vector<std::pair<Id, Rect>>* vec) {
+                electrical_detail::RemoveOverlapsVpsc2D(
+                    vec, hints, cfg, /*preserve_unmoved_axes=*/false);
+              });
         }
 
-        Rect cb{std::numeric_limits<double>::max(),
-                std::numeric_limits<double>::max(),
-                std::numeric_limits<double>::lowest(),
-                std::numeric_limits<double>::lowest()};
+        Rect cb{};
+        bool has_cb = false;
         for (Id bid : c_nodes) {
-          const Rect& r = candidate_rects.at(bid);
-          const BlockLayoutHint h = get_hint(bid);
-          cb.l = std::min(cb.l,
-                          r.l - std::max(0.0, FiniteOr(h.label_left_pad, 0.0)));
-          cb.t = std::min(cb.t,
-                          r.t - std::max(0.0, FiniteOr(h.label_top_pad, 0.0)));
-          cb.r = std::max(
-              cb.r, r.r + std::max(0.0, FiniteOr(h.label_right_pad, 0.0)));
-          cb.b = std::max(
-              cb.b, r.b + std::max(0.0, FiniteOr(h.label_bottom_pad, 0.0)));
+          ExpandBoundingRect(&cb, &has_cb,
+                             electrical_detail::MakeLabelPaddedRect(
+                                 candidate_rects.at(bid), get_hint(bid), 0.0));
         }
         cluster_local_bbox[ci] = cb;
       };
@@ -1863,8 +1834,7 @@ bool LayoutProvincialGridMode3(
     for (Id peer : check_idx.Query(ga)) {
       if (peer <= kv.first) continue;
       const Rect& gb = guard_boxes.at(peer);
-      if (ga.r > gb.l + 1e-6 && ga.l < gb.r - 1e-6 && ga.b > gb.t + 1e-6 &&
-          ga.t < gb.b - 1e-6) {
+      if (StrictBoxesOverlap(ga, gb, -1e-6)) {
         any_global_overlap = true;
         break;
       }
@@ -1872,23 +1842,13 @@ bool LayoutProvincialGridMode3(
     if (any_global_overlap) break;
   }
   if (any_global_overlap) {
-    std::unordered_map<Id, Rect> pre_vpsc_rects;
-    pre_vpsc_rects.reserve(placed.size());
-    for (const auto& kv : placed) pre_vpsc_rects.emplace(kv.first, kv.second);
-    electrical_detail::RemoveOverlapsVpsc2D(&placed, hints, cfg,
-                                            /*preserve_unmoved_axes=*/false);
-    std::vector<Id> moved_global = cross_buses;
-    for (const auto& kv : placed) {
-      const Rect& prev = pre_vpsc_rects.at(kv.first);
-      if (std::abs(kv.second.l - prev.l) > 1e-6 ||
-          std::abs(kv.second.t - prev.t) > 1e-6 ||
-          std::abs(kv.second.r - prev.r) > 1e-6 ||
-          std::abs(kv.second.b - prev.b) > 1e-6) {
-        moved_global.push_back(kv.first);
-      }
-      candidate_rects[kv.first] = kv.second;
-    }
-    reproject_affected_busbars(moved_global, adj);
+    resolve_and_reproject(
+        &placed, adj,
+        [&](std::vector<std::pair<Id, Rect>>* vec) {
+          electrical_detail::RemoveOverlapsVpsc2D(
+              vec, hints, cfg, /*preserve_unmoved_axes=*/false);
+        },
+        cross_buses);
   }
 
   if (has_orig_bbox && locked_rects.empty()) {
@@ -1902,8 +1862,7 @@ bool LayoutProvincialGridMode3(
       const Rect padded = kv.second.Pad(obs_buf);
       for (const Rect& lr : locked_rects) {
         const Rect lp = lr.Pad(obs_buf);
-        if (padded.r > lp.l + 1e-6 && padded.l < lp.r - 1e-6 &&
-            padded.b > lp.t + 1e-6 && padded.t < lp.b - 1e-6) {
+        if (StrictBoxesOverlap(padded, lp, -1e-6)) {
           hits_locked = true;
           break;
         }
@@ -1911,23 +1870,11 @@ bool LayoutProvincialGridMode3(
       if (hits_locked) break;
     }
     if (hits_locked) {
-      std::unordered_map<Id, Rect> pre_lock_rects;
-      pre_lock_rects.reserve(placed.size());
-      for (const auto& kv : placed) pre_lock_rects.emplace(kv.first, kv.second);
-      (void)ResolvePartialLayoutAgainstFixedObstacles(&placed, nullptr,
-                                                      locked_rects, cfg);
-      std::vector<Id> moved_by_lock;
-      for (const auto& kv : placed) {
-        const Rect& prev = pre_lock_rects.at(kv.first);
-        if (std::abs(kv.second.l - prev.l) > 1e-6 ||
-            std::abs(kv.second.t - prev.t) > 1e-6 ||
-            std::abs(kv.second.r - prev.r) > 1e-6 ||
-            std::abs(kv.second.b - prev.b) > 1e-6) {
-          moved_by_lock.push_back(kv.first);
-        }
-        candidate_rects[kv.first] = kv.second;
-      }
-      reproject_affected_busbars(moved_by_lock, adj);
+      resolve_and_reproject(&placed, adj,
+                            [&](std::vector<std::pair<Id, Rect>>* vec) {
+                              (void)ResolvePartialLayoutAgainstFixedObstacles(
+                                  vec, nullptr, locked_rects, cfg);
+                            });
     }
   }
 
@@ -1945,8 +1892,8 @@ bool TryPlaceBusbarSldTrackC(
     const std::unordered_map<Id, Conn>& conns,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
-    const std::vector<EquipotentialNet>& /*nets*/, const LayoutConfig& cfg,
-    const std::vector<Rect>& locked_rects, Rect orig_bbox, bool has_orig_bbox,
+    const LayoutConfig& cfg, const std::vector<Rect>& locked_rects,
+    Rect orig_bbox, bool has_orig_bbox,
     std::vector<std::pair<Id, Rect>>* placed_blocks_out,
     std::unordered_map<Id, Rect>* final_rects_out,
     std::unordered_map<Id, Block>* working_blocks_out,
@@ -1996,9 +1943,9 @@ bool TryPlaceBusbarSldTrackC(
 
   if (use_mode3) {
     return LayoutProvincialGridMode3(
-        movable_ids, busbar_set, blocks, conns, hints, edge_hints, adj, cfg,
-        locked_rects, orig_bbox, has_orig_bbox, placed_blocks_out,
-        final_rects_out, working_blocks_out, result_out);
+        movable_ids, busbar_set, blocks, hints, adj, cfg, locked_rects,
+        orig_bbox, has_orig_bbox, placed_blocks_out, final_rects_out,
+        working_blocks_out, result_out);
   }
 
   std::unordered_set<Id> visited;
@@ -2278,9 +2225,6 @@ MeasuredRadialTree LayoutRadialSubtree(
                      0.5 * (item_dims[i - 1].first + cw) + step_gap);
         cross_center = std::max(cross_center, min_c);
       }
-      if (opts.enforce_d1_pin_space && d == 1) {
-        m_out.entry_branch_offsets.push_back(cross_center);
-      }
       const double lx = along_y ? cross_center : (dir_sign * c_along);
       const double ly = along_y ? (dir_sign * c_along) : cross_center;
       local_center[bid] = {lx, ly};
@@ -2297,7 +2241,6 @@ MeasuredRadialTree LayoutRadialSubtree(
           local_center[row[i]].first += shift;
         else
           local_center[row[i]].second += shift;
-        m_out.entry_branch_offsets[i] += shift;
       }
       max_cross_span = std::max(
           max_cross_span, (max_c - min_c) + 0.5 * (item_dims.front().first +

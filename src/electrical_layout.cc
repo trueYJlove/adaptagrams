@@ -17,7 +17,7 @@
 #include "layout_common_internal.h"
 
 namespace localroute {
-namespace {
+namespace electrical_detail {
 
 std::vector<std::pair<Id, Rect>> ComputeElectricalAreaRects(
     const std::vector<std::pair<Id, Rect>>& movable_rects,
@@ -29,14 +29,10 @@ std::vector<std::pair<Id, Rect>> ComputeElectricalAreaRects(
   if (!cfg.respect_areas || movable_rects.empty()) {
     return area_rects;
   }
-  auto get_hint = [&](Id bid) -> BlockLayoutHint {
-    const auto it = hints.find(bid);
-    return (it != hints.end()) ? it->second : BlockLayoutHint{};
-  };
 
   std::unordered_set<Id> active_areas;
   for (const auto& kv : movable_rects) {
-    const BlockLayoutHint h = get_hint(kv.first);
+    const BlockLayoutHint h = HintOrDefault(hints, kv.first);
     if (h.area_id != 0 && IsFiniteValidRect(kv.second)) {
       active_areas.insert(h.area_id);
     }
@@ -48,7 +44,7 @@ std::vector<std::pair<Id, Rect>> ComputeElectricalAreaRects(
   // Include both movable and locked member blocks inside active Areas.
   std::unordered_map<Id, std::vector<Id>> area_direct_members;
   for (const auto& kv : final_rects) {
-    const BlockLayoutHint h = get_hint(kv.first);
+    const BlockLayoutHint h = HintOrDefault(hints, kv.first);
     if (h.area_id != 0 && active_areas.count(h.area_id) != 0 &&
         IsFiniteValidRect(kv.second)) {
       area_direct_members[h.area_id].push_back(kv.first);
@@ -130,8 +126,9 @@ std::vector<std::pair<Id, Rect>> ComputeElectricalAreaRects(
           if (r_it == final_rects.end() || !IsFiniteValidRect(r_it->second)) {
             continue;
           }
-          ExpandBoundingRect(&inner_box, &has_inner,
-                             PadBlockWithLabels(r_it->second, get_hint(bid)));
+          ExpandBoundingRect(
+              &inner_box, &has_inner,
+              PadBlockWithLabels(r_it->second, HintOrDefault(hints, bid)));
         }
       }
       if (const auto cit = area_children.find(aid);
@@ -163,27 +160,53 @@ std::vector<Pin> ApplyPhysicalPose(const std::vector<Pin>& pins,
                                    bool target_flipped, int target_qt) {
   const int norm_orig = NormalizeQuarterTurns(orig_qt);
   const int norm_target = NormalizeQuarterTurns(target_qt);
-  if (orig_flipped == target_flipped && norm_orig == norm_target) {
+  const bool need_flip = (orig_flipped != target_flipped);
+  const int cw_steps = need_flip ? ((norm_target + norm_orig) % 4)
+                                 : ((norm_target - norm_orig + 4) % 4);
+  if (!need_flip && cw_steps == 0) {
     return pins;
   }
-  std::vector<Pin> cur = pins;
-  const int undo_cw = (4 - norm_orig) % 4;
-  for (int t = 0; t < undo_cw; ++t) {
-    cur = TransformPhysicalBlockPins(cur, /*clockwise=*/true, false);
+  auto rot_dirs_cw = [](unsigned dirs, int steps) -> unsigned {
+    for (int s = 0; s < steps; ++s) {
+      unsigned r = 0;
+      if (dirs & kUp) r |= kRight;
+      if (dirs & kRight) r |= kDown;
+      if (dirs & kDown) r |= kLeft;
+      if (dirs & kLeft) r |= kUp;
+      dirs = r;
+    }
+    return dirs;
+  };
+  std::vector<Pin> out = pins;
+  for (Pin& pin : out) {
+    if (need_flip) {
+      pin.x = 1.0 - pin.x;
+      const bool left = (pin.dirs & kLeft) != 0;
+      const bool right = (pin.dirs & kRight) != 0;
+      pin.dirs &= ~(kLeft | kRight);
+      if (left) pin.dirs |= kRight;
+      if (right) pin.dirs |= kLeft;
+    }
+    if (cw_steps == 1) {
+      const double x = pin.x;
+      pin.x = 1.0 - pin.y;
+      pin.y = x;
+    } else if (cw_steps == 2) {
+      pin.x = 1.0 - pin.x;
+      pin.y = 1.0 - pin.y;
+    } else if (cw_steps == 3) {
+      const double x = pin.x;
+      pin.x = pin.y;
+      pin.y = 1.0 - x;
+    }
+    if (cw_steps != 0) {
+      pin.dirs = rot_dirs_cw(pin.dirs, cw_steps);
+    }
   }
-  if (orig_flipped) {
-    cur = TransformPhysicalBlockPins(cur, false, /*flip_horizontal=*/true);
-  }
-  if (target_flipped) {
-    cur = TransformPhysicalBlockPins(cur, false, /*flip_horizontal=*/true);
-  }
-  for (int t = 0; t < norm_target; ++t) {
-    cur = TransformPhysicalBlockPins(cur, /*clockwise=*/true, false);
-  }
-  return cur;
+  return out;
 }
 
-}  // namespace
+}  // namespace electrical_detail
 
 bool SupportsElectricalPotentialAnchoring(LayoutPhysicalDomain domain) {
   return domain == LayoutPhysicalDomain::kElectrical;
@@ -247,11 +270,6 @@ LayoutResult ComputeElectricalLayout(
     return result;
   }
 
-  auto get_hint = [&](Id bid) -> BlockLayoutHint {
-    const auto it = hints.find(bid);
-    return (it != hints.end()) ? it->second : BlockLayoutHint{};
-  };
-
   std::vector<Id> all_block_ids;
   all_block_ids.reserve(blocks.size());
   for (const auto& kv : blocks) {
@@ -266,21 +284,13 @@ LayoutResult ComputeElectricalLayout(
 
   for (Id bid : all_block_ids) {
     const Block& b = blocks.at(bid);
-    const BlockLayoutHint h = get_hint(bid);
+    const BlockLayoutHint h = HintOrDefault(hints, bid);
     if (h.locked) {
       locked_rects.push_back(b.rect);
       continue;
     }
     movable_ids.push_back(bid);
-    if (!has_orig_bbox) {
-      orig_bbox = b.rect;
-      has_orig_bbox = true;
-    } else {
-      orig_bbox.l = std::min(orig_bbox.l, b.rect.l);
-      orig_bbox.t = std::min(orig_bbox.t, b.rect.t);
-      orig_bbox.r = std::max(orig_bbox.r, b.rect.r);
-      orig_bbox.b = std::max(orig_bbox.b, b.rect.b);
-    }
+    ExpandBoundingRect(&orig_bbox, &has_orig_bbox, b.rect);
   }
 
   if (movable_ids.size() > cfg.max_total_nodes_budget) {
@@ -308,7 +318,7 @@ LayoutResult ComputeElectricalLayout(
   if (!movable_ids.empty() && cfg.enable_busbar_sld_layout) {
     bool has_explicit_busbar = false;
     for (Id bid : movable_ids) {
-      const BlockLayoutHint h = get_hint(bid);
+      const BlockLayoutHint h = HintOrDefault(hints, bid);
       if (h.is_busbar || h.electrical_role == ElectricalRole::kBusbar) {
         has_explicit_busbar = true;
         break;
@@ -316,8 +326,8 @@ LayoutResult ComputeElectricalLayout(
     }
     if (has_explicit_busbar) {
       used_track_c = sld_detail::TryPlaceBusbarSldTrackC(
-          movable_ids, blocks, conns, hints, edge_hints, nets, cfg,
-          locked_rects, orig_bbox, has_orig_bbox, &placed_blocks, &final_rects,
+          movable_ids, blocks, conns, hints, edge_hints, cfg, locked_rects,
+          orig_bbox, has_orig_bbox, &placed_blocks, &final_rects,
           &working_blocks_storage, &result);
       if (used_track_c) {
         routing_blocks = &working_blocks_storage;
@@ -340,9 +350,6 @@ LayoutResult ComputeElectricalLayout(
     for (const auto& kv : placed_blocks) {
       final_rects[kv.first] = kv.second;
     }
-  }
-
-  if (!used_track_c && !movable_ids.empty()) {
     working_blocks_storage = blocks;
     electrical_detail::ReassignHubPhysicalPorts(
         movable_ids, conns, hints, final_rects, &working_blocks_storage,
@@ -433,26 +440,5 @@ LayoutResult ComputeAutoLayout(
   return ComputeHybridLayout(blocks, conns, hints, cfg, edge_hints,
                              area_parent_map);
 }
-
-namespace electrical_detail {
-
-std::vector<Pin> ApplyPhysicalPose(const std::vector<Pin>& pins,
-                                   bool orig_flipped, int orig_qt,
-                                   bool target_flipped, int target_qt) {
-  return localroute::ApplyPhysicalPose(pins, orig_flipped, orig_qt,
-                                       target_flipped, target_qt);
-}
-
-std::vector<std::pair<Id, Rect>> ComputeElectricalAreaRects(
-    const std::vector<std::pair<Id, Rect>>& movable_rects,
-    const std::unordered_map<Id, Rect>& final_rects,
-    const std::unordered_map<Id, BlockLayoutHint>& hints,
-    const std::unordered_map<Id, Id>& area_parent_map,
-    const LayoutConfig& cfg) {
-  return localroute::ComputeElectricalAreaRects(movable_rects, final_rects,
-                                                hints, area_parent_map, cfg);
-}
-
-}  // namespace electrical_detail
 
 }  // namespace localroute

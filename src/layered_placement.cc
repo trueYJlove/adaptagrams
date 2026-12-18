@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "geometry_utils.h"
 #include "layered_layout_internal.h"
 
 namespace localroute {
@@ -698,79 +699,55 @@ void RunComponentOrderingAndPlacement(
   std::size_t best_crossings = initial_crossings;
   std::vector<std::vector<std::size_t>> best_layers = layers;
 
+  auto sweep_layer = [&](std::size_t l, bool left_to_right) {
+    std::vector<std::pair<double, std::size_t>> keys;
+    keys.reserve(layers[l].size());
+    for (std::size_t lid : layers[l]) {
+      const auto& adj = left_to_right ? in_segs[lid] : out_segs[lid];
+      double val = static_cast<double>(lnodes[lid].order);
+      if (!adj.empty()) {
+        double sum = 0.0;
+        for (std::size_t si : adj) {
+          const SegEdge& se = seg_edges[si];
+          const std::size_t nbr =
+              left_to_right ? se.left_lnode : se.right_lnode;
+          const int ns = left_to_right ? se.left_ns_side : se.right_ns_side;
+          const double px = left_to_right ? se.left_pin_x : se.right_pin_x;
+          const double py = left_to_right ? se.left_pin_y : se.right_pin_y;
+          sum += static_cast<double>(lnodes[nbr].order) +
+                 ComputePortOrderBias(ns, px, py, left_to_right);
+        }
+        val = sum / static_cast<double>(adj.size());
+      }
+      keys.emplace_back(QuantizeSortKey(val, 1e6), lid);
+    }
+    std::sort(keys.begin(), keys.end(), [&](const auto& a, const auto& b) {
+      const LayeredNode& na = lnodes[a.second];
+      const LayeredNode& nb = lnodes[b.second];
+      if (na.is_feedback != nb.is_feedback) {
+        return !na.is_feedback;
+      }
+      if (a.first != b.first) {
+        return a.first < b.first;
+      }
+      return tie_break_less(a.second, b.second);
+    });
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+      layers[l][i] = keys[i].second;
+    }
+    refresh_orders(l);
+  };
+
   for (int sweep = 0; sweep < max_sweeps; ++sweep) {
     bool improved = false;
     const bool left_to_right = (sweep % 2 == 0);
     if (left_to_right) {
       for (std::size_t l = 1; l < num_layers; ++l) {
-        std::vector<std::pair<double, std::size_t>> keys;
-        keys.reserve(layers[l].size());
-        for (std::size_t lid : layers[l]) {
-          const auto& inc = in_segs[lid];
-          double val = static_cast<double>(lnodes[lid].order);
-          if (!inc.empty()) {
-            double sum = 0.0;
-            for (std::size_t si : inc) {
-              const SegEdge& se = seg_edges[si];
-              sum += static_cast<double>(lnodes[se.left_lnode].order) +
-                     ComputePortOrderBias(se.left_ns_side, se.left_pin_x,
-                                          se.left_pin_y, true);
-            }
-            val = sum / static_cast<double>(inc.size());
-          }
-          keys.emplace_back(QuantizeSortKey(val, 1e6), lid);
-        }
-        std::sort(keys.begin(), keys.end(), [&](const auto& a, const auto& b) {
-          const LayeredNode& na = lnodes[a.second];
-          const LayeredNode& nb = lnodes[b.second];
-          if (na.is_feedback != nb.is_feedback) {
-            return !na.is_feedback;
-          }
-          if (a.first != b.first) {
-            return a.first < b.first;
-          }
-          return tie_break_less(a.second, b.second);
-        });
-        for (std::size_t i = 0; i < keys.size(); ++i) {
-          layers[l][i] = keys[i].second;
-        }
-        refresh_orders(l);
+        sweep_layer(l, true);
       }
     } else {
       for (std::size_t l_plus = num_layers; l_plus > 1; --l_plus) {
-        const std::size_t l = l_plus - 2;
-        std::vector<std::pair<double, std::size_t>> keys;
-        keys.reserve(layers[l].size());
-        for (std::size_t lid : layers[l]) {
-          const auto& out_s = out_segs[lid];
-          double val = static_cast<double>(lnodes[lid].order);
-          if (!out_s.empty()) {
-            double sum = 0.0;
-            for (std::size_t si : out_s) {
-              const SegEdge& se = seg_edges[si];
-              sum += static_cast<double>(lnodes[se.right_lnode].order) +
-                     ComputePortOrderBias(se.right_ns_side, se.right_pin_x,
-                                          se.right_pin_y, false);
-            }
-            val = sum / static_cast<double>(out_s.size());
-          }
-          keys.emplace_back(QuantizeSortKey(val, 1e6), lid);
-        }
-        std::sort(keys.begin(), keys.end(), [&](const auto& a, const auto& b) {
-          const LayeredNode& na = lnodes[a.second];
-          const LayeredNode& nb = lnodes[b.second];
-          if (na.is_feedback != nb.is_feedback) {
-            return !na.is_feedback;
-          }
-          if (a.first != b.first) {
-            return a.first < b.first;
-          }
-          return tie_break_less(a.second, b.second);
-        });
-        for (std::size_t i = 0; i < keys.size(); ++i) {
-          layers[l][i] = keys[i].second;
-        }
-        refresh_orders(l);
+        sweep_layer(l_plus - 2, false);
       }
     }
 
@@ -1141,12 +1118,6 @@ void RunComponentOrderingAndPlacement(
   // forward/area blocks.
   if (cfg.align_ports_straight && lnodes.size() >= 2) {
     const std::size_t n_nodes = lnodes.size();
-    std::vector<std::size_t> pos_in_layer(n_nodes, 0);
-    for (std::size_t l = 0; l < num_layers; ++l) {
-      for (std::size_t idx = 0; idx < layers[l].size(); ++idx) {
-        pos_in_layer[layers[l][idx]] = idx;
-      }
-    }
     std::vector<std::vector<std::size_t>> fb_adj(n_nodes);
     std::vector<double> min_rel_y(n_nodes, 1.0);
     std::vector<double> max_rel_y(n_nodes, 0.0);
@@ -1259,7 +1230,7 @@ void RunComponentOrderingAndPlacement(
         const double new_occ_t = chain_pin_y - pin_off_from_occ_t(nid);
         const double new_occ_b = new_occ_t + ln.occ_h;
         const std::size_t l = ln.layer;
-        const std::size_t idx = pos_in_layer[nid];
+        const std::size_t idx = ln.order;
         if (idx > 0 &&
             new_occ_t < lnodes[layers[l][idx - 1]].occ_b + row_gap - 1e-6) {
           safe = false;
@@ -1290,7 +1261,7 @@ void RunComponentOrderingAndPlacement(
       }
       for (std::size_t nid : ch.members) {
         const std::size_t l = lnodes[nid].layer;
-        const std::size_t idx = pos_in_layer[nid];
+        const std::size_t idx = lnodes[nid].order;
         for (std::size_t j = idx + 1; j < layers[l].size(); ++j) {
           LayeredNode& cur = lnodes[layers[l][j]];
           const LayeredNode& prev = lnodes[layers[l][j - 1]];
@@ -1322,12 +1293,7 @@ bool ResolvePartialLayoutAgainstFixedObstacles(
     return true;
   }
 
-  auto snap_v = [&](double v) -> double {
-    if (!(cfg.grid_snap > 0.0 && std::isfinite(cfg.grid_snap))) {
-      return v;
-    }
-    return std::round(v / cfg.grid_snap) * cfg.grid_snap;
-  };
+  auto snap_v = [&](double v) -> double { return SnapVal(v, cfg.grid_snap); };
 
   auto overlaps_fixed = [&](double dx, double dy) -> bool {
     for (const auto& kv : *block_rects) {
@@ -1610,10 +1576,7 @@ bool ResolvePartialLayoutAgainstFixedObstacles(
       double max_b = cur.b;
       for (const Rect& obs : fixed_obstacles) max_b = std::max(max_b, obs.b);
       for (const Rect& pl : placed_rects) max_b = std::max(max_b, pl.b);
-      const double nt =
-          (cfg.grid_snap > 0.0 && std::isfinite(cfg.grid_snap))
-              ? std::ceil((max_b + gap_pad) / cfg.grid_snap) * cfg.grid_snap
-              : (max_b + gap_pad);
+      const double nt = SnapValOutward(max_b + gap_pad, cfg.grid_snap, false);
       cur = {cur.l, nt, cur.l + bw, nt + bh};
     }
     placed_rects.push_back(cur);

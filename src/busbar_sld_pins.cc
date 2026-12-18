@@ -15,6 +15,7 @@
 
 namespace localroute {
 namespace sld_detail {
+namespace {
 
 void EnforceMinSpacing1D(std::vector<double>* pos, double spacing) {
   if (!pos || pos->size() <= 1 || !std::isfinite(spacing) || spacing <= 0.0) {
@@ -37,6 +38,8 @@ void EnforceMinSpacing1D(std::vector<double>* pos, double spacing) {
   *pos = electrical_detail::Solve1DVpsc(
       *pos, std::vector<double>(pos->size(), 0.0), spacing);
 }
+
+}  // namespace
 
 void EnforceBoundedMinSpacing1D(std::vector<double>* pos, double spacing,
                                 double lo, double hi) {
@@ -185,9 +188,7 @@ void ApplyBlockOrientation(Id bid, int target_qt,
                            std::unordered_map<Id, int>* chosen_qts) {
   const auto bit = orig_blocks.find(bid);
   if (bit == orig_blocks.end()) return;
-  const auto hit = hints.find(bid);
-  const BlockLayoutHint h =
-      (hit != hints.end()) ? hit->second : BlockLayoutHint{};
+  const BlockLayoutHint h = HintOrDefault(hints, bid);
   const int orig_qt = NormalizeQuarterTurns(h.quarter_turns);
   const int norm_qt = ResolveAllowedQuarterTurn(h, target_qt, cfg);
   (*chosen_qts)[bid] = norm_qt;
@@ -202,9 +203,7 @@ std::pair<double, double> OrientedDims(
   const Rect r = SanitizeRect(orig_blocks.at(bid).rect);
   const double rw = r.r - r.l;
   const double rh = r.b - r.t;
-  const auto hit = hints.find(bid);
-  const BlockLayoutHint h =
-      (hit != hints.end()) ? hit->second : BlockLayoutHint{};
+  const BlockLayoutHint h = HintOrDefault(hints, bid);
   const int orig_qt = NormalizeQuarterTurns(h.quarter_turns);
   const int norm_qt = ResolveAllowedQuarterTurn(h, target_qt, cfg);
   const bool swap_wh = (((norm_qt ^ orig_qt) & 1) != 0);
@@ -225,9 +224,7 @@ void SolveBusbarResizingAndPins(
   const auto bit = orig_blocks.find(bus_id);
   if (bit == orig_blocks.end()) return;
   const Block& orig_blk = bit->second;
-  const auto hit = hints.find(bus_id);
-  const BlockLayoutHint h =
-      (hit != hints.end()) ? hit->second : BlockLayoutHint{};
+  const BlockLayoutHint h = HintOrDefault(hints, bus_id);
   const int orig_qt = NormalizeQuarterTurns(h.quarter_turns);
   const int norm_qt = ResolveAllowedQuarterTurn(h, target_qt, cfg);
   const bool vert = IsBusbarVerticalAtQt(orig_blk, h, norm_qt);
@@ -241,6 +238,14 @@ void SolveBusbarResizingAndPins(
   const Rect cur_r = SanitizeRect(*bus_rect_inout);
   const double b_cx = 0.5 * (cur_r.l + cur_r.r);
   const double b_cy = 0.5 * (cur_r.t + cur_r.b);
+  const double b_axis = horz ? b_cx : b_cy;
+  const double b_perp = horz ? b_cy : b_cx;
+  auto make_busbar_span_rect = [&](double ax_lo, double ax_hi) -> Rect {
+    const double perp_lo = b_perp - 0.5 * thickness;
+    const double perp_hi = b_perp + 0.5 * thickness;
+    return horz ? Rect{ax_lo, perp_lo, ax_hi, perp_hi}
+                : Rect{perp_lo, ax_lo, perp_hi, ax_hi};
+  };
   const double min_span = std::max(24.0, FiniteOr(h.min_busbar_span, 56.0));
   const double end_margin =
       std::max(8.0, FiniteOr(cfg.sld_busbar_end_margin, 16.0));
@@ -257,13 +262,8 @@ void SolveBusbarResizingAndPins(
     } else if (can_resize) {
       keep_span = std::max(min_span, intrinsic_span);
     }
-    if (horz) {
-      *bus_rect_inout = {b_cx - 0.5 * keep_span, b_cy - 0.5 * thickness,
-                         b_cx + 0.5 * keep_span, b_cy + 0.5 * thickness};
-    } else {
-      *bus_rect_inout = {b_cx - 0.5 * thickness, b_cy - 0.5 * keep_span,
-                         b_cx + 0.5 * thickness, b_cy + 0.5 * keep_span};
-    }
+    *bus_rect_inout = make_busbar_span_rect(b_axis - 0.5 * keep_span,
+                                            b_axis + 0.5 * keep_span);
     return;
   }
 
@@ -515,8 +515,9 @@ void SolveBusbarResizingAndPins(
         (*slots)[i].t_final = coords[i];
       }
     };
-    project_bounded(&side0_slots);
-    project_bounded(&side1_slots);
+    for (auto* slots : {&side0_slots, &side1_slots}) {
+      project_bounded(slots);
+    }
   } else {
     auto project_unbounded = [&](std::vector<PinSlot>* slots) {
       if (slots->empty()) return;
@@ -533,28 +534,24 @@ void SolveBusbarResizingAndPins(
         }
       }
     };
-    project_unbounded(&side0_slots);
-    project_unbounded(&side1_slots);
+    for (auto* slots : {&side0_slots, &side1_slots}) {
+      project_unbounded(slots);
+    }
   }
 
   bool has_slots = false;
   double min_t = std::numeric_limits<double>::max();
   double max_t = std::numeric_limits<double>::lowest();
-  for (const PinSlot& s : side0_slots) {
-    resolved_by_pin[s.pin_id] = s;
-    min_t = std::min(min_t, s.t_final);
-    max_t = std::max(max_t, s.t_final);
-    has_slots = true;
-  }
-  for (const PinSlot& s : side1_slots) {
-    resolved_by_pin[s.pin_id] = s;
-    min_t = std::min(min_t, s.t_final);
-    max_t = std::max(max_t, s.t_final);
-    has_slots = true;
+  for (const auto* slots : {&side0_slots, &side1_slots}) {
+    for (const PinSlot& s : *slots) {
+      resolved_by_pin[s.pin_id] = s;
+      min_t = std::min(min_t, s.t_final);
+      max_t = std::max(max_t, s.t_final);
+      has_slots = true;
+    }
   }
 
   if (can_resize && has_slots) {
-    const double b_axis = horz ? b_cx : b_cy;
     span_min = min_t - end_margin;
     span_max = max_t + end_margin;
     if (!collinear_slots.empty()) {
@@ -576,13 +573,7 @@ void SolveBusbarResizingAndPins(
     }
   }
   const double span = std::max(1.0, span_max - span_min);
-  if (horz) {
-    *bus_rect_inout = {span_min, b_cy - 0.5 * thickness, span_max,
-                       b_cy + 0.5 * thickness};
-  } else {
-    *bus_rect_inout = {b_cx - 0.5 * thickness, span_min, b_cx + 0.5 * thickness,
-                       span_max};
-  }
+  *bus_rect_inout = make_busbar_span_rect(span_min, span_max);
 
   for (Pin& p : *bus_pins_out) {
     const auto sit = resolved_by_pin.find(p.id);
@@ -592,15 +583,10 @@ void SolveBusbarResizingAndPins(
     const PinSlot& slot = sit->second;
     const double norm_t =
         std::clamp((slot.t_final - span_min) / span, 0.0, 1.0);
-    if (horz) {
-      p.x = norm_t;
-      p.y = slot.is_positive_side ? 1.0 : 0.0;
-      p.dirs = slot.is_positive_side ? kDown : kUp;
-    } else {
-      p.y = norm_t;
-      p.x = slot.is_positive_side ? 1.0 : 0.0;
-      p.dirs = slot.is_positive_side ? kRight : kLeft;
-    }
+    (horz ? p.x : p.y) = norm_t;
+    (horz ? p.y : p.x) = slot.is_positive_side ? 1.0 : 0.0;
+    p.dirs = horz ? (slot.is_positive_side ? kDown : kUp)
+                  : (slot.is_positive_side ? kRight : kLeft);
   }
 }
 

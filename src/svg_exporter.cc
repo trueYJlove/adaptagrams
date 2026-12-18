@@ -8,7 +8,6 @@
 #include <fstream>
 #include <locale>
 #include <set>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -16,22 +15,11 @@
 #include "localroute/local_orthogonal_router.h"
 
 namespace localroute {
-namespace {
-
-void CheckBox(Rect a) {
-  if (!(a.l < a.r && a.t < a.b &&
-        std::max({std::abs(a.l), std::abs(a.r), std::abs(a.t),
-                  std::abs(a.b)}) <= 1e7)) {
-    throw std::invalid_argument("invalid block rectangle");
-  }
-}
-
-}  // namespace
 
 void LocalOrthogonalRouter::ExportRegionToSvg(
     const std::string& path, Rect viewport,
     const std::vector<Id>& highlight) const {
-  CheckBox(viewport);
+  CheckBlockBox(viewport);
   std::ofstream f(std::filesystem::u8path(path));
   f.exceptions(std::ios::badbit | std::ios::failbit);
   f.imbue(std::locale::classic());

@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <limits>
 #include <map>
+#include <stdexcept>
 #include <tuple>
 #include <vector>
 
@@ -55,6 +56,21 @@ inline const Pin* FindPinPtr(const Block& b, Id pin_id) {
     }
   }
   return nullptr;
+}
+
+inline const Pin& FindPinOrThrow(const Block& b, Id pin_id) {
+  if (const Pin* p = FindPinPtr(b, pin_id)) {
+    return *p;
+  }
+  throw std::invalid_argument("unknown pin");
+}
+
+inline void CheckBlockBox(Rect a) {
+  if (!(a.l < a.r && a.t < a.b &&
+        std::max({std::abs(a.l), std::abs(a.r), std::abs(a.t),
+                  std::abs(a.b)}) <= 1e7)) {
+    throw std::invalid_argument("invalid block rectangle");
+  }
 }
 
 inline unsigned PrimaryPinDir(unsigned dirs) {
@@ -286,6 +302,11 @@ inline void SimplifyOrthoPoints(std::vector<Point>* pts) {
   p.resize(count);
 }
 
+inline std::vector<Point> SimplifyOrtho(std::vector<Point> pts) {
+  SimplifyOrthoPoints(&pts);
+  return pts;
+}
+
 inline bool OrthoSegmentsTouchOrOverlap(Point a0, Point a1, Point b0, Point b1,
                                         double eps = kGeomEps) {
   const bool a_h = std::abs(a0.y - a1.y) <= eps;
@@ -484,17 +505,8 @@ inline bool ValidateAndSimplifyOrthoRoute(
   }
 
   for (std::size_t j = 1; j < p.size(); ++j) {
-    const Point u = p[j - 1];
-    const Point v = p[j];
-    const unsigned dir = OrthoDir(u, v);
-    if (!dir) {
+    if (!OrthoDir(p[j - 1], p[j])) {
       return false;
-    }
-    if (j + 1 < p.size()) {
-      const unsigned next_dir = OrthoDir(v, p[j + 1]);
-      if (!next_dir || CoaxialOrtho(dir, next_dir)) {
-        return false;
-      }
     }
   }
   if (p.size() >= 4 &&

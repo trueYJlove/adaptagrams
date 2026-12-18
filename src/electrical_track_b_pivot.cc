@@ -105,14 +105,20 @@ void BalanceEmbeddingAspectRatio(
   }
   span_u = max_u - min_u;
   const double ar2 = span_u / std::max(1.0, span_v);
-  if (ar2 > safe_target * 1.05) {
-    const double su = std::clamp(std::sqrt(safe_target / ar2), 0.65, 1.0);
-    const double sv = std::clamp(1.0 / su, 1.0, 1.45);
+  auto rescale_ar = [&](double target_limit, double min_su, double max_sv,
+                        double ar, auto&& apply_fn) {
+    if (ar > target_limit) {
+      const double su = std::clamp(std::sqrt(safe_target / ar), min_su, 1.0);
+      const double sv = std::clamp(1.0 / su, 1.0, max_sv);
+      apply_fn(su, sv);
+    }
+  };
+  rescale_ar(safe_target * 1.05, 0.65, 1.45, ar2, [&](double su, double sv) {
     for (std::size_t i = 0; i < m; ++i) {
       u[i] *= su;
       v[i] *= sv;
     }
-  }
+  });
   for (std::size_t i = 0; i < m; ++i) {
     (*cx)[i] = mean_x + u[i];
     (*cy)[i] = mean_y + v[i];
@@ -133,16 +139,15 @@ void BalanceEmbeddingAspectRatio(
     max_y = std::max(max_y, (*cy)[i]);
   }
   const double post_ar = (max_x - min_x) / std::max(1.0, max_y - min_y);
-  if (post_ar > safe_target * 1.15) {
-    const double mx = 0.5 * (min_x + max_x);
-    const double my = 0.5 * (min_y + max_y);
-    const double su = std::clamp(std::sqrt(safe_target / post_ar), 0.72, 1.0);
-    const double sv = std::clamp(1.0 / su, 1.0, 1.38);
-    for (std::size_t i = 0; i < m; ++i) {
-      (*cx)[i] = mx + ((*cx)[i] - mx) * su;
-      (*cy)[i] = my + ((*cy)[i] - my) * sv;
-    }
-  }
+  rescale_ar(safe_target * 1.15, 0.72, 1.38, post_ar,
+             [&](double su, double sv) {
+               const double mx = 0.5 * (min_x + max_x);
+               const double my = 0.5 * (min_y + max_y);
+               for (std::size_t i = 0; i < m; ++i) {
+                 (*cx)[i] = mx + ((*cx)[i] - mx) * su;
+                 (*cy)[i] = my + ((*cy)[i] - my) * sv;
+               }
+             });
 }
 
 struct ContractedChain {
@@ -173,11 +178,6 @@ TrackBContractionState BuildTrackBChainContraction(
     const std::unordered_map<Id, std::size_t>& id_to_idx,
     const std::unordered_set<Id>& rail_conn_ids,
     const std::vector<std::vector<std::size_t>>& adj, const LayoutConfig& cfg) {
-  auto get_hint = [&](Id bid) -> BlockLayoutHint {
-    const auto it = hints.find(bid);
-    return (it != hints.end()) ? it->second : BlockLayoutHint{};
-  };
-
   TrackBContractionState st;
   std::vector<std::size_t> inc_conn_cnt(n, 0);
   std::vector<bool> has_rail_conn(n, false);
@@ -201,12 +201,8 @@ TrackBContractionState BuildTrackBChainContraction(
   st.is_chain_node.assign(n, false);
   for (std::size_t i = 0; i < n; ++i) {
     const Id bid = movable_ids[i];
-    const BlockLayoutHint h = get_hint(bid);
-    const Rect& r = blocks.at(bid).rect;
-    const double rw =
-        std::max(1.0, std::isfinite(r.r - r.l) ? (r.r - r.l) : 1.0);
-    const double rh =
-        std::max(1.0, std::isfinite(r.b - r.t) ? (r.b - r.t) : 1.0);
+    const BlockLayoutHint h = HintOrDefault(hints, bid);
+    const auto [rw, rh] = SafeRectDims(blocks.at(bid).rect);
     const bool is_compact_two_port = (std::min(rw, rh) < 64.0);
     if (adj[i].size() == 2 && inc_conn_cnt[i] <= 2 && !has_rail_conn[i] &&
         blocks.at(bid).pins.size() <= 2 && is_compact_two_port && !h.locked &&
@@ -300,11 +296,7 @@ TrackBContractionState BuildTrackBChainContraction(
       st.active_adj[ch.hub_v].push_back(ch.hub_u);
       double cspan = 0.0;
       for (std::size_t cn : ch.nodes) {
-        const Rect& r = blocks.at(movable_ids[cn]).rect;
-        const double rw =
-            std::max(1.0, std::isfinite(r.r - r.l) ? (r.r - r.l) : 1.0);
-        const double rh =
-            std::max(1.0, std::isfinite(r.b - r.t) ? (r.b - r.t) : 1.0);
+        const auto [rw, rh] = SafeRectDims(blocks.at(movable_ids[cn]).rect);
         cspan += std::max(rw, rh);
       }
       chain_span_sum += cspan;
@@ -330,11 +322,7 @@ TrackBContractionState BuildTrackBChainContraction(
 
   double span_sum = 0.0;
   for (std::size_t u : st.active_nodes) {
-    const Rect& r = blocks.at(movable_ids[u]).rect;
-    const double rw =
-        std::max(1.0, std::isfinite(r.r - r.l) ? (r.r - r.l) : 1.0);
-    const double rh =
-        std::max(1.0, std::isfinite(r.b - r.t) ? (r.b - r.t) : 1.0);
+    const auto [rw, rh] = SafeRectDims(blocks.at(movable_ids[u]).rect);
     span_sum += std::max(rw, rh);
   }
   const double avg_span = span_sum / static_cast<double>(std::max<std::size_t>(
@@ -366,16 +354,12 @@ void ExpandTrackBContractedChains(
   if (!st.use_contraction || !placed) {
     return;
   }
-  auto get_hint = [&](Id bid) -> BlockLayoutHint {
-    const auto it = hints.find(bid);
-    return (it != hints.end()) ? it->second : BlockLayoutHint{};
-  };
 
   std::unordered_map<Id, BlockLayoutHint> hub_hints;
   hub_hints.reserve(st.active_nodes.size());
   for (std::size_t u : st.active_nodes) {
     const Id bid = movable_ids[u];
-    BlockLayoutHint hh = get_hint(bid);
+    BlockLayoutHint hh = HintOrDefault(hints, bid);
     const double c_pad =
         std::clamp(26.0 + 3.0 * static_cast<double>(st.hub_wire_deg[u]) +
                        0.35 * st.max_incident_chain_span[u],
@@ -416,11 +400,7 @@ void ExpandTrackBContractedChains(
     double max_cross_thick = 44.0;
     for (const ContractedChain& ch : bchains) {
       for (std::size_t cn : ch.nodes) {
-        const Rect& orig = blocks.at(movable_ids[cn]).rect;
-        const double rw = std::max(
-            1.0, std::isfinite(orig.r - orig.l) ? (orig.r - orig.l) : 1.0);
-        const double rh = std::max(
-            1.0, std::isfinite(orig.b - orig.t) ? (orig.b - orig.t) : 1.0);
+        const auto [rw, rh] = SafeRectDims(blocks.at(movable_ids[cn]).rect);
         max_cross_thick = std::max(max_cross_thick, std::min(rw, rh) + 26.0);
       }
     }
@@ -434,11 +414,7 @@ void ExpandTrackBContractedChains(
       for (std::size_t j = 0; j < k_cnt; ++j) {
         const std::size_t cn = cnodes[j];
         const Id bid = movable_ids[cn];
-        const Rect& orig = blocks.at(bid).rect;
-        const double rw = std::max(
-            1.0, std::isfinite(orig.r - orig.l) ? (orig.r - orig.l) : 1.0);
-        const double rh = std::max(
-            1.0, std::isfinite(orig.b - orig.t) ? (orig.b - orig.t) : 1.0);
+        const auto [rw, rh] = SafeRectDims(blocks.at(bid).rect);
         const double t =
             static_cast<double>(j + 1u) / static_cast<double>(k_cnt + 1u);
         const double cx_p = hub_cx[hu] + t * dx + lat * nx;
@@ -455,10 +431,11 @@ void ExpandTrackBContractedChains(
   }
 }
 
-}  // namespace
-
-// Track B: Sparse Pivot Stress + Electrical-Only DC Potential Y Soft Anchoring
-// + 2D VPSC Overlap Removal.
+struct BlockNetTerm {
+  std::size_t net_idx = 0;
+  unsigned dir = 0;
+  double pin_y = 0.5;
+};
 
 // Returns true when a 2-pin block has strictly vertical (kUp + kDown) pins.
 bool IsVerticalTwoPinBlock(const Block& blk) {
@@ -485,41 +462,6 @@ int ParallelTwinRoleRank(ElectricalRole role) {
   return 1;
 }
 
-struct SizePairHash {
-  std::size_t operator()(
-      const std::pair<std::size_t, std::size_t>& p) const noexcept {
-    return (p.first * 1315423911ULL) ^ (p.second + 0x9e3779b9ULL);
-  }
-};
-
-// Builds a symmetric lookup map of max EdgeLayoutHint::label_width between any
-// pair of movable block indices (u, v).
-std::unordered_map<std::pair<std::size_t, std::size_t>, double, SizePairHash>
-BuildPairMaxLabelWidth(const std::unordered_map<Id, Conn>& conns,
-                       const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
-                       const std::unordered_map<Id, std::size_t>& id_to_idx) {
-  std::unordered_map<std::pair<std::size_t, std::size_t>, double, SizePairHash>
-      out;
-  for (const auto& kv : conns) {
-    const auto ehit = edge_hints.find(kv.first);
-    if (ehit == edge_hints.end() || !std::isfinite(ehit->second.label_width) ||
-        ehit->second.label_width <= 0.0) {
-      continue;
-    }
-    const auto ita = id_to_idx.find(kv.second.src);
-    const auto itb = id_to_idx.find(kv.second.dst);
-    if (ita == id_to_idx.end() || itb == id_to_idx.end() ||
-        ita->second == itb->second) {
-      continue;
-    }
-    const std::size_t u = std::min(ita->second, itb->second);
-    const std::size_t v = std::max(ita->second, itb->second);
-    double& cur = out[{u, v}];
-    cur = std::max(cur, ehit->second.label_width);
-  }
-  return out;
-}
-
 // Places an isolated converter component (one kIsolationBarrier splitting the
 // component into left/right isolation domains with vertical shunts or ground
 // rails) as a segmented horizontal ladder: upper series trunk aligned with the
@@ -530,22 +472,19 @@ bool TryPlaceIsolatedLadderComponent(
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const std::vector<EquipotentialNet>& nets,
     const std::unordered_map<Id, std::size_t>& id_to_idx,
+    const std::vector<std::vector<BlockNetTerm>>& blk_terms,
     const std::unordered_map<std::pair<std::size_t, std::size_t>, double,
-                             SizePairHash>& pair_label_w,
+                             electrical_detail::SizePairHash>& pair_label_w,
     const LayoutConfig& cfg, std::vector<double>* pos_x,
     std::vector<double>* pos_y) {
   if (comp.size() < 4 || comp.size() > cfg.ladder_max_blocks) {
     return false;
   }
-  auto get_hint = [&](Id bid) -> BlockLayoutHint {
-    const auto it = hints.find(bid);
-    return (it != hints.end()) ? it->second : BlockLayoutHint{};
-  };
 
   std::unordered_set<std::size_t> comp_set(comp.begin(), comp.end());
   std::vector<std::size_t> barriers;
   for (std::size_t u : comp) {
-    const BlockLayoutHint h = get_hint(movable_ids[u]);
+    const BlockLayoutHint h = HintOrDefault(hints, movable_ids[u]);
     if (h.is_busbar) return false;
     if (h.electrical_role == ElectricalRole::kIsolationBarrier) {
       barriers.push_back(u);
@@ -554,13 +493,9 @@ bool TryPlaceIsolatedLadderComponent(
   if (barriers.size() != 1) return false;
   const std::size_t b_idx = barriers.front();
   const Id b_id = movable_ids[b_idx];
-  const Block& b_blk = blocks.at(b_id);
-  const double bw = std::max(1.0, std::isfinite(b_blk.rect.r - b_blk.rect.l)
-                                      ? (b_blk.rect.r - b_blk.rect.l)
-                                      : 1.0);
-  const double bh = std::max(1.0, std::isfinite(b_blk.rect.b - b_blk.rect.t)
-                                      ? (b_blk.rect.b - b_blk.rect.t)
-                                      : 1.0);
+  const std::pair<double, double> bdims = SafeRectDims(blocks.at(b_id).rect);
+  const double bw = bdims.first;
+  const double bh = bdims.second;
 
   // Build per-block incident nets (both rail and non-rail) and barrier pin
   // side classification.
@@ -577,24 +512,17 @@ bool TryPlaceIsolatedLadderComponent(
   std::vector<BarrierPinInfo> left_bpins;
   std::vector<BarrierPinInfo> right_bpins;
 
-  for (std::size_t ni = 0; ni < nets.size(); ++ni) {
-    for (const TerminalRef& tr : nets[ni].terminals) {
-      const auto it = id_to_idx.find(tr.block_id);
-      if (it == id_to_idx.end() || !comp_set.count(it->second)) continue;
-      const std::size_t u = it->second;
-      blk_all_nets[u].push_back(ni);
-      if (!nets[ni].is_rail) {
-        blk_nonrail_nets[u].push_back(ni);
+  for (std::size_t u : comp) {
+    for (const BlockNetTerm& bt : blk_terms[u]) {
+      blk_all_nets[u].push_back(bt.net_idx);
+      if (!nets[bt.net_idx].is_rail) {
+        blk_nonrail_nets[u].push_back(bt.net_idx);
       }
-      const Pin* p = FindPinPtr(blocks.at(tr.block_id), tr.pin_id);
-      if (p) {
-        const unsigned d = PrimaryPinDir(p->dirs);
-        if (d == kUp) blk_up_net[u] = ni;
-        if (d == kDown) blk_down_net[u] = ni;
-        if (u == b_idx) {
-          if (d == kLeft) left_bpins.push_back({p->y, ni});
-          if (d == kRight) right_bpins.push_back({p->y, ni});
-        }
+      if (bt.dir == kUp) blk_up_net[u] = bt.net_idx;
+      if (bt.dir == kDown) blk_down_net[u] = bt.net_idx;
+      if (u == b_idx) {
+        if (bt.dir == kLeft) left_bpins.push_back({bt.pin_y, bt.net_idx});
+        if (bt.dir == kRight) right_bpins.push_back({bt.pin_y, bt.net_idx});
       }
     }
   }
@@ -712,9 +640,7 @@ bool TryPlaceIsolatedLadderComponent(
   double max_shunt_h = 0.0;
   for (std::size_t u : comp) {
     if (u == b_idx) continue;
-    const Rect& r = blocks.at(movable_ids[u]).rect;
-    const double ht =
-        std::max(1.0, std::isfinite(r.b - r.t) ? (r.b - r.t) : 1.0);
+    const double ht = SafeRectDims(blocks.at(movable_ids[u]).rect).second;
     if (IsVerticalTwoPinBlock(blocks.at(movable_ids[u]))) {
       max_shunt_h = std::max(max_shunt_h, ht);
     } else {
@@ -748,7 +674,7 @@ bool TryPlaceIsolatedLadderComponent(
     std::vector<std::size_t> shunt_nodes;
     std::unordered_set<std::size_t> series_set;
     for (std::size_t u : dom) {
-      const BlockLayoutHint h = get_hint(movable_ids[u]);
+      const BlockLayoutHint h = HintOrDefault(hints, movable_ids[u]);
       if (h.electrical_role == ElectricalRole::kGroundRef ||
           h.electrical_role == ElectricalRole::kPowerRail) {
         continue;
@@ -827,10 +753,10 @@ bool TryPlaceIsolatedLadderComponent(
     }
     for (auto& grp : slot_shunts) {
       std::sort(grp.begin(), grp.end(), [&](std::size_t a, std::size_t b) {
-        const int ra =
-            ParallelTwinRoleRank(get_hint(movable_ids[a]).electrical_role);
-        const int rb =
-            ParallelTwinRoleRank(get_hint(movable_ids[b]).electrical_role);
+        const int ra = ParallelTwinRoleRank(
+            HintOrDefault(hints, movable_ids[a]).electrical_role);
+        const int rb = ParallelTwinRoleRank(
+            HintOrDefault(hints, movable_ids[b]).electrical_role);
         if (ra != rb) return (dir_sign > 0.0) ? (ra < rb) : (ra > rb);
         return movable_ids[a] < movable_ids[b];
       });
@@ -841,9 +767,7 @@ bool TryPlaceIsolatedLadderComponent(
     auto place_shunt_list = [&](const std::vector<std::size_t>& grp) {
       for (std::size_t j = 0; j < grp.size(); ++j) {
         const std::size_t s = grp[j];
-        const Rect& sr = blocks.at(movable_ids[s]).rect;
-        const double sw =
-            std::max(1.0, std::isfinite(sr.r - sr.l) ? (sr.r - sr.l) : 1.0);
+        const double sw = SafeRectDims(blocks.at(movable_ids[s]).rect).first;
         const double gap =
             std::max((j == 0 ? col_gap : shunt_gap), get_lbl_gap(prev_node, s));
         const double cx = dir_sign * (edge_cursor + gap + 0.5 * sw);
@@ -857,9 +781,7 @@ bool TryPlaceIsolatedLadderComponent(
     place_shunt_list(slot_shunts[0]);
     for (std::size_t si = 0; si < ordered_series.size(); ++si) {
       const std::size_t u = ordered_series[si];
-      const Rect& ur = blocks.at(movable_ids[u]).rect;
-      const double uw =
-          std::max(1.0, std::isfinite(ur.r - ur.l) ? (ur.r - ur.l) : 1.0);
+      const double uw = SafeRectDims(blocks.at(movable_ids[u]).rect).first;
       const double gap = std::max(col_gap, get_lbl_gap(prev_node, u));
       const double cx = dir_sign * (edge_cursor + gap + 0.5 * uw);
       (*pos_x)[u] = cx;
@@ -883,35 +805,24 @@ void SpreadParallelVerticalTwins(
     const std::vector<std::size_t>& comp, const std::vector<Id>& movable_ids,
     const std::unordered_map<Id, Block>& blocks,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
-    const std::vector<EquipotentialNet>& nets,
-    const std::unordered_map<Id, std::size_t>& id_to_idx,
+    const std::vector<std::vector<BlockNetTerm>>& blk_terms,
     const LayoutConfig& cfg, std::vector<double>* pos_x,
     std::vector<double>* pos_y) {
-  auto get_hint = [&](Id bid) -> BlockLayoutHint {
-    const auto it = hints.find(bid);
-    return (it != hints.end()) ? it->second : BlockLayoutHint{};
-  };
-  std::unordered_set<std::size_t> comp_set(comp.begin(), comp.end());
   std::unordered_map<std::size_t, std::size_t> up_net;
   std::unordered_map<std::size_t, std::size_t> down_net;
-  for (std::size_t ni = 0; ni < nets.size(); ++ni) {
-    for (const TerminalRef& tr : nets[ni].terminals) {
-      const auto it = id_to_idx.find(tr.block_id);
-      if (it == id_to_idx.end() || !comp_set.count(it->second)) continue;
-      const Pin* p = FindPinPtr(blocks.at(tr.block_id), tr.pin_id);
-      if (!p) continue;
-      const unsigned d = PrimaryPinDir(p->dirs);
-      if (d == kUp) up_net[it->second] = ni;
-      if (d == kDown) down_net[it->second] = ni;
+  for (std::size_t u : comp) {
+    for (const BlockNetTerm& bt : blk_terms[u]) {
+      if (bt.dir == kUp) up_net[u] = bt.net_idx;
+      if (bt.dir == kDown) down_net[u] = bt.net_idx;
     }
   }
 
   std::unordered_map<std::pair<std::size_t, std::size_t>,
-                     std::vector<std::size_t>, SizePairHash>
+                     std::vector<std::size_t>, electrical_detail::SizePairHash>
       twin_groups;
   for (std::size_t u : comp) {
     const Id bid = movable_ids[u];
-    const BlockLayoutHint h = get_hint(bid);
+    const BlockLayoutHint h = HintOrDefault(hints, bid);
     if (h.locked || h.is_busbar ||
         h.electrical_role == ElectricalRole::kIsolationBarrier ||
         h.electrical_role == ElectricalRole::kGroundRef ||
@@ -937,10 +848,10 @@ void SpreadParallelVerticalTwins(
     auto& grp = kv.second;
     if (grp.size() < 2) continue;
     std::sort(grp.begin(), grp.end(), [&](std::size_t a, std::size_t b) {
-      const int ra =
-          ParallelTwinRoleRank(get_hint(movable_ids[a]).electrical_role);
-      const int rb =
-          ParallelTwinRoleRank(get_hint(movable_ids[b]).electrical_role);
+      const int ra = ParallelTwinRoleRank(
+          HintOrDefault(hints, movable_ids[a]).electrical_role);
+      const int rb = ParallelTwinRoleRank(
+          HintOrDefault(hints, movable_ids[b]).electrical_role);
       if (ra != rb) return ra < rb;
       return movable_ids[a] < movable_ids[b];
     });
@@ -950,10 +861,8 @@ void SpreadParallelVerticalTwins(
     for (std::size_t u : grp) {
       x_sum += (*pos_x)[u];
       y_sum += (*pos_y)[u];
-      const Rect& r = blocks.at(movable_ids[u]).rect;
-      const double w =
-          std::max(1.0, std::isfinite(r.r - r.l) ? (r.r - r.l) : 1.0);
-      max_w = std::max(max_w, w);
+      max_w =
+          std::max(max_w, SafeRectDims(blocks.at(movable_ids[u]).rect).first);
     }
     const double x_mid = x_sum / static_cast<double>(grp.size());
     const double y_mid = y_sum / static_cast<double>(grp.size());
@@ -966,6 +875,36 @@ void SpreadParallelVerticalTwins(
   }
 }
 
+}  // namespace
+
+// Builds a symmetric lookup map of max EdgeLayoutHint::label_width between any
+// pair of movable block indices (u, v).
+std::unordered_map<std::pair<std::size_t, std::size_t>, double, SizePairHash>
+BuildPairMaxLabelWidth(const std::unordered_map<Id, Conn>& conns,
+                       const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
+                       const std::unordered_map<Id, std::size_t>& id_to_idx) {
+  std::unordered_map<std::pair<std::size_t, std::size_t>, double, SizePairHash>
+      out;
+  for (const auto& kv : conns) {
+    const auto ehit = edge_hints.find(kv.first);
+    if (ehit == edge_hints.end() || !std::isfinite(ehit->second.label_width) ||
+        ehit->second.label_width <= 0.0) {
+      continue;
+    }
+    const auto ita = id_to_idx.find(kv.second.src);
+    const auto itb = id_to_idx.find(kv.second.dst);
+    if (ita == id_to_idx.end() || itb == id_to_idx.end() ||
+        ita->second == itb->second) {
+      continue;
+    }
+    const std::size_t u = std::min(ita->second, itb->second);
+    const std::size_t v = std::max(ita->second, itb->second);
+    double& cur = out[{u, v}];
+    cur = std::max(cur, ehit->second.label_width);
+  }
+  return out;
+}
+
 void PlaceSparsePivotStressTrackB(
     const std::vector<Id>& movable_ids,
     const std::unordered_map<Id, Block>& blocks,
@@ -976,10 +915,6 @@ void PlaceSparsePivotStressTrackB(
     const std::vector<Rect>& locked_rects, Rect orig_bbox, bool has_orig_bbox,
     std::vector<std::pair<Id, Rect>>* placed_blocks_out) {
   const std::size_t n = movable_ids.size();
-  auto get_hint = [&](Id bid) -> BlockLayoutHint {
-    const auto it = hints.find(bid);
-    return (it != hints.end()) ? it->second : BlockLayoutHint{};
-  };
 
   std::unordered_map<Id, std::size_t> id_to_idx;
   id_to_idx.reserve(n);
@@ -1044,30 +979,6 @@ void PlaceSparsePivotStressTrackB(
     double dy = 0.0;
   };
   std::vector<std::vector<PinEdge>> pin_edges(n);
-  auto pin_unit_vec = [](unsigned dir, double* ux, double* uy) {
-    switch (dir) {
-      case kRight:
-        *ux = 1.0;
-        *uy = 0.0;
-        break;
-      case kLeft:
-        *ux = -1.0;
-        *uy = 0.0;
-        break;
-      case kDown:
-        *ux = 0.0;
-        *uy = 1.0;
-        break;
-      case kUp:
-        *ux = 0.0;
-        *uy = -1.0;
-        break;
-      default:
-        *ux = 0.0;
-        *uy = 0.0;
-        break;
-    }
-  };
   std::vector<const Conn*> sorted_conns;
   sorted_conns.reserve(conns.size());
   for (const auto& kv : conns) {
@@ -1086,18 +997,27 @@ void PlaceSparsePivotStressTrackB(
     const Pin* sp = FindPinPtr(blocks.at(c.src), c.sp);
     const Pin* dp = FindPinPtr(blocks.at(c.dst), c.dp);
     const bool src_pin_fixed = !cfg.auto_rotate_physical_components ||
-                               get_hint(c.src).orientation_locked;
+                               HintOrDefault(hints, c.src).orientation_locked;
     const bool dst_pin_fixed = !cfg.auto_rotate_physical_components ||
-                               get_hint(c.dst).orientation_locked;
+                               HintOrDefault(hints, c.dst).orientation_locked;
     if (sp && src_pin_fixed) {
-      double ux = 0.0, uy = 0.0;
-      pin_unit_vec(PrimaryPinDir(sp->dirs), &ux, &uy);
+      const auto [ux, uy] = DirUnitVector(PrimaryPinDir(sp->dirs));
       pin_edges[ita->second].push_back({itb->second, ux, uy});
     }
     if (dp && dst_pin_fixed) {
-      double ux = 0.0, uy = 0.0;
-      pin_unit_vec(PrimaryPinDir(dp->dirs), &ux, &uy);
+      const auto [ux, uy] = DirUnitVector(PrimaryPinDir(dp->dirs));
       pin_edges[itb->second].push_back({ita->second, ux, uy});
+    }
+  }
+
+  std::vector<std::vector<BlockNetTerm>> blk_terms(n);
+  for (std::size_t ni = 0; ni < nets.size(); ++ni) {
+    for (const TerminalRef& tr : nets[ni].terminals) {
+      const auto it = id_to_idx.find(tr.block_id);
+      if (it == id_to_idx.end()) continue;
+      const Pin* p = FindPinPtr(blocks.at(tr.block_id), tr.pin_id);
+      blk_terms[it->second].push_back(
+          {ni, p ? PrimaryPinDir(p->dirs) : 0u, p ? p->y : 0.5});
     }
   }
 
@@ -1146,12 +1066,10 @@ void PlaceSparsePivotStressTrackB(
       pos_x[comp[0]] = 0.0;
       pos_y[comp[0]] = 0.0;
     } else if (m == 2) {
-      const Rect& r0 = blocks.at(movable_ids[comp[0]]).rect;
-      const Rect& r1 = blocks.at(movable_ids[comp[1]]).rect;
-      const double w0 =
-          std::max(1.0, std::isfinite(r0.r - r0.l) ? (r0.r - r0.l) : 1.0);
-      const double w1 =
-          std::max(1.0, std::isfinite(r1.r - r1.l) ? (r1.r - r1.l) : 1.0);
+      const auto [w0, h0] = SafeRectDims(blocks.at(movable_ids[comp[0]]).rect);
+      const auto [w1, h1] = SafeRectDims(blocks.at(movable_ids[comp[1]]).rect);
+      (void)h0;
+      (void)h1;
       const auto lit = pair_label_w.find(
           {std::min(comp[0], comp[1]), std::max(comp[0], comp[1])});
       const double lbl_w = (lit != pair_label_w.end()) ? lit->second : 0.0;
@@ -1165,9 +1083,9 @@ void PlaceSparsePivotStressTrackB(
       pos_x[comp[1]] = 0.5 * sep;
       pos_y[comp[1]] = 0.0;
     } else if (!use_contraction &&
-               TryPlaceIsolatedLadderComponent(comp, movable_ids, blocks, hints,
-                                               nets, id_to_idx, pair_label_w,
-                                               cfg, &pos_x, &pos_y)) {
+               TryPlaceIsolatedLadderComponent(
+                   comp, movable_ids, blocks, hints, nets, id_to_idx, blk_terms,
+                   pair_label_w, cfg, &pos_x, &pos_y)) {
       used_iso_ladder = true;
     } else {
       const std::size_t max_pivots =
@@ -1176,7 +1094,7 @@ void PlaceSparsePivotStressTrackB(
       std::size_t first_piv = 0;
       bool comp_has_reassign_hub = false;
       for (std::size_t i = 0; i < m; ++i) {
-        const BlockLayoutHint h = get_hint(movable_ids[comp[i]]);
+        const BlockLayoutHint h = HintOrDefault(hints, movable_ids[comp[i]]);
         if (h.allow_port_side_reassign) {
           comp_has_reassign_hub = true;
         }
@@ -1344,35 +1262,30 @@ void PlaceSparsePivotStressTrackB(
   std::vector<bool> is_elec_node(n, false);
   bool has_any_elec = false;
   for (std::size_t i = 0; i < n; ++i) {
-    const BlockLayoutHint h = get_hint(movable_ids[i]);
+    const BlockLayoutHint h = HintOrDefault(hints, movable_ids[i]);
     if (SupportsElectricalPotentialAnchoring(h.physical_domain) &&
         !IsNonElectricalPhysicalDomain(h.secondary_physical_domain)) {
       is_elec_node[i] = true;
       has_any_elec = true;
     }
   }
+  auto mark_elec_endpoint = [&](Id bid) {
+    const auto it = id_to_idx.find(bid);
+    if (it != id_to_idx.end()) {
+      const BlockLayoutHint h = HintOrDefault(hints, bid);
+      if (!IsNonElectricalPhysicalDomain(h.physical_domain) &&
+          !IsNonElectricalPhysicalDomain(h.secondary_physical_domain)) {
+        is_elec_node[it->second] = true;
+        has_any_elec = true;
+      }
+    }
+  };
   for (const auto& kv : conns) {
     const auto ehit = edge_hints.find(kv.first);
     if (ehit == edge_hints.end()) continue;
     if (SupportsElectricalPotentialAnchoring(ehit->second.physical_domain)) {
-      const auto ia = id_to_idx.find(kv.second.src);
-      const auto ib = id_to_idx.find(kv.second.dst);
-      if (ia != id_to_idx.end()) {
-        const BlockLayoutHint hs = get_hint(kv.second.src);
-        if (!IsNonElectricalPhysicalDomain(hs.physical_domain) &&
-            !IsNonElectricalPhysicalDomain(hs.secondary_physical_domain)) {
-          is_elec_node[ia->second] = true;
-          has_any_elec = true;
-        }
-      }
-      if (ib != id_to_idx.end()) {
-        const BlockLayoutHint hd = get_hint(kv.second.dst);
-        if (!IsNonElectricalPhysicalDomain(hd.physical_domain) &&
-            !IsNonElectricalPhysicalDomain(hd.secondary_physical_domain)) {
-          is_elec_node[ib->second] = true;
-          has_any_elec = true;
-        }
-      }
+      mark_elec_endpoint(kv.second.src);
+      mark_elec_endpoint(kv.second.dst);
     }
   }
 
@@ -1403,7 +1316,7 @@ void PlaceSparsePivotStressTrackB(
     std::vector<std::size_t> barrier_nodes;
     for (std::size_t i = 0; i < n; ++i) {
       if (!is_elec_node[i]) continue;
-      const BlockLayoutHint h = get_hint(movable_ids[i]);
+      const BlockLayoutHint h = HintOrDefault(hints, movable_ids[i]);
       if (h.electrical_role == ElectricalRole::kIsolationBarrier) {
         barrier_nodes.push_back(i);
         for (std::size_t a = 0; a < adj[i].size(); ++a) {
@@ -1512,7 +1425,7 @@ void PlaceSparsePivotStressTrackB(
     }
     if (components[ci].size() >= 3) {
       SpreadParallelVerticalTwins(components[ci], movable_ids, blocks, hints,
-                                  nets, id_to_idx, cfg, &pos_x, &pos_y);
+                                  blk_terms, cfg, &pos_x, &pos_y);
     }
   }
   if (!pair_label_w.empty()) {
@@ -1524,16 +1437,8 @@ void PlaceSparsePivotStressTrackB(
       for (const auto& lp : labeled_pairs) {
         const std::size_t u = lp.first.first;
         const std::size_t v = lp.first.second;
-        const Rect& ru = blocks.at(movable_ids[u]).rect;
-        const Rect& rv = blocks.at(movable_ids[v]).rect;
-        const double wu =
-            std::max(1.0, std::isfinite(ru.r - ru.l) ? (ru.r - ru.l) : 1.0);
-        const double wv =
-            std::max(1.0, std::isfinite(rv.r - rv.l) ? (rv.r - rv.l) : 1.0);
-        const double hu =
-            std::max(1.0, std::isfinite(ru.b - ru.t) ? (ru.b - ru.t) : 1.0);
-        const double hv =
-            std::max(1.0, std::isfinite(rv.b - rv.t) ? (rv.b - rv.t) : 1.0);
+        const auto [wu, hu] = SafeRectDims(blocks.at(movable_ids[u]).rect);
+        const auto [wv, hv] = SafeRectDims(blocks.at(movable_ids[v]).rect);
         if (std::abs(pos_y[u] - pos_y[v]) > 0.5 * (hu + hv) + 28.0) continue;
         const double min_dx = 0.5 * (wu + wv) + lp.second +
                               std::max(32.0, 2.0 * obs_buf_b + 16.0);
@@ -1574,11 +1479,7 @@ void PlaceSparsePivotStressTrackB(
     double cr = std::numeric_limits<double>::lowest();
     double cb = std::numeric_limits<double>::lowest();
     for (std::size_t u : components[ci]) {
-      const Rect& r = blocks.at(movable_ids[u]).rect;
-      const double raw_w = r.r - r.l;
-      const double raw_ht = r.b - r.t;
-      const double w = std::max(1.0, std::isfinite(raw_w) ? raw_w : 1.0);
-      const double ht = std::max(1.0, std::isfinite(raw_ht) ? raw_ht : 1.0);
+      const auto [w, ht] = SafeRectDims(blocks.at(movable_ids[u]).rect);
       cl = std::min(cl, pos_x[u] - 0.5 * w);
       cr = std::max(cr, pos_x[u] + 0.5 * w);
       ct = std::min(ct, pos_y[u] - 0.5 * ht);
@@ -1590,7 +1491,8 @@ void PlaceSparsePivotStressTrackB(
     if (components[ci].size() == 1) {
       const std::size_t u = components[ci][0];
       if (is_elec_node[u]) {
-        const ElectricalRole role = get_hint(movable_ids[u]).electrical_role;
+        const ElectricalRole role =
+            HintOrDefault(hints, movable_ids[u]).electrical_role;
         if (role == ElectricalRole::kPowerRail) {
           band = -1;
         } else if (role == ElectricalRole::kGroundRef) {
@@ -1623,11 +1525,7 @@ void PlaceSparsePivotStressTrackB(
     const double off_y = dst_y - cb.t;
     for (std::size_t u : components[cb.idx]) {
       const Id bid = movable_ids[u];
-      const Rect& orig = blocks.at(bid).rect;
-      const double raw_w = orig.r - orig.l;
-      const double raw_ht = orig.b - orig.t;
-      const double w = std::max(1.0, std::isfinite(raw_w) ? raw_w : 1.0);
-      const double ht = std::max(1.0, std::isfinite(raw_ht) ? raw_ht : 1.0);
+      const auto [w, ht] = SafeRectDims(blocks.at(bid).rect);
       const double nl = pos_x[u] + off_x - 0.5 * w;
       const double nt = pos_y[u] + off_y - 0.5 * ht;
       if (std::isfinite(nl) && std::isfinite(nt)) {

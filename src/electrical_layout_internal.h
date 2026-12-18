@@ -14,28 +14,34 @@
 #include <vector>
 
 #include "geometry_utils.h"
+#include "layout_common_internal.h"
 #include "localroute/electrical_layout.h"
 
 namespace localroute {
 namespace electrical_detail {
 
-using localroute::CanExitBlock;
-using localroute::CoaxialOrtho;
-using localroute::FindPinPtr;
-using localroute::FinitePt;
-using localroute::kGeomEps;
-using localroute::OrderedDoubleLess;
-using localroute::OrthoSegmentsTouchOrOverlap;
-using localroute::PrimaryPinDir;
-using localroute::SimplifyOrthoPoints;
-using localroute::SnapVal;
-using localroute::SnapValOutward;
-using localroute::StepFromPin;
-
 constexpr double kPlanarEps = 1e-4;
 constexpr double kQuantScale = 1e4;
 constexpr double kMinStaggerSeg = 1e-3;
 constexpr std::size_t kMaxSteinerTerminals = 64;
+
+inline double ComputeElectricalStubDist(const LayoutConfig& cfg) {
+  const double obs_buf = std::max(0.0, cfg.obstacle_buffer);
+  return std::max({cfg.corridor_end_clearance, obs_buf + 4.0,
+                   cfg.grid_snap > 0.0 ? cfg.grid_snap : 5.0});
+}
+
+struct SizePairHash {
+  std::size_t operator()(
+      const std::pair<std::size_t, std::size_t>& p) const noexcept {
+    return (p.first * 1315423911ULL) ^ (p.second + 0x9e3779b9ULL);
+  }
+};
+
+std::unordered_map<std::pair<std::size_t, std::size_t>, double, SizePairHash>
+BuildPairMaxLabelWidth(const std::unordered_map<Id, Conn>& conns,
+                       const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
+                       const std::unordered_map<Id, std::size_t>& id_to_idx);
 
 inline double QuantizeCoord(double v) {
   if (!std::isfinite(v)) {
@@ -124,6 +130,12 @@ void AlignLocalPinCorridors(
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const std::vector<EquipotentialNet>& nets, const LayoutConfig& cfg,
     const std::vector<Rect>& locked_rects,
+    std::unordered_map<Id, Rect>* final_rects,
+    std::vector<std::pair<Id, Rect>>* placed_blocks);
+
+void ReconcilePostPlacementOverlaps(
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const LayoutConfig& cfg, const std::vector<Rect>& locked_rects,
     std::unordered_map<Id, Rect>* final_rects,
     std::vector<std::pair<Id, Rect>>* placed_blocks);
 

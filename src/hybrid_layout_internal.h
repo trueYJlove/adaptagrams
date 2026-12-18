@@ -13,7 +13,9 @@
 #include <utility>
 #include <vector>
 
+#include "electrical_placement_solvers.h"
 #include "geometry_utils.h"
+#include "layout_common_internal.h"
 #include "localroute/electrical_layout.h"
 #include "localroute/spatial_grid_index.h"
 
@@ -37,12 +39,7 @@ inline double SnapOutward(double v, double grid, bool negative_dir) {
 }
 
 inline Rect MakePaddedBox(const Rect& r, const BlockLayoutHint& h, double buf) {
-  const double lp = SanitizeNonNeg(h.label_left_pad);
-  const double rp = SanitizeNonNeg(h.label_right_pad);
-  const double tp = SanitizeNonNeg(h.label_top_pad);
-  const double bp = SanitizeNonNeg(h.label_bottom_pad);
-  const double b = SanitizeNonNeg(buf);
-  return {r.l - lp - b, r.t - tp - b, r.r + rp + b, r.b + bp + b};
+  return electrical_detail::MakeLabelPaddedRect(r, h, SanitizeNonNeg(buf));
 }
 
 inline Rect UnwrapPaddedRect(const Rect& padded, const BlockLayoutHint& h,
@@ -57,8 +54,7 @@ inline Rect UnwrapPaddedRect(const Rect& padded, const BlockLayoutHint& h,
 }
 
 inline bool PaddedBoxesOverlap(const Rect& a, const Rect& b) {
-  return a.l < b.r - 1e-6 && a.r > b.l + 1e-6 && a.t < b.b - 1e-6 &&
-         a.b > b.t + 1e-6;
+  return StrictBoxesOverlap(a, b, -1e-6);
 }
 
 double ComputeTerminalBuf(const SpatialGridIndex& index,
@@ -163,10 +159,7 @@ struct HybridLayoutContext {
   double corridor_lo_y = 0.0;
   double corridor_hi_y = 0.0;
 
-  BlockLayoutHint GetHint(Id bid) const {
-    const auto it = hints.find(bid);
-    return (it != hints.end()) ? it->second : BlockLayoutHint{};
-  }
+  BlockLayoutHint GetHint(Id bid) const { return HintOrDefault(hints, bid); }
 
   EdgeLayoutHint GetEdgeHint(Id cid) const {
     const auto it = edge_hints.find(cid);
@@ -181,6 +174,17 @@ bool ArrangeControlLowerZone(HybridLayoutContext* ctx, std::size_t spare_nodes);
 // Stage 5 entry (implemented in hybrid_layout_corridor.cc).
 void RouteHybridCorridorAndFinalize(HybridLayoutContext* ctx,
                                     LayoutResult* result);
+
+inline void ApplyUpdatedPins(
+    HybridLayoutContext* ctx,
+    const std::vector<std::pair<Id, std::vector<Pin>>>& updated_pins) {
+  for (const auto& pu : updated_pins) {
+    auto it = ctx->working_blocks.find(pu.first);
+    if (it != ctx->working_blocks.end()) {
+      it->second.pins = pu.second;
+    }
+  }
+}
 
 }  // namespace hybrid_detail
 }  // namespace localroute

@@ -88,6 +88,32 @@ inline Rect PadBlockWithLabels(const Rect& r, const BlockLayoutHint& h) {
               r.b + std::max(0.0, h.label_bottom_pad)};
 }
 
+inline double FiniteOr(double v, double fallback) {
+  return std::isfinite(v) ? v : fallback;
+}
+
+inline double SanitizeNonNeg(double v) {
+  return (std::isfinite(v) && v > 0.0) ? v : 0.0;
+}
+
+inline std::pair<double, double> SafeRectDims(const Rect& r) {
+  const double raw_w = r.r - r.l;
+  const double raw_h = r.b - r.t;
+  return {std::max(1.0, std::isfinite(raw_w) ? raw_w : 1.0),
+          std::max(1.0, std::isfinite(raw_h) ? raw_h : 1.0)};
+}
+
+inline BlockLayoutHint HintOrDefault(
+    const std::unordered_map<Id, BlockLayoutHint>& hints, Id bid) {
+  const auto it = hints.find(bid);
+  return (it != hints.end()) ? it->second : BlockLayoutHint{};
+}
+
+inline bool StrictBoxesOverlap(const Rect& a, const Rect& b, double pad = 0.0) {
+  return a.r + pad > b.l && b.r + pad > a.l && a.b + pad > b.t &&
+         b.b + pad > a.t;
+}
+
 }  // namespace localroute
 
 #endif  // LOCALROUTE_SRC_LAYOUT_COMMON_INTERNAL_H_

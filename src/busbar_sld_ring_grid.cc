@@ -688,11 +688,10 @@ bool LayoutSingleComponent(
       if (nit == bus_grid.end()) continue;
       const double dgx = std::abs(nit->second.gx - gc.gx);
       const double dgy = std::abs(nit->second.gy - gc.gy);
-      const double weight = 1.0;
       if (dgx > dgy)
-        wh += weight;
+        wh += 1.0;
       else
-        wv += weight;
+        wv += 1.0;
     }
     if (!is_tree_spine && max_gx >= 1.5 && gc.is_top_row && !gc.is_bottom_hub) {
       if (const auto rit = bus_radial_trees.find(bid);
@@ -936,33 +935,39 @@ bool LayoutSingleComponent(
                    (bot_total_w + 180.0) / static_cast<double>(n_cols - 1));
     }
   }
-  {
-    std::vector<double> col_inward_right(n_cols, 0.0);
-    std::vector<double> col_inward_left(n_cols, 0.0);
+  auto accumulate_corridor_inward = [&](bool check_horiz, std::size_t n_slots,
+                                        std::vector<double>* pos_inward,
+                                        std::vector<double>* neg_inward) {
+    pos_inward->assign(n_slots, 0.0);
+    neg_inward->assign(n_slots, 0.0);
     for (std::size_t eid = 0; eid < chains.size(); ++eid) {
       const ChainSegment& cs = chains[eid];
       if (!cs.in_core || cs.chain_blocks.empty()) continue;
       const auto ga = bus_grid.find(cs.a);
       const auto gb = bus_grid.find(cs.b);
       if (ga == bus_grid.end() || gb == bus_grid.end()) continue;
-      if (std::abs(ga->second.gx - gb->second.gx) >= 0.25 ||
-          std::abs(ga->second.gy - gb->second.gy) <= 0.5) {
-        continue;
-      }
+      const double same_d = check_horiz
+                                ? std::abs(ga->second.gy - gb->second.gy)
+                                : std::abs(ga->second.gx - gb->second.gx);
+      const double span_d = check_horiz
+                                ? std::abs(ga->second.gx - gb->second.gx)
+                                : std::abs(ga->second.gy - gb->second.gy);
+      if (same_d >= 0.25 || span_d <= 0.5) continue;
       const ParallelChainCorridor corridor =
-          compute_parallel_chain_corridor(eid, false, true);
+          compute_parallel_chain_corridor(eid, check_horiz, !check_horiz);
       if (!corridor.active) continue;
-      const std::size_t c = static_cast<std::size_t>(
-          std::clamp<int>(static_cast<int>(std::round(ga->second.gx)), 0,
-                          static_cast<int>(n_cols) - 1));
-      if (corridor.shift_sign > 0.0) {
-        col_inward_right[c] =
-            std::max(col_inward_right[c], corridor.inward_reach);
-      } else {
-        col_inward_left[c] =
-            std::max(col_inward_left[c], corridor.inward_reach);
-      }
+      const double raw_idx = check_horiz ? ga->second.gy : ga->second.gx;
+      const std::size_t slot = static_cast<std::size_t>(
+          std::clamp<int>(static_cast<int>(std::round(raw_idx)), 0,
+                          static_cast<int>(n_slots) - 1));
+      auto& target = (corridor.shift_sign > 0.0) ? *pos_inward : *neg_inward;
+      target[slot] = std::max(target[slot], corridor.inward_reach);
     }
+  };
+  {
+    std::vector<double> col_inward_right, col_inward_left;
+    accumulate_corridor_inward(/*check_horiz=*/false, n_cols, &col_inward_right,
+                               &col_inward_left);
     for (std::size_t c = 0; c + 1 < n_cols; ++c) {
       if (col_inward_right[c] > 0.0 || col_inward_left[c + 1] > 0.0) {
         min_col_span = std::max(
@@ -1010,31 +1015,9 @@ bool LayoutSingleComponent(
     }
   }
   {
-    std::vector<double> row_inward_down(n_rows, 0.0);
-    std::vector<double> row_inward_up(n_rows, 0.0);
-    for (std::size_t eid = 0; eid < chains.size(); ++eid) {
-      const ChainSegment& cs = chains[eid];
-      if (!cs.in_core || cs.chain_blocks.empty()) continue;
-      const auto ga = bus_grid.find(cs.a);
-      const auto gb = bus_grid.find(cs.b);
-      if (ga == bus_grid.end() || gb == bus_grid.end()) continue;
-      if (std::abs(ga->second.gy - gb->second.gy) >= 0.25 ||
-          std::abs(ga->second.gx - gb->second.gx) <= 0.5) {
-        continue;
-      }
-      const ParallelChainCorridor corridor =
-          compute_parallel_chain_corridor(eid, true, false);
-      if (!corridor.active) continue;
-      const std::size_t r = static_cast<std::size_t>(
-          std::clamp<int>(static_cast<int>(std::round(ga->second.gy)), 0,
-                          static_cast<int>(n_rows) - 1));
-      if (corridor.shift_sign > 0.0) {
-        row_inward_down[r] =
-            std::max(row_inward_down[r], corridor.inward_reach);
-      } else {
-        row_inward_up[r] = std::max(row_inward_up[r], corridor.inward_reach);
-      }
-    }
+    std::vector<double> row_inward_down, row_inward_up;
+    accumulate_corridor_inward(/*check_horiz=*/true, n_rows, &row_inward_down,
+                               &row_inward_up);
     for (std::size_t r = 0; r + 1 < n_rows; ++r) {
       if (row_inward_down[r] > 0.0 || row_inward_up[r + 1] > 0.0) {
         const double need_gap =
@@ -1058,21 +1041,15 @@ bool LayoutSingleComponent(
       row_y[r] = row_y[r - 1] + row_step_mid_bot;
   }
 
-  auto map_grid_x = [&](double gx) -> double {
-    if (n_cols <= 1) return origin_x + gx * min_col_span;
-    const double clamped = std::clamp(gx, 0.0, static_cast<double>(n_cols - 1));
+  auto map_grid_axis = [&](double g, const std::vector<double>& coords,
+                           double origin, double fallback_step) -> double {
+    if (coords.size() <= 1) return origin + g * fallback_step;
+    const double clamped =
+        std::clamp(g, 0.0, static_cast<double>(coords.size() - 1));
     const std::size_t lo = static_cast<std::size_t>(std::floor(clamped));
-    const std::size_t hi = std::min(lo + 1, n_cols - 1);
+    const std::size_t hi = std::min(lo + 1, coords.size() - 1);
     const double frac = clamped - static_cast<double>(lo);
-    return col_x[lo] + frac * (col_x[hi] - col_x[lo]);
-  };
-  auto map_grid_y = [&](double gy) -> double {
-    if (n_rows <= 1) return origin_y + gy * row_step_top_mid;
-    const double clamped = std::clamp(gy, 0.0, static_cast<double>(n_rows - 1));
-    const std::size_t lo = static_cast<std::size_t>(std::floor(clamped));
-    const std::size_t hi = std::min(lo + 1, n_rows - 1);
-    const double frac = clamped - static_cast<double>(lo);
-    return row_y[lo] + frac * (row_y[hi] - row_y[lo]);
+    return coords[lo] + frac * (coords[hi] - coords[lo]);
   };
 
   std::unordered_map<Id, Point> bus_center;
@@ -1081,8 +1058,8 @@ bool LayoutSingleComponent(
       (!is_tree_spine && max_gy >= 1.5 && n_cols >= 3);
   for (Id bid : core_nodes) {
     const GridCoord& gc = bus_grid[bid];
-    double x = map_grid_x(gc.gx);
-    const double y = map_grid_y(gc.gy);
+    double x = map_grid_axis(gc.gx, col_x, origin_x, min_col_span);
+    const double y = map_grid_axis(gc.gy, row_y, origin_y, row_step_top_mid);
     if (apply_side_inward_shift && !gc.is_top_row && !gc.is_bottom_hub) {
       if (gc.is_left_col)
         x += side_col_inward_shift;
@@ -1098,18 +1075,8 @@ bool LayoutSingleComponent(
       const int qt = core_bus_qt.at(bid);
       ApplyBlockOrientation(bid, qt, orig_blocks, hints, cfg, working_blocks,
                             chosen_qts);
-      const Rect orig_r = SanitizeRect(orig_blocks.at(bid).rect);
-      const double thick = std::clamp(
-          std::min(orig_r.r - orig_r.l, orig_r.b - orig_r.t), 4.0, 24.0);
-      const double span =
-          std::max(56.0, std::max(orig_r.r - orig_r.l, orig_r.b - orig_r.t));
-      if (!bus_vertical[bid]) {
-        (*final_rects)[bid] = {c.x - 0.5 * span, c.y - 0.5 * thick,
-                               c.x + 0.5 * span, c.y + 0.5 * thick};
-      } else {
-        (*final_rects)[bid] = {c.x - 0.5 * thick, c.y - 0.5 * span,
-                               c.x + 0.5 * thick, c.y + 0.5 * span};
-      }
+      (*final_rects)[bid] = MakeBusbarRect(
+          c.x, c.y, SanitizeRect(orig_blocks.at(bid).rect), bus_vertical[bid]);
     } else {
       std::vector<std::pair<Id, std::pair<double, double>>> pin_t;
       if (const auto ait = adj.find(bid); ait != adj.end()) {
@@ -1202,44 +1169,12 @@ bool LayoutSingleComponent(
     }
 
     const std::size_t k = cs.chain_blocks.size();
+    double axis_pos = 0.0;
     if (horiz) {
-      const double y_axis = SnapCoord(
+      axis_pos = SnapCoord(
           0.5 * (ca.y + cb.y) +
               (corridor.active ? corridor.lane_total_shift : lane_off),
           grid);
-      const double x0 = ca.x;
-      const double x1 = cb.x;
-      for (std::size_t i = 0; i < k; ++i) {
-        const Id mbid = cs.chain_blocks[i];
-        const double cx = SnapCoord(
-            x0 + (static_cast<double>(i + 1) / static_cast<double>(k + 1)) *
-                     (x1 - x0),
-            grid);
-        std::vector<std::pair<Id, std::pair<double, double>>> pin_t;
-        const auto ait = adj.find(mbid);
-        if (ait != adj.end()) {
-          const Id prev_b = (i == 0) ? cs.a : cs.chain_blocks[i - 1];
-          const Id next_b = (i + 1 == k) ? cs.b : cs.chain_blocks[i + 1];
-          const double sgn_dir = (x1 >= x0) ? 1.0 : -1.0;
-          for (const IncidentEdge& ie : ait->second) {
-            if (ie.peer == prev_b)
-              pin_t.emplace_back(ie.my_pin, std::make_pair(-sgn_dir, 0.0));
-            else if (ie.peer == next_b)
-              pin_t.emplace_back(ie.my_pin, std::make_pair(sgn_dir, 0.0));
-          }
-        }
-        const auto hit = hints.find(mbid);
-        const int qt = ChooseBestQuarterTurns(
-            orig_blocks.at(mbid),
-            (hit != hints.end()) ? hit->second : BlockLayoutHint{}, pin_t, 0,
-            cfg);
-        ApplyBlockOrientation(mbid, qt, orig_blocks, hints, cfg, working_blocks,
-                              chosen_qts);
-        const auto dwh = OrientedDims(mbid, qt, orig_blocks, hints, cfg);
-        (*final_rects)[mbid] = {cx - 0.5 * dwh.first, y_axis - 0.5 * dwh.second,
-                                cx + 0.5 * dwh.first,
-                                y_axis + 0.5 * dwh.second};
-      }
     } else {
       const double x_axis =
           (!ga.is_top_row && !ga.is_bottom_hub)
@@ -1257,42 +1192,42 @@ bool LayoutSingleComponent(
             x_drop = x_axis - 28.0;
         }
       }
-      x_drop = SnapCoord(corridor.active ? (x_axis + corridor.lane_total_shift)
-                                         : (x_drop + lane_off),
-                         grid);
-      const double y0 = ca.y;
-      const double y1 = cb.y;
-      for (std::size_t i = 0; i < k; ++i) {
-        const Id mbid = cs.chain_blocks[i];
-        const double cy = SnapCoord(
-            y0 + (static_cast<double>(i + 1) / static_cast<double>(k + 1)) *
-                     (y1 - y0),
-            grid);
-        std::vector<std::pair<Id, std::pair<double, double>>> pin_t;
-        const auto ait = adj.find(mbid);
-        if (ait != adj.end()) {
-          const Id prev_b = (i == 0) ? cs.a : cs.chain_blocks[i - 1];
-          const Id next_b = (i + 1 == k) ? cs.b : cs.chain_blocks[i + 1];
-          const double sgn_dir = (y1 >= y0) ? 1.0 : -1.0;
-          for (const IncidentEdge& ie : ait->second) {
-            if (ie.peer == prev_b)
-              pin_t.emplace_back(ie.my_pin, std::make_pair(0.0, -sgn_dir));
-            else if (ie.peer == next_b)
-              pin_t.emplace_back(ie.my_pin, std::make_pair(0.0, sgn_dir));
+      axis_pos =
+          SnapCoord(corridor.active ? (x_axis + corridor.lane_total_shift)
+                                    : (x_drop + lane_off),
+                    grid);
+    }
+    const double a0 = horiz ? ca.x : ca.y;
+    const double a1 = horiz ? cb.x : cb.y;
+    const double sgn_dir = (a1 >= a0) ? 1.0 : -1.0;
+    for (std::size_t i = 0; i < k; ++i) {
+      const Id mbid = cs.chain_blocks[i];
+      const double along = SnapCoord(
+          a0 + (static_cast<double>(i + 1) / static_cast<double>(k + 1)) *
+                   (a1 - a0),
+          grid);
+      std::vector<std::pair<Id, std::pair<double, double>>> pin_t;
+      if (const auto ait = adj.find(mbid); ait != adj.end()) {
+        const Id prev_b = (i == 0) ? cs.a : cs.chain_blocks[i - 1];
+        const Id next_b = (i + 1 == k) ? cs.b : cs.chain_blocks[i + 1];
+        for (const IncidentEdge& ie : ait->second) {
+          if (ie.peer == prev_b || ie.peer == next_b) {
+            const double dir = (ie.peer == prev_b) ? -sgn_dir : sgn_dir;
+            pin_t.emplace_back(ie.my_pin, horiz ? std::make_pair(dir, 0.0)
+                                                : std::make_pair(0.0, dir));
           }
         }
-        const auto hit = hints.find(mbid);
-        const int qt = ChooseBestQuarterTurns(
-            orig_blocks.at(mbid),
-            (hit != hints.end()) ? hit->second : BlockLayoutHint{}, pin_t, 1,
-            cfg);
-        ApplyBlockOrientation(mbid, qt, orig_blocks, hints, cfg, working_blocks,
-                              chosen_qts);
-        const auto dwh = OrientedDims(mbid, qt, orig_blocks, hints, cfg);
-        (*final_rects)[mbid] = {x_drop - 0.5 * dwh.first, cy - 0.5 * dwh.second,
-                                x_drop + 0.5 * dwh.first,
-                                cy + 0.5 * dwh.second};
       }
+      const int qt = ChooseBestQuarterTurns(orig_blocks.at(mbid),
+                                            HintOrDefault(hints, mbid), pin_t,
+                                            horiz ? 0 : 1, cfg);
+      ApplyBlockOrientation(mbid, qt, orig_blocks, hints, cfg, working_blocks,
+                            chosen_qts);
+      const auto dwh = OrientedDims(mbid, qt, orig_blocks, hints, cfg);
+      const double cx = horiz ? along : axis_pos;
+      const double cy = horiz ? axis_pos : along;
+      (*final_rects)[mbid] = {cx - 0.5 * dwh.first, cy - 0.5 * dwh.second,
+                              cx + 0.5 * dwh.first, cy + 0.5 * dwh.second};
     }
   }
 

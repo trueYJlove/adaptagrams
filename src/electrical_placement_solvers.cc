@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "geometry_utils.h"
+#include "layout_common_internal.h"
 
 namespace localroute {
 namespace electrical_detail {
@@ -87,23 +88,20 @@ double OrthogonalResidualFraction(const std::vector<double>& y,
     (*res_out)[i] -= mean_y;
     tot_var += (*res_out)[i] * (*res_out)[i];
   }
-  if (has_b1) {
+  auto project_out = [&](const std::vector<double>& basis) {
     double dot = 0.0;
     for (std::size_t i = 0; i < m; ++i) {
-      dot += (*res_out)[i] * b1[i];
+      dot += (*res_out)[i] * basis[i];
     }
     for (std::size_t i = 0; i < m; ++i) {
-      (*res_out)[i] -= dot * b1[i];
+      (*res_out)[i] -= dot * basis[i];
     }
+  };
+  if (has_b1) {
+    project_out(b1);
   }
   if (has_b2) {
-    double dot = 0.0;
-    for (std::size_t i = 0; i < m; ++i) {
-      dot += (*res_out)[i] * b2[i];
-    }
-    for (std::size_t i = 0; i < m; ++i) {
-      (*res_out)[i] -= dot * b2[i];
-    }
+    project_out(b2);
   }
   double res_var = 0.0;
   for (double v : *res_out) {
@@ -178,17 +176,10 @@ double ComputeVpscPadGap(const LayoutConfig& cfg) {
 
 Rect MakeLabelPaddedRect(const Rect& r, const BlockLayoutHint& h,
                          double half_gap) {
-  const double lp =
-      std::isfinite(h.label_left_pad) ? std::max(0.0, h.label_left_pad) : 0.0;
-  const double rp =
-      std::isfinite(h.label_right_pad) ? std::max(0.0, h.label_right_pad) : 0.0;
-  const double tp =
-      std::isfinite(h.label_top_pad) ? std::max(0.0, h.label_top_pad) : 0.0;
-  const double bp = std::isfinite(h.label_bottom_pad)
-                        ? std::max(0.0, h.label_bottom_pad)
-                        : 0.0;
-  return {r.l - lp - half_gap, r.t - tp - half_gap, r.r + rp + half_gap,
-          r.b + bp + half_gap};
+  return {r.l - SanitizeNonNeg(h.label_left_pad) - half_gap,
+          r.t - SanitizeNonNeg(h.label_top_pad) - half_gap,
+          r.r + SanitizeNonNeg(h.label_right_pad) + half_gap,
+          r.b + SanitizeNonNeg(h.label_bottom_pad) + half_gap};
 }
 
 bool ComputeRectsBBox(const std::vector<std::pair<Id, Rect>>& rects, Rect* out) {
@@ -316,8 +307,7 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
     nb.id = bid;
     const double raw_w = r.r - r.l;
     const double raw_h = r.b - r.t;
-    nb.w = std::max(1.0, std::isfinite(raw_w) ? raw_w : 1.0);
-    nb.h = std::max(1.0, std::isfinite(raw_h) ? raw_h : 1.0);
+    std::tie(nb.w, nb.h) = SafeRectDims(r);
     nb.cx = (std::isfinite(r.l) && std::isfinite(r.r))
                 ? (std::isfinite(raw_w) ? (r.l + 0.5 * raw_w)
                                         : (0.5 * r.l + 0.5 * r.r))
@@ -326,14 +316,10 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
                 ? (std::isfinite(raw_h) ? (r.t + 0.5 * raw_h)
                                         : (0.5 * r.t + 0.5 * r.b))
                 : 0.0;
-    const double lp = std::isfinite(h_val.label_left_pad) ? h_val.label_left_pad : 0.0;
-    const double rp = std::isfinite(h_val.label_right_pad) ? h_val.label_right_pad : 0.0;
-    const double tp = std::isfinite(h_val.label_top_pad) ? h_val.label_top_pad : 0.0;
-    const double bp = std::isfinite(h_val.label_bottom_pad) ? h_val.label_bottom_pad : 0.0;
-    nb.l_ext = std::max(0.0, lp) + half_gap;
-    nb.r_ext = std::max(0.0, rp) + half_gap;
-    nb.t_ext = std::max(0.0, tp) + half_gap;
-    nb.b_ext = std::max(0.0, bp) + half_gap;
+    nb.l_ext = SanitizeNonNeg(h_val.label_left_pad) + half_gap;
+    nb.r_ext = SanitizeNonNeg(h_val.label_right_pad) + half_gap;
+    nb.t_ext = SanitizeNonNeg(h_val.label_top_pad) + half_gap;
+    nb.b_ext = SanitizeNonNeg(h_val.label_bottom_pad) + half_gap;
 
     orig_cx[i] = nb.cx;
     orig_cy[i] = nb.cy;
@@ -703,23 +689,22 @@ void ComputePivotMdsInit(
       v[p] = 1.0 / std::sqrt(static_cast<double>(k)) +
              0.01 * static_cast<double>(p + 1);
     }
-    for (int it = 0; it < 20; ++it) {
+    auto project_out = [&](std::vector<double>* vec) {
       for (const std::vector<double>* orth : orths) {
         double dot = 0.0;
-        for (std::size_t p = 0; p < k; ++p) dot += v[p] * (*orth)[p];
-        for (std::size_t p = 0; p < k; ++p) v[p] -= dot * (*orth)[p];
+        for (std::size_t p = 0; p < k; ++p) dot += (*vec)[p] * (*orth)[p];
+        for (std::size_t p = 0; p < k; ++p) (*vec)[p] -= dot * (*orth)[p];
       }
+    };
+    for (int it = 0; it < 20; ++it) {
+      project_out(&v);
       std::vector<double> nxt(k, 0.0);
       for (std::size_t a = 0; a < k; ++a) {
         double s = 0.0;
         for (std::size_t b = 0; b < k; ++b) s += gram[a * k + b] * v[b];
         nxt[a] = s;
       }
-      for (const std::vector<double>* orth : orths) {
-        double dot = 0.0;
-        for (std::size_t p = 0; p < k; ++p) dot += nxt[p] * (*orth)[p];
-        for (std::size_t p = 0; p < k; ++p) nxt[p] -= dot * (*orth)[p];
-      }
+      project_out(&nxt);
       double norm = 0.0;
       for (double xv : nxt) norm += xv * xv;
       norm = std::sqrt(norm);
@@ -829,8 +814,7 @@ void RunPivotStressIterations(
       double acc_x = 0.0;
       double acc_y = 0.0;
 
-      for (std::size_t gv : adj[comp[i]]) {
-        const std::size_t j = static_cast<std::size_t>(local_idx[gv]);
+      auto accumulate_pull = [&](std::size_t j, double target_d, double w) {
         const double dx = cx[i] - cx[j];
         const double dy = cy[i] - cy[j];
         const double d2 = dx * dx + dy * dy;
@@ -838,14 +822,19 @@ void RunPivotStressIterations(
         const double ux =
             (dist > 1e-6) ? (dx / dist) : ((i < j) ? -1.0 : 1.0);
         const double uy = (dist > 1e-6) ? (dy / dist) : 0.0;
+        sum_w += w;
+        acc_x += w * (cx[j] + target_d * ux);
+        acc_y += w * (cy[j] + target_d * uy);
+      };
+
+      for (std::size_t gv : adj[comp[i]]) {
+        const std::size_t j = static_cast<std::size_t>(local_idx[gv]);
         const double w =
             (bands && bands->band_of &&
              (*bands->band_of)[i] != (*bands->band_of)[j])
                 ? (inter_scale * w_edge)
                 : w_edge;
-        sum_w += w;
-        acc_x += w * (cx[j] + ideal_len * ux);
-        acc_y += w * (cy[j] + ideal_len * uy);
+        accumulate_pull(j, ideal_len, w);
       }
 
       for (std::size_t p = 0; p < k; ++p) {
@@ -855,17 +844,7 @@ void RunPivotStressIterations(
         }
         const double target_d =
             static_cast<double>(prob.piv_dist[p][i]) * ideal_len;
-        const double w = 1.0 / std::max(1.0, target_d * target_d);
-        const double dx = cx[i] - cx[pj];
-        const double dy = cy[i] - cy[pj];
-        const double d2 = dx * dx + dy * dy;
-        const double dist = std::isfinite(d2) ? std::sqrt(d2) : 0.0;
-        const double ux =
-            (dist > 1e-6) ? (dx / dist) : ((i < pj) ? -1.0 : 1.0);
-        const double uy = (dist > 1e-6) ? (dy / dist) : 0.0;
-        sum_w += w;
-        acc_x += w * (cx[pj] + target_d * ux);
-        acc_y += w * (cy[pj] + target_d * uy);
+        accumulate_pull(pj, target_d, 1.0 / std::max(1.0, target_d * target_d));
       }
 
       double tx = cx[i];

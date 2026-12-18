@@ -107,28 +107,29 @@ bool IsReachable(std::size_t start, std::size_t target,
   return false;
 }
 
+unsigned MirrorDirsHorizontal(unsigned dirs) {
+  const bool has_l = (dirs & kLeft) != 0;
+  const bool has_r = (dirs & kRight) != 0;
+  dirs &= ~(kLeft | kRight);
+  if (has_l) {
+    dirs |= kRight;
+  }
+  if (has_r) {
+    dirs |= kLeft;
+  }
+  return dirs;
+}
+
 void ApplyFlipToNodeEdges(std::size_t flipped_lu,
                           std::vector<LocalEdge>* cedges) {
-  auto mirror_dirs = [](unsigned dirs) -> unsigned {
-    const bool has_l = (dirs & kLeft) != 0;
-    const bool has_r = (dirs & kRight) != 0;
-    dirs &= ~(kLeft | kRight);
-    if (has_l) {
-      dirs |= kRight;
-    }
-    if (has_r) {
-      dirs |= kLeft;
-    }
-    return dirs;
-  };
   for (LocalEdge& e : *cedges) {
     if (e.u == flipped_lu) {
       e.u_pin_x = 1.0 - e.u_pin_x;
-      e.u_dirs = mirror_dirs(e.u_dirs);
+      e.u_dirs = MirrorDirsHorizontal(e.u_dirs);
     }
     if (e.v == flipped_lu) {
       e.v_pin_x = 1.0 - e.v_pin_x;
-      e.v_dirs = mirror_dirs(e.v_dirs);
+      e.v_dirs = MirrorDirsHorizontal(e.v_dirs);
     }
   }
 }
@@ -711,15 +712,7 @@ std::vector<Pin> FlipBlockPinsHorizontal(const std::vector<Pin>& pins) {
   std::vector<Pin> flipped = pins;
   for (Pin& p : flipped) {
     p.x = 1.0 - p.x;
-    const bool has_l = (p.dirs & kLeft) != 0;
-    const bool has_r = (p.dirs & kRight) != 0;
-    p.dirs &= ~(kLeft | kRight);
-    if (has_l) {
-      p.dirs |= kRight;
-    }
-    if (has_r) {
-      p.dirs |= kLeft;
-    }
+    p.dirs = MirrorDirsHorizontal(p.dirs);
   }
   return flipped;
 }
@@ -1095,16 +1088,16 @@ ComponentLayeringResult RunComponentLayering(
     res.layer[active_nodes[d]] = dag_layer[d];
   }
 
-  res.max_layer = 0;
+  std::size_t max_layer = 0;
   for (std::size_t d = 0; d < dag_n; ++d) {
-    res.max_layer = std::max(res.max_layer, dag_layer[d]);
+    max_layer = std::max(max_layer, dag_layer[d]);
   }
   if (cfg.align_sinks_right) {
     for (std::size_t d = 0; d < dag_n; ++d) {
       const std::size_t orig_li = active_nodes[d];
       if (nodes[comp_node_indices[orig_li]].pin_to_right_boundary &&
           dag_out[d].empty()) {
-        res.layer[orig_li] = res.max_layer;
+        res.layer[orig_li] = max_layer;
       }
     }
   }
@@ -1186,11 +1179,11 @@ ComponentLayeringResult RunComponentLayering(
     }
   }
 
-  res.max_layer = 0;
+  max_layer = 0;
   for (std::size_t l : res.layer) {
-    res.max_layer = std::max(res.max_layer, l);
+    max_layer = std::max(max_layer, l);
   }
-  res.num_layers = res.max_layer + 1;
+  res.num_layers = max_layer + 1;
 
   // Step 2b: Detect high-fanout global peripheral bus nets & shared NetKey
   // dummy chains (excluding feedback chain edges).
@@ -1227,11 +1220,11 @@ ComponentLayeringResult RunComponentLayering(
       const NetStats& st = net_stats.at(nk);
       if (st.dst_nodes.size() >= cfg.global_net_fanout_threshold &&
           st.max_dst_layer > st.src_layer + 3) {
-        res.global_bus_set_map.emplace(nk, 1);
+        res.global_bus_set.insert(nk);
         res.global_bus_order.push_back(nk);
       }
     }
-    res.global_bus_net_count = res.global_bus_set_map.size();
+    res.global_bus_net_count = res.global_bus_set.size();
   }
 
   struct SharedNetSpan {
@@ -1253,7 +1246,7 @@ ComponentLayeringResult RunComponentLayering(
     for (std::size_t ei = 0; ei < res.cedges.size(); ++ei) {
       const LocalEdge& e = res.cedges[ei];
       if (e.is_feedback_chain_internal || e.is_feedback_turnaround ||
-          res.global_bus_set_map.count(e.net_key)) {
+          res.global_bus_set.count(e.net_key)) {
         continue;
       }
       if (e.reversed) {
@@ -1296,7 +1289,7 @@ ComponentLayeringResult RunComponentLayering(
   } else {
     for (const LocalEdge& e : res.cedges) {
       if (e.is_feedback_chain_internal || e.is_feedback_turnaround ||
-          res.global_bus_set_map.count(e.net_key)) {
+          res.global_bus_set.count(e.net_key)) {
         continue;
       }
       const std::size_t a = e.reversed ? e.v : e.u;
@@ -1366,6 +1359,38 @@ ComponentLayeringResult RunComponentLayering(
   res.seg_edges.reserve(ce + comp_dummies);
   res.edge_dummy_lnodes.resize(res.cedges.size());
 
+  auto append_dummy_chain =
+      [&](std::size_t l0, std::size_t l1, Id tie_id, bool is_feedback,
+          std::size_t left_node, double left_pin_x, double left_pin_y,
+          int left_ns, std::uint64_t net_key,
+          std::vector<std::size_t>* record_dummies) -> std::size_t {
+    std::size_t prev_lnode = left_node;
+    double prev_pin_x = left_pin_x;
+    double prev_pin_y = left_pin_y;
+    int prev_ns = left_ns;
+    for (std::size_t ml = l0 + 1; ml < l1; ++ml) {
+      LayeredNode d;
+      d.is_dummy = true;
+      d.tie_id = tie_id;
+      d.is_feedback = is_feedback;
+      d.layer = ml;
+      d.occ_h = dummy_h;
+      const std::size_t d_id = res.lnodes.size();
+      res.lnodes.push_back(d);
+      res.layers[ml].push_back(d_id);
+      if (record_dummies) {
+        record_dummies->push_back(d_id);
+      }
+      res.seg_edges.push_back({prev_lnode, d_id, prev_pin_x, 0.5, prev_pin_y,
+                               0.5, prev_ns, 0, is_feedback, net_key, 0.0});
+      prev_lnode = d_id;
+      prev_pin_x = 0.5;
+      prev_pin_y = 0.5;
+      prev_ns = 0;
+    }
+    return prev_lnode;
+  };
+
   if (cfg.enable_shared_net_dummies) {
     for (std::uint64_t nk : shared_net_keys) {
       const SharedNetSpan& sp = shared_nets.at(nk);
@@ -1383,33 +1408,12 @@ ComponentLayeringResult RunComponentLayering(
       }
       std::vector<std::size_t> chain_dummies;
       chain_dummies.reserve(sp.max_dst_layer - sp.src_layer - 1);
-      std::size_t prev_lnode = sp.src_node;
-      double prev_pin_x = sp.src_pin_x;
-      double prev_pin_y = sp.src_pin_y;
-      int prev_ns = sp.src_ns_side;
-      for (std::size_t ml = sp.src_layer + 1; ml < sp.max_dst_layer; ++ml) {
-        LayeredNode d;
-        d.is_dummy = true;
-        d.tie_id = sp.min_edge_id;
-        d.is_feedback = false;
-        d.layer = ml;
-        d.occ_h = dummy_h;
-        const std::size_t d_id = res.lnodes.size();
-        res.lnodes.push_back(d);
-        res.layers[ml].push_back(d_id);
-        chain_dummies.push_back(d_id);
-        res.seg_edges.push_back({prev_lnode, d_id, prev_pin_x, 0.5, prev_pin_y,
-                                 0.5, prev_ns, 0, false, nk, 0.0});
-        prev_lnode = d_id;
-        prev_pin_x = 0.5;
-        prev_pin_y = 0.5;
-        prev_ns = 0;
-      }
+      append_dummy_chain(sp.src_layer, sp.max_dst_layer, sp.min_edge_id, false,
+                         sp.src_node, sp.src_pin_x, sp.src_pin_y,
+                         sp.src_ns_side, nk, &chain_dummies);
       for (std::size_t ei : sp.long_edge_indices) {
         const LocalEdge& e = res.cedges[ei];
-        const std::size_t l0 = res.layer[e.u];
-        const std::size_t l1 = res.layer[e.v];
-        const std::size_t count = l1 - l0 - 1;
+        const std::size_t count = res.layer[e.v] - res.layer[e.u] - 1;
         res.edge_dummy_lnodes[ei].assign(chain_dummies.begin(),
                                          chain_dummies.begin() + count);
         const std::size_t last_d = chain_dummies[count - 1];
@@ -1418,123 +1422,47 @@ ComponentLayeringResult RunComponentLayering(
                                  false, e.net_key, e.label_width});
       }
     }
-    for (std::size_t ei = 0; ei < res.cedges.size(); ++ei) {
-      const LocalEdge& e = res.cedges[ei];
-      if (!e.reversed || e.is_feedback_turnaround ||
-          res.global_bus_set_map.count(e.net_key)) {
-        continue;
-      }
-      if (e.is_feedback_chain_internal) {
-        if (res.layer[e.u] == res.layer[e.v] + 1) {
-          res.seg_edges.push_back({e.v, e.u, e.v_pin_x, e.u_pin_x, e.v_pin_y,
-                                   e.u_pin_y,
-                                   ClassifyNorthSouthSide(e.v_dirs, e.v_pin_y),
-                                   ClassifyNorthSouthSide(e.u_dirs, e.u_pin_y),
-                                   true, e.net_key, e.label_width});
-        }
-        continue;
-      }
-      const std::size_t left_node = e.v;
-      const std::size_t right_node = e.u;
-      const std::size_t l0 = res.layer[left_node];
-      const std::size_t l1 = res.layer[right_node];
-      if (l1 <= l0 + 1) {
-        res.seg_edges.push_back({left_node, right_node, e.v_pin_x, e.u_pin_x,
-                                 e.v_pin_y, e.u_pin_y,
+  }
+  for (std::size_t ei = 0; ei < res.cedges.size(); ++ei) {
+    const LocalEdge& e = res.cedges[ei];
+    if ((cfg.enable_shared_net_dummies && !e.reversed) ||
+        e.is_feedback_turnaround || res.global_bus_set.count(e.net_key)) {
+      continue;
+    }
+    if (e.is_feedback_chain_internal) {
+      if (res.layer[e.u] == res.layer[e.v] + 1) {
+        res.seg_edges.push_back({e.v, e.u, e.v_pin_x, e.u_pin_x, e.v_pin_y,
+                                 e.u_pin_y,
                                  ClassifyNorthSouthSide(e.v_dirs, e.v_pin_y),
                                  ClassifyNorthSouthSide(e.u_dirs, e.u_pin_y),
                                  true, e.net_key, e.label_width});
-      } else {
-        std::size_t prev_lnode = left_node;
-        double prev_pin_x = e.v_pin_x;
-        double prev_pin_y = e.v_pin_y;
-        int prev_ns = ClassifyNorthSouthSide(e.v_dirs, e.v_pin_y);
-        for (std::size_t ml = l0 + 1; ml < l1; ++ml) {
-          LayeredNode d;
-          d.is_dummy = true;
-          d.tie_id = e.orig_id;
-          d.is_feedback = true;
-          d.layer = ml;
-          d.occ_h = dummy_h;
-          const std::size_t d_id = res.lnodes.size();
-          res.lnodes.push_back(d);
-          res.layers[ml].push_back(d_id);
-          res.seg_edges.push_back({prev_lnode, d_id, prev_pin_x, 0.5,
-                                   prev_pin_y, 0.5, prev_ns, 0, true, e.net_key,
-                                   0.0});
-          prev_lnode = d_id;
-          prev_pin_x = 0.5;
-          prev_pin_y = 0.5;
-          prev_ns = 0;
-        }
-        res.seg_edges.push_back({prev_lnode, right_node, 0.5, e.u_pin_x, 0.5,
-                                 e.u_pin_y, 0,
-                                 ClassifyNorthSouthSide(e.u_dirs, e.u_pin_y),
-                                 true, e.net_key, e.label_width});
       }
+      continue;
     }
-  } else {
-    for (std::size_t ei = 0; ei < res.cedges.size(); ++ei) {
-      const LocalEdge& e = res.cedges[ei];
-      if (e.is_feedback_turnaround || res.global_bus_set_map.count(e.net_key)) {
-        continue;
-      }
-      if (e.is_feedback_chain_internal) {
-        if (res.layer[e.u] == res.layer[e.v] + 1) {
-          res.seg_edges.push_back({e.v, e.u, e.v_pin_x, e.u_pin_x, e.v_pin_y,
-                                   e.u_pin_y,
-                                   ClassifyNorthSouthSide(e.v_dirs, e.v_pin_y),
-                                   ClassifyNorthSouthSide(e.u_dirs, e.u_pin_y),
-                                   true, e.net_key, e.label_width});
-        }
-        continue;
-      }
-      const std::size_t left_node = e.reversed ? e.v : e.u;
-      const std::size_t right_node = e.reversed ? e.u : e.v;
-      const double left_pin_x = e.reversed ? e.v_pin_x : e.u_pin_x;
-      const double right_pin_x = e.reversed ? e.u_pin_x : e.v_pin_x;
-      const double left_pin_y = e.reversed ? e.v_pin_y : e.u_pin_y;
-      const double right_pin_y = e.reversed ? e.u_pin_y : e.v_pin_y;
-      const int left_ns =
-          ClassifyNorthSouthSide(e.reversed ? e.v_dirs : e.u_dirs, left_pin_y);
-      const int right_ns =
-          ClassifyNorthSouthSide(e.reversed ? e.u_dirs : e.v_dirs, right_pin_y);
-      const std::size_t l0 = res.layer[left_node];
-      const std::size_t l1 = res.layer[right_node];
-      if (l1 <= l0 + 1) {
-        res.seg_edges.push_back({left_node, right_node, left_pin_x, right_pin_x,
-                                 left_pin_y, right_pin_y, left_ns, right_ns,
-                                 e.reversed, e.net_key, e.label_width});
-      } else {
-        std::size_t prev_lnode = left_node;
-        double prev_pin_x = left_pin_x;
-        double prev_pin_y = left_pin_y;
-        int prev_ns = left_ns;
-        for (std::size_t ml = l0 + 1; ml < l1; ++ml) {
-          LayeredNode d;
-          d.is_dummy = true;
-          d.tie_id = e.orig_id;
-          d.is_feedback = e.reversed;
-          d.layer = ml;
-          d.occ_h = dummy_h;
-          const std::size_t d_id = res.lnodes.size();
-          res.lnodes.push_back(d);
-          res.layers[ml].push_back(d_id);
-          if (!e.reversed) {
-            res.edge_dummy_lnodes[ei].push_back(d_id);
-          }
-          res.seg_edges.push_back({prev_lnode, d_id, prev_pin_x, 0.5,
-                                   prev_pin_y, 0.5, prev_ns, 0, e.reversed,
-                                   e.net_key, 0.0});
-          prev_lnode = d_id;
-          prev_pin_x = 0.5;
-          prev_pin_y = 0.5;
-          prev_ns = 0;
-        }
-        res.seg_edges.push_back({prev_lnode, right_node, 0.5, right_pin_x, 0.5,
-                                 right_pin_y, 0, right_ns, e.reversed,
-                                 e.net_key, e.label_width});
-      }
+    const std::size_t left_node = e.reversed ? e.v : e.u;
+    const std::size_t right_node = e.reversed ? e.u : e.v;
+    const double left_pin_x = e.reversed ? e.v_pin_x : e.u_pin_x;
+    const double right_pin_x = e.reversed ? e.u_pin_x : e.v_pin_x;
+    const double left_pin_y = e.reversed ? e.v_pin_y : e.u_pin_y;
+    const double right_pin_y = e.reversed ? e.u_pin_y : e.v_pin_y;
+    const int left_ns =
+        ClassifyNorthSouthSide(e.reversed ? e.v_dirs : e.u_dirs, left_pin_y);
+    const int right_ns =
+        ClassifyNorthSouthSide(e.reversed ? e.u_dirs : e.v_dirs, right_pin_y);
+    const std::size_t l0 = res.layer[left_node];
+    const std::size_t l1 = res.layer[right_node];
+    if (l1 <= l0 + 1) {
+      res.seg_edges.push_back({left_node, right_node, left_pin_x, right_pin_x,
+                               left_pin_y, right_pin_y, left_ns, right_ns,
+                               e.reversed, e.net_key, e.label_width});
+    } else {
+      const std::size_t prev_lnode =
+          append_dummy_chain(l0, l1, e.orig_id, e.reversed, left_node,
+                             left_pin_x, left_pin_y, left_ns, e.net_key,
+                             e.reversed ? nullptr : &res.edge_dummy_lnodes[ei]);
+      res.seg_edges.push_back({prev_lnode, right_node, 0.5, right_pin_x, 0.5,
+                               right_pin_y, 0, right_ns, e.reversed, e.net_key,
+                               e.label_width});
     }
   }
 

@@ -274,12 +274,7 @@ bool LayoutSingleControlComponent(HybridLayoutContext* ctx,
       ctx->ctrl_res.fallback_route_conns.end(),
       sub_res.fallback_route_conns.begin(), sub_res.fallback_route_conns.end());
 
-  for (const auto& pu : sub_res.block_updated_pins) {
-    auto it = ctx->working_blocks.find(pu.first);
-    if (it != ctx->working_blocks.end()) {
-      it->second.pins = pu.second;
-    }
-  }
+  ApplyUpdatedPins(ctx, sub_res.block_updated_pins);
 
   if (!sub_res.block_rects.empty()) {
     ci.local_rects = std::move(sub_res.block_rects);
@@ -647,35 +642,41 @@ bool LayoutSingleRegionControlZone(HybridLayoutContext* ctx,
         d_wb == ctx->working_blocks.end()) {
       continue;
     }
+    Id phys_id = 0;
+    Id phys_pid = 0;
+    Id ctrl_id = 0;
+    Id ctrl_pid = 0;
+    const Block* phys_blk = nullptr;
+    const Block* ctrl_blk = nullptr;
     if (s_phys && d_rem) {
-      const auto p_it = ctx->final_rects.find(c.src);
-      const auto c_it = local_ctrl_rects.find(c.dst);
-      const Pin* sp = FindPinPtr(s_wb->second, c.sp);
-      const Pin* dp = FindPinPtr(d_wb->second, c.dp);
-      if (sp && dp && p_it != ctx->final_rects.end() &&
-          c_it != local_ctrl_rects.end()) {
-        const Point pa = PinPosition(p_it->second, *sp);
-        const Point pb = PinPosition(c_it->second, *dp);
-        if (std::isfinite(pa.x) && std::isfinite(pb.x)) {
-          phys_anchor_x_sum += pa.x;
-          ctrl_anchor_x_sum += pb.x;
-          ++cross_pair_cnt;
-        }
-      }
+      phys_id = c.src;
+      phys_pid = c.sp;
+      phys_blk = &s_wb->second;
+      ctrl_id = c.dst;
+      ctrl_pid = c.dp;
+      ctrl_blk = &d_wb->second;
     } else if (s_rem && d_phys) {
-      const auto p_it = ctx->final_rects.find(c.dst);
-      const auto c_it = local_ctrl_rects.find(c.src);
-      const Pin* sp = FindPinPtr(s_wb->second, c.sp);
-      const Pin* dp = FindPinPtr(d_wb->second, c.dp);
-      if (sp && dp && p_it != ctx->final_rects.end() &&
-          c_it != local_ctrl_rects.end()) {
-        const Point pa = PinPosition(p_it->second, *dp);
-        const Point pb = PinPosition(c_it->second, *sp);
-        if (std::isfinite(pa.x) && std::isfinite(pb.x)) {
-          phys_anchor_x_sum += pa.x;
-          ctrl_anchor_x_sum += pb.x;
-          ++cross_pair_cnt;
-        }
+      phys_id = c.dst;
+      phys_pid = c.dp;
+      phys_blk = &d_wb->second;
+      ctrl_id = c.src;
+      ctrl_pid = c.sp;
+      ctrl_blk = &s_wb->second;
+    } else {
+      continue;
+    }
+    const auto p_it = ctx->final_rects.find(phys_id);
+    const auto c_it = local_ctrl_rects.find(ctrl_id);
+    const Pin* pp = FindPinPtr(*phys_blk, phys_pid);
+    const Pin* cp = FindPinPtr(*ctrl_blk, ctrl_pid);
+    if (pp && cp && p_it != ctx->final_rects.end() &&
+        c_it != local_ctrl_rects.end()) {
+      const Point pa = PinPosition(p_it->second, *pp);
+      const Point pb = PinPosition(c_it->second, *cp);
+      if (std::isfinite(pa.x) && std::isfinite(pb.x)) {
+        phys_anchor_x_sum += pa.x;
+        ctrl_anchor_x_sum += pb.x;
+        ++cross_pair_cnt;
       }
     }
   }
@@ -882,6 +883,15 @@ void ResolveControlZoneFixedObstacles(
     ctx->shifted_ctrl_routes.clear();
     // Recompute lower area bounds bottom-up after Tier-2 per-block move.
     std::unordered_map<Id, Rect> area_bbox;
+    auto expand_area_box = [&](Id aid, const Rect& box) {
+      auto it = area_bbox.find(aid);
+      if (it == area_bbox.end()) {
+        area_bbox.emplace(aid, box);
+      } else {
+        bool has_box = true;
+        ExpandBoundingRect(&it->second, &has_box, box);
+      }
+    };
     for (Id cid : ctx->rem_ctrl_set) {
       const BlockLayoutHint ch = ctx->GetHint(cid);
       const Id aid = ch.area_id;
@@ -892,14 +902,7 @@ void ResolveControlZoneFixedObstacles(
       if (frit == ctx->final_rects.end() || !IsFiniteValidRect(frit->second)) {
         continue;
       }
-      const Rect r = PadBlockWithLabels(frit->second, ch);
-      auto abit = area_bbox.find(aid);
-      if (abit == area_bbox.end()) {
-        area_bbox.emplace(aid, r);
-      } else {
-        bool has_box = true;
-        ExpandBoundingRect(&abit->second, &has_box, r);
-      }
+      expand_area_box(aid, PadBlockWithLabels(frit->second, ch));
     }
     for (int depth = 0; depth < 4; ++depth) {
       for (const auto& akv : rem_ctrl_areas) {
@@ -907,14 +910,7 @@ void ResolveControlZoneFixedObstacles(
         if (cit == area_bbox.end()) {
           continue;
         }
-        const Rect padded_c = ExpandAreaRect(cit->second, safe_area_pad);
-        auto pit = area_bbox.find(akv.second);
-        if (pit == area_bbox.end()) {
-          area_bbox.emplace(akv.second, padded_c);
-        } else {
-          bool has_box = true;
-          ExpandBoundingRect(&pit->second, &has_box, padded_c);
-        }
+        expand_area_box(akv.second, ExpandAreaRect(cit->second, safe_area_pad));
       }
     }
     for (auto& akv : ctx->shifted_ctrl_areas) {

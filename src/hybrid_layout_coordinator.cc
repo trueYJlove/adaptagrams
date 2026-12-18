@@ -247,12 +247,7 @@ bool ArrangePhysicalUpperZone(HybridLayoutContext* ctx) {
   }
 
   ctx->working_blocks = ctx->blocks;
-  for (const auto& pu : ctx->phys_res.block_updated_pins) {
-    auto it = ctx->working_blocks.find(pu.first);
-    if (it != ctx->working_blocks.end()) {
-      it->second.pins = pu.second;
-    }
-  }
+  ApplyUpdatedPins(ctx, ctx->phys_res.block_updated_pins);
 
   ctx->final_rects.reserve(ctx->blocks.size());
   for (const auto& kv : ctx->blocks) {
@@ -624,16 +619,10 @@ void DockOpenLoopExcitations(HybridLayoutContext* ctx) {
 
     std::vector<Rect> local_cands;
     local_cands.reserve(6);
-    if (ctx->has_phys_busbar && ctx->has_phys_bbox) {
-      const double dx_out = dc.anchor_x - ctx->phys_center.x;
-      const double dy_out = dc.anchor_y - ctx->phys_center.y;
-      const Rect horiz_c = (dx_out >= 0.0) ? make_right() : make_left();
-      const Rect vert_c = (dy_out >= 0.0) ? make_below() : make_above();
+    auto push_target_dir_cands = [&](bool prefer_right) {
       if (target_dir == kUp || target_dir == kDown) {
         const bool above = (target_dir == kUp);
         if (src_is_horiz) {
-          const bool prefer_right =
-              bh.allow_auto_flip ? (dx_out >= 0.0) : (src_dir == kLeft);
           local_cands.push_back(make_l_dock(prefer_right, above));
           local_cands.push_back(make_l_dock(!prefer_right, above));
         }
@@ -643,6 +632,14 @@ void DockOpenLoopExcitations(HybridLayoutContext* ctx) {
       } else {
         local_cands.push_back(make_left());
       }
+    };
+    if (ctx->has_phys_busbar && ctx->has_phys_bbox) {
+      const double dx_out = dc.anchor_x - ctx->phys_center.x;
+      const double dy_out = dc.anchor_y - ctx->phys_center.y;
+      const Rect horiz_c = (dx_out >= 0.0) ? make_right() : make_left();
+      const Rect vert_c = (dy_out >= 0.0) ? make_below() : make_above();
+      push_target_dir_cands(bh.allow_auto_flip ? (dx_out >= 0.0)
+                                               : (src_dir == kLeft));
       if (std::abs(dy_out) >= std::abs(dx_out)) {
         local_cands.push_back(vert_c);
         local_cands.push_back(horiz_c);
@@ -652,19 +649,7 @@ void DockOpenLoopExcitations(HybridLayoutContext* ctx) {
       }
       local_cands.push_back(make_below());
     } else {
-      if (target_dir == kDown || target_dir == kUp) {
-        const bool above = (target_dir == kUp);
-        if (src_is_horiz) {
-          const bool prefer_right = (src_dir == kLeft);
-          local_cands.push_back(make_l_dock(prefer_right, above));
-          local_cands.push_back(make_l_dock(!prefer_right, above));
-        }
-        local_cands.push_back(above ? make_above() : make_below());
-      } else if (target_dir == kRight) {
-        local_cands.push_back(make_right());
-      } else {
-        local_cands.push_back(make_left());
-      }
+      push_target_dir_cands(src_dir == kLeft);
       if (target_dir != kLeft) {
         local_cands.push_back(make_left());
       }
@@ -813,29 +798,17 @@ void ResolveClosedLoopRtlAndUpperBounds(HybridLayoutContext* ctx) {
   ctx->upper_escape_bbox = ctx->phys_padded_bbox;
   ctx->has_upper_escape_bbox = ctx->has_phys_bbox;
 
-  auto expand_escape_bbox = [&](const Rect& r) {
-    if (!FiniteRect(r)) {
-      return;
-    }
-    if (!ctx->has_upper_escape_bbox) {
-      ctx->upper_escape_bbox = r;
-      ctx->has_upper_escape_bbox = true;
-    } else {
-      ctx->upper_escape_bbox.l = std::min(ctx->upper_escape_bbox.l, r.l);
-      ctx->upper_escape_bbox.t = std::min(ctx->upper_escape_bbox.t, r.t);
-      ctx->upper_escape_bbox.r = std::max(ctx->upper_escape_bbox.r, r.r);
-      ctx->upper_escape_bbox.b = std::max(ctx->upper_escape_bbox.b, r.b);
-    }
+  auto expand_escape_bbox = [&](double bottom_y, const Rect& r) {
+    ctx->upper_pad_b =
+        ctx->has_upper_b ? std::max(ctx->upper_pad_b, bottom_y) : bottom_y;
+    ctx->has_upper_b = true;
+    ExpandBoundingRect(&ctx->upper_escape_bbox, &ctx->has_upper_escape_bbox, r);
   };
   for (const auto& rkv : ctx->phys_res.layered_routes) {
     for (const Point& pt : rkv.second) {
       if (FinitePt(pt)) {
-        const double py = pt.y + obs_buf;
-        ctx->upper_pad_b =
-            ctx->has_upper_b ? std::max(ctx->upper_pad_b, py) : py;
-        ctx->has_upper_b = true;
-        expand_escape_bbox(
-            {pt.x - obs_buf, pt.y - obs_buf, pt.x + obs_buf, pt.y + obs_buf});
+        expand_escape_bbox(pt.y + obs_buf, {pt.x - obs_buf, pt.y - obs_buf,
+                                            pt.x + obs_buf, pt.y + obs_buf});
       }
     }
   }
@@ -843,19 +816,12 @@ void ResolveClosedLoopRtlAndUpperBounds(HybridLayoutContext* ctx) {
     const Rect pbox =
         MakePaddedBox(kv.second, ctx->GetHint(kv.first), obs_buf);
     if (FiniteRect(pbox)) {
-      ctx->upper_pad_b =
-          ctx->has_upper_b ? std::max(ctx->upper_pad_b, pbox.b) : pbox.b;
-      ctx->has_upper_b = true;
-      expand_escape_bbox(pbox);
+      expand_escape_bbox(pbox.b, pbox);
     }
   }
   for (const auto& akv : ctx->phys_res.area_rects) {
     if (FiniteRect(akv.second)) {
-      ctx->upper_pad_b = ctx->has_upper_b
-                             ? std::max(ctx->upper_pad_b, akv.second.b)
-                             : akv.second.b;
-      ctx->has_upper_b = true;
-      expand_escape_bbox(akv.second);
+      expand_escape_bbox(akv.second.b, akv.second);
     }
   }
 }
