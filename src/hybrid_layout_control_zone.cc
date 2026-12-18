@@ -688,6 +688,11 @@ bool LayoutSingleRegionControlZone(HybridLayoutContext* ctx,
       has_ctrl_movable = true;
     }
   }
+  for (const auto& akv : ctx->shifted_ctrl_areas) {
+    if (FiniteRect(akv.second)) {
+      ctrl_pad_t = std::min(ctrl_pad_t, akv.second.t);
+    }
+  }
 
   if (has_ctrl_movable) {
     double shift_x = 0.0;

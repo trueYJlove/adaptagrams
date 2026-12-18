@@ -457,6 +457,7 @@ void TestElectricalEdgeLabelWidthSpacing();
 void TestElectricalTrackBParallelTwinHorizontalSpread();
 void TestElectricalIsolatedConverterSegmentedLadder();
 void TestBusbarSldLongEdgePinsOnly();
+void TestHybridLayoutCentroidRecenteringAndPhysicalAreas();
 
 }  // namespace localroute
 

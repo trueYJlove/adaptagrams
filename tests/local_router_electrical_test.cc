@@ -4522,4 +4522,94 @@ void TestElectricalIsolatedConverterSegmentedLadder() {
   CHECK(rmap.at(10).t > rmap.at(6).b);
 }
 
+void TestHybridLayoutCentroidRecenteringAndPhysicalAreas() {
+  std::unordered_map<Id, Block> blocks;
+  std::unordered_map<Id, Conn> conns;
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  std::unordered_map<Id, EdgeLayoutHint> edge_hints;
+  std::unordered_map<Id, Id> area_parent_map;
+
+  // Control loop placed at the top (Area 10), physical plant at the bottom
+  // (Area 20), matching the full-feature showcase geometry.
+  blocks[1] = {1, {60, 80, 110, 110}, {{200, 1.0, 0.5, kRight}}};
+  blocks[2] = {2,
+               {200, 75, 260, 115},
+               {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}}};
+  blocks[3] = {3, {340, 80, 410, 115}, {{100, 0.0, 0.5, kLeft}}};
+  blocks[12] = {12,
+                {80, 326, 176, 378},
+                {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}}};
+  blocks[13] = {13,
+                {250, 326, 342, 378},
+                {{100, 0.0, 0.5, kLeft}, {200, 1.0, 0.5, kRight}}};
+
+  conns[1] = {1, 1, 200, 2, 100};
+  conns[2] = {2, 2, 200, 3, 100};
+  conns[12] = {12, 12, 200, 13, 100};
+
+  for (Id id : {Id{1}, Id{2}, Id{3}}) {
+    hints[id].area_id = 10;
+  }
+  for (Id id : {Id{12}, Id{13}}) {
+    hints[id].is_physical = true;
+    hints[id].physical_domain = LayoutPhysicalDomain::kElectrical;
+    hints[id].area_id = 20;
+  }
+  hints[13].secondary_physical_domain = LayoutPhysicalDomain::kMechanical;
+
+  edge_hints[12] = {0.0, 0.0, true, LayoutPhysicalDomain::kElectrical, -1};
+
+  Rect orig_bbox = blocks.at(1).rect;
+  for (const auto& kv : blocks) {
+    orig_bbox.l = std::min(orig_bbox.l, kv.second.rect.l);
+    orig_bbox.t = std::min(orig_bbox.t, kv.second.rect.t);
+    orig_bbox.r = std::max(orig_bbox.r, kv.second.rect.r);
+    orig_bbox.b = std::max(orig_bbox.b, kv.second.rect.b);
+  }
+
+  LayoutConfig cfg;
+  cfg.enable_electrical_layout = true;
+  cfg.respect_areas = true;
+  const LayoutResult res =
+      ComputeAutoLayout(blocks, conns, hints, cfg, edge_hints, area_parent_map);
+  CHECK(!res.skipped_due_to_budget);
+  CHECK(!res.skipped_by_quality_gate);
+  CHECK(res.block_rects.size() == blocks.size());
+  VerifyNoBlockOverlap(res.block_rects);
+
+  std::unordered_map<Id, Rect> rmap = BuildFinalRectMap(blocks, res);
+  Rect new_bbox = rmap.at(1);
+  for (const auto& kv : rmap) {
+    new_bbox.l = std::min(new_bbox.l, kv.second.l);
+    new_bbox.t = std::min(new_bbox.t, kv.second.t);
+    new_bbox.r = std::max(new_bbox.r, kv.second.r);
+    new_bbox.b = std::max(new_bbox.b, kv.second.b);
+  }
+  const double orig_cx = 0.5 * (orig_bbox.l + orig_bbox.r);
+  const double orig_cy = 0.5 * (orig_bbox.t + orig_bbox.b);
+  const double new_cx = 0.5 * (new_bbox.l + new_bbox.r);
+  const double new_cy = 0.5 * (new_bbox.t + new_bbox.b);
+  const double tol = std::max(1.0, cfg.grid_snap) + 1e-6;
+  CHECK(std::abs(new_cx - orig_cx) <= tol);
+  CHECK(std::abs(new_cy - orig_cy) <= tol);
+
+  std::unordered_map<Id, Rect> amap;
+  for (const auto& akv : res.area_rects) {
+    amap[akv.first] = akv.second;
+  }
+  CHECK(amap.count(10) == 1 && amap.count(20) == 1);
+  const Rect& a10 = amap.at(10);
+  const Rect& a20 = amap.at(20);
+  for (Id id : {Id{1}, Id{2}, Id{3}}) {
+    const Rect& r = rmap.at(id);
+    CHECK(a10.l <= r.l && a10.r >= r.r && a10.t <= r.t && a10.b >= r.b);
+  }
+  for (Id id : {Id{12}, Id{13}}) {
+    const Rect& r = rmap.at(id);
+    CHECK(a20.l <= r.l && a20.r >= r.r && a20.t <= r.t && a20.b >= r.b);
+  }
+  CHECK(!a10.Intersects(a20));
+  VerifyDisjointRoutesAndFallback(res, conns);
+}
+
 }  // namespace localroute

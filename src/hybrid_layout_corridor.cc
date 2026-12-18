@@ -717,12 +717,35 @@ void MergeAndSortHybridResult(
             result->block_updated_pins.end(),
             [](const auto& a, const auto& b) { return a.first < b.first; });
 
-  result->area_rects = ctx->phys_res.area_rects;
-  result->area_rects.insert(result->area_rects.end(),
-                            ctx->shifted_ctrl_areas.begin(),
-                            ctx->shifted_ctrl_areas.end());
-  std::sort(result->area_rects.begin(), result->area_rects.end(),
-            [](const auto& a, const auto& b) { return a.first < b.first; });
+  {
+    std::unordered_map<Id, Rect> merged_areas;
+    merged_areas.reserve(ctx->phys_res.area_rects.size() +
+                         ctx->shifted_ctrl_areas.size());
+    auto merge_area_list = [&](const std::vector<std::pair<Id, Rect>>& list) {
+      for (const auto& akv : list) {
+        if (!FiniteRect(akv.second)) {
+          continue;
+        }
+        auto it = merged_areas.find(akv.first);
+        if (it == merged_areas.end()) {
+          merged_areas.emplace(akv.first, akv.second);
+        } else {
+          it->second.l = std::min(it->second.l, akv.second.l);
+          it->second.t = std::min(it->second.t, akv.second.t);
+          it->second.r = std::max(it->second.r, akv.second.r);
+          it->second.b = std::max(it->second.b, akv.second.b);
+        }
+      }
+    };
+    merge_area_list(ctx->phys_res.area_rects);
+    merge_area_list(ctx->shifted_ctrl_areas);
+    result->area_rects.reserve(merged_areas.size());
+    for (const auto& akv : merged_areas) {
+      result->area_rects.emplace_back(akv.first, akv.second);
+    }
+    std::sort(result->area_rects.begin(), result->area_rects.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+  }
 
   result->layered_routes = std::move(*accepted_routes);
   std::sort(result->layered_routes.begin(), result->layered_routes.end(),
@@ -737,6 +760,83 @@ void MergeAndSortHybridResult(
   result->crossings_after = ctx->ctrl_res.crossings_after;
   result->dummy_node_count = ctx->ctrl_res.dummy_node_count;
   result->global_bus_net_count = ctx->ctrl_res.global_bus_net_count;
+}
+
+void RecenterHybridResult(HybridLayoutContext* ctx, LayoutResult* result) {
+  if (!ctx || !result || result->block_rects.empty()) {
+    return;
+  }
+  for (const auto& kv : ctx->blocks) {
+    if (ctx->GetHint(kv.first).locked) {
+      return;
+    }
+  }
+
+  Rect orig_bbox{};
+  Rect new_bbox{};
+  bool has_orig = false;
+  bool has_new = false;
+  for (const auto& kv : result->block_rects) {
+    const auto bit = ctx->blocks.find(kv.first);
+    if (bit != ctx->blocks.end() && FiniteRect(bit->second.rect)) {
+      const Rect& ob = bit->second.rect;
+      if (!has_orig) {
+        orig_bbox = ob;
+        has_orig = true;
+      } else {
+        orig_bbox.l = std::min(orig_bbox.l, ob.l);
+        orig_bbox.t = std::min(orig_bbox.t, ob.t);
+        orig_bbox.r = std::max(orig_bbox.r, ob.r);
+        orig_bbox.b = std::max(orig_bbox.b, ob.b);
+      }
+    }
+    if (FiniteRect(kv.second)) {
+      const Rect& nb = kv.second;
+      if (!has_new) {
+        new_bbox = nb;
+        has_new = true;
+      } else {
+        new_bbox.l = std::min(new_bbox.l, nb.l);
+        new_bbox.t = std::min(new_bbox.t, nb.t);
+        new_bbox.r = std::max(new_bbox.r, nb.r);
+        new_bbox.b = std::max(new_bbox.b, nb.b);
+      }
+    }
+  }
+  if (!has_orig || !has_new) {
+    return;
+  }
+
+  const double raw_dx =
+      0.5 * (orig_bbox.l + orig_bbox.r) - 0.5 * (new_bbox.l + new_bbox.r);
+  const double raw_dy =
+      0.5 * (orig_bbox.t + orig_bbox.b) - 0.5 * (new_bbox.t + new_bbox.b);
+  const double dx = SnapVal(raw_dx, ctx->cfg.grid_snap);
+  const double dy = SnapVal(raw_dy, ctx->cfg.grid_snap);
+  if (!std::isfinite(dx) || !std::isfinite(dy) ||
+      (std::abs(dx) <= 1e-9 && std::abs(dy) <= 1e-9)) {
+    return;
+  }
+
+  for (auto& kv : result->block_rects) {
+    kv.second.l += dx;
+    kv.second.r += dx;
+    kv.second.t += dy;
+    kv.second.b += dy;
+    ctx->final_rects[kv.first] = kv.second;
+  }
+  for (auto& akv : result->area_rects) {
+    akv.second.l += dx;
+    akv.second.r += dx;
+    akv.second.t += dy;
+    akv.second.b += dy;
+  }
+  for (auto& rkv : result->layered_routes) {
+    for (Point& pt : rkv.second) {
+      pt.x += dx;
+      pt.y += dy;
+    }
+  }
 }
 
 }  // namespace
@@ -757,6 +857,7 @@ void RouteHybridCorridorAndFinalize(HybridLayoutContext* ctx,
   RouteCrossDomainCorridorEdges(*ctx, grid_index, &fallback_set,
                                 &accepted_routes, result);
   MergeAndSortHybridResult(ctx, &accepted_routes, fallback_set, result);
+  RecenterHybridResult(ctx, result);
 }
 
 }  // namespace hybrid_detail

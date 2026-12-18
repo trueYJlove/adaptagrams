@@ -548,21 +548,45 @@ const localroute::LocalOrthogonalRouter& CanvasWidget::ActiveView() const {
 
 void CanvasWidget::RefreshWorldBounds() {
   const localroute::Rect prev = scene_.routing.world_bounds;
-  const auto& blocks = ActiveView().all_blocks();
-  if (blocks.empty()) {
+  const auto& view = ActiveView();
+  const auto& blocks = view.all_blocks();
+  double min_x = std::numeric_limits<double>::max();
+  double min_y = std::numeric_limits<double>::max();
+  double max_x = std::numeric_limits<double>::lowest();
+  double max_y = std::numeric_limits<double>::lowest();
+  bool has_geom = false;
+  auto expand_point = [&](double x, double y) {
+    if (!std::isfinite(x) || !std::isfinite(y)) return;
+    has_geom = true;
+    min_x = std::min(min_x, x);
+    min_y = std::min(min_y, y);
+    max_x = std::max(max_x, x);
+    max_y = std::max(max_y, y);
+  };
+  auto expand_rect = [&](const localroute::Rect& r) {
+    if (!std::isfinite(r.l) || !std::isfinite(r.t) || !std::isfinite(r.r) ||
+        !std::isfinite(r.b) || r.l > r.r || r.t > r.b) {
+      return;
+    }
+    expand_point(r.l, r.t);
+    expand_point(r.r, r.b);
+  };
+
+  for (const auto& kv : blocks) {
+    expand_rect(kv.second.rect);
+  }
+  for (const CanvasAnnotation& ann : canvas_model_.annotations()) {
+    expand_rect(ann.rect);
+  }
+  for (const auto& rkv : view.all_routes()) {
+    for (const localroute::Point& pt : rkv.second.points) {
+      expand_point(pt.x, pt.y);
+    }
+  }
+
+  if (!has_geom) {
     scene_.routing.world_bounds = {-400.0, -300.0, 400.0, 300.0};
   } else {
-    double min_x = std::numeric_limits<double>::max();
-    double min_y = std::numeric_limits<double>::max();
-    double max_x = std::numeric_limits<double>::lowest();
-    double max_y = std::numeric_limits<double>::lowest();
-    for (const auto& kv : blocks) {
-      const auto& r = kv.second.rect;
-      min_x = std::min(min_x, r.l);
-      min_y = std::min(min_y, r.t);
-      max_x = std::max(max_x, r.r);
-      max_y = std::max(max_y, r.b);
-    }
     scene_.routing.world_bounds = {min_x, min_y, max_x, max_y};
   }
   if (std::abs(prev.l - scene_.routing.world_bounds.l) > 1e-6 ||

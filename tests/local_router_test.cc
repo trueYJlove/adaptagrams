@@ -280,6 +280,8 @@ int main(int argc, char** argv) {
       {"ElectricalIsolatedConverterSegmentedLadder",
        localroute::TestElectricalIsolatedConverterSegmentedLadder},
       {"BusbarSldLongEdgePinsOnly", localroute::TestBusbarSldLongEdgePinsOnly},
+      {"HybridLayoutCentroidRecenteringAndPhysicalAreas",
+       localroute::TestHybridLayoutCentroidRecenteringAndPhysicalAreas},
   };
   if (argc == 2 && std::string(argv[1]) == "--list") {
     for (const auto& t : kCases) {

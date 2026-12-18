@@ -2799,6 +2799,184 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
                   sc->router_view().block(41).pins.front().dirs == load1_dir_after,
               "Redo must restore Bus_I/Bus_II spans and rotated port orientations");
     }
+
+    // Showcase FitAll centering, AutoArrange camera preservation + hybrid
+    // centroid anchoring, and partial-subgraph camera preservation.
+    {
+      CanvasWidget showcase;
+      showcase.resize(1280, 800);
+      showcase.SetFitAnimationMs(0);
+      showcase.LoadPresetModelingShowcase();
+      showcase.show();
+      QApplication::processEvents();
+
+      auto usable_center_x = [&]() -> double {
+        double lp =
+            std::max(showcase.interaction_config().fit_padding_min_px,
+                     std::min(showcase.width(), showcase.height()) *
+                         showcase.interaction_config().fit_padding_fraction);
+        if (showcase.editor_palette() &&
+            showcase.editor_palette()->isVisible()) {
+          const double pal_r = static_cast<double>(
+              showcase.editor_palette_geometry().right() + 1);
+          if (pal_r > 0.0 && pal_r < showcase.width() * 0.5) {
+            lp = std::max(lp, pal_r + 12.0);
+          }
+        }
+        const double rp =
+            std::max(showcase.interaction_config().fit_padding_min_px,
+                     std::min(showcase.width(), showcase.height()) *
+                         showcase.interaction_config().fit_padding_fraction);
+        const double vw =
+            std::max(1.0, static_cast<double>(showcase.width()) - lp - rp);
+        return lp + vw * 0.5;
+      };
+
+      auto assert_world_centered = [&](const char* ctx_label) {
+        const localroute::Rect wb =
+            CanvasTestPeer::StepSmokeWorldBounds(&showcase);
+        const QPointF sc_center = CanvasTestPeer::StepSmokeWorldToScreen(
+            &showcase, QPointF(0.5 * (wb.l + wb.r), 0.5 * (wb.t + wb.b)));
+        require(std::abs(sc_center.x() - usable_center_x()) <= 2.5 &&
+                    std::abs(sc_center.y() - showcase.height() * 0.5) <= 2.5,
+                "world_bounds must center in usable viewport");
+        require(!CanvasTestPeer::StepSmokeContentsExceedViewport(&showcase),
+                ctx_label);
+      };
+
+      showcase.FitAll();
+      QApplication::processEvents();
+      const localroute::Rect wb_before =
+          CanvasTestPeer::StepSmokeWorldBounds(&showcase);
+      for (const CanvasAnnotation& ann :
+           showcase.canvas_model().annotations()) {
+        require(wb_before.l <= ann.rect.l + 1e-6 &&
+                    wb_before.r >= ann.rect.r - 1e-6 &&
+                    wb_before.t <= ann.rect.t + 1e-6 &&
+                    wb_before.b >= ann.rect.b - 1e-6,
+                "Showcase world_bounds must include all Area and Note boxes");
+      }
+      assert_world_centered(
+          "Showcase FitAll must keep world_bounds inside view");
+
+      const QPointF center_before(0.5 * (wb_before.l + wb_before.r),
+                                  0.5 * (wb_before.t + wb_before.b));
+      const double zoom_before_arrange = showcase.zoom();
+      const QPointF pan_before_arrange = showcase.pan_offset();
+      CanvasTestPeer::StepSmokeSelectBlocks(&showcase, {});
+      showcase.ArrangeSystemAutomatically();
+      SettleLayout(showcase);
+      QApplication::processEvents();
+
+      require(
+          std::abs(showcase.zoom() - zoom_before_arrange) < 1e-9 &&
+              (showcase.pan_offset() - pan_before_arrange).manhattanLength() <
+                  1e-6,
+          "Full-graph AutoArrange must keep viewport zoom and pan "
+          "unchanged");
+      const localroute::Rect wb_after =
+          CanvasTestPeer::StepSmokeWorldBounds(&showcase);
+      const QPointF center_after(0.5 * (wb_after.l + wb_after.r),
+                                 0.5 * (wb_after.t + wb_after.b));
+      require(std::abs(center_after.x() - center_before.x()) <= 60.0 &&
+                  std::abs(center_after.y() - center_before.y()) <= 60.0,
+              "Hybrid AutoArrange must anchor world centroid near pre-arrange "
+              "center");
+
+      // Both Area boxes ("Control Loop" and "Electro-Mechanical Plant") must
+      // enclose their blocks without intersecting each other.
+      const auto& anns = showcase.canvas_model().annotations();
+      require(anns.size() >= 2 && anns[0].kind == CanvasAnnotationKind::kArea &&
+                  anns[1].kind == CanvasAnnotationKind::kArea,
+              "Showcase must retain both Area annotations");
+      require(
+          !anns[0].rect.Intersects(anns[1].rect),
+          "Showcase Area annotations must remain disjoint after AutoArrange");
+      for (localroute::Id pid : {localroute::Id{12}, localroute::Id{13}}) {
+        const localroute::Rect& pr = showcase.router_view().block(pid).rect;
+        require(anns[1].rect.l <= pr.l && anns[1].rect.r >= pr.r &&
+                    anns[1].rect.t <= pr.t && anns[1].rect.b >= pr.b,
+                "Electro-Mechanical Plant Area must enclose physical blocks");
+      }
+
+      // Calling FitAll after AutoArrange must center the rearranged diagram.
+      showcase.FitAll();
+      QApplication::processEvents();
+      assert_world_centered(
+          "Showcase FitAll after AutoArrange must keep world_bounds inside "
+          "view");
+
+      // Undo restores original showcase geometry cleanly.
+      require(showcase.Undo(), "Showcase AutoArrange Undo must succeed");
+      SettleLayout(showcase);
+      QApplication::processEvents();
+
+      // Re-arrange once to settle (matching TestNoOpAutoArrange), then verify
+      // a subsequent no-op call leaves camera untouched when panned/zoomed.
+      require(showcase.Redo(), "Showcase AutoArrange Redo must succeed");
+      SettleLayout(showcase);
+      showcase.ArrangeSystemAutomatically();
+      SettleLayout(showcase);
+      const std::size_t undo_before_noop = showcase.undo_count();
+      CanvasTestPeer::StepSmokeZoomAt(
+          &showcase, QPointF(showcase.width() * 0.5, showcase.height() * 0.5),
+          1.25);
+      CanvasTestPeer::StepSmokeScrollBy(&showcase, QPointF(140.0, 80.0));
+      const double noop_zoom = showcase.zoom();
+      const QPointF noop_pan = showcase.pan_offset();
+      showcase.ArrangeSystemAutomatically();
+      SettleLayout(showcase);
+      require(showcase.undo_count() == undo_before_noop,
+              "Settled Showcase AutoArrange must be a no-op");
+      require(std::abs(showcase.zoom() - noop_zoom) < 1e-9 &&
+                  (showcase.pan_offset() - noop_pan).manhattanLength() < 1e-6,
+              "No-op AutoArrange must leave camera untouched");
+
+      // Partial subgraph AutoArrange: keep both zoom and pan fixed regardless
+      // of whether selection sits inside or outside the viewport.
+      CanvasWidget partial;
+      partial.resize(1280, 800);
+      partial.SetFitAnimationMs(0);
+      partial.LoadTopology(0);
+      partial.show();
+      const localroute::Id b1 =
+          partial.AddBlockFromTemplate(ctx.basic, {440, 325});
+      const localroute::Id b2 =
+          partial.AddBlockFromTemplate(ctx.basic, {500, 445});
+      const localroute::Id b3 =
+          partial.AddBlockFromTemplate(ctx.basic, {560, 545});
+      partial.AddWire(b1, 200, b2, 100);
+      partial.AddWire(b2, 200, b3, 100);
+      SettleLayout(partial);
+      partial.FitAll();
+      CanvasTestPeer::StepSmokeSetZoomKeepingCenter(&partial, 1.5);
+      QApplication::processEvents();
+
+      // Subcase A: selection visible -> zoom and pan unchanged.
+      CanvasTestPeer::StepSmokeSelectBlocks(&partial, {b1, b2, b3});
+      const double p_zoom_a = partial.zoom();
+      const QPointF p_pan_a = partial.pan_offset();
+      partial.ArrangeSystemAutomatically();
+      SettleLayout(partial);
+      require(std::abs(partial.zoom() - p_zoom_a) < 1e-9 &&
+                  (partial.pan_offset() - p_pan_a).manhattanLength() < 1e-6,
+              "Partial AutoArrange inside viewport must preserve zoom and pan");
+
+      // Subcase B: pan selection far off-screen -> both zoom and pan stay
+      // unchanged.
+      require(partial.Undo(), "Partial Undo before offscreen subcase");
+      SettleLayout(partial);
+      CanvasTestPeer::StepSmokeScrollBy(&partial, QPointF(2500.0, 2500.0));
+      const double p_zoom_b = partial.zoom();
+      const QPointF p_pan_b = partial.pan_offset();
+      CanvasTestPeer::StepSmokeSelectBlocks(&partial, {b1, b2, b3});
+      partial.ArrangeSystemAutomatically();
+      SettleLayout(partial);
+      QApplication::processEvents();
+      require(std::abs(partial.zoom() - p_zoom_b) < 1e-9 &&
+                  (partial.pan_offset() - p_pan_b).manhattanLength() < 1e-6,
+              "Partial AutoArrange off-screen must also preserve zoom and pan");
+    }
 }
 
 }  // namespace ui_tests

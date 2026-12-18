@@ -62,7 +62,7 @@
 
 1. **`SpacePending`（首次按下 `Space`）**：在非拖拽状态（且处于 Movement Mode 时可触发短按 Fit，Selection Mode 下 `Ctrl+Space` 优先用于切换焦点选中，且松开裸 `Space` **不触发** `FitAll()`）记录 `space_pressed_ = true`，启动 `minimap_delay_ms`（默认 `250 ms`）一次性定时器；若在拖拽中（`drag_kind_ != DragKind::kNone`）按下 `Space`，仅抑制小地图与释放后的 `FitAll()`，不打断当前拖拽。
 2. **`SpaceChord`（计时器窗口内或按住期间触发组合输入）**：
-   * `Space + F`：适应当前选区；裸按 `F`（无 `Ctrl`/`Alt`）调用 `FitAll()`；
+   * `Space + F`：适应当前选区（`FitSelection()`，包含选中模块、高亮连线与选中的 `Area`/文本图片注释，并按与 `FitAll()` 相同的 `UsableViewportInsets` 扣除左侧可见 `EditorPaletteWidget` 占位宽度后在可用视口内居中）；裸按 `F`（无 `Ctrl`/`Alt`）调用 `FitAll()`；
    * `Space + 0` / `Ctrl + 0` / `Alt + 1`：保持当前视口世界中心不变并恢复 `100%` 缩放；裸按 `R`（无 `Ctrl`/`Alt`）调用 `ResetLocalView()`（恢复 `100%` 缩放并优先居中当前 `selected_blocks_` 包围盒中心，其次居中 `world_bounds_` 中心）；
    * `Space + +/-` / `Ctrl + +/-`：中心或光标缩放；
    * `Space + Arrow` / `Shift + Space + Arrow`：按 `keyboard_pan_step_px = 32.0` 单步平移或按视口尺寸 `keyboard_pan_page_fraction = 0.8` 整页平移。
@@ -71,10 +71,10 @@
 4. **`Minimap & Hints`（`minimap_delay_ms = 250 ms` 到期无其他输入）**：在局部视图下临时弹出左下角 `Minimap` 与 Pan & Zoom 模式提示（帮助面板显式标注为 Demo 快捷键），松开 `Space` 清除临时呼出态且不执行 Fit。
 5. **左下角常驻/自动浮现鸟瞰预览窗（`MinimapMode` + 离屏 `QImage` 缓存）**：
    * **显隐策略**：支持三态 `MinimapMode`——`kAuto`（默认，画布非空且内容超出当前视口时自动在左下角浮现，全图可见时自动隐藏）、`kAlways`（始终显示）、`kOff`（关闭，仍允许长按 `Space >= 250 ms` 在局部视图下兜底呼出），可通过小窗右上角 `×` 热区（切换至 `kOff`）、左下角 `Map: Auto/Always/Off` 胶囊或顶部 `视图 -> 鸟瞰预览` 菜单实时切换；
-   * **左下角防遮挡与操作**：停靠画布左下角（默认 `220 × 150 px`，`minimap_height_px` 最小校验下限 `60.0 px`），动态预留左下角 `Data`/`Map` 胶囊、顶部左上方 `Explorer`/`Browser` 胶囊、`EditorPaletteWidget`（`FitAll()` 同步扣除左侧浮动工具条占位宽度以防首尾元素遮挡）及右侧 `Trace` 导航栏 / `Hints` 面板空间并主动避让；Layer 5 对小窗矩形内所有鼠标按键（左/右/中键、双击及 `contextMenuEvent`）与 Idle Hover 执行最高优先级短路拦截（排在 Format Painter 与非指针 Palette 工具之前），支持点击跳转、框内拖拽（`Esc` 或松开 `Space` 隐藏小窗时立即取消 `kMinimapPan` 防幽灵拖拽，松手不关闭 `kAuto`/`kAlways`）以及在预览窗内滚轮以视口中心缩放；
+   * **左下角防遮挡与操作**：停靠画布左下角（默认 `220 × 150 px`，`minimap_height_px` 最小校验下限 `60.0 px`），动态预留左下角 `Data`/`Map` 胶囊、顶部左上方 `Explorer`/`Browser` 胶囊、`EditorPaletteWidget`（`RefreshWorldBounds()` 同步汇总全部模块、注释/`Area` 矩形及路由折线顶点，使 `FitAll()` / `FitSelection()` 与鸟瞰预览共用完整视觉包围盒并扣除左侧浮动工具条占位宽度以防首尾元素遮挡）及右侧 `Trace` 导航栏 / `Hints` 面板空间并主动避让；Layer 5 对小窗矩形内所有鼠标按键（左/右/中键、双击及 `contextMenuEvent`）与 Idle Hover 执行最高优先级短路拦截（排在 Format Painter 与非指针 Palette 工具之前），支持点击跳转、框内拖拽（`Esc` 或松开 `Space` 隐藏小窗时立即取消 `kMinimapPan` 防幽灵拖拽，松手不关闭 `kAuto`/`kAlways`）以及在预览窗内滚轮以视口中心缩放；
    * **HiDPI 离屏底图缓存与分级内容**：在 `minimap_cache_`（DPR 自适应 `QImage`）中依次绘制 `Area` 半透明地标、`all_conns.size() <= minimap_wire_limit`（默认 `3000`）时的 1 px 简化 `kValid` 信号线以及中性色普通块 / 主题高亮选中块；仅在拓扑/布局/选区/Area/DPR 变更时标脏（拖拽/异步更新期配合 100 ms 防抖），主画布日常平移与缩放零重绘底图、仅实时叠画 1 个当前视口高亮框。
 6. **短按释放（仅 Movement Mode 下非拖拽态、既未触发组合键/拖拽、也未超时）**：执行 **Fit to View**（`fit_padding_fraction = 0.05`，最小边距 `fit_padding_min_px = 24.0`）。
-7. **平滑动画与初始居中**：桌面端默认启用 `fit_animation_ms = 140` 三次缓出动画（`1 - (1 - t)^3`），鼠标滚轮或拖拽起手即刻中断；离屏或 `fit_animation_ms <= 0`（JSON 默认基线 `0`）时采用零延迟瞬时贴合保障测试确定性。窗口构造期未完成布局时通过 `pending_initial_center_` 延后至 `showEvent`/`resizeEvent` 按真实视口居中并保持 `100%` 缩放。
+7. **平滑动画、初始居中与自动排版视角不变**：桌面端默认启用 `fit_animation_ms = 140` 三次缓出动画（`1 - (1 - t)^3`），鼠标滚轮或拖拽起手即刻中断；离屏或 `fit_animation_ms <= 0`（JSON 默认基线 `0`）时采用零延迟瞬时贴合保障测试确定性。窗口构造期未完成布局时通过 `pending_initial_center_` 延后至 `showEvent`/`resizeEvent` 按真实视口居中并保持 `100%` 缩放。`ArrangeSystemAutomatically()`（无论全图或局部）保持当前视窗缩放与平移位置不变，仅通过 L0 质心回锚机制实现原地稳定重排，不主动改变相机视角。
 
 ---
 

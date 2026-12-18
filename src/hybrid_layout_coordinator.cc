@@ -238,9 +238,9 @@ bool ArrangePhysicalUpperZone(HybridLayoutContext* ctx) {
   // Quality is a property of the complete placement including the corridor.
   auto physical_cfg = ctx->cfg;
   physical_cfg.enable_quality_gate = false;
-  ctx->phys_res =
-      ComputeElectricalLayout(phys_blocks, ctx->phys_conns, phys_hints,
-                              physical_cfg, phys_edge_hints, {});
+  ctx->phys_res = ComputeElectricalLayout(
+      phys_blocks, ctx->phys_conns, phys_hints, physical_cfg, phys_edge_hints,
+      ctx->area_parent_map);
   if (ctx->phys_res.skipped_due_to_budget) {
     return false;
   }
@@ -835,6 +835,15 @@ void ResolveClosedLoopRtlAndUpperBounds(HybridLayoutContext* ctx) {
           ctx->has_upper_b ? std::max(ctx->upper_pad_b, pbox.b) : pbox.b;
       ctx->has_upper_b = true;
       expand_escape_bbox(pbox);
+    }
+  }
+  for (const auto& akv : ctx->phys_res.area_rects) {
+    if (FiniteRect(akv.second)) {
+      ctx->upper_pad_b = ctx->has_upper_b
+                             ? std::max(ctx->upper_pad_b, akv.second.b)
+                             : akv.second.b;
+      ctx->has_upper_b = true;
+      expand_escape_bbox(akv.second);
     }
   }
 }

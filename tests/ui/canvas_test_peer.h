@@ -61,6 +61,16 @@ struct CanvasTestPeer {
   static localroute::Rect StepSmokeWorldBounds(const CanvasWidget* w) {
     return w->scene_.routing.world_bounds;
   }
+  static bool StepSmokeContentsExceedViewport(const CanvasWidget* w) {
+    return w->ContentsExceedViewport();
+  }
+  static void StepSmokeScrollBy(CanvasWidget* w, QPointF screen_delta) {
+    w->ScrollBy(screen_delta);
+  }
+  static void StepSmokeZoomAt(CanvasWidget* w, QPointF screen_anchor,
+                              double factor) {
+    w->ZoomAt(screen_anchor, factor);
+  }
   static std::size_t StepSmokeDanglingCount(const CanvasWidget* w) {
     return w->canvas_model_.dangling_signals().size();
   }

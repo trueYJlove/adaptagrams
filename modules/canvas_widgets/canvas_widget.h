@@ -613,6 +613,8 @@ class CanvasWidget : public QWidget {
   void AnimateCameraTo(double target_zoom, const QPointF& target_pan);
   void CancelCameraAnimation();
   void StepCameraAnimation();
+  void UsableViewportInsets(double* left_pad, double* right_pad,
+                            double* vert_pad) const;
   void ApplyPendingInitialCenter(bool clear_flag);
   localroute::Rect WorldViewportRect() const;
   QPointF InsertionAnchor() const;

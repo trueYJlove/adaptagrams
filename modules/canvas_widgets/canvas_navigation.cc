@@ -91,6 +91,25 @@ void CanvasWidget::StepCameraAnimation() {
   emit StatusChanged();
 }
 
+void CanvasWidget::UsableViewportInsets(double* left_pad, double* right_pad,
+                                        double* vert_pad) const {
+  const double pad = std::max(
+      interaction_config_.fit_padding_min_px,
+      std::min(width(), height()) * interaction_config_.fit_padding_fraction);
+  double lp = pad;
+  if (overlays_.editor_palette && overlays_.editor_palette->isVisible()) {
+    const double palette_right =
+        static_cast<double>(overlays_.editor_palette->geometry().right() + 1);
+    if (palette_right > 0.0 &&
+        palette_right < static_cast<double>(width()) * 0.5) {
+      lp = std::max(pad, palette_right + 12.0);
+    }
+  }
+  if (left_pad) *left_pad = lp;
+  if (right_pad) *right_pad = pad;
+  if (vert_pad) *vert_pad = pad;
+}
+
 void CanvasWidget::FitAll() {
   pending_initial_center_ = false;
   RefreshWorldBounds();
@@ -98,21 +117,14 @@ void CanvasWidget::FitAll() {
       1.0, scene_.routing.world_bounds.r - scene_.routing.world_bounds.l);
   const double bh = std::max(
       1.0, scene_.routing.world_bounds.b - scene_.routing.world_bounds.t);
-  const double pad = std::max(
-      interaction_config_.fit_padding_min_px,
-      std::min(width(), height()) * interaction_config_.fit_padding_fraction);
-  double left_pad = pad;
-  if (overlays_.editor_palette && overlays_.editor_palette->isVisible()) {
-    const double palette_right =
-        static_cast<double>(overlays_.editor_palette->geometry().right() + 1);
-    if (palette_right > 0.0 && palette_right < static_cast<double>(width()) * 0.5) {
-      left_pad = std::max(pad, palette_right + 12.0);
-    }
-  }
-  const double right_pad = pad;
+  double left_pad = 0.0;
+  double right_pad = 0.0;
+  double vert_pad = 0.0;
+  UsableViewportInsets(&left_pad, &right_pad, &vert_pad);
   const double vw =
       std::max(1.0, static_cast<double>(width()) - left_pad - right_pad);
-  const double vh = std::max(1.0, static_cast<double>(height()) - 2.0 * pad);
+  const double vh =
+      std::max(1.0, static_cast<double>(height()) - 2.0 * vert_pad);
   const double target_zoom = std::clamp(std::min(vw / bw, vh / bh),
                                         interaction_config_.minimum_zoom,
                                         interaction_config_.maximum_zoom);
@@ -152,7 +164,9 @@ void CanvasWidget::FitSelection() {
   pending_initial_center_ = false;
   if (interaction_.selection.blocks.empty() &&
       interaction_.selection.highlighted_conns.empty() &&
-      interaction_.selection.selected_area_id == 0) {
+      interaction_.selection.selected_area_id == 0 &&
+      interaction_.selection.area_ids.empty() &&
+      interaction_.selection.annotations.empty()) {
     FitAll();
     return;
   }
@@ -165,6 +179,7 @@ void CanvasWidget::FitSelection() {
                           std::numeric_limits<double>::lowest()};
   bool found = false;
   auto expand_point = [&](double x, double y) {
+    if (!std::isfinite(x) || !std::isfinite(y)) return;
     found = true;
     bounds.l = std::min(bounds.l, x);
     bounds.t = std::min(bounds.t, y);
@@ -197,32 +212,36 @@ void CanvasWidget::FitSelection() {
       }
     }
   }
-  if (interaction_.selection.selected_area_id != 0) {
-    for (const CanvasAnnotation& ann : canvas_model_.annotations()) {
-      if (ann.id == interaction_.selection.selected_area_id) {
-        expand_point(ann.rect.l, ann.rect.t);
-        expand_point(ann.rect.r, ann.rect.b);
-        break;
-      }
-    }
+  for (const CanvasAnnotation& ann : canvas_model_.annotations()) {
+    const bool sel =
+        (ann.kind == CanvasAnnotationKind::kArea)
+            ? (ann.id == interaction_.selection.selected_area_id ||
+               interaction_.selection.area_ids.count(ann.id) != 0)
+            : (interaction_.selection.annotations.count(ann.id) != 0);
+    if (!sel) continue;
+    expand_point(ann.rect.l, ann.rect.t);
+    expand_point(ann.rect.r, ann.rect.b);
   }
   if (!found) {
     FitAll();
     return;
   }
-  const double pad = std::max(
-      interaction_config_.fit_padding_min_px,
-      std::min(width(), height()) * interaction_config_.fit_padding_fraction);
+  double left_pad = 0.0;
+  double right_pad = 0.0;
+  double vert_pad = 0.0;
+  UsableViewportInsets(&left_pad, &right_pad, &vert_pad);
   const double bw = std::max(1.0, bounds.r - bounds.l);
   const double bh = std::max(1.0, bounds.b - bounds.t);
-  const double vw = std::max(1.0, static_cast<double>(width()) - 2.0 * pad);
-  const double vh = std::max(1.0, static_cast<double>(height()) - 2.0 * pad);
+  const double vw =
+      std::max(1.0, static_cast<double>(width()) - left_pad - right_pad);
+  const double vh =
+      std::max(1.0, static_cast<double>(height()) - 2.0 * vert_pad);
   const double target_zoom = std::clamp(std::min(vw / bw, vh / bh),
                                         interaction_config_.minimum_zoom,
                                         interaction_config_.maximum_zoom);
   const QPointF center((bounds.l + bounds.r) * 0.5,
                        (bounds.t + bounds.b) * 0.5);
-  const QPointF target_pan(width() * 0.5 - center.x() * target_zoom,
+  const QPointF target_pan(left_pad + vw * 0.5 - center.x() * target_zoom,
                            height() * 0.5 - center.y() * target_zoom);
   AnimateCameraTo(target_zoom, target_pan);
 }

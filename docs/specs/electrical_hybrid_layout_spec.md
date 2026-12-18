@@ -183,15 +183,16 @@ struct LayoutResult {
 当画布同时包含物理电气回路与有向控制逻辑（如截图中的 Boost 主回路 + Step/Pulse 驱动 + 未来可能扩展的 PI 电压电流闭环）时：
 
 1. **图切分**：按 `BlockLayoutHint::is_physical` 将节点分为物理子图 $G_{\text{phys}}$（含双域混合元件如受控源、电压/电流传感器、开关管）与控制子图 $G_{\text{ctrl}}$；连接两者的有向控制线归入跨域边集 $E_{\text{cross}}$。
-2. **上方排物理主回路**：调用 `ComputeElectricalLayout(G_phys)` 排布电气区，获得物理区包围盒 $B_{\text{phys}}$ 及所有跨域接口端口在 $B_{\text{phys}}$ 上的锚点 X 坐标。
+2. **上方排物理主回路**：调用 `ComputeElectricalLayout(G_phys)` 排布电气区，获得物理区包围盒 $B_{\text{phys}}$、当 `respect_areas = true` 时按 `area_parent_map` 自底向上生成的物理区 `area_rects`（同步纳入下方控制区避让边界）及所有跨域接口端口在 $B_{\text{phys}}$ 上的锚点 X 坐标。
 3. **自动判定下方控制区流向（LTR vs. RTL）**：
    - 由全图 BFS 统计所有闭环可达驱动节点 `loop_drive_nodes` 并计算所有“物理→控制”采样边源端口的平均 X 坐标 $\bar{x}_{\text{sense}}$ 及闭环“控制→物理”驱动边目标端口的平均 X 坐标 $\bar{x}_{\text{drive}}$；
    - 若 $\bar{x}_{\text{sense}} > \bar{x}_{\text{drive}} + \delta$（典型闭环特征：右侧采样、左侧驱动），设置 `ctrl_cfg.flow_right_to_left = true`，让下方现有 V3 控制引擎按 **RTL 右到左**流向排布，使反馈控制链路自然从右向左回流，大幅压低跨域总长与交叉数；
    - 若存在垂直端接的独立电源支路（如 Boost 受控电压源通过上/下物理口接入输入节点与地轨，且保留不少于 2 个串联主干元件），轨道 A 将其归入垂直并联支路首位（位于电流/电压传感器左外侧），并从其关联输入主干节点起提取最左到右串联主干。
    - 若同时存在开环独立激励源（如 `Step` 驱动受控源、`Pulse` 驱动开关管且无内部控制连线）或存在闭环控制路径时，`fits_cleanly` 会同时避让已落位物理块与 `phys_res.layered_routes`（含 `obs_buf` 线障净空），优先无碰撞就近贴靠至目标物理端口旁，再对完整 `loop_drive_nodes` 闭环控制链应用 $\bar{x}_{\text{sense}} > \bar{x}_{\text{drive}} + \delta$ 自适应 RTL 翻转判断；当停靠块允许自动翻转且与目标引脚背靠同向时同步水平镜像翻转该停靠块实现 0 折直连（禁止翻转时仅在局部上/下紧邻贴靠域绕行，禁止跌入全局底部走廊）。
-4. **控制环路分分量协同与跨域交叉最小化**：
+4. **控制环路分分量协同、跨域交叉最小化与无锁质心回锚**：
    - 当剩余控制子图（无 Area 且均未锁定）包含 `>= 2` 个弱连通控制环路分量时，按各分量关联的物理锚点分别计算同心零交叉 `flow_right_to_left`（左右单侧闭环按采样/驱动引脚纵向次序自动选用 LTR/RTL 形成嵌套括号），将高处环内开关（如断路器）保护回路折入下层外围行 `row1`，主层 `row0` 严格对齐各物理锚点外侧；
-   - 跨域边在严格通过全图障碍检测与零共线重叠检验下，按 `(crossings * 10000 + bends * 80 + manhattan_len)` 综合打分，从直连 L/Z、自适应水平走廊轨道与外侧/顶部绕行侧翼（flank）中择优，冲突边自动回退至 `LocalOrthogonalRouter`。
+   - 跨域边在严格通过全图障碍检测与零共线重叠检验下，按 `(crossings * 10000 + bends * 80 + manhattan_len)` 综合打分，从直连 L/Z、自适应水平走廊轨道与外侧/顶部绕行侧翼（flank）中择优，冲突边自动回退至 `LocalOrthogonalRouter`；
+   - 在合并 `block_rects`、`area_rects` 与 `layered_routes` 后，若全图无任何锁定模块（`locked == true`），`RecenterHybridResult()` 按 `grid_snap` 将合并结果的整体包围盒质心平移回排版前原始模块包围盒中心，避免物理/控制上下分区造成世界坐标整体漂移与 `Ctrl+Z` 撤销跳屏。
 
 ## 5. 分期实施路线与验收标准
 
