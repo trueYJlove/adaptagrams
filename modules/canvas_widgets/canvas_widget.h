@@ -916,6 +916,36 @@ class CanvasWidget : public QWidget {
     return render_state_.backdrop.IsStaticPass() &&
            interaction_.pointer.drag_kind == DragKind::kRubberBand;
   }
+  void DrawWorldTextInScreenSpace(QPainter* painter, const QRectF& world_r,
+                                  int align_flags, const QString& txt,
+                                  const QFont& base_f,
+                                  const QColor& pen_col) const;
+  std::vector<localroute::Id> CollectVisibleLayer3Blocks(
+      const localroute::Rect& vp, bool low_detail, bool dynamic_pass);
+  void DrawBlockInnerGraphics(QPainter* painter, const localroute::Block& block,
+                              const canvas::core::CanvasBlockState* visual,
+                              canvas::core::BlockShape shape,
+                              const QRectF& rect, const QColor& fg,
+                              bool is_obstacle) const;
+  void DrawBlockPhysicalPorts(
+      QPainter* painter, localroute::Id id, const localroute::Block& block,
+      const canvas::core::CanvasBlockState* visual, const QRectF& rect,
+      const QBrush& fill_brush, bool is_busbar, bool multi_domain,
+      double chev_scale, const QPen& hot_chev_pen,
+      const std::vector<localroute::Id>* connected_pins) const;
+  void DrawBlockSubsystemPreviewAndPorts(
+      QPainter* painter, localroute::Id id, const localroute::Block& block,
+      const canvas::core::CanvasBlockState* visual,
+      canvas::core::BlockShape shape, const QRectF& rect);
+  void DrawBlockPostOverlays(QPainter* painter, localroute::Id id,
+                             const localroute::Block& block,
+                             const canvas::core::CanvasBlockState* visual,
+                             const QRectF& rect, bool selected, bool hovered,
+                             double inv_zoom, double chev_scale,
+                             const QFont& comment_badge_font,
+                             const QFont& sample_badge_font,
+                             const QFont& diag_badge_font,
+                             const std::vector<localroute::Id>* connected_pins);
   void DrawLayer3BlocksAndAnnotations(QPainter* painter,
                                       const localroute::Rect& vp);
   void DrawLayer3Annotations(QPainter* painter, const localroute::Rect& vp);
