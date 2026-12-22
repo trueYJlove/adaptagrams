@@ -4483,4 +4483,72 @@ void TestValidateRouteRejectsSelfIntersection() {
   CheckRouteStrictOrthoAndNoFoldBack(r);
 }
 
+void TestAsyncEquipotentialNetIdsFifoAfterRemoveAdd() {
+  auto mid_x = [](const Route& rt) {
+    for (std::size_t i = 1; i < rt.points.size(); ++i) {
+      if (std::abs(rt.points[i - 1].x - rt.points[i].x) < 1e-6) {
+        return rt.points[i].x;
+      }
+    }
+    return 0.5 * (rt.points.front().x + rt.points.back().x);
+  };
+  // Force a mid-channel shared vertical trunk by placing offsets.
+  auto make_cross = []() {
+    Config cfg;
+    cfg.enable_channel_nudging = true;
+    cfg.nudge_distance = 12.0;
+    cfg.buffer = 8.0;
+    LocalOrthogonalRouter r(cfg);
+    r.AddBlock({1, {0, 0, 40, 40}, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({2, {0, 120, 40, 160}, {{1, 1.0, 0.5, kRight}}});
+    r.AddBlock({3, {200, 60, 240, 100}, {{1, 0.0, 0.5, kLeft}}});
+    r.AddBlock({4, {200, 180, 240, 220}, {{1, 0.0, 0.5, kLeft}}});
+    r.AddConnector({10, 1, 1, 3, 1});
+    r.AddConnector({11, 2, 1, 4, 1});
+    r.SetEquipotentialNetIds({{10, 1}, {11, 1}});
+    return r;
+  };
+  LocalOrthogonalRouter sync = make_cross();
+  sync.RouteAllParallel();
+  const double sync_m10 = mid_x(sync.all_routes().at(10));
+  const double sync_m11 = mid_x(sync.all_routes().at(11));
+  CHECK(std::abs(sync_m10 - sync_m11) < 1e-6);
+
+  AsyncLocalRouter async(make_cross());
+  async.RemoveConnector(10);
+  async.AddConnector({10, 1, 1, 3, 1});
+  async.SetEquipotentialNetIds({{10, 1}, {11, 1}});
+  async.StartAll();
+  DrainAsyncRouter(async);
+  async.Settle();
+  const auto& net_map = async.view().equipotential_net_ids();
+  CHECK(net_map.count(10) == 1u && net_map.at(10) == 1u);
+  const double async_m10 = mid_x(async.view().all_routes().at(10));
+  const double async_m11 = mid_x(async.view().all_routes().at(11));
+  CHECK(std::abs(async_m10 - async_m11) < 1e-6);
+}
+
+void TestSolderJointNetKeyNamespaceIsolation() {
+  Config cfg;
+  LocalOrthogonalRouter router(cfg);
+  // block.id == 0 is allowed by AddBlock; unmapped pin 1 yields raw key 1.
+  router.AddBlock({0, {0, 0, 40, 40}, {{1, 1.0, 0.5, kRight}}});
+  router.AddBlock({1, {200, 0, 240, 40}, {{1, 0.0, 0.5, kLeft}}});
+  router.AddBlock({2, {100, 100, 140, 140}, {{1, 0.5, 0.0, kUp}}});
+  router.AddBlock({3, {100, -100, 140, -60}, {{1, 0.5, 1.0, kDown}}});
+  router.AddConnector({1, 0, 1, 1, 1});  // unmapped control wire
+  router.AddConnector({2, 2, 1, 3, 1});  // custom net_id = 1
+  router.SetEquipotentialNetIds({{2, 1}});
+  Route r1;
+  r1.status = Status::kValid;
+  r1.points = {{40, 20}, {200, 20}};
+  Route r2;
+  r2.status = Status::kValid;
+  r2.points = {{120, 100}, {120, 20}, {120, -60}};
+  router.RestoreRoute(1, r1);
+  router.RestoreRoute(2, r2);
+  const auto joints = router.ComputeSolderJoints({1, 2});
+  CHECK(joints.empty());
+}
+
 }  // namespace localroute

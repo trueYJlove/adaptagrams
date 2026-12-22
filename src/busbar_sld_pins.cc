@@ -464,8 +464,9 @@ void SolveBusbarResizingAndPins(
             double best_dist = std::numeric_limits<double>::max();
             for (std::size_t g = 0; g < G; ++g) {
               if (assigned[g].size() >= caps[g]) continue;
-              const double clamped =
-                  std::clamp(t, gaps[g].first, gaps[g].second);
+              const double gap_lo = gaps[g].first;
+              const double gap_hi = std::max(gap_lo, gaps[g].second);
+              const double clamped = std::clamp(t, gap_lo, gap_hi);
               const double dist = std::abs(t - clamped);
               if (best_g == G || OrderedDoubleLess(dist, best_dist)) {
                 best_dist = dist;

@@ -145,7 +145,30 @@ bool CanvasWidget::ComputeSelectionWorldBounds(
     min_t = std::min(min_t, wr.t);
     max_r = std::max(max_r, wr.r);
     max_b = std::max(max_b, wr.b);
-    if (include_names && canvas_model_.BlockShouldShowName(id, false, true)) {
+    ok = true;
+  }
+  if (include_names && ok) {
+    const bool filter_perimeter = interaction_.selection.blocks.size() > 256;
+    const double base_min_l = min_l;
+    const double base_min_t = min_t;
+    const double base_max_r = max_r;
+    const double base_max_b = max_b;
+    constexpr double kEstVert = 48.0;
+    for (localroute::Id id : interaction_.selection.blocks) {
+      if (!canvas_model_.BlockShouldShowName(id, false, true)) continue;
+      if (filter_perimeter) {
+        const auto it = blocks.find(id);
+        if (it == blocks.end()) continue;
+        const localroute::Rect& wr = it->second.rect;
+        const CanvasBlockState* bs = canvas_model_.FindBlock(id);
+        const double est_half_w = std::max(
+            120.0, bs ? static_cast<double>(bs->name.size()) * 12.0 : 120.0);
+        if (wr.l - est_half_w >= base_min_l &&
+            wr.r + est_half_w <= base_max_r && wr.t - kEstVert >= base_min_t &&
+            wr.b + kEstVert <= base_max_b) {
+          continue;
+        }
+      }
       const localroute::Rect nr = ComputeBlockNameWorldRect(id, false, true);
       if (nr.r > nr.l && nr.b > nr.t) {
         min_l = std::min(min_l, nr.l);
@@ -154,7 +177,6 @@ bool CanvasWidget::ComputeSelectionWorldBounds(
         max_b = std::max(max_b, nr.b);
       }
     }
-    ok = true;
   }
   if (include_internal_wires || interaction_.selection.blocks.empty()) {
     for (const CanvasAnnotation& ann : canvas_model_.annotations()) {
@@ -176,25 +198,52 @@ bool CanvasWidget::ComputeSelectionWorldBounds(
   }
   if (include_internal_wires && !interaction_.selection.blocks.empty()) {
     constexpr double kWirePad = 4.0;
+    const auto& conns = view.all_conns();
     const auto& routes = view.all_routes();
-    for (const auto& ckv : view.all_conns()) {
-      const localroute::Conn& c = ckv.second;
-      if (interaction_.selection.blocks.count(c.src) == 0 ||
-          interaction_.selection.blocks.count(c.dst) == 0) {
-        continue;
+    if (interaction_.selection.blocks.size() * 4 < conns.size()) {
+      for (localroute::Id id : interaction_.selection.blocks) {
+        for (localroute::Id cid : view.adjacent_conns(id)) {
+          const auto cit = conns.find(cid);
+          if (cit == conns.end() || cit->second.src != id ||
+              interaction_.selection.blocks.count(cit->second.dst) == 0) {
+            continue;
+          }
+          const auto rit = routes.find(cid);
+          if (rit == routes.end() ||
+              rit->second.status != localroute::Status::kValid ||
+              rit->second.points.empty()) {
+            continue;
+          }
+          for (const localroute::Point& pt : rit->second.points) {
+            if (!std::isfinite(pt.x) || !std::isfinite(pt.y)) continue;
+            min_l = std::min(min_l, pt.x - kWirePad);
+            min_t = std::min(min_t, pt.y - kWirePad);
+            max_r = std::max(max_r, pt.x + kWirePad);
+            max_b = std::max(max_b, pt.y + kWirePad);
+          }
+        }
       }
-      const auto rit = routes.find(ckv.first);
-      if (rit == routes.end() ||
-          rit->second.status != localroute::Status::kValid ||
-          rit->second.points.empty()) {
-        continue;
-      }
-      for (const localroute::Point& pt : rit->second.points) {
-        if (!std::isfinite(pt.x) || !std::isfinite(pt.y)) continue;
-        min_l = std::min(min_l, pt.x - kWirePad);
-        min_t = std::min(min_t, pt.y - kWirePad);
-        max_r = std::max(max_r, pt.x + kWirePad);
-        max_b = std::max(max_b, pt.y + kWirePad);
+    } else {
+      for (const CachedRoute& cr : scene_.routing.route_cache) {
+        if (cr.status != localroute::Status::kValid) continue;
+        if (!std::isfinite(cr.bounds.l) || !std::isfinite(cr.bounds.t) ||
+            !std::isfinite(cr.bounds.r) || !std::isfinite(cr.bounds.b)) {
+          continue;
+        }
+        if (cr.bounds.l - kWirePad >= min_l &&
+            cr.bounds.t - kWirePad >= min_t &&
+            cr.bounds.r + kWirePad <= max_r &&
+            cr.bounds.b + kWirePad <= max_b) {
+          continue;
+        }
+        if (interaction_.selection.blocks.count(cr.src) == 0 ||
+            interaction_.selection.blocks.count(cr.dst) == 0) {
+          continue;
+        }
+        min_l = std::min(min_l, cr.bounds.l - kWirePad);
+        min_t = std::min(min_t, cr.bounds.t - kWirePad);
+        max_r = std::max(max_r, cr.bounds.r + kWirePad);
+        max_b = std::max(max_b, cr.bounds.b + kWirePad);
       }
     }
   }
@@ -624,9 +673,15 @@ void CanvasWidget::HandleActionBarCommand(const QString& action_id,
     update();
   } else if (action_id == QStringLiteral("toggle_bus_notation") &&
              interaction_.selection.blocks.size() == 1) {
+    if (GuardCanvasLocked()) return;
     const localroute::Id bid = *interaction_.selection.blocks.begin();
     if (CanvasBlockState* b = canvas_model_.FindBlock(bid)) {
+      EditPayload cmd;
+      cmd.kind = EditPayload::Kind::kFormatBlocks;
+      cmd.block_visuals.emplace_back(bid, *b);
       b->bus_compact_notation = !b->bus_compact_notation;
+      cmd.after_block_visuals.emplace_back(bid, *b);
+      PushEditPayload(std::move(cmd), QStringLiteral("Toggle Bus Notation"));
       SyncActionBarOverlay();
       update();
     }

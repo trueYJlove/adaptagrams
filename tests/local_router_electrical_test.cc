@@ -1358,7 +1358,7 @@ void TestElectricalPhaseE1Scale5kPivotStressPerformance() {
   }
   VerifyNoBlockOverlap(res.block_rects);
   VerifyDisjointRoutesAndFallback(res, conns);
-#if defined(NDEBUG) || defined(__OPTIMIZE__)
+#if LOCALROUTE_ENABLE_PERF_ASSERT
   CHECK(elapsed_ms < 150.0);
 #endif
 }

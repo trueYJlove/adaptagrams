@@ -8,6 +8,29 @@
 #include <stdexcept>
 #include <string>
 
+#if defined(__has_feature)
+#define LOCALROUTE_HAS_ASAN __has_feature(address_sanitizer)
+#define LOCALROUTE_HAS_TSAN __has_feature(thread_sanitizer)
+#define LOCALROUTE_HAS_UBSAN __has_feature(undefined_behavior_sanitizer)
+#else
+#define LOCALROUTE_HAS_ASAN 0
+#define LOCALROUTE_HAS_TSAN 0
+#define LOCALROUTE_HAS_UBSAN 0
+#endif
+
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__) || \
+    LOCALROUTE_HAS_ASAN || LOCALROUTE_HAS_TSAN || LOCALROUTE_HAS_UBSAN
+#define LOCALROUTE_SANITIZER_BUILD 1
+#else
+#define LOCALROUTE_SANITIZER_BUILD 0
+#endif
+
+#if (defined(NDEBUG) || defined(__OPTIMIZE__)) && !LOCALROUTE_SANITIZER_BUILD
+#define LOCALROUTE_ENABLE_PERF_ASSERT 1
+#else
+#define LOCALROUTE_ENABLE_PERF_ASSERT 0
+#endif
+
 #ifndef CHECK
 #define CHECK(x)                                                           \
   do {                                                                     \

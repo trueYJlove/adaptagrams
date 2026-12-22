@@ -590,7 +590,9 @@ void CanvasWidget::AddBusSelectorOutputPin(localroute::Id block_id,
 
   for (const auto& route : cmd.before_routes) {
     if (const auto cur = ActiveView().all_routes().find(route.first);
-        cur != ActiveView().all_routes().end()) {
+        cur != ActiveView().all_routes().end() &&
+        cur->second.status != localroute::Status::kPending &&
+        cur->second.points.size() >= 2) {
       cmd.after_routes.emplace_back(route.first, cur->second);
     }
   }

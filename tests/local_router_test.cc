@@ -282,6 +282,16 @@ int main(int argc, char** argv) {
       {"BusbarSldLongEdgePinsOnly", localroute::TestBusbarSldLongEdgePinsOnly},
       {"HybridLayoutCentroidRecenteringAndPhysicalAreas",
        localroute::TestHybridLayoutCentroidRecenteringAndPhysicalAreas},
+      {"BusbarSldFixedSpanClampToleranceNoUb",
+       localroute::TestBusbarSldFixedSpanClampToleranceNoUb},
+      {"AsyncEquipotentialNetIdsFifoAfterRemoveAdd",
+       localroute::TestAsyncEquipotentialNetIdsFifoAfterRemoveAdd},
+      {"SolderJointNetKeyNamespaceIsolation",
+       localroute::TestSolderJointNetKeyNamespaceIsolation},
+      {"LayeredLayoutSanitizesNonFiniteInputsAndConfig",
+       localroute::TestLayeredLayoutSanitizesNonFiniteInputsAndConfig},
+      {"LayeredLayoutCyclicFasScalePerformance",
+       localroute::TestLayeredLayoutCyclicFasScalePerformance},
   };
   if (argc == 2 && std::string(argv[1]) == "--list") {
     for (const auto& t : kCases) {

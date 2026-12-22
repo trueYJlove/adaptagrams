@@ -306,7 +306,10 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
       }
       for (const localroute::Conn& nc :
            interaction_.block_drag.pending_dup_cmd.conns) {
-        AddConnectorIncremental(nc);
+        AddConnectorIncremental(nc, nullptr, /*sync_nets=*/false);
+      }
+      if (!interaction_.block_drag.pending_dup_cmd.conns.empty()) {
+        SyncRouterEquipotentialNets();
       }
       InstallCopiedPages(&copies);
       area->block_ids = std::move(new_blk_ids);
@@ -607,7 +610,10 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         }
       }
       for (const auto& new_conn : dup_cmd.conns) {
-        AddConnectorIncremental(new_conn);
+        AddConnectorIncremental(new_conn, nullptr, /*sync_nets=*/false);
+      }
+      if (!dup_cmd.conns.empty()) {
+        SyncRouterEquipotentialNets();
       }
       InstallCopiedPages(&copies);
       interaction_.block_drag.initial_rects = std::move(new_initial);

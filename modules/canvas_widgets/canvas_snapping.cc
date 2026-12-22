@@ -478,8 +478,16 @@ bool CanvasWidget::CommitSplitOnWireIfActive(localroute::Id block_id,
       cmd->new_rect = rot_rect;
       cmd->old_pins = old_blk.pins;
       cmd->new_pins = rot_pins;
+      bool updated_after_rect = false;
       for (auto& ar : cmd->after_rects) {
-        if (ar.first == block_id) ar.second = rot_rect;
+        if (ar.first == block_id) {
+          ar.second = rot_rect;
+          updated_after_rect = true;
+        }
+      }
+      if (!updated_after_rect) {
+        cmd->before_rects.emplace_back(block_id, old_blk.rect);
+        cmd->after_rects.emplace_back(block_id, rot_rect);
       }
       in_pin = fallback_in;
       out_pin = fallback_out;

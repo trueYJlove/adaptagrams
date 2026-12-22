@@ -314,6 +314,7 @@ std::vector<Point> LocalOrthogonalRouter::ComputeSolderJoints(
                    unique_ids.end());
 
   struct NetConn {
+    bool is_custom = false;
     std::uint64_t key = 0;
     Id cid = 0;
     const std::vector<Point>* pts = nullptr;
@@ -328,20 +329,23 @@ std::vector<Point> LocalOrthogonalRouter::ComputeSolderJoints(
       continue;
     }
     const Conn& c = cit->second;
+    bool is_custom = false;
     std::uint64_t key = (static_cast<std::uint64_t>(c.src) << 32) | c.sp;
     if (conn_net_ids) {
       const auto nit = conn_net_ids->find(cid);
       if (nit != conn_net_ids->end()) {
+        is_custom = true;
         key = nit->second;
       }
     }
-    valid_conns.push_back({key, cid, &rit->second.points});
+    valid_conns.push_back({is_custom, key, cid, &rit->second.points});
   }
   if (valid_conns.size() < 2) {
     return {};
   }
   std::sort(valid_conns.begin(), valid_conns.end(),
             [](const NetConn& a, const NetConn& b) {
+              if (a.is_custom != b.is_custom) return a.is_custom < b.is_custom;
               return a.key != b.key ? a.key < b.key : a.cid < b.cid;
             });
 
@@ -349,9 +353,12 @@ std::vector<Point> LocalOrthogonalRouter::ComputeSolderJoints(
   std::vector<Segment> horizontal, vertical;
   std::vector<Vertex> vertices;
   for (std::size_t g_start = 0; g_start < valid_conns.size();) {
+    const bool group_is_custom = valid_conns[g_start].is_custom;
     const std::uint64_t group_key = valid_conns[g_start].key;
     std::size_t g_end = g_start + 1;
-    while (g_end < valid_conns.size() && valid_conns[g_end].key == group_key) {
+    while (g_end < valid_conns.size() &&
+           valid_conns[g_end].is_custom == group_is_custom &&
+           valid_conns[g_end].key == group_key) {
       ++g_end;
     }
     if (g_end - g_start < 2) {

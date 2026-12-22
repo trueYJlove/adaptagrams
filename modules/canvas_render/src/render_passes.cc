@@ -265,32 +265,46 @@ HighlightedBranchPlan BuildHighlightedBranchPlan(
   if (routed_hi_cids.empty()) {
     return plan;
   }
-  auto net_key_of_id = [&](localroute::Id cid) -> std::uint64_t {
+  struct BranchNetKey {
+    bool is_custom = false;
+    std::uint64_t key = 0;
+    bool operator==(const BranchNetKey& o) const {
+      return is_custom == o.is_custom && key == o.key;
+    }
+  };
+  struct BranchNetKeyHash {
+    std::size_t operator()(const BranchNetKey& k) const noexcept {
+      const std::size_t h = std::hash<std::uint64_t>{}(k.key);
+      return k.is_custom ? (h ^ 0x9e3779b97f4a7c15ULL) : h;
+    }
+  };
+  auto net_key_of_id = [&](localroute::Id cid) -> BranchNetKey {
     const auto nit = conn_net_ids.find(cid);
     if (nit != conn_net_ids.end()) {
-      return nit->second;
+      return {true, nit->second};
     }
     const auto cit = all_conns.find(cid);
     if (cit != all_conns.end()) {
-      return (static_cast<std::uint64_t>(cit->second.src) << 32) |
-             static_cast<std::uint64_t>(cit->second.sp);
+      return {false, (static_cast<std::uint64_t>(cit->second.src) << 32) |
+                         static_cast<std::uint64_t>(cit->second.sp)};
     }
-    return static_cast<std::uint64_t>(cid);
+    return {false, static_cast<std::uint64_t>(cid)};
   };
 
   std::unordered_set<localroute::Id> hi_set(routed_hi_cids.begin(),
                                             routed_hi_cids.end());
-  std::unordered_set<std::uint64_t> hi_net_keys;
+  std::unordered_set<BranchNetKey, BranchNetKeyHash> hi_net_keys;
   for (localroute::Id cid : routed_hi_cids) {
     hi_net_keys.insert(net_key_of_id(cid));
   }
 
-  std::unordered_map<std::uint64_t,
-                     std::vector<const std::vector<localroute::Point>*>>
+  std::unordered_map<BranchNetKey,
+                     std::vector<const std::vector<localroute::Point>*>,
+                     BranchNetKeyHash>
       unselected_by_net;
   for (const auto& ckv : all_conns) {
     if (hi_set.count(ckv.first)) continue;
-    const std::uint64_t nk = net_key_of_id(ckv.first);
+    const BranchNetKey nk = net_key_of_id(ckv.first);
     if (!hi_net_keys.count(nk)) continue;
     const auto rit = routes.find(ckv.first);
     if (rit != routes.end() && rit->second.points.size() >= 2 &&
@@ -299,13 +313,13 @@ HighlightedBranchPlan BuildHighlightedBranchPlan(
     }
   }
 
-  std::vector<std::pair<std::uint64_t, std::vector<localroute::Id>>>
+  std::vector<std::pair<BranchNetKey, std::vector<localroute::Id>>>
       hi_routed_by_net;
-  std::unordered_map<std::uint64_t, std::size_t> hi_net_slot;
+  std::unordered_map<BranchNetKey, std::size_t, BranchNetKeyHash> hi_net_slot;
   for (localroute::Id cid : routed_hi_cids) {
     const auto rit = routes.find(cid);
     if (rit == routes.end() || rit->second.points.size() < 2) continue;
-    const std::uint64_t nk = net_key_of_id(cid);
+    const BranchNetKey nk = net_key_of_id(cid);
     if (!unselected_by_net.empty()) {
       const auto uit = unselected_by_net.find(nk);
       if (uit != unselected_by_net.end()) {
@@ -339,8 +353,8 @@ HighlightedBranchPlan BuildHighlightedBranchPlan(
   };
 
   const bool has_ref_conn = (reference_conn_id != 0);
-  const std::uint64_t ref_net =
-      has_ref_conn ? net_key_of_id(reference_conn_id) : 0;
+  const BranchNetKey ref_net =
+      has_ref_conn ? net_key_of_id(reference_conn_id) : BranchNetKey{};
   const bool only_this_branch_net = no_other_sel && all_selected_single_net;
 
   for (auto& net_group : hi_routed_by_net) {

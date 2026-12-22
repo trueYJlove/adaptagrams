@@ -5,6 +5,7 @@ import ctypes as ct
 import math
 import os
 import subprocess
+import sys
 import time
 from ctypes import wintypes as wt
 from pathlib import Path
@@ -74,20 +75,38 @@ def run_process(args, limit, log, env=None):
     with log.open('wb') as err, log.with_suffix('.stdout').open('wb') as out:
         with subprocess.Popen(args, stdout=out, stderr=err, cwd=log.parent, env=env) as proc:
             start = time.monotonic()
-            while proc.poll() is None:
-                if os.name == 'nt':
+            if os.name == 'nt':
+                while proc.poll() is None:
                     m = Counters()
                     m.cb = ct.sizeof(m)
                     if info(wt.HANDLE(int(proc._handle)), ct.byref(m), m.cb):
                         peak = max(peak, m.peak)
-                if time.monotonic() - start >= limit:
-                    proc.kill()
-                    proc.wait()
-                    status = 'TIMEOUT'
-                    break
-                time.sleep(.05)
+                    if time.monotonic() - start >= limit:
+                        proc.kill()
+                        proc.wait()
+                        status = 'TIMEOUT'
+                        break
+                    time.sleep(.05)
+                else:
+                    status = 'OK' if not proc.returncode else f'ERROR({proc.returncode})'
             else:
-                status = 'OK' if not proc.returncode else f'ERROR({proc.returncode})'
+                rss_scale = 1 if sys.platform == 'darwin' else 1024
+                while True:
+                    pid, wait_status, rusage = os.wait4(proc.pid, os.WNOHANG)
+                    if pid != 0:
+                        peak = max(peak, int(rusage.ru_maxrss * rss_scale))
+                        rc = os.waitstatus_to_exitcode(wait_status)
+                        proc.returncode = rc
+                        status = 'OK' if not rc else f'ERROR({rc})'
+                        break
+                    if time.monotonic() - start >= limit:
+                        proc.kill()
+                        _, _, rusage = os.wait4(proc.pid, 0)
+                        peak = max(peak, int(rusage.ru_maxrss * rss_scale))
+                        proc.returncode = -9
+                        status = 'TIMEOUT'
+                        break
+                    time.sleep(.05)
     return status, round(peak / 2**20, 2) if peak else ''
 
 
@@ -126,8 +145,13 @@ def main(argv=None, timeout=900):
         cols = ['round', 'mode', 'process_status', 'peak_working_mib'] + FIELDS
         w = csv.DictWriter(f, cols)
         w.writeheader()
+        peak_src = (
+            'Windows peak working set'
+            if os.name == 'nt'
+            else 'POSIX child max RSS (wait4 ru_maxrss)'
+        )
         report = ['# Local Orthogonal Router Release benchmark', '',
-                  'Seed 42; same input per scale. Peak is per process, sampled using Windows peak working set.', '',
+                  f'Seed 42; same input per scale. Peak is per process, sampled using {peak_src}.', '',
                   '| Round | Blocks | Mode | Scene | Process | Threads | Samples | P99 ms | Max ms | Valid / display / failed | Unexpected frames | Peak MiB |',
                   '|---:|---:|---|---|---|---:|---:|---:|---:|---|---:|---:|']
         for rnd in range(1, a.rounds + 1):

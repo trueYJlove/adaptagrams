@@ -452,10 +452,10 @@ std::vector<double> RunBrandesKopfPass(
 void AlignShortJogs(ComponentLayeringResult* graph, double row_gap,
                     const std::vector<std::vector<std::size_t>>& incoming,
                     const std::vector<std::vector<std::size_t>>& outgoing) {
-  constexpr double kMaxJog = 5.0;
-  constexpr double kEps = 1e-7;
-  constexpr std::size_t kMaxGroup = 8;
-  constexpr std::size_t kMaxDegree = 12;
+  static constexpr double kMaxJog = 5.0;
+  static constexpr double kEps = 1e-7;
+  static constexpr std::size_t kMaxGroup = 8;
+  static constexpr std::size_t kMaxDegree = 12;
   auto& nodes = graph->lnodes;
   const auto& edges = graph->seg_edges;
   // Keep the component envelope stable so shelf packing cannot shift unrelated

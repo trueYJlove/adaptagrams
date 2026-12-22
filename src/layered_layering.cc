@@ -838,26 +838,71 @@ ComponentLayeringResult RunComponentLayering(
                 return ea.orig_id < eb.orig_id;
               });
 
-    for (std::size_t ei : scored_order) {
-      LocalEdge& e = res.cedges[ei];
-      if (e.reversed || scc_id[e.u] != scc_id[e.v]) {
-        continue;
+    const std::vector<int> initial_scc_id = scc_id;
+    std::vector<int> visit_stamp(cn, 0);
+    int cur_stamp = 0;
+    std::vector<std::size_t> bfs_queue;
+    bfs_queue.reserve(std::min<std::size_t>(cn, 128));
+    static constexpr std::size_t kMaxScoredFasVisits = 250000;
+    std::size_t total_visits = 0;
+
+    auto is_reachable_in_scc_skip_edge = [&](std::size_t src, std::size_t dst,
+                                             int target_scc) -> bool {
+      if (src == dst) {
+        return true;
       }
-      build_remaining_active_adj(&active_adj);
-      auto& out_u = active_adj[e.u];
-      auto it = std::find(out_u.begin(), out_u.end(), e.v);
-      if (it != out_u.end()) {
-        out_u.erase(it);
+      if (++cur_stamp == std::numeric_limits<int>::max()) {
+        std::fill(visit_stamp.begin(), visit_stamp.end(), 0);
+        cur_stamp = 1;
       }
-      if (IsReachable(e.v, e.u, active_adj)) {
-        e.reversed = true;
-        build_remaining_active_adj(&active_adj);
-        ComputeSccs(cn, active_adj, &scc_id, &scc_count);
-        if (!has_nontrivial_scc()) {
-          break;
+      bfs_queue.clear();
+      bfs_queue.push_back(dst);
+      visit_stamp[dst] = cur_stamp;
+      bool skipped_edge = false;
+      std::size_t head = 0;
+      while (head < bfs_queue.size()) {
+        const std::size_t cur = bfs_queue[head++];
+        ++total_visits;
+        for (std::size_t nxt : active_adj[cur]) {
+          if (!skipped_edge && cur == src && nxt == dst) {
+            skipped_edge = true;
+            continue;
+          }
+          if (initial_scc_id[nxt] != target_scc) {
+            continue;
+          }
+          if (nxt == src) {
+            return true;
+          }
+          if (visit_stamp[nxt] != cur_stamp) {
+            visit_stamp[nxt] = cur_stamp;
+            bfs_queue.push_back(nxt);
+          }
         }
       }
+      return false;
+    };
+
+    for (std::size_t ei : scored_order) {
+      LocalEdge& e = res.cedges[ei];
+      if (e.reversed || initial_scc_id[e.u] != initial_scc_id[e.v]) {
+        continue;
+      }
+      if (total_visits >= kMaxScoredFasVisits) {
+        break;
+      }
+      if (is_reachable_in_scc_skip_edge(e.u, e.v, initial_scc_id[e.u])) {
+        e.reversed = true;
+        auto& out_u = active_adj[e.u];
+        auto it = std::find(out_u.begin(), out_u.end(), e.v);
+        if (it != out_u.end()) {
+          *it = out_u.back();
+          out_u.pop_back();
+        }
+        active_adj[e.v].push_back(e.u);
+      }
     }
+    ComputeSccs(cn, active_adj, &scc_id, &scc_count);
   }
 
   if (has_nontrivial_scc()) {

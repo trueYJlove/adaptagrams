@@ -671,6 +671,10 @@ void CanvasWidget::RestoreRoutesBatch(
   for (const auto& kv : routes) {
     if (!all_conns.count(kv.first)) continue;
     if (mode_ == RouteMode::kSync && sync_router_) {
+      if (kv.second.status == localroute::Status::kPending ||
+          kv.second.points.size() < 2) {
+        continue;
+      }
       sync_router_->RestoreRoute(kv.first, kv.second);
     } else if (mode_ == RouteMode::kAsync && async_router_) {
       async_router_->RestoreRoute(kv.first, kv.second);
@@ -858,12 +862,15 @@ void CanvasWidget::SyncRouterEquipotentialNets() {
 }
 
 void CanvasWidget::AddConnectorIncremental(localroute::Conn conn,
-                                           const localroute::Route* opt_route) {
+                                           const localroute::Route* opt_route,
+                                           bool sync_nets) {
   const localroute::Id cid = conn.id;
   canvas_model_.EnsureSignal(cid);
   if (mode_ == RouteMode::kSync && sync_router_) {
     sync_router_->AddConnector(conn);
-    SyncRouterEquipotentialNets();
+    if (sync_nets) {
+      SyncRouterEquipotentialNets();
+    }
     if (opt_route != nullptr &&
         opt_route->status != localroute::Status::kPending &&
         !opt_route->points.empty()) {
@@ -873,7 +880,9 @@ void CanvasWidget::AddConnectorIncremental(localroute::Conn conn,
     }
   } else if (mode_ == RouteMode::kAsync && async_router_) {
     async_router_->AddConnector(conn);
-    SyncRouterEquipotentialNets();
+    if (sync_nets) {
+      SyncRouterEquipotentialNets();
+    }
     if (opt_route != nullptr &&
         opt_route->status != localroute::Status::kPending &&
         !opt_route->points.empty()) {

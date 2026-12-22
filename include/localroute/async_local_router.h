@@ -91,6 +91,7 @@ class AsyncLocalRouter {
       kRemoveConnector,
       kUpdateBlockPins,
       kSetRoute,
+      kSetEquipotentialNetIds,
     };
     Kind kind = Kind::kMoveBatch;
     Id id = 0;
@@ -100,6 +101,7 @@ class AsyncLocalRouter {
     std::vector<Pin> pins;
     std::vector<std::pair<Id, Rect>> moves;
     Route route;
+    std::unordered_map<Id, std::uint64_t> net_ids;
     bool is_tight = false;
   };
 
@@ -123,7 +125,7 @@ class AsyncLocalRouter {
                  const std::vector<std::pair<Id, bool>>& ids,
                  std::size_t priority_count);
   void Run(LocalOrthogonalRouter snapshot);
-  void Refresh();                    // Must be called with mutex_ held.
+  void Refresh();  // Must be called with mutex_ held.
   bool ComputeNeedsPollLocked() const;
   void SyncNeedsPollLocked();
   void FlushCoalescedEditsLocked();  // Must be called with mutex_ held.
@@ -136,8 +138,7 @@ class AsyncLocalRouter {
       std::vector<std::pair<Id, Rect>>& rect_after_pins,
       std::vector<std::pair<Id, std::vector<Pin>>>& live_pin_updates,
       std::vector<std::pair<Id, Rect>>& live_moves,
-      const std::vector<Id>& removed_conns,
-      const std::set<Id>& extra_dirty);
+      const std::vector<Id>& removed_conns, const std::set<Id>& extra_dirty);
 
   LocalOrthogonalRouter model_;
   std::mutex mutex_;
@@ -160,8 +161,6 @@ class AsyncLocalRouter {
   bool has_stub_update_ = false;
   double pending_pin_stub_ = 0.0;
   double pending_min_dst_stub_ = 0.0;
-  bool has_net_ids_update_ = false;
-  std::unordered_map<Id, std::uint64_t> pending_equipotential_net_ids_;
   bool full_wave_pending_ = false;
   bool nudging_enabled_ = true;
   std::atomic<bool> needs_poll_{false};

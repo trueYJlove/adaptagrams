@@ -468,7 +468,12 @@ void CanvasWidget::contextMenuEvent(QContextMenuEvent* event) {
     } else if (chosen == fmt_sh) {
       if (GuardCanvasLocked()) return;
       if (CanvasBlockState* bs = canvas_model_.FindBlock(hit_blk)) {
+        EditPayload cmd;
+        cmd.kind = EditPayload::Kind::kFormatBlocks;
+        cmd.block_visuals.emplace_back(hit_blk, *bs);
         bs->show_shadow_accent = !bs->show_shadow_accent;
+        cmd.after_block_visuals.emplace_back(hit_blk, *bs);
+        PushEditPayload(std::move(cmd), QStringLiteral("Toggle Block Shadow"));
         update();
       }
     } else if (chosen == name_auto) {

@@ -534,16 +534,16 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
       nl = orig_r.l;
     } else {
       const double raw_nl = boxes[i].cx - 0.5 * boxes[i].w;
-      nl = (snap_x && cfg.grid_snap > 0.0 && std::isfinite(raw_nl))
-               ? std::ceil(raw_nl / cfg.grid_snap - 1e-9) * cfg.grid_snap
+      nl = (snap_x && grid_snap > 0.0 && std::isfinite(raw_nl))
+               ? std::ceil(raw_nl / grid_snap - 1e-9) * grid_snap
                : raw_nl;
     }
     if (!snap_y && std::isfinite(orig_r.t) && std::isfinite(orig_r.b)) {
       nt = orig_r.t;
     } else {
       const double raw_nt = boxes[i].cy - 0.5 * boxes[i].h;
-      nt = (snap_y && cfg.grid_snap > 0.0 && std::isfinite(raw_nt))
-               ? std::ceil(raw_nt / cfg.grid_snap - 1e-9) * cfg.grid_snap
+      nt = (snap_y && grid_snap > 0.0 && std::isfinite(raw_nt))
+               ? std::ceil(raw_nt / grid_snap - 1e-9) * grid_snap
                : raw_nt;
     }
     if (!std::isfinite(nl)) nl = 0.0;

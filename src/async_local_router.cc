@@ -743,8 +743,16 @@ void AsyncLocalRouter::SetEquipotentialNetIds(
     std::unordered_map<Id, std::uint64_t> net_ids) {
   model_.SetEquipotentialNetIds(net_ids);
   std::lock_guard<std::mutex> lock(mutex_);
-  has_net_ids_update_ = true;
-  pending_equipotential_net_ids_ = std::move(net_ids);
+  FlushCoalescedEditsLocked();
+  if (!pending_ops_.empty() &&
+      pending_ops_.back().kind == PendingOp::Kind::kSetEquipotentialNetIds) {
+    pending_ops_.back().net_ids = std::move(net_ids);
+  } else {
+    PendingOp op;
+    op.kind = PendingOp::Kind::kSetEquipotentialNetIds;
+    op.net_ids = std::move(net_ids);
+    pending_ops_.push_back(std::move(op));
+  }
   Refresh();
 }
 
@@ -984,8 +992,6 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
       bool apply_stubs = false;
       double target_pin_stub = 0.0;
       double target_min_dst_stub = 0.0;
-      bool apply_net_ids = false;
-      std::unordered_map<Id, std::uint64_t> target_net_ids;
       {
         std::unique_lock<std::mutex> lock(mutex_);
         wake_.wait(lock, [&] { return stopped_ || version != generation_; });
@@ -1007,11 +1013,6 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
           target_pin_stub = pending_pin_stub_;
           target_min_dst_stub = pending_min_dst_stub_;
           has_stub_update_ = false;
-        }
-        if (has_net_ids_update_) {
-          apply_net_ids = true;
-          target_net_ids = std::move(pending_equipotential_net_ids_);
-          has_net_ids_update_ = false;
         }
         ids.reserve(pending_.size());
         for (Id id : priority_) {
@@ -1036,9 +1037,6 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
         }
         if (apply_stubs) {
           snapshot.set_stub_lengths(target_pin_stub, target_min_dst_stub);
-        }
-        if (apply_net_ids) {
-          snapshot.SetEquipotentialNetIds(std::move(target_net_ids));
         }
         for (auto& op : ops) {
           switch (op.kind) {
@@ -1087,6 +1085,9 @@ void AsyncLocalRouter::Run(LocalOrthogonalRouter snapshot) {
               if (snapshot.conns_.count(op.id)) {
                 Install(&snapshot, op.id, {std::move(op.route), op.is_tight});
               }
+              break;
+            case PendingOp::Kind::kSetEquipotentialNetIds:
+              snapshot.SetEquipotentialNetIds(std::move(op.net_ids));
               break;
           }
         }

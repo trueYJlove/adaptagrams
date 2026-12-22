@@ -185,7 +185,8 @@ void ReplayBlockFormat(CanvasBlockState* current, const CanvasBlockState& from,
       &State::name_placement, &State::port_label_mode, &State::port_labels,
       &State::commented_out, &State::commented_through,
       &State::foreground_color, &State::fill_color, &State::shadow_enabled,
-      &State::show_shadow_accent, &State::font_family, &State::font_size);
+      &State::show_shadow_accent, &State::bus_compact_notation,
+      &State::font_family, &State::font_size);
 }
 
 bool ReplayInspectorBlock(CanvasBlockState* current,
@@ -333,11 +334,18 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
             ActiveView().all_blocks().count(cmd.pin_block_id)) {
           const localroute::Rect cur_r =
               ActiveView().block(cmd.pin_block_id).rect;
+          const localroute::Rect target_r =
+              (cmd.old_rect.l < cmd.old_rect.r &&
+               cmd.old_rect.t < cmd.old_rect.b &&
+               std::isfinite(cmd.old_rect.l) && std::isfinite(cmd.old_rect.t) &&
+               std::isfinite(cmd.old_rect.r) && std::isfinite(cmd.old_rect.b))
+                  ? cmd.old_rect
+                  : cur_r;
           if (mode_ == RouteMode::kSync && sync_router_) {
-            (void)sync_router_->UpdateBlockPins(cmd.pin_block_id, cur_r,
+            (void)sync_router_->UpdateBlockPins(cmd.pin_block_id, target_r,
                                                 cmd.old_pins);
           } else if (mode_ == RouteMode::kAsync && async_router_) {
-            (void)async_router_->UpdateBlockPins(cmd.pin_block_id, cur_r,
+            (void)async_router_->UpdateBlockPins(cmd.pin_block_id, target_r,
                                                  cmd.old_pins);
           }
           replay_pin_visual();
@@ -351,9 +359,10 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
             const auto saved =
                 std::find_if(cmd.before_routes.begin(), cmd.before_routes.end(),
                              [&](const auto& r) { return r.first == conn.id; });
-            AddConnectorIncremental(conn, saved == cmd.before_routes.end()
-                                              ? nullptr
-                                              : &saved->second);
+            AddConnectorIncremental(
+                conn,
+                saved == cmd.before_routes.end() ? nullptr : &saved->second,
+                /*sync_nets=*/false);
           }
         }
         RestoreRoutesBatch(cmd.before_routes);
@@ -369,11 +378,18 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
             ActiveView().all_blocks().count(cmd.pin_block_id)) {
           const localroute::Rect cur_r =
               ActiveView().block(cmd.pin_block_id).rect;
+          const localroute::Rect target_r =
+              (cmd.new_rect.l < cmd.new_rect.r &&
+               cmd.new_rect.t < cmd.new_rect.b &&
+               std::isfinite(cmd.new_rect.l) && std::isfinite(cmd.new_rect.t) &&
+               std::isfinite(cmd.new_rect.r) && std::isfinite(cmd.new_rect.b))
+                  ? cmd.new_rect
+                  : cur_r;
           if (mode_ == RouteMode::kSync && sync_router_) {
-            (void)sync_router_->UpdateBlockPins(cmd.pin_block_id, cur_r,
+            (void)sync_router_->UpdateBlockPins(cmd.pin_block_id, target_r,
                                                 cmd.new_pins);
           } else if (mode_ == RouteMode::kAsync && async_router_) {
-            (void)async_router_->UpdateBlockPins(cmd.pin_block_id, cur_r,
+            (void)async_router_->UpdateBlockPins(cmd.pin_block_id, target_r,
                                                  cmd.new_pins);
           }
           replay_pin_visual();
@@ -388,10 +404,12 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
                 std::find_if(cmd.after_routes.begin(), cmd.after_routes.end(),
                              [&](const auto& r) { return r.first == conn.id; });
             AddConnectorIncremental(
-                conn, (saved == cmd.after_routes.end() ||
-                       saved->second.status == localroute::Status::kPending)
-                          ? nullptr
-                          : &saved->second);
+                conn,
+                (saved == cmd.after_routes.end() ||
+                 saved->second.status == localroute::Status::kPending)
+                    ? nullptr
+                    : &saved->second,
+                /*sync_nets=*/false);
           }
         }
         RestoreRoutesBatch(cmd.after_routes);
@@ -434,8 +452,8 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
           saved.emplace(kv.first, &kv.second);
         for (const auto& c : cmd.conns) {
           const auto sit = saved.find(c.id);
-          AddConnectorIncremental(c,
-                                  sit != saved.end() ? sit->second : nullptr);
+          AddConnectorIncremental(c, sit != saved.end() ? sit->second : nullptr,
+                                  /*sync_nets=*/false);
         }
         for (const CanvasDanglingSignal& d : cmd.dangling_signals) {
           canvas_model_.AddDanglingSignal(d);
@@ -460,8 +478,8 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
           saved.emplace(kv.first, &kv.second);
         for (const auto& c : cmd.conns) {
           const auto sit = saved.find(c.id);
-          AddConnectorIncremental(c,
-                                  sit != saved.end() ? sit->second : nullptr);
+          AddConnectorIncremental(c, sit != saved.end() ? sit->second : nullptr,
+                                  /*sync_nets=*/false);
         }
         for (const CanvasDanglingSignal& d : cmd.dangling_signals) {
           canvas_model_.RemoveDanglingSignal(d.id);
@@ -573,7 +591,8 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
           for (const auto& c : cmd.conns) {
             const auto sit = saved.find(c.id);
             AddConnectorIncremental(c,
-                                    sit != saved.end() ? sit->second : nullptr);
+                                    sit != saved.end() ? sit->second : nullptr,
+                                    /*sync_nets=*/false);
           }
           for (localroute::Id cid : surviving) {
             if (const auto sit = saved.find(cid);
@@ -737,8 +756,8 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
           saved.emplace(kv.first, &kv.second);
         for (const auto& c : cmd.conns) {
           const auto sit = saved.find(c.id);
-          AddConnectorIncremental(c,
-                                  sit != saved.end() ? sit->second : nullptr);
+          AddConnectorIncremental(c, sit != saved.end() ? sit->second : nullptr,
+                                  /*sync_nets=*/false);
         }
       }
       break;

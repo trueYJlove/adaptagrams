@@ -247,8 +247,10 @@ SubLayoutOutput LayoutSubgraph(const std::vector<SubNode>& nodes,
   const double wire_step = std::max(0.0, cfg.wire_channel_step);
   const double self_loop_pad = std::max(0.0, cfg.self_loop_headroom);
   const double comp_gap = std::max(8.0, cfg.component_gap);
-  const double end_clear = std::max(0.0, cfg.corridor_end_clearance) +
-                           (cfg.grid_snap > 0.0 ? cfg.grid_snap : 0.0);
+  const double end_clear =
+      std::max(0.0, cfg.corridor_end_clearance) +
+      (std::isfinite(cfg.grid_snap) && cfg.grid_snap > 0.0 ? cfg.grid_snap
+                                                           : 0.0);
 
   std::size_t used_budget_nodes = n;
   double cursor_y = 0.0;
@@ -1016,15 +1018,38 @@ void layout_detail::GatePhysicalPlacement(
   RejectIfInsufficientGain(count_crossings, result);
 }
 
+LayoutConfig SanitizeLayeredConfig(const LayoutConfig& raw) {
+  LayoutConfig d{};
+  LayoutConfig cfg = raw;
+  cfg.base_col_gap = FiniteOr(cfg.base_col_gap, d.base_col_gap);
+  cfg.wire_channel_step = FiniteOr(cfg.wire_channel_step, d.wire_channel_step);
+  cfg.max_col_gap = FiniteOr(cfg.max_col_gap, d.max_col_gap);
+  cfg.row_gap = FiniteOr(cfg.row_gap, d.row_gap);
+  cfg.dummy_track_height =
+      FiniteOr(cfg.dummy_track_height, d.dummy_track_height);
+  cfg.self_loop_headroom =
+      FiniteOr(cfg.self_loop_headroom, d.self_loop_headroom);
+  cfg.component_gap = FiniteOr(cfg.component_gap, d.component_gap);
+  cfg.area_padding = FiniteOr(cfg.area_padding, d.area_padding);
+  cfg.grid_snap = FiniteOr(cfg.grid_snap, d.grid_snap);
+  cfg.corridor_end_clearance =
+      FiniteOr(cfg.corridor_end_clearance, d.corridor_end_clearance);
+  cfg.obstacle_buffer = FiniteOr(cfg.obstacle_buffer, d.obstacle_buffer);
+  cfg.target_component_aspect_ratio = FiniteOr(
+      cfg.target_component_aspect_ratio, d.target_component_aspect_ratio);
+  return cfg;
+}
+
 // Entrypoint for L0 pure-signal layered layout. Handles RTL mirroring,
 // hierarchical area recursion, component shelf packing, and quality gating.
 LayoutResult ComputeLayeredLayout(
     const std::unordered_map<Id, Block>& blocks,
     const std::unordered_map<Id, Conn>& conns,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
-    const LayoutConfig& cfg,
+    const LayoutConfig& cfg_in,
     const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
     const std::unordered_map<Id, Id>& area_parent_map) {
+  const LayoutConfig cfg = SanitizeLayeredConfig(cfg_in);
   if (cfg.flow_right_to_left) {
     return ComputeLayeredLayoutRtl(blocks, conns, hints, cfg, edge_hints,
                                    area_parent_map);
@@ -1052,9 +1077,11 @@ LayoutResult ComputeLayeredLayout(
     return it == edge_hints.end() ? EdgeLayoutHint{} : it->second;
   };
   auto effective_size = [&](const Block& blk, const BlockLayoutHint& h) {
-    double bw = blk.rect.r - blk.rect.l;
-    double bh = blk.rect.b - blk.rect.t;
-    if (cfg.resize_to_fit_content && h.min_content_width > 0.0) {
+    const auto [raw_w, raw_h] = SafeRectDims(blk.rect);
+    double bw = raw_w;
+    double bh = raw_h;
+    if (cfg.resize_to_fit_content && std::isfinite(h.min_content_width) &&
+        h.min_content_width > 0.0) {
       bw = std::max(bw, h.min_content_width);
     }
     bw = std::max(5.0, bw);
@@ -1076,20 +1103,19 @@ LayoutResult ComputeLayeredLayout(
     const BlockLayoutHint h = get_hint(id);
     const Rect& r = blocks.at(id).rect;
     if (h.locked) {
-      locked_rects.push_back(r);
+      if (IsFiniteValidRect(r)) {
+        locked_rects.push_back(r);
+      }
       continue;
     }
     movable_ids.push_back(id);
     movable_set.insert(id);
-    orig_movable_rects.emplace_back(id, r);
-    if (!has_orig_bbox) {
-      has_orig_bbox = true;
-      orig_bbox = r;
+    if (IsFiniteValidRect(r)) {
+      orig_movable_rects.emplace_back(id, r);
+      ExpandBoundingRect(&orig_bbox, &has_orig_bbox, r);
     } else {
-      orig_bbox.l = std::min(orig_bbox.l, r.l);
-      orig_bbox.t = std::min(orig_bbox.t, r.t);
-      orig_bbox.r = std::max(orig_bbox.r, r.r);
-      orig_bbox.b = std::max(orig_bbox.b, r.b);
+      const auto sz = effective_size(blocks.at(id), h);
+      orig_movable_rects.emplace_back(id, Rect{0.0, 0.0, sz.first, sz.second});
     }
   }
 
@@ -1177,15 +1203,18 @@ LayoutResult ComputeLayeredLayout(
       if (const Pin* p = FindPinPtr(db, cc.dp)) {
         b = PinPosition(db.rect, *p);
       }
-      result.quality_before.total_wire_length +=
-          std::abs(a.x - b.x) + std::abs(a.y - b.y);
-      if (b.x < a.x - 0.5) {
-        result.quality_before.estimated_bends += 2;
-      } else if (std::abs(a.y - b.y) > 0.5 && std::abs(a.x - b.x) > 0.5) {
-        result.quality_before.estimated_bends += 2;
-      }
-      if (has_before_crossings) {
-        pre_segs.push_back({cc.src, cc.dst, a, b});
+      if (std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(b.x) &&
+          std::isfinite(b.y)) {
+        result.quality_before.total_wire_length +=
+            std::abs(a.x - b.x) + std::abs(a.y - b.y);
+        if (b.x < a.x - 0.5) {
+          result.quality_before.estimated_bends += 2;
+        } else if (std::abs(a.y - b.y) > 0.5 && std::abs(a.x - b.x) > 0.5) {
+          result.quality_before.estimated_bends += 2;
+        }
+        if (has_before_crossings) {
+          pre_segs.push_back({cc.src, cc.dst, a, b});
+        }
       }
     }
     result.quality_before.estimated_crossings = CountChordCrossings(pre_segs);
@@ -1708,9 +1737,11 @@ LayoutResult ComputeLayeredLayout(
     const double new_cy = (new_bbox.t + new_bbox.b) * 0.5;
     const double shift_x = SnapVal(orig_cx - new_cx, cfg.grid_snap);
     const double shift_y = SnapVal(orig_cy - new_cy, cfg.grid_snap);
-    total_shift_y += shift_y;
-    TranslateRectList(&placed_blocks, shift_x, shift_y);
-    TranslateRectList(&placed_areas, shift_x, shift_y);
+    if (std::isfinite(shift_x) && std::isfinite(shift_y)) {
+      total_shift_y += shift_y;
+      TranslateRectList(&placed_blocks, shift_x, shift_y);
+      TranslateRectList(&placed_areas, shift_x, shift_y);
+    }
   }
 
   // Push movable layout clear of locked blocks via 2-tier fixed-obstacle

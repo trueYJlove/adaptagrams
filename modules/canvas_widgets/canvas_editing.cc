@@ -364,7 +364,8 @@ void CanvasWidget::PasteSelection() {
       }
     }
     AddConnectorIncremental(
-        copy, saved == route_by_id.end() ? nullptr : &copied_route);
+        copy, saved == route_by_id.end() ? nullptr : &copied_route,
+        /*sync_nets=*/false);
     if (const auto route = ActiveView().all_routes().find(copy.id);
         route != ActiveView().all_routes().end()) {
       command.after_routes.emplace_back(copy.id, route->second);

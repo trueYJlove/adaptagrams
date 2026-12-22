@@ -458,6 +458,11 @@ void TestElectricalTrackBParallelTwinHorizontalSpread();
 void TestElectricalIsolatedConverterSegmentedLadder();
 void TestBusbarSldLongEdgePinsOnly();
 void TestHybridLayoutCentroidRecenteringAndPhysicalAreas();
+void TestBusbarSldFixedSpanClampToleranceNoUb();
+void TestAsyncEquipotentialNetIdsFifoAfterRemoveAdd();
+void TestSolderJointNetKeyNamespaceIsolation();
+void TestLayeredLayoutSanitizesNonFiniteInputsAndConfig();
+void TestLayeredLayoutCyclicFasScalePerformance();
 
 }  // namespace localroute
 

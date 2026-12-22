@@ -2574,6 +2574,156 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
         b3c->SetPhysicalDomainsColorEnabled(false);
       }
     }
+
+    // Quality Audit Batch 2 regressions (P1-4, P1-5, P1-6, P2-2).
+    {
+      CanvasWidget audit_canvas;
+      audit_canvas.resize(1024, 768);
+      audit_canvas.SetFitAnimationMs(0);
+      audit_canvas.LoadTopology(0);
+      audit_canvas.show();
+      QApplication::processEvents();
+
+      BlockTemplate basic_t;
+      basic_t.name = QStringLiteral("Gain");
+      basic_t.block_name = basic_t.name;
+      basic_t.width = 64.0;
+      basic_t.height = 48.0;
+      basic_t.left_pins = 1;
+      basic_t.right_pins = 1;
+
+      const auto b1 = audit_canvas.AddBlockFromTemplate(basic_t, {0.0, 0.0});
+      const auto b2 = audit_canvas.AddBlockFromTemplate(basic_t, {240.0, 0.0});
+      const auto w1 = audit_canvas.AddWire(b1, 200, b2, 100);
+      require(b1 != 0 && b2 != 0 && w1 != 0,
+              "Batch 2 audit fixture must create two blocks and one wire");
+
+      // P1-5: async SetBlockPorts must not leave surviving wire stuck pending
+      // on Undo -> Redo.
+      audit_canvas.SetRouteMode(CanvasWidget::RouteMode::kAsync);
+      QApplication::processEvents();
+      audit_canvas.SetBlockPorts(b1, 1, 2, 0, 0);
+      bool ok_undo = false;
+      bool ok_redo = false;
+      CanvasTestPeer::StepSmokeUndo(&audit_canvas, &ok_undo);
+      CanvasTestPeer::StepSmokeRedo(&audit_canvas, &ok_redo);
+      require(ok_undo && ok_redo, "Batch 2 P1-5: async undo/redo must succeed");
+      audit_canvas.SetRouteMode(CanvasWidget::RouteMode::kSync);
+      QApplication::processEvents();
+      const auto wit = audit_canvas.router_view().all_routes().find(w1);
+      require(wit != audit_canvas.router_view().all_routes().end() &&
+                  wit->second.status != localroute::Status::kPending &&
+                  wit->second.points.size() >= 2,
+              "Batch 2 P1-5: surviving wire must stay valid after async redo");
+
+      // Also verify kSync SetBlockPorts Undo -> Redo.
+      audit_canvas.SetBlockPorts(b1, 1, 3, 0, 0);
+      CanvasTestPeer::StepSmokeUndo(&audit_canvas, &ok_undo);
+      CanvasTestPeer::StepSmokeRedo(&audit_canvas, &ok_redo);
+      require(ok_undo && ok_redo, "Batch 2 P1-5: sync undo/redo must succeed");
+      const auto wit_sync = audit_canvas.router_view().all_routes().find(w1);
+      require(wit_sync != audit_canvas.router_view().all_routes().end() &&
+                  wit_sync->second.status != localroute::Status::kPending &&
+                  wit_sync->second.points.size() >= 2,
+              "Batch 2 P1-5: surviving wire must stay valid after sync redo");
+
+      // P1-6: disabling channel nudging keeps equipotential net IDs synced.
+      canvas::core::CanvasSignalState phys_sig;
+      phys_sig.type = canvas::core::SignalType::kPhysical;
+      phys_sig.domain = canvas::core::PhysicalDomain::kElectrical;
+      audit_canvas.UpdateSignalVisualFromInspector(w1, phys_sig);
+      audit_canvas.SetEnableChannelNudging(false);
+      require(
+          audit_canvas.router_view().equipotential_net_ids().count(w1) == 1u,
+          "Batch 2 P1-6: equipotential net IDs must sync before reroute");
+
+      // P2-2: toggle_bus_notation must push Undo command and mark project
+      // dirty.
+      QTemporaryDir save_dir;
+      require(save_dir.isValid(), "Batch 2 P2-2 needs temp dir");
+      const QString proj_path =
+          save_dir.filePath(QStringLiteral("p2_2_audit.json"));
+      require(audit_canvas.SaveProjectFile(proj_path),
+              "Batch 2 P2-2: save baseline project");
+      require(!audit_canvas.is_project_dirty(),
+              "Batch 2 P2-2: project must be clean after save");
+      audit_canvas.mutable_canvas_model()
+          .EnsureBlock(b1, "Gain")
+          .bus_compact_notation = false;
+      CanvasTestPeer::StepSmokeSelectBlocks(&audit_canvas, {b1});
+      CanvasTestPeer::StepSmokeActionBarCommand(
+          &audit_canvas, QStringLiteral("toggle_bus_notation"));
+      require(audit_canvas.is_project_dirty(),
+              "Batch 2 P2-2: toggle_bus_notation must mark project dirty");
+      const auto* blk_after = audit_canvas.canvas_model().FindBlock(b1);
+      require(blk_after && blk_after->bus_compact_notation,
+              "Batch 2 P2-2: toggle_bus_notation must flip flag true");
+      CanvasTestPeer::StepSmokeUndo(&audit_canvas, &ok_undo);
+      require(ok_undo, "Batch 2 P2-2: undo toggle_bus_notation must succeed");
+      const auto* blk_undone = audit_canvas.canvas_model().FindBlock(b1);
+      require(blk_undone && !blk_undone->bus_compact_notation,
+              "Batch 2 P2-2: undo must restore bus_compact_notation");
+
+      // P1-4: dropping a non-square block onto a vertical wire segment rotates
+      // the block and preserves the rotated rect across Undo -> Redo.
+      CanvasWidget drop_canvas;
+      drop_canvas.resize(1024, 768);
+      drop_canvas.SetFitAnimationMs(0);
+      drop_canvas.LoadTopology(0);
+      drop_canvas.show();
+      QApplication::processEvents();
+      const auto va = drop_canvas.AddBlockFromTemplate(basic_t, {0.0, -140.0});
+      const auto vb = drop_canvas.AddBlockFromTemplate(basic_t, {220.0, 140.0});
+      const auto vw = drop_canvas.AddWire(va, 200, vb, 100);
+      require(va != 0 && vb != 0 && vw != 0,
+              "Batch 2 P1-4 fixture must create blocks and wire");
+      drop_canvas.ResetLocalView();
+      CanvasTestPeer::StepSmokeSetZoomKeepingCenter(&drop_canvas, 1.0);
+      const auto vrit = drop_canvas.router_view().all_routes().find(vw);
+      require(vrit != drop_canvas.router_view().all_routes().end() &&
+                  vrit->second.points.size() >= 2,
+              "Batch 2 P1-4 wire must be routed");
+      bool found_vert = false;
+      QPointF drop_pt;
+      for (std::size_t i = 1; i < vrit->second.points.size(); ++i) {
+        const auto p0 = vrit->second.points[i - 1];
+        const auto p1 = vrit->second.points[i];
+        if (std::abs(p0.x - p1.x) < 1e-3 && std::abs(p1.y - p0.y) >= 80.0) {
+          drop_pt = QPointF(p0.x, 0.5 * (p0.y + p1.y));
+          found_vert = true;
+          break;
+        }
+      }
+      require(found_vert,
+              "Batch 2 P1-4 fixture wire must contain a vertical segment");
+      std::unordered_set<localroute::Id> before_ids;
+      for (const auto& kv : drop_canvas.router_view().all_blocks()) {
+        before_ids.insert(kv.first);
+      }
+      QMimeData drop_mime;
+      drop_mime.setData(kBlockTemplateMime, EncodeBlockTemplate(basic_t));
+      const bool dropped =
+          CanvasTestPeer::StepSmokeDropMime(&drop_canvas, drop_pt, &drop_mime);
+      require(dropped, "Batch 2 P1-4 drop on vertical wire must be accepted");
+      localroute::Id new_id = 0;
+      for (const auto& kv : drop_canvas.router_view().all_blocks()) {
+        if (!before_ids.count(kv.first)) new_id = kv.first;
+      }
+      require(new_id != 0, "Batch 2 P1-4 drop must create a block");
+      const localroute::Rect r_init =
+          drop_canvas.router_view().block(new_id).rect;
+      require((r_init.b - r_init.t) > (r_init.r - r_init.l),
+              "Batch 2 P1-4 dropped block must rotate vertically");
+      CanvasTestPeer::StepSmokeUndo(&drop_canvas, &ok_undo);
+      CanvasTestPeer::StepSmokeRedo(&drop_canvas, &ok_redo);
+      require(ok_undo && ok_redo &&
+                  drop_canvas.router_view().all_blocks().count(new_id) == 1u,
+              "Batch 2 P1-4 undo/redo must restore dropped block");
+      const localroute::Rect r_redo =
+          drop_canvas.router_view().block(new_id).rect;
+      require((r_redo.b - r_redo.t) > (r_redo.r - r_redo.l),
+              "Batch 2 P1-4 redo must preserve rotated block rect");
+    }
 }
 
 }  // namespace ui_tests

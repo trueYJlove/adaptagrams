@@ -565,7 +565,8 @@ class CanvasWidget : public QWidget {
   void AddBlockIncremental(localroute::Block blk);
   void RemoveBlockIncremental(localroute::Id bid);
   void AddConnectorIncremental(localroute::Conn conn,
-                               const localroute::Route* opt_route = nullptr);
+                               const localroute::Route* opt_route = nullptr,
+                               bool sync_nets = true);
   void RemoveConnectorIncremental(localroute::Id cid);
   void RefreshAfterIncrementalEdit();
   void RefreshWorldBounds();

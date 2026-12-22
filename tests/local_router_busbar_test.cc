@@ -170,7 +170,7 @@ void TestBusbarSldIeee9BusWithFault() {
             << " routes=" << res.layered_routes.size()
             << " fallback=" << res.fallback_route_conns.size() << "\n";
 
-#if defined(NDEBUG) || defined(__OPTIMIZE__)
+#if LOCALROUTE_ENABLE_PERF_ASSERT
   CHECK(res.elapsed_ms < 5.0);
 #endif
   CHECK(res.block_rects.size() == 29);
@@ -358,7 +358,7 @@ void TestBusbarSldAcyclicTreeNetwork() {
   cfg.auto_rotate_physical_components = true;
   const LayoutResult res =
       ComputeElectricalLayout(blocks, conns, hints, cfg, edge_hints);
-#if defined(NDEBUG) || defined(__OPTIMIZE__)
+#if LOCALROUTE_ENABLE_PERF_ASSERT
   CHECK(res.elapsed_ms < 5.0);
 #endif
   CHECK(res.block_rects.size() == blocks.size());
@@ -1008,7 +1008,7 @@ void TestBusbarSldSubstation32Bay() {
             << " routes=" << res.layered_routes.size()
             << " fallback=" << res.fallback_route_conns.size() << "\n";
 
-#if defined(NDEBUG) || defined(__OPTIMIZE__)
+#if LOCALROUTE_ENABLE_PERF_ASSERT
   CHECK(res.elapsed_ms < 15.0);
 #endif
   CHECK(res.block_rects.size() == 23);
@@ -1305,7 +1305,7 @@ void TestBusbarSldDoubleBusbarWithCoupler() {
             << " placed=" << res.block_rects.size()
             << " routes=" << res.layered_routes.size()
             << " fallback=" << res.fallback_route_conns.size() << "\n";
-#if defined(NDEBUG) || defined(__OPTIMIZE__)
+#if LOCALROUTE_ENABLE_PERF_ASSERT
   CHECK(res.elapsed_ms < 15.0);
 #endif
   CHECK(res.block_rects.size() == blocks.size());
@@ -1829,7 +1829,7 @@ void TestBusbarSldProvincialGrid3kAnd5kPerformance() {
         static_cast<double>(std::max<std::size_t>(1, conns.size()));
     CHECK(routed_ratio >= 0.40);
     VerifyDisjointRoutesAndFallback(res, conns);
-#if defined(NDEBUG) || defined(__OPTIMIZE__)
+#if LOCALROUTE_ENABLE_PERF_ASSERT
     CHECK(elapsed_ms < max_opt_ms);
 #else
     (void)max_opt_ms;
@@ -3616,6 +3616,51 @@ void TestBusbarSldLongEdgePinsOnly() {
   }
   for (Id cid : {Id{1}, Id{2}, Id{5}, Id{6}}) {
     CHECK(hroutes.at(cid).size() == 2);
+  }
+}
+
+void TestBusbarSldFixedSpanClampToleranceNoUb() {
+  auto make_and_run = [](double end_margin) {
+    std::unordered_map<Id, Block> blocks;
+    blocks[1] = {1,
+                 {-100.0, -5.0, 100.0, 5.0},
+                 {{1, 0.2, 1.0, kDown}, {2, 0.8, 1.0, kDown}}};
+    blocks[2] = {2, {-40.0, 40.0, -20.0, 70.0}, {{1, 0.5, 0.0, kUp}}};
+    blocks[3] = {3, {20.0, 40.0, 40.0, 70.0}, {{1, 0.0, 0.5, kLeft}}};
+    std::unordered_map<Id, Conn> conns{{1, {1, 1, 1, 2, 1}},
+                                       {2, {2, 1, 2, 3, 1}}};
+    std::unordered_map<Id, BlockLayoutHint> hints;
+    hints[1].is_physical = true;
+    hints[1].physical_domain = LayoutPhysicalDomain::kElectrical;
+    hints[1].is_busbar = true;
+    hints[1].allow_busbar_resize = false;
+    hints[1].busbar_pin_spacing = 24.0;
+    hints[2].is_physical = true;
+    hints[2].physical_domain = LayoutPhysicalDomain::kElectrical;
+    hints[3].is_physical = true;
+    hints[3].physical_domain = LayoutPhysicalDomain::kElectrical;
+    std::unordered_map<Id, EdgeLayoutHint> ehints;
+    ehints[1].is_physical = true;
+    ehints[2].is_physical = true;
+    LayoutConfig cfg;
+    cfg.sld_busbar_end_margin = end_margin;
+    cfg.sld_busbar_pin_spacing = 24.0;
+    return ComputeElectricalLayout(blocks, conns, hints, cfg, ehints);
+  };
+  const LayoutResult r1 = make_and_run(16.0);
+  double b1_l = 0.0;
+  double b2_cx = 0.0;
+  for (const auto& kv : r1.block_rects) {
+    if (kv.first == 1) b1_l = kv.second.l;
+    if (kv.first == 2) b2_cx = 0.5 * (kv.second.l + kv.second.r);
+  }
+  const double edge_margin = (b2_cx - b1_l) - 24.0 + 5e-7;
+  const LayoutResult r2 = make_and_run(edge_margin);
+  CHECK(r2.block_rects.size() == 3u);
+  for (const auto& kv : r2.block_rects) {
+    CHECK(std::isfinite(kv.second.l) && std::isfinite(kv.second.t) &&
+          std::isfinite(kv.second.r) && std::isfinite(kv.second.b));
+    CHECK(kv.second.l < kv.second.r && kv.second.t < kv.second.b);
   }
 }
 

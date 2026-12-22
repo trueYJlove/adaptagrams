@@ -951,13 +951,18 @@ void PlanClusterTrackEdits(
     };
 
     if (free_max > free_min + 0.5 && avail >= min_span) {
+      const double lo_step =
+          std::min(cfg.nudge_distance, cfg.max_nudge_distance);
+      const double hi_step =
+          std::max(cfg.nudge_distance, cfg.max_nudge_distance);
       const double step =
           bounded_both ? std::clamp((avail * 0.5) / static_cast<double>(m),
-                                    cfg.nudge_distance, cfg.max_nudge_distance)
+                                    lo_step, hi_step)
                        : cfg.nudge_distance;
       const double spread = static_cast<double>(m - 1) * step;
-      const double start = std::clamp(union_mut.coord0 - 0.5 * spread, free_min,
-                                      free_max - spread);
+      const double max_start = std::max(free_min, free_max - spread);
+      const double start =
+          std::clamp(union_mut.coord0 - 0.5 * spread, free_min, max_start);
       fill_evenly_spaced(start, step, 0, false);
     } else if (free_max > free_min + 0.5 &&
                avail / static_cast<double>(m - 1) >= cfg.min_track_gap - 1e-6) {
@@ -1020,8 +1025,9 @@ void PlanClusterTrackEdits(
             const double step = std::min(cfg.nudge_distance,
                                          tavail / static_cast<double>(m - 1));
             const double spread = static_cast<double>(m - 1) * step;
-            const double start = std::clamp(union_mut.coord0 - 0.5 * spread,
-                                            tmin, tmax - spread);
+            const double max_start = std::max(tmin, tmax - spread);
+            const double start =
+                std::clamp(union_mut.coord0 - 0.5 * spread, tmin, max_start);
             fill_evenly_spaced(start, step, 0, true);
           } else if (!can_report_unseparable && tmax > tmin + 0.5 &&
                      free_max <= free_min + 0.5) {

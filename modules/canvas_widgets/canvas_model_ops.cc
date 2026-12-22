@@ -545,7 +545,9 @@ void CanvasWidget::SetBlockPorts(localroute::Id block_id, int left, int right,
   }
   for (const auto& route : cmd.before_routes) {
     const auto current = ActiveView().all_routes().find(route.first);
-    if (current != ActiveView().all_routes().end()) {
+    if (current != ActiveView().all_routes().end() &&
+        current->second.status != localroute::Status::kPending &&
+        current->second.points.size() >= 2) {
       cmd.after_routes.emplace_back(route.first, current->second);
     }
   }

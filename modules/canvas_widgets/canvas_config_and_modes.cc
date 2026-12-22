@@ -45,10 +45,12 @@ void CanvasWidget::SetRouteMode(RouteMode new_mode) {
   if (mode_ == RouteMode::kSync) {
     sync_router_ =
         std::make_unique<localroute::LocalOrthogonalRouter>(std::move(model));
+    SyncRouterEquipotentialNets();
     sync_router_->RouteAllParallel();
   } else {
     async_router_ =
         std::make_unique<localroute::AsyncLocalRouter>(std::move(model));
+    SyncRouterEquipotentialNets();
     async_router_->Prioritize(
         WorldViewportRect(),
         std::vector<localroute::Id>(interaction_.selection.blocks.begin(),
@@ -59,7 +61,6 @@ void CanvasWidget::SetRouteMode(RouteMode new_mode) {
   render_state_.metrics.route_time_ms =
       static_cast<double>(timer.nsecsElapsed()) / 1e6;
   RecordRouteSample(render_state_.metrics.route_time_ms);
-  SyncRouterEquipotentialNets();
   RebuildRouteCache();
   update();
   emit StatusChanged();
@@ -93,6 +94,7 @@ void CanvasWidget::SetEnableChannelNudging(bool enabled) {
     if (mode_ == RouteMode::kSync) {
       sync_router_ =
           std::make_unique<localroute::LocalOrthogonalRouter>(std::move(fresh));
+      SyncRouterEquipotentialNets();
       sync_router_->RouteAllParallel();
       for (const auto& kv : user_routes) {
         sync_router_->RestoreRoute(kv.first, kv.second);
@@ -100,6 +102,7 @@ void CanvasWidget::SetEnableChannelNudging(bool enabled) {
     } else {
       async_router_ =
           std::make_unique<localroute::AsyncLocalRouter>(std::move(fresh));
+      SyncRouterEquipotentialNets();
       async_router_->Prioritize(
           WorldViewportRect(),
           std::vector<localroute::Id>(interaction_.selection.blocks.begin(),
@@ -113,7 +116,6 @@ void CanvasWidget::SetEnableChannelNudging(bool enabled) {
     render_state_.metrics.route_time_ms =
         static_cast<double>(timer.nsecsElapsed()) / 1e6;
     RecordRouteSample(render_state_.metrics.route_time_ms);
-    SyncRouterEquipotentialNets();
     RebuildRouteCache();
     update();
     emit StatusChanged();

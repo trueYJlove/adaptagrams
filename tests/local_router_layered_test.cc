@@ -2544,4 +2544,83 @@ void TestRtlLayeredLayoutSwapsBoundaryPinFlags() {
   CHECK(r1.l > r3.r);
 }
 
+void TestLayeredLayoutSanitizesNonFiniteInputsAndConfig() {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  auto make_valid = []() {
+    std::unordered_map<Id, Block> blocks;
+    blocks[1] = {1, {0, 0, 40, 30}, {{1, 1.0, 0.5, kRight}}};
+    blocks[2] = {2, {100, 0, 140, 30}, {{1, 0.0, 0.5, kLeft}}};
+    std::unordered_map<Id, Conn> conns{{1, {1, 1, 1, 2, 1}}};
+    return std::make_pair(blocks, conns);
+  };
+  auto check_all_valid = [](const LayoutResult& r) {
+    CHECK(r.block_rects.size() == 2u);
+    for (const auto& kv : r.block_rects) {
+      const Rect& b = kv.second;
+      CHECK(std::isfinite(b.l) && std::isfinite(b.t) && std::isfinite(b.r) &&
+            std::isfinite(b.b));
+      CHECK(b.l < b.r && b.t < b.b);
+    }
+  };
+  {
+    auto [b, c] = make_valid();
+    LayoutConfig cfg;
+    cfg.grid_snap = inf;
+    check_all_valid(ComputeLayeredLayout(b, c, {}, cfg));
+  }
+  {
+    auto [b, c] = make_valid();
+    b[1].rect.l = nan;
+    check_all_valid(ComputeLayeredLayout(b, c, {}, {}));
+  }
+  {
+    auto [b, c] = make_valid();
+    LayoutConfig cfg;
+    cfg.base_col_gap = nan;
+    cfg.obstacle_buffer = inf;
+    check_all_valid(ComputeLayeredLayout(b, c, {}, cfg));
+  }
+}
+
+void TestLayeredLayoutCyclicFasScalePerformance() {
+  const Id N = 1600u;
+  std::unordered_map<Id, Block> blocks;
+  std::unordered_map<Id, Conn> conns;
+  std::unordered_map<Id, BlockLayoutHint> hints;
+  for (Id i = 1; i <= N; ++i) {
+    blocks[i] = {
+        i, {0, 0, 50, 30}, {{1, 0.0, 0.5, kLeft}, {2, 1.0, 0.5, kRight}}};
+    BlockLayoutHint h;
+    h.is_state_or_delay = true;
+    hints[i] = h;
+  }
+  Id cid = 1;
+  for (Id i = 1; i <= N; ++i) {
+    const Id nxt = (i % N) + 1;
+    conns[cid] = {cid, i, 2, nxt, 1};
+    ++cid;
+    conns[cid] = {cid, nxt, 2, i, 1};
+    ++cid;
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  const LayoutResult res = ComputeLayeredLayout(blocks, conns, hints, {});
+  const double elapsed_ms = std::chrono::duration<double, std::milli>(
+                                std::chrono::steady_clock::now() - t0)
+                                .count();
+  std::cout << "  [FAS 1600 bidir ring] elapsed_ms=" << elapsed_ms
+            << " fb_rev=" << res.feedback_edges_reversed << "\n";
+  CHECK(res.block_rects.size() == N);
+  CHECK(res.feedback_edges_reversed > 0u);
+  for (const auto& kv : res.block_rects) {
+    const Rect& b = kv.second;
+    CHECK(std::isfinite(b.l) && std::isfinite(b.t) && std::isfinite(b.r) &&
+          std::isfinite(b.b));
+    CHECK(b.l < b.r && b.t < b.b);
+  }
+#if LOCALROUTE_ENABLE_PERF_ASSERT
+  CHECK(elapsed_ms < 100.0);
+#endif
+}
+
 }  // namespace localroute
