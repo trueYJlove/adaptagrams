@@ -254,6 +254,7 @@
 - [check_canvas_tests.py](../../scripts/check_canvas_tests.py)：核对单配置画布产物和必需 CTest 清单。
 - [check_windows_release.py](../../scripts/check_windows_release.py)：Windows Qt 5.12.11 发版构建、全量测试和原生工程保真门禁。
 - [check_format.py](../../scripts/check_format.py)：按 Git 跟踪路径或增量检查格式。
+- [check_complexity.py](../../scripts/check_complexity.py)：面向生产 C++ 文件的增量圈复杂度棘轮门禁（新函数 `CCN <= 50`，存量超标函数只降不升）。
 - [run_benchmark.py](../../tests/run_benchmark.py)：基准矩阵执行和结果校验。
 - [run_fixed_baseline.py](../../tests/run_fixed_baseline.py)：同机重复采集 3k/5k 省网、万级常规路由和离屏画布结果。
 - [test_engineering.py](../../tests/test_engineering.py)：基准子进程、头文件层级、构建目标及 Windows 原生门禁回归。

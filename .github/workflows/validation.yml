@@ -36,6 +36,32 @@ jobs:
           python3 scripts/check_format.py --since "$BASE" \
             --formatter "$RUNNER_TEMP/format/bin/clang-format" --summary
 
+  complexity:
+    name: Incremental C++ complexity ratchet
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned lizard analyzer
+        run: |
+          python3 -m venv "$RUNNER_TEMP/complexity"
+          "$RUNNER_TEMP/complexity/bin/pip" install lizard==1.26.1
+      - name: Check production C++ complexity ratchet against base
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              BASE=$(git rev-parse HEAD~1)
+            else
+              echo "Skipping incremental complexity check: no reachable base commit"
+              exit 0
+            fi
+          fi
+          "$RUNNER_TEMP/complexity/bin/python" scripts/check_complexity.py --since "$BASE"
+
   core:
     name: Linux core (${{ matrix.build_type }})
     runs-on: ubuntu-24.04

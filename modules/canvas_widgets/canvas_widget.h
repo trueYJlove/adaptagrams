@@ -491,6 +491,21 @@ class CanvasWidget : public QWidget {
   void ResetCanvasStateForLoad();
   void MarkProjectModified();
   void ApplyLayoutVisuals(const EditPayload& cmd, bool is_redo);
+  void DetachEditSignals(
+      const std::vector<localroute::Conn>& conns,
+      std::vector<std::pair<localroute::Id, canvas::core::CanvasSignalState>>*
+          visuals);
+  void RestoreEditSignals(
+      std::vector<std::pair<localroute::Id, canvas::core::CanvasSignalState>>*
+          visuals);
+  void ReplayPinVisualEdit(const EditPayload& cmd, bool is_redo);
+  void ApplyMoveBlocksEdit(EditPayload& cmd, bool is_redo);
+  void ApplyAddItemsEdit(EditPayload& cmd, bool is_redo);
+  void RebuildDeletedBlockHealingPairs(const EditPayload& cmd);
+  void ApplyDeleteItemsEdit(EditPayload& cmd, bool is_redo);
+  void ApplyUpdatePinsEdit(EditPayload& cmd, bool is_redo);
+  void ApplyAnnotationDeltaEdit(const EditPayload& cmd, bool is_redo);
+  void ApplyAutoArrangeEdit(const EditPayload& cmd, bool is_redo);
   bool ApplySimulationPreviewDefaults();
   void ClearUndoPreservingChanges();
   bool BuildPagePath(localroute::Id page,

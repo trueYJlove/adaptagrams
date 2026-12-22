@@ -17,6 +17,7 @@ import run_fixed_baseline as fixed
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import check_canvas_tests as canvas
+import check_complexity as complexity
 import check_format as fmt
 import check_repo_redlines as gate
 import check_windows_release as windows
@@ -206,6 +207,118 @@ class FixedBaselineTest(unittest.TestCase):
             failed = json.loads((Path(args[1]) / 'run.json').read_text())
             self.assertEqual(failed['status'], 'incomplete')
             self.assertNotIn('summary_ms', failed)
+
+
+class ComplexityGateTest(unittest.TestCase):
+    @staticmethod
+    def _fn(name, ccn, start_line=2):
+        return complexity.FuncMetric(
+            name=name,
+            long_name=f'{name}(int)',
+            ccn=ccn,
+            nloc=ccn,
+            start_line=start_line,
+            end_line=start_line + ccn,
+        )
+
+    def test_new_and_normal_function_limits(self):
+        self.assertEqual(
+            complexity.evaluate_file_ratchet(
+                'src/a.cc', [], [self._fn('NewOk', 50)], ['void NewOk(int) {}']
+            ),
+            [],
+        )
+        bad_new = complexity.evaluate_file_ratchet(
+            'src/a.cc', [], [self._fn('NewBad', 51)], ['void NewBad(int) {}']
+        )
+        self.assertEqual(len(bad_new), 1)
+        self.assertIn('NewBad', bad_new[0])
+
+        self.assertEqual(
+            complexity.evaluate_file_ratchet(
+                'src/a.cc',
+                [self._fn('GrowOk', 35)],
+                [self._fn('GrowOk', 50)],
+                ['void GrowOk(int) {}'],
+            ),
+            [],
+        )
+        bad_grow = complexity.evaluate_file_ratchet(
+            'src/a.cc',
+            [self._fn('GrowBad', 35)],
+            [self._fn('GrowBad', 51)],
+            ['void GrowBad(int) {}'],
+        )
+        self.assertEqual(len(bad_grow), 1)
+        self.assertIn('35 -> 51', bad_grow[0])
+
+    def test_oversized_ratchet_and_escape_hatch(self):
+        self.assertEqual(
+            complexity.evaluate_file_ratchet(
+                'src/a.cc',
+                [self._fn('Big', 120)],
+                [self._fn('Big', 120)],
+                ['void Big(int) {}'],
+            ),
+            [],
+        )
+        self.assertEqual(
+            complexity.evaluate_file_ratchet(
+                'src/a.cc',
+                [self._fn('Big', 120)],
+                [self._fn('Big', 90)],
+                ['void Big(int) {}'],
+            ),
+            [],
+        )
+        bad = complexity.evaluate_file_ratchet(
+            'src/a.cc',
+            [self._fn('Big', 120)],
+            [self._fn('Big', 121)],
+            ['void Big(int) {}'],
+        )
+        self.assertEqual(len(bad), 1)
+        self.assertIn('120 -> 121', bad[0])
+
+        # Reasoned escape hatch suppresses; empty reason does not.
+        lines_ok = ['// complexity-ok: cohesive D4 state table', 'void Big(int) {}']
+        self.assertEqual(
+            complexity.evaluate_file_ratchet(
+                'src/a.cc',
+                [self._fn('Big', 120)],
+                [self._fn('Big', 121, start_line=2)],
+                lines_ok,
+            ),
+            [],
+        )
+        lines_empty = ['// complexity-ok:', 'void Big(int) {}']
+        self.assertEqual(
+            len(
+                complexity.evaluate_file_ratchet(
+                    'src/a.cc',
+                    [self._fn('Big', 120)],
+                    [self._fn('Big', 121, start_line=2)],
+                    lines_empty,
+                )
+            ),
+            1,
+        )
+
+    def test_main_since_exit_codes(self):
+        base_fn = [self._fn('Big', 80)]
+        cur_ok = [self._fn('Big', 80)]
+        cur_bad = [self._fn('Big', 85)]
+        with mock.patch.object(complexity, 'changed_files', return_value=['src/a.cc']), \
+                mock.patch.object(complexity, 'base_source', return_value='base'), \
+                mock.patch.object(complexity, 'read_current', return_value='cur'):
+            with mock.patch.object(
+                complexity, 'analyze_source', side_effect=[cur_ok, base_fn]
+            ), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(complexity.main(['--since', 'BASE']), 0)
+            with mock.patch.object(
+                complexity, 'analyze_source', side_effect=[cur_bad, base_fn]
+            ), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(complexity.main(['--since', 'BASE']), 1)
 
 
 class FormatTest(unittest.TestCase):
