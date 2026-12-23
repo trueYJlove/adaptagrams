@@ -19,6 +19,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -193,7 +194,8 @@ inline void VerifyDisjointRoutesAndFallback(
 inline void VerifyElectricalRouteGeometry(
     const Conn& c, const std::vector<Point>& pts,
     const std::unordered_map<Id, Block>& blocks,
-    const std::unordered_map<Id, Rect>& rects) {
+    const std::unordered_map<Id, Rect>& rects,
+    const SpatialGridIndex* grid = nullptr) {
   CHECK(pts.size() >= 2);
   for (const Point& pt : pts) {
     CHECK(std::isfinite(pt.x) && std::isfinite(pt.y));
@@ -238,48 +240,16 @@ inline void VerifyElectricalRouteGeometry(
     return ((d1 & (kLeft | kRight)) && (d2 & (kLeft | kRight))) ||
            ((d1 & (kUp | kDown)) && (d2 & (kUp | kDown)));
   };
-  auto segs_touch_or_overlap = [](Point a0, Point a1, Point b0,
-                                  Point b1) -> bool {
-    constexpr double kEps = 1e-6;
-    const bool ah = std::abs(a0.y - a1.y) <= kEps;
-    const bool av = std::abs(a0.x - a1.x) <= kEps;
-    const bool bh = std::abs(b0.y - b1.y) <= kEps;
-    const bool bv = std::abs(b0.x - b1.x) <= kEps;
-    if (ah && bh) {
-      if (std::abs(a0.y - b0.y) > kEps) {
-        return false;
-      }
-      return std::max(std::min(a0.x, a1.x), std::min(b0.x, b1.x)) <=
-             std::min(std::max(a0.x, a1.x), std::max(b0.x, b1.x)) + kEps;
+  auto check_obstacle = [&](std::size_t j, const Rect& seg_box, Id obs_id,
+                            const Rect& r) {
+    const bool crosses = seg_box.r > r.l + 1e-6 && seg_box.l < r.r - 1e-6 &&
+                         seg_box.b > r.t + 1e-6 && seg_box.t < r.b - 1e-6;
+    if (crosses) {
+      const bool own_src = (obs_id == c.src && j == 1 && r.Inside(a));
+      const bool own_dst =
+          (obs_id == c.dst && j + 1 == pts.size() && r.Inside(b));
+      CHECK(own_src || own_dst);
     }
-    if (av && bv) {
-      if (std::abs(a0.x - b0.x) > kEps) {
-        return false;
-      }
-      return std::max(std::min(a0.y, a1.y), std::min(b0.y, b1.y)) <=
-             std::min(std::max(a0.y, a1.y), std::max(b0.y, b1.y)) + kEps;
-    }
-    if (ah && bv) {
-      const double hx0 = std::min(a0.x, a1.x);
-      const double hx1 = std::max(a0.x, a1.x);
-      const double hy = 0.5 * (a0.y + a1.y);
-      const double vx = 0.5 * (b0.x + b1.x);
-      const double vy0 = std::min(b0.y, b1.y);
-      const double vy1 = std::max(b0.y, b1.y);
-      return vx >= hx0 - kEps && vx <= hx1 + kEps && hy >= vy0 - kEps &&
-             hy <= vy1 + kEps;
-    }
-    if (av && bh) {
-      const double hx0 = std::min(b0.x, b1.x);
-      const double hx1 = std::max(b0.x, b1.x);
-      const double hy = 0.5 * (b0.y + b1.y);
-      const double vx = 0.5 * (a0.x + a1.x);
-      const double vy0 = std::min(a0.y, a1.y);
-      const double vy1 = std::max(a0.y, a1.y);
-      return vx >= hx0 - kEps && vx <= hx1 + kEps && hy >= vy0 - kEps &&
-             hy <= vy1 + kEps;
-    }
-    return false;
   };
 
   for (std::size_t j = 1; j < pts.size(); ++j) {
@@ -290,21 +260,74 @@ inline void VerifyElectricalRouteGeometry(
       CHECK(ndir != 0);
       CHECK(!coaxial(dir, ndir));
     }
-    for (std::size_t k = j + 2; k < pts.size(); ++k) {
-      CHECK(!segs_touch_or_overlap(pts[j - 1], pts[j], pts[k - 1], pts[k]));
-    }
     const Rect seg_box = Box(pts[j - 1], pts[j]);
-    for (const auto& rkv : rects) {
-      const Rect& r = rkv.second;
-      const bool crosses = seg_box.r > r.l + 1e-6 && seg_box.l < r.r - 1e-6 &&
-                           seg_box.b > r.t + 1e-6 && seg_box.t < r.b - 1e-6;
-      if (crosses) {
-        const bool own_src = (rkv.first == c.src && j == 1 && r.Inside(a));
-        const bool own_dst =
-            (rkv.first == c.dst && j + 1 == pts.size() && r.Inside(b));
-        CHECK(own_src || own_dst);
+    if (grid != nullptr) {
+      for (Id obs_id : grid->Query(seg_box.Pad(1.0))) {
+        check_obstacle(j, seg_box, obs_id, rects.at(obs_id));
+      }
+    } else {
+      for (const auto& rkv : rects) {
+        check_obstacle(j, seg_box, rkv.first, rkv.second);
       }
     }
+  }
+  CHECK(!HasOrthoSelfContact(pts, 1, pts.size() - 1));
+}
+
+inline std::unordered_map<Id, Block> BuildWorkingBlocksForLayoutResult(
+    const std::unordered_map<Id, Block>& blocks, const LayoutResult& res) {
+  std::unordered_map<Id, Block> working = blocks;
+  for (const auto& kv : res.block_rects) {
+    auto it = working.find(kv.first);
+    if (it != working.end()) {
+      it->second.rect = kv.second;
+    }
+  }
+  std::unordered_set<Id> updated_pin_ids;
+  updated_pin_ids.reserve(res.block_updated_pins.size());
+  for (const auto& kv : res.block_updated_pins) {
+    auto it = working.find(kv.first);
+    if (it != working.end()) {
+      it->second.pins = kv.second;
+      updated_pin_ids.insert(kv.first);
+    }
+  }
+  for (const auto& kv : res.block_flipped_states) {
+    if (!kv.second || updated_pin_ids.count(kv.first)) {
+      continue;
+    }
+    auto it = working.find(kv.first);
+    if (it == working.end()) {
+      continue;
+    }
+    for (Pin& p : it->second.pins) {
+      p.x = 1.0 - p.x;
+      p.dirs = ((p.dirs & kLeft) ? kRight : 0u) |
+               ((p.dirs & kRight) ? kLeft : 0u) | (p.dirs & (kUp | kDown));
+    }
+  }
+  return working;
+}
+
+inline void VerifyAllElectricalRoutesGeometry(
+    const std::unordered_map<Id, Block>& blocks,
+    const std::unordered_map<Id, Conn>& conns, const LayoutResult& res) {
+  const auto final_rects = BuildFinalRectMap(blocks, res);
+  const auto working_blocks = BuildWorkingBlocksForLayoutResult(blocks, res);
+  if (final_rects.size() > 128) {
+    SpatialGridIndex grid(256.0);
+    for (const auto& kv : final_rects) {
+      grid.Insert(kv.first, kv.second, /*allow_overflow=*/true);
+    }
+    for (const auto& kv : res.layered_routes) {
+      VerifyElectricalRouteGeometry(conns.at(kv.first), kv.second,
+                                    working_blocks, final_rects, &grid);
+    }
+    return;
+  }
+  for (const auto& kv : res.layered_routes) {
+    VerifyElectricalRouteGeometry(conns.at(kv.first), kv.second, working_blocks,
+                                  final_rects);
   }
 }
 

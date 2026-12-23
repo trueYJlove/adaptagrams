@@ -1129,6 +1129,126 @@ std::vector<std::pair<Id, Rect>> PlaceSupernodesDigColaAndRows(
 
 // Mode 3 (Provincial Grid): partitions large busbar networks into substation
 // clusters, embeds the inter-cluster super-graph, then runs local SLD layout.
+std::vector<std::vector<Id>> BuildUngroupedMode3Clusters(
+    std::vector<Id> ungrouped_ids, const std::unordered_set<Id>& busbar_set,
+    const std::unordered_map<Id, BlockLayoutHint>& hints,
+    const std::unordered_map<Id, std::vector<IncidentEdge>>& adj,
+    std::size_t target_cluster_nodes, std::size_t max_cluster_nodes,
+    std::size_t max_cluster_buses) {
+  auto get_hint = [&](Id bid) -> BlockLayoutHint {
+    return HintOrDefault(hints, bid);
+  };
+  auto voltage_bucket = [&](Id bid) -> long long {
+    const double kv = get_hint(bid).voltage_level_kv;
+    if (!std::isfinite(kv) || kv <= 0.0) return 0;
+    const double clamped_kv = std::min(kv, 1e12);
+    return static_cast<long long>(std::llround(clamped_kv * 10.0));
+  };
+  auto is_busbar = [&](Id bid) -> bool { return busbar_set.count(bid) != 0; };
+  auto is_radial_leaf_role = [&](Id bid) -> bool {
+    const ElectricalRole r = get_hint(bid).electrical_role;
+    return r == ElectricalRole::kSource || r == ElectricalRole::kLoad ||
+           r == ElectricalRole::kFaultBranch || r == ElectricalRole::kGroundRef;
+  };
+  auto degree_of = [&](Id bid) -> std::size_t {
+    const auto it = adj.find(bid);
+    return (it != adj.end()) ? it->second.size() : 0;
+  };
+
+  std::vector<std::vector<Id>> out;
+  if (ungrouped_ids.empty()) {
+    return out;
+  }
+
+  std::unordered_set<Id> ungrouped_set(ungrouped_ids.begin(),
+                                       ungrouped_ids.end());
+  std::sort(ungrouped_ids.begin(), ungrouped_ids.end(), [&](Id a, Id b) {
+    const int ba = is_busbar(a) ? 1 : 0;
+    const int bb = is_busbar(b) ? 1 : 0;
+    if (ba != bb) return ba > bb;
+    const long long va = voltage_bucket(a);
+    const long long vb = voltage_bucket(b);
+    if (va != vb) return va > vb;
+    const std::size_t da = degree_of(a);
+    const std::size_t db = degree_of(b);
+    if (da != db) return da > db;
+    return a < b;
+  });
+
+  std::unordered_set<Id> assigned;
+  assigned.reserve(ungrouped_ids.size());
+
+  struct FrontierCand {
+    int score = 0;
+    std::size_t deg = 0;
+    Id bid = 0;
+    bool operator<(const FrontierCand& o) const {
+      if (score != o.score) return score < o.score;
+      if (deg != o.deg) return deg > o.deg;
+      return bid > o.bid;
+    }
+  };
+
+  for (Id seed : ungrouped_ids) {
+    if (assigned.count(seed)) continue;
+    std::vector<Id> chunk;
+    std::size_t chunk_buses = 0;
+    const long long seed_v = voltage_bucket(seed);
+
+    assigned.insert(seed);
+    chunk.push_back(seed);
+    if (is_busbar(seed)) ++chunk_buses;
+
+    std::priority_queue<FrontierCand> pq;
+    auto push_neighbors = [&](Id u) {
+      const auto ait = adj.find(u);
+      if (ait == adj.end()) return;
+      const long long u_v = voltage_bucket(u);
+      const bool u_tline =
+          (get_hint(u).electrical_role == ElectricalRole::kTransmissionLine);
+      // Treat transmission lines as inter-station frontier boundaries once a
+      // cluster owns a busbar so ungrouped substations are not split apart.
+      if (u_tline && chunk_buses > 0) return;
+      for (const IncidentEdge& ie : ait->second) {
+        const Id v = ie.peer;
+        if (!ungrouped_set.count(v) || assigned.count(v)) continue;
+        const long long v_v = voltage_bucket(v);
+        const bool v_tline =
+            (get_hint(v).electrical_role == ElectricalRole::kTransmissionLine);
+        const bool same_non_zero_v = (v_v > 0 && (v_v == u_v || v_v == seed_v));
+        int score = 1;
+        if (same_non_zero_v && !u_tline && !v_tline)
+          score = 4;
+        else if (is_radial_leaf_role(v) && degree_of(v) <= 2)
+          score = 3;
+        else if (same_non_zero_v)
+          score = 2;
+        pq.push({score, degree_of(v), v});
+      }
+    };
+    push_neighbors(seed);
+
+    while (!pq.empty()) {
+      const FrontierCand top = pq.top();
+      pq.pop();
+      if (assigned.count(top.bid)) continue;
+      const std::size_t add_bus = is_busbar(top.bid) ? 1 : 0;
+      const bool is_leaf =
+          (degree_of(top.bid) <= 2 && !is_busbar(top.bid) && top.score >= 3);
+      if (chunk.size() >= max_cluster_nodes) break;
+      if (chunk.size() >= target_cluster_nodes && !is_leaf) continue;
+      if (chunk_buses + add_bus > max_cluster_buses) continue;
+      assigned.insert(top.bid);
+      chunk.push_back(top.bid);
+      chunk_buses += add_bus;
+      push_neighbors(top.bid);
+    }
+
+    out.push_back(std::move(chunk));
+  }
+  return out;
+}
+
 bool LayoutProvincialGridMode3(
     const std::vector<Id>& movable_ids,
     const std::unordered_set<Id>& busbar_set,
@@ -1155,11 +1275,6 @@ bool LayoutProvincialGridMode3(
     return static_cast<long long>(std::llround(clamped_kv * 10.0));
   };
   auto is_busbar = [&](Id bid) -> bool { return busbar_set.count(bid) != 0; };
-  auto is_radial_leaf_role = [&](Id bid) -> bool {
-    const ElectricalRole r = get_hint(bid).electrical_role;
-    return r == ElectricalRole::kSource || r == ElectricalRole::kLoad ||
-           r == ElectricalRole::kFaultBranch || r == ElectricalRole::kGroundRef;
-  };
   auto degree_of = [&](Id bid) -> std::size_t {
     const auto it = adj.find(bid);
     return (it != adj.end()) ? it->second.size() : 0;
@@ -1263,88 +1378,11 @@ bool LayoutProvincialGridMode3(
   }
 
   if (!ungrouped_ids.empty()) {
-    std::unordered_set<Id> ungrouped_set(ungrouped_ids.begin(),
-                                         ungrouped_ids.end());
-    std::sort(ungrouped_ids.begin(), ungrouped_ids.end(), [&](Id a, Id b) {
-      const int ba = is_busbar(a) ? 1 : 0;
-      const int bb = is_busbar(b) ? 1 : 0;
-      if (ba != bb) return ba > bb;
-      const long long va = voltage_bucket(a);
-      const long long vb = voltage_bucket(b);
-      if (va != vb) return va > vb;
-      const std::size_t da = degree_of(a);
-      const std::size_t db = degree_of(b);
-      if (da != db) return da > db;
-      return a < b;
-    });
-
-    std::unordered_set<Id> assigned;
-    assigned.reserve(ungrouped_ids.size());
-
-    struct FrontierCand {
-      int score = 0;
-      std::size_t deg = 0;
-      Id bid = 0;
-      bool operator<(const FrontierCand& o) const {
-        if (score != o.score) return score < o.score;
-        if (deg != o.deg) return deg > o.deg;
-        return bid > o.bid;
-      }
-    };
-
-    for (Id seed : ungrouped_ids) {
-      if (assigned.count(seed)) continue;
-      std::vector<Id> chunk;
-      std::size_t chunk_buses = 0;
-      const long long seed_v = voltage_bucket(seed);
-
-      assigned.insert(seed);
-      chunk.push_back(seed);
-      if (is_busbar(seed)) ++chunk_buses;
-
-      std::priority_queue<FrontierCand> pq;
-      auto push_neighbors = [&](Id u) {
-        const auto ait = adj.find(u);
-        if (ait == adj.end()) return;
-        const long long u_v = voltage_bucket(u);
-        const bool u_tline =
-            (get_hint(u).electrical_role == ElectricalRole::kTransmissionLine);
-        for (const IncidentEdge& ie : ait->second) {
-          const Id v = ie.peer;
-          if (!ungrouped_set.count(v) || assigned.count(v)) continue;
-          const long long v_v = voltage_bucket(v);
-          const bool v_tline = (get_hint(v).electrical_role ==
-                                ElectricalRole::kTransmissionLine);
-          const bool same_non_zero_v =
-              (v_v > 0 && (v_v == u_v || v_v == seed_v));
-          int score = 1;
-          if (same_non_zero_v && !u_tline && !v_tline)
-            score = 4;
-          else if (is_radial_leaf_role(v) && degree_of(v) <= 2)
-            score = 3;
-          else if (same_non_zero_v)
-            score = 2;
-          pq.push({score, degree_of(v), v});
-        }
-      };
-      push_neighbors(seed);
-
-      while (!pq.empty()) {
-        const FrontierCand top = pq.top();
-        pq.pop();
-        if (assigned.count(top.bid)) continue;
-        const std::size_t add_bus = is_busbar(top.bid) ? 1 : 0;
-        const bool is_leaf =
-            (degree_of(top.bid) <= 2 && !is_busbar(top.bid) && top.score >= 3);
-        if (chunk.size() >= kMaxClusterNodes) break;
-        if (chunk.size() >= kTargetClusterNodes && !is_leaf) continue;
-        if (chunk_buses + add_bus > kMaxClusterBuses) continue;
-        assigned.insert(top.bid);
-        chunk.push_back(top.bid);
-        chunk_buses += add_bus;
-        push_neighbors(top.bid);
-      }
-
+    std::vector<std::vector<Id>> ungrouped_clusters =
+        BuildUngroupedMode3Clusters(std::move(ungrouped_ids), busbar_set, hints,
+                                    adj, kTargetClusterNodes, kMaxClusterNodes,
+                                    kMaxClusterBuses);
+    for (std::vector<Id>& chunk : ungrouped_clusters) {
       emit_cluster(std::move(chunk), 0);
     }
   }

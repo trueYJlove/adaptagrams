@@ -176,6 +176,8 @@ void TestBusbarSldIeee9BusWithFault() {
   CHECK(res.block_rects.size() == 29);
   CHECK(res.fallback_route_conns.empty());
   CHECK(res.layered_routes.size() == 31);
+  VerifyDisjointRoutesAndFallback(res, conns);
+  VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 
   std::unordered_map<Id, Rect> rect_by_id;
   for (const auto& kv : res.block_rects) {
@@ -267,6 +269,8 @@ void TestBusbarSldIeee9BusWithFault() {
   const LayoutResult off_res =
       ComputeElectricalLayout(blocks, conns, hints, cfg, edge_hints);
   CHECK(off_res.block_rects.size() == 29);
+  VerifyDisjointRoutesAndFallback(off_res, conns);
+  VerifyAllElectricalRoutesGeometry(blocks, conns, off_res);
 }
 
 void TestBusbarSldAcyclicTreeNetwork() {
@@ -364,6 +368,8 @@ void TestBusbarSldAcyclicTreeNetwork() {
   CHECK(res.block_rects.size() == blocks.size());
   CHECK(res.fallback_route_conns.empty());
   CHECK(res.layered_routes.size() == conns.size());
+  VerifyDisjointRoutesAndFallback(res, conns);
+  VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 
   std::unordered_map<Id, Rect> rect_by_id;
   for (const auto& kv : res.block_rects) {
@@ -423,6 +429,8 @@ void TestBusbarSldAcyclicTreeNetwork() {
       ComputeElectricalLayout(s_blocks, s_conns, s_hints, cfg, s_eh);
   CHECK(sres.block_rects.size() == 3);
   CHECK(sres.fallback_route_conns.empty());
+  VerifyDisjointRoutesAndFallback(sres, s_conns);
+  VerifyAllElectricalRoutesGeometry(s_blocks, s_conns, sres);
   std::unordered_map<Id, Rect> sr;
   for (const auto& kv : sres.block_rects) sr[kv.first] = kv.second;
   CHECK((sr.at(1).b - sr.at(1).t) > (sr.at(1).r - sr.at(1).l) + 10.0);
@@ -512,6 +520,8 @@ void TestBusbarSldFourNodeCycleAndDoubleCircuit() {
       ComputeElectricalLayout(blocks, conns, hints, cfg, edge_hints);
   CHECK(res.block_rects.size() == blocks.size());
   CHECK(res.layered_routes.size() == conns.size());
+  VerifyDisjointRoutesAndFallback(res, conns);
+  VerifyAllElectricalRoutesGeometry(blocks, conns, res);
   std::unordered_map<Id, Rect> rmap;
   for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
   for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
@@ -581,6 +591,8 @@ void TestBusbarSldFourNodeCycleAndDoubleCircuit() {
       ComputeElectricalLayout(h_blocks, h_conns, h_hints, cfg, h_eh);
   CHECK(hres.block_rects.size() == 5);
   CHECK(hres.fallback_route_conns.empty());
+  VerifyDisjointRoutesAndFallback(hres, h_conns);
+  VerifyAllElectricalRoutesGeometry(h_blocks, h_conns, hres);
   std::unordered_map<Id, Rect> hr;
   for (const auto& kv : hres.block_rects) hr[kv.first] = kv.second;
   for (std::size_t i = 0; i < hres.block_rects.size(); ++i) {
@@ -631,6 +643,8 @@ void TestBusbarSldExceedsMaxBusesFallback() {
   const LayoutResult res =
       ComputeElectricalLayout(blocks, conns, hints, cfg, edge_hints);
   CHECK(res.block_rects.size() == 5);
+  VerifyDisjointRoutesAndFallback(res, conns);
+  VerifyAllElectricalRoutesGeometry(blocks, conns, res);
   for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
     const Rect& a = res.block_rects[i].second;
     CHECK(std::isfinite(a.l) && std::isfinite(a.t) && std::isfinite(a.r) &&
@@ -746,6 +760,8 @@ void TestBusbarSldContractsResizeSlideLock() {
   const LayoutResult res =
       ComputeElectricalLayout(blocks, conns, hints, cfg, edge_hints);
   CHECK(res.block_rects.size() == blocks.size());
+  VerifyDisjointRoutesAndFallback(res, conns);
+  VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 
   std::unordered_map<Id, Rect> rmap;
   for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
@@ -808,6 +824,8 @@ void TestBusbarSldContractsResizeSlideLock() {
   const LayoutResult nres =
       ComputeElectricalLayout(blocks, conns, hints, no_rot, edge_hints);
   CHECK(nres.block_quarter_turns.empty());
+  VerifyDisjointRoutesAndFallback(nres, conns);
+  VerifyAllElectricalRoutesGeometry(blocks, conns, nres);
 }
 
 void TestBusbarSldHybridControlLoop() {
@@ -869,6 +887,8 @@ void TestBusbarSldHybridControlLoop() {
   CHECK(res.layered_routes.size() + res.fallback_route_conns.size() ==
         conns.size());
   CHECK(res.route_methods.size() == res.layered_routes.size());
+  VerifyDisjointRoutesAndFallback(res, conns);
+  VerifyAllElectricalRoutesGeometry(blocks, conns, res);
   for (const auto& kv : res.layered_routes) {
     if (kv.first <= 3) {
       CHECK(res.route_methods.at(kv.first) == RouteMethod::kElectrical);
@@ -1014,6 +1034,8 @@ void TestBusbarSldSubstation32Bay() {
   CHECK(res.block_rects.size() == 23);
   CHECK(res.fallback_route_conns.empty());
   CHECK(res.layered_routes.size() == 24);
+  VerifyDisjointRoutesAndFallback(res, conns);
+  VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 
   std::unordered_map<Id, Rect> rmap;
   for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
@@ -1092,6 +1114,8 @@ void TestBusbarSldSubstation32Bay() {
   const auto zero =
       ComputeAutoLayout(zero_blocks, zero_conns, zero_hints, cfg, edge_hints);
   CHECK(zero.fallback_route_conns.empty());
+  VerifyDisjointRoutesAndFallback(zero, zero_conns);
+  VerifyAllElectricalRoutesGeometry(zero_blocks, zero_conns, zero);
   CHECK(zero.layered_routes == res.layered_routes);
   const auto zero_rects = ToRectMap(zero.block_rects);
   CHECK(zero_rects.at(0).l == rmap.at(12).l);
@@ -1108,6 +1132,7 @@ void TestBusbarSldSubstation32Bay() {
   CHECK(packed.block_rects.size() == blocks.size());
   VerifyNoBlockOverlap(packed.block_rects);
   VerifyDisjointRoutesAndFallback(packed, conns);
+  VerifyAllElectricalRoutesGeometry(blocks, conns, packed);
   const auto packed_rects = ToRectMap(packed.block_rects);
   for (const auto& kv : rmap) {
     CHECK(packed_rects.at(kv.first).l - packed_rects.at(1).l ==
@@ -1171,6 +1196,7 @@ void TestBusbarSldConstrainedExit() {
     const auto result = ComputeAutoLayout(blocks, conns, hints, cfg, edges);
     VerifyNoBlockOverlap(result.block_rects);
     VerifyDisjointRoutesAndFallback(result, conns);
+    VerifyAllElectricalRoutesGeometry(blocks, conns, result);
     LocalOrthogonalRouter router(routing);
     for (const auto& kv : blocks) router.AddBlock(kv.second);
     for (const auto& kv : conns) router.AddConnector(kv.second);
@@ -1311,6 +1337,8 @@ void TestBusbarSldDoubleBusbarWithCoupler() {
   CHECK(res.block_rects.size() == blocks.size());
   CHECK(res.fallback_route_conns.empty());
   CHECK(res.layered_routes.size() == conns.size());
+  VerifyDisjointRoutesAndFallback(res, conns);
+  VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 
   std::unordered_map<Id, Rect> rmap;
   for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
@@ -1413,6 +1441,8 @@ void TestBusbarSldMode2NegativeGuards() {
         ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
     CHECK(res.block_rects.size() == 6);
     CHECK(res.layered_routes.size() == 6);
+    VerifyDisjointRoutesAndFallback(res, conns);
+    VerifyAllElectricalRoutesGeometry(blocks, conns, res);
     for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
       const Rect& a = res.block_rects[i].second;
       for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
@@ -1478,6 +1508,8 @@ void TestBusbarSldMode2NegativeGuards() {
     const LayoutResult res =
         ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
     CHECK(res.block_rects.size() == 4);
+    VerifyDisjointRoutesAndFallback(res, conns);
+    VerifyAllElectricalRoutesGeometry(blocks, conns, res);
     std::unordered_map<Id, Rect> rmap;
     for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
     CHECK((rmap.at(1).b - rmap.at(1).t) > (rmap.at(1).r - rmap.at(1).l) + 10.0);
@@ -1561,6 +1593,8 @@ void TestBusbarSldMode2ContractsAndMultiTap() {
     const LayoutResult res =
         ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
     CHECK(res.block_rects.size() == blocks.size());
+    VerifyDisjointRoutesAndFallback(res, conns);
+    VerifyAllElectricalRoutesGeometry(blocks, conns, res);
     std::unordered_map<Id, Rect> rmap;
     for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
     CHECK(std::abs((rmap.at(1).r - rmap.at(1).l) - 120.0) < 1e-6);
@@ -1641,6 +1675,8 @@ void TestBusbarSldMode2ContractsAndMultiTap() {
     const LayoutResult res =
         ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
     CHECK(res.block_rects.size() == 7);
+    VerifyDisjointRoutesAndFallback(res, conns);
+    VerifyAllElectricalRoutesGeometry(blocks, conns, res);
     std::unordered_map<Id, Rect> rmap;
     for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
     // Bus 1 stayed strictly vertical.
@@ -1727,6 +1763,8 @@ void TestBusbarSldMode2ContractsAndMultiTap() {
         ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
     CHECK(res.block_rects.size() == 12);
     CHECK(res.fallback_route_conns.empty());
+    VerifyDisjointRoutesAndFallback(res, conns);
+    VerifyAllElectricalRoutesGeometry(blocks, conns, res);
     std::unordered_map<Id, Rect> rmap;
     for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
     const Rect& rt = rmap.at(1);
@@ -1827,8 +1865,20 @@ void TestBusbarSldProvincialGrid3kAnd5kPerformance() {
     const double routed_ratio =
         static_cast<double>(res.layered_routes.size()) /
         static_cast<double>(std::max<std::size_t>(1, conns.size()));
-    CHECK(routed_ratio >= 0.40);
+    CHECK(routed_ratio >= 0.85);
+    std::size_t ungrouped_intra_fallbacks = 0;
+    const unsigned tier_220 = (subs * 3u) / 5u;
+    for (Id cid : res.fallback_route_conns) {
+      const Conn& c = conns.at(cid);
+      const unsigned sa = static_cast<unsigned>((c.src - 1u) / 20u);
+      const unsigned sb = static_cast<unsigned>((c.dst - 1u) / 20u);
+      if (sa == sb && sa >= tier_220) {
+        ++ungrouped_intra_fallbacks;
+      }
+    }
+    CHECK(ungrouped_intra_fallbacks <= 20u);
     VerifyDisjointRoutesAndFallback(res, conns);
+    VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 #if LOCALROUTE_ENABLE_PERF_ASSERT
     CHECK(elapsed_ms < max_opt_ms);
 #else
@@ -1919,6 +1969,8 @@ void TestBusbarSldProvincialGrid3kAnd5kPerformance() {
     std::vector<std::pair<Id, Rect>> all_check = res.block_rects;
     all_check.emplace_back(Id{99}, blocks.at(99).rect);
     VerifyNoBlockOverlap(all_check);
+    VerifyDisjointRoutesAndFallback(res, conns);
+    VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 
     const auto rmap2 = ToRectMap(res.block_rects);
     const Rect& bus1_r = rmap2.at(1);
@@ -2080,6 +2132,7 @@ void TestBusbarSldHybridExciterGovernorProtection() {
   CHECK(res.block_rects.size() == blocks.size());
   VerifyNoBlockOverlap(res.block_rects);
   VerifyDisjointRoutesAndFallback(res, conns);
+  VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 
   const auto fr = BuildFinalRectMap(blocks, res);
   Rect bus_ring_bbox = fr.at(1);
@@ -2250,6 +2303,7 @@ void TestBusbarSldHybridExciterGovernorProtection() {
     CHECK(res2.fallback_route_conns.empty());
     VerifyNoBlockOverlap(res2.block_rects);
     VerifyDisjointRoutesAndFallback(res2, conns2);
+    VerifyAllElectricalRoutesGeometry(blocks2, conns2, res2);
 
     const auto fr2 = BuildFinalRectMap(blocks2, res2);
     for (Id bid : {Id{1}, Id{2}, Id{3}, Id{4}}) {
@@ -2310,6 +2364,7 @@ void TestBusbarSldHybridExciterGovernorProtection() {
         ComputeAutoLayout(blocks2, conns2, hints2, cfg, eh2, {});
     VerifyNoBlockOverlap(res3.block_rects);
     VerifyDisjointRoutesAndFallback(res3, conns2);
+    VerifyAllElectricalRoutesGeometry(blocks2, conns2, res3);
     for (const auto& fs : res3.block_flipped_states) {
       CHECK(fs.first != Id{120});
     }
@@ -2343,6 +2398,7 @@ void TestBusbarSldHybridExciterGovernorProtection() {
         ComputeAutoLayout(blocks2, conns2, hints2, cfg, eh4, {});
     VerifyNoBlockOverlap(res4.block_rects);
     VerifyDisjointRoutesAndFallback(res4, conns2);
+    VerifyAllElectricalRoutesGeometry(blocks2, conns2, res4);
     const auto fr4 = BuildFinalRectMap(blocks2, res4);
     const double sg2_cx4 = 0.5 * (fr4.at(11).l + fr4.at(11).r);
     const double horiz_gap4 = (fr4.at(120).l >= sg2_cx4)
@@ -2397,6 +2453,7 @@ void TestBusbarSldHybridExciterGovernorProtection() {
     CHECK(res5.fallback_route_conns.empty());
     VerifyNoBlockOverlap(res5.block_rects);
     VerifyDisjointRoutesAndFallback(res5, conns5);
+    VerifyAllElectricalRoutesGeometry(blocks5, conns5, res5);
     const auto fr5 = BuildFinalRectMap(blocks5, res5);
     double trip_max_x = std::numeric_limits<double>::lowest();
     for (const auto& rkv : res5.layered_routes) {
@@ -2482,6 +2539,8 @@ void TestBusbarSldMode2IsolationBarrierAndMode3VoltageTiering() {
     const LayoutResult res =
         ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
     CHECK(res.block_rects.size() == 10);
+    VerifyDisjointRoutesAndFallback(res, conns);
+    VerifyAllElectricalRoutesGeometry(blocks, conns, res);
     std::unordered_map<Id, Rect> rmap;
     for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
     const Rect& ba = rmap.at(1);
@@ -2553,6 +2612,8 @@ void TestBusbarSldMode2IsolationBarrierAndMode3VoltageTiering() {
     const LayoutResult res =
         ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
     CHECK(res.block_rects.size() == 8);
+    VerifyDisjointRoutesAndFallback(res, conns);
+    VerifyAllElectricalRoutesGeometry(blocks, conns, res);
     std::unordered_map<Id, Rect> rmap;
     for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
     CHECK((rmap.at(1).b - rmap.at(1).t) > (rmap.at(1).r - rmap.at(1).l) + 10.0);
@@ -2641,6 +2702,8 @@ void TestBusbarSldMode2IsolationBarrierAndMode3VoltageTiering() {
     const LayoutResult res =
         ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
     CHECK(res.block_rects.size() == 10);
+    VerifyDisjointRoutesAndFallback(res, conns);
+    VerifyAllElectricalRoutesGeometry(blocks, conns, res);
     std::unordered_map<Id, Rect> rmap;
     for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
     std::unordered_map<Id, int> qt_map;
@@ -2778,6 +2841,8 @@ void TestBusbarSldMode2IsolationBarrierAndMode3VoltageTiering() {
     const LayoutResult res =
         ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
     CHECK(res.block_rects.size() == kSubs * 20u);
+    VerifyDisjointRoutesAndFallback(res, conns);
+    VerifyAllElectricalRoutesGeometry(blocks, conns, res);
     double sum_y500 = 0.0, sum_y220 = 0.0, sum_y110 = 0.0;
     std::size_t n500 = 0, n220 = 0, n110 = 0;
     double min_l = std::numeric_limits<double>::max();
@@ -2884,8 +2949,12 @@ void TestMode3GeneralTopologiesDigCola() {
     }
   };
 
-  auto check_layout_invariants = [](const LayoutResult& res, unsigned n_subs) {
+  auto check_layout_invariants = [](const std::unordered_map<Id, Block>& blocks,
+                                    const std::unordered_map<Id, Conn>& conns,
+                                    const LayoutResult& res, unsigned n_subs) {
     CHECK(res.block_rects.size() == n_subs * 20u);
+    VerifyDisjointRoutesAndFallback(res, conns);
+    VerifyAllElectricalRoutesGeometry(blocks, conns, res);
     SpatialGridIndex idx(256.0);
     double min_l = std::numeric_limits<double>::max();
     double min_t = std::numeric_limits<double>::max();
@@ -2991,7 +3060,7 @@ void TestMode3GeneralTopologiesDigCola() {
     cfg.auto_rotate_physical_components = true;
     const LayoutResult res =
         ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
-    check_layout_invariants(res, kSubs);
+    check_layout_invariants(blocks, conns, res, kSubs);
     double y500 = 0.0, y220 = 0.0, y110 = 0.0;
     for (const auto& kv : res.block_rects) {
       const unsigned s = static_cast<unsigned>((kv.first - 1u) / 20u);
@@ -3039,7 +3108,7 @@ void TestMode3GeneralTopologiesDigCola() {
     cfg.auto_rotate_physical_components = true;
     const LayoutResult res =
         ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
-    check_layout_invariants(res, kSubs);
+    check_layout_invariants(blocks, conns, res, kSubs);
   }
 
   // Topology 3: Uneven multi-voltage hub-and-spoke tree (2x500kV -> 12x220kV ->
@@ -3077,7 +3146,7 @@ void TestMode3GeneralTopologiesDigCola() {
     cfg.auto_rotate_physical_components = true;
     const LayoutResult res =
         ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
-    check_layout_invariants(res, kSubs);
+    check_layout_invariants(blocks, conns, res, kSubs);
     double y500 = 0.0, y220 = 0.0, y110 = 0.0;
     for (const auto& kv : res.block_rects) {
       const unsigned s = static_cast<unsigned>((kv.first - 1u) / 20u);
@@ -3126,7 +3195,7 @@ void TestMode3GeneralTopologiesDigCola() {
     cfg.auto_rotate_physical_components = true;
     const LayoutResult res =
         ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
-    check_layout_invariants(res, kSubs);
+    check_layout_invariants(blocks, conns, res, kSubs);
   }
 
   // Topology 5: Rectangular multi-voltage planar grid (2x8 @ 500kV + 2x8 @
@@ -3166,7 +3235,7 @@ void TestMode3GeneralTopologiesDigCola() {
     cfg.auto_rotate_physical_components = true;
     const LayoutResult res =
         ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
-    check_layout_invariants(res, kSubs);
+    check_layout_invariants(blocks, conns, res, kSubs);
 
     double min_l = std::numeric_limits<double>::max();
     double max_r = std::numeric_limits<double>::lowest();
@@ -3309,6 +3378,8 @@ void TestMode3GeneralTopologiesDigCola() {
     const LayoutResult res =
         ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
     CHECK(res.block_rects.size() == blocks.size());
+    VerifyDisjointRoutesAndFallback(res, conns);
+    VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 
     std::unordered_map<Id, Rect> rmap;
     for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
@@ -3378,7 +3449,7 @@ void TestMode3GeneralTopologiesDigCola() {
     cfg.auto_rotate_physical_components = true;
     const LayoutResult res =
         ComputeElectricalLayout(blocks, conns, hints, cfg, eh);
-    check_layout_invariants(res, kSubs);
+    check_layout_invariants(blocks, conns, res, kSubs);
 
     Rect tier_box[3];
     for (int t = 0; t < 3; ++t) {
@@ -3476,6 +3547,8 @@ void TestBusbarSldLongEdgePinsOnly() {
   CHECK(res.block_rects.size() == blocks.size());
   CHECK(res.fallback_route_conns.empty());
   VerifyNoBlockOverlap(res.block_rects);
+  VerifyDisjointRoutesAndFallback(res, conns);
+  VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 
   std::unordered_map<Id, Rect> rmap;
   for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
@@ -3581,6 +3654,8 @@ void TestBusbarSldLongEdgePinsOnly() {
   CHECK(hres.block_rects.size() == h_blocks.size());
   CHECK(hres.fallback_route_conns.empty());
   VerifyNoBlockOverlap(hres.block_rects);
+  VerifyDisjointRoutesAndFallback(hres, h_conns);
+  VerifyAllElectricalRoutesGeometry(h_blocks, h_conns, hres);
 
   std::unordered_map<Id, Rect> hmap;
   for (const auto& kv : hres.block_rects) hmap[kv.first] = kv.second;
@@ -3645,7 +3720,11 @@ void TestBusbarSldFixedSpanClampToleranceNoUb() {
     LayoutConfig cfg;
     cfg.sld_busbar_end_margin = end_margin;
     cfg.sld_busbar_pin_spacing = 24.0;
-    return ComputeElectricalLayout(blocks, conns, hints, cfg, ehints);
+    const LayoutResult res =
+        ComputeElectricalLayout(blocks, conns, hints, cfg, ehints);
+    VerifyDisjointRoutesAndFallback(res, conns);
+    VerifyAllElectricalRoutesGeometry(blocks, conns, res);
+    return res;
   };
   const LayoutResult r1 = make_and_run(16.0);
   double b1_l = 0.0;
