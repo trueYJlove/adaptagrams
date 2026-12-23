@@ -65,16 +65,17 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
     std::array<std::vector<localroute::Point>, kBuckets> solder_y_buckets;
     std::array<std::vector<localroute::Rect>, kBuckets> hop_block_x_buckets;
     std::array<std::vector<localroute::Rect>, kBuckets> hop_block_y_buckets;
-    if (is_hop) {
+    if (!st->normal_solder_joints.empty() || !st->hi_solder_joints.empty()) {
+      const double solder_pad = is_hop ? corner_clear : std::max(1.5, half_gap);
       auto bin_solder = [&](const std::vector<localroute::Point>& pts) {
         for (const auto& pt : pts) {
-          const int bx0 = x_bucket_of(pt.x - corner_clear);
-          const int bx1 = x_bucket_of(pt.x + corner_clear);
+          const int bx0 = x_bucket_of(pt.x - solder_pad);
+          const int bx1 = x_bucket_of(pt.x + solder_pad);
           for (int b = bx0; b <= bx1; ++b) {
             solder_x_buckets[static_cast<std::size_t>(b)].push_back(pt);
           }
-          const int by0 = y_bucket_of(pt.y - corner_clear);
-          const int by1 = y_bucket_of(pt.y + corner_clear);
+          const int by0 = y_bucket_of(pt.y - solder_pad);
+          const int by1 = y_bucket_of(pt.y + solder_pad);
           for (int b = by0; b <= by1; ++b) {
             solder_y_buckets[static_cast<std::size_t>(b)].push_back(pt);
           }
@@ -82,6 +83,8 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
       };
       bin_solder(st->normal_solder_joints);
       bin_solder(st->hi_solder_joints);
+    }
+    if (is_hop) {
       const double hop_pad =
           interaction_config_.line_hop_radius_px * inv_zoom + 2.0;
       const std::vector<localroute::Id> vp_blocks = view.QueryBlocks(vp);
@@ -150,7 +153,8 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
         const int bx = x_bucket_of(v.x);
         const auto& h_list = h_buckets[static_cast<std::size_t>(bx)];
         if (h_list.empty()) {
-          append_bucket_seg(v.bucket, QLineF(v.x, v.y0, v.x, v.y1), v.flat_caps);
+          append_bucket_seg(v.bucket, QLineF(v.x, v.y0, v.x, v.y1),
+                            v.flat_caps);
           continue;
         }
         cross_ys.clear();
@@ -160,19 +164,27 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
         for (auto it = it0; it != h_list.end(); ++it) {
           const VisHSeg& h = vis_h[*it];
           if (h.y >= v.y1 - 1e-3) break;
-          if (h.net_key == v.net_key) continue;
+          const bool same_physical_net =
+              (h.net_key == v.net_key) &&
+              ((h.net_key & 0x8000000000000000ULL) != 0);
+          if (same_physical_net) continue;
           if (h.x0 + 1e-3 < v.x && v.x < h.x1 - 1e-3) {
-            if ((h.y - v.y0) < corner_clear || (v.y1 - h.y) < corner_clear ||
-                (v.x - h.x0) < corner_clear || (h.x1 - v.x) < corner_clear ||
-                (is_hop && near_solder_fast(solder_x_buckets, bx, v.x, h.y,
-                                            corner_clear))) {
-              if (is_hop) continue;
+            if (is_hop) {
+              if ((h.y - v.y0) < corner_clear || (v.y1 - h.y) < corner_clear ||
+                  (v.x - h.x0) < corner_clear || (h.x1 - v.x) < corner_clear ||
+                  near_solder_fast(solder_x_buckets, bx, v.x, h.y,
+                                   corner_clear)) {
+                continue;
+              }
+            } else if (near_solder_fast(solder_x_buckets, bx, v.x, h.y, 1.5)) {
+              continue;
             }
             cross_ys.push_back(h.y);
           }
         }
         if (cross_ys.empty()) {
-          append_bucket_seg(v.bucket, QLineF(v.x, v.y0, v.x, v.y1), v.flat_caps);
+          append_bucket_seg(v.bucket, QLineF(v.x, v.y0, v.x, v.y1),
+                            v.flat_caps);
           continue;
         }
         if (is_hop) {
@@ -253,7 +265,8 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
         const int by = y_bucket_of(h.y);
         const auto& v_list = v_buckets[static_cast<std::size_t>(by)];
         if (v_list.empty()) {
-          append_bucket_seg(h.bucket, QLineF(h.x0, h.y, h.x1, h.y), h.flat_caps);
+          append_bucket_seg(h.bucket, QLineF(h.x0, h.y, h.x1, h.y),
+                            h.flat_caps);
           continue;
         }
         cross_ys.clear();
@@ -263,20 +276,27 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
         for (auto it = it0; it != v_list.end(); ++it) {
           const VisVSeg& v = vis_v[*it];
           if (v.x >= h.x1 - 1e-3) break;
-          if (h.net_key == v.net_key) continue;
+          const bool same_physical_net =
+              (h.net_key == v.net_key) &&
+              ((h.net_key & 0x8000000000000000ULL) != 0);
+          if (same_physical_net) continue;
           if (v.y0 + 1e-3 < h.y && h.y < v.y1 - 1e-3) {
-            if (is_hop &&
-                ((v.x - h.x0) < corner_clear || (h.x1 - v.x) < corner_clear ||
-                 (h.y - v.y0) < corner_clear || (v.y1 - h.y) < corner_clear ||
-                 near_solder_fast(solder_y_buckets, by, v.x, h.y,
-                                  corner_clear))) {
+            if (is_hop) {
+              if ((v.x - h.x0) < corner_clear || (h.x1 - v.x) < corner_clear ||
+                  (h.y - v.y0) < corner_clear || (v.y1 - h.y) < corner_clear ||
+                  near_solder_fast(solder_y_buckets, by, v.x, h.y,
+                                   corner_clear)) {
+                continue;
+              }
+            } else if (near_solder_fast(solder_y_buckets, by, v.x, h.y, 1.5)) {
               continue;
             }
             cross_ys.push_back(v.x);
           }
         }
         if (cross_ys.empty()) {
-          append_bucket_seg(h.bucket, QLineF(h.x0, h.y, h.x1, h.y), h.flat_caps);
+          append_bucket_seg(h.bucket, QLineF(h.x0, h.y, h.x1, h.y),
+                            h.flat_caps);
           continue;
         }
         if (is_hop) {

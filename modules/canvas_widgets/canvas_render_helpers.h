@@ -87,7 +87,7 @@ void DrawOrientedBlockShape(QPainter* painter, canvas::core::BlockShape shape,
                             bool shadow_only = false, double zoom = 1.0);
 
 QPixmap BuildContentPreviewPixmap(const canvas::core::CanvasBlockState& state,
-                                  double dpr,
+                                  int logical_w, int logical_h, double dpr,
                                   const canvas::core::ThemeConfig& theme);
 
 localroute::Point RoutePointAtFraction(

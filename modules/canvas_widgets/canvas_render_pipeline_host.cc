@@ -264,35 +264,122 @@ void DrawOrientedBlockShape(QPainter* painter, BlockShape shape,
   painter->restore();
 }
 
-QPixmap BuildContentPreviewPixmap(const CanvasBlockState& state, double dpr,
+namespace {
+
+void DrawPreviewArrowhead(QPainter& p, const QPointF& tip, double ux, double uy,
+                          double len, double half_w, const QColor& color) {
+  const double bx = tip.x() - ux * len;
+  const double by = tip.y() - uy * len;
+  const double nx = -uy * half_w;
+  const double ny = ux * half_w;
+  const QPointF tri[3] = {tip, QPointF(bx + nx, by + ny),
+                          QPointF(bx - nx, by - ny)};
+  p.save();
+  p.setPen(Qt::NoPen);
+  p.setBrush(color);
+  p.drawPolygon(tri, 3);
+  p.restore();
+}
+
+bool IsPreviewSegmentStart(
+    const localroute::Point& pt,
+    const std::vector<std::pair<localroute::Point, localroute::Point>>& wires,
+    std::size_t self_idx) {
+  for (std::size_t j = 0; j < wires.size(); ++j) {
+    if (j == self_idx) continue;
+    if (std::hypot(wires[j].first.x - pt.x, wires[j].first.y - pt.y) <= 1e-3) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool PointNearPreviewBlock(const localroute::Point& pt,
+                           const std::vector<PreviewBlock>& blocks) {
+  constexpr double kTol = 0.035;
+  for (const PreviewBlock& b : blocks) {
+    if (pt.x >= b.x - kTol && pt.x <= b.x + b.width + kTol &&
+        pt.y >= b.y - kTol && pt.y <= b.y + b.height + kTol) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+QPixmap BuildContentPreviewPixmap(const CanvasBlockState& state, int logical_w,
+                                  int logical_h, double dpr,
                                   const ThemeConfig& theme) {
+  const int w = std::clamp(logical_w, 48, 512);
+  const int h = std::clamp(logical_h, 32, 512);
   const double safe_dpr = std::max(1.0, dpr);
-  QPixmap pixmap(static_cast<int>(std::ceil(112.0 * safe_dpr)),
-                 static_cast<int>(std::ceil(64.0 * safe_dpr)));
+  const double dw = static_cast<double>(w);
+  const double dh = static_cast<double>(h);
+  QPixmap pixmap(static_cast<int>(std::ceil(dw * safe_dpr)),
+                 static_cast<int>(std::ceil(dh * safe_dpr)));
   pixmap.setDevicePixelRatio(safe_dpr);
   pixmap.fill(Qt::transparent);
   QPainter painter(&pixmap);
   painter.setRenderHint(QPainter::Antialiasing, true);
+
+  const double stroke_w = std::clamp(std::min(dw, dh) * 0.012, 0.9, 1.3);
+  const double arrow_len = std::clamp(std::min(dw, dh) * 0.065, 3.8, 7.2);
+  const double arrow_hw = arrow_len * 0.56;
+  const QColor wire_col(110, 118, 129);
+  const QColor node_outline(105, 113, 124);
+  const QColor node_fill(255, 255, 255, 250);
+
   if (!state.content_preview_wires.empty()) {
-    painter.setPen(QPen(QColor(80, 90, 105), 1.0));
-    for (const auto& w : state.content_preview_wires) {
-      painter.drawLine(QPointF(w.first.x * 112.0, w.first.y * 64.0),
-                       QPointF(w.second.x * 112.0, w.second.y * 64.0));
+    painter.setPen(
+        QPen(wire_col, stroke_w, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
+    for (std::size_t i = 0; i < state.content_preview_wires.size(); ++i) {
+      const auto& seg = state.content_preview_wires[i];
+      const QPointF p0(seg.first.x * dw, seg.first.y * dh);
+      const QPointF p1(seg.second.x * dw, seg.second.y * dh);
+      const double dx = p1.x() - p0.x();
+      const double dy = p1.y() - p0.y();
+      const double len = std::hypot(dx, dy);
+      if (len <= 1e-4) continue;
+      const double ux = dx / len;
+      const double uy = dy / len;
+      const bool needs_arrow =
+          !state.content_preview.empty() &&
+          !IsPreviewSegmentStart(seg.second, state.content_preview_wires, i) &&
+          PointNearPreviewBlock(seg.second, state.content_preview) &&
+          len > arrow_len * 1.1;
+      if (needs_arrow) {
+        const QPointF trimmed(p1.x() - ux * arrow_len * 0.85,
+                              p1.y() - uy * arrow_len * 0.85);
+        painter.drawLine(p0, trimmed);
+        DrawPreviewArrowhead(painter, p1, ux, uy, arrow_len, arrow_hw,
+                             wire_col);
+      } else {
+        painter.drawLine(p0, p1);
+      }
     }
   } else {
-    painter.setPen(QPen(QColor(90, 100, 115), 1.0));
-    painter.drawLine(QPointF(6.0, 32.0), QPointF(106.0, 32.0));
+    painter.setPen(
+        QPen(wire_col, stroke_w, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
+    const double mid_y = dh * 0.5;
+    const double x_left = dw * 0.36;
+    const double x_right = dw * 0.64;
+    painter.drawLine(QPointF(x_left, mid_y),
+                     QPointF(x_right - arrow_len * 0.85, mid_y));
+    DrawPreviewArrowhead(painter, QPointF(x_right, mid_y), 1.0, 0.0, arrow_len,
+                         arrow_hw, wire_col);
   }
-  painter.setPen(QPen(QColor(45, 55, 70), 1.1));
-  painter.setBrush(QColor(255, 255, 255, 235));
+
+  painter.setPen(
+      QPen(node_outline, stroke_w, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
+  painter.setBrush(node_fill);
   if (state.content_preview.empty()) {
-    painter.drawRect(QRectF(20.0, 18.0, 24.0, 28.0));
-    painter.drawRect(QRectF(68.0, 18.0, 24.0, 28.0));
+    painter.drawRect(QRectF(dw * 0.16, dh * 0.30, dw * 0.20, dh * 0.40));
+    painter.drawRect(QRectF(dw * 0.64, dh * 0.30, dw * 0.20, dh * 0.40));
   } else {
     for (const PreviewBlock& node : state.content_preview) {
-      const QRectF r(node.x * 112.0, node.y * 64.0,
-                     std::max(4.0, node.width * 112.0),
-                     std::max(4.0, node.height * 64.0));
+      const QRectF r(node.x * dw, node.y * dh, std::max(3.5, node.width * dw),
+                     std::max(3.5, node.height * dh));
       DrawBlockShape(&painter, node.shape, r, nullptr, theme);
     }
   }
@@ -415,12 +502,193 @@ void CanvasWidget::InitRenderPipeline() {
       }));
 }
 
+namespace {
+
+enum class TraceWirePass { kHaloOnly, kCoreOnly };
+
+void DrawSnappedTraceWire(QPainter& painter,
+                          const std::vector<localroute::Point>& pts,
+                          const QTransform& world_to_screen, double zoom,
+                          bool is_physical, bool is_active_candidate,
+                          const QColor& band_col, const QColor& core_col,
+                          TraceWirePass pass) {
+  if (pts.size() < 2) return;
+  using canvas_render_internal::DrawWireArrow;
+  using canvas_render_internal::FindLastNonZeroSegment;
+
+  bool has_arrow = false;
+  std::size_t last_j = pts.size() - 1;
+  double last_len = 0.0;
+  double ux = 1.0;
+  double uy = 0.0;
+  canvas::render::AdaptiveArrowGeometry ag;
+  if (!is_physical &&
+      FindLastNonZeroSegment(pts, &last_j, &last_len, &ux, &uy)) {
+    const double base_arrow_len = 8.0;
+    const double base_arrow_hw = 4.4;
+    ag = canvas::render::ComputeAdaptiveArrowGeometry(
+        base_arrow_len, base_arrow_hw, 0.0, zoom, last_len, true);
+    has_arrow = (zoom * ag.eff_len >= 2.0);
+  }
+
+  const int halo_w =
+      canvas::render::ComputeTraceWireHaloWidthPx(zoom, is_active_candidate);
+  const double eff_halo_w =
+      is_physical ? canvas::render::ComputeSelectedPhysicalWireHaloWidthPx(
+                        zoom, is_active_candidate)
+                  : static_cast<double>(halo_w);
+  const double phys_core_w =
+      canvas::render::ComputePhysicalWireScreenWidthPx(zoom);
+
+  QVector<QPointF> halo_pts;
+  halo_pts.reserve(static_cast<int>(pts.size()));
+  QVector<QPoint> core_int_pts;
+  core_int_pts.reserve(static_cast<int>(pts.size()));
+  for (std::size_t i = 0; i < pts.size(); ++i) {
+    const QPointF sp = world_to_screen.map(QPointF(pts[i].x, pts[i].y));
+    const long rx = std::lround(sp.x());
+    const long ry = std::lround(sp.y());
+    halo_pts.push_back(
+        QPointF(static_cast<double>(rx) + 0.5, static_cast<double>(ry) + 0.5));
+    core_int_pts.push_back(QPoint(static_cast<int>(rx), static_cast<int>(ry)));
+  }
+
+  // Trim final halo vertex back to arrow base so halo never protrudes past tip.
+  QPointF tip_world(pts.back().x, pts.back().y);
+  QPointF tip_screen = world_to_screen.map(tip_world);
+  QVector<QPointF> trimmed_halo = halo_pts;
+  if (has_arrow && trimmed_halo.size() >= 2) {
+    const double trim_s = ag.wire_trim * zoom;
+    const QPointF& last_p = trimmed_halo.back();
+    const QPointF trimmed_end(last_p.x() - ux * trim_s,
+                              last_p.y() - uy * trim_s);
+    trimmed_halo.back() = trimmed_end;
+  }
+
+  if (pass == TraceWirePass::kHaloOnly) {
+    // 1) Screen-space symmetric halo pass.
+    painter.save();
+    painter.resetTransform();
+    if (has_arrow && trimmed_halo.size() >= 2) {
+      // Draw earlier segments with RoundCap/RoundJoin and final trimmed segment
+      // with FlatCap so bends stay rounded and the arrow base stays flush.
+      painter.setRenderHint(QPainter::Antialiasing, true);
+      if (trimmed_halo.size() >= 3) {
+        QPolygonF prefix;
+        prefix.reserve(trimmed_halo.size() - 1);
+        for (int i = 0; i < trimmed_halo.size() - 1; ++i) {
+          prefix << trimmed_halo[i];
+        }
+        painter.setPen(QPen(band_col, eff_halo_w, Qt::SolidLine, Qt::RoundCap,
+                            Qt::RoundJoin));
+        painter.drawPolyline(prefix);
+      }
+      painter.setPen(QPen(band_col, eff_halo_w, Qt::SolidLine, Qt::FlatCap,
+                          Qt::RoundJoin));
+      painter.drawLine(trimmed_halo[trimmed_halo.size() - 2],
+                       trimmed_halo.back());
+    } else {
+      painter.setRenderHint(QPainter::Antialiasing, true);
+      painter.setPen(QPen(band_col, eff_halo_w, Qt::SolidLine, Qt::RoundCap,
+                          Qt::RoundJoin));
+      QPolygonF poly;
+      poly.reserve(halo_pts.size());
+      for (const QPointF& p : halo_pts) poly << p;
+      painter.drawPolyline(poly);
+    }
+    painter.restore();
+
+    if (has_arrow) {
+      DrawWireArrow(painter, tip_world, tip_screen, ux, uy, ag.eff_len,
+                    ag.eff_half_w, ag.tip_inset_world, ag.tip_inset_px, zoom,
+                    /*is_halo=*/true, band_col, is_active_candidate);
+    }
+    return;
+  }
+
+  // 2) Screen-space centered core pass (exact 1 px fillRect for orthogonal
+  //    signal wires guarantees strictly symmetric halo margins on both sides).
+  painter.save();
+  painter.resetTransform();
+  if (is_physical) {
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setPen(QPen(core_col, phys_core_w, Qt::SolidLine, Qt::RoundCap,
+                        Qt::RoundJoin));
+    QPolygonF poly;
+    poly.reserve(halo_pts.size());
+    for (const QPointF& p : halo_pts) poly << p;
+    painter.drawPolyline(poly);
+  } else {
+    QVector<QPoint> core_pts = core_int_pts;
+    if (has_arrow && core_pts.size() >= 2) {
+      const double trim_s = ag.wire_trim * zoom;
+      const QPoint& prev = core_pts[core_pts.size() - 2];
+      const QPoint& last = core_pts.back();
+      const int tx = static_cast<int>(std::lround(last.x() - ux * trim_s));
+      const int ty = static_cast<int>(std::lround(last.y() - uy * trim_s));
+      if (std::abs(uy) <= 1e-6) {
+        core_pts.back() = QPoint(tx, prev.y());
+      } else if (std::abs(ux) <= 1e-6) {
+        core_pts.back() = QPoint(prev.x(), ty);
+      } else {
+        core_pts.back() = QPoint(tx, ty);
+      }
+    }
+    painter.setRenderHint(QPainter::Antialiasing, false);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(core_col);
+    for (int i = 0; i + 1 < core_pts.size(); ++i) {
+      const QPoint& a = core_pts[i];
+      const QPoint& b = core_pts[i + 1];
+      if (a.y() == b.y()) {
+        const int x0 = std::min(a.x(), b.x());
+        const int x1 = std::max(a.x(), b.x());
+        painter.fillRect(QRect(x0, a.y(), x1 - x0 + 1, 1), core_col);
+      } else if (a.x() == b.x()) {
+        const int y0 = std::min(a.y(), b.y());
+        const int y1 = std::max(a.y(), b.y());
+        painter.fillRect(QRect(a.x(), y0, 1, y1 - y0 + 1), core_col);
+      } else {
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setPen(
+            QPen(core_col, 1.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.drawLine(QPointF(a.x() + 0.5, a.y() + 0.5),
+                         QPointF(b.x() + 0.5, b.y() + 0.5));
+        painter.setRenderHint(QPainter::Antialiasing, false);
+        painter.setPen(Qt::NoPen);
+      }
+    }
+  }
+  painter.restore();
+
+  if (has_arrow) {
+    DrawWireArrow(painter, tip_world, tip_screen, ux, uy, ag.eff_len,
+                  ag.eff_half_w, ag.tip_inset_world, ag.tip_inset_px, zoom,
+                  /*is_halo=*/false, core_col, is_active_candidate);
+  }
+}
+
+QBrush ResolveTracedBlockFill(const CanvasBlockState* visual, BlockShape shape,
+                              const QRectF& target_rect,
+                              const ThemeConfig& theme) {
+  if (visual && visual->fill_color != 0) {
+    return QBrush(canvas_render_internal::TokenColor(visual->fill_color));
+  }
+  if (shape == BlockShape::kSubsystem) {
+    return canvas::render::MakeSubsystemFillBrush(target_rect);
+  }
+  return QBrush(canvas_render_internal::TokenColor(theme.block_fill));
+}
+
+}  // namespace
+
 void CanvasWidget::DrawTraceModeOverlay(QPainter* painter,
                                         const localroute::Rect& vp) {
   if (!trace_state_.active) {
     return;
   }
   using canvas_render_internal::DrawOrientedBlockShape;
+  using canvas_render_internal::ResolveRenderSignal;
   using canvas_render_internal::TokenColor;
 
   painter->save();
@@ -432,117 +700,150 @@ void CanvasWidget::DrawTraceModeOverlay(QPainter* painter,
   const auto& routes = view.all_routes();
   const auto& blocks = view.all_blocks();
   const double inv_zoom = 1.0 / std::max(zoom_, 0.05);
+  const QTransform w2s = painter->transform();
+  const QColor core_col = TokenColor(theme_config_.block_border);
+  const QColor trace_col = TokenColor(theme_config_.trace_path);
 
-  auto draw_traced_wire_set = [&](const std::unordered_set<localroute::Id>& set,
-                                  const QColor& band_col, double band_px) {
-    if (set.empty()) return;
-    painter->save();
-    painter->setRenderHint(QPainter::Antialiasing, true);
-    QPen band_pen(band_col, band_px * inv_zoom, Qt::SolidLine, Qt::RoundCap,
-                  Qt::RoundJoin);
-    QPen core_pen(TokenColor(theme_config_.block_border), 1.4);
-    core_pen.setCosmetic(true);
-    for (localroute::Id cid : set) {
-      const auto rit = routes.find(cid);
-      if (rit == routes.end() || rit->second.points.size() < 2) continue;
-      QPolygonF poly;
-      poly.reserve(static_cast<int>(rit->second.points.size()));
-      for (const auto& pt : rit->second.points) poly << QPointF(pt.x, pt.y);
-      painter->setPen(band_pen);
-      painter->drawPolyline(poly);
-      painter->setPen(core_pen);
-      painter->drawPolyline(poly);
-    }
-    painter->restore();
-  };
-
-  draw_traced_wire_set(trace_state_.traced_conns,
-                       TokenColor(theme_config_.trace_path), 5.0);
-  draw_traced_wire_set(trace_state_.custom_conns,
-                       TokenColor(theme_config_.trace_custom), 5.0);
-  if (!trace_state_.candidate_conns.empty()) {
-    painter->save();
-    painter->setRenderHint(QPainter::Antialiasing, true);
+  auto draw_all_trace_wires = [&](TraceWirePass pass) {
+    auto draw_set = [&](const std::unordered_set<localroute::Id>& set,
+                        const QColor& band_col) {
+      for (localroute::Id cid : set) {
+        const auto rit = routes.find(cid);
+        if (rit == routes.end() || rit->second.points.size() < 2) continue;
+        const bool is_phys = ResolveRenderSignal(canvas_model_, cid).type ==
+                             SignalType::kPhysical;
+        DrawSnappedTraceWire(*painter, rit->second.points, w2s, zoom_, is_phys,
+                             false, band_col, core_col, pass);
+      }
+    };
+    draw_set(trace_state_.traced_conns, trace_col);
+    draw_set(trace_state_.custom_conns, TokenColor(theme_config_.trace_custom));
     for (int i = 0; i < static_cast<int>(trace_state_.candidate_conns.size());
          ++i) {
       const localroute::Id cid =
           trace_state_.candidate_conns[static_cast<std::size_t>(i)];
       const auto rit = routes.find(cid);
       if (rit == routes.end() || rit->second.points.size() < 2) continue;
+      const bool is_active = (i == trace_state_.active_candidate_idx);
       QColor c = TokenColor(theme_config_.trace_candidate);
-      if (i == trace_state_.active_candidate_idx) c = c.lighter(115);
-      QPen band_pen(
-          c, (i == trace_state_.active_candidate_idx ? 6.0 : 4.0) * inv_zoom,
-          Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-      QPen core_pen(TokenColor(theme_config_.block_border), 1.4);
-      core_pen.setCosmetic(true);
-      QPolygonF poly;
-      for (const auto& pt : rit->second.points) poly << QPointF(pt.x, pt.y);
-      painter->setPen(band_pen);
-      painter->drawPolyline(poly);
-      painter->setPen(core_pen);
-      painter->drawPolyline(poly);
+      if (is_active) c = c.lighter(115);
+      const bool is_phys =
+          ResolveRenderSignal(canvas_model_, cid).type == SignalType::kPhysical;
+      DrawSnappedTraceWire(*painter, rit->second.points, w2s, zoom_, is_phys,
+                           is_active, c, core_col, pass);
     }
+  };
+
+  // Pass 1: wire halos under traced blocks so opaque block bodies clip any
+  // inward round-cap halo bleed.
+  draw_all_trace_wires(TraceWirePass::kHaloOnly);
+
+  // Pass 2: traced blocks (zero-gap halo + opaque body/border + real inner
+  // graphics/preview/ports).
+  const double bw = canvas::render::ComputeBlockBorderScreenWidthPx(
+      zoom_, theme_config_.block_border_world_px);
+  const double ow = canvas::render::ComputeBlockSelectionOutlineWidthPx(zoom_);
+  for (localroute::Id bid : trace_state_.traced_blocks) {
+    const auto bit = blocks.find(bid);
+    if (bit == blocks.end() || !bit->second.rect.Intersects(vp)) continue;
+    const localroute::Rect& br = bit->second.rect;
+    const QRectF r(br.l, br.t, br.r - br.l, br.b - br.t);
+    const CanvasBlockState* visual = canvas_model_.FindBlock(bid);
+    const BlockShape shape = visual ? visual->shape : BlockShape::kStandardRect;
+    const bool is_busbar = shape == BlockShape::kBusbar ||
+                           (visual && visual->kind == BlockKind::kBusbar);
+    const bool is_obstacle = bit->second.pins.empty() && !is_busbar;
+    const bool borderless_power =
+        visual && canvas::render::IsBorderlessPowerGridSymbol(visual->type_id);
+    const QColor fg = (visual && visual->foreground_color != 0)
+                          ? TokenColor(visual->foreground_color)
+                          : core_col;
+
+    painter->save();
+    if (borderless_power) {
+      painter->setRenderHint(QPainter::Antialiasing, true);
+      const double pad_w = (2.0 + 0.5 * ow) * inv_zoom;
+      QPen halo_pen(trace_col, ow);
+      halo_pen.setCosmetic(true);
+      painter->setPen(halo_pen);
+      painter->setBrush(Qt::NoBrush);
+      painter->drawRoundedRect(r.adjusted(-pad_w, -pad_w, pad_w, pad_w),
+                               4.0 * inv_zoom, 4.0 * inv_zoom);
+      const QColor sym_fg =
+          (visual->foreground_color != 0)
+              ? TokenColor(visual->foreground_color)
+              : canvas_render_internal::DomainColor(
+                    visual->domain,
+                    scene_.visual.physical_domains_color_enabled,
+                    theme_config_);
+      const QFont body_font(!visual->font_family.empty()
+                                ? QString::fromUtf8(visual->font_family.c_str())
+                                : QStringLiteral("Arial"),
+                            visual->font_size > 0 ? visual->font_size : 10);
+      canvas::render::DrawBlockVectorSymbol(*painter, *visual, r, sym_fg,
+                                            body_font, false, theme_config_);
+      painter->restore();
+      continue;
+    }
+
+    const bool use_snapped_rect =
+        zoom_ >= 1.0 && canvas::render::IsAxisAlignedRectBlockShape(shape);
+    if (use_snapped_rect) {
+      const QRectF screen_rect =
+          QRectF(WorldToScreen(r.topLeft()), WorldToScreen(r.bottomRight()))
+              .normalized();
+      canvas::render::DrawBlockSelectionFrame(
+          *painter, screen_rect, zoom_, theme_config_.block_border_world_px,
+          trace_col, QColor(), /*draw_glow=*/false);
+      const QBrush snapped_fill =
+          ResolveTracedBlockFill(visual, shape, screen_rect, theme_config_);
+      canvas::render::DrawSnappedRectBlockBorder(
+          *painter, screen_rect, zoom_, theme_config_.block_border_world_px,
+          snapped_fill, fg, fg);
+      if (shape == BlockShape::kModelReference) {
+        const QRectF inner = r.adjusted(3.0, 3.0, -3.0, -3.0);
+        if (inner.width() > 6.0 && inner.height() > 6.0) {
+          QPen inner_pen(fg, std::max(0.7, bw * 0.75));
+          inner_pen.setCosmetic(true);
+          painter->setPen(inner_pen);
+          painter->setBrush(Qt::NoBrush);
+          painter->drawRect(inner);
+        }
+      }
+    } else {
+      const bool round_shape = shape == BlockShape::kPill ||
+                               shape == BlockShape::kGainTriangle ||
+                               shape == BlockShape::kSumCircle ||
+                               shape == BlockShape::kInBusElement ||
+                               shape == BlockShape::kOutBusElement;
+      painter->setRenderHint(QPainter::Antialiasing, true);
+      QPen halo_pen(trace_col, bw + 2.0 * ow, Qt::SolidLine, Qt::RoundCap,
+                    round_shape ? Qt::RoundJoin : Qt::MiterJoin);
+      halo_pen.setCosmetic(true);
+      painter->setPen(halo_pen);
+      painter->setBrush(Qt::NoBrush);
+      DrawOrientedBlockShape(painter, shape, r, visual, false, theme_config_,
+                             true, false, zoom_);
+      QPen tr_border_pen(fg, bw);
+      tr_border_pen.setCosmetic(true);
+      tr_border_pen.setJoinStyle(round_shape ? Qt::RoundJoin : Qt::MiterJoin);
+      painter->setPen(tr_border_pen);
+      painter->setBrush(
+          ResolveTracedBlockFill(visual, shape, r, theme_config_));
+      DrawOrientedBlockShape(painter, shape, r, visual, false, theme_config_,
+                             false, false, zoom_);
+    }
+
+    DrawBlockInnerGraphics(painter, bit->second, visual, shape, r, fg,
+                           is_obstacle);
+    DrawBlockSubsystemPreviewAndPorts(painter, bid, bit->second, visual, shape,
+                                      r);
     painter->restore();
   }
 
-  if (!trace_state_.traced_blocks.empty()) {
-    painter->save();
-    painter->setRenderHint(QPainter::Antialiasing, true);
-    const double bw = canvas::render::ComputeBlockBorderScreenWidthPx(
-        zoom_, theme_config_.block_border_world_px);
-    for (localroute::Id bid : trace_state_.traced_blocks) {
-      const auto bit = blocks.find(bid);
-      if (bit == blocks.end() || !bit->second.rect.Intersects(vp)) continue;
-      const localroute::Rect& br = bit->second.rect;
-      const QRectF r(br.l, br.t, br.r - br.l, br.b - br.t);
-      const CanvasBlockState* visual = canvas_model_.FindBlock(bid);
-      const BlockShape shape =
-          visual ? visual->shape : BlockShape::kStandardRect;
-      const bool borderless_power =
-          visual &&
-          canvas::render::IsBorderlessPowerGridSymbol(visual->type_id);
-      painter->setPen(
-          QPen(TokenColor(theme_config_.trace_path), 4.0 * inv_zoom));
-      painter->setBrush(Qt::NoBrush);
-      if (borderless_power) {
-        painter->drawRoundedRect(r.adjusted(-2.0, -2.0, 2.0, 2.0), 4.0, 4.0);
-        const QColor sym_fg =
-            (visual->foreground_color != 0)
-                ? TokenColor(visual->foreground_color)
-                : canvas_render_internal::DomainColor(
-                      visual->domain,
-                      scene_.visual.physical_domains_color_enabled,
-                      theme_config_);
-        const QFont body_font(
-            !visual->font_family.empty()
-                ? QString::fromUtf8(visual->font_family.c_str())
-                : QStringLiteral("Arial"),
-            visual->font_size > 0 ? visual->font_size : 10);
-        canvas::render::DrawBlockVectorSymbol(*painter, *visual, r, sym_fg,
-                                              body_font, false, theme_config_);
-      } else {
-        DrawOrientedBlockShape(painter, shape, r.adjusted(-2.0, -2.0, 2.0, 2.0),
-                               visual, false, theme_config_, true);
-        QPen tr_border_pen(TokenColor(theme_config_.block_border), bw);
-        tr_border_pen.setCosmetic(true);
-        tr_border_pen.setJoinStyle(Qt::MiterJoin);
-        painter->setPen(tr_border_pen);
-        painter->setBrush(visual && visual->fill_color != 0
-                              ? QBrush(TokenColor(visual->fill_color))
-                              : QBrush(TokenColor(theme_config_.block_fill)));
-        DrawOrientedBlockShape(painter, shape, r, visual, false, theme_config_,
-                               false);
-      }
-      if (visual && !visual->name.empty() &&
-          zoom_ * 10.0 >= theme_config_.text_lod_screen_px) {
-        painter->setPen(TokenColor(theme_config_.block_border));
-        painter->drawText(r.adjusted(4.0, 2.0, -4.0, -2.0), Qt::AlignCenter,
-                          QString::fromUtf8(visual->name.c_str()));
-      }
-    }
-    painter->restore();
-  }
+  // Pass 3: wire cores and solid arrowheads above traced block borders so
+  // incoming arrow tips are never chopped off by yellow block outlines.
+  draw_all_trace_wires(TraceWirePass::kCoreOnly);
 }
 
 void CanvasWidget::DrawLayer3Annotations(QPainter* painter,

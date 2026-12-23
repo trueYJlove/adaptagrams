@@ -8,6 +8,7 @@
 #include <QColor>
 #include <QFontDatabase>
 #include <QFontMetricsF>
+#include <QLinearGradient>
 #include <QPen>
 #include <algorithm>
 #include <cmath>
@@ -116,7 +117,15 @@ QColor ApplyBlockBorderZoomFade(const QColor& border_color, double zoom) {
 double ComputeBlockSelectionOutlineWidthPx(double zoom) {
   const double z = std::max(zoom, 0.05);
   const double t = std::clamp((z - 1.0) / 9.0, 0.0, 1.0);
-  return 2.0 + 4.5 * t;  // 100% -> 2.0px, 400% -> 3.5px, 1000% -> 6.5px
+  return 3.0 + 4.5 * t;  // 100% -> 3.0px, 400% -> 4.5px, 1000% -> 7.5px
+}
+
+QBrush MakeSubsystemFillBrush(const QRectF& target_rect) {
+  QLinearGradient grad(target_rect.topLeft(), target_rect.bottomLeft());
+  grad.setColorAt(0.0, QColor(255, 255, 255));
+  grad.setColorAt(0.45, QColor(250, 251, 252));
+  grad.setColorAt(1.0, QColor(220, 223, 228));
+  return QBrush(grad);
 }
 
 double ComputeBlockSelectionGlowWidthPx(double zoom) {
@@ -453,12 +462,16 @@ SnappedBlockFrame ComputeSnappedBlockFrame(const QRectF& screen_rect,
   const double r = std::max(l + 1.0, std::round(norm.right()));
   const double b = std::max(t + 1.0, std::round(norm.bottom()));
   const QRectF snapped(l, t, r - l, b - t);
-  const double hb = 0.5 * ComputeBlockBorderScreenWidthPx(zoom, border_base_px);
-  const QRectF outer = snapped.adjusted(-hb, -hb, hb, hb);
-  const double il = l + hb;
-  const double it = t + hb;
-  const double ir = std::max(il, r - hb);
-  const double ib = std::max(it, b - hb);
+  const int bw_px =
+      std::max(1, static_cast<int>(std::lround(
+                      ComputeBlockBorderScreenWidthPx(zoom, border_base_px))));
+  const double out_px = static_cast<double>(bw_px / 2);
+  const double in_px = static_cast<double>(bw_px - bw_px / 2);
+  const QRectF outer = snapped.adjusted(-out_px, -out_px, out_px, out_px);
+  const double il = l + in_px;
+  const double it = t + in_px;
+  const double ir = std::max(il, r - in_px);
+  const double ib = std::max(it, b - in_px);
   return {snapped, outer, QRectF(il, it, ir - il, ib - it)};
 }
 
@@ -498,7 +511,7 @@ void DrawBlockSelectionFrame(QPainter& painter, const QRectF& screen_rect,
                              const QColor& glow_color, bool draw_glow) {
   const SnappedBlockFrame f =
       ComputeSnappedBlockFrame(screen_rect, zoom, border_base_px);
-  const double ow = ComputeBlockSelectionOutlineWidthPx(zoom);
+  const double ow = std::round(ComputeBlockSelectionOutlineWidthPx(zoom));
   const QRectF oo = f.border_outer.adjusted(-ow, -ow, ow, ow);
   painter.save();
   painter.resetTransform();
@@ -531,6 +544,11 @@ void DrawBlockSelectionFrame(QPainter& painter, const QRectF& screen_rect,
 int ComputeSelectedWireHaloWidthPx(double zoom, bool is_reference) {
   if (is_reference) return 9;
   return (zoom < 3.0) ? 5 : 7;
+}
+
+int ComputeTraceWireHaloWidthPx(double zoom, bool active_candidate) {
+  const int base = (zoom < 3.0) ? 5 : ((zoom < 6.0) ? 7 : 9);
+  return active_candidate ? (base + 2) : base;
 }
 
 double ComputeSelectedArrowHaloWidthPx(double zoom, bool is_reference) {

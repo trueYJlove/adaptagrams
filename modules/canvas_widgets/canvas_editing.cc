@@ -120,14 +120,6 @@ localroute::Id CanvasWidget::AddPreparedBlock(const BlockTemplate& tmpl,
     const localroute::Id real_pin_id =
         blk.pins.empty() ? 0 : blk.pins.front().id;
     visual.port_labels = {{real_pin_id, "Bus", "sig", true}};
-  } else if (tmpl.shape == BlockShape::kSubsystem ||
-             tmpl.shape == BlockShape::kModelReference) {
-    visual.content_preview = {
-        {0.18, 0.28, 0.24, 0.36, BlockShape::kStandardRect},
-        {0.58, 0.28, 0.24, 0.36, BlockShape::kStandardRect}};
-    visual.content_preview_wires = {{{0.05, 0.46}, {0.18, 0.46}},
-                                    {{0.42, 0.46}, {0.58, 0.46}},
-                                    {{0.82, 0.46}, {0.95, 0.46}}};
   }
 
   ClearAllSelectionSets();
@@ -1098,6 +1090,10 @@ void CanvasWidget::CreateSubsystemFromSelection() {
 
   scene_.routing.next_block_id = snap_next_block_id;
   scene_.routing.next_conn_id = snap_next_conn_id;
+  if (CanvasBlockState* owner_vis = canvas_model_.FindBlock(sub_id)) {
+    snap->UpdatePreview(owner_vis);
+  }
+  scene_.pages.content_preview_cache.erase(sub_id);
   scene_.pages.saved_pages[sub_id] = std::move(snap);
 
   EditPayload sub_cmd;

@@ -5,6 +5,7 @@
 #ifndef LOCALROUTE_CANVAS_RENDER_RENDER_PASSES_H_
 #define LOCALROUTE_CANVAS_RENDER_RENDER_PASSES_H_
 
+#include <QBrush>
 #include <QColor>
 #include <QFont>
 #include <QPen>
@@ -52,8 +53,12 @@ double ComputeBlockBorderOpacityFactor(double zoom);
 QColor ApplyBlockBorderZoomFade(const QColor& border_color, double zoom);
 
 /// Computes smooth continuous selection outline width in screen px across all
-/// zoom factors (2.0 px at 100% up to 6.5 px at 1000%).
+/// zoom factors (3.0 px at 100% up to 7.5 px at 1000%).
 double ComputeBlockSelectionOutlineWidthPx(double zoom);
+
+/// Builds a vertical white-to-light-grey gradient brush for default subsystem
+/// block bodies using explicit rectangle coordinates (no ObjectMode).
+QBrush MakeSubsystemFillBrush(const QRectF& target_rect);
 
 /// Computes smooth continuous selection outer glow width in screen px.
 double ComputeBlockSelectionGlowWidthPx(double zoom);
@@ -161,6 +166,10 @@ void DrawBlockSelectionFrame(QPainter& painter, const QRectF& screen_rect,
 /// Computes odd-integer screen-space highlight halo width in [5, 9] px for
 /// selected signal wires so a 1 px pure-black core always stays centered.
 int ComputeSelectedWireHaloWidthPx(double zoom, bool is_reference);
+
+/// Computes strictly odd-integer screen-space trace halo width that grows
+/// with zoom so a centered 1 px wire core stays symmetric on both sides.
+int ComputeTraceWireHaloWidthPx(double zoom, bool active_candidate = false);
 
 /// Computes zoom-responsive cosmetic screen-space pen width for the outer
 /// selection halo stroked around a selected arrowhead polygon (visible outer

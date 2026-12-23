@@ -556,6 +556,47 @@ int main(int argc, char* argv[]) {
               "GridBackgroundPass must fill viewport with canvas_background");
     }
 
+    // 14) Selection 3px baseline, odd symmetric trace halo scaling, and
+    //     default subsystem vertical gradient brush contract.
+    {
+      Require(
+          std::abs(canvas::render::ComputeBlockSelectionOutlineWidthPx(1.0) -
+                   3.0) < 1e-6 &&
+              std::abs(
+                  canvas::render::ComputeBlockSelectionOutlineWidthPx(4.0) -
+                  4.5) < 1e-6 &&
+              std::abs(
+                  canvas::render::ComputeBlockSelectionOutlineWidthPx(10.0) -
+                  7.5) < 1e-6,
+          "Block selection outline width must scale 3.0px@1x -> 4.5px@4x -> "
+          "7.5px@10x");
+      for (double z : {0.5, 1.0, 2.5, 3.0, 5.5, 6.0, 10.0}) {
+        const int base_w =
+            canvas::render::ComputeTraceWireHaloWidthPx(z, false);
+        const int act_w = canvas::render::ComputeTraceWireHaloWidthPx(z, true);
+        Require((base_w % 2) == 1 && (act_w % 2) == 1 && act_w == base_w + 2,
+                "Trace wire halo width must be strictly odd and active +2px");
+      }
+      Require(
+          canvas::render::ComputeTraceWireHaloWidthPx(1.0, false) == 5 &&
+              canvas::render::ComputeTraceWireHaloWidthPx(3.0, false) == 7 &&
+              canvas::render::ComputeTraceWireHaloWidthPx(6.0, false) == 9,
+          "Trace wire halo width buckets must be 5/7/9");
+      QImage sub_img(64, 64, QImage::Format_ARGB32_Premultiplied);
+      sub_img.fill(Qt::transparent);
+      QPainter sp(&sub_img);
+      const QRectF r(0.0, 0.0, 64.0, 64.0);
+      sp.fillRect(r, canvas::render::MakeSubsystemFillBrush(r));
+      sp.end();
+      const QColor top_c = sub_img.pixelColor(32, 0);
+      const QColor bot_c = sub_img.pixelColor(32, 63);
+      Require(top_c.red() == 255 && top_c.green() == 255 && top_c.blue() == 255,
+              "Subsystem gradient top must start at pure white");
+      Require(
+          bot_c.red() < top_c.red() - 15 && bot_c.blue() < top_c.blue() - 15,
+          "Subsystem gradient bottom must shade smoothly darker than top");
+    }
+
     std::cout << "VISUAL_GOLDEN_TESTS_PASS" << std::endl;
     return 0;
   } catch (const std::exception& e) {

@@ -398,14 +398,19 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
       {
         const QImage simg = b3c->grab().toImage();
         const localroute::Rect wb1_r = b3c->router_view().block(wb1).rect;
-        const QPointF top_mid = CanvasTestPeer::StepSmokeWorldToScreen(b3c, QPointF((wb1_r.l + wb1_r.r) * 0.5, wb1_r.t));
-        const QColor black_edge = pixel_at_screen(simg, top_mid.x(), top_mid.y());
+        const QPointF top_mid = CanvasTestPeer::StepSmokeWorldToScreen(
+            b3c, QPointF((wb1_r.l + wb1_r.r) * 0.5, wb1_r.t));
+        const double snapped_top_x = std::round(top_mid.x());
+        const double snapped_top_y = std::round(top_mid.y());
+        const QColor black_edge =
+            pixel_at_screen(simg, snapped_top_x, snapped_top_y);
         const QColor outer_blue =
-            pixel_at_screen(simg, top_mid.x(), top_mid.y() - 2.4);
+            pixel_at_screen(simg, snapped_top_x, snapped_top_y - 2.0);
         require(black_edge.red() < 110 && black_edge.green() < 110 &&
                     black_edge.blue() < 110 &&
                     outer_blue.blue() > outer_blue.red() + 60,
-                "Batch 3: Block selection outline must hug outside black border without covering it");
+                "Batch 3: Block selection outline must hug outside black "
+                "border without covering it");
       }
 
       // Verify two-pass selected wire (pure rgb(0,0,0) core inside pure non-gradient
@@ -2425,13 +2430,403 @@ void RunUiTestsBatch3(const UiTestContext& /*ctx*/) {
                 vimg.height() - 1);
             require(vimg.pixelColor(near_x, slant_top_y).red() > 240 &&
                         vimg.pixelColor(near_x, slant_bot_y).red() > 240,
-                    "Batch 4.7: kVirtualBus rails must trim cleanly behind arrow slant without poking out");
+                    "Batch 4.7: kVirtualBus rails must trim cleanly behind "
+                    "arrow slant without poking out");
+          }
+        }
+
+        // (h) 3px selection outline @1x, subsystem gradient & schematic
+        // preview,
+        //     and symmetric zoom-locked Trace Mode highlight (wire + block).
+        {
+          // h1) 3px blue selection outline at 100% with zero white gap.
+          b3c->LoadTopology(0);
+          const localroute::Id sel3_blk =
+              b3c->AddBlockFromTemplate(u_tmpl, QPointF(0.0, 0.0));
+          const localroute::Rect sel3_r =
+              b3c->router_view().block(sel3_blk).rect;
+          CanvasTestPeer::StepSmokeSelectBlocks(b3c, {sel3_blk});
+          b3c->ResetLocalView();
+          CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 1.0);
+          CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -250.0));
+          QApplication::processEvents();
+          const QImage s3_img = b3c->grab().toImage();
+          const qreal s3_dpr = s3_img.devicePixelRatio();
+          const QPointF s3_top = CanvasTestPeer::StepSmokeWorldToScreen(
+              b3c, QPointF((sel3_r.l + sel3_r.r) * 0.5, sel3_r.t));
+          const int s3_x =
+              std::clamp(static_cast<int>(std::lround(s3_top.x() * s3_dpr)), 0,
+                         s3_img.width() - 1);
+          const int s3_cy = static_cast<int>(std::lround(s3_top.y() * s3_dpr));
+          int black_y = -1;
+          for (int dy = -4; dy <= 4; ++dy) {
+            const int yy = std::clamp(s3_cy + dy, 0, s3_img.height() - 1);
+            if (s3_img.pixelColor(s3_x, yy) == QColor(0, 0, 0)) {
+              black_y = yy;
+              break;
+            }
+          }
+          require(
+              black_y > 0,
+              "Batch 4.7(h): Selected block must have pure black top border");
+          int blue_px = 0;
+          bool white_gap = false;
+          for (int y = black_y - 1; y >= std::max(0, black_y - 8); --y) {
+            const QColor c = s3_img.pixelColor(s3_x, y);
+            if (c.blue() - c.red() > 120) {
+              ++blue_px;
+            } else {
+              if (blue_px == 0 && c == QColor(255, 255, 255)) white_gap = true;
+              break;
+            }
+          }
+          require(!white_gap &&
+                      blue_px == static_cast<int>(std::lround(3.0 * s3_dpr)),
+                  "Batch 4.7(h): Default 1x selection border must be 3px solid "
+                  "blue with zero gap");
+
+          // h2) Empty Subsystem keeps clean gradient (no fake preview),
+          //     while CreateSubsystemFromSelection immediately builds real
+          //     internal topology preview and preserves it across Undo/Redo.
+          b3c->LoadTopology(0);
+          BlockTemplate sub_tmpl = u_tmpl;
+          sub_tmpl.name = QStringLiteral("Subsystem");
+          sub_tmpl.kind = BlockKind::kSubsystem;
+          sub_tmpl.shape = BlockShape::kSubsystem;
+          sub_tmpl.width = 220.0;
+          sub_tmpl.height = 140.0;
+          const localroute::Id sub_id =
+              b3c->AddBlockFromTemplate(sub_tmpl, QPointF(0.0, 0.0));
+          const CanvasBlockState* empty_sub_vis =
+              b3c->canvas_model().FindBlock(sub_id);
+          require(empty_sub_vis != nullptr &&
+                      empty_sub_vis->content_preview.empty() &&
+                      empty_sub_vis->content_preview_wires.empty(),
+                  "Batch 4.7(h): Newly added empty Subsystem must have no "
+                  "hardcoded fake preview");
+          const localroute::Rect sub_r = b3c->router_view().block(sub_id).rect;
+          b3c->ClearSelection();
+          b3c->ResetLocalView();
+          CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 1.0);
+          CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -250.0));
+          QApplication::processEvents();
+          const QImage sub_img = b3c->grab().toImage();
+          const qreal sub_dpr = sub_img.devicePixelRatio();
+          const QPointF sub_top_s = CanvasTestPeer::StepSmokeWorldToScreen(
+              b3c, QPointF(sub_r.l + 18.0, sub_r.t + 10.0));
+          const QPointF sub_bot_s = CanvasTestPeer::StepSmokeWorldToScreen(
+              b3c, QPointF(sub_r.l + 18.0, sub_r.b - 10.0));
+          const QColor sub_top_c = sub_img.pixelColor(
+              std::clamp(static_cast<int>(std::lround(sub_top_s.x() * sub_dpr)),
+                         0, sub_img.width() - 1),
+              std::clamp(static_cast<int>(std::lround(sub_top_s.y() * sub_dpr)),
+                         0, sub_img.height() - 1));
+          const QColor sub_bot_c = sub_img.pixelColor(
+              std::clamp(static_cast<int>(std::lround(sub_bot_s.x() * sub_dpr)),
+                         0, sub_img.width() - 1),
+              std::clamp(static_cast<int>(std::lround(sub_bot_s.y() * sub_dpr)),
+                         0, sub_img.height() - 1));
+          require(sub_top_c.red() > sub_bot_c.red() + 10,
+                  "Batch 4.7(h): Subsystem body must render a top-to-bottom "
+                  "vertical gradient");
+
+          // Grouped subsystem from 2 blocks + 1 wire shows real topology.
+          b3c->LoadTopology(0);
+          const localroute::Id gs_a =
+              b3c->AddBlockFromTemplate(u_tmpl, QPointF(-90.0, 0.0));
+          const localroute::Id gs_b =
+              b3c->AddBlockFromTemplate(u_tmpl, QPointF(90.0, 0.0));
+          (void)b3c->AddWire(gs_a, 200, gs_b, 100);
+          QApplication::processEvents();
+          CanvasTestPeer::StepSmokeSelectBlocks(b3c, {gs_a, gs_b});
+          b3c->CreateSubsystemFromSelection();
+          require(b3c->router_view().all_blocks().size() == 1u,
+                  "Batch 4.7(h): Grouping 2 blocks must produce 1 Subsystem");
+          const localroute::Id gs_sub_id =
+              b3c->router_view().all_blocks().begin()->first;
+          const CanvasBlockState* gs_vis =
+              b3c->canvas_model().FindBlock(gs_sub_id);
+          require(gs_vis != nullptr && gs_vis->content_preview.size() == 2u &&
+                      !gs_vis->content_preview_wires.empty(),
+                  "Batch 4.7(h): Grouped Subsystem must immediately populate "
+                  "real child topology preview");
+          const localroute::Rect gs_r =
+              b3c->router_view().block(gs_sub_id).rect;
+          b3c->ClearSelection();
+          b3c->ResetLocalView();
+          CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 1.0);
+          CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -250.0));
+          QApplication::processEvents();
+          const QImage gs_img = b3c->grab().toImage();
+          const qreal gs_dpr = gs_img.devicePixelRatio();
+          const QPointF pv0 = CanvasTestPeer::StepSmokeWorldToScreen(
+              b3c, QPointF(gs_r.l + 20.0, gs_r.t + 10.0));
+          const QPointF pv1 = CanvasTestPeer::StepSmokeWorldToScreen(
+              b3c, QPointF(gs_r.r - 20.0, gs_r.b - 10.0));
+          bool saw_preview_ink = false;
+          for (int y =
+                   std::max(0, static_cast<int>(std::lround(pv0.y() * gs_dpr)));
+               y <= std::min(gs_img.height() - 1,
+                             static_cast<int>(std::lround(pv1.y() * gs_dpr)));
+               ++y) {
+            for (int x = std::max(
+                     0, static_cast<int>(std::lround(pv0.x() * gs_dpr)));
+                 x <= std::min(gs_img.width() - 1,
+                               static_cast<int>(std::lround(pv1.x() * gs_dpr)));
+                 ++x) {
+              const QColor c = gs_img.pixelColor(x, y);
+              if (c.red() < 200 && c.green() < 200 && c.blue() < 200) {
+                saw_preview_ink = true;
+                break;
+              }
+            }
+            if (saw_preview_ink) break;
+          }
+          require(saw_preview_ink,
+                  "Batch 4.7(h): Grouped Subsystem must render visible real "
+                  "preview strokes");
+          require(b3c->Undo() && b3c->router_view().all_blocks().size() == 2u,
+                  "Batch 4.7(h): Undo CreateSubsystem must restore 2 blocks");
+          require(b3c->Redo() && b3c->router_view().all_blocks().size() == 1u,
+                  "Batch 4.7(h): Redo CreateSubsystem must restore Subsystem");
+          const CanvasBlockState* gs_redo_vis =
+              b3c->canvas_model().FindBlock(gs_sub_id);
+          require(gs_redo_vis != nullptr &&
+                      gs_redo_vis->content_preview.size() == 2u &&
+                      !gs_redo_vis->content_preview_wires.empty(),
+                  "Batch 4.7(h): Redo CreateSubsystem must preserve real "
+                  "child topology preview");
+
+          // h3) Trace Mode: symmetric wire halo & zero-gap zoom-locked block
+          // border.
+          b3c->LoadTopology(0);
+          const localroute::Id tr_a =
+              b3c->AddBlockFromTemplate(u_tmpl, QPointF(-100.0, 0.0));
+          const localroute::Id tr_b =
+              b3c->AddBlockFromTemplate(u_tmpl, QPointF(100.0, 0.0));
+          const localroute::Id tr_cid = b3c->AddWire(tr_a, 200, tr_b, 100);
+          const localroute::Rect tr_br = b3c->router_view().block(tr_b).rect;
+          b3c->ClearSelection();
+          CanvasTestPeer::StepSmokeStartTrace(b3c, tr_cid, /*to_source=*/false);
+          b3c->ResetLocalView();
+          CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -250.0));
+          auto is_trace_yellow = [](const QColor& c) {
+            return c.red() > 180 && c.green() > 140 && c.blue() < 120;
+          };
+          int tr_blk_px_1x = 0;
+          int tr_blk_px_4x = 0;
+          for (double z : {1.0, 1.75, 4.0}) {
+            CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z);
+            QApplication::processEvents();
+            const QImage timg = b3c->grab().toImage();
+            const qreal tdpr = timg.devicePixelRatio();
+            if (tdpr <= 1.05 && (z == 1.0 || z == 4.0)) {
+              const QPointF wmid = CanvasTestPeer::StepSmokeWorldToScreen(
+                  b3c, QPointF(0.0, 0.0));
+              const int wx =
+                  std::clamp(static_cast<int>(std::lround(wmid.x() * tdpr)), 0,
+                             timg.width() - 1);
+              const int wcy = static_cast<int>(std::lround(wmid.y() * tdpr));
+              int core_y = -1;
+              for (int dy = -6; dy <= 6; ++dy) {
+                const int yy = std::clamp(wcy + dy, 0, timg.height() - 1);
+                const QColor c = timg.pixelColor(wx, yy);
+                if (c.red() < 40 && c.green() < 40 && c.blue() < 40) {
+                  core_y = yy;
+                  break;
+                }
+              }
+              require(core_y > 0,
+                      "Batch 4.7(h): Traced wire must keep centered dark core");
+              int top_y = 0;
+              for (int y = core_y - 1; y >= std::max(0, core_y - 10); --y) {
+                if (is_trace_yellow(timg.pixelColor(wx, y)))
+                  ++top_y;
+                else
+                  break;
+              }
+              int bot_y = 0;
+              for (int y = core_y + 1;
+                   y <= std::min(timg.height() - 1, core_y + 10); ++y) {
+                if (is_trace_yellow(timg.pixelColor(wx, y)))
+                  ++bot_y;
+                else
+                  break;
+              }
+              const int expected_side = (z < 3.0) ? 2 : 3;
+              require(top_y == bot_y && top_y == expected_side,
+                      "Batch 4.7(h): Traced wire yellow halo must be strictly "
+                      "symmetric and scale with zoom");
+            }
+
+            const QPointF btop = CanvasTestPeer::StepSmokeWorldToScreen(
+                b3c, QPointF((tr_br.l + tr_br.r) * 0.5, tr_br.t));
+            const int bx =
+                std::clamp(static_cast<int>(std::lround(btop.x() * tdpr)), 0,
+                           timg.width() - 1);
+            const int bcy = static_cast<int>(std::lround(btop.y() * tdpr));
+            int b_black_y = -1;
+            for (int dy = -6; dy <= 6; ++dy) {
+              const int yy = std::clamp(bcy + dy, 0, timg.height() - 1);
+              if (timg.pixelColor(bx, yy) == QColor(0, 0, 0)) {
+                b_black_y = yy;
+                break;
+              }
+            }
+            require(
+                b_black_y > 0,
+                "Batch 4.7(h): Traced block must preserve pure black border");
+            int yellow_px = 0;
+            for (int y = b_black_y - 1; y >= std::max(0, b_black_y - 12); --y) {
+              if (is_trace_yellow(timg.pixelColor(bx, y)))
+                ++yellow_px;
+              else
+                break;
+            }
+            require(yellow_px >= 2,
+                    "Batch 4.7(h): Traced block yellow border must hug block "
+                    "border with zero gap");
+            if (z == 1.0) tr_blk_px_1x = yellow_px;
+            if (z == 4.0) tr_blk_px_4x = yellow_px;
+          }
+          require(tr_blk_px_4x > tr_blk_px_1x,
+                  "Batch 4.7(h): Traced block yellow border thickness must "
+                  "grow with zoom");
+
+          // h4) Control block border width progresses cleanly 1->1->2->3->4 px.
+          CanvasTestPeer::StepSmokeKeyPress(
+              b3c, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
+          b3c->LoadTopology(0);
+          const localroute::Id bw_blk =
+              b3c->AddBlockFromTemplate(u_tmpl, QPointF(0.0, 0.0));
+          const localroute::Rect bw_r = b3c->router_view().block(bw_blk).rect;
+          b3c->ClearSelection();
+          b3c->ResetLocalView();
+          CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -250.0));
+          const std::pair<double, int> bw_cases[] = {
+              {1.0, 1}, {1.5, 1}, {4.0, 2}, {7.0, 3}, {10.0, 4}};
+          for (const auto& [z, expected_px] : bw_cases) {
+            CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, z);
+            QApplication::processEvents();
+            const QImage bimg = b3c->grab().toImage();
+            const qreal bdpr = bimg.devicePixelRatio();
+            if (bdpr > 1.05) continue;
+            const QPointF top_mid = CanvasTestPeer::StepSmokeWorldToScreen(
+                b3c, QPointF((bw_r.l + bw_r.r) * 0.5, bw_r.t));
+            const int bx =
+                std::clamp(static_cast<int>(std::lround(top_mid.x() * bdpr)), 0,
+                           bimg.width() - 1);
+            const int bcy = static_cast<int>(std::lround(top_mid.y() * bdpr));
+            int first_black = -1;
+            for (int dy = -6; dy <= 6; ++dy) {
+              const int yy = std::clamp(bcy + dy, 0, bimg.height() - 1);
+              if (bimg.pixelColor(bx, yy) == QColor(0, 0, 0)) {
+                first_black = yy;
+                break;
+              }
+            }
+            require(first_black >= 0,
+                    "Batch 4.7(h4): Control block top border must be pure "
+                    "black");
+            int black_run = 0;
+            for (int y = first_black;
+                 y <= std::min(bimg.height() - 1, first_black + 10); ++y) {
+              if (bimg.pixelColor(bx, y) == QColor(0, 0, 0))
+                ++black_run;
+              else
+                break;
+            }
+            require(black_run == expected_px,
+                    "Batch 4.7(h4): Control block border must progress "
+                    "1->1->2->3->4 px across 1x/1.5x/4x/7x/10x");
+          }
+
+          // h5) Same-net control-flow '+' crossings from dragging a branch left
+          //     across sibling vertical drops: zero bottom solder dots and
+          //     render tunnel fades / hop arcs according to active cross style.
+          {
+            const auto saved_cross_style = b3c->cross_style();
+            b3c->SetRouteMode(CanvasWidget::RouteMode::kSync);
+            b3c->LoadTopology(0);
+            const localroute::Id sn_src =
+                b3c->AddBlockFromTemplate(u_tmpl, QPointF(0.0, 0.0));
+            const localroute::Id sn_d1 =
+                b3c->AddBlockFromTemplate(u_tmpl, QPointF(160.0, 180.0));
+            const localroute::Id sn_d2 =
+                b3c->AddBlockFromTemplate(u_tmpl, QPointF(180.0, 260.0));
+            const localroute::Id sn_d3 =
+                b3c->AddBlockFromTemplate(u_tmpl, QPointF(260.0, 100.0));
+            const localroute::Id sn_c1 = b3c->AddWire(sn_src, 200, sn_d1, 100);
+            const localroute::Id sn_c2 = b3c->AddWire(sn_src, 200, sn_d2, 100);
+            const localroute::Id sn_c3 = b3c->AddWire(sn_src, 200, sn_d3, 100);
+            const localroute::Point sp_pt =
+                b3c->router_view().route(sn_c1).points.front();
+            const double x1 = sp_pt.x + 28.0;
+            const double x2 = sp_pt.x + 48.0;
+            const double x3 = sp_pt.x + 12.0;
+            auto first_vert_seg = [&](localroute::Id cid) -> std::size_t {
+              const auto& pts = b3c->router_view().route(cid).points;
+              for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+                if (std::abs(pts[i].x - pts[i + 1].x) <= 1e-3 &&
+                    std::abs(pts[i + 1].y - pts[i].y) > 1.0) {
+                  return i;
+                }
+              }
+              return 1;
+            };
+            require(CanvasTestPeer::StepSmokeSegmentDrag(
+                        b3c, sn_c1, first_vert_seg(sn_c1), x1) &&
+                        CanvasTestPeer::StepSmokeSegmentDrag(
+                            b3c, sn_c2, first_vert_seg(sn_c2), x2) &&
+                        CanvasTestPeer::StepSmokeSegmentDrag(
+                            b3c, sn_c3, first_vert_seg(sn_c3), x3),
+                    "Batch 4.7(h5): Must drag sibling vertical segments into "
+                    "crossing layout");
+            const double y_cross =
+                b3c->router_view().route(sn_c3).points.back().y;
+            const auto& r1_pts = b3c->router_view().route(sn_c1).points;
+            const auto& r2_pts = b3c->router_view().route(sn_c2).points;
+            const double r1_x = r1_pts[first_vert_seg(sn_c1)].x;
+            const double r2_x = r2_pts[first_vert_seg(sn_c2)].x;
+            b3c->ClearSelection();
+            b3c->ResetLocalView();
+            CanvasTestPeer::StepSmokeSetZoomKeepingCenter(b3c, 1.0);
+            CanvasTestPeer::StepSmokeMouseMove(b3c, QPointF(0.0, -250.0));
+            const auto joints =
+                b3c->router_view().ComputeSolderJoints({sn_c1, sn_c2, sn_c3});
+            bool has_bottom_dot = false;
+            for (const auto& j : joints) {
+              if (std::abs(j.y - y_cross) < 1.0 &&
+                  (std::abs(j.x - r1_x) < 1.0 || std::abs(j.x - r2_x) < 1.0)) {
+                has_bottom_dot = true;
+              }
+            }
+            require(!has_bottom_dot,
+                    "Batch 4.7(h5): Same-net control '+' crossings must not "
+                    "emit solder dots");
+
+            b3c->SetCrossStyle(canvas::core::CrossStyle::kTunnel);
+            QApplication::processEvents();
+            (void)b3c->grab();
+            require(CanvasTestPeer::StepSmokeCrossingFadeCount(b3c) >= 2u,
+                    "Batch 4.7(h5): Tunnel mode must render gap fades at "
+                    "same-net control '+' crossings");
+
+            b3c->SetCrossStyle(canvas::core::CrossStyle::kHop);
+            QApplication::processEvents();
+            (void)b3c->grab();
+            require(CanvasTestPeer::StepSmokeHopCount(b3c) >= 2u,
+                    "Batch 4.7(h5): Hop mode must render hop arcs at same-net "
+                    "control '+' crossings");
+
+            b3c->SetCrossStyle(saved_cross_style);
           }
         }
       }
 
       // Phase 2 Track A Batch 2:
-      // (a) Large topology (>256 wires) zoom & Space+drag pan spatial culling check.
+      // (a) Large topology (>256 wires) zoom & Space+drag pan spatial culling
+      // check.
       {
         b3c->SetRouteMode(CanvasWidget::RouteMode::kSync);
         b3c->LoadTopology(0);

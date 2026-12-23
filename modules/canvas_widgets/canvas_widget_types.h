@@ -294,6 +294,8 @@ struct ContentPreviewEntry {
   QPixmap pixmap;
   double dpr = 1.0;
   std::uint64_t version = 0;
+  int logical_w = 0;
+  int logical_h = 0;
 };
 
 }  // namespace canvas_widget_detail

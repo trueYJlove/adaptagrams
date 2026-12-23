@@ -164,7 +164,7 @@ QVector<QLineF>* CanvasWidget::SignalBucketLines(int bucket) {
   return &render_state_.signal_scratch.Lines(bucket);
 }
 
-void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
+void CanvasWidget::DrawLayer2SignalsWires(QPainter* /*painter*/,
                                           const localroute::Rect& vp,
                                           Layer2RenderState* st) {
   const auto& view = ActiveView();
@@ -177,44 +177,6 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
   const auto& highlighted = IsMarqueeBackdropPass()
                                 ? kNoHighlights
                                 : interaction_.selection.highlighted_conns;
-
-  // Trace mode under-bands (5px yellow/blue/red under signals).
-  if (trace_state_.active) {
-    painter->setRenderHint(QPainter::Antialiasing, true);
-    auto draw_trace_band = [&](const std::unordered_set<localroute::Id>& set,
-                               const QColor& col) {
-      if (set.empty()) return;
-      QPen p(col, 5.0 * inv_zoom, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-      painter->setPen(p);
-      for (localroute::Id cid : set) {
-        const auto rit = routes.find(cid);
-        if (rit == routes.end() || rit->second.points.size() < 2) continue;
-        QPolygonF poly;
-        for (const auto& pt : rit->second.points) poly << QPointF(pt.x, pt.y);
-        painter->drawPolyline(poly);
-      }
-    };
-    draw_trace_band(trace_state_.traced_conns,
-                    TokenColor(theme_config_.trace_path));
-    draw_trace_band(trace_state_.custom_conns,
-                    TokenColor(theme_config_.trace_custom));
-    for (int i = 0; i < static_cast<int>(trace_state_.candidate_conns.size());
-         ++i) {
-      const localroute::Id cid =
-          trace_state_.candidate_conns[static_cast<std::size_t>(i)];
-      const auto rit = routes.find(cid);
-      if (rit == routes.end() || rit->second.points.size() < 2) continue;
-      QColor c = TokenColor(theme_config_.trace_candidate);
-      if (i == trace_state_.active_candidate_idx) c = c.lighter(115);
-      painter->setPen(
-          QPen(c, (i == trace_state_.active_candidate_idx ? 6.0 : 4.0) * inv_zoom,
-               Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-      QPolygonF poly;
-      for (const auto& pt : rit->second.points) poly << QPointF(pt.x, pt.y);
-      painter->drawPolyline(poly);
-    }
-    painter->setRenderHint(QPainter::Antialiasing, false);
-  }
 
   auto& sig = render_state_.signal_scratch;
   sig.ClearFrameSegments();
@@ -633,8 +595,15 @@ void CanvasWidget::DrawLayer2SignalsWires(QPainter* painter,
   }
 
   if (st->draw_solder && !visible_conn_ids.empty()) {
-    std::vector<localroute::Point> all_joints =
-        view.ComputeSolderJoints(visible_conn_ids, &conn_net_ids);
+    std::unordered_map<localroute::Id, std::uint64_t> phys_net_ids;
+    for (const auto& kv : conn_net_ids) {
+      if (ResolveRenderSignal(canvas_model_, kv.first).type ==
+          SignalType::kPhysical) {
+        phys_net_ids.emplace(kv.first, kv.second);
+      }
+    }
+    std::vector<localroute::Point> all_joints = view.ComputeSolderJoints(
+        visible_conn_ids, phys_net_ids.empty() ? nullptr : &phys_net_ids);
     if (highlighted.empty()) {
       st->normal_solder_joints = std::move(all_joints);
     } else {

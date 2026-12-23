@@ -809,14 +809,32 @@ void CanvasPageSnapshot::UpdatePreview(CanvasBlockState* owner) const {
       bounds.r = std::max(bounds.r, rect.r);
       bounds.b = std::max(bounds.b, rect.b);
     }
-    const double bw = std::max(1.0, bounds.r - bounds.l);
-    const double bh = std::max(1.0, bounds.b - bounds.t);
+    for (const auto& rkv : router->all_routes()) {
+      for (const localroute::Point& pt : rkv.second.points) {
+        bounds.l = std::min(bounds.l, pt.x);
+        bounds.t = std::min(bounds.t, pt.y);
+        bounds.r = std::max(bounds.r, pt.x);
+        bounds.b = std::max(bounds.b, pt.y);
+      }
+    }
+    const double raw_w = std::max(1.0, bounds.r - bounds.l);
+    const double raw_h = std::max(1.0, bounds.b - bounds.t);
+    const double pad_x = std::max(16.0, raw_w * 0.08);
+    const double pad_y = std::max(16.0, raw_h * 0.08);
+    const double padded_w = raw_w + 2.0 * pad_x;
+    const double padded_h = raw_h + 2.0 * pad_y;
+    const double bw = std::max(padded_w, std::max(200.0, padded_h * 1.35));
+    const double bh = std::max(padded_h, std::max(110.0, padded_w * 0.50));
+    const double cx = 0.5 * (bounds.l + bounds.r);
+    const double cy = 0.5 * (bounds.t + bounds.b);
+    const double origin_x = cx - 0.5 * bw;
+    const double origin_y = cy - 0.5 * bh;
     for (std::size_t i = 0; i < std::min<std::size_t>(12, child_ids.size());
          ++i) {
       const localroute::Rect& rect = child_blocks.at(child_ids[i]).rect;
       const CanvasBlockState* child_state = model.FindBlock(child_ids[i]);
       owner->content_preview.push_back(
-          {(rect.l - bounds.l) / bw, (rect.t - bounds.t) / bh,
+          {(rect.l - origin_x) / bw, (rect.t - origin_y) / bh,
            (rect.r - rect.l) / bw, (rect.b - rect.t) / bh,
            child_state ? child_state->shape : BlockShape::kStandardRect});
     }
@@ -824,8 +842,8 @@ void CanvasPageSnapshot::UpdatePreview(CanvasBlockState* owner) const {
       const auto& pts = rkv.second.points;
       for (std::size_t j = 1; j < pts.size(); ++j) {
         owner->content_preview_wires.push_back(
-            {{(pts[j - 1].x - bounds.l) / bw, (pts[j - 1].y - bounds.t) / bh},
-             {(pts[j].x - bounds.l) / bw, (pts[j].y - bounds.t) / bh}});
+            {{(pts[j - 1].x - origin_x) / bw, (pts[j - 1].y - origin_y) / bh},
+             {(pts[j].x - origin_x) / bw, (pts[j].y - origin_y) / bh}});
       }
     }
   }

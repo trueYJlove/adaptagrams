@@ -137,7 +137,7 @@ void VisitNearby(const ActiveLines& active, double line, Id wire, Visit visit) {
 void FindInteriorJoints(const std::vector<Segment>& segments,
                         const std::vector<Segment>& perpendicular,
                         const std::vector<Vertex>& vertices, bool vertical,
-                        Candidates& joints) {
+                        bool detect_crossings, Candidates& joints) {
   if (segments.empty()) return;
   if (segments.size() <= kDirectLimit) {
     for (const auto& s : segments) {
@@ -148,7 +148,7 @@ void FindInteriorJoints(const std::vector<Segment>& segments,
           joints.insert(v.point);
         }
       }
-      if (!vertical) {
+      if (!vertical && detect_crossings) {
         for (const auto& t : perpendicular) {
           if (s.wire != t.wire && StrictlyInside(s, t.line) &&
               StrictlyInside(t, s.line)) {
@@ -170,7 +170,7 @@ void FindInteriorJoints(const std::vector<Segment>& segments,
   };
   std::vector<Event> events;
   events.reserve(2 * segments.size() + vertices.size() +
-                 (vertical ? 0 : perpendicular.size()));
+                 (!vertical && detect_crossings ? perpendicular.size() : 0));
   for (const Segment& s : segments) {
     if (s.lo + kEps >= s.hi - kEps) continue;
     events.push_back({s.lo + kEps, s.line, s.line, s.wire, kEnter});
@@ -180,7 +180,7 @@ void FindInteriorJoints(const std::vector<Segment>& segments,
     const auto q = Position(vertical, v.point.x, v.point.y);
     events.push_back({q.x, q.y, q.y, v.wire, kVertex});
   }
-  if (!vertical) {
+  if (!vertical && detect_crossings) {
     for (const Segment& s : perpendicular)
       events.push_back({s.line, s.lo + kEps, s.hi - kEps, s.wire, kCross});
   }
@@ -399,8 +399,14 @@ std::vector<Point> LocalOrthogonalRouter::ComputeSolderJoints(
     }
 
     Candidates candidates;
-    FindInteriorJoints(horizontal, vertical, vertices, false, candidates);
-    FindInteriorJoints(vertical, horizontal, vertices, true, candidates);
+    // Control-flow nets grouped by (src, sp) are directed branch trees: a '+'
+    // crossing between sibling branches is NOT a solder junction. Keep '+'
+    // junction semantics only for explicit custom/equipotential nets.
+    const bool detect_crossings = group_is_custom;
+    FindInteriorJoints(horizontal, vertical, vertices, false, detect_crossings,
+                       candidates);
+    FindInteriorJoints(vertical, horizontal, vertices, true, detect_crossings,
+                       candidates);
     for (bool mirror : {false, true}) {
       FindDivergences(horizontal, false, mirror, candidates);
       FindDivergences(vertical, true, mirror, candidates);

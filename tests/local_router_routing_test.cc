@@ -861,6 +861,43 @@ void TestSolderJointDetection() {
 
   // Different-net crossing alone produces zero solder joints.
   CHECK(r.ComputeSolderJoints({2, 4}).empty());
+
+  // Same-net control-flow '+' crossings (e.g., dragging a downstream branch
+  // across sibling vertical drops) must NOT emit spurious solder dots; only
+  // the real T-junction/divergence points on the shared trunk are joints.
+  {
+    LocalOrthogonalRouter rc;
+    rc.AddBlock({1, {0.0, 0.0, 60.0, 40.0}, {{1, 1.0, 0.5, kRight}}});
+    rc.AddBlock({2, {90.0, 180.0, 150.0, 220.0}, {{1, 0.0, 0.5, kLeft}}});
+    rc.AddBlock({3, {110.0, 220.0, 170.0, 260.0}, {{1, 0.0, 0.5, kLeft}}});
+    rc.AddBlock({4, {200.0, 100.0, 260.0, 140.0}, {{1, 0.0, 0.5, kLeft}}});
+    rc.AddConnector({10, 1, 1, 2, 1});
+    rc.AddConnector({11, 1, 1, 3, 1});
+    rc.AddConnector({12, 1, 1, 4, 1});
+    auto set_route = [&](Id cid, std::vector<Point> pts) {
+      Route rt;
+      rt.status = Status::kValid;
+      rt.points = std::move(pts);
+      rc.RestoreRoute(cid, std::move(rt));
+    };
+    set_route(10, {{60, 20}, {100, 20}, {100, 200}, {90, 200}});
+    set_route(11, {{60, 20}, {120, 20}, {120, 240}, {110, 240}});
+    // Branch 12 drops at x=80 (left of 100 & 120) and crosses both at y=120.
+    set_route(12, {{60, 20}, {80, 20}, {80, 120}, {200, 120}});
+    const auto ctrl_joints = rc.ComputeSolderJoints({10, 11, 12});
+    auto has_near = [&](double x, double y) {
+      for (const auto& j : ctrl_joints) {
+        if (std::abs(j.x - x) <= 1e-2 && std::abs(j.y - y) <= 1e-2) {
+          return true;
+        }
+      }
+      return false;
+    };
+    CHECK(has_near(80.0, 20.0));
+    CHECK(has_near(100.0, 20.0));
+    CHECK(!has_near(100.0, 120.0));
+    CHECK(!has_near(120.0, 120.0));
+  }
 }
 
 // Same geometry with and without extra, non-intersecting wires. Exercise both

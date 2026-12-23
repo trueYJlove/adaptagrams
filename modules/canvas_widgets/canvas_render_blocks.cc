@@ -341,11 +341,29 @@ void CanvasWidget::DrawBlockPhysicalPorts(
   }
 }
 
+namespace {
+
+QBrush ResolveDefaultBlockFillBrush(const CanvasBlockState* visual,
+                                    BlockShape shape, bool is_obstacle,
+                                    const QRectF& target_rect,
+                                    const QBrush& obs_brush,
+                                    const QBrush& block_brush) {
+  if (visual && visual->fill_color != 0) {
+    return QBrush(TokenColor(visual->fill_color));
+  }
+  if (shape == BlockShape::kSubsystem) {
+    return canvas::render::MakeSubsystemFillBrush(target_rect);
+  }
+  return is_obstacle ? obs_brush : block_brush;
+}
+
+}  // namespace
+
 void CanvasWidget::DrawBlockSubsystemPreviewAndPorts(
     QPainter* painter, localroute::Id id, const localroute::Block& block,
     const CanvasBlockState* visual, BlockShape shape, const QRectF& rect) {
   // 5) Subsystem Content Preview (7 suppression rules + offscreen HiDPI
-  // QPixmap cache).
+  // QPixmap cache quantized to 16px logical buckets).
   if (visual &&
       (!visual->content_preview.empty() ||
        !visual->content_preview_wires.empty()) &&
@@ -354,24 +372,38 @@ void CanvasWidget::DrawBlockSubsystemPreviewAndPorts(
           static_cast<int>(scene_.pages.navigation_stack.size()),
           theme_config_)) {
     const double dpr = std::max(1.0, devicePixelRatioF());
-    auto preview_it = scene_.pages.content_preview_cache.find(id);
-    if (preview_it == scene_.pages.content_preview_cache.end() ||
-        std::abs(preview_it->second.dpr - dpr) > 1e-3 ||
-        preview_it->second.version != scene_.pages.content_preview_version) {
-      ContentPreviewEntry entry{
-          BuildContentPreviewPixmap(*visual, dpr, theme_config_), dpr,
-          scene_.pages.content_preview_version};
-      preview_it = scene_.pages.content_preview_cache
-                       .insert_or_assign(id, std::move(entry))
-                       .first;
-    }
     const double inset = theme_config_.content_preview_inset_px;
     const QRectF preview_rect =
-        rect.adjusted(inset + 14.0, inset + 4.0, -(inset + 14.0), -inset - 4.0);
+        rect.adjusted(inset + 12.0, inset + 4.0, -(inset + 14.0), -inset - 4.0);
     if (preview_rect.width() > 6.0 && preview_rect.height() > 6.0) {
+      const int target_w = std::clamp(
+          ((static_cast<int>(std::ceil(preview_rect.width() * zoom_)) + 15) /
+           16) *
+              16,
+          48, 512);
+      const int target_h = std::clamp(
+          ((static_cast<int>(std::ceil(preview_rect.height() * zoom_)) + 15) /
+           16) *
+              16,
+          32, 512);
+      auto preview_it = scene_.pages.content_preview_cache.find(id);
+      if (preview_it == scene_.pages.content_preview_cache.end() ||
+          std::abs(preview_it->second.dpr - dpr) > 1e-3 ||
+          preview_it->second.version != scene_.pages.content_preview_version ||
+          preview_it->second.logical_w != target_w ||
+          preview_it->second.logical_h != target_h) {
+        ContentPreviewEntry entry{
+            BuildContentPreviewPixmap(*visual, target_w, target_h, dpr,
+                                      theme_config_),
+            dpr, scene_.pages.content_preview_version, target_w, target_h};
+        preview_it = scene_.pages.content_preview_cache
+                         .insert_or_assign(id, std::move(entry))
+                         .first;
+      }
       painter->save();
       painter->setClipRect(preview_rect);
-      painter->setOpacity(0.75);
+      painter->setOpacity(1.0);
+      painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
       painter->drawPixmap(preview_rect, preview_it->second.pixmap,
                           QRectF(preview_it->second.pixmap.rect()));
       painter->restore();
@@ -389,11 +421,11 @@ void CanvasWidget::DrawBlockSubsystemPreviewAndPorts(
   const auto& view = ActiveView();
   const PortLabelMode pl_mode =
       visual ? visual->port_label_mode : PortLabelMode::kFromPortIcon;
-  QFont port_lbl_font = painter->font();
-  port_lbl_font.setPointSize(8);
+  const QFont port_lbl_font = canvas::render::MakeCanvasFont(QString(), 8.0);
   painter->setFont(port_lbl_font);
   const QFontMetricsF port_fm(port_lbl_font);
-  painter->setPen(QColor(51, 65, 85));
+  const QColor port_lbl_color(30, 35, 42);
+  painter->setPen(port_lbl_color);
   int top_cnt = 0;
   int bot_cnt = 0;
   for (const localroute::Pin& p : block.pins) {
@@ -460,14 +492,17 @@ void CanvasWidget::DrawBlockSubsystemPreviewAndPorts(
     if (p.dirs & localroute::kLeft) {
       const double max_w = std::max(16.0, rect.width() * 0.42);
       const QString elided = port_fm.elidedText(pl_text, Qt::ElideRight, max_w);
-      painter->drawText(QRectF(rect.left() + 4.0, clamped_ly, max_w, 16.0),
-                        Qt::AlignLeft | Qt::AlignVCenter, elided);
+      DrawWorldTextInScreenSpace(
+          painter, QRectF(rect.left() + 4.0, clamped_ly, max_w, 16.0),
+          Qt::AlignLeft | Qt::AlignVCenter, elided, port_lbl_font,
+          port_lbl_color);
     } else if (p.dirs & localroute::kRight) {
       const double max_w = std::max(16.0, rect.width() * 0.42);
       const QString elided = port_fm.elidedText(pl_text, Qt::ElideRight, max_w);
-      painter->drawText(
-          QRectF(rect.right() - max_w - 4.0, clamped_ly, max_w, 16.0),
-          Qt::AlignRight | Qt::AlignVCenter, elided);
+      DrawWorldTextInScreenSpace(
+          painter, QRectF(rect.right() - max_w - 4.0, clamped_ly, max_w, 16.0),
+          Qt::AlignRight | Qt::AlignVCenter, elided, port_lbl_font,
+          port_lbl_color);
     } else if (p.dirs & localroute::kUp) {
       const double max_w = std::clamp(
           rect.width() / static_cast<double>(std::max(1, top_cnt)) - 4.0, 14.0,
@@ -476,8 +511,9 @@ void CanvasWidget::DrawBlockSubsystemPreviewAndPorts(
       const double max_x = std::max(min_x, rect.right() - max_w - 4.0);
       const double lx = std::clamp(pp.x - max_w * 0.5, min_x, max_x);
       const QString elided = port_fm.elidedText(pl_text, Qt::ElideRight, max_w);
-      painter->drawText(QRectF(lx, rect.top() + 3.0, max_w, 14.0),
-                        Qt::AlignCenter, elided);
+      DrawWorldTextInScreenSpace(
+          painter, QRectF(lx, rect.top() + 3.0, max_w, 14.0), Qt::AlignCenter,
+          elided, port_lbl_font, port_lbl_color);
     } else {
       const double max_w = std::clamp(
           rect.width() / static_cast<double>(std::max(1, bot_cnt)) - 4.0, 14.0,
@@ -486,8 +522,9 @@ void CanvasWidget::DrawBlockSubsystemPreviewAndPorts(
       const double max_x = std::max(min_x, rect.right() - max_w - 4.0);
       const double lx = std::clamp(pp.x - max_w * 0.5, min_x, max_x);
       const QString elided = port_fm.elidedText(pl_text, Qt::ElideRight, max_w);
-      painter->drawText(QRectF(lx, rect.bottom() - 17.0, max_w, 14.0),
-                        Qt::AlignCenter, elided);
+      DrawWorldTextInScreenSpace(
+          painter, QRectF(lx, rect.bottom() - 17.0, max_w, 14.0),
+          Qt::AlignCenter, elided, port_lbl_font, port_lbl_color);
     }
   }
 }
@@ -724,9 +761,8 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
     QPen border_pen(border_color, border_width);
     border_pen.setCosmetic(true);
     border_pen.setJoinStyle(Qt::MiterJoin);
-    const QBrush fill_brush = visual && visual->fill_color != 0
-                                  ? QBrush(TokenColor(visual->fill_color))
-                                  : (is_obstacle ? obs_brush : block_brush);
+    const QBrush fill_brush = ResolveDefaultBlockFillBrush(
+        visual, shape, is_obstacle, rect, obs_brush, block_brush);
 
     if (mid_detail) {
       painter->setRenderHint(QPainter::Antialiasing, borderless_power);
@@ -900,9 +936,11 @@ void CanvasWidget::DrawLayer3BlocksAndAnnotations(QPainter* painter,
             multi_domain
                 ? DomainColor(visual->secondary_domain, true, theme_config_)
                 : fg;
+        const QBrush snapped_fill = ResolveDefaultBlockFillBrush(
+            visual, shape, is_obstacle, screen_rect, obs_brush, block_brush);
         canvas::render::DrawSnappedRectBlockBorder(
             *painter, screen_rect, zoom_, theme_config_.block_border_world_px,
-            fill_brush, left_col, right_col);
+            snapped_fill, left_col, right_col);
         if (shape == BlockShape::kModelReference) {
           const QRectF inner = rect.adjusted(3.0, 3.0, -3.0, -3.0);
           if (inner.width() > 6.0 && inner.height() > 6.0) {

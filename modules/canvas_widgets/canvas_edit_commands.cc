@@ -899,6 +899,14 @@ void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
       if (is_redo) {
         RestorePages(cmd);
         ReparentPages(cmd.grouped_pages, cmd.subsystem_page_id);
+        const auto pit = scene_.pages.saved_pages.find(cmd.subsystem_page_id);
+        if (pit != scene_.pages.saved_pages.end()) {
+          if (CanvasBlockState* owner_vis =
+                  canvas_model_.FindBlock(cmd.subsystem_page_id)) {
+            pit->second->UpdatePreview(owner_vis);
+          }
+        }
+        scene_.pages.content_preview_cache.erase(cmd.subsystem_page_id);
       } else {
         // Ungroup existing children; only the new wrapper belongs to this
         // command.
