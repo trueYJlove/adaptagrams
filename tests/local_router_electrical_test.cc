@@ -238,11 +238,7 @@ void TestElectricalEquipotentialNetUnionFindAndRailDetection() {
   VerifyNoBlockOverlap(res.block_rects);
   VerifyDisjointRoutesAndFallback(res, conns);
   CHECK(!res.layered_routes.empty());
-  const auto final_rects = BuildFinalRectMap(blocks, res);
-  for (const auto& kv : res.layered_routes) {
-    VerifyElectricalRouteGeometry(conns.at(kv.first), kv.second, blocks,
-                                  final_rects);
-  }
+  VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 }
 
 void TestElectricalHvwRsmtStaggeredThreeWayTJunctions() {
@@ -329,11 +325,7 @@ void TestElectricalHvwRsmtStaggeredThreeWayTJunctions() {
   VerifyNoBlockOverlap(res.block_rects);
   VerifyDisjointRoutesAndFallback(res, conns);
   CHECK(!res.layered_routes.empty());
-  const auto final_rects = BuildFinalRectMap(blocks, res);
-  for (const auto& kv : res.layered_routes) {
-    VerifyElectricalRouteGeometry(conns.at(kv.first), kv.second, blocks,
-                                  final_rects);
-  }
+  VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 }
 
 void TestElectricalObstacleFallbackAndRouteMethodCommit() {
@@ -3297,24 +3289,14 @@ void TestChannelNudgerPhysicalEquipotentialNetSharedBus() {
         {{1, 0x8000000000000001ULL}, {2, 0x8000000000000001ULL}});
     async_router.StartAll();
     async_router.Settle();
-    auto drain = [&]() {
-      const auto deadline =
-          std::chrono::steady_clock::now() + std::chrono::seconds(5);
-      while (async_router.NeedsPoll() &&
-             std::chrono::steady_clock::now() < deadline) {
-        async_router.Poll(32);
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      }
-      CHECK(!async_router.NeedsPoll());
-    };
-    drain();
+    DrainAsyncRouter(async_router, 32);
     CHECK(async_router.view().equipotential_net_ids().size() == 2);
     CHECK(std::abs(async_router.view().route(1).points[1].y -
                    async_router.view().route(2).points[1].y) <= 1e-6);
 
     async_router.Move({{1, {82.0, 60.0, 122.0, 100.0}}});
     async_router.Settle();
-    drain();
+    DrainAsyncRouter(async_router, 32);
     CHECK(async_router.view().route(1).status == Status::kValid);
     CHECK(async_router.view().route(1).points.size() >= 4);
     CHECK(std::abs(async_router.view().route(1).points[1].y -
@@ -3707,8 +3689,7 @@ void TestTrackBChainContractionAndHubPortReassign() {
   CHECK(res.fallback_route_conns.empty());
   CHECK(!res.block_updated_pins.empty());
 
-  std::unordered_map<Id, Rect> rmap;
-  for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+  const auto rmap = ToRectMap(res.block_rects);
   VerifyNoBlockOverlap(res.block_rects);
 
   // Double-circuit parallel branches (0 <-> 1) must be separated in the
@@ -3878,8 +3859,7 @@ void TestElectricalTrackBSubstationChainAndPinCollinearSnap() {
     CHECK(res.fallback_route_conns.empty());
     VerifyNoBlockOverlap(res.block_rects);
 
-    std::unordered_map<Id, Rect> rmap;
-    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+    const auto rmap = ToRectMap(res.block_rects);
 
     // 1. 2-pin terminal station 7 must keep 150x110 size and parallel double
     // circuits dc_a / dc_b must stay well-separated.
@@ -4238,8 +4218,7 @@ void TestElectricalEdgeLabelWidthSpacing() {
     CHECK(res.fallback_route_conns.empty());
     VerifyNoBlockOverlap(res.block_rects);
 
-    std::unordered_map<Id, Rect> rmap;
-    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+    const auto rmap = ToRectMap(res.block_rects);
     const Rect& r1 = rmap.at(1);
     const Rect& r2 = rmap.at(2);
     const double gap = r2.l - r1.r;
@@ -4302,8 +4281,7 @@ void TestElectricalEdgeLabelWidthSpacing() {
     CHECK(res.fallback_route_conns.empty());
     VerifyNoBlockOverlap(res.block_rects);
 
-    std::unordered_map<Id, Rect> rmap;
-    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+    const auto rmap = ToRectMap(res.block_rects);
     const double gap23 = rmap.at(3).l - rmap.at(2).r;
     CHECK(gap23 >= 72.0 + 24.0);
   }
@@ -4382,8 +4360,7 @@ void TestElectricalTrackBParallelTwinHorizontalSpread() {
   CHECK(res.fallback_route_conns.empty());
   VerifyNoBlockOverlap(res.block_rects);
 
-  std::unordered_map<Id, Rect> rmap;
-  for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+  const auto rmap = ToRectMap(res.block_rects);
   const Rect& r_c = rmap.at(4);
   const Rect& r_r = rmap.at(5);
   const double cx_c = 0.5 * (r_c.l + r_c.r);
@@ -4492,8 +4469,7 @@ void TestElectricalIsolatedConverterSegmentedLadder() {
   CHECK(res.fallback_route_conns.empty());
   VerifyNoBlockOverlap(res.block_rects);
 
-  std::unordered_map<Id, Rect> rmap;
-  for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+  const auto rmap = ToRectMap(res.block_rects);
   auto cx = [&](Id id) { return 0.5 * (rmap.at(id).l + rmap.at(id).r); };
   auto cy = [&](Id id) { return 0.5 * (rmap.at(id).t + rmap.at(id).b); };
 

@@ -4,13 +4,11 @@
 
 #include <QColor>
 #include <QFont>
-#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QImage>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
-#include <unordered_map>
 #include <vector>
 
 #include "canvas/core/block_registry.h"

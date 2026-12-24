@@ -90,7 +90,7 @@ flowchart LR
 | 15 | [15_testing_and_benchmarks.md](15_testing_and_benchmarks.md) | 测试 | L0–L3 测试金字塔、`CanvasTestPeer`、离屏像素黄金测试与万级压测 |
 | 16 | [16_how_to_change_things.md](16_how_to_change_things.md) | 实战 | 6 大高频改动配方：新增内建块、调优布线代价、新增交互/快捷键、渲染通道、热配置与预设 |
 | 17 | [17_glossary.md](17_glossary.md) | 参考 | 43 条领域核心术语中英对照表、对应代码符号与首次出现章节 |
-| 18 | [18_file_index.md](18_file_index.md) | 索引 | 全仓 160 个 C/C++ 源文件与头文件完整索引（零遗漏映射到各章节） |
+| 18 | [18_file_index.md](18_file_index.md) | 索引 | 全仓 159 个 C/C++ 源文件与头文件完整索引（零遗漏映射到各章节） |
 
 ## 本章小结
 

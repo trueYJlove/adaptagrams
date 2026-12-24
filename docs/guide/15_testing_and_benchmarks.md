@@ -5,7 +5,7 @@
 本章介绍如何按生产目标的依赖边界选择测试，并用 CTest 查看当前构建实际注册的用例：
 
 - **5 层测试金字塔与 CTest 用例**：为什么我们把测试拆成纯 C++17 引擎（L0）、无头领域内核（L1）、无 QWidget 的像素渲染（L2）、离屏工作台交互（L3）以及跨层工程门禁（`repo.*`）五层？
-- **27 个测试与拓扑生成源码文件的职责**：从 `tests/test_assert.h` / `tests/test_constants.h` 到 `CanvasTestPeer` 的“零测试钩子泄漏”设计。
+- **26 个测试与拓扑生成源码文件的职责**：从 `tests/test_assert.h` / `tests/test_constants.h` 到 `CanvasTestPeer` 的“零测试钩子泄漏”设计。
 - **如何优雅地新增一个测试**：无论你改的是布线算法、排版器、渲染管线还是 UI 交互，都能立刻找到最合适的落脚点。
 - **如何看懂 `bench_large_scale` 与 `tests/run_benchmark.py`**：逐项拆解 `D_cold`、`D_drag`、`A`、`B20`、`B50`、`C`、`async_full` 与 `provincial_grid` 指标，以及如何判断一次改动有没有触发性能回退。
 
@@ -33,7 +33,7 @@ flowchart TB
 
 ---
 
-## 15.2 本章涵盖的 27 个 C/C++ 文件全景
+## 15.2 本章涵盖的 26 个 C/C++ 文件全景
 
 为了方便你随时对照定位，下表汇总了本章涉及的 C/C++ 文件（配套基准脚本见 15.5 节）：
 
@@ -41,7 +41,6 @@ flowchart TB
 | :--- | :--- | :--- |
 | 共享拓扑 | `include/localroute/topology_generator.h` | 公开纯 C++17 拓扑与控制系统预设生成器接口：`Topology`、`ControlBlockRole`、`ControlBlockMeta`、`ControlSystemTopology`、`GenerateTopology()`、`GenerateControlSystemTopology()` |
 | 共享拓扑 | `src/topology_generator.cc` | 生成器实现（已下沉并编入 `local_router` 静态库），生成确定性 `seed=42` 万级网格+长跨度连线及典型闭环控制系统拓扑 |
-| 共享拓扑 | `tests/topology_generator.h` | 轻量兼容转发头，仅 `#include "localroute/topology_generator.h"`，保持历史测试与基准代码引用路径不变 |
 | L0 公共底座 | `tests/test_assert.h` | 统一轻量断言宏 `CHECK(x)`，失败时抛出携带行号的 `std::runtime_error` |
 | L0 公共底座 | `tests/test_constants.h` | 集中定义 L0 测试默认常量（`localroute::test_constants`：`kDefaultRightPinId`、`kDefaultLeftPinId`、`kDefaultBlockWidth`、`kDefaultBlockHeight`、`kDefaultPairSecondBlockX`） |
 | L0 公共底座 | `tests/local_router_test_helpers.h` | 汇总引入断言与常量头，提供通用几何/排版校验工具（`MakeBlock()`、`AddPair()`、`SegmentsProperlyCross()`、`CheckRouteStrictOrthoAndNoFoldBack()`、`VerifyNoBlockOverlap()`、`VerifyDisjointRoutesAndFallback()`、`VerifyElectricalRouteGeometry()`）以及各域 `Test*()` 前置声明 |
@@ -90,7 +89,7 @@ flowchart TB
    - `VerifyElectricalRouteGeometry()`：额外检查端点与引脚坐标对齐、非相邻线段零自交、且除自身起止块外绝不穿越任何模块本体。
 
 3. **共享拓扑生成器为什么下沉到 `src/topology_generator.cc`？**
-   早期 `topology_generator.h` 放在 `tests/` 下，但后来 `canvas_widgets` 里的预设场景（例如 `canvas_presets.cc`）也需要复用 `GenerateTopology()` 与 `GenerateControlSystemTopology()`。为了严格遵守 **生产 CMake 目标绝不能 include `tests/`** 的 DAG 红线（`scripts/check_repo_redlines.py` 强制拦截），实现被下沉到了 `include/localroute/topology_generator.h` 与 `src/topology_generator.cc` 并编入 `local_router` 静态库，`tests/topology_generator.h` 仅保留一行 `#include "localroute/topology_generator.h"` 转发。
+   早期 `topology_generator.h` 放在 `tests/` 下，但后来 `canvas_widgets` 里的预设场景（例如 `canvas_presets.cc`）也需要复用 `GenerateTopology()` 与 `GenerateControlSystemTopology()`。为了严格遵守 **生产 CMake 目标绝不能 include `tests/`** 的 DAG 红线（`scripts/check_repo_redlines.py` 强制拦截），实现被下沉到了 `include/localroute/topology_generator.h` 与 `src/topology_generator.cc` 并编入 `local_router` 静态库，测试与基准代码直接 `#include "localroute/topology_generator.h"`。
 
 ### 15.3.2 L1 & L2：无 QWidget 的确定性测试防线
 

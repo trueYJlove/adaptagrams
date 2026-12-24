@@ -316,14 +316,7 @@ void CheckProjectReopen(const BlockTemplate& basic) {
                           .FindBlock(w.router_view().all_conns().at(7).src)
                           ->name == "legacy",
               "legacy zero-ID references or zoom were not restored");
-      if (mode == CanvasWidget::RouteMode::kAsync) {
-        QElapsedTimer timer;
-        timer.start();
-        while (w.is_async_timer_active() && timer.elapsed() < 5000) {
-          QApplication::processEvents(QEventLoop::AllEvents, 10);
-          std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-      }
+      WaitForRouting(w);
       const auto& route = w.router_view().all_routes().at(7);
       require(route.status == localroute::Status::kValid &&
                   route.points.size() >= 2 &&

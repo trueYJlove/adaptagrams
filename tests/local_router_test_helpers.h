@@ -23,16 +23,15 @@
 #include <utility>
 #include <vector>
 
-#include "../src/busbar_sld_layout.h"
 #include "../src/channel_nudger.h"
 #include "../src/electrical_placement_solvers.h"
 #include "../src/geometry_utils.h"
 #include "localroute/async_local_router.h"
 #include "localroute/electrical_layout.h"
 #include "localroute/layered_layout.h"
+#include "localroute/topology_generator.h"
 #include "test_assert.h"
 #include "test_constants.h"
-#include "topology_generator.h"
 
 namespace localroute {
 
@@ -137,15 +136,17 @@ inline void CheckRouteStrictOrthoAndNoFoldBack(const Route& rt) {
   }
 }
 
-inline void VerifyNoBlockOverlap(
-    const std::vector<std::pair<Id, Rect>>& rects) {
+inline void VerifyNoBlockOverlap(const std::vector<std::pair<Id, Rect>>& rects,
+                                 double min_gap = -1e-6) {
   for (std::size_t i = 0; i < rects.size(); ++i) {
     const Rect& a = rects[i].second;
+    CHECK(std::isfinite(a.l) && std::isfinite(a.t) && std::isfinite(a.r) &&
+          std::isfinite(a.b));
     CHECK(a.l < a.r && a.t < a.b);
     for (std::size_t j = i + 1; j < rects.size(); ++j) {
       const Rect& b = rects[j].second;
-      const bool sep = a.r <= b.l + 1e-6 || b.r <= a.l + 1e-6 ||
-                       a.b <= b.t + 1e-6 || b.b <= a.t + 1e-6;
+      const bool sep = a.r <= b.l - min_gap || b.r <= a.l - min_gap ||
+                       a.b <= b.t - min_gap || b.b <= a.t - min_gap;
       CHECK(sep);
     }
   }

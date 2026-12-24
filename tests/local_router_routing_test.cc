@@ -1716,8 +1716,6 @@ void TestAsyncLargeBatchZeroDisturbance() {
 }
 
 void TestAsyncNudgeSyncBackAndPriorityRace() {
-  auto drain = [](AsyncLocalRouter* ar) { WaitForPendingZero(*ar, 64); };
-
   // Part A: after async nudging & deleting wire 2, translating wire 1 keeps
   // its nudged track instead of snapping back to the raw midline (x = 200).
   {
@@ -1735,7 +1733,7 @@ void TestAsyncNudgeSyncBackAndPriorityRace() {
 
     AsyncLocalRouter ar(std::move(initial));
     ar.StartAll();
-    drain(&ar);
+    WaitForPendingZero(ar);
 
     CHECK(ar.view().route(1).status == Status::kValid);
     CHECK(ar.view().route(2).status == Status::kValid);
@@ -1745,7 +1743,7 @@ void TestAsyncNudgeSyncBackAndPriorityRace() {
 
     ar.RemoveConnector(2);
     ar.Move({{1, {0.0, 10.0, 80.0, 60.0}}, {2, {320.0, 110.0, 400.0, 160.0}}});
-    drain(&ar);
+    WaitForPendingZero(ar);
 
     CHECK(ar.view().route(1).status == Status::kValid);
     CHECK(ar.view().route(1).points.size() == 4);
@@ -1811,7 +1809,7 @@ void TestAsyncNudgeSyncBackAndPriorityRace() {
     ar.AddBlock({5, {320.0, 260.0, 400.0, 310.0}, {{2, 0.0, 0.5, kLeft}}});
     ar.AddConnector({2, 3, 1, 5, 2});
     ar.AddConnector({9999, 1, 1, 5, 2});
-    drain(&ar);
+    WaitForPendingZero(ar);
 
     const auto& v = ar.view();
     CHECK(v.route(1).status == Status::kValid);
@@ -3461,9 +3459,7 @@ void TestMinDstStubArrowClearance() {
         {2, {106.0, 80.0, 186.0, 130.0}, {{100, 0.0, 0.5, kLeft}}});
     async_r.AddConnector({1, 1, 200, 2, 100});
     async_r.StartAll();
-    while (async_r.NeedsPoll()) {
-      async_r.Poll(64);
-    }
+    DrainAsyncRouter(async_r);
     const Route rt0 = async_r.view().route(1);
     CHECK(rt0.status == Status::kValid);
     const std::size_t n0 = rt0.points.size();
@@ -3473,9 +3469,7 @@ void TestMinDstStubArrowClearance() {
     async_r.set_stub_lengths(20.0, 16.0);
     async_r.RemoveConnector(1);
     async_r.AddConnector({1, 1, 200, 2, 100});
-    while (async_r.NeedsPoll()) {
-      async_r.Poll(64);
-    }
+    DrainAsyncRouter(async_r);
     const Route& rt = async_r.view().route(1);
     CHECK(rt.status == Status::kValid);
     const std::size_t n = rt.points.size();

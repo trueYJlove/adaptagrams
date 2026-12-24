@@ -1858,15 +1858,7 @@ void TestAsyncLayoutBatchContracts() {
     async.ApplyLayoutBatch({{3, {260, 160, 320, 200}}}, {{1, reduced_pins}}, {});
     CHECK(!async.view().all_conns().count(11));
 
-    const auto deadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while (async.PendingCount() > 0 &&
-           std::chrono::steady_clock::now() < deadline) {
-      (void)async.Poll(64);
-      std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    (void)async.Poll(64);
-    CHECK(async.PendingCount() == 0);
+    WaitForPendingZero(async, 64, std::chrono::seconds(2));
     CHECK(async.view().route(10).status == Status::kValid);
   }
 
@@ -1894,15 +1886,7 @@ void TestAsyncLayoutBatchContracts() {
     // Move an unrelated block and ensure worker finishes cleanly without exception.
     async.Move({{5, {100, -70, 180, 0}}});
     async.Settle();
-    const auto deadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while (async.PendingCount() > 0 &&
-           std::chrono::steady_clock::now() < deadline) {
-      (void)async.Poll(64);
-      std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    (void)async.Poll(64);
-    CHECK(async.PendingCount() == 0);
+    WaitForPendingZero(async, 64, std::chrono::seconds(2));
   }
 }
 

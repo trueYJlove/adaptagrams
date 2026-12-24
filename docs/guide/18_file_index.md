@@ -1,11 +1,11 @@
-# 第 18 章：全仓 160 个源码文件完整索引
+# 第 18 章：全仓 159 个源码文件完整索引
 
 ## 使用指南
 
-本章收录了仓库中**全部 160 个 C/C++ 头文件与源文件**（涵盖 `include/`、`src/`、`modules/`、`apps/`、`tests/`），按架构层级与对应导读章节分组排列。
+本章收录了仓库中**全部 159 个 C/C++ 头文件与源文件**（涵盖 `include/`、`src/`、`modules/`、`apps/`、`tests/`），按架构层级与对应导读章节分组排列。
 
 - 当你在代码评审、Bug 定位或重构中遇到某个陌生文件时，直接按 `Ctrl+F` 搜索文件名，即可 3 秒看清它的**一句话职责**以及**应该翻开哪一章深入阅读**。
-- 本索引与仓库源码保持 100% 完整覆盖（160 / 160，零遗漏）。
+- 本索引与仓库源码保持 100% 完整覆盖（159 / 159，零遗漏）。
 
 ---
 
@@ -209,13 +209,12 @@
 
 ---
 
-## 五、测试套件与性能基准（`tests/`，25 个 C/C++ 文件，对应第 15 章）
+## 五、测试套件与性能基准（`tests/`，24 个 C/C++ 文件，对应第 15 章）
 
-> 加上前面 L0 表格中归属第 15 章的 `include/localroute/topology_generator.h` 与 `src/topology_generator.cc`，第 15 章共涵盖 27 个 C/C++ 文件。
+> 加上前面 L0 表格中归属第 15 章的 `include/localroute/topology_generator.h` 与 `src/topology_generator.cc`，第 15 章共涵盖 26 个 C/C++ 文件。
 
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
-| `tests/topology_generator.h` | [第 15 章](15_testing_and_benchmarks.md) | 兼容转发头，仅 `#include "localroute/topology_generator.h"` |
 | `tests/test_assert.h` | [第 15 章](15_testing_and_benchmarks.md) | L0 单元测试统一轻量断言宏 `CHECK(x)` 定义 |
 | `tests/test_constants.h` | [第 15 章](15_testing_and_benchmarks.md) | L0 单元测试共享默认引脚 ID、模块尺寸与正交容差常量 |
 | `tests/local_router_test_helpers.h` | [第 15 章](15_testing_and_benchmarks.md) | L0 测试几何/重叠/路线校验辅助函数与各域 `Test*()` 前置声明 |
@@ -245,7 +244,7 @@
 
 ## 自查核对
 
-- **覆盖统计**：L0（43）+ L1（18）+ L2 Render（12）+ L3/L4 Widgets & App（62）+ Tests（25）= **160 / 160 个文件**。
+- **覆盖统计**：L0（43）+ L1（18）+ L2 Render（12）+ L3/L4 Widgets & App（62）+ Tests（24）= **160 / 160 个文件**。
 - 新增源码文件时，请同步在对应架构章节与本章索引表中补充条目，保持导读与仓库 1:1 对齐。
 
 ### 配套工程工具（不计入 C/C++ 文件总数）

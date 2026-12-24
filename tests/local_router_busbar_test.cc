@@ -179,20 +179,9 @@ void TestBusbarSldIeee9BusWithFault() {
   VerifyDisjointRoutesAndFallback(res, conns);
   VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 
-  std::unordered_map<Id, Rect> rect_by_id;
-  for (const auto& kv : res.block_rects) {
-    rect_by_id[kv.first] = kv.second;
-  }
+  const auto rect_by_id = ToRectMap(res.block_rects);
   // 1) Zero node overlaps.
-  for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
-    const Rect& a = res.block_rects[i].second;
-    for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
-      const Rect& b = res.block_rects[j].second;
-      const bool sep = (a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) ||
-                       (a.b <= b.t - 1.0) || (b.b <= a.t - 1.0);
-      CHECK(sep);
-    }
-  }
+  VerifyNoBlockOverlap(res.block_rects, 1.0);
 
   // 2) Busbar orientations: top trunk buses (7, 8, 9, plus wing 2, 3) vertical;
   // lower ring buses (4, 5, 6, plus 1) horizontal.
@@ -371,18 +360,8 @@ void TestBusbarSldAcyclicTreeNetwork() {
   VerifyDisjointRoutesAndFallback(res, conns);
   VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 
-  std::unordered_map<Id, Rect> rect_by_id;
-  for (const auto& kv : res.block_rects) {
-    rect_by_id[kv.first] = kv.second;
-  }
-  for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
-    const Rect& a = res.block_rects[i].second;
-    for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
-      const Rect& b = res.block_rects[j].second;
-      CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) || (a.b <= b.t - 1.0) ||
-            (b.b <= a.t - 1.0));
-    }
-  }
+  const auto rect_by_id = ToRectMap(res.block_rects);
+  VerifyNoBlockOverlap(res.block_rects, 1.0);
   auto cy = [&](Id id) {
     const Rect& r = rect_by_id.at(id);
     return 0.5 * (r.t + r.b);
@@ -431,8 +410,7 @@ void TestBusbarSldAcyclicTreeNetwork() {
   CHECK(sres.fallback_route_conns.empty());
   VerifyDisjointRoutesAndFallback(sres, s_conns);
   VerifyAllElectricalRoutesGeometry(s_blocks, s_conns, sres);
-  std::unordered_map<Id, Rect> sr;
-  for (const auto& kv : sres.block_rects) sr[kv.first] = kv.second;
+  const auto sr = ToRectMap(sres.block_rects);
   CHECK((sr.at(1).b - sr.at(1).t) > (sr.at(1).r - sr.at(1).l) + 10.0);
   CHECK(0.5 * (sr.at(2).l + sr.at(2).r) < 0.5 * (sr.at(1).l + sr.at(1).r));
   CHECK(0.5 * (sr.at(3).l + sr.at(3).r) > 0.5 * (sr.at(1).l + sr.at(1).r));
@@ -522,16 +500,8 @@ void TestBusbarSldFourNodeCycleAndDoubleCircuit() {
   CHECK(res.layered_routes.size() == conns.size());
   VerifyDisjointRoutesAndFallback(res, conns);
   VerifyAllElectricalRoutesGeometry(blocks, conns, res);
-  std::unordered_map<Id, Rect> rmap;
-  for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
-  for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
-    const Rect& a = res.block_rects[i].second;
-    for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
-      const Rect& b = res.block_rects[j].second;
-      CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) || (a.b <= b.t - 1.0) ||
-            (b.b <= a.t - 1.0));
-    }
-  }
+  const auto rmap = ToRectMap(res.block_rects);
+  VerifyNoBlockOverlap(res.block_rects, 1.0);
   // Double-circuit lines 11 and 12 must occupy distinct parallel lanes.
   const Rect& d1 = rmap.at(11);
   const Rect& d2 = rmap.at(12);
@@ -593,16 +563,8 @@ void TestBusbarSldFourNodeCycleAndDoubleCircuit() {
   CHECK(hres.fallback_route_conns.empty());
   VerifyDisjointRoutesAndFallback(hres, h_conns);
   VerifyAllElectricalRoutesGeometry(h_blocks, h_conns, hres);
-  std::unordered_map<Id, Rect> hr;
-  for (const auto& kv : hres.block_rects) hr[kv.first] = kv.second;
-  for (std::size_t i = 0; i < hres.block_rects.size(); ++i) {
-    const Rect& a = hres.block_rects[i].second;
-    for (std::size_t j = i + 1; j < hres.block_rects.size(); ++j) {
-      const Rect& b = hres.block_rects[j].second;
-      CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) || (a.b <= b.t - 1.0) ||
-            (b.b <= a.t - 1.0));
-    }
-  }
+  const auto hr = ToRectMap(hres.block_rects);
+  VerifyNoBlockOverlap(hres.block_rects, 1.0);
   const Rect& hub_r = hr.at(10);
   CHECK(std::abs((hub_r.r - hub_r.l) - 40.0) < 1e-3);
   CHECK(std::abs((hub_r.b - hub_r.t) - 40.0) < 1e-3);
@@ -645,16 +607,7 @@ void TestBusbarSldExceedsMaxBusesFallback() {
   CHECK(res.block_rects.size() == 5);
   VerifyDisjointRoutesAndFallback(res, conns);
   VerifyAllElectricalRoutesGeometry(blocks, conns, res);
-  for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
-    const Rect& a = res.block_rects[i].second;
-    CHECK(std::isfinite(a.l) && std::isfinite(a.t) && std::isfinite(a.r) &&
-          std::isfinite(a.b));
-    for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
-      const Rect& b = res.block_rects[j].second;
-      CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) || (a.b <= b.t - 1.0) ||
-            (b.b <= a.t - 1.0));
-    }
-  }
+  VerifyNoBlockOverlap(res.block_rects, 1.0);
 }
 
 void TestBusbarSldContractsResizeSlideLock() {
@@ -763,8 +716,7 @@ void TestBusbarSldContractsResizeSlideLock() {
   VerifyDisjointRoutesAndFallback(res, conns);
   VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 
-  std::unordered_map<Id, Rect> rmap;
-  for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+  const auto rmap = ToRectMap(res.block_rects);
   std::unordered_map<Id, std::vector<Pin>> pmap;
   for (const auto& kv : res.block_updated_pins) pmap[kv.first] = kv.second;
   std::unordered_map<Id, int> qmap;
@@ -898,14 +850,7 @@ void TestBusbarSldHybridControlLoop() {
   }
 
   // Zero overlaps across physical and control blocks.
-  for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
-    const Rect& a = res.block_rects[i].second;
-    for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
-      const Rect& b = res.block_rects[j].second;
-      CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) || (a.b <= b.t - 1.0) ||
-            (b.b <= a.t - 1.0));
-    }
-  }
+  VerifyNoBlockOverlap(res.block_rects, 1.0);
   // Busbar cross-domain control pin 2001 must stay rotated consistently with
   // qt.
   std::unordered_map<Id, int> qmap;
@@ -1037,16 +982,8 @@ void TestBusbarSldSubstation32Bay() {
   VerifyDisjointRoutesAndFallback(res, conns);
   VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 
-  std::unordered_map<Id, Rect> rmap;
-  for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
-  for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
-    const Rect& a = res.block_rects[i].second;
-    for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
-      const Rect& b = res.block_rects[j].second;
-      CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) || (a.b <= b.t - 1.0) ||
-            (b.b <= a.t - 1.0));
-    }
-  }
+  const auto rmap = ToRectMap(res.block_rects);
+  VerifyNoBlockOverlap(res.block_rects, 1.0);
 
   // Parallel equal-length horizontal main busbars.
   const Rect& rt = rmap.at(1);
@@ -1340,16 +1277,8 @@ void TestBusbarSldDoubleBusbarWithCoupler() {
   VerifyDisjointRoutesAndFallback(res, conns);
   VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 
-  std::unordered_map<Id, Rect> rmap;
-  for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
-  for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
-    const Rect& a = res.block_rects[i].second;
-    for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
-      const Rect& b = res.block_rects[j].second;
-      CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) || (a.b <= b.t - 1.0) ||
-            (b.b <= a.t - 1.0));
-    }
-  }
+  const auto rmap = ToRectMap(res.block_rects);
+  VerifyNoBlockOverlap(res.block_rects, 1.0);
   const Rect& rt = rmap.at(1);
   const Rect& rb = rmap.at(2);
   CHECK(std::abs(rt.l - rb.l) < 1e-6);
@@ -1443,18 +1372,10 @@ void TestBusbarSldMode2NegativeGuards() {
     CHECK(res.layered_routes.size() == 6);
     VerifyDisjointRoutesAndFallback(res, conns);
     VerifyAllElectricalRoutesGeometry(blocks, conns, res);
-    for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
-      const Rect& a = res.block_rects[i].second;
-      for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
-        const Rect& b = res.block_rects[j].second;
-        CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) || (a.b <= b.t - 1.0) ||
-              (b.b <= a.t - 1.0));
-      }
-    }
+    VerifyNoBlockOverlap(res.block_rects, 1.0);
     // In Mode 1, dual horizontal tie-lines keep both main busbars vertical
     // rather than flattening them into parallel top/bottom horizontal rails.
-    std::unordered_map<Id, Rect> rmap;
-    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+    const auto rmap = ToRectMap(res.block_rects);
     CHECK((rmap.at(1).b - rmap.at(1).t) > (rmap.at(1).r - rmap.at(1).l) + 10.0);
     CHECK((rmap.at(2).b - rmap.at(2).t) > (rmap.at(2).r - rmap.at(2).l) + 10.0);
   }
@@ -1510,8 +1431,7 @@ void TestBusbarSldMode2NegativeGuards() {
     CHECK(res.block_rects.size() == 4);
     VerifyDisjointRoutesAndFallback(res, conns);
     VerifyAllElectricalRoutesGeometry(blocks, conns, res);
-    std::unordered_map<Id, Rect> rmap;
-    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+    const auto rmap = ToRectMap(res.block_rects);
     CHECK((rmap.at(1).b - rmap.at(1).t) > (rmap.at(1).r - rmap.at(1).l) + 10.0);
     CHECK((rmap.at(2).b - rmap.at(2).t) > (rmap.at(2).r - rmap.at(2).l) + 10.0);
   }
@@ -1595,8 +1515,7 @@ void TestBusbarSldMode2ContractsAndMultiTap() {
     CHECK(res.block_rects.size() == blocks.size());
     VerifyDisjointRoutesAndFallback(res, conns);
     VerifyAllElectricalRoutesGeometry(blocks, conns, res);
-    std::unordered_map<Id, Rect> rmap;
-    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+    const auto rmap = ToRectMap(res.block_rects);
     CHECK(std::abs((rmap.at(1).r - rmap.at(1).l) - 120.0) < 1e-6);
     CHECK(std::abs((rmap.at(2).r - rmap.at(2).l) - 160.0) < 1e-6);
     std::unordered_map<Id, std::vector<Pin>> pmap;
@@ -1677,18 +1596,10 @@ void TestBusbarSldMode2ContractsAndMultiTap() {
     CHECK(res.block_rects.size() == 7);
     VerifyDisjointRoutesAndFallback(res, conns);
     VerifyAllElectricalRoutesGeometry(blocks, conns, res);
-    std::unordered_map<Id, Rect> rmap;
-    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+    const auto rmap = ToRectMap(res.block_rects);
     // Bus 1 stayed strictly vertical.
     CHECK((rmap.at(1).b - rmap.at(1).t) > (rmap.at(1).r - rmap.at(1).l) + 10.0);
-    for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
-      const Rect& a = res.block_rects[i].second;
-      for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
-        const Rect& b = res.block_rects[j].second;
-        CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) || (a.b <= b.t - 1.0) ||
-              (b.b <= a.t - 1.0));
-      }
-    }
+    VerifyNoBlockOverlap(res.block_rects, 1.0);
   }
 
   // Part C: Single bay carrying 4 tap feeders (including bus-adjacent end taps)
@@ -1765,8 +1676,7 @@ void TestBusbarSldMode2ContractsAndMultiTap() {
     CHECK(res.fallback_route_conns.empty());
     VerifyDisjointRoutesAndFallback(res, conns);
     VerifyAllElectricalRoutesGeometry(blocks, conns, res);
-    std::unordered_map<Id, Rect> rmap;
-    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+    const auto rmap = ToRectMap(res.block_rects);
     const Rect& rt = rmap.at(1);
     const Rect& rb = rmap.at(2);
     for (Id lid : {Id{31}, Id{32}, Id{33}, Id{34}}) {
@@ -1774,14 +1684,7 @@ void TestBusbarSldMode2ContractsAndMultiTap() {
       CHECK(lr.t > rt.b + 4.0);
       CHECK(lr.b < rb.t - 4.0);
     }
-    for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
-      const Rect& a = res.block_rects[i].second;
-      for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
-        const Rect& b = res.block_rects[j].second;
-        CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) || (a.b <= b.t - 1.0) ||
-              (b.b <= a.t - 1.0));
-      }
-    }
+    VerifyNoBlockOverlap(res.block_rects, 1.0);
   }
 }
 
@@ -2541,8 +2444,7 @@ void TestBusbarSldMode2IsolationBarrierAndMode3VoltageTiering() {
     CHECK(res.block_rects.size() == 10);
     VerifyDisjointRoutesAndFallback(res, conns);
     VerifyAllElectricalRoutesGeometry(blocks, conns, res);
-    std::unordered_map<Id, Rect> rmap;
-    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+    const auto rmap = ToRectMap(res.block_rects);
     const Rect& ba = rmap.at(1);
     const Rect& bb = rmap.at(2);
     CHECK((ba.r - ba.l) > (ba.b - ba.t) + 20.0);
@@ -2614,8 +2516,7 @@ void TestBusbarSldMode2IsolationBarrierAndMode3VoltageTiering() {
     CHECK(res.block_rects.size() == 8);
     VerifyDisjointRoutesAndFallback(res, conns);
     VerifyAllElectricalRoutesGeometry(blocks, conns, res);
-    std::unordered_map<Id, Rect> rmap;
-    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+    const auto rmap = ToRectMap(res.block_rects);
     CHECK((rmap.at(1).b - rmap.at(1).t) > (rmap.at(1).r - rmap.at(1).l) + 10.0);
     CHECK((rmap.at(2).b - rmap.at(2).t) > (rmap.at(2).r - rmap.at(2).l) + 10.0);
   }
@@ -2704,8 +2605,7 @@ void TestBusbarSldMode2IsolationBarrierAndMode3VoltageTiering() {
     CHECK(res.block_rects.size() == 10);
     VerifyDisjointRoutesAndFallback(res, conns);
     VerifyAllElectricalRoutesGeometry(blocks, conns, res);
-    std::unordered_map<Id, Rect> rmap;
-    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+    const auto rmap = ToRectMap(res.block_rects);
     std::unordered_map<Id, int> qt_map;
     for (const auto& kv : res.block_quarter_turns) qt_map[kv.first] = kv.second;
     // Top loads rotate 180 deg (qt == 2) so stem faces bus_top below.
@@ -2982,8 +2882,7 @@ void TestMode3GeneralTopologiesDigCola() {
         sub_boxes[s].b = std::max(sub_boxes[s].b, r.b);
       }
     }
-    std::unordered_map<Id, Rect> rmap;
-    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+    const auto rmap = ToRectMap(res.block_rects);
     for (const auto& kv : res.block_rects) {
       const Rect& a = kv.second;
       for (Id peer : idx.Query(a.Pad(1.0))) {
@@ -3381,16 +3280,8 @@ void TestMode3GeneralTopologiesDigCola() {
     VerifyDisjointRoutesAndFallback(res, conns);
     VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 
-    std::unordered_map<Id, Rect> rmap;
-    for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
-    for (std::size_t i = 0; i < res.block_rects.size(); ++i) {
-      const Rect& a = res.block_rects[i].second;
-      for (std::size_t j = i + 1; j < res.block_rects.size(); ++j) {
-        const Rect& b = res.block_rects[j].second;
-        CHECK((a.r <= b.l - 1.0) || (b.r <= a.l - 1.0) || (a.b <= b.t - 1.0) ||
-              (b.b <= a.t - 1.0));
-      }
-    }
+    const auto rmap = ToRectMap(res.block_rects);
+    VerifyNoBlockOverlap(res.block_rects, 1.0);
     // Bus_A (id=1) pulls downward to 220kV Stations 1 & 2, so it swaps below
     // Bus_B (id=2).
     CHECK(rmap.at(1).t > rmap.at(2).t);
@@ -3550,8 +3441,7 @@ void TestBusbarSldLongEdgePinsOnly() {
   VerifyDisjointRoutesAndFallback(res, conns);
   VerifyAllElectricalRoutesGeometry(blocks, conns, res);
 
-  std::unordered_map<Id, Rect> rmap;
-  for (const auto& kv : res.block_rects) rmap[kv.first] = kv.second;
+  const auto rmap = ToRectMap(res.block_rects);
   for (const auto& kv : res.block_updated_pins) {
     if (kv.first > 4) continue;
     const Rect& br = rmap.at(kv.first);
@@ -3657,8 +3547,7 @@ void TestBusbarSldLongEdgePinsOnly() {
   VerifyDisjointRoutesAndFallback(hres, h_conns);
   VerifyAllElectricalRoutesGeometry(h_blocks, h_conns, hres);
 
-  std::unordered_map<Id, Rect> hmap;
-  for (const auto& kv : hres.block_rects) hmap[kv.first] = kv.second;
+  const auto hmap = ToRectMap(hres.block_rects);
   for (Id bid : {Id{1}, Id{2}, Id{3}, Id{4}}) {
     const Rect& br = hmap.at(bid);
     CHECK((br.r - br.l) > (br.b - br.t) + 10.0);

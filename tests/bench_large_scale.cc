@@ -19,9 +19,9 @@
 
 #include "localroute/async_local_router.h"
 #include "localroute/electrical_layout.h"
-#include "provincial_grid_fixture.h"
 #include "localroute/spatial_grid_index.h"
-#include "topology_generator.h"
+#include "localroute/topology_generator.h"
+#include "provincial_grid_fixture.h"
 
 namespace localroute {
 namespace {

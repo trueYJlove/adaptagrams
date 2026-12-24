@@ -12,21 +12,11 @@ namespace ui_tests {
 
 namespace {
 
-void SettleLayout(CanvasWidget& canvas) {
-  QElapsedTimer timer;
-  timer.start();
-  while (canvas.is_async_timer_active() && timer.elapsed() < 20000) {
-    QApplication::processEvents();
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  }
-  require(!canvas.is_async_timer_active(), "layout routing must settle");
-}
-
 void TestLayoutReplayFields(CanvasWidget::RouteMode mode) {
   CanvasWidget canvas;
   canvas.LoadTopology(100);
   canvas.SetRouteMode(mode);
-  SettleLayout(canvas);
+  WaitForRouting(canvas);
   std::vector<localroute::Id> ids;
   for (const auto& conn : canvas.router_view().all_conns()) {
     ids.push_back(conn.first);
@@ -36,7 +26,7 @@ void TestLayoutReplayFields(CanvasWidget::RouteMode mode) {
   canvas.mutable_canvas_model().EnsureSignal(ids.front()).is_diagonal_manual =
       true;
   canvas.ArrangeSystemAutomatically();
-  SettleLayout(canvas);
+  WaitForRouting(canvas);
   canvas.SetSimulationVisualPreviewEnabled(true);
   canvas.SetSignalPortValue(ids.front(), PortValueState::kMatrix, "matrix-42");
   const auto check = [&](bool diagonal) {
@@ -57,14 +47,14 @@ void TestLayoutReplayFields(CanvasWidget::RouteMode mode) {
   require(dir.isValid() && canvas.SaveProjectFile(path), "save after labels");
   check(false);
   require(canvas.Undo() && canvas.is_project_dirty(), "undo saved layout");
-  SettleLayout(canvas);
+  WaitForRouting(canvas);
   check(true);
   require(canvas.Redo() && !canvas.is_project_dirty(), "redo to saved layout");
-  SettleLayout(canvas);
+  WaitForRouting(canvas);
   check(false);
   require(canvas.SaveProjectFile(path) && canvas.LoadProjectFile(path),
           "reopen project after layout redo");
-  SettleLayout(canvas);
+  WaitForRouting(canvas);
   check(false);
 }
 
@@ -83,7 +73,7 @@ void TestPartialBoundary(const BlockTemplate& basic,
   }
   canvas.AddWire(a, 200, b, 100);
   const auto external = canvas.AddWire(b, 200, c, 100);
-  SettleLayout(canvas);
+  WaitForRouting(canvas);
   CanvasTestPeer::StepSmokeSelectBlocks(&canvas, {a, b});
   CanvasAnnotation note;
   note.id = 500;
@@ -100,7 +90,7 @@ void TestPartialBoundary(const BlockTemplate& basic,
   const auto selected = canvas.selected_blocks();
   const auto undo = canvas.undo_count();
   const auto all_valid = [&] {
-    SettleLayout(canvas);
+    WaitForRouting(canvas);
     require(view.all_routes().size() == view.all_conns().size(),
             "partial layout must retain all wires");
     for (const auto& kv : view.all_routes()) {
@@ -158,7 +148,7 @@ void TestLayoutBounds(const BlockTemplate& basic, CanvasWidget::RouteMode mode,
   const auto b = canvas.AddBlockFromTemplate(basic, {right_center, 0});
   const auto wire = canvas.AddWire(a, 200, b, 100);
   if (partial) canvas.AddBlockFromTemplate(basic, {right_center, 500});
-  SettleLayout(canvas);
+  WaitForRouting(canvas);
   CanvasAnnotation note;
   note.id = 500;
   note.kind = CanvasAnnotationKind::kNote;
@@ -171,7 +161,7 @@ void TestLayoutBounds(const BlockTemplate& basic, CanvasWidget::RouteMode mode,
   require(canvas.AddBlockFromTemplate(basic, {right_center, 800}) != 0 &&
               canvas.Undo() && canvas.redo_count() == 1,
           "create a redo entry before layout");
-  SettleLayout(canvas);
+  WaitForRouting(canvas);
   canvas.ClearSelection();
   if (partial) CanvasTestPeer::StepSmokeSelectBlocks(&canvas, {a, b});
   QTemporaryDir dir;
@@ -190,7 +180,7 @@ void TestLayoutBounds(const BlockTemplate& basic, CanvasWidget::RouteMode mode,
   QObject::connect(&canvas, &CanvasWidget::StatusMessageRequested, &canvas,
                    [&](const QString& message) { status = message; });
   canvas.ArrangeSystemAutomatically();
-  SettleLayout(canvas);
+  WaitForRouting(canvas);
   const auto& after = canvas.router_view().route(wire);
   require(!status.isEmpty() && canvas.undo_count() == count &&
               canvas.redo_count() == 1 && !canvas.is_project_dirty() &&
@@ -201,14 +191,14 @@ void TestLayoutBounds(const BlockTemplate& basic, CanvasWidget::RouteMode mode,
           "rejected layout must leave routes, notes, history and file intact");
   require(canvas.Redo() && canvas.Undo() && !canvas.is_project_dirty(),
           "redo and undo must work after layout rejection");
-  SettleLayout(canvas);
+  WaitForRouting(canvas);
   if (right_center == 0) {
     canvas.mutable_canvas_model().annotations().at(0).rect = {-100, 100, 0,
                                                               120};
     canvas.ClearSelection();
     if (partial) CanvasTestPeer::StepSmokeSelectBlocks(&canvas, {a, b});
     canvas.ArrangeSystemAutomatically();
-    SettleLayout(canvas);
+    WaitForRouting(canvas);
     require(canvas.undo_count() == count + 1 && canvas.is_project_dirty(),
             "a valid layout must succeed after rejection");
     canvas.mutable_canvas_model().annotations().at(0).text = "new note";
@@ -2865,7 +2855,7 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       const QPointF pan_before_arrange = showcase.pan_offset();
       CanvasTestPeer::StepSmokeSelectBlocks(&showcase, {});
       showcase.ArrangeSystemAutomatically();
-      SettleLayout(showcase);
+      WaitForRouting(showcase);
       QApplication::processEvents();
 
       require(
@@ -2908,15 +2898,15 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
 
       // Undo restores original showcase geometry cleanly.
       require(showcase.Undo(), "Showcase AutoArrange Undo must succeed");
-      SettleLayout(showcase);
+      WaitForRouting(showcase);
       QApplication::processEvents();
 
       // Re-arrange once to settle (matching TestNoOpAutoArrange), then verify
       // a subsequent no-op call leaves camera untouched when panned/zoomed.
       require(showcase.Redo(), "Showcase AutoArrange Redo must succeed");
-      SettleLayout(showcase);
+      WaitForRouting(showcase);
       showcase.ArrangeSystemAutomatically();
-      SettleLayout(showcase);
+      WaitForRouting(showcase);
       const std::size_t undo_before_noop = showcase.undo_count();
       CanvasTestPeer::StepSmokeZoomAt(
           &showcase, QPointF(showcase.width() * 0.5, showcase.height() * 0.5),
@@ -2925,7 +2915,7 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       const double noop_zoom = showcase.zoom();
       const QPointF noop_pan = showcase.pan_offset();
       showcase.ArrangeSystemAutomatically();
-      SettleLayout(showcase);
+      WaitForRouting(showcase);
       require(showcase.undo_count() == undo_before_noop,
               "Settled Showcase AutoArrange must be a no-op");
       require(std::abs(showcase.zoom() - noop_zoom) < 1e-9 &&
@@ -2947,7 +2937,7 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
           partial.AddBlockFromTemplate(ctx.basic, {560, 545});
       partial.AddWire(b1, 200, b2, 100);
       partial.AddWire(b2, 200, b3, 100);
-      SettleLayout(partial);
+      WaitForRouting(partial);
       partial.FitAll();
       CanvasTestPeer::StepSmokeSetZoomKeepingCenter(&partial, 1.5);
       QApplication::processEvents();
@@ -2957,7 +2947,7 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       const double p_zoom_a = partial.zoom();
       const QPointF p_pan_a = partial.pan_offset();
       partial.ArrangeSystemAutomatically();
-      SettleLayout(partial);
+      WaitForRouting(partial);
       require(std::abs(partial.zoom() - p_zoom_a) < 1e-9 &&
                   (partial.pan_offset() - p_pan_a).manhattanLength() < 1e-6,
               "Partial AutoArrange inside viewport must preserve zoom and pan");
@@ -2965,13 +2955,13 @@ void RunUiTestsLayoutAndPower(const UiTestContext& ctx) {
       // Subcase B: pan selection far off-screen -> both zoom and pan stay
       // unchanged.
       require(partial.Undo(), "Partial Undo before offscreen subcase");
-      SettleLayout(partial);
+      WaitForRouting(partial);
       CanvasTestPeer::StepSmokeScrollBy(&partial, QPointF(2500.0, 2500.0));
       const double p_zoom_b = partial.zoom();
       const QPointF p_pan_b = partial.pan_offset();
       CanvasTestPeer::StepSmokeSelectBlocks(&partial, {b1, b2, b3});
       partial.ArrangeSystemAutomatically();
-      SettleLayout(partial);
+      WaitForRouting(partial);
       QApplication::processEvents();
       require(std::abs(partial.zoom() - p_zoom_b) < 1e-9 &&
                   (partial.pan_offset() - p_pan_b).manhattanLength() < 1e-6,

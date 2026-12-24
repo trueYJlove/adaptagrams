@@ -99,23 +99,6 @@ inline BlockTemplate MakeSubsystemTemplate(
   return sub;
 }
 
-inline BlockTemplate MakeTypedTemplate(const BlockTemplate& basic,
-                                       const QString& name,
-                                       canvas::core::BlockKind kind,
-                                       canvas::core::BlockShape shape,
-                                       int left_pins = -1, int right_pins = -1,
-                                       const QString& main_param = QString()) {
-  BlockTemplate tmpl = basic;
-  tmpl.name = name;
-  tmpl.block_name = name;
-  tmpl.kind = kind;
-  tmpl.shape = shape;
-  if (left_pins >= 0) tmpl.left_pins = left_pins;
-  if (right_pins >= 0) tmpl.right_pins = right_pins;
-  if (!main_param.isEmpty()) tmpl.main_parameter = main_param;
-  return tmpl;
-}
-
 inline void PrepareCanvas(
     CanvasWidget& canvas,
     CanvasWidget::RouteMode mode = CanvasWidget::RouteMode::kSync,
@@ -129,11 +112,6 @@ inline void PrepareCanvas(
 
 inline QPointF ViewportCenter(const CanvasWidget& canvas) {
   return QPointF(canvas.width() / 2, canvas.height() / 2);
-}
-
-inline QPointF BlockCenterPos(const CanvasWidget& canvas, localroute::Id bid) {
-  const auto& r = canvas.router_view().block(bid).rect;
-  return QPointF((r.l + r.r) * 0.5, (r.t + r.b) * 0.5);
 }
 
 inline QPointF PinWorldPos(const CanvasWidget& canvas, localroute::Id bid,
