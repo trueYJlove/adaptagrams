@@ -120,7 +120,7 @@ flowchart LR
 ```
 
 - 生产头文件 `modules/canvas_widgets/canvas_widget.h` 与 `modules/canvas_widgets/main_window.h` 中仅有一行前向友元声明 `friend struct CanvasTestPeer;`，**不编译任何测试代码**。
-- 全部 47 个模拟鼠标/键盘/滚轮/拖放/缩放与内部状态探测方法都集中在 `tests/ui/canvas_test_peer.h` / `tests/ui/canvas_test_peer.cc`，仅被 `test_canvas_ui` 和 `bench_canvas_smoke` 两个测试目标编译链接。
+- 全部 51 个模拟鼠标/键盘/滚轮/拖放/缩放与内部状态探测方法都集中在 `tests/ui/canvas_test_peer.h` / `tests/ui/canvas_test_peer.cc`，仅被 `test_canvas_ui` 和 `bench_canvas_smoke` 两个测试目标编译链接。
 - `scripts/check_repo_redlines.py` 设立了 **P0-12 零钩子门禁**：扫描所有第一方头文件中的 `StepSmoke\w*` 或 `\w+ForTest` 函数声明，只要大于 `0` 就直接让 `repo.redlines` 失败！
 - `qt.ui_annotation_links` 用 `--annotation-links-only` 单跑独立画布用例；`qt.ui_project_sessions` 单跑工程会话。交互（含快捷插入与子系统端口移动）、排版与电力、批次 1–2、批次 3 各自创建并销毁独立工作台窗口；用 `ctest --test-dir <build> -R "^qt[.]ui_group_" --output-on-failure` 逐组运行。单查一组可在构建目录设置 `QT_QPA_PLATFORM=offscreen` 后运行 `test_canvas_ui --group=layout_power`；手工按子域排障仍可用 `--quick-insert-only`、`--subsystem-port-move-only` 或 `--hidpi=on` 调起 `test_canvas_ui`。新增需纳入离屏门禁的用例时，同步更新 `scripts/check_canvas_tests.py`。
 - 排查顺序耦合时，在同样的离屏环境运行 `test_canvas_ui --reverse-groups`（注释连线和工程会话仍先运行，随后四个工作台分组倒序执行）。
@@ -223,7 +223,7 @@ python3 tests/run_benchmark.py \
 ```
 
 `run_benchmark.py` 会为每个 `(round, scale, mode)` 组合启动独立子进程并设置 900 秒超时保护（Windows 下还会通过 `psapi.GetProcessMemoryInfo` 采样峰值工作集内存 `peak_working_mib`），实时汇总输出两份报告：
-- `benchmark_results.csv`：包含全部 35 个指标列的原始数据，可直接导入分析或做前后对比。
+- `benchmark_results.csv`：共 39 列原始数据（`round`、`mode`、`process_status`、`peak_working_mib` + 35 个指标列），可直接导入分析或做前后对比。
 - `benchmark_results.md`：可读性友好的 Markdown 汇总表。
 
 单轮保留原来的文件位置。多轮的逐线 CSV 和 SVG 分别保存在 `round-1/`、`round-2/` 等子目录；总表仍在输出根目录。请用 `--rounds` 重复测量，不要在同一命令中重复填写相同的规模或模式。不同批次比较请使用不同输出目录。

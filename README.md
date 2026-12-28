@@ -31,8 +31,8 @@
 
 - **万级局部正交布线（最小扰动原则）**：拖动模块仅重算关联连线，非关联连线保持绝对静止；内置二维空间网格索引（`SpatialGrid`）、三阶段正交 A*（`LazyHananAStarSolver`）、局部通道防重叠等距分轨（`ChannelNudger`）、同源/等势网动态焊点与手调线段锁定，并支持 `AsyncLocalRouter` 后台线程异步调度与过期版本自动丢弃。
 - **四大专业自动排版引擎**：
-  - **控制流分层排版 V3（Track A）**：延迟感知破环、Network Simplex 分层、去交叉、Brandes–Köpf 对齐与 $O(E \log E)$ 走廊分轨。
-  - **电气无向图排版（Track A/B）**：并查集等势网归组、HVW-RSMT 平面化布线、梯形/PivotMDS 布局与 2D VPSC 去重叠。
+  - **控制流分层排版 V3**：延迟感知破环、Network Simplex 分层、去交叉、Brandes–Köpf 对齐与 $O(E \log E)$ 走廊分轨。
+  - **电气无向图排版（Track A 梯形骨架 / Track B PivotMDS + 2D VPSC）**：并查集等势网归组、HVW-RSMT 平面化布线、梯形/PivotMDS 布局与 2D VPSC 去重叠。
   - **电力母线单线图 SLD（Track C）**：支持环形电网（Mode 1）、双母线/3/2 接线变电站（Mode 2）与 3,000–5,000 节点省级电网（Mode 3），支持母线单轴伸缩与动态滑动引脚。
   - **混合域闭环协同**：上方排布无向物理主回路，下方按传感/驱动锚点自动选择 LTR/RTL 排布闭环控制区。
 - **高保真 Qt 5 桌面建模工作台（`canvas_app`）**：纯 `QPainter` 六层确定性渲染管线、零白底透明 Tunnel 交叉、47 类纯矢量控制/电气/电力图元、外置 JSON 热加载主题与交互配置、多层级子系统与原子 JSON 工程存盘。
@@ -47,14 +47,15 @@
 | **L0** | `include/localroute/`、`src/` | 纯 C++17（零 Qt、零第三方库） | 局部正交路由、异步调度、控制/电气/混合/母线 SLD 四大自动排版引擎 |
 | **L1** | `modules/canvas_core/` | `Qt5::Core` + L0 | 领域模型、`BlockRegistry`、快捷键注册表、表达式求值、热配置与原子序列化 |
 | **L2** | `modules/canvas_render/` | `Qt5::Gui` + L1 | `ViewportCamera`、`RenderPipeline` 骨架、单源视觉公式、Tunnel 数学与矢量符号 |
-| **L3** | `modules/canvas_widgets/` | `Qt5::Widgets` + `Qt5::Svg` | `CanvasWidget`、主窗体、三侧栏 Dock、撤销栈、交互状态机与内置场景预设 |
-| **L4** | `apps/canvas_app/` | L3 | 桌面建模工作台主程序入口 |
+| **L3** | `modules/canvas_widgets/` | `Qt5::Widgets` + `Qt5::Svg` + L0/L1/L2 | `CanvasWidget`、主窗体、三侧栏 Dock、撤销栈、交互状态机与内置场景预设 |
+| **L4** | `apps/canvas_app/` | L3（Windows 另链接 `Qt5::WinMain`） | 桌面建模工作台主程序入口 |
 
 ## 目录结构
 
 ```text
 .
 ├── .clang-format                      # Google C++ 代码格式化规范
+├── .github/workflows/                 # CI 验证与 Windows 发版门禁工作流
 ├── AGENTS.md                          # 仓库长期工程约束铁律
 ├── CLAUDE.md                          # 指向 AGENTS.md 的兼容入口
 ├── CMakeLists.txt
@@ -73,6 +74,7 @@
 │   └── canvas_widgets/                # L3 Qt5 工作台控件、属性检查器与画布视图
 ├── apps/canvas_app/                   # L4 桌面建模工作台入口
 ├── config/                            # 运行时热加载主题与交互 JSON 配置
+├── scripts/                           # 红线、格式化、圈复杂度、测试与发版门禁脚本
 └── tests/                             # L0–L3 分层单元测试、离屏回归与万级压测
 ```
 
@@ -89,10 +91,10 @@ cmd /c "`"C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Auxiliary/B
 # 2. 运行全量单元测试与工程门禁
 ctest --test-dir out-Release --output-on-failure
 
-# 3. 运行 10,000 模块规模基准压测
+# 3. 运行 10,000 模块规模基准压测（支持 local4 / local1 / profile4 / provincial_grid 模式）
 out-Release\bench_large_scale.exe local4 10000
 
-# 4. 启动 Qt 桌面建模工作台（支持 --scale 0/10000 等参数）
+# 4. 启动 Qt 桌面建模工作台（支持 --scale、--hidpi=on|off、--config-dir <path>）
 out-Release\apps\canvas_app\canvas_app.exe
 ```
 
@@ -115,9 +117,11 @@ python3 scripts/check_format.py
 python3 scripts/check_format.py --since HEAD
 # 仅列各失败文件的第一条诊断，失败仍返回非零；省略 --since 也适用于全量检查。
 python3 scripts/check_format.py --since HEAD --summary
+# 生产 C++ 增量圈复杂度棘轮门禁（使用 lizard 1.26.1；新函数 CCN <= 50，存量超标函数只降不升）。
+python3 scripts/check_complexity.py --since HEAD
 ```
 
-GitHub Validation 对 PR 和 `master` 推送检查变更行、运行 Linux 无 Qt 核心 Debug/Release 和 Qt 5 离屏 Release。它不替代 [Windows Qt 5.12.11 双配置验收](docs/guide/02_build_run_debug.md)。
+GitHub Validation（`.github/workflows/validation.yml`）对 PR 和 `master` 推送运行 5 个 Job：增量格式检查（`format`）、增量圈复杂度棘轮（`complexity`）、Linux 无 Qt 核心 Debug/Release（`core`，启用 `-DLOCALROUTE_WERROR=ON`）、Linux 核心 `sanitizers`（`ASan+UBSan`、`TSan`）以及 Linux Qt 5 离屏 Release（`canvas`）。Windows Qt 5.12.11 双配置门禁由 `.github/workflows/windows-release.yml`（调用 `scripts/check_windows_release.py`）覆盖，详见 [Windows Qt 5.12.11 双配置验收](docs/guide/02_build_run_debug.md)。
 
 > **大场景调试提示**：若需带调试符号排查 **1,000 模块以上（含 3,000–10,000 节点）** 拓扑，建议使用 **`-DCMAKE_BUILD_TYPE=RelWithDebInfo`**；工作台与测试目标在 Windows 下默认链接 8 MB 栈空间（`/STACK:8388608`），且 Debug 模式下加载 `>= 1,000` 模块场景会自动切换为异步路由以避免阻塞主线程。
 

@@ -20,10 +20,10 @@ V2 初版自动排版（`95f6799`）虽打通了 L0–L3 分层排布与原子�
    * 绝不绕过核心路由器几何复验——所有 `layered_routes` 均须通过 `ApplyLayeredRoutesBatch()` 逐条复验才以 `RouteMethod::kLayered` 发布（端点直接复用 `PinPosition()`，严禁对首尾做 `grid_snap`），未通过者以及自环/跨 `Area`/反馈折返边统一并入 `fallback_route_conns` 交由 `AutoRouteConnectors()` 兜底；
    * 常规 DAG 连线在单阶段内直出零碰撞通道折线，将万级 10k 规模端到端耗时稳固压入 200 ms 量级。
 2. **以 V3-A/V3-B 万级实测决定不耦合后台排版写锁**：
-   * 实测 10,000 块 / 19,660 线场景下“L0 分层对齐与走廊分轨 + L3 复验落盘”端到端耗时控制在 175 ms 左右（远低于 `250–300 ms` 异步拆分阈值），因此解除 2,000/500 硬上限后采用**主线程同步计算 + 超过 1,000 块触发 `Qt::WaitCursor`**，规避多写入口状态锁竞态，`AsyncLocalRouter::ApplyLayeredLayoutAndFallback` 亦保持零 `Clone()` 单锁原子提交。
+   * 实测 10,000 块 / 19,660 线场景下“L0 分层对齐与走廊分轨 + L3 复验落盘”端到端耗时控制在 175 ms 左右（远低于 `250–300 ms` 异步拆分阈值），因此解除 2,000/500 硬上限后采用**主线程同步计算 + 达到 1,000 块（`>= 1,000`）触发 `Qt::WaitCursor`**，规避多写入口状态锁竞态，`AsyncLocalRouter::ApplyLayeredLayoutAndFallback` 亦保持零 `Clone()` 单锁原子提交。
 3. **采用迭代版 2020 勘误 Brandes–Köpf 与延迟感知保守反馈翻转**：
    * 纵坐标对齐严格遵循 Brandes–Walter–Zink（2020）Alg. 3a + Alg. 3b 勘误版并叠加 Rüegg（GD 2015）`inner_shift`，同时将 `place_block` 改为显式栈迭代以消除 Windows 1 MB 默认线程栈在 10k 图下的深层递归溢出风险；
-   * 自动翻转坚持**严格无歧义门禁**（移除链后 SCC 余图必须严格无环），遇到双闭环共用传感器等耦合多环时保守退回同向排布，严禁误翻前向核心块；翻转块引脚镜像与历史状态（`Pin::dirs`、`CanvasBlockState::flipped`、`content_preview_cache_`）统一纳入单步原子 `Undo/Redo`。
+   * 自动翻转坚持**严格无歧义门禁**（移除链后 SCC 余图必须严格无环），遇到双闭环共用传感器等耦合多环时保守退回同向排布，严禁误翻前向核心块；翻转块引脚镜像与历史状态（`Pin::dirs`、`CanvasBlockState::flipped`、`PageSessionState::content_preview_cache`）统一纳入单步原子 `Undo/Redo`。
 4. **中小图用 Network Simplex，超大规模（$N > 2000$）平滑切换线性启发式**：
    * 避免 $N > 2000$ 时 Network Simplex 枢轴交换带来不稳定长尾耗时，自动降级为 $O(k(V+E))$ 逆拓扑右推并压缩交叉扫描轮数（`<= 4` 轮、跳过平方级交换）。
 5. **非破坏性扩展与默认不拦截用户触发**：

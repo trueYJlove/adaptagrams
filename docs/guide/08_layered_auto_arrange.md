@@ -72,7 +72,7 @@ flowchart TD
 | `src/layered_layout.cc` | 总编排器：嵌套 Area、WCC、RTL 镜像与质量门禁 | `LayoutSubgraph()`, `SweepMaxConcurrentTracks()`, `CountOverlappingBlockPairsSweep()`, `ComputeLayeredLayoutRtl()`, `EvaluatePostLayoutQualityAndGate()`, `ComputeLayeredLayout()` |
 | `src/layered_layering.cc` | 阶段 1–2：反馈翻转、FAS、分层、高扇出总线与共享虚节点 | `ComputeSccs()`, `DetectPureFeedbackChains()`, `ComputeNetworkSimplexLayers()`, `FlipBlockPinsHorizontal()`, `RunComponentLayering()` |
 | `src/layered_placement.cc` | 阶段 3–4：端口代理、交叉优化、迭代 BK 与两级避障 | `FenwickTree`, `ComputePortOrderBias()`, `ComputePortLocalSortKey()`, `RunBrandesKopfPass()`, `RunComponentOrderingAndPlacement()`, `ResolvePartialLayoutAgainstFixedObstacles()` |
-| `src/layered_channel_router.cc` | 阶段 5：走廊 HCG 分轨、穿层直通轨与外围总线直出 | `NetSpanItem`, `TrackXCoordinate()`, `AssignCorridorTrackX()`, `AppendOrthoPoint()`, `RouteLayeredCorridors()` |
+| `src/layered_channel_router.cc` | 阶段 5：走廊 HCG 分轨、穿层直通轨与外围总线直出 | `NetSpanItem`, `TrackXCoordinate()`, `AssignCorridorTrackX()`, `SimplifyOrthoPoints()`, `RouteLayeredCorridors()` |
 
 ---
 
@@ -255,10 +255,10 @@ Auto Arrange V3 用四个高度内聚的纯 C++17 模块把经典的 Sugiyama �
 在仓库根目录下构建并运行 L0 分层排版专项测试与 10k 基准：
 
 ```bash
-# 编译并运行 L0 单元测试（含 tests/local_router_layered_test.cc 中的 26 项分层排版回归）
+# 编译并运行 L0 单元测试（含 tests/local_router_layered_test.cc 中的 28 项分层排版回归）
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target test_unit bench_large_scale -j
-./out-Release/test_unit
+./build/test_unit
 ```
 
 你也可以直接阅读 `tests/local_router_layered_test.cc` 中的用例，观察纯反馈链自动翻转、Network Simplex 最小边长、嵌套 Area、RTL 镜像以及质量回归门禁的输入构造与断言口径。

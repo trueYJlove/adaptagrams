@@ -22,4 +22,4 @@
 4. **技术栈与编码红线**
    - 核心静态库 `local_router` 保持**纯 C++17、零第三方依赖**（仅依赖标准库与 `Threads::Threads`）。
    - 代码命名、文件命名（`snake_case.h` / `snake_case.cc`）与排版严格遵循 **Google C++ Style Guide**（仓库根目录已配置 `.clang-format`）。
-   - 任何提交合入前，Debug 与 Release 全量单元测试必须 **100% PASS**，核心改动需通过 `bench_large_scale` 性能回归验证，且所有入库源码、配置与正式文档须通过 `scripts/check_repo_redlines.py`（Qt 5.12.11 禁用 API、品牌中性化、L0–L4 生产依赖 DAG 与生产/测试边界检查）零告警。
+   - 任何提交合入前，Debug 与 Release 全量单元测试必须 **100% PASS**，核心改动需通过 `bench_large_scale` 性能回归验证，且所有入库源码、配置与正式文档须通过 `scripts/check_repo_redlines.py`（Qt 5.12.11 禁用 API、品牌中性化、L0–L4 生产依赖 DAG 与生产/测试边界检查）零告警；CI 门禁同时执行 `scripts/check_format.py`（`clang-format 18.1.4`）、`scripts/check_complexity.py`（`lizard 1.26.1`，生产 C++ 新增函数 `CCN <= 50` 棘轮）、`-DLOCALROUTE_WERROR=ON`、Linux Sanitizers（`ASan+UBSan` / `TSan`）与 Windows Qt 5.12.11 双配置发版检查 `scripts/check_windows_release.py`。

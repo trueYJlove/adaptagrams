@@ -78,7 +78,7 @@ sequenceDiagram
 
 核心私有成员按职责可分为 4 组：
 - **Owner 独占状态**：`model_`（`LocalOrthogonalRouter`，外部通过 `view()` 只读访问，Worker 永不触碰）。
-- **同步与增量队列**（受 `mutex_` 保护）：`wake_`、`edits_`（块 ID 到最新矩形的合并表）、`pending_ops_`（`std::deque<PendingOp>`，涵盖 `kMoveBatch / kAddBlock / kRemoveBlock / kAddConnector / kRemoveConnector / kUpdateBlockPins / kSetRoute` 7 种指令）、配置同步标志（`has_nudging_update_`、`has_stub_update_`、`has_net_ids_update_`）。
+- **同步与增量队列**（受 `mutex_` 保护）：`wake_`、`edits_`（块 ID 到最新矩形的合并表）、`pending_ops_`（`std::deque<PendingOp>`，涵盖 `kMoveBatch / kAddBlock / kRemoveBlock / kAddConnector / kRemoveConnector / kUpdateBlockPins / kSetRoute / kSetEquipotentialNetIds` 共 8 种指令）、配置同步标志（`has_nudging_update_`、`has_stub_update_`）。
 - **调度与代际状态**：`generation_`、`ready_generation_`、`pending_`（待算连线集）、`gesture_`（本轮手势拖动连线集，供 `Settle()` 使用）、`priority_`（视口与选区高优连线集）、`nudged_`（需 `settled = true` 求解的连线集）、`ready_`（已算好待 `Poll()` 消费的结果队列）。
 - **分轨收口与异常状态**：`full_wave_pending_`、`dirty_for_nudge_`、`retired_seeds_`、`failure_`（`std::exception_ptr`）。
 
@@ -101,7 +101,7 @@ sequenceDiagram
 4. **单锁零 `Clone()` 分层批提交（`ApplyLayeredLayoutAndFallback`）**
    - 位移和引脚更新先整体校验。分层提交只记录受影响的块和连线，兜底求解器抛错时先回滚再重抛；后台不会收到半个批次（参见 `AsyncLayoutValidationAtomicity` 与 `AutoRouteExceptionRollback`）。
    - 当用户执行自动排版（第 8/9/10 章）时，成百上千个模块和引脚会同时改变。旧方案往往需要整体重建或 `Clone()` 路由器。
-   - `ApplyLayeredLayoutAndFallback()` 复用了 `ApplyPinAndMoveBatchToModel()` 在主线程 `model_` 上直接更新引脚与模块位置，调用 `model_.ApplyLayeredRoutesBatch()` 验证并发布走廊路线，仅对非分层连线 + 被拒连线执行 `model_.AutoRouteConnectors()` 兜底；最后**仅加一次 `mutex_` 锁**，经 `CommitBatchOpsLocked()` + `PushSetRouteOpLocked()` 把全部引脚更新、位移与最终路线按序压入 `pending_ops_` 并 `Refresh()`，全程零 `Clone()`。
+   - `ApplyLayeredLayoutAndFallback()` 复用了 `LocalOrthogonalRouter::LayoutDelta`（`delta.Apply(...)`）在主线程 `model_` 上直接更新引脚与模块位置，调用 `model_.ApplyLayeredRoutesBatch()` 验证并发布走廊路线，仅对非分层连线 + 被拒连线执行 `model_.AutoRouteConnectors()` 兜底；最后**仅加一次 `mutex_` 锁**，经 `CommitBatchOpsLocked()` + `PushSetRouteOpLocked()` 把全部引脚更新、位移与最终路线按序压入 `pending_ops_` 并 `Refresh()`，全程零 `Clone()`。
 
 5. **后台求解与分轨（`SolveWave` 和 `FinishNudge`）**
    - Worker 按视口优先顺序处理。大波次用 `ParallelForIndex` 在只读副本上并发求解，每组至多 64 条；小波次逐条求解。普通组开算前检查队列背压及停止、换代信号。
@@ -122,7 +122,7 @@ sequenceDiagram
 2. **为什么大波次按 `64` 条分块并发，而不是一次性把全图 20,000 条线全部扔进 `ParallelForIndex`？**
    - 一次性并行 20,000 条线有两大弊端：一是用户需要等全部算完才能看到视口里的第一批线（失去渐进式渲染体验）；二是如果用户在冷启动第 100 ms 就拖动了鼠标，无法及时响应换代取消。按 `64` 条分块既能吃满多核加速，又能在每 64 条边界检查 `version != generation_` 和 `ready_.size() < 128` 背压，兼顾吞吐与交互响应性。
 3. **为什么 `SetEquipotentialNetIds()` 先调用 `model_.SetEquipotentialNetIds(net_ids)` 再加锁？**
-   - 历史提交 `de76e60` 修复了 `SetEquipotentialNetIds` 的自锁问题；并且保持与 `set_enable_channel_nudging()`、`set_stub_lengths()` 一致的模式——先更新 Owner 侧 `model_`（无锁，仅 Owner 访问），再短锁同步标志与数据给 Worker，避免持锁期间执行非必要拷贝。
+   - 历史提交 `de76e60` 修复了 `SetEquipotentialNetIds` 的自锁问题：先无锁更新 Owner 侧 `model_`，再在 `mutex_` 短锁下刷入 `edits_` 并向 `pending_ops_` 入队/合并 `PendingOp::Kind::kSetEquipotentialNetIds`，避免持锁期间执行非必要拷贝。
 
 ---
 

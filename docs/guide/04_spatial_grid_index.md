@@ -126,7 +126,7 @@ flowchart TD
 
 ## 6. 边界情况与常见坑
 
-- **非有限坐标与超大坐标**：`SpatialGrid` 并不把 `NaN`/`Inf` 放进 `overflow_`——只要传入 `NaN`、`Inf` 或 `|floor(x / cell_)| > 1e9`，`Coord()` 会直接抛出 `std::out_of_range("grid coordinate")`；反向矩形（`l > r` 或 `t > b`）抛出 `std::invalid_argument("box")`。调用方（如 `LocalOrthogonalRouter`）在上层还会用 `CheckBox()` 提前拦截。
+- **非有限坐标与超大坐标**：`SpatialGrid` 并不把 `NaN`/`Inf` 放进 `overflow_`——只要传入 `NaN`、`Inf` 或 `|floor(x / cell_)| > 1e9`，`Coord()` 会直接抛出 `std::out_of_range("grid coordinate")`；反向矩形（`l > r` 或 `t > b`）抛出 `std::invalid_argument("box")`。调用方（如 `LocalOrthogonalRouter`）在上层还会用 `CheckBlockBox()` 提前拦截。
 - **重复插入与跨桶冲突**：同一个 `id` 不能同时存在于 `boxes_` 和 `overflow_`，重复 `Insert` 会抛出 `std::invalid_argument("duplicate block")`（参见单测 `SpatialGridCrossRegionDuplicateCheck`）。
 - **默认不开启 `allow_overflow`**：`LocalOrthogonalRouter::AddBlock()` 插入普通模块时使用默认值 `allow_overflow = false`，超大块会直接被 `Check()` 拒绝（`> 65536` 格抛 `std::length_error`）；只有像 `ChannelNudger` 索引超长折线包围盒时才显式传入 `allow_overflow = true`。
 - **更新不存在的 ID**：`Update()` 和 `Remove()` 在 `boxes_.at(id)` 未命中时会抛出 `std::out_of_range`。调用方需保证生命周期一致（上层 `canvas_core` 的 `SpatialSceneIndex` 就是在其外层封装了 `Upsert` 语义）。
@@ -146,9 +146,9 @@ flowchart TD
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target test_unit -j
-./out-Release/test_unit SpatialGridBasic
-./out-Release/test_unit SpatialGridCrossRegionDuplicateCheck
-./out-Release/test_unit SpatialGridUpdateOverflowBucket
+./build/test_unit SpatialGridBasic
+./build/test_unit SpatialGridCrossRegionDuplicateCheck
+./build/test_unit SpatialGridUpdateOverflowBucket
 ```
 
 你应该看到三行 `PASS` 输出。可以进一步阅读 `tests/local_router_routing_test.cc` 中的 `TestSpatialGridUpdateOverflowBucket()`，观察超大矩形在 `boxes_` 与 `overflow_` 间反复缩放迁移的断言。

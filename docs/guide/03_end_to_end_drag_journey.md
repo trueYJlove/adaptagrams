@@ -28,9 +28,9 @@ flowchart TD
     W -->|"坐标换算与吸附"| S["ComputeBlockDragSnapping (canvas_snapping.cc)"]
     W -->|"RouteMode::kSync"| RS["L0 LocalOrthogonalRouter::MoveBlocksBatch + RerouteConnectors"]
     W -->|"RouteMode::kAsync"| RA["L0 AsyncLocalRouter::Move / Settle / Poll"]
-    RS -->|"SolveOne + ChannelNudger"| C["更新 route_cache_ 与空间索引"]
+    RS -->|"SolveOne + ChannelNudger"| C["更新 scene_.routing.route_cache 与空间索引"]
     RA -->|"后台 Worker Run() -> Poll() 取回"| C
-    W -->|"松手 FinishBlockDrag"| U["PushEditPayload 压入 Undo 栈 (canvas_undo.cc)"]
+    W -->|"松手 FinishBlockDrag"| U["PushEditPayload 压入 QUndoStack (canvas_widget.cc / canvas_edit_commands.cc)"]
     C --> P["update() -> paintEvent() -> L2 RenderPipeline::RenderFrame()"]
     P --> L6["按序绘制 Layer 0..5 六层画面"]
 ```
@@ -47,7 +47,7 @@ sequenceDiagram
 
     User->>CW: "按下左键 (240, 110)"
     CW->>CW: "mousePressEvent() -> HandleMousePressPrimaryCanvas()"
-    CW->>CW: "HitTestBlock() 命中块 2, 记录 drag_initial_rects_, 进入 kMoveBlocks"
+    CW->>CW: "HitTestBlock() 命中块 2, 记录 interaction_.block_drag.initial_rects, 进入 kMoveBlocks"
     CW->>Pipe: "update() -> paintEvent() 刷新选中高亮"
 
     User->>CW: "拖动鼠标至 (260, 170)"
@@ -78,25 +78,25 @@ sequenceDiagram
 当你在 `(240, 110)` 按下鼠标左键时，事件进入 `modules/canvas_widgets/canvas_mouse_press.cc` 中的 `CanvasWidget::mousePressEvent()`：
 
 1. **前置清理与高优先级浮层拦截**：
-   - 先调用 `CancelCameraAnimation()` 停掉可能正在进行的缩放/拟合动画，关闭悬浮弹窗，重置 `axis_lock_`、`shift_disconnect_performed_` 等拖拽子状态。
+   - 先调用 `CancelCameraAnimation()` 停掉可能正在进行的缩放/拟合动画，关闭悬浮弹窗，重置 `interaction_.pointer.axis_lock`、`interaction_.block_drag.shift_disconnect_performed` 等拖拽子状态。
    - 依次检查 Layer 5 的诊断 HUD（`HudRect()`）和小地图（`MinimapRect()`）——如果点在浮层上，直接拦截消费，不会穿透到画布。
    - 随后交给 `CanvasWidget::HandleMousePressPrimaryCanvas()`（位于 `modules/canvas_widgets/canvas_mouse_press_primary.cc`）。
 2. **命中模块 2 并建立拖拽快照**：
    - `HitTestBlock()` 经空间索引查到鼠标落在模块 2 的 `{200, 80, 280, 140}` 内。
-   - 清空旧选区并将 `2` 加入 `selected_blocks_`，调用 `SetReferenceBlock(2)` 将其设为参考块。
-   - 切换状态机：`drag_kind_ = DragKind::kMoveBlocks`，记录 `drag_start_world_ = (240, 110)`。
-   - 把选中块的初始矩形存入 `drag_initial_rects_`：`{2 -> {200, 80, 280, 140}}`。
+   - 清空旧选区并将 `2` 加入 `interaction_.selection.blocks`，调用 `SetReferenceBlock(2)` 将其设为参考块。
+   - 切换状态机：`interaction_.pointer.drag_kind = DragKind::kMoveBlocks`，记录 `interaction_.pointer.drag_start_world = (240, 110)`。
+   - 把选中块的初始矩形存入 `interaction_.block_drag.initial_rects`：`{2 -> {200, 80, 280, 140}}`。
    - 调用 `CaptureInternalDragRoutes()`：如果框选了多个块，会把块组**内部**连线的旧折线记下来，拖拽时只做刚性平移而不重算（最小扰动原则）；本例只选了 1 个块，内部连线为空，连线 10 和 11 都属于外部边界线。
    - 最后调用 `UpdateViewportPriority()`、`SyncActionBarOverlay()` 和 `update()`，触发一次重绘显示蓝色选中框。
 
 ## 4. 第二拍：鼠标拖动（Move）——吸附、坐标更新与同步/异步双轨路由
 
-鼠标从 `(240, 110)` 滑到 `(260, 170)`，触发 `modules/canvas_widgets/canvas_mouse_move.cc` 中的 `CanvasWidget::mouseMoveEvent()`，进入 `drag_kind_ == DragKind::kMoveBlocks` 分支：
+鼠标从 `(240, 110)` 滑到 `(260, 170)`，触发 `modules/canvas_widgets/canvas_mouse_move.cc` 中的 `CanvasWidget::mouseMoveEvent()`，进入 `interaction_.pointer.drag_kind == DragKind::kMoveBlocks` 分支：
 
 ### 4.1 防误触死区与轴锁
 
 - 先校验屏幕位移是否超过 `QApplication::startDragDistance()`，避免轻轻一点就误把模块拖歪。本例位移 `sqrt(20^2 + 60^2) ≈ 63.2 px`，顺利放行。
-- 通过 `ScreenToWorld(pos)` 得到原始世界位移 `dx = +20.0, dy = +60.0`。如果用户按住 `Shift`，则触发 `axis_lock_` 锁定主轴（水平或垂直）。
+- 通过 `ScreenToWorld(pos)` 得到原始世界位移 `dx = +20.0, dy = +60.0`。如果用户按住 `Shift`，则触发 `interaction_.pointer.axis_lock` 锁定主轴（水平或垂直）。
 
 ### 4.2 四级智能吸附（`ComputeBlockDragSnapping()`）
 
@@ -117,7 +117,7 @@ sequenceDiagram
 #### 路线 A：同步模式（`RouteMode::kSync`）
 
 1. **`LocalOrthogonalRouter::MoveBlocksBatch(moves)`**（`src/local_orthogonal_router.cc`）：
-   - 校验新矩形合法性（`CheckBox()`、`index_.Check()`）。
+   - 校验新矩形合法性（`CheckBlockBox()`、`index_.Check()`）。
    - 调用 `index_.Update(2, {220, 140, 300, 200})` 增量刷新二维空间网格 `SpatialGridIndex`，并更新 `blocks_.at(2).rect`。
    - 遍历模块 2 的邻接表 `adjacent_[2]`，把连线 10 和 11 标记为脏（`Mark()`）。注意：**绝不触碰任何其他无关连线**。
 2. **`LocalOrthogonalRouter::RerouteConnectors({10, 11}, /*settled=*/false)`**：
@@ -129,7 +129,7 @@ sequenceDiagram
    - 同理，连线 11（`(300, 170)` → `(400, 110)`）命中中点 `mid_x = 350`，产出：
      `{(300, 170), (350, 170), (350, 110), (400, 110)}`
    - 随后若 `enable_channel_nudging == true`，调用 `ApplyChannelNudging({10, 11}, /*full_graph=*/false, /*allow_detour=*/false)`：实时拖拽帧只做轻量局部等距分轨，绝不触发耗时的 A* 硬避让绕行。
-3. **回刷画布缓存**：`UpdateRouteCacheForIds({10, 11})` 刷新 `route_cache_` 和 `route_spatial_index_`（用于后续 Hit-Test 与视口裁剪）。
+3. **回刷画布缓存**：`UpdateRouteCacheForIds({10, 11})` 刷新 `scene_.routing.route_cache` 和 `scene_.routing.route_spatial_index`（用于后续 Hit-Test 与视口裁剪）。
 
 #### 路线 B：异步模式（`RouteMode::kAsync`，大场景自动启用）
 
@@ -139,25 +139,25 @@ sequenceDiagram
 2. **后台线程 `AsyncLocalRouter::Run()`**：
    - 在独享的 `snapshot` 副本上重放 `edits_`，依次求解 `{10, 11}` 并写入 `ready_` 队列。若计算期间主线程又拖动了新帧导致 `generation_` 变化，旧代结果会被自动丢弃并回滚，绝不污染最新画面。
 3. **主线程非阻塞取回**：
-   - 拖拽帧末尾调用 `SafePollAsync(128, &updated)`（内部调用 `AsyncLocalRouter::Poll()`）尝试当场收割已算完的连线；若还没算完，确保 `async_timer_` 启动，下一帧定时轮询取回并刷新 `route_cache_`。
+   - 拖拽帧末尾调用 `SafePollAsync(128, &updated)`（内部调用 `AsyncLocalRouter::Poll()`）尝试当场收割已算完的连线；若还没算完，确保 `async_timer_` 启动，下一帧定时轮询取回并刷新 `scene_.routing.route_cache`。
 
 无论是同步还是异步，本帧最后都会执行 `InvalidateMinimapCache(true)`、`SyncActionBarOverlay()` 和 `update()`，向 Qt 排入重绘请求。
 
 ## 5. 第三拍：松手收口（Release）与 Undo 事务提交
 
-当你在 `(260, 170)` 松开左键，Qt 调用 `modules/canvas_widgets/canvas_mouse_release.cc` 中的 `CanvasWidget::mouseReleaseEvent()`，进入 `drag_kind_ == DragKind::kMoveBlocks` 分支并调用 `CanvasWidget::FinishBlockDrag()`（位于 `modules/canvas_widgets/canvas_wiring_heal.cc`）：
+当你在 `(260, 170)` 松开左键，Qt 调用 `modules/canvas_widgets/canvas_mouse_release.cc` 中的 `CanvasWidget::mouseReleaseEvent()`，进入 `interaction_.pointer.drag_kind == DragKind::kMoveBlocks` 分支并调用 `CanvasWidget::FinishBlockDrag()`（位于 `modules/canvas_widgets/canvas_wiring_heal.cc`）：
 
-1. **退出拖拽态**：重置 `drag_kind_ = DragKind::kNone`，清空 `active_guides_`（对齐虚线消失），恢复鼠标光标。
+1. **退出拖拽态**：重置 `interaction_.pointer.drag_kind = DragKind::kNone`，清空 `interaction_.block_drag.active_guides`（对齐虚线消失），恢复鼠标光标。
 2. **收口路由（`settled = true`）**：
    - 同步模式下调用 `sync_router_->RerouteConnectors(BoundaryDragConnectors(), /*settled=*/true)`：松手后允许 `ChannelNudger` 在极窄拥挤走廊中执行不可分簇硬避让绕行，使最终布线更干净。
    - 异步模式下调用 `async_router_->Settle()` 并 `SafePollAsync()`，按需触发松手收口分轨。
 3. **记录原子撤销命令（Undo/Redo）**：
-   - 对比 `drag_initial_rects_` 与 `ActiveView().block(2).rect`，确认坐标确实移动了（`any_moved == true`）。
+   - 对比 `interaction_.block_drag.initial_rects` 与 `ActiveView().block(2).rect`，确认坐标确实移动了（`any_moved == true`）。
    - 构造 `EditPayload`（`EditPayload::Kind::kMoveBlocks`），打包：
      - `before_rects`：`{2 -> {200, 80, 280, 140}}`
      - `after_rects`：`{2 -> {220, 140, 300, 200}}`
      - `before_routes` 与 `after_routes`（仅收集非 `Status::kPending` 的完整折线）
-   - 调用 `PushEditPayload(std::move(move_cmd), "Move Blocks")` 压入命令栈（底层对应 `canvas::core::CommandStack`，上限 101 步）。你此时按 `Ctrl+Z`，模块 2 和两条线会原子回退到拖动前的精确状态。
+   - 调用 `PushEditPayload(std::move(move_cmd), "Move Blocks")` 压入命令栈（底层为 Qt `QUndoStack`，按页托管于 `scene_.pages.page_undo_stacks`，上限 101 步）。你此时按 `Ctrl+Z`，模块 2 和两条线会原子回退到拖动前的精确状态。
 
 ## 6. 第四拍：6 层渲染管线重绘（Repaint）
 
@@ -168,12 +168,12 @@ sequenceDiagram
 
 | 层级 | Pass 名称（宿主装配） | 坐标系 | 本例中具体画了什么 |
 | :---: | :--- | :---: | :--- |
-| **Layer 0** | `GridBackground`（`RenderPipeline` 默认背景 Pass） | 屏幕/世界 | 浅色画布底色与缩放自适应背景点阵/网格 |
+| **Layer 0** | `GridBackgroundPass`（`RenderPipeline` 默认背景 Pass） | 屏幕/世界 | 填充纯色浅色画布背景 `scene.canvas_background` |
 | **Layer 1** | `CanvasAreaPass` (`DrawLayer1Areas`) | 世界坐标 | Area 分区框（若画布锁定则叠加半透明灰罩） |
 | **Layer 2** | `CanvasSignalPass` (`DrawLayer2Signals`) | 世界坐标 | 刚刚算出的两条 Z 字折线（连线 10 和 11）、终点实心箭头、Tunnel 交叉间隙与同源焊点 |
 | **Layer 3** | `CanvasBlockPass` (`DrawLayer3BlocksAndAnnotations`) | 世界坐标 | 模块 1、新位置的模块 2（带蓝色选中外框与 8 个手柄）和模块 3 的本体与矢量符号 |
 | **Layer 4** | `CanvasPreviewPass` (`DrawLayer4Previews`) | 世界坐标 | 拖拽中实时绘制 Smart Guides 绿色/蓝色对齐引导线（松手后已清空） |
-| **Layer 5** | `CanvasScreenOverlayPass` (`DrawLayer5ScreenOverlays` + `DrawHud`) | 屏幕 DIP | 选区胶囊、悬浮操作栏、小地图与右上角性能诊断 HUD（显示本次 `route_time_ms_`） |
+| **Layer 5** | `CanvasScreenOverlayPass` (`DrawLayer5ScreenOverlays` + `DrawHud`) | 屏幕 DIP | 选区胶囊、悬浮操作栏、小地图与右上角性能诊断 HUD（显示本次 `render_state_.metrics.route_time_ms`） |
 
 至此，一次看似简单的“拖动模块 2”，就完整走完了从 Qt 硬件事件到 L0 几何计算、再到 L2 像素落盘的闭环。
 

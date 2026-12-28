@@ -119,7 +119,6 @@ flowchart LR
 
 - **测试**：
   - `ctest -R "canvas.core|qt.ui_group_|qt.ui_marquee|repo.redlines" --output-on-failure`
-  - `CheckShippedTheme` 对比出厂模板和默认导出，并用非默认值验证读写；视觉项还要验证真实绘制效果，可参照 `tests/ui/ui_test_batch3.cc` 的 `CheckThemePainting`（1× / 2×）。
   - 在 `tests/core/canvas_core_test.cc` 补充 `ShortcutRegistry` 守卫单测，并在 `tests/ui/ui_test_interactions.cc` 补充端到端交互回归。
 - **文档同步**：同步更新 `docs/specs/canvas_ui_spec.md` 的快捷键真值表与交互状态机。
 
@@ -177,6 +176,7 @@ flowchart LR
 
 - **测试**：
   - `ctest -R "canvas.core|qt.ui_group_|repo.redlines" --output-on-failure`
+  - `CheckShippedTheme` 对比出厂模板和默认导出，并用非默认值验证读写；视觉项还要验证真实绘制效果，可参照 `tests/ui/ui_test_batch3.cc` 的 `CheckThemePainting`（1× / 2×）。
   - 在 `tests/core/canvas_core_test.cc` 的 JSON 往返与非法值回退测试中补充新字段用例（验证合法值往返一致、非法类型/越界值安全回退默认值）。
 - **文档同步**：同步更新 `docs/ARCHITECTURE.md` 与 `docs/specs/canvas_ui_spec.md` 中的外置校准参数映射表。
 

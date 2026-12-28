@@ -2,7 +2,7 @@
 
 本文档对应仓库精简后的纯 C++17 正交布线引擎（命名空间 `localroute`），遵循 Google C++ Style Guide（仓库根目录 `.clang-format` 采用 `BasedOnStyle: Google`），涵盖整体分层架构、核心算法原理、线程模型、配置参数说明及 C++ / GUI 接入范例。
 
-> **配套设计文档导航**：商业画布 UI、视觉、快捷键状态机与外置校准参数权威行为规格见 [docs/specs/canvas_ui_spec.md](specs/canvas_ui_spec.md)；分层自动排版（Auto Arrange V3）权威行为规格见 [docs/specs/auto_arrange_spec.md](specs/auto_arrange_spec.md)；电气无向图与混合域自动排版规格见 [docs/specs/electrical_hybrid_layout_spec.md](specs/electrical_hybrid_layout_spec.md)；关键技术选型与重大行为取舍决策记录见 [docs/adr/](adr/)。
+> **配套设计文档导航**：商业画布 UI、视觉、快捷键状态机与外置校准参数权威行为规格见 [docs/specs/canvas_ui_spec.md](specs/canvas_ui_spec.md)；分层自动排版（Auto Arrange V3）权威行为规格见 [docs/specs/auto_arrange_spec.md](specs/auto_arrange_spec.md)；电气无向图与混合域自动排版规格见 [docs/specs/electrical_hybrid_layout_spec.md](specs/electrical_hybrid_layout_spec.md)；电力母线单线图（SLD）架构规格见 [docs/specs/busbar_sld_architecture_spec.md](specs/busbar_sld_architecture_spec.md)；关键技术选型与重大行为取舍决策记录见 [docs/adr/](adr/)。
 
 ## 1. 设计目标、核心原则与工程契约
 
@@ -10,7 +10,7 @@
 
 1. **最小扰动原则（Minimum Disturbance）**：智能布线的首要目标不是每次都重算全局最短路，而是**尽可能少地打扰已有布局**——拖动模块时非关联连线保持绝对静止；框选多块移动时内部拓扑刚性平移，仅外部连线重算；用户手动调整过的线段（`Route::user_modified = true`）在后续移动与分轨中应尽量保留，且模块层级遵循所见即所得（拖拽不临时置顶）。
 2. **交互态与整理态严格分层**：高频交互拖拽追求亚毫秒级响应与低扰动（保持 `occupied_wires = nullptr`）；只有在用户显式触发 `AutoRouteConnectors`（`整理选中线 (Auto-route)`）或全图整理时，才执行更彻底的避障、拥挤分流（`wire_overlap_penalty`）与通道分轨。
-3. **同源分线与动态焊点（Branching & Solder Joints）**：同一源引脚 `(src, sp)` 扇出的多条连线在视觉上共享主干并在分叉处以实心焊点（`ComputeSolderJoints`）明确标识连通；不同源连线的正交交叉则通过跳线弧（Line Hops）清晰区分“跨过不连通”。
+3. **同源分线与动态焊点（Branching & Solder Joints）**：同一源引脚 `(src, sp)` 扇出的多条连线在视觉上共享主干并在分叉处以实心焊点（`ComputeSolderJoints`）明确标识连通；不同源连线的正交交叉默认通过无白底透明渐变断口（`CrossStyle::kTunnel`），亦支持切换为跳线弧（`CrossStyle::kHop`），清晰区分“跨过不连通”。
 4. **可预测的避障与直线保持（Orthogonal Avoidance & Preserve Straightness）**：常规连线保持严格正交避障与引脚出线方向约束；当拖动单模块使端口近似对齐时提供直线吸附（Smart Guides），保持无拐直线；当模块重叠无法避障时提供不反转引脚方向的确定性外环兜底。
 
 在此原则之上，工程实现严格恪守以下四条底层契约：
@@ -24,10 +24,10 @@
 
 仓库按严格的五层有向无环图（DAG）组织，底层不得反向依赖上层（由 `scripts/check_repo_redlines.py` 自动门禁校验）：
 
-- **L0 纯 C++ 路由与自动排版内核**（`include/localroute/`、`src/`）：零 Qt 依赖。提供增量局部正交路由、通道微调、层次化自动排版（Track A）、电气物理网表与混合布局（Track B）、以及母线 SLD 单线图引擎（Track C）。
+- **L0 纯 C++ 路由与自动排版内核**（`include/localroute/`、`src/`）：零 Qt 依赖。提供增量局部正交路由、通道微调、控制流分层自动排版、电气物理网表（Track A 梯形骨架 / Track B PivotMDS + 2D VPSC）与混合域布局、以及母线 SLD 单线图引擎（Track C）。
 - **L1 画布领域模型与配置层**（`modules/canvas_core/`）：仅依赖 `Qt5::Core` + `local_router`。承载画布状态、主题与交互配置（`ThemeConfig`/`InteractionConfig`）、快捷键注册表（`ShortcutRegistry`）、序列化与项目加载。
 - **L2 渲染基础组件层**（`modules/canvas_render/`）：依赖 `Qt5::Gui` + L1。提供视口相机、`RenderPipeline` 管线骨架、单源视觉公式、矢量符号绘制器与跨越隧道数学。
-- **L3 Qt 工作台控件**（`modules/canvas_widgets/`）：依赖 L0、L1、L2 与 `Qt5::Widgets`、`Qt5::Svg`。提供 `CanvasWidget`、主窗口、停靠面板、撤销栈与内置演示场景。`CanvasWidget` 围绕 5 个正交状态宿主组织内部状态（[`CanvasSceneState`](../modules/canvas_widgets/canvas_scene_state.h) 管辖多页会话/路由缓存/视觉开关，[`CanvasRenderState`](../modules/canvas_widgets/canvas_render_state.h) 管辖信号桶缓冲/鸟瞰图缓存/通用 `SceneBackdropCache`/相机动画/诊断指标，[`CanvasInteractionState`](../modules/canvas_widgets/canvas_interaction_state.h) 管辖选区/拖拽/连线/指针状态，[`CanvasOverlayHost`](../modules/canvas_widgets/canvas_overlay_host.h) 管辖内联编辑器与浮层控件，[`ActiveGesture`](../modules/canvas_widgets/canvas_widget_types.h) `std::variant` 管辖互斥拖拽会话），主类仅保留 37 个核心协调字段；所有对外交互逻辑继续保持公开接口零破坏。工作台 SVG 图标统一经 `MakeUiIcon()` 创建；Qt 5 负责逻辑尺寸与设备像素的转换，`UiSvgIconEngine` 按收到的像素尺寸渲染。画布的可见线段缓存保存几何、端帽标记、渲染分桶和网络键（`net_key`）；交叉检测按网络键排除同网线段。
+- **L3 Qt 工作台控件**（`modules/canvas_widgets/`）：依赖 L0、L1、L2 与 `Qt5::Widgets`、`Qt5::Svg`。提供 `CanvasWidget`、主窗口、停靠面板、撤销栈与内置演示场景。`CanvasWidget` 围绕 5 个正交状态宿主组织内部状态（[`CanvasSceneState`](../modules/canvas_widgets/canvas_scene_state.h) 管辖多页会话/路由缓存/视觉开关，[`CanvasRenderState`](../modules/canvas_widgets/canvas_render_state.h) 管辖信号桶缓冲/鸟瞰图缓存/通用 `SceneBackdropCache`/相机动画/诊断指标，[`CanvasInteractionState`](../modules/canvas_widgets/canvas_interaction_state.h) 管辖选区/拖拽/连线/指针状态，[`CanvasOverlayHost`](../modules/canvas_widgets/canvas_overlay_host.h) 管辖内联编辑器与浮层控件，[`ActiveGesture`](../modules/canvas_widgets/canvas_widget.h) `std::variant` 管辖互斥拖拽会话（各会话结构体定义于 [`canvas_widget_types.h`](../modules/canvas_widgets/canvas_widget_types.h)）），主类仅保留 37 个核心协调字段；所有对外交互逻辑继续保持公开接口零破坏。工作台 SVG 图标统一经 `MakeUiIcon()` 创建；Qt 5 负责逻辑尺寸与设备像素的转换，`UiSvgIconEngine` 按收到的像素尺寸渲染。画布的可见线段缓存保存几何、端帽标记、渲染分桶和网络键（`net_key`）；交叉检测按网络键排除同网线段。
 - **L4 桌面入口**（`apps/canvas_app/`）：链接 L3；Windows 另链接 `Qt5::WinMain`。生产目标不得引用 `tests/`。构建 `canvas_app` 时按内容同步程序旁的两份默认 JSON，不依赖可执行文件重新链接。显式 `--config-dir` 优先。
 
 主窗口的工程打开与保存快捷键由文件菜单的 `QAction` 独占注册，工具栏点击复用同一槽函数。属性检查器按触发控件增量提交当前模型并记录字段级差异，在切换标签页或同页切换选中对象时先提交聚焦且已修改的文本，与内联编辑器共用 `CanvasBlockState::SetMainParameter()`（Goto/From 同步更新匹配 `tag`，转换或推导共用页内作用域 `EffectiveTag()`）。
@@ -109,7 +109,7 @@
    * **Pass 3（强贪心快收口回退）**：Pass 2 仍耗尽步数且 `!q.occupied_hard` 时，执行强贪心搜索（`w = 2.5`、走廊偏置 `0.05`、上限 `8,000` 步）并临时放宽软线拥挤惩罚（`wire_penalty_scale = 0.0`），以极低耗时快速压低超窗长线 `DisplayOnly` 率。
    * 使用 `thread_local SolverWorkspace` 复用所有数组，并通过单调递增的 `run_stamp` 消除每轮大数组清零开销。
 
-### 3.4 局部通道分轨（`ChannelNudger`，`src/channel_nudger.h/.cc`）
+### 3.4 局部通道分轨（`ChannelNudger`，`src/channel_nudger.h` / `src/channel_nudger.cc`）
 
 为消除多条独立连线走中间通道时重合叠成单线（如平行对连母线、级联走廊重叠）的问题，系统在 `Config::enable_channel_nudging = true` 时于单次重算/冷启动末尾执行轻量级 $O(K \log K)$ 通道分轨（支持通过 `LocalOrthogonalRouter::set_enable_channel_nudging(bool)` 与 `AsyncLocalRouter::set_enable_channel_nudging(bool)` 运行时切换）：
 
@@ -145,7 +145,7 @@
 2. **原生无损端口更新与路径恢复（`UpdateBlockPins` / `RestoreRoute`）**：
    * `UpdateBlockPins(block_id, new_rect, new_pins)` 原地更新模块包围盒与端口列表，自动移除失效引脚上的连线，对仍保留引脚上的连线**保持原 `conn_id` 与 `user_modified` 锁定状态**并置脏待重算；`RestoreRoute(conn_id, route)` 用于轻量增量 `Undo/Redo` 微秒级回放路径状态，会对传入的 `Status::kValid` 快照执行 $O(1)$ 起止端点与当前 `PinPosition` 对齐校验（容差 `1e-6`，不对齐或点数 `< 2` 时自动降级为 `Status::kPending` 并置脏），在 `AsyncLocalRouter` 中恢复（或降级为）`Status::kPending` 时会保留/重入 `pending_` 等待异步收敛。
 3. **手动拖拽连线线段与同源主干随拖联动（`MoveRouteSegment`）**：
-   * `MoveRouteSegment()` 在下标访问前要求点数至少为 2 且 `seg_index < pts.size() - 1`，避免无符号加法回绕。随后检查 `!std::isfinite(new_coord)` 与 `|new_coord| > 5e7`，以及目标路线为 `Status::kPending` 的情况（与 Qt 交互一致，对 `kPending` 直接拒绝并返回 `false`，不修改原状态亦不固化为 `kDisplayOnly`，同源联动亦跳过 `kPending` 兄弟线）。
+   * `MoveRouteSegment()` 在下标访问前依次校验 `!std::isfinite(new_coord)` 与 `|new_coord| > 5e7`（`kMaxWorldCoord`）、目标路线非 `Status::kPending` 且点数至少为 2，以及 `seg_index < pts.size() - 1`（避免无符号加法回绕）；对 `kPending` 直接拒绝并返回 `false`，不修改原状态亦不固化为 `kDisplayOnly`，同源联动亦跳过 `kPending` 兄弟线。
    * 拖动中间段（`1 <= seg_index <= pts.size() - 3`）时平移该段端点坐标；拖动首/末段时先区分 `EndKind`（仅匹配同侧端部才与同源兄弟主干分叉联动，且分叉点钳制在 `[ov_k0 + margin, ov_k1 - margin]` 重叠区内），拖动 2 点直连时分别校核起/终点允许出线方向掩码再插入正交 4 点 Z 形或分叉桩折线；平移局部复用的 `try_translation_reuse` 采用 `1e-6` 位移容差并对 `size >= 3` 相邻端点段补齐正交坐标对齐。同时自动查找同源 `(src, sp)` 兄弟连线中共线重叠的共享主干段同步平移并置 `user_modified = true`，保持 T 型焊点不断裂。
    * **禁止推动非关联线**：`MoveRouteSegment()` 与鼠标松手绝不触发 `ChannelNudger`，手调线严格停留在用户指定位置（撞障即置为 `Status::kDisplayOnly`），保证周边任意连线零扰动。
 4. **显式整理连线（`AutoRouteConnectors(conn_ids)`）**：
@@ -188,16 +188,35 @@
 | `enable_channel_nudging` | `true` | **默认开启**：是否启用局部通道等距分轨（支持 `set_enable_channel_nudging(bool)` 实时切换） |
 | `wire_overlap_penalty` | `25.0` | 窄缝多线共线重合软惩罚权重（设为 `0.0` 时关闭拥挤检测） |
 
-### 4.3 路由结果状态 `Status`、`Outcome` 与锁定标志
+### 4.3 路由结果状态 `Status`、`Outcome`、`RouteMethod` 与锁定标志
 
 * **`Route::user_modified`**（`bool`，默认 `false`）：由 `MoveRouteSegment()` 置位，表示该路径含用户手动拖拽调整的线段，后续增量重算优先保留其中段且 `ChannelNudger` 不擅自移动；调用 `AutoRouteConnectors()` 或中段碰撞障碍回退重算后清除。
 
-* **`Status::kValid`**：通过全部几何、方向与全局障碍复验的合法正交折线。
-* **`Status::kPending`**：异步模式或脏标等待重算中（可配合 `Preview(id)` 或保留的旧点列绘制虚线预览）。
-* **`Status::kDisplayOnly`**：物理被困或超预算降级（如 `Outcome::kBuriedPin`、`Outcome::kObstacleBudget`、`Outcome::kCollision`），仅用于展示，不计为避障成功。
-* **`Status::kFailed`**：求解异常、非法输入或零长度起止重合（如 `Outcome::kCoincidentPins`）。
+* **`Status`**：
+  * `Status::kValid`：通过全部几何、方向与全局障碍复验的合法正交折线。
+  * `Status::kPending`：异步模式或脏标等待重算中（可配合 `Preview(id)` 或保留的旧点列绘制虚线预览）。
+  * `Status::kDisplayOnly`：物理被困或超预算降级（如 `Outcome::kBuriedPin`、`Outcome::kObstacleBudget`、`Outcome::kCollision`），仅用于展示，不计为避障成功。
+  * `Status::kFailed`：求解异常、非法输入或零长度起止重合（如 `Outcome::kCoincidentPins`）。
+* **`Outcome`**：`kNone`、`kCoincidentPins`、`kBuriedPin`、`kInvalidCandidate`、`kCollision`、`kObstacleBudget`。
+* **`RouteMethod`**：`kNone`、`kReuse`、`kSimple`、`kNative`、`kLayered`、`kElectrical`。
+* **`Profile`**（仅在 `Config::profile = true` 时填充）：记录 `query_ms`、`setup_ms`、`graph_ms`、`search_ms`、`validation_ms`、`native_other_ms` 及 `invalid_attempts`、`collision_attempts`、`capped_attempts`。
 
 `SolveOne` 仅在进入原生求解时建立含起止模块的 `required` 集合，后续重试沿用该集合并累积碰撞障碍。仅在确定返回 `kDisplayOnly` 时生成展示折线；引脚重合仍直接返回 `kFailed` 和空点列。
+
+### 4.4 排版引擎公开数据契约总览
+
+除上述局部正交路由头文件外，L0 另提供三份公开头文件（完整算法与参数规格见 [docs/specs/](specs/)）：
+
+* **[`include/localroute/layered_layout.h`](../include/localroute/layered_layout.h)**（控制流分层排版）：
+  * 枚举：`LayoutPhysicalDomain`（`kNone` / `kElectrical` / `kMechanical` / `kThermal` / `kTwoPhase`）、`ElectricalRole`（`kAuto`、`kGroundRef`、`kPowerRail`、`kSource`、`kIsolationBarrier`、`kThreePhaseBundle`、`kSensor`、`kLoad`、`kBusbar`、`kTransmissionLine`、`kBreakerSwitch`、`kFaultBranch` 共 12 项）。
+  * 输入/输出结构：`BlockLayoutHint`、`EdgeLayoutHint`、`LayoutConfig`（含控制流、电气/混合、母线 SLD 全部配置字段，如 `max_total_nodes_budget = 60000`、`corridor_end_clearance = 14.0`、`enable_busbar_sld_layout = true`、`sld_exact_grid_max_buses = 80`）、`LayoutQualityMetrics`、`LayoutResult`（含 `block_rects`、`block_flipped_states`、`block_quarter_turns`、`block_updated_pins`、`area_rects`、`layered_routes`、`fallback_route_conns`、`primary_route_method`、`route_methods`、`skipped_due_to_budget`、`skipped_by_quality_gate`）。
+  * 入口函数：`ComputeLayeredLayout()`、`ResolvePartialLayoutAgainstFixedObstacles()`。
+* **[`include/localroute/electrical_layout.h`](../include/localroute/electrical_layout.h)**（电气/混合/顶层分流排版）：
+  * 数据结构：`TerminalRef`、`EquipotentialNet`、`SteinerSegment`、`SteinerTreeResult`。
+  * 辅助函数：`SupportsElectricalPotentialAnchoring()`（仅 `kElectrical` 返回 `true`）、`TransformPhysicalBlockPins()`、`BuildEquipotentialNets()`、`BuildHvwRsmtWithStaggeredT()`。
+  * 入口函数：`ComputeAutoLayout()`（顶层按物理边占比分流）、`ComputeElectricalLayout()`（Track C → Track A → Track B）、`ComputeHybridLayout()`（上物理、下控制闭环协同）。
+* **[`include/localroute/topology_generator.h`](../include/localroute/topology_generator.h)**（确定性压测与演示拓扑生成）：
+  * 数据结构与函数：`Topology`、`ControlBlockRole`、`ControlBlockMeta`、`ControlSystemTopology`、`GenerateTopology()`、`GenerateControlSystemTopology()`。
 
 ## 5. C++ API 接入指南
 
@@ -212,6 +231,8 @@ add_subdirectory(path/to/local_orthogonal_router)
 
 target_link_libraries(your_app PRIVATE local_router)
 ```
+
+开发与 CI 门禁可额外传入 `-DLOCALROUTE_WERROR=ON`，将第一方目标的编译器告警视为错误。
 
 ### 5.2 同步模式接入示例（批处理 / 离线布局 / 简单交互）
 
@@ -247,6 +268,8 @@ router.MoveRouteSegment(101, /*seg_index=*/1, /*new_coord=*/180.0);
 std::vector<localroute::Point> solder_joints = router.ComputeSolderJoints({101});
 router.AutoRouteConnectors({101});
 ```
+
+* 同步路由器另提供 `SetEquipotentialNetIds()`、`RerouteConnectors()`、`ExportRegionToSvg()`、`CheckLayoutUpdates()`、`ApplyLayeredRoutesBatch()` 与 `ApplyLayeredLayoutAndFallback()` 等接口，详见 [`include/localroute/local_orthogonal_router.h`](../include/localroute/local_orthogonal_router.h)。
 
 ### 5.3 异步模式接入示例（推荐用于万级节点 Qt / 桌面 GUI）
 
@@ -286,6 +309,8 @@ void OnTimerTick() {
 void OnMouseRelease() { async_router.Settle(); }
 ```
 
+* 异步会话另提供 `StartDirty()`、`ApplyLayoutBatch()`、`ApplyLayeredLayoutAndFallback()`、`SetEquipotentialNetIds()`、`set_stub_lengths()`、`set_enable_channel_nudging()` 与 `PendingCount()` 等接口，详见 [`include/localroute/async_local_router.h`](../include/localroute/async_local_router.h)。
+
 ### 5.4 自定义求解器扩展
 
 如需在未来替换或实验新的局部算法（例如引入强栅格吸附、自定义走廊偏好），只需继承 `LocalRouteSolver` 并注入构造即可，外层空间索引、快路径、复验与异步调度完全复用：
@@ -308,32 +333,26 @@ localroute::LocalOrthogonalRouter router(cfg, std::make_shared<CustomSolver>());
 
 ### 5.5 桌面工程会话
 
-L1 的 `ModelSerializer` 统一写入工程格式 v2。文件、字节流和 JSON 对象共用 `SchemaMigrator`：先验证 `schema_version`，将无版本、v0、v1 输入在内存中升级，再解码页面。应用版本 `app_version` 不参与判断；主题和交互配置独立版本化。
-
-L1 的 `ConfigService` 以同一组字段表读取和写入主题色、尺寸及调色板。随附模板与默认配置的序列化结果一致；旧主题仅兼容读取或保留，不向绘制层引入第二套参数。手柄尺寸的唯一生效来源是 `InteractionConfig`。具体规则见[画布规格 §9](specs/canvas_ui_spec.md#9-12-项外置校准清单与热配置映射)。
-
-`MainWindow` 把保存、替换和关闭操作交给明确的目标画布，不用活动标签推断其他会话的文件名。`CanvasWidget` 聚合活动页的撤销保存点和工程改动；从根页遍历可达页面后同步提交，成功才记录路径与保存点。载入先在临时结构中验证所有权树、活动页及导航链，再切换会话。子系统副本与树内导航的语义见 [ADR-0005](adr/0005-project-session-and-hierarchy.md)。
-
-保存链路通过 `ProjectSaveFailure` 区分工程校验失败与目标文件写入失败。工程、主题和交互配置共用 L1 私有的 `WriteAtomicFile`。校验通过后，无缓冲写 `QSaveFile` 临时文件，依次核对写入字节数、刷新结果和临时文件长度，再原子替换；不允许回退到直接覆盖。L3 仅在目标错误时提供直接另存入口，并把重试绑定到同一个画布，重新检查目标是否只读或已被其他工程打开。
-
-父页与子页使用独立的撤销栈。子系统缩略图由 `CreateSubsystemFromSelection`（及对应重做路径）和 `NavigateToParent` 根据真实子页快照更新（新建空白子系统不写入假预览图），不属于父页的块格式、文本或端口编辑。回放这些命令时，`ReplayChangedFields` 只写回命令职责范围内且前后值不同的字段，不用旧块快照替换当前记录。
-
-标签拖动使用独立的 `kEditLabels` 命令：单条记录关联目标 ID 与专有字段的前后值。普通标签的位置和复制产生的附加标签列表分开记录；取消拖动、撤销和重做共用同一字段写回，不借用块/连线快照或路由编辑。
-
-分轨开关随会话内的页面路由器保存。`ActivatePage` 与 `InstallExternalPage` 从目标路由器恢复开关，主窗口阻断菜单信号后同步勾选状态。恢复设置不调用用户切换入口，不额外重布线，也不改变页面撤销栈或工程保存点。工程文件未增加分轨字段。
-
-画布内部剪贴板与保存共用 `PageData` 值快照，但不通过 JSON 中转。复制只遍历所选模块拥有的已实例化子树，剪切在快照完成并检查编号容量后才删除原选区。粘贴和拖拽复制分离页内编号映射与工程级页面所有权，在临时结构中重建子树，再将其挂到实际粘贴位置。`kAddItems` 的撤销与重做复用 `DetachPages` / `RestorePages`，不与原页共享撤销栈。
-
-区域拖拽复制在起拖时一次性校验当前页和所有待复制子页的编号容量，注释与注释连接线共用编号空间。整页复制和区域复制均先为整组注释分配新编号，再按模块、注释各自的映射表解析引用，允许指向稍后出现的嵌套区域。同页区域复制保留组外有效引用；子页副本不引用原页对象。
-
-粘贴、模块与区域的拖拽复制在目标页的单次操作内共用一个 `CopyNameBatch`。少量候选名直接核对，探测次数增加后只构建一次已占用名称集合，并按名称前缀记住已检查到的编号。每次分配即时预留；整个过程只添加、不释放。索引随本次操作结束而销毁，不需要在改名、删除或撤销时维护跨操作缓存。
-
-仿真叠加开关是运行时状态，但信号的端口值可见性、显示状态、文本与总线叶值随工程保存。更新这些字段的交互使用 `MarkProjectModified()` 接入同一保存保护；仅切换路由模式或初始化内置预设不构成编辑。
+- **持久化与格式迁移**：L1 的 `ModelSerializer` 统一写入工程格式 v2。文件、字节流和 JSON 对象共用 `SchemaMigrator`：先验证 `schema_version`，将无版本、v0、v1 输入在内存中升级，再解码页面。应用版本 `app_version` 不参与判断；主题和交互配置独立版本化。
+- **配置与原子写盘**：
+  - L1 的 `ConfigService` 以同一组字段表读取和写入主题色、尺寸及调色板。随附模板与默认配置的序列化结果一致；旧主题仅兼容读取或保留，不向绘制层引入第二套参数。手柄尺寸的唯一生效来源是 `InteractionConfig`，具体规则见[画布规格 §9](specs/canvas_ui_spec.md#9-12-项外置校准清单与热配置映射)。
+  - 保存链路通过 `ProjectSaveFailure` 区分工程校验失败与目标文件写入失败。工程、主题和交互配置共用 L1 私有的 `WriteAtomicFile`：校验通过后，无缓冲写 `QSaveFile` 临时文件，依次核对写入字节数、刷新结果和临时文件长度，再原子替换；不允许回退到直接覆盖。L3 仅在目标错误时提供直接另存入口，并把重试绑定到同一个画布，重新检查目标是否只读或已被其他工程打开。
+- **会话所有权与切换**：
+  - `MainWindow` 把保存、替换和关闭操作交给明确的目标画布，不用活动标签推断其他会话的文件名。`CanvasWidget` 聚合活动页的撤销保存点和工程改动；从根页遍历可达页面后同步提交，成功才记录路径与保存点。载入先在临时结构中验证所有权树、活动页及导航链，再切换会话。子系统副本与树内导航的语义见 [ADR-0005](adr/0005-project-session-and-hierarchy.md)。
+  - 分轨开关随会话内的页面路由器保存。`ActivatePage` 与 `InstallExternalPage` 从目标路由器恢复开关；该勾选框位于 `PropertyInspectorWidget`（`ov_nudging_check_`），同步时使用 `QSignalBlocker` 阻断自身信号后再更新状态（主窗口无分轨菜单项）。恢复设置不调用用户切换入口，不额外重布线，也不改变页面撤销栈或工程保存点。工程文件未增加分轨字段。
+- **撤销栈与增量编辑**：
+  - 父页与子页使用独立的撤销栈。子系统缩略图由 `CreateSubsystemFromSelection`（及对应重做路径）和 `NavigateToParent` 根据真实子页快照更新（新建空白子系统不写入假预览图），不属于父页的块格式、文本或端口编辑。回放这些命令时，`ReplayChangedFields` 只写回命令职责范围内且前后值不同的字段，不用旧块快照替换当前记录。
+  - 标签拖动使用独立的 `kEditLabels` 命令：单条记录关联目标 ID 与专有字段的前后值。普通标签的位置和复制产生的附加标签列表分开记录；取消拖动、撤销和重做共用同一字段写回，不借用块/连线快照或路由编辑。
+- **剪贴板与复制命名**：
+  - 画布内部剪贴板与保存共用 `PageData` 值快照，但不通过 JSON 中转。复制只遍历所选模块拥有的已实例化子树，剪切在快照完成并检查编号容量后才删除原选区。粘贴和拖拽复制分离页内编号映射与工程级页面所有权，在临时结构中重建子树，再将其挂到实际粘贴位置。`kAddItems` 的撤销与重做复用 `DetachPages` / `RestorePages`，不与原页共享撤销栈。
+  - 区域拖拽复制在起拖时一次性校验当前页和所有待复制子页的编号容量，注释与注释连接线共用编号空间。整页复制和区域复制均先为整组注释分配新编号，再按模块、注释各自的映射表解析引用，允许指向稍后出现的嵌套区域。同页区域复制保留组外有效引用；子页副本不引用原页对象。
+  - 粘贴、模块与区域的拖拽复制在目标页的单次操作内共用一个 `CopyNameBatch`。少量候选名直接核对，探测次数增加后只构建一次已占用名称集合，并按名称前缀记住已检查到的编号。每次分配即时预留；整个过程只添加、不释放。索引随本次操作结束而销毁，不需要在改名、删除或撤销时维护跨操作缓存。
+- **仿真字段与保存保护**：仿真叠加开关是运行时状态，但信号的端口值可见性、显示状态、文本与总线叶值随工程保存。更新这些字段的交互使用 `MarkProjectModified()` 接入同一保存保护；仅切换路由模式或初始化内置预设不构成编辑。
 
 ## 6. 线程安全与商业工作台（`canvas_widgets` / `canvas_app`）交互能力说明
 
-- **线程模型**：`LocalOrthogonalRouter` 面向单线程/快照读设计；UI 线程通过 `AsyncLocalRouter` 在后台工作线程运行增量路由与自动排版，采用单调 `generation_` 丢弃过期结果，主线程只消费最新已提交快照，确保万级规模下拖拽与缩放不阻塞。
-- **工作台交互与视觉规范**：画布支持多选/参考选择、智能吸附对齐、通道微调与手动改线、子系统层级导航、框选大场景离屏缓冲、电气/控制混合自动排版与母线 SLD 预设。
+- **线程模型**：`LocalOrthogonalRouter` 面向单线程/快照读设计；UI 线程通过 `AsyncLocalRouter` 在后台工作线程运行增量路由与通道分轨（采用单调 `generation_` 丢弃过期结果），主线程只消费最新已提交快照，确保万级规模下拖拽与缩放不阻塞。**自动排版（`ComputeAutoLayout`）在主线程同步计算**（`>= 1,000` 块显示 `Qt::WaitCursor`，详见 [ADR-0004](adr/0004-v3-layered-auto-arrange-architecture.md)），随后通过 `ApplyLayeredLayoutAndFallback` 原子提交并向后台入队有序差量。
+- **工作台交互与视觉规范**：画布支持多选/参考选择、智能吸附对齐、通道微调与手动改线、子系统层级导航、框选大场景离屏缓冲、电气/控制混合自动排版与母线 SLD 预设（含 Preset `-12`：基于 `real_grid_1338.tsv` 的 1,338 节点真实省网）。
   - 框选按“本帧命中集合减去上帧仍在框内的对象”维护进入序；块和线分开索引，拖动与释放共用。`SceneBackdropCache`（`CanvasRenderState::backdrop`）同时服务于框选静态底图（`Mode::kStaticOverlay`，不缓存首帧的选中状态）与高密度块/线段主动拖拽的静/动分层（`Mode::kActiveMove`，将静止背景图元一次缓存并仅重绘动态活跃子集）；概览下密集正交蓝晕共用批量矩形与圆帽，实时层和松手后的完整层都保持先晕后芯。线的相交策略和全包含策略分别按任一线段相交、所有显示顶点位于闭矩形内判定。
 - **工程恢复边界**：文件读写共享 64 MiB 上限（含边界，以最终 UTF-8 JSON 字节计）。画布将控制系统预设中的块 0 映射为正编号，不改变 L0 生成器或根页 0。导入先构建临时页面并校验端口和连接引用，再替换当前文档；`CanvasModel::RecoverPageIds` 从模型与路由器联合恢复各类编号，`InstallExternalPage` 在编号校验失败时返回 `false`。缓存的自动路径必须通过布局候选几何校验，不能把信号拓扑建立在缓存是否存在之上。
 - **模型更新**：`canvas_diagram.cc` 在当前页收集 `Bus Creator` 与同名 `Goto`/`From` 的实际信号依赖，迭代式 Tarjan 按依赖优先的顺序返回强连通分量。将分量内进入创建器的反馈按常量 1 截断后，若有截断再分解一次，剩余的纯标签环可直接合并外部输入求最小不动点。图求值时间与空间均为 O(V + E)，无递归和固定传播轮数。只有完整求值成功且有差异时，才用一个 `kUpdateDiagram` 命令提交字段增量。
@@ -363,4 +382,4 @@ L1 的 `ConfigService` 以同一组字段表读取和写入主题色、尺寸及
 
 **定机复测**：上表是历史记录，不作跨机器阈值。按[第 15 章](guide/15_testing_and_benchmarks.md#1554-定机复测)用同一台机器、同一工具链与夹具复测省网、常规路由及离屏画布；先核对逐轮正确性和降级计数，再比较各轮指标的中位数与范围。共享环境的单轮检查不更新基线。
 
-**当前验证入口**：`ctest --test-dir <build> -N` 列出当前配置实际注册的测试。基线 `6e26977` 完整构建为 141 项，已无单独的 `canvas.interaction`。当前完整构建包括 `local.*`、`canvas.config.*`、`canvas.core`、`canvas.visual_golden`、`qt.ui_annotation_links`、`qt.ui_project_sessions`、各自使用独立窗口的 `qt.ui_group_*`、1×/2× 的 `qt.ui_icons_*` 与 `qt.ui_marquee_*`、`repo.redlines`、`repo.engineering`、`repo.core_registration` 和单配置 Ninja 专有的 `repo.compiled_layers`。`repo.core_registration` 将编译产物列出的 L0 用例与 CTest 注册清单逐项比较，防止源格式变化导致用例静默漏跑。PR 与主干推送只检查变更行格式。Linux 保留无 Qt 核心检查；另在 Qt 5 离屏构建中先用 `scripts/check_canvas_tests.py` 核对可执行目标和必需用例，再跑全量测试。它不替代 [Windows Qt 5.12.11 验收](guide/02_build_run_debug.md)。代码路径、工具链与规模不同的性能结果单独报告。
+**当前验证入口**：`ctest --test-dir <build> -N` 列出当前配置实际注册的测试。基线 `6e26977` 完整构建为 141 项，已无单独的 `canvas.interaction`。当前完整构建包括 `local.*`、`canvas.config.*`、`canvas.core`、`canvas.visual_golden`、`qt.ui_annotation_links`、`qt.ui_project_sessions`、各自使用独立窗口的 `qt.ui_group_*`、1×/2× 的 `qt.ui_icons_*` 与 `qt.ui_marquee_*`、`repo.redlines`、`repo.engineering`、`repo.core_registration` 和单配置 Ninja 专有的 `repo.compiled_layers`。`repo.core_registration` 将编译产物列出的 L0 用例与 CTest 注册清单逐项比较，防止源格式变化导致用例静默漏跑。CI（`.github/workflows/validation.yml`）在 PR 与 `master` 推送上运行 5 个 Job：增量格式检查（`format`）、增量圈复杂度棘轮（`complexity`，`scripts/check_complexity.py`）、Linux 无 Qt 核心 Debug/Release（`core`，启用 `-DLOCALROUTE_WERROR=ON`）、Linux 核心 `sanitizers`（`ASan+UBSan`、`TSan`）以及 Linux Qt 5 离屏 Release（`canvas`，先用 `scripts/check_canvas_tests.py` 核对目标和必需用例再跑全量测试）；Windows Qt 5.12.11 双配置门禁由 `.github/workflows/windows-release.yml`（调用 `scripts/check_windows_release.py`）执行，详情见 [构建与验收指南](guide/02_build_run_debug.md)。代码路径、工具链与规模不同的性能结果单独报告。

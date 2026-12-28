@@ -23,7 +23,7 @@
 ```mermaid
 flowchart TB
   Snap["RenderSceneSnapshot (只读场景快照 + ViewportCamera)"] --> Pipe["RenderPipeline::RenderFrame()"]
-  Pipe --> L0["Layer 0: GridBackground (背景底色)"]
+  Pipe --> L0["Layer 0: GridBackgroundPass (纯色背景底色)"]
   L0 --> L1["Layer 1: CanvasAreaPass (区域底框与标题)"]
   L1 --> L2["Layer 2: CanvasSignalPass (控制/物理连线、Tunnel/Hop、焊点与箭头)"]
   L2 --> L3["Layer 3: CanvasBlockPass (软阴影、模块外框、矢量符号、标注)"]

@@ -63,7 +63,7 @@ cmake --build out-Release -j $(nproc)
 
 ### Qt 工作台门禁与最低版本验收
 
-Linux CI 保留无 Qt 的 Debug/Release；另设 Qt 5 Release 离屏作业。Ubuntu 24.04 上按 [Validation 工作流](../../.github/workflows/validation.yml) 安装依赖后，在仓库根目录运行：
+Linux CI（`.github/workflows/validation.yml`）运行增量格式检查（`format`）、增量圈复杂度棘轮（`complexity`，`scripts/check_complexity.py`）、无 Qt 核心 Debug/Release（`core`）、`sanitizers`（`ASan+UBSan`、`TSan`）以及 Qt 5 Release 离屏作业（`canvas`）。Ubuntu 24.04 上按 [Validation 工作流](../../.github/workflows/validation.yml) 安装依赖后，在仓库根目录运行：
 
 ```bash
 cmake -S . -B build-qt -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -128,7 +128,7 @@ ctest --test-dir out-Release -R "^qt\.ui" --output-on-failure
 `tests/bench_large_scale.cc` 用来验证核心路由、异步吞吐与大规模省网 SLD 排版的耗时与合法率回归：
 
 ```bash
-# 在 10,000 模块规模下运行同步局部路由基准（输出 CSV 行：A/B20/B50/C 四个场景）
+# 在 10,000 模块规模下运行同步局部路由基准（输出 CSV 行：D_cold/D_drag/A/B20/B50/C 六个场景）
 ./out-Release/bench_large_scale local4 10000
 
 # 如传入第 3 个参数（输出目录），在 10k 场景 C 前后会自动导出 drag_before.svg 与 drag_after_lazy_astar.svg
@@ -143,11 +143,12 @@ ctest --test-dir out-Release -R "^qt\.ui" --output-on-failure
 python3 scripts/check_repo_redlines.py
 ```
 
-脚本会扫描仓库根目录的文件和 `include/`、`src/`、`modules/`、`apps/`、`config/`、`tests/`、`docs/`、`scripts/`，拦截四类违规（详见 [../adr/0002-qt512-redlines-brand-neutrality-and-layered-dag.md](../adr/0002-qt512-redlines-brand-neutrality-and-layered-dag.md)）：
+脚本会扫描仓库根目录的文件和 `include/`、`src/`、`modules/`、`apps/`、`config/`、`tests/`、`docs/`、`scripts/`、`.github/`，拦截五类违规（详见 [../adr/0002-qt512-redlines-brand-neutrality-and-layered-dag.md](../adr/0002-qt512-redlines-brand-neutrality-and-layered-dag.md)）：
 1. **品牌中性化违规**：文件名或正文出现禁用商业品牌词。
 2. **Qt 5.12.11 禁用 API**：如 `QWheelEvent::position()`、`QMouseEvent::position()`、`enterEvent(QEnterEvent*)`、`Qt::SkipEmptyParts`、`QFontMetrics::width()`、`QOpenGLWidget` 等。
 3. **L0–L4 跨层包含**：例如 `src/` 包含任意 `<Q...>` 头文件，或 `canvas_render` 包含 `"QWidget"`。
 4. **测试反向污染**：生产模块 `CMakeLists.txt` 引用 `tests/`，或生产控件头文件残留测试专用钩子（`StepSmoke*` / `*ForTest`）。
+5. **Markdown 失效链接检查**：校验文档内的相对文件链接与 `#anchor` 锚点是否真实存在。
 
 直接运行脚本只检查文本，包括根 CMake 中生产目标对测试目录的直接引用。变量和间接依赖需在启用测试的构建中核对：`repo.redlines` 还读取当前配置的生产目标链接白名单、源文件和包含目录，拒绝未经批准的中间目标。单配置 Ninja 的 `repo.compiled_layers` 对照 `ninja -t targets all` 与 `ninja -t deps`，要求每个生产对象都有有效记录，再核对其中可见的项目头和 Qt 模块路径。两者不覆盖未构建的配置或全部外部库。
 
@@ -187,7 +188,7 @@ PR 对比目标分支基线，推送到 `master` 对比推送前的提交。不�
 | A* 搜索为何步数耗尽或偏离预期 | `src/lazy_hanan_a_star_solver.cc` | `LazyHananAStarSolver` 内部 `Solve()` | 离散坐标 `xs`/`ys`、阻塞位图 `edge_h`/`edge_v`、Pass 1/2/3 切换 |
 | 平行线为何叠在一起或回滚 | `src/channel_nudger.cc` | `ChannelNudger::Nudge()` | `mutable_conns`、`avail` 净宽、`rejected_conns` / `stuck_conns` |
 | 异步拖动为何出现延迟或丢帧 | `src/async_local_router.cc` | `AsyncLocalRouter::Move()` / `Poll()` / `Run()` | `generation_`、`ready_generation_`、`pending_`、`edits_` |
-| 拖动模块时吸附跳变或没触发重布 | `modules/canvas_widgets/canvas_mouse_move.cc` | `CanvasWidget::mouseMoveEvent()` | `drag_kind_`、`dx`/`dy`、`mode_`（`kSync` vs `kAsync`） |
+| 拖动模块时吸附跳变或没触发重布 | `modules/canvas_widgets/canvas_mouse_move.cc` | `CanvasWidget::mouseMoveEvent()` | `interaction_.pointer.drag_kind`、`dx`/`dy`、`mode_`（`kSync` vs `kAsync`） |
 | 松手后 Undo 异常或分轨未收口 | `modules/canvas_widgets/canvas_wiring_heal.cc` | `CanvasWidget::FinishBlockDrag()` | `BoundaryDragConnectors()`、`move_cmd`、`PushEditPayload()` |
 | 某图层没画出来或被遮挡 | `modules/canvas_render/src/render_pipeline.cc` | `RenderPipeline::RenderFrame()` | `passes_` 排序后的 `LayerIndex()` 与 `scene.camera` |
 

@@ -176,13 +176,13 @@ Track C 用 6 个内聚文件把电力系统单线图的三大场景全部打通
 
 ## 动手验证
 
-运行 L0 母线单线图专项测试（`tests/local_router_busbar_test.cc`，14 项用例）与 3k/5k 省网性能基准（`tests/bench_large_scale.cc`）：
+运行 L0 母线单线图专项测试（`tests/local_router_busbar_test.cc`，17 项用例）与 3k/5k 省网性能基准（`tests/bench_large_scale.cc`）：
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target test_unit bench_large_scale -j
-./out-Release/test_unit
-./out-Release/bench_large_scale
+./build/test_unit
+./build/bench_large_scale provincial_grid 3000
 ```
 
 你可以在 `tests/local_router_busbar_test.cc` 中查看 IEEE 9-Bus 环网、3/2 接线双母线变电站、32 间隔大型变电站以及省网多电压等级用例的断言口径。

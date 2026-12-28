@@ -14,7 +14,7 @@
 1. **自定义 `QWidget`（`CanvasWidget`）+ 6 层 `QPainter` `RenderPipeline` + `ViewportCamera`**（`modules/canvas_render` / `modules/canvas_widgets`）：
    * 以世界坐标 / 屏幕 DIP 坐标显式分离替代 `QGraphicsScene` 图元树，绕开动态场景下 `BspTreeIndex` 重建退化与 `QGraphicsDropShadowEffect` 模糊性能悬崖；
    * 支持 `SceneBackdropCache`（`CanvasRenderState::backdrop`，同时覆写静态框选遮罩与高密度主动拖拽的静/动图层分离）离屏缓存、LOD 阴影/文字剔除与 `QLinearGradient(QGradient::LogicalMode)` 无白底连续渐隐 Tunnel。
-2. **自主空间索引 `SpatialSceneIndex`**（`modules/canvas_core`）+ **`LocalOrthogonalRouter::SpatialGrid`**：
+2. **自主空间索引 `SpatialSceneIndex`**（`modules/canvas_core`）+ **`localroute::SpatialGrid`**（别名 `SpatialGridIndex`，`include/localroute/spatial_grid_index.h`）：
    * 在零第三方库条件下提供近 $O(1)$ 视口块/线/焊点裁剪、Hit-Test 与对齐候选查询，避免引入 `Boost` 重量级头文件依赖（大幅降低 Windows MSVC/Clang/MinGW 构建复杂度）。
 3. **纯 C++17 零依赖 `local_router`（`LazyHananAStarSolver` + `ChannelNudger` + `AsyncLocalRouter`）**（`include/localroute/` / `src/`）：
    * 原生遵循“局部最小扰动、同步/异步分离、共享主干随拖、`user_modified` 锁定”原则，异步会话的拖动代理、冷启动回收、后台收敛和整帧绘制分别度量。拖动代理 P99 目标不等于全帧时限。

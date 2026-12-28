@@ -6,7 +6,7 @@
 
 > **权威文档分工**：本指南侧重于“理解与上手”。如需查询精确的配置参数表、完整 C++ API 签名、快捷键真值表或已拍板的架构边界，请直接查阅仓库的权威文档：
 > - 系统架构与算法总览：[../ARCHITECTURE.md](../ARCHITECTURE.md)
-> - 架构决策记录（ADR）：[../adr/0001-custom-qpainter-spatial-grid-and-localroute.md](../adr/0001-custom-qpainter-spatial-grid-and-localroute.md) 至 [../adr/0004-v3-layered-auto-arrange-architecture.md](../adr/0004-v3-layered-auto-arrange-architecture.md)
+> - 架构决策记录（ADR）：[../adr/0001-custom-qpainter-spatial-grid-and-localroute.md](../adr/0001-custom-qpainter-spatial-grid-and-localroute.md) 至 [../adr/0005-project-session-and-hierarchy.md](../adr/0005-project-session-and-hierarchy.md)
 > - 子系统行为规格：[canvas_ui_spec.md](../specs/canvas_ui_spec.md)、[auto_arrange_spec.md](../specs/auto_arrange_spec.md)、[electrical_hybrid_layout_spec.md](../specs/electrical_hybrid_layout_spec.md)、[busbar_sld_architecture_spec.md](../specs/busbar_sld_architecture_spec.md)
 
 ## 本章你将弄懂什么
@@ -46,7 +46,7 @@ flowchart LR
 - **第 2–3 天**：攻克 L0 实时路由底座 `04`–`07`（空间网格、正交 A* 求解器、通道分轨、双副本异步线程）。
 - **第 4 天**：攻克 L0 自动排版三大赛道 `08`–`10`（控制流分层排版 V3、电气无向图与混合域、电力母线 SLD）。
 - **第 5 天**：打通 L1–L4 桌面画布体系 `11`–`14`（无头领域内核、6 层纯 QtGui 渲染、快捷键与交互、工作台控件与主窗体）。
-- **第 6–7 天**：掌握工程保障与扩展套路 `15`–`18`（测试金字塔与压测、6 大高频改动配方、中英术语表与 156 文件全量索引）。
+- **第 6–7 天**：掌握工程保障与扩展套路 `15`–`18`（测试金字塔与压测、6 大高频改动配方、中英术语表与 159 文件全量索引）。
 
 ### 路线 C：按岗位角色定向切入
 
@@ -89,7 +89,7 @@ flowchart LR
 | 14 | [14_canvas_widgets_and_app.md](14_canvas_widgets_and_app.md) | L3–L4 | `canvas_widgets` 5 状态宿主架构、`QGraphicsView` 心智映射指南、状态机与 `canvas_app` |
 | 15 | [15_testing_and_benchmarks.md](15_testing_and_benchmarks.md) | 测试 | L0–L3 测试金字塔、`CanvasTestPeer`、离屏像素黄金测试与万级压测 |
 | 16 | [16_how_to_change_things.md](16_how_to_change_things.md) | 实战 | 6 大高频改动配方：新增内建块、调优布线代价、新增交互/快捷键、渲染通道、热配置与预设 |
-| 17 | [17_glossary.md](17_glossary.md) | 参考 | 43 条领域核心术语中英对照表、对应代码符号与首次出现章节 |
+| 17 | [17_glossary.md](17_glossary.md) | 参考 | 38 条领域核心术语中英对照表、对应代码符号与首次出现章节 |
 | 18 | [18_file_index.md](18_file_index.md) | 索引 | 全仓 159 个 C/C++ 源文件与头文件完整索引（零遗漏映射到各章节） |
 
 ## 本章小结

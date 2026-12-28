@@ -21,7 +21,7 @@
 ComputeAutoLayout / ComputeHybridLayout
   └─ ComputeElectricalLayout (G_phys)
        ├─ has_explicit_busbar && config.enable_busbar_sld_layout
-       │    └─► [Track C] ComputeBusbarSldLayout (src/busbar_sld_*.cc)
+       │    └─► [Track C] sld_detail::TryPlaceBusbarSldTrackC (src/busbar_sld_*.cc)
        │          ├─ C0: 拓扑分解（主环 / 变电站双母线间隔 / 辐射子树）
        │          ├─ C1: 三态分级骨架布局（环网精排 / 变电站间隔 / 省网多级）
        │          ├─ C2: 母线横竖朝向全局决策 + 辐射子树外置
@@ -111,10 +111,10 @@ struct LayoutConfig {
    - **主环骨架（Core Biconnected Subgraph）**：所有位于环上的母线及其链边；
    - **辐射外挂子树（Radial Trees）**：仅通过单一割点/母线接入主环的子树（如 `Load_1/2/3`、`Bus4 -> T1 -> Bus1 -> SM_1`、`Bus4 -> B12 -> Fault_A/B/C -> R -> GND`）。
 3. **变电站主接线间隔识别（Substation Bay Detection）**：
-   - 检测共享同一对同电压等级主母线 `(B_top, B_bot)` 且之间存在 `>= 2` 条并行串联开关支路（含 `kBreakerSwitch` 或 `2–7` 个串联元件组成的 3/2 断路器串；对于包含断路器的串联间隔及双母线联络间隔，允许串联 `kIsolationBarrier` 隔离/变压器元件，仍严格拒绝 `kTransmissionLine` / 源 / 负荷 / 接地 / 故障支路），或存在母联/分段开关连接同电压等级双母线的结构；
+   - 检测共享同一对同电压等级主母线 `(B_top, B_bot)` 且之间存在 `bays.size() >= 2 && bays_with_breaker >= 2` 条并行串联开关间隔支路（每条间隔含 `1–7` 个串联元件；含断路器的串联间隔及双母线联络间隔允许串联 `kIsolationBarrier` 隔离/变压器元件，仍严格拒绝 `kTransmissionLine` / 源 / 负荷 / 接地 / 故障支路；若无出线间隔则要求全部母联间隔长度 `<= 3` 且仅由 `kBreakerSwitch` / `kIsolationBarrier` 组成；单个母联开关不会单独触发 Mode 2）；
    - 将此类结构打包为 `SubstationBayCluster`，标记为变电站模式。
 
-   - 变电站串联路径按邻接查找结果判空，抽头引脚按显式可选值判空。块和引脚编号 `0` 都可作为合法标识。
+   - 变电站串联路径按邻接查找结果判空，抽头引脚按显式可选值判空。注：虽然 `busbar_sld_substation.cc` 内部接受编号 `0`，但 `LocalOrthogonalRouter` 保留引脚 ID `0`（与 `0x7fffffffu`）为哨兵值且 `busbar_sld_pins.cc` 会跳过 `my_pin == 0`，业务与测试注册引脚时仍应使用正整数 ID。
 
 ### Stage C1：三态分级骨架布局
 
@@ -128,9 +128,9 @@ struct LayoutConfig {
 2. **模式 2：变电站精细主接线模式（`src/busbar_sld_substation.cc`）**
    - 锁定主母线对为水平平行轨（`qt = 0`），上下轨间距由最长断路器串联间隔高度 + 上下连线余量决定；
    - 按间隔（Bay）顺序从左到右等距排布各串联断路器/刀闸列（无侧向 T 接馈线时基础列距取 `90 px`），每列内所有串联元件与主母线上下直挂的本地径向元件（`SG`、负荷、并联支路）共同对齐至同一间隔列中心 `col_x`，使母线上下对侧端口坐标完全重合、视觉合并为单焊点并实现 0 折垂直串联；超出间隔数的本地径向元件外溢排布至母线空闲外翼，且为接收直接跨站来线的主母线预留来线侧翼宽度并在侧翼不对称度 `<= 2.5 * flank_step` 时做围绕间隔中线 `mid_x` 的对称等长均衡；
-   - 3/2 接线中间 T 接出线统一向上/向下（交错或按外部连接方向）引出至主变/出线端子，母联/分段开关居中放置；Mode 3 下存在跨站邻边的主母线直挂出线（`external_deg`）通过 `OrderRadialsAlongMainRail` 置于母线左右外翼并依据宏观 `external_peer_dir` 按目标水平方位排布（负 `dx` 在左、正 `dx` 在右，跨侧对向纵线放最外侧拐角，无水平偏移的纵向外联自动偏好与对侧主母线水平外联相反的空翼）；当全站非主母线器件允许 4 态自由旋转且外部跨站引力将原 `bus_a` 拉向下方时，L2 后精排自动翻转 `bus_top` / `bus_bot` 极性并逆序同步间隔与 T 接位置，同时在重投影时保留主母线外侧端口朝向（`clamp_unaligned_face = false`）。
+   - 3/2 接线中间 T 接出线统一**水平向右**（`ox = 1.0, oy = 0.0`，从 `anchor_right`）引出至主变/出线端子，母联/分段开关居中放置；Mode 3 下存在跨站邻边的主母线直挂出线（`external_deg`）通过 `OrderRadialsAlongMainRail` 置于母线左右外翼并依据宏观 `external_peer_dir` 按目标水平方位排布（负 `dx` 在左、正 `dx` 在右，跨侧对向纵线放最外侧拐角，无水平偏移的纵向外联自动偏好与对侧主母线水平外联相反的空翼）；当启用 `cfg.auto_rotate_physical_components == true`（默认 `false`）、全站非主母线器件允许 4 态自由旋转且外部跨站引力满足 `pull_a - pull_b > 10.0` 将原 `bus_a` 拉向下方时，L2 后精排自动翻转 `bus_top` / `bus_bot` 极性并逆序同步间隔与 T 接位置，同时在重投影时保留主母线外侧端口朝向（`clamp_unaligned_face = false`）。
 3. **模式 3：省网超大规模多级布局（`src/busbar_sld_layout.cc`，`N_bus > 80` 或总节点 `> 400`）**
-   - **L1 宏观粗化**：优先按 `substation_group_id`、其次按 `voltage_level_kv` + 贪心模块度/标签传播将强连通母线簇聚合成超节点（每簇 5–40 个节点）；未分组簇一旦已包含母线，即把 `kTransmissionLine` 视为站间边界，仅吸收为端点而不穿过其切入相邻变电站，避免双母线厂站被拦腰拆分。
+   - **L1 宏观粗化**：优先按 `substation_group_id`；未分组部分按 `(is_busbar, voltage_bucket, degree, id)` 种子与启发式亲和度评分（`1..4`）执行**优先队列贪心 BFS 边界扩张**聚类（目标 `32` 节点、上限 `40` 节点、每簇母线上限 `min(cfg.sld_exact_grid_max_buses, 12)`，仅合并 `<= 2` 节点的孤立非母线碎簇，无固定最小 5 节点下限）。未分组簇一旦已包含母线，即把 `kTransmissionLine` 视为站间边界，仅吸收为端点而不穿过其切入相邻变电站，避免双母线厂站被拦腰拆分。
    - **L2 区域展开（`PlaceSupernodesDigColaAndRows`）**：对每个连通分量执行**去二次 U 型弓形 PivotMDS**（将谱第 2 主轴正交化于 `{1, cx, cx^2}`）+ 通用 **Dig-CoLa 约束应力主化**（多电压等级在每轮 Stress 迭代内沿 Y 轴带区间投影，单电压/无标注图自然退化为无约束 2D PivotMDS + Stress）并归一化全分量 `X` 坐标系；随后在各电压带内对自由垂向坐标执行 `{1, cx, cx^2}` 线性/二次弓形去趋势并融合跨带边界净牵引与同源邻域平滑得到带内纵向序 `eta`，按 **列桶均分分排 + 全局 3 轮双向带内 2-opt 交换** 在 `[0.55, 2.05]` 均衡宽高比约束下按跨行/跨列超边代价最小化优选列数 `C`，再经 **离散列槽格点对齐 `col_center[0..C-1]`**（满员行直接 1:1 映射列槽、局部缺口行采用带步长限制的单调 DP 匹配最优空槽、单节点行 `k == 1` 取无碰撞居中重心，异构超大节点回退全行紧缩 `1D-VPSC`）对齐成纵列笔直、零行内空洞与左右悬挑且横向与纵向多行通道分别按区间扫描重叠深度 `max_cut` / `max_v_cut` 自适应递增加宽（带 `W/H >= 0.55` 护栏）的厂站网格，多孤岛再经 2D 货架装箱；
    - **带内 2-opt 的顺序**：每轮先正向扫描相邻行，再交换行内相邻节点，最后反向扫描相邻行。反向仅改变行对的访问顺序，行对内仍按相同顺序试探；代价降幅不超过 `1e-9` 时撤销交换。
    - **L3 区内精排**：先测得各厂站真实包围盒并在 L2 后回传跨区向量 `external_peer_dir` 触发 Mode 2 极性与侧翼方位微调，并依据真实跨区连线方向重投影厂站母线滑动端口（Mode 2 主母线保持外侧朝向）；
@@ -138,7 +138,7 @@ struct LayoutConfig {
 
 ### Stage C2：母线横/竖朝向全局决策与辐射子树外挂
 
-1. **母线朝向决策**：对每根未锁定朝向的母线，统计所有主干链边的入射轴向权重（按等权 `1.0` 比较水平权重 `W_h` 与垂直权重 `W_v`，平局按电力单线图惯例默认水平；多列环网顶行挂有源端子树时补充水平偏好）：
+1. **母线朝向决策**：对每根未锁定朝向的母线，统计所有主干链边的入射轴向权重（按等权 `1.0` 比较水平权重 `W_h` 与垂直权重 `W_v`，平局按电力单线图惯例默认水平；多列环网顶行挂有源端子树时叠加水平边权重 `wh += 1.0`，从而偏向竖向母线 `prefer_vert = (wh > wv)`）：
    - `W_h > W_v` → 设为**竖向母线**（`quarter_turns = 1`，主轴沿 Y，左右直出水平主干线，如 `Bus2/Bus7/Bus8/Bus9/Bus3`）；
    - `W_v >= W_h` → 设为**横向母线**（`quarter_turns = 0`，主轴沿 X，上下直出垂直馈线，如 `Bus4/Bus5/Bus6/Bus1`）。
 2. **辐射子树外挂**：
@@ -149,12 +149,12 @@ struct LayoutConfig {
 ### Stage C3：母线自适应伸缩、滑动端口与正交直出
 
 1. **收集投影坐标**：对每根 `allow_busbar_resize == true` 的母线，收集全部相连支路对端端口在母线主轴上的坐标 `{t_k}`；在 `clamp_unaligned_face = true` 下对侧向共线邻近节点同样限制平滑偏置，防止母线朝同行邻居过拉伸；严格遵循电力单线图规范：**所有支路引脚仅允许分布在母线两条长边（水平母线为 `kUp`/`kDown`，竖向母线为 `kLeft`/`kRight`），禁止从母线轴向端头直插**；同轴共线邻居自动均衡分配至较空闲长边并保持母线对称居中。
-2. **1D 最小间距约束**：对 `{t_k}` 按确定性序排序（`t_k` 升序，次键为对端 `(block_id, pin_id)`），对间距小于 `spacing` 的不同连接端口执行对称 1D 推开（或同侧并列、对侧共享同一点）；在定长母线有界重投影（`!can_resize`）阶段，对单邻边直连、邻近母线侧面的本地 1 跳对齐引脚（`is_local_aligned`）优先保持原 `t_ideal` 锚定，仅将冲突的远端跨站引脚分配至最近可用空槽区间（容不下时回退全局 1D VPSC 推开），防止本地 `SG`/负荷被外线推挤产生 Z 形微折；
+2. **1D 最小间距约束**：对 `{t_k}` 按确定性序排序（`t_ideal` 升序，次键依次为 `phase_index`、`peer_block`、母线自身 `pin_id`），对间距小于 `spacing` 的不同连接端口执行对称 1D 推开（或同侧并列、对侧共享同一点）；在定长母线有界重投影（`!can_resize`）阶段，对单邻边直连、邻近母线侧面的本地 1 跳对齐引脚（`is_local_aligned`）优先保持原 `t_ideal` 锚定，仅将冲突的远端跨站引脚分配至最近可用空槽区间（容不下时回退全局 1D VPSC 推开），防止本地 `SG`/负荷被外线推挤产生 Z 形微折；
 3. **动态更新母线外框**：
    - `span_min = min(t_k) - end_margin`
    - `span_max = max(t_k) + end_margin`
    - 若 `span_max - span_min < min_busbar_span`，向两侧对称补足至 `min_busbar_span`；
-   - 保持母线厚度恒定（默认 `6.0 px` 命中盒 / `4.5 px` 视觉线宽），写入 `LayoutResult::block_rects`。
+   - 保持母线厚度恒定（取输入矩形钳制至 `[4.0, 24.0]` px；`BlockRegistry` 默认 `6.0 px` 命中盒 / `4.5 px` 视觉线宽），写入 `LayoutResult::block_rects`。
 4. **回写滑动端口**：将母线上每个挂接引脚的归一化坐标写入 `LayoutResult::block_updated_pins`：
    - 横向母线：`pin.x = (t_k - span_min) / (span_max - span_min)`，`pin.y = is_top_branch ? 0.0 : 1.0`，`pin.dirs = is_top_branch ? kUp : kDown`；
    - 竖向母线：`pin.y = (t_k - span_min) / (span_max - span_min)`，`pin.x = is_left_branch ? 0.0 : 1.0`，`pin.dirs = is_left_branch ? kLeft : kRight`；
@@ -171,7 +171,7 @@ struct LayoutConfig {
   - 未连接时的默认占位端口隐藏或仅在悬停时高亮，**已连线节点在母线交点处绘制小实心节点圆点**（复用现有等势焊点风格）。
 - **单轴拉伸交互**（`canvas_hit_test.cc`、`canvas_mouse_move.cc`、`canvas_editing.cc`）：
   - 选中 `kBusbar` 时仅在主轴两端显示 2 个拉伸手柄；拖拽两端仅沿主轴伸缩长度（不改变母线厚度），且原有连线引脚按世界坐标保持不动并自动重新归一化到新外框中（纳入 Undo/Redo 原子事务）。
-- **动态滑动端口吸附建口**（`canvas_wiring.cc` / `canvas_mouse_press_primary.cc`）：
+- **动态滑动端口吸附建口**（`canvas_wiring_commit.cc` / `canvas_wiring_drag.cc` / `canvas_wiring_heal.cc` / `canvas_mouse_press_primary.cc`）：
   - 用户从任意物理元件拉线并悬停/释放到 `kBusbar` 本体任意位置时，自动沿母线主轴吸附最近网格点（`grid_snap`），动态为母线新增一个物理端口并完成连线（无需提前手工设置引脚数）。
 
 ### 4.2 电力系统单线图元件库（`Electrical / Power Grid`）
@@ -188,11 +188,11 @@ struct LayoutConfig {
 | `builtin.power.circuit_breaker` | Circuit Breaker | `kStandardRect` / `kBreakerSwitch` | `28 × 28` 断路器/故障开关（`×` 或小方框断口），双物理口 |
 | `builtin.power.three_phase_fault` | Three-Phase Fault | `kStandardRect` / `kFaultBranch` | `48 × 36` 三相短路故障模块，三相物理端口 |
 
-### 4.3 三大内置验收预设（`canvas_presets.cc` & `MainWindow`）
+### 4.3 三大内置验收预设（`canvas_presets_electrical.cc` & `MainWindow`）
 
 1. **`LoadPresetIeee9BusWithFault()`**：完整复现 IEEE 9 节点单线图（`Bus1`–`Bus9`、`SM_1/2/3`、`T1/2/3`、`Load_1/2/3`、`Line4_5/4_6/5_7/6_9/7_8/8_9` 及 `Bus4` 下挂三相故障分支 `Fault_A/B/C + R + GND`），以凌乱初态加载，一键 Auto Arrange 验收。
 2. **`LoadPresetSubstation32Bay()`**：双平行主母线 + 3 个完整 3/2 串联断路器间隔 + 出线 T 接，验收变电站主接线模式。
-3. **`BenchmarkProvincialGrid` 与 `LoadPresetProvincialGrid3000()`（Preset `-11`）**：`bench_large_scale` 程序化生成 3,000 / 5,000 节点多电压等级省网（验收 `< 400 ms` 与 0 重叠）；画布预设 `-11` 采用邻接网格近平面三级电网拓扑（30×500kV + 60×220kV + 60×110kV 共 150 座变电站、3,000 模块、3,531 连线，150 座变电站均具独立 `substation_group_id`，纵向级联自然采用 `Bus_B -> Bus_A` 极性、同级联络采用 `Bus_A -> Bus_A` 且仅在相邻层级边界实施降压下送；初态按跨层级双射置换与站内错位初始化且所有符号统一使用与 `BlockRegistry` 一致的规范 `qt = 0` 引脚定义，使上母线负荷在自动排版后旋转为 `qt = 2` 朝上、下母线负荷保持 `qt = 0` 朝下），验证端到端自动排版 + 全量并行回退布线 `< 200 ms` 与均衡宽高比（`<= 2.2:1`）。
+3. **`RunProvincialGridBench` 与 `LoadPresetProvincialGrid3000()`（Preset `-11`）**：`bench_large_scale provincial_grid [3000|5000]` 程序化生成 3,000 / 5,000 节点多电压等级省网（验收 `< 400 ms` 与 0 重叠）；画布预设 `-11` 采用邻接网格近平面三级电网拓扑（30×500kV + 60×220kV + 60×110kV 共 150 座变电站、3,000 模块、3,531 连线，150 座变电站均具独立 `substation_group_id`，纵向级联自然采用 `Bus_B -> Bus_A` 极性、同级联络采用 `Bus_A -> Bus_A` 且仅在相邻层级边界实施降压下送；初态按跨层级双射置换与站内错位初始化且所有符号统一使用与 `BlockRegistry` 一致的规范 `qt = 0` 引脚定义，使上母线负荷在自动排版后旋转为 `qt = 2` 朝上、下母线负荷保持 `qt = 0` 朝下），验证端到端自动排版 + 全量并行回退布线 `< 200 ms` 与均衡宽高比（`<= 2.2:1`）。
 
 ---
 
@@ -205,7 +205,7 @@ struct LayoutConfig {
 
 | 阶段 | 交付内容 | 核心修改文件 | 专项验收指标 |
 | :--- | :--- | :--- | :--- |
-| **Phase S0** 契约与母线基建 | 扩展 `layered_layout.h`、`canvas_model.h`；实现 `BlockShape::kBusbar` 渲染、单轴拉伸与连线动态滑动建口；注册 7 类电网单线图元件与矢量符号 | `layered_layout.h`, `canvas_model.h`, `block_registry.cc`, `block_symbol_painter.cc`, `canvas_render_blocks.cc`, `canvas_render_pipeline_host.cc`, `render_passes.cc`, `canvas_editing.cc`, `canvas_wiring.cc` | 母线可单轴拉伸、连线任意吸附建口、Undo/Redo 原子生效；7 类元件图元库与画布所见即所得；既有 100 L0 零回归 |
-| **Phase S1** Track C 环网精排 | 新增 `src/busbar_sld_layout.cc` 实现 C0/C1(模式1)/C2/C3；接入 `ComputeElectricalLayout` 分流；内置 IEEE 9-Bus + 故障分支一键验收预设 | `src/busbar_sld_layout.cc`, `src/electrical_layout.cc`, `canvas_presets.cc`, `tests/local_router_test.cc`, `tests/ui/ui_test_runner.cc` | IEEE 9-Bus 凌乱初态一键排版：0 重叠、主环对称横平竖直、母线自动横竖定向与动态伸缩、馈线直出、耗时 `< 5 ms` |
-| **Phase S2** 变电站主接线 | 在 C0/C1 增加双母线与 3/2 接线间隔识别与平行双轨求解器；内置 3/2 接线变电站预设与单测 | `src/busbar_sld_layout.cc`, `canvas_presets.cc`, `tests/local_router_test.cc`, `tests/ui/ui_test_runner.cc` | 双母线严格平行等长、断路器间隔列齐无交叉、出线 T 接垂直引出、耗时 `< 15 ms` |
-| **Phase S3** 省网千级与混合域 | 实现 C1(模式3) 多级粗化与分区展开；联调 `ComputeHybridLayout` 电网+控制回路混排；补齐 3k/5k 省网压测与 `docs/ARCHITECTURE.md` 同步 | `src/busbar_sld_layout.cc`, `src/hybrid_layout_coordinator.cc`, `tests/bench_large_scale.cc`, `tests/local_router_test.cc`, `docs/ARCHITECTURE.md` | 5,000 节点省网 `< 400 ms`、0 重叠、混合控制回路正确外侧停靠、全量回归与红线全绿 |
+| **Phase S0** 契约与母线基建 | 扩展 `layered_layout.h`、`canvas_model.h`；实现 `BlockShape::kBusbar` 渲染、单轴拉伸与连线动态滑动建口；注册 7 类电网单线图元件与矢量符号 | `layered_layout.h`, `canvas_model.h`, `block_registry.cc`, `block_symbol_painter.cc`, `canvas_render_blocks.cc`, `canvas_render_pipeline_host.cc`, `render_passes.cc`, `canvas_editing.cc`, `canvas_wiring_commit.cc`, `canvas_wiring_drag.cc`, `canvas_wiring_heal.cc` | 母线可单轴拉伸、连线任意吸附建口、Undo/Redo 原子生效；7 类元件图元库与画布所见即所得；既有全量 L0 零回归 |
+| **Phase S1** Track C 环网精排 | 新增 `src/busbar_sld_*.cc` 实现 C0/C1(模式1)/C2/C3；接入 `ComputeElectricalLayout` 分流；内置 IEEE 9-Bus + 故障分支一键验收预设 | `src/busbar_sld_*.cc`, `src/electrical_layout.cc`, `canvas_presets_electrical.cc`, `tests/local_router_busbar_test.cc`, `tests/ui/ui_test_layout_and_power.cc` | IEEE 9-Bus 凌乱初态一键排版：0 重叠、主环对称横平竖直、母线自动横竖定向与动态伸缩、馈线直出、耗时 `< 5 ms` |
+| **Phase S2** 变电站主接线 | 在 C0/C1 增加双母线与 3/2 接线间隔识别与平行双轨求解器；内置 3/2 接线变电站预设与单测 | `src/busbar_sld_substation.cc`, `canvas_presets_electrical.cc`, `tests/local_router_busbar_test.cc`, `tests/ui/ui_test_layout_and_power.cc` | 双母线严格平行等长、断路器间隔列齐无交叉、出线 T 接水平向右引出、耗时 `< 15 ms` |
+| **Phase S3** 省网千级与混合域 | 实现 C1(模式3) 多级粗化与分区展开；联调 `ComputeHybridLayout` 电网+控制回路混排；补齐 3k/5k 省网压测与 `docs/ARCHITECTURE.md` 同步 | `src/busbar_sld_layout.cc`, `src/hybrid_layout_coordinator.cc`, `tests/bench_large_scale.cc`, `tests/local_router_busbar_test.cc`, `docs/ARCHITECTURE.md` | 5,000 节点省网 `< 400 ms`、0 重叠、混合控制回路正确外侧停靠、全量回归与红线全绿 |

@@ -102,7 +102,7 @@
 | :--- | :--- | :--- |
 | `modules/canvas_core/include/canvas/core/block_registry.h` | [第 11 章](11_canvas_core.md) | 统一语义块目录 `BlockRegistry`、`BlockDescriptor` 与数值直显能力元数据声明 |
 | `modules/canvas_core/include/canvas/core/canvas_geometry_core.h` | [第 11 章](11_canvas_core.md) | 纯 C++17 共享正交几何、引脚基址常量与 `PortRotationMode` 端口随转算法 |
-| `modules/canvas_core/include/canvas/core/canvas_model.h` | [第 11 章](11_canvas_core.md) | 领域模型 `CanvasModel`、`BlockKind`、`PhysicalDomain`、14 态 `PortValueState` 与视觉数据结构 |
+| `modules/canvas_core/include/canvas/core/canvas_model.h` | [第 11 章](11_canvas_core.md) | 领域模型 `CanvasModel`、`BlockKind`、`PhysicalDomain`、14 种显示态（含 `kNone` 共 15 个枚举值）`PortValueState` 与视觉数据结构 |
 | `modules/canvas_core/include/canvas/core/config_service.h` | [第 11 章](11_canvas_core.md) | 外置 JSON 热配置服务 `ConfigService` 与统一 `QSettings` 工厂声明 |
 | `modules/canvas_core/include/canvas/core/interaction_config.h` | [第 11 章](11_canvas_core.md) | 框选策略、缩放边界、吸附容差、交叉样式、Minimap、悬停延时与 V3 自动排版配置结构 |
 | `modules/canvas_core/include/canvas/core/model_serializer.h` | [第 11 章](11_canvas_core.md) | 版本化（`schema_version=2`）多层级工程 `.json` 序列化器 `ModelSerializer` 与 `SchemaMigrator` |
@@ -145,8 +145,8 @@
 | 文件路径 | 所属章节 | 一句话职责 |
 | :--- | :--- | :--- |
 | `modules/canvas_widgets/canvas_geometry.h` | [第 14 章](14_canvas_widgets_and_app.md) | 过渡桥接头：封装 `canvas_geometry_core.h` 并补充 `QPointF`/`QRectF`/`QPolygonF` 适配辅助 |
-| `modules/canvas_widgets/canvas_widget_types.h` | [第 14 章](14_canvas_widgets_and_app.md) | `CanvasWidget` 内部共享数据结构（`CanvasPageSnapshot`、`CachedRoute`、`NavHistoryEntry`、可见线段桶） |
-| `modules/canvas_widgets/canvas_render_helpers.h` | [第 14 章](14_canvas_widgets_and_app.md) | 渲染与路由配置轻量辅助（`BuildRouterConfig`、`BranchParentOverlayTrunk`、`Layer2RenderState`） |
+| `modules/canvas_widgets/canvas_widget_types.h` | [第 14 章](14_canvas_widgets_and_app.md) | `CanvasWidget` 内部共享数据结构（`CanvasPageSnapshot`、`CachedRoute`、`NavHistoryEntry`、可见线段桶、`BuildRouterConfig`） |
+| `modules/canvas_widgets/canvas_render_helpers.h` | [第 14 章](14_canvas_widgets_and_app.md) | 渲染轻量辅助（`BranchParentOverlayTrunk`、`Layer2RenderState`） |
 | `modules/canvas_widgets/canvas_render_state.h` | [第 14 章](14_canvas_widgets_and_app.md) | 渲染缓冲、缓存、相机动画与指标状态分组（`SignalScratchBuffers`、`MinimapCacheState`、`SceneBackdropCache`、`CameraAnimState`、`CanvasMetricsState`、`CanvasRenderState`） |
 | `modules/canvas_widgets/canvas_scene_state.h` | [第 14 章](14_canvas_widgets_and_app.md) | 场景会话、路由缓存与视觉开关分组（`PageSessionState`、`RouteCacheState`、`VisualOptionsState`、`CanvasSceneState`） |
 | `modules/canvas_widgets/canvas_interaction_state.h` | [第 14 章](14_canvas_widgets_and_app.md) | 选区、拖拽、连线与指针手势状态分组（`SelectionState`、`BlockDragState`、`WiringInteractionState`、`PointerGestureState`、`CanvasInteractionState`） |
@@ -190,7 +190,7 @@
 | `modules/canvas_widgets/canvas_overlay_host.h` | [第 14 章](14_canvas_widgets_and_app.md) | 浮层与内联编辑宿主状态分组（`QuickInsertSession`、`InlineEditState`、`CanvasOverlayHost`） |
 | `modules/canvas_widgets/canvas_overlay_bars.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 双栏快捷插入浮窗 `QuickInsertPopup` 实现（`BlockRegistry::Search()` 即时检索与建注释入口） |
 | `modules/canvas_widgets/canvas_overlay_widgets.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `HintsPanelWidget`、左侧 `EditorPaletteWidget`、`TraceNavBarWidget`、`FloatingActionBarWidget` 与 `EditTimeCardPopup` 实现 |
-| `modules/canvas_widgets/canvas_overlay_dialogs.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `ShortcutsHelpDialog`、`TimingLegendDialog`、`PortValuePopover`、`BusElementPicker` 与 Viewmarks 画廊 |
+| `modules/canvas_widgets/canvas_overlay_dialogs.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `ShortcutsHelpDialog`、`TimingLegendDialog`、`PortValuePopover`、`BusElementPickerPopup` 与 Viewmarks 画廊 |
 | `modules/canvas_widgets/canvas_presets.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 路由器安装 `InstallInitialRouter()`、状态重置与控制/工业示范预设（Modeling Showcase 等） |
 | `modules/canvas_widgets/canvas_presets_electrical.cc` | [第 14 章](14_canvas_widgets_and_app.md) | Boost 变换器、闭环控制、三相隔离、IEEE 9-Bus、32 间隔变电站与 3000 节点省网预设 |
 | `modules/canvas_widgets/canvas_preset_real_grid.cc` | [第 14 章](14_canvas_widgets_and_app.md) | `LoadPresetRealProvincialGrid1338()` 从 Qt 资源 `:/presets/real_grid_1338.tsv` 按需解析并构建 426 站 1,338 节点真实省网拓扑 |
@@ -204,7 +204,7 @@
 | `modules/canvas_widgets/property_inspector_widget.cc` | [第 14 章](14_canvas_widgets_and_app.md) | Overview / Block / Signal / Multi-Selection 四套检查器页面、显示基线与逐字段提交 |
 | `modules/canvas_widgets/main_window.h` | [第 14 章](14_canvas_widgets_and_app.md) | 桌面工作台主窗体 `MainWindow` 声明（多标签页、双侧栏与 `friend struct CanvasTestPeer;`） |
 | `modules/canvas_widgets/main_window.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 主窗体生命周期、预设下拉分发、工具栏/状态栏同步、按标签检查工程保存目标、保存失败恢复、替换和退出保护 |
-| `modules/canvas_widgets/main_window_menus.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 顶部 `QMenuBar`（File/Edit/View/Simulation/Debug/Help）与左右双侧 Dock 面板装配实现 |
+| `modules/canvas_widgets/main_window_menus.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 顶部 `QMenuBar`（`文件/编辑/建模/视图/调试/帮助`）与左右双侧 Dock 面板装配实现 |
 | `apps/canvas_app/main.cc` | [第 14 章](14_canvas_widgets_and_app.md) | 唯一桌面可执行入口 `canvas_app`：解析 `--hidpi`/`--scale`/`--config-dir`、Fusion 风格与字体初始化 |
 
 ---
@@ -244,7 +244,7 @@
 
 ## 自查核对
 
-- **覆盖统计**：L0（43）+ L1（18）+ L2 Render（12）+ L3/L4 Widgets & App（62）+ Tests（24）= **160 / 160 个文件**。
+- **覆盖统计**：L0（43）+ L1（18）+ L2 Render（12）+ L3/L4 Widgets & App（62）+ Tests（24）= **159 / 159 个文件**。
 - 新增源码文件时，请同步在对应架构章节与本章索引表中补充条目，保持导读与仓库 1:1 对齐。
 
 ### 配套工程工具（不计入 C/C++ 文件总数）

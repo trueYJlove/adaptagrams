@@ -1,6 +1,6 @@
 # 分层自动排版（Auto Arrange）功能行为规格
 
-本文档为 `local_orthogonal_router` 仓库分层自动排版子系统的品牌中性权威行为规格，与真实源码（`include/localroute/layered_layout.h`、`src/layered_*.cc`、`modules/canvas_core/`、`modules/canvas_widgets/canvas_edit_commands.cc`）保持 1:1 对齐。
+本文档为 `local_orthogonal_router` 仓库分层自动排版子系统的品牌中性权威行为规格，与真实源码（`include/localroute/layered_layout.h`、`src/layered_*.cc`、`modules/canvas_core/`、`modules/canvas_widgets/canvas_auto_arrange.cc`、`modules/canvas_widgets/canvas_edit_commands.cc`）保持 1:1 对齐。
 
 > **架构与决策导航**：系统分层与全量 API 总览见 [ARCHITECTURE.md](../ARCHITECTURE.md)；设计权衡见 [ADR-0004](../adr/0004-v3-layered-auto-arrange-architecture.md)；画布交互总规见 [canvas_ui_spec.md](canvas_ui_spec.md)。
 
@@ -19,13 +19,13 @@
 
 ## 2. L0 纯 C++17 核心排布管线（`src/layered_*.cc`）
 
-整体按弱连通分量（WCC）与有限深度嵌套 `Area` 森林拆解：孤立块沉底按紧凑网格收拢；多节点连通分量不超过 2 个时纵向排列，超过 2 个且单列总高超出 `target_component_aspect_ratio`（默认 `1.6`）时自动启用行优先 **2D 货架装箱（Shelf Packing）**收拢为横向矩形（设 `<= 0.0` 可恢复纯单列竖排），每个多节点连通分量确定性执行以下五阶段：
+整体按弱连通分量（WCC）与有限深度嵌套 `Area` 森林拆解：孤立块沉底按紧凑网格收拢；多节点连通分量不超过 2 个时纵向排列，超过 2 个且单列总高 `total_stack_h > max_comp_w / target_component_aspect_ratio`（即单列宽高比 `W/H < target_component_aspect_ratio`，默认 `1.6`）时自动启用行优先 **2D 货架装箱（Shelf Packing）**收拢为横向矩形（设 `<= 0.0` 可恢复纯单列竖排），每个多节点连通分量确定性执行以下五阶段：
 
 ### 2.1 语义反馈破环与保守顺时针自动翻转（`layered_layering.cc`）
 
 1. **延迟感知语义打分（FAS）**：优先反转具有回流语义的边，权重叠加：`is_state_or_delay == true`（`+6`）、源仅左出/目标仅右入（`+4`）、已翻转块（`+3`）、目标为左边界端口（`+2`）。
 2. **保守纯反馈单链自动翻转（`auto_flip_feedback`）**：
-   - 在每个非平凡强连通分量（SCC）内检索全 `(1,1)` 度数、允许翻转（`allow_auto_flip == true` 且非左右边界接口、非子系统/模型引用块、且 `quarter_turns % 4 == 0` 未旋转）的极大简单路径 $C$；
+   - 在每个非平凡强连通分量（SCC）内检索全 `(1,1)` 度数、允许翻转（L0 `src/layered_layering.cc` 校验 `allow_auto_flip == true` 且非左右边界接口；“非子系统/模型引用块、且 `quarter_turns % 4 == 0` 未旋转”由 L3 `canvas_auto_arrange.cc` 在生成 `BlockLayoutHint::allow_auto_flip` 时前置过滤）的极大简单路径 $C$；
    - **严格无歧义门禁**：仅当移除 $C$ 后 SCC 剩余子图**严格无环**（杜绝双闭环共用传感器等多环耦合 SCC 误翻前向核心块），且路径方向不逆转入口/出口主干、语义/端向评分显著胜出时才接受翻转；
    - 被接受链上的未翻转模块通过 `FlipBlockPinsHorizontal()` 执行与 `canvas::core::TransformBlockPins(..., flip_horizontal=true)` 完全一致的水平镜像（`pin.x = 1.0 - pin.x`，`kLeft <-> kRight` 互换，`kUp`/`kDown`/`pin.y`/`pin.id` 不变），下置于主链下方按右向左独立通道排布（**零反馈虚节点**），并经 `LayoutResult::block_flipped_states` 与 `block_updated_pins` 回传。
 
@@ -34,12 +34,12 @@
 | 连通分量规模 | 分层策略 | 高扇出与虚节点治理 |
 | :--- | :--- | :--- |
 | **$N \le 2000$**（且 `enable_network_simplex_layering = true`） | Gansner（1993）**Network Simplex 最小边长分层**：紧生成树割值交换（设 `min(max(64, 4*V), 4000)` 迭代上限与零差防循环计数），左边界节点经虚拟超源高权重（`10000`）钉在第 0 列 | 1. **高扇出外围总线**：同源 `NetKey` 扇出 $\ge$ `global_net_fanout_threshold`（默认 `15`）且跨度 $> 3$ 层的信号不拆入主图虚节点，改铺顶/底外围水平总线；<br>2. **同源共享 `NetKey` 虚节点链**：启用 `enable_shared_net_dummies` 时，同一 `(src_block, src_pin)` 跨多层仅在各中间层插入 1 个共享虚节点与水平直通轨 |
-| **$N > 2000$** | 拓扑最长路径分层 + 4 轮 $O(k(V+E))$ **逆拓扑右推启发式**（将非左边界多级辅助前驱链整体右推贴紧消费者） | 同上，单连通分量总节点预算超限时提前熔断 |
+| **$N > 2000$** | 拓扑最长路径分层 + 4 轮 $O(k(V+E))$ **逆拓扑右推启发式**（将非左边界多级辅助前驱链整体右推贴紧消费者） | 同上，单连通分量总节点预算超限时提前熔断；另支持可选 `flow_right_to_left` 水平镜像复用同一 LTR 求解器（`ComputeLayeredLayoutRtl`，供混合域闭环控制区调用） |
 
 ### 2.3 端口代理、超边去交叉与 2020 勘误版 Brandes–Köpf 对齐（`layered_placement.cc`）
 
 1. **北/南端口代理与活动 N/S 引脚占位**：由共享辅助函数 `ClassifyNorthSouthSide()` 与 `ComputeNorthSouthClearanceParams(cfg)` 统一约束三阶段 N/S 间距参数（`obs_clear`、`pref_stub >= 16.0`、`min_stub >= 8.0`、`ns_port_pad >= max(pref_stub, min_stub + obs_clear)`）；在 `layered_layering.cc` 中扫描实际连线端点为活动北/南连线模块在 `top_ext`/`bot_ext` 预留 `ns_port_pad`；排布前按 `Pin::dirs` 与位置映射北/南口为互相分离的虚拟纵序偏置键（如多北口按 `pin.x` 严格保序），消除多北/南口交叉键碰撞，并将其排除在东西向水平拉直对齐之外。
-2. **超边跨度交叉优化**：按左端节点顺序、端口排序键和 `net_key` 分组，每组只保留排序后的中位右端口（偶数取靠后者）。树状数组（Fenwick Tree）按分组顺序执行 $O(E \log E)$ 交叉计数；$N > 2000$ 时扫描轮数封顶 $\le 4$ 轮并跳过邻接交换。启用 `preserve_mental_map_ties` 时，同层平局优先按原始中心 `orig_center_y` 升序决胜以保护空间记忆。
+2. **超边跨度交叉优化**：按左端节点顺序、端口排序键和 `net_key` 分组，每组只保留排序后的中位右端口（偶数取靠后者）。树状数组（Fenwick Tree）按分组顺序执行 $O(E \log E)$ 交叉计数；$N > 2000$ 时扫描轮数封顶 $\le 4$ 轮并跳过邻接交换（即使 $N \le 2000$，单层节点数 `> 128` 时也跳过该层的成对邻接交换）；L3 在 `scope_count > 500` 时将 `max_crossing_sweeps` 封顶为 `4`，并在局部选中模式下关闭 `respect_areas`。启用 `preserve_mental_map_ties` 时，同层平局优先按原始中心 `orig_center_y` 升序决胜以保护空间记忆。
 3. **2020 勘误版尺寸与端口感知 Brandes–Köpf**：按 Brandes–Walter–Zink（2020）Alg. 3a + Alg. 3b 编码（显式迭代栈实现以彻底免疫万级图栈溢出，分离块内基线计算与类别 DAG 拓扑 `shift` 传播以消除跨类别嵌套重叠），叠加 Rüegg（GD 2015）`inner_shift` 使互连端口精确对齐至同一 Y 坐标；四向（UL/UR/DL/DR）平衡取中值，并对多扇出非虚节点优先偏向最高目标端口以减少四叉分支十字分线。
 4. **Post-BK N/S 垂直引出空间补足（$O(V + E)$）**：在 BK 平衡与同层非重叠扫描完成后，对存在邻层 N/S 入边且无 `E->W` 入边锚定 Y 的非虚节点执行单遍扫描，基于统一 `pref_stub` 并带对称近邻窗口守卫（对 `E->N/S` 与受 `E->W` 出边锚定的 `N/S->W` 仅微调近邻窗口内节点，对双向引出冲突弃置单边强推）与同列向下非重叠传递，在不拉歪远距水平锚定块的前提下补足垂直引出净空。
    - **短折微调**：仅启用 BK、直线对齐和分层走廊的控制图，在反馈链处理后检查纵差不超过 5 个世界坐标单位的正向东西口边（含长边端部）。优先移动左端，失败再试右端。已对齐的中心线组整体平移，每组最多 8 个节点，每节点最多 12 段邻边、最多移动一次；不移动虚通道、反馈节点或分量上下边界，不打破列内行距，不将邻边反向或变成新的短折。组内有南北口约束、非中心线直连或净空不足则放弃。含锁定块、有效 Area、物理或母线提示的请求以及包含全局总线的分量不执行微调。该步骤为有界局部优化，不保证全部连线拉直。
@@ -88,7 +88,7 @@
 | :--- | :--- | :--- |
 | `base_col_gap` / `max_col_gap` | `60.0` / `360.0` | 相邻列基础/上限走廊宽度（px） |
 | `wire_channel_step` / `row_gap` | `12.0` / `32.0` | 走廊并发线轨步长 / 同列竖向行距（px） |
-| `corridor_end_clearance` / `obstacle_buffer` | `14.0` / `8.0` | 走廊左右端引出净空与穿层垂直净空对齐缓冲（px） |
+| `corridor_end_clearance` / `obstacle_buffer` | `16.0` / `8.0` | 走廊左右端引出净空与穿层垂直净空对齐缓冲（px；注：L0 C++ `LayoutConfig` 裸结构体默认值为 `14.0`，`InteractionConfig.json` 与 `DefaultAutoLayoutConfig()` 默认值为 `16.0`） |
 | `dummy_track_height` / `self_loop_headroom` | `18.0` / `24.0` | 穿层虚节点水平轨道高度与自环顶部留白（px） |
 | `enable_shared_net_dummies` / `global_net_fanout_threshold` | `true` / `15` | 共享 `NetKey` 虚节点链与高扇出外围总线扇出阈值 |
 | `enable_layered_channel_routing` / `enable_network_simplex_layering` | `true` / `true` | 走廊超边直出布线与中小图 Network Simplex 分层开关 |
@@ -98,3 +98,5 @@
 | `max_total_nodes_budget` / `max_area_nesting_depth` | `60000` / `3` | 全图共享节点数硬上限（等于上限可执行，超限不返回局部布局）与嵌套 Area 最大层数 |
 | `target_component_aspect_ratio` | `1.6` | 多节点连通分量超过 2 个时 2D 货架装箱的目标宽高比（`<= 0.0` 恢复纯单列竖排；支持 `InteractionConfig.json` 持久化） |
 | `auto_layout_max_undo_snapshots` | `3` | 顶层交互配置：大文档撤销快照上限 |
+
+> 注：`config/InteractionConfig.json -> auto_layout` 另持久化了 `component_gap`、`area_padding`、`grid_snap`、`max_crossing_sweeps`、`pull_sources_right`、`align_sinks_right`、`align_ports_straight` 以及 4 项母线 SLD 字段（`enable_busbar_sld_layout`、`sld_exact_grid_max_buses`、`sld_busbar_end_margin`、`sld_busbar_pin_spacing`）。

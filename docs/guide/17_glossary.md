@@ -46,7 +46,7 @@
 | 有向约束布局 | Dig-CoLa | `PlaceSupernodesDigColaAndRows()` | 在应力主化迭代中叠加电压等级 Y 轴区间投影，实现 500/220/110 kV 省网分层展开 | 第 10 章 |
 | 统一语义块目录 | Block Registry | `BlockRegistry::Default()` | 全仓唯一的内建语义块元数据真相源，驱动元件库、快速插入与混合端口校验 | 第 11 章 |
 | 行内编辑快捷键守卫 | Inline Editing Guard | `ShortcutRegistry::Resolve()` | 当用户正在编辑模块名或参数表达式时自动屏蔽单字母画布热键，防止误触发 | 第 11 章 |
-| 零白底透明渐隐交叉 | Tunnel Crossing | `TunnelCrossingMath` | 两条不同源正交线相交时，下层线在交叉点两端渐隐至 `alpha=0`，透出真实底层背景或 Area 色彩 | 第 12 章 |
+| 零白底透明渐隐交叉 | Tunnel Crossing | `ComputeTunnelCrossings()` / `EvaluateTunnelAlpha()` / `TunnelDecomposition` | 两条不同源正交线相交时，下层线在交叉点两端渐隐至 `alpha=0`，透出真实底层背景或 Area 色彩 | 第 12 章 |
 | 跨线跳线弧 | Line Hop | `CrossStyle::kHop` | 两条不同源正交线相交时，在交叉点处绘制半圆拱桥以标识“跨过不连通” | 第 12 章 |
 | 像素级装饰线宽 | Cosmetic Pen | `MakeCosmeticPen()` | 无论画布如何缩放始终保持固定物理像素宽度（如 1px）的 Qt 画笔模式 | 第 12 章 |
 | 友元测试对等体 | Friend Test Peer | `CanvasTestPeer` | 仅编译进 L3 测试目标的友元类，集中承载全部 UI 探测与模拟钩子，保证生产头文件零泄漏 | 第 15 章 |
@@ -67,7 +67,7 @@
 <details>
 <summary>2. 为什么 <code>Tunnel Crossing</code> 强调“零白底透明间隙（<code>alpha=0</code>）”？</summary>
 
-如果简单地用白色矩形盖住下层线段来画交叉缺口，一旦交叉点位于带底色的 `Area` 区域框上方，就会露出一块丑陋的白色补丁。`TunnelCrossingMath` 通过分段线性截断与渐隐，让下层线段真正透明消失，使底层的 `Area` 色彩自然透出。
+如果简单地用白色矩形盖住下层线段来画交叉缺口，一旦交叉点位于带底色的 `Area` 区域框上方，就会露出一块丑陋的白色补丁。`ComputeTunnelCrossings()`（`tunnel_crossing_math.h`）通过分段线性截断与渐隐，让下层线段真正透明消失，使底层的 `Area` 色彩自然透出。
 
 </details>
 
