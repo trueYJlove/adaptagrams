@@ -34,6 +34,7 @@ struct Rect {
     return l <= a.r && a.l <= r && t <= a.b && a.t <= b;
   }
 
+  // 严格开区间内部判定：边界上的点不算内部，用于区分埋入引脚与贴边引脚。
   bool Inside(Point p) const {
     return l < p.x && p.x < r && t < p.y && p.y < b;
   }
@@ -75,6 +76,12 @@ struct Conn {
   Id dp = 0;
 };
 
+// 路由器核心参数分三组：
+// 1) 空间网格与局部窗口：cell、padding、retries、budget；
+// 2) 引线直段与净空：buffer、pin_stub、min_dst_stub、tight_clearance、
+//    min_track_gap（核心库 pin_stub/min_dst_stub 默认 0，保障万级拖拽零开销）；
+// 3) 拐点与通道分轨：penalty、nudge_distance、max_nudge_distance、
+//    wire_overlap_penalty。
 struct Config {
   static constexpr double kMaxStubLength = 10000.0;
   static bool IsValidStubLength(double value) {
@@ -100,6 +107,8 @@ struct Config {
   double wire_overlap_penalty = 25.0;
 };
 
+// 不变量：kDisplayOnly 仅表示受困/超预算的降级展示折线，绝不得伪装为 kValid；
+// kFailed 表示重合引脚或非法输入等无法出线的失败态。
 enum class Status { kValid, kDisplayOnly, kFailed, kPending };
 
 enum class Outcome {
@@ -145,6 +154,8 @@ struct OccupiedSegment {
   Id src_pin = 0;
 };
 
+// occupied_wires 在高频拖拽帧保持 nullptr 以避免额外开销；仅在显式整理或
+// 不可分簇硬避让绕行（occupied_hard = true）时传入邻近他线。
 struct Request {
   const Config& cfg;
   const Conn& conn;

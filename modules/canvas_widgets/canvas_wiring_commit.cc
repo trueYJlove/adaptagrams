@@ -16,6 +16,8 @@ using namespace canvas::core;
 
 using namespace canvas_geometry;
 
+// 提交、取消、撤销与重做共用同一套字段级写回逻辑，
+// 避免标签拖动回放时用旧快照覆盖块或信号的并发属性修改。
 void CanvasWidget::ApplyLabelEdit(const EditPayload::LabelEdit& edit,
                                   bool is_redo) {
   if (const auto* change = std::get_if<EditPayload::BlockLabelChange>(&edit)) {
@@ -78,11 +80,13 @@ void CanvasWidget::FinishLabelDrag(bool commit) {
   update();
 }
 
+// 在 Undo/Redo/Delete/切页/保存打断活动手势时调用，确保原子收口且不撕裂撤销栈。
 void CanvasWidget::CommitActiveDrag() {
   switch (interaction_.pointer.drag_kind) {
     case DragKind::kNone:
       return;
     case DragKind::kMoveBlocks:
+      // 尚未越过 startDragDistance() 阈值，未真正复制图元，仅清理预备态。
       if (interaction_.block_drag.ctrl_dup_armed) {
         interaction_.block_drag.ctrl_dup_armed = false;
         interaction_.pointer.drag_kind = DragKind::kNone;
@@ -104,6 +108,7 @@ void CanvasWidget::CommitActiveDrag() {
     case DragKind::kMoveVertex:
       FinishVertexDrag();
       return;
+    // 未完成的连线/改接手势在外部打断时不能提交，仅清理预览状态。
     case DragKind::kReattachEndpoint:
       ClearReattachPreview();
       return;
@@ -152,6 +157,7 @@ void CanvasWidget::CommitActiveDrag() {
     case DragKind::kMoveArea: {
       interaction_.pointer.drag_kind = DragKind::kNone;
       const auto area = TakeGesture<AreaDragSession>();
+      // 复制态必须打包为单一撤销宏；普通移动仅在容器与子块均位移时才建宏。
       if (area && area->dup_spawned) {
         for (auto& blk : interaction_.block_drag.pending_dup_cmd.blocks) {
           const auto bit = ActiveView().all_blocks().find(blk.id);
@@ -214,6 +220,7 @@ void CanvasWidget::CommitActiveDrag() {
             PushEditPayload(std::move(ann_cmd), QStringLiteral("Move Area"));
           }
           if (!move_cmd.after_rects.empty()) {
+            // 跳过 kPending 路线，避免把尚未收敛的中间态固化进撤销快照。
             for (const auto& r : move_cmd.before_routes) {
               const auto it = view.all_routes().find(r.first);
               if (it != view.all_routes().end() &&
@@ -245,6 +252,8 @@ void CanvasWidget::CommitActiveDrag() {
                             const localroute::Rect& b) {
         return std::abs(a.l - b.l) > 1e-6 || std::abs(a.t - b.t) > 1e-6;
       };
+      // 单条注释移动走字段级 AnnotationMoveDelta，避免撤销时回退后续文字修改；
+      // 多选成组移动沿用 kModifyAnnotations 整体快照。
       if (interaction_.block_drag.before_annotations_snapshot.empty() &&
           moved_note) {
         for (const auto& note : notes) {
@@ -309,6 +318,8 @@ void CanvasWidget::CommitActiveDrag() {
   }
 }
 
+// 由 Esc、失焦或切换画布锁触发：无损恢复拖拽前的几何、路线与选区，
+// 且严禁向 QUndoStack 压入任何撤销记录。
 void CanvasWidget::CancelActiveDrag() {
   if (interaction_.pointer.drag_kind == DragKind::kNone) return;
   const DragKind kind = interaction_.pointer.drag_kind;
@@ -340,6 +351,7 @@ void CanvasWidget::CancelActiveDrag() {
       return;
     case DragKind::kRightPress:
       return;
+    // 未完成的连线/改接手势在外部打断时不能提交，仅清理预览状态。
     case DragKind::kReattachEndpoint:
       ClearReattachPreview();
       return;
@@ -354,6 +366,7 @@ void CanvasWidget::CancelActiveDrag() {
       interaction_.wiring.dynamic_plus_block_id = 0;
       update();
       return;
+    // 完整恢复框选前的选区与参考对象，再执行校验并向外发出 SelectionChanged。
     case DragKind::kRubberBand:
       if (auto marquee = TakeGesture<MarqueeSession>()) {
         interaction_.selection.blocks = std::move(marquee->base_blocks);
@@ -385,6 +398,7 @@ void CanvasWidget::CancelActiveDrag() {
       return;
     case DragKind::kMoveArea:
       if (auto area = TakeGesture<AreaDragSession>()) {
+        // 必须先 DetachPages 再移除连接与块，防止复制的子系统子页泄漏成孤儿页。
         if (area->dup_spawned) {
           DetachPages(interaction_.block_drag.pending_dup_cmd);
           for (const auto& c : interaction_.block_drag.pending_dup_cmd.conns) {
@@ -470,6 +484,7 @@ void CanvasWidget::CancelActiveDrag() {
       CancelVertexDrag();
       RefreshAfterIncrementalEdit();
       return;
+    // 缩放回滚必须同步恢复 initial_pins（如母线滑动引脚）后再还原旧路线。
     case DragKind::kResizeBlock: {
       if (const auto rs = TakeGesture<ResizeBlockSession>()) {
         if (mode_ == RouteMode::kSync && sync_router_) {
@@ -491,6 +506,7 @@ void CanvasWidget::CancelActiveDrag() {
     case DragKind::kMoveBlocks: {
       interaction_.selection.goto_tear_off_active = false;
       interaction_.selection.goto_tear_off_source_id = 0;
+      // 尚未越过 startDragDistance() 阈值，未真正复制图元，仅清理预备态。
       if (interaction_.block_drag.ctrl_dup_armed) {
         interaction_.block_drag.ctrl_dup_armed = false;
         interaction_.block_drag.initial_rects.clear();
@@ -504,6 +520,7 @@ void CanvasWidget::CancelActiveDrag() {
       }
       interaction_.selection.pressed_already_single_selected_block = false;
       interaction_.selection.pressed_single_block_id = 0;
+      // 与 Area 复制回滚同理：先 DetachPages 再删连接和块，避免孤儿页泄漏。
       if (interaction_.block_drag.has_pending_dup_cmd) {
         interaction_.block_drag.has_pending_dup_cmd = false;
         DetachPages(interaction_.block_drag.pending_dup_cmd);
@@ -541,6 +558,8 @@ void CanvasWidget::CancelActiveDrag() {
       interaction_.block_drag.initial_rects.clear();
       interaction_.block_drag.split_preview = SplitTargetPreview{};
       interaction_.block_drag.preconnect_preview = PreconnectPreview{};
+      // Shift 断线回滚顺序：先还原块位，再恢复信号属性与原连线，
+      // 最后删除临时悬空线、还原其余路线并驱动异步收口。
       ApplyBlockMovesDelta(restore_moves);
       for (const auto& visual : interaction_.block_drag.shift_signal_visuals) {
         canvas_model_.EnsureSignal(visual.first) = visual.second;

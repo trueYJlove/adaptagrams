@@ -20,6 +20,8 @@
 
 namespace canvas::core {
 
+// JSON 加载、热重载与 setter 统一归一化边界：缩放上下限限幅后若倒置则交换，
+// 防止后续 std::clamp 收到 lo > hi 的未定义区间。
 void NormalizeInteractionBounds(InteractionConfig* cfg) {
   if (!cfg) return;
   if (!std::isfinite(cfg->minimum_block_size_px) ||
@@ -42,6 +44,7 @@ void NormalizeInteractionBounds(InteractionConfig* cfg) {
   }
 }
 
+// 宽线屏幕下界不得超过绘制上界 5 px，避免与 std::clamp 区间冲突。
 void NormalizeThemeWidths(ThemeConfig* cfg) {
   if (!cfg) return;
   const auto valid_width = [](double width, double fallback) {
@@ -497,6 +500,7 @@ bool InteractionFromJson(const QJsonObject& root, InteractionConfig* out_cfg) {
   return true;
 }
 
+// 原子写盘并最多重试 3 次，吸收编辑器保存瞬间的临时共享冲突。
 bool WriteJsonAtomic(const QString& file_path, const QJsonObject& obj) {
   const QFileInfo info(file_path);
   QDir().mkpath(info.absolutePath());

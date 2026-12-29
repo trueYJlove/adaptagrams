@@ -166,6 +166,7 @@ bool CanvasWidget::HitTestResizeHandle(const QPointF& screen_pos,
   return false;
 }
 
+// 分支树裁剪掉的共享父干线源端不再绘制/命中幽灵手柄，避免误改接父干线。
 bool CanvasWidget::HitTestSelectedWireEndpoint(const QPointF& screen_pos,
                                                localroute::Id* out_conn_id,
                                                bool* out_is_start) const {
@@ -397,6 +398,8 @@ bool CanvasWidget::HitTestSubsystemEdge(const QPointF& screen_pos,
   return false;
 }
 
+// 仅在高细节态（zoom >= kIconLodZoom）开放左边缘动态加口命中，
+// 防止低缩放概览下拖拽模块误触加口。
 bool CanvasWidget::HitTestMultiInputDynamicEdge(const QPointF& screen_pos,
                                                 localroute::Id* out_block_id,
                                                 bool wiring_target_mode) const {
@@ -605,6 +608,7 @@ bool CanvasWidget::HitTestWireSegment(const QPointF& screen_pos,
   return true;
 }
 
+// 按逆 Z 序判定块体命中：保证上层模块优先响应点击与拖拽。
 localroute::Id CanvasWidget::HitTestBlock(const QPointF& world_pos) const {
   const auto& view = ActiveView();
   const double pad =

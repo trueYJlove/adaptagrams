@@ -353,6 +353,8 @@ bool ValidateAndSimplifyPreparedRoute(const FlatRectGrid& grid,
       base_buffer, points);
 }
 
+// 候选筛选封装：仅校验障碍、正交、方向与自接触，不替代正式提交阶段
+// 对终点最小直入段（min_dst_stub）的全局复验。
 bool ValidateAndSimplifyElectricalRoute(
     const FlatRectGrid& grid, const std::unordered_map<Id, Block>& blocks,
     const Conn& c, double base_buffer, std::vector<Point>* points) {
@@ -686,6 +688,8 @@ void RouteTwoPinPhysicalEdges(
 
 namespace {
 
+// 三相成束双端连线：按无序块对分组并依 phase_index 保序平行排布，
+// 反向连线在输出折线时须还原为原始 src -> dst 点序。
 void RouteThreePhaseBundles(
     const FlatRectGrid& grid_index, const std::unordered_map<Id, Block>& blocks,
     const std::unordered_map<Id, Conn>& conns,
@@ -1012,6 +1016,7 @@ void RouteThreePhaseBundles(
   }
 }
 
+// 电源/地轨母线布线：高扇出、超规模或跨度过大的网自动交回路由器避障。
 void RoutePowerGroundRailNet(
     const FlatRectGrid& grid_index, const std::unordered_map<Id, Block>& blocks,
     const std::unordered_map<Id, Conn>& conns,
@@ -1250,6 +1255,8 @@ void RoutePowerGroundRailNet(
   }
 }
 
+// 多端非 Rail 等势网：终端数超过 kMaxSteinerTerminals 时直接回退避障，
+// 否则优先尝试共线 Trunk-and-Tap，再走 HVW-RSMT 与错位 T 节点。
 void RouteMultiPinSteinerNet(
     const FlatRectGrid& grid_index, const std::unordered_map<Id, Block>& blocks,
     const std::unordered_map<Id, Conn>& conns,

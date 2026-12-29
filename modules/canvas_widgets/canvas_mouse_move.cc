@@ -38,6 +38,8 @@ using namespace canvas::core;
 
 using namespace canvas_geometry;
 
+// 鼠标移动状态机：严格依据按下瞬间的修饰键快照区分起手动作与拖中约束
+// （如起手 Shift 断线移出 vs 裸拖途中 Shift 锁轴），复制/拖拽均过系统阈值。
 void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
   const QPointF pos = event->pos();
   interaction_.pointer.pointer_in_canvas = true;
@@ -867,6 +869,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
   }
 }
 
+// 仅对会修改视口内选区或落点的交互拖拽开启边缘自动滚屏定时器。
 void CanvasWidget::UpdateEdgeScrollTimer(const QPointF& screen_pos,
                                          Qt::KeyboardModifiers modifiers,
                                          Qt::MouseButtons buttons) {

@@ -433,6 +433,7 @@ void CanvasWidget::ClearUndoPreservingChanges() {
   if (dirty) scene_.pages.undo_stack->resetClean();
 }
 
+// 每页拥有独立 QUndoStack，切换子系统/父页时撤销历史互不污染。
 QUndoStack* CanvasWidget::EnsurePageUndoStack(localroute::Id page_id) {
   auto it = scene_.pages.page_undo_stacks.find(page_id);
   if (it != scene_.pages.page_undo_stacks.end() && it->second) {
@@ -590,6 +591,8 @@ void CanvasWidget::RefreshWorldBounds() {
   }
 }
 
+// 安全消费异步结果并兜底捕获后台一次性重抛的异常；
+// 停止定时器须以 NeedsPoll() 为准，而非 polled_count == 0。
 bool CanvasWidget::SafePollAsync(std::size_t max_results,
                                  std::vector<localroute::Id>* updated_ids,
                                  std::size_t* polled_count) {
@@ -615,6 +618,8 @@ bool CanvasWidget::CheckIdCapacity(localroute::Id next, std::uint64_t count) {
   return false;
 }
 
+// 大型自动排版快照（>= 1000 块）按上限自动裁剪最旧命令的折线数组，
+// 防止连续多次全图排版在撤销栈内堆积巨量内存。
 void CanvasWidget::PushEditPayload(EditPayload payload, const QString& text,
                                    bool already_applied) {
   if (!scene_.pages.undo_stack) return;

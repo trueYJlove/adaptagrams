@@ -202,6 +202,9 @@ int CountRouteCrossings(const std::vector<Point>& route_a,
   return crossings;
 }
 
+// 参与者收集：全图模式将所有非手调 kValid 线纳入可动集；
+// 局部模式仅沿可动中段外扩窄条查询，并预留 kMaxFixedAnchors 给只读锚定线，
+// 防止大批量选中时把周边参考线挤出窗口。
 std::vector<Id> CollectParticipants(
     const Config& cfg, const SpatialGridIndex& index,
     const std::unordered_map<Id, Conn>& conns,
@@ -432,6 +435,9 @@ void ComputeGroupStats(TrackGroup* group) {
   }
 }
 
+// 探测同组中段在障碍物膨胀框内的安全净宽 [free_min, free_max]；
+// 若障碍物横跨原坐标则直接折叠为空走廊禁止穿障，bounded_both 防止单侧
+// 开放通道被 search_span 虚高撑爆弹性步长。
 void ComputeGroupFreeBounds(const Config& cfg, const SpatialGridIndex& index,
                             const std::unordered_map<Id, Block>& blocks,
                             Axis axis, const TrackGroup& group,
@@ -1196,6 +1202,8 @@ void PlanClusterTrackEdits(
   }
 }
 
+// 双路径校验与回滚：逐条暂存候选并校核单段/整线合法性与新增交叉；
+// 拒收线或仍卡在 coord0 的受阻线会锚定回原轨并触发下一轮重规划。
 void ValidateAndResolveClusterRoutes(
     const Config& cfg, Axis axis, const std::unordered_map<Id, Conn>& conns,
     const std::unordered_set<Id>& mutable_set,
@@ -1665,6 +1673,8 @@ void NudgeAxis(const Config& cfg, const SpatialGridIndex& index,
 
 }  // namespace
 
+// 局部/全图通道等距分轨入口：严格隔离活动线与只读固定线（含手调线）；
+// 窄缝按三级降级处理：正常净宽 -> 第三方 tight_clearance -> 上报不可分簇绕行。
 std::vector<Id> ChannelNudger::Nudge(
     LocalOrthogonalRouter* router, const std::vector<Id>& mutable_conns,
     bool full_graph, std::vector<std::vector<Id>>* unseparable_out,

@@ -18,6 +18,8 @@
 
 using namespace canvas::core;
 
+// X/Y 双向空间分桶求交：按网络键排除同网交叉与真实焊点，单选交叉仍保断口；
+// 可见交点数超阈值时切换多档透明度 drawLines 高速批绘以稳住大场景帧率。
 void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
     const localroute::Rect& vp, Layer2RenderState* st) {
   const auto& view = ActiveView();
@@ -374,6 +376,8 @@ void CanvasWidget::ResolveLayer2CrossingsAndGapFades(
   sig.last_hop_count = total_hops;
 }
 
+// 1 px 控制线的 Tunnel 渐隐过渡段按屏幕整数像素网格对齐，
+// 消除非整数缩放（如 134%）下交叉处可能出现的 1 px 错位。
 void CanvasWidget::DrawBucketGapFades(QPainter* painter, int bucket,
                                         const QPen& line_pen,
                                         std::size_t total_gap_fades) {

@@ -315,8 +315,8 @@ int InferPhaseIndex(const std::string& raw_name) {
   return ambiguous ? -1 : found;
 }
 
-// Run after partial-layout obstacle resolution and attached-note translation,
-// before any router, visual, undo-stack or cache mutation.
+// 在局部避障与跟随注释平移之后、任何路由/视觉/撤销栈或缓存变更之前执行预检：
+// 校验候选坐标有限且在 [-1e7, 1e7] 内、网格合法且引脚 ID 不变；失败不改状态。
 bool CanPublishLayout(const localroute::LocalOrthogonalRouter& view,
                       const EditPayload& cmd,
                       const localroute::LayoutResult& result) {
@@ -500,6 +500,9 @@ void CanvasWidget::ApplyLayoutVisuals(const EditPayload& cmd, bool is_redo) {
   }
 }
 
+// 自动排版在主线程同步计算（见 ADR-0004）：
+// 大于 500 块时收紧交叉扫描轮次，达到 1000 块启用等待光标，
+// 局部选中模式关闭 respect_areas 并经 RetryBoundaryPlacement 保护外连线。
 void CanvasWidget::ArrangeSystemAutomatically() {
   if (GuardCanvasLocked()) return;
   if (interaction_.pointer.drag_kind != DragKind::kNone) CommitActiveDrag();

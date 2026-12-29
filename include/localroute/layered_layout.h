@@ -38,6 +38,8 @@ enum class ElectricalRole {
   kFaultBranch,       // Shunt fault or grounding branch
 };
 
+// 单个模块的排版语义提示；所有字段均带默认值以保持 V2/V3/E/S 向后兼容。
+// locked=true 的模块绝不移动，自动转为固定障碍物参与避让。
 struct BlockLayoutHint {
   bool pin_to_left_boundary = false;
   bool pin_to_right_boundary = false;
@@ -86,6 +88,8 @@ struct EdgeLayoutHint {
   int phase_index = -1;  // Three-phase index: 0=A, 1=B, 2=C, -1=none.
 };
 
+// max_total_nodes_budget 为本次请求（含所有子图与虚节点）的共享硬上限；
+// enable_quality_gate 默认关闭，尊重用户显式触发自动排版的预期。
 struct LayoutConfig {
   double base_col_gap = 60.0;
   double wire_channel_step = 12.0;
@@ -142,6 +146,8 @@ struct LayoutQualityMetrics {
   double total_wire_length = 0.0;
 };
 
+// 若 skipped_due_to_budget 或 skipped_by_quality_gate 为 true，
+// 则不返回可应用的局部几何结果；fallback_route_conns 需交由路由器兜底。
 struct LayoutResult {
   bool skipped_due_to_budget = false;
   bool skipped_by_quality_gate = false;
@@ -176,13 +182,10 @@ LayoutResult ComputeLayeredLayout(
     const std::unordered_map<Id, EdgeLayoutHint>& edge_hints = {},
     const std::unordered_map<Id, Id>& area_parent_map = {});
 
-// Resolves collisions between an already-arranged movable block set and
-// strictly immovable fixed obstacles using a 2-tier strategy:
-// - Tier 1: Nearest collision-free rigid translation preserving column
-//   alignment (returns true and translates layered_routes by the same delta).
-// - Tier 2: Dense-canvas per-block obstacle avoidance keeping fixed_obstacles
-//   stationary and allowing blocks to leap across narrow unplaceable gaps
-//   (clears layered_routes for connector fallback and returns false).
+// 局部排版与严格不可动外部障碍物的两级消重叠求解：
+// Tier 1 搜索最近无碰撞刚性平移（保留列对齐并同步平移 layered_routes，返回
+// true）；Tier 2 在密集围困下保持固定障碍静止并允许块跨越窄缝就近避让（清空
+// layered_routes 交回兜底，返回 false）。
 bool ResolvePartialLayoutAgainstFixedObstacles(
     std::vector<std::pair<Id, Rect>>* block_rects,
     std::vector<std::pair<Id, std::vector<Point>>>* layered_routes,

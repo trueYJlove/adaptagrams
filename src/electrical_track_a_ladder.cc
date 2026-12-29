@@ -17,7 +17,8 @@
 namespace localroute {
 namespace electrical_detail {
 
-// Track A: Power Electronics Ladder / Spine Alignment.
+// Track A 电力电子梯形骨架对齐：以非并联 kSource 为种子提取最长串联主干做顶部
+// 水平共线对齐，并联支路按角色序垂直挂接在对称底部回流母线之上防 4 路十字。
 bool TryPlaceLadderTrackA(
     const std::vector<Id>& movable_ids,
     const std::unordered_map<Id, Block>& blocks,

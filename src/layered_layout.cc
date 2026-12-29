@@ -745,6 +745,8 @@ bool SegmentsProperlyCross2D(Point a, Point b, Point c, Point d) {
          ((o3 > 1e-6 && o4 < -1e-6) || (o3 < -1e-6 && o4 > 1e-6));
 }
 
+// RTL 水平镜像包络：预处理沿 X=0 翻转坐标与左右边界提示后复用 LTR 引擎，
+// 返回后再镜像还原，并对 want_flip 与内层反馈翻转执行 XOR 抵消双重翻转。
 LayoutResult ComputeLayeredLayoutRtl(
     const std::unordered_map<Id, Block>& blocks,
     const std::unordered_map<Id, Conn>& conns,
@@ -901,6 +903,8 @@ bool RejectIfInsufficientGain(bool count_crossings, LayoutResult* result) {
   return true;
 }
 
+// 质量回归门禁：原图零重叠且综合代价未下降 >= 5%，或重叠块对数增加时，
+// 置 skipped_by_quality_gate=true 并清空可应用结果，保留估值供诊断。
 bool EvaluatePostLayoutQualityAndGate(
     const std::unordered_set<Id>& clean_conn_set,
     const std::unordered_map<Id, Conn>& conns,
@@ -1040,8 +1044,8 @@ LayoutConfig SanitizeLayeredConfig(const LayoutConfig& raw) {
   return cfg;
 }
 
-// Entrypoint for L0 pure-signal layered layout. Handles RTL mirroring,
-// hierarchical area recursion, component shelf packing, and quality gating.
+// L0 纯信号分层排版总入口：编排 RTL 水平镜像、嵌套 Area 递归、连通分量 2D
+// 货架装箱与质量回归门禁；内部共享预算账户贯穿所有子图与分量，超限整批拒绝。
 LayoutResult ComputeLayeredLayout(
     const std::unordered_map<Id, Block>& blocks,
     const std::unordered_map<Id, Conn>& conns,

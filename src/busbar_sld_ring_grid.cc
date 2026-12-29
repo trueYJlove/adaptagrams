@@ -29,6 +29,9 @@ struct ChainSegment {
 
 }  // namespace
 
+// 单分量分发：先探测 Mode 2 变电站双母线/3-2 间隔，未命中则走 Mode 1 环网：
+// 收缩二端链边 -> Tarjan BCC 分离主环与辐射子树 -> 平行链走廊偏移 ->
+// 按主干权重决策母线横竖朝向并将辐射子树背离主环质心外置。
 bool LayoutSingleComponent(
     const std::vector<Id>& comp_nodes, const std::unordered_set<Id>& busbar_set,
     const std::unordered_map<Id, Block>& orig_blocks,

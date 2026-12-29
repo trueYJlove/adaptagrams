@@ -18,6 +18,7 @@ namespace localroute {
 namespace layered_detail {
 namespace {
 
+// 迭代式 Tarjan 强连通分量求解：避免万级控制图下递归 DFS 栈溢出。
 void ComputeSccs(std::size_t n,
                  const std::vector<std::vector<std::size_t>>& adj,
                  std::vector<int>* comp_id_out, int* comp_count_out) {
@@ -144,10 +145,8 @@ struct PureFeedbackChain {
   int score = 0;
 };
 
-// Detects unambiguous simple degree-(1,1) feedback chains inside each SCC.
-// Removing an accepted chain C must leave the entire SCC remainder strictly
-// acyclic; any coupled multi-loop SCC where removing C still leaves another
-// cycle conservatively yields zero accepted chains.
+// 检测每个 SCC 内无歧义的 (1,1) 纯反馈链：仅当移除候选链后整个 SCC 余图严格
+// 无环才接受翻转；遇到双闭环共用传感器等耦合多环时保守零翻转，防误翻核心块。
 void DetectPureFeedbackChains(
     std::size_t cn, const std::vector<SubNode>& nodes,
     const std::vector<std::size_t>& comp_node_indices,
@@ -398,8 +397,9 @@ struct NetworkSimplexEdge {
   std::int64_t cut_value = 0;
 };
 
-// Gansner et al. (1993) Network Simplex minimum-edge-length layering on the
-// forward DAG. Returns feasible 0-based layer indices for [0..dag_n-1].
+// Gansner（1993）Network Simplex 最小总边长分层：中小规模前向 DAG 上通过紧
+// 生成树求 0 基列号并设零差防循环上限；超大规模大图在调用侧自动切换为拓扑
+// 最长路径 + 多轮逆拓扑右推，避免枢轴交换长尾耗时。
 void ComputeNetworkSimplexLayers(
     std::size_t dag_n, const std::vector<std::vector<std::size_t>>& dag_out,
     const std::vector<std::vector<std::size_t>>& dag_in,

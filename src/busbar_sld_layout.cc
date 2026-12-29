@@ -1127,8 +1127,9 @@ std::vector<std::pair<Id, Rect>> PlaceSupernodesDigColaAndRows(
   return super_placed;
 }
 
-// Mode 3 (Provincial Grid): partitions large busbar networks into substation
-// clusters, embeds the inter-cluster super-graph, then runs local SLD layout.
+// Mode 3 省网未分组 L1 聚类：按启发式亲和度做优先队列贪心 BFS 扩张，将大型
+// 母线网划分为厂站超节点供后续超图嵌入与区内精排；簇内一旦已含母线，则将
+// kTransmissionLine 视为站间边界，避免劈裂双母线厂站。
 std::vector<std::vector<Id>> BuildUngroupedMode3Clusters(
     std::vector<Id> ungrouped_ids, const std::unordered_set<Id>& busbar_set,
     const std::unordered_map<Id, BlockLayoutHint>& hints,
@@ -1249,6 +1250,9 @@ std::vector<std::vector<Id>> BuildUngroupedMode3Clusters(
   return out;
 }
 
+// 省网 Mode 3 三级流水线：
+// L1 厂站/电压聚类 -> L2 去弓形 Dig-CoLa 与离散列槽 DP 对齐 ->
+// L3 回传跨站方向向量做区内精排并重投影母线滑动引脚。
 bool LayoutProvincialGridMode3(
     const std::vector<Id>& movable_ids,
     const std::unordered_set<Id>& busbar_set,
@@ -1924,6 +1928,8 @@ bool LayoutProvincialGridMode3(
 
 }  // namespace
 
+// Track C 规模分流：超过 sld_exact_grid_max_buses 或单分量节点阈值时
+// 切入 Mode 3 省网多级求解；否则逐分量执行 Mode 2 变电站或 Mode 1 环网精排。
 bool TryPlaceBusbarSldTrackC(
     const std::vector<Id>& movable_ids,
     const std::unordered_map<Id, Block>& blocks,

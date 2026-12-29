@@ -113,6 +113,7 @@ double OrthogonalResidualFraction(const std::vector<double>& y,
   return res_var / tot_var;
 }
 
+// 基于 PAVA（池相邻违背算法）的线性时间 1D 最小位移分离求解器。
 std::vector<double> Solve1DVpsc(const std::vector<double>& target_x,
                                 const std::vector<double>& w,
                                 double gap) {
@@ -259,8 +260,9 @@ void PackComponentBoxes2DShelf(
   }
 }
 
-// Alternating X/Y 1D VPSC passes remove all box overlaps while preserving
-// relative ordering and respecting padded corridor clearance.
+// 交替 X/Y 一维 VPSC 去重叠，保持相对次序并留足走廊净空：
+// preserve_unmoved_axes=true 用于 Track A 保护水平共线主干不被二次重吸附；
+// 通用/超节点去重叠设为 false，按最小穿透轴推开防止方形集群被单轴拉扁。
 void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
                           const std::unordered_map<Id, BlockLayoutHint>& hints,
                           const LayoutConfig& cfg,
@@ -573,6 +575,8 @@ void RemoveOverlapsVpsc2D(std::vector<std::pair<Id, Rect>>* placed_blocks,
   }
 }
 
+// avoid_quadratic_bow=true 时将第 2 谱主轴正交化于 {1, cx, cx^2}，
+// 消除宽矩形电网/电路在 PivotMDS 初值中的 U 型弓形弯曲。
 void ComputePivotMdsInit(
     const std::vector<std::size_t>& comp,
     const std::vector<int>& local_idx,

@@ -37,6 +37,8 @@ struct PageIdCounters {
   localroute::Id healing = 1;
 };
 
+// 视觉外形（BlockShape）与业务语义（BlockKind）解耦：
+// 例如 kBusbar 在渲染/单轴拉伸上独立处理，而不与信号窄条 kNarrowBar 混淆。
 enum class BlockShape {
   kStandardRect,
   kPill,
@@ -53,6 +55,7 @@ enum class BlockShape {
   kBusbar,
 };
 
+// 语义分类：驱动块面直改、总线维数传播、物理域隔离与自动排版角色映射。
 enum class BlockKind {
   kGeneric,
   kConstant,
@@ -88,6 +91,7 @@ enum class PortLabelMode {
   kNone = 3,
 };
 
+// 允许单选后单击块面直接原位编辑主参数的图元集合。
 inline bool IsInlineValueBlockKind(BlockKind kind) {
   return kind == BlockKind::kConstant || kind == BlockKind::kStringConstant ||
          kind == BlockKind::kGain || kind == BlockKind::kGoto ||
@@ -95,6 +99,7 @@ inline bool IsInlineValueBlockKind(BlockKind kind) {
          kind == BlockKind::kDataStoreWrite || kind == BlockKind::kScanString;
 }
 
+// 即使开启全局 hide_automatic_block_names 仍默认显示名称的语义图元。
 inline bool IsSemanticShowNameShape(BlockShape shape) {
   return shape == BlockShape::kPill || shape == BlockShape::kSubsystem ||
          shape == BlockShape::kModelReference ||
@@ -473,7 +478,10 @@ class CanvasModel {
   void RemoveBlock(localroute::Id id);
   void RemoveSignal(localroute::Id id);
   void Clear();
+  // 复制命名规则：原名空闲则保留；否则剥离末尾数字取 >= 1 的最小空闲后缀。
   std::string UniqueCopyName(const std::string& base) const;
+  // 块名显隐 5 级裁决：空名->false；悬停->true（最高权，无视强制隐藏）；
+  // force_hide_name->false；显式/改名/语义图元/全局显示->true；否则随选中。
   bool BlockShouldShowName(localroute::Id id, bool hovered,
                            bool selected) const;
 

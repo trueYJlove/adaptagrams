@@ -53,6 +53,7 @@ struct DisjointSet {
     return r;
   }
 
+  // 确定性按较小根索引合并，确保等势网归属与编号不随哈希遍历顺序漂移。
   void Unite(std::size_t a, std::size_t b) {
     std::size_t ra = Find(a);
     std::size_t rb = Find(b);
@@ -100,6 +101,8 @@ void EmitLSegments(Point u, Point v, int shape, std::vector<RawSegment>* out) {
   out->push_back({corner, v});
 }
 
+// 统计从 center 出发的四个正交方向上的冗余共线重叠总长（sum - max），
+// 供 HVW 动态规划最大化共享线段长度、压低斯坦纳树总线长。
 double ComputeSharedOverlapAtNode(Point center,
                                   const std::vector<RawSegment>& incident) {
   // Indices: 0=right, 1=left, 2=down, 3=up.
@@ -149,6 +152,9 @@ void AppendOrthoAligned(std::vector<Point>* pts, Point target) {
   pts->push_back(target);
 }
 
+// 将度数 >= 4 的十字交汇点错位拆分为两个清晰的 3 路 T 节点，
+// 消除原理图中“十字交叉是否电气相连”的视觉歧义。
+// 优先从较长的干线/支线臂切分，避开短臂无法容纳 kMinStaggerSeg 的情况。
 bool TrySplitCrossJunction(const PlanarOrthoGraph& graph, std::size_t cross_v,
                            std::size_t west, std::size_t east,
                            std::size_t north, std::size_t south, double step,
@@ -168,6 +174,7 @@ bool TrySplitCrossJunction(const PlanarOrthoGraph& graph, std::size_t cross_v,
       if (!OrthoSegmentsTouchOrOverlap(s0, s1, e0, e1, kPlanarEps)) {
         continue;
       }
+      // 放行新折线在 trunk_join_pt 处垂直接入干线臂（共线重叠仍视为冲突）。
       const bool is_trunk_arm =
           (e.first == cross_v && e.second == trunk_arm_nbr) ||
           (e.second == cross_v && e.first == trunk_arm_nbr);
@@ -179,6 +186,7 @@ bool TrySplitCrossJunction(const PlanarOrthoGraph& graph, std::size_t cross_v,
              std::abs(e0.x - e1.x) <= kPlanarEps))) {
         continue;
       }
+      // 放行错位支线在 branch_join_pt 处重新接回原支线顶点。
       const bool touches_rejoin =
           (e.first == branch_nbr || e.second == branch_nbr) &&
           (SamePoint(s0, branch_join_pt) || SamePoint(s1, branch_join_pt));
@@ -281,6 +289,9 @@ bool TrySplitCrossJunction(const PlanarOrthoGraph& graph, std::size_t cross_v,
 
 namespace electrical_detail {
 
+// 将原始正交/L 型线段集合平面化为无向正交图，共分 4 个阶段：
+// 1) 量化坐标并将非正交斜段拆分为 L 型；2) 共线区间聚类合并；
+// 3) 按垂直交点与 required_vertices 切分；4) 去重构建邻接表。
 PlanarOrthoGraph PlanarizeSegments(
     const std::vector<RawSegment>& raw,
     const std::vector<Point>& required_vertices) {
@@ -315,6 +326,7 @@ PlanarOrthoGraph PlanarizeSegments(
     }
   };
 
+  // 阶段 1：量化端点并分离水平/垂直原始区间。
   for (const RawSegment& s : raw) {
     const Point qa = QuantizePoint(s.a);
     const Point qb = QuantizePoint(s.b);
@@ -328,6 +340,7 @@ PlanarOrthoGraph PlanarizeSegments(
     }
   }
 
+  // 阶段 2：按固定轴聚类并合并重叠/相邻的共线区间。
   auto merge_intervals = [](std::vector<Interval>& list) {
     if (list.empty()) {
       return;
@@ -442,6 +455,7 @@ PlanarOrthoGraph PlanarizeSegments(
     }
   };
 
+  // 阶段 3 & 4：用正交交点及必保终端顶点切分区间，去重后写入无向平面图。
   auto split_intervals = [&](const std::vector<Interval>& prim,
                              const std::vector<Interval>& ortho,
                              const std::vector<Point>& req, bool is_horiz) {
@@ -490,6 +504,7 @@ PlanarOrthoGraph PlanarizeSegments(
   return g;
 }
 
+// 在平面化正交图上执行曼哈顿权 Dijkstra；1e-3 容差仅用于匹配量化顶点。
 std::vector<Point> FindShortestSteinerPath(const PlanarOrthoGraph& g, Point start,
                                            Point goal) {
   if (g.vertices.empty()) {
@@ -561,6 +576,8 @@ std::vector<Point> FindShortestSteinerPath(const PlanarOrthoGraph& g, Point star
   return path;
 }
 
+// 不变量：首尾严格保留未量化的真实引脚坐标 pin_a/pin_b（禁止网格吸附），
+// 若末段无法正交直连则返回空向量，触发上层回退到常规避障路由器。
 std::vector<Point> StitchPinToSteinerSpine(Point pin_a, Point a_exit,
                                            const std::vector<Point>& spine,
                                            Point b_exit, Point pin_b) {
@@ -598,6 +615,7 @@ std::vector<EquipotentialNet> BuildEquipotentialNets(
     const std::unordered_map<Id, BlockLayoutHint>& hints,
     const std::unordered_map<Id, EdgeLayoutHint>& edge_hints,
     const LayoutConfig& cfg) {
+  // 阶段 1：按连接 ID 升序收集物理边，保证后续并查集与网表编号完全确定。
   std::vector<Id> sorted_conn_ids;
   sorted_conn_ids.reserve(conns.size());
   for (const auto& kv : conns) {
@@ -638,6 +656,7 @@ std::vector<EquipotentialNet> BuildEquipotentialNets(
     return static_cast<std::size_t>(it - all_terms.begin());
   };
 
+  // 阶段 2：按 (block_id, pin_id) 执行并查集，将同节点物理边聚合为等势网。
   DisjointSet dsu(all_terms.size());
   for (Id cid : phys_conns) {
     const Conn& c = conns.at(cid);
@@ -700,6 +719,8 @@ std::vector<EquipotentialNet> BuildEquipotentialNets(
       }
     }
 
+    // 阶段 3：物理域归属裁决——非电气域优先于电气域，
+    // 防止机电/电热等双域桥接元件把机械轴或热端口误拉向电气地轨。
     if (edge_non_elec != LayoutPhysicalDomain::kNone) {
       net.domain = edge_non_elec;
     } else if (blk_non_elec != LayoutPhysicalDomain::kNone) {
@@ -708,6 +729,7 @@ std::vector<EquipotentialNet> BuildEquipotentialNets(
       net.domain = LayoutPhysicalDomain::kElectrical;
     }
 
+    // 阶段 4：严格仅对 kElectrical 域识别电源/地轨与高扇出母线。
     if (SupportsElectricalPotentialAnchoring(net.domain)) {
       for (const TerminalRef& tr : net.terminals) {
         const auto bhit = hints.find(tr.block_id);
@@ -770,8 +792,8 @@ SteinerTreeResult BuildHvwRsmtWithStaggeredT(
       pts.push_back(qp);
     }
   }
-  // Guard against super-linear Steiner construction on giant nets (> 64 pins);
-  // callers fall back to direct rail/trunk routing when empty.
+  // 阶段 1：去重并用 kMaxSteinerTerminals 护栏防止超大网触发超线性开销；
+  // 返回空结果时由调用方回退至直母线或常规避障路由。
   if (pts.size() <= 1 || pts.size() > kMaxSteinerTerminals) {
     return result;
   }
@@ -780,6 +802,7 @@ SteinerTreeResult BuildHvwRsmtWithStaggeredT(
   if (pts.size() == 2) {
     EmitLSegments(pts[0], pts[1], 0, &raw_segs);
   } else {
+    // 阶段 2：基于曼哈顿距离构建 Prim 最小生成树（MST）。
     const std::size_t n = pts.size();
     std::vector<bool> in_mst(n, false);
     std::vector<double> min_dist(n, std::numeric_limits<double>::infinity());
@@ -848,6 +871,8 @@ SteinerTreeResult BuildHvwRsmtWithStaggeredT(
       }
     }
 
+    // 阶段 3：选最大度数节点为根，自底向上执行 HVW（1990）L 型动态规划；
+    // d <= 10 枚举全组合求精确最优，d > 10 降级为 4 轮坐标下降防指数爆炸。
     std::vector<std::array<double, 2>> dp(n, {0.0, 0.0});
     std::vector<std::array<std::vector<int>, 2>> best_child_shapes(n);
 
@@ -924,6 +949,7 @@ SteinerTreeResult BuildHvwRsmtWithStaggeredT(
       }
     }
 
+    // 阶段 4：自顶向下按最优父子态还原每条 MST 边的 L 型折线段。
     std::vector<int> incoming_shape(n, 0);
     for (std::size_t u : bfs_order) {
       const int ps = (u == root) ? 0 : incoming_shape[u];
@@ -937,6 +963,8 @@ SteinerTreeResult BuildHvwRsmtWithStaggeredT(
     }
   }
 
+  // 阶段 5：平面化后迭代拆分度数 >= 4 的十字交汇点为错位 3 路 T 节点；
+  // skipped_crosses 记录受空间限制无法拆分的坐标，防止反复空转死循环。
   PlanarOrthoGraph graph = electrical_detail::PlanarizeSegments(raw_segs, pts);
   const double step = (grid_snap > 0.0) ? grid_snap : 5.0;
   std::set<PointKey> skipped_crosses;

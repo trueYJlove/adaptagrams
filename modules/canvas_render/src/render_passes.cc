@@ -95,6 +95,7 @@ double ComputeBlockBorderScreenWidthPx(double zoom, double base_px) {
   return std::clamp(base * factor, 1.0, 4.0);
 }
 
+// 统一单源缩放公式：低缩放（< 1.0）连续淡化至 0.15，避免缩略图过黑成团。
 double ComputeBlockBorderOpacityFactor(double zoom) {
   if (zoom >= 1.0) {
     return 1.0;
@@ -114,6 +115,7 @@ QColor ApplyBlockBorderZoomFade(const QColor& border_color, double zoom) {
   return faded;
 }
 
+// 选框轮廓从 100% 的 3.0 px 连续增至 1000% 的 7.5 px，与黑色边框零白缝贴合。
 double ComputeBlockSelectionOutlineWidthPx(double zoom) {
   const double z = std::max(zoom, 0.05);
   const double t = std::clamp((z - 1.0) / 9.0, 0.0, 1.0);
@@ -263,6 +265,8 @@ bool TrimHighlightedRouteAgainstUnselected(
   return out_trimmed->size() >= 2;
 }
 
+// 分支网父干线高亮裁剪：仅当单选单一分支网或首选参考落在该网时加粗干线；
+// 仅选中下游子线时从最后分叉处裁剪父段，避免未选中的共享干线被误染蓝。
 HighlightedBranchPlan BuildHighlightedBranchPlan(
     const std::vector<localroute::Id>& routed_hi_cids,
     const std::unordered_map<localroute::Id, localroute::Conn>& all_conns,
@@ -454,6 +458,7 @@ bool IsAxisAlignedRectBlockShape(core::BlockShape shape) {
   return false;
 }
 
+// 在屏幕像素网格上对齐矩形外框，消除非整数缩放下的灰边与选中框 1 px 白缝。
 SnappedBlockFrame ComputeSnappedBlockFrame(const QRectF& screen_rect,
                                            double zoom, double border_base_px) {
   const QRectF norm = screen_rect.normalized();

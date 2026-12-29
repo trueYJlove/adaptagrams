@@ -22,6 +22,8 @@ using namespace canvas::core;
 using namespace canvas_geometry;
 using namespace canvas_render_internal;
 
+// Layer 2 信号总控：严格区分 1 px 像素对齐控制线与缩放同步抗锯齿物理线；
+// 焊点自 25% 起绘、交叉自 40% 起绘，低缩放未选中连线统一连续淡化。
 void CanvasWidget::DrawLayer2Signals(QPainter* painter,
                                      const localroute::Rect& vp) {
   Layer2RenderState st;

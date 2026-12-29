@@ -799,6 +799,11 @@ void LocalOrthogonalRouter::Publish(Id id, Route route, bool keep_tight) {
   dirty_.erase(id);
 }
 
+// 局部单线多级求解管线：
+// 1) 前置重合/埋入检测与窄缝 PinchedBuffer/FrontGap 动态收缩；
+// 2) 第零优先级保留手调路径，随后依次试整线平移、Simple L/Z 与端点修补；
+// 3) 局部窗口迭代补障调用求解器并经全局 SpatialGridIndex 复验；
+// 4) 失败或超预算时返回确定性兜底折线并保持 kDisplayOnly（绝不伪装 Valid）。
 Route LocalOrthogonalRouter::SolveOne(
     const Conn& c, bool settled, bool force_auto_route,
     const std::vector<OccupiedSegment>* hard_avoid) const {
@@ -830,8 +835,8 @@ Route LocalOrthogonalRouter::SolveOne(
       std::numeric_limits<double>::infinity(),
       std::numeric_limits<double>::infinity(),
       std::numeric_limits<double>::infinity()};
-  // Only a terminal buried inside another block's solid body has no legal exit;
-  // narrow buffer gaps are handled dynamically via shrunk obstacle buffers.
+  // 仅当起止引脚严格埋入第三方块本体矩形内时才判定无法出线；
+  // 处于 2*buffer 窄缝内则交由 PinchedBuffer 与 FrontGap 收缩缓冲后正常绕障。
   auto inspect_terminal = [&](Point pt, Id own_id, double* out_buf,
                               bool is_dst) {
     const double q_pad =
@@ -1180,7 +1185,8 @@ Route LocalOrthogonalRouter::SolveOne(
     }
   }
 
-  // Only native solves retry. Preserve all collision IDs across attempts.
+  // 阶段 3：仅原生求解进入扩窗重试；跨轮保留全部已命中碰撞障碍 ID，
+  // 防止截断窗口在重复障碍集上做无效倍增扩张。
   std::set<Id> required{c.src, c.dst};
   const Rect bounds = Box(a, b);
   std::vector<Id> prev_obs_ids;
@@ -1386,6 +1392,8 @@ void LocalOrthogonalRouter::RestoreRoute(Id conn_id, Route route) {
   }
 }
 
+// 显式整理入口：无论是否跨越并行阈值，均先基于清空旧几何的统一快照完成
+// 全部 SolveOne，再在主线程按有序 changed 列表统一发布与分轨，避免拥塞跳变。
 std::vector<Id> LocalOrthogonalRouter::AutoRouteConnectors(
     const std::vector<Id>& conn_ids) {
   std::set<Id> targets;
@@ -1441,6 +1449,8 @@ std::vector<Id> LocalOrthogonalRouter::AutoRouteConnectors(
   }
 }
 
+// 分层/电气候选折线正式提交门：逐条经全局障碍与端口直入段复验，
+// 通过才以 kValid 发布，拒收 ID 交回调用方兜底，绝不发布半残无效路径。
 std::vector<Id> LocalOrthogonalRouter::ApplyLayeredRoutesBatch(
     const std::vector<std::pair<Id, std::vector<Point>>>& routes,
     RouteMethod applied_method,
@@ -1477,6 +1487,8 @@ std::vector<Id> LocalOrthogonalRouter::ApplyLayeredRoutesBatch(
   return rejected;
 }
 
+// 全图并行求解批次：无论保留还是重置手调位，均将旧路由表保留至分轨完成；
+// 若中途抛错则整批回滚至调用前状态，保证可安全重试。
 void LocalOrthogonalRouter::RouteAllParallel(unsigned threads,
                                              bool reset_user_modified) {
   std::vector<Id> ids;

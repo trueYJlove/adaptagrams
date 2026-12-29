@@ -21,9 +21,9 @@
 
 namespace localroute {
 
-// Owner thread edits and polls; a private worker never touches displayed state.
-// Supports incremental block/connector/pin mutations via a strict FIFO delta
-// queue synchronized with block moves and route overrides.
+// 双副本状态隔离：Owner 线程独占 model_ 负责编辑与轮询，后台 Worker 独占
+// Clone() 私有副本且永不触碰展示态；通过严格 FIFO 增量队列同步块/线/引脚变更、
+// 位移合并与路线覆写。析构时仅在安全检查点停止线程，不强制打断外部求解器。
 class AsyncLocalRouter {
  public:
   explicit AsyncLocalRouter(LocalOrthogonalRouter initial);
@@ -41,6 +41,8 @@ class AsyncLocalRouter {
   std::vector<Id> UpdateBlockPins(Id block_id, Rect new_rect,
                                   std::vector<Pin> new_pins);
   void RestoreRoute(Id conn_id, Route route);
+  // 高频拖动位移会先合并到 edits_，并在任何拓扑操作入队前按 FIFO 刷入。
+  // 双参重载仅重算 connectors_to_reroute，使框选多块移动时内部连线保持刚性。
   void Move(const std::vector<std::pair<Id, Rect>>& moves);
   void Move(const std::vector<std::pair<Id, Rect>>& moves,
             const std::vector<Id>& connectors_to_reroute);
@@ -64,7 +66,9 @@ class AsyncLocalRouter {
       RouteMethod applied_method = RouteMethod::kLayered,
       const std::unordered_map<Id, RouteMethod>* per_conn_methods = nullptr,
       const std::vector<Id>& require_valid = {});
+  // 视口优先调度：仅在待算集合内连线的优先级真正变化时才递增代际重排。
   void Prioritize(Rect viewport, const std::vector<Id>& selection = {});
+  // 当 gesture_ 为空或关闭 settle_nudge 时为空操作，避免松手触发无效换代。
   void Settle();
   bool MoveRouteSegment(Id conn_id, std::size_t seg_index, double new_coord,
                         std::vector<Id>* changed_out = nullptr);
@@ -78,6 +82,8 @@ class AsyncLocalRouter {
   std::size_t Poll(std::size_t max_results = 64,
                    std::vector<Id>* updated_ids = nullptr);
   std::size_t PendingCount();
+  // 必须以 NeedsPoll() 作为停止轮询判据（而非 PendingCount() 或 Poll() 返回
+  // 值），以防遗漏尾部分轨差量或后台异常一次性重抛。
   bool NeedsPoll();
   const LocalOrthogonalRouter& view() const { return model_; }
 

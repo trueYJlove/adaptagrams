@@ -163,6 +163,7 @@ namespace {
 // Commands own only the fields they changed. In particular, do not
 // rewind independently updated route or simulation state from a copied model.
 template <typename State, typename... Members>
+// 仅写回命令职责范围内且前后值确实不同的字段，避免旧快照覆盖并发属性。
 bool ReplayChangedFields(State* current, const State& from, const State& to,
                          Members... members) {
   bool changed = false;
@@ -420,6 +421,8 @@ void CanvasWidget::ApplyMoveBlocksEdit(EditPayload& cmd, bool is_redo) {
   }
 }
 
+// 撤销添加时先 DetachPages 暂存子页及其独立撤销栈，再移线与块；
+// 重做时先 RestorePages 恢复子页归属，保证多层子系统往返不丢状态。
 void CanvasWidget::ApplyAddItemsEdit(EditPayload& cmd, bool is_redo) {
   if (!is_redo) {
     DetachPages(cmd);
@@ -746,6 +749,7 @@ void CanvasWidget::ApplyAutoArrangeEdit(const EditPayload& cmd, bool is_redo) {
   RebuildRouteCache();
 }
 
+// 所有撤销/重做的统一正反向回放入口，收尾统一裁剪失效选区与悬停状态。
 void CanvasWidget::ApplyEditPayload(EditPayload& cmd, bool is_redo) {
   QElapsedTimer timer;
   timer.start();

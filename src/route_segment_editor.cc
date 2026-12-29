@@ -12,6 +12,10 @@
 
 namespace localroute {
 
+// 手动拖动线段入口：
+// 1) 下标访问前依次校验有限坐标(5e7)、非 kPending 且点数>=2、seg_index 防回绕；
+// 2) 同步平移同源兄弟的共线共享主干以维持焊点；
+// 3) 绝不触发 ChannelNudger，保证周边非关联连线零扰动。
 bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
                                              double new_coord,
                                              std::vector<Id>* changed_out) {
@@ -163,6 +167,7 @@ bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
     };
     std::vector<Point> cand;
 
+    // 区分三种拖拽形态：中间段平移、2 点直连（须校验出线掩码）、首/末段插折点。
     if (old_pts.size() >= 4 && target_seg_idx >= 1 &&
         target_seg_idx + 2 < old_pts.size()) {
       cand = old_pts;
@@ -288,6 +293,7 @@ bool LocalOrthogonalRouter::MoveRouteSegment(Id conn_id, std::size_t seg_index,
     changed_out->push_back(conn_id);
   }
   for (const SiblingSeg& sib : siblings) {
+    // 仅当起止都是同侧端部且重叠段有效时，才将分叉点钳制在共享重叠区内联动。
     const bool share_split = (base_end_kind != EndKind::kNotEnd) &&
                              (base_end_kind == sib.end_kind) &&
                              (sib.ov_k1 > sib.ov_k0 + 1e-3);

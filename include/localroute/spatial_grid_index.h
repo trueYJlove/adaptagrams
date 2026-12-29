@@ -17,6 +17,9 @@
 
 namespace localroute {
 
+// 线程安全契约：Query()/QueryUnion() 为严格无副作用的 const 方法，
+// 可在 RouteAllParallel 等场景下多线程并发只读调用；
+// Insert/Remove/Update 必须由调用方保证互斥访问。
 template <class Item>
 class SpatialGrid {
  public:
@@ -65,6 +68,8 @@ class SpatialGrid {
     boxes_.erase(id);
   }
 
+  // 支持 boxes_ 与 overflow_ 之间的四象限双向迁移；
+  // 若新旧矩形覆盖的网格区间完全一致，则原地更新 boxes_ 跳过格桶搬移。
   void Update(Item id, Rect a, bool allow_overflow = false) {
     const auto oit = overflow_.find(id);
     if (oit != overflow_.end()) {
@@ -94,6 +99,8 @@ class SpatialGrid {
     Insert(id, a, allow_overflow);
   }
 
+  // 边界格做精确相交测试，内部格几何上必相交故免哈希直接批量拷贝；
+  // 查询跨格数超过 max(32, boxes_.size()) 时退化为全表扫描防大框查空桶。
   std::vector<Item> Query(Rect a) const {
     std::vector<Item> ids;
     const Range g = GetRange(a);
@@ -133,6 +140,7 @@ class SpatialGrid {
     return ids;
   }
 
+  // 对多条细长窄条按格键归并单次查询，避免联合大外包框捞入无关空白区。
   std::vector<Item> QueryUnion(const std::vector<Rect>& areas) const {
     if (areas.empty()) {
       return {};
@@ -224,6 +232,7 @@ class SpatialGrid {
     std::int64_t Count() const { return (1LL + r - l) * (1LL + b - t); }
   };
 
+  // 必须先转为 uint32_t 再提升为 uint64_t，防止负 y 符号扩展污染高 32 位 x。
   static Key PackKey(int x, int y) {
     return (static_cast<Key>(static_cast<std::uint32_t>(x)) << 32) |
            static_cast<std::uint32_t>(y);

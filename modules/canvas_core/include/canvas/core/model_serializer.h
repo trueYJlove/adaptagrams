@@ -29,6 +29,8 @@ struct SerializedPage {
   double pan_y = 0.0;
 };
 
+// 读写共享 64 MiB（最终 UTF-8 JSON 字节）上限；
+// v0/v1 旧工程仅在内存中升级为 v2，未知未来版本直接拒绝而不替换当前会话。
 struct SerializedProject {
   // Readers that cannot round-trip a field must reject the file, not silently
   // discard the field on the next save. app_version is metadata, not a gate.
@@ -65,6 +67,8 @@ class ModelSerializer {
                                    SerializedProject* out,
                                    std::string* error = nullptr);
 
+  // SaveToFile 走无缓冲 QSaveFile 原子写并校验短写，绝不回退为直接覆盖；
+  // LoadFromFile 在临时对象内完成校验后才返回，失败时不会破坏当前活动工程。
   static bool SaveToFile(const QString& path, const SerializedProject& project,
                          std::string* error = nullptr,
                          ProjectSaveFailure* failure = nullptr);

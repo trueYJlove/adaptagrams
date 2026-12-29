@@ -258,6 +258,8 @@ std::vector<CrossItem> CollectAndSortCrossDomainItems(
   return cross_items;
 }
 
+// 跨域走廊单边求解：在直连 L/Z、自适应水平走廊与外侧侧翼绕行间择优，
+// 严格通过全图障碍与零共线重叠校验后按交叉/拐点/长度代价打分，失败则回退。
 void RouteSingleCrossDomainEdge(
     const CrossItem& item, CorridorRoutingState* st,
     std::unordered_set<Id>* fallback_set,
@@ -773,6 +775,8 @@ void MergeAndSortHybridResult(
   result->global_bus_net_count = ctx->ctrl_res.global_bus_net_count;
 }
 
+// 无锁质心回锚：将合并后的物理+控制整体包围盒中心平移回排版前原始中心，
+// 防止上下分区导致世界坐标整体漂移或撤销时视口跳变；存在锁定块则跳过。
 void RecenterHybridResult(HybridLayoutContext* ctx, LayoutResult* result) {
   if (!ctx || !result || result->block_rects.empty()) {
     return;

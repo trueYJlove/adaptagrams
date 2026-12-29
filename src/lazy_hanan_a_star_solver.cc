@@ -59,6 +59,8 @@ constexpr int kOppIdx[4] = {1, 0, 3, 2};
 
 constexpr double kCoordDedupEps = 1e-9;
 
+// 坐标去重时严禁丢弃或吸附真实引脚坐标 pin_a/pin_b，
+// 否则会导致首尾出线与模块实际引脚位置产生微小偏移而被复验拒绝。
 void DedupPreservePins(std::vector<double>* v, double pin_a, double pin_b) {
   std::sort(v->begin(), v->end());
   if (v->empty()) {
@@ -157,6 +159,7 @@ int MinBendsToEnterRight(double dx, double dy, int cur_dir) {
   return (dx > 0.0 && y_ok) ? 1 : 3;
 }
 
+// 四方向旋转对齐后的最小剩余拐点数启发式，保证启发函数严格可采纳。
 int MinRemainingBends(double x, double y, Point b, int dir_idx,
                       unsigned dp_dirs) {
   const double dx = b.x - x;
@@ -362,6 +365,7 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
       }
     }
 
+    // 使用 thread_local 工作区配合单调 run_stamp 避免每轮大数组清零开销。
     thread_local SolverWorkspace ws;
     auto& xs = ws.xs;
     auto& ys = ws.ys;
@@ -1004,14 +1008,11 @@ class LazyHananAStarSolverImpl final : public LocalRouteSolver {
 
     timer.Begin(&Profile::search_ms);
 
-    // Three-pass search schedule:
-    // 1) Admissible A* (weight 1.0) with a tight expansion cap for optimal
-    // bends.
-    // 2) Weighted A* (1.15-1.35) with optional corridor bias if Pass 1 hits
-    // cap.
-    // 3) Strongly greedy fallback (weight 2.5, soft wire-overlap penalty 0.0).
-    // When q.occupied_hard is true, Pass 1 uses an 800-node cap and Passes 2/3
-    // are skipped to fail fast rather than burning budget on blocked corridors.
+    // 三阶段搜索策略：
+    // 1) Pass 1 精确可采纳 A*（权重 1.0，紧凑步数上限）求最优拐点；
+    // 2) Pass 2 触及上限时切换加权 A*（1.15–1.35）并按需叠加走廊偏置；
+    // 3) Pass 3 强贪心（权重 2.5）并放宽软线重叠惩罚为 0 快速收口；
+    // q.occupied_hard=true 时 Pass 1 收紧至 800 步并跳过 Pass 2/3 快速失败。
     bool pass1_budget_exhausted = false;
     // Pass 1: exact admissible A* with tight cap (preserves channel centering).
     const unsigned pass1_cap =

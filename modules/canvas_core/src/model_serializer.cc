@@ -586,6 +586,8 @@ Viewmark ViewmarkFromJson(const QJsonObject& o) {
 
 }  // namespace
 
+// 仅在内存中将无版本/v0/v1 升级至 v2，绝不改写原文件；
+// 显式非法版本号或未知未来版本必须直接拒载，不回退为旧格式解析。
 bool SchemaMigrator::MigrateToLatest(QJsonObject* root, std::string* error) {
   if (!root) {
     if (error) *error = "null json object";
@@ -1073,6 +1075,8 @@ bool ModelSerializer::DeserializeFromBytes(const QByteArray& bytes,
   return FromJson(doc.object(), out, error);
 }
 
+// 严格区分 kInvalidProject（模型校验/超 64 MiB）与 kDestination（写盘失败）：
+// 仅后者在 L3 提供直接“另存为”恢复入口；重试最多 5 次应对瞬时文件锁。
 bool ModelSerializer::SaveToFile(const QString& path,
                                  const SerializedProject& project,
                                  std::string* error,
